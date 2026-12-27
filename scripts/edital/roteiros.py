@@ -1,0 +1,144 @@
+"""De qual edital sai cada seção do texto padrão, e o que o programa troca nele. O número é o do parágrafo no edital âncora (scripts/edital/paragrafos.py).
+
+A troca pode ser None (o parágrafo era só daquela compra e sai), uma linha no formato de contato/texto_do_edital.py, ou uma lista delas.
+Quando a prefeitura publicar um texto padrão novo, a âncora muda aqui e o arquivo é montado de novo: scripts/edital/confere_o_texto.py diz o que mudou.
+"""
+from __future__ import annotations
+
+PREFEITURA = "18715508000131-1-"
+RESPONSAVEIS = "2|Os responsáveis técnicos pela elaboração do Estudo Técnico Preliminar e do Termo de Referência são os servidores que assinam esses documentos."
+PRECOS = "1|Os responsáveis pela cotação e pelo mapa analítico de preços são os servidores que assinam a pesquisa de preços do processo."
+PREGOEIRO = ("1|Os trabalhos serão conduzidos pelo(a) Pregoeiro(a) indicado(a) na capa deste Edital e por sua Equipe de Apoio, designados(as) por Portaria da {quem_licita}, "
+             "mediante a inserção e o monitoramento de dados gerados ou transferidos para o aplicativo da plataforma {plataforma}.")
+VALOR = "O orçamento estimado da presente contratação não será de caráter sigiloso, com valor total de {valor_total}."
+DIVISAO = ["1?por_item|A licitação será dividida em itens, conforme a tabela constante do Termo de Referência, facultando-se ao licitante a participação em quantos itens forem de seu interesse.",
+           "1?por_lote|A licitação será dividida em lotes, conforme a tabela constante do Termo de Referência, facultando-se ao licitante a participação em quantos lotes forem de seu interesse.",
+           "1?global|A licitação será realizada em grupo único, pelo valor global, e o licitante deve oferecer proposta para todos os itens da tabela constante do Termo de Referência."]
+CRITERIO = ("1|O critério de julgamento adotado será o {criterio}, considerado o menor dispêndio para a Administração, nos termos do art. 34 da Lei nº 14.133/2021, e observadas as "
+            "exigências contidas neste Edital e em seus Anexos quanto às especificações do objeto.")
+ESPECIFICACOES = "2|As especificações do objeto encontram-se no Termo de Referência, Anexo I deste Edital."
+CONSORCIO = ["2?!consorcio|Pessoa jurídica em consórcio, pelas razões do Termo de Referência, Anexo I deste Edital."]
+DOTACAO = "1|A contratação será atendida pela seguinte dotação orçamentária, consignada na Lei Orçamentária Anual vigente: {dotacao}."
+CONTINUA = "2?!tem.{0}|{1}"
+QUALIFICACAO = [">|qualificacao_tecnica", "2?!tem.qualificacao_tecnica|Não será exigida documentação de qualificação técnica, porque o Termo de Referência, Anexo I deste Edital, não a pede."]
+OBRIGACOES = [".|Obrigações do contratante", ">|obrigacoes_do_contratante", "2?!tem.obrigacoes_do_contratante|São obrigações do contratante as previstas no Termo de Referência, Anexo I deste Edital.",
+              ".|Obrigações do contratado", ">|obrigacoes_do_contratado", "2?!tem.obrigacoes_do_contratado|São obrigações do contratado as previstas no Termo de Referência, Anexo I deste Edital.",
+              "2?!tr_habilitacao|O contratado manterá, durante toda a execução do contrato, as condições de habilitação e de qualificação exigidas na licitação, nos termos do art. 92, inciso XVI, da Lei nº 14.133/2021."]
+PAGAMENTO = [">|pagamento", "1?!tem.pagamento|O recebimento, a liquidação e o pagamento seguem as condições do Termo de Referência, Anexo I deste Edital.",
+             "1?!tr_atraso|No atraso de pagamento imputável exclusivamente à Administração, o valor devido será corrigido pelo IPCA entre a data final do prazo e a data do pagamento."]
+EXECUCAO = [">|execucao", "1?!tem.execucao|O prazo, o local e as condições de entrega ou de execução são os do Termo de Referência, Anexo I deste Edital."]
+MULTAS = [">|multas", "3?!tem.multas|Multa moratória de 1% (um por cento) por dia de atraso injustificado, sobre o valor da parcela inadimplida, até o limite de 30% (trinta por cento) desse valor.",
+          "3?!tem.multas|Multa compensatória de 10% (dez por cento) sobre o valor da parcela inadimplida, na inexecução parcial do contrato.",
+          "3?!tem.multas|Multa compensatória de 20% (vinte por cento) sobre o valor da parcela inadimplida, na inexecução parcial que cause grave dano à Administração, ao funcionamento dos serviços públicos ou ao interesse coletivo.",
+          "3?!tem.multas|Multa compensatória de 30% (trinta por cento) sobre o valor total atualizado do contrato, na inexecução total.",
+          "3|As multas podem ser somadas até o limite de 30% (trinta por cento) do valor do contrato, e podem ser descontadas dos pagamentos devidos ou cobradas administrativa ou judicialmente."]
+REAJUSTE = ["2|Dentro do prazo de vigência do contrato e mediante solicitação do contratado, os preços poderão ser reajustados depois de um ano, contado da data-base do orçamento estimado, "
+            "que é {data_base}, pelo {indice}, conforme o Decreto Municipal nº 299/2006, com a redação do Decreto Municipal nº 1.936/2020.",
+            "2|O índice poderá ser modificado, na renovação do contrato, por outro mais vantajoso para a Administração Pública do Município, em obediência ao princípio da supremacia do interesse público, "
+            "conforme o art. 2º do Decreto Municipal nº 299/2006.",
+            "2?dedicacao|Nos custos de mão de obra com dedicação exclusiva não se aplica o reajuste por índice: os preços serão repactuados, com demonstração analítica da variação dos custos, depois de um ano "
+            "contado da data do acordo, da convenção ou do dissídio coletivo a que a proposta estiver vinculada, nos termos do art. 135 da Lei nº 14.133/2021, e o pedido será respondido em até 30 (trinta) dias."]
+SUBCONTRATACAO = [">|subcontratacao", "2?!tem.subcontratacao|Não será admitida a subcontratação do objeto."]
+GARANTIA = [">|garantia", "1?!tem.garantia|Não será exigida garantia da contratação, nos termos dos arts. 96 e seguintes da Lei nº 14.133/2021."]
+GESTAO = [">|gestao", "1?!tem.gestao|A gestão e a fiscalização do contrato seguem o Decreto Municipal nº 847/2023 e o Termo de Referência, Anexo I deste Edital."]
+
+LICITACAO = {
+    "fonte": "Texto padrão do edital de pregão da Secretaria de Licitação e Contratos.\nÂncora: pregão eletrônico 028/2026, publicado em 21/12/2026. As seções do registro de preços são do pregão 018/2026, de 16/12/2026.",
+    "docs": {"A": (PREFEITURA + "000215/2026", 1, 1), "R": (PREFEITURA + "000208/2026", 1, 1)},
+    "secoes": [("A", 20, 23, "disposicoes_preliminares", "Disposições preliminares", ""), ("A", 24, 30, "objeto", "Objeto", ""), ("A", 31, 49, "conducao_do_certame", "Condução do certame", ""),
+               ("A", 50, 62, "impugnacao_e_esclarecimentos", "Esclarecimentos e impugnação ao edital", ""), ("A", 63, 94, "condicoes_de_participacao", "Condições de participação", ""),
+               ("A", 95, 101, "credenciamento_na_plataforma", "Credenciamento na plataforma Licitar Digital", ""), ("R", 96, 139, "registro_de_precos", "Registro de preços", "rp"),
+               ("A", 102, 106, "recursos_orcamentarios", "Recursos orçamentários e orçamento estimado", ""), ("A", 107, 155, "apresentacao_da_proposta", "Apresentação da proposta e dos documentos de habilitação", ""),
+               ("A", 156, 209, "abertura_da_sessao_e_lances", "Abertura da sessão, classificação das propostas e lances", ""), ("A", 210, 241, "aceitabilidade_da_proposta_vencedora", "Aceitabilidade da proposta vencedora", ""),
+               ("A", 242, 320, "habilitacao", "Habilitação", ""), ("A", 321, 335, "recursos_e_contrarrazoes", "Recursos e contrarrazões", ""), ("A", 336, 341, "reabertura_da_sessao_publica", "Reabertura da sessão pública", ""),
+               ("A", 342, 344, "adjudicacao_e_homologacao", "Adjudicação e homologação", ""), ("A", 345, 380, "responsabilidade_das_partes", "Responsabilidade das partes", ""),
+               ("A", 380, 405, "medicao_e_pagamento", "Recebimento e pagamento", ""), ("A", 405, 446, "execucao", "Fornecimento ou execução, local, prazo e garantia do objeto", ""),
+               ("A", 447, 535, "sancoes", "Sanções administrativas", ""), ("R", 595, 596, "ata_de_registro_de_precos", "Ata de registro de preços", "rp"), ("A", 536, 565, "termo_de_contrato", "Termo de contrato ou instrumento equivalente", ""),
+               ("A", 565, 570, "garantia_de_execucao", "Garantia da contratação", ""), ("A", 570, 605, "gestao_e_fiscalizacao", "Gestão e fiscalização", ""), ("A", 606, 639, "disposicoes_gerais", "Disposições gerais", "")],
+    "trocas": {("A", 21): PREGOEIRO, ("A", 24): "1|O objeto da presente licitação é a escolha da proposta mais vantajosa para {objeto}, conforme as condições, as quantidades e as exigências estabelecidas neste Edital e em seus anexos.",
+               ("A", 25): None, ("A", 26): DIVISAO, ("A", 27): CRITERIO, ("A", 29): ESPECIFICACOES, ("A", 45): RESPONSAVEIS, ("A", 46): None, ("A", 48): PRECOS, ("A", 64): ">|participacao", ("A", 67): None,
+               ("A", 79): CONSORCIO, ("A", 102): "1|As despesas decorrentes da contratação correrão à conta das dotações do orçamento do Município de Contagem, conforme a Lei Orçamentária Anual.",
+               ("A", 103): ["1?!rp|" + DOTACAO[2:], "1?rp|No registro de preços, a dotação orçamentária é indicada antes de cada contratação."], ("A", 104): "2|" + VALOR,
+               ("A", 115): "1|O arquivo da Proposta Comercial Inicial, conforme o modelo do Anexo II deste Edital, com o {preco_da_proposta}, poderá ser anexado no campo próprio do sistema eletrônico, até a data e o horário marcados para a abertura das propostas.",
+               ("A", 170): "1|O intervalo mínimo de diferença entre os lances, que incidirá tanto em relação aos lances intermediários quanto em relação à proposta que cobrir a melhor oferta, será de {intervalo}.",
+               ("A", 233): "1|" + VALOR, ("A", 236): "1?cota|Não havendo vencedor para a cota reservada, esta poderá ser adjudicada ao vencedor da cota principal ou, diante de sua recusa, aos licitantes remanescentes, desde que pratiquem o preço unitário do vencedor da cota principal.",
+               ("A", 246): "2|Cadastro Municipal de Impedidos de Licitar e Contratar com a Administração Pública - CADIMP, no endereço https://cadimp.contagem.mg.gov.br/cadimp/cadimpp;",
+               **{("A", i): None for i in (247, 248, 249)}, ("A", 294): QUALIFICACAO, ("A", 295): None, ("A", 296): None, **{("A", i): None for i in range(352, 380)}, ("A", 352): OBRIGACOES,
+               **{("A", i): None for i in range(380, 446)}, ("A", 380): PAGAMENTO, ("A", 405): EXECUCAO, **{("A", i): None for i in range(465, 486)}, ("A", 465): MULTAS, ("A", 467): None,
+               ("A", 551): REAJUSTE, ("A", 562): SUBCONTRATACAO, ("A", 563): None, ("A", 564): None, **{("A", i): None for i in range(565, 605)}, ("A", 565): GARANTIA, ("A", 570): GESTAO},
+}
+SAUDE = {
+    "fonte": "Texto padrão do edital de pregão da Secretaria Municipal de Saúde.\nÂncora: pregão eletrônico 026/2026, publicado em 03/11/2026. As seções do registro de preços são do pregão 027/2026, de 22/10/2026.",
+    "docs": {"A": (PREFEITURA + "000176/2026", 1, 1), "R": (PREFEITURA + "000172/2026", 1, 1)},
+    "secoes": [("A", 22, 26, "disposicoes_preliminares", "Disposições preliminares", ""), ("A", 27, 31, "objeto", "Objeto", ""), ("A", 32, 49, "conducao_do_certame", "Condução do certame", ""),
+               ("A", 50, 62, "impugnacao_e_esclarecimentos", "Esclarecimento e impugnação", ""), ("A", 63, 86, "condicoes_de_participacao", "Condições de participação", ""),
+               ("A", 87, 93, "credenciamento_na_plataforma", "Credenciamento no Portal de Compras Públicas", ""), ("A", 94, 96, "recursos_orcamentarios", "Fontes de recurso", ""),
+               ("A", 97, 143, "apresentacao_da_proposta", "Apresentação da proposta e dos documentos de habilitação", ""), ("A", 144, 196, "abertura_da_sessao_e_lances", "Abertura da sessão, classificação das propostas e lances", ""),
+               ("A", 197, 225, "aceitabilidade_da_proposta_vencedora", "Aceitabilidade da proposta vencedora", ""), ("A", 226, 293, "habilitacao", "Habilitação", ""), ("A", 294, 307, "recursos_e_contrarrazoes", "Recursos e contrarrazões", ""),
+               ("A", 308, 313, "reabertura_da_sessao_publica", "Reabertura da sessão pública", ""), ("A", 314, 315, "adjudicacao_e_homologacao", "Adjudicação e homologação", ""),
+               ("A", 316, 322, "responsabilidade_das_partes", "Responsabilidade das partes", ""), ("A", 323, 334, "medicao_e_pagamento", "Pagamento", ""), ("A", 341, 345, "execucao", "Execução, local e condições de entrega", ""),
+               ("R", 343, 349, "ata_de_registro_de_precos", "Ata de registro de preços", "rp"), ("R", 350, 353, "aquisicao_e_da_contratacao", "Aquisição e contratação", "rp"), ("R", 354, 361, "contrato_e_dos_precos", "Contrato e preços", "rp"),
+               ("R", 362, 367, "adesao_a_ata_de_registro_de_precos", "Adesão à ata de registro de preços", "rp"), ("R", 368, 372, "revalidacao_de_precos", "Revalidação de preços", "rp"),
+               ("A", 346, 349, "aquisicao_e_da_contratacao", "Aquisição e contratação", "!rp"), ("A", 350, 419, "sancoes", "Sanções administrativas e crimes em licitações e contratos", ""),
+               ("A", 420, 437, "termo_de_contrato", "Termo de contrato ou instrumento equivalente", ""), ("A", 436, 437, "garantia_de_execucao", "Garantia da contratação", ""),
+               ("A", 438, 450, "gestao_e_fiscalizacao", "Gestão e fiscalização", ""), ("A", 451, 490, "disposicoes_gerais", "Disposições gerais", "")],
+    "trocas": {("A", 23): PREGOEIRO, ("A", 27): "1|O objeto do presente edital é {objeto}, conforme as especificações do Termo de Referência, Anexo I deste Edital.", ("A", 28): [*DIVISAO, CRITERIO], ("A", 46): RESPONSAVEIS, ("A", 48): PRECOS,
+               ("A", 94): "1|" + DOTACAO[2:], ("A", 95): "1|" + VALOR,
+               ("A", 105): "1|O arquivo da Proposta Comercial Inicial, conforme o modelo do Anexo II deste Edital, com o {preco_da_proposta}, deverá ser anexado no campo próprio do sistema eletrônico, até a data e o horário marcados para a abertura das propostas.",
+               ("A", 269): QUALIFICACAO, **{("A", i): None for i in range(270, 275)}, ("A", 320): OBRIGACOES, ("A", 321): None, **{("A", i): None for i in range(341, 345)}, ("A", 341): EXECUCAO, ("A", 436): GARANTIA},
+}
+OBRAS = {
+    "fonte": "Texto padrão do edital de concorrência da Secretaria Municipal de Obras e Serviços Urbanos.\nÂncora: concorrência eletrônica 023/2026, publicada em 30/09/2026. As seções do registro de preços são da concorrência 020/2026, de 05/11/2026.",
+    "docs": {"A": (PREFEITURA + "000160/2026", 1, 1), "R": (PREFEITURA + "000177/2026", 1, 1)},
+    "secoes": [("A", 46, 47, "objeto", "Objeto", ""), ("A", 48, 79, "credenciamento_e_condicoes_de_participacao", "Credenciamento e condições de participação", ""), ("A", 80, 101, "apresentacao_da_proposta", "Apresentação das propostas", ""),
+               ("A", 102, 134, "abertura_da_sessao_e_lances", "Abertura da sessão, classificação das propostas e lances", ""), ("A", 135, 181, "envio_da_proposta_ajustada_e_seu_julgamento", "Envio da proposta ajustada e julgamento", ""),
+               ("A", 182, 270, "documentos_de_habilitacao_e_seu_julgamento", "Documentos de habilitação e julgamento", ""), ("A", 271, 274, "preco_de_referencia", "Preço de referência, valor estimado e fonte orçamentária", ""),
+               ("A", 275, 291, "recursos_administrativos", "Recursos administrativos", ""), ("A", 292, 308, "encerramento_homologacao_e_contratacao", "Encerramento, homologação e contratação", ""), ("R", 326, 343, "registro_de_precos", "Registro de preços", "rp"),
+               ("A", 309, 310, "pecas_integrantes_do_contrato", "Peças integrantes do contrato", ""), ("A", 311, 314, "prazos", "Prazo de execução e de vigência do contrato", "!rp"), ("R", 346, 349, "prazos", "Prazos de vigência da ata e do contrato", "rp"),
+               ("A", 315, 383, "obrigacoes", "Obrigações", ""), ("A", 384, 401, "garantia_de_execucao", "Garantia da execução", ""), ("A", 402, 427, "medicao_e_pagamento", "Medição e pagamento", ""), ("A", 428, 435, "reajustamento", "Reajustamento", ""),
+               ("A", 436, 438, "alteracoes_do_contrato", "Alterações do contrato", ""), ("A", 439, 442, "subcontratacao_do_contrato", "Subcontratação", ""), ("A", 443, 453, "sancoes", "Penalidades", ""), ("A", 454, 455, "extincao", "Extinção", ""),
+               ("A", 456, 459, "recebimento", "Recebimento provisório e definitivo dos serviços", ""), ("A", 460, 461, "responsabilidade_civil", "Responsabilidade civil", ""), ("A", 462, 463, "tributos", "Tributos, obrigações trabalhistas e previdenciárias", ""),
+               ("A", 464, 470, "normas_ambientais", "Normas ambientais e patrimônio artístico, histórico, cultural e paisagístico", ""), ("A", 471, 487, "disposicoes_gerais", "Disposições gerais", "")],
+    "trocas": {("A", 46): ["1|O objeto da licitação é {objeto}, conforme o Projeto Básico, Anexo I deste Edital.", CRITERIO],
+               ("A", 212): "4|Comprovação, por Atestado(s) de Capacidade Técnica fornecido(s) por pessoa jurídica de direito público ou privado e registrado(s) na entidade profissional competente, de que o profissional do quadro da licitante executou os serviços de maior relevância do objeto: {servicos_relevantes}.",
+               ("A", 213): None, ("A", 214): None, ("A", 221): "4|Comprovação da capacidade operacional da licitante, por atestado(s) fornecido(s) por pessoa jurídica de direito público ou privado, de que ela executou diretamente os serviços de maior relevância, nas quantidades mínimas: {servicos_relevantes_com_quantidade}.",
+               ("A", 222): None, ("A", 223): None, ("A", 271): "1|Valor de referência total: {valor_total}, com data-base em {data_base}, conforme a planilha e os demais anexos.", ("A", 272): "1|Fonte orçamentária: {dotacao}.", ("A", 273): None,
+               ("A", 311): "1|O prazo de execução dos serviços é de {prazo_de_execucao}, contado da data de emissão da primeira ordem de serviço que autorizar o início das atividades.", ("A", 312): "1|O prazo de vigência do contrato é de {vigencia}, contado da data de assinatura do contrato.",
+               ("A", 431): "1|O reajustamento será calculado pelo índice {indice_de_obra}.", ("A", 432): "1|O primeiro reajustamento apenas poderá ocorrer após o decurso do prazo de 12 (doze) meses contados da data-base do orçamento, que é {data_base}."},
+}
+_MC = {("A", i): None for i in (*range(10, 25), 26, 27, *range(35, 80), *range(86, 124), *range(137, 163), *range(165, 169), *range(174, 231), 236, 252, 253, 254, 272)}
+MINUTA = {
+    "fonte": "Texto padrão da minuta de contrato dos pregões de Contagem.\nÂncora: Anexo V do pregão eletrônico 028/2026 da Secretaria de Licitação e Contratos, publicado em 21/12/2026.",
+    "docs": {"A": (PREFEITURA + "000215/2026", 1, 6)},
+    "secoes": [("A", 3, 8, "partes", "Partes", ""), ("A", 9, 30, "objeto", "Objeto", ""), ("A", 31, 34, "vigencia", "Vigência e prorrogação", ""), ("A", 35, 80, "execucao", "Modelo de execução do objeto", ""), ("A", 81, 82, "subcontratacao", "Subcontratação", ""),
+               ("A", 83, 85, "preco", "Preço", ""), ("A", 86, 127, "medicao_e_pagamento", "Medição e pagamento", ""), ("A", 128, 136, "reajuste", "Reajuste", ""), ("A", 137, 149, "obrigacoes_do_contratante", "Obrigações do contratante", ""),
+               ("A", 150, 163, "obrigacoes_do_contratado", "Obrigações do contratado", ""), ("A", 164, 170, "gestao_e_fiscalizacao", "Gestão e fiscalização do contrato", ""), ("A", 171, 172, "garantia", "Garantia da contratação", ""),
+               ("A", 173, 231, "sancoes", "Sanções administrativas", ""), ("A", 232, 250, "extincao", "Extinção", ""), ("A", 251, 256, "dotacao", "Dotação orçamentária", ""), ("A", 257, 258, "casos_omissos", "Casos omissos", ""), ("A", 259, 263, "alteracoes", "Alterações", ""),
+               ("A", 264, 266, "assinatura_digital", "Assinatura digital", ""), ("A", 267, 268, "publicidade", "Publicidade", ""), ("A", 269, 273, "foro", "Foro", "")],
+    "trocas": {**_MC, ("A", 3): ".|CONTRATO ADMINISTRATIVO Nº ____/____, que fazem entre si o Município de Contagem, por intermédio da {secretaria}, e a empresa vencedora da licitação.",
+               ("A", 4): ".|CONTRATANTE: o MUNICÍPIO DE CONTAGEM, com sede na Praça Presidente Tancredo Neves, nº 200, Bairro Camilo Alves, Contagem/MG, CEP 32.017-900, inscrito no CNPJ sob o nº 18.715.508/0001-31, por intermédio da {secretaria}, neste ato representada por seu titular, ________________, doravante denominado CONTRATANTE.",
+               ("A", 5): ".|CONTRATADA: ________________, estabelecida em ________________, inscrita no CNPJ sob o nº ________________, neste ato representada por ________________, doravante denominada CONTRATADA.",
+               ("A", 6): ".|As partes firmam este contrato em decorrência do Processo Licitatório nº ____/____, homologado e autorizado pelo ato de ____/____/________, e se sujeitam à Lei nº 14.133/2021 e às cláusulas seguintes.",
+               ("A", 9): ["1|A presente contratação tem por objeto {objeto}, nas condições do Termo de Referência e do Edital, com a finalidade ali descrita.", "1|Os itens, as quantidades e os preços são os da tabela desta cláusula."],
+               ("A", 29): "2|Termo de Referência e demais elementos do processo da licitação.",
+               ("A", 31): "1|O contrato terá vigência de {vigencia}, contada da data de sua assinatura ou da última assinatura digital, produzindo efeitos após a divulgação no Portal Nacional de Contratações Públicas (PNCP), nos termos da Lei nº 14.133/2021.",
+               ("A", 32): "1?continuado|Por ser o objeto de natureza contínua, a vigência poderá ser prorrogada, desde que demonstradas a vantajosidade para a Administração, a disponibilidade orçamentária e o atendimento dos requisitos do art. 107 da Lei nº 14.133/2021.",
+               ("A", 35): [">|execucao", "1?!tem.execucao|O prazo, o local e as condições de entrega ou de execução são os do Termo de Referência."], ("A", 81): [x.replace("2", "1", 1) if x[0] == "2" else x for x in SUBCONTRATACAO],
+               ("A", 83): "1|O valor total da contratação é de R$ ________________, conforme a proposta vencedora e os preços unitários da tabela da cláusula do objeto, limitado ao valor estimado no Edital, de {valor_total}.",
+               ("A", 86): [">|pagamento", "1?!tem.pagamento|O recebimento, a liquidação e o pagamento seguem as condições do Termo de Referência.", PAGAMENTO[2]],
+               ("A", 128): "1|Os valores deste contrato poderão ser reajustados depois do interregno mínimo de um ano, contado da data-base do orçamento estimado, que é {data_base}, conforme o art. 92, § 3º, da Lei nº 14.133/2021.",
+               ("A", 129): "1|O reajuste será feito pelo {indice}, que poderá ser modificado, na renovação, por outro índice mais vantajoso para a Administração Pública do Município, em obediência ao princípio da supremacia do interesse público, conforme o Decreto Municipal nº 299/2006, com a redação do Decreto Municipal nº 1.936/2020.",
+               ("A", 135): ["1|O reajuste será realizado por apostilamento.", "1?dedicacao|" + REAJUSTE[2].split("|", 1)[1], "1|O pedido de restabelecimento do equilíbrio econômico-financeiro será respondido em até 90 (noventa) dias."],
+               ("A", 137): [">|obrigacoes_do_contratante", "1?!tem.obrigacoes_do_contratante|São obrigações do contratante as previstas no Termo de Referência e no Edital."],
+               ("A", 150): [">|obrigacoes_do_contratado", "1?!tem.obrigacoes_do_contratado|São obrigações do contratado as previstas no Termo de Referência e no Edital.",
+                            "1?!tr_habilitacao|O contratado manterá, durante toda a execução do contrato, as condições de habilitação e de qualificação exigidas na licitação.",
+                            "1?!tr_reserva|O contratado cumprirá, durante toda a execução do contrato, a reserva de cargos prevista em lei para pessoa com deficiência, para reabilitado da Previdência Social e para aprendiz."],
+               ("A", 165): "2|Gestor do contrato: {gestor}.", ("A", 167): "2|Fiscal do contrato: {fiscal}.", ("A", 171): GARANTIA,
+               ("A", 174): ["1|As infrações, as sanções e o procedimento de apuração são os da seção “Sanções administrativas” do Edital, dos arts. 155 a 163 da Lei nº 14.133/2021 e do Decreto Municipal nº 1.998/2026.", "1|As multas são as seguintes:", *[x.replace("3", "2", 1) if x[0] == "3" else x for x in MULTAS]],
+               ("A", 235): ["a|ficará ele constituído em mora, sendo-lhe aplicáveis as respectivas sanções administrativas; e", "a|poderá a Administração optar pela extinção do contrato e, nesse caso, adotará as medidas admitidas em lei para a continuidade da execução contratual."],
+               ("A", 251): "1|As despesas decorrentes desta contratação estão programadas em dotação orçamentária própria, prevista no orçamento do Município: {dotacao}.",
+               ("A", 271): [".|Contagem, ____ de ________________ de ________.", ".|CONTRATANTE: ________________", ".|CONTRATADA: ________________"]},
+}
+LICITACAO["consertos"] = [(r"A contratação será atendida pela seguinte Natureza da Despesa:.*", "A dotação orçamentária é indicada antes de cada contratação."), (r"qual seja, \d\d/\d\d/\d{4}", "que é {data_base}"),
+                          (r"Constituição Federal de 1998", "Constituição Federal de 1988"), (r"devassálo", "devassá-lo")]
+FAMILIAS = {"pregao_licitacao": LICITACAO, "pregao_saude": SAUDE, "concorrencia_obras": OBRAS, "minuta_pregao": MINUTA}
