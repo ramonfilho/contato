@@ -59,7 +59,8 @@ OLHA = r"""(raiz) => {
   caixas.forEach(([a, r], i) => caixas.slice(i + 1).forEach(([b, s]) => { if (a.contains(b) || b.contains(a)) return;
     if (Math.min(r.right, s.right) - Math.max(r.left, s.left) > 3 && Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top) > 3) ruim.push('um por cima do outro: ' + nome(a) + ' e ' + nome(b)); }));
   return [...new Set(ruim)]; }"""
-LIMPA = "() => { try { const l = sessionStorage.getItem('ui:lugares'); localStorage.clear(); sessionStorage.clear(); if (l) sessionStorage.setItem('ui:lugares', l); } catch (e) { /* sem guarda */ } }"
+# cada clique acontece numa aba nova: nada do clique anterior sobra nela, nem rascunho nem troca de página pela metade
+LIMPA = "try { if (!sessionStorage.getItem('prova')) { localStorage.clear(); sessionStorage.setItem('prova', '1'); } } catch (e) { /* o navegador não guarda nada */ }"
 
 
 def sem_acento(texto: str) -> str:
@@ -92,19 +93,24 @@ def escolhidas(todas: list[dict], pedido: str | None, mensagem: str) -> list[dic
 class Prova:
     def __init__(self, casa, navegador, motor: str, largura: int, saida: Path) -> None:
         self.casa, self.navegador, self.motor, self.largura, self.saida = casa, navegador, motor, largura, saida
-        self.abas, self.erros, self.defeitos, self.cliques = {}, [], [], 0
+        self.gente, self.pg, self.erros, self.defeitos, self.cliques = {}, None, [], [], 0
 
     def aba(self, perfil: str):
-        if perfil not in self.abas:
+        """Uma aba nova da pessoa deste perfil, que já entrou no sistema. A aba do clique anterior se fecha."""
+        if self.pg:
+            self.pg.close()
+        novo = perfil not in self.gente
+        if novo:
             contexto = self.navegador.new_context(locale="pt-BR", timezone_id="America/Sao_Paulo", viewport={"width": self.largura, "height": 844 if self.largura < 500 else 900})
-            pg = contexto.new_page()
-            pg.set_default_timeout(12_000)
-            pg.on("pageerror", lambda e: self.erros.append(f"erro no código da página: {str(e)[:200]}"))
-            pg.on("dialog", lambda d: d.accept())
-            self.abas[perfil] = pg
-            if perfil != "ninguem":
-                self.entra(pg, perfil)
-        return self.abas[perfil]
+            contexto.set_default_timeout(20_000)
+            contexto.add_init_script(LIMPA)
+            self.gente[perfil] = contexto
+        self.pg = self.gente[perfil].new_page()
+        self.pg.on("pageerror", lambda e: self.erros.append(f"erro no código da página: {str(e)[:200]}"))
+        self.pg.on("dialog", lambda d: d.accept())
+        if novo and perfil != "ninguem":
+            self.entra(self.pg, perfil)
+        return self.pg
 
     def entra(self, pg, perfil: str) -> None:
         from casa import SENHA
@@ -134,15 +140,8 @@ class Prova:
         else:
             raise ValueError(f"passo que a prova não conhece: {passo}")
 
-    def abre(self, pg, tela: dict) -> None:
-        for _ in range(6):                              # a troca de página que o clique anterior começou acaba antes
-            try:
-                pg.wait_for_timeout(120)
-                pg.wait_for_load_state()
-                pg.evaluate(LIMPA) if pg.url.startswith("http") else None
-                break
-            except Exception:  # noqa: BLE001 - a página trocou no meio
-                pg.wait_for_timeout(200)
+    def abre(self, tela: dict):
+        pg = self.aba(tela["perfil"])
         self.casa.volta_ao_comeco()
         pg.goto(self.casa.raiz + tela["endereco"])
         if "/entrar" in pg.url and tela["perfil"] != "ninguem":      # o clique anterior foi em Sair
@@ -151,6 +150,7 @@ class Prova:
         pg.wait_for_timeout(120)
         for passo in tela["passos"]:
             self.passo(pg, passo)
+        return pg
 
     def clica(self, pg, n: int, rotulo: str) -> str:
         """O que há de errado com este clique, ou vazio."""
@@ -186,9 +186,9 @@ class Prova:
         return f"não responde: {rotulo}"
 
     def prova(self, tela: dict) -> None:
-        pg, achados = self.aba(tela["perfil"]), []
+        achados = []
         try:
-            self.abre(pg, tela)
+            pg = self.abre(tela)
             achados += pg.evaluate(OLHA, tela["onde"])
             nome = re.sub(r"[^a-z0-9]+", "-", sem_acento(tela["nome"])).strip("-")
             pg.screenshot(path=self.saida / f"{self.motor}_{self.largura}_{nome}.png", full_page=True)
@@ -197,7 +197,7 @@ class Prova:
                 if desligado:                           # o botão desligado diz isso na própria aparência
                     continue
                 if suja:
-                    self.abre(pg, tela)
+                    pg = self.abre(tela)
                     pg.evaluate(MARCA, tela["onde"])
                 suja = not rotulo.startswith(("input", "textarea", "select", "label"))      # quem só recebe o cursor não muda a tela, e ela não precisa abrir de novo
                 try:
@@ -205,8 +205,9 @@ class Prova:
                 except Exception as erro:  # noqa: BLE001 - o que quebrou vira linha da lista, e a prova segue
                     achados.append(f"o clique quebrou em {rotulo}: {str(erro).splitlines()[0][:160]}")
                     suja = True
-                for outra in pg.context.pages[1:]:
-                    outra.close()
+                for outra in pg.context.pages:
+                    if outra != pg:
+                        outra.close()
                 if not suja:
                     pg.keyboard.press("Escape")
         except Exception as erro:  # noqa: BLE001
