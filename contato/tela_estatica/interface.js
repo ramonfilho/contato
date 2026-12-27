@@ -574,12 +574,23 @@
 
   const ICONE_DO_TIPO = { certo: 'certo', erro: 'erro', atencao: 'atencao', info: 'info' };
   let casaDosAvisos = null;
+  // Fechado pelo teclado, o aviso devolve o cursor ao lugar em que a pessoa estava antes de entrar nele, ou ao conteúdo da página. Sem isso o Tab seguinte recomeçava no alto, a 27 paradas dali.
+  function fechaAviso(el) {
+    const dentro = el.contains(document.activeElement), volta = el.uiDeOnde;
+    el.remove();
+    const alvo = volta && volta.isConnected && volta.getClientRects().length ? volta : $('main');
+    if (!dentro || !alvo) return;
+    if (alvo !== volta && !alvo.hasAttribute('tabindex')) alvo.setAttribute('tabindex', '-1');
+    alvo.focus({ preventScroll: alvo !== volta });
+  }
+  const guardaDeOnde = (el) => el.addEventListener('focusin', (e) => { if (e.relatedTarget && !el.contains(e.relatedTarget)) el.uiDeOnde = e.relatedTarget; });
   function avisoQueSome(filhos, tempo) {
     if (!casaDosAvisos) { casaDosAvisos = cria('div', { class: 'ui-avisos' }); }
     if (!casaDosAvisos.isConnected) document.body.append(casaDosAvisos);
     const caixa = cria('div', { class: 'ui-aviso', 'data-tipo': 'certo' }, icone('certo'), cria('div', { class: 'ui-aviso-texto' }, ...filhos));
     let resta = tempo || tempos.aviso, desde = Date.now(), t = null;
-    const some = () => { clearTimeout(t); caixa.remove(); };
+    const some = () => { clearTimeout(t); fechaAviso(caixa); };
+    guardaDeOnde(caixa);
     const anda = () => { desde = Date.now(); clearTimeout(t); t = setTimeout(some, resta); };
     const para = () => { clearTimeout(t); resta = Math.max(1500, resta - (Date.now() - desde)); };
     caixa.append(cria('button', { type: 'button', class: 'ui-fecha', 'aria-label': textos.fechar, click: some }, icone('x')));
@@ -624,7 +635,8 @@
     el.classList.add('ui-faixa');
     if (!el.hasAttribute('role')) el.setAttribute('role', tipo === 'erro' ? 'alert' : 'status');
     const corpo = cria('div', { class: 'ui-aviso-texto' }, ...Array.from(el.childNodes));
-    el.append(icone(ICONE_DO_TIPO[tipo] || 'info'), corpo, cria('button', { type: 'button', class: 'ui-fecha', 'aria-label': textos.fechar, click: () => el.remove() }, icone('x')));
+    el.append(icone(ICONE_DO_TIPO[tipo] || 'info'), corpo, cria('button', { type: 'button', class: 'ui-fecha', 'aria-label': textos.fechar, click: () => fechaAviso(el) }, icone('x')));
+    guardaDeOnde(el);
   }
 
   // ------------------------------------------------------------------------------------------------ formulários: erro no campo e resumo (14, 15)

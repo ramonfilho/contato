@@ -447,6 +447,22 @@ def test_o_cursor_ja_esta_no_primeiro_campo_quando_a_pagina_acaba_de_carregar(ca
     assert p.pg.evaluate(chega, '<form data-ui-primeiro-campo><label for="b1">A</label><input id="b1"><label for="b2">B</label><input id="b2" data-ui-erro="Escreva o nome."></form>') == "b2"
 
 
+@pytest.mark.parametrize("tipo", ["certo", "erro"])      # o que some sozinho, no pé da janela, e a faixa que fica no alto da página
+def test_fechar_o_aviso_pelo_teclado_devolve_o_cursor_ao_lugar(casa, navegador, tipo):  # noqa: F811
+    """27/12/2026: o cursor sumia com o aviso, e quem não usa o mouse recomeçava do alto da página."""
+    p = Pessoa(casa, navegador)
+    p.abrir("/pedido")
+    for antes, depois in (("#t_1", "t_1"), (None, "conteudo")):
+        p.pg.evaluate("tipo => { document.activeElement.blur(); UI.aviso('Gravado.', { tipo, tempo: 60000 }); }", tipo)
+        if antes:
+            p.pg.locator(antes).focus()
+        fechar = p.pg.locator("main .ui-faixa .ui-fecha, .ui-aviso .ui-fecha").first
+        fechar.focus()
+        p.pg.keyboard.press("Enter")
+        expect(fechar).to_have_count(0)
+        assert p.pg.evaluate("document.activeElement.id") == depois
+
+
 def test_da_entrada_ao_pedido_aberto_so_com_o_teclado(casa, navegador, con):  # noqa: F811
     p = Pessoa(casa, navegador, entra=False)
     p.abrir("/entrar")
