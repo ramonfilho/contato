@@ -16,13 +16,14 @@ import json
 import re
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 
-from contato import documentos_do_processo, modelo, nuvem
+from contato import documentos_do_processo, juiz_da_base_de_leitura, modelo, nuvem
 from contato import gasto_da_chave as gasto
 from contato import tela_do_documento as documento
 from contato import tela_do_piloto as tela
@@ -54,6 +55,11 @@ class Nuvem:
             return b"", False
         assert funcao == BANCO and tipo == "RequestResponse"
         return json.dumps(compras_banco.handler(json.loads(corpo)), default=float).encode(), False
+
+    @property
+    def escritas(self):
+        """As rodadas que escrevem documento. A do preparo, que sai quando o pedido abre, não escreve nenhum."""
+        return [r for r in self.rodadas if r.pedido["op"] == "redator.escrever"]
 
     def _rodar(self, rodada):
         self.aqui.rodada = rodada
@@ -148,6 +154,7 @@ def casa(quem, monkeypatch):  # noqa: F811
     for alvo, nome, valor in ((compras_banco, "_abrir", copias.abrir), (compras_banco, "_soltar", copias.soltar), (nuvem, "_invocar_leve", aws.invocar), (nuvem, "cliente", aws.cliente),
                               (nuvem, "ler_parametro", lambda nome, decifrar=False: aws.chave if (nome, decifrar) == (COFRE, True) else None), (na_nuvem, "Banco", aws.banco_da_rodada),
                               (modelo, "URL_API", f"http://127.0.0.1:{mentira.servidor.server_port}"),
+                              (juiz_da_base_de_leitura, "URL", "http://127.0.0.1:9/v1/messages"),          # o julgamento dos preços do preparo não sai para a rede
                               # os tempos da nuvem, encurtados: a vez de quem morreu vence em 90 s, e a página chama de novo depois de 120 s sem notícia
                               (na_nuvem, "VALIDADE_DA_VEZ_S", 3), (na_nuvem, "RENOVA_A_CADA_S", 0.5), (na_nuvem, "ESPIA_A_CADA_S", 1.1), (documentos_do_processo, "PARADO_DEPOIS_DE_S", 4)):
         monkeypatch.setattr(alvo, nome, valor)
@@ -227,19 +234,25 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
     compra = int(re.search(r"processo=(\d+)", destino)[1])
     saude.aperta("/compras-parecidas", f"processo={compra}", "Escrever sem modelo")
 
+    # o pedido abriu, e a pesquisa do objeto e os preços já se preparam sozinhos, numa rodada que não escreve documento
+    assert [r.pedido["op"] for r in aws.rodadas] == ["redator.preparar"]
+    aws.rodadas[0].fio.join(60)
+    assert aws.rodadas[0].saida["situacao"] == "preparado" and not aws.escritas
+    ja = len(mentira.pedidos)
+
     # 1- o estudo técnico: dois cliques ao mesmo tempo, o modelo falha três vezes, e a função morre no meio sem avisar. Ninguém aperta mais nada
     def morre_no_meio():
-        if lidas_pelo_modelo(0) > 3 and len(aws.rodadas) == 1:
-            aws.rodadas[0].morta = True
-    mentira.falhas, mentira.sempre = {2: "429", 4: "corta", 6: "erro_no_meio"}, morre_no_meio
+        if lidas_pelo_modelo(0) > 3 and len(aws.escritas) == 1:
+            aws.escritas[0].morta = True
+    mentira.falhas, mentira.sempre = {ja + 2: "429", ja + 4: "corta", ja + 6: "erro_no_meio"}, morre_no_meio
     assert len(set(_juntos(*[lambda: saude.aperta("/documento", f"processo={compra}&tipo=estudo_tecnico", "Escrever o estudo técnico")] * 2))) == 1
-    assert len(aws.rodadas) == 1
-    while not aws.rodadas[0].morta:
+    assert len(aws.escritas) == 1
+    while not aws.escritas[0].morta:
         time.sleep(0.05)
     time.sleep(0.5)                                      # o que já estava a caminho do banco chega
     antes, partida = _prontas(casa, compra, "estudo_tecnico"), len(mentira.pedidos)
     saude.acompanha(compra, "estudo_tecnico")
-    assert aws.rodadas[0].saida is None and len(aws.rodadas) > 1 and _nada_escrito_duas_vezes(casa, compra, "estudo_tecnico", antes, partida)
+    assert aws.escritas[0].saida is None and len(aws.escritas) > 1 and _nada_escrito_duas_vezes(casa, compra, "estudo_tecnico", antes, partida)
     assert mentira.decisoes() == 1                       # a rodada que retomou usa a ficha guardada, e não decide outra vez
 
     # a pessoa corrige o prazo do contrato no estudo: a página diz que os próximos já saem com ele
@@ -247,15 +260,16 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
     pagina = corrige(saude, casa, compra, "estudo_tecnico", "será de 12 meses", "será de 18 meses")
     assert "Os próximos documentos já saem com o que você mudou (vigência do contrato)." in pagina and "ficou diferente" not in pagina
     envia_e_aprova(casa, compra, "estudo_tecnico")
-    com_precos(casa.ids["saude"], compra)
+    do_estudo = textos(casa, compra, "estudo_tecnico")
+    com_precos(casa.ids["saude"], compra)                # três empresas respondem 100, 110 e 120, depois do estudo aprovado
     envia_e_aprova(casa, compra, None)
 
     # 2- o termo de referência: o crédito da conta acaba no meio, e a chave da outra conta entra no cofre
     partida = len(mentira.pedidos)
     mentira.sempre = lambda: mentira.sem_credito.add(CHAVE) if lidas_pelo_modelo(partida) > 2 else None
     saude.aperta("/documento", f"processo={compra}&tipo=termo_de_referencia", "Escrever o termo de referência")
-    aws.rodadas[-1].fio.join(30)
-    assert aws.rodadas[-1].saida["situacao"] == "sem_credito" and aws.rodadas[-1].saida["avisou"] is True
+    aws.escritas[-1].fio.join(30)
+    assert aws.escritas[-1].saida["situacao"] == "sem_credito" and aws.escritas[-1].saida["avisou"] is True
     antes, partida = _prontas(casa, compra, "termo_de_referencia"), len(mentira.pedidos)
     assert "O sistema está escrevendo." in saude.ve("/documento", f"processo={compra}&tipo=termo_de_referencia")
     aws.chave, aws.versao, mentira.chave = CHAVE_NOVA, 2, CHAVE_NOVA                             # é o que o comando da troca faz: grava no cofre, confere e manda continuar
@@ -265,6 +279,8 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
     assert _nada_escrito_duas_vezes(casa, compra, "termo_de_referencia", antes, partida)
     termo = textos(casa, compra, "termo_de_referencia")
     assert mentira.decisoes() == 1 and "A vigência do contrato será de 18 meses" in termo and "12 meses" not in termo
+    # o valor do termo é o das empresas (2 x 110), com a origem escrita, e o estudo aprovado não mudou
+    assert "é de R$ 220,00" in termo and "entre os preços que a pesquisa usou: 3 orçamentos de empresas." in termo and textos(casa, compra, "estudo_tecnico") == do_estudo
     envia_e_aprova(casa, compra, "termo_de_referencia")
 
     # a requisição e a resposta do orçamento têm página própria em outra frente: aqui elas só precisam existir para a compra andar
@@ -274,10 +290,10 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
         assert andar(casa.ids[quem_faz], compra, "requisicao", acao, por)["feito"] is True
 
     # 3- o edital e a minuta: dois cliques ao mesmo tempo, os dois escritos juntos, com o modelo fora do ar na primeira resposta de cada um
-    partida, chamadas = len(aws.rodadas), len(mentira.pedidos)
+    partida, chamadas = len(aws.escritas), len(mentira.pedidos)
     mentira.falhas, mentira.sempre = {chamadas + 1: "529", chamadas + 2: "demora"}, lambda: None
     _juntos(*[lambda: central.aperta("/documento", f"processo={compra}&tipo=edital", "Escrever o edital e a minuta")] * 2)
-    assert sorted(r.pedido["tipo"] for r in aws.rodadas[partida:]) == ["edital", "minuta_do_contrato"]
+    assert sorted(r.pedido["tipo"] for r in aws.escritas[partida:]) == ["edital", "minuta_do_contrato"]
     for tipo in ("edital", "minuta_do_contrato"):
         central.acompanha(compra, tipo)
 
@@ -338,8 +354,10 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
         assert d["documento"]["estado"] == "pronto" and d["documento"]["versao"] == 1 and len(d["partes"]) > 5, tipo
         assert all(p["estado"] == "pronta" and (p["texto"] or p["quadros"]) for p in d["partes"]), tipo
         assert ("Escrito em " if tipo in ("edital", "minuta_do_contrato") else "Aprovado por ") in getattr(casa, de_quem).ve("/documento", f"processo={compra}&tipo={tipo}"), tipo
-    custos = {l["documento"]: float(l["custo_usd"]) for l in certo("chamadas_de_ia.relatorio")["por_linha"]}
-    assert len(custos) == 4 and all(custo > 0 for custo in custos.values()), custos
+    custos = Counter()                                   # um documento tem uma linha por modelo e por serviço, e o julgamento dos preços sem rede custa zero
+    for l in certo("chamadas_de_ia.relatorio")["por_linha"]:
+        custos[l["documento"]] += float(l["custo_usd"])
+    assert len(custos) == 5 and f"Preparo do pedido da compra {compra}" in custos and all(custo > 0 for custo in custos.values()), custos
     assert certo("documento.parados") == [] and not aws.erros and [a for a in aws.emails if "parou de pagar" not in a] == [] and len(aws.emails) == 1
     achou = [(quem_leu, rota, consulta, m[0]) for quem_leu, rota, consulta, corpo in casa.lidas if (m := PEDE_PARA_A_PESSOA.search(re.sub(r"<(script|style).*?</\1>|<[^>]+>", " ", corpo, flags=re.S)))]
     assert achou == [] and CHAVE not in "".join(capsys.readouterr()) and CHAVE_NOVA not in "".join(corpo for *_, corpo in casa.lidas)

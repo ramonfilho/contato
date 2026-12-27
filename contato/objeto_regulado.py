@@ -19,7 +19,7 @@ from typing import Any
 
 from contato.redator_conferencia import simples
 
-TABELA = Path(__file__).with_name("dados") / "objetos_regulados.json"
+TABELA = Path(__file__).parent / "dados" / "objetos_regulados.json"
 ATE_ASSINAR = dt.timedelta(days=60)      # do pedido à assinatura: a regra que vale é a do dia do contrato
 REQUISITOS = 18
 _MESMO_ASSUNTO = {"registro", "autorizacao", "licenca", "acreditacao", "inspecao", "situacao", "seguro", "condutor", "vistoria", "inscricao", "certificado"}

@@ -119,3 +119,12 @@ def test_o_que_ninguem_confirmou_nunca_sai_como_certo():
     # o plano de outro ano não prova que a compra está fora do plano deste
     de_antes = compra(rt.MATERIAL, pedido={"linha_do_plano": {"numero": "10", "ano": 2026, "secretaria": "Secretaria Municipal de Meio Ambiente", "classe": "Ração", "valor": 1000.0}})
     assert "é indicada na requisição" in rt.plano(de_antes)[0] and "não consta do" not in rt.plano(de_antes)[0] and "FALTA" not in rt.plano(de_antes)[0]
+
+
+def test_o_termo_diz_de_onde_veio_o_valor():
+    def frase(*itens):
+        return rt._de_onde_veio_o_valor({"itens": [dict(zip(("publicos", "empresas"), i)) for i in itens]})
+    assert frase((0, 3)) == "O valor é o do meio (mediana) entre os preços que a pesquisa usou: 3 orçamentos de empresas. "
+    assert frase((5, 1)).endswith("usou: 5 preços públicos e 1 orçamento de empresa. ") and frase((1, 0)).endswith("usou: 1 preço público. ")
+    assert frase((4, 0), (0, 3)) == "O valor de cada item é o do meio (mediana) entre os preços que a pesquisa usou: 4 preços públicos e 3 orçamentos de empresas. "
+    assert frase((None, None)) == frase() == rt._de_onde_veio_o_valor({}) == ""       # o resumo sem a conta não ganha origem inventada

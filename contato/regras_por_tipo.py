@@ -26,7 +26,7 @@ from contato.redator_conferencia import simples
 
 MATERIAL, SERVICO, MAO_DE_OBRA, LOCACAO, OBRA = "material", "servico", "mao_de_obra", "locacao", "obra"
 TIPOS = (MATERIAL, SERVICO, MAO_DE_OBRA, LOCACAO)
-DADOS = Path(__file__).with_name("dados") / "texto_por_tipo_de_compra.json"
+DADOS = Path(__file__).parent / "dados" / "texto_por_tipo_de_compra.json"
 DO_PROGRAMA = {"estudo_tecnico": ("alinhamento_ao_plano_anual", "orcamento", "gestao_e_fiscalizacao"),
                "termo_de_referencia": ("garantia_do_objeto", "gestao_e_fiscalizacao", "medicao_e_pagamento", "condicoes_gerais", "sancoes", "valor_estimado", "orcamento")}
 DECRETO_DAS_MULTAS = "Decreto municipal 1.998/2026"
@@ -364,6 +364,16 @@ def _sancoes(tipo: str, r: Mapping[str, Mapping[str, Any]]) -> tuple[list[str], 
             "A multa é descontada do pagamento devido ou da garantia da contratação, quando houver, ou paga ao erário (art. 56 do decreto). Nenhuma sanção dispensa a reparação integral do dano."], [quadro]
 
 
+def _de_onde_veio_o_valor(precos: Mapping[str, Any]) -> str:
+    """A origem do valor do termo: quantos preços públicos e quantos orçamentos de empresa a pesquisa usou. Sem essa conta no resumo, a frase não sai."""
+    itens = precos.get("itens") or []
+    publicos, empresas = (sum(i.get(k) or 0 for i in itens) for k in ("publicos", "empresas"))
+    usados = [f"{n} {um if n == 1 else varios}" for n, um, varios in ((publicos, "preço público", "preços públicos"), (empresas, "orçamento de empresa", "orçamentos de empresas")) if n]
+    if not usados:
+        return ""
+    return f"O valor {'é' if len(itens) == 1 else 'de cada item é'} o do meio (mediana) entre os preços que a pesquisa usou: {' e '.join(usados)}. "
+
+
 def parte_pronta(documento: str, chave: str, compra: Mapping[str, Any], natureza: str, ficha: Mapping[str, Any]) -> dict[str, Any] | None:
     """{"texto", "quadros", "avisos"} da parte que não precisa do modelo, ou None quando ela é do modelo."""
     tipo = tipo_da_compra(compra, natureza)
@@ -393,6 +403,7 @@ def parte_pronta(documento: str, chave: str, compra: Mapping[str, Any], natureza
     elif chave == "valor_estimado":
         total = (compra.get("precos") or {}).get("total")
         textos = [(f"O valor estimado da contratação é de {regras_do_edital.reais(float(total))}, " if total else "O valor estimado da contratação é ") + "formado pela pesquisa de preços do art. 23 da Lei nº 14.133/2021. "
+                  + _de_onde_veio_o_valor(compra.get("precos") or {}) +
                   "Os preços unitários, a memória de cálculo, os parâmetros e os documentos que dão suporte ao valor estão na pesquisa, que acompanha este termo."]
     else:           # as condições gerais do modelo da Saúde, que não tem parte de pagamento
         textos = ["DO PRAZO DE VIGÊNCIA", f"{r['vigencia']['texto']} {r['prorrogacao']['texto']}", "DA MEDIÇÃO E DO PAGAMENTO", *da("medicao"), *da("pagamento"), *da("reajuste"), "DAS VEDAÇÕES",
