@@ -2,118 +2,118 @@
  "decreto-1365-2024-art-22-paru-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "decreto-1365-2024-art-24-caput-contrato": {
   "palavras": [],
   "fora": {
-   "pregao": "não é leilão de bens inservíveis"
+   "pregao": "só vale no leilão, que é para vender bem"
   }
  },
  "decreto-1365-2024-art-24-paru-fornecedor-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "decreto-1365-2024-art-3-par1-iii-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "decreto-1365-2024-art-5-caput-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "decreto-1365-2024-art-6-i-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "decreto-1365-2024-art-6-ii-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "decreto-1365-2024-art-6-iii-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "decreto-1365-2024-art-6-iv-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "decreto-1365-2024-art-6-par2-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "decreto-1365-2024-art-6-v-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "decreto-1365-2024-art-6-vi-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "decreto-1365-2024-art-6-vii-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "decreto-1365-2024-art-6-viii-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "decreto-1365-2024-art-8-par1-i-fornecedor-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "decreto-1365-2024-art-8-par1-ii-fornecedor-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "decreto-1365-2024-art-8-par1-iii-fornecedor-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
@@ -146,13 +146,13 @@
  "decreto-1998-2026-art-7-par3-contrato": {
   "palavras": [],
   "fora": {
-   "pregao": "contrato não é de valor irrisório"
+   "pregao": "a compra do sistema tem valor estimado"
   }
  },
  "decreto-1998-2026-art-7-par3-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "contrato não é de valor irrisório",
+   "pregao": "a compra do sistema tem valor estimado",
    "obras": "contrato não é de valor irrisório"
   }
  },
@@ -183,16 +183,21 @@
  "decreto-826-2023-art-9-caput-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "orçamento estimado não é sigiloso",
+   "pregao": "o edital de Contagem publica o valor estimado e a tabela das quantidades",
    "obras": "orçamento não sigiloso; maior desconto e engenharia"
   }
  },
  "decreto-846-2023-art-10-caput-edital": {
-  "palavras": [],
+  "palavras": [
+   {
+    "t": "o preço unitário de cada item não poderá passar do preço unitário estimado para ele",
+    "se": "!obra"
+   }
+  ],
   "fora": {
-   "pregao": "julgamento por item, não por grupo",
    "obras": "julgamento não é por grupo de itens"
-  }
+  },
+  "no_pregao": "rp+!por_item"
  },
  "decreto-846-2023-art-16-i-edital": {
   "palavras": [
@@ -337,13 +342,15 @@
  "decreto-846-2023-art-16-xiv-edital": {
   "palavras": [
    {
-    "t": "contratação de mais de uma empresa para a execução do mesmo serviço",
-    "se": "rp"
+    "re": "mais de uma empresa para a execucao d[eo] (?:um )?mesmo servico",
+    "em": [
+     "registro_de_precos",
+     "ata_de_registro_de_precos"
+    ],
+    "se": "!obra"
    }
   ],
-  "fora": {
-   "pregao": "registro de preços não é de serviços"
-  }
+  "no_pregao": "rp+servico"
  },
  "decreto-846-2023-art-20-caput-edital": {
   "palavras": [
@@ -368,124 +375,125 @@
     "se": ""
    },
    {
-    "t": "contados da data de assinatura de cada instrumento contratual",
+    "t": "contado da data de assinatura de cada instrumento contratual",
     "se": ""
    },
    {
     "t": "Os Contratos decorrentes da Ata terão seu prazo de execução e vigência definidos",
     "se": "rp"
    }
-  ]
+  ],
+  "no_pregao": "rp"
  },
  "decreto-846-2023-art-9-paru-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "total a ser comprado está indicado",
+   "pregao": "o pedido do sistema sempre traz a quantidade total de cada item",
    "obras": "registro de preços com valor total indicado"
   }
  },
  "decreto-855-2023-art-10-caput-declaracoes-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é credenciamento",
+   "pregao": "só vale no credenciamento, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é credenciamento"
   }
  },
  "decreto-855-2023-art-10-caput-habilitacao-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é credenciamento",
+   "pregao": "só vale no credenciamento, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é credenciamento"
   }
  },
  "decreto-855-2023-art-10-caput-minuta-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é credenciamento",
+   "pregao": "só vale no credenciamento, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é credenciamento"
   }
  },
  "decreto-855-2023-art-10-caput-qualificacao-tecnica-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é credenciamento",
+   "pregao": "só vale no credenciamento, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é credenciamento"
   }
  },
  "decreto-855-2023-art-10-caput-regras-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é credenciamento",
+   "pregao": "só vale no credenciamento, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é credenciamento"
   }
  },
  "decreto-855-2023-art-10-caput-valores-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é credenciamento",
+   "pregao": "só vale no credenciamento, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é credenciamento"
   }
  },
  "decreto-855-2023-art-24-caput-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é credenciamento",
+   "pregao": "só vale no credenciamento, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é credenciamento"
   }
  },
  "decreto-855-2023-art-25-caput-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é credenciamento",
+   "pregao": "só vale no credenciamento, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é credenciamento"
   }
  },
  "decreto-855-2023-art-31-paru-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é credenciamento",
+   "pregao": "só vale no credenciamento, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é credenciamento"
   }
  },
  "decreto-855-2023-art-32-caput-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é credenciamento",
+   "pregao": "só vale no credenciamento, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é credenciamento"
   }
  },
  "decreto-855-2023-art-33-paru-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é credenciamento",
+   "pregao": "só vale no credenciamento, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é credenciamento"
   }
  },
  "decreto-855-2023-art-41-caput-fornecedor-ficha-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é credenciamento em mercados fluidos",
+   "pregao": "só vale no credenciamento, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é credenciamento em mercados fluidos"
   }
  },
  "decreto-855-2023-art-41-caput-fornecedor-menor-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é credenciamento em mercados fluidos",
+   "pregao": "só vale no credenciamento, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é credenciamento em mercados fluidos"
   }
  },
  "decreto-855-2023-art-41-caput-fornecedor-pedido-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é credenciamento em mercados fluidos",
+   "pregao": "só vale no credenciamento, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é credenciamento em mercados fluidos"
   }
  },
  "decreto-902-2023-art-10-paru-fornecedor-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é obra em contratação integrada",
+   "pregao": "só vale em obra e serviço de engenharia, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é contratação integrada ou semi-integrada"
   }
  },
@@ -497,7 +505,7 @@
    }
   ],
   "fora": {
-   "pregao": "não é obra nem serviço de engenharia"
+   "pregao": "só vale em obra e serviço de engenharia, que o sistema não monta (contato/edital.py, o_que_nao_faz)"
   }
  },
  "decreto-902-2023-art-15-caput-edital": {
@@ -508,13 +516,13 @@
    }
   ],
   "fora": {
-   "pregao": "não é obra nem serviço de engenharia"
+   "pregao": "só vale em obra e serviço de engenharia, que o sistema não monta (contato/edital.py, o_que_nao_faz)"
   }
  },
  "decreto-902-2023-art-15-par1-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é obra nem serviço de engenharia",
+   "pregao": "só vale em obra e serviço de engenharia, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "regime de empreitada por preços unitários"
   }
  },
@@ -526,7 +534,7 @@
    }
   ],
   "fora": {
-   "pregao": "não é obra nem serviço de engenharia"
+   "pregao": "só vale em obra e serviço de engenharia, que o sistema não monta (contato/edital.py, o_que_nao_faz)"
   }
  },
  "decreto-902-2023-art-15-par4-edital": {
@@ -537,7 +545,7 @@
    }
   ],
   "fora": {
-   "pregao": "não é obra nem serviço de engenharia"
+   "pregao": "só vale em obra e serviço de engenharia, que o sistema não monta (contato/edital.py, o_que_nao_faz)"
   }
  },
  "decreto-902-2023-art-19-caput-edital": {
@@ -548,7 +556,7 @@
    }
   ],
   "fora": {
-   "pregao": "não é obra nem serviço de engenharia"
+   "pregao": "só vale em obra e serviço de engenharia, que o sistema não monta (contato/edital.py, o_que_nao_faz)"
   }
  },
  "decreto-973-2023-art-10-caput-edital": {
@@ -571,7 +579,7 @@
    }
   ],
   "fora": {
-   "pregao": "julgamento por menor preço, não maior desconto"
+   "pregao": "o sistema só monta pregão de menor preço, e recusa o maior desconto (contato/edital.py, o_que_nao_faz)"
   }
  },
  "decreto-973-2023-art-12-v-julgamento-edital": {
@@ -597,7 +605,7 @@
  "decreto-973-2023-art-13-caput-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "orçamento estimado não é sigiloso",
+   "pregao": "o edital de Contagem publica o valor estimado e a tabela das quantidades",
    "obras": "orçamento estimado não é sigiloso"
   }
  },
@@ -609,7 +617,7 @@
    }
   ],
   "fora": {
-   "pregao": "julgamento por menor preço, não maior desconto"
+   "pregao": "o sistema só monta pregão de menor preço, e recusa o maior desconto (contato/edital.py, o_que_nao_faz)"
   }
  },
  "decreto-973-2023-art-17-caput-edital": {
@@ -661,11 +669,16 @@
   ]
  },
  "decreto-973-2023-art-30-par1-edital": {
-  "palavras": [],
+  "palavras": [
+   {
+    "t": "apresentará a amostra, ou se submeterá ao exame de conformidade ou à prova de conceito",
+    "se": "!obra"
+   }
+  ],
   "fora": {
-   "pregao": "edital não pede amostra nem prova de conceito",
    "obras": "não há amostra nem prova de conceito"
-  }
+  },
+  "no_pregao": "amostra"
  },
  "decreto-973-2023-art-30-par2-edital": {
   "palavras": [
@@ -686,13 +699,11 @@
  "decreto-973-2023-art-32-caput-fornecedor-edital": {
   "palavras": [
    {
-    "t": "Planilha de Orçamento, conforme ANEXO II, devendo os preços estarem grafados em reais",
-    "se": ""
+    "t": "será enviada pelo sistema com os valores readequados à proposta vencedora",
+    "se": "!obra"
    }
   ],
-  "fora": {
-   "pregao": "procedimento não exige planilha de custos e BDI"
-  }
+  "no_pregao": "planilha"
  },
  "decreto-973-2023-art-37-par1-edital": {
   "palavras": [
@@ -702,7 +713,7 @@
    }
   ],
   "fora": {
-   "pregao": "não aceita registro cadastral no lugar dos documentos"
+   "pregao": "o edital de Contagem pede os documentos, e o decreto deixa ao edital aceitar ou não o SICAF"
   }
  },
  "decreto-973-2023-art-38-caput-fornecedor-edital": {
@@ -792,7 +803,7 @@
  "decreto-973-2023-art-9-par1-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "habilitação ocorre após o julgamento das propostas",
+   "pregao": "o pregão de Contagem julga a proposta antes da habilitação",
    "obras": "habilitação ocorre depois do julgamento das propostas"
   }
  },
@@ -803,7 +814,7 @@
     "se": ""
    },
    {
-    "t": "O prazo de vigência do contrato será de 12 (doze) meses",
+    "t": "contado da data de assinatura de cada instrumento contratual",
     "se": ""
    },
    {
@@ -813,22 +824,25 @@
   ]
  },
  "lei-14133-2021-art-107-caput-edital": {
-  "palavras": [],
+  "palavras": [
+   {
+    "t": "o contrato poderá ser prorrogado sucessivamente, respeitada a vigência máxima de 10 (dez) anos",
+    "se": "!obra"
+   }
+  ],
   "fora": {
-   "pregao": "não é serviço ou fornecimento contínuo",
    "obras": "obra, não serviço ou fornecimento contínuo"
-  }
+  },
+  "no_pregao": "continuado"
  },
  "lei-14133-2021-art-122-par3-edital": {
   "palavras": [
    {
-    "t": "É vedada a subcontratação de pessoa física ou jurídica que mantenha vínculo",
-    "se": ""
+    "t": "É vedada a subcontratação de pessoa física ou jurídica que mantenha, ou cujos dirigentes mantenham, vínculo de natureza técnica",
+    "se": "!obra"
    }
   ],
-  "fora": {
-   "pregao": "subcontratação não admitida"
-  }
+  "no_pregao": ""
  },
  "lei-14133-2021-art-14-iv-edital": {
   "palavras": [
@@ -852,68 +866,73 @@
   ]
  },
  "lei-14133-2021-art-144-caput-contrato": {
-  "palavras": [],
-  "fora": {
-   "pregao": "remuneração não varia com o desempenho"
-  }
+  "palavras": [
+   {
+    "t": "A remuneração varia com o desempenho do contratado, conforme as metas, os padrões de qualidade",
+    "se": "!obra"
+   }
+  ],
+  "no_pregao": "remuneracao_variavel"
  },
  "lei-14133-2021-art-144-caput-edital": {
-  "palavras": [],
+  "palavras": [
+   {
+    "t": "A remuneração varia com o desempenho do contratado, conforme as metas, os padrões de qualidade",
+    "se": "!obra"
+   }
+  ],
   "fora": {
-   "pregao": "remuneração não varia com desempenho",
    "obras": "remuneração não varia com desempenho"
-  }
+  },
+  "no_pregao": "remuneracao_variavel"
  },
  "lei-14133-2021-art-145-par1-edital": {
-  "palavras": [],
+  "palavras": [
+   {
+    "t": "Haverá pagamento antecipado, nas condições e com as garantias do Termo de Referência",
+    "se": "!obra"
+   }
+  ],
   "fora": {
-   "pregao": "não há pagamento antecipado",
    "obras": "não há pagamento antecipado"
-  }
+  },
+  "no_pregao": "pagamento_antecipado"
  },
  "lei-14133-2021-art-15-i-fornecedor-edital": {
   "palavras": [
    {
-    "t": "compromisso de constituição do consórcio, devidamente subscrito pelos consorciados, discriminando a empresa líder",
-    "se": ""
+    "t": "O consórcio apresentará o compromisso público ou particular de constituição, com a assinatura de todas as consorciadas",
+    "se": "!obra"
    }
   ],
-  "fora": {
-   "pregao": "consórcio vedado neste edital"
-  }
+  "no_pregao": "consorcio"
  },
  "lei-14133-2021-art-15-ii-fornecedor-edital": {
   "palavras": [
    {
-    "t": "devidamente subscrito pelos consorciados, discriminando a empresa líder, bem como a participação",
-    "se": ""
+    "t": "com a indicação da empresa líder, que o representará perante a Administração",
+    "se": "!obra"
    }
   ],
-  "fora": {
-   "pregao": "consórcio vedado neste edital"
-  }
+  "no_pregao": "consorcio"
  },
  "lei-14133-2021-art-15-par1-edital": {
   "palavras": [
    {
-    "t": "será exigido o acréscimo de 10% (dez por cento) sobre o valor",
-    "se": ""
+    "t": "o consórcio comprovará esse valor com acréscimo de 10% (dez por cento)",
+    "se": "!obra"
    }
   ],
-  "fora": {
-   "pregao": "consórcio vedado neste edital"
-  }
+  "no_pregao": "consorcio"
  },
  "lei-14133-2021-art-15-par3-fornecedor-edital": {
   "palavras": [
    {
-    "t": "antes da assinatura do contrato eventualmente decorrente da licitação, o instrumento de constituição do consórcio",
-    "se": ""
+    "t": "O consórcio vencedor promoverá a sua constituição e o seu registro antes da celebração do contrato",
+    "se": "!obra"
    }
   ],
-  "fora": {
-   "pregao": "consórcio vedado neste edital"
-  }
+  "no_pregao": "consorcio"
  },
  "lei-14133-2021-art-156-par3-contrato": {
   "palavras": [
@@ -956,16 +975,21 @@
  "lei-14133-2021-art-17-par1-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "habilitação ocorre após o julgamento das propostas",
+   "pregao": "o pregão de Contagem julga a proposta antes da habilitação",
    "obras": "habilitação ocorre depois do julgamento das propostas"
   }
  },
  "lei-14133-2021-art-17-par3-edital": {
-  "palavras": [],
+  "palavras": [
+   {
+    "t": "apresentará a amostra, ou se submeterá ao exame de conformidade ou à prova de conceito",
+    "se": "!obra"
+   }
+  ],
   "fora": {
-   "pregao": "edital não pede amostra nem prova de conceito",
    "obras": "não há amostra nem prova de conceito"
-  }
+  },
+  "no_pregao": "amostra"
  },
  "lei-14133-2021-art-18-vi-edital": {
   "palavras": [
@@ -988,55 +1012,69 @@
   ]
  },
  "lei-14133-2021-art-22-par1-edital": {
-  "palavras": [],
+  "palavras": [
+   {
+    "t": "A alocação dos riscos entre o contratante e o contratado é a da matriz de riscos do Termo de Referência",
+    "se": "!obra"
+   }
+  ],
   "fora": {
-   "pregao": "edital sem matriz de alocação de riscos",
    "obras": "edital sem matriz de alocação de riscos"
-  }
+  },
+  "no_pregao": "matriz"
  },
  "lei-14133-2021-art-22-par2-i-contrato": {
-  "palavras": [],
-  "fora": {
-   "pregao": "edital sem matriz de alocação de riscos"
-  }
+  "palavras": [
+   {
+    "t": "A alocação dos riscos entre o contratante e o contratado é a da matriz de riscos do Termo de Referência",
+    "se": "!obra"
+   }
+  ],
+  "no_pregao": "matriz"
  },
  "lei-14133-2021-art-22-par2-ii-contrato": {
-  "palavras": [],
-  "fora": {
-   "pregao": "edital sem matriz de alocação de riscos"
-  }
+  "palavras": [
+   {
+    "t": "A alocação dos riscos entre o contratante e o contratado é a da matriz de riscos do Termo de Referência",
+    "se": "!obra"
+   }
+  ],
+  "no_pregao": "matriz"
  },
  "lei-14133-2021-art-22-par2-iii-contrato": {
-  "palavras": [],
-  "fora": {
-   "pregao": "edital sem matriz de alocação de riscos"
-  }
+  "palavras": [
+   {
+    "t": "A alocação dos riscos entre o contratante e o contratado é a da matriz de riscos do Termo de Referência",
+    "se": "!obra"
+   }
+  ],
+  "no_pregao": "matriz"
  },
  "lei-14133-2021-art-22-par3-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é grande vulto nem contratação integrada",
    "obras": "não é grande vulto nem contratação integrada/semi-integrada"
-  }
+  },
+  "no_pregao": "grande_vulto"
  },
  "lei-14133-2021-art-22-par4-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "regime não é integrada nem semi-integrada",
+   "pregao": "só vale na contratação integrada, que é de obra",
    "obras": "não é contratação integrada ou semi-integrada"
   }
  },
  "lei-14133-2021-art-23-par6-fornecedor-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é obra em contratação integrada",
+   "pregao": "só vale em obra e serviço de engenharia, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é contratação integrada ou semi-integrada"
   }
  },
  "lei-14133-2021-art-24-caput-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "orçamento estimado não é sigiloso",
+   "pregao": "o edital de Contagem publica o valor estimado e a tabela das quantidades",
    "obras": "orçamento estimado não é sigiloso"
   }
  },
@@ -1048,7 +1086,7 @@
    }
   ],
   "fora": {
-   "pregao": "julgamento por menor preço, não maior desconto"
+   "pregao": "o sistema só monta pregão de menor preço, e recusa o maior desconto (contato/edital.py, o_que_nao_faz)"
   }
  },
  "lei-14133-2021-art-25-caput-convocacao-edital": {
@@ -1199,9 +1237,9 @@
  "lei-14133-2021-art-25-par4-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é contratação de grande vulto",
    "obras": "não é contratação de grande vulto"
-  }
+  },
+  "no_pregao": "grande_vulto"
  },
  "lei-14133-2021-art-25-par7-edital": {
   "palavras": [
@@ -1225,93 +1263,106 @@
   ]
  },
  "lei-14133-2021-art-25-par8-i-edital": {
-  "palavras": [],
+  "palavras": [
+   {
+    "re": "reajust.{0,300}(?:ipca|indice nacional de precos)",
+    "em": [
+     "termo_de_contrato"
+    ],
+    "se": "!obra"
+   }
+  ],
   "fora": {
-   "pregao": "objeto não é serviço contínuo",
    "obras": "obra, não serviço contínuo"
-  }
+  },
+  "no_pregao": "continuado+!dedicacao"
  },
  "lei-14133-2021-art-25-par8-ii-edital": {
-  "palavras": [],
+  "palavras": [
+   {
+    "t": "os preços serão repactuados, com demonstração analítica da variação dos custos",
+    "se": "!obra"
+   }
+  ],
   "fora": {
-   "pregao": "não há serviço com dedicação exclusiva",
    "obras": "obra, não serviço contínuo com mão de obra"
-  }
+  },
+  "no_pregao": "dedicacao"
  },
  "lei-14133-2021-art-30-i-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não concurso",
+   "pregao": "só vale no concurso",
    "obras": "modalidade concorrência, não concurso"
   }
  },
  "lei-14133-2021-art-30-ii-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não concurso",
+   "pregao": "só vale no concurso",
    "obras": "modalidade concorrência, não concurso"
   }
  },
  "lei-14133-2021-art-30-iii-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não concurso",
+   "pregao": "só vale no concurso",
    "obras": "modalidade concorrência, não concurso"
   }
  },
  "lei-14133-2021-art-31-par2-i-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "lei-14133-2021-art-31-par2-ii-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "lei-14133-2021-art-31-par2-iii-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "lei-14133-2021-art-31-par2-iv-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "lei-14133-2021-art-31-par2-v-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não leilão",
+   "pregao": "só vale no leilão, que é para vender bem",
    "obras": "modalidade concorrência, não leilão"
   }
  },
  "lei-14133-2021-art-32-par1-i-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não diálogo competitivo",
+   "pregao": "só vale no diálogo competitivo",
    "obras": "modalidade concorrência, não diálogo competitivo"
   }
  },
  "lei-14133-2021-art-32-par1-ii-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não diálogo competitivo",
+   "pregao": "só vale no diálogo competitivo",
    "obras": "modalidade concorrência, não diálogo competitivo"
   }
  },
  "lei-14133-2021-art-32-par1-viii-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "modalidade pregão, não diálogo competitivo",
+   "pregao": "só vale no diálogo competitivo",
    "obras": "modalidade concorrência, não diálogo competitivo"
   }
  },
@@ -1339,175 +1390,203 @@
    }
   ],
   "fora": {
-   "pregao": "julgamento por menor preço, não maior desconto"
+   "pregao": "o sistema só monta pregão de menor preço, e recusa o maior desconto (contato/edital.py, o_que_nao_faz)"
   }
  },
  "lei-14133-2021-art-35-caput-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "julgamento por menor preço",
+   "pregao": "o sistema só monta pregão de menor preço, e recusa técnica e preço, conteúdo artístico e retorno econômico",
    "obras": "julgamento por maior desconto"
   }
  },
  "lei-14133-2021-art-36-caput-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "julgamento por menor preço, não técnica e preço",
+   "pregao": "o sistema só monta pregão de menor preço, e recusa técnica e preço, conteúdo artístico e retorno econômico",
    "obras": "julgamento por maior desconto"
   }
  },
  "lei-14133-2021-art-37-ii-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "julgamento por menor preço",
+   "pregao": "o sistema só monta pregão de menor preço, e recusa técnica e preço, conteúdo artístico e retorno econômico",
    "obras": "julgamento por maior desconto"
   }
  },
  "lei-14133-2021-art-39-par1-i-a-fornecedor-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "julgamento por menor preço, não retorno econômico",
+   "pregao": "o sistema só monta pregão de menor preço, e recusa técnica e preço, conteúdo artístico e retorno econômico",
    "obras": "julgamento por maior desconto"
   }
  },
  "lei-14133-2021-art-39-par1-i-b-fornecedor-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "julgamento por menor preço, não retorno econômico",
+   "pregao": "o sistema só monta pregão de menor preço, e recusa técnica e preço, conteúdo artístico e retorno econômico",
    "obras": "julgamento por maior desconto"
   }
  },
  "lei-14133-2021-art-39-par1-ii-fornecedor-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "julgamento por menor preço, não retorno econômico",
+   "pregao": "o sistema só monta pregão de menor preço, e recusa técnica e preço, conteúdo artístico e retorno econômico",
    "obras": "julgamento por maior desconto"
   }
  },
  "lei-14133-2021-art-39-par2-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "julgamento por menor preço, não retorno econômico",
+   "pregao": "o sistema só monta pregão de menor preço, e recusa técnica e preço, conteúdo artístico e retorno econômico",
    "obras": "julgamento por maior desconto"
   }
  },
  "lei-14133-2021-art-41-ii-edital": {
-  "palavras": [],
+  "palavras": [
+   {
+    "t": "apresentará a amostra, ou se submeterá ao exame de conformidade ou à prova de conceito",
+    "se": "!obra"
+   }
+  ],
   "fora": {
-   "pregao": "edital não exige amostra nem prova de conceito",
    "obras": "obra de engenharia, não fornecimento de bens"
-  }
+  },
+  "no_pregao": "amostra"
  },
  "lei-14133-2021-art-42-par3-edital": {
-  "palavras": [],
+  "palavras": [
+   {
+    "t": "que diz quem fará a análise",
+    "se": "!obra"
+   }
+  ],
   "fora": {
-   "pregao": "não há exame de amostras",
    "obras": "não há exame de amostras"
-  }
+  },
+  "no_pregao": "amostra"
  },
  "lei-14133-2021-art-44-a-par1-edital": {
-  "palavras": [],
+  "palavras": [
+   {
+    "t": "A capacidade instalada para a operação do equipamento, ou o plano de atendimento aos requisitos da operação dele, é a seguinte",
+    "se": "!obra"
+   }
+  ],
   "fora": {
-   "pregao": "não é equipamento para o SUS",
    "obras": "não é compra de equipamento para SUS"
-  }
+  },
+  "no_pregao": "equipamento_sus"
  },
  "lei-14133-2021-art-46-par4-contrato": {
   "palavras": [],
   "fora": {
-   "pregao": "não é contratação integrada com desapropriação"
+   "pregao": "só vale em contratação integrada com desapropriação, que é de obra"
   }
  },
  "lei-14133-2021-art-46-par4-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "sem desapropriação nem contratação integrada",
+   "pregao": "só vale em contratação integrada com desapropriação, que é de obra",
    "obras": "não é contratação integrada com desapropriação"
   }
  },
  "lei-14133-2021-art-46-par4-i-contrato": {
   "palavras": [],
   "fora": {
-   "pregao": "não é contratação integrada com desapropriação"
+   "pregao": "só vale em contratação integrada com desapropriação, que é de obra"
   }
  },
  "lei-14133-2021-art-46-par4-i-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "sem desapropriação nem contratação integrada",
+   "pregao": "só vale em contratação integrada com desapropriação, que é de obra",
    "obras": "não é contratação integrada com desapropriação"
   }
  },
  "lei-14133-2021-art-46-par4-ii-contrato": {
   "palavras": [],
   "fora": {
-   "pregao": "não é contratação integrada com desapropriação"
+   "pregao": "só vale em contratação integrada com desapropriação, que é de obra"
   }
  },
  "lei-14133-2021-art-46-par4-ii-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "sem desapropriação nem contratação integrada",
+   "pregao": "só vale em contratação integrada com desapropriação, que é de obra",
    "obras": "não é contratação integrada com desapropriação"
   }
  },
  "lei-14133-2021-art-46-par4-iii-contrato": {
   "palavras": [],
   "fora": {
-   "pregao": "não é contratação integrada com desapropriação"
+   "pregao": "só vale em contratação integrada com desapropriação, que é de obra"
   }
  },
  "lei-14133-2021-art-46-par4-iii-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "sem desapropriação nem contratação integrada",
+   "pregao": "só vale em contratação integrada com desapropriação, que é de obra",
    "obras": "não é contratação integrada com desapropriação"
   }
  },
  "lei-14133-2021-art-46-par4-iv-contrato": {
   "palavras": [],
   "fora": {
-   "pregao": "não é contratação integrada com desapropriação"
+   "pregao": "só vale em contratação integrada com desapropriação, que é de obra"
   }
  },
  "lei-14133-2021-art-46-par4-iv-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "sem desapropriação nem contratação integrada",
+   "pregao": "só vale em contratação integrada com desapropriação, que é de obra",
    "obras": "não é contratação integrada com desapropriação"
   }
  },
  "lei-14133-2021-art-46-par4-v-contrato": {
   "palavras": [],
   "fora": {
-   "pregao": "não é contratação integrada com desapropriação"
+   "pregao": "só vale em contratação integrada com desapropriação, que é de obra"
   }
  },
  "lei-14133-2021-art-46-par4-v-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "sem desapropriação nem contratação integrada",
+   "pregao": "só vale em contratação integrada com desapropriação, que é de obra",
    "obras": "não é contratação integrada com desapropriação"
   }
  },
  "lei-14133-2021-art-47-par2-edital": {
-  "palavras": [],
+  "palavras": [
+   {
+    "re": "local|endereco|unidade|termo de referencia",
+    "em": [
+     "execucao"
+    ],
+    "se": "!obra"
+   }
+  ],
   "fora": {
-   "pregao": "não é serviço de manutenção ou assistência técnica",
    "obras": "obra, não manutenção e assistência técnica"
-  }
+  },
+  "no_pregao": "servico+manutencao"
  },
  "lei-14133-2021-art-48-paru-edital": {
-  "palavras": [],
+  "palavras": [
+   {
+    "t": "é vedado ao contratado contratar cônjuge, companheiro ou parente em linha reta, colateral ou por afinidade, até o terceiro grau",
+    "se": "!obra"
+   }
+  ],
   "fora": {
-   "pregao": "não é serviço terceirizado",
    "obras": "não é serviço terceirizado"
-  }
+  },
+  "no_pregao": "servico"
  },
  "lei-14133-2021-art-52-par4-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "licitação não é internacional",
+   "pregao": "o pregão de Contagem é nacional, com o preço em reais",
    "obras": "licitação não é internacional"
   }
  },
@@ -1519,7 +1598,7 @@
    }
   ],
   "fora": {
-   "pregao": "não é obra nem serviço de engenharia"
+   "pregao": "só vale em obra e serviço de engenharia, que o sistema não monta (contato/edital.py, o_que_nao_faz)"
   }
  },
  "lei-14133-2021-art-59-par3-edital": {
@@ -1530,7 +1609,7 @@
    }
   ],
   "fora": {
-   "pregao": "não é obra nem serviço de engenharia"
+   "pregao": "só vale em obra e serviço de engenharia, que o sistema não monta (contato/edital.py, o_que_nao_faz)"
   }
  },
  "lei-14133-2021-art-59-par5-fornecedor-edital": {
@@ -1541,26 +1620,35 @@
    }
   ],
   "fora": {
-   "pregao": "não é obra nem serviço de engenharia"
+   "pregao": "só vale em obra e serviço de engenharia, que o sistema não monta (contato/edital.py, o_que_nao_faz)"
   }
  },
  "lei-14133-2021-art-6-xxvii-a-contrato": {
-  "palavras": [],
-  "fora": {
-   "pregao": "contrato sem matriz de riscos"
-  }
+  "palavras": [
+   {
+    "t": "A alocação dos riscos entre o contratante e o contratado é a da matriz de riscos do Termo de Referência",
+    "se": "!obra"
+   }
+  ],
+  "no_pregao": "matriz"
  },
  "lei-14133-2021-art-6-xxvii-b-contrato": {
-  "palavras": [],
-  "fora": {
-   "pregao": "contrato sem matriz de riscos"
-  }
+  "palavras": [
+   {
+    "t": "A alocação dos riscos entre o contratante e o contratado é a da matriz de riscos do Termo de Referência",
+    "se": "!obra"
+   }
+  ],
+  "no_pregao": "matriz"
  },
  "lei-14133-2021-art-6-xxvii-c-contrato": {
-  "palavras": [],
-  "fora": {
-   "pregao": "contrato sem matriz de riscos"
-  }
+  "palavras": [
+   {
+    "t": "A alocação dos riscos entre o contratante e o contratado é a da matriz de riscos do Termo de Referência",
+    "se": "!obra"
+   }
+  ],
+  "no_pregao": "matriz"
  },
  "lei-14133-2021-art-63-iv-fornecedor-edital": {
   "palavras": [
@@ -1587,11 +1675,16 @@
   ]
  },
  "lei-14133-2021-art-63-par3-edital": {
-  "palavras": [],
+  "palavras": [
+   {
+    "t": "poderá ser substituída por declaração formal, assinada pelo responsável técnico do licitante",
+    "se": "!obra"
+   }
+  ],
   "fora": {
-   "pregao": "edital não exige atestado de conhecimento do local",
    "obras": "edital não exige atestar conhecimento do local"
-  }
+  },
+  "no_pregao": "vistoria"
  },
  "lei-14133-2021-art-65-caput-edital": {
   "palavras": [
@@ -1604,24 +1697,20 @@
  "lei-14133-2021-art-67-par11-fornecedor-edital": {
   "palavras": [
    {
-    "t": "ser juntada ao atestado ou à certidão cópia do instrumento de constituição do consórcio",
-    "se": ""
+    "t": "virá com a cópia do instrumento de constituição do consórcio",
+    "se": "!obra"
    }
   ],
-  "fora": {
-   "pregao": "consórcio vedado e sem atestados técnicos"
-  }
+  "no_pregao": "tem.qualificacao_tecnica"
  },
  "lei-14133-2021-art-67-par7-fornecedor-edital": {
   "palavras": [
    {
-    "t": "deverão apresentar, no momento da assinatura do contrato, a solicitação de registro",
-    "se": ""
+    "t": "quando o Termo de Referência pedir registro em entidade profissional, a solicitação desse registro no Brasil",
+    "se": "!obra"
    }
   ],
-  "fora": {
-   "pregao": "não há exigência de registro profissional"
-  }
+  "no_pregao": "tem.qualificacao_tecnica"
  },
  "lei-14133-2021-art-68-i-fornecedor-edital": {
   "palavras": [
@@ -1715,7 +1804,7 @@
    }
   ],
   "fora": {
-   "pregao": "não aceita registro cadastral no lugar dos documentos"
+   "pregao": "o edital de Contagem pede os documentos, e a lei deixa ao edital aceitar ou não o registro cadastral"
   }
  },
  "lei-14133-2021-art-70-paru-fornecedor-edital": {
@@ -1729,42 +1818,42 @@
  "lei-14133-2021-art-79-par1-iii-condicoes-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é credenciamento",
+   "pregao": "só vale no credenciamento, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é credenciamento"
   }
  },
  "lei-14133-2021-art-79-par1-iii-valor-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é credenciamento",
+   "pregao": "só vale no credenciamento, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é credenciamento"
   }
  },
  "lei-14133-2021-art-79-par1-vi-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é credenciamento",
+   "pregao": "só vale no credenciamento, que o sistema não monta (contato/edital.py, o_que_nao_faz)",
    "obras": "não é credenciamento"
   }
  },
  "lei-14133-2021-art-80-par3-i-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é pré-qualificação",
+   "pregao": "só vale na pré-qualificação",
    "obras": "não é pré-qualificação"
   }
  },
  "lei-14133-2021-art-80-par3-ii-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não é pré-qualificação",
+   "pregao": "só vale na pré-qualificação",
    "obras": "não é pré-qualificação"
   }
  },
  "lei-14133-2021-art-81-par1-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "não usa estudos ou projetos ressarcíveis",
+   "pregao": "só vale quando a licitação usa estudo pago por particular",
    "obras": "projetos não feitos por terceiro autorizado"
   }
  },
@@ -1813,16 +1902,21 @@
   ]
  },
  "lei-14133-2021-art-82-par1-edital": {
-  "palavras": [],
+  "palavras": [
+   {
+    "t": "o preço unitário de cada item não poderá passar do preço unitário estimado para ele",
+    "se": "!obra"
+   }
+  ],
   "fora": {
-   "pregao": "julgamento por item, não por grupo",
    "obras": "julgamento não é por grupo de itens"
-  }
+  },
+  "no_pregao": "rp+!por_item"
  },
  "lei-14133-2021-art-82-par4-edital": {
   "palavras": [],
   "fora": {
-   "pregao": "total a ser comprado está indicado",
+   "pregao": "o pedido do sistema sempre traz a quantidade total de cada item",
    "obras": "registro de preços com valor total indicado"
   }
  },
@@ -1983,10 +2077,13 @@
   ]
  },
  "lei-14133-2021-art-92-ix-contrato": {
-  "palavras": [],
-  "fora": {
-   "pregao": "contrato sem matriz de riscos"
-  }
+  "palavras": [
+   {
+    "t": "A alocação dos riscos entre o contratante e o contratado é a da matriz de riscos do Termo de Referência",
+    "se": "!obra"
+   }
+  ],
+  "no_pregao": "matriz"
  },
  "lei-14133-2021-art-92-par1-contrato": {
   "palavras": [
@@ -1999,7 +2096,7 @@
  "lei-14133-2021-art-92-par2-contrato": {
   "palavras": [],
   "fora": {
-   "pregao": "não é obra nem serviço de engenharia"
+   "pregao": "só vale quando há área a liberar ou pendência a resolver antes de começar, o que é próprio de obra"
   }
  },
  "lei-14133-2021-art-92-par3-contrato": {
@@ -2029,7 +2126,7 @@
  "lei-14133-2021-art-92-par5-contrato": {
   "palavras": [],
   "fora": {
-   "pregao": "não é obra nem serviço de engenharia"
+   "pregao": "só vale em obra e serviço de engenharia, que o sistema não monta (contato/edital.py, o_que_nao_faz)"
   }
  },
  "lei-14133-2021-art-92-v-contrato": {
@@ -2096,10 +2193,16 @@
   ]
  },
  "lei-14133-2021-art-92-xii-contrato": {
-  "palavras": [],
-  "fora": {
-   "pregao": "garantia da contratação não exigida"
-  }
+  "palavras": [
+   {
+    "re": "garantia",
+    "em": [
+     "garantia"
+    ],
+    "se": "!obra"
+   }
+  ],
+  "no_pregao": "garantia_exigida"
  },
  "lei-14133-2021-art-92-xiii-contrato": {
   "palavras": [
@@ -2135,7 +2238,7 @@
  "lei-14133-2021-art-92-xv-contrato": {
   "palavras": [],
   "fora": {
-   "pregao": "objeto sem importação"
+   "pregao": "o pregão de Contagem é nacional, com o preço em reais"
   }
  },
  "lei-14133-2021-art-92-xvi-contrato": {
@@ -2165,29 +2268,28 @@
  "lei-14133-2021-art-95-par1-contrato": {
   "palavras": [],
   "fora": {
-   "pregao": "contrato não substituído por outro instrumento"
+   "pregao": "o documento que o sistema escreve é o próprio contrato"
   }
  },
  "lei-14133-2021-art-96-caput-edital": {
   "palavras": [
    {
-    "t": "deverá ser exigida garantia à execução de 5% (cinco por cento) do valor contratado",
-    "se": ""
+    "re": "garantia",
+    "em": [
+     "garantia_de_execucao"
+    ],
+    "se": "!obra"
    }
   ],
-  "fora": {
-   "pregao": "garantia da contratação não exigida"
-  }
+  "no_pregao": "garantia_exigida"
  },
  "lei-14133-2021-art-96-par3-edital": {
   "palavras": [
    {
-    "t": "O prazo acima será estendido para 1 (um) mês, quando a Licitante vencedora optar",
-    "se": ""
+    "t": "terá o prazo de 1 (um) mês, contado da data de homologação da licitação e anterior à assinatura do contrato",
+    "se": "!obra"
    }
   ],
-  "fora": {
-   "pregao": "garantia da contratação não exigida"
-  }
+  "no_pregao": "garantia_exigida"
  }
 }

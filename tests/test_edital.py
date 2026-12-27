@@ -161,3 +161,50 @@ def test_a_data_e_refeita_quando_a_ultima_autorizacao_sai():
     assert "130.984,20" in nova["avisos"][0]["porque"], "escrito em 2026 e publicado em 2027"
     assert regras_do_edital.refazer_a_data({**nova, "avisos": []}, date(2027, 2, 10))["avisos"] == []
     assert regras_do_edital.refazer_a_data({"texto": "x", "quadros": []}, date(2027, 1, 29)) is None
+
+
+# --- o que o sistema ainda não escreve -----------------------------------------------------------------------------------------------------------------------
+def _so_o_termo(*frases):
+    return [TERMO[0], {"ordem": 2, "chave": "selecao_do_fornecedor", "titulo": "Seleção do fornecedor", "texto": "\n\n".join(frases), "quadros": []}]
+
+
+OBRA = {**COMPRA, "titulo": "Reforma da escola municipal do bairro Eldorado", "itens": [{"id": 1, "tipo": "servico", "texto": "Reforma do telhado", "quantidade": 1, "unidade": "serviço"}]}
+
+
+@pytest.mark.parametrize(("compra", "termo", "antigo", "palavra"), [
+    ({**COMPRA, "titulo": "Credenciamento de clínicas veterinárias"}, TERMO, "", "credenciamento"),
+    (COMPRA, _so_o_termo("A contratação será feita por dispensa de licitação, pelo art. 75, inciso II."), "", "dispensa"),
+    (COMPRA, _so_o_termo("A seleção será feita por credenciamento de prestadores."), "", "credenciamento"),
+    (COMPRA, _so_o_termo("O vencedor é o de menor preço por item."), "PREFEITURA DE CONTAGEM AVISO DE CONTRATAÇÃO DIRETA Nº 012/2026", "dispensa"),
+    (OBRA, TERMO, "", "obra"),
+    (COMPRA, _so_o_termo("O objeto é serviço comum de engenharia."), "", "engenharia"),
+    (COMPRA, _so_o_termo("O julgamento será pelo maior desconto sobre a tabela."), "", "maior desconto"),
+])
+def test_a_compra_fora_do_pregao_comum_recebe_uma_frase_e_nunca_um_documento_errado(compra, termo, antigo, palavra):
+    for tipo in (edital.EDITAL, edital.MINUTA):
+        gravadas = []
+        r = edital.RedacaoDoEdital(tipo, compra, Mudo(), lambda p, e: gravadas.append(p.ordem), termo=termo, antigo=antigo, hoje=date(2026, 12, 28), dormir=lambda s: None)
+        resumo = r.escrever()
+        assert gravadas == [1] and len(r.partes) == 1 and resumo["chamadas"] == 0 and resumo["quebras"] == [] and resumo["sem_lugar"] == []
+        frase, falta = r.partes[0].texto.split("\n\n")
+        assert frase == resumo["nao_faz"] and frase.count(".") == 1 and "ainda não escreve" in frase and palavra in frase
+        assert falta.startswith("[FALTA: ") and "PREGÃO" not in r.partes[0].texto
+
+
+@pytest.mark.parametrize(("frases", "antigo"), [
+    (["A seleção será por pregão eletrônico, porque a dispensa de licitação não cabe pelo valor."], ""),
+    (["A modalidade é o pregão eletrônico, com critério de menor preço."], "AVISO DE CONTRATAÇÃO DIRETA Nº 012/2026"),
+    (["O credenciamento da licitante na plataforma é condição para participar."], ""),
+    (["O critério de julgamento é o menor preço por item, e não o maior desconto."], ""),
+])
+def test_o_pregao_comum_segue_mesmo_quando_o_texto_fala_das_outras_formas(frases, antigo):
+    r = edital.RedacaoDoEdital(edital.EDITAL, COMPRA, Mudo(), lambda p, e: None, termo=_so_o_termo(*frases), antigo=antigo, hoje=date(2026, 12, 28), dormir=lambda s: None)
+    assert r.nao_faz is None and r.partes[0].chave == edital.CAPA
+
+
+def test_a_obra_da_secretaria_de_obras_tem_o_edital_da_concorrencia_e_a_frase_no_lugar_do_contrato():
+    compra = {**OBRA, "secretaria_nome": "Secretaria Municipal de Obras e Serviços Urbanos"}
+    r, resumo, _ = rodar(edital.EDITAL, compra)
+    assert r.nao_faz is None and resumo["quebras"] == [] and "CONCORRÊNCIA" in r.partes[0].texto
+    r, resumo, _ = rodar(edital.MINUTA, compra)
+    assert "ainda não escreve o contrato de obra" in resumo["nao_faz"] and len(r.partes) == 1

@@ -104,7 +104,8 @@ def resumo_em_linhas(resumos: dict, chamadas: list[dict], gasto: float) -> list[
     return [f"Do texto padrão: {e['padrao']:.0%} do edital montado e {m['padrao']:.0%} da minuta. Exigências cumpridas: {len(e['cumpridas'])} no edital e {len(m['cumpridas'])} na minuta.",
             f"Chamadas ao modelo: {len(chamadas)}, com {sum(i['segundos'] for i in chamadas):.0f} segundos e US$ {custo_na_chave(chamadas) if chamadas else 0:.3f}. O programa levou {gasto:.1f} segundos com a leitura guardada.",
             f"Campos a preencher: {sorted(set(e['campos'] + m['campos']))}", f"Trocado por campo na conferência: {e['corrigidos'] + m['corrigidos']}", f"Edital e minuta divergem em: {m['divergem']}",
-            f"Exigência sem lugar: {[i['id'] for i in e['sem_lugar'] + m['sem_lugar']]}"]
+            f"Exigência sem lugar: {[i['id'] for i in e['sem_lugar'] + m['sem_lugar']]}",
+            *(f"REPROVADO: {q['titulo']}, parágrafo {q['paragrafo']}, {q['porque']}: {q['trecho'][:120]}" for q in e["quebras"] + m["quebras"])]
 
 
 def main() -> None:

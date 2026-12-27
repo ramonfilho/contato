@@ -12,7 +12,7 @@
 1|A presente contratação tem por objeto {objeto}, nas condições do Termo de Referência e do Edital, com a finalidade ali descrita.
 1|Os itens, as quantidades e os preços são os da tabela desta cláusula.
 1?material|A forma de fornecimento é a do Termo de Referência, conforme as ordens de fornecimento emitidas pela Administração.
-1?!material|O regime de execução é o de empreitada por preço unitário, salvo se o Termo de Referência fixar outro.
+1?!material|O regime de execução é o de empreitada por preço unitário, porque o serviço é contratado por preço certo de unidades determinadas (art. 6º, inciso XXVIII, da Lei nº 14.133/2021), salvo se o Termo de Referência fixar outro.
 1|O prazo de garantia mínima do objeto e as condições de manutenção e de assistência técnica são os do Termo de Referência, respeitada a garantia legal da Lei nº 8.078/1990.
 1|Vinculam-se a esta Contratação, independentemente de transcrição:
 2|Edital de licitação e à proposta do licitante vencedor, nos termos do inciso II, do art. 92, da Lei nº 14.133/2021;
@@ -29,7 +29,7 @@
 
 == subcontratacao | Subcontratação
 >|subcontratacao
-1?!tem.subcontratacao|Não será admitida a subcontratação do objeto.
+1?!tem.subcontratacao|Não será admitida a subcontratação do objeto (art. 122, § 2º, da Lei nº 14.133/2021).
 
 == preco | Preço
 1|O valor total da contratação é de R$ ________________, conforme a proposta vencedora e os preços unitários da tabela da cláusula do objeto, limitado ao valor estimado no Edital, de {valor_total}.
@@ -38,11 +38,14 @@
 == medicao_e_pagamento | Medição e pagamento
 >|pagamento
 1?!tem.pagamento|O recebimento, a liquidação e o pagamento seguem as condições do Termo de Referência.
-1?!tr_atraso|No atraso de pagamento imputável exclusivamente à Administração, o valor devido será corrigido pelo IPCA entre a data final do prazo e a data do pagamento.
-2|Não haverá antecipação de pagamento.
+1?!tr_atraso|No atraso de pagamento imputável exclusivamente à Administração, o valor devido será corrigido pelo IPCA entre a data final do prazo e a data do pagamento (art. 92, inciso V, da Lei nº 14.133/2021).
+2?!pagamento_antecipado|Não haverá antecipação de pagamento.
 1|Cessão de crédito
 2|Não será admitida a cessão fiduciária de direitos creditícios com instituição financeira, para execução do objeto contratado.
-1?!tr_recebimento|O recebimento provisório e o recebimento definitivo do objeto seguem os prazos e os métodos do art. 24 do Decreto Municipal nº 847/2023.
+1?!tr_recebimento|O objeto será recebido provisoriamente pelo fiscal do contrato, de forma sumária, no ato da entrega ou no fim da execução, para a verificação posterior da conformidade com o Termo de Referência e com a proposta (art. 140 da Lei nº 14.133/2021 e art. 24 do Decreto Municipal nº 847/2023).
+1?!tr_recebimento|O recebimento definitivo será feito pelo gestor do contrato, em até 10 (dez) dias úteis do recebimento provisório, depois de verificadas a qualidade, a quantidade e a conformidade do objeto, por termo detalhado (art. 140, § 3º, da Lei nº 14.133/2021).
+1?remuneracao_variavel|A remuneração varia com o desempenho do contratado, conforme as metas, os padrões de qualidade, os critérios de sustentabilidade e os prazos definidos no Termo de Referência (art. 144 da Lei nº 14.133/2021).
+1?pagamento_antecipado|Haverá pagamento antecipado, nas condições e com as garantias do Termo de Referência, onde ele está justificado (art. 145, § 1º, da Lei nº 14.133/2021).
 
 == reajuste | Reajuste
 1|Os valores deste contrato poderão ser reajustados depois do interregno mínimo de um ano, contado da data-base do orçamento estimado, que é {data_base}, conforme o art. 92, § 3º, da Lei nº 14.133/2021.
@@ -63,8 +66,8 @@
 == obrigacoes_do_contratado | Obrigações do contratado
 >|obrigacoes_do_contratado
 1?!tem.obrigacoes_do_contratado|São obrigações do contratado as previstas no Termo de Referência e no Edital.
-1?!tr_habilitacao|O contratado manterá, durante toda a execução do contrato, as condições de habilitação e de qualificação exigidas na licitação.
-1?!tr_reserva|O contratado cumprirá, durante toda a execução do contrato, a reserva de cargos prevista em lei para pessoa com deficiência, para reabilitado da Previdência Social e para aprendiz.
+1?!tr_habilitacao|O contratado manterá, durante toda a execução do contrato, as condições de habilitação e de qualificação exigidas na licitação (art. 92, inciso XVI, da Lei nº 14.133/2021).
+1?!tr_reserva|O contratado cumprirá, durante toda a execução do contrato, a reserva de cargos prevista em lei para pessoa com deficiência, para reabilitado da Previdência Social e para aprendiz (art. 92, inciso XVII, da Lei nº 14.133/2021).
 
 == gestao_e_fiscalizacao | Gestão e fiscalização do contrato
 1|A execução do contrato deverá ser acompanhada e fiscalizada pelos servidores indicados ou por seus substitutos, em conformidade com o Decreto 847/2023 e a Lei nº 14.133/21, art. 117, caput, nos seguintes termos:
@@ -82,10 +85,10 @@
 1|As infrações, as sanções e o procedimento de apuração são os da seção “Sanções administrativas” do Edital, dos arts. 155 a 163 da Lei nº 14.133/2021 e do Decreto Municipal nº 1.998/2026.
 1|As multas são as seguintes:
 >|multas
-2?!tem.multas|Multa moratória de 1% (um por cento) por dia de atraso injustificado, sobre o valor da parcela inadimplida, até o limite de 30% (trinta por cento) desse valor.
-2?!tem.multas|Multa compensatória de 10% (dez por cento) sobre o valor da parcela inadimplida, na inexecução parcial do contrato.
-2?!tem.multas|Multa compensatória de 20% (vinte por cento) sobre o valor da parcela inadimplida, na inexecução parcial que cause grave dano à Administração, ao funcionamento dos serviços públicos ou ao interesse coletivo.
-2?!tem.multas|Multa compensatória de 30% (trinta por cento) sobre o valor total atualizado do contrato, na inexecução total.
+2?!tem.multas|Multa moratória de 0,5% (cinco décimos por cento) por dia de atraso injustificado, sobre o valor da parcela inadimplida, até o limite de 30% (trinta por cento) do valor do contrato (art. 8º do Decreto Municipal nº 1.998/2026).
+2?!tem.multas|Multa compensatória de 10% (dez por cento) sobre o valor da parcela inadimplida, na inexecução parcial do contrato (art. 7º do Decreto Municipal nº 1.998/2026).
+2?!tem.multas|Multa compensatória de 20% (vinte por cento) sobre o valor da parcela inadimplida, na inexecução parcial que cause grave dano à Administração, ao funcionamento dos serviços públicos ou ao interesse coletivo (art. 7º do Decreto Municipal nº 1.998/2026).
+2?!tem.multas|Multa compensatória de 30% (trinta por cento) sobre o valor total atualizado do contrato, na inexecução total (art. 7º do Decreto Municipal nº 1.998/2026).
 2?!multa_propria|As multas podem ser somadas até o limite de 30% (trinta por cento) do valor do contrato, e podem ser descontadas dos pagamentos devidos ou cobradas administrativa ou judicialmente.
 
 == extincao | Extinção
@@ -120,13 +123,14 @@ a|poderá a Administração optar pela extinção do contrato e, nesse caso, ado
 1|A CONTRATADA é obrigada a aceitar, nas mesmas condições contratuais, os acréscimos ou supressões que se fizerem necessários, até o limite de 25% (vinte e cinco por cento) do valor inicial atualizado do contrato.
 1|As alterações contratuais deverão ser promovidas mediante celebração de termo aditivo, submetido à prévia aprovação da consultoria jurídica do CONTRATANTE, salvo nos casos de justificada necessidade de antecipação de seus efeitos, hipótese em que a formalização do aditivo deverá ocorrer no prazo máximo de 01 (um) mês (art. 132 da Lei nº 14.133, de 2021).
 1|Registros que não caracterizam alteração do contrato podem ser realizados por simples apostila, dispensada a celebração de termo aditivo, na forma do art. 136 da Lei nº 14.133, de 2021.
+1?matriz|A alocação dos riscos entre o contratante e o contratado é a da matriz de riscos do Termo de Referência, que diz as hipóteses de alteração do contrato para restabelecer o equilíbrio econômico-financeiro, as de extinção e os seguros obrigatórios, e integra o contrato (arts. 22 e 92, inciso IX, da Lei nº 14.133/2021).
 
 == assinatura_digital | Assinatura digital
 1|Em conformidade com o Decreto Municipal nº. 1857 de 19/10/2020, o presente instrumento poderá ser firmado através de certificado digital, emitido por autoridade certificadora credenciada à ICP-Brasil, garantida a validade das Cláusulas.
 1|A assinatura deste termo pelo representante oficial da CONTRATADA, pressupõem declarada, de forma inequívoca, a sua concordância, bem como o reconhecimento de validade e aceite do presente documento.
 
 == publicidade | Publicidade
-1|Incumbirá à CONTRATANTE a publicação deste Contrato, e no Portal Nacional de Contratações Públicas (PNCP), na forma prevista no art. 94 da Lei 14.133, de 2021, bem como no Diário Oficial de Contagem - DOC., por extrato, em atenção ao art. 8º, §2º, da Lei n. 12.527, de 2011.
+1|Incumbirá à CONTRATANTE a publicação deste Contrato, e no Portal Nacional de Contratações Públicas (PNCP), na forma prevista no art. 94 da Lei 14.133, de 2021, bem como no Diário Oficial de Contagem - DOC, por extrato, em atenção ao art. 8º, §2º, da Lei n. 12.527, de 2011.
 
 == foro | Foro
 1|Fica eleito o foro da Comarca de Contagem para dirimir as dúvidas oriundas deste Contrato, com expressa renúncia a qualquer outro, por mais privilegiado que seja.

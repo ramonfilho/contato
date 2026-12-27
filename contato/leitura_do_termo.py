@@ -3,7 +3,7 @@
 Para que serve: os dois textos saem do mesmo termo, palavra por palavra. Entrada: as partes do termo ({chave, titulo, texto, quadros}) e a compra.
 O que acontece: 1- o termo vira uma lista de parágrafos numerados; 2- o programa acha cada bloco pela seção e pelas palavras, e cada valor por um padrão estrito; 3- só o que o
 programa não achou vai ao modelo, que responde com o número do parágrafo e o trecho literal, e nunca com texto dele. O trecho que não está no parágrafo não vale.
-Saída: Leitura, com os blocos, os valores e os fatos, cada um com o parágrafo de onde saiu. Como se prova: tests/test_leitura_do_termo.py.
+Saída: Leitura, com os blocos, os valores e os fatos, cada um com o parágrafo de onde saiu. Como se prova: tests/test_edital.py.
 """
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from contato import quebras_do_texto as quebras
 from contato.redator_conferencia import simples
 
 BLOCOS = {"execucao": "como, onde e em que prazo o objeto é entregue ou executado", "pagamento": "recebimento, medição, liquidação e pagamento",
@@ -32,6 +33,7 @@ _OBJETO = re.compile(r"(?i)(?:objeto[^.:]{0,90}?(?:é|consiste\s+(?:em|na|no)|a\
 _DOTACAO = re.compile(r"\b\d{1,4}(?:\.\d{1,4}){3,8}(?:[.\s-]+\d{4,10}){0,3}\b")
 _TITULO = re.compile(r"^[^.;:]{3,90}:?$")
 _MARCA = re.compile(r"^\s*(?:(\d{1,2}(?:\.\d{1,3})*)\s*\.?\s+(?=\S)|([a-z])\s*[).]\s+|([IVXL]{1,6})\s*[-–.)]\s+|([-•●▪])\s*)")
+_ABRE = re.compile(r"\b(?:sao|e|sera|serao|deve\w*|pode\w*|compete\w*|cabe\w*|obriga|veda\w*|constitu\w*|compreend\w*|inclu\w*|segue\w*|seguintes?)\b")          # a frase que abre lista tem verbo, e o título não
 _REF = re.compile(r"(?i)\b((?:sub)?ite(?:m|ns)\s+\d{1,2}(?:\.\d{1,3})*(?:(?:\s*,\s*|\s+e\s+)\d{1,2}(?:\.\d{1,3})+)*)(?!\s*(?:d[aeo]s?|dest[ae]|dess[ae])\s)")
 
 
@@ -61,11 +63,17 @@ class Leitura:
 def paragrafos(partes: Sequence[Mapping[str, Any]]) -> list[Paragrafo]:
     sai: list[Paragrafo] = []
     for p in partes:
+        antes = ""
         for bruto in re.split(r"\n\s*\n|\n(?=\s*[-•]\s)", p.get("texto") or ""):
             t = re.sub(r"\s+", " ", bruto).strip()
             if not t:
                 continue
-            m = _MARCA.match(t)
+            if antes and quebras.continua(antes, t):          # o termo lido de PDF também corta em "da Lei nº" e "14.133, de 2021"
+                antes, sai[-1].texto = antes + " " + t, sai[-1].texto + " " + t
+                continue
+            antes, m = t, _MARCA.match(t)
+            if m and m.group(1) and quebras.marca(t)[0] is None:
+                m = None                                      # "10 (dez) dias" e "14.133/2021" abrem a frase, e não numeram a cláusula
             nivel, numero = 1, False
             if m:
                 nivel, numero = (max(1, m.group(1).count(".")), True) if m.group(1) else (9, False)
@@ -76,6 +84,32 @@ def paragrafos(partes: Sequence[Mapping[str, Any]]) -> list[Paragrafo]:
 
 def _marcados(ps: Sequence[Paragrafo], padrao: str, chaves: Sequence[str] = (), fora: str = "") -> list[int]:
     return [p.n for p in ps if (not chaves or p.chave in chaves) and re.search(padrao, simples(p.texto)) and not (fora and re.search(fora, simples(p.texto)))]
+
+
+def _abertura(ps: Sequence[Paragrafo], n: int) -> int | None:
+    """O parágrafo que abre a lista de que o parágrafo n é um item: "É vedado à contratada:". Sem ele, o item sozinho perde o sentido."""
+    for p in reversed(ps[max(0, n - 16):n - 1]):
+        if p.chave != ps[n - 1].chave:
+            return None
+        if p.texto.rstrip().endswith(":"):
+            return p.n if ps[n - 1].nivel >= p.nivel else None
+        if not re.search(r"[;,](?:\s*(?:e|ou),?)?$", p.texto.rstrip()):
+            return None
+    return None
+
+
+def _com_a_lista(ps: Sequence[Paragrafo], ns: Sequence[int]) -> list[int]:
+    """Os parágrafos achados e, quando um deles termina em dois pontos, os itens da lista que ele abre. O que é item de uma lista traz a frase que a abre."""
+    sai = [*ns, *(a for n in ns if (a := _abertura(ps, n)) is not None)]
+    for n in ns:
+        if ps[n - 1].texto.rstrip().endswith(":"):
+            dono = ps[n - 1]
+            for p in ps[n:n + 15]:
+                if p.chave != dono.chave or p.nivel <= dono.nivel and not (p.nivel == dono.nivel and re.search(r"(?:;|; ?(?:e|ou))$", ps[p.n - 2].texto) and ps[p.n - 2].n != dono.n) \
+                        and not (p.n == n + 1 and p.texto.rstrip().endswith((";", "; e", "; ou"))):
+                    break
+                sai.append(p.n)
+    return sorted(set(sai))
 
 
 def _obrigacoes(ps: Sequence[Paragrafo]) -> dict[str, list[int]]:
@@ -94,6 +128,23 @@ def _obrigacoes(ps: Sequence[Paragrafo]) -> dict[str, list[int]]:
     return {k: v for k, v in sai.items() if v}
 
 
+_NEGA = re.compile(r"\b(?:nao|nem|sem|dispensa\w*|substitui\w*|vedad\w+|desnecessari\w+)\b[^.;:]{0,70}$")
+_PROVA = r"(?:amostras?\b(?! (?:biolog|clinic|laborator|de (?:sangue|material|agua|solo)))|prova de conceito|exame de conformidade)"
+PEDE_NO_TERMO = {          # o fato que faz entrar no edital a cláusula que a lei manda ele prever (as cláusulas estão em scripts/edital/roteiros.py)
+    "amostra": rf"exigid[ao]s? (?:a |as |da |de )?{_PROVA}|(?:entreg|apresent|envi|submet)\w+ (?:a |as |uma |sua |de |da |a uma )?{_PROVA}|prova de conceito",
+    "vistoria": r"(?:licitante|proponente|interessad\w+)[^.]{0,90}vistoria|vistoria[^.]{0,90}(?:licitante|proponente|interessad)|vistoria previa|visita tecnica",
+    "remuneracao_variavel": r"remuneracao variavel|instrumento de medicao de resultados?|\bimr\b",
+    "pagamento_antecipado": r"pagamento antecipado|antecipacao (?:de|do|parcial do) pagamento",
+    "matriz": r"matriz de (?:alocacao de |alocacao dos )?riscos?",
+    "planilha": r"(?:proposta|licitante|proponente)[^.]{0,120}planilhas? de (?:custos?|composicao|formacao)|planilhas? de (?:custos?|composicao|formacao)[^.]{0,120}(?:proposta|licitante|proponente|encargos sociais)",
+    "engenharia": r"servicos? (?:comum |comuns )?de engenharia"}
+
+
+def pede(ps: Sequence[Paragrafo], padrao: str) -> bool:
+    """O termo pede aquilo em algum parágrafo. "Não será exigida amostra" não é pedir."""
+    return any(not _NEGA.search(t[:m.start()]) for t in (simples(p.texto) for p in ps if not quebras.titulo(p.texto)) for m in re.finditer(padrao, t))
+
+
 def pelo_programa(partes: Sequence[Mapping[str, Any]], compra: Mapping[str, Any]) -> Leitura:
     ps = paragrafos(partes)
     l = Leitura(ps)
@@ -105,14 +156,16 @@ def pelo_programa(partes: Sequence[Mapping[str, Any]], compra: Mapping[str, Any]
     for k, v in _obrigacoes(ps).items():
         l.blocos.setdefault(k, v)
     if multas := _marcados(ps, r"\bmulta\b.*\d+\s*%|\d+\s*%.*\bmulta\b", fora=r"cumulad|art\. ?125|clausula penal do"):
-        l.blocos["multas"] = multas
+        l.blocos["multas"] = _com_a_lista(ps, multas)
     if "qualificacao_tecnica" not in l.blocos and (q := _marcados(ps, r"atestado|qualificacao tecnica|licenca sanitaria|alvara|autorizacao de funcionamento|registro (?:do produto|na anvisa|no conselho|no crea|no mapa)",
                                                                   ("selecao_do_fornecedor", "documentos_de_habilitacao", "requisitos"))):
-        l.blocos["qualificacao_tecnica"] = q
+        l.blocos["qualificacao_tecnica"] = _com_a_lista(ps, q)
     if "subcontratacao" not in l.blocos and (q := _marcados(ps, r"subcontrat", fora=r"obrigac")):
-        l.blocos["subcontratacao"] = q[:4]
+        l.blocos["subcontratacao"] = _com_a_lista(ps, q[:4])
+        if not re.search(r"\bnao\b|vedad|admit|permit|poder|autoriz|proib", simples(" ".join(ps[n - 1].texto for n in l.blocos["subcontratacao"]))):
+            del l.blocos["subcontratacao"]                    # "a subcontratação total ou parcial do objeto" sozinho não diz se pode
     if "garantia" not in l.blocos and (q := _marcados(ps, r"garantia (?:da|de|do) (?:contratacao|contrato|execucao)|garantia contratual|arts?\.? 96", fora=r"garantia (?:do produto|dos produtos|do objeto)")):
-        l.blocos["garantia"] = q[:6]
+        l.blocos["garantia"] = _com_a_lista(ps, q[:6])
     tudo = simples(" ".join(p.texto for p in ps))
     for nome, padrao, grupo in (("vigencia", _VIGENCIA, 1), ("prazo_de_entrega", _ENTREGA, 1)):
         for p in ps:
@@ -143,10 +196,14 @@ def pelo_programa(partes: Sequence[Mapping[str, Any]], compra: Mapping[str, Any]
                "continuado": bool(re.search(r"(?:natureza|servicos?|fornecimento|carater) (?:continu|de forma continua)", tudo)) and not re.search(r"nao (?:e|possui|tem|se trata)[^.]{0,40}continu", tudo),
                "consorcio": not vedado,
                "tr_habilitacao": bool(re.search(r"manter[^.]{0,140}(?:condicoes de )?(?:habilitacao|qualificacao)", tudo)), "tr_reserva": bool(re.search(r"reserva[s]? de cargos", tudo)),
-               "garantia_exigida": bool(re.search(r"(?<!nao )(?:sera|e) exigida (?:a )?(?:prestacao de )?garantia|prestara garantia|garantia (?:da contratacao|contratual|de execucao)[^.]{0,120}\d+\s*%", tudo))
+               "garantia_exigida": any("%" in x and re.search(r"garantia", x) and re.search(r"art\.? ?96|modalidades? de garantia", x) and re.search(r"\bdevera (?:apresentar|prestar)|sera exigida", x) for x in (simples(p.texto) for p in ps))
+               or bool(re.search(r"(?<!nao )(?:sera|e) exigida (?:a )?(?:prestacao de )?garantia|prestara garantia|garantia (?:da contratacao|contratual|de execucao)[^.]{0,120}\d+\s*%", tudo))
                and not re.search(r"nao (?:sera|havera|ha|se)[^.]{0,30}(?:exig|exigencia)[^.]{0,30}garantia (?:da|de|contratual)|nao havera exigencia (?:da|de) garantia", tudo),
                "tr_recebimento": bool(re.search(r"recebimento (?:provisorio|definitivo)|recebid[oa]s? (?:provisoria|definitiva)", tudo)),
-               "tr_atraso": bool(re.search(r"atraso[^.]{0,160}(?:atualiza|corrigid|corre[cç]ao)", tudo))}
+               "tr_atraso": bool(re.search(r"atraso[^.]{0,160}(?:atualiza|corrigid|corre[cç]ao)", tudo)), **{fato: pede(ps, padrao) for fato, padrao in PEDE_NO_TERMO.items()}}
+    l.fatos["manutencao"] = bool(re.search(r"manutencao|assistencia tecnica", simples(" ".join([str(compra.get("titulo") or ""), l.valores.get("objeto", ("",))[0]]))))
+    if p := next((p for p in ps if re.search(r"capacidade instalada|plano de atendimento|requisitos (?:necessarios )?(?:a|de|para a) operacao", simples(p.texto))), None):
+        l.valores["capacidade_instalada"] = (p.texto.rstrip(" .;"), p.n)
     return l
 
 
@@ -180,6 +237,8 @@ def completar(l: Leitura, resposta: str, faltam: Sequence[str]) -> Leitura:
     for nome, v in (lido.get("valores") or {}).items():
         if nome in faltam and nome in VALORES and isinstance(v, dict) and v.get("p") in por:
             trecho = re.sub(r"\s+", " ", str(v.get("trecho") or "")).strip(" .")
+            if nome in ("vigencia", "prazo_de_entrega"):              # o campo entra depois de "será de", e só cabe a duração
+                trecho = m.group(1) if (m := re.search(rf"(?i){_N}", trecho)) else ""
             if trecho and simples(trecho) in simples(por[v["p"]].texto):
                 l.valores[nome] = (trecho, v["p"])
                 l.pelo_modelo.append(nome)
@@ -205,12 +264,17 @@ def linhas_do_bloco(l: Leitura, bloco: str, base: int) -> list[tuple[str, str]]:
     for p in ps:
         t = re.sub(r"(?i)\bnest[ea] (termo de refer[eê]ncia|termo|instrumento)\b", "no Termo de Referência", p.texto)
         t = re.sub(r"(?i)\bdest[ea] (termo de refer[eê]ncia|termo|instrumento)\b", "do Termo de Referência", t)
+        t = re.sub(r"\.\s*;", ";", t)
+        if p is ps[0] and len(ps) > 1 and re.sub(r"^(?:d[aeo]s?) ", "", simples(t)).strip(" .:") in (bloco.replace("_", " "), "garantia da contratacao", "sancoes administrativas"):
+            continue                                          # o título do assunto já é o da seção onde o bloco entra
         if p.com_numero or any(x.com_numero for x in ps):
             t = _REF.sub(r"\1 do Termo de Referência", t)
         if p.nivel == 9:
             sai.append(("a", t))
-        elif _TITULO.match(t) and not t.endswith("."):
+        elif _TITULO.match(t) and not t.endswith(".") and not quebras.corta(t.rstrip(": ")) and not (t.endswith(":") and _ABRE.search(simples(t))):       # "A contratada se obriga a:" abre a lista, e não é título
             sai.append((".", t.rstrip(":")))
         else:
-            sai.append((str(min(4, base + p.nivel - menor)), t))
+            sai.append((str(min(4, base + p.nivel - menor)), t[:1].upper() + t[1:]))
+    if sai and (m := re.search(r"\s*[;,](?:\s*(?:e|ou),?)?$", sai[-1][1])):       # o último item da lista fecha com ponto, porque o que vem depois dele é outra cláusula
+        sai[-1] = (sai[-1][0], sai[-1][1][:m.start()] + ".")
     return sai

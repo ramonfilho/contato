@@ -17,7 +17,7 @@ from datetime import date
 from typing import Any
 
 from contato import edital_conferencia as confere
-from contato import leitura_do_termo, modelo, redator
+from contato import leitura_do_termo, modelo, quebras_do_texto, redator
 from contato import regras_do_edital as regras
 from contato import texto_do_edital as te
 from contato.redator_conferencia import FALTA, simples
@@ -37,7 +37,10 @@ NIVEL_DO_BLOCO = {EDITAL: {"execucao": 1, "pagamento": 1, "garantia": 1, "gestao
 FALTAS = {"valor_total": "o valor estimado da compra, que vem da pesquisa de preços", "data_base": "a data do orçamento estimado", "dotacao": "a dotação orçamentária", "vigencia": "o prazo de vigência do contrato",
           "intervalo": "o intervalo mínimo entre os lances, que depende do valor estimado", "indice_de_obra": "o índice de reajuste da obra", "prazo_de_execucao": "o prazo de execução da obra",
           "servicos_relevantes": "os serviços de maior relevância do projeto", "servicos_relevantes_com_quantidade": "os serviços de maior relevância e a quantidade mínima de cada um",
-          "gestor": "o nome do gestor do contrato", "fiscal": "o nome do fiscal do contrato", "objeto": "o objeto da licitação"}
+          "capacidade_instalada": "como a unidade vai operar o equipamento, com a equipe, a sala, a energia e a manutenção", "gestor": "o nome do gestor do contrato", "fiscal": "o nome do fiscal do contrato", "objeto": "o objeto da licitação"}
+GRANDE_VULTO = 200_000_000.0                  # o art. 6º, XXII. O decreto federal só sobe esse número, e com o da lei a exigência nunca escapa
+_DO_SUS = re.compile(r"\b(?:tomograf|ressonancia|raios?[- ]x|ultrass|mamograf|eletrocardiog|ecocardiog|endoscop|desfibrilador|ventilador(?:es)? pulmonar|hemodialise|monitor(?:es)? multiparametr|"
+                     r"equipamentos? (?:medic|hospitalar|biomedic|odontolog|de diagnostico|de terapia|de fisioterapia))")
 _INDICE_DE_OBRA = re.compile(r"(?i)[ií]ndices?\s+(?:constantes\s+)?d[aoe]s?\s+((?:FGV|INCC|SINAPI|SICRO|DNIT)[^.;]{0,80})")
 
 
@@ -53,6 +56,40 @@ def natureza(compra: Mapping[str, Any]) -> str:
     return {"obra": regras.OBRA, "servico": regras.SERVICO}.get(n, regras.BENS)
 
 
+_JA = "O sistema escreveu o estudo, o termo de referência e a pesquisa de preços desta compra, e ainda não escreve "
+NAO_FAZ = {          # o que este sistema ainda não escreve: a frase que a pessoa lê, e o texto que ela põe no lugar
+    "dispensa": (_JA + "o aviso da dispensa nem o contrato dela, que continuam no modelo da prefeitura.", "o aviso da dispensa"),
+    "credenciamento": (_JA + "o edital de credenciamento nem o termo que o credenciado assina, que continuam no modelo da prefeitura.", "o edital de credenciamento"),
+    "inexigibilidade": (_JA + "os documentos da inexigibilidade, que continuam no modelo da prefeitura.", "a justificativa da inexigibilidade"),
+    "obra": (_JA + "o edital nem o contrato de obra e de serviço de engenharia, que continuam no modelo da Secretaria de Obras.", "o edital da obra"),
+    "criterio": (_JA + "o edital de maior desconto, de técnica e preço nem de leilão, que continuam no modelo da prefeitura.", "o edital"),
+    "contrato_de_obra": ("O sistema escreveu o edital da concorrência, e ainda não escreve o contrato de obra, que continua no modelo da Secretaria de Obras.", "o contrato da obra")}
+DA_MINUTA = {"dispensa": "o contrato da dispensa", "credenciamento": "o termo do credenciamento", "inexigibilidade": "o contrato da inexigibilidade", "obra": "o contrato da obra", "criterio": "o contrato"}
+FORA_DO_PREGAO = "fora_do_pregao"
+_CREDENCIA = (r"\bcredenciar\b|(?:por meio d[eo]|mediante|por|modalidade(?: de)?|procedimento(?: auxiliar)?(?: d[eo])?|edital de|chamamento publico para(?: o)?) credenciamento|"
+              r"credenciamento de (?:empresas?|pessoas?|prestador\w*|profissionais|clinicas|laboratorios|leiloeir\w+|interessad\w+)")
+_FORMAS = (("credenciamento", _CREDENCIA),
+           ("dispensa", r"dispensa (?:de licitacao|eletronica|em razao do valor|por valor)|contratacao direta|aviso de dispensa"), ("inexigibilidade", r"inexigibilidade"))
+_NO_ALTO = (("credenciamento", r"credenciamento n|edital de credenciamento|chamamento publico"), ("dispensa", r"aviso de (?:contratacao direta|dispensa)|dispensa (?:eletronica|de licitacao|n)"),
+            ("inexigibilidade", r"inexigibilidade"))
+_OUTRO_CRITERIO = r"maior desconto|tecnica e preco|melhor tecnica|maior retorno economico|maior lance"
+
+
+def o_que_nao_faz(tipo: str, compra: Mapping[str, Any], leitura: leitura_do_termo.Leitura, antigo: str = "") -> tuple[str, str] | None:
+    """(a frase, o texto que falta) quando a compra pede um documento que o sistema ainda não escreve, ou nada. Vale o nome da compra, depois o termo, e o modelo escolhido só quando o termo não diz."""
+    ps, titulo = leitura.paragrafos, simples(str(compra.get("titulo") or ""))
+    de_obras = familia_da_compra(compra) == "concorrencia_obras"
+    caso = next((nome for nome, _ in _FORMAS if re.match(rf"(?:{nome}|{nome[:9]}\w* de)\b", titulo)), None)
+    if caso is None and (natureza(compra) == regras.OBRA or leitura.fatos.get("engenharia")):
+        caso = ("contrato_de_obra" if tipo == MINUTA else None) if de_obras else "obra"
+        return NAO_FAZ[caso] if caso == "contrato_de_obra" else (NAO_FAZ[caso][0], DA_MINUTA[caso] if tipo == MINUTA else NAO_FAZ[caso][1]) if caso else None
+    if caso is None and not leitura_do_termo.pede(ps, r"\bpregao\b"):
+        caso = next((nome for nome, padrao in _FORMAS if leitura_do_termo.pede(ps, padrao)), None) or next((nome for nome, padrao in _NO_ALTO if re.search(padrao, simples(antigo[:900]))), None)
+    if caso is None and leitura_do_termo.pede(ps, _OUTRO_CRITERIO) and not leitura_do_termo.pede(ps, r"menor preco"):
+        caso = "criterio"
+    return (NAO_FAZ[caso][0], DA_MINUTA[caso] if tipo == MINUTA else NAO_FAZ[caso][1]) if caso else None
+
+
 def itens_com_valor(compra: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Os itens do pedido com o preço da pesquisa. O casamento é pelo id do item, e pela ordem quando o preço veio sem id."""
     precos = (compra.get("precos") or {}).get("itens") or []
@@ -63,6 +100,12 @@ def itens_com_valor(compra: Mapping[str, Any]) -> list[dict[str, Any]]:
         sai.append({"numero": str(n), "texto": i.get("texto") or i.get("descricao") or "", "quantidade": i.get("quantidade"), "unidade": i.get("unidade") or "unidade", "codigo": i.get("codigo"),
                     "unitario": p.get("unitario"), "total": p.get("total")})
     return sai
+
+
+def _sem_pedaco(linhas: Sequence[tuple[str, str]], no_lugar: str) -> list[tuple[str, str]]:
+    """As linhas que vieram do termo, com os restos de tabela trocados por uma linha só, que diz onde o quadro está inteiro."""
+    ruins = {n for n, _ in quebras_do_texto.achar([m + t for m, (_, t) in zip(te.numerar(1, [n for n, _ in linhas]), linhas, strict=True)], com_quadro=True)}
+    return [(nivel, no_lugar if n in ruins else t) for n, (nivel, t) in enumerate(linhas, 1) if n not in ruins or n - 1 not in ruins]
 
 
 @dataclass
@@ -88,11 +131,14 @@ class RedacaoDoEdital:
         self.leitura = leitura_do_termo.pelo_programa(self.termo, self.compra)
         self.itens = itens_com_valor(self.compra)
         self.calendario = regras.calendario(self.hoje, self.natureza)
+        self.nao_faz = o_que_nao_faz(self.tipo, self.compra, self.leitura, self.antigo)
         self.partes = [redator.Parte(n, chave, titulo) for n, (chave, titulo) in enumerate(self._plano(), 1)]
 
     # --- a estrutura, que sai antes de qualquer chamada -------------------------------------------------------------------------------------------------
     def _plano(self) -> list[tuple[str, str]]:
         rp = self.leitura.fatos["rp"]
+        if self.nao_faz:
+            return [(FORA_DO_PREGAO, "O que o sistema faz nesta compra")]
         if self.tipo == MINUTA:
             nomes = [(s.chave, s.titulo) for s in te.familia("minuta_pregao")]
             return nomes + ([(s.chave, s.titulo) for s in te.familia("ata_pregao")] if rp else [])
@@ -101,22 +147,30 @@ class RedacaoDoEdital:
         return [(CAPA, "Capa e resumo da licitação"), *corpo, (FECHO, "Data e assinaturas"), *anexos]
 
     def _fatos(self) -> dict[str, bool]:
-        f = dict(self.leitura.fatos)
+        f = {**self.leitura.fatos, **{f"tem.{b}": bool(self.leitura.blocos.get(b)) for b in leitura_do_termo.BLOCOS}}
         criterio = simples((self.leitura.valores.get("criterio") or ("",))[0])
         f["global"] = bool(re.search(r"global|grupo", criterio))
         f["por_lote"] = not f["global"] and "lote" in criterio
         f["por_item"] = not f["global"] and not f["por_lote"]
         f[self.natureza] = True
         f["multa_propria"] = self.familia in COM_MULTA_PROPRIA
+        f["vigencia"] = "vigencia" in self.leitura.valores
         f["cota"] = any(p.regime == "cota" for p in regras.participacao(self.itens, self.natureza, self.calendario.publicacao))
+        total, ano = float((self.compra.get("precos") or {}).get("total") or 0), self.calendario.publicacao.year
+        f["grande_vulto"] = total > GRANDE_VULTO
+        limite, _ = regras.DO_ART_75_I[max(a for a in regras.DO_ART_75_I if a <= ano)]
+        f["equipamento_sus"] = self.familia == "pregao_saude" and self.natureza == regras.BENS and total > limite / 2 and bool(_DO_SUS.search(simples(self._objeto())))      # o inciso II é metade do I
         return f
+
+    def _objeto(self) -> str:
+        return (self.leitura.valores.get("objeto") or ("",))[0] or str(self.compra.get("titulo") or "").strip(" .")
 
     # --- os valores ------------------------------------------------------------------------------------------------------------------------------------
     def _campos(self) -> dict[str, str]:
         f, v, familia = self._fatos(), {k: x[0] for k, x in self.leitura.valores.items()}, FAMILIAS[self.familia]
         precos, entrega = self.compra.get("precos") or {}, self.compra.get("entrega") or {}
         alvo = "global" if f["global"] else "lote" if f["por_lote"] else "item"
-        objeto = v.get("objeto") or str(self.compra.get("titulo") or "").strip(" .")
+        objeto = self._objeto()
         indice = _INDICE_DE_OBRA.search(self.antigo) if self.familia == "concorrencia_obras" else None
         fechou = [a["feito_em"] for a in self.compra.get("andamentos") or [] if a.get("etapa") == "pesquisa-de-precos" and a.get("acao") == "aprovou"]
         base = precos.get("data_base") or (fechou[-1] if fechou else "")          # sem data própria, vale o dia em que o setor de compras fechou a pesquisa de preços
@@ -126,7 +180,7 @@ class RedacaoDoEdital:
                 "valor_total": regras.reais_por_extenso(float(precos["total"])) if precos.get("total") else "", "intervalo": regras.intervalo_entre_lances(self.itens, "global" if f["global"] else "item"),
                 "data_base": regras.por_extenso(date.fromisoformat(str(base)[:10])) if re.match(r"\d{4}-\d\d-\d\d", str(base)) else str(base), "indice": regras.IPCA,
                 "indice_de_obra": indice.group(1).strip() if indice else "", "dotacao": str(self.compra.get("dotacao") or v.get("dotacao") or ""), "vigencia": v.get("vigencia") or "",
-                "prazo_de_execucao": v.get("prazo_de_entrega") or "", "gestor": entrega.get("gestor") or "", "fiscal": entrega.get("fiscal") or ""}
+                "prazo_de_execucao": v.get("prazo_de_entrega") or "", "capacidade_instalada": v.get("capacidade_instalada") or "", "gestor": entrega.get("gestor") or "", "fiscal": entrega.get("fiscal") or ""}
 
     def _blocos(self) -> dict[str, list[tuple[str, str]]]:
         titulos = {b: next((p.titulo for p in self.leitura.paragrafos if p.n in ns), "") for b, ns in self.leitura.blocos.items() if ns}
@@ -134,9 +188,10 @@ class RedacaoDoEdital:
         for b in leitura_do_termo.BLOCOS:
             base = NIVEL_DO_BLOCO[self.tipo].get(b, 2 if self.tipo == EDITAL else 1)
             linhas = leitura_do_termo.linhas_do_bloco(self.leitura, b, base)
+            onde = f"a seção “{titulos.get(b, '')}” do Termo de Referência" + (", Anexo I deste Edital" if self.tipo == EDITAL else "")
             if linhas and self.tipo == EDITAL and b in REMETE_AO_TERMO.get(self.familia, ()):
-                linhas = [(str(base), f"Conforme a seção “{titulos[b]}” do Termo de Referência, Anexo I deste Edital.")]
-            sai[b] = linhas
+                linhas = [(str(base), f"Conforme {onde}.")]
+            sai[b] = _sem_pedaco(linhas, f"Aqui vale o quadro que está n{onde}.")
         if self.tipo == MINUTA and self.familia in COM_MULTA_PROPRIA:        # a minuta repete as multas que o texto padrão da secretaria fixa no edital
             sai["multas"] = [("2", x.texto) for s in te.familia(self.familia) if s.chave == "sancoes" for x in s.linhas if confere.fixa_multa(x.texto)]
         sai["participacao"] = regras.linhas_da_participacao(regras.participacao(self.itens, self.natureza, self.calendario.publicacao), self.calendario.publicacao)
@@ -181,6 +236,10 @@ class RedacaoDoEdital:
 
     def montar(self) -> dict[str, tuple[str, list[dict[str, Any]], list[tuple[str, bool]]]]:
         """{chave: (texto, quadros, parágrafos com a marca de texto padrão)}. A ordem da parte é o número da seção."""
+        if self.nao_faz:
+            frase, falta = self.nao_faz
+            linhas = [frase, f"[FALTA: {falta}, no modelo da prefeitura]"]
+            return {FORA_DO_PREGAO: ("\n\n".join(linhas), [], [(t, True) for t in linhas])}
         fatos, campos, blocos = self._fatos(), self._campos(), self._blocos()
         sai: dict[str, tuple[str, list[dict[str, Any]], list[tuple[str, bool]]]] = {}
 
@@ -237,7 +296,7 @@ class RedacaoDoEdital:
                 p.texto, p.quadros, p.avisos, p.estado = feita.get("texto") or "", list(feita.get("quadros") or []), list(feita.get("avisos") or []), "pronta"
                 p.exigencias = list(feita.get("exigencias") or [])
         faltam = [p for p in self.partes if p.estado != "pronta"]
-        if faltam and (buracos := self.leitura.faltam()) and self.escritor is not None and self.leitura.paragrafos:
+        if faltam and not self.nao_faz and (buracos := self.leitura.faltam()) and self.escritor is not None and self.leitura.paragrafos:
             for p in faltam:
                 p.estado = "escrevendo"
             leitura_do_termo.completar(self.leitura, self.perguntar(leitura_do_termo.pedido(self.leitura, buracos), "edital_le", leitura_do_termo.INSTRUCOES), buracos)
@@ -247,16 +306,17 @@ class RedacaoDoEdital:
             p.texto, p.quadros, _ = prontas[p.chave]
         so_dela = confere.Origem(self.termo, self.compra, self.antigo, self.familia, self.hoje.year)
         achados = {p.ordem: so_dela.limpar(p, {t for t, padrao in prontas[p.chave][2] if padrao}) for p in faltam}
-        lei, sem_lugar = confere.conferir_a_lei(self.tipo, self.familia, self.partes, self._fatos(), self.natureza)
+        lei, sem_lugar = ([], []) if self.nao_faz else confere.conferir_a_lei(self.tipo, self.familia, self.partes, self._fatos(), self.natureza)
         por: dict[int, list[dict[str, Any]]] = {}
         for e in lei:
             por.setdefault(e["onde"]["ordem"], []).append({k: e[k] for k in ("id", "texto", "fonte")})
         for p in faltam:
             p.avisos, p.exigencias, p.estado = achados[p.ordem], por.get(p.ordem, []), "pronta"
             self.gravar(p, p.exigencias)
-        divergem = confere.comparar({self.tipo: [p.dados() | {"quadros": p.quadros} for p in self.partes], "outro": list(self.outro)}) if self.outro else []
+        divergem = [] if self.nao_faz else confere.comparar({self.tipo: [p.dados() | {"quadros": p.quadros} for p in self.partes], "outro": list(self.outro)}) if self.outro else []
         campos = [c for p in self.partes for c in FALTA.findall(p.texto + " ".join(str(c) for q in p.quadros for l in q["linhas"] for c in l))]
-        return {"partes": len(self.partes), "escritas": len(faltam), "chamadas": self.chamadas, "quedas": self.quedas, "cumpridas": lei, "sem_lugar": sem_lugar, "divergem": divergem,
+        return {"partes": len(self.partes), "escritas": len(faltam), "chamadas": self.chamadas, "quedas": self.quedas, "cumpridas": lei, "sem_lugar": sem_lugar, "divergem": divergem, "quebras": confere.quebras(self.partes),
+                "nao_faz": self.nao_faz[0] if self.nao_faz else None,
                 "corrigidos": sum(len(p.avisos) for p in self.partes), "faltas": len(campos), "campos": campos, "padrao": self.quanto_e_padrao()}
 
     def quanto_e_padrao(self) -> float:

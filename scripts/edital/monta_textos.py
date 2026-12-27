@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import argparse
 import re
+from pathlib import Path
 
 import psycopg
 
 from contato import texto_do_edital as te
 from scripts.edital import roteiros
-from scripts.edital.paragrafos import LETRA, MARCA, paragrafos
+from scripts.edital.paragrafos import LETRA, MARCA, junta, pedacos
 
 _REF = re.compile(r"(?i)\b(sub)?ite(ns|m)\s+((?:n[º°.]\s*)?[“\"]?\d{1,2}(?:\s*\.\s*\d{1,3})*[”\"]?(?:\s*(?:,|e|a|ou|ao)\s*[“\"]?\d{1,2}(?:\s*\.\s*\d{1,3})+[”\"]?)*)")
 _GLUE = re.compile(r"[;,]\s+(?:e\s+)?(?=[a-l]\.\s+[A-Za-zÀ-ÿ])")
@@ -25,7 +26,7 @@ def do_banco(con: psycopg.Connection, chave: str, sequencial: int, ordem: int) -
                         (chave, sequencial, ordem)).fetchone()
     if linha is None:
         raise SystemExit(f"não achei a parte {chave} {sequencial} {ordem}")
-    return paragrafos(linha[0])
+    return junta(pedacos(linha[0]))              # o pedaço que voltou para o parágrafo de cima fica vazio, e o endereço dos outros não anda
 
 
 def _nivel(p: str) -> tuple[str, str | None, str]:
@@ -45,11 +46,7 @@ def _nivel(p: str) -> tuple[str, str | None, str]:
     return "a", None, resto
 
 
-_CARIMBO = re.compile(r"(?i)assinado (?:digitalmente )?por \d+ pessoas?:.*?(?:informe o c[oó]digo\s+[0-9A-F-]{8,}|$)|para verificar a validade das assinaturas,? acesse\s+\S+(?:\s+e informe o c[oó]digo\s+[0-9A-F-]{8,})?")
-
-
 def _limpo(t: str) -> str:
-    t = _CARIMBO.sub(" ", t)
     t = re.sub(r"\b([Nn])este\s+((?i:termo de refer[eê]ncia))", r"\1o \2", t)
     t = re.sub(r"\b([Dd])este\s+((?i:termo de refer[eê]ncia))", r"\1o \2", t)
     t = re.sub(r"(\w)- (\w)", r"\1\2" if re.search(r"[a-zà-ÿ]- [a-zà-ÿ]", t) else r"\1- \2", t)
@@ -63,7 +60,7 @@ def familia(con: psycopg.Connection, nome: str, r: dict) -> list[te.Secao]:
                   and docs[doc][i][:25].upper() == docs[doc][i][:25]}
     secoes: list[te.Secao] = []
     for doc, ini, fim, chave, titulo, cond in r["secoes"]:
-        s = te.Secao(chave, titulo, cond, [])
+        s = te.Secao(chave, titulo, cond, [te.ler_linha(x) for x in r.get("antes", {}).get(chave, ())])
         for i in range(ini, fim):
             if (doc, i) in r["trocas"]:
                 novo = r["trocas"][doc, i]
@@ -72,7 +69,7 @@ def familia(con: psycopg.Connection, nome: str, r: dict) -> list[te.Secao]:
                 if numero and s.linhas:
                     antigos.setdefault((doc, numero), s.linhas[-1])
                 continue
-            for pedaco in _GLUE.split(docs[doc][i]) if LETRA.match(docs[doc][i]) else [docs[doc][i]]:
+            for pedaco in _GLUE.split(docs[doc][i]) if LETRA.match(docs[doc][i]) else [docs[doc][i]] if docs[doc][i] else []:
                 nivel, numero, texto = _nivel(pedaco)
                 if nivel == "." and s.linhas and s.linhas[-1].nivel != ">" and not re.search(r"[.;:!?]$", s.linhas[-1].texto):
                     s.linhas[-1].texto = _limpo(s.linhas[-1].texto + " " + texto)
@@ -115,11 +112,41 @@ def familia(con: psycopg.Connection, nome: str, r: dict) -> list[te.Secao]:
     return secoes
 
 
+_REGRA = re.compile(r"\b(?:arts?\. ?\d[^;.]*?(?:Lei nº [\d./]+|Lei Complementar nº [\d./]+|Decreto Municipal nº [\d./]+|decreto)|Decreto Municipal nº [\d./]+|Lei nº [\d./]+)")
+
+
+def frases_do_sistema() -> list[tuple[str, str, str, list[str]]]:
+    """(texto padrão, seção, frase, artigos que ela cita) de cada frase que não é da prefeitura: as que a lei pede, e as que só entram quando o termo não diz."""
+    sai = []
+    for nome, r in roteiros.FAMILIAS.items():
+        for chave, linhas in r.get("acrescimos", {}).items():
+            dono: list[str] = []
+            for bruta in linhas:
+                x = te.ler_linha(bruta)
+                cita = [m.group(0) for m in _REGRA.finditer(x.texto)]
+                dono = cita if x.texto.endswith(":") else dono if x.nivel != "1" else []
+                sai.append((nome, chave, x.texto, cita or dono))
+        for troca in r["trocas"].values():
+            for bruta in [troca] if isinstance(troca, str) else troca or []:
+                x = te.ler_linha(bruta)
+                if "!tem." in x.cond or "!tr_" in x.cond:
+                    sai.append((nome, "quando o termo não diz", x.texto, [m.group(0) for m in _REGRA.finditer(x.texto)]))
+    return sai
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--banco", required=True)
     p.add_argument("--so")
+    p.add_argument("--frases", type=Path, help="grava a lista das frases que o sistema acrescentou, cada uma com o artigo, e não mexe nos textos")
     a = p.parse_args()
+    if a.frases:
+        vistas: dict[str, tuple[set[str], str, list[str]]] = {}
+        for nome, secao, frase, artigos in frases_do_sistema():
+            vistas.setdefault(frase, (set(), secao, artigos))[0].add(nome)
+        a.frases.write_text("\n".join(f"{n}. [{', '.join(sorted(nomes))}, {secao}] {frase}\n   Regra: {'; '.join(artigos) or 'manda ler o termo de referência, e não cria regra'}" for n, (frase, (nomes, secao, artigos)) in enumerate(vistas.items(), 1)) + "\n", encoding="utf-8")
+        print(len(vistas), "frases")
+        return
     with psycopg.connect(a.banco, options="-c default_transaction_read_only=on") as con:
         for nome, r in roteiros.FAMILIAS.items():
             if a.so and a.so not in nome:

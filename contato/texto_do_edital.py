@@ -93,6 +93,23 @@ def _letra(n: int) -> str:
     return chr(96 + n) if n <= 26 else _letra((n - 1) // 26) + _letra((n - 1) % 26 + 1)
 
 
+def numerar(ordem: int, niveis: Sequence[str]) -> list[str]:
+    """A marca de cada parágrafo da seção `ordem`: "4.1.2. ", "b) " ou nada. O nível não pula: o item 2 sem item 1 vira item 1."""
+    conta, letra, sai = [0, 0, 0, 0], 0, []
+    for nivel in niveis:
+        if nivel in "1234":
+            n = min(int(nivel), next((k + 1 for k, v in enumerate(conta) if v == 0), 4))
+            conta = [*conta[:n - 1], conta[n - 1] + 1, *[0] * (4 - n)]
+            letra = 0
+            sai.append(".".join(str(v) for v in (ordem, *conta[:n])) + ". ")
+        elif nivel == "a":
+            letra += 1
+            sai.append(f"{_letra(letra)}) ")
+        else:
+            sai.append("")
+    return sai
+
+
 def montar(nome: str, fatos: Mapping[str, bool], campos: Mapping[str, str], blocos: Mapping[str, Sequence[tuple[str, str]]], *, faltas: Mapping[str, str],
            primeira: int = 1) -> list[Pronta]:
     """As seções que valem para a compra, numeradas a partir de `primeira`. `blocos` traz as linhas (nível, texto) que vêm do termo ou de uma regra."""
@@ -117,20 +134,8 @@ def montar(nome: str, fatos: Mapping[str, bool], campos: Mapping[str, str], bloc
     marcas: list[list[str]] = []
     for ordem, (s, linhas) in enumerate(escolhidas, primeira):
         numeros[s.chave] = str(ordem)
-        conta, letra, daqui = [0, 0, 0, 0], 0, []
-        for x, _ in linhas:
-            if x.nivel in "1234":
-                n = min(int(x.nivel), next((k + 1 for k, v in enumerate(conta) if v == 0), 4))      # o nível não pula: o item 2 sem item 1 vira item 1
-                conta = [*conta[:n - 1], conta[n - 1] + 1, *[0] * (4 - n)]
-                letra, numero = 0, ".".join(str(v) for v in (ordem, *conta[:n]))
-                daqui.append(f"{numero}. ")
-                if x.id:
-                    numeros[x.id] = numero
-            elif x.nivel == "a":
-                letra += 1
-                daqui.append(f"{_letra(letra)}) ")
-            else:
-                daqui.append("")
+        daqui = numerar(ordem, [x.nivel for x, _ in linhas])
+        numeros.update({x.id: m.strip(". ") for (x, _), m in zip(linhas, daqui, strict=True) if x.id and x.nivel in "1234"})
         marcas.append(daqui)
 
     def campo(m: re.Match) -> str:
@@ -142,7 +147,9 @@ def montar(nome: str, fatos: Mapping[str, bool], campos: Mapping[str, str], bloc
         return f"[FALTA: {faltas[m.group(1)]}]"
 
     def item(m: re.Match) -> str:
-        return numeros.get(m.group(1), "correspondente")
+        if m.group(1) not in numeros:
+            raise TextoInvalido(f"{nome}: o item {m.group(1)} é citado num edital que não o tem")
+        return numeros[m.group(1)]
 
     sai = []
     for (s, linhas), daqui in zip(escolhidas, marcas, strict=True):

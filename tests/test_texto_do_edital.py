@@ -7,6 +7,7 @@ import pytest
 
 from contato import redator_conferencia as conferencia
 from contato import texto_do_edital as te
+from scripts.edital import monta_textos
 
 FAMILIAS = sorted(p.stem for p in te.PASTA.glob("*.txt"))
 
@@ -69,3 +70,15 @@ def test_o_que_o_leitor_do_pdf_deixou_nao_passa_da_conferencia_de_forma():
             for x in s.linhas:
                 sem_campos = te._CAMPO.sub("campo", te._ITEM.sub("1", x.texto)).replace("_", "")
                 assert not [p for p in conferencia.problemas(sem_campos, conferencia.Fatos([sem_campos], 2026)) if p.tipo == "forma" and p.trecho != "XX"], (nome, s.chave, x.texto[:80])
+
+
+def test_toda_frase_que_o_sistema_acrescentou_cita_a_regra():
+    """A frase que não é da prefeitura diz o artigo. A que só entra quando o termo não diz pode mandar ler o termo ou o edital, porque não cria regra."""
+    for nome, secao, frase, artigos in monta_textos.frases_do_sistema():
+        assert artigos or secao == "quando o termo não diz" and re.search(r"Termo de Referência|Edital|[Nn]ão será admitida a subcontratação|não poderá ser objeto de cessão|podem ser somadas|condições de habilitação|reserva de cargos", frase), (nome, secao, frase)
+
+
+def test_o_decreto_que_nao_e_de_contagem_nao_entra():
+    texto = "\n".join(x.texto for nome in FAMILIAS for s in te.familia(nome) for x in s.linhas)
+    assert "18.242" not in texto, "é o decreto do registro de preços de Belo Horizonte"
+    assert not re.search(r"m[ée]todos do art\. 24 do Decreto Municipal nº 847", texto), "o art. 24 manda o contrato fixar o prazo e o método"
