@@ -33,17 +33,22 @@ ASSUNTOS = {     # chave: (o que o valor é, padrão no texto sem acento e em mi
     "pagamento": ("prazo de pagamento", r"pagamento" + _LONGE + r"(?:prazo|em ate|no maximo|ate)" + _LONGE + _TEMPO),
     "garantia": ("garantia mínima do produto", r"garantia" + r"[^.;]{0,60}?(?:minim\w+|de|por)\s+" + _TEMPO),
     "validade": ("validade mínima do produto na entrega", r"validade" + r"[^.;]{0,60}?(?:minim\w+|inferior a|de)\s+" + _TEMPO + r"[^.;]{0,60}(?:entrega|recebimento)"),
+    "validade_restante": ("parte do prazo de validade que o produto ainda tem no dia da entrega", r"validade[^.;]{0,90}?\b(\d{1,3})\s*(%)|\b(\d{1,3})\s*(%)[^.;]{0,60}validade"),
+    "amostra": ("prazo para a primeira colocada entregar a amostra", r"(?:(?:apresent\w+|entreg\w+|encaminh\w+|envi\w+)[^.;]{0,80}amostra|amostra(?:(?!devol|retira|recolh)[^.;]){0,60}(?:apresentad\w+|entregue\w*|encaminhad\w+|enviad\w+))(?:(?!devol|retira|recolh)[^.;]){0,120}?" + _TEMPO),       # e não o prazo para buscar a amostra de volta
     "vigencia": ("vigência do contrato", r"(?:vigencia do contrato|contrato (?:tera|vigorara)[^.;]{0,30}vigencia|prazo de vigencia)" + _LONGE + _TEMPO),
     "chamado": ("prazo para atender a um chamado", r"(?:chamad\w+|atendimento)" + _LONGE + r"(?:prazo|em ate|no maximo)" + _LONGE + _TEMPO),
     "reajuste": ("índice do reajuste, depois de um ano", r"reajust\w+" + r"[^;]{0,200}?\b(ipca-?e?|inpc|igp-?m|incc)\b"),
     "horario": ("horário da entrega", r"(?:entreg\w+|horario)" + r"[^.;]{0,80}?\b(?:das?|de)\s+0?(\d{1,2})(?:h|:|:00)[^.;]{0,12}?(?:as|a)\s+(\d{1,2})(?:h|:|:00)"),
 }
+DOS_DOIS = ("amostra",)          # poucos termos dizem, e o prazo não muda com o tipo da compra
 _SERVICO = re.compile(r"prestacao de servico|contratacao de (?:empresa|servico)|servicos? de|manutencao|locacao")
 
 
 def valor(chave: str, m: re.Match) -> str:
     if chave == "reajuste":
         return m.group(1).upper().replace("IGPM", "IGP-M")
+    if chave == "validade_restante":
+        return f"no mínimo {m.group(1) or m.group(3)}% do prazo de validade"
     if chave == "horario":
         return f"das {int(m.group(1))} às {int(m.group(2))} horas"
     unidade = {"dias uteis": "dias úteis", "dia util": "dia útil"}.get(m.group(2), m.group(2))
@@ -58,7 +63,8 @@ def montar(termos: dict[str, str]) -> dict[str, dict[str, dict]]:
         for chave, (_, padrao) in ASSUNTOS.items():
             vistos = Counter(valor(chave, m) for m in re.finditer(padrao, corrido))
             if vistos:
-                votos[forma, chave][vistos.most_common(1)[0][0]] += 1
+                for f in ("material", "servico") if chave in DOS_DOIS else (forma,):
+                    votos[f, chave][vistos.most_common(1)[0][0]] += 1
     praxe: dict[str, dict[str, dict]] = {"material": {}, "servico": {}}
     for (forma, chave), contagem in sorted(votos.items()):
         (mais, quantas), dizem = contagem.most_common(1)[0], sum(contagem.values())
@@ -72,8 +78,9 @@ def main() -> None:
         termos: dict[str, str] = defaultdict(str)
         for chave, texto in con.execute("SELECT chave_compra, texto FROM parte_do_documento_da_compra WHERE vigente AND tipo = 'termo_de_referencia' ORDER BY chave_compra, sequencial_documento, ordem"):
             termos[chave] += texto + "\n"
-    praxe = montar(termos)
-    SAIDA.write_text(json.dumps({"de": "termos de referência das compras de Contagem no Portal Nacional", "termos": len(termos), "praxe": praxe}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    praxe, antes = montar(termos), json.loads(SAIDA.read_text(encoding="utf-8")) if SAIDA.exists() else {}
+    novo = {"de": "termos de referência das compras de Contagem no Portal Nacional", "termos": len(termos), "praxe": praxe, "multas": antes.get("multas") or {}}       # as multas vêm dos editais
+    SAIDA.write_text(json.dumps(novo, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     for forma, assuntos in praxe.items():
         for chave, a in assuntos.items():
             print(f"{forma:9}{chave:11}{a['valor']:24}{a['compras']} de {a['de']}")

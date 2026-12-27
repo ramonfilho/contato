@@ -87,6 +87,8 @@ def em_texto(estado: dict) -> str:
         blocos.append(f"{p['ordem']}. {p['titulo']}\n\n{p['texto']}")
         for q in p["quadros"]:
             blocos.append(f"{q['titulo']}\n" + "\n".join(" | ".join(l) for l in [q["cabeca"], *q["linhas"]]))
+        if de := [f"  {a['trecho']}. {a['porque'].removeprefix('Ninguém informou: ')}" for a in p["avisos"] if a["porque"].startswith("Ninguém informou")]:       # a tela mostra ao lado do texto
+            blocos.append("[Ao lado do texto, na tela: o valor que ninguém informou e de onde ele veio]\n" + "\n".join(de))
     return "\n\n".join(blocos) + "\n"
 
 

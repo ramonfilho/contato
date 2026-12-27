@@ -71,6 +71,9 @@ def _em_frases(texto: str, base: int) -> list[tuple[int, int]]:
     return cortes
 
 
+DO_PROGRAMA = ("Itens da contratação", "Valor estimado por item", "Requisitos técnicos")          # as tabelas que o programa monta: já nascem conferidas
+
+
 def frases(partes: Sequence[Escrita], primeira: int = 1) -> list[Frase]:
     """Cada frase do texto e cada célula das tabelas, numeradas, menos o que é curto demais para afirmar alguma coisa."""
     achadas: list[Frase] = []
@@ -97,7 +100,7 @@ def frases(partes: Sequence[Escrita], primeira: int = 1) -> list[Frase]:
         for q, quadro in enumerate(parte.quadros):
             for l, linha_do_quadro in enumerate(quadro["linhas"]):
                 for c, celula in enumerate(linha_do_quadro):
-                    juntar(parte, 0, (q, l, c), str(celula))
+                    juntar(parte, 0, (q, l, c), str(celula), quadro["titulo"].startswith(DO_PROGRAMA))
     return achadas
 
 

@@ -1,21 +1,22 @@
 """A ficha única da compra: quem faz, em quanto tempo, a partir de quando e com que medida. Decidida uma vez, e lida por todas as partes do estudo e do termo.
 
 Entrada: o pedido da secretaria, a praxe de Contagem (redator_praxe.json) e o texto da compra parecida. O que acontece:
-1- o programa preenche o que não depende de redação: entrega, recebimento, troca, pagamento, correção, multa, vigência e reajuste. Cada linha tem a origem. O que só a
-   secretaria sabe vira campo com nome;
-2- uma chamada ao modelo maior decide o objeto e os requisitos técnicos. Cada requisito tem a medida, a forma de conferir e a origem. O número da compra parecida passa
-   para cá quando o item é o mesmo, e o número que não está em fonte nenhuma vira campo com sugestão;
-3- toda frase escrita é comparada com a ficha: outro prazo, outra pessoa, outro marco, multa sem percentual e exigência sem medida voltam para o modelo consertar.
+1- o programa preenche o que não depende de redação: entrega, recebimento, troca, pagamento, correção, multa, vigência e reajuste. O valor que ninguém informou entra
+   pronto, com a origem à vista (a praxe de Contagem, contada nos termos vigentes, ou o próprio pedido);
+2- uma chamada ao modelo maior decide o objeto e os requisitos técnicos. Cada requisito tem a medida, a forma de conferir e a origem, e é o programa que diz a origem:
+   ele procura o número no pedido, na compra parecida e na praxe. Número que não está em nenhum deles não entra, e a exigência passa a se medir pela prova;
+3- toda frase escrita é comparada com a ficha: outro prazo, outra pessoa, outro marco, multa sem percentual e exigência sem medida voltam para o modelo consertar;
+4- campos() diz o que só a prefeitura sabe, e em que parte de cada documento isso se pergunta, uma vez. Nenhuma outra parte abre campo.
 Saída: a ficha (dict que vai ao banco com o estudo, e que o termo lê). Quem usa: contato/redator.py.
 """
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 
-from contato.redator_conferencia import FALTA, simples
+from contato.redator_conferencia import _COM_UNIDADE, _ENDERECO, FALTA, simples
 
 _TEMPO = r"(\d{1,3})\s*(?:\([^)]{2,40}\)\s*)?(dias? uteis|dias? corridos|dias?|horas|meses|anos?)"
 _LONGE = r"[^.;]{0,80}?"
@@ -39,55 +40,129 @@ PEDIDO = """Monte a ficha técnica desta compra, que as partes do estudo e do te
 "requisitos": [{"exigencia": "validade na entrega", "medida": "no mínimo 12 meses", "confere": "data impressa na embalagem", "origem": "compra anterior"}]}
 
 Os requisitos, de 6 a 14, são o que a empresa precisa saber para cotar e o fiscal para recusar:
-- Toda medida é um número com unidade, uma norma com o número dela ou um teste com o resultado que aprova. Palavra vaga não é medida (com folga, recente, reduzido, adequado, de qualidade).
-- Quando a compra anterior é do mesmo item e para o mesmo uso, as exigências técnicas dela passam para cá com os números dela: validade, garantia, norma, teste, embalagem, composição. A origem é "compra anterior". Item que protege a vida nunca sai com exigência menor que a dela.
-- Quando o item é parecido e o uso é outro, ou quando você só conhece um valor usual de mercado, a medida é um campo com a sugestão, nesta forma: [FALTA: a proteína mínima da ração. Sugestão: 26%]
-- Quando ninguém sabe o valor, é um campo com nome: [FALTA: o peso máximo do equipamento]. Norma que você conhece só pelo assunto também: [FALTA: o número da norma de coletes balísticos].
-- "confere" diz a prova que mede aquilo: laudo, certificado, rótulo, pesagem, ensaio.
+- Toda medida é um número com unidade, uma norma com o número dela ou uma prova com o resultado que aprova. Palavra vaga não é medida (com folga, recente, reduzido, adequado, de qualidade).
+- Número só entra quando está nos fatos, na compra anterior ou no que Contagem mais usa. As exigências técnicas da compra anterior passam para cá com os números dela: validade, garantia, norma, teste, embalagem, composição. Item que protege a vida nunca sai com exigência menor que a dela. Quando o item é parecido e o uso é outro, só passa o número que também serve a este uso.
+- Quando nenhum deles traz o número, não escreva o que você sabe de memória, nem abra campo: a medida é a prova, dita de um jeito que duas pessoas chegam ao mesmo resultado. Assim: "o peso que a ficha técnica do fabricante declara, conferido na balança"; "laudo de laboratório independente que mostre menos esforço na lombar com o equipamento do que sem ele"; "registro em vigor no órgão que regula o produto, com o número impresso na embalagem".
+- "confere" diz como se mede aquilo: laudo, certificado, rótulo, pesagem, ensaio.
+- O teste da amostra diz o que a pessoa faz com ela e o que se vê quando ela passa. Só peça amostra quando o papel não basta para saber se o item serve.
 Fora dos requisitos, não escreva número que não esteja nos fatos nem afirme nada sobre a secretaria que os fatos não digam."""
+DE_NOVO = "\n\nVocê já respondeu isto uma vez, e estes números não estão nos fatos, na compra anterior nem no que Contagem mais usa: {}. Responda de novo o JSON inteiro, com a prova no lugar de cada um."
+PEDIDO_DELA, DO_ESTUDO = "pedido da secretaria", "exigência proposta neste estudo, medida pela prova"
+_VARIOS = re.compile(r"\b(?:unidades|escolas|residencias?|casas?|domicilios?|postos|bairros|creches|pracas)\b")
 
 
-def regras(compra: Mapping[str, Any], natureza: str, praxe: Mapping[str, str], multas: Mapping[str, Mapping[str, str]]) -> dict[str, dict[str, str]]:
-    """As linhas que o programa preenche sozinho. `praxe` é o valor mais usado por assunto, e `multas` a cláusula dos editais vigentes."""
-    entrega, bem = compra.get("entrega") or {}, natureza == "material"
-    usa, onde = "o que Contagem mais usa nos termos vigentes", str(entrega.get("local") or "")
-    saem: dict[str, tuple[str, str]] = {}
-    local = f"{onde}, {entrega['endereco']}" if entrega.get("endereco") else onde if re.search(r"\d", onde) else f"{onde or 'local'}: [FALTA: o endereço da entrega, com rua, número e CEP]"
-    saem["local"] = (f"Local: {local}.", "pedido")
-    nome = "da entrega, contado da ordem de fornecimento" if bem else "da execução, contado da ordem de serviço"
-    saem["prazo"] = (f"Prazo {nome}: {entrega.get('prazo') or f'[FALTA: o prazo {nome}]'}.", "pedido")
+def do_pedido(compra: Mapping[str, Any]) -> dict[str, Any]:
+    """A entrega, o plano, a dotação e os tamanhos: do Novo pedido (compra["pedido"], com o texto pronto, a origem e o confirmado) ou dos campos antigos da compra."""
+    novo, entrega = compra.get("pedido") or {}, dict(compra.get("entrega") or {})
+    e = novo.get("entrega") or {}
+    entrega["endereco"] = e.get("endereco") or entrega.get("endereco")
+    if e.get("prazo_dias"):
+        entrega["prazo"] = f"{e['prazo_dias']} dias {'úteis' if e.get('prazo_uteis') else 'corridos'}, contados da ordem de fornecimento"
+    if e.get("partes"):
+        entrega["entregas"] = "entrega única" if int(e["partes"]) == 1 else f"{e['partes']} partes" + (f", uma a cada {e['cada_dias']} dias" if e.get("cada_dias") else "")
+    sugeridos = [(n, x["texto"], x.get("origem") or "sugestão do sistema") for n, x in
+                 (("local e o prazo da entrega", e), ("linha do plano anual", novo.get("linha_do_plano") or {}), ("dotação orçamentária", novo.get("dotacao") or {}),
+                  *((f"{v.get('nome') or 'tamanho'} de cada peça", v) for v in novo.get("variacoes") or [])) if x.get("texto") and not x.get("confirmado")]
+    return {"entrega": entrega, "plano": (novo.get("linha_do_plano") or {}).get("texto") or compra.get("linha_do_plano"),
+            "dotacao": (novo.get("dotacao") or {}).get("texto") or compra.get("dotacao"), "variacoes": [v["texto"] for v in novo.get("variacoes") or [] if v.get("texto")], "sugeridos": sugeridos}
+
+
+def campos(tipo: str, compra: Mapping[str, Any], chaves: Collection[str], natureza: str) -> dict[str, str]:
+    """{parte: o dado que só a prefeitura sabe e que o pedido não trouxe}. Cada dado se pergunta uma vez, na parte em que a lei o pede, e nenhum outro campo existe."""
+    p, saem = do_pedido(compra), {}
+    onde, entrega = simples(str(p["entrega"].get("local") or "")), p["entrega"]
+    if tipo == "estudo_tecnico":
+        saem["quantidades"] = "a conta das quantidades"
+        if not p["plano"]:
+            saem["alinhamento_ao_plano_anual"] = "a linha do plano de contratações anual ou, se a compra não está nele, a aprovação do secretário de Planejamento"
+    else:
+        if not p["dotacao"]:
+            saem["orcamento"] = "a dotação orçamentária"
+        faltam = [*(["o endereço da entrega" if natureza == "material" else "o endereço da execução"] if not entrega["endereco"] and not _VARIOS.search(onde)
+                    and not _ENDERECO.search(str(entrega.get("local") or "")) else []), *(["o prazo da entrega"] if natureza == "material" and not entrega.get("prazo") else [])]
+        if faltam:
+            saem[next((c for c in ("local_e_condicoes_de_entrega", "execucao") if c in chaves), "objeto")] = " e ".join(faltam)
+    return {c: x for c, x in saem.items() if c in chaves}
+
+
+def regras(compra: Mapping[str, Any], natureza: str, praxe: Mapping[str, Mapping[str, Any]], multas: Mapping[str, Mapping[str, str]]) -> dict[str, dict[str, str]]:
+    """As linhas que o programa preenche sozinho. `praxe` é o valor mais usado por assunto, e `multas` a cláusula dos editais vigentes. A linha com "valor" traz o que
+    ninguém informou: a tela mostra a origem ao lado."""
+    entrega, bem = do_pedido(compra)["entrega"], natureza == "material"
+    onde = str(entrega.get("local") or "")
+    saem: dict[str, dict[str, str]] = {}
+
+    def por(chave: str, texto: str, origem: str, valor: str = "", o_que: str = "") -> None:
+        saem[chave] = {"texto": texto, "origem": origem, **({"valor": valor, "o_que": o_que} if valor else {})}
+
+    def usual(chave: str, assunto: str, senao: str, texto: str) -> None:
+        a = praxe.get(assunto) or {}
+        v = str(a.get("valor") or senao)
+        por(chave, texto.format(v), f"o que Contagem mais usa ({a['compras']} de {a['de']} termos de referência)" if a else "valor usual em Contagem", v, str(a.get("o_que") or chave))
+    por("local", "Local: " + (f"{onde}, {entrega['endereco']}" if onde and entrega["endereco"] else entrega["endereco"] or onde or "o da secretaria que pede") + ".", PEDIDO_DELA)
+    if entrega.get("prazo"):
+        por("prazo", f"Prazo {'da entrega' if bem else 'da execução'}: {entrega['prazo']}.", PEDIDO_DELA)
+    elif bem:
+        por("prazo", "Prazo da entrega: a secretaria ainda não informou. Escreva sem número: no prazo que o termo de referência marca.", PEDIDO_DELA)
+    else:
+        usual("prazo", "vigencia", "12 meses", "Prazo da execução: durante a vigência do contrato, de {}, a partir do dia que a ordem de serviço marcar.")
     if bem:
-        saem["entregas"] = (f"Entregas: {entrega.get('entregas') or '[FALTA: o número de entregas e o pedido mínimo de cada uma. Sugestão: entrega única]'}.", "pedido")
-        saem["horario"] = (f"Horário da entrega: {praxe.get('horario', '[FALTA: o horário da entrega]')}.", usa)
-    ato = "no ato da entrega" if bem else "ao fim de cada etapa"
-    saem["provisorio"] = (f"Recebimento provisório: pelo fiscal do contrato, {ato}, com a conferência sumária.", "art. 140 da Lei 14.133/2021 e Decreto municipal 847/2023")
-    saem["definitivo"] = (f"Recebimento definitivo: pelo gestor do contrato, em até {praxe.get('definitivo', '10 dias úteis')} depois do provisório, por termo detalhado.", f"Decreto municipal 847/2023, e o prazo é {usa}")
+        por("entregas", f"Entregas: {entrega.get('entregas') or 'entrega única'}.", *([PEDIDO_DELA] if entrega.get("entregas") else ["o pedido não divide a entrega", "entrega única", "número de entregas"]))
+        usual("horario", "horario", "em dia útil, no horário de trabalho da unidade", "Horário da entrega: {}.")
+    por("provisorio", f"Recebimento provisório: pelo fiscal do contrato, {'no ato da entrega' if bem else 'ao fim de cada etapa'}, com a conferência sumária.", "art. 140 da Lei 14.133/2021 e Decreto municipal 847/2023")
+    usual("definitivo", "definitivo", "10 dias úteis", "Recebimento definitivo: pelo gestor do contrato, em até {} depois do provisório, por termo detalhado.")
     refaz = ("O item recusado ou com defeito é trocado", "troca") if bem else ("O serviço recusado é refeito", "correcao")
-    saem["troca"] = (f"{refaz[0]} pela contratada em até {praxe.get(refaz[1], '5 dias úteis')}, contados da notificação, sem custo para o Município.", usa)
-    saem["pagamento"] = (f"Pagamento: em até {praxe.get('pagamento', '30 dias corridos')}, contados da apresentação da nota fiscal, que a contratada só apresenta depois do recebimento definitivo.", usa)
-    saem["parte_aceita"] = ("Quando só uma parte é aceita, o Município paga a parte aceita no mesmo prazo, e a outra espera a correção.", "art. 143 da Lei 14.133/2021")
-    saem["correcao"] = ("Se o Município atrasar o pagamento, o valor é corrigido pelo IPCA, do dia em que devia sair até o dia em que sair.", "art. 92, V, da Lei 14.133/2021, com o índice dos termos vigentes")
-    saem["vigencia"] = (f"Vigência do contrato: {praxe.get('vigencia', '12 meses')}, contados da assinatura.", usa)
-    saem["reajuste"] = (f"Reajuste: só depois de um ano, contado da data do orçamento estimado, pelo {praxe.get('reajuste', 'IPCA')}.", "art. 92, § 3º, da Lei 14.133/2021, com o índice mais usado")
+    usual("troca", refaz[1], "5 dias úteis", refaz[0] + " pela contratada em até {}, contados da notificação, sem custo para o Município.")
+    usual("pagamento", "pagamento", "30 dias corridos", "Pagamento: em até {}, contados da apresentação da nota fiscal, que a contratada só apresenta depois do recebimento definitivo.")
+    por("parte_aceita", "Quando só uma parte é aceita, o Município paga a parte aceita no mesmo prazo, e a outra espera a correção.", "art. 143 da Lei 14.133/2021")
+    por("correcao", "Se o Município atrasar o pagamento, o valor é corrigido pelo IPCA, do dia em que devia sair até o dia em que sair.", "art. 92, V, da Lei 14.133/2021, com o índice dos termos vigentes")
+    usual("vigencia", "vigencia", "12 meses", "Vigência do contrato: {}, contados da assinatura.")
+    usual("reajuste", "reajuste", "IPCA", "Reajuste: só depois de um ano, contado da data do orçamento estimado, pelo {}.")
+    usual("amostra", "amostra", "5 dias úteis", "A amostra, quando exigida, é entregue em até {} depois da convocação, na secretaria que pede.")
     for chave, m in multas.items():
-        saem[f"multa_{chave}"] = (m["texto"], m["origem"])
-    saem["menor"] = ("Entre os documentos de habilitação está a declaração do art. 68, VI, da Lei 14.133/2021, sobre o trabalho de menor.", "Lei 14.133/2021")
+        por(f"multa_{chave}", m["texto"], m["origem"], (re.findall(r"\d+(?:,\d+)?%", m["texto"]) or [""])[0], "percentual desta multa")
+    por("menor", "Entre os documentos de habilitação está a declaração do art. 68, VI, da Lei 14.133/2021, sobre o trabalho de menor.", "Lei 14.133/2021")
     for papel in ("gestor", "fiscal"):
-        saem[papel] = (f"{papel.capitalize()} do contrato: {entrega.get(papel) or f'[FALTA: o nome e a matrícula do {papel} do contrato]'}.", "pedido")
-    return {k: {"texto": t, "origem": o} for k, (t, o) in saem.items()}
+        if entrega.get(papel):
+            por(papel, f"{papel.capitalize()} do contrato: {entrega[papel]}.", PEDIDO_DELA)
+    if not (entrega.get("gestor") and entrega.get("fiscal")):
+        falta = " e ".join(p for p in ("gestor", "fiscal") if not entrega.get(p))
+        por("designacao", f"O {falta} do contrato {'são designados' if ' e ' in falta else 'é designado'} pela autoridade máxima da secretaria antes da assinatura do contrato. Escreva assim, sem nome e sem campo.", "Decreto municipal 847/2023, art. 8º")
+    return saem
+
+
+def origens(ficha: Mapping[str, Any], compra: Mapping[str, Any]) -> list[tuple[str, str, str]]:
+    """(o valor, o que ele é, de onde veio) de tudo o que está pronto no texto e a secretaria não informou."""
+    d = ficha.get("decide") or {}
+    g = {"exigencia": "garantia", **d["garantia"]} if d.get("garantia") else {}
+    return [*((v, n, o) for n, v, o in do_pedido(compra)["sugeridos"]), *((r["valor"], r["o_que"], r["origem"]) for r in ficha["regras"].values() if r.get("valor")),
+            *((r["medida"], r["exigencia"], r["origem"]) for r in [*(d.get("requisitos") or []), *([g] if g else [])] if r["origem"] not in (PEDIDO_DELA, DO_ESTUDO))]
 
 
 def _sabidos(texto: str) -> set[str]:
     return {n.replace(".", "").lstrip("0") or "0" for n in re.findall(r"\d+(?:[.,]\d+)*", texto)}
 
 
-def ler(resposta: str, fontes: str) -> dict[str, Any]:
-    """O que o modelo decidiu. O número que não está em nenhuma das fontes não entra como fato: vira campo com sugestão."""
+def _com_unidade(texto: str) -> set[tuple[str, str]]:
+    return {(m.group(1).replace(".", ""), simples(m.group(2))[:3]) for m in _COM_UNIDADE.finditer(texto)}
+
+
+class SemFonte(ValueError):
+    """A resposta traz número que não está em fonte nenhuma: `numeros` são as medidas em que ele está."""
+
+    def __init__(self, medidas: list[str]):
+        super().__init__("medida sem fonte")
+        self.medidas = medidas
+
+
+def ler(resposta: str, fontes: Mapping[str, str], ultima: bool = False) -> dict[str, Any]:
+    """O que o modelo decidiu, com a origem de cada medida dita pelo programa. `fontes` é o texto de cada origem, da mais forte para a mais fraca. A medida com número
+    que não está em nenhuma volta para o modelo (SemFonte), e na `ultima` vez ela vira a prova que a confere."""
     m = re.search(r"\{.*\}", resposta, re.DOTALL)
     lida = json.loads(m.group(0)) if m else {}
     if not isinstance(lida, dict) or not lida.get("objeto") or not lida.get("solucao") or not isinstance(lida.get("requisitos"), list):
         raise ValueError("a ficha veio incompleta")
-    sabidos = _sabidos(fontes)
+    sabidos, sem_fonte = _sabidos("\n".join(fontes.values())), []
 
     def boas(v: Any) -> Any:      # a frase com número que ninguém informou sai das decisões, para não ir a todas as partes
         if isinstance(v, list):
@@ -97,30 +172,53 @@ def ler(resposta: str, fontes: str) -> dict[str, Any]:
         if lida.get(chave):
             lida[chave] = boas(lida[chave])
 
-    def medida(nome: str, dita: str) -> str:
-        dita = " ".join(str(dita).split()).rstrip(".")
-        if not dita:
-            return f"[FALTA: {nome}]"
-        fora = _sabidos(FALTA.sub(" ", dita)) - sabidos
-        return f"[FALTA: {nome}. Sugestão: {FALTA.sub('', dita).strip(' ,')}]" if fora else dita
-    lida["requisitos"] = [{"exigencia": str(r["exigencia"]).rstrip("."), "medida": medida(str(r["exigencia"]).rstrip("."), r.get("medida") or ""), "confere": str(r.get("confere") or "").rstrip("."),
-                           "origem": str(r.get("origem") or "")} for r in lida["requisitos"] if isinstance(r, dict) and r.get("exigencia")][:14]
-    g = lida.get("garantia") if isinstance(lida.get("garantia"), dict) else {}
-    lida["garantia"] = {"medida": medida("o prazo de garantia", g.get("medida") or ""), "origem": str(g.get("origem") or "")}
+    def limpa(dita: Any) -> str:
+        dita = FALTA.sub(lambda m: m.group(0).partition("Sugestão:")[2].strip(" ]"), str(dita or ""))       # o campo que o modelo abriu mesmo assim fica só com o valor
+        return " ".join(dita.split()).strip(" .,;")
+
+    def origem(dita: str) -> str | None:
+        """A primeira origem que, com as anteriores, tem todos os números da medida, e pelo menos um deles com a mesma unidade."""
+        numeros, pares, junto = _sabidos(dita), _com_unidade(dita), ""
+        if not numeros:
+            return DO_ESTUDO
+        for nome, texto in fontes.items():
+            junto += "\n" + texto
+            if not numeros - _sabidos(junto) and (not pares or pares.intersection(_com_unidade(junto))):
+                return nome
+        return None
+
+    def requisito(r: Mapping[str, Any]) -> dict[str, str] | None:
+        dita, confere = limpa(r.get("medida")), limpa(r.get("confere"))
+        de = origem(dita) if dita else None
+        if origem(confere) is None:
+            confere = "documento do fabricante e conferência no recebimento"
+        if de is None:
+            sem_fonte.append(dita)
+            dita, de = f"comprovada por {confere[:1].lower() + confere[1:]}" if confere else "", DO_ESTUDO
+        return {"exigencia": str(r["exigencia"]).rstrip("."), "medida": dita, "confere": confere, "origem": de} if dita else None
+    lida["requisitos"] = [x for r in lida["requisitos"] if isinstance(r, dict) and r.get("exigencia") and not _sabidos(str(r["exigencia"])) - sabidos and (x := requisito(r))][:14]
+    g = requisito({"exigencia": "garantia", "medida": (lida.get("garantia") or {}).get("medida") if isinstance(lida.get("garantia"), dict) else "", "confere": "o termo de garantia do fabricante"})
+    lida["garantia"] = {"medida": g["medida"], "origem": g["origem"]} if g else None
+    a = lida["amostra"] = lida.get("amostra") if isinstance(lida.get("amostra"), dict) else {}
+    a["teste"], a["motivo"] = limpa(a.get("teste")), limpa(a.get("motivo"))
+    if a.get("exige") and origem(a["teste"]) is None:
+        sem_fonte.append(a["teste"])
+        a["teste"] = boas(a["teste"]) or "a amostra cumpre as medidas do quadro de requisitos"
+    if [x for x in sem_fonte if x] and not ultima:
+        raise SemFonte([x for x in sem_fonte if x])
     return lida
 
 
 def em_linhas(ficha: Mapping[str, Any]) -> list[str]:
     """A ficha como as partes a leem."""
     d = ficha.get("decide") or {}
-    saem = [f"{r['texto']} (origem: {r['origem']})" for r in ficha["regras"].values()]
-    if d.get("garantia"):
-        saem.append(f"Garantia: {d['garantia']['medida']}, contada do recebimento definitivo. (origem: {d['garantia']['origem'] or 'usual'})")
     a = d.get("amostra") or {}
-    saem.append(f"Amostra: exigida da primeira colocada, porque {a.get('motivo')} Teste: {a.get('teste')}. Prazo e local: [FALTA: o prazo e o local de entrega da amostra. Sugestão: 5 dias úteis]."
-                if a.get("exige") else "Amostra: não é exigida.")
+    saem = [r["texto"] for k, r in ficha["regras"].items() if k != "amostra" or a.get("exige")]
+    if d.get("garantia"):
+        saem.append(f"Garantia: {d['garantia']['medida']}, contada do recebimento definitivo.")
+    saem.append(f"Amostra: exigida da primeira colocada. Motivo: {a.get('motivo')}. Teste: {a.get('teste')}." if a.get("exige") else "Amostra: não é exigida.")
     for r in d.get("requisitos") or []:
-        saem.append(f"Requisito: {r['exigencia']}. Medida: {r['medida']}. Como se confere: {r['confere'] or 'na entrega'}. (origem: {r['origem'] or 'usual'})")
+        saem.append(f"Requisito: {r['exigencia']}. Medida: {r['medida']}. Como se confere: {r['confere'] or 'na entrega'}.")
     for chave, nome in (("objeto", "Objeto"), ("solucao", "Solução escolhida"), ("comum", "Bem ou serviço comum"), ("mercado", "Mercado"), ("divisao", "Divisão"), ("julgamento", "Julgamento")):
         if d.get(chave):
             saem.append(f"{nome}: {d[chave]}")
@@ -169,7 +267,7 @@ def contradiz(frase: str, ficha: Mapping[str, Any], chave: str = "") -> list[str
         if (set(re.findall(r"(\d+(?:,\d+)?)\s*(?:\([^)]*\)\s*)?%", s)) - certos) or re.search(r"multa[^.;]{0,120}(?:dentro dos limites|limites previstos|nos termos da lei|percentual (?:previsto|definido|fixado))", s):
             saem.append("Os percentuais da multa são os da ficha: " + " ".join(x["texto"] for k, x in r.items() if k.startswith("multa_")))
     if (chave in COM_EXIGENCIA or not chave) and (m := VAGAS.search(s)):
-        saem.append(f'"{m.group(0)}" não tem medida: use a medida da ficha, a norma ou o teste, ou abra o campo com o nome do que falta')
+        saem.append(f'"{m.group(0)}" não tem medida: use a medida da ficha, a norma ou o teste')
     for campo in ficha.get("em_aberto") or []:
         nomes = {p[:6] for p in re.findall(r"[a-z]{6,}", simples(campo))}
         if re.search(r"\b(?:constam?|demonstrad\w+|comprovad\w+|detalhad\w+)\b[^.;]{0,80}(?:estudo|parte \d)", s) and nomes.intersection(p[:6] for p in re.findall(r"[a-z]{6,}", s)):

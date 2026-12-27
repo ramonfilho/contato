@@ -1,24 +1,51 @@
-"""A ficha única da compra: o que o programa preenche, o número sem fonte que vira campo, e a frase que diz diferente dela."""
+"""A ficha única da compra: o que o programa preenche com a origem, o número sem fonte que não entra, o que se pergunta à pessoa, e a frase que diz diferente dela."""
 import json
+
+import pytest
 
 from contato import redator
 from contato import redator_ficha as f
 from contato import redator_trechos as t
 
 COMPRA = {"secretaria": "Defesa Social", "titulo": "Coletes", "itens": [{"texto": "colete", "quantidade": "60", "unidade": "unidade"}], "entrega": {"local": "Almoxarifado", "prazo": "60 dias corridos"}}
-PRAXE = {a["chave"]: a["valor"] for a in redator.praxe_de_contagem("material")}
+PRAXE = {a["chave"]: a for a in redator.praxe_de_contagem("material")}
+PARECIDA = "a compra parecida"
 REGRAS = f.regras(COMPRA, "material", PRAXE, redator._praxe()["multas"])
 RESPOSTA = json.dumps({"objeto": "Compra de coletes.", "solucao": "Compra com entrega única. Preço de 900 reais.", "garantia": {"medida": "6 anos", "origem": "compra anterior"},
                        "requisitos": [{"exigencia": "validade", "medida": "no mínimo 6 anos", "confere": "etiqueta", "origem": "compra anterior"},
                                       {"exigencia": "peso máximo", "medida": "até 3 kg", "confere": "pesagem", "origem": "usual"}]})
-FICHA = {"regras": REGRAS, "decide": f.ler(RESPOSTA, "A validade é de 6 (seis) anos."), "em_aberto": ["a memória de cálculo da quantidade"]}
+FONTES = {f.PEDIDO_DELA: "60 coletes", PARECIDA: "A validade é de 6 (seis) anos."}
+FICHA = {"regras": REGRAS, "decide": f.ler(RESPOSTA, FONTES, ultima=True), "em_aberto": ["a memória de cálculo da quantidade"]}
 
 
-def test_o_numero_da_compra_parecida_passa_e_o_sem_fonte_vira_campo_com_sugestao():
+def test_o_numero_da_compra_parecida_passa_com_a_origem_e_o_sem_fonte_vira_prova():
+    with pytest.raises(f.SemFonte) as erro:
+        f.ler(RESPOSTA, FONTES)
+    assert erro.value.medidas == ["até 3 kg"]           # o modelo responde de novo, e só na última vez o programa troca
     validade, peso = FICHA["decide"]["requisitos"]
-    assert validade["medida"] == "no mínimo 6 anos" and peso["medida"] == "[FALTA: peso máximo. Sugestão: até 3 kg]"
-    assert FICHA["decide"]["solucao"] == "Compra com entrega única."
-    assert "[FALTA: o endereço da entrega" in REGRAS["local"]["texto"] and "60 dias corridos" in REGRAS["prazo"]["texto"]
+    assert validade["medida"] == "no mínimo 6 anos" and validade["origem"] == PARECIDA
+    assert peso["medida"] == "comprovada por pesagem" and peso["origem"] == f.DO_ESTUDO
+    assert FICHA["decide"]["solucao"] == "Compra com entrega única." and FICHA["decide"]["garantia"]["origem"] == PARECIDA
+    assert "FALTA" not in " ".join(f.em_linhas(FICHA)[:-1]) and "60 dias corridos" in REGRAS["prazo"]["texto"]
+
+
+def test_so_se_pergunta_o_que_a_prefeitura_sabe_e_uma_vez_em_cada_documento():
+    estudo, termo = {"quantidades", "alinhamento_ao_plano_anual", "orcamento", "execucao"}, {"objeto", "execucao", "orcamento"}
+    assert set(f.campos("estudo_tecnico", COMPRA, estudo, "material")) == {"quantidades", "alinhamento_ao_plano_anual"}
+    assert f.campos("termo_de_referencia", COMPRA, termo, "material") == {"orcamento": "a dotação orçamentária", "execucao": "o endereço da entrega"}
+    novo = {**COMPRA, "pedido": {"entrega": {"texto": "A entrega será neste endereço: Rua Um, 10.", "endereco": "Rua Um, 10", "partes": 4, "cada_dias": 30, "prazo_dias": 10, "prazo_uteis": True, "origem": "a última compra", "confirmado": False},
+                                 "dotacao": {"texto": "A despesa corre pela dotação 1.2.3.", "origem": "a dotação da última compra", "confirmado": False}, "linha_do_plano": {"texto": "Linha 7 do plano de 2026.", "confirmado": True}, "variacoes": []}}
+    assert f.campos("termo_de_referencia", novo, termo, "material") == {} and set(f.campos("estudo_tecnico", novo, estudo, "material")) == {"quantidades"}
+    linhas = f.regras(novo, "material", PRAXE, {})
+    assert linhas["local"]["texto"] == "Local: Almoxarifado, Rua Um, 10." and "4 partes, uma a cada 30 dias" in linhas["entregas"]["texto"] and "10 dias úteis" in linhas["prazo"]["texto"]
+    de = f.origens({"regras": linhas, "decide": {}}, novo)
+    assert ("A despesa corre pela dotação 1.2.3.", "dotação orçamentária", "a dotação da última compra") in de and any(v == "5 dias úteis" and "termos de referência" in o for v, _, o in de)
+
+
+def test_o_servico_sem_prazo_vale_o_contrato_e_o_lugar_no_plural_nao_pede_endereco():
+    servico = {**COMPRA, "entrega": {"local": "unidades básicas de saúde"}}
+    assert "durante a vigência do contrato, de 12 meses" in f.regras(servico, "servico", PRAXE, {})["prazo"]["texto"]
+    assert f.campos("termo_de_referencia", servico, {"execucao"}, "servico") == {}
 
 
 def test_a_frase_que_diz_diferente_da_ficha_e_achada():
