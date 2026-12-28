@@ -18,7 +18,7 @@ import re
 import sys
 from typing import Any, Callable
 
-from contato import palavra_inteira
+from contato import palavra_inteira, palavra_pela_metade
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_visual as visual
 from contato.chamadas_de_ia import para_o_log
@@ -105,16 +105,29 @@ def atender(tela: Any, campos: dict[str, str], fonte: Any, usuario_id: int, ler_
     if parte not in PARTES or len(texto) < 3 or (parte == "fora" and not _funcao_de_fora()):
         return tela._resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", base, cascata))
     escrito = parecidas._para_fora(texto, texto)
-    limpo = parecidas.texto_certo(fonte, usuario_id, escrito)
     na_tela = [k for k in campos.get("na_tela", "").split() if parecidas.CHAVE_DA_COMPRA.match(k)][:parecidas.QUANTAS]
     suas = cascata["secretarias"] if cascata["usuario"]["papel"] != "central" else []
+    sua = suas[0]["slug"] if len(suas) == 1 else None
+    metade = fonte.pela_metade(usuario_id, DOCUMENTO, escrito, sua) if palavra_pela_metade.pode_ser(escrito) and not na_tela else {"palavras": [], "candidatas": []}
+    if metade["candidatas"]:          # a palavra pela metade é da regra, e nenhuma IA é perguntada sobre ela
+        completa = len(metade["candidatas"]) == parecidas.QUANTAS
+        if parte == "contagem" or completa:
+            lista = _lista(parte, metade["candidatas"] if parte == "contagem" else [], {}, False, " data-sem-fora" if completa and parte == "contagem" else "")
+            return _saida(tela, campos, lista, texto, cascata, base, parte)
+        escrito = metade["palavras"][0]
+    limpo = parecidas.texto_certo(fonte, usuario_id, escrito)
     try:
         lista = _de_fora(tela, fonte, limpo) if parte == "fora" else _de_contagem(
-            fonte, usuario_id, limpo, suas[0]["slug"] if len(suas) == 1 else None, campos.get("pedaco") == "1" and not na_tela, na_tela, campos.get("tem_igual") == "1",
+            fonte, usuario_id, limpo, sua, campos.get("pedaco") == "1" and not na_tela, na_tela, campos.get("tem_igual") == "1",
             parecidas.procurando_por(limpo, escrito))
     except tela.FonteIndisponivel as erro:
         print(para_o_log(f"[tela-do-piloto] compras parecidas na busca: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
         lista = _lista(parte, [], {}, False) if "palavra que a busca entenda" in str(erro) else None
+    return _saida(tela, campos, lista, texto, cascata, base, parte)
+
+
+def _saida(tela: Any, campos: dict[str, str], lista: str | None, texto: str, cascata: dict, base: str, parte: str) -> dict:
+    """O pedaço que o tela.js pediu ou, sem JavaScript, a página inteira."""
     if campos.get("pedaco") == "1":
         return tela._resposta(200, lista) if lista is not None else tela._resposta(503, "")
     return tela._resposta(200, visual.pagina_com_casca("Compras parecidas", f"<h1>Compras parecidas</h1>\n{lista or _lugar(base, texto, cascata.get('token', ''), parte)}", base=base,

@@ -36,7 +36,7 @@ import unicodedata
 from difflib import SequenceMatcher
 from typing import Any
 
-from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, etapas_da_compra, formas_do_documento, nomes_da_coisa, palavra_certa, parte_que_vale, plano_pdf, respostas_guardadas
+from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, etapas_da_compra, formas_do_documento, nomes_da_coisa, palavra_certa, palavra_pela_metade, parte_que_vale, plano_pdf, respostas_guardadas
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.cpf_no_texto import FOLGA, cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.mesmas_palavras import chave_da_resposta, para_o_modelo
@@ -49,6 +49,7 @@ PASSO_DO_TERMO, PASSO_DO_EDITAL = 4, 6    # o estudo é o passo 3, o termo o 5 e
 TAMANHO_DO_COMECO = 1200                  # caracteres do começo do documento na compra aberta
 TAMANHO_DO_TEXTO = (3, 2000)
 MAXIMO_DE_MOSTRADAS = 6
+MOSTRADAS_PELA_METADE, PALAVRAS_PELA_METADE = 3, 5
 CANDIDATAS_DA_PAGINA = 20                 # Decisão 188 (23/12/2026: "Decisão 188, sim."). Com 10, a certa de 2 dos 25 pedidos reais nem chegava ao modelo
 OBJETO_IGUAL = 0.98                       # a mesma compra republicada muda uma letra ou um espaço do objeto, nunca mais que isso na base de 23/12/2026
 SECRETARIA_NAO_INFORMADA = "Secretaria não informada no portal"
@@ -217,6 +218,20 @@ def corrigir(con: db.Conexao, usuario_id: int, *, objeto: str) -> dict[str, Any]
     """O pedido com a palavra errada trocada pela que existe (contato/palavra_certa.py), antes de o vetor, o modelo e a busca lerem o texto."""
     _quem_pede(con, usuario_id)
     return palavra_certa.corrigir(con, _texto("objeto", objeto, *TAMANHO_DO_TEXTO))
+
+
+def pela_metade(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, secretaria: str | None = None) -> dict[str, Any]:
+    """As compras de quem digitou a palavra pela metade, pela regra e sem o modelo (contato/palavra_pela_metade.py): primeiro as da palavra que mais perto a completa. Sai vazia
+    quando a palavra está inteira. Saída: {"palavras": as que a completam, "candidatas": até MOSTRADAS_PELA_METADE, com o cartão}."""
+    _quem_pede(con, usuario_id)
+    metade = palavra_pela_metade.ler(con, _texto("objeto", objeto, *TAMANHO_DO_TEXTO))
+    palavras, achadas = metade.palavras()[:PALAVRAS_PELA_METADE] if metade else [], {}
+    for palavra in palavras:
+        if len(achadas) < MOSTRADAS_PELA_METADE:
+            for c in candidatas(con, usuario_id, tipo=tipo, objeto=palavra, secretaria=secretaria, so_o_digitado=True)["candidatas"]:
+                if c.get("bate_por", nomes_da_coisa.PALAVRA) == nomes_da_coisa.PALAVRA:
+                    achadas.setdefault(c["chave_compra"], c)
+    return {"palavras": palavras, "candidatas": list(achadas.values())[:MOSTRADAS_PELA_METADE]}
 
 
 def _preparo(preparo: Any) -> dict[str, Any] | None:

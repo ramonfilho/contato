@@ -390,6 +390,14 @@ class Fonte:
                                              secretaria=secretaria, forma=forma, guardar=self.guardar_respostas, nomes=nomes, relacionar=dizer_as_relacoes, em_partes=em_partes, na_tela=na_tela,
                                              ja_passou_s=ja_passou_s)
 
+    def pela_metade(self, usuario_id: int, tipo: str, texto: str, secretaria: str | None) -> dict[str, Any]:
+        """As compras da palavra digitada pela metade (contato/palavra_pela_metade.py). Sem resposta do banco, a busca segue como a da palavra inteira."""
+        try:
+            return self._chamar("compras_para_escolher.pela_metade", {"usuario_id": usuario_id, "tipo": tipo, "objeto": texto, **({"secretaria": secretaria} if secretaria else {})})
+        except FonteIndisponivel as erro:
+            print(para_o_log(f"[tela-do-piloto] a palavra pela metade: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+            return {"palavras": [], "candidatas": []}
+
     def texto_certo(self, usuario_id: int, texto: str) -> str:
         """O pedido com a palavra errada trocada pela que existe (contato/palavra_certa.py). Se o banco não diz, vale o que a pessoa escreveu."""
         try:
