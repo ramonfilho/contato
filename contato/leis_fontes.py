@@ -337,11 +337,11 @@ def do_congresso(norma: Norma, leitor: Leitor) -> LeiLida:
     if not isinstance(dado, dict) or not _e_a_norma(dado.get("legislationIdentifier", ""), norma):
         raise SemTextoDeHoje(f"normas.leg.br devolveu outra norma: {str(dado)[:80]}")
     arvore = leis_corte.da_arvore(dado)
-    textos = {e.get("version"): e.get("contentUrl") for e in leis_corte.lista(dado.get("encoding")) if e.get("contentUrl")}
+    atuais = [e["contentUrl"].replace("/api/binario/", "/api/public/binario/") for e in leis_corte.lista(dado.get("encoding"))
+              if e.get("version") == "Current" and e.get("contentUrl")]
     fonte, endereco = "normas.leg.br", dado["@id"]
-    if textos.get("Current"):
-        atual = textos["Current"].replace("/api/binario/", "/api/public/binario/")
-        dispositivos = leis_corte.cortar_lei(linhas_do_html(leitor.le_ou_falha(atual).texto))
+    if atuais:       # a ficha às vezes traz junto uma retificação, e por isso vale o texto com mais dispositivos
+        dispositivos = max((leis_corte.cortar_lei(linhas_do_html(leitor.le_ou_falha(x).texto)) for x in atuais), key=len)
     elif arvore:
         try:
             camara = da_camara(norma, leitor)

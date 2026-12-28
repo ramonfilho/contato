@@ -66,7 +66,7 @@ def _no(tipo, sufixo, nome, texto, filhos=(), antigas=()):
 
 ANTIGA = {"name": "I –", "text": "o texto velho;", "legislationDate": "2021-01-01", "legislationLegalForce": "NotInForce", "temporalCoverage": "2021-01-01/2024-12-31"}
 JSON = {"@id": "https://normas.leg.br/?urn=x", "legislationIdentifier": "urn:lex:br:federal:lei:2021-01-01;77", "abstract": "Trata do teste.",
-        "encoding": {"version": "Current", "contentUrl": "https://normas.leg.br/api/binario/abc/texto"},
+        "encoding": [{"version": "Current", "contentUrl": f"https://normas.leg.br/api/binario/{x}/texto"} for x in ("abc", "retificacao")],
         "hasPart": [_no("artigo", "art1", "Art. 1º", None, [_no("caput", "art1_cpt", None, 'A regra é <span xlink:href="urn:x">pré-qualificada</span>:', [_no("inciso", "art1_cpt_inc1", "I –", "o texto novo;", antigas=[ANTIGA])])])]}
 PAGINA = "<p>Art. 1º A regra é préqualificada:</p><p>I - o texto novo;</p><p><strike>II - riscado</strike></p><p>Art. 2º Só a página tem este.</p>"
 
@@ -83,7 +83,7 @@ def _leitor(paginas, robots="", pedidos=None):
 
 
 def test_o_texto_compilado_vale_e_a_arvore_da_a_pontuacao_o_endereco_e_a_redacao_que_saiu():
-    lida = fontes.ler(Norma("lei", 77, 2021), _leitor({"/api/public/normas": json.dumps(JSON), "/api/public/binario/abc": PAGINA}))
+    lida = fontes.ler(Norma("lei", 77, 2021), _leitor({"/api/public/normas": json.dumps(JSON), "/api/public/binario/abc": PAGINA, "/api/public/binario/retificacao": "<p>Art. 1º Onde se lê x, leia-se y.</p>"}))
     d = [(x.artigo, x.dispositivo, x.texto, x.situacao, x.saiu_em) for x in lida.dispositivos]
     assert d == [("1", "caput", "A regra é pré-qualificada:", "em_vigor", None), ("1", "I", "o texto novo;", "em_vigor", None),
                  ("2", "caput", "Só a página tem este.", "em_vigor", None), ("1", "I", "o texto velho;", "alterado", "2024-12-31")]
