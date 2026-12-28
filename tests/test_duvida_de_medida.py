@@ -148,6 +148,10 @@ def test_o_total_pela_metade_diz_quantos_itens_estao_sem_preco(banco, quem):  # 
     pesquisa, lida = certo("precos.ler", usuario_id=eu, processo_id=compra), certo("compra.ler", usuario_id=eu, processo_id=compra)
     da_tabela = tabela_dos_precos.em_html(tabela_dos_precos.documento(lida, pesquisa, "Sara", "Contagem"))
     assert "Valor estimado da compra: R$ 0,00. O item ainda não tem preço." in da_tabela
+    assert "Ninguém escolheu a medida ainda, e as compras achadas não estão no valor." in da_tabela and "O valor usa" not in da_tabela
+    certo("precos.anotar", usuario_id=eu, processo_id=compra, item_id=pesquisa["itens"][0]["item_id"], acao="escolheu", texto="por metro")
+    da_tabela = tabela_dos_precos.em_html(tabela_dos_precos.documento(lida, certo("precos.ler", usuario_id=eu, processo_id=compra), "Sara", "Contagem"))
+    assert "O valor usa por metro, escolhida por quem fez a pesquisa." in da_tabela and "sem preço" not in da_tabela
 
 
 @pytest.mark.parametrize("totais, frase", [((1, 2), ""), ((1, None), "1 item ainda está sem preço e não entra neste valor."), ((None, None, 3), "2 itens ainda estão sem preço e não entram neste valor."),
