@@ -38,6 +38,8 @@ LINHAS_LIDAS = 400
 LOTE_DOS_NOMES = "catalogo 0"      # os nomes do dia a dia das famílias (contato/nomes_das_familias.py), uma linha por nome. As levas de descrições do Catálogo começam no 1
 FAMILIAS_POR_TEXTO = 8
 FINALISTAS = 20
+FOLGA_DO_SERVICO = 4.5        # a nota a mais com que as compras dizem que "publicação de editais" é serviço. "cadeira", "pneu" e "elevador" ficam abaixo dela
+SERVICOS_ENTRE_OS_LIDOS = 4
 FAMILIAS_DITAS = 5            # as famílias que um nome do dia a dia achou e que entram na busca do Catálogo
 POR_NOME = 40                 # os itens que cada outro nome da coisa traz, pelas compras que o usaram
 PESOS = {"compraram": 2.32, "compras": 0.89, "familia": 1.02, "familia_dita": 1.7, "lugar_nas_compras": 0.82,
@@ -339,8 +341,22 @@ def candidatos(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> l
     return saida
 
 
+def _produto_antes(texto: str, itens: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Quem escreve só o nome de uma coisa quer a coisa (contato/encaixe_no_catalogo.py), menos quando as compras do país dizem, com folga, que aquele nome é de um serviço: "publicação de editais"
+    e "oficina de dança" tinham o serviço certo na frente, e ele caía para o fim da lista. Quando o produto vai para a frente, os melhores serviços ficam entre os que o modelo lê."""
+    melhor = {tipo: next((i["nota"] for i in itens if i["tipo"] == tipo), -9.0) for tipo in ("servico", "material")}
+    if melhor["servico"] - melhor["material"] >= FOLGA_DO_SERVICO:
+        return itens
+    ordem = encaixe_no_catalogo.produto_antes(texto, itens)
+    if ordem == itens:
+        return itens
+    servicos, corte = [i for i in ordem if i["tipo"] == "servico"][:SERVICOS_ENTRE_OS_LIDOS], FINALISTAS - SERVICOS_ENTRE_OS_LIDOS
+    resto = [i for i in ordem if i not in servicos]
+    return [*resto[:corte], *servicos, *resto[corte:]]
+
+
 def finalistas(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> list[dict[str, Any]]:
     """Os FINALISTAS de maior nota, do mais para o menos provável. O primeiro é a sugestão que fica quando nenhum modelo responde."""
     pesos = PESOS_COM_NOMES if nomes else PESOS
     lista = [{**{k: v for k, v in c.items() if k != "contas"}, "nota": round(sum(pesos.get(k, 0.0) * v for k, v in c["contas"].items()), 3)} for c in candidatos(con, texto, nomes)]
-    return encaixe_no_catalogo.produto_antes(texto, sorted(lista, key=lambda i: (-i["nota"], i["codigo"])))[:FINALISTAS]
+    return _produto_antes(texto, sorted(lista, key=lambda i: (-i["nota"], i["codigo"])))[:FINALISTAS]

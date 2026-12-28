@@ -393,28 +393,23 @@
         if (html && !linha.pedindo && !linha.mexeu && !porProcurar(linha) && linha.escolhendo === texto(linha) && !campo(linha, 'b').value && !doItem(linha).contains(document.activeElement)) porItem(linha, html);
       });
     };
-    // A primeira escolha vai para a linha assim que chega. A segunda leitura sai logo depois, e só muda a linha quando diz outro item e a pessoa ainda não mexeu nela.
+    // A escolha vai para a linha assim que chega, se a pessoa ainda não mexeu nela.
     var pedirEscolha = function (linha) {
       var q = texto(linha);
       if (linha.escolhendo === q) return;
       linha.escolhendo = q;
       linha.escolha = '';
       linha.mexeu = false;
-      var mandar = function (acao, primeira) {
-        var controle = new AbortController(), depois = '';
-        setTimeout(function () { controle.abort(); }, 4000);
-        fetch(pedido.action, { method: 'POST', credentials: 'same-origin', signal: controle.signal,
-          body: new URLSearchParams({ t: q, token: $('[name="token"]', pedido).value, acao: acao, n: linha.getAttribute('data-linha'), primeira: primeira }) }).then(function (r) {
-          depois = r.headers.get('x-primeira-escolha') || '';
-          return r.status === 200 && !r.redirected ? r.text() : '';
-        }).then(function (html) {
-          if (linha.escolhendo !== q) return;
-          if (html) linha.escolha = html;
-          trocarPelaEscolha(linha);
-          if (depois) mandar('conferir', depois);
-        }).catch(function () {});
-      };
-      mandar('escolher', '');
+      var controle = new AbortController();
+      setTimeout(function () { controle.abort(); }, 4000);
+      fetch(pedido.action, { method: 'POST', credentials: 'same-origin', signal: controle.signal,
+        body: new URLSearchParams({ t: q, token: $('[name="token"]', pedido).value, acao: 'escolher', n: linha.getAttribute('data-linha') }) }).then(function (r) {
+        return r.status === 200 && !r.redirected ? r.text() : '';
+      }).then(function (html) {
+        if (linha.escolhendo !== q) return;
+        if (html) linha.escolha = html;
+        trocarPelaEscolha(linha);
+      }).catch(function () {});
     };
     var consultar = function (linha) {
       var q = pergunta(linha), controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 8000);

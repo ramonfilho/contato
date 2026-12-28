@@ -141,3 +141,11 @@ def test_quem_escreve_so_o_nome_da_coisa_ve_a_coisa_antes_do_servico_feito_com_e
     itens = [{"tipo": "servico", "codigo": 1, "descricao": "TRANSPORTE DE POSTES"}, {"tipo": "material", "codigo": 2, "descricao": "POSTE CONCRETO, ALTURA: 9 M"},
              {"tipo": "material", "codigo": 3, "descricao": "ABRAÇADEIRA, APLICAÇÃO: POSTE"}]
     assert [i["codigo"] for i in encaixe_no_catalogo.produto_antes(texto, itens)] == ordem
+
+
+@pytest.mark.parametrize(("nota", "ordem"), [(9.0, [1, 2, 3]), (6.0, [2, 3, 1])])
+def test_o_servico_que_as_compras_dizem_com_folga_nao_cai_para_o_fim(nota, ordem):
+    """"publicação de editais" é serviço, e havia um material chamado PUBLICAÇÃO PERIÓDICA que mandava todo serviço para o fim da lista (28/12/2026)."""
+    itens = [{"tipo": "servico", "codigo": 1, "descricao": "PUBLICACAO LEGAL / EDITAIS", "nota": nota}, {"tipo": "material", "codigo": 2, "descricao": "PUBLICAÇÃO PERIÓDICA, TIPO: JORNAL", "nota": 4.0},
+             {"tipo": "material", "codigo": 3, "descricao": "MURAL, APLICAÇÃO: EDITAIS", "nota": 1.0}]
+    assert [i["codigo"] for i in compras._produto_antes("publicação de editais", itens)] == ordem
