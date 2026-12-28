@@ -21,6 +21,7 @@ from contato import db, palavra_inteira
 # Por que a compra está na lista, do que diz mais para o que diz menos: o título tem o nome inteiro, os itens dela têm o nome, ou o título tem duas palavras ou mais do nome.
 PALAVRA, ITENS, PARTE = "palavra", "itens", "parte"
 ORDEM = (PALAVRA, ITENS, PARTE)
+PERTO = "perto"     # a compra que não tem o nome: está na lista por ser uma das mais perto do pedido, pelo sentido e pelas palavras
 NOMES_NO_MAXIMO, TAMANHO_DO_NOME = 6, 120
 PRONTOS = Path(__file__).parent / "dados" / "nomes_da_coisa.jsonl"     # os nomes das palavras que Contagem já comprou, perguntados antes por scripts/nomes_prontos.py
 SEM_A_COISA = frozenset(["prestação", "prestacao"])       # além das de palavra_inteira.DA_COMPRA: dizem que é uma contratação, e não o quê

@@ -39,7 +39,7 @@ from typing import Any
 
 import psycopg
 
-from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, etapas_da_compra, formas_do_documento, nomes_da_coisa, palavra_certa, palavra_pela_metade, parte_que_vale, plano_pdf, respostas_guardadas
+from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, etapas_da_compra, formas_do_documento, juiz_da_base_de_leitura as juiz, nomes_da_coisa, palavra_certa, palavra_pela_metade, parte_que_vale, plano_pdf, respostas_guardadas
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.cpf_no_texto import FOLGA, cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA
@@ -53,6 +53,7 @@ TAMANHO_DO_TEXTO = (3, 2000)
 MAXIMO_DE_MOSTRADAS = 6
 MOSTRADAS_PELA_METADE, PALAVRAS_PELA_METADE = 3, 5
 CANDIDATAS_DA_PAGINA = 20                 # Decisão 188 (23/12/2026: "Decisão 188, sim."). Com 10, a certa de 2 dos 25 pedidos reais nem chegava ao modelo
+CANDIDATAS_DAS_DUAS_PROCURAS = 2 * CANDIDATAS_DA_PAGINA      # as mais perto do pedido e as que têm o nome da coisa (base_de_leitura.candidatas_de_contagem)
 OBJETO_IGUAL = 0.98                       # a mesma compra republicada muda uma letra ou um espaço do objeto, nunca mais que isso na base de 23/12/2026
 SECRETARIA_NAO_INFORMADA = "Secretaria não informada no portal"
 # o que o portal traz no lugar da secretaria, já normalizado: o vazio, "Unidade Única" ou o nome da prefeitura inteira. O nome tem de ser só isso
@@ -259,9 +260,10 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
     para ela saem antes de a lista ser montada. `secretaria` é o slug de quem pede: cada compra
     volta com o nome da secretaria dela pelo cadastro (ou a unidade, como o portal escreveu, ou
     SECRETARIA_NAO_INFORMADA quando ele não a diz) e se é a mesma (Decisões 145 e 183). Sem `com_o_cartao` volta só o que o modelo lê.
-    `nomes` são os da coisa, que o modelo já disse: só entra a compra que tem um deles (contato/nomes_da_coisa.py). As que têm o que a pessoa digitou vêm na frente, com `digitada`.
-    `so_o_digitado` traz só elas, enquanto o modelo não disse os outros nomes, e `nenhuma_digitada` diz que essa pergunta já voltou vazia.
-    Com `pergunta`, o resumo da pergunta que a tela vai fazer, volta também a "chave_da_resposta" desta lista e a "resposta_guardada" que o modelo já deu a ela, ou None."""
+    São as mais perto do pedido e, depois delas, as que têm um nome da coisa (contato/nomes_da_coisa.py): o que a pessoa digitou e os `nomes` que o modelo já disse. `so_o_digitado` deixa de fora as dos
+    outros nomes, enquanto o modelo não os disse, e `nenhuma_digitada` diz que a procura do que ela digitou já voltou vazia.
+    Com `pergunta`, o resumo da pergunta que a tela vai fazer, volta também o que o modelo já respondeu sobre esta lista: a que aponta a mais próxima em "chave_da_resposta", "resposta_guardada" (ou None) e
+    "com_outra_pessoa", e a que diz todas as iguais em "das_iguais", com "chave", "guardada" e "com_outra_pessoa"."""
     _tipo(tipo)
     _forma(forma)
     objeto = _texto("objeto", objeto, *TAMANHO_DO_TEXTO)
@@ -279,17 +281,19 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
     if pergunta is not None:
         if not isinstance(pergunta, str) or not respostas_guardadas.CHAVE.fullmatch(pergunta):
             raise EntradaInvalida("pergunta tem de ser o resumo da pergunta que a tela faz ao modelo")
-        # a escolha é entre as que têm o que a pessoa digitou, e por isso a resposta guardada é a mesma com e sem os outros nomes
-        as_digitadas = [c for c in lista if c.get("digitada", True)] or lista
-        chave = respostas_guardadas.chave_da_pergunta("compra_parecida", objeto, [[c["chave_compra"], c["objeto"]] for c in as_digitadas], versao=pergunta)
-        prontas, com_outra = {}, []
+        chaves = {"compra_parecida": respostas_guardadas.chave_da_pergunta("compra_parecida", objeto, [[c["chave_compra"], c["objeto"]] for c in lista], versao=pergunta),
+                  "iguais_de_contagem": juiz.chave_das_iguais(objeto, lista)}
+        ditas: dict[str, tuple[dict[str, dict], list[str]]] = {}
         try:
             with con.transaction():      # a falha daqui desfaz só isto, e a lista sai: sem a resposta guardada, a tela pergunta ao modelo
-                if lista:            # sem compra não há escolha, e ninguém soltaria a vez de a perguntar
-                    prontas, com_outra = respostas_guardadas.ler_ou_pegar_a_vez(con, "compra_parecida", [chave], prefeitura=usuario.prefeitura_id)
+                for assunto, chave in chaves.items() if lista else ():            # sem compra não há escolha, e ninguém soltaria a vez de a perguntar
+                    ditas[assunto] = respostas_guardadas.ler_ou_pegar_a_vez(con, assunto, [chave], prefeitura=usuario.prefeitura_id)
         except psycopg.Error as erro:
             print(para_o_log(f"[compras-para-escolher] resposta guardada: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
-        resposta = {"chave_da_resposta": chave, "resposta_guardada": prontas.get(chave), "com_outra_pessoa": bool(com_outra)}
+            ditas = {}
+        guardada, com_outra = ({a: ditas.get(a, ({}, []))[n] for a in chaves} for n in (0, 1))
+        resposta = {"chave_da_resposta": chaves["compra_parecida"], "resposta_guardada": guardada["compra_parecida"].get(chaves["compra_parecida"]), "com_outra_pessoa": bool(com_outra["compra_parecida"]),
+                    "das_iguais": {"chave": chaves["iguais_de_contagem"], "guardada": guardada["iguais_de_contagem"].get(chaves["iguais_de_contagem"]), "com_outra_pessoa": bool(com_outra["iguais_de_contagem"])}}
     return {"tipo": tipo, "objeto": objeto, "candidatas": _com_o_cartao(con, usuario.prefeitura_id, lista, tipo, secretaria) if com_o_cartao else lista, **resposta}
 
 
@@ -297,7 +301,7 @@ def cartoes(con: db.Conexao, usuario_id: int, *, tipo: str, candidatas: Any, sec
     """O cartão e a compra aberta das candidatas que a operação `candidatas` devolveu sem eles, na mesma ordem."""
     _tipo(tipo)
     usuario = _quem_pede(con, usuario_id)
-    if (not isinstance(candidatas, list) or len(candidatas) > CANDIDATAS_DA_PAGINA
+    if (not isinstance(candidatas, list) or len(candidatas) > CANDIDATAS_DAS_DUAS_PROCURAS
             or not all(isinstance(c, dict) and {"chave_compra", "objeto", "linhas_da_mesma_compra"} <= set(c) and isinstance(c["linhas_da_mesma_compra"], list)
                        and c["chave_compra"] in c["linhas_da_mesma_compra"] for c in candidatas)):
         raise EntradaInvalida("candidatas tem de ser a lista que compras_para_escolher.candidatas devolveu")

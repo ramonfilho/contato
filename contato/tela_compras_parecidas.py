@@ -75,13 +75,14 @@ import re
 import sys
 import time
 import zlib
-from collections.abc import Callable, Iterable
+from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from typing import Any
 
 from contato import etapas_da_compra, formas_do_documento, nuvem, palavra_certa
 from contato import tela_visual as visual
-from contato.nomes_da_coisa import PALAVRA, PARTE
+from contato.nomes_da_coisa import ORDEM as DO_NOME, PALAVRA, PARTE, PERTO
 from contato.tela_visual import _e, icone
 from contato.cpf_no_texto import sem_cpf
 from contato.mesmas_palavras import para_o_modelo
@@ -97,7 +98,8 @@ FORMA_PARA_A_BUSCA_DE_FORA = {"licitacao": "pregao_eletronico", "dispensa": "dis
 TEMPO_DA_BUSCA_DE_FORA_S = 19.5          # os 20 s de espera (Ramon, 23/12/2026) menos meio segundo, como PRAZO_DA_BUSCA_S
 TEMPO_DA_CONFERENCIA_S = 5.0             # o que já se sabe dos documentos de fora: uma leitura do depósito, que o tela.js repete a cada 3 s sem segurar nada
 QUANTAS = 3
-RELACOES_DA_LISTA = 6                    # de quantas das primeiras o modelo diz a relação com o pedido, para sobrarem 3 que servem
+PALAVRAS_DA_BUSCA_CURTA = 4              # até quantas palavras de mais de 2 letras o texto é uma busca, e não a descrição de uma compra
+RELACOES_DA_LISTA, RELACOES_DO_NOME = 6, 4   # na busca curta, de quantas das primeiras da lista, e das primeiras que têm o nome da coisa, o modelo diz a relação com o pedido
 PRAZO_DA_LISTA_S = 2.6                   # os 3 s de espera menos a rede e a página: daí em diante a lista sai com o que o modelo já disse, se há compra com o nome no título ou nos itens
 QUANTAS_DE_RESERVA = 12                  # as de fora que o sistema abre quando nenhuma das 3 tem o documento, como em contato/entrega_do_edital_de_fora.py
 PRAZO_DO_RESTO_S = 6.0                   # o resto da lista que já está na tela pode esperar o modelo dizer se a compra serve
@@ -131,32 +133,121 @@ NOME_DA_FORMA = {"leilao_eletronico": "Leilão eletrônico", "dialogo_competitiv
 
 # ---------- a lista das 3 ----------
 
-def as_tres(candidatas: list[dict[str, Any]], escolha: str | None) -> list[dict[str, Any]]:
-    """A escolhida pelo modelo primeiro. As que completam são as primeiras da busca: antes as que têm o que a pessoa digitou, depois as que têm outro nome da coisa, e em cada parte
-    as da mesma secretaria na frente. A que não serve para o pedido (`serve` falso) não completa (27/12/2026): a lista fica com menos de 3, e as de outros órgãos vêm depois."""
-    primeira = [c for c in candidatas if escolha is not None and c["chave_compra"] == escolha]
-    outras = [c for c in candidatas if c not in primeira and c.get("serve", True)][:QUANTAS - len(primeira)]
-    return primeira + sorted(outras, key=lambda c: (not c.get("digitada", True), not c["mesma_secretaria"]))
+def _uma(c: dict[str, Any]) -> str:
+    """A compra, em qualquer das publicações dela: o cartão pode ser o de outra publicação, a que tem o documento da vez."""
+    return min(c["linhas_da_mesma_compra"])
 
 
-def _as_que_servem(candidatas: list[dict[str, Any]], relacao: dict[str, str], escolha: str | None, parecida: str | None,
-                   atrasadas: Iterable[str] = ()) -> tuple[str | None, str | None]:
-    """Diz em `serve` quais aparecem, e devolve a igual e a parecida que valem. Serve a que tem relação com o pedido e tem o nome inteiro, no título ou nos itens. Sem a relação, só a
-    do título. A que tem só parte do nome aparece quando é a mesma coisa, ou sozinha, quando nenhuma outra serve: em 86 textos de 27/12/2026, das só parecidas com parte do nome
-    serviam 8 em 18, e das que têm o nome inteiro, 57 em 69. A de `duvida`, que uma resposta do modelo disse que serve e a outra disse que não, não aparece: serviam 5 em 12
-    (28/12/2026). A de `atrasadas` foi perguntada e a resposta do modelo não chegou a tempo: ela aparece também pelo item, e a etiqueta vem depois."""
-    from contato import juiz_da_base_de_leitura as juiz
-    qual = lambda c: relacao.get(c["chave_compra"])  # noqa: E731
-    com_relacao = [c for c in candidatas if (qual(c) in (juiz.IGUAL, juiz.PARECIDA) and not c.get("duvida")) or (qual(c) is None and (c.get("bate_por", PALAVRA) == PALAVRA or (c["bate_por"] != PARTE and c["chave_compra"] in atrasadas)))]
-    servem = [c for c in com_relacao if c.get("bate_por") != PARTE or qual(c) == juiz.IGUAL]
-    if not servem and not escolha:
-        servem = sorted(com_relacao, key=lambda c: c["chave_compra"] != parecida)[:1]
-    for c in candidatas:
-        c["serve"] = c in servem
-    chaves = [c["chave_compra"] for c in servem]
-    if not escolha and parecida not in chaves:   # o modelo não escolheu nenhuma das que servem, e a pergunta feita sobre cada uma diz qual vai na frente
-        parecida = next((k for diz in (juiz.IGUAL, juiz.PARECIDA) for k in chaves if relacao.get(k) == diz), None)
-    return escolha, parecida
+def _busca_curta(texto: str) -> bool:
+    return sum(len(p) > 2 for p in texto.split()) <= PALAVRAS_DA_BUSCA_CURTA
+
+
+def _as_da_relacao(candidatas: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """De quais o modelo diz a relação: as primeiras da lista e as primeiras que têm o nome da coisa, antes as que têm o que a pessoa digitou."""
+    do_nome = sorted((c for c in candidatas if c.get("bate_por", PALAVRA) != PERTO), key=lambda c: (not c.get("digitada", True), DO_NOME.index(c.get("bate_por", PALAVRA))))
+    quais = {_uma(c) for c in [*candidatas[:RELACOES_DA_LISTA], *do_nome[:RELACOES_DO_NOME]]}
+    return [c for c in candidatas if _uma(c) in quais]
+
+
+class _Concordancia:
+    """Quais compras aparecem, pelo que as respostas do modelo dizem juntas (28/12/2026). `aponta` é a resposta da pergunta que aponta a mais próxima, `todas` a da que lista as iguais e as parecidas, e
+    `relacoes` a da que olha uma compra por vez, que só a busca curta faz.
+    Num pedido comprido aparece a que a maioria chama de igual, e a apontada que a maioria põe ao menos entre as parecidas.
+    Na busca curta, a compra que tem o nome da coisa aparece quando todas a chamam de igual, ou quando a relação diz que ela serve. A que tem só parte do nome precisa também da maioria.
+    A que está na lista só por ser das mais perto do pedido precisa ser apontada, com a maioria ou a relação a favor, e a relação não pode dizer que não.
+    Sem a resposta de `todas`, vale a apontada, e na busca curta também a que tem o nome e a relação diz que serve. Sem resposta nenhuma sobre ela, a que tem o nome inteiro no título."""
+
+    def __init__(self, candidatas: list[dict[str, Any]], curta: bool, aponta: dict[str, Any], todas: dict[str, Any], relacoes: _Relacoes):
+        from contato import juiz_da_base_de_leitura as juiz
+        da = {k: _uma(c) for c in candidatas for k in c["linhas_da_mesma_compra"]}
+        conta = lambda chaves: Counter(da[k] for k in chaves if k in da)  # noqa: E731
+        self.curta, self.relacoes, self.serve, self.igual, self.nenhuma = curta, relacoes, (juiz.IGUAL, juiz.PARECIDA), juiz.IGUAL, juiz.NENHUMA
+        self.maioria, self.quantas = juiz.BASTAM // 2 + 1, juiz.BASTAM
+        self.lugar = {_uma(c): n for n, c in enumerate(candidatas)}
+        self.apontada, self.apontada_igual = da.get(aponta.get("escolha") or aponta.get("parecida") or ""), bool(aponta.get("escolha"))
+        self.votos = conta(voto.partition(" ")[2] for voto in aponta.get("votos") or [])
+        self.com_todas = bool(todas.get("iguais"))
+        self.iguais = conta(k for uma in todas.get("iguais", []) for k in uma)
+        self.citadas = self.iguais + conta(k for uma in todas.get("parecidas", []) for k in uma)
+
+    def ordem(self, c: dict[str, Any]) -> tuple:
+        k = _uma(c)
+        return k != self.apontada, -self.iguais[k], -self.citadas[k], -self.votos[k], self.lugar[k]
+
+    def aparece(self, c: dict[str, Any], a_caminho: set[str]) -> bool | None:
+        """Se a compra aparece, ou None quando a relação dela está `a_caminho` e pode mudar isso."""
+        k, por, relacao = _uma(c), c.get("bate_por", PALAVRA), self.relacoes.ditas.get(_uma(c))
+        duvida, falta, tem_o_nome = k in self.relacoes.duvidas, k in a_caminho, por != PERTO
+        serve, nega = relacao in self.serve and not duvida, relacao == self.nenhuma or duvida
+        if not self.com_todas:
+            if k == self.apontada:
+                return None if falta else not nega
+            if not self.curta or not tem_o_nome:
+                return False
+            if relacao is None:
+                return None if falta else por == PALAVRA
+            return serve and (por != PARTE or relacao == self.igual)
+        maioria = self.iguais[k] >= self.maioria
+        if not self.curta:
+            return maioria or self.votos[k] > 0 and self.citadas[k] >= self.maioria
+        if tem_o_nome:
+            if self.iguais[k] >= self.quantas:
+                return True
+            return False if por == PARTE and not maioria else None if falta else serve
+        return False if not self.votos[k] else None if falta else not nega and (maioria or serve)
+
+    def as_primeiras(self, candidatas: list[dict[str, Any]], quantas: int, esperando: bool = False) -> tuple[list[dict[str, Any]], bool]:
+        """As que aparecem, até `quantas`, na ordem das respostas, e se falta a resposta de alguma que pode entrar antes de a conta fechar."""
+        aparecem: list[dict[str, Any]] = []
+        falta, a_caminho = False, self.relacoes.faltam_chegar() if esperando else set()
+        for c in sorted(candidatas, key=self.ordem):
+            if len(aparecem) >= quantas:
+                break
+            sim = self.aparece(c, a_caminho)
+            falta = falta or sim is None
+            aparecem += [c] if sim else []
+        return aparecem, falta
+
+    def relacao_da_tela(self, c: dict[str, Any]) -> str:
+        """O que a etiqueta do cartão da compra que aparece diz."""
+        k = _uma(c)
+        return self.igual if self.iguais[k] >= self.maioria or self.relacoes.ditas.get(k) == self.igual or self.apontada_igual and k == self.apontada else self.serve[1]
+
+
+class _DaLista:
+    """Uma pergunta sobre a lista inteira, pela porta das respostas guardadas. O nome dela, a resposta que já está guardada e se outra pessoa a está fazendo agora vêm do banco com as candidatas."""
+
+    def __init__(self, assunto: str, do_banco: dict[str, Any], guarda: Any, espera_s: float | None):
+        self.assunto, self.nome, self.com_outra, self.espera_s = assunto, do_banco.get("chave") or "", bool(do_banco.get("com_outra_pessoa")), espera_s
+        self.guardada, self.guarda = do_banco.get("guardada"), guarda if self.nome else None
+        self.dita: dict[str, Any] = self.guardada or {}
+        self.futura: Future | None = None
+        self.de_onde, self.erro, self.tarde = "", "", False
+
+    def perguntar(self, fila: ThreadPoolExecutor, fazer: Callable[[], dict[str, Any]], inteira: Callable[[dict[str, Any]], bool]) -> None:
+        from contato import respostas_guardadas
+
+        def uma_vez(_: list[str]) -> dict[str, Any]:
+            dita = fazer()
+            return {self.nome: respostas_guardadas.Resposta(dita, inteira(dita))}
+        self.futura = fila.submit(respostas_guardadas.perguntar_uma_vez, self.assunto, [self.nome], uma_vez, self.guarda, {self.nome: self.guardada} if self.guardada else {},
+                                  [self.nome] if self.com_outra else [], self.espera_s)
+
+    def esperar(self, ate: float) -> None:
+        from contato import juiz_da_base_de_leitura as juiz
+        if self.futura is None:
+            return
+        try:
+            self.dita, self.de_onde = self.futura.result(timeout=max(0.0, ate - time.perf_counter()))[self.nome]
+        except juiz.ErroDoJuiz as erro:
+            self.erro = para_o_log(erro)[:200]
+        except TimeoutError:
+            self.tarde, self.erro = True, "o modelo passou do prazo da pagina"
+
+    def encerrar(self) -> None:
+        """A página volta: a pergunta que ficou no meio, ou que nem saiu, não segura quem a fizer a seguir."""
+        if self.guarda is not None and not self.guardada and not self.com_outra and (self.futura is None or not self.futura.done()):
+            self.guarda.soltar(self.assunto, [self.nome])
 
 
 class _Relacoes:
@@ -258,70 +349,55 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
            julgar: Callable[[str, list[dict]], dict], secretaria: str | None = None, forma: str | None = None,
            prazo_s: float | None = None, guarda: Any = None,
            nomes: Callable[..., dict[str, Any] | None] | None = None, relacionar: Callable[[str, list[dict]], dict] | None = None,
-           em_partes: bool = False, na_tela: list[str] | None = None, ja_passou_s: float = 0.0) -> dict[str, Any]:
-    """As 3 de Contagem pelo caminho C. Quando o modelo já respondeu a esta mesma lista e às mesmas palavras, vale a resposta guardada, e ele não é perguntado de novo. A que
-    ele dá agora fica em `guarda` (contato/respostas_guardadas.py), quando é inteira. `vetor` devolve o vetor em base64 (ou None) e a medida, ou é None na busca só pelas palavras, e `julgar` é o juiz
-    da base de leitura. `prazo_s` é o tempo da busca inteira (PRAZO_DA_BUSCA_S sem ele): a resposta do modelo que chega depois não entra.
-    `nomes` diz os nomes da coisa (adiantar_os_nomes): só entra na lista a compra que tem um deles no título ou nos itens. `relacionar` diz a relação de cada uma das primeiras com o
-    pedido, ao mesmo tempo que o modelo escolhe, e a que não tem relação não aparece. Sem a relação, aparece só a que tem o nome inteiro no título.
-    As 3 saem primeiro das que têm o que a pessoa digitou, e as que têm outro nome da coisa só completam o que falta. Com `em_partes` (27/12/2026), a lista volta só com as primeiras
-    quando os outros nomes ainda não chegaram, e `falta_completar` diz que a página tem de pedir o resto. Esse pedido traz em `na_tela` as que já estão nela: elas ficam como estão, o
-    modelo não escolhe de novo, e as novas vêm depois. A primeira parte sai até PRAZO_DA_LISTA_S, contado desde o clique (`ja_passou_s` é o que a página gastou antes), com o que já
-    existe: a compra que só tem outro nome da coisa espera o sim do modelo (de 19 delas mostradas sem ele, 8 não serviam), e quando nenhuma compra pode aparecer ainda, "compras" vem
-    vazia, com `falta_completar`.
+           iguais: Callable[[str, list[dict]], dict] | None = None, em_partes: bool = False, na_tela: list[str] | None = None, ja_passou_s: float = 0.0) -> dict[str, Any]:
+    """As 3 de Contagem pelo caminho C. O banco dá as mais perto do pedido e as que têm o nome da coisa, e o modelo lê a lista em duas perguntas ao mesmo tempo: `julgar` aponta a mais próxima, e
+    `iguais` diz todas as iguais e as parecidas. Na busca curta, `relacionar` diz também a relação de cada uma das primeiras com o pedido. Aparece a compra em que as respostas concordam
+    (_Concordancia), com a apontada na frente e, nas seguintes, antes as que têm o que a pessoa digitou e as da mesma secretaria. Num pedido comprido, as mais perto completam as 3 (Decisão 145):
+    o modelo não as escolheu, e a etiqueta do cartão diz o que cada uma é.
+    Quando o modelo já respondeu a esta mesma lista e às mesmas palavras, vale a resposta guardada, e ele não é perguntado de novo. As que ele dá agora ficam em `guarda`
+    (contato/respostas_guardadas.py), quando são inteiras. `vetor` devolve o vetor em base64 (ou None) e a medida, ou é None na busca só pelas palavras. `nomes` diz os nomes da coisa (adiantar_os_nomes).
+    `prazo_s` é o tempo da busca inteira (PRAZO_DA_BUSCA_S sem ele): a resposta do modelo que chega depois não entra.
+    Com `em_partes` (27/12/2026), a lista sai até PRAZO_DA_LISTA_S, contado desde o clique (`ja_passou_s` é o que a página gastou antes), e a busca curta não espera os outros nomes da coisa.
+    `falta_completar` diz que a página tem de pedir o resto. Esse pedido traz em `na_tela` as que já estão nela: elas ficam como estão, e as novas vêm depois. Quando o modelo não respondeu a tempo,
+    "compras" vem vazia, com `falta_completar`.
     Saída: {"compras", "relacoes", "sugerida", "modelo_disse": escolheu (a mesma coisa), parecida, nenhuma ou falhou, "falta_completar", "medida"}. A parecida vem
     primeiro nas "compras", e só a mesma coisa vem em "sugerida". Na medida, `ms_do_vetor` e `ms_do_preparo` correm juntos, `ms_do_banco` é só a lista,
     depois do vetor, e `ms_dos_cartoes` corre junto com `ms_do_modelo`."""
     from contato import juiz_da_base_de_leitura as juiz, respostas_guardadas
     ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
-    pronto, medida, preparo, decisao, disse, na_tela, espera_dos_nomes = None, {}, None, {}, "nenhuma", na_tela or [], 0.0
-    fila, relacoes = ThreadPoolExecutor(6), _Relacoes(relacionar, guarda, objeto)      # o vetor e, depois, o modelo, que não segura a página além do prazo
+    pronto, medida, preparo, na_tela, espera_dos_nomes, curta = None, {}, None, na_tela or [], 0.0, _busca_curta(objeto)
+    fila, relacoes = ThreadPoolExecutor(6), _Relacoes(relacionar if curta else None, guarda, objeto)      # o vetor e, depois, o modelo, que não segura a página além do prazo
     inicio = t_preparo = time.perf_counter()
     t_vetor = t_banco = t_cartoes = None
-    candidatas, tres, primeiras, ditas, escolha, parecida, falta_completar = [], [], [], {}, None, None, False
-    achadas, nome, do_modelo, de_onde = {}, "", None, ""
+    candidatas, tres, aparecem, sugerida, falta_completar = [], [], [], None, False
+    aponta, todas = _DaLista("compra_parecida", {}, guarda, None), _DaLista("iguais_de_contagem", {}, guarda, None)
     limite = inicio + PRAZO_DA_LISTA_S - ja_passou_s if em_partes else None
     sobra = lambda: None if limite is None else max(0.0, limite - time.perf_counter())  # noqa: E731
     da_tempo = lambda: limite is None or sobra() >= TEMPO_DA_PERGUNTA_S  # noqa: E731
 
     def no_prazo(fazer: Callable[[], Any]) -> Any:
-        """O que `fazer` devolve. Na primeira parte da lista, o que passa do limite levanta TimeoutError, e ela sai com o que já existe."""
+        """O que `fazer` devolve. Na primeira parte da lista, o que passa do limite levanta TimeoutError, e a página pede a lista de novo."""
         return fazer() if limite is None else fila.submit(fazer).result(timeout=sobra())
 
-    def as_candidatas(com_os_nomes: bool, nenhuma_digitada: bool = False, com_a_escolha: bool = True) -> dict[str, Any]:
-        """As compras que têm o que a pessoa digitou e, com os nomes, também as que têm um deles, já com o cartão. Só `com_a_escolha` o banco lê a resposta guardada da escolha entre
-        elas e fica com a vez de a perguntar: sem isso, ninguém faria a pergunta nem soltaria a vez."""
+    def as_candidatas(com_os_nomes: bool) -> dict[str, Any]:
+        """A lista que o modelo lê, já com o cartão quando não houve preparo. O banco lê também as respostas guardadas das duas perguntas sobre ela e fica com a vez de as fazer."""
         nonlocal espera_dos_nomes
         antes = time.perf_counter()
         ditos = (nomes(espera=True) if com_os_nomes and nomes is not None else None) or {}
         espera_dos_nomes += time.perf_counter() - antes
         da_coisa = [*ditos.get("nomes", []), *([ditos["comum"]] if ditos.get("comum") else [])]
         return chamar_banco("compras_para_escolher.candidatas", {
-            **({"pergunta": juiz.RESUMO_DA_PERGUNTA} if com_a_escolha and not na_tela else {}), "usuario_id": usuario_id, "tipo": tipo, "objeto": objeto, **({"vetor_do_pedido": pronto} if pronto else {}), **({"forma": forma} if forma else {}),
-            **({"nomes": da_coisa} if da_coisa else {}), **({} if com_os_nomes else {"so_o_digitado": True}), **({"nenhuma_digitada": True} if nenhuma_digitada else {}),
+            "pergunta": juiz.RESUMO_DA_PERGUNTA, "usuario_id": usuario_id, "tipo": tipo, "objeto": objeto, **({"vetor_do_pedido": pronto} if pronto else {}), **({"forma": forma} if forma else {}),
+            **({"nomes": da_coisa} if da_coisa else {}), **({} if com_os_nomes else {"so_o_digitado": True}),
             **({"preparo": preparo, "com_o_cartao": False} if preparo else {"secretaria": secretaria} if secretaria else {})})
 
     def com_os_cartoes(quais: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return chamar_banco("compras_para_escolher.cartoes", {"usuario_id": usuario_id, "tipo": tipo, "candidatas": quais, **({"secretaria": secretaria} if secretaria else {})})["candidatas"]
 
     texto_do_modelo = lambda c: c.get("objeto_para_o_juiz") or c["objeto"]  # noqa: E731
-    uma = lambda c: min(c["linhas_da_mesma_compra"])  # noqa: E731 - o cartão pode ser o de outra publicação da mesma compra, a que tem o documento da vez
-    para_perguntar = lambda quais: [{"chave": uma(c), "objeto": texto_do_modelo(c)} for c in quais]  # noqa: E731
-
-    tem_o_que_mostrar = lambda quais: any(c.get("bate_por", PALAVRA) != PARTE for c in quais)  # noqa: E731 - sem o modelo, a que tem o nome inteiro
-
-    def bastam(quais: list[dict[str, Any]]) -> Callable[[dict[str, str]], bool]:
-        """Se as respostas que faltam ainda mudam as 3: as primeiras da ordem que servem já são 3, ou não falta nenhuma."""
-        def ja(ditas: dict[str, str]) -> bool:
-            servem = len(na_tela)
-            for c in quais:
-                if uma(c) not in ditas:
-                    return False
-                servem += ditas[uma(c)] != juiz.NENHUMA and uma(c) not in relacoes.duvidas and c.get("bate_por") != PARTE
-                if servem >= QUANTAS:
-                    return True
-            return True
-        return ja
+    concordam = lambda: _Concordancia(candidatas, curta, aponta.dita, todas.dita, relacoes)  # noqa: E731
+    novas = lambda: [c for c in candidatas if set(na_tela).isdisjoint(c["linhas_da_mesma_compra"])]  # noqa: E731
+    fechou = lambda _ditas: bool(aponta.dita) and (iguais is None or bool(todas.dita)) and not concordam().as_primeiras(novas(), QUANTAS - len(na_tela), esperando=True)[1]  # noqa: E731
 
     try:
         if vetor is not None:
@@ -329,86 +405,44 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
             preparo, t_preparo = no_prazo(lambda: _preparar(chamar_banco, usuario_id, objeto)), time.perf_counter()
             pronto, medida = do_vetor.result(timeout=sobra())
         t_vetor = time.perf_counter()
-        com_nomes = bool(na_tela) or nomes is None or getattr(nomes, "prontos", lambda: True)()
+        com_nomes = not (em_partes and curta) or bool(na_tela) or nomes is None or getattr(nomes, "prontos", lambda: True)()
         achadas = no_prazo(lambda: as_candidatas(com_nomes))
-        if not com_nomes and not achadas["candidatas"]:      # nenhuma tem o que a pessoa digitou: a página espera os outros nomes
-            com_nomes, achadas = True, no_prazo(lambda: as_candidatas(True, nenhuma_digitada=True))
-        candidatas, guardada, nome = achadas["candidatas"], achadas.get("resposta_guardada"), achadas.get("chave_da_resposta") or ""
+        candidatas = achadas["candidatas"]
         t_banco = t_cartoes = time.perf_counter()
-        as_digitadas = [c for c in candidatas if c.get("digitada", True)] or candidatas
-        outras = lambda: [c for c in candidatas if c not in as_digitadas][:RELACOES_DA_LISTA]  # noqa: E731
-        ate = max(t_banco + PRAZO_MINIMO_DO_MODELO_S, inicio + (PRAZO_DA_BUSCA_S if prazo_s is None else prazo_s))
-
-        def pendente(c: dict[str, Any]) -> bool:
-            """Na primeira parte, a compra que só aparece com o sim do modelo, e o sim ainda não chegou: a que tem outro nome da coisa e a que tem só parte do que a pessoa digitou."""
-            sem_o_sim = uma(c) not in relacoes.ditas and (decisao.get("escolha") or decisao.get("parecida")) not in c["linhas_da_mesma_compra"]
-            return limite is not None and sem_o_sim and (not c.get("digitada", True) or c.get("bate_por") == PARTE)
-
-        def montar(quais: list[dict[str, Any]]) -> list[dict[str, Any]]:
-            """As que aparecem, com o que se sabe agora. As que já estão na tela ficam na frente, como estão."""
-            nonlocal escolha, parecida
-            sem_resposta = relacoes.faltam_chegar()
-            ditas.update({c["chave_compra"]: relacoes.ditas[uma(c)] for c in quais if uma(c) in relacoes.ditas})
-            atrasadas = [c["chave_compra"] for c in quais if uma(c) in sem_resposta]
-            for c in quais:
-                c["duvida"] = uma(c) in relacoes.duvidas
-            if na_tela:
-                fixas = [c for k in na_tela for c in quais if k in c["linhas_da_mesma_compra"]]
-                novas = [c for c in quais if c not in as_digitadas and c not in fixas]
-                _as_que_servem(novas, ditas, na_tela[0], None, atrasadas)
-                return [*fixas, *as_tres(novas, None)][:QUANTAS]
-            do_cartao = {chave: c["chave_compra"] for c in quais for chave in c["linhas_da_mesma_compra"]}
-            escolha, parecida = (do_cartao.get(decisao.get(campo)) for campo in ("escolha", "parecida"))
-            if not escolha and (disse == "falhou" or len(quais) > len(as_digitadas)):      # a mesma coisa com outro nome, ou a escolha que não chegou a tempo
-                escolha = next((c["chave_compra"] for c in quais if ditas.get(c["chave_compra"]) == juiz.IGUAL), None)
-            escolha, parecida = _as_que_servem(quais, ditas, escolha, parecida, atrasadas)
-            return as_tres(quais, escolha or parecida)
-
+        atrasou = False
         if candidatas:
-            pergunta_ja = da_tempo() or any(c.get("digitada", True) for c in candidatas)      # sem a resposta, a que só tem outro nome não aparece: a pergunta que não volta no prazo não sai
-            as_que_ele_le = [{"numero": n, "chave_compra": c["chave_compra"], "objeto": texto_do_modelo(c)} for n, c in enumerate(as_digitadas, 1)]
-
-            def perguntar(_: list[str]) -> dict[str, Any]:
-                dita = julgar(objeto, as_que_ele_le)
-                return {nome: respostas_guardadas.Resposta(dita, juiz.inteira(dita))}
-            if not na_tela and (guardada or pergunta_ja):      # o pedido só pelas palavras já sai atrasado, e não espera pela mesma pergunta de outra pessoa
-                do_modelo = fila.submit(respostas_guardadas.perguntar_uma_vez, "compra_parecida", [nome], perguntar, guarda if nome else None, {nome: guardada} if guardada else {},
-                                        [nome] if achadas.get("com_outra_pessoa") else [], None if prazo_s is None else 0.0)
-            primeiras = outras() if na_tela else [*as_digitadas[:RELACOES_DA_LISTA], *outras()][:RELACOES_DA_LISTA]
-            no_prazo(lambda: relacoes.perguntar(para_perguntar(primeiras), bastam(primeiras), lambda: pergunta_ja))
+            as_que_ele_le = [{"numero": n, "chave_compra": c["chave_compra"], "objeto": texto_do_modelo(c)} for n, c in enumerate(candidatas, 1)]
+            espera_da_vez = None if prazo_s is None else 0.0      # o pedido só pelas palavras já sai atrasado, e não espera pela mesma pergunta de outra pessoa
+            aponta = _DaLista("compra_parecida", {"chave": achadas.get("chave_da_resposta"), "guardada": achadas.get("resposta_guardada"), "com_outra_pessoa": achadas.get("com_outra_pessoa")}, guarda, espera_da_vez)
+            todas = _DaLista("iguais_de_contagem", achadas.get("das_iguais") or {}, guarda, espera_da_vez)
+            for uma, perguntar, inteira in ((aponta, julgar, juiz.inteira), (todas, iguais, lambda dita: dita["inteira"])):
+                if perguntar is not None and (uma.guardada or da_tempo()):
+                    uma.perguntar(fila, functools.partial(perguntar, objeto, as_que_ele_le), inteira)
+            if curta:
+                no_prazo(lambda: relacoes.perguntar([{"chave": _uma(c), "objeto": texto_do_modelo(c)} for c in _as_da_relacao(candidatas)], fechou, da_tempo))
             if preparo:
                 candidatas, t_cartoes = no_prazo(lambda: com_os_cartoes(candidatas)), time.perf_counter()
-                as_digitadas = [c for c in candidatas if c.get("digitada", True)] or candidatas
             if limite is not None:
                 ate = limite
-            elif na_tela:
-                ate = inicio + PRAZO_DO_RESTO_S
-            elif prazo_s is None and tem_o_que_mostrar(as_digitadas):
-                ate = max(t_banco + PRAZO_MINIMO_DO_MODELO_S, inicio + PRAZO_DA_LISTA_S)
-            try:
-                decisao, de_onde = do_modelo.result(timeout=max(0.0, ate - time.perf_counter()))[nome] if do_modelo else ({"escolha": None}, "")
-                disse = "escolheu" if decisao["escolha"] else "parecida" if decisao.get("parecida") else "nenhuma"
-            except juiz.ErroDoJuiz as erro:
-                disse, decisao = "falhou", {"erro": para_o_log(erro)[:200]}
-            except TimeoutError:
-                disse, decisao = "falhou", {"erro": "o modelo passou do prazo da pagina"}
-            relacoes.esperar(ate, bastam(primeiras))
-        perguntadas = set(map(uma, primeiras))
-        # a que não foi perguntada só aparece quando o modelo não disse nada: em "gasolina", ele recusava as 6 primeiras, e as de baixo apareciam sem ninguém ter lido
-        vale = lambda c: not pendente(c) and (uma(c) in relacoes.nomes or not relacoes.ditas or bool(na_tela))  # noqa: E731
-        tres = montar([c for c in candidatas if (c in as_digitadas or uma(c) in perguntadas) and vale(c)])
-        falta_completar = len(tres) < QUANTAS and (not com_nomes or any(uma(c) not in perguntadas for c in outras()) or any(map(pendente, primeiras)))
-        if falta_completar and not (em_partes and (tres or not da_tempo())):      # a página não pede o resto, ou ainda não tem o que mostrar: ela espera os outros nomes aqui
-            if not com_nomes:
-                candidatas = no_prazo(lambda: as_candidatas(True, com_a_escolha=False))["candidatas"]
-                candidatas = no_prazo(lambda: com_os_cartoes(candidatas)) if preparo and candidatas else candidatas
-                as_digitadas = [c for c in candidatas if c.get("digitada", True)] or candidatas
-            agora = outras()
-            no_prazo(lambda: relacoes.perguntar(para_perguntar(agora), bastam(agora), da_tempo))
-            prazo = prazo_s if prazo_s is not None else PRAZO_DA_LISTA_S if tem_o_que_mostrar(agora) else PRAZO_DA_BUSCA_S
-            relacoes.esperar(max(inicio + prazo, time.perf_counter() + PRAZO_MINIMO_DO_MODELO_S) if limite is None else limite, bastam(agora))
-            tres = montar([c for c in [*as_digitadas, *agora] if vale(c)])
-            falta_completar = len(tres) < QUANTAS and any(map(pendente, [*as_digitadas, *agora]))
+            elif na_tela or prazo_s is None and (not curta or any(c.get("bate_por", PALAVRA) == PALAVRA for c in candidatas)):      # há o que mostrar sem o modelo
+                ate = max(t_banco + PRAZO_MINIMO_DO_MODELO_S, inicio + PRAZO_DO_RESTO_S)
+            else:
+                ate = max(t_banco + PRAZO_MINIMO_DO_MODELO_S, inicio + (PRAZO_DA_BUSCA_S if prazo_s is None else prazo_s))
+            aponta.esperar(ate)
+            todas.esperar(ate)
+            relacoes.esperar(ate, fechou)
+            atrasou = limite is not None and any(uma.tarde or uma.futura is None for uma in (aponta, *([todas] if iguais is not None else [])))
+        if not atrasou:
+            regra = concordam()
+            fixas = [c for k in na_tela for c in candidatas if k in c["linhas_da_mesma_compra"]]
+            aparecem, falta = regra.as_primeiras(novas(), QUANTAS - len(fixas), esperando=limite is not None)
+            aparecem = [*aparecem[:1], *sorted(aparecem[1:], key=lambda c: (not c.get("digitada", True), not c["mesma_secretaria"]))] if not fixas else aparecem
+            perto = [] if curta or fixas else sorted([c for c in candidatas if c not in aparecem][:QUANTAS - len(aparecem)], key=lambda c: not c["mesma_secretaria"])
+            tres = [*fixas, *aparecem, *perto]
+            sugerida = next((c["chave_compra"] for c in aparecem if regra.apontada_igual and _uma(c) == regra.apontada), None)
+            falta_completar = len(tres) < QUANTAS and (not com_nomes or falta)
+        else:
+            falta_completar = True
     except TimeoutError:                      # o banco, o vetor ou os nomes passaram do limite da primeira parte: ainda não há o que mostrar
         if limite is None:
             raise
@@ -417,21 +451,24 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
         fila.shutdown(wait=False)
         # a página volta: a pergunta que ficou no meio não segura quem a fizer a seguir
         relacoes.encerrar()
-        if guarda is not None and nome and not achadas.get("resposta_guardada") and not achadas.get("com_outra_pessoa") and (do_modelo is None or not do_modelo.done()):
-            guarda.soltar("compra_parecida", [nome])
+        aponta.encerrar()
+        todas.encerrar()
         getattr(nomes, "soltar", lambda: None)()
     fim = time.perf_counter()
     t_vetor, t_banco, t_cartoes = t_vetor or fim, t_banco or fim, t_cartoes or fim
-    disse = "escolheu" if escolha else "parecida" if parecida else "falhou" if disse == "falhou" else "nenhuma"
-    return {"compras": tres, "relacoes": {c["chave_compra"]: ditas[c["chave_compra"]] for c in tres if c["chave_compra"] in ditas}, "sugerida": escolha, "modelo_disse": disse if tres else "nenhuma",
+    sem_resposta = not aponta.dita and not todas.dita and not any(_uma(c) in relacoes.ditas for c in aparecem)
+    disse = "escolheu" if sugerida else "falhou" if sem_resposta and tres else "parecida" if aparecem else "nenhuma"
+    de_onde = [uma.de_onde for uma in (aponta, todas) if uma.futura is not None]
+    erro_do_modelo = aponta.erro or todas.erro
+    return {"compras": tres, "relacoes": {c["chave_compra"]: concordam().relacao_da_tela(c) for c in aparecem} if not sem_resposta else {}, "sugerida": sugerida, "modelo_disse": disse,
             "falta_completar": falta_completar,
-            "medida": {"candidatas": len(candidatas), **({"resposta_guardada": True} if de_onde == respostas_guardadas.GUARDADA else {}), **({"votos": decisao["votos"]} if "votos" in decisao else {}),
+            "medida": {"candidatas": len(candidatas), **({"resposta_guardada": True} if de_onde and set(de_onde) == {respostas_guardadas.GUARDADA} else {}), **({"votos": aponta.dita["votos"]} if "votos" in aponta.dita else {}),
                        "ms_do_vetor": medida.get("ms_do_vetor", ms(inicio, t_vetor)), "ms_do_preparo": ms(inicio, t_preparo),
                        "ms_dos_nomes": round(espera_dos_nomes * 1000, 1), "ms_do_banco": ms(t_vetor, t_banco), "ms_dos_cartoes": ms(t_banco, t_cartoes), "ms_do_modelo": ms(t_banco, fim),
-                       "ms_total": ms(inicio, fim), "custo_usd": round(medida.get("custo_usd", 0.0) + decisao.get("custo_usd", 0.0) + relacoes.custo_usd, 8),
+                       "ms_total": ms(inicio, fim), "custo_usd": round(medida.get("custo_usd", 0.0) + aponta.dita.get("custo_usd", 0.0) + todas.dita.get("custo_usd", 0.0) + relacoes.custo_usd, 8),
                        **({"em_partes": True} if falta_completar else {}), **({"completou": len(tres) - len(na_tela)} if na_tela else {}),
                        **({"erro_do_vetor": medida["erro"]} if "erro" in medida else {}),
-                       **({"erro_do_modelo": decisao["erro"]} if "erro" in decisao else {})}}
+                       **({"erro_do_modelo": erro_do_modelo} if erro_do_modelo else {})}}
 
 
 def _cartao_de_fora(c: dict[str, Any]) -> dict[str, Any]:

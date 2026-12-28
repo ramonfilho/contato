@@ -72,6 +72,11 @@ def votos(v: Any) -> bool:
     return isinstance(v, list) and all(isinstance(x, str) and re.fullmatch(r"(igual|parecida|nenhuma)( \S{1,80})?", x) for x in v)
 
 
+def compras_de_cada_voto(v: Any) -> bool:
+    """As chaves das compras que cada resposta do modelo citou, uma lista por resposta."""
+    return isinstance(v, list) and all(isinstance(uma, list) and all(k is not None and compra_ou_nada(k) for k in uma) for uma in v)
+
+
 def codigo(v: Any) -> bool:
     return isinstance(v, str) and re.fullmatch(r"[a-z0-9_]{0,60}", v) is not None
 
@@ -165,6 +170,9 @@ NA_PORTA: dict[str, Regra] = {
     "compra_parecida": Regra(
         "a chave da compra igual ou da parecida, e os votos", "o texto do pedido e a lista das compras que o modelo lê", "30 dias, ou quando a lista muda", PREFEITURA,
         (f"{_JUIZ}:SISTEMA_COM_PARECIDA", f"{_JUIZ}:corpo", f"{_JUIZ}:chamar", f"{_JUIZ}:_responder"), 30, {"escolha": compra_ou_nada, "parecida": compra_ou_nada, "votos": votos}, _DA_TELA),
+    "iguais_de_contagem": Regra(
+        "as chaves das compras que cada resposta chamou de iguais e de parecidas", "o texto do pedido e a lista das compras que o modelo lê", "30 dias, ou quando a lista muda", PREFEITURA,
+        (f"{_JUIZ}:SISTEMA_DE_CONTAGEM", f"{_JUIZ}:corpo", f"{_JUIZ}:chamar", f"{_JUIZ}:_responder"), 30, {"iguais": compras_de_cada_voto, "parecidas": compras_de_cada_voto}, _DA_TELA),
     # os nomes que guiam a busca em Contagem e nos outros órgãos. Os das palavras que Contagem já comprou vêm prontos no pacote (guardar_os_nomes_prontos)
     "nomes_da_coisa": Regra(
         "até 3 nomes e o da compra mais comum", "o texto do pedido", "180 dias", PREFEITURA, (f"{_JUIZ}:SISTEMA_DOS_NOMES", f"{_JUIZ}:nomes_da_coisa", f"{_JUIZ}:chamar", f"{_JUIZ}:_responder"), 180,

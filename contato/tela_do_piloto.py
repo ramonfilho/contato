@@ -471,10 +471,11 @@ class Fonte:
         nomes = nomes or adiantar_os_nomes(objeto, guarda)      # os mesmos da busca em outros órgãos
         if so_palavras:
             return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=None, secretaria=secretaria,
-                                                 forma=forma, prazo_s=tela_compras_parecidas.PRAZO_SO_PALAVRAS_S, guarda=guarda, nomes=nomes, relacionar=dizer_as_relacoes)
+                                                 forma=forma, prazo_s=tela_compras_parecidas.PRAZO_SO_PALAVRAS_S, guarda=guarda, nomes=nomes, relacionar=dizer_as_relacoes,
+                                                 iguais=dizer_as_iguais)
         adiantada = adiantada or adiantar_a_busca(objeto)
         return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=lambda _: adiantada.result(),
-                                             secretaria=secretaria, forma=forma, guarda=guarda, nomes=nomes, relacionar=dizer_as_relacoes, em_partes=em_partes, na_tela=na_tela,
+                                             secretaria=secretaria, forma=forma, guarda=guarda, nomes=nomes, relacionar=dizer_as_relacoes, iguais=dizer_as_iguais, em_partes=em_partes, na_tela=na_tela,
                                              ja_passou_s=ja_passou_s)
 
     def pela_metade(self, usuario_id: int, tipo: str, texto: str, secretaria: str | None) -> dict[str, Any]:
@@ -1786,6 +1787,15 @@ def custo_da_resposta(modelo: str, uso: dict) -> float:
     """O custo em dólar de uma resposta, pela tabela contato/precos_modelo.json, na primeira faixa de preço do modelo."""
     preco = json.loads((Path(__file__).parent / "precos_modelo.json").read_text(encoding="utf-8"))["modelos"][modelo]["faixas"][0]
     return (uso.get("input_tokens", 0) * preco["entrada"] + uso.get("output_tokens", 0) * preco["saida"]) / 1e6
+
+
+def dizer_as_iguais(objeto: str, candidatas: list[dict]) -> dict:
+    """Quais das compras de Contagem da lista são a mesma coisa que o pedido e quais são parecidas (juiz.iguais_de_contagem), com a chave do ambiente."""
+    from contato import juiz_da_base_de_leitura as juiz
+    parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
+    if not parametro:
+        raise juiz.ErroDoJuiz("sem o parametro da chave no ambiente")
+    return juiz.iguais_de_contagem(objeto, candidatas, juiz.chave_do_parametro(parametro))
 
 
 def dizer_as_relacoes(objeto: str, compras: list[dict]) -> dict:
