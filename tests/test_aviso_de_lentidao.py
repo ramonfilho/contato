@@ -175,7 +175,8 @@ def test_a_nuvem_que_nao_responde_segura_o_toque_por_segundos_e_nao_por_minutos(
 @pytest.mark.parametrize("rota, acao, segundos, tela_anotada", [
     ("/", "", 2.71, "Início"), ("/busca", "", 2.71, "Busca geral"), ("/busca", "", 2.7, None), ("/compras-parecidas", "buscar", 5.0, "Compras parecidas"),
     ("/compras-parecidas", "de_fora", 9.0, None), ("/compras-parecidas", "conferir", 9.0, None), ("/fornecedores", "outros_orgaos", 9.0, None),
-    ("/no-ar", "", 9.0, None), ("/static/tela.js", "", 9.0, None), ("/nova/Maria da Silva", "", 9.0, "Outra página")])
+    ("/completar", "modelo", 9.0, None), ("/completar", "medidas", 9.0, None), ("/completar", "linha", 9.0, None), ("/completar", "confirmar", 9.0, "Complete o pedido"),
+    ("/pedido", "linha", 9.0, "Novo pedido"), ("/no-ar", "", 9.0, None), ("/static/tela.js", "", 9.0, None), ("/nova/Maria da Silva", "", 9.0, "Outra página")])
 def test_so_conta_o_pedido_em_que_a_pessoa_espera(rota, acao, segundos, tela_anotada, capsys):
     aviso.anotar(rota, acao, segundos)
     dito = capsys.readouterr().out

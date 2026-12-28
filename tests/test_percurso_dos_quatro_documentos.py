@@ -52,7 +52,10 @@ class Nuvem:
             self.rodadas.append(rodada)
             rodada.fio.start()
             return b"", False
-        assert funcao == BANCO and tipo == "RequestResponse"
+        assert funcao == BANCO
+        if tipo == "Event":                             # o registro de acesso é gravado sem ninguém esperar
+            assert json.loads(corpo)["op"] == "registro_de_acesso.gravar"
+            return b"", False
         return json.dumps(compras_banco.handler(json.loads(corpo)), default=float).encode(), False
 
     def _rodar(self, rodada):
