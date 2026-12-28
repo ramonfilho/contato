@@ -1,4 +1,4 @@
-# O documento aprovado não muda (28/12/2026)
+## Sem tag, 28/12/2026 (branch documento-aprovado-2026-12-28)
 
 - O PDF de cada documento aprovado fica guardado no banco, com a impressão digital dele, e todo download entrega o mesmo arquivo. Entram o pedido, o estudo técnico, o mapa de preços, o termo de referência, a requisição, o edital e a minuta.
 - Na mesma linha ficam o nome, a função, a matrícula e a hora de quem pediu e de quem aprovou. Quem grava é um gatilho do banco, junto da aprovação.
