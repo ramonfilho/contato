@@ -39,6 +39,10 @@ QUATRO = {"estudo_tecnico": "saude", "termo_de_referencia": "saude", "edital": "
 PEDE_PARA_A_PESSOA = re.compile(r"tente (novamente|de novo|outra vez)|tentar (novamente|de novo)|recarregue|fila|deu erro|ocorreu um erro", re.I)
 
 
+# o que o navegador manda e a pessoa não vê. O campo de texto escondido também: é o que o pacote de interface guarda e devolve junto do texto dela
+ESCONDIDO = r'<input type="(?:hidden"|hidden" hidden|text" hidden) name="([^"]+)" value="([^"]*)"'
+
+
 class Nuvem:
     """O pedaço da AWS que as duas funções usam. Uma rodada é uma execução da função do redator."""
 
@@ -130,7 +134,7 @@ class Pessoa:
                 if (nome[1] if nome else re.sub(r"<svg.*?</svg>|<[^>]+>", "", dito, flags=re.S).strip()) != botao or " disabled" in atributos or 'method="post"' not in cabeca or no_formulario not in cabeca:
                     continue
                 marcadas = re.findall(r'<input id="[^"]+" name="([^"]+)" type="checkbox" value="([^"]*)" checked>', miolo)          # as frases que já vêm escolhidas
-                campos = dict(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', miolo) + marcadas + re.findall(r'name="([^"]+)" value="([^"]*)"', atributos))
+                campos = dict(re.findall(ESCONDIDO, miolo) + marcadas + re.findall(r'name="([^"]+)" value="([^"]*)"', atributos))
                 r = self._pede("POST", re.search(r'action="([^"]+)"', cabeca)[1].removeprefix(BASE).split("?")[0], campos={**campos, **escrito})
                 assert r["statusCode"] == 303, (botao, r["statusCode"], re.sub(r"<[^>]+>", " ", r["body"])[:600])
                 return r["headers"]["location"].removeprefix(BASE)
@@ -461,7 +465,7 @@ def campos_do_botao(pagina, botao, no_formulario=""):
         for atributos, dito in re.findall(r"<button([^>]*)>(.*?)</button>", miolo, re.S):
             nome = re.search(r"""aria-label=["']([^"']+)""", atributos)
             if (nome[1] if nome else re.sub(r"<[^>]+>", "", dito).strip()) == botao and " disabled" not in atributos and no_formulario in cabeca:
-                return dict(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', miolo))
+                return dict(re.findall(ESCONDIDO, miolo))
     return None
 
 

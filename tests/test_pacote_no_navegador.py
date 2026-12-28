@@ -18,6 +18,7 @@ import pytest
 
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
+from tests.test_compra_em_andamento import PARTES
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_telas_sem_corte_no_navegador import CHAVE, con  # noqa: F401 - o banco com as pessoas, o catálogo e as compras
 
@@ -479,6 +480,130 @@ def test_complete_o_pedido_que_cai_no_envio_volta_uma_vez_com_o_texto_mais_novo(
     assert p.pg.locator(".ui-faixa:visible, [data-rascunho]:visible").count() == 0 and p.erros == []
 
 
+# escrever e clicar vão num passo só: em dois, numa máquina lenta, o rascunho saía antes do clique, e com a sessão vencida era ele que levava a pessoa à entrada
+ESCREVE_E_CONFIRMA = """([motivo, clica]) => { const forma = document.querySelector('[data-completar]'), registro = forma.querySelector('[name=dotacao][value=registro]');
+  const mexe = (c) => ['input', 'change'].forEach(q => c.dispatchEvent(new Event(q, { bubbles: true })));
+  registro.checked = true; mexe(registro);
+  Object.entries({ endereco: 'Rua das Compras, 100, Centro', motivo }).forEach(([nome, texto]) => { forma.elements[nome].value = texto; mexe(forma.elements[nome]); });
+  if (clica) forma.querySelector('button[value=confirmar]').click(); }"""
+# a cópia que a aba guarda vale 60 segundos. Aqui ela envelhece na hora, e o teste não espera
+ENVELHECE_A_COPIA = """() => Object.keys(sessionStorage).filter(k => k.startsWith('completar:')).forEach(k => {
+  const copia = JSON.parse(sessionStorage.getItem(k)); copia.quando -= 61000; sessionStorage.setItem(k, JSON.stringify(copia)); })"""
+SEM_ESCREVER, SEM_CLICAR, OUTRA_ABA, QUATRO_QUEDAS = "a sessao venceu e ela so clica", "a pagina leva sozinha a entrada", "ela entrou de novo em outra aba", "os quatro envios cairam"
+SAI_DA_ESPERA, COM_RASCUNHO = "ela sai da pagina de espera", "os quatro envios cairam com o rascunho guardado"
+
+
+def _vence(p, dono):
+    """O cookie de verdade, vencido há 1 minuto."""
+    velho = next(c for c in p.ctx.cookies() if c["name"] == tela.COOKIE)
+    p.ctx.add_cookies([{**velho, "value": tela.abrir_sessao(SEGREDO, dono, agora=time.time() - tela.VALIDADE_SEGUNDOS - 60)}])
+
+
+@pytest.mark.parametrize("volta", ["a sessao venceu", SEM_ESCREVER, SEM_CLICAR, OUTRA_ABA, QUATRO_QUEDAS, SAI_DA_ESPERA, COM_RASCUNHO])
+def test_o_texto_que_volta_nao_troca_sem_aviso_o_que_a_colega_confirmou(casa, navegador, con, volta):  # noqa: F811
+    """A colega confirma o mesmo pedido com a página da secretaria aberta, e o envio da secretaria não chega ao banco. O texto volta numa página nova, com o "visto" da página em que ela escreveu:
+    o primeiro Confirmar é recusado com a explicação e com o texto dela, e o segundo vale. Com o rascunho guardado, a frase do alto já avisou, e o aviso é um só."""
+    dela, da_colega = "O motivo que a secretaria escreveu.", "O motivo que a central confirmou."
+    p, colega = Pessoa(casa, navegador, "saude"), Pessoa(casa, navegador, "central")
+    dono = casa.fonte.entrar("saude@teste.invalid", CHAVE)["usuario"]["id"]
+    compra = casa.fonte.abrir_pedido(dono, "saude", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
+    pagina, feito, motivos = f"/completar?processo={compra}", re.compile("feito="), "SELECT valor FROM complemento_do_pedido WHERE assunto = 'motivo' AND confirmado ORDER BY id"
+    confirmados = lambda: [(json.loads(v) if isinstance(v, str) else v)["motivo"] for (v,) in casa.le(motivos)]
+    confirma = p.pg.get_by_role("button", name="Confirmar e seguir")
+    p.abrir(pagina)
+    if volta == SEM_ESCREVER:      # ela já confirmou uma vez, e a página que ela abre de novo vem toda preenchida
+        p.pg.evaluate(ESCREVE_E_CONFIRMA, [dela, True])
+        p.pg.wait_for_url(feito, timeout=20_000)
+        p.abrir(pagina)
+    elif volta == COM_RASCUNHO:
+        with p.pg.expect_response(lambda r: "acao=rascunho" in (r.request.post_data or ""), timeout=20_000):
+            p.pg.fill("#motivo", "O motivo de antes, que foi para o rascunho.")
+    colega.abrir(pagina)
+    colega.pg.evaluate(ESCREVE_E_CONFIRMA, [da_colega, True])
+    colega.pg.wait_for_url(feito, timeout=20_000)
+    antes = confirmados()
+    assert antes[-1] == da_colega
+    if volta in ("a sessao venceu", SEM_ESCREVER, SEM_CLICAR):
+        _vence(p, dono)
+        if volta == SEM_ESCREVER:
+            confirma.click()
+        else:
+            p.pg.evaluate(ESCREVE_E_CONFIRMA, [dela, volta != SEM_CLICAR])
+        p.pg.wait_for_url(re.compile("/entrar"), timeout=20_000)
+        p.pg.evaluate(ENVELHECE_A_COPIA)
+        p.entrar("saude")
+    elif volta == OUTRA_ABA:
+        velho = next(c for c in p.ctx.cookies() if c["name"] == tela.COOKIE)
+        p.ctx.add_cookies([{**velho, "value": tela.abrir_sessao(SEGREDO, dono)}])
+        p.pg.evaluate(ESCREVE_E_CONFIRMA, [dela, True])
+        expect(p.pg.locator("h1")).to_have_text("Envio recusado")
+    else:
+        casa.cai = 9 if volta == SAI_DA_ESPERA else 4
+        p.pg.evaluate(ESCREVE_E_CONFIRMA, [dela, True])
+        expect(p.pg.locator(".espera span")).to_have_text(visual.ENVIO_GUARDADO)
+        if volta == SAI_DA_ESPERA:
+            p.abrir("/compras")
+        else:
+            p.pg.wait_for_function("() => document.querySelector('#conteudo') && !document.querySelector('[data-volta]')", timeout=40_000)      # depois da quarta vez ela abre a página
+            assert casa.cai == 0
+        casa.cai = 0
+    if "/completar" not in p.pg.url or volta == OUTRA_ABA:
+        p.abrir(pagina)
+    expect(p.pg.locator("#motivo")).to_have_value(dela)
+    assert p.pg.locator("[name=visto]:visible").count() == 0
+    if volta == COM_RASCUNHO:
+        expect(p.pg.locator("[data-rascunho]")).to_contain_text("Outra pessoa confirmou este pedido, e confirmar agora troca o que ela gravou.")
+    else:
+        confirma.click()
+        expect(p.pg.locator(".br-message.danger")).to_contain_text("Nada foi gravado: outra pessoa confirmou este pedido depois que você abriu a página. O que você escreveu está abaixo", timeout=20_000)
+        expect(p.pg.locator("#motivo")).to_have_value(dela)
+    assert confirmados() == antes
+    confirma.click()      # avisada uma vez, ela decide
+    p.pg.wait_for_url(feito, timeout=20_000)
+    assert confirmados() == [*antes, dela] and p.erros == [] and colega.erros == []
+
+
+def test_a_correcao_que_volta_nao_troca_sem_aviso_a_da_colega(casa, navegador, con):  # noqa: F811
+    """O mesmo na correção de uma parte do documento: a sessão vence, a colega corrige a mesma parte, e o texto volta com a linha que a pessoa tinha na tela."""
+    dela, da_colega, certo = "O texto que a secretaria escreveu nesta parte.", "A correção que a colega gravou nesta parte.", lambda op, **campos: casa.fonte._chamar(op, campos)
+    p = Pessoa(casa, navegador, "saude")
+    dono = casa.fonte.entrar("saude@teste.invalid", CHAVE)["usuario"]["id"]
+    compra = casa.fonte.abrir_pedido(dono, "saude", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
+    certo("compras_para_escolher.escolher", usuario_id=dono, processo_id=compra, tipo="estudo_tecnico", origem="sem_modelo", mostradas=[], texto_buscado="bola")
+    documento = certo("documento.comecar", usuario_id=dono, processo_id=compra, tipo="estudo_tecnico")["documento_id"]
+    certo("documento.partes", usuario_id=dono, documento_id=documento, redator="Redator de teste", partes=PARTES)
+    for parte in PARTES:
+        for estado in ("escrevendo", "conferindo", "pronta"):
+            certo("documento.gravar_parte", usuario_id=dono, documento_id=documento, ordem=parte["ordem"], estado=estado, texto="Texto da parte.")
+    certo("documento.terminar", usuario_id=dono, documento_id=documento)
+    p.abrir(f"/documento?processo={compra}&tipo=estudo_tecnico")
+    abre, caixa, salva = p.pg.locator('[data-abre="corrigir-1"]'), p.pg.locator("#texto-1"), p.pg.locator("#corrigir-1 button[type=submit]")
+    abre.click()
+    expect(caixa).to_be_focused()      # o campo escondido não fica com o cursor
+    da_tela = int(p.pg.input_value("#corrigir-1 [name=sobre]"))
+    assert certo("documento.corrigir_parte", usuario_id=dono, processo_id=compra, tipo="estudo_tecnico", ordem=1, texto=da_colega, sobre=da_tela)["gravada"] is True
+    caixa.fill(dela)
+    _vence(p, dono)
+    salva.click()
+    p.pg.wait_for_url(re.compile("/entrar"), timeout=20_000)
+    p.entrar("saude")
+    p.pg.wait_for_url(re.compile(r"/documento\?"), timeout=20_000)
+    expect(caixa).to_have_value(dela)
+    if not caixa.is_visible():
+        abre.click()
+    salva.click()
+    expect(p.pg.locator(".br-message.danger")).to_contain_text("Outra pessoa mudou esta parte enquanto você escrevia. O seu texto está na caixa.", timeout=20_000)
+    expect(caixa).to_have_value(dela)
+    da_parte = lambda: certo("documento.ler", usuario_id=dono, processo_id=compra, tipo="estudo_tecnico")["partes"][0]["texto"]
+    with casa.vez:
+        assert da_parte() == da_colega
+    salva.click()      # avisada uma vez, ela decide
+    p.pg.wait_for_url(re.compile("feito=corrigiu"), timeout=20_000)
+    with casa.vez:
+        assert da_parte() == dela
+    assert p.erros == []
+
+
 @pytest.mark.parametrize("quem", ["central", "saude"], ids=["a mesma pessoa entrou de novo", "outra pessoa entrou"])
 def test_o_clique_com_a_sessao_velha_devolve_o_texto_so_a_quem_o_escreveu(casa, navegador, con, quem):  # noqa: F811
     """A sessão foi trocada em outra aba com a página aberta. O envio leva 403, nada é gravado, e o que a pessoa escreveu volta no formulário."""
@@ -496,6 +621,7 @@ def test_o_clique_com_a_sessao_velha_devolve_o_texto_so_a_quem_o_escreveu(casa, 
     expect(espera.locator("h1")).to_have_text("Envio recusado")
     assert casa.quantos("POST", "/compra", processo_no_sei="2026.0001") == 1 and not casa.le("SELECT 1 FROM envio_da_tela")
     espera.click("text=Voltar ao início")
+    expect(espera.locator("h1")).not_to_have_text("Envio recusado")      # sem isto, o goto de baixo atropelava a troca de página que ainda vinha
     espera.wait_for_load_state()
     if quem == "saude":
         assert "2026.0001" not in espera.evaluate("JSON.stringify(sessionStorage) + JSON.stringify(localStorage)")
