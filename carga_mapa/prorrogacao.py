@@ -19,7 +19,8 @@ O contrato que o Portal não respondeu fica para a rodada seguinte, no fim da fi
 existir (404 ou 410) e a chave fora do formato do Portal ganham a conferência vazia, para não voltarem à frente da fila
 todo dia. Na nuvem a entrada handler é a função carga-mapa-conferencia-prorrogacao, chamada uma vez por dia pelo
 relógio dela (carga_mapa/terraform/prorrogacao.tf). A rodada para no teto de pedidos ao Portal da variável
-CARGA_PEDIDOS_PRORROGACAO, e o resto da fila fica para o dia seguinte.
+CARGA_PEDIDOS_PRORROGACAO, e o resto da fila fica para o dia seguinte. A variável CARGA_ORGAOS_DO_CLIENTE traz os CNPJs dos
+órgãos do cliente, e os contratos deles entram na fila mesmo sem marca de produto (28/12/2026).
 
 A segunda tentativa e o registro da falha (13/12/2026). A rodada de 12/12/2026 deixou 18 contratos sem resposta e a de
 13/12/2026 conferiu 0 de 60, com o Portal fora de madrugada, e o log não dizia o código da resposta nem o contrato.
@@ -215,7 +216,8 @@ def _prorrogado(contrato: dict, achado: dict) -> bool:
 
 def conferir(pedir: Callable[[dict], dict], portal: Portal, agora: datetime,
              tem_tempo: Callable[[], bool] = lambda: True, limite: int = CONTRATOS_POR_RODADA,
-             dias: int = DIAS_ENTRE_CONFERENCIAS, teto_de_pedidos: int | None = None, recusou_o_anterior: bool = False) -> dict:
+             dias: int = DIAS_ENTRE_CONFERENCIAS, teto_de_pedidos: int | None = None, recusou_o_anterior: bool = False,
+             do_cliente: list[str] | None = None) -> dict:
     """Uma rodada: pede a fila à Lambda banco, relê cada contrato no Portal enquanto há tempo e grava em lotes.
 
     teto_de_pedidos é o máximo de pedidos ao Portal da rodada. O contrato que não cabe nele fica para a rodada
@@ -227,12 +229,14 @@ def conferir(pedir: Callable[[dict], dict], portal: Portal, agora: datetime,
     pode levar a rodada até 2 pedidos acima do teto. Na recusa do Portal quem decide se a rodada segue é
     carga_mapa/recusa_do_portal.py, e recusa_do_portal no resumo diz o motivo da que parou. foram_para_a_lista traz os
     contratos que entraram na lista dos recusados nesta rodada, e recusados, os que já estavam nela.
-    recusou_o_anterior diz que o último item da fila das compras também foi recusado.
+    recusou_o_anterior diz que o último item da fila das compras também foi recusado. do_cliente são os CNPJs dos órgãos
+    do cliente, que vão no pedido da fila só quando existem.
 
     pedir recebe o pedido de uma operação da Lambda banco e devolve o resultado dela. agora é a hora de Brasília sem
     fuso, como o resto do leitor usa."""
     antes_de = (agora - timedelta(days=dias)).replace(tzinfo=None).isoformat(timespec="seconds") + "-03:00"
-    resposta = pedir({"op": "prorrogacoes.a_conferir", "fonte": publicacao.FONTE, "conferidas_antes_de": antes_de, "limite": limite})
+    resposta = pedir({"op": "prorrogacoes.a_conferir", "fonte": publicacao.FONTE, "conferidas_antes_de": antes_de, "limite": limite,
+                      **({"orgaos_do_cliente": do_cliente} if do_cliente else {})})
     fila = resposta["contratos"]
     resumo: dict = {"na_fila": len(fila), "conferidos": 0, "gravados": 0, "sem_resposta": 0, "prorrogados": 0,
                     "rescindidos": 0, "com_termo": 0, "com_fim_nos_termos": 0, "parou_no_teto": False,
@@ -286,6 +290,11 @@ def teto_do_ambiente() -> int:
     except ValueError:
         return PEDIDOS_POR_RODADA
     return teto if teto >= PEDIDOS_POR_CONTRATO else PEDIDOS_POR_RODADA
+
+
+def orgaos_do_cliente() -> list[str]:
+    """Os CNPJs dos órgãos do cliente, separados por vírgula na variável CARGA_ORGAOS_DO_CLIENTE. Sem ela, só o contrato marcado com produto é relido."""
+    return [cnpj.strip() for cnpj in os.environ.get("CARGA_ORGAOS_DO_CLIENTE", "").split(",") if cnpj.strip()]
 
 
 def endereco_da_compra(chave: str) -> str | None:
@@ -456,7 +465,7 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
     portal.recusa = portal_das_compras.recusa  # a recusa que parou as compras segura também os pedidos da prorrogação
     resultado = conferir(banco._pedir, portal, evento.agora_brasilia(), tem_tempo,  # noqa: SLF001
                          limite=min(CONTRATOS_POR_RODADA, teto // PEDIDOS_POR_CONTRATO), teto_de_pedidos=teto,
-                         recusou_o_anterior=bool(compras.get("recusou_a_ultima")))
+                         recusou_o_anterior=bool(compras.get("recusou_a_ultima")), do_cliente=orgaos_do_cliente())
     print(json.dumps({"conferencia": "prorrogacao", "teto_de_pedidos": teto, **resultado, "compras_abertas": compras,
                       "duvidas_da_classificacao": duvidas_do_dia, "orgaos_com_potencial": orgaos_do_dia},
                      ensure_ascii=False), flush=True)

@@ -59,4 +59,5 @@ def test_nenhum_contrato_da_aba_sai_sem_situacao():
     na_busca = busca_na_tela._situacao({"tipo": "contrato", "vigencia_fim": "2021-01-01", "situacao": None})
     assert "Fim previsto em 01/01/2021" in daqui and "Vigente até 01/01/2999" in de_fora and na_busca == "Fim previsto em 01/01/2021"
     assert "sem situação" not in daqui + de_fora
-    assert "“Fim previsto em” quer dizer que a última data publicada já passou." in DE_ONDE_SAI          # a aba explica a frase no alto
+    assert "“Fim previsto em” quer dizer que a última data que o sistema leu já passou." in DE_ONDE_SAI          # a aba explica a frase no alto
+    assert "os do portal nacional ainda não foram todos lidos" in DE_ONDE_SAI and "última data publicada" not in DE_ONDE_SAI      # a data nova pode estar publicada sem ter sido lida

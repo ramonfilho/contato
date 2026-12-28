@@ -33,6 +33,8 @@ O que acontece, nesta ordem:
 A página que o portal recusa (25/12/2026): a primeira recusa para a varredura, e a noite seguinte varre de novo com essa página por último. Na segunda recusa ela vai
 para a lista dos recusados e sai no aviso, e as outras são lidas (carga_mapa/recusa_do_portal.py). Ela volta na varredura seguinte. Antes disso toda varredura parava
 na mesma norma. A lista pública segue a mesma regra: recusada duas vezes, as normas guardadas são relidas sem ela.
+A página da norma nova que não abre sem o portal recusar (erro 500, queda, login) fica em varredura.json com o motivo, sai no aviso e é pedida de novo na noite seguinte
+e em toda varredura, até abrir. A norma nova só passa uma vez na lista, e sem isso ela nunca mais era pedida.
 Saída: o relatório (JSON). Com gravação, os arquivos novos e mudados na pasta e o normas_por_artigo.jsonl refeito. Desde a migração
 0042 (Decisões 105 e 106) o relatório traz também lidas_no_portal, as normas cujo texto a varredura leu no portal nesse dia (relidas e
 baixadas), que a atualização da noite manda à operação normas.releitura junto com citadas_fora_da_base.
@@ -71,6 +73,8 @@ PAUSA = 3.0
 PAGINAS_NO_MAXIMO = 60
 ARQUIVO_DA_ULTIMA_VARREDURA = "varredura.json"
 NORMAS_DE_FORA_AVISADAS = "normas_de_fora_avisadas"      # em varredura.json: as normas fora da base que já saíram num aviso
+NAO_ABRIRAM = "nao_abriram"                               # em varredura.json: o id da norma nova que não abriu -> [quantas varreduras, o motivo]
+FORA_DO_PORTAL = (404, 410)                              # o portal diz que a norma não está mais lá, e ela não volta a ser pedida
 ITEM_DA_LISTA = "lista_publica"                          # o nome da lista pública entre os recusados. Os outros são o arquivo da norma e o id da norma nova
 PASTA_DOS_DECRETOS = "decretos_contagem"
 PASTA_DOS_ANTERIORES = "anteriores"
@@ -550,9 +554,15 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
                  "baixados": [], "pedem_login": [], "candidatas": [], "decretos_de_compras_novos": [], "falhas": [], "bloqueio": None,
                  "bloqueio_da_camara": None, "dados_da_norma_mudaram": [], "lidas_no_portal": []}
     novos_md: dict[str, str] = {}
+    nomes: dict[str, str] = {}      # o id de cada norma nova da lista -> "decreto 12/2026", para o aviso
     tentados: set[str] = set()
     recusas = recusas or recusas_no_banco.Fila()
     recusas_da_camara = recusas_da_camara or recusas_no_banco.Fila()
+    de_antes, nao_abriram = ultima.get(NAO_ABRIRAM, {}), {}
+
+    def nao_abriu(ident: str, erro: Exception) -> None:
+        if getattr(erro, "code", None) not in FORA_DO_PORTAL:
+            nao_abriram[ident] = [de_antes.get(ident, [0])[0] + 1, f"{type(erro).__name__}: {erro}"[:200]]
 
     def abrir(item: str, pedir_pagina: Callable[[], Any]) -> Any:
         """O que o portal entrega. A recusa para a varredura, e a do item que foi para a lista dos recusados devolve None."""
@@ -580,9 +590,11 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
             dados = le_norma(pagina)
         except PedeLogin as e:
             rel["pedem_login"].append({"id": str(ident), "motivo": motivo, "erro": str(e)})
+            nao_abriu(str(ident), e)
             return
         except (PaginaSemNorma, urllib.error.URLError, TimeoutError, LeituraCortada) as e:
             rel["falhas"].append({"id": str(ident), "motivo": motivo, "erro": str(e)})
+            nao_abriu(str(ident), e)
             return
         tipo, ano = tipo_e_ano(dados, tipo_da_lista, ano_da_lista)
         if tipo != "decreto" or not ano:
@@ -600,6 +612,7 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
     try:
         novas, maior, rel["lista"] = abrir(ITEM_DA_LISTA, lambda: ler_lista_nova(cliente, ultima, base, paginas_no_maximo)) \
             or ([], ultima.get("maior_id_da_lista"), {"paginas_lidas": 0, "parou_em": "recusada", "normas_novas": 0})
+        nomes.update({str(x["id"]): f"{x['tipo']} {x['numero']}/{x['ano']}" for x in novas})
         for x in novas:
             alvos = [r for r in normas_que_a_ementa_altera(x["ementa"]) if esta_na_base(r, base)]
             if x["tipo"] == "decreto" and alvos:
@@ -647,12 +660,12 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
                 for norma, ident in zip(r["normas"], r["ids"] + [None] * len(r["normas"])):
                     if ident and not esta_na_base(norma, base):
                         baixar(ident, f"{caminho.name} diz '{r['texto'][:120]}'")
-        for ident in [i for i in recusas.marcas if i.isdigit()]:   # a norma nova recusada já passou na lista, e só volta por aqui
-            veio = baixar(ident, "o portal a recusou noutra varredura")
+        for ident in dict.fromkeys([*(i for i in recusas.marcas if i.isdigit()), *de_antes]):   # a norma nova que não veio já passou na lista, e só volta por aqui
+            veio = baixar(ident, "o portal não a entregou noutra varredura")
             casou = _casa_termos(veio["ementa"], termos_das_candidatas) if veio and baixar_decreto_de_compras else []
             if casou and not any(esta_na_base(r, base) for r in normas_que_a_ementa_altera(veio["ementa"])):
                 rel["decretos_de_compras_novos"].append({**veio, "termos": casou})   # o aviso de decreto novo é o mesmo de quando ela vem pela lista
-        ultima_nova = {**ultima, "maior_id_da_lista": maior, "varrida_em": hoje}
+        ultima_nova = {**{k: v for k, v in ultima.items() if k != NAO_ABRIRAM}, "maior_id_da_lista": maior, "varrida_em": hoje, **({NAO_ABRIRAM: nao_abriram} if nao_abriram else {})}
     except Bloqueio as e:
         rel["bloqueio"] = str(e)
         ultima_nova = None
@@ -695,11 +708,14 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
     if gravar and ultima_nova:
         _grava_texto(pasta / ARQUIVO_DA_ULTIMA_VARREDURA, json.dumps(ultima_nova, ensure_ascii=False, indent=1) + "\n")
     compras = [f"decreto {x['numero']}/{x['ano']} ({x['ementa'][:120]})" for x in rel["decretos_de_compras_novos"]]
+    de_agora = {i: v for i, v in nao_abriram.items() if v[0] <= 2}      # depois de dois avisos ela segue sendo pedida, sem repetir o aviso
     da_camara = [e["motivo"] for e in excecoes if e["tipo"] in ("artigo_mudou_sem_nota_de_lei", "artigo_sumiu_da_camara")]
     rel["aviso"] = ([f"varredura dos decretos parou: {rel['bloqueio']}"] if rel["bloqueio"] else []) + (
         [f"releitura das normas federais parou: {rel['bloqueio_da_camara']}"] if rel["bloqueio_da_camara"] else []) + (
         ["páginas de norma na lista dos recusados, com as outras lidas. Elas voltam na varredura seguinte: "
          + " | ".join(f"{item} ({marca})" for item, marca in rel["entraram_na_lista"].items())] if rel["entraram_na_lista"] else []) + (
+        ["normas novas que não abriram, e são pedidas de novo até abrir: " + " | ".join(
+            f"{nomes.get(i, 'norma')}, {NORMA.format(id=i)} ({motivo})" for i, (_, motivo) in de_agora.items())] if de_agora and ultima_nova else []) + (
         ["a Câmara mudou os dados da norma sem publicar o texto atualizado, conferir: " + ", ".join(rel["dados_da_norma_mudaram"])]
         if rel["dados_da_norma_mudaram"] else []) + (
         ["Lei 14.133 na Câmara, conferir: " + " | ".join(da_camara[:5])] if da_camara else []) + (
