@@ -260,6 +260,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     _escreve(dela, "Escrever o estudo técnico")
     _corrige(dela, 4, "A despesa corre por conta da dotação 10.302.0001.")
     dela.pg.click("#parte-2 .ferramentas button")
+    dela.espera("O sistema está escrevendo.")                            # a página velha também diz "Escrito em", e o clique em enviar caía no meio da troca de página
     dela.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
     if "dotação 10.302.0001" not in dela.pg.inner_text("#parte-4"):
         defeitos.append("escrever a parte 2 de novo apagou a correção da parte 4")
