@@ -13,7 +13,7 @@ from typing import Any
 from contato import etapas_da_compra as etapas
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
-from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES
+from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES, SEM_SECRETARIA
 from contato.tela_da_compra import CHAVE_DA_MEDIDA, bloco_do_preco
 from contato.tela_visual import _e
 
@@ -89,7 +89,7 @@ def bloco_do_plano(c: dict) -> str:
     atual = c["pedido"]["linha_do_plano"] or {"fora_do_plano": True, "origem": "", "texto": ""}
     linhas = ([] if atual.get("fora_do_plano") else [atual]) + c["opcoes"].get("plano", [])
     qual, escrito = _ainda_na_lista(*_da_pessoa(c, "plano", "fora" if atual.get("fora_do_plano") else str(atual["numero"])), ["fora", *(str(l["numero"]) for l in linhas)])
-    dita = lambda l: f'Linha {l["numero"]}: {(l["classe"] or "").capitalize()}. {l["secretaria"] or ""}'
+    dita = lambda l: f'Linha {l["numero"]}: {(l["classe"] or "").capitalize()}. {l["secretaria"] or SEM_SECRETARIA.capitalize()}'
     opcoes = "".join(_opcao("plano", str(l["numero"]), dita(l), str(l["numero"]) == qual, n) for n, l in enumerate(linhas))
     fora = _opcao("plano", "fora", "A compra não está no plano, e falta a aprovação do secretário de Planejamento", qual == "fora", 9)
     antes, depois = (fora, "") if atual.get("fora_do_plano") else ("", fora)       # a sugestão é sempre a primeira da lista, e a linha de outra secretaria nunca toma o lugar dela

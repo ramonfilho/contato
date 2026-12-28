@@ -41,6 +41,7 @@ FORA_DO_PLANO = ("Esta compra não está no plano anual de contratações, e por
                  "artigos 13 e 14).")
 SEM_LINHA_SUGERIDA = ("O sistema não achou no plano anual de contratações uma linha desta secretaria que sirva para esta compra, e a secretaria ainda não confirmou. Fora do plano, a compra precisa "
                       "antes da aprovação do secretário de Planejamento (Decreto Municipal 1.316/2024, artigos 13 e 14).")
+SEM_SECRETARIA = "sem secretaria no plano"
 NO_REGISTRO_DE_PRECOS = "A dotação orçamentária será indicada na formalização de cada contrato (Decreto Municipal 846/2023, artigo 18)."
 ESPERA_DA_PESQUISA = 120                # segundos. A pesquisa das medidas leva de 12 a 18 depois de o pedido abrir, e a que não veio até aqui não segura mais a página
 ESPERA_DO_PLANO = 25                   # segundos. O modelo tem 20 para achar a linha do plano (TEMPO_DO_COMPLEMENTO_S, na tela), e a que não veio até aqui a pessoa escolhe
@@ -155,6 +156,12 @@ def _linha(l: dict[str, Any]) -> dict[str, Any]:
     return {k: l.get(k) for k in ("ano", "numero", "classe_codigo", "classe", "secretaria", "valor", "data")}
 
 
+def sem_dona(linha: dict[str, Any]) -> bool:
+    """O plano não diz de qual secretaria é a linha, e por isso ela aparece para todas (27/12/2026). A linha que traz um nome que o cadastro não reconhece tem dona, e continua escondida das outras:
+    as 48 do plano de 2027 sem secretaria ligada estão em nome do Instituto de Previdência."""
+    return not linha["secretaria_slug"] and not (linha["secretaria"] or "").strip()
+
+
 def ano_da_compra(hoje: date) -> int:
     """O ano em que a contratação fica pronta, que é o do plano e o da lei do orçamento: o pedido de dezembro se assina no ano seguinte."""
     return (hoje + timedelta(days=DIAS_ATE_A_COMPRA)).year
@@ -167,19 +174,19 @@ def _classes_do_pedido(itens: list[dict[str, Any]]) -> set[str]:
 
 def arrumar_plano(linhas: list[dict[str, Any]], servem: set[str], itens: list[dict[str, Any]], secretaria: str, ano: int) -> tuple[dict[str, Any], list[Any], str]:
     """(a sugerida, as outras, de onde ela saiu). A sugerida é sempre linha da secretaria que pede e do assunto da coisa pedida: o primeiro do modelo, quando ele diz em `servem` que o assunto compra a mesma coisa, ou a
-    classe do item no Catálogo Federal. Sem ela, a sugestão é a compra fora do plano, e a linha da secretaria com outro assunto fica embaixo, para a pessoa olhar. A linha de outra secretaria nunca aparece. Em 27/12/2026 o documento de um barco dizia que a
+    classe do item no Catálogo Federal. Sem ela, a sugestão é a compra fora do plano, e a linha da secretaria com outro assunto fica embaixo, para a pessoa olhar, junto da que o plano deixou sem secretaria. A linha de outra secretaria nunca aparece. Em 27/12/2026 o documento de um barco dizia que a
     compra estava na linha de um drone, e seis documentos citavam a linha de outra secretaria."""
-    dela = [l for l in linhas if l["secretaria_slug"] == secretaria]           # cada secretaria só vê e só grava a linha que é dela
+    a_vista = [l for l in linhas if l["secretaria_slug"] == secretaria or sem_dona(l)]           # cada secretaria só vê e só grava a linha que é dela, ou a que não é de ninguém
     if not linhas:
         return {"fora_do_plano": True}, [], "Nenhuma linha do plano anual tem este assunto."
     classes, do_ano = _classes_do_pedido(itens), linhas[0]["ano"]
     serve = lambda l: l["classe"] in servem or _nome_igual(l["classe"]) in classes
     aviso = "" if do_ano == ano else f" O plano de {ano} ainda não está no sistema, e o que vale aqui é o de {do_ano}."
     primeira = lambda l: l is linhas[0] and l["classe"] in servem and not RESTO.search(l["classe"].strip()) or _nome_igual(l["classe"]) in classes
-    if certa := next((l for l in dela if primeira(l)), None):
-        return _linha(certa), [_linha(l) for l in dela if l is not certa][:QUANTAS_OPCOES - 1], f"Esta secretaria tem no plano de {do_ano} uma linha com o assunto do pedido." + aviso
+    if certa := next((l for l in a_vista if primeira(l) and not sem_dona(l)), None):
+        return _linha(certa), [_linha(l) for l in a_vista if l is not certa][:QUANTAS_OPCOES - 1], f"Esta secretaria tem no plano de {do_ano} uma linha com o assunto do pedido." + aviso
     por_que = f"Esta secretaria não tem linha com este assunto no plano de {do_ano}." if any(serve(l) for l in linhas) else f"Nenhuma linha do plano de {do_ano} compra a mesma coisa que o pedido."
-    return {"fora_do_plano": True}, [_linha(l) for l in dela[:QUANTAS_OPCOES]], por_que + (" As mais próximas estão abaixo." if dela else "") + aviso
+    return {"fora_do_plano": True}, [_linha(l) for l in a_vista[:QUANTAS_OPCOES]], por_que + (" As mais próximas estão abaixo." if a_vista else "") + aviso
 
 
 def sugerir_plano(itens: list[dict[str, Any]], linhas: list[dict[str, Any]], secretaria: str, ano: int) -> tuple[dict[str, Any], list[Any], str]:
@@ -388,13 +395,15 @@ def numeros_da_resposta(resposta: str, marca: str) -> list[int]:
 
 
 def linhas_do_modelo(resposta: str, linhas: list[dict[str, Any]], slug: str) -> list[dict[str, Any]] | None:
-    """Uma linha para cada assunto que o modelo escolheu: a da secretaria que pede e, quando ela não tem, a de maior valor. None quando a resposta não veio no formato."""
+    """Em cada assunto que o modelo escolheu, a linha da secretaria que pede e a que o plano deixou sem secretaria. Quando não há nenhuma das duas, a de maior valor, que diz se o plano compra a
+    mesma coisa. None quando a resposta não veio no formato."""
     assuntos = assuntos_do_plano(linhas)
-    saida = []
+    maior = lambda quais: sorted(quais, key=lambda l: -(l["valor"] or 0))[:1]
+    saida: list[dict[str, Any]] = []
     for n in numeros_da_resposta(resposta, "ASSUNTOS"):
         if 1 <= n <= len(assuntos):
             do_assunto = [l for l in linhas if l["classe"] == assuntos[n - 1]]
-            saida.append(max([l for l in do_assunto if l["secretaria_slug"] == slug] or do_assunto, key=lambda l: l["valor"] or 0))
+            saida += maior([l for l in do_assunto if l["secretaria_slug"] == slug]) + maior([l for l in do_assunto if sem_dona(l)]) or maior(do_assunto)
     return saida or ([] if re.search(r"ASSUNTOS\s*:\s*nenhum", resposta or "", re.IGNORECASE) else None)
 
 
@@ -692,20 +701,21 @@ def _plano_conferido(con: db.Conexao, plano: dict[str, Any], hoje: date, secreta
     linha = next((l for l in linhas_do_plano(con, ano_da_compra(hoje)) if str(l["numero"]) == str(plano.get("numero") or "").strip()), None)
     if linha is None:
         raise ComplementoInvalido("esta linha não está no plano anual. Confira o número")
-    if linha["secretaria_slug"] != secretaria:
+    if linha["secretaria_slug"] != secretaria and not sem_dona(linha):
         raise ComplementoInvalido(f"a linha {linha['numero']} do plano anual é de outra secretaria. Escolha uma linha da sua" if linha["secretaria_slug"]
-                                  else f"o plano anual não diz de qual secretaria é a linha {linha['numero']}. Escolha uma linha da sua")
+                                  else f"a linha {linha['numero']} do plano anual está em nome de {linha['secretaria'].strip()}. Escolha uma linha da sua secretaria")
     return _linha(linha)
 
 
 def _codigo_conferido(codigo: str, secretaria: str) -> str:
-    """O código começa pela unidade do orçamento, e a unidade diz a secretaria. A dotação de outra não é gravada, venha da lista, do campo escrito ou mandada por fora da página."""
+    """O código começa pela unidade do orçamento, e a unidade diz a secretaria. A dotação de outra não é gravada, venha da lista, do campo escrito ou mandada por fora da página.
+    Quem não tem unidade na lista, como a Chefia de Gabinete, gasta pela unidade de outro órgão, e o sistema não sabe qual: vale o código que a pessoa escrever, e a CCOAF confirma."""
     if not codigo:
         raise ComplementoInvalido("escreva o código da dotação, ou marque que é registro de preços")
-    dona = orcamento_da_prefeitura.secretaria_da_unidade(codigo)
-    if dona is None:
+    dona, sem_unidade = orcamento_da_prefeitura.secretaria_da_unidade(codigo), not orcamento_da_prefeitura.tem_unidade(secretaria)
+    if not re.match(r"\d{4}\.\d", codigo) if sem_unidade else dona is None:
         raise ComplementoInvalido("o código da dotação começa pelo número da unidade no orçamento, como 1131.10.301. Confira o código")
-    if dona != secretaria:
+    if dona != secretaria and not sem_unidade:
         raise ComplementoInvalido("esta dotação é de outra secretaria. Escolha uma da sua")
     return codigo
 
@@ -810,7 +820,7 @@ def texto_do_assunto(assunto: str, valor: dict[str, Any], item: dict[str, Any] |
     if assunto == "plano" and valor.get("fora_do_plano"):
         return FORA_DO_PLANO if confirmado else SEM_LINHA_SUGERIDA
     if assunto == "plano":
-        linha = f"{valor['numero']} do plano anual de contratações de {valor['ano']}, {(valor['classe'] or '').capitalize()}, da {valor['secretaria'] or 'prefeitura'}"
+        linha = f"{valor['numero']} do plano anual de contratações de {valor['ano']}, {(valor['classe'] or '').capitalize()}, {'da ' + valor['secretaria'] if valor['secretaria'] else SEM_SECRETARIA}"
         return f"A compra está na linha {linha}." if confirmado else f"A linha sugerida pelo sistema para esta compra é a {linha}. A secretaria ainda não confirmou."
     if valor.get("registro_de_precos"):
         return NO_REGISTRO_DE_PRECOS

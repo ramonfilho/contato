@@ -73,6 +73,11 @@ def secretaria_da_unidade(unidade: str) -> str | None:
     return SECRETARIA_DA_UNIDADE.get(unidade[:4]) or SECRETARIA_DO_ORGAO.get(unidade[:3])
 
 
+def tem_unidade(secretaria: str) -> bool:
+    """Se a lei do orçamento tem uma unidade desta secretaria. A Chefia de Gabinete não tem."""
+    return secretaria in {*SECRETARIA_DO_ORGAO.values(), *SECRETARIA_DA_UNIDADE.values()}
+
+
 def nome_em_portugues(nome: str) -> str:
     """A lei escreve algumas ações com maiúscula em toda palavra ("Ampliação E Fortalecimento Da Rede"). As palavras curtas voltam para a minúscula."""
     return re.sub(r"(?<=\s)(?:E|O|A|Os|As|De|Da|Do|Das|Dos|Em|Na|No|Nas|Nos|Ao|Aos|À|Às|Com|Para|Por|Pela|Pelo)(?=\s)", lambda m: m.group(0).lower(), nome)

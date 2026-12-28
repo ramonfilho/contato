@@ -9,10 +9,11 @@ from decimal import Decimal
 
 import pytest
 
-from contato import complemento_do_pedido, db, tela_do_complemento
+from contato import acesso_do_piloto, complemento_do_pedido, db, orcamento_da_prefeitura, tela_do_complemento
 from contato import tela_do_piloto as tela
 from tests import medidas_de_mentira
 from tests.test_pedido_pelo_catalogo import (  # noqa: F401 - con e fonte são as peças de teste de lá
+    CHAVES,
     abre,
     con,
     fonte,
@@ -251,7 +252,7 @@ def test_cada_secretaria_so_ve_e_so_grava_a_linha_e_a_dotacao_dela(con, fonte, s
         assert not re.search(r'name="plano" type="radio" value="(9|10)"|Educa|value="1123', visto)
     certo = _campos(corpo) | {"acao": "confirmar", "endereco": "Rua Dois, 225"}
     da_educacao = "1123.12.122.0001.2069.33901400"
-    for mandado, frase in (({"plano": "9"}, "a linha 9 do plano anual é de outra secretaria"), ({"plano": "outra", "plano_outra": "9"}, "é de outra secretaria"), ({"plano": "10"}, "não diz de qual secretaria é a linha 10"),
+    for mandado, frase in (({"plano": "9"}, "a linha 9 do plano anual é de outra secretaria"), ({"plano": "outra", "plano_outra": "9"}, "é de outra secretaria"), ({"plano": "10"}, "a linha 10 do plano anual está em nome de EDUCAÇÃO"),
                            ({"dotacao": da_educacao}, "esta dotação é de outra secretaria"), ({"dotacao": "outra", "dotacao_outra": da_educacao}, "esta dotação é de outra secretaria"),
                            ({"dotacao": "outra", "dotacao_outra": "2069"}, "começa pelo número da unidade")):
         volta = envia(**certo | mandado)
@@ -260,6 +261,46 @@ def test_cada_secretaria_so_ve_e_so_grava_a_linha_e_a_dotacao_dela(con, fonte, s
     gravado = lambda: [json.dumps(l["valor"]) for l in con.execute("SELECT valor FROM complemento_do_pedido WHERE assunto IN ('plano', 'dotacao')").fetchall()]
     assert not any(re.search(r'"numero": (9|10)\b|"1123\.', v) for v in gravado())
     assert envia(**certo)["statusCode"] == 303 and any('"numero": 7' in v for v in gravado())
+
+
+def test_a_linha_sem_secretaria_no_plano_aparece_para_todas_com_o_aviso(con, fonte, saude, pedido, monkeypatch):  # noqa: F811
+    """O plano não diz de quem é a linha 11: ela não é de outra secretaria, e a Saúde e a Educação a veem, escolhem e gravam, sem o sistema a sugerir para nenhuma das duas."""
+    with db.escrever(con):
+        con.execute("INSERT INTO item_do_plano_anual (id_pca, numero_item, cnpj_orgao, ano, unidade_requisitante, descricao, classe_nome, valor_total, data_desejada, lido_em) SELECT id_pca, n, cnpj_orgao, ano, quem, "
+                    "'GRUPO', 'GRUPO', 99000, data_desejada, lido_em FROM item_do_plano_anual, (VALUES (10, 'ÓRGÃO QUE O CADASTRO NÃO CONHECE'), (11, NULL)) AS v(n, quem) WHERE numero_item = 7")
+    monkeypatch.setattr(tela, "perguntar_ao_modelo", lambda perguntas: {"plano": "ASSUNTOS: 1\nSERVEM: 1"})
+    educacao = sessao_de(fonte, "educacao")
+    aberto = abre(fonte, educacao, [("papel sulfite a4", "20")], escolhas={1: "material:1001"})
+    da_educacao = re.search(r"processo=(\d+)", aberto["headers"]["location"]).group(1)
+    for sessao, numero, sugerida, codigo in ((saude, pedido, "7", "1131.10.301.0016.2110.33903000"), (educacao, da_educacao, "fora", "1123.12.122.0001.2069.33903000")):
+        pede = {"token": tok(sessao), "processo": numero}
+        corpo = tratar(fonte, "/completar", consulta=f"processo={numero}", sessao=sessao)["body"]
+        for visto in (corpo, tratar(fonte, "/completar", "POST", pede | {"acao": "modelo"}, sessao=sessao)["body"]):
+            assert "Linha 11: Grupo. Sem secretaria no plano<" in visto and "Linha 10:" not in visto
+            assert _campos(visto)["plano"] == sugerida and ("Linha 7:" in visto) == (sugerida == "7")
+        certo = _campos(corpo) | {"acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "outra", "dotacao_outra": codigo}
+        assert tratar(fonte, "/completar", "POST", pede | certo | {"plano": "11"}, sessao=sessao)["statusCode"] == 303
+        assert re.search(r"A compra está na linha 11 do plano anual de contratações de \d{4}, Grupo, sem secretaria no plano\.", tratar(fonte, "/compra", consulta=f"processo={numero}", sessao=sessao)["body"])
+
+
+def test_quem_nao_tem_unidade_no_orcamento_escreve_a_dotacao_a_mao(con, fonte, monkeypatch):  # noqa: F811
+    """A Chefia de Gabinete não tem unidade na lei do orçamento e gasta pela de outro órgão. O servidor recusava todo código, e ela só conseguia marcar registro de preços."""
+    assert [s["slug"] for s in acesso_do_piloto.carregar_cadastro()["secretarias"] if not orcamento_da_prefeitura.tem_unidade(s["slug"])] == ["chefia-de-gabinete"]
+    semear_plano(con)
+    monkeypatch.setitem(CHAVES, "chefia", "chefia-teste-0004")
+    acesso_do_piloto.criar_usuario(con, prefeitura="contagem", email="chefia@teste.invalid", nome="Chefia de teste", papel="secretaria", secretaria="chefia-de-gabinete", senha_clara=CHAVES["chefia"])
+    chefia = sessao_de(fonte, "chefia")
+    aberto = abre(fonte, chefia, [("papel sulfite a4", "20")], escolhas={1: "material:1001"})
+    numero = re.search(r"processo=(\d+)", aberto["headers"]["location"]).group(1)
+    corpo = tratar(fonte, "/completar", consulta=f"processo={numero}", sessao=chefia)["body"]
+    assert _campos(corpo)["dotacao"] == "outra" and "Escreva o código." in corpo
+    certo = _campos(corpo) | {"token": tok(chefia), "processo": numero, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "outra"}
+    for escrito, frase in (("", "escreva o código da dotação"), ("2069", "começa pelo número da unidade"), ("1021", "começa pelo número da unidade"), ("material de consumo", "começa pelo número da unidade")):
+        volta = tratar(fonte, "/completar", "POST", certo | {"dotacao_outra": escrito}, sessao=chefia)
+        assert volta["statusCode"] == 400 and frase in html.unescape(volta["body"]), escrito
+    codigo = "1021.04.122.0001.2001.33903000"
+    assert tratar(fonte, "/completar", "POST", certo | {"dotacao_outra": codigo}, sessao=chefia)["statusCode"] == 303
+    assert f"A dotação indicada para a despesa é a {codigo}, a confirmar pela CCOAF antes da reserva." in tratar(fonte, "/compra", consulta=f"processo={numero}", sessao=chefia)["body"]
 
 
 def test_a_pagina_recusada_guarda_tudo_o_que_a_pessoa_enviou(con, fonte, saude, pedido):  # noqa: F811

@@ -101,6 +101,16 @@ def test_a_linha_do_assunto_e_a_da_secretaria_que_pede():
     assert c.linhas_do_modelo("não sei", LINHAS, "educacao") is None
 
 
+def test_a_linha_que_o_plano_deixou_sem_secretaria_vem_depois_da_dela_e_nunca_e_a_sugerida():
+    sem = [{**LINHAS[0], "numero": n, "classe": k, "secretaria": s, "secretaria_slug": None, "valor": 90.0} for n, k, s in ((300, "CAFÉ, CHÁ E CHOCOLATE", None), (301, "GRÁFICA", " "), (302, "GRÁFICA", "Instituto de Previdência"))]
+    assert [c.sem_dona(l) for l in sem] == [True, True, False]                   # a que traz um nome fora do cadastro tem dona
+    assert [l["numero"] for l in c.linhas_do_modelo("ASSUNTOS: 1, 2", LINHAS + sem, "educacao")] == [207, 300, 301]
+    do_modelo = lambda quem: c.arrumar_plano(c.linhas_do_modelo("ASSUNTOS: 1, 2", LINHAS + sem, quem), {"CAFÉ, CHÁ E CHOCOLATE"}, [], quem, 2026)
+    assert [(v.get("numero"), [l["numero"] for l in o]) for v, o, _ in map(do_modelo, ("educacao", "saude"))] == [(207, [300, 301]), (None, [300, 301])]
+    assert c.arrumar_plano([sem[2]], {"GRÁFICA"}, [], "saude", 2026)[1] == []
+    assert c.texto_do_assunto("plano", do_modelo("saude")[1][0]) == "A compra está na linha 300 do plano anual de contratações de 2026, Café, chá e chocolate, sem secretaria no plano."
+
+
 def _pedido(texto, tipo):
     return [{"id": 1, "tipo": tipo, "codigo": 1, "texto": texto, "descricao": None, "quantidade": Decimal(40), "unidade": "unidade"}]
 
