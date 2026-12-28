@@ -98,7 +98,7 @@
     },
     "claude-opus-5-6": {
       "conferido_em": "2026-12-27",
-      "fonte": "o mesmo preço do Opus 5.5 (teste_do_modelo_na_redacao_2026-12-27.txt, linha 89)",
+      "fonte": "https://platform.claude.com/docs/en/about-claude/pricing (lida em 27/12/2026: o mesmo preço do Opus 5.5)",
       "faixas": [
         {
           "ate_tokens_prompt": null,

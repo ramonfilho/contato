@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import re
+from pathlib import Path
 
 import pytest
 
@@ -186,3 +188,9 @@ def test_o_indice_da_base_e_o_que_a_procura_usa(banco):  # noqa: F811
 def test_o_numero_do_lote_nao_vira_o_nome_do_produto_e_a_palavra_colada_se_separa(banco):  # noqa: F811
     assert busca.palavras(banco, "2 1 CONDICIONADOR DE AR 12000 BTUS")[0][0] == "condicion"
     assert "10" in [p for p, _ in busca.palavras(banco, "CAIXA ORGANIZADORA DE10 LITROS")]
+
+
+def test_nenhum_teste_de_preco_usa_o_dia_da_maquina():
+    """Das 21:00 à meia-noite a máquina do GitHub já está no dia seguinte, o programa recusa a cotação com a data de amanhã, e a suíte cai toda noite. O dia é o de Brasília, o HOJE deste arquivo."""
+    usam = [a.name for a in Path(__file__).parent.glob("test_*.py") if "prec" in (texto := a.read_text(encoding="utf-8")) and re.search(r"\bdate\.today\(\)[^\n]*(?:isoformat|strftime|timedelta)|= dt\.date\.today\(\)", texto)]
+    assert usam == []

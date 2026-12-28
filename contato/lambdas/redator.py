@@ -479,7 +479,8 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
                 redacao = edital.RedacaoDoEdital(tipo, compra, escritor, gravar, termo=gravadas("termo_de_referencia"), antigo=_texto_do_modelo(banco, quem, edital.EDITAL),
                                                  outro=partes_de(next(t for t in edital.NOMES if t != tipo)), guardada=ficha, mudancas=mudancas, hoje=_dia(documento), resta=resta, dormir=dormir)
             else:
-                estudo = "\n\n".join(f"{p['titulo']}\n{p['texto']}" for p in partes_de("estudo_tecnico") if p.get("texto")) if tipo == "termo_de_referencia" else ""
+                partes_do_estudo = partes_de("estudo_tecnico") if tipo == "termo_de_referencia" else []
+                estudo = "\n\n".join(f"{p['titulo']}\n{p['texto']}" for p in partes_do_estudo if p.get("texto"))
                 de_hoje = _regras_de_hoje(do_pedido)
 
                 def guardar(nova: dict[str, Any]) -> dict[str, Any]:
@@ -494,7 +495,7 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
                     compra["preliminar"] = banco.op("precos.preliminar", **quem)
                     if (compra["preliminar"] or {}).get("faltam"):
                         espera = _precos_ao_lado(banco, quem, escritor, resta, dormir, chamada)
-                elif tipo == "termo_de_referencia" and (do_estudo := valor_preliminar.lido_do_estudo(estudo or [], compra.get("itens") or [])):
+                elif do_estudo := valor_preliminar.lido_do_estudo(partes_do_estudo, compra.get("itens") or []):
                     compra["preliminar"] = do_estudo          # o termo explica por que o valor dele não é o do estudo aprovado
                 redacao = redator.Redacao(tipo, compra, escritor, gravar, antigo=_texto_do_modelo(banco, quem, tipo), estudo=estudo or None, ficha=ficha,
                                           guardar_ficha=lambda nova: guardar({**nova, "regras": de_hoje, "do_pedido": ficha_guardada.do_pedido(de_hoje)}),

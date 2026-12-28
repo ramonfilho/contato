@@ -30,6 +30,7 @@ from contato import tela_do_piloto as tela
 from contato.lambdas import compras_banco
 from contato.lambdas import redator as na_nuvem
 from tests.test_busca_e_custo_do_piloto import BASE, SEGREDO
+from tests.test_complemento_pela_tela import _campos
 from tests.test_compra_em_andamento import andar, banco, certo, com_precos, escrever, piloto, quem  # noqa: F401
 from tests.test_redator_na_nuvem import CHAVE, PARTE, CopiasDaFuncaoDoBanco, ModeloDeMentira, _juntos, resposta
 
@@ -133,9 +134,23 @@ class Pessoa:
                 marcadas = re.findall(r'<input id="[^"]+" name="([^"]+)" type="checkbox" value="([^"]*)" checked>', miolo)          # as frases que já vêm escolhidas
                 campos = dict(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', miolo) + marcadas + re.findall(r'name="([^"]+)" value="([^"]*)"', atributos))
                 r = self._pede("POST", re.search(r'action="([^"]+)"', cabeca)[1].removeprefix(BASE), campos={**campos, **escrito})
-                assert r["statusCode"] == 303, (botao, r["statusCode"], re.sub(r"<[^>]+>", " ", r["body"])[:600])
+                assert r["statusCode"] == 303, (botao, r["statusCode"], re.findall(r'message-(?:title|body)">([^<]*)', r["body"]))
                 return r["headers"]["location"].removeprefix(BASE)
         raise AssertionError(f"a página {rota}?{consulta} não tem o botão aceso {botao} para {self.nome}")
+
+    def confirma(self, compra):
+        """Confirmar e seguir, com o que o sistema preencheu e o endereço, que a secretaria ainda não tem guardado. É o último clique antes do estudo."""
+        campos = _campos(self.ve("/completar", f"processo={compra}"))
+        r = self._pede("POST", "/completar", campos={**campos, "token": tela.token_do_formulario(SEGREDO, self.sessao), "processo": str(compra), "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "registro"})
+        assert r["statusCode"] == 303, re.sub(r"<[^>]+>", " ", r["body"])[:600]
+        return r["headers"]["location"].removeprefix(BASE)
+
+    def deixa_aberta(self, compra, oque="o estudo técnico", ate_s=30):
+        """A página da compra aberta, sem ninguém apertar nada: enquanto a escrita não começou, o compra.js manda o sistema seguir (data-segue)."""
+        fim = time.monotonic() + ate_s
+        while time.monotonic() < fim and " data-segue>" in self.ve("/compra", f"processo={compra}"):
+            self.aperta("/compra", f"processo={compra}", f"Escrever {oque}", "data-segue")
+        assert f"O sistema está escrevendo {oque}." in self.ve("/compra", f"processo={compra}")
 
     def acompanha(self, compra, tipo, ate_s=60, a_cada_s=0.3):
         """A página aberta: pergunta o que mudou, como o compra.js faz de 2 em 2 segundos, até o documento ficar pronto."""
@@ -157,6 +172,8 @@ def casa(quem, monkeypatch):  # noqa: F811
                               (nuvem, "ler_parametro", lambda nome, decifrar=False: aws.chave if (nome, decifrar) == (COFRE, True) else None), (na_nuvem, "Banco", aws.banco_da_rodada),
                               (modelo, "URL_API", f"http://127.0.0.1:{mentira.servidor.server_port}"),
                               (juiz_da_base_de_leitura, "URL", "http://127.0.0.1:9/v1/messages"),          # o julgamento dos preços do preparo não sai para a rede
+                              # Contagem nunca comprou isto: a busca do modelo volta vazia, sem ir à função do sentido
+                              (tela.Fonte, "tres_compras", lambda self, *a, **k: {"compras": [], "sugerida": None, "modelo_disse": "nenhuma", "medida": {}}),
                               # os tempos da nuvem, encurtados: a vez de quem morreu vence em 90 s, e a página chama de novo depois de 120 s sem notícia
                               (na_nuvem, "VALIDADE_DA_VEZ_S", 3), (na_nuvem, "RENOVA_A_CADA_S", 0.5), (na_nuvem, "ESPIA_A_CADA_S", 1.1), (documentos_do_processo, "PARADO_DEPOIS_DE_S", 4)):
         monkeypatch.setattr(alvo, nome, valor)
@@ -235,10 +252,9 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
 
     mentira.responde = copia_a_ficha
 
-    # o pedido e a escolha do modelo
+    # o pedido
     destino = saude.aperta("/pedido", "", "Abrir pedido", t_1="cadeira de rodas", n_1="2", u_1="", a_1="cadeira de rodas", i_1="nenhum")
     compra = int(re.search(r"processo=(\d+)", destino)[1])
-    saude.aperta("/compras-parecidas", f"processo={compra}", "Escrever sem modelo")
 
     # o pedido abriu, e a pesquisa do objeto e os preços já se preparam sozinhos, numa rodada que não escreve documento
     assert [r.pedido["op"] for r in aws.rodadas] == ["redator.preparar"]
@@ -246,13 +262,14 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
     assert aws.rodadas[0].saida["situacao"] == "preparado" and not aws.escritas
     ja = len(mentira.pedidos)
 
-    # 1- o estudo técnico: dois cliques ao mesmo tempo, o modelo falha três vezes, e a função morre no meio sem avisar. Ninguém aperta mais nada
+    # 1- o estudo técnico: dois Confirmar e seguir ao mesmo tempo, o modelo falha três vezes, e a função morre no meio sem avisar. Ninguém escolhe modelo nem manda escrever
     def morre_no_meio():
         if lidas_pelo_modelo(0) > 3 and len(aws.escritas) == 1:
             aws.escritas[0].morta = True
     mentira.falhas, mentira.sempre = {ja + 2: "429", ja + 4: "corta", ja + 6: "erro_no_meio"}, morre_no_meio
-    assert len(set(_juntos(*[lambda: saude.aperta("/documento", f"processo={compra}&tipo=estudo_tecnico", "Escrever o estudo técnico")] * 2))) == 1
-    assert len(aws.escritas) == 1
+    assert set(_juntos(*[lambda: saude.confirma(compra)] * 2)) == {f"/compra?processo={compra}&feito=completo"}
+    saude.deixa_aberta(compra)
+    assert len(aws.escritas) == 1 and certo("compra.ler", usuario_id=casa.ids["saude"], processo_id=compra)["modelo"]["origem"] == "sem_modelo"          # sem compra igual, o sistema escreve sem modelo
     while not aws.escritas[0].morta:
         time.sleep(0.05)
     time.sleep(0.5)                                      # o que já estava a caminho do banco chega
@@ -268,12 +285,12 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
     envia_e_aprova(casa, compra, "estudo_tecnico")
     do_estudo = textos(casa, compra, "estudo_tecnico")
     com_precos(casa.ids["saude"], compra)                # três empresas respondem 100, 110 e 120, depois do estudo aprovado
-    envia_e_aprova(casa, compra, None)
 
-    # 2- o termo de referência: o crédito da conta acaba no meio, e a chave da outra conta entra no cofre
+    # 2- o termo de referência começa quando o setor de compras fecha o valor. O crédito da conta acaba no meio, e a chave da outra conta entra no cofre
     partida = len(mentira.pedidos)
     mentira.sempre = lambda: mentira.sem_credito.add(CHAVE) if lidas_pelo_modelo(partida) > 2 else None
-    saude.aperta("/documento", f"processo={compra}&tipo=termo_de_referencia", "Escrever o termo de referência")
+    envia_e_aprova(casa, compra, None)
+    assert aws.escritas[-1].pedido["tipo"] == "termo_de_referencia"
     aws.escritas[-1].fio.join(30)
     assert aws.escritas[-1].saida["situacao"] == "sem_credito" and aws.escritas[-1].saida["avisou"] is True
     antes, partida = _prontas(casa, compra, "termo_de_referencia"), len(mentira.pedidos)
@@ -295,10 +312,10 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
     for quem_faz, acao, por in (("saude", "enviou", "secretaria"), ("central", "aprovou", "compras"), ("central", "aprovou", "orcamento")):
         assert andar(casa.ids[quem_faz], compra, "requisicao", acao, por)["feito"] is True
 
-    # 3- o edital e a minuta: dois cliques ao mesmo tempo, os dois escritos juntos, com o modelo fora do ar na primeira resposta de cada um
+    # 3- o edital e a minuta: duas pessoas com a página aberta ao mesmo tempo, os dois escritos juntos, com o modelo fora do ar na primeira resposta de cada um
     partida, chamadas = len(aws.escritas), len(mentira.pedidos)
     mentira.falhas, mentira.sempre = {chamadas + 1: "529", chamadas + 2: "demora"}, lambda: None
-    _juntos(*[lambda: central.aperta("/documento", f"processo={compra}&tipo=edital", "Escrever o edital e a minuta")] * 2)
+    _juntos(*[lambda: central.deixa_aberta(compra, "o edital e a minuta")] * 2)
     assert sorted(r.pedido["tipo"] for r in aws.escritas[partida:]) == ["edital", "minuta_do_contrato"]
     for tipo in ("edital", "minuta_do_contrato"):
         central.acompanha(compra, tipo)

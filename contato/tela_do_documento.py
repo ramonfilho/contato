@@ -31,6 +31,7 @@ VARIAVEL_DO_EXEMPLO = "CONTATO_TELA_REDATOR_DE_EXEMPLO"
 # {documento: módulo} do que é montado por regra, sem modelo de linguagem, na mesma hora em que a pessoa aperta o botão: o módulo tem escrever(evento, chamar), com a mesma
 # ordem de gravações do redator, e volta com o documento pronto. A requisição entra aqui quando o pacote dela chegar
 MONTADOS_POR_REGRA: dict[str, str] = {}
+FORA_DA_NUVEM = {"requisicao"}          # a função do redator não escreve a requisição (contato/lambdas/redator.NOMES). Sem o programa que a monta por regra, a página diz que falta ligar, e nada começa sozinho
 SEM_REDATOR = "O programa que escreve os documentos ainda não foi ligado neste sistema."
 FALTA = re.compile(r"\[FALTA:\s*([^\]]+)\]")
 PARTES = {"fila": ("mudo", "clock", "Na espera"), "escrevendo": ("info", "refresh", "Escrevendo"), "conferindo": ("aviso", "search", "Conferindo"),
@@ -44,7 +45,7 @@ def exemplo_ligado() -> bool:
 
 
 def redator_ligado(tipo: str = "") -> bool:
-    return tipo in MONTADOS_POR_REGRA or bool(os.environ.get(VARIAVEL_DO_REDATOR)) or exemplo_ligado()
+    return tipo in MONTADOS_POR_REGRA or (bool(os.environ.get(VARIAVEL_DO_REDATOR)) and tipo not in FORA_DA_NUVEM) or exemplo_ligado()
 
 
 def chamar_o_redator(fonte: Any, usuario_id: int, compra_id: int, pedido: dict[str, Any]) -> None:

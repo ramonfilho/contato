@@ -23,10 +23,9 @@ from tests.site_da_compra_apoio import CHAVE, Site
 from tests.test_compra_no_navegador import Pessoa
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_pedido_pelo_catalogo import semear_catalogo
-from tests.test_pesquisa_de_precos import carregar, preco
+from tests.test_pesquisa_de_precos import HOJE, carregar, preco
 
 playwright = pytest.importorskip("playwright.sync_api")
-HOJE = dt.date.today()
 # o item, a quantidade e o preço de 2024, do pregão do material esportivo de Contagem
 ITENS = (("Bola de futsal oficial", 16, 113.33), ("Bola de basquete mirim", 16, 114.63), ("Bola de basquete adulto", 16, 138.96), ("Bola de futsal com guizo", 5, 154.66),
          ("Bola de futebol infantil", 16, 155.09), ("Bola de handebol feminina", 16, 178.33), ("Bola de handebol mirim", 16, 159.27), ("Bola de vôlei de quadra", 16, 158.99),
@@ -214,8 +213,9 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     pg.wait_for_url(re.compile("feito=cotou"))
     sem = _dentro(dela, SEM_PRECO)
     assert site.perdidos == [200] and sem.locator("[value=desfez_a_cotacao]").count() == 1
-    avisados = [d for d in defeitos if "Failed to load resource" in d]      # o navegador escreve no console a recusa e a queda, que este teste provocou
-    assert len(avisados) == 2
+    # o navegador escreve no console a recusa, que este teste provocou. A queda ele só escreve quando a conexão era nova: na conexão já usada ele mesmo manda de novo, calado
+    avisados = [d for d in defeitos if "Failed to load resource" in d]
+    assert "400" in avisados[0] and len(avisados) <= 2
     defeitos[:] = [d for d in defeitos if d not in avisados]
     assert "R$ 1.250,00" in sem.inner_text() and "Respondeu" in sem.inner_text()
     baixa = dela.ctx.request.get(sem.get_by_role("link", name="proposta.pdf").evaluate("a => a.href"))

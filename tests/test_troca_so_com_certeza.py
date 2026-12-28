@@ -80,6 +80,9 @@ def test_a_vigencia_da_minuta_padrao_vem_escolhida_e_a_da_ata_nao():
     assert corrige("vigencia", "12 meses", "24 meses", parte(frase)) == (parte(frase.replace("12 meses", "24 meses")), [])
     da_ata = frase.replace("3.1. O contrato terá", "A Ata de Registro de Preços terá")
     assert corrige("vigencia", "12 meses", "24 meses", parte(da_ata)) == (parte(da_ata), [da_ata])
+    # a frase que o próprio sistema escreve no termo (contato/regras_por_tipo.py): o nome do dado está antes dos dois-pontos
+    do_sistema = "Vigência do contrato: 12 meses, contados da assinatura. Ela cobre a execução inteira e a folga para a ordem, o recebimento e o pagamento da última parcela."
+    assert corrige("vigencia", "12 meses", "24 meses", parte(do_sistema)) == (parte(do_sistema.replace("12 meses", "24 meses")), [])
 
 
 def test_na_duvida_a_frase_vem_sem_escolha():

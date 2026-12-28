@@ -50,7 +50,7 @@ _REFERENCIA = re.compile(r"(?:\b(?:arts?|artigos?|incs?|incisos?|paragrafos?|lei
 _REPETE_ANTES, _REPETE_DEPOIS = re.compile(r"\b(?:a cada|de \d+ em|cada|intervalos? de)\s*$"), re.compile(r"\A\s*(?:por|ao|a cada|cada)\s+(?:dia|semana|mes|ano)\b")
 # A certeza de que o valor é deste dado: a frase entra nele como quem diz um prazo ("em até", "no prazo de"), só fala deste assunto e não traz nada da lista de baixo.
 _ENTRA = {"curto": re.compile(r"(?:\bprazos?\b[^.;:]{0,70}\b(?:de|ate|em|e|sao|sera|maximo)|\bem|\bate|\bdentro de|\bem no maximo)[\s,:]*$"),
-          "longo": re.compile(r"(?:\b(?:de|por|ate|minim[oa]|e|sera)|\bprazo|\bvigencia|\bgarantia)[\s,:]*$")}
+          "longo": re.compile(r"(?:\b(?:de|por|ate|minim[oa]|e|sera)|\bprazo|\bvigencia(?: do contrato| contratual)?|\bgarantia)[\s,:]*$")}
 _DESDE = re.compile(r"\b(?:contad[oa]s?|a contar|a partir|apos|depois|antes|condicionad[oa]s?|mediante)\b(?:(?!\bpara\b)[^,.;:])*")
 _JA_DISSE = re.compile(r"\b(?:sera|serao|sai|saem|ocorre|ocorrera|ocorrerao|(?:deve|devem|devera|deverao) (?:ser|ocorrer)|(?:e|sao) (?:de|feit\w+|efetuad\w+|pag\w+|entreg\w+))\b[^;:]{0,45}$|\bterao? (?:o prazo de |prazo de )?vigencia (?:de|por)\s*$")
 _DE_OUTRA_COISA = re.compile(r"\b(?:lei|leis|decretos?|arts?|artigos?|portarias?|norma|resoluc\w+|apresent\w+|document\w+|extraordinari\w+|urgen\w+|emergen\w+|consert\w+|repar\w+|manuten\w+|period\w+|"
