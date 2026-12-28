@@ -121,15 +121,16 @@ def longe(valor: float | None, ref: Mapping[str, Mapping[str, float]]) -> str:
     return ""
 
 
-def a_cotar(precos: Sequence[Mapping[str, Any]]) -> str:
-    """Por que o item fica a cotar com as empresas, em uma frase, ou "". `precos` são as compras do item como ficam guardadas, com a referência em cada uma."""
+def a_cotar(precos: Sequence[Mapping[str, Any]], da_pessoa: bool = False) -> str:
+    """Por que o item fica a cotar com as empresas, em uma frase, ou "". `precos` são as compras do item como ficam guardadas, com a referência em cada uma. `da_pessoa` é quando ela disse qual é o tipo
+    ou a medida: a referência mistura todos (a cadeira de rodas simples e a motorizada), e não serve para barrar a escolha dela."""
     valem = sorted(p["vale"] for p in precos if p["usa"])
     if not valem:
         return SO_CONTRATOS if any(DO_CONTRATO in (p.get("motivo") or "") for p in precos) else ""
     valor = busca.meio(valem) or 0.0
     if len(valem) > 1 and 2 * sum(_perto(v, valor) <= math.log(CONCORDA) for v in valem) <= len(valem):
         return f"As compras achadas vão de {busca.reais(valem[0])} a {busca.reais(valem[-1])}, longe demais uma da outra, e por isso o valor do meio delas não vira preço."
-    return longe(valor, next((p["referencia"] for p in precos if p.get("referencia")), {}))
+    return "" if da_pessoa else longe(valor, next((p["referencia"] for p in precos if p.get("referencia")), {}))
 
 
 def sem_modelo(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:

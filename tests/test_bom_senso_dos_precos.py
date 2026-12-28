@@ -98,6 +98,11 @@ def test_as_compras_que_nao_concordam_entre_si_nao_dao_preco():
     assert bom.a_cotar([]) == ""
 
 
+def test_o_tipo_que_a_pessoa_escolheu_nao_e_barrado_pela_referencia_que_mistura_os_tipos():
+    motorizadas = [{"usa": True, "vale": v, "motivo": "", "referencia": {"outros": {"valor": 510.0, "quantas": 9}}} for v in (7000.0, 7200.0, 7400.0)]
+    assert bom.a_cotar(motorizadas) != "" and bom.a_cotar(motorizadas, da_pessoa=True) == ""
+
+
 def test_a_medida_zero_nao_e_medida():
     assert "volume" not in busca.medidas("SABONETE 000 ML") and busca.medidas("SABONETE 500 ML")["volume"] == {500.0}
     assert busca.medidas("PINCEL CHATO REF 815 N 0")["calibre"] == {0.0}

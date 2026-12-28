@@ -334,7 +334,7 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
     if escolhida != sugerida:
         precos = {p["id"]: p for p in busca_de_precos.da_faixa(list(precos.values()), escolhida)}
     # o valor absurdo não vira preço: as compras saem da conta antes das escolhas da pessoa, e a que ela põe de volta, ou a resposta de uma empresa, vale
-    if a_cotar := bom_senso_dos_precos.a_cotar(list(precos.values())):
+    if a_cotar := bom_senso_dos_precos.a_cotar(list(precos.values()), escolheu is not None):
         precos = {k: {**p, "usa": False, "motivo": FORA_POR_LONGE} if p["usa"] else p for k, p in precos.items()}
     for x in acoes:
         if x["acao"] in ("tirou", "pos") and x["preco_id"] in precos:
@@ -379,10 +379,10 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
 
 
 def _faixas(precos: Sequence[dict]) -> list[dict[str, Any]]:
-    """As faixas que a pessoa escolhe com um clique, da mais barata à mais cara, com o menor, o maior e o preço do meio de cada uma. A que daria um valor absurdo não aparece."""
+    """As faixas que a pessoa escolhe com um clique, da mais barata à mais cara, com o menor, o maior e o preço do meio de cada uma. A de compras que não concordam entre si não aparece."""
     nomes = dict.fromkeys(p["faixa"] for p in precos if p.get("faixa") and p["vale"] is not None)
     contas = {n: busca_de_precos.da_faixa(precos, n) for n in nomes}
-    lidas = [(n, sorted(p["vale"] for p in c if p["usa"])) for n, c in contas.items() if not bom_senso_dos_precos.a_cotar(c)]
+    lidas = [(n, sorted(p["vale"] for p in c if p["usa"])) for n, c in contas.items() if not bom_senso_dos_precos.a_cotar(c, True)]
     return sorted(({"nome": n, "quantos": len(v), "menor": v[0], "maior": v[-1], "meio": busca_de_precos.meio(v)} for n, v in lidas if v), key=lambda f: f["meio"])
 
 
