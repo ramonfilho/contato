@@ -1141,12 +1141,12 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, primeira: d
         print(para_o_log(json.dumps({"evento": "item-sem-modelo", "motivo": type(erro).__name__})))      # nunca o texto do pedido
         return None
     print(para_o_log(json.dumps({"evento": "item-escolhido", "por": escolha["por"], "custo": round(escolha["custo"], 5)})))
-    if primeira is not None:      # guarda uma vez só, com as duas leituras
+    if not escolha.get("primeira"):      # guarda uma vez só, com as duas leituras
         fonte.guardar_item(usuario_id, item_ja_escolhido.resposta(texto, escolha))
-        if not escolha["mudou"]:
-            return None
+    if primeira is not None and not escolha["mudou"]:
+        return None
     primeiro = escolha["itens"][0]
-    return {**({"primeira": escolha["primeira"]} if primeira is None else {}), "texto": texto, "aplicada": texto, "encaixe": {"opcoes": escolha["itens"], "escolhido": f"{primeiro['tipo']}:{primeiro['codigo']}"},
+    return {**({"primeira": escolha["primeira"]} if escolha.get("primeira") else {}), "texto": texto, "aplicada": texto, "encaixe": {"opcoes": escolha["itens"], "escolhido": f"{primeiro['tipo']}:{primeiro['codigo']}"},
             "a_vista": _a_vista(escolha)}
 
 

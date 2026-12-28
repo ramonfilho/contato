@@ -35,7 +35,7 @@ PRAZO_DOS_NOMES_S = 1.3       # depois disso a segunda leitura usa a lista sem e
 FINALISTAS_LIDOS = 12
 # de cada leitura na hora: quantos finalistas, quantas letras da descrição de cada um, o teto da pergunta em letras, com a instrução dentro, e o da resposta em pedaços de palavra.
 # Em minúscula, a descrição tem metade dos pedaços. O maior nunca passou de 14 na resposta. O médio pensa quando o pedido é difícil, e depois de 60 a resposta dele não conta
-LEITURAS = {MODELO_NA_HORA: (16, 120, 3700, 40), MODELO_QUE_ESCOLHE: (10, 170, 3100, 60)}
+LEITURAS = {MODELO_NA_HORA: (16, 120, 3450, 20), MODELO_QUE_ESCOLHE: (10, 170, 2900, 60)}
 MAXIMO_DE_NOMES = 5
 LETRAS_DO_NOME = 60
 OPCOES = 10

@@ -154,11 +154,12 @@ def _buscar_contando(con: db.Conexao, filtro: list[str], termos: list[tuple[str,
             SELECT *, row_number() OVER (PARTITION BY vez, nome ORDER BY pontos DESC, nome_coberto DESC, tamanho, tipo, codigo) AS no_mesmo_nome
             FROM pontuados
         ), escolhidos AS (
-            SELECT *, row_number() OVER (PARTITION BY vez ORDER BY pontos DESC, nome_coberto DESC, tamanho, tipo, codigo) AS lugar
-            FROM por_nome WHERE no_mesmo_nome <= {por_nome or LINHAS_POR_NOME}
+            SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY vez ORDER BY pontos DESC, nome_coberto DESC, tamanho, tipo, codigo) AS lugar
+                           FROM por_nome WHERE no_mesmo_nome <= {por_nome or LINHAS_POR_NOME}) AS com_lugar
+            WHERE lugar <= {por_busca or LINHAS_POR_BUSCA} ORDER BY vez, lugar LIMIT {len(contam) * (por_busca or LINHAS_POR_BUSCA)}      -- o LIMIT diz ao Postgres que são poucos, e ele acha cada item pelo índice
         )
         SELECT e.vez, e.tipo, e.codigo, i.descricao, i.classe_nome AS classe, e.nome, e.pontos, e.cobertas, e.no_comeco, e.nome_coberto, e.tamanho
-        FROM escolhidos e JOIN item_do_catalogo_federal i USING (tipo, codigo) WHERE e.lugar <= {por_busca or LINHAS_POR_BUSCA}
+        FROM escolhidos e JOIN item_do_catalogo_federal i USING (tipo, codigo)
         ORDER BY e.vez, e.lugar"""
     sobra = max(0, len(palavra) + 2 - len(raiz))
     parametros = {f"r{i}": r if r.startswith("(") else f"'{r}'" for i, (_, r, _) in enumerate(termos)} | {
