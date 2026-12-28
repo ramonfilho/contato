@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from contato import anexo_do_termo, db, pesquisa_de_precos
+from contato import anexo_do_termo, db
 from tests.site_da_compra_apoio import CHAVE, Site, cadastrar
 from tests.test_compra_em_andamento import (  # noqa: F401 - as fixtures do banco
     abrir,
@@ -20,7 +20,7 @@ from tests.test_compra_em_andamento import (  # noqa: F401 - as fixtures do banc
     escrever,
     piloto,
 )
-from tests.test_compra_no_navegador import RESUMO, Pessoa, _corrige
+from tests.test_compra_no_navegador import Pessoa, _corrige
 from tests.test_compras_piloto import _url_do_app
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_troca_do_dado import FICHA, escreve, parte
@@ -43,7 +43,6 @@ class SiteDoAr(Site):
 def site(banco, piloto, monkeypatch):  # noqa: F811
     cadastrar(banco)
     s = SiteDoAr(_url_do_app(*piloto), monkeypatch)
-    monkeypatch.setattr(pesquisa_de_precos, "resumo", RESUMO)
     s.ids = {nome: certo("acesso.entrar", email=f"{nome}@teste.invalid", chave=CHAVE)["usuario"]["id"] for nome in ("saude", "central")}
     yield s
     s.fecha()
@@ -83,42 +82,49 @@ def test_no_termo_a_pessoa_troca_as_escolhidas_desfaz_e_diz_que_esta_certo(naveg
     obrigacoes, amostra = "A entrega sai em até 15 dias. A entrega da amostra é feita em até 15 dias.", "A amostra é entregue em até 15 dias."
     escreve(saude, compra, TERMO, [parte(1, "Entrega", "A entrega será feita em até 15 dias.", [["Prazo de entrega", "15 dias"]]), parte(2, "Obrigações", obrigacoes), parte(3, "Amostra", amostra)], FICHA)
     sara = Pessoa(navegador, site, "saude", largura, defeitos)
-    caixa, pergunta = Caixa(sara, compra, TERMO), [["15 dias", True], ["15 dias", False], ["15 dias", False]]
+    caixa, pergunta = Caixa(sara, compra, TERMO), [["15 dias", True], ["15 dias", True], ["15 dias", False], ["15 dias", False]]
     assert caixa.lugar.count() == 0, "sem dado corrigido a página não pergunta nada"
 
-    # a correção leva a pessoa até a caixa: a frase da entrega vem escolhida, e as de outro assunto não
+    def na_celula(valor):
+        playwright.expect(caixa.pg.locator("#parte-1 td").nth(1)).to_have_text(valor)
+
+    # a correção leva a pessoa até a caixa: a célula do prazo e a frase da entrega vêm escolhidas, e as de outro assunto não. Nada mudou ainda
     _corrige(sara, 1, "A entrega será feita em até 20 dias.")
     playwright.expect(caixa.lugar).to_contain_text("Prazo da entrega: agora vale “20 dias, contados da ordem de fornecimento”, mudado por Sara Almeida no termo de referência")
     caixa.a_vista()
     sara.confere("a caixa das frases")
+    na_celula("15 dias")
     assert caixa.frases() == pergunta and caixa.textos(TERMO)[1:] == [obrigacoes, amostra]
 
-    # um clique troca a escolhida, e a outra fica gravada como certa com o nome de quem clicou
+    # um clique troca as escolhidas, e a outra fica gravada como certa com o nome de quem clicou
     caixa.clica(TROCAR, "Pronto. As frases que você escolheu já dizem o valor de agora.")
-    playwright.expect(caixa.lugar).to_contain_text("Prazo da entrega: “15 dias” virou “20 dias” na parte 2. Sara Almeida deixou como estava nas partes 2 e 3.")
+    playwright.expect(caixa.lugar).to_contain_text("Prazo da entrega: “15 dias” virou “20 dias” nas partes 1 e 2. Sara Almeida deixou como estava nas partes 2 e 3.")
+    na_celula("20 dias")
     playwright.expect(caixa.pg.locator("#parte-2")).to_contain_text("A entrega sai em até 20 dias. A entrega da amostra é feita em até 15 dias.")
     assert caixa.frases() == [] and caixa.textos(TERMO)[1:] == [obrigacoes.replace("15", "20", 1), amostra]
 
     # desfazer devolve o texto e a pergunta
     caixa.clica(DESFAZER, "O texto de antes voltou.")
+    na_celula("15 dias")
     assert caixa.frases() == pergunta and caixa.textos(TERMO)[1:] == [obrigacoes, amostra]
 
     # sem nenhuma escolhida, o botão de trocar diz o que falta, e nada muda
-    caixa.lugar.locator("label[for=frase-0]").click()
-    assert caixa.frases()[0] == ["15 dias", False]
+    for n in (0, 1):
+        caixa.lugar.locator(f"label[for=frase-{n}]").click()
+    assert caixa.frases()[:2] == [["15 dias", False]] * 2
     caixa.clica(TROCAR, "Nenhuma frase está escolhida, e nada mudou.")
     defeitos[:] = [d for d in defeitos if "400 (Bad Request)" not in d]          # a recusa responde 400, e o navegador anota isso no console
     assert caixa.frases() == pergunta and caixa.textos(TERMO)[1:] == [obrigacoes, amostra]
 
     # "Está certo assim": o texto fica, a pergunta some com o nome de quem clicou, e desfazer a traz de volta
     caixa.clica(CERTO, "Ficou gravado que está certo assim.")
-    playwright.expect(caixa.lugar).to_contain_text("Sara Almeida disse que está certo assim nas partes 2 e 3.")
+    playwright.expect(caixa.lugar).to_contain_text("Sara Almeida disse que está certo assim nas partes 1, 2 e 3.")
     assert caixa.frases() == [] and caixa.textos(TERMO)[1:] == [obrigacoes, amostra]
     caixa.clica(DESFAZER, "O texto de antes voltou.")
     assert caixa.frases() == pergunta
 
     # a pessoa pode escolher também a que veio sem escolha
-    caixa.lugar.locator("label[for=frase-2]").click()
+    caixa.lugar.locator("label[for=frase-3]").click()
     caixa.clica(TROCAR, "Pronto. As frases que você escolheu já dizem o valor de agora.")
     assert caixa.textos(TERMO)[1:] == [obrigacoes.replace("15", "20", 1), amostra.replace("15", "20")] and defeitos == []
 

@@ -1,4 +1,4 @@
-"""O dado corrigido nunca muda sozinho no texto. Só vem já escolhida a frase que fala dele com certeza, e a pessoa troca com um clique (contato/ficha_guardada.py, 27/12/2026).
+"""O dado corrigido nunca muda sozinho no que já está escrito. Só vem já escolhida a frase que fala dele com certeza, e a pessoa troca com um clique (contato/ficha_guardada.py, 27/12/2026).
 
 As 30 frases de tests/fixtures/frases_dos_termos_de_contagem.json saíram de termos de referência publicados pela prefeitura de Contagem. Quem decidiu quais trocam foi a leitura de cada uma."""
 from __future__ import annotations
@@ -33,10 +33,8 @@ def corrige(dado, de, para, p):
 
 
 def clica(p, nova, mudou):
-    sozinha = fg.trocar([p], nova, mudou)[0][0]
-    assert sozinha["texto"] == p["texto"], "o texto não muda sem o clique da pessoa"
-    lista = fg.a_trocar([sozinha], nova, mudou)
-    return fg.nos_lugares(sozinha, [x for x in lista if x["certo"]]), [x["frase"] for x in lista if not x["certo"]]
+    lista = fg.a_trocar([p], nova, mudou)
+    return fg.nos_lugares(p, [x for x in lista if x["certo"]]), [x["frase"] for x in lista if not x["certo"]]
 
 
 def test_sao_30_frases_reais_e_metade_troca():
@@ -46,7 +44,6 @@ def test_sao_30_frases_reais_e_metade_troca():
 @pytest.mark.parametrize("r", REAIS, ids=[f"{'troca' if r['vai_trocar'] else 'fica'}-{r['dado']}-{i}" for i, r in enumerate(REAIS)])
 def test_cada_frase_real(r):
     p, (nova, mudou) = parte(r["frase"], titulo=""), (ficha(r["dado"], r["para"]), fg.comparar(ficha(r["dado"], r["de"]), ficha(r["dado"], r["para"])))
-    assert fg.trocar([p], nova, mudou) == ([p], []), "nenhuma frase muda sozinha"
     lista = fg.a_trocar([p], nova, mudou)
     if r["vai_trocar"]:
         assert [x["valor"] for x in lista] == [r["escrito"]] and r["frase"].count(r["escrito"]) == 1, "a frase que tem de mudar está na lista"
@@ -115,8 +112,8 @@ def test_a_medida_do_requisito_so_muda_quando_a_frase_diz_o_nome_dele():
     antes, depois = ({"regras": {}, "decide": {"requisitos": [{"exigencia": "Comprimento da mangueira", "medida": m, "origem": "o estudo"}]}} for m in ("40 metros", "50 metros"))
     mudou = fg.comparar(antes, depois)
     p = parte("O comprimento da mangueira é de 40 metros, com bico de 40 mm.", linhas=[["Comprimento da mangueira", "40 metros"], ["Mangueira de sucção", "40 metros"]])
-    assert fg.trocar([p], depois, mudou)[0][0]["quadros"][0]["linhas"] == [["Comprimento da mangueira", "50 metros"], ["Mangueira de sucção", "40 metros"]], "a célula que é o próprio dado muda sozinha"
     nova, sem_escolha = clica(p, depois, mudou)
+    assert nova["quadros"][0]["linhas"] == [["Comprimento da mangueira", "50 metros"], ["Mangueira de sucção", "40 metros"]], "a célula do dado já vem escolhida, e só muda com o clique"
     assert nova["texto"] == "O comprimento da mangueira é de 50 metros, com bico de 40 mm." and sem_escolha == ["Mangueira de sucção Medida: 40 metros"]
     assert fg.diferencas([nova], depois, mudou) == []
 

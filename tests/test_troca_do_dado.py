@@ -2,6 +2,8 @@
 27/12/2026)."""
 from __future__ import annotations
 
+import pytest
+
 from contato import anexo_do_termo, edital, redator, regras_do_edital
 from contato import ficha_guardada as fg
 from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, chamar, escrever, piloto, quem  # noqa: F401
@@ -26,33 +28,27 @@ def corrigida(p, de, para, ficha=FICHA):
     return nova, mudou
 
 
-def test_o_prazo_corrigido_muda_sozinho_so_na_celula_que_e_o_prazo_e_o_texto_espera_o_clique():
+def test_cada_frase_e_cada_celula_com_o_valor_de_antes_entra_na_caixa_e_so_muda_com_o_clique():
     partes = [parte(1, "Entrega", "A entrega será feita em até 15 dias, contados da ordem. A defesa prévia tem prazo de 15 dias."),
               parte(2, "Resumo", "", [["Prazo de entrega", "15 dias, contados da ordem"], ["Prazo do recurso", "15 dias"], ["Obrigações", "A entrega é feita em até 15 dias."]]),
               parte(3, "Sanções", "O recurso contra a multa é apresentado em 15 dias.")]
     ficha, mudou = corrigida(parte(9, "Prazo de entrega", "O prazo de entrega é de 15 dias."), "15 dias", "20 dias")
-    novas, feitas = fg.trocar(partes, ficha, mudou)
-    assert [n["texto"] for n in novas] == [p["texto"] for p in partes] and novas[2] == partes[2]
-    assert [l[1] for l in novas[1]["quadros"][0]["linhas"]] == ["20 dias, contados da ordem", "15 dias", "A entrega é feita em até 15 dias."], "a frase escrita dentro da célula também espera o clique"
-    assert partes[1]["quadros"][0]["linhas"][0][1] == "15 dias, contados da ordem", "o quadro de antes não muda"
-    assert feitas == [{"chave": "prazo", "nome": "Prazo da entrega", "antes": "15 dias, contados da ordem de fornecimento", "agora": "20 dias, contados da ordem de fornecimento", "partes": [2]}]
-
-    # o que a página mostra: a frase da entrega já escolhida, e a de outro assunto sem escolha
-    lista = fg.a_trocar(novas, ficha, mudou)
-    assert [(x["ordem"], x["valor"], x["depois"][:9]) for x in lista if x["certo"]] == [(1, "15 dias", ", contado"), (2, "15 dias", ".")] and all(x["novo"] == "20 dias" for x in lista)
-    assert [d["partes"] for d in fg.diferencas(novas, ficha, mudou)] == [[1, 2]]
-    clicadas = [fg.nos_lugares(p, [x for x in lista if x["certo"] and x["ordem"] == p["ordem"]]) for p in novas]
+    lista = fg.a_trocar(partes, ficha, mudou)
+    assert [(x["ordem"], x["tabela"]) for x in lista if x["certo"]] == [(1, ""), (2, "Prazo de entrega Medida"), (2, "Obrigações Medida")] and all((x["valor"], x["novo"]) == ("15 dias", "20 dias") for x in lista)
+    assert [d["partes"] for d in fg.diferencas(partes, ficha, mudou)] == [[1, 2]]
+    clicadas = [fg.nos_lugares(p, [x for x in lista if x["certo"] and x["ordem"] == p["ordem"]]) for p in partes]
     assert clicadas[0]["texto"] == "A entrega será feita em até 20 dias, contados da ordem. A defesa prévia tem prazo de 15 dias."
-    assert clicadas[1]["quadros"][0]["linhas"][2][1] == "A entrega é feita em até 20 dias." and clicadas[2] == partes[2] and fg.diferencas(clicadas, ficha, mudou) == []
+    assert [l[1] for l in clicadas[1]["quadros"][0]["linhas"]] == ["20 dias, contados da ordem", "15 dias", "A entrega é feita em até 20 dias."]
+    assert partes[1]["quadros"][0]["linhas"][0][1] == "15 dias, contados da ordem", "o quadro de antes não muda"
+    assert clicadas[2] == partes[2] and fg.diferencas(clicadas, ficha, mudou) == []
 
 
-def test_a_medida_do_requisito_muda_na_celula_dela_e_o_endereco_no_clique():
+def test_o_clique_muda_a_medida_do_requisito_na_celula_dela_e_o_endereco_na_frase():
     ficha, mudou = corrigida(parte(1, "Requisitos", "O saco de ração tem peso de 15 kg."), "15 kg", "20 kg")
-    novas, feitas = fg.trocar([parte(2, "Quadro dos requisitos", "", [["Peso do saco de ração", "15 kg"], ["Peso da caixa de areia", "15 kg"]])], ficha, mudou)
-    assert novas[0]["quadros"][0]["linhas"] == [["Peso do saco de ração", "20 kg"], ["Peso da caixa de areia", "15 kg"]] and feitas[0]["partes"] == [2]
+    p = parte(2, "Quadro dos requisitos", "", [["Peso do saco de ração", "15 kg"], ["Peso da caixa de areia", "15 kg"]])
+    assert fg.nos_lugares(p, [x for x in fg.a_trocar([p], ficha, mudou) if x["certo"]])["quadros"][0]["linhas"] == [["Peso do saco de ração", "20 kg"], ["Peso da caixa de areia", "15 kg"]]
     nova = {**FICHA, "regras": {**FICHA["regras"], "local": {"texto": "Local: Avenida Brasil, 500, Centro.", "origem": "corrigido por uma pessoa no termo de referência"}}}
     p, mudou = parte(3, "Entrega", "Os sacos vão para a RUA DAS ACÁCIAS, 100, Bairro Eldorado, em dia útil."), fg.comparar(FICHA, nova)
-    assert fg.trocar([p], nova, mudou) == ([p], [])
     lista = fg.a_trocar([p], nova, mudou)
     assert [(x["chave"], x["certo"]) for x in lista] == [("local", True)] and fg.nos_lugares(p, lista)["texto"] == "Os sacos vão para a Avenida Brasil, 500, Centro, em dia útil."
 
@@ -132,30 +128,31 @@ def test_o_texto_so_muda_com_o_clique_e_o_termo_aprovado_volta_ou_fica_como_esta
         for usuario, acao, por in quem_faz:
             assert andar(usuario, compra, etapa, acao, por)["feito"] is True
 
-    # no termo: só a célula do prazo muda sozinha. A frase da parte 3 espera, já escolhida, e só quem está com a vez a vê
+    # no termo: nada muda sozinho. A célula da parte 1 e a frase da parte 3 esperam, já escolhidas, e só quem está com a vez as vê
+    def celula():
+        return ler(termo_de)["partes"][0]["quadros"][0]["linhas"][0][1]
     r = corrige(secretaria, termo_de, 1, "15 dias", "20 dias")
-    lido = ler(termo_de, secretaria)
-    assert r["trocou"] is True and lido["partes"][0]["quadros"][0]["linhas"] == [["Prazo de entrega", "20 dias"]] and "em até 15 dias" in textos(termo_de)[2]
-    assert frases(termo_de, secretaria) == [(termo_de, 3, "Prazo da entrega", "15 dias", True)] and frases(termo_de, central) == []
+    assert r["trocou"] is True and celula() == "15 dias" and do(termo_de, "trocou", secretaria) == [] and "em até 15 dias" in textos(termo_de)[2]
+    assert frases(termo_de, secretaria) == [(termo_de, n, "Prazo da entrega", "15 dias", True) for n in (1, 3)] and frases(termo_de, central) == []
     visto = do(termo_de, "a_trocar", secretaria)["visto"]
     assert clica(central, termo_de, [0], visto) == "recusado" == clica(quem["obras"], termo_de, [0], visto), "a vez é da secretaria"
     assert clica(secretaria, termo_de, [0], "outra marca") is False and clica(secretaria, termo_de, ["0"], visto) == "recusado" and "em até 15 dias" in textos(termo_de)[2]
 
     # um clique troca, o segundo clique igual não faz nada, e desfazer devolve o texto e a pergunta
     antes = len(do(termo_de, "trocou", secretaria))
-    assert clica(secretaria, termo_de, [0], visto) is True is clica(secretaria, termo_de, [0], visto) and textos(termo_de)[2] == f"São da contratada: a entrega em até 20 dias. {paga}"
+    assert clica(secretaria, termo_de, [0, 1], visto) is True is clica(secretaria, termo_de, [0, 1], visto) and textos(termo_de)[2] == f"São da contratada: a entrega em até 20 dias. {paga}" and celula() == "20 dias"
     trocou = do(termo_de, "trocou", secretaria)
-    assert len(trocou) == antes + 1 and [(d["nome"], d["partes"], d["certas"]) for d in trocou[-1]["dados"]] == [("Prazo da entrega", [3], [])] and frases(termo_de, secretaria) == []
-    assert desfaz(secretaria, termo_de, trocou[-1]["troca"]) == {"desfez": True, "voltaram": [3]} and "em até 15 dias" in textos(termo_de)[2]
-    assert desfaz(secretaria, termo_de, trocou[-1]["troca"]) == {"desfez": False, "voltaram": []} and len(frases(termo_de, secretaria)) == 1
+    assert len(trocou) == antes + 1 and [(d["nome"], d["partes"], d["certas"]) for d in trocou[-1]["dados"]] == [("Prazo da entrega", [1, 3], [])] and frases(termo_de, secretaria) == []
+    assert desfaz(secretaria, termo_de, trocou[-1]["troca"]) == {"desfez": True, "voltaram": [1, 3]} and "em até 15 dias" in textos(termo_de)[2] and celula() == "15 dias"
+    assert desfaz(secretaria, termo_de, trocou[-1]["troca"]) == {"desfez": False, "voltaram": []} and len(frases(termo_de, secretaria)) == 2
     assert "voltaram" not in str(chamar("documento.desfazer_troca", usuario_id=quem["obras"], processo_id=compra, tipo=termo_de, troca=trocou[-1]["troca"])), "a outra secretaria nem vê a compra"
 
     # "Está certo assim": o texto fica, a pergunta some com o nome de quem clicou, e desfazer a traz de volta
     assert clica(secretaria, termo_de, [], visto) is True and "em até 15 dias" in textos(termo_de)[2] and frases(termo_de, secretaria) == []
     certas = do(termo_de, "trocou", secretaria)[-1]
-    assert [(d["nome"], d["partes"], d["certas"]) for d in certas["dados"]] == [("Prazo da entrega", [], [3])] and certas["quem"] and do(termo_de, "diferente", secretaria) == []
-    assert desfaz(secretaria, termo_de, certas["troca"]) == {"desfez": True, "voltaram": []} and len(frases(termo_de, secretaria)) == 1
-    assert clica(secretaria, termo_de, [0], visto) is True
+    assert [(d["nome"], d["partes"], d["certas"]) for d in certas["dados"]] == [("Prazo da entrega", [], [1, 3])] and certas["quem"] and do(termo_de, "diferente", secretaria) == []
+    assert desfaz(secretaria, termo_de, certas["troca"]) == {"desfez": True, "voltaram": []} and len(frases(termo_de, secretaria)) == 2
+    assert clica(secretaria, termo_de, [0, 1], visto) is True
     passos("termo-de-referencia", (secretaria, "enviou", "secretaria"), (central, "aprovou", "compras"))
     escrever(secretaria, compra, "requisicao")
     passos("requisicao", (secretaria, "enviou", "secretaria"), (central, "aprovou", "compras"), (central, "aprovou", "orcamento"))
@@ -209,3 +206,26 @@ def test_a_escolha_de_uma_frase_so_deixa_a_outra_gravada_como_certa(quem):  # no
     lido = certo("documento.ler", usuario_id=secretaria, processo_id=compra, tipo="termo_de_referencia")
     assert lido["partes"][1]["texto"] == "A entrega sai em até 20 dias. A entrega da amostra é feita em até 15 dias." and lido["documento"]["a_trocar"] is None
     assert [(d["partes"], d["certas"]) for t in lido["documento"]["trocou"] for d in t["dados"]] == [([2], [2])]
+
+
+PAGA_EM, ENTREGA_EM = ("pagamento", "O pagamento sai em até 30 dias corridos.", "30 dias corridos", "20 dias corridos"), ("prazo", "A entrega será feita em até 15 dias.", "15 dias", "20 dias")
+
+
+@pytest.mark.usefixtures("operacoes_com_o_usuario_do_ar")
+@pytest.mark.parametrize(("dado", "nome"), [(("vigencia", "O contrato terá vigência de 12 meses.", "12 meses", "24 meses"), "Vigência do credenciamento"), (PAGA_EM, "Pagamento das diárias"),
+                                            (PAGA_EM, "Pagamento da indenização"), (ENTREGA_EM, "Entrega dos manuais"), (ENTREGA_EM, "Entrega do plano de trabalho")])
+def test_a_celula_de_outro_assunto_nao_muda_quando_a_pessoa_corrige_o_dado_noutra_parte(quem, dado, nome):  # noqa: F811
+    """Os cinco casos da conferência de 27/12/2026: a linha do quadro começa com a mesma palavra do dado e fala de outra coisa. Sem clique, ela fica como a pessoa ou a IA escreveu."""
+    (chave, frase, de, para), secretaria, compra = dado, quem["saude"], abrir(quem["saude"])
+    ate(secretaria, quem["central"], compra, "termo-de-referencia")
+    ficha = {**FICHA, "regras": {**FICHA["regras"], "vigencia": regra("Vigência do contrato: 12 meses.", "12 meses")}}
+    escreve(secretaria, compra, "termo_de_referencia", [parte(1, "Do contrato", frase), parte(2, "Resumo", "", [[nome, de]])], ficha)
+    do_termo = {"usuario_id": secretaria, "processo_id": compra, "tipo": "termo_de_referencia"}
+    p = certo("documento.ler", **do_termo)["partes"][0]
+    r = certo("documento.corrigir_parte", **do_termo, ordem=1, texto=frase.replace(de, para), sobre=p["id"])
+    lido = certo("documento.ler", **do_termo)
+    assert [m["chave"] for m in r["mudou_na_ficha"]] == [chave] and r["trocou"] is True, "a página pergunta"
+    assert lido["partes"][1]["quadros"][0]["linhas"] == [[nome, de]] and lido["documento"]["trocou"] == [], "sem clique, a célula fica como está"
+    lista = lido["documento"]["a_trocar"]
+    assert [(x["ordem"], x["tabela"], x["valor"], x["novo"]) for x in lista["frases"]] == [(2, f"{nome} Medida", de, para)]
+    assert certo("documento.trocar_dado", **do_termo, visto=lista["visto"], escolhidas=[0]) == {"feito": True} and certo("documento.ler", **do_termo)["partes"][1]["quadros"][0]["linhas"] == [[nome, para]]

@@ -1,10 +1,10 @@
-"""O dado que a pessoa corrige numa parte: os quadros acompanham sozinhos, o texto só muda com o clique dela, e o termo aprovado só muda quando volta (27/12/2026).
+"""O dado que a pessoa corrige numa parte: o resto do documento só muda com o clique dela, frase ou quadro, e o termo aprovado só muda quando volta (27/12/2026).
 
 Para que serve: ninguém procura o mesmo prazo em cinco partes. A página diz em uma linha o que foi trocado e onde, com um clique para desfazer.
 Entrada: a ficha da compra com o que acabou de mudar (contato/ficha_guardada.py) e as partes gravadas dos documentos.
 O que acontece:
-1- a correção de uma parte leva o valor novo aos campos dos quadros do documento que ainda não foi enviado. O edital e a minuta vão no mesmo envio, e por isso mudam juntos. O texto não
-   muda sozinho: a página mostra cada frase, a pessoa escolhe e um clique troca (`no_clique`). O que ela não escolheu, ou disse que está certo assim, fica gravado com o nome dela;
+1- a correção de uma parte não muda nenhuma outra. A página mostra cada frase e cada célula de quadro que ainda diz o valor de antes, a pessoa escolhe e um clique troca (`no_clique`).
+   O edital e a minuta vão no mesmo envio, e por isso saem na mesma lista. O que ela não escolheu, ou disse que está certo assim, fica gravado com o nome dela;
 2- cada parte trocada é uma linha nova em parte_do_documento, e a coluna `trocas` da ficha guarda a linha de antes e a de depois, e as frases que ficaram (`certas`). Desfazer põe a parte
    de antes de volta, só onde ninguém mexeu depois, e o aviso volta junto;
 3- o Anexo I do edital é o termo aprovado, letra por letra. Ninguém corrige o anexo. Quando um dado muda depois da aprovação, `o_termo_diz_outra_coisa` diz qual, e o edital não segue
@@ -57,24 +57,10 @@ def inserir_ficha(a: db.Conexao, processo_id: int, documento_id: int, usuario_id
 
 # --- a troca nas outras partes ------------------------------------------------------------------------------------------------------------------------
 
-def no_documento(a: db.Conexao, processo_id: int, documento_id: int, usuario_id: int, ficha: Mapping[str, Any], mudou: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Leva o valor novo às partes prontas do documento: [{chave, nome, antes, agora, documento_id, partes: [{ordem, de, para}]}]. O Anexo I fica de fora: ele é o termo aprovado."""
-    prontas = [p for p in partes_de_agora(a, documento_id) if p["estado"] == "pronta" and not anexo_do_termo.e_do_anexo(p["chave"])]
-    novas, feitas = ficha_guardada.trocar(prontas, ficha, mudou)
-    linhas = {p["ordem"]: {"ordem": p["ordem"], "de": p["id"], "para": inserir_parte(a, processo_id, documento_id, usuario_id, p["por"], n)}
-              for p, n in zip(prontas, novas, strict=True) if (p["texto"] or "", p["quadros"]) != (n["texto"] or "", n["quadros"])}
-    return [{**t, "documento_id": documento_id, "partes": [linhas[o] for o in t["partes"] if o in linhas]} for t in feitas]
-
-
 def juntos(quem: Mapping[str, Any], compra: Mapping[str, Any], tipo: str) -> list[str]:
     """O documento da página e o que segue no mesmo envio (o edital e a minuta), se a pessoa pode mudar o texto deles agora."""
     todos = etapas_da_compra.DOCUMENTOS[etapas_da_compra.ETAPA_DO_DOCUMENTO[tipo]]
     return [t for t in sorted(todos, key=lambda t: t != tipo) if compra["documentos"].get(t) and etapas_da_compra.pode_mexer_no_texto(quem, compra, t)]
-
-
-def no_que_vai_junto(a: db.Conexao, quem: Mapping[str, Any], compra: Mapping[str, Any], tipo: str, ficha: Mapping[str, Any], mudou: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """A troca nos quadros do documento corrigido e do que vai no mesmo envio. O documento já enviado não muda."""
-    return [t for d in juntos(quem, compra, tipo) for t in no_documento(a, compra["processo"]["id"], compra["documentos"][d]["id"], quem["id"], ficha, mudou)]
 
 
 def cliques(v: db.Conexao, processo_id: int) -> list[dict[str, Any]]:
@@ -201,8 +187,8 @@ def o_que_impede_o_edital(a: db.Conexao, compra: Mapping[str, Any]) -> str | Non
 
 
 def o_termo_foi_aprovado(a: db.Conexao, usuario_id: int, compra: Mapping[str, Any]) -> str | None:
-    """O termo que tinha voltado do edital foi aprovado de novo: o Anexo I passa a ser o texto de agora, e o edital e a minuta ganham o que a secretaria mudou nele. Volta a etapa
-    seguinte quando ela não é a de sempre: o edital, se a requisição não fala de nada do que mudou."""
+    """O termo que tinha voltado do edital foi aprovado de novo: o Anexo I passa a ser o texto de agora. O que o edital e a minuta ainda dizem de outro jeito aparece na página do edital.
+    Volta a etapa seguinte quando ela não é a de sempre: o edital, se a requisição não fala de nada do que mudou."""
     processo_id = compra["processo"]["id"]
     for p, certa in _anexo_velho(a, compra):
         if p:
@@ -211,10 +197,6 @@ def o_termo_foi_aprovado(a: db.Conexao, usuario_id: int, compra: Mapping[str, An
     if volta.get("tipo") != "devolucao" or volta.get("para_etapa") != DO_TERMO:
         return None
     ficha, mudancas = ler_ficha(a, processo_id)
-    novas = [m for m in mudancas if m["quando"] >= volta["feito_em"]]
-    trocas = [t for tipo in etapas_da_compra.DOCUMENTOS["edital"] if compra["documentos"].get(tipo) for t in no_documento(a, processo_id, compra["documentos"][tipo]["id"], usuario_id, ficha, novas)] if novas else []
-    if trocas:
-        inserir_ficha(a, processo_id, compra["documentos"]["edital"]["id"], usuario_id, "sistema", ficha, [], trocas)
     requisicao = compra["documentos"].get("requisicao")
     if volta["de_etapa"] != "edital" or not requisicao or ficha_guardada.diferencas(partes_de_agora(a, requisicao["id"]), ficha, mudancas, certas(cliques(a, processo_id), requisicao["id"])):
         return None

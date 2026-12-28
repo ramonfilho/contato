@@ -464,8 +464,6 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
             def gravadas(outro: str) -> list[dict[str, Any]]:       # letra por letra: é assim que o termo aprovado vira o Anexo I do edital
                 return [p for p in (banco.op("documento.ler", tipo=outro, **quem) or {}).get("partes") or [] if p.get("texto") or p.get("quadros")]
 
-            def partes_de(outro: str) -> list[dict[str, Any]]:      # com o valor de agora no lugar do que a pessoa já corrigiu em outro documento
-                return ficha_guardada.levar(gravadas(outro), ficha, mudancas)
             do_pedido = {**lido["compra"]["processo"], **lido["compra"]}        # o redator e o edital leem o nome da secretaria no alto da compra, e o banco o entrega dentro do processo
             compra = {**ficha_guardada.na_compra(do_pedido, ficha), **({"equipe_guardada": guardada["equipe"]} if guardada.get("equipe") else {})}
             compra["responsavel"] = compra.get("responsavel") or (compra.get("quem_elabora") or {}).get(tipo)
@@ -477,9 +475,9 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
                 if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):          # o valor do ano sai por decreto no fim de dezembro, e o edital usa o oficial assim que ele aparece
                     regras_do_edital.busca_o_ato(regras_do_edital.calendario(date.today(), edital.natureza(compra)).publicacao.year, _pagina_oficial)
                 redacao = edital.RedacaoDoEdital(tipo, compra, escritor, gravar, termo=gravadas("termo_de_referencia"), antigo=_texto_do_modelo(banco, quem, edital.EDITAL),
-                                                 outro=partes_de(next(t for t in edital.NOMES if t != tipo)), guardada=ficha, mudancas=mudancas, hoje=_dia(documento), resta=resta, dormir=dormir)
+                                                 outro=gravadas(next(t for t in edital.NOMES if t != tipo)), guardada=ficha, mudancas=mudancas, hoje=_dia(documento), resta=resta, dormir=dormir)
             else:
-                partes_do_estudo = partes_de("estudo_tecnico") if tipo == "termo_de_referencia" else []
+                partes_do_estudo = gravadas("estudo_tecnico") if tipo == "termo_de_referencia" else []
                 estudo = "\n\n".join(f"{p['titulo']}\n{p['texto']}" for p in partes_do_estudo if p.get("texto"))
                 de_hoje = _regras_de_hoje(do_pedido)
 

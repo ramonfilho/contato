@@ -448,6 +448,22 @@ def test_tres_vazias_seguidas_passam_para_a_etapa_seguinte_e_nunca_valem_como_co
     assert caso.rodar()["situacao"] == "pronto"
 
 
+def test_escrever_de_novo_nao_zera_o_teto_do_dia(caso, banco):  # noqa: F811
+    """O teto é do documento no dia, com todas as versões: a versão nova não ganha outras 6 chamadas perdidas."""
+    assert caso.rodar()["situacao"] == "pronto"
+    perdidas = "UPDATE chamada_de_ia SET estado = 'falhou', erro = 'resposta vazia' WHERE id IN (SELECT id FROM chamada_de_ia WHERE custo_usd > 0 AND estado <> 'falhou' ORDER BY id LIMIT %s)"
+    banco.execute(perdidas, (4,))
+    nova = certo("documento.comecar", **caso.compra, de_novo=True)
+    assert (nova["versao"], nova["chamar"]) == (2, True) and certo("documento.ler", **caso.compra)["documento"]["falhas_que_restam"] == 2, "as 4 da versão de antes contam"
+    banco.execute(perdidas, (2,))
+    evento, antes = {**caso.evento, "documento_id": nova["documento_id"]}, len(caso.mentira.pedidos)
+    assert caso.rodar(evento=evento)["situacao"] == "teto_do_dia" and len(caso.mentira.pedidos) == antes and certo("documento.ler", **caso.compra)["documento"]["falhas_que_restam"] == 0
+    banco.execute("UPDATE documento_do_processo SET chamado_em = '2026-01-01T00:00:00-03:00'")          # a página aberta pergunta de novo, muito tempo depois
+    assert certo("documento.retomar", **caso.compra)["chamar"] is False
+    banco.execute("UPDATE chamada_de_ia SET inicio = replace(inicio, substr(inicio, 1, 10), '2026-01-01'), fim = replace(fim, substr(fim, 1, 10), '2026-01-01')")
+    assert caso.rodar(evento=evento)["situacao"] == "pronto", "no dia seguinte a conta recomeça"
+
+
 def test_a_virada_do_ano_nao_muda_a_cota_do_que_ja_esta_escrito(monkeypatch):
     """O limite da cota de microempresa muda em 01/01/2027. Manda o dia em que começou o documento mais novo, no horário do Brasil, e não o relógio da nuvem."""
     monkeypatch.setattr(na_nuvem.edital, "natureza", lambda compra: na_nuvem.regras_do_edital.BENS)

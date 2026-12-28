@@ -52,7 +52,7 @@ PARADO_DEPOIS_DE_S = 120
 ESPERA_MAXIMA_S = 960                   # menor que os 20 minutos do alarme (carga_mapa/terraform/compras_redator.tf): a falha que se repete manda um e-mail só
 SEGUNDO_CLIQUE_S = 10
 NOME_DO_DOCUMENTO = {"estudo_tecnico": "estudo técnico", "termo_de_referencia": "termo de referência", "requisicao": "documento da requisição", "edital": "edital", "minuta_do_contrato": "contrato"}
-TETO_DE_FALHAS = 6                       # por documento e por dia (_falhas_de_hoje). As partes prontas ficam guardadas, e no dia seguinte a escrita continua
+TETO_DE_FALHAS = 6                       # por documento e por dia, com todas as versões dele (_falhas_de_hoje). As partes prontas ficam guardadas, e no dia seguinte a escrita continua
 
 
 def _tipo(tipo: Any) -> str:
@@ -82,12 +82,11 @@ def _espera(voltas: int) -> int:
     return min(PARADO_DEPOIS_DE_S * 2 ** min(voltas, 10), ESPERA_MAXIMA_S)
 
 
-def _falhas_de_hoje(con: db.Conexao, processo_id: int, tipo: str) -> dict[str, int]:
-    """{versão do documento: quantas chamadas ao modelo gastaram hoje e voltaram vazias ou com erro}, pela linha de custo que cada chamada grava (contato/lambdas/redator.py). A que voltou
-    boa não conta. A queda do serviço também não: ela não gasta nada, e o redator já espera o serviço voltar."""
-    linhas = con.execute("SELECT substring(documento FROM 'versão ([0-9]+)$') AS versao, count(*) AS quantas FROM chamada_de_ia WHERE substr(inicio, 1, 10) = %s AND passo = %s AND documento LIKE %s "
-                         "AND estado = 'falhou' AND custo_usd > 0 GROUP BY 1", (db.agora_iso()[:10], tipo, f"% da compra {processo_id}, versão %")).fetchall()
-    return {l["versao"]: l["quantas"] for l in linhas}
+def _falhas_de_hoje(con: db.Conexao, processo_id: int, tipo: str) -> int:
+    """Quantas chamadas ao modelo este documento gastou hoje e voltaram vazias ou com erro, pela linha de custo que cada chamada grava (contato/lambdas/redator.py). Todas as versões do dia
+    contam juntas: "Escrever de novo" não zera a conta. A que voltou boa não conta. A queda do serviço também não: ela não gasta nada, e o redator já espera o serviço voltar."""
+    return con.execute("SELECT count(*) AS quantas FROM chamada_de_ia WHERE substr(inicio, 1, 10) = %s AND passo = %s AND documento LIKE %s AND estado = 'falhou' AND custo_usd > 0",
+                       (db.agora_iso()[:10], tipo, f"% da compra {processo_id}, versão %")).fetchone()["quantas"]
 
 
 def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de_novo: bool = False, sobre: int | None = None, sozinho: bool = False) -> dict[str, Any]:
@@ -132,7 +131,7 @@ def retomar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str) ->
         partes = a.execute(PARTES_DE_AGORA, (documento["id"],)).fetchall()
         escrevendo = documento["terminou_em"] is None or any(p["estado"] != "pronta" for p in partes)
         sinal = max([documento["chamado_em"], *(p["gravada_em"] for p in partes)])
-        if not escrevendo or falhas.get(str(documento["versao"]), 0) >= TETO_DE_FALHAS or _segundos(sinal) < _espera(documento["voltas_sem_parte"]):
+        if not escrevendo or falhas >= TETO_DE_FALHAS or _segundos(sinal) < _espera(documento["voltas_sem_parte"]):
             return {"documento_id": documento["id"], "tipo": tipo, "chamar": False}
         a.execute("UPDATE documento_do_processo SET chamado_em = %s, voltas_sem_parte = voltas_sem_parte + 1 WHERE id = %s", (db.agora_iso(), documento["id"]))
     return {"documento_id": documento["id"], "tipo": tipo, "chamar": True, "voltas": documento["voltas_sem_parte"] + 1}
@@ -318,7 +317,7 @@ def _mudou(a: db.Conexao, documento_id: int, atual: dict[str, Any], sobre: int) 
 
 def corrigir_parte(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, ordem: int, texto: str, sobre: int) -> dict[str, Any]:
     """A correção da pessoa. `sobre` é a linha que ela tinha na tela: se outra pessoa gravou no meio, nada é trocado, e volta o texto de agora para ela juntar os dois. O dado que ela
-    corrigiu muda sozinho só nos quadros, e `trocou` diz se a página tem o que mostrar: um quadro trocado ou uma frase para escolher (contato/troca_do_dado.py)."""
+    corrigiu não muda mais nada sozinho, e `trocou` diz se a página tem o que perguntar: uma frase ou uma célula que ainda diz o valor de antes (contato/troca_do_dado.py)."""
     texto = _texto("texto", texto, TAMANHO_DO_TEXTO)
     usuario, cadastro = _para_a_pessoa(con, usuario_id, processo_id, tipo)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
@@ -330,11 +329,10 @@ def corrigir_parte(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: 
         novo = troca_do_dado.inserir_parte(a, processo_id, documento["id"], usuario_id, "pessoa", {**atual, "texto": texto})
         guardada, mudancas = troca_do_dado.ler_ficha(a, processo_id)
         ficha, mudou = ficha_guardada.correcao(guardada, atual, texto, NOME_DO_DOCUMENTO[tipo], ficha_guardada.velhos(mudancas, guardada)) if guardada else ({}, [])
-        trocas = troca_do_dado.no_que_vai_junto(a, {"id": usuario.id, "papel": usuario.papel}, compra, tipo, ficha, mudou) if mudou else []
         if mudou:
-            troca_do_dado.inserir_ficha(a, processo_id, documento["id"], usuario_id, "pessoa", ficha, mudou, trocas)
-        mostra = bool(trocas) or bool(mudou and troca_do_dado.para_escolher(a, compra, troca_do_dado.juntos({"id": usuario.id, "papel": usuario.papel}, compra, tipo), ficha,
-                                                                            troca_do_dado.ler_ficha(a, processo_id)[1], troca_do_dado.cliques(a, processo_id)))
+            troca_do_dado.inserir_ficha(a, processo_id, documento["id"], usuario_id, "pessoa", ficha, mudou)
+        mostra = bool(mudou and troca_do_dado.para_escolher(a, compra, troca_do_dado.juntos({"id": usuario.id, "papel": usuario.papel}, compra, tipo), ficha,
+                                                            troca_do_dado.ler_ficha(a, processo_id)[1], troca_do_dado.cliques(a, processo_id)))
     return {"gravada": True, "id": novo, "mudou_na_ficha": mudou, "trocou": mostra}
 
 
@@ -374,8 +372,8 @@ def desfazer_troca(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: 
 
 
 def devolver_o_termo(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
-    """O termo aprovado volta à secretaria porque um dado mudou depois da aprovação. O motivo sai pronto, e o termo já volta com o valor de agora no lugar, dito em uma linha na página
-    dele. Volta feito=False quando não há o que mudar, ou quando a vez já é de outro."""
+    """O termo aprovado volta à secretaria porque um dado mudou depois da aprovação. O motivo sai pronto, o termo volta como estava, e a página dele pergunta cada lugar que ainda diz o
+    valor de antes. Volta feito=False quando não há o que mudar, ou quando a vez já é de outro."""
     usuario, cadastro = _para_a_pessoa(con, usuario_id, processo_id, troca_do_dado.TERMO)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
@@ -383,13 +381,11 @@ def devolver_o_termo(con: db.Conexao, usuario_id: int, processo_id: int) -> dict
         por, diferente = etapas_da_compra.quem_devolve_o_termo({"id": usuario.id, "papel": usuario.papel}, compra), troca_do_dado.o_termo_diz_outra_coisa(a, compra, ficha, mudancas)
         if not por or not diferente:
             return {"feito": False}
-        motivo, termo = troca_do_dado.motivo_de_devolver(diferente), compra["documentos"][troca_do_dado.TERMO]["id"]
+        motivo = troca_do_dado.motivo_de_devolver(diferente)
         _mover_em(a, usuario_id, processo_id, "devolucao", troca_do_dado.DO_TERMO, motivo)
         volta = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)["ultimo_movimento"]
         a.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, motivo, depois_do_movimento, usuario_id, feito_em) VALUES (%s, %s, 'devolveu', %s, %s, %s, %s, %s)",
                   (processo_id, troca_do_dado.DO_TERMO, por, motivo, volta, usuario_id, db.agora_iso()))
-        if trocas := troca_do_dado.no_documento(a, processo_id, termo, usuario_id, ficha, troca_do_dado.mudou_depois_da_aprovacao(compra, mudancas)):
-            troca_do_dado.inserir_ficha(a, processo_id, termo, usuario_id, "sistema", ficha, [], trocas)
     return {"feito": True}
 
 
@@ -469,7 +465,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
     a_trocar = {"visto": troca_do_dado.visto(itens), "frases": [{**{k: v for k, v in x.items() if k not in ("frase", "lugar", "documento_id")}, "n": n, "muda": x["lugar"] is not None}
                                                                 for n, x in enumerate(com_quem(itens))]} if itens else None
     sinal = max([documento["chamado_em"], *(p["gravada_em"] for p in lidas)])
-    restam = max(0, TETO_DE_FALHAS - _falhas_de_hoje(con, processo_id, tipo).get(str(documento["versao"]), 0)) if documento["estado"] == "escrevendo" else TETO_DE_FALHAS
+    restam = max(0, TETO_DE_FALHAS - _falhas_de_hoje(con, processo_id, tipo)) if documento["estado"] == "escrevendo" else TETO_DE_FALHAS
     # o relógio de uma parte escrita de novo começa no clique, e não na primeira escrita do documento
     escrevendo_de_novo = documento["estado"] == "escrevendo" and documento["terminou_em"] is not None
     segundos = _segundos(documento["chamado_em"]) if escrevendo_de_novo else _segundos(documento["comecou_em"], documento["terminou_em"])

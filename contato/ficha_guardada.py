@@ -6,9 +6,9 @@ O que acontece:
 1- o redator guarda a ficha assim que a decide (guardar). A rodada que morre no meio continua com a mesma, e nada é decidido duas vezes;
 2- a pessoa corrige uma frase: `correcao` compara o texto de antes com o de depois e acha o dado que mudou. Cada valor tem dono: o assunto dito mais perto dele na frase, ou o título da
    parte. O dado novo entra na ficha com a origem "corrigido por uma pessoa", e o de antes fica na lista do que mudou;
-3- quem escreve depois recebe a ficha de agora, o pedido com os valores dela (na_compra) e o texto dos outros documentos com o valor velho trocado (levar);
-4- o texto nunca muda sozinho. No documento que ainda não foi enviado, `trocar` põe o valor novo só na célula de quadro que é o próprio dado. Todo outro lugar sai em `a_trocar`, com
-   a frase, e a pessoa escolhe quais mudam. O enviado e o aprovado não mudam, e `diferencas` diz o que cada um ainda conta do jeito antigo.
+3- quem escreve depois recebe a ficha de agora, o pedido com os valores dela (na_compra) e os outros documentos como estão gravados;
+4- nada do que já foi escrito muda sozinho, nem frase nem célula de quadro. Cada lugar que ainda diz o valor antigo sai em `a_trocar`, e a pessoa escolhe quais mudam (`nos_lugares`).
+   Só acompanha a ficha sozinho o que a página imprime dela, fora do texto guardado. O enviado e o aprovado não mudam, e `diferencas` diz o que cada um ainda conta do jeito antigo.
 Saída: uma linha nova em ficha_da_compra a cada mudança (migração 0059), e vale a mais nova. O pedido que a secretaria muda depois também muda a ficha (do_dia).
 Quem usa: contato/documentos_do_processo.py, contato/lambdas/redator.py e contato/edital.py. Como se prova: tests/test_ficha_guardada.py e tests/test_percurso_dos_quatro_documentos.py.
 """
@@ -404,7 +404,6 @@ class Lugar:
     fim: int
     novo: str
     certo: bool
-    campo: bool = False                                 # a célula que é o próprio dado, e não uma frase: só ela muda sozinha
     quadro: tuple[int, int, int] | None = None          # o quadro, a linha e a coluna, quando o lugar é uma célula
 
 
@@ -435,11 +434,11 @@ def _so_deste(chao: str, titulo: str, d: Dito, k: str, de: Mapping[str, str], ou
     return assuntos == {k}
 
 
-def _lugares(texto: str, titulo: str, ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]], so: str | None = None, celula: bool = False) -> list[Lugar]:
-    """Cada lugar do texto que ainda diz um valor antigo, na ordem em que aparece. `so` é o único dado que interessa. O título de uma célula é o começo da linha do quadro."""
-    agora, antigos, saem = valores(ficha), {k: vs for k, vs in velhos(mudancas, ficha).items() if so in (None, k)}, []
+def _lugares(texto: str, titulo: str, ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]], celula: bool = False) -> list[Lugar]:
+    """Cada lugar do texto que ainda diz um valor antigo, na ordem em que aparece. O título de uma célula é o começo da linha do quadro."""
+    agora, antigos, saem = valores(ficha), velhos(mudancas, ficha), []
     for m in FALTA.finditer(texto):                          # o que faltava e já foi informado
-        if (k := next((k for k, padrao in _DO_CAMPO.items() if re.search(padrao, simples(m.group(0)))), None)) and agora.get(k) and so in (None, k):
+        if (k := next((k for k, padrao in _DO_CAMPO.items() if re.search(padrao, simples(m.group(0)))), None)) and agora.get(k):
             saem.append(Lugar(k, m.group(0), m.start(), m.end(), agora[k], True))
     if _marcas(texto).isdisjoint(_marcas(" ".join(v for vs in antigos.values() for v in vs))):
         return saem
@@ -483,12 +482,10 @@ def _lugares(texto: str, titulo: str, ficha: Mapping[str, Any], mudancas: Sequen
     return livres
 
 
-def _da_parte(p: Mapping[str, Any], ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]], so: str | None = None) -> list[Lugar]:
+def _da_parte(p: Mapping[str, Any], ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]]) -> list[Lugar]:
     """Os lugares do texto e dos quadros de uma parte."""
-    no_texto = _lugares(p.get("texto") or "", str(p.get("titulo") or ""), ficha, mudancas, so)
-    eram = {simples(v) for vs in velhos(mudancas, ficha).values() for v in vs}
-    return no_texto + [replace(l, quadro=(i, j, c), frase=f"{assunto}: {texto}", campo=l.certo and (not texto[:l.inicio].strip() or simples(texto) in eram))
-                       for i, j, c, assunto, texto in _celulas(p) for l in _lugares(texto, assunto, ficha, mudancas, so, celula=True)]
+    return _lugares(p.get("texto") or "", str(p.get("titulo") or ""), ficha, mudancas) + [
+        replace(l, quadro=(i, j, c), frase=f"{assunto}: {texto}") for i, j, c, assunto, texto in _celulas(p) for l in _lugares(texto, assunto, ficha, mudancas, celula=True)]
 
 
 def _com(p: Mapping[str, Any], lugares: Sequence[Lugar]) -> dict[str, Any]:
@@ -528,24 +525,6 @@ def _marcas(texto: str) -> set[str]:
 def _por_quem(quem: str) -> str:
     p = simples(quem).split()
     return f"{'por' if p[:1] in (['um'], ['uma']) else 'pela' if p and (p[0].startswith(('comiss', 'equipe')) or p[0].endswith('a')) else 'pelo'} {quem}"
-
-
-def levar(partes: Sequence[Mapping[str, Any]], ficha: Mapping[str, Any] | None, mudancas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """As partes de um documento já escrito, para quem escreve o seguinte, com o valor de agora nos campos dos quadros. O texto vai como está, e o valor de agora vai pela ficha."""
-    return [_com(p, [l for l in _da_parte(p, ficha, mudancas) if l.campo]) if ficha and mudancas else dict(p) for p in partes]
-
-
-def trocar(partes: Sequence[Mapping[str, Any]], ficha: Mapping[str, Any], mudou: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """(as partes com o que acabou de mudar nos campos dos quadros, o que foi trocado: [{chave, nome, antes, agora, partes}]), com o número de cada parte. O texto nunca muda aqui."""
-    saem, feitas = [dict(p) for p in partes], []
-    for m in mudou:
-        if m["chave"] not in valores(ficha):
-            continue
-        novas = [_com(p, [l for l in _da_parte(p, ficha, [m], m["chave"]) if l.campo]) for p in saem]
-        if onde := [n["ordem"] for v, n in zip(saem, novas) if v.get("quadros") != n.get("quadros")]:
-            feitas.append({**{k: m[k] for k in ("chave", "nome", "antes", "agora")}, "partes": onde})
-            saem = novas
-    return saem, feitas
 
 
 def a_trocar(partes: Sequence[Mapping[str, Any]], ficha: Mapping[str, Any] | None, mudancas: Sequence[Mapping[str, Any]], certas: Collection[tuple[str, int, str]] = ()) -> list[dict[str, Any]]:
