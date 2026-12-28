@@ -195,7 +195,7 @@ class RedacaoDoEdital:
     def _linhas_das_tabelas(self) -> list[leitura_do_termo.Paragrafo]:
         """Cada linha dos quadros do termo, com o número do último parágrafo da parte em que ela está."""
         fim = {p.chave: p.n for p in self.leitura.paragrafos}
-        return [leitura_do_termo.Paragrafo(fim[t["chave"]], t["chave"], t["titulo"], 1, " | ".join(str(c) for c in linha)) for t in self.termo_com_a_ficha if t["chave"] in fim for q in t.get("quadros") or [] for linha in q["linhas"]]
+        return [leitura_do_termo.Paragrafo(fim[t["chave"]], t["chave"], t["titulo"], 1, " | ".join(str(c) for c in linha)) for t in self.termo if t["chave"] in fim for q in t.get("quadros") or [] for linha in q["linhas"]]
 
     def _le_a_ficha(self) -> None:
         self.ficha = ficha_guardada.no_edital(self.leitura, self.compra, self.guardada, self.mudancas)

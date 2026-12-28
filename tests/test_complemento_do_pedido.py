@@ -101,6 +101,16 @@ def test_a_linha_do_assunto_e_a_da_secretaria_que_pede():
     assert c.linhas_do_modelo("não sei", LINHAS, "educacao") is None
 
 
+def test_a_linha_que_o_plano_deixou_sem_secretaria_vem_depois_da_dela_e_nunca_e_a_sugerida():
+    sem = [{**LINHAS[0], "numero": n, "classe": k, "secretaria": s, "secretaria_slug": None, "valor": 90.0} for n, k, s in ((300, "CAFÉ, CHÁ E CHOCOLATE", None), (301, "GRÁFICA", " "), (302, "GRÁFICA", "Instituto de Previdência"))]
+    assert [c.sem_dona(l) for l in sem] == [True, True, False]                   # a que traz um nome fora do cadastro tem dona
+    assert [l["numero"] for l in c.linhas_do_modelo("ASSUNTOS: 1, 2", LINHAS + sem, "educacao")] == [207, 300, 301]
+    do_modelo = lambda quem: c.arrumar_plano(c.linhas_do_modelo("ASSUNTOS: 1, 2", LINHAS + sem, quem), {"CAFÉ, CHÁ E CHOCOLATE"}, [], quem, 2026)
+    assert [(v.get("numero"), [l["numero"] for l in o]) for v, o, _ in map(do_modelo, ("educacao", "saude"))] == [(207, [300, 301]), (None, [300, 301])]
+    assert c.arrumar_plano([sem[2]], {"GRÁFICA"}, [], "saude", 2026)[1] == []
+    assert c.texto_do_assunto("plano", do_modelo("saude")[1][0]) == "A compra está na linha 300 do plano anual de contratações de 2026, Café, chá e chocolate, sem secretaria no plano."
+
+
 def _pedido(texto, tipo):
     return [{"id": 1, "tipo": tipo, "codigo": 1, "texto": texto, "descricao": None, "quantidade": Decimal(40), "unidade": "unidade"}]
 
@@ -180,7 +190,7 @@ def test_o_orcamento_guardado_fecha_com_o_total_da_lei():
 def test_o_formulario_vira_o_que_o_banco_confere():
     lido = tela_do_complemento.do_formulario({"endereco": "Rua Dois, 225", "partes": "4", "cada_dias": "30", "prazo_dias": "10", "v7": "tamanho", "v7n0": "P", "v7q0": "10", "v7n1": "M",
                                               "v7q1": "", "plano": "outra", "plano_outra": "207", "dotacao": "registro"})
-    assert lido["variacoes"] == [{"item_id": 7, "nome": "tamanho", "partes": [{"nome": "P", "quantidade": "10"}]}]
+    assert lido["variacoes"] == [{"item_id": 7, "nome": "tamanho", "partes": [{"nome": "P", "quantidade": "10"}, {"nome": "M", "quantidade": ""}]}]
     assert lido["plano"] == {"numero": "207"} and lido["dotacao"] == {"registro_de_precos": True} and lido["entrega"]["prazo_uteis"] is False
 
 
@@ -230,11 +240,11 @@ DO_BARCO = [{"ano": 2027, "numero": n, "classe_codigo": "1", "classe": k, "secre
 
 
 @pytest.mark.parametrize("ordem, servem, numero, abaixo, frase", [
-    ([0, 1], set(), None, [491, 60], "Nenhuma linha do plano de 2027 compra a mesma coisa que o pedido."),                     # o drone não compra o barco
-    ([1, 0], {"EMBARCAÇÕES"}, None, [60, 491], "Esta secretaria não tem linha com este assunto no plano de 2027."),            # a linha é de outra secretaria
-    ([1, 2], {"EMBARCAÇÕES", "OUTROS"}, None, [60, 12], "Esta secretaria não tem linha com este assunto no plano de 2027."),   # a genérica da secretaria não toma o lugar
+    ([0, 1], set(), None, [491], "Nenhuma linha do plano de 2027 compra a mesma coisa que o pedido."),                     # o drone não compra o barco
+    ([1, 0], {"EMBARCAÇÕES"}, None, [491], "Esta secretaria não tem linha com este assunto no plano de 2027."),            # a linha é de outra secretaria, e não aparece
+    ([1, 2], {"EMBARCAÇÕES", "OUTROS"}, None, [12], "Esta secretaria não tem linha com este assunto no plano de 2027."),   # a genérica da secretaria não toma o lugar
     ([2, 0], {"OUTROS"}, None, [12, 491], "Esta secretaria não tem linha com este assunto no plano de 2027."),                 # a classe do que não coube em nenhuma não serve de sugestão
-    ([0, 1], {"AERONAVES TELEGUIADAS"}, 491, [60], "Esta secretaria tem no plano de 2027 uma linha com o assunto do pedido."),
+    ([0, 1], {"AERONAVES TELEGUIADAS"}, 491, [], "Esta secretaria tem no plano de 2027 uma linha com o assunto do pedido."),
 ])
 def test_a_primeira_linha_e_sempre_da_secretaria_e_do_assunto(ordem, servem, numero, abaixo, frase):
     valor, outras, origem = c.arrumar_plano([DO_BARCO[n] for n in ordem], servem, [_item("embarcação elétrica")], "meio-ambiente", 2027)

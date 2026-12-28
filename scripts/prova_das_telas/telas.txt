@@ -17,11 +17,11 @@ central | novo pedido com erros | /pedido | escreve #t_1 = papel sulfite a4 > es
 saude | complete o pedido | /completar?processo={uniforme}&feito=aberta | espera form[data-completar] > pausa 1800
 saude | complete o pedido de um serviço | /completar?processo={servico} | espera form[data-completar] > pausa 1800
 saude | complete o pedido com a soma errada | /completar?processo={uniforme} | pausa 1800 > escreve [data-parte] = 1 > clica form[data-completar] button[type=submit] > espera .br-message.danger > pausa 600
-saude | complete o pedido confirmado em um clique | /completar?processo={uniforme} | espera form[data-completar] > clica form[data-completar] button[type=submit] > espera #lista li.compra > pausa 300 | main, .ui-avisos
-saude | complete o pedido do começo ao fim com material | /pedido | escreve #t_1 = camiseta de malha > escreve #n_1 = 40 > tecla Tab > espera #i_1-campo > clica button[value=abrir] > espera form[data-completar] > clica form[data-completar] button[type=submit] > espera #completa > pausa 300 | #completa, .ui-avisos
-saude | complete o pedido do começo ao fim com serviço | /pedido | escreve #t_1 = manutenção de ar condicionado > escreve #n_1 = 12 > tecla Tab > espera #i_1-campo > clica button[value=abrir] > espera form[data-completar] > clica form[data-completar] button[type=submit] > espera #completa > pausa 300 | #completa, .ui-avisos
+saude | complete o pedido confirmado em um clique | /completar?processo={uniforme} | espera form[data-completar] > pausa 1800 > clica form[data-completar] button[type=submit] > espera #lista li.compra > pausa 300 | main, .ui-avisos
+saude | complete o pedido do começo ao fim com material | /pedido | escreve #t_1 = camiseta de malha > escreve #n_1 = 40 > tecla Tab > espera #i_1-campo > clica button[value=abrir] > espera form[data-completar] > pausa 1800 > clica form[data-completar] button[type=submit] > espera .rodape-da-escolha > clica .rodape-da-escolha a[data-de-volta] > espera #completa > pausa 300 | #completa, .ui-avisos
+saude | complete o pedido do começo ao fim com serviço | /pedido | escreve #t_1 = manutenção de ar condicionado > escreve #n_1 = 12 > tecla Tab > espera #i_1-campo > clica button[value=abrir] > espera form[data-completar] > pausa 1800 > clica form[data-completar] button[type=submit] > espera .rodape-da-escolha > clica .rodape-da-escolha a[data-de-volta] > espera #completa > pausa 300 | #completa, .ui-avisos
 saude | documento da demanda sem confirmar | /documento?processo={uniforme}&tipo=pedido
-saude | documento da demanda confirmado | /completar?processo={servico} | espera form[data-completar] > clica form[data-completar] button[type=submit] > espera #lista li.compra > clica .etapas a[href*='/documento?processo='] > espera text=Documento de formalização da demanda > pausa 600
+saude | documento da demanda confirmado | /completar?processo={servico} | espera form[data-completar] > pausa 1800 > clica form[data-completar] button[type=submit] > espera #lista li.compra > clica .etapas a[href*='/documento?processo='] > espera text=Documento de formalização da demanda > pausa 600
 central | compras | /compras
 central | compras com filtros | /compras?secretaria=saude&busca=pedido&ordem=nome
 central | compras na segunda página | /compras?pagina=2
@@ -35,9 +35,9 @@ central | compras parecidas com o texto mudado | /compras-parecidas?processo={pr
 central | compra já escolhida | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .do-cartao button > espera h1:has-text('Pedido de') > clica .etapas a[href*=compras-parecidas] > espera text=Compra escolhida como modelo
 central | trocar a compra escolhida | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .do-cartao button > espera h1:has-text('Pedido de') > clica .etapas a[href*=compras-parecidas] > espera text=Compra escolhida como modelo > clica text=Trocar > espera #lista li.compra
 central | usuários | /usuarios
+central | usuários com o cargo gravado | /usuarios | clica details.muda-usuario summary > pausa 100 > escreve details[open] input[name=cargo] = Agente administrativo > escreve details[open] input[name=matricula] = 1234-5 > clica form[aria-label^='Cargo e matrícula'] button > espera .ui-aviso | .area-tabela, .ui-avisos
 central | usuários com filtro e ordem | /usuarios?usuarios-busca=servidor&usuarios-ordem=0&usuarios-dir=desc&usuarios-pagina=2 | | main section:last-of-type
 central | usuários sem resultado | /usuarios?usuarios-busca=zzzqqq | | main section:last-of-type
-central | usuários com o cargo gravado | /usuarios | clica details.muda-usuario summary > pausa 100 > escreve details[open] input[name=cargo] = Agente administrativo > escreve details[open] input[name=matricula] = 1234-5 > clica form[aria-label^='Cargo e matrícula'] button > espera .ui-aviso | .area-tabela, .ui-avisos
 central | usuários com erros | /usuarios | clica form[aria-label='Novo usuário'] button.primary > espera .ui-resumo | main section:first-of-type
 central | mudar um usuário | /usuarios | clica details.muda-usuario summary > pausa 100 | details[open]
 saude | usuários de quem cria na secretaria | /usuarios

@@ -54,6 +54,17 @@ def test_quem_confirma_o_pedido_nao_aperta_mais_nada_ate_o_estudo(site, quem, ba
     assert "data-acompanha" in agora and "O sistema está escrevendo o estudo técnico" in agora
 
 
+def test_a_linha_do_plano_que_ainda_nao_chegou_nao_segura_a_compra(site, quem, banco, chamadas, busca):  # noqa: F811
+    """Quem confirma antes de a linha do plano chegar segue na hora. O estudo começa, e a linha espera na página da compra, com o único botão principal."""
+    compra = abrir(quem["saude"])
+    assert site.confirma("saude", compra, plano_depois="1").endswith(f"/compra?processo={compra}&feito=guardado")
+    lida = compra_em_andamento.ler(banco, quem["saude"], compra)
+    assert lida["plano"] and lida["documentos"]["estudo_tecnico"]["estado"] == "escrevendo"
+    pagina = site.pagina("saude", "/compra", f"processo={compra}")
+    assert principais(pagina) == ["Confirmar a linha"] and "Falta confirmar a linha do plano anual" in pagina and "Falta confirmar o pedido" not in pagina
+    assert [e["op"] for e in chamadas] == ["redator.preparar", "redator.escrever"]
+
+
 def test_a_busca_que_nao_cabe_no_clique_termina_na_pagina_da_compra(site, quem, banco, chamadas, busca, monkeypatch):  # noqa: F811
     monkeypatch.setattr(segue_sozinho, "PRAZO_DO_CLIQUE_S", 0.2)
     monkeypatch.setattr(segue_sozinho.seguir, "__kwdefaults__", {"prazo_s": 0.2, "com_calma": False})

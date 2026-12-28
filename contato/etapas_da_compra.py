@@ -88,11 +88,12 @@ def devolvida_das_aprovacoes(compra: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def o_que_completa(compra: dict[str, Any]) -> list[tuple[str, str, dict[str, Any]]]:
-    """[(o nome na página da compra, como se fala dele no meio da frase, a resposta)] do que a página Complete o pedido pergunta, só o que tem texto."""
+    """[(o nome na página da compra, como se fala dele no meio da frase, a resposta)] do que a página Complete o pedido pergunta, só o que tem texto.
+    A linha do plano que chegou depois da confirmação (compra["plano"]) fica fora: ela tem o lugar dela na página da compra, e não segura a compra."""
     pedido = compra.get("pedido") or {"variacoes": []}
     servico = (pedido.get("entrega") or {}).get("servico")
     uns = [("Motivo e prazo", "o motivo e o prazo", pedido.get("motivo")), ("Onde e quando", "onde e quando o serviço será feito", pedido.get("entrega")) if servico else ("Entrega", "a entrega", pedido.get("entrega")),
-           *((f"Quantos de cada {v['nome']}", f"quantos de cada {v['nome']}", v) for v in pedido["variacoes"]), ("Plano anual de contratações", "a linha do plano anual", pedido.get("linha_do_plano")),
+           *((f"Quantos de cada {v['nome']}", f"quantos de cada {v['nome']}", v) for v in pedido["variacoes"]), ("Plano anual de contratações", "a linha do plano anual", None if compra.get("plano") else pedido.get("linha_do_plano")),
            ("Dotação orçamentária", "a dotação orçamentária", pedido.get("dotacao"))]
     return [(nome, falado, um) for nome, falado, um in uns if um and um["texto"]]
 

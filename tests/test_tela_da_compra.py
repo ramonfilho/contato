@@ -30,11 +30,11 @@ def site(banco, quem):  # noqa: F811
             assert r["statusCode"] == 200, r["statusCode"]
             return html.unescape(r["body"])
 
-        def confirma(self, pessoa, compra):
+        def confirma(self, pessoa, compra, **mais):
             """O Confirmar e seguir, com o que a página trouxe. Daqui em diante o sistema anda sozinho (contato/segue_sozinho.py)."""
             from tests.test_complemento_pela_tela import _campos
             campos = _campos(self.abre(pessoa, "/completar", f"processo={compra}")["body"])
-            r = self.abre(pessoa, "/completar", campos={**campos, "processo": str(compra), "acao": "confirmar", "endereco": campos.get("endereco") or "Rua Dois, 225", "dotacao": "registro" if campos.get("dotacao") in (None, "", "outra") else campos["dotacao"]})
+            r = self.abre(pessoa, "/completar", campos={**campos, "processo": str(compra), "acao": "confirmar", "endereco": campos.get("endereco") or "Rua Dois, 225", "dotacao": "registro" if campos.get("dotacao") in (None, "", "outra") else campos["dotacao"], **mais})
             assert r["statusCode"] == 303, re.findall(r'message-title">([^<]*)', r["body"])
             return r["headers"]["location"]
     return Site()

@@ -321,7 +321,7 @@ class _Pagina:
     def __init__(self, base: str, segredo: str, usuario_id: int, cascata: dict, p: dict[str, Any], texto: str, forma: str | None):
         self.base, self.segredo, self.usuario_id, self.cascata, self.p = base, segredo, usuario_id, cascata, p
         self.texto, self.forma, self.tipo, self.processo = texto, forma, p["tipo"], p["processo"]["id"]
-        self.pedido_completo = False
+        self.pedido_completo = ""
         self.falta_na_escolhida = p["estado"]["motivo"] == "falta_o_documento"
         # a escolha que já valia só para este documento continua valendo só para ele quando o servidor a troca
         self.so_o_documento = self.falta_na_escolhida or (p["estado"]["escolha"] or {}).get("vale_para") == "documento"
@@ -539,7 +539,7 @@ class _Pagina:
         compra = self.ler_compra()
         return tela_da_compra.moldura(
             "Compras parecidas",
-            (visual.aviso_certo(tela_da_compra.AVISOS["completo"].format(proc["referencia"]), tira="feito") if self.pedido_completo else "")
+            (visual.aviso_certo(tela_da_compra.AVISOS[self.pedido_completo].format(proc["referencia"]), tira="feito") if self.pedido_completo else "")
             + f'<div class="titulo-pagina"><h1>Compras parecidas</h1></div>\n<p class="sub">{_e(proc["referencia"])}: {_e(proc["titulo"])}</p>\n'
             f'<p class="sub">Documento da vez: {_e(self.documento)}</p>\n{_aviso(erro, "", "danger") if erro else ""}\n{procurar}\n{CARREGANDO}\n{self.na_lista(corpo, com_sem_modelo)}\n'
             # depois das compras que já existem, e sempre à vista: a barra fica no pé da janela enquanto a lista rola
@@ -852,7 +852,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         nomes = tela.adiantar_os_nomes(_para_fora(texto, texto)) if funcao_de_fora else None
     pg = _Pagina(base, segredo, usuario_id, ler_cascata(), p, texto, forma)
     pg.nomes = nomes or pg.nomes
-    pg.pedido_completo = metodo == "GET" and consulta.get("feito") == "completo"      # quem confirmou o pedido e veio direto para cá (tela_do_complemento)
+    pg.pedido_completo = consulta["feito"] if metodo == "GET" and consulta.get("feito") in ("completo", "guardado") else ""      # quem confirmou o pedido e veio direto para cá (tela_do_complemento)
     pg.ler_compra = functools.lru_cache(maxsize=1)(lambda: fonte.compra(usuario_id, pg.processo))
     from contato.tela_da_compra import VOLTAS
     pg.de = entrada.get("de", "") if entrada.get("de") in VOLTAS and entrada.get("de") != "modelo" else "compra"
