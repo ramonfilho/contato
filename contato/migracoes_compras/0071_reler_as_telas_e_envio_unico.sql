@@ -2,7 +2,12 @@
 -- entre 1,1 e 1,6 segundo, contra 0,12 no meio das outras. O leitor das 5 h, que é a última rotina antes do expediente, termina chamando esta função.
 -- Entra: nada. O que acontece: as tabelas e os índices mais usados, até 96 MB e nenhum com mais de 32 MB, voltam para a memória. Sai: quantos e quantos MB.
 -- A base de preços e o texto dos documentos passam de 32 MB e ficam de fora: eles tirariam os outros. O pg_prewarm só lê, e o RDS já o traz.
-CREATE EXTENSION IF NOT EXISTS pg_prewarm SCHEMA public;
+DO $extensao$
+BEGIN
+  CREATE EXTENSION IF NOT EXISTS pg_prewarm SCHEMA public;
+EXCEPTION WHEN unique_violation OR duplicate_object THEN
+  NULL;      -- dois bancos de teste do mesmo servidor chegaram juntos aqui, e o outro acabou de criá-la
+END $extensao$;
 
 DO $fora$
 BEGIN
