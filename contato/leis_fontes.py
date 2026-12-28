@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+import http.client
 import io
 import json
 import re
@@ -46,7 +47,7 @@ _LIVRO_DO_TST = "https://www.tst.jus.br/web/guest/livro-de-sumulas-ojs-e-pns"
 
 
 class PortalRecusou(Exception):
-    """O portal respondeu 401, 403, 429, 451 ou uma verificação de robô. Sem o portal, quem fechou a página foi o robots.txt, e nada foi pedido."""
+    """O portal respondeu 401, 403, 429, 451 ou uma verificação de robô, ou não respondeu no prazo. Sem o portal, quem fechou a página foi o robots.txt, e nada foi pedido."""
 
     def __init__(self, motivo: str, portal: str = "", do_robo: bool = False) -> None:
         super().__init__(motivo)
@@ -176,6 +177,7 @@ class Leitor:
         self._regras: dict[str, RegraDoPortal] = {}
         self._ultimo: dict[str, float] = {}
         self.fechados: dict[str, str] = {}
+        self.entregaram: set[str] = set()      # os portais que deram alguma página nesta rodada
         self.pedidos = 0
 
     def _pela_rede(self, endereco: str) -> tuple[int, str, bytes]:
@@ -201,6 +203,9 @@ class Leitor:
         self.pedidos += 1
         try:
             return self._abre(endereco)
+        except (OSError, http.client.HTTPException) as erro:      # sem resposta, cada norma do portal gastaria 60 segundos da noite, e as dos outros portais ficariam sem ler
+            self.fechados[portal] = f"{portal} não respondeu ({type(erro).__name__})"
+            raise PortalRecusou(self.fechados[portal], portal) from erro
         finally:
             self._ultimo[portal] = self.relogio()
 
@@ -228,6 +233,7 @@ class Leitor:
         if codigo in (401, 403, 429, 451) or b"g-recaptcha" in inicio or b"cf-challenge" in inicio or b"hcaptcha" in inicio:
             self.fechados[portal] = f"{portal} respondeu {codigo}" if codigo != 200 else f"{portal} pediu a verificação de robô"
             raise PortalRecusou(self.fechados[portal], portal, codigo in (200, 429))
+        self.entregaram.add(portal)
         return Pagina(codigo, final, corpo)
 
     def reabre(self, portal: str) -> None:
