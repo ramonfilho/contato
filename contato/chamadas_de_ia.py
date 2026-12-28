@@ -27,6 +27,7 @@ from contato import db, nuvem
 from contato import registro as registro_runs
 from contato.registro import PedidoInvalido, RegistroErro
 from contato.porta_do_cpf import para_o_log
+from contato.respostas_guardadas import SEM_PAGAR
 
 TIPOS = ("leitura", "redacao", "conferencia")
 PADRAO_PASSO = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
@@ -144,7 +145,7 @@ def _filtro_de_texto(campo: str, valor: Any, permitidos: tuple[str, ...] | None 
 
 
 TOKENS = ("tokens_entrada", "tokens_saida", "tokens_cache_lidos", "tokens_cache_escritos")
-SOMADOS = ("chamadas", "falharam", *TOKENS, "custo_usd")
+SOMADOS = ("chamadas", "sem_pagar", "falharam", *TOKENS, "custo_usd")
 
 
 def _somas(grupos: list[dict], campos: tuple[str, ...]) -> dict[str, Any]:
@@ -173,13 +174,13 @@ def relatorio(con: db.Conexao, desde: str | None = None, ate: str | None = None,
     # uma leitura só da tabela, já somada por dia, passo, documento, tipo e modelo. O resto sai dessas linhas: com 200 mil chamadas, as nove somas no banco passavam de 1 segundo
     grupos = [dict(l) for l in con.execute(
         f"SELECT substr(inicio, 1, 10) AS dia, passo, COALESCE(documento, '{SEM_DOCUMENTO}') AS documento, tipo, modelo, "
-        "COUNT(*) AS chamadas, COUNT(*) FILTER (WHERE estado = 'falhou') AS falharam, " + ", ".join(f"SUM({c}) AS {c}" for c in (*TOKENS, "custo_usd"))
+        f"COUNT(*) FILTER (WHERE tarefa <> '{SEM_PAGAR}') AS chamadas, COALESCE(SUM(itens) FILTER (WHERE tarefa = '{SEM_PAGAR}'), 0) AS sem_pagar, COUNT(*) FILTER (WHERE estado = 'falhou') AS falharam, " + ", ".join(f"SUM({c}) AS {c}" for c in (*TOKENS, "custo_usd"))
         + f" FROM chamada_de_ia {base} GROUP BY 1, 2, 3, 4, 5", parametros).fetchall()]
     escolhidos = [g for g in grupos if all(valor is None or g[coluna] == valor for coluna, valor in (("passo", passo), ("tipo", tipo), ("modelo", modelo)))]
 
-    def somar(colunas: tuple[str, ...], ordem: Callable[[dict], Any], campos: tuple[str, ...] = SOMADOS) -> list[dict]:
+    def somar(colunas: tuple[str, ...], ordem: Callable[[dict], Any], campos: tuple[str, ...] = SOMADOS, de: list[dict] | None = None) -> list[dict]:
         juntas: dict[tuple, list[dict]] = {}
-        for g in escolhidos:
+        for g in escolhidos if de is None else de:
             juntas.setdefault(tuple(g[c] for c in colunas), []).append(g)
         return sorted(({**dict(zip(colunas, chave, strict=True)), **_somas(gs, campos)} for chave, gs in juntas.items()), key=ordem)
 
@@ -189,7 +190,7 @@ def relatorio(con: db.Conexao, desde: str | None = None, ate: str | None = None,
     linha = ("passo", "documento", "tipo", "modelo")
     saida["por_linha"] = somar(linha, lambda l: (-l["custo_usd"], *(l[c] for c in linha)))
     # o custo de cada linha em cada dia: a tela multiplica pelo dólar do dia (contato/cotacao_dolar.py)
-    saida["por_linha_dia"] = somar(("dia", *linha), lambda l: tuple(l[c] for c in ("dia", *linha)), ("custo_usd",))
+    saida["por_linha_dia"] = somar(("dia", *linha), lambda l: tuple(l[c] for c in ("dia", *linha)), ("custo_usd",), [g for g in escolhidos if g["chamadas"]])
     saida["opcoes"] = {plural: sorted({g[coluna] for g in grupos}) for plural, coluna in (("passos", "passo"), ("tipos", "tipo"), ("modelos", "modelo"))}
     return saida
 

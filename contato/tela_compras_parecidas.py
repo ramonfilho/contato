@@ -83,6 +83,7 @@ from contato import etapas_da_compra, formas_do_documento, nuvem
 from contato import tela_visual as visual
 from contato.tela_visual import _e, icone
 from contato.cpf_no_texto import sem_cpf
+from contato.mesmas_palavras import para_o_modelo
 from contato.porta_do_cpf import corta_sem_cpf, para_o_log, ponta_do_corte, texto_sem_cpf
 
 ROTA = "/compras-parecidas"
@@ -111,7 +112,7 @@ FRASES_DA_ESPERA = (
     (15, "Só mais alguns segundos."),
 )
 TAMANHO_DO_OBJETO = 300                  # do objeto de cada compra de fora, na conferência do documento dela
-TAMANHO_DO_TEXTO = 500                   # cabe no formulário de 4.096 bytes mesmo todo acentuado
+TAMANHO_DO_TEXTO = 2000                  # o que a função do banco aceita (compras_para_escolher.TAMANHO_DO_TEXTO) e o modelo do sentido lê. Cabe no formulário desta página mesmo todo acentuado
 TIPOS = {"estudo_tecnico": "Estudo técnico", "termo_de_referencia": "Termo de referência", "edital": "Edital"}
 ETIQUETA_DO_PORTAL = re.compile(r"^\s*\[[^\]]*\]\s*-?\s*")
 CHAVE_DA_COMPRA = re.compile(r"^(\d{14})-1-(\d{1,6})/(\d{4})$")
@@ -145,16 +146,16 @@ def _preparar(chamar_banco: Callable[..., dict], usuario_id: int, objeto: str) -
 
 def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, objeto: str, vetor: Callable[[str], tuple[str | None, dict]] | None,
            julgar: Callable[[str, list[dict]], dict], secretaria: str | None = None, forma: str | None = None,
-           prazo_s: float | None = None, guardar: Callable[[dict[str, dict]], None] | None = None) -> dict[str, Any]:
+           prazo_s: float | None = None, guarda: Any = None) -> dict[str, Any]:
     """As 3 de Contagem pelo caminho C. Quando o modelo já respondeu a esta mesma lista e às mesmas palavras, vale a resposta guardada, e ele não é perguntado de novo. A que
-    ele dá agora vai para `guardar`. `vetor` devolve o vetor em base64 (ou None) e a medida, ou é None na busca só pelas palavras, e `julgar` é o juiz
+    ele dá agora fica em `guarda` (contato/respostas_guardadas.py), quando é inteira. `vetor` devolve o vetor em base64 (ou None) e a medida, ou é None na busca só pelas palavras, e `julgar` é o juiz
     da base de leitura. `prazo_s` é o tempo da busca inteira (PRAZO_DA_BUSCA_S sem ele): a resposta do modelo que chega depois não entra.
     Saída: {"compras", "sugerida", "modelo_disse": escolheu (a mesma coisa), parecida, nenhuma ou falhou, "medida"}. A parecida vem
     primeiro nas "compras", e só a mesma coisa vem em "sugerida". Na medida, `ms_do_vetor` e `ms_do_preparo` correm juntos, `ms_do_banco` é só a lista,
     depois do vetor, e `ms_dos_cartoes` corre junto com `ms_do_modelo`."""
-    from contato import juiz_da_base_de_leitura as juiz
+    from contato import juiz_da_base_de_leitura as juiz, respostas_guardadas
     ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
-    pronto, medida, preparo, decisao, disse = None, {}, None, {}, "nenhuma"
+    pronto, medida, preparo, decisao, disse, de_onde = None, {}, None, {}, "nenhuma", ""
     fila = ThreadPoolExecutor(2)          # o vetor e, depois, o modelo. O modelo que demora não segura a página além do prazo
     inicio = t_preparo = time.perf_counter()
     try:
@@ -169,17 +170,22 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
         candidatas, guardada = achadas["candidatas"], achadas.get("resposta_guardada")
         t_banco = t_cartoes = time.perf_counter()
         if candidatas:
-            do_modelo = None if guardada else fila.submit(julgar, objeto, [{"numero": n, "chave_compra": c["chave_compra"], "objeto": c["objeto" if preparo else "objeto_para_o_juiz"]}
-                                                     for n, c in enumerate(candidatas, 1)])
+            as_que_ele_le = [{"numero": n, "chave_compra": c["chave_compra"], "objeto": c["objeto" if preparo else "objeto_para_o_juiz"]} for n, c in enumerate(candidatas, 1)]
+            nome = achadas.get("chave_da_resposta") or ""
+
+            def perguntar(_: list[str]) -> dict[str, Any]:
+                dita = julgar(objeto, as_que_ele_le)
+                return {nome: respostas_guardadas.Resposta(dita, juiz.inteira(dita))}
+            # o pedido só pelas palavras já sai atrasado, e não espera pela mesma pergunta de outra pessoa
+            do_modelo = fila.submit(respostas_guardadas.perguntar_uma_vez, "compra_parecida", [nome], perguntar, guarda if nome else None, {nome: guardada} if guardada else {},
+                                    [nome] if achadas.get("com_outra_pessoa") else [], None if prazo_s is None else 0.0)
             if preparo:
                 candidatas = chamar_banco("compras_para_escolher.cartoes", {"usuario_id": usuario_id, "tipo": tipo, "candidatas": candidatas,
                                                                             **({"secretaria": secretaria} if secretaria else {})})["candidatas"]
                 t_cartoes = time.perf_counter()
             ate = max(t_banco + PRAZO_MINIMO_DO_MODELO_S, inicio + (PRAZO_DA_BUSCA_S if prazo_s is None else prazo_s))
             try:
-                decisao = guardada or do_modelo.result(timeout=max(0.0, ate - time.perf_counter()))
-                if not guardada and guardar is not None and achadas.get("chave_da_resposta"):
-                    guardar({achadas["chave_da_resposta"]: {c: decisao[c] for c in ("escolha", "parecida", "votos") if c in decisao}})
+                decisao, de_onde = do_modelo.result(timeout=max(0.0, ate - time.perf_counter()))[nome]
                 disse = "escolheu" if decisao["escolha"] else "parecida" if decisao.get("parecida") else "nenhuma"
             except juiz.ErroDoJuiz as erro:
                 disse, decisao = "falhou", {"erro": para_o_log(erro)[:200]}
@@ -192,7 +198,7 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
     do_cartao = {chave: c["chave_compra"] for c in candidatas for chave in c["linhas_da_mesma_compra"]}
     escolha, parecida = (do_cartao.get(decisao.get(campo)) for campo in ("escolha", "parecida"))
     return {"compras": as_tres(candidatas, escolha or parecida), "sugerida": escolha, "modelo_disse": disse,
-            "medida": {"candidatas": len(candidatas), **({"resposta_guardada": True} if decisao is not None and decisao is guardada else {}), **({"votos": decisao["votos"]} if "votos" in decisao else {}),
+            "medida": {"candidatas": len(candidatas), **({"resposta_guardada": True} if de_onde == respostas_guardadas.GUARDADA else {}), **({"votos": decisao["votos"]} if "votos" in decisao else {}),
                        "ms_do_vetor": medida.get("ms_do_vetor", ms(inicio, t_vetor)), "ms_do_preparo": ms(inicio, t_preparo),
                        "ms_do_banco": ms(t_vetor, t_banco), "ms_dos_cartoes": ms(t_banco, t_cartoes), "ms_do_modelo": ms(t_banco, fim),
                        "ms_total": ms(inicio, fim), "custo_usd": round(medida.get("custo_usd", 0.0) + decisao.get("custo_usd", 0.0), 8),
@@ -211,19 +217,23 @@ def _cartao_de_fora(c: dict[str, Any]) -> dict[str, Any]:
             "relacao": c.get("relacao"), "tem_o_documento": c.get("tem_o_documento")}
 
 
-def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, invocar: Callable[..., Any] | None = None, nomes: dict[str, Any] | None = None) -> dict[str, Any]:
+def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, invocar: Callable[..., Any] | None = None, nomes: dict[str, Any] | None = None,
+                   prefeitura: str = "", guarda: Any = None) -> dict[str, Any]:
     """As até 3 compras de outros órgãos, de uma busca só, e as de "reserva", que a página oferece quando nenhuma das 3 tem o documento. `nomes` são os da coisa
-    ({"nomes", "comum"}), e sem eles a função os pergunta. Interface: {"op": "edital_de_fora.sugerir", "objeto", "documento", "forma", "nomes", "comum"} devolve
+    ({"nomes", "comum", "nomes_do_modelo"}), e sem eles a função os pergunta. Interface: {"op": "edital_de_fora.sugerir", "objeto", "documento", "forma", "nomes", "comum"} devolve
     {"ok", "resultado": {"situacao": encontradas, nenhuma, busca_falhou ou juiz_falhou, "compras" e "reserva": [{chave, objeto, orgao, municipio, uf, forma,
     relacao, tem_o_documento, escolhida_pelo_juiz}, ...], "recusadas_pelo_juiz": [as 3 primeiras da busca, quando o modelo disse nenhuma]}}. As recusadas aparecem com o
     aviso de que são só as mais próximas (Decisão 147: "147: SIM"), e nenhuma vem selecionada. Quando só o modelo falha ("juiz_falhou"), as
     3 de "primeiras_da_busca" aparecem sem aviso e sem seleção, como na Decisão 193. Qualquer outra falha vira falhou."""
     pedido = {"op": OP_DE_FORA, "objeto": texto_sem_cpf(objeto), "documento": tipo, **_a_forma(forma)}
+    mais = {**(nomes or {}), **({"prefeitura": prefeitura} if prefeitura else {})}
     try:
-        r = (invocar or nuvem.invocar)(funcao, {**pedido, **(nomes or {})}, leitura_s=TEMPO_DA_BUSCA_DE_FORA_S)
-        if nomes and r["ok"] is not True:      # no meio de uma publicação a função pode ser a de antes, que não conhece os nomes
+        r = (invocar or nuvem.invocar)(funcao, {**pedido, **mais}, leitura_s=TEMPO_DA_BUSCA_DE_FORA_S)
+        if mais and r["ok"] is not True:      # no meio de uma publicação a função pode ser a de antes, que não conhece os nomes ou a prefeitura
             r = (invocar or nuvem.invocar)(funcao, pedido, leitura_s=TEMPO_DA_BUSCA_DE_FORA_S)
         resultado = r["resultado"] if r["ok"] is True else {"situacao": "busca_falhou"}
+        if guarda is not None and resultado.get("de_onde") == "resposta_guardada":
+            guarda.contar("compra_de_fora")
         sem_o_modelo = resultado["situacao"] == "juiz_falhou" and bool(resultado.get("primeiras_da_busca"))
         if resultado["situacao"] not in ("encontradas", "nenhuma") and not sem_o_modelo:
             raise ValueError(f"situacao {resultado['situacao']}")
@@ -312,7 +322,7 @@ def abrir_selo(segredo: str, selo: str) -> dict[str, Any] | None:
 def _para_fora(texto: str, digitado: str) -> str:
     """O texto sem CPF, como ele vai ao banco e ao modelo. Quando o que foi digitado chegou cortado no tamanho máximo, some também o começo de CPF do fim."""
     limpo = texto_sem_cpf(texto)
-    return ponta_do_corte(limpo) if len(digitado) >= TAMANHO_DO_TEXTO - 1 else limpo      # o espaço do fim se perde no formulário
+    return ponta_do_corte(limpo) if len(digitado) >= TAMANHO_DO_TEXTO - 2 else limpo      # o espaço do fim se perde no formulário, e o repetido também
 
 
 class _Pagina:
@@ -431,7 +441,7 @@ class _Pagina:
         guardado enquanto a busca corre, para nada do que está abaixo andar quando eles entram."""
         botao = f"Procurar {self.documento} em outros órgãos" if motivo == "falta_o_documento" else "Procurar em outros órgãos"
         return (f'<form id="de-fora" class="de-fora" method="post" action="{_e(self.base)}{ROTA}" data-de-fora="{"ja" if sozinha else "clique"}" data-falhou="{_e(FORA_SEM_RESPOSTA)}">'
-                f'{self.escondidos("de_fora", texto=self.texto, motivo=motivo, nomes=_nomes_no_campo(self.nomes()))}'
+                f'{self.escondidos("de_fora", texto=self.texto, motivo=motivo, nomes=_nomes_no_campo(self.segredo, self.texto_para_fora, self.nomes()))}'
                 f'<div class="lugar-dos-cartoes" hidden><p class="espera" role="status" data-frases="{_e(json.dumps(FRASES_DA_ESPERA_DE_FORA, ensure_ascii=False))}">{icone("search")}'
                 f'<span>{_e(ESPERA_DE_FORA)}</span></p><div aria-hidden="true">{_cartoes_por_vir(self.tipo)}<div class="pilha">{self._lugar_da_frase()}</div><div class="botoes"><span class="br-button secondary small mostrar">&nbsp;</span></div>'
                 '<div class="acoes"><span class="br-button primary">&nbsp;</span></div></div></div>'
@@ -533,6 +543,9 @@ class _Pagina:
                     + f'<div class="br-input"><label for="cp-texto">O que você quer comprar</label><textarea id="cp-texto" name="texto" rows="2" '
                       f'maxlength="{TAMANHO_DO_TEXTO}" required>{_e(_a_vista(self.texto))}</textarea></div>{forma}'
                       '<button class="br-button secondary" type="submit">Procurar de novo</button></form>')
+        linhas, lidas = self.p.get("linhas", 0), self.p.get("linhas_lidas", 0)
+        if lidas < linhas and _a_vista(self.texto) == _a_vista(self.p["texto"]):      # a pessoa ainda não escreveu outro texto na caixa
+            procurar += _aviso(f"A procura leu as primeiras {lidas} das {linhas} linhas do pedido.", "Para procurar pelas outras, escreva o nome delas na caixa e clique em Procurar de novo.")
         sem = (f'<form method="post" action="{_e(self.base)}{ROTA}">{self.escondidos("sem_modelo", texto=self.texto)}'
                '<button class="br-button secondary" type="submit">Escrever sem modelo</button></form>') if com_sem_modelo else ""
         from contato import tela_da_compra
@@ -603,16 +616,15 @@ def _para_conferir(compras: list[dict[str, Any]]) -> list[list[Any]]:
     return [[c["chave_compra"], corta_sem_cpf(str(c.get("objeto") or ""), TAMANHO_DO_OBJETO), int(bool(c.get("forma_sabida"))), c.get("relacao")] for c in compras]
 
 
-def _nomes_no_campo(nomes: dict[str, Any] | None) -> str:
-    """Os nomes da coisa num campo do formulário, com uma barra entre eles e duas antes do nome da mais comum. Eles só têm letras, números, espaço e hífen."""
-    return f"{'|'.join(nomes['nomes'])}||{nomes['comum'] or ''}" if nomes else ""
+def _nomes_no_campo(segredo: str, pedido: str, nomes: dict[str, Any] | None) -> str:
+    """Os nomes que o modelo disse para o pedido, num campo do formulário, assinados junto com ele. Eles guiam a busca de fora, e a resposta dela serve depois aos colegas que pedem o mesmo."""
+    return selar(segredo, {"pedido": para_o_modelo(pedido), "nomes": nomes["nomes"], "comum": nomes["comum"]}) if nomes else ""
 
 
-def _nomes_do_campo(campo: str) -> dict[str, Any] | None:
-    from contato import juiz_da_base_de_leitura as juiz
-    nomes, _, comum = campo.partition("||")
-    limpos = [corta_sem_cpf(n.strip(), juiz.TAMANHO_DO_NOME) for n in nomes.split("|") if n.strip()][:juiz.QUANTOS_NOMES]
-    return {"nomes": limpos, "comum": corta_sem_cpf(comum.strip(), juiz.TAMANHO_DO_NOME) or None} if limpos else None
+def _nomes_do_campo(segredo: str, pedido: str, campo: str) -> dict[str, Any] | None:
+    """Os nomes do campo, só quando o modelo os disse para este mesmo pedido. O campo trocado, e o que saiu da página de outro pedido, valem como vazios: a função dos outros órgãos pergunta."""
+    selo = abrir_selo(segredo, campo)
+    return {"nomes": selo["nomes"], "comum": selo["comum"], "nomes_do_modelo": True} if selo and selo.get("pedido") == para_o_modelo(pedido) else None
 
 
 def _a_vista(texto: str) -> str:
@@ -776,31 +788,37 @@ def _relacoes(tela: Any, campos: dict[str, str], fonte: Any, usuario_id: int, se
     """A etiqueta das compras de Contagem que a busca ainda não disse, em JSON, para o tela.js: {chave: igual, parecida ou nenhuma}. Se o modelo não responde, volta vazio, e o
     cartão fica como estava. A que o modelo chama de igual sai como parecida quando a busca disse que não há uma igual, porque o aviso do alto diz isso. A lista vem assinada, e
     o banco só diz o que o modelo já respondeu destas mesmas palavras: a relação guardada não é perguntada de novo."""
-    from contato import juiz_da_base_de_leitura as juiz
+    from contato import juiz_da_base_de_leitura as juiz, respostas_guardadas
     selo = abrir_selo(segredo, campos.get("lista", ""))
     if selo is None or selo.get("u") != usuario_id or not selo.get("q"):
         return tela._resposta(400, "{}", extra={"content-type": "application/json"})
-    nomes = {c[0]: juiz.chave_da_relacao(selo["x"], c[1]) for c in selo["q"]}
-    guardadas = fonte.respostas_guardadas(list(nomes.values()))
-    relacao = {k: guardadas[nome]["relacao"] for k, nome in nomes.items() if nome in guardadas}
-    faltam = [{"chave": c[0], "objeto": c[1]} for c in selo["q"] if c[0] not in relacao]
-    try:
-        r = tela.dizer_as_relacoes(selo["x"], faltam) if faltam else {"relacao": {}, "custo_usd": 0.0, "ms": 0.0}
-        relacao.update(r["relacao"])
-        fonte.guardar_respostas({nomes[k]: {"relacao": qual} for k, qual in r["relacao"].items()})
-        print(para_o_log(f"[tela-do-piloto] etiquetas de Contagem: {json.dumps({'ditas': len(relacao), 'guardadas': len(guardadas), 'custo_usd': r['custo_usd'], 'ms': r['ms']})}"), flush=True)
-    except juiz.ErroDoJuiz as erro:
-        print(para_o_log(f"[tela-do-piloto] etiquetas de Contagem: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+    nomes, medida = {c[0]: juiz.chave_da_relacao(selo["x"], c[1]) for c in selo["q"]}, {"custo_usd": 0.0, "ms": 0.0}
+
+    def perguntar(faltam: list[str]) -> dict[str, Any]:
+        """Uma pergunta por texto: duas compras com o mesmo objeto têm a mesma resposta. Sem o modelo, só as guardadas voltam."""
+        uma = {nomes[c[0]]: {"chave": c[0], "objeto": c[1]} for c in selo["q"] if nomes[c[0]] in faltam}
+        try:
+            r = tela.dizer_as_relacoes(selo["x"], list(uma.values()))
+        except juiz.ErroDoJuiz as erro:
+            print(para_o_log(f"[tela-do-piloto] etiquetas de Contagem: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+            return {}
+        medida.update(custo_usd=r["custo_usd"], ms=r["ms"])
+        return {nomes[k]: respostas_guardadas.Resposta({"relacao": qual}) for k, qual in r["relacao"].items()}
+    ditas_por_nome = respostas_guardadas.perguntar_uma_vez("relacao", list(nomes.values()), perguntar, fonte.respostas_guardadas(usuario_id))
+    relacao = {k: ditas_por_nome[nome][0]["relacao"] for k, nome in nomes.items() if nome in ditas_por_nome}
+    guardadas = sum(de_onde == respostas_guardadas.GUARDADA for _, de_onde in ditas_por_nome.values())
+    print(para_o_log(f"[tela-do-piloto] etiquetas de Contagem: {json.dumps({'ditas': len(relacao), 'guardadas': guardadas, **medida})}"), flush=True)
     ditas = {k: juiz.PARECIDA if qual == juiz.IGUAL and selo.get("m") == "parecida" else qual for k, qual in relacao.items()}
     return tela._resposta(200, json.dumps(ditas), extra={"content-type": "application/json"})
 
 
-def _os_nomes(tela: Any, campos: dict[str, str]) -> dict:
+def _os_nomes(tela: Any, campos: dict[str, str], segredo: str) -> dict:
     """Os nomes da coisa para a página que não veio de uma busca de Contagem, em JSON: o tela.js os guarda no formulário antes de a pessoa apertar o botão. Não passa
     pelo banco."""
     digitado = campos.get("texto", "")[:TAMANHO_DO_TEXTO]
-    nomes = tela.adiantar_os_nomes(_para_fora(digitado, digitado)) if os.environ.get(VARIAVEL_FUNCAO_DE_FORA) and len(digitado) >= 3 else None
-    return tela._resposta(200, json.dumps({"nomes": _nomes_no_campo(nomes(espera=True)) if nomes else ""}), extra={"content-type": "application/json"})
+    pedido = _para_fora(digitado, digitado)
+    nomes = tela.adiantar_os_nomes(pedido) if os.environ.get(VARIAVEL_FUNCAO_DE_FORA) and len(digitado) >= 3 else None
+    return tela._resposta(200, json.dumps({"nomes": _nomes_no_campo(segredo, pedido, nomes(espera=True)) if nomes else ""}), extra={"content-type": "application/json"})
 
 
 def _pagina_do_clique(tela: Any, pg: _Pagina, fonte: Any, adiantada: Any, tem_de_fora: bool, inicio: float) -> dict:
@@ -825,7 +843,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if campos.get("acao") == "conferir":
         return _conferir(tela, campos, usuario_id, segredo)
     if campos.get("acao") == "nomes":
-        return _os_nomes(tela, campos)
+        return _os_nomes(tela, campos, segredo)
     if campos.get("acao") == "relacoes":
         return _relacoes(tela, campos, fonte, usuario_id, segredo)
     inicio, entrada = time.monotonic(), campos if metodo == "POST" else consulta
@@ -886,7 +904,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             erro, pg.texto = "Escolha uma das compras da lista.", lista["x"]
     if acao == "de_fora" and funcao_de_fora:
         motivo = "falta_o_documento" if campos.get("motivo") == "falta_o_documento" else "sem_parecida"
-        achadas = buscar_de_fora(pg.texto_para_fora, funcao_de_fora, pg.tipo, forma, nomes=_nomes_do_campo(campos.get("nomes", "")))
+        achadas = buscar_de_fora(pg.texto_para_fora, funcao_de_fora, pg.tipo, forma, nomes=_nomes_do_campo(segredo, pg.texto_para_fora, campos.get("nomes", "")),
+                                 prefeitura=(ler_cascata().get("prefeitura") or {}).get("slug", ""), guarda=fonte.respostas_guardadas(usuario_id))
         adiantar_os_textos(funcao_de_fora, _para_conferir([c for c in achadas["compras"] if c["tem_o_documento"] is not False]), pg.tipo, _para_conferir(achadas["reserva"]), forma)
         pedaco = pg.pedaco_de_fora(motivo, achadas)
         # o tela.js pede só o pedaço. Sem JavaScript, a página inteira volta com ele.

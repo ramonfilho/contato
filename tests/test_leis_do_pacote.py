@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from contato import leis_conferencia, leis_do_pacote, leis_obrigacoes
+from contato import respostas_guardadas as porta
 from tests.test_leis_obrigacoes import TEXTO, UMA, _guarda_a_lei, _le, _pedir, _usuario, con  # noqa: F401 - con é a fixture
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -78,12 +79,11 @@ def test_o_arquivo_do_pacote_so_traz_norma_da_lista_e_fato_conhecido():
 
 
 def test_cada_pergunta_a_ia_diz_o_que_guarda_com_que_chave_e_quando_vence():
-    onde = {o for regra in leis_obrigacoes.PERGUNTAS.values() for o in regra["onde"]}
+    onde = {o for r in (*porta.NA_PORTA.values(), *porta.FORA_DA_PORTA.values()) for o in r.onde if o.startswith("contato/leis_")}
     escritas = {f"contato/{nome}.py:{i}" for nome in ("leis_obrigacoes", "leis_leitura", "leis_do_pacote", "leis_guardadas", "leis_conferencia")
                 for i in re.findall(r"(?m)^(INSTRUCAO\w*) = ", (RAIZ / "contato" / f"{nome}.py").read_text(encoding="utf-8"))}
     assert escritas == onde
-    for regra in leis_obrigacoes.PERGUNTAS.values():
-        assert all(regra[c] for c in ("guarda", "chave", "vence", "alcance", "campo")) and regra["vence"].startswith(f"{regra['dias']} dias" if regra["dias"] else "quando")
+    assert {n: porta.NA_PORTA[n].alcance for n in ("fatos_da_compra", "obrigacoes_da_compra")} == {"fatos_da_compra": porta.PREFEITURA, "obrigacoes_da_compra": porta.TODOS}
 
 
 def test_a_resposta_vence_no_prazo_e_nao_leva_cpf_nem_o_texto_do_pedido(con):  # noqa: F811
@@ -105,7 +105,7 @@ def test_a_resposta_vence_no_prazo_e_nao_leva_cpf_nem_o_texto_do_pedido(con):  #
     assert guardado and cpf not in " ".join(lidos) + guardado and "Fulano" not in guardado and "300 kg" not in guardado
     pagas = len(lidos)
     assert compra()["da_guarda"] == {"fatos": True, "escolha": True} and len(lidos) == pagas
-    con.execute("UPDATE resposta_guardada_do_modelo SET guardada_em = now() - make_interval(days => %s)", (leis_obrigacoes.VALE_POR_DIAS + 1,))
+    con.execute("UPDATE resposta_guardada_do_modelo SET guardada_em = now() - make_interval(days => %s)", (porta.NA_PORTA["fatos_da_compra"].dias + 1,))
     assert compra()["da_guarda"] == {"fatos": False, "escolha": False} and len(lidos) == 2 * pagas
-    with pytest.raises(Exception, match="só o campo dele"):
-        _pedir(con)("leis.guardar", {"usuario_id": quem, "chave": "a" * 64, "resposta": {"assunto": "fatos_da_compra", "ficha": {}, "pedido": "o texto da pessoa"}})
+    with pytest.raises(Exception, match="nao guarda esta resposta"):
+        _pedir(con)("respostas_guardadas.guardar", {"usuario_id": quem, "assunto": "fatos_da_compra", "respostas": {"a" * 64: {"pedido": "o texto da pessoa"}}})

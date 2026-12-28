@@ -43,8 +43,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from contato.mesmas_palavras import ACENTOS, chave_da_resposta, para_o_modelo
+from contato.mesmas_palavras import para_o_modelo
 from contato.porta_do_cpf import corta_sem_cpf, para_o_log, pedido_sem_cpf, texto_sem_cpf
+from contato.respostas_guardadas import chave_da_pergunta, versao_da_pergunta
 
 
 
@@ -104,7 +105,7 @@ SISTEMA_COM_PARECIDA = (
     "serviço com outro tema, para outro público ou em outro lugar. "
     "Diferente: só a área ou o público é o mesmo, ou nem isso.")
 # muda junto com o modelo ou a pergunta, e entra no nome da resposta guardada (contato/respostas_guardadas.py)
-RESUMO_DA_PERGUNTA = chave_da_resposta(MODELO, SISTEMA_COM_PARECIDA, ACENTOS.read_text(encoding="utf-8"))
+RESUMO_DA_PERGUNTA = versao_da_pergunta(SISTEMA_COM_PARECIDA, MODELO, VOTOS)
 MAX_TOKENS_COM_PARECIDA = 600    # as cinco linhas têm uns 190 tokens, e 1 em 153 passou de 300 na medida de 23/12/2026
 PRECOS = Path(__file__).resolve().parent / "precos_modelo.json"
 PAIS_DO_MODELO = "us"            # o texto do pedido é processado só nos Estados Unidos. Sem este campo, o serviço usa qualquer país em que ele tem máquina
@@ -443,6 +444,12 @@ def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str
             "custo_usd": _custo_de_todos(votos)}
 
 
+def inteira(decisao: dict[str, Any]) -> bool:
+    """Se a escolha de julgar_por_maioria pode ser guardada: as VOTOS respostas chegaram, ou duas dizem o mesmo. Com menos do que isso ela serve à página da vez, e só."""
+    votos = decisao.get("votos")
+    return votos is None or len(votos) == VOTOS or bool(votos) and Counter(votos).most_common(1)[0][1] * 2 > VOTOS
+
+
 # A relação de cada compra de Contagem da tela com o pedido, para a etiqueta do cartão (26/12/2026), perguntada depois que os cartões saíram. É a mesma pergunta que escolhe as 3
 # (SISTEMA_COM_PARECIDA), com uma compra por vez. Com duas na mesma pergunta a resposta seguia o lugar da compra na lista e acertava 39 de 62. Com uma acerta de 57 a 59, e o texto
 # cortado abaixo acerta o mesmo que o inteiro. O começo do termo de referência na pergunta não ajudou.
@@ -452,7 +459,7 @@ RESPOSTAS_DA_RELACAO, TENTATIVAS_DA_RELACAO = 2, 3
 
 def chave_da_relacao(objeto: str, da_compra: str) -> str:
     """O nome da resposta guardada desta relação: as palavras do pedido e o texto da compra que o modelo lê."""
-    return chave_da_resposta("relacao", RESUMO_DA_PERGUNTA, corta_sem_cpf(para_o_modelo(objeto), LETRAS_DO_PEDIDO_NA_RELACAO), corta_sem_cpf(da_compra, LETRAS_DA_COMPRA_NA_RELACAO))
+    return chave_da_pergunta("relacao", corta_sem_cpf(para_o_modelo(objeto), LETRAS_DO_PEDIDO_NA_RELACAO), corta_sem_cpf(da_compra, LETRAS_DA_COMPRA_NA_RELACAO), versao=RESUMO_DA_PERGUNTA)
 
 
 def _relacao_de_uma(objeto: str, compra: dict[str, Any], chave: str, chamada: Callable[[str, dict], dict] | None, ate: float) -> tuple[str | None, float]:

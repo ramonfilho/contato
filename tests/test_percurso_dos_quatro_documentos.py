@@ -17,12 +17,12 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 
-from contato import documentos_do_processo, modelo, nuvem, regras_do_edital
+from contato import db, documentos_do_processo, modelo, nuvem, regras_do_edital
 from contato import gasto_da_chave as gasto
 from contato import tela_do_documento as documento
 from contato import tela_do_piloto as tela
@@ -131,7 +131,7 @@ class Pessoa:
                     continue
                 marcadas = re.findall(r'<input id="[^"]+" name="([^"]+)" type="checkbox" value="([^"]*)" checked>', miolo)          # as frases que já vêm escolhidas
                 campos = dict(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', miolo) + marcadas + re.findall(r'name="([^"]+)" value="([^"]*)"', atributos))
-                r = self._pede("POST", re.search(r'action="([^"]+)"', cabeca)[1].removeprefix(BASE), campos={**campos, **escrito})
+                r = self._pede("POST", re.search(r'action="([^"]+)"', cabeca)[1].removeprefix(BASE).split("?")[0], campos={**campos, **escrito})
                 assert r["statusCode"] == 303, (botao, r["statusCode"], re.sub(r"<[^>]+>", " ", r["body"])[:600])
                 return r["headers"]["location"].removeprefix(BASE)
         raise AssertionError(f"a página {rota}?{consulta} não tem o botão aceso {botao} para {self.nome}")
@@ -453,3 +453,57 @@ def _na_funcao(aws, pedido):
         rodada = SimpleNamespace(pedido=pedido, morta=False, saida=None)
         fio.submit(aws._rodar, rodada).result(60)
         return rodada.saida
+
+
+def campos_do_botao(pagina, botao, no_formulario=""):
+    """Os campos escondidos do formulário que tem este botão aceso, na página que a pessoa já tinha aberta."""
+    for cabeca, miolo in re.findall(r"<form([^>]*)>(.*?)</form>", pagina, re.S):
+        for atributos, dito in re.findall(r"<button([^>]*)>(.*?)</button>", miolo, re.S):
+            nome = re.search(r"""aria-label=["']([^"']+)""", atributos)
+            if (nome[1] if nome else re.sub(r"<[^>]+>", "", dito).strip()) == botao and " disabled" not in atributos and no_formulario in cabeca:
+                return dict(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', miolo))
+    return None
+
+
+def ate_o_teto(casa, compra):  # noqa: F811
+    """O modelo volta vazio sempre na mesma parte, e o documento perde as 6 chamadas do dia com outras partes prontas."""
+    alvo = {}
+
+    def responde(pedido, sistema):
+        if pedido.startswith("Escreva só as partes abaixo") and alvo.setdefault("pedido", pedido) == pedido:
+            return ""
+        return resposta(pedido)
+    casa.mentira.responde = responde
+    casa.saude.aperta("/documento", f"processo={compra}&tipo=estudo_tecnico", "Escrever o estudo técnico")
+    fim = time.monotonic() + 60
+    while time.monotonic() < fim:
+        if lido(casa, compra, "estudo_tecnico")["documento"]["falhas_que_restam"] == 0 and all(not r.fio.is_alive() for r in casa.aws.rodadas):
+            return
+        casa.saude.ve("/documento", f"processo={compra}&tipo=estudo_tecnico&pedaco=1&depois_de=0")
+        time.sleep(0.3)
+    raise AssertionError("não chegou ao teto")
+
+
+def test_com_o_teto_do_dia_o_descartar_nao_esvazia_o_documento(casa, banco):  # noqa: F811
+    compra = certo("pedido.abrir", usuario_id=casa.ids["saude"], secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])["id"]
+    certo("compras_para_escolher.escolher", usuario_id=casa.ids["saude"], processo_id=compra, tipo="estudo_tecnico", origem="sem_modelo", mostradas=[], texto_buscado="cadeira de rodas")
+    ate_o_teto(casa, compra)
+    onde = f"processo={compra}&tipo=estudo_tecnico"
+    # chegar ao teto leva minutos de verdade (duas etapas), e aqui levou um segundo: o clique de 10 segundos (SEGUNDO_CLIQUE_S) não pode contar como o segundo da mesma ordem
+    banco.execute("UPDATE documento_do_processo SET comecou_em = %s", ((datetime.fromisoformat(db.agora_iso()) - timedelta(minutes=9)).isoformat(),))
+    antes = lido(casa, compra, "estudo_tecnico")
+    prontas = [p["ordem"] for p in antes["partes"] if p["estado"] == "pronta"]
+    pagina = casa.saude.ve("/documento", onde)
+    casa.mentira.responde, pedidos = (lambda pedido, sistema: resposta(pedido)), len(casa.mentira.pedidos)
+    # o que o navegador manda quando a pessoa aperta o botão na página que ela tinha aberta
+    r = casa.saude._pede("POST", "/documento", campos=campos_do_botao(pagina, "Descartar e escrever de novo"))
+    for rodada in casa.aws.rodadas:
+        rodada.fio.join(20)
+    depois = lido(casa, compra, "estudo_tecnico")
+    assert depois["documento"]["versao"] == 1 and depois["documento"]["prontas"] == len(prontas), "as partes prontas saíram da tela"
+    assert "data-sem-teto hidden" in pagina and r["statusCode"] == 400 and documento.DE_NOVO_SO_AMANHA in r["body"]
+    # a mesma regra vale para a parte: presa na espera, ela seguraria o documento inteiro até amanhã
+    da_parte = min(depois["partes"], key=lambda p: (p["estado"] != "pronta", p["ordem"]))
+    r = casa.saude._pede("POST", "/documento", campos={**{k: v for k, v in campos_do_botao(pagina, "Descartar e escrever de novo").items() if k not in ("acao", "sobre")},
+                                                       "acao": "parte_de_novo", "ordem": str(da_parte["ordem"]), "sobre": str(da_parte["id"])})
+    assert r["statusCode"] == 400 and documento.DE_NOVO_SO_AMANHA in r["body"] and lido(casa, compra, "estudo_tecnico")["documento"]["prontas"] == len(prontas)

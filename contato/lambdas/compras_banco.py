@@ -83,7 +83,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    onde) e diz se o trecho está na norma, palavra por palavra.
 9.2.2- As obrigações da lei (migração 0070, contato/leis_obrigacoes.py). leis.para_ler devolve os artigos sem leitura do texto de hoje, leis.artigos abre alguns
    artigos de uma norma, e leis.leitura_gravar guarda a leitura do Mac e recusa o trecho que não está na lei. leis.candidatas recebe usuario_id e fatos (e
-   onde) e devolve as obrigações que os fatos abrem. leis.guardadas e leis.guardar leem e guardam as respostas da IA para a compra com os mesmos fatos.
+   onde) e devolve as obrigações que os fatos abrem. As respostas da IA ficam na porta única (respostas_guardadas.*).
 9.3- decisoes.gravar e decisoes.buscar (item 0.1.8, decisões do TCE-MG e do TCU sobre compras, migração 0027, contato/decisoes_no_banco.py).
    decisoes.gravar recebe linhas (até 200 por chamada, cada uma no formato de decisoes.jsonl: tribunal, numero, chave, data, link, orgao,
    municipio, de_contagem, natureza, grupo, resultado, decisao, causa, causa_id, causas, documento, artigo, trecho, como_causa) e grava
@@ -240,6 +240,7 @@ from contato import (
     compras_por_item,
     documentos_do_processo,
     empresas_consultadas,
+    envio_unico,
     conferencia_da_copia,
     config,
     cotacao_dolar,
@@ -282,7 +283,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
 
 INSTANCIA = "compras"
-OPERACOES = ("leis.para_ler", "leis.artigos", "leis.leitura_gravar", "leis.candidatas", "leis.guardadas", "leis.guardar", "leis.gravar", "leis.estado", "leis.assunto", "leis.trecho", "catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gravar_varias", "chamadas_de_ia.gasto_hoje",
+OPERACOES = ("leis.para_ler", "leis.artigos", "leis.leitura_gravar", "leis.candidatas", "leis.gravar", "leis.estado", "leis.assunto", "leis.trecho", "catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gravar_varias", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "acesso.mudar_usuario", "acesso.nomear_aprovador", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos",
              "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
@@ -298,12 +299,14 @@ OPERACOES = ("leis.para_ler", "leis.artigos", "leis.leitura_gravar", "leis.candi
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.preparar", "compras_para_escolher.candidatas", "compras_para_escolher.cartoes", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "compras_para_escolher.mostradas", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 OPERACOES += ("recusas_do_portal.ler", "recusas_do_portal.guardar", "recusas_do_portal.lista")
 OPERACOES += ("base_de_precos.gravar", "base_de_precos.contar_palavras")  # a base da pesquisa de preços (contato/precos_no_banco.py)
+OPERACOES += ("acesso.cascata_e_pagina", "telas.reler")  # os acessos e a lista da página numa conexão só, e a releitura de depois da carga da noite (27/12/2026)
+COM_OS_ACESSOS = frozenset({"compra.listar", "busca.buscar", "fornecedores.listar"})   # só leitura, e só as listas que uma página inteira espera
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
 OPERACOES += ("pedido.medidas", "pedido.guardado", "item_ja_escolhido.guardar", "item_ja_escolhido.por_pensar")      # o item que já foi escolhido para o mesmo texto (contato/item_ja_escolhido.py)
-OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
+OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar", "respostas_guardadas.contar", "respostas_guardadas.soltar", "respostas_guardadas.esquecer")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
-OPERACOES += ("acesso.identificar_usuario", "complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.confirmar_linha", "complemento.preparar", "complemento.medidas", "complemento.responder_medidas")   # a entrega, os tamanhos, o plano e a dotação do pedido
+OPERACOES += ("acesso.identificar_usuario", "complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.confirmar_linha", "complemento.preparar", "complemento.medidas", "complemento.responder_medidas", "complemento.rascunho")   # a entrega, os tamanhos, o plano e a dotação do pedido
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
               "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.trocar_dado", "documento.desfazer_troca", "documento.devolver_o_termo", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.candidatos", "precos.soltar", "precos.guardar", "precos.pedir_de_novo", "precos.justificar_todas",
               "consultadas.pesquisa", "consultadas.um_item", "consultadas.anotar", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
@@ -431,8 +434,7 @@ def leis_operacao(con: db.Conexao, op: str, argumentos: dict) -> dict | list:
     """A lei por parágrafo e inciso (migração 0069, contato/leis_guardadas.py). A rotina da noite grava e pergunta o estado. O redator e a conferência leem."""
     podem = {"leis.gravar": ({"lei", "dispositivos", "dia"}, set()), "leis.estado": (set(), set()), "leis.assunto": ({"usuario_id", "assunto"}, {"onde", "leis", "limite"}),
              "leis.trecho": ({"usuario_id", "lei", "trecho"}, {"artigo", "onde"}), "leis.para_ler": (set(), set()), "leis.artigos": ({"lei", "artigos"}, set()),
-             "leis.leitura_gravar": ({"lei", "modelo", "artigos"}, set()), "leis.candidatas": ({"usuario_id", "fatos"}, {"onde"}),
-             "leis.guardadas": ({"usuario_id", "chaves"}, set()), "leis.guardar": ({"usuario_id", "chave", "resposta"}, set())}
+             "leis.leitura_gravar": ({"lei", "modelo", "artigos"}, set()), "leis.candidatas": ({"usuario_id", "fatos"}, {"onde"})}
     obrigatorios, opcionais = podem[op]
     if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
         raise EventoInvalido(f"{op} recebe {', '.join(sorted(obrigatorios)) or 'nada'}" + (f" e, opcionais, {', '.join(sorted(opcionais))}" if opcionais else ""))
@@ -450,13 +452,9 @@ def leis_operacao(con: db.Conexao, op: str, argumentos: dict) -> dict | list:
         if acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1)) is None:
             raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
         resto = {c: v for c, v in argumentos.items() if c != "usuario_id"}
-        if op == "leis.guardar":
-            return leis_obrigacoes.guardar_resposta(con, resto["chave"], resto["resposta"])
         with leitura_do_piloto.transacao_so_leitura(con):
             if op == "leis.candidatas":
                 return leis_obrigacoes.candidatas(con, resto["fatos"], onde=resto.get("onde", ()))
-            if op == "leis.guardadas":
-                return leis_obrigacoes.ler_guardadas(con, resto["chaves"])
             return leis_guardadas.abrir_assunto(con, **resto) if op == "leis.assunto" else leis_guardadas.conferir_trecho(con, **resto)
     except (leis_guardadas.PedidoInvalido, leis_guardadas.LeiForaDoSistema, leis_guardadas.LeituraPelaMetade) as erro:
         raise EventoInvalido(f"{op}: {erro}") from None
@@ -867,7 +865,8 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "documento.ler_ficha": ({"usuario_id", "processo_id"}, set()), "documento.guardar_ficha": ({"usuario_id", "documento_id", "ficha"}, {"vez"}),
     "documento.parados": (set(), set()), "documento.terminar": ({"usuario_id", "documento_id"}, set()), "documento.ler": ({"usuario_id", "processo_id", "tipo"}, {"depois_de"}),
     "complemento.ler": ({"usuario_id", "processo_id"}, set()), "complemento.o_modelo_disse": ({"usuario_id", "processo_id", "respostas"}, set()),
-    "complemento.confirmar": ({"usuario_id", "processo_id", "motivo", "entrega", "variacoes", "plano", "dotacao"}, {"precos"}), "complemento.confirmar_linha": ({"usuario_id", "processo_id", "plano"}, set()), "complemento.medidas": ({"usuario_id", "processo_id"}, set()), "complemento.responder_medidas": ({"usuario_id", "processo_id", "precos"}, set()), "complemento.preparar": ({"limite"}, set()),
+    "complemento.confirmar": ({"usuario_id", "processo_id", "motivo", "entrega", "variacoes", "plano", "dotacao"}, {"precos", "visto"}), "complemento.confirmar_linha": ({"usuario_id", "processo_id", "plano"}, set()), "complemento.medidas": ({"usuario_id", "processo_id"}, set()), "complemento.responder_medidas": ({"usuario_id", "processo_id", "precos"}, set()), "complemento.preparar": ({"limite"}, set()),
+    "complemento.rascunho": ({"usuario_id", "processo_id", "campos", "chegou"}, set()),   # o que a pessoa escreveu e ainda não confirmou (migração 0072)
     "documento.corrigir_parte": ({"usuario_id", "processo_id", "tipo", "ordem", "texto", "sobre"}, set()),
     "documento.escrever_parte_de_novo": ({"usuario_id", "processo_id", "tipo", "ordem", "sobre"}, set()),
     "documento.trocar_dado": ({"usuario_id", "processo_id", "tipo", "visto", "escolhidas"}, set()),
@@ -939,7 +938,7 @@ def teste_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
     if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
         raise EventoInvalido(f"{op} recebe {sorted(obrigatorios | opcionais)}")
     if op == "teste.do_dia":
-        return {"sairam_do_registro": registro_de_acesso.limpar(con), "avisar": dados_do_teste.a_avisar(con)}
+        return {"sairam_do_registro": registro_de_acesso.limpar(con), "sairam_dos_rascunhos": complemento_do_pedido.limpar_rascunhos(con), "avisar": dados_do_teste.a_avisar(con)}
     if op == "teste.avisado":
         if not all(isinstance(argumentos[c], str) and 8 <= len(argumentos[c].strip()) <= 200 for c in ("codigo", "mensagem")):
             raise EventoInvalido("teste.avisado: o codigo do envio e o numero da mensagem sao textos de 8 a 200 letras")
@@ -1108,12 +1107,36 @@ def rotinas(con: db.Conexao) -> dict:
 
 
 def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
-    """A única entrada das operações, na nuvem e na tela. Toda resposta sai pela porta do CPF (contato/porta_do_cpf.py).
-    O pedido de quem está dentro do sistema traz a sessão (de quem é e quando abriu), e nada roda, nem para ler, se ela não vale mais."""
+    """A única entrada das operações, na nuvem e na tela. Toda resposta sai pela porta do CPF (contato/porta_do_cpf.py). O pedido de quem está dentro do
+    sistema traz a sessão (de quem é e quando abriu), e nada roda, nem para ler, se ela não vale mais. A gravação que traz o número do envio da pessoa acontece uma vez só
+    (contato/envio_unico.py)."""
     if "sessao" in argumentos:
         argumentos = dict(argumentos)
         acesso_do_piloto.conferir_sessao(con, argumentos.pop("sessao"))
-    return resposta_sem_cpf(_executar(con, op, argumentos), op)
+    numero = argumentos.get("envio") if op in envio_unico.GRAVACOES else None
+    if numero is not None:
+        if not isinstance(numero, str) or not envio_unico.NUMERO.fullmatch(numero):
+            raise EventoInvalido("envio tem de ser o número que a página deu, de 16 a 64 letras, números e hífens")
+        argumentos = {k: v for k, v in argumentos.items() if k != "envio"}
+
+    def rodar() -> object:
+        return resposta_sem_cpf(_executar(con, op, argumentos), op)
+    return rodar() if numero is None else envio_unico.uma_vez(con, numero, op, argumentos, rodar)
+
+
+def _cascata_e_pagina(con: db.Conexao, argumentos: dict) -> dict:
+    """Os acessos da pessoa e a lista que a página dela mostra, na mesma conexão. A lista é sempre da mesma pessoa, e a que falha não volta: a página a
+    pede sozinha e trata a recusa como sempre."""
+    if set(argumentos) != {"usuario_id", "lista", "argumentos"} or argumentos["lista"] not in COM_OS_ACESSOS or not isinstance(argumentos["argumentos"], dict):
+        raise EventoInvalido("acesso.cascata_e_pagina recebe usuario_id, lista e argumentos, com uma das listas das paginas")
+    if argumentos["argumentos"].get("usuario_id") != argumentos["usuario_id"]:
+        raise EventoInvalido("acesso.cascata_e_pagina: a lista e de outro usuario")
+    juntas = {"cascata": executar(con, "acesso.cascata", {"usuario_id": argumentos["usuario_id"]})}
+    try:
+        juntas["pagina"] = executar(con, argumentos["lista"], argumentos["argumentos"])
+    except Exception as erro:  # noqa: BLE001 - a página pede de novo sozinha, e aí o erro aparece com o nome da operação
+        print(para_o_log(f"[compras-banco] junto com os acessos: {falha(argumentos['lista'], erro)['erro']}"), file=sys.stderr, flush=True)
+    return juntas
 
 
 def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
@@ -1179,6 +1202,11 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"usuario_id"}:
             raise EventoInvalido("acesso.cascata recebe so usuario_id")
         return acesso_do_piloto.cascata(con, argumentos["usuario_id"])
+    if op == "acesso.cascata_e_pagina":
+        return _cascata_e_pagina(con, argumentos)
+    if op == "telas.reler":
+        _sem_argumentos(op, argumentos)
+        return dict(con.execute("SELECT * FROM reler_as_telas()").fetchone())
     if op == "acesso.processos":
         if set(argumentos) != {"usuario_id", "sistema"}:
             raise EventoInvalido("acesso.processos recebe so usuario_id e sistema")
@@ -1432,11 +1460,23 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op.startswith("compras_para_escolher."):
         return compras_para_escolher_executar(con, op, argumentos)
     if op.startswith("respostas_guardadas."):
-        campo = "chaves" if op.endswith(".ler") else "respostas"
-        if set(argumentos) != {campo}:
-            raise EventoInvalido(f"{op} recebe so {campo}")
+        campo = {"ler": {"chaves"}, "guardar": {"respostas"}, "soltar": {"chaves"}, "contar": set(), "esquecer": set()}[op.partition(".")[2]]
+        de_uma_pessoa = set() if op.endswith(".esquecer") else {"usuario_id"}      # esquecer vale para todas as prefeituras: só o programa, nunca uma pessoa
+        if set(argumentos) - de_uma_pessoa != {"assunto", *campo}:
+            raise EventoInvalido(f"{op} recebe {', '.join(['assunto', *campo, *de_uma_pessoa])}")
         try:
-            return {"respostas": respostas_guardadas.ler(con, argumentos["chaves"])} if campo == "chaves" else respostas_guardadas.guardar(con, argumentos["respostas"])
+            if not campo:
+                return (respostas_guardadas.contar if op.endswith(".contar") else respostas_guardadas.esquecer)(con, argumentos["assunto"])
+            quem = acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1)) if "usuario_id" in argumentos else None
+            if quem is None and "usuario_id" in argumentos:      # quem não existe ou está bloqueado não passa por programa
+                raise EventoInvalido("nenhum usuario que possa usar o sistema tem este usuario_id")
+            de_quem = {"prefeitura": quem.prefeitura_id if quem else None}      # a prefeitura sai do cadastro de quem pede, e nunca do que a tela manda
+            if op.endswith(".ler"):
+                prontas, com_outra = respostas_guardadas.ler_ou_pegar_a_vez(con, argumentos["assunto"], argumentos["chaves"], **de_quem)
+                return {"respostas": prontas, "com_outra_pessoa": com_outra}
+            if op.endswith(".soltar"):
+                return respostas_guardadas.soltar(con, argumentos["assunto"], argumentos["chaves"], **de_quem)
+            return respostas_guardadas.guardar(con, argumentos["assunto"], argumentos["respostas"], **de_quem)
         except respostas_guardadas.EntradaInvalida as erro:
             raise EventoInvalido(str(erro)) from None
     if op.startswith("vetor_de_sentido."):
@@ -1456,7 +1496,7 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             guardados = item_ja_escolhido.ler(con, textos, _prefeitura_das_respostas(con, argumentos)) if "usuario_id" in argumentos else {}
             return {"encaixes": [{"texto": t.strip(), "item": g["itens"][0], "alternativas": g["itens"][1:], "palavras": [], "a_vista": g["a_vista"], "medida": g["medida"]} if (g := guardados.get(t))
                                  else encaixe_no_catalogo.encaixar(con, t.strip()) for t in textos]}
-    if op == "pedido.guardado":      # a escolha ao vivo pergunta antes de chamar o modelo
+    if op == "pedido.guardado":      # só a tela de antes do lote 37 a chama, no minuto entre a troca das duas funções. A de agora lê pela porta única
         if set(argumentos) != {"usuario_id", "texto"} or not isinstance(argumentos["texto"], str) or not 1 <= len(argumentos["texto"].strip()) <= 500:
             raise EventoInvalido("pedido.guardado recebe usuario_id e texto, de 1 a 500 caracteres")
         return {"guardado": argumentos["texto"] in item_ja_escolhido.ler(con, [argumentos["texto"]], _prefeitura_das_respostas(con, argumentos))}

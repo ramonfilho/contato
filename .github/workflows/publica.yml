@@ -13,7 +13,8 @@
 #      A imagem das fontes (alvo fontes) só é montada quando muda um arquivo de que ela depende: a etiqueta dela é
 #      o resumo desses arquivos (scripts/aws/etiqueta_fontes.py), e a etiqueta que já está no ECR não é montada.
 #   3b. A pasta infra/github (o papel desta publicação, a política dos agentes e os tetos) passa por plano, trava e
-#      apply, antes da carga. O papel só muda a própria política e a dos agentes, por baixo do teto.
+#      apply, antes da carga. O papel só muda a própria política e a dos agentes, por baixo do teto. Em seguida a
+#      publicação espera a permissão nova valer, e só então segue para a carga.
 #   4. terraform plan na pasta carga_mapa/terraform, com o estado no bucket do S3.
 #   5. A trava (scripts/aws/trava_destruicao.py) lê o plano e para tudo quando ele destrói algum recurso. Desde
 #      21/12/2026 o apagamento declarado no apagamentos_declarados.toml da pasta do plano passa, e recurso que guarda
@@ -278,6 +279,25 @@ jobs:
       - name: apply do vínculo e das permissões (o mesmo plano que a trava leu)
         working-directory: infra/github
         run: terraform apply -input=false -lock-timeout=120s plano.tfplan
+
+      # A permissão que acabou de entrar leva alguns segundos para valer em toda a AWS. Em 22/12/2026 duas permissões foram usadas 23 e 30 segundos depois de dadas, sem erro.
+      # O passo pergunta com o limite de cópias (lambda:PutFunctionConcurrency) por uma função que não existe. A resposta "não existe" quer dizer que a permissão vale, e nada
+      # muda na nuvem. Se ela não valer em 3 minutos, a publicação para aqui, antes de trocar qualquer função, em vez de parar no meio do apply da carga.
+      - name: a permissão nova já vale (nenhuma função foi trocada até aqui)
+        shell: bash
+        run: |
+          for vez in $(seq 1 36); do
+            resposta="$(aws lambda put-function-concurrency --function-name "${PREFIXO}-so-para-perguntar" --reserved-concurrent-executions 1 2>&1 || true)"
+            case "$resposta" in
+              *ResourceNotFoundException*)
+                echo "a permissão vale (pergunta ${vez})"
+                exit 0
+                ;;
+              *) sleep 5 ;;      # negada, credencial vencida ou rede caída: nenhuma delas diz que a permissão vale
+            esac
+          done
+          echo "::error::o papel da publicação ainda não pode limitar as cópias de uma função (lambda:PutFunctionConcurrency). Nenhuma função foi trocada. Rode esta publicação outra vez."
+          exit 1
 
       - name: terraform init (estado no bucket do S3)
         working-directory: carga_mapa/terraform

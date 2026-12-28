@@ -1,12 +1,18 @@
 """Quando o sistema não responde, a tela mostra que está abrindo, pergunta sozinha e volta sem pedir nada à pessoa (Ramon, 23/12/2026: "Um aviso de
-tente novamente é inaceitável"). O navegador (tela.js) foi conferido à parte, no Chromium sem janela."""
+tente novamente é inaceitável"). O envio que cai fica guardado na página, que o manda de novo sozinha. O navegador (tela.js) está em tests/test_pacote_no_navegador.py,
+nos motores do Safari e do Chrome, e a gravação que acontece uma vez só, em tests/test_envio_unico.py."""
 from __future__ import annotations
 
+import html
+import json
 import re
+import time
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 
+from contato import nuvem
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from tests.test_tela_do_piloto import BASE, SEGREDO, pedido
@@ -50,12 +56,85 @@ def test_a_pagina_que_volta_nao_pergunta_pela_busca_inteira(fora):
     ("/compras-parecidas", {"processo": "5", "tipo": "edital", "forma": "<x>", "acao": "escolher"}, "/compras-parecidas?processo=5&amp;tipo=edital",
      "/compras-parecidas?processo=5&amp;tipo=edital", True),
     ("/entrar", {"email": "a@b.invalid", "senha": "x"}, "/entrar", "/no-ar", False)])
-def test_o_envio_que_cai_nao_e_refeito_e_leva_ao_que_ficou_gravado(fora, monkeypatch, rota, campos, volta, verifica, envio):
+def test_o_envio_sem_numero_nao_e_refeito_e_leva_ao_que_ficou_gravado(fora, monkeypatch, rota, campos, volta, verifica, envio):
+    """Sem o número (a página sem JavaScript) o banco não reconheceria o envio repetido."""
     monkeypatch.setattr(tela, "_envio_do_proprio_site", lambda evento: True)
     r = tela.handler(pedido(rota, "POST", campos, fora))
     b = _bloco(r["body"])
     assert r["statusCode"] == 503 and (b["volta"], b["verifica"]) == (BASE + volta, BASE + verifica)
     assert (visual.ENVIO_SEM_CONFIRMACAO in r["body"]) is envio and not PEDE.search(r["body"])
+
+
+NUMERO = "3f1c9a52-7b0e-4f6d-9c1a-aa0000000001"
+
+
+def _guardados(corpo):
+    return [(html.unescape(k), html.unescape(v)) for k, v in re.findall(r'<input type="hidden" name="([^"]*)" value="([^"]*)">', corpo)]
+
+
+@pytest.mark.parametrize(("rota", "campos"), [
+    ("/compra", {"processo": "5", "acao": "devolveu", "motivo": 'linha 1\r\nlinha "2" <b>', "ui_envio": NUMERO}), ("/pedido", {"acao": "abrir", "t_1": "bola", "pagina": "p1"}),
+    ("/documento", {"processo": "5", "acao": "corrigir", "texto_da_parte": "ç" * 60_000, "ui_envio": NUMERO}), ("/compras-parecidas", {"processo": "5", "acao": "escolher", "ui_envio": NUMERO})])
+def test_o_envio_que_cai_fica_guardado_na_pagina_com_todos_os_campos(fora, rota, campos):
+    r = tela.handler(pedido(rota, "POST", campos, fora))
+    b = _bloco(r["body"])
+    limpos = tela._campos(urlencode(campos))          # os mesmos campos que a tela leu, já limpos
+    assert set(limpos) == set(campos) and r["statusCode"] == 503 and _guardados(r["body"]) == [*limpos.items(), ("reenvio", "1")] and f'<form id="reenvio" method="post" action="{BASE}{rota}"' in r["body"]
+    assert b["verifica"] == f"{BASE}/no-ar" and b["fora"] == visual.ENVIO_COM_O_SISTEMA_FORA and visual.ENVIO_GUARDADO in r["body"] and not PEDE.search(r["body"])
+    assert 'http-equiv="refresh"' not in r["body"] and '<noscript><button class="br-button primary" type="submit">Enviar</button></noscript>' in r["body"]      # sem JavaScript, a página não troca sozinha
+
+
+def test_a_senha_e_o_arquivo_nao_voltam_em_pagina_nenhuma(fora):
+    r = tela.handler(pedido("/usuarios", "POST", {"nome": "Ana", "senha": "senha-digitada", "ui_envio": NUMERO}, fora))
+    assert r["statusCode"] == 503 and "senha-digitada" not in r["body"] and _guardados(r["body"]) == []
+    com_arquivo = {**pedido("/precos", "POST", None, fora), "headers": {"content-type": "multipart/form-data; boundary=x"},
+                   "body": f'--x\r\nContent-Disposition: form-data; name="ui_envio"\r\n\r\n{NUMERO}\r\n--x--\r\n'}
+    r = tela.handler(com_arquivo)
+    assert r["statusCode"] == 503 and _guardados(r["body"]) == [] and tela._numero_do_envio(com_arquivo) == NUMERO
+
+
+def test_sem_vaga_a_pagina_espera_sem_contar_e_com_o_sistema_de_pe_ela_para_na_terceira(fora, monkeypatch):
+    """Sem vaga nada rodou, e a página espera o tempo que for. O envio que cai com o sistema de pé pode cair sempre, e a página não insiste sem fim."""
+    campos = {"processo": "5", "acao": "devolveu", "ui_envio": NUMERO}
+    junto = {"headers": {"x-requested-with": "interface"}}
+    for vezes, guarda in ((0, True), (2, True), (3, False)):
+        r = tela.handler(pedido("/compra", "POST", {**campos, "reenvio": str(vezes)}, fora))
+        assert dict(_guardados(r["body"])).get("reenvio") == (str(vezes + 1) if guarda else None)
+        r = tela.handler({**pedido("/usuarios", "POST", {**campos, "reenvio": str(vezes)}, fora), **junto})
+        assert r["statusCode"] == 503 and json.loads(r["body"]) == {"aviso": visual.SAI_SOZINHO if guarda else visual.NAO_CONFIRMOU} and not PEDE.search(r["body"])
+
+    def cheio(op, argumentos, leitura_s=None):
+        raise tela.SemVaga("HTTP 429: todas as copias ocupadas")
+    monkeypatch.setattr(tela, "_fonte_do_container", lambda funcao: tela.Fonte(cheio))
+    r = tela.handler(pedido("/compra", "POST", {**campos, "reenvio": "3"}, fora))
+    assert dict(_guardados(r["body"]))["reenvio"] == "3"
+    assert json.loads(tela.handler({**pedido("/usuarios", "POST", {**campos, "reenvio": "9"}, fora), **junto})["body"]) == {"aviso": visual.SAI_SOZINHO}
+
+
+def test_a_falta_de_vaga_se_distingue_da_queda(monkeypatch):
+    """O 429 da nuvem e a conexão recusada pelo teto do banco dizem que a operação não rodou."""
+    for resposta, classe in ((nuvem.FuncaoCheia("429"), tela.SemVaga), (nuvem.NuvemErro("a conexão caiu"), tela.FonteIndisponivel),
+                             ({"ok": False, "erro": "FATAL: too many connections for role"}, tela.SemVaga), ({"ok": False, "erro": "outra coisa"}, tela.FonteIndisponivel)):
+        def invocar(funcao, evento, resposta=resposta, **_):
+            if isinstance(resposta, Exception):
+                raise resposta
+            return resposta
+        monkeypatch.setattr(nuvem, "invocar", invocar)
+        nuvem.esperar_vaga_ate(time.monotonic())
+        with pytest.raises(tela.FonteIndisponivel) as pego:
+            tela.fonte_pela_lambda("f")._chamar("ping", {})
+        assert type(pego.value) is classe
+    nuvem.esperar_vaga_ate(None)
+
+
+def test_o_numero_de_um_envio_nunca_vai_na_gravacao_do_seguinte(monkeypatch):
+    """A mesma cópia atende uma pessoa depois da outra."""
+    vistos = []
+    fonte = tela.Fonte(lambda op, argumentos: vistos.append((op, argumentos.get("envio"))) or {"feito": True})
+    for numero in (NUMERO, None):
+        fonte.comecar(numero)
+        fonte.andar(1, 5, "pedido", "enviou", "secretaria"), fonte.compra(1, 5)
+    assert vistos == [("compra.andar", NUMERO), ("compra.ler", None), ("compra.andar", None), ("compra.ler", None)]
 
 
 def test_no_ar_responde_so_quando_o_banco_responde(fora, monkeypatch):

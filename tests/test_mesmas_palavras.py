@@ -5,14 +5,14 @@ import unicodedata
 
 import pytest
 
-from contato import base_de_leitura, compras_para_escolher as escolher, db, respostas_guardadas
+from contato import acesso_do_piloto as acesso, base_de_leitura, compras_para_escolher as escolher, db, respostas_guardadas
 from contato import entrega_do_edital_de_fora as entrega
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_compras_parecidas as pagina
 from contato import tela_do_piloto as tela
 from contato import vetor_de_sentido as sentido
 from contato.lambdas import compras_banco
-from contato.mesmas_palavras import ACENTOS, CERTAS, SEM_TROCA, chave_da_resposta, mesmas_palavras, para_o_modelo
+from contato.mesmas_palavras import ACENTOS, CERTAS, SEM_TROCA, mesmas_palavras, para_o_modelo
 from scripts.acentos_da_base import acentos
 
 # Só o acento separa estas palavras. Até 27/12/2026 "macas hospitalares" ia ao modelo como "maçãs hospitalares", e a faca, como "faça".
@@ -91,19 +91,6 @@ def test_os_modelos_recebem_o_mesmo_texto_e_o_objeto_da_compra_vai_como_esta():
     assert juiz.chave_da_relacao("oxigênio", "Cateter") != juiz.chave_da_relacao("oxigênio", "Máscara")
 
 
-def test_a_primeira_resposta_vale_ate_vencer(con):
-    executar = lambda op, **a: compras_banco.executar(con, f"respostas_guardadas.{op}", a)  # noqa: E731
-    x, y = "a" * 64, "b" * 64
-    assert executar("ler", chaves=[x, y]) == {"respostas": {}}
-    assert executar("guardar", respostas={x: {"escolha": A}}) == {"guardadas": 1} and executar("guardar", respostas={x: {"escolha": B}}) == {"guardadas": 0}
-    assert executar("ler", chaves=[x, y]) == {"respostas": {x: {"escolha": A}}}
-    con.execute("UPDATE resposta_guardada_do_modelo SET guardada_em = now() - make_interval(days => %s)", (respostas_guardadas.VALE_POR_DIAS,))
-    assert executar("ler", chaves=[x]) == {"respostas": {}} and executar("guardar", respostas={x: {"escolha": B}}) == {"guardadas": 1}
-    for op, ruim in (("ler", {"chaves": []}), ("ler", {"chaves": ["curta"]}), ("ler", {"chaves": [x] * 21}), ("guardar", {"respostas": {x: {"t": "z" * 5000}}})):
-        with pytest.raises(compras_banco.EventoInvalido):
-            executar(op, **ruim)
-
-
 def _banco(con, listas):
     """O banco de verdade só para as respostas. As candidatas são as de `listas`, e a chave é a da função."""
     def chamar(op, argumentos, leitura_s=None):
@@ -114,8 +101,8 @@ def _banco(con, listas):
         if op == "compras_para_escolher.cartoes":
             return {"candidatas": argumentos["candidatas"]}
         lista = [{"chave_compra": c, "objeto": c, "objeto_para_o_juiz": c, "linhas_da_mesma_compra": [c], "mesma_secretaria": False} for c in listas[0]]
-        chave = chave_da_resposta("escolha", argumentos["pergunta"], para_o_modelo(argumentos["objeto"]), listas[0])
-        return {"candidatas": lista, "chave_da_resposta": chave, "resposta_guardada": respostas_guardadas.ler(con, [chave]).get(chave)}
+        chave = respostas_guardadas.chave_da_pergunta("compra_parecida", argumentos["objeto"], listas[0], versao=argumentos["pergunta"])
+        return {"candidatas": lista, "chave_da_resposta": chave, "resposta_guardada": respostas_guardadas.ler(con, "compra_parecida", [chave], prefeitura=1).get(chave)}
     return chamar
 
 
@@ -123,8 +110,8 @@ def test_o_modelo_que_muda_de_ideia_responde_uma_vez_so_as_mesmas_palavras(con):
     listas, vez = [[A, B]], itertools.count()
     respostas = [{"escolha": A}, {"escolha": None, "parecida": B}, {"escolha": None}]
     banco = _banco(con, listas)
-    guardar = lambda r: banco("respostas_guardadas.guardar", {"respostas": r})  # noqa: E731
-    busca = lambda f: pagina.listar(banco, 1, tipo="edital", objeto=f, vetor=lambda _: (None, {}), julgar=lambda o, c: respostas[next(vez) % 3], guardar=guardar)  # noqa: E731
+    guarda = type("Guarda", (), {"guardar": lambda _, assunto, r: respostas_guardadas.guardar(con, assunto, r, prefeitura=1), "soltar": lambda *_: None})()
+    busca = lambda f: pagina.listar(banco, 1, tipo="edital", objeto=f, vetor=lambda _: (None, {}), julgar=lambda o, c: respostas[next(vez) % 3], guarda=guarda)  # noqa: E731
     vistas = [busca(f) for f in FORMAS]
     assert next(vez) == 1 and {(v["sugerida"], v["modelo_disse"], tuple(c["chave_compra"] for c in v["compras"])) for v in vistas} == {(A, "escolheu", (A, B))}
     assert "resposta_guardada" not in vistas[0]["medida"] and all(v["medida"]["resposta_guardada"] for v in vistas[1:])
@@ -136,7 +123,7 @@ def test_a_falha_do_modelo_nao_fica_guardada(con):
     def caiu(_o, _c):
         raise juiz.ErroDoJuiz("fora do ar")
     guardadas = []
-    r = pagina.listar(_banco(con, [[A]]), 1, tipo="edital", objeto="oxigênio", vetor=None, julgar=caiu, guardar=guardadas.append)
+    r = pagina.listar(_banco(con, [[A]]), 1, tipo="edital", objeto="oxigênio", vetor=None, julgar=caiu, guarda=type("G", (), {"guardar": lambda *a: guardadas.append(a), "soltar": lambda *_: None})())
     assert r["modelo_disse"] == "falhou" and guardadas == []
 
 
@@ -154,14 +141,16 @@ def test_o_banco_da_a_mesma_chave_as_mesmas_palavras_e_outra_a_outra_pergunta(co
 
 
 def test_a_etiqueta_guardada_nao_e_perguntada_de_novo(con, monkeypatch):
+    acesso.semear_cadastro(con, acesso.carregar_cadastro())          # a função do banco só guarda para quem está no cadastro
+    quem = acesso.criar_usuario(con, prefeitura="contagem", email="central@teste.invalid", nome="Central", papel="central", senha_clara="c" * 20)
     segredo, perguntadas = "s" * 40, []
     fonte = tela.Fonte(lambda op, a, leitura_s=None: compras_banco.executar(con, op, a), disparar=lambda op, a: compras_banco.executar(con, op, a))
     monkeypatch.setattr(tela, "dizer_as_relacoes", lambda o, c: perguntadas.append(o) or {
         "relacao": {x["chave"]: "parecida" if len(perguntadas) == 1 else "nenhuma" for x in c}, "custo_usd": 0, "ms": 1})
 
     def etiqueta(texto):
-        lista = pagina.selar(segredo, {"u": 1, "x": texto, "q": [[A, "Cateter"]], "m": "escolheu"})
-        return json.loads(pagina._relacoes(tela, {"lista": lista}, fonte, 1, segredo)["body"])
+        lista = pagina.selar(segredo, {"u": quem, "x": texto, "q": [[A, "Cateter"]], "m": "escolheu"})
+        return json.loads(pagina._relacoes(tela, {"lista": lista}, fonte, quem, segredo)["body"])
     assert [etiqueta(f) for f in FORMAS] == [{A: "parecida"}] * len(FORMAS) and len(perguntadas) == 1
 
 
@@ -177,14 +166,17 @@ class _Deposito:
     def guardar_resposta(self, nome, resposta):
         self.guardadas[nome] = resposta
 
+    pegar_a_vez_da_resposta = staticmethod(lambda vez, segundos: "livre")
+    soltar_a_vez_da_resposta = staticmethod(lambda vez: None)
+
 
 def test_as_compras_de_outros_orgaos_sao_as_mesmas_para_as_mesmas_palavras(monkeypatch):
     buscas, deposito, situacao = [], _Deposito(), ["encontradas"]
     monkeypatch.setattr(entrega, "sugerir", lambda objeto, *a, **k: buscas.append(objeto) or {
         "situacao": situacao[0], "compras": [{"chave": str(len(buscas))}], "custo_do_modelo_usd": 0.01})
     monkeypatch.setattr(entrega, "PROCURA_PADRAO", None)
-    pede = lambda **e: entrega.sugerir_ou_repetir({"op": entrega.OP_SUGERIR, **e}, e.get("documento", "edital"), deposito)  # noqa: E731
-    vistas = [pede(objeto=f, nomes=[f"nome {n}"]) for n, f in enumerate(FORMAS)]          # os nomes mudam a cada vez, e a resposta não
+    pede = lambda **e: entrega.sugerir_ou_repetir({"op": entrega.OP_SUGERIR, "prefeitura": "contagem", **e}, e.get("documento", "edital"), deposito)  # noqa: E731
+    vistas = [pede(objeto=f, nomes=[f"nome {n}"], nomes_do_modelo=True) for n, f in enumerate(FORMAS)]          # os nomes mudam a cada vez, e a resposta não
     assert len(buscas) == 1 and all(v["compras"] == [{"chave": "1"}] for v in vistas) and vistas[1]["de_onde"] == "resposta_guardada"
     for outro in ({"documento": "estudo_tecnico"}, {"forma": "dispensa"}, {"prova": True}):
         pede(objeto=FORMAS[0], **outro)
