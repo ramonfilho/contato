@@ -134,6 +134,7 @@ def test_a_resposta_do_modelo_nao_tira_o_botao_de_debaixo_do_mouse(navegador, la
     antes = onde()
     solto["rota"].fulfill(status=200, content_type="text/html; charset=utf-8", body=respostas)
     p.locator("[data-estado]", has_text="estão prontos").wait_for()
+    p.evaluate("() => new Promise(f => requestAnimationFrame(() => requestAnimationFrame(f)))")      # o acerto do lugar termina no quadro seguinte à troca, antes de a pessoa ver
     assert onde() == antes and "três compras parecidas" in p.inner_text("[data-assunto=plano]")
 
 
