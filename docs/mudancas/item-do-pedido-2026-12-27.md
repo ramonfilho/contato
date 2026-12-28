@@ -13,6 +13,11 @@ no mesmo banco nunca dividem a resposta de um texto digitado, nem a lista do que
 **A linha que recebe a escolha, no navegador.** `tests/test_pedido_no_navegador.py` prova nos motores do Safari e do Chrome que a sugestão da busca fica na tela enquanto o modelo pensa, que a escolha
 dele entra no lugar dela, e que o item trocado pela pessoa fica, antes e depois de a escolha chegar, até o pedido gravado.
 
+**A escolha da pessoa sempre vence.** A troca se perdia quando a linha era consultada de novo e o item não estava na lista da busca, porque só o modelo o tinha achado. Agora a página manda, com o item, o
+texto de que ele saiu, e o servidor o mantém quando o texto é o mesmo. Vale quando ela volta à página, quando o texto muda e volta, quando a procura por outro nome não acha nada e quando a consulta não
+responde (o item guardado aparece no Abrir pedido, antes de gravar). A resposta que chega depois também não troca o que ela escolheu, nem quando ela clicou no item que já estava, nem quando ela escolheu
+na lista com uma procura ainda correndo.
+
 **Texto pensado antes.** `scripts/pensa_os_itens.py` roda no Mac, pela assinatura, e pensa até o fim cada texto que a prefeitura já comprou. São duas leituras, e uma terceira quando elas discordam, e aí a
 linha mostra as três opções. Em 98 textos de Contagem: 10,3 s por texto no meio, 15,9 s em 90%, 22,6 s no pior, com 3 ao mesmo tempo, e 31 com dúvida. São 6.394 textos diferentes nos contratos do município (7 horas).
 

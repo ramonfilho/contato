@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import time
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 from contato import compras_para_escolher as escolher
+from contato import fornecedores_na_tela as fornecedores
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from tests.test_compras_para_escolher import TR, _de_fora, _mostradas, compras, con, processo, site, usuarios  # noqa: F401 - as fixtures da página
@@ -92,7 +94,7 @@ class Pagina:
         r = tela.tratar({"rawPath": partes.path, "rawQueryString": partes.query, "body": corpo, "requestContext": {"http": {"method": rota.request.method}},
                          "cookies": [f"{tela.COOKIE}={self.site.sessao}"]}, self.site.fonte, SEGREDO, BASE)
         if r["statusCode"] == 303:      # o navegador seguiria o endereço pela rede, fora do teste
-            rota.fulfill(status=200, content_type="text/html", body=f"<p>vai para {r['headers']['location']}</p>")
+            rota.fulfill(status=200, content_type="text/html", body=f"<style>@view-transition{{navigation:auto}}</style><p>vai para {r['headers']['location']}</p>")      # com a regra da troca de página, como toda tela do sistema
             return
         dados = base64.b64decode(r["body"]) if r.get("isBase64Encoded") else r["body"].encode()
         rota.fulfill(status=r["statusCode"], headers=r["headers"], body=dados)
@@ -144,7 +146,7 @@ def pagina(navegador, site, monkeypatch, compras):  # noqa: F811
     p = Pagina(navegador, site, monkeypatch)
     site.juiz(compras["leite"])
     yield p
-    assert [e for e in p.erros if e != "Transition was skipped"] == []      # a troca de página com movimento, que o goto do teste corta
+    assert p.erros == []
     texto = p.pg.inner_text("body").lower()
     assert "de novo" not in texto.replace("procurar de novo", "") and "erro" not in texto.split()
 
@@ -232,7 +234,7 @@ def test_sem_resposta_em_20_segundos_o_botao_acende_e_o_sistema_segue_procurando
     assert botao.is_enabled() and not pagina.esperando and len(pagina.buscas) == antes + 1 and _recado(pagina) == parecidas.CONTINUA_PROCURANDO
     if caso == "não responde mais":
         pagina.passar(21)
-        assert _recado(pagina) == parecidas.PAROU_DE_PROCURAR and botao.is_enabled() and not pagina.esperando
+        assert _recado(pagina) == f"{parecidas.PAROU_DE_PROCURAR} {parecidas.SEGUE_COM_A_LISTA}" and botao.is_enabled() and not pagina.esperando
         return
     if caso == "a pessoa já marcou uma":
         pagina.pg.locator("#lista li.compra label").nth(1).click()
@@ -417,9 +419,12 @@ def test_a_espera_dos_outros_orgaos_muda_de_frase_com_o_tempo(pagina, processo, 
     if fim == "responde":
         pagina.entregar(pagina.presas[0])
         playwright.expect(pagina.pg.locator("#de-fora li.compra")).to_have_count(3)
-    else:                                                                   # sem resposta volta o botão, e a busca seguinte recomeça da primeira frase
+    else:                                                                   # depois de insistir sozinho volta o botão, e a busca seguinte recomeça da primeira frase
+        pagina.regra_de_fora = lambda campos: "cai"
         pagina.presas[0].fulfill(status=502, body="")
+        pagina.passar(5)
         playwright.expect(espera).to_be_hidden()
+        pagina.regra_de_fora = lambda campos: "segura"
         pagina.pg.click("#de-fora button")
         assert espera.inner_text() == parecidas.ESPERA_DE_FORA
         pagina.passar(4)
@@ -864,6 +869,57 @@ def test_antes_de_o_tela_js_rodar_o_lugar_ja_esta_guardado_e_sem_ele_o_botao_vol
     playwright.expect(pagina.pg.locator("#de-fora li.compra")).to_have_count(3)
 
 
+def test_quando_os_outros_orgaos_nao_respondem_o_sistema_insiste_e_diz_ali_mesmo_o_que_houve(pagina, processo):  # noqa: F811
+    """27/12/2026: a busca de fora caía uma vez só, e a espera virava o botão sem dizer nada. Agora o sistema pede de novo sozinho, e só depois de esgotar a frase sai no lugar dela."""
+    _de_fora_com(pagina.site, *TRES)
+    pagina.regra_de_fora = lambda campos: "cai"
+    pagina.abrir(processo)
+    recado, botao = pagina.pg.locator("#de-fora .recado-da-busca"), pagina.pg.locator("#de-fora > button")
+    pagina.passar(9)
+    assert pagina.acoes.count("de_fora") >= 3 and recado.count() == 0 and not botao.is_visible()      # enquanto insiste, só a espera
+    pagina.passar(12)
+    playwright.expect(recado).to_have_text(parecidas.FORA_SEM_RESPOSTA)
+    assert "de novo" not in recado.inner_text() and botao.is_visible() and pagina.erros == []
+    pagina.pg.locator("section:has(#h-perto) li.compra:nth-child(2) label").click()                   # o resto da página segue igual
+    assert pagina.pg.locator("section:has(#h-perto) li.compra:nth-child(2) input[name=escolha]").is_checked()
+    pagina.regra_de_fora = lambda campos: "responde"
+    botao.click()
+    playwright.expect(pagina.pg.locator("#de-fora li.compra")).to_have_count(3)
+    assert recado.count() == 0
+
+
+def test_os_contratos_de_outros_orgaos_que_nao_chegam_dizem_isso_no_lugar_deles(pagina, processo):  # noqa: F811
+    """27/12/2026, em Fornecedores: a espera sumia e ficava só o botão. Quando a pessoa abre a empresa outra vez, o sistema pede sozinho, e o pedaço entra."""
+    pagina.abrir(processo)
+    html = pagina.pg.evaluate("fetch(location.href).then(r => r.text())")
+    empresa = f'<details id="empresa"><summary>Empresa</summary><p>Contratos da prefeitura</p>{fornecedores._lugar_dos_outros({"cnpj": "1"}, BASE)}</details>'
+    no_ar = []
+    pagina.pg.route(re.compile(r"/fornecedores\?teste$"), lambda r: r.fulfill(content_type="text/html; charset=utf-8", body=re.sub(r"(<main[^>]*>)", lambda m: m[1] + empresa, html, count=1)))
+    pagina.pg.route(re.compile(r"/fornecedores\?empresa=1"), lambda r: r.fulfill(content_type="text/html", body='<div class="outros-orgaos"><p>Contrato de Betim</p></div>') if no_ar
+                    else r.fulfill(status=503, body=""))
+    pagina.pg.goto(f"{RAIZ}{BASE}/fornecedores?teste")
+    lugar, abre = pagina.pg.locator("#empresa .outros-orgaos"), pagina.pg.locator("#empresa > summary")
+    abre.click()
+    pagina.passar(6)
+    assert lugar.locator(".espera").is_visible() and lugar.locator(".recado-da-busca").count() == 0
+    pagina.passar(15)
+    playwright.expect(lugar.locator(".recado-da-busca")).to_have_text(fornecedores.OUTROS_SEM_RESPOSTA)
+    assert lugar.locator("a").is_visible() and not lugar.locator(".espera").is_visible() and pagina.erros == []
+    no_ar.append(1)
+    abre.click(), abre.click()
+    playwright.expect(lugar).to_have_text("Contrato de Betim")
+
+
+def test_a_busca_de_fora_que_cai_duas_vezes_e_volta_entra_sozinha(pagina, processo):  # noqa: F811
+    _de_fora_com(pagina.site, *TRES)
+    vezes = []
+    pagina.regra_de_fora = lambda campos: "responde" if len(vezes) >= 2 else vezes.append(1) or "cai"
+    pagina.abrir(processo)
+    pagina.passar(5)
+    playwright.expect(pagina.pg.locator("#de-fora li.compra")).to_have_count(3)
+    assert pagina.pg.locator(".recado-da-busca").count() == 0
+
+
 @pytest.mark.parametrize("resposta", ["nenhuma_compra", "a_busca_caiu", "so_as_mais_proximas"])
 def test_o_que_esta_debaixo_do_mouse_fica_ali_quando_a_busca_nao_traz_os_tres(pagina, processo, resposta):  # noqa: F811
     """Sem os cartões, o lugar guardado some, e a página rola o mesmo tanto."""
@@ -879,8 +935,11 @@ def test_o_que_esta_debaixo_do_mouse_fica_ali_quando_a_busca_nao_traz_os_tres(pa
     x, y = caixa["x"] + 40, caixa["y"] + caixa["height"] / 2
     pagina.pg.mouse.move(x, y)
     if resposta == "a_busca_caiu":
+        pagina.regra_de_fora = lambda campos: "cai"
         pagina.presas[0].fulfill(status=502, body="")
+        pagina.passar(21)
         playwright.expect(pagina.pg.locator("#de-fora button[type=submit]")).to_be_visible()
+        playwright.expect(pagina.pg.locator("#de-fora .recado-da-busca")).to_have_text(parecidas.FORA_SEM_RESPOSTA)
     else:
         pagina.entregar(pagina.presas[0])
         playwright.expect(pagina.pg.locator("section#de-fora")).to_be_visible()
@@ -1057,6 +1116,10 @@ def test_a_escolha_no_mesmo_instante_da_selecao_e_da_pessoa(de_fora, largura, qu
     de_fora.pg.set_viewport_size({"width": largura, "height": 900})
     de_fora.outras["conferir"] = lambda campos: "segura"
     de_fora.passar(1.5)
+    for _ in range(60):                                                                          # na máquina lenta do GitHub a pergunta demora a sair da página
+        if de_fora.presas:
+            break
+        de_fora.pg.wait_for_timeout(50)
     assert len(de_fora.presas) == 1
     de_fora.site.documentos = {A: True, B: False, C: False}
     terceira = de_fora.pg.locator("#de-fora li.compra:visible label").nth(2)
@@ -1107,7 +1170,7 @@ def test_recarregar_voltar_e_duas_abas(navegador, de_fora, processo, monkeypatch
     assert [m for _, m, _ in _na_tela(outra)] == [False, True, False]
     de_fora.pg.locator("#de-fora li.compra:visible label").nth(2).click()
     assert _gravada(de_fora)["chave_compra"] == C
-    assert _gravada(outra)["chave_compra"] == C and set(outra.erros) <= {"Transition was skipped"}                          # quem não mexeu na segunda não desfaz a escolha da primeira
+    assert _gravada(outra)["chave_compra"] == C and outra.erros == []                          # quem não mexeu na segunda não desfaz a escolha da primeira
     de_fora.pg.go_back()                                                                         # o Voltar do navegador traz a escolha feita, e não uma seleção nova
     de_fora.passar(5)
     assert "Compra escolhida como modelo." in de_fora.pg.inner_text("#lista") and _na_tela(de_fora) == []

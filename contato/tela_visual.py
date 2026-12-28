@@ -17,7 +17,10 @@ senha, escolha por digitação na lista de 12 opções ou mais, aviso de interne
 - Dia: `_campo_data(id, nome, rotulo, iso)` na tela e `tela_do_piloto._data` na rota. Regra própria de um campo: `data-erro="frase"`, com a regra no tela.js.
 - Voltar para a lista na mesma página e altura: `data-ui-voltar` no link. A trilha já faz isso. Baixar arquivo: `data-ui-baixa`, com a frase da chegada em `data-aviso`.
 - Ação sem volta: `data-ui-pergunta="Excluir?"`, `data-texto` e `data-sim` no botão. Lista que tem código próprio: `data-ui-nativo` no select.
-Páginas numeradas, filtro, ordem e lista vazia vêm no pacote B.
+- Lista que cabe na página (até umas 500 linhas): `<table id="nome" data-ui-tabela data-busca="Procurar ...">` com `<caption>`. `data-ui-filtro` no th vira filtro com a conta de cada
+  opção, `data-ui-fixa` tira a ordem da coluna, e `data-valor` no td é o que vale na conta.
+- Lista que o servidor corta: `barra_de_filtros`, `escolha_do_filtro`, `rodape_da_lista` e `tela_do_piloto._por_pagina`, como em `tela_da_compra.pagina_das_compras`. O filtro fica no endereço.
+- Lista vazia: `estado_vazio(título, frase, botão do próximo passo)`, com um texto para a que nunca teve nada e outro para o filtro que não achou.
 """
 from __future__ import annotations
 
@@ -312,11 +315,12 @@ COMO_PROCURAR = "Escreva outro nome para procurar na lista oficial do governo. O
 ITEM_TROCADO = "Item trocado. O texto do seu pedido não mudou."
 MESMO_ITEM = "A procura trouxe este mesmo item. Veja os outros na lista."
 TROCA_SEM_ITEM = "Não achamos “{}” na lista oficial do governo. O item de antes continua."
-TROCA_SEM_RESPOSTA = "A troca aparece quando você clicar em Abrir pedido."
+# depois de três tentativas sozinho, o sistema diz ali mesmo o que houve e o que ficou guardado, sem pedir nada à pessoa (27/12/2026)
+TROCA_SEM_RESPOSTA = "O catálogo não respondeu em 3 tentativas. A troca segue junto com o pedido, e aparece quando você clicar em Abrir pedido."
 PEDIDO_COM_CPF = ("Este pedido tem um CPF. Tire o número antes de continuar.", "Você pode seguir mesmo assim.")      # Decisão 264
 LINHA_COM_CPF = "Esta linha tem um CPF."
 ESPERA_DA_LINHA = "Procurando o item no catálogo."
-LINHA_SEM_RESPOSTA = "O item desta linha aparece quando você clicar em Abrir pedido."
+LINHA_SEM_RESPOSTA = "O catálogo não respondeu em 3 tentativas. O seu texto está guardado, e o item aparece quando você clicar em Abrir pedido."
 ESPERA_DO_PEDIDO = "Estamos terminando de achar os itens. Nada foi gravado ainda."
 PROCURANDO_O_ITEM = "Procurando o item"      # no botão Abrir pedido, enquanto uma linha espera o item
 CONFIRA_O_PEDIDO = "Confira o item que acabou de aparecer e clique em Abrir pedido."
@@ -421,7 +425,7 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
             '<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="abrir">Abrir pedido</button>'
             '<noscript><button class="br-button secondary" type="submit" name="acao" value="encaixar" formnovalidate>Encontrar no catálogo</button></noscript></div></form>')
     corpo = ('<div class="titulo-pagina"><h1>Novo pedido</h1></div>\n'
-             '<p class="sub">O pedido aberto aparece em Processos de compra.</p>\n'
+             '<p class="sub">O pedido aberto aparece em Compras.</p>\n'
              f'{aviso}{cpf}\n<section class="area-tabela" aria-label="Pedido">{form}</section>')
     return pagina_com_casca("Novo pedido", corpo, base=base, cascata=cascata, ativo="pedido",
                             migalhas=[("Compras", f"{base}/compras"), ("Novo pedido", None)])
@@ -490,6 +494,35 @@ def tabela(itens_da_pagina: list, p: dict, base: str, central: bool) -> str:
     return ('<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Tabela do plano anual">'
             f'<table><caption>Itens do plano anual de contratações</caption><thead>{cab}</thead><tbody>{corpo_t}</tbody></table></div></div>'
             f'<ul class="cartoes-celular">{"".join(cartoes)}</ul>')
+
+
+POR_PAGINA, ESCOLHAS_POR_PAGINA = 25, (25, 50, 100)      # as mesmas do interface.js
+
+
+def escolha_do_filtro(id_: str, nome: str, rotulo: str, opcoes: list[tuple[str, str]], atual: str, quantos: dict[str, int] | None = None) -> str:
+    """Uma escolha do filtro de uma lista, com o número de itens de cada opção (`quantos`) escrito ao lado dela pelo interface.js. A opção que daria uma lista vazia não se escolhe."""
+    def opcao(valor: str, texto: str) -> str:
+        conta = "" if quantos is None or not valor else f' data-quantos="{quantos.get(valor, 0)}"' + (" disabled" if not quantos.get(valor) and valor != atual else "")
+        return f'<option value="{_e(valor)}"{" selected" if valor == atual else ""}{conta}>{_e(texto)}</option>'
+    return (f'<div class="br-input campo-select"><label for="{id_}">{_e(rotulo)}</label><select id="{id_}" name="{nome}" data-ui-nativo>'
+            f'{"".join(opcao(v, t) for v, t in opcoes)}</select></div>')
+
+
+def barra_de_filtros(endereco: str, rotulo: str, busca: str, escrito: str, escolhas: str, botao: str = "Filtrar", nome: str = "busca") -> str:
+    """Os filtros de uma lista que o servidor corta em páginas: a busca (campo `nome`) e as escolhas. O que está ligado sai embaixo, em etiquetas com X e com o Limpar filtros
+    (interface.js), e fica no endereço: por isso ele continua lá quando a pessoa abre um item e volta."""
+    return (f'<form class="filtros da-lista" method="get" action="{_e(endereco)}" role="search" aria-label="{_e(rotulo)}" data-ui-filtros>'
+            f'<div class="br-input campo-texto"><label for="f-{nome}">{_e(busca)}</label><input id="f-{nome}" name="{nome}" type="search" maxlength="80" value="{_e(escrito)}" autocomplete="off"></div>'
+            f'{escolhas}<div class="acoes"><button class="br-button primary" type="submit">{_e(botao)}</button></div></form>')
+
+
+def rodape_da_lista(total: int, pagina: int, por: int, alvo: Callable[[int], str], rotulo: str, fixo: bool = False) -> str:
+    """O pé de uma lista que o servidor corta: quantos itens esta página mostra, os números das páginas e a escolha de quantos por página, que o interface.js desenha.
+    Sem ele, ficam os números de `paginas_numeradas`. A lista que cabe na menor escolha não tem pé, e em `fixo` a quantidade por página não muda."""
+    if total <= ESCOLHAS_POR_PAGINA[0]:
+        return ""
+    return (f'<div class="pe-da-lista" data-ui-paginas data-total="{total}" data-pagina="{pagina}" data-por="{por}" aria-label="{_e(rotulo)}"{" data-por-fixo" if fixo else ""}>'
+            f'{paginas_numeradas(total, pagina, por, alvo, rotulo)}</div>')
 
 
 def paginas_numeradas(total: int, pagina: int, por: int, alvo: Callable[[int], str], rotulo: str = "Paginação") -> str:
