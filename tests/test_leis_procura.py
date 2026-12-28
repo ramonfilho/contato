@@ -141,3 +141,11 @@ def test_sem_o_modelo_do_sentido_a_procura_segue_por_palavra(con):
 
 def test_o_filtro_usa_menos_esforco_do_que_a_escolha():
     assert leis_obrigacoes.ESFORCO[leis_obrigacoes.MODELO_DO_FILTRO] == "low" and leis_leitura.pela_assinatura.__defaults__[0] == "medium"
+
+
+def test_o_grupo_que_vem_fora_do_formato_e_perguntado_de_novo_e_nunca_some_calado():
+    uma = {**UMA, "id": 7, "nome": "RDC 682/2022", "impressao": "x"}
+    respostas = iter(['{"erro": 1}', '[[1, "vale", 8, "é raticida"]]'])
+    assert leis_obrigacoes.escolher(FICHA, [uma], lambda i, t, m: next(respostas)) == [[7, "vale", "é raticida", 8]]
+    with pytest.raises(leis_obrigacoes.PedidoInvalido):
+        leis_obrigacoes.escolher(FICHA, [uma], lambda i, t, m: '{"erro": 1}')

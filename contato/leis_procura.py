@@ -20,11 +20,11 @@ from collections.abc import Iterable, Sequence
 from functools import lru_cache
 from pathlib import Path
 
-from contato import db
+from contato import db, leis_obrigacoes
 from contato.leis_citadas import _simples
 from contato.leis_corte import so_espacos
 from contato.leis_guardadas import PedidoInvalido
-from contato.leis_obrigacoes import _leitura_que_vale, a_conferir
+from contato.leis_obrigacoes import _leitura_que_vale
 
 SINAIS = 768
 POR_LISTA = 40                      # quantas obrigações cada frase traz por palavra, e quantas por sentido
@@ -86,7 +86,7 @@ FROM ({hoje}) h JOIN obrigacao_da_lei o USING (lei, artigo, impressao) JOIN lei_
 
 def _linhas(con: db.Conexao, achadas: Sequence[dict], onde: Sequence[str], limite: int) -> list[dict]:
     """As obrigações achadas, com o texto da lei de hoje, na ordem em que foram achadas."""
-    achadas = [x for x in achadas if x["lei"] not in a_conferir()][:limite * 2]        # a folga cobre a que mudou de texto e a que vale em outro lugar
+    achadas = [x for x in achadas if x["lei"] not in leis_obrigacoes.a_conferir()][:limite * 2]        # a folga cobre a que mudou de texto e a que vale em outro lugar
     if not achadas:
         return []
     linhas = {x["id"]: dict(x) for x in con.execute(_COLUNAS.format(hoje=_leitura_que_vale()) + "o.id = ANY(%s)",

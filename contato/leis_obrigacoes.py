@@ -349,6 +349,18 @@ def _json(texto: str) -> Any:
         raise PedidoInvalido("a IA devolveu um JSON quebrado") from None
 
 
+def _lista(perguntar: Perguntar, instrucao: str, texto: str, modelo: str) -> list:
+    """A resposta em lista. A que vem fora do formato é perguntada mais uma vez, e na segunda a compra para com erro: um grupo inteiro nunca some calado."""
+    for ultima in (False, True):
+        try:
+            if isinstance(bruto := _json(perguntar(instrucao, texto, modelo)), list):
+                return bruto
+        except PedidoInvalido:
+            if ultima:
+                raise
+    raise PedidoInvalido("a resposta da escolha veio fora do formato")
+
+
 def _chave(*partes: Any) -> str:
     return hashlib.sha256(json.dumps(partes, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
@@ -446,9 +458,9 @@ def escolher(ficha: dict, obrigacoes: Sequence[dict], perguntar: Perguntar, mode
         grupo = restam[comeco:comeco + tamanho]
 
         def pergunta() -> list[list]:
-            bruto = _json(perguntar(INSTRUCAO_DA_ESCOLHA, _entrada_da_escolha(ficha, _por_norma(grupo, ficha, True)), modelo))
+            bruto = _lista(perguntar, INSTRUCAO_DA_ESCOLHA, _entrada_da_escolha(ficha, _por_norma(grupo, ficha, True)), modelo)
             ditas: dict[int, list] = {}
-            for x in bruto if isinstance(bruto, list) else []:
+            for x in bruto:
                 if isinstance(x, list) and len(x) == 4 and isinstance(x[0], int) and 1 <= x[0] <= len(grupo) and x[1] in ("vale", "depende", "confira") and isinstance(x[2], (int, float)):
                     o = grupo[x[0] - 1]
                     duvida = [fatos()[f]["pergunta"] for f in o["fatos"] if ficha["fatos"].get(f) == "talvez"]
