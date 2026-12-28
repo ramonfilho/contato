@@ -161,7 +161,7 @@ def test_o_cnpj_escrito_na_resposta_separa_as_empresas_e_e_opcional(quem, compra
     assert [(e["empresa"], e["cnpj"]) for e in item["consultadas"]] == [("Silva ME", A), ("Silva Ltda", B), ("João da Silva", None), ("Pedro Souza", None)]
 
 
-@pytest.mark.parametrize("cnpj", ["11.222.333/0001-82", "00000000000000", "123", "111.222.333-96", "12.ABC.345/01DE-36"])
+@pytest.mark.parametrize("cnpj", ["11.222.333/0001-82", "00000000000000", "123", "1122233300018", "12.ABC.345/01DE-36"])
 def test_o_cnpj_que_nao_fecha_volta_como_frase_e_nao_grava(quem, compra, cnpj):  # noqa: F811
     assert "Confira o CNPJ" in respondeu(quem, compra, "Silva ME", cnpj=cnpj)["recusado"]
     assert o_item(quem, compra)["cotacoes"] == []
