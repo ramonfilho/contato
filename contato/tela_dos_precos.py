@@ -230,9 +230,10 @@ def filtro(base: str, compra: dict, de: str, itens: list[dict], so_atencao: bool
             f'<span data-ligado>Mostrar todos os itens</span><span data-desligado>Só o que pede atenção ({n})</span></a>')
 
 
-def quantos_ja(pg: Pagina, itens: list[dict]) -> str:
-    """A frase ao lado da roda, que anda com os preços que chegam. O algarismo que falta vira um espaço da mesma largura, e a frase não anda para o lado."""
-    ja = len(itens) - len(pg.procura)
+def quantos_ja(pg: Pagina, itens: list[dict], ja: int | None = None) -> str:
+    """A frase ao lado da roda, que anda com os preços que chegam. O algarismo que falta vira um espaço da largura dele, e o lugar da frase é o da maior delas (`data-cabe`), porque esse espaço não tem
+    a largura exata em toda letra: ao passar de 9 para 10 itens prontos, a frase andava um ponto para o lado."""
+    ja = len(itens) - len(pg.procura) if ja is None else ja
     numero = str(ja).rjust(len(str(len(itens))), "\u2007")
     return f'Procurando os preços. {numero} de {"1 item" if len(itens) == 1 else f"{len(itens)} itens"} {"já está pronto" if ja == 1 else "já estão prontos"}.'
 
@@ -241,7 +242,7 @@ def barra(pg: Pagina, itens: list[dict], so_atencao: bool) -> str:
     """O alto da lista. Enquanto há preço por chegar, no lugar dos botões fica quantos itens já estão prontos."""
     numero = pg.compra["processo"]["id"]
     if pg.procura:
-        botoes = (f'<p class="procurando-os-precos"><span class="roda" aria-hidden="true"></span><span role="status" data-muda="conta" data-demora="{_e(DEMORANDO)}">{quantos_ja(pg, itens)}</span></p>'
+        botoes = (f'<p class="procurando-os-precos"><span class="roda" aria-hidden="true"></span><span role="status" data-muda="conta" data-demora="{_e(DEMORANDO)}" data-cabe="{quantos_ja(pg, itens, 0)}\u2007">{quantos_ja(pg, itens)}</span></p>'
                   f'<noscript><a class="br-button secondary small" href="{tc.endereco(pg.base, tc.PRECOS, numero, de=pg.de, procura=1)}">Ver os preços</a></noscript>')
     else:
         botoes = f'{filtro(pg.base, pg.compra, pg.de, itens, so_atencao)}<a class="br-button secondary small" href="{tc.endereco(pg.base, tc.PRECOS, numero, de=pg.de, tabela=1)}">Tabela para o processo</a>{pedir_pesquisa_nova(pg)}'

@@ -173,7 +173,7 @@
 [data-so-atencao][aria-pressed=true] [data-desligado],[data-so-atencao][aria-pressed=false] [data-ligado]{display:none}
 /* os preços que ainda chegam: a linha tem a mesma altura antes e depois, e quem segura a página no lugar é o compra.js, igual em todos os navegadores */
 div[data-muda]{display:contents}html:has([data-prepara]){overflow-anchor:none}
-.procurando-os-precos{display:flex;align-items:center;gap:10px;min-height:40px;margin:0;font-variant-numeric:tabular-nums}.procurando-os-precos .roda{flex:none;width:20px;height:20px;border:3px solid var(--bring-soft);border-top-color:var(--bring-primary);border-radius:50%}
+.procurando-os-precos{display:flex;align-items:center;gap:10px;min-height:40px;margin:0;font-variant-numeric:tabular-nums}.procurando-os-precos [data-cabe]{display:grid}.procurando-os-precos [data-cabe]::after{content:attr(data-cabe);height:0;overflow:hidden;visibility:hidden}.procurando-os-precos .roda{flex:none;width:20px;height:20px;border:3px solid var(--bring-soft);border-top-color:var(--bring-primary);border-radius:50%}
 .por-chegar{display:inline-block;width:56px;max-width:100%;height:12px;border-radius:6px;background:var(--bring-soft);vertical-align:middle}.item-preco .celula>*{pointer-events:none}
 @media(prefers-reduced-motion:no-preference){.procurando-os-precos .roda{animation:roda-dos-precos .9s linear infinite}}@keyframes roda-dos-precos{to{transform:rotate(360deg)}}
 @media(max-width:1000px){.lista-precos>.cabeca-precos{display:none}.lista-precos>.item-preco>summary{grid-template-columns:repeat(2,minmax(0,1fr))}.item-preco .nome{grid-column:1/-1}.item-preco .celula.num{text-align:left}

@@ -311,7 +311,7 @@ def test_a_espera_anda_sozinha_e_o_servico_de_um_contrato_so_vai_as_empresas(nav
         pg.screenshot(path=f"{fotos}/servico_{largura}.png", full_page=True)
 
 
-RITMO_S = 1.0       # quanto o modelo falso demora em cada item. São 4 de cada vez, e os 50 chegam em uns 13 segundos
+RITMO_S = 2.5       # quanto o modelo falso demora em cada item. São 10 de cada vez, e os 50 chegam em uns 13 segundos
 
 
 def _modelo_que_demora(monkeypatch) -> None:
