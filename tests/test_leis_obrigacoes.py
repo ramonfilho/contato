@@ -73,7 +73,8 @@ def test_a_compra_com_os_mesmos_fatos_nao_paga_de_novo_e_o_fato_com_nao_fecha_a_
     pede = lambda objeto: leis_obrigacoes.obrigacoes_da_compra(_pedir(con), ia, quem, secretaria="Saúde", objeto=objeto, itens="300 kg")
     r = pede("Raticida para o Prédio da Rua Azul")
     assert [(x["nome"], x["artigo"], x["trecho"], x["certeza"]) for x in r["obrigacoes"]] == [("RDC 682/2022", "1", UMA["trecho"], "vale")]
-    assert r["abertas"] == 1 and len(pedidos) == 2                   # a que precisa de atende_paciente ficou de fora sem IA
+    assert r["abertas"] == 2 and len(pedidos) == 2                   # a que precisa de atende_paciente não vem dos fatos, vem da procura direta, e quem decide é a escolha
+    assert len(_pedir(con)("leis.candidatas", {"usuario_id": quem, "fatos": {"limpeza_ou_veneno": "sim"}})) == 1
     assert pede("Raticida para o Prédio da Rua Azul")["da_guarda"] == {"fatos": True, "escolha": True} and len(pedidos) == 2
     assert pede("Veneno de rato para escolas")["da_guarda"] == {"fatos": False, "escolha": True} and len(pedidos) == 3
 
@@ -100,10 +101,71 @@ def test_a_funcao_do_banco_recusa_quem_nao_tem_cadastro_e_a_resposta_fora_do_for
         _pedir(con)("leis.guardar", {"usuario_id": _usuario(con), "chave": "a" * 64, "resposta": {"assunto": "outro"}})
 
 
-def test_os_fatos_sao_25_e_toda_norma_deles_esta_na_lista_das_normas():
-    from contato.leis_conferencia import normas_da_lista
-    assert len(leis_obrigacoes.fatos()) == 25
-    assert set(leis_obrigacoes.abertos()) <= {n.chave for n in normas_da_lista()}
+def test_os_fatos_sao_46_e_toda_norma_deles_vem_de_um_portal_ou_do_pacote():
+    from contato.leis_conferencia import do_pacote, normas_da_lista
+    no_pacote = {x["lei"]["chave"] for x in do_pacote()}
+    assert len(leis_obrigacoes.fatos()) == 46
+    assert set(leis_obrigacoes.abertos()) <= {n.chave for n in normas_da_lista()} | no_pacote
+    assert set(leis_obrigacoes.a_conferir()) <= no_pacote
+    assert all(x["pergunta"].strip().endswith(("?", ".")) and x["abre"] for x in leis_obrigacoes.fatos().values())
+
+
+def test_a_faixa_abre_o_item_da_norma_do_trabalho_e_o_anexo():
+    dentro = leis_obrigacoes._na_faixa
+    assert dentro("17.6.1", "17.6") and dentro("17.6", "17.6") and not dentro("17.60", "17.6") and not dentro("17.5", "17.6")
+    assert dentro("Anexo III", "16.3,Anexo") and not dentro("Anexo III", "1-5") and dentro("44-A", "40-46") and dentro("Anexo III", "")
+
+
+def test_a_norma_sem_vigencia_conferida_e_lida_e_nao_vira_obrigacao(con, monkeypatch):
+    _guarda_a_lei(con)
+    _le(con, UMA)
+    pedido = {"usuario_id": _usuario(con), "fatos": {"limpeza_ou_veneno": "sim"}}
+    assert len(_pedir(con)("leis.candidatas", pedido)) == 1
+    monkeypatch.setattr(leis_obrigacoes, "a_conferir", lambda: {RDC.chave: {"nome": "RDC 682/2022", "endereco": "https://x", "motivo": "falta a prova"}})
+    assert _pedir(con)("leis.candidatas", pedido) == []
+    ficha = json.dumps({"objeto": "raticida", "jeito": "só entrega", "uso": "escolas", "itens": "raticida em bloco", "fatos": {"limpeza_ou_veneno": "sim"}})
+    r = leis_obrigacoes.obrigacoes_da_compra(_pedir(con), lambda i, t, m: ficha, pedido["usuario_id"], secretaria="Saúde", objeto="Raticida")
+    assert r["obrigacoes"] == [] and [x["motivo"] for x in r["a_conferir"]] == ["falta a prova"]
+
+
+def test_o_artigo_refeito_volta_para_a_fila_e_a_leitura_antiga_deixa_de_valer(con, monkeypatch):
+    _guarda_a_lei(con)
+    _le(con, UMA)
+    pedido = {"usuario_id": _usuario(con), "fatos": {"limpeza_ou_veneno": "sim"}}
+    antes = leis_obrigacoes._ARTIGOS_DE_HOJE
+    monkeypatch.setattr(leis_obrigacoes, "_ARTIGOS_DE_HOJE", antes.replace("ARRAY[", f"ARRAY['{RDC.chave} 1', "))
+    assert [x["artigo"] for x in _pedir(con)("leis.para_ler", {})] == ["1"] and _pedir(con)("leis.candidatas", pedido) == []
+    _le(con, {**UMA, "obriga": "O raticida tem desnaturante e embalagem pequena."})
+    assert [x["obriga"] for x in _pedir(con)("leis.candidatas", pedido)] == ["O raticida tem desnaturante e embalagem pequena."]
+    assert _pedir(con)("leis.para_ler", {}) == []
+
+
+def test_o_servico_pago_por_hora_apaga_a_equipe_dedicada():
+    dita = {"objeto": "pintor por hora", "jeito": "serviço da empresa em área do município", "uso": "prédios", "itens": "hora de pintor",
+            "fatos": {"paga_por_hora_ou_medicao": "sim", "equipe_exclusiva": "talvez", "altura": "sim"}}
+    assert leis_obrigacoes.responder_fatos("x", lambda i, t, m: json.dumps(dita))["fatos"] == {"altura": "sim", "paga_por_hora_ou_medicao": "sim"}
+    dita["fatos"]["paga_por_hora_ou_medicao"] = "talvez"
+    assert "equipe_exclusiva" in leis_obrigacoes.responder_fatos("x", lambda i, t, m: json.dumps(dita))["fatos"]
+
+
+@pytest.mark.parametrize(("frase", "esperada"), [
+    ("Se houver medicamento controlado, a empresa terá Autorização Especial.", "Para medicamento controlado, a empresa terá Autorização Especial."),
+    ("A empresa entregará o medicamento termolábil, se houver, em caixa refrigerada.", "A empresa entregará o medicamento termolábil em caixa refrigerada."),
+    ("A empresa terá registro na Anvisa.", "A empresa terá registro na Anvisa.")])
+def test_a_frase_do_que_a_compra_ja_tem_nao_diz_se_houver(frase, esperada):
+    assert " ".join(leis_obrigacoes.frase_certa(frase).split()) == esperada
+
+
+def test_o_portal_que_redireciona_o_robots_e_a_palavra_hcaptcha_na_traducao_nao_fecham_o_leitor():
+    def abre(endereco):
+        if endereco.endswith("/robots.txt"):
+            leitor.pode("https://x.gov.br/outro/robots.txt")         # o redirecionamento pergunta de novo se pode
+            return 200, endereco, b"User-agent: *"
+        return 200, endereco, b'{"hcaptcha": "Verifique"}' if "texto" in endereco else b'<script src="https://js.hcaptcha.com/1/api.js">'
+    leitor = leis_fontes.Leitor(abre=abre, dorme=lambda s: None)
+    assert leitor.le("https://x.gov.br/texto").codigo == 200
+    with pytest.raises(leis_fontes.PortalRecusou, match="robô"):
+        leitor.le("https://x.gov.br/barrada")
 
 
 def test_o_corte_abre_a_faixa_de_artigos_revogados_e_o_regulamento_do_anexo():

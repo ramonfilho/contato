@@ -1,0 +1,66 @@
+{
+ "o_que_e": "Os artigos lidos pela segunda vez em 28/12/2026, porque as perguntas novas mudam o que eles obrigam: o laudo da insalubridade, o reajuste e a jornada do serviço pago por hora e a peça nova do conserto. A impressão digital deles leva o número da leitura, e por isso a leitura antiga deixa de valer sem ninguém apagar nada.",
+ "leitura": 2,
+ "artigos": {
+  "constituicao-1988-1988": [
+   "7"
+  ],
+  "decreto-lei-5452-1943": [
+   "189",
+   "190",
+   "191",
+   "192",
+   "193",
+   "194",
+   "195",
+   "196",
+   "197"
+  ],
+  "emenda-constitucional-141-2026": [
+   "1",
+   "2",
+   "3",
+   "4",
+   "5",
+   "6",
+   "7",
+   "8",
+   "9",
+   "10"
+  ],
+  "lei-14133-2021": [
+   "25",
+   "92",
+   "135"
+  ],
+  "lei-8078-1990": [
+   "21",
+   "32",
+   "40"
+  ],
+  "norma-regulamentadora-15-1978": [
+   "15.1",
+   "15.2",
+   "15.3",
+   "15.4",
+   "15.5",
+   "15.6",
+   "15.7",
+   "15.1.1",
+   "15.1.3",
+   "15.1.4",
+   "15.1.5",
+   "15.2.1",
+   "15.2.2",
+   "15.2.3",
+   "15.4.1",
+   "15.5.1",
+   "15.4.1.1",
+   "15.4.1.2",
+   "15.4.1.3"
+  ],
+  "sumula-tst-448-2014": [
+   "448"
+  ]
+ }
+}

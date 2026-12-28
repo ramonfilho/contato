@@ -179,6 +179,21 @@ def test_os_decretos_da_pasta_entram_com_o_endereco_e_o_dia_da_pagina_e_so_volta
     assert conferencia.conferir(_pedir(con), HOJE, leitor=None, normas=[], pasta=raiz)["conferidas"] == 0
 
 
+def test_as_normas_do_pacote_entram_uma_vez_e_o_texto_do_portal_nao_volta_atras(con, tmp_path):
+    import gzip
+    import json as js
+    lida = LeiLida(Norma("resolucao_cmed", 3, 2011, portal="pacote"), "", "Ministério da Saúde", "https://bvsms.saude.gov.br/3", True, leis_corte.cortar_lei(["Art. 1º O desconto é obrigatório."]))
+    arquivo = tmp_path / "textos.jsonl.gz"
+    arquivo.write_bytes(gzip.compress((js.dumps(conferencia.para_o_banco(lida, "2026-12-27")) + "\n").encode()))
+
+    def roda(dia):
+        return conferencia.conferir(_pedir(con), dt.date.fromisoformat(dia), leitor=None, normas=[], textos=arquivo)
+    assert roda("2026-12-28")["entraram"] == ["Resolução CMED 3/2011"]
+    assert roda("2026-12-29")["conferidas"] == 0
+    con.execute("UPDATE lei_guardada SET conferida_em = '2027-01-05'")
+    assert roda("2027-01-06")["conferidas"] == 0
+
+
 def test_a_noite_roda_a_conferencia_e_a_falha_dela_nao_derruba_as_decisoes(monkeypatch):
     def noite_com(leitor):
         return noite.an.rodar(noite.Banco(), noite.AMBIENTE, hoje=noite.HOJE, s3=noite.S3Falso(), cliente_dos_decretos=noite.cliente(noite.paginas_do_portal()),

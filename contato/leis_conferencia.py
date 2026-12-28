@@ -20,11 +20,12 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import gzip
 import json
 import re
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,7 @@ from contato import leis_citadas, leis_corte, leis_fontes, leis_guardadas, norma
 from contato.leis_fontes import LeiLida, Leitor, Norma
 
 LISTA = Path(__file__).parent / "dados" / "leis" / "leis.json"
+TEXTOS = LISTA.with_name("textos.jsonl.gz")
 DIAS = 7
 DIAS_SEM_CONFERIR = 21
 TEMPO_S = 420.0                   # as 118 normas não cabem numa noite, com 3 segundos entre dois pedidos do mesmo portal, e as que faltam entram na seguinte
@@ -97,6 +99,15 @@ def da_pasta(raiz: Path) -> list[tuple[LeiLida, str]]:
     return saida
 
 
+# ---------- as normas que vão com o texto dentro do pacote ----------
+
+def do_pacote(caminho: Path = TEXTOS) -> Iterator[dict]:
+    """{lei, dispositivos, dia} de cada norma, no formato de leis.gravar. São as normas de portal que o leitor da noite não abre (conselhos, ministérios, Inmetro, Copam),
+    e as de portal conhecido, para a base não levar semanas para encher. O texto foi baixado do endereço oficial que está na norma."""
+    with gzip.open(caminho, "rt", encoding="utf-8") as linhas:
+        yield from map(json.loads, linhas)
+
+
 # ---------- a rodada ----------
 
 def _curto(texto: str | None, letras: int = 220) -> str:
@@ -125,7 +136,7 @@ def _frases(norma: Norma, mudou: Sequence[dict]) -> list[leis_citadas.Frase]:
     return leis_citadas.que_dependem((norma.tipo, norma.numero, norma.ano), mudou, leis_citadas.frases_do_redator())
 
 
-def conferir(pedir: Pedir, hoje: dt.date, *, leitor: Leitor, pasta: Path | None = None, normas: Sequence[Norma] | None = None, dias: int = DIAS,
+def conferir(pedir: Pedir, hoje: dt.date, *, leitor: Leitor, pasta: Path | None = None, textos: Path | None = None, normas: Sequence[Norma] | None = None, dias: int = DIAS,
              tempo_s: float = TEMPO_S, relogio: Callable[[], float] = time.monotonic, recusas: recusas_no_banco.Fila | None = None) -> dict:
     inicio = relogio()
     normas = normas_da_lista() if normas is None else normas
@@ -141,6 +152,23 @@ def conferir(pedir: Pedir, hoje: dt.date, *, leitor: Leitor, pasta: Path | None 
         elif feito["mudou"]:
             r["mudaram"].append(lida.norma.nome)
             r["aviso"].append(texto_da_mudanca(lida.norma.nome, lida.endereco, feito["mudou"], feito["exigencias"], _frases(lida.norma, feito["mudou"])))
+    for x in do_pacote(textos) if textos else ():
+        chave, nome = x["lei"]["chave"], x["lei"]["nome"]
+        if estado.get(chave, {}).get("conferida_em", "") >= x["dia"]:
+            continue                         # o banco já tem este texto, ou um mais novo que veio do portal
+        if relogio() - inicio > tempo_s:
+            r["faltaram"] += 1
+            continue
+        try:
+            feito = pedir("leis.gravar", x)
+            r["linhas_novas"] += feito["linhas_novas"]
+            r["conferidas"] += 1
+            if feito["primeira_vez"]:
+                r["entraram"].append(nome)
+            estado[chave] = {"chave": chave, "conferida_em": x["dia"], "impressao": ""}
+        except Exception as erro:  # noqa: BLE001 - a norma que falha não segura as outras, e volta na noite seguinte
+            r["falhas"].append(nome)
+            r["nota"].append(f"{nome} não foi gravada: {type(erro).__name__}: {str(erro)[:300]}")
     recusas = recusas or recusas_no_banco.NoBanco(pedir, recusas_no_banco.LEIS)
     fila = recusas.na_ordem(da_vez(list(estado.values()), normas, hoje, dias), lambda n: n.chave)
     for k, norma in enumerate(fila):

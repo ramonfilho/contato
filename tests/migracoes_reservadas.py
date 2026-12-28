@@ -15,7 +15,7 @@ import pytest
 from contato import db
 
 PASTA_DO_PILOTO = db.PASTA_MIGRACOES.parent / "migracoes_compras"
-RESERVADAS: tuple[int, ...] = (54, 55, 58, 59, 60, 61, 63)  # de 27/12/2026: 0058 preços, 0059 vez do redator, 0060 segurança, 0061 empresas consultadas e 0063 liberações
+RESERVADAS: tuple[int, ...] = (54, 55, 58, 59, 60, 61, 63, *range(71, 78))  # de 28/12/2026: 0071 a 0077 são dos pacotes que entram antes da 0078, a procura nas obrigações da lei. de 27/12/2026: 0058 preços, 0059 vez do redator, 0060 segurança, 0061 empresas consultadas e 0063 liberações
 _DE_PRODUCAO = db.listar_migracoes  # guardada antes de qualquer troca, para o teste da recusa usar a de verdade
 
 

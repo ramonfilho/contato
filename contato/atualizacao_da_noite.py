@@ -490,8 +490,8 @@ def rodar(pedir: Pedir, ambiente: Mapping[str, str], *, hoje: dt.date, s3, ssm=N
             r["aviso"].append(f"a leitura dos valores da Lei 14.133 falhou: {r['valores_da_lei']['erro']}")
         if leitor_das_leis is not None:
             try:
-                r["leis"] = leis_conferencia.conferir(pedir, hoje, leitor=leitor_das_leis, pasta=pasta / PASTA_DOS_DECRETOS, relogio=relogio, tempo_s=max(0.0, min(
-                    leis_conferencia.TEMPO_S, tempo_s - (relogio() - inicio) - RESERVA_DAS_DECISOES_S - leis_do_pacote.TEMPO_S)))
+                r["leis"] = leis_conferencia.conferir(pedir, hoje, leitor=leitor_das_leis, pasta=pasta / PASTA_DOS_DECRETOS, textos=leis_conferencia.TEXTOS, relogio=relogio,
+                                                       tempo_s=max(0.0, min(leis_conferencia.TEMPO_S, tempo_s - (relogio() - inicio) - RESERVA_DAS_DECISOES_S - leis_do_pacote.TEMPO_S)))
                 r["aviso"] += r["leis"].pop("aviso")
                 r["nota"] += r["leis"].pop("nota")
             except Exception as erro:  # noqa: BLE001 - a conferência das leis nunca derruba a noite

@@ -6,7 +6,7 @@ Quem consome: a etapa das fontes da leitura da noite (contato/atualizacao_da_noi
 
 Entrada: contato/dados/leis/obrigacoes.jsonl.gz, uma linha por artigo lido: a norma, o artigo, a impressão digital do texto lido, o modelo e as obrigações.
 O que acontece, em levar:
-1- o banco diz os artigos sem leitura do texto de hoje (leis.para_ler). Com o banco em dia, nada mais roda.
+1- o banco diz os artigos sem leitura do texto de hoje e os que refeitas.json manda trocar (leis.para_ler). Com o banco em dia, nada mais roda.
 2- do arquivo só sai o artigo com a mesma impressão digital. O que mudou depois da leitura fica na fila do Mac, e a nota da noite diz quantos são.
 3- quem grava é a operação de sempre (leis.leitura_gravar), ARTIGOS_POR_VEZ de cada vez, e ela confere de novo cada trecho na lei guardada.
 Saída: quantos artigos e obrigações entraram, e quantos ficaram para a noite seguinte quando o tempo acabou.
@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from contato import db
-from contato.leis_obrigacoes import _ARTIGOS_DE_HOJE, CAMPOS
+from contato.leis_obrigacoes import _ARTIGOS_DE_HOJE, _RECUSADA, CAMPOS
 
 ARQUIVO = Path(__file__).parent / "dados" / "leis" / "obrigacoes.jsonl.gz"
 ARTIGOS_POR_VEZ = 50
@@ -40,10 +40,10 @@ def do_banco(con: db.Conexao) -> list[dict]:
     """A leitura de cada artigo com o texto de hoje e as obrigações dela, na ordem da norma."""
     leis = [x["lei"] for x in con.execute("SELECT DISTINCT lei FROM leitura_do_artigo ORDER BY lei").fetchall()]
     obrigacoes: dict[tuple[str, str, str], list[dict]] = {}
-    for o in con.execute(f"SELECT lei, impressao, {', '.join(CAMPOS)} FROM obrigacao_da_lei ORDER BY id").fetchall():
-        obrigacoes.setdefault((o["lei"], o["artigo"], o["impressao"]), []).append({c: o[c] for c in CAMPOS if c != "artigo"})
+    for o in con.execute(f"SELECT lei, impressao, {', '.join(CAMPOS)}, CASE WHEN sentido IS NOT NULL THEN encode(bit_send(sentido), 'hex') END AS sentido FROM obrigacao_da_lei ORDER BY id").fetchall():
+        obrigacoes.setdefault((o["lei"], o["artigo"], o["impressao"]), []).append({c: o[c] for c in CAMPOS if c != "artigo"} | ({"sentido": o["sentido"][8:]} if o["sentido"] else {}))    # os 8 primeiros são o tamanho
     return [{**{c: x[c] for c in ("lei", "artigo", "impressao", "modelo")}, "obrigacoes": obrigacoes.get((x["lei"], x["artigo"], x["impressao"]), [])} for x in con.execute(
-        f"SELECT h.lei, h.artigo, h.impressao, l.modelo FROM ({_ARTIGOS_DE_HOJE}) h JOIN leitura_do_artigo l USING (lei, artigo, impressao) ORDER BY h.lei, h.ordem, h.artigo", (leis,)).fetchall()]
+        f"SELECT h.lei, h.artigo, h.impressao, l.modelo FROM ({_ARTIGOS_DE_HOJE}) h JOIN leitura_do_artigo l USING (lei, artigo, impressao) WHERE NOT {_RECUSADA.format('l')} ORDER BY h.lei, h.ordem, h.artigo", (leis,)).fetchall()]
 
 
 def escrever(leituras: list[dict], caminho: Path = ARQUIVO) -> int:
@@ -73,7 +73,7 @@ def _lotes(leituras: list[dict]) -> list[list[dict]]:
 def levar(pedir: Pedir, *, tempo_s: float = TEMPO_S, relogio: Callable[[], float] = time.monotonic, caminho: Path = ARQUIVO) -> dict:
     """Grava no banco o que o pacote traz lido e o banco ainda não tem. Rodar de novo não grava nada."""
     inicio = relogio()
-    r: dict[str, Any] = {"lidos": 0, "obrigacoes": 0, "recusadas": 0, "sem_leitura": 0, "faltaram": 0, "falhas": [], "nota": []}
+    r: dict[str, Any] = {"lidos": 0, "obrigacoes": 0, "recusadas": 0, "sem_leitura_nova": 0, "sem_leitura": 0, "faltaram": 0, "falhas": [], "nota": []}
     fila = pedir("leis.para_ler", {})
     if fila:
         lidas = do_pacote(caminho)
@@ -95,12 +95,15 @@ def levar(pedir: Pedir, *, tempo_s: float = TEMPO_S, relogio: Callable[[], float
             r["lidos"] += feito["lidos"]
             r["obrigacoes"] += feito["obrigacoes"]
             r["recusadas"] += len(feito["recusadas"])
+            r["sem_leitura_nova"] += len(feito["sem_leitura_nova"])
     if r["lidos"]:
         r["nota"].append(f"entraram as obrigações de {r['lidos']} artigos de lei, que vieram lidas no pacote")
     if r["faltaram"]:
         r["nota"].append(f"{r['faltaram']} artigos de lei já lidos ficaram para a próxima noite")
     if r["sem_leitura"]:
         r["nota"].append(f"{r['sem_leitura']} artigos de lei são novos ou mudaram e esperam a leitura no Mac (python -m contato.leis_leitura ler)")
+    if r["sem_leitura_nova"]:
+        r["nota"].append(f"{r['sem_leitura_nova']} artigos de lei tiveram a leitura nova recusada, e a anterior continua valendo")
     if r["falhas"]:
         r["nota"].append(f"{len(r['falhas'])} lotes das obrigações da lei falharam, e o primeiro foi {r['falhas'][0]}")
     r["segundos"] = round(relogio() - inicio, 1)
