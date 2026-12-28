@@ -548,16 +548,17 @@ def test_quem_comeca_a_escrever_enquanto_o_item_chega_nao_perde_o_texto(navegado
     monkeypatch.setattr(tela_dos_precos, "COMPLETA_DEPOIS_MS", 1500)
     dele = _modelo_na_porta(monkeypatch)
     dele["no_ar"] = False
-    compra, defeitos, presas = _compra(site, (("Bola de futsal oficial", 16), ("Trave de futsal com rede", 2))), [], []
+    # duas traves, porque o primeiro item que falta resolver já vem com o conteúdo na mesma resposta. O outro é que pede o conteúdo dele à parte
+    compra, defeitos, presas = _compra(site, (("Trave de futsal com rede 21", 2), ("Trave de futsal com rede 22", 2))), [], []
     dela = Pessoa(navegador, site, "saude", 1280, defeitos)
     pg = dela.pg
     pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras")
     pg.get_by_text("2 itens estão com o preço provisório.").wait_for(timeout=30_000)
-    trave = _abre(dela, "Trave de futsal com rede")
+    trave = _abre(dela, "Trave de futsal com rede 22")
     justifica, valor = trave.locator("textarea[name=texto]"), trave.locator("input[name=valor]")
     justifica.wait_for()
     do_item = re.compile(r"[?&]dentro=")
-    pg.route(do_item, lambda rota: presas.append(rota))                                    # a resposta do item fica presa no caminho
+    pg.route(do_item, lambda rota: rota.continue_() if presas else presas.append(rota))    # a primeira resposta do item fica presa no caminho, e as outras passam
     dele["no_ar"] = True
     limite = time.monotonic() + 40
     while not presas and time.monotonic() < limite:
@@ -565,8 +566,8 @@ def test_quem_comeca_a_escrever_enquanto_o_item_chega_nao_perde_o_texto(navegado
     assert len(presas) == 1 and trave.locator(".preco-provisorio").count() == 1
     justifica.fill("Só duas empresas fazem esta trave.")
     valor.fill("2.500,00")
-    valor.evaluate("c => c.setSelectionRange(1, 1)")
-    pg.unroute(do_item)
+    trave.locator("input[type=file]").set_input_files({"name": "proposta.pdf", "mimeType": "application/pdf", "buffer": PROPOSTA})
+    valor.evaluate("c => { c.focus(); c.setSelectionRange(1, 1); }")
     presas[0].continue_() if resposta == "chega" else presas[0].abort()
     if resposta == "chega":
         trave.locator(".preco-provisorio").wait_for(state="detached")   # o conteúdo novo entrou
@@ -574,5 +575,27 @@ def test_quem_comeca_a_escrever_enquanto_o_item_chega_nao_perde_o_texto(navegado
     pg.keyboard.type("9")                                               # ela continua a escrever de onde estava
     assert (justifica.input_value(), valor.input_value()) == ("Só duas empresas fazem esta trave.", "29.500,00")
     assert valor.evaluate("c => c === document.activeElement") and trave.locator("textarea[name=texto]").count() == 1
+    trave.get_by_role("button", name="Tirar o arquivo").click()         # o arquivo também ficou, e o botão dele ainda responde
+    trave.get_by_text("Nenhum arquivo escolhido.").wait_for()
+    trave.get_by_role("button", name="Usar esta justificativa").click()
+    pg.get_by_text("Justificativa gravada.").first.wait_for()
+    assert "Só duas empresas fazem esta trave." in _abre(dela, "Trave de futsal com rede 22").locator("textarea[name=texto]").input_value()
     defeitos[:] = [d for d in defeitos if resposta == "chega" or "Failed to load" not in d and "access control" not in d]      # a queda é deste teste
     assert defeitos == [], "\n".join(defeitos)
+
+
+def test_o_cursor_no_campo_vazio_fica_quando_o_conteudo_vem_na_mesma_resposta(navegador, site, monkeypatch):  # noqa: F811
+    """O primeiro item que falta resolver já vem com o conteúdo dentro da resposta dos preços. Ela só pôs o cursor no preço da empresa, e o que escreve depois da troca entra nele."""
+    monkeypatch.setattr(tela_dos_precos, "COMPLETA_DEPOIS_MS", 1500)
+    dele = _modelo_na_porta(monkeypatch)
+    dele["no_ar"] = False
+    compra, defeitos = _compra(site, (("Trave de futsal com rede 21", 2), ("Trave de futsal com rede 22", 2))), []
+    dela = Pessoa(navegador, site, "saude", 1280, defeitos)
+    dela.pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras")
+    dela.pg.get_by_text("2 itens estão com o preço provisório.").wait_for(timeout=30_000)
+    trave = _abre(dela, "Trave de futsal com rede 21")
+    trave.locator("input[name=valor]").focus()
+    dele["no_ar"] = True
+    trave.locator(".preco-provisorio").wait_for(state="detached", timeout=40_000)
+    dela.pg.keyboard.type("2.500,00")
+    assert trave.locator("input[name=valor]").input_value() == "2.500,00" and defeitos == [], "\n".join(defeitos)
