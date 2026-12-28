@@ -37,7 +37,7 @@ from typing import Any
 
 import psycopg
 
-from contato import db
+from contato import db, envio_unico
 
 PAPEL_DE_LEITURA = "compras_acesso"
 PAPEIS = ("central", "secretaria")
@@ -605,6 +605,7 @@ def acao_do_usuario(con: db.Conexao, usuario_id: int) -> Iterator[db.Conexao]:
         usuario = usuario_por_id(con, usuario_id)
         if usuario is None:
             raise AcessoNegado("usuario fora do cadastro")
+        envio_unico.marcar(con)            # o mesmo envio da tela, chegando de novo, para aqui
         dizer_ao_banco_quem_e(con, usuario)
         yield con
 

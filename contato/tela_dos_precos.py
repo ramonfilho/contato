@@ -501,7 +501,7 @@ def resposta(pg: Pagina, item: dict) -> str:
               + _campo_do_dia(f"dia-{n}", "Data da proposta", escrito.get("dia", ""), "Escreva a data da proposta."))
     return (f'<h4 id="resposta-{n}">Anotar a resposta de uma empresa</h4>' + formulario(
         pg, item, "cotou", f'{campos}{_campo_do_arquivo(f"arquivo-{n}")}<button class="br-button primary" type="submit">Anotar a resposta</button>', classe="campos-em-linha",
-        extra=' enctype="multipart/form-data" data-ui-envia'))
+        extra=f' enctype="multipart/form-data" {visual.FICA_NA_PAGINA}'))
 
 
 def pedir(pg: Pagina, item: dict) -> str:
@@ -732,7 +732,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             volta = {"processo": numero, "de": de, "item": inteiro(campos.get("item")), "feito": campos["acao"], **{k: 1 for k in ("atencao", "procura") if campos.get(k) == "1" and (k, campos["acao"]) != ("procura", "pediu_de_novo")}}      # a pesquisa nova espera pelo modelo
             onde = f'item-{volta["item"]}' if volta["item"] else "h-precos"
             destino = f"{tc.PRECOS}?{urlencode({k: v for k, v in volta.items() if v})}#{onde}"
-            return tela._em_json(200, {"ir": base + destino}) if campos.get(tela.SEM_SAIR) else tela._redireciona(base, destino)
+            return tela._redireciona(base, destino)
         if campos.get(tela.SEM_SAIR):
             return tela._em_json(400, {"aviso": erro})
     elif metodo == "POST":

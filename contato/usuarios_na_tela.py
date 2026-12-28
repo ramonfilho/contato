@@ -8,7 +8,7 @@ A página só mostra o botão que o banco aceitaria (`muda`, em cada usuário). 
 """
 from __future__ import annotations
 
-from contato.tela_visual import (CONFERE_EMAIL, CORRIJA_A_SENHA, EMAIL_REPETIDO, FALTA_A_SECRETARIA, USUARIOS, _campo_select, _e, aviso_certo, faixa_de_erro, icone,
+from contato.tela_visual import (CONFERE_EMAIL, CORRIJA_A_SENHA, EMAIL_REPETIDO, FALTA_A_SECRETARIA, FICA_NA_PAGINA, USUARIOS, _campo_select, _e, aviso_certo, faixa_de_erro, icone,
                                  numero_br, pagina_com_casca, estado_vazio)
 
 COM_O_PODER = "responsavel"      # no formulário. No banco ele é o papel secretaria com cria_acessos
@@ -83,7 +83,7 @@ def _mudar(u: dict, base: str, token: str, central: bool, secretarias: list, eu:
                   f'{_cargo_e_matricula(f"m{n}", u)}<button class="br-button secondary small" type="submit">Salvar cargo, matrícula e portaria</button></form>')
     abre = f'<details class="muda-usuario"><summary>Mudar<span class="sr-only"> {_e(u["nome"])}</span></summary><div class="ui-coluna-escolha fora-da-busca">{identifica}{aprova}'
     senha = "" if not u.get("troca_senha") else (
-        f'<form method="post" action="{_e(base)}/{USUARIOS}" autocomplete="off" aria-label="Trocar a senha de {_e(u["nome"])}">{escondidos}'
+        f'<form method="post" action="{_e(base)}/{USUARIOS}" autocomplete="off" aria-label="Trocar a senha de {_e(u["nome"])}" {FICA_NA_PAGINA}>{escondidos}'
         f'<input type="hidden" name="muda" value="senha"><p class="ajuda">{QUEM_DIGITA}</p>{duas_senhas(f"m{n}", "Senha nova")}'
         '<button class="br-button secondary small" type="submit">Trocar a senha</button></form>')
     if n == eu:
@@ -139,7 +139,7 @@ def pagina(*, base: str, cascata: dict, usuarios: list, ficaram: int = 0, valore
     marcadas = [tipo for campo, tipo, _ in APROVA if v.get(campo)]
     aprova = (_caixas_de_quem_aprova("u", marcadas) + '<p class="ajuda o-que-aprova">Sem ninguém marcado, quem aprova é o setor de compras.'
               + (" No perfil Central de compras, escolha também a secretaria dos documentos." if central else "") + "</p>")
-    form = (f'<form class="filtros" method="post" action="{_e(base)}/{USUARIOS}" aria-label="Novo usuário" autocomplete="off" data-ui-protege>'
+    form = (f'<form class="filtros" method="post" action="{_e(base)}/{USUARIOS}" aria-label="Novo usuário" autocomplete="off" data-ui-protege {FICA_NA_PAGINA}>'
             f'<input type="hidden" name="token" value="{_e(token)}">'
             f'<div class="br-input"><label for="u-nome">Nome</label><input id="u-nome" name="nome" type="text" maxlength="120" '
             f'value="{_e(v.get("nome", ""))}" required></div>'

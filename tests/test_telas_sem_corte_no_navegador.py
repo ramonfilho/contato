@@ -8,6 +8,7 @@ Sem o Playwright ou sem o Chromium instalado (é o caso da CI), o arquivo é pul
 from __future__ import annotations
 
 import base64
+import json
 from urllib.parse import urlencode, urlsplit
 
 import pytest
@@ -85,15 +86,22 @@ class Telas:
         self.cookie = next(c for c in r["cookies"] if c.startswith(tela.COOKIE + "=")).split(";")[0]
         self.pg = navegador.new_context(locale="pt-BR", viewport=dict(zip(("width", "height"), largura)), reduced_motion="reduce").new_page()
         self.pg.set_default_timeout(10_000)
+        self.vai = ""
         self.pg.route("**/*", self._responder)
 
     def _responder(self, rota):
         pedido, partes = rota.request, urlsplit(rota.request.url)
-        r = tela.tratar({"rawPath": partes.path, "rawQueryString": partes.query, "body": pedido.post_data or "",
+        if pedido.url == self.vai:
+            rota.fulfill(status=200, content_type="text/html", body=f"<p>vai para {self.vai.removeprefix(RAIZ)}</p>")
+            return
+        sem_sair = {k: v for k, v in pedido.headers.items() if k == "x-requested-with"}      # o formulário com senha envia sem sair da página, e ela mesma abre o endereço
+        r = tela.tratar({"rawPath": partes.path, "rawQueryString": partes.query, "body": pedido.post_data or "", "headers": sem_sair,
                          "requestContext": {"http": {"method": pedido.method}}, "cookies": [self.cookie]}, self.fonte, SEGREDO, BASE)
         if r["statusCode"] == 303:      # o navegador seguiria o endereço pela rede, fora do teste
             rota.fulfill(status=200, content_type="text/html", body=f"<p>vai para {r['headers']['location']}</p>")
             return
+        if sem_sair and pedido.method == "POST" and r["statusCode"] == 200 and r["body"].startswith('{"ir"'):
+            self.vai = RAIZ + json.loads(r["body"])["ir"]
         dados = base64.b64decode(r["body"]) if r.get("isBase64Encoded") else r["body"].encode()
         rota.fulfill(status=r["statusCode"], headers=r["headers"], body=dados)
 

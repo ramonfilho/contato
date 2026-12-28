@@ -241,6 +241,7 @@ from contato import (
     compras_por_item,
     documentos_do_processo,
     empresas_consultadas,
+    envio_unico,
     conferencia_da_copia,
     config,
     cotacao_dolar,
@@ -299,12 +300,14 @@ OPERACOES = ("leis.para_ler", "leis.artigos", "leis.leitura_gravar", "leis.candi
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.preparar", "compras_para_escolher.candidatas", "compras_para_escolher.cartoes", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "compras_para_escolher.mostradas", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 OPERACOES += ("recusas_do_portal.ler", "recusas_do_portal.guardar", "recusas_do_portal.lista")
 OPERACOES += ("base_de_precos.gravar", "base_de_precos.contar_palavras")  # a base da pesquisa de preços (contato/precos_no_banco.py)
+OPERACOES += ("acesso.cascata_e_pagina", "telas.reler")  # os acessos e a lista da página numa conexão só, e a releitura de depois da carga da noite (27/12/2026)
+COM_OS_ACESSOS = frozenset({"compra.listar", "busca.buscar", "fornecedores.listar"})   # só leitura, e só as listas que uma página inteira espera
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
 OPERACOES += ("pedido.medidas", "pedido.guardado", "item_ja_escolhido.guardar", "item_ja_escolhido.por_pensar")      # o item que já foi escolhido para o mesmo texto (contato/item_ja_escolhido.py)
 OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar", "respostas_guardadas.contar", "respostas_guardadas.soltar", "respostas_guardadas.esquecer")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
-OPERACOES += ("acesso.identificar_usuario", "complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.confirmar_linha", "complemento.preparar", "complemento.medidas", "complemento.responder_medidas")   # a entrega, os tamanhos, o plano e a dotação do pedido
+OPERACOES += ("acesso.identificar_usuario", "complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.confirmar_linha", "complemento.preparar", "complemento.medidas", "complemento.responder_medidas", "complemento.rascunho")   # a entrega, os tamanhos, o plano e a dotação do pedido
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
               "documento.terminar", "documento.ler", "documento.aprovado", "documento.corrigir_parte", "documento.trocar_dado", "documento.desfazer_troca", "documento.devolver_o_termo", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.candidatos", "precos.soltar", "precos.guardar", "precos.pedir_de_novo", "precos.justificar_todas",
               "consultadas.pesquisa", "consultadas.um_item", "consultadas.anotar", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
@@ -864,6 +867,7 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "documento.aprovado": ({"usuario_id", "processo_id", "tipo"}, set()), "documento.parados": (set(), set()), "documento.terminar": ({"usuario_id", "documento_id"}, set()), "documento.ler": ({"usuario_id", "processo_id", "tipo"}, {"depois_de"}),
     "complemento.ler": ({"usuario_id", "processo_id"}, set()), "complemento.o_modelo_disse": ({"usuario_id", "processo_id", "respostas"}, set()),
     "complemento.confirmar": ({"usuario_id", "processo_id", "motivo", "entrega", "variacoes", "plano", "dotacao"}, {"precos"}), "complemento.confirmar_linha": ({"usuario_id", "processo_id", "plano"}, set()), "complemento.medidas": ({"usuario_id", "processo_id"}, set()), "complemento.responder_medidas": ({"usuario_id", "processo_id", "precos"}, set()), "complemento.preparar": ({"limite"}, set()),
+    "complemento.rascunho": ({"usuario_id", "processo_id", "campos", "chegou"}, set()),   # o que a pessoa escreveu e ainda não confirmou (migração 0072)
     "documento.corrigir_parte": ({"usuario_id", "processo_id", "tipo", "ordem", "texto", "sobre"}, set()),
     "documento.escrever_parte_de_novo": ({"usuario_id", "processo_id", "tipo", "ordem", "sobre"}, set()),
     "documento.trocar_dado": ({"usuario_id", "processo_id", "tipo", "visto", "escolhidas"}, set()),
@@ -1107,12 +1111,36 @@ def rotinas(con: db.Conexao) -> dict:
 
 
 def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
-    """A única entrada das operações, na nuvem e na tela. Toda resposta sai pela porta do CPF (contato/porta_do_cpf.py).
-    O pedido de quem está dentro do sistema traz a sessão (de quem é e quando abriu), e nada roda, nem para ler, se ela não vale mais."""
+    """A única entrada das operações, na nuvem e na tela. Toda resposta sai pela porta do CPF (contato/porta_do_cpf.py). O pedido de quem está dentro do
+    sistema traz a sessão (de quem é e quando abriu), e nada roda, nem para ler, se ela não vale mais. A gravação que traz o número do envio da pessoa acontece uma vez só
+    (contato/envio_unico.py)."""
     if "sessao" in argumentos:
         argumentos = dict(argumentos)
         acesso_do_piloto.conferir_sessao(con, argumentos.pop("sessao"))
-    return resposta_sem_cpf(_executar(con, op, argumentos), op)
+    numero = argumentos.get("envio") if op in envio_unico.GRAVACOES else None
+    if numero is not None:
+        if not isinstance(numero, str) or not envio_unico.NUMERO.fullmatch(numero):
+            raise EventoInvalido("envio tem de ser o número que a página deu, de 16 a 64 letras, números e hífens")
+        argumentos = {k: v for k, v in argumentos.items() if k != "envio"}
+
+    def rodar() -> object:
+        return resposta_sem_cpf(_executar(con, op, argumentos), op)
+    return rodar() if numero is None else envio_unico.uma_vez(con, numero, op, argumentos, rodar)
+
+
+def _cascata_e_pagina(con: db.Conexao, argumentos: dict) -> dict:
+    """Os acessos da pessoa e a lista que a página dela mostra, na mesma conexão. A lista é sempre da mesma pessoa, e a que falha não volta: a página a
+    pede sozinha e trata a recusa como sempre."""
+    if set(argumentos) != {"usuario_id", "lista", "argumentos"} or argumentos["lista"] not in COM_OS_ACESSOS or not isinstance(argumentos["argumentos"], dict):
+        raise EventoInvalido("acesso.cascata_e_pagina recebe usuario_id, lista e argumentos, com uma das listas das paginas")
+    if argumentos["argumentos"].get("usuario_id") != argumentos["usuario_id"]:
+        raise EventoInvalido("acesso.cascata_e_pagina: a lista e de outro usuario")
+    juntas = {"cascata": executar(con, "acesso.cascata", {"usuario_id": argumentos["usuario_id"]})}
+    try:
+        juntas["pagina"] = executar(con, argumentos["lista"], argumentos["argumentos"])
+    except Exception as erro:  # noqa: BLE001 - a página pede de novo sozinha, e aí o erro aparece com o nome da operação
+        print(para_o_log(f"[compras-banco] junto com os acessos: {falha(argumentos['lista'], erro)['erro']}"), file=sys.stderr, flush=True)
+    return juntas
 
 
 def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
@@ -1178,6 +1206,11 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"usuario_id"}:
             raise EventoInvalido("acesso.cascata recebe so usuario_id")
         return acesso_do_piloto.cascata(con, argumentos["usuario_id"])
+    if op == "acesso.cascata_e_pagina":
+        return _cascata_e_pagina(con, argumentos)
+    if op == "telas.reler":
+        _sem_argumentos(op, argumentos)
+        return dict(con.execute("SELECT * FROM reler_as_telas()").fetchone())
     if op == "acesso.processos":
         if set(argumentos) != {"usuario_id", "sistema"}:
             raise EventoInvalido("acesso.processos recebe so usuario_id e sistema")

@@ -115,11 +115,70 @@
       };
       perguntaAteChegar(completar, 'medidas', 3000, function (html) { chegou = html; cabe(); if (chegou) { avisa(); } });
     }
+    // a página recusada e o rascunho voltam com o que a pessoa escreveu, e isso já é dela. O que o pacote de interface devolveu antes deste arquivo ligar também: o campo está diferente do que veio do servidor
+    var mexeu = {}, dela = function (el) { var f = el.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } };
+    ((completar.getAttribute('data-mexeu') || '') + (completar.hasAttribute('data-recusada') ? ' entrega variacao preco' : '')).split(' ').forEach(function (nome) { mexeu[nome] = 1; });
+    var campos = function (r) { return todos('input,select,textarea', r).filter(function (c) { return c.name && c.closest('[data-assunto]'); }); };
+    var mudou = function (c) {
+      if (c.type === 'radio' || c.type === 'checkbox') { return c.checked !== c.defaultChecked; }
+      if (c.options) { return c.selectedIndex !== Math.max(0, todos('option', c).findIndex(function (o) { return o.defaultSelected; })); }
+      return c.type !== 'hidden' && c.value !== c.defaultValue;
+    };
+    var devolvidos = campos(completar).filter(mudou); devolvidos.forEach(dela);
+    // o envio que caiu volta pelo pacote, que liga depois deste arquivo e avisa cada campo mexido (aoMexer). Com o rascunho na página, a frase é uma só: a do servidor, que sabe se a confirmação entrou
+    document.addEventListener('ui:pronto', function () {
+      var doPacote = completar.previousElementSibling;
+      if (doPacote && doPacote.classList.contains('ui-faixa') && $('[data-rascunho]')) { doPacote.remove(); }
+    });
+
+    // ---- o rascunho: o que a pessoa escreveu vai para o banco 2 segundos depois de ela parar e ao sair da página, só com as partes em que ela mexeu. Entre uma gravação e outra há pelo menos 10
+    // segundos, e por isso são no máximo 6 por minuto. A cópia da aba cobre a página que recarrega antes de a última gravação chegar ao banco, e leva o número da pessoa: outra não a recebe
+    var COPIA = 'completar:' + completar.getAttribute('data-de-quem') + ':' + completar.elements.processo.value, PAUSA = 2000, ENTRE = 10000;
+    var escrito = function () {
+      var s = new URLSearchParams();
+      campos(completar).forEach(function (c) {
+        if (mexeu[c.closest('[data-assunto]').getAttribute('data-assunto')] && (c.type !== 'radio' || c.checked)) { s.set(c.name, c.type === 'checkbox' && !c.checked ? '0' : c.value); }
+      });
+      return s.toString();
+    };
+    // o que já chegou diferente do que veio do servidor (o navegador devolve o texto ao recarregar) é mais novo do que o rascunho do banco, e vai para lá como se a pessoa tivesse acabado de escrever
+    var guardado = devolvidos.length ? null : escrito(), marcado = null, ultima = 0, indo = false, enviou = false;
+    try {
+      var copia = JSON.parse(sessionStorage.getItem(COPIA)); sessionStorage.removeItem(COPIA);
+      if (copia && Date.now() - copia.quando < 60000 && copia.escrito !== guardado) {
+        new URLSearchParams(copia.escrito).forEach(function (v, nome) {
+          campos(completar).filter(function (c) { return c.name === nome; }).forEach(function (c) {
+            if (c.type === 'radio') { c.checked = c.value === v; } else if (c.type === 'checkbox') { c.checked = v === '1'; } else { c.value = v; }
+            dela(c);
+          });
+        });
+        guardado = null; somar();
+      }
+    } catch (erro) { /* o navegador não deixa guardar nada na aba, e fica o rascunho do banco */ }
+    var guarda = function (saindo) {
+      clearTimeout(marcado); marcado = null;
+      var agora = escrito();
+      if (enviou || agora === guardado) { return; }
+      if (saindo === true) { try { sessionStorage.setItem(COPIA, JSON.stringify({ escrito: agora, quando: Date.now() })); } catch (erro) { /* idem */ } } else if (indo) { marca(); return; }
+      var pede = new URLSearchParams(agora); pede.set('acao', 'rascunho');
+      ['token', 'processo'].forEach(function (n) { pede.set(n, completar.elements[n].value); });
+      ultima = Date.now(); indo = true; guardado = agora;
+      fetch(completar.action, { method: 'POST', body: pede, credentials: 'same-origin', keepalive: true, headers: { 'x-requested-with': 'interface' } }).then(function (r) {
+        // a sessão acabou: o aviso é o de toda página, que guarda o texto na aba e leva à entrada
+        if (r.status === 401 && window.UI) { guardado = null; window.UI.carrega(document.createElement('div'), completar.action); return true; }
+        return r.ok && !r.redirected;      // quem é levado a outra página não teve o texto gravado
+      }, function () { return false; }).then(function (foi) { indo = false; if (!foi) { guardado = null; marca(); } });
+    };
+    var marca = function () { clearTimeout(marcado); marcado = setTimeout(guarda, Math.max(PAUSA, ultima + ENTRE - Date.now())); };
+    if (guardado === null) { marca(); }
+    aoMexer(completar, function (el) { dela(el); marca(); });
+    completar.addEventListener('submit', function (e) { setTimeout(function () { if (!e.defaultPrevented) { enviou = true; clearTimeout(marcado); } }, 0); });
+    window.addEventListener('pageshow', function (e) { if (e.persisted) { enviou = false; } });
+    window.addEventListener('pagehide', function () { guarda(true); });
+    document.addEventListener('visibilitychange', function () { if (document.hidden && Date.now() - ultima >= ENTRE) { guarda(); } });      // o celular pode fechar a página escondida sem avisar
+
     if (completar.hasAttribute('data-perguntar')) {
-      var mexeu = {}, nomes = { motivo: 'o motivo', plano: 'a linha do plano', dotacao: 'a dotação' };
-      // a página recusada volta com o que a pessoa enviou, e isso já é dela
-      (completar.getAttribute('data-mexeu') || '').split(' ').forEach(function (nome) { mexeu[nome] = 1; });
-      aoMexer(completar, function (el) { var f = el.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } });
+      var nomes = { motivo: 'o motivo', plano: 'a linha do plano', dotacao: 'a dotação' };
       diz(mexeu.motivo ? 'O sistema ainda está comparando o pedido com o plano anual. Você já pode confirmar.'
         : 'O sistema está escrevendo o motivo e comparando o pedido com o plano anual e com as dotações. Você já pode confirmar.');
       // quem confirma antes da resposta segue na hora. A linha do plano, que ainda não chegou, fica sem confirmar, e entra sozinha na página da compra

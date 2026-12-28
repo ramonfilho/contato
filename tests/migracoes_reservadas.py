@@ -15,7 +15,7 @@ import pytest
 from contato import db
 
 PASTA_DO_PILOTO = db.PASTA_MIGRACOES.parent / "migracoes_compras"
-RESERVADAS: tuple[int, ...] = (54, 55, 58, 59, 60, 61, 63, 71, 72)  # de 27/12/2026: 0058 preços, 0059 vez do redator, 0060 segurança, 0061 empresas consultadas e 0063 liberações
+RESERVADAS: tuple[int, ...] = (54, 55, 58, 59, 60, 61, 63)  # de 27/12/2026: 0058 preços, 0059 vez do redator, 0060 segurança, 0061 empresas consultadas e 0063 liberações
 _DE_PRODUCAO = db.listar_migracoes  # guardada antes de qualquer troca, para o teste da recusa usar a de verdade
 
 
