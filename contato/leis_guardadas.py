@@ -1,7 +1,7 @@
 """O lugar da lei no banco: guarda cada parágrafo e inciso com o texto literal, abre os artigos de um assunto e confere um trecho (Decisão 335, 27/12/2026).
 
 Para que serve: quem escreve ou confere um documento da compra abre a lei pelo fato da compra e só cita o que está escrito nela.
-Entrada: a norma lida por contato/leis_fontes.py e a conexão do banco do piloto com a migração 0070.
+Entrada: a norma lida por contato/leis_fontes.py e a conexão do banco do piloto com a migração 0069.
 O que acontece:
 - gravar compara a impressão digital de cada dispositivo com a guardada, numa transação só. O igual fica como está. O que mudou entra como linha nova, e a
   antiga continua com em_vigor falso e o dia em que saiu. Página que chega pela metade é recusada inteira.

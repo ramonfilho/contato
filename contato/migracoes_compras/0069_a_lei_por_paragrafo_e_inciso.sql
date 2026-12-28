@@ -1,11 +1,10 @@
--- Migração 0070 do banco do piloto de compras (27/12/2026): o lugar onde a lei fica guardada inteira, uma linha por parágrafo, inciso e
+-- Migração 0069 do banco do piloto de compras (27/12/2026): o lugar onde a lei fica guardada inteira, uma linha por parágrafo, inciso e
 -- alínea, com o texto literal. A Decisão 335 (27/12/2026) escolheu a lei inteira dentro do sistema, consultada pelos fatos de cada compra.
--- NÚMERO: 0070. A 0068 é a última do pacote do banco na frente, e a 0069 está reservada para uma volta de emergência do lote de 27/12/2026. O aplicador de
--- migrações recusa salto na numeração: este pacote entra depois da 0069 ou, se ela não for usada, volta a ser a 0069.
+-- NÚMERO: 0069, o seguinte ao da 0068, que é a última no ar. A reserva da 0069 para uma volta de emergência do lote 31 não foi usada.
 --
 -- Por que duas tabelas novas, e não a norma e a norma_artigo: aquelas guardam o artigo inteiro num texto só, sem o parágrafo, sem o endereço oficial
 -- e sem a impressão digital, e só aceitam lei e decreto. O código que está no ar quebraria em normas.estado com uma linha de resolução da Anvisa.
--- Aqui só nascem tabelas. Nada do que existe muda.
+-- Aqui só nascem tabelas, e a função documentos_parados (0059) deixa de atender a qualquer usuário do banco. O resto do que existe fica igual.
 --
 -- Entrada: o texto que contato/leis_fontes.py lê nos portais oficiais e o texto dos decretos que a norma_artigo já guarda.
 -- O que acontece: contato/leis_guardadas.py compara a impressão digital de cada dispositivo com a guardada e só grava o que mudou. O texto trocado
@@ -56,3 +55,7 @@ CREATE TABLE dispositivo_da_lei (
 CREATE UNIQUE INDEX dispositivo_da_lei_uma_em_vigor ON dispositivo_da_lei (lei, artigo, dispositivo) WHERE em_vigor;
 CREATE INDEX dispositivo_da_lei_na_ordem ON dispositivo_da_lei (lei, ordem) WHERE em_vigor;
 CREATE INDEX dispositivo_da_lei_busca ON dispositivo_da_lei USING GIN (busca) WHERE em_vigor;
+
+-- O fecho da documentos_parados (0059, linha 14). Ela passa por cima da regra de quem vê o quê, e nasceu aberta a qualquer usuário do banco. Agora só quem a criou e o usuário do ar
+-- a chamam, e quem dá a permissão a ele é a função conceder (contato/lambdas/compras_migracao.py), que roda logo depois das mudanças, como nas outras duas funções do mesmo jeito.
+REVOKE EXECUTE ON FUNCTION documentos_parados(TEXT) FROM PUBLIC;

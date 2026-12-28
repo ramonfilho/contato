@@ -1,4 +1,4 @@
-"""O que a lei obriga em uma compra, pelos fatos dela (Decisão 335, 27/12/2026, migração 0071).
+"""O que a lei obriga em uma compra, pelos fatos dela (Decisão 335, 27/12/2026, migração 0070).
 
 Para que serve: o redator recebe as obrigações que valem para a compra, com o texto literal da lei, sem ninguém escrever regra por tipo de objeto.
 Entrada: a secretaria, o objeto e os itens do pedido, e as obrigações que contato/leis_leitura.py já leu nos artigos.
@@ -24,6 +24,7 @@ from typing import Any
 from contato import db
 from contato.leis_corte import so_espacos
 from contato.leis_guardadas import PedidoInvalido, _acha
+from contato.porta_do_cpf import resposta_sem_cpf, texto_sem_cpf
 
 FATOS = Path(__file__).parent / "dados" / "leis" / "fatos.json"
 MODELO = "claude-sonnet-5-6"
@@ -36,6 +37,25 @@ JEITOS = ("só entrega", "entrega com instalação ou montagem", "locação", "s
 QUEM = ("produto", "empresa", "trabalhador", "municipio")
 CAMPOS = ("artigo", "trecho", "obriga", "quem", "quando", "quando_nao", "fatos", "frase")
 VALE_POR_DIAS = 180                 # a chave já muda com a lei e com a instrução. O prazo só limpa o que ninguém pede mais
+# O que cada pergunta à IA guarda, com que chave e quando a resposta vence (Decisão 327, 27/12/2026). Os nomes são os da Regra da porta única das respostas guardadas, que está
+# noutro ramo: quando ela entrar na main, estas três linhas mudam para lá. O texto do pedido entra só na chave, já resumido, e nunca na resposta.
+PERGUNTAS = {
+    "fatos_da_compra": {
+        "guarda": "os fatos com sim ou talvez, e o resumo da compra em três campos, sem quantidade, marca nem nome",
+        "chave": "o texto inteiro do pedido, a instrução com as 25 perguntas e o modelo",
+        "vence": f"{VALE_POR_DIAS} dias, ou quando uma pergunta muda", "dias": VALE_POR_DIAS, "alcance": "quem faz o mesmo pedido, palavra por palavra",
+        "campo": "ficha", "onde": ("contato/leis_obrigacoes.py:INSTRUCAO_DOS_FATOS",)},
+    "obrigacoes_da_compra": {
+        "guarda": "o número de cada obrigação escolhida, se ela vale ou depende, o motivo e a nota",
+        "chave": "os fatos, o resumo, as obrigações abertas com a impressão digital do artigo, as duas instruções e os dois modelos",
+        "vence": f"{VALE_POR_DIAS} dias, ou quando um dos artigos muda", "dias": VALE_POR_DIAS, "alcance": "todos os órgãos, porque a IA só leu os fatos e o resumo",
+        "campo": "escolha", "onde": ("contato/leis_obrigacoes.py:INSTRUCAO_DO_FILTRO", "contato/leis_obrigacoes.py:INSTRUCAO_DA_ESCOLHA")},
+    "leitura_do_artigo": {
+        "guarda": "o que o artigo obriga em uma compra, com o trecho literal, em obrigacao_da_lei",
+        "chave": "a norma, o artigo e a impressão digital do texto",
+        "vence": "quando o artigo muda", "dias": None, "alcance": "todos os órgãos, porque a lei é pública",
+        "campo": "obrigacoes", "onde": ("contato/leis_leitura.py:INSTRUCAO",)},
+}
 
 Perguntar = Callable[[str, str, str], str]          # a instrução, o texto e o modelo
 Pedir = Callable[[str, dict], Any]
@@ -149,10 +169,11 @@ def ler_guardadas(con: db.Conexao, chaves: Sequence[str]) -> dict[str, dict]:
 
 
 def guardar_resposta(con: db.Conexao, chave: str, resposta: dict) -> dict:
-    if not re.fullmatch(r"[0-9a-f]{64}", str(chave)) or not isinstance(resposta, dict) or resposta.get("assunto") not in ("fatos_da_compra", "obrigacoes_da_compra"):
-        raise PedidoInvalido("a resposta guardada tem de trazer a chave e o assunto fatos_da_compra ou obrigacoes_da_compra")
+    regra = PERGUNTAS.get(str(resposta.get("assunto"))) if isinstance(resposta, dict) else None
+    if not re.fullmatch(r"[0-9a-f]{64}", str(chave)) or not regra or not regra["dias"] or set(resposta) != {"assunto", regra["campo"]}:
+        raise PedidoInvalido("a resposta guardada tem de trazer a chave, o assunto fatos_da_compra ou obrigacoes_da_compra, e só o campo dele")
     con.execute("INSERT INTO resposta_guardada_do_modelo (chave, resposta) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET resposta = EXCLUDED.resposta, guardada_em = now()",
-                (chave, json.dumps(resposta, ensure_ascii=False)))
+                (chave, json.dumps(resposta_sem_cpf(resposta), ensure_ascii=False)))
     return {"guardada": chave}
 
 
@@ -211,7 +232,7 @@ def instrucao_dos_fatos() -> str:
 
 
 def texto_da_compra(secretaria: str, objeto: str, itens: str) -> str:
-    return f"Comprador: município de Minas Gerais, secretaria de {so_espacos(secretaria)}.\nObjeto: {so_espacos(objeto)}.\nItens: {so_espacos(itens)}."
+    return texto_sem_cpf(f"Comprador: município de Minas Gerais, secretaria de {so_espacos(secretaria)}.\nObjeto: {so_espacos(objeto)}.\nItens: {so_espacos(itens)}.")
 
 
 def responder_fatos(texto: str, perguntar: Perguntar, modelo: str = MODELO) -> dict:
@@ -220,7 +241,7 @@ def responder_fatos(texto: str, perguntar: Perguntar, modelo: str = MODELO) -> d
     if not isinstance(bruto, dict) or not isinstance(bruto.get("fatos"), dict) or bruto.get("jeito") not in JEITOS or not all(isinstance(bruto.get(c), str) for c in ("objeto", "uso")):
         raise PedidoInvalido("a resposta dos fatos veio fora do formato")
     dela = {f: r for f, r in sorted(bruto["fatos"].items()) if f in fatos() and r in ("sim", "talvez")}
-    return {"objeto": so_espacos(bruto["objeto"]).lower()[:160], "jeito": bruto["jeito"], "uso": so_espacos(bruto["uso"]).lower()[:160], "fatos": dela}
+    return resposta_sem_cpf({"objeto": so_espacos(bruto["objeto"]).lower()[:160], "jeito": bruto["jeito"], "uso": so_espacos(bruto["uso"]).lower()[:160], "fatos": dela})
 
 
 def _linha(n: int, o: dict, ficha: dict, inteira: bool) -> str:

@@ -38,7 +38,8 @@ O que acontece, nesta ordem:
    De 29/12 a 31/01, uma vez por semana, lê também a página da Lei 14.133 na Câmara e avisa quando o decreto anual dos valores chega
    (contato/valores_da_lei.py, Decisão 152). A leitura mora nesta etapa e não tem agendamento próprio.
 2.1- leis (contato/leis_conferencia.py, Decisão 335, 27/12/2026): lê nos portais oficiais as normas com 7 dias ou mais sem conferência e grava o que mudou. O
-   artigo que mudou sai no aviso com as frases do redator que dependem dele. Mora nesta etapa e não tem agendamento próprio.
+   artigo que mudou sai no aviso com as frases do redator que dependem dele. Mora nesta etapa e não tem agendamento próprio. Logo depois,
+   contato/leis_do_pacote.py grava as obrigações que o pacote traz lidas, só dos artigos com o mesmo texto e que o banco ainda não tem.
 3- decisões: pede ao banco as chaves guardadas (decisoes.chaves) e roda o diário do TCE-MG (a janela vai da última decisão guardada, ou
    do último dia lido, menos 7 dias, até hoje) e o CSV do informativo do TCU (só quando o ETag mudou). Só a decisão de chave nova entra.
    As novas passam pelo classificador das decisões e vão ao banco em lotes de até 200 linhas. A edição cujo PDF não veio (maior que o limite
@@ -70,7 +71,7 @@ from contato import classificador_das_decisoes as classificador
 from contato import decisoes_atualizacao as da
 from contato import decisoes_doc_tce_mg as doc
 from contato import normas_atualizacao as na
-from contato import leis_conferencia, leis_fontes, normas_corte, recusas_no_banco, repasse_do_diario, valores_da_lei
+from contato import leis_conferencia, leis_do_pacote, leis_fontes, normas_corte, recusas_no_banco, repasse_do_diario, valores_da_lei
 
 CHAVE_LIGADA = "ATUALIZACAO_DAS_FONTES_LIGADA"
 CHAVE_BALDE = "ATUALIZACAO_BALDE"
@@ -486,13 +487,20 @@ def rodar(pedir: Pedir, ambiente: Mapping[str, str], *, hoje: dt.date, s3, ssm=N
             r["aviso"].append(f"a leitura dos valores da Lei 14.133 falhou: {r['valores_da_lei']['erro']}")
         if leitor_das_leis is not None:
             try:
-                r["leis"] = leis_conferencia.conferir(pedir, hoje, leitor=leitor_das_leis, pasta=pasta / PASTA_DOS_DECRETOS, relogio=relogio,
-                                                      tempo_s=max(0.0, min(leis_conferencia.TEMPO_S, tempo_s - (relogio() - inicio) - RESERVA_DAS_DECISOES_S)))
+                r["leis"] = leis_conferencia.conferir(pedir, hoje, leitor=leitor_das_leis, pasta=pasta / PASTA_DOS_DECRETOS, relogio=relogio, tempo_s=max(0.0, min(
+                    leis_conferencia.TEMPO_S, tempo_s - (relogio() - inicio) - RESERVA_DAS_DECISOES_S - leis_do_pacote.TEMPO_S)))
                 r["aviso"] += r["leis"].pop("aviso")
                 r["nota"] += r["leis"].pop("nota")
             except Exception as erro:  # noqa: BLE001 - a conferência das leis nunca derruba a noite
                 r["leis"] = {"erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
                 r["aviso"].append(f"a conferência semanal das leis falhou: {r['leis']['erro']}")
+            try:
+                r["obrigacoes_da_lei"] = leis_do_pacote.levar(pedir, relogio=relogio, tempo_s=max(0.0, min(
+                    leis_do_pacote.TEMPO_S, tempo_s - (relogio() - inicio) - RESERVA_DAS_DECISOES_S)))
+                r["nota"] += r["obrigacoes_da_lei"].pop("nota")
+            except Exception as erro:  # noqa: BLE001 - as obrigações da lei nunca derrubam a noite
+                r["obrigacoes_da_lei"] = {"erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
+                r["aviso"].append(f"a gravação das obrigações da lei falhou: {r['obrigacoes_da_lei']['erro']}")
         sobra = tempo_s - (relogio() - inicio)
         if sobra < 60:
             r["decisoes"] = {"rodou": False, "motivo": "o tempo da etapa acabou nos decretos"}

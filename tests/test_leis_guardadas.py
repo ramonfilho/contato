@@ -4,7 +4,7 @@ import datetime as dt
 
 import pytest
 
-from contato import db, exigencias_da_compra, leis_citadas, leis_corte, recusas_no_banco
+from contato import db, exigencias_da_compra, leis_citadas, leis_corte, leis_do_pacote, recusas_no_banco
 from contato import leis_conferencia as conferencia
 from contato import leis_fontes as fontes
 from contato.lambdas import EventoInvalido, compras_banco
@@ -185,10 +185,12 @@ def test_a_noite_roda_a_conferencia_e_a_falha_dela_nao_derruba_as_decisoes(monke
                               cliente_do_diario=noite.diario(), abre_csv=noite.CsvFalso(), leitor_das_leis=leitor)
     chamadas = []
     monkeypatch.setattr(conferencia, "conferir", lambda pedir, hoje, **resto: chamadas.append((hoje, resto["tempo_s"], resto["pasta"].name)) or {"conferidas": 2, "aviso": ["a lei mudou"], "nota": ["uma ficou"]})
+    monkeypatch.setattr(leis_do_pacote, "levar", lambda pedir, **resto: chamadas.append(resto["tempo_s"]) or {"lidos": 3, "nota": ["entraram 3"]})
     assert "leis" not in noite_com(None) and chamadas == []
     r = noite_com(object())
     assert r["leis"] == {"conferidas": 2} and "a lei mudou" in r["aviso"] and "uma ficou" in r["nota"] and "erro" not in r["decisoes"]
     assert chamadas[0][0] == noite.HOJE and 0 < chamadas[0][1] <= conferencia.TEMPO_S
+    assert r["obrigacoes_da_lei"] == {"lidos": 3} and "entraram 3" in r["nota"] and 0 < chamadas[1] <= leis_do_pacote.TEMPO_S     # depois da conferência, na mesma noite
     def cai(*_, **__):
         raise RuntimeError("caiu")
     monkeypatch.setattr(conferencia, "conferir", cai)

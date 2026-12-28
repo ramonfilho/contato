@@ -1,5 +1,5 @@
--- Migração 0071 do banco do piloto de compras (27/12/2026): o que cada artigo da lei obriga em uma compra, lido uma vez só (Decisão 335, 27/12/2026).
--- NÚMERO: 0071, o próximo livre depois da 0070 (a lei por parágrafo e inciso). A 0069 está reservada, e o aplicador de migrações recusa salto na numeração.
+-- Migração 0070 do banco do piloto de compras (27/12/2026): o que cada artigo da lei obriga em uma compra, lido uma vez só (Decisão 335, 27/12/2026).
+-- NÚMERO: 0070, o seguinte ao da 0069 (a lei por parágrafo e inciso), do mesmo pacote.
 --
 -- Por que duas tabelas novas: a dispositivo_da_lei guarda o texto da lei, e a exigencia_do_documento_da_compra guarda o que a Lei 14.133 pede do
 -- documento, escrita à mão. Nenhuma das duas guarda o que um artigo obriga na compra, com o texto dele que foi lido.

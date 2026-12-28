@@ -1,4 +1,4 @@
-"""As obrigações que a lei cria em uma compra, pelos fatos dela (Decisão 335, migração 0071, contato/leis_obrigacoes.py e contato/leis_leitura.py).
+"""As obrigações que a lei cria em uma compra, pelos fatos dela (Decisão 335, migração 0070, contato/leis_obrigacoes.py e contato/leis_leitura.py).
 As operações passam pela função do banco, que nos testes entra com o usuário do ar (tests/usuario_do_ar.py). A IA é de mentira."""
 import json
 

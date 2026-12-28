@@ -157,7 +157,7 @@ def ler(pedir: Pedir, perguntar: Perguntar, *, modelo: str = MODELO, juntas: int
 def main(argv: list[str] | None = None) -> int:
     pai = argparse.ArgumentParser(prog="python -m contato.leis_leitura")
     c = pai.add_subparsers(dest="comando", required=True).add_parser("ler", help="lê os artigos que faltam, pela assinatura")
-    c.add_argument("--banco", required=True, help="a URL do banco do piloto, com a migração 0071 aplicada")
+    c.add_argument("--banco", required=True, help="a URL do banco do piloto, com a migração 0070 aplicada")
     c.add_argument("--segundos", type=float, default=150)
     c.add_argument("--juntas", type=int, default=8)
     c.add_argument("--so", nargs="*", default=[])
