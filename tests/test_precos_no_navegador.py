@@ -557,7 +557,7 @@ def test_quem_comeca_a_escrever_enquanto_o_item_chega_nao_perde_o_texto(navegado
     justifica, valor = trave.locator("textarea[name=texto]"), trave.locator("input[name=valor]")
     justifica.wait_for()
     do_item = re.compile(r"[?&]dentro=")
-    pg.route(do_item, presas.append)                                    # a resposta do item fica presa no caminho
+    pg.route(do_item, lambda rota: presas.append(rota))                                    # a resposta do item fica presa no caminho
     dele["no_ar"] = True
     limite = time.monotonic() + 40
     while not presas and time.monotonic() < limite:
