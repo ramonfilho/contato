@@ -134,6 +134,7 @@
     // ---- o rascunho: o que a pessoa escreveu vai para o banco 2 segundos depois de ela parar e ao sair da página, só com as partes em que ela mexeu. Entre uma gravação e outra há pelo menos 10
     // segundos, e por isso são no máximo 6 por minuto. A cópia da aba cobre a página que recarrega antes de a última gravação chegar ao banco, e leva o número da pessoa: outra não a recebe
     var COPIA = 'completar:' + completar.getAttribute('data-de-quem') + ':' + completar.elements.processo.value, PAUSA = 2000, ENTRE = 10000;
+    var visto = completar.elements.visto;      // não vem nos segundos da publicação em que a função do banco ainda é a de antes
     var escrito = function () {
       var s = new URLSearchParams();
       campos(completar).forEach(function (c) {
@@ -153,14 +154,14 @@
           });
         });
         guardado = null; somar();
-        completar.elements.visto.value = copia.visto;      // o que ela escreveu é de antes desta página, e a confirmação da colega ainda não foi vista
+        if (visto && copia.visto) { visto.value = copia.visto; }      // o que ela escreveu é de antes desta página, e a confirmação da colega ainda não foi vista
       }
     } catch (erro) { /* o navegador não deixa guardar nada na aba, e fica o rascunho do banco */ }
     var guarda = function (saindo) {
       clearTimeout(marcado); marcado = null;
       var agora = escrito();
       if (enviou || agora === guardado) { return; }
-      if (saindo === true) { try { sessionStorage.setItem(COPIA, JSON.stringify({ escrito: agora, quando: Date.now(), visto: completar.elements.visto.value })); } catch (erro) { /* idem */ } } else if (indo) { marca(); return; }
+      if (saindo === true) { try { sessionStorage.setItem(COPIA, JSON.stringify({ escrito: agora, quando: Date.now(), visto: visto ? visto.value : '' })); } catch (erro) { /* idem */ } } else if (indo) { marca(); return; }
       var pede = new URLSearchParams(agora); pede.set('acao', 'rascunho');
       ['token', 'processo'].forEach(function (n) { pede.set(n, completar.elements[n].value); });
       ultima = Date.now(); indo = true; guardado = agora;

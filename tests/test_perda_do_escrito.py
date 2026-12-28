@@ -11,6 +11,7 @@ import pytest
 
 from contato import db, tela_dos_acessos
 from contato import tela_do_piloto as tela
+from contato.lambdas import compras_banco
 from tests.test_complemento_pela_tela import _campos, como_no_ar, pedido, saude  # noqa: F401 - peças de teste de lá
 from tests.test_pedido_pelo_catalogo import BASE, SEGREDO, con, fonte, sessao_de, tok, tratar  # noqa: F401
 
@@ -107,6 +108,29 @@ def test_sem_a_tabela_do_rascunho_a_pagina_abre_recusa_e_confirma(con, fonte, sa
     assert tratar(fonte, "/completar", "POST", campos | {"data": "01/01/2020"}, sessao=saude)["statusCode"] == 400
     assert tratar(fonte, "/completar", "POST", campos, sessao=saude)["statusCode"] == 303
     assert _campos(_abre(fonte, saude, pedido))["motivo"] == "O motivo da secretaria."
+
+
+def test_a_tela_que_troca_antes_da_funcao_do_banco_abre_recusa_e_confirma(fonte, saude, pedido, monkeypatch):  # noqa: F811
+    """Na publicação a tela troca uns 11 segundos antes da função do banco. A de antes não manda a última linha gravada nem o rascunho, e não tem a operação que o guarda."""
+    do_banco, de_antes = fonte._chamar, tuple(op for op in compras_banco.OPERACOES if op != "complemento.rascunho")
+
+    def chamar(op, argumentos, **mais):
+        try:
+            compras_banco.operacao({"op": op}, de_antes)
+        except ValueError as erro:
+            raise tela.FonteIndisponivel(f"{type(erro).__name__}: {erro}") from None
+        assert op != "complemento.confirmar" or "visto" not in argumentos              # a de antes recusa o campo que não conhece
+        resposta = do_banco(op, argumentos, **mais)
+        return {k: v for k, v in resposta.items() if k not in ("visto", "rascunho")} if op == "complemento.ler" else resposta
+    monkeypatch.setattr(fonte, "_chamar", chamar)
+    aberta = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)
+    assert aberta["statusCode"] == 200 and 'name="visto"' not in aberta["body"]
+    campos = _campos(aberta["body"]) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "motivo": "O motivo da secretaria.", "dotacao": "registro", "endereco": "Rua Dois, 225", "partes": "1",
+                                        "prazo_dias": "10"}
+    assert _guarda(fonte, saude, pedido, **ESCRITO)["statusCode"] == 404              # a página recebe a recusa e tenta de novo em 10 segundos
+    recusada = tratar(fonte, "/completar", "POST", campos | {"data": "01/01/2020"}, sessao=saude)
+    assert recusada["statusCode"] == 400 and _campos(recusada["body"])["motivo"] == "O motivo da secretaria."
+    assert tratar(fonte, "/completar", "POST", campos, sessao=saude)["statusCode"] == 303
 
 
 @pytest.mark.parametrize(("rota", "mais"), [("completar", {}), ("publicar", {}), ("documento", {"tipo": "estudo_tecnico"}), ("precos", {}), ("liberacoes", {}), ("compra", {})])
