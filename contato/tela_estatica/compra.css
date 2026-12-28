@@ -157,7 +157,11 @@ fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padd
 html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 @media(max-width:760px){html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:172px}}
 /* complete o pedido: um cartão por assunto, com a origem da sugestão embaixo do título */
-.filtros.completar{grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));align-items:start}
+.filtros.completar{grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));align-items:stretch}
+/* as caixas da mesma linha têm a mesma altura: sem isto ficava um vão acima do quadro dos tamanhos */
+.filtros.completar>fieldset{align-content:start}
+.lugar-do-aviso:not(:empty){min-height:60px;margin-bottom:12px}
+.lugar-do-aviso .ui-avisos{position:static;width:auto;max-width:40rem}
 .filtros.completar>fieldset{border:1px solid var(--bring-soft);border-radius:12px;padding:12px 16px 16px;margin:0;min-width:0;display:grid;gap:10px}
 .filtros.completar legend{font-weight:600;padding:0 6px}
 .filtros.completar>.explica,.filtros.completar>.acoes{grid-column:1/-1;margin:0}
@@ -182,7 +186,6 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .filtros.completar td{padding:3px 8px 3px 0}
 .filtros.completar :is(td input,select){width:100%;min-width:0;min-height:44px;padding:8px 10px;border:1px solid var(--border-color,#888);border-radius:8px;font:inherit;background:#fff}
 /* no Safari, a data ficava colada no alto do campo, e o campo de escolher saía com metade da altura dos outros */
-.filtros.completar input[type=date]{display:flex;align-items:center}
 .filtros.completar .br-select-nativo select{appearance:none;padding-right:34px;background:#fff var(--abre) no-repeat right 8px center;text-overflow:ellipsis}
 .o-que-completa{margin:0;padding:0 0 4px;overflow-wrap:anywhere}
 .o-que-completa dt{font-weight:600;margin-top:10px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}

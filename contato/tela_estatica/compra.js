@@ -74,6 +74,10 @@
     });
   }
 
+  // o aviso de pedido aberto sai do canto da janela, onde cobria um campo, e fica no lugar dele, no alto da página
+  var lugar = $('[data-lugar-do-aviso]');
+  if (lugar) { document.addEventListener('DOMContentLoaded', function () { var casa = $('.ui-avisos'); if (casa) { lugar.appendChild(casa); } }); }
+
   // ---- complete o pedido: a soma dos tamanhos ao vivo, e a linha do plano e a dotação que o modelo escolhe sem travar a página
   var completar = $('form[data-completar]');
   if (completar) {
@@ -137,7 +141,10 @@
           var trocou = [];
           todos('[data-assunto]', caixa).forEach(function (novo) {
             var nome = novo.getAttribute('data-assunto'), velho = $('[data-assunto="' + nome + '"]', completar);
-            if (velho && !mexeu[nome] && !usando(velho)) { velho.replaceWith(novo); trocou.push(nomes[nome]); }
+            if (velho && !mexeu[nome] && !usando(velho)) {
+              // o campo do dia é o mesmo de antes com o valor novo, porque é nele que a tela.js põe as barras
+              todos('input[data-dia]', novo).forEach(function (dia) { var de = document.getElementById(dia.id); de.value = dia.value; dia.replaceWith(de); });
+              velho.replaceWith(novo); trocou.push(nomes[nome]); }
           });
           diz(trocou.length === 3 ? 'O motivo, a linha do plano e a dotação estão prontos para você conferir.' : trocou.length ? 'Pronto para você conferir: ' + trocou.join(', ').replace(/, ([^,]*)$/, ' e $1') + '.' : '');
         });

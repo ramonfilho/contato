@@ -51,13 +51,26 @@ def _escolha(nome: str, rotulo: str, opcoes: list[tuple[str, str]], atual: str) 
     return f'<div class="br-select-nativo"><label for="{nome}">{rotulo}</label><select id="{nome}" name="{nome}">{ditas}</select></div>'
 
 
+def _campo_do_dia(dia: str) -> str:
+    """O dia como se escreve aqui, 31/12/2026, em qualquer computador. O campo de data do Chrome segue a língua da máquina, e na de inglês mostrava 03/27/2027. A tela.js põe as barras."""
+    br = re.sub(r"^(\d{4})-(\d{2})-(\d{2})$", r"\3/\2/\1", dia)
+    return (f'<div class="br-input"><label for="data">Dia em que a contratação precisa estar pronta</label><input id="data" name="data" type="text" value="{_e(br)}" inputmode="numeric" maxlength="10" '
+            f'placeholder="dd/mm/aaaa" required data-dia data-erro="{_e(visual.ESCREVA_O_DIA)}"></div>')
+
+
+def _em_iso(dia: str) -> str:
+    """31/12/2026 vira 2026-12-31, que é como o banco guarda. O que não é data segue como veio, e a conferência recusa."""
+    escrito = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", dia.strip())
+    return f"{escrito[3]}-{escrito[2]:0>2}-{escrito[1]:0>2}" if escrito else dia
+
+
 def bloco_do_motivo(c: dict) -> str:
     """O que o documento de formalização da demanda pede além do pedido: o motivo, a data, a prioridade e a ligação com outro pedido."""
     m = c["pedido"]["motivo"] or {"motivo": "", "data": "", "prioridade": PRIORIDADES[1], "vinculo": "", "origem": ""}
     outros = [("", "Não depende"), *((o["referencia"], f'{o["referencia"]}: {o["itens"]}') for o in c.get("outros_pedidos", []))]
     return (f'<fieldset data-assunto="motivo"><legend>Por que e para quando</legend>{_de_onde(m)}<div class="br-textarea"><label for="motivo">Por que a secretaria precisa desta compra</label>'
-            f'<textarea id="motivo" name="motivo" rows="4" maxlength="1000" required>{_e(m["motivo"])}</textarea></div><div class="br-input"><label for="data">Dia em que a contratação precisa estar pronta</label>'
-            f'<input id="data" name="data" type="date" value="{_e(m["data"])}" required></div>{_escolha("prioridade", "Prioridade", [(p, p.capitalize()) for p in PRIORIDADES], m["prioridade"])}'
+            f'<textarea id="motivo" name="motivo" rows="4" maxlength="1000" required>{_e(m["motivo"])}</textarea></div>{_campo_do_dia(m["data"])}'
+            f'{_escolha("prioridade", "Prioridade", [(p, p.capitalize()) for p in PRIORIDADES], m["prioridade"])}'
             f'{_escolha("vinculo", "Esta compra depende de outro pedido", outros, m["vinculo"])}</fieldset>')
 
 
@@ -130,7 +143,9 @@ def visual_numero(quantidade: Any) -> str:
 def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", aviso: str = "") -> str:
     itens = {i["id"]: i for i in c["itens"]}
     numero, perguntar = compra["processo"]["id"], tc._se(" ".join(c["perguntas"]), ' data-perguntar="', '"') + tc._se(c.get("mexeu", ""), ' data-mexeu="', '"')
-    corpo = (f'{visual.aviso_certo(aviso, tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Complete o pedido</h1></div>'
+    # o aviso fica no alto, antes dos campos, até a pessoa fechar: no canto da janela ele cobria um campo (compra.js e compra.css)
+    no_alto = '<div class="lugar-do-aviso" data-lugar-do-aviso>' + visual.aviso_certo(aviso, tira="feito").replace("<div ", '<div data-tempo="86400000" ', 1) + "</div>" if aviso else ""
+    corpo = (f'{no_alto}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Complete o pedido</h1></div>'
              '<p class="sub">O sistema já preencheu o que pôde com a melhor sugestão. Confira, troque o que estiver errado e confirme.</p>'
              f'<form class="filtros completar" method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{perguntar}{"" if c["preco"]["prontas"] else " data-medidas"}>'
              f'{tc.escondidos(cascata, compra, "")}{bloco_do_motivo(c)}{_bloco_da_entrega(c["pedido"]["entrega"], c["opcoes"].get("entrega", []))}'
@@ -149,7 +164,7 @@ def do_formulario(campos: dict[str, str]) -> dict[str, Any]:
             variacoes.append({"item_id": int(achado.group(1)), "nome": valor, "partes": [p for p in partes if p["nome"] or p["quantidade"]]})
     plano, dotacao = campos.get("plano", ""), campos.get("dotacao", "")
     precos = {nome[7:]: valor for nome, valor in campos.items() if nome.startswith("medida_") and re.fullmatch(CHAVE_DA_MEDIDA, nome[7:])}
-    return {**({"precos": precos} if precos else {}), "motivo": {k: campos.get(k, "") for k in ("motivo", "data", "prioridade", "vinculo")}, "entrega": {"endereco": campos.get("endereco", ""), "partes": campos.get("partes", ""), "cada_dias": campos.get("cada_dias", ""), "prazo_dias": campos.get("prazo_dias", ""),
+    return {**({"precos": precos} if precos else {}), "motivo": {**{k: campos.get(k, "") for k in ("motivo", "prioridade", "vinculo")}, "data": _em_iso(campos.get("data", ""))}, "entrega": {"endereco": campos.get("endereco", ""), "partes": campos.get("partes", ""), "cada_dias": campos.get("cada_dias", ""), "prazo_dias": campos.get("prazo_dias", ""),
                         "prazo_uteis": campos.get("prazo_uteis") == "1"}, "variacoes": variacoes,
             "plano": {"depois": True} if campos.get("plano_depois") == "1" else {"fora_do_plano": True} if plano == "fora" else {"numero": campos.get("plano_outra", "") if plano == "outra" else plano},
             "dotacao": {"registro_de_precos": True} if dotacao == "registro" else {"codigo": campos.get("dotacao_outra", "") if dotacao == "outra" else dotacao}}

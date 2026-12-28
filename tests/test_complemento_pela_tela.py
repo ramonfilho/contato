@@ -23,6 +23,7 @@ from tests.test_pedido_pelo_catalogo import (  # noqa: F401 - con e fonte são a
 
 HOJE = date.fromisoformat(db.agora_iso()[:10])
 DO_PLANO = (HOJE + timedelta(days=40)).isoformat()
+NA_TELA = (HOJE + timedelta(days=40)).strftime("%d/%m/%Y")          # a data se escreve aqui como 31/12/2026, em qualquer navegador
 
 
 @pytest.fixture
@@ -69,7 +70,7 @@ def test_do_pedido_aberto_ao_documento_da_demanda_em_um_clique(con, fonte, saude
         return {"plano": "ASSUNTOS: 2, 1\nSERVEM: 2", "motivo": "A secretaria precisa de papel para imprimir receitas e prontuários. Sem ele, o atendimento volta a ser escrito à mão."}
     monkeypatch.setattr(tela, "perguntar_ao_modelo", modelo)
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
-    assert "Linha 7: Grupo" in corpo and f'value="{DO_PLANO}"' in corpo and "para manter os serviços" in corpo
+    assert "Linha 7: Grupo" in corpo and f'value="{NA_TELA}"' in corpo and 'type="date"' not in corpo and "para manter os serviços" in corpo
     trocado = tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "modelo"}, sessao=saude)["body"]
     assert set(ditas) == {"plano", "dotacao", "motivo"} and all(set(p) == {"sistema", "texto", "modelo", "esforco"} for p in ditas.values())
     assert ditas["plano"]["modelo"] == tela_do_complemento.MODELOS["plano"] and "2 Tecidos" in ditas["plano"]["sistema"]
@@ -78,7 +79,8 @@ def test_do_pedido_aberto_ao_documento_da_demanda_em_um_clique(con, fonte, saude
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
     assert "data-perguntar" in corpo                    # a dotação ficou sem resposta, e só ela volta a ser perguntada
     campos = _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "outra", "dotacao_outra": "1131.10.301.0016.2110.33903000"}
-    recusa = tratar(fonte, "/completar", "POST", campos | {"data": "2020-01-01"}, sessao=saude)
+    recusa = tratar(fonte, "/completar", "POST", campos | {"data": "01/01/2020"}, sessao=saude)
+    assert 'value="01/01/2020"' in recusa["body"] and 'value="31/02/2099"' in tratar(fonte, "/completar", "POST", campos | {"data": "31/02/2099"}, sessao=saude)["body"]
     antes = tratar(fonte, "/documento", consulta=f"processo={pedido}&tipo=pedido", sessao=saude)["body"]      # a linha 8 é só sugestão, e o papel não diz que a compra está nela
     assert "em que esta compra está" not in antes and "R$ 18.000,00" not in antes and "A compra está na linha" not in antes and "A linha sugerida pelo sistema" in antes
     assert all(falta in re.sub(r"<[^>]+>", "", antes) for falta in complemento_do_pedido.CONFIRMAR.values() if falta != "confirmar os tamanhos")

@@ -38,11 +38,11 @@ def _completo(prontas: bool, perguntas: list, extra: str = "") -> dict:
                 "variacoes": [], "linha_do_plano": {**LINHAS[0], "origem": "A linha é da secretaria que pede e do mesmo assunto." + extra}, "dotacao": {**DOTACOES[0], "origem": "A mesma das compras antigas." + extra}}}
 
 
-def _abre(navegador, largura, c, medidas, modelo="", espera=False):  # noqa: F811
+def _abre(navegador, largura, c, medidas, modelo="", espera=False, aviso=""):  # noqa: F811
     """A página, com a casa de mentira que responde às duas perguntas tardias. `espera` segura a resposta até o teste soltar."""
     p = navegador.new_page(viewport={"width": largura, "height": 844 if largura < 700 else 800}, reduced_motion="reduce")
     solto = {"sim": not espera, "pedidos": []}
-    html = tela_do_complemento.pagina(base="", cascata=_Tudo(token="t", setor={"nome": "Setor de compras"}, prefeitura={"nome": "Prefeitura de Contagem"}, usuario=_Tudo(id=1, email="a@prova.invalid", nome="Ana", papel="pedidos", secretaria="saude")), compra=_Tudo(processo=_Tudo(id=1, referencia="1/2026", etapa="pedido", secretaria="saude"), itens=[], andamentos=[], campos={}, campos_gravados={}, documentos={}, modelo=None, pessoas={}, precos={}), c=c)
+    html = tela_do_complemento.pagina(base="", cascata=_Tudo(token="t", setor={"nome": "Setor de compras"}, prefeitura={"nome": "Prefeitura de Contagem"}, usuario=_Tudo(id=1, email="a@prova.invalid", nome="Ana", papel="pedidos", secretaria="saude")), compra=_Tudo(processo=_Tudo(id=1, referencia="1/2026", etapa="pedido", secretaria="saude"), itens=[], andamentos=[], campos={}, campos_gravados={}, documentos={}, modelo=None, pessoas={}, precos={}), c=c, aviso=aviso)
 
     def responde(rota):
         r, arquivo = rota.request, ESTATICA / rota.request.url.split("?")[0].rsplit("/", 1)[-1]
@@ -156,7 +156,27 @@ def test_escrever_em_outra_ja_marca_a_opcao_e_os_campos_ficam_da_mesma_altura(na
         p.fill(f"#{nome}_outra", "5555")
         assert p.locator(f"input[name={nome}][value=outra]").is_checked()                # sem isto o número escrito se perdia, e valia a sugestão
     assert all(p.locator(f"#{campo}").bounding_box()["height"] >= 40 for campo in ("data", "prioridade", "vinculo", "cada_dias"))      # no Safari do Mac o de escolher tinha 25 pontos
-    assert p.evaluate("() => { const e = getComputedStyle(document.querySelector('#data')); return [e.display, e.alignItems]; }") == ["flex", "center"]      # e a data ficava no alto do campo
+
+
+@pytest.mark.parametrize("largura", [390, 1280, 1800])
+def test_a_data_o_aviso_e_as_caixas_no_lugar_certo(navegador, largura):  # noqa: F811
+    """As três coisas que a conferência viu nas imagens de 27/12/2026: a data 03/27/2027, o aviso em cima de um campo e o vão acima do quadro dos tamanhos."""
+    c = _completo(True, [])
+    c["itens"] = [{"id": 1, "texto": "camiseta", "quantidade": 40}]
+    c["pedido"]["variacoes"] = [{"item_id": 1, "nome": "tamanho", "partes": [{"nome": n, "quantidade": "10"} for n in "PMGX"], "origem": "Das compras públicas."}]
+    p, _ = _abre(navegador, largura, c, "", aviso="Pedido PED-2026-ABCDEF aberto.")
+    assert p.input_value("#data") == "27/03/2027"
+    p.fill("#data", "")
+    p.locator("#data").press_sequentially("05042027")
+    assert p.input_value("#data") == "05/04/2027"
+    aviso = p.locator(".ui-aviso", has_text="Pedido PED-2026-ABCDEF aberto.")
+    embaixo = p.evaluate("""() => { const a = document.querySelector('.ui-aviso').getBoundingClientRect();
+      return [...document.querySelectorAll('main :is(input,select,textarea,button,a,h1)')].filter(c => !c.closest('.ui-aviso')).map(c => [c, c.getBoundingClientRect()])
+        .filter(([, r]) => r.width && r.top < a.bottom && r.bottom > a.top && r.left < a.right && r.right > a.left).map(([c]) => c.id || c.textContent); }""")
+    assert aviso.is_visible() and embaixo == []
+    vaos = p.evaluate("""() => { const c = [...document.querySelectorAll('[data-completar]>fieldset')].map(e => e.getBoundingClientRect());
+      return c.map(b => c.filter(a => Math.abs(a.left - b.left) < 2 && a.bottom <= b.top).map(a => Math.round(b.top - a.bottom))).filter(v => v.length).map(v => Math.min(...v)); }""")
+    assert len(vaos) >= 2 and max(vaos) - min(vaos) <= 1 and max(vaos) <= 32, vaos
 
 
 def _do_modelo() -> str:
