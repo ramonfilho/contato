@@ -131,7 +131,7 @@ class Pessoa:
                     continue
                 marcadas = re.findall(r'<input id="[^"]+" name="([^"]+)" type="checkbox" value="([^"]*)" checked>', miolo)          # as frases que já vêm escolhidas
                 campos = dict(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', miolo) + marcadas + re.findall(r'name="([^"]+)" value="([^"]*)"', atributos))
-                r = self._pede("POST", re.search(r'action="([^"]+)"', cabeca)[1].removeprefix(BASE), campos={**campos, **escrito})
+                r = self._pede("POST", re.search(r'action="([^"]+)"', cabeca)[1].removeprefix(BASE).split("?")[0], campos={**campos, **escrito})
                 assert r["statusCode"] == 303, (botao, r["statusCode"], re.sub(r"<[^>]+>", " ", r["body"])[:600])
                 return r["headers"]["location"].removeprefix(BASE)
         raise AssertionError(f"a página {rota}?{consulta} não tem o botão aceso {botao} para {self.nome}")
