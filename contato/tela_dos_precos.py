@@ -27,7 +27,7 @@ from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.busca_de_precos import fora_do_total
 from contato.fornecedores_na_tela import _cnpj as cnpj_escrito
-from contato.pesquisa_de_precos import mesma_empresa
+from contato.pesquisa_de_precos import cnpj_fecha, mesma_empresa
 from contato.tela_visual import _e, icone
 
 MINIMO = 3          # preços que o decreto 826/2023 pede (art. 6º). Com menos, o item pede a justificativa
@@ -477,7 +477,8 @@ def quem_ja_vendeu(pg: Pagina, item: dict) -> str:
     def acao(e: dict) -> str:
         if any(mesma_empresa(e, x) for x in item["consultadas"]):
             return tc.etiqueta("info", "check", "Consultada")
-        return formulario(pg, item, "consultou", '<button class="br-button secondary small" type="submit">Mandei o pedido hoje</button>', empresa=e["empresa"], cnpj=e["cnpj"],
+        # o CNPJ que a fonte escreveu errado (4 das 268.957 empresas da base) não segura o botão: a empresa entra na lista pelo nome
+        return formulario(pg, item, "consultou", '<button class="br-button secondary small" type="submit">Mandei o pedido hoje</button>', empresa=e["empresa"], cnpj=e["cnpj"] if cnpj_fecha(e["cnpj"] or "") else "",
                           dia=visual.data_br(tc.agora().date()))
 
     linhas = "".join(f'<tr><td>{_nome_da_empresa(e)}</td><td>{_e(e.get("cidade") or "")}</td><td>{dia_br(e["dia"])}</td><td class="num">{dinheiro(e["preco"])}</td><td>{acao(e)}</td></tr>'

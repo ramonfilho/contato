@@ -108,7 +108,7 @@ def meio(valores: Sequence[float]) -> float | None:
 
 
 def da_moeda_de_antes(valor: float) -> float:
-    """O arredondamento da compra que passou da etapa dos preços antes da migração 0077. Não se conserta: o valor dela já está no processo (pesquisa_de_precos.CONTA)."""
+    """O arredondamento da compra que passou da etapa dos preços com a conta 1. Não se conserta: o valor dela já está no processo (pesquisa_de_precos.CONTA)."""
     return round(valor, 2 if valor >= 1 else 4)
 
 

@@ -1,4 +1,4 @@
-"""A compra que já passou da etapa dos preços guarda o valor com que passou (migração 0077).
+"""A compra que já passou da etapa dos preços guarda o valor com que passou.
 
 A conta mudou em 28/12/2026: a trava do valor absurdo, a metade do centavo e a mesma empresa pelo CNPJ. A compra enviada antes disso continua com a conta de antes, em toda página e em todo documento.
 Aqui a compra de antes é a que tem o envio sem `conta_dos_precos`. A prova com a compra feita de verdade no código de antes está na conferência do pacote."""
@@ -6,13 +6,16 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import io
 import json
+import re
 import threading
+import zipfile
 from decimal import Decimal
 
 import pytest
 
-from contato import pesquisa_de_precos, preparo_dos_precos, tabela_dos_precos
+from contato import pesquisa_de_precos, preparo_dos_precos, tabela_dos_precos, tela_dos_precos
 from tests.test_compra_em_andamento import andar, ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import carregar, preco
 from tests.test_preparo_dos_precos import _a_resposta_curta_do_teste, modelo  # noqa: F401
@@ -81,7 +84,8 @@ def test_a_compra_enviada_antes_fica_com_o_valor_com_que_passou(banco, aberta, m
     # o que o redator lê, e a tabela que vai para o processo
     lida = certo("compra.ler", usuario_id=eu, processo_id=compra)
     assert lida["precos"]["total"] == Decimal("11491.00") and [i["unitario"] for i in lida["precos"]["itens"]] == [i["unitario"] for i in passou["itens"]]
-    assert "R$ 11.491,00" in tabela_dos_precos.em_html(tabela_dos_precos.documento(lida, passou, "Sara", "Contagem"))
+    da_tabela = tabela_dos_precos.em_html(tabela_dos_precos.documento(lida, passou, "Sara", "Contagem"))
+    assert "R$ 11.491,00" in da_tabela and "incerto" not in da_tabela       # a cadeira vai de 100 a 400, e a tabela aprovada não dizia nada disso
     # a aprovação não muda nada, e a devolução abre a compra de novo, com a conta de hoje
     assert andar(central, compra, "pesquisa-de-precos", "aprovou", "compras")["feito"] is True
     assert ler(eu, compra)["total"] == Decimal("11491.00")
@@ -113,3 +117,25 @@ def test_antes_valia_a_ultima_linha_da_pesquisa(banco, aberta, monkeypatch):  # 
     assert ler(eu, compra)["itens"][1]["unitario"] == mesa["unitario"] != Decimal("800.00")
     enviar_como_antes(banco, eu, compra, monkeypatch)
     assert ler(eu, compra)["itens"][1]["unitario"] == Decimal("800.00")
+
+
+def escritos(eu, compra):
+    """O preço da resposta e o total do item como a pessoa lê, na tela, na tabela do processo e na planilha."""
+    pesquisa, lida = ler(eu, compra), certo("compra.ler", usuario_id=eu, processo_id=compra)
+    (item,) = pesquisa["itens"]
+    documento = tabela_dos_precos.documento(lida, pesquisa, "Sara", "Contagem")
+    folhas = zipfile.ZipFile(io.BytesIO(tabela_dos_precos.em_planilha(documento)))
+    numeros = {n for nome in folhas.namelist() if nome.startswith("xl/worksheets/sheet") for n in re.findall(r"<v>([\d.]+)</v>", folhas.read(nome).decode())}
+    return {"tela": [tela_dos_precos.dinheiro(item["cotacoes"][0][k]) for k in ("preco", "vale")], "total": tela_dos_precos.dinheiro(item["total"]), "redator": lida["precos"]["total"],
+            "tabela": "R$ 2,66" in tabela_dos_precos.em_html(documento), "planilha": "2.66" in numeros}
+
+
+def test_o_preco_escrito_da_compra_enviada_antes_continua_como_estava(banco, quem, monkeypatch):  # noqa: F811
+    """A resposta de R$ 2,665 aparecia como R$ 2,66, e o item de 2 unidades somava R$ 5,34. Hoje ela aparece como R$ 2,67, mas a compra que já foi enviada não muda, nem na lista de preços."""
+    eu, central = quem["saude"], quem["central"]
+    compra = certo("pedido.abrir", usuario_id=eu, secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "2", "texto": "borracha branca", "unidade": "unidade"}])["id"]
+    ate(eu, central, compra, "pesquisa-de-precos")
+    cotar(eu, compra, ler(eu, compra)["itens"][0]["item_id"], "Papelaria do Vale", 2.665)
+    assert escritos(eu, compra) == {"tela": ["R$ 2,67", "R$ 2,67"], "total": "R$ 5,34", "redator": Decimal("5.34"), "tabela": False, "planilha": False}
+    enviar_como_antes(banco, eu, compra, monkeypatch)
+    assert escritos(eu, compra) == {"tela": ["R$ 2,66", "R$ 2,66"], "total": "R$ 5,34", "redator": Decimal("5.34"), "tabela": True, "planilha": True}

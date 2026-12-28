@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from contato import acesso_do_piloto, db, pesquisa_de_precos
-from contato.pesquisa_de_precos import PesquisaInvalida, mesma_empresa, so_o_cnpj
+from contato.pesquisa_de_precos import PesquisaInvalida, cnpj_fecha, mesma_empresa, so_o_cnpj
 from contato.porta_do_cpf import texto_sem_cpf as sem_cpf
 
 LISTAS_DO_ITEM = ("precos", "cotacoes", "quem_vendeu", "consultadas", "mudancas")      # o que só aparece com o item aberto
@@ -82,6 +82,8 @@ def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, 
             raise PesquisaInvalida("Escreva o nome da empresa.")
         if cnpj and not re.fullmatch(r"[0-9A-Z]{12}[0-9]{2}", cnpj):
             raise PesquisaInvalida("O CNPJ tem 14 números, ou 12 letras e números e mais 2 números. Confira o que foi escrito.")
+        if cnpj and not cnpj_fecha(cnpj):       # a mesma conta da resposta da empresa: um número trocado aqui virava outra empresa
+            raise PesquisaInvalida("Confira o CNPJ: os números dele não fecham. Se quem recebeu o pedido é pessoa física, deixe esse campo vazio.")
         try:
             quando = dt.date.fromisoformat(str(dia))
         except ValueError as erro:

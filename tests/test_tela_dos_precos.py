@@ -236,7 +236,9 @@ def test_o_pedido_de_preco_vem_pronto_com_quem_ja_vendeu_e_a_resposta_entra_na_c
     assert not re.search(r"[;\u2014]|marca", pedido, re.IGNORECASE) and re.search(r"até \d{2}/\d{2}/\d{4}\.", pedido)
     assert "Empresas que já venderam este item" in texto(muleta) and "EMPRESA 11" in texto(muleta) and "Nenhuma empresa foi consultada para este item." in texto(muleta)
     hoje = hoje_em_brasilia().strftime("%d/%m/%Y")
-    aviso_e_volta(dela.manda(compra, acao="consultou", item=numero, empresa="EMPRESA 11", cnpj="00.000.000/0000-11", dia=hoje))
+    # o CNPJ que veio errado da fonte não vai no botão, e a empresa entra na lista pelo nome
+    assert 'name="empresa" value="EMPRESA 11"' in muleta and 'value="00000000000011"' not in muleta
+    aviso_e_volta(dela.manda(compra, acao="consultou", item=numero, empresa="EMPRESA 11", cnpj="", dia=hoje))
     aviso_e_volta(dela.manda(compra, acao="consultou", item=numero, empresa="Ortopedia Betim", dia=hoje))
     muleta = item(dela.abre(compra), "muleta axilar")
     assert "Empresas consultadas (2)" in texto(muleta) and texto(muleta).count("Não respondeu") == 2 and "Consultada" in texto(muleta)
@@ -330,7 +332,7 @@ def test_a_tabela_do_processo_traz_os_oito_conteudos_do_decreto_na_tela_e_na_pla
     dito = hoje.strftime("%d/%m/%Y")
     muleta = item(dela.abre(compra, de="compras"), "muleta axilar")
     numero = re.search(r'id="item-(\d+)"', muleta)[1]
-    aviso_e_volta(dela.manda(compra, acao="consultou", item=numero, empresa="EMPRESA 11", cnpj="00000000000011", dia=dito))
+    aviso_e_volta(dela.manda(compra, acao="consultou", item=numero, empresa="EMPRESA 11", cnpj="", dia=dito))
     aviso_e_volta(dela.responde(compra, item=numero, empresa="Ortopedia Betim", valor="95,00", dia=dito))
     pagina = dela.abre(compra, tabela=1, de="compras")
     quadro = texto(re.search(r'<section class="tabela-do-processo".*?</section>', pagina, re.DOTALL)[0])

@@ -207,3 +207,10 @@ def test_o_banco_guarda_o_cnpj_da_resposta_e_recusa_o_que_foge_do_formato(quem, 
     grava(A)
     grava(None)
     assert [c["cnpj"] for c in o_item(quem, compra)["cotacoes"]] == [A, None]
+
+
+@pytest.mark.parametrize("cnpj", ["11.222.333/0001-82", "00000000000000", "12.ABC.345/01DE-36"])
+def test_o_cnpj_que_nao_fecha_nao_entra_na_lista_das_consultadas(quem, compra, cnpj):  # noqa: F811
+    """A lista conferia só o formato, e um número trocado virava outra empresa na conta. Vale a mesma conferência da resposta."""
+    assert "Confira o CNPJ: os números dele não fecham" in anota(quem, compra, empresa="Silva ME", cnpj=cnpj, dia=HOJE)["recusado"]
+    assert o_item(quem, compra)["consultadas"] == []
