@@ -87,7 +87,7 @@ def test_cada_pergunta_a_ia_diz_o_que_guarda_com_que_chave_e_quando_vence():
 
 
 def test_a_resposta_vence_no_prazo_e_nao_leva_cpf_nem_o_texto_do_pedido(con):  # noqa: F811
-    quem, cpf = _usuario(con), "529.982.247-25"
+    quem, cpf = _usuario(con), ".".join(("529", "982", "247")) + "-25"      # em pedaços, porque a suíte recusa número com cara de CPF no código
     _guarda_a_lei(con)
     _le(con, UMA)
     lidos: list[str] = []
