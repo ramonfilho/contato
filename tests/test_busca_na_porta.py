@@ -71,8 +71,9 @@ def test_o_pedido_comprido_tambem_nao_paga_de_novo_e_nao_pergunta_a_relacao(busc
     assert busca.pagas == [] and chaves(segunda) == chaves(primeira) and segunda["medida"]["resposta_guardada"] and segunda["medida"]["custo_usd"] == 0.0
 
 
-def test_a_primeira_parte_do_pedido_comprido_e_a_mesma_quando_os_nomes_ja_se_sabem(busca):
+def test_a_primeira_parte_do_pedido_comprido_e_a_mesma_quando_os_nomes_ja_se_sabem(busca, monkeypatch):
     """Na segunda busca igual os outros nomes da coisa já estão guardados. A lista continua a primeira, e o modelo não é perguntado de outra."""
+    monkeypatch.setattr(pagina, "PRAZO_DA_LISTA_S", 30.0)      # aqui se conta a lista e as perguntas, e não a pressa do computador
     pedido = "poste de concreto armado para iluminação pública das avenidas"
     listar = lambda: busca.fonte.tres_compras(busca.lugar.pessoas["contagem"], "edital", pedido, adiantada=busca.vetor, em_partes=True)  # noqa: E731
     primeira = listar()
