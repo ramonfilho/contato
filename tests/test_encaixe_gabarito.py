@@ -81,3 +81,16 @@ def test_entre_palavras_que_so_o_acento_separa_vale_a_que_a_pessoa_escreveu(con)
         achado = acha(texto)
         assert (achado["item"]["codigo"], achado["confianca"]) == (codigo, "alta"), texto
     assert 389340 not in [i["codigo"] for i in acha("maçã")["alternativas"][:1]]
+
+
+@pytest.mark.parametrize("texto, codigo", [
+    ("maca fuji", 332551), ("MACA FUJI", 332551), ("maca nacional", 332551), ("maça argentina", 256114),              # nenhuma maca é fuji, e nenhuma maça é argentina
+    ("maca de resgate", 607935), ("maca de resgate adulto", 607935), ("maca adulto", 607935), ("maça recreação", 389340),   # o resto do pedido confirma a que ela escreveu
+    ("maca", 607935), ("maça", 389340), ("maçã de resgate", 256114)])                                                  # e quem pôs o acento quis a maçã
+def test_a_palavra_escrita_sem_o_acento_vale_a_que_o_resto_do_pedido_confirma(con, texto, codigo):
+    """Até 28/12/2026, "MACA FUJI" vinha com a maca de resgate já escolhida, sem aviso. A operação roda com o usuário do ar."""
+    for codigo_do_item, descricao, nome in QUASE_IGUAIS:
+        con.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, pdm_nome, grupo_codigo, grupo_nome, situacao, incluido_em) "
+                    "VALUES ('material', %s, %s, %s, 1, 'GRUPO', 'ativo', '2026-12-27') ON CONFLICT DO NOTHING", (codigo_do_item, descricao, nome))
+    [achado] = compras_banco.executar(con, "pedido.encaixar", {"textos": [texto]})["encaixes"]
+    assert achado["item"]["codigo"] == codigo
