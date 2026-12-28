@@ -28,8 +28,9 @@ O que acontece:
    Quem já escolheu vê marcada só a escolha dele, ou nenhuma se ela não está ali, e o alto da lista diz qual é a escolha atual. A assinatura leva a
    que veio marcada: Continuar sem mexer deixa a escolha gravada como está, também na página velha, e o clique em outra sempre grava.
 6- A busca pode levar até 20 segundos (Decisão 189 e a troca do teto, 23/12/2026), e a frase da espera muda com o tempo. Passando
-   disso, saem as achadas só pelas palavras, sem aviso (Decisão 193: "193 Sim."). Nada na página diz que a
-   busca falhou nem pede para tentar de novo ("Um aviso de tente novamente é inaceitável"). Por isso a página abre na hora, com a mensagem de espera e o carregamento, e o
+   disso, saem as achadas só pelas palavras, sem aviso (Decisão 193: "193 Sim."). Nada na página pede
+   para tentar de novo ("Um aviso de tente novamente é inaceitável"): o sistema insiste sozinho, e só depois de 40 segundos a página diz no próprio lugar o
+   que houve e o que ficou guardado (27/12/2026). Por isso a página abre na hora, com a mensagem de espera e o carregamento, e o
    tela.js pede a lista e a põe no lugar. Aos 12 segundos ele pede também só pelas palavras, sem largar a busca completa, e mostra essa resposta
    aos 20 se a completa não vier. Se nada volta, a lista que estava na tela continua, com a frase que diz a que pedido ela responde e sem
    compra selecionada. Sem JavaScript, a página abre com um botão que faz a mesma busca. A espera da busca em outros órgãos também muda de frase
@@ -428,7 +429,7 @@ class _Pagina:
         """O pedaço que busca em outros órgãos. `sozinha` faz a busca assim que a página abre (tela.js). Sem JavaScript, é um botão. O lugar dos cartões fica
         guardado enquanto a busca corre, para nada do que está abaixo andar quando eles entram."""
         botao = f"Procurar {self.documento} em outros órgãos" if motivo == "falta_o_documento" else "Procurar em outros órgãos"
-        return (f'<form id="de-fora" class="de-fora" method="post" action="{_e(self.base)}{ROTA}" data-de-fora="{"ja" if sozinha else "clique"}">'
+        return (f'<form id="de-fora" class="de-fora" method="post" action="{_e(self.base)}{ROTA}" data-de-fora="{"ja" if sozinha else "clique"}" data-falhou="{_e(FORA_SEM_RESPOSTA)}">'
                 f'{self.escondidos("de_fora", texto=self.texto, motivo=motivo, nomes=_nomes_no_campo(self.nomes()))}'
                 f'<div class="lugar-dos-cartoes" hidden><p class="espera" role="status" data-frases="{_e(json.dumps(FRASES_DA_ESPERA_DE_FORA, ensure_ascii=False))}">{icone("search")}'
                 f'<span>{_e(ESPERA_DE_FORA)}</span></p><div aria-hidden="true">{_cartoes_por_vir(self.tipo)}<div class="pilha">{self._lugar_da_frase()}</div><div class="botoes"><span class="br-button secondary small mostrar">&nbsp;</span></div>'
@@ -458,7 +459,7 @@ class _Pagina:
 
     def pedaco_de_fora(self, motivo: str, achadas: dict[str, Any]) -> str:
         if achadas["situacao"] == "falhou":
-            return self.procura_de_fora(motivo, False)      # volta o botão, sem aviso de erro
+            return self.procura_de_fora(motivo, False)      # o tela.js pede de novo sozinho, e só depois diz no lugar o que houve (data-falhou)
         so_o_documento = self.so_o_documento or motivo == "falta_o_documento"
         if not achadas["compras"]:
             return (f'<section id="de-fora" class="de-fora">{_aviso("Também não encontramos compras parecidas em outros órgãos.")}<div data-sinal><div class="pilha" role="status">'
@@ -546,9 +547,12 @@ class _Pagina:
 
 # a busca que passou de 20 segundos: o sistema segue procurando sozinho, e a página diz o que está acontecendo, no alto da lista
 CONTINUA_PROCURANDO = "A busca está demorando, e o sistema continua procurando."
-PAROU_DE_PROCURAR = "As compras deste pedido ainda não chegaram."
+PAROU_DE_PROCURAR = "As compras deste pedido ainda não chegaram. O seu pedido está guardado."
+SEGUE_COM_A_LISTA = "Você pode seguir com as compras desta lista."
+MUDOU_O_TEXTO = "Você mudou o texto. As compras desta lista são as da procura anterior."
+FORA_SEM_RESPOSTA = "O sistema pediu as compras de outros órgãos mais de uma vez, e elas não chegaram. O seu pedido está guardado."
 CHEGOU_DEPOIS, VER_AS_QUE_CHEGARAM = "As compras do seu pedido chegaram.", "Ver as compras que chegaram"
-CARREGANDO = (f'<div id="carregando" class="carregando" hidden data-continua="{_e(CONTINUA_PROCURANDO)}" data-parou="{_e(PAROU_DE_PROCURAR)}" '
+CARREGANDO = (f'<div id="carregando" class="carregando" hidden data-continua="{_e(CONTINUA_PROCURANDO)}" data-parou="{_e(PAROU_DE_PROCURAR)}" data-segue="{_e(SEGUE_COM_A_LISTA)}" data-mudou="{_e(MUDOU_O_TEXTO)}" '
               f'data-chegou="{_e(CHEGOU_DEPOIS)}" data-ver="{_e(VER_AS_QUE_CHEGARAM)}"><p class="espera" role="status">{icone("search")}<span></span></p>'
               f'<div class="cartoes-por-vir" aria-hidden="true" data-frases="{_e(json.dumps(FRASES_DA_ESPERA, ensure_ascii=False))}"><i></i><i></i><i></i></div></div>')
 # o que o tela.js põe no lugar da tabela de processos assim que a pessoa clica em Compras parecidas, até a página chegar
