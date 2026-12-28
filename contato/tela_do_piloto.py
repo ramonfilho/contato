@@ -341,6 +341,14 @@ class Fonte:
                                              secretaria=secretaria, forma=forma, guardar=self.guardar_respostas, nomes=nomes, relacionar=dizer_as_relacoes, em_partes=em_partes, na_tela=na_tela,
                                              ja_passou_s=ja_passou_s)
 
+    def texto_certo(self, usuario_id: int, texto: str) -> str:
+        """O pedido com a palavra errada trocada pela que existe (contato/palavra_certa.py). Se o banco não diz, vale o que a pessoa escreveu."""
+        try:
+            return self._chamar("compras_para_escolher.corrigir", {"usuario_id": usuario_id, "objeto": texto})["texto"]
+        except FonteIndisponivel as erro:
+            print(para_o_log(f"[tela-do-piloto] a palavra certa: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+            return texto
+
     def respostas_guardadas(self, chaves: list[str]) -> dict[str, dict]:
         """O que o modelo já respondeu a estas mesmas perguntas. Se o banco não diz, a tela pergunta ao modelo, como na primeira vez."""
         try:

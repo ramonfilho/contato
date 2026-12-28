@@ -22,6 +22,7 @@ from typing import Any, TypeVar
 Linha = TypeVar("Linha")
 _COM_ACENTO, _SEM_ACENTO = "áàâãäéèêëíìîïóòôõöúùûüçñ", "aaaaaeeeeiiiiooooouuuucn"
 _TIRA_O_ACENTO = str.maketrans(_COM_ACENTO, _SEM_ACENTO)
+ACENTOS = (_COM_ACENTO, _SEM_ACENTO)          # para o translate() do Postgres
 _PALAVRA = re.compile(rf"[a-z0-9{_COM_ACENTO}]+")
 PEQUENAS = frozenset(["a", "o", "as", "os", "um", "uma", "uns", "umas", "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "e", "ou", "com", "sem", "para", "pra", "por", "pelo", "pela", "pelos", "pelas", "ao", "aos"])
 # o que se diz antes da coisa: "aquisição de poste" procura poste. Só valem quando não há outra palavra
@@ -104,7 +105,7 @@ def mesma(digitada: str, outra: str) -> int:
     return int(not singulares(sem_acento(digitada)).isdisjoint(singulares(sem_acento(outra))))
 
 
-def _letras_trocadas(a: str, b: str, teto: int) -> int:
+def letras_trocadas(a: str, b: str, teto: int) -> int:
     """Quantas letras trocadas, a mais, a menos ou fora do lugar separam as duas. Acima do teto, devolve teto + 1."""
     if abs(len(a) - len(b)) > teto:
         return teto + 1
@@ -129,7 +130,7 @@ def parecida(digitada: str, outra: str) -> bool:
     if len(a) < MINIMO_DO_ERRO or len(b) < MINIMO_DO_ERRO or a[0] != b[0] or not a.isalpha() or not b.isalpha():
         return False
     teto = 2 if len(a) >= DUAS_LETRAS_A_PARTIR_DE else 1
-    return b.startswith(a) or any(_letras_trocadas(x, y, teto) <= teto for x in singulares(a) for y in singulares(b))
+    return b.startswith(a) or any(letras_trocadas(x, y, teto) <= teto for x in singulares(a) for y in singulares(b))
 
 
 def _as_parecidas(digitada: str, textos: list[list[str]]) -> dict[str, int]:
@@ -142,7 +143,7 @@ def _as_parecidas(digitada: str, textos: list[list[str]]) -> dict[str, int]:
                 linhas_com.setdefault(v, set()).add(i)
     a = sem_acento(digitada)
     teto = 2 if len(a) >= DUAS_LETRAS_A_PARTIR_DE else 1
-    perto = [v for v in linhas_com if any(_letras_trocadas(a, y, teto) <= teto for y in singulares(sem_acento(v)))]
+    perto = [v for v in linhas_com if any(letras_trocadas(a, y, teto) <= teto for y in singulares(sem_acento(v)))]
     if not perto:
         return dict.fromkeys(linhas_com, 1)
     familias = [[v for v in perto if mesma(um, v)] for um in perto]

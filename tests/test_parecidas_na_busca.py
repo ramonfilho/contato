@@ -109,6 +109,8 @@ def con(banco_url):
 
 def _de_mentira(con, op, argumentos):
     """O banco com 20 compras que mudam com o texto, e a chave da resposta guardada de verdade."""
+    if op == "compras_para_escolher.corrigir":
+        return {"texto": argumentos["objeto"], "trocas": {}}
     from contato import respostas_guardadas
     from contato.mesmas_palavras import chave_da_resposta, para_o_modelo
     palavras = para_o_modelo(argumentos.get("objeto", ""))

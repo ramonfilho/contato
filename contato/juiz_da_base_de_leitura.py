@@ -444,4 +444,5 @@ def relacoes(objeto: str, compras: list[dict[str, Any]], chave: str, chamada: Ca
     saida = {c["chave"]: qual for c, qual in zip(compras, ditas, strict=True) if qual is not None}
     if not saida:
         raise ErroDoJuiz("nenhuma resposta sobre as compras de Contagem")
-    return {"relacao": saida, "custo_usd": round(sum(custo for _, custo in prontas), 8), "ms": round((time.perf_counter() - inicio) * 1000, 1)}
+    duvida = [c["chave"] for i, c in enumerate(compras) if NENHUMA in (duas := [qual for qual, _ in prontas[i * RESPOSTAS_DA_RELACAO:(i + 1) * RESPOSTAS_DA_RELACAO]]) and len(set(duas)) > 1]
+    return {"relacao": saida, "duvida": duvida, "custo_usd": round(sum(custo for _, custo in prontas), 8), "ms": round((time.perf_counter() - inicio) * 1000, 1)}

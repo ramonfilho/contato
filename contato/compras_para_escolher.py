@@ -36,7 +36,7 @@ import unicodedata
 from difflib import SequenceMatcher
 from typing import Any
 
-from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, etapas_da_compra, formas_do_documento, nomes_da_coisa, parte_que_vale, plano_pdf, respostas_guardadas
+from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, etapas_da_compra, formas_do_documento, nomes_da_coisa, palavra_certa, parte_que_vale, plano_pdf, respostas_guardadas
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.cpf_no_texto import FOLGA, cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.mesmas_palavras import chave_da_resposta, para_o_modelo
@@ -211,6 +211,12 @@ def preparar(con: db.Conexao, usuario_id: int, *, objeto: str, guardada: Compras
     objeto = _texto("objeto", objeto, *TAMANHO_DO_TEXTO)
     _quem_pede(con, usuario_id)
     return base_de_leitura.preparar_candidatas(con, objeto, guardada)
+
+
+def corrigir(con: db.Conexao, usuario_id: int, *, objeto: str) -> dict[str, Any]:
+    """O pedido com a palavra errada trocada pela que existe (contato/palavra_certa.py), antes de o vetor, o modelo e a busca lerem o texto."""
+    _quem_pede(con, usuario_id)
+    return palavra_certa.corrigir(con, _texto("objeto", objeto, *TAMANHO_DO_TEXTO))
 
 
 def _preparo(preparo: Any) -> dict[str, Any] | None:

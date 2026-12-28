@@ -77,3 +77,15 @@ def test_a_lista_nao_espera_o_modelo_que_demora(monkeypatch):
     inicio = time.perf_counter()
     r, _ = _listar(_banco(["a", "b", "c"], []), demora=1.0)
     assert time.perf_counter() - inicio < 0.8 and len(r["compras"]) == 3 and r["relacoes"] == {}
+
+
+def test_sem_o_nome_a_mais_perto_pelo_sentido_so_aparece_com_as_duas_respostas():
+    """Geladeira e frigobar: nenhum título tem o nome, e a compra que serve aparecia só na versão do ar (conferência de 28/12/2026)."""
+    from contato import tela_compras_parecidas as parecidas
+    compra = lambda chave, por, **mais: {"chave_compra": chave, "bate_por": por, "digitada": False, **mais}  # noqa: E731
+    perto = [compra("frigobar", "sentido"), compra("fogao", "sentido", duvida=True), compra("cama", "sentido")]
+    parecidas._as_que_servem(perto, {"frigobar": "parecida", "fogao": "parecida", "cama": "nenhuma"}, None, None, ["cama"])
+    assert [c["serve"] for c in perto] == [True, False, False]
+    com_o_nome = [compra("geladeira", "itens"), *perto]
+    parecidas._as_que_servem(com_o_nome, {"geladeira": "parecida", "frigobar": "parecida"}, None, None)
+    assert [c["serve"] for c in com_o_nome] == [True, False, False, False]

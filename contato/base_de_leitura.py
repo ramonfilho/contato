@@ -618,6 +618,9 @@ def _candidatas_pelos_nomes(con: db.Conexao, de_contagem: list[dict[str, Any]], 
             porque.setdefault(k, p)
     achadas = sorted(({**distintas[k], "bate_por": p, "digitada": k in digitadas, **({"item": itens[k]} if k in itens else {})} for k, p in porque.items()),
                      key=lambda c: (not c["digitada"], nomes_da_coisa.ORDEM.index(c["bate_por"]), *_pela_nota(c)))
+    if nomes is not None and not any(c["bate_por"] == nomes_da_coisa.PALAVRA for c in achadas):
+        perto = [c for k, c in distintas.items() if k not in porque and c["nota"] is not None]
+        achadas += [{**c, "bate_por": nomes_da_coisa.SENTIDO, "digitada": False} for c in sorted(perto, key=_pela_nota)[:max(0, nomes_da_coisa.PELO_SENTIDO - len(achadas))]]
     quantas, na_frente = quantas or CANDIDATAS_DO_JUIZ, [c for c in achadas if c["digitada"]]
     lugar_das_outras = min(DOS_OUTROS_NOMES, max(0, quantas - len(na_frente))) if na_frente else quantas
     return _numeradas(na_frente[:quantas] + [c for c in achadas if not c["digitada"]][:lugar_das_outras])
