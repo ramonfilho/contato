@@ -499,9 +499,12 @@ def _explica(publicos: Sequence[dict], respostas: int = 0) -> str:
         empresas = f" {respostas} {'empresa respondeu' if respostas == 1 else 'empresas responderam'} ao pedido de preço da prefeitura." if respostas else ""
         return (f"A pesquisa nas compras públicas, do último ano e dos anteriores, {achou}{empresas} "
                 "O valor segue com o que foi achado, pelo art. 6º, § 6º, do decreto 826/2023.")
+    if antigos and n - antigos >= busca_de_precos.MINIMO:      # com a antiga na conta, a do último ano que ficava longe das outras voltou a valer
+        return (f"Entraram na conta {n} preços de compras públicas, {_de_onde(publicos)}: {n - antigos} do último ano e {antigos} {'mais antiga' if antigos == 1 else 'mais antigas'}, com o valor "
+                "corrigido pelo IPCA, pelo art. 5º, § 3º, do decreto 826/2023.")
     if antigos:
         entraram = "Entrou na conta 1 preço de compra pública" if n == 1 else f"Entraram na conta {n} preços de compras públicas"
-        return (f"O último ano não tem três compras do mesmo produto na base. Por isso {'entrou uma compra mais antiga' if antigos == 1 else f'entraram {antigos} compras mais antigas'}, com o valor "
+        return (f"O último ano não tem três compras do mesmo produto que valham na conta. Por isso {'entrou uma compra mais antiga' if antigos == 1 else f'entraram {antigos} compras mais antigas'}, com o valor "
                 f"corrigido pelo IPCA, pelo art. 5º, § 3º, do decreto 826/2023. {entraram}, {_de_onde(publicos)}.")
     return ""
 

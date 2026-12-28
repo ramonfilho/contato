@@ -20,6 +20,7 @@ from contato.fornecedores_na_tela import _cnpj
 from contato.pesquisa_de_precos import TRIBUNAL, mesma_empresa
 
 MINIMO = 3
+FORA_DO_PRAZO = "Fora do prazo, só com justificativa"      # o preço de mais de um ano, com as palavras da Decisão 52
 PORTAL_DO_TRIBUNAL = "dadosabertos.tce.mg.gov.br"      # de onde vêm os contratos do Tribunal, aberto a qualquer pessoa
 METODO = ("O valor de cada item é a mediana dos preços que valem, que é o preço do meio quando eles ficam em ordem. Não entraram na conta os preços de outro item e de outra unidade, e os que a "
           f"pessoa tirou com o motivo escrito (decreto 826/2023, art. 6º). {REGRA_DO_DESCARTE} O preço com mais de um ano só entrou quando o último ano não tinha três, e com o valor corrigido pelo "
@@ -81,7 +82,7 @@ def documento(compra: dict, pesquisa: dict, quem: str, prefeitura: str) -> dict[
                 motivo = " ".join(x for x in (f'Vale {_escrito(_dinheiro(p["vale"]))} na unidade do item: {p["conversao"]["conta"].rstrip(".")}.'
                                               + (" O valor já está corrigido pelo IPCA." if p.get("conta") else ""), motivo) if x)
             elif p.get("conta") and p.get("vale"):
-                motivo = " ".join(x for x in (f'Corrigido pelo IPCA de {_escrito(_dinheiro(p["preco"]))} para {_escrito(_dinheiro(p["vale"]))}.', motivo) if x)
+                motivo = " ".join(x for x in (f'{FORA_DO_PRAZO}. Corrigido pelo IPCA de {_escrito(_dinheiro(p["preco"]))} para {_escrito(_dinheiro(p["vale"]))}.', motivo) if x)
             serie.append([n, i["texto"], p.get("descricao") or "", _origem(p), p.get("empresa") or "", _cnpj(p.get("cnpj") or ""), _dia(p["dia"]), p["fonte"], onde_conferir(p), _dinheiro(p["preco"]), "Sim" if p["usa"] else "Não", motivo])
         for e in i.get("consultadas", ()):
             consultadas.append([n, i["texto"], e["empresa"], _cnpj(e["cnpj"] or ""), _dia(e["pedido_em"]) or "Dia não anotado", _dia(e["respondeu_em"]) or "Não respondeu", _escolha(i, e)])

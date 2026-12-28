@@ -301,9 +301,9 @@ def _origem(base: str, compra: dict, p: dict) -> str:
 
 
 def _na_conta(p: dict) -> str:
-    """Vale ou não vale, e por quê."""
+    """Vale ou não vale, e por quê. O preço de mais de um ano diz que está fora do prazo."""
     if p["usa"]:
-        return tc.etiqueta("ok", "check", "Vale") + (f'<span>{_e(p["motivo"])}</span>' if p["motivo"] else "")
+        return tc.etiqueta("ok", "check", "Vale") + (f"<span>{tabela_dos_precos_do_processo.FORA_DO_PRAZO}</span>" if p.get("antigo") else "") + (f'<span>{_e(p["motivo"])}</span>' if p["motivo"] else "")
     return tc.etiqueta("mudo", "x", "Não vale") + f'<span>{_e(p["motivo"] or "Este preço ficou de fora da conta.")}</span>'
 
 
