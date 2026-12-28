@@ -1539,10 +1539,12 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "pedido.abrir":
         pagina = argumentos.get("pagina", "")
         if set(argumentos) - {"pagina"} != {"usuario_id", "secretaria", "itens"} or not isinstance(pagina, str) or len(pagina) > 64:
-            raise EventoInvalido("pedido.abrir recebe usuario_id, secretaria, itens (lista de tipo, codigo, quantidade, texto e unidade) e, se quiser, pagina")
+            raise EventoInvalido("pedido.abrir recebe usuario_id, secretaria, itens (lista de tipo, codigo, quantidade, texto, unidade e escolha) e, se quiser, pagina")
         try:
             return {"aberto": True, **processo_da_compra.abrir_pedido(
                 con, _inteiro(argumentos, "usuario_id", 1), secretaria=_texto(argumentos, "secretaria"), itens=argumentos["itens"], pagina=pagina)}
+        except processo_da_compra.ItemPorConferir as erro:      # a tela mostra essas linhas de novo, com o item, e a pessoa confere
+            return {"aberto": False, "texto": str(erro), "conferir": erro.linhas}
         except processo_da_compra.ProcessoInvalido as erro:
             return {"aberto": False, "texto": str(erro)}
         except psycopg.errors.UndefinedColumn:      # só entre o código novo e a migração 0056. A transação foi desfeita, e nada ficou gravado

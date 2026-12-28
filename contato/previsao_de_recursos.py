@@ -23,6 +23,7 @@ CONTAGEM = ZoneInfo("America/Sao_Paulo")
 VIGENCIA = re.compile(r"(?:vig[eê]ncia|prazo\s+(?:do|de\s+vig[eê]ncia\s+do)\s+contrato)[^.\n]{0,160}?\b(\d{1,3})\s*(?:\([^)]{1,40}\)\s*)?(dias|m[eê]s(?:es)?|anos?)\b", re.IGNORECASE)
 NATUREZA = re.compile(r"[34]\.\d\.\d{2}\.\d{2}(?:\.\d{2})?|[34]\d{5}(?:\d{2})?")
 MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro")
+QUADRO_DA_DOTACAO = "Dotação orçamentária"
 DOTACAO_EM_BRANCO = "Dotação orçamentária: [FALTA: a dotação orçamentária]."
 DA_LEI = "nos termos do art. 6º, XXIII, j, e XXV, f, do art. 11, parágrafo único, e do art. 18 da Lei 14.133/2021, e da Lei Complementar 101/2000"
 
@@ -61,6 +62,13 @@ def _da_dotacao(dotacao: Any) -> list[str] | None:
     return [antes[0] if antes else "", antes[-1] if len(antes) > 1 else "", achada.group(0), depois.group(0) if depois else ""]
 
 
+def quadro_da_dotacao(dotacao: Any) -> list[dict[str, Any]]:
+    """A tabela da dotação, numa lista. Vazia no registro de preços e quando não há código que se leia."""
+    so_no_contrato = isinstance(dotacao, Mapping) and dotacao.get("registro_de_precos")
+    colunas = None if so_no_contrato or not dotacao else _da_dotacao(dotacao)
+    return [{"titulo": QUADRO_DA_DOTACAO, "cabeca": ["Unidade orçamentária", "Projeto ou atividade", "Elemento da despesa", "Fonte"], "linhas": [colunas]}] if colunas else []
+
+
 def montar(compra: Mapping[str, Any], termo: Sequence[Mapping[str, Any]], dotacao: Any, responsavel: str, hoje: date | None = None) -> tuple[str, list[dict[str, Any]]]:
     hoje, p, total = hoje or datetime.now(CONTAGEM).date(), compra["processo"], (compra["precos"] or {}).get("total")
     meses = meses_do_contrato(termo)
@@ -73,13 +81,12 @@ def montar(compra: Mapping[str, Any], termo: Sequence[Mapping[str, Any]], dotaca
     if meses is None:
         cabeca.append("Prazo do contrato: [FALTA: o prazo do contrato, que diz se a despesa passa deste ano]. Enquanto ele falta, o formulário é o da despesa de um ano só.")
     so_no_contrato = isinstance(dotacao, Mapping) and dotacao.get("registro_de_precos")
-    colunas = None if so_no_contrato or not dotacao else _da_dotacao(dotacao)
     codigo = dotacao.get("codigo") if isinstance(dotacao, Mapping) else dotacao
     da_dotacao = ("Dotação orçamentária: a compra é por registro de preços, e a dotação fica para o contrato (decreto 846/2023, artigo 18)." if so_no_contrato
                   else f"Dotação orçamentária: {codigo}." if codigo else DOTACAO_EM_BRANCO)
     este_ano = "" if varios else ", que será realizada por inteiro neste exercício financeiro, sem impacto nos exercícios seguintes"
     corpo = [f'Declaro, {DA_LEI}, que há recursos orçamentários e financeiros para a despesa estimada na solicitação de compras {p["referencia"]}{este_ano}.', da_dotacao]
-    quadros = [{"titulo": "Dotação orçamentária", "cabeca": ["Unidade orçamentária", "Projeto ou atividade", "Elemento da despesa", "Fonte"], "linhas": [colunas]}] if colunas else []
+    quadros = quadro_da_dotacao(dotacao)
     if varios:
         ditos = " e ".join(f'{n} {"mês" if n == 1 else "meses"} em {ano}' for ano, n, _ in anos)
         inicio = hoje.year * 12 + hoje.month

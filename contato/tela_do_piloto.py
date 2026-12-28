@@ -103,7 +103,7 @@ TAMANHO_MAXIMO_DO_CORPO = 4096
 # vai junto: 2.000 letras, que com acento ocupam 6 cada uma no envio
 TAMANHO_DA_LISTA_DAS_COMPRAS = 16384
 # quatro textos de até 500 letras por linha do pedido, e uma letra com acento ocupa 6 no envio
-TAMANHO_DA_LINHA_DO_PEDIDO = 4 * 500 * 6 + 200
+TAMANHO_DA_LINHA_DO_PEDIDO = 5 * 500 * 6 + 200
 # A limpeza de todo campo que a pessoa escreve, num lugar só: _campos a aplica na entrada, e nenhuma tela limpa campo por conta própria. O caractere que
 # não aparece some, e o que vale por espaço (controle, quebra de linha, U+00A0, U+FEFF) vira um espaço só, fora das pontas. A lista dos dois está em
 # contato/caracteres_dos_campos.py, e a página usa a mesma, porque a página e o servidor comparam o texto do pedido.
@@ -1331,7 +1331,8 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     acao=escolher: o tela.js pede ao modelo o item da mesma linha (27/12/2026). Sem resposta dele, volta 204, e a linha fica com a sugestão que já estava, sem aviso.
     acao=encaixar e acao=mais: os itens de todas as linhas, e uma linha a mais, para quem está sem JavaScript.
     acao=abrir: grava. Se alguma linha chega sem resposta, com o item de um texto que já mudou ou com uma troca por procurar, nada é gravado: a página volta com o item dela.
-    Os campos de cada linha n: t_n o texto, n_n a quantidade, u_n a unidade, i_n o item, b_n o nome que trocou o item, a_n o texto que gerou a lista na tela, p_n a troca digitada
+    O pedido só abre com item escolhido para o texto da linha (28/12/2026). A sugestão da busca, que aparece antes da escolha do modelo, volta para a pessoa conferir (_quem_escolheu).
+    Os campos de cada linha n: t_n o texto, n_n a quantidade, u_n a unidade, i_n o item, c_n quem o escolheu, b_n o nome que trocou o item, a_n o texto que gerou a lista na tela, p_n a troca digitada
     e g_n o item que ela já tinha escolhido e a página não conseguiu mostrar, porque a consulta da linha não voltou."""
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
@@ -1350,13 +1351,13 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         if not re.fullmatch(r"[1-9]\d{0,2}", n) or int(n) > visual.LINHAS_DO_PEDIDO or not texto:
             return _resposta(400, "")
         linha = {"n": int(n), "texto": texto, "busca": busca, "procura": escrito("p"), "item": campos.get("item", ""), "aplicada": escrito("a")}
-        _encaixar(fonte, usuario_id, [linha])
+        _encaixar(fonte, usuario_id, [linha], segredo)
         return _resposta(200, visual.item_da_linha(int(n), linha))
     if acao == "escolher":      # contato/escolha_do_item.py
         n, texto = campos.get("n", ""), escrito("t")
         if not re.fullmatch(r"[1-9]\d{0,2}", n) or int(n) > visual.LINHAS_DO_PEDIDO or not texto:
             return _resposta(400, "")
-        linha = _escolher_pelo_modelo(fonte, usuario_id, texto, trouxe=campos.get("trouxe") == "1")
+        linha = _escolher_pelo_modelo(fonte, usuario_id, texto, segredo, trouxe=campos.get("trouxe") == "1")
         if not linha:
             return _resposta(204, "")
         return _resposta(200, visual.item_da_linha(int(n), linha))
@@ -1374,7 +1375,7 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
             erro = erro or "Escolha na lista a unidade de cada linha."
         linhas.append({"n": n, "texto": texto, "quantidade_digitada": quantidade_digitada, "quantidade": quantidade, "unidade": unidade,
                        "item": guardado or campos.get(f"i_{n}", ""), "busca": busca, "procura": procura, "aplicada": (busca or texto) if guardado else escrito(f"a_{n}"),
-                       "por_mostrar": bool(guardado)})
+                       "por_mostrar": bool(guardado), "marca": campos.get(f"c_{n}", "")[:len(DA_PESSOA) + 500]})
     secretaria = valores["secretaria"] if central else (cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
     if not linhas:
         erro = visual.FALTA_TUDO
@@ -1384,30 +1385,44 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     def pagina(codigo: int, erro: str = "", aviso: str = "") -> dict:
         return _resposta(codigo, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores, erro=erro, aviso=aviso))
 
+    def mostrar(quais: list[dict]) -> None:
+        """A página inteira mostra o item de cada linha, e o clique seguinte dela em Abrir pedido vale como a escolha dela."""
+        _encaixar(fonte, usuario_id, quais, segredo)
+        for l in quais:
+            l.update(mostra=not l["marca"], marca=l["marca"] or DA_PESSOA + l["texto"])
+
     if acao == "mais":
-        _encaixar(fonte, usuario_id, [l for l in linhas if l["texto"]])
+        mostrar([l for l in linhas if l["texto"]])
         return pagina(200)
     if erro:
         return pagina(400, erro)
     if acao != "abrir":
-        _encaixar(fonte, usuario_id, linhas)
+        mostrar(linhas)
         return pagina(200)
-    # a_n é o texto que gerou a lista da linha. A linha sem item (visual.SEM_ITEM) também tem de ter sido mostrada assim
-    a_conferir = [l for l in linhas if l["procura"] or l["por_mostrar"] or ((l["busca"] or l["aplicada"]) and (l["busca"] or l["texto"]) != l["aplicada"])
-                  or not re.fullmatch(rf"(material|servico):\d{{1,10}}|{visual.SEM_ITEM}", l["item"])]
-    if a_conferir:
-        _encaixar(fonte, usuario_id, linhas)
-        quais = [str(l["n"]) for l in a_conferir]
+
+    def conferir(estas: list[dict]) -> dict:
+        mostrar(linhas)
+        quais = [str(l["n"]) for l in estas]
         return pagina(200, aviso=f"Confira {'a linha ' + quais[0] if len(quais) == 1 else 'as linhas ' + ', '.join(quais[:-1]) + ' e ' + quais[-1]} e clique em "
                                  "Abrir pedido. Nada foi gravado ainda.")
+    # a_n é o texto que gerou a lista da linha. A linha sem item (visual.SEM_ITEM) também tem de ter sido mostrada assim
+    a_conferir = [l for l in linhas if l["procura"] or l["por_mostrar"] or ((l["busca"] or l["aplicada"]) and (l["busca"] or l["texto"]) != l["aplicada"])
+                  or not re.fullmatch(rf"(material|servico):\d{{1,10}}|{visual.SEM_ITEM}", l["item"]) or not _quem_escolheu(segredo, l)]
+    if a_conferir:
+        return conferir(a_conferir)
     itens = []
     for l in linhas:
         tipo, _, codigo = l["item"].partition(":")
         itens.append({"tipo": tipo if codigo else None, "codigo": int(codigo) if codigo else None, "quantidade": str(l["quantidade"]), "texto": l["texto"],
-                      "unidade": l["unidade"] or None})
+                      "unidade": l["unidade"] or None, "escolha": {"por": _quem_escolheu(segredo, l), "para": l["texto"]}})
     retorno = fonte.abrir_pedido(usuario_id, secretaria, itens, campos.get("pagina", "")[:64])
     if retorno.get("aberto") is True:
         return _redireciona(base, f"/completar?processo={_inteiro(str(retorno.get('id') or ''), 0, 0, 10 ** 9)}&feito=aberta")
+    if retorno.get("conferir"):      # a resposta guardada deste texto tem outro item na frente
+        estas = [linhas[n] for n in retorno["conferir"]]
+        for l in estas:
+            l.update(marca="", item="")
+        return conferir(estas)
     return pagina(400, "Não foi possível abrir o pedido: " + str(retorno.get("texto") or "confira os campos") + ".")
 
 
@@ -1423,17 +1438,33 @@ def _procurar(fonte: Fonte, usuario_id: int, textos: list[str]) -> dict[str, dic
     return {t: e for parte, volta in zip(partes, voltas, strict=True) for t, e in zip(parte, volta, strict=True)}
 
 
+DO_SISTEMA, DA_PESSOA = "sistema:", "pessoa:"      # o começo de c_n, que diz quem escolheu o item da linha. Vazio, ninguém escolheu: é a sugestão da busca
+
+
+def _selo(segredo: str, texto: str, item: str) -> str:
+    """O sistema escolheu este item para este texto: pelo modelo, pela resposta guardada dele ou pelo código que a pessoa digitou. Só o servidor o escreve, e ele não serve a outro texto nem a outro item."""
+    return DO_SISTEMA + _assinar(segredo, f"item do pedido\n{texto}\n{item}")[:32]
+
+
+def _quem_escolheu(segredo: str, linha: dict) -> str:
+    """"sistema", "pessoa" ou "": quem escolheu o item desta linha para o texto que está nela agora. A marca da pessoa leva o texto, e não vale quando ele muda."""
+    quem, dois_pontos, para = linha["marca"].partition(":")
+    if quem + dois_pontos == DA_PESSOA and para.strip() == linha["texto"].strip():
+        return "pessoa"
+    return "sistema" if hmac.compare_digest(linha["marca"].encode(), _selo(segredo, linha["texto"], linha["item"]).encode()) else ""
+
+
 TRES_OPCOES_A_VISTA = "PEDIDO_TRES_OPCOES"      # ligadas pela Decisão 319 (Ramon, 27/12/2026, às 18:00: "Sim, três opções"). O valor "nao" desliga sem publicar de novo
 
 
-def _linha_nova(fonte: Fonte, usuario_id: int, texto: str) -> dict:
+def _linha_nova(fonte: Fonte, usuario_id: int, texto: str, segredo: str) -> dict:
     """A linha como este texto a abriria num pedido novo, com o item guardado ou o da busca selecionado."""
     linha = {"n": 0, "texto": texto, "busca": "", "procura": "", "item": "", "aplicada": ""}
-    _encaixar(fonte, usuario_id, [linha])
+    _encaixar(fonte, usuario_id, [linha], segredo)
     return linha
 
 
-def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, trouxe: bool = False) -> dict | None:
+def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, segredo: str, trouxe: bool = False) -> dict | None:
     """A linha com o item que o modelo escolheu selecionado, os outros dele e depois os da busca, sem repetir. None quando falta a chave, o modelo ou o banco:
     a pessoa segue com a sugestão da busca, que já está na tela. O mesmo texto nunca paga duas vezes, porque a pergunta passa pela porta única (contato/respostas_guardadas.py): o que já tem item guardado veio com ele na
     consulta da linha, e aqui também é None.
@@ -1444,7 +1475,7 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, trouxe: boo
     if not parametro:
         return None
     if texto.strip().isdigit():      # só dígitos é o código do item, e a busca já o acha
-        return _linha_nova(fonte, usuario_id, texto) if trouxe else None
+        return _linha_nova(fonte, usuario_id, texto, segredo) if trouxe else None
     inicio, nome, guarda, escolha = time.perf_counter(), item_ja_escolhido.chave(texto), fonte.respostas_guardadas(usuario_id), {}
 
     def perguntar(_: list[str]) -> dict:
@@ -1458,16 +1489,29 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, trouxe: boo
         respostas_guardadas.perguntar_uma_vez("item_do_pedido", [nome], perguntar, guarda, lidas, com_outra, espera_s=escolha_do_item.ESPERA_PELA_OUTRA_S)
         if not escolha:      # já guardada, e a consulta da linha veio com ela. A que outra pessoa pediu agora e chegou na espera ainda não está na página
             print(para_o_log(json.dumps({"evento": "item-escolhido", "por": "guardado", "custo": 0})))
-            return _linha_nova(fonte, usuario_id, texto) if trouxe or nome not in lidas else None
+            return _linha_nova(fonte, usuario_id, texto, segredo) if trouxe or nome not in lidas else None
     except (escolha_do_item.EscolhaIndisponivel, juiz.ErroDoJuiz, FonteIndisponivel) as erro:
         print(para_o_log(json.dumps({"evento": "item-sem-modelo", "motivo": type(erro).__name__})))      # nunca o texto do pedido
         return None
     print(para_o_log(json.dumps({"evento": "item-escolhido", "por": escolha["por"], "custo": round(escolha["custo"], 5)})))
     if escolha["por"] != "escolha":      # o modelo não terminou de pensar, e só o texto fica na lista do que falta
         fonte.anotar_o_que_falta_pensar(usuario_id, item_ja_escolhido.resposta(texto, escolha))
-    primeiro = escolha["itens"][0]
-    return {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": _com_as_medidas(escolha["itens"], _medida(escolha)), "escolhido": f"{primeiro['tipo']}:{primeiro['codigo']}"},
-            "a_vista": _a_vista(escolha), "medida": _medida(escolha)}
+    primeiro, opcoes = f"{escolha['itens'][0]['tipo']}:{escolha['itens'][0]['codigo']}", _com_as_medidas(escolha["itens"], _medida(escolha))
+    do_modelo = escolha["por"] == "escolha"      # sem a resposta dele, o primeiro é o da conta do banco, e quem decide é a pessoa
+    return {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": opcoes, "escolhido": primeiro}, "a_vista": _a_vista(escolha), "medida": _medida(escolha),
+            "marca": _selo(segredo, texto, primeiro) if do_modelo else "", "por_confirmar": [] if do_modelo else _por_confirmar(opcoes, texto)}
+
+
+def _por_confirmar(opcoes: list[dict], texto: str) -> list[dict]:
+    """As opções que ficam à vista quando a escolha do modelo não chega: até três coisas diferentes, com a mais provável na frente."""
+    from contato import escolha_do_item  # só aqui: a linha que já tem item escolhido não paga a importação
+    return [] if os.environ.get(TRES_OPCOES_A_VISTA) == "nao" else escolha_do_item.diferentes(opcoes, texto) or opcoes[:escolha_do_item.A_VISTA]
+
+
+def _modelo_ligado() -> bool:
+    """Sem o modelo ligado neste lugar, quem escolhe o item é a busca, e não há outra escolha a esperar."""
+    from contato import juiz_da_base_de_leitura as juiz
+    return bool(os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, ""))
 
 
 def _a_vista(escolha: dict) -> list[dict]:
@@ -1485,9 +1529,10 @@ def _com_as_medidas(opcoes: list[dict], medida: dict | None) -> list[dict]:
     return [*opcoes, *(i for i in (medida or {}).get("itens", []) if (i["tipo"], i["codigo"]) not in ja)]
 
 
-def _encaixar(fonte: Fonte, usuario_id: int, linhas: list[dict]) -> None:
+def _encaixar(fonte: Fonte, usuario_id: int, linhas: list[dict], segredo: str) -> None:
     """Põe em cada linha o item em que o texto dela se encaixa, ou o do nome que ela digitou em Procurar outro, com as alternativas. O item que ela já tinha
-    escolhido continua, se está na lista e a lista saiu do mesmo texto, e a escolha de seguir sem item também. A troca que não acha nada deixa o item como estava, e a linha diz isso."""
+    escolhido continua, se está na lista e a lista saiu do mesmo texto, e a escolha de seguir sem item também. A troca que não acha nada deixa o item como estava, e a linha diz isso.
+    A linha leva o selo do sistema quando o item é o que ele escolheu para o texto dela. Sem selo, ele é só a sugestão da busca, e a linha leva também as opções para a pessoa confirmar."""
     achados = _procurar(fonte, usuario_id, [l["procura"] or l["busca"] or l["texto"] for l in linhas])
     for l in linhas:
         if l["procura"] and _opcoes(achados[l["procura"]])[0]:
@@ -1509,6 +1554,13 @@ def _encaixar(fonte: Fonte, usuario_id: int, linhas: list[dict]) -> None:
         fica = l["aplicada"] in ("", texto) and l["item"] in [*chaves, *([visual.SEM_ITEM] if l["aplicada"] else [])]
         l["encaixe"] = {**achados[texto], "opcoes": opcoes, "escolhido": l["item"] if fica else (chaves[0] if chaves else visual.SEM_ITEM)}
         l["aplicada"], l["a_vista"], l["medida"] = texto, _a_vista(achados[texto]), _medida(achados[texto])      # do texto que já tem item guardado (contato/item_ja_escolhido.py)
+        l["item"] = l["encaixe"]["escolhido"]
+        guardada = "a_vista" in achados[texto]      # só a resposta guardada do modelo diz o que fica à vista
+        do_sistema = not l["busca"] and l["item"] == (chaves[0] if chaves else visual.SEM_ITEM) and (
+            guardada or l["item"].endswith(f":{texto.strip().lstrip('0')}") or not _modelo_ligado())
+        l["marca"] = _selo(segredo, l["texto"], l["item"]) if do_sistema else l.get("marca", "")
+        if not _quem_escolheu(segredo, l):
+            l["marca"], l["por_confirmar"] = "", [] if l["busca"] else _por_confirmar(opcoes, texto)
 
 
 def _opcoes(encaixe: dict) -> tuple[list[dict], list[str]]:
@@ -1631,11 +1683,22 @@ def operacao_direta(evento: object) -> str | None:
     return evento["op"]
 
 
+LETRAS_NO_SENTIDO = 300                  # quantas letras do pedido entram no cálculo do sentido
+
+
+def _para_o_sentido(objeto: str) -> str:
+    """O começo do pedido, até uma palavra inteira. Em 28/12/2026 o cálculo de um pedido de 1.844 letras levava 2,1 s no ar, e a busca passava de 4,5. O texto inteiro também acha menos: em 60 pedidos
+    de 1.900 letras tirados dos documentos, a compra certa ficou entre as 3 primeiras em 28, e com 300 letras em 36. As palavras e o modelo que escolhe continuam lendo o pedido inteiro."""
+    texto = " ".join(objeto.split())
+    return texto if len(texto) <= LETRAS_NO_SENTIDO else texto[:LETRAS_NO_SENTIDO + 1].rsplit(" ", 1)[0][:LETRAS_NO_SENTIDO]
+
+
 def vetor_do_pedido(objeto: str, invocar_modelo: Callable[[str, dict], dict] | None = None,
                     relogio: Callable[[], float] = time.monotonic) -> tuple[str | None, dict[str, Any]]:
     """O vetor de sentido do pedido em base64, com o que a chamada gastou, ou None com o erro (a busca sai então só pelas palavras)."""
     global _sentido_parado_ate
     from contato import vetor_de_sentido
+    objeto = _para_o_sentido(objeto)
     if relogio() < _sentido_parado_ate:
         return None, {"erro": f"LimiteDoModelo: vetor em pausa depois de um HTTP 429 (mais {round(_sentido_parado_ate - relogio())} s)"}
     inicio = time.perf_counter()

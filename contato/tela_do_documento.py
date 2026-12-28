@@ -32,6 +32,7 @@ VARIAVEL_DO_REDATOR = "CONTATO_TELA_FUNCAO_REDATOR"
 VARIAVEL_DO_EXEMPLO = "CONTATO_TELA_REDATOR_DE_EXEMPLO"
 # {documento: módulo} do que é montado por regra, sem modelo de linguagem, na mesma hora em que a pessoa aperta o botão: o módulo tem escrever(evento, chamar), com a mesma
 # ordem de gravações do redator, e volta com o documento pronto
+DOTACAO_UMA_SO = "A dotação é uma só na compra inteira. O código que você trocar aqui muda também na outra parte, no quadro e no PDF."
 MONTADOS_POR_REGRA: dict[str, str] = {"requisicao": "contato.requisicao_da_compra"}
 # enquanto a escrita não está ligada, a página não mostra botão apagado: ela diz o que já dá para fazer
 SEM_REDATOR = "O sistema ainda não escreve {oque}. Enquanto isso, confira o pedido e a compra escolhida como modelo. Na página da compra você já pode preencher o responsável e o prazo de cada etapa."
@@ -109,7 +110,8 @@ def _parte(p: dict[str, Any], contexto: dict[str, Any]) -> str:
                       f'<textarea id="texto-{n}" name="texto_da_parte" rows="{linhas}" maxlength="60000" required data-falta="Escreva o texto desta parte.">{_e(escrito)}</textarea></div>'
                       # a linha que ela tinha na tela volta junto do texto dela, e o pacote de interface não guarda campo do tipo hidden. Fica depois da caixa, que recebe o cursor por ser o primeiro campo
                       f'<input type="text" hidden name="sobre" value="{_e(sobre)}">'
-                      + ('<p class="ajuda">O quadro desta parte é montado pelo sistema e não muda aqui.</p>' if p["quadros"] else "")
+                      + (f'<p class="ajuda">{DOTACAO_UMA_SO}</p>' if p["chave"] in ("dinheiro", "previsao") else
+                         '<p class="ajuda">O quadro desta parte é montado pelo sistema e não muda aqui.</p>' if p["quadros"] else "")
                       + f'<div class="acoes-linha"><button class="br-button primary small" type="submit">Salvar</button><button class="br-button secondary small" type="button" data-fecha="corrigir-{n}">Cancelar</button></div></form>')
     quem = f'<p class="por-mim">Corrigida por {_e(p["quem"])}, {tc.quando(p["gravada_em"])}. O sistema só troca este texto se você mandar escrever a parte de novo.</p>' if p["por"] == "pessoa" else ""
     texto = em_paragrafos(p["texto"]) + "".join(map(_quadro, p["quadros"]))
@@ -244,11 +246,14 @@ def _o_termo_precisa_voltar(documento: dict, base: str, cascata: dict, compra: d
     linhas = [f'<b>{_e(d["nome"])}</b>: o termo diz “{_e(d["aqui"])}”, e agora vale “{_e(d["agora"])}”, {"mudado por " + _e(d["quem"]) if d["quem"] else "que mudou"} n{_e(etapas.NOMES_DOS_DOCUMENTOS[d["onde"]][1])}, {tc.quando(d["quando"])}.'
               + "".join(f'<p class="trecho">{_a_frase(x, "Parte " + str(x["ordem"]))}</p>' if x["antes"] or x["depois"] else "" for x in d.get("frases") or []) for d in diz]
     if etapas.quem_devolve_o_termo(cascata["usuario"], compra):
+        da_dotacao = any(d["chave"] == "dotacao" for d in diz)          # o papel aprovado com a dotação velha não vale para a nova
         linhas.append("O Anexo I do edital é o termo aprovado, e ele não muda sozinho. Devolvido, o termo chega à secretaria com estas frases, e ela escolhe as que mudam. "
-                      "Se o termo está certo, o edital segue com ele como está.")
+                      + ("A dotação do termo tem de ser a mesma da requisição." if da_dotacao else "Se o termo está certo, o edital segue com ele como está."))
+        certo = ('<button class="br-button secondary small" type="submit" name="acao" value="esta_certo" aria-label="Está certo assim, no termo de referência">Está certo assim</button>'
+                 if not da_dotacao else "")
         volta = (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, tipo=tipo, visto=documento.get("o_termo_visto") or "")}'
                  '<button class="br-button primary small" type="submit" name="acao" value="devolver_o_termo">Devolver o termo de referência</button>'
-                 '<button class="br-button secondary small" type="submit" name="acao" value="esta_certo" aria-label="Está certo assim, no termo de referência">Está certo assim</button></form>')
+                 f'{certo}</form>')
     else:
         linhas.append(f"Quem devolve o termo é {_e(tc.nome_da_vez(compra, etapas.situar(compra)))}, que está com a compra agora.")
         volta = ""

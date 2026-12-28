@@ -200,4 +200,5 @@ def o_termo_foi_aprovado(a: db.Conexao, usuario_id: int, compra: Mapping[str, An
     requisicao = compra["documentos"].get("requisicao")
     if volta["de_etapa"] != "edital" or not requisicao or ficha_guardada.diferencas(partes_de_agora(a, requisicao["id"]), ficha, mudancas, certas(cliques(a, processo_id), requisicao["id"])):
         return None
-    return "edital"
+    from contato import dotacao_da_compra  # só aqui: ele lê o complemento do pedido, e o resto deste arquivo não precisa dele
+    return None if dotacao_da_compra.a_requisicao_diz_outra(a, processo_id, partes_de_agora(a, requisicao["id"])) else "edital"

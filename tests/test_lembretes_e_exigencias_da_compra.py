@@ -55,5 +55,5 @@ def test_o_item_de_informatica_do_catalogo_pede_o_parecer_da_tecnologia(site, qu
     banco.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) "
                   "VALUES ('material', 3001, 'MICROCOMPUTADOR', 70, 'INFORMÁTICA - EQUIPAMENTOS, PEÇAS, ACESSÓRIOS E SUPRIMENTOS DE TIC', 'ativo', '2026-12-20')")
     for codigo, texto, pede in ((3001, "microcomputador", True), (1001, "papel sulfite A4", False)):
-        nova = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[{"tipo": "material", "codigo": codigo, "quantidade": "2", "texto": texto, "unidade": "unidade"}])["id"]
+        nova = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[{"tipo": "material", "codigo": codigo, "quantidade": "2", "texto": texto, "unidade": "unidade", "escolha": {"por": "pessoa", "para": texto}}])["id"]
         assert ("Peça o parecer da Secretaria de Tecnologia da Informação" in site.pagina("saude", "/compra", f"processo={nova}")) is pede, texto

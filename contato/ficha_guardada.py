@@ -602,6 +602,8 @@ def na_compra(compra: Mapping[str, Any], ficha: Mapping[str, Any] | None) -> dic
         if pedido:
             saem["pedido"] = {**pedido, "entrega": nova}
     for k, campo in (("dotacao", "dotacao"), ("plano", "linha_do_plano")):
+        if k == "dotacao" and (saem.get("pedido") or {}).get(campo):
+            continue          # a dotação que vale é a do pedido, e a correção num documento já a trocou lá (contato/dotacao_da_compra.py)
         if v := ditos_por_ela.get(k):
             saem[campo] = v
             if (saem.get("pedido") or {}).get(campo):

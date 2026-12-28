@@ -13,7 +13,8 @@ import psycopg
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import compras_para_escolher, db, encaixe_no_catalogo, processo_da_compra
+from contato import compras_para_escolher, db, encaixe_no_catalogo, item_ja_escolhido, processo_da_compra
+from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
@@ -123,7 +124,7 @@ def abre(fonte, sessao, linhas, escolhas=None, buscas=None, **extra):
     for n, (texto, qtd) in enumerate(linhas, 1):
         campos[f"t_{n}"], campos[f"n_{n}"] = texto, qtd
     for n, valor in (escolhas or {}).items():
-        campos[f"i_{n}"] = valor
+        campos[f"i_{n}"], campos[f"c_{n}"] = valor, tela.DA_PESSOA + linhas[n - 1][0]      # a marca que a página põe quando ela escolhe
     for n, valor in (buscas or {}).items():
         campos[f"b_{n}"] = valor
     return tratar(fonte, "/pedido", "POST", campos, sessao=sessao)
@@ -322,7 +323,7 @@ def test_o_pedido_com_cpf_avisa_e_abre_mesmo_assim(fonte, con):
     assert ligado(com["body"]) and "Este pedido tem um CPF. Tire o número antes de continuar." in com["body"] and com["body"].count(visual.LINHA_COM_CPF) == 1
     linha = tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "linha", "n": "2", "t": f"papel para {numero}"}, sessao=saude)["body"]
     assert "data-tem-cpf" in linha and visual.LINHA_COM_CPF in linha
-    assert envia(fonte, saude, com, "abrir", i_1=visual.SEM_ITEM, t_1=f"visita de {numero}", a_1=f"visita de {numero}")["statusCode"] == 303
+    assert envia(fonte, saude, com, "abrir", i_1=visual.SEM_ITEM, t_1=f"visita de {numero}", a_1=f"visita de {numero}", c_1=f"{tela.DA_PESSOA}visita de {numero}")["statusCode"] == 303
     assert con.execute("SELECT count(*) AS n FROM processo WHERE titulo LIKE '%%982%%'").fetchone()["n"] == 0      # o título não leva o número
     assert numero not in tratar(fonte, "/processos", sessao=saude)["body"]
 
@@ -356,7 +357,7 @@ def test_a_secretaria_so_abre_e_so_ve_o_pedido_da_propria_secretaria_e_o_central
 def test_o_postgres_e_quem_separa_os_itens_do_pedido_e_recusa_a_gravacao_em_secretaria_alheia(con):
     saude = acesso.autenticar(con, "saude@teste.invalid", CHAVES["saude"])
     educacao = acesso.autenticar(con, "educacao@teste.invalid", CHAVES["educacao"])
-    item = {"tipo": "servico", "codigo": 2001, "quantidade": 12, "texto": "limpeza"}
+    item = {"tipo": "servico", "codigo": 2001, "quantidade": 12, "texto": "limpeza", "escolha": {"por": "pessoa", "para": "limpeza"}}
     novo = processo_da_compra.abrir_pedido(con, saude.id, secretaria="saude", itens=[item])
     assert processo_da_compra.itens_do_pedido(con, educacao.id, novo["id"]) == []
     with acesso.visao_do_usuario(con, educacao.id) as v:
@@ -462,7 +463,7 @@ def test_o_caractere_invisivel_colado_no_texto_nao_impede_o_pedido(fonte, con, m
         volta = tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "encaixar", "n_1": "1", "t_1": "papel", "p_1": texto}, sessao=saude)
         assert campos_de(volta["body"])["b_1"] == "caneta azul"                          # o nome procurado também chega limpo
         for campos in ({"t_1": texto}, {"t_1": "papel", "b_1": texto}):
-            r = tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "abrir", "n_1": "1", "i_1": "material:1003", "a_1": "caneta azul", **campos}, sessao=saude)
+            r = tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "abrir", "n_1": "1", "i_1": "material:1003", "a_1": "caneta azul", "c_1": tela.DA_PESSOA + campos["t_1"], **campos}, sessao=saude)
             assert r["statusCode"] == 303, (texto, campos)
     assert {l["texto"] for l in con.execute("SELECT texto FROM item_do_pedido").fetchall()} == {"caneta azul", "papel"}
 
@@ -497,7 +498,7 @@ def test_dois_envios_ao_mesmo_tempo_gravam_um_processo_so(novo_banco_url):
     def envia(con):
         largada.wait()
         voltaram.append(processo_da_compra.abrir_pedido(con, quem, secretaria="saude", pagina="a1", itens=[
-            {"tipo": "material", "codigo": 1001, "quantidade": "2.0", "texto": "papel"}]))
+            {"tipo": "material", "codigo": 1001, "quantidade": "2.0", "texto": "papel", "escolha": {"por": "pessoa", "para": "papel"}}]))
     fios = [threading.Thread(target=envia, args=(c,)) for c in conexoes]
     [f.start() for f in fios], [f.join() for f in fios]
     assert len(voltaram) == 4 and len({v["id"] for v in voltaram}) == 1 and um.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 1
@@ -507,7 +508,7 @@ def test_dois_envios_ao_mesmo_tempo_gravam_um_processo_so(novo_banco_url):
 def test_a_referencia_que_coincide_com_a_de_outro_pedido_vira_outra(fonte, con):
     quem = acesso.autenticar(con, "saude@teste.invalid", CHAVES["saude"]).id
     abrir = lambda texto: processo_da_compra.abrir_pedido(con, quem, secretaria="saude", pagina="a1", itens=[
-        {"tipo": "material", "codigo": 1001, "quantidade": 1, "texto": texto}])
+        {"tipo": "material", "codigo": 1001, "quantidade": 1, "texto": texto, "escolha": {"por": "pessoa", "para": texto}}])
     primeiro = abrir("papel")
     con.execute("UPDATE item_do_pedido SET texto = 'outro pedido'")                   # como se os seis caracteres fossem os de outro
     segundo = abrir("papel")
@@ -608,6 +609,7 @@ def test_a_escolha_dela_fica_na_linha_dela_em_qualquer_ordem(fonte, con, n_papel
     saude = sessao_de(fonte, "saude")
     campos = {"token": tok(saude), "linhas": "10", f"t_{n_papel}": "papel", f"n_{n_papel}": "2", f"i_{n_papel}": "material:1003", f"a_{n_papel}": "papel",
               f"t_{n_caneta}": "caneta azul", f"n_{n_caneta}": "1", f"i_{n_caneta}": "material:1001", f"a_{n_caneta}": "caneta azul"}
+    campos |= {f"c_{n_papel}": tela.DA_PESSOA + "papel", f"c_{n_caneta}": tela.DA_PESSOA + "caneta azul"}
     volta = tratar(fonte, "/pedido", "POST", {**campos, "acao": "abrir", "t_10": "papel toalha", "n_10": "1"}, sessao=saude)["body"]
     assert "Confira a linha 10 e clique" in volta
     for n, item in ((n_papel, "material:1003"), (n_caneta, "material:1001")):
@@ -664,3 +666,67 @@ def test_vinte_linhas_vao_ao_banco_em_chamadas_ao_mesmo_tempo_e_cada_uma_volta_n
     achados = tela._procurar(Banco(), 1, [*textos, textos[0]])
     assert list(achados) == textos and all(e["texto"] == t for t, e in achados.items())
     assert Banco.maximo == tela.CONSULTAS_AO_MESMO_TEMPO and tela.TEXTOS_POR_CONSULTA <= 10
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+# O item que ninguém escolheu para o texto da linha (28/12/2026). A sugestão da busca chega antes da escolha do modelo, e o pedido abria com ela.
+
+def _guarda(con, texto, *codigos):
+    """A resposta que o modelo já deu para este texto, com estes itens em ordem."""
+    itens = [{"tipo": "material", "codigo": c} for c in codigos]
+    item_ja_escolhido.guardar(con, item_ja_escolhido.resposta(texto, {"itens": itens, "a_vista": [], "por": "escolha"}), con.execute("SELECT id FROM prefeitura").fetchone()["id"])
+
+
+@pytest.mark.parametrize("escolha,recusa", [
+    (None, True),                                                # a tela não disse quem escolheu
+    ({"por": "sistema", "para": "caneta azul"}, True),           # escolhido para outro texto
+    ({"por": "pessoa", "para": "caneta azul"}, True),
+    ({"por": "busca", "para": "papel toalha"}, True),            # a busca só sugere
+    ({"por": "sistema", "para": "papel toalha"}, True),          # a resposta guardada deste texto tem outro item na frente
+    ({"por": "pessoa", "para": "papel toalha"}, False)])         # ela pode ficar com o que quiser
+def test_a_funcao_que_abre_o_pedido_recusa_o_item_que_ninguem_escolheu_para_o_texto(fonte, con, escolha, recusa):
+    quem = acesso.autenticar(con, "saude@teste.invalid", CHAVES["saude"]).id
+    _guarda(con, "papel toalha", 1002, 1001)
+    item = {"tipo": "material", "codigo": 1001, "quantidade": 1, "texto": "papel toalha", **({"escolha": escolha} if escolha else {})}
+    volta = fonte.abrir_pedido(quem, "saude", [{**item, "texto": "caneta", "codigo": 1003, "escolha": {"por": "pessoa", "para": "caneta"}}, item])
+    assert volta["aberto"] is not recusa and (volta.get("conferir") == [1]) is recusa
+    assert con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == (not recusa)
+
+
+def test_o_item_do_sistema_abre_com_a_resposta_guardada_e_antes_de_ela_chegar_a_tabela(fonte, con):
+    quem = acesso.autenticar(con, "saude@teste.invalid", CHAVES["saude"]).id
+    item = {"tipo": "material", "codigo": 1002, "quantidade": 1, "texto": "papel toalha", "escolha": {"por": "sistema", "para": "papel toalha"}}
+    assert fonte.abrir_pedido(quem, "saude", [item])["aberto"]      # a guarda não faz a página esperar, e pode chegar depois
+    _guarda(con, "papel toalha", 1002, 1001)
+    assert fonte.abrir_pedido(quem, "saude", [item] * 50)["aberto"]
+    assert not fonte.abrir_pedido(quem, "saude", [item] * 49 + [{**item, "codigo": 1001}])["aberto"]
+
+
+def test_a_tela_so_aceita_o_selo_do_texto_e_do_item_e_mostra_a_linha_para_conferir(fonte, con, monkeypatch):
+    """Com o modelo ligado, a sugestão da busca vai sem selo, e o pedido que chega com ela volta com as opções à vista. O selo de uma linha não serve para outra."""
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "parametro")
+    saude = sessao_de(fonte, "saude")
+    linha = lambda texto: tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "linha", "n": "1", "t": texto}, sessao=saude)["body"]
+    selo = lambda corpo: re.search(r'name="c_1" value="([^"]*)"', corpo)[1]
+    assert selo(linha("papel toalha")) == "" and "<template data-por-confirmar>" in linha("papel toalha")
+    _guarda(con, "papel toalha", 1001, 1002)
+    com_selo = linha("papel toalha")
+    assert selo(com_selo).startswith(tela.DO_SISTEMA) and 'value="material:1001" selected' in com_selo and "<template" not in com_selo
+    assert selo(linha("1003")).startswith(tela.DO_SISTEMA)                               # quem digita o código escolheu o item
+    campos = {"token": tok(saude), "acao": "abrir", "t_1": "papel toalha", "n_1": "1", "a_1": "papel toalha", "i_1": "material:1001", "c_1": selo(com_selo)}
+    for muda in ({"c_1": ""}, {"i_1": "material:1002"}, {"t_1": "caneta", "a_1": "caneta"}, {"c_1": tela.DA_PESSOA + "caneta"}, {"c_1": "sistema:" + "0" * 32}):
+        volta = tratar(fonte, "/pedido", "POST", {**campos, **muda}, sessao=saude)
+        assert volta["statusCode"] == 200 and "Confira a linha 1 e clique em Abrir pedido. Nada foi gravado ainda." in volta["body"], muda
+    assert gravados(con) == []
+    assert tratar(fonte, "/pedido", "POST", campos, sessao=saude)["statusCode"] == 303
+
+
+def test_o_envio_que_a_funcao_recusa_volta_com_o_item_da_resposta_guardada(fonte, con, monkeypatch):
+    """A página ficou aberta, e a resposta guardada do texto trocou o item: o pedido não abre com o antigo, e a linha volta com o novo."""
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "parametro")
+    saude = sessao_de(fonte, "saude")
+    _guarda(con, "papel toalha", 1002, 1001)
+    velho = {"token": tok(saude), "acao": "abrir", "t_1": "papel toalha", "n_1": "1", "a_1": "papel toalha", "i_1": "material:1001", "c_1": tela._selo(SEGREDO, "papel toalha", "material:1001")}
+    volta = tratar(fonte, "/pedido", "POST", velho, sessao=saude)
+    assert "Confira a linha 1 e clique em Abrir pedido." in volta["body"] and escolhido(volta) == "material:1002" and gravados(con) == []
+    assert envia(fonte, saude, volta, "abrir")["statusCode"] == 303 and gravados(con)[0][1] == 1002
