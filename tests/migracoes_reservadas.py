@@ -15,7 +15,7 @@ import pytest
 from contato import db
 
 PASTA_DO_PILOTO = db.PASTA_MIGRACOES.parent / "migracoes_compras"
-RESERVADAS: tuple[int, ...] = (54, 55, *range(59, 69))  # a 0054 é a de quem cria os acessos da secretaria, e a 0055, a da resposta guardada do modelo (PR 431). A 0056, da unidade, já está na pasta. Da 0059 à 0068 são as do pacote do banco na frente (PR 463)
+RESERVADAS: tuple[int, ...] = (54, 55, *range(59, 70))  # a 0054 é a de quem cria os acessos da secretaria, e a 0055, a da resposta guardada do modelo (PR 431). A 0056, da unidade, já está na pasta. Da 0059 à 0068 são as do pacote do banco na frente (PR 463), e a 0069 é a da volta de emergência do lote de 27/12/2026
 _DE_PRODUCAO = db.listar_migracoes  # guardada antes de qualquer troca, para o teste da recusa usar a de verdade
 
 

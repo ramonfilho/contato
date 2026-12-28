@@ -1,4 +1,4 @@
-"""O lugar da lei no banco e a conferência da semana (migração 0069, contato/leis_guardadas.py e contato/leis_conferencia.py, 27/12/2026).
+"""O lugar da lei no banco e a conferência da semana (migração 0070, contato/leis_guardadas.py e contato/leis_conferencia.py, 27/12/2026).
 As operações passam pela função do banco, que nos testes entra com o usuário do ar (tests/usuario_do_ar.py): ele não apaga linha."""
 import datetime as dt
 

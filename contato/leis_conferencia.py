@@ -168,7 +168,7 @@ def conferir(pedir: Pedir, hoje: dt.date, *, leitor: Leitor, pasta: Path | None 
 def main(argv: list[str] | None = None) -> int:
     pai = argparse.ArgumentParser(prog="python -m contato.leis_conferencia")
     c = pai.add_subparsers(dest="comando", required=True).add_parser("carregar", help="lê nos portais as normas da lista e grava o que mudou")
-    c.add_argument("--banco", required=True, help="a URL do banco do piloto, com a migração 0069 aplicada")
+    c.add_argument("--banco", required=True, help="a URL do banco do piloto, com a migração 0070 aplicada")
     c.add_argument("--pasta", help="a pasta dos decretos do município (contato/dados/base_dos_decretos)")
     c.add_argument("--so", nargs="*", default=[], help="só as normas com estas chaves")
     c.add_argument("--todas", action="store_true", help="confere todas, sem esperar os 7 dias")

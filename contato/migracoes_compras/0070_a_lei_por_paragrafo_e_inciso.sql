@@ -1,6 +1,7 @@
--- Migração 0069 do banco do piloto de compras (27/12/2026): o lugar onde a lei fica guardada inteira, uma linha por parágrafo, inciso e
+-- Migração 0070 do banco do piloto de compras (27/12/2026): o lugar onde a lei fica guardada inteira, uma linha por parágrafo, inciso e
 -- alínea, com o texto literal. A Decisão 335 (27/12/2026) escolheu a lei inteira dentro do sistema, consultada pelos fatos de cada compra.
--- NÚMERO: 0069, o próximo livre depois da 0068 (o pacote do banco na frente). O aplicador de migrações recusa salto na numeração.
+-- NÚMERO: 0070. A 0068 é a última do pacote do banco na frente, e a 0069 está reservada para uma volta de emergência do lote de 27/12/2026. O aplicador de
+-- migrações recusa salto na numeração: este pacote entra depois da 0069 ou, se ela não for usada, volta a ser a 0069.
 --
 -- Por que duas tabelas novas, e não a norma e a norma_artigo: aquelas guardam o artigo inteiro num texto só, sem o parágrafo, sem o endereço oficial
 -- e sem a impressão digital, e só aceitam lei e decreto. O código que está no ar quebraria em normas.estado com uma linha de resolução da Anvisa.

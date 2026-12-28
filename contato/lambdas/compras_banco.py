@@ -75,7 +75,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    varredura mensal dos decretos (contato/atualizacao_da_noite.py) chama essa operação. prova.versoes_das_normas recebe usuario_id,
    norma e artigo, grava um texto de prova no artigo vigente numa transação que termina sempre desfeita, e devolve cada passo com o
    esperado, o visto e se bateu (normas_por_artigo.prova_de_versao).
-9.2.1- leis.gravar, leis.estado, leis.assunto e leis.trecho (Decisão 335, migração 0069, contato/leis_guardadas.py): a lei inteira por parágrafo e inciso.
+9.2.1- leis.gravar, leis.estado, leis.assunto e leis.trecho (Decisão 335, migração 0070, contato/leis_guardadas.py): a lei inteira por parágrafo e inciso.
    leis.gravar recebe lei, dispositivos e dia, só grava o que mudou e devolve o que mudou com as exigências que dependem. leis.estado não recebe nada.
    leis.assunto recebe usuario_id e assunto (e onde, leis e limite) e abre os artigos em vigor. leis.trecho recebe usuario_id, lei e trecho (e artigo e
    onde) e diz se o trecho está na norma, palavra por palavra.
@@ -393,7 +393,7 @@ def normas_gravar(con: db.Conexao, argumentos: dict) -> dict:
 
 
 def leis_operacao(con: db.Conexao, op: str, argumentos: dict) -> dict | list:
-    """A lei por parágrafo e inciso (migração 0069, contato/leis_guardadas.py). A rotina da noite grava e pergunta o estado. O redator e a conferência leem."""
+    """A lei por parágrafo e inciso (migração 0070, contato/leis_guardadas.py). A rotina da noite grava e pergunta o estado. O redator e a conferência leem."""
     podem = {"leis.gravar": ({"lei", "dispositivos", "dia"}, set()), "leis.estado": (set(), set()), "leis.assunto": ({"usuario_id", "assunto"}, {"onde", "leis", "limite"}),
              "leis.trecho": ({"usuario_id", "lei", "trecho"}, {"artigo", "onde"})}
     obrigatorios, opcionais = podem[op]
