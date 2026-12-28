@@ -193,7 +193,9 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         feito, erro = _registrar(tela, fonte, usuario_id, numero, campos)
         if not erro:
             destino = {"favoravel": f"{tc.LIBERACOES}?processo={numero}&de={de}&feito={feito}#autoridade", "autorizada": f"{tc.PUBLICAR}?processo={numero}&feito={feito}"}
-            return tela._redireciona(base, destino.get(feito) or f"{tc.COMPRA}?processo={numero}&feito={feito}")
+            volta = tela._redireciona(base, destino.get(feito) or f"{tc.COMPRA}?processo={numero}&feito={feito}")
+            # o Registro de acesso diz quem respondeu, e se liberou ou devolveu. Quando outra pessoa registrou antes, nada foi gravado aqui
+            return volta if feito == "andou" else {**volta, "registro": {"o_que": ACAO[campos["resposta"]], "detalhe": campos["por"]}}
         dia = tela._data(campos.get("dia", ""))
         digitado = {**{k: campos.get(k, "") for k in ("resposta", "numero", "texto_da_liberacao")}, "dia": dia.isoformat() if dia else ""}
     compra = fonte.compra(usuario_id, numero)

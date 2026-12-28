@@ -8,7 +8,7 @@ from datetime import timedelta
 
 import pytest
 
-from contato import publicacao_da_compra, regras_do_edital, tela_da_compra, tela_das_liberacoes
+from contato import publicacao_da_compra, registro_de_acesso, regras_do_edital, tela_da_compra, tela_das_liberacoes
 from contato import tela_do_piloto as tela
 from tests.test_compra_em_andamento import andar, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pedido_pelo_catalogo import BASE, SEGREDO
@@ -96,6 +96,21 @@ def test_da_ccoaf_ate_pronto_para_publicar_com_uma_volta_por_correcao(com_precos
     for dito in ("Registrou que a CCOAF disse que há dinheiro, número 77/2026, de ", "Carla Central, do setor de compras, em nome da CCOAF", "Registrou que o jurídico pediu correções",
                  "em nome do jurídico", "em nome da autoridade", "Sara Saúde, da secretaria (Secretaria Municipal de Saúde)", "Gravou os números do edital"):
         assert dito in historico, dito
+
+
+def test_o_registro_de_acesso_diz_quem_respondeu_e_se_liberou_ou_devolveu(com_precos, site, banco, quem):  # noqa: F811
+    """O formulário daqui não manda "aprovou" nem "devolveu", e a página nova sem nome no registro caía em "Endereço que não existe"."""
+    compra = ate_a_ccoaf(quem)
+    liberar_pela_tela(site, compra, "orcamento", "ha_dinheiro")                                        # falta o número, e nada é gravado
+    for _ in range(2):                                                                                 # o segundo envio chega depois de a compra andar
+        liberar_pela_tela(site, compra, "orcamento", "ha_dinheiro", numero="77/2026")
+    escrever_o_edital(quem, compra)
+    andar(quem["central"], compra, "edital", "enviou", "compras")
+    liberar_pela_tela(site, compra, "juridico", "com_correcoes", texto_da_liberacao="Falta o anexo dos itens.")
+    linhas = banco.execute("SELECT o_que, pagina, detalhe, processo_id FROM registro_de_acesso WHERE o_que <> 'abriu' ORDER BY id").fetchall()
+    assert [tuple(dict(l).values()) for l in linhas] == [("recusado", "liberacoes", None, compra), ("aprovou", "liberacoes", "orcamento", compra), ("recusado", "liberacoes", None, compra),
+                                                         ("devolveu", "liberacoes", "juridico", compra)]
+    assert {"liberacoes", "publicar"} <= set(registro_de_acesso.PAGINAS)
 
 
 def test_o_envio_direto_pela_pagina_da_compra_nao_registra_liberacao(com_precos, site, quem):  # noqa: F811

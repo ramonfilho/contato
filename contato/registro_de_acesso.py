@@ -25,6 +25,7 @@ PASSOS_DA_COMPRA = ("enviou", "aprovou", "devolveu")
 ENTRADA, SAIDA, OUTRA = "entrada", "saida", "outra"
 # o nome de cada página no registro, e como ele aparece para quem lê. A página nova que não está aqui entra com o próprio endereço, que é nome do sistema
 PAGINAS = {"compras": "Lista de compras", "compra": "Página da compra", "documento": "Documento da compra", "precos": "Pesquisa de preços", "novo-pedido": "Novo pedido",
+           "liberacoes": "As três liberações", "publicar": "Pronto para publicar",
            "compras-parecidas": "Compras parecidas", "busca": "Busca", "fornecedores": "Fornecedores", "plano-anual": "Plano anual", "usuarios": "Usuários",
            "acessos": "Registro de acesso", "dados-do-teste": "Dados do teste", "custo-de-ia": "Custo de IA", "minha-senha": "Minha senha", "privacidade": "Aviso de privacidade", ENTRADA: "Entrada", SAIDA: "Botão Sair",
            OUTRA: "Endereço que não existe"}
