@@ -39,4 +39,4 @@ def test_a_tabela_do_documento_cabe_e_nao_quebra_palavra(navegador, largura):  #
     nomes = pg.evaluate("() => [...document.querySelectorAll('td')].slice(3, 4).map(e => getComputedStyle(e, '::before').content)")
     pg.close()
     assert defeitos == []
-    assert nomes == ['"Quantidade"' if largura <= 640 else "none"]          # no celular cada dado leva o nome da coluna dele
+    assert nomes == ['"Quantidade"' if largura <= 700 else "none"]          # com menos de 680 de moldura, cada dado leva o nome da coluna dele
