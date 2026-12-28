@@ -35,6 +35,8 @@ _EM_OUTRA_UNIDADE = {"cm": (10, .01), "mm": (.1, .001), "m": (100, 1000), "l": (
 TEXTO_GUARDADO = 260
 K1, B, PALAVRAS_NO_TEXTO = 1.2, 0.6, 15.0       # a conta da raridade (BM25), com o tamanho médio dos textos fixo, para um lote não mudar o peso dos outros
 LINHAS_LIDAS = 400
+LOTE_DOS_NOMES = "catalogo 0"      # os nomes do dia a dia das famílias (contato/nomes_das_familias.py), uma linha por nome. As levas de descrições do Catálogo começam no 1
+FAMILIAS_POR_TEXTO = 8
 FINALISTAS = 20
 FAMILIAS_DITAS = 5            # as famílias que um nome do dia a dia achou e que entram na busca do Catálogo
 POR_NOME = 40                 # os itens que cada outro nome da coisa traz, pelas compras que o usaram
@@ -141,7 +143,13 @@ def ja_lidos(con: db.Conexao) -> dict[str, int]:
     return {l["lote"]: l["tamanho"] for l in con.execute("SELECT lote, tamanho FROM lote_das_compras_por_item WHERE tamanho > 0").fetchall()}
 
 
-def _por_em(con: db.Conexao, lote: str, linhas: list[tuple[bool, int, bool, int, str]]) -> int:
+def _pela_raridade(texto: str) -> dict[str, int]:
+    contagem = Counter(palavras(texto))
+    tamanho = sum(contagem.values())
+    return {p: round(1000 * vezes * (K1 + 1) / (vezes + K1 * (1 - B + B * tamanho / PALAVRAS_NO_TEXTO))) for p, vezes in contagem.items()}
+
+
+def _por_em(con: db.Conexao, lote: str, linhas: list[tuple[bool, int, bool, int, str]], pesos_das: list[dict[str, int]] | None = None) -> int:
     """Grava as linhas do lote e o índice das palavras delas. Devolve quantas palavras entraram. O usuário do ar grava e troca, mas não apaga linha: a linha velha do lote dá lugar à nova,
     a que sobra fica vazia, e a palavra que saiu fica sem linha nenhuma. A busca só chega a uma linha pelas palavras dela, e por isso nunca vê a que sobrou."""
     velhas = [l["id"] for l in con.execute("SELECT id FROM compra_do_item WHERE lote = %s ORDER BY id", (lote,)).fetchall()]
@@ -153,13 +161,11 @@ def _por_em(con: db.Conexao, lote: str, linhas: list[tuple[bool, int, bool, int,
                 "ON CONFLICT (id) DO UPDATE SET servico = EXCLUDED.servico, codigo = EXCLUDED.codigo, orgaos = EXCLUDED.orgaos, texto = EXCLUDED.texto", (lote, numeros, *colunas))
     con.execute("UPDATE compra_do_item SET orgaos = 0, texto = '' WHERE id = ANY(%s)", (velhas[len(linhas):],))
     ditas, onde, pesos = [], [], []
-    for n, linha in zip(numeros, linhas, strict=True):
-        contagem = Counter(palavras(linha[4]))
-        tamanho_do_texto = sum(contagem.values())
-        for palavra, vezes in contagem.items():
+    for n, das in zip(numeros, pesos_das or (_pela_raridade(linha[4]) for linha in linhas), strict=True):
+        for palavra, peso in das.items():
             ditas.append(palavra)
             onde.append(n)
-            pesos.append(round(1000 * vezes * (K1 + 1) / (vezes + K1 * (1 - B + B * tamanho_do_texto / PALAVRAS_NO_TEXTO))))
+            pesos.append(peso)
     con.execute("INSERT INTO palavra_das_compras (palavra, lote, quantas, linhas, pesos) SELECT p, %s, count(*), array_agg(l ORDER BY l), array_agg(q ORDER BY l) "
                 "FROM unnest(%s::text[], %s::int[], %s::smallint[]) AS t(p, l, q) GROUP BY p "
                 "ON CONFLICT (palavra, lote) DO UPDATE SET quantas = EXCLUDED.quantas, linhas = EXCLUDED.linhas, pesos = EXCLUDED.pesos", (lote, ditas, onde, pesos))
@@ -191,6 +197,21 @@ def gravar_o_mes(con: db.Conexao, lote: str, tamanho: int, linhas: list[tuple[bo
     return {"itens": len(totais), "textos": len(do_mes), "itens_novos": len(descricoes), "palavras": ditas}
 
 
+def gravar_os_nomes(con: db.Conexao) -> dict[str, int]:
+    """Põe no banco os nomes do dia a dia das famílias, que vêm no pacote (contato/dados/nomes_das_familias.txt). Sem nada a fazer quando o arquivo é o mesmo. Cada nome é uma linha com o nome da
+    família no texto, a ordem dela no código e, no lugar dos órgãos, o peso do nome inteiro. Quem chama é a carga semanal do Catálogo (contato/catalogo_federal_nuvem.py)."""
+    tamanho = nomes_das_familias.ARQUIVO.stat().st_size
+    with con.transaction():
+        con.execute("SELECT pg_advisory_xact_lock(hashtext('compras_por_item'))")
+        if con.execute("SELECT 1 FROM lote_das_compras_por_item WHERE lote = %s AND tamanho = %s", (LOTE_DOS_NOMES, tamanho)).fetchone():
+            return {"nomes": 0}
+        nomes = nomes_das_familias.do_arquivo()
+        con.execute("INSERT INTO lote_das_compras_por_item (lote, tamanho, com_texto, servicos, codigos, orgaos) VALUES (%s, %s, 0, '{}', '{}', '{}') "
+                    "ON CONFLICT (lote) DO UPDATE SET tamanho = EXCLUDED.tamanho, carregado_em = now()", (LOTE_DOS_NOMES, tamanho))
+        _por_em(con, LOTE_DOS_NOMES, [(servico, ordem, False, sum(pesos.values()), familia) for servico, ordem, familia, pesos in nomes], [n[3] for n in nomes])
+    return {"nomes": len(nomes)}
+
+
 # ---------- a conta ----------
 
 def parecidas(con: db.Conexao, texto: str) -> list[tuple[Chave, float, str, float, float]]:
@@ -199,13 +220,12 @@ def parecidas(con: db.Conexao, texto: str) -> list[tuple[Chave, float, str, floa
     total = con.execute("SELECT coalesce(sum(com_texto), 0)::int AS n FROM lote_das_compras_por_item").fetchone()["n"] if ditas else 0
     if not total:
         return []
-    raras = {l["palavra"]: math.log(1 + (total - l["n"] + .5) / (l["n"] + .5)) for l in con.execute(
-        "SELECT palavra, sum(quantas)::int AS n FROM palavra_das_compras WHERE palavra = ANY(%s) GROUP BY palavra", (ditas,)).fetchall()}
     linhas = con.execute(
-        "WITH pontos AS (SELECT l.linha, sum(l.peso * p.raridade) AS pontos FROM unnest(%s::text[], %s::real[]) AS p(palavra, raridade) JOIN palavra_das_compras c USING (palavra), "
-        "unnest(c.linhas, c.pesos) AS l(linha, peso) GROUP BY l.linha ORDER BY pontos DESC, l.linha LIMIT %s) "
+        "WITH p AS MATERIALIZED (SELECT palavra, quantas, linhas, pesos FROM palavra_das_compras WHERE palavra = ANY(%s) AND lote <> %s), "
+        "r AS (SELECT palavra, ln(1 + (%s::float8 - sum(quantas) + .5) / (sum(quantas) + .5))::real AS raridade FROM p GROUP BY palavra), "
+        "pontos AS (SELECT l.linha, sum(l.peso * r.raridade) AS pontos FROM r JOIN p USING (palavra), unnest(p.linhas, p.pesos) AS l(linha, peso) GROUP BY l.linha ORDER BY pontos DESC, l.linha LIMIT %s) "
         "SELECT i.servico, i.codigo, i.orgaos, i.do_catalogo, i.texto, p.pontos FROM pontos p JOIN compra_do_item i ON i.id = p.linha ORDER BY p.pontos DESC, i.id",
-        (list(raras), list(raras.values()), LINHAS_LIDAS)).fetchall() if raras else []
+        (ditas, LOTE_DOS_NOMES, total, LINHAS_LIDAS)).fetchall()
     notas: Counter = Counter()
     fortes: Counter = Counter()
     exemplo: dict[Chave, str] = {}
@@ -241,12 +261,19 @@ def _chave(item: dict[str, Any]) -> Chave:
     return item["tipo"] == "servico", item["codigo"]
 
 
-def familias_dos_textos(textos: list[str]) -> dict[tuple[bool, str], float]:
-    """{a família do Catálogo: de 0 a 1 o quanto um dos nomes do dia a dia dela está num dos textos}. O primeiro texto é o pedido, e os outros são os nomes que o modelo barato disse."""
+def familias_dos_textos(con: db.Conexao, textos: list[str]) -> dict[tuple[bool, str], float]:
+    """{a família do Catálogo: de 0 a 1 o quanto um dos nomes do dia a dia dela está num dos textos}. O primeiro texto é o pedido, e os outros são os nomes que o modelo barato disse. O nome inteiro
+    no texto vale mais do que um pedaço dele: em "pasta de dente infantil", "pasta de dente" está inteiro e "dente de resina" está pela metade."""
+    ditas = [(n, p) for n, texto in enumerate(textos) for p in dict.fromkeys(palavras(texto))]
     notas: dict[tuple[bool, str], float] = {}
-    for texto in textos:
-        for familia, nota in nomes_das_familias.familias_ditas(palavras(texto)):
-            notas[familia] = max(notas.get(familia, 0.0), nota)
+    for l in con.execute(
+            "WITH pontos AS (SELECT t.n, l.linha, sum(l.peso)::float8 AS valor FROM unnest(%s::int[], %s::text[]) AS t(n, palavra) JOIN palavra_das_compras c ON c.palavra = t.palavra AND c.lote = %s, "
+            "unnest(c.linhas, c.pesos) AS l(linha, peso) GROUP BY t.n, l.linha), "
+            "notas AS (SELECT p.n, i.servico, i.codigo, i.texto, max(p.valor * (p.valor / i.orgaos) ^ 2) AS nota FROM pontos p JOIN compra_do_item i ON i.id = p.linha WHERE i.orgaos > 0 GROUP BY 1, 2, 3, 4), "
+            "em_ordem AS (SELECT *, nota / max(nota) OVER (PARTITION BY n) AS parte, row_number() OVER (PARTITION BY n ORDER BY nota DESC, codigo) AS lugar FROM notas) "
+            "SELECT servico, texto, parte FROM em_ordem WHERE lugar <= %s ORDER BY n, lugar", ([n for n, _ in ditas], [p for _, p in ditas], LOTE_DOS_NOMES, FAMILIAS_POR_TEXTO)).fetchall():
+        familia = (l["servico"], l["texto"])
+        notas[familia] = max(notas.get(familia, 0.0), float(l["parte"]))
     return notas
 
 
@@ -270,7 +297,7 @@ def candidatos(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> l
     familias: Counter = Counter()
     for chave, nota, *_ in achados:
         familias[_nome(chave[0], descricoes[chave])] += nota / maior
-    ditas = familias_dos_textos([texto, *(nomes or [])])
+    ditas = familias_dos_textos(con, [texto, *(nomes or [])])
     primeiras = [_nome(*f) for f, _ in sorted(ditas.items(), key=lambda x: -x[1])[:FAMILIAS_DITAS]]
     do_catalogo = encaixe_no_catalogo.para_o_modelo(con, texto, [f[:80] for f in dict.fromkeys([*primeiras, *(f for f, _ in familias.most_common(7))])])
     dos_nomes = pelos_nomes(con, nomes or [])

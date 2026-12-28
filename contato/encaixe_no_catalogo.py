@@ -107,12 +107,19 @@ def tem_o_resumo(con: db.Conexao) -> bool:
 
 def _buscar(con: db.Conexao, filtro: list[str], termos: list[tuple[str, str, float]], principal: int, servico: bool, resumo: bool = True,
             por_nome: int | None = None, por_busca: int | None = None) -> list[dict]:
+    return _buscar_contando(con, filtro, termos, principal, servico, [-1], resumo, por_nome, por_busca)[0]
+
+
+def _buscar_contando(con: db.Conexao, filtro: list[str], termos: list[tuple[str, str, float]], principal: int, servico: bool, contam: list[int], resumo: bool = True,
+                     por_nome: int | None = None, por_busca: int | None = None) -> list[list[dict]]:
     """Os itens ativos que têm alguma das raízes do filtro, com os pontos do encaixe, até LINHAS_POR_NOME por nome e LINHAS_POR_BUSCA no total.
 
     termos: (palavra, raiz, peso) de cada palavra do texto, e principal é a posição da palavra principal nessa lista. O começo do nome
     compara a primeira palavra do nome com a principal (igual, ou a raiz com até duas letras a mais que a palavra) e, no serviço, também
     a primeira palavra depois de " - " ou de " / " ("DESINSETIZACAO / DESRATIZACAO / DEDETIZACAO"). O desempate é a parte do nome do item
     que as palavras cobrem (CLIPE vence CLIPE BATERIA em "clipes") e depois a descrição mais curta, que é o item mais geral.
+    contam: uma lista de resultados para cada número, em que cada bit ligado é um termo que vale ponto (-1 são todos). O mesmo nome com o resto do pedido e sozinho lê os mesmos itens, e uma
+    ida ao banco responde às duas perguntas. O nome é comparado uma vez por nome, e não uma vez por item: em "papel" são 2,4 mil nomes para 11,6 mil itens (27/12/2026).
     Os pontos de cada item dependem só do próprio item, e por isso a ordem não muda com o resto do catálogo (o recorte do teste do gabarito
     depende disso)."""
     palavra, raiz, _ = termos[principal]
@@ -120,49 +127,52 @@ def _buscar(con: db.Conexao, filtro: list[str], termos: list[tuple[str, str, flo
     tem = " UNION ALL ".join(f"SELECT servico, codigo, nome, tamanho, {1 << i} FROM item_ativo_do_catalogo "
                              f"WHERE palavras_do_item_do_catalogo(servico, codigo) @@ (%(filtro)s::tsquery && %(r{i})s::tsquery)" for i in range(len(termos)))
     no_nome = " + ".join(f"{1 << i} * (n.busca @@ %(r{i})s::tsquery)::int" for i in range(len(termos)))
-    cobertura = " + ".join(f"{peso} * ((cobertas >> {i}) %% 2)" for i, (_, _, peso) in enumerate(termos))
-    nomes_cobertos = " + ".join(f"((no_nome >> {i}) %% 2)" for i in range(len(termos)))
+    cobertura = " + ".join(f"{peso} * (((cobertas & contam) >> {i}) %% 2)" for i, (_, _, peso) in enumerate(termos))
+    nomes_cobertos = " + ".join(f"(((no_nome & contam) >> {i}) %% 2)" for i in range(len(termos)))
     achados = f"""WITH tem (servico, codigo, nome, tamanho, palavra) AS ({tem}), itens AS (
             SELECT servico, codigo, nome, tamanho, sum(palavra)::int AS cobertas FROM tem GROUP BY servico, codigo, nome, tamanho
+        ), nomes AS MATERIALIZED (
+            SELECT n.id, n.nome, {no_nome} AS no_nome, length(n.busca) AS palavras_do_nome,
+                   p.primeira IN (%(palavra)s, %(raiz)s) OR (p.primeira LIKE %(prefixo)s AND length(p.primeira) <= {len(palavra) + 2}) AS no_comeco
+            FROM (SELECT DISTINCT nome FROM itens) AS d JOIN nome_do_item_no_catalogo n ON n.id = d.nome
+            CROSS JOIN LATERAL (SELECT translate(split_part(btrim(lower(n.nome), '" '), ' ', 1), {_SEM_ACENTO_SQL}) AS primeira) AS p
         ), achados AS MATERIALIZED (
-            SELECT CASE WHEN servico THEN 'servico' ELSE 'material' END AS tipo, codigo, n.nome, cobertas, {no_nome} AS no_nome,
-                   length(n.busca) AS palavras_do_nome, tamanho,
+            SELECT CASE WHEN servico THEN 'servico' ELSE 'material' END AS tipo, codigo, n.nome, cobertas, n.no_nome, n.palavras_do_nome, tamanho,
                    CASE WHEN servico THEN (SELECT translate(lower(d.descricao), {_SEM_ACENTO_SQL}) ~ %(no_servico)s
                                            FROM item_do_catalogo_federal d WHERE d.tipo = 'servico' AND d.codigo = itens.codigo)
-                        ELSE p.primeira IN (%(palavra)s, %(raiz)s) OR (p.primeira LIKE %(prefixo)s AND length(p.primeira) <= {len(palavra) + 2})
-                   END AS no_comeco
-            FROM itens JOIN nome_do_item_no_catalogo n ON n.id = itens.nome
-            CROSS JOIN LATERAL (SELECT translate(split_part(btrim(lower(n.nome), '" '), ' ', 1), {_SEM_ACENTO_SQL}) AS primeira) AS p
+                        ELSE n.no_comeco END AS no_comeco
+            FROM itens JOIN nomes n ON n.id = itens.nome
         )""" if resumo else _achados_no_catalogo_inteiro(termos, palavra, raiz)
     sql = f"""
         {achados}, pontuados AS (
-            SELECT tipo, codigo, nome, cobertas, no_comeco, tamanho,
+            SELECT vez, tipo, codigo, nome, cobertas & contam AS cobertas, no_comeco, tamanho,
                    {cobertura} + {PESO_NO_NOME} * (tipo = 'servico' OR (no_nome >> {principal}) %% 2 = 1)::int
                    + {PESO_NO_COMECO_DO_NOME} * no_comeco::int + {PESO_DE_SERVICO if servico else 0} * (tipo = 'servico')::int AS pontos,
                    CASE WHEN tipo = 'servico' THEN 1.0 ELSE ({nomes_cobertos})::numeric / greatest(palavras_do_nome, 1) END AS nome_coberto
-            FROM achados
+            FROM achados CROSS JOIN unnest(%(contam)s::int[]) WITH ORDINALITY AS c(contam, vez)
         ), por_nome AS (
-            SELECT *, row_number() OVER (PARTITION BY nome ORDER BY pontos DESC, nome_coberto DESC, tamanho, tipo, codigo) AS no_mesmo_nome
+            SELECT *, row_number() OVER (PARTITION BY vez, nome ORDER BY pontos DESC, nome_coberto DESC, tamanho, tipo, codigo) AS no_mesmo_nome
             FROM pontuados
         ), escolhidos AS (
-            SELECT * FROM por_nome WHERE no_mesmo_nome <= {por_nome or LINHAS_POR_NOME}
-            ORDER BY pontos DESC, nome_coberto DESC, tamanho, tipo, codigo LIMIT {por_busca or LINHAS_POR_BUSCA}
+            SELECT *, row_number() OVER (PARTITION BY vez ORDER BY pontos DESC, nome_coberto DESC, tamanho, tipo, codigo) AS lugar
+            FROM por_nome WHERE no_mesmo_nome <= {por_nome or LINHAS_POR_NOME}
         )
-        SELECT e.tipo, e.codigo, i.descricao, i.classe_nome AS classe, e.nome, e.pontos, e.cobertas, e.no_comeco, e.nome_coberto, e.tamanho
-        FROM escolhidos e JOIN item_do_catalogo_federal i USING (tipo, codigo)
-        ORDER BY e.pontos DESC, e.nome_coberto DESC, e.tamanho, e.tipo, e.codigo"""
+        SELECT e.vez, e.tipo, e.codigo, i.descricao, i.classe_nome AS classe, e.nome, e.pontos, e.cobertas, e.no_comeco, e.nome_coberto, e.tamanho
+        FROM escolhidos e JOIN item_do_catalogo_federal i USING (tipo, codigo) WHERE e.lugar <= {por_busca or LINHAS_POR_BUSCA}
+        ORDER BY e.vez, e.lugar"""
     sobra = max(0, len(palavra) + 2 - len(raiz))
     parametros = {f"r{i}": r if r.startswith("(") else f"'{r}'" for i, (_, r, _) in enumerate(termos)} | {
-        "palavra": palavra, "raiz": raiz, "prefixo": raiz + "%",
+        "palavra": palavra, "raiz": raiz, "prefixo": raiz + "%", "contam": contam,
         # No serviço, a cabeça é o começo da descrição, o começo de cada parte depois de " - " e, só na primeira parte, a palavra depois de
         # uma barra: "DESINSETIZACAO / DESRATIZACAO / DEDETIZACAO" lista o mesmo serviço, e "MANUTENCAO GERADOR - VAPOR / GASOLINA" não é
         # um serviço de gasolina.
         "no_servico": f"(^([^-]*/ *)?|- *)(servicos? (de )?|prestacao de servicos? (de )?)?({palavra}|{raiz}[a-z]{{0,{sobra}}})\\M",
         "filtro": " | ".join(f"'{r}'" for r in filtro)}
-    return [{"tipo": l["tipo"], "codigo": l["codigo"], "descricao": l["descricao"], "nome": l["nome"], "classe": l["classe"], "pontos": float(l["pontos"]),
-             "cobertas": int(l["cobertas"]), "no_comeco": bool(l["no_comeco"]), "nome_coberto": float(l["nome_coberto"]),
-             "tamanho": int(l["tamanho"])}
-            for l in con.execute(sql, parametros).fetchall()]
+    saida: list[list[dict]] = [[] for _ in contam]
+    for l in con.execute(sql, parametros).fetchall():
+        saida[l["vez"] - 1].append({"tipo": l["tipo"], "codigo": l["codigo"], "descricao": l["descricao"], "nome": l["nome"], "classe": l["classe"], "pontos": float(l["pontos"]),
+                                    "cobertas": int(l["cobertas"]), "no_comeco": bool(l["no_comeco"]), "nome_coberto": float(l["nome_coberto"]), "tamanho": int(l["tamanho"])})
+    return saida
 
 
 def _achados_no_catalogo_inteiro(termos: list[tuple[str, str, float]], palavra: str, raiz: str) -> str:
@@ -275,7 +285,10 @@ def encaixar(con: db.Conexao, texto: str) -> dict[str, Any]:
     """O item do catálogo em que o texto livre se encaixa, com as alternativas. Veja a descrição do módulo."""
     if texto.strip().isdigit() and int(texto.strip()) < 2**31:
         return _por_codigo(con, texto, texto.strip())
-    ordem, confianca_alta, palavras = _em_ordem(con, texto)
+    return _com_as_alternativas(texto, *_em_ordem(con, texto))
+
+
+def _com_as_alternativas(texto: str, ordem: list[dict], confianca_alta: bool, palavras: list[str]) -> dict[str, Any]:
     if not ordem:
         return {"texto": texto, "item": None, "alternativas": [], "palavras": palavras}
     ordem = produto_antes(texto, ordem)
@@ -355,36 +368,40 @@ def _medidas(texto: str) -> list[tuple[str, str]]:
     return [(numero, "(" + " | ".join(dict.fromkeys(formas)) + ")") for numero, formas in achadas.items()]
 
 
-def _do_nome(con: db.Conexao, nome: str, texto: str, resumo: bool) -> list[dict]:
-    """Os itens das famílias que têm a palavra principal do nome que o modelo disse, com as variações na ordem do que o pedido traz."""
+def _do_nome(con: db.Conexao, nome: str, texto: str, resumo: bool, raiz_de: dict[str, str | None]) -> tuple[list[dict], list[dict]]:
+    """Os itens das famílias que têm a palavra principal do nome que o modelo disse, com as variações na ordem do que o pedido traz, e os mesmos itens na ordem do nome sozinho."""
     do_nome, servico = _palavras_com_peso(nome)
-    do_pedido = [p for p, _ in _palavras_com_peso(texto)[0] if not p[0].isdigit() and p not in {x for x, _ in do_nome}]
     palavras = [p for p, _ in do_nome if not p[0].isdigit()]
-    raizes = _raizes(con, palavras + do_pedido)
     termos: list[tuple[str, str, float]] = []
-    for i, (palavra, raiz) in enumerate(zip(palavras + do_pedido, raizes)):
+    for i, palavra in enumerate(palavras + [p for p, _ in _palavras_com_peso(texto)[0] if not p[0].isdigit() and p not in {x for x, _ in do_nome}]):
+        raiz = raiz_de.get(palavra)
         if raiz and raiz not in {r for _, r, _ in termos}:
             termos.append((palavra, raiz, PESO_DO_NOME_DITO if i < len(palavras) else PESO_PALAVRA if len(palavra) > 2 else PESO_FRACO))
     fortes = [i for i, (palavra, _, peso) in enumerate(termos) if peso == PESO_DO_NOME_DITO and len(palavra) > 2]
     medidas = [(numero, pergunta, PESO_PALAVRA) for numero, pergunta in _medidas(f"{nome} {texto}")]
     termos = (termos[:PALAVRAS_COM_O_MODELO - min(len(medidas), 6)] + medidas)[:PALAVRAS_COM_O_MODELO]
+    so_dele = {numero for numero, _ in _medidas(nome)}
+    sozinho = sum(1 << i for i, (palavra, _, peso) in enumerate(termos) if peso == PESO_DO_NOME_DITO or palavra in so_dele)
     for indice in (i for i in fortes if i < len(termos)):
         pesados = [(p, r, PESO_PRINCIPAL if i == indice else peso) for i, (p, r, peso) in enumerate(termos)]
-        linhas = _buscar(con, [termos[indice][1]], pesados, indice, servico, resumo, VARIACOES_POR_NOME,
-                         SERVICOS_DO_MODELO if servico else LINHAS_POR_NOME_DO_MODELO)
-        if linhas:
-            return linhas
-    return []
+        com_o_pedido, do_nome_so = _buscar_contando(con, [termos[indice][1]], pesados, indice, servico, [-1, sozinho], resumo, VARIACOES_POR_NOME,
+                                                    SERVICOS_DO_MODELO if servico else LINHAS_POR_NOME_DO_MODELO)
+        if com_o_pedido:
+            return com_o_pedido, do_nome_so
+    return [], []
 
 
 def para_o_modelo(con: db.Conexao, texto: str, nomes: list[str]) -> list[dict[str, Any]]:
     """Os itens que o modelo lê para escolher: os que a tela já mostra e, um de cada vez, os da busca pelo texto do pedido e os de cada nome que ele
     disse, uma vez com o resto do pedido, que acha a variação pela medida, e outra sozinho, que acha a família quando as palavras do pedido atrapalham."""
-    primeiro = encaixar(con, texto)
+    achado = _em_ordem(con, texto)
+    primeiro = encaixar(con, texto) if texto.strip().isdigit() else _com_as_alternativas(texto, *achado)
     resumo = tem_o_resumo(con)
     ditos = nomes[:NOMES_POR_PEDIDO]
-    filas = [_em_ordem(con, texto)[0], *(_do_nome(con, nome, texto, resumo) for nome in ditos), _do_nome(con, texto, texto, resumo),
-             *(_do_nome(con, nome, nome, resumo) for nome in ditos)]
+    todas = list(dict.fromkeys(p for t in [texto, *ditos] for p, _ in _palavras_com_peso(t)[0] if not p[0].isdigit()))
+    raiz_de = dict(zip(todas, _raizes(con, todas), strict=True))      # uma ida ao banco para as palavras de todos os nomes
+    dos_nomes = [_do_nome(con, nome, texto, resumo, raiz_de) for nome in ditos]
+    filas = [achado[0], *(com_o_pedido for com_o_pedido, _ in dos_nomes), _do_nome(con, texto, texto, resumo, raiz_de)[0], *(sozinho for _, sozinho in dos_nomes)]
     saida: dict[tuple[str, int], dict] = {}
     for posicao in range(max((len(f) for f in filas), default=0)):
         for fila in filas:

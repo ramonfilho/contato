@@ -2,15 +2,15 @@
 
 Para que serve: a pessoa escreve "durex" e o Catálogo escreve FITA ADESIVA. A sugestão da busca aparece na hora em que ela sai do campo, e esta escolha chega em seguida e troca a sugestão.
 Entrada: o texto que a pessoa escreveu numa linha do pedido.
-Processamento:
-1- O banco separa os finalistas sem modelo nenhum, pelo que os órgãos do país compraram com palavras parecidas (contato/compras_por_item.py) e pelos nomes do dia a dia de cada família do Catálogo
-   (contato/nomes_das_familias.py). Ao mesmo tempo o modelo barato diz com que nomes o Catálogo chama a coisa, e o banco separa de novo com eles.
-2- O modelo maior lê os dez da lista dos nomes e responde na hora, sem pensar: 14 pedaços de palavra no máximo, e por isso nunca é cortado no teto. O médio lê a lista sem os nomes, que sai antes,
-   e é a segunda leitura. Se o maior falha ou demora, vale a dela, e depois a conta do banco.
+Processamento, em dois pedidos da página:
+1- A primeira escolha (escolher). O banco separa os finalistas sem modelo nenhum, pelo que os órgãos do país compraram com palavras parecidas (contato/compras_por_item.py) e pelos nomes do dia a
+   dia de cada família do Catálogo (contato/nomes_das_familias.py), e o modelo maior lê dezesseis e responde na hora, sem pensar: 14 pedaços de palavra no máximo. Ela vai para a linha assim que chega.
+2- A segunda leitura (conferir), logo depois. O modelo barato, perguntado junto com a primeira escolha, diz com que nomes o Catálogo chama a coisa, o banco separa de novo com eles, e o modelo médio
+   lê os dez dessa lista. Quando ele diz outro item, a linha ganha as opções, se a pessoa ainda não mexeu nela. Se o maior falhou ou demorou, vale o que o médio disse.
 Saída: os itens em ordem. O primeiro vai para a linha, e os outros são as opções que a pessoa vê se quiser trocar. As três só ficam à vista na dúvida ("O SERVIDOR N TEM QUE FICAR LENDO NEM
 ESCOLHENDO NADA.", Ramon, 27/12/2026): o maior disse que não tem certeza ou não respondeu a tempo, ou as duas leituras disseram itens diferentes, e os itens são coisas diferentes para quem compra.
 Falha: sem resposta dos modelos, fica o primeiro da conta do banco. Sem o banco, vira EscolhaIndisponivel, e a linha fica com a sugestão que já estava. Nunca há aviso.
-Tempo: até PRAZO_S, com o banco dentro. Custo: 0,75 centavo de dólar no meio e 0,90 no pior dos 160 pedidos do ajuste. O CPF nunca vai na pergunta."""
+Tempo: até PRAZO_S em cada pedido, com o banco dentro. Custo dos dois: 0,83 centavo de dólar no meio e 0,97 no pior dos 160 pedidos do ajuste. O CPF nunca vai na pergunta."""
 from __future__ import annotations
 
 import contextlib
@@ -31,13 +31,11 @@ MODELO_QUE_ESCOLHE = "claude-sonnet-5-6"      # o que é pensado antes, no Mac, 
 MODELO_NA_HORA = "claude-opus-5-6"            # o maior, que responde na hora sem pensar. Nos 160 pedidos do ajuste acertou o que o médio só acertava pensando
 ESFORCOS = ("low", "medium")  # na hora, e na segunda leitura do que é pensado antes
 PRAZO_S = 2.8                 # do pedido da tela à resposta. A régua do Ramon é 3 segundos na tela
-PRAZO_DOS_NOMES_S = 1.3       # depois disso a escolha usa a lista sem eles
-ESPERA_DA_SEGUNDA_S = 0.2     # a segunda leitura sai antes da primeira, e quase sempre já chegou
+PRAZO_DOS_NOMES_S = 1.3       # depois disso a segunda leitura usa a lista sem eles
 FINALISTAS_LIDOS = 12
-LIDOS_NA_HORA = 10
-LETRAS_NA_HORA = 170          # da descrição de cada finalista. Em minúscula, a mesma descrição tem metade dos pedaços de palavra
-MAX_TOKENS_NA_HORA = 40       # o maior nunca passou de 14
-MAX_TOKENS_DA_SEGUNDA = 60    # o médio pensa quando o pedido é difícil. Depois disso a resposta dele não conta
+# de cada leitura na hora: quantos finalistas, quantas letras da descrição de cada um, o teto da pergunta em letras, com a instrução dentro, e o da resposta em pedaços de palavra.
+# Em minúscula, a descrição tem metade dos pedaços. O maior nunca passou de 14 na resposta. O médio pensa quando o pedido é difícil, e depois de 60 a resposta dele não conta
+LEITURAS = {MODELO_NA_HORA: (16, 120, 3700, 40), MODELO_QUE_ESCOLHE: (10, 170, 3100, 60)}
 MAXIMO_DE_NOMES = 5
 LETRAS_DO_NOME = 60
 OPCOES = 10
@@ -50,7 +48,6 @@ MAX_TOKENS_DOS_NOMES = 80
 MAX_TOKENS_SEM_PRAZO = 1300    # só no que é pensado antes, no Mac. Nos 100 pedidos o pensamento mais longo teve 960
 LETRAS_POR_PEDACO = 1.6        # nas listas do Catálogo, com maiúscula, número e código, um pedaço de palavra tem 1,7 letra no meio (medido nos 100 pedidos em 27/12/2026)
 LETRAS_POR_PEDACO_NA_HORA = 2.2   # em minúscula: 2,36 no meio dos 160 pedidos e 2,20 no menor (27/12/2026)
-LETRAS_DA_PERGUNTA_NA_HORA = 3100      # com a instrução dentro. As duas leituras e os nomes ficam abaixo de 1 centavo no pior
 LETRAS_DA_PERGUNTA = 4300      # a pergunta de quem pensa até o fim
 LETRAS_DA_DESCRICAO = 220
 LETRAS_DO_EXEMPLO = 60
@@ -150,11 +147,12 @@ def _minuscula(descricao: str) -> str:
     return re.sub(r"\s+([,.])", r"\1", descricao.strip().lower())
 
 
-def corpo_na_hora(texto: str, itens: list[dict[str, Any]], modelo: str, teto: int) -> dict[str, Any]:
+def corpo_na_hora(texto: str, itens: list[dict[str, Any]], modelo: str) -> dict[str, Any]:
     """A pergunta que se responde sem pensar: os finalistas numerados, em minúscula, com quantos órgãos compraram cada um."""
-    ate, pergunta = LETRAS_NA_HORA, ""
-    while not pergunta or (len(NA_HORA + PENSA_O_MINIMO + pergunta) > LETRAS_DA_PERGUNTA_NA_HORA and ate > 60):      # descrições compridas demais perdem o fim, todas igual
-        linhas = [f"{n}. {'Serviço' if i['tipo'] == 'servico' else 'Material'}. {_minuscula(i['descricao'])[:ate]} {{{i['orgaos']}}}" for n, i in enumerate(itens[:LIDOS_NA_HORA], 1)]
+    quantos, ate, letras, teto = LEITURAS[modelo]
+    pergunta = ""
+    while not pergunta or (len(NA_HORA + PENSA_O_MINIMO + pergunta) > letras and ate > 60):      # descrições compridas demais perdem o fim, todas igual
+        linhas = [f"{n}. {'Serviço' if i['tipo'] == 'servico' else 'Material'}. {_minuscula(i['descricao'])[:ate]} {{{i['orgaos']}}}" for n, i in enumerate(itens[:quantos], 1)]
         pergunta, ate = f"Pedido: {_do_pedido(texto)}\n\nFinalistas:\n" + "\n".join(linhas), ate - 10
     # sem cache: a instrução tem menos de 512 pedaços de palavra, o mínimo da API para guardar, e a linha custa o mesmo na primeira vez e na décima
     return {"model": modelo, "max_tokens": teto, "system": [{"type": "text", "text": NA_HORA + PENSA_O_MINIMO}], "output_config": {"effort": ESFORCOS[0]},
@@ -162,10 +160,10 @@ def corpo_na_hora(texto: str, itens: list[dict[str, Any]], modelo: str, teto: in
 
 
 def lido_na_hora(resposta: str, itens: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
-    """(os até três itens que o modelo respondeu, em ordem, se ele disse que não tem certeza). Vale a última linha escrita."""
+    """(os até três itens que o modelo respondeu, em ordem, se ele disse que não tem certeza). itens são os que ele leu. Vale a última linha escrita."""
     linha = next((l for l in reversed(resposta.splitlines()) if l.strip()), "")
     lugares = dict.fromkeys(int(n) for n in re.findall(r"\d+", linha))
-    return [itens[n - 1] for n in lugares if 1 <= n <= len(itens[:LIDOS_NA_HORA])][:A_VISTA], "vida" in linha.lower()
+    return [itens[n - 1] for n in lugares if 1 <= n <= len(itens)][:A_VISTA], "vida" in linha.lower()
 
 
 def corpo_da_conferencia(texto: str, itens: list[dict[str, Any]]) -> dict[str, Any]:
@@ -238,66 +236,96 @@ def diferentes(itens: list[dict[str, Any]], texto: str = "") -> list[dict[str, A
     return ditos[:A_VISTA] if len(ditos) > 1 else []
 
 
-def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], chave: str, chamada: Callable[..., dict] | None = None,
-             prazo_s: float = PRAZO_S) -> dict[str, Any]:
-    """{"itens": em ordem, "por": quem escolheu o primeiro (escolha, segunda ou conta), "duvidou": se a escolha não é certa, "a_vista": até três coisas diferentes quando há dúvida,
-    "custo": em dólar}. Há dúvida quando o modelo maior disse que não tem certeza, quando a segunda leitura disse outro item ou quando a resposta dele não chegou.
-    finalistas(nomes) devolve os do banco, em ordem, com os nomes que o modelo barato disse ou sem nenhum."""
-    chamada = chamada or juiz.chamar
-    ate = time.perf_counter() + prazo_s
-    gastos: list[float] = []
-    com_nomes: list[dict[str, Any]] = []
+class _NaHora:
+    """As perguntas de um pedido da página, com um prazo só e a soma do que elas custaram."""
 
-    def falta() -> float:
-        return max(0.0, ate - time.perf_counter())
+    def __init__(self, texto: str, chave: str, chamada: Callable[..., dict] | None, prazo_s: float):
+        self.texto, self.chave, self.chamada, self.ate, self.gastos = texto, chave, chamada or juiz.chamar, time.perf_counter() + prazo_s, []
 
-    def perguntar(corpo: dict[str, Any], tempo: float) -> dict[str, Any]:
+    def falta(self) -> float:
+        return max(0.0, self.ate - time.perf_counter())
+
+    def perguntar(self, corpo: dict[str, Any], tempo: float) -> dict[str, Any]:
         try:
-            dado = chamada(chave, corpo, tempo=max(0.1, tempo))
+            dado = self.chamada(self.chave, corpo, tempo=max(0.1, tempo))
         except Exception:      # a pergunta que não voltou também se paga: conta-se o pior, com a resposta inteira
             letras = sum(len(b["text"]) for b in corpo["system"]) + len(corpo["messages"][0]["content"])
-            gastos.append(_custo(corpo["model"], {"input_tokens": int(letras / LETRAS_POR_PEDACO_NA_HORA), "output_tokens": corpo["max_tokens"]}))
+            self.gastos.append(_custo(corpo["model"], {"input_tokens": int(letras / LETRAS_POR_PEDACO_NA_HORA), "output_tokens": corpo["max_tokens"]}))
             raise
-        gastos.append(_custo(corpo["model"], dado.get("usage") or {}))
+        self.gastos.append(_custo(corpo["model"], dado.get("usage") or {}))
         return dado
 
-    def ler(itens: list[dict[str, Any]], modelo: str, teto: int) -> tuple[list[dict[str, Any]], bool]:
-        return lido_na_hora(juiz._texto_da_resposta(perguntar(corpo_na_hora(texto, itens, modelo, teto), falta())), itens)
+    def nomes(self) -> list[str]:
+        with contextlib.suppress(Exception):      # sem os nomes, a segunda leitura usa a lista sem eles
+            return nomes(_escrito(self.perguntar(corpo_dos_nomes(self.texto), min(self.falta(), PRAZO_DOS_NOMES_S))))
+        return []
 
-    def com_os_nomes(sem_nomes: Future) -> tuple[list[dict[str, Any]], bool]:
-        with contextlib.suppress(Exception):      # sem os nomes, a escolha usa a lista que já saiu
-            ditos = nomes(_escrito(perguntar(corpo_dos_nomes(texto), min(falta(), PRAZO_DOS_NOMES_S))))
-            com_nomes.extend(finalistas(ditos) if ditos else [])
-        return ler(com_nomes or sem_nomes.result(), MODELO_NA_HORA, MAX_TOKENS_NA_HORA)
+    def ler(self, itens: list[dict[str, Any]], modelo: str) -> tuple[list[dict[str, Any]], bool]:
+        """Vazio e na dúvida quando a resposta falha ou demora."""
+        with contextlib.suppress(Exception):
+            return lido_na_hora(juiz._texto_da_resposta(self.perguntar(corpo_na_hora(self.texto, itens, modelo), self.falta())), itens[:LEITURAS[modelo][0]])
+        return [], True
 
-    def pronto(futuro: Future, espera: float) -> tuple[list[dict[str, Any]], bool]:
-        try:
-            return futuro.result(timeout=espera)
-        except Exception:  # noqa: BLE001  (a resposta que falhou ou demorou fica de fora, e as outras seguem)
-            return [], True
 
-    fila = ThreadPoolExecutor(3)
+def _qual(item: dict[str, Any]) -> tuple[str, int]:
+    return item["tipo"], item["codigo"]
+
+
+def _das_leituras(texto: str, lidos: list[dict[str, Any]], outros: list[dict[str, Any]], itens: list[dict[str, Any]], duvidou: bool) -> dict[str, Any]:
+    ordem = {_qual(i): i for i in reversed([*lidos, *outros, *itens])}
+    escolha = [ordem[c] for c in dict.fromkeys(map(_qual, [*(lidos or outros), *outros[:2], *itens]))][:OPCOES]
+    duvidou = duvidou or not lidos or bool(outros and _qual(outros[0]) != _qual(lidos[0]))
+    return {"itens": escolha, "por": "escolha" if lidos else "segunda" if outros else "conta", "duvidou": duvidou,
+            "a_vista": diferentes([*lidos[:1], *outros[:1], *lidos[1:], *outros[1:]] or escolha, texto) if duvidou else []}
+
+
+def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], chave: str, chamada: Callable[..., dict] | None = None,
+             prazo_s: float = PRAZO_S) -> dict[str, Any]:
+    """A primeira escolha: {"itens": em ordem, "por": quem escolheu o primeiro (escolha ou conta), "duvidou": se a escolha não é certa, "a_vista": até três coisas diferentes quando há dúvida,
+    "custo": em dólar, "primeira": o que a segunda leitura precisa saber (conferir)}. finalistas(nomes) devolve os do banco, em ordem, com os nomes que o modelo barato disse ou sem nenhum."""
+    na_hora = _NaHora(texto, chave, chamada, prazo_s)
+    fila = ThreadPoolExecutor(2)
     try:
-        sem_nomes = fila.submit(finalistas, [])
-        primeira = fila.submit(com_os_nomes, sem_nomes)
-        itens = sem_nomes.result()
+        ditos = fila.submit(na_hora.nomes)      # servem à segunda leitura, e a primeira não espera por eles
+        itens = finalistas([])
         if not itens:
             raise EscolhaIndisponivel("nenhum item para escolher")
-        segunda = fila.submit(ler, itens, MODELO_QUE_ESCOLHE, MAX_TOKENS_DA_SEGUNDA)
-        lidos, duvidou = pronto(primeira, falta())
-        outros, _ = pronto(segunda, min(falta(), ESPERA_DA_SEGUNDA_S) if lidos else falta())
+        lida = fila.submit(na_hora.ler, itens, MODELO_NA_HORA)
+        try:
+            lidos, duvidou = lida.result(timeout=na_hora.falta())
+        except TimeoutError:
+            lidos, duvidou = [], True
+        escolha = _das_leituras(texto, lidos, [], itens, duvidou)
+        return {**escolha, "custo": sum(na_hora.gastos),
+                "primeira": {"lidos": [f"{t}:{c}" for t, c in map(_qual, lidos)], "duvidou": duvidou, "nomes": ditos.result() if ditos.done() else []}}
     finally:
         fila.shutdown(wait=False, cancel_futures=True)
 
-    def qual(item: dict[str, Any]) -> tuple[str, int]:
-        return item["tipo"], item["codigo"]
 
-    na_frente = [*lidos[:1], *outros[:1], *lidos[1:], *outros[1:]]
-    ordem = {qual(i): i for i in reversed([*lidos, *outros, *com_nomes[:6], *itens])}
-    escolha = [ordem[c] for c in dict.fromkeys(map(qual, [*(lidos or outros), *outros[:2], *com_nomes[:6], *itens]))][:OPCOES]
-    duvidou = duvidou or not lidos or bool(outros and qual(outros[0]) != qual(lidos[0]))
-    return {"itens": escolha, "por": "escolha" if lidos else "segunda" if outros else "conta", "duvidou": duvidou,
-            "a_vista": diferentes(na_frente or escolha, texto) if duvidou else [], "custo": sum(gastos)}
+def primeira_lida(dado: Any) -> dict[str, Any] | None:
+    """O que a página devolve da primeira escolha, conferido: ele passou pelo navegador da pessoa. None quando não tem a forma certa."""
+    if not isinstance(dado, dict) or set(dado) != {"lidos", "duvidou", "nomes"} or not isinstance(dado["duvidou"], bool) or not all(
+            isinstance(dado[k], list) and all(isinstance(x, str) for x in dado[k]) for k in ("lidos", "nomes")):
+        return None
+    if len(dado["lidos"]) > A_VISTA or not all(re.fullmatch(r"(material|servico):\d{1,9}", x) for x in dado["lidos"]):
+        return None
+    return {**dado, "nomes": nomes("\n".join(dado["nomes"][:MAXIMO_DE_NOMES]))}
+
+
+def conferir(texto: str, primeira: dict[str, Any], finalistas: Callable[[list[str]], list[dict[str, Any]]], chave: str, chamada: Callable[..., dict] | None = None,
+             prazo_s: float = PRAZO_S) -> dict[str, Any]:
+    """A segunda leitura: o mesmo que escolher devolve, com as duas leituras juntas, e "mudou": se a linha que a pessoa já vê tem de mudar. Uma leitura só, porque a primeira já está na tela."""
+    na_hora = _NaHora(texto, chave, chamada, prazo_s)
+    itens = finalistas(primeira["nomes"] or na_hora.nomes())
+    if not itens:
+        raise EscolhaIndisponivel("nenhum item para escolher")
+    da_lista = {f"{i['tipo']}:{i['codigo']}": i for i in itens}
+    if any(c not in da_lista for c in primeira["lidos"]):      # a primeira escolha saiu da lista sem os nomes
+        da_lista = {f"{i['tipo']}:{i['codigo']}": i for i in finalistas([])} | da_lista
+    lidos = [da_lista[c] for c in primeira["lidos"] if c in da_lista]
+    outros, _ = na_hora.ler(itens, MODELO_QUE_ESCOLHE)
+    mudou = bool(outros) and (not lidos or _qual(outros[0]) != _qual(lidos[0]))
+    return {**_das_leituras(texto, lidos, outros, itens, primeira["duvidou"]), "custo": sum(na_hora.gastos), "mudou": mudou}
 
 
 def pensar_ate_o_fim(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], perguntar: Callable[[dict[str, Any]], str],

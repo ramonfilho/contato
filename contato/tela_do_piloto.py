@@ -68,7 +68,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlencode
+from urllib.parse import parse_qs, quote, unquote, urlencode
 
 from contato import nuvem  # chamadas_de_ia e cotacao_dolar entram dentro das funções do custo: arrastam o psycopg, que a partida a frio paga
 from contato import tela_exemplo as exemplo
@@ -944,12 +944,18 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         linha = {"texto": texto, "busca": busca, "procura": escrito("p"), "item": campos.get("item", ""), "aplicada": busca or texto}
         _encaixar(fonte, usuario_id, [linha])
         return _resposta(200, visual.item_da_linha(int(n), linha))
-    if acao == "escolher":
+    if acao in ("escolher", "conferir"):      # a primeira escolha e, logo depois, a segunda leitura (contato/escolha_do_item.py)
         n, texto = campos.get("n", ""), escrito("t")
-        if not re.fullmatch(r"[1-9]\d{0,2}", n) or int(n) > visual.LINHAS_DO_PEDIDO or not texto:
+        primeira = _primeira(campos.get("primeira", "")) if acao == "conferir" else None
+        if not re.fullmatch(r"[1-9]\d{0,2}", n) or int(n) > visual.LINHAS_DO_PEDIDO or not texto or (acao == "conferir" and primeira is None):
             return _resposta(400, "")
-        linha = _escolher_pelo_modelo(fonte, usuario_id, texto)
-        return _resposta(200, visual.item_da_linha(int(n), linha)) if linha else _resposta(204, "")
+        linha = _escolher_pelo_modelo(fonte, usuario_id, texto, primeira)
+        if not linha:
+            return _resposta(204, "")
+        resposta = _resposta(200, visual.item_da_linha(int(n), linha))
+        if "primeira" in linha:
+            resposta["headers"][CABECALHO_DA_PRIMEIRA] = quote(json.dumps(linha["primeira"], ensure_ascii=False))
+        return resposta
     valores = {"secretaria": campos.get("secretaria", "") if central else "",
                "linhas": min(_inteiro(campos.get("linhas", ""), 0) + (acao == "mais"), visual.LINHAS_DO_PEDIDO)}
     linhas, erro = [], ""
@@ -1015,9 +1021,20 @@ def _procurar(fonte: Fonte, usuario_id: int, textos: list[str]) -> dict[str, dic
 TRES_OPCOES_A_VISTA = "PEDIDO_TRES_OPCOES"      # ligadas pela Decisão 319 (Ramon, 27/12/2026, às 18:00: "Sim, três opções"). O valor "nao" desliga sem publicar de novo
 
 
-def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str) -> dict | None:
+CABECALHO_DA_PRIMEIRA = "x-primeira-escolha"      # o que a segunda leitura precisa saber da primeira. A página devolve igual, no campo primeira
+
+
+def _primeira(campo: str) -> dict | None:
+    from contato import escolha_do_item
+    try:
+        return escolha_do_item.primeira_lida(json.loads(unquote(campo[:3000])))
+    except ValueError:
+        return None
+
+
+def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, primeira: dict | None = None) -> dict | None:
     """A linha com o item que o modelo escolheu selecionado, os outros dele e depois os da busca, sem repetir. None quando falta a chave, o modelo ou o banco:
-    a pessoa segue com a sugestão da busca, que já está na tela. O mesmo texto nunca paga duas vezes: o que já tem item guardado veio com ele na consulta da linha, e aqui também é None."""
+    a pessoa segue com a sugestão da busca, que já está na tela. Com a primeira escolha, faz a segunda leitura, e é None também quando ela diz o mesmo item. O mesmo texto nunca paga duas vezes: o que já tem item guardado veio com ele na consulta da linha, e aqui também é None."""
     from contato import escolha_do_item, item_ja_escolhido
     from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
@@ -1028,15 +1045,21 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str) -> dict | N
         if fonte.item_guardado(usuario_id, texto):
             print(para_o_log(json.dumps({"evento": "item-escolhido", "por": "guardado", "custo": 0})))
             return None
-        escolha = escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes), juiz.chave_do_parametro(parametro),
-                                           prazo_s=escolha_do_item.PRAZO_S - (time.perf_counter() - inicio))
+        chave, prazo_s = juiz.chave_do_parametro(parametro), escolha_do_item.PRAZO_S - (time.perf_counter() - inicio)
+        if primeira is None:
+            escolha = escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes), chave, prazo_s=prazo_s)
+        else:
+            escolha = escolha_do_item.conferir(texto, primeira, lambda nomes: fonte.candidatos(texto, nomes), chave, prazo_s=prazo_s)
     except (escolha_do_item.EscolhaIndisponivel, juiz.ErroDoJuiz, FonteIndisponivel) as erro:
         print(para_o_log(json.dumps({"evento": "item-sem-modelo", "motivo": type(erro).__name__})))      # nunca o texto do pedido
         return None
     print(para_o_log(json.dumps({"evento": "item-escolhido", "por": escolha["por"], "custo": round(escolha["custo"], 5)})))
-    fonte.guardar_item(usuario_id, item_ja_escolhido.resposta(texto, escolha))
+    if primeira is not None:      # guarda uma vez só, com as duas leituras
+        fonte.guardar_item(usuario_id, item_ja_escolhido.resposta(texto, escolha))
+        if not escolha["mudou"]:
+            return None
     primeiro = escolha["itens"][0]
-    return {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": escolha["itens"], "escolhido": f"{primeiro['tipo']}:{primeiro['codigo']}"},
+    return {**({"primeira": escolha["primeira"]} if primeira is None else {}), "texto": texto, "aplicada": texto, "encaixe": {"opcoes": escolha["itens"], "escolhido": f"{primeiro['tipo']}:{primeiro['codigo']}"},
             "a_vista": _a_vista(escolha)}
 
 
