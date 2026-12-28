@@ -1194,3 +1194,23 @@ grava = ["crm"]
 le = ["crm"]
 por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
 antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "leitura_do_artigo"
+para_que = "Cada artigo de lei que a leitura do Mac já leu, com a impressão digital do texto lido. O artigo que muda volta para a fila."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/leis_obrigacoes.py"]
+por_que_nova = "A dispositivo_da_lei guarda o texto da lei, por redação, e não sabe quem leu o quê. Marcar a leitura nela mudaria a linha que a conferência da semana compara."
+tabelas_conferidas = ["compras-piloto.dispositivo_da_lei", "compras-piloto.exigencia_do_documento_da_compra", "compras-piloto.resposta_guardada_do_modelo"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "obrigacao_da_lei"
+para_que = "O que cada artigo obriga em uma compra: o trecho literal, quando vale, quando não vale, os fatos de que precisa e a frase para o termo."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/leis_obrigacoes.py"]
+por_que_nova = "A exigencia_do_documento_da_compra tem o que a Lei 14.133 pede do documento, escrito à mão, sem o fato que abre a obrigação nem a impressão digital do artigo."
+tabelas_conferidas = ["compras-piloto.dispositivo_da_lei", "compras-piloto.exigencia_do_documento_da_compra", "compras-piloto.resposta_guardada_do_modelo"]

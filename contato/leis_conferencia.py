@@ -33,7 +33,7 @@ from contato.leis_fontes import LeiLida, Leitor, Norma
 LISTA = Path(__file__).parent / "dados" / "leis" / "leis.json"
 DIAS = 7
 DIAS_SEM_CONFERIR = 21
-TEMPO_S = 420.0                   # 45 normas, com 3 segundos entre dois pedidos do mesmo portal
+TEMPO_S = 420.0                   # as 118 normas não cabem numa noite, com 3 segundos entre dois pedidos do mesmo portal, e as que faltam entram na seguinte
 FRASES_NO_AVISO = 8
 MUDANCAS_NO_AVISO = 6
 MUNICIPIO_DA_PASTA = "Contagem"

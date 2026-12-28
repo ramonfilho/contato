@@ -180,10 +180,35 @@ def _anexos(linhas: Sequence[str]) -> list[Dispositivo]:
     return saida
 
 
+_FAIXA = re.compile(r"^Arts?\.\s*(\d+)\s*[ºo°]?\s+a\s+(\d+)\s*[ºo°]?\s*\.?\s*\(?\s*(Revogad|Vetad)[oa]s?\b(.*)$")
+
+
+def _abre_a_faixa(linha: str) -> list[str]:
+    """"Art. 41 a 50. (Revogados pelo ...)" vira uma linha por artigo. Sem isso o corte vê um salto e perde os artigos que vêm depois."""
+    m = _FAIXA.match(linha)
+    if not m or not 0 < int(m.group(2)) - int(m.group(1)) < 200:
+        return [linha]
+    return [f"Art. {n}{'º' if n < 10 else '.'} ({m.group(3)}o{m.group(4)}" for n in range(int(m.group(1)), int(m.group(2)) + 1)]
+
+
+def _recomeca(linhas: Sequence[str]) -> bool:
+    """Os artigos do anexo começam no 1º e são pelo menos três."""
+    artigos = [x for x in linhas if re.match(r"^Art\.?\s*\d", x)]
+    return len(artigos) >= 3 and re.match(r"^Art\.?\s*1\s*[ºo°]", artigos[0]) is not None
+
+
 def cortar_lei(linhas: Sequence[str]) -> list[Dispositivo]:
     """A norma escrita em artigos. Os anexos entram depois do último artigo, cada um com o texto inteiro."""
     linhas = list(linhas)
     linhas = linhas[:next((i for i, x in enumerate(linhas) if _FIM_DA_PAGINA.match(x)), len(linhas))]
+    linhas = [y for x in linhas for y in _abre_a_faixa(x)]
+    regulamento = next((i for i, x in enumerate(linhas) if i and len(x) < 200 and _ANEXO.match(x) and _recomeca(linhas[i:])), None)
+    if regulamento is not None:       # o decreto que aprova um regulamento: o Anexo I do Decreto 10.030 tem os artigos dele, a partir do 1º
+        nome = f"Anexo {_ANEXO.match(linhas[regulamento]).group(2) or ''}".strip()
+        dentro = [replace(d, artigo=d.artigo if d.artigo.startswith("Anexo") else f"{nome}, art. {d.artigo}") for d in cortar_lei(linhas[regulamento + 1:])]
+        fora = cortar_lei(linhas[:regulamento])
+        usados = {d.artigo for d in fora}
+        return fora + [d for d in dentro if d.artigo not in usados]
     ultimo = max((i for i, x in enumerate(linhas) if re.match(r"^Art\.?\s*\d", x)), default=-1)
     corte = next((i for i in range(ultimo + 1, len(linhas)) if len(linhas[i]) < 200 and _ANEXO.match(linhas[i])), len(linhas))
     fim = corte

@@ -36,8 +36,10 @@ QUEM = "leitor-de-normas/1.0"
 PAUSA_S = 3.0
 PAUSA_MAXIMA_S = 30.0
 NOMES = {"lei": "Lei", "lei_complementar": "Lei Complementar", "decreto": "Decreto", "decreto_lei": "Decreto-Lei", "resolucao_anvisa": "RDC",
-         "norma_regulamentadora": "NR", "instrucao_tecnica": "Instrução Técnica dos Bombeiros de Minas", "sumula_tst": "Súmula do TST"}
-_URN = {"lei": "lei", "lei_complementar": "lei.complementar", "decreto": "decreto", "decreto_lei": "decreto.lei"}
+         "norma_regulamentadora": "NR", "instrucao_tecnica": "Instrução Técnica dos Bombeiros de Minas", "sumula_tst": "Súmula do TST",
+         "constituicao": "Constituição Federal", "emenda_constitucional": "Emenda Constitucional"}
+_URN = {"lei": "lei", "lei_complementar": "lei.complementar", "decreto": "decreto", "decreto_lei": "decreto.lei", "constituicao": "constituicao",
+        "emenda_constitucional": "emenda.constitucional"}
 _PASTA_DO_TRABALHO = ("https://www.gov.br/trabalho-e-emprego/pt-br/acesso-a-informacao/participacao-social/conselhos-e-orgaos-colegiados/"
                       "comissao-tripartite-partitaria-permanente/normas-regulamentadora/normas-regulamentadoras-vigentes/")
 _LIVRO_DO_TST = "https://www.tst.jus.br/web/guest/livro-de-sumulas-ojs-e-pns"
@@ -70,6 +72,8 @@ class Norma:
     def nome(self) -> str:
         if self.tipo == "norma_regulamentadora":
             return f"NR-{self.numero}"
+        if self.tipo == "constituicao":
+            return NOMES[self.tipo]
         if self.tipo in ("instrucao_tecnica", "sumula_tst"):
             return f"{NOMES[self.tipo]} {self.numero}"
         rotulo = NOMES[self.tipo] + {"municipal": " Municipal", "estadual": " Estadual"}.get(self.esfera, "")
@@ -328,6 +332,17 @@ def com_a_arvore(dispositivos: list[Dispositivo], arvore: list[Dispositivo]) -> 
     return saida + [d for d in arvore if d.situacao == "alterado" and letras.get((d.artigo, d.dispositivo)) != _letras(d.texto)]
 
 
+def _em_portugues(enderecos: Sequence[str], leitor: Leitor) -> list[str]:
+    """As linhas do texto em português. A Constituição tem três textos atuais no portal: em português, em inglês e em francês. O ato das disposições
+    transitórias dela recomeça no art. 1º, e por isso fica de fora."""
+    for k, endereco in enumerate(enderecos):
+        linhas = linhas_do_html(leitor.le_ou_falha(endereco).texto)
+        if len(enderecos) == 1 or any(re.match(r"^Art\.?\s*1\s*[ºo°]", x) for x in linhas):
+            fim = next((i for i, x in enumerate(linhas) if re.match(r"^ATO DAS DISPOSIÇÕES CONSTITUCIONAIS TRANSITÓRIAS", x, re.IGNORECASE) and i > len(linhas) // 3), len(linhas))
+            return linhas[:fim]
+    raise SemTextoDeHoje("nenhum texto atual do normas.leg.br está em português")
+
+
 def do_congresso(norma: Norma, leitor: Leitor) -> LeiLida:
     pagina = leitor.le_ou_falha(f"https://normas.leg.br/api/public/normas?urn={urn(norma)}&tipo_documento=maior-detalhe")
     try:
@@ -337,11 +352,10 @@ def do_congresso(norma: Norma, leitor: Leitor) -> LeiLida:
     if not isinstance(dado, dict) or not _e_a_norma(dado.get("legislationIdentifier", ""), norma):
         raise SemTextoDeHoje(f"normas.leg.br devolveu outra norma: {str(dado)[:80]}")
     arvore = leis_corte.da_arvore(dado)
-    textos = {e.get("version"): e.get("contentUrl") for e in leis_corte.lista(dado.get("encoding")) if e.get("contentUrl")}
+    atuais = [e["contentUrl"].replace("/api/binario/", "/api/public/binario/") for e in leis_corte.lista(dado.get("encoding")) if e.get("contentUrl") and e.get("version") == "Current"]
     fonte, endereco = "normas.leg.br", dado["@id"]
-    if textos.get("Current"):
-        atual = textos["Current"].replace("/api/binario/", "/api/public/binario/")
-        dispositivos = leis_corte.cortar_lei(linhas_do_html(leitor.le_ou_falha(atual).texto))
+    if atuais:
+        dispositivos = leis_corte.cortar_lei(_em_portugues(atuais, leitor))
     elif arvore:
         try:
             camara = da_camara(norma, leitor)
@@ -358,8 +372,8 @@ def do_congresso(norma: Norma, leitor: Leitor) -> LeiLida:
 
 def da_camara(norma: Norma, leitor: Leitor) -> LeiLida:
     """O LexML diz o endereço da norma na Câmara. Sem a página atualizada, a publicação original só vale para a norma que nunca mudou."""
-    lexml = leitor.le_ou_falha(f"https://www.lexml.gov.br/urn/{urn(norma)}").texto
-    achado = re.search(r"www2\.camara\.(?:gov|leg)\.br(/legin/[^\"&%]+?)-norma-(p[a-z])\.html", lexml)
+    lexml = norma.endereco or leitor.le_ou_falha(f"https://www.lexml.gov.br/urn/{urn(norma)}").texto    # o LexML não conhece toda norma de 2022 em diante
+    achado = re.search(r"www2\.camara\.(?:gov|leg)\.br(/legin/[^\"&%]+?)-(?:norma|publicacaooriginal-\d+)-(p[a-z])\.html", lexml)
     if not achado:
         raise SemTextoDeHoje("o LexML não dá o endereço da norma na Câmara")
     base, fim = f"https://www2.camara.leg.br{achado.group(1)}", achado.group(2)
@@ -420,13 +434,15 @@ def pdf_da_nr(pagina: str, numero: int, hoje: dt.date) -> str:
 
 def _sem_sumario(linhas: Sequence[str], primeiro: str) -> list[str]:
     """O sumário repete o nome dos itens antes do texto. O texto começa na última vez em que o primeiro item aparece antes do primeiro anexo."""
-    fim = next((i for i, x in enumerate(linhas) if re.match(r"^ANEXO\b", x) and i > len(linhas) // 5), len(linhas))
+    fim = next((i for i, x in enumerate(linhas) if re.match(r"^(ANEXO\b|Anexo [IVX]+ d?[aà] NR)", x) and i > len(linhas) // 5), len(linhas))
     onde = [i for i, x in enumerate(linhas[:fim]) if re.match(rf"^{primeiro}\.?\s+\S", x)]
     return list(linhas[onde[-1]:]) if onde else list(linhas)
 
 
 def do_trabalho(norma: Norma, leitor: Leitor, hoje: dt.date | None = None) -> LeiLida:
-    pagina = leitor.le_ou_falha(f"{_PASTA_DO_TRABALHO}norma-regulamentadora-no-{norma.numero}-nr-{norma.numero}")
+    pagina = leitor.le(f"{_PASTA_DO_TRABALHO}norma-regulamentadora-no-{norma.numero}-nr-{norma.numero}")
+    if pagina.codigo != 200:                # a página da NR-1 se chama só nr-1
+        pagina = leitor.le_ou_falha(f"{_PASTA_DO_TRABALHO}nr-{norma.numero}")
     endereco = pdf_da_nr(pagina.texto, norma.numero, hoje or dt.date.today())
     linhas = linhas_do_pdf(leitor.le_ou_falha(endereco).corpo)
     titulo = next((x for x in linhas[:12] if re.match(rf"^NR\s?[-–]?\s?0?{norma.numero}\b", x)), norma.nome)

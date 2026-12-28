@@ -207,6 +207,15 @@ def abrir_artigos(con: db.Conexao, pares: Sequence[tuple[str, str]], *, onde: Se
     return list(saida.values())
 
 
+def artigos_da_lei(con: db.Conexao, chave: str, artigos: Sequence[str]) -> list[dict]:
+    """Alguns artigos de uma norma, pela chave dela, para quem lê a lei. Vale também para a norma de um estado ou de um município."""
+    lei = con.execute("SELECT nome, vale_em, ementa, endereco FROM lei_guardada WHERE chave = %s", (chave,)).fetchone()
+    if lei is None or not isinstance(artigos, list) or not artigos:
+        raise PedidoInvalido("diga a chave da norma guardada e os artigos")
+    achados = abrir_artigos(con, [(chave, a) for a in artigos], onde=[lei["vale_em"]])
+    return [{"artigo": x["artigo"], "parte": x["parte"], "texto": x["texto"], "nome": lei["nome"], "vale_em": lei["vale_em"], "ementa": lei["ementa"], "endereco": lei["endereco"]} for x in achados]
+
+
 # ---------- conferir um trecho ----------
 
 def _acha(trecho: str, texto: str) -> int:
