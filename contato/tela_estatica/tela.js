@@ -6,12 +6,13 @@
   var todos = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   // O clique que tira a pessoa de um campo ainda não acabou quando a página fica sabendo da saída. O que muda a altura da página espera o botão do mouse soltar, senão o botão
   // que ela está apertando foge do clique. No motor do Safari, o clique que começa num lugar e acaba em outro não chega.
-  var apertado = false, depois = [];
+  var apertado = false, depois = [], relogio = 0;
   var depoisDoClique = function (faz) { if (apertado) depois.push(faz); else faz(); };
-  window.addEventListener('pointerdown', function (e) { apertado = e.button === 0; }, true);      // o botão direito abre o menu do computador, e o soltar dele pode não chegar aqui
+  window.addEventListener('pointerdown', function (e) { apertado = e.button === 0; if (apertado) clearTimeout(relogio); }, true);      // o botão direito abre o menu do computador, e o soltar dele pode não chegar aqui
   ['pointerup', 'pointercancel', 'keydown', 'blur'].forEach(function (gesto) { window.addEventListener(gesto, function (e) {
     if (gesto === 'blur' && e.target !== window) return;
-    setTimeout(function () { apertado = false; depois.splice(0).forEach(function (faz) { faz(); }); }, 30);
+    clearTimeout(relogio);      // o relógio de um clique não solta nada no meio do clique seguinte
+    relogio = setTimeout(function () { apertado = false; depois.splice(0).forEach(function (faz) { faz(); }); }, 30);
   }, true); });
 
   // A página que se troca sozinha (o fim da escrita e o sistema que voltou) não passa na frente da pessoa: a troca cancelava o link ou o envio em que ela tinha acabado de
@@ -1161,26 +1162,90 @@
     empresa.addEventListener('toggle', function () { if (empresa.open && !pedido) { pedido = true; buscarOutros(lugar).catch(function () { pedido = false; }); } });
   });
 
-  // O envio que caiu fica marcado, e o pacote de interface devolve o que a pessoa escreveu quando ela voltar ao formulário.
-  if ($('[data-volta]')) try {
-    var caido = JSON.parse(sessionStorage.getItem('ui:envio'));
-    if (caido) sessionStorage.setItem('ui:envio', JSON.stringify(Object.assign(caido, { caiu: true })));
-  } catch (erro) { /* o navegador não deixa guardar nada */ }
-
-  // O sistema caiu: a página pergunta sozinha e abre o destino quando ele volta. Depois de 1 minuto, a frase diz que está fora do ar.
-  todos('[data-volta]').forEach(function (bloco) {
-    var inicio = Date.now(), frase = $('.espera span', bloco);
-    setTimeout(function () { frase.textContent = bloco.getAttribute('data-fora'); }, 60000);
+  // Pergunta sozinha se o sistema já responde, de 3 em 3 segundos no primeiro minuto e de 10 em 10 depois. Quando ele responde, `segue` roda uma vez.
+  function quandoResponder(endereco, segue) {
+    var inicio = Date.now();
     function outraVez() { setTimeout(perguntar, Date.now() - inicio < 60000 ? 3000 : 10000); }
     function perguntar() {
       var controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 30000);
-      fetch(bloco.getAttribute('data-verifica'), { credentials: 'same-origin', cache: 'no-store', signal: controle.signal }).then(function (r) {
+      fetch(endereco, { credentials: 'same-origin', cache: 'no-store', signal: controle.signal }).then(function (r) { return r.status < 500; }, function () { return false; }).then(function (responde) {
         clearTimeout(corte);
-        if (r.status >= 500) outraVez(); else window.trocaSozinha(function () { location.replace(bloco.getAttribute('data-volta')); });
-      }).catch(function () { clearTimeout(corte); outraVez(); });
+        if (responde) segue(); else outraVez();
+      });
     }
     outraVez();
+  }
+
+  // O pacote de interface guarda o que a pessoa escreveu antes de cada envio. `caiu` faz o formulário voltar preenchido quando ela o abre outra vez, e por isso quem sai da
+  // página que está esperando também acha o texto lá.
+  function marcarOEnvio(como) {
+    try {
+      var envio = JSON.parse(sessionStorage.getItem('ui:envio'));
+      if (envio) sessionStorage.setItem('ui:envio', JSON.stringify(Object.assign(envio, como)));
+    } catch (erro) { /* o navegador não deixa guardar nada */ }
+  }
+  // O clique dado com a sessão velha leva 403, e nada é gravado. `entrou` devolve o texto no formulário, como na volta da entrada, por quantas páginas a pessoa passar antes dele.
+  // Só quem escreveu recebe: o pacote joga o envio fora quando a pessoa é outra.
+  if ($('[data-envio-recusado]')) marcarOEnvio({ entrou: true });
+
+  // O envio que não foi confirmado nem depois das 3 vezes abre a página que mostra o que ficou gravado. Quando o formulário não está nela (o pedido novo abre a lista das compras),
+  // a pessoa lê o que aconteceu e onde está o que ela escreveu. O pacote liga depois deste arquivo: se o formulário está na página, ele já o devolveu preenchido, com a frase dele, e o
+  // envio não está mais guardado.
+  document.addEventListener('ui:pronto', function () { try {
+    var semResposta = !$('[data-volta]') && JSON.parse(sessionStorage.getItem('ui:envio'));
+    if (semResposta && semResposta.semResposta) {
+      var nova = $("#conteudo a[href$='/pedido']");
+      marcarOEnvio({ semResposta: false });
+      UI.aviso('O sistema não confirmou o seu envio. Veja nesta página se ele foi gravado. Se não foi, o que você escreveu está guardado, e volta quando você abrir '
+        + (nova ? nova.textContent.trim() : 'o formulário') + '.', { tipo: 'atencao' });
+    }
+  } catch (erro) { /* o navegador não deixa guardar nada */ } });
+
+  // O sistema caiu: a página espera e abre o destino quando ele volta. A que guarda um envio (#reenvio) manda de novo o que a pessoa escreveu, com o mesmo número, e o
+  // banco grava uma vez só. Depois de 1 minuto, a frase diz que o sistema está fora do ar.
+  todos('[data-volta]').forEach(function (bloco) {
+    var frase = $('.espera span', bloco), guardado = $('#reenvio', bloco), destino = bloco.getAttribute('data-volta');
+    var demora = setTimeout(function () { frase.textContent = bloco.getAttribute('data-fora'); }, 60000);
+    marcarOEnvio(bloco.hasAttribute('data-sem-confirmacao') ? { caiu: true, semResposta: true } : { caiu: true });
+    quandoResponder(bloco.getAttribute('data-verifica'), function () {
+      if (!guardado) { window.trocaSozinha(function () { location.replace(destino); }); return; }      // a troca não passa na frente do clique da pessoa
+      clearTimeout(demora);
+      frase.textContent = guardado.getAttribute('data-enviando');
+      marcarOEnvio({ passou: false });       // continua marcado como caído: só a página do acerto apaga o envio guardado, e qualquer outra resposta devolve o texto ao formulário
+      HTMLFormElement.prototype.submit.call(guardado);
+    });
+    window.addEventListener('pageshow', function (e) { if (e.persisted) location.replace(destino); });      // quem chega aqui pelo Voltar não manda outra vez
   });
+
+  // O formulário que envia sem sair da página (data-ui-envia: os que levam senha ou arquivo) espera do mesmo jeito, com tudo o que a pessoa escreveu ainda nele, e sai de novo
+  // sozinho. Enquanto espera, nada muda nele, porque o banco reconhece o envio repetido pelo conteúdo. O campo reenvio diz ao servidor quantas vezes a página já mandou sozinha.
+  var quemEnviou = null, sozinho = false;
+  document.addEventListener('submit', function (e) {
+    quemEnviou = e.submitter;
+    var vezes = $('[name=reenvio]', e.target);
+    if (vezes && !sozinho) vezes.remove();
+  }, true);
+  new MutationObserver(function () {
+    var faixa = $('[data-ui-do-envio]'), forma = faixa && !faixa.esperando && faixa.closest('[data-sai-sozinho]');
+    if (!forma || faixa.textContent.indexOf(forma.getAttribute('data-sai-sozinho')) < 0) return;
+    faixa.esperando = true;
+    var botao = quemEnviou && quemEnviou.form === forma ? quemEnviou : null, vezes = $('[name=reenvio]', forma), partes = Array.prototype.filter.call(forma.children, function (p) { return p !== faixa; });
+    if (!vezes) {
+      vezes = forma.appendChild(document.createElement('input'));
+      vezes.type = 'hidden';
+      vezes.name = 'reenvio';
+    }
+    vezes.value = Number(vezes.value) + 1;
+    partes.forEach(function (p) { p.inert = true; });
+    if (botao) UI.prende(botao);
+    quandoResponder(logo.href + 'no-ar', function () {
+      partes.forEach(function (p) { p.inert = false; });
+      if (botao) UI.solta(botao);
+      sozinho = true;
+      forma.requestSubmit(botao);
+      sozinho = false;
+    });
+  }).observe(document.body, { childList: true, subtree: true });
 
   // Menu lateral como gaveta no celular.
   var botao = $('.menu-botao'), veu = $('.veu');

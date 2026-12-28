@@ -1,6 +1,8 @@
 """O item já escolhido para um texto, guardado para todas as secretarias da prefeitura (contato/item_ja_escolhido.py), sem chamar modelo nenhum."""
 import json
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -8,6 +10,7 @@ from contato import acesso_do_piloto as acesso
 from contato import compras_por_item, escolha_do_item
 from contato import item_ja_escolhido as guardado
 from contato import juiz_da_base_de_leitura as juiz
+from contato import respostas_guardadas as porta
 from contato import tela_do_piloto as tela
 from contato.lambdas import compras_banco
 from contato.respostas_guardadas import EntradaInvalida
@@ -132,6 +135,65 @@ def test_o_texto_ja_pensado_vem_na_primeira_consulta_e_nenhuma_secretaria_paga_d
     assert "data-a-vista" not in _linha(fonte, "educacao", "linha", "papel sulfite")["body"] and pagas == ["papel sulfite"]
 
 
+class _Modelo(list):
+    """O modelo de mentira no lugar da chamada paga: cada pergunta entra nesta lista, e a resposta é a caneta com certeza. Com `demora`, ele só responde quando ela é solta."""
+    demora: threading.Event | None = None
+
+    def __call__(self, chave, corpo, tempo):
+        self.append(corpo["messages"][0]["content"])
+        assert self.demora is None or self.demora.wait(5)
+        return {"content": [{"type": "text", "text": "2 95"}], "stop_reason": "end_turn", "usage": {}}
+
+
+@pytest.fixture
+def modelo(monkeypatch):
+    m = _Modelo()
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "parametro")
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave")
+    monkeypatch.setattr(juiz, "chamar", m)
+    monkeypatch.setattr(escolha_do_item, "lido_na_hora", lambda resposta, itens: ([itens[1]], 95))
+    monkeypatch.setattr(compras_por_item, "finalistas", lambda _, texto, nomes: [{**i, "orgaos": 1, "exemplo": ""} for i in (PAPEL, CANETA, TOALHA)])
+    return m
+
+
+def test_a_segunda_pergunta_igual_nao_chama_o_modelo_e_o_custo_de_ia_a_conta(fonte, con, modelo):  # noqa: F811
+    assert '<option value="material:1003" selected>' in _linha(fonte, "saude", "escolher", "papel sulfite")["body"] and len(modelo) == 1
+    for quem, escrita in (("saude", "papel sulfite"), ("educacao", "PAPÉIS  SULFITES")):
+        assert _linha(fonte, quem, "escolher", escrita)["statusCode"] == 204
+    assert len(modelo) == 1
+    assert [(l["passo"], l["n"]) for l in con.execute("SELECT passo, sum(itens)::int AS n FROM chamada_de_ia WHERE tarefa = %s GROUP BY passo", (porta.SEM_PAGAR,))] == [("escolha_do_item", 2)]
+    assert _linha(fonte, "saude", "escolher", "lápis preto")["statusCode"] == 200 and len(modelo) == 2      # outro texto é outra pergunta
+
+
+def test_duas_pessoas_com_o_mesmo_texto_ao_mesmo_tempo_pagam_uma_vez_e_as_duas_veem_o_item(fonte, modelo):  # noqa: F811
+    modelo.demora = threading.Event()
+    with ThreadPoolExecutor(2) as fila:
+        primeira = fila.submit(_linha, fonte, "saude", "escolher", "papel sulfite")
+        while not modelo:
+            time.sleep(0.01)
+        segunda = fila.submit(_linha, fonte, "educacao", "escolher", "PAPEL SULFITE")
+        time.sleep(0.4)
+        assert not segunda.done()
+        modelo.demora.set()
+        assert all('<option value="material:1003" selected>' in f.result(10)["body"] for f in (primeira, segunda)) and len(modelo) == 1
+
+
+def test_quem_espera_demais_pela_outra_pessoa_pergunta_por_conta_propria(fonte, con, modelo, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(escolha_do_item, "ESPERA_PELA_OUTRA_S", 0.3)
+    daqui = _pessoa(con, "saude")["prefeitura_id"]
+    assert porta.ler_ou_pegar_a_vez(con, guardado.ASSUNTO, [guardado.chave("papel sulfite")], prefeitura=daqui) == ({}, [])      # outra pessoa pegou a vez e nunca respondeu
+    assert '<option value="material:1003" selected>' in _linha(fonte, "educacao", "escolher", "papel sulfite")["body"] and len(modelo) == 1
+
+
+def test_a_escolha_que_o_lote_36_guardou_continua_valendo(con):  # noqa: F811
+    """O lote 36 grava na mesma chave, sem o assunto em volta da resposta."""
+    daqui = _pessoa(con, "saude")["prefeitura_id"]
+    (chave, r), = guardado.resposta("resma", _de_antes(TOALHA)).items()
+    con.execute("INSERT INTO resposta_guardada_do_modelo (chave, resposta) VALUES (%s, %s)", (porta._na_tabela(guardado.ASSUNTO, chave, daqui, None), json.dumps(r)))
+    assert [i["codigo"] for i in guardado.ler(con, ["resma"], daqui)["resma"]["itens"]] == [1002]
+    assert guardado.guardar(con, guardado.resposta("resma", _da_hora(CANETA)), daqui) == {"guardadas": 0}
+
+
 def test_a_resposta_cortada_mostra_as_tres_nao_fica_guardada_e_o_texto_entra_na_lista(fonte, con, monkeypatch):  # noqa: F811
     pagas = []
     monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "parametro")
@@ -173,6 +235,11 @@ def test_o_usuario_do_ar_guarda_le_e_lista_sem_poder_apagar(con):  # noqa: F811
             assert executar("item_ja_escolhido.guardar", usuario_id=pessoa, respostas=guardado.resposta("resma", escolha)) == {"guardadas": 1}
         assert executar("item_ja_escolhido.por_pensar", prefeitura="contagem", quantos=5) == {"textos": []} and executar("pedido.guardado", usuario_id=pessoa, texto="Resmas") == {"guardado": True}
         assert executar("pedido.encaixar", usuario_id=pessoa, textos=["RESMA"])["encaixes"][0]["item"]["codigo"] == 1002
+        # o caminho da tela, que é a porta única: lê e pega a vez, guarda, e lê sem pagar
+        nome, da_porta = guardado.chave("toalha"), {"usuario_id": pessoa, "assunto": guardado.ASSUNTO}
+        assert executar("respostas_guardadas.ler", chaves=[nome], **da_porta) == {"respostas": {}, "com_outra_pessoa": []}
+        assert executar("respostas_guardadas.guardar", respostas=guardado.resposta("toalha", _da_hora(TOALHA)), **da_porta) == {"guardadas": 1}
+        assert executar("respostas_guardadas.ler", chaves=[nome], **da_porta)["respostas"][nome]["itens"] == ["material:1002"]
     finally:
         con.execute("RESET ROLE")
         con.execute(f'DROP OWNED BY "{papel}"')

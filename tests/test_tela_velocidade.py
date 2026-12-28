@@ -315,7 +315,7 @@ def test_a_cascata_vale_ate_o_prazo_e_depois_o_banco_e_chamado_de_novo(con):
     agora(2)
     tratar(guardada, "/", sessao=sessao)
     tratar(guardada, "/", sessao=sessao)
-    assert contador.chamadas == ["acesso.entrar", "compra.listar", "compra.listar", "acesso.cascata", "compra.listar", "compra.listar"]  # uma busca da cascata, e a seguinte já vem da memória
+    assert contador.chamadas == ["acesso.entrar", "compra.listar", "compra.listar", "acesso.cascata_e_pagina", "compra.listar"]  # uma busca da cascata, e a seguinte já vem da memória
 
 
 def test_cada_usuario_tem_a_sua_cascata_guardada(con):
@@ -334,10 +334,10 @@ def test_sair_e_esquecer_descartam_a_cascata_guardada(con):
     _, sessao = entrar(guardada, "central@teste.invalid", CHAVE_CENTRAL)
     tratar(guardada, "/sair", "POST", {"token": tela.token_do_formulario(SEGREDO, sessao)}, sessao=sessao)
     tratar(guardada, "/", sessao=sessao)  # a sessão ainda é válida (o cookie é só assinatura), e a cascata sai do banco de novo
-    assert contador.chamadas == ["acesso.entrar", "acesso.cascata", "compra.listar"]
+    assert contador.chamadas == ["acesso.entrar", "acesso.cascata_e_pagina"]
     guardada.esquecer_cascata()
     tratar(guardada, "/", sessao=sessao)
-    assert contador.chamadas[-2:] == ["acesso.cascata", "compra.listar"] and len(contador.chamadas) == 5
+    assert contador.chamadas[-1:] == ["acesso.cascata_e_pagina"] and len(contador.chamadas) == 3
 
 
 def test_a_pagina_nao_muda_quando_quem_chama_altera_a_copia(con):
@@ -368,7 +368,7 @@ def test_banco_antigo_que_recusa_com_cascata_leva_o_pedido_sem_ela(con):
     assert r["statusCode"] == 303
     assert chamadas == [("acesso.entrar", ["chave", "com_cascata", "email"]), ("acesso.entrar", ["chave", "email"])]
     assert tratar(guardada, "/", sessao=sessao)["statusCode"] == 200
-    assert [c[0] for c in chamadas[-2:]] == ["acesso.cascata", "compra.listar"]
+    assert [c[0] for c in chamadas[-1:]] == ["acesso.cascata_e_pagina"]
 
 
 def test_outro_erro_do_banco_no_login_nao_e_engolido(con):

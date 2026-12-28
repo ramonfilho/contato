@@ -21,7 +21,8 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from contato import juiz_da_base_de_leitura as juiz
-from contato.mesmas_palavras import chave_da_resposta, para_o_modelo
+from contato.mesmas_palavras import para_o_modelo
+from contato.respostas_guardadas import chave_da_pergunta, versao_da_pergunta
 
 VOTOS_DO_ITEM = 3
 FAIXAS_DA_QUANTIDADE = ((1, "1"), (12, "2 a 12"), (999, "13 a 999"))      # e "1.000 ou mais"
@@ -30,6 +31,7 @@ TAMANHO_DO_ITEM, TAMANHO_DA_COMPRA = 600, 260
 MAX_TOKENS = 2500           # a resposta de 20 compras tem uns 500, e a cortada no meio não vale
 MAX_TOKENS_PENSANDO = 4000  # o pensamento conta neste teto, e com ele o item mais caro fica em até 1 centavo de dólar: 3 blocos na primeira vez e 3 na segunda
 MESMO, OUTRA_UNIDADE, OUTRO = "mesmo", "outra_unidade", "outro"
+DO_PAR = ("par_de_precos", "par_de_precos_pensando")      # o assunto da porta única (contato/respostas_guardadas.py) na primeira vez e na segunda
 SISTEMA_DO_ITEM = (
     "Você ajuda na pesquisa de preços de uma prefeitura. Vem um item que ela quer comprar, com a unidade e a quantidade. Diga se o texto do item basta para comparar o preço de uma unidade "
     "com o que outros órgãos pagaram. Responda só com estas quatro linhas, curtas:\n"
@@ -90,17 +92,21 @@ def _pergunta_das_compras(item: Mapping[str, Any], compras: Sequence[Mapping[str
             "Compras:\n" + "\n".join(linhas))
 
 
-def chave_do_item(item: Mapping[str, Any], prefeitura: int) -> str:
-    """O nome da resposta de `do_item`: muda com o modelo, a instrução, a prefeitura (o número dela no banco) e com o texto, a unidade e a faixa da quantidade do item."""
-    return chave_da_resposta("tipo do item", prefeitura, juiz.MODELO, SISTEMA_DO_ITEM, para_o_modelo(_pergunta_do_item(item)))
+def _do_item_na_chave(item: Mapping[str, Any]) -> list[str]:
+    return [para_o_modelo(item["unidade"] or "unidade"), faixa_da_quantidade(item["quantidade"])]
 
 
-def chave_da_compra(item: Mapping[str, Any], compra: Mapping[str, Any], prefeitura: int, pensando: bool = False) -> str:
+def chave_do_item(item: Mapping[str, Any]) -> str:
+    """O nome da resposta de `do_item`: muda com o modelo, a instrução, os votos, e com o texto, a unidade e a faixa da quantidade do item. A prefeitura entra na porta, pelo cadastro."""
+    return chave_da_pergunta("tipo_do_item", _limpo(item["texto"], TAMANHO_DO_ITEM), _do_item_na_chave(item), versao=versao_da_pergunta(SISTEMA_DO_ITEM, juiz.MODELO, VOTOS_DO_ITEM))
+
+
+def chave_da_compra(item: Mapping[str, Any], compra: Mapping[str, Any], pensando: bool = False) -> str:
     """O nome da resposta sobre uma compra para um item. Cada compra tem a sua: a que entra na base é a única perguntada, e a resposta das outras não muda por causa dela.
-    Vale para todas as secretarias da mesma `prefeitura`, porque o motivo pode repetir o que a pessoa digitou, e não vence: muda só com o texto, a unidade ou a faixa da quantidade do item, a
+    Vale para todas as secretarias da mesma prefeitura, que a porta põe na chave, porque o motivo pode repetir o que a pessoa digitou, e não vence: muda só com o texto, a unidade ou a faixa da quantidade do item, a
     compra comparada, a instrução ou o modelo. Só caixa, espaço e o acento que falta se juntam (mesmas_palavras.para_o_modelo): baia e baía são dois itens."""
-    return chave_da_resposta("par de preços", prefeitura, juiz.MODELO, SISTEMA_DAS_COMPRAS, "pensando" if pensando else "", faixa_da_quantidade(item["quantidade"]), *(para_o_modelo(t) for t in (
-        _limpo(item["texto"], TAMANHO_DO_ITEM), item["unidade"] or "unidade", _limpo(compra["descricao"], TAMANHO_DA_COMPRA), compra["unidade"] or "")))
+    return chave_da_pergunta(DO_PAR[pensando], _limpo(item["texto"], TAMANHO_DO_ITEM), [*_do_item_na_chave(item), para_o_modelo(_limpo(compra["descricao"], TAMANHO_DA_COMPRA)),
+                                                                                        para_o_modelo(compra["unidade"] or "")], versao=versao_da_pergunta(SISTEMA_DAS_COMPRAS, juiz.MODELO, pensando))
 
 
 def _perguntar(sistema: str, texto: str, chave: str, chamada: Callable[[str, dict], dict] | None, pensar: bool = False, tempo: float | None = None) -> tuple[str, float]:

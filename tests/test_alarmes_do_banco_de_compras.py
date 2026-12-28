@@ -26,7 +26,7 @@ METRICAS = ("CPUUtilization", "DatabaseConnections", "CPUCreditBalance", "Freeab
 # alarme: métrica, estatística, limite, períodos de 5 minutos, pontos ruins que bastam
 ESPERADO = {
     "banco_compras_cpu_alta": ("CPUUtilization", "Average", 30, 4, 3),
-    "banco_compras_conexoes_altas": ("DatabaseConnections", "Maximum", 9, 3, 2),
+    "banco_compras_conexoes_altas": ("DatabaseConnections", "Maximum", 30, 3, 2),
     "banco_compras_credito_de_cpu_baixo": ("CPUCreditBalance", "Minimum", 200, 1, 1),
     "banco_compras_memoria_baixa": ("FreeableMemory", "Maximum", 65 * MB, 1, 1),
     "banco_compras_credito_de_disco_baixo": ("EBSByteBalance%", "Minimum", 70, 1, 1),
@@ -135,7 +135,6 @@ def test_a_conta_do_ensaio_repete_o_que_a_aws_fez():
 
 @pytest.mark.parametrize(("alarme", "primeiro"), [
     ("banco_compras_memoria_baixa", "12 13:57"),
-    ("banco_compras_conexoes_altas", "12 13:43"),
     ("banco_compras_cpu_alta", "12 12:41"),
     ("banco_memoria_baixa", "12 13:57"),
     ("banco_conexoes_altas", "12 13:43"),
@@ -146,10 +145,23 @@ def test_o_alarme_liga_antes_da_queda_de_12_12(alarme, primeiro):
     assert ligou and ligou[0] == primeiro
 
 
-def test_na_queda_de_23_12_ligam_a_cpu_e_as_conexoes_e_a_memoria_nao():
+def test_na_queda_de_23_12_liga_a_cpu_e_a_memoria_nao():
     assert liga("banco_compras_cpu_alta", *QUEDA_DE_23) == ["23 08:09"]
-    assert liga("banco_compras_conexoes_altas", *QUEDA_DE_23) == ["23 08:01", "23 09:19"]
+    assert liga("banco_conexoes_altas", *QUEDA_DE_23) == ["23 08:01", "23 09:19"]
     assert liga("banco_compras_memoria_baixa", *QUEDA_DE_23) == []
+
+
+def test_o_alarme_de_conexoes_do_piloto_cala_com_as_copias_cheias_e_liga_quando_o_limite_delas_falha(monkeypatch):
+    """O limite era 9, com o teto em 10, e desde 27/12/2026 é 30, com o teto em 40 e até 15 cópias da função. As medidas de dezembro têm o teto velho: nelas
+    o banco nunca passou de 16, e nas duas quedas quem avisa primeiro é o processador. Em 23/12 ele liga 8 minutos depois do alarme velho, e 93 antes da queda.
+    As horas com 15 e com 30 conexões são montadas aqui, porque nenhuma medida real chegou lá ainda."""
+    assert liga("banco_compras_conexoes_altas", *QUEDA_DE_12) == liga("banco_compras_conexoes_altas", *QUEDA_DE_23) == []
+    copias = numero((TERRAFORM / "compras_funcoes.tf").read_text(encoding="utf-8"), "reserved_concurrent_executions")
+    assert copias == 15 < numero(alarmes()["banco_compras_conexoes_altas"], "threshold") <= 2 * copias < compras_migracao.TETO_DE_CONEXOES
+    for abertas, ligou in ((copias + 1, []), (2 * copias, ["27 08:06"])):       # a cópia cheia com a migração do dono, e o dobro, que o limite não deixa durar
+        serie = {"inicio": "2026-12-27T08:00:00-03:00", "por_minuto": [abertas] * 60}
+        monkeypatch.setitem(_medidas(), "montada", {"DatabaseConnections": serie})
+        assert liga("banco_compras_conexoes_altas", "montada", "27 08:00", "27 09:00") == ligou
 
 
 def test_as_conexoes_da_captacao_ligam_antes_da_queda_de_23_12_e_em_nenhum_outro_dia():
@@ -176,11 +188,11 @@ def test_o_credito_so_liga_quando_o_saldo_recomeca_do_zero():
         assert liga(alarme, *SEMANA_DO_PILOTO) == ["18 11:11"]
 
 
-def test_a_semana_do_piloto_so_liga_as_conexoes_dos_dias_de_recusa():
+def test_a_semana_do_piloto_nao_liga_nenhum():
     assert liga("banco_compras_cpu_alta", *SEMANA_DO_PILOTO) == []
     assert liga("banco_compras_memoria_baixa", *SEMANA_DO_PILOTO) == []
     assert liga("banco_memoria_baixa", *CAPTACAO_DEPOIS) == []
-    assert liga("banco_compras_conexoes_altas", *SEMANA_DO_PILOTO) == ["21 19:09", "22 14:58", "22 15:03", "23 18:28", "23 18:50"]
+    assert liga("banco_compras_conexoes_altas", *SEMANA_DO_PILOTO) == []        # os dias de recusa, 21 a 23/12, tiveram até 12, e hoje eles cabem
 
 
 # ---------- a forma de cada alarme ----------

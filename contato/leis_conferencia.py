@@ -161,6 +161,12 @@ def conferir(pedir: Pedir, hoje: dt.date, *, leitor: Leitor, pasta: Path | None 
             ultima = estado.get(norma.chave, {}).get("conferida_em")
             passados = (hoje - dt.date.fromisoformat(ultima)).days if ultima else 0
             (r["aviso"] if passados >= DIAS_SEM_CONFERIR and passados % DIAS == 0 else r["nota"]).append(motivo + (f" (a última conferência tem {passados} dias)" if ultima else ""))
+    for portal, motivo in leitor.fechados.items() if leitor else ():      # o portal que não entregou nada em duas noites avisa já, e depois uma vez por semana
+        if portal not in leitor.entregaram and not recusas.descansa(f"portal {portal}"):
+            recusas.leu()                    # a recusa do portal inteiro conta sozinha, e não como a segunda seguida
+            recusas.recusou(f"portal {portal}", motivo)
+    for portal in leitor.entregaram if leitor else ():
+        recusas.entregou(f"portal {portal}")
     if recusas.entraram_na_lista:
         r["aviso"].append("Na conferência das leis, " + recusa_do_portal.aviso(recusas.entraram_na_lista))
     for lida, dia in da_pasta(pasta) if pasta else []:

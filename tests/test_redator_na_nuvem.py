@@ -277,7 +277,7 @@ def test_a_tela_custo_de_ia_mostra_o_custo_de_cada_documento(caso, banco, quem):
     assert {nome for nome, _, _ in gasto} == {f"Estudo técnico preliminar da compra {n}, versão 1" for n in (caso.evento["processo_id"], outra)} and sum(g["caidas"] for g in gasto.values()) == 1
     linhas = [[re.sub(r"<[^>]+>|\xa0", " ", c).strip() for c in re.findall(r"<td.*?</td>", l)] for l in re.findall(r"<tr><td.*?</tr>|<tr data.*?</tr>", corpo)]
     for (nome, tipo, qual), g in gasto.items():
-        assert ["Estudo técnico", nome, {"redacao": "Redação", "conferencia": "Conferência"}[tipo], qual, str(g["n"]), f"US$ {float(g['usd']):.4f}".replace(".", ",")] in [l[:6] for l in linhas]
+        assert ["Estudo técnico", nome, {"redacao": "Redação", "conferencia": "Conferência"}[tipo], qual, str(g["n"]), "0", f"US$ {float(g['usd']):.4f}".replace(".", ",")] in [l[:7] for l in linhas]
     assert "1 falhou." in corpo and "com custo zero" not in corpo
 
 

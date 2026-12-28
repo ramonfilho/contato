@@ -144,7 +144,6 @@
 .cabeca-precos{background:var(--bring-primary);color:#fff;font-weight:600;line-height:1.3}.cabeca-precos span:nth-child(n+2):nth-child(-n+5){text-align:right}
 .item-preco{border-top:1px solid var(--bring-soft);scroll-margin-top:140px}
 .item-preco>summary{position:relative;cursor:pointer;list-style:none;min-height:56px}.item-preco>summary::-webkit-details-marker{display:none}
-.item-preco:not([open]) .nome{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .item-preco>summary:hover,.item-preco[open]>summary{background:var(--bring-bg)}.item-preco>summary:focus-visible{outline:3px solid #C2850C;outline-offset:-3px}
 .item-preco .seta{position:absolute;left:14px;top:50%;width:20px;height:20px;margin-top:-10px;color:var(--bring-primary);transition:transform .16s}.item-preco[open]>summary .seta{transform:rotate(180deg)}
 .item-preco .nome{font-weight:600;overflow-wrap:anywhere}.item-preco .celula.num{text-align:right;font-variant-numeric:tabular-nums}.item-preco .forte{font-weight:700}
