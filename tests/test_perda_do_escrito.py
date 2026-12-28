@@ -48,7 +48,7 @@ def test_a_recusa_tambem_guarda_e_o_rascunho_so_leva_campo_da_pagina(con, fonte,
     ruim = _campos(_abre(fonte, saude, pedido)) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "data": "01/01/2020", "motivo": "O motivo da recusa."}
     assert tratar(fonte, "/completar", "POST", ruim, sessao=saude)["statusCode"] == 400
     assert _campos(_abre(fonte, saude, pedido))["motivo"] == "O motivo da recusa."
-    _guarda(fonte, saude, pedido, motivo="Só isto.", senha="segredo", qualquer="coisa")
+    _guarda(fonte, saude, pedido, motivo="Só isto.", feito="sim", qualquer="coisa")
     guardado = con.execute("SELECT campos FROM rascunho_do_complemento").fetchone()["campos"]
     assert guardado == {"motivo": "Só isto."}
 
