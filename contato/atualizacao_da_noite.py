@@ -68,6 +68,7 @@ from typing import Any
 
 from carga_mapa import recusa_do_portal, rodada
 from contato import classificador_das_decisoes as classificador
+from contato.respostas_guardadas import PelaFuncaoDoBanco
 from contato import decisoes_atualizacao as da
 from contato import decisoes_doc_tce_mg as doc
 from contato import normas_atualizacao as na
@@ -252,9 +253,12 @@ def decretos_na_vez(raiz: Path, hoje: dt.date, botao: bool, dias: int = DIAS_DOS
     """Varre quando o botão pediu, quando nunca varreu, ou quando a última varredura tem `dias` ou mais."""
     if botao:
         return True, "o botão pediu"
-    varrida = na.le_ultima_varredura(raiz).get("varrida_em", "")
+    ultima = na.le_ultima_varredura(raiz)
+    varrida = ultima.get("varrida_em", "")
     if not varrida:
         return True, "nunca varrida"
+    if any(vezes == 1 for vezes, _ in ultima.get(na.NAO_ABRIRAM, {}).values()):      # como a página recusada: a noite seguinte pede de novo, e depois disso vale a cadência
+        return True, "uma norma nova não abriu na última varredura"
     passados = (hoje - dt.date.fromisoformat(varrida)).days
     return passados >= dias, f"{passados} dias desde a última varredura ({varrida})"
 
@@ -336,7 +340,7 @@ def classifica_e_grava(pedir: Pedir, novas: list[dict], chave: str, modo: str, *
     """O caminho de toda decisão nova depois da regra: a classificação e a gravação. Devolve o relatório de cada uma e as linhas que foram
     ao banco. A prova com gravação (contato/prova_do_par.py --grava) passa por aqui, para provar o mesmo código da noite."""
     try:
-        c = classificador.classifica(novas, chave, TETO_DE_DECISOES_DO_PAR, modo=modo, **kwargs)
+        c = classificador.classifica(novas, chave, TETO_DE_DECISOES_DO_PAR, modo=modo, **{"guarda": PelaFuncaoDoBanco(pedir, espera=False), **kwargs})
     finally:       # o que foi pago vai ao banco mesmo quando a classificação para no meio
         rodada.gravar_chamadas(lambda evento: pedir(evento["op"], {"linhas": evento["linhas"]}), "leitura_da_noite")
     classificacao = {"modo": modo, **{k: c[k] for k in ("pela_regra", "lidas_pelo_par", "chamadas", "classificadas",

@@ -17,6 +17,7 @@ from contato import compras_para_escolher, db, encaixe_no_catalogo, processo_da_
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
+from tests.test_encaixe_gabarito import QUASE_IGUAIS
 
 BASE = "/prefeituras/compras"
 SEGREDO = "x" * 40
@@ -167,6 +168,17 @@ def test_a_secretaria_escreve_em_texto_livre_ve_o_item_encaixado_confirma_e_abre
     assert proc["referencia"] in lista and "Pedido de 20 x PAPEL" in lista
     quem = acesso.autenticar(con, "saude@teste.invalid", CHAVES["saude"]).id
     assert [i["texto"] for i in processo_da_compra.itens_do_pedido(con, quem, proc["id"])] == ["preciso de papel sulfite a4 branco", "papel toalha"]
+
+
+@pytest.mark.parametrize("texto, codigo", [("MACA FUJI", 332551), ("maca de resgate", 607935)])
+def test_a_maca_fuji_abre_o_pedido_da_maca_que_ela_quis(fonte, con, texto, codigo):
+    """Ela escreve sem o acento, vê o item já escolhido e abre o pedido: o que fica gravado é o item da fruta. A maca de resgate continua a maca."""
+    for codigo_do_item, descricao, nome in QUASE_IGUAIS:
+        con.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, pdm_nome, grupo_codigo, grupo_nome, situacao, incluido_em) "
+                    "VALUES ('material', %s, %s, %s, 1, 'GRUPO', 'ativo', '2026-12-27')", (codigo_do_item, descricao, nome))
+    s = sessao_de(fonte, "educacao")
+    r = envia(fonte, s, encaixa(fonte, s, [(texto, "50")]), "abrir")
+    assert r["statusCode"] == 303 and gravados(con)[0][1] == codigo
 
 
 def test_a_troca_pela_lista_e_por_procurar_outro_guarda_o_texto_dela_e_o_item_novo(fonte, con):

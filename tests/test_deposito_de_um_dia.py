@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import hashlib
 import io
 from pathlib import Path
 
@@ -33,15 +34,18 @@ class S3:
         if precisa and Key not in self.guardados:
             raise ErroDoS3("NoSuchKey")
 
-    def put_object(self, Bucket, Key, Body, IfNoneMatch=None, ContentType=None):
-        self._confere(Key, precisa=False)
-        if IfNoneMatch == "*" and Key in self.guardados:
+    def put_object(self, Bucket, Key, Body, IfNoneMatch=None, IfMatch=None, ContentType=None):
+        self._confere(Key, precisa=IfMatch is not None)
+        if IfNoneMatch == "*" and Key in self.guardados or IfMatch is not None and IfMatch != self._etiqueta(Key):
             raise ErroDoS3("PreconditionFailed")
         self.guardados[Key] = (Body, dt.datetime.now(dt.UTC))
 
+    def _etiqueta(self, Key):
+        return f'"{hashlib.md5(self.guardados[Key][0]).hexdigest()}"'
+
     def get_object(self, Bucket, Key):
         self._confere(Key)
-        return {"Body": io.BytesIO(self.guardados[Key][0]), "LastModified": self.guardados[Key][1]}
+        return {"Body": io.BytesIO(self.guardados[Key][0]), "LastModified": self.guardados[Key][1], "ETag": self._etiqueta(Key)}
 
     def head_object(self, Bucket, Key):
         self._confere(Key)

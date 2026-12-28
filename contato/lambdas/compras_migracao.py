@@ -44,17 +44,19 @@ CAMPOS_DO_USUARIO = {"prefeitura", "email", "nome", "papel", "secretaria", "senh
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 PAPEL_RESTRITO = "compras_app"
 PAPEL_DE_LEITURA = acesso_do_piloto.PAPEL_DE_LEITURA  # compras_acesso, criado pela migracao 0004
-# O teto fica em 10 (conta de 23/12/2026). O db.t4g.micro tem 1 GB, e nos 5 dias medidos a memória livre foi de 107 MB na mediana e 63 MB no pior minuto.
-# Cada conexão que já fez uma busca gasta uns 3 MB, e as subidas de 4 ou mais conexões custaram até 6 MB cada uma. Um teto maior também não atende
-# mais gente: com 2 processadores, a busca para de render perto de 7 ao mesmo tempo. Quem passa do teto espera (contato/conexao_da_funcao.py).
-TETO_DE_CONEXOES = 10
+# O teto passou de 10 para 40 em 27/12/2026 (Decisão 306): na imitação do banco no Mac, 120 pessoas em uso normal passam com 40, e travam com 10.
+# Quem segura a memória é o limite de 15 cópias da função do banco (carga_mapa/terraform/compras_funcoes.tf): 15 conexões em uso, e até 30 nos minutos
+# depois de uma publicação, com as das cópias antigas paradas. A conta de 23/12/2026: o db.t4g.micro tem 1 GB, e nos 5 dias medidos a memória livre foi de 107 MB na mediana e 63 MB no pior minuto.
+# Cada conexão que já fez uma busca gasta uns 3 MB, e as subidas de 4 ou mais conexões custaram até 6 MB cada uma. Na medida de
+# 27/12/2026 às 11 h, com 10 em uso, a livre ficou entre 81 e 129 MB, com 72 a 139 MB em disco. Com 2 processadores, a busca para de render perto de 7 ao mesmo tempo.
+TETO_DE_CONEXOES = 40
 # As funções do dono que o usuário restrito pode rodar. Ele não tem permissão de apagar em tabela nenhuma, e cada função confere sozinha o que pode sair:
-# a 0037 e a 0047 só o que traz o marcador de teste, a 0060 o registro com mais de 6 meses, uma conta por vez e as contas e os nomes de um teste que acabou sem contrato.
+# a 0071 só lê as tabelas das telas, depois da carga, a 0037 e a 0047 só o que traz o marcador de teste, a 0060 o registro com mais de 6 meses, uma conta por vez e as contas e os nomes de um teste que acabou sem contrato.
 # A documentos_parados (0059, fechada a quem não é da lista na 0069) não apaga nada: só devolve números.
-FUNCOES_DO_DONO = ("apagar_dado_de_teste()", "apagar_decisao_de_teste()", "limpar_registro_de_acesso()", "apagar_conta(INTEGER, TEXT)",
+FUNCOES_DO_DONO = ("apagar_dado_de_teste()", "apagar_decisao_de_teste()", "limpar_registro_de_acesso()", "limpar_rascunho_do_complemento()", "apagar_conta(INTEGER, TEXT)",
                    "nomes_a_conferir(INTEGER)", "apagar_dados_do_teste(INTEGER, INTEGER, TEXT, TEXT[])", "nomes_que_ficaram(INTEGER)",
                    "decidir_o_que_ficou(INTEGER, INTEGER, INTEGER, BOOLEAN)", "abrir_aviso_do_teste(INTEGER)", "anotar_aviso_do_teste(INTEGER, DATE, TEXT, TEXT)",
-                   "documentos_parados(TEXT)")
+                   "documentos_parados(TEXT)", "reler_as_telas()")
 
 
 def _url_do_dono(instancia: str) -> str:

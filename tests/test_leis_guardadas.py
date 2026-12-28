@@ -1,6 +1,7 @@
 """O lugar da lei no banco e a conferência da semana (migração 0070, contato/leis_guardadas.py e contato/leis_conferencia.py, 27/12/2026).
 As operações passam pela função do banco, que nos testes entra com o usuário do ar (tests/usuario_do_ar.py): ele não apaga linha."""
 import datetime as dt
+import urllib.error
 
 import pytest
 
@@ -11,6 +12,7 @@ from contato.lambdas import EventoInvalido, compras_banco
 from contato.leis_fontes import LeiLida, Norma
 from tests import test_atualizacao_da_noite as noite
 from tests.test_catalogo_das_normas import _usuario
+from tests.test_recusas_no_banco import dias_antes
 
 HOJE = dt.date(2026, 12, 28)
 LEI_14133 = Norma("lei", 14133, 2021)
@@ -203,3 +205,51 @@ def test_a_lista_das_normas_e_a_dos_assuntos_combinam():
     chaves = [n.chave for n in conferencia.normas_da_lista()]
     assert len(chaves) == len(set(chaves)) >= 40 and all(n.portal in fontes.PORTAIS for n in conferencia.normas_da_lista())
     assert {a["lei"] for artigos in leis_guardadas.assuntos().values() for a in artigos} <= set(chaves)
+
+
+def _noites_das_leis(con, monkeypatch, normas, portal_da_norma, abre_do_portal, agora):
+    """A conferência de uma noite por chamada, com o relógio de mentira e as marcas no banco pelo usuário do ar, envelhecidas um dia entre as noites."""
+    monkeypatch.setattr(fontes, "ler", lambda norma, leitor: leitor.le(f"https://{portal_da_norma(norma)}/{norma.numero}") and _lida(norma))
+
+    def abre(endereco):
+        agora[0] += 1.0
+        return (404, endereco, b"") if endereco.endswith("robots.txt") and "fora.br" not in endereco else abre_do_portal(endereco)
+
+    def noite_das_leis(n):
+        for l in con.execute("SELECT item, marca FROM item_recusado_pelo_portal WHERE fila = %s AND marca IS NOT NULL", (recusas_no_banco.LEIS,)).fetchall() if n else ():
+            con.execute("UPDATE item_recusado_pelo_portal SET marca = %s WHERE fila = %s AND item = %s", (dias_antes(l["marca"], 1), recusas_no_banco.LEIS, l["item"]))
+        leitor = fontes.Leitor(abre=abre, dorme=lambda s: agora.__setitem__(0, agora[0] + s), relogio=lambda: agora[0])
+        return conferencia.conferir(_pedir(con), HOJE + dt.timedelta(days=n), leitor=leitor, normas=normas, relogio=lambda: agora[0])
+    return noite_das_leis
+
+
+@pytest.mark.parametrize("como", ["sem resposta", "verificação de robô"])
+def test_o_portal_fora_do_ar_nao_segura_os_outros_e_avisa_na_segunda_noite(con, monkeypatch, como):
+    """Até 28/12/2026 cada norma do portal parado gastava 60 segundos, a noite acabava antes das outras, e o portal que nunca respondeu não saía em aviso nenhum."""
+    agora, fora = [0.0], [Norma("lei", n, 2001) for n in range(1, 10)]
+
+    def abre(endereco):
+        if "fora.br" in endereco and como == "sem resposta":
+            agora[0] += 59.0
+            raise urllib.error.URLError("timed out")
+        return (404 if endereco.endswith("robots.txt") else 200), endereco, b"<div class='g-recaptcha'></div>" if "fora.br" in endereco else b"ok"
+    noite_das_leis = _noites_das_leis(con, monkeypatch, [*fora, LEI_10098, LEI_14133], lambda norma: "fora.br" if norma in fora else "bom.br", abre, agora)
+    r = noite_das_leis(0)
+    assert r["entraram"] == ["Lei 10.098/2000", "Lei 14.133/2021"] and len(r["falhas"]) == 1 and r["aviso"] == []
+    r = noite_das_leis(1)
+    assert len(r["aviso"]) == 1 and "portal fora.br" in r["aviso"][0]
+    assert [len(noite_das_leis(n)["aviso"]) for n in range(2, 8)] == [0] * 6            # e não repete toda noite
+
+
+def test_uma_pagina_que_nunca_responde_nao_segura_as_outras_do_mesmo_portal(con, monkeypatch):
+    agora, parada = [0.0], Norma("lei", 1, 2001)
+
+    def abre(endereco):
+        if endereco.endswith("/1"):
+            agora[0] += 59.0
+            raise TimeoutError("timed out")
+        return (404 if endereco.endswith("robots.txt") else 200), endereco, b"ok"
+    noite_das_leis = _noites_das_leis(con, monkeypatch, [parada, LEI_10098, LEI_14133], lambda norma: "fora.br", abre, agora)
+    primeira, segunda = noite_das_leis(0), noite_das_leis(1)
+    assert sorted(primeira["entraram"] + segunda["entraram"]) == ["Lei 10.098/2000", "Lei 14.133/2021"]
+    assert primeira["aviso"] == [] and not any("portal fora.br" in a for a in segunda["aviso"])      # o portal que entregou alguma página não é o que caiu
