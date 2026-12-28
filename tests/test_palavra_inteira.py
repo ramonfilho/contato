@@ -1,0 +1,63 @@
+"""A regra da palavra inteira, que as duas buscas do sistema de compras usam (contato/palavra_inteira.py, 27/12/2026)."""
+import pytest
+
+from contato.palavra_inteira import em_ordem, mesma, parecida, que_contam
+
+# os oito que o Ramon escreveu e os dez do Catálogo Federal em que a conta antiga, dos pedaços de três letras, dava 0,6 ou mais
+PARES = [("poste", "postal"), ("bota", "botão"), ("carta", "cartão"), ("cabo", "cabelo"), ("pena", "penal"), ("luva", "luminária"),
+         ("cabo", "cabeça"), ("capa", "capacete"), ("porta", "portal"), ("papel", "papelão"), ("rolo", "rolamento"), ("caixa", "caixilho"), ("ponte", "ponteira"),
+         ("leite", "leitora"), ("guia", "guindaste"), ("colete", "coletor")]
+PLURAIS = {"postal": "postais", "botão": "botões", "cartão": "cartões", "penal": "penais", "portal": "portais", "papel": "papéis", "papelão": "papelões", "coletor": "coletores"}
+
+
+def _plural(palavra):
+    return PLURAIS.get(palavra, palavra + "s")
+
+
+@pytest.mark.parametrize("uma, outra", PARES + [(b, a) for a, b in PARES])
+def test_a_palavra_que_engana_nao_aparece_nos_dois_sentidos(uma, outra):
+    linhas = [f"Aquisição de {_plural(outra)}", f"SERVIÇO DE {outra.upper()} E OUTROS", f"Aquisição de {_plural(uma)}", f"Compra de {uma} para a escola"]
+    assert mesma(uma, outra) == 0
+    assert em_ordem(uma, linhas) == linhas[2:]
+    assert em_ordem(_plural(uma), linhas) == linhas[2:]
+
+
+@pytest.mark.parametrize("uma, outra", [("maca", "maçã"), ("coco", "cocô")])
+def test_quando_so_o_acento_muda_a_digitada_vem_na_frente(uma, outra):
+    linhas = [f"Compra de {outra}s", f"Compra de {uma}s"]
+    assert em_ordem(uma, linhas) == [linhas[1], linhas[0]] and em_ordem(outra, linhas) == linhas
+
+
+@pytest.mark.parametrize("singular, plural", [("poste", "postes"), ("pão", "pães"), ("fuzil", "fuzis"), ("gás", "gases"), ("luz", "luzes"), ("lençol", "lençóis"), ("fusível", "fusíveis"),
+                                             ("mês", "meses"), ("extintor", "extintores"), ("item", "itens"), ("base", "bases"), ("anel", "anéis"), ("cartao", "cartões")])
+def test_o_plural_e_a_mesma_palavra(singular, plural):
+    assert mesma(singular, plural) and mesma(plural, singular)
+
+
+@pytest.mark.parametrize("errado, certo", [("posti", "Poste de concreto"), ("concretto", "Poste de concreto"), ("seringa descartavel", "Seringas descartáveis de 5 ml"),
+                                          ("seringga", "Seringa"), ("cadera", "Cadeiras giratórias"), ("posti de concretto", "POSTES DE CONCRETO")])
+def test_o_erro_de_digitacao_continua_achando(errado, certo):
+    assert em_ordem(errado, ["Serviço postal", certo, "Luminária"]) == [certo]
+
+
+def test_a_parecida_nao_aparece_quando_outro_lugar_da_pagina_tem_a_inteira():
+    assert em_ordem("posti", ["Poste"]) == ["Poste"] and em_ordem("posti", ["Poste"], achadas=["posti"]) == []
+    assert not parecida("poste", "postal")
+
+
+def test_quem_tem_todas_as_palavras_vem_antes_e_so_a_palavra_comum_nao_basta():
+    comuns = [f"Concreto usinado, trecho {n}" for n in range(8)]
+    linhas = [*comuns, "Poste metálico", "Concreto em volta do poste", "Postes de concreto armado"]
+    assert que_contam("poste DE concreto") == ["poste", "concreto"]
+    assert em_ordem("poste DE concreto", linhas) == ["Postes de concreto armado", "Concreto em volta do poste", "Poste metálico"]
+    assert em_ordem("poste de concreto", comuns) == comuns, "sem nada melhor, a página mostra o que há"
+
+
+def test_a_linha_que_veio_pelo_sentido_fica_no_fim():
+    linhas = [{"nome": "Aparelho de refrigeração", "sentido": True}, {"nome": "Condicionador de cabelo", "sentido": False}, {"nome": "Ar condicionado", "sentido": False}]
+    achadas = em_ordem("ar condicionado", linhas, lambda l: l["nome"], fica=lambda l: l["sentido"])
+    assert [l["nome"] for l in achadas] == ["Ar condicionado", "Aparelho de refrigeração"]
+
+
+def test_texto_sem_palavra_nao_muda_nada():
+    assert em_ordem("...", ["a", "b"]) == ["a", "b"] and em_ordem("poste", []) == [] and em_ordem("poste", [None, "poste"], lambda t: t) == ["poste"]

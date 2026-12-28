@@ -42,6 +42,8 @@ REGISTROS = ("/aws/lambda/carga-mapa-compras-tela", "/aws/lambda/carga-mapa-comp
 MEU_REGISTRO = "/aws/lambda/carga-mapa-compras-copia"
 # o que a página pergunta sozinha, com a pessoa já usando o que está na tela
 POR_TRAS = frozenset({"conferir", "nomes", "relacoes", "de_fora", "outros_orgaos"})
+# o mesmo, só nesta página: o que o modelo respondeu, as medidas que mexem no preço e a linha do plano chegam depois que ela abriu. No Novo pedido, "linha" é a pessoa que pede, e espera
+SOZINHA = {"/completar": frozenset({"modelo", "medidas", "linha"})}
 SEM_PAGINA = ("/static/", "/no-ar", "/renovar", "/arquivo-que-nao-veio")
 OUTRA = "Outra página"        # a que ainda não tem nome aqui. O endereço dela não vai ao registro, porque pode trazer texto da pessoa
 TELAS = {"/": "Início", "/entrar": "Entrada", "/processos": "Processos de compra", "/pedido": "Novo pedido", "/compras-parecidas": "Compras parecidas",
@@ -57,7 +59,7 @@ BRASILIA = timezone(timedelta(hours=-3))
 
 def anotar(rota: str, acao: str, segundos: float) -> None:
     """A tela chama depois de cada pedido. Só o nome da tela vai ao registro: o texto que a pessoa procurou fica fora."""
-    if segundos > LIMITE_S and acao not in POR_TRAS and not rota.startswith(SEM_PAGINA):
+    if segundos > LIMITE_S and acao not in POR_TRAS and acao not in SOZINHA.get(rota, ()) and not rota.startswith(SEM_PAGINA):
         print(f"{MARCA} {json.dumps({'tela': TELAS.get(rota, OUTRA), 's': round(segundos, 2)}, ensure_ascii=False)}", flush=True)
 
 

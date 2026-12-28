@@ -76,8 +76,10 @@ def documento(compra: dict, pesquisa: dict, quem: str, prefeitura: str) -> dict[
             serie.append([n, i["texto"], p.get("descricao") or "", _origem(p), p.get("empresa") or "", _cnpj(p.get("cnpj") or ""), _dia(p["dia"]), p["fonte"], _dinheiro(p["preco"]), "Sim" if p["usa"] else "Não", motivo])
         for e in i.get("consultadas", ()):
             consultadas.append([n, i["texto"], e["empresa"], _cnpj(e["cnpj"] or ""), _dia(e["pedido_em"]) or "Dia não anotado", _dia(e["respondeu_em"]) or "Não respondeu", _escolha(i, e)])
+    provisorios = [f'{n} ({i["texto"]})' for n, i in enumerate(itens, 1) if i.get("provisorio") and i["unitario"] is not None]      # quem não passou pela tela não tem a marca
     quadros = [
-        ("Objeto e valor estimado", [f'{processo["titulo"]}. {processo["referencia"]}, {processo["secretaria"]}.', f'Valor estimado da compra: {_escrito(_dinheiro(pesquisa["total"]))}.'],
+        ("Objeto e valor estimado", [f'{processo["titulo"]}. {processo["referencia"]}, {processo["secretaria"]}.', f'Valor estimado da compra: {_escrito(_dinheiro(pesquisa["total"]))}.',
+                                     *([f'Preço provisório, porque as compras achadas ainda não foram conferidas: {"item" if len(provisorios) == 1 else "itens"} {", ".join(provisorios)}.'] if provisorios else [])],
          ["Item", "Nome", "Descrição", "Quantidade", "Unidade", "Preços que valem", "Preço de cada um", "Total"], resumo),
         ("Quem fez a pesquisa", [f'{quem}.' + (f" Pesquisa feita em {_escrito(_dia(feita))}." if feita else "")], [], []),
         ("Fontes consultadas", [], ["Fonte", "Preços achados"], [[f, n] for f, n in sorted(fontes.items())]),

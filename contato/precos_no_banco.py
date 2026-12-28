@@ -35,6 +35,8 @@ def empacotar(precos: Iterable[Preco]) -> str:
 
 def gravar(con: db.Conexao, pacote: str) -> dict[str, Any]:
     with db.escrever(con), con.cursor() as cur:
+        # o índice das palavras guarda o que chega numa lista de espera de até 4 MB, e toda procura relê a lista inteira: com ela cheia a compra com 10 itens levou 10 vezes mais. Aqui ela fica em 64 kB
+        cur.execute("SET LOCAL gin_pending_list_limit = 64")
         cur.execute("CREATE TEMP TABLE passagem (id bigint, dia date, orgao text, cidade text, uf text, cnpj text, empresa text, compra text, descricao text, unidade text, "
                     "quantidade real, preco numeric) ON COMMIT DROP")
         with cur.copy("COPY passagem FROM STDIN (FORMAT csv)") as copia:

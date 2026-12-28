@@ -1,0 +1,272 @@
+[
+ {
+  "compra": "18715508000131-1-000022/2024",
+  "dado": "prazo",
+  "de": "20 dias corridos",
+  "para": "30 dias corridos",
+  "vai_trocar": true,
+  "frase": "Prazo de entrega: O prazo de entrega dos bens é de 20 (vinte) dias corridos, contados a partir da ordem de fornecimento, em remessa única.",
+  "escrito": "20 (vinte) dias corridos"
+ },
+ {
+  "compra": "18715508000131-1-000213/2024",
+  "dado": "prazo",
+  "de": "10 dias úteis",
+  "para": "15 dias úteis",
+  "vai_trocar": true,
+  "frase": "3.10 Os produtos deverão ser entregues, no prazo máximo de até 10 (dez) dias úteis, contados da data de recebimento da Nota de Empenho, Autorização de Fornecimento ou instrumento equivalente.",
+  "escrito": "10 (dez) dias úteis"
+ },
+ {
+  "compra": "18715508000131-1-000209/2024",
+  "dado": "prazo",
+  "de": "60 dias corridos",
+  "para": "45 dias corridos",
+  "vai_trocar": true,
+  "frase": "A entrega deverá ocorrer em até 60 (sessenta) dias corridos, a contar da data de recebimento da nota de empenho, autorização de fornecimento ou instrumento equivalente.",
+  "escrito": "60 (sessenta) dias corridos"
+ },
+ {
+  "compra": "18715508000131-1-000173/2025",
+  "dado": "prazo",
+  "de": "15 dias corridos",
+  "para": "20 dias corridos",
+  "vai_trocar": true,
+  "frase": "O prazo máximo para entrega, após o recebimento da OS, será de 15 (quinze) dias corridos, sendo de responsabilidade exclusiva da contratada os custos com frete e transporte até o destino definido pela contratante",
+  "escrito": "15 (quinze) dias corridos"
+ },
+ {
+  "compra": "18715508000131-1-000024/2026",
+  "dado": "prazo",
+  "de": "30 dias úteis",
+  "para": "40 dias úteis",
+  "vai_trocar": true,
+  "frase": "16.3 Os serviços deverão ser prestados em até 30 (trinta) dias úteis após emissão da Autorização de Fornecimento:",
+  "escrito": "30 (trinta) dias úteis"
+ },
+ {
+  "compra": "18715508000131-1-000195/2026",
+  "dado": "pagamento",
+  "de": "30 dias corridos",
+  "para": "20 dias corridos",
+  "vai_trocar": true,
+  "frase": "O pagamento será efetuado em até 30 (trinta) dias corridos após a apresentação da Nota Fiscal e dos demais documentos exigidos, condicionado ao recebimento deﬁnitivo do objeto, à conferência e ao ateste pelo servidor responsável, mediante crédito em conta bancária indicada pela CONTRATADA.",
+  "escrito": "30 (trinta) dias corridos"
+ },
+ {
+  "compra": "18715508000131-1-000181/2024",
+  "dado": "pagamento",
+  "de": "10 dias úteis",
+  "para": "15 dias úteis",
+  "vai_trocar": true,
+  "frase": "6.14 O pagamento será efetuado no prazo de até 10 (dez) dias úteis contados da finalização da liquidação da despesa, conforme seção anterior.",
+  "escrito": "10 (dez) dias úteis"
+ },
+ {
+  "compra": "18715508000131-1-000202/2025",
+  "dado": "pagamento",
+  "de": "20 dias úteis",
+  "para": "30 dias úteis",
+  "vai_trocar": true,
+  "frase": "O pagamento decorrente da concretização do objeto será efetuado no prazo de até 20 (vinte) dias úteis contados da data de finalização da liquidação da Nota Fiscal.",
+  "escrito": "20 (vinte) dias úteis"
+ },
+ {
+  "compra": "18715508000131-1-000016/2023",
+  "dado": "vigencia",
+  "de": "24 meses",
+  "para": "36 meses",
+  "vai_trocar": true,
+  "frase": "Esta locação de imóvel terá vigência por 24 (vinte e quatro) meses, contados da data de assinatura do contrato.",
+  "escrito": "24 (vinte e quatro) meses"
+ },
+ {
+  "compra": "18715508000131-1-000125/2026",
+  "dado": "vigencia",
+  "de": "12 meses",
+  "para": "24 meses",
+  "vai_trocar": true,
+  "frase": "O prazo de vigência do Contrato Administrativo decorrente deste Termo de Referência será de 12 (doze) meses, contados da data de sua assinatura.",
+  "escrito": "12 (doze) meses"
+ },
+ {
+  "compra": "18715508000131-1-000109/2025",
+  "dado": "troca",
+  "de": "24 horas",
+  "para": "48 horas",
+  "vai_trocar": true,
+  "frase": "Os itens recusados deverão ser substituídos no prazo máximo de 24 (vinte e quatro) horas, a contar da",
+  "escrito": "24 (vinte e quatro) horas"
+ },
+ {
+  "compra": "18715508000131-1-000208/2026",
+  "dado": "troca",
+  "de": "5 dias úteis",
+  "para": "3 dias úteis",
+  "vai_trocar": true,
+  "frase": "8.2.2 A CONTRATADA deverá efetuar a troca do(s) item(s), no prazo de 5 (cinco) dias úteis, a contar do recebimento da solicitação.",
+  "escrito": "5 (cinco) dias úteis"
+ },
+ {
+  "compra": "18715508000131-1-000013/2026",
+  "dado": "definitivo",
+  "de": "10 dias úteis",
+  "para": "5 dias úteis",
+  "vai_trocar": true,
+  "frase": "O recebimento definitivo ocorrerá no prazo de 10 (dez) dias úteis, a contar do recebimento da nota fiscal ou instrumento de cobrança equivalente pela Administração, após a verificação da qualidade e quantidade do material e consequente aceitação mediante termo detalhado.",
+  "escrito": "10 (dez) dias úteis"
+ },
+ {
+  "compra": "18715508000131-1-000016/2026",
+  "dado": "definitivo",
+  "de": "3 dias úteis",
+  "para": "5 dias úteis",
+  "vai_trocar": true,
+  "frase": "O prazo para o recebimento definitivo será de até 3 (três) dias úteis, contados a partir do recebimento provisório.",
+  "escrito": "3 (três) dias úteis"
+ },
+ {
+  "compra": "18715508000131-1-000173/2025",
+  "dado": "garantia",
+  "de": "12 meses",
+  "para": "24 meses",
+  "vai_trocar": true,
+  "frase": "Fornecimento de 04 (quatro) impressoras térmicas novas, de primeiro uso, compatíveis com o software SGA, com garantia mínima de 12 (doze) meses.",
+  "escrito": "12 (doze) meses"
+ },
+ {
+  "compra": "18715508000131-1-000094/2026",
+  "dado": "prazo",
+  "de": "10 dias",
+  "para": "15 dias",
+  "vai_trocar": false,
+  "frase": "A empresa contratada deverá apresentar à SEMOBS, no prazo máximo de 10 (dez) dias após a ordem de serviço para o início dos serviços, os seguintes documentos:",
+  "escrito": "10 (dez) dias"
+ },
+ {
+  "compra": "18715508000131-1-000150/2024",
+  "dado": "prazo",
+  "de": "10 dias úteis",
+  "para": "15 dias úteis",
+  "vai_trocar": false,
+  "frase": "Visando assegurar o cumprimento das obrigações assumidas na execução do Contrato Administrativo, a contratada, no prazo de 10 (dez) dias úteis a contar da data de assinatura do contrato, prestará garantia no valor correspondente a 5% (cinco por cento) do valor total do Contrato Administrativo, podendo optar por uma das seguintes modalidades:",
+  "escrito": "10 (dez) dias úteis"
+ },
+ {
+  "compra": "18715508000131-1-000272/2024",
+  "dado": "prazo",
+  "de": "10 anos",
+  "para": "5 anos",
+  "vai_trocar": false,
+  "frase": "Parágrafo único – Decorrido o prazo aludido no caput, caberá à Unidade Prestadora de Serviços a guarda da documentação por período não inferior a 10 anos.",
+  "escrito": "10 anos"
+ },
+ {
+  "compra": "18715508000131-1-000125/2026",
+  "dado": "prazo",
+  "de": "30 dias",
+  "para": "45 dias",
+  "vai_trocar": false,
+  "frase": "O período de incubação, isto é, o intervalo entre a transmissão da infecção e o início das manifestações clínicas, pode variar de 1 a 30 dias, ocorrendo mais frequentemente entre 7 e 14 dias após a exposição a situações de risco.",
+  "escrito": "30 dias"
+ },
+ {
+  "compra": "18715508000131-1-000209/2025",
+  "dado": "prazo",
+  "de": "60 dias",
+  "para": "30 dias",
+  "vai_trocar": false,
+  "frase": "2.3.5.1.1 A oferta regular e qualificada desses serviços contribui diretamente para a redução do tempo entre a suspeita clínica e o início do tratamento, em consonância com a Lei nº 12.732/2012, que estabelece o prazo máximo de 60 dias para o início do tratamento de pacientes com câncer no SUS, após a confirmação do diagnóstico.",
+  "escrito": "60 dias"
+ },
+ {
+  "compra": "18715508000131-1-000144/2026",
+  "dado": "prazo",
+  "de": "2 dias úteis",
+  "para": "5 dias úteis",
+  "vai_trocar": false,
+  "frase": "1.1.6.2 ENTREGA EXTRAORDINÁRIA: Aquela cujo prazo de entrega é de, no máximo, 02 (dois) dias úteis, contados da data de recebimento da requisição de abastecimento;",
+  "escrito": "02 (dois) dias úteis"
+ },
+ {
+  "compra": "18715508000131-1-000173/2024",
+  "dado": "prazo",
+  "de": "5 meses",
+  "para": "3 meses",
+  "vai_trocar": false,
+  "frase": "O prazo mínimo de validade do produto no ato da entrega deverá ser de: 05 (cinco) meses em produto embalagem Pouch sem válvula;",
+  "escrito": "05 (cinco) meses"
+ },
+ {
+  "compra": "18715508000131-1-000010/2025",
+  "dado": "prazo",
+  "de": "2 dias úteis",
+  "para": "5 dias úteis",
+  "vai_trocar": false,
+  "frase": "Para fins de verificação da adequabilidade dos equipamentos em face das exigências descritas neste Termo de Referência, serão solicitados ao(s) arrematante(s) a entrega de prospectos e catálogos, no prazo de 02 (dois) dias úteis contados da data de convocação.",
+  "escrito": "02 (dois) dias úteis"
+ },
+ {
+  "compra": "18715508000131-1-000099/2025",
+  "dado": "prazo",
+  "de": "10 dias úteis",
+  "para": "15 dias úteis",
+  "vai_trocar": false,
+  "frase": "A entrega das amostras deverá ocorrer no prazo de 10 dias úteis após a solicitação da administração, sob pena de desclassificação.",
+  "escrito": "10 dias úteis"
+ },
+ {
+  "compra": "18715508000131-1-000001/2024",
+  "dado": "pagamento",
+  "de": "10 dias úteis",
+  "para": "15 dias úteis",
+  "vai_trocar": false,
+  "frase": "A multa deverá ser recolhida no prazo máximo de 10 (dez) dias úteis, a contar da data do recebimento da notificação, pela CONTRATADA.",
+  "escrito": "10 (dez) dias úteis"
+ },
+ {
+  "compra": "18715508000131-1-000226/2025",
+  "dado": "pagamento",
+  "de": "5 dias úteis",
+  "para": "10 dias úteis",
+  "vai_trocar": false,
+  "frase": "8.2.28 Fornecer, quando solicitado e no prazo máximo de 05 (cinco) dias úteis, os documentos que comprovem o correto e tempestivo pagamento de todos os encargos previdenciários, trabalhistas, fiscais e comerciais decorrentes da execução do objeto deste Termo de Referência.",
+  "escrito": "05 (cinco) dias úteis"
+ },
+ {
+  "compra": "18715508000131-1-000040/2025",
+  "dado": "vigencia",
+  "de": "12 meses",
+  "para": "24 meses",
+  "vai_trocar": false,
+  "frase": "2.7.5 O prazo de vigência da Ata de Registro de Preço ser de até 12 (doze) meses, prorrogável por igual período.",
+  "escrito": "12 (doze) meses"
+ },
+ {
+  "compra": "18715508000131-1-000262/2025",
+  "dado": "vigencia",
+  "de": "2 meses",
+  "para": "3 meses",
+  "vai_trocar": false,
+  "frase": "6.2.1 Será observado q & 18, inciso Ill do caput deste artigo, cuja extinção poderá ocorrer “apenas na próxima dada de aniversário do contrato e não poderá ocorrer em prazo inferior a 02 (dois) meses, contado da referida data”.",
+  "escrito": "02 (dois) meses"
+ },
+ {
+  "compra": "18715508000131-1-000272/2024",
+  "dado": "troca",
+  "de": "30 dias úteis",
+  "para": "15 dias úteis",
+  "vai_trocar": false,
+  "frase": "3.43.8 As contas rejeitadas quanto ao mérito serão objeto de análise pelos Órgãos de Avaliação e Controle da Secretaria Municipal de Saúde, ficando à disposição da CONTRATADA, que terá um prazo máximo de 30 (trinta) dias úteis, a contar do pagamento efetuado para apresentar recurso, que será julgado no prazo máximo de 10 (dez) dias úteis;",
+  "escrito": "30 (trinta) dias úteis"
+ },
+ {
+  "compra": "18715508000131-1-000103/2024",
+  "dado": "garantia",
+  "de": "10 dias",
+  "para": "20 dias",
+  "vai_trocar": false,
+  "frase": "A empresa vencedora, no prazo de 10 (dez) dias após a assinatura do Contrato, prestará garantia no valor correspondente a 5% (cinco por cento) do valor do contrato, conforme disposto no art. 96 da Lei nº",
+  "escrito": "10 (dez) dias"
+ }
+]
