@@ -22,6 +22,7 @@ from contato import (
     avisos_da_compra,
     complemento_do_pedido,
     db,
+    documento_aprovado,
     etapas_da_compra,
     liberacoes_da_compra,
     pesquisa_de_precos,
@@ -212,6 +213,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
         "SELECT EXISTS (SELECT 1 FROM item_do_catalogo_federal WHERE (tipo, codigo) IN (SELECT * FROM unnest(%s::text[], %s::int[])) "
         "AND grupo_nome ~* 'inform[áa]tica|tecnologia da informa|software') AS sim", ([i["tipo"] for i in do_catalogo], [int(i["codigo"]) for i in do_catalogo])).fetchone()["sim"]
     pessoas = _quem_abriu(con, {processo_id: compra})
+    compra["assinaram"] = documento_aprovado.assinaturas(con, usuario_id, processo_id)
     quem_elabora = {tipo: quem_faz(compra["campos"].get(etapa, {}).get("responsavel"), pessoas, compra["processo"]["aberto_por"]) for tipo, etapa in etapas_da_compra.ETAPA_DO_DOCUMENTO.items()}
     # o responsável que a aprovação escreveu aparece na etapa e no documento. O histórico diz o que cada pessoa fez, e ninguém escreveu esse
     das_pessoas = [l for l in compra["campos_gravados"] if l["campo"] != "responsavel" or l["etapa"] not in compra["nome_pela_aprovacao"]]

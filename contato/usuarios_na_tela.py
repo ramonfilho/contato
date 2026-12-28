@@ -24,7 +24,7 @@ FEITO = {"criado": "{} foi cadastrado e já pode entrar com a senha inicial que 
          "bloquear": "O acesso de {} foi bloqueado. Para voltar a entrar, é preciso desbloquear.", "desbloquear": "O acesso de {} foi desbloqueado.",
          "senha": "A senha de {} foi trocada. A antiga não vale mais, e quem estava com ela aberta vai ter de entrar de novo."}
 # A conta apagada não volta e sai da lista, e por isso o aviso não diz o nome nem tem Desfazer. As duas chaves são o que a tela põe no endereço da volta
-APAGADA = {"apagou": "A conta foi apagada. No lugar do nome ficam o cargo e a secretaria, e as compras continuam com o histórico inteiro.",
+APAGADA = {"apagou": "A conta foi apagada. O nome continua nos documentos que a pessoa já assinou. No resto ficam o cargo e a secretaria no lugar dele.",
            "apagou-menos-textos": "A conta foi apagada. O nome continua escrito em algum documento, porque ele tem uma palavra só ou aparece no nome de outra conta. O setor de compras confere os trechos em Nomes que ficaram."}
 PALAVRA_DE_APAGAR, FALTA_A_PALAVRA = "APAGAR", "A conta não foi apagada. Escreva APAGAR no campo para confirmar."
 DESFAZ = {"dar": "tirar", "tirar": "dar", "bloquear": "desbloquear", "desbloquear": "bloquear"}      # o botão Desfazer do aviso: a mudança contrária
@@ -98,7 +98,7 @@ def _mudar(u: dict, base: str, token: str, central: bool, secretarias: list, eu:
             + "".join(f'<button class="br-button secondary small" type="submit" name="muda" value="{valor}">{texto}</button>' for valor, texto in botoes)
             + f'</div></form>{senha}<form method="post" action="{_e(base)}/{USUARIOS}" autocomplete="off" aria-label="Apagar a conta de {_e(u["nome"])}">{escondidos}<input type="hidden" name="muda" value="apagar">'
               f'<div class="br-input"><label for="m{n}-palavra">Para apagar a conta, escreva {PALAVRA_DE_APAGAR}</label><input id="m{n}-palavra" name="palavra" type="text" maxlength="10" autocapitalize="characters" required>'
-              '<p class="ajuda">A conta não volta. O nome, o e-mail e a senha saem do sistema, e as compras ficam com o cargo e a secretaria no lugar do nome.</p></div>'
+              '<p class="ajuda">A conta não volta. O e-mail e a senha saem do sistema. O nome continua nos documentos que a pessoa já assinou, e no resto ficam o cargo e a secretaria no lugar dele.</p></div>'
               '<button class="br-button secondary small" type="submit">Apagar a conta</button></form></div></details>')
 
 

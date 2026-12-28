@@ -129,6 +129,9 @@ def _linhas_do_alto(compra: dict[str, Any], tipo: str, prefeitura: str) -> list[
 def _pessoa(compra: dict[str, Any], etapa: str) -> dict[str, str]:
     """Quem responde pela etapa: o responsável escrito nela ou, sem ele, quem enviou por último. A aprovação escreve o que faltava (compra_em_andamento.andar), e por isso mudar o
     cadastro depois não troca o nome no documento aprovado. O cargo e a matrícula vêm do cadastro."""
+    tipo = {"pedido": "pedido", "pesquisa-de-precos": MAPA}.get(etapa) or etapas.DOCUMENTOS[etapa][0]
+    if (guardada := compra.get("assinaram", {}).get(tipo)) and not e_rascunho(compra, tipo):      # quem assinou, como estava no dia (contato/documento_aprovado.py)
+        return {k: guardada["assina"].get(k) or "" for k in ("nome", "matricula", "cargo")}
     pessoas = compra.get("pessoas", {})
     nome = compra.get("campos", {}).get(etapa, {}).get("responsavel", "")
     enviou = compra["processo"].get("aberto_por") if etapa == "pedido" else etapas.quem_enviou(compra, etapa)
@@ -179,6 +182,14 @@ def e_rascunho(compra: dict[str, Any], tipo: str) -> bool:
         s = etapas.situar(compra)
         return s["etapa"] == "pesquisa-de-precos" and s["momento"] in ("conferir", "corrigir")
     return etapas.estado_do_documento(compra, tipo) in ("nao", "escrevendo", "pronto", "devolvido")
+
+
+def e_aprovado(compra: dict[str, Any], tipo: str) -> bool:
+    """O documento que não muda mais. O pedido fecha com a aprovação do estudo técnico, que é quando os dados dele travam."""
+    if tipo in ("pedido", MAPA):
+        atual = etapas.etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
+        return etapas.ORDEM[atual] > etapas.ORDEM["estudo-tecnico" if tipo == "pedido" else "pesquisa-de-precos"]
+    return etapas.estado_do_documento(compra, tipo) == "aprovado"
 
 
 def _para_assinar(texto: str) -> tuple[str, bool, list[str]]:
