@@ -25,6 +25,7 @@ from contato.lambdas import compras_banco
 from tests.test_compras_para_escolher import DE_FORA, _compra
 from tests.test_fornecedores_do_piloto import ALFA, SAUDE, _contrato, _de_fora
 from tests.test_pedido_pelo_catalogo import BASE, SEGREDO, semear_catalogo
+from tests.test_troca_do_dado import FICHA
 
 CHAVE = "chave-de-teste-0001"
 PASTA = Path(tela.__file__).parent
@@ -154,8 +155,15 @@ def _com_um_estudo_escrito(con):
     dela = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
     compra = chamar("pedido.abrir", {"usuario_id": dela, "secretaria": "saude", "itens": [{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}]})["id"]
     chamar("compras_para_escolher.escolher", {"usuario_id": dela, "processo_id": compra, "tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "cadeira de rodas"})
-    documento = chamar("documento.comecar", {"usuario_id": dela, "processo_id": compra, "tipo": "estudo_tecnico"})
+    do_estudo = {"usuario_id": dela, "processo_id": compra, "tipo": "estudo_tecnico"}
+    documento = chamar("documento.comecar", do_estudo)
+    chamar("documento.guardar_ficha", {"usuario_id": dela, "documento_id": documento["documento_id"], "ficha": FICHA})
     redator_de_exemplo.escrever({"usuario_id": dela, "processo_id": compra, **documento}, chamar)
+    # a caixa das frases só existe quando um dado foi corrigido numa parte e outra parte ainda diz o valor de antes
+    for ordem, dias in ((1, 15), (2, 15), (1, 20)):
+        sobre = next(p["id"] for p in chamar("documento.ler", do_estudo)["partes"] if p["ordem"] == ordem)
+        r = chamar("documento.corrigir_parte", {**do_estudo, "ordem": ordem, "texto": f"A entrega será feita em até {dias} dias.", "sobre": sobre})
+    assert r["trocou"] is True, r
     return compra
 
 
@@ -234,7 +242,7 @@ def test_nenhum_campo_escrito_no_codigo_das_telas_ficou_fora_do_percurso(con, mo
         texto = arquivo.read_text(encoding="utf-8")
         no_codigo |= {re.sub(r"\{n\}$", "n", nome) for nome in re.findall(r'<(?:input|textarea|select|button)\b[^>]*?\bname="([^"]+)"', texto)}
         no_codigo |= set(re.findall(r'_campo_select\("[^"]+", "([^"]+)"', texto))
-    assert no_codigo - achados - {"{nome}", "{k}", "{_e(k)}", "{c}"} - {"volta"} == set()    # os quatro são moldes, e os nomes que eles recebem estão no percurso
+    assert no_codigo - achados - {"{nome}", "{k}", "{_e(k)}", "{c}", "{id_}", "v{v["} - {"volta"} == set()    # os seis são moldes, e os nomes que eles recebem estão no percurso
     # volta é a página em que a pessoa estava quando a sessão acabou. Ninguém a escreve, e quem a confere é tests/test_pacote_de_interface.py
 
 

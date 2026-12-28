@@ -5,13 +5,45 @@ from datetime import date
 
 import pytest
 
+from contato import feriados_de_contagem as f
 from contato import regras_do_edital as r
 
+# os dias sem expediente que caem de segunda a sexta, copiados dos decretos publicados pela prefeitura (as fontes estão no alto de contato/feriados_de_contagem.py)
+DOS_DECRETOS = {2023: "20/02 21/02 22/02 31/03 06/04 07/04 21/04 01/05 08/06 30/08 07/09 12/10 02/11 15/11 20/11 25/12",
+                2024: "01/01 12/02 13/02 14/02 22/03 28/03 29/03 01/05 30/05 31/05 30/08 28/10 15/11 20/11 24/12 25/12 31/12",
+                2025: "01/01 03/03 04/03 05/03 11/04 17/04 18/04 21/04 01/05 19/06 20/06 28/10 20/11 24/12 25/12 31/12",
+                2026: "01/01 02/01 16/02 17/02 18/02 27/03 02/04 03/04 20/04 21/04 01/05 04/06 05/06 07/09 12/10 30/10 02/11 20/11 24/12 25/12 31/12"}
 
-@pytest.mark.parametrize("dia, util", [(date(2027, 1, 1), False), (date(2026, 12, 24), False), (date(2026, 12, 28), True), (date(2027, 2, 9), False), (date(2027, 3, 26), False),
-                                       (date(2027, 5, 27), False), (date(2027, 4, 21), False), (date(2027, 8, 30), False), (date(2027, 1, 4), True), (date(2027, 1, 9), False)])
-def test_dia_util(dia, util):
-    assert r.e_dia_util(dia) is util
+
+def dias(ano, escritos):
+    return {date(ano, int(d[3:]), int(d[:2])) for d in escritos.split()}
+
+
+def de_semana(dias_do_ano):
+    return {d for d in dias_do_ano if d.weekday() < 5}
+
+
+@pytest.mark.parametrize("ano", DOS_DECRETOS)
+def test_a_regra_sem_o_decreto_do_ano_ja_cobria_todos_os_dias_dos_quatro_decretos(ano):
+    """Em 2027 ainda não há decreto. O que a regra teria dito nos anos em que ele existe mostra que ela não deixa passar nenhum dia, e que nada do que ela dá como certo faltou neles."""
+    certos, duvida = f.pela_regra(ano)
+    assert dias(ano, DOS_DECRETOS[ano]) <= {*certos, *duvida} and de_semana(certos) <= dias(ano, DOS_DECRETOS[ano])
+
+
+def test_2026_e_o_decreto_e_2027_e_a_lista_conferida():
+    assert de_semana(f.sem_expediente(2026)[0]) == dias(2026, DOS_DECRETOS[2026]) and f.sem_expediente(2026)[1] == {}
+    certos, duvida = f.sem_expediente(2027)
+    assert de_semana(certos) == dias(2027, "01/01 08/02 09/02 10/02 19/03 25/03 26/03 21/04 27/05 30/08 07/09 12/10 02/11 15/11 24/12 31/12")
+    assert certos[date(2027, 3, 19)] == "Jubileu de Nossa Senhora das Dores" and set(duvida) == dias(2027, "28/05 06/09 11/10 28/10 29/10 01/11")
+    assert r.e_dia_util(date(2027, 12, 8)) and r.e_dia_util(date(2027, 1, 4)) and not r.e_dia_util(date(2027, 1, 9))          # 08/12 deixou de ser feriado em 2018
+
+
+def test_o_dia_em_duvida_nunca_encurta_o_prazo_das_propostas_nem_o_da_impugnacao():
+    # a emenda de 06/09/2027 só o decreto do ano decide. Ela não conta para a disputa, e conta para o limite da impugnação
+    c = r.calendario(date(2027, 8, 23), r.BENS)
+    assert (c.publicacao, c.disputa, c.limite_da_impugnacao) == (date(2027, 8, 24), date(2027, 9, 9), date(2027, 9, 3))
+    # o feriado municipal da sexta antes da Paixão, 19/03/2027, não conta e não recebe disputa
+    assert r.calendario(date(2027, 3, 8), r.BENS).disputa == date(2027, 3, 23)
 
 
 def test_a_data_do_edital_da_racao_sai_igual_a_da_prefeitura():
@@ -30,7 +62,7 @@ def test_o_prazo_inteiro_cabe_antes_da_disputa(natureza, dias):
 def test_o_limite_da_micro_empresa_muda_em_2027():
     assert r.limite_da_micro_empresa(date(2026, 12, 30))[0] == 80_000
     valor, fonte, do_ano = r.limite_da_micro_empresa(date(2027, 1, 4))
-    assert valor == 130_984.20 and "238/2026" in fonte and "12.807/2025" in fonte and do_ano is False      # o decreto de 2027 ainda não entrou na lista
+    assert valor == 137_638.20 and "238/2026" in fonte and "art. 182" in fonte and do_ano is False      # o ato de 2027 ainda não entrou na lista, e vale o valor corrigido pelo índice da lei
 
 
 def test_a_participacao_sai_do_valor_de_cada_item():
@@ -40,7 +72,7 @@ def test_a_participacao_sai_do_valor_de_cada_item():
     assert [p.regime for p in de_2027] == ["exclusivo", "cota", "ampla", "sem_valor"] and de_2027[1].reservada == 250
     assert [p.regime for p in r.participacao(itens[:3], r.SERVICO, date(2027, 1, 5))] == ["exclusivo", "ampla", "ampla"]
     linhas = [t for _, t in r.linhas_da_participacao(de_2027, date(2027, 1, 5))]
-    assert linhas[0].startswith("Para o item 1, de valor até R$ 130.984,20, somente") and "[FALTA: o preço estimado de cada item]" in linhas[-1]
+    assert linhas[0].startswith("Para o item 1, de valor até o limite da lei, somente") and "[FALTA: o preço estimado de cada item]" in linhas[-1]
 
 
 def test_o_intervalo_dos_lances():

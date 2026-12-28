@@ -953,10 +953,10 @@ tabelas_conferidas = ["compras-piloto.compra_publicada_do_processo", "compras-pi
 [[tabela]]
 banco = "compras-piloto"
 nome = "documento_do_processo"
-para_que = "Cada versão dos documentos que o sistema escreve para uma compra: estudo técnico, termo de referência, requisição, edital e minuta do contrato."
+para_que = "Cada versão dos documentos que o sistema escreve para uma compra: estudo técnico, termo de referência, requisição, edital e minuta do contrato. As colunas vez_de e vez_ate (migração 0059) dizem que rodada do redator escreve agora e até quando, para duas não escreverem o mesmo documento."
 grava = ["sisc"]
 le = ["sisc"]
-codigo = ["contato/documentos_do_processo.py", "contato/compra_em_andamento.py"]
+codigo = ["contato/documentos_do_processo.py", "contato/compra_em_andamento.py", "contato/lambdas/redator.py"]
 por_que_nova = "documento_da_compra e texto_do_documento_da_compra guardam arquivo já publicado no Portal, com a chave da compra publicada. O documento que está sendo escrito é do processo, tem versão e hora de começo e de fim, e ainda não foi publicado."
 tabelas_conferidas = ["compras-piloto.documento_da_compra", "compras-piloto.texto_do_documento_da_compra", "compras-piloto.modelo_de_documento"]
 

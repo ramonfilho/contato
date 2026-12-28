@@ -166,7 +166,9 @@ def test_o_pedido_aberto_diz_o_numero_e_leva_a_ele_so_para_quem_o_ve(fonte):
     _, central = entrar(fonte, "central@teste.invalid", CHAVE)
     _, saude = entrar(fonte, "saude@teste.invalid", CHAVE)
     destino = _pede(fonte, central, secretaria="educacao")["headers"]["location"]
-    numero = int(re.fullmatch(BASE + r"/compra\?processo=(\d+)&feito=aberta", destino)[1])
+    numero = int(re.fullmatch(BASE + r"/completar\?processo=(\d+)&feito=aberta", destino)[1])       # antes da compra, os dados que completam o pedido
+    aberta = abrir(fonte, "/completar", central, f"processo={numero}&feito=aberta")["body"]
+    assert "Complete o pedido" in aberta and f'data-ui-aviso="certo" role="status" data-tira="feito"><span>Pedido {re.search(r"PED-[0-9]{4}-[0-9A-F]{6}", aberta)[0]} aberto.' in aberta
     corpo = abrir(fonte, "/compra", central, f"processo={numero}&feito=aberta")["body"]
     referencia = re.search(r"PED-\d{4}-[0-9A-F]{6}", corpo)[0]
     assert f'data-ui-aviso="certo" role="status" data-tira="feito"><span>Pedido {referencia} aberto.</span>' in corpo

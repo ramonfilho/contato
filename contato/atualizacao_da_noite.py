@@ -66,7 +66,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from carga_mapa import recusa_do_portal
+from carga_mapa import recusa_do_portal, rodada
 from contato import classificador_das_decisoes as classificador
 from contato import decisoes_atualizacao as da
 from contato import decisoes_doc_tce_mg as doc
@@ -335,7 +335,10 @@ def _aviso_das_edicoes_sem_leitura(faltam: dict[int, str], textos: dict) -> str:
 def classifica_e_grava(pedir: Pedir, novas: list[dict], chave: str, modo: str, **kwargs) -> tuple[dict, dict | None, list[dict]]:
     """O caminho de toda decisão nova depois da regra: a classificação e a gravação. Devolve o relatório de cada uma e as linhas que foram
     ao banco. A prova com gravação (contato/prova_do_par.py --grava) passa por aqui, para provar o mesmo código da noite."""
-    c = classificador.classifica(novas, chave, TETO_DE_DECISOES_DO_PAR, modo=modo, **kwargs)
+    try:
+        c = classificador.classifica(novas, chave, TETO_DE_DECISOES_DO_PAR, modo=modo, **kwargs)
+    finally:       # o que foi pago vai ao banco mesmo quando a classificação para no meio
+        rodada.gravar_chamadas(lambda evento: pedir(evento["op"], {"linhas": evento["linhas"]}), "leitura_da_noite")
     classificacao = {"modo": modo, **{k: c[k] for k in ("pela_regra", "lidas_pelo_par", "chamadas", "classificadas",
                                                         "sem_classe", "aguardando", "motivos", "custo_usd")}}
     linhas = da.para_gravar(c["linhas"])

@@ -18,6 +18,7 @@ from contato import (
     etapas_da_compra,
     regras_da_publicacao,
     regras_do_edital,
+    troca_do_dado,
 )
 from contato.compra_em_andamento import CAMPOS_DO_FIM, TAMANHO_DOS_CAMPOS, CompraInvalida
 from contato.liberacoes_da_compra import hoje
@@ -88,7 +89,7 @@ def deixar_pronta(con: db.Conexao, usuario_id: int, processo_id: int, *, campos:
 
         def gravar(de: list[dict[str, Any]], para: list[dict[str, Any]]) -> list[int]:
             """O número da linha em que cada parte ficou. A que não mudou continua na dela."""
-            return [d["id"] if (d["texto"] or None, d["quadros"]) == (p["texto"], p["quadros"]) else documentos_do_processo._inserir(a, processo_id, p["documento_id"], usuario_id, p["por"], p)
+            return [d["id"] if (d["texto"] or None, d["quadros"]) == (p["texto"], p["quadros"]) else troca_do_dado.inserir_parte(a, processo_id, p["documento_id"], usuario_id, p["por"], p)
                     for d, p in zip(de, para, strict=True)]
 
         if APROVADA not in antes:

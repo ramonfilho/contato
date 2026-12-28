@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from contato import acesso_do_piloto, compra_em_andamento, db, documentos_do_processo
+from contato import acesso_do_piloto, compra_em_andamento, db, documentos_do_processo, troca_do_dado
 from contato.compra_em_andamento import CompraInvalida
 from contato.requisicao_da_compra import NOME, partes
 
@@ -27,7 +27,7 @@ def montar_em(a: db.Conexao, usuario_id: int, processo_id: int, cadastro: dict[s
         atual = antes.get(nova["ordem"])
         if atual and atual["estado"] == "pronta" and (atual["por"] == "pessoa" or (atual["texto"], atual["quadros"]) == (nova["texto"], nova["quadros"])):
             continue
-        documentos_do_processo._inserir(a, processo_id, documento_id, usuario_id, "sistema", {**nova, "estado": "pronta"})
+        troca_do_dado.inserir_parte(a, processo_id, documento_id, usuario_id, "sistema", {**nova, "estado": "pronta"})
     a.execute("UPDATE documento_do_processo SET redator = %s, terminou_em = COALESCE(terminou_em, %s) WHERE id = %s", (NOME, agora, documento_id))
     return documento_id
 

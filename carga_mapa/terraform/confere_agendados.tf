@@ -71,6 +71,20 @@ data "aws_iam_policy_document" "confere_agendados" {
     resources = ["arn:aws:airflow-serverless:${var.regiao}:${local.conta}:workflow/${var.prefixo}-*"]
   }
 
+  # Sem decifrar: esta função não tem permissão na chave do cofre, e só o dia da troca interessa.
+  statement {
+    sid       = "LeODiaDaTrocaDaChaveDoModelo"
+    actions   = ["ssm:GetParameter"]
+    resources = local.chave_e_credito
+  }
+
+  # O nome do aviso já mandado fica no grupo do redator, para as duas funções não mandarem o mesmo (contato/gasto_da_chave.py).
+  statement {
+    sid       = "MarcaOAvisoDoCredito"
+    actions   = ["logs:CreateLogStream"]
+    resources = ["${aws_cloudwatch_log_group.compras_redator.arn}:*"]
+  }
+
   statement {
     sid       = "MandaOEmail"
     actions   = ["sns:Publish"]
@@ -112,6 +126,9 @@ resource "aws_lambda_function" "confere_agendados" {
       CONTATO_INSTANCIA                 = "compras"
       CONTATO_TOPICO_DO_ALERTA          = aws_sns_topic.alerta.arn
       CONTATO_FUNCAO_DO_BANCO_DO_PILOTO = local.nome_compras_banco
+      # o nome do parâmetro da chave da Anthropic, nunca o valor: a função só lê o dia em que ele foi trocado (contato/gasto_da_chave.py)
+      CONTATO_PARAMETRO_DA_CHAVE_DO_MODELO = local.chave_do_redator
+      CONTATO_GRUPO_DOS_AVISOS             = aws_cloudwatch_log_group.compras_redator.name
     }
   }
 

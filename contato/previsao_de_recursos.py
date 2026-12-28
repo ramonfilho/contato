@@ -47,7 +47,10 @@ def por_ano(total: Decimal, meses: int, hoje: date) -> list[tuple[int, int, Deci
 
 
 def _da_dotacao(dotacao: Any) -> list[str] | None:
-    """As quatro colunas do formulário: a unidade, o projeto ou atividade, o elemento e a fonte. A dotação do pedido já vem separada, e a do termo é um código só."""
+    """As quatro colunas do formulário: a unidade, o projeto ou atividade, o elemento e a fonte. A dotação do pedido já vem separada. A do termo, e a que a pessoa digitou no Complete o
+    pedido, é um código só."""
+    if isinstance(dotacao, Mapping) and not any(dotacao.get(k) for k in ("unidade", "acao", "natureza", "fonte")):
+        dotacao = dotacao.get("codigo") or ""
     if isinstance(dotacao, Mapping):
         acao = " ".join(str(dotacao[k]) for k in ("acao", "nome_da_acao") if dotacao.get(k))
         return [str(dotacao.get("unidade") or ""), acao, str(dotacao.get("natureza") or ""), str(dotacao.get("fonte") or "")]

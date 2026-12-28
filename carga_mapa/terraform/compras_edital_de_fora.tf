@@ -55,6 +55,12 @@ data "aws_iam_policy_document" "compras_edital_de_fora" {
     actions   = ["lambda:InvokeFunction"]
     resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${var.funcao_banco}"]
   }
+  # Cada pergunta ao modelo vira uma linha em chamada_de_ia, no banco de compras (carga_mapa/rodada.py, gravar_chamadas).
+  statement {
+    sid       = "GravaOCustoDoModelo"
+    actions   = ["lambda:InvokeFunction"]
+    resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_banco_da_tela}"]
+  }
   # O arquivo da busca (contato/indice_de_fora.py), que a tarefa indice_de_fora do fluxo das 06:00 monta: só leitura.
   statement {
     sid       = "LeOArquivoDaBusca"
@@ -130,6 +136,7 @@ resource "aws_lambda_function" "compras_edital_de_fora" {
       CONTATO_ENTREGA_BALDE_DO_INDICE = var.busca_de_fora_no_arquivo ? aws_s3_bucket.dados.bucket : ""
       # o nome do parâmetro da chave do juiz, nunca o valor
       CONTATO_ENTREGA_PARAMETRO_DO_JUIZ = var.leitura_do_modelo_parametro_da_chave
+      CONTATO_ENTREGA_FUNCAO_DO_CUSTO   = local.nome_compras_banco_da_tela
     }
   }
 

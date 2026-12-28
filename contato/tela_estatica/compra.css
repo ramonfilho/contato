@@ -211,6 +211,16 @@ div[data-muda]{display:contents}html:has([data-prepara]){overflow-anchor:none}
 .fim-da-pagina{margin-top:16px}
 @media print{.etapas,.fita,.barra-da-leitura,.indice,.ferramentas,.fim-do-documento{display:none}}
 
+/* o dado que mudou: cada frase com a escolha dela, e o valor de antes marcado */
+#o-dado-mudou{scroll-margin-top:144px}
+fieldset.dado-a-trocar{border:0;padding:0;margin:8px 0 0;min-width:0}
+.dado-a-trocar legend{padding:0;margin:0 0 4px;max-width:100%}
+.dado-a-trocar~p{margin:10px 0 0}
+.br-message .trecho{margin:8px 0 0}
+.trecho.br-checkbox{display:grid;grid-template-columns:20px minmax(0,1fr);gap:0 10px;align-items:start}
+.trecho input{width:20px;height:20px;margin:2px 0 0;accent-color:var(--bring-primary)}
+.trecho mark{background:#FFD966;color:inherit;font-weight:600;padding:1px 3px;border-radius:4px}
+
 /* o que a pessoa aprova, na tela Usuários */
 fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padding:10px 16px 12px;margin:0 0 10px;min-width:0;display:flex;gap:8px 22px;flex-wrap:wrap}
 .o-que-aprova legend{font-weight:600;padding:0 6px}
@@ -229,6 +239,40 @@ fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padd
 @media(min-width:761px){.da-compra:has(.fita) :is(a,button,summary,input,select,textarea,label){scroll-margin-top:140px}}
 html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 @media(max-width:760px){html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:172px}}
+/* complete o pedido: um cartão por assunto, com a origem da sugestão embaixo do título */
+.filtros.completar{grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));align-items:stretch}
+/* as caixas da mesma linha têm a mesma altura: sem isto ficava um vão acima do quadro dos tamanhos */
+.filtros.completar>fieldset{align-content:start}
+.lugar-do-aviso:not(:empty){min-height:60px;margin-bottom:12px}
+.lugar-do-aviso .ui-avisos{position:static;width:auto;max-width:40rem}
+.filtros.completar>fieldset{border:1px solid var(--bring-soft);border-radius:12px;padding:12px 16px 16px;margin:0;min-width:0;display:grid;gap:10px}
+.filtros.completar legend{font-weight:600;padding:0 6px}
+.filtros.completar>.explica,.filtros.completar>.acoes{grid-column:1/-1;margin:0}
+/* o lugar da frase do pé fica guardado, e o texto que muda ali não mexe no botão */
+.filtros.completar{overflow-anchor:none}
+/* a linha do plano que falta confirmar: um quadro só, da largura da página */
+.da-compra #linha-do-plano{margin-bottom:16px;scroll-margin-top:140px}
+#linha-do-plano .filtros{border:0;padding:0;margin:0;background:none}#linha-do-plano fieldset{grid-column:1/-1}
+.completar:is([data-perguntar],[data-medidas],[data-medidas-da-compra])>[data-estado]{min-height:3em}
+@media(max-width:760px){.completar:is([data-perguntar],[data-medidas])>[data-estado]{min-height:7.5em}}
+.completar .abre{border:0;background:none;padding:4px 0;font:inherit;color:var(--interactive);text-decoration:underline;cursor:pointer}
+.filtros.completar :is(.br-radio,.br-checkbox){margin:0;display:flex;gap:10px;align-items:flex-start;min-width:0}
+.filtros.completar :is(.br-radio,.br-checkbox) label{flex:1;min-width:0;overflow-wrap:anywhere}
+.filtros.completar :is(.br-radio,.br-checkbox) input{flex:none;width:20px;height:20px;margin:2px 0 0;accent-color:var(--interactive)}
+.filtros.completar .br-select-nativo label{font-size:14px;font-weight:600}
+.filtros.completar .codigo{display:block;font-size:13px;color:#46566a;white-space:nowrap}
+@media(max-width:760px){.filtros.completar #motivo{min-height:216px}.filtros.completar #endereco{min-height:120px}}
+.filtros.completar .enderecos:not([hidden]){display:grid;gap:6px;justify-items:start}
+.filtros.completar .enderecos .br-button{height:auto;min-height:36px;padding:6px 14px;text-align:left;white-space:normal;font-size:14.5px;overflow-wrap:anywhere}
+.filtros.completar table{width:100%;max-width:420px;border-collapse:collapse;table-layout:fixed}
+.filtros.completar th{text-align:left;font-size:14.5px;padding:4px 8px 4px 0}
+.filtros.completar td{padding:3px 8px 3px 0}
+.filtros.completar :is(td input,select){width:100%;min-width:0;min-height:44px;padding:8px 10px;border:1px solid var(--border-color,#888);border-radius:8px;font:inherit;background:#fff}
+/* no Safari, a data ficava colada no alto do campo, e o campo de escolher saía com metade da altura dos outros */
+.filtros.completar .br-select-nativo select{appearance:none;padding-right:34px;background:#fff var(--abre) no-repeat right 8px center;text-overflow:ellipsis}
+.o-que-completa{margin:0;padding:0 0 4px;overflow-wrap:anywhere}
+.o-que-completa dt{font-weight:600;margin-top:10px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.o-que-completa dd{margin:2px 0 0}
 .sem-comparacao{display:flex;gap:.75rem;align-items:flex-start;margin:0;padding:.9rem 1rem;border-left:4px solid var(--bring-primary);background:var(--bring-soft);border-radius:6px;max-width:80ch}
 .sem-comparacao .ic{flex:none;margin-top:.15rem}
 .nota-do-preco{display:block;font-size:14px;font-weight:400;color:var(--bring-muted)}.valor-da-compra .nota-do-preco{display:inline}

@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from contato import etapas_da_compra
+from contato import aviso_de_lentidao, etapas_da_compra
 
 if TYPE_CHECKING:
     from contato import db      # a tela usa só do_pedido, e não paga a carga do banco na partida a frio
@@ -24,7 +24,7 @@ O_QUE = {"entrou": "Entrou", "nao-entrou": "Tentou entrar e não conseguiu", "sa
 PASSOS_DA_COMPRA = ("enviou", "aprovou", "devolveu")
 ENTRADA, SAIDA, OUTRA = "entrada", "saida", "outra"
 # o nome de cada página no registro, e como ele aparece para quem lê. A página nova que não está aqui entra com o próprio endereço, que é nome do sistema
-PAGINAS = {"compras": "Lista de compras", "compra": "Página da compra", "documento": "Documento da compra", "precos": "Pesquisa de preços", "novo-pedido": "Novo pedido",
+PAGINAS = {"compras": "Lista de compras", "compra": "Página da compra", "documento": "Documento da compra", "precos": "Pesquisa de preços", "novo-pedido": "Novo pedido", "completar": "Complete o pedido",
            "liberacoes": "As três liberações", "publicar": "Pronto para publicar",
            "compras-parecidas": "Compras parecidas", "busca": "Busca", "fornecedores": "Fornecedores", "plano-anual": "Plano anual", "usuarios": "Usuários",
            "acessos": "Registro de acesso", "dados-do-teste": "Dados do teste", "custo-de-ia": "Custo de IA", "minha-senha": "Minha senha", "privacidade": "Aviso de privacidade", ENTRADA: "Entrada", SAIDA: "Botão Sair",
@@ -107,7 +107,8 @@ def do_pedido(*, metodo: str, rota: str, consulta: Mapping[str, str], campos: Ma
     tentou_entrar = rota == "/entrar" and metodo == "POST"
     if not tentou_entrar and (usuario_id is None or rota == "/entrar"):
         return None
-    if codigo < 400 and not dito and ("1" in (consulta.get("pedaco"), campos.get("pedaco")) or str(cabecalhos.get("content-type", "")).startswith("application/json")):
+    sozinha = campos.get("acao") in aviso_de_lentidao.SOZINHA.get(rota, ())
+    if codigo < 400 and not dito and (sozinha or "1" in (consulta.get("pedaco"), campos.get("pedaco")) or str(cabecalhos.get("content-type", "")).startswith("application/json")):
         return None
     if tentou_entrar and usuario_id is None:
         usuario_id = dito.get("conta")
