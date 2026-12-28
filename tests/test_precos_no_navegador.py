@@ -106,7 +106,7 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     pg = dela.pg
     # 1. a lista, a partir da página da compra
     pg.goto(f"{site.raiz}/compra?processo={compra}&de=compras")
-    dela.clica(re.compile("os preços$"), vai="/precos")
+    dela.pg.locator(".documentos-da-compra li", has_text="Pesquisa de preços").get_by_role("link", name="Abrir").click(); dela.pg.wait_for_url(re.compile("/precos"))
     pg.locator("details.item-preco").first.wait_for()
     dela.confere("lista dos preços")
     linhas = pg.locator("details.item-preco")

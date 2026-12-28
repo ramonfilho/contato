@@ -480,7 +480,7 @@ def test_a_resposta_sai_sem_trocar_de_pagina_e_o_envio_repetido_entra_uma_vez_so
 
 
 def test_o_arquivo_que_chega_quebrado_manda_apertar_de_novo_e_nao_escolher_de_novo():
-    with pytest.raises(pesquisa_de_precos.PesquisaInvalida, match="não chegou inteiro, e nada foi gravado. Aperte Anotar a resposta de novo."):
+    with pytest.raises(pesquisa_de_precos.PesquisaInvalida, match="não chegou inteiro, e nada foi gravado. Ele continua escolhido, e o botão Anotar a resposta manda os dois."):
         pesquisa_de_precos._anexo({"nome": "proposta.pdf", "base64": "JVBERi0*"})
 
 
