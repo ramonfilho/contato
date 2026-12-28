@@ -254,3 +254,14 @@ def test_a_carga_deixa_a_lista_de_espera_do_indice_pequena(banco, quem):  # noqa
     """A carga enche a lista de espera do índice das palavras, e cada procura a relê inteira. Com o limite de 64 kB ela nunca passa de umas poucas páginas."""
     carregar(banco, *(preco(n, 400.0 + n, descricao=f"CADEIRA DE RODAS DOBRAVEL EM ACO MODELO {n} " + " ".join(f"PARTE{n}X{k}" for k in range(20))) for n in range(1, 1201)))
     assert banco.execute("SELECT gin_clean_pending_list('idx_preco_pelas_palavras') AS paginas").fetchone()["paginas"] <= 10
+
+
+@pytest.mark.parametrize("tirada", ["INSERT ON chamada_de_ia", "ALL ON resposta_guardada_do_modelo"], ids=["a conta", "a guarda"])
+def test_a_falha_da_conta_ou_da_guarda_nao_derruba_o_preparo(banco, piloto, quem, compra, capsys, tirada):  # noqa: F811
+    """Sem a conta, a resposta guardada serve do mesmo jeito. Sem a guarda, o modelo é perguntado de novo. Nas duas o preço sai, e a falha fica no registro."""
+    vezes = []
+    assert preparar(quem, compra, modelo(vezes=vezes))["faltam"] == 0 and vezes == ["disabled"]
+    banco.execute(f'REVOKE {tirada} FROM "{piloto[1]}"')
+    outra = abrir(quem)
+    assert preparar(quem, outra, modelo(vezes=vezes))["faltam"] == 0 and _valor(quem, outra) == _valor(quem, compra)
+    assert len(vezes) == (1 if "chamada_de_ia" in tirada else 2) and "[respostas-guardadas]" in (registro := capsys.readouterr().err) and "InsufficientPrivilege" in registro

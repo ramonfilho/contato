@@ -483,7 +483,9 @@ def fonte_direta(con: Any) -> Fonte:
 
     from contato.acesso_do_piloto import AcessoNegado
 
-    uma_por_vez = threading.Lock()      # na nuvem cada chamada tem a conexão dela, e aqui a resposta do modelo é guardada enquanto os cartões são lidos
+    # na nuvem cada chamada tem a conexão dela, e aqui a resposta do modelo é guardada enquanto os cartões são lidos. Quem já está dentro entra de novo: há teste que abre a tela no meio
+    # de uma operação
+    uma_por_vez = threading.RLock()
 
     def chamar(op: str, argumentos: dict, leitura_s: float | None = None) -> Any:
         try:

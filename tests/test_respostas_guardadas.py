@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from contato import acesso_do_piloto as acesso, chamadas_de_ia, db, entrega_do_edital_de_fora as entrega, juiz_da_base_de_leitura as juiz, respostas_guardadas as porta
-from contato import tela_compras_parecidas as pagina
+from contato import classificador_das_decisoes as leitor, tela_compras_parecidas as pagina, tela_do_piloto as tela
 from contato.deposito_de_um_dia import RESPOSTAS, VALIDADE_S, VEZES, Deposito
 from contato.lambdas import compras_banco
 from tests.test_deposito_de_um_dia import S3
@@ -297,3 +297,38 @@ def test_a_pagina_espera_a_outra_pessoa_e_a_que_ja_esta_atrasada_pergunta_logo(a
     r = pagina.listar(banco, 1, tipo="edital", objeto="oxigênio", vetor=None, julgar=lambda *_: perguntas.append(1) or {"escolha": None}, guarda=guarda,
                       prazo_s=pagina.PRAZO_SO_PALAVRAS_S if atrasada else None)
     assert (r["sugerida"], r["medida"].get("resposta_guardada"), len(perguntas)) == ((None, None, 1) if atrasada else (chave, True, 0))
+
+
+# ---------- os acertos da segunda conferência de 28/12/2026 ----------
+
+def test_a_fonte_do_ensaio_nao_trava_a_si_mesma(monkeypatch):
+    """A operação que abre a tela de dentro dela entra de novo. Só os testes e o ensaio das telas usam esta fonte: no ar cada chamada tem a conexão dela, sem trava."""
+    feitas, fonte = [], tela.fonte_direta(None)
+    monkeypatch.setattr(compras_banco, "executar", lambda _con, op, _a: feitas.append(op) or (fonte.chamar("de dentro", {}) if op == "de fora" else "voltou"))
+    fio = threading.Thread(target=lambda: feitas.append(fonte.chamar("de fora", {})), daemon=True)
+    fio.start()
+    fio.join(5)
+    assert feitas == ["de fora", "de dentro", "voltou"]
+
+
+def test_o_trecho_da_decisao_so_se_guarda_quando_esta_na_fonte(con, monkeypatch):  # noqa: F811
+    """A resposta da decisão vale para todas as prefeituras e não vence: o trecho que o modelo inventou, a causa e o grupo fora da lista não podem ficar."""
+    causa, ditas = next(iter(leitor.CAUSAS)), []
+
+    def le(decisao, *dito):
+        monkeypatch.setattr(leitor, "classifica_texto", lambda _chave, _texto, modelo, *_: ditas.append(modelo) or leitor.Resposta(*dito, 1, 1))
+        guarda = porta.PelaFuncaoDoBanco(lambda op, a: compras_banco.executar(con, op, a), espera=False)
+        return leitor.classifica([{"tribunal": "TCU", "grupo": "a_ler", "resultado": "", "decisao": decisao}], "chave", 1, guarda=guarda)["linhas"][0], len(ditas)
+    guardadas = lambda: str(con.execute("SELECT resposta FROM resposta_guardada_do_modelo WHERE resposta ? 'assunto'").fetchall())  # noqa: E731
+    marca, certo = "O edital exigiu marca sem justificar.", "exigiu marca sem justificar"
+    for n, ruim in enumerate((("com_causa", causa, "exigiu a marca Tal"), ("com_causa", "causa_inventada", certo), ("grupo_inventado", "", "")), 1):
+        linha, pagas = le(marca, *ruim)
+        assert (linha["grupo"], pagas) == ("a_ler", 2 * n) and guardadas() == "[]"
+    assert le(marca, "com_causa", causa, f" {certo} ")[0]["trecho"] == certo
+    linha, pagas = le(marca, "com_causa", causa, "exigiu a marca Tal")
+    assert (linha["trecho"], pagas) == (certo, 8)                      # a certa ficou, e ninguém pergunta de novo
+    assert [le("Representação improcedente.", "improcedente", "", "um trecho inventado")[1] for _ in range(2)] == [10, 10] and "inventado" not in guardadas()
+    # a regra é da porta: o trecho citado sem a fonte, venha de onde vier, serve a quem perguntou e não fica
+    da_porta = {"grupo": "com_causa", "causa_id": causa, "trecho": certo}
+    assert porta._as_que_servem("decisao_do_tribunal", {"a" * 64: porta.Resposta(da_porta)}) == {}
+    assert porta._as_que_servem("decisao_do_tribunal", {"a" * 64: porta.Resposta(da_porta, fonte=marca)}) == {"a" * 64: da_porta}

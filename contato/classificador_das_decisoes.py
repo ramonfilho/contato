@@ -355,8 +355,10 @@ def classifica(linhas: Iterable[Mapping], chave: str, teto: int, abre: Callable 
                 def perguntar(_, nome=nome, texto=texto, modelo=modelo, novas=novas):
                     nonlocal chamadas
                     chamadas += 1
-                    novas.append(classifica_texto(chave, texto, modelo, abre, dorme))
-                    return {nome: respostas_guardadas.Resposta({"grupo": novas[0].grupo, "causa_id": novas[0].causa_id, "trecho": novas[0].trecho})}
+                    novas.append(r := classifica_texto(chave, texto, modelo, abre, dorme))
+                    # a resposta vale para todas as prefeituras e não vence: só fica a que passa na conferência, com o trecho palavra por palavra na decisão. O grupo sem causa não cita trecho
+                    citado = r.trecho.strip() if r.grupo in GRUPOS_COM_CAUSA else ""
+                    return {nome: respostas_guardadas.Resposta({"grupo": r.grupo, "causa_id": r.causa_id, "trecho": citado}, not aplica(linha, r)[1], texto_da_decisao(linha))}
                 dita = respostas_guardadas.perguntar_uma_vez("decisao_do_tribunal", [nome], perguntar, guarda)[nome][0]
                 r = novas[0] if novas else Resposta(dita["grupo"], dita["causa_id"], dita["trecho"], 0, 0)
                 respostas.append(r)

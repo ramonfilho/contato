@@ -11,20 +11,24 @@ O que acontece, em perguntar_uma_vez:
 2- o alcance entra na chave que vai à tabela, e quem o põe é a função do banco, pelo cadastro de quem pede: a tela não tem como ler a resposta de outra prefeitura.
 3- achou e não venceu: devolve sem pagar, e a tela Custo de IA conta. Não achou: pergunta, e guarda só a resposta inteira. A cortada pelo tempo ou pelo teto nunca é guardada.
 4- duas pessoas com a mesma pergunta ao mesmo tempo pagam uma vez. A segunda lê de novo por até ESPERA_S, até a resposta da primeira chegar, e sem ela pergunta por conta própria.
-5- da resposta só se guardam os campos do assunto, cada um no formato dele. Texto da pessoa não é formato de nenhum, e o CPF sai antes.
+5- da resposta só se guardam os campos do assunto, cada um no formato dele. Texto da pessoa não é formato de nenhum, e o CPF sai antes. O trecho citado só se guarda quando está, palavra
+   por palavra, na fonte que veio com a resposta.
+   A pergunta que demora mais do que uma página (Regra.demora_s, as da lei) segura a vez e a espera por esse tempo.
 6- a resposta que vale não é trocada por ninguém, e a que vale para todos os órgãos só o programa grava: o pedido que chega em nome de uma pessoa é recusado.
 A pesquisa de preços lê e grava dentro da função do banco, junto com o preço, e por isso usa as peças da porta (ler, primeiras e a vez) no lugar de perguntar_uma_vez.
+A falha da conta ou da guarda nunca derruba quem pergunta: ela desfaz só o passo dela, vai para o registro da função, e a pergunta segue.
 Saída: a resposta e de onde ela veio (GUARDADA ou MODELO). A tabela é a resposta_guardada_do_modelo (mudança 0055). O usuário da função não apaga linha: a vencida é trocada quando a
 pergunta volta, e a esquecida (esquecer) deixa de valer.
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import re
 import sys
 import time
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -41,6 +45,7 @@ COMPRA, PREFEITURA, TODOS = "só a compra", "a prefeitura toda", "todos os órg�
 GUARDADA, MODELO = "guardada", "modelo"
 ESPERA_S, DE_NOVO_S = 2.0, 0.25      # quem faz a pergunta que outra pessoa já está fazendo espera até 2 s pela resposta dela, e lê de novo a cada 0,25 s
 VEZ_S = 20                           # a vez de quem pergunta acaba sozinha no tempo que a página espera: a chamada que caiu não segura ninguém depois disso
+TRAVADA_MS = 2000                    # quanto a conta e a guarda esperam por uma tabela presa: depois disso a pergunta segue sem elas
 SEM_PAGAR = "resposta_guardada"      # a tarefa da linha de chamada_de_ia que conta as perguntas respondidas sem pagar
 
 
@@ -117,6 +122,8 @@ class Regra:
     por_vez: int = MAXIMO_POR_VEZ                 # quantas chaves cabem em um pedido
     na_pergunta: int = 1                          # quantas delas vão em uma pergunta paga só: é o que a tela Custo de IA conta como respondida sem pagar
     tamanho: int = TAMANHO_MAXIMO                 # quantas letras a resposta guardada pode ter
+    demora_s: float | None = None                 # quanto a pergunta pode levar, quando passa da espera de uma página: a vez dura isso, e quem faz a mesma pergunta espera isso
+    citados: tuple[str, ...] = ()                 # os campos copiados de um texto publicado: só se guardam quando estão, palavra por palavra, em Resposta.fonte
 
 
 _JUIZ, _PRECOS, _DECISOES = "contato/juiz_da_base_de_leitura.py", "contato/juiz_dos_precos.py", "contato/classificador_das_decisoes.py"
@@ -139,7 +146,8 @@ NA_PORTA: dict[str, Regra] = {
          "regra_da_forma": lambda v: isinstance(v, dict)}, "compras_de_outros_orgaos"),
     "decisao_do_tribunal": Regra(
         "o grupo, a causa e o trecho da decisão publicada", "o texto que o tribunal publicou", "não vence: a decisão publicada não muda", TODOS,
-        (f"{_DECISOES}:SISTEMA", f"{_DECISOES}:pedido", f"{_DECISOES}:chama", f"{_DECISOES}:_responder"), None, {"grupo": codigo, "causa_id": codigo, "trecho": texto_publico}, "leitura_da_noite"),
+        (f"{_DECISOES}:SISTEMA", f"{_DECISOES}:pedido", f"{_DECISOES}:chama", f"{_DECISOES}:_responder"), None, {"grupo": codigo, "causa_id": codigo, "trecho": texto_publico}, "leitura_da_noite",
+        citados=("trecho",)),
     # a pesquisa de preços (contato/pesquisa_de_precos.py): a primeira resposta vale sempre, e a mesma compra com a mesma base dá o mesmo valor
     "tipo_do_item": Regra(
         "se o item é só desta compra, do que o tamanho depende, e até 3 nomes dele", "o texto, a unidade e a faixa da quantidade (1, 2 a 12, 13 a 999, 1.000 ou mais)",
@@ -155,11 +163,11 @@ NA_PORTA: dict[str, Regra] = {
     "fatos_da_compra": Regra(
         "os fatos com sim ou talvez, e o resumo da compra em três campos, sem quantidade, marca nem nome", "o texto do pedido e a instrução, com as 25 perguntas",
         "180 dias, ou quando uma das perguntas muda", PREFEITURA, (f"{_LEI}:INSTRUCAO_DOS_FATOS",), 180,
-        {"objeto": frase_do_modelo(160), "jeito": frase_do_modelo(80), "uso": frase_do_modelo(160), "fatos": fatos_da_compra}, "obrigacoes_da_lei"),
+        {"objeto": frase_do_modelo(160), "jeito": frase_do_modelo(80), "uso": frase_do_modelo(160), "fatos": fatos_da_compra}, "obrigacoes_da_lei", demora_s=60),
     "obrigacoes_da_compra": Regra(
         "o número de cada obrigação escolhida, se ela vale ou depende, o motivo e a nota", "os fatos com as perguntas deles, o resumo, e cada obrigação aberta com a impressão digital do artigo",
         "180 dias, ou quando uma pergunta ou um dos artigos muda", TODOS, (f"{_LEI}:INSTRUCAO_DO_FILTRO", f"{_LEI}:INSTRUCAO_DA_ESCOLHA"), 180, {"escolha": obrigacoes_escolhidas},
-        "obrigacoes_da_lei", tamanho=60_000),
+        "obrigacoes_da_lei", tamanho=60_000, demora_s=120),      # o filtro e a escolha, um depois do outro, cada um em até um minuto
 }
 
 _NA_COMPRA = "não vence: fica nas tabelas da compra e some com ela"
@@ -266,13 +274,30 @@ def _ate_o_maximo(assunto: str, chaves: Any, tipo: type = list) -> None:
         raise EntradaInvalida(f"{assunto} recebe de 1 a {regra(assunto).por_vez} chaves por vez, em {'uma lista' if tipo is list else '{chave: resposta}'}")
 
 
+@contextlib.contextmanager
+def _sem_derrubar(con: db.Conexao, passo: str) -> Iterator[None]:
+    """A falha da conta ou da guarda desfaz só o passo dela e vai para o registro da função. Quem perguntou segue, e o pior que acontece é pagar de novo."""
+    import psycopg      # só quem está dentro da função do banco chega aqui
+    de_fora = con.in_transaction
+    try:
+        with con.transaction():
+            if not de_fora:          # dentro da transação de outro, o prazo ficaria valendo para o que ele ainda vai gravar
+                con.execute(f"SET LOCAL lock_timeout = {TRAVADA_MS}")
+            yield
+    except psycopg.Error as erro:
+        print(para_o_log(f"[respostas-guardadas] {passo}: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+
+
 def ler(con: db.Conexao, assunto: str, chaves: Any, *, prefeitura: int | None = None, compra: int | None = None, conta: bool = True) -> dict[str, dict]:
     """{chave: resposta} das que estão guardadas e ainda valem para quem pede, contadas na tela Custo de IA como respondidas sem pagar. `conta` é falso em quem só confere a que vale."""
     _ate_o_maximo(assunto, chaves)
     qual, linhas = regra(assunto), {_na_tabela(assunto, c, prefeitura, compra): c for c in chaves}
-    achadas = con.execute(f"SELECT chave, resposta FROM resposta_guardada_do_modelo WHERE chave = ANY(%s) AND guardada_em > {_LIMITE}", (list(linhas), qual.dias, qual.dias)).fetchall()
+    achadas: list[Any] = []
+    with _sem_derrubar(con, "ler"):
+        achadas = con.execute(f"SELECT chave, resposta FROM resposta_guardada_do_modelo WHERE chave = ANY(%s) AND guardada_em > {_LIMITE}", (list(linhas), qual.dias, qual.dias)).fetchall()
     if achadas and conta:
-        contar(con, assunto, -(-len(achadas) // qual.na_pergunta))
+        with _sem_derrubar(con, "contar"):
+            contar(con, assunto, -(-len(achadas) // qual.na_pergunta))
     return {linhas[l["chave"]]: l["resposta"]["resposta"] for l in achadas}
 
 
@@ -312,33 +337,41 @@ def primeiras(con: db.Conexao, assunto: str, respostas: Mapping[str, dict], *, p
     servem = _as_que_servem(assunto, {c: Resposta(r) for c, r in respostas.items()})
     if not servem:
         return dict(respostas)
-    guardar(con, assunto, servem, prefeitura=prefeitura, compra=compra)
+    with _sem_derrubar(con, "guardar"):
+        guardar(con, assunto, servem, prefeitura=prefeitura, compra=compra)
     return {**respostas, **ler(con, assunto, list(servem), prefeitura=prefeitura, compra=compra, conta=False)}
 
 
 def pegar_a_vez(con: db.Conexao, chaves: list[str], quem: str, segundos: float) -> set[str]:
     """As perguntas que esta chamada pode fazer ao modelo. A que outra chamada já está fazendo não vem, até ela soltar ou o prazo dela acabar: a mesma pergunta não se paga duas vezes."""
-    return {l["chave"] for l in con.execute(
+    minhas = set(chaves)         # sem a guarda, quem chama pergunta todas
+    if chaves:
+        with _sem_derrubar(con, "pegar a vez"):
+            minhas = {l["chave"] for l in con.execute(
         "INSERT INTO resposta_guardada_do_modelo AS t (chave, resposta) SELECT c, jsonb_build_object('quem', %s::text, 'ate', extract(epoch FROM now()) + %s) FROM unnest(%s::text[]) AS c "
         "ORDER BY c ON CONFLICT (chave) DO UPDATE SET resposta = EXCLUDED.resposta, guardada_em = now() WHERE (t.resposta->>'ate')::float8 < extract(epoch FROM now()) RETURNING chave",
-        (quem, segundos, chaves)).fetchall()} if chaves else set()
+        (quem, segundos, chaves)).fetchall()}
+    return minhas
 
 
 def soltar_a_vez(con: db.Conexao, quem: str, chaves: Any) -> int:
     if not isinstance(chaves, list) or not all(isinstance(c, str) and CHAVE.fullmatch(c) for c in chaves):
         raise EntradaInvalida("a vez se solta pela lista das chaves dela")
     # as linhas são presas na mesma ordem de pegar_a_vez: quem solta e quem relê ao mesmo tempo não se travam
-    return con.execute("UPDATE resposta_guardada_do_modelo SET resposta = jsonb_build_object('quem', '', 'ate', 0) WHERE chave IN (SELECT chave FROM resposta_guardada_do_modelo "
-                       "WHERE chave = ANY(%s) AND resposta->>'quem' = %s ORDER BY chave FOR UPDATE)", (chaves, quem)).rowcount
+    soltas = 0
+    with _sem_derrubar(con, "soltar a vez"):
+        soltas = con.execute("UPDATE resposta_guardada_do_modelo SET resposta = jsonb_build_object('quem', '', 'ate', 0) WHERE chave IN (SELECT chave FROM resposta_guardada_do_modelo "
+                             "WHERE chave = ANY(%s) AND resposta->>'quem' = %s ORDER BY chave FOR UPDATE)", (chaves, quem)).rowcount
+    return soltas
 
 
 def ler_ou_pegar_a_vez(con: db.Conexao, assunto: str, chaves: Any, *, prefeitura: int | None = None, compra: int | None = None) -> tuple[dict[str, dict], list[str]]:
-    """As guardadas, e as chaves que outra pessoa está perguntando agora. As que faltam nas duas ficam com quem chama por VEZ_S, e a mesma pergunta feita nesse tempo espera por elas."""
+    """As guardadas, e as chaves que outra pessoa está perguntando agora. As que faltam nas duas ficam com quem chama por VEZ_S (ou pela demora_s do assunto), e a mesma pergunta feita nesse tempo espera por elas."""
     prontas = ler(con, assunto, chaves, prefeitura=prefeitura, compra=compra)
     if regra(assunto).alcance == TODOS and prefeitura is not None:       # a pessoa lê o que vale para todos, e não grava nem a vez
         return prontas, []
     vezes = {da_vez(assunto, c, prefeitura, compra): c for c in chaves if c not in prontas}
-    minhas = pegar_a_vez(con, list(vezes), assunto, VEZ_S)
+    minhas = pegar_a_vez(con, list(vezes), assunto, regra(assunto).demora_s or VEZ_S)
     if minhas:                   # a resposta da outra pessoa pode ter chegado entre a leitura e a vez que ela soltou
         prontas.update(ler(con, assunto, [vezes[vez] for vez in minhas], prefeitura=prefeitura, compra=compra))
     return prontas, [c for vez, c in vezes.items() if vez not in minhas]
@@ -363,6 +396,7 @@ def esquecer(con: db.Conexao, assunto: str) -> dict[str, int]:
 class Resposta:
     dados: dict[str, Any]
     inteira: bool = True       # False: cortada pelo tempo ou pelo teto, ou com menos votos do que a pergunta pede. Serve a quem perguntou, e não se guarda
+    fonte: str = ""            # o texto publicado de onde saem os campos citados do assunto
 
 
 class PelaFuncaoDoBanco:
@@ -431,10 +465,12 @@ class NoDeposito:
 
 
 def _as_que_servem(assunto: str, novas: Mapping[str, Resposta]) -> dict[str, dict[str, Any]]:
-    """Das respostas do modelo, as inteiras e no formato do assunto. A outra serve a quem perguntou, e não se guarda."""
-    servem = {}
+    """Das respostas do modelo, as inteiras, no formato do assunto e com o trecho citado na fonte. A outra serve a quem perguntou, e não se guarda."""
+    servem, citados = {}, regra(assunto).citados
     for chave, r in novas.items():
         try:
+            if r.inteira and any(str(r.dados.get(c) or "") not in r.fonte for c in citados):
+                raise EntradaInvalida(f"{assunto} nao guarda trecho que nao esta na fonte, palavra por palavra")
             servem.update({chave: _so_os_campos(assunto, r.dados)} if r.inteira else {})
         except EntradaInvalida as erro:
             print(para_o_log(f"[respostas-guardadas] {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
@@ -445,16 +481,16 @@ def perguntar_uma_vez(assunto: str, chaves: Sequence[str], perguntar: Callable[[
                       lidas: Mapping[str, dict] | None = None, com_outra: Collection[str] = (), espera_s: float | None = None) -> dict[str, tuple[dict[str, Any], str]]:
     """{chave: (resposta, GUARDADA ou MODELO)}. `perguntar` recebe só as chaves sem resposta. `guarda` lê e guarda (as duas classes acima), ou é None quando não se sabe de quem é a
     pergunta. `lidas` são as que já vieram do banco noutra chamada, e `com_outra` as que outra pessoa estava perguntando nessa hora: com elas a porta não lê de novo. A que está com outra
-    pessoa é esperada por `espera_s` (ESPERA_S sem ele), e a que não chega nesse tempo vai junto com as outras em `perguntar`."""
-    regra(assunto)
-    prontas, fim = dict(lidas or {}), time.monotonic() + (ESPERA_S if espera_s is None else espera_s)
+    pessoa é esperada por `espera_s` (sem ele, a demora_s do assunto ou ESPERA_S), e a que não chega nesse tempo vai junto com as outras em `perguntar`."""
+    espera = (regra(assunto).demora_s or ESPERA_S) if espera_s is None else espera_s
+    prontas, fim, de_novo = dict(lidas or {}), time.monotonic() + espera, max(DE_NOVO_S, espera / 120)      # quem espera um minuto lê de novo a cada meio segundo
     if lidas is None and guarda is not None:
         prontas, com_outra = guarda.ler(assunto, chaves)
     while com_outra and guarda is not None and guarda.espera and time.monotonic() < fim:
         chegaram, com_outra = guarda.ler(assunto, list(com_outra), max(DE_NOVO_S, fim - time.monotonic()))
         prontas.update(chegaram)
         if com_outra:
-            time.sleep(DE_NOVO_S)
+            time.sleep(de_novo)
     faltam = [c for c in dict.fromkeys(chaves) if c not in prontas]
     servem: dict[str, dict[str, Any]] = {}
     try:

@@ -1,11 +1,14 @@
 """A pesquisa de preços e as obrigações da lei pela porta única da resposta guardada (28/12/2026, contato/respostas_guardadas.py), com o usuário do ar no banco."""
 import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from contato import juiz_dos_precos, leis_obrigacoes
+from contato import db, juiz_dos_precos, leis_obrigacoes
 from contato import respostas_guardadas as porta
-from contato.lambdas.compras_banco import EventoInvalido
+from contato.lambdas.compras_banco import PASTA, EventoInvalido
 from tests.test_leis_obrigacoes import UMA, _guarda_a_lei, _le, _pedir, _usuario, con  # noqa: F401 - con é a fixture
 
 ITEM = {"texto": "Papel sulfite A4", "unidade": "caixa", "quantidade": 5}
@@ -84,3 +87,23 @@ def test_a_escolha_da_lei_so_o_programa_grava_e_a_pela_metade_nao_fica(con, lei)
     assert compra() == (["escolha"], 1)
     with pytest.raises(EventoInvalido, match="so o programa grava"):
         _pedir(con)("respostas_guardadas.guardar", {"usuario_id": quem, "assunto": "obrigacoes_da_compra", "respostas": {"a" * 64: {"escolha": []}}})
+
+
+def test_duas_pessoas_com_a_mesma_compra_pagam_a_lei_uma_vez(con, lei, banco_url, monkeypatch):  # noqa: F811
+    """As perguntas da lei passam dos 2 s que uma página espera. Quem chega depois espera o tempo da pergunta, como na pesquisa de preços, e não paga de novo."""
+    ia, _, quem = lei
+    monkeypatch.setattr(porta, "ESPERA_S", 0.3)
+    pagas, juntas, outra = [], threading.Barrier(2), db.conectar("compras", banco_url, pasta_migracoes=PASTA)
+
+    def lenta(instrucao, texto, modelo):
+        pagas.append("fatos" if instrucao == leis_obrigacoes.instrucao_dos_fatos() else "escolha")
+        time.sleep(1.2)
+        return ia(instrucao, texto, modelo)
+
+    def compra(conexao):
+        juntas.wait(5)
+        return leis_obrigacoes.obrigacoes_da_compra(_pedir(conexao), lenta, quem, secretaria="Saúde", objeto="Raticida")["obrigacoes"]
+    with ThreadPoolExecutor(2) as fila:
+        uma, segunda = fila.map(compra, (con, outra))
+    outra.close()
+    assert uma == segunda and len(uma) == 1 and sorted(pagas) == ["escolha", "fatos"]

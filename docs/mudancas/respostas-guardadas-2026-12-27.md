@@ -20,3 +20,6 @@
 - A tela Custo de IA mostra quantas perguntas foram respondidas sem pagar, no cartão do alto, em cada linha da tabela e na planilha.
   A função dos outros órgãos não fala com o banco das compras, e quem conta a resposta que ela já tinha é a tela, pela operação
   `respostas_guardadas.contar`.
+- A falha da conta ou da guarda não derruba quem pergunta: ela desfaz só o passo dela, vai para o registro da função, e a pergunta segue.
+- Duas perguntas iguais sobre a lei ao mesmo tempo pagam uma vez. A segunda espera o tempo da pergunta.
+- O trecho citado da decisão do tribunal só se guarda quando está, palavra por palavra, no texto da decisão.

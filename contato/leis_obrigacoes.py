@@ -260,6 +260,11 @@ def escolher(ficha: dict, obrigacoes: Sequence[dict], perguntar: Perguntar, mode
         return [x for parte in fio.map(um, range(0, len(restam), tamanho)) for x in parte]
 
 
+def _guarda(pedir: Pedir, usuario_id: int | None = None) -> PelaFuncaoDoBanco:
+    """A porta única com a vez, como na pesquisa de preços: quem faz a mesma pergunta espera a resposta de quem já está perguntando, e não paga de novo."""
+    return PelaFuncaoDoBanco(lambda op, dados, leitura_s=None: pedir(op, dados), usuario_id)
+
+
 def obrigacoes_da_compra(pedir: Pedir, perguntar: Perguntar, usuario_id: int, *, secretaria: str, objeto: str, itens: str = "", onde: Sequence[str] = ("Minas Gerais", "Contagem"),
                          modelo: str = MODELO, modelo_do_filtro: str = MODELO_DO_FILTRO, fatos_confirmados: dict[str, str] | None = None,
                          nota_minima: float = NOTA_MINIMA) -> dict:
@@ -268,7 +273,7 @@ def obrigacoes_da_compra(pedir: Pedir, perguntar: Perguntar, usuario_id: int, *,
     texto = texto_da_compra(secretaria, objeto, itens)
     chave = chave_da_pergunta("fatos_da_compra", texto, versao=versao_da_pergunta(instrucao_dos_fatos(), modelo))
     ficha, veio_a_ficha = perguntar_uma_vez("fatos_da_compra", [chave], lambda _: {chave: Resposta(responder_fatos(texto, perguntar, modelo))},
-                                            PelaFuncaoDoBanco(pedir, usuario_id, espera=False))[chave]
+                                            _guarda(pedir, usuario_id))[chave]
     ficha = {**ficha, "fatos": dict(sorted(ficha["fatos"].items()))}      # o banco devolve os fatos noutra ordem, e os mesmos fatos são a mesma pergunta
     if fatos_confirmados:
         juntos = {**ficha["fatos"], **fatos_confirmados}
@@ -277,7 +282,7 @@ def obrigacoes_da_compra(pedir: Pedir, perguntar: Perguntar, usuario_id: int, *,
     da_escolha = chave_da_pergunta("obrigacoes_da_compra", "", [_entrada_da_escolha(ficha, []), [[o["id"], o["impressao"]] for o in abertas]], versao=versao_da_pergunta(
         INSTRUCAO_DA_ESCOLHA, modelo, INSTRUCAO_DO_FILTRO, modelo_do_filtro, POR_FILTRO, POR_ESCOLHA, SEM_FILTRO_ATE))
     dita, veio_a_escolha = perguntar_uma_vez("obrigacoes_da_compra", [da_escolha], lambda _: {da_escolha: Resposta({"escolha": escolher(ficha, abertas, perguntar, modelo, modelo_do_filtro)})},
-                                             PelaFuncaoDoBanco(pedir, espera=False))[da_escolha]
+                                             _guarda(pedir))[da_escolha]
     por_id = {o["id"]: o for o in abertas}
     return {**ficha, "duvidas": {f: fatos()[f]["pergunta"] for f, r in ficha["fatos"].items() if r == "talvez"}, "abertas": len(abertas),
             "da_guarda": {"fatos": veio_a_ficha == GUARDADA, "escolha": veio_a_escolha == GUARDADA},
