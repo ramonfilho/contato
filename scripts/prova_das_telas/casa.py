@@ -16,11 +16,13 @@ from urllib.parse import parse_qs, urlsplit
 import psycopg
 
 from contato import acesso_do_piloto as acesso
-from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, pesquisa_de_precos, redator_de_exemplo
+from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
+from contato.preparo_dos_precos import frase_sem_comparacao
+from tests import migracoes_reservadas
 from tests import test_compra_em_andamento as andamento
 from tests.test_compras_para_escolher import _compra
 from tests.test_fornecedores_do_piloto import ALFA, SAUDE, _contrato, _de_fora
@@ -89,12 +91,37 @@ def _semear(con: db.Conexao) -> dict[str, int]:
         chamadas_de_ia.gravar(con, dict(tarefa="ler_plano", modelo="claude-haiku-5-5", uso={"entrada": 100, "saida": 10, "cache_lidos": 0, "cache_escritos": 0}, custo=0.0125, lote=False, itens=1,
                                         inicio=db.agora_iso(), passo="ler_plano", documento=f"termo de referência {n}", tipo="leitura"))
     fonte, central, numeros = tela.fonte_direta(con), con.execute("SELECT id FROM usuario WHERE email = 'central@prova.invalid'").fetchone()["id"], []
-    for n, (texto, secretaria) in enumerate((("papel sulfite a4", "educacao"), ("oxigênio medicinal", "saude"), ("arroz tipo 1", "educacao"), ("cadeira giratória com braço", "saude")) * 3):
+    for n, (texto, secretaria) in enumerate((("papel sulfite a4", "educacao"), ("oxigênio medicinal", "saude"), ("arroz tipo 1", "educacao"), ("cadeira giratória com braço", "saude")) * 7):
         achado = fonte.encaixar([texto])[0]
         item = achado["item"] or achado["alternativas"][0]
         numeros.append(fonte.abrir_pedido(central, secretaria, [{"tipo": item["tipo"], "codigo": item["codigo"], "quantidade": str(n + 2), "texto": texto, "unidade": "unidade"}], f"prova{n}")["id"])
     da_saude = con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]
-    return {"processo": numeros[0], "outro_processo": numeros[1], "da_saude": da_saude, **_nas_etapas(fonte, da_saude, central)}
+    nas_etapas = _nas_etapas(fonte, da_saude, central)      # antes dos preços inventados, que são só da compra dos 16 itens
+    with db.escrever(con):       # gente o bastante para a lista ter páginas
+        for n in range(40):
+            con.execute("INSERT INTO usuario (prefeitura_id, secretaria_id, email, nome, papel, senha_hash, acesso_bloqueado_em) SELECT prefeitura_id, secretaria_id, %s, %s, papel, senha_hash, %s "
+                        "FROM usuario WHERE email = 'saude@prova.invalid'", (f"servidor{n:02d}@prova.invalid", f"Servidor Inventado {n:02d}", "2026-12-20T10:00:00-03:00" if n % 10 == 0 else None))
+    return {"nos_precos": _na_etapa_dos_precos(con, fonte), "processo": numeros[0], "outro_processo": numeros[1], "da_saude": da_saude, **nas_etapas}
+
+
+def _na_etapa_dos_precos(con: db.Conexao, fonte: tela.Fonte) -> int:
+    """A compra dos 16 itens do material esportivo com os preços inventados, mais um serviço feito para um contrato só, que vai ao pedido às empresas."""
+    from tests import test_compra_em_andamento as caminho
+    from tests.test_pesquisa_de_precos import carregar
+    from tests.test_precos_no_navegador import ITENS, precos_de_exemplo
+    carregar(con, *precos_de_exemplo())
+    quem = {n: con.execute("SELECT id FROM usuario WHERE email = %s", (f"{n}@prova.invalid",)).fetchone()["id"] for n in ("saude", "central")}
+    servico = "Manutenção preventiva dos elevadores do hospital, com as peças"
+    itens = [{"tipo": None, "codigo": None, "quantidade": str(q), "texto": t, "unidade": "unidade"} for t, q in (*((nome, n) for nome, n, _ in ITENS), (servico, 12))]
+    compra = fonte.abrir_pedido(quem["saude"], "saude", itens, "provaprecos")["id"]
+    guardado, caminho.certo = caminho.certo, lambda op, **campos: fonte._chamar(op, campos)
+    try:
+        caminho.ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    finally:
+        caminho.certo = guardado
+    do_servico = next(i["item_id"] for i in fonte.precos(quem["saude"], compra)["itens"] if i["texto"] == servico)
+    fonte._chamar("precos.guardar", {"usuario_id": quem["saude"], "processo_id": compra, "item_id": do_servico, "sem_comparacao": frase_sem_comparacao("O número de elevadores e de peças")})
+    return compra
 
 
 class Casa:
@@ -105,7 +132,7 @@ class Casa:
         os.environ[parecidas.VARIAVEL_FUNCAO_DE_FORA] = os.environ[fornecedores_na_tela.VARIAVEL_FUNCAO_DE_FORA] = "inventada"
         nuvem.invocar, nuvem.disparar = _invocar, lambda *a, **k: None
         tela.julgar_candidatas = lambda objeto, candidatas: {"escolha": candidatas[0]["chave_compra"], "votos": {}, "custo_usd": 0.0}
-        pesquisa_de_precos.resumo = redator_de_exemplo.precos_de_exemplo      # sem preço, a compra não passa da etapa dos preços
+        migracoes_reservadas.completar_nos_testes()      # o número guardado para um pacote que ainda não chegou vira uma migração vazia, como nos testes
         self._administra(f"CREATE DATABASE {self.banco}_molde")
         molde = db.conectar("compras", self._url("_molde"), pasta_migracoes=compras_banco.PASTA)
         self.numeros = _semear(molde)

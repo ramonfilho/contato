@@ -12,6 +12,7 @@ a lista de empresas e, dentro de cada uma, os contratos. Não há rota que grave
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
@@ -45,7 +46,7 @@ def _consulta(p: dict, **troca) -> str:
 
 
 def _cnpj(texto: str) -> str:
-    return f"{texto[:2]}.{texto[2:5]}.{texto[5:8]}/{texto[8:12]}-{texto[12:]}" if len(texto) == 14 and texto.isdigit() else texto
+    return f"{texto[:2]}.{texto[2:5]}.{texto[5:8]}/{texto[8:12]}-{texto[12:]}" if re.fullmatch(r"[0-9A-Z]{12}[0-9]{2}", texto) else texto
 
 
 def _dia(texto: str | None) -> str:
@@ -120,9 +121,12 @@ def outros_orgaos(emp: dict, dados: dict) -> str:
     return f'<div class="outros-orgaos"><h3 class="h-mini">Em outros órgãos</h3>{visual.com_rotulos(corpo)}{_guardados(dados["guardados"])}</div>'
 
 
+OUTROS_SEM_RESPOSTA = "O sistema pediu os contratos de outros órgãos mais de uma vez, e eles não chegaram. Os da prefeitura continuam aqui em cima."
+
+
 def _lugar_dos_outros(emp: dict, base: str) -> str:
     alvo = visual._e(f'{base}/{ROTA}?empresa={emp["cnpj"]}')
-    return (f'<div class="outros-orgaos" data-outros="{alvo}"><p class="espera" role="status" hidden>{visual.icone("refresh")}'
+    return (f'<div class="outros-orgaos" data-outros="{alvo}" data-falhou="{visual._e(OUTROS_SEM_RESPOSTA)}"><p class="espera" role="status" hidden>{visual.icone("refresh")}'
             '<span>Buscando os contratos em outros órgãos.</span></p>'
             f'<a class="br-button secondary" href="{alvo}">Ver os contratos em outros órgãos</a></div>')
 
@@ -150,7 +154,7 @@ def _empresa(emp: dict, base: str, de_fora: bool) -> str:
 
 
 def _paginacao(dados: dict, p: dict, base: str) -> str:
-    return visual.paginas_numeradas(dados["total"], dados["pagina"], POR_PAGINA, lambda n: f"{base}/{ROTA}{_consulta(p, pagina=n)}", "Páginas de empresas")
+    return visual.rodape_da_lista(dados["total"], dados["pagina"], POR_PAGINA, lambda n: f"{base}/{ROTA}{_consulta(p, pagina=n)}", "Páginas de empresas", fixo=True)
 
 
 def pagina(*, base: str, cascata: dict, p: dict, dados: dict, de_fora: bool = False) -> str:
@@ -163,16 +167,12 @@ def pagina(*, base: str, cascata: dict, p: dict, dados: dict, de_fora: bool = Fa
                f'<div class="resumo"><p class="rotulo">Empresas</p><p class="grande">{visual.numero_br(r["empresas"])}</p></div>'
                f'<div class="resumo"><p class="rotulo">Contratos</p><p class="grande">{visual.numero_br(r["contratos"])}</p></div>'
                f'<div class="resumo"><p class="rotulo">Valor contratado</p><p class="grande valor">{e(_reais(r["valor"]))}</p></div></section>')
-    filtros = (f'<form class="filtros" method="get" action="{e(base)}/{ROTA}" aria-label="Buscar empresa">'
-               f'<div class="br-input"><label for="f-q">Nome ou CNPJ</label>'
-               f'<input id="f-q" name="q" type="search" maxlength="80" value="{e(p["q"])}" autocomplete="off"></div>'
-               + visual._campo_select("f-ordem", "ordem", "Ordem", list(ORDENS.items()), p["ordem"]) +
-               f'<div class="acoes"><button class="br-button primary" type="submit">Buscar</button>'
-               f'<a class="br-button secondary" href="{e(base)}/{ROTA}">Limpar</a></div></form>')
+    filtros = visual.barra_de_filtros(f"{base}/{ROTA}", "Buscar empresa", "Nome ou CNPJ", p["q"], visual.escolha_do_filtro("f-ordem", "ordem", "Ordem", list(ORDENS.items()), p["ordem"]), "Buscar", "q")
     if not dados["empresas"]:
         area = (visual.estado_vazio("Nenhuma empresa encontrada.", f"Nenhum fornecedor bate com “{p['q']}”.",
                                     f'<a class="br-button secondary" href="{e(base)}/{ROTA}">Limpar a busca</a>') if p["q"] else
-                visual.estado_vazio("Ainda não há contratos de fornecedores.", "Quando a cópia noturna trouxer os contratos, as empresas aparecem aqui."))
+                visual.estado_vazio("Ainda não há contratos de fornecedores.", "Quando a cópia noturna trouxer os contratos, as empresas aparecem aqui.",
+                                    f'<a class="br-button secondary" href="{e(base)}/compras">Ver as compras</a>'))
     else:
         lista = "".join(_empresa(emp, base, de_fora) for emp in dados["empresas"])
         area = f'<ul class="resultados">{lista}</ul>{_paginacao(dados, p, base)}'

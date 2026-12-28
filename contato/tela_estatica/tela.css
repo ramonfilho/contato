@@ -157,6 +157,8 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 .tabela-plano td.objeto{min-width:260px;font-weight:600}
 .tabela-plano :is([aria-label="Processos de compra"],[aria-label="Usuários da prefeitura"]) td:nth-child(2){overflow-wrap:anywhere;min-width:180px}
 .tabela-plano td.num,.tabela-plano th.num{text-align:right}
+/* o valor em reais e a conta não quebram no meio do número. No celular, em que a linha vira bloco, sobra lugar */
+@media(min-width:641px){.tabela-plano td.num{white-space:nowrap}}
 .tabela-plano th.num a{flex-direction:row-reverse}
 .tabela-plano tbody tr{transition:background .15s}
 .tabela-plano tbody tr:hover{background:var(--bring-bg)}
@@ -315,7 +317,10 @@ div.pilha{display:grid;margin:0 0 6px}div.pilha>*{margin:0}div.pilha>[hidden]{di
 
 /* ---------- Troca de página e movimento reduzido ---------- */
 @media(prefers-reduced-motion:no-preference){
+  /* A página velha some por cima da nova, que já atende o clique. O navegador não entrega clique ao que entra na animação, e por isso só a velha entra (html.saindo, no interface-ajustes.js) */
   @view-transition{navigation:auto}
+  :root:not(.saindo){view-transition-name:none}
+  ::view-transition{pointer-events:none}
   main{animation:pagina .35s cubic-bezier(.2,.7,.2,1) both}
   @keyframes pagina{from{opacity:0;transform:translateY(8px)}}
 }
@@ -349,7 +354,7 @@ form[data-ui-protege] .br-input label{display:flex;align-items:flex-end;min-heig
 @media(max-width:640px){.busca-geral input::placeholder{color:transparent}}
 .compra>.ui-erro{grid-column:2;margin:0}
 @media(max-width:360px){.br-tag.sit{gap:4px;padding:2px 7px 2px 5px;letter-spacing:-.02em}}
-.ui-escolha-seta{font:inherit}
+.ui-escolha-seta{font:inherit}.ui-escolha-seta,.ui-escolha-seta .ui-icone{overflow:hidden}
 /* a lista de escolha de verdade fica escondida atrás do campo de escrever. No motor do Safari do Linux, o nome comprido escolhido nela esticava a página */
 select.ui-fora{font-size:0!important}
 td .ui-escolha-campo{padding-left:10px;padding-right:30px !important}td .ui-escolha-seta{width:28px}
@@ -378,5 +383,32 @@ section[aria-labelledby^="g-"]:not(.grupo-compras){margin-top:32px}
 .parecidas-da-busca{margin:16px 0 24px}
 .parecidas-da-busca h3{margin:0 0 8px;font-size:1rem}
 .parecidas-da-busca [hidden]{display:none}
+/* as listas: os filtros em cima, as etiquetas do que está ligado, a tabela do pacote e o pé com as páginas */
+/* 200 pontos é a largura em que Mudou por último cabe inteiro no campo da ordem */
+.filtros.da-lista{margin-bottom:12px;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr))}.filtros.da-lista .acoes{grid-column:auto}.filtros.da-lista .campo-texto{min-width:0}
+.pe-da-lista{margin-top:12px}.pe-da-lista .rodape-tabela{margin:0}
+@media(max-width:640px){.filtros.da-lista{grid-template-columns:minmax(0,1fr);padding:14px;gap:10px}.filtros.da-lista>*{grid-column:1/-1}}
+/* no motor do Safari, a opção mais comprida que o campo contava na largura da página. A folga de 5 de cada lado é do contorno de quem usa o teclado */
+.filtros.da-lista>*{min-width:0}.filtros.da-lista .campo-select{overflow-x:clip;padding-inline:5px;margin-inline:-5px}.filtros.da-lista select{max-width:100%;text-overflow:ellipsis}
+.filtros.da-lista .campo-select:has(#f-secretaria){grid-column:span 2}
+@media(max-width:640px){.filtros.da-lista .campo-select:has(#f-secretaria){grid-column:1/-1}}
+.fora-da-busca{width:auto;padding:0;text-align:inherit}.fora-da-busca .br-input input{width:100%;height:40px}
+.area-tabela .ui-tabela{font-size:.9375rem}.ui-tabela td>.ajuda{margin:4px 0 0}
+/* só o e-mail quebra no meio da palavra: nas outras colunas, Secretaria saía Secretari e a */
+.ui-tabela td{overflow-wrap:break-word}.ui-tabela td[data-email-cadastrado]{overflow-wrap:anywhere;min-width:9rem}
+/* a caixa de marcar do que a pessoa aprova tem o mesmo tamanho no cadastro e no Mudar, com folga do texto */
+.o-que-aprova .br-checkbox{display:flex;gap:8px;align-items:center}.o-que-aprova .br-checkbox input{flex:none;width:20px;height:20px;margin:0}.o-que-aprova .br-checkbox label{margin:0}
+/* o painel aberto tem largura certa: o nome comprido que aparece debaixo do campo não muda as colunas da tabela */
+@media(min-width:85.01rem){.ui-tabela .muda-usuario[open]{width:280px}}
+/* entre o celular e o computador, a tabela da lista não cabe com o Mudar aberto: cada linha vira um bloco de três colunas, em vez de rolar para o lado */
+@media(min-width:42.01rem) and (max-width:85rem){
+  .ui-rola:has(>.ui-blocos){max-height:none}.ui-blocos,.ui-blocos :is(thead,tbody,th,td){display:block}
+  .ui-blocos thead tr{display:flex;flex-wrap:wrap;gap:4px 16px;padding:8px 12px;background:var(--ui-suave)}.ui-blocos thead th{position:static;padding:4px 0;border:0}
+  .ui-blocos tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 24px;padding:12px;border-bottom:6px solid var(--ui-fundo)}
+  .ui-blocos tbody td{padding:2px 0;border:0}.ui-blocos tbody td:last-child{grid-column:1/-1}
+  .ui-blocos tbody td[data-rotulo]::before{content:attr(data-rotulo) ": ";font-weight:600;color:var(--ui-texto-fraco)}
+}
+/* a tabela larga rola dentro da moldura dela, e a seta da ordem não estica a página */
+.ui-rola{position:relative}.ui-ordena .ui-icone{overflow:hidden}
 /* o nome inteiro nunca alarga a coluna em que o campo está: na tabela de usuários, ela crescia na saída do campo e o botão fugia para o lado (27/12/2026) */
 .nome-inteiro{width:0;min-width:100%}
