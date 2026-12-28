@@ -85,26 +85,53 @@ def cliente(servico: str, regiao: str | None = None) -> Any:
     return boto3.client(servico, config=opcoes, region_name=regiao)
 
 
-def _ler_parametro_leve(nome: str, decifrar: bool) -> str | None:
-    """O GetParameter sem o boto3, pela mesma assinatura e conexão da chamada leve da Lambda. Uma cópia nova da tela esperava o boto3 ser importado
+def _pedir_leve(servico: str, alvo: str, versao: str, campos: dict[str, Any]) -> dict[str, Any] | None:
+    """Uma leitura da AWS em JSON sem o boto3, pela mesma assinatura e conexão da chamada leve da Lambda. Uma cópia nova da tela esperava o boto3 ser importado
     antes da primeira pergunta ao modelo (na prova de 23/12/2026, a etapa do modelo levou de 2,1 a 2,4 s nas cópias novas, contra 0,7 a 1,2 s).
     Devolve None em qualquer falha, e o boto3 assume: é só leitura, e repetir não grava nada."""
     regiao = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
     if not na_lambda() or not regiao or not all(os.environ.get(v) for v in VARIAVEIS_DA_CHAVE):
         return None
-    host = f"ssm.{regiao}.amazonaws.com"
-    corpo = json.dumps({"Name": nome, "WithDecryption": decifrar}).encode("utf-8")
+    host = f"{servico}.{regiao}.amazonaws.com"
+    corpo = json.dumps(campos).encode("utf-8")
     try:
         cab = _assinar(os.environ["AWS_ACCESS_KEY_ID"], os.environ["AWS_SECRET_ACCESS_KEY"], os.environ.get("AWS_SESSION_TOKEN"), regiao, host, "/", corpo,
-                       dt.datetime.now(dt.timezone.utc), {"content-type": "application/x-amz-json-1.1", "x-amz-target": "AmazonSSM.GetParameter"},
-                       servico="ssm")
+                       dt.datetime.now(dt.timezone.utc), {"content-type": f"application/x-amz-json-{versao}", "x-amz-target": alvo}, servico=servico)
         with conexao(host) as con:
             con.sock.settimeout(TEMPO_CONEXAO_S)
             con.request("POST", "/", body=corpo, headers={**cab, "content-length": str(len(corpo))})
             resposta, dados = resposta_inteira(con)
-        return str(json.loads(dados)["Parameter"]["Value"]) if resposta.status == 200 else None
+        lido = json.loads(dados) if resposta.status == 200 else None
+        return lido if isinstance(lido, dict) else None
     except Exception:  # noqa: BLE001 - nada da resposta (que pode ter o segredo) vira mensagem
         return None
+
+
+def _ler_parametro_leve(nome: str, decifrar: bool) -> str | None:
+    try:
+        return str((_pedir_leve("ssm", "AmazonSSM.GetParameter", "1.1", {"Name": nome, "WithDecryption": decifrar}) or {})["Parameter"]["Value"])
+    except (KeyError, TypeError):
+        return None
+
+
+class LeituraLeve:
+    """As duas leituras do crédito da chave (contato/gasto_da_chave.py, situacao) sem o boto3, para a tela Custo de IA abrir em menos de 1 segundo. Os nomes e as respostas são
+    os do boto3, que assume quando a leitura leve falha."""
+
+    def __init__(self, servico: str):
+        self.servico = servico
+
+    def get_parameter(self, **campos: Any) -> dict[str, Any]:
+        lido = _pedir_leve("ssm", "AmazonSSM.GetParameter", "1.1", campos)
+        if lido is None or "Parameter" not in lido:
+            return cliente("ssm").get_parameter(**campos)
+        quando = lido["Parameter"].get("LastModifiedDate")
+        return {"Parameter": {**lido["Parameter"], "LastModifiedDate": dt.datetime.fromtimestamp(float(quando or 0), dt.timezone.utc)}}
+
+    def get_metric_data(self, **campos: Any) -> dict[str, Any]:
+        em_numero = {c: v.timestamp() if isinstance(v, dt.datetime) else v for c, v in campos.items()}
+        lido = _pedir_leve("monitoring", "GraniteServiceVersion20100801.GetMetricData", "1.0", em_numero)
+        return lido if lido is not None and "MetricDataResults" in lido else cliente("cloudwatch").get_metric_data(**campos)
 
 
 def ler_parametro(nome: str, *, decifrar: bool = False, ssm: Any = None) -> str:

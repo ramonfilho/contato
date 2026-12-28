@@ -26,7 +26,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from carga_mapa import rodada
-from contato import agendados, dados_do_teste, db, nuvem
+from contato import agendados, dados_do_teste, db, gasto_da_chave, nuvem
 from contato.agendados import Relogio, Rodada
 from contato.guarda import sem_senha
 from contato.lambdas import EventoInvalido, ok
@@ -195,6 +195,14 @@ def do_dia_do_piloto(funcao: str, publicar: Callable[[str, str], Any], invocar: 
     return {"sairam_do_registro": dia["sairam_do_registro"], "avisos_do_teste": len(dia["avisar"])}
 
 
+def _conferir_o_gasto() -> dict:
+    """O crédito da chave da Anthropic (contato/gasto_da_chave.py). O erro sobe, e o alarme desta função avisa."""
+    r = gasto_da_chave.conferir(_cliente, os.environ[VARIAVEL_DO_TOPICO], os.environ[gasto_da_chave.VARIAVEL_DO_PARAMETRO],
+                                os.environ[gasto_da_chave.VARIAVEL_DO_GRUPO], dt.datetime.now(db.FUSO))
+    print(json.dumps({"gasto_da_chave": r}), flush=True)
+    return r
+
+
 def handler(evento: object = None, contexto: object = None) -> dict:
     os.environ.setdefault("CONTATO_INSTANCIA", INSTANCIA)
     agora, prova = _agora(evento)
@@ -215,4 +223,6 @@ def handler(evento: object = None, contexto: object = None) -> dict:
     resultado = {"agora": agora.isoformat(timespec="seconds"), "programas": len(situacoes), "email": mensagem[0] if mensagem else None, **({"piloto": piloto} if piloto else {}),
                  "situacoes": situacoes}
     print(json.dumps({"confere_agendados": resultado}, ensure_ascii=False), flush=True)
+    if not prova and os.environ.get(gasto_da_chave.VARIAVEL_DO_PARAMETRO):
+        resultado["gasto_da_chave"] = _conferir_o_gasto()
     return ok("conferir", {**resultado, "corpo": mensagem[1] if mensagem else None})

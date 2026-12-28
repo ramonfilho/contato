@@ -57,6 +57,16 @@ def texto_sem_cpf(texto: str) -> str:
     return texto if not _ALGARISMO.search(texto) or _E_CODIGO.fullmatch(texto) else cpf_mal_lido_com_bolinhas(texto)
 
 
+def pedido_sem_cpf(pedido: Any) -> Any:
+    """O pedido que vai a um modelo, com texto_sem_cpf em todo texto dele, em qualquer nível. Quem manda pela rede passa por aqui na última linha antes de mandar, mesmo
+    com o texto já limpo antes (tests/test_o_modelo_nunca_ve_cpf.py cobra isso de todo arquivo que fala com um modelo)."""
+    if isinstance(pedido, str):
+        return texto_sem_cpf(pedido)
+    if isinstance(pedido, Mapping):
+        return {campo: pedido_sem_cpf(valor) for campo, valor in pedido.items()}
+    return [pedido_sem_cpf(valor) for valor in pedido] if isinstance(pedido, (list, tuple)) else pedido
+
+
 def ponta_do_corte(texto: str) -> str:
     """O texto que já chegou cortado, sem o começo de CPF que o corte deixou no fim: até 10 algarismos que podem ser os primeiros de um."""
     return _COMECO_DE_CPF.sub(lambda m: _ALGARISMO.sub("•", m.group()), texto)
