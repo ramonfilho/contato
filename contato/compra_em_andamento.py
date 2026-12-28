@@ -249,7 +249,8 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
 
 
 def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, campos: Any) -> dict[str, Any]:
-    """Grava o responsável e o prazo de uma etapa, ou o número do processo no SEI (etapa pedido). Campo vazio apaga. O que já estava igual não grava outra linha."""
+    """Grava o responsável e o prazo de uma etapa, ou o número do processo no SEI (etapa pedido). Campo vazio apaga. O que já estava igual não grava outra linha.
+    O nome que está num documento aprovado não muda, e a etapa que já acabou não recebe mais nada (etapas_da_compra.o_que_ja_nao_muda)."""
     if etapa not in etapas_da_compra.ORDEM or not isinstance(campos, dict) or not campos or set(campos) - set(TAMANHO_DOS_CAMPOS):
         raise CompraInvalida(f"os campos da compra sao {sorted(TAMANHO_DOS_CAMPOS)}, em uma das 9 etapas")
     limpos: dict[str, str | None] = {}
@@ -263,11 +264,15 @@ def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, ca
         except ValueError:
             raise CompraInvalida("o prazo tem de ser um dia do calendario") from None
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-        if a.execute("SELECT 1 FROM processo WHERE id = %s", (processo_id,)).fetchone() is None:
+        compra = _das_compras(a, [processo_id]).get(processo_id)
+        if compra is None:
             raise CompraInvalida(FORA_DO_ALCANCE)
         gravados = {l["campo"]: l["valor"] for l in a.execute(
             "SELECT DISTINCT ON (campo) campo, valor FROM campo_da_compra WHERE processo_id = %s AND etapa = %s ORDER BY campo, id DESC", (processo_id, etapa)).fetchall()}
         mudaram = [c for c, valor in limpos.items() if valor != gravados.get(c)]
+        travados = etapas_da_compra.o_que_ja_nao_muda(compra, etapa)
+        if impede := next((travados[c] for c in mudaram if c in travados), None):
+            raise CompraInvalida(impede)
         for campo in mudaram:
             a.execute("INSERT INTO campo_da_compra (processo_id, etapa, campo, valor, usuario_id, gravado_em) VALUES (%s, %s, %s, %s, %s, %s)",
                       (processo_id, etapa, campo, limpos[campo], usuario_id, db.agora_iso()))

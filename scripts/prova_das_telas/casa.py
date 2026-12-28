@@ -87,7 +87,7 @@ def _semear(con: db.Conexao) -> dict[str, int]:
 
 
 def _com_os_papeis(con: db.Conexao, fonte: tela.Fonte) -> dict[str, int]:
-    """Uma compra com todos os documentos para baixar, e outra que voltou para corrigir há 4 dias, com o prazo vencido."""
+    """Uma compra com todos os documentos para baixar, que está com o setor de compras, e outra que voltou para a secretaria corrigir. As duas há 4 dias e com o prazo vencido."""
     from tests import test_compra_em_andamento as caminho
     saude, central = (con.execute("SELECT id FROM usuario WHERE email = %s", (f"{n}@prova.invalid",)).fetchone()["id"] for n in ("saude", "central"))
     guardado, caminho.certo = caminho.certo, lambda op, **campos: fonte._chamar(op, campos)
@@ -101,10 +101,12 @@ def _com_os_papeis(con: db.Conexao, fonte: tela.Fonte) -> dict[str, int]:
     finally:
         caminho.certo = guardado
     agora = datetime.now(UTC)
-    fonte._chamar("compra.anotar", {"usuario_id": saude, "processo_id": devolvida, "etapa": "termo-de-referencia", "campos": {"prazo": (agora - timedelta(days=14)).date().isoformat()}})
-    for linha in con.execute("SELECT id, feito_em FROM andamento_da_compra WHERE processo_id = %s", (devolvida,)).fetchall():
-        antes = datetime.fromisoformat(str(linha["feito_em"])) - timedelta(days=4)
-        con.execute("UPDATE andamento_da_compra SET feito_em = %s WHERE id = %s", (antes.isoformat(), linha["id"]))
+    for quem, compra, etapa in ((saude, devolvida, "termo-de-referencia"), (central, inteira, "aprovacoes")):
+        fonte._chamar("compra.anotar", {"usuario_id": quem, "processo_id": compra, "etapa": etapa, "campos": {"prazo": (agora - timedelta(days=14)).date().isoformat()}})
+        for tabela, chave, hora in (("andamento_da_compra", "processo_id", "feito_em"), ("movimento_do_processo", "processo_id", "feito_em"), ("processo", "id", "criado_em")):
+            for linha in con.execute(f"SELECT id, {hora} AS hora FROM {tabela} WHERE {chave} = %s", (compra,)).fetchall():
+                antes = datetime.fromisoformat(str(linha["hora"])) - timedelta(days=4)
+                con.execute(f"UPDATE {tabela} SET {hora} = %s WHERE id = %s", (antes.isoformat(), linha["id"]))
     return {"compra_com_papeis": inteira, "compra_devolvida": devolvida}
 
 

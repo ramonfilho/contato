@@ -2,7 +2,7 @@
 
 Entrada: a compra (ou a linha dela na lista) com a situação, desde quando está com quem está e o prazo que a pessoa anotou para a etapa de agora.
 Processamento: conta os dias no calendário de Brasília. O aviso do prazo sai no primeiro dia útil depois dele, e o prazo que cai em dia sem expediente vale até o dia útil seguinte
-(Lei 14.133/2021, art. 183, § 2º). Nada é mandado por e-mail e nada fica gravado: o aviso é refeito a cada vez que a página abre, e some quando a compra anda. Cada compra aparece uma vez só.
+(Lei 14.133/2021, art. 183, § 2º). O aviso chama só quem está com a vez: quem só acompanha a compra lê com quem ela está e desde quando, sem alarme (28/12/2026). Nada é mandado por e-mail e nada fica gravado: o aviso é refeito a cada vez que a página abre, e some quando a compra anda. Cada compra aparece uma vez só.
 Saída: as frases e o bloco do alto da lista Compras, que é a primeira página depois de entrar. Quem lê o banco é contato/compra_em_andamento.py.
 """
 from __future__ import annotations
@@ -62,26 +62,23 @@ def do_prazo(prazo: str | None, nome_da_etapa: str) -> str:
 
 
 def da_lista(compras: list[dict[str, Any]]) -> dict[str, Any]:
-    """{avisos: as que voltaram para a pessoa corrigir e as que passaram do prazo, espera: {quantas, outras, mais_antiga}}. `compras` são todas as que ela vê, e não só as da página.
+    """{avisos: as que voltaram para a pessoa corrigir e as que passaram do prazo na vez dela, espera: {quantas, outras, mais_antiga}}. `compras` são todas as que ela vê, e não só as da
+    página. A que está com outra pessoa nunca entra aqui, e o que vier a chamar alguém (um número no alto, um e-mail) sai desta mesma lista.
     A que já tem o aviso dela não entra na espera, e a mesma compra não é avisada duas vezes. `outras` diz que há aviso de alguma que espera por ela."""
-    abertas = [c for c in compras if c["grupo"] != "prontas"]
-    voltou = lambda c: c["grupo"] == "minhas" and c["situacao"]["momento"] == "corrigir"
-    avisos = sorted((c for c in abertas if voltou(c) or atraso(c["prazo"])), key=lambda c: (not voltou(c), c["grupo"] != "minhas", -atraso(c["prazo"]), c["vez_desde"]))
-    avisadas = {c["id"] for c in avisos if c["grupo"] == "minhas"}
-    minhas = sorted((c for c in abertas if c["grupo"] == "minhas" and c["id"] not in avisadas), key=lambda c: c["vez_desde"])
+    com_ela = [c for c in compras if c["grupo"] == "minhas"]
+    voltou = lambda c: c["situacao"]["momento"] == "corrigir"
+    avisos = sorted((c for c in com_ela if voltou(c) or atraso(c["prazo"])), key=lambda c: (not voltou(c), -atraso(c["prazo"]), c["vez_desde"]))
+    avisadas = {c["id"] for c in avisos}
+    minhas = sorted((c for c in com_ela if c["id"] not in avisadas), key=lambda c: c["vez_desde"])
     return {"avisos": avisos, "espera": {"quantas": len(minhas), "outras": bool(avisadas), "mais_antiga": minhas[0]} if minhas else None}
 
 
-def bloco(avisos: list[dict[str, Any]], espera: dict[str, Any] | None, *, abre: Any, com: Any, etiqueta: Any, e: Any) -> str:
-    """O HTML do alto da lista. `abre` dá o endereço da compra, `com` diz com quem ela está, `etiqueta` desenha o selo e `e` protege o texto."""
+def bloco(avisos: list[dict[str, Any]], espera: dict[str, Any] | None, *, abre: Any, etiqueta: Any, e: Any) -> str:
+    """O HTML do alto da lista. `abre` dá o endereço da compra, `etiqueta` desenha o selo e `e` protege o texto."""
     def linha(c: dict[str, Any]) -> str:
-        s, frases, selo = c["situacao"], [], etiqueta("erro", "back", "Devolvido")
-        if c["grupo"] == "minhas" and s["momento"] == "corrigir":
-            frases = [f'{s["falta"]} Está com você {ha(dias(c["vez_desde"]))}.', f'Motivo: {com_ponto(s["motivo"])}' if s["motivo"] else ""]
-        else:
-            selo = etiqueta("erro", "clock", "Passou do prazo")
-            frases = [f'{com(c)} {ha(dias(c["vez_desde"]))}.']
-        frases.append(do_prazo(c["prazo"], s["nome"]))
+        s, voltou = c["situacao"], c["situacao"]["momento"] == "corrigir"
+        selo = etiqueta("erro", "back", "Devolvido") if voltou else etiqueta("erro", "clock", "Passou do prazo")
+        frases = [s["falta"] if voltou else "", f'Está com você {ha(dias(c["vez_desde"]))}.', f'Motivo: {com_ponto(s["motivo"])}' if voltou and s["motivo"] else "", do_prazo(c["prazo"], s["nome"])]
         return (f'<li><div><p class="de-que">{selo} <strong>{e(c["titulo"])}</strong></p><p>{e(" ".join(f for f in frases if f))}</p></div>'
                 f'<a class="br-button secondary small" href="{abre(c["id"])}" aria-label="Abrir a compra {e(c["titulo"])}">Abrir</a></li>')
     antiga = ""

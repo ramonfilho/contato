@@ -281,6 +281,33 @@ def test_o_responsavel_o_prazo_e_o_numero_do_sei_ficam_guardados(quem):
         assert "recusado" in anotar("estudo-tecnico", **ruim)
 
 
+def test_documento_aprovado_e_etapa_que_acabou_nao_trocam_o_responsavel_nem_por_envio_direto(quem):
+    compra = abrir(quem["saude"])
+    anotar = lambda pessoa, etapa, **campos: certo("compra.anotar", usuario_id=quem[pessoa], processo_id=compra, etapa=etapa, campos=campos)  # noqa: E731
+    ate(quem["saude"], quem["central"], compra, "requisicao")
+    escrever(quem["saude"], compra, "requisicao")
+    andar(quem["saude"], compra, "requisicao", "enviou", "secretaria")
+    assert anotar("saude", "requisicao", responsavel="Ana")["mudaram"] == ["responsavel"]                 # enviada, e ainda não aprovada
+    andar(quem["central"], compra, "requisicao", "aprovou", "compras")
+    for pessoa in ("saude", "central"):
+        for nome in ("Outro", ""):
+            assert anotar(pessoa, "requisicao", responsavel=nome) == {"recusado": "a requisição já foi aprovada, e o nome de quem assina não muda mais"}
+    assert "recusado" in anotar("central", "requisicao", responsavel="Outro", prazo="2027-01-20")          # um campo recusado, e nenhum dos dois grava
+    assert anotar("saude", "requisicao", responsavel="Ana", prazo="2027-01-20") == {"mudaram": ["prazo"]}   # o mesmo nome não é mudança
+    # sem dinheiro, a requisição volta para corrigir, deixa de estar aprovada e aceita outro nome
+    andar(quem["central"], compra, "requisicao", "devolveu", "orcamento", motivo="Não há dinheiro neste ano.")
+    assert anotar("saude", "requisicao", responsavel="Bia")["mudaram"] == ["responsavel"]
+    andar(quem["saude"], compra, "requisicao", "enviou", "secretaria")
+    andar(quem["central"], compra, "requisicao", "aprovou", "compras")
+    andar(quem["central"], compra, "requisicao", "aprovou", "orcamento")
+    for etapa in ("pedido", "modelo", "estudo-tecnico", "pesquisa-de-precos", "termo-de-referencia", "requisicao"):
+        for campos in ({"responsavel": "Outro"}, {"prazo": "2027-02-01"}):
+            assert "já acabou" in anotar("central", etapa, **campos)["recusado"], (etapa, campos)
+    assert anotar("saude", "pedido", processo_no_sei="2026.1")["mudaram"] == ["processo_no_sei"]           # o número do SEI chega depois, e não é da etapa
+    assert anotar("central", "edital", responsavel="Carla")["mudaram"] == ["responsavel"]
+    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["campos"]["requisicao"] == {"responsavel": "Bia", "prazo": "2027-01-20"}
+
+
 def test_a_lista_diz_de_quem_e_a_vez(quem):
     da_saude, das_obras = abrir(quem["saude"]), abrir(quem["central"], "obras")
     minhas = lambda quem_: {c["id"]: c["grupo"] == "minhas" for c in certo("compra.listar", usuario_id=quem_)["compras"]}  # noqa: E731
@@ -328,7 +355,7 @@ def test_a_limpeza_de_teste_leva_junto_o_que_pende_da_compra(banco, quem, monkey
     prova = certo("acesso.entrar", email="prova@teste.invalid", chave=SENHA)["usuario"]["id"]
     compra, de_verdade = abrir(prova), abrir(quem["saude"])
     ate(prova, prova, compra, "aprovacoes")
-    certo("compra.anotar", usuario_id=prova, processo_id=compra, etapa="edital", campos={"responsavel": "Prova"})
+    certo("compra.anotar", usuario_id=prova, processo_id=compra, etapa="aprovacoes", campos={"responsavel": "Prova"})
     r = certo("dado_de_teste.apagar")
     assert r["processo"] == 1 and r["documento_do_processo"] == 5 and r["andamento_da_compra"] > 5 and r["campo_da_compra"] == 1
     assert banco.execute("SELECT count(*) AS n FROM parte_do_documento").fetchone()["n"] == 0

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import html
 import io
 import re
 import threading
@@ -13,7 +14,7 @@ import pytest
 from contato import avisos_da_compra as avisos
 from contato import documento_em_pdf
 from contato.lambdas import compras_banco
-from tests.test_compra_em_andamento import abrir, andar, ate, banco, com_precos, piloto, quem  # noqa: F401
+from tests.test_compra_em_andamento import SENHA, abrir, acesso, andar, ate, banco, com_precos, escolher, escrever, nomear, piloto, quem  # noqa: F401
 from tests.test_documento_em_pdf import DaTela, NO_PAPEL_OS_PRECOS, do_documento, paginas, sem_os_precos
 from tests.test_tela_da_compra import com_o_exemplo, site  # noqa: F401
 
@@ -93,13 +94,14 @@ def test_os_avisos_da_lista_seguem_a_compra(site, quem, monkeypatch):  # noqa: F
     monkeypatch.setattr(avisos, "hoje", lambda: hoje + timedelta(days=15))        # duas semanas depois já houve um dia útil, seja qual for o dia em que o teste roda
     da_secretaria, do_setor = site.pagina("saude", "/compras"), site.pagina("central", "/compras")
     assert "Devolvido" in da_secretaria and "Está com você há 15 dias. Motivo: Falta o preço do item 2. O prazo da etapa Preços era" in da_secretaria and "e passou há 14 dias." in da_secretaria
-    assert "Passou do prazo" in do_setor and "Está com a secretaria há 15 dias." in do_setor and "Motivo:" not in do_setor
+    assert "Passou do prazo" not in do_setor and "Está com a secretaria há 15 dias." in do_setor and "Motivo:" not in do_setor
     andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
     assert "Devolvido" not in site.pagina("saude", "/compras")            # a compra andou, e o aviso some sozinho
 
 
 def test_tres_compras_com_prazos_diferentes_avisam_uma_vez_cada_no_primeiro_dia_util_depois(site, quem, monkeypatch):  # noqa: F811
-    """O prazo da terça avisa na quarta, o da sexta avisa na segunda, e o do sábado vale até a segunda e avisa na terça. A lista é aberta em cada um dos 14 dias, pela secretaria e pelo setor de compras."""
+    """O prazo da terça avisa na quarta, o da sexta avisa na segunda, e o do sábado vale até a segunda e avisa na terça. A lista é aberta em cada um dos 14 dias, pela secretaria,
+    que está com a vez, e pelo setor de compras, que só acompanha e não recebe aviso nenhum."""
     dia, compras, avisadas = [date(2027, 1, 11)], {}, {"saude": {}, "central": {}}
     monkeypatch.setattr(avisos, "hoje", lambda: dia[0])
     for prazo in ("12/01/2027", "15/01/2027", "16/01/2027"):
@@ -121,5 +123,74 @@ def test_tres_compras_com_prazos_diferentes_avisam_uma_vez_cada_no_primeiro_dia_
                     vistas.setdefault(prazo, []).append(dia[0].day)
                 # a página da compra e a tabela das etapas dizem o mesmo que a lista
                 assert ("(passou)" in site.pagina(pessoa, "/compra", f"processo={compra}")) == (str(compra) in abre), (pessoa, prazo, dia[0])
-    for vistas in avisadas.values():
-        assert vistas == {"12/01/2027": [13, 14, 15, 16, 17, 18, 19], "15/01/2027": list(range(18, 25)), "16/01/2027": list(range(19, 25))}
+    assert avisadas == {"saude": {"12/01/2027": [13, 14, 15, 16, 17, 18, 19], "15/01/2027": list(range(18, 25)), "16/01/2027": list(range(19, 25))}, "central": {}}
+
+
+@pytest.mark.parametrize(("de_quem_e_a_vez", "etapa", "chamada", "esta_com", "falta"), [
+    ("secretaria", "pesquisa-de-precos", "saude", "a secretaria", "Falta conferir os preços e enviar."),
+    ("setor de compras", "pesquisa-de-precos", "central", "o setor de compras", "Falta conferir os preços e fechar o valor da compra."),
+    ("quem dá o parecer", "aprovacoes", "central", "o setor de compras", "Falta a aprovação do jurídico."),
+    ("quem autoriza a despesa", "aprovacoes", "central", "o setor de compras", "Falta a aprovação da autoridade."),
+    ("quem foi nomeado para aprovar", "estudo-tecnico", "chefe", "Célia Chefe", "Falta conferir o estudo técnico e aprovar."),
+])
+def test_o_prazo_que_passou_chama_so_quem_esta_com_a_vez(site, quem, banco, monkeypatch, de_quem_e_a_vez, etapa, chamada, esta_com, falta):  # noqa: F811
+    """O parecer e a autorização vêm de fora, e quem registra os dois é o setor de compras: é ele que o aviso chama. Os outros leem na página da compra com quem ela está e desde quando, sem alarme."""
+    if chamada == "chefe":
+        quem["chefe"] = acesso.criar_usuario(banco, prefeitura="contagem", email="chefe@x.example", nome="Célia Chefe", papel="secretaria", secretaria="saude", senha_clara=SENHA)
+        nomear(quem["central"], quem["chefe"], "estudo_tecnico")
+    compra = abrir(quem["saude"])
+    if etapa == "estudo-tecnico":
+        escolher(quem["saude"], compra)
+        escrever(quem["saude"], compra, "estudo_tecnico")
+        andar(quem["saude"], compra, etapa, "enviou", "secretaria")
+    else:
+        ate(quem["saude"], quem["central"], compra, etapa)
+    if de_quem_e_a_vez == "setor de compras":
+        com_precos(quem["saude"], compra)
+        andar(quem["saude"], compra, etapa, "enviou", "secretaria")
+    elif de_quem_e_a_vez == "quem autoriza a despesa":
+        andar(quem["central"], compra, etapa, "aprovou", "juridico")
+    hoje = avisos.hoje()
+    prazo = {"processo": str(compra), "acao": "anotar", "etapa": etapa, "prazo": (hoje + timedelta(days=1)).strftime("%d/%m/%Y")}
+    assert site.abre(chamada, "/compra", campos=prazo)["statusCode"] == 303
+    monkeypatch.setattr(avisos, "hoje", lambda: hoje + timedelta(days=15))
+    for pessoa in ("saude", "central", *(["chefe"] if chamada == "chefe" else [])):
+        lista, pagina = site.pagina(pessoa, "/compras"), site.pagina(pessoa, "/compra", f"processo={compra}")
+        if pessoa == chamada:
+            assert 'class="bloco avisos-de-prazo"' in lista and lista.count("Passou do prazo") == 2         # no aviso do alto e na linha dela
+            assert f"Está com você há 15 dias. {falta}" in pagina and "e passou há 14 dias." in pagina and "(passou)" in pagina
+        else:
+            assert 'class="bloco avisos-de-prazo"' not in lista and "assou" not in re.sub(r"<script.*?</script>", "", lista + pagina, flags=re.DOTALL), pessoa
+            assert f"Está com {esta_com} há 15 dias. {falta}" in pagina and f"Está com {esta_com} há 15 dias. {falta}" in lista, pessoa
+
+
+def test_a_requisicao_aprovada_nao_troca_o_nome_de_quem_assina_nem_por_envio_feito_a_mao(site, quem):  # noqa: F811
+    compra = abrir(quem["saude"])
+
+    def envia(pessoa, **campos):
+        r = site.abre(pessoa, "/compra", campos={"processo": str(compra), "acao": "anotar", "etapa": "requisicao", **campos})
+        return r["statusCode"], html.unescape(r["body"])
+
+    def nomes():
+        baixado = base64.b64decode(site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=requisicao")["body"])
+        return re.findall(r"Nome: (.*?) Matrícula", " ".join(" ".join(paginas(baixado, inteira=True)).split()))
+    ate(quem["saude"], quem["central"], compra, "requisicao")
+    escrever(quem["saude"], compra, "requisicao")
+    assert envia("saude", responsavel="Ana da Saúde")[0] == 303
+    andar(quem["saude"], compra, "requisicao", "enviou", "secretaria")
+    andar(quem["central"], compra, "requisicao", "aprovou", "compras")
+    assinam = nomes()
+    assert "Ana da Saúde" in assinam
+    # aprovada, e ainda à espera do orçamento: a página só pergunta o prazo, e o nome mandado à mão é recusado
+    pagina = site.pagina("central", "/compra", f"processo={compra}")
+    assert 'id="resp-requisicao"' not in pagina and 'id="prazo-requisicao"' in pagina and "Mudar o prazo de" not in pagina and "Preencher o prazo de Requisição" in pagina
+    for pessoa in ("saude", "central"):
+        codigo, corpo = envia(pessoa, responsavel="Outro Nome")
+        assert codigo == 400 and "Nada foi gravado: a requisição já foi aprovada, e o nome de quem assina não muda mais." in corpo
+    assert envia("central", prazo="30/12/2027")[0] == 303 and nomes() == assinam
+    # a etapa acabou, e nem o prazo muda mais
+    andar(quem["central"], compra, "requisicao", "aprovou", "orcamento")
+    for pessoa, campos in (("saude", {"responsavel": "Outro Nome"}), ("central", {"responsavel": ""}), ("central", {"prazo": "31/12/2027"})):
+        codigo, corpo = envia(pessoa, **campos)
+        assert codigo == 400 and "já acabou, e o responsável e o prazo dela não mudam mais." in corpo
+    assert nomes() == assinam

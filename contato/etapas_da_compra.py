@@ -167,3 +167,13 @@ def pode_mexer_nos_precos(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
     """Tirar, pôr, justificar e anotar preço só antes de enviar, ou depois de devolvida. O preço enviado ou fechado não muda, nem por um envio direto."""
     situacao = situar(compra)
     return situacao["etapa"] == "pesquisa-de-precos" and situacao["momento"] in ("conferir", "corrigir") and e_a_vez_de(quem, compra, situacao)
+
+
+def o_que_ja_nao_muda(compra: dict[str, Any], etapa: str) -> dict[str, str]:
+    """{campo: por que} do responsável e do prazo que não mudam mais nesta etapa, nem por um envio direto. O nome do responsável sai no lugar de assinar do documento
+    (contato/documento_em_pdf.py), e documento aprovado não muda. A requisição é aprovada antes de a etapa dela acabar, porque falta o orçamento: ali o nome já não muda, e o prazo ainda sim."""
+    atual = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
+    if atual == "pronto" or ORDEM[etapa] < ORDEM[atual]:
+        return dict.fromkeys(("responsavel", "prazo"), f"a etapa {NOMES[etapa]} já acabou, e o responsável e o prazo dela não mudam mais")
+    aprovado = next((NOMES_DOS_DOCUMENTOS[t][1] for t in DOCUMENTOS.get(etapa, ()) if estado_do_documento(compra, t) == "aprovado"), None)
+    return {"responsavel": f'{aprovado} já foi aprovad{aprovado[0]}, e o nome de quem assina não muda mais'} if aprovado else {}
