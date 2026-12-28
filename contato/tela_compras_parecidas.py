@@ -360,7 +360,7 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
     Quando o modelo já respondeu a esta mesma lista e às mesmas palavras, vale a resposta guardada, e ele não é perguntado de novo. As que ele dá agora ficam em `guarda`
     (contato/respostas_guardadas.py), quando são inteiras. `vetor` devolve o vetor em base64 (ou None) e a medida, ou é None na busca só pelas palavras. `nomes` diz os nomes da coisa (adiantar_os_nomes).
     `prazo_s` é o tempo da busca inteira (PRAZO_DA_BUSCA_S sem ele): a resposta do modelo que chega depois não entra.
-    Com `em_partes` (27/12/2026), a lista sai até PRAZO_DA_LISTA_S, contado desde o clique (`ja_passou_s` é o que a página gastou antes), e a busca curta não espera os outros nomes da coisa.
+    Com `em_partes` (27/12/2026), a lista sai até PRAZO_DA_LISTA_S, contado desde o clique (`ja_passou_s` é o que a página gastou antes), sem esperar os outros nomes da coisa.
     `falta_completar` diz que a página tem de pedir o resto. Esse pedido traz em `na_tela` as que já estão nela: elas ficam como estão, e as novas vêm depois. Sem as respostas do modelo no
     prazo da primeira parte, "compras" vem vazia, com `falta_completar`.
     Saída: {"compras", "relacoes", "sugerida", "modelo_disse": escolheu (a mesma coisa), parecida, nenhuma ou falhou, "falta_completar", "medida"}. A parecida vem
@@ -408,7 +408,7 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
             preparo, t_preparo = no_prazo(lambda: _preparar(chamar_banco, usuario_id, objeto)), time.perf_counter()
             pronto, medida = do_vetor.result(timeout=sobra())
         t_vetor = time.perf_counter()
-        com_nomes = not (em_partes and curta) or bool(na_tela) or nomes is None or getattr(nomes, "prontos", lambda: True)()
+        com_nomes = not em_partes or bool(na_tela) or nomes is None or getattr(nomes, "prontos", lambda: True)()
         achadas = no_prazo(lambda: as_candidatas(com_nomes))
         candidatas = achadas["candidatas"]
         t_banco = t_cartoes = time.perf_counter()
