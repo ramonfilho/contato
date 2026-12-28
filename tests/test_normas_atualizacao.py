@@ -76,6 +76,8 @@ class Aberto:
             raise urllib.error.HTTPError(url, self.codigo, "x", {}, io.BytesIO(b""))
         if self.login_em and self.login_em in url:
             return Resposta(b"<html>login</html>", na.BASE + "/login")
+        if "/view/" in url and url not in self.paginas:       # a norma que o portal de mentira lista e não tem: ele diz que ela não existe
+            raise urllib.error.HTTPError(url, 404, "x", {}, io.BytesIO(b""))
         return Resposta(self.paginas.get(url, "<table></table>").encode(), url)
 
 
@@ -263,7 +265,8 @@ def test_decreto_citado_fora_da_base_vira_aviso(tmp_path):
     rel = na.varrer(raiz, cliente(paginas), hoje="2026-12-22")
     assert [f["id"] for f in rel["falhas"]] == ["206", "300"]   # o 206 é o decreto de compras sem página no portal falso
     assert any(c["numero"] == 50 and c["decreto_de_contagem"] for c in rel["citadas_fora_da_base"])
-    assert rel["aviso"] and "decreto 50/2026" in rel["aviso"][0]
+    assert any("decreto 50/2026" in a for a in rel["aviso"])
+    assert any("não abriram" in a and na.NORMA.format(id=300) in a and na.NORMA.format(id=206) not in a for a in rel["aviso"])   # a página abriu sem o texto, e é pedida de novo
 
 
 def test_decreto_de_contagem_fora_da_base_avisa_uma_vez_so_e_o_novo_ainda_avisa(tmp_path):

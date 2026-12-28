@@ -252,9 +252,12 @@ def decretos_na_vez(raiz: Path, hoje: dt.date, botao: bool, dias: int = DIAS_DOS
     """Varre quando o botão pediu, quando nunca varreu, ou quando a última varredura tem `dias` ou mais."""
     if botao:
         return True, "o botão pediu"
-    varrida = na.le_ultima_varredura(raiz).get("varrida_em", "")
+    ultima = na.le_ultima_varredura(raiz)
+    varrida = ultima.get("varrida_em", "")
     if not varrida:
         return True, "nunca varrida"
+    if any(vezes == 1 for vezes, _ in ultima.get(na.NAO_ABRIRAM, {}).values()):      # como a página recusada: a noite seguinte pede de novo, e depois disso vale a cadência
+        return True, "uma norma nova não abriu na última varredura"
     passados = (hoje - dt.date.fromisoformat(varrida)).days
     return passados >= dias, f"{passados} dias desde a última varredura ({varrida})"
 
