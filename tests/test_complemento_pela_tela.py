@@ -79,6 +79,9 @@ def test_do_pedido_aberto_ao_documento_da_demanda_em_um_clique(con, fonte, saude
     assert "data-perguntar" in corpo                    # a dotação ficou sem resposta, e só ela volta a ser perguntada
     campos = _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "outra", "dotacao_outra": "1131.10.301.0016.2110.33903000"}
     recusa = tratar(fonte, "/completar", "POST", campos | {"data": "2020-01-01"}, sessao=saude)
+    antes = tratar(fonte, "/documento", consulta=f"processo={pedido}&tipo=pedido", sessao=saude)["body"]      # a linha 8 é só sugestão, e o papel não diz que a compra está nela
+    assert "em que esta compra está" not in antes and "R$ 18.000,00" not in antes and "A compra está na linha" not in antes and "A linha sugerida pelo sistema" in antes
+    assert all(falta in re.sub(r"<[^>]+>", "", antes) for falta in complemento_do_pedido.CONFIRMAR.values() if falta != "confirmar os tamanhos")
     assert recusa["statusCode"] == 400 and "já passou" in recusa["body"] and "imprimir receitas" in recusa["body"]
     r = tratar(fonte, "/completar", "POST", campos, sessao=saude)
     assert r["statusCode"] == 303, re.findall(r'message-title">([^<]*)', r["body"])

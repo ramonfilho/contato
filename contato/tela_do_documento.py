@@ -264,7 +264,7 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
     motivo, linha = pedido["motivo"], pedido["linha_do_plano"] or {}
     falta = "" if motivo and motivo["confirmado"] else f" [FALTA: {cp.CONFIRMAR['motivo']}]"
     valor = (f"O plano anual de {linha['ano']} prevê {visual.reais(Decimal(str(linha['valor'])))} para a linha {linha['numero']}, em que esta compra está. O valor da compra sai da pesquisa de preços."
-             if linha.get("valor") else "O valor da compra sai da pesquisa de preços.")
+             if linha.get("valor") and linha["confirmado"] else "O valor da compra sai da pesquisa de preços.")
     resto = [t["texto"] for t in cp.para_o_documento({**pedido, "motivo": None})]
     p, m = compra["processo"], compra["modelo"]
     linhas = [[i["texto"], tc.quantidade_falada(i["quantidade"]), i["unidade"] or "", f'{i["codigo"]}: {i["descricao"]}' if i["codigo"] else "Sem item no Catálogo Federal"]
