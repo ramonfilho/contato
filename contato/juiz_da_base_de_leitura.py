@@ -105,6 +105,8 @@ SISTEMA_COM_PARECIDA = (
 RESUMO_DA_PERGUNTA = chave_da_resposta(MODELO, SISTEMA_COM_PARECIDA, ACENTOS.read_text(encoding="utf-8"))
 MAX_TOKENS_COM_PARECIDA = 600    # as cinco linhas têm uns 190 tokens, e 1 em 153 passou de 300 na medida de 23/12/2026
 PRECOS = Path(__file__).resolve().parent / "precos_modelo.json"
+PAIS_DO_MODELO = "us"            # o texto do pedido é processado só nos Estados Unidos. Sem este campo, o serviço usa qualquer país em que ele tem máquina
+AUMENTO_DO_PAIS = 1.1            # o preço da chamada presa a um país, contra o da tabela
 NUMERO = re.compile(r"\b(\d{1,2})\b")
 
 _chave: dict[str, str] = {}     # a chave lida uma vez por container, só na memória, nunca em saída
@@ -124,7 +126,7 @@ def nomes_da_coisa(objeto: str, chave: str, chamada: Callable[[str, dict], dict]
     """Uma resposta com os nomes da coisa que o pedido quer: {"nomes" (até 3), "comum" (o da compra mais comum que faz o mesmo papel, ou None), "custo_usd"}. Levanta
     ErroDoJuiz quando o modelo não respondeu."""
     dado = (chamada or (lambda chave, pedido: chamar(chave, pedido, tempo=TEMPO_DOS_NOMES_S)))(chave, {
-        "model": MODELO, "max_tokens": 200, "system": SISTEMA_DOS_NOMES, "thinking": {"type": "disabled"},
+        "model": MODELO, "inference_geo": PAIS_DO_MODELO, "max_tokens": 200, "system": SISTEMA_DOS_NOMES, "thinking": {"type": "disabled"},
         "messages": [{"role": "user", "content": f"Pedido: {para_o_modelo(texto_sem_cpf(objeto))}"}]})
     ditos = {qual.upper(): " ".join(re.sub(r"[^\w\s-]", " ", nome.lower()).split())[:TAMANHO_DO_NOME].strip()
              for qual, nome in re.findall(r"^\W*(EDITAL|POPULAR|OUTRO|COMUM)[^\w\n]+(.*)$", _texto_da_resposta(dado), re.IGNORECASE | re.MULTILINE)}
@@ -161,7 +163,7 @@ def nomes_por_maioria(objeto: str, chave: str, chamada: Callable[[str, dict], di
 
 
 def corpo(objeto: str, candidatas: list[dict[str, Any]], sistema: str = SISTEMA) -> dict[str, Any]:
-    return {"model": MODELO, "max_tokens": MAX_TOKENS_COM_PARECIDA if sistema == SISTEMA_COM_PARECIDA else MAX_TOKENS, "system": sistema, "thinking": {"type": "disabled"},
+    return {"model": MODELO, "inference_geo": PAIS_DO_MODELO, "max_tokens": MAX_TOKENS_COM_PARECIDA if sistema == SISTEMA_COM_PARECIDA else MAX_TOKENS, "system": sistema, "thinking": {"type": "disabled"},
             "messages": [{"role": "user", "content": pergunta(objeto, candidatas)}]}
 
 
@@ -211,7 +213,7 @@ def custo_em_dolar(uso: dict[str, Any]) -> float:
     soma = (uso.get("input_tokens", 0) * faixa["entrada"] + uso.get("cache_read_input_tokens", 0) * faixa["cache_leitura"]
             + criado.get("ephemeral_5m_input_tokens", 0) * faixa["cache_escrita_5m"]
             + criado.get("ephemeral_1h_input_tokens", 0) * faixa["cache_escrita_1h"] + uso.get("output_tokens", 0) * faixa["saida"])
-    return soma / 1e6
+    return soma / 1e6 * (AUMENTO_DO_PAIS if uso.get("inference_geo") == PAIS_DO_MODELO else 1)      # a resposta diz em que país a chamada rodou
 
 
 def _abrir(requisicao: urllib.request.Request, timeout: float) -> io.BytesIO:
