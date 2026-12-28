@@ -158,3 +158,22 @@ def test_a_lista_adiantada_nao_passa_para_o_pedido_seguinte():
     fonte._adiantada = ("compra.listar", "{}", "de outra pessoa")
     tela.tratar({"rawPath": "/piloto/static/tela.css", "requestContext": {"http": {"method": "GET"}}}, fonte, SEGREDO, "/piloto")
     assert fonte._adiantada is None and fonte._pedir("compra.listar", {}) == "nova"
+
+
+def test_nos_segundos_da_publicacao_a_funcao_antiga_ainda_atende(monkeypatch):
+    """A tela nova chega antes da função do banco nova: a chamada junta é recusada, e a página faz as duas de antes."""
+    from contato.lambdas import operacao
+    antigas = tuple(o for o in compras_banco.OPERACOES if o != "acesso.cascata_e_pagina")
+
+    def atender(op, argumentos):
+        operacao({"op": op}, antigas)
+        return {"quem": op}
+
+    api = Nuvem(atender)
+    fonte = tela.fonte_pela_lambda("f-compras", api=api)
+    fonte.adiantar(7, "compra.listar", {"usuario_id": 7})
+    assert fonte.cascata(7) == {"quem": "acesso.cascata"} and fonte._pedir("compra.listar", {"usuario_id": 7}) == {"quem": "compra.listar"}
+    nuvem.esperar_vaga_ate(time.monotonic() - 60)       # o prazo velho de outra página
+    monkeypatch.setattr(tela.toque, "e_toque", lambda *a: True)
+    tela.handler({})
+    assert nuvem.tempo_na_fila() == nuvem.ESPERA_DA_VAGA_S

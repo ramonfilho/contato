@@ -1473,6 +1473,7 @@ def _anotar_a_lenta(evento: object, base: str, segundos: float) -> None:
 
 
 def handler(evento: object, contexto: object = None) -> dict:
+    nuvem.esperar_vaga_ate(None)        # o prazo da página anterior desta cópia não vale para este pedido
     if toque.e_toque(evento, TOQUE):  # nada de cookie, de repasse, de banco ou de gravação. O que segura (contato/copias_do_sentido.py) também apronta a cópia
         return toque.segurar(evento, _aprontar_a_copia) if "segura_ms" in evento else {"toque": "ok"}
     op = operacao_direta(evento)
