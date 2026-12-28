@@ -332,15 +332,18 @@
     // quem está escrevendo num campo não perde o que escreveu: a página só abre de novo depois
     var ocupada = function () { var a = document.activeElement; return !!(a && a.matches('input:not([type="hidden"]), textarea, select')) || todos('input:not([type="hidden"]), textarea').some(function (c) { return c.value !== c.defaultValue; }); };
     var pergunta = function () {
+      // quem clicou em Trocar o modelo vê a espera no lugar da página: nada anda embaixo dela, e a pergunta volta quando a página voltar
+      if (!document.contains(caixa)) { setTimeout(pergunta, 3000); return; }
       var antes = caixa.getAttribute('data-momento');
       fetch(caixa.getAttribute('data-acompanha'), { credentials: 'same-origin', headers: { accept: 'application/json' } }).then(function (r) {
         if (!r.ok || r.redirected) throw new Error('sem resposta');
         return r.json();
       }).then(function (d) {
+        if (!document.contains(caixa)) { setTimeout(pergunta, 3000); return; }
         if ((!d.html || (!naCompra && d.momento !== antes)) && !ocupada()) { if (!saindo) { location.reload(); } return; }
         if (d.html && d.html !== ultimo) {
-          var novo = document.createElement('div'); novo.innerHTML = d.html; ultimo = d.html;
-          caixa.replaceWith(novo.firstElementChild); caixa = $('[data-acompanha]');
+          var novo = document.createElement('div'); novo.innerHTML = d.html; ultimo = d.html; novo = novo.firstElementChild;
+          caixa.replaceWith(novo); caixa = novo;
         }
         comeca();
         setTimeout(pergunta, 3000);

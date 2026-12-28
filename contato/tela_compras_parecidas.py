@@ -840,7 +840,9 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     # quem já escolheu volta ao texto que digitou, e não ao título do processo
     pedido = campos.get("texto") or (p["estado"]["escolha"] or {}).get("texto_buscado") or p["texto"]
     texto = " ".join(pedido.split())[:TAMANHO_DO_TEXTO]
-    no_clique = metodo == "GET" and consulta.get("lista") == "1" and p["estado"]["situacao"] == "perguntar" and len(texto) >= 3
+    # quem troca uma compra de Contagem vê a lista guardada. Quem troca o "sem modelo", ou a de outro órgão, que o sistema escolheu sozinho, precisa da busca, e ela já corre no clique
+    procura = p["estado"]["situacao"] == "perguntar" or consulta.get("trocar") == "1" and (p["estado"]["escolha"] or {}).get("origem") != "contagem"
+    no_clique = metodo == "GET" and consulta.get("lista") == "1" and procura and len(texto) >= 3
     if no_clique:
         adiantada = tela.adiantar_a_busca(_para_fora(texto, texto))
         nomes = tela.adiantar_os_nomes(_para_fora(texto, texto)) if funcao_de_fora else None

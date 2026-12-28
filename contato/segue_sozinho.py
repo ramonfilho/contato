@@ -104,8 +104,9 @@ def _escolher(fonte: Any, usuario_id: int, numero: int, ate: float, com_calma: b
             return False
         fora = _em_outro_orgao(funcao, texto, p["tipo"], ate) if funcao else None
         dados = {"origem": "outro_orgao", "chave_compra": fora["chave_compra"], "linhas": fora["linhas_da_mesma_compra"], "objeto": fora["objeto"], "orgao": fora["orgao"]} if fora else {"origem": "sem_modelo"}
-    # sem `sugerida`: a pessoa não viu lista nenhuma, e esta escolha não conta como sugestão que ela aceitou
-    gravada = fonte.gravar_escolha(usuario_id, numero, {"tipo": p["tipo"], "mostradas": [dados["chave_compra"]] if "chave_compra" in dados else [], "texto_buscado": texto or "sem texto", "so_o_documento": False, **dados})
+    # sem `sugerida`: a pessoa não viu lista nenhuma, e esta escolha não conta como sugestão que ela aceitou. `mostradas` leva a lista inteira, porque é ela que o Trocar o modelo abre
+    mostradas = [c["chave_compra"] for c in lista["compras"]] if igual else [dados["chave_compra"]] if "chave_compra" in dados else []
+    gravada = fonte.gravar_escolha(usuario_id, numero, {"tipo": p["tipo"], "mostradas": mostradas, "texto_buscado": texto or "sem texto", "so_o_documento": False, **dados})
     return "recusado" not in gravada
 
 
