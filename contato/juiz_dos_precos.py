@@ -105,7 +105,7 @@ def chave_da_compra(item: Mapping[str, Any], compra: Mapping[str, Any], prefeitu
 
 def _perguntar(sistema: str, texto: str, chave: str, chamada: Callable[[str, dict], dict] | None, pensar: bool = False, tempo: float | None = None) -> tuple[str, float]:
     jeito = {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}, "max_tokens": MAX_TOKENS_PENSANDO} if pensar else {"thinking": {"type": "disabled"}, "max_tokens": MAX_TOKENS}
-    corpo = {"model": juiz.MODELO, **jeito, "system": sistema, "messages": [{"role": "user", "content": texto}]}
+    corpo = {"model": juiz.MODELO, "inference_geo": juiz.PAIS_DO_MODELO, **jeito, "system": sistema, "messages": [{"role": "user", "content": texto}]}
     dado = chamada(chave, corpo) if chamada else juiz.chamar(chave, corpo, tempo=tempo or juiz.TEMPO_DA_CHAMADA_S)
     return juiz._texto_da_resposta(dado), juiz.custo_em_dolar(dado.get("usage") or {})
 

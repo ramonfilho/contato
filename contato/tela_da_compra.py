@@ -10,6 +10,7 @@ De onde a pessoa veio (`de`): o endereço de cada página da compra diz a págin
 """
 from __future__ import annotations
 
+import html
 import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -169,12 +170,20 @@ def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:
             f'<span class="em-que"><b>Etapa {s["numero"]} de 9:</b> {_e(s["nome"])}</span><span class="com-quem">{_e(f"{quem}. " if quem else "")}{_e(falta)}</span></div>')
 
 
+def envios_com_o_numero(corpo: str) -> str:
+    """A recusa sai no endereço do envio, e é ele que fica no navegador. Com os campos que abrem a página, recarregar ou entrar de novo leva à mesma compra (28/12/2026)."""
+    def um(f: re.Match) -> str:
+        campos = {k: html.unescape(v) for k, v in re.findall(r'<input type="hidden" name="(processo|tipo|forma|de)" value="([^"]+)"', f[0])}
+        return f[0].replace(f'action="{f[1]}"', f'action="{f[1]}?{_e(urlencode(campos))}"', 1) if "processo" in campos else f[0]
+    return re.sub(r'<form\b[^>]*\bmethod="post"[^>]*\baction="([^"?]+)"[^>]*>.*?</form>', um, corpo, flags=re.DOTALL)
+
+
 def moldura(titulo: str, corpo: str, *, base: str, cascata: dict, compra: dict, aqui: str) -> str:
     """Toda página da compra: o menu, a trilha, as 9 etapas e o corpo. `aqui` é o nome desta página, que vai no `de` dos caminhos das etapas."""
     numero = compra["processo"]["id"]
     trilha: list[tuple[str, str | None]] = [("Compras", f"{base}{LISTA}")]
     trilha += [(compra["processo"]["referencia"], None)] if aqui == "compra" else [(compra["processo"]["referencia"], f"{base}{COMPRA}?processo={numero}"), (titulo, None)]
-    return visual.pagina_com_casca(titulo, f'<div class="da-compra">{faixa_das_etapas(compra, cascata["usuario"], base, aqui)}{corpo}</div>', base=base, cascata=cascata, ativo="compras", migalhas=trilha)
+    return visual.pagina_com_casca(titulo, f'<div class="da-compra">{faixa_das_etapas(compra, cascata["usuario"], base, aqui)}{envios_com_o_numero(corpo)}</div>', base=base, cascata=cascata, ativo="compras", migalhas=trilha)
 
 
 def quem_fez(compra: dict, usuario_id: int | None, pela_secretaria: bool = False) -> str:
