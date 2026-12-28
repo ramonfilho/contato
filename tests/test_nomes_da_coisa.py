@@ -69,8 +69,8 @@ def test_a_lista_sai_so_com_as_digitadas_e_se_completa_no_fim_sem_mexer_no_que_e
     resto, perguntas = _listar(banco, na_tela=["a", "b"])
     assert chaves(resto) == ["a", "b", "c"] and not resto["falta_completar"] and "c" in perguntas and set(perguntas) <= {"c", "d"}      # as que já estão na tela não são perguntadas de novo
     assert chaves(_listar(banco)[0]) == ["a", "b", "c"]                                                             # com os nomes guardados, a mesma lista de uma vez só
-    sem_digitada, perguntas = _listar(_banco([], ["c"]), em_partes=True, prontos=False)
-    assert chaves(sem_digitada) == [] and sem_digitada["falta_completar"] and perguntas == []                       # nada tem a palavra: o resto da lista espera os nomes
+    sem_digitada, _ = _listar(_banco([], ["c"]), em_partes=True, prontos=False)
+    assert chaves(sem_digitada) == ["c"] and not sem_digitada["falta_completar"]                                    # nada tem a palavra: a lista com os outros nomes já vem no primeiro pedido
     assert chaves(_listar(_banco([], ["c"]))[0]) == ["c"]
     nenhuma, _ = _listar(banco, em_partes=True, relacoes={"a": juiz.NENHUMA, "b": juiz.NENHUMA, "d": juiz.NENHUMA})
     assert chaves(nenhuma) == ["c"]
@@ -148,7 +148,7 @@ def test_a_relacao_guardada_com_a_duvida_nao_se_pergunta_de_novo():
         r = parecidas._Relacoes(relacionar, guarda, "geladeira")
         chegou = lambda ditas: "fogao" in ditas  # noqa: E731
         r.perguntar([{"chave": "fogao", "objeto": "aquisição de fogão"}], chegou)
-        r.esperar(time.perf_counter() + 5, chegou)
+        parecidas._esperar([], r, time.perf_counter() + 5, lambda: chegou(r.ditas))
         r.encerrar()
         return r
     primeira, segunda = uma_busca(), uma_busca()

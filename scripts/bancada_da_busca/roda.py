@@ -51,6 +51,7 @@ PORTAS = {
 ORDEM_DAS_CHAMADAS = {f"compras_para_escolher.{op}": n for n, op in enumerate(("preparar", "candidatas", "cartoes"))}      # as outras correm ao lado destas, e vão no fim
 VOLTAS_DO_BANCO = 3
 TENTATIVAS_DO_MODELO = 6
+SO_NA_CHAVE_PAGA = ("inference_geo",)      # o país em que o modelo roda. A assinatura recusa o campo desde 28/12/2026 (erro 400), e ele muda o preço, e não a resposta
 TENTATIVA_S = 15                  # a resposta boa chega em 1 a 3 s. A que passa disso está presa na assinatura, e perguntar de novo é mais curto
 
 
@@ -88,7 +89,7 @@ def perguntar_ao_claude(claude: str, pedido: dict[str, Any], ate: float = float(
     limpo = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "AWS")) and "THINK" not in k and "EFFORT" not in k}
     ambiente = {**limpo, **{f"CLAUDE_CODE_DISABLE_{nome}": "1" for nome in ("AUTO_MEMORY", "CLAUDE_MDS", "ATTACHMENTS", "GIT_INSTRUCTIONS", "THINKING")},
                 "CLAUDE_CODE_MAX_RETRIES": "0", "API_TIMEOUT_MS": str(1000 * TENTATIVA_S),
-                "CLAUDE_CODE_EXTRA_BODY": json.dumps({k: v for k, v in pedido.items() if k not in ("model", "system", "messages")})}
+                "CLAUDE_CODE_EXTRA_BODY": json.dumps({k: v for k, v in pedido.items() if k not in ("model", "system", "messages", *SO_NA_CHAVE_PAGA)})}
     comando = [claude, "-p", "--model", pedido["model"], "--output-format", "stream-json", "--verbose",
                "--setting-sources", "project", "--system-prompt", _texto_de(pedido.get("system") or ""), "--tools", "", "--strict-mcp-config",
                "--no-session-persistence", "--disable-slash-commands"]
@@ -211,9 +212,11 @@ class Versao:
         if tarefa["modo"] == "acerto":
             # o programa do Claude leva de 2 a 4 s para começar, e a assinatura às vezes espera. Nada disso existe no ar, e por isso o acerto não tem prazo: os
             # limites da versão valem na conta do tempo
-            for prazo in ("PRAZO_DA_BUSCA_S", "PRAZO_DA_LISTA_S", "PRAZO_DO_RESTO_S"):
+            for prazo in ("PRAZO_DA_BUSCA_S", "PRAZO_DA_LISTA_S", "PRAZO_DO_RESTO_S", "PRAZO_DAS_DUAS_S", "PRAZO_SEM_NADA_S"):
                 if hasattr(self.v.pagina, prazo):
                     setattr(self.v.pagina, prazo, 3600.0)
+            if hasattr(self.v.pagina, "ESPERA_DA_PRIMEIRA_S"):      # a segunda lista sai assim que se sabe que é outra, e o que aparece não depende da pressa do Mac
+                self.v.pagina.ESPERA_DA_PRIMEIRA_S = 0.0
         if hasattr(self.v.tela, "adiantar_os_nomes"):
             self.v.tela.adiantar_os_nomes = self._os_nomes(self.v.tela.adiantar_os_nomes, prontos=tarefa["modo"] != "acerto")
         self.con = None if tarefa["modo"] in ("eventos", "migrar") else self.v.db.conectar_leitura("compras", tarefa["banco"])
@@ -322,6 +325,9 @@ class Versao:
             if not parte.get("falta_completar"):
                 return parte
             resto = inteira(*a, **mais, na_tela=[c["chave_compra"] for c in parte["compras"]])
+            if parte["compras"]:         # a segunda parte só fala das compras novas. A que já estava na tela continua nela, com a seleção que tinha (tela_compras_parecidas._completar)
+                igual = parte["sugerida"] or "igual" in (resto.get("relacoes") or {}).values()
+                resto.update(sugerida=parte["sugerida"], modelo_disse="escolheu" if igual else "parecida")
             resto["medida"]["custo_usd"] = round(resto["medida"].get("custo_usd", 0.0) + parte["medida"].get("custo_usd", 0.0), 8)
             return resto
         fonte.tres_compras = em_partes

@@ -29,20 +29,25 @@ class Bancada:
     """A tela ligada ao banco `con`, com o modelo trocado por um que sorteia a resposta e conta cada pergunta."""
 
     def __init__(self, con, monkeypatch, usuario_id, candidatas=None):
-        self.usuario_id, self.sorte, self.perguntas, self.listas = usuario_id, random.Random(27), [], []
+        self.usuario_id, self.sorte, self.perguntas, self.listas, self.movimento = usuario_id, random.Random(27), [], [], []
         trava, guardadas = threading.Lock(), {}
 
         def chamar(op, argumentos, leitura_s=None):
-            if candidatas and op.startswith("compras_para_escolher."):
-                return candidatas(con, op, argumentos)
-            with trava:
-                return compras_banco.executar(con, op, argumentos)
+            """No ar cada chamada tem a conexão dela. Aqui a conexão é uma só, e a página chama de várias linhas: sem a trava em todas, as transações se cruzam, e o teste caía 9 vezes em 14."""
+            self.movimento.append(op)
+            try:
+                with trava:
+                    return candidatas(con, op, argumentos) if candidatas and op.startswith("compras_para_escolher.") else compras_banco.executar(con, op, argumentos)
+            finally:
+                self.movimento.append(op)
         self.fonte = tela.Fonte(chamar, disparar=chamar)
         tres = self.fonte.tres_compras
         self.fonte.tres_compras = lambda *a, **k: self._anota("contagem", tres(*a, **k))
         de_verdade = pagina.buscar_de_fora
         monkeypatch.setattr(pagina, "buscar_de_fora", lambda *a, **k: self._anota("fora", de_verdade(*a, **k)))
         monkeypatch.setattr(pagina, "adiantar_os_textos", lambda *a, **k: None)
+        for prazo in ("PRAZO_DA_LISTA_S", "PRAZO_DAS_DUAS_S", "PRAZO_SEM_NADA_S"):          # o que se mede aqui são as compras e as perguntas, e não a pressa do computador
+            monkeypatch.setattr(pagina, prazo, 30.0)
         monkeypatch.setenv(pagina.VARIAVEL_FUNCAO_DE_FORA, "funcao-de-fora")
         monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "/parametro")
         monkeypatch.setattr(juiz, "chave_do_parametro", lambda _nome: "chave")
@@ -70,7 +75,7 @@ class Bancada:
         escolha, parecida = self.sorte.choice(candidatas)["chave_compra"], self.sorte.choice(candidatas)["chave_compra"]
         return self.sorte.choice(({"escolha": escolha}, {"escolha": None, "parecida": parecida}, {"escolha": None}))
 
-    def _nomes(self, _objeto, _chave):
+    def _nomes(self, _objeto, _chave, _chamada=None):
         self.perguntas.append("nomes")
         return {"nomes": [self.sorte.choice(("poste", "coluna", "torre"))], "comum": None, "custo_usd": 0.0}
 
@@ -92,11 +97,20 @@ class Bancada:
         nomes = re.search(r'name="nomes" value="([^"]*)"', lista["body"])      # o tela.js manda na busca de fora os nomes que vieram com a lista de Contagem
         return [lista, pede(acao="de_fora", motivo="sem_parecida", nomes=html.unescape(nomes[1]) if nomes else "poste||")]
 
+    def _sossegar(self):
+        """Espera o que a página deixou correndo depois de voltar, como a guarda das respostas: 0,15 s sem nenhuma chamada nova nem em curso."""
+        for _ in range(60):
+            antes = len(self.movimento)
+            time.sleep(0.15)
+            if len(self.movimento) == antes and antes % 2 == 0:
+                return
+        raise AssertionError("a página não parou de chamar o banco")
+
     def vez(self, onde, texto):
         """Uma procura: o que saiu e o que ela perguntou ao modelo, já com o que fica guardado depois de a página voltar."""
         antes_p, antes_l = len(self.perguntas), len(self.listas)
         respostas = onde(texto)
-        time.sleep(0.15)
+        self._sossegar()
         assert [r["statusCode"] for r in respostas] == [200, 200], texto
         return sorted(self.listas[antes_l:], key=lambda l: l[0]), self.perguntas[antes_p:], respostas
 

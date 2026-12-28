@@ -125,7 +125,8 @@ def test_a_pergunta_que_ficou_no_meio_nao_segura_o_pedido_seguinte(busca, monkey
     monkeypatch.setattr(juiz, "nomes_da_coisa", lambda *_: solta.wait(5) and {"nomes": [], "comum": None, "custo_usd": 0.0})
     monkeypatch.setattr(juiz, "julgar_por_maioria", lambda *_: solta.wait(5) and {"escolha": None, "votos": []})
     monkeypatch.setattr(juiz, "iguais_de_contagem", lambda *_: solta.wait(5) and {"iguais": [], "parecidas": [], "inteira": False, "custo_usd": 0.0})
-    monkeypatch.setattr(pagina, "PRAZO_DA_LISTA_S", 1.5)
+    for prazo, segundos in (("PRAZO_DA_LISTA_S", 1.5), ("PRAZO_SEM_NADA_S", 1.9), ("TEMPO_DA_PERGUNTA_S", 0.5)):
+        monkeypatch.setattr(pagina, prazo, segundos)
     try:
         inicio = time.monotonic()
         parte = busca.tres(em_partes=True)
