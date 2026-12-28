@@ -19,7 +19,7 @@ from carga_mapa import prorrogacao as leitor
 from carga_mapa import recusa_do_portal
 from contato import db, fila_de_releitura, marca, prorrogacao, publicacao
 from contato.lambdas import banco
-from tests.test_lambdas import na_banco, url_dona  # noqa: F401 - fixtures do pytest
+from tests.test_lambdas import na_banco, na_banco_restrita, url_dona, url_restrita  # noqa: F401 - fixtures do pytest
 from tests.test_marca import termos
 
 AGORA = "2026-12-09T10:00:00-03:00"
@@ -354,6 +354,24 @@ def test_a_lambda_banco_devolve_a_fila_e_grava_a_conferencia(na_banco, com_a_lis
     assert banco.handler({"op": "prorrogacoes.a_conferir", "fonte": "pncp", "etapa": "contrato"}, None)["ok"] is False
     assert banco.handler({"op": "prorrogacoes.gravar", "conferencias": [{"fonte": "pncp"}]}, None)["ok"] is False
     assert banco.handler({"op": "prorrogacoes.gravar"}, None)["ok"] is False
+
+
+def test_a_fila_do_cliente_e_a_gravacao_passam_com_o_usuario_do_ar(url_dona, na_banco_restrita, com_a_lista, monkeypatch):
+    """O usuário da função não é o dono do banco: a consulta nova só pode pedir o que ele já lê, e a gravação, o que ele já muda."""
+    from psycopg.conninfo import conninfo_to_dict
+    monkeypatch.setattr(db, "agora_iso", lambda: AGORA)
+    dono = db.conectar("venda", url_dona)
+    publicacao.gravar(dono, [contrato(2, vigencia_fim="2026-10-01"), contrato(4, "Aquisição de merenda escolar", vigencia_fim="2026-10-01")])
+    quem = conninfo_to_dict(na_banco_restrita)["user"]
+    dono.execute(f'GRANT SELECT ON publicacao, contrato_potencial TO "{quem}"')
+    dono.execute(f'GRANT UPDATE ON publicacao TO "{quem}"')
+    dono.commit()
+    dono.close()
+    pedido = {"op": "prorrogacoes.a_conferir", "fonte": "pncp"}
+    assert [c["chave_origem"] for c in banco.handler(pedido, None)["resultado"]["contratos"]] == [chave(2)]
+    assert [c["chave_origem"] for c in banco.handler({**pedido, "orgaos_do_cliente": [CNPJ]}, None)["resultado"]["contratos"]] == [chave(2), chave(4)]
+    assert banco._conexao.execute("SELECT current_user AS u").fetchone()["u"] == quem != conninfo_to_dict(url_dona).get("user")
+    assert banco.handler({"op": "prorrogacoes.gravar", "conferencias": [conferida(4, fim_da_vigencia_nos_aditivos="2027-12-31", aditivos=3)]}, None)["ok"]
 
 
 def test_a_rodada_para_no_teto_de_pedidos_e_diz_qual_contrato_tinha_termo():
