@@ -10,8 +10,10 @@ Medida de 27/12/2026, pelo código da página e com o rótulo do Sonnet: 53 das 
 """
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Any
 
 from contato import db, palavra_inteira
@@ -20,6 +22,7 @@ from contato import db, palavra_inteira
 PALAVRA, ITENS, PARTE = "palavra", "itens", "parte"
 ORDEM = (PALAVRA, ITENS, PARTE)
 NOMES_NO_MAXIMO, TAMANHO_DO_NOME = 6, 120
+PRONTOS = Path(__file__).parent / "dados" / "nomes_da_coisa.jsonl"     # os nomes das palavras que Contagem já comprou, perguntados antes por scripts/nomes_prontos.py
 SEM_A_COISA = frozenset(["prestação", "prestacao"])       # além das de palavra_inteira.DA_COMPRA: dizem que é uma contratação, e não o quê
 PALAVRAS_DA_PARTE = 2
 # O item: o nome começa uma descrição e, logo depois, vêm a unidade e a quantidade. No documento em que ele só é citado no meio de outro item ("pneus maciços" na cadeira de rodas), a
@@ -46,6 +49,28 @@ SELECT a.chave_compra, a.sequencial_documento, min(v.vezes) AS vezes
 FROM a CROSS JOIN q JOIN palavras_do_documento_por_balde b ON b.chave_compra = a.chave_compra AND b.sequencial_documento = a.sequencial_documento AND b.balde = ANY(q.baldes)
 CROSS JOIN LATERAL (SELECT array_length(u.positions, 1) AS vezes FROM unnest(b.palavras) u WHERE u.lexeme = ANY(q.palavras)) v
 GROUP BY a.chave_compra, a.sequencial_documento HAVING min(v.vezes) >= %(vezes)s ORDER BY vezes DESC, a.chave_compra, a.sequencial_documento LIMIT %(quantos)s"""
+
+
+def marca_da_pergunta() -> str:
+    """Muda junto com o modelo ou com a pergunta dos nomes. A resposta dada para outra pergunta não serve."""
+    from contato import juiz_da_base_de_leitura as juiz      # só aqui: a função do banco abre sem ele nas buscas
+    return juiz.chave_dos_nomes("")
+
+
+def linhas_prontas(arquivo: Path = PRONTOS) -> list[dict[str, Any]]:
+    """O que o arquivo do pacote traz: [{"palavra", "nomes", "comum"}], ou nada quando ele não existe ou responde a outra pergunta."""
+    linhas = [json.loads(x) for x in arquivo.read_text(encoding="utf-8").splitlines() if x.strip()] if arquivo.exists() else []
+    return linhas[1:] if linhas and linhas[0].get("pergunta") == marca_da_pergunta() else []
+
+
+def respostas_prontas(arquivo: Path = PRONTOS) -> dict[str, dict[str, Any]]:
+    """{chave da resposta: os nomes} de cada palavra do arquivo, no singular e no plural, como a página guarda quando o modelo acaba de responder."""
+    from contato import juiz_da_base_de_leitura as juiz
+    prontas: dict[str, dict[str, Any]] = {}
+    for x in linhas_prontas(arquivo):
+        for forma in (x["palavra"], *palavra_inteira.formas_escritas(x["palavra"])):
+            prontas.setdefault(juiz.chave_dos_nomes(forma), {"nomes": x["nomes"], "comum": x["comum"], "custo_usd": 0.0})
+    return prontas
 
 
 def palavras_do_nome(nome: str) -> list[str]:

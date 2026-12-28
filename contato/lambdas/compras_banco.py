@@ -272,6 +272,7 @@ OPERACOES += ("recusas_do_portal.ler", "recusas_do_portal.guardar", "recusas_do_
 OPERACOES += ("base_de_precos.gravar", "base_de_precos.contar_palavras")  # a base da pesquisa de preços (contato/precos_no_banco.py)
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
 OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
+OPERACOES += ("respostas_guardadas.guardar_os_nomes_prontos",)            # os nomes que vêm no pacote, chamada pela cópia das 23:50 (contato/lambdas/compras_copia.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
@@ -1206,6 +1207,10 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return precos_no_banco.contar_palavras(con)
     if op.startswith("compras_para_escolher."):
         return compras_para_escolher_executar(con, op, argumentos)
+    if op == "respostas_guardadas.guardar_os_nomes_prontos":
+        if argumentos:
+            raise EventoInvalido(f"{op} nao recebe nada")
+        return respostas_guardadas.guardar_os_nomes_prontos(con)
     if op.startswith("respostas_guardadas."):
         campo = "chaves" if op.endswith(".ler") else "respostas"
         if set(argumentos) != {campo}:

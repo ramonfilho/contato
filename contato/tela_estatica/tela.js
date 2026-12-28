@@ -610,9 +610,25 @@
   // O que vem depois (o aviso e a busca em outros órgãos) só se sabe com a lista inteira, e entra abaixo dela.
   function completarLista(depois) {
     var form = $('#lista form[data-completar]'), cartoes = $('#lista ol.compras-parecidas');
-    if (!form || !cartoes) { depois(); return; }
-    var daLista = cartoes.closest('form'), secao = form.parentNode;
+    if (!form) { depois(); return; }
+    var secao = form.parentNode, pedir = function () { return pedirAteVir(form.action, new URLSearchParams(new FormData(form)), function (r) { return r.json(); }); };
     var filhos = function (html) { return Array.prototype.slice.call(new DOMParser().parseFromString(html, 'text/html').body.children); };
+    if (!cartoes) {      // nenhuma compra apareceu ainda: a lista inteira entra no lugar da espera
+      pedir().then(function (d) {
+        if (!form.isConnected) return;
+        semEmpurrar(secao, function () {
+          filhos(d.inteira).reverse().forEach(function (e) { secao.after(e); });
+          secao.remove();
+        });
+        depois();
+      }, function () {
+        if (!form.isConnected) return;
+        $('.cartoes-por-vir', secao).remove();
+        form.textContent = espera.getAttribute('data-parou');
+      });
+      return;
+    }
+    var daLista = cartoes.closest('form');
     form.elements.lista.value = daLista.elements.lista.value;
     function entrar(d) {
       if (!form.isConnected) return;      // uma busca nova já trocou a lista
@@ -624,7 +640,7 @@
       });
       depois();
     }
-    pedirAteVir(form.action, new URLSearchParams(new FormData(form)), function (r) { return r.json(); }).then(entrar, function () { entrar({ cartoes: '', depois: '' }); });
+    pedir().then(entrar, function () { entrar({ cartoes: '', depois: '' }); });
   }
   function seguirDaLista() { completarLista(function () { ligarDeFora($('#de-fora'), pedirRelacoes); }); }
 

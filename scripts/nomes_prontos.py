@@ -2,10 +2,12 @@
 
 Para que serve: a primeira busca por uma palavra esperava os nomes da coisa (contato/nomes_da_coisa.py) por volta de 1 s. Com eles prontos na tabela que já guarda a resposta do
 modelo (resposta_guardada_do_modelo), a lista sai inteira de uma vez só.
-O que consome: os títulos das compras de Contagem, as palavras dos documentos delas e o catálogo federal de itens. Só entra a palavra que começa o nome de um item do catálogo, que é
-como ele diz o substantivo, e está num título ou num documento. Quem usa: quem publica, no Mac, pela assinatura (claude -p), sem chave paga. Ele não roda na nuvem.
-Uso: python -m scripts.nomes_prontos --banco URL [--quantas 100] [--juntos 8] [--saida nomes.json]. O que já está guardado não é perguntado outra vez, e por isso ele pode parar e voltar.
-Com --saida, as respostas vão também para um arquivo, no formato da operação respostas_guardadas.guardar da função do banco.
+O que consome: os títulos das compras de Contagem, as palavras dos documentos delas e o catálogo federal de itens, só para ler, numa cópia do banco. Só entra a palavra que começa o
+nome de um item do catálogo, que é como ele diz o substantivo, e está num título ou num documento.
+O que sai: contato/dados/nomes_da_coisa.jsonl, que vai no pacote. A rotina das 23:50 (contato/lambdas/compras_copia.py) põe na tabela o que está nele.
+Quem usa: quem muda o modelo ou a pergunta dos nomes, no Mac, pela assinatura (claude -p), sem chave paga. Ele não roda na nuvem.
+Uso: python -m scripts.nomes_prontos --banco URL [--segundos 85] [--quantas 100] [--juntos 8]. Cada resposta vai para o arquivo na hora em que chega, e por isso ele pode parar
+e voltar: a palavra que já está no arquivo não é perguntada outra vez. Quando a pergunta muda, ele recomeça do zero.
 """
 from __future__ import annotations
 
@@ -15,10 +17,11 @@ import os
 import subprocess
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 from typing import Any
 
-from contato import db, juiz_da_base_de_leitura as juiz, palavra_inteira, respostas_guardadas
+from contato import db, juiz_da_base_de_leitura as juiz, nomes_da_coisa, palavra_inteira
 
 CNPJ_DE_CONTAGEM = "18715508000131"
 AS_PALAVRAS = """
@@ -51,46 +54,51 @@ def pela_assinatura(_chave: str, corpo: dict[str, Any]) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": dito["result"]}], "stop_reason": "end_turn", "usage": {}}
 
 
-def responder(palavra: str, chamada: Any = pela_assinatura) -> dict[str, dict]:
-    """{chave: resposta} da palavra, no singular e no plural, com a mesma conta da tela: BASTAM respostas, e valem os nomes que mais delas deram."""
-    respostas = [juiz.nomes_da_coisa(palavra, "", chamada) for _ in range(juiz.BASTAM)]
-    juntos = {**juiz.juntar_os_nomes(respostas), "custo_usd": 0.0}
-    return {juiz.chave_dos_nomes(forma): juntos for forma in dict.fromkeys([palavra, *palavra_inteira.formas_escritas(palavra)])}
+def responder(palavra: str, chamada: Any = pela_assinatura) -> dict[str, Any]:
+    """Os nomes da palavra, com a mesma conta da tela: BASTAM respostas, e valem os nomes que mais delas deram."""
+    juntos = juiz.juntar_os_nomes([juiz.nomes_da_coisa(palavra, "", chamada) for _ in range(juiz.BASTAM)])
+    return {"palavra": palavra, "nomes": juntos["nomes"], "comum": juntos["comum"]}
+
+
+def gravar(linhas: dict[str, dict[str, Any]], arquivo: Path) -> None:
+    """O arquivo inteiro, na ordem do alfabeto, com a marca da pergunta na primeira linha."""
+    novo = arquivo.with_suffix(".tmp")
+    novo.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in [{"pergunta": nomes_da_coisa.marca_da_pergunta()}, *(linhas[p] for p in sorted(linhas))]), encoding="utf-8")
+    novo.replace(arquivo)
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--banco", required=True)
     p.add_argument("--quantas", type=int, default=0)
+    p.add_argument("--segundos", type=int, default=0, help="depois destes segundos nenhuma palavra nova é perguntada")
     p.add_argument("--juntos", type=int, default=8)
-    p.add_argument("--saida")
+    p.add_argument("--arquivo", type=Path, default=nomes_da_coisa.PRONTOS)
     o = p.parse_args()
-    con = db.abrir(o.banco)
-    todas = as_palavras(con)
-    chaves = {w: juiz.chave_dos_nomes(w) for w in todas}
-    prontas = set()
-    for i in range(0, len(todas), 20):
-        prontas |= set(respostas_guardadas.ler(con, [chaves[w] for w in todas[i:i + 20]]))
-    faltam = [w for w in todas if chaves[w] not in prontas]
-    agora, inicio, feitas, caidas, guardadas = faltam[:o.quantas] if o.quantas else faltam, time.time(), 0, 0, {}
+    todas = as_palavras(db.abrir(o.banco))
+    linhas = {x["palavra"]: x for x in nomes_da_coisa.linhas_prontas(o.arquivo)}
+    gravar(linhas, o.arquivo)
+    faltam = [w for w in todas if w not in linhas]
+    agora, inicio, caidas = faltam[:o.quantas] if o.quantas else faltam, time.time(), 0
 
-    def uma(palavra: str) -> dict[str, dict]:
+    def uma(palavra: str) -> dict[str, Any] | None:
+        if o.segundos and time.time() - inicio > o.segundos:
+            return {}
         try:
             return responder(palavra)
         except (juiz.ErroDoJuiz, subprocess.TimeoutExpired, ValueError):
-            return {}
-    with ThreadPoolExecutor(o.juntos) as fila:
-        for r in fila.map(uma, agora):
+            return None
+    with open(o.arquivo, "a", encoding="utf-8") as f, ThreadPoolExecutor(o.juntos) as fila:
+        for pronta in as_completed([fila.submit(uma, w) for w in agora]):
+            r = pronta.result()
+            caidas += r is None
             if r:
-                respostas_guardadas.guardar(con, r)
-                con.commit()
-                guardadas.update(r)
-            feitas, caidas = feitas + bool(r), caidas + (not r)
-    if o.saida and guardadas:
-        with open(o.saida, "w", encoding="utf-8") as f:
-            json.dump({"op": "respostas_guardadas.guardar", "respostas": guardadas}, f, ensure_ascii=False)
-    levou = time.time() - inicio
-    print(f"{len(todas)} palavras, {len(prontas)} já prontas, {feitas} feitas agora, {caidas} caíram, {levou:.0f} s. Faltam {len(faltam) - feitas}, "
+                linhas[r["palavra"]] = r
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+                f.flush()
+    gravar(linhas, o.arquivo)
+    levou, feitas = time.time() - inicio, sum(w in linhas for w in agora)
+    print(f"{len(todas)} palavras, {len(linhas)} no arquivo, {feitas} feitas agora, {caidas} caíram, {levou:.0f} s. Faltam {len(faltam) - feitas}, "
           f"que levam {(len(faltam) - feitas) * levou / max(feitas, 1) / 60:.0f} minutos neste passo.")
 
 
