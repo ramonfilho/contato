@@ -42,7 +42,7 @@ LIGADOS = {
     "SECRETARIA MUNICIPAL DE CULTURA": "cultura",
     "FUMHIS   FUNDO MUNICIPAL DE HABITAÇÃO E INTERESSE": "habitacao",
     "FMCI   FUNDO MUNICIPAL DE CONTROLE INTERNO": "controladoria-geral-do-municipio",
-    "INSTITUTO DE PREVIDENCIA SERV PUBLICOS IPREVICON": "iprevicon",
+    "INSTITUTO DE PREVIDENCIA SERV PUBLICOS IPREVICON": "iprevicon", "Instituto de Previdência dos Servidores Públicos": "iprevicon",
     "Gabinete do Prefeito": "gabinete-da-prefeita", "Secretaria-Geral do Município": "geral",
 }
 # nomes sem fonte clara: ficam só para o setor central e viram dúvida no checklist de implantação
@@ -58,6 +58,8 @@ DUVIDAS = [
 APELIDOS_ANTES = {"licitacao-e-contratos": ["Secretaria Municipal de Licitação e Contratos"],
                   "transcon": ["Autarquia Municipal de Trânsito e Transportes"]}
 NOVAS = {"chefia-de-gabinete", "iprevicon"}
+# o apelido que entrou no arquivo depois da migração 0036, e que chega ao banco pela publicação, que grava o cadastro do arquivo. É o nome que o plano anual de 2027 usa, em 48 linhas (27/12/2026)
+DEPOIS_DA_MIGRACAO = {"iprevicon": ["Instituto de Previdência dos Servidores Públicos"]}
 USUARIOS = ("saude", "obras", "cultura", "habitacao", "transcon", "esportes-e-lazer")
 CONTRATOS = [(f"L-{i}", n) for i, n in enumerate(LIGADOS)] + [(f"D-{i}", n) for i, n in enumerate(DUVIDAS)]
 
@@ -128,7 +130,7 @@ def test_a_migracao_liga_os_mesmos_nomes_num_banco_com_o_cadastro_antigo(novo_ba
                 con.execute(MIGRACAO.read_text(encoding="utf-8"))
             _confere(con)
         no_banco = {l["slug"]: json.loads(l["apelidos"]) for l in con.execute("SELECT slug, apelidos FROM secretaria").fetchall()}
-        do_arquivo = {s["slug"]: s.get("apelidos", []) for s in acesso.carregar_cadastro()["secretarias"]}
+        do_arquivo = {s["slug"]: [a for a in s.get("apelidos", []) if a not in DEPOIS_DA_MIGRACAO.get(s["slug"], ())] for s in acesso.carregar_cadastro()["secretarias"]}
         assert no_banco == do_arquivo                                           # migração e arquivo dizem a mesma coisa, inclusive a ordem
         assert NOVAS <= set(no_banco)
         assert {l["slug"]: l["administracao"] for l in con.execute("SELECT slug, administracao FROM secretaria").fetchall()}["iprevicon"] == "indireta"

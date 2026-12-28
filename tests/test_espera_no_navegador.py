@@ -563,6 +563,42 @@ def test_quem_ja_escolheu_ve_a_escolha_no_clique(nos_processos):
     assert nos_processos.buscas == [] and nos_processos.cartoes == 0 and "lista=1" not in nos_processos.pg.url
 
 
+# ---------- a troca animada de uma página para a outra (27/12/2026) ----------
+
+NO_MENU = "nav.lateral a[href$='/{}']"
+
+
+def test_o_segundo_clique_durante_a_troca_de_pagina_nao_vira_erro(nos_processos):
+    """Quem clica de novo antes de a troca acabar faz o navegador cortar a animação, e ele avisava disso com um erro que ninguém tratava ("Transition was skipped"). O instante em que ele
+    corta muda com a máquina. Por isso o teste corta cada troca no começo, com a função do próprio navegador, e dá o segundo clique em seguida."""
+    pg = nos_processos.pg
+    pg.add_init_script("addEventListener('pagereveal', e => { window.cortou = !!e.viewTransition; if (e.viewTransition) e.viewTransition.skipTransition(); });")
+    for nome, titulo in (("compras", "Compras"), ("fornecedores", "Fornecedores")):
+        pg.click(NO_MENU.format(nome))
+        playwright.expect(pg.locator("h1")).to_have_text(titulo)
+        while pg.evaluate("window.cortou === undefined"):      # o título já está na página antes de ela aparecer
+            time.sleep(.02)
+        assert pg.evaluate("window.cortou") is True
+    assert nos_processos.erros == []
+
+
+def test_o_clique_no_comeco_da_pagina_nova_chega_ao_botao(nos_processos):
+    """A página nova entrava na animação da troca, e o navegador não entrega clique ao que está nela: o clique dos primeiros 100 a 150 ms se perdia. Aqui a animação fica parada no começo,
+    e por isso o clique cai sempre dentro dela, em qualquer máquina."""
+    pg = nos_processos.pg
+    pg.add_init_script("""addEventListener('pagereveal', e => { if (e.viewTransition) e.viewTransition.ready.then(() => {
+        const partes = document.getAnimations().filter(a => (a.effect.pseudoElement || '').startsWith('::view-transition')); partes.forEach(a => a.pause()); window.trocando = partes.length; }); });
+        addEventListener('click', e => { window.clicado = (e.target.closest('a, button') || e.target).textContent.trim(); e.preventDefault(); }, true);""")
+    pg.click(NO_MENU.format("compras"))
+    playwright.expect(pg.locator("h1")).to_have_text("Compras")
+    while pg.evaluate("window.trocando === undefined"):
+        time.sleep(.02)
+    alvo = pg.locator(NO_MENU.format("fornecedores"))
+    caixa = alvo.bounding_box()
+    pg.mouse.click(caixa["x"] + caixa["width"] / 2, caixa["y"] + caixa["height"] / 2)
+    assert pg.evaluate("[window.trocando > 0, window.clicado]") == [True, alvo.text_content().strip()]
+
+
 # ---------- o documento das compras de outros órgãos ----------
 
 A, B, C, D, E = (c["chave"] for c in _de_fora(*((n, "igual", None, {}) for n in range(1, 6))))
@@ -1106,7 +1142,7 @@ def test_a_pagina_seleciona_assim_que_a_escolha_esta_decidida_e_nao_troca_mais_s
 
 def test_a_pagina_pergunta_mais_depressa_so_ate_a_escolha_e_o_preparo_segue_no_mesmo_passo(de_fora):
     perguntas = lambda: de_fora.acoes.count("conferir")  # noqa: E731
-    de_fora.passar(6)                                                                            # 6,5 segundos desde os cartões
+    de_fora.passar(6.5)                                                                          # 6,5 segundos desde os cartões
     antes = perguntas()
     assert antes in (3, 4) and len(de_fora.site.adiantados) == 2                                 # a cada 1,5 s, e o preparo pedido de novo só aos 6 s
     de_fora.site.documentos = {A: True}

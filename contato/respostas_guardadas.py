@@ -67,3 +67,34 @@ def guardar_os_nomes_prontos(con: db.Conexao) -> dict[str, int]:
         "resposta = EXCLUDED.resposta, guardada_em = now() WHERE resposta_guardada_do_modelo.guardada_em <= now() - make_interval(days => %s)",
         (json.dumps(prontas), VALE_POR_DIAS - TROCA_ANTES)).rowcount
     return {"no_pacote": len(prontas), "guardadas": guardadas}
+
+
+def primeiras(con: db.Conexao, respostas: dict[str, dict]) -> dict[str, dict]:
+    """Guarda as respostas que ainda não existem e devolve a que vale para cada chave, que é sempre a primeira que chegou, sem prazo. É o que faz a pesquisa de preços dar o mesmo valor
+    para a mesma compra com a mesma base (contato/pesquisa_de_precos.py)."""
+    if respostas:
+        con.execute("INSERT INTO resposta_guardada_do_modelo (chave, resposta) SELECT t.c, t.r::jsonb FROM unnest(%s::text[], %s::text[]) AS t(c, r) ON CONFLICT (chave) DO NOTHING",
+                    (list(respostas), [json.dumps(r, ensure_ascii=False) for r in respostas.values()]))
+    return as_que_ha(con, list(respostas))
+
+
+def as_que_ha(con: db.Conexao, chaves: list[str]) -> dict[str, dict]:
+    return {l["chave"]: l["resposta"] for l in con.execute("SELECT chave, resposta FROM resposta_guardada_do_modelo WHERE chave = ANY(%s)", (chaves,)).fetchall()} if chaves else {}
+
+
+def pegar_a_vez(con: db.Conexao, chaves: list[str], quem: str, segundos: float) -> set[str]:
+    """As perguntas que esta chamada pode fazer ao modelo. A que outra chamada já está fazendo não vem, até ela soltar ou o prazo dela acabar: a mesma pergunta não se paga duas vezes."""
+    return {l["chave"] for l in con.execute(
+        "INSERT INTO resposta_guardada_do_modelo (chave, resposta) SELECT c, jsonb_build_object('quem', %s::text, 'ate', extract(epoch FROM now()) + %s) FROM unnest(%s::text[]) AS c ORDER BY c "
+        "ON CONFLICT (chave) DO UPDATE SET resposta = EXCLUDED.resposta, guardada_em = now() WHERE (resposta_guardada_do_modelo.resposta->>'ate')::float8 < extract(epoch FROM now()) "
+        "RETURNING chave", (quem, segundos, chaves)).fetchall()} if chaves else set()
+
+
+def soltar_a_vez(con: db.Conexao, quem: str, chaves: list[str]) -> int:
+    return con.execute("UPDATE resposta_guardada_do_modelo SET resposta = jsonb_build_object('quem', '', 'ate', 0) WHERE chave = ANY(%s) AND resposta->>'quem' = %s", (_chaves_da_vez(chaves), quem)).rowcount
+
+
+def _chaves_da_vez(chaves: Any) -> list[str]:
+    if not isinstance(chaves, list) or not all(isinstance(c, str) and CHAVE.fullmatch(c) for c in chaves):
+        raise EntradaInvalida("a vez se solta pela lista das chaves dela")
+    return chaves

@@ -669,7 +669,9 @@ def test_a_tela_so_le_o_parametro_da_chave_e_recebe_so_o_nome():
     assert re.search(r'actions\s*=\s*\["ssm:GetParameter"\]', bloco)
     assert "parameter${var.leitura_do_modelo_parametro_da_chave}" in bloco and "*" not in bloco
     assert re.search(rf"{juiz.VARIAVEL_DO_PARAMETRO}\s*=\s*var\.leitura_do_modelo_parametro_da_chave\n", tela)
-    assert tela.count('"ssm:') == 1
+    credito = re.search(r'sid\s*=\s*"LeOCreditoDaChave"(.*?)\n\s*\}', tela, re.DOTALL).group(1)       # a tela Custo de IA: a versão da chave e o parâmetro sem segredo do crédito
+    assert re.search(r'actions\s*=\s*\["ssm:GetParameter"\]', credito) and "local.chave_e_credito" in credito and "*" not in credito
+    assert tela.count('"ssm:') == 2
 
 
 def _uma_a_uma(respostas):

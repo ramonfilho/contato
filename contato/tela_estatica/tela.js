@@ -14,6 +14,27 @@
     setTimeout(function () { apertado = false; depois.splice(0).forEach(function (faz) { faz(); }); }, 30);
   }, true); });
 
+  // A página que se troca sozinha (o fim da escrita e o sistema que voltou) não passa na frente da pessoa: a troca cancelava o link ou o envio em que ela tinha acabado de
+  // clicar. Enquanto ela aperta alguma coisa, espera a página do clique dela, responde a uma pergunta, usa o menu do celular ou escreve num campo, a troca fica para depois.
+  var troca = null, pedida = false;
+  function ocupada() {
+    var campo = document.activeElement;
+    return apertado || !!$('.ui-barra-do-topo, [data-ui-esperando], dialog[open], .menu-aberto, .da-compra .carregando')
+      || (!!campo && campo.matches('textarea, input[type=search], input[type=text]') && !!campo.value);
+  }
+  function trocar() {
+    pedida = !ocupada();
+    if (pedida) troca(); else setTimeout(trocar, 250);
+  }
+  window.trocaSozinha = function (faz) { troca = faz; trocar(); };
+  // a página nova já foi pedida e ainda não chegou: o que a pessoa aperta agora ainda é desta. A troca para, e volta a esperar a vez dela
+  ['pointerdown', 'keydown'].forEach(function (gesto) { window.addEventListener(gesto, function () {
+    if (!pedida) return;
+    pedida = false;
+    window.stop();
+    setTimeout(trocar, 250);
+  }, true); });
+
   // Números do resumo contam até o valor (a ideia do Count Up do site). Com movimento reduzido o número já vem pronto.
   function reais(centavos) {
     var v = (centavos / 100).toFixed(2).split('.');
@@ -1144,7 +1165,7 @@
       var controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 30000);
       fetch(bloco.getAttribute('data-verifica'), { credentials: 'same-origin', cache: 'no-store', signal: controle.signal }).then(function (r) {
         clearTimeout(corte);
-        if (r.status >= 500) outraVez(); else location.replace(bloco.getAttribute('data-volta'));
+        if (r.status >= 500) outraVez(); else window.trocaSozinha(function () { location.replace(bloco.getAttribute('data-volta')); });
       }).catch(function () { clearTimeout(corte); outraVez(); });
     }
     outraVez();

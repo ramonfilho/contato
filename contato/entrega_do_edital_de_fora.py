@@ -91,6 +91,7 @@ from contato import partes_do_documento_da_compra as partes
 from contato.porta_do_cpf import para_o_log, resposta_sem_cpf, texto_sem_cpf
 from contato.nome_do_arquivo_da_compra import documento_do_titulo
 
+VARIAVEL_FUNCAO_DO_CUSTO = "CONTATO_ENTREGA_FUNCAO_DO_CUSTO"      # a função do banco de compras, que grava o custo de cada pergunta ao modelo
 OP_SUGERIR = "edital_de_fora.sugerir"
 OP_TEXTO = "edital_de_fora.texto"
 OP_ADIANTAR = "edital_de_fora.adiantar"
@@ -915,6 +916,16 @@ def _aprontar_a_copia() -> dict[str, str]:
 
 
 def handler(evento: object, contexto: object = None) -> dict[str, Any]:
+    """O pedido e, no fim dele, o custo do que ele perguntou ao modelo (carga_mapa/rodada.py), sem esperar a gravação."""
+    try:
+        return _atender(evento)
+    finally:
+        rodada, funcao = sys.modules.get("carga_mapa.rodada"), os.environ.get(VARIAVEL_FUNCAO_DO_CUSTO, "")       # sem o módulo na memória, nada foi perguntado
+        if rodada is not None and funcao:
+            rodada.gravar_chamadas(lambda chamadas: nuvem.disparar(funcao, chamadas), "compras_de_outros_orgaos")
+
+
+def _atender(evento: object) -> dict[str, Any]:
     """A chamada direta pela API da Lambda. A função não tem endereço público: quem chama precisa da permissão do IAM."""
     if toque.e_toque(evento, TOQUE):   # o que segura a cópia vem de contato/copias_do_sentido.py
         return toque.segurar(evento, _aprontar_a_copia) if "segura_ms" in evento else _aprontar_a_copia()

@@ -1,6 +1,7 @@
 # As telas que a prova sabe abrir, uma por linha:  perfil | nome da tela | endereço | passos antes de olhar | parte da tela
 #   perfil: central, saude ou educacao (contato/tela_do_piloto.py mostra a cada um o que é dele), ou ninguem, para quem ainda não entrou.
-#   endereço: {processo}, {outro_processo}, {da_saude} e {na_etapa_2} a {na_etapa_9} são números de dados inventados (casa.py, _semear).
+#   endereço: {processo}, {outro_processo}, {da_saude} e {na_etapa_2} a {na_etapa_9} são números de dados inventados (casa.py, _semear). {compra_requisicao}, {compra_ccoaf}, {compra_parecer}, {compra_voltou},
+#   {compra_numeros} e {compra_pronta} são compras já paradas naquele ponto.
 #   passos, separados por >: clica <seletor>, escreve <seletor> = <texto>, tecla <Tab>, espera <seletor>, pausa <milissegundos>, "no celular" antes do passo que só existe na tela estreita.
 #   parte da tela: o seletor do pedaço que a prova olha e clica. Vazio é o conteúdo inteiro (main).
 # Tela nova ganha uma linha aqui. Quais telas rodam, quem diz é a mensagem do commit:  [telas: novo pedido, usuários]  ou  [telas]  para todas.
@@ -14,6 +15,14 @@ central | novo pedido | /pedido
 saude | novo pedido com itens | /pedido | escreve #t_1 = papel sulfite a4 > escreve #n_1 = 40 > escreve #t_2 = oxigênio medicinal > escreve #n_2 = 3 > tecla Tab > espera #i_2-campo
 saude | novo pedido procurando outro item | /pedido | escreve #t_1 = papel sulfite a4 > escreve #n_1 = 40 > tecla Tab > espera #i_1-campo > clica tr[data-linha='1'] summary > pausa 100
 central | novo pedido com erros | /pedido | escreve #t_1 = papel sulfite a4 > escreve #t_2 = arroz tipo 1 > tecla Tab > espera #i_2-campo > clica button[value=abrir] > espera .ui-resumo
+saude | complete o pedido | /completar?processo={uniforme}&feito=aberta | espera form[data-completar] > pausa 1800
+saude | complete o pedido de um serviço | /completar?processo={servico} | espera form[data-completar] > pausa 1800
+saude | complete o pedido com a soma errada | /completar?processo={uniforme} | pausa 1800 > escreve [data-parte] = 1 > clica form[data-completar] button[type=submit] > espera .br-message.danger > pausa 600
+saude | complete o pedido confirmado em um clique | /completar?processo={uniforme} | espera form[data-completar] > pausa 1800 > clica form[data-completar] button[type=submit] > espera #lista li.compra > pausa 300 | main, .ui-avisos
+saude | complete o pedido do começo ao fim com material | /pedido | escreve #t_1 = camiseta de malha > escreve #n_1 = 40 > tecla Tab > espera #i_1-campo > clica button[value=abrir] > espera form[data-completar] > pausa 1800 > clica form[data-completar] button[type=submit] > espera .rodape-da-escolha > clica .rodape-da-escolha a[data-de-volta] > espera #completa > pausa 300 | #completa, .ui-avisos
+saude | complete o pedido do começo ao fim com serviço | /pedido | escreve #t_1 = manutenção de ar condicionado > escreve #n_1 = 12 > tecla Tab > espera #i_1-campo > clica button[value=abrir] > espera form[data-completar] > pausa 1800 > clica form[data-completar] button[type=submit] > espera .rodape-da-escolha > clica .rodape-da-escolha a[data-de-volta] > espera #completa > pausa 300 | #completa, .ui-avisos
+saude | documento da demanda sem confirmar | /documento?processo={uniforme}&tipo=pedido
+saude | documento da demanda confirmado | /completar?processo={servico} | espera form[data-completar] > pausa 1800 > clica form[data-completar] button[type=submit] > espera #lista li.compra > clica .etapas a[href*='/documento?processo='] > espera text=Documento de formalização da demanda > pausa 600
 central | compras | /compras
 central | compras com filtros | /compras?secretaria=saude&busca=pedido&ordem=nome
 central | compras na segunda página | /compras?pagina=2
@@ -51,14 +60,15 @@ central | página do documento minuta do contrato | /documento?processo={na_etap
 central | página dos preços | /precos?processo={na_etapa_5}
 saude | página dos preços pela secretaria | /precos?processo={na_etapa_4}
 central | usuários | /usuarios
+central | usuários com o cargo gravado | /usuarios | clica details.muda-usuario summary > pausa 100 > escreve details[open] input[name=cargo] = Agente administrativo > escreve details[open] input[name=matricula] = 1234-5 > clica form[aria-label^='Cargo e matrícula'] button > espera .ui-aviso | .area-tabela, .ui-avisos
 central | usuários com filtro e ordem | /usuarios?usuarios-busca=servidor&usuarios-ordem=0&usuarios-dir=desc&usuarios-pagina=2 | | main section:last-of-type
 central | usuários sem resultado | /usuarios?usuarios-busca=zzzqqq | | main section:last-of-type
 central | usuários com erros | /usuarios | clica form[aria-label='Novo usuário'] button.primary > espera .ui-resumo | main section:first-of-type
 central | mudar um usuário | /usuarios | clica details.muda-usuario summary > pausa 100 | details[open]
 saude | usuários de quem cria na secretaria | /usuarios
 central | senha de quem esqueceu | /usuarios | clica tr:has-text('Rosa Lima') details.muda-usuario summary > pausa 100 | details[open]
-central | senha de uma colega da central | /usuarios | clica tr:has-text('Vera Colares') details.muda-usuario summary > pausa 100 | details[open]
-central | senha com as duas diferentes | /usuarios | clica tr:has-text('Vera Colares') details.muda-usuario summary > escreve details[open] input[name=senha] = senha-inventada-1 > escreve details[open] input[name=senha2] = senha-inventada-2 > clica details[open] form[aria-label^='Trocar a senha'] button > pausa 300 | details[open]
+central | senha de uma colega da central | /usuarios?usuarios-busca=Vera | clica tr:has-text('Vera Colares') details.muda-usuario summary > pausa 100 | details[open]
+central | senha com as duas diferentes | /usuarios?usuarios-busca=Vera | clica tr:has-text('Vera Colares') details.muda-usuario summary > escreve details[open] input[name=senha] = senha-inventada-1 > escreve details[open] input[name=senha2] = senha-inventada-2 > clica details[open] form[aria-label^='Trocar a senha'] button > pausa 300 | details[open]
 saude | minha senha | /minha-senha
 saude | minha senha com a atual errada | /minha-senha | escreve #s-atual = nao-e-esta > escreve #s-senha = senha-inventada-1 > escreve #s-senha2 = senha-inventada-1 > clica main form button[type=submit] > pausa 800
 saude | minha senha trocada | /minha-senha?feito=trocada | espera .ui-aviso | main, .ui-avisos
@@ -80,6 +90,21 @@ central | busca | /busca?q=papel
 central | busca sem resultado | /busca?q=zzzqqq
 central | busca vazia | /busca
 central | página que não existe | /nao-existe
+saude | requisição pronta | /documento?processo={compra_requisicao}&tipo=requisicao
+central | liberações com a CCOAF | /liberacoes?processo={compra_ccoaf}
+central | liberações sem dinheiro | /liberacoes?processo={compra_ccoaf} | clica input[value=nao_ha_dinheiro] > escreve #texto-da-liberacao = A dotação não tem saldo neste ano. > pausa 100
+central | liberações com o parecer | /liberacoes?processo={compra_parecer}
+central | liberações com correções | /liberacoes?processo={compra_parecer} | clica input[value=com_correcoes] > pausa 100
+saude | liberações da secretaria | /liberacoes?processo={compra_ccoaf}
+central | liberações registradas | /liberacoes?processo={compra_numeros}
+central | edital que voltou do jurídico | /documento?processo={compra_voltou}&tipo=edital
+central | compra que voltou do jurídico | /compra?processo={compra_voltou}
+central | publicar com os números | /publicar?processo={compra_numeros}
+central | publicar pronto | /publicar?processo={compra_pronta}
+central | publicar mudando os números | /publicar?processo={compra_pronta} | clica [data-abre=numeros] > pausa 200
+central | compra pronta para publicar | /compra?processo={compra_pronta}
+# a compra inteira pelos botões, da requisição até o fim, com uma volta por correção no meio. A parte da tela é só o título do fim: a prova aqui é chegar nele
+central | da requisição ao pronto para publicar | /documento?processo={compra_requisicao}&tipo=requisicao | clica #fim button.primary > espera #responder button.primary > clica #responder button.primary > clica text=Registrar a resposta da CCOAF > escreve #numero-da-liberacao = 77/2026 > clica #liberar button[type=submit] > clica .proximo a.primary > clica .proximo button[type=submit] > clica #parte-3 [data-abre] > escreve #texto-3 = A sessão pública será pela plataforma da prefeitura. > clica #corrigir-3 button[type=submit] > espera text=Correção gravada > clica #fim button.primary > clica text=Registrar o parecer > clica input[value=com_correcoes] > escreve #texto-da-liberacao = Falta dizer o índice que corrige o preço. > clica #liberar button[type=submit] > espera text=O jurídico pediu correções > clica .proximo a.primary > espera text=Motivo: Falta dizer o índice que corrige o preço. > clica #parte-2 [data-abre] > escreve #texto-2 = O preço é corrigido pelo IPCA depois de 12 meses. > clica #corrigir-2 button[type=submit] > espera text=Correção gravada > clica #fim button.primary > clica text=Registrar o parecer > escreve #texto-da-liberacao = Opino pela legalidade. > clica #liberar button[type=submit] > espera text=Falta só a autorização da autoridade > clica #liberar button[type=submit] > escreve #p-numero_do_edital = 15/2027 > escreve #p-numero_do_processo = 201/2027 > escreve #p-numero_do_pregao = 9/2027 > escreve #p-processo_no_sei = 26.0.000001234-5 > escreve #p-pregoeiro = Célia Prado > clica #numeros button[type=submit] > espera #h-fim | #h-fim
 saude | pesquisa de preços | /precos?processo={nos_precos}&procura=1 | espera details.item-preco > pausa 300
 saude | pesquisa de preços com um item aberto | /precos?processo={nos_precos}&procura=1&item=0 | espera details.item-preco > clica #lista-dos-precos details.item-preco:nth-of-type(1) summary > clica details.item-preco[open] details.pedir summary > pausa 300 | details.item-preco[open]
 saude | pesquisa de preços do serviço de um contrato só | /precos?processo={nos_precos}&procura=1&item=0 | espera details.item-preco > clica details.item-preco:has-text('elevadores') summary > espera .sem-comparacao > pausa 300 | details.item-preco:has(.sem-comparacao)

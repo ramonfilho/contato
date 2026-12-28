@@ -155,7 +155,7 @@ def test_a_secretaria_escreve_em_texto_livre_ve_o_item_encaixado_confirma_e_abre
     assert "Trocar por outro item" not in passo2["body"]                              # a coluna saiu (26/12/2026)
     assert con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0   # ver o encaixe não abre nada
     r = abre(fonte, saude, LINHAS, escolhas={1: "material:1001", 2: "material:1002"})
-    assert r["statusCode"] == 303 and r["headers"]["location"] == BASE + "/compra?processo=1&feito=aberta"
+    assert r["statusCode"] == 303 and r["headers"]["location"] == BASE + "/completar?processo=1&feito=aberta"
     proc = con.execute("SELECT p.id, p.referencia, p.titulo, s.slug AS secretaria, si.slug AS sistema FROM processo p "
                        "JOIN secretaria s ON s.id = p.secretaria_id JOIN sistema si ON si.id = p.sistema_id").fetchone()
     assert (proc["secretaria"], proc["sistema"]) == ("saude", "edital-com-ia") and proc["referencia"].startswith("PED-")
