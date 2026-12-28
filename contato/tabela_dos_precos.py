@@ -78,8 +78,8 @@ def documento(compra: dict, pesquisa: dict, quem: str, prefeitura: str) -> dict[
             consultadas.append([n, i["texto"], e["empresa"], _cnpj(e["cnpj"] or ""), _dia(e["pedido_em"]) or "Dia não anotado", _dia(e["respondeu_em"]) or "Não respondeu", _escolha(i, e)])
     # a medida que o pedido não diz, a que entrou no valor e quem escolheu, e o valor incerto: o processo mostra o que a tela mostrou
     medidas = [f'Item {n} ({i["texto"]}): {i["escolha"]["frase"]} O valor usa {i["escolha"]["escolhida"]}, {"escolhida por quem fez a pesquisa" if i["escolha"]["da_pessoa"] else "a medida da maioria das compras achadas"}.'
-               for n, i in enumerate(itens, 1) if i.get("escolha")]
-    medidas += [f'Item {n} ({i["texto"]}): {i["incerto"]["frase"]}' for n, i in enumerate(itens, 1) if i.get("incerto")]
+               for n, i in enumerate(itens, 1) if i.get("escolha") and not i.get("a_cotar")]
+    medidas += [f'Item {n} ({i["texto"]}): {i.get("a_cotar") or i["incerto"]["frase"]}' for n, i in enumerate(itens, 1) if i.get("a_cotar") or i.get("incerto")]
     provisorios = [f'{n} ({i["texto"]})' for n, i in enumerate(itens, 1) if i.get("provisorio") and i["unitario"] is not None]      # quem não passou pela tela não tem a marca
     quadros = [
         ("Objeto e valor estimado", [f'{processo["titulo"]}. {processo["referencia"]}, {processo["secretaria"]}.', f'Valor estimado da compra: {_escrito(_dinheiro(pesquisa["total"]))}.',

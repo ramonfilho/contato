@@ -18,7 +18,7 @@ import json
 import math
 import re
 import statistics
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -188,7 +188,8 @@ def medidas(texto: str) -> Mapping[str, frozenset[float]]:
         achadas["por cento"] = {float(n.replace(",", ".")) for n in por_cento}
     if papel := _PAPEL.findall(limpo):
         achadas["papel"] = {float(n) for n in papel}
-    return {g: frozenset(v) for g, v in achadas.items()}
+    inteiras = {g: frozenset(n for n in v if n) for g, v in achadas.items()}      # "000 ML" não é medida, e a conta por ela dividiria por zero
+    return {g: v for g, v in inteiras.items() if v}
 
 
 @functools.lru_cache(maxsize=4096)
@@ -385,13 +386,14 @@ def _que_entram(podem: Sequence[dict]) -> list[dict]:
 
 
 def escolher_conferidos(linhas: Sequence[dict], hoje: dt.date, quantidade: float | None = None) -> list[dict]:
-    """O valor sai só do mesmo item. Cada linha traz a resposta da conferência: `veredito` (mesmo, outra_unidade, reserva ou outro), `cabem` (quantas unidades do item vêm em uma da compra), `falta` (a medida
+    """O valor sai só do mesmo item. Cada linha traz a resposta da conferência: `veredito` (mesmo, outra_unidade, reserva, duvida ou outro), `cabem` (quantas unidades do item vêm em uma da compra), `falta` (a medida
     que o item pede e a compra não diz), `por` (a medida da compra, quando o item não diz a dele) e `porque`. Valem primeiro as que dizem tudo, do último ano e depois as antigas, corrigidas pelo IPCA. A que
     não diz só entra quando faltam três, e a de outra medida nunca entra sem a escolha da pessoa. O outro item fica fora, com o motivo que a conferência deu."""
     um_ano, mesmas, fora = hoje - dt.timedelta(days=365), [], []
     for l in linhas:
-        if l["veredito"] == "outro":
-            fora.append({**l, "antigo": l["dia"] <= um_ano, "conta": None, "vale": None, "usa": False, "motivo": f"É outro item: {l['porque'].rstrip('.')}." if l["porque"] else "É outro item."})
+        if l["veredito"] in ("outro", "duvida"):
+            dito = l["porque"] if l["veredito"] == "duvida" else f"É outro item: {l['porque'].rstrip('.')}." if l["porque"] else "É outro item."
+            fora.append({**l, "antigo": l["dia"] <= um_ano, "conta": None, "vale": None, "usa": False, "motivo": dito})
             continue
         quantas = (l["quantidade"] or 0) * (l["cabem"] or 1)
         longe = (abs(math.log10(quantas / quantidade)) if quantas else 1) if quantidade else 0
@@ -467,13 +469,13 @@ def da_faixa(precos: Sequence[dict], faixa: str) -> list[dict]:
             for p in precos]
 
 
-def achar(con: Any, texto: str, quer: str | None, hoje: dt.date, quantidade: float | None = None) -> list[dict]:
-    """Os preços de um item, já separados. Procura no último ano, e só vai às compras antigas quando não há três preços que valem."""
+def achar(con: Any, texto: str, quer: str | None, hoje: dt.date, quantidade: float | None = None, reler: Callable[[Sequence[dict]], list[dict]] = list) -> list[dict]:
+    """Os preços de um item, já separados. Procura no último ano, e só vai às compras antigas quando não há três preços que valem. `reler` acerta a leitura do preço de cada compra antes da conta."""
     pesos = palavras(con, texto)
     um_ano, quer = hoje - dt.timedelta(days=365), unidade(quer)
     linhas = candidatos(con, pesos, um_ano, hoje, texto)
-    escolhidos = escolher(list(linhas.values()), hoje, quer, quantidade)
+    escolhidos = escolher(reler(list(linhas.values())), hoje, quer, quantidade)
     if sum(l["usa"] for l in escolhidos) < MINIMO:
         linhas |= candidatos(con, pesos, _de_antes(hoje), um_ano, texto)
-        escolhidos = escolher(list(linhas.values()), hoje, quer, quantidade)
+        escolhidos = escolher(reler(list(linhas.values())), hoje, quer, quantidade)
     return escolhidos

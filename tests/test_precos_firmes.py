@@ -97,8 +97,8 @@ def test_a_mesma_faixa_de_quantidade_em_outra_secretaria_nao_paga_nada_e_outra_f
     assert _perguntas(quem, "obras", dela, outro=("DOBRAVEL",)) == 0                    # 2 e 7 cadeiras são a mesma faixa
     (visto,) = certo("precos.ler", usuario_id=quem["obras"], processo_id=dela)["itens"]
     assert visto["unitario"] == _valor(quem, compra)[0] and visto["total"] != visto["unitario"]
-    assert _perguntas(quem, "obras", _outra(quem, "obras", quantidade="13")) == 4
-    assert _perguntas(quem, "obras", _outra(quem, "obras", texto="cadeira de rodas infantil")) == 4
+    assert _perguntas(quem, "obras", _outra(quem, "obras", quantidade="13")) == 5
+    assert _perguntas(quem, "obras", _outra(quem, "obras", texto="cadeira de rodas infantil")) == 5
     assert [juiz_dos_precos.faixa_da_quantidade(n) for n in (0.5, 1, 2, 12, 13, 999, 1000)] == ["1", "1", "2 a 12", "2 a 12", "13 a 999", "13 a 999", "1.000 ou mais"]
 
 
@@ -109,7 +109,7 @@ def test_o_que_uma_prefeitura_perguntou_nao_responde_a_outra(banco, quem, compra
     acesso_do_piloto.semear_cadastro(banco, cadastro)
     dela = acesso_do_piloto.criar_usuario(banco, prefeitura="betim", email="b@teste.invalid", nome="Bia", papel="secretaria", senha_clara="uma-senha-comprida-9", secretaria="saude")
     de_la = {**quem, "saude": dela}
-    assert _perguntas(de_la, "saude", _outra(de_la, "saude")) == 4 and _perguntas(de_la, "saude", _outra(de_la, "saude")) == 0
+    assert _perguntas(de_la, "saude", _outra(de_la, "saude")) == 5 and _perguntas(de_la, "saude", _outra(de_la, "saude")) == 0
     no_cadastro = {l["slug"]: l["id"] for l in banco.execute("SELECT slug, id FROM prefeitura").fetchall()}
     assert [acesso_do_piloto.numero_da_prefeitura(banco, u) for u in (quem["saude"], quem["obras"], dela)] == [no_cadastro[s] for s in ("contagem", "contagem", "betim")]
     with pytest.raises(acesso_do_piloto.AcessoNegado):

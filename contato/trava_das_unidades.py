@@ -47,6 +47,16 @@ def nome(unidade: str | None) -> str | None:
     return _DO_NOME.get(limpo) or _DO_NOME.get(primeira) or busca.unidade(unidade)
 
 
+def medida_de(unidade: str | None) -> tuple[str, float]:
+    """O que a unidade mede e quantas vezes a menor cabe nela: a de quilo é ("peso", 1000). A que não é medida volta ("", 1)."""
+    return _FIXAS.get(nome(unidade) or "", ("", 1))
+
+
+def quanto(quantas: float, unidade: str | None) -> str:
+    """ "20 quilos", na unidade da compra."""
+    return _por_extenso(quantas, nome(unidade))
+
+
 def _so_uma(texto: str, grupo: str) -> float | None:
     achadas = busca.medidas(texto).get(grupo, ())
     return next(iter(achadas)) if len(achadas) == 1 else None

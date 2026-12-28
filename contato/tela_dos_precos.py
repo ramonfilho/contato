@@ -85,9 +85,9 @@ def pede_atencao(item: dict) -> bool:
 
 
 def medidas(item: dict) -> list[dict]:
-    """As medidas que a pessoa pode escolher, da mais barata à mais cara. Com uma só não há o que escolher."""
+    """As medidas que a pessoa pode escolher, da mais barata à mais cara. Com uma só não há o que escolher, a não ser no item a cotar, em que nenhuma está no valor."""
     faixas = (item.get("escolha") or {}).get("faixas", [])
-    return faixas if len(faixas) > 1 else []
+    return faixas if len(faixas) > 1 or item.get("a_cotar") else []
 
 
 def pode_trocar_a_medida(item: dict) -> bool:
@@ -98,6 +98,8 @@ def pode_trocar_a_medida(item: dict) -> bool:
 def etiqueta_do_item(item: dict) -> str:
     if item["falta"] == "sem_preco" and item.get("sem_comparacao"):
         return tc.etiqueta("aviso", "alert", "Peça às empresas")
+    if item["falta"] == "sem_preco" and item.get("a_cotar"):
+        return tc.etiqueta("aviso", "alert", "A cotar")
     if item["falta"] in ("sem_preco", "sem_pesquisa"):
         return tc.etiqueta("erro", "alert", "Sem preço")
     if item["falta"]:
@@ -329,17 +331,20 @@ def escolha_da_medida(pg: Pagina, item: dict) -> str:
     """O pedido não diz a medida, e os preços achados são de medidas diferentes. O valor já sai com a da maioria das compras, e quem não mexe em nada segue com ela."""
     if not (escolha := item.get("escolha")):
         return ""
-    escolhida, faixas = escolha["escolhida"], medidas(item)
+    escolhida, faixas, a_cotar = escolha["escolhida"], medidas(item), bool(item.get("a_cotar"))
+    if a_cotar and not (faixas and pg.pode):       # nenhuma medida deu um valor que sirva, e o motivo vem logo abaixo
+        return ""
     if not faixas or not pg.pode:
         return f'<p class="sem-comparacao medida-usada">{icone("info")}<span>{_e(escolha["frase"])} O valor usa: <b>{_e(escolhida)}</b>.</span></p>'
 
     def uma(f: dict) -> str:
         dentro = f'<b>{_e(f["nome"])}</b><span>{dinheiro(f["meio"])}</span><small>{quantos(f["quantos"], "compra", "compras")}</small>'
-        if f["nome"] == escolhida:
+        if f["nome"] == escolhida and not a_cotar:
             return f'<div class="medida escolhida" aria-current="true">{dentro}<small class="marca">{icone("check")}No valor</small></div>'
         return formulario(pg, item, "escolheu", f'<button class="medida" type="submit" aria-label="Usar {_e(f["nome"])}, {dinheiro(f["meio"])}">{dentro}</button>', texto=f["nome"])
-    return (f'<section class="parte-do-item escolha-da-medida"><h3>Escolha a medida</h3><p>{_e(escolha["frase"])} '
-            f'{"Você escolheu a marcada." if escolha["da_pessoa"] else "A marcada é a mais comprada, e já está no valor. Se for ela, siga em frente."}</p>'
+    como = ("Nenhuma está no valor. Se for uma destas, escolha." if a_cotar else "Você escolheu a marcada." if escolha["da_pessoa"]
+            else "A marcada é a mais comprada, e já está no valor. Se for ela, siga em frente.")
+    return (f'<section class="parte-do-item escolha-da-medida"><h3>Escolha a medida</h3><p>{_e(escolha["frase"])} {como}</p>'
             f'<div class="medidas">{"".join(uma(f) for f in faixas)}</div></section>')
 
 
@@ -357,7 +362,8 @@ def precos_achados(pg: Pagina, item: dict) -> str:
                 + (f'<h3>{quantos(len(novos), "resposta de empresa", "respostas de empresas")}</h3>{tabela_dos_precos(pg, item, novos, "Respostas das empresas")}' if novos else ""))
     if not novos:
         return f"<p>Nenhuma compra pública parecida apareceu na base.</p>{faca}"
-    saida = f'{faca}<h3>{quantos(len(dentro), "preço que vale", "preços que valem")}</h3>'
+    longe = f'<p class="sem-comparacao valor-incerto">{icone("alert")}<span>{_e(item["a_cotar"])}</span></p>' if item.get("a_cotar") else ""
+    saida = f'{longe}{faca}<h3>{quantos(len(dentro), "preço que vale", "preços que valem")}</h3>'
     saida += tabela_dos_precos(pg, item, dentro, "Preços que valem") if dentro else ""
     if fora:
         saida += (f'<details class="mais-precos"{"" if dentro else " open"}><summary>{quantos(len(fora), "preço ficou", "preços ficaram")} de fora da conta. Veja o motivo de cada um.</summary>'

@@ -389,7 +389,8 @@ def modelo(monkeypatch):
 @pytest.fixture
 def com_servico(banco, quem):  # noqa: F811
     carregar(banco, *(preco(n, v, descricao="MULETA AXILAR DE ALUMINIO") for n, v in ((11, 80.0), (12, 90.0), (13, 85.0))), preco(14, 40.0, descricao="MULETA INFANTIL DE ALUMINIO"),
-             *(preco(n, v, descricao="LUVA DE PROCEDIMENTO", unidade="CAIXA") for n, v in ((21, 4.0), (22, 4.5), (23, 4.56))))
+             *(preco(n, v, descricao="LUVA DE PROCEDIMENTO", unidade="CAIXA") for n, v in ((21, 4.0), (22, 4.5), (23, 4.56))),
+             *(preco(n, v, descricao="LUVA DE PROCEDIMENTO AVULSA") for n, v in ((24, 0.05), (25, 0.05), (26, 0.05))))      # a caixa de 100 só se divide quando combina com o que outros pagaram
     r = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[
         {"tipo": None, "codigo": None, "quantidade": q, "texto": t, "unidade": "unidade"} for t, q in (("muleta de aluminio", "10"), ("luva de procedimento", "1000"), ("manutenção dos elevadores", "12"))])
     return r["id"]
