@@ -131,7 +131,7 @@
       if (doPacote && doPacote.classList.contains('ui-faixa') && $('[data-rascunho]')) { doPacote.remove(); }
     });
 
-    // ---- o rascunho: o que a pessoa escreveu vai para o banco 2 segundos depois de ela parar e ao sair da página, só com as partes em que ela mexeu. Entre uma gravação e outra há pelo menos 10
+    // ---- o rascunho: o que a pessoa escreveu vai para o banco 2 segundos depois de ela parar, a cada 10 segundos se ela não para, e ao sair da página, só com as partes em que ela mexeu. Entre uma gravação e outra há pelo menos 10
     // segundos, e por isso são no máximo 6 por minuto. A cópia da aba cobre a página que recarrega antes de a última gravação chegar ao banco, e leva o número da pessoa: outra não a recebe
     var COPIA = 'completar:' + completar.getAttribute('data-de-quem') + ':' + completar.elements.processo.value, PAUSA = 2000, ENTRE = 10000;
     var visto = completar.elements.visto;      // não vem nos segundos da publicação em que a função do banco ainda é a de antes
@@ -143,7 +143,7 @@
       return s.toString();
     };
     // o que já chegou diferente do que veio do servidor (o navegador devolve o texto ao recarregar) é mais novo do que o rascunho do banco, e vai para lá como se a pessoa tivesse acabado de escrever
-    var guardado = devolvidos.length ? null : escrito(), marcado = null, ultima = 0, indo = false, enviou = false;
+    var guardado = devolvidos.length ? null : escrito(), marcado = null, ultima = 0, indo = false, enviou = false, semGravar = 0;      // semGravar é a hora da primeira mudança que ainda não foi para o banco
     try {
       var copia = JSON.parse(sessionStorage.getItem(COPIA)); sessionStorage.removeItem(COPIA);
       if (copia && Date.now() - copia.quando < 60000 && copia.escrito !== guardado) {
@@ -158,7 +158,7 @@
       }
     } catch (erro) { /* o navegador não deixa guardar nada na aba, e fica o rascunho do banco */ }
     var guarda = function (saindo) {
-      clearTimeout(marcado); marcado = null;
+      clearTimeout(marcado); marcado = null; semGravar = 0;
       var agora = escrito();
       if (enviou || agora === guardado) { return; }
       if (saindo === true) { try { sessionStorage.setItem(COPIA, JSON.stringify({ escrito: agora, quando: Date.now(), visto: visto ? visto.value : '' })); } catch (erro) { /* idem */ } } else if (indo) { marca(); return; }
@@ -171,7 +171,10 @@
         return r.ok && !r.redirected;      // quem é levado a outra página não teve o texto gravado
       }, function () { return false; }).then(function (foi) { indo = false; if (!foi) { guardado = null; marca(); } });
     };
-    var marca = function () { clearTimeout(marcado); marcado = setTimeout(guarda, Math.max(PAUSA, ultima + ENTRE - Date.now())); };
+    var marca = function () {
+      var agora = Date.now(); semGravar = semGravar || agora;
+      clearTimeout(marcado); marcado = setTimeout(guarda, Math.max(Math.min(PAUSA, semGravar + ENTRE - agora), ultima + ENTRE - agora));
+    };
     if (guardado === null) { marca(); }
     aoMexer(completar, function (el) { dela(el); marca(); });
     completar.addEventListener('submit', function (e) { setTimeout(function () { if (!e.defaultPrevented) { enviou = true; clearTimeout(marcado); } }, 0); });

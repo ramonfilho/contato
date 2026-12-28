@@ -3,6 +3,7 @@ escrever, antes dos 2 segundos em que a página grava sozinha, e encontra o text
 from __future__ import annotations
 
 import re
+import time
 
 import pytest
 
@@ -79,3 +80,15 @@ def test_quem_confirma_com_a_sessao_vencida_volta_a_compra_com_o_texto(completan
     _entra_de_novo(p)
     assert p.pg.get_by_text("Página não encontrada").count() == 0
     p.pg.wait_for_function("t => document.querySelector('#motivo').value === t", arg=TEXTO)
+
+
+def test_quem_digita_sem_pausa_tambem_tem_o_rascunho_gravado(completando):
+    """A espera de 2 segundos recomeçava a cada tecla, e quem escrevia um motivo longo sem parar não tinha nada no banco. O limite de 6 gravações por minuto continua."""
+    p, foram = completando.pg, []
+    p.on("request", lambda r: foram.append(time.monotonic()) if "acao=rascunho" in (r.post_data or "") else None)
+    p.focus("#motivo")
+    comecou = time.monotonic()
+    while time.monotonic() - comecou < 23:
+        p.keyboard.type("a obra ", delay=120)
+    assert len(foram) == 2, foram                                    # aos 10 e aos 20 segundos, com ela ainda escrevendo
+    assert foram[0] - comecou < 12 and foram[1] - foram[0] >= 9.9, foram

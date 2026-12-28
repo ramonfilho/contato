@@ -22,3 +22,18 @@ CREATE POLICY troca_so_o_proprio_rascunho ON rascunho_do_complemento FOR UPDATE 
   WITH CHECK (usuario_id = compras_variavel('app.usuario_id')::integer AND EXISTS (SELECT 1 FROM processo WHERE processo.id = rascunho_do_complemento.processo_id));
 GRANT SELECT, INSERT ON rascunho_do_complemento TO compras_acesso;
 GRANT UPDATE (campos, chegou, gravado_em) ON rascunho_do_complemento TO compras_acesso;
+
+-- O rascunho esquecido sai pela rotina do dia (teste.do_dia): o de conta apagada e o que passou de 30 dias sem ninguém mexer. O da compra apagada sai junto com ela, pelo ON DELETE CASCADE.
+-- Quem apaga é esta função do dono, porque o usuário do ar não apaga em tabela nenhuma. A migração só cria a função, e nada é apagado na hora dela.
+CREATE FUNCTION limpar_rascunho_do_complemento() RETURNS INTEGER
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $c$
+DECLARE
+  n INTEGER;
+BEGIN
+  DELETE FROM rascunho_do_complemento r WHERE r.gravado_em::timestamptz < now() - INTERVAL '30 days'
+    OR EXISTS (SELECT 1 FROM usuario u WHERE u.id = r.usuario_id AND u.apagada_em IS NOT NULL);
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END
+$c$;
+REVOKE EXECUTE ON FUNCTION limpar_rascunho_do_complemento() FROM PUBLIC;
