@@ -920,11 +920,13 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     que precisa, a quantidade e a unidade, o sistema encaixa cada texto num item do catálogo e MOSTRA o item (código e descrição), e só então ela abre o
     pedido, que vira processo na etapa do pedido. A linha que o catálogo não atende segue com o texto dela (visual.SEM_ITEM). A secretaria abre só na dela (vem do acesso, nunca do
     formulário), e o setor central abre em nome da secretaria que escolher. Quem vê o quê é o banco (regra de acesso por linha).
-    acao=linha: o tela.js pede o item de uma linha só (24/12/2026), e volta o pedaço da coluna do item. Com p, é a troca pedida em Procurar outro.
+    acao=linha: o tela.js pede o item de uma linha só (24/12/2026), e volta o pedaço da coluna do item. Com p, é a troca pedida em Procurar outro. Com item e a, a linha já tinha
+    esse item, que saiu do texto a: ele continua, mesmo que a busca não o traga, a não ser que o texto seja outro.
     acao=escolher: o tela.js pede ao modelo o item da mesma linha (27/12/2026). Sem resposta dele, volta 204, e a linha fica com a sugestão que já estava, sem aviso.
     acao=encaixar e acao=mais: os itens de todas as linhas, e uma linha a mais, para quem está sem JavaScript.
     acao=abrir: grava. Se alguma linha chega sem resposta, com o item de um texto que já mudou ou com uma troca por procurar, nada é gravado: a página volta com o item dela.
-    Os campos de cada linha n: t_n o texto, n_n a quantidade, u_n a unidade, i_n o item, b_n o nome que trocou o item, a_n o texto que gerou a lista na tela e p_n a troca digitada."""
+    Os campos de cada linha n: t_n o texto, n_n a quantidade, u_n a unidade, i_n o item, b_n o nome que trocou o item, a_n o texto que gerou a lista na tela, p_n a troca digitada
+    e g_n o item que ela já tinha escolhido e a página não conseguiu mostrar, porque a consulta da linha não voltou."""
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
     cascata = _cascata(fonte, usuario_id, segredo, sessao)
@@ -941,7 +943,7 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         n, texto, busca = campos.get("n", ""), escrito("t"), escrito("b")
         if not re.fullmatch(r"[1-9]\d{0,2}", n) or int(n) > visual.LINHAS_DO_PEDIDO or not texto:
             return _resposta(400, "")
-        linha = {"texto": texto, "busca": busca, "procura": escrito("p"), "item": campos.get("item", ""), "aplicada": busca or texto}
+        linha = {"n": int(n), "texto": texto, "busca": busca, "procura": escrito("p"), "item": campos.get("item", ""), "aplicada": escrito("a")}
         _encaixar(fonte, usuario_id, [linha])
         return _resposta(200, visual.item_da_linha(int(n), linha))
     if acao == "escolher":
@@ -957,13 +959,14 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         texto, quantidade_digitada, busca, procura = (escrito(f"{letra}_{n}") for letra in "tnbp")
         if not (texto or quantidade_digitada or busca or procura):
             continue
-        quantidade, unidade = _valor(quantidade_digitada), campos.get(f"u_{n}", "")
+        quantidade, unidade, guardado = _valor(quantidade_digitada), campos.get(f"u_{n}", ""), campos.get(f"g_{n}", "")
         if not texto or quantidade is None or quantidade <= 0:
             erro = erro or f"Cada linha precisa do texto do que você quer e de uma quantidade maior que zero. Confira a linha {n}."
         elif unidade and unidade not in visual.UNIDADES_DO_PEDIDO:
             erro = erro or "Escolha na lista a unidade de cada linha."
         linhas.append({"n": n, "texto": texto, "quantidade_digitada": quantidade_digitada, "quantidade": quantidade, "unidade": unidade,
-                       "item": campos.get(f"i_{n}", ""), "busca": busca, "procura": procura, "aplicada": escrito(f"a_{n}")})
+                       "item": guardado or campos.get(f"i_{n}", ""), "busca": busca, "procura": procura, "aplicada": (busca or texto) if guardado else escrito(f"a_{n}"),
+                       "por_mostrar": bool(guardado)})
     secretaria = valores["secretaria"] if central else (cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
     if not linhas:
         erro = visual.FALTA_TUDO
@@ -982,7 +985,7 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         _encaixar(fonte, usuario_id, linhas)
         return pagina(200)
     # a_n é o texto que gerou a lista da linha. A linha sem item (visual.SEM_ITEM) também tem de ter sido mostrada assim
-    a_conferir = [l for l in linhas if l["procura"] or ((l["busca"] or l["aplicada"]) and (l["busca"] or l["texto"]) != l["aplicada"])
+    a_conferir = [l for l in linhas if l["procura"] or l["por_mostrar"] or ((l["busca"] or l["aplicada"]) and (l["busca"] or l["texto"]) != l["aplicada"])
                   or not re.fullmatch(rf"(material|servico):\d{{1,10}}|{visual.SEM_ITEM}", l["item"])]
     if a_conferir:
         _encaixar(fonte, usuario_id, linhas)
@@ -1054,14 +1057,14 @@ def _encaixar(fonte: Fonte, usuario_id: int, linhas: list[dict]) -> None:
         elif l["procura"]:
             l["nada"] = l["procura"]
     achados.update(_procurar(fonte, usuario_id, [t for t in (l["busca"] or l["texto"] for l in linhas) if t not in achados]))
-    # o item que o modelo escolheu pode não estar na lista da busca: a página que volta com erro o acha pelo código e o mantém
-    de_fora = {l["n"]: l["item"] for l in linhas if "n" in l and l["aplicada"] == (l["busca"] or l["texto"]) and re.fullmatch(r"(material|servico):\d{1,9}", l["item"])
+    # o item que a linha já tem pode não estar na lista de agora, porque só o modelo o achou ou porque a lista mudou: ele é achado pelo código e continua
+    de_fora = {l["n"]: l["item"] for l in linhas if l["aplicada"] == (l["busca"] or l["texto"]) and re.fullmatch(r"(material|servico):\d{1,9}", l["item"])
                and l["item"] not in _opcoes(achados[l["busca"] or l["texto"]])[1]}
     pelo_codigo = _procurar(fonte, usuario_id, [i.partition(":")[2] for i in de_fora.values()]) if de_fora else {}
     for l in linhas:
         texto = l["busca"] or l["texto"]
         opcoes, chaves = _opcoes(achados[texto])
-        guardado = de_fora.get(l.get("n"), "")
+        guardado = de_fora.get(l["n"], "")
         for o, chave in zip(*_opcoes(pelo_codigo[guardado.partition(":")[2]])) if guardado else ():
             if chave == guardado:
                 opcoes, chaves = [o, *opcoes], [chave, *chaves]

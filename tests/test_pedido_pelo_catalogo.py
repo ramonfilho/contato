@@ -403,7 +403,7 @@ def test_a_consulta_de_uma_linha_devolve_so_a_coluna_dela_e_nao_grava(fonte, con
     assert r["statusCode"] == 200 and "<html" not in r["body"] and '<select id="i_3" name="i_3"' in r["body"] and 'name="a_3" value="papel"' in r["body"]
     outro = "material:1002" if '<option value="material:1001" selected>' in r["body"] else "material:1001"
     assert f'<option value="{outro}" selected>' in linha(t="papel", item=outro)["body"]          # o item que ela já tinha escolhido continua
-    assert f'<option value="{visual.SEM_ITEM}" selected>' in linha(t="papel", item=visual.SEM_ITEM)["body"]
+    assert f'<option value="{visual.SEM_ITEM}" selected>' in linha(t="papel", item=visual.SEM_ITEM, a="papel")["body"]
     assert visual.NAO_ACHAMOS in linha(t="zzzzqq")["body"] and 'name="a_3" value="zzzzqq"' in linha(t="zzzzqq")["body"]
     trocada = linha(t="papel", p="caneta azul", item=outro)["body"]
     assert '<option value="material:1003" selected>' in trocada and 'name="a_3" value="caneta azul"' in trocada and visual.ITEM_TROCADO in trocada
@@ -575,6 +575,43 @@ def test_a_pagina_que_volta_com_erro_mantem_o_item_que_so_o_modelo_achou(fonte):
     enviar = lambda aplicada: tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "mais", "linhas": "1", "t_1": "papel", "n_1": "2", "i_1": "material:1003", "a_1": aplicada}, sessao=saude)["body"]
     assert '<option value="material:1003" selected>' in enviar("papel")
     assert '<option value="material:1003"' not in enviar("lápis")      # o texto mudou, e o item era do texto velho
+
+
+def test_a_linha_consultada_de_novo_mantem_a_escolha_dela_que_a_busca_nao_traz(fonte):
+    """27/12/2026: o item que só o modelo achou se perdia quando a linha era consultada de novo. a é o texto de que saiu o item."""
+    saude = sessao_de(fonte, "saude")
+    linha = lambda **c: tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "linha", "n": "3", "t": "papel", **c}, sessao=saude)["body"]
+    dela = '<option value="material:1003" selected>'
+    assert "material:1003" not in linha() and dela in linha(item="material:1003", a="papel")
+    assert dela in linha(item="material:1003", b="papel toalha", a="papel toalha")
+    nada = linha(item="material:1003", a="papel", p="zzzzqq")            # procurou outro nome e não achou: "O item de antes continua"
+    assert dela in nada and visual.TROCA_SEM_ITEM.format("zzzzqq") in nada
+    for do_texto_velho in ({"a": "lápis"}, {}):                          # o item do texto velho não segue para o novo, nem na página aberta antes desta versão, que não manda a
+        assert "material:1003" not in linha(item="material:1003", **do_texto_velho)
+
+
+@pytest.mark.parametrize("n_papel, n_caneta", [(1, 2), (2, 1), (9, 4)])
+def test_a_escolha_dela_fica_na_linha_dela_em_qualquer_ordem(fonte, con, n_papel, n_caneta):
+    """As duas linhas com item que a busca daquele texto não traz. Uma terceira, sem resposta, faz a página voltar, e o Abrir pedido grava o que ela escolheu."""
+    saude = sessao_de(fonte, "saude")
+    campos = {"token": tok(saude), "linhas": "10", f"t_{n_papel}": "papel", f"n_{n_papel}": "2", f"i_{n_papel}": "material:1003", f"a_{n_papel}": "papel",
+              f"t_{n_caneta}": "caneta azul", f"n_{n_caneta}": "1", f"i_{n_caneta}": "material:1001", f"a_{n_caneta}": "caneta azul"}
+    volta = tratar(fonte, "/pedido", "POST", {**campos, "acao": "abrir", "t_10": "papel toalha", "n_10": "1"}, sessao=saude)["body"]
+    assert "Confira a linha 10 e clique" in volta
+    for n, item in ((n_papel, "material:1003"), (n_caneta, "material:1001")):
+        assert f'<option value="{item}" selected>' in volta.split(f'<select id="i_{n}"')[1].split("</select>")[0]
+    assert tratar(fonte, "/pedido", "POST", {**campos, "acao": "abrir"}, sessao=saude)["statusCode"] == 303
+    assert {l["texto"]: l["codigo"] for l in con.execute("SELECT texto, codigo FROM item_do_pedido").fetchall()} == {"papel": 1003, "caneta azul": 1001}
+
+
+def test_a_escolha_guardada_da_linha_que_nao_respondeu_aparece_antes_de_gravar(fonte, con):
+    """g_n é a escolha dela que a página guardou e não conseguiu mostrar, porque a consulta da linha não voltou."""
+    saude = sessao_de(fonte, "saude")
+    r = abre(fonte, saude, [("papel", "2")], g_1="material:1003")
+    assert "Confira a linha 1 e clique" in r["body"] and '<option value="material:1003" selected>' in r["body"]
+    r = abre(fonte, saude, [("papel", "")], g_1="material:1003")         # falta a quantidade: a página volta com a escolha, que a consulta seguinte mantém
+    assert r["statusCode"] == 400 and 'name="i_1" value="material:1003"' in r["body"]
+    assert con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0
 
 
 def test_a_palavra_inteira_vem_antes_da_que_so_tem_a_mesma_raiz():
