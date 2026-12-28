@@ -8,6 +8,7 @@ import pytest
 
 from contato import busca_de_precos as busca
 from contato import precos_no_banco
+from contato.lambdas import compras_banco
 from contato.precos_do_tribunal import Preco
 from tests.test_compra_em_andamento import andar, ate, banco, certo, piloto, quem  # noqa: F401
 
@@ -26,9 +27,16 @@ def abrir(quem):
     return r["id"]
 
 
+@pytest.fixture(autouse=True)
+def conta_todas_as_descricoes(monkeypatch):
+    """No ar a contagem lê 1 em 20 descrições. Com dez preços de teste a amostra viria vazia, e aqui a mesma operação lê todas."""
+    monkeypatch.setattr(precos_no_banco.contar_palavras, "__defaults__", (100,))
+
+
 def carregar(con, *precos):
-    r = precos_no_banco.gravar(con, precos_no_banco.empacotar(precos))
-    precos_no_banco.contar_palavras(con, 100)
+    """Pela porta da função do banco, como a carga faz no ar: os testes a abrem com as permissões de lá (tests/usuario_do_ar.py)."""
+    r = compras_banco.executar(con, "base_de_precos.gravar", {"pacote": precos_no_banco.empacotar(precos)})
+    compras_banco.executar(con, "base_de_precos.contar_palavras", {})
     return r
 
 
@@ -36,6 +44,20 @@ def test_a_mesma_carga_duas_vezes_nao_repete(banco):  # noqa: F811
     lote = [preco(1, 500.0), preco(2, 600.0)]
     assert carregar(banco, *lote) == {"recebidas": 2, "gravadas": 2} == carregar(banco, *lote)
     assert banco.execute("SELECT count(*) AS n FROM preco_de_compra_concluida").fetchone()["n"] == 2
+
+
+def test_a_contagem_das_palavras_se_refaz_sem_apagar_que_o_usuario_do_ar_nao_pode(banco):  # noqa: F811
+    """Em 27/12/2026 ela apagava a tabela antes de contar. O ar recusou, e a busca ficou sem o peso das palavras."""
+    def vezes():
+        return {l["palavra"]: l["vezes"] for l in banco.execute("SELECT palavra, vezes FROM palavra_dos_precos")}
+    carregar(banco, preco(1, 500.0, descricao="CADEIRA DE RODAS"), preco(2, 600.0, descricao="CADEIRA DE BANHO"))
+    assert vezes() == {"cadeir": 2, "rod": 1, "banh": 1}
+    # as duas descrições mudaram: a palavra que sumiu da base volta ao 1, o mesmo peso da que a tabela não tem
+    carregar(banco, preco(1, 500.0, descricao="MESA DE BANHO"), preco(2, 600.0, descricao="MESA DE JANTAR"))
+    assert vezes() == {"cadeir": 1, "rod": 1, "banh": 1, "mes": 2, "jant": 1}
+    # a palavra que a tabela já tem troca de número
+    carregar(banco, preco(3, 700.0, descricao="MESA DE BANHO"))
+    assert vezes() == {"cadeir": 1, "rod": 1, "banh": 2, "mes": 3, "jant": 1}
 
 
 def test_o_sistema_acha_os_precos_sozinho_e_da_o_preco_do_meio(banco, quem):  # noqa: F811

@@ -54,9 +54,13 @@ def gravar(con: db.Conexao, pacote: str) -> dict[str, Any]:
 
 
 def contar_palavras(con: db.Conexao, parte: float = 5) -> dict[str, Any]:
-    """Refaz palavra_dos_precos numa amostra. Roda uma vez no fim da carga."""
+    """Refaz palavra_dos_precos numa amostra. Roda uma vez no fim da carga. O usuário do ar grava e troca, mas não apaga linha: a palavra que saiu da amostra
+    fica com 1, que é o que a busca já dá à palavra que ela não acha na tabela (contato/busca_de_precos.py, palavras)."""
     with db.escrever(con), con.cursor() as cur:
-        cur.execute("DELETE FROM palavra_dos_precos")
-        cur.execute("INSERT INTO palavra_dos_precos (palavra, vezes) SELECT word, ceil(ndoc * %s)::int FROM ts_stat(%s) WHERE ndoc >= %s", (
+        cur.execute("""
+            WITH contadas AS MATERIALIZED (SELECT word AS palavra, ceil(ndoc * %s)::int AS vezes FROM ts_stat(%s) WHERE ndoc >= %s),
+              sairam AS (UPDATE palavra_dos_precos p SET vezes = 1 WHERE p.vezes > 1 AND NOT EXISTS (SELECT 1 FROM contadas c WHERE c.palavra = p.palavra))
+            INSERT INTO palavra_dos_precos (palavra, vezes) SELECT palavra, vezes FROM contadas
+            ON CONFLICT (palavra) DO UPDATE SET vezes = EXCLUDED.vezes""", (
             100 / parte, f"SELECT {VETOR.format('descricao')} FROM preco_de_compra_concluida TABLESAMPLE BERNOULLI ({float(parte)}) REPEATABLE (7)", 2 if parte < 100 else 1))
         return {"palavras": cur.rowcount}
