@@ -356,12 +356,18 @@ def item_da_linha(n: int, linha: dict) -> str:
                 f'<p class="ajuda" data-segue-com-o-texto{escondido(sem_item)}>{_e(SEGUE_COM_O_TEXTO)}</p>')
     else:
         item = f'<p class="ajuda">{_e(NAO_ACHAMOS)}</p><input type="hidden" name="i_{n}" value="{SEM_ITEM}">'
-    if linha.get("a_vista"):      # falta informação no pedido: até três itens diferentes ficam à vista, com o mais provável já escolhido
+    if medida := linha.get("medida"):
+        from contato import medida_que_falta  # só aqui: a página que não pergunta medida não paga a importação
+    # falta informação no pedido: até três itens diferentes ficam à vista, ou uma pergunta curta com as medidas do catálogo, com o mais provável já escolhido
+    a_vista = [(o, o["descricao"]) for o in linha.get("a_vista") or []] or [(o, medida_que_falta.valor(o, medida["rotulo"])) for o in (medida or {}).get("itens", [])]
+    if a_vista:
         radios = ""
-        for o in linha["a_vista"]:
+        for o, dito in a_vista:
             valor = f'{o["tipo"]}:{o["codigo"]}'
-            radios += f'<label><input type="radio" name="v_{n}" value="{_e(valor)}"{" checked" if valor == e["escolhido"] else ""}> {_e(o["descricao"])}</label>'
-        item = f'<fieldset class="a-vista" data-a-vista><legend>{_e(QUAL_DESTES)}</legend>{radios}</fieldset>{item}'
+            radios += f'<label><input type="radio" name="v_{n}" value="{_e(valor)}"{" checked" if valor == e["escolhido"] else ""}> {_e(dito)}</label>'
+        curta = not linha.get("a_vista")
+        item = (f'<fieldset class="a-vista{" medidas" if curta else ""}" data-a-vista><legend>{_e(medida_que_falta.pergunta(medida["rotulo"]) if curta else QUAL_DESTES)}</legend>'
+                f'{radios}</fieldset>{item}')
     trocou = "antes" in linha
     confirmacao = (f'<p class="trocou" role="status" data-trocou{escondido(trocou)}>{icone("check", "ic mini")}'
                    f'<span>{_e(MESMO_ITEM if trocou and linha["antes"] == e["escolhido"] else ITEM_TROCADO)}</span></p>' if e["opcoes"] else "")

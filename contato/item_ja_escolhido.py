@@ -24,6 +24,7 @@ FALTA_PENSAR, PENSADO_NA_HORA, PENSADO_ANTES = range(3)
 VALE_POR_DIAS = 180
 ITENS_GUARDADOS = 10
 A_VISTA = 3
+MEDIDAS = 8
 ITEM = re.compile(r"(material|servico):[1-9]\d{0,8}")
 
 # as escritas da mesma unidade. Só valem logo depois de um número, porque "m" e "g" sozinhos são outra coisa
@@ -86,7 +87,9 @@ def resposta(texto: str, escolha: dict[str, Any]) -> dict[str, dict[str, Any]]:
     grau = PENSADO_ANTES if "duvida" in escolha else PENSADO_NA_HORA if escolha["por"] == "escolha" else FALTA_PENSAR
     if grau == FALTA_PENSAR:
         return {chave(texto): {"grau": grau, "texto": " ".join(texto_sem_cpf(texto).split())[:500]}}
-    return {chave(texto): {"grau": grau, "itens": [_nome(i) for i in escolha["itens"][:ITENS_GUARDADOS]], "a_vista": [_nome(i) for i in escolha["a_vista"][:A_VISTA]]}}
+    medida = escolha.get("medida")
+    return {chave(texto): {"grau": grau, "itens": [_nome(i) for i in escolha["itens"][:ITENS_GUARDADOS]], "a_vista": [_nome(i) for i in escolha["a_vista"][:A_VISTA]],
+                           **({"medida": {"rotulo": medida["rotulo"], "itens": [_nome(i) for i in medida["itens"][:MEDIDAS]]}} if medida else {})}}
 
 
 def _confere(respostas: Any) -> None:
@@ -94,7 +97,7 @@ def _confere(respostas: Any) -> None:
         raise respostas_guardadas.EntradaInvalida("respostas tem de ser {chave: resposta}")
     respostas_guardadas._chaves(list(respostas))
     if not all(isinstance(r, dict) and (_e_texto(r) if r.get("grau") == FALTA_PENSAR else _e_escolha(r)) for r in respostas.values()):
-        raise respostas_guardadas.EntradaInvalida("cada resposta tem grau e itens (1 a 10) e a_vista (até 3), ou, quando falta pensar, só grau 0 e o texto sem CPF")
+        raise respostas_guardadas.EntradaInvalida("cada resposta tem grau e itens (1 a 10) e a_vista (até 3), com a medida que falta ou sem ela, ou, quando falta pensar, só grau 0 e o texto sem CPF")
 
 
 def _e_texto(r: dict[str, Any]) -> bool:
@@ -102,8 +105,11 @@ def _e_texto(r: dict[str, Any]) -> bool:
 
 
 def _e_escolha(r: dict[str, Any]) -> bool:
-    return (set(r) == {"grau", "itens", "a_vista"} and r["grau"] in (PENSADO_NA_HORA, PENSADO_ANTES) and bool(r["itens"])
-            and all(isinstance(lista, list) and len(lista) <= n and all(isinstance(i, str) and ITEM.fullmatch(i) for i in lista) for lista, n in ((r["itens"], ITENS_GUARDADOS), (r["a_vista"], A_VISTA))))
+    medida = r.get("medida", {"rotulo": "x", "itens": []})
+    return (set(r) - {"medida"} == {"grau", "itens", "a_vista"} and r["grau"] in (PENSADO_NA_HORA, PENSADO_ANTES) and bool(r["itens"])
+            and isinstance(medida, dict) and set(medida) == {"rotulo", "itens"} and isinstance(medida["rotulo"], str) and 1 <= len(medida["rotulo"]) <= 80
+            and all(isinstance(lista, list) and len(lista) <= n and all(isinstance(i, str) and ITEM.fullmatch(i) for i in lista)
+                    for lista, n in ((r["itens"], ITENS_GUARDADOS), (r["a_vista"], A_VISTA), (medida["itens"], MEDIDAS))))
 
 
 def _existe(con: db.Conexao, tabela: str) -> bool:
@@ -111,14 +117,14 @@ def _existe(con: db.Conexao, tabela: str) -> bool:
 
 
 def ler(con: db.Conexao, textos: list[str], prefeitura: int) -> dict[str, dict[str, Any]]:
-    """{texto: {"itens": do primeiro ao último, "a_vista": os que ficam à vista}} dos textos que já têm escolha nesta prefeitura. O item que saiu do Catálogo some, e sem o primeiro a escolha não vale."""
+    """{texto: {"itens": do primeiro ao último, "a_vista": os que ficam à vista, "medida": a pergunta da medida que falta, ou None}} dos textos que já têm escolha nesta prefeitura. O item que saiu do Catálogo some, e sem o primeiro a escolha não vale."""
     nomes = {t: _na_tabela(chave(t), prefeitura) for t in textos if not t.strip().isdigit()}      # só dígitos é o código do item, e a busca já o acha
     if not nomes or not _existe(con, "resposta_guardada_do_modelo"):
         return {}
     linhas = con.execute("SELECT chave, resposta FROM resposta_guardada_do_modelo WHERE chave = ANY(%s) AND guardada_em > now() - make_interval(days => %s)",
                          (sorted(set(nomes.values())), VALE_POR_DIAS)).fetchall()
     guardadas = {l["chave"]: l["resposta"] for l in linhas if l["resposta"].get("grau", FALTA_PENSAR) > FALTA_PENSAR}
-    pedidos = sorted({i for r in guardadas.values() for i in [*r["itens"], *r["a_vista"]]})
+    pedidos = sorted({i for r in guardadas.values() for i in [*r["itens"], *r["a_vista"], *r.get("medida", {}).get("itens", [])]})
     if not pedidos:
         return {}
     ativos = {_nome(i): dict(i) for i in con.execute(
@@ -128,8 +134,10 @@ def ler(con: db.Conexao, textos: list[str], prefeitura: int) -> dict[str, dict[s
     for texto, nome in nomes.items():
         r = guardadas.get(nome)
         if r and r["itens"][0] in ativos:
-            a_vista = [ativos[i] for i in r["a_vista"] if i in ativos]
-            achados[texto] = {"itens": [ativos[i] for i in r["itens"] if i in ativos], "a_vista": a_vista if len(a_vista) > 1 else []}
+            a_vista, medida = [ativos[i] for i in r["a_vista"] if i in ativos], r.get("medida", {})
+            medidas = [ativos[i] for i in medida.get("itens", []) if i in ativos]
+            achados[texto] = {"itens": [ativos[i] for i in r["itens"] if i in ativos], "a_vista": a_vista if len(a_vista) > 1 else [],
+                              "medida": {"rotulo": medida["rotulo"], "itens": medidas} if len(medidas) > 1 else None}
     return achados
 
 

@@ -287,6 +287,10 @@ class Fonte:
         """Os itens do catálogo que o modelo lê para escolher o da linha (pedido.candidatos)."""
         return self._chamar("pedido.candidatos", {"texto": texto, "nomes": nomes})["itens"]
 
+    def medidas(self, texto: str, rotulo: str, codigos: list[int]) -> list[dict]:
+        """Um item do catálogo por medida, para a pergunta da medida que falta no pedido (pedido.medidas)."""
+        return self._chamar("pedido.medidas", {"texto": texto, "rotulo": rotulo, "codigos": codigos})["itens"]
+
     def item_guardado(self, usuario_id: int, texto: str) -> bool:
         """Se o mesmo texto já tem item escolhido (pedido.guardado). A consulta da linha (encaixar) já veio com ele."""
         return self._chamar("pedido.guardado", {"usuario_id": usuario_id, "texto": texto})["guardado"]
@@ -1118,19 +1122,31 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str) -> dict | N
             print(para_o_log(json.dumps({"evento": "item-escolhido", "por": "guardado", "custo": 0})))
             return None
         chave, prazo_s = juiz.chave_do_parametro(parametro), escolha_do_item.PRAZO_S - (time.perf_counter() - inicio)
-        escolha = escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes), chave, prazo_s=prazo_s)
+        escolha = escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes), chave, prazo_s=prazo_s,
+                                          medidas=lambda rotulo, codigos: fonte.medidas(texto, rotulo, codigos))
     except (escolha_do_item.EscolhaIndisponivel, juiz.ErroDoJuiz, FonteIndisponivel) as erro:
         print(para_o_log(json.dumps({"evento": "item-sem-modelo", "motivo": type(erro).__name__})))      # nunca o texto do pedido
         return None
     print(para_o_log(json.dumps({"evento": "item-escolhido", "por": escolha["por"], "custo": round(escolha["custo"], 5)})))
     fonte.guardar_item(usuario_id, item_ja_escolhido.resposta(texto, escolha))
     primeiro = escolha["itens"][0]
-    return {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": escolha["itens"], "escolhido": f"{primeiro['tipo']}:{primeiro['codigo']}"},
-            "a_vista": _a_vista(escolha)}
+    return {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": _com_as_medidas(escolha["itens"], _medida(escolha)), "escolhido": f"{primeiro['tipo']}:{primeiro['codigo']}"},
+            "a_vista": _a_vista(escolha), "medida": _medida(escolha)}
 
 
 def _a_vista(escolha: dict) -> list[dict]:
     return [] if os.environ.get(TRES_OPCOES_A_VISTA) == "nao" else escolha.get("a_vista") or []
+
+
+def _medida(escolha: dict) -> dict | None:
+    """A pergunta da medida que falta (contato/medida_que_falta.py). A chave que desliga as opções à vista também a desliga."""
+    return None if os.environ.get(TRES_OPCOES_A_VISTA) == "nao" else escolha.get("medida")
+
+
+def _com_as_medidas(opcoes: list[dict], medida: dict | None) -> list[dict]:
+    """A lista da linha com os itens da pergunta no fim, porque é dela que o pedido sai."""
+    ja = {(o["tipo"], o["codigo"]) for o in opcoes}
+    return [*opcoes, *(i for i in (medida or {}).get("itens", []) if (i["tipo"], i["codigo"]) not in ja)]
 
 
 def _encaixar(fonte: Fonte, usuario_id: int, linhas: list[dict]) -> None:
@@ -1156,12 +1172,12 @@ def _encaixar(fonte: Fonte, usuario_id: int, linhas: list[dict]) -> None:
                 opcoes, chaves = [o, *opcoes], [chave, *chaves]
         fica = l["aplicada"] in ("", texto) and l["item"] in [*chaves, *([visual.SEM_ITEM] if l["aplicada"] else [])]
         l["encaixe"] = {**achados[texto], "opcoes": opcoes, "escolhido": l["item"] if fica else (chaves[0] if chaves else visual.SEM_ITEM)}
-        l["aplicada"], l["a_vista"] = texto, _a_vista(achados[texto])      # as três do texto que já tem item guardado (contato/item_ja_escolhido.py)
+        l["aplicada"], l["a_vista"], l["medida"] = texto, _a_vista(achados[texto]), _medida(achados[texto])      # do texto que já tem item guardado (contato/item_ja_escolhido.py)
 
 
 def _opcoes(encaixe: dict) -> tuple[list[dict], list[str]]:
     """Os itens que a linha do pedido oferece (o encaixado e as alternativas) e a chave de cada um, no formato do campo i_n (tipo:código)."""
-    opcoes = ([encaixe["item"]] if encaixe["item"] else []) + encaixe["alternativas"]
+    opcoes = _com_as_medidas(([encaixe["item"]] if encaixe["item"] else []) + encaixe["alternativas"], _medida(encaixe))
     return opcoes, [f"{o['tipo']}:{o['codigo']}" for o in opcoes]
 
 

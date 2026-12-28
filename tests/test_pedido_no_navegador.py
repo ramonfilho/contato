@@ -412,12 +412,50 @@ def test_a_opcao_a_vista_acompanha_a_lista(tela_do_pedido, con, modelo_de_mentir
     t.pg.click("h1")
     marcada = t.linha(1, "[data-a-vista] input:checked")
     playwright.expect(marcada).to_have_value("material:2")
+    assert marcada.bounding_box()["width"] == marcada.bounding_box()["height"] == 20
     t.escolher_na_lista(1, 1)
     playwright.expect(marcada).to_have_value("material:1")
     t.linha(1, "[data-a-vista] label").nth(0).click()
     playwright.expect(t.item(1)).to_have_value("material:2")
     t.escolher_na_lista(1, 2)                                                            # "Nenhum destes" desmarca as três
     playwright.expect(marcada).to_have_count(0)
+
+
+@pytest.fixture
+def modelo_sem_a_voltagem(monkeypatch, con):  # noqa: F811
+    """O modelo escolhe o forno de 110 V e diz que falta a voltagem. O de 220 V e o bivolt só vieram do Catálogo, e a busca não os traz."""
+    fornos = [{"tipo": "material", "codigo": c, "descricao": f"FORNO MICROONDAS, CAPACIDADE: 32 L, VOLTAGEM: {v}"} for c, v in ((11, "110 V"), (13, "110 / 220 V"), (12, "220 V"))]
+    for f in fornos:
+        con.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) "
+                    "SELECT tipo, %s, %s, grupo_codigo, grupo_nome, situacao, incluido_em FROM item_do_catalogo_federal WHERE tipo = 'material' AND codigo = 1", (f["codigo"], f["descricao"]))
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "parametro")
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave")
+    monkeypatch.setattr(escolha_do_item, "escolher", lambda *_, **__: {"itens": fornos[:1], "a_vista": [], "medida": {"rotulo": "VOLTAGEM", "itens": fornos}, "por": "escolha", "custo": 0.005})
+
+
+def test_a_medida_que_falta_vira_pergunta_e_quem_nao_mexe_fica_com_a_sugestao(tela_do_pedido, con, modelo_sem_a_voltagem):  # noqa: F811
+    """28/12/2026: o modelo estava na dúvida entre 110 V e 220 V, e a linha não dizia nada."""
+    t = tela_do_pedido
+    t.escrever(1, "bola 4")
+    t.pg.click("h1")
+    marcada = t.linha(1, "[data-a-vista] input:checked")
+    playwright.expect(marcada).to_have_value("material:11")                              # a sugestão já vem marcada
+    assert t.linha(1, "[data-a-vista] legend").inner_text() == "Qual a voltagem?"
+    assert [x.strip() for x in t.linha(1, "[data-a-vista] label").all_inner_texts()] == ["110 V", "bivolt", "220 V"]
+    caixa = lambda onde: t.linha(1, onde).bounding_box()  # noqa: E731
+    assert [t.linha(1, "[data-a-vista] input").nth(n).bounding_box()["width"] for n in range(3)] == [20, 20, 20]      # a marca herdava a largura dos campos da tabela, e sumia
+    pergunta, celula = caixa("[data-a-vista]"), t.pg.locator("tr[data-linha='1'] [data-item]").bounding_box()
+    assert pergunta["x"] >= celula["x"] - 1 and pergunta["x"] + pergunta["width"] <= celula["x"] + celula["width"] + 1      # cabe na coluna
+    t.escrever(2, "Bolas 4")                                                             # o mesmo texto já abre com a pergunta, da resposta guardada
+    t.pg.click("h1")
+    playwright.expect(t.linha(2, "[data-a-vista] input:checked")).to_have_value("material:11")
+    t.linha(2, "[data-a-vista] label").nth(2).click()
+    playwright.expect(t.item(2)).to_have_value("material:12")
+    playwright.expect(t.linha(2, "[data-trocou]")).to_have_text(visual.ITEM_TROCADO)
+    assert t.item(1).input_value() == "material:11"
+    t.pg.click("button[value=abrir]")                                                    # ninguém respondeu na linha 1, e o pedido segue
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con) == [(11, "bola 4"), (12, "Bolas 4")]
 
 
 def test_a_troca_so_acontece_no_procurar_e_o_texto_novo_larga_a_troca_velha(tela_do_pedido, con):  # noqa: F811

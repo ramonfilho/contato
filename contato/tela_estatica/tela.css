@@ -404,4 +404,4 @@ form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(2
 .ui-rola{position:relative}.ui-ordena .ui-icone{overflow:hidden}
 /* o nome inteiro nunca alarga a coluna em que o campo está: na tabela de usuários, ela crescia na saída do campo e o botão fugia para o lado (27/12/2026) */
 .nome-inteiro{width:0;min-width:100%}
-.a-vista{border:0;margin:0 0 8px;padding:0;display:grid;gap:6px}.a-vista legend{padding:0;font-weight:600}.a-vista label{display:flex;gap:8px;align-items:flex-start;font-weight:400}
+.a-vista{border:0;margin:0 0 8px;padding:0;display:grid;gap:6px}.a-vista legend{padding:0;font-weight:600}.a-vista label{display:flex;gap:8px;align-items:flex-start;font-weight:400}.filtros .tabela-plano .a-vista input{width:20px;height:20px;min-height:0;margin:2px 0 0;padding:0;flex:none}.a-vista.medidas{display:flex;flex-wrap:wrap;gap:4px 18px}.medidas label{align-items:center;min-height:32px;white-space:nowrap;cursor:pointer}.filtros .tabela-plano .medidas input{margin:0}

@@ -240,6 +240,7 @@ from contato import (
     isolamento_pelo_plano,
     item_ja_escolhido,
     leitura_do_piloto,
+    medida_que_falta,
     modelo_de_documento,
     normas_por_artigo,
     numeros_em_duvida,
@@ -278,7 +279,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
 OPERACOES += ("recusas_do_portal.ler", "recusas_do_portal.guardar", "recusas_do_portal.lista")
 OPERACOES += ("base_de_precos.gravar", "base_de_precos.contar_palavras")  # a base da pesquisa de preços (contato/precos_no_banco.py)
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
-OPERACOES += ("pedido.guardado", "item_ja_escolhido.guardar", "item_ja_escolhido.por_pensar")      # o item que já foi escolhido para o mesmo texto (contato/item_ja_escolhido.py)
+OPERACOES += ("pedido.medidas", "pedido.guardado", "item_ja_escolhido.guardar", "item_ja_escolhido.por_pensar")      # o item que já foi escolhido para o mesmo texto (contato/item_ja_escolhido.py)
 OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
@@ -1260,7 +1261,7 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             con.execute("SET LOCAL statement_timeout = 7500")
             # o texto que já tem item escolhido não procura de novo. A tela velha, no minuto entre a troca das duas funções, não diz a pessoa, e a busca segue sem o guardado
             guardados = item_ja_escolhido.ler(con, textos, _prefeitura_das_respostas(con, argumentos)) if "usuario_id" in argumentos else {}
-            return {"encaixes": [{"texto": t.strip(), "item": g["itens"][0], "alternativas": g["itens"][1:], "palavras": [], "a_vista": g["a_vista"]} if (g := guardados.get(t))
+            return {"encaixes": [{"texto": t.strip(), "item": g["itens"][0], "alternativas": g["itens"][1:], "palavras": [], "a_vista": g["a_vista"], "medida": g["medida"]} if (g := guardados.get(t))
                                  else encaixe_no_catalogo.encaixar(con, t.strip()) for t in textos]}
     if op == "pedido.guardado":      # a escolha ao vivo pergunta antes de chamar o modelo
         if set(argumentos) != {"usuario_id", "texto"} or not isinstance(argumentos["texto"], str) or not 1 <= len(argumentos["texto"].strip()) <= 500:
@@ -1285,6 +1286,14 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         with leitura_do_piloto.transacao_so_leitura(con):
             con.execute("SET LOCAL statement_timeout = 7500")
             return {"itens": compras_por_item.finalistas(con, texto.strip(), [n.strip() for n in nomes])}
+    if op == "pedido.medidas":      # um item do Catálogo por medida, quando o pedido não diz a voltagem ou o tamanho (contato/medida_que_falta.py)
+        texto, rotulo, codigos = argumentos.get("texto"), argumentos.get("rotulo"), argumentos.get("codigos")
+        if set(argumentos) != {"texto", "rotulo", "codigos"} or not isinstance(texto, str) or not 1 <= len(texto.strip()) <= 500 or not isinstance(rotulo, str) or not 1 <= len(
+                rotulo) <= 80 or not isinstance(codigos, list) or not 1 <= len(codigos) <= 3 or not all(type(c) is int and 0 < c < 10 ** 9 for c in codigos):
+            raise EventoInvalido("pedido.medidas recebe so texto (1 a 500 caracteres), rotulo (1 a 80) e codigos (1 a 3 numeros)")
+        with leitura_do_piloto.transacao_so_leitura(con):      # a página espera no máximo o que sobrou dos 2,8 s, e sem resposta fica com as medidas que já leu
+            con.execute("SET LOCAL statement_timeout = 2000")
+            return {"itens": medida_que_falta.do_catalogo(con, texto.strip(), rotulo, codigos)}
     if op == "compras_por_item.ja_lidos":      # a chegada dos meses do arquivo aberto do governo (contato/jobs/chegada_das_compras_por_item.py)
         return {"meses": compras_por_item.ja_lidos(con)}
     if op == "compras_por_item.descricoes":

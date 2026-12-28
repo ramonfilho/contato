@@ -1073,7 +1073,8 @@ Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
 - 27/12/2026 (escrito, ainda não publicado): no Novo pedido, um modelo escolhe o item do Catálogo Federal pelo texto da linha, em até 3 segundos, no lugar da sugestão da
   busca (`contato/escolha_do_item.py`, `acao=escolher` em `contato/tela_do_piloto.py`). Os finalistas saem das compras do país por item (migração 0067,
   `contato/compras_por_item.py`, carga em `contato/jobs/chegada_das_compras_por_item.py`), das palavras inteiras do pedido (`contato/palavra_inteira.py`,
-  `contato/encaixe_no_catalogo.py`) e da lista de famílias do Catálogo (`contato/familias_do_catalogo.txt`). Na dúvida, a linha mostra três opções. O mesmo texto não paga
+  `contato/encaixe_no_catalogo.py`) e da lista de famílias do Catálogo (`contato/familias_do_catalogo.txt`). Na dúvida, a linha mostra três opções, ou pergunta a medida que
+  falta ("Qual a voltagem?") com as que o Catálogo tem (`contato/medida_que_falta.py`, operação `pedido.medidas`, testes em `tests/test_medida_que_falta.py`). O mesmo texto não paga
   o modelo duas vezes na mesma prefeitura (`contato/item_ja_escolhido.py`), e `scripts/pensa_os_itens.py` pensa antes os textos que ela já comprou.
   A escolha da pessoa vence a do sistema: ela continua quando a resposta chega depois, quando a linha é consultada de novo, quando a pessoa volta à página e quando a
   consulta não responde (`itemDela` e `escolheu` no `tela.js`, `_encaixar` em `contato/tela_do_piloto.py`). Testes em `tests/test_escolha_do_item.py`,
