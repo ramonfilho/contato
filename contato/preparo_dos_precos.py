@@ -15,6 +15,7 @@ Como se prova: tests/test_preparo_dos_precos.py, com o banco de teste e o modelo
 from __future__ import annotations
 
 import secrets
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -23,7 +24,8 @@ from typing import Any
 from contato import juiz_dos_precos
 from contato.juiz_da_base_de_leitura import ErroDoJuiz
 
-ITENS_DE_UMA_VEZ = 4        # cada item abre até 3 perguntas ao mesmo tempo, e cada um usa uma conexão do banco por vez
+ITENS_DE_UMA_VEZ = 10       # cada item faz as perguntas dele em fila, e abre até 3 ao mesmo tempo em cada passo. Com 4 por vez, dez itens iam em três levas, e a página esperava 14 segundos
+LIGACOES_AO_BANCO = 4       # quantas chamadas ao banco uma compra faz ao mesmo tempo aqui, com qualquer número de itens. O banco do piloto aguenta perto de 80 ligações somando todo mundo
 PRAZO_S = 18.0              # depois disso nenhum item novo começa. A função da tela tem 30 s
 LIMITE_S = 26.0             # a segunda leitura de um item, e a pergunta dos tipos, acabam até aqui
 TIPOS_PRECISAM_DE_S = 6.0   # a pergunta dos tipos é curta, e a função da tela tem 30 s
@@ -42,7 +44,12 @@ def frase_sem_comparacao(depende_de: str) -> str:
 
 def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: int, processo_id: int, chave: str, chamada: Callable[[str, dict], dict] | None = None,
              prazo_s: float = PRAZO_S) -> dict[str, Any]:
-    comeco = time.monotonic()
+    comeco, vagas = time.monotonic(), threading.BoundedSemaphore(LIGACOES_AO_BANCO)
+
+    def no_banco(op: str, argumentos: dict[str, Any]) -> Any:
+        """O item espera a vez dele no banco, que é curta. Quem demora é o modelo, e essa espera não ocupa ligação nenhuma."""
+        with vagas:
+            return chamar_o_banco(op, argumentos)
     quem = {"usuario_id": usuario_id, "processo_id": processo_id}
     vez = secrets.token_hex(8)      # o nome desta chamada: a pergunta que outra página está fazendo agora não se paga de novo
     lista = chamar_o_banco("precos.a_preparar", {**quem, "quem": vez}) or {}
@@ -58,16 +65,16 @@ def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: i
                 tipo = juiz_dos_precos.do_item(item, chave, chamada)
                 gasto += tipo.pop("custo_usd")
             if tipo.get("vago"):
-                return bool(chamar_o_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "tipo": tipo, "sem_comparacao": NAO_DIZ_O_QUE_E}).get("guardou")), gasto
+                return bool(no_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "tipo": tipo, "sem_comparacao": NAO_DIZ_O_QUE_E}).get("guardou")), gasto
             if tipo["so_deste_contrato"]:
-                feito = chamar_o_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "tipo": tipo, "sem_comparacao": frase_sem_comparacao(tipo["depende_de"])})
+                feito = no_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "tipo": tipo, "sem_comparacao": frase_sem_comparacao(tipo["depende_de"])})
                 return bool(feito.get("guardou")), gasto
-            compras = chamar_o_banco("precos.candidatos", {**do_item, "tipo": tipo})["candidatos"]
+            compras = no_banco("precos.candidatos", {**do_item, "tipo": tipo})["candidatos"]
             notas = {c["id"]: c["nota"] for c in compras}
 
             def guardar(conferidas: dict[str, Any], final: bool = False, caiu: bool = False, **mais: Any) -> dict[str, Any]:
                 # a compra sobre a qual o modelo não respondeu vai sem o nome da resposta, e por isso não se guarda: na próxima pesquisa ela é perguntada. A reserva não é resposta dele
-                return chamar_o_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "final": final, **mais, **({"so_as_respostas": True} if caiu else {}), "conferencia": [
+                return no_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "final": final, **mais, **({"so_as_respostas": True} if caiu else {}), "conferencia": [
                     {**{k: r.get(k) for k in ("id", "veredito", "cabem", "por", "porque", "falta", "a_mais")}, "nota": notas[r["id"]],
                      "chave": None if r.get("sem_resposta") or r["veredito"] == juiz_dos_precos.RESERVA else chaves[r["id"]][r["id"] in pensadas]}
                     for r in conferidas["respostas"]]})
