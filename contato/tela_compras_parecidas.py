@@ -143,9 +143,10 @@ def _busca_curta(texto: str) -> bool:
 
 
 def _as_da_relacao(candidatas: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """De quais o modelo diz a relação: as primeiras da lista e as primeiras que têm o nome da coisa, antes as que têm o que a pessoa digitou."""
+    """De quais o modelo diz a relação: das que têm o nome da coisa, as que estão entre as primeiras da lista e as primeiras pelo nome, antes as que têm o que a pessoa digitou. A que só está
+    perto do pedido não é perguntada: com ela, a busca de 28/12/2026 chegava a custar 1,27 centavo de dólar, e o teto é 1. Ela aparece quando a maioria a chama de igual."""
     do_nome = sorted((c for c in candidatas if c.get("bate_por", PALAVRA) != PERTO), key=lambda c: (not c.get("digitada", True), DO_NOME.index(c.get("bate_por", PALAVRA))))
-    quais = {_uma(c) for c in [*candidatas[:RELACOES_DA_LISTA], *do_nome[:RELACOES_DO_NOME]]}
+    quais = {_uma(c) for c in [*(c for c in candidatas[:RELACOES_DA_LISTA] if c in do_nome), *do_nome[:RELACOES_DO_NOME]]}
     return [c for c in candidatas if _uma(c) in quais]
 
 
