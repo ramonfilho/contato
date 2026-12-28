@@ -104,9 +104,12 @@ def test_a_frase_do_campo_vazio_nao_mexe_o_botao_e_o_clique_seguinte_chega(abre,
 
 def test_o_aviso_do_arquivo_vai_ao_registro_e_vira_email_mesmo_com_a_lentidao_calada(monkeypatch, capsys):
     monkeypatch.setenv(aviso.VARIAVEL_DO_TOPICO, "topico")
+    banco: list[str] = []
+    fonte = tela.Fonte(lambda op, a, **k: banco.append(op), disparar=lambda op, a: banco.append(op))
     evento = {**pedido("/arquivo-que-nao-veio", "POST", {"pagina": f"{BASE}/precos"}), "headers": {"sec-fetch-site": "same-origin"}}
-    assert tela.tratar(evento, None, SEGREDO, BASE)["statusCode"] == 403 and aviso.ARQUIVO not in capsys.readouterr().out      # sem sessão, nada se anota
-    aviso.anotar_arquivo("/precos")
+    assert tela.tratar(evento, fonte, SEGREDO, BASE)["statusCode"] == 403 and aviso.ARQUIVO not in capsys.readouterr().out      # sem sessão, nada se anota
+    evento["cookies"] = [f"{tela.COOKIE}={tela.abrir_sessao(SEGREDO, 7)}"]
+    assert tela.tratar(evento, fonte, SEGREDO, BASE)["statusCode"] == 200 and banco == []      # a página manda o aviso sozinha: ele não depende do banco nem vira linha no registro de acesso
     linha, mandados = capsys.readouterr().out.strip(), []
     calado = f"{aviso.MINHA} {json.dumps({'lido_ate': 9_700.0, 'cala_ate': 99_999.0, 'cala_a_crise_ate': 99_999.0})}"
     aviso.conferir(lambda: 10_000.0, lambda grupos, frases, inicio, fim: [(9_700.0, calado)] if frases == (aviso.MINHA,) else [(9_800.0, linha)], lambda *x: mandados.append(x))
