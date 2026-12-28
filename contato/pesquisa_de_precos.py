@@ -419,7 +419,8 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
     if publicos := [p for p in precos.values() if p["usa"]]:       # a pessoa pôs de volta uma compra que a trava tirou, e a decisão é dela
         a_cotar = ""
     motivo = sem_comparacao or a_cotar
-    o_que_fazer = PECA_DE_NOVO if poucos and any(c["velha"] for c in cotacoes.values()) else PECA_AS_EMPRESAS if achado and (not valem or incerto or (poucos and sem_comparacao)) else ""
+    # na dúvida de medida basta um clique, e a pergunta já diz o que fazer quando nenhuma serve
+    o_que_fazer = "" if falta == "medida" else PECA_DE_NOVO if poucos and any(c["velha"] for c in cotacoes.values()) else PECA_AS_EMPRESAS if achado and (not valem or incerto or (poucos and sem_comparacao)) else ""
     return {"item_id": item["id"], "texto": item["texto"], "descricao": item["descricao"], "quantidade": item["quantidade"], "unidade": item["unidade"] or "unidade",
             "precos": list(precos.values()), "cotacoes": list(cotacoes.values()), "valem": len(valem), "unitario": unitario,
             "total": None if unitario is None else _centavos(unitario * item["quantidade"]), "falta": falta, "justificativa": justificativa,

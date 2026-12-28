@@ -2,6 +2,8 @@
 A página pergunta, com a resposta mais provável marcada, e enquanto ninguém responde o item não tem valor e a etapa não segue. Tudo entra pelas operações do banco."""
 from __future__ import annotations
 
+import base64
+import datetime as dt
 from types import SimpleNamespace
 
 import pytest
@@ -40,7 +42,7 @@ def test_entre_o_rolo_e_o_metro_a_pagina_pergunta(banco, quem, caso, com_modelo)
         preparar(quem, compra, modelo())
     item = o_item(eu, compra)
     por_rolo = f"por rolo de {metros} metros"
-    assert item["unitario"] is None and item["total"] is None and item["falta"] == "medida"
+    assert item["unitario"] is None and item["total"] is None and item["falta"] == "medida" and item["o_que_fazer"] == ""       # basta um clique, e não três empresas
     assert [f["nome"] for f in item["escolha"]["faixas"]] == ["por metro", por_rolo]
     assert item["escolha"]["escolhida"] == "por metro" and item["escolha"]["da_pessoa"] is False
     # o envio da etapa diz qual item falta
@@ -158,3 +160,51 @@ def test_o_total_pela_metade_diz_quantos_itens_estao_sem_preco(banco, quem):  # 
                                            ((None, None), "Nenhum dos 2 itens tem preço ainda.")])
 def test_a_frase_do_que_ficou_fora_do_total(totais, frase):
     assert busca_de_precos.fora_do_total([{"total": t} for t in totais]) == frase
+
+
+ANEXO = {"nome": "p.pdf", "base64": base64.b64encode(b"%PDF-1.4 p").decode()}
+
+
+@pytest.fixture
+def led(banco, quem):  # noqa: F811
+    texto, rolo, caro, metro, barato, _ = CASOS["led"]
+    carregar(banco, *(preco(n, caro + n / 10, descricao=rolo) for n in range(1, 7)), *(preco(n, barato + n / 100, descricao=metro, unidade="METRO") for n in range(11, 17)))
+    eu, compra = abrir(quem, texto)
+    preparar(quem, compra, modelo())
+    return eu, compra
+
+
+def test_tres_empresas_dao_o_valor_sem_a_medida(led):
+    eu, compra = led
+    item = o_item(eu, compra)
+    for n, v in enumerate(("14.00", "15.00", "16.00")):
+        certo("precos.anotar", usuario_id=eu, processo_id=compra, item_id=item["item_id"], acao="cotou", empresa=f"Loja {n} do Vale", valor=v, dia=dt.date.today().isoformat(), anexo=ANEXO)
+    item = o_item(eu, compra)
+    assert str(item["unitario"]) == "15.00" and item["falta"] is None and item["valem"] == 3 and item["escolha"]["pendente"] is True
+    lida, r = certo("compra.ler", usuario_id=eu, processo_id=compra), certo("precos.ler", usuario_id=eu, processo_id=compra)
+    assert "Ninguém escolheu a medida ainda" in tabela_dos_precos.em_html(tabela_dos_precos.documento(lida, r, "Sara", "Contagem"))
+    assert andar(eu, compra, "pesquisa-de-precos", "enviou", "secretaria")["feito"] is True
+
+
+def test_a_escolha_vale_sobre_a_pesquisa_nova(led, quem):  # noqa: F811
+    eu, compra = led
+    item = o_item(eu, compra)
+    certo("precos.anotar", usuario_id=eu, processo_id=compra, item_id=item["item_id"], acao="escolheu", texto="por metro")
+    antes = o_item(eu, compra)
+    assert certo("precos.pedir_de_novo", usuario_id=eu, processo_id=compra) == {"pedidos": 1}
+    esperando = o_item(eu, compra)
+    assert esperando["espera"] is True and esperando["unitario"] == antes["unitario"]
+    preparar(quem, compra, modelo())
+    depois = o_item(eu, compra)
+    assert depois["falta"] is None and depois["escolha"]["da_pessoa"] is True and depois["escolha"]["escolhida"] == "por metro" and depois["unitario"] == antes["unitario"]
+
+
+def test_tirar_um_preco_depois_da_escolha(led):
+    eu, compra = led
+    item = o_item(eu, compra)
+    certo("precos.anotar", usuario_id=eu, processo_id=compra, item_id=item["item_id"], acao="escolheu", texto="por rolo de 100 metros")
+    item = o_item(eu, compra)
+    usados = [p for p in item["precos"] if p["usa"]]
+    assert usados and all(1000 < p["vale"] < 2000 for p in usados) and item["valem"] == len(usados)
+    certo("precos.anotar", usuario_id=eu, processo_id=compra, item_id=item["item_id"], acao="tirou", preco_id=usados[0]["id"], texto="Compra de outro modelo.")
+    assert o_item(eu, compra)["valem"] == len(usados) - 1

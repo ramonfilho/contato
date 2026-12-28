@@ -702,7 +702,8 @@ def aviso_do_alto(compra: dict, quem: dict, s: dict, minha: bool, pesquisa: dict
         return tc.recado("info", "A secretaria mandou a pesquisa de preços.", "Confira o preço de cada item. Depois feche o valor ou devolva com o motivo.")
     if faltam:
         return tc.recado("warning", f'{"Falta resolver 1 item" if faltam == 1 else f"Faltam resolver {faltam} itens"} para enviar.', "Cada item precisa de três preços ou da justificativa."
-                         + (" O serviço feito só para este contrato precisa do preço de empresas." if any(i["falta"] == "sem_preco" and i.get("sem_comparacao") for i in pesquisa["itens"]) else ""))
+                         + (" O serviço feito só para este contrato precisa do preço de empresas." if any(i["falta"] == "sem_preco" and i.get("sem_comparacao") for i in pesquisa["itens"]) else "")
+                         + (" O item que tem duas medidas precisa da sua escolha." if any(i["falta"] == "medida" for i in pesquisa["itens"]) else ""))
     return tc.recado("info", "Todos os itens têm preço.", "Confira e envie ao setor de compras.")
 
 
