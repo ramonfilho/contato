@@ -15,7 +15,7 @@ import pytest
 from contato import db
 
 PASTA_DO_PILOTO = db.PASTA_MIGRACOES.parent / "migracoes_compras"
-RESERVADAS: tuple[int, ...] = (59, 60)  # a 0059 é a da vez do redator (PR 437), e a 0060, a da segurança (PR 436). A 0061, das empresas consultadas, já está na pasta
+RESERVADAS: tuple[int, ...] = (59, 60, *range(62, 71))  # as dos pacotes de 27/12/2026 que ainda não entraram. A 0061, das empresas consultadas, e a 0071, da escolha da medida, já estão na pasta
 _DE_PRODUCAO = db.listar_migracoes  # guardada antes de qualquer troca, para o teste da recusa usar a de verdade
 
 

@@ -9,7 +9,7 @@ import pytest
 from contato import acesso_do_piloto, busca_de_precos, juiz_dos_precos, pesquisa_de_precos, preparo_dos_precos
 from tests.test_compra_em_andamento import andar, banco, certo, chamar, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import abrir, carregar, preco
-from tests.test_preparo_dos_precos import compra, modelo, no_banco, preparar  # noqa: F401
+from tests.test_preparo_dos_precos import _a_resposta_curta_do_teste, compra, modelo, no_banco, preparar  # noqa: F401
 
 
 def _valor(quem, numero):  # noqa: F811
@@ -26,7 +26,7 @@ def test_a_mesma_compra_pesquisada_de_novo_da_o_mesmo_valor_mesmo_com_o_modelo_r
     carregar(banco, preco(6, 530.0, descricao="CADEIRA DE RODAS DOBRAVEL EM ALUMINIO"))
     terceira = abrir(quem)
     preparar(quem, terceira, modelo(vezes=vezes))
-    assert vezes == ["disabled"] and set(_valor(quem, compra)[1]) < set(_valor(quem, terceira)[1])
+    assert vezes == ["disabled", "adaptive"] and set(_valor(quem, compra)[1]) < set(_valor(quem, terceira)[1])
 
 
 def test_as_duas_paginas_abertas_juntas_pagam_a_conferencia_uma_vez(quem, compra):  # noqa: F811
@@ -92,7 +92,7 @@ def _perguntas(quem, usuario, numero, **respostas) -> int:  # noqa: F811
 
 
 def test_a_mesma_faixa_de_quantidade_em_outra_secretaria_nao_paga_nada_e_outra_faixa_ou_outro_item_paga(quem, compra):  # noqa: F811
-    assert _perguntas(quem, "saude", compra, outro=("INFANTIL",)) == 4                  # as três do tipo do item e uma das compras
+    assert _perguntas(quem, "saude", compra, outro=("INFANTIL",)) == 5                  # as três do tipo do item e as duas leituras das compras
     dela = _outra(quem, "obras")
     assert _perguntas(quem, "obras", dela, outro=("DOBRAVEL",)) == 0                    # 2 e 7 cadeiras são a mesma faixa
     (visto,) = certo("precos.ler", usuario_id=quem["obras"], processo_id=dela)["itens"]
@@ -103,7 +103,7 @@ def test_a_mesma_faixa_de_quantidade_em_outra_secretaria_nao_paga_nada_e_outra_f
 
 
 def test_o_que_uma_prefeitura_perguntou_nao_responde_a_outra(banco, quem, compra):  # noqa: F811
-    assert _perguntas(quem, "saude", compra) == 4
+    assert _perguntas(quem, "saude", compra) == 5
     cadastro = acesso_do_piloto.carregar_cadastro()
     cadastro["prefeitura"] = {"slug": "betim", "nome": "Prefeitura de Betim"}
     acesso_do_piloto.semear_cadastro(banco, cadastro)
@@ -156,7 +156,7 @@ def test_o_modelo_que_cai_no_meio_nao_perde_as_respostas_que_ja_deu(banco, quem)
     assert preparar(quem, numero, cai_no_segundo_bloco)["faltam"] == 1
     assert certo("precos.ler", usuario_id=quem["saude"], processo_id=numero)["itens"][0]["conferido"] is False
     assert preparar(quem, numero, conta)["prontos"] == 1
-    assert len(lidas) == 1 and "\n10. " in lidas[0] and "\n11. " not in lidas[0]      # só as 10 compras que faltavam
+    assert len(lidas) == 2 and "\n10. " in lidas[0] and "\n11. " not in lidas[0]      # só as 10 compras que faltavam, e depois a segunda leitura das aceitas
 
 
 # ---- o preço só muda quando a pessoa pede
@@ -184,7 +184,7 @@ def test_o_valor_so_muda_quando_a_pessoa_pede_e_ela_ve_o_que_entrou_e_o_valor_an
     pedido = _item(quem, compra)
     assert (pedido["unitario"], pedido["pedida"], pedido["espera"], pedido["conferido"]) == (antes["unitario"], True, True, True)
     vezes = []
-    assert preparar(quem, compra, modelo(vezes=vezes))["prontos"] == 1 and vezes == ["disabled"]
+    assert preparar(quem, compra, modelo(vezes=vezes))["prontos"] == 1 and vezes == ["disabled", "adaptive"]
     depois = _item(quem, compra)
     assert (depois["mudou"]["antes"], depois["mudou"]["agora"], depois["mudou"]["a_pedido"]) == (antes["unitario"], depois["unitario"], True) and depois["unitario"] != antes["unitario"]
     assert [p["id"] for p in depois["mudancas"]["entrou"]] == [6] and depois["mudancas"]["saiu"] == [] and not depois["espera"]
