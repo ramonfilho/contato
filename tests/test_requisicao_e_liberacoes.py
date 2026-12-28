@@ -294,6 +294,44 @@ def test_o_numero_ja_escrito_na_capa_muda_so_na_linha_dele(com_precos, quem):  #
     assert do_edital["disputa"]["texto"] == "Este edital segue o anexo do Edital 88/2027."
 
 
+DO_EDITAL, DO_PROCESSO, DO_PREGAO = CAPA.split("\n")[:3]
+JEITOS_DE_ESCREVER = [          # o campo, a linha da capa que o programa escreveu, e como a pessoa a escreveu antes do parecer
+    ("numero_do_edital", DO_EDITAL, "EDITAL DE LICITAÇÃO Nº 10/2027, conforme o processo do SEI"),
+    ("numero_do_edital", DO_EDITAL, "EDITAL DE LICITAÇÃO Nº 10/2027 da Secretaria Municipal de Saúde"),
+    ("numero_do_edital", DO_EDITAL, "EDITAL NÚMERO 10/2027"),
+    ("numero_do_edital", DO_EDITAL, "EDITAL DE LICITAÇÃO: 10/2027"),
+    ("numero_do_edital", DO_EDITAL, "EDITAL DE LICITAÇÃO Nº 10/2027 – NA MODALIDADE PREGÃO"),
+    ("numero_do_processo", DO_PROCESSO, "PROCESSO LICITATÓRIO Nº 10/2027, PAC 5/2027"),
+    ("numero_do_processo", DO_PROCESSO, "PROCESSO ADMINISTRATIVO Nº 10/2027"),
+    ("numero_do_pregao", DO_PREGAO, "PREGÃO ELETRÔNICO SRP Nº 10/2027"),
+    ("numero_do_pregao", DO_PREGAO, "PREGÃO ELETRÔNICO PARA REGISTRO DE PREÇOS Nº 10/2027"),
+    ("numero_do_pregao", DO_PREGAO, "PREGÃO ELETRÔNICO Nº 90.010/2027"),
+    ("numero_do_pregao", f"{DO_PROCESSO}\n{DO_PREGAO}", "PROCESSO LICITATÓRIO Nº 77/2027 - PREGÃO ELETRÔNICO Nº 10/2027"),
+    ("numero_do_pregao", DO_PREGAO, "PREGÃO ELETRÔNICO – ABERTURA: 01/02/2027\nPREGÃO ELETRÔNICO Nº 10/2027"),
+]
+
+
+@pytest.mark.parametrize("campo, de, para", JEITOS_DE_ESCREVER, ids=[p[:44] for _, _, p in JEITOS_DE_ESCREVER])
+def test_o_numero_da_capa_muda_do_jeito_que_a_pessoa_o_escreveu(campo, de, para):
+    """A tela dizia "O edital está pronto para publicar" com o número novo, e a capa ficava com o velho. Só o número muda: o resto da linha é da pessoa."""
+    corpo = "\n\nObjeto: compra de cadeiras, no lugar do Edital 10/2027 e do Pregão Eletrônico nº 10/2027."
+    capa, velho = {"chave": "capa", "texto": CAPA.replace(de, para) + corpo, "quadros": []}, "90.010/2027" if "90.010" in para else "10/2027"
+    assert regras_da_publicacao.ja_digitados([capa])[campo] == velho, "o campo vem preenchido com o que ela já escreveu"
+    contado = regras_do_edital.calendario(date(2026, 12, 28), "material")
+    pronta = regras_da_publicacao.preencher(capa, {campo: "55/2027"}, contado)["texto"]
+    como_ela_escreveu = para if velho not in para else para[:para.rindex(velho)] + "55/2027" + para[para.rindex(velho) + len(velho):]
+    assert como_ela_escreveu in pronta and pronta.endswith(corpo)
+    assert regras_da_publicacao.preencher({**capa, "texto": pronta}, {campo: "56/2027"}, contado)["texto"] == pronta.replace("55/2027", "56/2027"), "trocar de novo também vale"
+
+
+def test_o_numero_da_capa_escrito_de_outro_jeito_muda_no_edital_guardado(com_precos, quem):  # noqa: F811
+    capa = CAPA.replace(DO_EDITAL, "EDITAL NÚMERO 10/2027 da Secretaria Municipal de Saúde").replace(f"{DO_PROCESSO}\n{DO_PREGAO}", "PROCESSO ADMINISTRATIVO Nº 77/2027 - PREGÃO ELETRÔNICO SRP Nº 10/2027")
+    compra, central = ate_os_numeros(quem, capa=capa), quem["central"]
+    certo("compra.deixar_pronta", usuario_id=central, processo_id=compra, campos=NUMEROS)
+    texto = documento(central, compra, "edital")[1]["capa"]["texto"]
+    assert texto.startswith("EDITAL NÚMERO 15/2027 da Secretaria Municipal de Saúde\nPROCESSO ADMINISTRATIVO Nº 201/2027 - PREGÃO ELETRÔNICO SRP Nº 9/2027\n") and "10/2027" not in texto
+
+
 @pytest.mark.parametrize("de, etapa", [("orcamento", "requisicao"), ("juridico", "aprovacoes"), ("autoridade", "aprovacoes")])
 def test_nenhuma_liberacao_entra_sem_o_que_veio_no_papel(com_precos, quem, de, etapa):  # noqa: F811
     """O envio direto pela página da compra registrava o sim, com o dia de hoje, sem número, texto nem arquivo."""
