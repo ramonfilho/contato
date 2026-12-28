@@ -62,7 +62,7 @@ ALEM_DAS_25 = {"escolha_do_redator", "linha_do_plano_pela_leitura", "fatos_da_co
 
 
 def test_as_25_do_desenho_e_as_outras_que_o_codigo_mostrou_dizem_tudo():
-    assert len(set(porta.NA_PORTA) - ALEM_DAS_25) == 7 and len(set(porta.FORA_DA_PORTA) - ALEM_DAS_25) == 18 and ALEM_DAS_25 <= {*porta.NA_PORTA, *porta.FORA_DA_PORTA}
+    assert len(set(porta.NA_PORTA) - ALEM_DAS_25) == 8 and len(set(porta.FORA_DA_PORTA) - ALEM_DAS_25) == 17 and ALEM_DAS_25 <= {*porta.NA_PORTA, *porta.FORA_DA_PORTA}
     assert set(porta.NA_PORTA).isdisjoint(porta.FORA_DA_PORTA)
     for nome, r in {**porta.NA_PORTA, **porta.FORA_DA_PORTA}.items():
         assert r.guarda and r.chave and r.vence and r.onde and r.alcance in (porta.COMPRA, porta.PREFEITURA, porta.TODOS), nome

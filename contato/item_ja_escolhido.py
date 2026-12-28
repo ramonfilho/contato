@@ -1,7 +1,7 @@
 """O item já escolhido para um texto de pedido, guardado para todas as secretarias da mesma prefeitura (item 2.1, 27/12/2026).
 
 Para que serve: o mesmo texto nunca paga duas vezes. Ramon, 27/12/2026, sobre o preço da busca: "Não tem como isso fichar cacheado?"
-O que consome: a tabela resposta_guardada_do_modelo (migração 0055), a mesma das compras parecidas.
+O que consome: a porta única (contato/respostas_guardadas.py, assunto item_do_pedido), que é quem grava na tabela resposta_guardada_do_modelo (migração 0055).
 Quem usa: o Novo pedido, que já mostra o item guardado na primeira consulta da linha (pedido.encaixar), a escolha ao vivo (contato/escolha_do_item.py), que guarda o que pensou, e o
 programa que pensa antes (scripts/pensa_os_itens.py). Como se prova: tests/test_item_ja_escolhido.py.
 
@@ -12,7 +12,6 @@ Só se guarda a resposta de quem terminou de pensar: em 27/12/2026 a inteira ace
 O grau diz o que a linha é: 0 falta pensar, 1 o modelo terminou de pensar na hora, 2 foi pensado antes, sem prazo. O maior troca o menor. O item que uma pessoa troca vale só na compra dela."""
 from __future__ import annotations
 
-import json
 import re
 from typing import Any
 
@@ -21,11 +20,10 @@ from contato.mesmas_palavras import chave_da_resposta, para_o_modelo
 from contato.porta_do_cpf import texto_sem_cpf
 
 FALTA_PENSAR, PENSADO_NA_HORA, PENSADO_ANTES = range(3)
-VALE_POR_DIAS = 180
+ASSUNTO = "item_do_pedido"      # a regra dele em contato/respostas_guardadas.py: 180 dias, e quem troca quem
 ITENS_GUARDADOS = 10
 A_VISTA = 3
 MEDIDAS = 8
-ITEM = re.compile(r"(material|servico):[1-9]\d{0,8}")
 
 # as escritas da mesma unidade. Só valem logo depois de um número, porque "m" e "g" sozinhos são outra coisa
 UNIDADES = {forma: unidade for unidade, formas in {
@@ -73,11 +71,6 @@ def chave(texto: str) -> str:
     return chave_da_resposta("item do pedido", escolha_do_item.ESCOLHA, escolha_do_item.MODELO_QUE_ESCOLHE, escolha_do_item.ESFORCOS, o_mesmo_texto(texto))
 
 
-def _na_tabela(chave: str, prefeitura: int) -> str:
-    """A chave da linha: a da pergunta com a prefeitura dona da resposta."""
-    return chave_da_resposta(chave, "prefeitura", prefeitura)
-
-
 def _nome(item: dict[str, Any]) -> str:
     return f"{item['tipo']}:{item['codigo']}"
 
@@ -95,7 +88,7 @@ def resposta(texto: str, escolha: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def _confere(respostas: Any) -> None:
     if not isinstance(respostas, dict):
         raise respostas_guardadas.EntradaInvalida("respostas tem de ser {chave: resposta}")
-    respostas_guardadas._chaves(list(respostas))
+    respostas_guardadas._ate_o_maximo(ASSUNTO, respostas, dict)
     if not all(isinstance(r, dict) and (_e_texto(r) if r.get("grau") == FALTA_PENSAR else _e_escolha(r)) for r in respostas.values()):
         raise respostas_guardadas.EntradaInvalida("cada resposta tem grau e itens (1 a 10) e a_vista (até 3), com a medida que falta ou sem ela, ou, quando falta pensar, só grau 0 e o texto sem CPF")
 
@@ -105,25 +98,15 @@ def _e_texto(r: dict[str, Any]) -> bool:
 
 
 def _e_escolha(r: dict[str, Any]) -> bool:
-    medida = r.get("medida", {"rotulo": "x", "itens": []})
-    return (set(r) - {"medida"} == {"grau", "itens", "a_vista"} and r["grau"] in (PENSADO_NA_HORA, PENSADO_ANTES) and bool(r["itens"])
-            and isinstance(medida, dict) and set(medida) == {"rotulo", "itens"} and isinstance(medida["rotulo"], str) and 1 <= len(medida["rotulo"]) <= 80
-            and all(isinstance(lista, list) and len(lista) <= n and all(isinstance(i, str) and ITEM.fullmatch(i) for i in lista)
-                    for lista, n in ((r["itens"], ITENS_GUARDADOS), (r["a_vista"], A_VISTA), (medida["itens"], MEDIDAS))))
-
-
-def _existe(con: db.Conexao, tabela: str) -> bool:
-    return con.execute("SELECT to_regclass(%s) IS NOT NULL AS tem", (tabela,)).fetchone()["tem"]
+    campos = respostas_guardadas.regra(ASSUNTO).campos or {}
+    return set(r) - {"medida"} == {"grau", "itens", "a_vista"} and all(campos[c](v) for c, v in r.items())
 
 
 def ler(con: db.Conexao, textos: list[str], prefeitura: int) -> dict[str, dict[str, Any]]:
     """{texto: {"itens": do primeiro ao último, "a_vista": os que ficam à vista, "medida": a pergunta da medida que falta, ou None}} dos textos que já têm escolha nesta prefeitura. O item que saiu do Catálogo some, e sem o primeiro a escolha não vale."""
-    nomes = {t: _na_tabela(chave(t), prefeitura) for t in textos if not t.strip().isdigit()}      # só dígitos é o código do item, e a busca já o acha
-    if not nomes or not _existe(con, "resposta_guardada_do_modelo"):
-        return {}
-    linhas = con.execute("SELECT chave, resposta FROM resposta_guardada_do_modelo WHERE chave = ANY(%s) AND guardada_em > now() - make_interval(days => %s)",
-                         (sorted(set(nomes.values())), VALE_POR_DIAS)).fetchall()
-    guardadas = {l["chave"]: l["resposta"] for l in linhas if l["resposta"].get("grau", FALTA_PENSAR) > FALTA_PENSAR}
+    nomes = {t: chave(t) for t in textos if not t.strip().isdigit()}      # só dígitos é o código do item, e a busca já o acha
+    # quem conta a resposta sem pagar é a escolha, que a página pede em seguida
+    guardadas = respostas_guardadas.ler(con, ASSUNTO, sorted(set(nomes.values())), prefeitura=prefeitura, conta=False) if nomes else {}
     pedidos = sorted({i for r in guardadas.values() for i in [*r["itens"], *r["a_vista"], *r.get("medida", {}).get("itens", [])]})
     if not pedidos:
         return {}
@@ -142,17 +125,12 @@ def ler(con: db.Conexao, textos: list[str], prefeitura: int) -> dict[str, dict[s
 
 
 def guardar(con: db.Conexao, respostas: Any, prefeitura: int) -> dict[str, int]:
-    """Guarda as novas para a prefeitura. A que já existe dá lugar à de grau maior e à pensada antes de novo. A vencida e a de item que saiu do Catálogo dão lugar a qualquer escolha."""
+    """Guarda pela porta única as que o programa do Mac pensou, e anota os textos em que o modelo não terminou de pensar. Quem troca quem está na regra do assunto."""
     _confere(respostas)
-    guardadas = 0
+    pensadas = {c: r for c, r in respostas.items() if r["grau"] != FALTA_PENSAR}
     with con.transaction():
-        for nome, r in sorted(respostas.items()):
-            guardadas += con.execute(
-                "INSERT INTO resposta_guardada_do_modelo AS velha (chave, resposta) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET resposta = EXCLUDED.resposta, guardada_em = now() "
-                "WHERE (EXCLUDED.resposta->>'grau')::int > 0 AND ((velha.resposta->>'grau')::int < (EXCLUDED.resposta->>'grau')::int OR (EXCLUDED.resposta->>'grau')::int = 2 "
-                "OR velha.guardada_em <= now() - make_interval(days => %s) OR NOT EXISTS (SELECT 1 FROM item_do_catalogo_federal c "
-                "WHERE c.situacao = 'ativo' AND c.tipo = split_part(velha.resposta->'itens'->>0, ':', 1) AND c.codigo = split_part(velha.resposta->'itens'->>0, ':', 2)::int))",
-                (_na_tabela(nome, prefeitura), json.dumps(r if r["grau"] else {**r, "prefeitura": prefeitura}), VALE_POR_DIAS)).rowcount      # a lista do que falta pensar também é de cada uma
+        guardadas = respostas_guardadas.guardar(con, ASSUNTO, pensadas, prefeitura=prefeitura)["guardadas"] if pensadas else 0
+        guardadas += sum(respostas_guardadas.anotar_a_que_falta(con, ASSUNTO, c, r, prefeitura=prefeitura) for c, r in sorted(respostas.items()) if c not in pensadas)
     return {"guardadas": guardadas}
 
 

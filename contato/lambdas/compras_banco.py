@@ -1463,7 +1463,7 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             guardados = item_ja_escolhido.ler(con, textos, _prefeitura_das_respostas(con, argumentos)) if "usuario_id" in argumentos else {}
             return {"encaixes": [{"texto": t.strip(), "item": g["itens"][0], "alternativas": g["itens"][1:], "palavras": [], "a_vista": g["a_vista"], "medida": g["medida"]} if (g := guardados.get(t))
                                  else encaixe_no_catalogo.encaixar(con, t.strip()) for t in textos]}
-    if op == "pedido.guardado":      # a escolha ao vivo pergunta antes de chamar o modelo
+    if op == "pedido.guardado":      # só a tela de antes do lote 37 a chama, no minuto entre a troca das duas funções. A de agora lê pela porta única
         if set(argumentos) != {"usuario_id", "texto"} or not isinstance(argumentos["texto"], str) or not 1 <= len(argumentos["texto"].strip()) <= 500:
             raise EventoInvalido("pedido.guardado recebe usuario_id e texto, de 1 a 500 caracteres")
         return {"guardado": argumentos["texto"] in item_ja_escolhido.ler(con, [argumentos["texto"]], _prefeitura_das_respostas(con, argumentos))}

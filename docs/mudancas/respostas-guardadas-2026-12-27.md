@@ -23,3 +23,7 @@
 - A falha da conta ou da guarda não derruba quem pergunta: ela desfaz só o passo dela, vai para o registro da função, e a pergunta segue.
 - Duas perguntas iguais sobre a lei ao mesmo tempo pagam uma vez. A segunda espera o tempo da pergunta.
 - O trecho citado da decisão do tribunal só se guarda quando está, palavra por palavra, no texto da decisão.
+- A escolha do item no Novo pedido também passa pela porta única (28/12/2026, lote 37). O mesmo texto não chama o modelo de novo, duas pessoas com o mesmo
+  texto ao mesmo tempo pagam uma vez, e a tela Custo de IA conta as respondidas sem pagar no passo Escolha do item. A segunda pessoa espera a primeira por até
+  1,2 segundo. O item pensado antes, no Mac, toma o lugar do pensado na hora, e o que saiu do Catálogo Federal deixa de valer. A chave não mudou, e o que o
+  lote 36 guardou continua valendo.

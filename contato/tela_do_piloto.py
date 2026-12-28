@@ -377,17 +377,13 @@ class Fonte:
         """Um item do catálogo por medida, para a pergunta da medida que falta no pedido (pedido.medidas)."""
         return self._chamar("pedido.medidas", {"texto": texto, "rotulo": rotulo, "codigos": codigos})["itens"]
 
-    def item_guardado(self, usuario_id: int, texto: str) -> bool:
-        """Se o mesmo texto já tem item escolhido (pedido.guardado). A consulta da linha (encaixar) já veio com ele."""
-        return self._chamar("pedido.guardado", {"usuario_id": usuario_id, "texto": texto})["guardado"]
-
-    def guardar_item(self, usuario_id: int, respostas: dict[str, dict]) -> None:
-        """Guarda a escolha para todas as secretarias da prefeitura dela, sem a página esperar. A falha só custa perguntar de novo."""
+    def anotar_o_que_falta_pensar(self, usuario_id: int, respostas: dict[str, dict]) -> None:
+        """O texto em que o modelo não terminou de pensar vai para a lista do programa do Mac, sem a página esperar. A escolha inteira a porta única já guardou."""
         if self._disparar is not None:
             try:
                 self._disparar("item_ja_escolhido.guardar", {"usuario_id": usuario_id, "respostas": respostas})
             except (FonteIndisponivel, nuvem.NuvemErro) as erro:
-                print(para_o_log(f"[tela-do-piloto] guardar o item: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+                print(para_o_log(f"[tela-do-piloto] anotar o item que falta pensar: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
 
     def abrir_pedido(self, usuario_id: int, secretaria: str, itens: list[dict], pagina: str = "") -> dict:
         """Abre o pedido pelo catálogo. Volta aberto=True com o id e a referência, ou aberto=False com o texto da regra que recusou.
@@ -508,8 +504,7 @@ def fonte_direta(con: Any) -> Fonte:
     from contato.lambdas import compras_banco  # as operações acesso.* moram na função do banco do piloto
 
     # No ar cada chamada tem a conexão dela. Aqui a conexão é uma só, e duas operações juntas misturariam as transações: a resposta do modelo é guardada enquanto os cartões são lidos.
-    # Quem já está numa operação pode chamar outra: com a trava
-    # comum ela esperaria por si mesma para sempre (28/12/2026)
+    # Quem já está numa operação pode chamar outra: com a trava comum ela esperaria por si mesma para sempre (28/12/2026)
     uma_por_vez = threading.RLock()
 
     def chamar(op: str, argumentos: dict, leitura_s: float | None = None) -> Any:
@@ -1312,28 +1307,36 @@ def _linha_nova(fonte: Fonte, usuario_id: int, texto: str) -> dict:
 
 def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, trouxe: bool = False) -> dict | None:
     """A linha com o item que o modelo escolheu selecionado, os outros dele e depois os da busca, sem repetir. None quando falta a chave, o modelo ou o banco:
-    a pessoa segue com a sugestão da busca, que já está na tela. O mesmo texto nunca paga duas vezes: o que já tem item guardado veio com ele na consulta da linha, e aqui também é None.
+    a pessoa segue com a sugestão da busca, que já está na tela. O mesmo texto nunca paga duas vezes, porque a pergunta passa pela porta única (contato/respostas_guardadas.py): o que já tem item guardado veio com ele na
+    consulta da linha, e aqui também é None.
     `trouxe` diz que a linha ficou com o item que a pessoa escolheu para outro texto. A consulta manteve esse item, e o que já se sabe do texto novo sai por aqui, para virar sugestão."""
-    from contato import escolha_do_item, item_ja_escolhido
+    from contato import escolha_do_item, item_ja_escolhido, respostas_guardadas
     from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     if not parametro:
         return None
-    inicio, ja_se_sabe = time.perf_counter(), texto.strip().isdigit()      # só dígitos é o código do item, e a busca já o acha
-    try:
-        if not ja_se_sabe and fonte.item_guardado(usuario_id, texto):
-            print(para_o_log(json.dumps({"evento": "item-escolhido", "por": "guardado", "custo": 0})))
-            ja_se_sabe = True
-        if ja_se_sabe:
-            return _linha_nova(fonte, usuario_id, texto) if trouxe else None
+    if texto.strip().isdigit():      # só dígitos é o código do item, e a busca já o acha
+        return _linha_nova(fonte, usuario_id, texto) if trouxe else None
+    inicio, nome, guarda, escolha = time.perf_counter(), item_ja_escolhido.chave(texto), fonte.respostas_guardadas(usuario_id), {}
+
+    def perguntar(_: list[str]) -> dict:
         chave, prazo_s = juiz.chave_do_parametro(parametro), escolha_do_item.PRAZO_S - (time.perf_counter() - inicio)
-        escolha = escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes), chave, prazo_s=prazo_s,
-                                          medidas=lambda rotulo, codigos: fonte.medidas(texto, rotulo, codigos))
+        escolha.update(escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes), chave, prazo_s=prazo_s,
+                                                medidas=lambda rotulo, codigos: fonte.medidas(texto, rotulo, codigos)))
+        dita = item_ja_escolhido.resposta(texto, escolha)[nome]
+        return {nome: respostas_guardadas.Resposta(dita, inteira=dita["grau"] != item_ja_escolhido.FALTA_PENSAR)}
+    lidas, com_outra = guarda.ler(item_ja_escolhido.ASSUNTO, [nome])
+    try:
+        respostas_guardadas.perguntar_uma_vez("item_do_pedido", [nome], perguntar, guarda, lidas, com_outra, espera_s=escolha_do_item.ESPERA_PELA_OUTRA_S)
+        if not escolha:      # já guardada, e a consulta da linha veio com ela. A que outra pessoa pediu agora e chegou na espera ainda não está na página
+            print(para_o_log(json.dumps({"evento": "item-escolhido", "por": "guardado", "custo": 0})))
+            return _linha_nova(fonte, usuario_id, texto) if trouxe or nome not in lidas else None
     except (escolha_do_item.EscolhaIndisponivel, juiz.ErroDoJuiz, FonteIndisponivel) as erro:
         print(para_o_log(json.dumps({"evento": "item-sem-modelo", "motivo": type(erro).__name__})))      # nunca o texto do pedido
         return None
     print(para_o_log(json.dumps({"evento": "item-escolhido", "por": escolha["por"], "custo": round(escolha["custo"], 5)})))
-    fonte.guardar_item(usuario_id, item_ja_escolhido.resposta(texto, escolha))
+    if escolha["por"] != "escolha":      # o modelo não terminou de pensar, e só o texto fica na lista do que falta
+        fonte.anotar_o_que_falta_pensar(usuario_id, item_ja_escolhido.resposta(texto, escolha))
     primeiro = escolha["itens"][0]
     return {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": _com_as_medidas(escolha["itens"], _medida(escolha)), "escolhido": f"{primeiro['tipo']}:{primeiro['codigo']}"},
             "a_vista": _a_vista(escolha), "medida": _medida(escolha)}

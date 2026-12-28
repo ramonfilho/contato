@@ -1,7 +1,8 @@
 """A porta única da resposta guardada: toda pergunta à IA do sistema de compras passa por aqui, e a mesma pergunta não se paga duas vezes (Decisão 327, 27/12/2026).
 
 Para que serve: Ramon, 27/12/2026: "coloca no sistema, não só nesse momento, mas em qualquer outro momento em que cache possa ajudar a construção dele, para evitar custos de IA e
-dar respostas mais diretas e rápidas." Quem consome: a página Compras parecidas, a função dos outros órgãos, o leitor da noite, a pesquisa de preços e as obrigações da lei.
+dar respostas mais diretas e rápidas." Quem consome: a página Compras parecidas, a função dos outros órgãos, o leitor da noite, a pesquisa de preços, as obrigações da lei e a
+escolha do item no Novo pedido.
 Como se prova: tests/test_respostas_guardadas.py, tests/test_precos_e_lei_na_porta.py e tests/test_toda_pergunta_tem_regra.py, que reprova a pergunta à IA que não está em NA_PORTA nem
 em FORA_DA_PORTA.
 
@@ -14,7 +15,7 @@ O que acontece, em perguntar_uma_vez:
 5- da resposta só se guardam os campos do assunto, cada um no formato dele. Texto da pessoa não é formato de nenhum, e o CPF sai antes. O trecho citado só se guarda quando está, palavra
    por palavra, na fonte que veio com a resposta.
    A pergunta que demora mais do que uma página (Regra.demora_s, as da lei) segura a vez e a espera por esse tempo.
-6- a resposta que vale não é trocada por ninguém, e a que vale para todos os órgãos só o programa grava: o pedido que chega em nome de uma pessoa é recusado.
+6- a resposta que vale não é trocada por ninguém, a não ser quando a regra do assunto diz quando (Regra.vale e Regra.troca, só no item do pedido), e a que vale para todos os órgãos só o programa grava: o pedido que chega em nome de uma pessoa é recusado.
 A pesquisa de preços lê e grava dentro da função do banco, junto com o preço, e por isso usa as peças da porta (ler, primeiras e a vez) no lugar de perguntar_uma_vez.
 A falha da conta ou da guarda nunca derruba quem pergunta: ela desfaz só o passo dela, vai para o registro da função, e a pergunta segue.
 Saída: a resposta e de onde ela veio (GUARDADA ou MODELO). A tabela é a resposta_guardada_do_modelo (mudança 0055). O usuário da função não apaga linha: a vencida é trocada quando a
@@ -85,6 +86,16 @@ def frase_do_modelo(ate: int) -> Callable[[Any], bool]:
     return lambda v: isinstance(v, str) and len(v) <= ate
 
 
+def itens_do_catalogo(ate: int, ao_menos: int = 0) -> Callable[[Any], bool]:
+    """Itens do Catálogo Federal, cada um só pelo tipo e pelo código ("material:123")."""
+    return lambda v: isinstance(v, list) and ao_menos <= len(v) <= ate and all(isinstance(i, str) and re.fullmatch(r"(material|servico):[1-9]\d{0,8}", i) for i in v)
+
+
+def medida_do_item(v: Any) -> bool:
+    """A medida que falta no pedido (contato/medida_que_falta.py): o rótulo e um item do Catálogo por medida."""
+    return isinstance(v, dict) and set(v) == {"rotulo", "itens"} and isinstance(v["rotulo"], str) and 1 <= len(v["rotulo"]) <= 80 and itens_do_catalogo(8)(v["itens"])
+
+
 def sim_ou_nao(v: Any) -> bool:
     return isinstance(v, bool)
 
@@ -123,6 +134,8 @@ class Regra:
     na_pergunta: int = 1                          # quantas delas vão em uma pergunta paga só: é o que a tela Custo de IA conta como respondida sem pagar
     tamanho: int = TAMANHO_MAXIMO                 # quantas letras a resposta guardada pode ter
     demora_s: float | None = None                 # quanto a pergunta pode levar, quando passa da espera de uma página: a vez dura isso, e quem faz a mesma pergunta espera isso
+    vale: str = ""                                # o que mais a guardada (t) precisa para valer além do prazo, em SQL. Quando deixa de valer, ela some da leitura e dá lugar à nova
+    troca: str = ""                               # quando a nova (EXCLUDED) toma o lugar da que ainda vale, em SQL
     citados: tuple[str, ...] = ()                 # os campos copiados de um texto publicado: só se guardam quando estão, palavra por palavra, em Resposta.fonte
 
 
@@ -132,7 +145,18 @@ _LEI = "contato/leis_obrigacoes.py"
 _DO_PAR = {"veredito": palavra_de("mesmo", "outra_unidade", "outro"), "cabem": tamanho_ou_nada, "porque": frase_do_modelo(400)}
 _CHAVE_DO_PAR = "o texto e a unidade do item, a faixa da quantidade (1, 2 a 12, 13 a 999, 1.000 ou mais), e o texto e a unidade da compra comparada"
 
+_ITEM = "contato/escolha_do_item.py"
+_PRIMEIRO_ITEM = "COALESCE(t.resposta->'resposta', t.resposta)->'itens'->>0"      # a linha que o lote 36 guardou não tem o assunto em volta, e a do texto que falta pensar não tem item
+
 NA_PORTA: dict[str, Regra] = {
+    # o item do Catálogo Federal de cada linha do Novo pedido (contato/item_ja_escolhido.py). A pensada antes, no Mac, toma o lugar da que foi pensada na hora
+    "item_do_pedido": Regra(
+        "os itens do Catálogo Federal em ordem, os que ficam à vista e a medida que falta, só pelo tipo e pelo código",
+        "o texto do pedido, com as escritas da mesma coisa juntas, sem os finalistas, porque a contagem deles muda toda noite", "180 dias, ou quando o primeiro item sai do Catálogo", PREFEITURA,
+        (f"{_ITEM}:NA_HORA", f"{_ITEM}:corpo_na_hora", f"{_ITEM}:_NaHora"), 180,
+        {"grau": lambda v: type(v) is int and v in (1, 2), "itens": itens_do_catalogo(10, 1), "a_vista": itens_do_catalogo(3), "medida": medida_do_item}, "escolha_do_item",
+        vale=f"EXISTS (SELECT 1 FROM item_do_catalogo_federal c WHERE c.situacao = 'ativo' AND c.tipo = split_part({_PRIMEIRO_ITEM}, ':', 1) AND c.codigo = split_part({_PRIMEIRO_ITEM}, ':', 2)::int)",
+        troca="(EXCLUDED.resposta->'resposta'->>'grau')::int = 2"),
     "compra_parecida": Regra(
         "a chave da compra igual ou da parecida, e os votos", "o texto do pedido e a lista das compras que o modelo lê", "30 dias, ou quando a lista muda", PREFEITURA,
         (f"{_JUIZ}:SISTEMA_COM_PARECIDA", f"{_JUIZ}:corpo", f"{_JUIZ}:chamar", f"{_JUIZ}:_responder"), 30, {"escolha": compra_ou_nada, "parecida": compra_ou_nada, "votos": votos}, _DA_TELA),
@@ -172,7 +196,7 @@ NA_PORTA: dict[str, Regra] = {
 
 _NA_COMPRA = "não vence: fica nas tabelas da compra e some com ela"
 _MANDA = "contato/tela_do_piloto.py:perguntar_ao_modelo"
-_449 = "no rascunho 449, com o agente da escolha do item"
+_NO_MAC = "só o programa do Mac a faz (scripts/pensa_os_itens.py), pela assinatura, e o que ela ajudou a escolher fica guardado em item_do_pedido"
 _442 = "com o agente do Complete o pedido: a resposta já fica nas tabelas da compra, e só a compra nova com os mesmos itens pagaria de novo"
 _437 = "com os agentes do redator: a parte pronta já fica na compra, e a pergunta leva os fatos só dela"
 _441 = "com o agente do edital: o documento pronto já fica na compra"
@@ -183,9 +207,9 @@ def _fora(guarda: str, chave: str, vence: str, alcance: str, motivo: str, *onde:
 
 
 FORA_DA_PORTA: dict[str, Regra] = {
-    "nomes_do_catalogo": _fora("os nomes do Catálogo Federal", "o texto e a unidade", "180 dias", PREFEITURA, _449, "contato/escolha_do_item.py", dias=180),
-    "item_do_pedido": _fora("o código do item", "o texto e a unidade, sem os finalistas", "180 dias, ou quando o código sai do Catálogo", PREFEITURA, _449, "contato/escolha_do_item.py", dias=180),
-    "item_sem_pensar": _fora("o código do item", "o texto e a unidade, sem os finalistas", "180 dias, ou quando o código sai do Catálogo", PREFEITURA, _449, "contato/escolha_do_item.py", dias=180),
+    "nomes_do_catalogo": _fora("os nomes do Catálogo Federal", "o texto do pedido", "180 dias", PREFEITURA, _NO_MAC, f"{_ITEM}:NOMES", f"{_ITEM}:_corpo", dias=180),
+    "item_pensado_antes": _fora("os itens em ordem", "o texto do pedido, sem os finalistas", "180 dias, ou quando o primeiro item sai do Catálogo", PREFEITURA, _NO_MAC,
+                                f"{_ITEM}:ESCOLHA", f"{_ITEM}:CONFERENCIA", f"{_ITEM}:_corpo", dias=180),
     "nomes_da_coisa": _fora("até 3 nomes e o da compra mais comum", "o texto do pedido", "180 dias", PREFEITURA, "com o agente do ramo procura-do-pedido-2026-12-27, que já guarda os nomes",
                             f"{_JUIZ}:SISTEMA_DOS_NOMES", f"{_JUIZ}:nomes_da_coisa", f"{_JUIZ}:chamar", f"{_JUIZ}:_responder", dias=180),
     "linha_do_plano": _fora("a linha do plano anual", "a compra e os itens dela", _NA_COMPRA, COMPRA, _442, "contato/complemento_do_pedido.py", _MANDA),
@@ -294,11 +318,12 @@ def ler(con: db.Conexao, assunto: str, chaves: Any, *, prefeitura: int | None = 
     qual, linhas = regra(assunto), {_na_tabela(assunto, c, prefeitura, compra): c for c in chaves}
     achadas: list[Any] = []
     with _sem_derrubar(con, "ler"):
-        achadas = con.execute(f"SELECT chave, resposta FROM resposta_guardada_do_modelo WHERE chave = ANY(%s) AND guardada_em > {_LIMITE}", (list(linhas), qual.dias, qual.dias)).fetchall()
+        achadas = con.execute("SELECT t.chave, COALESCE(t.resposta->'resposta', t.resposta) AS resposta FROM resposta_guardada_do_modelo t "
+                              f"WHERE t.chave = ANY(%s) AND t.guardada_em > {_LIMITE}{qual.vale and ' AND ' + qual.vale}", (list(linhas), qual.dias, qual.dias)).fetchall()
     if achadas and conta:
         with _sem_derrubar(con, "contar"):
             contar(con, assunto, -(-len(achadas) // qual.na_pergunta))
-    return {linhas[l["chave"]]: l["resposta"]["resposta"] for l in achadas}
+    return {linhas[l["chave"]]: l["resposta"] for l in achadas}
 
 
 def contar(con: db.Conexao, assunto: str, quantas: int = 1) -> dict[str, int]:
@@ -325,10 +350,19 @@ def guardar(con: db.Conexao, assunto: str, respostas: Any, *, prefeitura: int | 
     with con.transaction():
         guardadas = con.execute(
             "INSERT INTO resposta_guardada_do_modelo AS t (chave, resposta) SELECT n.c, n.r::jsonb FROM unnest(%s::text[], %s::text[]) AS n(c, r) ORDER BY n.c "
-            f"ON CONFLICT (chave) DO UPDATE SET resposta = EXCLUDED.resposta, guardada_em = now() WHERE t.guardada_em <= {_LIMITE}",
+            f"ON CONFLICT (chave) DO UPDATE SET resposta = EXCLUDED.resposta, guardada_em = now() WHERE t.guardada_em <= {_LIMITE}{qual.vale and ' OR NOT ' + qual.vale}{qual.troca and ' OR ' + qual.troca}",
             (list(linhas), list(linhas.values()), qual.dias, qual.dias)).rowcount
         soltar(con, assunto, list(respostas), prefeitura=prefeitura, compra=compra)
     return {"guardadas": guardadas}
+
+
+def anotar_a_que_falta(con: db.Conexao, assunto: str, chave: Any, nota: dict[str, Any], *, prefeitura: int) -> int:
+    """A pergunta que acabou sem resposta inteira, para o programa que a faz depois sem prazo. Ela não toma o lugar de nada, nunca é lida como resposta, e sai quando a resposta chega.
+    Só serve ao assunto que tem `vale`, porque é ele que não deixa a nota passar por resposta."""
+    if not regra(assunto).vale:
+        raise EntradaInvalida(f"{assunto} nao tem lista do que falta responder")
+    return con.execute("INSERT INTO resposta_guardada_do_modelo (chave, resposta) VALUES (%s, %s) ON CONFLICT (chave) DO NOTHING",
+                       (_na_tabela(assunto, chave, prefeitura, None), json.dumps({**nota, "prefeitura": prefeitura}, ensure_ascii=False))).rowcount
 
 
 def primeiras(con: db.Conexao, assunto: str, respostas: Mapping[str, dict], *, prefeitura: int | None = None, compra: int | None = None) -> dict[str, dict]:
