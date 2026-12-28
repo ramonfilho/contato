@@ -41,7 +41,7 @@ import anthropic
 import httpx2
 
 from carga_mapa import rodada
-from contato import db, edital, ficha_guardada, gasto_da_chave, modelo, nuvem, preparo_do_pedido, redator, regras_do_edital
+from contato import db, edital, ficha_guardada, gasto_da_chave, modelo, nuvem, preparo_do_pedido, redator, regras_do_edital, valor_preliminar
 from contato.porta_do_cpf import para_o_log, texto_sem_cpf
 
 FUNCAO_BANCO, PARAMETRO_DA_CHAVE = "CONTATO_REDATOR_FUNCAO_BANCO", "CONTATO_REDATOR_PARAMETRO_DA_CHAVE"
@@ -494,6 +494,8 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
                     compra["preliminar"] = banco.op("precos.preliminar", **quem)
                     if (compra["preliminar"] or {}).get("faltam"):
                         espera = _precos_ao_lado(banco, quem, escritor, resta, dormir, chamada)
+                elif tipo == "termo_de_referencia" and (do_estudo := valor_preliminar.lido_do_estudo(estudo or [], compra.get("itens") or [])):
+                    compra["preliminar"] = do_estudo          # o termo explica por que o valor dele não é o do estudo aprovado
                 redacao = redator.Redacao(tipo, compra, escritor, gravar, antigo=_texto_do_modelo(banco, quem, tipo), estudo=estudo or None, ficha=ficha,
                                           guardar_ficha=lambda nova: guardar({**nova, "regras": de_hoje, "do_pedido": ficha_guardada.do_pedido(de_hoje)}),
                                           ano=_dia(documento).year, resta=resta, dormir=dormir, valor_que_chega=espera, tem_outra_etapa=etapa < ETAPAS)

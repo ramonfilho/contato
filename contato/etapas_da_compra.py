@@ -87,6 +87,33 @@ def devolvida_das_aprovacoes(compra: dict[str, Any]) -> dict[str, Any] | None:
     return ultimo if ultimo and ultimo["tipo"] == "devolucao" and ultimo["para_etapa"] == "edital" else None
 
 
+def o_que_completa(compra: dict[str, Any]) -> list[tuple[str, str, dict[str, Any]]]:
+    """[(o nome na página da compra, como se fala dele no meio da frase, a resposta)] do que a página Complete o pedido pergunta, só o que tem texto."""
+    pedido = compra.get("pedido") or {"variacoes": []}
+    servico = (pedido.get("entrega") or {}).get("servico")
+    uns = [("Motivo e prazo", "o motivo e o prazo", pedido.get("motivo")), ("Onde e quando", "onde e quando o serviço será feito", pedido.get("entrega")) if servico else ("Entrega", "a entrega", pedido.get("entrega")),
+           *((f"Quantos de cada {v['nome']}", f"quantos de cada {v['nome']}", v) for v in pedido["variacoes"]), ("Plano anual de contratações", "a linha do plano anual", pedido.get("linha_do_plano")),
+           ("Dotação orçamentária", "a dotação orçamentária", pedido.get("dotacao"))]
+    return [(nome, falado, um) for nome, falado, um in uns if um and um["texto"]]
+
+
+def falta_confirmar(compra: dict[str, Any]) -> list[str]:
+    """O que ainda espera a confirmação na página Complete o pedido, na ordem dela. Vazio com o pedido confirmado, e também na compra em que ele não muda mais. Enquanto falta, a compra tem um botão principal só,
+    o de completar o pedido, e nada começa a ser escrito (Ramon, 27/12/2026: "ELE QUER APERTAR UM BOTÃO E TER PRONTO.")."""
+    if ORDEM[etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)] > ORDEM["pesquisa-de-precos"]:
+        return []
+    ditos = o_que_completa(compra)
+    return [falado for _, falado, um in ditos if not um["confirmado"]] or ([] if len(ditos) >= 3 else ["os dados do pedido"])
+
+
+def falta_responder(compra: dict[str, Any]) -> list[str]:
+    """O que o sistema estimou para o preço e ninguém confirmou. Com um que seja, o banco não deixa o estudo nem o termo seguir (complemento_do_pedido.o_que_impede), e a página diz isso antes do clique."""
+    if etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None) not in ("estudo-tecnico", "termo-de-referencia"):
+        return []
+    preco = compra.get("preco") or {}
+    return [q.get("nome") or q["pergunta"] for parte in ("perguntas", "resto") for q in preco.get(parte) or [] if not q["resposta"]]
+
+
 def situar(compra: dict[str, Any]) -> dict[str, Any]:
     """Em que ponto a compra está. `vez` é secretaria ou compras, e `momento` diz o que se faz agora."""
     etapa = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
@@ -95,7 +122,8 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
         return {"etapa": etapa, "numero": ORDEM[etapa] + 1, "nome": NOMES[etapa], "momento": momento, "vez": vez, "falta": falta, "botao": botao, "motivo": motivo}
 
     if etapa == "modelo":
-        return ponto("escolher", SECRETARIA, "Falta escolher a compra que serve de modelo.", "Escolher o modelo")
+        # quem confirma o pedido não escolhe nada: o sistema escolhe o modelo e segue (contato/segue_sozinho.py). A compra só para aqui quando o pedido espera a confirmação
+        return ponto("escolher", SECRETARIA, "Falta confirmar o pedido.", "Completar o pedido")
     if etapa == "pronto":
         return ponto("pronto", COMPRAS, "O edital está pronto para publicar.", "Ver os documentos")
     if etapa == "aprovacoes":

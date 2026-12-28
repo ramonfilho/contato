@@ -96,8 +96,8 @@ def que_se_repetem(termos: Sequence[Termo], minimo: int = MINIMO) -> list[dict[s
     quem: dict[tuple[str, str], set[str]] = defaultdict(set)
     for t in termos:
         for x in pede(t):
-            quem[x].add(t.orgao)
-    return [{"tipo": tipo, "o_que": o_que, "orgaos": len(o), "de": len({t.orgao for t in termos})} for (tipo, o_que), o in sorted(quem.items(), key=lambda x: (-len(x[1]), x[0])) if len(o) >= minimo]
+            quem[x].add(valores.mesmo_orgao(t.orgao, t.contagem))
+    return [{"tipo": tipo, "o_que": o_que, "orgaos": len(o), "de": len({valores.mesmo_orgao(t.orgao, t.contagem) for t in termos})} for (tipo, o_que), o in sorted(quem.items(), key=lambda x: (-len(x[1]), x[0])) if len(o) >= minimo]
 
 
 def _sem_documento(m: Mapping[str, Any]) -> bool:
@@ -145,7 +145,7 @@ def pesquisar(compra: Mapping[str, Any], *, de_contagem: Sequence[Termo], do_que
             lida = _sugerir(lida, compra, achadas, perguntar)
         except Exception as erro:                # noqa: BLE001
             faltou.append(f"o modelo não respondeu ({type(erro).__name__})")
-    n = len({x.orgao for x in achadas})
+    n = len({valores.mesmo_orgao(x.orgao, x.contagem) for x in achadas})
     lida = {**lida, "medidas": perguntas_da_compra.preencher(perguntas_da_compra.do_programa(lida, compra), compra)}
     return _com_a_lista({"versao": 3, "origem": f"o que {n} {'órgão escreveu' if n == 1 else 'órgãos escreveram'} em compras parecidas" if n else "nenhuma compra parecida foi achada", "faltou": faltou,
             "termos": [{"orgao": t.orgao, "endereco": t.endereco, "contagem": t.contagem} for t in termos], "repetidos": que_se_repetem(termos), "guardadas": [dict(g) for g in guardadas], **lida}, compra, dia)
@@ -162,7 +162,7 @@ def a_abrir(compra: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], lim
     saem: dict[Any, dict[str, Any]] = {}
     boas = [c for c in compras if c.get("chave") and simples(str(c.get("municipio") or "")) != "contagem" and _semelhanca(raizes, c["objeto"]) >= PARECIDO]
     for c in sorted(boas, key=lambda c: (-round(_semelhanca(raizes, c["objeto"]), 1), len(c["objeto"]))):
-        saem.setdefault(c.get("orgao"), dict(c))
+        saem.setdefault(valores.mesmo_orgao(str(c.get("orgao") or "")), dict(c))
     return list(saem.values())[:limite]
 
 

@@ -20,7 +20,7 @@ from decimal import Decimal
 from typing import Any
 
 from contato import etapas_da_compra as etapas
-from contato import nuvem
+from contato import nuvem, segue_sozinho
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.porta_do_cpf import para_o_log
@@ -291,15 +291,19 @@ def _acoes(base: str, cascata: dict, compra: dict, tipo: str, de: str, devolvend
         return titulo, f'<div class="acoes-linha">{pega(False)}</div>{devolver}', pega(True)
     if minha and s["etapa"] == etapa and s["momento"] in ("conferir", "corrigir"):
         do_edital, faltas, nomeados = etapa == "edital", _faltas(compra, etapa), etapas.quem_aprova(compra, etapa)
-        dito = "Mandar para as aprovações" if do_edital else "Enviar para aprovação" if nomeados else "Enviar ao setor de compras"
+        dito = tc.nome_do_envio(compra, etapa)
         quem_responde = f' Quem aprova é {tc.nome_da_vez(compra, {**s, "vez": etapas.APROVADOR})}.' if nomeados else ""
         volta_o_termo = do_edital and bool((compra["documentos"].get(tipo) or {}).get("o_termo_diz"))
         preso = do_edital and (faltas > 0 or volta_o_termo)
-        envio = lambda classe: (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="enviou", por=etapas.quem_escreve(tipo), etapa=etapa, tipo=tipo)}'
-                                f'<button class="br-button primary{classe}" type="submit"{" disabled" if preso else ""}>{dito}</button></form>')
+        abertas = etapas.falta_responder(compra)
+        preso = preso or bool(abertas)
+        envio = lambda classe: tc.enviar(base, cascata, compra, rota=tc.DOCUMENTO, etapa=etapa, dito=dito, de=de, preso=preso, classe=classe, tipo=tipo)
         texto = ("Antes de seguir, o termo de referência precisa dizer o mesmo que o edital. O aviso no alto da página mostra o que ficou diferente e devolve o termo." if volta_o_termo
                  else "O edital vai para publicação, e por isso ele só segue com todos os dados preenchidos." if preso
                  else f'{"Falta 1 dado" if faltas == 1 else f"Faltam {faltas} dados"}. Dá para enviar assim, e quem recebe vê o que falta.' if faltas else "Depois de enviar, o texto não muda até a resposta chegar.")
+        if abertas:
+            falta = f'<p class="o-que-falta">Falta confirmar {_e(tc._em_lista(abertas))}. <a href="{tc.endereco(base, "/completar", numero)}#preco">Confirmar os dados</a></p>'
+            return "Falta confirmar os dados que o sistema estimou.", f'{falta}<div class="acoes-linha">{envio("")}</div>', envio(" small")
         return "Pronto? Mande para as aprovações." if do_edital else "Pronto? Envie para aprovação.", f'<p>{texto}{_e(quem_responde)}</p><div class="acoes-linha">{envio("")}</div>', envio(" small")
     return "", "", ""
 
@@ -336,6 +340,12 @@ def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, l
     """Antes de o documento existir: o botão de escrever para quem é a vez, ou o que falta acontecer antes."""
     s, etapa = etapas.situar(compra), etapas.ETAPA_DO_DOCUMENTO[tipo]
     oque = etapas.O_QUE_SE_ESCREVE[etapa]
+    da_vez = "estudo-tecnico" if s["etapa"] == "modelo" else s["etapa"]
+    if da_vez == etapa and etapas.falta_confirmar(compra) and etapas.SECRETARIA in etapas.faz_a_parte_de(cascata["usuario"], compra):
+        return (f'<section class="proximo"><div><h2>Falta confirmar o pedido.</h2><p>Quando você confirmar, o sistema escreve {oque} sozinho.</p></div><div class="acoes-linha">'
+                f'{tc.botao("Completar o pedido", tc.endereco(base, "/completar", compra["processo"]["id"]), True)}{tc.botao_de_voltar(base, compra, de)}</div></section>')
+    if da_vez == etapa and segue_sozinho.o_que_fazer(compra):          # o compra.js manda começar e abre a página quando o texto existe
+        return tc._andando(base, cascata, compra, s) + f'<div class="acoes">{tc.botao_de_voltar(base, compra, de)}</div>'
     if s["etapa"] == etapa and etapas.quem_escreve(tipo) in etapas.faz_a_parte_de(cascata["usuario"], compra):
         m = compra["modelo"]
         segue = "o pedido e as exigências da lei, porque esta compra segue sem modelo" if m and m["origem"] == "sem_modelo" else "o pedido e a compra escolhida como modelo"
@@ -458,6 +468,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             if not erro:
                 return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito={feito}")
             extra = {"devolver": "1"} if acao == "devolveu" else {}
+        elif acao == "escrever" and etapas.falta_confirmar(fonte.compra(usuario_id, numero) or {"processo": {"etapa": "pronto"}, "modelo": None}):
+            erro = "Falta confirmar o pedido. Nada começou a ser escrito, e o botão Completar o pedido está logo abaixo."
         elif acao in ("escrever", "de_novo") and tipo in etapas.ETAPA_DO_DOCUMENTO and redator_ligado(tipo):
             # o edital e a minuta nascem juntos, e cada um é escrito por uma chamada
             for t in etapas.DOCUMENTOS[etapas.ETAPA_DO_DOCUMENTO[tipo]] if acao == "escrever" else (tipo,):
@@ -477,7 +489,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                 # o nome do dado viaja pela chave dele, e a medida do quadro de requisitos, que tem nome livre, vai como "medida"
                 dados = ",".join(dict.fromkeys(m["chave"] if m["chave"] in etapas.NOMES_DOS_DADOS else etapas.MEDIDA for m in r.get("mudou_na_ficha") or []))
                 return tela._redireciona(base, f"{aqui}&feito=corrigiu{'&dados=' + dados if dados else ''}#{'o-dado-mudou' if r.get('trocou') else f'parte-{ordem}'}")
-            erro = (f'Nada foi gravado: {r["recusado"]}.' if "recusado" in r else "Outra pessoa mudou esta parte enquanto você escrevia. O seu texto está na caixa. Confira e salve de novo.")
+            erro = (f'Nada foi gravado: {r["recusado"]}.' if "recusado" in r else "Outra pessoa mudou esta parte enquanto você escrevia, e o texto dela está guardado. O seu está na caixa, e o botão Salvar põe o seu no lugar.")
             print(para_o_log(f"[tela-do-piloto] correcao recusada: {para_o_log(erro)[:160]}"), file=sys.stderr, flush=True)
         elif acao in ("trocar_dado", "esta_certo"):
             escolhidas = sorted(int(k[6:]) for k in campos if re.fullmatch(r"frase_\d{1,4}", k)) if acao == "trocar_dado" else []

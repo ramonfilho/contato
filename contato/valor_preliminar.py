@@ -155,6 +155,19 @@ def quadro(compra: Mapping[str, Any]) -> dict[str, Any] | None:
     return {"titulo": QUADRO, "cabeca": ["Item", "Quantidade", "Preço unitário", "Total", "Preços comparados"], "linhas": linhas}
 
 
+def lido_do_estudo(partes: Sequence[Mapping[str, Any]], itens: Sequence[Any]) -> dict[str, Any] | None:
+    """O valor que o estudo já escrito traz na tabela dele, no formato do preliminar. O termo usa este, e não o de hoje: a pesquisa de preços andou depois do estudo, e a frase que explica a diferença
+    (contato/entre_documentos.frase_do_valor) compara o que o estudo disse com o que ela fechou. Nada, quando o estudo não tem tabela ou o pedido mudou de itens."""
+    parte: Mapping[str, Any] = next((p for p in partes if p.get("chave") == "valor_estimado"), {})
+    tabela = next((q for q in parte.get("quadros") or [] if q.get("titulo") == QUADRO), None)
+    linhas = [x for x in tabela["linhas"] if str(x[0]).isdigit()] if tabela else []
+    if not linhas or len(linhas) != len(itens):
+        return None
+    em_reais = lambda t: float(re.sub(r"[^\d,]", "", str(t)).replace(",", ".")) if re.search(r"\d", str(t)) else None  # noqa: E731
+    lidos = [{"unitario": em_reais(x[2]), "total": em_reais(x[3]), "precos": int(x[4]) if str(x[4]).isdigit() else 0, "do_estudo": True} for x in linhas]
+    return {"total": round(sum(x["total"] for x in lidos), 2) if all(x["total"] for x in lidos) else None, "itens": lidos, "feita_em": str(parte.get("gravada_em") or dt.date.today().isoformat())}
+
+
 def origem(compra: Mapping[str, Any]) -> list[dict[str, str]]:
     """De onde veio o valor, em palavras de servidor, para a página. A linha do plano que ninguém confirmou é aviso de quem elabora, e o resto vai para o bloco fechado."""
     p, previsto = compra.get("preliminar") or {}, regras_por_tipo.previsto_no_plano(compra)

@@ -334,7 +334,7 @@ def _anexo(anexo: Any) -> tuple[str, str, bytes] | None:
     try:
         nome, dados = str(anexo["nome"]).strip()[-160:], base64.b64decode(anexo["base64"], validate=True)
     except (KeyError, TypeError, ValueError) as erro:
-        raise PesquisaInvalida("O arquivo não chegou inteiro, e nada foi gravado. Aperte Anotar a resposta de novo.") from erro
+        raise PesquisaInvalida("O arquivo não chegou inteiro, e nada foi gravado. Ele continua escolhido, e o botão Anotar a resposta manda os dois.") from erro
     tipo = next((t for comeco, t in TIPOS_DO_ANEXO.items() if dados.startswith(comeco)), None)
     if not nome or tipo is None:
         raise PesquisaInvalida("O anexo precisa ser um PDF ou uma foto em PNG ou JPG.")

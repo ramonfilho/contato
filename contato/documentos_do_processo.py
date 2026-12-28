@@ -90,10 +90,14 @@ def _falhas_de_hoje(con: db.Conexao, processo_id: int, tipo: str) -> dict[str, i
     return {l["versao"]: l["quantas"] for l in linhas}
 
 
-def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de_novo: bool = False, sobre: int | None = None) -> dict[str, Any]:
+def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de_novo: bool = False, sobre: int | None = None, sozinho: bool = False) -> dict[str, Any]:
     """Abre o documento para o redator escrever. O segundo clique, ou o de quem chega com ele já escrito, volta com o mesmo documento e chamar=False. `de_novo` abre a versão
-    seguinte, e a de antes continua guardada. `sobre` é a linha mais nova que a pessoa tinha na tela: se alguém corrigiu depois dela, nada começa, e volta mudou=True."""
+    seguinte, e a de antes continua guardada. `sobre` é a linha mais nova que a pessoa tinha na tela: se alguém corrigiu depois dela, nada começa, e volta mudou=True.
+    `sozinho` é o sistema que segue sem ninguém mandar (contato/segue_sozinho.py): quem fecha uma etapa pode não ser quem escreve a seguinte. Ele só abre a primeira versão do documento da etapa de agora,
+    numa compra que o usuário vê, e nunca descarta nada."""
     _tipo(tipo)
+    if sozinho and de_novo:
+        raise CompraInvalida("o sistema nao descarta um documento sozinho")
     usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
     if usuario is None:
         raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
@@ -106,7 +110,9 @@ def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de
             return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False}
         if antes is not None and sobre is not None and a.execute("SELECT 1 FROM parte_do_documento WHERE documento_id = %s AND id > %s AND por = 'pessoa' LIMIT 1", (antes["id"], sobre)).fetchone():
             return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False, "mudou": True}
-        if not etapas_da_compra.pode_mexer_no_texto({"id": usuario.id, "papel": usuario.papel}, compra, tipo):
+        ponto = etapas_da_compra.situar(compra)
+        if not ((ponto["etapa"], ponto["momento"]) in ((etapas_da_compra.ETAPA_DO_DOCUMENTO[tipo], m) for m in ("escrever", "escrevendo")) if sozinho
+                else etapas_da_compra.pode_mexer_no_texto({"id": usuario.id, "papel": usuario.papel}, compra, tipo)):
             raise CompraInvalida("este documento nao pode ser escrito agora por este usuario")
         agora, versao = db.agora_iso(), (antes["versao"] if antes else 0) + 1
         novo = a.execute("INSERT INTO documento_do_processo (processo_id, tipo, versao, usuario_id, comecou_em, chamado_em) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",

@@ -78,7 +78,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from contato import etapas_da_compra, formas_do_documento, nuvem
+from contato import etapas_da_compra, formas_do_documento, nuvem, segue_sozinho
 from contato import tela_visual as visual
 from contato.tela_visual import _e, icone
 from contato.cpf_no_texto import sem_cpf
@@ -852,13 +852,14 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     pg.de = entrada.get("de", "") if entrada.get("de") in VOLTAS and entrada.get("de") != "modelo" else "compra"
     ja_passou = f"/compra?processo={pg.processo}&feito=andou"      # a compra já passou do ponto em que o modelo mudava
     feita = f"/compra?processo={pg.processo}&feito=modelo"      # quem escolhe volta para a compra, que diz o próximo passo (Decisão 291)
+    trocada = lambda: f"/compra?processo={pg.processo}&feito={segue_sozinho.com_o_modelo_novo(fonte, usuario_id, pg.processo, pg.tipo)}"  # noqa: E731 - o documento já começado é escrito de novo
     if no_clique:
         return _pagina_do_clique(tela, pg, fonte, adiantada, bool(funcao_de_fora), inicio)
 
     if acao == "sem_modelo":
         gravada = fonte.gravar_escolha(usuario_id, pg.processo, {"tipo": pg.tipo, "origem": "sem_modelo", "mostradas": [], "texto_buscado": pg.texto,
                                                       "so_o_documento": pg.so_o_documento or campos.get("so_o_documento") == "1"})
-        return tela._redireciona(base, feita if "recusado" not in gravada else ja_passou)
+        return tela._redireciona(base, trocada() if "recusado" not in gravada else ja_passou)
     if acao == "escolher":
         lista = abrir_selo(segredo, campos.get("lista", ""))
         if lista is None or (lista.get("u"), lista.get("p"), lista.get("t")) != (usuario_id, pg.processo, pg.tipo):
@@ -878,7 +879,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                     "tipo": pg.tipo, "origem": lista["o"], "chave_compra": compra[0], "linhas": compra[1], "mostradas": mostradas,
                     "sugerida": sugerida, "texto_buscado": lista["x"], "so_o_documento": lista["d"] or pg.so_o_documento,
                     **({"objeto": compra[2], "orgao": compra[3]} if lista["o"] == "outro_orgao" else {})})
-                return tela._redireciona(base, feita if "recusado" not in gravada else ja_passou)
+                return tela._redireciona(base, trocada() if "recusado" not in gravada else ja_passou)
             erro, pg.texto = "Escolha uma das compras da lista.", lista["x"]
     if acao == "de_fora" and funcao_de_fora:
         motivo = "falta_o_documento" if campos.get("motivo") == "falta_o_documento" else "sem_parecida"

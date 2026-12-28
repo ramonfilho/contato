@@ -106,7 +106,7 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     pg = dela.pg
     # 1. a lista, a partir da página da compra
     pg.goto(f"{site.raiz}/compra?processo={compra}&de=compras")
-    dela.clica("Conferir os preços", vai="/precos")
+    dela.clica(re.compile("os preços$"), vai="/precos")
     pg.locator("details.item-preco").first.wait_for()
     dela.confere("lista dos preços")
     linhas = pg.locator("details.item-preco")
@@ -236,7 +236,7 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     dela.espera(total).espera("Está com o setor de compras")
     for acao in ("devolve", "fecha"):
         central.pg.goto(f"{site.raiz}/compra?processo={compra}")
-        central.clica("Conferir e fechar o valor", vai="/precos")
+        central.clica("Ver os preços", vai="/precos")
         assert _total(central) == total
         central.confere(f"o setor de compras {acao}")
         if acao == "fecha":

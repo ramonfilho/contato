@@ -38,6 +38,15 @@ class Linha:
     contagem: bool = False
 
 
+_PREFEITURA = re.compile(r"^(?:o )?(?:municipio|prefeitura(?: municipal| do municipio)?) d[eoa]s? ")
+
+
+def mesmo_orgao(nome: str, contagem: bool = False) -> str:
+    """O nome de um órgão, só para contar. O portal escreve a mesma prefeitura de mais de um jeito (Município de Contagem, Prefeitura Municipal de Contagem), e ela é um órgão só."""
+    limpo = " ".join(simples(nome).split())
+    return "municipio contagem" if contagem else _PREFEITURA.sub("municipio ", limpo)
+
+
 def do_indice(buscar: Callable[[str], Iterable[Mapping[str, Any]]], textos: Sequence[str]) -> list[Linha]:
     """O objeto escrito por cada órgão de fora. `buscar(texto)` é a busca do índice do dia, e devolve as compras com orgao e objeto."""
     vistas = {c.get("chave_origem") or c.get("chave") or c["objeto"]: c for texto in textos for c in buscar(texto)}
@@ -84,7 +93,7 @@ def da_medida(m: Mapping[str, Any], linhas: Sequence[Linha], objeto: set[str]) -
             if melhor is None or nota > melhor[0]:
                 melhor = (nota, a.group(0), pedaco)
         if melhor and melhor[0]:
-            achadas.setdefault((x.orgao, re.sub(r"\s+", "", melhor[1])), (melhor[0], Linha(x.orgao, melhor[2].strip(), x.contagem)))
+            achadas.setdefault((mesmo_orgao(x.orgao, x.contagem), re.sub(r"\s+", "", melhor[1])), (melhor[0], Linha(x.orgao, melhor[2].strip(), x.contagem)))
     comuns = Counter(valor for _, valor in achadas)
     ordem = sorted(achadas.items(), key=lambda a: (not a[1][1].contagem, -min(a[1][0], 5), -comuns[a[0][1]]))
     saem, por_orgao = [], Counter[str]()

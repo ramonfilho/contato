@@ -95,12 +95,12 @@
         completar.addEventListener(quando, function (e) { var f = e.target.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } });
       });
       diz('O sistema está escrevendo o motivo e comparando o pedido com o plano anual e com as dotações. Você já pode confirmar.');
-      // quem confirma antes da resposta espera por ela no mesmo clique, por até 8 segundos, e a compra segue com a linha conferida
+      // quem confirma antes da resposta espera por ela no mesmo clique, por até 3 segundos, e a compra segue com a linha conferida
       var lendo = true, apertou = null, segue = function () { if (!lendo) { return; } lendo = false; if (apertou) { completar.requestSubmit(apertou); } };
       completar.addEventListener('submit', function (e) {
         if (!lendo) { return; }
         e.preventDefault(); e.stopImmediatePropagation();
-        if (!apertou) { setTimeout(segue, 8000); apertou = e.submitter || $('[type="submit"]', completar); diz('Terminando de conferir o plano anual. A página segue sozinha.'); }
+        if (!apertou) { setTimeout(segue, 3000); apertou = e.submitter || $('[type="submit"]', completar); diz('Terminando de conferir o plano anual. A página segue sozinha.'); }
       }, true);
       var envio = new URLSearchParams(); envio.set('acao', 'modelo');
       ['token', 'processo'].forEach(function (n) { envio.set(n, completar.elements[n].value); });
@@ -308,6 +308,46 @@
       });
     })();
   }
+  // a busca do modelo corre enquanto a pessoa confere o pedido. A resposta fica guardada no servidor, e a página não usa nada dela
+  var busca = $('[data-adianta]');
+  if (busca) { fetch(busca.getAttribute('data-adianta'), { credentials: 'same-origin', keepalive: true }).catch(function () { return null; }); }
+  // o que o sistema está fazendo sozinho: a página manda começar o que falta, pergunta o que mudou, e abre de novo quando chega a vez da pessoa
+  (function () {
+    var caixa = $('[data-acompanha]');
+    if (!caixa) return;
+    var naCompra = !!$('.lista-etapas'), indo = false, vezes = 0, ultimo = '', saindo = false;
+    window.addEventListener('beforeunload', function () { saindo = true; });      // quem clicou noutra página não é trazido de volta por esta
+    // com o JavaScript de pé quem começa é a página, e o botão só aparece se três chamadas não saírem
+    var esconde = function () { var f = $('[data-segue]', caixa); if (f) f.hidden = indo || vezes < 3; };
+    var comeca = function () {
+      var f = $('[data-segue]', caixa);
+      if (f && !indo && vezes < 3) {
+        indo = true; vezes += 1;
+        var envio = new URLSearchParams(); envio.set('pedaco', '1');
+        ['token', 'processo', 'acao'].forEach(function (n) { envio.set(n, f.elements[n].value); });
+        fetch(f.action, { method: 'POST', body: envio, credentials: 'same-origin', keepalive: true }).catch(function () { return null; }).then(function () { indo = false; esconde(); });
+      }
+      esconde();
+    };
+    // quem está escrevendo num campo não perde o que escreveu: a página só abre de novo depois
+    var ocupada = function () { var a = document.activeElement; return !!(a && a.matches('input:not([type="hidden"]), textarea, select')) || todos('input:not([type="hidden"]), textarea').some(function (c) { return c.value !== c.defaultValue; }); };
+    var pergunta = function () {
+      var antes = caixa.getAttribute('data-momento');
+      fetch(caixa.getAttribute('data-acompanha'), { credentials: 'same-origin', headers: { accept: 'application/json' } }).then(function (r) {
+        if (!r.ok || r.redirected) throw new Error('sem resposta');
+        return r.json();
+      }).then(function (d) {
+        if ((!d.html || (!naCompra && d.momento !== antes)) && !ocupada()) { if (!saindo) { location.reload(); } return; }
+        if (d.html && d.html !== ultimo) {
+          var novo = document.createElement('div'); novo.innerHTML = d.html; ultimo = d.html;
+          caixa.replaceWith(novo.firstElementChild); caixa = $('[data-acompanha]');
+        }
+        comeca();
+        setTimeout(pergunta, 3000);
+      }).catch(function () { setTimeout(pergunta, 6000); });
+    };
+    comeca(); setTimeout(pergunta, 2000);
+  })();
   var procura = $('[data-procura-os-precos]'), adianta = $('[data-adianta-os-precos]');
   if (procura) {
     var frase = $('[data-frase]', procura);

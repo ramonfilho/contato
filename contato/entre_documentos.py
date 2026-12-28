@@ -83,6 +83,8 @@ def com_o_teto(compra: Mapping[str, Any]) -> Mapping[str, Any]:
 
 def _origem(x: Mapping[str, Any]) -> str:
     """De onde o preço saiu: quantos preços, a faixa e as datas. Vazia quando a pesquisa não guardou."""
+    if x.get("do_estudo"):          # o valor lido da tabela do estudo aprovado: ela diz quantos preços, e não a faixa
+        return f"o meio de {x['precos']} preços" if x.get("precos") else "sem preço público na consulta"
     if not x.get("precos") or not x.get("maior"):
         return ""
     datas = f", de {_dia(x['de'])} a {_dia(x['ate'])}" if x.get("de") and x.get("ate") else ""

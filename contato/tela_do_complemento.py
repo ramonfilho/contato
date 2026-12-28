@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from contato import etapas_da_compra as etapas
+from contato import segue_sozinho, tela_do_documento
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES
@@ -96,7 +96,7 @@ def _bloco_da_entrega(e: dict, opcoes: list[str]) -> str:
              if opcoes else "")
     intervalos = "".join(f'<option value="{v}"{" selected" if str(e.get("cada_dias") or "30") == v else ""}>{_e(r)}</option>' for v, r in INTERVALOS)
     return (f'<fieldset data-assunto="entrega"><legend>{nomes[0]}</legend>{_de_onde(e)}<div class="br-textarea"><label for="endereco">{nomes[1]}</label>'
-            f'<textarea id="endereco" name="endereco" rows="3" maxlength="300" required>{_e(e["endereco"])}</textarea></div>{lista}{_campo("partes", nomes[2], e["partes"], " inputmode=numeric size=4 required")}'
+            f'<textarea id="endereco" name="endereco" rows="3" maxlength="300" required data-falta="Escreva o endereço da entrega.">{_e(e["endereco"])}</textarea></div>{lista}{_campo("partes", nomes[2], e["partes"], " inputmode=numeric size=4 required")}'
             f'<div class="br-select-nativo"><label for="cada_dias">Se for mais de uma, de quanto em quanto tempo</label><select id="cada_dias" name="cada_dias">{intervalos}</select></div>'
             f'{_campo("prazo_dias", nomes[3], e["prazo_dias"], " inputmode=numeric size=4 required")}'
             f'<div class="br-checkbox"><input id="prazo_uteis" name="prazo_uteis" type="checkbox" value="1"{" checked" if e.get("prazo_uteis") else ""}>'
@@ -123,13 +123,23 @@ def visual_numero(quantidade: Any) -> str:
 def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", aviso: str = "") -> str:
     itens = {i["id"]: i for i in c["itens"]}
     numero = compra["processo"]["id"]
+    # o endereço que o sistema não conhece aparece dito no alto e no campo, e não só no clique que não anda
+    sem_endereco = not str((c["pedido"]["entrega"] or {}).get("endereco") or "").strip()
+    onde = "do serviço" if (c["pedido"]["entrega"] or {}).get("servico") else "da entrega"
+    dita = c["pedido"]["dotacao"] or {}
+    sem_dotacao = not (c["perguntas"] or dita.get("codigo") or dita.get("registro_de_precos") or c["opcoes"].get("dotacao"))
+    sub = (f'O sistema preencheu tudo, menos {f"""o <a href="#endereco">endereço {onde}</a> e """ if sem_endereco else ""}a <a href="#dotacao_outra">dotação</a>. Escreva o que falta e confirme. Sem o código da dotação, marque registro de preços.' if sem_dotacao
+           else f'O sistema preencheu tudo, menos o <a href="#endereco">endereço {onde}</a>, que esta secretaria ainda não tem guardado. Escreva o endereço e confirme.' if sem_endereco
+           else "O sistema já preencheu tudo com a melhor sugestão. Troque só o que estiver errado e confirme. Depois disso, ele escreve os documentos sozinho.")
+    adianta = f'<span hidden data-adianta="{tc.endereco(base, tc.MODELO, numero, lista=1)}"></span>' if c["perguntas"] else ""          # a busca do modelo corre enquanto a pessoa confere, e o Confirmar encontra a resposta guardada
     corpo = (f'{visual.aviso_certo(aviso, tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Complete o pedido</h1></div>'
-             '<p class="sub">O sistema já preencheu tudo com a melhor sugestão. Confira, troque o que estiver errado e confirme.</p>'
+             f'<p class="sub">{sub}</p>{adianta}'
              f'<form class="filtros completar" method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{" data-perguntar" if c["perguntas"] else ""}{"" if c["preco"]["prontas"] else " data-medidas"}>'
              f'{tc.escondidos(cascata, compra, "")}{bloco_do_motivo(c)}{_bloco_da_entrega(c["pedido"]["entrega"], c["opcoes"].get("entrega", []))}'
              f'{"".join(_bloco_da_variacao(v, itens[v["item_id"]]) for v in c["pedido"]["variacoes"] if v["item_id"] in itens)}{bloco_do_plano(c)}{bloco_da_dotacao(c)}{bloco_do_preco(c["preco"])}'
              '<p class="explica" role="status" data-estado></p><div class="acoes"><button class="br-button primary" type="submit" name="acao" value="confirmar">Confirmar e seguir</button>'
              f'<a class="br-button secondary" href="{tc.endereco(base, tc.COMPRA, numero)}">Deixar para depois</a></div></form>')
+    corpo = corpo.replace('<fieldset data-assunto="preco">', '<fieldset data-assunto="preco" id="preco">', 1)
     return tc.moldura("Complete o pedido", corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
 
 
@@ -161,14 +171,6 @@ def com_o_digitado(c: dict, enviado: dict[str, Any]) -> dict:
     return c
 
 
-def _depois_de_confirmar(cascata: dict, compra: dict, enviado: dict[str, Any]) -> str:
-    """Sem pergunta do preço à espera de resposta, quem confirma vai direto escolher o modelo (27/12/2026). Quem confirma antes de a pesquisa das medidas terminar também vai na hora: a pergunta
-    que ela trouxer fica na página da compra. Param nela quem tem pergunta que não estava na tela e quem voltou só para mudar um dado, com o modelo já escolhido."""
-    preco, s = compra.get("preco") or {"prontas": True, "perguntas": [], "vistas": False}, etapas.situar(compra)
-    sem_pergunta = not (preco["perguntas"] or preco.get("resto")) or preco["vistas"] or bool(enviado.get("precos"))
-    return tc.MODELO if sem_pergunta and s["momento"] == "escolher" and etapas.e_a_vez_de(cascata["usuario"], compra, s) else tc.COMPRA
-
-
 def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, str], fonte: Any, usuario_id: int, ler_cascata: Any, segredo: str, base: str) -> dict:
     cascata = ler_cascata()
     numero = tc.numero_da_compra(campos if metodo == "POST" else consulta)
@@ -192,7 +194,10 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         enviado = do_formulario(campos)
         retorno = fonte.confirmar_complemento(usuario_id, numero, enviado)
         if not retorno.get("recusado"):
-            return tela._redireciona(base, f"{_depois_de_confirmar(cascata, compra, enviado)}?processo={numero}&feito=completo")
+            # daqui em diante o sistema anda sozinho: os preços continuam na nuvem, o modelo é escolhido e o estudo começa. O que não couber aqui, a página da compra faz
+            tela_do_documento.preparar_o_pedido(usuario_id, numero)
+            segue_sozinho.seguir(fonte, usuario_id, numero)
+            return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=completo")
         erro, c = "Nada foi gravado: " + retorno["recusado"] + ".", com_o_digitado(c, enviado)
         c["enviado"] = {k: campos.get(k, "") for k in ("plano", "plano_outra", "dotacao", "dotacao_outra")}
     aviso = tc.AVISOS["aberta"].format(compra["processo"]["referencia"]) if consulta.get("feito") == "aberta" and not erro else ""
