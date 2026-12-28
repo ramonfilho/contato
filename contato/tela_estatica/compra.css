@@ -175,9 +175,11 @@
 .tirar>summary{list-style:none}.tirar>summary::-webkit-details-marker{display:none}.tirar form{display:grid;gap:8px;margin-top:10px}.tirar[open]>summary{display:none}
 .lista-precos.so-atencao .item-preco:not([data-atencao]){display:none}
 [data-so-atencao][aria-pressed=true] [data-desligado],[data-so-atencao][aria-pressed=false] [data-ligado]{display:none}
-.procurando{display:grid;gap:14px;justify-items:center;padding:44px 20px;text-align:center}.procurando .espera{display:grid;gap:12px;justify-items:center}.procurando p{margin:0}
-.procurando .roda{width:34px;height:34px;border:4px solid var(--bring-soft);border-top-color:var(--bring-primary);border-radius:50%}
-@media(prefers-reduced-motion:no-preference){.procurando .roda{animation:roda-dos-precos .9s linear infinite}}@keyframes roda-dos-precos{to{transform:rotate(360deg)}}
+/* os preços que ainda chegam: a linha tem a mesma altura antes e depois, e quem segura a página no lugar é o compra.js, igual em todos os navegadores */
+div[data-muda]{display:contents}html:has([data-prepara]){overflow-anchor:none}
+.procurando-os-precos{display:flex;align-items:center;gap:10px;min-height:40px;margin:0;font-variant-numeric:tabular-nums}.procurando-os-precos .roda{flex:none;width:20px;height:20px;border:3px solid var(--bring-soft);border-top-color:var(--bring-primary);border-radius:50%}
+.por-chegar{display:inline-block;width:56px;max-width:100%;height:12px;border-radius:6px;background:var(--bring-soft);vertical-align:middle}.item-preco .celula>*{pointer-events:none}
+@media(prefers-reduced-motion:no-preference){.procurando-os-precos .roda{animation:roda-dos-precos .9s linear infinite}}@keyframes roda-dos-precos{to{transform:rotate(360deg)}}
 @media(max-width:1000px){.lista-precos>.cabeca-precos{display:none}.lista-precos>.item-preco>summary{grid-template-columns:repeat(2,minmax(0,1fr))}.item-preco .nome{grid-column:1/-1}.item-preco .celula.num{text-align:left}
 .item-preco .celula[data-rotulo]::before{content:attr(data-rotulo);display:block;font-size:14px;font-weight:400;color:var(--bring-muted)}.dentro-do-item{padding-left:20px}}
 @media(max-width:1180px){.duas{grid-template-columns:minmax(0,1fr)}.folha{grid-template-columns:minmax(0,1fr)}.indice{display:none}
@@ -221,7 +223,10 @@ fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padd
 .da-compra:not(:has(li.compra:not([hidden]))):not(:has(.carregando:not([hidden]))) .rodape-da-escolha form .br-button,.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .rodape-da-escolha form .br-button,.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .mostrar[form="fora-sem-modelo"]{background:var(--bring-primary);border-color:var(--bring-primary);color:#fff}
 .da-compra:has(.rodape-da-escolha form) .mostrar[form="fora-sem-modelo"]{visibility:hidden}
 @media(max-width:760px){.da-compra .rodape-da-escolha{padding:8px 14px;gap:4px 12px}.da-compra .rodape-da-escolha p{flex-basis:100%;font-size:14px;line-height:1.35}}
-/* quem anda pelo teclado não fica com o campo ou o botão da vez debaixo da barra do pé da janela */
+/* no celular ela tem três linhas e cobriria os cartões: ali fica no fim da lista */
+@media(max-width:640px){.da-compra .rodape-da-escolha{position:static;box-shadow:none;border-radius:14px}}
+/* quem anda pelo teclado não fica com o campo ou o botão da vez debaixo da faixa do alto nem da barra do pé da janela */
+@media(min-width:761px){.da-compra:has(.fita) :is(a,button,summary,input,select,textarea,label){scroll-margin-top:140px}}
 html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 @media(max-width:760px){html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:172px}}
 .sem-comparacao{display:flex;gap:.75rem;align-items:flex-start;margin:0;padding:.9rem 1rem;border-left:4px solid var(--bring-primary);background:var(--bring-soft);border-radius:6px;max-width:80ch}
@@ -229,3 +234,5 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .o-que-fazer{display:flex;gap:.6rem;align-items:flex-start;font-weight:600;max-width:80ch}.o-que-fazer .ic{flex:none;margin-top:.15rem;color:#8A5B00}
 .quem-respondeu{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0}.quem-respondeu [hidden]{display:none}.dentro-do-item[aria-busy]{min-height:120px;align-content:start}
 .campo-do-arquivo [hidden]{display:none}
+/* a faixa e o andamento do envio, que entram no formulário da resposta, tomam a linha inteira */
+.campos-em-linha>:is([data-ui-do-envio],.ui-andamento){grid-column:1/-1}

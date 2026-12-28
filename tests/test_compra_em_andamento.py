@@ -296,11 +296,38 @@ def test_a_lista_diz_de_quem_e_a_vez(quem):
     assert minhas(quem["saude"]) == {da_saude: True}
     assert minhas(quem["obras"]) == {das_obras: True}
     assert minhas(quem["central"]) == {da_saude: False, das_obras: True}        # a que ele abriu em nome da secretaria também é dele
-    assert certo("compra.listar", usuario_id=quem["central"], pagina=9) | {"compras": None} == {"compras": None, "pagina": 1, "por": 20, "total": 2, "quantas": {"minhas": 1, "outras": 1, "prontas": 0}}
+    assert certo("compra.listar", usuario_id=quem["central"], pagina=9) | {"compras": None} == {
+        "compras": None, "pagina": 1, "por": 25, "total": 2, "todas": 2, "quantas": {"minhas": 1, "outras": 1, "prontas": 0},
+        "opcoes": {"situacao": {"minhas": 1, "outras": 1}, "etapa": {"modelo": 2}, "secretaria": {"saude": 1, "obras": 1}, "tipo": {}}}
     escolher(quem["saude"], da_saude)
     escrever(quem["saude"], da_saude, "estudo_tecnico")
     andar(quem["saude"], da_saude, "estudo-tecnico", "enviou", "secretaria")
     assert minhas(quem["central"])[da_saude] is True and minhas(quem["saude"])[da_saude] is False
+
+
+def test_a_lista_filtra_conta_ordena_e_divide_em_paginas(quem):
+    for n in range(4):
+        abrir(quem["central"], "saude" if n else "obras")
+    escolher(quem["saude"], abrir(quem["saude"]))
+    lista = lambda **pedido: certo("compra.listar", usuario_id=quem["central"], **pedido)  # noqa: E731
+    tudo = lista()
+    assert (tudo["total"], tudo["todas"], tudo["opcoes"]["secretaria"]) == (5, 5, {"saude": 4, "obras": 1})
+    for campo, opcoes in tudo["opcoes"].items():                                 # o número ao lado da opção é o que a pessoa vê quando a escolhe
+        for valor, quantos in opcoes.items():
+            assert lista(filtro={campo: valor})["total"] == quantos, (campo, valor)
+    r = lista(filtro={"secretaria": "obras", "etapa": "modelo"})
+    assert r["total"] == 1 and r["todas"] == 5 and r["opcoes"]["secretaria"]["saude"] == 3      # a conta de um filtro respeita os outros
+    assert r["compras"][0]["secretaria_slug"] == "obras"
+    referencia = r["compras"][0]["referencia"]
+    assert [c["referencia"] for c in lista(filtro={"busca": referencia.lower()})["compras"]] == [referencia]
+    assert lista(filtro={"busca": "SAÚDE cadeira"})["total"] == lista(filtro={"busca": "saude CADEIRA"})["total"] == 4
+    assert lista(filtro={"busca": "nada disso"}) | {"opcoes": 0} == {"compras": [], "pagina": 1, "por": 25, "total": 0, "todas": 5, "quantas": {"minhas": 0, "outras": 0, "prontas": 0}, "opcoes": 0}
+    paginas = [lista(por=2, pagina=n) for n in (1, 2, 3)]
+    assert [len(p["compras"]) for p in paginas] == [2, 2, 1] and len({c["id"] for p in paginas for c in p["compras"]}) == 5
+    assert [c["id"] for p in paginas for c in p["compras"]] == [c["id"] for c in tudo["compras"]]
+    grupo = lambda r, g: [c["id"] for c in r["compras"] if c["grupo"] == g]  # noqa: E731
+    assert grupo(lista(filtro={"ordem": "antigas"}), "minhas") == grupo(tudo, "minhas")[::-1]
+    assert not chamar("compra.listar", usuario_id=quem["central"], filtro={"outro": "x"})["ok"] and not chamar("compra.listar", usuario_id=quem["central"], filtro={"busca": 1})["ok"]
 
 
 def test_a_limpeza_de_teste_leva_junto_o_que_pende_da_compra(banco, quem, monkeypatch):

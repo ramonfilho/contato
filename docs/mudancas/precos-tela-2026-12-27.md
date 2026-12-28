@@ -18,3 +18,13 @@
 - A mesma empresa conta uma vez por item, com a proposta mais nova. Quem respondeu se escolhe na lista das consultadas, e o nome comparado não olha acento, pontuação nem o tipo
   da sociedade (`pesquisa_de_precos.chave_da_empresa`).
 - O preço do Portal Nacional, que tem número negativo de até 17 algarismos, sai e volta para a conta. O preço de menos de um real aparece com as quatro casas também na planilha.
+- A justificativa cita a fonte verdadeira de cada preço usado: quantos vieram do Tribunal de Contas de Minas Gerais e quantos do Portal Nacional de Contratações Públicas, com o
+  estado de quem comprou. Antes ela dizia Minas Gerais também para o preço de outro estado.
+- A resposta da empresa sai sem trocar de página. Recusada, ou com o sistema fora do ar, o arquivo continua escolhido e o que a pessoa escreveu continua no lugar. O envio que se
+  repete sozinho entra uma vez só.
+- O banco também recusa o que chega fora da vez, e o que chega depois de a pesquisa ser enviada ou fechada (trava_da_pesquisa_de_precos, na migração 0061).
+- A página dos preços não abre mais de novo sozinha. A lista vem inteira na hora, e o preço de cada item entra na linha dele quando fica pronto, sem mexer no item aberto nem no que a pessoa
+  escreve (`trazOsPrecos`, no `compra.js`). O total e o envio só aparecem com todos os preços. O item já conferido não muda quando duas chamadas do preparo andam juntas.
+- Enquanto os preços chegam, o que está debaixo do mouse não sai do lugar, nem quando o item aberto acima dele ganha os preços de dentro. Vale para outro item da lista e para o botão de enviar. O item aberto antes da hora guarda a frase da espera até o que há dentro chegar, e a frase da contagem não anda para o lado.
+- A página da compra tinha um botão apertado, o Preencher do responsável e do prazo, porque o estilo da página dos preços usava uma classe com o mesmo nome. O Chrome do GitHub acusou, e o estilo agora só vale para as partes que mudam na página dos preços.
+- A pergunta que a página dos preços faz sozinha, de 2 em 2 segundos, não entra no aviso de lentidão do lote 29.

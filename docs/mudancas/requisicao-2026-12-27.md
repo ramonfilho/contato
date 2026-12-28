@@ -12,7 +12,7 @@ A compra anda da requisição até o Pronto para publicar, com as três liberaç
 - O cursor já está no primeiro campo quando a página acaba de carregar (contato/tela_estatica/tela.js). Antes ele chegava um instante depois, e num computador ocupado quem entrava só com o teclado perdia a primeira letra do e-mail e era recusado.
 - A compra inteira passa pela pesquisa de preços de verdade (rascunho 438), e o teste dela vale também para serviço, com o prazo de 10 dias úteis na data da disputa.
 - Na requisição, cada botão de copiar fica junto da frase dele, o valor em reais não quebra em duas linhas, e a última etapa diz a hora em que ficou pronta.
-- A página que se troca sozinha (o fim da escrita, os preços prontos e o sistema que voltou) cancelava o link ou o envio em que a pessoa tinha acabado de clicar. Agora a troca espera a vez dela (`trocaSozinha`, em `contato/tela_estatica/tela.js`), e `tests/test_troca_sozinha_no_navegador.py` prova isso nos dois motores.
+- A página que se troca sozinha (o fim da escrita e o sistema que voltou) cancelava o link ou o envio em que a pessoa tinha acabado de clicar. Agora a troca espera a vez dela (`trocaSozinha`, em `contato/tela_estatica/tela.js`), e `tests/test_troca_sozinha_no_navegador.py` prova isso nos dois motores.
 - Toda operação do banco nos testes roda com as permissões do usuário do ar (`tests/usuario_do_ar.py`, igual ao do pacote 458). Nenhuma permissão deste pacote faltava.
 
 O que a conferência de 27/12 devolveu:

@@ -211,7 +211,7 @@ def test_a_tela_anota_a_pagina_lenta_sem_o_texto_da_pessoa(cai, monkeypatch, cap
     assert r["statusCode"] == (503 if cai else 200) and BUSCA in dito and "segredo" not in dito
 
 
-@pytest.mark.parametrize("consulta, anota", [("processo=7", True), ("processo=7&pedaco=1&depois_de=3", False), ("processo=7&prepara=1", False)])
+@pytest.mark.parametrize("consulta, anota", [("processo=7", True), ("processo=7&pedaco=1&depois_de=3", False), ("processo=7&prepara=1", False), ("processo=7&chegaram=1&esperam=2-3", False)])
 def test_o_que_a_pagina_busca_sozinha_nao_conta(consulta, anota, capsys):
     tela._anotar_a_lenta({"rawPath": f"{tela.BASE_PADRAO}/precos", "rawQueryString": consulta, "requestContext": {"http": {"method": "GET"}}}, tela.BASE_PADRAO, 9.0)
     assert ("Pesquisa de preços" in capsys.readouterr().out) is anota

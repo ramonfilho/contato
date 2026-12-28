@@ -4,6 +4,7 @@ Entrada: o telas.txt e mensagens de commit. O que acontece: o teste lê a lista 
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 from pathlib import Path
 
@@ -38,7 +39,7 @@ def test_a_receita_dos_precos_so_procura_dentro_do_item_depois_de_abrir():
 
 @pytest.mark.parametrize("mensagem, quantas, primeira", [
     ("Conserta a busca [telas]", None, "entrar"),
-    ("[telas: usuarios]", 3, "usuários"),
+    ("[telas: usuarios]", 5, "usuários"),
     ("Troca o botão\n\n[telas: Novo Pedido com, BUSCA vazia]", 3, "novo pedido com itens"),
 ])
 def test_a_mensagem_do_commit_escolhe_as_telas_pelo_comeco_do_nome(mensagem, quantas, primeira):
@@ -88,6 +89,32 @@ def _clica_tudo(pagina, html):
     return [a for a in achados if a], len(achados)
 
 
+def test_o_navegador_que_trava_cai_no_prazo_e_a_tela_roda_de_novo(monkeypatch):
+    """27/12/2026: o Chrome parou de responder em duas das seis partes da prova, e cada uma esperou 40 minutos sem dizer nada."""
+    playwright = pytest.importorskip("playwright.sync_api")
+    monkeypatch.setattr(prova, "LIMITE_DA_TELA", 3)
+
+    class Trava(prova.Prova):
+        vezes = 0
+
+        def prova(self, tela):
+            self.vezes += 1
+            try:
+                self.navegador.new_page().evaluate("vez => { while (vez === 1); }", self.vezes)
+            except playwright.Error:
+                self.defeitos.append(f"{tela['nome']} | quebrou")
+    with playwright.sync_playwright() as p:
+        marca = f"--prova-das-telas=teste{os.getpid()}"
+        try:
+            primeiro = prova.abre_navegador(p, "chromium", marca)
+        except playwright.Error as erro:
+            pytest.skip(f"sem o motor do Chrome: {str(erro)[:80]}")
+        presa = Trava(None, primeiro, "chromium", 390, Path("."))
+        prova.prova_a_tela(presa, {"nome": "presa"}, prova.Relogio(marca), lambda: prova.abre_navegador(p, "chromium", marca))
+        assert presa.vezes == 2 and presa.defeitos == [] and presa.navegador is not primeiro and presa.navegador.is_connected()
+        presa.navegador.close()
+
+
 def test_a_pagina_certa_nao_tem_defeito(pagina):
     pagina.set_content(CERTA)
     assert pagina.evaluate(prova.OLHA, "main") == [] and _clica_tudo(pagina, CERTA) == ([], 4)
@@ -112,6 +139,7 @@ def test_o_elemento_que_a_rolagem_da_pagina_levou_volta_para_a_janela(pagina):
     ('<p style="width:700px">Largo demais</p>', "a página rola de lado: "),
     ('<button style="width:40px;overflow:hidden;white-space:nowrap">Um texto comprido</button>', 'texto cortado de lado: button "Um texto comprido"'),
     ('<p style="font-size:11px">Miúdo</p>', 'letra de 11px: p "Miúdo"'),
+    ('<select style="width:90px"><option>Mudou por último</option></select>', 'texto cortado na lista de escolha: "Mudou por último"'),
     ('<div style="position:relative;height:30px"><span>Um</span><span style="position:absolute;left:0">Por cima</span></div>', 'um por cima do outro: span "Um" e span "Por cima"'),
 ])
 def test_o_que_corta_sai_da_janela_ou_fica_por_cima_entra_na_lista(pagina, estrago, comeco):

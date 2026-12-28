@@ -1,6 +1,7 @@
 """A página que se troca sozinha não passa na frente do clique da pessoa, num navegador de verdade e sem janela (27/12/2026).
 
-Três páginas se trocam sem ninguém clicar: a do documento, quando a escrita acaba, a dos preços, quando eles ficam prontos, e a que espera o sistema voltar.
+Duas páginas se trocam sem ninguém clicar: a do documento, quando a escrita acaba, e a que espera o sistema voltar. A dos preços recebe cada preço no lugar dele, sem se trocar
+(tests/test_precos_no_navegador.py).
 Entrada: o site de teste (tests/site_da_compra_apoio.py) e o navegador do Playwright. O motor é escolhido por CONTATO_TESTE_NAVEGADOR.
 O que acontece: o teste prende a resposta que faz a página se trocar, a página nova e a página do clique, e solta cada uma na ordem que quer provar. Assim o clique cai sempre no mesmo instante.
 Saída: a página em que a pessoa clicou. Quando ela desiste do clique, a página se troca depois.
@@ -52,9 +53,9 @@ class Esperando(Pessoa):
         self.presos[nome].pop().continue_()
 
     def responde(self, acabou: bool):
-        """A resposta da pergunta que a página faz sozinha. É a mesma nas três, porque cada uma só lê os campos dela, e a que espera o sistema só olha o código."""
+        """A resposta da pergunta que a página faz sozinha. É a mesma nas duas, porque a que espera o sistema só olha o código."""
         self.saiu("resultado")
-        dados = {"terminou": acabou, "segundos": 1, "ultima": 0, "prontas": 0, "todas": 0, "partes": [], "prontos": 0, "faltam": int(not acabou)}
+        dados = {"terminou": acabou, "segundos": 1, "ultima": 0, "prontas": 0, "todas": 0, "partes": []}
         self.presos["resultado"].pop().fulfill(status=503 if self.aqui == "/plano-anual" and not acabou else 200, content_type="application/json", body=json.dumps(dados))
 
     def meio(self, alvo):
@@ -86,13 +87,6 @@ def _na_escrita(p, monkeypatch):
     p.pg.locator("[data-escrita]").wait_for()
 
 
-def _nos_precos(p, monkeypatch):
-    compra = _compra(p.site, monkeypatch, "pesquisa-de-precos")
-    p.aqui, p.enderecos["resultado"] = "/precos", "prepara=1"
-    p.pg.goto(f"{p.site.raiz}/precos?processo={compra}&de=compras")
-    p.pg.locator("[data-procura-os-precos]").wait_for()
-
-
 def _no_sistema_que_caiu(p, monkeypatch):
     def cai(*_):
         raise RuntimeError("tempo esgotado")
@@ -105,7 +99,7 @@ def _no_sistema_que_caiu(p, monkeypatch):
     p.enderecos["resultado"] = "/plano-anual"
 
 
-PAGINAS = {"a_escrita_que_acabou": _na_escrita, "os_precos_prontos": _nos_precos, "o_sistema_que_voltou": _no_sistema_que_caiu}
+PAGINAS = {"a_escrita_que_acabou": _na_escrita, "o_sistema_que_voltou": _no_sistema_que_caiu}
 
 
 @pytest.fixture(params=PAGINAS)
@@ -126,7 +120,7 @@ def test_o_clique_ganha_do_resultado_que_chega_depois_dele(esperando, oque):
     p.enderecos["clique"] = pedido
     p.pg.mouse.click(*p.meio(alvo))
     p.saiu("clique")
-    if p.pediu("resultado", 4_500):       # o motor do Safari só deixa sair a pergunta dos preços. As outras duas ele corta sozinho enquanto a página do clique não chega
+    if p.pediu("resultado", 4_500):       # no motor do Safari ela pode nem sair: ele corta as perguntas enquanto a página do clique não chega
         p.responde(acabou=True)
     p.pg.wait_for_timeout(1_000)          # tempo de sobra para a página se trocar
     p.solta("clique")
@@ -160,5 +154,5 @@ def test_a_pagina_se_troca_depois_quando_a_pessoa_desiste_do_clique(esperando):
     if p.pediu("resultado", 15_000 if not p.presos["troca"] else 20):
         p.responde(acabou=True)
     p.solta("troca")
-    playwright.expect(p.pg.locator("[data-procura-os-precos], [data-volta]")).to_have_count(0)
+    playwright.expect(p.pg.locator("[data-volta]")).to_have_count(0)
     assert re.search(p.aqui, p.pg.url)

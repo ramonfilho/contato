@@ -430,14 +430,37 @@ def test_sem_internet_a_faixa_diz_e_o_envio_sai_sozinho_quando_ela_volta(pessoa,
 
 
 def test_o_cursor_ja_esta_no_primeiro_campo_quando_a_pagina_acaba_de_carregar(casa, navegador):  # noqa: F811
-    """27/12/2026: o cursor chegava um instante depois, e num computador ocupado a primeira letra do e-mail se perdia ("entral@"), e a entrada era recusada."""
+    """27/12/2026: o cursor chegava um instante depois, e num computador ocupado a primeira letra do e-mail se perdia ("entral@"), e a entrada era recusada.
+
+    A conta é feita antes de qualquer outra tarefa do navegador: o cursor que esperar um instante, como o do setTimeout, chega depois dela em qualquer computador."""
     p = Pessoa(casa, navegador)
-    p.ctx.add_init_script("addEventListener('load', () => { window.noFim = document.activeElement.id || document.activeElement.tagName; })")
+    p.ctx.add_init_script("document.addEventListener('ui:pronto', () => queueMicrotask(() => { window.naHora = document.activeElement.id || document.activeElement.tagName; }))")
     p.abrir("/pedido")
-    assert p.pg.evaluate("window.noFim") == "pd-secretaria-campo"
+    assert p.pg.evaluate("window.naHora") == "pd-secretaria-campo"
     p.ctx.clear_cookies()
     p.abrir("/entrar")
-    assert p.pg.evaluate("window.noFim") == "email"
+    assert p.pg.evaluate("window.naHora") == "email"
+    chega = """async forma => { document.activeElement.blur(); document.querySelector('main').insertAdjacentHTML('beforeend', forma);
+      for (let i = 0; i < 9; i++) await null; return document.activeElement.id; }"""
+    # o formulário que chega depois: pula o campo desligado e o só de leitura, e o que traz erro do servidor fica com o cursor no erro
+    assert p.pg.evaluate(chega, '<form data-ui-primeiro-campo><input id="a1" disabled><input id="a2" readonly><fieldset disabled><input id="a3"></fieldset><input id="a4"></form>') == "a4"
+    assert p.pg.evaluate(chega, '<form data-ui-primeiro-campo><label for="b1">A</label><input id="b1"><label for="b2">B</label><input id="b2" data-ui-erro="Escreva o nome."></form>') == "b2"
+
+
+@pytest.mark.parametrize("tipo", ["certo", "erro"])      # o que some sozinho, no pé da janela, e a faixa que fica no alto da página
+def test_fechar_o_aviso_pelo_teclado_devolve_o_cursor_ao_lugar(casa, navegador, tipo):  # noqa: F811
+    """27/12/2026: o cursor sumia com o aviso, e quem não usa o mouse recomeçava do alto da página."""
+    p = Pessoa(casa, navegador)
+    p.abrir("/pedido")
+    for antes, depois in (("#t_1", "t_1"), (None, "conteudo")):
+        p.pg.evaluate("tipo => { document.activeElement.blur(); UI.aviso('Gravado.', { tipo, tempo: 60000 }); }", tipo)
+        if antes:
+            p.pg.locator(antes).focus()
+        fechar = p.pg.locator("main .ui-faixa .ui-fecha, .ui-aviso .ui-fecha").first
+        fechar.focus()
+        p.pg.keyboard.press("Enter")
+        expect(fechar).to_have_count(0)
+        assert p.pg.evaluate("document.activeElement.id") == depois
 
 
 def test_da_entrada_ao_pedido_aberto_so_com_o_teclado(casa, navegador, con):  # noqa: F811
@@ -514,6 +537,9 @@ def test_sair_do_campo_da_secretaria_nao_move_o_botao_e_o_primeiro_clique_chega(
         return round(c["x"] + c["width"] / 2), round(c["y"] + c["height"] / 2)
     antes = meio()
     p.pg.keyboard.type("previdencia")
+    if p.pg.evaluate("([x, y]) => !!document.elementFromPoint(x, y).closest('[role=listbox], [role=option]')", list(antes)):
+        painel.get_by_role("option").click()      # a lista aberta fica na frente do botão: a pessoa escolhe a secretaria com o mouse e vai ao botão
+        antes = meio()
     p.pg.mouse.move(*antes)
     p.pg.evaluate("document.addEventListener('click', e => sessionStorage.setItem('clicou', e.target.closest('button') ? 'no botão' : 'fora'), true)")
     p.pg.mouse.down()
@@ -562,3 +588,27 @@ def test_nada_foge_do_padrao_nem_corta_com_a_letra_a_200_por_cento(pessoa):
         pessoa.pg.wait_for_timeout(100)
         assert pessoa.pg.evaluate(LARGO) == [], rota
         assert pessoa.pg.evaluate("parseFloat(getComputedStyle(document.querySelector('main p')).fontSize)") >= 28, rota      # a letra segue o tamanho escolhido no navegador
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_os_comportamentos_valem_na_pagina_da_compra(casa, navegador, largura):  # noqa: F811
+    """O botão que responde na hora, o envio único, o aviso do que foi gravado, a queda que devolve o texto e a volta para a lista, na página que é a casa da compra."""
+    p = Pessoa(casa, navegador, viewport={"width": largura, "height": 800})
+    pg, dono = p.pg, casa.fonte.entrar("central@teste.invalid", CHAVE)["usuario"]["id"]
+    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
+    p.abrir("/compras")
+    pg.locator(f"a[href*='processo={compra}']").first.click()
+    pg.wait_for_url("**/compra?*")
+    casa.demora = 0.8
+    pg.fill("#c-sei", "2026.0001")
+    p.anota("#campos-sei button")
+    p.clicar("#campos-sei button", 5)
+    expect(pg.locator(".ui-aviso")).to_contain_text("Gravado")
+    casa.demora = 0.0
+    escrito, desligado, cor, roda, _ = p.anotado()
+    assert desligado == "true" and roda and cor == CINZA, (escrito, desligado, cor, roda)
+    assert casa.quantos("POST", "/compra", processo_no_sei="2026.0001") == 1
+    assert pg.evaluate("UI.conferir()") == [] and pg.evaluate(LARGO) == []
+    pg.locator("a[data-ui-voltar]", has_text="Compras").first.click()
+    pg.wait_for_url("**/compras*")
+    assert p.erros == []

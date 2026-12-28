@@ -50,11 +50,11 @@ def um_item(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int)
     return {**item, "consultadas": _do_item(linhas, item["cotacoes"])}
 
 
-def pesquisa(con: db.Conexao, usuario_id: int, processo_id: int, so_item: int | None = None) -> dict[str, Any] | None:
+def pesquisa(con: db.Conexao, usuario_id: int, processo_id: int, so_item: int | None = None, procura: bool = True) -> dict[str, Any] | None:
     """A pesquisa de preços como pesquisa_de_precos.ler devolve, com `consultadas` em cada item: [{id, empresa, cnpj, pedido_em, respondeu_em}].
     Com `so_item`, só esse item vem com as listas de dentro dele, e com 0 é o primeiro que falta resolver. Os outros vêm só com o que a lista da página mostra, porque
-    50 itens com 60 preços cada um passam de 3 MB."""
-    inteira = pesquisa_de_precos.ler(con, usuario_id, processo_id)
+    50 itens com 60 preços cada um passam de 3 MB. Com `procura` falso, o item que ninguém pesquisou continua sem preço."""
+    inteira = pesquisa_de_precos.ler(con, usuario_id, processo_id, procura)
     if inteira is None:
         return None
     por_item: dict[int, list[dict]] = {}
