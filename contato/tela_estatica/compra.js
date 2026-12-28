@@ -414,6 +414,7 @@
     muda();
     if (!guia.isConnected) guia = oQueDiz(parte, dizia) || (antes = antesDaParte, parte);
     volta();
+    Promise.resolve().then(function () { Promise.resolve().then(volta); });
     requestAnimationFrame(volta);      // o que chegou ainda monta as tabelas e os campos dele, e a janela só é pintada depois disto
     return true;
   }

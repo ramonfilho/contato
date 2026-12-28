@@ -107,9 +107,9 @@ def test_duas_prefeituras_no_mesmo_banco_nao_dividem_a_resposta_do_mesmo_texto(c
     assert executar("pedido.encaixar", textos=["resma"])["encaixes"][0]["texto"] == "resma"      # a tela velha, que não diz a pessoa, segue com a busca
 
 
-def _linha(fonte, secretaria, acao, texto):  # noqa: F811
+def _linha(fonte, secretaria, acao, texto, **mais):  # noqa: F811
     sessao = sessao_de(fonte, secretaria)
-    return tratar(fonte, "/pedido", "POST", {"token": tok(sessao), "acao": acao, "n": "1", "t": texto}, sessao=sessao)
+    return tratar(fonte, "/pedido", "POST", {"token": tok(sessao), "acao": acao, "n": "1", "t": texto, **mais}, sessao=sessao)
 
 
 def test_o_texto_ja_pensado_vem_na_primeira_consulta_e_nenhuma_secretaria_paga_de_novo(fonte, monkeypatch):  # noqa: F811
@@ -123,6 +123,11 @@ def test_o_texto_ja_pensado_vem_na_primeira_consulta_e_nenhuma_secretaria_paga_d
     for escrita in ("papel sulfite", "PAPÉIS  SULFITES"):
         pagina = _linha(fonte, "educacao", "linha", escrita)["body"]
         assert '<option value="material:1003" selected>' in pagina and "data-a-vista" in pagina and _linha(fonte, "educacao", "escolher", escrita)["statusCode"] == 204
+    # a linha que ficou com o item escolhido para outro texto recebe o guardado, e o do código, para virar sugestão. A que não acha nada volta sem item
+    for escrita, item in (("PAPÉIS  SULFITES", 'value="material:1003" selected'), ("1003", 'value="material:1003" selected'), ("999999", 'name="i_1" value="nenhum"')):
+        trouxe = _linha(fonte, "educacao", "escolher", escrita, trouxe="1")
+        assert trouxe["statusCode"] == 200 and item in trouxe["body"] and pagas == ["papel sulfite"], escrita
+    assert _linha(fonte, "educacao", "escolher", "1003")["statusCode"] == 204
     monkeypatch.setenv(tela.TRES_OPCOES_A_VISTA, "nao")
     assert "data-a-vista" not in _linha(fonte, "educacao", "linha", "papel sulfite")["body"] and pagas == ["papel sulfite"]
 

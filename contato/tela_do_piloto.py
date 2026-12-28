@@ -518,7 +518,9 @@ def fonte_direta(con: Any) -> Fonte:
     from contato.acesso_do_piloto import AcessoNegado
     from contato.lambdas import compras_banco  # as operações acesso.* moram na função do banco do piloto
 
-    uma_por_vez = threading.Lock()      # no ar cada chamada tem a conexão dela. Aqui a conexão é uma só, e duas operações juntas misturariam as transações
+    # No ar cada chamada tem a conexão dela. Aqui a conexão é uma só, e duas operações juntas misturariam as transações. Quem já está numa operação pode chamar outra: com a trava
+    # comum ela esperaria por si mesma para sempre (28/12/2026)
+    uma_por_vez = threading.RLock()
 
     def chamar(op: str, argumentos: dict, leitura_s: float | None = None) -> Any:
         try:
@@ -1237,7 +1239,7 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         n, texto = campos.get("n", ""), escrito("t")
         if not re.fullmatch(r"[1-9]\d{0,2}", n) or int(n) > visual.LINHAS_DO_PEDIDO or not texto:
             return _resposta(400, "")
-        linha = _escolher_pelo_modelo(fonte, usuario_id, texto)
+        linha = _escolher_pelo_modelo(fonte, usuario_id, texto, trouxe=campos.get("trouxe") == "1")
         if not linha:
             return _resposta(204, "")
         return _resposta(200, visual.item_da_linha(int(n), linha))
@@ -1307,19 +1309,29 @@ def _procurar(fonte: Fonte, usuario_id: int, textos: list[str]) -> dict[str, dic
 TRES_OPCOES_A_VISTA = "PEDIDO_TRES_OPCOES"      # ligadas pela Decisão 319 (Ramon, 27/12/2026, às 18:00: "Sim, três opções"). O valor "nao" desliga sem publicar de novo
 
 
-def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str) -> dict | None:
+def _linha_nova(fonte: Fonte, usuario_id: int, texto: str) -> dict:
+    """A linha como este texto a abriria num pedido novo, com o item guardado ou o da busca selecionado."""
+    linha = {"n": 0, "texto": texto, "busca": "", "procura": "", "item": "", "aplicada": ""}
+    _encaixar(fonte, usuario_id, [linha])
+    return linha
+
+
+def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, trouxe: bool = False) -> dict | None:
     """A linha com o item que o modelo escolheu selecionado, os outros dele e depois os da busca, sem repetir. None quando falta a chave, o modelo ou o banco:
-    a pessoa segue com a sugestão da busca, que já está na tela. O mesmo texto nunca paga duas vezes: o que já tem item guardado veio com ele na consulta da linha, e aqui também é None."""
+    a pessoa segue com a sugestão da busca, que já está na tela. O mesmo texto nunca paga duas vezes: o que já tem item guardado veio com ele na consulta da linha, e aqui também é None.
+    `trouxe` diz que a linha ficou com o item que a pessoa escolheu para outro texto. A consulta manteve esse item, e o que já se sabe do texto novo sai por aqui, para virar sugestão."""
     from contato import escolha_do_item, item_ja_escolhido
     from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
-    if not parametro or texto.strip().isdigit():      # só dígitos é o código do item, e a busca já o acha
+    if not parametro:
         return None
-    inicio = time.perf_counter()
+    inicio, ja_se_sabe = time.perf_counter(), texto.strip().isdigit()      # só dígitos é o código do item, e a busca já o acha
     try:
-        if fonte.item_guardado(usuario_id, texto):
+        if not ja_se_sabe and fonte.item_guardado(usuario_id, texto):
             print(para_o_log(json.dumps({"evento": "item-escolhido", "por": "guardado", "custo": 0})))
-            return None
+            ja_se_sabe = True
+        if ja_se_sabe:
+            return _linha_nova(fonte, usuario_id, texto) if trouxe else None
         chave, prazo_s = juiz.chave_do_parametro(parametro), escolha_do_item.PRAZO_S - (time.perf_counter() - inicio)
         escolha = escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes), chave, prazo_s=prazo_s,
                                           medidas=lambda rotulo, codigos: fonte.medidas(texto, rotulo, codigos))

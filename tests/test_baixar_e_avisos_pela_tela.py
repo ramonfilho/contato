@@ -133,6 +133,19 @@ def test_tres_compras_com_prazos_diferentes_avisam_uma_vez_cada_no_primeiro_dia_
     assert avisadas == {"saude": {"12/01/2027": [13, 14, 15, 16, 17, 18, 19], "15/01/2027": list(range(18, 25)), "16/01/2027": list(range(19, 25))}, "central": {}}
 
 
+@pytest.mark.parametrize("data", ["", "amanhã", "2027-01-04"], ids=["vazia", "texto", "sem a hora"])
+def test_a_compra_com_a_data_errada_no_banco_abre_em_todas_as_paginas_dela(site, quem, banco, data):  # noqa: F811
+    """A coluna da data aceita qualquer texto. A compra que ficar assim aparece sem o tempo, e não derruba a lista de quem a vê (28/12/2026)."""
+    compra, outra = abrir(quem["saude"]), abrir(quem["saude"])
+    banco.execute("UPDATE processo SET criado_em = %s WHERE id = %s", (data, compra))
+    lista, sem_data = site.pagina("saude", "/compras"), data != "2027-01-04"
+    assert lista.count("Está com você. ") == sem_data and lista.count("Está com você desde hoje. ") >= 1 and f"processo={outra}" in lista
+    assert ("Aberta em data não registrada por " in site.pagina("saude", "/compra", f"processo={compra}")) == sem_data
+    assert ("a data em que o pedido foi aberto" in site.pagina("saude", "/documento", f"processo={compra}&tipo=pedido")) == sem_data
+    assert site.abre("saude", "/completar", f"processo={compra}")["statusCode"] == 200
+    assert site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=pedido")["statusCode"] == 200
+
+
 @pytest.mark.parametrize(("de_quem_e_a_vez", "etapa", "chamada", "esta_com", "falta"), [
     ("secretaria", "pesquisa-de-precos", "saude", "a secretaria", "Falta conferir os preços e enviar."),
     ("setor de compras", "pesquisa-de-precos", "central", "o setor de compras", "Falta conferir os preços e fechar o valor da compra."),

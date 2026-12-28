@@ -16,7 +16,6 @@ import json
 import os
 import re
 import sys
-from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -24,6 +23,7 @@ from contato import etapas_da_compra as etapas
 from contato import nuvem
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
+from contato.avisos_da_compra import dia as dia_gravado
 from contato.documento_em_pdf import blocos
 from contato.porta_do_cpf import para_o_log
 from contato.tela_visual import _e, icone
@@ -364,8 +364,10 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
               for i in compra["itens"]]
     modelo = "O modelo ainda não foi escolhido." if m is None else "A compra segue sem modelo." if m["origem"] == "sem_modelo" else f'{m["objeto"]}\n{m["orgao"]}'
     comum = {"estado": "pronta", "avisos": [], "exigencias": [], "por": "sistema", "quem": "", "gravada_em": p["criado_em"], "id": 0}
+    aberto = dia_gravado(p["criado_em"])
+    quando = f'{visual.data_br(aberto)}, às {p["criado_em"][11:16]}' if aberto else "[FALTA: a data em que o pedido foi aberto]"
     return [{**comum, "ordem": 1, "titulo": "Quem pede", "texto": "Documento de formalização da demanda, com o que pede o artigo 7 do Decreto Municipal 1.316/2024.\n\n"
-             f'{p["secretaria"]}\n\nResponsável: {cp.texto_da_pessoa(compra["pessoas"].get(str(p["aberto_por"])))}\n\nPedido {p["referencia"]}, aberto em {visual.data_br(date.fromisoformat(p["criado_em"][:10]))}, às {p["criado_em"][11:16]}, por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
+             f'{p["secretaria"]}\n\nResponsável: {cp.texto_da_pessoa(compra["pessoas"].get(str(p["aberto_por"])))}\n\nPedido {p["referencia"]}, aberto em {quando}, por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
             {**comum, "ordem": 2, "titulo": "Por que a secretaria precisa", "texto": (motivo["motivo"] if motivo else "") + falta, "quadros": []},
             {**comum, "ordem": 3, "titulo": "O que foi pedido", "texto": "", "quadros": [{"titulo": "Itens do pedido", "cabeca": ["Item", "Quantidade", "Unidade", "Catálogo Federal"], "linhas": linhas}]},
             {**comum, "ordem": 4, "titulo": "Quanto deve custar", "texto": valor, "quadros": []},

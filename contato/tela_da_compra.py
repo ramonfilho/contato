@@ -68,8 +68,11 @@ def dia_falado(iso: str) -> str:
 
 
 def quando(iso: str) -> str:
-    """hoje, às 10:12."""
-    return f"{dia_falado(iso)}, às {iso[11:16]}"
+    """hoje, às 10:12. Quando a data falta ou não é uma data, a página abre do mesmo jeito, e a frase diz que ela falta."""
+    try:
+        return f"{dia_falado(iso)}, às {iso[11:16]}"
+    except (TypeError, ValueError):
+        return "em data não registrada"
 
 
 def tempo_falado(segundos: int) -> str:
@@ -155,10 +158,10 @@ def nome_da_vez(compra: dict, situacao: dict) -> str:
 def com_quem(compra: dict, quem: dict, situacao: dict) -> str:
     if situacao["momento"] == "pronto":
         return ""
-    n = avisos.dias(avisos.vez_desde(compra))
+    desde = avisos.vez_desde(compra)
     if etapas.e_a_vez_de(quem, compra, situacao):
-        return "Está com você" + (f" {avisos.ha(n)}" if n else "")
-    return f"Está com {nome_da_vez(compra, situacao)} {avisos.ha(n)}"             # quem só acompanha lê sempre desde quando
+        return "Está com você" + (avisos.tempo(desde) if avisos.dias(desde) else "")
+    return f"Está com {nome_da_vez(compra, situacao)}{avisos.tempo(desde)}"             # quem só acompanha lê sempre desde quando
 
 
 def do_prazo(prazo: str | None, situacao: dict) -> str:
@@ -252,11 +255,12 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
     rotulos = {"responsavel": "Responsável", "prazo": "Prazo", "processo_no_sei": "Número do processo no SEI", "numero_do_edital": "Número do edital", "numero_do_processo": "Número do processo",
                "numero_do_pregao": "Número do pregão", "pregoeiro": "Pregoeiro", "dia_da_disputa": "Dia da disputa"}
     for c in compra["campos_gravados"]:
-        valor = visual.data_br(date.fromisoformat(c["valor"])) if c["campo"] in ("prazo", "dia_da_disputa") and c["valor"] else c["valor"] or "apagado"
+        dia = avisos.dia(c["valor"]) if c["campo"] in ("prazo", "dia_da_disputa") else None
+        valor = visual.data_br(dia) if dia else c["valor"] or "apagado"
         onde = f' da etapa {etapas.NOMES[c["etapa"]]}' if c["campo"] in ("responsavel", "prazo") else ""
         saida.append({"em": c["gravado_em"], "oque": f'{rotulos.get(c["campo"], c["campo"])}{onde}: {valor}', "quem": quem_fez(compra, c["usuario_id"])})
     # na mesma hora, o que veio depois no caminho fica em cima
-    return [x for _, x in sorted(enumerate(saida), key=lambda par: (par[1]["em"], par[0]), reverse=True)]
+    return [x for _, x in sorted(enumerate(saida), key=lambda par: (par[1]["em"] or "", par[0]), reverse=True)]
 
 
 def formulario_de_devolver(base: str, cascata: dict, compra: dict, *, rota: str, de: str, por: str, aberto: bool, para_quem: str, **campos: Any) -> str:
@@ -287,7 +291,7 @@ def com_quem_na_lista(c: dict) -> str:
 def _linha_da_compra(c: dict, base: str, central: bool) -> str:
     s = c["situacao"]
     mini = "".join(f'<i class="{"feita" if n < s["numero"] or s["momento"] == "pronto" else "agora" if n == s["numero"] else ""}"></i>' for n in range(1, 10))
-    esta = f'{_e(com_quem_na_lista(c))} {avisos.ha(avisos.dias(c["vez_desde"]))}' if c["grupo"] != "prontas" else f'Pronta desde {quando(c["desde"])}'
+    esta = f'{_e(com_quem_na_lista(c))}{avisos.tempo(c["vez_desde"])}' if c["grupo"] != "prontas" else f'Pronta desde {quando(c["desde"])}' if avisos.dia(c["desde"]) else "Pronta"
     minha = c["grupo"] == "minhas"
     passou = ' <strong class="passou">Passou do prazo.</strong>' if minha and avisos.atraso(c["prazo"]) else ""      # o dia e a etapa já estão no aviso do alto, e a frase inteira não se repete
     return (f'<li class="linha-compra{" minha" if minha else ""}"><div class="nome"><strong>{_e(c["titulo"])}</strong><span>{_e(c["referencia"])}{" · " + _e(c["secretaria"]) if central else ""}</span></div>'
@@ -426,9 +430,10 @@ def _quadro_das_etapas(base: str, cascata: dict, compra: dict, s: dict, preenche
         if da_vez:
             dono = "Você" if minha else nome_da_vez(compra, s)
             dono = dono[0].upper() + dono[1:]
-        prazo = campos.get("prazo", "")
+        dia_do_prazo = avisos.dia(campos.get("prazo"))      # o que está gravado e não é um dia não vira prazo
+        prazo = dia_do_prazo.isoformat() if dia_do_prazo else ""
         atrasado = da_vez and minha and avisos.atraso(prazo)
-        dito = f'{visual.data_br(date.fromisoformat(prazo))}{" (passou)" if atrasado else ""}' if prazo else ""
+        dito = f'{visual.data_br(dia_do_prazo)}{" (passou)" if atrasado else ""}' if dia_do_prazo else ""
         aberto = preenchendo == slug
         # a etapa que já acabou não tem mais o que preencher, e o nome que está no documento aprovado não muda: o servidor recusa os dois (compra_em_andamento.anotar)
         fixo = "responsavel" in etapas.o_que_ja_nao_muda(compra, slug)

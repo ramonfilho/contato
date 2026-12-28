@@ -8,6 +8,7 @@ import pytest
 
 from contato import avisos_da_compra as avisos
 from contato import tela_da_compra as tc
+from contato import tela_do_documento as td
 from tests.test_documento_em_pdf import compra
 
 HOJE = date(2027, 1, 20)
@@ -96,3 +97,51 @@ def test_a_faixa_do_alto_da_compra_diz_os_dias_e_o_prazo_que_passou():
     assert "Está com a secretaria há 16 dias. " in le("central") and "prazo" not in le("central")
     c["andamentos"], c["movimentos"], c["processo"]["criado_em"] = [], [], "2027-01-20T08:00:00-03:00"
     assert "Está com você. " in le("secretaria") and "Está com a secretaria desde hoje. " in le("central")
+
+
+SEM_DATA = pytest.mark.parametrize("data", [None, "", "amanhã", "2027-13-45T08:00:00-03:00"], ids=["nula", "vazia", "texto", "dia que não existe"])
+
+
+@SEM_DATA
+def test_a_lista_abre_com_a_compra_sem_data_e_nao_inventa_tempo_nem_prazo(data):
+    """28/12/2026: uma compra sem data derrubava a página inteira. Ela fica na lista sem o tempo, e as outras continuam com o delas."""
+    dela, volta, pronta, de_fora = (linha(n, grupo, 0, momento=momento) | {"vez_desde": data, "desde": data, "prazo": data}
+                                    for n, grupo, momento in ((1, "minhas", "conferir"), (2, "minhas", "corrigir"), (3, "prontas", "pronto"), (4, "outras", "conferir")))
+    texto = sem_marcas(pagina([dela, volta, pronta, de_fora]))
+    assert not re.search(r"há \d|desde|prazo", texto.split("Filtrar as compras")[0]) and "Passou do prazo" not in texto
+    assert texto.count("Está com você.") == 3 and "Está com a secretaria. Falta conferir" in texto and "Pronta. Falta" in texto      # a devolvida também está no aviso do alto
+    com_data = sem_marcas(pagina([dela, volta, linha(5, "minhas", 9), linha(6, "minhas", 3, prazo_ha=2)]))
+    assert "Outras 2 compras esperam por você. A mais antiga é Compra 5, que está com você há 9 dias." in com_data
+    assert "O prazo da etapa Preços era 18/01/2027 e passou há 2 dias." in com_data
+
+
+@SEM_DATA
+def test_a_pagina_da_compra_abre_sem_data_e_diz_que_ela_falta(data):
+    c = compra(estudo_tecnico="pronto") | {"campos_gravados": [{"campo": "prazo", "etapa": "estudo-tecnico", "valor": data, "usuario_id": 7, "gravado_em": data}]}
+    c["campos"]["estudo-tecnico"]["prazo"], c["processo"]["criado_em"], c["processo"]["aberta_pelo_central"] = data, data, False
+    c["documentos"]["estudo_tecnico"]["comecou_em"], c["documentos"]["estudo_tecnico"]["usuario_id"] = "2027-01-04T08:15:00-03:00", 7
+    c["itens"][0]["tipo"] = "material"
+    for papel, esta in (("secretaria", "Está com você. "), ("central", "Está com a secretaria. ")):
+        texto = sem_marcas(tc.pagina(base="", cascata={"token": "t", "usuario": {"id": 7, "papel": papel, "secretaria_id": 1, "nome": "Ana"}}, compra=c, consulta={}))
+        assert esta in texto and "Aberta em data não registrada por Ana Beatriz Moura" in texto and "(passou)" not in texto and "O prazo da etapa" not in texto
+
+
+@SEM_DATA
+def test_a_vez_de_quem_esta_com_a_compra_sem_a_data_do_ultimo_envio_nao_usa_a_data_de_antes(data):
+    """O envio sem data pode ser o último. Contar do dia em que a compra foi aberta diria um tempo que não é o dela."""
+    c = compra(andamentos=(("estudo-tecnico", "devolveu", "compras"),))
+    assert avisos.vez_desde(c) == "2027-01-04T08:30:00-03:00"
+    c["andamentos"][0]["feito_em"] = data
+    assert avisos.vez_desde(c) is None and avisos.dias(data) is None and avisos.tempo(data) == "" and avisos.atraso(data) == 0 and avisos.do_prazo(data, "Preços") == ""
+
+
+@SEM_DATA
+def test_o_documento_do_pedido_sem_data_marca_o_que_falta(data):
+    c = compra()
+    assert "aberto em 04/01/2027, às 08:00, por " in td._do_pedido(c)[0]["texto"]
+    c["processo"]["criado_em"] = data
+    assert "aberto em [FALTA: a data em que o pedido foi aberto], por " in td._do_pedido(c)[0]["texto"]
+
+
+def test_o_prazo_que_ainda_nao_chegou_nao_avisa_nem_no_ultimo_dia_que_o_calendario_tem():
+    assert avisos.atraso("9999-12-31") == 0 and avisos.dia("9999-12-31") == date(9999, 12, 31) and avisos.dia("0001-01-01T00:00:00+00:00") is None

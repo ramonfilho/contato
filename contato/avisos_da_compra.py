@@ -20,17 +20,42 @@ def hoje() -> date:
     return datetime.now(FUSO).date()
 
 
-def vez_desde(compra: dict[str, Any]) -> str:
-    """Quando a compra chegou a quem está com ela agora: o último envio, aprovação ou devolução. O sistema escrever um documento não muda isso, nem a escolha do modelo."""
-    return max([compra["processo"]["criado_em"], *(m["feito_em"] for m in compra["movimentos"]), *(a["feito_em"] for a in compra["andamentos"])])
+def instante(escrito: Any) -> datetime | None:
+    """A data e a hora que estão gravadas, no relógio de Brasília. None quando faltam ou o que está gravado não é uma data: a página abre do mesmo jeito, e nenhum tempo nem prazo é
+    inventado (28/12/2026)."""
+    try:
+        lido = datetime.fromisoformat(escrito)
+        return lido.astimezone(FUSO) if lido.tzinfo else lido.replace(tzinfo=FUSO)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
-def dias(desde: str) -> int:
-    return max(0, (hoje() - datetime.fromisoformat(desde).astimezone(FUSO).date()).days)
+def dia(escrito: Any) -> date | None:
+    lido = instante(escrito)
+    return lido.date() if lido else None
+
+
+def vez_desde(compra: dict[str, Any]) -> str | None:
+    """Quando a compra chegou a quem está com ela agora: o último envio, aprovação ou devolução. O sistema escrever um documento não muda isso, nem a escolha do modelo.
+    None quando falta a data de um deles, porque o que está sem data pode ser o último."""
+    datas = [compra["processo"]["criado_em"], *(m["feito_em"] for m in compra["movimentos"]), *(a["feito_em"] for a in compra["andamentos"])]
+    return max(datas) if all(map(dia, datas)) else None
+
+
+def dias(desde: Any) -> int | None:
+    """Há quantos dias, ou None quando a data falta."""
+    chegou = dia(desde)
+    return max(0, (hoje() - chegou).days) if chegou else None
 
 
 def ha(n: int) -> str:
     return "desde hoje" if n == 0 else "há 1 dia" if n == 1 else f"há {n} dias"
+
+
+def tempo(desde: Any) -> str:
+    """O tempo no fim da frase, com o espaço da frente ("Está com você" + " há 3 dias"). Sem a data, a frase segue sem ele."""
+    n = dias(desde)
+    return "" if n is None else f" {ha(n)}"
 
 
 def dia_util(dia: date) -> date:
@@ -40,13 +65,14 @@ def dia_util(dia: date) -> date:
     return dia
 
 
-def dia_do_aviso(prazo: str) -> date:
-    return dia_util(dia_util(date.fromisoformat(prazo)) + timedelta(days=1))
+def dia_do_aviso(prazo: date) -> date:
+    return dia_util(dia_util(prazo) + timedelta(days=1))
 
 
-def atraso(prazo: str | None) -> int:
-    """Quantos dias passaram do prazo que a pessoa anotou. Zero quando não há prazo, e até a véspera do dia do aviso."""
-    return (hoje() - date.fromisoformat(prazo)).days if prazo and hoje() >= dia_do_aviso(prazo) else 0
+def atraso(prazo: Any) -> int:
+    """Quantos dias passaram do prazo que a pessoa anotou. Zero quando não há prazo ou o que está anotado não é um dia, e até a véspera do dia do aviso."""
+    era = dia(prazo)
+    return (hoje() - era).days if era and era < hoje() and hoje() >= dia_do_aviso(era) else 0
 
 
 def com_ponto(texto: str) -> str:
@@ -55,10 +81,15 @@ def com_ponto(texto: str) -> str:
     return texto if texto[-1:] in ".!?" else f"{texto}."
 
 
-def do_prazo(prazo: str | None, nome_da_etapa: str) -> str:
+def do_prazo(prazo: Any, nome_da_etapa: str) -> str:
     if not (passou := atraso(prazo)):
         return ""
-    return f'O prazo da etapa {nome_da_etapa} era {date.fromisoformat(prazo or "").strftime("%d/%m/%Y")} e passou {ha(passou)}.'
+    return f"O prazo da etapa {nome_da_etapa} era {dia(prazo):%d/%m/%Y} e passou {ha(passou)}."
+
+
+def _a_mais_antiga_na_frente(c: dict[str, Any]) -> tuple[bool, str]:
+    """A compra que está sem a data vai para o fim."""
+    return dia(c["vez_desde"]) is None, c["vez_desde"] or ""
 
 
 def da_lista(compras: list[dict[str, Any]]) -> dict[str, Any]:
@@ -67,9 +98,9 @@ def da_lista(compras: list[dict[str, Any]]) -> dict[str, Any]:
     A que já tem o aviso dela não entra na espera, e a mesma compra não é avisada duas vezes. `outras` diz que há aviso de alguma que espera por ela."""
     com_ela = [c for c in compras if c["grupo"] == "minhas"]
     voltou = lambda c: c["situacao"]["momento"] == "corrigir"
-    avisos = sorted((c for c in com_ela if voltou(c) or atraso(c["prazo"])), key=lambda c: (not voltou(c), -atraso(c["prazo"]), c["vez_desde"]))
+    avisos = sorted((c for c in com_ela if voltou(c) or atraso(c["prazo"])), key=lambda c: (not voltou(c), -atraso(c["prazo"]), _a_mais_antiga_na_frente(c)))
     avisadas = {c["id"] for c in avisos}
-    minhas = sorted((c for c in com_ela if c["id"] not in avisadas), key=lambda c: c["vez_desde"])
+    minhas = sorted((c for c in com_ela if c["id"] not in avisadas), key=_a_mais_antiga_na_frente)
     return {"avisos": avisos, "espera": {"quantas": len(minhas), "outras": bool(avisadas), "mais_antiga": minhas[0]} if minhas else None}
 
 
@@ -78,7 +109,7 @@ def bloco(avisos: list[dict[str, Any]], espera: dict[str, Any] | None, *, abre: 
     def linha(c: dict[str, Any]) -> str:
         s, voltou = c["situacao"], c["situacao"]["momento"] == "corrigir"
         selo = etiqueta("erro", "back", "Devolvido") if voltou else etiqueta("erro", "clock", "Passou do prazo")
-        frases = [s["falta"] if voltou else "", f'Está com você {ha(dias(c["vez_desde"]))}.', f'Motivo: {com_ponto(s["motivo"])}' if voltou and s["motivo"] else "", do_prazo(c["prazo"], s["nome"])]
+        frases = [s["falta"] if voltou else "", f'Está com você{tempo(c["vez_desde"])}.', f'Motivo: {com_ponto(s["motivo"])}' if voltou and s["motivo"] else "", do_prazo(c["prazo"], s["nome"])]
         return (f'<li><div><p class="de-que">{selo} <strong>{e(c["titulo"])}</strong></p><p>{e(" ".join(f for f in frases if f))}</p></div>'
                 f'<a class="br-button secondary small" href="{abre(c["id"])}" aria-label="Abrir a compra {e(c["titulo"])}">Abrir</a></li>')
     antiga = ""

@@ -349,22 +349,25 @@
       todos('select[data-em-lista]', doItem(linha)).forEach(emLista);
       if (daTroca(linha)) daTroca(linha).removeAttribute('name');
     };
-    // O rascunho guarda também o item escolhido e o nome que o trocou (e_n, que não vai no envio). Texto com cara de CPF não fica guardado no computador.
+    // De quem é o item da linha (linha.dela). 0: do sistema. 1: ela o escolheu para este texto. 2: ela o escolheu e depois mudou o texto, e a linha espera ela conferir.
+    // O rascunho guarda também o item, o nome que o trocou e de quem ele é (e_n, que não vai no envio). Texto com cara de CPF não fica guardado no computador.
     var guardar = function (linha) {
-      var c = campo(linha, 'e'), item = campo(linha, 'i');
-      if (linha.mexeu && item) linha.escolhidos.set(texto(linha), [campo(linha, 'b').value, item.value]);
-      c.value = texto(linha) ? JSON.stringify([texto(linha), campo(linha, 'b').value, item ? item.value : '']) : '';
+      var c = campo(linha, 'e'), item = campo(linha, 'i'), tem = [campo(linha, 'b').value, item ? item.value : '', linha.dela];
+      if (linha.dela === 1 && item) linha.escolhidos.set(texto(linha), tem);
+      c.value = texto(linha) ? JSON.stringify([texto(linha)].concat(tem)) : '';
       c.dispatchEvent(new Event('input', { bubbles: true }));
     };
-    var guardada = function (linha) {      // [nome que trocou, item], se o que está guardado é deste texto, ou o que ela escolheu para ele antes de o mudar
-      var g = campo(linha, 'e').value && JSON.parse(campo(linha, 'e').value);
-      return g && g[0] === texto(linha) ? g.slice(1) : linha.escolhidos.get(texto(linha)) || ['', ''];
+    var antesDe = function (linha) { return JSON.parse(campo(linha, 'e').value || '[]'); };      // [texto, nome que trocou, item, de quem ele é]
+    var guardada = function (linha) {      // o mesmo, sem o texto: o que está guardado, se é deste texto, ou o que ela escolheu para ele antes de o mudar
+      var g = antesDe(linha);
+      return g.length && g[0] === texto(linha) ? g.slice(1) : linha.escolhidos.get(texto(linha)) || ['', '', 0];
     };
     var sugestao = function (linha) { return $('[data-sugestao-do-sistema]', linha); };
     // Ela escolheu um item, mesmo que seja o que já estava. A última escolha é a que vale: a procura que ainda corre, a que não voltou e o nome que ficou escrito não a trocam mais.
     var escolheu = function (linha) {
       var c = daTroca(linha);
       linha.mexeu = true;
+      linha.dela = 1;
       linha.item = '';
       linha.semResposta = false;
       c.removeAttribute('name');
@@ -373,33 +376,39 @@
       linha.procura = '';
       recado(linha, '');
       guardar(linha);
-      var s = sugestao(linha);
-      if (s && s.getAttribute('data-sugestao-do-sistema') === campo(linha, 'i').value) s.remove();
+      var s = sugestao(linha), qual = s && s.getAttribute('data-sugestao-do-sistema');
+      if (s && (!qual || qual === campo(linha, 'i').value)) s.remove();
     };
     // A resposta que chega depois de ela ter escolhido não troca nada: vira uma sugestão embaixo do item, e só o clique dela troca, nesta compra (Decisões 328 e 331).
+    // Quando o texto mudou depois da escolha e o modelo não respondeu, no lugar da sugestão a linha diz isso e pede para ela conferir o item (28/12/2026).
     var sugerir = function (linha, html) {
-      var lugar = doItem(linha), caixa = document.createElement('div'), velha = sugestao(linha), dela = campo(linha, 'i');
+      var caixa = document.createElement('div'), velha = sugestao(linha);
       caixa.innerHTML = html;
-      var novo = $('[name^="i_"]', caixa);
+      var novo = $('[name^="i_"]', caixa), achou = novo && novo.value.indexOf(':') > 0;
       if (velha) velha.remove();
-      if (!dela || !novo || novo.value.indexOf(':') < 0 || novo.value === dela.value) return;
-      var p = document.createElement('p'), b = document.createElement('button');
-      p.className = 'ajuda';
-      p.setAttribute('data-sugestao-do-sistema', novo.value);
-      p.textContent = pedido.getAttribute('data-sugere') + ' ' + novo.options[novo.selectedIndex].text + '. ';
-      b.type = 'button';
-      b.className = 'br-button secondary small';
-      b.textContent = pedido.getAttribute('data-sugere-trocar');
-      b.addEventListener('click', function () { porItem(linha, html); escolheu(linha); });
-      p.appendChild(b);
-      lugar.appendChild(p);
+      if (achou ? novo.value === campo(linha, 'i').value : linha.dela !== 2) return;
+      caixa.innerHTML = frase(linha, achou ? 'data-sugere' : 'data-texto-mudou');
+      var p = caixa.firstElementChild;
+      p.setAttribute('data-sugestao-do-sistema', achou ? novo.value : '');
+      if (achou) {
+        var b = document.createElement('button');
+        p.append(' ' + novo.options[novo.selectedIndex].text + '. ');
+        b.type = 'button';
+        b.className = 'br-button secondary small';
+        b.textContent = pedido.getAttribute('data-sugere-trocar');
+        b.addEventListener('click', function () { porItem(linha, html); escolheu(linha); });
+        p.appendChild(b);
+      }
+      doItem(linha).appendChild(p);
     };
     var porItem = function (linha, html) {
-      var lugar = doItem(linha), noItem = lugar.contains(document.activeElement);
+      var lugar = doItem(linha), noItem = lugar.contains(document.activeElement), dita = sugestao(linha);
       lugar.innerHTML = html;
       arrumar(linha);
       var gerou = campo(linha, 'a').value;
       campo(linha, 'b').value = gerou === texto(linha) ? '' : gerou;
+      if (linha.procura && gerou === linha.procura) linha.dela = 1;      // a troca que ela pediu foi achada
+      if (dita && linha.dela === 2) lugar.appendChild(dita);      // a procura que não acha nada não leva embora o que a linha dizia do texto novo
       linha.item = linha.procura = '';
       linha.semResposta = false;
       segurar(lugar, '');
@@ -426,15 +435,17 @@
       linha.semResposta = true;
     };
     // A escolha do modelo sai junto com a consulta da linha e chega em seguida. Ela troca a sugestão se a pessoa ainda não mexeu no item: nem escolheu outro, nem está com o foco nele, nem
-    // procurou por outro nome. Se ela já mexeu, a escolha do modelo entra como sugestão, com um clique. Se ela falha ou demora, fica a que já está, sem aviso.
+    // procurou por outro nome. Se ela já mexeu, a escolha do modelo entra como sugestão, com um clique. Se ela falha ou demora, fica a que já está, sem aviso, a não ser que o texto tenha
+    // mudado depois da escolha dela. `linha.escolha` é null enquanto não há resposta, e vazia quando o modelo não respondeu.
     var trocarPelaEscolha = function (linha) {
-      if (!linha.escolha || linha.pedindo) return;
+      if (linha.escolha === null || linha.pedindo) return;
       depoisDoClique(function () {
         var html = linha.escolha;
-        linha.escolha = '';
-        if (!html || linha.pedindo || linha.escolhendo !== texto(linha)) return;
+        if (html === null || linha.pedindo || linha.escolhendo !== texto(linha)) return;
         var dela = linha.mexeu || porProcurar(linha) || campo(linha, 'b').value || doItem(linha).contains(document.activeElement);
-        (dela ? sugerir : porItem)(linha, html);
+        if (dela && !campo(linha, 'i')) return;      // o catálogo não respondeu, e o item dela ainda não voltou à tela
+        linha.escolha = null;
+        if (dela) sugerir(linha, html); else if (html) porItem(linha, html);
       });
     };
     // A escolha vai para a linha assim que chega, se a pessoa ainda não mexeu nela.
@@ -442,18 +453,18 @@
       var q = texto(linha);
       if (linha.escolhendo === q) return;
       linha.escolhendo = q;
-      linha.escolha = '';
-      linha.mexeu = !!linha.trouxe;
+      linha.escolha = null;
+      linha.mexeu = !!linha.dela;
       var controle = new AbortController();
       setTimeout(function () { controle.abort(); }, 4000);
       fetch(pedido.action, { method: 'POST', credentials: 'same-origin', signal: controle.signal,
-        body: new URLSearchParams({ t: q, token: $('[name="token"]', pedido).value, acao: 'escolher', n: linha.getAttribute('data-linha') }) }).then(function (r) {
+        body: new URLSearchParams({ t: q, token: $('[name="token"]', pedido).value, acao: 'escolher', n: linha.getAttribute('data-linha'), trouxe: linha.dela === 2 ? '1' : '' }) }).then(function (r) {
         return r.status === 200 && !r.redirected ? r.text() : '';
-      }).then(function (html) {
+      }).catch(function () { return ''; }).then(function (html) {
         if (linha.escolhendo !== q) return;
-        if (html) linha.escolha = html;
+        linha.escolha = html;
         trocarPelaEscolha(linha);
-      }).catch(function () {});
+      });
     };
     var consultar = function (linha) {
       var q = pergunta(linha), controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 8000);
@@ -471,7 +482,7 @@
       }
       if (!q) { acabar(function () {}); return; }
       if (linha.pedindo !== q) { linha.pedindo = q; linha.tentativas = 0; }
-      if (linha.trouxe || !itemDela(linha) && !linha.procura && !campo(linha, 'b').value) pedirEscolha(linha);
+      if (linha.dela === 2 || !itemDela(linha) && !linha.procura && !campo(linha, 'b').value) pedirEscolha(linha);
       var dados = new URLSearchParams(q);
       dados.append('token', $('[name="token"]', pedido).value);
       dados.append('acao', 'linha');
@@ -495,7 +506,10 @@
     };
     var pedirItem = function (linha) {
       var q = pergunta(linha), lugar = doItem(linha), gerou = campo(linha, 'a'), corria = linha.pedindo;
-      if (!linha.procura && gerou && !corria && gerou.value === doTexto(linha)) return;       // o item na tela já é o deste texto
+      if (!linha.procura && gerou && !corria && gerou.value === doTexto(linha)) {       // o item na tela já é o deste texto, ou o do nome que ela procurou
+        if (linha.dela === 2) { guardar(linha); pedirEscolha(linha); }      // e o texto mudou depois da escolha: só falta o que o modelo diz dele
+        return;
+      }
       if (q && !corria) { linha.pedindo = q; linha.tentativas = 0; }
       // A linha não encolhe na espera: o botão não foge do clique que tirou o foco do campo. A altura da célula de tabela já é a mínima. No celular a
       // célula é um bloco, e com altura fixa a frase ficaria por cima do campo seguinte.
@@ -528,6 +542,8 @@
       var t = campo(linha, 't'), e = document.createElement('input');
       linhas.push(linha);
       linha.escolhidos = new Map();
+      linha.escolha = null;
+      linha.dela = campo(linha, 'b').value ? 1 : 0;
       e.type = 'text';
       e.name = 'e_' + linha.getAttribute('data-linha');
       e.hidden = e.disabled = true;
@@ -537,16 +553,27 @@
         crescer(linha);
         [t, e].forEach(function (c) { c.toggleAttribute('data-ui-nao-guarda', /\d{3}\.?\d{3}\.?\d{3}-?\d{2}/.test(t.value)); });
       });
+      // o pacote de interface devolveu o que estava guardado: na página que voltou com erro, o texto já está no campo, e só isto diz de quem é o item
+      e.addEventListener('change', function () {
+        var antes = antesDe(linha);
+        if (!antes.length || antes[0] !== texto(linha)) return;
+        linha.dela = antes[3] || 0;
+        if (linha.dela === 2) pedirEscolha(linha);
+      });
       t.addEventListener('change', function () {
-        var g = guardada(linha), dito = estado.textContent;
+        var g = guardada(linha), antes = antesDe(linha), dito = estado.textContent;
         depoisDoClique(function () { if (estado.textContent === dito) estado.textContent = ''; });      // o recado fica em cima do Abrir pedido
         linha.procura = '';
+        if (sugestao(linha) && antes[0] !== texto(linha)) sugestao(linha).remove();      // ela falava do texto de antes
         // o item que ela escolheu para o texto de antes continua na linha, e o do texto novo chega como sugestão
-        var antes = campo(linha, 'e').value && JSON.parse(campo(linha, 'e').value);
-        linha.trouxe = !!(linha.mexeu && antes && antes[2] && !g[1] && texto(linha));
-        if (linha.trouxe) g = antes.slice(1);
+        if (antes[3] && !g[1] && texto(linha)) {
+          g = [antes[1], antes[2], 2];
+          linha.escolhendo = null;
+        }
+        linha.dela = g[2] || 0;
         campo(linha, 'b').value = g[0];
         linha.item = g[1];
+        if (!texto(linha)) guardar(linha);      // a linha que ela deixou em branco não tem mais item nenhum
         pedirItem(linha);
       });
       var guardado = campo(linha, 'i');      // a página que voltou com erro: o item que a pessoa já tinha escolhido
@@ -636,7 +663,10 @@
     abrir.addEventListener('click', function () { linhas.forEach(cobrar); }, true);      // o valor que entrou sem aviso, como o que o navegador preenche sozinho
     pedido.addEventListener('submit', function (e) {
       linhas.filter(porProcurar).forEach(procurarOutro);
-      if (!fila.length && !correndo && !voltando) return;
+      if (!fila.length && !correndo && !voltando) {
+        linhas.forEach(function (l) { l.escolhendo = null; });      // o pedido saiu como está na tela, e a resposta do modelo que ainda falta não muda mais nada
+        return;
+      }
       e.preventDefault();
       querAbrir = true;
       esperada = esperada || linhas.filter(function (l) { return l.pedindo; })[0];
