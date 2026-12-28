@@ -551,7 +551,7 @@ tabelas_conferidas = ["compras-piloto.prefeitura", "compras-piloto.usuario"]
 [[tabela]]
 banco = "compras-piloto"
 nome = "resposta_guardada_do_modelo"
-para_que = "Guarda por 30 dias o que o modelo respondeu na tela Compras parecidas, para as mesmas palavras darem a mesma resposta. Tem só o resumo da pergunta e chaves de compra. Guarda também, sem prazo, o que ele disse de cada compra na pesquisa de preços, e qual página está perguntando agora. Guarda também, por 180 dias e separado por prefeitura, o item do Catálogo Federal já escolhido para cada texto de pedido, e o texto sem CPF dos que ainda faltam pensar até o fim."
+para_que = "Guarda o que o modelo respondeu, para a mesma pergunta não ser paga duas vezes: a compra parecida e a etiqueta de cada compra, por 30 dias, o item do Catálogo Federal escolhido para cada texto de pedido, por 180 dias, o que ele disse de cada item e de cada compra na pesquisa de preços, que não vence, e o motivo de cada decisão de tribunal publicada, que também não vence. Tem só o resumo da pergunta e os campos da resposta, sem o que a pessoa escreveu. A exceção é o texto do pedido em que o modelo não terminou de pensar: ele fica sem CPF, separado por prefeitura, até o programa do Mac pensar até o fim. A resposta vale para a prefeitura de quem perguntou, e a da decisão publicada vale para todas. Tem também, por até 35 segundos, a marca de que alguém está fazendo a pergunta agora, sem dizer quem. A regra de cada pergunta está em NA_PORTA (contato/respostas_guardadas.py)."
 grava = ["sisc"]
 le = ["sisc"]
 codigo = ["contato/respostas_guardadas.py", "contato/item_ja_escolhido.py"]

@@ -97,7 +97,7 @@ def test_a_funcao_do_banco_recusa_quem_nao_tem_cadastro_e_a_resposta_fora_do_for
     with pytest.raises(acesso_do_piloto.AcessoNegado):
         _pedir(con)("leis.candidatas", {"usuario_id": 999, "fatos": {}})
     with pytest.raises(EventoInvalido):
-        _pedir(con)("leis.guardar", {"usuario_id": _usuario(con), "chave": "a" * 64, "resposta": {"assunto": "outro"}})
+        _pedir(con)("respostas_guardadas.guardar", {"usuario_id": _usuario(con), "assunto": "outro", "respostas": {"a" * 64: {}}})
 
 
 def test_os_fatos_sao_25_e_toda_norma_deles_esta_na_lista_das_normas():

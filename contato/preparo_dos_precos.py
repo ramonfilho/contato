@@ -62,7 +62,8 @@ def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: i
             def guardar(conferidas: dict[str, Any], final: bool = False, caiu: bool = False) -> dict[str, Any]:
                 # a compra sobre a qual o modelo não respondeu vai sem o nome da resposta, e por isso não se guarda: na próxima pesquisa ela é perguntada
                 return chamar_o_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "final": final, **({"so_as_respostas": True} if caiu else {}), "conferencia": [
-                    {**{k: r[k] for k in ("id", "veredito", "cabem", "porque")}, "nota": notas[r["id"]], "chave": None if r.get("sem_resposta") else chaves[r["id"]][r["id"] in pensadas]}
+                    {**{k: r[k] for k in ("id", "veredito", "cabem", "porque")}, "nota": notas[r["id"]], "chave": None if r.get("sem_resposta") else chaves[r["id"]][r["id"] in pensadas],
+                     "pensada": r["id"] in pensadas}
                     for r in conferidas["respostas"]]})
             chaves, pensadas = {c["id"]: c["chaves"] for c in compras}, set()
             ditas = {c["id"]: {"id": c["id"], **c["dito"]} for c in compras if c["dito"]}
