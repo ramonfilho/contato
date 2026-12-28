@@ -15,6 +15,7 @@ import threading
 import time
 import unicodedata
 from pathlib import Path
+from urllib.parse import urlsplit
 
 AQUI = Path(__file__).resolve().parent
 sys.path[:0] = [str(AQUI), str(AQUI.parents[1])]
@@ -42,8 +43,12 @@ MUDOU = """n => { const e = document.querySelector(`[data-prova='${n}']`), campo
   return !window.__mudou || window.__mudou.some(x => campo || x !== 'focusin') || (!!e && ((e.matches('label') && !!e.control && e.control.checked) || (e.type === 'radio' && e.checked))); }"""
 # onde a pessoa clicaria: o meio da primeira linha do elemento, porque o link que quebra em duas linhas tem um vazio no meio da caixa
 PONTO = """n => { const e = document.querySelector(`[data-prova='${n}']`), r = e.getClientRects()[0], x = r.left + Math.min(r.width / 2, 300), y = r.top + r.height / 2, t = document.elementFromPoint(x, y);
+  const parado = e => { for (let p = e; p && p !== document.body; p = p.parentElement) if (/sticky|fixed/.test(getComputedStyle(p).position)) return p; return null; }; const faixa = t && parado(t), noAlto = faixa && faixa.getBoundingClientRect().top < innerHeight / 2;
   const dele = t && (e === t || e.contains(t) || (t.closest('label') && t.closest('label').control === e));
-  return [x, y, dele ? '' : !t ? 'fora da janela' : t.closest('.ui-avisos') ? 'aviso' : t.closest('.topo, thead') ? 'alto' : t.tagName + '.' + t.className, document.activeElement === e]; }"""
+  return [x, y, dele ? '' : !t ? 'fora da janela' : t.closest('.ui-avisos') ? 'aviso' : t.closest('.topo, thead') || (faixa && noAlto) ? 'alto' : faixa ? 'pé' : t.tagName + '.' + t.className, document.activeElement === e]; }"""
+# a rolagem que a própria página começou acabou: dez quadros seguidos na mesma altura. Conta quadros porque na máquina lenta ela começa e acaba mais tarde
+PARADA = """() => new Promise(r => { let y = scrollY, iguais = 0, vezes = 0; const olha = () => { iguais = scrollY === y ? iguais + 1 : 0; y = scrollY;
+  if (iguais > 9 || ++vezes > 300) r(); else requestAnimationFrame(olha); }; requestAnimationFrame(olha); })"""
 # o que sai da janela, o que fica cortado, a letra pequena e um texto por cima do outro. Só conta o que se vê
 OLHA = r"""(raiz) => {
   const w = document.documentElement.clientWidth, ruim = [], nome = e => e.tagName.toLowerCase() + ' "' + (e.innerText || e.value || '').replace(/\s+/g, ' ').trim().slice(0, 60) + '"';
@@ -71,6 +76,14 @@ OLHA = r"""(raiz) => {
     if (Math.min(r.right, s.right) - Math.max(r.left, s.left) > 3 && Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top) > 3) ruim.push('um por cima do outro: ' + nome(a) + ' e ' + nome(b)); }));
   presas.forEach(([e, antes]) => { e.style.cssText = antes; });
   return [...new Set(ruim)]; }"""
+# os formulários com campo de escrever, com os escondidos abertos. O clique é contado e para aqui, sem enviar nada
+FORMAS = r"""(raiz) => { window.__cliques = 0;
+  window.addEventListener('click', e => { if (e.target.closest('button')) { window.__cliques++; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  const formas = [...document.querySelectorAll(raiz)].flatMap(r => [...r.querySelectorAll('form')]);
+  formas.forEach(f => { for (let p = f; p; p = p.parentElement) { p.removeAttribute('hidden'); if (p.tagName === 'DETAILS') p.open = true; } });
+  return formas.map((f, n) => { f.setAttribute('data-prova-forma', n); const b = [...f.elements].find(e => e.type === 'submit' && e.checkVisibility()); if (b) b.setAttribute('data-prova-botao', n);
+    return [n, b ? b.innerText.trim().slice(0, 50) : '']; }).filter(x => x[1]); }"""
+CAMPOS_DE_ESCREVER = "input:is(:not([type]), [type=text], [type=search], [type=email], [type=tel]):visible, textarea:visible"
 # cada clique acontece numa aba nova: nada do clique anterior sobra nela, nem rascunho nem troca de página pela metade
 LIMPA = "try { if (!sessionStorage.getItem('prova')) { localStorage.clear(); sessionStorage.setItem('prova', '1'); } } catch (e) { /* o navegador não guarda nada */ }"
 
@@ -155,6 +168,12 @@ class Prova:
                 except Exception:  # noqa: BLE001 - a página trocou no meio
                     self.pg.wait_for_timeout(200)
         if self.pg:
+            if self.motor == "chromium":                # na rodada 52167320342 a prova parou 35 minutos na troca de perfil, em 390 e em 1280: a aba se fechava com uma troca de página pela metade
+                try:
+                    self.pg.wait_for_timeout(400)
+                    self.pg.wait_for_load_state()
+                except Exception:  # noqa: BLE001 - a página trocou no meio
+                    pass
             self.pg.close()
         self.de_quem = perfil
         novo = perfil not in self.gente
@@ -164,7 +183,8 @@ class Prova:
             contexto.add_init_script(LIMPA)
             self.gente[perfil] = contexto
         self.pg = self.gente[perfil].new_page()
-        self.pg.on("pageerror", lambda e: self.erros.append(f"erro no código da página: {str(e)[:200]}"))
+        # o motor do Chrome avisa quando a página seguinte corta a troca com movimento, e nada se perde (tests/test_espera_no_navegador.py)
+        self.pg.on("pageerror", lambda e: self.erros.append(f"erro no código da página: {str(e)[:200]}") if "Transition was skipped" not in str(e) else None)
         self.pg.on("dialog", lambda d: d.accept())
         if novo and perfil != "ninguem":
             self.entra(self.pg, perfil)
@@ -177,6 +197,8 @@ class Prova:
         pg.fill("#senha", SENHA)
         pg.click("form button[type=submit]")
         pg.wait_for_url(lambda u: "/entrar" not in u)
+        pg.wait_for_load_state()
+        pg.wait_for_timeout(700)       # a troca de página acaba antes de ir adiante. Cortada no meio, no Safari do Linux, a tela de entrar ficava pintada por cima da foto seguinte
 
     def passo(self, pg, passo: str) -> None:
         if passo.startswith("no celular "):
@@ -207,7 +229,12 @@ class Prova:
             pg.goto(self.casa.raiz + tela["endereco"])
         pg.wait_for_timeout(120)
         for passo in tela["passos"]:
-            self.passo(pg, passo)
+            try:
+                self.passo(pg, passo)
+            except Exception as erro:  # a lista diz em que passo a tela parou, e a foto mostra o que havia nela
+                nome = re.sub(r"[^a-z0-9]+", "-", sem_acento(tela["nome"])).strip("-")
+                pg.screenshot(path=self.saida / f"{self.motor}_{self.largura}_{nome}_parou.png")
+                raise RuntimeError(f"no passo {passo}, em {urlsplit(pg.url).path}: {str(erro).splitlines()[0]}") from erro
         return pg
 
     def clica(self, pg, n: int, rotulo: str) -> str:
@@ -221,6 +248,11 @@ class Prova:
             x, y, coberto, ja = pg.evaluate(PONTO, n)
             if coberto == "alto":                       # debaixo da barra do alto, que fica parada: a pessoa rola um pouco para cima
                 pg.evaluate("window.scrollBy({ top: -200, behavior: 'instant' })")
+            elif coberto == "pé":                       # e para baixo, quando é a barra que acompanha a leitura
+                pg.evaluate("window.scrollBy({ top: 200, behavior: 'instant' })")
+            elif coberto == "fora da janela":           # a página ainda rolava até o formulário que abriu, e levou o elemento junto: a prova espera ela parar e o traz de volta
+                pg.evaluate(PARADA)
+                alvo.evaluate("e => e.scrollIntoView({ block: 'nearest', behavior: 'instant' })")
             elif not coberto.startswith("HTML"):        # no começo de cada página o navegador mostra a passagem de uma para a outra, e nada recebe clique
                 break
             pg.wait_for_timeout(250)
@@ -245,6 +277,32 @@ class Prova:
                 return ""
         return f"não responde: {rotulo}"
 
+    def escreve_e_clica(self, pg, raiz: str) -> list[str]:
+        """O primeiro clique depois de escrever tem de chegar ao botão. Ele se perde quando a saída do campo muda o botão de lugar, e no motor do Safari também quando ela troca o que está
+        dentro dele (27/12/2026)."""
+        perdidos = []
+        for n, rotulo in pg.evaluate(FORMAS, raiz):
+            campos, botao = pg.locator(f"[data-prova-forma='{n}']").locator(CAMPOS_DE_ESCREVER), pg.locator(f"[data-prova-botao='{n}']")
+            escritos = 0
+            for i in range(campos.count()):
+                try:
+                    campos.nth(i).fill("12/12/2027" if campos.nth(i).get_attribute("data-dia", timeout=1500) is not None else "texto 12", timeout=1500)
+                    escritos += 1
+                except Exception:  # noqa: BLE001 - o campo só de ler, e o que a página tirou enquanto se escrevia noutro
+                    continue
+            if not escritos or not botao.count() or not botao.is_enabled():
+                continue
+            botao.evaluate("e => e.scrollIntoView({ block: 'center', behavior: 'instant' })")
+            pg.wait_for_timeout(80)
+            if botao.evaluate("b => { const r = b.getBoundingClientRect(), t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !t || !b.contains(t); }"):
+                continue
+            caixa, antes = botao.bounding_box(), pg.evaluate("window.__cliques")
+            pg.mouse.click(caixa["x"] + caixa["width"] / 2, caixa["y"] + caixa["height"] / 2)
+            self.cliques += 1
+            if pg.evaluate("window.__cliques") == antes:
+                perdidos.append(f'o primeiro clique depois de escrever se perde: button "{rotulo}"')
+        return perdidos
+
     def prova(self, tela: dict) -> None:
         achados = []
         try:
@@ -252,8 +310,10 @@ class Prova:
             achados += pg.evaluate(OLHA, tela["onde"])
             nome = re.sub(r"[^a-z0-9]+", "-", sem_acento(tela["nome"])).strip("-")
             pg.screenshot(path=self.saida / f"{self.motor}_{self.largura}_{nome}.png", full_page=True)
+            para_clicar = pg.evaluate(MARCA, tela["onde"])
+            achados += self.escreve_e_clica(self.abre(tela), tela["onde"])
             suja = True                                 # a foto inteira mexe na janela, e o primeiro clique parte da tela aberta de novo
-            for n, rotulo, desligado in pg.evaluate(MARCA, tela["onde"]):
+            for n, rotulo, desligado in para_clicar:
                 if desligado:                           # o botão desligado diz isso na própria aparência
                     continue
                 if suja:
@@ -277,7 +337,7 @@ class Prova:
                 if not suja:
                     pg.keyboard.press("Escape")
         except Exception as erro:  # noqa: BLE001
-            achados.append(f"a tela não abriu como o telas.txt diz: {str(erro).splitlines()[0][:200]}")
+            achados.append(f"a tela não abriu como o telas.txt diz: {str(erro).splitlines()[0][:300]}")
         achados += self.erros + self.casa.pedidos
         self.erros.clear()
         self.casa.pedidos.clear()

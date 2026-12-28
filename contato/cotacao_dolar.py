@@ -16,73 +16,81 @@ import json
 import urllib.parse
 import urllib.request
 from decimal import Decimal
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, Callable
 
 from contato import db
 
-URL_PTAX = "https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/CotacaoDolarDia(dataCotacao=@dataCotacao)"
+URL_PTAX = ("https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/"
+            "CotacaoDolarPeriodo(dataInicial=@dataInicial,dataFinalCotacao=@dataFinalCotacao)")
 RECUO_MAXIMO_EM_DIAS = 7
 ESPERA_EM_SEGUNDOS = 6
+ESPERA_DA_PAGINA_S = 0.6        # medido em 27/12/2026, do Mac: 0,16 a 0,20 s para o mês inteiro. Passou disso, a página abre com a última cotação gravada
 CAMBIO_DE_RESERVA = Decimal("5.40")
+_fila = ThreadPoolExecutor(1, thread_name_prefix="ptax")
+_em_curso: dict[tuple[dt.date, dt.date], Future] = {}       # o pedido que passou da espera: a resposta dele vale na próxima abertura
 
 
-def buscar_ptax(dia: dt.date) -> Decimal | None:
-    """A PTAX de venda do último boletim do dia (o de fechamento), ou None se o Banco Central não publicou nada nesse dia.
+def buscar_periodo(de: dt.date, ate: dt.date) -> dict[str, Decimal]:
+    """{dia: a PTAX de venda do último boletim, o de fechamento} de cada dia publicado entre os dois, num pedido só. O dia sem boletim fica de fora.
     Falha de rede ou resposta fora do formato levanta erro, e quem chama trata como consulta falha."""
-    consulta = urllib.parse.urlencode({"@dataCotacao": f"'{dia.strftime('%m-%d-%Y')}'", "$format": "json", "$select": "cotacaoVenda,dataHoraCotacao",
-                                       "$orderby": "dataHoraCotacao desc", "$top": "1"})
+    consulta = urllib.parse.urlencode({"@dataInicial": f"'{de.strftime('%m-%d-%Y')}'", "@dataFinalCotacao": f"'{ate.strftime('%m-%d-%Y')}'", "$format": "json",
+                                       "$select": "cotacaoVenda,dataHoraCotacao", "$orderby": "dataHoraCotacao asc", "$top": "1000"}, quote_via=urllib.parse.quote)      # o + no lugar do espaço dá erro 400 lá
     with urllib.request.urlopen(f"{URL_PTAX}?{consulta}", timeout=ESPERA_EM_SEGUNDOS) as r:  # noqa: S310 - endereço fixo em https
         dados = json.load(r)
-    valores = dados["value"]
-    if not valores:
-        return None
-    venda = Decimal(str(valores[0]["cotacaoVenda"]))
-    if venda <= 0:
+    publicadas = {_data(str(v["dataHoraCotacao"])[:10]).isoformat(): Decimal(str(v["cotacaoVenda"])) for v in dados["value"]}       # em ordem de hora: fica o último do dia
+    if any(venda <= 0 for venda in publicadas.values()):
         raise ValueError("cotacao fora do formato")
-    return venda
+    return publicadas
 
 
 def _data(texto: str) -> dt.date:
     return dt.date.fromisoformat(texto)
 
 
-def cotacoes_dos_dias(dias: list[str], gravadas: list[dict], hoje: dt.date, buscar: Callable[[dt.date], Decimal | None] = buscar_ptax
+def _sem_prender_a_pagina(buscar: Callable[[dt.date, dt.date], dict[str, Decimal]], de: dt.date, ate: dt.date) -> dict[str, Decimal]:
+    pedido = _em_curso.pop((de, ate), None) or _fila.submit(buscar, de, ate)
+    try:
+        return pedido.result(ESPERA_DA_PAGINA_S)
+    except TimeoutError:
+        if not pedido.done():
+            _em_curso[(de, ate)] = pedido
+        raise
+
+
+def cotacoes_dos_dias(dias: list[str], gravadas: list[dict], hoje: dt.date, buscar: Callable[[dt.date, dt.date], dict[str, Decimal]] = buscar_periodo
                       ) -> tuple[dict[str, dict[str, Any]], list[dict]]:
-    """{dia: {"venda", "publicada", "origem"}} para cada dia pedido, e as linhas novas a gravar em cotacao_dolar.
-    origem é "gravada", "banco_central", "ultima_gravada" (a consulta falhou) ou "reserva" (nada disponível)."""
+    """{dia: {"venda", "publicada", "origem"}} para cada dia pedido, e as linhas novas a gravar em cotacao_dolar. Os dias que faltam vão num pedido só.
+    origem é "gravada", "banco_central", "ultima_gravada" (a consulta falhou ou demorou) ou "reserva" (nada disponível)."""
     guardadas = {g["data_pedida"]: g for g in gravadas}
     resultado: dict[str, dict[str, Any]] = {}
     novas: list[dict] = []
+    faltam, publicadas = sorted(set(dias) - set(guardadas)), None
+    if faltam:
+        try:
+            publicadas = _sem_prender_a_pagina(buscar, _data(faltam[0]) - dt.timedelta(days=RECUO_MAXIMO_EM_DIAS), _data(faltam[-1]))
+        except Exception:  # noqa: BLE001 - qualquer falha da consulta cai na última cotação gravada
+            publicadas = None
     for dia in sorted(set(dias)):
         if dia in guardadas:
             g = guardadas[dia]
             resultado[dia] = {"venda": Decimal(str(g["venda"])), "publicada": g["data_publicada"], "origem": "gravada"}
             continue
-        achada = None
-        try:
-            for recuo in range(RECUO_MAXIMO_EM_DIAS + 1):
-                candidato = _data(dia) - dt.timedelta(days=recuo)
-                venda = buscar(candidato)
-                if venda is not None:
-                    achada = (candidato.isoformat(), venda)
-                    break
-        except Exception:  # noqa: BLE001 - qualquer falha da consulta cai na última cotação gravada
-            achada = None
+        if publicadas is None:
             anteriores = [g for g in gravadas if g["data_publicada"] <= dia]
-            if anteriores:
-                g = max(anteriores, key=lambda g: g["data_publicada"])
-                resultado[dia] = {"venda": Decimal(str(g["venda"])), "publicada": g["data_publicada"], "origem": "ultima_gravada"}
-            else:
-                resultado[dia] = {"venda": CAMBIO_DE_RESERVA, "publicada": None, "origem": "reserva"}
+            g = max(anteriores, key=lambda g: g["data_publicada"], default=None)
+            resultado[dia] = ({"venda": Decimal(str(g["venda"])), "publicada": g["data_publicada"], "origem": "ultima_gravada"} if g
+                              else {"venda": CAMBIO_DE_RESERVA, "publicada": None, "origem": "reserva"})
             continue
-        if achada is None:  # sete dias sem publicação: o Banco Central não tem nada recente para esse dia
+        recuos = ((_data(dia) - dt.timedelta(days=recuo)).isoformat() for recuo in range(RECUO_MAXIMO_EM_DIAS + 1))
+        publicada = next((d for d in recuos if d in publicadas), None)
+        if publicada is None:  # sete dias sem publicação: o Banco Central não tem nada recente para esse dia
             resultado[dia] = {"venda": CAMBIO_DE_RESERVA, "publicada": None, "origem": "reserva"}
             continue
-        publicada, venda = achada
-        resultado[dia] = {"venda": venda, "publicada": publicada, "origem": "banco_central"}
+        resultado[dia] = {"venda": publicadas[publicada], "publicada": publicada, "origem": "banco_central"}
         ainda_nao_publicada_hoje = _data(dia) == hoje and publicada != dia and hoje.weekday() < 5
         if not ainda_nao_publicada_hoje:
-            novas.append({"data_pedida": dia, "data_publicada": publicada, "venda": str(venda)})
+            novas.append({"data_pedida": dia, "data_publicada": publicada, "venda": str(publicadas[publicada])})
     return resultado, novas
 
 

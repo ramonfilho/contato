@@ -8,19 +8,23 @@ Saída: a compra na etapa 9, e a lista dos defeitos, que tem de ser vazia. CONTA
 Sem o Playwright ou sem o navegador instalado (é o caso da CI), o arquivo é pulado."""
 from __future__ import annotations
 
+import json
 import os
 import re
+import threading
 import time
 from decimal import Decimal
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from contato import db
+from contato import complemento_do_pedido, db, regras_do_edital, tela_da_compra, tela_do_piloto
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
+from tests import medidas_de_mentira
 from tests.site_da_compra_apoio import CHAVE, Site, cadastrar
+from tests.test_complemento_pela_tela import semear_plano
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_pedido_pelo_catalogo import semear_catalogo
 
@@ -31,9 +35,11 @@ CORTES = """() => {
   const saida = [], largura = document.documentElement.clientWidth;
   if (document.documentElement.scrollWidth > largura + 1) saida.push('a pagina passa da janela em ' + (document.documentElement.scrollWidth - largura) + ' pontos');
   const rola = (e) => { for (let p = e.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowX)) return true; return false; };
+  // o que só quem ouve a tela recebe: no celular, o cabeçalho das tabelas e o nome das etapas ficam numa caixa de um ponto
+  const soParaOuvir = (e) => { for (let p = e; p && p.id !== 'conteudo'; p = p.parentElement) { const q = p.getBoundingClientRect(); if (q.width <= 1 && q.height <= 1) return true; } return false; };
   document.querySelectorAll('#conteudo *').forEach((e) => {
     const c = e.getBoundingClientRect(), s = getComputedStyle(e);
-    if (!c.width || !c.height || s.visibility === 'hidden' || e.closest('svg') || e.closest('.sr-only') || e.closest('[hidden]') || rola(e)) return;
+    if (!c.width || !c.height || s.visibility === 'hidden' || e.closest('svg') || e.closest('.sr-only') || e.closest('[hidden]') || soParaOuvir(e) || rola(e)) return;
     if (c.right > largura + 1 || c.left < -1) saida.push(e.tagName + '.' + e.className + ' sai da janela');
     const caixa = e.parentElement.closest('.bloco,.proximo,.aprovar,.texto,.linha-compra,.fim-do-documento,.barra-da-leitura,.etapas,.fita,.area-tabela');
     if (caixa && c.right > caixa.getBoundingClientRect().right + 1) saida.push(e.tagName + ' passa da caixa: ' + e.textContent.trim().slice(0, 40));
@@ -41,6 +47,10 @@ CORTES = """() => {
   });
   return [...new Set(saida)].slice(0, 6);
 }"""
+
+
+# O motor do Safari escreve isto como erro quando a pessoa sai da página com um pedido dela ainda no meio. Em 28/12/2026 aconteceu em 1 de 5 rodadas, no /completar, sem defeito na página.
+PEDIDO_CORTADO = "due to access control checks"
 
 
 class Pessoa:
@@ -51,7 +61,8 @@ class Pessoa:
         self.ctx = navegador.new_context(viewport={"width": largura, "height": 800})
         self.pg = self.ctx.new_page()
         self.pg.set_default_timeout(12_000)
-        self.pg.on("pageerror", lambda e: defeitos.append(f"{quem}: erro de script: {e}"))
+        # a troca de página com movimento que a página seguinte corta não é defeito: o motor do Chrome avisa, e nada se perde (tests/test_espera_no_navegador.py)
+        self.pg.on("pageerror", lambda e: defeitos.append(f"{quem}: erro de script: {e}") if not any(m in str(e) for m in ("Transition was skipped", PEDIDO_CORTADO)) else None)
         # a foto do Playwright põe uma folha de estilo na página, e a política do site a recusa: esse aviso só existe quando há foto
         da_foto = lambda m: bool(os.environ.get("CONTATO_FOTOS")) and "apply a stylesheet" in m.text  # noqa: E731
         self.pg.on("console", lambda m: defeitos.append(f"{quem}: console: {m.text[:160]}") if m.type == "error" and not da_foto(m) else None)
@@ -142,21 +153,84 @@ def _cadastra_quem_aprova(navegador, site, central, largura, defeitos):  # noqa:
     return Pessoa(navegador, site, "ana", largura, defeitos)
 
 
-def _abre_a_compra(p, central):
+def _abre_o_pedido(p, central, servico=False):
     p.confere("lista vazia").clica("Nova compra")
     p.pg.wait_for_url(re.compile("/pedido"))
     if central:
         p.pg.select_option("select[name=secretaria]", "saude") if p.pg.locator("select[name=secretaria]").is_visible() else _escolhe_a_secretaria(p)
-    p.pg.fill("#t_1", "papel sulfite a4 branco")
-    p.pg.fill("#n_1", "1.000")
-    p.pg.fill("#t_2", "papel toalha")
-    p.pg.fill("#n_2", "40")
-    p.pg.press("#n_2", "Tab")
-    for n in (1, 2):
+    itens = (("limpeza predial", "12"),) if servico else (("papel sulfite a4 branco", "1.000"), ("papel toalha", "40"))
+    for n, (texto, quantidade) in enumerate(itens, 1):
+        p.pg.fill(f"#t_{n}", texto)
+        p.pg.fill(f"#n_{n}", quantidade)
+    p.pg.press(f"#n_{len(itens)}", "Tab")
+    for n in range(1, len(itens) + 1):
         p.pg.locator(f"[name=i_{n}]").first.wait_for(state="attached")
     p.clica("Abrir pedido")
-    p.pg.wait_for_url(re.compile(r"/compra\?processo="))
+    p.pg.wait_for_url(re.compile(r"/completar\?processo="))
+    p.confere("complete o pedido")
+    if not p.pg.input_value("#endereco"):
+        p.pg.fill("#endereco", "Rua Dois, 225, Centro")
+    if not p.pg.locator("[name=dotacao][value^='1']:checked").count():
+        p.pg.get_by_label("É registro de preços", exact=False).check()
+
+
+def _abre_a_compra(p, central, site, servico=False):
+    _abre_o_pedido(p, central, servico)
+    if central:      # a compra simples, sem pergunta do preço: o clique leva direto à escolha do modelo
+        quem = site.con().execute("SELECT id FROM usuario ORDER BY id LIMIT 1").fetchone()["id"]
+        site.con().execute("INSERT INTO complemento_do_pedido (processo_id, assunto, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em) VALUES (%s, 'objeto', %s, '[]', 'O pedido já diz tudo.', "
+                         "true, false, %s, %s)", (parse_qs(urlsplit(p.pg.url).query)["processo"][0], json.dumps(medidas_de_mentira.SIMPLES), quem, db.agora_iso()))
+        site.con().commit()
+        p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=")
+        p.pg.get_by_text("completo. Os documentos já saem com estes dados.").first.wait_for()      # o aviso de certo sai do corpo da página
+        return
+    # a pesquisa do que muda o preço ainda não terminou, e ninguém espera por ela: o clique também leva direto à escolha do modelo
+    p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=").volta_para("Voltar para a compra", r"/compra\?processo=")
     p.espera("O próximo passo é escolher o modelo.").confere("compra aberta")
+
+
+@pytest.mark.parametrize("largura", [390, 1280, 1800])
+@pytest.mark.parametrize("responde", [True, False])
+def test_a_linha_do_plano_que_chega_depois_entra_sozinha_na_pagina_da_compra(navegador, site, monkeypatch, responde, largura):  # noqa: F811
+    """Quem confirma segue em menos de 3 segundos com o modelo ainda pensando. Na página da compra a linha entra sozinha, com o aviso, ou a página diz o que falta e deixa escolher ali."""
+    semear_plano(site.con())
+    solta, defeitos = threading.Event(), []
+    monkeypatch.setattr(tela_do_piloto, "perguntar_ao_modelo", lambda perguntas: {"plano": "ASSUNTOS: 2, 1\nSERVEM: 2"} if solta.wait(40) and responde else {})
+    monkeypatch.setattr(complemento_do_pedido, "ESPERA_DO_PLANO", 40 if responde else 5)
+    p = Pessoa(navegador, site, "saude", largura, defeitos)
+    p.pg.goto(site.raiz + "/compras")
+    _abre_o_pedido(p, False)
+    numero, clicou = parse_qs(urlsplit(p.pg.url).query)["processo"][0], time.monotonic()
+    p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=")
+    assert time.monotonic() - clicou < 3
+    p.pg.get_by_text("Falta só confirmar a linha do plano anual").first.wait_for()
+    p.pg.wait_for_load_state("networkidle")                  # a lista de compras termina de chegar. Cortada pelo endereço novo, ela vira erro no Safari
+    p.pg.goto(f"{site.raiz}/compra?processo={numero}")
+    falta, marcada = p.pg.locator("#linha-do-plano"), lambda: p.pg.locator("#linha-do-plano [name=plano]:checked").get_attribute("value")
+    falta.get_by_text("ainda está comparando").wait_for()
+    assert marcada() == "7"
+    p.confere("falta a linha do plano")
+    p.pg.locator("#etapa-estudo-tecnico [data-abre]").hover()                 # quem está com o mouse num botão mais abaixo não perde o lugar
+    onde = lambda: round(p.pg.locator("#etapa-estudo-tecnico").bounding_box()["y"])
+    antes = onde()
+    if responde:
+        solta.set()
+        falta.get_by_text("O sistema preencheu a linha do plano. Confira e confirme.").wait_for()
+        p.pg.get_by_text("O sistema preencheu a linha do plano anual.").first.wait_for()
+        assert marcada() == "8" and onde() == antes
+        p.confere("a linha do plano chegou")
+    else:
+        falta.get_by_text("Escolha você a linha.").wait_for()
+        assert marcada() == "7" and onde() == antes
+        falta.locator("[name=plano_outra]").fill("99")
+        p.clica("Confirmar a linha").espera("esta linha não está no plano anual").confere("a linha errada")
+        falta.locator("[name=plano_outra]").fill("8")
+    p.clica("Confirmar a linha")
+    p.pg.get_by_text("Linha do plano anual confirmada.").first.wait_for()
+    assert not falta.count() and "A compra está na linha 8 do plano anual" in p.pg.inner_text("#completa")
+    solta.set()
+    # a linha errada responde 400, que o navegador anota como erro. No celular, o nome das colunas de "O que foi pedido" fica escondido de propósito
+    assert [d for d in defeitos if "status of 400" not in d and not re.search(r": TH\b|: THEAD\b", d)] == []
 
 
 def _escolhe_a_secretaria(p):
@@ -165,13 +239,22 @@ def _escolhe_a_secretaria(p):
     p.pg.get_by_role("option", name=re.compile("Saúde")).first.click()
 
 
+def _o_servico_segue_sem_modelo(p):
+    """As compras de Contagem no banco de teste são de papel, e nenhuma serve de modelo para a limpeza predial. A pessoa segue sem modelo."""
+    if "/compras-parecidas" not in p.pg.url:          # quem confirma o pedido sem pergunta do preço já cai na escolha do modelo
+        p.clica("Escolher o modelo", vai="/compras-parecidas")
+    p.pg.get_by_role("button", name="Escrever sem modelo").first.wait_for()
+    p.confere("modelo do serviço").clica("Escrever sem modelo", vai=r"/compra\?processo=")
+    p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")
+
+
 def _segue_sem_modelo(p):
     p.clica("Escolher o modelo")
     p.pg.wait_for_url(re.compile("/compras-parecidas"))
-    # escrever sem modelo vem depois das compras que existem, e está na janela sem a pessoa rolar a página
+    # escrever sem modelo vem depois das compras que existem, e no computador está na janela sem a pessoa rolar a página. No celular as compras sozinhas já passam da janela
     p.pg.locator(".compras-parecidas .compra").first.wait_for()
     sem_modelo = p.pg.get_by_role("button", name="Escrever sem modelo").first.bounding_box()
-    assert p.pg.evaluate("window.scrollY") == 0 and sem_modelo["y"] + sem_modelo["height"] <= 800, sem_modelo
+    assert p.pg.evaluate("window.scrollY") == 0 and (p.largura < 1280 or sem_modelo["y"] + sem_modelo["height"] <= 800), sem_modelo
     ordem = p.pg.eval_on_selector_all(".compras-parecidas .compra, .rodape-da-escolha", "l => l.map(e => e.className)")
     assert len(ordem) >= 2 and "rodape-da-escolha" in ordem[-1] and not any("rodape-da-escolha" in o for o in ordem[:-1]), ordem
     p.confere("modelo").volta_para("Voltar para a compra", r"/compra\?processo=")
@@ -182,7 +265,6 @@ def _segue_sem_modelo(p):
 
 
 def _escolhe_a_parecida(p):
-    p.clica("Escolher o modelo", vai="/compras-parecidas")
     p.pg.locator(".compras-parecidas .compra").first.wait_for()
     p.confere("compras parecidas").clica("Continuar com esta", vai=r"/compra\?processo=")
     p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")
@@ -209,8 +291,8 @@ def _escreve(p, botao):
 def _corrige(p, ordem, texto):
     p.pg.click(f"#parte-{ordem} [data-abre]")
     p.pg.fill(f"#texto-{ordem}", texto)
-    p.pg.click(f"#corrigir-{ordem} button[type=submit]")
-    p.pg.wait_for_url(re.compile("feito=|/documento"))
+    with p.pg.expect_navigation(url=re.compile("feito=corrigiu")):       # o endereço de antes também é o do documento: sem esperar a página nova, o clique seguinte caía na velha e se perdia
+        p.pg.click(f"#corrigir-{ordem} button[type=submit]")
     p.pg.locator(f"#parte-{ordem}", has_text=texto[:30]).wait_for()
 
 
@@ -232,17 +314,18 @@ def _valor_da_compra(p):
     return visual.reais(Decimal(p.site.chamar("precos.ler", {"usuario_id": quem, "processo_id": int(re.search(r"processo=(\d+)", p.pg.url)[1])})["total"]))
 
 
-@pytest.mark.parametrize("largura", [1280, 1800])
-@pytest.mark.parametrize("quem_abre", ["saude", "central"])
-def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, largura):  # noqa: F811
+@pytest.mark.parametrize("quem_abre, servico, largura", [
+    ("saude", False, 390), ("saude", False, 1280), ("saude", False, 1800), ("central", False, 390), ("central", False, 1280), ("central", False, 1800),
+    ("saude", True, 1800), ("central", True, 1280)], ids=lambda v: {False: "material", True: "servico"}.get(v, str(v)) if isinstance(v, bool) else str(v))
+def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, servico, largura):  # noqa: F811
     defeitos: list[str] = []
     central = Pessoa(navegador, site, "central", largura, defeitos)
     dela = Pessoa(navegador, site, "saude", largura, defeitos) if quem_abre == "saude" else central
     # na compra que a secretaria abre, quem aprova o estudo e o termo é uma pessoa nomeada na tela Usuários. Na outra, ninguém foi nomeado, e aprova o setor de compras
     aprova = _cadastra_quem_aprova(navegador, site, central, largura, defeitos) if quem_abre == "saude" else central
     central.pg.goto(site.raiz + "/compras")
-    _abre_a_compra(dela, quem_abre == "central")
-    (_segue_sem_modelo if quem_abre == "saude" else _escolhe_a_parecida)(dela)
+    _abre_a_compra(dela, quem_abre == "central", site, servico)
+    (_o_servico_segue_sem_modelo if servico else _segue_sem_modelo if quem_abre == "saude" else _escolhe_a_parecida)(dela)
 
     # o responsável e o prazo, e o número do SEI
     dela.pg.click("#etapa-estudo-tecnico [data-abre]")
@@ -258,7 +341,9 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     # o estudo técnico: escreve, corrige, escreve uma parte de novo, envia, volta com o motivo e é aprovado
     _escreve(dela, "Escrever o estudo técnico")
     _corrige(dela, 4, "A despesa corre por conta da dotação 10.302.0001.")
-    dela.pg.click("#parte-2 .ferramentas button")
+    with dela.pg.expect_navigation(url=re.compile("#parte-2$")):         # a página de antes também diz "Escrito em", e o Enviar clicado nela se perdia quando a nova chegava
+        dela.pg.click("#parte-2 .ferramentas button")
+    dela.pg.locator("[data-escrita]").wait_for(state="detached", timeout=30_000)
     dela.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
     if "dotação 10.302.0001" not in dela.pg.inner_text("#parte-4"):
         defeitos.append("escrever a parte 2 de novo apagou a correção da parte 4")
@@ -292,35 +377,64 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     central.confere("precos para fechar").clica("Fechar o valor")
     central.pg.wait_for_url(re.compile(r"/compra\?processo="))
 
-    # o termo e a requisição, aprovados pela barra e pela página da compra
-    for botao, nome, quem in (("Escrever o termo de referência", "Ler o termo de referência", aprova), ("Escrever a requisição", "Ler a requisição", central)):
-        _abre_da_lista(dela)
-        _escreve(dela, botao)
-        _envia(dela)
+    # o termo, escrito e aprovado. A requisição já nasce pronta, e a pessoa só confere e envia
+    _abre_da_lista(dela)
+    _escreve(dela, "Escrever o termo de referência")
+    _envia(dela)
+    for nome, quem in (("Ler o termo de referência", aprova), ("Ler a requisição", central)):
+        if nome == "Ler a requisição":
+            _abre_da_lista(dela).clica("Conferir e enviar", vai="tipo=requisicao")
+            _envia(dela.espera("Copie este texto e cole lá.").confere("requisicao").clica("Copiar o texto").espera("Texto copiado.").clica("Copiar a previsão de recursos").espera("Previsão copiada."))
         _abre_da_lista(quem).clica(nome, vai="/documento")
         quem.confere(nome).clica("Aprovar", dentro="#fim")
         quem.pg.wait_for_url(re.compile(r"/compra\?processo="))
-    central.espera("Falta registrar a aprovação do orçamento").confere("orcamento").clica("Registrar: há dinheiro")
+
+    # há dinheiro: o botão só acende com o número da resposta
+    central.espera("Falta a CCOAF dizer se há dinheiro para a compra.").confere("ccoaf").clica("Registrar a resposta da CCOAF", vai="/liberacoes")
+    assert central.pg.locator("#liberar button[type=submit]").is_disabled()
+    central.pg.fill("#numero-da-liberacao", "77/2026")
+    central.confere("liberacoes com a ccoaf").clica("Registrar que há dinheiro")
     central.espera("O próximo passo é o edital e a minuta.")
 
     # o edital com a minuta: o dado que falta segura o envio
     _escreve(central, "Escrever o edital e a minuta")
-    assert central.pg.locator("#fim").get_by_role("button", name="Mandar para as aprovações").is_disabled()
-    _corrige(central, 2, "A sessão pública será em 20/01/2027, pela plataforma da prefeitura.")
+    assert central.pg.locator("#fim").get_by_role("button", name="Mandar para o parecer").is_disabled()
+    _corrige(central, 3, "A sessão pública será pela plataforma da prefeitura.")
     central.clica("Minuta do contrato", dentro=".abas-do-edital", vai="tipo=minuta_do_contrato")
     central.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
-    central.confere("minuta").clica("Mandar para as aprovações", dentro="#fim")
-    central.espera("Falta registrar a aprovação do jurídico").confere("juridico")
+    central.confere("minuta").clica("Mandar para o parecer", dentro="#fim")
+    central.espera("Falta o parecer do jurídico.").confere("juridico").clica("Registrar o parecer", vai="/liberacoes")
 
-    # das aprovações a pessoa abre cada documento, e o Voltar traz de volta para elas
-    for n in range(central.pg.locator(".documentos-da-compra a").count()):
-        central.pg.locator(".documentos-da-compra a").nth(n).click()
+    # das liberações a pessoa abre cada documento, e o Voltar traz de volta para elas
+    for n in range(central.pg.locator(".para-abrir a").count()):
+        central.pg.locator(".para-abrir a").nth(n).click()
         central.pg.wait_for_url(re.compile("/documento|/precos"))
-        central.confere(f"documento {n} pelas aprovações").volta_para("Voltar para as aprovações", r"/compra\?processo=\d+").espera("Falta registrar a aprovação do jurídico")
-    central.clica("Registrar: parecer favorável")
-    central.espera("Falta registrar a aprovação da autoridade").confere("autoridade").clica("Registrar: autorizada")
-    central.espera("O edital está pronto para publicar.").confere("pronto")
+        central.confere(f"documento {n} pelas liberações").volta_para("Voltar para as liberações", r"/liberacoes\?processo=\d+").espera("O parecer do jurídico")
+
+    # o parecer com correções traz a compra de volta ao edital, com o motivo à vista, e o edital corrigido vai de novo
+    central.pg.check("input[value=com_correcoes]")
+    assert central.pg.locator("#liberar button[type=submit]").is_disabled()
+    central.pg.fill("#texto-da-liberacao", "Falta dizer o índice que corrige o preço.")
+    central.confere("parecer com correcoes").clica("Registrar e voltar ao edital")
+    central.espera("O jurídico pediu correções.").espera("Falta dizer o índice que corrige o preço.").confere("compra que voltou").clica("Corrigir e enviar", vai="tipo=edital")
+    _corrige(central.espera("O jurídico pediu correções.").confere("edital que voltou"), 2, "O preço é corrigido pelo IPCA depois de 12 meses.")
+    central.clica("Mandar para o parecer", dentro="#fim")
+    central.espera("Falta o parecer do jurídico.").clica("Registrar o parecer", vai="/liberacoes")
+    central.pg.set_input_files("#arquivo-da-liberacao", {"name": "parecer.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4\n%%EOF"})
+    central.espera("parecer.pdf").clica("Registrar o parecer favorável")
+    central.espera("Falta a autorização da autoridade.").confere("autoridade").clica("Registrar a autorização", vai="/publicar")
+
+    # só agora os números são obrigatórios, e a data da disputa já vem contada
+    central.espera("Faltam só os números.").confere("numeros")
+    # o prazo é o do art. 18 do Decreto Municipal 973/2023, e o do serviço é maior que o do material
+    assert central.pg.input_value("[name=dia_da_disputa]") == f'{regras_do_edital.calendario(tela_da_compra.agora().date(), "servico" if servico else "material").disputa:%d/%m/%Y}'
+    assert central.pg.locator("#numeros button[type=submit]").is_disabled()
+    for campo, valor in (("numero_do_edital", "15/2027"), ("numero_do_processo", "201/2027"), ("numero_do_pregao", "9/2027"), ("processo_no_sei", "26.0.000001234-5"), ("pregoeiro", "Pregoeira de Teste")):
+        central.pg.fill(f"#p-{campo}", valor)
+    central.clica("Gravar e deixar pronto para publicar")
+    central.espera("O edital está pronto para publicar.").espera("26.0.000001234-5").confere("pronto")
     _abre_da_lista(dela).espera("O edital está pronto para publicar.").confere("pronto para a secretaria")
+    assert "Feito hoje" in dela.pg.inner_text("#etapa-pronto")            # a última etapa diz a hora, como as outras
     # o aviso de cada documento segue a etapa da compra: ninguém lê "falta enviar" num documento que já passou
     dela.clica("Pedido", dentro=".etapas", exato=False, vai="tipo=pedido")
     dela.espera("O pedido está pronto desde que foi aberto").espera("A compra está na etapa 9 de 9").confere("pedido no fim")

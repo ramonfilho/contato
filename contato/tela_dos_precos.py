@@ -24,6 +24,7 @@ from contato import etapas_da_compra as etapas
 from contato import tabela_dos_precos as tabela_dos_precos_do_processo
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
+from contato.documento_em_pdf import MAPA
 from contato.fornecedores_na_tela import _cnpj as cnpj_escrito
 from contato.pesquisa_de_precos import chave_da_empresa
 from contato.tela_visual import _e, icone
@@ -37,6 +38,7 @@ ARQUIVO_MAXIMO = 4_000_000      # bytes: o maior arquivo que o banco guarda (pes
 TIPOS_DO_ARQUIVO = (".pdf", ".png", ".jpg", ".jpeg")
 ESCREVA_A_EMPRESA = "Escreva o nome da empresa."
 OUTRA = "-"         # na lista de quem respondeu, a escolha de escrever o nome de outra empresa
+COMPLETA_DEPOIS_MS = 60_000      # de quanto em quanto tempo a página aberta com preço provisório pergunta se o modelo voltou. O intervalo dobra a cada tentativa, até 10 minutos
 NAO_E_A_VEZ = "Esta pesquisa de preços não está com você agora, e nada foi gravado."
 
 
@@ -52,6 +54,7 @@ class Pagina:
     abre: int | None = None
     empresa: str = ""
     procura: frozenset[int] = frozenset()
+    confere: bool = False       # há um modelo para conferir as compras, e por isso a pessoa pode pedir uma pesquisa nova
 
     def do_item(self, item: dict, acao: str) -> dict[str, str]:
         """O que a pessoa escreveu neste item e o servidor recusou, para o campo voltar preenchido."""
@@ -89,6 +92,8 @@ def etiqueta_do_item(item: dict) -> str:
         return tc.etiqueta("erro", "alert", "Sem preço")
     if item["falta"]:
         return tc.etiqueta("aviso", "alert", "Falta justificar")
+    if espera_completar(item):
+        return tc.etiqueta("info", "clock", "Provisório")
     if item["valem"] < MINIMO:
         return tc.etiqueta("info", "info", "Com justificativa")
     return tc.etiqueta("ok", "check", "Resolvido")
@@ -102,15 +107,82 @@ def quantidade(item: dict) -> str:
 def linha_do_item(pg: Pagina, item: dict, aberto: bool) -> str:
     """A linha do item e o que há dentro dele. O item cujo preço ainda se procura tem a mesma linha, com o lugar dos números marcado, e o compra.js troca só ela quando o preço chega."""
     chega = item["item_id"] in pg.procura
-    valem, unitario, total, situacao = ((POR_CHEGAR,) * 3 + (tc.etiqueta("info", "clock", "Procurando"),)) if chega else (
-        str(item["valem"]), dinheiro(item["unitario"]) or "Sem preço", dinheiro(item["total"]) or "Sem preço", etiqueta_do_item(item))
+    # o item que já tem preço continua com ele na lista enquanto a conferência ou a pesquisa nova não termina
+    valem, unitario, total = (POR_CHEGAR,) * 3 if item["falta"] == "sem_pesquisa" and chega else (
+        str(item["valem"]), (dinheiro(item["unitario"]) or "Sem preço") + nota_do_preco(item), dinheiro(item["total"]) or "Sem preço")
+    situacao = tc.etiqueta("info", "clock", "Procurando") if chega else etiqueta_do_item(item)
     colunas = (("num", "Quantidade", _e(quantidade(item))), ("num", "Preços que valem", valem), ("num", "Preço de cada um", unitario), ("num forte", "Total", total), ("", "Situação", situacao))
     dentro = (f'<div class="dentro-do-item"><p class="ainda-procura">{AINDA_PROCURA}</p></div>' if chega
               else f'<div class="dentro-do-item">{dentro_do_item(pg, item)}</div>' if "precos" in item else por_abrir(pg, item))
-    return (f'<details class="item-preco" id="item-{item["item_id"]}"{" data-procurando" if chega else " data-atencao" if pede_atencao(item) else ""}{" open" if aberto else ""}>'
+    return (f'<details class="item-preco" id="item-{item["item_id"]}"{" data-procurando" if chega else " data-atencao" if pede_atencao(item) else ""}{" data-provisorio" if espera_completar(item) and not chega else ""}{" open" if aberto else ""}>'
             f'<summary>{icone("chevron", "ic seta")}<span class="nome">{_e(item["texto"])}</span>'
             + "".join(f'<span class="celula {classe}" data-rotulo="{rotulo}">{valor}</span>' for classe, rotulo, valor in colunas)
             + f'</summary>{dentro}</details>')
+
+
+def marcar_os_provisorios(itens: list[dict], confere: bool) -> None:
+    """O preço que o modelo ainda não conferiu é provisório, e sai escrito assim na lista, dentro do item, na tabela e na planilha. Sem um modelo no ambiente, a pesquisa do banco é a que há."""
+    for i in itens:
+        i["provisorio"] = confere and not i["conferido"] and i["falta"] != "sem_pesquisa"
+
+
+def preco_provisorio(item: dict) -> bool:
+    return item["provisorio"] and item["unitario"] is not None
+
+
+def espera_completar(item: dict) -> bool:
+    """O provisório que se completa sozinho quando o modelo volta. O item em que a pessoa já mexeu não muda mais sem ela pedir."""
+    return item["provisorio"] and item["espera"]
+
+
+def mudou_de_valor(item: dict) -> bool:
+    return bool(item["mudou"]) and (item["mudou"]["antes"] != item["mudou"]["agora"] or bool(item["mudou"]["entraram"] or item["mudou"]["sairam"]))
+
+
+def nota_do_preco(item: dict) -> str:
+    """O que vai embaixo do preço de cada um: que ele é provisório, ou quanto era antes da última pesquisa."""
+    if item["provisorio"]:
+        return f'<small class="nota-do-preco">{"provisório" if preco_provisorio(item) else "por enquanto"}</small>'
+    m = item["mudou"]
+    return f'<small class="nota-do-preco">antes {dinheiro(m["antes"]) or "sem preço"}</small>' if m and m["antes"] != m["agora"] == item["unitario"] else ""
+
+
+def quando(iso: str) -> str:
+    return f"{dia_br(iso)}, às {iso[11:16]}"
+
+
+def noticia(pg: Pagina, itens: list[dict]) -> str:
+    """O que aconteceu com os preços desde a última vez: a pesquisa nova que não terminou, o que ainda é provisório e o que mudou, com o valor da compra antes e depois."""
+    if pg.procura:
+        return ""
+    saida, provisorios, novos = "", [i for i in itens if i["provisorio"]], [i for i in itens if i["mudou"]]
+    if any(i["pedida"] for i in itens):
+        saida += tc.recado("warning", "A pesquisa nova não terminou.", "A conferência das compras não respondeu. Valem os preços de antes. Quando ela voltar, a pesquisa termina sozinha, e esta página "
+                           "mostra o que mudou.")
+    if provisorios:
+        completa = "Quando ela voltar, o preço se completa sozinho, uma vez só, e esta página avisa." if any(map(espera_completar, provisorios)) else ""
+        parado = "O item em que você já mexeu só muda se você pedir uma pesquisa nova." if pg.confere and pg.pode and not all(map(espera_completar, provisorios)) else ""
+        com_preco = sum(map(preco_provisorio, provisorios))
+        titulo = quantos(com_preco, "item está com o preço provisório", "itens estão com o preço provisório") if com_preco else quantos(
+            len(provisorios), "item ainda espera a conferência das compras", "itens ainda esperam a conferência das compras")
+        saida += tc.recado("warning", f"{titulo}.",
+                           " ".join(x for x in ("A conferência das compras não respondeu.", completa, parado) if x))
+    if novos:
+        mudaram, ultima = [i for i in novos if mudou_de_valor(i)], max(i["mudou"]["em"] for i in novos)
+        antes, agora = (sum((visual.Decimal(str(v)) for i in itens if (v := i["mudou"][k] if i["mudou"] else i["total"]) is not None), visual.Decimal(0)) for k in ("total_antes", "total_agora"))
+        oque = "A pesquisa nova terminou" if any(i["mudou"]["a_pedido"] for i in novos) else f'{"O preço provisório se completou" if len(novos) == 1 else "Os preços provisórios se completaram"}'
+        valor = f"O valor da compra foi de {dinheiro(antes)} para {dinheiro(agora)}." if antes != agora else "O valor da compra é o mesmo."
+        saida += tc.recado("info", f"{oque} em {quando(ultima)}.", f'{quantos(len(mudaram), "item mudou", "itens mudaram")}. {valor} Abra o item para ver o que entrou e o que saiu.'
+                           if mudaram else "Nenhum preço mudou.")
+    return f'<div class="noticia-dos-precos">{saida}</div>' if saida else ""
+
+
+def pedir_pesquisa_nova(pg: Pagina) -> str:
+    """O botão que pede uma pesquisa nova. O preço conferido só muda por ele."""
+    if not (pg.pode and pg.confere):
+        return ""
+    return (f'<form method="post" action="{_e(pg.base)}{tc.PRECOS}">{tc.escondidos(pg.cascata, pg.compra, pg.de, acao="pediu_de_novo")}'
+            '<button class="br-button secondary small" type="submit" title="Procura de novo em todas as compras públicas. O que você tirou, pôs ou justificou continua valendo.">Pesquisar os preços de novo</button></form>')
 
 
 def por_abrir(pg: Pagina, item: dict) -> str:
@@ -144,8 +216,8 @@ def barra(pg: Pagina, itens: list[dict], so_atencao: bool) -> str:
         botoes = (f'<p class="procurando-os-precos"><span class="roda" aria-hidden="true"></span><span role="status" data-muda="conta" data-demora="{_e(DEMORANDO)}">{quantos_ja(pg, itens)}</span></p>'
                   f'<noscript><a class="br-button secondary small" href="{tc.endereco(pg.base, tc.PRECOS, numero, de=pg.de, procura=1)}">Ver os preços</a></noscript>')
     else:
-        botoes = f'{filtro(pg.base, pg.compra, pg.de, itens, so_atencao)}<a class="br-button secondary small" href="{tc.endereco(pg.base, tc.PRECOS, numero, de=pg.de, tabela=1)}">Tabela para o processo</a>'
-    return f'<div class="barra-tabela"><h2 id="h-precos" tabindex="-1">Itens ({len(itens)})</h2><div class="acoes-linha">{botoes}</div></div>{usar_todas(pg, itens)}'
+        botoes = f'{filtro(pg.base, pg.compra, pg.de, itens, so_atencao)}<a class="br-button secondary small" href="{tc.endereco(pg.base, tc.PRECOS, numero, de=pg.de, tabela=1)}">Tabela para o processo</a>{pedir_pesquisa_nova(pg)}'
+    return f'<div class="barra-tabela"><h2 id="h-precos" tabindex="-1">Itens ({len(itens)})</h2><div class="acoes-linha">{botoes}</div></div>{noticia(pg, itens)}{usar_todas(pg, itens)}'
 
 
 def o_primeiro_que_falta(itens: list[dict]) -> int | None:
@@ -159,8 +231,9 @@ def lista(pg: Pagina, pesquisa: dict, *, abre: int | None, so_atencao: bool) -> 
     linhas = "".join(linha_do_item(pg, i, i["item_id"] == primeiro) for i in itens)
     cabeca = "".join(f"<span>{t}</span>" for t in ("Item", "Quantidade", "Preços que valem", "Preço de cada um", "Total", "Situação"))
     numero = pg.compra["processo"]["id"]
-    chegando = (f' data-prepara="{tc.endereco(pg.base, tc.PRECOS, numero, prepara=1)}" data-chegaram="{tc.endereco(pg.base, tc.PRECOS, numero, de=pg.de, atencao=1 if so_atencao else None, chegaram=1)}"'
-                if pg.procura else "")
+    # com preço por chegar a página começa a preparar na hora. Só com preço provisório, ela tenta mais tarde
+    chegando = (f' data-{"prepara" if pg.procura else "completa"}="{tc.endereco(pg.base, tc.PRECOS, numero, prepara=1)}" data-completa-em="{COMPLETA_DEPOIS_MS}" '
+                f'data-chegaram="{tc.endereco(pg.base, tc.PRECOS, numero, de=pg.de, atencao=1 if so_atencao else None, chegaram=1)}"' if pg.procura or any(map(espera_completar, itens)) else "")
     return (f'<section class="area-tabela" aria-labelledby="h-precos"{chegando}><div data-muda="barra">{barra(pg, itens, so_atencao)}</div>'
             f'<div class="lista-precos{" so-atencao" if so_atencao else ""}" id="lista-dos-precos"><div class="cabeca-precos" aria-hidden="true">{cabeca}</div>{linhas}</div></section>')
 
@@ -449,16 +522,44 @@ def pedir(pg: Pagina, item: dict) -> str:
     return f'<section class="parte-do-item"><details class="mais-precos pedir"{" open" if aberto else ""}><summary>Pedir o preço às empresas</summary><div class="pedir-dentro">{dentro}</div></details></section>'
 
 
+def o_que_mudou(pg: Pagina, item: dict) -> str:
+    """O que a última pesquisa trocou neste item: o valor antes e depois, os preços que entraram e os que saíram, com a compra de cada um e o porquê."""
+    m, listas = item["mudou"], item["mudancas"]
+    if not mudou_de_valor(item):
+        return ""
+    antes, agora = (dinheiro(m[k]) or "sem preço" for k in ("antes", "agora"))
+    valor = f"O preço de cada um foi de <strong>{antes}</strong> para <strong>{agora}</strong>." if antes != agora else f"O preço de cada um continua em <strong>{agora}</strong>."
+
+    def lista_de(precos: list[dict], um: str, varios: str) -> str:
+        linhas = "".join(f'<li><strong>{dinheiro(p["vale"])}</strong><div>{_origem(pg.base, pg.compra, p)}<span>{dia_br(p["dia"])}</span>' + (f'<span>{_e(p["motivo"])}</span>' if p["motivo"] else "") + "</div></li>"
+                         for p in precos)
+        return f'<h4>{quantos(len(precos), um, varios)}</h4><ul class="precos-que-mudaram">{linhas}</ul>' if precos else ""
+    titulo = f'O que mudou na pesquisa nova de {quando(m["em"])}' if m["a_pedido"] else f'O preço provisório se completou em {quando(m["em"])}'
+    return (f'<section class="parte-do-item o-que-mudou"><h3>{titulo}</h3><p>{valor}</p>{lista_de(listas["entrou"], "preço entrou na conta", "preços entraram na conta")}'
+            f'{lista_de(listas["saiu"], "preço saiu da conta", "preços saíram da conta")}</section>')
+
+
+def aviso_do_provisorio(pg: Pagina, item: dict) -> str:
+    if not item["provisorio"]:
+        return ""
+    depois = ("Quando ela voltar, o preço se completa sozinho, uma vez só, e a página avisa." if item["espera"]
+              else "Você já mexeu neste item, e por isso ele não muda sozinho. Para completar, peça uma pesquisa nova no alto da lista." if pg.pode else "")
+    como = ("Este preço é provisório: a conferência das compras não respondeu, e pode haver compra de outro produto na conta." if preco_provisorio(item)
+            else "A conferência das compras não respondeu, e a busca sozinha não achou preço que valha para este item.")
+    return f'<p class="sem-comparacao preco-provisorio">{icone("alert")}<span>{como} {depois}</span></p>'
+
+
 def dentro_do_item(pg: Pagina, item: dict) -> str:
     descricao = f'<p class="descricao">{_e(item["descricao"])}</p>' if item["descricao"] and item["descricao"] != item["texto"] else ""
-    return f'{descricao}<section class="parte-do-item">{precos_achados(pg, item)}</section>{justificativa(pg, item)}{pedir(pg, item)}'
+    return f'{descricao}{aviso_do_provisorio(pg, item)}{o_que_mudou(pg, item)}<section class="parte-do-item">{precos_achados(pg, item)}</section>{justificativa(pg, item)}{pedir(pg, item)}'
 
 
 # ---------------------------------------------------------------------------------------------------------
 # O que a pessoa faz num item.
 
 FEITOS = {"tirou": "Preço tirado da conta.", "pos": "Preço de volta na conta.", "justificou": "Justificativa gravada.", "justificou_todas": "Justificativas gravadas.",
-          "cotou": "Resposta da empresa anotada.", "desfez_a_cotacao": "Resposta desfeita.", "consultou": "Empresa anotada na lista das consultadas.", "desfez_a_consulta": "Empresa tirada da lista."}
+          "cotou": "Resposta da empresa anotada.", "desfez_a_cotacao": "Resposta desfeita.", "consultou": "Empresa anotada na lista das consultadas.", "desfez_a_consulta": "Empresa tirada da lista.",
+          "pediu_de_novo": "Pesquisa nova pedida."}
 
 
 def anotar(tela: Any, fonte: Any, usuario_id: int, compra: dict, quem: dict, campos: dict[str, str]) -> str:
@@ -468,6 +569,8 @@ def anotar(tela: Any, fonte: Any, usuario_id: int, compra: dict, quem: dict, cam
     acao, item, numero = campos["acao"], inteiro(campos.get("item")), compra["processo"]["id"]
     if acao == "justificou_todas":
         return fonte.justificar_todas(usuario_id, numero).get("recusado", "")
+    if acao == "pediu_de_novo":
+        return fonte.pesquisar_de_novo(usuario_id, numero).get("recusado", "")
     if item is None:
         return "O pedido veio incompleto, e nada foi gravado."
     mais: dict[str, Any] = {}
@@ -520,6 +623,8 @@ def aviso_do_alto(compra: dict, quem: dict, s: dict, minha: bool, pesquisa: dict
         return tc.recado("danger", "A pesquisa de preços foi devolvida para corrigir.", f'Motivo: {_e(s["motivo"])}')
     if not minha:
         return tc.recado("info", s["falta"], _e(tc.com_quem(compra, quem, s)) + ".")
+    if procura and pesquisa and any(i["pedida"] for i in pesquisa["itens"]):
+        return tc.recado("info", "Estamos fazendo a pesquisa nova.", "Os preços de antes valem até ela terminar. O que mudar aparece na lista sozinho.")
     if procura or pesquisa is None:
         return tc.recado("info", PROCURANDO, "Eles aparecem na lista sozinhos. Você já pode abrir os itens que estão prontos.")
     faltam = pesquisa["faltam"]
@@ -544,15 +649,19 @@ def fim(base: str, cascata: dict, compra: dict, pesquisa: dict | None, s: dict, 
         abre = tc.endereco(base, tc.PRECOS, numero, de=de, devolver=1) + "#fim"
         botoes = tc.botoes_de_responder(base, cascata, compra, rota=tc.PRECOS, de=de, por=etapas.COMPRAS, sim="Fechar o valor", abre_devolver=abre)
         devolver = tc.formulario_de_devolver(base, cascata, compra, rota=tc.PRECOS, de=de, por=etapas.COMPRAS, aberto=devolvendo, para_quem="à secretaria")
-    total = f'<p class="valor-da-compra">Valor da compra: <strong>{"procurando os preços" if procura else dinheiro(pesquisa["total"])}</strong></p>' if pesquisa else ""
-    return f'<section class="fim-do-documento" id="fim">{total}<div class="acoes-linha">{botoes}{tc.botao_de_voltar(base, compra, de)}</div>{devolver}</section>'
+    quantos_provisorios = 0 if procura or not pesquisa else sum(map(preco_provisorio, pesquisa["itens"]))
+    provisorios = f' <small class="nota-do-preco">com {quantos(quantos_provisorios, "preço provisório", "preços provisórios")}</small>' if quantos_provisorios else ""
+    total = f'<p class="valor-da-compra">Valor da compra: <strong>{"procurando os preços" if procura else dinheiro(pesquisa["total"])}</strong>{provisorios}</p>' if pesquisa else ""
+    mapa = tc.botao_de_baixar(base, compra, MAPA) if pesquisa and not procura else ""  # com preço ainda chegando, o mapa sairia pela metade
+    return f'<section class="fim-do-documento" id="fim">{total}<div class="acoes-linha">{botoes}{mapa}{tc.botao_de_voltar(base, compra, de)}</div>{devolver}</section>'
 
 
 def por_chegar(situacao: dict, pesquisa: dict, confere: bool) -> frozenset[int]:
-    """Os itens cujo preço ainda se procura: o que ninguém pesquisou e, quando há um modelo que confere as compras achadas, o que ele ainda não viu."""
+    """Os itens cujo preço ainda se procura: o que ninguém pesquisou e, quando há um modelo que confere as compras achadas, o que espera por ele: o provisório e o que a pessoa
+    pediu de novo."""
     if not etapas.ainda_procura_precos(situacao):
         return frozenset()
-    return frozenset(i["item_id"] for i in pesquisa["itens"] if i["falta"] == "sem_pesquisa" or (confere and not i["conferido"]))
+    return frozenset(i["item_id"] for i in pesquisa["itens"] if i["falta"] == "sem_pesquisa" or (confere and i["espera"]))
 
 
 def chegada(pg: Pagina, pesquisa: dict, esperam: str, so_atencao: bool) -> dict:
@@ -567,12 +676,12 @@ def chegada(pg: Pagina, pesquisa: dict, esperam: str, so_atencao: bool) -> dict:
 
 
 def pagina(*, base: str, cascata: dict, compra: dict, pesquisa: dict | None, de: str, devolvendo: bool = False, abre: int | None = None, so_atencao: bool = False,
-           aviso: str = "", erro: str = "", escrito: dict[str, str] | None = None, empresa: str = "", procura: frozenset[int] = frozenset()) -> str:
+           aviso: str = "", erro: str = "", escrito: dict[str, str] | None = None, empresa: str = "", procura: frozenset[int] = frozenset(), confere: bool = False) -> str:
     s, quem = etapas.situar(compra), cascata["usuario"]
     da_vez = s["etapa"] == "pesquisa-de-precos"
     minha, passou = da_vez and etapas.e_a_vez_de(quem, compra, s), etapas.ORDEM[s["etapa"]] > etapas.ORDEM["pesquisa-de-precos"]
     estado = tc.etiqueta("ok", "check", "Fechada") if passou else tc.etiqueta("info", "clock", "Aberta") if da_vez else tc.etiqueta_do_estado("nao")
-    pg = Pagina(base, cascata, compra, de, etapas.pode_mexer_nos_precos(quem, compra), escrito or {}, abre, empresa, procura)
+    pg = Pagina(base, cascata, compra, de, etapas.pode_mexer_nos_precos(quem, compra), escrito or {}, abre, empresa, procura, confere)
     meio = lista(pg, pesquisa, abre=abre, so_atencao=so_atencao) if pesquisa else ""
     corpo = (f'{visual.aviso_certo(aviso, tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Pesquisa de preços</h1>{estado}</div>'
              f'<p class="sub">{_e(compra["processo"]["referencia"])}</p><div data-muda="alto">{aviso_do_alto(compra, quem, s, minha, pesquisa, bool(procura))}</div>{meio}'
@@ -601,9 +710,11 @@ def pagina_da_tabela(*, base: str, cascata: dict, compra: dict, pesquisa: dict, 
     numero = compra["processo"]["id"]
     botoes = ('<button class="br-button primary" type="button" data-copia-a-tabela="tabela-do-processo" data-copiado="Tabela copiada. Cole no processo.">Copiar a tabela</button>'
               f'<a class="br-button secondary" href="{tc.endereco(base, tc.PRECOS, numero, planilha=1)}" data-ui-baixa data-aviso="Planilha baixada.">{icone("download")}<span>Baixar a planilha</span></a>'
+              f'{tc.botao_de_baixar(base, compra, MAPA)}'
               f'<a class="br-button" href="{tc.endereco(base, tc.PRECOS, numero, de=de)}" data-de-volta>{icone("back")}<span>Voltar para os preços</span></a><span class="copiou" role="status"></span>')
     corpo = (f'<div class="cabeca-compra"><h1>Tabela para o processo</h1></div><p class="sub">{_e(compra["processo"]["referencia"])}</p>'
              + (tc.recado("warning", f'{quantos(pesquisa["faltam"], "item ainda não está resolvido", "itens ainda não estão resolvidos")}.', "A tabela mostra o que há até agora.") if pesquisa["faltam"] else "")
+             + (tc.recado("warning", f'{quantos(n, "item está com o preço provisório", "itens estão com o preço provisório")}.', "A tabela diz quais são.") if (n := sum(map(preco_provisorio, pesquisa["itens"]))) else "")
              + f'<div class="acoes-linha acoes-da-tabela">{botoes}</div><section class="tabela-do-processo" id="tabela-do-processo" tabindex="0" aria-label="Pesquisa de preços para o processo">'
              f'{tabela_dos_precos_do_processo.em_html(tabela_do_processo(cascata, compra, pesquisa))}</section>')
     return tc.moldura("Tabela para o processo", corpo, base=base, cascata=cascata, compra=compra, aqui="precos")
@@ -632,7 +743,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         if compra is None:
             return tc.nao_achou(tela, base, cascata)
         if not (erro := anotar(tela, fonte, usuario_id, compra, cascata["usuario"], campos)):
-            volta = {"processo": numero, "de": de, "item": inteiro(campos.get("item")), "feito": campos["acao"], **{k: 1 for k in ("atencao", "procura") if campos.get(k) == "1"}}
+            volta = {"processo": numero, "de": de, "item": inteiro(campos.get("item")), "feito": campos["acao"], **{k: 1 for k in ("atencao", "procura") if campos.get(k) == "1" and (k, campos["acao"]) != ("procura", "pediu_de_novo")}}      # a pesquisa nova espera pelo modelo
             onde = f'item-{volta["item"]}' if volta["item"] else "h-precos"
             destino = f"{tc.PRECOS}?{urlencode({k: v for k, v in volta.items() if v})}#{onde}"
             return tela._em_json(200, {"ir": base + destino}) if campos.get(tela.SEM_SAIR) else tela._redireciona(base, destino)
@@ -651,17 +762,25 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         return tc.nao_achou(tela, base, cascata)
     s = etapas.situar(compra)
     comecou = etapas.ORDEM[s["etapa"]] >= etapas.ORDEM["pesquisa-de-precos"]
+    confere = fonte.confere_os_precos()
     if metodo == "GET" and (dentro := inteiro(consulta.get("dentro"))):
         achado = fonte.precos_do_item(usuario_id, numero, dentro) if comecou else None
+        marcar_os_provisorios([achado] if achado else [], confere)
         pg = Pagina(base, cascata, compra, de, etapas.pode_mexer_nos_precos(cascata["usuario"], compra), {}, dentro)
         return tela._resposta(200, dentro_do_item(pg, achado)) if achado else tc.nao_achou(tela, base, cascata)
     para_o_processo = metodo == "GET" and "1" in (consulta.get("planilha"), consulta.get("tabela"))
     # a página abre na hora com o que já está pronto, e o resto chega nela. Com procura=1, que é o fim da espera e o caminho de quem está sem JavaScript, o banco pesquisa o que falta e nada mais se espera
     inteira, abre, so_atencao = para_o_processo or entrada.get("procura") == "1", inteiro(entrada.get("item")), entrada.get("atencao") == "1"
     pesquisa = fonte.precos(usuario_id, numero, so_item=None if para_o_processo else abre or 0, procura=inteira) if comecou else None
-    procura = por_chegar(s, pesquisa, fonte.confere_os_precos()) if pesquisa and not inteira else frozenset()
+    for _ in range(10):      # a planilha e a folha que vão para o processo precisam da lista inteira
+        if not (para_o_processo and pesquisa and any(i["falta"] == "sem_pesquisa" for i in pesquisa["itens"])):
+            break
+        pesquisa = fonte.precos(usuario_id, numero, so_item=None)
+    marcar_os_provisorios(pesquisa["itens"] if pesquisa else [], confere)
+    # com procura=1 o banco pesquisa o que cabe em 2 segundos, e o resto segue chegando na página
+    procura = por_chegar(s, pesquisa, confere and not inteira) if pesquisa and not para_o_processo else frozenset()
     if metodo == "GET" and pesquisa and consulta.get("chegaram") == "1":
-        pg = Pagina(base, cascata, compra, de, etapas.pode_mexer_nos_precos(cascata["usuario"], compra), {}, procura=procura)
+        pg = Pagina(base, cascata, compra, de, etapas.pode_mexer_nos_precos(cascata["usuario"], compra), {}, procura=procura, confere=confere)
         return tela._em_json(200, chegada(pg, pesquisa, consulta.get("esperam", ""), so_atencao))
     if metodo == "GET" and pesquisa and consulta.get("planilha") == "1":
         planilha = tabela_dos_precos_do_processo.em_planilha(tabela_do_processo(cascata, compra, pesquisa))
@@ -670,5 +789,5 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         return tela._resposta(200, pagina_da_tabela(base=base, cascata=cascata, compra=compra, pesquisa=pesquisa, de=de))
     return tela._resposta(400 if erro else 200, pagina(
         base=base, cascata=cascata, compra=compra, pesquisa=pesquisa, de=de, devolvendo=consulta.get("devolver") == "1" or bool(erro and campos.get("acao") == "devolveu"),
-        abre=abre, so_atencao=so_atencao, procura=procura, aviso=FEITOS.get(consulta.get("feito", ""), ""), erro=erro, escrito=campos if erro else None,
+        abre=abre, so_atencao=so_atencao, procura=procura, confere=confere, aviso=FEITOS.get(consulta.get("feito", ""), ""), erro=erro, escrito=campos if erro else None,
         empresa=consulta.get("empresa", "")[:160]))
