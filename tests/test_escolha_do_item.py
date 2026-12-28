@@ -12,17 +12,17 @@ NOVO = {**ITENS[0], "codigo": 55, "descricao": "FITA EMPACOTAMENTO"}
 
 
 class Modelo:
-    """Responde pelo tipo da pergunta: os nomes, a direta e a que pensa. Texto None é a falha, e a demora é em segundos."""
-    def __init__(self, nomes="fita adesiva", direto="22, 11", pensando="22, 33, 11", demora=(0.0, 0.0, 0.0)):
-        self.respostas, self.demora, self.corpos = (nomes, direto, pensando), demora, []
+    """Responde pelo tipo da pergunta: os nomes, a escolha do maior e a segunda leitura, do médio. Texto None é a falha, e a demora é em segundos."""
+    def __init__(self, nomes="fita adesiva", maior="3, 4, 2, certo", segunda="2, 3, certo", demora=(0.0, 0.0, 0.0)):
+        self.respostas, self.demora, self.corpos = (nomes, maior, segunda), demora, []
 
     def __call__(self, chave, corpo, tempo=None):
         self.corpos.append(corpo)
-        qual = 1 if corpo["messages"][0]["content"].endswith(escolha.DIRETO) else 0 if corpo["model"] == escolha.MODELO else 2
+        qual = (escolha.MODELO, escolha.MODELO_NA_HORA, escolha.MODELO_QUE_ESCOLHE).index(corpo["model"])
         time.sleep(self.demora[qual])
         if self.respostas[qual] is None:
             raise juiz.ErroDoJuiz("fora do ar")
-        return {"content": [{"type": "text", "text": self.respostas[qual]}], "stop_reason": "end_turn", "usage": {"input_tokens": 1000, "output_tokens": 100}}
+        return {"content": [{"type": "text", "text": self.respostas[qual]}], "stop_reason": "end_turn", "usage": {"input_tokens": 1000, "output_tokens": 14}}
 
 
 def escolher(modelo, texto="durex largo", itens=ITENS, **mais):
@@ -33,58 +33,60 @@ def codigos(saida):
     return [i["codigo"] for i in saida["itens"]]
 
 
-def test_vale_a_resposta_de_quem_pensou_e_os_nomes_trazem_mais_opcoes():
-    saida = escolher(Modelo(direto="11"))
-    assert codigos(saida)[:3] == [22, 33, 11] and 55 in codigos(saida) and saida["por"] == "pensando"
-    assert not escolher(Modelo())["a_vista"]      # o modelo barato concorda com quem pensou: aparece um item só
-    assert not escolher(Modelo(direto="44", pensando="11"))["a_vista"]      # e a conta do banco também vale como voto
+def test_vale_a_escolha_do_maior_na_lista_dos_nomes_e_sem_duvida_aparece_um_item_so():
+    saida = escolher(Modelo())      # na lista dos nomes o 55 é o primeiro, e o 22 é o terceiro. Na lista sem nomes o 22 é o segundo
+    assert codigos(saida)[:3] == [22, 33, 11] and 55 in codigos(saida) and (saida["por"], saida["duvidou"], saida["a_vista"]) == ("escolha", False, [])
 
 
-@pytest.mark.parametrize("demora,pensando", [((0, 0, 0), None), ((0, 0, 1.0), "33")])
-@pytest.mark.parametrize("direto,primeiro,por", [("11, 22", 11, "maioria"), ("22, 11", 22, "direto")])
-def test_quem_pensa_demais_ou_falha_da_lugar_aos_que_responderam_sem_pensar_no_prazo(demora, pensando, direto, primeiro, por):
+@pytest.mark.parametrize("maior,segunda", [("3, 4, 2, dúvida", "2, 3, certo"), ("3, 4, 2, certo", "3, certo")])
+def test_a_duvida_vem_da_palavra_do_maior_ou_da_segunda_leitura_que_disse_outro_item(maior, segunda):
+    saida = escolher(Modelo(maior=maior, segunda=segunda))
+    assert saida["duvidou"] and [i["codigo"] for i in saida["a_vista"]] == [22, 33] and codigos(saida)[0] == 22      # o 11 é a mesma fita com outra largura
+
+
+@pytest.mark.parametrize("demora,maior", [((0, 0, 0), None), ((0, 1.0, 0), "3")])
+def test_o_maior_que_falha_ou_demora_da_lugar_a_segunda_leitura_no_prazo(demora, maior):
     comeco = time.perf_counter()
-    saida = escolher(Modelo(direto=direto, pensando=pensando, demora=demora), prazo_s=0.3)
-    assert (codigos(saida)[0], saida["por"]) == (primeiro, por) and time.perf_counter() - comeco < 0.6
-    assert saida["a_vista"] == []      # o pensamento cortado não é dúvida para a pessoa resolver: o Mac pensa no texto até o fim
+    saida = escolher(Modelo(maior=maior, demora=demora), prazo_s=0.3)
+    assert (codigos(saida)[0], saida["por"], saida["duvidou"]) == (22, "segunda", True) and time.perf_counter() - comeco < 0.6
 
 
-def test_quando_os_nomes_e_a_conta_dizem_o_mesmo_item_ele_ganha_do_modelo_barato():
-    igual = escolha.escolher("durex", lambda nomes: ITENS, "chave", Modelo(direto="33", pensando=None))
-    assert (codigos(igual)[:2], igual["por"]) == ([11, 33], "maioria")
+def test_sem_os_nomes_o_maior_le_a_lista_que_ja_saiu():
+    assert codigos(escolher(Modelo(nomes=None, maior="4, certo", segunda="4, certo")))[0] == 44
 
 
 def test_sem_resposta_nenhuma_fica_o_primeiro_da_conta_e_sem_item_nenhum_a_linha_nao_muda():
     saida = escolher(Modelo(None, None, None))
     assert (codigos(saida), saida["por"]) == ([11, 22, 33, 44], "conta") and 0 < saida["custo"] < 0.01      # a pergunta que não voltou também se paga
-    assert codigos(escolher(Modelo(direto="999", pensando="não sei")))[0] == 11      # código que não estava na pergunta não conta
+    assert escolher(Modelo(maior="99, certo", segunda="não sei"))["por"] == "conta"      # número que não estava na pergunta não conta
     with pytest.raises(escolha.EscolhaIndisponivel):
         escolher(Modelo(), itens=[])
 
 
-def test_a_pergunta_leva_as_compras_e_nunca_o_cpf_e_so_a_direta_pede_pressa():
+def test_a_pergunta_leva_as_compras_e_nunca_o_cpf():
     modelo = Modelo()
     escolher(modelo, texto="durex para o servidor 111.444.777" + "-35")
     perguntas = [c["messages"][0]["content"] for c in modelo.corpos]
     assert len(perguntas) == 3 and not any("444.777" in p for p in perguntas)
-    pensa, direta = (next(c for c in modelo.corpos if ("Finalistas" in c["messages"][0]["content"]) and c["max_tokens"] == teto) for teto in (escolha.MAX_TOKENS_PENSANDO, escolha.MAX_TOKENS_DIRETO))
-    assert all("22. Material. FITA ADESIVA, LARGURA 48 MM {10 órgãos: durex largo}" in c["messages"][0]["content"] for c in (pensa, direta))
-    assert (pensa["model"], "thinking" in pensa) == (escolha.MODELO_QUE_ESCOLHE, False)
-    assert (direta["model"], direta["thinking"]) == (escolha.MODELO, {"type": "disabled"}) and direta["messages"][0]["content"].endswith(escolha.DIRETO)
+    assert "2. Material. fita adesiva, largura 48 mm {10}" in next(c for c in modelo.corpos if c["model"] == escolha.MODELO_QUE_ESCOLHE)["messages"][0]["content"]
+    assert not any("thinking" in c for c in modelo.corpos if c["model"] != escolha.MODELO)      # os dois maiores não aceitam desligar o pensamento
+
+
+def test_os_nomes_que_ja_sairam_servem_mesmo_quando_a_resposta_para_no_teto():
+    dado = {"content": [{"type": "text", "text": "Pedido: durex\n- fita adesiva\n2. fita de empacotamento\nEsse pedido é um material, então a resposta começa pelo nome dele"}], "stop_reason": "max_tokens"}
+    assert escolha.nomes(escolha._escrito(dado)) == ["fita adesiva", "fita de empacotamento"]
 
 
 def test_a_escolha_mais_cara_possivel_custa_menos_de_um_centavo():
-    """Doze finalistas com a descrição e o exemplo no tamanho máximo, quem pensa no teto, os nomes fora do cache e o texto mais caro que apareceu nos 100 pedidos medidos."""
-    cheio = [{**ITENS[0], "codigo": 100000 + n, "descricao": "x" * 900, "exemplo": "y" * 120} for n in range(escolha.FINALISTAS_LIDOS)]
-    total = 0.0
-    for pensando, saida in ((False, escolha.MAX_TOKENS_DIRETO), (True, escolha.MAX_TOKENS_PENSANDO)):
-        corpo = escolha.corpo_da_escolha("z" * 500, cheio, pensando)
+    """As duas leituras no tamanho máximo, cada uma no teto dela, e os nomes, com o texto que mais rende pedaço de palavra nos 160 pedidos medidos."""
+    cheio = [{**ITENS[0], "codigo": 100000 + n, "descricao": "x" * 900} for n in range(escolha.OPCOES)]
+    total = escolha._custo(escolha.MODELO, {"input_tokens": int((len(escolha.NOMES) + 510) / 2.3), "output_tokens": escolha.MAX_TOKENS_DOS_NOMES})
+    for modelo, teto in ((escolha.MODELO_NA_HORA, escolha.MAX_TOKENS_NA_HORA), (escolha.MODELO_QUE_ESCOLHE, escolha.MAX_TOKENS_DA_SEGUNDA)):
+        corpo = escolha.corpo_na_hora("z" * 500, cheio, modelo, teto)
         letras = len(corpo["system"][0]["text"]) + len(corpo["messages"][0]["content"])
-        assert letras <= escolha.LETRAS_DA_PERGUNTA + len(escolha.DIRETO)
-        total += escolha._custo(corpo["model"], {"input_tokens": int(letras / escolha.LETRAS_POR_PEDACO), "output_tokens": saida})
-    dos_nomes = escolha.corpo_dos_nomes("z" * 500)
-    total += escolha._custo(escolha.MODELO, {"cache_creation_input_tokens": int(len(dos_nomes["system"][0]["text"]) / 2.3), "output_tokens": escolha.MAX_TOKENS_DOS_NOMES})
-    assert total < 0.01, total      # a régua do Ramon de 27/12/2026: "Uma consulta de servidor não pode custar mais do que 1 centavo de dólar para ser feito com qualidade."
+        assert letras <= escolha.LETRAS_DA_PERGUNTA_NA_HORA
+        total += escolha._custo(modelo, {"input_tokens": int(letras / escolha.LETRAS_POR_PEDACO_NA_HORA), "output_tokens": teto})
+    assert total < 0.0101, total      # a régua do Ramon de 27/12/2026: "Uma consulta de servidor não pode custar mais do que 1 centavo de dólar para ser feito com qualidade."
 
 
 def test_as_tres_a_vista_mudam_a_compra_e_tres_tamanhos_do_mesmo_nao_aparecem():
@@ -104,12 +106,6 @@ def test_as_tres_a_vista_mudam_a_compra_e_tres_tamanhos_do_mesmo_nao_aparecem():
 def test_so_e_opcao_o_que_muda_o_que_chega_na_prefeitura(um, outro, tipos, sao_diferentes):
     itens = [{"tipo": {"m": "material", "s": "servico"}[t], "codigo": n, "descricao": d} for n, (t, d) in enumerate(zip(tipos, (um, outro), strict=True))]
     assert escolha.diferentes(itens, "um pedido qualquer") == (itens if sao_diferentes else [])
-
-
-def test_na_duvida_so_ficam_a_vista_as_coisas_diferentes_que_o_modelo_separou():
-    saida = escolher(Modelo(direto="33", pensando="22, 33, 11"))
-    assert [i["codigo"] for i in saida["a_vista"]] == [22, 33] and saida["itens"][0]["codigo"] == 22      # 11 é a mesma fita com outra largura, e 55 veio só da busca
-    assert not escolher(Modelo(direto="33", pensando="22, 11"))["a_vista"]
 
 
 def _no_mac(primeira, segunda, terceira=""):

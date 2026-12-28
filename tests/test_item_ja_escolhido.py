@@ -44,7 +44,7 @@ def test_mudou_a_instrucao_o_modelo_ou_o_esforco_a_pergunta_e_outra(monkeypatch)
     assert len(chaves) == 4
 
 
-def _da_hora(*itens, por="pensando", a_vista=()):
+def _da_hora(*itens, por="escolha", a_vista=()):
     return {"itens": list(itens), "a_vista": list(a_vista), "por": por, "custo": 0.005}
 
 

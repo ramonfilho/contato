@@ -21,7 +21,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
-from contato import db, encaixe_no_catalogo
+from contato import db, encaixe_no_catalogo, nomes_das_familias
 
 Chave = tuple[bool, int]            # (é serviço, código)
 SEM_ACENTO = str.maketrans("áàâãäéèêëíìîïóòôõöúùûüçñ", "aaaaaeeeeiiiiooooouuuucn")
@@ -36,10 +36,12 @@ TEXTO_GUARDADO = 260
 K1, B, PALAVRAS_NO_TEXTO = 1.2, 0.6, 15.0       # a conta da raridade (BM25), com o tamanho médio dos textos fixo, para um lote não mudar o peso dos outros
 LINHAS_LIDAS = 400
 FINALISTAS = 20
-PESOS = {"compras": -0.81, "na_compra": 2.0, "na_descricao": 2.18, "lugar_nas_compras": 3.02, "familia": 0.86, "lugar_no_catalogo": 2.9, "palavras_do_pedido": 1.21, "medidas": 1.06,
-         "compraram": 4.04, "tamanho": -0.19, "servico": -2.45, "outra_medida": -1.01}
-PESOS_COM_NOMES = {"compras": 1.1, "na_compra": 2.57, "na_descricao": 2.34, "lugar_nas_compras": 1.67, "familia": 0.41, "lugar_no_catalogo": 1.05, "palavras_do_pedido": -0.31, "medidas": 1.21,
-                   "compraram": 4.18, "tamanho": 1.14, "servico": -1.35, "outra_medida": -1.26, "lugar_nos_nomes": 3.21, "nos_nomes": 0.54, "nome_dito": 1.39}
+FAMILIAS_DITAS = 5            # as famílias que um nome do dia a dia achou e que entram na busca do Catálogo
+POR_NOME = 40                 # os itens que cada outro nome da coisa traz, pelas compras que o usaram
+PESOS = {"compraram": 2.32, "compras": 0.89, "familia": 1.02, "familia_dita": 1.7, "lugar_nas_compras": 0.82,
+         "lugar_no_catalogo": 2.81, "medidas": 0.73, "na_compra": 1.92, "na_descricao": 1.49, "outra_medida": -0.93, "palavras_do_pedido": 2.27, "servico": -0.33, "tamanho": -0.49}
+PESOS_COM_NOMES = {"compraram": 1.85, "compras": 0.65, "compras_do_nome": 0.06, "em_quantos_nomes": 1.56, "familia": 0.94, "familia_dita": 1.09, "lugar_nas_compras": 0.5, "lugar_nas_do_nome": 0.39,
+                   "lugar_no_catalogo": 2.82, "medidas": 0.94, "mesmo_jeito": 0.85, "na_compra": 1.22, "na_descricao": 1.9, "nome_dito": 1.19, "outra_medida": -0.8, "palavras_do_pedido": 1.82, "servico": -0.5, "tamanho": -0.48}
 
 
 def palavras(texto: str) -> list[str]:
@@ -239,6 +241,26 @@ def _chave(item: dict[str, Any]) -> Chave:
     return item["tipo"] == "servico", item["codigo"]
 
 
+def familias_dos_textos(textos: list[str]) -> dict[tuple[bool, str], float]:
+    """{a família do Catálogo: de 0 a 1 o quanto um dos nomes do dia a dia dela está num dos textos}. O primeiro texto é o pedido, e os outros são os nomes que o modelo barato disse."""
+    notas: dict[tuple[bool, str], float] = {}
+    for texto in textos:
+        for familia, nota in nomes_das_familias.familias_ditas(palavras(texto)):
+            notas[familia] = max(notas.get(familia, 0.0), nota)
+    return notas
+
+
+def pelos_nomes(con: db.Conexao, nomes: list[str]) -> dict[Chave, tuple[float, int, int, str]]:
+    """{o item: a melhor nota dele, o melhor lugar, em quantos nomes ele apareceu e o texto de uma compra}, pelas compras que usaram cada outro nome da coisa."""
+    achados: dict[Chave, tuple[float, int, int, str]] = {}
+    for nome in nomes:
+        lista = parecidas(con, re.sub(r"(?i)^serviços? (?:de )?", "", nome))[:POR_NOME]
+        for lugar, (chave, nota, exemplo, *_) in enumerate(lista):
+            antes = achados.get(chave, (0.0, lugar, 0, ""))
+            achados[chave] = (max(antes[0], nota / lista[0][1]), min(antes[1], lugar), antes[2] + 1, antes[3] or exemplo)
+    return achados
+
+
 def candidatos(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> list[dict[str, Any]]:
     """Os itens que podem servir, cada um com as contas que a nota soma ("contas")."""
     achados = parecidas(con, texto)[:100]
@@ -248,16 +270,21 @@ def candidatos(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> l
     familias: Counter = Counter()
     for chave, nota, *_ in achados:
         familias[_nome(chave[0], descricoes[chave])] += nota / maior
-    do_catalogo = encaixe_no_catalogo.para_o_modelo(con, texto, [f[:80] for f, _ in familias.most_common(7)])
-    dos_nomes = encaixe_no_catalogo.para_o_modelo(con, texto, nomes) if nomes else []
-    lidos = {_chave(i): i for i in [*do_catalogo, *dos_nomes]}
+    ditas = familias_dos_textos([texto, *(nomes or [])])
+    primeiras = [_nome(*f) for f, _ in sorted(ditas.items(), key=lambda x: -x[1])[:FAMILIAS_DITAS]]
+    do_catalogo = encaixe_no_catalogo.para_o_modelo(con, texto, [f[:80] for f in dict.fromkeys([*primeiras, *(f for f, _ in familias.most_common(7))])])
+    dos_nomes = pelos_nomes(con, nomes or [])
+    faltam = [chave for chave in dos_nomes if chave not in descricoes]
+    descricoes |= descricoes_do_catalogo(con, faltam)
+    dos_nomes = {chave: x for chave, x in dos_nomes.items() if chave in descricoes}
+    pede_servico = sum(n.lower().startswith("serviço") for n in nomes) / len(nomes) if nomes else 0.5
+    lidos = {_chave(i): i for i in do_catalogo}
     for n, i in enumerate(do_catalogo):
         familias[_nome(i["tipo"] == "servico", i["descricao"])] += .35 / (1 + n / 8)
     lugar_da_familia = {f: n for n, (f, _) in enumerate(familias.most_common())}
     nas_compras = {chave: (nota / maior, n, *resto) for n, (chave, nota, *resto) in enumerate(achados)}
     no_catalogo = {_chave(i): n for n, i in enumerate(do_catalogo)}
-    nos_nomes = {_chave(i): n for n, i in enumerate(dos_nomes)}
-    entram = list(dict.fromkeys([*[a[0] for a in achados[:60]], *list(no_catalogo)[:60], *list(nos_nomes)[:70]]))
+    entram = list(dict.fromkeys([*[a[0] for a in achados[:60]], *list(no_catalogo)[:60], *dos_nomes]))
     compraram = quantos_compraram(con, entram)
     classes = {_chave(dict(l)): l["classe"] for l in con.execute(
         "SELECT tipo, codigo, coalesce(classe_nome, '') AS classe FROM item_do_catalogo_federal WHERE codigo = ANY(%s)", ([c for s, c in entram if (s, c) not in lidos],)).fetchall()}
@@ -268,6 +295,7 @@ def candidatos(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> l
         descricao = " ".join((lidos[chave]["descricao"] if chave in lidos else descricoes[chave]).split())
         do_item, do_item_em_numero = set(palavras(descricao)), medidas(descricao)
         nota, lugar, exemplo, na_compra, na_descricao = nas_compras.get(chave, (0.0, None, "", 0.0, 0.0))
+        do_nome_dito = dos_nomes.get(chave, (0.0, 0, 0, ""))
         nome = _nome(chave[0], descricao)
         do_nome = set(palavras(nome))
         iguais = numeros.intersection(do_item_em_numero)
@@ -275,10 +303,12 @@ def candidatos(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> l
             "compras": nota, "na_compra": na_compra, "na_descricao": na_descricao, "lugar_nas_compras": 1 / (1 + lugar / 3) if lugar is not None else 0.0, "familia": 1 / (1 + lugar_da_familia[nome] / 3) if nome in lugar_da_familia else 0.0,
             "lugar_no_catalogo": 1 / (1 + no_catalogo[chave] / 5) if chave in no_catalogo else 0.0, "palavras_do_pedido": len(do_pedido.intersection(do_item)) / max(1, len(do_pedido)),
             "medidas": len(iguais) / len(numeros) if numeros else 0.0, "compraram": math.log1p(compraram.get(chave, 0)) / 7, "tamanho": math.log1p(len(do_item)) / 4, "servico": float(chave[0]),
-            "outra_medida": float(bool(numeros and do_item_em_numero and not iguais)), "lugar_nos_nomes": 1 / (1 + nos_nomes[chave] / 5) if chave in nos_nomes else 0.0,
-            "nos_nomes": float(chave in nos_nomes), "nome_dito": len(dos_ditos.intersection(do_nome)) / max(1, len(do_nome))}
+            "outra_medida": float(bool(numeros and do_item_em_numero and not iguais)), "compras_do_nome": do_nome_dito[0], "lugar_nas_do_nome": 1 / (1 + do_nome_dito[1] / 3) if do_nome_dito[2] else 0.0,
+            "em_quantos_nomes": do_nome_dito[2] / max(1, len(nomes or [])), "nome_dito": len(dos_ditos.intersection(do_nome)) / max(1, len(do_nome)),
+            "familia_dita": ditas.get((chave[0], (descricao if chave[0] else descricao.partition(",")[0]).strip().upper()), 0.0),
+            "mesmo_jeito": abs(pede_servico - (not chave[0])) if nomes else 0.0}
         saida.append({"tipo": "servico" if chave[0] else "material", "codigo": chave[1], "descricao": descricao, "classe": lidos[chave]["classe"] if chave in lidos else classes.get(chave, ""),
-                      "orgaos": compraram.get(chave, 0), "exemplo": exemplo[:120], "contas": contas})
+                      "orgaos": compraram.get(chave, 0), "exemplo": (exemplo or do_nome_dito[3])[:120], "contas": contas})
     return saida
 
 

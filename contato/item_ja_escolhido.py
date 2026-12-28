@@ -83,7 +83,7 @@ def _nome(item: dict[str, Any]) -> str:
 
 def resposta(texto: str, escolha: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """{chave: o que fica guardado} da escolha ao vivo ("por") ou da pensada antes ("duvida"). A que foi cortada não guarda item nenhum, só o texto que falta pensar."""
-    grau = PENSADO_ANTES if "duvida" in escolha else PENSADO_NA_HORA if escolha["por"] == "pensando" else FALTA_PENSAR
+    grau = PENSADO_ANTES if "duvida" in escolha else PENSADO_NA_HORA if escolha["por"] == "escolha" else FALTA_PENSAR
     if grau == FALTA_PENSAR:
         return {chave(texto): {"grau": grau, "texto": " ".join(texto_sem_cpf(texto).split())[:500]}}
     return {chave(texto): {"grau": grau, "itens": [_nome(i) for i in escolha["itens"][:ITENS_GUARDADOS]], "a_vista": [_nome(i) for i in escolha["a_vista"][:A_VISTA]]}}

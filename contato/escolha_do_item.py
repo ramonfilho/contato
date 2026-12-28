@@ -3,17 +3,17 @@
 Para que serve: a pessoa escreve "durex" e o Catálogo escreve FITA ADESIVA. A sugestão da busca aparece na hora em que ela sai do campo, e esta escolha chega em seguida e troca a sugestão.
 Entrada: o texto que a pessoa escreveu numa linha do pedido.
 Processamento:
-1- O banco separa os finalistas sem modelo nenhum, pelo que os órgãos do país compraram com palavras parecidas (contato/compras_por_item.py).
-2- O modelo médio lê os 12 primeiros e pensa antes de responder, com um teto de pensamento, porque o tempo e o custo da resposta são o quanto ele pensa (correlação de 0,99). Ao mesmo tempo o
-   modelo barato responde a mesma pergunta na hora. Depois do teto ou do prazo, valem os três que responderam sem pensar: a conta do banco, o modelo barato e a conta com os nomes. Quando dois
-   deles dizem o mesmo item, é ele. Em 100 compras reais de prefeituras, a resposta direta do modelo médio custava 10 vezes mais e não acertava mais nos casos cortados.
-3- Enquanto isso o modelo barato diz com que nomes o Catálogo chama a coisa, e o banco procura de novo com eles. Dali saem mais opções, e o item certo aparece entre elas em 98 dos 100.
-Saída: os itens em ordem. O primeiro vai para a linha, e os outros são as opções que a pessoa vê se quiser trocar. As opções só ficam à vista quando a dúvida é de verdade ("O SERVIDOR N TEM QUE
-FICAR LENDO NEM ESCOLHENDO NADA.", Ramon, 27/12/2026): o modelo pensou até o fim, ninguém mais disse o mesmo item, e os que ele separou são coisas diferentes para quem compra.
-Falha: sem resposta do modelo, fica o primeiro da conta do banco. Sem o banco, vira EscolhaIndisponivel, e a linha fica com a sugestão que já estava. Nunca há aviso.
-Tempo: até PRAZO_S, com o banco dentro. Custo: meio centavo de dólar no meio e menos de 1 centavo no pior dos 100. O CPF nunca vai na pergunta."""
+1- O banco separa os finalistas sem modelo nenhum, pelo que os órgãos do país compraram com palavras parecidas (contato/compras_por_item.py) e pelos nomes do dia a dia de cada família do Catálogo
+   (contato/nomes_das_familias.py). Ao mesmo tempo o modelo barato diz com que nomes o Catálogo chama a coisa, e o banco separa de novo com eles.
+2- O modelo maior lê os dez da lista dos nomes e responde na hora, sem pensar: 14 pedaços de palavra no máximo, e por isso nunca é cortado no teto. O médio lê a lista sem os nomes, que sai antes,
+   e é a segunda leitura. Se o maior falha ou demora, vale a dela, e depois a conta do banco.
+Saída: os itens em ordem. O primeiro vai para a linha, e os outros são as opções que a pessoa vê se quiser trocar. As três só ficam à vista na dúvida ("O SERVIDOR N TEM QUE FICAR LENDO NEM
+ESCOLHENDO NADA.", Ramon, 27/12/2026): o maior disse que não tem certeza ou não respondeu a tempo, ou as duas leituras disseram itens diferentes, e os itens são coisas diferentes para quem compra.
+Falha: sem resposta dos modelos, fica o primeiro da conta do banco. Sem o banco, vira EscolhaIndisponivel, e a linha fica com a sugestão que já estava. Nunca há aviso.
+Tempo: até PRAZO_S, com o banco dentro. Custo: 0,75 centavo de dólar no meio e 0,90 no pior dos 160 pedidos do ajuste. O CPF nunca vai na pergunta."""
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import time
@@ -27,46 +27,48 @@ from contato.compras_por_item import palavras
 from contato.porta_do_cpf import texto_sem_cpf
 
 MODELO = juiz.MODELO                        # o barato, que diz os nomes
-MODELO_QUE_ESCOLHE = "claude-sonnet-5-6"
+MODELO_QUE_ESCOLHE = "claude-sonnet-5-6"      # o que é pensado antes, no Mac, e a segunda leitura na hora
+MODELO_NA_HORA = "claude-opus-5-6"            # o maior, que responde na hora sem pensar. Nos 160 pedidos do ajuste acertou o que o médio só acertava pensando
 ESFORCOS = ("low", "medium")  # na hora, e na segunda leitura do que é pensado antes
-FAMILIAS = Path(__file__).resolve().parent / "familias_do_catalogo.txt"
 PRAZO_S = 2.8                 # do pedido da tela à resposta. A régua do Ramon é 3 segundos na tela
+PRAZO_DOS_NOMES_S = 1.3       # depois disso a escolha usa a lista sem eles
+ESPERA_DA_SEGUNDA_S = 0.2     # a segunda leitura sai antes da primeira, e quase sempre já chegou
 FINALISTAS_LIDOS = 12
-MAXIMO_DE_NOMES = 8
+LIDOS_NA_HORA = 10
+LETRAS_NA_HORA = 170          # da descrição de cada finalista. Em minúscula, a mesma descrição tem metade dos pedaços de palavra
+MAX_TOKENS_NA_HORA = 40       # o maior nunca passou de 14
+MAX_TOKENS_DA_SEGUNDA = 60    # o médio pensa quando o pedido é difícil. Depois disso a resposta dele não conta
+MAXIMO_DE_NOMES = 5
+LETRAS_DO_NOME = 60
 OPCOES = 10
 A_VISTA = 3
 MUDAM_A_COISA = ("TIPO", "MATERIAL")      # no item de mesmo nome: poste de concreto ou de aço. Tamanho, cor e acabamento vão no texto da compra
 MODELO_QUE_CONFERE = "claude-opus-5-6"    # a conferência de comprador, desligada: um modelo escolhe e outro confere
 ESFORCO_DA_CONFERENCIA = "high"
 MAX_TOKENS_DA_CONFERENCIA = 4000
-MAX_TOKENS_DOS_NOMES = 120
-MAX_TOKENS_DIRETO = 60
+MAX_TOKENS_DOS_NOMES = 80
 MAX_TOKENS_SEM_PRAZO = 1300    # só no que é pensado antes, no Mac. Nos 100 pedidos o pensamento mais longo teve 960
-MAX_TOKENS_PENSANDO = 280      # o que ele pensa conta aqui: o teto segura o tempo e o custo da pergunta mais cara
 LETRAS_POR_PEDACO = 1.6        # nas listas do Catálogo, com maiúscula, número e código, um pedaço de palavra tem 1,7 letra no meio (medido nos 100 pedidos em 27/12/2026)
-LETRAS_DA_PERGUNTA = 4300      # com quem pensa no teto e os nomes fora do cache, a escolha inteira fica abaixo de 1 centavo. Nos 100 pedidos, um só passava disso
+LETRAS_POR_PEDACO_NA_HORA = 2.2   # em minúscula: 2,36 no meio dos 160 pedidos e 2,20 no menor (27/12/2026)
+LETRAS_DA_PERGUNTA_NA_HORA = 3100      # com a instrução dentro. As duas leituras e os nomes ficam abaixo de 1 centavo no pior
+LETRAS_DA_PERGUNTA = 4300      # a pergunta de quem pensa até o fim
 LETRAS_DA_DESCRICAO = 220
 LETRAS_DO_EXEMPLO = 60
 UNIDADES = frozenset(["mm", "cm", "ml", "kg", "mg", "lt", "litro", "metro", "grama", "polegada", "pol", "kgf", "mpa", "kv", "kva", "cv", "hp"])
 
-ANTES_DAS_FAMILIAS = """Você traduz o pedido de compra de um servidor de prefeitura para os nomes do Catálogo Federal, a lista oficial de materiais e serviços do governo. Uma busca por palavras vai procurar cada nome que você escrever, e a primeira palavra do nome é a que ela exige.
+NOMES = """Você traduz o pedido de compra de um servidor de prefeitura para os nomes do Catálogo Federal, a lista oficial de materiais e serviços do governo. Uma busca por palavras vai procurar cada nome que você escrever.
 
-As famílias do Catálogo com mais itens:
-"""
-DEPOIS_DAS_FAMILIAS = """
 Como o Catálogo dá nome às coisas:
 - O nome é técnico e genérico, no singular, com a coisa em primeiro lugar e sem marca. Band-aid é curativo, durex é fita adesiva, cotonete é haste flexível, geladeira é refrigerador, datashow é projetor multimídia, chapinha é prancha alisadora.
 - Remédio é o princípio ativo, e não o nome da caixa: Tylenol é paracetamol. O sal entra no fim.
 - Alimento fresco é o grupo: banana é fruta, alface é verdura in natura, cenoura é legume in natura, acém é carne bovina in natura, muçarela é queijo.
 - Sigla vai por extenso.
-- Pedido com uma ação (lavagem, conserto, instalação, aluguel, transporte, impressão) é serviço, mesmo quando começa pelo nome de um bem: a ação vem na frente, e o bem depois.
-- Serviço começa pela palavra "serviço", e depois vem a ação que o Catálogo usa: serviço manutenção de ar condicionado, serviço locação de veículos, serviço confecção de faixas. No Catálogo os serviços são largos. Quem pede hora, diária ou quilômetro de uma máquina ou de um veículo está pedindo um serviço: locação de máquinas, locação de veículos ou transporte rodoviário, e não a máquina.
+- Pedido com uma ação (lavagem, conserto, instalação, aluguel, transporte, impressão) é serviço, mesmo quando começa pelo nome de um bem. O nome dele começa pela palavra "serviço", e depois vem a ação que o Catálogo usa: serviço manutenção de ar condicionado, serviço locação de veículos, serviço confecção de faixas. Quem pede hora, diária ou quilômetro de uma máquina ou de um veículo está pedindo um serviço, e não a máquina.
 - Peça de veículo ou de equipamento é o nome da peça. A marca e o modelo do veículo ficam fora.
 
 Como responder:
-- Escreva sempre de 3 a 5 nomes, um por linha, do mais provável para o menos provável, e nada mais.
-- Cada linha começa por uma palavra diferente, porque a busca exige a primeira. Pense em como a indústria, a norma técnica e o comércio chamam a mesma coisa.
-- Se uma família da lista é a coisa pedida, copie o nome dela. A lista não tem todas.
+- Escreva 3 ou 4 nomes, um por linha, do mais provável para o menos provável, e nada mais.
+- Cada linha começa por uma palavra diferente. Pense em como a indústria, a norma técnica e o comércio chamam a mesma coisa.
 - Não copie o pedido e não escreva medida, cor, marca nem quantidade: a busca já usa as do pedido.
 
 Pedido: CHAPINHA PROFISSIONAL BIVOLT
@@ -94,7 +96,19 @@ Escolha o item que um comprador experiente usaria para este pedido:
 5. No empate, vale o que mais órgãos compraram para a mesma coisa.
 
 Responda numa linha só, e em nada mais, sem explicar: o código do melhor item, e depois dele o do segundo e o do terceiro melhores, separados por vírgula."""
-DIRETO = "\n\nResponda já, sem pensar antes."
+
+NA_HORA = """Um servidor de prefeitura escreveu um pedido de compra, e uma busca separou finalistas do Catálogo Federal, a lista oficial de materiais e serviços do governo. Entre chaves está quantos órgãos do país já compraram cada um.
+
+Escolha o que um comprador experiente usaria:
+1. É a própria coisa pedida, com o mesmo uso. Só o nome de uma coisa pede a coisa, e não um serviço feito com ela. Uma ação (consertar, instalar, limpar, alugar, dar aula) pede o serviço, e não o bem.
+2. Não contraria nada do que foi escrito: dose, medida, material, cor, voltagem. A mesma medida em outra unidade é igual, e largura e comprimento podem vir trocados.
+3. Entre os que passam, ganha o que mostra mais do que foi escrito. O genérico, que esconde uma característica pedida, perde.
+4. O que não foi escrito só pesa contra quando muda o produto ou o uso.
+5. No empate, vale o que mais órgãos compraram para a mesma coisa.
+
+Responda numa linha só, sem explicar: os números do melhor, do segundo e do terceiro finalista, separados por vírgula, e depois a palavra certo. No lugar de certo, escreva dúvida quando nenhum é a coisa pedida, ou quando os melhores são coisas diferentes e o pedido não diz qual delas é."""
+# do guia oficial do modelo, para ele pensar o mínimo (platform.claude.com, prompting-claude-sonnet-5-6, 27/12/2026)
+PENSA_O_MINIMO = "\n\nUse absolutely minimal thinking, however long or hard the request is. Go on instinct and reply immediately. Even one line of thinking is a noticeable delay."
 
 CONFERENCIA = """Você é o comprador de uma prefeitura. Um servidor escreveu um pedido, e alguém separou alguns itens do Catálogo Federal para ele. No edital vai o texto inteiro do pedido, e o item entra como o código e o nome oficial da compra. O Catálogo quase nunca tem tudo o que o pedido diz, e isso sozinho não impede a compra.
 
@@ -117,20 +131,41 @@ def _corpo(sistema: str, pergunta: str, max_tokens: int) -> dict[str, Any]:
 
 
 def corpo_dos_nomes(texto: str) -> dict[str, Any]:
-    return _corpo(ANTES_DAS_FAMILIAS + FAMILIAS.read_text(encoding="utf-8") + DEPOIS_DAS_FAMILIAS, f"Pedido: {_do_pedido(texto)}", MAX_TOKENS_DOS_NOMES)
+    return _corpo(NOMES, f"Pedido: {_do_pedido(texto)}", MAX_TOKENS_DOS_NOMES)
 
 
-def corpo_da_escolha(texto: str, itens: list[dict[str, Any]], pensando: bool, *, teto: int = MAX_TOKENS_PENSANDO, esforco: str = ESFORCOS[0], quantos: int = FINALISTAS_LIDOS) -> dict[str, Any]:
+def corpo_da_escolha(texto: str, itens: list[dict[str, Any]], *, esforco: str = ESFORCOS[0], quantos: int = FINALISTAS_LIDOS) -> dict[str, Any]:
+    """A pergunta de quem pensa até o fim, no Mac (scripts/pensa_os_itens.py)."""
     pergunta, ate = "", LETRAS_DA_DESCRICAO
     while not pergunta or (len(ESCOLHA) + len(pergunta) > LETRAS_DA_PERGUNTA and ate > 60):      # descrições compridas demais perdem o fim, todas igual
         linhas = [f"{i['codigo']}. {'Serviço' if i['tipo'] == 'servico' else 'Material'}. {i['descricao'][:ate]} {{{i['orgaos']} órgãos"
                   f"{': ' + i['exemplo'][:LETRAS_DO_EXEMPLO] if i['exemplo'] else ''}}}" for i in itens[:quantos]]
         pergunta, ate = f"Pedido: {_do_pedido(texto)}\n\nFinalistas:\n" + "\n".join(linhas), ate - 10
-    if not pensando:
-        return _corpo(ESCOLHA, pergunta + DIRETO, MAX_TOKENS_DIRETO)          # o modelo barato, sem pensar
-    corpo = _corpo(ESCOLHA, pergunta, teto)
+    corpo = _corpo(ESCOLHA, pergunta, MAX_TOKENS_SEM_PRAZO)
     del corpo["thinking"]      # o modelo médio não aceita desligar o pensamento
     return {**corpo, "model": MODELO_QUE_ESCOLHE, "output_config": {"effort": esforco}}
+
+
+def _minuscula(descricao: str) -> str:
+    return re.sub(r"\s+([,.])", r"\1", descricao.strip().lower())
+
+
+def corpo_na_hora(texto: str, itens: list[dict[str, Any]], modelo: str, teto: int) -> dict[str, Any]:
+    """A pergunta que se responde sem pensar: os finalistas numerados, em minúscula, com quantos órgãos compraram cada um."""
+    ate, pergunta = LETRAS_NA_HORA, ""
+    while not pergunta or (len(NA_HORA + PENSA_O_MINIMO + pergunta) > LETRAS_DA_PERGUNTA_NA_HORA and ate > 60):      # descrições compridas demais perdem o fim, todas igual
+        linhas = [f"{n}. {'Serviço' if i['tipo'] == 'servico' else 'Material'}. {_minuscula(i['descricao'])[:ate]} {{{i['orgaos']}}}" for n, i in enumerate(itens[:LIDOS_NA_HORA], 1)]
+        pergunta, ate = f"Pedido: {_do_pedido(texto)}\n\nFinalistas:\n" + "\n".join(linhas), ate - 10
+    # sem cache: a instrução tem menos de 512 pedaços de palavra, o mínimo da API para guardar, e a linha custa o mesmo na primeira vez e na décima
+    return {"model": modelo, "max_tokens": teto, "system": [{"type": "text", "text": NA_HORA + PENSA_O_MINIMO}], "output_config": {"effort": ESFORCOS[0]},
+            "messages": [{"role": "user", "content": pergunta}]}
+
+
+def lido_na_hora(resposta: str, itens: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
+    """(os até três itens que o modelo respondeu, em ordem, se ele disse que não tem certeza). Vale a última linha escrita."""
+    linha = next((l for l in reversed(resposta.splitlines()) if l.strip()), "")
+    lugares = dict.fromkeys(int(n) for n in re.findall(r"\d+", linha))
+    return [itens[n - 1] for n in lugares if 1 <= n <= len(itens[:LIDOS_NA_HORA])][:A_VISTA], "vida" in linha.lower()
 
 
 def corpo_da_conferencia(texto: str, itens: list[dict[str, Any]]) -> dict[str, Any]:
@@ -158,9 +193,14 @@ def _do_pedido(texto: str) -> str:
 
 
 def nomes(resposta: str) -> list[str]:
-    """Os nomes que o modelo escreveu, um por linha, sem marcador nem repetição."""
+    """Os nomes que o modelo escreveu, um por linha, sem marcador nem repetição. A linha comprida é explicação, e não nome."""
     limpos = [re.sub(r"^[\s\-*•\d.)]+", "", linha).strip(" .;:\"'") for linha in resposta.splitlines()]
-    return list(dict.fromkeys(n[:80] for n in limpos if len(n) >= 3))[:MAXIMO_DE_NOMES]
+    return list(dict.fromkeys(n for n in limpos if 3 <= len(n) <= LETRAS_DO_NOME and not n.lower().startswith("pedido")))[:MAXIMO_DE_NOMES]
+
+
+def _escrito(dado: dict[str, Any]) -> str:
+    """O texto da resposta, mesmo quando ela parou no teto: os nomes que já saíram servem."""
+    return "".join(b.get("text", "") for b in dado.get("content") or [] if b.get("type") == "text")
 
 
 def na_ordem(resposta: str, itens: list[dict[str, Any]], quantos: int = FINALISTAS_LIDOS) -> list[dict[str, Any]]:
@@ -200,59 +240,64 @@ def diferentes(itens: list[dict[str, Any]], texto: str = "") -> list[dict[str, A
 
 def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], chave: str, chamada: Callable[..., dict] | None = None,
              prazo_s: float = PRAZO_S) -> dict[str, Any]:
-    """{"itens": em ordem, "por": quem escolheu o primeiro (pensando, maioria, direto ou conta), "a_vista": até três coisas diferentes, das que o modelo
-    separou, quando ele pensou até o fim e ninguém mais disse o primeiro dele (nem o modelo barato, nem a conta do banco, nem a conta com os nomes), "custo": em dólar}.
-    O pensamento cortado não é dúvida: o texto fica guardado, o Mac pensa nele até o fim (scripts/pensa_os_itens.py), e quem escrever o mesmo texto depois já vê a escolha pensada.
+    """{"itens": em ordem, "por": quem escolheu o primeiro (escolha, segunda ou conta), "duvidou": se a escolha não é certa, "a_vista": até três coisas diferentes quando há dúvida,
+    "custo": em dólar}. Há dúvida quando o modelo maior disse que não tem certeza, quando a segunda leitura disse outro item ou quando a resposta dele não chegou.
     finalistas(nomes) devolve os do banco, em ordem, com os nomes que o modelo barato disse ou sem nenhum."""
     chamada = chamada or juiz.chamar
     ate = time.perf_counter() + prazo_s
     gastos: list[float] = []
+    com_nomes: list[dict[str, Any]] = []
 
     def falta() -> float:
         return max(0.0, ate - time.perf_counter())
 
-    def perguntar(corpo: dict[str, Any]) -> str:
+    def perguntar(corpo: dict[str, Any], tempo: float) -> dict[str, Any]:
         try:
-            dado = chamada(chave, corpo, tempo=max(0.1, falta()))
+            dado = chamada(chave, corpo, tempo=max(0.1, tempo))
         except Exception:      # a pergunta que não voltou também se paga: conta-se o pior, com a resposta inteira
             letras = sum(len(b["text"]) for b in corpo["system"]) + len(corpo["messages"][0]["content"])
-            gastos.append(_custo(corpo["model"], {"input_tokens": int(letras / LETRAS_POR_PEDACO), "output_tokens": corpo["max_tokens"]}))
+            gastos.append(_custo(corpo["model"], {"input_tokens": int(letras / LETRAS_POR_PEDACO_NA_HORA), "output_tokens": corpo["max_tokens"]}))
             raise
         gastos.append(_custo(corpo["model"], dado.get("usage") or {}))
-        return juiz._texto_da_resposta(dado)
+        return dado
 
-    def pelos_nomes() -> list[dict[str, Any]]:
-        ditos = nomes(perguntar(corpo_dos_nomes(texto)))
-        return finalistas(ditos) if ditos else []
+    def ler(itens: list[dict[str, Any]], modelo: str, teto: int) -> tuple[list[dict[str, Any]], bool]:
+        return lido_na_hora(juiz._texto_da_resposta(perguntar(corpo_na_hora(texto, itens, modelo, teto), falta())), itens)
 
-    def pronto(futuro: Future, espera: float) -> list[dict[str, Any]]:
+    def com_os_nomes(sem_nomes: Future) -> tuple[list[dict[str, Any]], bool]:
+        with contextlib.suppress(Exception):      # sem os nomes, a escolha usa a lista que já saiu
+            ditos = nomes(_escrito(perguntar(corpo_dos_nomes(texto), min(falta(), PRAZO_DOS_NOMES_S))))
+            com_nomes.extend(finalistas(ditos) if ditos else [])
+        return ler(com_nomes or sem_nomes.result(), MODELO_NA_HORA, MAX_TOKENS_NA_HORA)
+
+    def pronto(futuro: Future, espera: float) -> tuple[list[dict[str, Any]], bool]:
         try:
             return futuro.result(timeout=espera)
         except Exception:  # noqa: BLE001  (a resposta que falhou ou demorou fica de fora, e as outras seguem)
-            return []
+            return [], True
 
     fila = ThreadPoolExecutor(3)
     try:
-        dos_nomes = fila.submit(pelos_nomes)
-        itens = finalistas([])
+        sem_nomes = fila.submit(finalistas, [])
+        primeira = fila.submit(com_os_nomes, sem_nomes)
+        itens = sem_nomes.result()
         if not itens:
             raise EscolhaIndisponivel("nenhum item para escolher")
-        direto, pensando = (fila.submit(lambda corpo: na_ordem(perguntar(corpo), itens), corpo_da_escolha(texto, itens, p)) for p in (False, True))
-        pensados = pronto(pensando, falta())
-        diretos, com_nomes = pronto(direto, falta()), pronto(dos_nomes, falta())
+        segunda = fila.submit(ler, itens, MODELO_QUE_ESCOLHE, MAX_TOKENS_DA_SEGUNDA)
+        lidos, duvidou = pronto(primeira, falta())
+        outros, _ = pronto(segunda, min(falta(), ESPERA_DA_SEGUNDA_S) if lidos else falta())
     finally:
         fila.shutdown(wait=False, cancel_futures=True)
-    def qual(lista: list[dict[str, Any]]) -> tuple[str, int] | None:
-        return (lista[0]["tipo"], lista[0]["codigo"]) if lista else None
 
-    sem_pensar = [x for x in (qual(diretos), qual(itens), qual(com_nomes)) if x]
-    maioria = next((x for x in sem_pensar if sem_pensar.count(x) >= 2), None)
-    primeiro = qual(pensados) or maioria or qual(diretos) or qual(itens)
-    ordem = dict.fromkeys([primeiro, *((i["tipo"], i["codigo"]) for i in [*pensados[:3], *diretos[:2], *com_nomes[:6], *itens])])
-    todos = {(i["tipo"], i["codigo"]): i for i in reversed([*pensados[:3], *diretos[:2], *com_nomes[:6], *itens])}
-    escolha = [todos[c] for c in ordem][:OPCOES]
-    por = "pensando" if pensados else "maioria" if maioria else "direto" if diretos else "conta"
-    return {"itens": escolha, "a_vista": diferentes(pensados[:A_VISTA], texto) if primeiro not in sem_pensar else [], "por": por, "custo": sum(gastos)}
+    def qual(item: dict[str, Any]) -> tuple[str, int]:
+        return item["tipo"], item["codigo"]
+
+    na_frente = [*lidos[:1], *outros[:1], *lidos[1:], *outros[1:]]
+    ordem = {qual(i): i for i in reversed([*lidos, *outros, *com_nomes[:6], *itens])}
+    escolha = [ordem[c] for c in dict.fromkeys(map(qual, [*(lidos or outros), *outros[:2], *com_nomes[:6], *itens]))][:OPCOES]
+    duvidou = duvidou or not lidos or bool(outros and qual(outros[0]) != qual(lidos[0]))
+    return {"itens": escolha, "por": "escolha" if lidos else "segunda" if outros else "conta", "duvidou": duvidou,
+            "a_vista": diferentes(na_frente or escolha, texto) if duvidou else [], "custo": sum(gastos)}
 
 
 def pensar_ate_o_fim(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], perguntar: Callable[[dict[str, Any]], str],
@@ -271,7 +316,7 @@ def pensar_ate_o_fim(texto: str, finalistas: Callable[[list[str]], list[dict[str
         return item["tipo"], item["codigo"]
 
     def ler(lista: list[dict[str, Any]], esforco: str) -> list[dict[str, Any]]:
-        return na_ordem(perguntar(corpo_da_escolha(texto, lista, True, teto=MAX_TOKENS_SEM_PRAZO, esforco=esforco, quantos=len(lista))), lista, len(lista))[:3]
+        return na_ordem(perguntar(corpo_da_escolha(texto, lista, esforco=esforco, quantos=len(lista))), lista, len(lista))[:3]
 
     lidos = itens[:FINALISTAS_LIDOS]
     ja = {qual(i) for i in lidos}
