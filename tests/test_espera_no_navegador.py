@@ -105,19 +105,24 @@ class Pagina:
     def passar(self, segundos):
         """Adianta o relógio da página de meio em meio segundo, e só depois de ela ler o que tinha perguntado. O relógio fica parado enquanto isso: antes, o tempo que a máquina do
         GitHub gastava entre um passo e outro contava como tempo da página, e a mesma página passava ou falhava conforme a máquina (27/12/2026)."""
-        agora = lambda: self.pg.evaluate("Date.now()")  # noqa: E731
-        fim = agora() + int(segundos * 1000)
-        for folga in (100, 400, 1500):
-            try:
-                self.pg.clock.pause_at((agora() + folga) / 1000)
-                break
-            except playwright.Error:      # a máquina levou mais do que a folga para responder, e o relógio já tinha passado do ponto
-                continue
+        fim = self._agora() + int(segundos * 1000)
+        self.parar()
         self._ler_as_respostas()
-        while (falta := fim - agora()) > 0:
+        while (falta := fim - self._agora()) > 0:
             self.pg.clock.run_for(min(500, falta))
             self._ler_as_respostas()
         self.pg.clock.resume()
+
+    def parar(self):
+        """O relógio da página fica parado até o próximo `passar`. Quem o para antes do clique tira da conta o tempo que a máquina leva para a página abrir."""
+        for folga in (100, 400, 1500):
+            try:
+                return self.pg.clock.pause_at((self._agora() + folga) / 1000)
+            except playwright.Error:      # a máquina levou mais do que a folga para responder, e o relógio já tinha passado do ponto
+                continue
+
+    def _agora(self):
+        return self.pg.evaluate("Date.now()")
 
     def _ler_as_respostas(self):
         """Espera a página ler as respostas que estão a caminho. A que o teste segura fica de fora."""
@@ -495,7 +500,9 @@ def test_a_busca_do_clique_que_nao_acabou_segue_na_pagina_descontando_o_que_ja_e
         return listar(*a, **k)
     monkeypatch.setattr(nos_processos.site.fonte, "tres_compras", busca)
     nos_processos.regra = lambda campos: "responde" if _so_palavras(campos) else "segura"
+    nos_processos.parar()                        # a página abre com 5 s contados, e o tempo que a máquina leva até a conferência não pode entrar nos 5,5 s seguintes (27/12/2026)
     nos_processos.link.click()
+    nos_processos.pg.clock.run_for(100)          # o clique só pede a página no quadro seguinte, e o quadro também é do relógio
     frase = nos_processos.pg.locator("#carregando .espera span:not(.ui-conta)")
     playwright.expect(frase).to_have_text(parecidas.FRASES_DA_ESPERA[1][1])
     nos_processos.passar(5.5)
