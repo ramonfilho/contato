@@ -45,7 +45,7 @@ import string
 from collections.abc import Callable
 from typing import Any
 
-from contato import acesso_do_piloto, compra_em_andamento, db, etapas_da_compra, nome_da_compra, palavra_inteira, plano_pdf
+from contato import acesso_do_piloto, compra_em_andamento, db, etapas_da_compra, nome_da_compra, palavra_inteira, palavra_pela_metade, plano_pdf
 from contato.cpf_no_texto import NOME_LIMPO, cpf_mal_lido_com_bolinhas, nome_sem_cpf, nomes_limpos, sem_cpf
 from contato.numeros_em_duvida import com_trecho
 from contato.porta_do_cpf import ponta_do_corte
@@ -311,10 +311,16 @@ def _numero_buscado(termo: str) -> tuple[int, int | None] | None:
     return (int(achou.group(1)), int(achou.group(2)) if achou.group(2) else None) if achou else None
 
 
-def _escolhidas(con: db.Conexao, termo: str, em_andamento: list[dict], consultas: dict[str, tuple[str, dict]], nos_documentos: bool) -> dict[str, dict[str, int]]:
+def _escolhidas(con: db.Conexao, termo: str, em_andamento: list[dict], consultas: dict[str, tuple[str, dict]], nos_documentos: bool,
+                metade: palavra_pela_metade.Metade | None = None) -> dict[str, dict[str, int]]:
     """O que a página mostra de cada tipo, na ordem: {tipo: {chave: nível}}, com 0 para o texto como digitado, 1 para a mesma palavra em outra forma e 2 para a parecida.
     A regra olha todos os títulos juntos, porque a parecida de um tipo não pode aparecer quando outro tipo tem a palavra inteira."""
     linhas = [*em_andamento, *({"tipo": tipo, **l} for tipo, (sql, valores) in consultas.items() for l in con.execute(sql, valores).fetchall())]
+    if metade is not None:                       # a ordem é a de quem completa a palavra, igual em todos os tipos (contato/palavra_pela_metade.py)
+        pela_metade: dict[str, dict[str, int]] = {tipo: {} for tipo in ("andamento", *consultas)}
+        for l in metade.em_ordem(linhas, lambda l: l["texto"]):
+            pela_metade[l["tipo"]][l["chave"]] = 1
+        return pela_metade
     digitado = _dobrar(termo)
     como_digitado = re.compile(rf"(?<![a-z0-9]){re.escape(digitado)}(?![a-z0-9])")
     procuradas = palavra_inteira.que_contam(termo)
@@ -384,7 +390,9 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
     padrao = _padrao(termo)
     chao = _dobrar(termo)
     digitos = re.sub(r"\D", "", termo)
-    tokens = _tokens(chao)
+    metade = palavra_pela_metade.ler(con, termo)
+    # nos documentos, a palavra pela metade é a primeira que a completa: "post" está no texto de um nobreak, e quem o digita quer poste
+    tokens = [_dobrar(metade.palavras()[0])] if metade else _tokens(chao)
     unidades = [l["unidade"] for l in con.execute("SELECT DISTINCT unidade FROM compra_publicada_do_orgao WHERE origem = 'contagem'").fetchall()]
     nomes = [l["secretaria"] for l in con.execute("SELECT DISTINCT secretaria FROM contrato_do_cliente WHERE absorvido_por_fonte IS NULL").fetchall()]
     vizinhas = _vizinhas(con, tokens)
@@ -422,7 +430,7 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
                    f"WHERE c.origem = 'contagem'{visivel_compra} ORDER BY c.publicada_em DESC NULLS LAST, c.chave_origem", parametros),
         "contrato": (f"SELECT {CHAVE_DO_CONTRATO} AS chave, concat_ws(' | ', k.objeto, CASE WHEN %(nomes_limpos)s::jsonb ? k.fornecedor THEN {NOME_LIMPO} ELSE k.fornecedor END, k.secretaria) AS texto "
                      f"FROM contrato_do_cliente k WHERE k.absorvido_por_fonte IS NULL{visivel_contrato} ORDER BY k.assinada_em DESC NULLS LAST, k.fonte, k.chave_origem", parametros)},
-        any(d["nivel"] < 2 for d in documentos))
+        any(d["nivel"] < 2 for d in documentos), metade)
     parametros.update({f"escolhidas_{qual}": list(escolhidas[qual]) for qual in ("plano", "compra", "contrato")})
     if any(nivel < 2 for niveis in escolhidas.values() for nivel in niveis.values()):
         documentos = [d for d in documentos if d["nivel"] < 2]      # a parecida não aparece quando um título tem a palavra inteira
