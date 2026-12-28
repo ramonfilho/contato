@@ -14,7 +14,6 @@ NOME, EMAIL = "João d'Ávila Conceição", "joao.avila@teste.invalid"
 
 @pytest.fixture
 def pessoa(con):  # noqa: F811
-    con.execute("ALTER TABLE usuario ADD COLUMN cargo TEXT, ADD COLUMN matricula TEXT NOT NULL DEFAULT ''")      # o pacote do cargo e da matrícula, que vem depois
     n = acesso.criar_usuario(con, prefeitura=acesso.carregar_cadastro()["prefeitura"]["slug"], email=EMAIL, nome=NOME, papel="secretaria", senha_clara=CHAVE, secretaria="saude")
     con.execute("UPDATE usuario SET cargo = 'Diretor de compras', matricula = '10.234' WHERE id = %s", (n,))
     return n
@@ -42,7 +41,7 @@ def test_apagar_tira_o_nome_o_email_e_a_matricula_de_todo_lugar_e_o_historico_fi
     r = _pede(con, "/usuarios", "central", "POST", {"acao": "mudar", "muda": "apagar", "alvo": str(pessoa), "palavra": "apagar"})
     assert r["statusCode"] == 303 and r["headers"]["location"].endswith("feito=apagou")
     u = con.execute("SELECT * FROM usuario WHERE id = %s", (pessoa,)).fetchone()
-    assert u["nome"].startswith("Diretor de compras, Secretaria") and u["email"] == f"conta-{pessoa}@apagada.invalid" and u["cargo"] is None and u["matricula"] == ""
+    assert u["nome"].startswith("Diretor de compras, Secretaria") and u["email"] == f"conta-{pessoa}@apagada.invalid" and u["cargo"] is None and u["matricula"] is None
     parte = con.execute("SELECT texto, quadros FROM parte_do_documento").fetchone()
     assert parte["texto"] == f"Assina:\n{u['nome']}, matrícula nº [retirada]. Item 10.234, São João d'Ávila Conceiçãozinho."
     assert parte["quadros"] == [{"linhas": [[f"Fiscal\n{u['nome']}", 'aspas "e" barra \\']]}]
