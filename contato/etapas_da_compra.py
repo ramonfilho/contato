@@ -68,6 +68,16 @@ def quem_enviou(compra: dict[str, Any], etapa: str) -> int | None:
     return next((a["usuario_id"] for a in reversed(compra["andamentos"]) if a["etapa"] == etapa and a["acao"] == "enviou"), None)
 
 
+def quem_fez(compra: dict, usuario_id: int | None, pela_secretaria: bool = False) -> str:
+    """O nome de quem apertou o botão. Quando foi o setor de compras fazendo a parte da secretaria, os dois nomes aparecem."""
+    pessoa = compra["pessoas"].get(str(usuario_id))
+    if pessoa is None:
+        return ""
+    if pela_secretaria and pessoa["papel"] == "central":
+        return f'{pessoa["nome"]}, do setor de compras, em nome da secretaria ({compra["processo"]["secretaria"]})'
+    return pessoa["nome"]
+
+
 def _ultima_resposta(compra: dict[str, Any], etapa: str) -> dict[str, Any] | None:
     """O último envio, aprovação ou devolução da etapa nesta volta. O sim do orçamento, do jurídico ou da autoridade não conta aqui, e a devolução deles conta."""
     return next((a for a in reversed(_da_volta_de_agora(compra, etapa)) if a["por"] in (SECRETARIA, COMPRAS, APROVADOR) or a["acao"] == "devolveu"), None)

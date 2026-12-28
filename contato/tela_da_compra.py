@@ -21,6 +21,8 @@ from contato import etapas_da_compra as etapas
 from contato import exigencias_da_compra_inteira as da_inteira
 from contato import passos_de_fora
 from contato import tela_visual as visual
+from contato.como_se_escreve import quantidade_falada
+from contato.etapas_da_compra import quem_fez
 from contato.tela_visual import _e, icone
 
 COLUNA_DO_VALOR = '<th scope="col" class="num">Valor estimado</th>'
@@ -197,16 +199,6 @@ def moldura(titulo: str, corpo: str, *, base: str, cascata: dict, compra: dict, 
     trilha: list[tuple[str, str | None]] = [("Compras", f"{base}{LISTA}")]
     trilha += [(compra["processo"]["referencia"], None)] if aqui == "compra" else [(compra["processo"]["referencia"], f"{base}{COMPRA}?processo={numero}"), (titulo, None)]
     return visual.pagina_com_casca(titulo, f'<div class="da-compra">{faixa_das_etapas(compra, cascata["usuario"], base, aqui)}{corpo}</div>', base=base, cascata=cascata, ativo="compras", migalhas=trilha)
-
-
-def quem_fez(compra: dict, usuario_id: int | None, pela_secretaria: bool = False) -> str:
-    """O nome de quem apertou o botão. Quando foi o setor de compras fazendo a parte da secretaria, os dois nomes aparecem."""
-    pessoa = compra["pessoas"].get(str(usuario_id))
-    if pessoa is None:
-        return ""
-    if pela_secretaria and pessoa["papel"] == "central":
-        return f'{pessoa["nome"]}, do setor de compras, em nome da secretaria ({compra["processo"]["secretaria"]})'
-    return pessoa["nome"]
 
 
 def quem_registrou(compra: dict, a: dict) -> str:
@@ -498,12 +490,6 @@ def _sei(base: str, cascata: dict, compra: dict, abre: bool) -> str:
         formulario, dito = "", f'<p><strong>{_e(numero)}</strong></p><p class="quieto">Para mudar, use a página Pronto para publicar.</p>'
     return ('<section class="bloco" id="sei" aria-labelledby="h-sei"><h2 id="h-sei">Processo no SEI</h2><p class="quieto">O processo oficial e as assinaturas ficam no SEI, o sistema de processos da '
             f'prefeitura. Aqui os documentos são preparados.</p>{dito}{formulario}</section>')
-
-
-def quantidade_falada(valor: Any) -> str:
-    """1.000 e 3,5, como se escreve aqui."""
-    inteiro, _, resto = f"{visual.Decimal(str(valor)).normalize():f}".partition(".")
-    return visual.numero_br(int(inteiro)) + (f",{resto}" if resto else "")
 
 
 def _o_que_foi_pedido(base: str, compra: dict, s: dict) -> str:

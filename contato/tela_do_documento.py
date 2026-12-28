@@ -16,15 +16,14 @@ import json
 import os
 import re
 import sys
-from decimal import Decimal
 from typing import Any
 
 from contato import etapas_da_compra as etapas
 from contato import nuvem
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
-from contato.avisos_da_compra import dia as dia_gravado
 from contato.documento_em_pdf import blocos
+from contato.papel_da_compra import do_pedido as _do_pedido
 from contato.porta_do_cpf import para_o_log
 from contato.tela_visual import _e, icone
 
@@ -350,34 +349,6 @@ def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, l
     espera = (f'Ele começa depois {DEPOIS_DE[etapa]}.' if etapas.ORDEM[s["etapa"]] < etapas.ORDEM[etapa]
               else f'Quem manda escrever é {"o setor de compras" if etapas.quem_escreve(tipo) == etapas.COMPRAS else "a secretaria"}.')
     return f'<section class="vazio">{icone("clock", "ic grande")}<h2>Este documento ainda não começou.</h2><p>{espera}</p>{tc.botao_de_voltar(base, compra, de)}</section>'
-
-
-def _do_pedido(compra: dict) -> list[dict[str, Any]]:
-    """O documento de formalização da demanda, o primeiro papel do processo (Decisão 252). Traz o que pede o artigo 7 do Decreto Municipal 1.316/2024, e sai do que já está gravado.
-    Ninguém escreve nem envia: ele fica pronto quando o pedido é aberto, e o que falta confirmar aparece marcado."""
-    from contato import complemento_do_pedido as cp
-    pedido = {**cp.no_formato([], []), **(compra.get("pedido") or {})}
-    motivo, linha = pedido["motivo"], pedido["linha_do_plano"] or {}
-    falta = "" if motivo and motivo["confirmado"] else f" [FALTA: {cp.CONFIRMAR['motivo']}]"
-    valor = (f"O plano anual de {linha['ano']} prevê {visual.reais(Decimal(str(linha['valor'])))} para a linha {linha['numero']}, em que esta compra está. O valor da compra sai da pesquisa de preços."
-             if linha.get("valor") and linha["confirmado"] else "O valor da compra sai da pesquisa de preços.")
-    resto = [t["texto"] for t in cp.para_o_documento({**pedido, "motivo": None})]
-    p, m = compra["processo"], compra["modelo"]
-    linhas = [[i["texto"], tc.quantidade_falada(i["quantidade"]), i["unidade"] or "", f'{i["codigo"]}: {i["descricao"]}' if i["codigo"] else "Sem item no Catálogo Federal"]
-              for i in compra["itens"]]
-    modelo = "O modelo ainda não foi escolhido." if m is None else "A compra segue sem modelo." if m["origem"] == "sem_modelo" else f'{m["objeto"]}\n{m["orgao"]}'
-    comum = {"estado": "pronta", "avisos": [], "exigencias": [], "por": "sistema", "quem": "", "gravada_em": p["criado_em"], "id": 0}
-    aberto = dia_gravado(p["criado_em"])
-    quando = f'{visual.data_br(aberto)}, às {p["criado_em"][11:16]}' if aberto else "[FALTA: a data em que o pedido foi aberto]"
-    return [{**comum, "ordem": 1, "titulo": "Quem pede", "texto": "Documento de formalização da demanda, com o que pede o artigo 7 do Decreto Municipal 1.316/2024.\n\n"
-             f'{p["secretaria"]}\n\nResponsável: {cp.texto_da_pessoa({**(compra["pessoas"].get(str(p["aberto_por"])) or {}), **compra.get("assinaram", {}).get("pedido", {}).get("pediu", {})})}\n\nPedido {p["referencia"]}, aberto em {quando}, por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
-            {**comum, "ordem": 2, "titulo": "Por que a secretaria precisa", "texto": (motivo["motivo"] if motivo else "") + falta, "quadros": []},
-            {**comum, "ordem": 3, "titulo": "O que foi pedido", "texto": "", "quadros": [{"titulo": "Itens do pedido", "cabeca": ["Item", "Quantidade", "Unidade", "Catálogo Federal"], "linhas": linhas}]},
-            {**comum, "ordem": 4, "titulo": "Quanto deve custar", "texto": valor, "quadros": []},
-            {**comum, "ordem": 5, "titulo": "Até quando e com que prioridade", "texto": cp.prazo_do_motivo(motivo) + falta if motivo else falta.strip(), "quadros": []},
-            {**comum, "ordem": 6, "titulo": "Ligação com outro pedido", "texto": cp.vinculo_do_motivo(motivo) + falta if motivo else falta.strip(), "quadros": []},
-            {**comum, "ordem": 7, "titulo": "Entrega, plano anual e dotação", "texto": "\n\n".join(resto) or "[FALTA: completar o pedido]", "quadros": []},
-            {**comum, "ordem": 8, "titulo": "Modelo dos documentos", "texto": modelo, "quadros": []}]
 
 
 def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta: dict[str, str], erro: str = "", digitado: str | None = None) -> str:

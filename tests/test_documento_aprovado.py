@@ -11,7 +11,7 @@ import zipfile
 import psycopg
 import pytest
 
-from contato import baixar_documentos, documento_aprovado, documento_em_pdf
+from contato import documento_aprovado, documento_em_pdf, papel_da_compra
 from tests.test_baixar_e_avisos_pela_tela import uma_conexao  # noqa: F401
 from tests.test_compra_em_andamento import abrir, andar, ate, banco, escolher, escrever, papel, piloto, quem  # noqa: F401
 from tests.test_documento_em_pdf import paginas
@@ -121,7 +121,7 @@ def test_a_aprovacao_antiga_recebe_o_nome_de_hoje_e_o_primeiro_download_guarda(s
 def test_o_erro_ao_guardar_nao_derruba_a_aprovacao(site, com_cargo, banco, monkeypatch):  # noqa: F811
     compra = abrir(com_cargo["saude"])
     with monkeypatch.context() as m:
-        m.setattr(baixar_documentos, "_um", lambda *_: 1 / 0)
+        m.setattr(papel_da_compra, "escrever", lambda *_: 1 / 0)
         ate(com_cargo["saude"], com_cargo["central"], compra, "pesquisa-de-precos")
     assert [l["arquivo"] for l in linhas(banco, "estudo_tecnico")] == [None]
     assert baixa(site, compra, "estudo_tecnico") == bytes(linhas(banco, "estudo_tecnico")[0]["arquivo"])

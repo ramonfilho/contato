@@ -203,6 +203,13 @@ def test_na_arvore_de_verdade_as_listas_novas_do_piloto_nao_esperam_e_as_migraco
     assert "migrations" in caminho.pastas_abertas(textos)
 
 
+def test_nenhuma_funcao_do_banco_carrega_as_telas():
+    """28/12/2026: o documento aprovado trazia as páginas para dentro da função do banco, a do leitor e a do piloto. Toda tela importa a tela_visual."""
+    existentes, le = arvore_de_verdade()
+    textos = caminho.modulos_carregados(existentes, le, (*caminho.RAIZES, "contato.lambdas.compras_banco"))
+    assert "contato/papel_da_compra.py" in textos and "contato/tela_visual.py" not in textos
+
+
 def test_pr_que_muda_o_relogio_do_leitor():
     for arquivo in caminho.ARQUIVOS_DO_RELOGIO:
         assert (RAIZ / arquivo).is_file() and caminho.muda_o_relogio(pr("docs/x.md", arquivo))

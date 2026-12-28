@@ -2,7 +2,7 @@
 
 Entrada: a compra que acabou de ser aprovada, ou o documento aprovado que alguém baixa.
 Processamento: o gatilho do banco já gravou, junto da aprovação, quem pediu, quem assina e quem aprovou. Aqui o PDF é escrito uma vez, pelo mesmo programa do botão de baixar
-(contato/baixar_documentos.py), e entra nessa linha com a impressão digital (sha256). Se ele falhar na aprovação, ela vale do mesmo jeito, e o primeiro download o guarda.
+(contato/papel_da_compra.py), e entra nessa linha com a impressão digital (sha256). Se ele falhar na aprovação, ela vale do mesmo jeito, e o primeiro download o guarda.
 Saída: os bytes guardados, sempre os mesmos. Sem linha guardada (o rascunho, ou a compra depois da saída dos dados do teste), volta None, e a tela escreve o PDF na hora.
 """
 from __future__ import annotations
@@ -42,13 +42,10 @@ def _como_na_tela(valor: Any) -> Any:
 
 
 class _DoBanco:
-    """O que o botão de baixar pede à tela, lido direto do banco."""
+    """O que contato/papel_da_compra.py pede para escrever o PDF, lido direto do banco."""
 
     def __init__(self, con: db.Conexao) -> None:
         self.con = con
-
-    def aprovado(self, *_: Any) -> None:
-        return None          # é daqui que sai o arquivo que ainda não existe
 
     def precos(self, usuario_id: int, processo_id: int) -> Any:
         from contato import empresas_consultadas
@@ -64,7 +61,7 @@ def guardar(con: db.Conexao, usuario_id: int, processo_id: int) -> int:
     faltam = [l for l in _linhas(con, usuario_id, processo_id) if l["aprovacao_id"] is not None and not l["guardado"]]
     if not faltam:
         return 0
-    from contato import baixar_documentos, compra_em_andamento
+    from contato import compra_em_andamento, papel_da_compra          # nenhuma das duas é tela: a função do banco não carrega as páginas
     from contato import documento_em_pdf as papel
     guardados = 0
     try:
@@ -77,7 +74,7 @@ def guardar(con: db.Conexao, usuario_id: int, processo_id: int) -> int:
         try:
             if compra is None or not papel.e_aprovado(compra, linha["tipo"]):
                 continue
-            pdf = baixar_documentos._um(_DoBanco(con), usuario_id, compra, cascata, linha["tipo"])
+            pdf = papel_da_compra.escrever(_DoBanco(con), usuario_id, compra, cascata, linha["tipo"])
             if pdf and len(pdf) <= TAMANHO_MAXIMO:      # quem chegou antes guardou o dele, e o de agora não entra
                 guardados += con.execute("UPDATE documento_aprovado SET arquivo = %s, impressao_digital = %s, guardado_em = now() WHERE id = %s AND arquivo IS NULL",
                                          (pdf, hashlib.sha256(pdf).hexdigest(), linha["id"])).rowcount

@@ -26,6 +26,7 @@ from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.documento_em_pdf import MAPA
 from contato.fornecedores_na_tela import _cnpj as cnpj_escrito
+from contato.papel_da_compra import nome_da_prefeitura, tabela_do_processo
 from contato.pesquisa_de_precos import chave_da_empresa
 from contato.tela_visual import _e, icone
 
@@ -375,11 +376,6 @@ def dia_util_depois(hoje: date, dias: int) -> date:
     return hoje
 
 
-def nome_da_prefeitura(cascata: dict) -> str:
-    nome = cascata["prefeitura"]["nome"]
-    return nome if nome.lower().startswith("prefeitura") else f"Prefeitura de {nome}"
-
-
 def ultimo_dia_da_resposta() -> str:
     return visual.data_br(dia_util_depois(tc.agora().date(), PRAZO_DA_RESPOSTA))
 
@@ -693,16 +689,6 @@ def pagina(*, base: str, cascata: dict, compra: dict, pesquisa: dict | None, de:
 # A tabela para o processo, em planilha e em texto para colar.
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-
-
-def quem_pesquisou(cascata: dict, compra: dict) -> str:
-    """Quem enviou a pesquisa por último. Enquanto ninguém enviou, é quem está com ela aberta."""
-    enviou = [a for a in compra["andamentos"] if a["etapa"] == "pesquisa-de-precos" and a["acao"] == "enviou"]
-    return (tc.quem_fez(compra, enviou[-1]["usuario_id"], True) if enviou else "") or cascata["usuario"]["nome"]
-
-
-def tabela_do_processo(cascata: dict, compra: dict, pesquisa: dict) -> dict:
-    return tabela_dos_precos_do_processo.documento(compra, pesquisa, quem_pesquisou(cascata, compra), nome_da_prefeitura(cascata))
 
 
 def pagina_da_tabela(*, base: str, cascata: dict, compra: dict, pesquisa: dict, de: str) -> str:

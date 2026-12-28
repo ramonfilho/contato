@@ -265,7 +265,7 @@ def _monta(compra: dict[str, Any], tipo: str, partes: list[dict[str, Any]], *, p
 
 
 def pdf(lido: dict[str, Any], tipo: str, *, prefeitura: str = "Prefeitura Municipal de Contagem", agora: dt.datetime | None = None) -> bytes:
-    """`lido` é o que documento.ler devolve. No documento do pedido, `partes` é o que tela_do_documento._do_pedido monta."""
+    """`lido` é o que documento.ler devolve. No documento do pedido, `partes` é o que contato/papel_da_compra.py (do_pedido) monta."""
     return _monta(lido["compra"], tipo, lido["partes"], prefeitura=prefeitura, agora=agora)
 
 

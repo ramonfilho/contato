@@ -12,7 +12,6 @@ a lista de empresas e, dentro de cada uma, os contratos. Não há rota que grave
 """
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
@@ -20,6 +19,7 @@ from urllib.parse import urlencode
 
 from contato import nuvem, situacao_do_contrato
 from contato import tela_visual as visual
+from contato.como_se_escreve import cnpj_escrito as _cnpj
 from contato.porta_do_cpf import para_o_log
 
 ROTA = "fornecedores"
@@ -43,10 +43,6 @@ def _consulta(p: dict, **troca) -> str:
     pares = [(k, str(mistura[k])) for k in ("q", "ordem", "pagina") if mistura.get(k) not in (None, "") and
              not (k == "ordem" and mistura[k] == "nome") and not (k == "pagina" and mistura[k] == 1)]
     return "?" + urlencode(pares) if pares else ""
-
-
-def _cnpj(texto: str) -> str:
-    return f"{texto[:2]}.{texto[2:5]}.{texto[5:8]}/{texto[8:12]}-{texto[12:]}" if re.fullmatch(r"[0-9A-Z]{12}[0-9]{2}", texto) else texto
 
 
 def _dia(texto: str | None) -> str:
