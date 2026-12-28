@@ -21,7 +21,7 @@
 # (o piloto de compras, 18/12/2026) as funções são contato.lambdas.compras_banco.handler e
 # contato.lambdas.compras_migracao.handler, e o TOML dela é o único que entra em instancias/. Ele leva também contato/agendados.json, a lista dos
 # programas agendados que scripts/aws/lista_dos_agendados.py tira da declaração da nuvem nesta hora (24/12/2026). No pacote "tela" (a tela do piloto
-# de compras) a função é só uma, contato.tela_do_piloto.handler. Ele não tem TOML (a tela não abre o banco, só chama
+# de compras) as funções são contato.tela_do_piloto.handler e contato.lambdas.redator.handler, que escreve os documentos da compra (27/12/2026). Ele não tem TOML (a tela não abre o banco, só chama
 # a função do banco do piloto) e leva as folhas, o script, a fonte e os logos de contato/tela_estatica/ junto do pacote contato/.
 # No pacote "edital" (23/12/2026) a função é só uma, contato.entrega_do_edital_de_fora.handler, que entrega ao redator o edital de outro
 # órgão. Ele também não tem TOML, leva o cliente do portal federal, e as dependências dele são só as de scripts/aws/requisitos_edital.txt.
@@ -161,6 +161,9 @@ if instancia == "tela":
         "contato/tela_estatica/tela.js", "contato/tela_estatica/sora-400-latin.woff2", "contato/tela_estatica/sora-400-latin-ext.woff2",
         "contato/tela_estatica/logo-branca-bring.svg", "contato/tela_estatica/logo-azul-escura-bring.svg",
         "boto3/__init__.py",
+        # o redator dos documentos (compras_redator.tf) roda deste mesmo pacote
+        "contato/lambdas/redator.py", "contato/redator_instrucoes/regras.md", "contato/redator_instrucoes/estudo_tecnico.md",
+        "contato/redator_instrucoes/termo_de_referencia.md", "contato/precos_modelo.json", "anthropic/__init__.py", "psycopg/__init__.py",
     ]
 if instancia == "edital":
     obrigatorios = ["contato/entrega_do_edital_de_fora.py", "contato/formas_que_servem.json", "contato/juiz_da_base_de_leitura.py",
@@ -194,7 +197,7 @@ resumo = {
     "handlers": (
         ["contato.lambdas.compras_banco.handler", "contato.lambdas.compras_migracao.handler"]
         if instancia == "compras"
-        else ["contato.tela_do_piloto.handler"] if instancia == "tela"
+        else ["contato.tela_do_piloto.handler", "contato.lambdas.redator.handler"] if instancia == "tela"
         else ["contato.entrega_do_edital_de_fora.handler"] if instancia == "edital"
         else ["contato.lambdas.banco.handler", "contato.lambdas.porta.handler"]
     ),

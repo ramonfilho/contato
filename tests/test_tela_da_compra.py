@@ -29,6 +29,14 @@ def site(banco, quem):  # noqa: F811
             r = self.abre(pessoa, rota, consulta)
             assert r["statusCode"] == 200, r["statusCode"]
             return html.unescape(r["body"])
+
+        def confirma(self, pessoa, compra, **mais):
+            """O Confirmar e seguir, com o que a página trouxe. Daqui em diante o sistema anda sozinho (contato/segue_sozinho.py)."""
+            from tests.test_complemento_pela_tela import _campos
+            campos = _campos(self.abre(pessoa, "/completar", f"processo={compra}")["body"])
+            r = self.abre(pessoa, "/completar", campos={**campos, "processo": str(compra), "acao": "confirmar", "endereco": campos.get("endereco") or "Rua Dois, 225", "dotacao": "registro" if campos.get("dotacao") in (None, "", "outra") else campos["dotacao"], **mais})
+            assert r["statusCode"] == 303, re.findall(r'message-title">([^<]*)', r["body"])
+            return r["headers"]["location"]
     return Site()
 
 
@@ -44,7 +52,7 @@ def test_a_pagina_mostra_as_9_etapas_com_quem_esta_a_vez_e_o_proximo_passo(site,
     compra = abrir(quem["saude"])
     dela, central = site.pagina("saude", "/compra", f"processo={compra}"), site.pagina("central", "/compra", f"processo={compra}")
     assert [nome for _, nome in etapas_da_compra.ETAPAS if f"<span>{nome}</span>" not in dela] == []
-    assert "Etapa 2 de 9:" in dela and "Está com você." in dela and "Escolher o modelo" in dela and "cadeira de rodas" in dela
+    assert "Etapa 2 de 9:" in dela and "Está com você." in dela and "Completar o pedido" in dela and "Escolher o modelo" not in dela and "cadeira de rodas" in dela
     assert "A compra está com a secretaria." in central and "Escolher o modelo" not in central
     # preencher é de quem vê a compra, e a etapa que já acabou não tem mais o botão
     assert dela.count(">Preencher</a>") == 8 and 'id="campos-pedido"' not in dela
@@ -64,15 +72,17 @@ def test_o_responsavel_o_prazo_e_o_sei_entram_pela_pagina(site, quem):  # noqa: 
     assert ruim["statusCode"] == 400 and "Escreva o dia, o mês e o ano" in html.unescape(ruim["body"]) and "2026-02-31" not in ruim["body"]
 
 
-def test_sem_redator_ligado_o_botao_fica_apagado_e_diz_por_que(site, quem, monkeypatch):  # noqa: F811
+def test_sem_redator_ligado_a_pagina_diz_o_que_ja_da_para_fazer(site, quem, monkeypatch):  # noqa: F811
     monkeypatch.delenv(doc.VARIAVEL_DO_REDATOR, raising=False)
     monkeypatch.delenv(doc.VARIAVEL_DO_EXEMPLO, raising=False)
     compra = abrir(quem["saude"])
     escolher(quem["saude"], compra)
+    site.confirma("saude", compra)
     onde = f"processo={compra}&tipo=estudo_tecnico"
     pagina = site.pagina("saude", "/documento", onde)
     assert pagina.count("data-de-volta") == 1 and "Voltar para a compra" in pagina      # a página que ainda não tem texto também tem a volta
-    assert doc.SEM_REDATOR in pagina and re.search(r'type="submit" disabled>Escrever o estudo técnico</button>', pagina)
+    assert doc.SEM_REDATOR.format(oque="o estudo técnico") in pagina and "Escrever o estudo técnico</button>" not in pagina, "enquanto a escrita não está ligada, não há botão apagado"
+    assert f'href="{BASE}/documento?processo={compra}&tipo=pedido&de=estudo_tecnico">Conferir o pedido</a>' in pagina
     r = site.abre("saude", "/documento", campos={"processo": str(compra), "tipo": "estudo_tecnico", "acao": "escrever"})
     assert r["statusCode"] == 400 and "Escrevendo" not in r["body"]
     # na nuvem, o texto de exemplo não vale nem com a variável ligada
@@ -88,6 +98,8 @@ def test_o_documento_e_escrito_corrigido_enviado_e_devolvido_pela_pagina(site, q
     escolher(quem["saude"], compra)
     comum, onde = {"processo": str(compra), "tipo": "estudo_tecnico", "de": "compra"}, f"processo={compra}&tipo=estudo_tecnico"
     envia = lambda pessoa, **campos: site.abre(pessoa, "/documento", campos={**comum, **campos})  # noqa: E731
+    assert envia("saude", acao="escrever")["statusCode"] == 400 and "Completar o pedido" in site.pagina("saude", "/documento", onde)          # sem o pedido confirmado nada é escrito
+    site.confirma("saude", compra)
     assert envia("saude", acao="escrever")["headers"]["location"] == f"{BASE}/documento?{onde}&de=compra"
     pagina = site.pagina("saude", "/documento", onde)
     assert "Escrito em" in pagina and "Falta 1 dado que só a prefeitura sabe" in pagina and pagina.count(">Corrigir</a>") == 5 and "Exigências aplicadas (5)" in pagina
@@ -107,9 +119,16 @@ def test_o_documento_e_escrito_corrigido_enviado_e_devolvido_pela_pagina(site, q
     sem_motivo = envia("central", acao="devolveu", por="compras", etapa="estudo-tecnico", motivo=" ")
     assert sem_motivo["statusCode"] == 400 and "Escreva o que precisa mudar." in sem_motivo["body"]
     envia("central", acao="devolveu", por="compras", etapa="estudo-tecnico", motivo="Falta o prazo.")
-    assert "Motivo: Falta o prazo." in site.pagina("saude", "/documento", onde) and "Corrigir e enviar" in site.pagina("saude", "/compra", f"processo={compra}")
+    assert "Motivo: Falta o prazo." in site.pagina("saude", "/documento", onde) and "Corrigir o estudo técnico" in site.pagina("saude", "/compra", f"processo={compra}")
     # escrever tudo de novo abre a versão 2
-    envia("saude", acao="de_novo")
+    velha = envia("saude", acao="de_novo", sobre=sobre)                       # a página de antes da correção não apaga o que foi corrigido
+    assert velha["statusCode"] == 400 and "Este documento foi corrigido depois que você abriu a página." in html.unescape(velha["body"]) and "Fonte 1500" in velha["body"]
+    velha = envia("saude", acao="parte_de_novo", ordem="4", sobre=sobre)
+    assert velha["statusCode"] == 400 and "Esta parte mudou depois que você abriu a página." in html.unescape(velha["body"]) and "Fonte 1500" in velha["body"] and "Corrigida por" in velha["body"]
+    pagina = site.pagina("saude", "/documento", onde)
+    vista = re.search(r'name="acao" value="de_novo".*?name="sobre" value="(\d+)"', pagina, re.S)[1]
+    assert re.search(r'name="acao" value="parte_de_novo".*?name="sobre" value="(\d+)"', pagina, re.S)
+    envia("saude", acao="de_novo", sobre=vista)
     assert "versão 2" in site.pagina("saude", "/documento", onde)
 
 
@@ -120,15 +139,21 @@ def test_a_pergunta_da_pagina_traz_so_o_que_mudou_e_chama_de_novo_a_escrita_que_
     compra = abrir(quem["saude"])
     escolher(quem["saude"], compra)
     envia = lambda: site.abre("saude", "/documento", campos={"processo": str(compra), "tipo": "estudo_tecnico", "acao": "escrever"})  # noqa: E731
-    envia(), envia()                                                       # o segundo clique não chama outra vez
+    site.confirma("saude", compra)                                         # o Confirmar já manda escrever, e chama também o preparo dos preços
+    envia(), envia()                                                       # quem aperta depois não chama outra vez
+    assert [e["op"] for _, e in chamadas if e["op"] == "redator.preparar"]
+    chamadas[:] = [x for x in chamadas if x[1]["op"] == "redator.escrever"]
     assert len(chamadas) == 1 and chamadas[0][0] == "funcao-do-redator" and set(chamadas[0][1]) == {"op", "usuario_id", "processo_id", "documento_id", "tipo"}
     onde = f"processo={compra}&tipo=estudo_tecnico"
     assert "O sistema está escrevendo." in site.pagina("saude", "/documento", onde)
     pergunta = lambda depois_de=0: json.loads(site.abre("saude", "/documento", f"{onde}&pedaco=1&depois_de={depois_de}")["body"])  # noqa: E731
-    assert pergunta() | {"segundos": 0} == {"terminou": False, "segundos": 0, "prontas": 0, "todas": 0, "ultima": 0, "partes": []}
+    assert pergunta() | {"segundos": 0} == {"terminou": False, "segundos": 0, "prontas": 0, "todas": 0, "ultima": 0, "partes": [], "demora": False, "teto": False}
+    assert re.search(r"<p[^>]*data-demora hidden>", site.pagina("saude", "/documento", onde))
     monkeypatch.setattr(documentos_do_processo, "PARADO_DEPOIS_DE_S", 0)
     pergunta()
-    assert len(chamadas) == 2 and chamadas[1] == chamadas[0]
+    assert len(chamadas) == 2 and chamadas[1][1] == {**chamadas[0][1], "voltas": 1}
+    demorou = site.pagina("saude", "/documento", onde)                        # a página avisa que demora e não pede nada
+    assert pergunta()["demora"] is True and re.search(r"<p[^>]*data-demora>Está demorando mais do que o normal", demorou) and "tente de novo" not in demorou.lower()
 
 
 def test_o_que_e_montado_por_regra_volta_pronto_no_mesmo_clique(site, quem, banco, monkeypatch):  # noqa: F811
@@ -139,21 +164,21 @@ def test_o_que_e_montado_por_regra_volta_pronto_no_mesmo_clique(site, quem, banc
     assert r["statusCode"] == 303 and "Escrito em" in site.pagina("saude", "/documento", f"processo={compra}&tipo=requisicao")
 
 
-def test_das_aprovacoes_cada_documento_volta_para_elas_e_o_aviso_segue_a_etapa(site, quem):  # noqa: F811
+def test_das_liberacoes_cada_documento_volta_para_elas_e_o_aviso_segue_a_etapa(site, quem, monkeypatch):  # noqa: F811
     compra = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], compra, "aprovacoes")
-    pagina = site.pagina("central", "/compra", f"processo={compra}")
-    assert "Falta registrar a aprovação do jurídico" in pagina and pagina.count("&de=aprovacoes") >= 7
+    pagina = site.pagina("central", "/liberacoes", f"processo={compra}")
+    assert "Registrar o parecer favorável" in pagina and pagina.count("&de=aprovacoes") >= 5
     for tipo in ("pedido", *etapas_da_compra.ETAPA_DO_DOCUMENTO):
         aberto = site.pagina("central", "/documento", f"processo={compra}&tipo={tipo}&de=aprovacoes")
-        assert "Voltar para as aprovações" in aberto and f'href="{BASE}/compra?processo={compra}#responder"' in aberto and "Falta enviar" not in aberto
-    assert "A compra está na etapa 8 de 9: Aprovações." in site.pagina("saude", "/documento", f"processo={compra}&tipo=estudo_tecnico")
+        assert "Voltar para as liberações" in aberto and f'href="{BASE}/liberacoes?processo={compra}"' in aberto and "Falta enviar" not in aberto
+    assert "A compra está na etapa 8 de 9: Parecer e autorização." in site.pagina("saude", "/documento", f"processo={compra}&tipo=estudo_tecnico")
     # o texto do edital com dado faltando não segue, e o botão fica apagado
     outra = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], outra, "edital")
     for tipo in ("edital", "minuta_do_contrato"):
         escrever(quem["central"], outra, tipo, "Na sala [FALTA: o número da sala].")
-    assert re.search(r'type="submit" disabled>Mandar para as aprovações</button>', site.pagina("central", "/documento", f"processo={outra}&tipo=edital"))
+    assert re.search(r'type="submit" disabled>Mandar para o parecer</button>', site.pagina("central", "/documento", f"processo={outra}&tipo=edital"))
     # sem preço nenhum, a pesquisa não se envia
     terceira = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], terceira, "pesquisa-de-precos")

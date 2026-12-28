@@ -125,16 +125,22 @@ def _janelas(de: dt.date, ate: dt.date) -> list[tuple[int, int]]:
     return saida
 
 
-def _procura(con: Any, pedidas: Sequence[str], de: dt.date, ate: dt.date) -> list[dict]:
+def _procura(con: Any, pedidas: Sequence[str], de: dt.date, ate: dt.date, ja: Sequence[int] = ()) -> list[dict]:
+    """As compras mais novas com todas as palavras pedidas, até POR_PROCURA. As de `ja` voltam sem os radicais, que quem chama já tem.
+    Cada ida ao banco relê a lista de espera do índice, que uma carga recente deixa com até 4 MB. Por isso os meses que faltam vão juntos quando os primeiros trouxeram pouco."""
     juntas = " & ".join("'" + p.replace("'", "''") + "'" for p in pedidas)
     achadas: list[dict] = []
-    for comeco, fim in _janelas(de, ate):
+    janelas, ultimo = _janelas(de, ate), ate.year * 12 + ate.month
+    while janelas:
+        comeco, fim = janelas.pop(0)
+        if janelas and fim < ultimo and len(achadas) / (ultimo - fim) * (fim - janelas[-1][0] + 1) < POR_PROCURA:
+            comeco, janelas = janelas[-1][0], []      # o ritmo dos meses já lidos diz que o resto cabe numa ida só
         meses = " | ".join(f"'mes:{m}'" for m in range(comeco, fim + 1))
         achadas += con.execute(
-            f"SELECT p.id, p.dia, p.quantidade, p.preco::float8 AS preco, p.unidade, p.compra, p.descricao, p.orgao_id, p.empresa_id, "
-            f"(SELECT array_agg(t.lexeme ORDER BY t.positions[1]) FROM unnest({VETOR.format('p.descricao')}) AS t) AS radicais "
-            f"FROM {TABELA} p WHERE ({INDICE}) @@ %s::tsquery AND p.dia > %s AND p.dia <= %s ORDER BY p.dia DESC LIMIT {POR_PROCURA}",
-            (f"{juntas} & ({meses})", de, ate)).fetchall()
+            f"SELECT p.id, p.dia, p.quantidade, p.preco::float8 AS preco, p.unidade, p.compra, p.descricao, p.orgao_id, p.empresa_id, CASE WHEN p.id <> ALL(%s::bigint[]) THEN "
+            f"(SELECT array_agg(t.lexeme ORDER BY t.positions[1]) FROM unnest({VETOR.format('p.descricao')}) AS t) END AS radicais "
+            f"FROM {TABELA} p WHERE ({INDICE}) @@ %s::tsquery AND p.dia > %s AND p.dia <= %s ORDER BY p.dia DESC, p.id DESC LIMIT {POR_PROCURA}",
+            (list(ja), f"{juntas} & ({meses})", de, ate)).fetchall()
         if len(achadas) >= POR_PROCURA:
             break
     return achadas[:POR_PROCURA]
@@ -179,11 +185,12 @@ def _lados(texto: str) -> tuple[int, ...]:
 
 def _e_outra_coisa(pedido: str, descricao: str) -> bool:
     """O pedido diz uma medida ou um lado, e a descrição diz outro. Quem não diz nada não perde nota."""
-    minhas, dela = medidas(pedido), medidas(descricao)
+    minhas, meus_lados = medidas(pedido), _lados(pedido)
+    dela = medidas(descricao) if minhas else {}
     # comprimento, largura e altura vêm juntos e em outra ordem, e por isso o tamanho não diz sozinho que é outro produto
     if any(minhas[g].isdisjoint(dela[g]) for g in minhas if g in dela and g != "tamanho"):
         return True
-    return any(a and b and a != b for a, b in zip(_lados(pedido), _lados(descricao), strict=True))
+    return any(meus_lados) and any(a and b and a != b for a, b in zip(meus_lados, _lados(descricao), strict=True))
 
 
 def _semelhanca(pesos: Sequence[tuple[str, float]], linha: Mapping[str, Any], pedido: str = "") -> float:
@@ -197,17 +204,30 @@ def _semelhanca(pesos: Sequence[tuple[str, float]], linha: Mapping[str, Any], pe
 
 
 def candidatos(con: Any, pesos: Sequence[tuple[str, float]], de: dt.date, ate: dt.date, pedido: str = "", bastam: int = 40) -> dict[int, dict]:
-    """Os preços que têm as palavras do item. Começa com as de mais peso juntas e solta uma por vez, sem nunca soltar o nome do produto."""
+    """Os preços que têm as palavras do item. Começa com as de mais peso juntas e solta uma por vez, sem nunca soltar o nome do produto.
+    A procura mais larga vai primeiro ao banco. Quando ela cabe inteira em POR_PROCURA, as outras são pedaços dela e saem daqui mesmo, e uma ida serve no lugar de cinco. Era onde
+    ia o tempo da compra com 10 itens: 221 idas ao banco (27/12/2026)."""
     if not pesos:
         return {}
     nome, resto = pesos[0][0], sorted(pesos[1:], key=lambda x: -x[1])
     achados: dict[int, dict] = {}
-    for quantas in [n for n in (6, 4, 3, 2, 1) if n <= len(resto)] or [0]:
-        for linha in _procura(con, [nome, *(w for w, _ in resto[:quantas])], de, ate):
-            achados.setdefault(linha["id"], dict(linha))
+    passos = [n for n in (6, 4, 3, 2, 1) if n <= len(resto)] or [0]
+    larga = [dict(l) for l in _procura(con, [nome, *(w for w, _ in resto[:passos[-1]])], de, ate)]
+    conhecidas = {l["id"]: l for l in larga}
+    for quantas in passos:
+        pedidas = [nome, *(w for w, _ in resto[:quantas])]
+        if quantas == passos[-1]:
+            linhas = larga
+        elif len(larga) < POR_PROCURA:
+            linhas = [l for l in larga if set(pedidas) <= set(l["radicais"] or ())]
+        else:
+            linhas = [conhecidas.setdefault(l["id"], dict(l)) for l in _procura(con, pedidas, de, ate, list(conhecidas))]
+        for linha in linhas:
+            achados.setdefault(linha["id"], linha)
         if len(achados) >= bastam:
             break
     for linha in achados.values():
+        linha["radicais"] = linha["radicais"] or []
         linha["nota"] = _semelhanca(pesos, linha, pedido)
     return achados
 
@@ -284,7 +304,7 @@ def escolher(linhas: Sequence[dict], hoje: dt.date, quer: str | None, quantidade
     # a quantidade muda a ordem entre os parecidos, e não faz de outro produto o mesmo nem do mesmo outro
     linhas = [{**l, "texto_igual": l["nota"], "nota": l["nota"] - (PESO_DA_QUANTIDADE * (abs(math.log10(l["quantidade"] / quantidade)) if l["quantidade"] else 1) if quantidade else 0)}
               for l in linhas]
-    ordem = _sem_repetir(sorted(linhas, key=lambda l: (-round(l["nota"], 2), -l["dia"].toordinal())))
+    ordem = _sem_repetir(sorted(linhas, key=lambda l: (-round(l["nota"], 2), -l["dia"].toordinal(), -l["id"])))
     mesma = [l for l in ordem if unidade(l["unidade"]) in (quer, None)] if quer else ordem
     saida, corte = _que_servem(mesma, hoje, um_ano) if mesma else ([], SEMELHANCA_MINIMA)
     dentro, ha_tres_novos = {l["id"] for l in saida}, sum(l["usa"] and not l["antigo"] for l in saida) >= MINIMO      # é o que a frase do motivo diz
@@ -328,7 +348,7 @@ def _parecidos(con: Any, texto: str, pesos: Sequence[tuple[str, float]], hoje: d
                 linha["nota"] = max(_semelhanca(pesos, linha, texto) if pesos else 0, PESO_DO_OUTRO_NOME * linha["nota"])
                 if id_ not in achados or achados[id_]["nota"] < linha["nota"]:
                     achados[id_] = linha
-        ordem = _sem_repetir(sorted(achados.values(), key=lambda l: (-round(l["nota"], 2), -l["dia"].toordinal())))
+        ordem = _sem_repetir(sorted(achados.values(), key=lambda l: (-round(l["nota"], 2), -l["dia"].toordinal(), -l["id"])))
         saida += [l for l in ordem if l["nota"] >= NOTA_PARA_CONFERIR][:quantos]
     return saida
 
@@ -349,7 +369,7 @@ def escolher_conferidos(linhas: Sequence[dict], hoje: dt.date, quantidade: float
         quantas = (l["quantidade"] or 0) * (l["cabem"] or 1)
         longe = (abs(math.log10(quantas / quantidade)) if quantas else 1) if quantidade else 0
         mesmas.append(_com_a_conta({**l, "ordem": l["nota"] - PESO_DA_QUANTIDADE * longe}, hoje, um_ano))
-    mesmas = _sem_repetir(sorted(mesmas, key=lambda l: (-round(l["ordem"], 2), -l["dia"].toordinal())))
+    mesmas = _sem_repetir(sorted(mesmas, key=lambda l: (-round(l["ordem"], 2), -l["dia"].toordinal(), -l["id"])))
     novos = [l for l in mesmas if not l["antigo"]][:PARECIDOS]
     antigos = [l for l in mesmas if l["antigo"]][:PARECIDOS - len(novos)]
     valem = [dict(l) for l in novos]
@@ -360,7 +380,7 @@ def escolher_conferidos(linhas: Sequence[dict], hoje: dt.date, quantidade: float
     dentro, ha_tres_novos = {l["id"] for l in valem}, sum(l["usa"] and not l["antigo"] for l in valem) >= MINIMO      # é o que a frase do motivo diz
     sobram = [{**l, "usa": False, "motivo": "A compra tem mais de um ano, e já há três preços do último ano." if l["antigo"] and ha_tres_novos else "Já há preços bastantes do mesmo produto."}
               for l in mesmas if l["id"] not in dentro]
-    return [*valem, *sobram, *sorted(fora, key=lambda l: -l["nota"])[:MOSTRA_OUTROS]]
+    return [*valem, *sobram, *sorted(fora, key=lambda l: (-l["nota"], -l["id"]))[:MOSTRA_OUTROS]]
 
 
 def achar(con: Any, texto: str, quer: str | None, hoje: dt.date, quantidade: float | None = None) -> list[dict]:

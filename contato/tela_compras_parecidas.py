@@ -79,7 +79,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from contato import etapas_da_compra, formas_do_documento, nuvem
+from contato import etapas_da_compra, formas_do_documento, nuvem, segue_sozinho
 from contato import tela_visual as visual
 from contato.tela_visual import _e, icone
 from contato.cpf_no_texto import sem_cpf
@@ -234,7 +234,7 @@ def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, invoc
         achadas = servem(resultado["primeiras_da_busca"] if sem_o_modelo else resultado.get("recusadas_pelo_juiz") if so_proximas else resultado["compras"])
         return {"situacao": "encontradas" if achadas else "nenhuma", "compras": [_cartao_de_fora(c) for c in achadas], "so_proximas": so_proximas,
                 "reserva": [_cartao_de_fora(c) for c in servem(resultado.get("reserva"), QUANTAS_DE_RESERVA)] if achadas else [],
-                "sugerida": None if so_proximas else next((c["chave"] for c in achadas if c.get("escolhida_pelo_juiz") is True), None)}
+                "sem_o_modelo": sem_o_modelo, "sugerida": None if so_proximas else next((c["chave"] for c in achadas if c.get("escolhida_pelo_juiz") is True), None)}
     except (nuvem.NuvemErro, KeyError, TypeError, ValueError, AttributeError) as erro:
         print(para_o_log(f"[tela-do-piloto] busca em outros orgaos: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
         return {"situacao": "falhou", "compras": [], "reserva": [], "sugerida": None, "so_proximas": False}
@@ -321,6 +321,7 @@ class _Pagina:
     def __init__(self, base: str, segredo: str, usuario_id: int, cascata: dict, p: dict[str, Any], texto: str, forma: str | None):
         self.base, self.segredo, self.usuario_id, self.cascata, self.p = base, segredo, usuario_id, cascata, p
         self.texto, self.forma, self.tipo, self.processo = texto, forma, p["tipo"], p["processo"]["id"]
+        self.pedido_completo = ""
         self.falta_na_escolhida = p["estado"]["motivo"] == "falta_o_documento"
         # a escolha que já valia só para este documento continua valendo só para ele quando o servidor a troca
         self.so_o_documento = self.falta_na_escolhida or (p["estado"]["escolha"] or {}).get("vale_para") == "documento"
@@ -538,7 +539,8 @@ class _Pagina:
         compra = self.ler_compra()
         return tela_da_compra.moldura(
             "Compras parecidas",
-            f'<div class="titulo-pagina"><h1>Compras parecidas</h1></div>\n<p class="sub">{_e(proc["referencia"])}: {_e(proc["titulo"])}</p>\n'
+            (visual.aviso_certo(tela_da_compra.AVISOS[self.pedido_completo].format(proc["referencia"]), tira="feito") if self.pedido_completo else "")
+            + f'<div class="titulo-pagina"><h1>Compras parecidas</h1></div>\n<p class="sub">{_e(proc["referencia"])}: {_e(proc["titulo"])}</p>\n'
             f'<p class="sub">Documento da vez: {_e(self.documento)}</p>\n{_aviso(erro, "", "danger") if erro else ""}\n{procurar}\n{CARREGANDO}\n{self.na_lista(corpo, com_sem_modelo)}\n'
             # depois das compras que já existem, e sempre à vista: a barra fica no pé da janela enquanto a lista rola
             f'<div class="acoes rodape-da-escolha">{COMO_SEM_MODELO if com_sem_modelo else ""}{sem}{tela_da_compra.botao_de_voltar(self.base, compra, self.de)}</div>',
@@ -842,24 +844,28 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     # quem já escolheu volta ao texto que digitou, e não ao título do processo
     pedido = campos.get("texto") or (p["estado"]["escolha"] or {}).get("texto_buscado") or p["texto"]
     texto = " ".join(pedido.split())[:TAMANHO_DO_TEXTO]
-    no_clique = metodo == "GET" and consulta.get("lista") == "1" and p["estado"]["situacao"] == "perguntar" and len(texto) >= 3
+    # quem troca uma compra de Contagem vê a lista guardada. Quem troca o "sem modelo", ou a de outro órgão, que o sistema escolheu sozinho, precisa da busca, e ela já corre no clique
+    procura = p["estado"]["situacao"] == "perguntar" or consulta.get("trocar") == "1" and (p["estado"]["escolha"] or {}).get("origem") != "contagem"
+    no_clique = metodo == "GET" and consulta.get("lista") == "1" and procura and len(texto) >= 3
     if no_clique:
         adiantada = tela.adiantar_a_busca(_para_fora(texto, texto))
         nomes = tela.adiantar_os_nomes(_para_fora(texto, texto)) if funcao_de_fora else None
     pg = _Pagina(base, segredo, usuario_id, ler_cascata(), p, texto, forma)
     pg.nomes = nomes or pg.nomes
+    pg.pedido_completo = consulta["feito"] if metodo == "GET" and consulta.get("feito") in ("completo", "guardado") else ""      # quem confirmou o pedido e veio direto para cá (tela_do_complemento)
     pg.ler_compra = functools.lru_cache(maxsize=1)(lambda: fonte.compra(usuario_id, pg.processo))
     from contato.tela_da_compra import VOLTAS
     pg.de = entrada.get("de", "") if entrada.get("de") in VOLTAS and entrada.get("de") != "modelo" else "compra"
     ja_passou = f"/compra?processo={pg.processo}&feito=andou"      # a compra já passou do ponto em que o modelo mudava
     feita = f"/compra?processo={pg.processo}&feito=modelo"      # quem escolhe volta para a compra, que diz o próximo passo (Decisão 291)
+    trocada = lambda: f"/compra?processo={pg.processo}&feito={segue_sozinho.com_o_modelo_novo(fonte, usuario_id, pg.processo, pg.tipo)}"  # noqa: E731 - o documento já começado é escrito de novo
     if no_clique:
         return _pagina_do_clique(tela, pg, fonte, adiantada, bool(funcao_de_fora), inicio)
 
     if acao == "sem_modelo":
         gravada = fonte.gravar_escolha(usuario_id, pg.processo, {"tipo": pg.tipo, "origem": "sem_modelo", "mostradas": [], "texto_buscado": pg.texto,
                                                       "so_o_documento": pg.so_o_documento or campos.get("so_o_documento") == "1"})
-        return tela._redireciona(base, feita if "recusado" not in gravada else ja_passou)
+        return tela._redireciona(base, trocada() if "recusado" not in gravada else ja_passou)
     if acao == "escolher":
         lista = abrir_selo(segredo, campos.get("lista", ""))
         if lista is None or (lista.get("u"), lista.get("p"), lista.get("t")) != (usuario_id, pg.processo, pg.tipo):
@@ -879,7 +885,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                     "tipo": pg.tipo, "origem": lista["o"], "chave_compra": compra[0], "linhas": compra[1], "mostradas": mostradas,
                     "sugerida": sugerida, "texto_buscado": lista["x"], "so_o_documento": lista["d"] or pg.so_o_documento,
                     **({"objeto": compra[2], "orgao": compra[3]} if lista["o"] == "outro_orgao" else {})})
-                return tela._redireciona(base, feita if "recusado" not in gravada else ja_passou)
+                return tela._redireciona(base, trocada() if "recusado" not in gravada else ja_passou)
             erro, pg.texto = "Escolha uma das compras da lista.", lista["x"]
     if acao == "de_fora" and funcao_de_fora:
         motivo = "falta_o_documento" if campos.get("motivo") == "falta_o_documento" else "sem_parecida"

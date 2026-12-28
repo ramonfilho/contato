@@ -1,0 +1,27 @@
+# Os anexos que acompanham o edital de pregão. O texto das declarações é o dos Anexos III e IV do pregão eletrônico 028/2026, publicado em 21/12/2026.
+
+== anexo_modelo_de_proposta | Anexo II: modelo de proposta comercial
+.|À Prefeitura Municipal de Contagem. Pregão Eletrônico nº ____/____. Processo Licitatório nº ____/____.
+.|Razão social: ________________. CNPJ: ________________. Endereço: ________________. Telefone e e-mail: ________________. Banco, agência e conta corrente: ________________. Representante legal: ________________.
+.|Apresentamos a proposta para {objeto}, conforme o Termo de Referência, Anexo I do Edital, com os preços da tabela abaixo.
+.|Declaramos que nos preços estão todos os custos, como frete e tributos, e a integralidade dos custos para atender os direitos trabalhistas da Constituição Federal, das leis trabalhistas, das normas infralegais, das convenções coletivas de trabalho e dos termos de ajustamento de conduta vigentes na data da entrega da proposta (art. 63, § 1º, da Lei nº 14.133/2021), e que a proposta vale por 90 (noventa) dias, contados da data da assinatura.
+.|Local e data: ________________. Assinatura do representante legal: ________________.
+
+== anexo_declaracao_unificada | Anexo III: declaração unificada
+.|A empresa ________________, inscrita no CNPJ nº ________________, por seu representante legal, ________________, declara, sob as penas da lei:
+a|que se sujeita às condições estabelecidas no Edital e que comunicará a existência de fatos supervenientes impeditivos da habilitação ou que comprometam a sua idoneidade;
+a|para fins do art. 68, inciso VI, da Lei nº 14.133/2021 e do art. 7º, inciso XXXIII, da Constituição Federal, que não emprega menor de dezoito anos em trabalho noturno, perigoso ou insalubre e não emprega menor de dezesseis anos, salvo na condição de aprendiz, a partir de quatorze anos;
+a|que cumprirá, durante toda a execução do contrato, o art. 429 e seguintes da Consolidação das Leis do Trabalho, empregando a cota obrigatória de aprendizes;
+a|que a proposta foi elaborada de maneira independente, e que o seu conteúdo não foi e não será informado a outro participante, nem discutido com ele, antes da adjudicação do objeto, nem recebido de integrante do Município antes da abertura oficial das propostas;
+a|que não está suspensa de participar de licitação, impedida de contratar com a Administração nem declarada inidônea;
+a|que cumpre todos os requisitos de habilitação deste certame, e que responde pela veracidade das informações prestadas, na forma da lei;
+a|para fins do art. 116 da Lei nº 14.133/2021, que cumprirá a reserva de cargos prevista em lei para pessoa com deficiência, para reabilitado da Previdência Social e para aprendiz, e as reservas de cargos previstas em outras normas específicas;
+a|para fins do art. 14, inciso IV, da Lei nº 14.133/2021, que não mantém vínculo de natureza técnica, comercial, econômica, financeira, trabalhista ou civil com dirigente do órgão contratante ou com agente público que desempenhe função na licitação ou atue na fiscalização ou na gestão do contrato, nem é cônjuge, companheiro ou parente deles, em linha reta, colateral ou por afinidade, até o terceiro grau;
+a|que não incorre nas hipóteses de impedimento do art. 9º, §§ 1º e 2º, da Lei nº 14.133/2021;
+a|que a proposta econômica compreende a integralidade dos custos para atender os direitos trabalhistas assegurados na Constituição Federal, nas leis trabalhistas, nas normas infralegais, nas convenções coletivas de trabalho e nos termos de ajustamento de conduta vigentes na data de entrega da proposta.
+.|Local e data: ________________. Assinatura do representante legal: ________________.
+
+== anexo_declaracao_de_porte | Anexo IV: declaração do porte da empresa
+.|A empresa ________________, inscrita no CNPJ nº ________________, por seu representante legal, ________________, declara, sob as penas da lei, que se enquadra como microempresa ou empresa de pequeno porte, nos termos do art. 3º da Lei Complementar nº 123/2006, que não incorre em nenhuma das vedações do § 4º desse artigo, e que está apta a usufruir do tratamento favorecido do art. 4º da Lei nº 14.133/2021.
+.|Declara ainda que, no ano-calendário de realização da licitação, não celebrou contratos com a Administração Pública cujos valores somados passem da receita bruta máxima admitida para o enquadramento como empresa de pequeno porte.
+.|Local e data: ________________. Assinatura do representante legal: ________________.
