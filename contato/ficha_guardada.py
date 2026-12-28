@@ -35,10 +35,10 @@ _HORARIO = re.compile(r"\b(das \d{1,2}(?::\d{2}|h\d{0,2})?\s*(?:horas?)?\s*[àa]
 _INDICE = re.compile(r"\b(IPCA(?:-E)?|INPC|IGP-?M|INCC(?:-DI)?|SINAPI|ICTI|IST)()\b")
 # De que assunto é o prazo: a palavra mais perto, antes dele. Depois vêm os assuntos que não são da ficha, e que também tomam para si o prazo que está perto deles.
 _DO_TEMPO = {"definitivo": r"definitiv\w+", "provisorio": r"provisori\w+", "troca": r"\b(?:substitu\w+|tro(?:ca|que)\w*|repos\w+|refa[cz]\w*|refeit\w+|recusad\w+|rejeitad\w+|correcao do servico)",
-             "pagamento": r"\bpag(?:a|o|ar|amentos?|ara|as|os)\b", "vigencia": r"\bvigencia|\bvigora\w*", "garantia": r"\bgarantia", "amostra": r"\bamostras?\b",
+             "pagamento": r"\bpag(?:a|o|ar|amentos?|ara|as|os)\b", "vigencia": r"\bvigencia|\bvigora\w*|\bprazo d(?:o|este) (?:presente )?contrato|\bcontrato (?:sera |e )?(?:celebrado|firmado) (?:pelo|por|com) (?:o )?(?:prazo|periodo)", "garantia": r"\bgarantia", "amostra": r"\bamostras?\b",
              "prazo": r"\b(?:entreg\w+|fornec(?:er|id[oa]s?|imentos?)\b|execuc\w+|executad\w+|prestad\w+|inicio)\b",
-             "outro": r"\b(?:multas?|atas?|relatori\w+|antecedencia|cronograma|garantia contratual|defesa|recurs\w+|impugna\w+|esclareciment\w+|propost\w+|comunic\w+|avis[ao]\w*|atras\w+|liquidac\w+|reajust\w+|repactua\w+|extinc\w+|extint\w+|rescis\w+|validade|fabrica\w+|assinar|"
-                      r"convoca\w+|habilita\w+|publica\w+|certid\w+|sanc\w+|imped\w+|suspen\w+|mora|design\w+|pesquisa|prorroga\w+|contratual|estoque|consumo|respond\w+|resposta)\b"}
+             "outro": r"\b(?:multas?|atas?|relatori\w+|antecedencia|cronograma|(?:prest\w+|valor) (?:a |da )?garantia contratual|defesa|recurs\w+|impugna\w+|esclareciment\w+|propost\w+|comunic\w+|avis[ao]\w*|atras\w+|liquidac\w+|reajust\w+|repactua\w+|extinc\w+|extint\w+|rescis\w+|validade|fabrica\w+|assinar|"
+                      r"convoca\w+|habilita\w+|publica\w+|certid\w+|sanc\w+|imped\w+|suspen\w+|mora|design(?!ad\w+ pel)\w+|pesquisa|prorroga\w+|(?<!vigencia )(?<!execucao )(?<!garantia )contratual|estoque|consumo|respond\w+|resposta)\b"}
 _DA_MULTA = {"multa_atraso": r"\batras\w+|\bmora\b|\bpor dia\b", "multa_fora_da_especificacao": r"\bespecifica\w+|\bdefeit\w+|\bdesacordo", "multa_outra_obrigacao": r"\boutras? obriga\w+|\bdemais obriga\w+|\bobriga\w+",
              "multa_extincao": r"\bextin\w+|\brescis\w+|\binexecucao total", "outro": r"\bcota\w*|\bacrescim\w+|\bsupress\w+|\bdesconto\w*|\bempate\b|\btolerancia\b"}
 _DO_HORARIO = {"horario": r"."}
@@ -416,14 +416,26 @@ def _entre_aspas(texto: str, onde: int) -> bool:
     return linha.count('"') % 2 == 1 and '"' in depois.partition("\n")[0]
 
 
-def _so_deste(chao: str, titulo: str, d: Dito, k: str, de: Mapping[str, str], outros: Sequence[Dito], celula: bool = False) -> bool:
+# "pagamento das diárias" e "vigência das licenças" são de outra coisa: o nome do dado só vale sozinho, ou seguido do que é da própria compra
+_NOME_DO_DADO = {"pagamento": r"\bpagamentos?", "vigencia": r"\bvigencia", "prazo": r"\b(?:entrega\w*|fornecimentos?|execucao)", "garantia": r"\bgarantia", "troca": r"\b(?:trocas?|substitu\w+)",
+                 "definitivo": r"\bdefinitiv\w+", "provisorio": r"\bprovisori\w+"}
+_COMPLEMENTO = re.compile(r"\s+(?:d[aeo]s?|dest[ae]s?|ao?s?|os?)\s+(?:(?:presentes?|referid\w+|mesm\w+)\s+)?([a-z]\w*)")
+_DA_COMPRA = re.compile(r"(?:contrat\w+|instrumento|ajuste|objeto|produtos?|itens|item|bens|bem|servicos?|materia\w+|mercadorias?|fornecedor\w*|notas?|faturas?|parcelas?|valor\w*|precos?|fabrica\w*|ordem|pedido|termo|no|partir|ate|contar|ser)$")
+
+
+def _de_quem_mais(texto: str, k: str, objeto: Collection[str]) -> bool:
+    """O nome do dado vem com um complemento que não é da compra: "entrega dos manuais" numa compra de cadeiras."""
+    return any((c := _COMPLEMENTO.match(texto, m.end())) and not _DA_COMPRA.match(c[1]) and raizes(c[1]).isdisjoint(objeto) for m in re.finditer(_NOME_DO_DADO.get(k, r"(?!)"), texto))
+
+
+def _so_deste(chao: str, titulo: str, d: Dito, k: str, de: Mapping[str, str], outros: Sequence[Dito], celula: bool = False, objeto: Collection[str] = ()) -> bool:
     """O pedaço da frase em volta do valor fala do dado `k` e de mais nenhum assunto. `outros` são os valores da frase: cada um fica com o pedaço dele. Na célula, o nome da linha conta."""
     limpo, rotulo = _DESDE.sub(lambda m: " " * len(m.group(0)), chao), _chao(titulo)
     antes = re.split(r"[.;]\s", limpo[max([0, *(o.fim for o in outros if o.fim <= d.inicio)]):d.inicio])[-1]
     depois = re.split(r"[.;]|,?\se\s" if len(outros) > 1 else r"[.;]", limpo[d.fim:min([len(limpo), *(o.inicio for o in outros if o.inicio >= d.fim)])], maxsplit=1)[0]
     if _JA_DISSE.search(antes):                          # "o pagamento será efetuado em até": o que vem depois da vírgula já não muda o assunto
         depois = depois.partition(",")[0]
-    if any(_DE_OUTRA_COISA.search(x) for x in (antes, depois, rotulo if celula else "")):
+    if any(_DE_OUTRA_COISA.search(x) or _de_quem_mais(x, k, objeto) for x in (antes, depois, rotulo if celula else "")):
         return False
     assuntos = {c for c, padrao in de.items() if re.search(padrao, antes) or re.search(padrao, depois)}
     longo = k in ("vigencia", "garantia")                # "garantia de 12 meses" diz quanto dura, e "prestar a garantia no prazo de 10 dias" diz até quando
@@ -437,6 +449,7 @@ def _so_deste(chao: str, titulo: str, d: Dito, k: str, de: Mapping[str, str], ou
 def _lugares(texto: str, titulo: str, ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]], celula: bool = False) -> list[Lugar]:
     """Cada lugar do texto que ainda diz um valor antigo, na ordem em que aparece. O título de uma célula é o começo da linha do quadro."""
     agora, antigos, saem = valores(ficha), velhos(mudancas, ficha), []
+    objeto = raizes(str((ficha.get("decide") or {}).get("objeto") or ""))
     for m in FALTA.finditer(texto):                          # o que faltava e já foi informado
         if (k := next((k for k, padrao in _DO_CAMPO.items() if re.search(padrao, simples(m.group(0)))), None)) and agora.get(k):
             saem.append(Lugar(k, m.group(0), m.start(), m.end(), agora[k], True))
@@ -454,7 +467,7 @@ def _lugares(texto: str, titulo: str, ficha: Mapping[str, Any], mudancas: Sequen
             if k and not any(_igual(d.norma, n) for n in novas[k]) and (novo := next((x.bruto for x in ditos(agora[k])), None)):
                 de = next(x for x in (_DO_TEMPO, _DA_MULTA, _DO_INDICE, _DO_HORARIO) if k in x)
                 aviso = d.chaves[0] == k and any(m.start() <= onde + d.inicio < m.end() for m in FALTA.finditer(texto))          # o aviso do que falta é do sistema, e diz o valor a escrever
-                achou(k, d.inicio, d.fim, novo, aviso or (bool(_DA_ENTREGA.search(f"{_chao(titulo)} {chao}")) if k == "horario" else _so_deste(chao, titulo, d, k, de, na_frase, celula)))
+                achou(k, d.inicio, d.fim, novo, aviso or (bool(_DA_ENTREGA.search(f"{_chao(titulo)} {chao}")) if k == "horario" else _so_deste(chao, titulo, d, k, de, na_frase, celula, objeto)))
         juntas = raizes(f"{titulo if celula else ''} {f}")
         for k in (k for k in antigos if k.startswith(REQUISITO) and not juntas.isdisjoint(raizes(nome(k)))):
             for v in antigos[k]:
