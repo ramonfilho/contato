@@ -42,7 +42,7 @@ import anthropic
 import httpx2
 
 from carga_mapa import rodada
-from contato import db, edital, ficha_guardada, gasto_da_chave, modelo, nuvem, preparo_do_pedido, redator, regras_do_edital, valor_preliminar
+from contato import db, edital, ficha_guardada, gasto_da_chave, jornada_de_trabalho, modelo, nuvem, preparo_do_pedido, redator, regras_do_edital, valor_preliminar
 from contato.porta_do_cpf import para_o_log, texto_sem_cpf
 
 FUNCAO_BANCO, PARAMETRO_DA_CHAVE = "CONTATO_REDATOR_FUNCAO_BANCO", "CONTATO_REDATOR_PARAMETRO_DA_CHAVE"
@@ -491,7 +491,7 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
         raise ValueError("EventoInvalido: recebe usuario_id, processo_id, documento_id e tipo")
     documento_id, quem = numeros["documento_id"], {"usuario_id": numeros["usuario_id"], "processo_id": numeros["processo_id"]}
     dele = {"usuario_id": numeros["usuario_id"], "documento_id": documento_id}
-    vez, escritor = Vez(banco.outra_entrada(), numeros["usuario_id"], documento_id), None
+    vez, escritor, dizia = Vez(banco.outra_entrada(), numeros["usuario_id"], documento_id), None, 0          # dizia: a jornada acima do limite que o pedido trazia
 
     def seguinte(motivo: str) -> bool:
         if etapa >= ETAPAS:
@@ -512,7 +512,8 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
         if parte.estado != "escrevendo" and parte.ordem not in comecadas:      # a assinatura e o mapa de riscos saem do programa, direto para pronta
             banco.op("documento.gravar_parte", estado="escrevendo", **campos)
         comecadas.add(parte.ordem)
-        conteudo = {} if parte.estado == "escrevendo" else {"texto": parte.texto, "quadros": parte.quadros, "avisos": parte.avisos, "exigencias": exigencias}
+        certa = jornada_de_trabalho.na_parte({"texto": parte.texto, "quadros": parte.quadros, "avisos": parte.avisos}, date.fromisoformat(db.agora_iso()[:10]), dizia)
+        conteudo = {} if parte.estado == "escrevendo" else {**certa, "exigencias": exigencias}
         banco.op("documento.gravar_parte", estado=parte.estado, **conteudo, **campos)
 
     try:
@@ -530,7 +531,7 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
             def gravadas(outro: str) -> list[dict[str, Any]]:       # letra por letra: é assim que o termo aprovado vira o Anexo I do edital
                 return [p for p in (banco.op("documento.ler", tipo=outro, **quem) or {}).get("partes") or [] if p.get("texto") or p.get("quadros")]
 
-            do_pedido = {**lido["compra"]["processo"], **lido["compra"]}        # o redator e o edital leem o nome da secretaria no alto da compra, e o banco o entrega dentro do processo
+            do_pedido, dizia = jornada_de_trabalho.na_compra({**lido["compra"]["processo"], **lido["compra"]}, date.fromisoformat(db.agora_iso()[:10]))        # o redator e o edital leem o nome da secretaria no alto da compra, e o banco o entrega dentro do processo
             compra = {**ficha_guardada.na_compra(do_pedido, ficha), **({"equipe_guardada": guardada["equipe"]} if guardada.get("equipe") else {})}
             compra["responsavel"] = compra.get("responsavel") or (compra.get("quem_elabora") or {}).get(tipo)
             nome = NOMES[tipo][0]

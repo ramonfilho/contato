@@ -6,7 +6,7 @@ import pytest
 
 from contato import anexo_do_termo, edital, redator, regras_do_edital
 from contato import ficha_guardada as fg
-from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, chamar, escrever, piloto, quem  # noqa: F401
+from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, chamar, escrever, papel, piloto, quem  # noqa: F401
 
 
 def regra(texto, valor):
@@ -126,7 +126,7 @@ def test_o_texto_so_muda_com_o_clique_e_o_termo_aprovado_volta_ou_fica_como_esta
 
     def passos(etapa, *quem_faz):
         for usuario, acao, por in quem_faz:
-            assert andar(usuario, compra, etapa, acao, por)["feito"] is True
+            assert andar(usuario, compra, etapa, acao, por, **({"liberacao": papel("ha_dinheiro")} if por == "orcamento" else {}))["feito"] is True
 
     # no termo: nada muda sozinho. A célula da parte 1 e a frase da parte 3 esperam, já escolhidas, e só quem está com a vez as vê
     def celula():

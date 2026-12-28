@@ -472,7 +472,7 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 3#multa-especificacao|Multa compensatória de até 5% (cinco por cento) sobre o valor da parcela inadimplida, quando o objeto for entregue em desacordo com as especificações, as condições e a qualidade contratadas, ou com defeito oculto que o torne impróprio para o uso (art. 11 do Decreto Municipal nº 1.998/2026).
 3#multa-parcial|Multa compensatória de 10% (dez por cento) sobre o valor da parcela inadimplida, na inexecução parcial do contrato (art. 7º do Decreto Municipal nº 1.998/2026).
 3#multa-parcial-grave|Multa compensatória de 20% (vinte por cento) sobre o valor da parcela inadimplida, na inexecução parcial que cause grave dano à Administração, ao funcionamento dos serviços públicos ou ao interesse coletivo (art. 7º do Decreto Municipal nº 1.998/2026).
-3#multa-total|Multa compensatória de 30% (trinta por cento) sobre o valor total atualizado do contrato, na inexecução total (art. 7º do Decreto Municipal nº 1.998/2026).
+3#multa-total|Multa compensatória de {multa_total} sobre o valor total atualizado do contrato, na inexecução total (art. 7º do Decreto Municipal nº 1.998/2026).
 3#multa-limites|Nenhuma multa será inferior a 0,5% (cinco décimos por cento) nem superior a 30% (trinta por cento) do valor do contrato (art. 156, § 3º, da Lei nº 14.133/2021 e art. 7º, § 1º, do Decreto Municipal nº 1.998/2026).
 3?outra_multa|Se o Termo de Referência trouxer outro percentual de multa de atraso, prevalece o desta cláusula.
 3?!multa_propria|As multas podem ser somadas até o limite de 30% (trinta por cento) do valor do contrato, e podem ser descontadas dos pagamentos devidos ou cobradas administrativa ou judicialmente.

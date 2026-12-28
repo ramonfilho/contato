@@ -21,7 +21,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from contato import regras_do_edital
+from contato import jornada_de_trabalho, multas_do_decreto, regras_do_edital
 from contato.redator_conferencia import simples
 
 MATERIAL, SERVICO, MAO_DE_OBRA, LOCACAO, OBRA = "material", "servico", "mao_de_obra", "locacao", "obra"
@@ -205,6 +205,7 @@ def regras(base: Mapping[str, Mapping[str, Any]], compra: Mapping[str, Any], nat
                                   MAO_DE_OBRA: "mensal, pelos postos ocupados, com desconto da falta sem substituto.", LOCACAO: "mensal, pelos bens à disposição, com desconto do dia parado."}[tipo], fontes[tipo])
     por("correcao", "Se o Município atrasar o pagamento, o valor é corrigido pelo IPCA, da data em que a contratada cumpriu a obrigação até a do pagamento.", "art. 92, V, da Lei 14.133/2021")
     if tipo == MAO_DE_OBRA:
+        por("jornada", "Jornada: até 42 horas por semana para cada empregado, e até 40 a partir de 16/12/2027.", jornada_de_trabalho.NORMA)
         por("repactuacao", "Repactuação: o preço da mão de obra muda pelo acordo, pela convenção ou pelo dissídio coletivo, depois de um ano, a pedido da contratada e com a planilha de custos.", "art. 135 da Lei 14.133/2021")
         por("garantia_da_contratacao", "Garantia da contratação: 5% do valor anual do contrato, com cobertura das verbas trabalhistas, numa das formas do art. 96 da Lei 14.133/2021.", fontes["mao_de_obra"], "5%", "garantia da contratação")
     # a empresa que não acha onde entregar a amostra é desclassificada: o endereço, quem avalia e quantas são saem prontos
@@ -216,12 +217,12 @@ def regras(base: Mapping[str, Mapping[str, Any]], compra: Mapping[str, Any], nat
     if tipo == LOCACAO and por_diaria(compra):
         saem["medicao"]["texto"] = _na_diaria(saem["medicao"]["texto"])
     d = DECRETO_DAS_MULTAS
-    por("multa_atraso", "Multa por atraso: 0,5% por dia sobre o valor da parcela em atraso, até 30% do valor do contrato.", f"{d}, art. 8º", "0,5%", "multa por atraso", True)
+    piso, teto = map(multas_do_decreto.curto, multas_do_decreto.limites())
+    por("multa_atraso", f"Multa por atraso: 0,5% por dia sobre o valor da parcela em atraso, até {teto} do valor do contrato.", f"{d}, art. 8º", "0,5%", "multa por atraso", True)
     por("multa_fora_da_especificacao", "Multa por entregar ou executar fora da especificação: 5% sobre o valor da parcela inadimplida.", f"{d}, art. 11", "5%", "multa pela especificação", True)
     por("multa_outra_obrigacao", "Multa por descumprir outra obrigação do contrato: 3% sobre o valor do contrato.", f"{d}, art. 10", "3%", "multa por outra obrigação", True)
-    por("multa_extincao", "Multa pela inexecução total ou pela falta que leva à extinção do contrato: 10% sobre o valor do contrato.", f"{d}, art. 7º, § 1º, com o percentual que está em 175 dos 508 editais vigentes de Contagem", "10%",
-        "multa pela extinção do contrato")
-    por("multa_piso", "Nenhuma multa é menor que 0,5% nem maior que 30% do valor do contrato.", f"art. 156, § 3º, da Lei 14.133/2021 e {d}, art. 7º, § 1º")
+    por("multa_extincao", f"Multa pela inexecução total do contrato: {teto} sobre o valor do contrato.", f"{d}, art. 7º, § 1º, o mesmo percentual do edital e da minuta", teto, "multa pela inexecução total", True)
+    por("multa_piso", f"Nenhuma multa é menor que {piso} nem maior que {teto} do valor do contrato.", f"art. 156, § 3º, da Lei 14.133/2021 e {d}, art. 7º, § 1º")
     saem["participacao"] = _participacao(compra, tipo)
     return saem
 
@@ -358,7 +359,7 @@ def _sancoes(tipo: str, r: Mapping[str, Mapping[str, Any]]) -> tuple[list[str], 
         ["Atraso sem justificativa na entrega ou na execução", f"{v['atraso']} por dia, até 30% do valor do contrato", "A parcela em atraso", "8º"],
         ["Entrega ou execução fora da especificação, ou com defeito oculto", v["fora_da_especificacao"], "A parcela inadimplida", "11"],
         [f"Descumprimento de outra obrigação, como {_CONDUTAS[tipo]}", v["outra_obrigacao"], "O contrato", "10"],
-        ["Inexecução total, ou falta que leve à extinção do contrato", v["extincao"], "O contrato", "7º, § 1º"]]}
+        ["Inexecução total do contrato", v["extincao"], "O contrato", "7º, § 1º"]]}
     return ["A empresa que cometer uma das infrações do art. 155 da Lei nº 14.133/2021, na licitação ou no contrato, responde às sanções do art. 156 da mesma lei, aplicadas na forma do Decreto Municipal nº 1.998/2026.",
             "As sanções são a advertência, para a inexecução parcial que não justifique pena mais grave, a multa, o impedimento de licitar e contratar com o Município de Contagem por até 3 anos e a declaração de "
             "inidoneidade, de 3 a 6 anos, para licitar ou contratar com qualquer ente público. A multa pode ser somada a qualquer uma das outras (arts. 4º, 6º, 16 e 19 do decreto).",

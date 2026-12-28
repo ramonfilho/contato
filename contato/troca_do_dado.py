@@ -18,11 +18,12 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Collection, Mapping, Sequence
+from datetime import date
 from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from contato import anexo_do_termo, db, etapas_da_compra, ficha_guardada
+from contato import anexo_do_termo, db, etapas_da_compra, ficha_guardada, jornada_de_trabalho
 
 COLUNAS_DA_PARTE = "id, ordem, chave, titulo, estado, texto, quadros, avisos, exigencias, por, usuario_id, gravada_em"
 # a parte de agora é a linha mais nova de cada ordem
@@ -37,6 +38,8 @@ def partes_de_agora(a: db.Conexao, documento_id: int) -> list[dict[str, Any]]:
 
 
 def inserir_parte(a: db.Conexao, processo_id: int, documento_id: int, usuario_id: int, por: str, parte: Mapping[str, Any]) -> int:
+    if not str(parte["chave"]).startswith(etapas_da_compra.ANEXO_I):          # o Anexo I é o termo aprovado, letra por letra, e a jornada dele já saiu certa
+        parte = jornada_de_trabalho.na_parte(parte, date.fromisoformat(db.agora_iso()[:10]))
     return a.execute("INSERT INTO parte_do_documento (processo_id, documento_id, ordem, chave, titulo, estado, texto, quadros, avisos, exigencias, por, usuario_id, gravada_em) "
                      "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
                      (processo_id, documento_id, parte["ordem"], parte["chave"], parte["titulo"], parte["estado"], parte["texto"], Jsonb(parte["quadros"]), Jsonb(parte["avisos"]),

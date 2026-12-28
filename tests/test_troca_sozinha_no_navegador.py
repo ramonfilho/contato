@@ -81,9 +81,10 @@ def _compra(site, monkeypatch, parada):  # noqa: F811
 
 def _na_escrita(p, monkeypatch):
     compra = _compra(p.site, monkeypatch, "estudo-tecnico")
+    quem = p.site.con().execute("SELECT aberto_por FROM processo WHERE id = %s", (compra,)).fetchone()["aberto_por"]
+    assert p.site.chamar("documento.comecar", {"usuario_id": quem, "processo_id": compra, "tipo": "estudo_tecnico"})["chamar"]          # ninguém aperta Escrever: o sistema começa sozinho
     p.pg.goto(f"{p.site.raiz}/documento?processo={compra}&tipo=estudo_tecnico&de=compras")
     p.aqui, p.enderecos["resultado"] = "/documento", "pedaco=1"
-    p.clica("Escrever o estudo técnico")
     p.pg.locator("[data-escrita]").wait_for()
 
 

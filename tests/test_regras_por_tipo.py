@@ -38,7 +38,7 @@ def test_a_multa_e_a_do_decreto_com_o_piso():
     c = compra(rt.SERVICO)
     p = rt.parte_pronta("termo_de_referencia", "sancoes", c, "servico", ficha(c))
     assert "0,33" not in str(p) and "1.998/2026" in p["texto"] and "0,5% do valor do contrato" in p["texto"]
-    assert [l[1] for l in p["quadros"][0]["linhas"]] == ["0,5% por dia, até 30% do valor do contrato", "5%", "3%", "10%"]
+    assert [l[1] for l in p["quadros"][0]["linhas"]] == ["0,5% por dia, até 30% do valor do contrato", "5%", "3%", "30%"]
 
 
 def test_a_execucao_cabe_na_vigencia():

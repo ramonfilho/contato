@@ -20,7 +20,7 @@ from typing import Any
 
 from contato import anexo_do_termo as anexo
 from contato import edital_conferencia as confere
-from contato import entre_documentos, ficha_guardada, leitura_do_termo, modelo, problemas_do_edital, redator, regras_do_termo, regras_por_tipo
+from contato import entre_documentos, ficha_guardada, leitura_do_termo, modelo, multas_do_decreto, problemas_do_edital, redator, regras_do_termo, regras_por_tipo
 from contato import regras_do_edital as regras
 from contato import texto_do_edital as te
 from contato.redator_palavras import FALTA, simples
@@ -293,7 +293,7 @@ class RedacaoDoEdital:
                 "garantia": self._diz("garantia_da_contratacao", "texto") or "até 5% do valor inicial do contrato, no percentual do Termo de Referência", "amostra": self._diz("amostra") or "no prazo e no lugar que o Termo de Referência marca",
                 "pagamento": self._diz("pagamento") or "30 (trinta) dias, contados da apresentação da nota fiscal", "regime_de_execucao": self._diz("regime"),
                 "tipo_da_prova": "se submeterá à prova de conceito" if re.search(r"prova de conceito", tudo) and not re.search(r"\bamostras?\b", tudo) else "se submeterá ao exame de conformidade" if "exame de conformidade" in tudo and not re.search(r"\bamostras?\b", tudo) else "apresentará a amostra",
-                "impedimento": self._diz("impedimento") or "até 3 (três) anos", "inidoneidade": self._diz("inidoneidade") or "no mínimo 3 (três) e no máximo 6 (seis) anos",
+                "multa_total": multas_do_decreto.da_inexecucao_total(), "impedimento": self._diz("impedimento") or "até 3 (três) anos", "inidoneidade": self._diz("inidoneidade") or "no mínimo 3 (três) e no máximo 6 (seis) anos",
                 "participantes": f"{'Participam' if len(participam) > 1 else 'Participa'} a {', a '.join(participam[:-1]) + ' e a ' if len(participam) > 1 else ''}{participam[-1]}."}
 
     def _quem_analisa(self) -> str:
