@@ -6,3 +6,4 @@
 - Apagar a conta tira o cadastro e o nome nos rascunhos. O nome fica no documento enviado ou aprovado, e o devolvido volta a ser rascunho.
 - A aprovação de antes da migração 0073 ganha a linha com o nome de hoje, e o primeiro download guarda o arquivo.
 - A saída dos dados do teste apaga os arquivos e os nomes guardados, porque ela promete documentos sem nome.
+- O que o PDF precisa saiu das páginas para `contato/papel_da_compra.py` (as partes do pedido, a tabela dos preços e a escrita) e `contato/como_se_escreve.py` (a quantidade e o CNPJ), com o texto igual. Assim a função do banco escreve o PDF sem carregar nenhuma página, e `test_nenhuma_funcao_do_banco_carrega_as_telas` cobra isso.
