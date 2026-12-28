@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from contato import anexo_do_termo, db, pesquisa_de_precos
+from contato import anexo_do_termo, db
 from tests.site_da_compra_apoio import CHAVE, Site, cadastrar
 from tests.test_compra_em_andamento import (  # noqa: F401 - as fixtures do banco
     abrir,
@@ -20,7 +20,7 @@ from tests.test_compra_em_andamento import (  # noqa: F401 - as fixtures do banc
     escrever,
     piloto,
 )
-from tests.test_compra_no_navegador import RESUMO, Pessoa, _corrige
+from tests.test_compra_no_navegador import Pessoa, _corrige
 from tests.test_compras_piloto import _url_do_app
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_troca_do_dado import FICHA, escreve, parte
@@ -43,7 +43,6 @@ class SiteDoAr(Site):
 def site(banco, piloto, monkeypatch):  # noqa: F811
     cadastrar(banco)
     s = SiteDoAr(_url_do_app(*piloto), monkeypatch)
-    monkeypatch.setattr(pesquisa_de_precos, "resumo", RESUMO)
     s.ids = {nome: certo("acesso.entrar", email=f"{nome}@teste.invalid", chave=CHAVE)["usuario"]["id"] for nome in ("saude", "central")}
     yield s
     s.fecha()
