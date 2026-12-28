@@ -789,7 +789,7 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
     return resposta
 
 
-SEM_REGISTRO = ("/static/", "/no-ar", "/renovar")       # as peças da página, a espera do sistema voltar e a sessão que se renova sozinha
+SEM_REGISTRO = ("/static/", "/no-ar", "/renovar", "/arquivo-que-nao-veio")       # as peças da página, a espera do sistema voltar, a sessão que se renova sozinha e o aviso do arquivo que não chegou
 
 
 def _registrar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | None, comecou: float, resposta: dict) -> None:

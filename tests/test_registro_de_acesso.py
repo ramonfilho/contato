@@ -215,8 +215,8 @@ def test_o_endereco_inventado_nao_entra_em_nenhuma_resposta(con, metodo):
 def test_toda_pagina_do_sistema_tem_nome_no_registro():
     """Página sem nome aqui viraria "Endereço que não existe" quando falha. A lista das rotas sai do próprio código da tela."""
     fonte = inspect.getsource(tela._tratar)
-    rotas = {r for r in re.findall(r'"(/[a-z][a-z-]*)"', fonte)} | set(tela.PAGINAS_DA_COMPRA) - {"/no-ar", "/renovar"}
-    sem_nome = {r for r in rotas - {"/no-ar", "/renovar"} if registro.ENDERECOS.get(r, r[1:]) not in registro.PAGINAS}
+    rotas = {r for r in re.findall(r'"(/[a-z][a-z-]*)"', fonte)} | set(tela.PAGINAS_DA_COMPRA)
+    sem_nome = {r for r in rotas - set(tela.SEM_REGISTRO) if registro.ENDERECOS.get(r, r[1:]) not in registro.PAGINAS}
     assert len(rotas) > 10 and sem_nome == set()
 
 
