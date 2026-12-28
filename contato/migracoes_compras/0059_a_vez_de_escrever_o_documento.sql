@@ -30,6 +30,7 @@ CREATE TABLE ficha_da_compra (
   documento_id INTEGER NOT NULL,
   ficha JSONB NOT NULL CHECK (jsonb_typeof(ficha) = 'object' AND length(ficha::text) <= 200000),
   mudou JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(mudou) = 'array'),            -- [{chave, nome, antes, agora}]
+  trocas JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(trocas) = 'array'),          -- onde o sistema pôs o valor novo sozinho: [{chave, nome, antes, agora, documento_id, partes: [{ordem, de, para}]}]
   por TEXT NOT NULL CHECK (por IN ('sistema', 'pessoa')),
   usuario_id INTEGER NOT NULL REFERENCES usuario (id),
   gravada_em TEXT NOT NULL,
@@ -43,4 +44,4 @@ CREATE POLICY grava_a_ficha_so_no_processo_que_ve ON ficha_da_compra FOR INSERT 
   WITH CHECK (usuario_id = compras_variavel('app.usuario_id')::integer
               AND EXISTS (SELECT 1 FROM processo WHERE processo.id = ficha_da_compra.processo_id));
 GRANT SELECT ON ficha_da_compra TO compras_acesso;
-GRANT INSERT (processo_id, documento_id, ficha, mudou, por, usuario_id, gravada_em) ON ficha_da_compra TO compras_acesso;
+GRANT INSERT (processo_id, documento_id, ficha, mudou, trocas, por, usuario_id, gravada_em) ON ficha_da_compra TO compras_acesso;
