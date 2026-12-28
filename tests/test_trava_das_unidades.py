@@ -58,11 +58,11 @@ def test_dois_tipos_de_preco_parecido_viram_uma_faixa_so():
 
 
 def test_a_medida_so_se_pergunta_quando_decide_o_valor_e_o_pedido_pequeno_fica_na_unidade_dele():
-    def um(n, vale, por=None):
-        return {"id": n, "vale": vale, "usa": por is None, "por": por, "veredito": "mesmo", "antigo": False, "motivo": "", "nota": 0.9}
+    def um(n, vale, por=None, quantidade=5000):
+        return {"id": n, "vale": vale, "quantidade": quantidade, "usa": por is None, "por": por, "veredito": "mesmo", "antigo": False, "motivo": "", "nota": 0.9}
     copos = [*(um(n, 0.1) for n in range(5)), um(9, 30.0, "quilo")]
-    lavagem = [um(0, 90000.0), *(um(n, 11.0 + n / 10, "quilo") for n in range(1, 5))]
-    assert not busca.pergunta_a_medida(copos, 5000) and busca.pergunta_a_medida(lavagem, 22500) and busca.pergunta_a_medida(lavagem, 2)
+    lavagem = [*(um(n, 700000.0, quantidade=1) for n in (0, 8, 9, 10)), *(um(n, 11.0 + n / 10, "quilo") for n in range(1, 4))]
+    assert not busca.pergunta_a_medida(copos, 5000) and busca.pergunta_a_medida(lavagem, 22500)
     aos_milhares, poucos = (busca.dar_faixas(lavagem, {}, q, por_medida=True) for q in (22500, 2))
     assert {p["faixa"] for p in aos_milhares if p["usa"]} == {"por quilo"} and {p["faixa"] for p in poucos if p["usa"]} == {"por unidade"}
 
@@ -71,3 +71,20 @@ def test_o_milhar_com_ponto_com_espaco_e_sem_nada_e_a_mesma_medida():
     """O Tribunal tira a pontuação. O "12 000 BTUS" dele virava zero, e a compra igual saía da conta como se fosse de outra medida."""
     assert len({tuple(busca.medidas(f"AR CONDICIONADO {t} BTUS")["btu"]) for t in ("12.000", "12 000", "12000")}) == 1
     assert busca.medidas("GALAO 1.5 L")["volume"] == {1500.0} and busca.medidas("PACOTE 0.500 KG")["peso"] == {500.0} and busca.medidas("FRASCO 2 500 ML")["volume"] == {500.0}
+
+
+def test_o_valor_e_incerto_quando_menos_de_tres_compras_dizem_a_medida_do_pedido():
+    from contato.pesquisa_de_precos import _incerto
+    racao = [{"vale": 5.0 + n / 10, "usa": True, "falta": "" if n == 0 else "não diz 21% de proteína"} for n in range(5)]
+    assert _incerto(racao)["frase"] == "O valor é incerto: só 1 das 5 compras diz 21% de proteína, que o pedido pede."
+    assert _incerto(racao[1:])["frase"].startswith("O valor é incerto: nenhuma compra achada diz") and _incerto([{**p, "falta": ""} for p in racao]) is None
+
+
+def test_a_porcentagem_e_medida_e_o_contrato_inteiro_contado_aos_milhares_sai_com_aviso():
+    from contato.juiz_dos_precos import _contradiz, _nao_diz
+    from contato.pesquisa_de_precos import _incerto
+    racao = {"texto": "ração para cães, proteína mínima de 21%", "unidade": "quilo"}
+    assert _nao_diz(racao, {"descricao": "RACAO PARA CAES ADULTOS", "unidade": "KG"}) == "não diz a porcentagem" and not _nao_diz(racao, {"descricao": "RACAO CAES 22% PROTEINA", "unidade": "KG"})
+    assert _contradiz({"texto": "álcool 70%", "unidade": "litro"}, {"descricao": "ALCOOL 92%", "unidade": "LITRO"}, False)
+    lavagem = [{"vale": 700000.0 + n, "usa": True, "falta": "", "quantidade": 1} for n in range(4)]
+    assert "contrato inteiro" in _incerto(lavagem, 22500)["frase"] and _incerto(lavagem, 2) is None and "22.500" in _incerto(lavagem, 22500)["frase"]

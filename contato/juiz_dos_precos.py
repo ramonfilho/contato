@@ -40,8 +40,8 @@ LEITURA_PRECISA_DE_S = 5.0  # a segunda leitura não começa com menos do que is
 REGRA_DA_LEITURA = "1"      # o que este arquivo e a trava das unidades decidem fica dentro da resposta guardada: quem muda a regra muda este número, e a compra é lida de novo
 # a medida que não faz de uma compra outro produto, a que muda só porque a embalagem é outra, e a folga entre duas medidas que valem como a mesma
 NAO_DECIDEM, EMBALAM, FOLGA_DA_MEDIDA = frozenset(("tamanho", "volt", "v")), frozenset(("volume", "peso", "folha")), 0.15
-NOME_DA_MEDIDA = {"calibre": "é o número {}", "papel": "é papel A{}", "lugar": "tem {} lugares", "potencia": "tem {} W", "canai": "tem {} canais", "via": "tem {} vias", "folha": "tem {} folhas"}
-O_QUE_MEDE = {"canai": "quantos canais", "potencia": "a potência", "btu": "a potência", "volume": "a capacidade", "peso": "o peso", "tela": "o tamanho da tela", "lugar": "quantos lugares", "folha": "quantas folhas",
+NOME_DA_MEDIDA = {"calibre": "é o número {}", "papel": "é papel A{}", "lugar": "tem {} lugares", "potencia": "tem {} W", "canai": "tem {} canais", "por cento": "tem {}%", "via": "tem {} vias", "folha": "tem {} folhas"}
+O_QUE_MEDE = {"por cento": "a porcentagem", "canai": "quantos canais", "potencia": "a potência", "btu": "a potência", "volume": "a capacidade", "peso": "o peso", "tela": "o tamanho da tela", "lugar": "quantos lugares", "folha": "quantas folhas",
               "tamanho": "o tamanho", "calibre": "o número", "papel": "o tamanho do papel", "boca": "quantas bocas", "porta": "quantas portas", "gaveta": "quantas gavetas", "via": "quantas vias"}
 _ALUGA = re.compile(r"\b(?:locac\w+|locar|alugue[lr]\w*|diaria de)\b")
 SISTEMA_DO_ITEM = (

@@ -335,7 +335,7 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
     centro = busca_de_precos.meio(valem)
     unitario = None if centro is None else Decimal(str(busca_de_precos.da_moeda(centro))) if centro < 1 else _centavos(centro)
     falta = ("sem_preco" if unitario is None else "justificativa" if len(valem) < busca_de_precos.MINIMO and not justificativa.strip() else None) if achado else "sem_pesquisa"
-    incerto = _incerto(list(precos.values())) if (achado or {}).get("conferido") else None        # o provisório já sai escrito como provisório
+    incerto = _incerto(list(precos.values()), float(item["quantidade"])) if (achado or {}).get("conferido") else None        # o provisório já sai escrito como provisório
     # quem já vendeu, para a pessoa saber a quem pedir: uma vez cada empresa, a mais recente primeiro
     vendeu = {p["cnpj"]: {"empresa": p["empresa"], "cnpj": p["cnpj"], "cidade": p["cidade"], "dia": p["dia"], "preco": p["preco"]}
               for p in sorted(precos.values(), key=lambda p: p["dia"]) if p.get("cnpj")}
@@ -356,14 +356,19 @@ def _faixas(precos: Sequence[dict]) -> list[dict[str, Any]]:
     return sorted(({"nome": n, "quantos": len(v), "menor": v[0], "maior": v[-1], "meio": busca_de_precos.meio(v)} for n, v in lidas if v), key=lambda f: f["meio"])
 
 
-def _incerto(precos: Sequence[dict]) -> dict[str, Any] | None:
+def _incerto(precos: Sequence[dict], quantidade: float = 0) -> dict[str, Any] | None:
     """Por que o valor é incerto, com o menor e o maior preço achado, ou None. A compra que não diz a medida que o pedido pede pode ser de uma coisa menor."""
     usados = [p for p in precos if p["usa"]]
     if largo := busca_de_precos.espalhou(precos):
         return {**largo, "frase": f"O valor é incerto: os preços deste item vão de {busca_de_precos.reais(largo['menor'])} a {busca_de_precos.reais(largo['maior'])}."}
-    if usados and all(p.get("falta") for p in usados):
-        menor, maior = min(p["vale"] for p in usados), max(p["vale"] for p in usados)
-        return {"menor": menor, "maior": maior, "frase": f"O valor é incerto: as compras achadas {usados[0]['falta'].replace('não diz ', 'não dizem ', 1)}, e o pedido diz."}
+    if usados and quantidade >= busca_de_precos.MIL and not any(p.get("quantidade", quantidade) and p.get("quantidade", quantidade) >= busca_de_precos.COMPRA_CONTADA for p in usados):
+        return {"menor": min(p["vale"] for p in usados), "maior": max(p["vale"] for p in usados),
+                "frase": f"O valor é incerto: o pedido é de {quantidade:,.0f} unidades, e as compras achadas são de poucas. O preço delas pode ser o do contrato inteiro.".replace(",", ".", 1)}
+    dizem = sum(not p.get("falta") for p in usados)
+    if usados and dizem < len(usados) and dizem < busca_de_precos.MINIMO:
+        medida = next(p["falta"] for p in usados if p.get("falta")).removeprefix("não diz ")
+        quantas = "nenhuma compra achada diz" if not dizem else f"só {dizem} das {len(usados)} compras {'diz' if dizem == 1 else 'dizem'}"
+        return {"menor": min(p["vale"] for p in usados), "maior": max(p["vale"] for p in usados), "frase": f"O valor é incerto: {quantas} {medida}, que o pedido pede."}
     return None
 
 

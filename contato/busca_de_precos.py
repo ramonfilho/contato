@@ -52,6 +52,7 @@ FOLGAS = (0.05, 0.1, 0.2, 0.3)   # quanto abaixo do mais parecido um preço aind
 SEMELHANCA_MINIMA = 0.4
 ESPALHADO = 3.0           # o maior preço que vale, dividido pelo menor: daqui para cima o valor do meio é incerto
 MIL = 1000                # um serviço contado aos milhares é pago por uma medida, e não pelo contrato inteiro
+COMPRA_CONTADA = 100      # daqui para cima a compra foi paga por unidade mesmo, e não pelo contrato inteiro
 SEPARA = 1.4              # quantas vezes o preço do meio de um tipo passa o do outro, para valer a pena perguntar
 QUEDA = 0.6               # quanto cada palavra pesa menos que a anterior: o começo do texto diz o que é, e o fim diz o detalhe
 # palavras que estão em qualquer descrição e não dizem qual é o produto
@@ -149,6 +150,7 @@ def _procura(con: Any, pedidas: Sequence[str], de: dt.date, ate: dt.date, ja: Se
 
 _MEDIDA = re.compile(r"(\d+(?:[.,]\d+)?)\s*(litros?|lts?|l|ml|kgs?|quilos?|gramas?|grs?|g|mg|cm|mm|metros?|mts?|m|polegadas?|pol|folhas?|fls?|btus?|watts?|w|lugares|passageiros|gb|tb|"
                      r"paginas?|gavetas?|portas?|bocas?|furos?|vias?|velocidades?|canais|hp|cv|kva|volts?|v)\b")
+_POR_CENTO = re.compile(r"(\d{1,3}(?:[.,]\d+)?)\s*(?:%|por cento\b)")      # "proteína mínima de 21%", "álcool 70%"
 _MILHAR = re.compile(r"(?<![\d.,])[1-9]\d{0,2}(?:(?:\.\d{3})+| 000)(?!\d)")      # "12.000 BTUs", e o "12 000 BTUS" do Tribunal, que tira a pontuação: os dois são 12000
 _CALIBRE = re.compile(r"\bn(?:[ºo°]|umero|r)?\.?\s*[ºo°]?\s*(\d{1,2}(?:[.,]\d)?)\b(?!\s*(?:mm|cm|ml|mg|kg|g|l|m|x))")     # "SONDA N 14", "BOTA Nº 39"
 _DO_EDITAL = re.compile(r"\b(?:lotes?|item|itens|grupo|cota|preg[ãa]o|processo|edital|contrato|ata|anexo|lei|decreto|portaria|resolu[çc][ãa]o|norma|nbr|rdc|catmat|catser|c[óo]d(?:igo)?)\b\W{0,3}(?:n(?:[ºo°]|r|umero)?\W{0,2})?\d+(?:[./]\d+)*\b", re.IGNORECASE)
@@ -182,6 +184,8 @@ def medidas(texto: str) -> Mapping[str, frozenset[float]]:
         achadas.setdefault(grupo, set()).add(round(float(numero.replace(",", ".")) * vezes, 3))
     if calibre := _CALIBRE.findall(limpo):
         achadas["calibre"] = {float(n.replace(",", ".")) for n in calibre}
+    if por_cento := _POR_CENTO.findall(limpo):
+        achadas["por cento"] = {float(n.replace(",", ".")) for n in por_cento}
     if papel := _PAPEL.findall(limpo):
         achadas["papel"] = {float(n) for n in papel}
     return {g: frozenset(v) for g, v in achadas.items()}
@@ -415,8 +419,13 @@ def espalhou(precos: Sequence[Mapping[str, Any]]) -> dict[str, float] | None:
 
 def pergunta_a_medida(precos: Sequence[Mapping[str, Any]], quantidade: float | None) -> bool:
     """O pedido não diz por qual medida o preço é pago, e isso decide o valor: faltam três compras na unidade dele, ou ele é contado aos milhares e a maioria das compras é paga por uma medida."""
-    por, valem = sum(bool(p.get("por")) for p in precos if p["veredito"] != "reserva"), sum(p["usa"] for p in precos)
-    return por > 0 and (valem < MINIMO or ((quantidade or 0) >= MIL and por >= valem))
+    por, valem = sum(bool(p.get("por")) for p in precos if p["veredito"] != "reserva"), [p for p in precos if p["usa"]]
+    return por > 0 and (len(valem) < MINIMO or ((quantidade or 0) >= MIL and por >= sum(_contada(p) for p in valem)))
+
+
+def _contada(preco: Mapping[str, Any]) -> bool:
+    """A compra de muitas unidades. A de uma, de um serviço, é o contrato inteiro, e o preço dela vezes 22.500 lavagens passaria de bilhões."""
+    return (preco.get("quantidade") or 0) >= COMPRA_CONTADA
 
 
 def _juntar_as_parecidas(grupos: Mapping[str, list[dict]]) -> dict[str, list[dict]]:
@@ -437,6 +446,8 @@ def dar_faixas(precos: Sequence[dict], de_cada: Mapping[Any, str], quantidade: f
     servem = [p for p in precos if p.get("vale") is not None and p["veredito"] != "reserva"]
     grupos: dict[str, list[dict]] = {}
     for p in servem:
+        if por_medida and (quantidade or 0) >= MIL and not p.get("por") and not _contada(p):
+            continue
         if nome := (f"por {p.get('por') or 'unidade'}" if por_medida else de_cada.get(p["id"])):
             grupos.setdefault(nome, []).append(p)
     if not por_medida:
