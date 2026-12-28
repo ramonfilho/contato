@@ -163,3 +163,11 @@ def test_a_foto_espera_a_pagina_acabar_de_entrar_e_tem_todos_os_textos(pagina, t
 def test_o_texto_que_existe_e_nao_aparece_na_foto_entra_na_lista(pagina, tmp_path, estrago, quantos, primeiro):
     achados = _foto(pagina, tmp_path, estrago + COMPRIDA)
     assert len(achados) == 1 and re.fullmatch(rf"a foto não mostra {quantos} de 127 textos da página, a começar por: {re.escape(primeiro)}", achados[0]), achados
+
+
+def test_a_barra_presa_no_pe_que_some_no_fim_da_pagina_nao_vira_defeito(pagina):
+    barra = """<div id="pe" style="position:sticky;bottom:0;background:#fff"><button onclick="this.textContent = 'Foi'">Voltar</button></div><p id="ultimo">Último</p></main>
+<style>html{scroll-padding-bottom:172px} .fora{visibility:hidden}</style><script>new IntersectionObserver(v => pe.classList.toggle('fora', v[0].isIntersecting)).observe(ultimo)</script>"""
+    pagina.set_content(COMPRIDA.replace("</main>", barra))
+    n, rotulo = next((n, r) for n, r, _desligado in pagina.evaluate(prova.MARCA, "main") if "Voltar" in r)
+    assert prova.Prova(None, None, "chromium", 390, Path(".")).clica(pagina, n, rotulo) == "" and pagina.evaluate("() => scrollY") == 0

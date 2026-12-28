@@ -85,6 +85,7 @@ TEXTOS = r"""(raiz) => { const presa = e => { for (let p = e; p; p = p.parentEle
     for (let p = e; p && p !== document.body; p = p.parentElement) if (/hidden|auto|scroll|clip/.test(getComputedStyle(p).overflow)) { const s = p.getBoundingClientRect(); left = Math.max(left, s.left); right = Math.min(right, s.right); top = Math.max(top, s.top); bottom = Math.min(bottom, s.bottom); }
     return [e.tagName.toLowerCase() + ' "' + e.innerText.replace(/\s+/g, ' ').trim().slice(0, 60) + '"', Math.floor(left + scrollX), Math.floor(top + scrollY), Math.ceil(right - left), Math.ceil(bottom - top)]; })
     .filter(([, x, y, l, a]) => l > 4 && a > 4 && x >= 0 && y >= 0); }"""
+FIM_DA_FOTO_DO_CHROME = 16384      # em pontos de altura: daí para baixo a foto da página inteira sai em branco nesse motor
 # dos textos que a página diz mostrar, os que não deixaram tinta na foto: o pedaço deles é de uma cor só
 SEM_TINTA = """async ([foto, textos]) => { const i = new Image(); i.src = 'data:image/png;base64,' + foto; await i.decode();
   const tela = document.createElement('canvas'); tela.width = i.width; tela.height = i.height; const c = tela.getContext('2d', { willReadFrequently: true }); c.drawImage(i, 0, 0);
@@ -235,8 +236,9 @@ class Prova:
         alvo, saiu = pg.locator(f"[data-prova='{n}']"), []
         if not alvo.count():
             return f"sumiu quando a tela abriu de novo: {rotulo}"
-        alvo.evaluate("e => e.scrollIntoView({ block: 'nearest' })")      # sem esperar a animação de entrada, que na máquina lenta demora
-        pg.wait_for_timeout(60)
+        if pg.evaluate(PONTO, n)[2]:      # o que já está à mão fica onde está: a barra presa no pé do documento some quando a página rola até o fim
+            alvo.evaluate("e => e.scrollIntoView({ block: 'nearest' })")      # sem esperar a animação de entrada, que na máquina lenta demora
+            pg.wait_for_timeout(60)
         for _ in range(5):
             x, y, coberto, ja = pg.evaluate(PONTO, n)
             if coberto == "alto":                       # debaixo da barra do alto, que fica parada: a pessoa rola um pouco para cima
@@ -278,7 +280,7 @@ class Prova:
             for nome, *lugar in depois:
                 lugares.setdefault(nome, []).append(lugar)
             # o que mudou de lugar durante a foto não conta. A folga de 2 pontos é do motor do Chrome, que arredonda a altura do texto de outro jeito depois da foto da página inteira
-            parados = [t for t in antes if any(all(abs(x - y) <= 2 for x, y in zip(t[1:], lugar)) for lugar in lugares.get(t[0], []))]
+            parados = [t for t in antes if (self.motor != "chromium" or t[2] + t[4] <= FIM_DA_FOTO_DO_CHROME) and any(all(abs(x - y) <= 2 for x, y in zip(t[1:], lugar)) for lugar in lugares.get(t[0], []))]
             mesa = pg.context.new_page()                # a conta dos pontos da foto é feita numa aba vazia, para não depender das regras da página
             try:
                 sem = mesa.evaluate(SEM_TINTA, [base64.b64encode(foto).decode(), parados])
