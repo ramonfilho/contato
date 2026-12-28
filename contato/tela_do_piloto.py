@@ -1055,7 +1055,7 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
         # O botão Sair leva o token da sessão, como os outros formulários: um site de fora não derruba a sessão de ninguém. Sem cookie não há
         # sessão para derrubar, e o pedido só leva ao login.
         if sessao and not _token_confere(_formulario(evento), segredo, sessao):
-            return _envio_recusado(base, _cascata(fonte, usuario_id, segredo, sessao) if usuario_id is not None else None)
+            return _envio_recusado(evento, base, _cascata(fonte, usuario_id, segredo, sessao) if usuario_id is not None else None, marca="")
         if usuario_id is not None:
             fonte.esquecer_cascata(usuario_id)
         return _redireciona(base, "/entrar", [_cookie("", base, 0)])
@@ -1207,10 +1207,18 @@ def _renovar(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
 
 
 SEM_CONFIRMACAO = "O formulário veio sem a confirmação da sua sessão, e nada foi gravado."
+# o envio que a página mandou sozinha: a primeira vez pode ter sido gravada, e a tela não diz o que não sabe
+SEM_SABER = "A sua sessão mudou durante o envio, e o sistema ainda está conferindo se ele foi gravado. Abra a página outra vez para ver. O que você escreveu continua na tela."
 
 
-def _envio_recusado(base: str, cascata: dict | None) -> dict:
-    return _resposta(403, visual.pagina_de_erro("Envio recusado", SEM_CONFIRMACAO, base, cascata))
+def _envio_recusado(evento: dict, base: str, cascata: dict | None, marca: str = " data-envio-recusado") -> dict:
+    """O token do formulário é de uma sessão que já não vale. O envio que a página mandou sozinha (REENVIO) volta para a página de onde saiu, e ela devolve o que a pessoa escreveu.
+    Ele não diz que nada foi gravado, porque a primeira vez pode ter sido. No formulário que não sai da página (data-ui-envia) o texto continua nele.
+    No clique da pessoa, a marca diz ao tela.js para guardar o texto até ela abrir o formulário outra vez. O botão Sair não leva texto, e vai sem ela."""
+    if not _sem_sair(evento) and _formulario(evento, MAIOR_ENVIO_GUARDADO).get(REENVIO):
+        volta = "/pedido" if _metodo_e_rota(evento, base)[1] == "/pedido" else _para_onde_volta(evento, base)[0].removeprefix(base)
+        return {**_redireciona(base, volta), "registro": {"o_que": "recusado"}}
+    return _resposta(403, visual.pagina_de_erro("Envio recusado", SEM_CONFIRMACAO, base, cascata, marca))
 
 
 def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str, segredo: str) -> dict:
@@ -1247,7 +1255,7 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
         return pagina(feito=consulta.get("feito", ""), quem=_inteiro(consulta.get("quem", ""), 0, 0, 10 ** 9))
     campos = _formulario(evento)
     if not _token_confere(campos, segredo, sessao):
-        return _envio_recusado(base, cascata)
+        return _envio_recusado(evento, base, cascata)
     if campos.get("acao") == "nome" and central:
         alvo, quantos = campos.get("alvo", ""), campos.get("quantos", "")
         if campos.get("decisao") not in ("tirar", "deixar") or not re.fullmatch(r"[1-9]\d{0,8}", alvo) or not re.fullmatch(r"\d{1,6}", quantos):
@@ -1338,7 +1346,7 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         return _resposta(200, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=[], valores={}))
     campos = _formulario(evento, TAMANHO_MAXIMO_DO_CORPO + visual.LINHAS_DO_PEDIDO * TAMANHO_DA_LINHA_DO_PEDIDO)
     if not _token_confere(campos, segredo, sessao):
-        return _envio_recusado(base, cascata)
+        return _envio_recusado(evento, base, cascata)
     escrito = lambda nome: campos.get(nome, "")[:500]
     acao = campos.get("acao")
     if acao == "linha":
@@ -1540,7 +1548,7 @@ def _da_compra(rota: str, evento: dict, fonte: Fonte, usuario_id: int | None, se
     pagina = importlib.import_module(f"contato.{modulo}")
     campos = _formulario(evento, tamanho) if metodo == "POST" else {}
     if metodo == "POST" and not _token_confere(campos, segredo, sessao):
-        return _em_json(403, {"aviso": SEM_CONFIRMACAO}) if sem_sair else _envio_recusado(base, _cascata(fonte, usuario_id, segredo, sessao))
+        return _em_json(403, {"aviso": SEM_SABER if campos.get(REENVIO) else SEM_CONFIRMACAO}) if sem_sair else _envio_recusado(evento, base, _cascata(fonte, usuario_id, segredo, sessao))
     if sem_sair:
         campos[SEM_SAIR] = "1"
     if rota == "/completar" and metodo == "POST":      # a hora da porta da nuvem põe em ordem as gravações do rascunho, e a que ficou na fila não passa por cima da mais nova
@@ -1581,7 +1589,7 @@ def _compras_parecidas(evento: dict, fonte: Fonte, usuario_id: int | None, sessa
     ler_cascata = lambda: _cascata(fonte, usuario_id, segredo, sessao)
     campos = _formulario(evento, TAMANHO_MAXIMO_DO_CORPO + TAMANHO_DA_LISTA_DAS_COMPRAS) if metodo == "POST" else {}
     if metodo == "POST" and not _token_confere(campos, segredo, sessao):
-        return _envio_recusado(base, ler_cascata())
+        return _envio_recusado(evento, base, ler_cascata())
     return tela_compras_parecidas.atender(sys.modules[__name__], metodo, _consulta(evento), campos, fonte, usuario_id, ler_cascata, segredo, base)
 
 

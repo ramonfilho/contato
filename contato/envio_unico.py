@@ -64,6 +64,8 @@ def uma_vez(con: Any, numero: str, op: str, argumentos: dict, gravar: Callable[[
         con.envio = None
     # o redator já foi chamado na primeira vez, e o envio repetido não o chama outra. A escrita que parou é retomada pela página do documento (documentos_do_processo.retomar)
     guardada = {**resposta, "chamar": False} if isinstance(resposta, dict) and resposta.get("chamar") else resposta
+    if isinstance(guardada, dict):      # complemento.confirmar devolve o pedido inteiro, com o endereço e o motivo. A tela não lê isso, e o que a pessoa escreveu não fica guardado aqui
+        guardada = {k: v for k, v in guardada.items() if k != "pedido"}
     with contextlib.suppress(psycopg.Error):       # a gravação já está feita, e a falha aqui não vira erro para a pessoa
         con.execute("UPDATE envio_da_tela SET resposta = %s WHERE chave = %s", (Jsonb(guardada, dumps=lambda r: json.dumps(r, ensure_ascii=False, default=str)), qual))
     return resposta

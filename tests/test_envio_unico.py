@@ -9,11 +9,12 @@ from urllib.parse import urlencode
 
 import pytest
 
-from contato import acesso_do_piloto, db, envio_unico, usuarios_na_tela
+from contato import acesso_do_piloto, complemento_do_pedido, db, envio_unico, usuarios_na_tela
 from contato import tela_do_piloto as tela
 from contato.lambdas import compras_banco
-from tests.test_compra_em_andamento import SENHA, abrir, ate, banco, certo, escolher, escrever, piloto, quem  # noqa: F401
+from tests.test_compra_em_andamento import SENHA, abrir, andar, ate, banco, certo, escolher, escrever, papel, piloto, quem  # noqa: F401
 from tests.test_tela_do_piloto import BASE, SEGREDO, pedido
+from tests.test_troca_do_dado import FICHA, escreve, parte
 
 NUMERO, OUTRO = "3f1c9a52-7b0e-4f6d-9c1a-aa0000000001", "3f1c9a52-7b0e-4f6d-9c1a-aa0000000002"
 
@@ -68,29 +69,88 @@ def test_o_documento_repetido_nao_abre_outra_versao_nem_chama_o_redator_outra_ve
     assert linhas(banco, "documento_do_processo") == antes + 1
 
 
+ENDERECO = "Rua das Compras, 100, Centro"
+MOTIVO = "O motivo que só a página da pessoa precisa mostrar."
+
+
+def do_complemento(banco, quem):  # noqa: F811
+    """Complete o pedido, a linha do plano que chegou depois dele e as respostas que mexem no preço."""
+    saude, compra = quem["saude"], abrir(quem["saude"])
+    da_pessoa = dict(usuario_id=saude, processo_id=compra)
+    with acesso_do_piloto.acao_do_usuario(banco, saude) as a:
+        complemento_do_pedido._gravar(a, saude, compra, "objeto", None, {"medidas": []}, [], "da pesquisa do objeto", pelo_modelo=True)
+    return [("complemento.confirmar", dict(**da_pessoa, motivo={"motivo": MOTIVO, "data": "2099-12-31", "prioridade": "alta", "vinculo": ""},
+                                           entrega={"endereco": ENDERECO, "partes": "1", "prazo_dias": "15"}, variacoes=[], plano={"depois": True}, dotacao={"registro_de_precos": True})),
+            ("complemento.confirmar_linha", dict(**da_pessoa, plano={"fora_do_plano": True})),
+            ("complemento.responder_medidas", dict(**da_pessoa, precos={}))]
+
+
+def do_termo(quem):  # noqa: F811
+    """O dado que mudou numa parte do termo e nas outras não: a troca, o desfazer dela, e o termo aprovado que volta porque o edital já diz o dado novo."""
+    saude, central, termo, paga = quem["saude"], quem["central"], "termo_de_referencia", "O pagamento sai em até 30 dias corridos, contados da nota fiscal."
+
+    def corrige(usuario, compra, tipo, de, para):
+        p = certo("documento.ler", usuario_id=usuario, processo_id=compra, tipo=tipo)["partes"][0]
+        certo("documento.corrigir_parte", usuario_id=usuario, processo_id=compra, tipo=tipo, ordem=1, texto=p["texto"].replace(de, para), sobre=p["id"])
+
+    def com_o_termo(muda):
+        compra = abrir(saude)
+        ate(saude, central, compra, "termo-de-referencia")
+        escreve(saude, compra, termo, [parte(1, "Entrega", "A entrega será feita em até 15 dias."), parte(2, "Obrigações", "A entrega sai em até 15 dias."), parte(3, "Pagamento", paga)], FICHA)
+        if muda:
+            corrige(saude, compra, termo, "15", "20")
+        return dict(usuario_id=saude, processo_id=compra)
+
+    def documento(compra):
+        return certo("documento.ler", **compra, tipo=termo)["documento"]
+    trocar, desfazer, devolver = com_o_termo(True), com_o_termo(True), com_o_termo(False)
+    certo("documento.trocar_dado", **desfazer, tipo=termo, visto=documento(desfazer)["a_trocar"]["visto"], escolhidas=[0])
+    for etapa in ("termo-de-referencia", "requisicao"):
+        if etapa == "requisicao":
+            escrever(saude, devolver["processo_id"], "requisicao")
+        for usuario, acao, por in ((saude, "enviou", "secretaria"), (central, "aprovou", "compras")):
+            assert andar(usuario, devolver["processo_id"], etapa, acao, por)["feito"] is True
+    assert andar(central, devolver["processo_id"], "requisicao", "aprovou", "orcamento", liberacao=papel("ha_dinheiro"))["feito"] is True
+    for tipo in ("edital", "minuta_do_contrato"):
+        escreve(central, devolver["processo_id"], tipo, [parte(1, "Pagamento", paga)])
+    corrige(central, devolver["processo_id"], "edital", "30 dias corridos", "20 dias úteis")
+    return [("documento.trocar_dado", dict(**trocar, tipo=termo, visto=documento(trocar)["a_trocar"]["visto"], escolhidas=[0])),
+            ("documento.desfazer_troca", dict(**desfazer, tipo=termo, troca=documento(desfazer)["trocou"][-1]["troca"])),
+            ("documento.devolver_o_termo", dict(usuario_id=central, processo_id=devolver["processo_id"]))]
+
+
 def test_toda_gravacao_da_lista_marca_o_envio(banco, quem):  # noqa: F811
     """A marca nasce em acao_do_usuario. A gravação que entrasse na lista sem passar por lá gravaria duas vezes sem ninguém notar."""
     saude, central = quem["saude"], quem["central"]
     escrita = abrir(saude)
     escolher(saude, escrita)
-    escrever(saude, escrita, "estudo_tecnico")
-    parte = certo("documento.ler", usuario_id=saude, processo_id=escrita, tipo="estudo_tecnico")["partes"][0]
+    escreve(saude, escrita, "estudo_tecnico", [parte(1, "Necessidade", "A rede precisa de cadeiras."), parte(2, "Quantidade", "São duas cadeiras.")])
+    primeira, segunda = certo("documento.ler", usuario_id=saude, processo_id=escrita, tipo="estudo_tecnico")["partes"]
     ana = certo("acesso.criar_usuario", usuario_id=central, email="bia@x.example", nome="Bia", papel="secretaria", secretaria="saude", **{"senha": SENHA})["id"]
     _, _, precos = cotacao(quem)
     no_item = {k: precos[k] for k in ("usuario_id", "processo_id", "item_id")}
+    pronta = abrir(saude)
+    ate(saude, central, pronta, "fim")
     feitas = dict([sem_modelo(quem)[1:], envio_da_secretaria(quem)[1:], cadastro(quem)[1:], ("precos.anotar", precos),
                    ("consultadas.anotar", {**no_item, "acao": "consultou", "empresa": "Empresa Z", "cnpj": "", "dia": precos["dia"]}),
                    ("precos.justificar_todas", dict(usuario_id=saude, processo_id=precos["processo_id"])),
                    ("compra.anotar", dict(usuario_id=saude, processo_id=escrita, etapa="pedido", campos={"processo_no_sei": "2026.1"})),
-                   ("documento.corrigir_parte", dict(usuario_id=saude, processo_id=escrita, tipo="estudo_tecnico", ordem=parte["ordem"], texto="Outro texto.", sobre=parte["id"])),
-                   ("documento.escrever_parte_de_novo", dict(usuario_id=saude, processo_id=escrita, tipo="estudo_tecnico", ordem=parte["ordem"])),
+                   ("documento.corrigir_parte", dict(usuario_id=saude, processo_id=escrita, tipo="estudo_tecnico", ordem=1, texto="Outro texto.", sobre=primeira["id"])),
+                   ("documento.escrever_parte_de_novo", dict(usuario_id=saude, processo_id=escrita, tipo="estudo_tecnico", ordem=2, sobre=segunda["id"])),
                    ("documento.comecar", dict(usuario_id=saude, processo_id=escrita, tipo="estudo_tecnico", de_novo=True)),
                    ("acesso.nomear_aprovador", dict(usuario_id=central, alvo_id=ana, tipos=[usuarios_na_tela.APROVA[0][1]], secretaria="saude")),
                    ("acesso.mudar_usuario", dict(usuario_id=central, alvo_id=ana, **usuarios_na_tela.MUDANCAS["bloquear"])),
-                   ("acesso.apagar_conta", dict(usuario_id=central, alvo_id=ana))])
+                   ("acesso.identificar_usuario", dict(usuario_id=central, alvo_id=saude, cargo="Pregoeira", matricula="12345")),
+                   ("acesso.apagar_conta", dict(usuario_id=central, alvo_id=ana)),
+                   ("precos.pedir_de_novo", dict(usuario_id=saude, processo_id=precos["processo_id"])),
+                   ("compra.deixar_pronta", dict(usuario_id=central, processo_id=pronta, campos={"numero_do_edital": "1/2027", "numero_do_processo": "2/2027", "numero_do_pregao": "3/2027", "processo_no_sei": "4"})),
+                   *do_complemento(banco, quem), *do_termo(quem)])
     assert set(feitas) == envio_unico.GRAVACOES
     for n, (op, dados) in enumerate(feitas.items(), 1):
-        assert "recusado" not in certo(op, **dados, envio=NUMERO) and linhas(banco, "envio_da_tela") == n, op
+        feita = certo(op, **dados, envio=NUMERO)
+        assert "recusado" not in feita and feita.get("feito", True) is True and linhas(banco, "envio_da_tela") == n, op
+    guardado = str(banco.execute("SELECT array_agg(resposta::text) FROM envio_da_tela").fetchone()[0])
+    assert MOTIVO not in guardado and ENDERECO not in guardado
 
 
 def test_outro_numero_ou_outro_conteudo_e_outro_envio(banco, quem):  # noqa: F811
@@ -210,3 +270,10 @@ def test_o_cadastro_que_cai_entre_o_acesso_e_o_que_a_pessoa_aprova_termina_os_do
     r = tela.handler(evento)
     assert r["statusCode"] == 200 and "feito=criado" in r["body"]
     assert linhas(banco, "aprovador_do_documento") == len(usuarios_na_tela.APROVA) and len(banco.execute("SELECT 1 FROM usuario WHERE email = 'ana@x.example'").fetchall()) == 1
+
+
+def test_a_pagina_do_envio_recusado_diz_ao_navegador_para_guardar_o_que_a_pessoa_escreveu():
+    """A sessão acabou com o sistema fora do ar, e o envio que a página manda sozinha leva 403. A marca faz o texto voltar quando a pessoa entra de novo (tela.js)."""
+    recusado = tela._envio_recusado(pedido("POST", "/compra", corpo={"processo": "5"}), BASE, None)
+    assert recusado["statusCode"] == 403 and " data-envio-recusado" in recusado["body"]
+    assert " data-envio-recusado" not in tela.visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", BASE, None)

@@ -42,7 +42,7 @@ class Casa:
                 if "/static/" not in partes.path:
                     casa.pedidos.append((metodo, partes.path.removeprefix(B), campos))
                     time.sleep(casa.demora)
-                envio = metodo == "POST" and campos.get("acao") != "linha"
+                envio = metodo == "POST" and campos.get("acao") not in ("linha", "medidas", "modelo", "rascunho")      # o que a página pergunta e guarda sozinha não é envio da pessoa
                 if envio and casa.cai:
                     casa.cai -= 1
                     r = tela.resposta_da_queda(evento, B)
@@ -379,10 +379,145 @@ def test_o_envio_que_cai_sempre_para_depois_de_tres_e_o_texto_volta_no_formulari
     p.pg.click("button[value=abrir]")
     p.pg.wait_for_url("**/compras/compras", timeout=30_000)
     assert casa.quantos("POST", "/pedido", acao="abrir") == 4 and not con.execute("SELECT 1 FROM processo").fetchall()
+    expect(p.pg.locator(".ui-faixa")).to_contain_text("está guardado, e volta quando você abrir Nova compra")      # o que aconteceu, e onde está o texto
     casa.cai = 0
     p.pg.click("#conteudo a[href$='/pedido']")
     expect(p.pg.locator("#i_1-campo")).to_be_visible()
     assert (p.pg.input_value("#t_1"), p.pg.input_value("#n_1")) == ("bola futsal", "7")
+
+
+@QUEDAS
+def test_quem_entra_de_novo_em_outra_aba_enquanto_a_pagina_espera_nao_perde_o_texto(casa, navegador, con, queda):  # noqa: F811
+    p = Pessoa(casa, navegador)
+    dono = casa.fonte.entrar("central@teste.invalid", CHAVE)["usuario"]["id"]
+    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
+    p.abrir(f"/compra?processo={compra}")
+    p.pg.fill("#c-sei", "2026.0001")
+    setattr(casa, queda, 1)
+    p.pg.click("#campos-sei button")
+    expect(p.pg.locator(".espera span")).to_have_text(visual.ENVIO_GUARDADO)
+    velho = next(c for c in p.ctx.cookies() if c["name"] == tela.COOKIE)
+    p.ctx.add_cookies([{**velho, "value": tela.abrir_sessao(SEGREDO, dono)}])
+    expect(p.pg.locator("#c-sei")).to_have_value("2026.0001")
+    assert casa.quantos("POST", "/compra") == 2 and "Envio recusado" not in p.pg.inner_text("main") and p.erros == []
+    if queda == "cai":
+        expect(p.pg.locator(".ui-faixa")).to_contain_text("o que você escreveu está de volta")
+        assert not con.execute("SELECT 1 FROM envio_da_tela").fetchall()
+        p.pg.click("#campos-sei button")                                                          # a pessoa salva, e grava uma vez
+        expect(p.pg.locator(".ui-aviso")).to_contain_text("Gravado")
+    assert len(con.execute("SELECT 1 FROM envio_da_tela").fetchall()) == 1
+
+
+def _evento(sessao, campos, **cabecalhos):
+    from urllib.parse import urlencode
+    return {"rawPath": f"{B}/compra", "rawQueryString": "", "body": urlencode(campos), "requestContext": {"http": {"method": "POST"}},
+            "headers": {"content-type": "application/x-www-form-urlencoded", **cabecalhos}, "cookies": [f"{tela.COOKIE}={sessao}"]}
+
+
+def test_so_o_reenvio_da_pagina_volta_e_o_registro_diz_que_foi_recusado(con, monkeypatch):  # noqa: F811
+    fonte, linhas = tela.fonte_direta(con), []
+    monkeypatch.setattr(tela.Fonte, "registrar", lambda self, linha: linhas.append(linha))
+    dono = fonte.entrar("central@teste.invalid", CHAVE)["usuario"]["id"]
+    nova = tela.abrir_sessao(SEGREDO, dono)
+    velho = tela.token_do_formulario(SEGREDO, tela.abrir_sessao(SEGREDO, dono))
+    campos = {"token": velho, "acao": "aprovou", "por": "autoridade", "etapa": "aprovacoes", "processo": "5", "ui_envio": "3f1c9a52-7b0e-4f6d-9c1a-aa0000000001"}
+    comum = tela.tratar(_evento(nova, campos), fonte, SEGREDO, B)
+    assert comum["statusCode"] == 403 and "Envio recusado" in comum["body"]
+    volta = tela.tratar(_evento(nova, {**campos, "reenvio": "1"}), fonte, SEGREDO, B)
+    assert (volta["statusCode"], volta["headers"].get("location")) == (303, f"{B}/compra?processo=5") and "registro" not in volta
+    na_pagina = tela.tratar(_evento(nova, {**campos, "reenvio": "1"}, **{"x-requested-with": "interface"}), fonte, SEGREDO, B)
+    assert na_pagina["statusCode"] == 403 and json.loads(na_pagina["body"]) == {"aviso": tela.SEM_SABER}      # a primeira vez pode ter sido gravada
+    assert [l["o_que"] for l in linhas] == ["recusado"] * 3
+
+
+GUARDADOS_NA_ABA = "Object.keys(sessionStorage).filter(k => k === 'ui:envio' || k.startsWith('completar:'))"
+
+
+@pytest.mark.parametrize("queda", ["cai", "grava_e_cai", "cai sempre"], ids=["caiu uma vez", "gravou e a resposta se perdeu", "caiu sempre"])
+def test_complete_o_pedido_que_cai_no_envio_volta_uma_vez_com_o_texto_mais_novo(casa, navegador, con, queda):  # noqa: F811
+    """O rascunho do banco tem o texto de antes, e o envio que caiu leva o mais novo. Volta um só, o mais novo, e os dois somem quando o envio é aceito."""
+    p, antes, novo = Pessoa(casa, navegador, "saude"), "O motivo de antes, que foi para o rascunho.", "O motivo mais novo, que saiu no envio."
+    dono = casa.fonte.entrar("saude@teste.invalid", CHAVE)["usuario"]["id"]
+    compra = casa.fonte.abrir_pedido(dono, "saude", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
+    p.abrir(f"/completar?processo={compra}")
+    p.pg.fill("[name=endereco]", "Rua das Compras, 100, Centro")
+    p.pg.check("[name=dotacao][value=registro]", force=True)
+    with p.pg.expect_response(lambda r: "acao=rascunho" in (r.request.post_data or ""), timeout=20_000):
+        p.pg.fill("#motivo", antes)
+    p.pg.fill("#motivo", novo)
+    setattr(casa, "cai" if queda == "cai sempre" else queda, 4 if queda == "cai sempre" else 1)
+    p.pg.get_by_role("button", name="Confirmar e seguir").click()
+    expect(p.pg.locator(".espera span")).to_have_text(visual.ENVIO_GUARDADO)
+    envios = lambda: [c for m, r, c in casa.pedidos if (m, r) == ("POST", "/completar") and "ui_envio" in c]
+    motivos = "SELECT valor FROM complemento_do_pedido WHERE assunto = 'motivo' AND confirmado"
+    confirmados = lambda: [(json.loads(v) if isinstance(v, str) else v)["motivo"] for (v,) in _abertos(con, motivos)]
+    if queda == "cai sempre":
+        p.pg.wait_for_function("() => document.querySelector('#conteudo') && !document.querySelector('[data-volta]')", timeout=40_000)      # depois da quarta vez ela abre a página
+        assert len(envios()) == 4 and not con.execute(motivos).fetchall()
+        if "/completar" not in p.pg.url:
+            p.abrir(f"/completar?processo={compra}")
+        expect(p.pg.locator("#motivo")).to_have_value(novo)
+        ditas = p.pg.locator(".ui-faixa:visible, [data-rascunho]:visible").all_inner_texts()
+        assert len(ditas) == 1 and "ainda não foi confirmado" in ditas[0], ditas            # uma frase só, a do servidor
+        p.abrir("/compras")                                                                        # ela sai sem mexer em nada
+        p.abrir(f"/completar?processo={compra}")
+        expect(p.pg.locator("#motivo")).to_have_value(novo)
+        p.pg.get_by_role("button", name="Confirmar e seguir").click()
+    p.pg.wait_for_url(re.compile("feito="), timeout=20_000)
+    assert len({c["ui_envio"] for c in envios()[:2]}) == 1 and confirmados() == [novo]
+    assert p.pg.evaluate(GUARDADOS_NA_ABA) == [] and novo not in str(con.execute("SELECT resposta::text FROM envio_da_tela").fetchall())
+    p.abrir(f"/completar?processo={compra}")
+    expect(p.pg.locator("#motivo")).to_have_value(novo)
+    assert p.pg.locator(".ui-faixa:visible, [data-rascunho]:visible").count() == 0 and p.erros == []
+
+
+@pytest.mark.parametrize("quem", ["central", "saude"], ids=["a mesma pessoa entrou de novo", "outra pessoa entrou"])
+def test_o_clique_com_a_sessao_velha_devolve_o_texto_so_a_quem_o_escreveu(casa, navegador, con, quem):  # noqa: F811
+    """A sessão foi trocada em outra aba com a página aberta. O envio leva 403, nada é gravado, e o que a pessoa escreveu volta no formulário."""
+    p = Pessoa(casa, navegador)
+    dono = casa.fonte.entrar("central@teste.invalid", CHAVE)["usuario"]["id"]
+    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
+    p.abrir(f"/compra?processo={compra}")
+    p.pg.fill("#c-sei", "2026.0001")
+    espera = p.pg
+    p.ctx.clear_cookies()
+    p.aba()
+    p.abrir("/entrar")
+    p.entrar(quem)
+    espera.click("#campos-sei button")
+    expect(espera.locator("h1")).to_have_text("Envio recusado")
+    assert casa.quantos("POST", "/compra", processo_no_sei="2026.0001") == 1 and not con.execute("SELECT 1 FROM envio_da_tela").fetchall()
+    espera.click("text=Voltar ao início")
+    espera.wait_for_load_state()
+    if quem == "saude":
+        assert "2026.0001" not in espera.evaluate("JSON.stringify(sessionStorage) + JSON.stringify(localStorage)")
+        return
+    espera.goto(f"{casa.raiz}/compra?processo={compra}")
+    expect(espera.locator("#c-sei")).to_have_value("2026.0001")
+    expect(espera.locator(".ui-faixa")).to_contain_text("está de volta")
+    espera.click("#campos-sei button")
+    expect(espera.locator(".ui-aviso")).to_contain_text("Gravado")
+    assert "2026.0001" in espera.inner_text("main") and len(con.execute("SELECT 1 FROM envio_da_tela").fetchall()) == 1 and p.erros == []
+
+
+def test_o_reenvio_com_a_sessao_acabada_leva_a_entrada_e_devolve_o_texto(casa, navegador, con):  # noqa: F811
+    """A sessão acabou enquanto o sistema estava fora do ar. O reenvio leva à entrada, a pessoa entra, e o que ela escreveu está no formulário."""
+    p = Pessoa(casa, navegador)
+    dono = casa.fonte.entrar("central@teste.invalid", CHAVE)["usuario"]["id"]
+    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
+    p.abrir(f"/compra?processo={compra}")
+    p.pg.fill("#c-sei", "2026.0001")
+    casa.cai = 1
+    p.pg.click("#campos-sei button")
+    expect(p.pg.locator(".espera span")).to_have_text(visual.ENVIO_GUARDADO)
+    p.ctx.clear_cookies()
+    p.pg.wait_for_url(re.compile("/entrar"), timeout=20_000)
+    p.entrar()
+    if "/compra?" not in p.pg.url:
+        p.abrir(f"/compra?processo={compra}")
+    expect(p.pg.locator("#c-sei")).to_have_value("2026.0001")
+    expect(p.pg.locator(".ui-faixa")).to_contain_text("está de volta")
+    assert not con.execute("SELECT 1 FROM envio_da_tela").fetchall() and p.erros == []
 
 
 def test_sair_do_cadastro_pela_metade_pergunta_antes(pessoa):

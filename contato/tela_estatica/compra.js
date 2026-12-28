@@ -124,7 +124,12 @@
       if (c.options) { return c.selectedIndex !== Math.max(0, todos('option', c).findIndex(function (o) { return o.defaultSelected; })); }
       return c.type !== 'hidden' && c.value !== c.defaultValue;
     };
-    campos(completar).filter(mudou).forEach(dela);
+    var devolvidos = campos(completar).filter(mudou); devolvidos.forEach(dela);
+    // o envio que caiu volta pelo pacote, que liga depois deste arquivo e avisa cada campo mexido (aoMexer). Com o rascunho na página, a frase é uma só: a do servidor, que sabe se a confirmação entrou
+    document.addEventListener('ui:pronto', function () {
+      var doPacote = completar.previousElementSibling;
+      if (doPacote && doPacote.classList.contains('ui-faixa') && $('[data-rascunho]')) { doPacote.remove(); }
+    });
 
     // ---- o rascunho: o que a pessoa escreveu vai para o banco 2 segundos depois de ela parar e ao sair da página, só com as partes em que ela mexeu. Entre uma gravação e outra há pelo menos 10
     // segundos, e por isso são no máximo 6 por minuto. A cópia da aba cobre a página que recarrega antes de a última gravação chegar ao banco, e leva o número da pessoa: outra não a recebe
@@ -136,7 +141,8 @@
       });
       return s.toString();
     };
-    var guardado = escrito(), marcado = null, ultima = 0, indo = false, enviou = false;
+    // o que já chegou diferente do que veio do servidor (o navegador devolve o texto ao recarregar) é mais novo do que o rascunho do banco, e vai para lá como se a pessoa tivesse acabado de escrever
+    var guardado = devolvidos.length ? null : escrito(), marcado = null, ultima = 0, indo = false, enviou = false;
     try {
       var copia = JSON.parse(sessionStorage.getItem(COPIA)); sessionStorage.removeItem(COPIA);
       if (copia && Date.now() - copia.quando < 60000 && copia.escrito !== guardado) {
@@ -160,7 +166,7 @@
       fetch(completar.action, { method: 'POST', body: pede, credentials: 'same-origin', keepalive: true, headers: { 'x-requested-with': 'interface' } }).then(function (r) {
         // a sessão acabou: o aviso é o de toda página, que guarda o texto na aba e leva à entrada
         if (r.status === 401 && window.UI) { guardado = null; window.UI.carrega(document.createElement('div'), completar.action); return true; }
-        return r.ok;
+        return r.ok && !r.redirected;      // quem é levado a outra página não teve o texto gravado
       }, function () { return false; }).then(function (foi) { indo = false; if (!foi) { guardado = null; marca(); } });
     };
     var marca = function () { clearTimeout(marcado); marcado = setTimeout(guarda, Math.max(PAUSA, ultima + ENTRE - Date.now())); };

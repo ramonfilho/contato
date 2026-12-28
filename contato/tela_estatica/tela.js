@@ -1183,18 +1183,34 @@
       if (envio) sessionStorage.setItem('ui:envio', JSON.stringify(Object.assign(envio, como)));
     } catch (erro) { /* o navegador não deixa guardar nada */ }
   }
+  // O clique dado com a sessão velha leva 403, e nada é gravado. `entrou` devolve o texto no formulário, como na volta da entrada, por quantas páginas a pessoa passar antes dele.
+  // Só quem escreveu recebe: o pacote joga o envio fora quando a pessoa é outra.
+  if ($('[data-envio-recusado]')) marcarOEnvio({ entrou: true });
+
+  // O envio que não foi confirmado nem depois das 3 vezes abre a página que mostra o que ficou gravado. Quando o formulário não está nela (o pedido novo abre a lista das compras),
+  // a pessoa lê o que aconteceu e onde está o que ela escreveu. O pacote liga depois deste arquivo: se o formulário está na página, ele já o devolveu preenchido, com a frase dele, e o
+  // envio não está mais guardado.
+  document.addEventListener('ui:pronto', function () { try {
+    var semResposta = !$('[data-volta]') && JSON.parse(sessionStorage.getItem('ui:envio'));
+    if (semResposta && semResposta.semResposta) {
+      var nova = $("#conteudo a[href$='/pedido']");
+      marcarOEnvio({ semResposta: false });
+      UI.aviso('O sistema não confirmou o seu envio. Veja nesta página se ele foi gravado. Se não foi, o que você escreveu está guardado, e volta quando você abrir '
+        + (nova ? nova.textContent.trim() : 'o formulário') + '.', { tipo: 'atencao' });
+    }
+  } catch (erro) { /* o navegador não deixa guardar nada */ } });
 
   // O sistema caiu: a página espera e abre o destino quando ele volta. A que guarda um envio (#reenvio) manda de novo o que a pessoa escreveu, com o mesmo número, e o
   // banco grava uma vez só. Depois de 1 minuto, a frase diz que o sistema está fora do ar.
   todos('[data-volta]').forEach(function (bloco) {
     var frase = $('.espera span', bloco), guardado = $('#reenvio', bloco), destino = bloco.getAttribute('data-volta');
     var demora = setTimeout(function () { frase.textContent = bloco.getAttribute('data-fora'); }, 60000);
-    marcarOEnvio({ caiu: true });
+    marcarOEnvio(bloco.hasAttribute('data-sem-confirmacao') ? { caiu: true, semResposta: true } : { caiu: true });
     quandoResponder(bloco.getAttribute('data-verifica'), function () {
       if (!guardado) { window.trocaSozinha(function () { location.replace(destino); }); return; }      // a troca não passa na frente do clique da pessoa
       clearTimeout(demora);
       frase.textContent = guardado.getAttribute('data-enviando');
-      marcarOEnvio({ caiu: false, passou: false });       // para o pacote, é como se o envio tivesse ido na primeira vez
+      marcarOEnvio({ passou: false });       // continua marcado como caído: só a página do acerto apaga o envio guardado, e qualquer outra resposta devolve o texto ao formulário
       HTMLFormElement.prototype.submit.call(guardado);
     });
     window.addEventListener('pageshow', function (e) { if (e.persisted) location.replace(destino); });      // quem chega aqui pelo Voltar não manda outra vez

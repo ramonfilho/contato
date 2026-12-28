@@ -281,7 +281,7 @@ def bloco_que_volta(destino: str, verifica: str | None = None, envio: dict | Non
                 + "".join(f'<input type="hidden" name="{_e(k)}" value="{_e(v)}">' for k, v in campos)
                 + '<noscript><button class="br-button primary" type="submit">Enviar</button></noscript></form>') if campos else ""
     return (f'<section class="volta" data-volta="{_e(destino)}" data-verifica="{_e(verifica or destino)}" data-fora="{_e(ENVIO_COM_O_SISTEMA_FORA if campos else FORA_DO_AR)}" '
-            f'aria-busy="true"><p class="espera" role="status">{icone("refresh")}<span>{_e(FORA_DO_AR if fora else ENVIO_GUARDADO if campos else ABRINDO)}</span></p>'
+            f'aria-busy="true"{" data-sem-confirmacao" if envio and not campos else ""}><p class="espera" role="status">{icone("refresh")}<span>{_e(FORA_DO_AR if fora else ENVIO_GUARDADO if campos else ABRINDO)}</span></p>'
             f'{f"<p>{_e(ENVIO_SEM_CONFIRMACAO)}</p>" if envio and not campos else ""}{guardado}'
             '<div class="barras-da-volta" aria-hidden="true"><i></i><i></i><i></i></div></section>')
 
@@ -296,8 +296,8 @@ def pagina_que_volta(base: str, destino: str, verifica: str | None = None, envio
             '</body>\n</html>\n')
 
 
-def pagina_de_erro(titulo: str, texto: str, base: str, cascata: dict | None = None) -> str:
-    corpo = (f'<section class="vazio" aria-labelledby="h-erro">{icone("alert", "ic grande")}<h1 id="h-erro">{_e(titulo)}</h1>'
+def pagina_de_erro(titulo: str, texto: str, base: str, cascata: dict | None = None, marca: str = "") -> str:
+    corpo = (f'<section class="vazio" aria-labelledby="h-erro"{marca}>{icone("alert", "ic grande")}<h1 id="h-erro">{_e(titulo)}</h1>'
              f'<p>{_e(texto)}</p><a class="br-button primary" href="{_e(base)}/">Voltar ao início</a></section>')
     if cascata:
         return pagina_com_casca(titulo, corpo, base=base, cascata=cascata)
