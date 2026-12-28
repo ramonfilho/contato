@@ -274,9 +274,14 @@ class Prova:
             antes = pg.evaluate(TEXTOS, onde)
             foto = pg.screenshot(path=arquivo, full_page=True)
             depois = pg.evaluate(TEXTOS, onde)
+            lugares: dict[str, list] = {}
+            for nome, *lugar in depois:
+                lugares.setdefault(nome, []).append(lugar)
+            # o que mudou de lugar durante a foto não conta. A folga de 2 pontos é do motor do Chrome, que arredonda a altura do texto de outro jeito depois da foto da página inteira
+            parados = [t for t in antes if any(all(abs(x - y) <= 2 for x, y in zip(t[1:], lugar)) for lugar in lugares.get(t[0], []))]
             mesa = pg.context.new_page()                # a conta dos pontos da foto é feita numa aba vazia, para não depender das regras da página
             try:
-                sem = mesa.evaluate(SEM_TINTA, [base64.b64encode(foto).decode(), [t for t in antes if t in depois]])      # o que mudou de lugar durante a foto não conta
+                sem = mesa.evaluate(SEM_TINTA, [base64.b64encode(foto).decode(), parados])
             finally:
                 mesa.close()
             faltam = sem if faltam is None else [t for t in faltam if t in sem]
