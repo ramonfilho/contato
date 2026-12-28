@@ -152,6 +152,17 @@ def test_a_frase_comprida_fica_embaixo_do_campo_e_nao_esconde_o_que_a_pessoa_esc
     assert 0 <= onde()[0] <= 8 and onde()[2] >= 0 and pg.input_value("#m") == "abc@"
 
 
+@pytest.mark.parametrize("segundos, prontas, caiu, aparece", [(57, 0, False, True), (57, 0, True, True), (5, 0, False, False), (600, 4, False, False)])
+def test_a_escrita_sem_parte_nova_ha_um_minuto_diz_que_esta_demorando(abre, segundos, prontas, caiu, aparece):
+    """O modelo parou, e o servidor ainda não percebeu (demora: false) ou nem responde. A página conta sozinha 60 segundos sem parte nova. Aqui quem responde é o teste, sem modelo nenhum."""
+    dita = {"segundos": segundos, "ultima": 0, "todas": 20, "prontas": prontas, "partes": [], "demora": False, "teto": False, "terminou": False}
+    pg = abre(f'<section class="escrevendo-agora" data-escrita="/escrita?tipo=etp" data-segundos="{segundos}" data-ultima="0"><p role="status"><span data-conta>{prontas} de 20 partes prontas.</span></p>'
+              f'<span class="relogio" data-relogio>0:00</span><progress max="20" value="{prontas}"></progress><p data-demora hidden>Está demorando mais do que o normal.</p></section><script src="/compra.js"></script>',
+              **{"escrita?tipo=etp&depois_de=0": lambda: {"status": 503, "body": ""} if caiu else {"json": dita}})
+    pg.wait_for_timeout(4_500)
+    assert pg.locator("[data-demora]").is_visible() is aparece
+
+
 def test_o_aviso_do_arquivo_vai_ao_registro_e_vira_email_mesmo_com_a_lentidao_calada(monkeypatch, capsys):
     monkeypatch.setenv(aviso.VARIAVEL_DO_TOPICO, "topico")
     banco: list[str] = []
