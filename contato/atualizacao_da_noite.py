@@ -37,6 +37,9 @@ O que acontece, nesta ordem:
    cinco, reler tudo.") e as normas citadas e fora da base com quem cita (Decisão 106), que ficam no banco como citadas e não guardadas.
    De 29/12 a 31/01, uma vez por semana, lê também a página da Lei 14.133 na Câmara e avisa quando o decreto anual dos valores chega
    (contato/valores_da_lei.py, Decisão 152). A leitura mora nesta etapa e não tem agendamento próprio.
+2.1- leis (contato/leis_conferencia.py, Decisão 335, 27/12/2026): lê nos portais oficiais as normas com 7 dias ou mais sem conferência e grava o que mudou. O
+   artigo que mudou sai no aviso com as frases do redator que dependem dele. Mora nesta etapa e não tem agendamento próprio. Logo depois,
+   contato/leis_do_pacote.py grava as obrigações que o pacote traz lidas, só dos artigos com o mesmo texto e que o banco ainda não tem.
 3- decisões: pede ao banco as chaves guardadas (decisoes.chaves) e roda o diário do TCE-MG (a janela vai da última decisão guardada, ou
    do último dia lido, menos 7 dias, até hoje) e o CSV do informativo do TCU (só quando o ETag mudou). Só a decisão de chave nova entra.
    As novas passam pelo classificador das decisões e vão ao banco em lotes de até 200 linhas. A edição cujo PDF não veio (maior que o limite
@@ -68,7 +71,7 @@ from contato import classificador_das_decisoes as classificador
 from contato import decisoes_atualizacao as da
 from contato import decisoes_doc_tce_mg as doc
 from contato import normas_atualizacao as na
-from contato import normas_corte, recusas_no_banco, repasse_do_diario, valores_da_lei
+from contato import leis_conferencia, leis_do_pacote, leis_fontes, normas_corte, recusas_no_banco, repasse_do_diario, valores_da_lei
 
 CHAVE_LIGADA = "ATUALIZACAO_DAS_FONTES_LIGADA"
 CHAVE_BALDE = "ATUALIZACAO_BALDE"
@@ -78,6 +81,7 @@ CHAVE_AVISO_DE_FORA = "AVISO_DE_NORMA_DE_FORA"
 CHAVE_DIARIO_SEM_ALARME = "DIARIO_DO_TCE_MG_BLOQUEADO_SEM_ALARME"
 OBJETO_DO_ESTADO = "atualizacao_das_fontes/estado.tar.gz"
 DIAS_DOS_DECRETOS = 30            # entrada 1069 do registro: "pode ser a cada 30 dias, com um botão"
+RESERVA_DAS_DECISOES_S = 300.0     # o que a conferência das leis deixa para as decisões dos tribunais
 TEMPO_S = 900.0                   # 15 minutos: a varredura dos decretos leva uns 3 e o diário de uma semana uns 2
 TETO_DE_DECISOES_DO_PAR = 50      # por noite, só com a classificação em regra_e_par (duas chamadas por decisão)
 LOTE = 200                        # o máximo de linhas que normas.gravar e decisoes.gravar aceitam por chamada
@@ -437,9 +441,9 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
 def rodar(pedir: Pedir, ambiente: Mapping[str, str], *, hoje: dt.date, s3, ssm=None, tempo_s: float = TEMPO_S,
           relogio: Callable[[], float] = time.monotonic, cliente_dos_decretos: na.Cliente | None = None,
           cliente_do_diario: doc.Cliente | None = None, abre_csv=None, abre_modelo=None,
-          sonda_dos_enderecos: Callable[[], list[dict]] | None = None) -> dict:
+          sonda_dos_enderecos: Callable[[], list[dict]] | None = None, leitor_das_leis: leis_fontes.Leitor | None = None) -> dict:
     """Uma noite da atualização das fontes: estado, decretos, decisões e estado de volta. A falha de uma parte não apaga a outra.
-    A sonda dos outros endereços do TCE-MG só roda quando vem (a nuvem passa a de verdade, e o teste passa uma falsa ou nenhuma)."""
+    A sonda dos outros endereços do TCE-MG e a conferência das leis só rodam quando vêm (a nuvem passa as de verdade, e o teste passa uma falsa ou nenhuma)."""
     inicio = relogio()
     if tempo_s < 60:
         return {"situacao": "sem_tempo", "aviso": [], "motivo": f"a etapa recebeu {tempo_s:.0f} s, e a varredura precisa de minutos"}
@@ -481,6 +485,22 @@ def rodar(pedir: Pedir, ambiente: Mapping[str, str], *, hoje: dt.date, s3, ssm=N
         except Exception as erro:  # noqa: BLE001 - o aviso dos valores nunca derruba a noite
             r["valores_da_lei"] = {"rodou": False, "erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
             r["aviso"].append(f"a leitura dos valores da Lei 14.133 falhou: {r['valores_da_lei']['erro']}")
+        if leitor_das_leis is not None:
+            try:
+                r["leis"] = leis_conferencia.conferir(pedir, hoje, leitor=leitor_das_leis, pasta=pasta / PASTA_DOS_DECRETOS, relogio=relogio, tempo_s=max(0.0, min(
+                    leis_conferencia.TEMPO_S, tempo_s - (relogio() - inicio) - RESERVA_DAS_DECISOES_S - leis_do_pacote.TEMPO_S)))
+                r["aviso"] += r["leis"].pop("aviso")
+                r["nota"] += r["leis"].pop("nota")
+            except Exception as erro:  # noqa: BLE001 - a conferência das leis nunca derruba a noite
+                r["leis"] = {"erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
+                r["aviso"].append(f"a conferência semanal das leis falhou: {r['leis']['erro']}")
+            try:
+                r["obrigacoes_da_lei"] = leis_do_pacote.levar(pedir, relogio=relogio, tempo_s=max(0.0, min(
+                    leis_do_pacote.TEMPO_S, tempo_s - (relogio() - inicio) - RESERVA_DAS_DECISOES_S)))
+                r["nota"] += r["obrigacoes_da_lei"].pop("nota")
+            except Exception as erro:  # noqa: BLE001 - as obrigações da lei nunca derrubam a noite
+                r["obrigacoes_da_lei"] = {"erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
+                r["aviso"].append(f"a gravação das obrigações da lei falhou: {r['obrigacoes_da_lei']['erro']}")
         sobra = tempo_s - (relogio() - inicio)
         if sobra < 60:
             r["decisoes"] = {"rodou": False, "motivo": "o tempo da etapa acabou nos decretos"}
@@ -513,4 +533,5 @@ def rodar_na_nuvem(pedir: Pedir, ambiente: Mapping[str, str], tempo_s: float = T
     hoje = dt.datetime.now(ZoneInfo("America/Sao_Paulo")).date()
     regiao = ambiente.get("AWS_REGION") or os.environ.get("AWS_REGION")
     return rodar(pedir, ambiente, hoje=hoje, s3=boto3.client("s3", region_name=regiao), ssm=boto3.client("ssm", region_name=regiao),
-                 tempo_s=tempo_s, sonda_dos_enderecos=doc.sonda_enderecos, cliente_do_diario=repasse_do_diario.cliente_do_diario(ambiente))
+                 tempo_s=tempo_s, sonda_dos_enderecos=doc.sonda_enderecos, cliente_do_diario=repasse_do_diario.cliente_do_diario(ambiente),
+                 leitor_das_leis=leis_fontes.Leitor())

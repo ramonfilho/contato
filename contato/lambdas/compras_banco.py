@@ -77,6 +77,13 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    varredura mensal dos decretos (contato/atualizacao_da_noite.py) chama essa operação. prova.versoes_das_normas recebe usuario_id,
    norma e artigo, grava um texto de prova no artigo vigente numa transação que termina sempre desfeita, e devolve cada passo com o
    esperado, o visto e se bateu (normas_por_artigo.prova_de_versao).
+9.2.1- leis.gravar, leis.estado, leis.assunto e leis.trecho (Decisão 335, migração 0069, contato/leis_guardadas.py): a lei inteira por parágrafo e inciso.
+   leis.gravar recebe lei, dispositivos e dia, só grava o que mudou e devolve o que mudou com as exigências que dependem. leis.estado não recebe nada.
+   leis.assunto recebe usuario_id e assunto (e onde, leis e limite) e abre os artigos em vigor. leis.trecho recebe usuario_id, lei e trecho (e artigo e
+   onde) e diz se o trecho está na norma, palavra por palavra.
+9.2.2- As obrigações da lei (migração 0070, contato/leis_obrigacoes.py). leis.para_ler devolve os artigos sem leitura do texto de hoje, leis.artigos abre alguns
+   artigos de uma norma, e leis.leitura_gravar guarda a leitura do Mac e recusa o trecho que não está na lei. leis.candidatas recebe usuario_id e fatos (e
+   onde) e devolve as obrigações que os fatos abrem. leis.guardadas e leis.guardar leem e guardam as respostas da IA para a compra com os mesmos fatos.
 9.3- decisoes.gravar e decisoes.buscar (item 0.1.8, decisões do TCE-MG e do TCU sobre compras, migração 0027, contato/decisoes_no_banco.py).
    decisoes.gravar recebe linhas (até 200 por chamada, cada uma no formato de decisoes.jsonl: tribunal, numero, chave, data, link, orgao,
    municipio, de_contagem, natureza, grupo, resultado, decisao, causa, causa_id, causas, documento, artigo, trecho, como_causa) e grava
@@ -237,6 +244,8 @@ from contato import (
     exigencias_da_compra,
     fila_da_leitura_de_imagem,
     isolamento_pelo_plano,
+    leis_guardadas,
+    leis_obrigacoes,
     leitura_do_piloto,
     modelo_de_documento,
     normas_por_artigo,
@@ -260,7 +269,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
 
 INSTANCIA = "compras"
-OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
+OPERACOES = ("leis.para_ler", "leis.artigos", "leis.leitura_gravar", "leis.candidatas", "leis.guardadas", "leis.guardar", "leis.gravar", "leis.estado", "leis.assunto", "leis.trecho", "catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "acesso.mudar_usuario", "acesso.nomear_aprovador", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos",
              "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
@@ -398,6 +407,41 @@ def normas_gravar(con: db.Conexao, argumentos: dict) -> dict:
     r = normas_por_artigo.gravar(con, conferidas)
     return {"linhas": r.lidas, "novas": r.novas, "mudadas": r.mudadas, "iguais": r.iguais, "por_situacao": r.por_situacao,
             "normas_do_catalogo": r.normas_do_catalogo}
+
+
+def leis_operacao(con: db.Conexao, op: str, argumentos: dict) -> dict | list:
+    """A lei por parágrafo e inciso (migração 0069, contato/leis_guardadas.py). A rotina da noite grava e pergunta o estado. O redator e a conferência leem."""
+    podem = {"leis.gravar": ({"lei", "dispositivos", "dia"}, set()), "leis.estado": (set(), set()), "leis.assunto": ({"usuario_id", "assunto"}, {"onde", "leis", "limite"}),
+             "leis.trecho": ({"usuario_id", "lei", "trecho"}, {"artigo", "onde"}), "leis.para_ler": (set(), set()), "leis.artigos": ({"lei", "artigos"}, set()),
+             "leis.leitura_gravar": ({"lei", "modelo", "artigos"}, set()), "leis.candidatas": ({"usuario_id", "fatos"}, {"onde"}),
+             "leis.guardadas": ({"usuario_id", "chaves"}, set()), "leis.guardar": ({"usuario_id", "chave", "resposta"}, set())}
+    obrigatorios, opcionais = podem[op]
+    if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
+        raise EventoInvalido(f"{op} recebe {', '.join(sorted(obrigatorios)) or 'nada'}" + (f" e, opcionais, {', '.join(sorted(opcionais))}" if opcionais else ""))
+    try:
+        if op == "leis.gravar":
+            return leis_guardadas.gravar(con, argumentos["lei"], argumentos["dispositivos"], argumentos["dia"])
+        if op == "leis.estado":
+            return leis_guardadas.estado(con)
+        if op == "leis.para_ler":
+            return leis_obrigacoes.para_ler(con)
+        if op == "leis.artigos":
+            return leis_guardadas.artigos_da_lei(con, argumentos["lei"], argumentos["artigos"])
+        if op == "leis.leitura_gravar":
+            return leis_obrigacoes.gravar_leitura(con, argumentos["lei"], argumentos["modelo"], argumentos["artigos"])
+        if acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1)) is None:
+            raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+        resto = {c: v for c, v in argumentos.items() if c != "usuario_id"}
+        if op == "leis.guardar":
+            return leis_obrigacoes.guardar_resposta(con, resto["chave"], resto["resposta"])
+        with leitura_do_piloto.transacao_so_leitura(con):
+            if op == "leis.candidatas":
+                return leis_obrigacoes.candidatas(con, resto["fatos"], onde=resto.get("onde", ()))
+            if op == "leis.guardadas":
+                return leis_obrigacoes.ler_guardadas(con, resto["chaves"])
+            return leis_guardadas.abrir_assunto(con, **resto) if op == "leis.assunto" else leis_guardadas.conferir_trecho(con, **resto)
+    except (leis_guardadas.PedidoInvalido, leis_guardadas.LeiForaDoSistema, leis_guardadas.LeituraPelaMetade) as erro:
+        raise EventoInvalido(f"{op}: {erro}") from None
 
 
 def normas_estado(con: db.Conexao, argumentos: dict) -> dict:
@@ -1181,6 +1225,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return busca_do_piloto.buscar(con, argumentos["usuario_id"], argumentos["q"], tipo=argumentos.get("tipo"), pagina=argumentos.get("pagina", 1))
         except busca_do_piloto.TermoInvalido as erro:
             raise EventoInvalido(str(erro)) from None
+    if op.startswith("leis."):
+        return leis_operacao(con, op, argumentos)
     if op == "normas.gravar":
         return normas_gravar(con, argumentos)
     if op == "normas.buscar":
