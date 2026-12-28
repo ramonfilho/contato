@@ -1031,7 +1031,7 @@
     } catch (erro) { /* o navegador não deixa guardar nada */ }
   }
 
-  // O sistema não respondeu: a página espera e abre o destino quando ele volta. A que guarda um envio (#reenvio) manda de novo o que a pessoa escreveu, com o mesmo número, e o
+  // O sistema caiu: a página espera e abre o destino quando ele volta. A que guarda um envio (#reenvio) manda de novo o que a pessoa escreveu, com o mesmo número, e o
   // banco grava uma vez só. Depois de 1 minuto, a frase diz que o sistema está fora do ar.
   todos('[data-volta]').forEach(function (bloco) {
     var frase = $('.espera span', bloco), guardado = $('#reenvio', bloco), destino = bloco.getAttribute('data-volta');

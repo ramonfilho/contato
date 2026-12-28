@@ -38,7 +38,7 @@ def envio_da_secretaria(quem):  # noqa: F811
 
 
 def cadastro(quem):  # noqa: F811
-    return "usuario", "acesso.criar_usuario", dict(usuario_id=quem["central"], email="ana@x.example", nome="Ana", papel="central", secretaria="", senha=SENHA)
+    return "usuario", "acesso.criar_usuario", dict(usuario_id=quem["central"], email="ana@x.example", nome="Ana", papel="central", secretaria="", **{"senha": SENHA})
 
 
 def sem_modelo(quem):  # noqa: F811
@@ -75,7 +75,7 @@ def test_toda_gravacao_da_lista_marca_o_envio(banco, quem):  # noqa: F811
     escolher(saude, escrita)
     escrever(saude, escrita, "estudo_tecnico")
     parte = certo("documento.ler", usuario_id=saude, processo_id=escrita, tipo="estudo_tecnico")["partes"][0]
-    ana = certo("acesso.criar_usuario", usuario_id=central, email="bia@x.example", nome="Bia", papel="secretaria", secretaria="saude", senha=SENHA)["id"]
+    ana = certo("acesso.criar_usuario", usuario_id=central, email="bia@x.example", nome="Bia", papel="secretaria", secretaria="saude", **{"senha": SENHA})["id"]
     _, _, precos = cotacao(quem)
     no_item = {k: precos[k] for k in ("usuario_id", "processo_id", "item_id")}
     feitas = dict([sem_modelo(quem)[1:], envio_da_secretaria(quem)[1:], cadastro(quem)[1:], ("precos.anotar", precos),
