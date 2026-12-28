@@ -14,7 +14,8 @@ Processamento:
    descrição mais curta. Quando a principal não acha nada, a palavra seguinte assume.
 3- O Catálogo tem palavras que só o acento separa: a MACA do hospital, a MAÇA da ginástica e a MAÇÃ. Entre elas vale a que a pessoa escreveu, e
    as outras perdem os pontos de começo do nome (27/12/2026: "maçã" era encaixada na MAÇA de PVC). O nome sem acento nenhum ("CAMINHAO") é
-   a mesma palavra escrita sem ele.
+   a mesma palavra escrita sem ele. Quem escreve sem o acento pode querer a outra, e o resto do pedido decide: "maca fuji" é a maçã, porque nenhuma
+   maca é fuji, e "maca de resgate" continua a maca (28/12/2026).
 4- Quando o primeiro item não cobre todas as palavras, a confiança é baixa, e uma segunda busca traz os itens que têm as palavras que
    faltaram, para as alternativas mostrarem coisas de tipos diferentes.
 Saída: o item encaixado (código, tipo, descrição), até quatro alternativas e as palavras usadas. Com confiança alta, as alternativas são
@@ -200,6 +201,11 @@ def _muda_o_acento(uma: str, outra: str) -> bool:
     return False
 
 
+def _so_falta_acento(escrita: str, comeco: str) -> bool:
+    """O começo do nome é a palavra escrita com mais algum acento: maca e maçã, mas nunca maçã e maca."""
+    return all(a in (b, b.translate(ACENTOS)) for a, b in zip(escrita, comeco))
+
+
 def _comeco_do_nome(linha: dict) -> str | None:
     """A primeira palavra do nome do material, com o acento do Catálogo, quando ela é a palavra principal do pedido."""
     return linha["nome"].lower().strip('" ').split(" ")[0] if linha["tipo"] == "material" and linha["no_comeco"] else None
@@ -262,7 +268,13 @@ def encaixar(con: db.Conexao, texto: str) -> dict[str, Any]:
             break
     else:
         return vazio
-    outras = _outras_palavras(linhas, _como_escrita(texto, termos[indice][0]))
+    escrita = _como_escrita(texto, termos[indice][0])
+    outras = _outras_palavras(linhas, escrita)
+    # a escrita sem o acento pode ser a outra, e o resto do pedido diz qual: "maca fuji" é a maçã, porque nenhuma maca é fuji
+    cobre = lambda quais: max((sum((l["cobertas"] >> i) % 2 for i in fortes) for l in linhas if quais(_comeco_do_nome(l))), default=0)  # noqa: E731
+    pode_ser = {o for o in outras if _so_falta_acento(escrita, o)}
+    if cobre(lambda c: c in pode_ser) > cobre(lambda c: c is not None and c not in outras):
+        outras = set()
     linhas = _na_ordem(linhas, outras)
     faltam = [termos[i][1] for i in fortes if (linhas[0]["cobertas"] >> i) % 2 == 0]
     confianca_alta = not faltam and linhas[0]["no_comeco"]
