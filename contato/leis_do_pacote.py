@@ -6,7 +6,7 @@ Quem consome: a etapa das fontes da leitura da noite (contato/atualizacao_da_noi
 
 Entrada: contato/dados/leis/obrigacoes.jsonl.gz, uma linha por artigo lido: a norma, o artigo, a impressão digital do texto lido, o modelo e as obrigações.
 O que acontece, em levar:
-1- o banco diz os artigos sem leitura do texto de hoje (leis.para_ler). Com o banco em dia, nada mais roda.
+1- o banco diz os artigos sem leitura do texto de hoje e os que refeitas.json manda trocar (leis.para_ler). Com o banco em dia, nada mais roda.
 2- do arquivo só sai o artigo com a mesma impressão digital. O que mudou depois da leitura fica na fila do Mac, e a nota da noite diz quantos são.
 3- quem grava é a operação de sempre (leis.leitura_gravar), ARTIGOS_POR_VEZ de cada vez, e ela confere de novo cada trecho na lei guardada.
 Saída: quantos artigos e obrigações entraram, e quantos ficaram para a noite seguinte quando o tempo acabou.

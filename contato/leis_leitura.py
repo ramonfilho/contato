@@ -1,7 +1,8 @@
 """Lê a lei antes da compra: o que cada artigo obriga quem compra ou quem fornece, com o texto literal (Decisão 335, 27/12/2026).
 
 Para que serve: na hora da compra ninguém paga para ler lei. A leitura é feita uma vez, no Mac, pela assinatura do programa claude, e só volta para o artigo que mudou.
-Entrada: os artigos que os 25 fatos abrem e que ainda não foram lidos com o texto de hoje (contato/leis_obrigacoes.py, para_ler), e `pedir`, a função do banco.
+Entrada: os artigos que os 46 fatos abrem e que ainda não foram lidos com o texto de hoje (contato/leis_obrigacoes.py, para_ler), os que refeitas.json manda ler de novo, e `pedir`,
+a função do banco.
 O que acontece:
 1- junta artigos seguidos da mesma norma até LETRAS_POR_VEZ e pede à IA as obrigações deles, com quando valem e quando não valem.
 2- a gravação confere cada trecho palavra por palavra na lei guardada e recusa o que não existe.
@@ -48,7 +49,9 @@ Campos de cada registro:
 - quando: a compra em que ela vale, dizendo o objeto ou o serviço pelo nome, e as condições. Até 30 palavras.
 - quando_nao: a compra parecida em que ela não vale, para ninguém aplicar errado. Até 25 palavras.
 - fatos: as chaves da lista de fatos sem as quais ela com certeza não vale. Todas precisam ser sim ao mesmo tempo, então ponha só as indispensáveis, quase sempre uma ou duas.
-- frase: a frase pronta para o termo de referência, citando a norma e o artigo.
+  O adicional de insalubridade ou de periculosidade precisa do fato laudo_de_insalubridade. Medir o risco e fazer o laudo não precisam dele. A repactuação e a planilha de custos precisam de
+  equipe_exclusiva. O reajuste por índice é do contrato pago por hora, por medição ou por entrega.
+- frase: a frase pronta para o termo de referência, citando a norma e o artigo. Ela diz o objeto pelo nome, sem "se houver".
 Responda só um JSON: [{"artigo":"","trecho":"","obriga":"","quem":"","quando":"","quando_nao":"","fatos":[""],"frase":""}]. Quando nenhum artigo obriga nada, responda [].
 
 OS FATOS QUE DESCREVEM UMA COMPRA
@@ -62,7 +65,7 @@ class SemTempo(Exception):
 def pela_assinatura(ate: float, esforco: str = "medium", relogio: Callable[[], float] = time.monotonic, usos: list | None = None) -> Perguntar:
     """Pergunta ao programa claude do Mac, sem ferramenta, sem configuração da pasta e sem chave de API. `usos` recebe os tokens de cada chamada."""
     vazia = tempfile.mkdtemp(prefix="leis_leitura_")
-    ambiente = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ANTHROPIC_API_KEY"))}
+    ambiente = {"DISABLE_PROMPT_CACHING": "1"} | {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ANTHROPIC_API_KEY"))}
 
     def perguntar(instrucao: str, texto: str, modelo: str) -> str:
         resta = ate - relogio()

@@ -37,7 +37,14 @@ PAUSA_S = 3.0
 PAUSA_MAXIMA_S = 30.0
 NOMES = {"lei": "Lei", "lei_complementar": "Lei Complementar", "decreto": "Decreto", "decreto_lei": "Decreto-Lei", "resolucao_anvisa": "RDC",
          "norma_regulamentadora": "NR", "instrucao_tecnica": "Instrução Técnica dos Bombeiros de Minas", "sumula_tst": "Súmula do TST",
-         "constituicao": "Constituição Federal", "emenda_constitucional": "Emenda Constitucional"}
+         "constituicao": "Constituição Federal", "emenda_constitucional": "Emenda Constitucional", "medida_provisoria": "Medida Provisória",
+         "portaria_ms": "Portaria do Ministério da Saúde", "portaria_svs": "Portaria SVS/MS", "portaria_sas": "Portaria SAS/MS", "portaria_gm": "Portaria GM/MS",
+         "portaria_de_consolidacao": "Portaria de Consolidação do Ministério da Saúde", "portaria_inmetro": "Portaria Inmetro", "portaria_igam": "Portaria IGAM",
+         "portaria_conjunta": "Portaria Conjunta MGI/MF/CGU", "instrucao_normativa_anvisa": "Instrução Normativa da Anvisa", "resolucao_re_anvisa": "Resolução RE da Anvisa",
+         "resolucao_cmed": "Resolução CMED", "resolucao_antt": "Resolução ANTT", "resolucao_conama": "Resolução Conama", "deliberacao_copam": "Deliberação Normativa Copam",
+         "resolucao_cofen": "Resolução Cofen", "resolucao_coffito": "Resolução Coffito", "resolucao_cfmv": "Resolução CFMV", "resolucao_confea": "Resolução Confea",
+         "decisao_normativa_confea": "Decisão Normativa Confea", "resolucao_cau": "Resolução CAU/BR", "resolucao_fnde": "Resolução CD/FNDE", "resolucao_cnas": "Resolução CNAS",
+         "resolucao_contran": "Resolução Contran"}
 _URN = {"lei": "lei", "lei_complementar": "lei.complementar", "decreto": "decreto", "decreto_lei": "decreto.lei", "constituicao": "constituicao",
         "emenda_constitucional": "emenda.constitucional"}
 _PASTA_DO_TRABALHO = ("https://www.gov.br/trabalho-e-emprego/pt-br/acesso-a-informacao/participacao-social/conselhos-e-orgaos-colegiados/"
@@ -70,6 +77,7 @@ class Norma:
     vale_em: str = "Brasil"
     portal: str = "normas.leg.br"
     endereco: str = ""                # só para o portal que não tem endereço pela numeração
+    nome_dela: str = ""               # só quando o tipo, o número e o ano não bastam: Medida Provisória 2.200-2/2001
 
     @property
     def chave(self) -> str:
@@ -78,6 +86,8 @@ class Norma:
 
     @property
     def nome(self) -> str:
+        if self.nome_dela:
+            return self.nome_dela
         if self.tipo == "norma_regulamentadora":
             return f"NR-{self.numero}"
         if self.tipo == "constituicao":
@@ -176,6 +186,7 @@ class Leitor:
         self._regras: dict[str, RegraDoPortal] = {}
         self._ultimo: dict[str, float] = {}
         self.fechados: dict[str, str] = {}
+        self._lendo_a_regra: set[str] = set()
         self.pedidos = 0
 
     def _pela_rede(self, endereco: str) -> tuple[int, str, bytes]:
@@ -210,8 +221,14 @@ class Leitor:
         portal = partes.netloc
         if portal in self.fechados:
             raise PortalFechado(self.fechados[portal])
+        if portal in self._lendo_a_regra:
+            return                          # o robots.txt que redireciona chega aqui de novo, e pedir a regra outra vez não teria fim
         if portal not in self._regras:
-            codigo, _, corpo = self._pede(f"{partes.scheme}://{portal}/robots.txt")
+            self._lendo_a_regra.add(portal)
+            try:
+                codigo, _, corpo = self._pede(f"{partes.scheme}://{portal}/robots.txt")
+            finally:
+                self._lendo_a_regra.discard(portal)
             if codigo not in (200, 404, 410):
                 self.fechados[portal] = f"o robots.txt de {portal} respondeu {codigo}, e sem ele o portal não se abre"
                 raise PortalRecusou(self.fechados[portal], portal, codigo == 429)
@@ -225,7 +242,7 @@ class Leitor:
         codigo, final, corpo = self._pede(endereco)
         portal = urllib.parse.urlsplit(endereco).netloc
         inicio = corpo[:200_000].lower()
-        if codigo in (401, 403, 429, 451) or b"g-recaptcha" in inicio or b"cf-challenge" in inicio or b"hcaptcha" in inicio:
+        if codigo in (401, 403, 429, 451) or b"g-recaptcha" in inicio or b"cf-challenge" in inicio or re.search(rb"hcaptcha\.com|class=[\"']h-captcha", inicio):
             self.fechados[portal] = f"{portal} respondeu {codigo}" if codigo != 200 else f"{portal} pediu a verificação de robô"
             raise PortalRecusou(self.fechados[portal], portal, codigo in (200, 429))
         return Pagina(codigo, final, corpo)
@@ -482,7 +499,7 @@ def da_assembleia(norma: Norma, leitor: Leitor) -> LeiLida:
 
 def dos_bombeiros(norma: Norma, leitor: Leitor) -> LeiLida:
     linhas = linhas_do_pdf(leitor.le_ou_falha(norma.endereco).corpo)
-    if not any(re.search(rf"(IT|INSTRU[ÇC][ÃA]O T[ÉE]CNICA)\D{{0,20}}{norma.numero}\b", x) for x in linhas[:40]):
+    if not any(re.search(rf"(IT|INSTRU[ÇC][ÃA]O T[ÉE]CNICA)\D{{0,20}}0?{norma.numero}\b", x) for x in linhas[:40]):
         raise SemTextoDeHoje(f"o PDF não é o da instrução técnica {norma.numero}")
     titulo = next((x for x in linhas[:40] if "INSTRUÇÃO TÉCNICA" in x), norma.nome)
     return LeiLida(norma, titulo[:300], "Corpo de Bombeiros Militar de Minas Gerais", norma.endereco, True, leis_corte.cortar_itens(_sem_sumario(linhas, "1")))
@@ -512,6 +529,8 @@ def _da_sumula(norma: Norma, texto: str) -> list[Dispositivo]:
     saida = [Dispositivo(str(norma.numero), "caput", f"SUM-{norma.numero}", re.sub(r"^SUM-\d+\s*", "", partes[0]))]
     for parte in partes[1:]:
         m = re.match(r"^([IVX]+)\s?([\-–])\s(.*)$", parte, re.DOTALL)
+        if any(d.dispositivo == m.group(1) for d in saida):
+            break                           # o item repetido já é a redação antiga, que o livro traz logo depois da de hoje
         saida.append(Dispositivo(str(norma.numero), m.group(1), f"{m.group(1)} {m.group(2)}", m.group(3)))
     return saida
 
