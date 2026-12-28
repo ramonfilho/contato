@@ -188,7 +188,6 @@ def completar(v: db.Conexao, compra: dict[str, Any]) -> dict[str, Any]:
     compra["pedido"], compra["objeto"] = complemento_do_pedido.do_banco(v, *um, compra["itens"]), complemento_do_pedido.objeto_do_banco(v, *um)
     compra["preco"], compra["plano"] = complemento_do_pedido.preco_do_banco(v, *um), complemento_do_pedido.linha_que_falta(v, *um)
     compra["papeis"] = liberacoes_da_compra.papeis(v, *um)
-    compra["pedido"] = complemento_do_pedido.do_banco(v, *um, compra["itens"])      # a entrega, a linha do plano e a dotação do Complete o pedido, que a requisição leva
     return compra
 
 
