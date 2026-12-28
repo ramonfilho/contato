@@ -24,7 +24,7 @@ _FIXAS = {"mililitro": ("volume", 1), "litro": ("volume", 1000), "metro cúbico"
           "tonelada": ("peso", 1_000_000), "milímetro": ("tamanho", 1), "centímetro": ("tamanho", 10), "metro": ("tamanho", 1000), "quilômetro": ("tamanho", 1_000_000), "metro quadrado": ("área", 1),
           "hectare": ("área", 10_000), "minuto": ("tempo", 1), "hora": ("tempo", 60), "diária": ("diária", 1), "mês": ("meses", 1), "bimestre": ("meses", 2), "trimestre": ("meses", 3),
           "semestre": ("meses", 6), "ano": ("meses", 12), "folha": ("folha", 1)}
-_CONTADAS = {"dúzia": 12, "cento": 100, "milheiro": 1000}       # contra a unidade, também são contas certas
+CONTADAS = {"dúzia": 12, "cento": 100, "milheiro": 1000}       # contra a unidade, também são contas certas
 _MAIS_NOMES = {"mililitro": "ml mililitro mililitros", "miligrama": "mg miligrama miligramas", "grama": "g gr grs grama gramas", "tonelada": "t ton tonelada toneladas",
                "milímetro": "mm milimetro milimetros", "centímetro": "cm centimetro centimetros", "hectare": "ha hectare hectares", "minuto": "min minuto minutos", "bimestre": "bimestre bimestral",
                "trimestre": "trimestre trimestral", "semestre": "semestre semestral", "ano": "ano anos anual", "folha": "folha folhas fl fls", "dúzia": "dz duzia duzias", "cento": "cento centos ct",
@@ -119,10 +119,10 @@ def encaixar(item: Mapping[str, Any], compra: Mapping[str, Any], ditos: tuple[fl
     do_item, da_compra = nome(item["unidade"]), nome(compra["unidade"])
     if do_item in _FIXAS or da_compra in _FIXAS:
         return _das_medidas(item, compra, do_item, da_compra)
-    if do_item in _CONTADAS or da_compra in _CONTADAS:
-        if any(u not in _CONTADAS and u not in SEM_MEDIDA for u in (do_item, da_compra)):
+    if do_item in CONTADAS or da_compra in CONTADAS:
+        if any(u not in CONTADAS and u not in SEM_MEDIDA for u in (do_item, da_compra)):
             return _sem_conta(OUTRA_EMBALAGEM)
-        return _conta(_CONTADAS.get(da_compra or "", 1) / _CONTADAS.get(do_item or "", 1), f"a compra é por {da_compra or 'unidade'}, e o pedido é por {do_item or 'unidade'}")
+        return _conta(CONTADAS.get(da_compra or "", 1) / CONTADAS.get(do_item or "", 1), f"a compra é por {da_compra or 'unidade'}, e o pedido é por {do_item or 'unidade'}")
     if ditos:
         return _dos_ditos(ditos)
     varias = [u for u in (do_item, da_compra) if u in JUNTA_VARIAS]

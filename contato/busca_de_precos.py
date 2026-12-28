@@ -52,6 +52,7 @@ PESO_DA_QUANTIDADE = 0.06  # quanto a nota cai a cada vez que a quantidade muda 
 FOLGAS = (0.05, 0.1, 0.2, 0.3)   # quanto abaixo do mais parecido um preço ainda pode ficar: a seguinte só quando a de antes não deixa três preços que valem
 SEMELHANCA_MINIMA = 0.4
 ESPALHADO = 3.0           # o maior preço que vale, dividido pelo menor: daqui para cima o valor do meio é incerto
+FALTA_A_MEDIDA = "Falta escolher a medida deste item. O preço entra na conta com a sua resposta."
 MIL = 1000                # um serviço contado aos milhares é pago por uma medida, e não pelo contrato inteiro
 COMPRA_CONTADA = 100      # daqui para cima a compra foi paga por unidade mesmo, e não pelo contrato inteiro
 SEPARA = 1.4              # quantas vezes o preço do meio de um tipo passa o do outro, para valer a pena perguntar
@@ -275,8 +276,9 @@ def _motivo(l: dict, quer: str | None, corte: float, um_ano: dt.date, ha_tres_no
 
 def _com_a_conta(l: dict, hoje: dt.date, um_ano: dt.date) -> dict:
     conta = correcao(l["dia"], hoje) if l["dia"] <= um_ano else None
-    vale = l["preco"] / (l.get("cabem") or 1) * (conta["vezes"] if conta else 1)
-    return {**l, "antigo": conta is not None, "conta": conta, "vale": da_moeda(vale), "usa": True, "motivo": ""}
+    vezes = conta["vezes"] if conta else 1
+    leituras = {"leituras": {medida: {"cabem": n, "vale": da_moeda(l["preco"] / n * vezes)} for medida, n in l["leituras"].items()}} if l.get("leituras") else {}
+    return {**l, **leituras, "antigo": conta is not None, "conta": conta, "vale": da_moeda(l["preco"] / (l.get("cabem") or 1) * vezes), "usa": True, "motivo": ""}
 
 
 def _que_servem(mesma: Sequence[dict], hoje: dt.date, um_ano: dt.date) -> tuple[list[dict], float]:
@@ -404,6 +406,11 @@ def escolher_conferidos(linhas: Sequence[dict], hoje: dt.date, quantidade: float
         longe = (abs(math.log10(quantas / quantidade)) if quantas else 1) if quantidade else 0
         mesmas.append(_com_a_conta({**l, "ordem": l["nota"] - PESO_DA_QUANTIDADE * longe}, hoje, um_ano))
     mesmas = _sem_repetir(sorted(mesmas, key=lambda l: (-round(l["ordem"], 2), -l["dia"].toordinal(), -l["id"])))
+    if em_duvida(mesmas):       # só a pessoa sabe a medida: nenhum preço entra na conta, e cada um sai com a leitura sugerida
+        sugerida = next(l["sugerida"] for l in mesmas if l.get("leituras"))
+        lidas = [_na_leitura(l, sugerida if sugerida in l["leituras"] else next(iter(l["leituras"]))) if l.get("leituras") else l for l in mesmas]
+        lidas = [{**l, "usa": False, "sugerida": l.get("faixa") == sugerida, "motivo": FALTA_A_MEDIDA if l.get("leituras") else "A compra não diz a medida que o pedido precisa."} for l in lidas]
+        return [*lidas, *sorted(fora, key=lambda l: (-l["nota"], -l["id"]))[:MOSTRA_OUTROS]]
     podem = [l for l in mesmas if l["veredito"] != "reserva" and not l.get("por")]
     valem = _que_entram(podem)
     dentro, ha_tres_novos = {l["id"] for l in valem}, sum(l["usa"] and not l["antigo"] for l in valem) >= MINIMO      # é o que a frase do motivo diz
@@ -414,6 +421,25 @@ def escolher_conferidos(linhas: Sequence[dict], hoje: dt.date, quantidade: float
         return "A compra tem mais de um ano, e já há três preços do último ano." if l["antigo"] and ha_tres_novos else "Já há preços bastantes do mesmo produto."
     sobram = [{**l, "usa": False, "motivo": motivo(l)} for l in mesmas if l["id"] not in dentro]
     return [*valem, *sobram, *sorted(fora, key=lambda l: (-l["nota"], -l["id"]))[:MOSTRA_OUTROS]]
+
+
+def em_duvida(precos: Sequence[Mapping[str, Any]]) -> bool:
+    """As compras têm duas leituras do preço, e quem sabe qual vale é a pessoa (bom_senso_dos_precos.duas_medidas)."""
+    return any(p.get("leituras") for p in precos)
+
+
+def pela_medida(linhas: Sequence[Mapping[str, Any]]) -> bool:
+    """O preço de cada compra foi lido por uma medida, que a pessoa escolhe ou que a prefeitura já pagou. Aqui entram as compras por metro e por rolo, e não só as da unidade do pedido."""
+    return any(l.get("leituras") or l.get("medida") for l in linhas)
+
+
+def _na_leitura(p: Mapping[str, Any], medida: str) -> dict:
+    """A compra em dúvida, com o preço que ela dá nesta medida. A que não tem esta leitura fica como está."""
+    if medida not in (p.get("leituras") or {}):
+        return {**p, "faixa": None} if p.get("leituras") else dict(p)
+    cabem = p["leituras"][medida]["cabem"]
+    conta = f"uma compra tem {cabem:g} vezes esta medida" if cabem != 1 else ""
+    return {**p, "faixa": medida, "vale": p["leituras"][medida]["vale"], "cabem": None if cabem == 1 else cabem, "conversao": {"cabem": cabem, "conta": conta} if conta else None}
 
 
 def espalhou(precos: Sequence[Mapping[str, Any]]) -> dict[str, float] | None:
@@ -468,19 +494,26 @@ def dar_faixas(precos: Sequence[dict], de_cada: Mapping[Any, str], quantidade: f
 
 
 def da_faixa(precos: Sequence[dict], faixa: str) -> list[dict]:
-    """Os preços com a conta refeita só com os da faixa, na mesma ordem e com o mesmo descarte dos extremos. Os das outras ficam na lista, com o motivo."""
+    """Os preços com a conta refeita só com os da faixa, na mesma ordem e com o mesmo descarte dos extremos. Os das outras ficam na lista, com o motivo. A compra em dúvida entra com a leitura desta faixa."""
+    precos = [_na_leitura(p, faixa) for p in precos]
     feitos = {p["id"]: p for p in _que_entram([p for p in precos if p.get("faixa") == faixa and p.get("vale") is not None])}
     return [feitos.get(p["id"]) or ({**p, "usa": False, "extremo": False, "motivo": f"É de outro tipo: o valor deste item usa {faixa}."} if p.get("faixa") not in (None, faixa) or p["usa"] else p)
             for p in precos]
 
 
-def achar(con: Any, texto: str, quer: str | None, hoje: dt.date, quantidade: float | None = None, reler: Callable[[Sequence[dict]], list[dict]] = list) -> list[dict]:
-    """Os preços de um item, já separados. Procura no último ano, e só vai às compras antigas quando não há três preços que valem. `reler` acerta a leitura do preço de cada compra antes da conta."""
+def achar(con: Any, texto: str, quer: str | None, hoje: dt.date, quantidade: float | None = None, reler: Callable[[Sequence[dict]], list[dict]] = list,
+          falta_ver_as_antigas: Callable[[Sequence[dict]], bool] = lambda _: False) -> list[dict]:
+    """Os preços de um item, já separados. Procura no último ano, e só vai às compras antigas quando não há três preços que valem, ou quando a leitura do preço depende delas. `reler` acerta a leitura do
+    preço de cada compra antes da conta."""
     pesos = palavras(con, texto)
     um_ano, quer = hoje - dt.timedelta(days=365), unidade(quer)
     linhas = candidatos(con, pesos, um_ano, hoje, texto)
-    escolhidos = escolher(reler(list(linhas.values())), hoje, quer, quantidade)
-    if sum(l["usa"] for l in escolhidos) < MINIMO:
+
+    def escolhe() -> list[dict]:
+        lidas = reler(list(linhas.values()))
+        return escolher_conferidos(lidas, hoje, quantidade) if pela_medida(lidas) else escolher(lidas, hoje, quer, quantidade)
+    escolhidos = escolhe()
+    if sum(l["usa"] for l in escolhidos) < MINIMO or falta_ver_as_antigas(list(linhas.values())):
         linhas |= candidatos(con, pesos, _de_antes(hoje), um_ano, texto)
-        escolhidos = escolher(reler(list(linhas.values())), hoje, quer, quantidade)
+        escolhidos = escolhe()
     return escolhidos

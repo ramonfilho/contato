@@ -23,8 +23,13 @@ def compra(n, preco, descricao, unidade="UNIDADE", quantidade=500.0, veredito="m
 def valor(item, linhas, daqui=frozenset()):
     """O caminho da pesquisa: a referência, a releitura, a conta e a trava. Volta o preço do meio, o motivo de ficar a cotar e as compras."""
     ref = bom.referencia(item, linhas, daqui)
-    precos = [{**p, "referencia": ref} for p in busca.escolher_conferidos(bom.reler(item, linhas, ref), HOJE, item["quantidade"])]
+    precos = [{**p, "referencia": ref} for p in busca.escolher_conferidos(bom.reler(item, linhas, ref, daqui), HOJE, item["quantidade"])]
     return busca.meio([p["vale"] for p in precos if p["usa"]]), bom.a_cotar(precos), precos
+
+
+def escolhida(precos, medida):
+    """O preço do meio com a medida que a pessoa escolheu."""
+    return busca.meio([p["vale"] for p in busca.da_faixa(precos, medida) if p["usa"]])
 
 
 def test_o_preco_do_saco_escrito_como_preco_do_quilo_vira_o_do_quilo():
@@ -83,7 +88,8 @@ def test_o_preco_do_rolo_inteiro_nao_vira_o_do_metro():
     """A mangueira de LED saiu a R$ 1.360,80, contra R$ 13,84 pagos: as compras dos outros são do rolo de 100 metros, e o item diz só "unidade"."""
     rolos = [compra(n, 1360.8, ROLO, "UN", 20.0) for n in range(1, 6)] + [compra(6, 1360.8, ROLO[:90], "UN", 6.0)]        # a última perdeu o fim do texto, e tem o mesmo preço
     meio, _, precos = valor(MANGUEIRA, rolos)
-    assert meio is None and {p["motivo"] for p in precos} == {bom.DA_EMBALAGEM}
+    assert meio is None and {p["motivo"] for p in precos} == {busca.FALTA_A_MEDIDA} and {p["sugerida"] for p in precos} == {True}        # quem decide é a pessoa
+    assert [escolhida(precos, medida) for medida in ("por metro", "por rolo de 100 metros")] == [13.61, 1360.8]
     meio, a_cotar, precos = valor(MANGUEIRA, [*rolos, compra(9, 13.84, "MANGUEIRA LED C ESTROBINHO OURO", quantidade=100.0, orgao=77)], frozenset({77}))
     assert meio == pytest.approx(13.61, abs=0.01) and a_cotar == "" and sum(p["porque"] == "o preço é o da embalagem inteira, que tem 100 metros" for p in precos) == 6
 
@@ -92,7 +98,15 @@ def test_o_rolo_vira_metro_quando_outras_compras_tem_o_preco_do_metro():
     fio = {"texto": "FIO PARALELO 2X1,5", "unidade": "UND", "quantidade": 3000.0}
     por_metro = [compra(n, p, "FIO PARALELO 2X1,5", u, 1000.0) for n, p, u in ((1, 2.9, "METRO"), (2, 3.1, "M"), (3, 3.0, "UN"))]
     meio, a_cotar, precos = valor(fio, [compra(9, 340.0, "FIO PARALELO 2X1,5 ROLO DE 100 METROS", "UN", 5.0), *por_metro])
-    assert next(p for p in precos if p["id"] == 9)["cabem"] == 100 and meio == pytest.approx(3.2, abs=0.21) and a_cotar == ""
+    assert meio is None and next(p for p in precos if p["id"] == 9)["cabem"] == 100 and escolhida(precos, "por metro") == pytest.approx(3.05) and escolhida(precos, "por rolo de 100 metros") == 340.0
+
+
+def test_cada_rolo_se_divide_pelos_metros_que_ele_diz():
+    """O rolo de 50 metros era dividido pelos 100 do rolo do meio, e o metro saía pela metade."""
+    rolos = [*(compra(n, 1360.0, ROLO, "UN", 20.0) for n in range(1, 5)), compra(5, 680.0, ROLO.replace("100 METROS", "50 METROS"), "UN", 20.0)]
+    precos = valor(MANGUEIRA, rolos)[2]
+    cinquenta = next(p for p in precos if p["id"] == 5)["leituras"]
+    assert list(cinquenta) == ["por metro"] and cinquenta["por metro"] == {"cabem": 50.0, "vale": 13.6}
 
 
 @pytest.mark.parametrize("item, descricao, preco", [

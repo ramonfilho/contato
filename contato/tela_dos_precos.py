@@ -87,9 +87,14 @@ def pede_atencao(item: dict) -> bool:
 
 
 def medidas(item: dict) -> list[dict]:
-    """As medidas que a pessoa pode escolher, da mais barata à mais cara. Com uma só não há o que escolher, a não ser no item a cotar, em que nenhuma está no valor."""
+    """As medidas que a pessoa pode escolher, da mais barata à mais cara. Com uma só não há o que escolher, a não ser no item em que nenhuma está no valor."""
     faixas = (item.get("escolha") or {}).get("faixas", [])
-    return faixas if len(faixas) > 1 or item.get("a_cotar") else []
+    return faixas if len(faixas) > 1 or item.get("a_cotar") or falta_a_medida(item) else []
+
+
+def falta_a_medida(item: dict) -> bool:
+    """O item espera a pessoa dizer a medida, e até lá nenhuma compra pública está no valor."""
+    return bool((item.get("escolha") or {}).get("pendente"))
 
 
 def pode_trocar_a_medida(item: dict) -> bool:
@@ -98,6 +103,8 @@ def pode_trocar_a_medida(item: dict) -> bool:
 
 
 def etiqueta_do_item(item: dict) -> str:
+    if item["falta"] == "medida":
+        return tc.etiqueta("aviso", "alert", "Escolha a medida")
     if item["falta"] == "sem_preco" and item.get("sem_comparacao"):
         return tc.etiqueta("aviso", "alert", "Peça às empresas")
     if item["falta"] == "sem_preco" and item.get("a_cotar"):
@@ -330,21 +337,26 @@ def tabela_dos_precos(pg: Pagina, item: dict, precos: list[dict], nome: str) -> 
 
 
 def escolha_da_medida(pg: Pagina, item: dict) -> str:
-    """O pedido não diz a medida, e os preços achados são de medidas diferentes. O valor já sai com a da maioria das compras, e quem não mexe em nada segue com ela."""
+    """O pedido não diz a medida, e os preços achados são de medidas diferentes. O valor já sai com a da maioria das compras, e quem não mexe em nada segue com ela. Na dúvida entre o rolo e o metro, ou
+    entre a caixa e a unidade, a mais provável vem marcada, e o item só ganha valor com a resposta da pessoa."""
     if not (escolha := item.get("escolha")):
         return ""
-    escolhida, faixas, a_cotar = escolha["escolhida"], medidas(item), bool(item.get("a_cotar"))
+    escolhida, faixas, a_cotar, pendente = escolha["escolhida"], medidas(item), bool(item.get("a_cotar")), falta_a_medida(item)
     if a_cotar and not (faixas and pg.pode):       # nenhuma medida deu um valor que sirva, e o motivo vem logo abaixo
         return ""
     if not faixas or not pg.pode:
-        return f'<p class="sem-comparacao medida-usada">{icone("info")}<span>{_e(escolha["frase"])} O valor usa: <b>{_e(escolhida)}</b>.</span></p>'
+        usa = "Ninguém escolheu ainda, e por isso as compras achadas não estão no valor." if pendente else f"O valor usa: <b>{_e(escolhida)}</b>."
+        return f'<p class="sem-comparacao medida-usada">{icone("info")}<span>{_e(escolha["frase"])} {usa}</span></p>'
 
     def uma(f: dict) -> str:
         dentro = f'<b>{_e(f["nome"])}</b><span>{dinheiro(f["meio"])}</span><small>{quantos(f["quantos"], "compra", "compras")}</small>'
-        if f["nome"] == escolhida and not a_cotar:
+        if f["nome"] == escolhida and pendente:
+            dentro += f'<small class="marca">{icone("check")}Mais provável</small>'
+        elif f["nome"] == escolhida and not a_cotar:
             return f'<div class="medida escolhida" aria-current="true">{dentro}<small class="marca">{icone("check")}No valor</small></div>'
         return formulario(pg, item, "escolheu", f'<button class="medida" type="submit" aria-label="Usar {_e(f["nome"])}, {dinheiro(f["meio"])}">{dentro}</button>', texto=f["nome"])
-    como = ("Nenhuma está no valor. Se for uma destas, escolha." if a_cotar else "Você escolheu a marcada." if escolha["da_pessoa"]
+    como = (f"Qual é a deste item? {'Sem a resposta ele fica sem valor, e a etapa não segue.' if item['falta'] == 'medida' else 'Sem a resposta as compras achadas não entram no valor.'} "
+            "Se não for nenhuma destas, peça o preço às empresas." if pendente else "Nenhuma está no valor. Se for uma destas, escolha." if a_cotar else "Você escolheu a marcada." if escolha["da_pessoa"]
             else "A marcada é a mais comprada, e já está no valor. Se for ela, siga em frente.")
     return (f'<section class="parte-do-item escolha-da-medida"><h3>Escolha a medida</h3><p>{_e(escolha["frase"])} {como}</p>'
             f'<div class="medidas">{"".join(uma(f) for f in faixas)}</div></section>')
