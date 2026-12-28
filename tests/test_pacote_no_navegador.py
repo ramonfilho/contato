@@ -377,6 +377,7 @@ def test_a_janela_avisa_antes_do_fim_da_sessao_e_da_mais_tempo(casa, navegador, 
     assert ate - time.time() > 3000 and p.pg.input_value("#u-nome") == "Ana"
     p.pg.fill("#u-nome", "")
     p.pg.locator("tr", has_text="saude@teste.invalid").locator("summary").click()
+    expect(p.pg.locator("main")).to_contain_text("Preencha o campo Nome.")                        # a frase chega 30 ms depois do clique e empurra a tabela. No meio do clique seguinte, o botão foge do mouse
     p.pg.click("text=Bloquear o acesso")                                                          # o formulário aberto antes da renovação ainda vale
     expect(p.pg.locator(".ui-aviso")).to_contain_text("foi bloqueado")
 

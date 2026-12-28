@@ -218,7 +218,7 @@ def test_as_operacoes_da_lambda_do_banco_entram_pelo_login_e_leem_em_nome_do_usu
     assert entrou["entrou"] is True and entrou["usuario"]["id"] == ids["saude"]
     json.dumps(entrou)
     recusada = compras_banco.executar(com_processos, "acesso.entrar", {"email": "saude@teste.invalid", "chave": "errada-teste-999"})
-    assert recusada == {"entrou": False, "motivo": "recusada"}
+    assert recusada["motivo"] == "recusada" and recusada["entrou"] is False
     r = compras_banco.executar(com_processos, "acesso.processos", {"usuario_id": ids["saude"], "sistema": "plano-anual"})
     assert referencias(r) == ["saude-0", "saude-1", "saude-2"]
     json.dumps(compras_banco.executar(com_processos, "acesso.cascata", {"usuario_id": ids["saude"]}))

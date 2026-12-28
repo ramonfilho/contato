@@ -14,6 +14,7 @@ O que se prova aqui, sem rede (a Anthropic e o Titan são sempre falsos):
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import itertools
@@ -713,3 +714,13 @@ def test_cada_compra_de_contagem_vai_sozinha_na_pergunta_que_escolhe_as_3():
         juiz.relacoes("café", [{"chave": "a", "objeto": "café"}], CHAVE_FALSA, chamada=lambda *a: pytest.fail("perguntou"), prazo_s=-1)
     # palavra por palavra a de antes: a etiqueta não muda a escolha
     assert hashlib.sha256(juiz.SISTEMA_COM_PARECIDA.encode()).hexdigest()[:16] == "858c428be279e217"
+
+
+def test_o_texto_do_pedido_so_e_processado_nos_estados_unidos_e_o_custo_conta_isso():
+    vistos = []
+    assert juiz.corpo("caneta azul", [])["inference_geo"] == "us"
+    with contextlib.suppress(juiz.ErroDoJuiz):
+        juiz.nomes_da_coisa("caneta azul", "chave-de-mentira", lambda chave, pedido: vistos.append(pedido) or {})
+    assert [p["inference_geo"] for p in vistos] == ["us"]
+    uso = {"input_tokens": 1000, "output_tokens": 100}
+    assert juiz.custo_em_dolar({**uso, "inference_geo": "us"}) == pytest.approx(juiz.custo_em_dolar(uso) * 1.1)

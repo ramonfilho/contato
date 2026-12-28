@@ -46,8 +46,9 @@ VERSAO_ESTATICA = "1"
 # tela não carrega o acesso_do_piloto, que traz o cliente do banco. O tela.js confere por ela antes de enviar.
 TAMANHO_DA_BUSCA = 500                    # o mesmo do pedido (tela_compras_parecidas.TAMANHO_DO_TEXTO): a busca do alto que corta antes dá outras compras parecidas
 REGRA_DO_EMAIL = r"^[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$"
-SENHAS_DIFERENTES = "As duas senhas não são iguais. Digite a senha inicial de novo nos dois campos."  # a do servidor: os campos voltam vazios
+SENHAS_DIFERENTES = "As duas senhas não são iguais. Digite a senha de novo nos dois campos."  # a do servidor: os campos voltam vazios
 CORRIJA_A_SENHA = "As duas senhas não são iguais. Confira as duas e corrija a que está errada."          # a da página: os campos continuam preenchidos
+ESQUECEU_A_SENHA = "Esqueceu a senha? Peça para trocar a quem cuida dos acessos na sua secretaria ou no setor de compras."
 EMAIL_REPETIDO = "Já existe um usuário com este e-mail. Nada foi trocado."
 FALTA_A_SECRETARIA = "Usuário de secretaria precisa de uma secretaria."
 ESCREVA_O_DIA = "Escreva o dia, o mês e o ano, como 31/12/2026."
@@ -196,10 +197,13 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
     itens = f'<li><a href="{_e(base)}/compras"{CORRENTE if ativo in ("compras", "pedido") else ""}>{icone("list")}<span>Compras</span></a></li>' + itens
     if central or u.get("cria_acessos") is True:
         itens += (f'<li><a href="{_e(base)}/{USUARIOS}"{CORRENTE if ativo == USUARIOS else ""}>{icone("list")}<span>Usuários</span></a></li>')
+        itens += (f'<li><a href="{_e(base)}/acessos"{CORRENTE if ativo == "acessos" else ""}>{icone("list")}<span>Registro de acesso</span></a></li>')
     so_da_bring = ""
     if u.get("ve_custo") is True:              # a permissão é dada à mão, só à conta da Bring. O setor de compras da prefeitura não a tem
-        so_da_bring = (f'<li class="so-da-bring"><a href="{_e(base)}/{CUSTO_IA}"{CORRENTE if ativo == CUSTO_IA else ""}>{icone("list")}<span>Custo de IA<small>Só a Bring vê</small></span></a></li>')
-    itens += f'<li><a href="{_e(base)}/fornecedores"{CORRENTE if ativo == "fornecedores" else ""}>{icone("list")}<span>Fornecedores</span></a></li>' + so_da_bring
+        so_da_bring = "".join(f'<li class="so-da-bring"><a href="{_e(base)}/{rota}"{CORRENTE if ativo == rota else ""}>{icone("list")}<span>{nome}<small>Só a Bring vê</small></span></a></li>'
+                              for rota, nome in ((CUSTO_IA, "Custo de IA"), ("dados-do-teste", "Dados do teste")))
+    itens += f'<li><a href="{_e(base)}/fornecedores"{CORRENTE if ativo == "fornecedores" else ""}>{icone("list")}<span>Fornecedores</span></a></li>'
+    itens += f'<li><a href="{_e(base)}/minha-senha"{CORRENTE if ativo == "minha-senha" else ""}>{icone("lock")}<span>Minha senha</span></a></li>' + so_da_bring
     trilha = ""
     if migalhas:
         partes = []
@@ -231,7 +235,7 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
             '<div class="corpo">\n'
             f'<nav class="lateral" id="menu-lateral" aria-label="Sistemas de compras">\n<p class="grupo">{_e(c["setor"]["nome"].replace("Setor de compras", "Compras e licitações"))}</p>\n'
             f'<ul>{itens}</ul>\n</nav>\n<div class="veu" hidden></div>\n'
-            f'<main id="conteudo" tabindex="-1">\n{aviso}{trilha}\n{com_rotulos(corpo)}\n</main>\n</div>\n'
+            f'<main id="conteudo" tabindex="-1">\n{aviso}{trilha}\n{com_rotulos(corpo)}\n<footer class="rodape-da-tela"><a class="ligacao-da-privacidade" href="{_e(base)}/privacidade">Aviso de privacidade</a></footer>\n</main>\n</div>\n'
             '</body>\n</html>\n')
 
 
@@ -253,17 +257,7 @@ def pagina_de_entrada(base: str, aviso: str | None = None, email: str = "", volt
             '<div class="br-input"><label for="senha">Senha</label>'
             '<input id="senha" name="senha" type="password" autocomplete="current-password" required></div>\n'
             '<button class="br-button primary block" type="submit">Entrar</button>\n</form>\n'
-            f'<a class="esqueci" href="{_e(base)}/esqueci-a-senha">Esqueci a senha</a>\n</main>\n</body>\n</html>\n')
-
-
-def pagina_esqueci(base: str) -> str:
-    return (cabecalho_da_pagina("Esqueci a senha", base) +
-            '<body class="entrada">\n<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>\n'
-            '<main id="conteudo" class="cartao-entrada">\n'
-            f'<img class="logo-entrada" src="{estatico(base, "logo-azul-escura-bring.svg")}" alt="Bring Data" width="133" height="44">\n'
-            '<h1>Esqueci a senha</h1>\n<p>A senha é trocada pela equipe da Bring Data que acompanha o piloto. '
-            'Peça a troca a quem cadastrou o seu acesso.</p>\n'
-            f'<a class="br-button secondary block" href="{_e(base)}/entrar">Voltar para entrar</a>\n</main>\n</body>\n</html>\n')
+            f'<p class="esqueci">{_e(ESQUECEU_A_SENHA)}</p>\n<a class="ligacao-da-privacidade" href="{_e(base)}/privacidade">Aviso de privacidade</a>\n</main>\n</body>\n</html>\n')
 
 
 ABRINDO = "Estamos abrindo esta página."
