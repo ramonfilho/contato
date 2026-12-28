@@ -113,11 +113,15 @@
 @media(prefers-reduced-motion:no-preference){.parte.escrevendo .por-vir i,.parte.conferindo .por-vir i{animation:brilho-da-escrita 1.4s linear infinite;background:linear-gradient(100deg,#E7EEF3 30%,#F6F9FB 50%,#E7EEF3 70%) 0 0/300% 100%}
 @keyframes brilho-da-escrita{from{background-position:120% 0}to{background-position:-20% 0}}}
 .falta-dado{background:#FFF1B3;color:#4A3A00;border-radius:4px;padding:1px 6px;font-weight:600}
-.quadro{overflow-x:auto;margin:6px 0 14px}
+.quadro{overflow-x:auto;margin:6px 0 14px;container-type:inline-size}
 .do-documento{width:100%;border-collapse:collapse;font-size:15px}
 .do-documento caption{text-align:left;font-weight:600;padding:0 0 6px}
 .do-documento th{background:var(--bring-soft);text-align:left;padding:9px 11px;font-weight:600}
-.do-documento td{border-top:1px solid var(--bring-soft);padding:8px 11px;vertical-align:top;overflow-wrap:anywhere}
+.do-documento td.valor{white-space:nowrap}.do-documento td{border-top:1px solid var(--bring-soft);padding:8px 11px;vertical-align:top;overflow-wrap:break-word}
+.do-documento.larga{font-size:14px}.do-documento.larga th,.do-documento.larga td{padding:8px 7px}
+@container(max-width:680px){.do-documento.larga,.do-documento.larga tbody,.do-documento.larga tr,.do-documento.larga caption{display:block}.do-documento.larga thead{display:none}
+.do-documento.larga tr{border-top:1px solid var(--bring-soft);padding:10px 0}.do-documento.larga td{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:12px;border:0;padding:4px 0}
+.do-documento.larga td::before{content:attr(data-coluna);font-weight:600}}
 .indice{position:sticky;top:130px;background:#fff;border:1px solid var(--bring-soft);border-radius:16px;padding:14px 10px 12px;max-height:calc(100vh - 230px);overflow:auto}
 .indice h2{font-size:15px;padding:0 8px 8px;margin:0}
 .indice ol{list-style:none;margin:0;padding:0}
@@ -181,8 +185,30 @@ div[data-muda]{display:contents}html:has([data-prepara]){overflow-anchor:none}
 @media(max-width:1180px){.duas{grid-template-columns:minmax(0,1fr)}.folha{grid-template-columns:minmax(0,1fr)}.indice{display:none}
 .lista-etapas li{grid-template-columns:34px minmax(0,1fr) minmax(0,1.4fr) auto}.lista-etapas .dono,.lista-etapas .resp,.lista-etapas .prazo{grid-column:auto}.lista-etapas .dono{grid-column:2}
 .linha-compra{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
-@media(max-width:760px){.etapas li>a>span,.etapas li>span>span{display:none}.etapas li>a,.etapas li>span{padding:0}.etapas i{width:26px;height:26px}.etapas li+li::before{top:12px}.fita{position:static}
+@media(max-width:760px){.etapas li>a>span,.etapas li>span>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.etapas li>a,.etapas li>span{padding:0}.etapas i{width:26px;height:26px}.etapas li+li::before{top:12px}.fita{position:static}
 .linha-compra,.lista-etapas li,.lista-etapas .campos-da-etapa,.documentos-da-compra li,.as-aprovacoes li{grid-template-columns:minmax(0,1fr)}.lista-etapas .dono,.lista-etapas .campos-da-etapa{grid-column:auto}.folha .texto{padding:4px 16px 12px}}
+/* o arquivo anexado e o texto de copiar */
+.para-copiar{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px 28px;background:#fff;border:1px solid var(--bring-soft);border-radius:12px;padding:12px 18px;margin:12px 0}
+.para-copiar>div{display:grid;gap:8px;align-content:space-between}.para-copiar p{margin:0}
+/* as três liberações e o Pronto para publicar */
+.o-que-entra{max-width:80ch;margin:8px 0 16px}
+.liberacoes{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:12px}
+.liberacoes>li{background:#fff;border:1px solid var(--bring-soft);border-radius:16px;padding:18px 22px;display:grid;gap:12px;scroll-margin-top:140px}
+.liberacoes>li>*{min-width:0}.liberacoes>li.vez{border:2px solid var(--bring-primary)}.liberacoes>li.depois h2{color:var(--bring-muted)}
+.liberacoes header{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;justify-content:space-between}
+.liberacoes h2{font-size:19px;margin:0}.liberacoes p{margin:0}.liberacoes details p{margin-top:8px}
+.texto-do-papel{white-space:pre-line;overflow-wrap:anywhere;max-height:320px;overflow:auto}
+.liberar,.numeros{display:grid;gap:16px;border-top:1px solid var(--bring-soft);padding-top:16px}.numeros[hidden]{display:none}
+.opcoes{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:10px}.opcoes legend{font-weight:600;padding:0;margin-bottom:8px}
+.opcao{display:inline-flex;gap:10px;align-items:center;min-height:44px;border:1px solid #888;border-radius:10px;padding:8px 16px;cursor:pointer;background:#fff}
+.opcao input{width:18px;height:18px;accent-color:var(--bring-primary);margin:0}.opcao:has(input:checked){border-color:var(--bring-primary);box-shadow:inset 0 0 0 1px var(--bring-primary);font-weight:600}
+.opcao:focus-within{outline:3px solid #C2850C;outline-offset:2px}
+.dois-campos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px 18px}.dois-campos .br-input input{width:100%}
+.numeros>.ajuda{color:var(--bring-muted);font-size:14.5px;margin:0;max-width:90ch}
+.pronto-fim h2{display:flex;gap:10px;align-items:center}
+.numeros-da-compra{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px 18px;margin:0}
+.numeros-da-compra dt{font-size:14px;color:var(--bring-muted)}.numeros-da-compra dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.fim-da-pagina{margin-top:16px}
 @media print{.etapas,.fita,.barra-da-leitura,.indice,.ferramentas,.fim-do-documento{display:none}}
 
 /* o que a pessoa aprova, na tela Usuários */

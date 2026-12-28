@@ -14,7 +14,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("prova_das_telas", RAIZ / "scripts/prova_das_telas/__main__.py")
 prova = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prova)
-NUMEROS = {"processo": 1, "outro_processo": 2, "da_saude": 3, "nos_precos": 4}
+NUMEROS = {"processo": 1, "outro_processo": 2, "da_saude": 3, "compra_requisicao": 4, "compra_ccoaf": 5, "compra_parecer": 6, "compra_voltou": 7, "compra_numeros": 8, "compra_pronta": 9, "nos_precos": 10}
 
 
 def test_cada_linha_do_telas_txt_se_le_e_so_usa_passo_que_existe():
@@ -28,6 +28,13 @@ def test_cada_linha_do_telas_txt_se_le_e_so_usa_passo_que_existe():
             assert verbo in ("clica", "escreve", "tecla", "espera", "pausa") and resto and (verbo != "escreve" or " = " in resto), (t["nome"], passo)
     casa = (RAIZ / "scripts/prova_das_telas/casa.py").read_text(encoding="utf-8")
     assert all(f'"{chave}"' in casa for chave in NUMEROS)                                       # os números entre chaves são os que o banco inventado devolve
+
+
+def test_a_receita_dos_precos_so_procura_dentro_do_item_depois_de_abrir():
+    """O que há dentro do item só chega quando ele abre (27/12/2026). A receita que clicava no item que já tinha a linha .sem-comparacao nunca abria a tela, e a tela estava certa."""
+    for t in prova.telas(NUMEROS):
+        abre = next((p for p in t["passos"] if p.startswith("clica details.item-preco")), "")
+        assert ":has(." not in abre, (t["nome"], abre)
 
 
 @pytest.mark.parametrize("mensagem, quantas, primeira", [
@@ -122,6 +129,12 @@ def test_o_botao_que_nao_faz_nada_e_o_que_esta_tapado_entram_na_lista(pagina, es
     assert achados == [frase]
 
 
+def test_o_elemento_que_a_rolagem_da_pagina_levou_volta_para_a_janela(pagina):
+    """27/12/2026: a tela que abre um formulário rola até ele, e na máquina lenta isso levava embora o link que ia ser clicado. Quatro links entraram na lista como cobertos, e a tela estava certa."""
+    rola = "<div style='height:3000px'></div><script>setTimeout(() => scrollTo({ top: 2000, behavior: 'smooth' }), 30)</script>"
+    assert _clica_tudo(pagina, CERTA.replace("</main>", rola + "</main>"))[0] == []
+
+
 @pytest.mark.parametrize("estrago, comeco", [
     ('<p style="width:700px">Largo demais</p>', "a página rola de lado: "),
     ('<button style="width:40px;overflow:hidden;white-space:nowrap">Um texto comprido</button>', 'texto cortado de lado: button "Um texto comprido"'),
@@ -132,3 +145,19 @@ def test_o_botao_que_nao_faz_nada_e_o_que_esta_tapado_entram_na_lista(pagina, es
 def test_o_que_corta_sai_da_janela_ou_fica_por_cima_entra_na_lista(pagina, estrago, comeco):
     pagina.set_content(CERTA.replace("<h1>", estrago + "<h1>"))
     assert any(a.startswith(comeco) for a in pagina.evaluate(prova.OLHA, "main"))
+
+
+FORMULARIO = """<main style="font:16px sans-serif"><form action="/x"><p id="diz"></p><label>Número <input name="numero"></label><button>Registrar</button></form></main>
+<script>document.querySelector('form').addEventListener('change', () => { %s });</script>"""
+
+
+@pytest.mark.parametrize("na_saida_do_campo, onde_se_perde", [
+    ("", ()),
+    ("document.querySelector('#diz').innerHTML = 'Confira o número.<br><br><br>'", ("webkit", "chromium")),       # o botão foge do mouse
+    ("document.querySelector('button').textContent = 'Registrar'", ("webkit",)),                                 # o Safari perde o clique quando o texto apertado é trocado
+])
+def test_o_clique_que_se_perde_depois_de_escrever_entra_na_lista(pagina, na_saida_do_campo, onde_se_perde):
+    pagina.set_content(FORMULARIO % na_saida_do_campo)
+    motor = pagina.context.browser.browser_type.name
+    achados = prova.Prova(None, None, motor, 390, Path(".")).escreve_e_clica(pagina, "main")
+    assert achados == (['o primeiro clique depois de escrever se perde: button "Registrar"'] if motor in onde_se_perde else [])

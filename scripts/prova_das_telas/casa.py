@@ -18,8 +18,9 @@ from urllib.parse import parse_qs, urlsplit
 import psycopg
 
 from contato import acesso_do_piloto as acesso
-from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, registro_de_acesso
+from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, redator_de_exemplo, registro_de_acesso
 from contato import tela_compras_parecidas as parecidas
+from contato import tela_do_documento as documento
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
@@ -64,6 +65,51 @@ def _invocar(_funcao: str, pedido: dict, **_k):
     return {"ok": True, "resultado": RESPOSTAS_DA_NUVEM[pedido["op"]](pedido)}
 
 
+PARADAS = ("compra_requisicao", "compra_ccoaf", "compra_parecer", "compra_voltou", "compra_numeros", "compra_pronta")       # os nomes que o telas.txt usa entre chaves
+
+
+def _levar(fonte: tela.Fonte, quem: int, compra: int, parada: str) -> int:
+    """Leva uma compra até a parada, pelas operações do sistema, com o texto do redator de exemplo. Quem abriu é do setor de compras, e por isso faz as duas partes."""
+    def anda(etapa: str, acao: str, por: str, motivo: str | None = None, **liberacao: str) -> None:
+        r = fonte.andar(quem, compra, etapa, acao, por, motivo, {"dia": db.agora_iso()[:10], **liberacao} if liberacao else None)
+        assert r.get("feito") is True, (etapa, acao, por, r)
+
+    def escreve(tipo: str) -> None:
+        d = fonte.comecar_documento(quem, compra, tipo)
+        redator_de_exemplo.escrever({"usuario_id": quem, "processo_id": compra, "documento_id": d["documento_id"], "tipo": tipo}, fonte.chamar)
+        for p in fonte.documento(quem, compra, tipo)["partes"]:
+            if p["chave"] != "capa" and "[FALTA:" in p["texto"]:
+                fonte.corrigir_parte(quem, compra, tipo, p["ordem"], re.sub(r"\[FALTA:[^\]]+\]", "15/01/2027", p["texto"]), p["id"])
+    fonte.chamar("compras_para_escolher.escolher", {"usuario_id": quem, "processo_id": compra, "tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "papel"})
+    for etapa, tipo in (("estudo-tecnico", "estudo_tecnico"), ("pesquisa-de-precos", ""), ("termo-de-referencia", "termo_de_referencia")):
+        if tipo:
+            escreve(tipo)
+        else:
+            fonte.precos(quem, compra)      # abrir a página dos preços é o que pesquisa cada item
+        anda(etapa, "enviou", "secretaria")
+        anda(etapa, "aprovou", "compras")
+    if parada == "requisicao":
+        return compra
+    anda("requisicao", "enviou", "secretaria")
+    anda("requisicao", "aprovou", "compras")
+    if parada == "ccoaf":
+        return compra
+    anda("requisicao", "aprovou", "orcamento", resposta="ha_dinheiro", numero="77/2026")
+    for tipo in ("edital", "minuta_do_contrato"):
+        escreve(tipo)
+    anda("edital", "enviou", "compras")
+    if parada == "voltou":
+        anda("aprovacoes", "devolveu", "juridico", "Falta dizer o índice que corrige o preço depois de 12 meses.", resposta="com_correcoes", numero="12/2026")
+    if parada in ("parecer", "voltou"):
+        return compra
+    anda("aprovacoes", "aprovou", "juridico", resposta="favoravel", numero="14/2026", texto="O edital e a minuta seguem a Lei 14.133/2021. Opino pela legalidade da disputa.")
+    anda("aprovacoes", "aprovou", "autoridade", resposta="autorizada", numero="31/2026")
+    if parada == "pronta":
+        r = fonte.deixar_pronta(quem, compra, {"numero_do_edital": "15/2027", "numero_do_processo": "201/2027", "numero_do_pregao": "9/2027", "processo_no_sei": "26.0.000001234-5", "pregoeiro": "Célia Prado"}, {})
+        assert r.get("feito") is True, r
+    return compra
+
+
 def _semear(con: db.Conexao) -> dict[str, int]:
     """As pessoas e os dados inventados. Devolve os números que o telas.txt usa entre chaves."""
     acesso.semear_cadastro(con, acesso.carregar_cadastro())
@@ -83,6 +129,8 @@ def _semear(con: db.Conexao) -> dict[str, int]:
     for n in range(60):         # duas páginas do registro de acesso, de todos os jeitos que ele fala
         registro_de_acesso.gravar(con, {"pedido": str(uuid.UUID(int=n)), "quando": time.time() - 60 * n, "usuario_id": n % 3 + 1, "resposta": 200, "endereco": "2804:14c:65a1:4f00:9d2e:7bff:fe31:88aa",
                                         **ACESSOS[n % len(ACESSOS)]})
+    from tests.test_pesquisa_de_precos import carregar, preco
+    carregar(con, *(preco(1000 + 10 * n + k, round(valor * vezes, 2), descricao=CATALOGO[n]) for n, valor in enumerate((23.9, 1480.0, 5.35, 689.0)) for k, vezes in enumerate((0.95, 1.0, 1.04, 1.1))))
     fonte, central, numeros = tela.fonte_direta(con), con.execute("SELECT id FROM usuario WHERE email = 'central@prova.invalid'").fetchone()["id"], []
     for n, (texto, secretaria) in enumerate((("papel sulfite a4", "educacao"), ("oxigênio medicinal", "saude"), ("arroz tipo 1", "educacao"), ("cadeira giratória com braço", "saude")) * 7):
         achado = fonte.encaixar([texto])[0]
@@ -92,7 +140,8 @@ def _semear(con: db.Conexao) -> dict[str, int]:
         for n in range(40):
             con.execute("INSERT INTO usuario (prefeitura_id, secretaria_id, email, nome, papel, senha_hash, acesso_bloqueado_em) SELECT prefeitura_id, secretaria_id, %s, %s, papel, senha_hash, %s "
                         "FROM usuario WHERE email = 'saude@prova.invalid'", (f"servidor{n:02d}@prova.invalid", f"Servidor Inventado {n:02d}", "2026-12-20T10:00:00-03:00" if n % 10 == 0 else None))
-    return {"nos_precos": _na_etapa_dos_precos(con, fonte), "processo": numeros[0], "outro_processo": numeros[1], "da_saude": con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]}
+    paradas = {p: _levar(fonte, central, numero, p.removeprefix("compra_")) for p, numero in zip(PARADAS, (numeros[3], numeros[5], numeros[7], numeros[9], numeros[11], numeros[10]), strict=True)}
+    return {**paradas, "nos_precos": _na_etapa_dos_precos(con, fonte), "processo": numeros[0], "outro_processo": numeros[1], "da_saude": con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]}
 
 
 def _na_etapa_dos_precos(con: db.Conexao, fonte: tela.Fonte) -> int:
@@ -123,6 +172,9 @@ class Casa:
         os.environ[parecidas.VARIAVEL_FUNCAO_DE_FORA] = os.environ[fornecedores_na_tela.VARIAVEL_FUNCAO_DE_FORA] = "inventada"
         nuvem.invocar, nuvem.disparar = _invocar, lambda *a, **k: None
         tela.julgar_candidatas = lambda objeto, candidatas: {"escolha": candidatas[0]["chave_compra"], "votos": {}, "custo_usd": 0.0}
+        # o texto de exemplo sai na mesma hora do clique. A pesquisa de preços é a de verdade, numa base com preços inventados
+        os.environ[documento.VARIAVEL_DO_EXEMPLO] = "1"
+        redator_de_exemplo.escrever_sem_esperar = lambda evento: redator_de_exemplo.escrever(evento, self.fonte.chamar)
         migracoes_reservadas.completar_nos_testes()      # o número guardado para um pacote que ainda não chegou vira uma migração vazia, como nos testes
         self._administra(f"CREATE DATABASE {self.banco}_molde")
         molde = db.conectar("compras", self._url("_molde"), pasta_migracoes=compras_banco.PASTA)
