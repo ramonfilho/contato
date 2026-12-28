@@ -32,15 +32,18 @@ from __future__ import annotations
 import functools
 import json
 import re
+import sys
 import unicodedata
 from difflib import SequenceMatcher
 from typing import Any
+
+import psycopg
 
 from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, etapas_da_compra, formas_do_documento, parte_que_vale, plano_pdf, respostas_guardadas
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.cpf_no_texto import FOLGA, cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA
-from contato.porta_do_cpf import corta_sem_cpf
+from contato.porta_do_cpf import corta_sem_cpf, para_o_log
 
 TIPOS = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL)
 CONTAGEM, OUTRO_ORGAO, SEM_MODELO = "contagem", "outro_orgao", "sem_modelo"
@@ -241,7 +244,13 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
         if not isinstance(pergunta, str) or not respostas_guardadas.CHAVE.fullmatch(pergunta):
             raise EntradaInvalida("pergunta tem de ser o resumo da pergunta que a tela faz ao modelo")
         chave = respostas_guardadas.chave_da_pergunta("compra_parecida", objeto, [[c["chave_compra"], c["objeto"]] for c in lista], versao=pergunta)
-        resposta = {"chave_da_resposta": chave, "resposta_guardada": respostas_guardadas.ler(con, "compra_parecida", [chave], prefeitura=usuario.prefeitura_id).get(chave)}
+        prontas, com_outra = {}, []
+        try:
+            with con.transaction():      # a falha daqui desfaz só isto, e a lista sai: sem a resposta guardada, a tela pergunta ao modelo
+                prontas, com_outra = respostas_guardadas.ler_ou_pegar_a_vez(con, "compra_parecida", [chave], prefeitura=usuario.prefeitura_id)
+        except psycopg.Error as erro:
+            print(para_o_log(f"[compras-para-escolher] resposta guardada: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+        resposta = {"chave_da_resposta": chave, "resposta_guardada": prontas.get(chave), "com_outra_pessoa": bool(com_outra)}
     return {"tipo": tipo, "objeto": objeto, "candidatas": _com_o_cartao(con, usuario.prefeitura_id, lista, tipo, secretaria) if com_o_cartao else lista, **resposta}
 
 

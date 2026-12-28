@@ -9,16 +9,20 @@ O que acontece, em perguntar_uma_vez:
 1- a chave é o resumo de tudo isso (chave_da_pergunta). Só caixa, espaço e o acento que falta se juntam (contato/mesmas_palavras.py). Trocou uma letra da instrução, a chave é outra.
 2- o alcance entra na chave que vai à tabela, e quem o põe é a função do banco, pelo cadastro de quem pede: a tela não tem como ler a resposta de outra prefeitura.
 3- achou e não venceu: devolve sem pagar, e a tela Custo de IA conta. Não achou: pergunta, e guarda só a resposta inteira. A cortada pelo tempo ou pelo teto nunca é guardada.
-4- da resposta só se guardam os campos do assunto, cada um no formato dele. Texto da pessoa não é formato de nenhum, e o CPF sai antes.
+4- duas pessoas com a mesma pergunta ao mesmo tempo pagam uma vez. A segunda lê de novo por até ESPERA_S, até a resposta da primeira chegar, e sem ela pergunta por conta própria.
+5- da resposta só se guardam os campos do assunto, cada um no formato dele. Texto da pessoa não é formato de nenhum, e o CPF sai antes.
+6- a resposta que vale não é trocada por ninguém, e a que vale para todos os órgãos só o programa grava: o pedido que chega em nome de uma pessoa é recusado.
 Saída: a resposta e de onde ela veio (GUARDADA ou MODELO). A tabela é a resposta_guardada_do_modelo (mudança 0055). O usuário da função não apaga linha: a vencida é trocada quando a
 pergunta volta, e a esquecida (esquecer) deixa de valer.
 """
 from __future__ import annotations
 
+import functools
 import json
 import re
 import sys
-from collections.abc import Callable, Mapping, Sequence
+import time
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -33,6 +37,8 @@ TAMANHO_MAXIMO = 4000
 CHAVE = re.compile(r"[0-9a-f]{64}")
 COMPRA, PREFEITURA, TODOS = "só a compra", "a prefeitura toda", "todos os órgãos"
 GUARDADA, MODELO = "guardada", "modelo"
+ESPERA_S, DE_NOVO_S = 2.0, 0.25      # quem faz a pergunta que outra pessoa já está fazendo espera até 2 s pela resposta dela, e lê de novo a cada 0,25 s
+VEZ_S = 20                           # a vez de quem pergunta acaba sozinha no tempo que a página espera: a chamada que caiu não segura ninguém depois disso
 SEM_PAGAR = "resposta_guardada"      # a tarefa da linha de chamada_de_ia que conta as perguntas respondidas sem pagar
 
 
@@ -92,7 +98,7 @@ NA_PORTA: dict[str, Regra] = {
         "igual, parecida ou nenhuma", "o texto do pedido e o objeto da compra", "30 dias", PREFEITURA, (f"{_JUIZ}:SISTEMA_COM_PARECIDA", f"{_JUIZ}:corpo", f"{_JUIZ}:chamar"), 30,
         {"relacao": palavra_de(*_RELACAO)}, _DA_TELA),
     "compra_de_fora": Regra(
-        "as compras publicadas que servem ao pedido, sem a frase do modelo", "o texto do pedido, o documento, a forma, o índice do dia e o programa no ar",
+        "as compras publicadas que servem ao pedido, sem a frase do modelo", "o texto do pedido, o documento, a forma, o índice do dia, o programa no ar e os nomes que não vieram do modelo",
         "1 dia, porque a lista das compras do país é refeita toda noite", PREFEITURA, (f"{_JUIZ}:SISTEMA_DE_FORA", f"{_JUIZ}:corpo", f"{_JUIZ}:chamar"), 1,
         {"compras": compras_publicas, "reserva": compras_publicas, "recusadas_pelo_juiz": compras_publicas, "situacao": palavra_de("encontradas", "nenhuma"), "motivo": texto_publico,
          "regra_da_forma": lambda v: isinstance(v, dict)}, "busca_em_outros_orgaos"),
@@ -175,6 +181,17 @@ def _na_tabela(assunto: str, chave: Any, prefeitura: Any, compra: Any) -> str:
     return chave_da_resposta(chave, *de_quem)
 
 
+def _da_vez(assunto: str, chave: Any, prefeitura: Any, compra: Any) -> str:
+    """A chave da linha que diz que alguém está fazendo esta pergunta agora."""
+    return chave_da_resposta(_na_tabela(assunto, chave, prefeitura, compra), "a vez")
+
+
+def _so_o_programa(assunto: str, prefeitura: Any) -> None:
+    """O que vale para todos os órgãos só o programa grava. O pedido em nome de uma pessoa chega com a prefeitura dela, que o banco lê do cadastro."""
+    if regra(assunto).alcance == TODOS and prefeitura is not None:
+        raise EntradaInvalida(f"{assunto} vale para todos os orgaos, e so o programa grava, nunca o pedido de uma pessoa")
+
+
 def _so_os_campos(assunto: str, resposta: Any) -> dict[str, Any]:
     campos = regra(assunto).campos or {}
     if not isinstance(resposta, dict):
@@ -214,7 +231,8 @@ def contar(con: db.Conexao, assunto: str, quantas: int = 1) -> dict[str, int]:
 
 
 def guardar(con: db.Conexao, assunto: str, respostas: Any, *, prefeitura: int | None = None, compra: int | None = None) -> dict[str, int]:
-    """Guarda as que ainda não existem. A que já está guardada e vale fica como está: quem chegou primeiro responde por todos."""
+    """Guarda as que ainda não existem, e solta a vez de cada uma no mesmo passo. A que já está guardada e vale fica como está: quem chegou primeiro responde por todos."""
+    _so_o_programa(assunto, prefeitura)
     if not isinstance(respostas, dict) or not 1 <= len(respostas) <= MAXIMO_POR_VEZ:
         raise EntradaInvalida(f"respostas tem de ser {{chave: resposta}}, de 1 a {MAXIMO_POR_VEZ}")
     qual, linhas = regra(assunto), []
@@ -229,7 +247,42 @@ def guardar(con: db.Conexao, assunto: str, respostas: Any, *, prefeitura: int | 
             guardadas += con.execute(
                 "INSERT INTO resposta_guardada_do_modelo AS t (chave, resposta) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET resposta = EXCLUDED.resposta, guardada_em = now() "
                 f"WHERE t.guardada_em <= {_LIMITE}", linha).rowcount
+        soltar(con, assunto, list(respostas), prefeitura=prefeitura, compra=compra)
     return {"guardadas": guardadas}
+
+
+def pegar_a_vez(con: db.Conexao, chaves: list[str], quem: str, segundos: float) -> set[str]:
+    """As perguntas que esta chamada pode fazer ao modelo. A que outra chamada já está fazendo não vem, até ela soltar ou o prazo dela acabar: a mesma pergunta não se paga duas vezes."""
+    return {l["chave"] for l in con.execute(
+        "INSERT INTO resposta_guardada_do_modelo AS t (chave, resposta) SELECT c, jsonb_build_object('quem', %s::text, 'ate', extract(epoch FROM now()) + %s) FROM unnest(%s::text[]) AS c "
+        "ORDER BY c ON CONFLICT (chave) DO UPDATE SET resposta = EXCLUDED.resposta, guardada_em = now() WHERE (t.resposta->>'ate')::float8 < extract(epoch FROM now()) RETURNING chave",
+        (quem, segundos, chaves)).fetchall()} if chaves else set()
+
+
+def soltar_a_vez(con: db.Conexao, quem: str, chaves: list[str]) -> int:
+    # as linhas são presas na mesma ordem de pegar_a_vez: quem solta e quem relê ao mesmo tempo não se travam
+    return con.execute("UPDATE resposta_guardada_do_modelo SET resposta = jsonb_build_object('quem', '', 'ate', 0) WHERE chave IN (SELECT chave FROM resposta_guardada_do_modelo "
+                       "WHERE chave = ANY(%s) AND resposta->>'quem' = %s ORDER BY chave FOR UPDATE)", (chaves, quem)).rowcount
+
+
+def ler_ou_pegar_a_vez(con: db.Conexao, assunto: str, chaves: Any, *, prefeitura: int | None = None, compra: int | None = None) -> tuple[dict[str, dict], list[str]]:
+    """As guardadas, e as chaves que outra pessoa está perguntando agora. As que faltam nas duas ficam com quem chama por VEZ_S, e a mesma pergunta feita nesse tempo espera por elas."""
+    prontas = ler(con, assunto, chaves, prefeitura=prefeitura, compra=compra)
+    if regra(assunto).alcance == TODOS and prefeitura is not None:       # a pessoa lê o que vale para todos, e não grava nem a vez
+        return prontas, []
+    vezes = {_da_vez(assunto, c, prefeitura, compra): c for c in chaves if c not in prontas}
+    minhas = pegar_a_vez(con, list(vezes), assunto, VEZ_S)
+    if minhas:                   # a resposta da outra pessoa pode ter chegado entre a leitura e a vez que ela soltou
+        prontas.update(ler(con, assunto, [vezes[vez] for vez in minhas], prefeitura=prefeitura, compra=compra))
+    return prontas, [c for vez, c in vezes.items() if vez not in minhas]
+
+
+def soltar(con: db.Conexao, assunto: str, chaves: Any, *, prefeitura: int | None = None, compra: int | None = None) -> dict[str, int]:
+    """A pergunta acabou, com resposta ou sem: a próxima pessoa não espera por ela."""
+    _so_o_programa(assunto, prefeitura)
+    if not isinstance(chaves, list) or not 1 <= len(chaves) <= MAXIMO_POR_VEZ:
+        raise EntradaInvalida(f"chaves tem de ser uma lista de 1 a {MAXIMO_POR_VEZ} resumos")
+    return {"soltas": soltar_a_vez(con, assunto, [_da_vez(assunto, c, prefeitura, compra) for c in chaves])}
 
 
 def esquecer(con: db.Conexao, assunto: str) -> dict[str, int]:
@@ -249,8 +302,9 @@ class Resposta:
 class PelaFuncaoDoBanco:
     """A tabela para quem não está dentro do banco. A falha nunca derruba a página: sem ler, pergunta ao modelo, e sem guardar, a próxima pergunta paga."""
 
-    def __init__(self, chamar: Callable[[str, dict], Any], usuario_id: int | None = None, disparar: Callable[[str, dict], Any] | None = None) -> None:
-        self._chamar, self._disparar, self._quem = chamar, disparar or chamar, {} if usuario_id is None else {"usuario_id": usuario_id}
+    def __init__(self, chamar: Callable[[str, dict], Any], usuario_id: int | None = None, disparar: Callable[[str, dict], Any] | None = None, espera: bool = True) -> None:
+        """`espera` é falso para quem não guarda nada, como a bancada, e para o leitor da noite, que anda sozinho. Com ela, `chamar` aceita leitura_s."""
+        self._chamar, self._disparar, self._quem, self.espera = chamar, disparar or chamar, {} if usuario_id is None else {"usuario_id": usuario_id}, espera
 
     def _sem_derrubar(self, op: str, pedir: Callable[[str, dict], Any], argumentos: dict) -> Any:
         try:
@@ -259,11 +313,17 @@ class PelaFuncaoDoBanco:
             print(para_o_log(f"[respostas-guardadas] {op}: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
             return None
 
-    def ler(self, assunto: str, chaves: Sequence[str]) -> dict[str, dict]:
-        return (self._sem_derrubar("respostas_guardadas.ler", self._chamar, {"assunto": assunto, "chaves": list(chaves)}) or {}).get("respostas") or {}
+    def ler(self, assunto: str, chaves: Sequence[str], ate_s: float | None = None) -> tuple[dict[str, dict], list[str]]:
+        """As guardadas, e as chaves que outra pessoa está perguntando agora. `ate_s` é quanto a releitura de quem espera pode levar: o banco lento também não prende ninguém."""
+        chamar = self._chamar if ate_s is None else functools.partial(self._chamar, leitura_s=ate_s)
+        r = self._sem_derrubar("respostas_guardadas.ler", chamar, {"assunto": assunto, "chaves": list(chaves)}) or {}
+        return r.get("respostas") or {}, r.get("com_outra_pessoa") or []
 
     def guardar(self, assunto: str, respostas: Mapping[str, dict]) -> None:
         self._sem_derrubar("respostas_guardadas.guardar", self._disparar, {"assunto": assunto, "respostas": dict(respostas)})
+
+    def soltar(self, assunto: str, chaves: Sequence[str]) -> None:
+        self._sem_derrubar("respostas_guardadas.soltar", self._disparar, {"assunto": assunto, "chaves": list(chaves)})
 
     def contar(self, assunto: str) -> None:
         """A resposta que a função dos outros órgãos já tinha no arquivo da nuvem: ela não fala com o banco das compras, e quem conta é a tela que a recebeu."""
@@ -273,12 +333,27 @@ class PelaFuncaoDoBanco:
 class NoDeposito:
     """O arquivo da nuvem que some em 1 dia (contato/deposito_de_um_dia.py), para a função dos outros órgãos, que não fala com o banco das compras."""
 
+    espera = True
+
     def __init__(self, deposito: Any, prefeitura: str) -> None:
         self._deposito, self._prefeitura = deposito, prefeitura
 
-    def ler(self, assunto: str, chaves: Sequence[str]) -> dict[str, dict]:
-        achadas = {c: self._deposito.resposta(_na_tabela(assunto, c, self._prefeitura, None)) for c in chaves}
-        return {c: r for c, r in achadas.items() if r is not None}
+    def ler(self, assunto: str, chaves: Sequence[str], _ate_s: float | None = None) -> tuple[dict[str, dict], list[str]]:
+        """As guardadas, e as chaves que outra pessoa está perguntando agora."""
+        achadas, com_outra = {}, []
+        for c in chaves:
+            onde = _na_tabela(assunto, c, self._prefeitura, None)
+            r = self._deposito.resposta(onde)
+            if r is None and self._deposito.pegar_a_vez_da_resposta(_da_vez(assunto, c, self._prefeitura, None), VEZ_S):
+                r = self._deposito.resposta(onde)      # a da outra pessoa pode ter chegado entre a leitura e a vez que ela soltou
+            elif r is None:
+                com_outra.append(c)
+            achadas.update({} if r is None else {c: r})
+        return achadas, com_outra
+
+    def soltar(self, assunto: str, chaves: Sequence[str]) -> None:
+        for chave in chaves:
+            self._deposito.soltar_a_vez_da_resposta(_da_vez(assunto, chave, self._prefeitura, None))
 
     def guardar(self, assunto: str, respostas: Mapping[str, dict]) -> None:
         for chave, resposta in respostas.items():
@@ -286,17 +361,43 @@ class NoDeposito:
                 self._deposito.guardar_resposta(_na_tabela(assunto, chave, self._prefeitura, None), _so_os_campos(assunto, resposta))
             except EntradaInvalida as erro:      # a busca já tem a resposta na mão, e não cai por não a guardar
                 print(para_o_log(f"[respostas-guardadas] {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+        self.soltar(assunto, list(respostas))
+
+
+def _as_que_servem(assunto: str, novas: Mapping[str, Resposta]) -> dict[str, dict[str, Any]]:
+    """Das respostas do modelo, as inteiras e no formato do assunto. A outra serve a quem perguntou, e não se guarda."""
+    servem = {}
+    for chave, r in novas.items():
+        try:
+            servem.update({chave: _so_os_campos(assunto, r.dados)} if r.inteira else {})
+        except EntradaInvalida as erro:
+            print(para_o_log(f"[respostas-guardadas] {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+    return servem
 
 
 def perguntar_uma_vez(assunto: str, chaves: Sequence[str], perguntar: Callable[[list[str]], Mapping[str, Resposta]], guarda: Any,
-                      lidas: Mapping[str, dict] | None = None) -> dict[str, tuple[dict[str, Any], str]]:
+                      lidas: Mapping[str, dict] | None = None, com_outra: Collection[str] = (), espera_s: float | None = None) -> dict[str, tuple[dict[str, Any], str]]:
     """{chave: (resposta, GUARDADA ou MODELO)}. `perguntar` recebe só as chaves sem resposta. `guarda` lê e guarda (as duas classes acima), ou é None quando não se sabe de quem é a
-    pergunta. `lidas` são as que já vieram do banco noutra chamada, e com elas a porta não lê de novo."""
+    pergunta. `lidas` são as que já vieram do banco noutra chamada, e `com_outra` as que outra pessoa estava perguntando nessa hora: com elas a porta não lê de novo. A que está com outra
+    pessoa é esperada por `espera_s` (ESPERA_S sem ele), e a que não chega nesse tempo vai junto com as outras em `perguntar`."""
     regra(assunto)
-    prontas = dict(lidas) if lidas is not None else guarda.ler(assunto, chaves) if guarda is not None else {}
+    prontas, fim = dict(lidas or {}), time.monotonic() + (ESPERA_S if espera_s is None else espera_s)
+    if lidas is None and guarda is not None:
+        prontas, com_outra = guarda.ler(assunto, chaves)
+    while com_outra and guarda is not None and guarda.espera and time.monotonic() < fim:
+        chegaram, com_outra = guarda.ler(assunto, list(com_outra), max(DE_NOVO_S, fim - time.monotonic()))
+        prontas.update(chegaram)
+        if com_outra:
+            time.sleep(DE_NOVO_S)
     faltam = [c for c in dict.fromkeys(chaves) if c not in prontas]
-    novas = dict(perguntar(faltam)) if faltam else {}
-    inteiras = {c: r.dados for c, r in novas.items() if r.inteira}
-    if inteiras and guarda is not None:
-        guarda.guardar(assunto, inteiras)
+    servem: dict[str, dict[str, Any]] = {}
+    try:
+        novas = dict(perguntar(faltam)) if faltam else {}
+        servem = _as_que_servem(assunto, novas)
+        if servem and guarda is not None:
+            guarda.guardar(assunto, servem)
+    finally:                     # a que caiu ou veio cortada solta a vez: quem espera por ela pergunta na hora
+        sem_resposta = [c for c in faltam if c not in servem and c not in com_outra]
+        if sem_resposta and guarda is not None:
+            guarda.soltar(assunto, sem_resposta)
     return {**{c: (r, GUARDADA) for c, r in prontas.items()}, **{c: (r.dados, MODELO) for c, r in novas.items()}}

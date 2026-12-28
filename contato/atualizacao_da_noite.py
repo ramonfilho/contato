@@ -332,7 +332,7 @@ def _aviso_das_edicoes_sem_leitura(faltam: dict[int, str], textos: dict) -> str:
 def classifica_e_grava(pedir: Pedir, novas: list[dict], chave: str, modo: str, **kwargs) -> tuple[dict, dict | None, list[dict]]:
     """O caminho de toda decisão nova depois da regra: a classificação e a gravação. Devolve o relatório de cada uma e as linhas que foram
     ao banco. A prova com gravação (contato/prova_do_par.py --grava) passa por aqui, para provar o mesmo código da noite."""
-    c = classificador.classifica(novas, chave, TETO_DE_DECISOES_DO_PAR, modo=modo, **{"guarda": PelaFuncaoDoBanco(pedir), **kwargs})
+    c = classificador.classifica(novas, chave, TETO_DE_DECISOES_DO_PAR, modo=modo, **{"guarda": PelaFuncaoDoBanco(pedir, espera=False), **kwargs})
     classificacao = {"modo": modo, **{k: c[k] for k in ("pela_regra", "lidas_pelo_par", "chamadas", "classificadas",
                                                         "sem_classe", "aguardando", "motivos", "custo_usd")}}
     linhas = da.para_gravar(c["linhas"])

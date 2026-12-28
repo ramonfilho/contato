@@ -110,7 +110,7 @@ def test_o_modelo_que_muda_de_ideia_responde_uma_vez_so_as_mesmas_palavras(con):
     listas, vez = [[A, B]], itertools.count()
     respostas = [{"escolha": A}, {"escolha": None, "parecida": B}, {"escolha": None}]
     banco = _banco(con, listas)
-    guarda = type("Guarda", (), {"guardar": lambda _, assunto, r: respostas_guardadas.guardar(con, assunto, r, prefeitura=1)})()
+    guarda = type("Guarda", (), {"guardar": lambda _, assunto, r: respostas_guardadas.guardar(con, assunto, r, prefeitura=1), "soltar": lambda *_: None})()
     busca = lambda f: pagina.listar(banco, 1, tipo="edital", objeto=f, vetor=lambda _: (None, {}), julgar=lambda o, c: respostas[next(vez) % 3], guarda=guarda)  # noqa: E731
     vistas = [busca(f) for f in FORMAS]
     assert next(vez) == 1 and {(v["sugerida"], v["modelo_disse"], tuple(c["chave_compra"] for c in v["compras"])) for v in vistas} == {(A, "escolheu", (A, B))}
@@ -123,7 +123,7 @@ def test_a_falha_do_modelo_nao_fica_guardada(con):
     def caiu(_o, _c):
         raise juiz.ErroDoJuiz("fora do ar")
     guardadas = []
-    r = pagina.listar(_banco(con, [[A]]), 1, tipo="edital", objeto="oxigênio", vetor=None, julgar=caiu, guarda=type("G", (), {"guardar": lambda *a: guardadas.append(a)})())
+    r = pagina.listar(_banco(con, [[A]]), 1, tipo="edital", objeto="oxigênio", vetor=None, julgar=caiu, guarda=type("G", (), {"guardar": lambda *a: guardadas.append(a), "soltar": lambda *_: None})())
     assert r["modelo_disse"] == "falhou" and guardadas == []
 
 
@@ -166,6 +166,9 @@ class _Deposito:
     def guardar_resposta(self, nome, resposta):
         self.guardadas[nome] = resposta
 
+    pegar_a_vez_da_resposta = staticmethod(lambda vez, segundos: True)
+    soltar_a_vez_da_resposta = staticmethod(lambda vez: None)
+
 
 def test_as_compras_de_outros_orgaos_sao_as_mesmas_para_as_mesmas_palavras(monkeypatch):
     buscas, deposito, situacao = [], _Deposito(), ["encontradas"]
@@ -173,7 +176,7 @@ def test_as_compras_de_outros_orgaos_sao_as_mesmas_para_as_mesmas_palavras(monke
         "situacao": situacao[0], "compras": [{"chave": str(len(buscas))}], "custo_do_modelo_usd": 0.01})
     monkeypatch.setattr(entrega, "PROCURA_PADRAO", None)
     pede = lambda **e: entrega.sugerir_ou_repetir({"op": entrega.OP_SUGERIR, "prefeitura": "contagem", **e}, e.get("documento", "edital"), deposito)  # noqa: E731
-    vistas = [pede(objeto=f, nomes=[f"nome {n}"]) for n, f in enumerate(FORMAS)]          # os nomes mudam a cada vez, e a resposta não
+    vistas = [pede(objeto=f, nomes=[f"nome {n}"], nomes_do_modelo=True) for n, f in enumerate(FORMAS)]          # os nomes mudam a cada vez, e a resposta não
     assert len(buscas) == 1 and all(v["compras"] == [{"chave": "1"}] for v in vistas) and vistas[1]["de_onde"] == "resposta_guardada"
     for outro in ({"documento": "estudo_tecnico"}, {"forma": "dispensa"}, {"prova": True}):
         pede(objeto=FORMAS[0], **outro)

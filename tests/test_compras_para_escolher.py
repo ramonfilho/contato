@@ -902,9 +902,15 @@ def test_os_nomes_da_coisa_sao_pedidos_junto_da_busca_de_contagem(compras, com_o
     monkeypatch.setattr(site.fonte, "tres_compras", lambda *a, **k: _espera_as(site, juiz.VOTOS_DOS_NOMES) and listar(*a, **k))      # a busca de Contagem demora mais que eles
     endereco = f"processo={processo}&tipo={TR}"
     corpo = (site.so_abrir(endereco + "&lista=1") if caminho == "no_clique" else site.abrir(endereco))["body"]
-    assert 'name="nomes" value="café em pó|café torrado||gêneros alimentícios"' in corpo and "custo_dos_nomes_usd" in capsys.readouterr().out
+    assert _escondidos(corpo, "de_fora")["nomes"] and "custo_dos_nomes_usd" in capsys.readouterr().out
     site.enviar(corpo, acao="de_fora", pedaco="1")
-    assert site.pedidos[-1][1] == {"op": "edital_de_fora.sugerir", "objeto": "aquisição de café", "documento": TR, "prefeitura": "contagem", **OS_NOMES} and len(site.perguntas) == juiz.VOTOS_DOS_NOMES
+    sem_nomes = {"op": "edital_de_fora.sugerir", "objeto": "aquisição de café", "documento": TR, "prefeitura": "contagem"}
+    assert site.pedidos[-1][1] == {**sem_nomes, **OS_NOMES, "nomes_do_modelo": True} and len(site.perguntas) == juiz.VOTOS_DOS_NOMES
+    # o campo trocado à mão, e os nomes que o modelo disse para outro pedido, não guiam a busca que os colegas recebem guardada
+    cadeira = json.loads(tratar(site.fonte, "/compras-parecidas", "POST", {**_escondidos(corpo, "de_fora"), "acao": "nomes", "texto": "cadeira gamer"}, site.sessao)["body"])["nomes"]
+    for trocado in ("cadeira gamer||cadeira", cadeira, _escondidos(corpo, "de_fora")["nomes"] + "x"):
+        site.enviar(corpo, acao="de_fora", pedaco="1", nomes=trocado)
+        assert trocado and site.pedidos[-1][1] == sem_nomes
 
 
 def test_a_pagina_nao_espera_os_nomes_que_nao_chegaram(compras, com_os_nomes, processo):
@@ -923,10 +929,13 @@ def test_a_pagina_sem_busca_pede_os_nomes_antes_do_clique(compras, com_os_nomes,
     assert 'data-de-fora="clique"' in feita and 'name="nomes" value=""' in feita and site.perguntas == []
     com_banco, site.fonte = site.fonte, tela.Fonte(lambda *a, **k: pytest.fail("os nomes não passam pelo banco"))
     r = tratar(site.fonte, "/compras-parecidas", "POST", {**_escondidos(feita, "de_fora"), "acao": "nomes"}, site.sessao)
-    assert json.loads(r["body"]) == {"nomes": "café em pó|café torrado||gêneros alimentícios"} and not any("529" in p for p in site.perguntas)
+    assinados = json.loads(r["body"])["nomes"]
+    assert assinados and not any("529" in p for p in site.perguntas)
     curto = tratar(site.fonte, "/compras-parecidas", "POST", {**_escondidos(feita, "de_fora"), "acao": "nomes", "texto": "x"}, site.sessao)
     assert json.loads(curto["body"]) == {"nomes": ""}
     site.fonte = com_banco
+    site.enviar(feita, acao="de_fora", pedaco="1", nomes=assinados)                # o CPF que saiu do texto não atrapalha: os nomes são deste pedido
+    assert {k: site.pedidos[-1][1].get(k) for k in (*OS_NOMES, "nomes_do_modelo")} == {**OS_NOMES, "nomes_do_modelo": True}
 
 
 def _escondidos(corpo, acao):
@@ -944,8 +953,7 @@ def test_a_funcao_de_antes_que_nao_conhece_os_nomes_e_chamada_sem_eles():
     achadas = pagina.buscar_de_fora("café", "f", TR, None, invocar, nomes=OS_NOMES)
     assert achadas["situacao"] == "encontradas" and [set(p) for p in pedidos] == [{"op", "objeto", "documento", "nomes", "comum"}, {"op", "objeto", "documento"}]
     assert pagina.buscar_de_fora("café", "f", TR, None, lambda *a, **k: {"ok": False, "erro": "x"})["situacao"] == "falhou"
-    assert pagina._nomes_do_campo("a||") == {"nomes": ["a"], "comum": None} and pagina._nomes_do_campo("") is pagina._nomes_do_campo(" | ||x") is None
-    assert pagina._nomes_do_campo("|".join("abcde") + "||" + "y" * 300) == {"nomes": ["a", "b", "c"], "comum": "y" * juiz.TAMANHO_DO_NOME}
+    assert pagina._nomes_do_campo("s", "café", "") is pagina._nomes_do_campo("s", "café", "café em pó||") is None and pagina._nomes_no_campo("s", "café", None) == ""
 
 
 def test_quem_ja_escolheu_ve_o_documento_da_escolhida_e_a_marca_nao_anda_sozinha(con, compras, site, usuarios, processo):

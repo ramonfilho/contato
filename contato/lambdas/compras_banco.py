@@ -277,7 +277,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
 OPERACOES += ("recusas_do_portal.ler", "recusas_do_portal.guardar", "recusas_do_portal.lista")
 OPERACOES += ("base_de_precos.gravar", "base_de_precos.contar_palavras")  # a base da pesquisa de preços (contato/precos_no_banco.py)
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
-OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar", "respostas_guardadas.contar", "respostas_guardadas.esquecer")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
+OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar", "respostas_guardadas.contar", "respostas_guardadas.soltar", "respostas_guardadas.esquecer")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
@@ -1325,16 +1325,22 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op.startswith("compras_para_escolher."):
         return compras_para_escolher_executar(con, op, argumentos)
     if op.startswith("respostas_guardadas."):
-        campo = {"ler": {"chaves"}, "guardar": {"respostas"}, "contar": set(), "esquecer": set()}[op.partition(".")[2]]
-        if set(argumentos) - {"usuario_id"} != {"assunto", *campo}:
-            raise EventoInvalido(f"{op} recebe assunto, {' e '.join([*campo, 'usuario_id'])}")
+        campo = {"ler": {"chaves"}, "guardar": {"respostas"}, "soltar": {"chaves"}, "contar": set(), "esquecer": set()}[op.partition(".")[2]]
+        de_uma_pessoa = set() if op.endswith(".esquecer") else {"usuario_id"}      # esquecer vale para todas as prefeituras: só o programa, nunca uma pessoa
+        if set(argumentos) - de_uma_pessoa != {"assunto", *campo}:
+            raise EventoInvalido(f"{op} recebe {', '.join(['assunto', *campo, *de_uma_pessoa])}")
         try:
             if not campo:
                 return (respostas_guardadas.contar if op.endswith(".contar") else respostas_guardadas.esquecer)(con, argumentos["assunto"])
             quem = acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1)) if "usuario_id" in argumentos else None
+            if quem is None and "usuario_id" in argumentos:      # quem não existe ou está bloqueado não passa por programa
+                raise EventoInvalido("nenhum usuario que possa usar o sistema tem este usuario_id")
             de_quem = {"prefeitura": quem.prefeitura_id if quem else None}      # a prefeitura sai do cadastro de quem pede, e nunca do que a tela manda
-            if campo == {"chaves"}:
-                return {"respostas": respostas_guardadas.ler(con, argumentos["assunto"], argumentos["chaves"], **de_quem)}
+            if op.endswith(".ler"):
+                prontas, com_outra = respostas_guardadas.ler_ou_pegar_a_vez(con, argumentos["assunto"], argumentos["chaves"], **de_quem)
+                return {"respostas": prontas, "com_outra_pessoa": com_outra}
+            if op.endswith(".soltar"):
+                return respostas_guardadas.soltar(con, argumentos["assunto"], argumentos["chaves"], **de_quem)
             return respostas_guardadas.guardar(con, argumentos["assunto"], argumentos["respostas"], **de_quem)
         except respostas_guardadas.EntradaInvalida as erro:
             raise EventoInvalido(str(erro)) from None

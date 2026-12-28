@@ -97,7 +97,7 @@ OP_TEXTO = "edital_de_fora.texto"
 OP_ADIANTAR = "edital_de_fora.adiantar"
 OP_CONFERIDAS = "edital_de_fora.conferidas"
 OP_CONTRATOS = "contratos_de_fora.da_empresa"
-CAMPOS = {OP_SUGERIR: {"objeto", "forma", "documento", "prova", "nomes", "comum", "prefeitura"}, OP_TEXTO: {"chave", "documento", "objeto"},
+CAMPOS = {OP_SUGERIR: {"objeto", "forma", "documento", "prova", "nomes", "comum", "nomes_do_modelo", "prefeitura"}, OP_TEXTO: {"chave", "documento", "objeto"},
           OP_ADIANTAR: {"chaves", "reserva", "documento", "objetos", "forma", "com_a_forma", "iguais"}, OP_CONFERIDAS: {"chaves", "documento", "forma", "com_a_forma", "cartoes"},
           OP_CONTRATOS: {"cnpj", "orgaos", "ibge"}}
 OP_NA_CAPTACAO = "contratos.da_empresa_em_outros_orgaos"
@@ -647,9 +647,9 @@ def _os_nomes(nomes: Any, comum: Any) -> list[str] | None:
 def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any = False, nomes: Any = None, comum: Any = None, *, buscar: Buscar | None = None,
             procurar: Procurar | None = None, julgar: Callable[[str, list[dict[str, Any]]], dict[str, Any]] | None = None, nomear: Callable[[str], dict[str, Any]] | None = None,
             regra: Callable[[], dict[str, Any]] = ler_regra, relogio: Callable[[], float] = time.perf_counter,
-            ja_vistos: Callable[[list[str], str, Callable[[str, str | None], bool]], dict[str, bool]] | None = None) -> dict[str, Any]:
+            ja_vistos: Callable[[list[str], str, Callable[[str, str | None], bool]], dict[str, bool]] | None = None, comecou: float | None = None) -> dict[str, Any]:
     """Até 3 compras de outros órgãos e até 12 de reserva: as que o juiz disse serem a mesma coisa do pedido, depois as parecidas e, se elas não completam as 3,
-    as seguintes da busca. Sem os `nomes`, a função os pergunta ao modelo antes de procurar, e isso soma perto de 1 segundo."""
+    as seguintes da busca. Sem os `nomes`, a função os pergunta ao modelo antes de procurar, e isso soma perto de 1 segundo. `comecou` é a hora em que o pedido chegou, no `relogio`: o prazo conta dela, também quando ele esperou antes."""
     if not isinstance(objeto, str) or not TAMANHO_DO_OBJETO[0] <= len(objeto.strip()) <= TAMANHO_DO_OBJETO[1]:
         raise EntradaInvalida("objeto tem de ser um texto de {} a {} caracteres".format(*TAMANHO_DO_OBJETO))
     _confere_a_forma(forma)
@@ -658,7 +658,8 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
         raise EntradaInvalida("prova tem de ser verdadeiro ou falso")
     ditos: dict[str, Any] = {"nomes": _os_nomes(nomes, comum), "comum": comum, "custo_usd": 0.0}
     objeto = texto_sem_cpf(objeto.strip())
-    inicio = relogio()
+    t = relogio()
+    inicio = t if comecou is None else comecou
     tempos: dict[str, float] = {}
     if ditos["nomes"] is None:
         try:
@@ -666,7 +667,7 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
         except juiz.ErroDoJuiz as erro:      # sem os nomes, a busca é a do pedido
             print(para_o_log(f"[edital-de-fora] sem os nomes da coisa: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
             ditos = {"nomes": [], "comum": None, "custo_usd": 0.0}
-        tempos["nomes"] = (relogio() - inicio) * 1000
+        tempos["nomes"] = (relogio() - t) * 1000
     limpos, o_comum = [texto_sem_cpf(n) for n in ditos["nomes"]], texto_sem_cpf(ditos["comum"] or "") or None
     r: dict[str, Any] = {"situacao": "nenhuma", "compras": [], "juiz": None, "custo_do_modelo_usd": ditos["custo_usd"], "nomes": limpos, "comum": o_comum}
 
@@ -723,19 +724,23 @@ def _codigo_no_ar() -> str:
 
 
 def sugerir_ou_repetir(evento: dict[str, Any], documento: Any, deposito: Any) -> dict[str, Any]:
-    """As compras de outros órgãos que as mesmas palavras já deram, com o mesmo documento, a mesma forma, o mesmo índice do dia e o mesmo código, ou uma busca nova. Os nomes que
-    a página manda não contam, porque o modelo diz outros a cada vez. Só o que achou, ou o "nenhuma", fica guardado: a falha é tentada de novo."""
-    objeto, nome, prefeitura = evento.get("objeto"), "", evento.get("prefeitura")
+    """As compras de outros órgãos que as mesmas palavras já deram, com o mesmo documento, a mesma forma, o mesmo índice do dia e o mesmo código, ou uma busca nova. Os nomes que o modelo
+    disse para o pedido (`nomes_do_modelo`, que a tela só manda depois de conferir a assinatura) não contam, porque ele diz outros a cada vez. Os outros nomes são parte da pergunta e
+    entram na chave: a busca guiada por "cadeira gamer" não responde ao colega que pediu papel A4. Só o que achou, ou o "nenhuma", fica guardado: a falha é tentada de novo."""
+    objeto, nome, prefeitura, comecou = evento.get("objeto"), "", evento.get("prefeitura"), time.perf_counter()
     if deposito is not None and isinstance(objeto, str) and isinstance(prefeitura, str) and prefeitura and evento.get("prova", False) is False:
         try:
             indice = _indice_do_arquivo().pasta if PROCURA_PADRAO is procura_no_arquivo else time.strftime("%Y-%m-%d")
-            nome = respostas_guardadas.chave_da_pergunta("compra_de_fora", objeto, [indice, documento, evento.get("forma")],
+            nomes = None if evento.get("nomes_do_modelo") is True else _os_nomes(evento.get("nomes"), evento.get("comum"))
+            com_os_nomes = [] if nomes is None else [[texto_sem_cpf(n) for n in nomes], texto_sem_cpf(evento.get("comum") or "")]
+            nome = respostas_guardadas.chave_da_pergunta("compra_de_fora", objeto, [indice, documento, evento.get("forma"), *com_os_nomes],
                                                          versao=respostas_guardadas.versao_da_pergunta(juiz.SISTEMA_DE_FORA, juiz.MODELO, _codigo_no_ar()))
         except Exception as erro:  # noqa: BLE001 - sem o índice, a busca de verdade diz o motivo
             print(para_o_log(f"[edital-de-fora] resposta guardada: {type(erro).__name__}"), file=sys.stderr, flush=True)
 
     def perguntar(_: list[str]) -> dict[str, Any]:
-        r = sugerir(objeto, evento.get("forma"), documento, evento.get("prova", False), evento.get("nomes"), evento.get("comum"), ja_vistos=deposito.vistos if deposito is not None else None)
+        r = sugerir(objeto, evento.get("forma"), documento, evento.get("prova", False), evento.get("nomes"), evento.get("comum"), ja_vistos=deposito.vistos if deposito is not None else None,
+                    comecou=comecou)
         votou = "juiz" not in r or len(r["juiz"].get("votos") or range(juiz.BASTAM)) >= juiz.BASTAM
         return {nome: respostas_guardadas.Resposta(r, r["situacao"] in ("encontradas", "nenhuma") and votou)}
     guarda = respostas_guardadas.NoDeposito(deposito, prefeitura) if nome else None

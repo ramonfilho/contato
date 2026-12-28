@@ -341,7 +341,7 @@ class Fonte:
     def respostas_guardadas(self, usuario_id: int) -> Any:
         """A porta das respostas que o modelo já deu à prefeitura desta pessoa (contato/respostas_guardadas.py). Guardar não faz a página esperar: sem quem dispare, nada se guarda."""
         from contato.respostas_guardadas import PelaFuncaoDoBanco
-        return PelaFuncaoDoBanco(self._chamar, usuario_id, self._disparar or (lambda *_: None))
+        return PelaFuncaoDoBanco(self._chamar, usuario_id, self._disparar or (lambda *_: None), espera=self._disparar is not None)
 
     def registrar(self, linha: dict) -> None:
         """Manda gravar uma linha do registro de acesso, sem a página esperar. A falha não derruba a página de ninguém: ela aparece no log, e a nuvem repete sozinha

@@ -72,3 +72,10 @@ def test_quem_esta_na_porta_passa_mesmo_por_ela():
             if isinstance(n, ast.Call) and any(getattr(f, "attr", getattr(f, "id", "")) == "perguntar_uma_vez" for f in (n.func, *n.args)):
                 chamadas |= {x.value for x in n.args if isinstance(x, ast.Constant)}
     assert chamadas == set(porta.NA_PORTA)
+
+
+def test_so_a_porta_grava_na_tabela_das_respostas():
+    """Quem grava por fora troca a resposta que vale para todas as prefeituras. A tabela só recebe INSERT e UPDATE de contato/respostas_guardadas.py, que não troca a que vale."""
+    grava = re.compile(r"(?i)(insert\s+into|update|delete\s+from|truncate)\s+(only\s+)?resposta_guardada_do_modelo\b")
+    por_fora = [str(a.relative_to(RAIZ)) for pasta in ("contato", "scripts", "carga_mapa") for a in sorted((RAIZ / pasta).rglob("*.py")) if grava.search(a.read_text(encoding="utf-8"))]
+    assert por_fora == ["contato/respostas_guardadas.py"], "use guardar, de contato/respostas_guardadas.py, com o assunto em NA_PORTA"
