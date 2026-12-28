@@ -23,16 +23,16 @@ DOCUMENTOS = {"estudo-tecnico": ("pedido", "estudo_tecnico"), "enviado": ("estud
 GERAIS = ("/", "/compras", "/pedido", "/busca?q=papel", "/fornecedores", "/usuarios", "/plano-anual", "/custo-ia", "/esqueci-a-senha", "/nao-existe")
 # as três frases que o Ramon proibiu, e as da mesma família, que vão para a lista dele
 REGRAS = (
-    ("frase proibida", AVISO, re.compile(r"tente de novo|tente novamente|tentar outra vez", re.I)),
-    ("frase parecida com a proibida", LISTA, re.compile(r"tentar de novo|tentar novamente|tente outra vez|tente mais tarde", re.I)),
+    ("frase proibida", AVISO, re.compile(r"tente de novo|tente novamente|tentar outra vez", re.IGNORECASE)),
+    ("frase parecida com a proibida", LISTA, re.compile(r"tentar de novo|tentar novamente|tente outra vez|tente mais tarde", re.IGNORECASE)),
     ("palavra de sistema", AVISO, re.compile(r"\b(log-?in|log-?out|tokens?|cookies?|back-?end|front-?end|api|time-?out|caches?|null|none|undefined|nan|traceback|exception|https?|json|sql|query|slug|payload|"
-                                             r"requests?|deploy|bugs?|uploads?|downloads?|templates?|prompts?|llm|embeddings?|hash|strings?|array|lambda|debug|admin|default|endpoint|scripts?|banco de dados|id)\b", re.I)),
+                                             r"requests?|deploy|bugs?|uploads?|downloads?|templates?|prompts?|llm|embeddings?|hash|strings?|array|lambda|debug|admin|default|endpoint|scripts?|banco de dados|id)\b", re.IGNORECASE)),
     ("pedaço de código na tela", IMPEDE, re.compile(r"\b[a-zà-ú]+_[a-zà-ú_]+\b|\$?\{[a-z_. ]+\}|%\([a-z]+\)s|&(?:nbsp|amp|lt|gt|quot|#\d+);|</?(?:br|b|p|div|span|strong|a)\b[^>]*>")),
     ("travessão", AVISO, re.compile("\u2014")),
     ("traço médio", LISTA, re.compile("\u2013")),
     ("data fora do formato do Brasil", AVISO, re.compile(r"\b(?:19|20)\d{2}[-/](?:0\d|1[0-2])[-/][0-3]\d\b|(?<![\d/.])\d{1,2}/\d{1,2}/\d{2}(?![\d/])|(?<![\d/.])\d{1,2}/(?:1[3-9]|[2-9]\d)/(?:19|20)\d{2}\b|"
                                                          r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2}(?:,|\b)|\b\d{1,2}:\d{2} ?[AP]M\b")))
-ENDERECO = re.compile(r"https?://\S+|\b[\w.-]+@[\w.-]+\b|\b[\w-]+(?:\.[\w-]+)*\.(?:gov|com|org)(?:\.br)?\S*", re.I)      # endereço e e-mail não são palavra de sistema
+ENDERECO = re.compile(r"https?://\S+|\b[\w.-]+@[\w.-]+\b|\b[\w-]+(?:\.[\w-]+)*\.(?:gov|com|org)(?:\.br)?\S*", re.IGNORECASE)      # endereço e e-mail não são palavra de sistema
 LE = r"""() => {
   const limpo = t => (t || '').replace(/\s+/g, ' ').trim(), visto = e => { const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2 && e.checkVisibility({ visibilityProperty: true }); };
   const textos = new Set([limpo(document.title)]), anda = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -136,7 +136,7 @@ def roda(a) -> int:
         for regra, gravidade, trecho in do_texto(texto):
             if regra in ("frase proibida", "frase parecida com a proibida", "travessão"):
                 juntos[(regra, gravidade, trecho)]["código"].add(f"{arquivo}:{linha}")
-    no_codigo = [f"{regra} em {sorted(onde['código'])[0]}: {trecho.partition(': ')[2]}" for (regra, gravidade, trecho), onde in juntos.items() if gravidade != LISTA]
+    no_codigo = [f"{regra} em {min(onde['código'])}: {trecho.partition(': ')[2]}" for (regra, gravidade, trecho), onde in juntos.items() if gravidade != LISTA]
     anota("frases escritas no código das telas, inclusive as que só aparecem quando algo falha", not no_codigo, "; ".join(no_codigo[:5]), gravidade=AVISO, etapa="código")
     with aberto(a) as (lugar, navegador):
         for largura in (a.largura,) if a.largura else LARGURAS:

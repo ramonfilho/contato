@@ -15,7 +15,7 @@ PASSOU, FALHOU, NAO_EXISTE, NAO_RODOU = "passou", "falhou", "não existe ainda",
 IMPEDE, AVISO, LISTA = "impede", "aviso", "lista"          # a gravidade da parte 5 do plano
 REGUA_S = 3.0                                              # segundos por tela, a régua do Ramon
 # o que a tela diz quando a parte ainda não foi ligada (contato/tela_do_documento.py, SEM_REDATOR) e o que os pacotes novos usam no mesmo caso
-AINDA_NAO = re.compile(r"ainda não (foi|está|estão) (ligad|pront|no ar|disponíve)|não foi ligado neste sistema|página não encontrada", re.I)
+AINDA_NAO = re.compile(r"ainda não (foi|está|estão) (ligad|pront|no ar|disponíve)|não foi ligado neste sistema|página não encontrada", re.IGNORECASE)
 
 
 class NaoExisteAinda(Exception):
@@ -30,7 +30,7 @@ class Anota:
 
     def __call__(self, nome: str, situacao: str | bool, viu: str = "", *, gravidade: str = IMPEDE, etapa: str = "", imagem: str = "", **mais) -> bool:
         situacao = {True: PASSOU, False: FALHOU}.get(situacao, situacao)
-        linha = {"hora": datetime.now().strftime("%d/%m/%Y %H:%M:%S"), "ponto": self.ponto, "onde": self.onde, "motor": self.motor, "etapa": etapa, "nome": nome, "situacao": situacao,
+        linha = {"hora": datetime.now().astimezone().strftime("%d/%m/%Y %H:%M:%S"), "ponto": self.ponto, "onde": self.onde, "motor": self.motor, "etapa": etapa, "nome": nome, "situacao": situacao,
                  "viu": " ".join(viu.split())[:600], "gravidade": gravidade, "imagem": imagem, **mais}
         self.linhas.append(linha)
         with self.arquivo.open("a", encoding="utf-8") as f:
@@ -84,7 +84,7 @@ class Pessoa:
     def tem(self, texto: str | re.Pattern, onde: str = "body") -> bool:
         return self.pg.locator(onde).first.get_by_text(texto).count() > 0
 
-    def espera(self, texto: str | re.Pattern, segundos: float = 20) -> "Pessoa":
+    def espera(self, texto: str | re.Pattern, segundos: float = 20) -> Pessoa:
         self.pg.get_by_text(texto).first.wait_for(timeout=segundos * 1000)
         return self
 
@@ -93,7 +93,7 @@ class Pessoa:
         alvo = self.pg.locator(dentro).get_by_role("button", name=nome, exact=exato).or_(self.pg.locator(dentro).get_by_role("link", name=nome, exact=exato)).locator("visible=true").first
         try:
             alvo.wait_for(timeout=8_000)
-        except Exception:  # noqa: BLE001 - sem o botão, a tela diz se a parte ainda não existe
+        except Exception:
             if AINDA_NAO.search(self.texto()):
                 raise NaoExisteAinda(f"sem o botão {nome}: {AINDA_NAO.search(self.texto())[0]}") from None
             raise

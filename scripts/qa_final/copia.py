@@ -10,16 +10,17 @@ import os
 import sys
 
 import casa as da_prova
+
 from contato import acesso_do_piloto as acesso
 from contato import nuvem, pesquisa_de_precos, redator_de_exemplo
 from contato import tela_do_documento as documento
 from contato import tela_do_piloto as tela
-from tests import test_compra_em_andamento as caminho
 from tests import test_busca_e_custo_do_piloto as do_plano
+from tests import test_compra_em_andamento as caminho
 from tests.test_compras_para_escolher import _compra
 
 try:
-    from contato import modelo          # quem chama a inteligência artificial. Sem o pacote dela neste Mac, nada a chama
+    from contato import modelo  # quem chama a inteligência artificial. Sem o pacote dela neste Mac, nada a chama
 except ModuleNotFoundError:
     modelo = None
 
@@ -97,7 +98,7 @@ class Copia(da_prova.Casa):
         if base:
             pesquisa_de_precos.pesquisar = preparar
         for onde, nome in ((nuvem, "invocar"), *([(modelo, "chamar")] if modelo else [])):
-            setattr(onde, nome, lambda *a, _antes=getattr(onde, nome), **k: self._ou_quebra(_antes, *a, **k))
+            setattr(onde, nome, lambda *a, _antes=getattr(onde, nome), **k: self._ou_quebra(_antes, *a, **k))      # noqa: B008
 
     def _administra(self, comando: str) -> None:
         super()._administra(comando + (f" TEMPLATE {self.base}" if self.base and comando.startswith("CREATE") and comando.endswith("_molde") and "TEMPLATE" not in comando else ""))

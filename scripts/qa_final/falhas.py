@@ -7,7 +7,6 @@ Saída: falhas.jsonl, com o que a pessoa viu e o que não se perdeu."""
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 from comum import AVISO, NAO_EXISTE, NAO_RODOU, Anota, NaoExisteAinda, Pessoa
 from lugar import aberto
@@ -209,7 +208,7 @@ class Falhas:
         self.p.pg.wait_for_timeout(3000)
         novas = [x.strip() for x in self.p.pg.locator("main").inner_text().splitlines() if x.strip() and x.strip() not in antes]
         self.viu = " / ".join(novas)[:300] or self.le(0)      # só o que apareceu depois de a pessoa escolher o arquivo
-        disse = bool(re.search(r"arquivo|PDF|\bMB\b|tamanho", " ".join(novas), re.I))
+        disse = bool(re.search(r"arquivo|PDF|\bMB\b|tamanho", " ".join(novas), re.IGNORECASE))
         return disse == recusa, f"{'a tela falou do arquivo' if disse else 'a tela não disse nada sobre o arquivo'}: {nome}, {len(conteudo) // 1024} KB"
 
     def arquivo_grande(self):

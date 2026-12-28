@@ -65,7 +65,7 @@ def roda(a) -> int:
         decisao = f"SÓ A PARTE VERDE. Há {len(vermelhas)} frente(s) vermelha(s): a etapa com defeito fica desligada, a tela diz por quê, e a compra vai até a etapa anterior (decisão 310)."
     else:
         decisao = "SIM. As frentes estão verdes, e falta só o sim do Ramon."
-    texto = [f"FOLHA DE LIBERAÇÃO DO SISTEMA DE COMPRAS, {datetime.now():%d/%m/%Y às %H:%M}", f"Pode liberar? {decisao}", "", "AS 9 ETAPAS DA COMPRA (a prova é percurso.jsonl, com a imagem de cada uma)",
+    texto = [f"FOLHA DE LIBERAÇÃO DO SISTEMA DE COMPRAS, {datetime.now().astimezone():%d/%m/%Y às %H:%M}", f"Pode liberar? {decisao}", "", "AS 9 ETAPAS DA COMPRA (a prova é percurso.jsonl, com a imagem de cada uma)",
              *(f"  {n}. {etapa}: {_da_etapa(linhas, etapa)}" for n, etapa in enumerate(ETAPAS, 1)), "", "AS FRENTES",
              *(f"  {n}. {nome} {'.' * max(2, 46 - len(nome) - len(str(n)))} {'VERDE' if verde else 'VERMELHO'}, {prova}" for n, nome, verde, prova in frentes), "",
              f"O QUE IMPEDE LIBERAR ({len(impede)})", *(f"  {x['nome']}: {x['viu'][:150]}" for x in impede[:8]), f"ENTRA COM AVISO ({len(avisos)}, e o sexto vira impedimento)", *(f"  {x['nome']}: {x['viu'][:110]}" for x in avisos[:6]),

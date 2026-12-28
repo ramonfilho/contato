@@ -158,7 +158,7 @@ def com_nome(lugar, gente: dict, navegador, anota: Anota) -> None:
             campos.setdefault("secretaria", "saude")
             status, _ = gente["saude"].manda({**cadastro, "campos": list(campos.items())})
             pagina = gente["central"].le("/usuarios?usuarios-busca=criada")[1]
-            linha = next((" ".join(re.sub(r"<[^>]+>", " ", x).split()) for x in re.findall(r"<tr.*?</tr>", pagina, re.S) if "criada@teste.invalid" in x), "")
+            linha = next((" ".join(re.sub(r"<[^>]+>", " ", x).split()) for x in re.findall(r"<tr.*?</tr>", pagina, re.DOTALL) if "criada@teste.invalid" in x), "")
             certo = ("Saúde" in linha and "Educação" not in linha) if not troca else ("Educação" not in linha and "Setor de compras" not in linha)
             anota(f"4.5 quem cria acessos na Saúde {esperado}", certo, f"respondeu {status}. Na lista: {linha[:120] or 'ninguém novo'}", etapa="usuários")
             if lugar.onde == "copia":

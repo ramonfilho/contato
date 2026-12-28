@@ -41,7 +41,7 @@ def uma_pessoa(a, anota: Anota) -> None:
 def muita_gente(a, quantas: list[int], anota: Anota) -> int:
     carga = os.getloadavg()[0]
     falta = [nome for nome in ("imita.py", "base.dump", "codigo") if not (IMITA / nome).exists()]
-    de_pe = subprocess.run(["docker", "exec", "carga_imita", "pg_isready", "-q", "-U", "postgres", "-h", "127.0.0.1"], capture_output=True).returncode == 0
+    de_pe = subprocess.run(["docker", "exec", "carga_imita", "pg_isready", "-q", "-U", "postgres", "-h", "127.0.0.1"], capture_output=True, check=False).returncode == 0
     if a.onde == "ar" or carga > CARGA_MAXIMA or falta or not de_pe or not a.caso:
         print("PAREI, nada foi medido. " + " ".join(filter(None, [
             "A carga com muita gente não roda no ar." if a.onde == "ar" else "", f"O Mac está com carga {carga:.1f}, e o teto é {CARGA_MAXIMA}." if carga > CARGA_MAXIMA else "",
