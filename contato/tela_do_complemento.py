@@ -222,7 +222,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if metodo == "POST" and campos.get("acao") == "plano":
         retorno = fonte.confirmar_linha(usuario_id, numero, do_formulario(campos)["plano"])
         if not retorno.get("recusado"):
-            return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=plano")
+            return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito={'linha' if 'estudo_tecnico' in compra['documentos'] else 'plano'}")          # o que já foi escrito só muda com um clique
         if compra.get("plano"):
             compra["plano"]["enviado"] = {k: campos.get(k, "") for k in ("plano", "plano_outra")}
         return tela._resposta(400, tc.pagina(base=base, cascata=cascata, compra=compra, consulta={}, erro="Nada foi gravado: " + retorno["recusado"] + "."))

@@ -63,6 +63,9 @@ def test_a_linha_do_plano_que_ainda_nao_chegou_nao_segura_a_compra(site, quem, b
     pagina = site.pagina("saude", "/compra", f"processo={compra}")
     assert principais(pagina) == ["Confirmar a linha"] and "Falta confirmar a linha do plano anual" in pagina and "Falta confirmar o pedido" not in pagina
     assert [e["op"] for e in chamadas] == ["redator.preparar", "redator.escrever"]
+    confirmou = site.abre("saude", "/completar", campos={"processo": str(compra), "acao": "plano", "plano": "fora"})["headers"]["location"]
+    assert confirmou.endswith("&feito=linha") and "O estudo técnico já escrito não muda sozinho." in site.pagina("saude", "/compra", f"processo={compra}&feito=linha")          # o aviso não promete o que não acontece
+    assert "Falta confirmar a linha do plano anual" not in site.pagina("saude", "/compra", f"processo={compra}")
 
 
 def test_a_busca_que_nao_cabe_no_clique_termina_na_pagina_da_compra(site, quem, banco, chamadas, busca, monkeypatch):  # noqa: F811

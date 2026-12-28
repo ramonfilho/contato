@@ -660,6 +660,7 @@ def MOLDE_DO_MODELO() -> str:
 
 AVISOS = {"aberta": "Pedido {} aberto.", "precos": "Respostas do pedido {} guardadas. Os documentos já saem com elas.", "completo": "Pedido {} confirmado. O sistema já está trabalhando nele.",
            "guardado": "Pedido {} confirmado. O sistema já está trabalhando nele. Falta só confirmar a linha do plano anual, nesta página.", "plano": "Linha do plano anual confirmada. Os documentos já saem com ela.",
+          "linha": "Linha do plano anual confirmada. O estudo técnico já escrito não muda sozinho. Confira nele a parte do plano anual.",
           "modelo": "Modelo escolhido.", "refez": "Modelo trocado. O sistema está escrevendo tudo com ele.",
           "mantido": "Modelo trocado. O texto ficou como estava, porque há partes corrigidas à mão. Para escrever com o modelo novo, use Escrever tudo de novo na página do documento.", "enviou": "Enviado.", "aprovou": "Aprovado.", "devolveu": "Devolvido, com o motivo.", "anotou": "Gravado.",
           "registrou": "Aprovação registrada.", "andou": JA_ANDOU}
