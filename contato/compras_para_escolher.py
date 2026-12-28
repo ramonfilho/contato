@@ -163,6 +163,12 @@ def mesma_compra(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return len(anos) < 2 and _mesmo_objeto(_objeto_corrido(a["objeto"]), _objeto_corrido(b["objeto"]))
 
 
+def _linhas_que_cabem(itens: list[str]) -> int:
+    """Quantas linhas do pedido cabem inteiras no texto que a procura lê. A página avisa quando são menos do que o pedido tem. A linha que não cabe fica toda de fora: meia linha
+    mudaria a procura sem a pessoa saber, e podia terminar no meio de um CPF."""
+    return next((n for n in range(len(itens), 0, -1) if len("; ".join(itens[:n])) <= TAMANHO_DO_TEXTO[1]), 0)
+
+
 def pedido(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str | None = None, forma: str | None = None) -> dict[str, Any]:
     """O pedido do processo, com a regra de acesso por linha: o processo de outra secretaria responde como o que não existe."""
     if tipo is not None:
@@ -173,11 +179,12 @@ def pedido(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str | No
                       "WHERE p.id = %s", (processo_id,)).fetchone()
         if p is None:
             return {"achou": False}
-        itens = [l["texto"] for l in v.execute("SELECT texto FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (processo_id,)).fetchall()]
+        itens = [" ".join(l["texto"].split()) for l in v.execute("SELECT texto FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (processo_id,)).fetchall()]
         da_vez = tipo or _tipo_da_etapa(p["passo"])
         vigente = _vigente(v, processo_id, da_vez)
+    lidas = _linhas_que_cabem(itens)
     return {"achou": True, "processo": {k: p[k] for k in ("id", "referencia", "titulo", "etapa_nome", "secretaria")}, "tipo": da_vez,
-            "texto": ("; ".join(itens) or p["titulo"])[:TAMANHO_DO_TEXTO[1]], "estado": _estado(con, vigente, da_vez, forma)}
+            "texto": ("; ".join(itens[:lidas]) or p["titulo"])[:TAMANHO_DO_TEXTO[1]], "linhas": len(itens), "linhas_lidas": lidas, "estado": _estado(con, vigente, da_vez, forma)}
 
 
 def _cadastro_de_secretarias(con: db.Conexao, prefeitura_id: int) -> list[dict[str, Any]]:
