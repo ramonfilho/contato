@@ -746,6 +746,14 @@ extra = json.loads(os.environ["CLAUDE_CODE_EXTRA_BODY"])
 assert extra["thinking"] == {{"type": "disabled"}} and extra["max_tokens"] > 0
 pergunta = sys.stdin.read()
 assert pergunta.startswith("Pedido: ") and not any("Pedido: " in x for x in a), "o pedido apareceu na linha de comando"
+modelo = a[a.index("--model") + 1]
+diz = lambda texto: print(json.dumps({{"type": "result", "is_error": False, "result": texto, "duration_api_ms": 400, "stop_reason": "end_turn", "modelUsage": {{modelo: {{}}}},
+                                      "usage": {{"input_tokens": 900, "output_tokens": 60, "output_tokens_details": {{"thinking_tokens": {pensa}}}}}}}))
+if "Candidatas:" not in pergunta:          # os nomes da coisa: o que vem antes do para quê
+    open(os.path.join({pasta!r}, uuid.uuid4().hex), "w").close()
+    nome = " ".join(p for p in pergunta.removeprefix("Pedido: ").split(" para ")[0].split(" no ")[0].split() if p.lower() != "comprar")
+    diz(f"EDITAL: {{nome}}\\nPOPULAR: {{nome}}\\nOUTRO: {{nome}}\\nCOMUM: {{nome}}")
+    sys.exit()
 pedido, _, resto = pergunta.removeprefix("Pedido: ").partition("\\n\\nCandidatas:\\n")
 candidatas = [linha.split(". ", 1) for linha in resto.splitlines() if ". " in linha]
 sem = lambda x: set(__import__("unicodedata").normalize("NFKD", x).encode("ascii", "ignore").decode().lower().split())
@@ -753,9 +761,7 @@ comum = lambda t: len({{p for p in sem(t).intersection(sem(pedido)) if len(p) > 
 numero, objeto = max(candidatas, key=lambda c: comum(c[1]))
 resultado = "igual" if comum(objeto) >= 2 else "diferente"
 open(os.path.join({pasta!r}, uuid.uuid4().hex), "w").close()
-modelo = a[a.index("--model") + 1]
-print(json.dumps({{"type": "result", "is_error": False, "result": f"PEDIDO: x\\nMAIS PRÓXIMA: {{numero}}\\nELA COMPRA: y\\nDIFERENÇA: nada\\nRESULTADO: {{resultado}}", "duration_api_ms": 400,
-                  "stop_reason": "end_turn", "modelUsage": {{modelo: {{}}}}, "usage": {{"input_tokens": 900, "output_tokens": 60, "output_tokens_details": {{"thinking_tokens": {pensa}}}}}}}))
+diz(f"PEDIDO: x\\nMAIS PRÓXIMA: {{numero}}\\nELA COMPRA: y\\nDIFERENÇA: nada\\nRESULTADO: {{resultado}}")
 '''
 
 
@@ -785,10 +791,11 @@ def test_a_versao_responde_pela_mesma_porta_da_pagina_e_a_resposta_do_modelo_e_g
     assert eventos["1"]["evento"] == {"op": "vetores", "tipo": "query", "textos": ["comprar café torrado para a copa"]}
     r = {linha["n"]: linha for linha in versoes.rodar(RAIZ, {**pronta, "modo": "acerto"}, 2)}
     cafe, show = f"{MUNICIPIO}-1-000001/2026", f"{MUNICIPIO}-1-000004/2026"
-    assert (r["1"]["cartoes"][0], r["1"]["selecionada"], r["1"]["disse"]) == ([cafe], [cafe], "escolheu") and len(r["1"]["cartoes"]) == 3
-    assert r["2"]["cartoes"][0] == [show] and r["3"]["disse"] == "nenhuma" and r["3"]["selecionada"] is None and len(r["1"]["lista"]) == 5
+    assert (r["1"]["cartoes"][0], r["1"]["selecionada"], r["1"]["disse"]) == ([cafe], [cafe], "escolheu") and len(r["1"]["cartoes"]) == 1      # só entra a compra que tem o nome da coisa
+    assert r["2"]["cartoes"][0] == [show] and r["3"]["disse"] == "nenhuma" and r["3"]["selecionada"] is None and r["3"]["cartoes"] == [] and len(r["1"]["lista"]) == 1
     feitas = len(list((tmp_path / "chamadas").iterdir()))
-    assert feitas == 9 and versoes.rodar(RAIZ, {**pronta, "modo": "acerto"}) and len(list((tmp_path / "chamadas").iterdir())) == feitas      # a mesma pergunta não se repete
+    # em cada pedido, 5 respostas com os nomes da coisa. Nos dois que têm compra, mais 3 da escolha, e as da relação são as mesmas dela, porque a compra é uma só
+    assert feitas == 3 * 5 + 2 * 3 and versoes.rodar(RAIZ, {**pronta, "modo": "acerto"}) and len(list((tmp_path / "chamadas").iterdir())) == feitas      # a mesma pergunta não se repete
 
 
 def test_o_tempo_sai_do_codigo_da_versao(tarefa, tmp_path):
@@ -797,17 +804,17 @@ def test_o_tempo_sai_do_codigo_da_versao(tarefa, tmp_path):
     versoes.rodar(RAIZ, {**pronta, "modo": "acerto", "pedidos": pronta["pedidos"][:1]})
     feitas = len(list((tmp_path / "chamadas").iterdir()))
     primeira, *medidas = versoes.rodar(RAIZ, {**pronta, "modo": "banco"})
-    assert primeira["primeira_busca_ms"] > 0 and [op.rsplit(".", 1)[-1] for op, _ in medidas[0]["chamadas"]] == ["preparar", "candidatas", "cartoes"]
-    chamadas = lambda *ms: {m["n"]: [[op, x] for (op, _), x in zip(m["chamadas"], ms)] for m in medidas}
+    assert primeira["primeira_busca_ms"] > 0 and [op.rsplit(".", 1)[-1] for op, _ in medidas[0]["chamadas"]] == ["preparar", "candidatas", "cartoes", "ler", "ler"]      # o que o modelo já disse, dos nomes e da relação
+    chamadas = lambda **ms: {m["n"]: [[op, ms.get(op.rsplit(".", 1)[-1], 5.0)] for op, _ in m["chamadas"]] for m in medidas}
     espera = lambda vetor, modelo: {n: {"vetor": vetor, "modelo": modelo} for n in "123"}
-    # o preparo corre junto com o vetor, e os cartões junto com o modelo
-    for linha in versoes.rodar(RAIZ, {**pronta, "modo": "espera", "chamadas": chamadas(40.0, 20.0, 30.0), "espera": espera(20.0, 400.0)}, 3):
-        assert 455 <= linha["total"] < 1500 and linha["banco"] >= 85 and linha["modelo"] >= 395
-    for linha in versoes.rodar(RAIZ, {**pronta, "modo": "espera", "chamadas": chamadas(200.0, 100.0, 150.0), "espera": espera(500.0, 1200.0)}, 3):
-        assert linha["total"] >= 1795 and linha["total"] < linha["vetor"] + linha["banco"] + linha["modelo"]
-    # o commit da calibração só tem o banco medido, com as mesmas chamadas. E nenhum dos modos do tempo faz pergunta nova: só a do pedido sabido foi feita
+    # os nomes da coisa correm junto com o vetor e o preparo, e os cartões junto com a escolha
+    for linha in versoes.rodar(RAIZ, {**pronta, "modo": "espera", "chamadas": chamadas(preparar=40.0, candidatas=20.0, cartoes=30.0), "espera": espera(20.0, 400.0)}, 3):
+        assert 820 <= linha["total"] < 1900 and linha["banco"] >= 85 and linha["modelo"] >= 395
+    for linha in versoes.rodar(RAIZ, {**pronta, "modo": "espera", "chamadas": chamadas(preparar=200.0, candidatas=100.0, cartoes=150.0), "espera": espera(500.0, 1200.0)}, 3):
+        assert linha["total"] >= 2495 and linha["total"] < 1200 + linha["vetor"] + linha["banco"] + linha["modelo"]
+    # o commit da calibração só tem o banco medido, com as mesmas chamadas nos dois pedidos que acham a compra pelas próprias palavras. E nenhum dos modos do tempo faz pergunta nova: só a do pedido sabido foi feita
     _, *de_referencia = versoes.rodar(RAIZ, {**pronta, "respostas": str(tmp_path / "vazia"), "modo": "banco", "sem_modelo": True})
-    assert [[op for op, _ in m["chamadas"]] for m in de_referencia] == [[op for op, _ in m["chamadas"]] for m in medidas] and len(list((tmp_path / "chamadas").iterdir())) == feitas
+    assert [[op for op, _ in m["chamadas"]] for m in de_referencia[:2]] == [[op for op, _ in m["chamadas"]] for m in medidas[:2]] and len(list((tmp_path / "chamadas").iterdir())) == feitas
 
 
 def test_cada_chamada_ao_banco_leva_o_tempo_dela_no_ar():
@@ -861,7 +868,8 @@ def test_a_assinatura_presa_nao_vira_tempo_nem_erro_da_versao(tarefa, tmp_path, 
     medidas = versoes.rodar(RAIZ, {**pronta, "modo": "banco"})[1:]
     (linha,) = versoes.rodar(RAIZ, {**pronta, "pedidos": pronta["pedidos"][:1], "modo": "espera", "chamadas": {m["n"]: m["chamadas"] for m in medidas},
                                     "espera": {"1": {"vetor": 1.0, "modelo": 30000.0}}})
-    assert 7900 < linha["modelo"] < 9500                     # e na conta do tempo a chamada para no limite de 8 s da versão
+    # e na conta do tempo a página não espera o modelo: a pergunta dos nomes para no limite dela, de 4 s, e a lista sai 1 s depois sem a escolha
+    assert 950 < linha["modelo"] < 2500 and 4900 < linha["total"] < 7500
 
 
 def test_a_versao_sem_o_nome_combinado_para(monkeypatch, tmp_path):
@@ -1088,7 +1096,9 @@ def test_as_respostas_do_modelo_ficam_comprimidas(tarefa, tmp_path):
     pronta, _ = _com_vetores(tarefa)
     versoes.rodar(RAIZ, {**pronta, "modo": "acerto"})
     arquivos = list((tmp_path / "respostas").rglob("*.json.gz"))
-    assert len(arquivos) == 9 and all("RESULTADO" in gzip.decompress(a.read_bytes()).decode() and b"RESULTADO" not in a.read_bytes() for a in arquivos)
+    abertos = [gzip.decompress(a.read_bytes()).decode() for a in arquivos]
+    assert len(arquivos) == 21 and sum("RESULTADO" in t for t in abertos) == 6 and all("RESULTADO" in t or "POPULAR" in t for t in abertos)
+    assert not any(palavra in a.read_bytes() for a in arquivos for palavra in (b"RESULTADO", b"POPULAR"))
 
 
 # ------------------------------------------------------------------------------------------------------------ de ponta a ponta, sem nuvem

@@ -40,6 +40,7 @@ def _centros_no_eixo_0(monkeypatch):
     monkeypatch.setattr(vs, "_centros", lambda: dict.fromkeys(("pedido", "compra"), media))
 
 
+OS_TRES_NOMES = ["café torrado", "açúcar", "ambulância"]          # só entra na lista a compra que tem um nome da coisa (contato/nomes_da_coisa.py)
 GENERICA, DO_ASSUNTO, PEDIDO = _unitario((0, 1.0)), _unitario((0, 0.8), (1, 0.36), (2, 0.48)), _unitario((0, 0.9), (1, 0.436))
 
 
@@ -57,7 +58,7 @@ def test_a_lista_que_o_modelo_le_segue_a_nota(con, base, monkeypatch):  # noqa: 
     _centros_no_eixo_0(monkeypatch)
     monkeypatch.setattr(base_de_leitura, "PELAS_PALAVRAS_DO_JUIZ", 0)
     _grava_vetores(con, {base["cafe"]: GENERICA, base["acucar"]: DO_ASSUNTO})
-    lista = base_de_leitura.candidatas_de_contagem(con, "adoçante refinado em pacotes", vs.para_base64(PEDIDO))
+    lista = base_de_leitura.candidatas_de_contagem(con, "adoçante refinado em pacotes", vs.para_base64(PEDIDO), nomes=OS_TRES_NOMES)
     assert [c["chave_compra"] for c in lista] == [base["acucar"], base["cafe"], base["ambulancia"]]          # a sem vetor fica no fim
     assert lista[0]["sentido"] < lista[1]["sentido"] and lista[0]["nota"] > lista[1]["nota"] and lista[2]["nota"] is None
 
@@ -102,7 +103,7 @@ def _listar(banco, usuario, *, junto=True, escolhe=0, **mais):  # noqa: F811
         assert not junto or banco.acabou[CARTOES].wait(ESPERA_S), "os cartoes esperaram o modelo"
         lidas.extend(candidatas)
         return {"escolha": candidatas[escolhe]["chave_compra"], "custo_usd": 0.0}
-    r = pagina.listar(banco, usuario, tipo=TR, objeto="café torrado e açúcar", vetor=vetor, julgar=julgar, **mais)
+    r = pagina.listar(banco, usuario, tipo=TR, objeto="café torrado e açúcar", vetor=vetor, julgar=julgar, nomes=lambda espera: {"nomes": OS_TRES_NOMES, "comum": ""}, **mais)
     return {**r, "lidas": lidas}
 
 
@@ -127,7 +128,7 @@ def test_o_pedido_sem_palavra_que_sirva_e_recusado_sem_segunda_tentativa(con, us
 def test_o_preparo_feito_por_outra_copia_da_funcao_nao_esconde_a_compra_que_entrou(con, usuario, base, monkeypatch):  # noqa: F811
     executar = lambda op, **a: compras_banco.executar(con, op, {"usuario_id": usuario, **a})  # noqa: E731
     preparo = executar(PREPARAR, objeto="café torrado")
-    nova = _compra_com_partes(con, MUNICIPIO, 30, "Aquisição de café em grão", _parte(TR, 1, [_texto(30)]))
+    nova = _compra_com_partes(con, MUNICIPIO, 30, "Aquisição de café torrado em grão", _parte(TR, 1, [_texto(30)]))
     monkeypatch.setattr(compras_banco, "_compras", ComprasNaMemoria())
     com = executar(CANDIDATAS, tipo=TR, objeto="café torrado", preparo=preparo, com_o_cartao=False)["candidatas"]
     assert nova in {c["chave_compra"] for c in com} and "documentos" not in com[0]
