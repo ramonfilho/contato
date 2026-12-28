@@ -306,7 +306,7 @@ OPERACOES += ("pedido.medidas", "pedido.guardado", "item_ja_escolhido.guardar", 
 OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
-OPERACOES += ("acesso.identificar_usuario", "complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.confirmar_linha", "complemento.preparar", "complemento.medidas", "complemento.responder_medidas")   # a entrega, os tamanhos, o plano e a dotação do pedido
+OPERACOES += ("acesso.identificar_usuario", "complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.confirmar_linha", "complemento.preparar", "complemento.medidas", "complemento.responder_medidas", "complemento.rascunho")   # a entrega, os tamanhos, o plano e a dotação do pedido
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
               "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.trocar_dado", "documento.desfazer_troca", "documento.devolver_o_termo", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.candidatos", "precos.soltar", "precos.guardar", "precos.pedir_de_novo", "precos.justificar_todas",
               "consultadas.pesquisa", "consultadas.um_item", "consultadas.anotar", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
@@ -871,6 +871,7 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "documento.parados": (set(), set()), "documento.terminar": ({"usuario_id", "documento_id"}, set()), "documento.ler": ({"usuario_id", "processo_id", "tipo"}, {"depois_de"}),
     "complemento.ler": ({"usuario_id", "processo_id"}, set()), "complemento.o_modelo_disse": ({"usuario_id", "processo_id", "respostas"}, set()),
     "complemento.confirmar": ({"usuario_id", "processo_id", "motivo", "entrega", "variacoes", "plano", "dotacao"}, {"precos"}), "complemento.confirmar_linha": ({"usuario_id", "processo_id", "plano"}, set()), "complemento.medidas": ({"usuario_id", "processo_id"}, set()), "complemento.responder_medidas": ({"usuario_id", "processo_id", "precos"}, set()), "complemento.preparar": ({"limite"}, set()),
+    "complemento.rascunho": ({"usuario_id", "processo_id", "campos", "chegou"}, set()),   # o que a pessoa escreveu e ainda não confirmou (migração 0072)
     "documento.corrigir_parte": ({"usuario_id", "processo_id", "tipo", "ordem", "texto", "sobre"}, set()),
     "documento.escrever_parte_de_novo": ({"usuario_id", "processo_id", "tipo", "ordem", "sobre"}, set()),
     "documento.trocar_dado": ({"usuario_id", "processo_id", "tipo", "visto", "escolhidas"}, set()),

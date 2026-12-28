@@ -346,6 +346,10 @@ class Fonte:
         """Só a linha do plano anual, de quem confirmou o resto do pedido antes de ela chegar."""
         return self._chamar("complemento.confirmar_linha", {"usuario_id": usuario_id, "processo_id": compra_id, "plano": plano})
 
+    def guardar_rascunho(self, usuario_id: int, compra_id: int, campos: dict[str, str], chegou: int) -> dict:
+        """O que a pessoa escreveu em Complete o pedido e ainda não confirmou. Só ela o vê."""
+        return self._chamar("complemento.rascunho", {"usuario_id": usuario_id, "processo_id": compra_id, "campos": campos, "chegou": chegou})
+
     def confirmar_complemento(self, usuario_id: int, compra_id: int, enviado: dict) -> dict:
         return self._chamar("complemento.confirmar", {"usuario_id": usuario_id, "processo_id": compra_id, **enviado})
 
@@ -658,6 +662,8 @@ def _para_entrar(evento: dict, base: str, sessao: str | None) -> dict:
     rota = "/" + str(evento.get("rawPath") or "/").removeprefix(base).strip("/")
     consulta = "&".join(c for c in str(evento.get("rawQueryString") or "").split("&") if c and c != "lista=1")
     volta = _pagina_de_volta(f"{base}{rota}{'?' + consulta if consulta else ''}", base) if http.upper() == "GET" and rota != "/" else ""
+    if http.upper() == "POST" and (rota == "/compras-parecidas" or rota in PAGINAS_DA_COMPRA) and "processo=" in (dela := _para_onde_volta(evento, base)[0]):
+        volta = _pagina_de_volta(dela, base)      # o envio não se refaz, e a pessoa volta à página da mesma compra
     pares = {**({"motivo": "tempo"} if sessao else {}), **({"volta": volta} if volta else {})}
     return _redireciona(base, "/entrar" + ("?" + urlencode(pares) if pares else ""), [_cookie("", base, 0)] if sessao else None)
 
@@ -1537,6 +1543,8 @@ def _da_compra(rota: str, evento: dict, fonte: Fonte, usuario_id: int | None, se
         return _em_json(403, {"aviso": SEM_CONFIRMACAO}) if sem_sair else _envio_recusado(base, _cascata(fonte, usuario_id, segredo, sessao))
     if sem_sair:
         campos[SEM_SAIR] = "1"
+    if rota == "/completar" and metodo == "POST":      # a hora da porta da nuvem põe em ordem as gravações do rascunho, e a que ficou na fila não passa por cima da mais nova
+        campos["chegou"] = str((evento.get("requestContext") or {}).get("timeEpoch") or int(time.time() * 1000))
     return pagina.atender(sys.modules[__name__], metodo, _consulta(evento), campos, fonte, usuario_id, lambda: _cascata(fonte, usuario_id, segredo, sessao), segredo, base)
 
 
