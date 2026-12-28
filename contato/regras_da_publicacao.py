@@ -26,11 +26,18 @@ OBRIGATORIOS = ("numero_do_edital", "numero_do_processo", "numero_do_pregao", "p
 FALTA = re.compile(r"\[FALTA:\s*([^\]]+?)\s*\]")
 PRAZO_CONTADO = "Prazo contado"
 _NUMERO = r"(?!\d{1,2}/\d{1,2}/\d{2,4})((?:[a-z]{1,5}[ .-]?)?\d+(?:(?:\s?/\s?|[.-])\w+)*)"          # 15/2027, PE 15/2027 e 26.0.000001234-5. A data ("ABERTURA: 28/01/2027") não é número
-_ATE_O_NUMERO = r"\b[^\d\[\n,;.]{0,50}?(?:\bn[^\d\s\[]*\s*|:\s*)"          # "SRP Nº", "PARA REGISTRO DE PREÇOS Nº", "NÚMERO" ou dois-pontos
-# o lugar de um número no alto da capa: o nome dele no começo da linha, ou depois de um traço, e o número. O que vem depois na linha fica como a pessoa escreveu
-NOMES_NA_CAPA = {"numero_do_edital": "edital", "numero_do_processo": r"processo(?! (?:(?:no|do) )?sei\b)", "numero_do_pregao": r"(?:preg\w+|concorr\w+)", "processo_no_sei": r"processo (?:(?:no|do) )?sei"}
-LUGARES_DA_CAPA = {campo: re.compile(rf"((?:^|[-–|]\s*){nome}{_ATE_O_NUMERO}){_NUMERO}", re.IGNORECASE) for campo, nome in NOMES_NA_CAPA.items()}
-LINHA_DO_PREGOEIRO = re.compile(r"((?:pregoeiro\S*|agente de contrata\S+):\s*)([^\[]{1,119}?)(\.?)", re.IGNORECASE)
+_SIGLA = r"(?:\s*(?:[-–(]\s*)?(?:pac|pe|srp|(?:(?:para|por|com|pelo|sistema|de)\s+)*registro\s+de\s+pre[çc]os)\)?)?"
+_ATE_O_NUMERO = rf"{_SIGLA}\s*(?:(?:\bn[^\d\s\[]*\s*)+|:\s*)(?!sei\b)"          # "Nº", "SRP Nº", "PARA REGISTRO DE PREÇOS Nº", "NÚMERO" ou dois-pontos
+# o nome de cada número: primeiro o nome inteiro, depois os outros jeitos. Entre o nome e o número só passam as palavras escritas aqui. Com qualquer palavra no meio, a lei e o CNPJ viravam o número
+NOMES_NA_CAPA = {"numero_do_edital": (r"edital\s+de\s+licita\w+", r"edital(?:\s+de\s+(?:(?:preg\w+|concorr\w+)(?:\s+eletr\w+)?|credenciamento|chamamento\s+p[úu]blico))?"),
+                 "numero_do_processo": (r"processo\s+licitat\w+", r"processo(?:\s+administrativ\w+)?(?:\s+de\s+(?:licita\w+|compras?|contrata\w+|dispensa))?"),
+                 "numero_do_pregao": (r"(?:preg\w+|concorr\w+)\s+eletr\w+", r"(?:preg\w+|concorr\w+)(?:\s+p[úu]blica|\s+presencial)?"),
+                 "processo_no_sei": (r"processo\s+(?:(?:no|do)\s+)?sei", r"processo\s+administrativ\w+\s+sei")}
+# os lugares de cada número, do mais certo para o menos certo: a linha que é só dele, com o nome inteiro, e depois cada nome no começo da linha, no meio dela depois de um traço, e num item de lista
+LUGARES_DA_CAPA = {campo: [re.compile(rf"(^\s*{nomes[0]}\s+n[^\d\s\[]*\s*){_NUMERO}(?:[.,;]?|\s+[-–(].*)\s*$", re.IGNORECASE),
+                           *(re.compile(rf"({comeco}{nome}{_ATE_O_NUMERO}){_NUMERO}", re.IGNORECASE) for nome in nomes for comeco in (r"(?:^\s*|\S\s*[-–|]\s*)", r"^\s*[-–|]\s*"))]
+                   for campo, nomes in NOMES_NA_CAPA.items()}
+LUGARES_DA_CAPA["pregoeiro"] = [re.compile(r"^\s*((?:pregoeiro\S*|agente de contrata\S+):\s*)([^\[]{1,119}?)\.?\s*$", re.IGNORECASE)]
 FIM_DO_ALTO = re.compile(r"\s*objeto\b|.*torna p[úu]blica", re.IGNORECASE)
 
 
@@ -66,20 +73,28 @@ def ja_digitados(partes: Iterable[Mapping[str, Any]]) -> dict[str, str]:
 
 
 def _lugares_da_capa(texto: str) -> list[tuple[str, int, int, str]]:
-    """(o campo, o começo, o fim, o que está escrito) de cada número que alguém já escreveu no alto da capa, antes do objeto e do preâmbulo. Cada campo tem um lugar só, o primeiro."""
-    achados: dict[str, tuple[str, int, int, str]] = {}
-    onde = 0
+    """(o campo, o começo, o fim, o que está escrito) de cada número que alguém já escreveu na capa. A linha que é só do número, com o nome inteiro, vale na capa toda. Sem ela, vale o
+    primeiro jeito de LUGARES_DA_CAPA que aparece no alto, antes do objeto e do preâmbulo. O campo que ainda tem [FALTA] no alto já tem o lugar dele, e ninguém procura outro."""
+    achados: list[tuple[str, int, int, str]] = []
+    linhas: list[tuple[int, str, bool]] = []
+    onde, no_alto = 0, True
     for linha in texto.split("\n"):
-        if FIM_DO_ALTO.match(linha):
-            break
-        for campo, padrao in LUGARES_DA_CAPA.items():
-            if campo not in achados and (m := padrao.search(linha)):
-                achados[campo] = (campo, onde + m.start(2), onde + m.end(2), m[2])
-        if "pregoeiro" not in achados and (m := LINHA_DO_PREGOEIRO.fullmatch(linha.strip())):
-            comeco = onde + linha.index(m[1]) + len(m[1])
-            achados["pregoeiro"] = ("pregoeiro", comeco, comeco + len(m[2]), m[2])
+        no_alto = no_alto and not FIM_DO_ALTO.match(linha)
+        linhas.append((onde, linha, no_alto))
         onde += len(linha) + 1
-    return sorted(achados.values(), key=lambda l: l[1])
+    esperam = {campo_da_falta(m[1]) for _, linha, alto in linhas if alto for m in FALTA.finditer(linha)}
+    for campo, (a_linha_dele, *outros) in LUGARES_DA_CAPA.items():
+        ditos = [(campo, c + m.start(2), c + m.end(2), m[2]) for c, linha, _ in linhas if (m := a_linha_dele.search(linha))]
+        for padrao in () if ditos or campo in esperam else outros:
+            if ditos := [(campo, c + m.start(2), c + m.end(2), m[2]) for c, linha, alto in linhas if alto and (m := padrao.search(linha))]:
+                ditos = [d for d in ditos if d[3] == ditos[0][3]]
+                break
+        achados += ditos
+    livres: list[tuple[str, int, int, str]] = []          # dois campos nunca ficam com o mesmo pedaço do texto: a segunda troca comeria as letras de depois dele
+    for lugar in sorted(achados, key=lambda l: l[1]):
+        if not livres or lugar[1] >= livres[-1][2]:
+            livres.append(lugar)
+    return livres
 
 
 def natureza(itens: Iterable[Mapping[str, Any]]) -> str:
