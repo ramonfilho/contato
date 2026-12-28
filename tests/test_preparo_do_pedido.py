@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -98,6 +100,42 @@ def test_a_compra_seguinte_igual_usa_o_que_a_primeira_leu_no_portal(caso, quem):
     assert not [p for p in segunda.pedidos_de_fora if p["op"] == entrega_do_edital_de_fora.OP_TEXTO] and segunda.objeto()["repetidos"]
 
 
+def test_quem_confirma_logo_depois_de_abrir_nao_paga_a_pesquisa_de_novo(caso):
+    """As duas rodadas na mesma hora, com o clique repetido junto. A segunda e a terceira esperam a primeira, e o modelo responde uma vez a cada pergunta: a do objeto e a de cada item."""
+    juiz, feitas, saidas, trava = juiz_de_mentira(), [], [], threading.Lock()
+
+    def conta(chave, corpo):
+        with trava:
+            feitas.append(json.dumps(corpo, sort_keys=True, default=str))
+        time.sleep(0.05)
+        return juiz(chave, corpo)
+    caso.mentira.sempre = lambda: time.sleep(0.2)
+    evento = {"op": "redator.preparar", **caso.quem}
+    uma = lambda: saidas.append(na_nuvem.preparar(evento, banco=na_nuvem.Banco("banco", invocar=caso.invocar, dormir=lambda s: time.sleep(0.05)), cliente=caso.mentira.cliente,  # noqa: E731
+                                                  resta=lambda: 900.0, chamada=conta, dormir=lambda s: time.sleep(0.01)))
+    fios = [threading.Thread(target=uma) for _ in range(3)]
+    for f in fios:
+        f.start()
+    for f in fios:
+        f.join(60)
+    assert [s["situacao"] for s in saidas] == ["preparado"] * 3 and caso.objeto()["medidas"]
+    assert len(caso.mentira.pedidos) == len(set(map(str, caso.mentira.pedidos))) and len(caso.mentira.pedidos) in (1, 2)          # a pergunta do objeto e, quando sobra medida, a dos valores
+    assert len(feitas) == 3          # as três respostas da maioria, sobre o único item, pagas uma vez só. Sem a vez eram nove
+
+
+def test_a_vez_e_de_uma_rodada_so_e_a_que_morreu_a_perde(caso, banco, quem):  # noqa: F811
+    pede = lambda de, **mais: certo("complemento.pegar_a_vez", trabalho="preparo", quem=de, **caso.quem, **mais)  # noqa: E731
+    primeira = pede("rodada-um", segundos=90)
+    assert primeira["minha"] and pede("rodada-dois") == {"minha": False, "ate": primeira["ate"], "desde": primeira["desde"]} and pede("rodada-um", segundos=90)["minha"]
+    assert certo("complemento.pegar_a_vez", trabalho="modelo", quem="rodada-dois", **caso.quem)["minha"]          # escolher o modelo é outro trabalho
+    assert certo("complemento.soltar_a_vez", trabalho="preparo", quem="rodada-dois", **caso.quem) == {"soltou": False}
+    assert pede("rodada-um", segundos=1)["minha"]
+    time.sleep(1.1)
+    assert pede("rodada-dois")["minha"] and not pede("rodada-um")["minha"]          # quem morreu não solta, e a vez vence
+    assert caso.objeto() is None and "recusado" in pede("curta")                     # a vez não aparece como pesquisa em lugar nenhum
+    assert certo("complemento.pegar_a_vez", trabalho="preparo", quem="rodada-tres", usuario_id=quem["obras"], processo_id=caso.quem["processo_id"]) == {"minha": False, "ate": None, "desde": None, "parar": True}
+
+
 def test_o_que_a_pessoa_respondeu_nao_se_perde_quando_a_pesquisa_volta(caso, banco):  # noqa: F811
     caso.rodar()
     chave = certo("complemento.medidas", **caso.quem)["perguntas"][0]["chave"]
@@ -157,7 +195,8 @@ def test_a_tela_dispara_o_preparo_quando_o_pedido_abre_e_nao_espera(monkeypatch,
     monkeypatch.setenv(pagina.VARIAVEL_DO_REDATOR, "o-redator")
     monkeypatch.setattr(nuvem, "disparar", lambda funcao, evento: chamadas.append((funcao, evento)))
     pagina.preparar_o_pedido(3, 41)
-    assert chamadas == [("o-redator", {"op": "redator.preparar", "usuario_id": 3, "processo_id": 41})]
+    pagina.preparar_o_pedido(3, 41, confirmado=True)          # quem confirmou pode fechar a página
+    assert chamadas == [("o-redator", {"op": "redator.preparar", "usuario_id": 3, "processo_id": 41}), ("o-redator", {"op": "redator.preparar", "usuario_id": 3, "processo_id": 41, "confirmado": True})]
 
     def recusa(*_):
         raise nuvem.NuvemErro("a AWS recusou")

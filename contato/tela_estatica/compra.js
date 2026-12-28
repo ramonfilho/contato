@@ -335,6 +335,7 @@
         return r.json();
       }).then(function (d) {
         prontos += d.prontos;
+        if (d.outra) { diz(prontos); setTimeout(pede, 3000); return; }      // o sistema já confere estes itens noutra rodada: a página espera por ela, sem pedir a mesma coisa
         paradas = d.prontos ? 0 : paradas + 1;
         if (!d.faltam || paradas > 1) { fim(!d.faltam); return; }
         diz(prontos);
@@ -354,7 +355,7 @@
   (function () {
     var caixa = $('[data-acompanha]');
     if (!caixa) return;
-    var indo = false, vezes = 0, ultimo = '', saindo = false, daVez = null;
+    var indo = false, vezes = 0, tentou = 0, depois = 0, ultimo = '', saindo = false, daVez = null;
     // quem clicou noutra página não é trazido de volta por esta. A pergunta no ar é encerrada antes: cortada pela troca de página, ela vira erro no Safari
     var para = function () { saindo = true; if (daVez) { daVez.abort(); } };
     window.addEventListener('beforeunload', para); window.addEventListener('pagehide', para);
@@ -362,11 +363,15 @@
     var esconde = function () { var f = $('[data-segue]', caixa); if (f) f.hidden = indo || vezes < 3; };
     var comeca = function () {
       var f = $('[data-segue]', caixa);
-      if (f && !indo && vezes < 3) {
-        indo = true; vezes += 1;
+      if (f && !indo && vezes < 3 && Date.now() >= depois) {
+        indo = true;
         var envio = new URLSearchParams(); envio.set('pedaco', '1');
         ['token', 'processo', 'acao'].forEach(function (n) { envio.set(n, f.elements[n].value); });
-        fetch(f.action, { method: 'POST', body: envio, credentials: 'same-origin', keepalive: true }).catch(function () { return null; }).then(function () { indo = false; esconde(); });
+        fetch(f.action, { method: 'POST', body: envio, credentials: 'same-origin', keepalive: true }).then(function (r) { return r.ok && !r.redirected ? r.json() : { parou: 'falhou' }; }).catch(function () { return { parou: 'falhou' }; }).then(function (d) {
+          // falta escolher o modelo: o sistema tenta de novo sozinho, cada vez com mais calma, e a pessoa continua usando a página. Só a chamada que falhou conta para mostrar o botão
+          if (d.parou === 'escolhendo') { tentou += 1; vezes = 0; depois = Date.now() + Math.min(60, 4 * tentou) * 1000; } else { vezes += 1; }
+          indo = false; esconde();
+        });
       }
       esconde();
     };

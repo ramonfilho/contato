@@ -25,6 +25,7 @@ A chave do modelo vem de um parâmetro cifrado do cofre, cujo nome está no ambi
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import threading
@@ -48,6 +49,8 @@ FUNCAO_BANCO, PARAMETRO_DA_CHAVE = "CONTATO_REDATOR_FUNCAO_BANCO", "CONTATO_REDA
 FUNCAO_DE_FORA, LIGADO = "CONTATO_REDATOR_FUNCAO_EDITAL_DE_FORA", "CONTATO_REDATOR_LIGADO"
 TOPICO_DO_ALERTA = "CONTATO_TOPICO_DO_ALERTA"                # o aviso de que o crédito da chave está acabando (contato/gasto_da_chave.py)
 VALIDADE_DA_VEZ_S, RENOVA_A_CADA_S, ESPIA_A_CADA_S = 90, 25, 10
+ESPIA_O_PREPARO_A_CADA_S = 3.0
+ESPERA_A_PAGINA_S = 30.0         # quanto a página da compra, aberta, tem para escolher o modelo antes de esta função tentar
 TEMPO_DA_CHAMADA_S = 300        # a chamada mais longa medida no ensaio levou perto de 60 s
 SILENCIO_S = 60                 # sem nenhum pedaço por esse tempo, a conexão morreu: o serviço manda sinal enquanto pensa
 PARA_FECHAR_S = 30              # soltar a vez e chamar a etapa seguinte
@@ -292,6 +295,33 @@ class Vez:
         return not self.minha
 
 
+class VezDoPreparo(Vez):
+    """A vez de preparar o pedido. Quem confirma logo depois de abrir põe duas rodadas para correr, e o estudo pode ser a terceira: a que chega depois espera a primeira acabar, e faz só o que
+    faltar. A que morreu perde a vez em VALIDADE_DA_VEZ_S (contato/complemento_do_pedido.pegar_a_vez)."""
+
+    def __init__(self, banco: Banco, quem: Mapping[str, int]):
+        super().__init__(banco, quem["usuario_id"], 0)
+        self.dele = {**quem, "trabalho": "preparo", "quem": self.quem}
+
+    def _pedir(self) -> dict[str, Any]:
+        return self.banco.op("complemento.pegar_a_vez", segundos=VALIDADE_DA_VEZ_S, **self.dele)
+
+    @contextlib.contextmanager
+    def esperar(self, pode: Callable[[], bool]) -> Iterator[bool]:
+        """Verdadeiro quando chega a vez desta rodada. Falso quando o tempo dela acaba antes."""
+        while not (minha := bool(self._pedir()["minha"])) and pode():
+            self.banco.dormir(ESPIA_O_PREPARO_A_CADA_S)
+        if minha:
+            threading.Thread(target=self._renovar, daemon=True).start()
+        try:
+            yield minha
+        finally:
+            self.fim.set()
+            if minha:
+                with contextlib.suppress(Exception):       # a vez vence sozinha
+                    self.banco.op("complemento.soltar_a_vez", **self.dele)
+
+
 def _texto_do_modelo(banco: Banco, quem: Mapping[str, Any], tipo: str) -> str:
     """O documento da compra que a pessoa escolheu como modelo. Sem ele, ou com a leitura fora do ar, o redator escreve sem modelo (Decisão 246)."""
     m = banco.op("compras_para_escolher.modelo", aceita_recusa=True, tipo=tipo, **quem) or {}
@@ -349,12 +379,43 @@ def _pergunta_curta(escritor: EscritorDaChavePaga, resta: Callable[[], float], d
 
 
 def preparar(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], anthropic.Anthropic], resta: Callable[[], float], chamada: Callable[[str, dict], dict] | None = None,
-             dormir: Callable[[float], None] = time.sleep) -> dict[str, Any]:
-    """O pedido acabou de abrir: a pesquisa do objeto, que a página espera, e os preços andam juntos. Por último vêm os termos do portal, só quando sobrou pergunta sem sugestão."""
+             dormir: Callable[[float], None] = time.sleep, chamar_a_seguinte: Callable[[dict], Any] | None = None) -> dict[str, Any]:
+    """O pedido acabou de abrir, ou de ser confirmado: a pesquisa do objeto, que a página espera, e os preços andam juntos. Por último vêm os termos do portal, só quando sobrou pergunta sem sugestão."""
     quem = {c: evento.get(c) for c in ("usuario_id", "processo_id")}
     if not all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in quem.values()):
         raise ValueError("EventoInvalido: recebe usuario_id e processo_id")
-    lido = banco.op("compra.ler", **quem)
+    with ThreadPoolExecutor(1) as por_tras:
+        segue = por_tras.submit(seguir_sem_a_pagina, evento, resta=resta, dormir=dormir, chamar_a_seguinte=chamar_a_seguinte) if evento.get("confirmado") is True else None
+        try:
+            with VezDoPreparo(banco.outra_entrada(), quem).esperar(lambda: resta() > MINIMO_PARA_CHAMAR_S) as minha:
+                r = _preparar(quem, banco=banco, cliente=cliente, resta=resta, chamada=chamada, dormir=dormir) if minha else {"situacao": "outra_rodada_prepara"}
+        except redator.Parar:          # a compra não existe, ou quem pede não a vê
+            r = {"situacao": "ninguem_espera"}
+        return {**r, "seguiu": segue.result()} if segue else r
+
+
+def seguir_sem_a_pagina(evento: Mapping[str, Any], *, resta: Callable[[], float], dormir: Callable[[float], None], chamar_a_seguinte: Callable[[dict], Any] | None) -> str:
+    """Quem confirmou o pedido pode fechar a página: o modelo é escolhido e o estudo começa do mesmo jeito (contato/segue_sozinho.py). Com a página aberta é ela quem faz, e esta rodada só confere.
+    Enquanto falta abrir documento de outro órgão, tenta de novo, e a função chama a si mesma quando o tempo dela acaba, até ETAPAS vezes."""
+    from contato import segue_sozinho, tela_do_piloto
+    fonte, espera, falhas = tela_do_piloto.fonte_pela_lambda(os.environ[FUNCAO_BANCO]), ESPERA_A_PAGINA_S, 0
+    while resta() > MINIMO_PARA_CHAMAR_S and falhas < VAZIAS_SEGUIDAS:
+        dormir(espera)
+        parou = segue_sozinho.seguir(fonte, evento["usuario_id"], evento["processo_id"], prazo_s=segue_sozinho.PRAZO_DA_PAGINA_S * 2, com_calma=True)
+        if parou not in ("escolhendo", "falhou"):
+            anotar(seguiu=evento["processo_id"], parou=parou)
+            return parou
+        espera, falhas = min(espera * 1.5, 120.0), falhas + 1 if parou == "falhou" else 0
+    if chamar_a_seguinte and evento.get("etapa", 1) < ETAPAS and not falhas:
+        chamar_a_seguinte({**evento, "etapa": evento.get("etapa", 1) + 1})
+        return "continua"
+    anotar(seguiu=evento["processo_id"], parou="escolhendo")
+    return "escolhendo"
+
+
+def _preparar(quem: Mapping[str, int], *, banco: Banco, cliente: Callable[[], anthropic.Anthropic], resta: Callable[[], float], chamada: Callable[[str, dict], dict] | None,
+              dormir: Callable[[float], None]) -> dict[str, Any]:
+    lido = banco.op("compra.ler", **quem)          # com a vez na mão: o que a rodada de antes gravou já está aqui
     if not lido:
         return {"situacao": "ninguem_espera"}
     compra, comecou, ao_lado = {**lido["processo"], **lido}, time.monotonic(), banco.outra_entrada()       # os preços gravam por outra entrada, e não esperam a pesquisa
@@ -405,7 +466,12 @@ def _precos_ao_lado(banco: Banco, quem: Mapping[str, int], escritor: EscritorDaC
     """Termina de conferir os preços enquanto o estudo se escreve, por até ESPERA_DO_VALOR_S. Devolve a função que espera por eles e entrega o valor que o banco tem."""
     ao_lado, ate, fila = banco.outra_entrada(), time.monotonic() + ESPERA_DO_VALOR_S, ThreadPoolExecutor(1)
     sobra = lambda: min(resta(), ate - time.monotonic() + preparo_do_pedido.preparo_dos_precos.LIMITE_S + preparo_do_pedido.SOBRA_S)          # noqa: E731
-    andam = fila.submit(preparo_do_pedido.terminar_os_precos, lambda op, campos: ao_lado.op(op, **campos), quem, escritor.cliente.api_key, resta=sobra, chamada=chamada, dormir=dormir)
+
+    def terminar() -> None:
+        with VezDoPreparo(banco.outra_entrada(), quem).esperar(lambda: time.monotonic() < ate) as minha:          # o preparo que ainda corre termina os preços, e este só faz o que faltar
+            if minha:
+                preparo_do_pedido.terminar_os_precos(lambda op, campos: ao_lado.op(op, **campos), quem, escritor.cliente.api_key, resta=sobra, chamada=chamada, dormir=dormir)
+    andam = fila.submit(terminar)
     fila.shutdown(wait=False)
 
     def valor() -> Any:
@@ -603,6 +669,7 @@ def handler(evento: Any, contexto: Any = None) -> dict[str, Any]:
 def _rodada(evento: dict, contexto: Any, banco: Banco) -> dict[str, Any]:
     comecou, total = time.monotonic(), (contexto.get_remaining_time_in_millis() / 1000 if contexto is not None else 900.0)
     if evento["op"] == "redator.preparar":
-        return preparar(evento, banco=banco, cliente=_cliente, resta=lambda: total - (time.monotonic() - comecou))
+        return preparar(evento, banco=banco, cliente=_cliente, resta=lambda: total - (time.monotonic() - comecou),
+                        chamar_a_seguinte=lambda e: nuvem.disparar(os.environ["AWS_LAMBDA_FUNCTION_NAME"], e))
     return escrever(evento, banco=banco, cliente=_cliente, resta=lambda: total - (time.monotonic() - comecou),
                     chamar_a_seguinte=lambda e: nuvem.disparar(os.environ["AWS_LAMBDA_FUNCTION_NAME"], e))

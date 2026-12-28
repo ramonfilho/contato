@@ -509,7 +509,7 @@ def _gravadas(v: db.Conexao, processo_id: int, todas: bool = False) -> list[dict
     """O que vale hoje em cada assunto. Com `todas`, vem também o que já valeu, da mais nova para a mais velha."""
     return [dict(l) for l in v.execute(
         "SELECT " + ("" if todas else "DISTINCT ON (assunto, item_id) ") + "assunto, item_id, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em FROM complemento_do_pedido "
-        "WHERE processo_id = %s ORDER BY assunto, item_id, id DESC", (processo_id,)).fetchall()]
+        "WHERE processo_id = %s AND valor ->> 'a_vez' IS NULL ORDER BY assunto, item_id, id DESC", (processo_id,)).fetchall()]          # a vez de uma rodada não é resposta de ninguém
 
 
 def _gravar(a: db.Conexao, usuario_id: int, processo_id: int, assunto: str, item_id: int | None, valor: dict[str, Any], opcoes: list[Any], origem: str, *, pelo_modelo: bool = False,
@@ -639,6 +639,33 @@ def guardar_objeto(con: db.Conexao, usuario_id: int, processo_id: int, *, pesqui
         if nova != no_banco:
             _gravar(a, usuario_id, processo_id, "objeto", None, nova, [], str(nova["origem"]), pelo_modelo=True)
     return {"gravada": True}
+
+
+TRABALHOS = ("preparo", "modelo")        # o que o sistema faz sozinho, uma rodada por vez: a pesquisa do objeto com os preços, e a escolha da compra que serve de modelo
+
+
+def pegar_a_vez(con: db.Conexao, usuario_id: int, processo_id: int, *, trabalho: str, quem: str, segundos: int = 90) -> dict[str, Any]:
+    """Só uma rodada faz o trabalho por vez, e a segunda espera a primeira. Sem isto, quem confirmava logo depois de abrir o pedido pagava duas vezes a mesma pesquisa. Quem já tem a vez a
+    renova, e a vez vencida é de quem pedir. `desde` é a hora da primeira vez deste trabalho na compra. A linha fica no assunto 'objeto', que só cresce, e _gravadas não a lê como resposta."""
+    if trabalho not in TRABALHOS or not isinstance(quem, str) or not 8 <= len(quem) <= 120 or isinstance(segundos, bool) or not isinstance(segundos, int) or not 0 <= segundos <= 300:
+        raise ComplementoInvalido(f"a vez é de um destes trabalhos: {', '.join(TRABALHOS)}, por até 300 segundos")
+    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        if a.execute("SELECT 1 FROM processo WHERE id = %s", (processo_id,)).fetchone() is None:
+            return {"minha": False, "ate": None, "desde": None, "parar": True}          # a compra não existe, ou é de outra secretaria: não há o que esperar
+        a.execute("SELECT pg_advisory_xact_lock(hashtext('a vez do pedido'), %s)", (processo_id,))
+        linhas = a.execute("SELECT valor, gravado_em FROM complemento_do_pedido WHERE processo_id = %s AND assunto = 'objeto' AND valor ->> 'a_vez' = %s ORDER BY id", (processo_id, trabalho)).fetchall()
+        agora = datetime.fromisoformat(db.agora_iso())
+        desde, atual = linhas[0]["gravado_em"] if linhas else agora.isoformat(), linhas[-1]["valor"] if linhas else None
+        if atual and atual["de"] != quem and datetime.fromisoformat(atual["ate"]) > agora:
+            return {"minha": False, "ate": atual["ate"], "desde": desde}
+        ate = (agora + timedelta(seconds=segundos)).isoformat()
+        _gravar(a, usuario_id, processo_id, "objeto", None, {"a_vez": trabalho, "de": quem, "ate": ate}, [], "A vez de uma rodada do sistema.")
+    return {"minha": True, "ate": ate, "desde": desde}
+
+
+def soltar_a_vez(con: db.Conexao, usuario_id: int, processo_id: int, *, trabalho: str, quem: str) -> dict[str, Any]:
+    """Devolve a vez de quem a tem. A de outra rodada fica como está."""
+    return {"soltou": pegar_a_vez(con, usuario_id, processo_id, trabalho=trabalho, quem=quem, segundos=0)["minha"]}
 
 
 def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:

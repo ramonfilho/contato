@@ -49,6 +49,7 @@ O evento do endereço traz sempre requestContext e rawPath, e por isso quem cheg
 from __future__ import annotations
 
 import base64
+import contextlib
 import copy
 import csv
 import hashlib
@@ -61,7 +62,7 @@ import re
 import secrets
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -309,12 +310,29 @@ class Fonte:
             return 0
         return len((self._chamar("precos.a_preparar", {"usuario_id": usuario_id, "processo_id": compra_id}) or {}).get("itens", []))
 
+    @contextlib.contextmanager
+    def na_vez(self, usuario_id: int, compra_id: int, trabalho: str, segundos: int) -> Iterator[dict]:
+        """A vez de um trabalho que só uma rodada faz (contato/complemento_do_pedido.pegar_a_vez): {"minha", "desde"}. A que não se solta vence sozinha."""
+        dela = {"usuario_id": usuario_id, "processo_id": compra_id, "trabalho": trabalho, "quem": secrets.token_hex(8)}
+        vez = self._chamar("complemento.pegar_a_vez", {**dela, "segundos": segundos})
+        try:
+            yield vez
+        finally:
+            if vez["minha"]:
+                with contextlib.suppress(FonteIndisponivel):
+                    self._chamar("complemento.soltar_a_vez", dela)
+
     def preparar_precos(self, usuario_id: int, compra_id: int) -> dict:
         """Confere os itens que faltam (contato/preparo_dos_precos.py). Volta {prontos, faltam}. O modelo fora do ar não segura a página: ela abre com a pesquisa que o banco faz sozinho."""
         from contato import juiz_da_base_de_leitura as juiz, preparo_dos_precos
         parametro = _parametro_do_juiz()
+        if not parametro:
+            return {"prontos": 0, "faltam": 0}
         try:
-            feito = preparo_dos_precos.preparar(self._chamar, usuario_id, compra_id, juiz.chave_do_parametro(parametro)) if parametro else {}
+            with self.na_vez(usuario_id, compra_id, "preparo", 45) as vez:
+                if not vez["minha"]:          # a função do redator, ou outra aba, já confere estes itens: a página pergunta de novo, e ninguém paga duas vezes pela mesma resposta
+                    return {"prontos": 0, "faltam": self.precos_a_preparar(usuario_id, compra_id), **({} if vez.get("parar") else {"outra": True})}
+                feito = preparo_dos_precos.preparar(self._chamar, usuario_id, compra_id, juiz.chave_do_parametro(parametro))
         except juiz.ErroDoJuiz as erro:
             print(para_o_log(f"[tela-do-piloto] preparo dos precos: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
             feito = {}

@@ -40,6 +40,7 @@ data "aws_iam_policy_document" "compras_redator" {
       "arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_banco_da_tela}",
       aws_lambda_function.compras_edital_de_fora.arn,
       local.arn_compras_redator,
+      local.arn_compras_sentido, # a mesma busca da página, quando a pessoa fecha a página antes de o modelo ser escolhido (contato/segue_sozinho.py)
     ]
   }
   statement {
@@ -98,6 +99,11 @@ resource "aws_lambda_function" "compras_redator" {
       CONTATO_TOPICO_DO_ALERTA              = aws_sns_topic.alerta.arn
       CONTATO_GRUPO_DOS_AVISOS              = aws_cloudwatch_log_group.compras_redator.name # o nome de cada aviso já mandado
       CONTATO_REDATOR_LIGADO                = var.redator_ligado ? "1" : "0"
+      # o que contato/segue_sozinho.py usa na tela, para escolher o modelo e começar o estudo com a página fechada
+      CONTATO_TELA_FUNCAO_EDITAL_DE_FORA = local.nome_compras_edital_de_fora
+      CONTATO_TELA_FUNCAO_REDATOR        = var.redator_ligado ? local.nome_compras_redator : ""
+      CONTATO_TELA_PARAMETRO_DO_JUIZ     = local.chave_do_redator
+      CONTATO_FUNCAO_DO_SENTIDO          = local.nome_compras_sentido
     }
   }
 

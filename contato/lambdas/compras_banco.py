@@ -300,6 +300,7 @@ OPERACOES += ("acesso.trocar_a_propria_senha",)   # usuario_id, atual e nova: a 
 OPERACOES += ("teste.estado", "teste.marcar", "teste.apagar", "teste.do_dia", "teste.avisado")   # a saída das contas do teste (contato/dados_do_teste.py)
 OPERACOES += ("acesso.sessao",)      # a sessão ainda vale: a página que saiu da cópia guardada do acesso pergunta antes de responder
 OPERACOES += ("registro_de_acesso.gravar", "registro_de_acesso.ler")   # quem entrou e o que fez (contato/registro_de_acesso.py, migração 0060)
+OPERACOES += ("complemento.pegar_a_vez", "complemento.soltar_a_vez")   # só uma rodada prepara o pedido ou escolhe o modelo por vez, e a segunda espera a primeira
 OPERACOES += ("compra.arquivo", "compra.deixar_pronta", "documento.montar")   # as liberações, o Pronto para publicar e a requisição (migração 0063)
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
 TOQUE = {"op": "toque"}
@@ -820,6 +821,7 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "complemento.confirmar": ({"usuario_id", "processo_id", "motivo", "entrega", "variacoes", "plano", "dotacao"}, {"precos"}), "complemento.confirmar_linha": ({"usuario_id", "processo_id", "plano"}, set()), "complemento.medidas": ({"usuario_id", "processo_id"}, set()), "complemento.responder_medidas": ({"usuario_id", "processo_id", "precos"}, set()), "complemento.preparar": ({"limite"}, set()),
     "complemento.do_mesmo_objeto": ({"usuario_id", "processo_id"}, set()), "complemento.descricoes_pagas": ({"textos"}, set()),   # as três da pesquisa do objeto, que a função do redator chama
     "complemento.guardar_objeto": ({"usuario_id", "processo_id", "pesquisa"}, set()),
+    "complemento.pegar_a_vez": ({"usuario_id", "processo_id", "trabalho", "quem"}, {"segundos"}), "complemento.soltar_a_vez": ({"usuario_id", "processo_id", "trabalho", "quem"}, set()),
     "documento.corrigir_parte": ({"usuario_id", "processo_id", "tipo", "ordem", "texto", "sobre"}, set()),
     "documento.escrever_parte_de_novo": ({"usuario_id", "processo_id", "tipo", "ordem", "sobre"}, set()),
     "documento.trocar_dado": ({"usuario_id", "processo_id", "tipo", "visto", "escolhidas"}, set()),

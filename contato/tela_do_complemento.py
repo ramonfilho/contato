@@ -244,7 +244,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         if not retorno.get("recusado"):
             # daqui em diante o sistema anda sozinho: os preços continuam na nuvem, o modelo é escolhido e o estudo começa. O que não couber aqui, a página da compra faz.
             # A linha do plano que ainda não chegou não segura ninguém: ela entra na página da compra, e a pessoa confirma lá
-            tela_do_documento.preparar_o_pedido(usuario_id, numero)
+            tela_do_documento.preparar_o_pedido(usuario_id, numero, confirmado=True)
             segue_sozinho.seguir(fonte, usuario_id, numero)
             return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito={'guardado' if enviado['plano'].get('depois') else 'completo'}")
         erro, c = "Nada foi gravado: " + retorno["recusado"] + ".", recusado(c, campos)
