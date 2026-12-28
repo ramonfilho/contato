@@ -7,6 +7,7 @@ A compra parecida entra pelo nome da coisa, e a lista sai em duas partes. Não m
 3. Aos 2,6 segundos a lista sai com o que o modelo já respondeu. A etiqueta que falta vem depois.
 4. A busca do alto faz a mesma procura, com a mesma resposta guardada.
 5. Os outros nomes das 1.998 palavras que Contagem já comprou vão no pacote (`contato/dados/nomes_da_coisa.jsonl`). A cópia das 23:50 os põe na tabela das respostas guardadas, e a primeira busca por uma delas não espera o modelo. `python -m scripts.nomes_prontos --banco URL` faz o arquivo no Mac, pela assinatura.
-6. A bancada da busca mede a página nova: a lista inteira, com as perguntas dos nomes e da relação.
+6. O que entra na lista não tira do lugar o que está debaixo do mouse, nem no fim da página, onde não há mais o que rolar.
+7. A bancada da busca mede a página nova: a lista inteira, com as perguntas dos nomes e da relação.
 
-Medida no Mac em 27/12/2026: 52 das 62 compras mostradas em 40 buscas servem. Com texto novo e 10 pessoas, a primeira lista sai em 1,9 segundo no meio.
+Medida no Mac em 27/12/2026: 52 das 62 compras mostradas em 40 buscas servem. Com o prazo ligado, a primeira lista sai em 1,8 segundo no meio e 2,6 no pior, com 1 e com 10 pessoas. Com 10 pessoas e texto novo, de 6 a 9 das 80 primeiras listas saem vazias, porque nenhuma compra tem a palavra digitada. A página diz que procura os outros nomes, e a lista inteira chega em até 5,1 segundos.

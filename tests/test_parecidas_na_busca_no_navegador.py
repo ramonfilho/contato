@@ -60,13 +60,13 @@ def test_enquanto_espera_a_pagina_ja_se_le_e_cada_parte_diz_que_esta_procurando(
     for titulo, frases in (("Em Contagem", parecidas.FRASES_DA_ESPERA), ("Em outros órgãos", parecidas.FRASES_DA_ESPERA_DE_FORA)):
         assert busca.lida(titulo) == frases[0][1] and busca.parte(titulo).get_attribute("aria-busy") == "true"      # só a frase da espera: nem botão, nem aviso
     busca.p.passar(6)
-    assert busca.lida("Em Contagem") == parecidas.FRASES_DA_ESPERA[1][1] and sorted(busca.pedidas) == ["contagem", "fora"]      # a frase muda, e nada se pede duas vezes
+    assert busca.lida("Em Contagem") == parecidas.FRASES_DA_ESPERA[1][1] and busca.pedidas == ["contagem"]      # a frase muda, nada se pede duas vezes, e os outros órgãos esperam Contagem
 
 
 def test_cada_parte_entra_quando_chega_e_diz_qual_e_a_mesma_coisa(busca, compras):  # noqa: F811
     busca.regras["fora"] = "segura"
     busca.site.resposta = {"ok": True, "resultado": {"situacao": "encontradas", "compras": _de_fora((1, "igual", None, {"escolhida_pelo_juiz": True}), (2, "parecida", None, {}))}}
-    busca.abre()
+    busca.abre("leite")                          # só uma de Contagem tem a palavra, e os outros órgãos completam
     busca.parte("Em Contagem").locator("li.resultado").first.wait_for()
     assert "Aquisição de café com leite em pó" in busca.parte("Em Contagem").locator("li.resultado", has_text=IGUAL).inner_text()
     assert busca.etiquetas("Em Contagem").count(IGUAL) == 1 and busca.parte("Em outros órgãos").locator(".espera").is_visible()      # os outros órgãos seguem esperando
@@ -98,8 +98,8 @@ def test_quando_o_modelo_nao_acha_igual_nem_parecida_as_mais_proximas_vem_com_o_
 def test_com_o_modelo_fora_do_ar_as_compras_achadas_pelas_palavras_chegam_sem_etiqueta(busca, compras):  # noqa: F811
     busca.site.resposta = {"ok": True, "resultado": {"situacao": "juiz_falhou", "motivo": "fora do ar", "compras": [], "primeiras_da_busca": _de_fora((1, None, None, {}), (2, None, None, {}))}}
     busca.site.juiz("falha")
-    busca.abre()
-    for titulo, quantas in (("Em Contagem", 3), ("Em outros órgãos", 2)):
+    busca.abre("leite")                          # com 3 de Contagem a página não procura em outros órgãos
+    for titulo, quantas in (("Em Contagem", 1), ("Em outros órgãos", 2)):
         busca.parte(titulo).locator("li.resultado").first.wait_for()
         assert busca.etiquetas(titulo) == [""] * quantas
 
@@ -107,10 +107,12 @@ def test_com_o_modelo_fora_do_ar_as_compras_achadas_pelas_palavras_chegam_sem_et
 def test_com_a_busca_fora_do_ar_ela_e_refeita_por_20_segundos_e_o_botao_procura_de_novo(busca, compras):  # noqa: F811
     certa, busca.site.resposta = busca.site.resposta, nuvem.NuvemErro("fora do ar")
     busca.regras["contagem"] = "cai"
-    busca.abre()
+    busca.abre("leite")
     busca.p.passar(8)
-    assert busca.pedidas.count("contagem") >= 3 and busca.pedidas.count("fora") >= 3 and busca.parte("Em Contagem").locator(".espera").is_visible()      # refeita sem a pessoa pedir
+    assert busca.pedidas.count("contagem") >= 3 and "fora" not in busca.pedidas and busca.parte("Em Contagem").locator(".espera").is_visible()      # refeita sem a pessoa pedir
     busca.p.passar(14)
+    assert busca.lida("Em Contagem").split("\n")[0] == peca.AINDA_NAO
+    busca.p.passar(22)                           # sem Contagem, os outros órgãos procuram assim mesmo, com os 20 segundos deles
     for titulo in ("Em Contagem", "Em outros órgãos"):
         assert busca.lida(titulo).split("\n")[0] == peca.AINDA_NAO and not busca.parte(titulo).locator(".espera").is_visible()
         assert busca.parte(titulo).get_attribute("aria-busy") is None and busca.parte(titulo).get_by_role("button", name="Procurar de novo").is_visible()
@@ -118,7 +120,7 @@ def test_com_a_busca_fora_do_ar_ela_e_refeita_por_20_segundos_e_o_botao_procura_
     busca.p.passar(6)
     assert len(busca.pedidas) == paradas                                                                     # depois do aviso, só o botão procura
     busca.site.resposta, busca.regras["contagem"] = certa, "responde"
+    busca.parte("Em Contagem").get_by_role("button", name="Procurar de novo").click()      # e os outros órgãos vêm atrás dela
     for titulo in ("Em Contagem", "Em outros órgãos"):
-        busca.parte(titulo).get_by_role("button", name="Procurar de novo").click()
         busca.parte(titulo).locator("li.resultado").first.wait_for()
     assert busca.pg.locator("form[data-parecidas]").count() == 0

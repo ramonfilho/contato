@@ -571,13 +571,17 @@
     });
   }
   // Muda `pedaco` sem tirar do lugar o que está abaixo dele e debaixo do mouse ou do foco: se a altura mudou, a página rola a diferença. Só é preciso quando a busca
-  // não trouxe os 3 cartões, porque o lugar deles já estava guardado.
+  // não trouxe os 3 cartões, porque o lugar deles já estava guardado. Quem está no fim da página não tem mais o que rolar, e aí o que saiu de baixo dele deixa o lugar em branco.
   function semEmpurrar(pedaco, mudar) {
     var foco = document.activeElement, usado = todos('.compra, button, a, textarea, select', $('#conteudo') || document).filter(function (e) {
       return pedaco.compareDocumentPosition(e) === 4 && (e.matches(':hover') || e === foco || (e.matches('.compra') && e.contains(foco)));
-    })[0], antes = usado && usado.getBoundingClientRect().top;
+    })[0], andou = function () { return usado.getBoundingClientRect().top - antes; }, antes = usado && usado.getBoundingClientRect().top, fim = $('#conteudo') || document.body;
     mudar();
-    if (usado) window.scrollBy({ top: usado.getBoundingClientRect().top - antes, behavior: 'instant' });
+    if (!usado) return;
+    window.scrollBy({ top: andou(), behavior: 'instant' });
+    if (andou() < 1) return;
+    fim.style.paddingBottom = parseFloat(getComputedStyle(fim).paddingBottom) + andou() + 'px';
+    window.scrollBy({ top: andou(), behavior: 'instant' });
   }
   // `depois` roda quando a página já não tem pedido de outros órgãos no caminho.
   function ligarDeFora(form, depois) {
@@ -1059,7 +1063,7 @@
     }
     lugar.addEventListener('submit', function (e) { e.preventDefault(); procurar(); });
     lugar.addEventListener('procurar', procurar);
-    if (n) { botao.hidden = true; espera.hidden = false; } else procurar();
+    if (n) { botao.hidden = true; espera.hidden = false; lugar.setAttribute('aria-busy', 'true'); } else procurar();
   });
 
   // O envio que caiu fica marcado, e o pacote de interface devolve o que a pessoa escreveu quando ela voltar ao formulário.
