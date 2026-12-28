@@ -64,6 +64,44 @@ def _em_iso(dia: str) -> str:
     return f"{escrito[3]}-{escrito[2]:0>2}-{escrito[1]:0>2}" if escrito else dia
 
 
+DA_PAGINA = re.compile(r"motivo|data|prioridade|vinculo|endereco|partes|cada_dias|prazo_dias|prazo_uteis|(plano|dotacao)(_outra)?|v\d{1,9}([nq]\d{1,2})?|medida_" + CHAVE_DA_MEDIDA)
+
+
+def para_o_rascunho(campos: dict[str, str]) -> dict[str, str]:
+    """Só os campos desta página. O token, a ação e o que alguém mandar por fora dela não entram no rascunho."""
+    return {k: v for k, v in campos.items() if DA_PAGINA.fullmatch(k)}
+
+
+def com_o_rascunho(c: dict) -> dict:
+    """O que a pessoa escreveu e não confirmou volta por cima da sugestão, campo a campo. A parte que ela não tocou segue com a sugestão, e o modelo ainda a troca."""
+    campos = (c.get("rascunho") or {}).get("campos") or {}
+    if not campos:
+        return c
+    enviado = do_formulario(campos)
+    dela = {k: enviado["motivo"][k] for k in ("motivo", "data", "prioridade", "vinculo") if k in campos}
+    if dela:
+        c["pedido"]["motivo"] = {"motivo": "", "data": "", "prioridade": PRIORIDADES[1], "vinculo": "", "origem": "", **(c["pedido"]["motivo"] or {}), **dela}
+    da_entrega = {k: v for k, v in enviado["entrega"].items() if k in campos}
+    c["pedido"]["entrega"].update(da_entrega)
+    por_item = {v["item_id"]: v["partes"] for v in enviado["variacoes"]}
+    for v in c["pedido"]["variacoes"]:
+        v["partes"] = por_item.get(v["item_id"], v["partes"])
+    com_as_respostas(c, enviado)
+    c["enviado"] = {k: campos[k] for k in ("plano", "plano_outra", "dotacao", "dotacao_outra") if k in campos}
+    tocou = {"motivo": dela, "entrega": da_entrega, "variacao": por_item, "preco": enviado.get("precos"), **{n: n in campos or f"{n}_outra" in campos for n in ("plano", "dotacao")}}
+    c["mexeu"] = " ".join(nome for nome, tem in tocou.items() if tem)
+    c["perguntas"] = {k: p for k, p in c["perguntas"].items() if not tocou.get(k)}
+    return c
+
+
+def _frase_do_rascunho(c: dict) -> str:
+    r = c.get("rascunho") or {}
+    if not r.get("campos") or not c.get("mexeu") or c.get("recusada"):
+        return ""
+    outra = " Outra pessoa confirmou este pedido, e confirmar agora troca o que ela gravou." if any(nome in r.get("de_outra", ()) for nome in c["mexeu"].split()) else ""
+    return f'<p class="explica" role="status" data-rascunho>O que você escreveu está de volta, e ainda não foi confirmado.{outra}</p>'
+
+
 def bloco_do_motivo(c: dict) -> str:
     """O que o documento de formalização da demanda pede além do pedido: o motivo, a data, a prioridade e a ligação com outro pedido."""
     m = c["pedido"]["motivo"] or {"motivo": "", "data": "", "prioridade": PRIORIDADES[1], "vinculo": "", "origem": ""}
@@ -145,10 +183,11 @@ def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", a
     numero, perguntar = compra["processo"]["id"], tc._se(" ".join(c["perguntas"]), ' data-perguntar="', '"') + tc._se(c.get("mexeu", ""), ' data-mexeu="', '"')
     # o aviso fica no alto, antes dos campos, até a pessoa fechar: no canto da janela ele cobria um campo (compra.js e compra.css)
     no_alto = '<div class="lugar-do-aviso" data-lugar-do-aviso>' + visual.aviso_certo(aviso, tira="feito").replace("<div ", '<div data-tempo="86400000" ', 1) + "</div>" if aviso else ""
+    recusada, de_quem = tc._se("sim" if c.get("recusada") else "", ' data-recusada="', '"'), cascata["usuario"].get("id") or ""
     corpo = (f'{no_alto}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Complete o pedido</h1></div>'
              '<p class="sub">O sistema já preencheu o que pôde com a melhor sugestão. Confira, troque o que estiver errado e confirme.</p>'
-             f'<form class="filtros completar" method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{perguntar}{"" if c["preco"]["prontas"] else " data-medidas"}>'
-             f'{tc.escondidos(cascata, compra, "")}{bloco_do_motivo(c)}{_bloco_da_entrega(c["pedido"]["entrega"], c["opcoes"].get("entrega", []))}'
+             f'{_frase_do_rascunho(c)}<form id="completar-{numero}" class="filtros completar" data-de-quem="{_e(de_quem)}"{recusada} method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{perguntar}{"" if c["preco"]["prontas"] else " data-medidas"}>'
+             f'{tc.escondidos(cascata, compra, "", visto=c.get("visto"))}{bloco_do_motivo(c)}{_bloco_da_entrega(c["pedido"]["entrega"], c["opcoes"].get("entrega", []))}'
              f'{"".join(_bloco_da_variacao(v, itens[v["item_id"]]) for v in c["pedido"]["variacoes"] if v["item_id"] in itens)}{bloco_do_plano(c)}{bloco_da_dotacao(c)}{bloco_do_preco(c["preco"])}'
              '<p class="explica" role="status" data-estado></p><div class="acoes"><button class="br-button primary" type="submit" name="acao" value="confirmar">Confirmar e seguir</button>'
              f'<a class="br-button secondary" href="{tc.endereco(base, tc.COMPRA, numero)}">Deixar para depois</a></div></form>')
@@ -164,7 +203,8 @@ def do_formulario(campos: dict[str, str]) -> dict[str, Any]:
             variacoes.append({"item_id": int(achado.group(1)), "nome": valor, "partes": [p for p in partes if p["nome"] or p["quantidade"]]})
     plano, dotacao = campos.get("plano", ""), campos.get("dotacao", "")
     precos = {nome[7:]: valor for nome, valor in campos.items() if nome.startswith("medida_") and re.fullmatch(CHAVE_DA_MEDIDA, nome[7:])}
-    return {**({"precos": precos} if precos else {}), "motivo": {**{k: campos.get(k, "") for k in ("motivo", "prioridade", "vinculo")}, "data": _em_iso(campos.get("data", ""))}, "entrega": {"endereco": campos.get("endereco", ""), "partes": campos.get("partes", ""), "cada_dias": campos.get("cada_dias", ""), "prazo_dias": campos.get("prazo_dias", ""),
+    visto = {"visto": int(campos["visto"])} if re.fullmatch(r"\d{1,12}", campos.get("visto", "")) else {}
+    return {**({"precos": precos} if precos else {}), **visto, "motivo": {**{k: campos.get(k, "") for k in ("motivo", "prioridade", "vinculo")}, "data": _em_iso(campos.get("data", ""))}, "entrega": {"endereco": campos.get("endereco", ""), "partes": campos.get("partes", ""), "cada_dias": campos.get("cada_dias", ""), "prazo_dias": campos.get("prazo_dias", ""),
                         "prazo_uteis": campos.get("prazo_uteis") == "1"}, "variacoes": variacoes,
             "plano": {"depois": True} if campos.get("plano_depois") == "1" else {"fora_do_plano": True} if plano == "fora" else {"numero": campos.get("plano_outra", "") if plano == "outra" else plano},
             "dotacao": {"registro_de_precos": True} if dotacao == "registro" else {"codigo": campos.get("dotacao_outra", "") if dotacao == "outra" else dotacao}}
@@ -188,6 +228,7 @@ def com_o_digitado(c: dict, enviado: dict[str, Any]) -> dict:
 def recusado(c: dict, campos: dict[str, str]) -> dict:
     """O complemento para a página que volta recusada, com o que a pessoa enviou no formulário."""
     enviado = do_formulario(campos)
+    c["recusada"] = True
     com_o_digitado(c, enviado)["enviado"] = {k: campos.get(k, "") for k in (*(() if enviado["plano"].get("depois") else ("plano", "plano_outra")), "dotacao", "dotacao_outra")}
     return c
 
@@ -206,8 +247,11 @@ def _depois_de_confirmar(cascata: dict, compra: dict, enviado: dict[str, Any]) -
 
 
 def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, str], fonte: Any, usuario_id: int, ler_cascata: Any, segredo: str, base: str) -> dict:
-    cascata = ler_cascata()
     numero = tc.numero_da_compra(campos if metodo == "POST" else consulta)
+    if metodo == "POST" and campos.get("acao") == "rascunho":                 # uma chamada só ao banco: a página grava sozinha enquanto a pessoa escreve
+        guardou = numero is not None and not fonte.guardar_rascunho(usuario_id, numero, para_o_rascunho(campos), int(campos["chegou"])).get("recusado")
+        return tela._resposta(200 if guardou else 404, "")
+    cascata = ler_cascata()
     compra = fonte.compra(usuario_id, numero) if numero is not None else None
     if compra is None:
         return tc.nao_achou(tela, base, cascata)
@@ -242,6 +286,10 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         if not retorno.get("recusado"):
             feito = "guardado" if enviado["plano"].get("depois") else "completo"
             return tela._redireciona(base, f"{_depois_de_confirmar(cascata, compra, enviado)}?processo={numero}&feito={feito}")
+        fonte.guardar_rascunho(usuario_id, numero, {k: v for k, v in para_o_rascunho({"prazo_uteis": "0", **campos}).items() if not (enviado["plano"].get("depois") and k.startswith("plano"))},
+                               int(campos["chegou"]))                         # a caixa desmarcada não vem no envio, e o rascunho a guarda como desmarcada
         erro, c = "Nada foi gravado: " + retorno["recusado"] + ".", recusado(c, campos)
+    if not erro:
+        c = com_o_rascunho(c)
     aviso = tc.AVISOS["aberta"].format(compra["processo"]["referencia"]) if consulta.get("feito") == "aberta" and not erro else ""
     return tela._resposta(400 if erro else 200, pagina(base=base, cascata=cascata, compra=compra, c=c, erro=erro, aviso=aviso))

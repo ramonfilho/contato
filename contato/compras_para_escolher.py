@@ -32,16 +32,18 @@ from __future__ import annotations
 import functools
 import json
 import re
+import sys
 import unicodedata
 from difflib import SequenceMatcher
 from typing import Any
 
+import psycopg
+
 from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, etapas_da_compra, formas_do_documento, parte_que_vale, plano_pdf, respostas_guardadas
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.cpf_no_texto import FOLGA, cpf_mal_lido_com_bolinhas, sem_cpf
-from contato.mesmas_palavras import chave_da_resposta, para_o_modelo
 from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA
-from contato.porta_do_cpf import corta_sem_cpf
+from contato.porta_do_cpf import corta_sem_cpf, para_o_log
 
 TIPOS = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL)
 CONTAGEM, OUTRO_ORGAO, SEM_MODELO = "contagem", "outro_orgao", "sem_modelo"
@@ -163,6 +165,12 @@ def mesma_compra(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return len(anos) < 2 and _mesmo_objeto(_objeto_corrido(a["objeto"]), _objeto_corrido(b["objeto"]))
 
 
+def _linhas_que_cabem(itens: list[str]) -> int:
+    """Quantas linhas do pedido cabem inteiras no texto que a procura lê. A página avisa quando são menos do que o pedido tem. A linha que não cabe fica toda de fora: meia linha
+    mudaria a procura sem a pessoa saber, e podia terminar no meio de um CPF."""
+    return next((n for n in range(len(itens), 0, -1) if len("; ".join(itens[:n])) <= TAMANHO_DO_TEXTO[1]), 0)
+
+
 def pedido(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str | None = None, forma: str | None = None) -> dict[str, Any]:
     """O pedido do processo, com a regra de acesso por linha: o processo de outra secretaria responde como o que não existe."""
     if tipo is not None:
@@ -173,11 +181,12 @@ def pedido(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str | No
                       "WHERE p.id = %s", (processo_id,)).fetchone()
         if p is None:
             return {"achou": False}
-        itens = [l["texto"] for l in v.execute("SELECT texto FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (processo_id,)).fetchall()]
+        itens = [" ".join(l["texto"].split()) for l in v.execute("SELECT texto FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (processo_id,)).fetchall()]
         da_vez = tipo or _tipo_da_etapa(p["passo"])
         vigente = _vigente(v, processo_id, da_vez)
+    lidas = _linhas_que_cabem(itens)
     return {"achou": True, "processo": {k: p[k] for k in ("id", "referencia", "titulo", "etapa_nome", "secretaria")}, "tipo": da_vez,
-            "texto": ("; ".join(itens) or p["titulo"])[:TAMANHO_DO_TEXTO[1]], "estado": _estado(con, vigente, da_vez, forma)}
+            "texto": ("; ".join(itens[:lidas]) or p["titulo"])[:TAMANHO_DO_TEXTO[1]], "linhas": len(itens), "linhas_lidas": lidas, "estado": _estado(con, vigente, da_vez, forma)}
 
 
 def _cadastro_de_secretarias(con: db.Conexao, prefeitura_id: int) -> list[dict[str, Any]]:
@@ -241,8 +250,14 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
     if pergunta is not None:
         if not isinstance(pergunta, str) or not respostas_guardadas.CHAVE.fullmatch(pergunta):
             raise EntradaInvalida("pergunta tem de ser o resumo da pergunta que a tela faz ao modelo")
-        chave = chave_da_resposta("escolha", pergunta, para_o_modelo(objeto), [[c["chave_compra"], c["objeto"]] for c in lista])
-        resposta = {"chave_da_resposta": chave, "resposta_guardada": respostas_guardadas.ler(con, [chave]).get(chave)}
+        chave = respostas_guardadas.chave_da_pergunta("compra_parecida", objeto, [[c["chave_compra"], c["objeto"]] for c in lista], versao=pergunta)
+        prontas, com_outra = {}, []
+        try:
+            with con.transaction():      # a falha daqui desfaz só isto, e a lista sai: sem a resposta guardada, a tela pergunta ao modelo
+                prontas, com_outra = respostas_guardadas.ler_ou_pegar_a_vez(con, "compra_parecida", [chave], prefeitura=usuario.prefeitura_id)
+        except psycopg.Error as erro:
+            print(para_o_log(f"[compras-para-escolher] resposta guardada: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+        resposta = {"chave_da_resposta": chave, "resposta_guardada": prontas.get(chave), "com_outra_pessoa": bool(com_outra)}
     return {"tipo": tipo, "objeto": objeto, "candidatas": _com_o_cartao(con, usuario.prefeitura_id, lista, tipo, secretaria) if com_o_cartao else lista, **resposta}
 
 

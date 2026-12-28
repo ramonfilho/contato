@@ -135,6 +135,10 @@ resource "aws_lambda_function" "compras_banco" {
   role          = aws_iam_role.compras_funcoes.arn
   runtime       = "python3.13"
   handler       = "contato.lambdas.compras_banco.handler"
+  # Até 15 cópias ao mesmo tempo, cada uma com a conexão dela (contato/conexao_da_funcao.py, PODEM_FICAR). O pedido 16 espera na nuvem, sem gastar
+  # nada do banco, e entra quando uma cópia termina (contato/nuvem.py, _com_vaga). Sem o limite, quem esperava batia na porta do banco: às 11:16 de
+  # 27/12/2026 havia 64 conexões abertas para 10 vagas. Não tem custo.
+  reserved_concurrent_executions = 15
   architectures = ["arm64"]
   memory_size   = 1769 # um processador inteiro (24/12/2026): com 1.024 MB a busca tinha 58% de um. Era 256 até 20/12/2026: o scrypt do login e a partida pesam em CPU
   timeout       = 30

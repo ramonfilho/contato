@@ -47,7 +47,7 @@ def frase(linha: dict[str, Any], nomes: dict[int, str]) -> str:
         return feito
     dela = registro.DETALHES.get(detalhe) or registro.DE_FORA_DO_SETOR.get(detalhe) or PORQUES.get(detalhe, "")
     return f'{o_que}: {registro.PAGINAS.get(linha["pagina"], linha["pagina"].replace("-", " "))}' + (f" ({dela})" if dela else "") + (
-        ", porque a compra já tinha andado" if linha["o_que"] == "recusado" and linha.get("resposta") == 303 else "")
+        ", porque a compra já tinha andado" if linha["o_que"] == "recusado" and linha.get("resposta") == 303 and detalhe != "acesso-fechado" else "")
 
 
 def _quem(linha: dict[str, Any]) -> str:

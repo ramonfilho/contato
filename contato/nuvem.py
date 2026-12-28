@@ -20,13 +20,15 @@ import hmac
 import http.client
 import json
 import os
+import random
 import re
 import select
 import ssl
+import sys
 import threading
 import time
 import urllib.parse
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from contato.porta_do_cpf import para_o_log
@@ -34,6 +36,7 @@ from contato.porta_do_cpf import para_o_log
 VARIAVEL_LAMBDA = "AWS_LAMBDA_FUNCTION_NAME"  # a própria Lambda define esta variável em toda execução
 TEMPO_CONEXAO_S = 5
 TEMPO_LEITURA_S = 30
+ESPERA_DA_VAGA_S = 20.0       # quanto uma chamada espera a vaga de uma função com todas as cópias ocupadas (HTTP 429). A função não rodou, e esperar não repete nada
 
 
 PADRAO_FUNCAO = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -270,15 +273,61 @@ def _invocar_leve(funcao: str, corpo: bytes, ambiente: dict[str, str] | None = N
     if resposta.status in (400, 401, 403):
         _leve_desligado = True  # a função não rodou (a recusa é da assinatura ou da permissão), então repetir pelo boto3 não duplica nada
         return None
+    if resposta.status == 429:
+        raise FuncaoCheia(f"invocacao de {funcao} falhou: HTTP 429: todas as copias ocupadas")
     if resposta.status != (202 if tipo == "Event" else 200):
         raise NuvemErro(f"invocacao de {funcao} falhou: HTTP {resposta.status}: {para_o_log(repr(dados[:2000]))[:200]}")
     return dados, bool(resposta.getheader("x-amz-function-error"))
 
 
+class FuncaoCheia(NuvemErro):
+    """Todas as cópias que a função pode ter estão ocupadas (HTTP 429). O pedido não chegou a rodar."""
+
+
+_fila_ate: float | None = None      # até quando a página desta cópia pode ficar na fila, somando todas as chamadas dela
+
+
+def esperar_vaga_ate(momento: float | None) -> None:
+    """A página diz até quando espera (time.monotonic). Uma cópia atende um pedido por vez, e por isso o prazo é um só."""
+    global _fila_ate
+    _fila_ate = momento
+
+
+def tempo_na_fila() -> float:
+    """Quantos segundos a próxima espera ainda pode levar."""
+    return ESPERA_DA_VAGA_S if _fila_ate is None else min(ESPERA_DA_VAGA_S, _fila_ate - time.monotonic())
+
+
+def pausa_na_fila(esperou_s: float) -> float:
+    """Quem espera há mais tempo pergunta mais vezes, e por isso entra antes de quem chegou agora. A pergunta vai à nuvem e não toca no banco."""
+    return max(0.05, 0.15 - 0.03 * esperou_s) * random.uniform(0.5, 1.0)
+
+
+def _com_vaga(funcao: str, chamar: Callable[[], Any]) -> Any:
+    """Chama, e com a função cheia espera a vaga e chama de novo, até o prazo da página."""
+    inicio, limite, vezes = time.monotonic(), tempo_na_fila(), 0
+    while True:
+        try:
+            resposta = chamar()
+            if vezes:
+                print(f"[nuvem] {funcao} estava cheia: esperou {time.monotonic() - inicio:.2f} s", file=sys.stderr, flush=True)
+            return resposta
+        except FuncaoCheia:
+            pausa, vezes = pausa_na_fila(time.monotonic() - inicio), vezes + 1
+            if time.monotonic() - inicio + pausa > limite:
+                raise
+        time.sleep(pausa)
+
+
 def invocar(funcao: str, evento: dict, *, api: Any = None, leitura_s: float = TEMPO_LEITURA_S) -> Any:
     """Invoca a Lambda e espera a resposta (RequestResponse). Erro da função vira NuvemErro com o tipo e a mensagem.
     Dentro de uma Lambda e sem `api`, a chamada vai pela API direto (_invocar_leve), com a conexão reaproveitada.
-    leitura_s é quanto essa chamada direta espera a resposta (o boto3 espera sempre TEMPO_LEITURA_S)."""
+    leitura_s é quanto essa chamada direta espera a resposta (o boto3 espera sempre TEMPO_LEITURA_S).
+    Com todas as cópias da função ocupadas o pedido não roda, e a chamada espera a vez dela (_com_vaga)."""
+    return _com_vaga(funcao, lambda: _invocar_uma_vez(funcao, evento, api, leitura_s))
+
+
+def _invocar_uma_vez(funcao: str, evento: dict, api: Any, leitura_s: float) -> Any:
     try:
         carga = json.dumps(evento).encode("utf-8")
     except (TypeError, ValueError) as erro:
@@ -295,7 +344,9 @@ def invocar(funcao: str, evento: dict, *, api: Any = None, leitura_s: float = TE
         except NuvemErro:
             raise
         except Exception as erro:  # noqa: BLE001 - qualquer falha da AWS vira o mesmo erro
-            raise NuvemErro(f"invocacao de {funcao} falhou: {type(erro).__name__}: {erro}") from None
+            codigo = str(((getattr(erro, "response", None) or {}).get("Error") or {}).get("Code", ""))
+            raise (FuncaoCheia if codigo == "TooManyRequestsException" else NuvemErro)(
+                f"invocacao de {funcao} falhou: {type(erro).__name__}: {erro}") from None
     try:
         dados = json.loads(corpo) if corpo else None
     except json.JSONDecodeError:

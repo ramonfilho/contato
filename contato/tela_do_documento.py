@@ -314,18 +314,21 @@ NO_TETO = ("O serviço que escreve voltou 6 vezes sem uma resposta que sirva, e 
            "sistema já recebeu o aviso. Amanhã, com esta página aberta, a escrita continua sozinha da parte em que parou.")
 
 
+DE_NOVO_SO_AMANHA = "O sistema já fez hoje todas as tentativas que podia neste documento. Nada mudou, e as partes prontas continuam aqui. Amanhã ele pode ser escrito de novo."
+
+
 def _andamento(documento: dict, partes: list[dict[str, Any]], base: str, cascata: dict, compra: dict, tipo: str, de: str, pode: bool) -> str:
     """O painel da escrita. O compra.js conta os segundos e pergunta o que mudou."""
     prontas, todas = sum(p["estado"] == "pronta" for p in partes), len(partes)
     pergunta = tc.endereco(base, tc.DOCUMENTO, compra["processo"]["id"], tipo=tipo, de=de, pedaco=1)
-    descartar = (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="de_novo", tipo=tipo, sobre=max([p["id"] for p in partes], default=0))}<button class="br-button secondary small" type="submit" '
+    com, sem = (" hidden", "") if documento.get("falhas_que_restam", 1) else ("", " hidden")          # o teto do dia (documentos_do_processo.TETO_DE_FALHAS)
+    descartar = (f'<form method="post" data-sem-teto{sem} action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="de_novo", tipo=tipo, sobre=max([p["id"] for p in partes], default=0))}<button class="br-button secondary small" type="submit" '
                  'data-ui-pergunta="Descartar e escrever de novo?" data-texto="O sistema começa este documento do zero. O texto de agora fica guardado." data-sim="Escrever de novo">Descartar e escrever de novo</button></form>'
                  if pode and documento["terminou_em"] is None else "")
-    com, sem = (" hidden", "") if documento.get("falhas_que_restam", 1) else ("", " hidden")          # o teto do dia (documentos_do_processo.TETO_DE_FALHAS)
     return (f'<section class="escrevendo-agora" data-escrita="{pergunta}" data-segundos="{documento["segundos"]}" data-ultima="{max([p["id"] for p in partes], default=0)}" aria-label="A escrita do documento">'
             f'<div class="linha"><p role="status"><strong data-sem-teto{sem}>O sistema está escrevendo.</strong><strong data-teto{com}>A escrita continua amanhã.</strong> <span data-conta>{f"{prontas} de {todas} partes prontas." if todas else "Separando as partes."}</span></p>'
             f'<span class="relogio" data-relogio>{documento["segundos"] // 60}:{documento["segundos"] % 60:02d}</span>{descartar}</div>'
-            f'<progress max="{max(1, todas)}" value="{prontas}" aria-label="Partes prontas"></progress><p class="quieto" data-demora{"" if documento["voltas_sem_parte"] and not sem else " hidden"}>Está demorando mais do que o normal. A escrita volta sozinha, e as partes prontas já estão guardadas.</p>'
+            f'<progress max="{max(1, todas)}" value="{prontas}" aria-label="Partes prontas"></progress><p class="quieto" data-demora{"" if documento["voltas_sem_parte"] and not sem else " hidden"}>Está demorando mais do que o normal. O documento sai sozinho quando terminar, e você pode fechar esta página.</p>'
             f'<p class="quieto" data-teto{com}>{NO_TETO}</p><p class="quieto" data-sem-teto{sem}>A escrita continua mesmo se você fechar esta página ou se a internet cair.</p></section>')
 
 
@@ -468,6 +471,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                 r = fonte.comecar_documento(usuario_id, numero, t, acao == "de_novo", sobre if acao == "de_novo" else None)
                 if r.get("mudou"):
                     erro = "Este documento foi corrigido depois que você abriu a página. Nada foi escrito de novo, e o texto de agora está aqui."
+                elif r.get("teto"):
+                    erro = DE_NOVO_SO_AMANHA
                 elif "recusado" in r:
                     erro = "Este documento não pode ser escrito agora. A página mostra como a compra está."
                 elif r["chamar"]:
@@ -501,11 +506,11 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             erro = "O termo não precisa mais voltar, ou a compra já está com outra pessoa. A página mostra como a compra está."
         elif acao == "parte_de_novo" and ordem.isdigit() and redator_ligado(tipo):
             r = fonte.parte_de_novo(usuario_id, numero, tipo, int(ordem), sobre)
-            if not r.get("mudou") and "recusado" not in r:
+            if not r.get("mudou") and "recusado" not in r and not r.get("teto"):
                 if r["chamar"]:
                     chamar_o_redator(fonte, usuario_id, numero, r)
                 return tela._redireciona(base, f"{aqui}#parte-{ordem}")
-            erro = ("Esta parte mudou depois que você abriu a página. Nada foi escrito de novo, e o texto de agora está aqui." if r.get("mudou")
+            erro = (DE_NOVO_SO_AMANHA if r.get("teto") else "Esta parte mudou depois que você abriu a página. Nada foi escrito de novo, e o texto de agora está aqui." if r.get("mudou")
                     else "Esta parte não pode ser escrita de novo agora. A página mostra como a compra está.")
         else:
             erro = "O pedido veio incompleto, e nada foi gravado."

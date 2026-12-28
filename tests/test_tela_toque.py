@@ -153,6 +153,6 @@ def test_terraform_do_toque_e_da_memoria():
     assert '"compras"' in toque and '"toque"' in toque
     tela_tf = (TF / "compras_tela.tf").read_text()
     funcoes = (TF / "compras_funcoes.tf").read_text()
-    assert "reserved_concurrent_executions" not in tela_tf + funcoes + toque
+    assert "reserved_concurrent_executions" not in tela_tf + toque and funcoes.count("reserved_concurrent_executions = 15") == 1   # só a função do banco, desde 27/12/2026
     assert re.search(r"memory_size\s*=\s*1024", tela_tf)
     assert len(re.findall(r"memory_size\s*=\s*1769", funcoes)) == 1            # a função do banco, com um processador inteiro

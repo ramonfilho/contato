@@ -58,6 +58,7 @@ central | dados do teste com o fim gravado | /dados-do-teste | escreve #t-fim = 
 central | aviso com o desfazer | /usuarios?feito=bloquear&quem={da_saude} | espera .ui-aviso | .ui-avisos
 central | sair sem salvar | /usuarios | escreve #u-nome = Ana > no celular clica .menu-botao > no celular pausa 400 > clica nav.lateral a[href$='/compras'] > espera dialog[open] > pausa 700 | dialog[open]
 central | custo de IA | /custo-ia
+central | custo de IA das respondidas sem pagar | /custo-ia?modelo=resposta_guardada | pausa 1200
 central | custo de IA sem resultado | /custo-ia?de=01/01/2020&ate=02/01/2020
 central | fornecedores | /fornecedores
 central | fornecedores com um aberto | /fornecedores | clica main details summary > pausa 600
