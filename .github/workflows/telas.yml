@@ -68,7 +68,7 @@ jobs:
           cache-dependency-path: requirements.txt
       - run: pip install -r requirements.txt
       - run: pip install -e . playwright==1.62.0
-      - run: python -m playwright install --with-deps ${{ matrix.motor }}
+      - run: bash scripts/instala_navegador.sh ${{ matrix.motor }}
       - name: prova
         run: python scripts/prova_das_telas ${{ matrix.motor }} ${{ matrix.largura }} --saida prova
       - uses: actions/upload-artifact@v7
@@ -112,7 +112,7 @@ jobs:
           cache-dependency-path: requirements.txt
       - run: pip install -r requirements.txt
       - run: pip install -e . playwright==1.62.0
-      - run: python -m playwright install --with-deps ${{ matrix.motor }}
+      - run: bash scripts/instala_navegador.sh ${{ matrix.motor }}
       # sozinho primeiro: ele cria no Postgres o papel que os outros usam, e dois trabalhadores criando ao mesmo tempo se atropelam
       - run: python -m pytest -q --tb=short tests/test_pacote_de_interface.py
       - run: python -m pytest -q -n 2 --dist loadfile --tb=short tests/test_*_no_navegador.py tests/test_prova_das_telas.py

@@ -67,6 +67,10 @@ class AcessoNegado(Exception):
     """Login recusado. A mensagem é a mesma para e-mail que não existe e senha errada, para a tela não dizer qual dos dois."""
 
 
+class SenhaAtualErrada(AcessoNegado):
+    """Quem troca a própria senha errou a senha atual. Conta como erro de entrada: na quinta seguida a conta espera."""
+
+
 class ContaBloqueada(AcessoNegado):
     """Cinco erros de senha seguidos: a conta espera MINUTOS_DE_BLOQUEIO minutos."""
 
@@ -219,7 +223,7 @@ def criar_usuario(con: db.Conexao, *, prefeitura: str, email: str, nome: str, pa
             secretaria_id = linha_s["id"]
         # a senha nova fecha as sessões abertas, e quem muda de secretaria ou de perfil perde o poder de criar acessos. Antes da migração 0054 as duas colunas não existem
         tem_as_colunas = con.execute("SELECT to_jsonb(u) ? 'cria_acessos' AS tem FROM (SELECT (jsonb_populate_record(NULL::usuario, '{}')).*) u").fetchone()["tem"]
-        do_poder = (f", sessoes_valem_desde = {int(time.time())}, cria_acessos = usuario.cria_acessos AND usuario.secretaria_id IS NOT DISTINCT FROM EXCLUDED.secretaria_id"
+        do_poder = (f", sessoes_valem_desde = {_sessoes_desde_agora()}, cria_acessos = usuario.cria_acessos AND usuario.secretaria_id IS NOT DISTINCT FROM EXCLUDED.secretaria_id"
                     if tem_as_colunas else "")
         return con.execute(
             "INSERT INTO usuario (prefeitura_id, email, nome, senha_hash, papel, secretaria_id, ve_custo) "
@@ -242,18 +246,70 @@ def _quem_cuida(quem: Usuario | None) -> Usuario:
     return quem
 
 
+def quem_cuida(con: db.Conexao, quem_id: int) -> Usuario:
+    """Quem pede, se cuida dos usuários. O registro de acesso usa a mesma regra."""
+    return _quem_cuida(usuario_por_id(con, quem_id))
+
+
 def usuarios_da_prefeitura(con: db.Conexao, quem_id: int) -> list[dict[str, Any]]:
     """Os usuários de quem cuida deles (nome, e-mail, perfil, secretaria, se cria acessos e se está bloqueado, nunca a senha), em ordem de nome: os da prefeitura
-    para o central e os da própria secretaria para quem tem o poder. `muda` diz se quem pede pode mudar aquele usuário. O usuário comum leva AcessoNegado, e o
-    Postgres também não devolveria linha a ele."""
+    para o central e os da própria secretaria para quem tem o poder. `muda` diz se quem pede pode mudar aquele usuário, e `troca_senha` se pode trocar a senha dele.
+    O usuário comum leva AcessoNegado, e o Postgres também não devolveria linha a ele."""
     quem = _quem_cuida(usuario_por_id(con, quem_id))
     with visao_do_usuario(con, quem_id) as v:
         return [dict(l) for l in v.execute(
             "SELECT u.id, u.nome, u.email, u.papel, s.slug AS secretaria_slug, s.nome AS secretaria, u.cria_acessos, u.acesso_bloqueado_em AS bloqueado_em, "
-            "u.papel = 'secretaria' AND (%s OR NOT u.cria_acessos) AS muda, "
+            "u.papel = 'secretaria' AND (%(central)s OR NOT u.cria_acessos) AS muda, "
+            "(u.papel = 'secretaria' AND (%(central)s OR NOT u.cria_acessos)) OR (%(central)s AND u.papel = 'central' AND NOT u.ve_custo AND u.id <> %(quem)s) AS troca_senha, "
             "ARRAY(SELECT a.tipo FROM aprovador_do_documento a WHERE a.usuario_id = u.id AND a.retirado_em IS NULL ORDER BY a.tipo) AS aprova, "
             "(SELECT x.nome FROM aprovador_do_documento a JOIN secretaria x ON x.id = a.secretaria_id WHERE a.usuario_id = u.id AND a.retirado_em IS NULL LIMIT 1) AS aprova_em "
-            "FROM usuario u LEFT JOIN secretaria s ON s.id = u.secretaria_id ORDER BY lower(u.nome), u.id", (quem.papel == "central",)).fetchall()]
+            "FROM usuario u LEFT JOIN secretaria s ON s.id = u.secretaria_id WHERE u.apagada_em IS NULL ORDER BY lower(u.nome), u.id",
+            {"central": quem.papel == "central", "quem": quem.id}).fetchall()]
+
+
+def apagar_conta(con: db.Conexao, quem_id: int, alvo_id: int) -> dict[str, Any]:
+    """Apaga de verdade a conta de um usuário: o nome, o e-mail, a senha e o que mais disser quem ele é saem do banco, e no lugar do nome ficam o cargo e a secretaria.
+    A linha fica, porque o histórico das compras aponta para ela. O alcance é o mesmo de mudar_usuario: a conta do setor de compras e a de fora do alcance levam
+    AcessoNegado. Não há volta. `nos_textos` falso quer dizer que o nome ficou escrito em algum documento (nome de uma palavra só, ou que aparece no de outra conta), e espera em nomes_que_ficaram."""
+    quem = quem_cuida(con, quem_id)
+    if isinstance(alvo_id, bool) or not isinstance(alvo_id, int):
+        raise CadastroInvalido("o usuario que sai tem de vir pelo numero")
+    alcance = "TRUE" if quem.papel == "central" else "secretaria_id = %(dela)s AND NOT cria_acessos AND id <> %(quem)s"
+    with acao_do_usuario(con, quem_id) as a:
+        dele = a.execute(f"SELECT id FROM usuario WHERE id = %(alvo)s AND papel = 'secretaria' AND apagada_em IS NULL AND {alcance}",
+                         {"alvo": alvo_id, "dela": quem.secretaria_id, "quem": quem.id}).fetchone()
+        if dele is None:
+            raise AcessoNegado("usuario fora do alcance de quem pede")
+        a.execute("RESET ROLE")          # o alcance já foi conferido pela regra do banco, e quem apaga é a função do dono (migração 0060)
+        return a.execute("SELECT apagar_conta(%s, %s) AS r", (alvo_id, db.agora_iso())).fetchone()["r"]
+
+
+def _quem_ve_tudo(con: db.Conexao, quem_id: int) -> Usuario:
+    quem = quem_cuida(con, quem_id)
+    if quem.papel != "central":      # os trechos são de compras de todas as secretarias
+        raise AcessoNegado("so o setor de compras confere os nomes que ficaram")
+    return quem
+
+
+def quantos_nomes_ficaram(con: db.Conexao, quem_id: int) -> int:
+    """Quantos nomes de contas apagadas esperam alguém do setor de compras. Para os outros perfis, zero."""
+    quem = quem_cuida(con, quem_id)
+    return con.execute("SELECT count(*) AS n FROM usuario WHERE prefeitura_id = %s AND nome_que_ficou IS NOT NULL", (quem.prefeitura_id,)).fetchone()["n"] if quem.papel == "central" else 0
+
+
+def nomes_que_ficaram(con: db.Conexao, quem_id: int) -> list[dict[str, Any]]:
+    """Os nomes de contas apagadas que continuam escritos nas compras, cada um com todos os trechos em que aparece (migração 0060)."""
+    nomes: dict[int, dict[str, Any]] = {}
+    for l in con.execute("SELECT conta, nome, compra, trecho FROM nomes_que_ficaram(%s)", (_quem_ve_tudo(con, quem_id).prefeitura_id,)).fetchall():
+        nomes.setdefault(l["conta"], {"conta": l["conta"], "nome": l["nome"], "trechos": []})["trechos"].append({"compra": l["compra"], "trecho": l["trecho"]})
+    return list(nomes.values())
+
+
+def decidir_o_que_ficou(con: db.Conexao, quem_id: int, conta_id: int, *, quantos: int, sai: bool) -> bool:
+    """Tira o nome de todos os trechos que a pessoa viu, ou o deixa. Falso quando os trechos mudaram desde então, e aí nada é gravado."""
+    quem = _quem_ve_tudo(con, quem_id)
+    with db.escrever(con):
+        return con.execute("SELECT decidir_o_que_ficou(%s, %s, %s, %s) AS r", (quem.prefeitura_id, conta_id, quantos, sai)).fetchone()["r"]
 
 
 def cadastrar_usuario(con: db.Conexao, quem_id: int, *, email: str, nome: str, papel: str, senha_clara: str,
@@ -313,11 +369,45 @@ def nomear_aprovador(con: db.Conexao, quem_id: int, alvo_id: int, *, tipos: list
                       "ON CONFLICT (secretaria_id, tipo, usuario_id) WHERE retirado_em IS NULL DO NOTHING", (alvo.id, linha["id"], tipo, quem.id, agora))
 
 
+def _sessoes_desde_agora() -> int:
+    """A hora desde a qual as sessões valem: o segundo seguinte. A sessão guarda a hora em segundos inteiros, e a que abriu no mesmo segundo da troca é de antes dela."""
+    return int(time.time()) + 1
+
+
+def _com_a_senha_nova(senha_clara: str) -> dict[str, Any]:
+    """O que muda na linha quando a senha é trocada: a guardada, os erros voltam a zero, e a sessão aberta antes desta hora não vale mais."""
+    return {"senha_hash": hash_da_senha(senha_clara), "erros_seguidos": 0, "bloqueado_ate": None, "sessoes_valem_desde": _sessoes_desde_agora()}
+
+
+def trocar_a_propria_senha(con: db.Conexao, quem_id: int, *, atual: str, nova: str, agora: dt.datetime | None = None) -> int:
+    """A pessoa troca a senha dela mesma, de qualquer perfil, dizendo a atual. A atual errada conta como erro de entrada, com a mesma espera de 15 minutos na quinta: quem
+    achou um computador aberto não fica tentando. Devolve a hora desde a qual as sessões valem, e a tela abre com ela a sessão nova de quem trocou."""
+    agora = agora or _agora()
+    if isinstance(quem_id, bool) or not isinstance(quem_id, int):
+        raise AcessoNegado("usuario fora do cadastro")
+    with db.escrever(con):
+        linha = con.execute("SELECT id, senha_hash, erros_seguidos, bloqueado_ate FROM usuario WHERE id = %s AND apagada_em IS NULL AND acesso_bloqueado_em IS NULL FOR UPDATE",
+                            (quem_id,)).fetchone()
+        if linha is None:
+            raise AcessoNegado("usuario fora do cadastro")
+        _espera_acabou(linha, agora)
+        if senha_confere(atual if isinstance(atual, str) else "", linha["senha_hash"]):
+            if nova == atual:
+                raise CadastroInvalido("a senha nova e igual a atual")
+            campos = _com_a_senha_nova(nova)
+            con.execute(f"UPDATE usuario SET {', '.join(f'{c} = %({c})s' for c in campos)} WHERE id = %(id)s", {**campos, "id": linha["id"]})
+            return campos["sessoes_valem_desde"]
+        _contar_o_erro(con, linha, agora)
+    raise SenhaAtualErrada("a senha atual nao confere")
+
+
 def mudar_usuario(con: db.Conexao, quem_id: int, alvo_id: int, *, cria_acessos: bool | None = None, bloqueado: bool | None = None,
                   senha_clara: str | None = None) -> None:
     """Uma mudança por vez num usuário que já existe: dar ou tirar o poder de criar acessos, bloquear ou desbloquear, ou trocar a senha.
     O poder só o central dá e tira. O bloqueio e a senha são do central, para qualquer usuário de secretaria, e de quem tem o poder, só para o usuário comum da própria
     secretaria. Usuário central, usuário de outra secretaria e outro que tem o poder ficam fora do alcance dele, e a resposta é a mesma de usuário que não existe.
+    A senha de outra pessoa do setor de compras o central também troca (migração 0060). A dele mesmo ele troca em trocar_a_propria_senha, dizendo a atual, e a da conta da
+    Bring, que vê o custo de IA, só o dono dela troca.
     O bloqueio vale na hora: usuario_por_id deixa de achar quem está bloqueado. A troca da senha derruba as sessões abertas antes dela."""
     quem = _quem_cuida(usuario_por_id(con, quem_id))
     if sum(x is not None for x in (cria_acessos, bloqueado, senha_clara)) != 1:
@@ -329,14 +419,16 @@ def mudar_usuario(con: db.Conexao, quem_id: int, alvo_id: int, *, cria_acessos: 
     if isinstance(alvo_id, bool) or not isinstance(alvo_id, int):
         raise CadastroInvalido("o usuario que muda tem de vir pelo numero")
     if senha_clara is not None:
-        campos: dict[str, Any] = {"senha_hash": hash_da_senha(senha_clara), "erros_seguidos": 0, "bloqueado_ate": None, "sessoes_valem_desde": int(time.time())}
+        campos: dict[str, Any] = _com_a_senha_nova(senha_clara)
     elif bloqueado is not None:
-        campos = {"acesso_bloqueado_em": db.agora_iso() if bloqueado else None, **({"sessoes_valem_desde": int(time.time())} if bloqueado else {})}
+        campos = {"acesso_bloqueado_em": db.agora_iso() if bloqueado else None, **({"sessoes_valem_desde": _sessoes_desde_agora()} if bloqueado else {})}
     else:
         campos = {"cria_acessos": cria_acessos}
-    alcance = "TRUE" if quem.papel == "central" else "secretaria_id = %(dela)s AND NOT cria_acessos AND id <> %(quem)s"
+    alcance = "papel = 'secretaria'" + ("" if quem.papel == "central" else " AND secretaria_id = %(dela)s AND NOT cria_acessos AND id <> %(quem)s")
+    if senha_clara is not None and quem.papel == "central":
+        alcance += " OR (papel = 'central' AND NOT ve_custo AND id <> %(quem)s)"
     with acao_do_usuario(con, quem_id) as a:
-        mudou = a.execute(f"UPDATE usuario SET {', '.join(f'{c} = %({c})s' for c in campos)} WHERE id = %(alvo)s AND papel = 'secretaria' AND {alcance} RETURNING id",
+        mudou = a.execute(f"UPDATE usuario SET {', '.join(f'{c} = %({c})s' for c in campos)} WHERE id = %(alvo)s AND apagada_em IS NULL AND ({alcance}) RETURNING id",
                           {**campos, "alvo": alvo_id, "dela": quem.secretaria_id, "quem": quem.id}).fetchone()
         if mudou is None:
             raise AcessoNegado("usuario fora do alcance de quem pede")
@@ -376,6 +468,38 @@ def usuario_por_id(con: db.Conexao, usuario_id: int) -> Usuario | None:
     return None if linha is None else _usuario(linha)
 
 
+def _espera_acabou(linha: Mapping[str, Any], agora: dt.datetime) -> None:
+    if linha["bloqueado_ate"] is not None and dt.datetime.fromisoformat(linha["bloqueado_ate"]) > agora:
+        raise ContaBloqueada("conta bloqueada por erros seguidos de senha")
+
+
+def _contar_o_erro(con: db.Conexao, linha: Mapping[str, Any], agora: dt.datetime) -> None:
+    """Mais um erro de senha. No quinto seguido a conta espera MINUTOS_DE_BLOQUEIO minutos."""
+    erros = linha["erros_seguidos"] + 1
+    ate = (agora + dt.timedelta(minutes=MINUTOS_DE_BLOQUEIO)).isoformat(timespec="seconds") if erros >= ERROS_PARA_BLOQUEAR else None
+    con.execute("UPDATE usuario SET erros_seguidos = %s, bloqueado_ate = COALESCE(%s, bloqueado_ate) WHERE id = %s", (0 if ate else erros, ate, linha["id"]))
+
+
+def conferir_sessao(con: db.Conexao, sessao: Any) -> None:
+    """A sessão que a tela diz ter ainda vale: a conta existe, o acesso não está bloqueado e ela abriu depois da última troca da senha. Senão a recusa é a de quem está fora do
+    cadastro, e a tela fecha a sessão. A tela guarda o acesso por 60 segundos, e quem sabe na hora é o banco."""
+    quem, aberta = (sessao.get("usuario_id"), sessao.get("aberta_em")) if isinstance(sessao, dict) else (None, None)
+    linha = None if type(quem) is not int or type(aberta) is not int else con.execute(
+        f"SELECT {BLOQUEADO_EM} AS bloqueado, {SESSOES_DESDE} FROM usuario WHERE id = %s", (quem,)).fetchone()
+    if linha is None or linha["bloqueado"] or aberta < linha["desde"]:
+        raise AcessoNegado("usuario fora do cadastro")
+
+
+def sessoes_valem_desde(con: db.Conexao, usuario_id: int) -> int:
+    return con.execute(f"SELECT {SESSOES_DESDE} FROM usuario WHERE id = %s", (usuario_id,)).fetchone()["desde"]
+
+
+def conta_do_email(con: db.Conexao, email: Any) -> dict[str, int]:
+    """De que conta é a tentativa de entrar que não deu certo, só para o registro de acesso. Vazio quando o e-mail está fora do cadastro. A tela não mostra a ninguém."""
+    linha = con.execute("SELECT id FROM usuario WHERE email = %s", (email.strip().lower() if isinstance(email, str) else "",)).fetchone()
+    return {"conta": linha["id"]} if linha else {}
+
+
 def autenticar(con: db.Conexao, email: str, senha_digitada: str, agora: dt.datetime | None = None) -> Usuario:
     """O usuário do par e-mail e senha. Erra de três jeitos, todos com a mesma recusa: e-mail que não existe, senha errada e
     conta bloqueada (esta com ContaBloqueada, que a tela mostra como espera). Cinco senhas erradas seguidas bloqueiam a conta
@@ -391,19 +515,13 @@ def autenticar(con: db.Conexao, email: str, senha_digitada: str, agora: dt.datet
         if linha is None:
             senha_confere(texto, _HASH_FALSO)
             raise AcessoNegado("e-mail ou senha incorretos")
-        if linha["bloqueado_ate"] is not None and dt.datetime.fromisoformat(linha["bloqueado_ate"]) > agora:
-            raise ContaBloqueada("conta bloqueada por erros seguidos de senha")
+        _espera_acabou(linha, agora)
         if senha_confere(texto, linha["senha_hash"]):
             if linha["acesso_bloqueado_em"] is not None:
                 raise AcessoFechado("acesso bloqueado por quem cuida dos usuarios")
             con.execute("UPDATE usuario SET erros_seguidos = 0, bloqueado_ate = NULL WHERE id = %s", (linha["id"],))
             return _usuario(linha)
-        erros = linha["erros_seguidos"] + 1
-        if erros >= ERROS_PARA_BLOQUEAR:
-            ate = (agora + dt.timedelta(minutes=MINUTOS_DE_BLOQUEIO)).isoformat(timespec="seconds")
-            con.execute("UPDATE usuario SET erros_seguidos = 0, bloqueado_ate = %s WHERE id = %s", (ate, linha["id"]))
-        else:
-            con.execute("UPDATE usuario SET erros_seguidos = %s WHERE id = %s", (erros, linha["id"]))
+        _contar_o_erro(con, linha, agora)
     raise AcessoNegado("e-mail ou senha incorretos")
 
 
@@ -431,6 +549,21 @@ def visao_do_usuario(con: db.Conexao, usuario_id: int) -> Iterator[db.Conexao]:
     con.execute("BEGIN READ ONLY")
     try:
         dizer_ao_banco_quem_e(con, usuario)
+        yield con
+    finally:
+        con.execute("ROLLBACK")
+
+
+@contextlib.contextmanager
+def leitura_do_sistema(con: db.Conexao, papel: str, prefeitura_id: int | None = None) -> Iterator[db.Conexao]:
+    """Uma transação só de leitura do próprio sistema, quando não há uma pessoa pedindo: a rotina do dia e a tentativa de entrar com e-mail fora do cadastro. No ar, a
+    regra de acesso por linha não devolve nenhuma prefeitura nem secretaria a quem não diz quem é. O papel é 'carga', que lê o cadastro inteiro (migração 0008), ou
+    'fim_do_teste', que lê o de uma prefeitura só (migração 0060). Vale só dentro desta transação, que termina sempre em ROLLBACK."""
+    if con.in_transaction:
+        raise RuntimeError("leitura_do_sistema abre a propria transacao")
+    con.execute("BEGIN READ ONLY")
+    try:
+        con.execute("SELECT set_config('app.papel', %s, true), set_config('app.prefeitura_id', %s, true)", (papel, "" if prefeitura_id is None else str(prefeitura_id)))
         yield con
     finally:
         con.execute("ROLLBACK")
