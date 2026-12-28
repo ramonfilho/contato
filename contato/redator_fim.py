@@ -352,8 +352,9 @@ def so_o_que_e_da_pessoa(r: Any) -> list[dict[str, str]]:
     O critério é do Ramon, de 27/12/2026: "O SERVIDOR N TEM QUE FICAR LENDO NEM ESCOLHENDO NADA."."""
     prontas = [p for p in r.partes if p.estado == "pronta"]
     peso = lambda a: next((n for n, x in enumerate(_DA_PESSOA) if a["porque"].startswith(x)), None)          # noqa: E731
-    dela = sorted(((peso(a), p.ordem, n) for p in prontas for n, a in enumerate(p.avisos) if peso(a) is not None and not a.get("do_sistema")))[:NO_MAXIMO_POR_DOCUMENTO]
-    ficam, saem = {(o, n) for _, o, n in dela}, []
+    grave = redator_leitura_forte.gravidade_do_aviso          # o que a leitura forte achou e não trocou vem primeiro, do mais grave ao menos
+    dela = sorted(((-grave(a), peso(a), p.ordem, n) for p in prontas for n, a in enumerate(p.avisos) if peso(a) is not None and not a.get("do_sistema")))[:NO_MAXIMO_POR_DOCUMENTO]
+    ficam, saem = {(o, n) for *_, o, n in dela}, []
     for p in prontas:
         fora = [a for n, a in enumerate(p.avisos) if (p.ordem, n) not in ficam and not a.get("do_sistema") and not a["porque"].startswith(redator_leitura_forte.PERGUNTA)]
         if fora:

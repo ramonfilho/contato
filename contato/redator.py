@@ -175,7 +175,7 @@ def _frase(frase: Mapping[str, Any]) -> str:
     return re.sub(r"\{(\w+)\}", valor, frase["texto"])
 
 
-def planejar(tipo: str, compra: Mapping[str, Any]) -> list[Parte]:
+def planejar(tipo: str, compra: Mapping[str, Any], da_leitura: Mapping[str, Any] | None = None) -> list[Parte]:
     """As partes do documento na ordem: a estrutura que a secretaria usa em Contagem, mais as que a lei pede e o modelo não tem."""
     forma, saude = natureza(compra), "saude" in conferencia.simples(str(compra.get("secretaria_nome") or compra.get("secretaria") or ""))
     if tipo == "estudo_tecnico":
@@ -194,7 +194,7 @@ def planejar(tipo: str, compra: Mapping[str, Any]) -> list[Parte]:
             secoes.insert(antes, (chave, "MAPA DE RISCOS" if chave == "mapa_de_riscos" else "GARANTIA E ASSISTÊNCIA TÉCNICA", []))
     if tipo == "termo_de_referencia" and forma != "obra":
         secoes += [(c, t, []) for c, t in regras_por_tipo.fecho([c for c, _, _ in secoes])]
-        da_ficha = regras_da_compra(compra)
+        da_ficha = {**regras_da_compra(compra), **(da_leitura or {})}
         secoes = [(c, t, regras_por_tipo.frases(tipo, c, compra, forma, da_ficha, f)) for c, t, f in secoes]
     elif forma != "obra":
         secoes = [(c, t, regras_por_tipo.frases(tipo, c, compra, forma, {}, f)) for c, t, f in secoes]
@@ -375,6 +375,7 @@ class Redacao:
     da_pessoa: Sequence[int] = ()       # as partes que a pessoa corrigiu. A leitura não troca nada nelas
     trocar_no_banco: Callable[[Parte, list[dict[str, str]]], dict[str, Any]] | None = None      # grava a parte só se ela ainda é a que foi lida. Senão, põe os avisos na de agora
     abrir_lei: Callable[[str, list[str]], Any] | None = None       # o texto dos artigos de uma norma
+    estudo_com_tabelas: str | None = None                          # o estudo aprovado como o leitor do termo o recebe. Quem escreve usa `estudo`
     leitura_guardada: Callable[[str], str | None] | None = None
     guardar_leitura: Callable[[str, str], None] | None = None
     passa: tuple[type[BaseException], ...] = (Parar,)              # o erro que a leitura forte não engole, porque a conferência de hoje também pararia nele
@@ -385,7 +386,7 @@ class Redacao:
 
     def __post_init__(self) -> None:
         self.compra = perguntas_da_compra.na_compra(self.compra)
-        self.partes = planejar(self.tipo, self.compra)
+        self.partes = planejar(self.tipo, self.compra, da_leitura=redator_leitura_forte.regras_da_leitura(self.ficha))
         self.natureza = natureza(self.compra)
         self.linhas, self.praxe = fatos_da_compra(self.compra, self.estudo), praxe_de_contagem(self.natureza)
         self.lista = [e for e in exigencias(self.tipo) if conferencia.vale_para(e, natureza=self.natureza)]

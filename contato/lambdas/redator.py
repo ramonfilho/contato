@@ -576,6 +576,7 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
             else:
                 partes_do_estudo = gravadas("estudo_tecnico") if tipo == "termo_de_referencia" else []
                 estudo = "\n\n".join(f"{p['titulo']}\n{p['texto']}" for p in partes_do_estudo if p.get("texto"))
+                com_tabelas = "\n\n".join("\n".join([p["titulo"], p.get("texto") or "", *("Tabela: " + q["titulo"] + "\n" + "\n".join(" | ".join(str(c) for c in l) for l in [q["cabeca"], *q["linhas"]]) for q in p.get("quadros") or [])]) for p in partes_do_estudo)
                 de_hoje = _regras_de_hoje(do_pedido)
 
                 def guardar(nova: dict[str, Any]) -> dict[str, Any]:
@@ -593,9 +594,9 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
                 elif do_estudo := valor_preliminar.lido_do_estudo(partes_do_estudo, compra.get("itens") or []):
                     compra["preliminar"] = do_estudo          # o termo explica por que o valor dele não é o do estudo aprovado
                 redacao = redator.Redacao(tipo, compra, escritor, gravar, antigo=_texto_do_modelo(banco, quem, tipo), estudo=estudo or None, ficha=ficha,
-                                          guardar_ficha=lambda nova: guardar({**nova, "regras": de_hoje, "do_pedido": ficha_guardada.do_pedido(de_hoje)}),
+                                          guardar_ficha=lambda nova: guardar({**nova, "regras": {**de_hoje, **redator_leitura_forte.regras_da_leitura(nova)}, "do_pedido": ficha_guardada.do_pedido(de_hoje)}),
                                           ano=_dia(documento).year, resta=resta, dormir=dormir, valor_que_chega=espera, tem_outra_etapa=etapa < ETAPAS,
-                                          **(dict(ler_depois=nova and leitura is None and etapa < ETAPAS, leitura_forte=nova and leitura == "forte", so_a_guardada=caiu, trocar_no_banco=trocar,
+                                          **(dict(estudo_com_tabelas=com_tabelas or None, ler_depois=nova and leitura is None and etapa < ETAPAS, leitura_forte=nova and leitura == "forte", so_a_guardada=caiu, trocar_no_banco=trocar,
                                                   da_pessoa=[p["ordem"] for p in lido["partes"] if p.get("por") == "pessoa"], leitura_guardada=ja_paga, guardar_leitura=guardar_leitura,
                                                   abrir_lei=lambda lei, artigos: banco.op("leis.artigos", lei=lei, artigos=artigos), passa=(redator.Parar, SemChave, TetoDoDia)) if ligada else {}))
             if not lido["partes"]:

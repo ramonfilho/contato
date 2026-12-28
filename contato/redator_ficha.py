@@ -61,6 +61,7 @@ _CITA_NORMA = re.compile(r"\b(?:lei|decreto|portaria|resolucao|instrucao|rdc|nbr
 DECIDIDO = "condição fixada neste estudo"          # quantas vezes, com que antecedência, em quantas horas: quem compra escolhe, e o número não é fato de ninguém
 _DO_PRODUTO = re.compile(r"\d\s*(?:mm|cm|metros?|m|m2|m²|m3|m³|g|kg|mg|gramas?|quilos?|quilogramas?|ml|l|litros?|mpa|kpa|v|volts?|w|watts?|kw|kva|cv|hp|hz|db|dba|decibeis|lux|lumens|n|newtons?|graus|°c|ºc|bar|psi|fios|denier|polegadas?|ppm|ph)\b")
 CORRIGIDO = "corrigido por uma pessoa"          # o começo da origem do dado que alguém trocou num documento (contato/ficha_guardada.py)
+DA_LEITURA = "acertado na última leitura do documento"          # a origem da regra que a leitura forte mudou junto com o texto (contato/redator_leitura_forte.py)
 _VARIOS = re.compile(r"\b(?:unidades|escolas|residencias?|casas?|domicilios?|postos|bairros|creches|pracas)\b")
 
 

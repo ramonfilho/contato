@@ -19,6 +19,7 @@ import sys
 from decimal import Decimal
 from typing import Any
 
+from contato import redator_leitura_forte
 from contato import etapas_da_compra as etapas
 from contato import nuvem, segue_sozinho
 from contato import tela_da_compra as tc
@@ -144,6 +145,9 @@ def _relatorio(partes: list[dict[str, Any]]) -> str:
     """O que o sistema corrigiu sozinho e as exigências que ele aplicou. Os dois ficam fechados: ninguém é obrigado a ler."""
     todos = [(p["ordem"], a) for p in partes for a in p["avisos"]]
     da_pessoa, avisos = [x for x in todos if not x[1].get("do_sistema")], [x for x in todos if x[1].get("do_sistema")]
+    grave = redator_leitura_forte.gravidade_do_aviso
+    outros = sorted((x for x in avisos if grave(x[1])), key=lambda x: -grave(x[1]))          # o que a leitura forte achou e não trocou, além dos dois que ficam à vista
+    da_pessoa, avisos = sorted(da_pessoa, key=lambda x: -grave(x[1])), [x for x in avisos if not grave(x[1])]
     vistas: dict[str, dict[str, Any]] = {}
     for p in partes:
         for x in p["exigencias"]:
@@ -152,6 +156,9 @@ def _relatorio(partes: list[dict[str, Any]]) -> str:
     if da_pessoa:
         linhas = "".join(f'<li><strong>Parte {n}.</strong> {_e(a["trecho"])}<p>{_e(a["porque"])}</p></li>' for n, a in da_pessoa)
         saida += f'<details class="bloco" open><summary>Confira antes de enviar ({len(da_pessoa)})</summary><ul class="relatorio">{linhas}</ul></details>'
+    if outros:
+        linhas = "".join(f'<li><strong>Parte {n}.</strong> {_e(a["trecho"])}<p>{_e(a["porque"])}</p></li>' for n, a in outros)
+        saida += f'<details class="bloco"><summary>Outros pontos para conferir ({len(outros)})</summary><ul class="relatorio">{linhas}</ul></details>'
     if avisos:
         linhas = "".join(f'<li><strong>Parte {n}.</strong> {_e(a["trecho"])}<p>{_e(a["porque"])}</p></li>' for n, a in avisos)
         saida += f'<details class="bloco"><summary>De onde veio cada valor e o que o sistema corrigiu ({len(avisos)})</summary><ul class="relatorio">{linhas}</ul></details>'

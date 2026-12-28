@@ -173,3 +173,106 @@ def test_o_termo_vai_com_o_estudo_aprovado_ao_lado_e_a_parte_fixa_e_sempre_a_mes
     termo, estudo = _r([_parte("O termo.")], "termo_de_referencia", "O estudo aprovado."), _r([_parte("O estudo.")])
     assert "<estudo_aprovado>\nO estudo aprovado." in forte.entrada(termo, termo.partes, "") and "estudo_aprovado" not in forte.entrada(estudo, estudo.partes, "")
     assert forte.sistema().startswith(FORTE) and forte.lei_de_toda_compra() in forte.sistema() and "cadeira" not in forte.sistema()
+
+
+# ---- os defeitos da prova de 28/12/2026, 05:33
+
+SACO = {"exigencia": "Tamanho do saco", "medida": "15 a 25 kg", "confere": "conferência do fiscal", "origem": "a compra anterior de Contagem deste objeto"}
+
+
+def _com_quadro(texto, requisitos=(SACO,), frases=()):
+    p = _parte(texto, quadros=[{"titulo": "Requisitos técnicos", "cabeca": ["Exigência", "Medida", "Como se confere", "De onde vem a medida"], "linhas": [[q["exigencia"], q["medida"], q["confere"], q["origem"]] for q in requisitos]}])
+    p.frases = list(frases)
+    r = _r([p])
+    r.ficha = {"regras": {}, "decide": {"requisitos": [dict(q) for q in requisitos]}}
+    r.guardadas = []
+    r.guardar_ficha = lambda nova: r.guardadas.append(nova) or nova
+    return r
+
+
+def _da_ficha(r, **mais):
+    f = _fontes(r)
+    f.decide, f.regras = json.loads(json.dumps([r.ficha["decide"], r.ficha["regras"]]))
+    for k, v in mais.items():
+        setattr(f, k, v)
+    return f
+
+
+def _um(*lugares, **mais):
+    return forte.ler_resposta(json.dumps({"p": [{"n": 3, "q": "o quadro limita o saco e a embalagem diz que o tamanho do saco é livre", "l": [list(x) for x in lugares], **mais}]}))
+
+
+LIVRE = ("Tamanho do saco | 15 a 25 kg", "Tamanho do saco | livre, com preço por quilograma")
+
+
+def test_o_quadro_o_texto_e_a_ficha_mudam_juntos():
+    r = _com_quadro("O tamanho do saco vai de 15 a 25 kg.")
+    assert len(forte._por(r, r.partes, _um(LIVRE, ("vai de 15 a 25 kg", "é livre")), _da_ficha(r))) == 2
+    p, dele = r.partes[0], r.ficha["decide"]["requisitos"][0]
+    assert p.texto == "O tamanho do saco é livre." and p.quadros[0]["linhas"][0][1] == dele["medida"] == "livre, com preço por quilograma"
+    assert p.quadros[0]["linhas"][0][3] == dele["origem"] == "condição fixada neste estudo" and r.guardadas[0]["decide"]["requisitos"][0] == dele
+
+
+@pytest.mark.parametrize("requisito, lugares, mais", [
+    ({**SACO, "origem": "corrigido por uma pessoa no estudo"}, [LIVRE, ("vai de 15 a 25 kg", "é livre")], {}),          # a pessoa corrigiu o requisito
+    (SACO, [("vai de 15 a 25 kg", "é livre")], {}),          # o quadro ficou esquecido
+    (SACO, [LIVRE], {}),          # o texto ficou esquecido
+    (SACO, [LIVRE, ("vai de 15 a 25 kg", "é livre"), ("Frase da prefeitura que não muda nunca aqui.", "Outra.")], {}),
+    (SACO, [LIVRE, ("vai de 15 a 25 kg", "é livre")], {"e": ["O saco tem de 15 a 25 kg"]}),          # o estudo aprovado diz o mesmo
+])
+def test_o_problema_muda_em_todos_os_lugares_ou_em_nenhum(requisito, lugares, mais):
+    texto = "O tamanho do saco vai de 15 a 25 kg.\n\nFrase da prefeitura que não muda nunca aqui."
+    r = _com_quadro(texto, [requisito], ["Frase da prefeitura que não muda nunca aqui."])
+    achados = _um(*lugares, **mais)
+    assert forte._por(r, r.partes, achados, _da_ficha(r, estudo="Parte 3. O saco tem de 15 a 25 kg.")) == [] and all(x.recusa for x in achados)
+    assert r.partes[0].texto == texto and r.partes[0].quadros[0]["linhas"][0][1] == "15 a 25 kg" and r.guardadas == []
+
+
+def test_o_prazo_que_mora_na_frase_da_prefeitura_muda_na_regra_da_ficha():
+    fixa = "O bem que parar é consertado no local ou trocado por outro igual em até 24 horas, contados do chamado."
+    r = _com_quadro(fixa, frases=[fixa])
+    r.ficha["regras"] = {"troca": {"texto": "O bem que parar é consertado ou trocado por outro igual em até 24 horas do chamado", "valor": "24 horas", "origem": "o que Contagem mais usa"}}
+    assert forte._por(r, r.partes, _um(("em até 24 horas, contados do chamado", "em até [FALTA: o prazo do conserto], contado do chamado"), g=["Em quanto tempo?"]), _da_ficha(r))
+    assert r.partes[0].texto == fixa.replace("24 horas", "[FALTA: o prazo do conserto]") and forte.regras_da_leitura(r.ficha)["troca"]["valor"] == "[FALTA: o prazo do conserto]"
+
+
+def test_a_troca_que_cria_problema_sem_conserto_e_desfeita_e_o_trecho_nao_achado_tem_outra_chance():
+    r = _com_quadro("A garantia é de 30 dias. O fiscal confere a cadeira na sede.")
+    r.resta, r.fora_do_ar, r.so_a_guardada, r.modelo_da, r.abrir_lei, r.guardar_leitura, r.leitura_guardada = lambda: 900, RuntimeError, False, lambda t: ("m",), None, None, None
+    falas = [{"p": [{"q": "a", "l": [["é de 30 dias", "é de 30 dias corridos"]]}, {"q": "b", "s": 3, "l": [["O gestor confere a cadeira", "A fiscal confere a cadeira"]]}, {"q": "c", "l": [["nada disto existe", "x"]]}]},
+             {"p": [{"n": 1, "q": "criou outro", "l": [["trecho que não existe", "y"]]}, {"n": 2, "q": "b", "l": [["O fiscal confere a cadeira", "A fiscal confere a cadeira"]]}]}]
+    pedidos = []
+    r.perguntar_uma_vez = lambda texto, *_: pedidos.append(texto) or json.dumps(falas[len(pedidos) - 1])
+    feito = forte.conferir(r, r.partes)
+    assert r.partes[0].texto == "A garantia é de 30 dias. A fiscal confere a cadeira na sede." and "trechos_nao_achados" in pedidos[1]
+    assert [x["problema"] for x in feito["nao_achados"]] == ["c"] and feito["inteiros"] == 1 and {x["problema"] for x in feito["ficaram"]} == {"a", "c", "criou outro"}
+
+
+def test_cada_campo_leva_a_sua_pergunta_e_o_numero_do_documento_passa_nas_duas_conferencias():
+    r = _r([_parte("Os teores são estes. O total é o do pedido.")])
+    f = _fontes(r)
+    f.numeros |= forte.numeros("R$ 110.239,80")
+    dois = _um(("são estes", "são [FALTA: proteína] e [FALTA: gordura]"), g=["Qual a proteína?", "Qual a gordura?"])
+    assert len(forte._por(r, r.partes, dois, f)) == 1 and [a["porque"] for a in r.partes[0].avisos] == ["Pergunta à secretaria: Qual a proteína?", "Pergunta à secretaria: Qual a gordura?"]
+    assert forte.recusa(_um(("é o do pedido", "é de R$ 110.239,80"))[0], r.partes, f) == ""
+
+
+def test_o_artigo_longo_chega_inteiro_ou_diz_que_foi_cortado():
+    assert forte.artigo_inteiro("a; " * 1200).count("a;") == 1200 and "[o sistema cortou o artigo aqui: ele tem 8999 letras" in forte.artigo_inteiro("a; " * 3000)
+
+
+def test_o_que_ficou_aparece_do_mais_grave_ao_menos_e_o_resto_vai_para_a_lista_fechada():
+    from contato import redator_fim, tela_do_documento
+    r = _r([_parte("Um. Dois. Três.")])
+    ficaram = [{"trecho": t, "problema": f"problema {t}", "recusa": "x", "ordem": 1, "grupo": n, "gravidade": n} for n, t in enumerate(("Um", "Dois", "Três"), 1)]
+    forte.avisar_o_que_ficou(r, r.partes, {"ficaram": ficaram})
+    redator_fim.so_o_que_e_da_pessoa(r)
+    assert [a["trecho"] for a in r.partes[0].avisos if not a.get("do_sistema")] == ["Dois", "Três"]
+    pagina = tela_do_documento._relatorio([{"ordem": 1, "avisos": r.partes[0].avisos, "exigencias": []}])
+    assert "Outros pontos para conferir (1)" in pagina and pagina.index("problema Três") < pagina.index("problema Dois") < pagina.index("Outros pontos") < pagina.index("problema Um")
+
+
+def test_o_leitor_do_termo_recebe_o_estudo_com_as_tabelas():
+    r = _r([_parte("O termo.")], "termo_de_referencia", "O estudo aprovado.")
+    r.estudo_com_tabelas = "O estudo aprovado.\nTabela: Requisitos técnicos\nTamanho do saco | livre"
+    assert "Tamanho do saco | livre\n</estudo_aprovado>" in forte.entrada(r, r.partes, "")
