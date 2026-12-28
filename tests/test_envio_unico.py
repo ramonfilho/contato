@@ -192,7 +192,7 @@ def test_a_devolucao_que_cai_no_meio_volta_na_pagina_e_grava_uma_vez(banco, quem
     site.append((op, quando))
     r = tela.handler(pedido("/compra", "POST", campos, sessao))
     para, guardados = campos_guardados(r["body"])
-    assert r["statusCode"] == 503 and para == f"{BASE}/compra" and dict(guardados) == {**campos, "reenvio": "1"}
+    assert r["statusCode"] == 503 and para == f"{BASE}/compra" and dict(guardados) == {**tela._campos(urlencode(campos)), "reenvio": "1"}
     assert linhas(banco, "andamento_da_compra") == antes + (quando == "depois de gravar")
     r = tela.handler({**pedido("/compra", "POST", {}, sessao), "body": urlencode(guardados)})
     assert r["statusCode"] == 303 and "feito=devolveu" in r["headers"]["location"] and linhas(banco, "andamento_da_compra") == antes + 1

@@ -8,6 +8,7 @@ import json
 import re
 import time
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 
@@ -77,7 +78,8 @@ def _guardados(corpo):
 def test_o_envio_que_cai_fica_guardado_na_pagina_com_todos_os_campos(fora, rota, campos):
     r = tela.handler(pedido(rota, "POST", campos, fora))
     b = _bloco(r["body"])
-    assert r["statusCode"] == 503 and _guardados(r["body"]) == [*campos.items(), ("reenvio", "1")] and f'<form id="reenvio" method="post" action="{BASE}{rota}"' in r["body"]
+    limpos = tela._campos(urlencode(campos))          # os mesmos campos que a tela leu, já limpos
+    assert set(limpos) == set(campos) and r["statusCode"] == 503 and _guardados(r["body"]) == [*limpos.items(), ("reenvio", "1")] and f'<form id="reenvio" method="post" action="{BASE}{rota}"' in r["body"]
     assert b["verifica"] == f"{BASE}/no-ar" and b["fora"] == visual.ENVIO_COM_O_SISTEMA_FORA and visual.ENVIO_GUARDADO in r["body"] and not PEDE.search(r["body"])
     assert 'http-equiv="refresh"' not in r["body"] and '<noscript><button class="br-button primary" type="submit">Enviar</button></noscript>' in r["body"]      # sem JavaScript, a página não troca sozinha
 

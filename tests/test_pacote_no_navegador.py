@@ -632,7 +632,8 @@ def test_sair_do_campo_da_secretaria_nao_move_o_botao_e_o_primeiro_clique_chega(
     p.pg.evaluate("document.addEventListener('click', e => sessionStorage.setItem('clicou', e.target.closest('button') ? 'no botão' : 'fora'), true)")
     p.pg.mouse.down()
     p.pg.wait_for_timeout(120)
-    assert meio() == antes and len(campo.input_value()) == 85                                     # a única que serve já ficou escolhida
+    # um ponto de folga: com o meio do botão em cima de meio ponto, o arredondamento cai para um lado com ele solto e para o outro com ele apertado. O defeito era de 25 pontos
+    assert max(abs(a - b) for a, b in zip(meio(), antes, strict=True)) <= 1 and len(campo.input_value()) == 85      # a única que serve já ficou escolhida
     p.pg.mouse.up()
     p.pg.wait_for_function("sessionStorage.getItem('clicou') === 'no botão'")
 

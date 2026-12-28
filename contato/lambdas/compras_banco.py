@@ -1026,12 +1026,15 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if "sessao" in argumentos:
         argumentos = dict(argumentos)
         acesso_do_piloto.conferir_sessao(con, argumentos.pop("sessao"))
-    if op not in envio_unico.GRAVACOES or "envio" not in argumentos:
+    numero = argumentos.get("envio") if op in envio_unico.GRAVACOES else None
+    if numero is not None:
+        if not isinstance(numero, str) or not envio_unico.NUMERO.fullmatch(numero):
+            raise EventoInvalido("envio tem de ser o número que a página deu, de 16 a 64 letras, números e hífens")
+        argumentos = {k: v for k, v in argumentos.items() if k != "envio"}
+
+    def rodar() -> object:
         return resposta_sem_cpf(_executar(con, op, argumentos), op)
-    numero, sem_numero = argumentos["envio"], {k: v for k, v in argumentos.items() if k != "envio"}
-    if not isinstance(numero, str) or not envio_unico.NUMERO.fullmatch(numero):
-        raise EventoInvalido("envio tem de ser o número que a página deu, de 16 a 64 letras, números e hífens")
-    return envio_unico.uma_vez(con, numero, op, sem_numero, lambda: resposta_sem_cpf(_executar(con, op, sem_numero), op))
+    return rodar() if numero is None else envio_unico.uma_vez(con, numero, op, argumentos, rodar)
 
 
 def _cascata_e_pagina(con: db.Conexao, argumentos: dict) -> dict:

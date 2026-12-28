@@ -276,7 +276,7 @@ def bloco_que_volta(destino: str, verifica: str | None = None, envio: dict | Non
     que caiu: com os campos, ela fica guardada aqui, e o tela.js a manda de novo. O banco grava o mesmo envio uma vez só (contato/envio_unico.py)."""
     campos = envio["campos"] if envio else None
     guardado = (f'<form id="reenvio" method="post" action="{_e(envio["para"])}" data-enviando="{_e(ENVIANDO)}">'
-                + "".join(f'<input type="hidden" name="{_e(nome)}" value="{_e(valor)}">' for nome, valor in campos)
+                + "".join(f'<input type="hidden" name="{_e(k)}" value="{_e(v)}">' for k, v in campos)
                 + '<noscript><button class="br-button primary" type="submit">Enviar</button></noscript></form>') if campos else ""
     return (f'<section class="volta" data-volta="{_e(destino)}" data-verifica="{_e(verifica or destino)}" data-fora="{_e(ENVIO_COM_O_SISTEMA_FORA if campos else FORA_DO_AR)}" '
             f'aria-busy="true"><p class="espera" role="status">{icone("refresh")}<span>{_e(FORA_DO_AR if fora else ENVIO_GUARDADO if campos else ABRINDO)}</span></p>'

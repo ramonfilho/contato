@@ -67,7 +67,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, parse_qsl, unquote, urlencode
+from urllib.parse import parse_qs, unquote, urlencode
 
 from contato import nuvem  # chamadas_de_ia e cotacao_dolar entram dentro das funções do custo: arrastam o psycopg, que a partida a frio paga
 from contato import tela_exemplo as exemplo
@@ -1614,15 +1614,13 @@ MAIOR_ENVIO_GUARDADO = 1_000_000      # caracteres. O maior formulário das tela
 def _para_mandar_de_novo(evento: dict, rota: str, cheio: bool) -> list[tuple[str, str]] | None:
     """Os campos do envio que caiu, para a página os guardar e mandar de novo. Nada, quando ela não pode mandar: sem o número o banco não reconhece o envio repetido, e a
     senha e o arquivo não voltam em página nenhuma. Os formulários com senha e com arquivo não saem da página (data-ui-envia), e lá o que a pessoa escreveu continua."""
-    corpo = _corpo(evento)
-    if _cabecalho(evento, "content-type").lower().startswith("multipart/") or len(corpo) > MAIOR_ENVIO_GUARDADO:
+    if _cabecalho(evento, "content-type").lower().startswith("multipart/"):
         return None
-    pares = parse_qsl(corpo, keep_blank_values=True)
-    campos = dict(pares)
+    campos = _formulario(evento, MAIOR_ENVIO_GUARDADO)
     vezes = _inteiro(campos.get(REENVIO, ""), 0) + (not cheio)
     if not campos.get("pagina" if rota == "/pedido" else "ui_envio") or any(nome.startswith("senha") for nome in campos) or vezes > REENVIOS:
         return None
-    return [par for par in pares if par[0] != REENVIO] + [(REENVIO, str(vezes))]
+    return [par for par in campos.items() if par[0] != REENVIO] + [(REENVIO, str(vezes))]
 
 
 def resposta_da_queda(evento: dict, base: str, cheio: bool = False) -> dict:
