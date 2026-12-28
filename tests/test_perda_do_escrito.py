@@ -5,7 +5,7 @@ import contextlib
 import itertools
 import re
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -194,7 +194,7 @@ def _o_dono(con, papel):  # noqa: F811
 
 def test_o_rascunho_esquecido_sai_na_rotina_do_dia(con, fonte, saude, pedido, como_no_ar):  # noqa: F811
     """Pelo usuário do ar, que não apaga em tabela nenhuma: sai o que passou de 30 dias sem ninguém mexer e o de conta apagada, e o da compra apagada sai junto com ela."""
-    colega, ha = sessao_de(fonte, "central"), lambda dias: (datetime.now(timezone.utc) - timedelta(days=dias)).isoformat(timespec="seconds")
+    colega, ha = sessao_de(fonte, "central"), lambda dias: (datetime.now(UTC) - timedelta(days=dias)).isoformat(timespec="seconds")
 
     def rotina():
         saiu = compras_banco.executar(con, "teste.do_dia", {})["sairam_dos_rascunhos"]

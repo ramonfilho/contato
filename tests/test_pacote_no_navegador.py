@@ -43,7 +43,7 @@ class Casa:
                 if "/static/" not in partes.path:
                     casa.pedidos.append((metodo, partes.path.removeprefix(B), campos))
                     time.sleep(casa.demora)
-                envio = metodo == "POST" and campos.get("acao") not in ("linha", "medidas", "modelo", "rascunho")      # o que a página pergunta e guarda sozinha não é envio da pessoa
+                envio = metodo == "POST" and campos.get("acao") not in ("linha", "escolher", "medidas", "modelo", "rascunho")      # o que a página pergunta e guarda sozinha não é envio da pessoa
                 if envio and casa.cai:
                     casa.cai -= 1
                     r = tela.resposta_da_queda(evento, B)

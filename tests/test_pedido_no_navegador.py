@@ -789,7 +789,8 @@ def test_cada_atributo_da_pagina_tem_um_uso_so_no_tela_js():
         "data-documento",    # a etiqueta do documento, na lista inteira e em cada cartão
         "data-relacoes",     # a pergunta pela etiqueta das compras de Contagem, em quem a faz e em quem espera por ela para escolher a frase
         "data-dia",          # o campo do dia, que ganha as barras sozinho: na página aberta e no pedaço que chega depois
-        "data-quando"}       # qual das frases empilhadas aparece, na etiqueta do cartão e no alto da lista de fora
+        "data-quando",       # qual das frases empilhadas aparece, na etiqueta do cartão e no alto da lista de fora
+        "data-volta"}        # a página do sistema fora do ar, em quem espera ele voltar e em quem pergunta se é ela que está aberta
 
 
 @pytest.mark.parametrize("largura", [390, 320])
