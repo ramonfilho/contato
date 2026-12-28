@@ -29,9 +29,12 @@ class Nuvem:
     """A API da Lambda com um limite de cópias: quem passa dele é recusado na hora, antes de a função rodar."""
 
     def __init__(self, atender, copias=COPIAS):
-        self.vagas, self.atender, self.rodaram, self.recusas = threading.Semaphore(copias), atender, [], 0
+        self.vagas, self.atender, self.rodaram, self.recusas, self.por_tras = threading.Semaphore(copias), atender, [], 0, []
 
     def invoke(self, FunctionName, InvocationType, Payload):  # noqa: N803 - os nomes são os da AWS
+        if InvocationType == "Event":        # a linha do registro de acesso: a AWS a guarda na fila dela e a roda quando há cópia livre, e a página não espera
+            self.por_tras.append(json.loads(Payload)["op"])
+            return {"StatusCode": 202}
         if not self.vagas.acquire(blocking=False):
             self.recusas += 1
             raise Cheia("Rate Exceeded.")
@@ -82,6 +85,7 @@ def test_121_pessoas_no_mesmo_instante_entram_todas_e_cada_pagina_e_uma_chamada_
     for caminho, consulta in (("/", ""), ("/fornecedores", ""), ("/busca", "q=papel")):
         uma = Nuvem(de_verdade)
         assert _pagina(uma, pessoa, caminho, consulta)["statusCode"] == 200 and uma.rodaram == ["acesso.cascata_e_pagina"], caminho
+        assert uma.por_tras == ["registro_de_acesso.gravar"]
     _pagina(Nuvem(de_verdade), pessoa)
 
     def ocupa(op, _argumentos):

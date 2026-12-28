@@ -19,7 +19,7 @@ from typing import Any
 
 # O que a pessoa grava pela tela. O pedido.abrir fica de fora: ele já reconhece o envio repetido pelo número da página (processo_da_compra.abrir_pedido).
 GRAVACOES = frozenset({
-    "acesso.criar_usuario", "acesso.mudar_usuario", "acesso.nomear_aprovador", "compra.andar", "compra.anotar", "compras_para_escolher.escolher", "consultadas.anotar",
+    "acesso.apagar_conta", "acesso.criar_usuario", "acesso.mudar_usuario", "acesso.nomear_aprovador", "compra.andar", "compra.anotar", "compras_para_escolher.escolher", "consultadas.anotar",
     "documento.comecar", "documento.corrigir_parte", "documento.escrever_parte_de_novo", "precos.anotar", "precos.justificar_todas"})
 NUMERO = re.compile(r"[A-Za-z0-9-]{16,64}")
 ESPERA_DA_PRIMEIRA_S = 1.0      # a primeira vez acabou de gravar, e a resposta dela entra em seguida

@@ -50,6 +50,12 @@ PAPEL_DE_LEITURA = acesso_do_piloto.PAPEL_DE_LEITURA  # compras_acesso, criado p
 # Cada conexão que já fez uma busca gasta uns 3 MB, e as subidas de 4 ou mais conexões custaram até 6 MB cada uma. Na medida de
 # 27/12/2026 às 11 h, com 10 em uso, a livre ficou entre 81 e 129 MB, com 72 a 139 MB em disco. Com 2 processadores, a busca para de render perto de 7 ao mesmo tempo.
 TETO_DE_CONEXOES = 40
+# As funções do dono que o usuário restrito pode rodar. Ele não tem permissão de apagar em tabela nenhuma, e cada função confere sozinha o que pode sair:
+# a 0071 só lê as tabelas das telas, depois da carga, a 0037 e a 0047 só o que traz o marcador de teste, a 0060 o registro com mais de 6 meses, uma conta por vez e as contas e os nomes de um teste que acabou sem contrato.
+FUNCOES_DO_DONO = ("apagar_dado_de_teste()", "apagar_decisao_de_teste()", "limpar_registro_de_acesso()", "apagar_conta(INTEGER, TEXT)",
+                   "nomes_a_conferir(INTEGER)", "apagar_dados_do_teste(INTEGER, INTEGER, TEXT, TEXT[])", "nomes_que_ficaram(INTEGER)",
+                   "decidir_o_que_ficou(INTEGER, INTEGER, INTEGER, BOOLEAN)", "abrir_aviso_do_teste(INTEGER)", "anotar_aviso_do_teste(INTEGER, DATE, TEXT, TEXT)",
+                   "reler_as_telas()")
 
 
 def _url_do_dono(instancia: str) -> str:
@@ -94,12 +100,9 @@ def conceder(con: db.Conexao, senha: str, papel: str = PAPEL_RESTRITO) -> list[s
                 .format(schema, nome))
     con.execute(sql.SQL("ALTER DEFAULT PRIVILEGES IN SCHEMA {} GRANT USAGE, SELECT ON SEQUENCES TO {}")
                 .format(schema, nome))
-    if con.execute("SELECT 1 FROM pg_proc WHERE proname = 'apagar_dado_de_teste' AND pronamespace = current_schema()::regnamespace").fetchone():
-        con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION apagar_dado_de_teste() TO {}").format(nome))  # migração 0037: só apaga o que traz o marcador de teste
-    if con.execute("SELECT 1 FROM pg_proc WHERE proname = 'apagar_decisao_de_teste' AND pronamespace = current_schema()::regnamespace").fetchone():
-        con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION apagar_decisao_de_teste() TO {}").format(nome))  # migração 0047: só a decisão com chave TESTE-
-    if con.execute("SELECT 1 FROM pg_proc WHERE proname = 'reler_as_telas' AND pronamespace = current_schema()::regnamespace").fetchone():
-        con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION reler_as_telas() TO {}").format(nome))  # migração 0071: só lê as tabelas das telas, depois da carga
+    for funcao in FUNCOES_DO_DONO:
+        if con.execute("SELECT 1 WHERE to_regprocedure(quote_ident(current_schema()) || '.' || %s) IS NOT NULL", (funcao,)).fetchone():
+            con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION {} TO {}").format(sql.SQL(funcao), nome))
     leitura = con.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (PAPEL_DE_LEITURA,)).fetchone()
     if leitura:  # o papel nasce na migracao 0004, e o usuario restrito troca para ele em cada leitura em nome de um usuario
         con.execute(sql.SQL("GRANT {} TO {}").format(sql.Identifier(PAPEL_DE_LEITURA), nome))

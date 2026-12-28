@@ -404,7 +404,7 @@ def test_acesso_entrar_recusa_campo_fora_do_formato(con, argumentos):
 
 def test_acesso_entrar_recusado_com_cascata_nao_devolve_cascata(con):
     dados = compras_banco.executar(con, "acesso.entrar", {"email": "saude@teste.invalid", "chave": "errada-1234", "com_cascata": True})
-    assert dados == {"entrou": False, "motivo": "recusada"}
+    assert set(dados) == {"entrou", "motivo", "conta"} and dados["motivo"] == "recusada"      # a conta é só para o registro de acesso
 
 
 # ---------------------------------------------------------------------------------------------------------

@@ -635,7 +635,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             volta = {"processo": numero, "de": de, "item": inteiro(campos.get("item")), "feito": campos["acao"], **{k: 1 for k in ("atencao", "procura") if campos.get(k) == "1"}}
             onde = f'item-{volta["item"]}' if volta["item"] else "h-precos"
             destino = f"{tc.PRECOS}?{urlencode({k: v for k, v in volta.items() if v})}#{onde}"
-            return tela._em_json(200, {"ir": base + destino}) if campos.get(tela.SEM_SAIR) else tela._redireciona(base, destino)
+            return tela._redireciona(base, destino)
         if campos.get(tela.SEM_SAIR):
             return tela._em_json(400, {"aviso": erro})
     elif metodo == "POST":

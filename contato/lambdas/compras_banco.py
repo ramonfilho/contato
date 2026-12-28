@@ -26,6 +26,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 6.1- os usuários (contato/acesso_do_piloto.py). acesso.usuarios lista, acesso.criar_usuario cria e, desde 26/12/2026 (migração 0054), acesso.mudar_usuario recebe
    usuario_id, alvo_id e uma mudança só: cria_acessos (o poder de criar os acessos da secretaria, que só o central dá e tira), bloqueado ou senha. Quem tem o poder só
    alcança usuário comum da própria secretaria, e fora disso a resposta é {"mudou": false, "motivo": "negado"}.
+   A senha de outra pessoa do setor de compras o central também troca. acesso.trocar_a_propria_senha (27/12/2026) recebe usuario_id, atual e nova, de qualquer perfil, e
+   volta sessoes_valem_desde ou o motivo: atual_errada, bloqueada, invalido ou negado.
 7- contratos_do_cliente.gravar: {"contratos": [...], "ligacoes": [...]}, o que a cópia noturna leu da captação
    (contato/compras_contratos.py, passo 8). Quem chama é a função carga-mapa-compras-copia, que fica fora da rede privada
    e é a única que alcança a captação. Grava só o que mudou, numa transação só, sem apagar nada, e devolve as contagens.
@@ -204,6 +206,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 import sys
+import time
 
 import psycopg
 from collections.abc import Callable
@@ -243,6 +246,8 @@ from contato import (
     pagamentos_do_municipio,
     partes_no_banco,
     recusas_no_banco,
+    dados_do_teste,
+    registro_de_acesso,
     respostas_guardadas,
     processo_da_compra,
     secretaria_do_plano,
@@ -281,6 +286,12 @@ OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova c
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
               "documento.terminar", "documento.ler", "documento.corrigir_parte", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.candidatos", "precos.guardar", "precos.justificar_todas",
               "consultadas.pesquisa", "consultadas.um_item", "consultadas.anotar", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
+OPERACOES += ("acesso.nomes_que_ficaram", "acesso.decidir_o_que_ficou")   # o nome de conta apagada que continua nos textos: a pessoa vê os trechos e decide
+OPERACOES += ("acesso.apagar_conta",)   # a conta sai de verdade, e o histórico das compras fica (migração 0060)
+OPERACOES += ("acesso.trocar_a_propria_senha",)   # usuario_id, atual e nova: a pessoa troca a senha dela, e as sessões abertas antes acabam
+OPERACOES += ("teste.estado", "teste.marcar", "teste.apagar", "teste.do_dia", "teste.avisado")   # a saída das contas do teste (contato/dados_do_teste.py)
+OPERACOES += ("acesso.sessao",)      # a sessão ainda vale: a página que saiu da cópia guardada do acesso pergunta antes de responder
+OPERACOES += ("registro_de_acesso.gravar", "registro_de_acesso.ler")   # quem entrou e o que fez (contato/registro_de_acesso.py, migração 0060)
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
 TOQUE = {"op": "toque"}
 TAMANHO_MAXIMO_DA_PROVA = 200
@@ -829,6 +840,51 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return {"recusado": str(erro)}
 
 
+# operação: (campos obrigatórios, campos opcionais). As três primeiras são de quem é da Bring, e as duas últimas, da rotina diária (contato/lambdas/confere_agendados.py)
+CAMPOS_DO_TESTE = {"teste.estado": ({"usuario_id"}, set()), "teste.marcar": ({"usuario_id"}, {"terminou_em", "contratou_em"}), "teste.apagar": ({"usuario_id", "palavra"}, {"vistos", "tirar"}),
+                   "teste.do_dia": (set(), set()), "teste.avisado": ({"prefeitura_id", "terminou_em", "codigo", "mensagem"}, set())}
+
+
+def teste_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    """A saída das contas do teste. O que a regra recusa volta como {"recusado": a frase}, para a tela dizer à pessoa."""
+    obrigatorios, opcionais = CAMPOS_DO_TESTE[op]
+    if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
+        raise EventoInvalido(f"{op} recebe {sorted(obrigatorios | opcionais)}")
+    if op == "teste.do_dia":
+        return {"sairam_do_registro": registro_de_acesso.limpar(con), "avisar": dados_do_teste.a_avisar(con)}
+    if op == "teste.avisado":
+        if not all(isinstance(argumentos[c], str) and 8 <= len(argumentos[c].strip()) <= 200 for c in ("codigo", "mensagem")):
+            raise EventoInvalido("teste.avisado: o codigo do envio e o numero da mensagem sao textos de 8 a 200 letras")
+        return dados_do_teste.avisado(con, _inteiro(argumentos, "prefeitura_id", 1), _dia(argumentos, "terminou_em"), codigo=argumentos["codigo"], mensagem=argumentos["mensagem"])
+    resto = {k: _dia(argumentos, k) if k.endswith("_em") else v for k, v in argumentos.items() if k != "usuario_id"}
+    try:
+        return getattr(dados_do_teste, op.partition(".")[2])(con, _inteiro(argumentos, "usuario_id", 1), **resto)
+    except dados_do_teste.SaidaRecusada as erro:
+        return {"recusado": str(erro)}
+
+
+def registro_de_acesso_ler(con: db.Conexao, argumentos: dict) -> dict:
+    """As linhas do registro que quem administra os acessos pode ver. Quem não administra recebe leu=False, e a tela responde como página que não existe."""
+    filtros = {"pessoa", "o_que", "de", "ate", "compra", "pagina", "tudo", "meses"}
+    if not {"usuario_id"} <= set(argumentos) <= {"usuario_id"} | filtros:
+        raise EventoInvalido(f"registro_de_acesso.ler recebe usuario_id e, se quiser, {sorted(filtros)}")
+    pedidos = {k: v for k, v in argumentos.items() if k in filtros and v not in (None, "")}
+    for campo in ("pessoa", "pagina"):
+        if campo in pedidos:
+            pedidos[campo] = _inteiro(pedidos, campo, 1)
+    for campo in ("de", "ate"):
+        if campo in pedidos:
+            pedidos[campo] = _dia(pedidos, campo)
+    if "compra" in pedidos and (not isinstance(pedidos["compra"], str) or len(pedidos["compra"]) > 80) or not all(isinstance(pedidos.get(c, False), bool) for c in ("tudo", "meses")):
+        raise EventoInvalido("registro_de_acesso.ler: a compra e um texto de ate 80 letras, e tudo e meses sao verdadeiro ou falso")
+    try:
+        return {"leu": True, **registro_de_acesso.ler(con, _inteiro(argumentos, "usuario_id", 1), **pedidos)}
+    except acesso_do_piloto.AcessoNegado:
+        return {"leu": False, "motivo": "negado"}
+    except registro_de_acesso.RegistroInvalido as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
 def compras_para_escolher_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
     obrigatorios, opcionais = CAMPOS_DE_COMPRAS_PARA_ESCOLHER[op]
     if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
@@ -964,8 +1020,12 @@ def rotinas(con: db.Conexao) -> dict:
 
 
 def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
-    """A única entrada das operações, na nuvem e na tela. Toda resposta sai pela porta do CPF (contato/porta_do_cpf.py). A gravação que traz o número do envio
-    da pessoa acontece uma vez só (contato/envio_unico.py)."""
+    """A única entrada das operações, na nuvem e na tela. Toda resposta sai pela porta do CPF (contato/porta_do_cpf.py). O pedido de quem está dentro do
+    sistema traz a sessão (de quem é e quando abriu), e nada roda, nem para ler, se ela não vale mais. A gravação que traz o número do envio da pessoa acontece uma vez só
+    (contato/envio_unico.py)."""
+    if "sessao" in argumentos:
+        argumentos = dict(argumentos)
+        acesso_do_piloto.conferir_sessao(con, argumentos.pop("sessao"))
     if op not in envio_unico.GRAVACOES or "envio" not in argumentos:
         return resposta_sem_cpf(_executar(con, op, argumentos), op)
     numero, sem_numero = argumentos["envio"], {k: v for k, v in argumentos.items() if k != "envio"}
@@ -1024,6 +1084,9 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return {"entraram": cotacao_dolar.gravar(con, argumentos["linhas"])}
         except (ValueError, TypeError, KeyError, ArithmeticError) as erro:
             raise EventoInvalido(f"cotacao_dolar.gravar: linha fora do formato ({type(erro).__name__})") from None
+    if op == "acesso.sessao":       # a página que não pediu mais nada ao banco: executar() já conferiu a sessão
+        _sem_argumentos(op, argumentos)
+        return {"vale": True}
     if op == "acesso.entrar":
         if set(argumentos) - {"com_cascata"} != {"email", "chave"} or argumentos.get("com_cascata", False) not in (True, False):
             raise EventoInvalido("acesso.entrar recebe so email e chave, e se quiser com_cascata (verdadeiro ou falso)")
@@ -1032,13 +1095,15 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             retorno = {"entrou": True, "usuario": usuario.como_dict()}
             if argumentos.get("com_cascata") is True:  # a tela pede junto, e a próxima página dela não chama o banco de novo
                 retorno["cascata"] = acesso_do_piloto.cascata(con, usuario.id)
+            if (desde := acesso_do_piloto.sessoes_valem_desde(con, usuario.id)) > time.time():      # a senha mudou neste mesmo segundo, e a sessão nova não pode nascer vencida
+                retorno["sessoes_valem_desde"] = desde
             return retorno
         except acesso_do_piloto.ContaBloqueada:
-            return {"entrou": False, "motivo": "bloqueada"}
+            return {"entrou": False, "motivo": "bloqueada", **acesso_do_piloto.conta_do_email(con, argumentos["email"])}
         except acesso_do_piloto.AcessoFechado:
-            return {"entrou": False, "motivo": "acesso_bloqueado"}
+            return {"entrou": False, "motivo": "acesso_bloqueado", **acesso_do_piloto.conta_do_email(con, argumentos["email"])}
         except acesso_do_piloto.AcessoNegado:
-            return {"entrou": False, "motivo": "recusada"}
+            return {"entrou": False, "motivo": "recusada", **acesso_do_piloto.conta_do_email(con, argumentos["email"])}
     if op == "acesso.cascata":
         if set(argumentos) != {"usuario_id"}:
             raise EventoInvalido("acesso.cascata recebe so usuario_id")
@@ -1056,7 +1121,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"usuario_id"}:
             raise EventoInvalido("acesso.usuarios recebe so usuario_id")
         try:
-            return {"listou": True, "usuarios": acesso_do_piloto.usuarios_da_prefeitura(con, argumentos["usuario_id"])}
+            return {"listou": True, "usuarios": acesso_do_piloto.usuarios_da_prefeitura(con, argumentos["usuario_id"]),
+                    "nomes_que_ficaram": acesso_do_piloto.quantos_nomes_ficaram(con, argumentos["usuario_id"])}
         except acesso_do_piloto.AcessoNegado:
             return {"listou": False, "motivo": "negado"}
     if op == "acesso.criar_usuario":
@@ -1083,6 +1149,36 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return {"nomeou": False, "motivo": "negado"}
         except acesso_do_piloto.CadastroInvalido as erro:
             return {"nomeou": False, "motivo": "invalido", "texto": str(erro)}
+    if op == "registro_de_acesso.gravar":
+        try:
+            return registro_de_acesso.gravar(con, argumentos)
+        except registro_de_acesso.RegistroInvalido as erro:
+            raise EventoInvalido(str(erro)) from None
+    if op.startswith("teste."):
+        return teste_executar(con, op, argumentos)
+    if op in ("acesso.nomes_que_ficaram", "acesso.decidir_o_que_ficou"):
+        decide = op == "acesso.decidir_o_que_ficou"
+        if set(argumentos) != {"usuario_id", *(("conta_id", "quantos", "sai") if decide else ())} or decide and not isinstance(argumentos["sai"], bool):
+            raise EventoInvalido(f"{op} recebe usuario_id" + (", conta_id, quantos e sai, que e verdadeiro ou falso" if decide else ""))
+        quem = _inteiro(argumentos, "usuario_id", 1)
+        try:
+            if not decide:
+                return {"listou": True, "nomes": acesso_do_piloto.nomes_que_ficaram(con, quem)}
+            return {"mudou": acesso_do_piloto.decidir_o_que_ficou(con, quem, _inteiro(argumentos, "conta_id", 1), quantos=_inteiro(argumentos, "quantos", 0), sai=argumentos["sai"])}
+        except acesso_do_piloto.AcessoNegado:
+            return {"mudou" if decide else "listou": False, "motivo": "negado"}
+    if op == "acesso.apagar_conta":
+        if set(argumentos) != {"usuario_id", "alvo_id"}:
+            raise EventoInvalido("acesso.apagar_conta recebe so usuario_id e alvo_id")
+        try:
+            r = acesso_do_piloto.apagar_conta(con, argumentos["usuario_id"], argumentos["alvo_id"])
+            return {"mudou": r["apagou"], "no_lugar": r.get("no_lugar"), "nos_textos": r.get("nos_textos")}
+        except acesso_do_piloto.AcessoNegado:
+            return {"mudou": False, "motivo": "negado"}
+        except acesso_do_piloto.CadastroInvalido as erro:
+            return {"mudou": False, "motivo": "invalido", "texto": str(erro)}
+    if op == "registro_de_acesso.ler":
+        return registro_de_acesso_ler(con, argumentos)
     if op == "acesso.mudar_usuario":
         mudancas = {"cria_acessos": "cria_acessos", "bloqueado": "bloqueado", "senha": "senha_clara"}
         if len(argumentos) != 3 or not {"usuario_id", "alvo_id"} <= set(argumentos) <= {"usuario_id", "alvo_id", *mudancas}:
@@ -1090,6 +1186,19 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         try:
             acesso_do_piloto.mudar_usuario(con, argumentos["usuario_id"], argumentos["alvo_id"], **{mudancas[k]: v for k, v in argumentos.items() if k in mudancas})
             return {"mudou": True}
+        except acesso_do_piloto.AcessoNegado:
+            return {"mudou": False, "motivo": "negado"}
+        except acesso_do_piloto.CadastroInvalido as erro:
+            return {"mudou": False, "motivo": "invalido", "texto": str(erro)}
+    if op == "acesso.trocar_a_propria_senha":
+        if set(argumentos) != {"usuario_id", "atual", "nova"}:
+            raise EventoInvalido("acesso.trocar_a_propria_senha recebe so usuario_id, atual e nova")
+        try:
+            return {"mudou": True, "sessoes_valem_desde": acesso_do_piloto.trocar_a_propria_senha(con, argumentos["usuario_id"], atual=argumentos["atual"], nova=argumentos["nova"])}
+        except acesso_do_piloto.ContaBloqueada:
+            return {"mudou": False, "motivo": "bloqueada"}
+        except acesso_do_piloto.SenhaAtualErrada:
+            return {"mudou": False, "motivo": "atual_errada"}
         except acesso_do_piloto.AcessoNegado:
             return {"mudou": False, "motivo": "negado"}
         except acesso_do_piloto.CadastroInvalido as erro:
@@ -1396,6 +1505,8 @@ def handler(evento: object, contexto: object = None) -> dict:
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem senha
         resposta = falha(op, erro)
         print(para_o_log(f"[compras-banco] {resposta['op']}: {resposta['erro']}"), file=sys.stderr, flush=True)
+        if op == "registro_de_acesso.gravar" and not isinstance(erro, EventoInvalido):
+            raise RuntimeError(resposta["erro"]) from None     # a tela não espera esta gravação. Só o erro que sobe faz a nuvem tentar de novo sozinha
         return resposta
     finally:
         _soltar()

@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from contato import acesso_do_piloto, db, usuarios_na_tela
+from contato import acesso_do_piloto, db, envio_unico, usuarios_na_tela
 from contato import tela_do_piloto as tela
 from contato.lambdas import compras_banco
 from tests.test_compra_em_andamento import SENHA, abrir, ate, banco, certo, escolher, escrever, piloto, quem  # noqa: F401
@@ -66,6 +66,31 @@ def test_o_documento_repetido_nao_abre_outra_versao_nem_chama_o_redator_outra_ve
     banco.execute("UPDATE documento_do_processo SET comecou_em = '2026-12-01T08:00:00-03:00'")      # o envio repetido chega muito depois do segundo clique
     assert primeira["chamar"] is True and certo("documento.comecar", **dados, envio=NUMERO) == {**primeira, "chamar": False}
     assert linhas(banco, "documento_do_processo") == antes + 1
+
+
+def test_toda_gravacao_da_lista_marca_o_envio(banco, quem):  # noqa: F811
+    """A marca nasce em acao_do_usuario. A gravação que entrasse na lista sem passar por lá gravaria duas vezes sem ninguém notar."""
+    saude, central = quem["saude"], quem["central"]
+    escrita = abrir(saude)
+    escolher(saude, escrita)
+    escrever(saude, escrita, "estudo_tecnico")
+    parte = certo("documento.ler", usuario_id=saude, processo_id=escrita, tipo="estudo_tecnico")["partes"][0]
+    ana = certo("acesso.criar_usuario", usuario_id=central, email="bia@x.example", nome="Bia", papel="secretaria", secretaria="saude", senha=SENHA)["id"]
+    _, _, precos = cotacao(quem)
+    no_item = {k: precos[k] for k in ("usuario_id", "processo_id", "item_id")}
+    feitas = dict([sem_modelo(quem)[1:], envio_da_secretaria(quem)[1:], cadastro(quem)[1:], ("precos.anotar", precos),
+                   ("consultadas.anotar", {**no_item, "acao": "consultou", "empresa": "Empresa Z", "cnpj": "", "dia": precos["dia"]}),
+                   ("precos.justificar_todas", dict(usuario_id=saude, processo_id=precos["processo_id"])),
+                   ("compra.anotar", dict(usuario_id=saude, processo_id=escrita, etapa="pedido", campos={"processo_no_sei": "2026.1"})),
+                   ("documento.corrigir_parte", dict(usuario_id=saude, processo_id=escrita, tipo="estudo_tecnico", ordem=parte["ordem"], texto="Outro texto.", sobre=parte["id"])),
+                   ("documento.escrever_parte_de_novo", dict(usuario_id=saude, processo_id=escrita, tipo="estudo_tecnico", ordem=parte["ordem"])),
+                   ("documento.comecar", dict(usuario_id=saude, processo_id=escrita, tipo="estudo_tecnico", de_novo=True)),
+                   ("acesso.nomear_aprovador", dict(usuario_id=central, alvo_id=ana, tipos=[usuarios_na_tela.APROVA[0][1]], secretaria="saude")),
+                   ("acesso.mudar_usuario", dict(usuario_id=central, alvo_id=ana, **usuarios_na_tela.MUDANCAS["bloquear"])),
+                   ("acesso.apagar_conta", dict(usuario_id=central, alvo_id=ana))])
+    assert set(feitas) == envio_unico.GRAVACOES
+    for n, (op, dados) in enumerate(feitas.items(), 1):
+        assert "recusado" not in certo(op, **dados, envio=NUMERO) and linhas(banco, "envio_da_tela") == n, op
 
 
 def test_outro_numero_ou_outro_conteudo_e_outro_envio(banco, quem):  # noqa: F811

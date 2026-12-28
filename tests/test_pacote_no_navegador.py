@@ -308,6 +308,24 @@ def test_o_cadastro_que_cai_no_envio_nao_sai_da_pagina_guarda_a_senha_e_entra_um
 
 
 @QUEDAS
+def test_a_troca_da_propria_senha_que_cai_no_envio_guarda_as_tres_e_vale_uma_vez(pessoa, casa, con, queda):  # noqa: F811
+    pg, nova = pessoa.pg, "outra senha bem comprida 9"
+    pessoa.abrir("/minha-senha")
+    pg.fill("#s-atual", CHAVE), pg.fill("#s-senha", nova), pg.fill("#s-senha2", nova)
+    setattr(casa, queda, 1)
+    pg.click("text=Trocar a minha senha >> visible=true")
+    expect(pg.locator(".ui-faixa")).to_contain_text(visual.SAI_SOZINHO)
+    assert [pg.input_value(c) for c in ("#s-atual", "#s-senha", "#s-senha2")] == [CHAVE, nova, nova]
+    # a troca encerra as sessões. Se ela já tinha sido gravada, o envio repetido chega com a sessão encerrada, e a pessoa entra com a senha nova
+    pg.wait_for_url(re.compile("feito=trocada" if queda == "cai" else "/entrar"))
+    assert casa.quantos("POST", "/minha-senha") == 2 and pessoa.erros == []
+    if queda == "grava_e_cai":
+        pg.fill("#email", "central@teste.invalid"), pg.fill("#senha", nova)
+        pg.click("form button[type=submit]")
+        pg.wait_for_url(lambda u: "/entrar" not in u)
+
+
+@QUEDAS
 def test_o_campo_da_compra_que_cai_no_envio_grava_sozinho(casa, navegador, con, queda):  # noqa: F811
     p = Pessoa(casa, navegador)
     dono = casa.fonte.entrar("central@teste.invalid", CHAVE)["usuario"]["id"]
@@ -428,6 +446,7 @@ def test_a_janela_avisa_antes_do_fim_da_sessao_e_da_mais_tempo(casa, navegador, 
     assert ate - time.time() > 3000 and p.pg.input_value("#u-nome") == "Ana"
     p.pg.fill("#u-nome", "")
     p.pg.locator("tr", has_text="saude@teste.invalid").locator("summary").click()
+    expect(p.pg.locator("main")).to_contain_text("Preencha o campo Nome.")                        # a frase chega 30 ms depois do clique e empurra a tabela. No meio do clique seguinte, o botão foge do mouse
     p.pg.click("text=Bloquear o acesso")                                                          # o formulário aberto antes da renovação ainda vale
     expect(p.pg.locator(".ui-aviso")).to_contain_text("foi bloqueado")
 
@@ -464,18 +483,36 @@ def test_voltar_pela_trilha_abre_a_lista_na_mesma_altura(casa, navegador):  # no
 # ---------------------------------------------------------------------------------------------------------
 # A internet, o teclado, o arquivo e o dia (9, 30, 51 e 53).
 
-def test_sem_internet_a_faixa_diz_e_o_envio_sai_sozinho_quando_ela_volta(pessoa, casa):
+SEM_REDE = ("() => { Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => !window.caiu }); window.caiu = true; window.semRede = window.fetch;"
+            " window.fetch = (...a) => window.caiu ? Promise.reject(new TypeError('sem rede')) : window.semRede(...a); window.dispatchEvent(new Event('offline')); }")
+VOLTOU_A_REDE = "() => { window.caiu = false; window.dispatchEvent(new Event('online')); }"
+
+
+def test_sem_internet_o_pedido_espera_e_sai_sozinho_quando_ela_volta(casa, navegador, con):  # noqa: F811
+    p = Pessoa(casa, navegador, "saude")
+    p.abrir("/pedido")
+    p.escrever(1, "bola futsal", "7")
+    expect(p.pg.locator("#i_1-campo")).to_be_visible()
+    p.pg.evaluate(SEM_REDE)
+    p.pg.click("button[value=abrir]")
+    expect(p.pg.locator("button[value=abrir]")).to_have_text("Esperando a internet voltar")
+    assert casa.quantos("POST", "/pedido", acao="abrir") == 0 and p.pg.input_value("#t_1") == "bola futsal"
+    p.pg.evaluate(VOLTOU_A_REDE)
+    expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-2026-\w+ aberto\."))
+    assert casa.quantos("POST", "/pedido", acao="abrir") == 1 == len(con.execute("SELECT 1 FROM processo").fetchall())
+
+
+def test_sem_internet_a_faixa_diz_e_o_cadastro_sai_sozinho_da_pagina_quando_ela_volta(pessoa, casa):
     pg = pessoa.pg
     pessoa.abrir("/usuarios")
     pg.fill("#u-nome", "Ana"), pg.fill("#u-email", "ana@teste.invalid"), pg.select_option("#u-papel", "central"), pg.fill("#u-senha", CHAVE), pg.fill("#u-senha2", CHAVE)
     casa.pedidos.clear()
-    pg.evaluate("() => { Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => !window.caiu }); window.caiu = true; window.semRede = window.fetch;"
-                " window.fetch = (...a) => window.caiu ? Promise.reject(new TypeError('sem rede')) : window.semRede(...a); window.dispatchEvent(new Event('offline')); }")
+    pg.evaluate(SEM_REDE)
     expect(pg.locator(".ui-rede")).to_contain_text("A internet caiu. O que você escreveu continua aqui")
     pg.click("text=Cadastrar usuário")
-    expect(pg.locator("form[aria-label='Novo usuário'] button.primary")).to_have_text("Esperando a internet voltar")
-    assert casa.quantos("POST", "/usuarios") == 0 and pg.input_value("#u-nome") == "Ana"
-    pg.evaluate("() => { window.caiu = false; window.dispatchEvent(new Event('online')); }")
+    expect(pg.locator("form[aria-label='Novo usuário'] .ui-faixa")).to_have_text("O sistema ainda não respondeu. O envio continua sozinho, sem repetir o registro.")
+    assert casa.quantos("POST", "/usuarios") == 0 and pg.input_value("#u-nome") == "Ana" and pg.input_value("#u-senha") == CHAVE
+    pg.evaluate(VOLTOU_A_REDE)
     expect(pg.locator(".ui-aviso")).to_contain_text("Ana foi cadastrado")
     assert casa.quantos("POST", "/usuarios") == 1
 
