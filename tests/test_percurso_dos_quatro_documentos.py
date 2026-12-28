@@ -421,11 +421,10 @@ def test_do_pedido_completo_ao_pronto_para_publicar_com_o_redator_da_nuvem(casa,
     onde = f"processo={compra}"
     saude.aperta("/completar", onde, "Confirmar e seguir", **{**_campos(saude.ve("/completar", onde)), "endereco": "Rua Dois, 225, Centro", "plano": "7", "dotacao": "outra",
                                                               "dotacao_outra": "1131.10.301.0016.2110.33903000"})
-    saude.aperta("/compras-parecidas", onde, "Escrever sem modelo")
 
-    def escreve(pessoa, tipo, botao, *tipos):
-        pessoa.aperta("/documento", f"{onde}&tipo={tipo}", botao)
-        for t in tipos or (tipo,):
+    def escreve(pessoa, oque, *tipos):          # o sistema escolhe o modelo e escreve sozinho, e a pessoa só deixa a página aberta
+        pessoa.deixa_aberta(compra, oque)
+        for t in tipos:
             pessoa.acompanha(compra, t)
 
     def responde(por, resposta, **mais):
@@ -439,11 +438,11 @@ def test_do_pedido_completo_ao_pronto_para_publicar_com_o_redator_da_nuvem(casa,
             while p := next((p for p in lido(casa, compra, tipo)["partes"] if "[FALTA" in (p["texto"] or "") and p["chave"] != "capa"), None):
                 corrige(pessoa, casa, compra, tipo, re.search(r"\[FALTA:[^\]]+\]", p["texto"])[0], "o que a pessoa escreveu")
 
-    escreve(saude, "estudo_tecnico", "Escrever o estudo técnico")
+    escreve(saude, "o estudo técnico", "estudo_tecnico")
     envia_e_aprova(casa, compra, "estudo_tecnico")
     com_precos(casa.ids["saude"], compra)
     envia_e_aprova(casa, compra, None)
-    escreve(saude, "termo_de_referencia", "Escrever o termo de referência")
+    escreve(saude, "o termo de referência", "termo_de_referencia")
     preenche(saude, "termo_de_referencia")
     envia_e_aprova(casa, compra, "termo_de_referencia")
 
@@ -455,7 +454,7 @@ def test_do_pedido_completo_ao_pronto_para_publicar_com_o_redator_da_nuvem(casa,
     responde("orcamento", "ha_dinheiro", numero="77/2026")
 
     # o edital e a minuta que o redator escreveu. Os números da capa não seguram a ida ao parecer
-    escreve(central, "edital", "Escrever o edital e a minuta", "edital", "minuta_do_contrato")
+    escreve(central, "o edital e a minuta", "edital", "minuta_do_contrato")
     preenche(central, "edital", "minuta_do_contrato")
     central.aperta("/documento", f"{onde}&tipo=edital", "Mandar para o parecer")
     responde("juridico", "favoravel", numero="14/2026", texto_da_liberacao="Opino pela legalidade da disputa.")
