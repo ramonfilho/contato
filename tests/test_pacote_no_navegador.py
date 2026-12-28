@@ -85,7 +85,8 @@ class Pessoa:
     def aba(self):
         self.pg = self.ctx.new_page()
         self.pg.set_default_timeout(10_000)
-        self.pg.on("pageerror", lambda e: self.erros.append(str(e)))
+        # o motor do Chrome avisa quando a página seguinte corta a troca com movimento, e nada se perde (tests/test_espera_no_navegador.py)
+        self.pg.on("pageerror", lambda e: self.erros.append(str(e)) if "Transition was skipped" not in str(e) else None)
 
     def abrir(self, rota):
         self.pg.goto(self.casa.raiz + rota)

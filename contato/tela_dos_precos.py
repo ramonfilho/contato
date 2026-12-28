@@ -24,6 +24,7 @@ from contato import etapas_da_compra as etapas
 from contato import tabela_dos_precos as tabela_dos_precos_do_processo
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
+from contato.documento_em_pdf import MAPA
 from contato.fornecedores_na_tela import _cnpj as cnpj_escrito
 from contato.pesquisa_de_precos import chave_da_empresa
 from contato.tela_visual import _e, icone
@@ -651,7 +652,8 @@ def fim(base: str, cascata: dict, compra: dict, pesquisa: dict | None, s: dict, 
     quantos_provisorios = 0 if procura or not pesquisa else sum(map(preco_provisorio, pesquisa["itens"]))
     provisorios = f' <small class="nota-do-preco">com {quantos(quantos_provisorios, "preço provisório", "preços provisórios")}</small>' if quantos_provisorios else ""
     total = f'<p class="valor-da-compra">Valor da compra: <strong>{"procurando os preços" if procura else dinheiro(pesquisa["total"])}</strong>{provisorios}</p>' if pesquisa else ""
-    return f'<section class="fim-do-documento" id="fim">{total}<div class="acoes-linha">{botoes}{tc.botao_de_voltar(base, compra, de)}</div>{devolver}</section>'
+    mapa = tc.botao_de_baixar(base, compra, MAPA) if pesquisa and not procura else ""  # com preço ainda chegando, o mapa sairia pela metade
+    return f'<section class="fim-do-documento" id="fim">{total}<div class="acoes-linha">{botoes}{mapa}{tc.botao_de_voltar(base, compra, de)}</div>{devolver}</section>'
 
 
 def por_chegar(situacao: dict, pesquisa: dict, confere: bool) -> frozenset[int]:
@@ -708,6 +710,7 @@ def pagina_da_tabela(*, base: str, cascata: dict, compra: dict, pesquisa: dict, 
     numero = compra["processo"]["id"]
     botoes = ('<button class="br-button primary" type="button" data-copia-a-tabela="tabela-do-processo" data-copiado="Tabela copiada. Cole no processo.">Copiar a tabela</button>'
               f'<a class="br-button secondary" href="{tc.endereco(base, tc.PRECOS, numero, planilha=1)}" data-ui-baixa data-aviso="Planilha baixada.">{icone("download")}<span>Baixar a planilha</span></a>'
+              f'{tc.botao_de_baixar(base, compra, MAPA)}'
               f'<a class="br-button" href="{tc.endereco(base, tc.PRECOS, numero, de=de)}" data-de-volta>{icone("back")}<span>Voltar para os preços</span></a><span class="copiou" role="status"></span>')
     corpo = (f'<div class="cabeca-compra"><h1>Tabela para o processo</h1></div><p class="sub">{_e(compra["processo"]["referencia"])}</p>'
              + (tc.recado("warning", f'{quantos(pesquisa["faltam"], "item ainda não está resolvido", "itens ainda não estão resolvidos")}.', "A tabela mostra o que há até agora.") if pesquisa["faltam"] else "")

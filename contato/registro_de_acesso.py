@@ -29,11 +29,12 @@ PAGINAS = {"compras": "Lista de compras", "compra": "Página da compra", "docume
            "compras-parecidas": "Compras parecidas", "busca": "Busca", "fornecedores": "Fornecedores", "plano-anual": "Plano anual", "usuarios": "Usuários",
            "acessos": "Registro de acesso", "dados-do-teste": "Dados do teste", "custo-de-ia": "Custo de IA", "minha-senha": "Minha senha", "privacidade": "Aviso de privacidade", ENTRADA: "Entrada", SAIDA: "Botão Sair",
            OUTRA: "Endereço que não existe"}
-ENDERECOS = {"/": "compras", "/processos": "compras", "/pedido": "novo-pedido", "/custo-ia": "custo-de-ia", "/entrar": ENTRADA, "/esqueci-a-senha": ENTRADA, "/sair": SAIDA}
+ENDERECOS = {"/": "compras", "/processos": "compras", "/pedido": "novo-pedido", "/custo-ia": "custo-de-ia", "/documento/baixar": "documento", "/entrar": ENTRADA, "/esqueci-a-senha": ENTRADA, "/sair": SAIDA}
 # o que pode vir do pedido como detalhe: o documento e a etapa da compra, sempre com o nome fixo do sistema
 DETALHES = {**{e.replace("_", "-"): n for e, n in etapas_da_compra.NOMES.items()},
             **{d.replace("_", "-"): n[0] for d, n in etapas_da_compra.NOMES_DOS_DOCUMENTOS.items()},
-            "pedido": etapas_da_compra.NOMES["pedido"]}
+            "pedido": etapas_da_compra.NOMES["pedido"],
+            "mapa-de-precos": "Mapa de preços", "todos": "Todos os documentos prontos"}      # os dois só existem em /documento/baixar
 # quem respondeu fora do setor de compras, na etapa das aprovações
 DE_FORA_DO_SETOR = {"orcamento": "resposta do Orçamento", "juridico": "parecer do Jurídico", "autoridade": "autorização da autoridade"}
 # o que a pessoa fez nas páginas da compra, pelo nome fixo do botão. O que não está aqui aparece só como mudança da página

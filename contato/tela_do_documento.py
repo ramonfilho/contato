@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -23,6 +24,7 @@ from contato import etapas_da_compra as etapas
 from contato import nuvem
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
+from contato.documento_em_pdf import blocos
 from contato.porta_do_cpf import para_o_log
 from contato.tela_visual import _e, icone
 
@@ -74,21 +76,15 @@ def _linha_do_texto(texto: str) -> str:
 
 
 def em_paragrafos(texto: str) -> str:
-    """Parágrafo separado por linha vazia, e lista com "- ". O dado que falta sai pintado."""
-    saida = []
-    for bloco in re.split(r"\n\s*\n", (texto or "").strip()):
-        linhas = bloco.split("\n")
-        if linhas and all(l.startswith("- ") for l in linhas):
-            saida.append("<ul>" + "".join(f"<li>{_linha_do_texto(l[2:])}</li>" for l in linhas) + "</ul>")
-        elif bloco:
-            saida.append("<p>" + "<br>".join(map(_linha_do_texto, linhas)) + "</p>")
-    return "".join(saida)
+    """Os parágrafos e as listas, lidos do mesmo jeito que no PDF. O dado que falta sai pintado."""
+    return "".join("<ul>" + "".join(f"<li>{_linha_do_texto(l)}</li>" for l in linhas) + "</ul>" if lista else "<p>" + "<br>".join(map(_linha_do_texto, linhas)) + "</p>"
+                   for lista, linhas in blocos(texto))
 
 
 def _quadro(q: dict[str, Any]) -> str:
     cabeca = "".join(f'<th scope="col">{_e(c)}</th>' for c in q["cabeca"])
     # o valor em reais não quebra em duas linhas. No celular a tabela de muitas colunas vira uma lista, e cada dado leva o nome da coluna dele
-    celula = lambda nome, c: f"<td{' class=valor' if str(c).startswith('R$ ') else ''} data-coluna=\"{_e(nome)}\">{_e('' if c is None else c)}</td>"      # noqa: E731
+    celula = lambda nome, c: f"<td{' class=valor' if str(c).startswith('R$ ') else ''} data-coluna=\"{_e(nome)}\">{_linha_do_texto('' if c is None else str(c))}</td>"      # noqa: E731
     linhas = "".join("<tr>" + "".join(map(celula, q["cabeca"], l)) + "</tr>" for l in q["linhas"])
     return f'<div class="quadro" tabindex="0" role="region" aria-label="{_e(q["titulo"])}"><table class="do-documento{" larga" if len(q["cabeca"]) > 3 else ""}"><caption>{_e(q["titulo"])}</caption><thead><tr>{cabeca}</tr></thead><tbody>{linhas}</tbody></table></div>'
 
@@ -369,7 +365,7 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
     modelo = "O modelo ainda não foi escolhido." if m is None else "A compra segue sem modelo." if m["origem"] == "sem_modelo" else f'{m["objeto"]}\n{m["orgao"]}'
     comum = {"estado": "pronta", "avisos": [], "exigencias": [], "por": "sistema", "quem": "", "gravada_em": p["criado_em"], "id": 0}
     return [{**comum, "ordem": 1, "titulo": "Quem pede", "texto": "Documento de formalização da demanda, com o que pede o artigo 7 do Decreto Municipal 1.316/2024.\n\n"
-             f'{p["secretaria"]}\n\nResponsável: {cp.texto_da_pessoa(compra["pessoas"].get(str(p["aberto_por"])))}\n\nPedido {p["referencia"]}, aberto {tc.quando(p["criado_em"])} por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
+             f'{p["secretaria"]}\n\nResponsável: {cp.texto_da_pessoa(compra["pessoas"].get(str(p["aberto_por"])))}\n\nPedido {p["referencia"]}, aberto em {visual.data_br(date.fromisoformat(p["criado_em"][:10]))}, às {p["criado_em"][11:16]}, por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
             {**comum, "ordem": 2, "titulo": "Por que a secretaria precisa", "texto": (motivo["motivo"] if motivo else "") + falta, "quadros": []},
             {**comum, "ordem": 3, "titulo": "O que foi pedido", "texto": "", "quadros": [{"titulo": "Itens do pedido", "cabeca": ["Item", "Quantidade", "Unidade", "Catálogo Federal"], "linhas": linhas}]},
             {**comum, "ordem": 4, "titulo": "Quanto deve custar", "texto": valor, "quadros": []},
@@ -416,12 +412,12 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
                 de_novo = (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="de_novo", tipo=tipo, sobre=max([p["id"] for p in partes], default=0))}<button class="br-button" type="submit"{"" if ligado else " disabled"} '
                            'data-ui-pergunta="Escrever tudo de novo?" data-texto="O sistema começa este documento do zero. O texto de agora, com as suas correções, fica guardado." data-sim="Escrever de novo">Escrever tudo de novo</button></form>'
                            if contexto["pode"] else "")
-                fim = (f'<section class="fim-do-documento" id="fim">{f"<h2>{_e(titulo)}</h2>" if titulo else ""}{botoes}<div class="acoes-linha">{de_novo}{tc.botao_de_voltar(base, compra, de)}</div></section>'
+                fim = (f'<section class="fim-do-documento" id="fim">{f"<h2>{_e(titulo)}</h2>" if titulo else ""}{botoes}<div class="acoes-linha">{tc.botao_de_baixar(base, compra, tipo)}{de_novo}{tc.botao_de_voltar(base, compra, de)}</div></section>'
                        + _relatorio(partes))
     if partes:
         corpo = f'<div class="folha"><article class="texto">{"".join(_parte(p, contexto) for p in partes)}</article>{_indice(partes)}</div>'
     # a barra que acompanha a leitura: some quando o fim do documento, com os mesmos botões, aparece na tela
-    acompanha = (f'<div class="barra-da-leitura" data-barra><span class="qual"><strong>{_e(nome)}</strong> {marca}</span><div class="acoes-linha">{barra}{tc.botao_de_voltar(base, compra, de)}</div></div>'
+    acompanha = (f'<div class="barra-da-leitura" data-barra><span class="qual"><strong>{_e(nome)}</strong> {marca}</span><div class="acoes-linha">{barra}{tc.botao_de_baixar(base, compra, tipo, pequeno=True)}{tc.botao_de_voltar(base, compra, de)}</div></div>'
                  if partes and (documento is None or documento["estado"] == "pronto") else "")
     escrito = ""
     if documento is not None and documento["redator"]:
@@ -429,7 +425,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
     miolo = (f'{aviso}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>{_e(nome)}</h1>{marca}</div>'
              f'<p class="sub">{_e(compra["processo"]["referencia"])}{escrito}</p>{alto}{_abas(base, compra, tipo, de)}{corpo}{acompanha}{fim}')
     if tipo == "pedido":
-        miolo += f'<section class="fim-do-documento" id="fim"><div class="acoes-linha">{tc.botao_de_voltar(base, compra, de)}</div></section>'
+        miolo += f'<section class="fim-do-documento" id="fim"><div class="acoes-linha">{tc.botao_de_baixar(base, compra, tipo)}{tc.botao_de_voltar(base, compra, de)}</div></section>'
     return tc.moldura(nome, miolo, base=base, cascata=cascata, compra=compra, aqui=tipo)
 
 

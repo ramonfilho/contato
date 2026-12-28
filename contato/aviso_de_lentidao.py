@@ -49,7 +49,7 @@ OUTRA = "Outra página"        # a que ainda não tem nome aqui. O endereço del
 TELAS = {"/": "Início", "/entrar": "Entrada", "/processos": "Processos de compra", "/pedido": "Novo pedido", "/compras-parecidas": "Compras parecidas",
          "/fornecedores": "Fornecedores", "/busca": "Busca geral", "/usuarios": "Usuários", "/acessos": "Registro de acesso", "/dados-do-teste": "Dados do teste", "/minha-senha": "Minha senha",
          "/privacidade": "Aviso de privacidade", "/plano-anual": "Plano anual", "/custo-ia": "Custo de IA",
-         "/compras": "Compras", "/compra": "Página da compra", "/documento": "Documento da compra", "/precos": "Pesquisa de preços",
+         "/compras": "Compras", "/compra": "Página da compra", "/documento": "Documento da compra", "/documento/baixar": "Documento em PDF", "/precos": "Pesquisa de preços",
          "/completar": "Complete o pedido", "/liberacoes": "Liberações", "/publicar": "Pronto para publicar"}
 # o assunto do SNS só aceita letra sem acento
 ASSUNTO_LENTO, ASSUNTO_CHEIO = "Sistema de compras de Contagem lento agora", "Sistema de compras de Contagem perto do limite de uso"

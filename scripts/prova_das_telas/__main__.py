@@ -183,7 +183,8 @@ class Prova:
             contexto.add_init_script(LIMPA)
             self.gente[perfil] = contexto
         self.pg = self.gente[perfil].new_page()
-        self.pg.on("pageerror", lambda e: self.erros.append(f"erro no código da página: {str(e)[:200]}"))
+        # o motor do Chrome avisa quando a página seguinte corta a troca com movimento, e nada se perde (tests/test_espera_no_navegador.py)
+        self.pg.on("pageerror", lambda e: self.erros.append(f"erro no código da página: {str(e)[:200]}") if "Transition was skipped" not in str(e) else None)
         self.pg.on("dialog", lambda d: d.accept())
         if novo and perfil != "ninguem":
             self.entra(self.pg, perfil)

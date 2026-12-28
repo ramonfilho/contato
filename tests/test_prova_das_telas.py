@@ -6,6 +6,8 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -15,7 +17,7 @@ spec = importlib.util.spec_from_file_location("prova_das_telas", RAIZ / "scripts
 prova = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prova)
 NUMEROS = {"processo": 1, "outro_processo": 2, "da_saude": 3, "compra_requisicao": 4, "compra_ccoaf": 5, "compra_parecer": 6, "compra_voltou": 7, "compra_numeros": 8, "compra_pronta": 9,
-           "uniforme": 10, "servico": 11, "nos_precos": 12}
+           "uniforme": 10, "servico": 11, "nos_precos": 12, "compra_devolvida": 13, "compra_com_papeis": 14}
 
 
 def test_cada_linha_do_telas_txt_se_le_e_so_usa_passo_que_existe():
@@ -47,6 +49,28 @@ def test_a_mensagem_do_commit_escolhe_as_telas_pelo_comeco_do_nome(mensagem, qua
     todas = prova.telas(NUMEROS)
     escolhidas = prova.escolhidas(todas, None, mensagem)
     assert len(escolhidas) == (quantas or len(todas)) and escolhidas[0]["nome"] == primeira
+
+
+def test_a_receita_dos_precos_so_procura_dentro_do_item_depois_de_abrir():
+    """O que há dentro do item só chega quando ele abre (27/12/2026). A receita que clicava no item que já tinha a linha .sem-comparacao nunca abria a tela, e a tela estava certa."""
+    for t in prova.telas(NUMEROS):
+        abre = next((p for p in t["passos"] if p.startswith("clica details.item-preco")), "")
+        assert ":has(." not in abre, (t["nome"], abre)
+
+
+def test_as_leituras_juntas_do_botao_de_baixar_entram_em_fila_na_ligacao_unica_da_prova():
+    """Na nuvem cada leitura abre a sua ligação com o banco. A prova tem uma só, e sem a fila a página quebrava no servidor com a tela certa (27/12/2026)."""
+    from scripts.prova_das_telas.casa import _uma_por_vez
+    dentro, juntas = [], []
+
+    def le(n):
+        dentro.append(n)
+        juntas.append(len(dentro))
+        time.sleep(0.02)
+        dentro.remove(n)
+        return n
+    with ThreadPoolExecutor(3) as tres:
+        assert list(tres.map(_uma_por_vez(le), range(3))) == [0, 1, 2] and juntas == [1, 1, 1]
 
 
 def test_nome_que_nao_existe_para_com_a_lista_dos_que_existem():
@@ -162,3 +186,10 @@ def test_o_clique_que_se_perde_depois_de_escrever_entra_na_lista(pagina, na_said
     motor = pagina.context.browser.browser_type.name
     achados = prova.Prova(None, None, motor, 390, Path(".")).escreve_e_clica(pagina, "main")
     assert achados == (['o primeiro clique depois de escrever se perde: button "Registrar"'] if motor in onde_se_perde else [])
+
+
+def test_a_faixa_que_acompanha_a_leitura_nao_conta_como_texto_por_cima(pagina):
+    """A barra do pé da janela fica parada enquanto o documento corre por trás dela, com fundo próprio (27/12/2026)."""
+    faixa = "<p style='height:900px'>Um documento comprido.</p><div style='position:sticky;bottom:0;background:#fff'><strong>Documento do pedido</strong></div>"
+    pagina.set_content(CERTA.replace("<h1>", faixa + "<h1>"))
+    assert pagina.evaluate(prova.OLHA, "main") == []

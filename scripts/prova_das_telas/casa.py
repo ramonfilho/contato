@@ -12,6 +12,7 @@ import re
 import threading
 import time
 import uuid
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -182,7 +183,31 @@ def _semear(con: db.Conexao) -> dict[str, int]:
             con.execute("INSERT INTO usuario (prefeitura_id, secretaria_id, email, nome, papel, senha_hash, acesso_bloqueado_em) SELECT prefeitura_id, secretaria_id, %s, %s, papel, senha_hash, %s "
                         "FROM usuario WHERE email = 'saude@prova.invalid'", (f"servidor{n:02d}@prova.invalid", f"Servidor Inventado {n:02d}", "2026-12-20T10:00:00-03:00" if n % 10 == 0 else None))
     paradas = {p: _levar(fonte, central, numero, p.removeprefix("compra_")) for p, numero in zip(PARADAS, (numeros[3], numeros[5], numeros[7], numeros[9], numeros[11], numeros[10]), strict=True)}
-    return {**paradas, **da_saude, "nos_precos": _na_etapa_dos_precos(con, fonte), "processo": numeros[0], "outro_processo": numeros[1], "da_saude": con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]}
+    return {**paradas, **da_saude, "nos_precos": _na_etapa_dos_precos(con, fonte), **_com_os_papeis(con, fonte), "processo": numeros[0], "outro_processo": numeros[1], "da_saude": con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]}
+
+
+def _com_os_papeis(con: db.Conexao, fonte: tela.Fonte) -> dict[str, int]:
+    """Uma compra com todos os documentos para baixar, que está com o setor de compras, e outra que voltou para a secretaria corrigir. As duas há 4 dias e com o prazo vencido."""
+    from tests import test_compra_em_andamento as caminho
+    saude, central = (con.execute("SELECT id FROM usuario WHERE email = %s", (f"{n}@prova.invalid",)).fetchone()["id"] for n in ("saude", "central"))
+    guardado, caminho.certo = caminho.certo, lambda op, **campos: fonte._chamar(op, campos)
+    try:
+        inteira, devolvida = caminho.abrir(saude), caminho.abrir(saude)
+        caminho.ate(saude, central, inteira, "aprovacoes")
+        caminho.ate(saude, central, devolvida, "termo-de-referencia")
+        caminho.escrever(saude, devolvida, "termo_de_referencia")
+        caminho.andar(saude, devolvida, "termo-de-referencia", "enviou", "secretaria")
+        caminho.andar(central, devolvida, "termo-de-referencia", "devolveu", "compras", motivo="Falta dizer o prazo da garantia das cadeiras")
+    finally:
+        caminho.certo = guardado
+    agora = datetime.now(UTC)
+    for quem, compra, etapa in ((saude, devolvida, "termo-de-referencia"), (central, inteira, "aprovacoes")):
+        fonte._chamar("compra.anotar", {"usuario_id": quem, "processo_id": compra, "etapa": etapa, "campos": {"prazo": (agora - timedelta(days=14)).date().isoformat()}})
+        for tabela, chave, hora in (("andamento_da_compra", "processo_id", "feito_em"), ("movimento_do_processo", "processo_id", "feito_em"), ("processo", "id", "criado_em")):
+            for linha in con.execute(f"SELECT id, {hora} AS hora FROM {tabela} WHERE {chave} = %s", (compra,)).fetchall():
+                antes = datetime.fromisoformat(str(linha["hora"])) - timedelta(days=4)
+                con.execute(f"UPDATE {tabela} SET {hora} = %s WHERE id = %s", (antes.isoformat(), linha["id"]))
+    return {"compra_com_papeis": inteira, "compra_devolvida": devolvida}
 
 
 def _na_etapa_dos_precos(con: db.Conexao, fonte: tela.Fonte) -> int:
@@ -203,6 +228,16 @@ def _na_etapa_dos_precos(con: db.Conexao, fonte: tela.Fonte) -> int:
     do_servico = next(i["item_id"] for i in fonte.precos(quem["saude"], compra)["itens"] if i["texto"] == servico)
     fonte._chamar("precos.guardar", {"usuario_id": quem["saude"], "processo_id": compra, "item_id": do_servico, "sem_comparacao": frase_sem_comparacao("O número de elevadores e de peças")})
     return compra
+
+
+def _uma_por_vez(chamar):
+    """Na nuvem cada leitura abre a sua ligação com o banco. Aqui há uma só, e as três leituras que o botão de baixar faz ao mesmo tempo entram em fila nela."""
+    fila = threading.RLock()
+
+    def chama(*args, **mais):
+        with fila:
+            return chamar(*args, **mais)
+    return chama
 
 
 class Casa:
@@ -266,6 +301,7 @@ class Casa:
             self._administra(f"CREATE DATABASE {self.banco} TEMPLATE {self.banco}_molde")
             self.con, self.gravou = db.abrir(self._url()), False
             self.fonte = tela.fonte_direta(self.con)
+            self.fonte._chamar = _uma_por_vez(self.fonte._chamar)
 
     def fecha(self) -> None:
         self.porta.shutdown()
