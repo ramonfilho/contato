@@ -2,11 +2,14 @@
 27/12/2026)."""
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from contato import anexo_do_termo, edital, redator, regras_do_edital
 from contato import ficha_guardada as fg
 from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, chamar, escrever, papel, piloto, quem  # noqa: F401
+from tests.test_tela_da_compra import site  # noqa: F401
 
 
 def regra(texto, valor):
@@ -230,3 +233,26 @@ def test_a_celula_de_outro_assunto_nao_muda_quando_a_pessoa_corrige_o_dado_noutr
     lista = lido["documento"]["a_trocar"]
     assert [(x["ordem"], x["tabela"], x["valor"], x["novo"]) for x in lista["frases"]] == [(2, f"{nome} Medida", de, para)]
     assert certo("documento.trocar_dado", **do_termo, visto=lista["visto"], escolhidas=[0]) == {"feito": True} and certo("documento.ler", **do_termo)["partes"][1]["quadros"][0]["linhas"] == [[nome, para]]
+
+
+FICHA_DA_VIGENCIA = {"regras": {"vigencia": regra("Vigência do contrato: 12 meses, contados da assinatura.", "12 meses")}, "decide": {}}
+LICENCA = "O prazo de vigência das licenças será de 12 (doze) meses contados a partir da data de ativação."
+CONTRATUAL = "O prazo de vigência contratual será de 12 (doze) meses a contar da assinatura."
+
+
+def test_um_clique_na_caixa_das_frases_nao_troca_o_que_e_de_outro_assunto(site, quem):  # noqa: F811
+    s, compra, tipo = quem["saude"], abrir(quem["saude"]), "termo_de_referencia"
+    ate(s, quem["central"], compra, "termo-de-referencia")
+    escreve(s, compra, tipo, [parte(1, "Vigência", "O contrato terá vigência de 12 meses, contados da assinatura."), parte(2, "Prazos", "", [["Vigência do contrato", "12 meses"], ["Vigência do registro de preços", "12 meses"]]),
+                              parte(3, "Licenças", LICENCA), parte(4, "Condições gerais", CONTRATUAL)], FICHA_DA_VIGENCIA)
+    ler = lambda: certo("documento.ler", usuario_id=s, processo_id=compra, tipo=tipo)["partes"]  # noqa: E731
+    base = {"processo": str(compra), "tipo": tipo}
+    r = site.abre("saude", "/documento", campos={**base, "acao": "corrigir", "ordem": "1", "sobre": str(ler()[0]["id"]), "texto_da_parte": "O contrato terá vigência de 24 meses, contados da assinatura."})
+    assert r["statusCode"] == 303
+    pagina = site.pagina("saude", "/documento", f"processo={compra}&tipo={tipo}")
+    caixas = [(n, " checked" in resto, re.sub(r"<[^>]+>", "", dito)) for n, resto, dito in re.findall(r'<input id="frase-(\d+)"([^>]*)>\s*<label[^>]*>(.*?)</label>', pagina, re.S)]
+    visto = re.search(r'name="visto" value="([^"]+)"', pagina)[1]
+    r = site.abre("saude", "/documento", campos={**base, "acao": "trocar_dado", "visto": visto, **{f"frase_{n}": "1" for n, marcada, _ in caixas if marcada}})
+    partes = ler()
+    assert r["statusCode"] == 303
+    assert partes[1]["quadros"][0]["linhas"][1][1] == "12 meses" and partes[2]["texto"] == LICENCA and any(CONTRATUAL[:40] in d for *_, d in caixas)

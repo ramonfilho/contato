@@ -1,4 +1,4 @@
-"""O dado corrigido nunca muda sozinho no que já está escrito. Só vem já escolhida a frase que fala dele com certeza, e a pessoa troca com um clique (contato/ficha_guardada.py, 27/12/2026).
+"""O dado corrigido nunca muda sozinho no que já está escrito. Só vem já escolhida a frase que fala dele com certeza, e a pessoa troca com um clique (contato/fg.py, 27/12/2026).
 
 As 30 frases de tests/fixtures/frases_dos_termos_de_contagem.json saíram de termos de referência publicados pela prefeitura de Contagem. Quem decidiu quais trocam foi a leitura de cada uma."""
 from __future__ import annotations
@@ -124,3 +124,50 @@ def test_o_endereco_da_visita_e_quem_recebe_dos_dois_jeitos_vem_sem_escolha():
     p = parte("O recebimento provisório é feito pelo fiscal do contrato. O recebimento provisório e o definitivo são feitos pelo fiscal do contrato.")
     nova, sem_escolha = clica(p, depois, fg.comparar(antes, depois))
     assert nova["texto"].startswith("O recebimento provisório é feito pelo almoxarife. ") and nova["texto"].endswith("são feitos pelo fiscal do contrato.") and len(sem_escolha) == 1
+
+
+# ---------- o que a caixa marca sozinha, e o que ela não pode deixar de mostrar ----------
+
+DE_PARA = {"pagamento": ("30 dias corridos", "20 dias corridos"), "vigencia": ("12 meses", "24 meses"), "prazo": ("15 dias", "20 dias"), "garantia": ("12 meses", "24 meses"), "definitivo": ("10 dias", "5 dias"), "troca": ("10 dias", "5 dias")}
+DE_OUTRO_ASSUNTO = {
+ "pagamento": ["Pagamento das diárias", "Pagamento da indenização", "Pagamento do adicional", "Pagamento do reembolso", "Pagamento das multas", "Pagamento do seguro", "Pagamento dos salários", "Pagamento do aluguel do equipamento", "Pagamento das taxas", "Pagamento da caução", "Pagamento dos encargos trabalhistas", "Pagamento pela contratada aos empregados"],
+ "vigencia": ["Vigência do credenciamento", "Vigência da ata", "Vigência do registro de preços", "Vigência da licença", "Vigência da apólice de seguro", "Vigência do seguro", "Vigência da garantia contratual", "Vigência do convênio", "Vigência do certificado", "Vigência da caução"],
+ "prazo": ["Entrega dos manuais", "Entrega do plano de trabalho", "Entrega da nota fiscal", "Entrega das chaves", "Entrega do relatório", "Entrega da garantia", "Entrega dos uniformes", "Entrega da escala", "Prazo de entrega da apólice", "Entrega da relação de empregados"],
+ "garantia": ["Garantia da bateria", "Garantia da instalação", "Garantia do serviço de instalação", "Garantia da proposta", "Garantia contratual", "Garantia da pintura", "Garantia de peças", "Garantia estendida"],
+ "definitivo": ["Recebimento definitivo da obra", "Recebimento definitivo do relatório"],
+ "troca": ["Troca do empregado", "Substituição do empregado", "Troca do uniforme", "Substituição do preposto", "Troca da peça", "Substituição do veículo"]}
+# nestas três o nome da linha não diz de que coisa é, e elas continuam marcadas
+SEM_COMO_SABER = {"Garantia estendida", "Garantia contratual", "Pagamento pela contratada aos empregados"}
+DO_PROPRIO_DADO = [
+    ("vigencia", "O prazo de vigência contratual será de 12 (doze) meses a contar da assinatura."), ("vigencia", "O contrato será celebrado pelo prazo de 12 meses."),
+    ("vigencia", "O prazo do contrato é de 12 meses."), ("garantia", "A contratada oferece garantia contratual mínima de 12 meses."),
+    ("definitivo", "Definitivamente, por servidor ou comissão designada pela autoridade competente, no prazo de até 10 dias."),
+]
+
+
+def _da_ficha(dado, valor):
+    if dado == "garantia":
+        return {"regras": {}, "decide": {"garantia": {"medida": valor}}}
+    texto = {"prazo": f"Prazo da entrega: {valor}.", "definitivo": f"Recebimento definitivo em até {valor}, pelo gestor do contrato."}.get(dado, f"{fg.nome(dado)}: {valor}.")
+    return {"regras": {dado: {"texto": texto, "valor": valor, "origem": "o que Contagem mais usa"}}, "decide": {}}
+
+
+def _na_caixa(dado, texto="", linha=None):
+    """O que a caixa das frases mostra quando o dado muda: a lista de (já marcada?) de cada frase."""
+    de, para = DE_PARA[dado]
+    parte = {"ordem": 1, "titulo": "", "texto": texto, "quadros": [{"titulo": "Quadro", "cabeca": ["O que é", "Medida"], "linhas": [[linha, de]]}] if linha else [], "por": "sistema"}
+    nova = _da_ficha(dado, para)
+    return [x["certo"] for x in fg.a_trocar([parte], nova, fg.comparar(_da_ficha(dado, de), nova))]
+
+
+def test_a_caixa_nao_marca_a_linha_de_outro_assunto():
+    """Um clique em "Trocar as escolhidas", sem mexer em nada, levava o prazo do contrato para o registro de preços e para as licenças."""
+    marcadas = {nome for dado, nomes in DE_OUTRO_ASSUNTO.items() for nome in nomes if any(_na_caixa(dado, linha=nome))}
+    assert marcadas == SEM_COMO_SABER
+    for dado, nome in (("vigencia", "Vigência do contrato"), ("prazo", "Entrega dos produtos"), ("garantia", "Garantia dos bens"), ("pagamento", "Prazo de pagamento")):
+        assert _na_caixa(dado, linha=nome) == [True], nome
+
+
+@pytest.mark.parametrize("dado, frase", DO_PROPRIO_DADO)
+def test_a_caixa_mostra_a_frase_que_e_do_proprio_dado(dado, frase):
+    assert _na_caixa(dado, texto=frase), "a frase não aparecia, e o documento saía com dois prazos"
