@@ -236,6 +236,7 @@ from contato import (
     compras_contratos,
     complemento_do_pedido,
     compra_em_andamento,
+    documento_aprovado,
     compras_para_escolher,
     compras_por_item,
     documentos_do_processo,
@@ -305,7 +306,7 @@ PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("acesso.identificar_usuario", "complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.confirmar_linha", "complemento.preparar", "complemento.medidas", "complemento.responder_medidas")   # a entrega, os tamanhos, o plano e a dotação do pedido
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
-              "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.trocar_dado", "documento.desfazer_troca", "documento.devolver_o_termo", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.candidatos", "precos.soltar", "precos.guardar", "precos.pedir_de_novo", "precos.justificar_todas",
+              "documento.terminar", "documento.ler", "documento.aprovado", "documento.corrigir_parte", "documento.trocar_dado", "documento.desfazer_troca", "documento.devolver_o_termo", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.candidatos", "precos.soltar", "precos.guardar", "precos.pedir_de_novo", "precos.justificar_todas",
               "consultadas.pesquisa", "consultadas.um_item", "consultadas.anotar", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
 OPERACOES += ("acesso.nomes_que_ficaram", "acesso.decidir_o_que_ficou")   # o nome de conta apagada que continua nos textos: a pessoa vê os trechos e decide
 OPERACOES += ("acesso.apagar_conta",)   # a conta sai de verdade, e o histórico das compras fica (migração 0060)
@@ -865,7 +866,7 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "documento.gravar_parte": ({"usuario_id", "documento_id", "ordem", "estado"}, {"texto", "quadros", "avisos", "exigencias", "vez"}),
     "documento.pegar_a_vez": ({"usuario_id", "documento_id", "quem"}, {"segundos"}), "documento.soltar_a_vez": ({"usuario_id", "documento_id", "quem"}, {"so_se_acabou"}),   # migração 0059
     "documento.ler_ficha": ({"usuario_id", "processo_id"}, set()), "documento.guardar_ficha": ({"usuario_id", "documento_id", "ficha"}, {"vez"}),
-    "documento.parados": (set(), set()), "documento.terminar": ({"usuario_id", "documento_id"}, set()), "documento.ler": ({"usuario_id", "processo_id", "tipo"}, {"depois_de"}),
+    "documento.aprovado": ({"usuario_id", "processo_id", "tipo"}, set()), "documento.parados": (set(), set()), "documento.terminar": ({"usuario_id", "documento_id"}, set()), "documento.ler": ({"usuario_id", "processo_id", "tipo"}, {"depois_de"}),
     "complemento.ler": ({"usuario_id", "processo_id"}, set()), "complemento.o_modelo_disse": ({"usuario_id", "processo_id", "respostas"}, set()),
     "complemento.confirmar": ({"usuario_id", "processo_id", "motivo", "entrega", "variacoes", "plano", "dotacao"}, {"precos"}), "complemento.confirmar_linha": ({"usuario_id", "processo_id", "plano"}, set()), "complemento.medidas": ({"usuario_id", "processo_id"}, set()), "complemento.responder_medidas": ({"usuario_id", "processo_id", "precos"}, set()), "complemento.preparar": ({"limite"}, set()),
     "documento.corrigir_parte": ({"usuario_id", "processo_id", "tipo", "ordem", "texto", "sobre"}, set()),
@@ -889,7 +890,7 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "compra.arquivo": ({"usuario_id", "processo_id", "andamento_id"}, set()), "compra.deixar_pronta": ({"usuario_id", "processo_id", "campos"}, {"faltas"}),
     "documento.montar": ({"usuario_id", "documento_id"}, set()),
 }
-DE_OUTRO_ARQUIVO = {"compra.arquivo": liberacoes_da_compra, "compra.deixar_pronta": publicacao_da_compra, "documento.montar": requisicao_no_banco}
+DE_OUTRO_ARQUIVO = {"documento.aprovado": documento_aprovado, "compra.arquivo": liberacoes_da_compra, "compra.deixar_pronta": publicacao_da_compra, "documento.montar": requisicao_no_banco}
 
 
 def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
@@ -908,7 +909,10 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         raise EventoInvalido("filtro tem de trazer só textos, em " + ", ".join(compra_em_andamento.FILTROS_DA_LISTA))
     modulo = DE_OUTRO_ARQUIVO.get(op) or {"compra": compra_em_andamento, "complemento": complemento_do_pedido, "precos": pesquisa_de_precos, "consultadas": empresas_consultadas}.get(op.partition(".")[0], documentos_do_processo)
     try:
-        return getattr(modulo, op.partition(".")[2])(con, *numeros, **resto)
+        feito = getattr(modulo, op.partition(".")[2])(con, *numeros, **resto)
+        if op in ("compra.andar", "compra.deixar_pronta") and feito.get("feito") and resto.get("acao", "aprovou") == "aprovou":
+            documento_aprovado.guardar(con, *numeros)
+        return feito
     except (compra_em_andamento.CompraInvalida, processo_da_compra.ProcessoInvalido, pesquisa_de_precos.PesquisaInvalida) as erro:
         return {"recusado": str(erro)}
 

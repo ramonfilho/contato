@@ -152,6 +152,7 @@ def test_sessenta_paginas_saem_em_menos_de_tres_segundos():
 
 def baixa(c: dict | None, tipo: str) -> dict:
     fonte = Mock()
+    fonte.aprovado.return_value = None          # sem arquivo guardado, o PDF é escrito na hora
     fonte.compra.return_value = c
     fonte.documento.side_effect = lambda _, __, t: {"compra": c, "documento": c["documentos"].get(t), "partes": partes()}
     return baixar_documentos.atender(tela, "GET", {"processo": "5", "tipo": tipo}, {}, fonte, 7, lambda: {"prefeitura": {"nome": "Contagem"}, "usuario": {"papel": "secretaria", "nome": "Ana"}}, "", "")

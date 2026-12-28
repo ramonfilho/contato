@@ -365,7 +365,7 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
     modelo = "O modelo ainda não foi escolhido." if m is None else "A compra segue sem modelo." if m["origem"] == "sem_modelo" else f'{m["objeto"]}\n{m["orgao"]}'
     comum = {"estado": "pronta", "avisos": [], "exigencias": [], "por": "sistema", "quem": "", "gravada_em": p["criado_em"], "id": 0}
     return [{**comum, "ordem": 1, "titulo": "Quem pede", "texto": "Documento de formalização da demanda, com o que pede o artigo 7 do Decreto Municipal 1.316/2024.\n\n"
-             f'{p["secretaria"]}\n\nResponsável: {cp.texto_da_pessoa(compra["pessoas"].get(str(p["aberto_por"])))}\n\nPedido {p["referencia"]}, aberto em {visual.data_br(date.fromisoformat(p["criado_em"][:10]))}, às {p["criado_em"][11:16]}, por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
+             f'{p["secretaria"]}\n\nResponsável: {cp.texto_da_pessoa({**(compra["pessoas"].get(str(p["aberto_por"])) or {}), **compra.get("assinaram", {}).get("pedido", {}).get("pediu", {})})}\n\nPedido {p["referencia"]}, aberto em {visual.data_br(date.fromisoformat(p["criado_em"][:10]))}, às {p["criado_em"][11:16]}, por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
             {**comum, "ordem": 2, "titulo": "Por que a secretaria precisa", "texto": (motivo["motivo"] if motivo else "") + falta, "quadros": []},
             {**comum, "ordem": 3, "titulo": "O que foi pedido", "texto": "", "quadros": [{"titulo": "Itens do pedido", "cabeca": ["Item", "Quantidade", "Unidade", "Catálogo Federal"], "linhas": linhas}]},
             {**comum, "ordem": 4, "titulo": "Quanto deve custar", "texto": valor, "quadros": []},

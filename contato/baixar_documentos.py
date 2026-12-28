@@ -1,8 +1,8 @@
 """Baixar os documentos da compra: um em PDF, ou todos os prontos num arquivo só, para a pessoa pôr no SEI (27/12/2026).
 
 Entrada: GET /documento/baixar?processo=N&tipo=T, com T de um documento, mapa_de_precos ou todos.
-Processamento: o banco devolve a compra e as partes, três documentos por vez, e contato/documento_em_pdf.py escreve cada PDF na hora. Nada fica guardado, e por isso o PDF é sempre
-o texto de agora. "Todos" leva só o que já foi enviado ou aprovado, porque o rascunho não vai para o processo oficial. O rascunho se baixa na página dele.
+Processamento: o banco devolve a compra e as partes, três documentos por vez, e contato/documento_em_pdf.py escreve o PDF na hora, com o texto de agora. O documento
+aprovado sai do arquivo guardado na aprovação (contato/documento_aprovado.py), e é sempre o mesmo. "Todos" leva só o que já foi enviado ou aprovado, porque o rascunho não vai para o processo oficial. O rascunho se baixa na página dele.
 Saída: o PDF, ou um .zip com os PDFs numerados na ordem do processo. O documento que ainda não existe leva a pessoa à página dele, que diz o que falta.
 """
 from __future__ import annotations
@@ -38,6 +38,8 @@ def prontos(compra: dict) -> list[str]:
 
 def _um(fonte: Any, usuario_id: int, compra: dict, cascata: dict, tipo: str) -> bytes | None:
     numero, prefeitura = compra["processo"]["id"], prefeitura_no_papel(cascata)
+    if papel.e_aprovado(compra, tipo) and (guardado := fonte.aprovado(usuario_id, numero, tipo)):
+        return base64.b64decode(guardado["arquivo"])
     if tipo == papel.MAPA:
         pesquisa = fonte.precos(usuario_id, numero) if compra["precos"] else None
         return papel.mapa(compra, tela_dos_precos.tabela_do_processo(cascata, compra, pesquisa), prefeitura=prefeitura) if pesquisa else None

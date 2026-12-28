@@ -340,6 +340,10 @@ class Fonte:
         """Grava as justificativas que o sistema já escreveu, todas numa chamada só: {feitas}."""
         return self._chamar("precos.justificar_todas", {"usuario_id": usuario_id, "processo_id": compra_id})
 
+    def aprovado(self, usuario_id: int, compra_id: int, tipo: str) -> dict | None:
+        """O PDF guardado do documento aprovado (contato/documento_aprovado.py), ou None quando ele não tem linha guardada."""
+        return self._chamar("documento.aprovado", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo})
+
     def documento(self, usuario_id: int, compra_id: int, tipo: str, depois_de: int = 0) -> dict | None:
         """A compra e o documento por partes (contato/documentos_do_processo.py). Com `depois_de`, só o que mudou."""
         return self._chamar("documento.ler", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "depois_de": depois_de})
