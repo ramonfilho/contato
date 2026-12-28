@@ -27,7 +27,8 @@ class Pedido(Telas):
     def __init__(self, navegador, con):  # noqa: F811
         super().__init__(navegador, con, "saude", (1366, 768))
         self.regra, self.presas, self.consultas, self.juntas, self.mais_juntas, self.erros = lambda q: "responde", [], [], 0, 0, []
-        self.pg.on("pageerror", lambda e: self.erros.append(str(e)))
+        # o motor do Chrome avisa quando a página seguinte corta a troca com movimento, e nada se perde (tests/test_espera_no_navegador.py)
+        self.pg.on("pageerror", lambda e: self.erros.append(str(e)) if "Transition was skipped" not in str(e) else None)
         self.abrir("/pedido")
 
     def _responder(self, rota):
