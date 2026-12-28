@@ -30,6 +30,7 @@ class Casa:
 
     def __init__(self, con):  # noqa: F811
         self.fonte, self.demora, self.cai, self.grava_e_cai, self.pedidos = tela.fonte_direta(con), 0.0, 0, 0, []
+        self.con = con
         casa, self.vez = self, threading.Lock()      # o Safari abre conexão sem pedir nada, e um servidor de uma linha só pararia nela. O banco atende um de cada vez
 
         class Porta(BaseHTTPRequestHandler):
@@ -68,6 +69,11 @@ class Casa:
         self.porta = ThreadingHTTPServer(("127.0.0.1", 0), Porta)
         threading.Thread(target=self.porta.serve_forever, daemon=True).start()
         self.raiz = f"http://127.0.0.1:{self.porta.server_port}{B}"
+
+    def le(self, consulta):
+        """A leitura do teste espera a vez dela. O servidor usa a mesma conexão, e no meio de um pedido ela correria com o acesso de quem está na página."""
+        with self.vez:
+            return self.con.execute(consulta).fetchall()
 
     def quantos(self, metodo, rota, **campos):
         return len([1 for m, r, c in self.pedidos if (m, r) == (metodo, rota) and all(c.get(k) == v for k, v in campos.items())])
@@ -402,10 +408,10 @@ def test_quem_entra_de_novo_em_outra_aba_enquanto_a_pagina_espera_nao_perde_o_te
     assert casa.quantos("POST", "/compra") == 2 and "Envio recusado" not in p.pg.inner_text("main") and p.erros == []
     if queda == "cai":
         expect(p.pg.locator(".ui-faixa")).to_contain_text("o que você escreveu está de volta")
-        assert not con.execute("SELECT 1 FROM envio_da_tela").fetchall()
+        assert not casa.le("SELECT 1 FROM envio_da_tela")
         p.pg.click("#campos-sei button")                                                          # a pessoa salva, e grava uma vez
         expect(p.pg.locator(".ui-aviso")).to_contain_text("Gravado")
-    assert len(con.execute("SELECT 1 FROM envio_da_tela").fetchall()) == 1
+    assert len(casa.le("SELECT 1 FROM envio_da_tela")) == 1
 
 
 def _evento(sessao, campos, **cabecalhos):
@@ -441,7 +447,7 @@ def test_complete_o_pedido_que_cai_no_envio_volta_uma_vez_com_o_texto_mais_novo(
     compra = casa.fonte.abrir_pedido(dono, "saude", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
     p.abrir(f"/completar?processo={compra}")
     p.pg.fill("[name=endereco]", "Rua das Compras, 100, Centro")
-    p.pg.check("[name=dotacao][value=registro]", force=True)
+    p.pg.eval_on_selector("[name=dotacao][value=registro]", "r => { r.checked = true; ['input', 'change'].forEach(q => r.dispatchEvent(new Event(q, { bubbles: true }))); }")      # à vista ou recolhida
     with p.pg.expect_response(lambda r: "acao=rascunho" in (r.request.post_data or ""), timeout=20_000):
         p.pg.fill("#motivo", antes)
     p.pg.fill("#motivo", novo)
@@ -450,10 +456,10 @@ def test_complete_o_pedido_que_cai_no_envio_volta_uma_vez_com_o_texto_mais_novo(
     expect(p.pg.locator(".espera span")).to_have_text(visual.ENVIO_GUARDADO)
     envios = lambda: [c for m, r, c in casa.pedidos if (m, r) == ("POST", "/completar") and "ui_envio" in c]
     motivos = "SELECT valor FROM complemento_do_pedido WHERE assunto = 'motivo' AND confirmado"
-    confirmados = lambda: [(json.loads(v) if isinstance(v, str) else v)["motivo"] for (v,) in _abertos(con, motivos)]
+    confirmados = lambda: [(json.loads(v) if isinstance(v, str) else v)["motivo"] for (v,) in casa.le(motivos)]
     if queda == "cai sempre":
         p.pg.wait_for_function("() => document.querySelector('#conteudo') && !document.querySelector('[data-volta]')", timeout=40_000)      # depois da quarta vez ela abre a página
-        assert len(envios()) == 4 and not con.execute(motivos).fetchall()
+        assert len(envios()) == 4 and not casa.le(motivos)
         if "/completar" not in p.pg.url:
             p.abrir(f"/completar?processo={compra}")
         expect(p.pg.locator("#motivo")).to_have_value(novo)
@@ -465,7 +471,7 @@ def test_complete_o_pedido_que_cai_no_envio_volta_uma_vez_com_o_texto_mais_novo(
         p.pg.get_by_role("button", name="Confirmar e seguir").click()
     p.pg.wait_for_url(re.compile("feito="), timeout=20_000)
     assert len({c["ui_envio"] for c in envios()[:2]}) == 1 and confirmados() == [novo]
-    assert p.pg.evaluate(GUARDADOS_NA_ABA) == [] and novo not in str(con.execute("SELECT resposta::text FROM envio_da_tela").fetchall())
+    assert p.pg.evaluate(GUARDADOS_NA_ABA) == [] and novo not in str(casa.le("SELECT resposta::text FROM envio_da_tela"))
     p.abrir(f"/completar?processo={compra}")
     expect(p.pg.locator("#motivo")).to_have_value(novo)
     assert p.pg.locator(".ui-faixa:visible, [data-rascunho]:visible").count() == 0 and p.erros == []
@@ -486,7 +492,7 @@ def test_o_clique_com_a_sessao_velha_devolve_o_texto_so_a_quem_o_escreveu(casa, 
     p.entrar(quem)
     espera.click("#campos-sei button")
     expect(espera.locator("h1")).to_have_text("Envio recusado")
-    assert casa.quantos("POST", "/compra", processo_no_sei="2026.0001") == 1 and not con.execute("SELECT 1 FROM envio_da_tela").fetchall()
+    assert casa.quantos("POST", "/compra", processo_no_sei="2026.0001") == 1 and not casa.le("SELECT 1 FROM envio_da_tela")
     espera.click("text=Voltar ao início")
     espera.wait_for_load_state()
     if quem == "saude":
@@ -497,7 +503,7 @@ def test_o_clique_com_a_sessao_velha_devolve_o_texto_so_a_quem_o_escreveu(casa, 
     expect(espera.locator(".ui-faixa")).to_contain_text("está de volta")
     espera.click("#campos-sei button")
     expect(espera.locator(".ui-aviso")).to_contain_text("Gravado")
-    assert "2026.0001" in espera.inner_text("main") and len(con.execute("SELECT 1 FROM envio_da_tela").fetchall()) == 1 and p.erros == []
+    assert "2026.0001" in espera.inner_text("main") and len(casa.le("SELECT 1 FROM envio_da_tela")) == 1 and p.erros == []
 
 
 def test_o_reenvio_com_a_sessao_acabada_leva_a_entrada_e_devolve_o_texto(casa, navegador, con):  # noqa: F811
@@ -517,7 +523,7 @@ def test_o_reenvio_com_a_sessao_acabada_leva_a_entrada_e_devolve_o_texto(casa, n
         p.abrir(f"/compra?processo={compra}")
     expect(p.pg.locator("#c-sei")).to_have_value("2026.0001")
     expect(p.pg.locator(".ui-faixa")).to_contain_text("está de volta")
-    assert not con.execute("SELECT 1 FROM envio_da_tela").fetchall() and p.erros == []
+    assert not casa.le("SELECT 1 FROM envio_da_tela") and p.erros == []
 
 
 def test_sair_do_cadastro_pela_metade_pergunta_antes(pessoa):
