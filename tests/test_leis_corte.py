@@ -112,6 +112,8 @@ def test_o_robots_txt_manda_e_a_primeira_recusa_fecha_o_portal():
         with pytest.raises(fontes.PortalRecusou):
             leitor.le(endereco)
     assert pedidos == ["https://x.br/robots.txt", "https://x.br/lei", "https://x.br/nega"]
+    leitor.reabre("x.br")
+    assert leitor.le("https://x.br/lei").codigo == 200
     with pytest.raises(fontes.PortalRecusou, match="respondeu 500"):
         _leitor({"/lei": "texto"}, 500).le("https://y.br/lei")
 

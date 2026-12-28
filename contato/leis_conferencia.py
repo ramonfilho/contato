@@ -8,7 +8,9 @@ O que acontece:
 2- manda a norma ao banco (leis.gravar), que só grava o que mudou.
 3- os decretos e as leis do município não são lidos de novo no portal: o texto vem da pasta, e a linha só vai ao banco quando a varredura do mês mudou algo.
 4- o que mudou vira aviso, com o texto de antes, o de agora e as frases que citam o artigo (contato/leis_citadas.py e a lista de exigências).
-O portal que recusa ou a página que mudou de forma vai para a nota, e a norma volta na noite seguinte. Com 21 dias sem conferência, vira aviso.
+A página que mudou de forma vai para a nota, e a norma volta na noite seguinte. Com 21 dias sem conferência, vira aviso.
+A norma que o portal recusa segue a regra comum (carga_mapa/recusa_do_portal.py): na noite seguinte ela é a última, e na segunda recusa vai para a lista dos recusados e as outras do
+portal são lidas. Sem isso, a mesma norma seria a primeira toda noite e as outras do portal nunca seriam conferidas.
 Saída: o relatório da rodada. O tempo acabou, a norma que faltou é a primeira da próxima noite.
 
 Linha de comando:
@@ -27,7 +29,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from contato import leis_citadas, leis_corte, leis_fontes, leis_guardadas, normas_por_artigo
+from carga_mapa import recusa_do_portal
+from contato import leis_citadas, leis_corte, leis_fontes, leis_guardadas, normas_por_artigo, recusas_no_banco
 from contato.leis_fontes import LeiLida, Leitor, Norma
 
 LISTA = Path(__file__).parent / "dados" / "leis" / "leis.json"
@@ -123,7 +126,7 @@ def _frases(norma: Norma, mudou: Sequence[dict]) -> list[leis_citadas.Frase]:
 
 
 def conferir(pedir: Pedir, hoje: dt.date, *, leitor: Leitor, pasta: Path | None = None, normas: Sequence[Norma] | None = None, dias: int = DIAS,
-             tempo_s: float = TEMPO_S, relogio: Callable[[], float] = time.monotonic) -> dict:
+             tempo_s: float = TEMPO_S, relogio: Callable[[], float] = time.monotonic, recusas: recusas_no_banco.Fila | None = None) -> dict:
     inicio = relogio()
     normas = normas_da_lista() if normas is None else normas
     estado = {x["chave"]: x for x in pedir("leis.estado", {})}
@@ -138,20 +141,28 @@ def conferir(pedir: Pedir, hoje: dt.date, *, leitor: Leitor, pasta: Path | None 
         elif feito["mudou"]:
             r["mudaram"].append(lida.norma.nome)
             r["aviso"].append(texto_da_mudanca(lida.norma.nome, lida.endereco, feito["mudou"], feito["exigencias"], _frases(lida.norma, feito["mudou"])))
-    fila = da_vez(list(estado.values()), normas, hoje, dias)
+    recusas = recusas or recusas_no_banco.NoBanco(pedir, recusas_no_banco.LEIS)
+    fila = recusas.na_ordem(da_vez(list(estado.values()), normas, hoje, dias), lambda n: n.chave)
     for k, norma in enumerate(fila):
         if relogio() - inicio > tempo_s:
-            r["faltaram"] = len(fila) - k
+            r["faltaram"] += len(fila) - k
             r["nota"].append(f"o tempo da conferência das leis acabou, e {r['faltaram']} ficaram para a próxima noite")
             break
         try:
             guarda(leis_fontes.ler(norma, leitor), hoje.isoformat())
+            recusas.entregou(norma.chave)
+        except leis_fontes.PortalFechado:
+            r["faltaram"] += 1               # o portal recusou outra página nesta rodada, e esta nem foi pedida
         except Exception as erro:  # noqa: BLE001 - a norma que falha não segura as outras, e volta na noite seguinte
+            if isinstance(erro, leis_fontes.PortalRecusou) and erro.portal and recusas.recusou(norma.chave, str(erro), erro.do_robo):
+                leitor.reabre(erro.portal)
             r["falhas"].append(norma.nome)
             motivo = f"{norma.nome} não foi conferida: {type(erro).__name__}: {str(erro)[:300]}"
             ultima = estado.get(norma.chave, {}).get("conferida_em")
             passados = (hoje - dt.date.fromisoformat(ultima)).days if ultima else 0
             (r["aviso"] if passados >= DIAS_SEM_CONFERIR and passados % DIAS == 0 else r["nota"]).append(motivo + (f" (a última conferência tem {passados} dias)" if ultima else ""))
+    if recusas.entraram_na_lista:
+        r["aviso"].append("Na conferência das leis, " + recusa_do_portal.aviso(recusas.entraram_na_lista))
     for lida, dia in da_pasta(pasta) if pasta else []:
         guardada = estado.get(lida.norma.chave)
         if guardada and guardada["conferida_em"] >= dia and guardada["impressao"] == leis_corte.impressao_da_lei(lida.dispositivos):

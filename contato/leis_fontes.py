@@ -10,7 +10,7 @@ O que acontece, por portal:
   Assembleia de Minas (texto atualizado), Bombeiros de Minas (PDF da instrução técnica) e TST (o livro de súmulas em PDF).
 Saída: LeiLida, com a ementa, o endereço oficial, se a norma está em vigor e os dispositivos na ordem.
 Robô honesto: o Leitor lê o robots.txt de cada portal antes da primeira página e obedece a ele, inclusive no redirecionamento. É uma requisição por vez,
-com 3 segundos entre duas do mesmo portal, TLS sempre ligado e nome genérico. A primeira recusa fecha o portal para o resto da rodada.
+com 3 segundos entre duas do mesmo portal, TLS sempre ligado e nome genérico. A recusa fecha o portal na rodada, e quem tem a fila decide se ele reabre.
 O texto das páginas é dado, nunca instrução.
 """
 from __future__ import annotations
@@ -44,7 +44,15 @@ _LIVRO_DO_TST = "https://www.tst.jus.br/web/guest/livro-de-sumulas-ojs-e-pns"
 
 
 class PortalRecusou(Exception):
-    """O robots.txt fecha a página, ou o portal respondeu 401, 403, 429, 451 ou uma verificação de robô."""
+    """O portal respondeu 401, 403, 429, 451 ou uma verificação de robô. Sem o portal, quem fechou a página foi o robots.txt, e nada foi pedido."""
+
+    def __init__(self, motivo: str, portal: str = "", do_robo: bool = False) -> None:
+        super().__init__(motivo)
+        self.portal, self.do_robo = portal, do_robo
+
+
+class PortalFechado(PortalRecusou):
+    """O portal já recusou outra página nesta rodada, e esta nem foi pedida."""
 
 
 class SemTextoDeHoje(Exception):
@@ -197,12 +205,12 @@ class Leitor:
         partes = urllib.parse.urlsplit(endereco)
         portal = partes.netloc
         if portal in self.fechados:
-            raise PortalRecusou(self.fechados[portal])
+            raise PortalFechado(self.fechados[portal])
         if portal not in self._regras:
             codigo, _, corpo = self._pede(f"{partes.scheme}://{portal}/robots.txt")
             if codigo not in (200, 404, 410):
                 self.fechados[portal] = f"o robots.txt de {portal} respondeu {codigo}, e sem ele o portal não se abre"
-                raise PortalRecusou(self.fechados[portal])
+                raise PortalRecusou(self.fechados[portal], portal, codigo == 429)
             texto = corpo.decode("utf-8", "replace") if codigo == 200 and b"<html" not in corpo[:600].lower() else ""
             self._regras[portal] = RegraDoPortal(texto)
         if not self._regras[portal].deixa(endereco):
@@ -215,8 +223,12 @@ class Leitor:
         inicio = corpo[:200_000].lower()
         if codigo in (401, 403, 429, 451) or b"g-recaptcha" in inicio or b"cf-challenge" in inicio or b"hcaptcha" in inicio:
             self.fechados[portal] = f"{portal} respondeu {codigo}" if codigo != 200 else f"{portal} pediu a verificação de robô"
-            raise PortalRecusou(self.fechados[portal])
+            raise PortalRecusou(self.fechados[portal], portal, codigo in (200, 429))
         return Pagina(codigo, final, corpo)
+
+    def reabre(self, portal: str) -> None:
+        """A recusa era de uma página só, que já tinha sido recusada antes: as outras do portal podem ser pedidas."""
+        self.fechados.pop(portal, None)
 
     def le_ou_falha(self, endereco: str) -> Pagina:
         pagina = self.le(endereco)
@@ -494,16 +506,21 @@ PORTAIS: dict[str, tuple[Callable[[Norma, Leitor], LeiLida], ...]] = {
 
 def ler(norma: Norma, leitor: Leitor) -> LeiLida:
     """A norma no primeiro portal que tem o texto de hoje. Quando nenhum tem, SemTextoDeHoje diz o que cada um respondeu."""
-    motivos = []
+    motivos: list[str] = []
+    recusas: list[PortalRecusou] = []
     for portal in PORTAIS[norma.portal]:
         try:
             lida = portal(norma, leitor)
         except (SemTextoDeHoje, PortalRecusou, normas_da_camara.PaginaDaCamaraMudou) as erro:
             motivos.append(str(erro))
+            recusas += [erro] if isinstance(erro, PortalRecusou) else []
             continue
         if any(d.em_vigor for d in lida.dispositivos) or not lida.em_vigor:
             if not lida.em_vigor:
                 return replace(lida, dispositivos=[replace(d, situacao="revogado") if d.em_vigor else d for d in lida.dispositivos])
             return lida
         motivos.append(f"{lida.fonte} não trouxe nenhum artigo")
-    raise SemTextoDeHoje(". ".join(motivos))
+    pedida = next((x for x in recusas if not isinstance(x, PortalFechado)), None)
+    if pedida:
+        raise PortalRecusou(". ".join(motivos), pedida.portal, pedida.do_robo)
+    raise PortalFechado(". ".join(motivos)) if recusas else SemTextoDeHoje(". ".join(motivos))
