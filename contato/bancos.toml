@@ -520,6 +520,36 @@ tabelas_conferidas = ["compras-piloto.leitura_de_documentos_da_compra", "compras
 
 [[tabela]]
 banco = "compras-piloto"
+nome = "registro_de_acesso"
+para_que = "Guarda por 6 meses quem entrou no sistema de compras, quando, de que endereço e o que abriu, mudou, baixou e aprovou. Não guarda senha nem texto digitado."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/registro_de_acesso.py"]
+por_que_nova = "Nenhuma tabela dizia quem abriu ou baixou o quê: movimento_do_processo e andamento_da_compra guardam só o que mudou numa compra."
+tabelas_conferidas = ["compras-piloto.movimento_do_processo", "compras-piloto.andamento_da_compra", "compras-piloto.usuario"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "codigo_da_senha"
+para_que = "Guarda por um dia cada pedido de código de quem esqueceu a senha, para o código valer 15 minutos e uma vez só e para contar os pedidos. Não guarda o código, o e-mail nem o endereço."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/senha_esquecida.py"]
+por_que_nova = "Uma pessoa pede vários códigos por dia, e o e-mail que não é de ninguém também conta. Uma coluna em usuario não guardaria nenhum dos dois."
+tabelas_conferidas = ["compras-piloto.usuario", "compras-piloto.registro_de_acesso"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "fim_do_teste"
+para_que = "Diz quando o teste de uma prefeitura acabou, se ela contratou, se o aviso saiu e quem confirmou a saída dos dados. Uma linha por prefeitura."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/dados_do_teste.py"]
+por_que_nova = "O fim do teste e o contrato não estavam em lugar nenhum do banco, e a saída dos dados depende dos dois."
+tabelas_conferidas = ["compras-piloto.prefeitura", "compras-piloto.usuario"]
+
+[[tabela]]
+banco = "compras-piloto"
 nome = "resposta_guardada_do_modelo"
 para_que = "Guarda por 30 dias o que o modelo respondeu na tela Compras parecidas, para as mesmas palavras darem a mesma resposta. Tem só o resumo da pergunta e chaves de compra. Guarda também, por 180 dias e separado por prefeitura, o item do Catálogo Federal já escolhido para cada texto de pedido, e o texto sem CPF dos que ainda faltam pensar até o fim."
 grava = ["sisc"]
@@ -932,6 +962,56 @@ tabelas_conferidas = ["compras-piloto.movimento_do_processo"]
 
 [[tabela]]
 banco = "compras-piloto"
+nome = "dotacao_do_orcamento"
+para_que = "As dotações da lei do orçamento de cada ano, para o pedido sugerir de onde sai o dinheiro."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/orcamento_da_prefeitura.py", "contato/complemento_do_pedido.py"]
+por_que_nova = "Nenhuma tabela guarda o orçamento da prefeitura. O plano anual traz a linha da compra, e não a dotação."
+tabelas_conferidas = ["compras-piloto.item_do_plano_anual", "compras-piloto.pagamento_a_credor"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "passado_da_compra"
+para_que = "O endereço, o prazo e a forma da entrega e as dotações que cada compra antiga de Contagem escreveu, para sugerir no pedido novo."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/passado_das_compras.py", "contato/complemento_do_pedido.py"]
+por_que_nova = "O texto da compra tem o dado, e ler 180 MB de texto a cada pedido passaria de 3 segundos."
+tabelas_conferidas = ["compras-piloto.texto_do_documento_da_compra", "compras-piloto.compra_publicada_do_orgao"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "complemento_do_pedido"
+para_que = "A entrega, os tamanhos, a linha do plano anual e a dotação de cada pedido: o que o sistema sugeriu e o que a pessoa confirmou."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/complemento_do_pedido.py", "contato/compra_em_andamento.py"]
+por_que_nova = "campo_da_compra guarda um texto curto por etapa, e aqui cada valor tem partes, a origem da sugestão e se a pessoa confirmou."
+tabelas_conferidas = ["compras-piloto.campo_da_compra", "compras-piloto.item_do_pedido"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "arquivo_da_liberacao"
+para_que = "O arquivo que veio com a resposta da CCOAF, do jurídico ou da autoridade, como o PDF do parecer."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/liberacoes_da_compra.py"]
+por_que_nova = "andamento_da_compra é lida inteira em toda lista de compras, e um arquivo de até 4 MB nela deixaria a lista lenta. anexo_da_cotacao guarda a proposta de preço de um item, presa a uma ação da pesquisa de preços."
+tabelas_conferidas = ["compras-piloto.andamento_da_compra", "compras-piloto.documento_da_compra", "compras-piloto.texto_do_documento_da_compra"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "ficha_da_compra"
+para_que = "O prazo, o recebimento, o pagamento, a garantia, a amostra, a multa, as medidas e a cota de microempresa de uma compra, com a origem de cada um. Os quatro documentos leem dela."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/ficha_guardada.py", "contato/documentos_do_processo.py"]
+por_que_nova = "campo_da_compra guarda três campos curtos que a pessoa digita por etapa. A ficha é decidida pelo redator, traz a origem de cada dado e precisa do que mudou, para dizer qual documento ficou diferente."
+tabelas_conferidas = ["compras-piloto.campo_da_compra", "compras-piloto.parte_do_documento", "compras-piloto.processo"]
+
+[[tabela]]
+banco = "compras-piloto"
 nome = "campo_da_compra"
 para_que = "O responsável e o prazo de cada etapa e o número do processo no SEI, que a pessoa preenche na página da compra."
 grava = ["sisc"]
@@ -1021,6 +1101,16 @@ le = ["sisc"]
 codigo = ["contato/pesquisa_de_precos.py"]
 por_que_nova = "Os documentos guardados são os das compras publicadas, e não o que a pessoa anexa."
 tabelas_conferidas = ["compras-piloto.documento_da_compra", "compras-piloto.parte_do_documento"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "consulta_a_empresa"
+para_que = "As empresas que receberam o pedido de preço de cada item, com o dia do pedido. O decreto 826/2023 pede a relação das que não responderam."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/empresas_consultadas.py"]
+por_que_nova = "A ação na pesquisa de preços guarda a resposta da empresa, com o preço obrigatório, e não o pedido que ficou sem resposta."
+tabelas_conferidas = ["compras-piloto.acao_na_pesquisa_de_precos", "compras-piloto.andamento_da_compra"]
 
 [[tabela]]
 banco = "crm"
