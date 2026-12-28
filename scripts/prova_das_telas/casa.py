@@ -63,12 +63,15 @@ PARADAS = {"na_etapa_2": None, "na_etapa_3": "estudo-tecnico", "na_etapa_4": "pe
 
 def _nas_etapas(fonte, da_saude: int, central: int) -> dict[str, int]:
     """Uma compra parada em cada etapa, levada até ali pelas mesmas chamadas da tela (tests/test_compra_em_andamento.py)."""
-    andamento.certo = lambda op, **argumentos: fonte._chamar(op, argumentos)
+    guardado, andamento.certo = andamento.certo, lambda op, **argumentos: fonte._chamar(op, argumentos)
     numeros = {}
-    for chave, parada in PARADAS.items():
-        numeros[chave] = andamento.abrir(da_saude)
-        if parada:
-            andamento.ate(da_saude, central, numeros[chave], parada)
+    try:
+        for chave, parada in PARADAS.items():
+            numeros[chave] = andamento.abrir(da_saude)
+            if parada:
+                andamento.ate(da_saude, central, numeros[chave], parada)
+    finally:
+        andamento.certo = guardado       # sem isto, o arquivo de teste que vem depois no mesmo trabalhador usa a conexão que o teste da semente já fechou
     return numeros
 
 
