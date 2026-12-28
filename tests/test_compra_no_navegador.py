@@ -296,6 +296,12 @@ def _corrige(p, ordem, texto):
     p.pg.locator(f"#parte-{ordem}", has_text=texto[:30]).wait_for()
 
 
+def _escrita_pronta(p):
+    """A escrita acabou e a página já abriu de novo. O "Escrito em" das outras partes está na tela desde antes, e o clique dado no instante da recarga se perdia (motor do Safari, no GitHub)."""
+    p.pg.wait_for_function("() => document.readyState === 'complete' && !document.querySelector('[data-escrita]')", timeout=30_000)
+    p.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
+
+
 def _envia(p):
     p.clica(p.pg.locator("#fim form button.primary").first.inner_text().strip(), dentro="#fim")
     p.pg.wait_for_url(re.compile(r"/compra\?processo="))
@@ -401,7 +407,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     assert central.pg.locator("#fim").get_by_role("button", name="Mandar para o parecer").is_disabled()
     _corrige(central, 3, "A sessão pública será pela plataforma da prefeitura.")
     central.clica("Minuta do contrato", dentro=".abas-do-edital", vai="tipo=minuta_do_contrato")
-    central.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
+    _escrita_pronta(central)
     central.confere("minuta").clica("Mandar para o parecer", dentro="#fim")
     central.espera("Falta o parecer do jurídico.").confere("juridico").clica("Registrar o parecer", vai="/liberacoes")
 

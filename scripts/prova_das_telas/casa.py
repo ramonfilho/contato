@@ -37,6 +37,7 @@ from contato import tela_visual as visual
 from contato.lambdas import compras_banco
 from contato.preparo_dos_precos import frase_sem_comparacao
 from tests import medidas_de_mentira, migracoes_reservadas
+from tests import test_compra_em_andamento as andamento
 from tests.test_compras_para_escolher import _compra
 from tests.test_fornecedores_do_piloto import ALFA, SAUDE, _contrato, _de_fora
 
@@ -55,6 +56,25 @@ OBJETOS = ("Aquisição de papel sulfite A4 para as unidades da Secretaria Munic
 FORA = [{"chave": f"{18715409000150 + n:014d}-1-{n + 1:06d}/2026", "objeto": f"Aquisição de papel sulfite A4 para {c}, compra {n + 1}", "orgao": f"Prefeitura de {c}", "municipio": c, "uf": "MG",
          "forma": "pregao_eletronico", "relacao": "igual" if n % 2 == 0 else "parecida", "tem_o_documento": None, "escolhida_pelo_juiz": n == 0}
         for n, c in enumerate(("Betim", "Juiz de Fora", "Uberaba", "Divinópolis", "Ipatinga", "Ibirité"))]
+
+
+# até onde anda cada compra da página da compra. A primeira etapa, o pedido, já nasce feita, e quem a mostra é a página do documento do pedido
+PARADAS = {"na_etapa_2": None, "na_etapa_3": "estudo-tecnico", "na_etapa_4": "pesquisa-de-precos", "na_etapa_5": "termo-de-referencia", "na_etapa_6": "requisicao", "na_etapa_7": "edital",
+           "na_etapa_8": "aprovacoes", "na_etapa_9": "fim"}
+
+
+def _nas_etapas(fonte, da_saude: int, central: int) -> dict[str, int]:
+    """Uma compra parada em cada etapa, levada até ali pelas mesmas chamadas da tela (tests/test_compra_em_andamento.py)."""
+    guardado, andamento.certo = andamento.certo, lambda op, **argumentos: fonte._chamar(op, argumentos)
+    numeros = {}
+    try:
+        for chave, parada in PARADAS.items():
+            numeros[chave] = andamento.abrir(da_saude)
+            if parada:
+                andamento.ate(da_saude, central, numeros[chave], parada)
+    finally:
+        andamento.certo = guardado       # sem isto, o arquivo de teste que vem depois no mesmo trabalhador usa a conexão que o teste da semente já fechou
+    return numeros
 
 
 def _conferidas(pedido: dict) -> dict:
@@ -76,7 +96,7 @@ def _invocar(_funcao: str, pedido: dict, **_k):
     return {"ok": True, "resultado": RESPOSTAS_DA_NUVEM[pedido["op"]](pedido)}
 
 
-PARADAS = ("compra_requisicao", "compra_ccoaf", "compra_parecer", "compra_voltou", "compra_numeros", "compra_pronta")       # os nomes que o telas.txt usa entre chaves
+PONTOS = ("compra_requisicao", "compra_ccoaf", "compra_parecer", "compra_voltou", "compra_numeros", "compra_pronta")       # os nomes que o telas.txt usa entre chaves
 
 
 def _levar(fonte: tela.Fonte, quem: int, compra: int, parada: str) -> int:
@@ -173,20 +193,21 @@ def _semear(con: db.Conexao) -> dict[str, int]:
         achado = fonte.encaixar(central, [texto])[0]
         item = achado["item"] or achado["alternativas"][0]
         numeros.append(fonte.abrir_pedido(central, secretaria, [{"tipo": item["tipo"], "codigo": item["codigo"], "quantidade": str(n + 2), "texto": texto, "unidade": "unidade"}], f"prova{n}")["id"])
+    quem_da_saude = con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]
+    nas_etapas = _nas_etapas(fonte, quem_da_saude, central)      # antes dos preços inventados, que são só da compra dos 16 itens
     # para a página Complete o pedido: um material que tem tamanho e um serviço, os dois da saúde
     itens = {"uniforme": {"tipo": "material", "codigo": 901, "quantidade": "40", "texto": "camiseta de malha para uniforme", "unidade": "unidade"},
              "servico": {"tipo": "servico", "codigo": 902, "quantidade": "12", "texto": "manutenção de ar condicionado", "unidade": "mês"}}
     da_saude = {nome: fonte.abrir_pedido(central, "saude", [item], f"prova-{nome}")["id"] for nome, item in itens.items()}
-    quem = con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]
     for nome, pesquisa in (("servico", medidas_de_mentira.PESQUISA), ("uniforme", medidas_de_mentira.SIMPLES)):      # o serviço mostra as três perguntas do preço, e a compra simples nenhuma
         con.execute("INSERT INTO complemento_do_pedido (processo_id, assunto, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em) VALUES (%s, 'objeto', %s, '[]', %s, true, false, %s, %s)",
-                    (da_saude[nome], json.dumps(pesquisa), pesquisa["origem"], quem, db.agora_iso()))
+                    (da_saude[nome], json.dumps(pesquisa), pesquisa["origem"], quem_da_saude, db.agora_iso()))
     with db.escrever(con):       # gente o bastante para a lista ter páginas
         for n in range(40):
             con.execute("INSERT INTO usuario (prefeitura_id, secretaria_id, email, nome, papel, senha_hash, acesso_bloqueado_em) SELECT prefeitura_id, secretaria_id, %s, %s, papel, senha_hash, %s "
                         "FROM usuario WHERE email = 'saude@prova.invalid'", (f"servidor{n:02d}@prova.invalid", f"Servidor Inventado {n:02d}", "2026-12-20T10:00:00-03:00" if n % 10 == 0 else None))
-    paradas = {p: _levar(fonte, central, numero, p.removeprefix("compra_")) for p, numero in zip(PARADAS, (numeros[3], numeros[5], numeros[7], numeros[9], numeros[11], numeros[10]), strict=True)}
-    return {**paradas, **da_saude, "nos_precos": _na_etapa_dos_precos(con, fonte), **_com_os_papeis(con, fonte), "processo": numeros[0], "outro_processo": numeros[1], "da_saude": con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]}
+    paradas = {p: _levar(fonte, central, numero, p.removeprefix("compra_")) for p, numero in zip(PONTOS, (numeros[3], numeros[5], numeros[7], numeros[9], numeros[11], numeros[10]), strict=True)}
+    return {**paradas, **da_saude, "nos_precos": _na_etapa_dos_precos(con, fonte), "processo": numeros[0], "outro_processo": numeros[1], "da_saude": quem_da_saude, **nas_etapas, **_com_os_papeis(con, fonte)}
 
 
 def _com_os_papeis(con: db.Conexao, fonte: tela.Fonte) -> dict[str, int]:

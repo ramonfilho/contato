@@ -25,6 +25,7 @@ from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.avisos_da_compra import dia as dia_gravado
 from contato.documento_em_pdf import blocos
+from contato.nome_da_compra import titulo_limpo
 from contato.porta_do_cpf import para_o_log
 from contato.tela_visual import _e, icone
 
@@ -363,9 +364,9 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
              if linha.get("valor") and linha["confirmado"] else "O valor da compra sai da pesquisa de preços.")
     resto = [t["texto"] for t in cp.para_o_documento({**pedido, "motivo": None})]
     p, m = compra["processo"], compra["modelo"]
-    linhas = [[i["texto"], tc.quantidade_falada(i["quantidade"]), i["unidade"] or "", f'{i["codigo"]}: {i["descricao"]}' if i["codigo"] else "Sem item no Catálogo Federal"]
+    linhas = [[i["texto"], tc.quantidade_falada(i["quantidade"]), i["unidade"] or "", f'{titulo_limpo(i["descricao"])} (item {i["codigo"]})' if i["codigo"] else "Sem item no Catálogo Federal"]
               for i in compra["itens"]]
-    modelo = "O modelo ainda não foi escolhido." if m is None else "A compra segue sem modelo." if m["origem"] == "sem_modelo" else f'{m["objeto"]}\n{m["orgao"]}'
+    modelo = "O modelo ainda não foi escolhido." if m is None else "A compra segue sem modelo." if m["origem"] == "sem_modelo" else f'{titulo_limpo(m["objeto"])}\n{m["orgao"]}'
     comum = {"estado": "pronta", "avisos": [], "exigencias": [], "por": "sistema", "quem": "", "gravada_em": p["criado_em"], "id": 0}
     aberto = dia_gravado(p["criado_em"])
     quando = f'{visual.data_br(aberto)}, às {p["criado_em"][11:16]}' if aberto else "[FALTA: a data em que o pedido foi aberto]"
@@ -424,9 +425,8 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
     # a barra que acompanha a leitura: some quando o fim do documento, com os mesmos botões, aparece na tela
     acompanha = (f'<div class="barra-da-leitura" data-barra><span class="qual"><strong>{_e(nome)}</strong> {marca}</span><div class="acoes-linha">{barra}{tc.botao_de_baixar(base, compra, tipo, pequeno=True)}{tc.botao_de_voltar(base, compra, de)}</div></div>'
                  if partes and (documento is None or documento["estado"] == "pronto") else "")
-    escrito = ""
-    if documento is not None and documento["redator"]:
-        escrito = f' · {_e(documento["redator"])}{", versão " + str(documento["versao"]) if documento["versao"] > 1 else ""}'
+    # o nome do programa que escreveu fica só no banco. No documento do pedido, `documento` é o estudo técnico, que não é o que a página mostra
+    escrito = f' · versão {documento["versao"]}' if documento is not None and tipo != "pedido" and documento["versao"] > 1 else ""
     miolo = (f'{aviso}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>{_e(nome)}</h1>{marca}</div>'
              f'<p class="sub">{_e(compra["processo"]["referencia"])}{escrito}</p>{alto}{_abas(base, compra, tipo, de)}{corpo}{acompanha}{fim}')
     if tipo == "pedido":

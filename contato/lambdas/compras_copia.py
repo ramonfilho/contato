@@ -13,6 +13,8 @@ Desde 22/12/2026 (item 0.1.4, Decisão 91) a mesma noite calcula o vetor de sent
 preencher), e manda gravar na função do banco. Desde a Decisão 118 o vetor sai do modelo aberto da função carga-mapa-compras-sentido, que
 o papel desta função pode chamar (compras_copia.tf), em vez do Titan V2 do Bedrock, que tinha cota 0. Essa parte roda mesmo quando a cópia
 falha, e o erro dela sobe junto no fim.
+Desde 27/12/2026 a mesma noite manda a função do banco pôr na tabela resposta_guardada_do_modelo os nomes das palavras que Contagem já comprou, que vêm no pacote
+(contato/dados/nomes_da_coisa.jsonl), e a primeira busca por uma delas não espera o modelo. É uma chamada só, e a noite em que nada mudou não grava nada.
 De 5 em 5 minutos o relógio a chama com {"op": "copias_do_sentido.acordar"}, e a publicação também: ela só manda os toques que mantêm 5 cópias acordadas
 das funções que o servidor espera (contato/copias_do_sentido.py), sem copiar nada. No mesmo toque ela confere se alguma página
 passou de 3 segundos nos últimos 5 minutos e manda o e-mail (contato/aviso_de_lentidao.py).
@@ -40,6 +42,7 @@ INSTANCIA = "compras"
 OP_PREENCHER = "vetor_de_sentido.preencher"
 OP_CALCULAR = "vetor_de_sentido.calcular"
 OP_ACORDAR = "copias_do_sentido.acordar"    # o toque de 5 em 5 minutos (compras_toque.tf)
+OP_NOMES = "respostas_guardadas.guardar_os_nomes_prontos"     # da função do banco
 
 
 def _ao_piloto() -> compras_contratos.Pedir:
@@ -94,6 +97,10 @@ def handler(evento: object = None, contexto: object = None) -> dict:
         resultado["vetores"] = vetor_de_sentido.preencher(_ao_piloto())
     except Exception as erro:  # noqa: BLE001 - o erro sobe no fim, junto com o da cópia
         erros.append(f"vetores: {falha(OP_PREENCHER, erro)['erro']}")
+    try:
+        resultado["nomes_prontos"] = _ao_piloto()(OP_NOMES, {})
+    except Exception as erro:  # noqa: BLE001 - o erro sobe no fim. Sem os nomes prontos, a busca pergunta ao modelo, como antes
+        erros.append(f"nomes prontos: {falha(OP_NOMES, erro)['erro']}")
     if erros:
         motivo = " | ".join(erros)
         print(para_o_log(f"[compras-copia] {motivo}"), file=sys.stderr, flush=True)

@@ -61,8 +61,10 @@ def test_os_dados_inventados_da_prova_das_telas_entram_e_todo_acesso_deles_vira_
     from contato import db
     from contato.lambdas import compras_banco
     from scripts.prova_das_telas import casa
-    con = db.conectar("compras", banco_url, pasta_migracoes=compras_banco.PASTA)
+    from tests import test_compra_em_andamento as andamento
+    con, dos_testes = db.conectar("compras", banco_url, pasta_migracoes=compras_banco.PASTA), andamento.certo
     numeros = casa._semear(con)
+    assert andamento.certo is dos_testes       # a semente devolve a função que ela troca, senão os testes seguintes do mesmo trabalhador usam esta conexão, que fecha aqui
     lido = compras_banco.executar(con, "registro_de_acesso.ler", {"usuario_id": con.execute("SELECT id FROM usuario WHERE email = 'central@prova.invalid'").fetchone()["id"]})
     assert numeros["processo"] and lido["total"] == 60 and all("None" not in tela_dos_acessos.frase(l, {3: "Rosa Lima"}) for l in lido["linhas"])
     con.close()

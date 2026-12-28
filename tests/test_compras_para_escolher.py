@@ -35,6 +35,8 @@ DE_FORA = {"ok": True, "resultado": {"situacao": "encontradas", "compras": [
     {"chave": f"20669834000100-1-00004{n}/2026", "objeto": f"Aquisição de café de fora {n}", "orgao": "MUNICIPIO DE ITUIUTABA", "municipio": "Ituiutaba",
      "uf": "MG", "forma": "pregao_eletronico_registro_de_precos", "escolhida_pelo_juiz": n == 1} for n in (1, 2, 3)]}}
 
+UMA_LIGACAO = threading.RLock()
+
 
 def _compra(con, numero, objeto, modalidade="Pregão - Eletrônico", unidade="Secretaria Municipal de Saúde", valor=1000.0, tipos=(TR, EDITAL)):
     chave = _compra_com_partes(con, MUNICIPIO, numero, objeto, *[
@@ -91,7 +93,8 @@ def site(con, usuarios, monkeypatch):
     fica só com a busca. `site.relacoes` é o que o modelo diz das compras de Contagem, para a etiqueta (None: ele está fora do ar), e `site.perguntadas`, as que foram a ele."""
     def chamar(op, argumentos, leitura_s=None):
         try:
-            return compras_banco.executar(con, op, argumentos)
+            with UMA_LIGACAO:      # na nuvem cada chamada tem a ligação dela. Aqui há uma só, e a tela lê a guarda enquanto o banco procura
+                return compras_banco.executar(con, op, argumentos)
         except EventoInvalido as erro:      # como a função do banco responde à tela na nuvem
             raise tela.FonteIndisponivel(f"{op} recusado: {erro}") from None
 
@@ -228,7 +231,7 @@ def test_a_compra_publicada_duas_vezes_conta_como_uma_e_abre_a_que_tem_o_documen
     _republicada(con, b, processo="189/2025", ano_da_compra=2025)
     outras = {_compra(con, n, f"Café para a escola número {n}") for n in (3, 4, 5)}
     for tipo, aberta in ((EDITAL, a), (TR, b), (ETP, b)):
-        lista = escolher.candidatas(con, usuarios["saude"], tipo=tipo, objeto="café torrado")["candidatas"]
+        lista = escolher.candidatas(con, usuarios["saude"], tipo=tipo, objeto="café")["candidatas"]
         [c] = [c for c in lista if c["publicacoes"] > 1]
         assert c["chave_compra"] == aberta and set(c["linhas_da_mesma_compra"]) == {a, b} and set(c["documentos"]) == {ETP, TR, EDITAL}
         assert c["comeco"].startswith(f"COMEÇO {tipo}") and len(lista) == 4
@@ -261,8 +264,9 @@ def test_a_repetida_nao_ocupa_vaga_na_lista_que_o_modelo_le(con, usuarios):
         _republicada(con, chave)
     for n, nome in enumerate("abacaxi banana caju damasco figo goiaba jaca kiwi laranja manga nabo oliva pera quiabo rabanete salsa tomate uva vagem".split(), 4):
         _compra(con, n, f"Aquisição de café e {nome}", tipos=(TR,))
-    lista = escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto="café torrado")["candidatas"]
-    assert len(lista) == 20 and lista[0]["publicacoes"] == 3 and set(lista[0]["linhas_da_mesma_compra"]) == set(chaves)
+    lista = escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto="café")["candidatas"]
+    repetidas = [c for c in lista if not set(c["linhas_da_mesma_compra"]).isdisjoint(chaves)]
+    assert len(lista) == 20 and [c["publicacoes"] for c in repetidas] == [3] and set(repetidas[0]["linhas_da_mesma_compra"]) == set(chaves)
     do_redator = base_de_leitura.buscar(con, usuarios["saude"], tipo=TR, objeto="café torrado", candidatas_do_juiz=True)["juiz"]["candidatas"]
     assert len(do_redator) == 10 and do_redator[0]["linhas_da_mesma_compra"] == chaves
 
@@ -739,7 +743,7 @@ def test_a_etiqueta_de_contagem_diz_a_relacao_sem_se_contradizer_com_o_aviso(com
     com_banco, site.fonte = site.fonte, tela.Fonte(lambda op, *a, **k: {"respostas": {}} if op == "respostas_guardadas.ler" else pytest.fail(f"{op} não vai ao banco"))
     r = pergunta(corpo)
     assert (r["statusCode"], json.loads(r["body"]), r["headers"]["content-type"]) == (200, site.relacoes, "application/json")
-    ((objeto, perguntadas),) = site.perguntadas
+    objeto, perguntadas = site.perguntadas[-1]      # as de antes são as que a própria lista fez
     assert objeto == "aquisição de café" and [c["chave"] for c in perguntadas] == outras and all(c["objeto"].startswith("Aquisição de") or "café" in c["objeto"] for c in perguntadas)
     site.relacoes = None                                                                           # o modelo caiu: o cartão fica como está
     assert (pergunta(corpo)["statusCode"], pergunta(corpo)["body"]) == (200, "{}")
@@ -756,11 +760,13 @@ def test_a_etiqueta_de_contagem_diz_a_relacao_sem_se_contradizer_com_o_aviso(com
     assert "Não encontramos uma compra igual em Contagem." in corpo and _etiquetas_de_contagem(corpo)[leite] == (["parecida"], "parecida")
     site.relacoes = {outras[0]: "igual", outras[1]: "nenhuma"}
     assert json.loads(pergunta(corpo)["body"]) == {outras[0]: "parecida", outras[1]: "nenhuma"}
-    # o modelo recusou todas: o alto da página já diz isso, o cartão sai sem etiqueta e sem o lugar dela, e a relação fica só no atributo. Nada a perguntar
+    # o modelo recusou todas: o alto da página já diz isso, e nenhuma aparece (27/12/2026). Nada a perguntar
     site.juiz(None)
+    site.relacoes = dict.fromkeys(compras.values(), "nenhuma")
     corpo = site.abrir(consulta)["body"]
     assert "Não encontramos compras parecidas em Contagem." in corpo and _etiquetas_de_contagem(corpo) == {} and "com o pedido" not in corpo
-    assert corpo.count('<li class="compra" data-relacao="nenhuma"') == 3 and "data-relacoes" not in corpo
+    assert '<li class="compra"' not in corpo and "data-relacoes" not in corpo
+    site.relacoes = None
     # com o modelo fora do ar na busca, pergunta-se das 3
     site.juiz("falha")
     corpo = site.abrir(consulta)["body"]
@@ -927,7 +933,7 @@ def test_a_pagina_sem_busca_pede_os_nomes_antes_do_clique(compras, com_os_nomes,
     escolher.escolher(con, usuarios["saude"], processo, tipo=TR, origem="contagem", chave_compra=compras["obra"], mostradas=[compras["obra"]], texto_buscado="café 529.982." + "247-25")
     feita = site.so_abrir(f"processo={processo}&tipo={TR}")["body"]
     assert 'data-de-fora="clique"' in feita and 'name="nomes" value=""' in feita and site.perguntas == []
-    com_banco, site.fonte = site.fonte, tela.Fonte(lambda *a, **k: pytest.fail("os nomes não passam pelo banco"))
+    com_banco, site.fonte = site.fonte, tela.Fonte(lambda op, *a, **k: {"respostas": {}} if op == "respostas_guardadas.ler" else pytest.fail(f"os nomes só leem o que está guardado, e não {op}"), disparar=lambda *a: None)
     r = tratar(site.fonte, "/compras-parecidas", "POST", {**_escondidos(feita, "de_fora"), "acao": "nomes"}, site.sessao)
     assinados = json.loads(r["body"])["nomes"]
     assert assinados and not any("529" in p for p in site.perguntas)
@@ -1055,11 +1061,11 @@ def test_a_escolhida_sem_o_documento_da_vez_faz_a_pagina_perguntar_so_por_ele(co
 def test_a_selecionada_sem_o_documento_avisa_e_oferece_outros_orgaos_antes_dos_cartoes(con, compras, site, processo):
     """AVISO-DA-SELECIONADA e ETP-DE-FORA: outra das 3 tem o termo, mas a que vem selecionada não tem."""
     site.juiz(compras["obra"])                                          # a única sem termo de referência
-    corpo = site.enviar(site.abrir(f"processo={processo}&tipo={TR}")["body"], acao="buscar", texto="reforma de praça com café")["body"]
+    corpo = site.enviar(site.abrir(f"processo={processo}&tipo={TR}")["body"], acao="buscar", texto="café")["body"]
     assert _marcada(corpo) == [compras["obra"]] and "A compra selecionada não tem termo de referência." in corpo
     assert "Você pode escolher outra da lista." in corpo and 'id="de-fora"' not in corpo       # a busca de fora está desligada
     site.ligar_a_busca_de_fora()
-    corpo = site.enviar(corpo, acao="buscar", texto="reforma de praça com café")["body"]
+    corpo = site.enviar(corpo, acao="buscar", texto="café")["body"]
     assert "Você pode escolher outra da lista ou procurar em outros órgãos." in corpo and 'data-de-fora="clique"' in corpo
     assert "Procurar termo de referência em outros órgãos</button>" in corpo and corpo.index('id="de-fora"') < corpo.index('id="h-contagem"')
     pedaco = site.enviar(corpo, acao="de_fora", pedaco="1")["body"]
@@ -1083,8 +1089,8 @@ def test_a_lista_leva_escondida_a_frase_do_pedido_a_que_responde_sem_cpf(compras
     corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
     assert '<p class="lista-antiga" role="status" hidden>As compras abaixo respondem ao pedido “aquisição de café”.</p>' in corpo
     falso = "123.456." + "789-09"
-    corpo = site.enviar(corpo, acao="buscar", texto=f"café <b> para {falso}")["body"]
-    assert "respondem ao pedido “café &lt;b&gt; para [CPF oculto]”." in corpo
+    corpo = site.enviar(corpo, acao="buscar", texto=f"café <de> para {falso}")["body"]
+    assert "respondem ao pedido “café &lt;de&gt; para [CPF oculto]”." in corpo
 
 
 def _sem_busca(site, monkeypatch):
@@ -1270,7 +1276,7 @@ def test_continuar_sem_mexer_nunca_muda_a_escolha_do_servidor(con, compras, site
     corpo = aberta = site.so_abrir(f"processo={processo}&tipo={TR}{mais}")["body"]
     if caminho != "sem_o_documento":
         if caminho in ("procurar_de_novo", "so_palavras"):
-            texto = {"texto": "reforma de praça com café", **({"so_palavras": "1"} if caminho == "so_palavras" else {})}
+            texto = {"texto": "café", **({"so_palavras": "1"} if caminho == "so_palavras" else {})}
         corpo = site.enviar(corpo, acao="buscar", **texto)["body"]
     if 'id="de-fora"' in corpo:
         corpo += site.enviar(corpo, acao="de_fora", pedaco="1")["body"]
@@ -1359,7 +1365,8 @@ def test_a_escolha_atual_so_aparece_na_lista_de_quem_ja_escolheu(con, compras, s
 
 def test_trocar_avisa_quando_a_escolhida_que_volta_marcada_nao_tem_o_documento(compras, site, processo):
     site.juiz(compras["leite"])
-    antes = site.enviar(site.so_abrir(f"processo={processo}&tipo={TR}")["body"], acao="buscar", texto="reforma de praça com café")["body"]
+    site.relacoes = {compras["cha"]: "nenhuma"}
+    antes = site.enviar(site.so_abrir(f"processo={processo}&tipo={TR}")["body"], acao="buscar", texto="café")["body"]
     assert compras["obra"] in _mostradas(antes) and _marcada(antes) == [compras["leite"]] and "data-da-selecionada" not in antes
     site.enviar(antes, acao="escolher", escolha=compras["obra"])                     # a única sem termo de referência
     trocar = site.so_abrir(f"processo={processo}&tipo={TR}&trocar=1")["body"]
@@ -1387,7 +1394,7 @@ def test_no_edital_a_forma_informada_tira_as_que_nao_servem(compras, site, proce
     todas = _mostradas(site.abrir(f"processo={processo}&tipo={EDITAL}")["body"])
     licitacao = _mostradas(site.enviar(corpo, acao="buscar", texto="café torrado", forma="licitacao")["body"])
     dispensa = _mostradas(site.enviar(corpo, acao="buscar", texto="café torrado", forma="dispensa")["body"])
-    assert compras["cafe"] in todas and compras["cafe"] not in licitacao and len(licitacao) == 3 and dispensa == [compras["cafe"]]
+    assert compras["cafe"] in todas and compras["cafe"] not in licitacao and licitacao == [] and dispensa == [compras["cafe"]]      # só a dispensa tem o que a pessoa digitou
 
 
 def test_o_modelo_le_20_e_a_forma_que_nao_serve_nao_ocupa_lugar(con, usuarios):
@@ -1445,8 +1452,8 @@ def test_processo_de_outra_secretaria_endereco_errado_e_sem_login(compras, site,
 
 def test_mudar_o_pedido_seguir_sem_modelo_e_texto_so_de_numeros(con, compras, site, processo):
     corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
-    novo = site.enviar(corpo, acao="buscar", texto="reforma <b>de praça</b>")["body"]
-    assert "reforma &lt;b&gt;de praça&lt;/b&gt;</textarea>" in novo and _mostradas(novo)[0] == compras["obra"]
+    novo = site.enviar(corpo, acao="buscar", texto="reforma <de> praça")["body"]
+    assert "reforma &lt;de&gt; praça</textarea>" in novo and _mostradas(novo)[0] == compras["obra"]
     r = site.enviar(corpo, acao="buscar", texto="123 456")
     assert r["statusCode"] == 400 and "com palavras" in r["body"]
     assert site.enviar(corpo, acao="buscar", texto="ç" * 2000)["statusCode"] in (200, 400, 403)

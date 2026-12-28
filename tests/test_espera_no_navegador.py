@@ -19,7 +19,7 @@ from contato import compras_para_escolher as escolher
 from contato import fornecedores_na_tela as fornecedores
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
-from tests.test_compras_para_escolher import TR, _de_fora, _mostradas, compras, con, processo, site, usuarios  # noqa: F401 - as fixtures da página
+from tests.test_compras_para_escolher import _juiz, TR, _de_fora, _mostradas, compras, con, processo, site, usuarios  # noqa: F401 - as fixtures da página
 from tests.test_tela_do_piloto import BASE, SEGREDO
 
 playwright = pytest.importorskip("playwright.sync_api")
@@ -149,7 +149,8 @@ class Pagina:
 @pytest.fixture
 def pagina(navegador, site, monkeypatch, compras):  # noqa: F811
     p = Pagina(navegador, site, monkeypatch)
-    site.juiz(compras["leite"])
+    # o modelo escolhe a do café com leite, quando ela está na lista: só entra a compra que tem o nome da coisa
+    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, lidas: _juiz(compras["leite"] if compras["leite"] in {c["chave_compra"] for c in lidas} else None)(objeto, lidas))
     yield p
     assert p.erros == []
     texto = p.pg.inner_text("body").lower()
@@ -1075,7 +1076,7 @@ def test_na_pagina_sem_busca_os_nomes_da_coisa_sao_pedidos_antes_do_clique(pagin
     pagina.abrir(processo)
     pagina.pg.click("#lista >> text=Continuar com a selecionada")
     pagina.pg.wait_for_selector("text=vai para")
-    monkeypatch.setattr(tela, "adiantar_os_nomes", lambda objeto: lambda espera=False: {"nomes": ["obra", "reforma"], "comum": "pintura", "custo_usd": 0.0})
+    monkeypatch.setattr(tela, "adiantar_os_nomes", lambda objeto, fonte=None: lambda espera=False: {"nomes": ["obra", "reforma"], "comum": "pintura", "custo_usd": 0.0})
     pagina.abrir(processo)                                                                       # a página da escolha feita, que não busca nada
     playwright.expect(pagina.pg.locator("#de-fora input[name=nomes]")).to_have_value(re.compile(r"[\w=-]+\.\w+"))      # assinados
     assert [e["op"] for _, e in pagina.site.pedidos if e["op"].endswith("sugerir")] == []
@@ -1251,19 +1252,18 @@ def test_a_etiqueta_de_contagem_chega_depois_dentro_do_cartao_e_nada_anda(pagina
 
 
 @pytest.mark.parametrize("serve", [False, True])
-def test_so_quando_nenhuma_de_contagem_serve_os_cartoes_dela_saem_sem_etiqueta(pagina, processo, compras, serve):  # noqa: F811
-    """26/12/2026: 7 dos 10 erros da etiqueta vinham das páginas em que a busca recusa todas, e o alto da página já diz isso. Nas outras ela fica, também a de sem relação."""
+def test_a_compra_de_contagem_que_o_modelo_recusa_nao_aparece(pagina, processo, compras, serve):  # noqa: F811
+    """27/12/2026: a compra sem relação com o pedido sai da lista, em vez de ficar nela com a etiqueta que dizia isso."""
     _contagem_com(pagina, compras, parecida=compras["leite"] if serve else None)
     pagina.site.documentos = {A: False, B: False, C: False}
-    pagina.site.relacoes = dict.fromkeys(compras.values(), "nenhuma")
+    pagina.site.relacoes = {**dict.fromkeys(compras.values(), "nenhuma"), **({compras["leite"]: "parecida"} if serve else {})}
     pagina.abrir(processo)
     pagina.passar(4)
     etiquetas = {k: [e for e in tags if "pedido" in e] for k, (_, tags) in _em_contagem(pagina).items()}
-    assert len(etiquetas) == 3 and etiquetas == {k: [] if not serve else ["Parecida com o pedido" if k == compras["leite"] else "Sem relação com o pedido"] for k in etiquetas}
-    assert pagina.acoes.count("relacoes") == int(serve)
-    # por dentro a relação continua no cartão, e a frase de que nada serve a lê
+    assert etiquetas == ({compras["leite"]: ["Parecida com o pedido"]} if serve else {})
+    # por dentro a relação vai no cartão, e a frase de que nada serve aparece também sem cartão nenhum
     por_dentro = pagina.pg.evaluate("() => [...document.querySelectorAll('section:has(#h-perto) li.compra')].map(c => c.getAttribute('data-relacao'))")
-    assert por_dentro == ["parecida" if serve else "nenhuma", "nenhuma", "nenhuma"] and _sinal(pagina) == (SO_CONTAGEM if serve else NADA_SERVE)
+    assert por_dentro == (["parecida"] if serve else []) and _sinal(pagina) == (SO_CONTAGEM if serve else NADA_SERVE)
 
 
 @pytest.mark.parametrize("como", ["no clique, já com a lista", "no Trocar"])
@@ -1278,7 +1278,7 @@ def test_a_etiqueta_tambem_chega_na_pagina_que_ja_vem_com_a_lista(pagina, proces
     pagina.site.relacoes = {k: "parecida" for k in compras.values()}
     pagina.abrir(processo, "&trocar=1" if "Trocar" in como else "&lista=1")
     pagina.passar(1)
-    assert "buscar" not in pagina.acoes and pagina.acoes[-1] == "relacoes" and pagina.acoes.count("relacoes") == 1
+    assert "buscar" not in pagina.acoes and pagina.acoes.count("relacoes") == int("Trocar" in como)      # a página que já vem com a lista traz as etiquetas
     assert {k: tags[-1] for k, (_, tags) in _em_contagem(pagina).items()} == {k: "Mesma coisa que o pedido" if k == compras["leite"] else "Parecida com o pedido" for k in _em_contagem(pagina)}
     assert [k for k, (marcada, _) in _em_contagem(pagina).items() if marcada] == [compras["leite"]]
 

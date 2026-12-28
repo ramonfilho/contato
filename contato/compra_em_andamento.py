@@ -24,6 +24,7 @@ from contato import (
     db,
     etapas_da_compra,
     liberacoes_da_compra,
+    nome_da_compra,
     pesquisa_de_precos,
     regras_do_edital,
     troca_do_dado,
@@ -61,6 +62,7 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
         "ORDER BY p.criado_em DESC, p.id DESC LIMIT %s", (*valores, LIMITE_DA_LISTA)).fetchall()}
     if not compras:
         return compras
+    nome_da_compra.nas_linhas(v, [c["processo"] for c in compras.values()])
     todas = (list(compras),)
     for l in v.execute("SELECT id, processo_id, tipo, de_etapa, para_etapa, motivo, usuario_id, feito_em FROM movimento_do_processo WHERE processo_id = ANY(%s) ORDER BY id",
                        todas).fetchall():

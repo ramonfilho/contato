@@ -39,7 +39,7 @@ from typing import Any
 
 import psycopg
 
-from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, etapas_da_compra, formas_do_documento, parte_que_vale, plano_pdf, respostas_guardadas
+from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, etapas_da_compra, formas_do_documento, nomes_da_coisa, palavra_certa, parte_que_vale, plano_pdf, respostas_guardadas
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.cpf_no_texto import FOLGA, cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA
@@ -222,6 +222,12 @@ def preparar(con: db.Conexao, usuario_id: int, *, objeto: str, guardada: Compras
     return base_de_leitura.preparar_candidatas(con, objeto, guardada)
 
 
+def corrigir(con: db.Conexao, usuario_id: int, *, objeto: str) -> dict[str, Any]:
+    """O pedido com a palavra errada trocada pela que existe (contato/palavra_certa.py), antes de o vetor, o modelo e a busca lerem o texto."""
+    _quem_pede(con, usuario_id)
+    return palavra_certa.corrigir(con, _texto("objeto", objeto, *TAMANHO_DO_TEXTO))
+
+
 def _preparo(preparo: Any) -> dict[str, Any] | None:
     if preparo is not None and (not isinstance(preparo, dict) or set(preparo) != {"versao", "palavras"} or not isinstance(preparo["versao"], str)
                                 or not isinstance(preparo["palavras"], dict)
@@ -232,29 +238,40 @@ def _preparo(preparo: Any) -> dict[str, Any] | None:
 
 def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, vetor_do_pedido: str | None = None,
                secretaria: str | None = None, forma: str | None = None, preparo: dict[str, Any] | None = None, com_o_cartao: bool = True,
-               guardada: ComprasNaMemoria | None = None, pergunta: str | None = None) -> dict[str, Any]:
+               guardada: ComprasNaMemoria | None = None, pergunta: str | None = None, nomes: Any = None, so_o_digitado: bool = False,
+               nenhuma_digitada: bool = False) -> dict[str, Any]:
     """As candidatas do juiz, na ordem da busca, com os dados do cartão e da compra aberta. `forma` é a da compra nova: as que não servem
     para ela saem antes de a lista ser montada. `secretaria` é o slug de quem pede: cada compra
     volta com o nome da secretaria dela pelo cadastro (ou a unidade, como o portal escreveu, ou
     SECRETARIA_NAO_INFORMADA quando ele não a diz) e se é a mesma (Decisões 145 e 183). Sem `com_o_cartao` volta só o que o modelo lê.
+    `nomes` são os da coisa, que o modelo já disse: só entra a compra que tem um deles (contato/nomes_da_coisa.py). As que têm o que a pessoa digitou vêm na frente, com `digitada`.
+    `so_o_digitado` traz só elas, enquanto o modelo não disse os outros nomes, e `nenhuma_digitada` diz que essa pergunta já voltou vazia.
     Com `pergunta`, o resumo da pergunta que a tela vai fazer, volta também a "chave_da_resposta" desta lista e a "resposta_guardada" que o modelo já deu a ela, ou None."""
     _tipo(tipo)
     _forma(forma)
     objeto = _texto("objeto", objeto, *TAMANHO_DO_TEXTO)
     if not isinstance(com_o_cartao, bool):
         raise EntradaInvalida("com_o_cartao tem de ser verdadeiro ou falso")
+    if not isinstance(so_o_digitado, bool) or not isinstance(nenhuma_digitada, bool) or (so_o_digitado and (nomes is not None or nenhuma_digitada)):
+        raise EntradaInvalida("so_o_digitado e nenhuma_digitada têm de ser verdadeiro ou falso, e so_o_digitado vem sozinho")
+    if nomes is not None and (not isinstance(nomes, list) or len(nomes) > nomes_da_coisa.NOMES_NO_MAXIMO
+                              or not all(isinstance(n, str) and 0 < len(n) <= nomes_da_coisa.TAMANHO_DO_NOME for n in nomes)):
+        raise EntradaInvalida("nomes tem de ser a lista dos nomes da coisa que o modelo disse")
     usuario = _quem_pede(con, usuario_id)
-    lista = base_de_leitura.candidatas_de_contagem(con, objeto, vetor_do_pedido, quantas=CANDIDATAS_DA_PAGINA, guardada=guardada, preparo=_preparo(preparo),
+    lista = base_de_leitura.candidatas_de_contagem(con, objeto, vetor_do_pedido, quantas=CANDIDATAS_DA_PAGINA, guardada=guardada, preparo=_preparo(preparo), nomes=None if so_o_digitado else nomes or [], nenhuma_digitada=nenhuma_digitada,
                                                    serve=lambda modalidade: formas_do_documento.serve(tipo, forma, modalidade))
     resposta: dict[str, Any] = {}
     if pergunta is not None:
         if not isinstance(pergunta, str) or not respostas_guardadas.CHAVE.fullmatch(pergunta):
             raise EntradaInvalida("pergunta tem de ser o resumo da pergunta que a tela faz ao modelo")
-        chave = respostas_guardadas.chave_da_pergunta("compra_parecida", objeto, [[c["chave_compra"], c["objeto"]] for c in lista], versao=pergunta)
+        # a escolha é entre as que têm o que a pessoa digitou, e por isso a resposta guardada é a mesma com e sem os outros nomes
+        as_digitadas = [c for c in lista if c.get("digitada", True)] or lista
+        chave = respostas_guardadas.chave_da_pergunta("compra_parecida", objeto, [[c["chave_compra"], c["objeto"]] for c in as_digitadas], versao=pergunta)
         prontas, com_outra = {}, []
         try:
             with con.transaction():      # a falha daqui desfaz só isto, e a lista sai: sem a resposta guardada, a tela pergunta ao modelo
-                prontas, com_outra = respostas_guardadas.ler_ou_pegar_a_vez(con, "compra_parecida", [chave], prefeitura=usuario.prefeitura_id)
+                if lista:            # sem compra não há escolha, e ninguém soltaria a vez de a perguntar
+                    prontas, com_outra = respostas_guardadas.ler_ou_pegar_a_vez(con, "compra_parecida", [chave], prefeitura=usuario.prefeitura_id)
         except psycopg.Error as erro:
             print(para_o_log(f"[compras-para-escolher] resposta guardada: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
         resposta = {"chave_da_resposta": chave, "resposta_guardada": prontas.get(chave), "com_outra_pessoa": bool(com_outra)}

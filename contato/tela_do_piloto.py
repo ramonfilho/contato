@@ -460,17 +460,30 @@ class Fonte:
                                                              **({"tipo": tipo} if tipo else {}), **({"forma": forma} if forma else {})})
 
     def tres_compras(self, usuario_id: int, tipo: str, objeto: str, secretaria: str | None = None, forma: str | None = None,
-                     so_palavras: bool = False, adiantada: Any = None) -> dict:
+                     so_palavras: bool = False, adiantada: Any = None, nomes: Any = None, em_partes: bool = False, na_tela: list[str] | None = None,
+                     ja_passou_s: float = 0.0) -> dict:
         """As 3 compras parecidas de Contagem, com a escolhida pelo modelo na frente (contato/tela_compras_parecidas.py). `so_palavras` pula o
         vetor de sentido e dá menos tempo ao modelo: é o pedido que a página faz aos 12 s de espera, e que tem de voltar antes dos 20 s. `adiantada` é o
-        que adiantar_a_busca devolveu para este mesmo objeto."""
+        que adiantar_a_busca devolveu para este mesmo objeto. Com `em_partes`, a lista volta sem esperar os outros nomes da coisa, até PRAZO_DA_LISTA_S menos o que
+        `ja_passou_s`, e o pedido com `na_tela` a completa."""
         from contato import tela_compras_parecidas
+        guarda = self.respostas_guardadas(usuario_id)
+        nomes = nomes or adiantar_os_nomes(objeto, guarda)      # os mesmos da busca em outros órgãos
         if so_palavras:
             return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=None, secretaria=secretaria,
-                                                 forma=forma, prazo_s=tela_compras_parecidas.PRAZO_SO_PALAVRAS_S, guarda=self.respostas_guardadas(usuario_id))
+                                                 forma=forma, prazo_s=tela_compras_parecidas.PRAZO_SO_PALAVRAS_S, guarda=guarda, nomes=nomes, relacionar=dizer_as_relacoes)
         adiantada = adiantada or adiantar_a_busca(objeto)
         return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=lambda _: adiantada.result(),
-                                             secretaria=secretaria, forma=forma, guarda=self.respostas_guardadas(usuario_id))
+                                             secretaria=secretaria, forma=forma, guarda=guarda, nomes=nomes, relacionar=dizer_as_relacoes, em_partes=em_partes, na_tela=na_tela,
+                                             ja_passou_s=ja_passou_s)
+
+    def texto_certo(self, usuario_id: int, texto: str) -> str:
+        """O pedido com a palavra errada trocada pela que existe (contato/palavra_certa.py). Se o banco não diz, vale o que a pessoa escreveu."""
+        try:
+            return self._chamar("compras_para_escolher.corrigir", {"usuario_id": usuario_id, "objeto": texto})["texto"]
+        except FonteIndisponivel as erro:
+            print(para_o_log(f"[tela-do-piloto] a palavra certa: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+            return texto
 
     def respostas_guardadas(self, usuario_id: int) -> Any:
         """A porta das respostas que o modelo já deu à prefeitura desta pessoa (contato/respostas_guardadas.py). Guardar não faz a página esperar: sem quem dispare, nada se guarda."""
@@ -1594,6 +1607,9 @@ def _compras_parecidas(evento: dict, fonte: Fonte, usuario_id: int | None, sessa
     campos = _formulario(evento, TAMANHO_MAXIMO_DO_CORPO + TAMANHO_DA_LISTA_DAS_COMPRAS) if metodo == "POST" else {}
     if metodo == "POST" and not _token_confere(campos, segredo, sessao):
         return _envio_recusado(evento, base, ler_cascata())
+    if campos.get("acao") == "na_busca":
+        from contato import parecidas_na_busca
+        return parecidas_na_busca.atender(sys.modules[__name__], campos, fonte, usuario_id, ler_cascata, base)
     return tela_compras_parecidas.atender(sys.modules[__name__], metodo, _consulta(evento), campos, fonte, usuario_id, ler_cascata, segredo, base)
 
 
@@ -1631,18 +1647,30 @@ def operacao_direta(evento: object) -> str | None:
     return evento["op"]
 
 
+VETORES_NA_MEMORIA = 200                       # uns 4 KB cada um, nesta cópia da tela
+_VETORES_FEITOS: dict[str, str] = {}
+
+
 def vetor_do_pedido(objeto: str, invocar_modelo: Callable[[str, dict], dict] | None = None,
                     relogio: Callable[[], float] = time.monotonic) -> tuple[str | None, dict[str, Any]]:
     """O vetor de sentido do pedido em base64, com o que a chamada gastou, ou None com o erro (a busca sai então só pelas palavras)."""
     global _sentido_parado_ate
     from contato import vetor_de_sentido
+    palavras = vetor_de_sentido.texto_do_vetor(objeto)
+    if invocar_modelo is None and palavras in _VETORES_FEITOS:      # o mesmo texto dá sempre o mesmo vetor
+        return _VETORES_FEITOS[palavras], {"ms_do_vetor": 0.0, "custo_usd": 0.0}
     if relogio() < _sentido_parado_ate:
         return None, {"erro": f"LimiteDoModelo: vetor em pausa depois de um HTTP 429 (mais {round(_sentido_parado_ate - relogio())} s)"}
     inicio = time.perf_counter()
     levou = lambda: {"ms_do_vetor": round((time.perf_counter() - inicio) * 1000, 1)}
     try:
         vetor, gasto = vetor_de_sentido.calcular_um(objeto, invocar_modelo)
-        return vetor_de_sentido.para_base64(vetor), {**gasto, **levou()}
+        pronto = vetor_de_sentido.para_base64(vetor)
+        if invocar_modelo is None:
+            if len(_VETORES_FEITOS) >= VETORES_NA_MEMORIA:
+                _VETORES_FEITOS.pop(next(iter(_VETORES_FEITOS)), None)
+            _VETORES_FEITOS[palavras] = pronto
+        return pronto, {**gasto, **levou()}
     except (vetor_de_sentido.VetorInvalido, nuvem.NuvemErro) as erro:
         if isinstance(erro, nuvem.LimiteDoModelo):
             _sentido_parado_ate = relogio() + PAUSA_DO_SENTIDO_DEPOIS_DO_LIMITE_S
@@ -1669,22 +1697,43 @@ def adiantar_a_busca(objeto: str) -> Future:
     return do_vetor
 
 
-def adiantar_os_nomes(objeto: str) -> Callable[..., dict[str, Any] | None] | None:
+def adiantar_os_nomes(objeto: str, guarda: Any = None) -> Callable[..., dict[str, Any] | None] | None:
     """Pergunta ao modelo os nomes da coisa enquanto a busca de Contagem corre, para a busca em outros órgãos sair já com eles (25/12/2026). Volta na hora com uma
-    função que diz o que já chegou, ou None, sem esperar. Com `espera`, ela aguarda as respostas. Sem o nome do parâmetro da chave no ambiente, volta None."""
-    from contato import juiz_da_base_de_leitura as juiz
+    função que diz o que já chegou, ou None, sem esperar. Com `espera`, ela aguarda as respostas. Sem o nome do parâmetro da chave no ambiente, volta None.
+    A pergunta passa pela porta das respostas guardadas (contato/respostas_guardadas.py), com a `guarda` da prefeitura de quem pede: os nomes que o modelo já disse para estas palavras não se
+    pagam de novo. Valem as BASTAM primeiras respostas, e são elas que ficam guardadas: a lista da primeira busca é a mesma das seguintes, em qualquer secretaria."""
+    from contato import juiz_da_base_de_leitura as juiz, respostas_guardadas
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     if not parametro:
         return None
-    fila = ThreadPoolExecutor(juiz.VOTOS_DOS_NOMES)
-    chave = fila.submit(juiz.chave_do_parametro, parametro)      # lida uma vez para todas: numa cópia nova da tela, cada leitura tira processador da busca de Contagem
-    pedidas = [fila.submit(lambda: juiz.nomes_da_coisa(objeto, chave.result())) for _ in range(juiz.VOTOS_DOS_NOMES)]
+    nome, com_a_vez = juiz.chave_dos_nomes(objeto), []
+
+    def perguntar(_: list[str]) -> dict[str, Any]:
+        juntos = juiz.nomes_por_maioria(objeto, juiz.chave_do_parametro(parametro))
+        return {nome: respostas_guardadas.Resposta(juntos, juntos["inteira"])}
+
+    def juntar() -> dict[str, Any] | None:
+        try:
+            lidas, com_outra = guarda.ler("nomes_da_coisa", [nome]) if guarda is not None else ({}, [])
+            if guarda is not None and not lidas and not com_outra:
+                com_a_vez.append(nome)
+            ditos, de_onde = respostas_guardadas.perguntar_uma_vez("nomes_da_coisa", [nome], perguntar, guarda, lidas, com_outra)[nome]
+        except Exception as erro:  # noqa: BLE001 - sem os nomes, a busca é a do pedido
+            print(para_o_log(f"[tela-do-piloto] sem os nomes da coisa: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+            return None
+        return {"nomes": ditos["nomes"], "comum": ditos.get("comum"), "custo_usd": ditos["custo_usd"] if de_onde == respostas_guardadas.MODELO else 0.0}
+    fila = ThreadPoolExecutor(1)
+    todos = fila.submit(juntar)
     fila.shutdown(wait=False)
 
     def chegaram(espera: bool = False) -> dict[str, Any] | None:
-        prontas = [f for f in pedidas if espera or f.done()]
-        respostas = [f.result() for f in prontas if f.exception() is None]
-        return juiz.juntar_os_nomes(respostas) if respostas else None
+        return todos.result() if espera or todos.done() else None
+
+    def soltar() -> None:
+        """A página volta sem eles: o pedido seguinte dela pergunta na hora, em vez de esperar por esta cópia, que a nuvem para quando a página sai."""
+        if com_a_vez and not todos.done():
+            guarda.soltar("nomes_da_coisa", com_a_vez)
+    chegaram.prontos, chegaram.soltar = todos.done, soltar      # se já se sabe, também quando o modelo não disse nenhum
     return chegaram
 
 
