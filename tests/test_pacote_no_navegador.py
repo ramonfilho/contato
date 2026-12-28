@@ -447,7 +447,8 @@ def test_complete_o_pedido_que_cai_no_envio_volta_uma_vez_com_o_texto_mais_novo(
     compra = casa.fonte.abrir_pedido(dono, "saude", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
     p.abrir(f"/completar?processo={compra}")
     p.pg.fill("[name=endereco]", "Rua das Compras, 100, Centro")
-    p.pg.eval_on_selector("[name=dotacao][value=registro]", "r => { r.checked = true; ['input', 'change'].forEach(q => r.dispatchEvent(new Event(q, { bubbles: true }))); }")      # à vista ou recolhida
+    p.pg.evaluate("() => { const r = document.querySelector('[name=dotacao][value=registro]'); r.checked = true; ['input', 'change'].forEach(q => r.dispatchEvent(new Event(q, { bubbles: true }))); }")
+    # acha e marca num passo só, à vista ou recolhida: a sugestão do modelo troca o bloco assim que chega, e em dois passos o teste marcava o botão que já tinha saído da página
     with p.pg.expect_response(lambda r: "acao=rascunho" in (r.request.post_data or ""), timeout=20_000):
         p.pg.fill("#motivo", antes)
     p.pg.fill("#motivo", novo)
