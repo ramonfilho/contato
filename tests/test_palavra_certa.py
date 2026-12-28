@@ -6,6 +6,7 @@ import pytest
 from contato import db, palavra_certa, parecidas_na_busca, tela_do_piloto as tela
 from contato import tela_compras_parecidas as parecidas
 from contato.lambdas import compras_banco
+from tests.test_documentos_da_compra import como_compras_app  # noqa: F401 - a fixture do papel restrito da nuvem
 from tests.test_parecidas_na_busca import CASCATA
 
 TITULOS = ("Aquisição de postes de concreto", "Posto de saúde", "Aquisição de cadeira de rodas", "Câmera de vigilância", "Câmeras e gravadores", "Transporte por ônibus escolar", "Pavimentação com asfalto",
@@ -20,18 +21,28 @@ CERTAS = ("poste de concreto", "posto de saude", "câmeras", "cadeiras de rodas"
 
 
 @pytest.fixture
-def com_palavras(banco_url):
-    con = db.conectar("compras", banco_url, pasta_migracoes=compras_banco.PASTA)
+def con(banco_url):
+    c = db.conectar("compras", banco_url, pasta_migracoes=compras_banco.PASTA)
+    yield c
+    c.close()
+
+
+@pytest.fixture
+def com_palavras(con):
     for n, titulo in enumerate(TITULOS, 1):
         con.execute("INSERT INTO compra_publicada_do_orgao (chave_origem, cnpj_orgao, ano_da_compra, objeto, origem, lido_em, atualizado_em) VALUES (%s, '18715508000131', 2026, %s, 'contagem', now(), now())", (f"18715508000131-1-{n:06}/2026", titulo))
     for nome in ITENS:
         con.execute("INSERT INTO nome_do_item_no_catalogo (nome, origem, busca) VALUES (%s, '', to_tsvector('portuguese', normaliza_busca(%s)))", (nome, nome))
-    yield con
-    con.close()
+    return con
 
 
 def test_vinte_palavras_com_erro_saem_certas(com_palavras):
     assert {errada: palavra_certa.corrigir(com_palavras, errada)["texto"] for errada in COM_ERRO} == COM_ERRO and len(COM_ERRO) == 20
+
+
+def test_com_o_usuario_do_ar_a_palavra_tambem_sai_certa(com_palavras, request):
+    request.getfixturevalue("como_compras_app")
+    assert palavra_certa.corrigir(com_palavras, "posted de concreto") == {"texto": "poste de concreto", "trocas": {"posted": "poste"}}
 
 
 def test_vinte_palavras_certas_saem_como_entraram(com_palavras, monkeypatch):
