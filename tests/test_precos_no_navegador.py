@@ -139,20 +139,23 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     bola, antes = _dentro(dela, ITENS[0][0]), _total(dela)
     bola.get_by_text("Tirar da conta").first.click()
     bola.locator("form:visible input[name=texto]").fill("O produto é de outro tamanho.")
-    bola.get_by_role("button", name="Tirar", exact=True).click()
-    pg.wait_for_url(re.compile("feito=tirou"))
+    # A página chega com feito= no endereço, e o aviso dela o tira, para não voltar no recarregar. Quem só olha o endereço depois do clique pode chegar tarde, e esperava 12 segundos à toa
+    # numa máquina lenta (28/12/2026). Por isso a espera começa antes do clique, em todo este arquivo
+    with pg.expect_navigation(url=re.compile("feito=tirou")):
+        bola.get_by_role("button", name="Tirar", exact=True).click()
     bola = _dentro(dela, ITENS[0][0])
     assert _aberto(bola) and _a_vista(dela, bola)
     if not bola.get_by_text("O produto é de outro tamanho.").is_visible():
         bola.locator(".mais-precos > summary", has_text="fora da conta").click()
-    bola.locator("tr", has_text="O produto é de outro tamanho.").get_by_role("button", name="Pôr na conta").click()
-    pg.wait_for_url(re.compile("feito=pos"))
+    with pg.expect_navigation(url=re.compile("feito=pos")):
+        bola.locator("tr", has_text="O produto é de outro tamanho.").get_by_role("button", name="Pôr na conta").click()
     assert _total(dela) == antes
     # 3. a justificativa já escrita resolve os que têm um ou dois preços
     while (sobra := pg.locator("details.item-preco[data-atencao]", has_text="Falta justificar")).count():
         numero = sobra.first.get_attribute("id")
-        _abre(dela, sobra.first.locator("span.nome").inner_text()).get_by_role("button", name="Usar esta justificativa").click()
-        pg.wait_for_url(re.compile(f"feito=justificou#{numero}"))
+        usar = _abre(dela, sobra.first.locator("span.nome").inner_text()).get_by_role("button", name="Usar esta justificativa")
+        with pg.expect_navigation(url=re.compile(f"feito=justificou#{numero}")):
+            usar.click()
         feito = pg.locator(f"#{numero}", has_text="Com justificativa")
         feito.wait_for()
         assert _a_vista(dela, feito)
@@ -176,8 +179,8 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     lista.locator("input[name=empresa]").fill("Esportes Contagem Ltda")
     lista.locator("input[name=cnpj]").fill("11.222.333/0001-81")
     lista.locator("input[name=dia]").press_sequentially(HOJE.strftime("%d%m%Y"))
-    lista.get_by_role("button", name="Pôr na lista").click()
-    pg.wait_for_url(re.compile("feito=consultou"))
+    with pg.expect_navigation(url=re.compile("feito=consultou")):
+        lista.get_by_role("button", name="Pôr na lista").click()
     sem = _dentro(dela, SEM_PRECO)
     sem.get_by_text("Não respondeu").wait_for()
     sem.get_by_role("link", name="Anotar a resposta").click()
@@ -214,8 +217,8 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     assert forma.locator("input[name=valor]").input_value() == "1.250,00"
     dia.fill(certo_)
     site.perde = 1
-    forma.get_by_role("button", name="Anotar a resposta").click()
-    pg.wait_for_url(re.compile("feito=cotou"))
+    with pg.expect_navigation(url=re.compile("feito=cotou")):
+        forma.get_by_role("button", name="Anotar a resposta").click()
     sem = _dentro(dela, SEM_PRECO)
     assert site.perdidos == [200] and sem.locator("[value=desfez_a_cotacao]").count() == 1
     avisados = [d for d in defeitos if "Failed to load resource" in d]      # o navegador escreve no console a recusa e a queda, que este teste provocou
@@ -224,8 +227,8 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     assert "R$ 1.250,00" in sem.inner_text() and "Respondeu" in sem.inner_text()
     baixa = dela.ctx.request.get(sem.get_by_role("link", name="proposta.pdf").evaluate("a => a.href"))
     assert baixa.body() == PROPOSTA
-    sem.get_by_role("button", name="Usar esta justificativa").click()
-    pg.wait_for_url(re.compile("feito=justificou"))
+    with pg.expect_navigation(url=re.compile("feito=justificou")):
+        sem.get_by_role("button", name="Usar esta justificativa").click()
     # 7. a tabela para o processo, copiada e em planilha
     dela.clica("Tabela para o processo", vai="tabela=1")
     dela.confere("tabela para o processo")
@@ -304,8 +307,8 @@ def test_a_espera_anda_sozinha_e_o_servico_de_um_contrato_so_vai_as_empresas(nav
     forma.locator("input[name=dia]").press_sequentially(HOJE.strftime("%d%m%Y"))
     forma.locator("input[type=file]").set_input_files({"name": "proposta.pdf", "mimeType": "application/pdf", "buffer": PROPOSTA + b"0" * (4_000_000 - len(PROPOSTA))})
     forma.locator("[data-nome]", has_text="proposta.pdf (4,0 MB)").wait_for()
-    forma.get_by_role("button", name="Anotar a resposta").click()
-    pg.wait_for_url(re.compile("feito=cotou"))
+    with pg.expect_navigation(url=re.compile("feito=cotou")):
+        forma.get_by_role("button", name="Anotar a resposta").click()
     servico = _dentro(dela, "Manutenção dos elevadores")
     servico.get_by_text("1 resposta de empresa").wait_for()
     baixa = dela.ctx.request.get(servico.get_by_role("link", name="proposta.pdf").evaluate("a => a.href"))
@@ -374,11 +377,14 @@ def test_com_50_itens_a_lista_abre_na_hora_e_cada_preco_entra_sem_tirar_a_pessoa
     assert defeitos == [], "\n".join(defeitos)
 
 
-# de cada quadro, depois de pintado: o que está debaixo do mouse, a altura dele na janela, se o item aberto ficou vazio e onde começa a frase da contagem
-CADA_QUADRO = """([x, y]) => { window.vistos = []; const canal = new MessageChannel(); canal.port1.onmessage = () => {
+# de cada quadro, depois de pintado: o que está debaixo do mouse, a altura dele na janela, se o item aberto ficou vazio e onde começa a frase da contagem. O que a página deixou marcado
+# para o próximo quadro ela ainda acerta antes de pintar, e essa hora, que ninguém vê, não conta: na nuvem a medida caiu nela em 27/12/2026
+CADA_QUADRO = """([x, y]) => { window.vistos = []; const canal = new MessageChannel(), quadro = requestAnimationFrame.bind(window); let marcados = 0;
+  window.requestAnimationFrame = f => { marcados += 1; return quadro(t => { marcados -= 1; f(t); }); };
+  canal.port1.onmessage = () => {
   const e = document.elementFromPoint(x, y), dele = e && e.closest('.item-preco, button'), aberto = document.querySelector('.item-preco[open] .dentro-do-item'), conta = document.querySelector('[data-muda=conta]');
-  vistos.push([dele && (dele.id || dele.textContent.trim()), dele && dele.getBoundingClientRect().top, !!aberto && !aberto.textContent.trim(), conta && conta.getBoundingClientRect().left]);
-  requestAnimationFrame(() => canal.port2.postMessage(0)); }; canal.port2.postMessage(0); }"""
+  if (!marcados) vistos.push([dele && (dele.id || dele.textContent.trim()), dele && dele.getBoundingClientRect().top, !!aberto && !aberto.textContent.trim(), conta && conta.getBoundingClientRect().left]);
+  quadro(() => canal.port2.postMessage(0)); }; canal.port2.postMessage(0); }"""
 
 
 @pytest.mark.parametrize("onde", ["outro item", "o botão de enviar"])

@@ -107,3 +107,18 @@ def test_a_consulta_do_item_tem_limite_de_tempo_no_banco_e_ele_nao_fica_na_conex
     monkeypatch.setattr(encaixe_no_catalogo, "encaixar", lambda c, t: vistos.append(c.execute("SHOW statement_timeout").fetchone()[0]) or {})
     compras_banco.executar(con, "pedido.encaixar", {"textos": ["papel"]})
     assert vistos == ["7500ms"] and con.execute("SHOW statement_timeout").fetchone()[0] == "0"
+
+
+def test_os_candidatos_do_modelo_saem_so_para_leitura_e_com_o_mesmo_limite_de_tempo(con, monkeypatch):
+    vistos = []
+    monkeypatch.setattr(encaixe_no_catalogo, "para_o_modelo", lambda c, t, n: vistos.append(
+        (c.execute("SHOW statement_timeout").fetchone()[0], c.execute("SHOW transaction_read_only").fetchone()[0], t, n)) or [])
+    assert compras_banco.executar(con, "pedido.candidatos", {"texto": " papel ", "nomes": ["papel sulfite "]}) == {"itens": []}
+    assert vistos == [("7500ms", "on", "papel", [])]      # a primeira escolha não espera pelos nomes do modelo barato
+
+
+@pytest.mark.parametrize("argumentos", [{"texto": "papel"}, {"texto": "", "nomes": []}, {"texto": "papel", "nomes": ["x" * 81]}, {"texto": "papel", "nomes": ["a"] * 9},
+                                        {"texto": "papel", "nomes": [], "outro": 1}])
+def test_os_candidatos_recusam_entrada_fora_da_forma(con, argumentos):
+    with pytest.raises(compras_banco.EventoInvalido):
+        compras_banco.executar(con, "pedido.candidatos", argumentos)

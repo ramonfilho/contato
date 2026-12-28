@@ -51,7 +51,8 @@ def _limpo(saida) -> None:
 def test_as_excecoes_sao_so_as_combinadas():
     assert set(FORA) == {"leitura_de_imagem.paginas_pendentes", "exigencias.textos"} and all(FORA.values())
     assert {op: set(c) for op, c in CAMPOS_FORA.items()} == {
-        "compras_para_escolher.pedido": {"texto", "texto_buscado"}, "pedido.encaixar": {"texto", "descricao"}, "catalogo.buscar": {"descricao"},
+        "compras_para_escolher.pedido": {"texto", "texto_buscado"}, "pedido.encaixar": {"texto", "descricao"}, "pedido.candidatos": {"descricao"}, "pedido.medidas": {"descricao"},
+        "catalogo.buscar": {"descricao"},
         "busca.buscar": {"termo"}}
     assert set(FORA).union(CAMPOS_FORA) <= set(compras_banco.OPERACOES)
     assert CODIGOS.isdisjoint({"texto", "titulo", "objeto", "trecho", "nome", "motivo", "orgao", "fornecedor", "credor", "linha", "comeco", "erro"})

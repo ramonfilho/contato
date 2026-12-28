@@ -20,7 +20,7 @@ from contato import (
     regras_do_edital,
     requisicao_da_compra,
 )
-from tests.test_compra_em_andamento import SENHA, abrir, andar, banco, certo, chamar, escolher, escrever, ponto, quem  # noqa: F401
+from tests.test_compra_em_andamento import SENHA, abrir, andar, ate, banco, certo, chamar, escolher, escrever, ponto, quem  # noqa: F401
 from tests.test_compras_piloto import piloto  # noqa: F401
 
 HOJE = liberacoes_da_compra.hoje
@@ -408,3 +408,33 @@ def test_a_dotacao_do_pedido_entra_na_previsao_e_o_que_ninguem_confirmou_sai_mar
     so_no_contrato = {"registro_de_precos": True, "texto": "A dotação fica para o contrato.", "confirmado": True}
     previsao = requisicao_da_compra.partes(_para_a_previsao(dotacao=so_no_contrato), [], [{"texto": "A vigência é de 12 meses."}])[-1]
     assert "a dotação fica para o contrato (decreto 846/2023, artigo 18)" in previsao["texto"] and "FALTA" not in previsao["texto"] and len(previsao["quadros"]) == 1
+
+
+def test_o_nome_que_a_aprovacao_gravou_nao_vira_o_responsavel_da_requisicao(quem):
+    """A compra aberta pelo setor de compras não tem responsável da secretaria, e a requisição tem de dizer isso. A aprovação do estudo, dos preços e do termo grava em cada etapa o nome
+    de quem enviou, para o documento aprovado não mudar, e esse nome não é o que a requisição pede."""
+    central = quem["central"]
+    compra = abrir(central, "saude")
+    ate(central, central, compra, "requisicao")
+    lida = certo("compra.ler", usuario_id=central, processo_id=compra)
+    do_termo = lida["campos"]["termo-de-referencia"]["responsavel"]
+
+    def texto():
+        partes = certo("documento.ler", usuario_id=central, processo_id=compra, tipo="requisicao")["partes"]
+        return " ".join(p["texto"] or "" for p in partes)
+    assert do_termo and "Responsável: [FALTA: o responsável na secretaria]" in texto() and f"Responsável: {do_termo}" not in texto()
+    certo("compra.anotar", usuario_id=central, processo_id=compra, etapa="requisicao", campos={"responsavel": "Rosa da Saúde"})
+    assert "Responsável: Rosa da Saúde" in texto()
+
+
+def test_a_ultima_etapa_recebe_responsavel_e_prazo_ate_os_numeros_serem_gravados(quem):
+    central = quem["central"]
+    compra = abrir(quem["saude"])
+    ate(quem["saude"], central, compra, "pronto")
+    anotar = lambda **campos: certo("compra.anotar", usuario_id=central, processo_id=compra, etapa="pronto", campos=campos)  # noqa: E731
+    assert ponto(central, compra)["momento"] == "numeros"
+    assert sorted(anotar(responsavel="Carla", prazo="2027-02-01")["mudaram"]) == ["prazo", "responsavel"]
+    assert "já acabou" in certo("compra.anotar", usuario_id=central, processo_id=compra, etapa="edital", campos={"prazo": "2027-02-01"})["recusado"]
+    certo("compra.deixar_pronta", usuario_id=central, processo_id=compra, campos=NUMEROS)
+    assert ponto(central, compra)["momento"] == "pronto"
+    assert "já acabou" in anotar(responsavel="Outra")["recusado"] and "já acabou" in anotar(prazo="2027-03-01")["recusado"]

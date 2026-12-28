@@ -21,7 +21,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from contato import acesso_do_piloto, db, etapas_da_compra, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras
+from contato import acesso_do_piloto, avisos_da_compra, db, etapas_da_compra, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras
 from contato.passado_das_compras import chave_da_via, mapa_dos_acentos
 from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
 
@@ -513,11 +513,13 @@ def _gravar(a: db.Conexao, usuario_id: int, processo_id: int, assunto: str, item
                                                                     json.dumps(opcoes, ensure_ascii=False, default=float), origem[:500], pelo_modelo, confirmado, usuario_id, db.agora_iso()))
 
 
-def perguntas_do_preco(gravadas: list[dict[str, Any]], criado_em: str = "") -> dict[str, Any]:
+def perguntas_do_preco(gravadas: list[dict[str, Any]], criado_em: str) -> dict[str, Any]:
     """{"prontas": se não há mais o que esperar, "perguntas": de 0 a 3, no formato de medidas_do_preco.perguntas, "vistas": se a pessoa já respondeu ou seguiu com elas na tela}.
-    A compra simples não tem nenhuma. A espera acaba ESPERA_DA_PESQUISA segundos depois de o pedido abrir, e a pesquisa que chega mais tarde entra quando a página abrir de novo."""
+    A compra simples não tem nenhuma. A espera acaba ESPERA_DA_PESQUISA segundos depois de o pedido abrir, e a pesquisa que chega mais tarde entra quando a página abrir de novo.
+    O pedido sem data não tem de onde contar, e não segura a página."""
     dita = next((g for g in gravadas if g["assunto"] == "objeto"), None)
-    passou = bool(criado_em) and (datetime.fromisoformat(db.agora_iso()) - datetime.fromisoformat(criado_em)).total_seconds() > ESPERA_DA_PESQUISA
+    abriu = avisos_da_compra.instante(criado_em)
+    passou = abriu is None or (datetime.fromisoformat(db.agora_iso()) - abriu).total_seconds() > ESPERA_DA_PESQUISA
     return {"prontas": dita is not None or passou, "perguntas": medidas_do_preco.perguntas(dita["valor"]) if dita else [], "vistas": bool(dita and dita["confirmado"])}
 
 

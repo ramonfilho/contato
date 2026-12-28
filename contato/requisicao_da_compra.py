@@ -76,8 +76,10 @@ def _codigos_da_dotacao(partes_: Sequence[Mapping[str, Any]]) -> list[str]:
 
 
 def _responsavel(compra: Mapping[str, Any]) -> str:
-    campos = compra["campos"]
-    nome = next((campos[e]["responsavel"] for e in ORDEM_DOS_CAMPOS if campos.get(e, {}).get("responsavel")), "")
+    """O nome que uma pessoa escreveu na página da compra ou, sem ele, quem abriu a compra pela secretaria. O nome que a aprovação de outro documento gravou não conta: ele é de quem
+    enviou aquele documento, e na compra aberta pelo setor de compras esconderia que falta o responsável da secretaria."""
+    campos, pela_aprovacao = compra["campos"], compra.get("nome_pela_aprovacao", ())
+    nome = next((campos[e]["responsavel"] for e in ORDEM_DOS_CAMPOS if e not in pela_aprovacao and campos.get(e, {}).get("responsavel")), "")
     return nome or ("" if compra["processo"]["aberta_pelo_central"] else compra["processo"].get("aberta_por") or "")
 
 

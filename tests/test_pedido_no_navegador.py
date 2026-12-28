@@ -13,25 +13,41 @@ from urllib.parse import parse_qs
 
 import pytest
 
+from contato import escolha_do_item
+from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do Chromium
-from tests.test_telas_sem_corte_no_navegador import CHAVE, Telas, con  # noqa: F401 - as fixtures das telas
+from tests.test_telas_sem_corte_no_navegador import (  # noqa: F401 - as fixtures das telas
+    CHAVE,
+    CURTA,
+    LONGA,
+    Telas,
+    con,
+)
 
 playwright = pytest.importorskip("playwright.sync_api")
 
 
 class Pedido(Telas):
-    """`regra(q)` diz o que fazer com a consulta de cada linha: "responde", "segura" (fica em `presas`) ou "cai" (503)."""
+    """`regra(q)` diz o que fazer com a consulta de cada linha: "responde", "segura" (fica em `presas`) ou "cai" (503). A escolha do modelo, que a página pede junto, fica em `escolhas`
+    pelo texto, e com `segura_a_escolha` ela só chega em soltar_as_escolhas. `falha_da_escolha` diz como ela falta: "vazia" (o modelo não respondeu), "cai" ou "demora"."""
 
     def __init__(self, navegador, con):  # noqa: F811
         super().__init__(navegador, con, "saude", (1366, 768))
         self.regra, self.presas, self.consultas, self.juntas, self.mais_juntas, self.erros = lambda q: "responde", [], [], 0, 0, []
-        self.pg.on("pageerror", lambda e: self.erros.append(str(e)))
+        self.escolhas, self.segura_a_escolha, self.escolhas_presas, self.falha_da_escolha = [], False, [], ""
+        # o motor do Chrome avisa quando a página seguinte corta a troca com movimento, e nada se perde (tests/test_espera_no_navegador.py)
+        self.pg.on("pageerror", lambda e: self.erros.append(str(e)) if "Transition was skipped" not in str(e) else None)
         self.abrir("/pedido")
 
     def _responder(self, rota):
         campos = {k: v[0] for k, v in parse_qs(rota.request.post_data or "").items()}
+        if campos.get("acao") == "escolher":
+            self.escolhas.append(campos["t"])
+            if self.falha_da_escolha:
+                return {"vazia": lambda: rota.fulfill(status=204, body=""), "cai": rota.abort, "demora": lambda: None}[self.falha_da_escolha]()
+            return self.escolhas_presas.append(rota) if self.segura_a_escolha else super()._responder(rota)
         if campos.get("acao") != "linha":
             if campos and rota.request.method == "POST":
                 self.enviado = campos
@@ -53,6 +69,14 @@ class Pedido(Telas):
     def soltar(self):
         self.juntas -= 1
         super()._responder(self.presas.pop(0))
+
+    def soltar_as_escolhas(self):
+        while self.escolhas_presas:
+            super()._responder(self.escolhas_presas.pop(0))
+
+    def escolher_na_lista(self, n, qual):
+        self.na_tela(n).click()
+        self.pg.locator(f"#i_{n}-opcoes li").nth(qual).click()
 
     def escrever(self, n, texto, quantidade="2"):
         self.pg.fill(f"#t_{n}", texto)
@@ -231,7 +255,213 @@ def test_a_linha_que_espera_para_refazer_solta_a_vaga_e_volta_quando_a_internet_
         playwright.expect(t.na_tela(n)).to_be_visible()
 
 
-def test_a_troca_so_acontece_no_procurar_e_o_texto_novo_larga_a_troca_velha(tela_do_pedido, con):  # noqa: F811
+@pytest.fixture
+def modelo_de_mentira(monkeypatch):
+    """O modelo escolhe a BOLA FUTSAL (material:1) para "bola 4" e o filtro (material:2) para os outros textos, com as duas opções à vista. O resto do caminho é o do ar."""
+    itens = [{"tipo": "material", "codigo": 1, "descricao": CURTA}, {"tipo": "material", "codigo": 2, "descricao": "BOLA FUTSAL " + LONGA}]
+
+    def escolher(texto, *_, **__):
+        em_ordem = itens if "4" in texto else itens[::-1]
+        return {"itens": em_ordem, "a_vista": em_ordem, "por": "escolha", "custo": 0.005}
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "parametro")
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave")
+    monkeypatch.setattr(escolha_do_item, "escolher", escolher)
+
+
+def test_a_escolha_do_modelo_chega_depois_da_sugestao_e_a_troca_da_pessoa_fica(tela_do_pedido, con, modelo_de_mentira):  # noqa: F811
+    """A linha que recebe a escolha (27/12/2026): a sugestão da busca fica na tela enquanto o modelo pensa, a escolha dele entra no lugar dela, e nada troca o que a pessoa escolheu."""
+    t = tela_do_pedido
+    t.segura_a_escolha = True
+    t.escrever(1, "bola futsal")
+    t.escrever(2, "bola 4")
+    t.pg.click("h1")
+    for n in (1, 2):
+        playwright.expect(t.item(n)).to_have_value("material:1")                         # a sugestão já está na linha, e o modelo ainda pensa
+    assert sorted(t.escolhas) == ["bola 4", "bola futsal"]
+    t.escolher_na_lista(2, 1)                                                            # na linha 2 a pessoa troca antes de o modelo responder
+    t.pg.click("h1")
+    t.soltar_as_escolhas()
+    playwright.expect(t.item(1)).to_have_value("material:2")                             # na linha 1 ninguém mexeu, e a escolha do modelo entra
+    playwright.expect(t.linha(1, "[data-a-vista] input:checked")).to_have_value("material:2")
+    assert t.item(2).input_value() == "material:2" and not t.linha(2, "[data-a-vista]").count()      # para "bola 4" o modelo disse material:1
+    t.linha(1, "[data-a-vista] label").nth(1).click()                                    # com a escolha na tela, a pessoa fica com a outra opção à vista
+    playwright.expect(t.item(1)).to_have_value("material:1")
+    playwright.expect(t.linha(1, "[data-trocou]")).to_have_text(visual.ITEM_TROCADO)
+    t.segura_a_escolha = True
+    t.pg.fill("#n_1", "7")
+    t.escrever(3, "Bolas  FUTSAL")                                                       # o mesmo texto da linha 1 já abre com o item escolhido, sem esperar o modelo
+    t.pg.click("h1")
+    playwright.expect(t.item(3)).to_have_value("material:2")
+    t.soltar_as_escolhas()
+    assert t.escolhas.count("bola futsal") == t.escolhas.count("bola 4") == 1            # a linha trocada não pergunta de novo
+    t.pg.click("button[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con) == [(1, "bola futsal"), (2, "bola 4"), (2, "Bolas FUTSAL")]
+
+
+@pytest.fixture
+def modelo_que_acha_outro(monkeypatch, con):  # noqa: F811
+    """O modelo põe a BOLA FUTSAL na frente e, em segundo, um item que a busca não traz (material:3). A resposta dele não fica guardada, e a consulta seguinte volta sem esse item."""
+    con.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) "
+                "SELECT tipo, 3, 'GRAMPEADOR DE MESA', grupo_codigo, grupo_nome, situacao, incluido_em FROM item_do_catalogo_federal WHERE tipo = 'material' AND codigo = 1")
+    itens = [{"tipo": "material", "codigo": 1, "descricao": CURTA}, {"tipo": "material", "codigo": 3, "descricao": "GRAMPEADOR DE MESA"}]
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "parametro")
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave")
+    monkeypatch.setattr(escolha_do_item, "escolher", lambda texto, *_, **__: {"itens": itens, "a_vista": itens, "por": "direto", "custo": 0.005})
+
+
+def _escolhe_o_que_so_o_modelo_achou(t):
+    t.escrever(1, "bola 4")
+    t.pg.click("h1")
+    t.linha(1, "[data-a-vista] label").nth(1).click()
+    playwright.expect(t.item(1)).to_have_value("material:3")
+
+
+def test_a_escolha_dela_vence_quando_a_linha_e_consultada_de_novo(tela_do_pedido, con, modelo_que_acha_outro):  # noqa: F811
+    """27/12/2026: a troca se perdia quando a linha era consultada de novo, se o item tinha vindo só do modelo."""
+    t = tela_do_pedido
+    _escolhe_o_que_so_o_modelo_achou(t)
+    t.escrever(2, "filtro desidratador")                                                 # outra linha é consultada, e o modelo responde a ela
+    t.pg.click("h1")
+    playwright.expect(t.linha(2, "[data-a-vista]")).to_be_visible()
+    assert t.item(1).input_value() == "material:3"
+    t.procurar(1, "zzzqqq")                                                              # procurou outro nome e não achou: o item de antes continua
+    playwright.expect(t.linha(1, "[data-recado]")).to_have_text(visual.TROCA_SEM_ITEM.format("zzzqqq"))
+    assert t.item(1).input_value() == "material:3"
+    for texto, valor in (("bola 5", "material:3"), ("bola 4", "material:3")):            # o que ela escolheu fica no texto novo e no de antes, e só o clique dela troca
+        t.pg.fill("#t_1", texto)
+        t.pg.click("h1")
+        playwright.expect(t.pg.locator("[name=a_1]")).to_have_value(texto)
+        playwright.expect(t.item(1)).to_have_value(valor)
+    perguntas = len(t.escolhas)
+    for volta in (lambda: t.abrir("/pedido"), t.pg.reload):                              # ela sai, volta à página, e recarrega
+        volta()
+        playwright.expect(t.item(1)).to_have_value("material:3")
+        playwright.expect(t.na_tela(2)).to_be_visible()
+        assert t.pg.input_value("#t_1") == "bola 4"
+    assert len(t.escolhas) == perguntas                                                  # a linha que já tem item não paga o modelo de novo
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con)[0] == (3, "bola 4")
+
+
+def test_a_pagina_que_volta_com_erro_e_a_linha_sem_resposta_mostram_a_escolha_dela(tela_do_pedido, con, modelo_que_acha_outro):  # noqa: F811
+    t = tela_do_pedido
+    _escolhe_o_que_so_o_modelo_achou(t)
+    t.pg.fill("#n_1", "1,2,3")                                                           # passa na página, o servidor recusa, e ela volta com erro
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.get_by_text("quantidade maior que zero. Confira a linha 1.")).to_be_visible()
+    playwright.expect(t.item(1)).to_have_value("material:3")
+    t.pg.fill("#n_1", "2")
+    t.regra = lambda q: "cai"                                                            # ela volta à página e a consulta da linha não responde
+    t.abrir("/pedido")
+    playwright.expect(t.linha(1, "[data-item]")).to_have_text(f"Linha 1: {visual.LINHA_SEM_RESPOSTA}", timeout=8000)
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.get_by_text("Confira a linha 1 e clique em Abrir pedido.")).to_be_visible()
+    playwright.expect(t.item(1)).to_have_value("material:3")
+    assert _gravados(con) == []
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con) == [(3, "bola 4")]
+
+
+def test_a_resposta_que_chega_depois_nao_troca_o_que_ela_escolheu(tela_do_pedido, con, modelo_de_mentira):  # noqa: F811
+    """O modelo prefere o filtro (material:2) para estes textos. Em cada linha ela faz uma coisa antes de ele responder."""
+    t = tela_do_pedido
+    t.segura_a_escolha = True
+    for n, texto in enumerate(("bola a", "bola b", "bola c", "bola d"), 1):
+        t.escrever(n, texto)
+    t.pg.click("h1")
+    for n in range(1, 5):
+        playwright.expect(t.item(n)).to_have_value("material:1")
+    t.escolher_na_lista(1, 0)                                                            # confirma o item que já estava
+    t.linha(2, "summary").click()
+    t.pg.fill("#p_2", "filtro desidratador")                                             # escreve outro nome e ainda não procura
+    t.procurar(3, "zzzqqq")                                                              # procura e não acha
+    playwright.expect(t.linha(3, "[data-recado]")).to_have_text(visual.TROCA_SEM_ITEM.format("zzzqqq"))
+    t.pg.click("h1")
+    t.soltar_as_escolhas()
+    playwright.expect(t.item(4)).to_have_value("material:2")                             # na linha 4 ela não mexeu, e a escolha do modelo entra
+    assert [t.item(n).input_value() for n in (1, 2, 3)] == ["material:1"] * 3 and t.pg.input_value("#p_2") == "filtro desidratador"
+
+
+@pytest.mark.parametrize("volta", ["responde", "cai"])
+def test_quem_escolhe_na_lista_enquanto_a_procura_corre_fica_com_o_que_escolheu(tela_do_pedido, con, volta):  # noqa: F811
+    t = tela_do_pedido
+    t.escrever(1, "filtro desidratador")
+    playwright.expect(t.item(1)).to_have_value("material:2")
+    t.regra = lambda q: "segura" if volta == "responde" else "cai"
+    t.procurar(1, "bola futsal")
+    if volta == "cai":
+        playwright.expect(t.linha(1, "[data-recado]")).to_have_text(visual.TROCA_SEM_RESPOSTA, timeout=8000)
+    t.escolher_na_lista(1, 0)                                                            # o item que já estava, de novo: é a última coisa que ela pediu
+    playwright.expect(t.linha(1, "[data-recado]")).to_have_text("")
+    t.regra = lambda q: "responde"
+    if volta == "responde":
+        t.soltar()
+    t.pg.evaluate("window.dispatchEvent(new Event('online'))")
+    t.pg.click("h1")
+    t.pg.wait_for_timeout(300)
+    assert t.item(1).input_value() == "material:2" and t.consultas.count("bola futsal") == (1 if volta == "responde" else 3)
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con) == [(2, "filtro desidratador")]
+
+
+def test_a_opcao_a_vista_acompanha_a_lista(tela_do_pedido, con, modelo_de_mentira):  # noqa: F811
+    """Com a marca parada na opção de antes, o clique nela não fazia nada, e a linha seguia com o item da lista."""
+    t = tela_do_pedido
+    t.escrever(1, "bola futsal")
+    t.pg.click("h1")
+    marcada = t.linha(1, "[data-a-vista] input:checked")
+    playwright.expect(marcada).to_have_value("material:2")
+    assert marcada.bounding_box()["width"] == marcada.bounding_box()["height"] == 20
+    t.escolher_na_lista(1, 1)
+    playwright.expect(marcada).to_have_value("material:1")
+    t.linha(1, "[data-a-vista] label").nth(0).click()
+    playwright.expect(t.item(1)).to_have_value("material:2")
+    t.escolher_na_lista(1, 2)                                                            # "Nenhum destes" desmarca as três
+    playwright.expect(marcada).to_have_count(0)
+
+
+@pytest.fixture
+def modelo_sem_a_voltagem(monkeypatch, con):  # noqa: F811
+    """O modelo escolhe o forno de 110 V e diz que falta a voltagem. O de 220 V e o bivolt só vieram do Catálogo, e a busca não os traz."""
+    fornos = [{"tipo": "material", "codigo": c, "descricao": f"FORNO MICROONDAS, CAPACIDADE: 32 L, VOLTAGEM: {v}"} for c, v in ((11, "110 V"), (13, "110 / 220 V"), (12, "220 V"))]
+    for f in fornos:
+        con.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) "
+                    "SELECT tipo, %s, %s, grupo_codigo, grupo_nome, situacao, incluido_em FROM item_do_catalogo_federal WHERE tipo = 'material' AND codigo = 1", (f["codigo"], f["descricao"]))
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "parametro")
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave")
+    monkeypatch.setattr(escolha_do_item, "escolher", lambda *_, **__: {"itens": fornos[:1], "a_vista": [], "medida": {"rotulo": "VOLTAGEM", "itens": fornos}, "por": "escolha", "custo": 0.005})
+
+
+def test_a_medida_que_falta_vira_pergunta_e_quem_nao_mexe_fica_com_a_sugestao(tela_do_pedido, con, modelo_sem_a_voltagem):  # noqa: F811
+    """28/12/2026: o modelo estava na dúvida entre 110 V e 220 V, e a linha não dizia nada."""
+    t = tela_do_pedido
+    t.escrever(1, "bola 4")
+    t.pg.click("h1")
+    marcada = t.linha(1, "[data-a-vista] input:checked")
+    playwright.expect(marcada).to_have_value("material:11")                              # a sugestão já vem marcada
+    assert t.linha(1, "[data-a-vista] legend").inner_text() == "Qual a voltagem?"
+    assert [x.strip() for x in t.linha(1, "[data-a-vista] label").all_inner_texts()] == ["110 V", "bivolt", "220 V"]
+    caixa = lambda onde: t.linha(1, onde).bounding_box()  # noqa: E731
+    assert [t.linha(1, "[data-a-vista] input").nth(n).bounding_box()["width"] for n in range(3)] == [20, 20, 20]      # a marca herdava a largura dos campos da tabela, e sumia
+    pergunta, celula = caixa("[data-a-vista]"), t.pg.locator("tr[data-linha='1'] [data-item]").bounding_box()
+    assert pergunta["x"] >= celula["x"] - 1 and pergunta["x"] + pergunta["width"] <= celula["x"] + celula["width"] + 1      # cabe na coluna
+    t.escrever(2, "Bolas 4")                                                             # o mesmo texto já abre com a pergunta, da resposta guardada
+    t.pg.click("h1")
+    playwright.expect(t.linha(2, "[data-a-vista] input:checked")).to_have_value("material:11")
+    t.linha(2, "[data-a-vista] label").nth(2).click()
+    playwright.expect(t.item(2)).to_have_value("material:12")
+    playwright.expect(t.linha(2, "[data-trocou]")).to_have_text(visual.ITEM_TROCADO)
+    assert t.item(1).input_value() == "material:11"
+    t.pg.click("button[value=abrir]")                                                    # ninguém respondeu na linha 1, e o pedido segue
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con) == [(11, "bola 4"), (12, "Bolas 4")]
+
+
+def test_a_troca_so_acontece_no_procurar_e_o_texto_novo_fica_com_a_troca_dela(tela_do_pedido, con):  # noqa: F811
     """Ramon, 26/12/2026: "eu tive que digitar o texto dentro da barra de trocar por outro item e clicar fora dela para [...] o valor ser atualizado"."""
     t = tela_do_pedido
     t.escrever(1, "filtro desidratador")
@@ -262,8 +492,9 @@ def test_a_troca_so_acontece_no_procurar_e_o_texto_novo_larga_a_troca_velha(tela
     playwright.expect(t.item(1)).to_have_value("material:1")
     t.pg.fill("#t_1", "filtro novo")
     t.pg.press("#t_1", "Tab")
-    playwright.expect(t.item(1)).to_have_value("material:2")
-    assert t.pg.locator("[name=b_1]").input_value() == "" and t.consultas[-1] == "filtro novo" and not t.linha(1, "[data-trocou]").is_visible()
+    playwright.expect(t.pg.locator("[name=a_1]")).to_have_value("bola 4")
+    playwright.expect(t.item(1)).to_have_value("material:1")                             # a troca que ela pediu continua no texto novo, e só o clique dela troca
+    playwright.expect(t.linha(1, "[data-sugestao-do-sistema]")).to_have_text(f"Linha 1: {visual.TEXTO_MUDOU}")
 
 
 def test_a_procura_que_nao_acha_diz_e_o_item_continua_e_a_que_nao_volta_vai_no_envio(tela_do_pedido, con):  # noqa: F811
@@ -550,6 +781,7 @@ def test_cada_atributo_da_pagina_tem_um_uso_so_no_tela_js():
     assert {a for a in procuras if procuras.count(a) > 1} == {
         "data-volta",        # a página que espera o sistema voltar: marca o envio que caiu e pergunta se já pode abrir
         "data-procurar",     # o botão Procurar da linha, no clique e na espera dele
+        "data-a-vista",      # as opções à vista, no clique em uma delas e na marca que acompanha a lista
         "data-em-lista",     # a lista que abre, na secretaria e no item da linha, que chega depois
         "data-frases",       # as frases da espera, na busca de outros órgãos e na das compras
         "data-lista",        # o formulário da lista que ainda não veio, na página aberta e na resposta
@@ -646,3 +878,138 @@ def test_com_mais_uma_linha_todas_sao_consultadas_e_gravadas(tela_do_pedido, con
     playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
     assert [tuple(l.values()) if isinstance(l, dict) else tuple(l) for l in con.execute("SELECT texto, unidade FROM item_do_pedido ORDER BY id").fetchall()] == [
         (f"bola futsal {n}", "caixa") for n in range(1, quantas + 1)]
+
+
+@pytest.mark.parametrize("como", ["a opção que não vinha", "o texto ganha um detalhe", "o texto muda e volta"])
+def test_o_item_que_ela_escolheu_so_troca_com_o_clique_dela(tela_do_pedido, con, modelo_de_mentira, como):  # noqa: F811
+    """A resposta que chega depois de a pessoa ter escolhido vira uma sugestão embaixo do item, com um botão. O item da linha só muda quando ela clica (Decisões 328 e 331)."""
+    t = tela_do_pedido
+    t.segura_a_escolha = True
+    t.escrever(1, "bola a")
+    playwright.expect(t.item(1)).to_have_value("material:1")
+    t.escolher_na_lista(1, 0)
+    if como != "a opção que não vinha":
+        t.escrever(1, "bola a azul")
+        t.pg.click("h1")
+        t.pg.wait_for_function("() => !document.querySelector('[data-pedido]').querySelector('[aria-busy=true]')")
+    if como == "o texto muda e volta":
+        t.escrever(1, "bola a")
+        t.pg.click("h1")
+    t.pg.wait_for_timeout(600)
+    t.soltar_as_escolhas()
+    sugestao = t.linha(1, "[data-sugestao-do-sistema]")
+    t.pg.wait_for_timeout(400)
+    assert t.item(1).input_value() == "material:1", "o item que ela escolheu foi trocado sem o clique dela"
+    if como == "o texto muda e volta":          # para este texto ela já tinha escolhido, e não há o que sugerir
+        return playwright.expect(sugestao).to_have_count(0)
+    playwright.expect(sugestao).to_be_visible()
+    sugestao.locator("button").click()
+    playwright.expect(t.item(1)).to_have_value("material:2")
+    playwright.expect(sugestao).to_have_count(0)
+
+
+def _confirma_e_muda_o_texto(t, novo, n=1, antes="bola a"):
+    """Ela fica com o item que a busca sugeriu (material:1), com um clique na lista, e depois muda o texto da linha."""
+    t.escrever(n, antes)
+    playwright.expect(t.item(n)).to_have_value("material:1")
+    t.escolher_na_lista(n, 0)
+    t.escrever(n, novo)
+    t.pg.click("h1")
+
+
+@pytest.mark.parametrize("falha", ["vazia", "cai", "demora"])
+def test_sem_resposta_do_modelo_a_linha_diz_que_o_texto_mudou_e_pede_para_conferir(tela_do_pedido, con, falha):  # noqa: F811
+    """28/12/2026: ela escolhia o item, mudava o texto, o modelo não respondia, e o item de antes seguia no pedido sem aviso nenhum."""
+    t, pedido_de_conferir = tela_do_pedido, f"Linha 1: {visual.TEXTO_MUDOU}"
+    aviso = t.linha(1, "[data-sugestao-do-sistema]")
+    t.falha_da_escolha = falha
+    t.escrever(2, "bola b")                                                              # nesta ela não mexe, e a falta da resposta não vira aviso
+    _confirma_e_muda_o_texto(t, "bola azul")
+    playwright.expect(aviso).to_have_text(pedido_de_conferir, timeout=7000)
+    assert t.item(1).input_value() == "material:1" and not aviso.locator("button").count() and not t.linha(2, "[data-sugestao-do-sistema]").count()
+    if falha == "vazia":
+        t.pg.reload()                                                                    # ela sai e volta sem ter conferido, e a linha continua pedindo
+        playwright.expect(aviso).to_have_text(pedido_de_conferir)
+        t.pg.fill("#n_1", "1,2,3")                                                       # o servidor recusa a quantidade, e a página volta com erro
+        t.pg.click("button.primary[value=abrir]")
+        playwright.expect(t.pg.get_by_text("quantidade maior que zero. Confira a linha 1.")).to_be_visible()
+        playwright.expect(aviso).to_have_text(pedido_de_conferir)
+        t.pg.fill("#n_1", "2")
+    t.escolher_na_lista(1, 0)                                                            # ela confere e fica com o mesmo item
+    playwright.expect(aviso).to_have_count(0)
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con) == [(1, "bola azul"), (1, "bola b")]
+
+
+def test_o_texto_que_ja_tem_resposta_guardada_tambem_vira_sugestao_e_a_que_e_igual_nao_diz_nada(tela_do_pedido, con, modelo_de_mentira):  # noqa: F811
+    """O modelo não é chamado de novo para o texto que já respondeu, e a página não pode tomar isso por falta de resposta."""
+    t = tela_do_pedido
+    aviso = t.linha(1, "[data-sugestao-do-sistema]")
+    t.escrever(2, "bola azul")
+    t.pg.click("h1")
+    playwright.expect(t.item(2)).to_have_value("material:2")                             # o modelo respondeu, e a resposta ficou guardada
+    _confirma_e_muda_o_texto(t, "bola azul", antes="bola 4")
+    playwright.expect(aviso).to_contain_text("Para este texto, o sistema sugere")
+    t.procurar(1, "zzzqqq")                                                              # a procura que não acha nada não leva a sugestão embora
+    playwright.expect(t.linha(1, "[data-recado]")).to_have_text(visual.TROCA_SEM_ITEM.format("zzzqqq"))
+    playwright.expect(aviso).to_contain_text("Para este texto, o sistema sugere")
+    t.escrever(1, "bola 4 azul")                                                         # para este o modelo diz o mesmo item que ela escolheu
+    t.pg.click("h1")
+    playwright.expect(t.pg.locator("[name=a_1]")).to_have_value("bola 4 azul")
+    t.pg.wait_for_timeout(500)
+    assert t.escolhas[-1] == "bola 4 azul" and t.item(1).input_value() == "material:1" and not aviso.count()
+    t.escrever(1, "bola azul")                                                           # de volta ao texto em que ela não escolheu, a sugestão volta
+    t.pg.click("h1")
+    aviso.locator("button").click()
+    playwright.expect(t.item(1)).to_have_value("material:2")
+    playwright.expect(aviso).to_have_count(0)
+
+
+def test_a_troca_pelo_nome_tambem_recebe_a_sugestao_do_texto_novo(tela_do_pedido, con, modelo_de_mentira):  # noqa: F811
+    """O item que veio de Procurar outro não é consultado de novo quando o texto muda, e a linha ficava muda."""
+    t = tela_do_pedido
+    t.escrever(1, "filtro desidratador")
+    playwright.expect(t.item(1)).to_have_value("material:2")
+    t.procurar(1, "bola 4")
+    playwright.expect(t.item(1)).to_have_value("material:1")
+    t.escrever(1, "filtro novo")
+    t.pg.click("h1")
+    aviso = t.linha(1, "[data-sugestao-do-sistema]")
+    playwright.expect(aviso).to_contain_text("Para este texto, o sistema sugere")
+    assert t.item(1).input_value() == "material:1" and t.pg.input_value("[name=b_1]") == "bola 4"
+    aviso.locator("button").click()
+    playwright.expect(t.item(1)).to_have_value("material:2")
+    assert t.pg.input_value("[name=b_1]") == ""
+
+
+def test_o_item_que_ela_nao_escolheu_nao_passa_para_o_texto_novo(tela_do_pedido, con):  # noqa: F811
+    """Na linha 1 ela só procurou outro nome e não achou. Na linha 2 ela escolheu e depois apagou o texto inteiro, e o item saiu da tela junto."""
+    t = tela_do_pedido
+    t.escrever(1, "bola a")
+    playwright.expect(t.item(1)).to_have_value("material:1")
+    t.procurar(1, "zzzqqq")
+    playwright.expect(t.linha(1, "[data-recado]")).to_have_text(visual.TROCA_SEM_ITEM.format("zzzqqq"))
+    _confirma_e_muda_o_texto(t, "", n=2, antes="bola b")
+    playwright.expect(t.linha(2, "[data-item]")).to_have_text("")
+    for n in (1, 2):
+        t.escrever(n, "filtro desidratador")
+        t.pg.click("h1")
+        playwright.expect(t.item(n)).to_have_value("material:2")
+        assert not t.linha(n, "[data-sugestao-do-sistema]").count()
+    t.escrever(2, "bola b")                                                              # o texto de antes traz de volta o que ela escolheu para ele
+    t.pg.click("h1")
+    playwright.expect(t.item(2)).to_have_value("material:1")
+
+
+def test_o_que_ela_escolheu_antes_de_a_pagina_voltar_com_erro_continua_dela(tela_do_pedido, con):  # noqa: F811
+    t = tela_do_pedido
+    t.escrever(1, "bola a", quantidade="1,2,3")
+    playwright.expect(t.item(1)).to_have_value("material:1")
+    t.escolher_na_lista(1, 0)
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.get_by_text("quantidade maior que zero. Confira a linha 1.")).to_be_visible()
+    t.escrever(1, "filtro desidratador")
+    t.pg.click("h1")
+    playwright.expect(t.linha(1, "[data-sugestao-do-sistema]")).to_have_text(f"Linha 1: {visual.TEXTO_MUDOU}")
+    assert t.item(1).input_value() == "material:1"

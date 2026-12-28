@@ -298,14 +298,41 @@ def test_o_responsavel_o_prazo_e_o_numero_do_sei_ficam_guardados(quem):
         assert "recusado" in anotar("estudo-tecnico", **ruim)
 
 
+def test_documento_aprovado_e_etapa_que_acabou_nao_trocam_o_responsavel_nem_por_envio_direto(quem):
+    compra = abrir(quem["saude"])
+    anotar = lambda pessoa, etapa, **campos: certo("compra.anotar", usuario_id=quem[pessoa], processo_id=compra, etapa=etapa, campos=campos)  # noqa: E731
+    ate(quem["saude"], quem["central"], compra, "requisicao")
+    escrever(quem["saude"], compra, "requisicao")
+    andar(quem["saude"], compra, "requisicao", "enviou", "secretaria")
+    assert anotar("saude", "requisicao", responsavel="Ana")["mudaram"] == ["responsavel"]                 # enviada, e ainda não aprovada
+    andar(quem["central"], compra, "requisicao", "aprovou", "compras")
+    for pessoa in ("saude", "central"):
+        for nome in ("Outro", ""):
+            assert anotar(pessoa, "requisicao", responsavel=nome) == {"recusado": "a requisição já foi aprovada, e o nome de quem assina não muda mais"}
+    assert "recusado" in anotar("central", "requisicao", responsavel="Outro", prazo="2027-01-20")          # um campo recusado, e nenhum dos dois grava
+    assert anotar("saude", "requisicao", responsavel="Ana", prazo="2027-01-20") == {"mudaram": ["prazo"]}   # o mesmo nome não é mudança
+    # sem dinheiro, a requisição volta para corrigir, deixa de estar aprovada e aceita outro nome
+    andar(quem["central"], compra, "requisicao", "devolveu", "orcamento", motivo="Não há dinheiro neste ano.", liberacao=papel("nao_ha_dinheiro"))
+    assert anotar("saude", "requisicao", responsavel="Bia")["mudaram"] == ["responsavel"]
+    andar(quem["saude"], compra, "requisicao", "enviou", "secretaria")
+    andar(quem["central"], compra, "requisicao", "aprovou", "compras")
+    andar(quem["central"], compra, "requisicao", "aprovou", "orcamento", liberacao=papel("ha_dinheiro"))
+    for etapa in ("pedido", "modelo", "estudo-tecnico", "pesquisa-de-precos", "termo-de-referencia", "requisicao"):
+        for campos in ({"responsavel": "Outro"}, {"prazo": "2027-02-01"}):
+            assert "já acabou" in anotar("central", etapa, **campos)["recusado"], (etapa, campos)
+    assert anotar("saude", "pedido", processo_no_sei="2026.1")["mudaram"] == ["processo_no_sei"]           # o número do SEI chega depois, e não é da etapa
+    assert anotar("central", "edital", responsavel="Carla")["mudaram"] == ["responsavel"]
+    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["campos"]["requisicao"] == {"responsavel": "Bia", "prazo": "2027-01-20"}
+
+
 def test_a_lista_diz_de_quem_e_a_vez(quem):
     da_saude, das_obras = abrir(quem["saude"]), abrir(quem["central"], "obras")
     minhas = lambda quem_: {c["id"]: c["grupo"] == "minhas" for c in certo("compra.listar", usuario_id=quem_)["compras"]}  # noqa: E731
     assert minhas(quem["saude"]) == {da_saude: True}
     assert minhas(quem["obras"]) == {das_obras: True}
     assert minhas(quem["central"]) == {da_saude: False, das_obras: True}        # a que ele abriu em nome da secretaria também é dele
-    assert certo("compra.listar", usuario_id=quem["central"], pagina=9) | {"compras": None} == {
-        "compras": None, "pagina": 1, "por": 25, "total": 2, "todas": 2, "quantas": {"minhas": 1, "outras": 1, "prontas": 0},
+    assert certo("compra.listar", usuario_id=quem["central"], pagina=9) | {"compras": None, "espera": None} == {
+        "compras": None, "avisos": [], "espera": None, "pagina": 1, "por": 25, "total": 2, "todas": 2, "quantas": {"minhas": 1, "outras": 1, "prontas": 0},
         "opcoes": {"situacao": {"minhas": 1, "outras": 1}, "etapa": {"modelo": 2}, "secretaria": {"saude": 1, "obras": 1}, "tipo": {}}}
     escolher(quem["saude"], da_saude)
     escrever(quem["saude"], da_saude, "estudo_tecnico")
@@ -329,7 +356,9 @@ def test_a_lista_filtra_conta_ordena_e_divide_em_paginas(quem):
     referencia = r["compras"][0]["referencia"]
     assert [c["referencia"] for c in lista(filtro={"busca": referencia.lower()})["compras"]] == [referencia]
     assert lista(filtro={"busca": "SAÚDE cadeira"})["total"] == lista(filtro={"busca": "saude CADEIRA"})["total"] == 4
-    assert lista(filtro={"busca": "nada disso"}) | {"opcoes": 0} == {"compras": [], "pagina": 1, "por": 25, "total": 0, "todas": 5, "quantas": {"minhas": 0, "outras": 0, "prontas": 0}, "opcoes": 0}
+    nada = lista(filtro={"busca": "nada disso"})
+    assert nada | {"opcoes": 0} == {"compras": [], "pagina": 1, "por": 25, "total": 0, "todas": 5, "quantas": {"minhas": 0, "outras": 0, "prontas": 0}, "opcoes": 0,
+                                    "avisos": tudo["avisos"], "espera": tudo["espera"]} and tudo["espera"]["quantas"] == tudo["quantas"]["minhas"] > 0      # o filtro não esconde o que espera pela pessoa
     paginas = [lista(por=2, pagina=n) for n in (1, 2, 3)]
     assert [len(p["compras"]) for p in paginas] == [2, 2, 1] and len({c["id"] for p in paginas for c in p["compras"]}) == 5
     assert [c["id"] for p in paginas for c in p["compras"]] == [c["id"] for c in tudo["compras"]]
@@ -343,9 +372,10 @@ def test_a_limpeza_de_teste_leva_junto_o_que_pende_da_compra(banco, quem, monkey
     prova = certo("acesso.entrar", email="prova@teste.invalid", chave=SENHA)["usuario"]["id"]
     compra, de_verdade = abrir(prova), abrir(quem["saude"])
     ate(prova, prova, compra, "aprovacoes")
-    certo("compra.anotar", usuario_id=prova, processo_id=compra, etapa="edital", campos={"responsavel": "Prova"})
+    certo("compra.anotar", usuario_id=prova, processo_id=compra, etapa="aprovacoes", campos={"responsavel": "Prova"})
     r = certo("dado_de_teste.apagar")
-    assert r["processo"] == 1 and r["documento_do_processo"] == 5 and r["andamento_da_compra"] > 5 and r["campo_da_compra"] == 1
+    # os campos são o que ela anotou e o nome de quem assina, que cada uma das quatro aprovações escreveu
+    assert r["processo"] == 1 and r["documento_do_processo"] == 5 and r["andamento_da_compra"] > 5 and r["campo_da_compra"] == 5
     assert banco.execute("SELECT count(*) AS n FROM parte_do_documento").fetchone()["n"] == 0
     assert certo("compra.ler", usuario_id=quem["saude"], processo_id=de_verdade)["processo"]["id"] == de_verdade
 
@@ -400,6 +430,36 @@ def test_quem_foi_nomeado_aprova_e_o_setor_de_compras_so_aprova_quando_nao_ha_ni
     assert ponto(quem["central"], compra)["vez"] == "aprovador"
     certo("acesso.mudar_usuario", usuario_id=quem["central"], alvo_id=ana, bloqueado=True)
     assert ponto(quem["central"], compra)["vez"] == "compras" and andar(quem["central"], compra, "termo-de-referencia", "aprovou", "compras")["feito"] is True
+
+
+def test_a_aprovacao_escreve_o_responsavel_que_ficou_em_branco_com_o_nome_de_quem_enviou(banco, quem):
+    """Ana foi nomeada para aprovar e não lê o cadastro de ninguém: o nome escrito é o de quem enviou, e não o dela."""
+    acesso.criar_usuario(banco, prefeitura="contagem", email="ana@x.example", nome="Ana Lima", papel="secretaria", secretaria="saude", senha_clara=SENHA)
+    ana = certo("acesso.entrar", email="ana@x.example", chave=SENHA)["usuario"]["id"]
+    nomear(quem["central"], ana, "estudo_tecnico")
+    compra = abrir(quem["saude"])
+    lida = lambda: certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)  # noqa: E731
+    anotar = lambda etapa, **campos: certo("compra.anotar", usuario_id=quem["saude"], processo_id=compra, etapa=etapa, campos=campos)  # noqa: E731
+    linhas = lambda: banco.execute("SELECT count(*) AS n FROM campo_da_compra WHERE processo_id = %s", (compra,)).fetchone()["n"]  # noqa: E731
+    escolher(quem["saude"], compra)
+    escrever(quem["saude"], compra, "estudo_tecnico")
+    andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")
+    andar(ana, compra, "estudo-tecnico", "devolveu", "aprovador", motivo="Falta o prazo.")
+    andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")
+    assert lida()["campos"] == {} and linhas() == 0
+    assert [andar(ana, compra, "estudo-tecnico", "aprovou", "aprovador")["feito"] for _ in range(2)] == [True, False]
+    assert lida()["campos"] == {"estudo-tecnico": {"responsavel": "Sara Saúde"}} and lida()["campos_gravados"] == [] and linhas() == 1
+    # o nome que uma pessoa escreveu é o que sai no documento, e nem a aprovação nem a devolução mexem nele
+    com_precos(quem["saude"], compra)
+    anotar("pesquisa-de-precos", responsavel="Bia")
+    andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
+    andar(quem["central"], compra, "pesquisa-de-precos", "devolveu", "compras", motivo="Falta um preço.")
+    andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
+    andar(quem["central"], compra, "pesquisa-de-precos", "aprovou", "compras")
+    assert lida()["campos"]["pesquisa-de-precos"] == {"responsavel": "Bia"} and [c["valor"] for c in lida()["campos_gravados"]] == ["Bia"] and linhas() == 2
+    # a conta apagada leva junto o nome que a aprovação escreveu (migração 0060)
+    banco.execute("SELECT apagar_conta(%s, %s)", (quem["saude"], db.agora_iso()))
+    assert certo("compra.ler", usuario_id=quem["central"], processo_id=compra)["campos"]["estudo-tecnico"]["responsavel"].startswith("Servidor, ")
 
 
 def test_quem_nomeia_e_quem_cuida_dos_usuarios(banco, quem):

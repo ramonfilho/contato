@@ -1,6 +1,6 @@
 """O registro de acesso diz o que cada pessoa fez dentro da compra (rascunhos 435 e 436): cada botão da página da compra vira uma frase que se lê sozinha."""
+from contato import baixar_documentos, documento_em_pdf, tela_da_compra, tela_dos_acessos
 from contato import registro_de_acesso as registro
-from contato import tela_da_compra, tela_dos_acessos
 from contato import etapas_da_compra as etapas
 from tests.test_compra_em_andamento import abrir, ate, banco, piloto, quem  # noqa: F401
 from tests.test_tela_da_compra import com_o_exemplo, site  # noqa: F401
@@ -48,7 +48,8 @@ def test_a_resposta_de_fora_do_setor_diz_de_quem_ela_e(banco, site, quem):  # no
 
 def test_todo_nome_de_documento_etapa_e_acao_cabe_no_registro_e_vira_texto():
     assert set(registro.DE_FORA_DO_SETOR) == set(tela_da_compra.AS_APROVACOES) and set(registro.PASSOS_DA_COMPRA) == set(tela_da_compra.O_QUE_FOI_FEITO)
-    assert {t.replace("_", "-") for t in etapas.NOMES_DOS_DOCUMENTOS} | set(etapas.ORDEM) == set(registro.DETALHES)
+    de_baixar = {baixar_documentos.TODOS, *documento_em_pdf.NA_ORDEM}
+    assert {t.replace("_", "-") for t in de_baixar | set(etapas.NOMES_DOS_DOCUMENTOS)} | set(etapas.ORDEM) == set(registro.DETALHES)
     assert all(isinstance(nome, str) for nome in registro.DETALHES.values())
     for pagina, acoes in registro.ACOES.items():
         for acao, nome in acoes.items():
