@@ -15,6 +15,13 @@ locals {
   chave_e_credito = [for fim in ["", "_credito"] : "arn:aws:ssm:${var.regiao}:${local.conta}:parameter${local.chave_do_redator}${fim}"]
 }
 
+# A leitura forte do documento pronto (contato/redator_leitura_forte.py). Custa uns US$ 0,50 por compra na chave paga, e por isso nasce desligada.
+variable "redator_leitura_forte" {
+  type        = bool
+  default     = false
+  description = "Liga a leitura forte do estudo e do termo antes de ficarem prontos"
+}
+
 variable "redator_ligado" {
   description = "Deixa o redator chamar o modelo, que é pago. Desligado, a função responde sem gastar nada."
   type        = bool
@@ -99,6 +106,7 @@ resource "aws_lambda_function" "compras_redator" {
       CONTATO_TOPICO_DO_ALERTA              = aws_sns_topic.alerta.arn
       CONTATO_GRUPO_DOS_AVISOS              = aws_cloudwatch_log_group.compras_redator.name # o nome de cada aviso já mandado
       CONTATO_REDATOR_LIGADO                = var.redator_ligado ? "1" : "0"
+      CONTATO_REDATOR_LEITURA_FORTE         = var.redator_leitura_forte ? "1" : "0"
       # o que contato/segue_sozinho.py usa na tela, para escolher o modelo e começar o estudo com a página fechada
       CONTATO_TELA_FUNCAO_EDITAL_DE_FORA = local.nome_compras_edital_de_fora
       CONTATO_TELA_FUNCAO_REDATOR        = var.redator_ligado ? local.nome_compras_redator : ""

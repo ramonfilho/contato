@@ -50,6 +50,11 @@ PERGUNTAS = {
         "chave": "os fatos, o resumo, as obrigações abertas com a impressão digital do artigo, as duas instruções e os dois modelos",
         "vence": f"{VALE_POR_DIAS} dias, ou quando um dos artigos muda", "dias": VALE_POR_DIAS, "alcance": "todos os órgãos, porque a IA só leu os fatos e o resumo",
         "campo": "escolha", "onde": ("contato/leis_obrigacoes.py:INSTRUCAO_DO_FILTRO", "contato/leis_obrigacoes.py:INSTRUCAO_DA_ESCOLHA")},
+    "leitura_do_documento": {
+        "guarda": "os erros que a leitura forte achou, com o trecho e o texto novo, sem CPF",
+        "chave": "a pergunta inteira: a instrução, a lei, o pedido, a ficha e o documento, com o modelo e o esforço. O texto de uma compra nunca responde por outra",
+        "vence": f"{VALE_POR_DIAS} dias, ou quando uma letra do documento muda", "dias": VALE_POR_DIAS, "alcance": "só a mesma versão do mesmo documento, para a leitura que caiu no meio não ser paga duas vezes",
+        "campo": "achados", "onde": ("contato/redator_instrucoes/leitura_forte.md",)},
     "leitura_do_artigo": {
         "guarda": "o que o artigo obriga em uma compra, com o trecho literal, em obrigacao_da_lei",
         "chave": "a norma, o artigo e a impressão digital do texto",

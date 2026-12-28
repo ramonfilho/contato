@@ -28,6 +28,7 @@ import re
 from datetime import datetime, timedelta
 from typing import Any
 
+from contato.redator_palavras import VEZ_DA_LEITURA
 from contato import (
     acesso_do_piloto,
     anexo_do_termo,
@@ -217,10 +218,11 @@ def _quadros(valor: Any) -> list[dict[str, Any]]:
 
 
 def gravar_parte(con: db.Conexao, usuario_id: int, documento_id: int, *, ordem: int, estado: str, texto: str | None = None, quadros: Any = None, avisos: Any = None,
-                 exigencias: Any = None, vez: str | None = None) -> dict[str, Any]:
+                 exigencias: Any = None, vez: str | None = None, lido: Any = None, se_mudou: Any = None) -> dict[str, Any]:
     """O que o redator grava de uma parte. Campo que ele não manda continua como estava. A parte que a pessoa corrigiu não é trocada. Com `vez`, só grava quem tem a vez, e
     essa rodada pode completar a parte pronta que o sistema escreveu (o relatório das exigências sai no fim), menos no documento já enviado ou aprovado. A parte que voltou
-    para a espera só recomeça por "escrevendo"."""
+    para a espera só recomeça por "escrevendo". `lido` é o que a leitura forte leu desta parte: se ela mudou depois, ou se a pessoa a corrigiu, o texto de agora fica, `se_mudou` entra nos
+    avisos dela, e volta a parte como está (contato/redator_leitura_forte.py)."""
     if estado not in ESTADOS[1:]:
         raise CompraInvalida(f"o estado que o redator grava e um destes: {ESTADOS[1:]}")
     if texto is not None and (not isinstance(texto, str) or len(texto) > TAMANHO_DO_TEXTO):
@@ -238,6 +240,11 @@ def gravar_parte(con: db.Conexao, usuario_id: int, documento_id: int, *, ordem: 
             raise CompraInvalida("a parte nao esta na lista deste documento")
         if vez is not None and documento["vez_de"] != vez:
             return {"gravada": False, "parar": True}
+        if lido is not None and atual["estado"] == "pronta" and (atual["por"] == "pessoa" or not isinstance(lido, dict) or [atual["texto"] or "", atual["quadros"]] != [lido.get("texto"), lido.get("quadros")]):
+            novos = [x for x in _anexos("avisos", se_mudou or [], {"trecho", "porque"}) if x not in atual["avisos"]]
+            if novos:
+                troca_do_dado.inserir_parte(a, documento["processo_id"], documento_id, atual["usuario_id"], atual["por"], {**atual, "avisos": [*atual["avisos"], *novos]})
+            return {"gravada": False, "parar": False, "mudou": True, "texto": atual["texto"] or "", "quadros": atual["quadros"], "avisos": [*atual["avisos"], *novos]}
         if atual["por"] == "pessoa" or (atual["estado"] == "pronta" and vez is None) or (vez is not None and atual["estado"] == "fila" and estado != "escrevendo"):
             return {"gravada": False, "parar": False}
         # no documento enviado ou aprovado só entra a parte que alguém mandou escrever de novo, e essa não está pronta. Quem aprova não importa aqui, só a etapa em que a compra está
@@ -444,6 +451,8 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
     quem_le = acesso_do_piloto.usuario_por_id(con, usuario_id)          # antes da visão dele, que não lê a tabela de usuários
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         lidas = [dict(p) for p in v.execute(PARTES_DE_AGORA, (documento["id"],)).fetchall()]
+        vez = v.execute("SELECT vez_de, vez_ate FROM documento_do_processo WHERE id = %s", (documento["id"],)).fetchone() if documento["estado"] == "escrevendo" else None
+        lendo = bool(vez and str(vez["vez_de"] or "").startswith(VEZ_DA_LEITURA) and datetime.fromisoformat(vez["vez_ate"]) > datetime.fromisoformat(db.agora_iso()))
         ficha, mudancas = troca_do_dado.ler_ficha(v, processo_id)
         linhas = troca_do_dado.cliques(v, processo_id) if ficha else []
         trocou = troca_do_dado.feitas(compra, tipo, lidas, linhas)
@@ -476,4 +485,5 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
                                                             for d in com_quem(ficha_guardada.por_dado(no_termo))],
                                             "trocou": [{**{k: t[k] for k in "troca quando dados".split()}, "no_termo": t.get("no_termo", False), "quem": pessoas.get(t["usuario_id"], "")}      # os três juntos: sozinho entre aspas, o último seria lido como a pasta (scripts/caminho_do_leitor.py)
                                                        for t in trocou]},
+            **({"conferindo": True} if lendo else {}),
             "partes": [{**{k: v for k, v in p.items() if k != "usuario_id"}, "quem": pessoas.get(p["usuario_id"], "")} for p in lidas if p["id"] > depois_de]}

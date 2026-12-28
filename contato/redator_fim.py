@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from contato import (
@@ -22,6 +22,7 @@ from contato import (
     redator_corte,
     redator_fala,
     redator_leitura,
+    redator_leitura_forte,
     redator_posicoes,
     redator_trechos,
     redator_vicios,
@@ -235,6 +236,21 @@ def dos_alertas(decide: Mapping[str, Any], partes: Sequence[Any]) -> list[dict[s
     return saem
 
 
+class _JaLeu(Exception):
+    """A leitura forte já conferiu o documento, e a de hoje não roda."""
+
+
+def _a_leitura_forte(r: Any, partes: Sequence[Any], grava: Callable[[], None]) -> dict[str, Any]:
+    """A leitura forte. O que der errado nela, até um defeito do programa, deixa o documento sair pela conferência de hoje, com o motivo no resumo."""
+    try:
+        grava()
+        return redator_leitura_forte.conferir(r, partes)
+    except r.passa:
+        raise
+    except Exception as erro:
+        return {"rodou": False, "porque": f"{type(erro).__name__}: {str(erro)[:200]}"}
+
+
 def conferir(r: Any, fora_do_ar: type[Exception], sem_tempo: type[Exception] | None = None) -> dict[str, Any]:
     """Confere o documento inteiro, conserta e dá destino a tudo. Devolve o que entra no resumo. `fora_do_ar` é o erro do modelo que não atende."""
     comeco, partes = time.monotonic(), [p for p in r.partes if p.estado == "pronta"]
@@ -250,7 +266,14 @@ def conferir(r: Any, fora_do_ar: type[Exception], sem_tempo: type[Exception] | N
             if agora != guardadas[p.ordem]:
                 r.gravar(p, p.exigencias)
                 guardadas[p.ordem] = agora
+    forte = _a_leitura_forte(r, partes, grava) if getattr(r, "leitura_forte", False) else {}
+    if forte:
+        final["forte"] = forte
+    if forte.get("rodou"):
+        guardadas.update({p.ordem: json.dumps([p.texto, p.quadros, p.avisos], ensure_ascii=False) for p in partes})
     try:
+        if forte.get("rodou"):
+            raise _JaLeu
         if r.resta() < SEGUNDOS and sem_tempo and getattr(r, "tem_outra_etapa", False):
             grava()
             raise sem_tempo("faltou tempo para a leitura do fim")
@@ -263,6 +286,8 @@ def conferir(r: Any, fora_do_ar: type[Exception], sem_tempo: type[Exception] | N
         if mudaram and lidos and r.resta() > SEGUNDOS / 2:
             lidos = pedir(r, [p for p in partes if p.ordem in mudaram], [p for _, p, _ in lidos])
             final["segunda"] = [{"trecho": f.texto, "problema": p, "certo": c} for f, p, c in lidos]
+    except _JaLeu:          # a leitura forte já leu e trocou
+        final["primeira"] = forte["primeira"]
     except fora_do_ar as erro:          # o documento já está escrito: ele sai com a conferência do programa, e o resumo diz que a leitura não rodou
         final.update(rodou=False, porque=str(erro))
     tiradas = tirar_sem_fonte(r, partes, _vicios(r, partes))
@@ -271,6 +296,8 @@ def conferir(r: Any, fora_do_ar: type[Exception], sem_tempo: type[Exception] | N
     for f, problema, _ in lidos:
         if simples(f.texto) in simples(" ".join(x.texto for x in redator_leitura.frases([por_ordem[f.ordem]]))):          # a frase continua lá, com o problema
             por_ordem[f.ordem].avisos.append({"trecho": f.texto[:300], "porque": f"Confira: {problema}."})
+    if forte.get("rodou"):
+        redator_leitura_forte.avisar_o_que_ficou(r, partes, forte)
     alertas = dos_alertas(r.ficha.get("decide") or {}, partes)
     grava()       # a parte que a conferência não tocou não é gravada de novo
     return {"vicios": [{"numero": v.numero, "nome": v.nome, "onde": v.parte, "trecho": v.trecho, "porque": v.porque} for v in depois], "vicios_antes": len(antes), "trocadas_de_graca": trocadas, "tiradas_sem_fonte": tiradas,
@@ -279,20 +306,21 @@ def conferir(r: Any, fora_do_ar: type[Exception], sem_tempo: type[Exception] | N
 
 def sem_campo(r: Any) -> int:
     """Nenhum documento sai com campo em aberto. O que o modelo abriu mesmo assim sai da frase, o texto diz que a secretaria junta aquele dado ao processo, e a pessoa vê o aviso."""
-    quantos = 0
+    quantos, abertos = 0, getattr(r, "campos_da_leitura", set())          # o campo da leitura forte fica, com a pergunta ao lado
+    tem = lambda t: any(c not in abertos for c in FALTA.findall(t))          # noqa: E731
     for p in (p for p in r.partes if p.estado == "pronta"):
-        campos = list(dict.fromkeys(FALTA.findall(p.texto)))
+        campos = [c for c in dict.fromkeys(FALTA.findall(p.texto)) if c not in abertos]
         if campos:
             ditos = [re.split(r"(?i)\.?\s*sugest[ãa]o:", c.strip("[]").removeprefix("FALTA:"))[0].strip(" .") for c in campos]
             ficam = []
             for paragrafo in p.texto.split("\n\n"):
-                boas = [f for f in re.split(r"(?<=[.;:])\s+(?=[A-ZÀ-Ý\[-])", paragrafo) if not FALTA.search(f)] if FALTA.search(paragrafo) else [paragrafo]
+                boas = [f for f in re.split(r"(?<=[.;:])\s+(?=[A-ZÀ-Ý\[-])", paragrafo) if not tem(f)] if tem(paragrafo) else [paragrafo]
                 if boas:
                     ficam.append(" ".join(boas))
             p.texto = "\n\n".join([*ficam, *(f"A secretaria junta ao processo {d}." for d in ditos)])
             p.avisos += [{"trecho": d, "porque": f"Confira: junte ao processo {d}."} for d in ditos]
         for q in p.quadros:
-            q["linhas"] = [[FALTA.sub("a indicar pela secretaria", str(c)) for c in l] for l in q["linhas"]]
+            q["linhas"] = [[FALTA.sub(lambda m: m[0] if m[0] in abertos else "a indicar pela secretaria", str(c)) for c in l] for l in q["linhas"]]
         if campos:
             quantos += len(campos)
             r.gravar(p, p.exigencias)
@@ -327,9 +355,9 @@ def so_o_que_e_da_pessoa(r: Any) -> list[dict[str, str]]:
     dela = sorted(((peso(a), p.ordem, n) for p in prontas for n, a in enumerate(p.avisos) if peso(a) is not None and not a.get("do_sistema")))[:NO_MAXIMO_POR_DOCUMENTO]
     ficam, saem = {(o, n) for _, o, n in dela}, []
     for p in prontas:
-        fora = [a for n, a in enumerate(p.avisos) if (p.ordem, n) not in ficam and not a.get("do_sistema")]
+        fora = [a for n, a in enumerate(p.avisos) if (p.ordem, n) not in ficam and not a.get("do_sistema") and not a["porque"].startswith(redator_leitura_forte.PERGUNTA)]
         if fora:
             saem += [{"onde": p.titulo, **a} for a in fora]
-            p.avisos = [a if (p.ordem, n) in ficam else {**a, "do_sistema": True} for n, a in enumerate(p.avisos)]
+            p.avisos = [a if (p.ordem, n) in ficam or a["porque"].startswith(redator_leitura_forte.PERGUNTA) else {**a, "do_sistema": True} for n, a in enumerate(p.avisos)]
             r.gravar(p, p.exigencias)
     return saem

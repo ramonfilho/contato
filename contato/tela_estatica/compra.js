@@ -300,6 +300,7 @@
   }
   function ligaArquivo(caixa) {
     var campo = $('input[type=file]', caixa);
+    if (caixa.vazio) return;      // a caixa que ficou na página quando o resto trocou em volta dela já está ligada
     caixa.vazio = $('[data-nome]', caixa).textContent;
     campo.addEventListener('change', function () { escolheu(caixa); });
     $('[data-tira-arquivo]', caixa).addEventListener('click', function () {
@@ -420,13 +421,56 @@
     item.lastElementChild.replaceWith(novo.lastElementChild);
     chegou(item.lastElementChild);
   }
-  function escreve(lugar) {
-    return todos('textarea, input:not([type=hidden])', lugar).some(function (c) { return c.type === 'file' ? c.files.length > 0 : c.value !== c.defaultValue; });
+  var CAMPOS = 'textarea, select[name], input:not([type=hidden])';
+  function mudou(c) {
+    if (c.type === 'file') return c.files.length > 0;
+    if (c.tagName !== 'SELECT') return c.value !== c.defaultValue;
+    var veio = todos('option[selected]', c).pop() || c.options[0];
+    return !!veio && c.value !== veio.value;
+  }
+  function escreve(lugar) { return todos(CAMPOS, lugar).some(mudou); }
+  // o que chegou entra em volta do que ela escreve. A caixa do campo com texto dela, ou com o cursor, não sai da página: ficam o cursor, o acento pela metade e o arquivo escolhido.
+  // O par de cada campo se acha pelo id. Se o que ela escreveu não tem lugar no que chegou, nada troca até ela gravar, e a volta é falsa
+  function entraEmVolta(velho, novo) {
+    var fica = new Map(), caixas = [], cabe = true;
+    function parDe(c) { return c.id && $('[id="' + c.id + '"]', novo); }
+    function caixaDe(c, raiz) { while (c.parentNode !== raiz && !c.parentNode.matches('form, .pedir-dentro')) c = c.parentNode; return c; }
+    todos(CAMPOS, velho).forEach(function (c) {
+      var par = parDe(c), dela = mudou(c), caminho = [];
+      if (!dela && c !== document.activeElement) return;
+      var a = caixaDe(c, velho), b = par && caixaDe(par, novo), caixa = a;
+      for (; b && a !== velho && b !== novo && a.tagName === b.tagName; a = a.parentNode, b = b.parentNode) caminho.push([b, a]);
+      if (a !== velho || b !== novo) { if (dela) cabe = false; return; }
+      caminho.forEach(function (p) { fica.set(p[0], p[1]); });
+      caixas.push(caixa);
+    });
+    if (!cabe) return false;
+    if (!caixas.length) { velho.replaceWith(novo); return true; }
+    caixas.forEach(function (caixa) {
+      todos('textarea, input:not([type=hidden]):not([type=file])', caixa).forEach(function (c) {
+        var par = parDe(c), dela = mudou(c), dizia = c.value, de = c.selectionStart, ate = c.selectionEnd;
+        if (!par) return;
+        c.defaultValue = par.defaultValue;
+        if (!dela && c.value !== par.value) c.value = par.value;
+        if (c.value !== dizia && c === document.activeElement) c.setSelectionRange(de, ate);
+      });
+    });
+    (function troca(a, b) {
+      var chegam = Array.from(b.childNodes), ficam = chegam.map(function (n) { return fica.get(n); });
+      Array.from(a.childNodes).forEach(function (n) { if (ficam.indexOf(n) < 0) n.remove(); });
+      var antesDe = a.firstChild;
+      chegam.forEach(function (n, i) {
+        if (!ficam[i]) { a.insertBefore(n, antesDe); return; }
+        if (caixas.indexOf(ficam[i]) < 0) troca(ficam[i], n);
+        antesDe = ficam[i].nextSibling;
+      });
+    })(velho, novo);
+    return true;
   }
   // o item que ela abriu antes da hora guarda a frase da espera até o que há dentro chegar, e aí troca de uma vez só
   function trocaODentro(item, lugar) {
     var url = lugar.getAttribute('data-dentro');
-    function poe() { item.lastElementChild.replaceWith(lugar); chegou(lugar); }
+    function poe() { if (entraEmVolta(item.lastElementChild, lugar)) chegou(item.lastElementChild); }      // ela pode ter começado a escrever enquanto a resposta vinha
     if (!url) { poe(); return; }      // com o último preço, o que há dentro já vem na mesma resposta
     fetch(url, { credentials: 'same-origin' }).then(function (r) {
       if (!r.ok || r.redirected) throw new Error('resposta ' + r.status);
@@ -435,7 +479,12 @@
       lugar.innerHTML = html;
       lugar.removeAttribute('data-dentro');
       semSairDoLugar(poe);
-    }).catch(function () { semSairDoLugar(poe); chegaODentro(item); });      // a sessão que venceu e a rede que caiu ficam com o aviso de toda página
+    }).catch(function () {
+      var foco = document.activeElement;
+      if (escreve(item) || item.contains(foco) && foco.matches(CAMPOS)) return;      // a resposta caiu com ela escrevendo: o que há dentro fica até ela gravar
+      semSairDoLugar(poe);
+      chegaODentro(item);      // a sessão que venceu e a rede que caiu ficam com o aviso de toda página
+    });
   }
   function oQueDiz(parte, dizia) { return todos('a, button', parte).filter(function (b) { return b.textContent.trim() === dizia; })[0]; }
   function trocaAParte(nome, html) {
@@ -576,7 +625,14 @@
     if (!velha) return false;
     var molde = document.createElement('template');
     molde.innerHTML = parte.html;
-    velha.replaceWith(molde.content);
+    var nova = molde.content.firstElementChild, foco = document.activeElement;
+    if (nova && (escreve(velha) || velha.contains(foco) && foco.matches(CAMPOS))) {      // ela escreve nesta parte: o texto dela, o cursor e a linha que ela viu ficam, e o resto chega em volta
+      var viu = $('input[name=sobre]', velha), dizia = viu && viu.value;
+      if (entraEmVolta(velha, nova)) {
+        velha.className = nova.className || velha.className;
+        todos('input[name=sobre]', velha).forEach(function (c) { if (viu) c.value = dizia; });
+      }
+    } else velha.replaceWith(molde.content);
     var item = $('.indice a[href="#parte-' + parte.ordem + '"]');
     if (item) item.parentNode.className = $('#parte-' + parte.ordem).className.replace('parte ', '');
     return true;
@@ -589,6 +645,7 @@
       falhas = 0;
       desde = Date.now() - d.segundos * 1000;       // o relógio é o do servidor
       ultima = Math.max(ultima, d.ultima);
+      todos('strong[data-sem-teto]', painel).forEach(function (e) { var diz = d.conferindo ? 'O sistema está conferindo o documento.' : 'O sistema está escrevendo.'; if (e.textContent !== diz) e.textContent = diz; });
       conta.textContent = d.todas ? d.prontas + ' de ' + d.todas + ' partes prontas.' : 'Separando as partes.';
       if (demorando) demorando.hidden = !d.demora || d.teto;
       painel.querySelectorAll('[data-teto]').forEach(function (e) { e.hidden = !d.teto; });

@@ -42,7 +42,7 @@ import anthropic
 import httpx2
 
 from carga_mapa import rodada
-from contato import db, edital, ficha_guardada, gasto_da_chave, jornada_de_trabalho, modelo, nuvem, preparo_do_pedido, redator, regras_do_edital, valor_preliminar
+from contato import db, edital, ficha_guardada, gasto_da_chave, jornada_de_trabalho, modelo, nuvem, preparo_do_pedido, redator, redator_leitura_forte, redator_palavras, regras_do_edital, valor_preliminar
 from contato.porta_do_cpf import para_o_log, texto_sem_cpf
 
 FUNCAO_BANCO, PARAMETRO_DA_CHAVE = "CONTATO_REDATOR_FUNCAO_BANCO", "CONTATO_REDATOR_PARAMETRO_DA_CHAVE"
@@ -54,6 +54,8 @@ ESPERA_A_PAGINA_S = 30.0         # quanto a página da compra, aberta, tem para 
 TEMPO_DA_CHAMADA_S = 300        # a chamada mais longa medida no ensaio levou perto de 60 s
 SILENCIO_S = 60                 # sem nenhum pedaço por esse tempo, a conexão morreu: o serviço manda sinal enquanto pensa
 PARA_FECHAR_S = 30              # soltar a vez e chamar a etapa seguinte
+LEITURA_FORTE = "CONTATO_REDATOR_LEITURA_FORTE"         # "1" liga a leitura forte do documento pronto (contato/redator_leitura_forte.py). Nasce desligada, porque custa dinheiro por compra
+LIMITES = {redator_leitura_forte.TAREFA: redator_leitura_forte.SEGUNDOS_DA_LEITURA}          # a chamada que tem outro caminho não espera os 5 minutos
 MINIMO_PARA_CHAMAR_S = 180      # com menos do que isso, a chamada nova fica para a etapa seguinte: 90 s de resposta, o silêncio e o fecho
 MAXIMO_DE_SAIDA = 64_000
 PAIS_DO_MODELO, AUMENTO_DO_PAIS = "us", 1.1        # o texto da compra é processado só nos Estados Unidos, e a Anthropic cobra 10% a mais por isso
@@ -66,7 +68,7 @@ ESPERA_DA_PESQUISA_S = 60       # quanto a pesquisa do objeto insiste com o serv
 O_PORTAL_RECUSOU = ("portal_recusou", "portal_falhou", "sem_tempo")       # contato/entrega_do_edital_de_fora.py, PASSAGEIRAS
 NOMES = {**{tipo: nomes[:2] for tipo, nomes in redator.NOMES.items()}, **edital.NOMES}        # o edital e a minuta são montados por regra, e o modelo só lê o termo (contato/edital.py)
 TENTATIVAS_DO_BANCO = 6
-TIPOS = {**{t: "redacao" for t in ("redacao_decide", "redacao_escreve", "redacao_escreve_leve", "redacao_corrige", "redacao_completa", "redacao_pesquisa")}, "redacao_le": "conferencia", "redacao_le_o_fim": "conferencia", "edital_le": "conferencia", "edital_regras": "conferencia", "edital_regras_de_novo": "conferencia"}
+TIPOS = {**{t: "redacao" for t in ("redacao_decide", "redacao_escreve", "redacao_escreve_leve", "redacao_corrige", "redacao_completa", "redacao_pesquisa")}, "redacao_le": "conferencia", "redacao_le_o_fim": "conferencia", redator_leitura_forte.TAREFA: "conferencia", "edital_le": "conferencia", "edital_regras": "conferencia", "edital_regras_de_novo": "conferencia"}
 
 
 OPERACOES = ("redator.escrever", "redator.preparar", "redator.pronto", "redator.continuar", "redator.sem_credito")
@@ -189,7 +191,7 @@ class EscritorDaChavePaga:
         if sobra < MINIMO_PARA_CHAMAR_S:
             raise SemTempo(f"restam {int(sobra)} segundos")
         # o limite só é conferido quando chega um pedaço, e o silêncio pode vir logo antes dele: os dois juntos ainda deixam o tempo de fechar
-        limite, comecou, inicio = min(TEMPO_DA_CHAMADA_S, sobra - SILENCIO_S - PARA_FECHAR_S), time.monotonic(), db.agora_iso()
+        limite, comecou, inicio = min(LIMITES.get(tarefa, TEMPO_DA_CHAMADA_S), sobra - SILENCIO_S - PARA_FECHAR_S), time.monotonic(), db.agora_iso()
         sistema, entrada = texto_sem_cpf(sistema), texto_sem_cpf(entrada)          # o que vem do banco já chega limpo. Aqui a regra vale para tudo o que sai para o modelo
         fluxo, (nome, esforco) = None, redator.modelo_da(tarefa)
         pensa = {"thinking": {"type": "adaptive"}} if nome == redator.MODELO else {}         # quem só lê fica com o padrão do modelo dele, que também pensa antes: a pesquisa do objeto foi medida assim, e roda fora da tela
@@ -257,8 +259,8 @@ def _traduzir(erro: Exception) -> Exception:
 class Vez:
     """A vez de escrever o documento: pega, renova enquanto escreve e solta no fim."""
 
-    def __init__(self, banco: Banco, usuario_id: int, documento_id: int):
-        self.banco, self.quem = banco, uuid.uuid4().hex           # o número do pedido não serve: a nuvem pode entregar o mesmo pedido duas vezes
+    def __init__(self, banco: Banco, usuario_id: int, documento_id: int, comeco: str = ""):
+        self.banco, self.quem = banco, comeco + uuid.uuid4().hex           # o número do pedido não serve: a nuvem pode entregar o mesmo pedido duas vezes
         self.dele = {"usuario_id": usuario_id, "documento_id": documento_id, "quem": self.quem}
         self.fim, self.perdida, self.minha = threading.Event(), False, False
 
@@ -491,9 +493,12 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
         raise ValueError("EventoInvalido: recebe usuario_id, processo_id, documento_id e tipo")
     documento_id, quem = numeros["documento_id"], {"usuario_id": numeros["usuario_id"], "processo_id": numeros["processo_id"]}
     dele = {"usuario_id": numeros["usuario_id"], "documento_id": documento_id}
-    vez, escritor, dizia = Vez(banco.outra_entrada(), numeros["usuario_id"], documento_id), None, 0          # dizia: a jornada acima do limite que o pedido trazia
+    # com a chave ligada, quem escreve para quando tudo está pronto, e a leitura roda numa etapa só dela. A etapa que vem depois da leitura confere como hoje
+    ligada = os.environ.get(LEITURA_FORTE) == "1" and tipo in redator.NOMES
+    leitura = evento.get("leitura") if ligada else None
+    vez, escritor, dizia = Vez(banco.outra_entrada(), numeros["usuario_id"], documento_id, redator_palavras.VEZ_DA_LEITURA if leitura == "forte" else ""), None, 0          # dizia: a jornada acima do limite que o pedido trazia
 
-    def seguinte(motivo: str) -> bool:
+    def seguinte(motivo: str, leitura_que_segue: str | None = "de_hoje" if leitura else None) -> bool:
         if etapa >= ETAPAS:
             return False
         try:
@@ -501,7 +506,7 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
         except DocumentoParou:              # o banco não respondeu: a vez vence sozinha em 90 segundos, e a etapa seguinte espera por ela
             anotar(vez_sem_soltar=documento_id)
             vez.minha = False
-        chamar_a_seguinte({**evento, "etapa": etapa + 1})
+        chamar_a_seguinte({**evento, "etapa": etapa + 1, **({"leitura": leitura_que_segue} if leitura_que_segue else {})})
         anotar(documento_id=documento_id, etapa=etapa, continua_porque=motivo)
         return True
 
@@ -514,7 +519,28 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
         comecadas.add(parte.ordem)
         certa = jornada_de_trabalho.na_parte({"texto": parte.texto, "quadros": parte.quadros, "avisos": parte.avisos}, date.fromisoformat(db.agora_iso()[:10]), dizia)
         conteudo = {} if parte.estado == "escrevendo" else {**certa, "exigencias": exigencias}
-        banco.op("documento.gravar_parte", estado=parte.estado, **conteudo, **campos)
+        gravou = banco.op("documento.gravar_parte", estado=parte.estado, **conteudo, **campos)
+        if ligada and conteudo and (gravou or {}).get("gravada"):
+            no_banco[parte.ordem] = {"texto": (certa["texto"] or "").strip(), "quadros": certa["quadros"]}
+
+    def trocar(parte: redator.Parte, se_mudou: list[dict[str, str]]) -> dict[str, Any]:
+        """A troca da leitura forte: só entra se a parte no banco ainda é a que foi lida. A que a pessoa mudou volta como ela deixou, com o apontamento ao lado."""
+        if vez.perdida:
+            raise redator.Parar("outra rodada tem a vez")
+        certa = jornada_de_trabalho.na_parte({"texto": parte.texto, "quadros": parte.quadros, "avisos": parte.avisos}, date.fromisoformat(db.agora_iso()[:10]), dizia)
+        volta = banco.op("documento.gravar_parte", estado="pronta", ordem=parte.ordem, vez=vez.quem, lido=no_banco.get(parte.ordem) or {}, se_mudou=se_mudou, exigencias=parte.exigencias, **certa, **dele)
+        if volta.get("gravada"):
+            no_banco[parte.ordem] = {"texto": (certa["texto"] or "").strip(), "quadros": certa["quadros"]}
+        return volta
+
+    def ja_paga(chave: str) -> str | None:
+        with contextlib.suppress(DocumentoParou):          # sem a resposta guardada, a leitura pergunta
+            return ((banco.op("leis.guardadas", usuario_id=numeros["usuario_id"], chaves=[chave]) or {}).get(chave) or {}).get("achados")
+        return None
+
+    def guardar_leitura(chave: str, texto: str) -> None:
+        with contextlib.suppress(DocumentoParou):
+            banco.op("leis.guardar", usuario_id=numeros["usuario_id"], chave=chave, resposta={"assunto": "leitura_do_documento", "achados": texto})
 
     try:
         if not vez.pegar():
@@ -537,6 +563,10 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
             nome = NOMES[tipo][0]
             registro = _Registro(banco, passo=tipo, documento=f"{nome[0].upper()}{nome[1:]} da compra {quem['processo_id']}, versão {documento['versao']}")
             comecadas = {p["ordem"] for p in lido["partes"] if p["estado"] == "pronta"}
+            no_banco = {p["ordem"]: {"texto": p["texto"] or "", "quadros": p["quadros"]} for p in lido["partes"]}
+            # a leitura roda uma vez por versão, quando o documento fica pronto pela primeira vez. A que já caiu uma vez só usa a resposta que foi paga
+            nova = ligada and documento["terminou_em"] is None
+            caiu = bool(documento["voltas_sem_parte"]) and len(comecadas) == len(lido["partes"]) > 0
             escritor = EscritorDaChavePaga(cliente, registro, resta, documento.get("falhas_que_restam", 6))
             if tipo in edital.NOMES:
                 if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):          # o valor do ano sai por decreto no fim de dezembro, e o edital usa o oficial assim que ele aparece
@@ -564,15 +594,23 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
                     compra["preliminar"] = do_estudo          # o termo explica por que o valor dele não é o do estudo aprovado
                 redacao = redator.Redacao(tipo, compra, escritor, gravar, antigo=_texto_do_modelo(banco, quem, tipo), estudo=estudo or None, ficha=ficha,
                                           guardar_ficha=lambda nova: guardar({**nova, "regras": de_hoje, "do_pedido": ficha_guardada.do_pedido(de_hoje)}),
-                                          ano=_dia(documento).year, resta=resta, dormir=dormir, valor_que_chega=espera, tem_outra_etapa=etapa < ETAPAS)
+                                          ano=_dia(documento).year, resta=resta, dormir=dormir, valor_que_chega=espera, tem_outra_etapa=etapa < ETAPAS,
+                                          **(dict(ler_depois=nova and leitura is None and etapa < ETAPAS, leitura_forte=nova and leitura == "forte", so_a_guardada=caiu, trocar_no_banco=trocar,
+                                                  da_pessoa=[p["ordem"] for p in lido["partes"] if p.get("por") == "pessoa"], leitura_guardada=ja_paga, guardar_leitura=guardar_leitura,
+                                                  abrir_lei=lambda lei, artigos: banco.op("leis.artigos", lei=lei, artigos=artigos), passa=(redator.Parar, SemChave, TetoDoDia)) if ligada else {}))
             if not lido["partes"]:
                 banco.op("documento.partes", redator=NOMES[tipo][1], partes=[{"ordem": p.ordem, "chave": p.chave, "titulo": p.titulo} for p in redacao.partes], **dele)
             resumo = redacao.escrever({p["ordem"]: p for p in lido["partes"]})
             # aqui a recusa é esperada: alguém mandou escrever uma parte de novo no meio da rodada, e a passada seguinte escreve só ela
             if not banco.op("documento.terminar", aceita_recusa=True, **dele).get("recusado") and vez.soltar(so_se_acabou=True):
+                if leitura == "forte":
+                    anotar(documento_id=documento_id, leitura={k: v for k, v in ((resumo.get("leitura_final") or {}).get("forte") or {}).items() if k not in ("primeira", "ficaram")})
                 anotar(documento_id=documento_id, pronto=True, etapa=etapa, chamadas=resumo["chamadas"], quedas=resumo["quedas"], restavam=int(resta()))
                 return {"situacao": "pronto", "etapa": etapa}
         raise DocumentoParou("a escrita nao fechou")
+    except redator.HoraDeLer:
+        seguinte("a leitura do documento inteiro", "forte")
+        return {"situacao": "continua", "etapa": etapa + 1}
     except redator.Parar:
         return {"situacao": "ninguem_espera"}
     except SemChave as motivo:

@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
+VEZ_DA_LEITURA = "leitura-"          # quem pega a vez de escrever com este começo é a leitura do documento inteiro, e a página diz "conferindo o documento"
 FALTA = re.compile(r"\[FALTA:[^\]\n]{2,300}\]")
 _ENDERECO = re.compile(r"(?i:\b(?:rua|avenida|av\.|pra[cç]a|rodovia|alameda|travessa|estrada))\s+(?:(?:de|da|do|das|dos|e)\s+)?[A-ZÀ-Ý][\wÀ-ÿ'.]+(?:\s+(?:de|da|do|das|dos|e|[A-ZÀ-Ý][\wÀ-ÿ'.]+))*"
                        r"(?:\s*,\s*(?:n[º°o.]*\s*)?\d[\d.]*)?")

@@ -28,7 +28,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 
-from contato import (entre_documentos, exigencias_da_compra, medidas_do_preco, modelo, modelo_de_documento, objeto_regulado, perguntas_da_compra, pesquisa_do_objeto, redator_fim, regras_do_edital, regras_por_tipo,
+from contato import (entre_documentos, exigencias_da_compra, medidas_do_preco, modelo, modelo_de_documento, objeto_regulado, perguntas_da_compra, pesquisa_do_objeto, redator_fim, redator_leitura_forte, regras_do_edital, regras_por_tipo,
                      sobra_de_outra_compra, valor_preliminar)
 from contato import redator_conferencia as conferencia
 from contato import redator_corte as corte
@@ -40,7 +40,7 @@ from contato.redator_palavras import FALTA
 
 MODELO = modelo.OPUS                  # a escolha gravada no registro (entrada 1103)
 ESFORCO = "medium"
-DAS_TAREFAS: dict[str, tuple[str, str]] = {"redacao_pesquisa": ("claude-sonnet-5-6", "low"), "redacao_escreve_leve": (MODELO, "low"), "redacao_le": (modelo.HAIKU, "low"), "redacao_corrige": (MODELO, "low"), "redacao_completa": (MODELO, "low"), redator_fim.TAREFA: (modelo.HAIKU, "low")}      # as outras tarefas usam MODELO e ESFORCO
+DAS_TAREFAS: dict[str, tuple[str, str]] = {"redacao_pesquisa": ("claude-sonnet-5-6", "low"), "redacao_escreve_leve": (MODELO, "low"), "redacao_le": (modelo.HAIKU, "low"), "redacao_corrige": (MODELO, "low"), "redacao_completa": (MODELO, "low"), redator_fim.TAREFA: (modelo.HAIKU, "low"), redator_leitura_forte.TAREFA: (MODELO, "low")}      # as outras tarefas usam MODELO e ESFORCO
 INSTRUCOES = Path(__file__).with_name("redator_instrucoes")
 NOMES = {"estudo_tecnico": ("estudo técnico preliminar", "Redator do estudo técnico", "estudo_tecnico_preliminar"),
          "termo_de_referencia": ("termo de referência", "Redator do termo de referência", "termo_de_referencia")}
@@ -78,6 +78,10 @@ _SERVICO = re.compile(r"\b(servicos?|manutencao|locacao|prestacao|consultoria|tr
 
 class Parar(Exception):
     """O documento foi trocado por uma versão nova, ou a pessoa não pode mais escrever nele: o redator sai sem gravar mais nada."""
+
+
+class HoraDeLer(Exception):
+    """Tudo está escrito, e a leitura forte está ligada: ela roda num passo próprio, com o tempo inteiro da função para ela (contato/redator_leitura_forte.py)."""
 
 
 class SemTempo(Exception):
@@ -365,8 +369,19 @@ class Redacao:
     anotar: Callable[[str, Resposta | None, str | None], None] = lambda tarefa, resposta, erro: None
     valor_que_chega: Callable[[], Mapping[str, Any] | None] | None = None      # espera os preços que ainda se conferem ao lado, e devolve compra["preliminar"]
     tem_outra_etapa: bool = False       # sem tempo para a leitura do fim, a etapa seguinte a faz
+    ler_depois: bool = False            # a leitura forte está ligada: com tudo escrito esta rodada para, e a leitura é o passo seguinte
+    leitura_forte: bool = False         # este é o passo da leitura
+    so_a_guardada: bool = False         # a leitura já não terminou uma vez: só vale a resposta que já foi paga
+    da_pessoa: Sequence[int] = ()       # as partes que a pessoa corrigiu. A leitura não troca nada nelas
+    trocar_no_banco: Callable[[Parte, list[dict[str, str]]], dict[str, Any]] | None = None      # grava a parte só se ela ainda é a que foi lida. Senão, põe os avisos na de agora
+    abrir_lei: Callable[[str, list[str]], Any] | None = None       # o texto dos artigos de uma norma
+    leitura_guardada: Callable[[str], str | None] | None = None
+    guardar_leitura: Callable[[str, str], None] | None = None
+    passa: tuple[type[BaseException], ...] = (Parar,)              # o erro que a leitura forte não engole, porque a conferência de hoje também pararia nele
     chamadas: int = 0
     quedas: int = 0
+    fora_do_ar = ServicoForaDoAr
+    modelo_da = staticmethod(modelo_da)
 
     def __post_init__(self) -> None:
         self.compra = perguntas_da_compra.na_compra(self.compra)
@@ -386,6 +401,7 @@ class Redacao:
         self.respostas_da_lei: dict[str, tuple[dict[str, Any], leitura.Frase]] = {}      # por grupo de exigência
         self.sem_resposta: dict[str, tuple[dict[str, Any], str]] = {}
         self.sem_leitura = 0
+        self.campos_da_leitura: set[str] = set()       # os campos que a leitura forte abriu, cada um com a pergunta ao lado
         self.cortes: list[corte.Corte] = []       # toda frase que a última barreira tocou, inteira e com o motivo
 
     def _usar(self, ficha: dict[str, Any]) -> None:
@@ -428,6 +444,14 @@ class Redacao:
                 self.chamadas += 1
                 self.anotar(tarefa, resposta, None)
             return resposta.texto
+
+    def perguntar_uma_vez(self, entrada: str, tarefa: str, sistema: str) -> str:
+        """Uma chamada sem insistir: quem pede tem outro caminho quando ela falha."""
+        resposta = self.escritor.escrever(sistema, entrada, tarefa=tarefa)
+        with self.trava:
+            self.chamadas += 1
+            self.anotar(tarefa, resposta, None)
+        return resposta.texto
 
     # a conferência e as correções, sempre pela frase: o resto da parte não muda
 
@@ -795,6 +819,8 @@ class Redacao:
         self._todos([*(lambda p=p: self._o_valor(p) for p in espera), *(lambda b=b: self._bloco(b) for b in em_blocos(do_modelo, LEVES[self.tipo]))])
         self.ja_corrigiu = True
         self._um_aviso_por_valor()
+        if self.ler_depois:
+            raise HoraDeLer
         do_fim = redator_fim.conferir(self, ServicoForaDoAr, SemTempo) if self.ficha else {}       # também na etapa que só achou partes prontas
         redator_fim.sem_campo(self)
         segura = redator_fim.entre_os_documentos(self)
