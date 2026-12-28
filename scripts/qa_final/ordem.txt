@@ -1,0 +1,22 @@
+A ORDEM DE RODAR A BATERIA FINAL (de 30/12/2026 a 03/01/2027, antes da mesa de 04/01 às 09:00)
+
+ANTES. Um worktree limpo da linha principal, com esta pasta (scripts/qa_final) dentro. Todo comando é: python scripts/qa_final <ponto> --saida <DADOS>/qa_resultados
+O motor do Safari é o padrão. Com --motor chromium o ensaio é pesado e só roda com a vaga de teste (item 25 dos limites), uma largura por vez (--largura 390, 1280, 1800).
+O banco é inventado. Com --base <nome de uma cópia da base do dia no Postgres 5499> o percurso usa o catálogo, as compras e os preços de verdade.
+
+30/12, na cópia do Mac (umas 1 hora e 15)
+1. quem_ve ................................ 3 min. Um vazamento aqui para tudo e vai ao Ramon na hora.
+2. percurso, e de novo com --base ......... 2 min no banco inventado, e até 30 min com a base e o redator de verdade.
+3. paginas no Safari, uma largura por vez . 3 vezes de 2 min e meio. Depois no Chrome, mais 3 vezes de 2 min.
+4. falhas ................................. 3 min. As duas da inteligência artificial pedem o redator de verdade no código, com CONTATO e a chamada do modelo de mentira.
+31/12, no ar, com a liberação do chat (umas 3 horas). QA_NO_AR=sim cria seis contas de teste e apaga no fim. Enquanto roda, quem aprova na Saúde e na Educação é a conta de teste.
+5. quem_ve --onde ar, percurso --onde ar, paginas --onde ar e falhas --onde ar, um por vez. O percurso no ar gasta da chave de inteligência artificial: o chat diz antes quanto custa.
+6. tempo --onde ar ........................ 3 min, 1 pessoa. Muita gente nunca roda no ar.
+31/12 à noite, com o Mac parado (umas 2 horas, carga abaixo de 6)
+7. A imitação: na pasta quantas_pessoas_juntas_2026-12-27, crie codigo (git archive da versão do ar) e base.dump (pg_dump da cópia da base do dia), rode sobe.sh e restaura.sh, e depois
+   QA_COMPRA=<número> python scripts/qa_final tempo --pessoas 1,20,60,120 --caso hoje:10:3:0:3   e   --caso ajuste:40:15:0:3 (o ramo ajuste-120-pessoas-2026-12-27).
+02/01 e 03/01. Os pontos 1 a 5 inteiros de novo depois do último conserto (umas 4 horas), e o que cada conserto tocou.
+03/01 às 17:00. frentes_a_mao.txt com o resultado das frentes 2, 3, 5, 7, 8, 9, 10 e 11 (número | VERDE ou VERMELHO | a prova), e: folha (na hora). Ela diz SIM, NÃO ou SÓ A PARTE VERDE.
+
+COMO LER. "Não existe ainda" é parte que não subiu, e não é falha. "Não rodou" é etapa que esperava outra. Falha que impede segura a liberação, até 5 com aviso entram, e o resto vai para lista_para_depois.txt.
+O QUE A BATERIA NÃO FAZ. Não julga o texto dos documentos, não usa o Windows da prefeitura nem leitor de tela, e o banco inventado não prova o tempo do banco de verdade.

@@ -1,0 +1,22 @@
+# A tabela de permissões: o que cada pessoa vê, escrito antes de a prova rodar. O programa quem_ve.py lê linha por linha.
+# teste do plano | quem | página | vê ou não vê | texto, ou botão e o começo do nome dele
+#   quem: saude e educacao são secretarias, central é o setor de compras, aprova é quem aprova o estudo e o termo da Saúde, aprova_educacao os da Educação, ninguem não entrou.
+#   página: {saude:edital} é a compra da Saúde parada na etapa do edital. As etapas são as de PARADAS, no quem_ve.py.
+4.1 | educacao | /compra?processo={saude:pronto} | não vê | zarcão
+4.1 | saude | /compra?processo={educacao:pronto} | não vê | jequitibá
+4.1 | saude | /compra?processo={saude:pronto} | vê | zarcão
+4.2 | saude | /documento?processo={saude:enviado}&tipo=estudo_tecnico | não vê | botão Aprovar
+4.2 | aprova | /documento?processo={saude:enviado}&tipo=estudo_tecnico | vê | botão Aprovar
+4.2 | central | /documento?processo={saude:enviado}&tipo=estudo_tecnico | não vê | botão Aprovar
+4.3 | saude | /precos?processo={saude:termo-de-referencia} | não vê | botão Enviar ao setor de compras
+4.3 | saude | /precos?processo={saude:termo-de-referencia} | não vê | botão Fechar o valor
+4.4 | aprova | /documento?processo={educacao:enviado}&tipo=estudo_tecnico | não vê | jequitibá
+4.4 | aprova_educacao | /documento?processo={educacao:enviado}&tipo=estudo_tecnico | vê | botão Aprovar
+4.7 | central | /compra?processo={saude:aprovacoes} | vê | zarcão
+4.7 | central | /compra?processo={educacao:aprovacoes} | vê | jequitibá
+4.7 | central | /compra?processo={saude:aprovacoes} | vê | botão Registrar
+4.7 | saude | /compra?processo={saude:aprovacoes} | não vê | botão Registrar
+4.8 | educacao | /precos?processo={saude:pronto}&tabela=1 | não vê | zarcão
+4.8 | saude | /precos?processo={saude:pronto}&tabela=1 | vê | zarcão
+5.1 | ninguem | /compra?processo={saude:pronto} | vê | botão Entrar
+5.1 | ninguem | /usuarios | vê | botão Entrar
