@@ -10,15 +10,18 @@ import json
 import re
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from contato import busca_do_piloto, classificador_das_decisoes, conferencia_dos_numeros, db, documentos_da_compra, entrega_do_edital_de_fora, nuvem, numeros_em_duvida, porta_do_cpf, processo_da_compra, vetor_de_sentido
 from contato import juiz_da_base_de_leitura as juiz
+from contato import redator
 from contato import tela_compras_parecidas as pagina
 from contato import tela_do_piloto as tela
 from contato.cpf_no_texto import OCULTO, cpf_mal_lido_com_bolinhas
 from contato.lambdas import compras_banco, falha
+from contato.lambdas import redator as na_nuvem
 from contato.porta_do_cpf import CAMPOS_FORA, CODIGOS, FORA, resposta_sem_cpf
 from tests.test_compras_para_escolher import TR, compras, con, processo, site, usuarios  # noqa: F401 - as fixtures
 from tests.test_tela_do_piloto import consultar
@@ -181,7 +184,8 @@ FALAM_COM_MODELO = {
     "contato/copias_do_sentido.py": "só o toque, sem texto", "contato/nuvem.py": "só o transporte",
     "contato/modelo.py": "da venda, fora do sistema de compras", "contato/fontes/pncp_assinatura.py": "da captação, fora do sistema de compras",
     "contato/fontes/portal_prefeitura.py": "da captação, fora do sistema de compras", "carga_mapa/rota_do_modelo.py": "da captação, fora do sistema de compras",
-    "carga_mapa/leitura_do_modelo.py": "da captação, fora do sistema de compras"}
+    "carga_mapa/leitura_do_modelo.py": "da captação, fora do sistema de compras",
+    "contato/lambdas/redator.py": "toda chamada passa a regra, em EscritorDaChavePaga"}
 
 
 def test_nenhum_arquivo_novo_fala_com_um_modelo_sem_entrar_na_lista():
@@ -203,7 +207,15 @@ def test_o_modelo_nao_le_o_cpf_do_pedido_nem_das_compras(cpf, monkeypatch):
     with pytest.raises(nuvem.NuvemErro):
         vetor_de_sentido.calcular_um(texto, modelo)
     pagina.buscar_de_fora(texto, "funcao", "edital", None, modelo)
-    assert len(enviados) == 4
+
+    def do_redator(**pedido):
+        enviados.append(pedido)
+        raise redator.ServicoForaDoAr("fora do ar")
+    cliente = SimpleNamespace(api_key="x", messages=SimpleNamespace(stream=do_redator))
+    escritor = na_nuvem.EscritorDaChavePaga(lambda: cliente, SimpleNamespace(documento="", gravar=lambda **_: None), lambda: 900.0)
+    with pytest.raises(redator.ServicoForaDoAr):
+        escritor.escrever(texto, texto, tarefa="redacao_escreve")
+    assert len(enviados) == 5
     for enviado in enviados:
         assert "café para joana" in json.dumps(enviado, ensure_ascii=False).lower()
         _limpo(enviado)

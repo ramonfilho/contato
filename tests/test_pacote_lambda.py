@@ -85,7 +85,7 @@ def test_o_zip_da_tela_leva_a_tela_e_os_arquivos_estaticos_e_nenhum_toml(tmp_pat
     assert r.returncode == 0, r.stderr
     resumo = json.loads(r.stdout)
     assert resumo["dentro_do_limite"] is True
-    assert resumo["handlers"] == ["contato.tela_do_piloto.handler"]
+    assert resumo["handlers"] == ["contato.tela_do_piloto.handler", "contato.lambdas.redator.handler"]
     with zipfile.ZipFile(saida / "contato_lambda_tela_arm64.zip") as z:
         nomes = set(z.namelist())
     for nome in ("contato/tela_do_piloto.py", "contato/tela_visual.py", "contato/tela_exemplo.py", "contato/nuvem.py",

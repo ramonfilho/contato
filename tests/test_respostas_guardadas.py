@@ -130,7 +130,7 @@ def test_a_tabela_conta_a_que_nao_se_pagou_e_esquece_o_assunto(con, usuario_do_a
     eu.contar("compra_de_fora")                            # a que o arquivo da nuvem já tinha, contada pela tela
     r = chamadas_de_ia.relatorio(con)
     assert len(pagas) == 1 and (r["total"]["sem_pagar"], r["total"]["chamadas"], r["total"]["custo_usd"]) == (3, 0, 0)
-    assert {(l["passo"], l["modelo"], l["sem_pagar"]) for l in r["por_linha"]} == {("compras_parecidas", porta.SEM_PAGAR, 2), ("busca_em_outros_orgaos", porta.SEM_PAGAR, 1)}
+    assert {(l["passo"], l["modelo"], l["sem_pagar"]) for l in r["por_linha"]} == {("compras_parecidas", porta.SEM_PAGAR, 2), ("compras_de_outros_orgaos", porta.SEM_PAGAR, 1)}
     assert compras_banco.executar(con, "respostas_guardadas.esquecer", {"assunto": "relacao"}) == {"esquecidas": 1}
     assert _pergunta(eu, "oxigênio", pagas=pagas)[1] == porta.MODELO and len(pagas) == 2
     for op, ruim in (("ler", {"assunto": "relacao", "chaves": ["a" * 64]}), ("ler", {"assunto": "relacao", "chaves": ["a" * 64], "usuario_id": 999}),

@@ -5,7 +5,7 @@ hora de início, estado e erro), mais o contexto que só o piloto tem: o passo d
 Processamento: RegistroDoPiloto tem a mesma cara do Registro de contato/registro.py, então `modelo.chamar(..., registro=)`
 grava aqui sem mudar uma linha do gateway. O passo e o documento vêm de quem chama, e o tipo (leitura, redacao ou
 conferencia) vem da tarefa, escrita na configuração da instância em [modelo.tarefas.<nome>] (modelo.tarefas_da_instancia).
-Saída: uma linha em chamada_de_ia por chamada (as que falharam também, com custo zero), o gasto do dia (que o teto
+Saída: uma linha em chamada_de_ia por chamada (as que falharam também, com o que gastaram até ali), o gasto do dia (que o teto
 diário da instância lê) e o relatório de custo por tipo, por modelo e por passo.
 
 Nada aqui leva o nome de uma cidade ou de um órgão: o documento é um texto livre que o sistema escolhe (o identificador
@@ -17,8 +17,10 @@ captação (contato/lambdas/banco.py) não conhece esta tabela.
 """
 from __future__ import annotations
 
+import json
+import math
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from contato import db, nuvem
@@ -30,6 +32,7 @@ from contato.respostas_guardadas import SEM_PAGAR
 TIPOS = ("leitura", "redacao", "conferencia")
 PADRAO_PASSO = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 TAMANHO_MAXIMO_DOCUMENTO = 200
+LINHAS_POR_IDA = 200
 
 ARQUIVO_DA_MIGRACAO = "0002_chamada_de_ia.sql"  # em contato/migracoes_compras/, a pasta do banco do piloto
 
@@ -68,20 +71,42 @@ def validar_gravacao(campos: Mapping[str, Any]) -> dict[str, Any]:
 def gravar(con: db.Conexao, campos: Mapping[str, Any]) -> str:
     """Uma linha em chamada_de_ia. O run_id vem de quem chama (novo_run_id), e repetir a gravação não duplica o custo."""
     p = validar_gravacao(campos)
-    uso = p["uso"]
-    novo = p["novo_run_id"] or registro_runs.novo_run_id()
     with db.escrever(con):
-        con.execute(
-            "INSERT INTO chamada_de_ia (run_id, inicio, fim, passo, documento, tipo, tarefa, modelo, lote, itens, tokens_entrada, "
-            "tokens_saida, tokens_cache_lidos, tokens_cache_escritos, custo_usd, estado, erro) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (run_id) DO NOTHING",
-            (
-                novo, p["inicio"], db.agora_iso(), p["passo"], p["documento"], p["tipo"], p["tarefa"], p["modelo"],
-                int(p["lote"]), p["itens"], uso["entrada"], uso["saida"], uso["cache_lidos"], uso["cache_escritos"],
-                p["custo"], p["estado"], p["erro"],
-            ),
-        )
+        return _inserir(con, p)
+
+
+def _inserir(con: db.Conexao, p: Mapping[str, Any]) -> str:
+    uso, novo = p["uso"], p["novo_run_id"] or registro_runs.novo_run_id()
+    con.execute(
+        "INSERT INTO chamada_de_ia (run_id, inicio, fim, passo, documento, tipo, tarefa, modelo, lote, itens, tokens_entrada, "
+        "tokens_saida, tokens_cache_lidos, tokens_cache_escritos, custo_usd, estado, erro) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (run_id) DO NOTHING",
+        (
+            novo, p["inicio"], db.agora_iso(), p["passo"], p["documento"], p["tipo"], p["tarefa"], p["modelo"],
+            int(p["lote"]), p["itens"], uso["entrada"], uso["saida"], uso["cache_lidos"], uso["cache_escritos"],
+            p["custo"], p["estado"], p["erro"],
+        ),
+    )
     return novo
+
+
+def gravar_varias(con: db.Conexao, linhas: Any) -> dict[str, int]:
+    """As linhas que carga_mapa/rodada.py juntou num pedido, numa transação só. Linha fora da regra não segura as outras: ela é contada em recusadas, e o motivo sai no registro da
+    função. A repetida (a nuvem pode entregar o pedido duas vezes) não entra de novo, pelo número que ela traz da anotação."""
+    if not isinstance(linhas, list) or not 1 <= len(linhas) <= LINHAS_POR_IDA or not all(isinstance(l, dict) for l in linhas):
+        raise PedidoInvalido(f"chamadas_de_ia.gravar_varias recebe de 1 a {LINHAS_POR_IDA} linhas")
+    boas, motivos = [], []
+    for linha in linhas:
+        try:
+            boas.append(validar_gravacao(linha))
+        except (PedidoInvalido, TypeError, ValueError) as erro:
+            motivos.append(para_o_log(erro)[:200])
+    if motivos:
+        print(json.dumps({"custo_recusado": len(motivos), "motivo": motivos[0]}, ensure_ascii=False), flush=True)
+    with db.escrever(con):
+        for p in boas:
+            _inserir(con, p)
+    return {"gravadas": len(boas), "recusadas": len(motivos)}
 
 
 def gasto_hoje(con: db.Conexao) -> float:
@@ -119,6 +144,14 @@ def _filtro_de_texto(campo: str, valor: Any, permitidos: tuple[str, ...] | None 
     return valor
 
 
+TOKENS = ("tokens_entrada", "tokens_saida", "tokens_cache_lidos", "tokens_cache_escritos")
+SOMADOS = ("chamadas", "sem_pagar", "falharam", *TOKENS, "custo_usd")
+
+
+def _somas(grupos: list[dict], campos: tuple[str, ...]) -> dict[str, Any]:
+    return {c: math.fsum(g[c] for g in grupos) if c == "custo_usd" else int(sum(g[c] for g in grupos)) for c in campos}
+
+
 def relatorio(con: db.Conexao, desde: str | None = None, ate: str | None = None, passo: str | None = None,
               tipo: str | None = None, modelo: str | None = None) -> dict:
     """O relatório de custo: quanto custou a leitura e a redação, quantas chamadas foram feitas e em que modelo.
@@ -128,7 +161,7 @@ def relatorio(con: db.Conexao, desde: str | None = None, ate: str | None = None,
     Saída: {"total": {...}, "por_tipo": [...], "por_modelo": [...], "por_passo": [...], "por_linha": [...]}, cada linha com
     chamadas, as que falharam, os tokens e o custo em dólares, da mais cara para a mais barata. "por_linha" tem uma linha por
     passo, documento, tipo e modelo (documento vazio vira "(sem documento)"), e a soma das linhas é o total. Chamada que
-    falhou entra com custo zero. "opcoes" traz os passos, tipos e modelos que existem no período, para os filtros da tela."""
+    falhou entra com o que gastou até ali, que pode ser zero. "opcoes" traz os passos, tipos e modelos que existem no período, para os filtros da tela."""
     desde, ate = _dia("desde", desde), _dia("ate", ate)
     passo, tipo, modelo = (_filtro_de_texto("passo", passo), _filtro_de_texto("tipo", tipo, TIPOS), _filtro_de_texto("modelo", modelo))
     base, parametros = "WHERE " + SEM_SIMULACAO, []
@@ -138,39 +171,27 @@ def relatorio(con: db.Conexao, desde: str | None = None, ate: str | None = None,
     if ate is not None:
         base += " AND substr(inicio, 1, 10) <= %s"
         parametros.append(ate)
-    filtro, filtrados = base, list(parametros)
-    for coluna, valor in (("passo", passo), ("tipo", tipo), ("modelo", modelo)):
-        if valor is not None:
-            filtro += f" AND {coluna} = %s"
-            filtrados.append(valor)
-    soma = (
-        f"COUNT(*) FILTER (WHERE tarefa <> '{SEM_PAGAR}') AS chamadas, COALESCE(SUM(itens) FILTER (WHERE tarefa = '{SEM_PAGAR}'), 0) AS sem_pagar, COUNT(*) FILTER (WHERE estado = 'falhou') AS falharam, "
-        "COALESCE(SUM(tokens_entrada), 0) AS tokens_entrada, COALESCE(SUM(tokens_saida), 0) AS tokens_saida, "
-        "COALESCE(SUM(tokens_cache_lidos), 0) AS tokens_cache_lidos, COALESCE(SUM(tokens_cache_escritos), 0) AS tokens_cache_escritos, "
-        "COALESCE(SUM(custo_usd), 0) AS custo_usd"
-    )
-
-    def linhas(sql: str, valores: list) -> list[dict]:
-        return [dict(l) for l in con.execute(sql, valores).fetchall()]
-
-    saida: dict[str, Any] = {"desde": desde, "ate": ate, "passo": passo, "tipo": tipo, "modelo": modelo}
-    saida["total"] = linhas(f"SELECT {soma} FROM chamada_de_ia {filtro}", filtrados)[0]
-    for nome, coluna in AGRUPAMENTOS.items():
-        saida[f"por_{nome}"] = linhas(
-            f"SELECT {coluna}, {soma} FROM chamada_de_ia {filtro} GROUP BY {coluna} ORDER BY SUM(custo_usd) DESC, {coluna}", filtrados)
-    saida["por_linha"] = linhas(
-        f"SELECT passo, COALESCE(documento, '{SEM_DOCUMENTO}') AS documento, tipo, modelo, {soma} FROM chamada_de_ia {filtro} "
-        f"GROUP BY passo, COALESCE(documento, '{SEM_DOCUMENTO}'), tipo, modelo "
-        f"ORDER BY SUM(custo_usd) DESC, passo, 2, tipo, modelo", filtrados)
-    saida["por_linha_dia"] = linhas(  # o custo de cada linha em cada dia: a tela multiplica pelo dólar do dia (contato/cotacao_dolar.py)
+    # uma leitura só da tabela, já somada por dia, passo, documento, tipo e modelo. O resto sai dessas linhas: com 200 mil chamadas, as nove somas no banco passavam de 1 segundo
+    grupos = [dict(l) for l in con.execute(
         f"SELECT substr(inicio, 1, 10) AS dia, passo, COALESCE(documento, '{SEM_DOCUMENTO}') AS documento, tipo, modelo, "
-        f"COALESCE(SUM(custo_usd), 0) AS custo_usd FROM chamada_de_ia {filtro} AND tarefa <> '{SEM_PAGAR}' "
-        f"GROUP BY substr(inicio, 1, 10), passo, COALESCE(documento, '{SEM_DOCUMENTO}'), tipo, modelo ORDER BY 1, passo, 3, tipo, modelo", filtrados)
-    saida["opcoes"] = {
-        "passos": [l["passo"] for l in linhas(f"SELECT DISTINCT passo FROM chamada_de_ia {base} ORDER BY passo", parametros)],
-        "tipos": [l["tipo"] for l in linhas(f"SELECT DISTINCT tipo FROM chamada_de_ia {base} ORDER BY tipo", parametros)],
-        "modelos": [l["modelo"] for l in linhas(f"SELECT DISTINCT modelo FROM chamada_de_ia {base} ORDER BY modelo", parametros)],
-    }
+        f"COUNT(*) FILTER (WHERE tarefa <> '{SEM_PAGAR}') AS chamadas, COALESCE(SUM(itens) FILTER (WHERE tarefa = '{SEM_PAGAR}'), 0) AS sem_pagar, COUNT(*) FILTER (WHERE estado = 'falhou') AS falharam, " + ", ".join(f"SUM({c}) AS {c}" for c in (*TOKENS, "custo_usd"))
+        + f" FROM chamada_de_ia {base} GROUP BY 1, 2, 3, 4, 5", parametros).fetchall()]
+    escolhidos = [g for g in grupos if all(valor is None or g[coluna] == valor for coluna, valor in (("passo", passo), ("tipo", tipo), ("modelo", modelo)))]
+
+    def somar(colunas: tuple[str, ...], ordem: Callable[[dict], Any], campos: tuple[str, ...] = SOMADOS, de: list[dict] | None = None) -> list[dict]:
+        juntas: dict[tuple, list[dict]] = {}
+        for g in escolhidos if de is None else de:
+            juntas.setdefault(tuple(g[c] for c in colunas), []).append(g)
+        return sorted(({**dict(zip(colunas, chave, strict=True)), **_somas(gs, campos)} for chave, gs in juntas.items()), key=ordem)
+
+    saida: dict[str, Any] = {"desde": desde, "ate": ate, "passo": passo, "tipo": tipo, "modelo": modelo, "total": _somas(escolhidos, SOMADOS)}
+    for nome, coluna in AGRUPAMENTOS.items():
+        saida[f"por_{nome}"] = somar((coluna,), lambda l, coluna=coluna: (-l["custo_usd"], l[coluna]))
+    linha = ("passo", "documento", "tipo", "modelo")
+    saida["por_linha"] = somar(linha, lambda l: (-l["custo_usd"], *(l[c] for c in linha)))
+    # o custo de cada linha em cada dia: a tela multiplica pelo dólar do dia (contato/cotacao_dolar.py)
+    saida["por_linha_dia"] = somar(("dia", *linha), lambda l: tuple(l[c] for c in ("dia", *linha)), ("custo_usd",), [g for g in escolhidos if g["chamadas"]])
+    saida["opcoes"] = {plural: sorted({g[coluna] for g in grupos}) for plural, coluna in (("passos", "passo"), ("tipos", "tipo"), ("modelos", "modelo"))}
     return saida
 
 

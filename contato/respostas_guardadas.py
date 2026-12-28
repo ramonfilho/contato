@@ -101,10 +101,10 @@ NA_PORTA: dict[str, Regra] = {
         "as compras publicadas que servem ao pedido, sem a frase do modelo", "o texto do pedido, o documento, a forma, o índice do dia, o programa no ar e os nomes que não vieram do modelo",
         "1 dia, porque a lista das compras do país é refeita toda noite", PREFEITURA, (f"{_JUIZ}:SISTEMA_DE_FORA", f"{_JUIZ}:corpo", f"{_JUIZ}:chamar"), 1,
         {"compras": compras_publicas, "reserva": compras_publicas, "recusadas_pelo_juiz": compras_publicas, "situacao": palavra_de("encontradas", "nenhuma"), "motivo": texto_publico,
-         "regra_da_forma": lambda v: isinstance(v, dict)}, "busca_em_outros_orgaos"),
+         "regra_da_forma": lambda v: isinstance(v, dict)}, "compras_de_outros_orgaos"),
     "decisao_do_tribunal": Regra(
         "o grupo, a causa e o trecho da decisão publicada", "o texto que o tribunal publicou", "não vence: a decisão publicada não muda", TODOS,
-        (f"{_DECISOES}:SISTEMA", f"{_DECISOES}:pedido", f"{_DECISOES}:chama"), None, {"grupo": codigo, "causa_id": codigo, "trecho": texto_publico}, "decisoes_dos_tribunais"),
+        (f"{_DECISOES}:SISTEMA", f"{_DECISOES}:pedido", f"{_DECISOES}:chama"), None, {"grupo": codigo, "causa_id": codigo, "trecho": texto_publico}, "leitura_da_noite"),
 }
 
 _NA_COMPRA = "não vence: fica nas tabelas da compra e some com ela"
@@ -249,6 +249,19 @@ def guardar(con: db.Conexao, assunto: str, respostas: Any, *, prefeitura: int | 
                 f"WHERE t.guardada_em <= {_LIMITE}", linha).rowcount
         soltar(con, assunto, list(respostas), prefeitura=prefeitura, compra=compra)
     return {"guardadas": guardadas}
+
+
+def primeiras(con: db.Conexao, respostas: dict[str, dict]) -> dict[str, dict]:
+    """Guarda as respostas que ainda não existem e devolve a que vale para cada chave, que é sempre a primeira que chegou, sem prazo. É o que faz a pesquisa de preços dar o mesmo valor
+    para a mesma compra com a mesma base (contato/pesquisa_de_precos.py)."""
+    if respostas:
+        con.execute("INSERT INTO resposta_guardada_do_modelo (chave, resposta) SELECT t.c, t.r::jsonb FROM unnest(%s::text[], %s::text[]) AS t(c, r) ON CONFLICT (chave) DO NOTHING",
+                    (list(respostas), [json.dumps(r, ensure_ascii=False) for r in respostas.values()]))
+    return as_que_ha(con, list(respostas))
+
+
+def as_que_ha(con: db.Conexao, chaves: list[str]) -> dict[str, dict]:
+    return {l["chave"]: l["resposta"] for l in con.execute("SELECT chave, resposta FROM resposta_guardada_do_modelo WHERE chave = ANY(%s)", (chaves,)).fetchall()} if chaves else {}
 
 
 def pegar_a_vez(con: db.Conexao, chaves: list[str], quem: str, segundos: float) -> set[str]:
