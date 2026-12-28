@@ -45,7 +45,8 @@ POR_TRAS = frozenset({"conferir", "nomes", "relacoes", "de_fora", "outros_orgaos
 SEM_PAGINA = ("/static/", "/no-ar", "/renovar")
 OUTRA = "Outra página"        # a que ainda não tem nome aqui. O endereço dela não vai ao registro, porque pode trazer texto da pessoa
 TELAS = {"/": "Início", "/entrar": "Entrada", "/processos": "Processos de compra", "/pedido": "Novo pedido", "/compras-parecidas": "Compras parecidas",
-         "/fornecedores": "Fornecedores", "/busca": "Busca geral", "/usuarios": "Usuários", "/plano-anual": "Plano anual", "/custo-ia": "Custo de IA",
+         "/fornecedores": "Fornecedores", "/busca": "Busca geral", "/usuarios": "Usuários", "/acessos": "Registro de acesso", "/dados-do-teste": "Dados do teste", "/minha-senha": "Minha senha",
+         "/privacidade": "Aviso de privacidade", "/plano-anual": "Plano anual", "/custo-ia": "Custo de IA",
          "/compras": "Compras", "/compra": "Página da compra", "/documento": "Documento da compra", "/precos": "Pesquisa de preços",
          "/completar": "Complete o pedido", "/liberacoes": "Liberações", "/publicar": "Pronto para publicar"}
 # o assunto do SNS só aceita letra sem acento

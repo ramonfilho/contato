@@ -33,7 +33,16 @@ from pathlib import Path
 
 from psycopg import sql
 
-from contato import acesso_do_piloto, config, db, exigencias_da_compra, modelo_de_documento, regra_no_texto_completado, resumo_e_artigo_das_decisoes, rotulos_das_decisoes
+from contato import (
+    acesso_do_piloto,
+    config,
+    db,
+    exigencias_da_compra,
+    modelo_de_documento,
+    regra_no_texto_completado,
+    resumo_e_artigo_das_decisoes,
+    rotulos_das_decisoes,
+)
 from contato.conexao_da_funcao import OCIOSA_NO_BANCO_S
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 from contato.porta_do_cpf import para_o_log
@@ -48,6 +57,13 @@ PAPEL_DE_LEITURA = acesso_do_piloto.PAPEL_DE_LEITURA  # compras_acesso, criado p
 # Cada conexão que já fez uma busca gasta uns 3 MB, e as subidas de 4 ou mais conexões custaram até 6 MB cada uma. Um teto maior também não atende
 # mais gente: com 2 processadores, a busca para de render perto de 7 ao mesmo tempo. Quem passa do teto espera (contato/conexao_da_funcao.py).
 TETO_DE_CONEXOES = 10
+# As funções do dono que o usuário restrito pode rodar. Ele não tem permissão de apagar em tabela nenhuma, e cada função confere sozinha o que pode sair:
+# a 0037 e a 0047 só o que traz o marcador de teste, a 0060 o registro com mais de 6 meses, uma conta por vez e as contas e os nomes de um teste que acabou sem contrato.
+# A documentos_parados (0059, fechada a quem não é da lista na 0069) não apaga nada: só devolve números.
+FUNCOES_DO_DONO = ("apagar_dado_de_teste()", "apagar_decisao_de_teste()", "limpar_registro_de_acesso()", "apagar_conta(INTEGER, TEXT)",
+                   "nomes_a_conferir(INTEGER)", "apagar_dados_do_teste(INTEGER, INTEGER, TEXT, TEXT[])", "nomes_que_ficaram(INTEGER)",
+                   "decidir_o_que_ficou(INTEGER, INTEGER, INTEGER, BOOLEAN)", "abrir_aviso_do_teste(INTEGER)", "anotar_aviso_do_teste(INTEGER, DATE, TEXT, TEXT)",
+                   "documentos_parados(TEXT)")
 
 
 def _url_do_dono(instancia: str) -> str:
@@ -92,12 +108,9 @@ def conceder(con: db.Conexao, senha: str, papel: str = PAPEL_RESTRITO) -> list[s
                 .format(schema, nome))
     con.execute(sql.SQL("ALTER DEFAULT PRIVILEGES IN SCHEMA {} GRANT USAGE, SELECT ON SEQUENCES TO {}")
                 .format(schema, nome))
-    if con.execute("SELECT 1 FROM pg_proc WHERE proname = 'apagar_dado_de_teste' AND pronamespace = current_schema()::regnamespace").fetchone():
-        con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION apagar_dado_de_teste() TO {}").format(nome))  # migração 0037: só apaga o que traz o marcador de teste
-    if con.execute("SELECT 1 FROM pg_proc WHERE proname = 'apagar_decisao_de_teste' AND pronamespace = current_schema()::regnamespace").fetchone():
-        con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION apagar_decisao_de_teste() TO {}").format(nome))  # migração 0047: só a decisão com chave TESTE-
-    if con.execute("SELECT 1 FROM pg_proc WHERE proname = 'documentos_parados' AND pronamespace = current_schema()::regnamespace").fetchone():
-        con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION documentos_parados(TEXT) TO {}").format(nome))  # migração 0059, fechada na 0069: só devolve números
+    for funcao in FUNCOES_DO_DONO:
+        if con.execute("SELECT 1 WHERE to_regprocedure(quote_ident(current_schema()) || '.' || %s) IS NOT NULL", (funcao,)).fetchone():
+            con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION {} TO {}").format(sql.SQL(funcao), nome))
     leitura = con.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (PAPEL_DE_LEITURA,)).fetchone()
     if leitura:  # o papel nasce na migracao 0004, e o usuario restrito troca para ele em cada leitura em nome de um usuario
         con.execute(sql.SQL("GRANT {} TO {}").format(sql.Identifier(PAPEL_DE_LEITURA), nome))
