@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from contato import complemento_do_pedido, db, tela_do_piloto
+from contato import complemento_do_pedido, db, tela_do_documento, tela_do_piloto
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
 from tests import medidas_de_mentira
@@ -200,15 +200,14 @@ def test_a_linha_do_plano_que_chega_depois_entra_sozinha_na_pagina_da_compra(nav
     solta, defeitos = threading.Event(), []
     monkeypatch.setattr(tela_do_piloto, "perguntar_ao_modelo", lambda perguntas: {"plano": "ASSUNTOS: 2, 1\nSERVEM: 2"} if solta.wait(40) and responde else {})
     monkeypatch.setattr(complemento_do_pedido, "ESPERA_DO_PLANO", 40 if responde else 5)
+    monkeypatch.setattr(tela_do_documento, "chamar_o_redator", lambda *a: None)          # o estudo leva minutos, e aqui ele continua sendo escrito enquanto a linha chega
     p = Pessoa(navegador, site, "saude", largura, defeitos)
     p.pg.goto(site.raiz + "/compras")
     _abre_o_pedido(p, False)
     numero, clicou = parse_qs(urlsplit(p.pg.url).query)["processo"][0], time.monotonic()
-    p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=")
+    p.clica("Confirmar e seguir", vai=rf"/compra\?processo={numero}")
     assert time.monotonic() - clicou < 3
     p.pg.get_by_text("Falta só confirmar a linha do plano anual").first.wait_for()
-    p.pg.wait_for_load_state("networkidle")                  # a lista de compras termina de chegar. Cortada pelo endereço novo, ela vira erro no Safari
-    p.pg.goto(f"{site.raiz}/compra?processo={numero}")
     falta, marcada = p.pg.locator("#linha-do-plano"), lambda: p.pg.locator("#linha-do-plano [name=plano]:checked").get_attribute("value")
     falta.get_by_text("ainda está comparando").wait_for()
     assert marcada() == "7"
