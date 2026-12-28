@@ -443,7 +443,7 @@ def escolher_conferidos(linhas: Sequence[dict], hoje: dt.date, quantidade: float
 
 
 def em_duvida(precos: Sequence[Mapping[str, Any]]) -> bool:
-    """As compras têm duas leituras do preço, e quem sabe qual vale é a pessoa (bom_senso_dos_precos.duas_medidas)."""
+    """As compras têm duas leituras do preço, e quem sabe qual vale é a pessoa (bom_senso_dos_precos.reler)."""
     return any(p.get("leituras") for p in precos)
 
 

@@ -119,6 +119,42 @@ def test_o_rolo_que_e_a_unidade_do_item_fica_como_esta(item, descricao, preco):
     assert valor(item, [compra(n, preco, descricao, "UN", 200.0) for n in (1, 2, 3)])[:2] == (preco, "")
 
 
+def dividida(n, preco, descricao, unidade, tem):
+    """A compra da embalagem, que o modelo já dividiu pelo que vem nela."""
+    return compra(n, preco, descricao, unidade, veredito="outra_unidade", cabem=tem)
+
+
+@pytest.mark.parametrize("item, linhas, meio", [
+    # o pano de chão: um fardo no meio de compras avulsas de R$ 2 a R$ 15, que são um grupo só, com o preço espalhado
+    ({"texto": "pano de chão", "unidade": "unidade", "quantidade": 1000.0},
+     [dividida(1, 23.49, "PANO DE CHAO", "Fardo 12,00 UN", 12.0), *(compra(n, v, "PANO DE CHAO") for n, v in enumerate((2.0, 2.5, 3.2, 3.5, 3.6, 3.7, 4.5, 5.0, 9.0, 11.0, 15.0), 2))], 3.7),
+    # a luva: o modelo aceitou duas avulsas, mas as outras iguais pelo texto têm todas o preço da caixa
+    ({"texto": "luva nitrílica para procedimento", "unidade": "unidade", "quantidade": 2.0},
+     [*(dividida(n, v, "LUVA NITRILICA PARA PROCEDIMENTO", "Embalagem 100,00 UN", 100.0) for n, v in ((1, 20.0), (2, 22.0), (3, 24.0))),
+      *(compra(n, v, "LUVA NITRILICA PARA PROCEDIMENTO", veredito="outro") for n, v in enumerate((18.0, 19.0, 21.0, 23.0), 4))], 22.0),
+])
+def test_a_conta_segue_sozinha_quando_as_compras_dizem_uma_medida_so(item, linhas, meio):
+    achado, a_cotar, precos = valor(item, linhas)
+    assert achado == pytest.approx(meio, rel=0.1) and a_cotar == "" and not busca.em_duvida(precos)
+
+
+def test_a_licenca_com_16_nucleos_nao_e_embalagem():
+    """Ela também diz quantos vêm em uma, mas ninguém compra por embalagem dela, e a página não pergunta."""
+    licenca = {"texto": "windows server standard 2022", "unidade": "unidade", "quantidade": 2.0}
+    linhas = [dividida(1, 7400.0, "WINDOWS SERVER STANDARD 2022 COM 16 NUCLEOS", "UNIDADE", 16.0), *(compra(n, v, "WINDOWS SERVER STANDARD 2022") for n, v in ((2, 400.0), (3, 450.0), (4, 6900.0), (5, 7000.0)))]
+    assert not busca.em_duvida(valor(licenca, linhas)[2])
+
+
+def test_entre_a_caixa_e_a_unidade_a_prefeitura_que_ja_comprou_decide():
+    """Os outros pagaram a caneta avulsa e a caixa de 50 do mesmo jeito, por unidade. A prefeitura pagou R$ 1,10, que é o da caneta, e a compra avulsa de preço diferente continua na conta."""
+    caneta = {"texto": "caneta azul", "unidade": "unidade", "quantidade": 300.0}
+    outras = [*(dividida(n, v, "CANETA AZUL", "Caixa 50 UN", 50.0) for n, v in ((1, 45.0), (2, 50.0), (3, 55.0))), *(compra(n, v, "CANETA AZUL") for n, v in ((4, 0.9), (5, 1.0), (6, 44.0), (7, 46.0)))]
+    _, _, precos = valor(caneta, outras)
+    assert busca.em_duvida(precos) and {p["o_pedido_nao_diz"] for p in precos} == {"se o preço é por unidade ou por caixa com 50"}
+    _, _, precos = valor(caneta, [*outras, compra(9, 1.1, "CANETA AZUL", quantidade=200.0, orgao=77)], frozenset({77}))
+    assert not busca.em_duvida(precos) and {p["id"]: p["vale"] for p in precos if p["id"] < 4} == {1: 0.9, 2: 1.0, 3: 1.1}
+
+
 def test_a_referencia_nao_usa_o_que_o_modelo_disse_nem_a_compra_de_duas_leituras():
     linhas = [compra(1, 5.6, "RACAO SECA PARA CAES ADULTOS", "KG", veredito="outro"), compra(2, 6.0, "RACAO SECA PARA CAES ADULTOS", "KG"), compra(3, 6.4, "RACAO SECA PARA CAES ADULTOS", "KG", orgao=77),
               compra(4, 7.0, "RACAO SECA PARA CAES ADULTOS", "KG"), compra(5, 116.0, SACO, "KG"), compra(6, 90.0, "RACAO PARA GATOS", "KG", nota=0.5)]

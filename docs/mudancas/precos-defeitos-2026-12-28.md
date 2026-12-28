@@ -6,7 +6,7 @@
 - A metade do preço vai sempre para cima, em Decimal, na conta, na tela e na planilha. R$ 1,13 e R$ 1,14 dão R$ 1,14.
 - O preço que sai da conta não sai mais com a frase de que passa de um valor igual a ele.
 - O programa não escolhe mais sozinho entre o rolo e o metro, nem entre a caixa e a unidade, quando as compras dos outros órgãos servem às duas e a prefeitura nunca comprou. A página mostra as duas, com o
-  preço de cada uma e a mais provável marcada, e o item só ganha valor com o clique (`duas_medidas`, em `contato/bom_senso_dos_precos.py`). O envio da etapa diz qual item espera a medida.
+  preço de cada uma e a mais provável marcada, e o item só ganha valor com o clique (`reler`, em `contato/bom_senso_dos_precos.py`). O envio da etapa diz qual item espera a medida.
 - A compra que já passou da etapa dos preços guarda o valor com que passou: o envio grava a conta usada (`conta_dos_precos`, em `andamento_da_compra`), e a compra enviada antes disso segue
   com a conta de antes. Quem mudar a conta do valor soma um em `pesquisa_de_precos.CONTA`.
 - O preparo faz dez itens ao mesmo tempo, com no máximo 4 ligações ao banco por compra.
