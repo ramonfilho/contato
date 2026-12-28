@@ -259,7 +259,7 @@ def modelo_de_mentira(monkeypatch):
 
     def escolher(texto, *_, **__):
         em_ordem = itens if "4" in texto else itens[::-1]
-        return {"itens": em_ordem, "a_vista": em_ordem, "por": "pensando", "custo": 0.005}
+        return {"itens": em_ordem, "a_vista": em_ordem, "por": "escolha", "custo": 0.005}
     monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "parametro")
     monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave")
     monkeypatch.setattr(escolha_do_item, "escolher", escolher)
