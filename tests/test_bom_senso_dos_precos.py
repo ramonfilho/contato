@@ -75,6 +75,36 @@ def test_a_caixa_com_doze_e_a_unidade_do_item_quando_os_outros_pagaram_pela_caix
     assert next(p for p in valor(caneta, [caixa, *avulsas])[2] if p["id"] == 1)["vale"] == 2.2
 
 
+MANGUEIRA = {"texto": "MANGUEIRA LED C ESTROBINHO OURO", "unidade": "UNIDADE", "quantidade": 100.0}
+ROLO = "MANGUEIRA DE LED, 13MM DE DIÂMETRO, CORTE A CADA METRO, 40 LEDS POR METRO COM ESTROBINHOS, 220 VOLTS. ROLO COM 100 METROS CONTENDO: 5 CABOS DE FORÇA"
+
+
+def test_o_preco_do_rolo_inteiro_nao_vira_o_do_metro():
+    """A mangueira de LED saiu a R$ 1.360,80, contra R$ 13,84 pagos: as compras dos outros são do rolo de 100 metros, e o item diz só "unidade"."""
+    rolos = [compra(n, 1360.8, ROLO, "UN", 20.0) for n in range(1, 6)] + [compra(6, 1360.8, ROLO[:90], "UN", 6.0)]        # a última perdeu o fim do texto, e tem o mesmo preço
+    meio, _, precos = valor(MANGUEIRA, rolos)
+    assert meio is None and {p["motivo"] for p in precos} == {bom.DA_EMBALAGEM}
+    meio, a_cotar, precos = valor(MANGUEIRA, [*rolos, compra(9, 13.84, "MANGUEIRA LED C ESTROBINHO OURO", quantidade=100.0, orgao=77)], frozenset({77}))
+    assert meio == pytest.approx(13.61, abs=0.01) and a_cotar == "" and sum(p["porque"] == "o preço é o da embalagem inteira, que tem 100 metros" for p in precos) == 6
+
+
+def test_o_rolo_vira_metro_quando_outras_compras_tem_o_preco_do_metro():
+    fio = {"texto": "FIO PARALELO 2X1,5", "unidade": "UND", "quantidade": 3000.0}
+    por_metro = [compra(n, p, "FIO PARALELO 2X1,5", u, 1000.0) for n, p, u in ((1, 2.9, "METRO"), (2, 3.1, "M"), (3, 3.0, "UN"))]
+    meio, a_cotar, precos = valor(fio, [compra(9, 340.0, "FIO PARALELO 2X1,5 ROLO DE 100 METROS", "UN", 5.0), *por_metro])
+    assert next(p for p in precos if p["id"] == 9)["cabem"] == 100 and meio == pytest.approx(3.2, abs=0.21) and a_cotar == ""
+
+
+@pytest.mark.parametrize("item, descricao, preco", [
+    ({"texto": "FITA ZEBRADA DE SINALIZAÇÃO", "unidade": "UN", "quantidade": 137.0}, "FITA ZEBRADA 70 MM ROLO COM 200 M", 17.0),         # o metro sairia a centavos: a unidade é o rolo
+    ({"texto": "MANGUEIRA DE LED ROLO COM 100 METROS", "unidade": "UN", "quantidade": 100.0}, ROLO, 1360.8),                          # o item já diz o rolo
+    ({"texto": "MANGUEIRA DE LED", "unidade": "UN", "quantidade": 10.0}, ROLO, 1360.8),                                               # dez rolos é um pedido comum
+    ({"texto": "LOCAÇÃO DE PISO", "unidade": "UN", "quantidade": 500.0}, "LOCACAO DE BANHEIRO, SUPORTE PARA PAPEL HIGIENICO (ROLO DE 300M)", 990.0),      # o rolo é de outra coisa
+])
+def test_o_rolo_que_e_a_unidade_do_item_fica_como_esta(item, descricao, preco):
+    assert valor(item, [compra(n, preco, descricao, "UN", 200.0) for n in (1, 2, 3)])[:2] == (preco, "")
+
+
 def test_a_referencia_nao_usa_o_que_o_modelo_disse_nem_a_compra_de_duas_leituras():
     linhas = [compra(1, 5.6, "RACAO SECA PARA CAES ADULTOS", "KG", veredito="outro"), compra(2, 6.0, "RACAO SECA PARA CAES ADULTOS", "KG"), compra(3, 6.4, "RACAO SECA PARA CAES ADULTOS", "KG", orgao=77),
               compra(4, 7.0, "RACAO SECA PARA CAES ADULTOS", "KG"), compra(5, 116.0, SACO, "KG"), compra(6, 90.0, "RACAO PARA GATOS", "KG", nota=0.5)]

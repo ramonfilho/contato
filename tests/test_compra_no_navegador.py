@@ -43,6 +43,13 @@ CORTES = """() => {
 }"""
 
 
+def clica_e_espera(pg, botao, feito):
+    """Clica e espera a página que diz o que foi feito. A espera começa antes do clique, porque a página apaga o "feito=" do endereço assim que abre: num computador ocupado, ela já tinha apagado quando a
+    espera começava, e o teste caía por prazo (os 16 itens, no Chrome do GitHub, em 27/12/2026)."""
+    with pg.expect_navigation(url=re.compile(f"feito={feito}")):
+        botao.click()
+
+
 class Pessoa:
     """Uma pessoa com a sessão dela. Toda página que ela abre passa pela conferência."""
 
@@ -210,8 +217,7 @@ def _escreve(p, botao):
 def _corrige(p, ordem, texto):
     p.pg.click(f"#parte-{ordem} [data-abre]")
     p.pg.fill(f"#texto-{ordem}", texto)
-    p.pg.click(f"#corrigir-{ordem} button[type=submit]")
-    p.pg.wait_for_url(re.compile("feito=|/documento"))
+    clica_e_espera(p.pg, p.pg.locator(f"#corrigir-{ordem} button[type=submit]"), "|/documento")
     p.pg.locator(f"#parte-{ordem}", has_text=texto[:30]).wait_for()
 
 

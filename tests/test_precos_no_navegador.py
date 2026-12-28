@@ -23,7 +23,7 @@ from contato import acesso_do_piloto, db, juiz_da_base_de_leitura, juiz_dos_prec
 from contato.lambdas import compras_banco
 from tests import test_compra_em_andamento as caminho
 from tests.site_da_compra_apoio import CHAVE, Site
-from tests.test_compra_no_navegador import Pessoa
+from tests.test_compra_no_navegador import Pessoa, clica_e_espera
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_pedido_pelo_catalogo import semear_catalogo
 from tests.test_pesquisa_de_precos import carregar, preco
@@ -140,20 +140,17 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     bola, antes = _dentro(dela, ITENS[0][0]), _total(dela)
     bola.get_by_text("Tirar da conta").first.click()
     bola.locator("form:visible input[name=texto]").fill("O produto é de outro tamanho.")
-    bola.get_by_role("button", name="Tirar", exact=True).click()
-    pg.wait_for_url(re.compile("feito=tirou"))
+    clica_e_espera(pg, bola.get_by_role("button", name="Tirar", exact=True), "tirou")
     bola = _dentro(dela, ITENS[0][0])
     assert _aberto(bola) and _a_vista(dela, bola)
     if not bola.get_by_text("O produto é de outro tamanho.").is_visible():
         bola.locator(".mais-precos > summary", has_text="fora da conta").click()
-    bola.locator("tr", has_text="O produto é de outro tamanho.").get_by_role("button", name="Pôr na conta").click()
-    pg.wait_for_url(re.compile("feito=pos"))
+    clica_e_espera(pg, bola.locator("tr", has_text="O produto é de outro tamanho.").get_by_role("button", name="Pôr na conta"), "pos")
     assert _total(dela) == antes
     # 3. a justificativa já escrita resolve os que têm um ou dois preços
     while (sobra := pg.locator("details.item-preco[data-atencao]", has_text="Falta justificar")).count():
         numero = sobra.first.get_attribute("id")
-        _abre(dela, sobra.first.locator("span.nome").inner_text()).get_by_role("button", name="Usar esta justificativa").click()
-        pg.wait_for_url(re.compile(f"feito=justificou#{numero}"))
+        clica_e_espera(pg, _abre(dela, sobra.first.locator("span.nome").inner_text()).get_by_role("button", name="Usar esta justificativa"), f"justificou#{numero}")
         feito = pg.locator(f"#{numero}", has_text="Com justificativa")
         feito.wait_for()
         assert _a_vista(dela, feito)
@@ -177,8 +174,7 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     lista.locator("input[name=empresa]").fill("Esportes Contagem Ltda")
     lista.locator("input[name=cnpj]").fill("11.222.333/0001-81")
     lista.locator("input[name=dia]").press_sequentially(HOJE.strftime("%d%m%Y"))
-    lista.get_by_role("button", name="Pôr na lista").click()
-    pg.wait_for_url(re.compile("feito=consultou"))
+    clica_e_espera(pg, lista.get_by_role("button", name="Pôr na lista"), "consultou")
     sem = _dentro(dela, SEM_PRECO)
     sem.get_by_text("Não respondeu").wait_for()
     sem.get_by_role("link", name="Anotar a resposta").click()
@@ -215,8 +211,7 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     assert forma.locator("input[name=valor]").input_value() == "1.250,00"
     dia.fill(certo_)
     site.perde = 1
-    forma.get_by_role("button", name="Anotar a resposta").click()
-    pg.wait_for_url(re.compile("feito=cotou"))
+    clica_e_espera(pg, forma.get_by_role("button", name="Anotar a resposta"), "cotou")
     sem = _dentro(dela, SEM_PRECO)
     assert site.perdidos == [200] and sem.locator("[value=desfez_a_cotacao]").count() == 1
     avisados = [d for d in defeitos if "Failed to load resource" in d]      # o navegador escreve no console a recusa e a queda, que este teste provocou
@@ -225,8 +220,7 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     assert "R$ 1.250,00" in sem.inner_text() and "Respondeu" in sem.inner_text()
     baixa = dela.ctx.request.get(sem.get_by_role("link", name="proposta.pdf").evaluate("a => a.href"))
     assert baixa.body() == PROPOSTA
-    sem.get_by_role("button", name="Usar esta justificativa").click()
-    pg.wait_for_url(re.compile("feito=justificou"))
+    clica_e_espera(pg, sem.get_by_role("button", name="Usar esta justificativa"), "justificou")
     # 7. a tabela para o processo, copiada e em planilha
     dela.clica("Tabela para o processo", vai="tabela=1")
     dela.confere("tabela para o processo")
@@ -306,8 +300,7 @@ def test_a_espera_anda_sozinha_e_o_servico_de_um_contrato_so_vai_as_empresas(nav
     forma.locator("input[name=dia]").press_sequentially(HOJE.strftime("%d%m%Y"))
     forma.locator("input[type=file]").set_input_files({"name": "proposta.pdf", "mimeType": "application/pdf", "buffer": PROPOSTA + b"0" * (4_000_000 - len(PROPOSTA))})
     forma.locator("[data-nome]", has_text="proposta.pdf (4,0 MB)").wait_for()
-    forma.get_by_role("button", name="Anotar a resposta").click()
-    pg.wait_for_url(re.compile("feito=cotou"))
+    clica_e_espera(pg, forma.get_by_role("button", name="Anotar a resposta"), "cotou")
     servico = _dentro(dela, "Manutenção dos elevadores")
     servico.get_by_text("1 resposta de empresa").wait_for()
     baixa = dela.ctx.request.get(servico.get_by_role("link", name="proposta.pdf").evaluate("a => a.href"))
