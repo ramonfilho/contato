@@ -78,7 +78,7 @@ def referencia(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]], daq
     """{"outros": {"valor", "quantas"}, "daqui": {...}}: o preço do meio de uma unidade do item nas compras que são a mesma coisa pelo texto. `daqui` são os órgãos da cidade da prefeitura."""
     achados: dict[str, list[float]] = {"outros": [], "daqui": []}
     for l in linhas:
-        if l["nota"] < PARECIDA or l["preco"] <= 0 or _do_contrato(item, l) is not None or _embalagens(l):
+        if l["nota"] < PARECIDA or l["preco"] <= 0 or _embalagens(l) or _do_contrato(item, l) or (l["quantidade"] or 1) <= 1 < float(item["quantidade"] or 1):
             continue
         conta = trava.encaixar(item, l)
         if not (conta["nao"] or conta["por"]):
@@ -101,7 +101,7 @@ def reler(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]], ref: Map
         cabe = l.get("cabem") or 1
         melhor = min((cabe, *outras), key=lambda n: _perto(l["preco"] / n, base)) if base else cabe
         if _perto(l["preco"] / melhor, base) > math.log(COMBINA) if base else (contrato or outras):       # nenhuma leitura combina com o que os outros pagaram, ou não há com o que conferir
-            saida.append({**l, "veredito": DUVIDA, "cabem": None, "porque": DO_CONTRATO if contrato is not None else DA_EMBALAGEM})
+            saida.append({**l, "veredito": DUVIDA, "cabem": None, "porque": DO_CONTRATO if contrato or not outras else DA_EMBALAGEM})
         elif melhor == cabe:
             saida.append(dict(l))
         elif melhor == 1:

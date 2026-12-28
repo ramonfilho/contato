@@ -27,7 +27,9 @@ from tests.test_compra_no_navegador import Pessoa
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_pedido_pelo_catalogo import semear_catalogo
 from tests.test_pesquisa_de_precos import carregar, preco
-from tests.test_preparo_dos_precos import _a_resposta_curta_do_teste, modelo as modelo_falso  # noqa: F401
+from tests.test_preparo_dos_precos import _a_resposta_curta_do_teste  # noqa: F401
+from tests.test_preparo_dos_precos import modelo as modelo_falso
+
 playwright = pytest.importorskip("playwright.sync_api")
 HOJE = pesquisa_de_precos._hoje()       # o dia de Brasília, como na tela: depois das 21:00 a máquina do GitHub já está no dia seguinte
 # o item, a quantidade e o preço de 2024, do pregão do material esportivo de Contagem
@@ -260,6 +262,7 @@ def test_a_espera_anda_sozinha_e_o_servico_de_um_contrato_so_vai_as_empresas(nav
     """O preparo com o modelo falso: duas chamadas caem e a página chama de novo sozinha. Depois o serviço mostra a frase, o prazo muda no texto e a resposta entra com o arquivo."""
     monkeypatch.setenv(juiz_da_base_de_leitura.VARIAVEL_DO_PARAMETRO, "/teste/chave")
     monkeypatch.setattr(juiz_da_base_de_leitura, "chave_do_parametro", lambda nome: "chave-falsa")
+    monkeypatch.setattr(juiz_dos_precos, "reconferir", lambda pedido, compras, primeira, chave, chamada=None, tempo=None, ja=None: {**primeira, "pensadas": set()})
     monkeypatch.setattr(juiz_dos_precos, "do_item", lambda pedido, chave, chamada=None: {
         "so_deste_contrato": "Manutenção" in pedido["texto"], "depende_de": "O número de elevadores", "nomes": [], "custo_usd": 0.0})
     monkeypatch.setattr(juiz_dos_precos, "conferir", lambda pedido, compras, chave, chamada=None: {
@@ -323,6 +326,7 @@ def _modelo_que_demora(monkeypatch) -> None:
         time.sleep(RITMO_S)
         return {"so_deste_contrato": False, "depende_de": "", "nomes": [], "custo_usd": 0.0}
     monkeypatch.setenv(juiz_da_base_de_leitura.VARIAVEL_DO_PARAMETRO, "/teste/chave")
+    monkeypatch.setattr(juiz_dos_precos, "reconferir", lambda pedido, compras, primeira, chave, chamada=None, tempo=None, ja=None: {**primeira, "pensadas": set()})
     monkeypatch.setattr(juiz_da_base_de_leitura, "chave_do_parametro", lambda nome: "chave-falsa")
     monkeypatch.setattr(juiz_dos_precos, "do_item", do_item)
     monkeypatch.setattr(juiz_dos_precos, "conferir", lambda pedido, compras, chave, chamada=None: {
@@ -522,3 +526,43 @@ def test_o_provisorio_se_completa_na_pagina_aberta_e_a_pesquisa_nova_mostra_o_qu
     assert defeitos == [], "\n".join(dict.fromkeys(defeitos))
     if fotos:
         pg.screenshot(path=f"{fotos}/pesquisa_nova_{largura}.png", full_page=True)
+
+
+@pytest.mark.parametrize("largura", (1280, 390))
+def test_o_valor_absurdo_nao_aparece_e_a_medida_sugerida_segue_sem_clique(navegador, site, largura, monkeypatch):  # noqa: F811
+    """O saco de ração e o contrato inteiro da lavanderia, que em 27/12/2026 viraram R$ 67,39 o quilo e R$ 703.453 a lavagem, e a limpeza paga por duas medidas."""
+    con = db.conectar("compras", site.url, pasta_migracoes=compras_banco.PASTA)
+    lavanderia, caixa = "PRESTACAO DE SERVICOS DE LAVANDERIA HOSPITALAR", "LIMPEZA DE CAIXA D'AGUA"
+    carregar(con, *(preco(n, v, descricao="RACAO SECA PARA CAES ADULTOS", unidade="QUILOGRAMA") for n, v in ((901, 5.6), (902, 6.0), (903, 6.4))),
+             preco(904, 116.08, descricao="RACAO SECA PARA CAES ADULTOS SACO DE 20KG", unidade="KG"),
+             *(preco(n, v, descricao=lavanderia, unidade="SERVICO") for n, v in ((911, 448145.07), (912, 689760.0), (913, 745175.0))),
+             *(preco(n, v, descricao=caixa, unidade=u) for n, v, u in ((921, 11.0, "M3"), (922, 12.0, "M3"), (923, 13.0, "M3"), (924, 90.0, "HORA"), (925, 95.0, "HORA"))))
+    con.close()
+    _modelo_na_porta(monkeypatch)
+    quem = {n: site.chamar("acesso.entrar", {"email": f"{n}@teste.invalid", "chave": CHAVE})["usuario"]["id"] for n in ("saude", "central")}
+    itens = [{"tipo": None, "codigo": None, "quantidade": q, "texto": t, "unidade": u} for t, q, u in (
+        ("Ração seca para cães adultos", "900", "quilo"), ("Prestação de serviços de lavanderia hospitalar", "22500", "serviço"), ("Limpeza de caixa d'água", "40", "serviço"))]
+    compra = site.chamar("pedido.abrir", {"usuario_id": quem["saude"], "secretaria": "saude", "itens": itens})["id"]
+    caminho.ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    defeitos: list[str] = []
+    p = Pessoa(navegador, site, "saude", largura, defeitos)
+    pg, expect = p.pg, playwright.expect
+    pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras")
+    expect(_dentro(p, "Ração seca")).to_contain_text("R$ 5,90", timeout=20000)
+    lavagem, limpeza = _dentro(p, "lavanderia"), _dentro(p, "caixa d'água")
+    expect(lavagem.locator("summary").first).to_contain_text("A cotar", timeout=20000)
+    expect(limpeza.locator("summary").first).to_contain_text("R$ 12,00", timeout=20000)
+    fotos = os.environ.get("CONTATO_FOTOS_DOS_PRECOS")
+    for item, nome in ((lavagem, "a_cotar"), (limpeza, "medida")):
+        if not _aberto(item):
+            item.locator("summary").first.click()
+        if fotos:
+            item.scroll_into_view_if_needed()
+            item.screenshot(path=f"{fotos}/{nome}_{largura}_{navegador.browser_type.name}.png")
+    expect(lavagem).to_contain_text("nenhuma diz o preço de uma unidade")
+    expect(lavagem).to_contain_text("Peça o preço a pelo menos três empresas.")
+    assert "R$ 703" not in pg.locator("main").inner_text() and "bilh" not in pg.locator("main").inner_text()
+    # a medida mais comprada já está marcada e no valor: quem não clica em nada segue com ela
+    expect(limpeza.locator(".medida.escolhida")).to_contain_text("por metro cúbico")
+    expect(limpeza.locator("button.medida")).to_have_count(1)
+    assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth") and defeitos == []
