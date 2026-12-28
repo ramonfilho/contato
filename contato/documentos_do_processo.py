@@ -350,7 +350,7 @@ def trocar_dado(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str
             raise CompraInvalida("este documento nao pode ser corrigido agora por este usuario")
         (ficha, mudancas), linhas = troca_do_dado.ler_ficha(a, processo_id), troca_do_dado.cliques(a, processo_id)
         do_termo = troca_do_dado.no_termo_aprovado(a, compra, ficha, mudancas, linhas) if confere_o_termo and not escolhidas else []
-        itens = do_termo if do_termo and troca_do_dado.visto(do_termo) == visto else troca_do_dado.para_escolher(a, compra, tipos if tipo in tipos else [], ficha, mudancas, linhas)
+        itens = do_termo if do_termo and troca_do_dado.visto(do_termo) == visto else troca_do_dado.para_escolher(a, compra, tipos if tipo in tipos else [], ficha, mudancas, linhas, troca_do_dado.hoje())
         if not itens or troca_do_dado.visto(itens) != visto:
             return {"feito": any(t.get("visto") == visto for l in linhas if l["usuario_id"] == usuario_id and not l["desfeito"] for t in l["trocas"])}
         troca_do_dado.no_clique(a, processo_id, usuario_id, ficha, itens, set(escolhidas))
@@ -445,9 +445,9 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         lidas = [dict(p) for p in v.execute(PARTES_DE_AGORA, (documento["id"],)).fetchall()]
         ficha, mudancas = troca_do_dado.ler_ficha(v, processo_id)
-        linhas = troca_do_dado.cliques(v, processo_id) if ficha else []
+        linhas = troca_do_dado.cliques(v, processo_id)
         trocou = troca_do_dado.feitas(compra, tipo, lidas, linhas)
-        itens = troca_do_dado.para_escolher(v, compra, troca_do_dado.juntos({"id": quem_le.id, "papel": quem_le.papel}, compra, tipo), ficha, mudancas, linhas) if quem_le and documento["estado"] == "pronto" else []
+        itens = troca_do_dado.para_escolher(v, compra, troca_do_dado.juntos({"id": quem_le.id, "papel": quem_le.papel}, compra, tipo), ficha, mudancas, linhas, troca_do_dado.hoje()) if quem_le and documento["estado"] == "pronto" else []
         no_termo = troca_do_dado.no_termo_aprovado(v, compra, ficha, mudancas, linhas) if tipo != troca_do_dado.TERMO else []
         if tipo != troca_do_dado.TERMO and compra["documentos"].get(troca_do_dado.TERMO) and etapas_da_compra.estado_do_documento(compra, troca_do_dado.TERMO) == "aprovado":
             trocou += [{**t, "no_termo": True} for t in troca_do_dado.feitas(compra, troca_do_dado.TERMO, [], linhas)]          # o que já foi dito que está certo no termo aprovado
@@ -456,6 +456,9 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
     def com_quem(diferentes: list[dict[str, Any]]) -> list[dict[str, Any]]:          # quem mudou o dado, quando e em que documento
         saem = []
         for d in diferentes:
+            if d.get("porque"):          # a jornada que passa do limite: quem mudou foi a lei
+                saem.append({**d, "quem": "", "quando": None, "onde": None})
+                continue
             m = next(m for m in reversed(mudancas) if m["chave"] == d["chave"])
             saem.append({**d, "quem": pessoas.get(m["usuario_id"], "") if m["por"] == "pessoa" else "", "quando": m["quando"], "onde": m["onde"]})
         return saem

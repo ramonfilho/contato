@@ -192,6 +192,8 @@ def _aviso_do_documento(contexto_base: str, compra: dict, tipo: str, documento: 
 
 
 def _mudado(d: dict) -> str:
+    if d.get("porque"):
+        return _e(d["porque"])
     return f'mudado por {_e(d["quem"])} n{_e(etapas.NOMES_DOS_DOCUMENTOS[d["onde"]][1])}, {tc.quando(d["quando"])}' if d["quem"] else f'que mudou n{_e(etapas.NOMES_DOS_DOCUMENTOS[d["onde"]][1])}, {tc.quando(d["quando"])}'
 
 
@@ -233,7 +235,7 @@ def _as_frases_a_trocar(documento: dict, contexto: dict) -> str:
     form = (f'<form method="post" action="{_e(contexto["base"])}{tc.DOCUMENTO}">{tc.escondidos(contexto["cascata"], contexto["compra"], contexto["de"], tipo=contexto["tipo"], visto=lista["visto"])}{"".join(blocos)}'
             f'{f"<p>{outra}O que você não escolher fica como está.</p>" if muda else ""}'
             f'<div class="acoes-linha">{trocar}<button class="br-button secondary small" type="submit" name="acao" value="esta_certo">Está certo assim</button></div></form>')
-    return tc.recado("warning", "Um dado da compra mudou." if len(por_dado) == 1 else f"{len(por_dado)} dados da compra mudaram.", form)
+    return tc.recado("warning", "Uma jornada passa do limite da lei." if all(xs[0].get("porque") for xs in por_dado.values()) else "Um dado da compra mudou." if len(por_dado) == 1 else f"{len(por_dado)} dados da compra mudaram.", form)
 
 
 def _lista(ns: list[int], pagina: str = "") -> str:

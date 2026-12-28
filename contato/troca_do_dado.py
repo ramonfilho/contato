@@ -37,9 +37,13 @@ def partes_de_agora(a: db.Conexao, documento_id: int) -> list[dict[str, Any]]:
     return [dict(p) for p in a.execute(PARTES_DE_AGORA, (documento_id,)).fetchall()]
 
 
-def inserir_parte(a: db.Conexao, processo_id: int, documento_id: int, usuario_id: int, por: str, parte: Mapping[str, Any]) -> int:
+def hoje() -> date:
+    return date.fromisoformat(db.agora_iso()[:10])
+
+
+def inserir_parte(a: db.Conexao, processo_id: int, documento_id: int, usuario_id: int, por: str, parte: Mapping[str, Any], da_pessoa: bool = False) -> int:
     if not str(parte["chave"]).startswith(etapas_da_compra.ANEXO_I):          # o Anexo I é o termo aprovado, letra por letra, e a jornada dele já saiu certa
-        parte = jornada_de_trabalho.na_parte(parte, date.fromisoformat(db.agora_iso()[:10]))
+        parte = jornada_de_trabalho.na_parte(parte, hoje(), da_pessoa=da_pessoa or por == "pessoa")          # o que a pessoa escreveu ou escolheu não muda sozinho
     return a.execute("INSERT INTO parte_do_documento (processo_id, documento_id, ordem, chave, titulo, estado, texto, quadros, avisos, exigencias, por, usuario_id, gravada_em) "
                      "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
                      (processo_id, documento_id, parte["ordem"], parte["chave"], parte["titulo"], parte["estado"], parte["texto"], Jsonb(parte["quadros"]), Jsonb(parte["avisos"]),
@@ -80,13 +84,14 @@ def certas(linhas: Sequence[Mapping[str, Any]], documento_id: int) -> set[tuple[
     return {(t["chave"], x["ordem"], x["frase"]) for l in linhas if not l["desfeito"] for t in l["trocas"] if t.get("documento_id") == documento_id for x in t.get("certas", ())}
 
 
-def para_escolher(v: db.Conexao, compra: Mapping[str, Any], tipos: Sequence[str], ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]], linhas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """As frases que a página mostra, na ordem dela: ficha_guardada.a_trocar, com o documento de cada uma."""
+def para_escolher(v: db.Conexao, compra: Mapping[str, Any], tipos: Sequence[str], ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]], linhas: Sequence[Mapping[str, Any]],
+                  dia: date | None = None) -> list[dict[str, Any]]:
+    """As frases que a página mostra, na ordem dela: ficha_guardada.a_trocar, com o documento de cada uma. Com `dia`, também a jornada que passa do limite (contato/jornada_de_trabalho.py)."""
     saem = []
-    for tipo in tipos if ficha and mudancas else ():
+    for tipo in tipos if (ficha and mudancas) or dia else ():
         d = compra["documentos"][tipo]["id"]
         prontas = [p for p in partes_de_agora(v, d) if p["estado"] == "pronta" and not anexo_do_termo.e_do_anexo(p["chave"])]
-        saem += [{**x, "tipo": tipo, "documento_id": d} for x in ficha_guardada.a_trocar(prontas, ficha, mudancas, certas(linhas, d))]
+        saem += [{**x, "tipo": tipo, "documento_id": d} for x in [*ficha_guardada.a_trocar(prontas, ficha, mudancas, certas(linhas, d)), *(jornada_de_trabalho.a_trocar(prontas, dia, certas(linhas, d)) if dia else [])]]
     return saem
 
 
@@ -105,9 +110,9 @@ def no_clique(a: db.Conexao, processo_id: int, usuario_id: int, ficha: Mapping[s
             dela = [(n, x) for n, x in enumerate(itens) if x["documento_id"] == d and x["ordem"] == p["ordem"]]
             troca = [x for n, x in dela if n in escolhidas and x["lugar"]]
             nova = ficha_guardada.nos_lugares(p, troca)
-            para = inserir_parte(a, processo_id, d, usuario_id, p["por"], nova) if troca else None
+            para = inserir_parte(a, processo_id, d, usuario_id, p["por"], nova, da_pessoa=True) if troca else None
             chaves = {x["chave"] for _, x in dela}
-            ficam = [x for x in ficha_guardada.a_trocar([nova], ficha, [{"chave": x["chave"], "antes": x["valor"], "agora": x["agora"]} for _, x in dela]) if x["chave"] in chaves] if troca else [x for _, x in dela]
+            ficam = [x for x in ficha_guardada.a_trocar([nova], ficha, [{"chave": x["chave"], "antes": x["valor"], "agora": x["agora"]} for _, x in dela if x["chave"] != jornada_de_trabalho.CHAVE]) + (jornada_de_trabalho.a_trocar([nova], hoje()) if jornada_de_trabalho.CHAVE in chaves else []) if x["chave"] in chaves] if troca else [x for _, x in dela]
             for k in chaves:
                 t = saem.setdefault((d, k), {"chave": k, "nome": dita[k]["nome"], "antes": dita[k]["valor"], "agora": dita[k]["novo"], "documento_id": d, "visto": marca, "partes": [], "certas": []})
                 if any(y["chave"] == k for y in troca):
@@ -138,7 +143,7 @@ def desfazer(a: db.Conexao, processo_id: int, documentos: Collection[int], usuar
         for x in {x["ordem"]: x for t in dela if t["documento_id"] == d for x in t["partes"]}.values():
             antes = x["para"] in atuais and a.execute(f"SELECT {COLUNAS_DA_PARTE} FROM parte_do_documento WHERE id = %s AND documento_id = %s", (x["de"], d)).fetchone()
             if antes:
-                inserir_parte(a, processo_id, d, usuario_id, antes["por"], dict(antes))
+                inserir_parte(a, processo_id, d, usuario_id, antes["por"], dict(antes), da_pessoa=True)
                 voltaram.append(x["ordem"])
     if not voltaram and not any(t.get("certas") for t in dela):
         return None
