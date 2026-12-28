@@ -181,15 +181,15 @@ def medidas(texto: str) -> Mapping[str, frozenset[float]]:
     limpo = _MILHAR.sub(lambda m: re.sub(r"[. ]", "", m[0]), sem_acento(sem_numero_do_edital(texto)))
     for numero, sigla in _MEDIDA.findall(limpo):
         grupo, vezes = _GRUPO.get(sigla) or _GRUPO.get(sigla.rstrip("s")) or (sigla.rstrip("s"), 1)
-        achadas.setdefault(grupo, set()).add(round(float(numero.replace(",", ".")) * vezes, 3))
+        if quanto := round(float(numero.replace(",", ".")) * vezes, 3):       # "000 ML" não é medida, e a conta por ela dividiria por zero. O "nº 0" do pincel é, e fica logo abaixo
+            achadas.setdefault(grupo, set()).add(quanto)
     if calibre := _CALIBRE.findall(limpo):
         achadas["calibre"] = {float(n.replace(",", ".")) for n in calibre}
     if por_cento := _POR_CENTO.findall(limpo):
         achadas["por cento"] = {float(n.replace(",", ".")) for n in por_cento}
     if papel := _PAPEL.findall(limpo):
         achadas["papel"] = {float(n) for n in papel}
-    inteiras = {g: frozenset(n for n in v if n) for g, v in achadas.items()}      # "000 ML" não é medida, e a conta por ela dividiria por zero
-    return {g: v for g, v in inteiras.items() if v}
+    return {g: frozenset(v) for g, v in achadas.items()}
 
 
 @functools.lru_cache(maxsize=4096)
