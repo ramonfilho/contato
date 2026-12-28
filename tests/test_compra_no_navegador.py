@@ -210,8 +210,8 @@ def _escreve(p, botao):
 def _corrige(p, ordem, texto):
     p.pg.click(f"#parte-{ordem} [data-abre]")
     p.pg.fill(f"#texto-{ordem}", texto)
-    p.pg.click(f"#corrigir-{ordem} button[type=submit]")
-    p.pg.wait_for_url(re.compile("feito=|/documento"))
+    with p.pg.expect_navigation():                                       # o endereço velho também tem /documento, e o clique seguinte se perdia na troca de página
+        p.pg.click(f"#corrigir-{ordem} button[type=submit]")
     p.pg.locator(f"#parte-{ordem}", has_text=texto[:30]).wait_for()
 
 
