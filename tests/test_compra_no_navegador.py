@@ -174,6 +174,18 @@ def _abre_a_compra(p, central, site):
     p.clica("Confirmar e seguir", vai=r"/compra\?processo=")
 
 
+def _tres_empresas_respondem(p):
+    """A página dos preços ainda não traz a pesquisa nem o lugar da resposta das empresas, e o envio sem preço é recusado. Aqui a pesquisa e três respostas para cada item entram
+    pelas operações do banco que a página vai chamar (contato/pesquisa_de_precos.py). Devolve o valor da compra que o banco calculou."""
+    quem = p.site.con().execute("SELECT id FROM usuario WHERE email = %s", (f"{p.quem}@teste.invalid",)).fetchone()["id"]
+    dela = {"usuario_id": quem, "processo_id": int(re.search(r"processo=(\d+)", p.pg.url)[1])}
+    for item in p.site.chamar("precos.ler", dela)["itens"]:
+        for empresa, valor in (("Empresa A", "10"), ("Empresa B", "11"), ("Empresa C", "12")):
+            r = p.site.chamar("precos.anotar", {**dela, "item_id": item["item_id"], "acao": "cotou", "empresa": empresa, "valor": valor, "dia": db.agora_iso()[:10]})
+            assert "recusado" not in r, r
+    return visual.reais(Decimal(r["total"]))
+
+
 def _escolhe_a_secretaria(p):
     campo = p.pg.get_by_role("combobox").first
     campo.fill("Saúde")
