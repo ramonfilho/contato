@@ -378,6 +378,8 @@
     // quem está escrevendo num campo não perde o que escreveu: a página só abre de novo depois
     var ocupada = function () { var a = document.activeElement; return !!(a && a.matches('input:not([type="hidden"]), textarea, select')) || todos('input:not([type="hidden"]), textarea').some(function (c) { return c.value !== c.defaultValue; }); };
     var pergunta = function () {
+      // a página está saindo: a pergunta feita agora seria cortada pela troca, e no Safari vira erro. Se a saída não acontecer, a pergunta volta em 3 segundos
+      if (saindo) { saindo = false; setTimeout(pergunta, 3000); return; }
       // quem clicou em Trocar o modelo vê a espera no lugar da página: nada anda embaixo dela, e a pergunta volta quando a página voltar
       if (!document.contains(caixa)) { setTimeout(pergunta, 3000); return; }
       var antes = caixa.getAttribute('data-momento');
