@@ -14,7 +14,7 @@ Medida no Mac em 27/12/2026: 52 das 62 compras mostradas em 40 buscas servem. Co
 
 28/12/2026, depois da conferência: a lista que se completa não muda mais o que está na tela. As compras que chegam depois esperam no botão "Ver mais 2 compras", no lugar da frase da espera, e só entram na lista quando a pessoa clica. O lugar das compras de outros órgãos já nasce guardado embaixo da lista, e a barra do pé já nasce no pé da janela. Antes, o botão de continuar descia 630 pontos em 390 de largura e 416 em 1280 com o mouse a caminho, e o clique enviava outra compra. O teste compara a posição de tudo o que está à vista antes e depois da chegada, com o mouse em movimento, em 390 e 1280, no motor do Safari e no do Chrome.
 
-## A palavra com letra errada e a busca vazia (28/12/2026)
+A palavra com letra errada e a busca vazia, em 28/12/2026:
 
 - A palavra que não existe nos títulos nem nos itens é trocada, antes da IA, pela mais próxima que existe (contato/palavra_certa.py). Vale 1 letra de diferença, e 2 na palavra de 8 letras ou mais. A que existe nunca é trocada.
 - O pedido e a busca do alto, em Contagem e em outros órgãos, partem do mesmo texto corrigido. A página diz "Procurando por poste de concreto."
