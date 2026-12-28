@@ -363,9 +363,9 @@ def test_a_tela_e_a_planilha_dizem_em_cada_linha_quantas_se_responderam_sem_paga
         respostas_guardadas.contar(con, assunto, quantas)
     pagina = abre("/custo-ia")
     celulas = lambda pedaco: [c.split(">", 1)[1].split("<")[0] for c in pedaco.split("<td")[1:]]  # noqa: E731
-    linhas = [celulas(l) for l in pagina.split("<tbody>")[1].split("</tbody>")[0].split("<tr>")[1:]]
-    assert sorted(l for l in linhas if l[3] == "Já guardada") == [["Busca em outros órgãos", "(sem documento)", "Leitura", "Já guardada", "0", "2", "US$ 0,0000", "R$ 0,0000"],
-                                                                  ["Compras parecidas", "(sem documento)", "Leitura", "Já guardada", "0", "7", "US$ 0,0000", "R$ 0,0000"]]
+    linhas = [celulas(l) for l in pagina.split('aria-label="Tabela de custo de IA"')[1].split("<tbody>")[1].split("</tbody>")[0].split("<tr>")[1:]]
+    assert sorted(l for l in linhas if l[3] == "Já guardada") == [["Compras parecidas", "(sem documento)", "Leitura", "Já guardada", "0", "7", "US$ 0,0000", "R$ 0,0000"],
+                                                                  ["Compras parecidas de outros órgãos", "(sem documento)", "Leitura", "Já guardada", "0", "2", "US$ 0,0000", "R$ 0,0000"]]
     # o cartão do alto e o rodapé somam as linhas, e nem as chamadas nem o custo mudam por causa delas
     assert '<p class="rotulo">Respondidas sem pagar</p><p class="grande">9</p>' in pagina and {l[5] for l in linhas if l[3] != "Já guardada"} == {"0"}
     assert [celulas(p.split("<tfoot>")[1])[:3] for p in (antes, pagina)] == [["4", "0", "US$ 1,7700"], ["4", "9", "US$ 1,7700"]]
