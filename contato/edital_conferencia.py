@@ -14,9 +14,17 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from contato import exigencias_da_compra, ficha_do_termo, leitura_do_termo, quebras_do_texto, redator_ficha, texto_do_edital
+from contato import anexo_do_termo as anexo
+from contato import (
+    exigencias_da_compra,
+    ficha_do_termo,
+    leitura_do_termo,
+    quebras_do_texto,
+    redator_ficha,
+    texto_do_edital,
+)
 from contato import redator_conferencia as conferencia
-from contato.redator_conferencia import simples
+from contato.redator_palavras import simples
 
 LIGACOES = Path(__file__).parent / "dados" / "exigencias_no_edital.json"
 DOCUMENTO = {"edital": "edital", "minuta_do_contrato": "contrato"}
@@ -235,15 +243,45 @@ def quantidade_fora_do_termo(itens: Sequence[Mapping[str, Any]], termo: Sequence
     return sai
 
 
+LUGARES = (          # de trás para frente: o campo da ficha, o nome dele, a parte do edital e a parte do contrato em que ele tem de aparecer. Tudo aparece também no Anexo I, que é o termo inteiro
+    ("valor_estimado", "o valor estimado", "capa", "preco"), ("data_base", "a data do orçamento estimado", "", "reajuste"), ("impedimento", "o prazo do impedimento de licitar", "sancoes", "sancoes"),
+    ("inidoneidade", "o prazo da declaração de inidoneidade", "sancoes", "sancoes"), ("gestor", "o gestor do contrato", "gestao_e_fiscalizacao", "gestao_e_fiscalizacao"),
+    ("fiscal", "o fiscal do contrato", "gestao_e_fiscalizacao", "gestao_e_fiscalizacao"), ("pagamento", "o prazo do pagamento", "medicao_e_pagamento", "medicao_e_pagamento"),
+    ("medicao", "a conta do pagamento", "medicao_e_pagamento", "medicao_e_pagamento"), ("prazo", "o prazo da entrega", "execucao", "execucao"), ("vigencia", "a vigência do contrato", "", "vigencia"),
+    ("repactuacao", "a repactuação da mão de obra", "termo_de_contrato", "reajuste"), ("participantes", "os órgãos que compram", "capa", "ata"))
+
+
+def fora_do_lugar(ficha: Mapping[str, Any], tipo: str, partes: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
+    """Cada campo da ficha procurado, por valor, no lugar em que ele tem de aparecer. O que falta ou veio diferente reprova."""
+    sai = []
+    for campo, nome, do_edital, do_contrato in LUGARES:
+        onde = do_edital if tipo == "edital" else do_contrato
+        regra = ficha["regras"].get(campo) or {}
+        valores = ficha.get("participantes") or [] if campo == "participantes" else ["repactuad"] if campo == "repactuacao" and regra else [x for x in (regra.get("texto") or "").split("; ") if x]
+        if campo == "data_base" and valores:
+            d, m, a = valores[0].split("/")
+            valores = [f"{int(d)} de {_MESES[int(m) - 1]} de {a}"]
+        texto = [simples(t) for p in partes if onde and str(p["chave"]).startswith(onde) for t in _paragrafos(p)]
+        if texto:
+            corrido = re.sub(r"\s+", " ", " ".join(texto))
+            sai += [{"o_que": nome, "termo": v[:200], tipo: "outro valor ou nada sobre isso"} for v in valores if re.sub(r"\s+", " ", simples(v)).rstrip(" .") not in corrido]
+    return sai
+
+
+_MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro")
+
+
 def comparar_os_tres(ficha: Mapping[str, Any], tipo: str, partes: Sequence[Any], outro: Sequence[Mapping[str, Any]], itens: Sequence[Mapping[str, Any]], termo: Sequence[Mapping[str, Any]], leitura: Any) -> list[dict[str, str]]:
     """O termo aprovado contra este documento, o termo contra o outro, e um contra o outro. Uma lista vazia é a aprovação, e cada divergência traz o que cada texto diz."""
     estas = [p if isinstance(p, Mapping) else p.dados() | {"quadros": p.quadros} for p in partes]
     um_do_outro = {"edital": "minuta_do_contrato", "minuta_do_contrato": "edital"}[tipo]
     do_termo, sai = o_que_o_termo_diz(ficha, leitura), quantidade_fora_do_termo(itens, termo)
+    sai += anexo.conferir(estas, termo, tipo == "edital")
     for nome, textos in ((tipo, estas), (um_do_outro, list(outro))):
         if not textos:
             continue
-        diz, corrido = o_que_diz(textos), simples(" ".join(t for p in textos for t in _paragrafos(p)))
+        sai += fora_do_lugar(ficha, nome, [p for p in textos if not str(p["chave"]).startswith(anexo.PREFIXO)])
+        diz, corrido = o_que_diz([p for p in textos if not str(p["chave"]).startswith(anexo.PREFIXO)]), simples(" ".join(t for p in textos for t in _paragrafos(p)))
         so_ata = nome == "minuta_do_contrato" and all(str(p["chave"]).startswith("ata") for p in textos)
         for campo, certo in do_termo.items():
             if campo == "documentos da proposta":
@@ -258,7 +296,7 @@ def comparar_os_tres(ficha: Mapping[str, Any], tipo: str, partes: Sequence[Any],
         if len(diz.get("critério de julgamento") or ()) > 1:
             sai.append({"o_que": "critério de julgamento", nome: f"mais de um: {_escreve(diz['critério de julgamento'])}"})
     if outro:
-        sai += [d for d in comparar({tipo: estas, um_do_outro: list(outro)}) if d["o_que"] not in {x["o_que"] for x in sai}]
+        sai += [d for d in comparar({t: [p for p in x if not str(p["chave"]).startswith(anexo.PREFIXO)] for t, x in ((tipo, estas), (um_do_outro, outro))}) if d["o_que"] not in {x["o_que"] for x in sai}]
     return sai
 
 

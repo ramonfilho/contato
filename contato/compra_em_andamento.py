@@ -17,7 +17,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from contato import acesso_do_piloto, complemento_do_pedido, db, etapas_da_compra, pesquisa_de_precos, regras_do_edital
+from contato import acesso_do_piloto, complemento_do_pedido, db, etapas_da_compra, pesquisa_de_precos, regras_do_edital, troca_do_dado
 from contato.processo_da_compra import FORA_DO_ALCANCE, TAMANHO_DO_MOTIVO, _mover_em
 
 LIMITE_DA_LISTA = 2000                  # as compras que uma leitura da lista considera. A página mostra POR_PAGINA por vez
@@ -242,6 +242,8 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
             return {"feito": False, "situacao": ponto}
         if etapa == "edital" and (faltam := sum(compra["documentos"][t]["faltas"] - compra["documentos"][t]["faltas_da_capa"] for t in etapas_da_compra.DOCUMENTOS["edital"])):
             raise CompraInvalida(f"o edital e a minuta ainda tem {faltam} dado{'s' if faltam > 1 else ''} para preencher")
+        if etapa == "edital" and (impede := troca_do_dado.o_que_impede_o_edital(a, compra)):
+            raise CompraInvalida(impede)
         ultima_autorizacao = etapa == "aprovacoes" and acao == "aprovou" and por == etapas_da_compra.DAS_APROVACOES[-1]
         if etapa == "pesquisa-de-precos" and acao != "devolveu" and (impede := pesquisa_de_precos.o_que_impede(a, processo_id, acao)):
             raise CompraInvalida(impede)
@@ -252,7 +254,7 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
         if volta_ao_edital:
             _mover_em(a, usuario_id, processo_id, "devolucao", "edital", motivo.strip())
         elif fechou:
-            proxima = etapas_da_compra.PROXIMA[etapa]
+            proxima = (troca_do_dado.o_termo_foi_aprovado(a, usuario_id, compra) if etapa == troca_do_dado.DO_TERMO else None) or etapas_da_compra.PROXIMA[etapa]
             _mover_em(a, usuario_id, processo_id, "avanco", etapas_da_compra.PARA_O_BANCO.get(proxima, proxima), None)
         if ultima_autorizacao:
             _refazer_a_data_do_edital(a, usuario_id, processo_id, compra["documentos"].get("edital"))

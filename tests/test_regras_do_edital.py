@@ -62,7 +62,7 @@ def test_o_prazo_inteiro_cabe_antes_da_disputa(natureza, dias):
 def test_o_limite_da_micro_empresa_muda_em_2027():
     assert r.limite_da_micro_empresa(date(2026, 12, 30))[0] == 80_000
     valor, fonte, do_ano = r.limite_da_micro_empresa(date(2027, 1, 4))
-    assert valor == 130_984.20 and "238/2026" in fonte and "12.807/2025" in fonte and do_ano is False      # o decreto de 2027 ainda não entrou na lista
+    assert valor == 137_638.20 and "238/2026" in fonte and "art. 182" in fonte and do_ano is False      # o ato de 2027 ainda não entrou na lista, e vale o valor corrigido pelo índice da lei
 
 
 def test_a_participacao_sai_do_valor_de_cada_item():
@@ -72,7 +72,7 @@ def test_a_participacao_sai_do_valor_de_cada_item():
     assert [p.regime for p in de_2027] == ["exclusivo", "cota", "ampla", "sem_valor"] and de_2027[1].reservada == 250
     assert [p.regime for p in r.participacao(itens[:3], r.SERVICO, date(2027, 1, 5))] == ["exclusivo", "ampla", "ampla"]
     linhas = [t for _, t in r.linhas_da_participacao(de_2027, date(2027, 1, 5))]
-    assert linhas[0].startswith("Para o item 1, de valor até R$ 130.984,20, somente") and "[FALTA: o preço estimado de cada item]" in linhas[-1]
+    assert linhas[0].startswith("Para o item 1, de valor até o limite da lei, somente") and "[FALTA: o preço estimado de cada item]" in linhas[-1]
 
 
 def test_o_intervalo_dos_lances():

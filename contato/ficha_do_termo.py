@@ -12,15 +12,24 @@ from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 from contato import redator_ficha
-from contato.redator_conferencia import simples
+from contato.redator_palavras import simples
 
 _N = r"\d{1,3}\s*(?:\([^)]{2,60}\)\s*)?(?:dias?(?:\s+(?:[uú]teis|corridos))?|horas?|meses|m[eê]s|anos?)"
 _PAGA = re.compile(rf"(?i)pagamento[^.;]{{0,170}}?(?:em at[eé]|no prazo (?:m[aá]ximo )?de(?: at[eé])?|prazo de(?: at[eé])?)\s+({_N},?\s*(?:contad\w+\s+(?:a partir\s+)?d[aeo]s?|ap[oó]s|a partir d[aeo]s?|depois d[aeo]s?)\s+[^.;,]{{4,110}})")
 _AMOSTRA = re.compile(rf"(?i)amostra[^.;]{{0,160}}?((?:em at[eé]|no prazo de(?: at[eé])?)\s+{_N}[^.;,]{{0,80}}(?:,\s*n[ao]s?\s+[A-ZÀ-Ý][^.;,]{{4,90}})?)")
-_SERVIDOR = re.compile(r"(?i)\b(gestor|fiscal)[^.:]{0,70}?(?:ser[aá]|:)\s+(?:[aàoó]s?\s+)?(?:servidor[ae]?\s+)?((?-i:[A-ZÀ-Ý])[\wÀ-ÿ]+(?:\s+(?:d[aeo]s?\s+)?(?-i:[A-ZÀ-Ý])[\wÀ-ÿ]+)+),?\s*matr[ií]cula\s*(?:n[°ºo.]*)?\s*([\d.]+(?:\s*-\s*\d)?)\.?\s*(\([^)]{3,30}\))?")
+_NOME = r"(?:[A-ZÀ-Ý][\wÀ-ÿ']+)(?:\s+(?:d[aeo]s?\s+)?[A-ZÀ-Ý][\wÀ-ÿ']+)+"
+_NOMEADO = re.compile(rf"({_NOME})\s*[,–-]?\s*(?i:matr[ií]cula)\s*(?:n[°ºo.]*)?\s*([\d.]+(?:\s*-\s*\d)?)\.?\s*(\([^()]{{3,30}}\))?")
+_ANOS = r"(\d{1,2}\s*(?:\([^)]{2,20}\)\s*)?anos?)"
+_IMPEDIMENTO = re.compile(rf"(?i)prazo d[eo] impedimento de licitar[^.;]{{0,60}}?{_ANOS}|impedimento de licitar e contratar[^.;]{{0,60}}?prazo de {_ANOS}")
+_INIDONEIDADE = re.compile(rf"(?i)prazo da declara[cç][aã]o de inidoneidade[^.;]{{0,60}}?{_ANOS}|declara[cç][aã]o de inidoneidade[^.;]{{0,60}}?prazo de {_ANOS}")
+_TOTAL = re.compile(r"(?i)(?:custo|valor)\s+(?:(?:total|global|m[aá]ximo)\s+)?(?:estimado|total)[^$;]{0,110}?R\$\s*([\d.]+,\d\d)")
+_DATA_BASE = re.compile(r"(?i)(?:data[- ]base|or[cç]amento estimado|pesquisa de pre[cç]os)[^.;]{0,140}?(\d{2}/\d{2}/\d{4})")
 _REGIME = re.compile(r"(?i)regime de execu[cç][aã]o[^.;]{0,90}?(empreitada por pre[cç]o (?:unit[aá]rio|global)|empreitada integral|contrata[cç][aã]o por tarefa|fornecimento e presta[cç][aã]o de servi[cç]o associado)")
 _PAPEL = r"certificad|laudo|ficha|catalogo|portfolio|folder|prospecto|registro|declarac|planilha|documentos|manual"
 _COM_A_PROPOSTA = re.compile(r"(?:junt[oa]\w*|acompanha\w*|anex\w+)\s+(?:com\s+|a\s+|d[aeo]s?\s+)*(?:\w+\s+)?proposta|proposta[^.;:]{0,50}\b(?:acompanhada|instruida|vir com|contera?|trara)\b|com a proposta,? (?:a |o )?(?:licitante|empresa|fornecedor|proponente)")
+SECRETARIAS = {"seduc": "Secretaria Municipal de Educação", "saude": "Secretaria Municipal de Saúde", "sms": "Secretaria Municipal de Saúde", "sead": "Secretaria Municipal de Administração",
+               "defesa social": "Secretaria Municipal de Defesa Social", "semds": "Secretaria Municipal de Desenvolvimento Social", "sefaz": "Secretaria Municipal de Fazenda", "obras": "Secretaria Municipal de Obras e Serviços Urbanos",
+               "semobs": "Secretaria Municipal de Obras e Serviços Urbanos", "transcon": "Autarquia Municipal de Trânsito e Transportes de Contagem (Transcon)", "funec": "Fundação de Ensino de Contagem (Funec)"}
 ENTIDADES = {"transcon": "Autarquia Municipal de Trânsito e Transportes de Contagem (Transcon)", "funec": "Fundação de Ensino de Contagem (Funec)", "famuc": "Fundação de Assistência Médica e de Urgência de Contagem (Famuc)"}
 
 
@@ -63,7 +72,7 @@ def multas(ps: Sequence[Any]) -> list[int]:
         if re.search(r"\bmultas?\b", s) and (p.texto.rstrip().endswith(":") or (len(s) < 60 and "%" not in s)):
             abre = p
             continue
-        if not re.search(r"\d ?%", s) or re.search(r"cumulad|art\. ?125|clausula penal|detentor|empate|\bpena\b", s):
+        if "§" in p.texto or not re.search(r"\d ?%", s) or re.search(r"cumulad|art\. ?125|clausula penal|detentor|empate|\bpena\b", s):
             continue
         if not (re.search(r"\bmulta\b", s) or (sancao and re.search(r"inexecuc|atraso|parcela|valor (?:total )?do contrato", s))):
             continue
@@ -98,11 +107,35 @@ def subcontratacao(ps: Sequence[Any]) -> tuple[str, list[int]] | None:
     return ("vedada", []) if abre and any("subcontrat" in simples(p.texto) for p in ps[abre.n:abre.n + 12]) else None
 
 
+def _papel(texto: str) -> str:
+    m = re.search(r"\b(suplente|gestao|gestora?|fiscaliza\w*|fiscal|fiscais)\b", simples(texto))
+    return "" if not m or m.group(1) == "suplente" else "gestor" if m.group(1).startswith("gest") else "fiscal"
+
+
 def servidores(ps: Sequence[Any], papel: str) -> str:
-    """Os titulares que o termo nomeia, com a matrícula e, quando há mais de um, o órgão de cada um."""
-    achados = [(m.group(2), re.sub(r"\s", "", m.group(3)), m.group(4) or "") for p in ps if "suplente" not in simples(p.texto)
-               for m in _SERVIDOR.finditer(re.sub(r"(?i)fiscaliza[cç][aã]o", "Fiscal", p.texto)) if m.group(1).lower() == papel]
+    """Os titulares que o termo nomeia, com a matrícula e, quando há mais de um, o órgão de cada um. O papel é o da primeira palavra do parágrafo."""
+    achados = []
+    for p in ps:
+        if ("gest" in p.chave or "fiscal" in p.chave) and "ata" not in p.chave.split("_") and _papel(p.texto) == papel:
+            for trecho in re.split(r"(?i)\bsuplentes?\b", p.texto)[:1]:
+                achados += [(m.group(1), re.sub(r"\s", "", m.group(2)).rstrip("."), m.group(3) or "") for m in _NOMEADO.finditer(trecho)]
     return "; ".join(f"{n}, matrícula {mat}{' ' + o if o else ''}" for n, mat, o in dict.fromkeys(achados))
+
+
+def orgaos(ps: Sequence[Any]) -> list[str]:
+    """Os órgãos que compram junto: os que têm gestor ou fiscal próprio no termo, e as entidades que o objeto ou a execução nomeia."""
+    sai = []
+    for p in ps:
+        if "gest" in p.chave and (m := re.search(r"\(([^()]{3,30})\)\W*$", p.texto)) and (nome := SECRETARIAS.get(simples(m.group(1)).strip(" ."))):
+            sai.append(nome)
+    sai += [nome for sigla, nome in ENTIDADES.items() if any(re.search(rf"\b{sigla}\b", simples(p.texto)) for p in ps if p.chave in ("objeto", "gestao_e_fiscalizacao", "execucao"))]
+    return list(dict.fromkeys(sai))
+
+
+def _tamanho(prazo: str) -> float:
+    """O prazo em dias corridos, para dizer qual é o maior."""
+    m = re.match(r"(\d+) (dias? uteis|dias?|horas?|mes|meses|anos?)", prazo)
+    return float(m.group(1)) * {"dias uteis": 1.45, "dia util": 1.45, "hora": 1 / 24, "horas": 1 / 24, "mes": 30, "meses": 30, "ano": 365, "anos": 365}.get(m.group(2), 1.0) if m else 0.0
 
 
 def contradicoes(ps: Sequence[Any]) -> list[tuple[str, list[str], str]]:
@@ -117,6 +150,7 @@ def contradicoes(ps: Sequence[Any]) -> list[tuple[str, list[str], str]]:
             juntos["a forma da entrega"].setdefault("de uma vez só", p)
         if re.search(r"(?:entreg|forneciment|prestad)[^.;]{0,60}(?:de forma |em )parcel(?:ada|as)", s) and "nao" not in s.split():
             juntos["a forma da entrega"].setdefault("em parcelas", p)
+    juntos = {o: dict(sorted(r.items(), key=lambda x: _tamanho(x[0]), reverse=True)) for o, r in juntos.items()}
     return [(o, list(r), " e ".join(dict.fromkeys(f"“{p.titulo}”" for p in r.values()))) for o, r in juntos.items() if len(r) > 1]
 
 
@@ -157,6 +191,9 @@ def do_termo(leitura: Any, compra: Mapping[str, Any]) -> dict[str, Any]:
         por("instrumento", p.texto, p.n, "nota de empenho")
     if p := frase(lambda s: "prorrog" in s and re.search(r"contrat|vigencia", s) and not re.search(r"\bata\b|nao (?:sera|se|podera|havera|ha|cabe)\b", s) and re.search(r"arts?\.? ?10[67]|1(?:0|20) (?:\([^)]*\) )?(?:meses|anos)|decenal|sucessiv|(?:vigencia|contrato)[^.;]{0,80}poder\w+ ser prorrogad", s)):
         por("prorrogacao", p.texto, p.n, "prorrogável")
+    if p := next((p for p, _, s in frases(ps, ("sancoes", "justificativa", "obrigacoes")) if re.search(r"\b(?:pag\w+|remunera\w+|medic\w+|faturad\w+)\b[^.;]{0,160}(?:proporcional|numero de|quantitativo de|quantidade (?:de|efetiv)|por (?:cada )?(?:posto|profissional|motofretista|escola|sessao|plantao))", s)
+                  and re.search(r"efetivamente|ativ[oa]s?\b|proporcional", s) and len(p.texto) < 900 and p.nivel != 9), None):
+        por("medicao", p.texto, p.n, "pelo que foi executado")
     if a := primeira(_REGIME):
         por("regime", a[1].group(1).lower(), a[0].n, a[1].group(1).lower())
     if (q := subcontratacao(ps)) is not None:
@@ -166,6 +203,14 @@ def do_termo(leitura: Any, compra: Mapping[str, Any]) -> dict[str, Any]:
         por(papel, do_pedido if do_pedido and simples(do_pedido) in tudo else servidores(ps, papel) or do_pedido, None)
     if m := re.search(r"\b(ipca(?!-)|inpc|igp-?m|incc|sinapi)\b", " ".join(s for _, _, s in frases(ps) if "reajust" in s)):
         por("reajuste", m.group(1).upper(), None, m.group(1).upper())
-    entidades = [nome for sigla, nome in ENTIDADES.items() if any(re.search(rf"\b{sigla}\b", simples(p.texto)) for p in ps if p.chave in ("objeto", "gestao_e_fiscalizacao", "execucao"))]
+    for chave, padrao in (("impedimento", _IMPEDIMENTO), ("inidoneidade", _INIDONEIDADE)):
+        if (a := primeira(padrao)) and not re.search(r"m[aá]ximo|at[eé]|m[ií]nimo", a[1].group(0)):
+            por(chave, next(g for g in a[1].groups() if g), a[0].n, next(g for g in a[1].groups() if g))
+    if a := next(((p, m) for p in ps if (p.chave == "valor_estimado" or "estimativ" in simples(p.titulo)) and (m := _TOTAL.search(p.texto))), None):
+        por("valor_estimado", f"R$ {a[1].group(1)}", a[0].n, a[1].group(1))
+    if a := primeira(_DATA_BASE):
+        por("data_base", a[1].group(1), a[0].n, a[1].group(1))
+    if p := frase(lambda s: re.search(r"repactua|convencao coletiva|dissidio", s) and re.search(r"mao de obra|salari|reajust|repactua", s)):
+        por("repactuacao", p.texto, p.n, "convenção coletiva")
     return {"regras": r, "decide": {"objeto": (v.get("objeto") or ("",))[0], "julgamento": (v.get("criterio") or ("",))[0], "amostra": {"exige": bool(fatos.get("amostra"))}},
-            "participantes": entidades, "contradicoes": contradicoes(ps)}
+            "participantes": orgaos(ps), "contradicoes": contradicoes(ps)}

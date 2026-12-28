@@ -85,10 +85,6 @@ def test_nenhum_texto_padrao_sai_com_quebra(nome):
             assert not achadas, (nome, p.chave, [(porque, p.texto.split("\n\n")[n - 1][:120]) for n, porque in achadas])
 
 
-def test_o_resto_de_tabela_do_termo_vira_a_linha_que_aponta_o_quadro():
-    linhas = [("1", "A entrega é parcelada."), ("1", "Estrutura principal (palco, tendas,"), ("1", "32.220-000 O atendimento é na unidade."), ("1", "O prazo é de 10 dias.")]
-    assert edital._sem_pedaco(linhas, "Veja o quadro.") == [("1", "A entrega é parcelada."), ("1", "Veja o quadro."), ("1", "O prazo é de 10 dias.")]
-
 
 def test_o_documento_com_quebra_e_reprovado_com_a_parte_e_o_paragrafo():
     partes = [{"ordem": 19, "chave": "sancoes", "titulo": "Sanções", "texto": "19.1. As infrações do art. 155 da Lei nº 14.133/2021.\n\n19.2. , de 2021, quais sejam:", "quadros": []}]

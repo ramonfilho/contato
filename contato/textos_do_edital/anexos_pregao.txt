@@ -4,7 +4,7 @@
 .|À Prefeitura Municipal de Contagem. Pregão Eletrônico nº ____/____. Processo Licitatório nº ____/____.
 .|Razão social: ________________. CNPJ: ________________. Endereço: ________________. Telefone e e-mail: ________________. Banco, agência e conta corrente: ________________. Representante legal: ________________.
 .|Apresentamos a proposta para {objeto}, conforme o Termo de Referência, Anexo I do Edital, com os preços da tabela abaixo.
-.|Declaramos que nos preços estão todos os custos, como frete, tributos, encargos sociais e trabalhistas, e que a proposta vale por 90 (noventa) dias, contados da data da assinatura.
+.|Declaramos que nos preços estão todos os custos, como frete e tributos, e a integralidade dos custos para atender os direitos trabalhistas da Constituição Federal, das leis trabalhistas, das normas infralegais, das convenções coletivas de trabalho e dos termos de ajustamento de conduta vigentes na data da entrega da proposta (art. 63, § 1º, da Lei nº 14.133/2021), e que a proposta vale por 90 (noventa) dias, contados da data da assinatura.
 .|Local e data: ________________. Assinatura do representante legal: ________________.
 
 == anexo_declaracao_unificada | Anexo III: declaração unificada

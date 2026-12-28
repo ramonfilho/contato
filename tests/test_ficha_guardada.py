@@ -41,6 +41,9 @@ def corrige(antes, depois, titulo="EXECUÇÃO DO OBJETO", ficha=FICHA, chave="ex
     ("O critério é o menor preço.", "O critério é o menor preço.\nA licitação será exclusiva para microempresas e empresas de pequeno porte.", {"participacao": "só microempresa e empresa de pequeno porte"}),
     ("O pagamento segue a nota.", "O pagamento será feito em até 15 dias úteis, contados da nota fiscal.", {"pagamento": "15 dias úteis"}),
     # o que não é da ficha não mexe nela
+    ("A Ata de Registro de Preços terá vigência de 12 meses, contados da assinatura.", "A Ata de Registro de Preços terá vigência de 24 meses, contados da assinatura.", {}),
+    ("O credenciamento terá vigência de 12 meses.", "O credenciamento terá vigência de 24 meses.", {}),
+    ("O contrato que vier da ata terá vigência de 12 meses.", "O contrato que vier da ata terá vigência de 24 meses.", {"vigencia": "24 meses"}),
     ("A empresa tem 5 dias úteis para apresentar defesa.", "A empresa tem 15 dias úteis para apresentar defesa.", {}),
     ("A secretaria atende 30 pessoas por dia.", "A secretaria atende 40 pessoas por dia.", {}),
     ("A proposta vale por 30 dias corridos.", "A proposta vale por 60 dias corridos.", {})])
@@ -67,13 +70,16 @@ def test_o_prazo_que_faltava_entra_na_ficha_e_no_pedido_de_quem_escreve_depois()
     assert compra["entrega"]["prazo"] == "60 dias corridos" and "prazo_dias" not in compra["pedido"]["entrega"]
 
 
-def test_quem_escreve_depois_recebe_o_valor_de_agora_e_o_documento_pronto_diz_o_que_ficou_diferente():
+def test_o_documento_pronto_diz_o_que_ficou_diferente_na_frase_e_na_celula():
     nova, _ = corrige("O pagamento sai em até 30 dias corridos.", "O pagamento sai em até 20 dias corridos.")
     mudancas = fg.comparar(FICHA, nova)
-    aprovado = [{"ordem": 4, "chave": "execucao", "titulo": "EXECUÇÃO", "texto": "A entrega ocorre em até 30 dias corridos. O pagamento sai em até 30 dias corridos, contados da nota."}]
-    assert fg.levar(aprovado, nova, mudancas)[0]["texto"] == "A entrega ocorre em até 30 dias corridos. O pagamento sai em até 20 dias corridos, contados da nota."
+    def quadro(valor):
+        return [{"titulo": "Prazos", "cabeca": ["O que é", "Prazo"], "linhas": [["Pagamento", valor], ["Entrega", "30 dias corridos"]]}]
+    texto = "A entrega ocorre em até 30 dias corridos. O pagamento sai em até 30 dias corridos, contados da nota."
+    aprovado = [{"ordem": 4, "chave": "execucao", "titulo": "EXECUÇÃO", "texto": texto, "quadros": quadro("30 dias corridos")}]
     assert fg.diferencas(aprovado, nova, mudancas) == [{"chave": "pagamento", "nome": "Prazo do pagamento", "aqui": "30 dias corridos", "agora": "20 dias corridos", "partes": [4]}]
-    assert fg.diferencas(fg.levar(aprovado, nova, mudancas), nova, mudancas) == [] and "30 dias corridos, contados da nota" in aprovado[0]["texto"]
+    da_frase, da_celula = ("pagamento", 4, "O pagamento sai em até 30 dias corridos, contados da nota."), ("pagamento", 4, "Pagamento Prazo: 30 dias corridos")
+    assert [len(fg.diferencas(aprovado, nova, mudancas, certas)) for certas in ({da_frase}, {da_celula}, {da_frase, da_celula})] == [1, 1, 0], "alguém disse que está certo assim, e o aviso não volta"
 
 
 def test_o_estudo_escrito_de_novo_guarda_a_correcao_e_o_pedido_que_mudou_depois_vale_mais():

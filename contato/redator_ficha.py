@@ -16,7 +16,7 @@ import re
 from collections.abc import Collection, Mapping
 from typing import Any
 
-from contato.redator_conferencia import _COM_UNIDADE, _ENDERECO, FALTA, simples
+from contato.redator_palavras import _COM_UNIDADE, _ENDERECO, FALTA, simples
 
 _TEMPO = r"(\d{1,3})\s*(?:\([^)]{2,40}\)\s*)?(dias? uteis|dias? corridos|dias?|horas|meses|anos?)"
 _LONGE = r"[^.;]{0,80}?"

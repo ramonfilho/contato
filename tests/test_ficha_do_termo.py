@@ -42,7 +42,7 @@ def test_o_termo_manda_e_os_tres_textos_dizem_o_mesmo():
 
 
 @pytest.mark.parametrize("campo, de, para", [("multa", "0,33% por dia", "0,5% por dia"), ("critério de julgamento", "menor preço por item", "menor preço global"), ("participação da micro empresa", "a participação é ampla", "somente poderão participar microempresas"),
-                                             ("documentos da proposta", "certificado de conformidade do modelo", "certificado"), ("prazo de pagamento", "em até 30 dias corridos", "em até 45 dias corridos")])
+                                             ("documentos da proposta", "certificado de conformidade do modelo", "certificado"), ("o prazo do pagamento", "em até 30 dias corridos", "em até 45 dias corridos")])
 def test_a_conferencia_reprova_o_edital_que_diz_outra_coisa(campo, de, para):
     _, _, docs, ficha = rodar(termo())
     partes = [p.dados() | {"quadros": p.quadros} for p in docs[edital.EDITAL]]
@@ -66,7 +66,7 @@ def test_a_garantia_do_produto_nao_vira_garantia_da_contratacao():
 def test_a_cota_do_termo_vence_a_conta_e_a_nota_de_empenho_tira_o_contrato():
     com_cota = termo(selecao_do_fornecedor="O julgamento será pelo menor preço por item.\n\nSerá realizada a reserva de cota de 20% do objeto para microempresas.")
     textos, _, docs, _ = rodar(com_cota)
-    assert "20% (vinte por cento)" in textos[edital.EDITAL] and "12 reservadas" in textos[edital.EDITAL]
+    assert "20% (vinte por cento)" in textos[edital.EDITAL] and "cota reservada" in textos[edital.EDITAL]
     sem = termo(objeto="Registro de preços para a aquisição de 60 unidades de colete balístico feminino.\n\nNão será formalizado instrumento de contrato, substituído pela nota de empenho.")
     _, _, docs, _ = rodar(sem)
     assert docs[edital.MINUTA][0].chave == "ata_partes" and "minuta da ata de registro de preços" in next(p.texto for p in docs[edital.EDITAL] if p.chave == edital.TERMO)
