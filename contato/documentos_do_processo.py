@@ -474,5 +474,5 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
                                             "diferente": diferente, "a_trocar": a_trocar, "o_termo_visto": troca_do_dado.visto(no_termo) if no_termo else "",
                                             "o_termo_diz": [{**d, "frases": [{k: x[k] for k in ("ordem", "tabela", "antes", "valor", "depois")} for x in no_termo if x["chave"] == d["chave"]]}
                                                             for d in com_quem(ficha_guardada.por_dado(no_termo))],
-                                            "trocou": [{**{k: t[k] for k in ("troca", "quando", "dados")}, "no_termo": t.get("no_termo", False), "quem": pessoas.get(t["usuario_id"], "")} for t in trocou]},
+                                            "trocou": [{**{k: v for k, v in t.items() if k != "usuario_id"}, "no_termo": t.get("no_termo", False), "quem": pessoas.get(t["usuario_id"], "")} for t in trocou]},
             "partes": [{**{k: v for k, v in p.items() if k != "usuario_id"}, "quem": pessoas.get(p["usuario_id"], "")} for p in lidas if p["id"] > depois_de]}

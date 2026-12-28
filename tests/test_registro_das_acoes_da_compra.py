@@ -1,5 +1,5 @@
 """O registro de acesso diz o que cada pessoa fez dentro da compra (rascunhos 435 e 436): cada botão da página da compra vira uma frase que se lê sozinha."""
-from contato import registro_de_acesso as registro
+from contato import db, registro_de_acesso as registro
 from contato import tela_da_compra, tela_dos_acessos
 from contato import etapas_da_compra as etapas
 from tests.test_compra_em_andamento import abrir, ate, banco, piloto, quem  # noqa: F401
@@ -15,7 +15,8 @@ def test_cada_botao_da_compra_vira_uma_frase_com_o_documento(banco, site, quem, 
     faz = lambda pessoa, rota, **campos: site.abre(pessoa, rota, campos={"processo": str(compra), **campos})["statusCode"]  # noqa: E731
     assert faz("saude", "/compra", acao="anotar", etapa="pedido", processo_no_sei="2026.0001-2") == 303
     assert faz("saude", "/compras-parecidas", acao="sem_modelo") == 303
-    assert faz("saude", "/documento", acao="escrever", tipo="estudo_tecnico") == 303
+    site.confirma("saude", compra)          # o estudo começa sozinho, e quem quiser outro manda escrever de novo
+    assert faz("saude", "/documento", acao="de_novo", tipo="estudo_tecnico") == 303
     assert faz("saude", "/documento", acao="corrigir", tipo="estudo_tecnico", ordem="1", sobre="0", texto_da_parte="Um texto corrigido à mão, com um nome: Maria da Silva.") in (303, 400)
     assert faz("saude", "/documento", acao="enviou", tipo="estudo_tecnico", etapa="estudo-tecnico", por="secretaria") == 303
     assert faz("central", "/compra", acao="devolveu", etapa="estudo-tecnico", por="compras", motivo="") == 400
@@ -24,7 +25,7 @@ def test_cada_botao_da_compra_vira_uma_frase_com_o_documento(banco, site, quem, 
     frases = _frases(banco)
     saude, central = quem["saude"], quem["central"]
     esperadas = [(saude, "Anotou o responsável, o prazo ou o número do SEI (Pedido)"), (saude, "Escolheu escrever sem modelo"),
-                 (saude, "Mandou escrever o documento (Estudo técnico)"), (saude, "Enviou: Documento da compra (Estudo técnico)"),
+                 (saude, "Confirmou o pedido"), (saude, "Mandou escrever o documento de novo (Estudo técnico)"), (saude, "Enviou: Documento da compra (Estudo técnico)"),
                  (central, "Pediu e o sistema recusou: Página da compra (Estudo técnico)"), (central, "Aprovou: Página da compra (Estudo técnico)"),
                  (central, "Pediu e o sistema recusou: Página da compra (Estudo técnico), porque a compra já tinha andado")]
     assert [f for f in frases if f in esperadas] == esperadas, frases
@@ -36,8 +37,9 @@ def test_a_resposta_de_fora_do_setor_diz_de_quem_ela_e(banco, site, quem):  # no
     compra = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], compra, "aprovacoes")
     for por in ("juridico", "autoridade"):
-        assert site.abre("central", "/compra", campos={"processo": str(compra), "acao": "aprovou", "etapa": "aprovacoes", "por": por})["statusCode"] == 303
-    assert [f for _, f in _frases(banco)] == ["Aprovou: Página da compra (parecer do Jurídico)", "Aprovou: Página da compra (autorização da autoridade)"]
+        campos = {"processo": str(compra), "por": por, "resposta": {"juridico": "favoravel", "autoridade": "autorizada"}[por], "dia": f"{int(db.agora_iso()[8:10]):02d}/{db.agora_iso()[5:7]}/{db.agora_iso()[:4]}", "numero": "1/2026", "texto_da_liberacao": "Opino pela legalidade da disputa."}
+        assert site.abre("central", "/liberacoes", campos=campos)["statusCode"] == 303
+    assert [f for _, f in _frases(banco)] == ["Aprovou: As três liberações (parecer do Jurídico)", "Aprovou: As três liberações (autorização da autoridade)"]
 
 
 def test_todo_nome_de_documento_etapa_e_acao_cabe_no_registro_e_vira_texto():
