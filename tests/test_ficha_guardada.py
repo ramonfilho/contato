@@ -70,17 +70,16 @@ def test_o_prazo_que_faltava_entra_na_ficha_e_no_pedido_de_quem_escreve_depois()
     assert compra["entrega"]["prazo"] == "60 dias corridos" and "prazo_dias" not in compra["pedido"]["entrega"]
 
 
-def test_quem_escreve_depois_recebe_o_valor_de_agora_e_o_documento_pronto_diz_o_que_ficou_diferente():
+def test_o_documento_pronto_diz_o_que_ficou_diferente_na_frase_e_na_celula():
     nova, _ = corrige("O pagamento sai em até 30 dias corridos.", "O pagamento sai em até 20 dias corridos.")
     mudancas = fg.comparar(FICHA, nova)
     def quadro(valor):
         return [{"titulo": "Prazos", "cabeca": ["O que é", "Prazo"], "linhas": [["Pagamento", valor], ["Entrega", "30 dias corridos"]]}]
     texto = "A entrega ocorre em até 30 dias corridos. O pagamento sai em até 30 dias corridos, contados da nota."
     aprovado = [{"ordem": 4, "chave": "execucao", "titulo": "EXECUÇÃO", "texto": texto, "quadros": quadro("30 dias corridos")}]
-    levado = fg.levar(aprovado, nova, mudancas)
-    assert levado == [{**aprovado[0], "quadros": quadro("20 dias corridos")}] and aprovado[0]["quadros"] == quadro("30 dias corridos"), "só a célula que é o próprio dado, e o texto vai como está"
-    assert fg.diferencas(aprovado, nova, mudancas) == [{"chave": "pagamento", "nome": "Prazo do pagamento", "aqui": "30 dias corridos", "agora": "20 dias corridos", "partes": [4]}] == fg.diferencas(levado, nova, mudancas)
-    assert fg.diferencas(levado, nova, mudancas, {("pagamento", 4, "O pagamento sai em até 30 dias corridos, contados da nota.")}) == [], "alguém disse que está certo assim, e o aviso não volta"
+    assert fg.diferencas(aprovado, nova, mudancas) == [{"chave": "pagamento", "nome": "Prazo do pagamento", "aqui": "30 dias corridos", "agora": "20 dias corridos", "partes": [4]}]
+    da_frase, da_celula = ("pagamento", 4, "O pagamento sai em até 30 dias corridos, contados da nota."), ("pagamento", 4, "Pagamento Prazo: 30 dias corridos")
+    assert [len(fg.diferencas(aprovado, nova, mudancas, certas)) for certas in ({da_frase}, {da_celula}, {da_frase, da_celula})] == [1, 1, 0], "alguém disse que está certo assim, e o aviso não volta"
 
 
 def test_o_estudo_escrito_de_novo_guarda_a_correcao_e_o_pedido_que_mudou_depois_vale_mais():

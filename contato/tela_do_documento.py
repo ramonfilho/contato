@@ -218,7 +218,7 @@ def _lista(ns: list[int], pagina: str = "") -> str:
 
 
 def _o_que_o_sistema_trocou(documento: dict, base: str, cascata: dict, compra: dict, tipo: str, de: str) -> str:
-    """Uma faixa por clique, ou por correção que mudou um quadro, com o clique que desfaz. O que foi dito do termo aprovado aparece aqui também, porque ele seguraria este documento."""
+    """Uma faixa por clique, com o clique que desfaz. O que foi dito do termo aprovado aparece aqui também, porque ele seguraria este documento."""
     faixas = []
     for t in documento.get("trocou") or []:
         do_termo = tc.endereco(base, tc.DOCUMENTO, compra["processo"]["id"], tipo="termo_de_referencia", de=de) if t.get("no_termo") else ""

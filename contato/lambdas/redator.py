@@ -364,8 +364,6 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
             def gravadas(outro: str) -> list[dict[str, Any]]:       # letra por letra: é assim que o termo aprovado vira o Anexo I do edital
                 return [p for p in (banco.op("documento.ler", tipo=outro, **quem) or {}).get("partes") or [] if p.get("texto") or p.get("quadros")]
 
-            def partes_de(outro: str) -> list[dict[str, Any]]:      # com o valor de agora no lugar do que a pessoa já corrigiu em outro documento
-                return ficha_guardada.levar(gravadas(outro), ficha, mudancas)
             do_pedido = {**lido["compra"]["processo"], **lido["compra"]}        # o redator e o edital leem o nome da secretaria no alto da compra, e o banco o entrega dentro do processo
             compra = ficha_guardada.na_compra(do_pedido, ficha)
             nome = NOMES[tipo][0]
@@ -374,9 +372,9 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
             escritor = EscritorDaChavePaga(cliente, registro, resta, documento.get("falhas_que_restam", 6))
             if tipo in edital.NOMES:
                 redacao = edital.RedacaoDoEdital(tipo, compra, escritor, gravar, termo=gravadas("termo_de_referencia"), antigo=_texto_do_modelo(banco, quem, edital.EDITAL),
-                                                 outro=partes_de(next(t for t in edital.NOMES if t != tipo)), guardada=ficha, mudancas=mudancas, hoje=_dia(documento), resta=resta, dormir=dormir)
+                                                 outro=gravadas(next(t for t in edital.NOMES if t != tipo)), guardada=ficha, mudancas=mudancas, hoje=_dia(documento), resta=resta, dormir=dormir)
             else:
-                estudo = "\n\n".join(f"{p['titulo']}\n{p['texto']}" for p in partes_de("estudo_tecnico") if p.get("texto")) if tipo == "termo_de_referencia" else ""
+                estudo = "\n\n".join(f"{p['titulo']}\n{p['texto']}" for p in gravadas("estudo_tecnico") if p.get("texto")) if tipo == "termo_de_referencia" else ""
                 de_hoje = _regras_de_hoje(do_pedido)
 
                 def guardar(nova: dict[str, Any]) -> dict[str, Any]:

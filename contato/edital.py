@@ -147,8 +147,7 @@ class RedacaoDoEdital:
     def __post_init__(self) -> None:
         self.familia = familia_da_compra(self.compra)
         self.natureza = natureza(self.compra)
-        self.termo_com_a_ficha = ficha_guardada.levar(self.termo, self.guardada, self.mudancas)         # para o corpo. O anexo sai de self.termo, o aprovado
-        self.leitura = leitura_do_termo.pelo_programa(self.termo_com_a_ficha, self.compra)
+        self.leitura = leitura_do_termo.pelo_programa(self.termo, self.compra)
         self.corrigidos: dict[str, list[dict[str, str]]] = {}
         self.itens = itens_com_valor(self.compra)
         self.calendario = regras.calendario(self.hoje, self.natureza)
@@ -299,7 +298,7 @@ class RedacaoDoEdital:
 
     def _etapas(self) -> list[dict[str, Any]]:
         """Os quadros do termo que dizem a parte do preço de cada etapa."""
-        return [q for p in self.termo_com_a_ficha for q in p.get("quadros") or [] if re.search(r"etapa|parcela", simples(" ".join(map(str, q["cabeca"])))) and any("%" in str(c) for linha in q["linhas"] for c in linha)]
+        return [q for p in self.termo for q in p.get("quadros") or [] if re.search(r"etapa|parcela", simples(" ".join(map(str, q["cabeca"])))) and any("%" in str(c) for linha in q["linhas"] for c in linha)]
 
     def _anota(self, onde: str, avisos: Sequence[dict[str, str]]) -> None:
         ja = self.corrigidos.setdefault(onde, [])
@@ -442,7 +441,7 @@ class RedacaoDoEdital:
         self.padrao = {k: [x for x in v[2]] for k, v in prontas.items()}
         for p in faltam:
             p.texto, p.quadros, _ = prontas[p.chave]
-        so_dela = confere.Origem(self.termo_com_a_ficha, self.compra, self.antigo, self.familia, self.hoje.year)
+        so_dela = confere.Origem(self.termo, self.compra, self.antigo, self.familia, self.hoje.year)
         achados = {p.ordem: [] if p.chave.startswith(anexo.PREFIXO) else so_dela.limpar(p, {t for t, padrao in prontas[p.chave][2] if padrao}) for p in faltam}
         divergem = [] if self.nao_faz else confere.comparar_os_tres(self.ficha, self.tipo, self.partes, self.outro, self.itens, self.termo, self.leitura)
         if not self.nao_faz:
