@@ -348,7 +348,12 @@ class Fonte:
 
     def guardar_rascunho(self, usuario_id: int, compra_id: int, campos: dict[str, str], chegou: int) -> dict:
         """O que a pessoa escreveu em Complete o pedido e ainda não confirmou. Só ela o vê."""
-        return self._chamar("complemento.rascunho", {"usuario_id": usuario_id, "processo_id": compra_id, "campos": campos, "chegou": chegou})
+        try:
+            return self._chamar("complemento.rascunho", {"usuario_id": usuario_id, "processo_id": compra_id, "campos": campos, "chegou": chegou})
+        except FonteIndisponivel as erro:
+            if "complemento.rascunho" in str(erro) and FUNCAO_ANTIGA in str(erro):       # nos segundos da publicação: a página abre com o que a pessoa enviou, e tenta guardar de novo
+                return {"recusado": "o sistema está sendo atualizado, e o rascunho ainda não foi guardado"}
+            raise
 
     def confirmar_complemento(self, usuario_id: int, compra_id: int, enviado: dict) -> dict:
         return self._chamar("complemento.confirmar", {"usuario_id": usuario_id, "processo_id": compra_id, **enviado})
