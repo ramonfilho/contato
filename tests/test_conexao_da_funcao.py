@@ -232,7 +232,7 @@ def test_o_papel_leva_o_teto_e_o_tempo_da_conexao_parada(url, piloto):  # noqa: 
     dono, papel = piloto
     with psycopg.connect(url) as app, psycopg.connect(dono) as admin:
         assert app.execute("SHOW idle_session_timeout").fetchone()[0] == "7min"
-        assert admin.execute("SELECT rolconnlimit FROM pg_roles WHERE rolname = %s", (papel,)).fetchone()[0] == compras_migracao.TETO_DE_CONEXOES == 10
+        assert admin.execute("SELECT rolconnlimit FROM pg_roles WHERE rolname = %s", (papel,)).fetchone()[0] == compras_migracao.TETO_DE_CONEXOES == 40
 
 
 def test_outro_erro_de_abertura_nao_espera():

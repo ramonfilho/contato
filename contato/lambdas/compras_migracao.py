@@ -45,9 +45,10 @@ PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 PAPEL_RESTRITO = "compras_app"
 PAPEL_DE_LEITURA = acesso_do_piloto.PAPEL_DE_LEITURA  # compras_acesso, criado pela migracao 0004
 # O teto passou de 10 para 40 em 27/12/2026 (Decisão 306): na imitação do banco no Mac, 120 pessoas em uso normal passam com 40, e travam com 10.
-# FALTA MEDIR A MEMÓRIA antes de publicar, porque a conta de 23/12/2026, que segurava o teto em 10, continua valendo: O db.t4g.micro tem 1 GB, e nos 5 dias medidos a memória livre foi de 107 MB na mediana e 63 MB no pior minuto.
-# Cada conexão que já fez uma busca gasta uns 3 MB, e as subidas de 4 ou mais conexões custaram até 6 MB cada uma. Um teto maior também não atende
-# mais gente: com 2 processadores, a busca para de render perto de 7 ao mesmo tempo. Quem passa do teto espera (contato/conexao_da_funcao.py).
+# Quem segura a memória é o limite de 15 cópias da função do banco (carga_mapa/terraform/compras_funcoes.tf): 15 conexões em uso, e até 30 nos minutos
+# depois de uma publicação, com as das cópias antigas paradas. A conta de 23/12/2026: o db.t4g.micro tem 1 GB, e nos 5 dias medidos a memória livre foi de 107 MB na mediana e 63 MB no pior minuto.
+# Cada conexão que já fez uma busca gasta uns 3 MB, e as subidas de 4 ou mais conexões custaram até 6 MB cada uma. Na medida de
+# 27/12/2026 às 11 h, com 10 em uso, a livre ficou entre 81 e 129 MB, com 72 a 139 MB em disco. Com 2 processadores, a busca para de render perto de 7 ao mesmo tempo.
 TETO_DE_CONEXOES = 40
 
 
@@ -97,6 +98,8 @@ def conceder(con: db.Conexao, senha: str, papel: str = PAPEL_RESTRITO) -> list[s
         con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION apagar_dado_de_teste() TO {}").format(nome))  # migração 0037: só apaga o que traz o marcador de teste
     if con.execute("SELECT 1 FROM pg_proc WHERE proname = 'apagar_decisao_de_teste' AND pronamespace = current_schema()::regnamespace").fetchone():
         con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION apagar_decisao_de_teste() TO {}").format(nome))  # migração 0047: só a decisão com chave TESTE-
+    if con.execute("SELECT 1 FROM pg_proc WHERE proname = 'reler_as_telas' AND pronamespace = current_schema()::regnamespace").fetchone():
+        con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION reler_as_telas() TO {}").format(nome))  # migração 0069: só lê as tabelas das telas, depois da carga
     leitura = con.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (PAPEL_DE_LEITURA,)).fetchone()
     if leitura:  # o papel nasce na migracao 0004, e o usuario restrito troca para ele em cada leitura em nome de um usuario
         con.execute(sql.SQL("GRANT {} TO {}").format(sql.Identifier(PAPEL_DE_LEITURA), nome))

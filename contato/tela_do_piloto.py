@@ -133,6 +133,9 @@ class SemAcesso(FonteIndisponivel):
     """Quem pede não pode mais usar o sistema: o acesso foi bloqueado, ou a senha foi trocada depois de esta sessão abrir. A tela fecha a sessão e leva à entrada."""
 
 
+FUNCAO_ANTIGA = "' fora de ["                       # o que a função do banco responde pela operação que ela ainda não tem
+BANCO_CHEIO = "too many connections"               # a função não achou vaga no banco: a operação não rodou, e a página espera e pede de novo
+PRAZO_DA_FILA_S = 22.0                             # quanto a página inteira espera vaga, somando as chamadas. A função da tela tem 30 s
 FORA_DO_CADASTRO = "usuario fora do cadastro"      # o que a função do banco responde por quem não existe ou está bloqueado (acesso_do_piloto.usuario_por_id)
 
 
@@ -150,6 +153,36 @@ class Fonte:
         self._guardar = guardar_cascata_segundos
         self._relogio = relogio
         self._cascatas: dict[int, tuple[float, dict]] = {}
+        self._adiantada: tuple[str, str, Any] | None = None      # a lista que veio junto com os acessos, até a página a pedir
+
+    def _pedir(self, op: str, argumentos: dict) -> Any:
+        """A resposta que já veio junto com os acessos, uma vez só, ou a chamada."""
+        adiantada, self._adiantada = self._adiantada, None
+        if adiantada is not None and adiantada[:2] == (op, json.dumps(argumentos, sort_keys=True)):
+            return adiantada[2]
+        return self._chamar(op, argumentos)
+
+    def adiantar(self, usuario_id: int, op: str, argumentos: dict) -> None:
+        """Sem os acessos da pessoa guardados nesta cópia, eles e a lista da página vêm numa chamada só (27/12/2026, Decisão 306). Eram duas, e a dos
+        acessos levou 112 das 142 recusas da medida. A página continua conferindo a sessão nos acessos antes de usar a lista."""
+        guardada = self._cascatas.get(usuario_id)
+        if not self._guardar or (guardada is not None and guardada[0] > self._relogio()):
+            return
+        try:
+            juntas = self._chamar("acesso.cascata_e_pagina", {"usuario_id": usuario_id, "lista": op, "argumentos": argumentos})
+        except SemAcesso:
+            raise
+        except FonteIndisponivel as erro:
+            if "acesso.cascata_e_pagina" in str(erro) and FUNCAO_ANTIGA in str(erro):     # nos segundos da publicação
+                return
+            raise
+        self._cascatas[usuario_id] = (self._relogio() + self._guardar, juntas["cascata"])
+        if "pagina" in juntas:                              # a lista recusada fica para a página pedir e tratar como sempre
+            self._adiantada = (op, json.dumps(argumentos, sort_keys=True), juntas["pagina"])
+
+    def largar_a_adiantada(self) -> None:
+        """No começo de cada pedido: a lista de uma pessoa nunca chega a outra."""
+        self._adiantada = None
 
     def chamar(self, op: str, argumentos: dict) -> Any:
         """Uma operação da função do banco, para quem escreve um documento pela ordem do contrato (contato/documentos_do_processo.py)."""
@@ -209,7 +242,7 @@ class Fonte:
 
     def compras(self, usuario_id: int, pagina: int = 1, por: int = visual.POR_PAGINA, filtro: dict | None = None) -> dict:
         """As compras que o usuário vê, com o ponto de cada uma (contato/compra_em_andamento.py). A regra de acesso do banco separa a secretaria do setor central."""
-        return self._chamar("compra.listar", {"usuario_id": usuario_id, "pagina": pagina, "por": por, "filtro": filtro or {}})
+        return self._pedir("compra.listar", {"usuario_id": usuario_id, "pagina": pagina, "por": por, "filtro": filtro or {}})
 
     def compra(self, usuario_id: int, compra_id: int) -> dict | None:
         return self._chamar("compra.ler", {"usuario_id": usuario_id, "processo_id": compra_id})
@@ -333,7 +366,11 @@ class Fonte:
 
     def busca(self, usuario_id: int, q: str, tipo: str = "", pagina: int = 1) -> dict:
         """O que bate com o texto, já limitado pelo banco ao que esse usuário pode ver. Com `tipo`, a página pedida dele."""
-        return self._chamar("busca.buscar", {"usuario_id": usuario_id, "q": q, **({"tipo": tipo, "pagina": pagina} if tipo else {})})
+        return self._pedir("busca.buscar", self.pedido_da_busca(usuario_id, q, tipo, pagina))
+
+    @staticmethod
+    def pedido_da_busca(usuario_id: int, q: str, tipo: str = "", pagina: int = 1) -> dict:
+        return {"usuario_id": usuario_id, "q": q, **({"tipo": tipo, "pagina": pagina} if tipo else {})}
 
     def custo(self, filtros: dict) -> dict:
         """O relatório de custo de IA (chamadas_de_ia.relatorio) com os filtros que têm valor."""
@@ -341,7 +378,11 @@ class Fonte:
 
     def fornecedores(self, usuario_id: int, p: dict) -> dict:
         """As empresas que já venderam, com os contratos de cada uma, iguais para todo usuário logado (fornecedores.listar da função do banco)."""
-        return self._chamar("fornecedores.listar", {"usuario_id": usuario_id, "q": p["q"], "ordem": p["ordem"], "pagina": p["pagina"]})
+        return self._pedir("fornecedores.listar", self.pedido_dos_fornecedores(usuario_id, p))
+
+    @staticmethod
+    def pedido_dos_fornecedores(usuario_id: int, p: dict) -> dict:
+        return {"usuario_id": usuario_id, "q": p["q"], "ordem": p["ordem"], "pagina": p["pagina"]}
 
     def empresa(self, usuario_id: int, cnpj: str) -> dict:
         """O nome da empresa da aba e os órgãos que ficam fora do pedido à captação (fornecedores.empresa da função do banco)."""
@@ -357,10 +398,15 @@ class Fonte:
 
 def fonte_pela_lambda(funcao: str, api: Any = None, guardar_cascata_segundos: float = CASCATA_SEGUNDOS) -> Fonte:
     def chamar(op: str, argumentos: dict, leitura_s: float | None = None) -> Any:
-        try:
-            dados = nuvem.invocar(funcao, {"op": op, **argumentos}, api=api, **({"leitura_s": leitura_s} if leitura_s is not None else {}))
-        except nuvem.NuvemErro as erro:
-            raise FonteIndisponivel(str(erro)) from None
+        fim = time.monotonic() + nuvem.tempo_na_fila()
+        while True:
+            try:
+                dados = nuvem.invocar(funcao, {"op": op, **argumentos}, api=api, **({"leitura_s": leitura_s} if leitura_s is not None else {}))
+            except nuvem.NuvemErro as erro:
+                raise FonteIndisponivel(str(erro)) from None
+            if not (isinstance(dados, dict) and BANCO_CHEIO in str(dados.get("erro", "")) and time.monotonic() < fim):
+                break
+            time.sleep(nuvem.pausa_na_fila(0))
         if not isinstance(dados, dict) or dados.get("ok") is not True:
             motivo = dados.get("erro") if isinstance(dados, dict) else dados
             raise (SemAcesso if FORA_DO_CADASTRO in str(motivo) else FonteIndisponivel)(f"{op} recusado: {para_o_log(motivo)[:200]}")
@@ -715,6 +761,7 @@ ACESSO_BLOQUEADO = "O seu acesso está bloqueado. Fale com quem cuida dos acesso
 
 def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, agora: float | None = None, plano: Any = None,
            buscar_cotacao: Any = None) -> dict:
+    fonte.largar_a_adiantada()
     try:
         return _tratar(evento, fonte, segredo, base, agora, plano, buscar_cotacao)
     except SemAcesso as erro:
@@ -784,8 +831,9 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
         return _resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", base))
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
-    cascata = _cascata(fonte, usuario_id, segredo, sessao)
     consulta = _consulta(evento)
+    _adiantar_a_lista(rota, fonte, usuario_id, consulta)
+    cascata = _cascata(fonte, usuario_id, segredo, sessao)
     central = cascata["usuario"]["papel"] == "central"
 
     def nao_achou(texto: str = "O endereço não leva a nenhuma página.") -> dict:
@@ -870,6 +918,18 @@ def token_do_formulario(segredo: str, sessao: str | None) -> str:
 
 def _token_confere(campos: dict[str, str], segredo: str, sessao: str | None) -> bool:
     return bool(sessao) and hmac.compare_digest(campos.get("token", "").encode(), token_do_formulario(segredo, sessao).encode())
+
+
+def _adiantar_a_lista(rota: str, fonte: Fonte, usuario_id: int, consulta: dict[str, str]) -> None:
+    """As duas páginas que toda pessoa abre e que têm uma lista só. O pedido tem de ser igual ao que a página faz depois: o diferente custa uma chamada a mais."""
+    if rota == "/busca":
+        from contato import busca_na_tela
+        p = busca_na_tela.parametros(consulta)
+        if len(p["q"]) >= 2:
+            fonte.adiantar(usuario_id, "busca.buscar", fonte.pedido_da_busca(usuario_id, **p))
+    elif rota == "/fornecedores" and not consulta.get("empresa"):
+        from contato import fornecedores_na_tela
+        fonte.adiantar(usuario_id, "fornecedores.listar", fonte.pedido_dos_fornecedores(usuario_id, fornecedores_na_tela.parametros(consulta)))
 
 
 def _cascata(fonte: Fonte, usuario_id: int, segredo: str, sessao: str | None) -> dict:
@@ -1095,9 +1155,12 @@ def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
     from contato import tela_da_compra  # só aqui: o resto da tela não paga a importação
-    consulta, cascata = _consulta(evento), _cascata(fonte, usuario_id, segredo, sessao)
+    consulta = _consulta(evento)
     p = {k: consulta.get(k, "")[:80] for k in tela_da_compra.FILTROS}
-    lista = fonte.compras(usuario_id, _inteiro(consulta.get("pagina", ""), 1), _por_pagina(evento, consulta), {k: v for k, v in p.items() if v})
+    pedida = {"pagina": _inteiro(consulta.get("pagina", ""), 1), "por": _por_pagina(evento, consulta), "filtro": {k: v for k, v in p.items() if v}}
+    fonte.adiantar(usuario_id, "compra.listar", {"usuario_id": usuario_id, **pedida})
+    cascata = _cascata(fonte, usuario_id, segredo, sessao)
+    lista = fonte.compras(usuario_id, **pedida)
     return _resposta(200, tela_da_compra.pagina_das_compras(base=base, cascata=cascata, lista=lista, p=p))
 
 
@@ -1431,6 +1494,7 @@ def handler(evento: object, contexto: object = None) -> dict:
         print("[tela-do-piloto] pedido sem o cabecalho do repasse", file=sys.stderr, flush=True)
         return {"statusCode": 403, "headers": {"content-type": "text/plain; charset=utf-8", "cache-control": "no-store"}, "body": "Acesso negado."}
     inicio = time.monotonic()
+    nuvem.esperar_vaga_ate(inicio + PRAZO_DA_FILA_S)
     try:
         return tratar(evento if isinstance(evento, dict) else {}, _fonte_do_container(funcao), segredo, base)
     except FonteIndisponivel as erro:

@@ -218,6 +218,7 @@ locals {
         Action = [
           "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration", "lambda:CreateFunction",
           "lambda:PutFunctionEventInvokeConfig", "lambda:UpdateFunctionEventInvokeConfig", "lambda:TagResource",
+          "lambda:PutFunctionConcurrency", # o limite de cópias da função do banco do piloto (compras_funcoes.tf, 27/12/2026)
         ],
         Resource = local.funcoes
       },
