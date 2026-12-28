@@ -224,6 +224,7 @@ from contato import (
     pesquisa_de_precos,
     compras_para_escolher,
     documentos_do_processo,
+    empresas_consultadas,
     conferencia_da_copia,
     config,
     cotacao_dolar,
@@ -277,7 +278,8 @@ PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("acesso.identificar_usuario", "complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.confirmar_linha", "complemento.preparar", "complemento.medidas", "complemento.responder_medidas")   # a entrega, os tamanhos, o plano e a dotação do pedido
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
-              "documento.terminar", "documento.ler", "documento.corrigir_parte", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.candidatos", "precos.guardar", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
+              "documento.terminar", "documento.ler", "documento.corrigir_parte", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.candidatos", "precos.guardar", "precos.justificar_todas",
+              "consultadas.pesquisa", "consultadas.um_item", "consultadas.anotar", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
 OPERACOES += ("documento.ler_ficha", "documento.guardar_ficha")   # a ficha da compra, que os quatro documentos leem (migração 0059)
 OPERACOES += ("documento.pegar_a_vez", "documento.soltar_a_vez", "documento.parados")   # um redator por documento de cada vez (migração 0059), e os que ficaram sem ninguém escrevendo
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
@@ -787,7 +789,7 @@ CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campo
 
 
 CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A regra de cada uma está em compra_em_andamento.py e em documentos_do_processo.py
-    "compra.listar": ({"usuario_id"}, {"pagina"}), "compra.ler": ({"usuario_id", "processo_id"}, set()),
+    "compra.listar": ({"usuario_id"}, {"pagina", "por", "filtro"}), "compra.ler": ({"usuario_id", "processo_id"}, set()),
     "compra.andar": ({"usuario_id", "processo_id", "etapa", "acao", "por"}, {"motivo"}), "compra.anotar": ({"usuario_id", "processo_id", "etapa", "campos"}, set()),
     "documento.comecar": ({"usuario_id", "processo_id", "tipo"}, {"de_novo", "sobre"}), "documento.retomar": ({"usuario_id", "processo_id", "tipo"}, set()),
     "documento.partes": ({"usuario_id", "documento_id", "redator", "partes"}, set()),
@@ -800,11 +802,15 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "documento.corrigir_parte": ({"usuario_id", "processo_id", "tipo", "ordem", "texto", "sobre"}, set()),
     "documento.escrever_parte_de_novo": ({"usuario_id", "processo_id", "tipo", "ordem", "sobre"}, set()),
     "precos.ler": ({"usuario_id", "processo_id"}, set()),   # a pesquisa de preços (contato/pesquisa_de_precos.py): ler pesquisa sozinho o item que falta
-    "precos.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"preco_id", "texto", "empresa", "valor", "dia", "anexo"}),
+    "precos.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"preco_id", "texto", "empresa", "valor", "dia", "anexo", "devolve"}),
+    "precos.justificar_todas": ({"usuario_id", "processo_id"}, set()),
     "precos.anexo": ({"usuario_id", "processo_id", "acao_id"}, set()),
     "precos.a_preparar": ({"usuario_id", "processo_id"}, set()),   # as três do preparo (contato/preparo_dos_precos.py): o que falta conferir, as compras achadas e o resultado
     "precos.candidatos": ({"usuario_id", "processo_id", "item_id"}, {"nomes"}),
     "precos.guardar": ({"usuario_id", "processo_id", "item_id"}, {"conferencia", "sem_comparacao", "final", "como_estava"}),
+    "consultadas.pesquisa": ({"usuario_id", "processo_id"}, {"so_item", "procura"}),   # o precos.ler com as empresas consultadas em cada item (contato/empresas_consultadas.py)
+    "consultadas.um_item": ({"usuario_id", "processo_id", "item_id"}, set()),   # o item que a pessoa abriu, sem ler os preços dos outros
+    "consultadas.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"empresa", "cnpj", "dia", "consulta_id"}),
 }
 
 
@@ -815,10 +821,13 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         raise EventoInvalido(f"{op} recebe {sorted(obrigatorios)}" + (f" e, se quiser, {sorted(opcionais)}" if opcionais else ""))
     numeros = [_inteiro(argumentos, campo, 1) for campo in ("usuario_id", "processo_id", "documento_id") if campo in obrigatorios]
     resto = {k: v for k, v in argumentos.items() if k not in ("usuario_id", "processo_id", "documento_id")}
-    for campo in ("ordem", "sobre", "depois_de", "pagina", "limite", "item_id", "acao_id"):
+    for campo in ("ordem", "sobre", "depois_de", "pagina", "limite", "item_id", "acao_id", "consulta_id", "so_item", *(("por",) if op == "compra.listar" else ())):      # em compra.andar, `por` é o papel de quem age
         if campo in resto:
             resto[campo] = _inteiro(resto, campo, 0)
-    modulo = {"compra": compra_em_andamento, "complemento": complemento_do_pedido, "precos": pesquisa_de_precos}.get(op.partition(".")[0], documentos_do_processo)
+    if "filtro" in resto and not (isinstance(resto["filtro"], dict) and set(resto["filtro"]) <= set(compra_em_andamento.FILTROS_DA_LISTA)
+                                  and all(isinstance(v, str) for v in resto["filtro"].values())):
+        raise EventoInvalido("filtro tem de trazer só textos, em " + ", ".join(compra_em_andamento.FILTROS_DA_LISTA))
+    modulo = {"compra": compra_em_andamento, "complemento": complemento_do_pedido, "precos": pesquisa_de_precos, "consultadas": empresas_consultadas}.get(op.partition(".")[0], documentos_do_processo)
     try:
         return getattr(modulo, op.partition(".")[2])(con, *numeros, **resto)
     except (compra_em_andamento.CompraInvalida, processo_da_compra.ProcessoInvalido, pesquisa_de_precos.PesquisaInvalida) as erro:

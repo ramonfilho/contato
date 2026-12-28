@@ -10,6 +10,8 @@ que não existe. As tabelas são das migrações 0014, 0035, 0044 e 0057, e as o
 """
 from __future__ import annotations
 
+import unicodedata
+from collections import Counter
 from datetime import date
 from typing import Any
 
@@ -19,7 +21,8 @@ from contato import acesso_do_piloto, complemento_do_pedido, db, etapas_da_compr
 from contato.processo_da_compra import FORA_DO_ALCANCE, TAMANHO_DO_MOTIVO, _mover_em
 
 LIMITE_DA_LISTA = 2000                  # as compras que uma leitura da lista considera. A página mostra POR_PAGINA por vez
-POR_PAGINA = 20
+POR_PAGINA, MAIS_POR_PAGINA = 25, 100
+FILTROS_DA_LISTA = ("busca", "situacao", "etapa", "secretaria", "tipo", "ordem")       # o que a pessoa pode pedir na lista. O que ela não escolheu vem vazio
 TAMANHO_DOS_CAMPOS = {"responsavel": 120, "prazo": 10, "processo_no_sei": 60}
 FALTA = "[FALTA:"                       # no texto de uma parte, o dado que só a prefeitura sabe: [FALTA: a dotação orçamentária]
 SO_O_CENTRAL = "so o setor de compras fecha o valor e registra as aprovacoes"
@@ -110,12 +113,24 @@ def _mudou_em(compra: dict[str, Any]) -> str:
                 *(d["terminou_em"] or d["comecou_em"] for d in compra["documentos"].values()), *([compra["modelo"]["escolhida_em"]] if compra["modelo"] else [])])
 
 
-def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1) -> dict[str, Any]:
+def _sem_acento(texto: str) -> str:
+    return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode().lower()
+
+
+def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1, por: int = POR_PAGINA, filtro: dict[str, str] | None = None) -> dict[str, Any]:
     """As compras que o usuário vê, com o ponto de cada uma: primeiro as que esperam por ele, depois as que estão com outro setor, e no fim as prontas para publicar.
-    Dentro de cada grupo, a que mudou por último vem na frente."""
+    Dentro de cada grupo, a que mudou por último vem na frente, ou a ordem que a pessoa pediu.
+
+    `filtro` traz os campos de FILTROS_DA_LISTA. A busca acha cada palavra no nome, no número e na secretaria, sem ligar para acento nem maiúscula. `opcoes` diz, em cada
+    filtro, quantas compras a pessoa verá se escolher aquela opção, com os outros filtros como estão, e `todas` é o total sem filtro nenhum."""
+    filtro = {k: v for k, v in (filtro or {}).items() if v}
+    por = min(max(1, por), MAIS_POR_PAGINA)
     usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         compras = _das_compras(v, None)
+        tipos: dict[int, list[str]] = {}
+        for l in v.execute("SELECT DISTINCT processo_id, tipo FROM item_do_pedido WHERE processo_id = ANY(%s) AND tipo IS NOT NULL ORDER BY processo_id, tipo", (list(compras),)).fetchall():
+            tipos.setdefault(l["processo_id"], []).append(l["tipo"])
     _quem_abriu(con, compras)
     todas = []
     for c in compras.values():
@@ -123,12 +138,26 @@ def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1) -> dict[str, An
         grupo = "prontas" if situacao["etapa"] == "pronto" else "minhas" if etapas_da_compra.e_a_vez_de(_quem(usuario), c, situacao) else "outras"
         todas.append({**{k: c["processo"][k] for k in ("id", "referencia", "titulo", "criado_em", "secretaria", "secretaria_slug")}, "situacao": situacao, "desde": _mudou_em(c),
                       "aprovadores": [a["nome"] for a in etapas_da_compra.quem_aprova(c, situacao["etapa"])] if situacao["vez"] == etapas_da_compra.APROVADOR else [],
-                      "grupo": grupo})
+                      "grupo": grupo, "tipos": tipos.get(c["processo"]["id"], [])})
+    vale = {"situacao": lambda c: [c["grupo"]], "etapa": lambda c: [c["situacao"]["etapa"]], "secretaria": lambda c: [c["secretaria_slug"]], "tipo": lambda c: c["tipos"]}
+    palavras = _sem_acento(filtro.get("busca", "")).split()
+    achadas = [c for c in todas if all(p in _sem_acento(f"{c['titulo']} {c['referencia']} {c['secretaria']}") for p in palavras)]
+
+    def passa(c: dict[str, Any], menos: str = "") -> bool:
+        return all(k == menos or not filtro.get(k) or filtro[k] in valores(c) for k, valores in vale.items())
+    opcoes = {k: {**dict.fromkeys((v for c in todas for v in valores(c)), 0), **Counter(v for c in achadas if passa(c, k) for v in valores(c))} for k, valores in vale.items()}
+    sem_filtro, todas = len(todas), [c for c in achadas if passa(c)]
     todas.sort(key=lambda c: c["desde"], reverse=True)
+    if filtro.get("ordem") == "antigas":
+        todas.reverse()
+    elif filtro.get("ordem") == "nome":
+        todas.sort(key=lambda c: _sem_acento(c["titulo"]))
+    elif filtro.get("ordem") == "etapa":
+        todas.sort(key=lambda c: c["situacao"]["numero"], reverse=True)
     todas.sort(key=lambda c: ("minhas", "outras", "prontas").index(c["grupo"]))
-    paginas = max(1, -(-len(todas) // POR_PAGINA))
+    paginas = max(1, -(-len(todas) // por))
     pagina = min(max(1, pagina), paginas)
-    return {"compras": todas[(pagina - 1) * POR_PAGINA:pagina * POR_PAGINA], "pagina": pagina, "por": POR_PAGINA, "total": len(todas),
+    return {"compras": todas[(pagina - 1) * por:pagina * por], "pagina": pagina, "por": por, "total": len(todas), "todas": sem_filtro, "opcoes": opcoes,
             "quantas": {g: sum(c["grupo"] == g for c in todas) for g in ("minhas", "outras", "prontas")}}
 
 
