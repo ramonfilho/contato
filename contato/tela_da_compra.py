@@ -243,10 +243,29 @@ def _linha_da_compra(c: dict, base: str, central: bool) -> str:
             f'<a class="br-button {"primary" if minha else "secondary"} small" href="{endereco(base, COMPRA, c["id"], de="compras")}">Abrir a compra</a></li>')
 
 
-def pagina_das_compras(*, base: str, cascata: dict, lista: dict) -> str:
-    """Todas as compras que a pessoa vê. As que esperam por ela vêm primeiro."""
-    central = cascata["usuario"]["papel"] == "central"
+FILTROS = ("busca", "situacao", "etapa", "secretaria", "tipo", "ordem")       # os de compra_em_andamento.FILTROS_DA_LISTA, com o mesmo nome no endereço
+FILTRA_A_PARTIR_DE = 6                     # com menos compras do que isso, todas estão à vista, e os filtros só empurrariam a lista para baixo
+ORDENS = [("", "Mudou por último"), ("antigas", "Parada há mais tempo"), ("nome", "Nome, de A a Z"), ("etapa", "Etapa mais adiantada")]
+
+
+def _filtros(base: str, cascata: dict, lista: dict, p: dict[str, str], nomes: dict[str, str]) -> str:
+    quantos = lista["opcoes"]
+    escolhas = [("situacao", "Situação", [("", "Todas"), *nomes.items()]), ("etapa", "Etapa", [("", "Todas"), *((e, n) for e, n in etapas.ETAPAS if e in quantos["etapa"])]),
+                ("tipo", "Tipo", [("", "Todos"), ("material", "Material"), ("servico", "Serviço")])]
+    if cascata["usuario"]["papel"] == "central":
+        escolhas.append(("secretaria", "Secretaria", [("", "Todas"), *((s["slug"], s["nome"]) for s in cascata["secretarias"] if s["slug"] in quantos["secretaria"])]))
+    return visual.barra_de_filtros(f"{base}{LISTA}", "Filtrar as compras", "Procurar pelo nome ou pelo número", p.get("busca", ""), "".join(
+        visual.escolha_do_filtro(f"f-{campo}", campo, rotulo, opcoes, p.get(campo, ""), quantos[campo]) for campo, rotulo, opcoes in escolhas
+        if len(quantos[campo]) > 1 or p.get(campo))                                      # com uma opção só, não há o que escolher
+        + visual.escolha_do_filtro("f-ordem", "ordem", "Ordem", ORDENS, p.get("ordem", "")))
+
+
+def pagina_das_compras(*, base: str, cascata: dict, lista: dict, p: dict[str, str] | None = None) -> str:
+    """As compras que a pessoa vê, uma página por vez. As que esperam por ela vêm primeiro. `p` é o que ela escolheu nos filtros."""
+    central, p = cascata["usuario"]["papel"] == "central", p or {}
     nomes = {"minhas": "Esperam você", "outras": "Estão com outras pessoas", "prontas": "Prontas para publicar"}
+    ligados = any(v for k, v in p.items() if k != "ordem")
+    filtros = _filtros(base, cascata, lista, p, nomes) if lista["todas"] >= FILTRA_A_PARTIR_DE or (ligados and lista["todas"]) else ""
     blocos = ""
     for grupo, nome in nomes.items():
         linhas = [c for c in lista["compras"] if c["grupo"] == grupo]
@@ -254,10 +273,15 @@ def pagina_das_compras(*, base: str, cascata: dict, lista: dict) -> str:
             blocos += (f'<section class="grupo-compras" aria-labelledby="g-{grupo}"><h2 id="g-{grupo}">{nome} ({visual.numero_br(lista["quantas"][grupo])})</h2>'
                        f'<ul>{"".join(_linha_da_compra(c, base, central) for c in linhas)}</ul></section>')
     nova = f'<a class="br-button primary" href="{_e(base)}/pedido">Nova compra</a>'
-    if not blocos:
+    if not blocos and lista["todas"]:
+        uma = lista["todas"] == 1
+        blocos = visual.estado_vazio("Nenhuma compra com estes filtros.", f"Tire um filtro, ou limpe todos para ver {'a compra' if uma else 'as ' + visual.numero_br(lista['todas']) + ' compras'} de novo.",
+                                     f'<a class="br-button primary" href="{_e(base)}{LISTA}">Limpar filtros</a>')
+    elif not blocos:
         blocos = visual.estado_vazio("Nenhuma compra em andamento.", "Toda compra começa no botão Nova compra.", nova)
-    paginas = visual.paginas_numeradas(lista["total"], lista["pagina"], lista["por"], lambda n: _e(f"{base}{LISTA}?pagina={n}")) if lista["total"] > lista["por"] else ""
-    corpo = (f'<div class="titulo-pagina"><h1>Compras</h1>{nova}</div><p class="sub">Todas as compras em andamento. Abra uma para ver o próximo passo dela.</p>{blocos}{paginas}')
+    paginas = visual.rodape_da_lista(lista["total"], lista["pagina"], lista["por"],
+                                     lambda n: f"{base}{LISTA}?" + urlencode({**{k: v for k, v in p.items() if v}, "pagina": n}), "Páginas de compras")
+    corpo = (f'<div class="titulo-pagina"><h1>Compras</h1>{nova}</div><p class="sub">Todas as compras em andamento. Abra uma para ver o próximo passo dela.</p>{filtros}{blocos}{paginas}')
     return visual.pagina_com_casca("Compras", corpo, base=base, cascata=cascata, ativo="compras")
 
 

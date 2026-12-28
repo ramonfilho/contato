@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from contato import db, pesquisa_de_precos
+from contato import db
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
 from tests import medidas_de_mentira
@@ -27,7 +27,6 @@ from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture d
 from tests.test_pedido_pelo_catalogo import semear_catalogo
 
 playwright = pytest.importorskip("playwright.sync_api")
-RESUMO = pesquisa_de_precos.resumo      # o de verdade: o site de teste põe um preço de exemplo no lugar dele, e aqui a página mostra o que o banco calculou
 
 # o que passa da janela, ou não cabe na própria caixa. A tabela e o quadro podem rolar dentro deles, e quem rola não conta
 CORTES = """() => {
@@ -121,7 +120,6 @@ def site(novo_banco_url, monkeypatch):
     cadastrar(con)
     con.close()
     s = Site(url, monkeypatch)
-    monkeypatch.setattr(pesquisa_de_precos, "resumo", RESUMO)
     yield s
     s.fecha()
 
@@ -227,16 +225,10 @@ def _abre_da_lista(p):
     return p.confere("compra")
 
 
-def _tres_empresas_respondem(p):
-    """A página dos preços ainda não traz a pesquisa nem o lugar da resposta das empresas, e o envio sem preço é recusado. Aqui a pesquisa e três respostas para cada item entram
-    pelas operações do banco que a página vai chamar (contato/pesquisa_de_precos.py). Devolve o valor da compra que o banco calculou."""
+def _valor_da_compra(p):
+    """O valor da compra aberta na página, lido no banco e escrito como a página o escreve."""
     quem = p.site.con().execute("SELECT id FROM usuario WHERE email = %s", (f"{p.quem}@teste.invalid",)).fetchone()["id"]
-    dela = {"usuario_id": quem, "processo_id": int(re.search(r"processo=(\d+)", p.pg.url)[1])}
-    for item in p.site.chamar("precos.ler", dela)["itens"]:
-        for empresa, valor in (("Empresa A", "10"), ("Empresa B", "11"), ("Empresa C", "12")):
-            r = p.site.chamar("precos.anotar", {**dela, "item_id": item["item_id"], "acao": "cotou", "empresa": empresa, "valor": valor, "dia": db.agora_iso()[:10]})
-            assert "recusado" not in r, r
-    return visual.reais(Decimal(r["total"]))
+    return visual.reais(Decimal(p.site.chamar("precos.ler", {"usuario_id": quem, "processo_id": int(re.search(r"processo=(\d+)", p.pg.url)[1])})["total"]))
 
 
 @pytest.mark.parametrize("largura", [1280, 1800])

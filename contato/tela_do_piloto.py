@@ -213,9 +213,9 @@ class Fonte:
         """O que a pessoa aprova: o estudo técnico, o termo de referência, os dois ou nada. O banco decide se quem pede alcança o alvo."""
         return self._chamar("acesso.nomear_aprovador", {"usuario_id": usuario_id, "alvo_id": alvo_id, "tipos": tipos, **({"secretaria": secretaria} if secretaria else {})})
 
-    def compras(self, usuario_id: int, pagina: int = 1) -> dict:
+    def compras(self, usuario_id: int, pagina: int = 1, por: int = visual.POR_PAGINA, filtro: dict | None = None) -> dict:
         """As compras que o usuário vê, com o ponto de cada uma (contato/compra_em_andamento.py). A regra de acesso do banco separa a secretaria do setor central."""
-        return self._chamar("compra.listar", {"usuario_id": usuario_id, "pagina": pagina})
+        return self._chamar("compra.listar", {"usuario_id": usuario_id, "pagina": pagina, "por": por, "filtro": filtro or {}})
 
     def compra(self, usuario_id: int, compra_id: int) -> dict | None:
         return self._chamar("compra.ler", {"usuario_id": usuario_id, "processo_id": compra_id})
@@ -243,14 +243,18 @@ class Fonte:
     def confirmar_complemento(self, usuario_id: int, compra_id: int, enviado: dict) -> dict:
         return self._chamar("complemento.confirmar", {"usuario_id": usuario_id, "processo_id": compra_id, **enviado})
 
-    def precos(self, usuario_id: int, compra_id: int, so_item: int | None = None) -> dict | None:
-        """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py), com as empresas consultadas. O item que ninguém pesquisou é pesquisado nesta chamada.
-        Com `so_item`, só ele vem com os preços dentro, e com 0 é o primeiro que falta resolver."""
-        return self._chamar("consultadas.pesquisa", {"usuario_id": usuario_id, "processo_id": compra_id, **({} if so_item is None else {"so_item": so_item})})
+    def precos(self, usuario_id: int, compra_id: int, so_item: int | None = None, procura: bool = True) -> dict | None:
+        """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py), com as empresas consultadas. O item que ninguém pesquisou é pesquisado nesta chamada, e com
+        `procura` falso ele volta como está, sem esperar. Com `so_item`, só ele vem com os preços dentro, e com 0 é o primeiro que falta resolver."""
+        return self._chamar("consultadas.pesquisa", {"usuario_id": usuario_id, "processo_id": compra_id, **({} if procura else {"procura": False}), **({} if so_item is None else {"so_item": so_item})})
 
     def precos_do_item(self, usuario_id: int, compra_id: int, item_id: int) -> dict | None:
         """O item que a pessoa abriu, com os preços, as respostas e as empresas consultadas."""
         return self._chamar("consultadas.um_item", {"usuario_id": usuario_id, "processo_id": compra_id, "item_id": item_id})
+
+    def confere_os_precos(self) -> bool:
+        """Se há um modelo para conferir os preços achados. Sem a chave dele no ambiente, a página fica com a pesquisa que o banco faz sozinho."""
+        return bool(_parametro_do_juiz())
 
     def precos_a_preparar(self, usuario_id: int, compra_id: int) -> int:
         """Quantos itens da compra a conferência dos preços ainda não viu. Sem a chave do modelo no ambiente ela não existe, e a página pesquisa sozinha."""
@@ -578,6 +582,13 @@ def _consulta(evento: dict) -> dict[str, str]:
     if bruto is None:
         bruto = "&".join(f"{k}={v}" for k, v in (evento.get("queryStringParameters") or {}).items())
     return {k: v for k, v in _campos(str(bruto)[:600]).items() if v}
+
+
+def _por_pagina(evento: dict, consulta: dict[str, str]) -> int:
+    """Quantos itens a pessoa quer por página. A escolha vem no endereço e fica no computador dela (o interface.js guarda em ui_por_pagina), e vale nas outras listas."""
+    guardado = next((c.partition("=")[2] for c in evento.get("cookies") or [] if c.startswith("ui_por_pagina=")), "")
+    pedido = consulta.get("por_pagina") or guardado
+    return int(pedido) if pedido in map(str, visual.ESCOLHAS_POR_PAGINA) else visual.POR_PAGINA
 
 
 def _valor(texto: str) -> Decimal | None:
@@ -1156,8 +1167,10 @@ def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
     from contato import tela_da_compra  # só aqui: o resto da tela não paga a importação
-    return _resposta(200, tela_da_compra.pagina_das_compras(base=base, cascata=_cascata(fonte, usuario_id, segredo, sessao),
-                                                            lista=fonte.compras(usuario_id, _inteiro(_consulta(evento).get("pagina", ""), 1))))
+    consulta, cascata = _consulta(evento), _cascata(fonte, usuario_id, segredo, sessao)
+    p = {k: consulta.get(k, "")[:80] for k in tela_da_compra.FILTROS}
+    lista = fonte.compras(usuario_id, _inteiro(consulta.get("pagina", ""), 1), _por_pagina(evento, consulta), {k: v for k, v in p.items() if v})
+    return _resposta(200, tela_da_compra.pagina_das_compras(base=base, cascata=cascata, lista=lista, p=p))
 
 
 SEM_SAIR = "sem_sair"        # o campo que diz à página que o envio veio do programa dela, que não troca de página (data-ui-envia)
@@ -1495,8 +1508,8 @@ def _anotar_a_lenta(evento: object, base: str, segundos: float) -> None:
     if segundos <= aviso_de_lentidao.LIMITE_S or not isinstance(evento, dict):
         return
     try:
-        # o que a página busca sozinha, com o resto já aberto: os contratos em outros órgãos, a escrita que anda e o preparo dos preços
-        por_tras = {"pedaco", "prepara"}.intersection(_consulta(evento))
+        # o que a página busca sozinha, com o resto já aberto: os contratos em outros órgãos, a escrita que anda, o preparo dos preços e os que chegaram
+        por_tras = {"pedaco", "prepara", "chegaram"}.intersection(_consulta(evento))
         acao = "outros_orgaos" if por_tras else _formulario(evento).get("acao", "")
     except Exception:  # noqa: BLE001 - o pedido que não se lê não esconde a demora
         acao = ""
