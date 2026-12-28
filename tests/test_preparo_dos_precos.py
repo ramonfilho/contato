@@ -1,7 +1,6 @@
 """O preparo da pesquisa de preços antes de a pessoa abrir a página (contato/preparo_dos_precos.py), com o banco de teste e o modelo falso."""
 from __future__ import annotations
 
-import datetime as dt
 import json
 import re
 
@@ -69,7 +68,7 @@ def test_o_servico_de_um_contrato_so_vai_direto_ao_pedido_a_tres_empresas(banco,
     assert item["sem_comparacao"].startswith("Este serviço é feito para um contrato só: o preço muda com o tamanho do trabalho (número de cadeiras e o estado delas).")
     # a justificativa só diz por que não há preço comparável, e o pedido às empresas é a instrução da página
     assert item["justificativa_do_sistema"] == item["sem_comparacao"] and item["o_que_fazer"] == "Peça o preço a pelo menos três empresas."
-    base = dict(usuario_id=quem["saude"], processo_id=compra, item_id=item["item_id"], acao="cotou", dia=dt.date.today().isoformat())
+    base = dict(usuario_id=quem["saude"], processo_id=compra, item_id=item["item_id"], acao="cotou", dia=pesquisa_de_precos._hoje().isoformat())
     for n, valor in enumerate(("900.00", "1000.00", "1100.00"), 1):
         (item,) = certo("precos.anotar", **base, empresa=f"Oficina {n}", valor=valor)["itens"]
         assert item["justificativa_do_sistema"].endswith("Por isso o valor vem do preço pedido direto a empresas, pelo art. 5º, IV, do decreto 826/2023.")
