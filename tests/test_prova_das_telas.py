@@ -14,7 +14,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("prova_das_telas", RAIZ / "scripts/prova_das_telas/__main__.py")
 prova = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prova)
-NUMEROS = {"processo": 1, "outro_processo": 2, "da_saude": 3}
+NUMEROS = {"processo": 1, "outro_processo": 2, "da_saude": 3, "nos_precos": 4}
 
 
 def test_cada_linha_do_telas_txt_se_le_e_so_usa_passo_que_existe():
@@ -32,7 +32,7 @@ def test_cada_linha_do_telas_txt_se_le_e_so_usa_passo_que_existe():
 
 @pytest.mark.parametrize("mensagem, quantas, primeira", [
     ("Conserta a busca [telas]", None, "entrar"),
-    ("[telas: usuarios]", 3, "usuários"),
+    ("[telas: usuarios]", 5, "usuários"),
     ("Troca o botão\n\n[telas: Novo Pedido com, BUSCA vazia]", 3, "novo pedido com itens"),
 ])
 def test_a_mensagem_do_commit_escolhe_as_telas_pelo_comeco_do_nome(mensagem, quantas, primeira):
@@ -126,6 +126,7 @@ def test_o_botao_que_nao_faz_nada_e_o_que_esta_tapado_entram_na_lista(pagina, es
     ('<p style="width:700px">Largo demais</p>', "a página rola de lado: "),
     ('<button style="width:40px;overflow:hidden;white-space:nowrap">Um texto comprido</button>', 'texto cortado de lado: button "Um texto comprido"'),
     ('<p style="font-size:11px">Miúdo</p>', 'letra de 11px: p "Miúdo"'),
+    ('<select style="width:90px"><option>Mudou por último</option></select>', 'texto cortado na lista de escolha: "Mudou por último"'),
     ('<div style="position:relative;height:30px"><span>Um</span><span style="position:absolute;left:0">Por cima</span></div>', 'um por cima do outro: span "Um" e span "Por cima"'),
 ])
 def test_o_que_corta_sai_da_janela_ou_fica_por_cima_entra_na_lista(pagina, estrago, comeco):
