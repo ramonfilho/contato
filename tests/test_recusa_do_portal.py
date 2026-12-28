@@ -180,6 +180,7 @@ QUEM_TRATA_A_RECUSA = {
     "contato/atualizacao_da_noite.py": "só chama os leitores das normas e do diário, e as filas estão neles",
     "contato/leitor_da_noite.py": "só chama os leitores das compras e da imagem, e diz a um a recusa que o outro acabou de receber",
     "contato/repasse_do_diario.py": "o caminho do pedido por São Paulo, sem fila: ele devolve a resposta a quem chamou",
+    "contato/leis_fontes.py": "o cliente dos portais da lei, sem fila: ele devolve a recusa a contato/leis_conferencia.py, que tem a fila",
     "contato/valores_da_lei.py": "uma página só por noite, sem fila",
     "scripts/aws/dispara_leitor_da_noite.py": "a recusa aqui é a do disparo à mão, e não a de um portal",
     "scripts/texto_do_portal.py": "chamado à mão no Mac, um arquivo por vez, sem fila",

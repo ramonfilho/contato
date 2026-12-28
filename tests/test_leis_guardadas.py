@@ -4,7 +4,7 @@ import datetime as dt
 
 import pytest
 
-from contato import db, exigencias_da_compra, leis_citadas, leis_corte
+from contato import db, exigencias_da_compra, leis_citadas, leis_corte, recusas_no_banco
 from contato import leis_conferencia as conferencia
 from contato import leis_fontes as fontes
 from contato.lambdas import EventoInvalido, compras_banco
@@ -121,7 +121,7 @@ def test_a_semana_le_so_o_que_venceu_e_o_portal_que_falha_nao_segura_os_outros(c
     def ler(norma, leitor):
         lidas.append(norma.numero)
         if norma.numero == 5:
-            raise fontes.PortalRecusou("o portal respondeu 403")
+            raise fontes.SemTextoDeHoje("a página respondeu 404")
         return _lida(norma)
     monkeypatch.setattr(fontes, "ler", ler)
     normas = [Norma("lei", 5, 2001), LEI_10098, LEI_14133]
@@ -129,11 +129,31 @@ def test_a_semana_le_so_o_que_venceu_e_o_portal_que_falha_nao_segura_os_outros(c
         lidas.clear()
         return conferencia.conferir(_pedir(con), dia, leitor=None, normas=normas)
     r = roda(HOJE)
-    assert (r["entraram"], r["falhas"], r["aviso"]) == (["Lei 10.098/2000", "Lei 14.133/2021"], ["Lei 5/2001"], []) and "403" in r["nota"][0]
+    assert (r["entraram"], r["falhas"], r["aviso"]) == (["Lei 10.098/2000", "Lei 14.133/2021"], ["Lei 5/2001"], []) and "404" in r["nota"][0]
     assert roda(HOJE + dt.timedelta(days=6))["conferidas"] == 0 and lidas == [5]
     r = roda(HOJE + dt.timedelta(days=7))
     assert (r["conferidas"], r["linhas_novas"], lidas) == (2, 0, [5, 10098, 14133])
     assert conferencia.conferir(_pedir(con), HOJE + dt.timedelta(days=20), leitor=None, normas=normas, tempo_s=-1)["faltaram"] == 3
+
+
+def test_a_norma_recusada_vai_para_o_fim_e_as_outras_do_portal_sao_lidas_na_noite_seguinte(con, monkeypatch):
+    def ler(norma, leitor):
+        leitor.le(f"https://x.br/{norma.numero}")
+        return _lida(norma)
+    monkeypatch.setattr(fontes, "ler", ler)
+    pedidos, marcas = [], {}
+    def abre(endereco):
+        pedidos.append(endereco.rsplit("/", 1)[1])
+        return (403 if endereco.endswith("/5") else 404 if endereco.endswith("robots.txt") else 200), endereco, b"texto"
+    def noite_de(dia):
+        pedidos.clear()
+        return conferencia.conferir(_pedir(con), dia, leitor=fontes.Leitor(abre=abre, dorme=lambda s: None), normas=[Norma("lei", 5, 2001), LEI_10098, LEI_14133],
+                                    recusas=recusas_no_banco.Fila(marcas, f"{dia}T03:30:00-03:00"))
+    r = noite_de(HOJE)
+    assert pedidos == ["robots.txt", "5"] and (r["conferidas"], r["faltaram"], r["falhas"], r["aviso"]) == (0, 2, ["Lei 5/2001"], [])
+    r = noite_de(HOJE + dt.timedelta(days=1))
+    assert pedidos == ["robots.txt", "10098", "14133", "5"] and r["entraram"] == ["Lei 10.098/2000", "Lei 14.133/2021"]
+    assert "lista dos recusados" in r["aviso"][0] and "lei-5-2001" in r["aviso"][0]
 
 
 def test_o_artigo_que_mudou_avisa_com_as_frases_do_redator_que_dependem_dele(con, monkeypatch, tmp_path):
