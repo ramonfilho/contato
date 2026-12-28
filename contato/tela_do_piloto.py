@@ -754,6 +754,10 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
         return _resposta(codigo, visual.pagina_de_entrada(base, aviso, campos.get("email", "")[:200], _pagina_de_volta(campos.get("volta", ""), base)))
     if rota == "/renovar" and metodo == "POST":
         return _renovar(evento, fonte, usuario_id, sessao, base, segredo, agora)
+    if rota == "/arquivo-que-nao-veio" and metodo == "POST":    # a página pediu o arquivo 3 vezes e ele não chegou: a linha no registro vira o e-mail à equipe
+        if aceito := usuario_id is not None and _envio_do_proprio_site(evento):
+            aviso_de_lentidao.anotar_arquivo("/" + _formulario(evento).get("pagina", "").removeprefix(base).strip("/"))
+        return _resposta(200 if aceito else 403, "{}", extra={"content-type": "application/json; charset=utf-8"})
     if rota == "/esqueci-a-senha" and metodo == "GET":
         return _resposta(200, visual.pagina_esqueci(base))
     if rota == "/sair":

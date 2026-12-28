@@ -36,13 +36,13 @@ FOLGA_S = 20                  # a linha leva alguns segundos para aparecer na le
 MEMORIA_S = QUIETO_S + 600    # até onde se procura a última linha dele
 MUITAS = 5                    # páginas lentas entre um toque e outro que já são uma crise, mesmo sem ninguém esperar vaga no banco
 CONEXAO_S, LEITURA_S, PRAZO_S = 3, 8, 20    # o CloudWatch que não responde prendia a função por mais de 172 s, com as cópias esperando o toque
-MARCA, ESPERA, MINHA = "[pagina-lenta]", "o teto estava cheio: esperou", "[aviso-de-lentidao]"
+MARCA, ESPERA, MINHA, ARQUIVO = "[pagina-lenta]", "o teto estava cheio: esperou", "[aviso-de-lentidao]", "[arquivo-que-nao-veio]"
 VARIAVEL_DO_TOPICO = "CONTATO_TOPICO_DO_ALERTA"
 REGISTROS = ("/aws/lambda/carga-mapa-compras-tela", "/aws/lambda/carga-mapa-compras-banco")
 MEU_REGISTRO = "/aws/lambda/carga-mapa-compras-copia"
 # o que a página pergunta sozinha, com a pessoa já usando o que está na tela
 POR_TRAS = frozenset({"conferir", "nomes", "relacoes", "de_fora", "outros_orgaos"})
-SEM_PAGINA = ("/static/", "/no-ar", "/renovar")
+SEM_PAGINA = ("/static/", "/no-ar", "/renovar", "/arquivo-que-nao-veio")
 OUTRA = "Outra página"        # a que ainda não tem nome aqui. O endereço dela não vai ao registro, porque pode trazer texto da pessoa
 TELAS = {"/": "Início", "/entrar": "Entrada", "/processos": "Processos de compra", "/pedido": "Novo pedido", "/compras-parecidas": "Compras parecidas",
          "/fornecedores": "Fornecedores", "/busca": "Busca geral", "/usuarios": "Usuários", "/plano-anual": "Plano anual", "/custo-ia": "Custo de IA",
@@ -50,6 +50,7 @@ TELAS = {"/": "Início", "/entrar": "Entrada", "/processos": "Processos de compr
          "/completar": "Complete o pedido", "/liberacoes": "Liberações", "/publicar": "Pronto para publicar"}
 # o assunto do SNS só aceita letra sem acento
 ASSUNTO_LENTO, ASSUNTO_CHEIO = "Sistema de compras de Contagem lento agora", "Sistema de compras de Contagem perto do limite de uso"
+ASSUNTO_ARQUIVO = "Um arquivo nao chegou no sistema de compras de Contagem"
 BRASILIA = timezone(timedelta(hours=-3))
 
 
@@ -57,6 +58,19 @@ def anotar(rota: str, acao: str, segundos: float) -> None:
     """A tela chama depois de cada pedido. Só o nome da tela vai ao registro: o texto que a pessoa procurou fica fora."""
     if segundos > LIMITE_S and acao not in POR_TRAS and not rota.startswith(SEM_PAGINA):
         print(f"{MARCA} {json.dumps({'tela': TELAS.get(rota, OUTRA), 's': round(segundos, 2)}, ensure_ascii=False)}", flush=True)
+
+
+def anotar_arquivo(rota: str) -> None:
+    """A página pediu um arquivo 3 vezes e ele não chegou, ou não existe mais (28/12/2026). A pessoa leu que a equipe foi avisada, e por isso este aviso nunca cala."""
+    print(f"{ARQUIVO} {json.dumps({'tela': TELAS.get(rota, OUTRA)}, ensure_ascii=False)}", flush=True)
+
+
+def email_dos_arquivos(linhas: list[str], inicio: float, fim: float) -> tuple[str, str]:
+    de, ate = (datetime.fromtimestamp(t, BRASILIA) for t in (inicio, fim))
+    telas = collections.Counter(json.loads(x[x.index(ARQUIVO) + len(ARQUIVO):])["tela"] for x in linhas)
+    return ASSUNTO_ARQUIVO, (f"Entre {de:%H:%M} e {ate:%H:%M} de {de:%d/%m/%Y}, alguém pediu um arquivo no sistema de compras de Contagem e ele não chegou.\n\n"
+                             f"As telas: {', '.join(f'{nome} ({n})' for nome, n in telas.most_common())}.\n\n"
+                             "A página continua pedindo sozinha, e o arquivo baixa nela quando ficar pronto. O motivo está no registro da tela, no mesmo horário.")
 
 
 def _cliente(servico: str) -> Any:
@@ -125,7 +139,10 @@ def conferir(agora: Callable[[], float] = time.time, ler: Callable[[Sequence[str
     try:
         antes = _de_antes(ler((MEU_REGISTRO,), (MINHA,), hora - MEMORIA_S, hora))
         inicio = max(antes.get("lido_ate", fim - JANELA_S), fim - QUIETO_S)
-        novas = sorted(ler(REGISTROS, (MARCA, ESPERA), inicio, fim)) if inicio < fim else []
+        lidas = sorted(ler(REGISTROS, (MARCA, ESPERA, ARQUIVO), inicio, fim)) if inicio < fim else []
+        arquivos, novas = [x for _, x in lidas if ARQUIVO in x], [x for x in lidas if ARQUIVO not in x[1]]
+        if arquivos:
+            mandar(*email_dos_arquivos(arquivos, inicio, fim))
         linhas, cala, cala_a_crise = [x for _, x in novas], antes.get("cala_ate", 0.0), antes.get("cala_a_crise_ate", 0.0)
         crise = _crise(linhas)
         mandou = bool(novas) and (novas[0][0] >= cala or crise and novas[0][0] >= cala_a_crise)
