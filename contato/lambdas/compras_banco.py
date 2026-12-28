@@ -974,9 +974,9 @@ def _cascata_e_pagina(con: db.Conexao, argumentos: dict) -> dict:
         raise EventoInvalido("acesso.cascata_e_pagina recebe usuario_id, lista e argumentos, com uma das listas das paginas")
     if argumentos["argumentos"].get("usuario_id") != argumentos["usuario_id"]:
         raise EventoInvalido("acesso.cascata_e_pagina: a lista e de outro usuario")
-    juntas = {"cascata": _executar(con, "acesso.cascata", {"usuario_id": argumentos["usuario_id"]})}
+    juntas = {"cascata": executar(con, "acesso.cascata", {"usuario_id": argumentos["usuario_id"]})}
     try:
-        juntas["pagina"] = _executar(con, argumentos["lista"], argumentos["argumentos"])
+        juntas["pagina"] = executar(con, argumentos["lista"], argumentos["argumentos"])
     except Exception as erro:  # noqa: BLE001 - a página pede de novo sozinha, e aí o erro aparece com o nome da operação
         print(para_o_log(f"[compras-banco] junto com os acessos: {falha(argumentos['lista'], erro)['erro']}"), file=sys.stderr, flush=True)
     return juntas

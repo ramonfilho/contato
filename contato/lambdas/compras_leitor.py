@@ -75,16 +75,16 @@ def _linhas(resposta: dict) -> tuple[int | None, int | None]:
     return None, None
 
 
-@rodada.registrada(_programa, _linhas, registro_na_captacao)
 def _reler_as_telas(pedir) -> None:
     """A carga tira da memória do banco as tabelas das telas, e a primeira página da manhã esperava o disco. A leitura já está gravada: a falha aqui só vira linha no registro."""
     try:
         relidas = pedir("telas.reler", {})
-        print(f"[compras-leitor] telas relidas: {relidas['relidas']} partes, {relidas['mb']} MB", file=sys.stderr, flush=True)
+        print(para_o_log(f"[compras-leitor] telas relidas: {relidas['relidas']} partes, {relidas['mb']} MB"), file=sys.stderr, flush=True)
     except Exception as erro:  # noqa: BLE001
-        print(f"[compras-leitor] telas nao relidas: {type(erro).__name__}", file=sys.stderr, flush=True)
+        print(para_o_log(f"[compras-leitor] telas nao relidas: {type(erro).__name__}"), file=sys.stderr, flush=True)
 
 
+@rodada.registrada(_programa, _linhas, registro_na_captacao)
 def handler(evento: object, contexto: object = None) -> dict:
     op = evento.get("op") if isinstance(evento, dict) else None
     try:

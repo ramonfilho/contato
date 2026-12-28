@@ -1,4 +1,4 @@
-# O sistema de compras aguenta 120 pessoas ao mesmo tempo (Decisão 306)
+## Sem tag, 27/12/2026 (branch ajuste-120-pessoas-2026-12-27)
 
 Em construção. A medida com 120 pessoas ainda não foi feita com este código.
 
