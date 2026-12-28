@@ -2,7 +2,7 @@
 
 Para que serve: quando um pacote leva número provisório e a fila ainda não renumerou, contato.db.listar_migracoes recusa numeração com salto. No código de produção essa recusa fica como está, e é ela que
 segura a publicação até a fila renumerar. Nos testes, o número reservado que falta vira uma migração vazia, numa pasta temporária,
-para a suíte aplicar o pacote. Desde 27/12/2026 a 0059 e a 0060 estão reservadas para a vez do redator (PR 437) e para a segurança (PR 436). Quando o arquivo de verdade chega, o número dele deixa de ser completado. Número que falta e não está
+para a suíte aplicar o pacote. Desde 26/12/2026 a 0054 e a 0055 estão reservadas para a PR 431. Quando o arquivo de verdade chega, o número dele deixa de ser completado. Número que falta e não está
 reservado continua recusado. Quando a fila renumerar a migração para o número seguinte da main, este arquivo sai."""
 import atexit
 import functools
@@ -15,7 +15,7 @@ import pytest
 from contato import db
 
 PASTA_DO_PILOTO = db.PASTA_MIGRACOES.parent / "migracoes_compras"
-RESERVADAS: tuple[int, ...] = (60, 63)  # a 0060 é a da segurança (PR 436), e a 0063, a das três liberações (PR 443)
+RESERVADAS: tuple[int, ...] = (54, 55)  # a 0054 é a de quem cria os acessos da secretaria, e a 0055, a da resposta guardada do modelo (PR 431). A 0056, da unidade, já está na pasta
 _DE_PRODUCAO = db.listar_migracoes  # guardada antes de qualquer troca, para o teste da recusa usar a de verdade
 
 
