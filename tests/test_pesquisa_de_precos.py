@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from contato import busca_de_precos as busca
-from contato import pesquisa_de_precos, precos_no_banco
+from contato import precos_no_banco
 from contato.lambdas import compras_banco
 from contato.precos_do_tribunal import Preco
 from tests.test_compra_em_andamento import andar, ate, banco, certo, piloto, quem  # noqa: F401

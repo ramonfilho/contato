@@ -482,6 +482,10 @@ def test_o_provisorio_se_completa_na_pagina_aberta_e_a_pesquisa_nova_mostra_o_qu
     pg = dela.pg
     pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras")
     pg.on("framenavigated", lambda f: trocas.append(f.url) if f == pg.main_frame and "procura=1" not in f.url else None)
+    chamadas, no_servidor = [], []                                      # as chamadas do preparo que a página fez, e as que o servidor ainda não respondeu
+    pg.on("request", lambda r: (chamadas.append(r.url), no_servidor.append(r)) if "prepara=1" in r.url else None)
+    for acabou in ("requestfinished", "requestfailed"):
+        pg.on(acabou, lambda r: no_servidor.remove(r) if r in no_servidor else None)
     pg.get_by_text("3 itens estão com o preço provisório.").wait_for(timeout=30_000)
     assert pg.locator("details.item-preco[data-provisorio]").count() == 3 and "com 3 preços provisórios" in pg.locator(".valor-da-compra").inner_text()
     futsal, trave, provisorio = _dentro(dela, "Bola de futsal oficial"), _dentro(dela, "Trave de futsal com rede"), _total(dela)
@@ -489,13 +493,20 @@ def test_o_provisorio_se_completa_na_pagina_aberta_e_a_pesquisa_nova_mostra_o_qu
     fotos = os.environ.get("CONTATO_FOTOS_DOS_PRECOS")
     if fotos:
         pg.screenshot(path=f"{fotos}/provisorio_{largura}.png", full_page=True)
-    # enquanto ela escreve num item provisório, a página espera, e o texto dela fica
+    # enquanto ela escreve num item provisório, a página espera, e o texto dela fica. Ela começa logo depois da primeira das duas chamadas de uma tentativa, e a segunda não sai
     _abre(dela, "Trave de futsal com rede")
     campo = trave.locator("textarea[name=texto]")
+    with pg.expect_response(lambda r: "prepara=1" in r.url, timeout=30_000):
+        pass
     campo.fill("Só duas empresas fazem esta trave.")
+    pg.wait_for_timeout(200)
+    ate_aqui, limite = len(chamadas), time.monotonic() + 30
+    while no_servidor and time.monotonic() < limite:                    # a chamada que já tinha saído termina com o modelo fora do ar, e só depois ele volta
+        pg.wait_for_timeout(50)
     dele["no_ar"] = True
     pg.wait_for_timeout(4_000)
-    assert campo.input_value() == "Só duas empresas fazem esta trave." and dele["perguntas"] == [] and pg.locator("details.item-preco[data-provisorio]").count() == 3
+    assert campo.input_value() == "Só duas empresas fazem esta trave." and pg.locator("details.item-preco[data-provisorio]").count() == 3
+    assert chamadas[ate_aqui:] == [] and dele["perguntas"] == []
     trave.get_by_role("button", name="Usar esta justificativa").click()
     pg.get_by_text("Justificativa gravada.").first.wait_for()
     assert trave.get_attribute("data-provisorio") is None and "provisório" in trave.locator("summary").first.inner_text()       # ela confirmou este preço, e ele não muda sozinho
