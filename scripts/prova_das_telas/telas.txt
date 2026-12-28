@@ -6,7 +6,7 @@
 # Tela nova ganha uma linha aqui. Quais telas rodam, quem diz é a mensagem do commit:  [telas: novo pedido, usuários]  ou  [telas]  para todas.
 ninguem | entrar | /entrar?motivo=tempo | | body
 ninguem | entrar com erro | /entrar | escreve #email = a@b > escreve #senha = x > clica form button[type=submit] > pausa 300 | body
-ninguem | esqueci a senha | /esqueci-a-senha | | body
+ninguem | privacidade | /privacidade | | body
 central | alto e menu | / | no celular clica .menu-botao > pausa 400 | .topo, .lateral
 saude | alto e menu da secretaria | /processos | no celular clica .menu-botao > pausa 400 | .topo, .lateral
 central | início | /
@@ -41,6 +41,19 @@ central | usuários sem resultado | /usuarios?usuarios-busca=zzzqqq | | main sec
 central | usuários com erros | /usuarios | clica form[aria-label='Novo usuário'] button.primary > espera .ui-resumo | main section:first-of-type
 central | mudar um usuário | /usuarios | clica details.muda-usuario summary > pausa 100 | details[open]
 saude | usuários de quem cria na secretaria | /usuarios
+central | senha de quem esqueceu | /usuarios | clica tr:has-text('Rosa Lima') details.muda-usuario summary > pausa 100 | details[open]
+central | senha de uma colega da central | /usuarios | clica tr:has-text('Vera Colares') details.muda-usuario summary > pausa 100 | details[open]
+central | senha com as duas diferentes | /usuarios | clica tr:has-text('Vera Colares') details.muda-usuario summary > escreve details[open] input[name=senha] = senha-inventada-1 > escreve details[open] input[name=senha2] = senha-inventada-2 > clica details[open] form[aria-label^='Trocar a senha'] button > pausa 300 | details[open]
+saude | minha senha | /minha-senha
+saude | minha senha com a atual errada | /minha-senha | escreve #s-atual = nao-e-esta > escreve #s-senha = senha-inventada-1 > escreve #s-senha2 = senha-inventada-1 > clica main form button[type=submit] > pausa 800
+saude | minha senha trocada | /minha-senha?feito=trocada | espera .ui-aviso | main, .ui-avisos
+central | registro de acesso | /acessos
+central | baixar o registro de acesso | /acessos?baixar=meses
+central | nomes que ficaram | /usuarios?conferir=1
+saude | registro de acesso da secretaria | /acessos
+central | registro de acesso sem resultado | /acessos?compra=zzzqqq
+central | dados do teste | /dados-do-teste
+central | dados do teste com o fim gravado | /dados-do-teste | escreve #t-fim = 02/11/2026 > clica form:has(#t-fim) button > espera text=O teste acabou em 02/11/2026
 central | aviso com o desfazer | /usuarios?feito=bloquear&quem={da_saude} | espera .ui-aviso | .ui-avisos
 central | sair sem salvar | /usuarios | escreve #u-nome = Ana > no celular clica .menu-botao > no celular pausa 400 > clica nav.lateral a[href$='/compras'] > espera dialog[open] > pausa 700 | dialog[open]
 central | custo de IA | /custo-ia

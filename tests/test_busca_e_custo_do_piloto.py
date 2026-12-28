@@ -278,6 +278,8 @@ def test_a_busca_abre_nos_segundos_em_que_a_tela_ja_trocou_e_a_funcao_do_banco_a
     central, de_hoje = _sessao(fonte, "central@teste.invalid", CHAVE_CENTRAL), compras_banco.executar
 
     def de_antes(conexao, op, argumentos):
+        if "sessao" in argumentos:
+            raise compras_banco.EventoInvalido(f"{op} recebe so os campos de antes")
         if op != "busca.buscar":
             return de_hoje(conexao, op, argumentos)
         assert set(argumentos) == {"usuario_id", "q"}

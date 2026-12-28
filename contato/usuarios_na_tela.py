@@ -9,7 +9,7 @@ A página só mostra o botão que o banco aceitaria (`muda`, em cada usuário). 
 from __future__ import annotations
 
 from contato.tela_visual import (CONFERE_EMAIL, CORRIJA_A_SENHA, EMAIL_REPETIDO, FALTA_A_SECRETARIA, USUARIOS, _campo_select, _e, aviso_certo, faixa_de_erro, icone,
-                                 numero_br, pagina_com_casca)
+                                 numero_br, pagina_com_casca, estado_vazio)
 
 COM_O_PODER = "responsavel"      # no formulário. No banco ele é o papel secretaria com cria_acessos
 PERFIS = {"central": "Central de compras", "secretaria": "Secretaria", COM_O_PODER: "Secretaria, e cria os acessos dela"}
@@ -23,8 +23,14 @@ FEITO = {"criado": "{} foi cadastrado e já pode entrar com a senha inicial que 
          "aprova": "Gravado o que {} aprova. Já vale para as compras em andamento.",
          "bloquear": "O acesso de {} foi bloqueado. Para voltar a entrar, é preciso desbloquear.", "desbloquear": "O acesso de {} foi desbloqueado.",
          "senha": "A senha de {} foi trocada. A antiga não vale mais, e quem estava com ela aberta vai ter de entrar de novo."}
+# A conta apagada não volta e sai da lista, e por isso o aviso não diz o nome nem tem Desfazer. As duas chaves são o que a tela põe no endereço da volta
+APAGADA = {"apagou": "A conta foi apagada. No lugar do nome ficam o cargo e a secretaria, e as compras continuam com o histórico inteiro.",
+           "apagou-menos-textos": "A conta foi apagada. O nome continua escrito em algum documento, porque ele tem uma palavra só ou aparece no nome de outra conta. O setor de compras confere os trechos em Nomes que ficaram."}
+PALAVRA_DE_APAGAR, FALTA_A_PALAVRA = "APAGAR", "A conta não foi apagada. Escreva APAGAR no campo para confirmar."
 DESFAZ = {"dar": "tirar", "tirar": "dar", "bloquear": "desbloquear", "desbloquear": "bloquear"}      # o botão Desfazer do aviso: a mudança contrária
-SENHA_CURTA = "A senha precisa de pelo menos 10 caracteres."
+MINIMO_DA_SENHA = 10             # o mesmo do banco (acesso_do_piloto.TAMANHO_MINIMO_DA_SENHA), que a tela não importa para não carregar o banco na partida
+SENHA_CURTA = f"A senha precisa de pelo menos {MINIMO_DA_SENHA} caracteres."
+QUEM_DIGITA = "Chame a pessoa: é ela quem digita a senha nova, nos dois campos."
 NADA_MUDOU = "Nada foi mudado. Escolha o que você quer mudar no usuário."
 FORA_DO_ALCANCE = "Você não pode mudar este usuário. Nada foi mudado."
 
@@ -33,11 +39,11 @@ def _dia(texto: str) -> str:
     return f"{texto[8:10]}/{texto[5:7]}/{texto[:4]}"
 
 
-def _duas_senhas(prefixo: str, rotulo: str, erro: str = "") -> str:
-    return (f'<div class="br-input"><label for="{prefixo}-senha">{rotulo} (mínimo 10 caracteres)</label>'
-            f'<input id="{prefixo}-senha" name="senha" type="password" autocomplete="new-password" minlength="10" data-errado="{SENHA_CURTA}" required></div>'
+def duas_senhas(prefixo: str, rotulo: str, erro: str = "", erro_na_primeira: str = "") -> str:
+    return (f'<div class="br-input"><label for="{prefixo}-senha">{rotulo} (mínimo {MINIMO_DA_SENHA} caracteres)</label>'
+            f'<input id="{prefixo}-senha" name="senha" type="password" autocomplete="new-password" minlength="{MINIMO_DA_SENHA}" data-errado="{SENHA_CURTA}"{erro_na_primeira} required></div>'
             f'<div class="br-input"><label for="{prefixo}-senha2">Repita a senha</label>'
-            f'<input id="{prefixo}-senha2" name="senha2" type="password" autocomplete="new-password" minlength="10" data-errado="{SENHA_CURTA}" '
+            f'<input id="{prefixo}-senha2" name="senha2" type="password" autocomplete="new-password" minlength="{MINIMO_DA_SENHA}" data-errado="{SENHA_CURTA}" '
             f'data-igual-a="senha" data-erro="{_e(CORRIJA_A_SENHA)}"{erro} required></div>')
 
 
@@ -63,8 +69,9 @@ def _cargo_e_matricula(prefixo: str, u: dict) -> str:
                    f'value="{_e(u.get(campo) or "")}"></div>' for campo, rotulo, maximo in (("cargo", "Cargo", 120), ("matricula", "Matrícula", 30), ("portaria", "Portaria de nomeação, se houver", 120)))
 
 
-def _mudar(u: dict, base: str, token: str, central: bool, secretarias: list) -> str:
-    """O que quem abriu a página pode mudar neste usuário. O que a pessoa aprova muda em todos os da lista. O resto, só em quem o banco deixa (`muda`)."""
+def _mudar(u: dict, base: str, token: str, central: bool, secretarias: list, eu: int) -> str:
+    """O que quem abriu a página pode mudar neste usuário. O que a pessoa aprova muda em todos os da lista. O resto, só em quem o banco deixa: `troca_senha` para a senha, que
+    vale também para outra pessoa do setor de compras, e `muda` para o acesso e a conta. A própria senha (`eu`) se troca em outra página, dizendo a atual."""
     escondidos = f'<input type="hidden" name="token" value="{_e(token)}"><input type="hidden" name="acao" value="mudar"><input type="hidden" name="alvo" value="{int(u["id"])}">'
     n = int(u["id"])
     de_qual = (_campo_select(f"m{n}-secretaria", "secretaria", "De qual secretaria", [("", "Escolha a secretaria")] + [(s["slug"], s["nome"]) for s in secretarias],
@@ -75,17 +82,24 @@ def _mudar(u: dict, base: str, token: str, central: bool, secretarias: list) -> 
     identifica = (f'<form method="post" action="{_e(base)}/{USUARIOS}" aria-label="Cargo e matrícula de {_e(u["nome"])}">{escondidos}<input type="hidden" name="muda" value="identifica">'
                   f'{_cargo_e_matricula(f"m{n}", u)}<button class="br-button secondary small" type="submit">Salvar cargo, matrícula e portaria</button></form>')
     abre = f'<details class="muda-usuario"><summary>Mudar<span class="sr-only"> {_e(u["nome"])}</span></summary><div class="ui-coluna-escolha fora-da-busca">{identifica}{aprova}'
+    senha = "" if not u.get("troca_senha") else (
+        f'<form method="post" action="{_e(base)}/{USUARIOS}" autocomplete="off" aria-label="Trocar a senha de {_e(u["nome"])}">{escondidos}'
+        f'<input type="hidden" name="muda" value="senha"><p class="ajuda">{QUEM_DIGITA}</p>{duas_senhas(f"m{n}", "Senha nova")}'
+        '<button class="br-button secondary small" type="submit">Trocar a senha</button></form>')
+    if n == eu:
+        senha = f'<p><a href="{_e(base)}/minha-senha">Trocar a minha senha</a></p>'
     if not u.get("muda"):
-        return abre + "</div></details>"
+        return f"{abre}{senha}</div></details>"
     botoes = [("desbloquear", "Desbloquear") if u.get("bloqueado_em") else ("bloquear", "Bloquear o acesso")]
     if central:
         botoes.insert(0, ("tirar", "Tirar o poder de criar acessos") if u.get("cria_acessos") else ("dar", "Deixar criar os acessos da secretaria"))
     return (f'{abre}'
             f'<form method="post" action="{_e(base)}/{USUARIOS}">{escondidos}<div class="acoes">'
             + "".join(f'<button class="br-button secondary small" type="submit" name="muda" value="{valor}">{texto}</button>' for valor, texto in botoes)
-            + f'</div></form><form method="post" action="{_e(base)}/{USUARIOS}" autocomplete="off" aria-label="Trocar a senha de {_e(u["nome"])}">{escondidos}'
-              f'<input type="hidden" name="muda" value="senha">{_duas_senhas("m" + str(int(u["id"])), "Nova senha")}'
-              '<button class="br-button secondary small" type="submit">Trocar a senha</button></form></div></details>')
+            + f'</div></form>{senha}<form method="post" action="{_e(base)}/{USUARIOS}" autocomplete="off" aria-label="Apagar a conta de {_e(u["nome"])}">{escondidos}<input type="hidden" name="muda" value="apagar">'
+              f'<div class="br-input"><label for="m{n}-palavra">Para apagar a conta, escreva {PALAVRA_DE_APAGAR}</label><input id="m{n}-palavra" name="palavra" type="text" maxlength="10" autocapitalize="characters" required>'
+              '<p class="ajuda">A conta não volta. O nome, o e-mail e a senha saem do sistema, e as compras ficam com o cargo e a secretaria no lugar do nome.</p></div>'
+              '<button class="br-button secondary small" type="submit">Apagar a conta</button></form></div></details>')
 
 
 def _perfil(u: dict) -> str:
@@ -94,6 +108,8 @@ def _perfil(u: dict) -> str:
 
 def _o_que_foi_feito(feito: str, quem: int, usuarios: list, base: str, token: str) -> str:
     """O aviso da mudança que acabou de ser gravada, com o nome da pessoa e o botão que desfaz. O nome sai da lista que esta pessoa pode ver, e nunca do endereço."""
+    if feito in APAGADA:
+        return aviso_certo(APAGADA[feito], "", "feito quem")
     u = next((u for u in usuarios if quem and int(u["id"]) == quem), None)
     if feito not in FEITO or not u:
         return ""
@@ -103,7 +119,7 @@ def _o_que_foi_feito(feito: str, quem: int, usuarios: list, base: str, token: st
     return aviso_certo(FEITO[feito].format(u["nome"]), desfaz, "feito quem")
 
 
-def pagina(*, base: str, cascata: dict, usuarios: list, valores: dict | None = None, erro: str = "", campo_errado: str = "", feito: str = "", quem: int = 0, token: str = "") -> str:
+def pagina(*, base: str, cascata: dict, usuarios: list, ficaram: int = 0, valores: dict | None = None, erro: str = "", campo_errado: str = "", feito: str = "", quem: int = 0, token: str = "") -> str:
     """Os usuários e o formulário de cadastro. A senha nunca volta para o formulário nem para a lista. `campo_errado` é o campo que o servidor recusou, e a frase sai embaixo dele."""
     v, central = valores or {}, cascata["usuario"]["papel"] == "central"
     dela = cascata["secretarias"][0]["nome"] if cascata["secretarias"] else ""
@@ -115,7 +131,7 @@ def pagina(*, base: str, cascata: dict, usuarios: list, valores: dict | None = N
                                 + [(s["slug"], s["nome"]) for s in cascata["secretarias"]], v.get("secretaria", ""),
                                 atributos=f' data-exigida-por="secretaria {COM_O_PODER}" data-erro="{_e(FALTA_A_SECRETARIA)}"{no_campo("secretaria")}'))
         explica = ("O usuário de secretaria vê só a secretaria dele, e o de perfil Central de compras vê todas. Quem tem o perfil Secretaria, e cria os acessos dela, "
-                   "cadastra, bloqueia e troca a senha dos usuários comuns da própria secretaria. Só a Central de compras dá e tira esse perfil.")
+                   "cadastra, bloqueia e troca a senha dos usuários comuns da própria secretaria. Só a Central de compras dá e tira esse perfil, e só ela troca a senha de quem é da Central.")
     else:
         onde = (f'<div class="br-input"><label for="u-secretaria">Secretaria</label><input id="u-secretaria" type="text" value="{_e(dela)}" disabled>'
                 f'<p class="ajuda">{icone("lock", "ic mini")} Fixo pelo seu acesso.</p></div>')
@@ -130,12 +146,12 @@ def pagina(*, base: str, cascata: dict, usuarios: list, valores: dict | None = N
             f'<div class="br-input"><label for="u-email">E-mail</label><input id="u-email" name="email" type="text" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="200" '
             f'value="{_e(v.get("email", ""))}" {CONFERE_EMAIL} data-email-repetido="{_e(EMAIL_REPETIDO)}"{no_campo("email")} required></div>'
             f'{_cargo_e_matricula("u", v)}'
-            f'{onde}{_duas_senhas("u", "Senha inicial", no_campo("senha2"))}{aprova}<div class="acoes"><button class="br-button primary" type="submit">Cadastrar usuário</button></div></form>')
+            f'{onde}{duas_senhas("u", "Senha inicial", no_campo("senha2"))}{aprova}<div class="acoes"><button class="br-button primary" type="submit">Cadastrar usuário</button></div></form>')
     linhas = "".join(
         f'<tr><td>{_e(u["nome"])}{_quem_e(u)}</td><td data-email-cadastrado>{_e(u["email"])}</td><td data-valor="{_e(_perfil(u))}">{_e(_perfil(u))}'
         + (f'<p class="ajuda">Aprova: {_e(_o_que_aprova(u))}</p>' if u.get("aprova") else "") + "</td>"
         f'<td>{_e(u["secretaria"] or "Todas")}</td><td data-valor="{"Bloqueado" if u.get("bloqueado_em") else "Ativo"}">{"Bloqueado em " + _dia(u["bloqueado_em"]) if u.get("bloqueado_em") else "Ativo"}</td>'
-        f'<td>{_mudar(u, base, token, central, cascata["secretarias"])}</td></tr>' for u in usuarios)
+        f'<td>{_mudar(u, base, token, central, cascata["secretarias"], cascata["usuario"].get("id") or 0)}</td></tr>' for u in usuarios)
     # a lista inteira vem na página, e o interface.js faz a busca, os filtros com a conta de cada opção, a ordem pelo título da coluna e as páginas
     tabela = ('<table id="usuarios" data-ui-tabela data-busca="Procurar pelo nome, pelo e-mail ou pela secretaria"><caption class="sr-only">Usuários cadastrados</caption><thead><tr>'
               '<th scope="col">Nome</th><th scope="col">E-mail</th><th scope="col" data-ui-filtro>Perfil</th><th scope="col" data-ui-filtro>Secretaria</th>'
@@ -143,7 +159,35 @@ def pagina(*, base: str, cascata: dict, usuarios: list, valores: dict | None = N
               f'<tbody>{linhas}</tbody></table>')
     quem = cascata["prefeitura"]["nome"] if central else dela
     corpo = (f'<div class="titulo-pagina"><h1>Usuários</h1></div>\n<p class="sub">Quem entra neste sistema pela {_e(quem)}. {_e(explica)}</p>\n'
-             f'{aviso}\n<section aria-labelledby="h-novo"><h2 id="h-novo" class="h-mini">Novo usuário</h2>{form}</section>\n'
+             f'{aviso}{chamada_dos_nomes(ficaram, base)}\n<section aria-labelledby="h-novo"><h2 id="h-novo" class="h-mini">Novo usuário</h2>{form}</section>\n'
              f'<section class="area-tabela" aria-labelledby="h-lista"><div class="barra-tabela"><h2 id="h-lista">Cadastrados ({numero_br(len(usuarios))})</h2></div>{tabela}</section>')
     return pagina_com_casca("Usuários", corpo, base=base, cascata=cascata, ativo=USUARIOS,
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Usuários", None)])
+
+
+NOME_TIRADO, NOME_DEIXADO = "O nome saiu dos documentos.", "O nome ficou nos documentos, e não aparece mais nesta lista."
+TRECHOS_MUDARAM = "Os trechos mudaram desde que você abriu a página, e nada foi gravado. Confira de novo."
+
+
+def chamada_dos_nomes(quantos: int, base: str) -> str:
+    """O aviso na tela Usuários de que há nome de conta apagada esperando alguém conferir."""
+    if not quantos:
+        return ""
+    quem = "O nome de 1 conta apagada continua" if quantos == 1 else f"Os nomes de {quantos} contas apagadas continuam"
+    return f'<p class="ajuda">{quem} em documentos. <a href="{_e(base)}/{USUARIOS}?conferir=1">Conferir os nomes que ficaram</a></p>'
+
+
+def pagina_dos_nomes(*, base: str, cascata: dict, nomes: list, token: str, erro: str = "", feito: str = "") -> str:
+    """Cada nome que ficou, com todos os trechos, e as duas saídas. Nada sai dos documentos sem alguém ver os trechos aqui."""
+    recado = faixa_de_erro(erro) if erro else aviso_certo(NOME_TIRADO if feito == "tirou" else NOME_DEIXADO, "", "feito") if feito in ("tirou", "deixou") else ""
+    blocos = "".join(
+        f'<section class="bloco" aria-label="{_e(n["nome"])}"><h2>{_e(n["nome"])}</h2><ul>' + "".join(f'<li>Compra {_e(t["compra"])}: {_e(t["trecho"])}</li>' for t in n["trechos"])
+        + f'</ul><form method="post" action="{_e(base)}/{USUARIOS}" aria-label="Decidir sobre o nome {_e(n["nome"])}"><input type="hidden" name="token" value="{_e(token)}">'
+          f'<input type="hidden" name="acao" value="nome"><input type="hidden" name="alvo" value="{n["conta"]}"><input type="hidden" name="quantos" value="{len(n["trechos"])}"><div class="acoes">'
+          '<button class="br-button primary" type="submit" name="decisao" value="tirar">Tirar destes trechos</button>'
+          '<button class="br-button secondary" type="submit" name="decisao" value="deixar">Deixar como está</button></div></form></section>' for n in nomes)
+    corpo = ('<div class="cabeca"><div><h1>Nomes que ficaram</h1><p class="sub">São nomes de contas apagadas que continuam em documentos, porque têm uma palavra só ou aparecem no nome de outra conta. '
+             'Leia os trechos. Se eles falam da pessoa que saiu, tire o nome. Se falam de outra pessoa ou de outra coisa, deixe.</p></div></div>'
+             + recado + (blocos or estado_vazio("Nenhum nome para conferir.", "Quando uma conta for apagada e o nome dela ficar em algum documento, ele aparece aqui.",
+                                                      f'<a class="br-button secondary" href="{_e(base)}/{USUARIOS}">Voltar para Usuários</a>')))
+    return pagina_com_casca("Nomes que ficaram", corpo, base=base, cascata=cascata, ativo="usuarios", migalhas=[("Início", f"{base}/"), ("Usuários", f"{base}/{USUARIOS}"), ("Nomes que ficaram", None)])

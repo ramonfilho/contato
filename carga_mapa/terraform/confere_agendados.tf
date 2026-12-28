@@ -51,6 +51,13 @@ data "aws_iam_policy_document" "confere_agendados" {
     resources = [local.arn_da_funcao_banco]
   }
 
+  # Uma vez por dia: a limpeza do registro de acesso e o aviso de que as contas de um teste podem sair (contato/dados_do_teste.py).
+  statement {
+    sid       = "PedeOTrabalhoDoDiaAoBancoDoPiloto"
+    actions   = ["lambda:InvokeFunction"]
+    resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_banco}"]
+  }
+
   # Estas três leituras não aceitam recurso mais estreito que "*" (referência de ações da AWS, lida em 24/12/2026).
   statement {
     sid       = "LeAsMetricasOsRelogiosEOsFluxos"
@@ -116,8 +123,9 @@ resource "aws_lambda_function" "confere_agendados" {
 
   environment {
     variables = {
-      CONTATO_INSTANCIA        = "compras"
-      CONTATO_TOPICO_DO_ALERTA = aws_sns_topic.alerta.arn
+      CONTATO_INSTANCIA                 = "compras"
+      CONTATO_TOPICO_DO_ALERTA          = aws_sns_topic.alerta.arn
+      CONTATO_FUNCAO_DO_BANCO_DO_PILOTO = local.nome_compras_banco
       # o nome do parâmetro da chave da Anthropic, nunca o valor: a função só lê o dia em que ele foi trocado (contato/gasto_da_chave.py)
       CONTATO_PARAMETRO_DA_CHAVE_DO_MODELO = local.chave_do_redator
       CONTATO_GRUPO_DOS_AVISOS             = aws_cloudwatch_log_group.compras_redator.name
