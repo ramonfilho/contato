@@ -16,7 +16,7 @@ from html import escape
 from typing import Any
 
 from contato.busca_de_precos import REGRA_DO_DESCARTE
-from contato.fornecedores_na_tela import _cnpj
+from contato.como_se_escreve import cnpj_escrito as _cnpj
 from contato.pesquisa_de_precos import chave_da_empresa
 
 MINIMO = 3

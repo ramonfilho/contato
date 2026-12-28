@@ -99,7 +99,9 @@ BASE_PADRAO = "/prefeituras/compras"
 COOKIE = "sessao_compras"
 VALIDADE_SEGUNDOS = 8 * 3600
 TAMANHO_MAXIMO_DO_CORPO = 4096
-TAMANHO_DA_LISTA_DAS_COMPRAS = 8192      # a lista assinada das compras de outros órgãos volta no formulário com até 15 delas. A maior de 400 listas teve 4.177 (25/12/2026)
+# a lista assinada das compras de outros órgãos volta no formulário com até 15 delas (a maior de 400 listas teve 4.177, em 25/12/2026), e o texto da procura
+# vai junto: 2.000 letras, que com acento ocupam 6 cada uma no envio
+TAMANHO_DA_LISTA_DAS_COMPRAS = 16384
 # quatro textos de até 500 letras por linha do pedido, e uma letra com acento ocupa 6 no envio
 TAMANHO_DA_LINHA_DO_PEDIDO = 4 * 500 * 6 + 200
 # A limpeza de todo campo que a pessoa escreve, num lugar só: _campos a aplica na entrada, e nenhuma tela limpa campo por conta própria. O caractere que
@@ -339,6 +341,10 @@ class Fonte:
     def justificar_todas(self, usuario_id: int, compra_id: int) -> dict:
         """Grava as justificativas que o sistema já escreveu, todas numa chamada só: {feitas}."""
         return self._chamar("precos.justificar_todas", {"usuario_id": usuario_id, "processo_id": compra_id})
+
+    def aprovado(self, usuario_id: int, compra_id: int, tipo: str) -> dict | None:
+        """O PDF guardado do documento aprovado (contato/documento_aprovado.py), ou None quando ele não tem linha guardada."""
+        return self._chamar("documento.aprovado", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo})
 
     def documento(self, usuario_id: int, compra_id: int, tipo: str, depois_de: int = 0) -> dict | None:
         """A compra e o documento por partes (contato/documentos_do_processo.py). Com `depois_de`, só o que mudou."""

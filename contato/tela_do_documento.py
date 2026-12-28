@@ -16,15 +16,14 @@ import json
 import os
 import re
 import sys
-from decimal import Decimal
 from typing import Any
 
 from contato import etapas_da_compra as etapas
 from contato import nuvem
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
-from contato.avisos_da_compra import dia as dia_gravado
 from contato.documento_em_pdf import blocos
+from contato.papel_da_compra import do_pedido as _do_pedido
 from contato.porta_do_cpf import para_o_log
 from contato.tela_visual import _e, icone
 
@@ -314,14 +313,17 @@ NO_TETO = ("O serviço que escreve voltou 6 vezes sem uma resposta que sirva, e 
            "sistema já recebeu o aviso. Amanhã, com esta página aberta, a escrita continua sozinha da parte em que parou.")
 
 
+DE_NOVO_SO_AMANHA = "O sistema já fez hoje todas as tentativas que podia neste documento. Nada mudou, e as partes prontas continuam aqui. Amanhã ele pode ser escrito de novo."
+
+
 def _andamento(documento: dict, partes: list[dict[str, Any]], base: str, cascata: dict, compra: dict, tipo: str, de: str, pode: bool) -> str:
     """O painel da escrita. O compra.js conta os segundos e pergunta o que mudou."""
     prontas, todas = sum(p["estado"] == "pronta" for p in partes), len(partes)
     pergunta = tc.endereco(base, tc.DOCUMENTO, compra["processo"]["id"], tipo=tipo, de=de, pedaco=1)
-    descartar = (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="de_novo", tipo=tipo, sobre=max([p["id"] for p in partes], default=0))}<button class="br-button secondary small" type="submit" '
+    com, sem = (" hidden", "") if documento.get("falhas_que_restam", 1) else ("", " hidden")          # o teto do dia (documentos_do_processo.TETO_DE_FALHAS)
+    descartar = (f'<form method="post" data-sem-teto{sem} action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="de_novo", tipo=tipo, sobre=max([p["id"] for p in partes], default=0))}<button class="br-button secondary small" type="submit" '
                  'data-ui-pergunta="Descartar e escrever de novo?" data-texto="O sistema começa este documento do zero. O texto de agora fica guardado." data-sim="Escrever de novo">Descartar e escrever de novo</button></form>'
                  if pode and documento["terminou_em"] is None else "")
-    com, sem = (" hidden", "") if documento.get("falhas_que_restam", 1) else ("", " hidden")          # o teto do dia (documentos_do_processo.TETO_DE_FALHAS)
     return (f'<section class="escrevendo-agora" data-escrita="{pergunta}" data-segundos="{documento["segundos"]}" data-ultima="{max([p["id"] for p in partes], default=0)}" aria-label="A escrita do documento">'
             f'<div class="linha"><p role="status"><strong data-sem-teto{sem}>O sistema está escrevendo.</strong><strong data-teto{com}>A escrita continua amanhã.</strong> <span data-conta>{f"{prontas} de {todas} partes prontas." if todas else "Separando as partes."}</span></p>'
             f'<span class="relogio" data-relogio>{documento["segundos"] // 60}:{documento["segundos"] % 60:02d}</span>{descartar}</div>'
@@ -347,34 +349,6 @@ def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, l
     espera = (f'Ele começa depois {DEPOIS_DE[etapa]}.' if etapas.ORDEM[s["etapa"]] < etapas.ORDEM[etapa]
               else f'Quem manda escrever é {"o setor de compras" if etapas.quem_escreve(tipo) == etapas.COMPRAS else "a secretaria"}.')
     return f'<section class="vazio">{icone("clock", "ic grande")}<h2>Este documento ainda não começou.</h2><p>{espera}</p>{tc.botao_de_voltar(base, compra, de)}</section>'
-
-
-def _do_pedido(compra: dict) -> list[dict[str, Any]]:
-    """O documento de formalização da demanda, o primeiro papel do processo (Decisão 252). Traz o que pede o artigo 7 do Decreto Municipal 1.316/2024, e sai do que já está gravado.
-    Ninguém escreve nem envia: ele fica pronto quando o pedido é aberto, e o que falta confirmar aparece marcado."""
-    from contato import complemento_do_pedido as cp
-    pedido = {**cp.no_formato([], []), **(compra.get("pedido") or {})}
-    motivo, linha = pedido["motivo"], pedido["linha_do_plano"] or {}
-    falta = "" if motivo and motivo["confirmado"] else f" [FALTA: {cp.CONFIRMAR['motivo']}]"
-    valor = (f"O plano anual de {linha['ano']} prevê {visual.reais(Decimal(str(linha['valor'])))} para a linha {linha['numero']}, em que esta compra está. O valor da compra sai da pesquisa de preços."
-             if linha.get("valor") and linha["confirmado"] else "O valor da compra sai da pesquisa de preços.")
-    resto = [t["texto"] for t in cp.para_o_documento({**pedido, "motivo": None})]
-    p, m = compra["processo"], compra["modelo"]
-    linhas = [[i["texto"], tc.quantidade_falada(i["quantidade"]), i["unidade"] or "", f'{i["codigo"]}: {i["descricao"]}' if i["codigo"] else "Sem item no Catálogo Federal"]
-              for i in compra["itens"]]
-    modelo = "O modelo ainda não foi escolhido." if m is None else "A compra segue sem modelo." if m["origem"] == "sem_modelo" else f'{m["objeto"]}\n{m["orgao"]}'
-    comum = {"estado": "pronta", "avisos": [], "exigencias": [], "por": "sistema", "quem": "", "gravada_em": p["criado_em"], "id": 0}
-    aberto = dia_gravado(p["criado_em"])
-    quando = f'{visual.data_br(aberto)}, às {p["criado_em"][11:16]}' if aberto else "[FALTA: a data em que o pedido foi aberto]"
-    return [{**comum, "ordem": 1, "titulo": "Quem pede", "texto": "Documento de formalização da demanda, com o que pede o artigo 7 do Decreto Municipal 1.316/2024.\n\n"
-             f'{p["secretaria"]}\n\nResponsável: {cp.texto_da_pessoa(compra["pessoas"].get(str(p["aberto_por"])))}\n\nPedido {p["referencia"]}, aberto em {quando}, por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
-            {**comum, "ordem": 2, "titulo": "Por que a secretaria precisa", "texto": (motivo["motivo"] if motivo else "") + falta, "quadros": []},
-            {**comum, "ordem": 3, "titulo": "O que foi pedido", "texto": "", "quadros": [{"titulo": "Itens do pedido", "cabeca": ["Item", "Quantidade", "Unidade", "Catálogo Federal"], "linhas": linhas}]},
-            {**comum, "ordem": 4, "titulo": "Quanto deve custar", "texto": valor, "quadros": []},
-            {**comum, "ordem": 5, "titulo": "Até quando e com que prioridade", "texto": cp.prazo_do_motivo(motivo) + falta if motivo else falta.strip(), "quadros": []},
-            {**comum, "ordem": 6, "titulo": "Ligação com outro pedido", "texto": cp.vinculo_do_motivo(motivo) + falta if motivo else falta.strip(), "quadros": []},
-            {**comum, "ordem": 7, "titulo": "Entrega, plano anual e dotação", "texto": "\n\n".join(resto) or "[FALTA: completar o pedido]", "quadros": []},
-            {**comum, "ordem": 8, "titulo": "Modelo dos documentos", "texto": modelo, "quadros": []}]
 
 
 def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta: dict[str, str], erro: str = "", digitado: str | None = None) -> str:
@@ -468,6 +442,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                 r = fonte.comecar_documento(usuario_id, numero, t, acao == "de_novo", sobre if acao == "de_novo" else None)
                 if r.get("mudou"):
                     erro = "Este documento foi corrigido depois que você abriu a página. Nada foi escrito de novo, e o texto de agora está aqui."
+                elif r.get("teto"):
+                    erro = DE_NOVO_SO_AMANHA
                 elif "recusado" in r:
                     erro = "Este documento não pode ser escrito agora. A página mostra como a compra está."
                 elif r["chamar"]:
@@ -501,11 +477,11 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             erro = "O termo não precisa mais voltar, ou a compra já está com outra pessoa. A página mostra como a compra está."
         elif acao == "parte_de_novo" and ordem.isdigit() and redator_ligado(tipo):
             r = fonte.parte_de_novo(usuario_id, numero, tipo, int(ordem), sobre)
-            if not r.get("mudou") and "recusado" not in r:
+            if not r.get("mudou") and "recusado" not in r and not r.get("teto"):
                 if r["chamar"]:
                     chamar_o_redator(fonte, usuario_id, numero, r)
                 return tela._redireciona(base, f"{aqui}#parte-{ordem}")
-            erro = ("Esta parte mudou depois que você abriu a página. Nada foi escrito de novo, e o texto de agora está aqui." if r.get("mudou")
+            erro = (DE_NOVO_SO_AMANHA if r.get("teto") else "Esta parte mudou depois que você abriu a página. Nada foi escrito de novo, e o texto de agora está aqui." if r.get("mudou")
                     else "Esta parte não pode ser escrita de novo agora. A página mostra como a compra está.")
         else:
             erro = "O pedido veio incompleto, e nada foi gravado."

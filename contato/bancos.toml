@@ -1022,6 +1022,16 @@ tabelas_conferidas = ["compras-piloto.andamento_da_compra", "compras-piloto.docu
 
 [[tabela]]
 banco = "compras-piloto"
+nome = "documento_aprovado"
+para_que = "O PDF de cada documento aprovado, como saiu, com a impressão digital dele, e o nome, a função e a hora de quem pediu e de quem aprovou."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/documento_aprovado.py"]
+por_que_nova = "andamento_da_compra é lida inteira em toda lista de compras, e o arquivo nela deixaria a lista lenta. arquivo_da_liberacao guarda o que veio de fora, um por resposta, e uma aprovação fecha até dois documentos nossos, com quem pediu e quem aprovou."
+tabelas_conferidas = ["compras-piloto.andamento_da_compra", "compras-piloto.arquivo_da_liberacao", "compras-piloto.documento_do_processo"]
+
+[[tabela]]
+banco = "compras-piloto"
 nome = "ficha_da_compra"
 para_que = "O prazo, o recebimento, o pagamento, a garantia, a amostra, a multa, as medidas e a cota de microempresa de uma compra, com a origem de cada um. Os quatro documentos leem dela."
 grava = ["sisc"]

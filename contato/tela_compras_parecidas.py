@@ -112,7 +112,7 @@ FRASES_DA_ESPERA = (
     (15, "Só mais alguns segundos."),
 )
 TAMANHO_DO_OBJETO = 300                  # do objeto de cada compra de fora, na conferência do documento dela
-TAMANHO_DO_TEXTO = 500                   # cabe no formulário de 4.096 bytes mesmo todo acentuado
+TAMANHO_DO_TEXTO = 2000                  # o que a função do banco aceita (compras_para_escolher.TAMANHO_DO_TEXTO) e o modelo do sentido lê. Cabe no formulário desta página mesmo todo acentuado
 TIPOS = {"estudo_tecnico": "Estudo técnico", "termo_de_referencia": "Termo de referência", "edital": "Edital"}
 ETIQUETA_DO_PORTAL = re.compile(r"^\s*\[[^\]]*\]\s*-?\s*")
 CHAVE_DA_COMPRA = re.compile(r"^(\d{14})-1-(\d{1,6})/(\d{4})$")
@@ -322,7 +322,7 @@ def abrir_selo(segredo: str, selo: str) -> dict[str, Any] | None:
 def _para_fora(texto: str, digitado: str) -> str:
     """O texto sem CPF, como ele vai ao banco e ao modelo. Quando o que foi digitado chegou cortado no tamanho máximo, some também o começo de CPF do fim."""
     limpo = texto_sem_cpf(texto)
-    return ponta_do_corte(limpo) if len(digitado) >= TAMANHO_DO_TEXTO - 1 else limpo      # o espaço do fim se perde no formulário
+    return ponta_do_corte(limpo) if len(digitado) >= TAMANHO_DO_TEXTO - 2 else limpo      # o espaço do fim se perde no formulário, e o repetido também
 
 
 class _Pagina:
@@ -543,6 +543,9 @@ class _Pagina:
                     + f'<div class="br-input"><label for="cp-texto">O que você quer comprar</label><textarea id="cp-texto" name="texto" rows="2" '
                       f'maxlength="{TAMANHO_DO_TEXTO}" required>{_e(_a_vista(self.texto))}</textarea></div>{forma}'
                       '<button class="br-button secondary" type="submit">Procurar de novo</button></form>')
+        linhas, lidas = self.p.get("linhas", 0), self.p.get("linhas_lidas", 0)
+        if lidas < linhas and _a_vista(self.texto) == _a_vista(self.p["texto"]):      # a pessoa ainda não escreveu outro texto na caixa
+            procurar += _aviso(f"A procura leu as primeiras {lidas} das {linhas} linhas do pedido.", "Para procurar pelas outras, escreva o nome delas na caixa e clique em Procurar de novo.")
         sem = (f'<form method="post" action="{_e(self.base)}{ROTA}">{self.escondidos("sem_modelo", texto=self.texto)}'
                '<button class="br-button secondary" type="submit">Escrever sem modelo</button></form>') if com_sem_modelo else ""
         from contato import tela_da_compra
