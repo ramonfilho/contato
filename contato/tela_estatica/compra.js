@@ -179,9 +179,11 @@
     if ($('#lista-dos-precos') && /[?&]procura=1/.test(location.search)) leva(e.target, 'procura');
   }, true);
   // os preços: cada chamada confere os itens que cabem em 20 segundos, e a seguinte continua de onde ela parou. A chamada que cai é feita de novo, e quem espera não faz nada.
-  function preparaOsPrecos(url, diz, fim) {
+  // Com para() valendo, a chamada seguinte não sai
+  function preparaOsPrecos(url, diz, fim, para) {
     var prontos = 0, paradas = 0, quedas = 0;
     (function pede() {
+      if (para && para()) { fim(false, prontos); return; }
       fetch(url, { credentials: 'same-origin', keepalive: true }).then(function (r) {
         if (!r.ok || r.redirected) throw new Error('sem resposta');
         return r.json();
@@ -287,17 +289,17 @@
     });
   }
   // o modelo caiu e há preço provisório na lista: a página tenta de novo mais tarde, e troca o preço quando ele se completa. Com a página escondida, ou a pessoa escrevendo num desses
-  // itens, ela espera a próxima vez
+  // itens, ela espera a próxima vez. Quem começa a escrever no meio de uma tentativa para a tentativa ali
+  function escreveNumProvisorio() { return todos('.item-preco[data-provisorio]').some(escreve); }
   function completaDepois(espera) {
     if (!lugar) return;
     setTimeout(function () {
-      var faltam = todos('.item-preco[data-provisorio]');
-      if (!faltam.length) return;
-      if (document.hidden || faltam.some(escreve)) { completaDepois(espera); return; }
+      if (!$('.item-preco[data-provisorio]')) return;
+      if (document.hidden || escreveNumProvisorio()) { completaDepois(espera); return; }
       preparaOsPrecos(lugar.getAttribute('data-prepara') || lugar.getAttribute('data-completa'), function () {}, function (tudo, prontos) {
         if (tudo || prontos) trazOsPrecos(true);
-        if (!tudo) completaDepois(Math.min(espera * 2, 600000));
-      });
+        if (!tudo) completaDepois(escreveNumProvisorio() ? espera : Math.min(espera * 2, 600000));
+      }, escreveNumProvisorio);
     }, espera);
   }
   function demora() { var conta = $('[data-muda=conta]'); if (conta) conta.textContent = conta.getAttribute('data-demora'); }
