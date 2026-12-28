@@ -95,12 +95,12 @@
         completar.addEventListener(quando, function (e) { var f = e.target.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } });
       });
       diz('O sistema está escrevendo o motivo e comparando o pedido com o plano anual e com as dotações. Você já pode confirmar.');
-      // quem confirma antes da resposta espera por ela no mesmo clique, por até 3 segundos, e a compra segue com a linha conferida
+      // quem confirma antes da resposta espera por ela no mesmo clique, por até 1 segundo, e a compra segue com a linha conferida
       var lendo = true, apertou = null, segue = function () { if (!lendo) { return; } lendo = false; if (apertou) { completar.requestSubmit(apertou); } };
       completar.addEventListener('submit', function (e) {
         if (!lendo) { return; }
         e.preventDefault(); e.stopImmediatePropagation();
-        if (!apertou) { setTimeout(segue, 3000); apertou = e.submitter || $('[type="submit"]', completar); diz('Terminando de conferir o plano anual. A página segue sozinha.'); }
+        if (!apertou) { setTimeout(segue, 1000); apertou = e.submitter || $('[type="submit"]', completar); diz('Terminando de conferir o plano anual. A página segue sozinha.'); }
       }, true);
       var envio = new URLSearchParams(); envio.set('acao', 'modelo');
       ['token', 'processo'].forEach(function (n) { envio.set(n, completar.elements[n].value); });
@@ -315,7 +315,7 @@
   (function () {
     var caixa = $('[data-acompanha]');
     if (!caixa) return;
-    var naCompra = !!$('.lista-etapas'), indo = false, vezes = 0, ultimo = '', saindo = false;
+    var indo = false, vezes = 0, ultimo = '', saindo = false;
     window.addEventListener('beforeunload', function () { saindo = true; });      // quem clicou noutra página não é trazido de volta por esta
     // com o JavaScript de pé quem começa é a página, e o botão só aparece se três chamadas não saírem
     var esconde = function () { var f = $('[data-segue]', caixa); if (f) f.hidden = indo || vezes < 3; };
@@ -340,7 +340,7 @@
         return r.json();
       }).then(function (d) {
         if (!document.contains(caixa)) { setTimeout(pergunta, 3000); return; }
-        if ((!d.html || (!naCompra && d.momento !== antes)) && !ocupada()) { if (!saindo) { location.reload(); } return; }
+        if ((!d.html || d.momento !== antes) && !ocupada()) { if (!saindo) { location.reload(); } return; }
         if (d.html && d.html !== ultimo) {
           var novo = document.createElement('div'); novo.innerHTML = d.html; ultimo = d.html; novo = novo.firstElementChild;
           caixa.replaceWith(novo); caixa = novo;

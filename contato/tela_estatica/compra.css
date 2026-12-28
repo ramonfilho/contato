@@ -53,6 +53,9 @@
 .proximo{background:var(--bring-ink);color:#fff;border-radius:16px;padding:20px 22px;display:flex;gap:18px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:16px 0;scroll-margin-top:140px}
 .proximo>div:first-child{flex:1 1 380px;min-width:0}
 .proximo h2{font-size:19px;color:#fff;margin:0}.proximo p{color:#D8E7F2;margin:4px 0 0;max-width:72ch}
+/* o que o sistema faz sozinho, uma linha por trabalho, e o que ainda falta da pessoa, com o link dentro da frase */
+.proximo .o-que-anda{list-style:none;margin:8px 0 0;padding:0;color:#D8E7F2}.proximo .o-que-anda li{margin:0 0 4px}.proximo .o-que-anda strong{color:#fff}
+.proximo .o-que-falta{color:#fff}.proximo .o-que-falta a{color:#fff;text-decoration:underline;display:inline-block;padding:4px 0}
 .proximo .br-button.primary{background:#fff;color:var(--bring-ink)}.proximo .br-button.primary:hover{background:var(--bring-soft)}
 .proximo .br-button.secondary{background:transparent;color:#fff;border-color:#fff}
 .da-compra .br-button:disabled{background:#E3E9ED;color:#7C8A96;border-color:#E3E9ED;cursor:not-allowed;opacity:1}

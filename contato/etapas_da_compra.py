@@ -123,6 +123,8 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
 
     if etapa == "modelo":
         # quem confirma o pedido não escolhe nada: o sistema escolhe o modelo e segue (contato/segue_sozinho.py). A compra só para aqui quando o pedido espera a confirmação
+        if compra.get("pedido") and not falta_confirmar(compra):
+            return ponto("escolher", SECRETARIA, "Falta escolher o modelo.", "Escolher o modelo")          # sem o redator ligado, a pessoa escolhe
         return ponto("escolher", SECRETARIA, "Falta confirmar o pedido.", "Completar o pedido")
     if etapa == "pronto":
         return ponto("pronto", COMPRAS, "O edital está pronto para publicar.", "Ver os documentos")

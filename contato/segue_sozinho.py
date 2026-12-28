@@ -21,7 +21,7 @@ from contato import etapas_da_compra as etapas
 from contato import nuvem
 from contato.porta_do_cpf import para_o_log
 
-PRAZO_DO_CLIQUE_S = 1.8        # quanto o Confirmar e seguir espera a escolha do modelo, para a página abrir em até 3 segundos. A busca já correu uma vez enquanto a pessoa conferia o pedido
+PRAZO_DO_CLIQUE_S = 1.4        # quanto o Confirmar e seguir espera a escolha do modelo. Com o 1 segundo que o compra.js dá à conferência do plano, a página abre em até 3. A busca já correu uma vez enquanto a pessoa conferia o pedido
 PRAZO_DA_PAGINA_S = 24.0       # na página da compra ninguém espera por esta chamada, e nela cabe a busca em outros órgãos. O site corta aos 30
 
 

@@ -136,14 +136,14 @@ def test_a_resposta_do_modelo_nao_tira_o_botao_de_debaixo_do_mouse(navegador, la
     assert onde() == antes and "três compras parecidas" in p.inner_text("[data-assunto=plano]")
 
 
-def test_quem_confirma_segue_em_8_segundos_mesmo_quando_o_modelo_nao_responde(navegador):  # noqa: F811
+def test_quem_confirma_segue_em_1_segundo_mesmo_quando_o_modelo_nao_responde(navegador):  # noqa: F811
     c = _completo(False, [])
     c["perguntas"] = {"plano": {}}
     p, solto = _abre(navegador, 1280, c, "", espera=True)
     p.click("[data-completar] .acoes button")
-    p.wait_for_timeout(1500)
+    p.wait_for_timeout(300)
     assert "confirmar" not in solto["pedidos"] and "A página segue sozinha" in p.inner_text("[data-estado]")
-    p.locator("h1", has_text="Seguiu").wait_for(timeout=9000)
+    p.locator("h1", has_text="Seguiu").wait_for(timeout=2500)          # com o que o servidor leva, nenhuma espera passa de 3 segundos
     assert solto["pedidos"].count("confirmar") == 1
 
 

@@ -156,7 +156,7 @@ def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:
         classe, atual = "feita" if feita else "agora" if n == s["numero"] else "depois", ' aria-current="step"' if n == s["numero"] else ""
         itens.append(f'<li class="{classe}"{atual}>' + (f'<a href="{pagina_da_etapa(base, compra, slug, aqui)}">{dentro}</a>' if n <= s["numero"] else f"<span>{dentro}</span>") + "</li>")
     quem = com_quem(compra, pessoa, s)
-    falta = "Falta conferir este pedido e escolher a compra que serve de modelo." if aqui == "completar" and s["etapa"] == "modelo" else s["falta"]
+    falta = o_que_falta(compra, s)
     return (f'<nav class="etapas" aria-label="Etapas da compra"><ol>{"".join(itens)}</ol></nav>'
             f'<div class="fita"><a class="nome" title="{_e(compra["processo"]["titulo"])}" href="{endereco(base, COMPRA, compra["processo"]["id"])}">{_e(nome_curto(compra["processo"]["titulo"]))}</a>'
             f'<span class="em-que"><b>Etapa {s["numero"]} de 9:</b> {_e(s["nome"])}</span><span class="com-quem">{_e(f"{quem}. " if quem else "")}{_e(falta)}</span></div>')
@@ -279,6 +279,12 @@ def enviar(base: str, cascata: dict, compra: dict, *, rota: str, etapa: str, dit
 
 def nome_do_envio(compra: dict, etapa: str) -> str:
     return "Mandar para as aprovações" if etapa == "edital" else "Enviar para aprovação" if etapas.quem_aprova(compra, etapa) else "Enviar ao setor de compras"
+
+
+def o_que_falta(compra: dict, s: dict) -> str:
+    """A frase da etapa de agora, na faixa do alto e na lista das etapas: o que o sistema já faz sozinho não aparece como falta da pessoa."""
+    fazer = segue_sozinho.o_que_fazer(compra)
+    return "O sistema está escolhendo o modelo." if fazer == "modelo" else f"O sistema está começando {etapas.O_QUE_SE_ESCREVE[s['etapa']]}." if fazer else s["falta"]
 
 
 def _andando(base: str, cascata: dict, compra: dict, s: dict, precos_a_fazer: int | None = None) -> str:
@@ -434,8 +440,7 @@ def _quadro_das_etapas(base: str, cascata: dict, compra: dict, s: dict, preenche
         elif feita:
             situacao = f'Feito {quando(por_etapa[slug]["feito_em"])}' if slug in por_etapa else "Feito"
         else:
-            fazer = segue_sozinho.o_que_fazer(compra) if da_vez else None
-            situacao = "O sistema está escolhendo o modelo." if fazer == "modelo" else f"O sistema está começando {etapas.O_QUE_SE_ESCREVE[slug]}." if fazer else s["falta"] if da_vez else "Ainda não começou"
+            situacao = o_que_falta(compra, s) if da_vez else "Ainda não começou"
         dono = "O setor de compras" if slug in ("edital", "aprovacoes", "pronto") else "A secretaria"
         if da_vez:
             dono = "Você" if etapas.e_a_vez_de(cascata["usuario"], compra, s) else nome_da_vez(compra, s)
