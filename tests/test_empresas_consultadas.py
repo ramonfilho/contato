@@ -9,8 +9,9 @@ import pytest
 from contato import acesso_do_piloto, db, pesquisa_de_precos
 from tests import test_compra_em_andamento as caminho
 from tests.test_compra_em_andamento import andar, ate, banco, certo, chamar, piloto, quem  # noqa: F401
+from tests.test_pesquisa_de_precos import HOJE as O_DIA
 
-HOJE = dt.date.today().isoformat()
+HOJE = O_DIA.isoformat()
 
 
 @pytest.fixture
@@ -47,7 +48,7 @@ def test_a_empresa_consultada_aparece_sem_resposta_ate_a_resposta_chegar(quem, c
 
 @pytest.mark.parametrize("campos, frase", [
     ({"empresa": " ", "dia": HOJE}, "Escreva o nome da empresa."), ({"empresa": "Empresa A", "dia": "ontem"}, "Escreva o dia"), ({"empresa": "Empresa A", "cnpj": "123", "dia": HOJE}, "14 números"),
-    ({"empresa": "Empresa A", "dia": (dt.date.today() + dt.timedelta(days=3)).isoformat()}, "depois de hoje")])
+    ({"empresa": "Empresa A", "dia": (O_DIA + dt.timedelta(days=3)).isoformat()}, "depois de hoje")])
 def test_o_que_falta_volta_como_frase_e_nao_grava(quem, compra, campos, frase):  # noqa: F811
     assert frase in anota(quem, compra, **campos)["recusado"] and o_item(quem, compra)["consultadas"] == []
 
