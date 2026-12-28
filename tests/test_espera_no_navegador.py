@@ -11,14 +11,16 @@ import base64
 import os
 import re
 import time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 
 from contato import compras_para_escolher as escolher
+from contato import nuvem, tela_do_documento
 from contato import fornecedores_na_tela as fornecedores
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
+from tests.test_complemento_pela_tela import _campos
 from tests.test_compras_para_escolher import TR, _de_fora, _mostradas, compras, con, processo, site, usuarios  # noqa: F401 - as fixtures da página
 from tests.test_tela_do_piloto import BASE, SEGREDO
 
@@ -451,12 +453,25 @@ def test_o_aviso_da_selecionada_some_quando_ela_deixa_de_ser_a_marcada(pagina, p
     assert pagina.pg.locator(".lista-antiga").is_visible() and not aviso.is_visible()
 
 
-# ---------- o clique em Escolher o modelo, na página da compra: a busca começa nele, num pedido só (24/12/2026)
+# ---------- o clique em Trocar o modelo, na página da compra: a busca começa nele, num pedido só (24/12/2026)
 
 @pytest.fixture
-def nos_processos(pagina, processo):  # noqa: F811
+def nos_processos(pagina, processo, usuarios, compras, monkeypatch):  # noqa: F811
+    """A página da compra com o pedido confirmado (27/12/2026): o sistema não achou compra igual, escreve o estudo sem modelo, e quem quer um modelo clica em Trocar o modelo. A busca corre nesse clique."""
+    pagina.site.juiz(None)
+    monkeypatch.setenv(tela_do_documento.VARIAVEL_DO_REDATOR, "o-redator")
+    monkeypatch.setattr(nuvem, "disparar", lambda funcao, evento: None)
+    pagina.site.quem = usuarios["saude"]
+
+    def pede(metodo, consulta="", campos=None):
+        return tela.tratar({"rawPath": f"{BASE}/completar", "rawQueryString": consulta, "body": urlencode(campos or {}), "cookies": [f"{tela.COOKIE}={pagina.site.sessao}"],
+                            "requestContext": {"http": {"method": metodo}}}, pagina.site.fonte, SEGREDO, BASE)
+    campos = _campos(pede("GET", f"processo={processo}")["body"])
+    r = pede("POST", campos={**campos, "token": tela.token_do_formulario(SEGREDO, pagina.site.sessao), "processo": processo, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "registro"})
+    assert r["statusCode"] == 303, r["statusCode"]
+    pagina.site.juiz(compras["leite"])
     pagina.pg.goto(f"{RAIZ}{BASE}/compra?processo={processo}")
-    pagina.link, pagina.endereco = pagina.pg.get_by_role("link", name="Escolher o modelo"), f"/compras-parecidas?processo={processo}&de=compra"
+    pagina.link, pagina.endereco = pagina.pg.get_by_role("link", name="Trocar o modelo"), f"/compras-parecidas?processo={processo}&tipo=estudo_tecnico&de=compra&trocar=1"
     pagina.da_compra = f"/compra?processo={processo}"
     return pagina
 
@@ -479,7 +494,8 @@ def test_a_pagina_do_clique_chega_com_a_lista_num_pedido_so(nos_processos, compr
     pg = nos_processos.pg
     playwright.expect(pg.locator("#lista li.compra")).to_have_count(3)
     nos_processos.passar(21)
-    assert nos_processos.buscas == [] and not nos_processos.esperando and pg.locator("#lista input:checked").get_attribute("value") == compras["leite"]
+    # nada vem marcado: o que vale agora é "sem modelo", e trocar é escolha da pessoa
+    assert nos_processos.buscas == [] and not nos_processos.esperando and pg.locator("#lista input:checked").count() == 0
     assert nos_processos.enderecos == [nos_processos.da_compra, nos_processos.endereco + "&lista=1"]
     assert pg.url == f"{RAIZ}{BASE}{nos_processos.endereco}"                 # o endereço fica limpo, e recarregar abre a página na hora, com a espera
     pg.reload()
@@ -531,7 +547,7 @@ def test_a_tabela_dos_processos_volta_quando_a_espera_nao_serve_mais(nos_process
         nos_processos.pg.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))")
     else:
         nos_processos.passar(30)
-    assert nos_processos.link.is_visible() and nos_processos.pg.inner_text("#responder h2") == "O próximo passo é escolher o modelo."
+    assert nos_processos.link.is_visible() and nos_processos.pg.inner_text("#responder h2") == "O sistema está escrevendo o estudo técnico."
     nos_processos.no_clique = "responde"
     nos_processos.link.click()                   # e o clique seguinte funciona como o primeiro
     playwright.expect(nos_processos.pg.locator("#lista li.compra")).to_have_count(3)
@@ -554,12 +570,50 @@ def test_quem_volta_a_mexer_na_pagina_abre_o_caminho_antes_do_clique(nos_process
 
 def test_quem_ja_escolheu_ve_a_escolha_no_clique(nos_processos):
     nos_processos.link.click()
-    nos_processos.pg.click("text=Escrever sem modelo")
+    cartao = nos_processos.pg.locator("#lista li.compra").first
+    cartao.locator("input[type=radio]").check(force=True)
+    nos_processos.pg.get_by_role("button", name="Continuar com a selecionada").click()
     playwright.expect(nos_processos.pg.locator("text=vai para")).to_be_visible()
     nos_processos.pg.goto(f"{RAIZ}{BASE}{nos_processos.da_compra}")
     nos_processos.pg.locator(".etapas a", has_text="Modelo").click()      # com o modelo escolhido, o caminho até ele é a etapa que já passou
     playwright.expect(nos_processos.pg.get_by_role("link", name="Trocar")).to_be_visible()
     assert nos_processos.buscas == [] and nos_processos.cartoes == 0 and "lista=1" not in nos_processos.pg.url
+
+
+# ---------- a troca animada de uma página para a outra (27/12/2026) ----------
+
+NO_MENU = "nav.lateral a[href$='/{}']"
+
+
+def test_o_segundo_clique_durante_a_troca_de_pagina_nao_vira_erro(nos_processos):
+    """Quem clica de novo antes de a troca acabar faz o navegador cortar a animação, e ele avisava disso com um erro que ninguém tratava ("Transition was skipped"). O instante em que ele
+    corta muda com a máquina. Por isso o teste corta cada troca no começo, com a função do próprio navegador, e dá o segundo clique em seguida."""
+    pg = nos_processos.pg
+    pg.add_init_script("addEventListener('pagereveal', e => { window.cortou = !!e.viewTransition; if (e.viewTransition) e.viewTransition.skipTransition(); });")
+    for nome, titulo in (("compras", "Compras"), ("fornecedores", "Fornecedores")):
+        pg.click(NO_MENU.format(nome))
+        playwright.expect(pg.locator("h1")).to_have_text(titulo)
+        while pg.evaluate("window.cortou === undefined"):      # o título já está na página antes de ela aparecer
+            time.sleep(.02)
+        assert pg.evaluate("window.cortou") is True
+    assert nos_processos.erros == []
+
+
+def test_o_clique_no_comeco_da_pagina_nova_chega_ao_botao(nos_processos):
+    """A página nova entrava na animação da troca, e o navegador não entrega clique ao que está nela: o clique dos primeiros 100 a 150 ms se perdia. Aqui a animação fica parada no começo,
+    e por isso o clique cai sempre dentro dela, em qualquer máquina."""
+    pg = nos_processos.pg
+    pg.add_init_script("""addEventListener('pagereveal', e => { if (e.viewTransition) e.viewTransition.ready.then(() => {
+        const partes = document.getAnimations().filter(a => (a.effect.pseudoElement || '').startsWith('::view-transition')); partes.forEach(a => a.pause()); window.trocando = partes.length; }); });
+        addEventListener('click', e => { window.clicado = (e.target.closest('a, button') || e.target).textContent.trim(); e.preventDefault(); }, true);""")
+    pg.click(NO_MENU.format("compras"))
+    playwright.expect(pg.locator("h1")).to_have_text("Compras")
+    while pg.evaluate("window.trocando === undefined"):
+        time.sleep(.02)
+    alvo = pg.locator(NO_MENU.format("fornecedores"))
+    caixa = alvo.bounding_box()
+    pg.mouse.click(caixa["x"] + caixa["width"] / 2, caixa["y"] + caixa["height"] / 2)
+    assert pg.evaluate("[window.trocando > 0, window.clicado]") == [True, alvo.text_content().strip()]
 
 
 # ---------- o documento das compras de outros órgãos ----------
@@ -1105,7 +1159,7 @@ def test_a_pagina_seleciona_assim_que_a_escolha_esta_decidida_e_nao_troca_mais_s
 
 def test_a_pagina_pergunta_mais_depressa_so_ate_a_escolha_e_o_preparo_segue_no_mesmo_passo(de_fora):
     perguntas = lambda: de_fora.acoes.count("conferir")  # noqa: E731
-    de_fora.passar(6)                                                                            # 6,5 segundos desde os cartões
+    de_fora.passar(6.5)                                                                          # 6,5 segundos desde os cartões
     antes = perguntas()
     assert antes in (3, 4) and len(de_fora.site.adiantados) == 2                                 # a cada 1,5 s, e o preparo pedido de novo só aos 6 s
     de_fora.site.documentos = {A: True}

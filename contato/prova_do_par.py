@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from contato import atualizacao_da_noite as noite
+from carga_mapa import rodada
 from contato import classificador_das_decisoes as classificador
 from contato import decisoes_doc_tce_mg as doc
 from contato import decisoes_tribunais as dtr
@@ -295,8 +296,11 @@ def main(argv: list[str] | None = None) -> int:
         if simula:
             return simula_recusa(pedir, os.environ)
         prova = rodar_com_gravacao if grava else rodar
-        return prova(chaves, pedir, lambda: classificador.chave_do_parametro(ssm),
-                     modo_da_noite=os.environ.get("CLASSIFICACAO_DAS_DECISOES", ""))
+        try:
+            return prova(chaves, pedir, lambda: classificador.chave_do_parametro(ssm),
+                         modo_da_noite=os.environ.get("CLASSIFICACAO_DAS_DECISOES", ""))
+        finally:       # a prova também paga na chave
+            rodada.gravar_chamadas(lambda evento: pedir(evento["op"], {"linhas": evento["linhas"]}), "leitura_da_noite")
     except Exception as erro:  # noqa: BLE001 - o banco ou a chave não respondeu: o registro diz qual, sem o rastro inteiro
         _escreve({"etapa": "falha", "erro": f"{type(erro).__name__}: {str(erro)[:300]}"})
         return 1

@@ -1,9 +1,10 @@
 """O registro de acesso diz o que cada pessoa fez dentro da compra (rascunhos 435 e 436): cada botão da página da compra vira uma frase que se lê sozinha."""
-from contato import registro_de_acesso as registro
+from contato import db, registro_de_acesso as registro
 from contato import tela_da_compra, tela_dos_acessos
 from contato import etapas_da_compra as etapas
 from tests.test_compra_em_andamento import abrir, ate, banco, piloto, quem  # noqa: F401
 from tests.test_tela_da_compra import com_o_exemplo, site  # noqa: F401
+from tests.test_telas_das_liberacoes import liberar_pela_tela
 
 
 def _frases(banco):  # noqa: F811
@@ -15,7 +16,8 @@ def test_cada_botao_da_compra_vira_uma_frase_com_o_documento(banco, site, quem, 
     faz = lambda pessoa, rota, **campos: site.abre(pessoa, rota, campos={"processo": str(compra), **campos})["statusCode"]  # noqa: E731
     assert faz("saude", "/compra", acao="anotar", etapa="pedido", processo_no_sei="2026.0001-2") == 303
     assert faz("saude", "/compras-parecidas", acao="sem_modelo") == 303
-    assert faz("saude", "/documento", acao="escrever", tipo="estudo_tecnico") == 303
+    site.confirma("saude", compra)          # o estudo começa sozinho, e quem quiser outro manda escrever de novo
+    assert faz("saude", "/documento", acao="de_novo", tipo="estudo_tecnico") == 303
     assert faz("saude", "/documento", acao="corrigir", tipo="estudo_tecnico", ordem="1", sobre="0", texto_da_parte="Um texto corrigido à mão, com um nome: Maria da Silva.") in (303, 400)
     assert faz("saude", "/documento", acao="enviou", tipo="estudo_tecnico", etapa="estudo-tecnico", por="secretaria") == 303
     assert faz("central", "/compra", acao="devolveu", etapa="estudo-tecnico", por="compras", motivo="") == 400
@@ -24,7 +26,7 @@ def test_cada_botao_da_compra_vira_uma_frase_com_o_documento(banco, site, quem, 
     frases = _frases(banco)
     saude, central = quem["saude"], quem["central"]
     esperadas = [(saude, "Anotou o responsável, o prazo ou o número do SEI (Pedido)"), (saude, "Escolheu escrever sem modelo"),
-                 (saude, "Mandou escrever o documento (Estudo técnico)"), (saude, "Enviou: Documento da compra (Estudo técnico)"),
+                 (saude, "Confirmou o pedido"), (saude, "Mandou escrever o documento de novo (Estudo técnico)"), (saude, "Enviou: Documento da compra (Estudo técnico)"),
                  (central, "Pediu e o sistema recusou: Página da compra (Estudo técnico)"), (central, "Aprovou: Página da compra (Estudo técnico)"),
                  (central, "Pediu e o sistema recusou: Página da compra (Estudo técnico), porque a compra já tinha andado")]
     assert [f for f in frases if f in esperadas] == esperadas, frases
@@ -35,9 +37,14 @@ def test_cada_botao_da_compra_vira_uma_frase_com_o_documento(banco, site, quem, 
 def test_a_resposta_de_fora_do_setor_diz_de_quem_ela_e(banco, site, quem):  # noqa: F811
     compra = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], compra, "aprovacoes")
-    for por in ("juridico", "autoridade"):
-        assert site.abre("central", "/compra", campos={"processo": str(compra), "acao": "aprovou", "etapa": "aprovacoes", "por": por})["statusCode"] == 303
-    assert [f for _, f in _frases(banco)] == ["Aprovou: Página da compra (parecer do Jurídico)", "Aprovou: Página da compra (autorização da autoridade)"]
+    for por, resposta, falta, papel in (("juridico", "favoravel", {"texto_da_liberacao": ""}, {"texto_da_liberacao": "Pela legalidade."}), ("autoridade", "autorizada", {"dia": ""}, {"numero": "31/2026"})):
+        # pela página da compra ela não entra, porque ali falta o dia e o que veio no papel. Na página certa, sem o parecer ou sem o dia da autorização, também não
+        recusa = site.abre("central", "/compra", campos={"processo": str(compra), "acao": "aprovou", "etapa": "aprovacoes", "por": por})
+        assert recusa["statusCode"] == 400 and "Nada foi gravado" in recusa["body"]
+        assert liberar_pela_tela(site, compra, por, resposta, **falta)["statusCode"] == 400
+        assert liberar_pela_tela(site, compra, por, resposta, **papel)["statusCode"] == 303
+    assert [f for _, f in _frases(banco) if f.startswith("Aprovou")] == ["Aprovou: As três liberações (parecer do Jurídico)", "Aprovou: As três liberações (autorização da autoridade)"]
+    assert banco.execute("SELECT count(*) AS n FROM andamento_da_compra WHERE etapa = 'aprovacoes' AND por <> 'compras' AND (dia IS NULL OR resposta IS NULL)").fetchone()["n"] == 0
 
 
 def test_todo_nome_de_documento_etapa_e_acao_cabe_no_registro_e_vira_texto():

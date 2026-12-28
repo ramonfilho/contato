@@ -121,10 +121,11 @@ def test_a_segunda_vez_que_nao_melhora_deixa_a_primeira_e_o_item_sai_da_lista(qu
     assert vezes == ["disabled", "adaptive"] and certo("precos.a_preparar", usuario_id=quem["saude"], processo_id=compra)["itens"] == []
 
 
-def test_sem_tempo_para_pensar_o_item_volta_na_chamada_seguinte_e_a_pagina_ja_mostra_o_que_ha(quem, compra, monkeypatch):  # noqa: F811
+def test_sem_tempo_para_pensar_o_item_volta_na_chamada_seguinte_e_a_pagina_ja_mostra_o_que_ha(banco, quem, compra, monkeypatch):  # noqa: F811
     monkeypatch.setattr(preparo_dos_precos, "PENSAR_PRECISA_DE_S", 99.0)
     r = preparar(quem, compra, modelo(outro=("INFANTIL", "COM 2", "500", "520", "540")))
     assert r["prontos"] == 1            # três preços iguais bastam, e nada fica para depois
+    banco.execute("DELETE FROM resposta_guardada_do_modelo")      # sem isto a compra igual recebe as respostas da primeira
     outra = abrir(quem)
     r = preparar(quem, outra, modelo(outro=("CADEIRA",), pensando_aceita=True))
     assert (r["prontos"], r["faltam"]) == (0, 1)

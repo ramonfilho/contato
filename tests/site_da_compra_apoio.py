@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -76,6 +77,7 @@ class Site:
             def do_POST(self):
                 self._responde("POST")
 
+        self.trava, self.andando, self.fechou = threading.Lock(), 0, False
         self.servidor = ThreadingHTTPServer(("127.0.0.1", 0), Atende)
         self.raiz = f"http://127.0.0.1:{self.servidor.server_port}{BASE}"
         threading.Thread(target=self.servidor.serve_forever, daemon=True).start()
@@ -87,17 +89,30 @@ class Site:
 
     def chamar(self, op, argumentos, leitura_s=None):
         """Pela mesma porta da nuvem: o que volta passou por JSON, com os números como texto."""
+        with self.trava:
+            if self.fechou:
+                raise tela.FonteIndisponivel("o site de teste já fechou")
+            self.andando += 1
         try:
             return json.loads(json.dumps(compras_banco.executar(self.con(), op, argumentos), default=str))
         except acesso.AcessoNegado as erro:
             raise tela.SemAcesso(str(erro)) from None
+        finally:
+            with self.trava:
+                self.andando -= 1
 
     def _parecidas(self, usuario_id, tipo, objeto, secretaria=None, forma=None, **_):
         return tela_compras_parecidas.listar(self.chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=lambda o, c: _juiz(c[0]["chave_compra"] if c else None)(o, c), vetor=None,
                                              secretaria=secretaria, forma=forma)
 
     def fecha(self):
+        """O pedido que a página fez antes de fechar termina aqui. Solto, ele lia o banco enquanto o teste o apagava, e o Postgres derrubava um dos dois."""
         self.servidor.shutdown()
+        with self.trava:
+            self.fechou = True
+        ate = time.monotonic() + 10
+        while self.andando and time.monotonic() < ate:
+            time.sleep(0.02)
 
 
 def cadastrar(con) -> None:

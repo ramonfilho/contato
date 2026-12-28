@@ -91,14 +91,17 @@ from contato import partes_do_documento_da_compra as partes
 from contato.porta_do_cpf import para_o_log, resposta_sem_cpf, texto_sem_cpf
 from contato.nome_do_arquivo_da_compra import documento_do_titulo
 
+VARIAVEL_FUNCAO_DO_CUSTO = "CONTATO_ENTREGA_FUNCAO_DO_CUSTO"      # a função do banco de compras, que grava o custo de cada pergunta ao modelo
 OP_SUGERIR = "edital_de_fora.sugerir"
 OP_TEXTO = "edital_de_fora.texto"
 OP_ADIANTAR = "edital_de_fora.adiantar"
 OP_CONFERIDAS = "edital_de_fora.conferidas"
 OP_CONTRATOS = "contratos_de_fora.da_empresa"
+OP_OBJETOS = "edital_de_fora.objetos"      # o que cada órgão escreveu ao comprar a mesma coisa, para a pesquisa do objeto (contato/pesquisa_do_objeto.py)
+TEXTOS_POR_PEDIDO, LETRAS_POR_TEXTO = 12, 400
 CAMPOS = {OP_SUGERIR: {"objeto", "forma", "documento", "prova", "nomes", "comum"}, OP_TEXTO: {"chave", "documento", "objeto"},
           OP_ADIANTAR: {"chaves", "reserva", "documento", "objetos", "forma", "com_a_forma", "iguais"}, OP_CONFERIDAS: {"chaves", "documento", "forma", "com_a_forma", "cartoes"},
-          OP_CONTRATOS: {"cnpj", "orgaos", "ibge"}}
+          OP_CONTRATOS: {"cnpj", "orgaos", "ibge"}, OP_OBJETOS: {"textos"}}
 OP_NA_CAPTACAO = "contratos.da_empresa_em_outros_orgaos"
 TEMPO_DOS_CONTRATOS_S = 8.0       # o banco corta a leitura aos 5 s
 OP_DA_BUSCA = "compras_parecidas.buscar"
@@ -265,6 +268,28 @@ def procura_no_arquivo(textos: list[str], comum: str | None = None, registro: st
     except indice_de_fora.IndiceAusente as erro:
         raise BuscaFalhou(para_o_log(f"o indice nao foi lido: {erro}")[:300]) from None
     return [*_na_interface(r["compras"], registro), *({**c, "a_mais": qual} for qual, lista in (("propria", "proprias"), ("comum", "comuns")) for c in _na_interface(r[lista], registro))]
+
+
+def objetos_de_fora(textos: Any, *, indice: Callable[[], Any] = _indice_do_arquivo) -> dict[str, Any]:
+    """O que cada órgão de fora escreveu ao comprar a mesma coisa, lido só do arquivo do dia: sem o modelo, sem o banco e sem o portal (contato/pesquisa_do_objeto.py).
+    Saída: {"compras": {texto: [{orgao, municipio, uf, objeto, chave}]}, "tempos_ms"}. A chave falta na compra que o portal não deixa baixar, e o texto curto demais para a busca volta sem
+    nenhuma."""
+    from contato import compra_parecida_na_captacao, indice_de_fora
+    inicio = time.perf_counter()
+    if not isinstance(textos, list) or not 1 <= len(textos) <= TEXTOS_POR_PEDIDO or not all(isinstance(t, str) and t.strip() for t in textos):
+        raise EntradaInvalida(f"textos e uma lista de 1 a {TEXTOS_POR_PEDIDO} textos")
+    try:
+        aberto = indice()
+    except indice_de_fora.IndiceAusente as erro:
+        raise BuscaFalhou(para_o_log(f"o indice nao foi lido: {erro}")[:300]) from None
+    saem: dict[str, list[dict[str, Any]]] = {}
+    for t in textos:
+        try:
+            achadas = indice_de_fora.buscar(aberto, objeto=t[:LETRAS_POR_TEXTO], limite=LIMITE_POR_GRUPO, registro=COMPRA, compra_pelo_contrato=True)["compras"]
+        except compra_parecida_na_captacao.EntradaInvalida:
+            achadas = []
+        saem[t] = [{**{k: c.get(k) for k in ("orgao", "municipio", "uf", "objeto")}, "chave": ((c.get("baixar") or {}).get(COMPRA) or {}).get("chave")} for c in achadas]
+    return {"compras": saem, "tempos_ms": {"indice": round((time.perf_counter() - inicio) * 1000, 1)}}
 
 
 def procura_com(buscar: Buscar) -> Procurar:
@@ -915,6 +940,16 @@ def _aprontar_a_copia() -> dict[str, str]:
 
 
 def handler(evento: object, contexto: object = None) -> dict[str, Any]:
+    """O pedido e, no fim dele, o custo do que ele perguntou ao modelo (carga_mapa/rodada.py), sem esperar a gravação."""
+    try:
+        return _atender(evento)
+    finally:
+        rodada, funcao = sys.modules.get("carga_mapa.rodada"), os.environ.get(VARIAVEL_FUNCAO_DO_CUSTO, "")       # sem o módulo na memória, nada foi perguntado
+        if rodada is not None and funcao:
+            rodada.gravar_chamadas(lambda chamadas: nuvem.disparar(funcao, chamadas), "compras_de_outros_orgaos")
+
+
+def _atender(evento: object) -> dict[str, Any]:
     """A chamada direta pela API da Lambda. A função não tem endereço público: quem chama precisa da permissão do IAM."""
     if toque.e_toque(evento, TOQUE):   # o que segura a cópia vem de contato/copias_do_sentido.py
         return toque.segurar(evento, _aprontar_a_copia) if "segura_ms" in evento else _aprontar_a_copia()
@@ -941,6 +976,8 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
         elif op == OP_TEXTO:
             chaves = [evento.get("chave")]
             resultado = texto(chaves[0], documento, evento.get("objeto"), deposito=_deposito())
+        elif op == OP_OBJETOS:
+            chaves, resultado = [], objetos_de_fora(evento.get("textos"))
         elif op == OP_CONFERIDAS:
             # a página pergunta a cada 3 s, e por isso esta operação não deixa linha no registro
             return {"ok": True, "op": op, "resultado": resposta_sem_cpf(conferidas(evento.get("chaves"), documento, evento.get("forma"), evento.get("com_a_forma"),
@@ -950,6 +987,8 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
             resultado = adiantar(chaves, documento, evento.get("reserva"), evento.get("objetos"), evento.get("forma"), evento.get("com_a_forma"), evento.get("iguais"), deposito=_deposito())
     except EntradaInvalida as erro:
         return {"ok": False, "op": op, "erro": f"EntradaInvalida: {erro}"}
+    except BuscaFalhou as erro:          # só a dos objetos chega aqui: a sugestão já responde sem as compras quando a busca falha
+        return {"ok": False, "op": op, "erro": f"BuscaFalhou: {para_o_log(erro)[:300]}"}
     resultado = resposta_sem_cpf(resultado)   # o texto do depósito fica cru, e o que sai daqui não leva CPF
     sem_resposta = (resultado.get("juiz") or {}).get("falhas")      # parte das 5 perguntas ao modelo pode falhar sem mudar a página, e só o registro mostra
     print(para_o_log(json.dumps({"op": op, "chaves": chaves, **{k: resultado[k] for k in ("situacao", "motivo", "custo_do_modelo_usd", "de_onde", "feitas", "tempos_ms") if k in resultado},

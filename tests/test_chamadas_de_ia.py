@@ -76,7 +76,7 @@ def test_os_precos_do_opus_e_do_fable_batem_com_a_pagina_de_precos():
     assert modelo.custo_usd(FABLE, uso) == pytest.approx(8.0 + 40.0)
     assert modelo.custo_usd(OPUS, uso, lote=True) == pytest.approx(12.0)
     assert modelo.custo_usd(FABLE, Uso(cache_lidos=1_000_000)) == pytest.approx(0.2)
-    assert precos["modelos"][OPUS]["conferido_em"] == "2026-12-18"
+    assert (precos["modelos"][OPUS]["conferido_em"], precos["modelos"][FABLE]["conferido_em"]) == ("2026-12-27", "2026-12-18")          # a redação passou para o Opus 5.6 em 27/12
 
 
 def test_a_chamada_grava_passo_documento_tipo_modelo_tamanho_e_custo(api, con, cfg):
