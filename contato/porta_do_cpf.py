@@ -27,6 +27,8 @@ CAMPOS_FORA = {
     "compras_para_escolher.pedido": {"texto": "o pedido que o servidor digitou, na caixa em que ele o edita",
                                      "texto_buscado": "o mesmo pedido, como ele o deixou na escolha anterior"},
     "pedido.encaixar": {"texto": "a linha do pedido que ele acabou de digitar", "descricao": "o catálogo federal, sem dado de pessoa"},
+    "pedido.candidatos": {"descricao": "o catálogo federal, sem dado de pessoa"},
+    "pedido.medidas": {"descricao": "o catálogo federal, sem dado de pessoa"},
     "catalogo.buscar": {"descricao": "o catálogo federal, sem dado de pessoa"},
     "busca.buscar": {"termo": "o que ele digitou na busca"},
 }
@@ -55,6 +57,16 @@ _DOCUMENTO_DE_PESSOA = re.compile(r"\d{11}")
 
 def texto_sem_cpf(texto: str) -> str:
     return texto if not _ALGARISMO.search(texto) or _E_CODIGO.fullmatch(texto) else cpf_mal_lido_com_bolinhas(texto)
+
+
+def pedido_sem_cpf(pedido: Any) -> Any:
+    """O pedido que vai a um modelo, com texto_sem_cpf em todo texto dele, em qualquer nível. Quem manda pela rede passa por aqui na última linha antes de mandar, mesmo
+    com o texto já limpo antes (tests/test_o_modelo_nunca_ve_cpf.py cobra isso de todo arquivo que fala com um modelo)."""
+    if isinstance(pedido, str):
+        return texto_sem_cpf(pedido)
+    if isinstance(pedido, Mapping):
+        return {campo: pedido_sem_cpf(valor) for campo, valor in pedido.items()}
+    return [pedido_sem_cpf(valor) for valor in pedido] if isinstance(pedido, (list, tuple)) else pedido
 
 
 def ponta_do_corte(texto: str) -> str:

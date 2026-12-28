@@ -1,0 +1,627 @@
+# Texto padrão do edital de pregão da Secretaria de Licitação e Contratos.
+# Âncora: pregão eletrônico 028/2026, publicado em 21/12/2026. As seções do registro de preços são do pregão 018/2026, de 16/12/2026.
+
+== disposicoes_preliminares | Disposições preliminares
+1|O Pregão será realizado em sessão pública, por meio da internet, mediante condições de segurança – criptografia e autenticação – em todas as suas fases.
+1|Os trabalhos serão conduzidos pelo(a) Pregoeiro(a) indicado(a) na capa deste Edital e por sua Equipe de Apoio, designados(as) por Portaria da {quem_licita}, mediante a inserção e o monitoramento de dados gerados ou transferidos para o aplicativo da plataforma {plataforma}.
+1|É solicitado que os licitantes observem a lisura, ética e o princípio da moralidade e que mantenham o decoro durante todo o Processo Licitatório, respeitando a dignidade e honradez do(a) pregoeiro(as) e todos(as) da equipe de apoio. Qualquer ameaça, injúria, calúnia, difamação ou outro ato que atente contra essa Comissão será devidamente comunicada aos órgãos competentes para que as medidas legais sejam tomadas.
+
+== objeto | Objeto
+1|O objeto da presente licitação é a escolha da proposta mais vantajosa para {objeto}, conforme as condições, as quantidades e as exigências estabelecidas neste Edital e em seus anexos.
+1?por_item|A licitação será dividida em itens, conforme a tabela constante do Termo de Referência, facultando-se ao licitante a participação em quantos itens forem de seu interesse.
+1?por_lote|A licitação será dividida em lotes, conforme a tabela constante do Termo de Referência, facultando-se ao licitante a participação em quantos lotes forem de seu interesse.
+1?global|A licitação será realizada em grupo único, pelo valor global, e o licitante deve oferecer proposta para todos os itens da tabela constante do Termo de Referência.
+1|O critério de julgamento adotado será o {criterio}, considerado o menor dispêndio para a Administração, nos termos do art. 34 da Lei nº 14.133/2021, e observadas as exigências contidas neste Edital e em seus Anexos quanto às especificações do objeto.
+1|ESPECIFICAÇÕES DO OBJETO
+2|As especificações do objeto encontram-se no Termo de Referência, Anexo I deste Edital.
+1?equipamento_sus|A capacidade instalada para a operação do equipamento, ou o plano de atendimento aos requisitos da operação dele, é a seguinte (art. 44-A, § 1º, da Lei nº 14.133/2021): {capacidade_instalada}.
+
+== conducao_do_certame | Condução do certame
+1|Caberá ao Agente de Contratação, neste processo denominado Pregoeiro, em especial:
+2|Tomar decisões em prol da boa condução da licitação, dar impulso ao procedimento, inclusive por meio de demandas às áreas das unidades de contratações, descentralizadas ou não, para fins de saneamento da fase preparatória, caso necessário;
+2|Acompanhar os trâmites da licitação e promover diligências, se for o caso, para que o calendário de contratação seja cumprido, observado, ainda, o grau de prioridade da contratação; e
+2|Conduzir e coordenar a sessão pública da licitação e promover as seguintes ações:
+a|receber, examinar e decidir as impugnações e os pedidos de esclarecimentos ao edital e aos seus anexos e requisitar subsídios formais aos responsáveis pela elaboração desses documentos, caso necessário;
+a|verificar a conformidade da proposta mais bem classificada com os requisitos estabelecidos no edital;
+a|verificar e julgar as condições de habilitação;
+a|sanear erros ou falhas que não alterem a substância das propostas
+a|encaminhar à Comissão de Contratação, quando for o caso: os documentos de habilitação, caso se verifique a possibilidade de saneamento de erros ou de falhas que não alterem a substância dos documentos e a sua validade jurídica, conforme o disposto no § 1º do art. 64 da Lei Federal nº 14.133, de 2021; e os documentos relativos aos procedimentos auxiliares previstos no art. 78 da Lei Federal nº 14.133, de 2021;
+a|negociar, quando for o caso, condições mais vantajosas com o primeiro colocado;
+a|indicar o vencedor do certame;
+a|conduzir os trabalhos da equipe de apoio; e
+a|encaminhar o processo instruído, após encerradas as fases de julgamento e de habilitação e exauridos os recursos administrativos, à Autoridade Superior para adjudicação e para homologação.
+1|O Pregoeiro e a Comissão de Contratação, no exercício de suas funções, poderão valer-se de pareceres técnicos e/ou jurídicos exarados por servidor/comissão devidamente constituídos, para embasar sua decisão quando do julgamento das fases de habilitação, proposta, bem como demais atos que necessitem de avaliação técnica.
+1|Todas as ações do Pregoeiro e da Comissão de Contratação serão formalizadas via sistema eletrônico.
+1|A legislação estabelece que o responsável pela elaboração do Termo de Referência é a área requisitante, departamento esse capaz de propiciar avaliação do custo pela Administração diante de orçamento detalhado, definição dos métodos, estratégia de suprimento, valor estimado em planilhas de acordo com o preço de mercado, cronograma físico financeiro, se for o caso, critério de aceitação do objeto, deveres do contratado e do contratante, procedimentos de fiscalização e gerenciamento do contrato, prazo de execução e sanções, de forma clara, concisa e objetiva.
+2|Os responsáveis técnicos pela elaboração do Estudo Técnico Preliminar e do Termo de Referência são os servidores que assinam esses documentos.
+1|Conforme Acórdão nº 4848/2010-TCU-Primeira Câmara, não constitui encargo do Pregoeiro realizar pesquisas de preços no mercado e em outros entes públicos, sendo essa atribuição, tendo em vista a complexidade dos diversos objetos licitados, dos setores ou pessoas competentes envolvidos na aquisição do objeto.
+1|Os responsáveis pela cotação e pelo mapa analítico de preços são os servidores que assinam a pesquisa de preços do processo.
+
+== impugnacao_e_esclarecimentos | Esclarecimentos e impugnação ao edital
+1|Até 03 (três) dias úteis antes da data designada para a abertura da sessão pública, qualquer pessoa poderá impugnar este Edital e/ou apresentar pedido de esclarecimento.
+1|A IMPUGNAÇÃO e/ou PEDIDO DE ESCLARECIMENTO deverão ser feitos EXCLUSIVAMENTE por FORMA ELETRÔNICA no sistema https://licitar.digital/.
+1|A resposta à impugnação ou ao pedido de esclarecimento será divulgada na Plataforma Licitar Digital e no Portal da Prefeitura Municipal de Contagem www.contagem.mg.gov.br no prazo de até 3 (três) dias úteis, limitado ao último dia útil anterior à data da abertura do certame.
+1|Acolhida a impugnação, será definida e publicada nova data para a realização do certame.
+1|As impugnações e pedidos de esclarecimentos não suspendem os prazos previstos no certame, salvo quando se amolda ao art. 55, parágrafo 1º, da Lei Federal nº 14.133/2021.
+2|A concessão de efeito suspensivo à impugnação é medida excepcional e deverá ser motivada pelo Pregoeiro, nos autos do processo de licitação.
+1|As respostas aos pedidos de esclarecimentos serão divulgadas pelo sistema e vincularão os participantes e a Administração.
+1|As respostas às impugnações e aos esclarecimentos solicitados, bem como outros avisos de ordem geral, serão cadastradas no sítio https://licitar.digital/, sendo de responsabilidade dos licitantes, seu acompanhamento.
+1|A petição de impugnação apresentada por empresa deve ser firmada por sócio, pessoa designada para a administração da sociedade empresária, ou procurador, e vir acompanhada, conforme o caso, de estatuto ou contrato social e suas posteriores alterações, se houver, do ato de designação do administrador, ou de procuração pública ou particular (instrumento de mandato com poderes para impugnar o Edital).
+1|Decairá do direito de impugnar os termos do edital de licitação perante a Administração o licitante que não o fizer até o terceiro dia útil que anteceder a abertura da sessão, das falhas ou irregularidades que viciariam esse edital, hipótese em que tal comunicação não terá efeito de recurso.
+1|Alegações posteriores relacionadas com o desconhecimento do objeto licitado não serão consideradas para reclamações futuras ou de forma a desobrigar a sua entrega.
+1|Não serão acolhidas as impugnações apresentadas fora do prazo legal.
+
+== condicoes_de_participacao | Condições de participação
+1|Poderão participar deste Pregão interessados cujo ramo de atividade seja compatível com o objeto desta licitação, e que estejam com credenciamento regular na Plataforma Licitar Digital.
+>|participacao
+3?beneficio|A obtenção do benefício a que se refere o item anterior fica limitada às microempresas e às empresas de pequeno porte que, no ano-calendário de realização da licitação, ainda não tenham celebrado contratos com a Administração Pública cujos valores somados extrapolem a receita bruta máxima admitida para fins de enquadramento como empresa de pequeno porte.
+2?exclusivo|Se nenhuma microempresa ou empresa de pequeno porte apresentar proposta válida para o item reservado a elas, será designada nova data para a sessão, na qual o item será destinado à ampla participação.
+1|Será concedido tratamento favorecido para as microempresas e empresas de pequeno porte, para as sociedades cooperativas mencionadas no artigo 34 da Lei nº 11.488/2007, para o microempreendedor individual - MEI, nos limites previstos da Lei Complementar nº 123/2006 e no artigo 4º da Lei nº 14.133/2021.
+2|Nos itens exclusivos para participação de microempresas e empresas de pequeno porte, quando houver, a assinalação do campo “não” impedirá o prosseguimento no certame, para aquele item;
+2|Nos itens em que a participação não for exclusiva para microempresas e empresas de pequeno porte, a assinalação do campo “não” apenas produzirá o efeito de o licitante não ter direito ao tratamento favorecido previsto na Lei Complementar nº 123, de 2006, mesmo que microempresa, empresa de pequeno porte ou sociedade cooperativa.
+1#pre5_3|Não poderão participar desta licitação os interessados:
+2|Proibidos de participar de licitações e celebrar contratos administrativos, na forma da legislação vigente;
+2|Que não atendam às condições deste Edital e seu(s) anexo(s);
+2|Estrangeiros que não tenham representação legal no Brasil com poderes expressos para receber citação e responder administrativa ou judicialmente;
+2|Que se enquadrem nas vedações previstas nos artigos 9º e 14 da Lei nº 14.133/2021;
+2|Que estejam sob falência, concurso de credores, concordata ou em processo de dissolução ou liquidação, exceto aquelas amparadas em certidão emitida pela instância judicial competente afirmando que a interessada está apta econômica e financeiramente a participar de procedimento licitatório.
+2|Organizações da Sociedade Civil de Interesse Público - OSCIP, atuando nessa condição (Acórdão nº 746/2014-TCU- Plenário).
+2|Agente público de órgão ou entidade licitante ou contratante, devendo ser observadas as situações que possam configurar conflito de interesses no exercício ou após o exercício do cargo ou emprego, nos termos da legislação que disciplina a matéria;
+2?!consorcio|Pessoa jurídica em consórcio, pelas razões do Termo de Referência, Anexo I deste Edital.
+1|Como condição para participação no Pregão, a licitante assinalará “sim” ou “não” em campo próprio do sistema eletrônico, relativo às seguintes declarações:
+2|Que cumpre os requisitos estabelecidos no artigo 3° da Lei Complementar nº 123/2006, estando apta a usufruir do tratamento favorecido estabelecido em seus arts. 42 a 49 e que não celebrou contratos com a Administração Pública cujos valores extrapolam a receita bruta máxima admitida para fins de enquadramento como empresa de pequeno porte;
+2|Nos itens exclusivos para participação de microempresas e empresas de pequeno porte, a assinalação do campo “não” impedirá o prosseguimento no certame, para aquele item;
+2|Nos itens em que a participação não for exclusiva para microempresas e empresas de pequeno porte, a assinalação do campo “não” apenas produzirá o efeito de o licitante não ter direito ao tratamento favorecido previsto na Lei Complementar nº 123/2006, mesmo que microempresa, empresa de pequeno porte ou sociedade cooperativa.
+2|Que está ciente e concorda com as condições contidas no Edital e seus anexos;
+2|Que cumpre os requisitos para a habilitação definidos no Edital e que a proposta apresentada está em conformidade com as exigências editalícias;
+2|Que inexistem fatos impeditivos para sua habilitação no certame, ciente da obrigatoriedade de declarar ocorrências posteriores;
+2|Que não emprega menor de 18 anos em trabalho noturno, perigoso ou insalubre e não emprega menor de 16 anos, salvo menor, a partir de 14 anos, na condição de aprendiz, nos termos do artigo 7°, XXXIII, da Constituição Federal de 1988;
+2|Que a proposta foi elaborada de forma independente;
+2|Que não possui, em sua cadeia produtiva, empregados executando trabalho degradante ou forçado, observando o disposto nos incisos III e IV do art. 1º e no inciso III do art. 5º da Constituição Federal;
+2|Que cumpre com a reserva de cargos prevista em lei para pessoa com deficiência ou para reabilitado da Previdência Social e que atendam às regras de acessibilidade previstas na legislação, conforme disposto no art. 93 da Lei nº 8.213/1991.
+1|Poderá ser constatado eventual descumprimento das vedações elencadas no subitem {item:pre5_3} mediante consulta aos meios legais disponíveis, inclusive ao Cadastro Nacional das Empresas Inidôneas e Suspensas – CEIS, no endereço eletrônico www.portaldatransparencia.gov.br/ceis e Cadastro de Fornecedores Impedidos de Licitar e Contratar com a Administração Pública – CADIMP, no endereço https://cadimp.contagem.mg.gov.br/cadimp/cadimpp.
+1|Caberá ao licitante acompanhar as operações no sistema eletrônico durante todo o processo do pregão, desde a publicação até a homologação, ficando responsável pelo ônus decorrente da perda de negócios diante de sua desconexão ou da inobservância de qualquer mensagem emitida pelo sistema ou pelo pregoeiro, bem como da perda do direito de exercer o benefício previsto na Lei Complementar nº 123/2006.
+1|A declaração falsa relativa ao cumprimento de qualquer condição sujeitará o licitante às sanções previstas em lei e neste Edital.
+1?consorcio|Será admitida a participação de empresas em consórcio, observadas as seguintes regras do art. 15 da Lei nº 14.133/2021:
+2?consorcio|O consórcio apresentará o compromisso público ou particular de constituição, com a assinatura de todas as consorciadas, com a indicação da empresa líder, que o representará perante a Administração.
+2?consorcio|Na habilitação técnica, vale a soma dos quantitativos de cada consorciada. Na econômico-financeira, vale a soma dos valores de cada consorciada.
+2?consorcio|Quando o Termo de Referência exigir valor mínimo na habilitação econômico-financeira, o consórcio comprovará esse valor com acréscimo de 10% (dez por cento), salvo o consórcio formado só por microempresas e empresas de pequeno porte.
+2?consorcio|A empresa consorciada não poderá participar da mesma licitação em outro consórcio nem de forma isolada.
+2?consorcio|As consorciadas respondem solidariamente pelos atos praticados em consórcio, na licitação e na execução do contrato.
+2?consorcio|O consórcio vencedor promoverá a sua constituição e o seu registro antes da celebração do contrato, nos termos do compromisso apresentado.
+
+== credenciamento_na_plataforma | Credenciamento na plataforma Licitar Digital
+1|O Pregão é o nível básico do registro cadastral na Plataforma Licitar Digital que permite a participação dos interessados na modalidade licitatória PREGÃO, em sua forma ELETRÔNICA.
+1|O cadastro deverá ser feito na Plataforma Licitar Digital, no sítio https://licitar.digital/;
+1|O credenciamento junto ao provedor do sistema implica a responsabilidade do licitante ou de seu representante legal e a presunção de sua capacidade técnica para realização das transações inerentes a esta licitação.
+1|O licitante responsabilizar-se exclusiva e formalmente pelas transações efetuadas em seu nome, assume como firmes e verdadeiras suas propostas e seus lances, inclusive os atos praticados diretamente ou por seu representante, excluída a responsabilidade do provedor do sistema ou do órgão ou entidade promotora da licitação por eventuais danos decorrentes de uso indevido das credenciais de acesso, ainda que por terceiros.
+1|É de responsabilidade do cadastrado conferir a exatidão dos seus dados cadastrais na PLATAFORMA LICITAR DIGITAL e mantê-los atualizados junto aos órgãos responsáveis pela informação, devendo proceder, imediatamente, à correção ou à alteração dos registros tão logo identifique incorreção ou aqueles se tornem desatualizados.
+2|A não observância do disposto no subitem anterior poderá ensejar desclassificação no momento da habilitação.
+
+== registro_de_precos | Registro de preços | rp
+1|As regras referentes aos órgãos gerenciador e participantes, bem como a eventuais adesões e cancelamento são as que constam da minuta de Ata de Registro de Preços.
+1|A ata poderá ser registrada com mais de um fornecedor ou prestador de serviço, desde que aceitem cotar o objeto em preço igual ao do licitante vencedor, assegurada a preferência de contratação de acordo com a ordem de classificação.
+2|A licitante que não aceitar as condições do subitem anterior manterá sua proposta original para a formação de reserva que dispõe o inciso II do Art. 19. do Decreto Municipal 846/2023.
+2|Após a homologação da licitação ou da contratação direta, deverão ser observadas as seguintes condições para formalização da ata de registro de preços:
+a|serão registrados na ata os preços e os quantitativos do adjudicatário, observado o disposto no inciso IV do art. 16 do Decreto Municipal 846/2023;
+a|será incluído na ata, na forma de anexo, o registro dos licitantes ou fornecedores que aceitarem cotar os bens, obras ou serviços com preços iguais aos do adjudicatário na sequência da classificação da licitação e inclusão daqueles que mantiverem sua proposta original; e,
+a|a ordem de classificação dos licitantes ou fornecedores registrados na ata deverá ser respeitada nas contratações.
+3|O registro dos licitantes que aceitarem cotar o preço do primeiro colocado tem por objetivo a formação de cadastro de reserva no caso de impossibilidade de atendimento pelo primeiro colocado da ata.
+3|Se houver mais de um licitante nesse registro, serão classificados segundo a ordem da última proposta apresentada durante a fase competitiva.
+3|A habilitação dos licitantes que comporão o cadastro de reserva somente será efetuada quando houver necessidade de contratação dos licitantes remanescentes.
+3|O preço registrado com indicação dos licitantes e fornecedores será divulgado no PNCP e no Diário Oficial de Contagem - DOC ficará disponibilizado durante a vigência da ata de registro de preços.
+3|Após a homologação as licitantes serão convocadas para a manifestação para compor o cadastro de reserva e deverá se manifestar no prazo de até 24 horas a partir da convocação pelo(a) Pregoeiro(a).
+1|Os preços registrados poderão ser alterados em decorrência de eventual redução dos preços praticados no mercado ou de fato que eleve o custo dos bens, obras ou serviços registrados, nas seguintes situações:
+a|em caso de força maior, caso fortuito ou fato do príncipe ou em decorrência de fatos imprevisíveis ou previsíveis de consequências incalculáveis, que inviabilizem a execução da ata tal como pactuado, nos termos da alínea "d" do inciso II do caput do art. 124 da Lei Federal nº 14.133, de 2021;
+a|decorrente de criação, alteração ou extinção de quaisquer tributos ou encargos legais ou a superveniência de disposições legais, com comprovada repercussão sobre os preços registrados;
+a|resultante de previsão no edital ou no aviso de contratação direta de cláusula de reajustamento ou repactuação sobre os preços registrados, nos termos da Lei Federal nº 14.133, de 2021.
+1|Quando o preço registrado se tornar superior ao preço praticado no mercado por motivo superveniente, o órgão gerenciador convocará o fornecedor para negociar a redução do preço registrado.
+2#pre7_4_1|O fornecedor que não aceitar reduzir seu preço aos valores praticados pelo mercado será liberado do compromisso assumido, sem aplicação de penalidades administrativas.
+2|Havendo a liberação do fornecedor, nos termos do subitem {item:pre7_4_1}, o gerenciador deverá convocar os fornecedores do cadastro de reserva, na ordem de classificação, para verificar se aceitam reduzir seus preços aos valores de mercado, observado o disposto no § 3º do art. 19 do Decreto Municipal 846/2023.
+2|Não havendo êxito nas negociações, o órgão ou entidade gerenciadora deverá proceder o cancelamento da ata de registro de preços, nos termos do art. 30 do Decreto Municipal 846/2023, adotando as medidas cabíveis para obtenção da contratação mais vantajosa.
+2|Caso haja a redução do preço registrado, o gerenciador deverá comunicar aos órgãos e as entidades que tiverem formalizado contratos, para que avaliem a conveniência e oportunidade de efetuar a alteração contratual, observado o art. 35 do Decreto Municipal 846/2023.
+2|A negociação do preço praticado no mercado, pelo fornecedor, será conduzida pelo(a) o(a) Pregoeiro(a).
+1|No caso do preço de mercado se tornar superior ao preço registrado e o fornecedor não puder cumprir as obrigações contidas na ata, será facultado ao fornecedor requerer ao gerenciador a alteração do preço registrado, mediante comprovação de fato superveniente que supostamente o impossibilite de cumprir o compromisso.
+2#pre7_5_1|Para fins do disposto no caput deste item, deverá o fornecedor encaminhar juntamente com o pedido de alteração, documentação comprobatória ou planilha de custos que demonstre que o preço registrado se tornou inviável frente às condições inicialmente pactuadas.
+2|Caso não seja demonstrada a existência de fato superveniente que torne insubsistente o preço registrado, o pedido será indeferido pelo órgão ou entidade gerenciadora, ficando o fornecedor obrigado a cumprir as obrigações contidas na ata, sob pena de cancelamento do seu registro, nos termos do art. 29 do Decreto Municipal 846/2023, sem prejuízo das sanções previstas na Lei Federal nº 14.133, de 2021, e em outras legislações aplicáveis.
+2|Havendo cancelamento do registro do fornecedor, nos termos do subitem anterior, o gerenciador deverá convocar os fornecedores do cadastro de reserva, na ordem de classificação, para verificar se aceitam manter seus preços registrados, observado o disposto no § 3º do art. 19 do Decreto Municipal 846/2023.
+2|Não havendo êxito nas negociações, o órgão ou entidade gerenciadora deverá proceder o cancelamento da ata de registro de preços, nos termos do art. 30 do Decreto Municipal 846/2023, adotando as medidas cabíveis para obtenção da contratação mais vantajosa.
+2|Na hipótese de comprovação do disposto no caput e subitem {item:pre7_5_1}, o gerenciador procederá a atualização do preço registrado, de acordo com a realidade dos valores praticados pelo mercado.
+2|O órgão gerenciador deverá comunicar aos órgãos e as entidades que tiverem formalizado contratos a efetiva alteração do preço registrado, para que avaliem a necessidade de efetuar a alteração contratual, observado o disposto no art. 35 Decreto Municipal 846/2023.
+1|Fica vedado a participação do órgão ou entidade em mais de uma ata de registro de preços com o mesmo objeto no prazo de validade daquela de que já tiver participado, salvo na ocorrência de ata que tenha registrado quantitativo inferior ao máximo previsto no edital
+1|Fica vedado, no caso de serviços, a contratação por um mesmo órgão ou entidade, de mais de uma empresa para a execução de um mesmo serviço, em uma mesma localidade, para assegurar a responsabilidade contratual e o princípio da padronização, ressalvado o disposto no art. 49 da Lei Federal nº 14.133, de 2021.
+.|VIGÊNCIA
+1|A Ata de Registro de Preços terá vigência de 01(um) ano, podendo ser prorrogada conforme Art. 84 da Lei 14.133/2021 e inciso X do Art. 16 do Decreto Municipal 846/2023, desde que comprovado o preço vantajoso.
+.|NATUREZA DA DESPESA
+1|As despesas ocorrerão em dotações orçamentárias próprias do exercício em que cada contratação for feita, e as despesas para o exercício fiscal subsequente serão alocadas na dotação orçamentária prevista para atendimento dessa finalidade, a ser consignada a CONTRATADA, na Lei Orçamentária Anual.
+1|A dotação orçamentária é indicada antes de cada contratação.
+1|Os preços decorrentes da presente contratação poderão ser reajustados, mediante solicitação da contratada, após o interregno mínimo de 1 (um) ano contado da data-base do orçamento estimado, que é {data_base}, mediante aplicação do Índice Nacional de Preços ao Consumidor Amplo — IPCA, conforme previsto no Decreto Municipal nº 1.936/2020 e no art. 92, § 3º, da Lei Federal nº 14.133/2021.
+1|O reajuste incidirá exclusivamente sobre as obrigações iniciadas e concluídas após a ocorrência da anualidade. Nos reajustes subsequentes ao primeiro, o interregno mínimo de 1 (um) ano será contado a partir dos efeitos financeiros do último reajuste concedido.
+1|O reajuste, por decorrer de critério previamente estabelecido no Termo de Referência, no edital e no instrumento contratual, será formalizado, em regra, por apostilamento, dispensada a celebração de termo aditivo, nos termos do art. 136 da Lei nº 14.133/2021
+1|A quantidade máxima de cada item que poderá ser contratada é a da tabela da capa deste Edital e do Termo de Referência, e ela não obriga a Administração a contratar (arts. 82, inciso I, e 83 da Lei nº 14.133/2021 e art. 16, inciso I, do Decreto Municipal nº 846/2023).
+1|A quantidade mínima a ser cotada é a quantidade total de cada item e, no item com cota, a de cada linha da tabela da capa, e o licitante não poderá oferecer proposta em quantitativo inferior ao máximo previsto neste Edital (art. 82, incisos II e IV, da Lei nº 14.133/2021).
+1?!cota|Não serão admitidos preços diferentes para o mesmo item em razão do local, da forma de acondicionamento, do tamanho do lote ou de outro motivo (art. 82, inciso III, da Lei nº 14.133/2021).
+1?cota|Não serão admitidos preços diferentes para o mesmo item em razão do local, da forma de acondicionamento, do tamanho do lote ou de outro motivo (art. 82, inciso III, da Lei nº 14.133/2021), salvo entre a cota principal e a cota reservada, que têm julgamento próprio, no limite que este Edital fixa.
+1|O registro do fornecedor será cancelado quando ele descumprir as condições da ata, não retirar a nota de empenho ou o instrumento equivalente no prazo, sem justificativa aceita, não aceitar reduzir o preço que ficar acima do praticado no mercado ou sofrer sanção que impeça a contratação (arts. 29 e 30 do Decreto Municipal nº 846/2023).
+1|O descumprimento da ata de registro de preços sujeita o fornecedor às sanções da seção {secao:sancoes} deste Edital (art. 16, inciso XI, do Decreto Municipal nº 846/2023).
+1|Para os órgãos e as entidades não participantes que aderirem à ata, as quantidades respeitam os limites da minuta: até cinquenta por cento dos quantitativos de cada item por órgão e, na totalidade, até o dobro do quantitativo de cada item registrado (art. 86, §§ 4º e 5º, da Lei nº 14.133/2021 e art. 16, inciso XII, do Decreto Municipal nº 846/2023).
+1?!por_item|No julgamento por grupo de itens, o preço unitário de cada item não poderá passar do preço unitário estimado para ele na capa deste Edital, e este é o critério de aceitabilidade dos preços unitários (art. 82, § 1º, da Lei nº 14.133/2021 e art. 10 do Decreto Municipal nº 846/2023).
+
+== recursos_orcamentarios | Recursos orçamentários e orçamento estimado
+1|As despesas decorrentes da contratação correrão à conta das dotações do orçamento do Município de Contagem, conforme a Lei Orçamentária Anual.
+1?!rp|A contratação será atendida pela seguinte dotação orçamentária, consignada na Lei Orçamentária Anual vigente: {dotacao}.
+1?rp|No registro de preços, a dotação orçamentária é indicada antes de cada contratação.
+2|O orçamento estimado da presente contratação não será de caráter sigiloso, com valor total de {valor_total}.
+2?fala_em_sigilo|O Termo de Referência fala em restringir a pesquisa de preços. Vale esta cláusula: o orçamento estimado é público.
+2|O detalhamento dos valores pode ser verificado conforme tabela constante no termo de Referência
+1?!rp|A dotação relativa aos exercícios financeiros subsequentes será indicada após a aprovação da Lei Orçamentária respectiva e a liberação dos créditos correspondentes, mediante apostilamento (arts. 105 e 136, inciso IV, da Lei nº 14.133/2021).
+
+== apresentacao_da_proposta | Apresentação da proposta e dos documentos de habilitação
+1|Os licitantes encaminharão, exclusivamente por meio do sistema eletrônico, proposta com a descrição do objeto ofertado e o preço, até a data e o horário estabelecidos para abertura da sessão pública, quando, então, encerrar-se-á automaticamente a etapa de envio dessa documentação.
+1|O envio da proposta e os documentos de habilitação exigidos neste Edital, ocorrerá por meio de chave de acesso e senha.
+1|As Microempresas e Empresas de Pequeno Porte deverão encaminhar a documentação de habilitação, ainda que haja alguma restrição de regularidade fiscal e trabalhista, nos termos do art. 43, § 1º da LC nº 123/2006.
+1|Incumbirá ao licitante acompanhar as operações no sistema eletrônico durante a sessão pública do Pregão, ficando responsável pelo ônus decorrente da perda de negócios, diante da inobservância de quaisquer mensagens emitidas pelo sistema ou de sua desconexão.
+1|Até a abertura da sessão pública, os licitantes poderão retirar ou substituir a proposta e os documentos de habilitação anteriormente inseridos no sistema;
+1|Não será estabelecida, nesta etapa do certame, ordem de classificação entre as propostas apresentadas, o que somente ocorrerá após a realização dos procedimentos de negociação e julgamento da proposta.
+1|Os documentos que compõem a proposta e a habilitação do licitante melhor classificado somente serão disponibilizados para avaliação do Pregão e para acesso público após o encerramento do envio de lances.
+.|DO ARQUIVO DA PROPOSTA INICIAL
+1#pre8_8|O arquivo da Proposta Comercial Inicial, conforme o modelo do Anexo II deste Edital, com o {preco_da_proposta}, poderá ser anexado no campo próprio do sistema eletrônico, até a data e o horário marcados para a abertura das propostas.
+.|DO PREENCHIMENTO DA PROPOSTA NO SISTEMA
+1|O licitante enviará sua proposta mediante o preenchimento, no sistema eletrônico, dos seguintes campos:
+2|Valor unitário e total para cada item ou lote de itens, em moeda corrente nacional;
+2|Marca de cada item ofertado;
+2|Fabricante de cada item ofertado;
+2|Descrição detalhada do objeto, contendo as informações similares à especificação do Termo de Referência: indicando, no que for aplicável, o modelo, prazo de validade ou de garantia, número do registro ou inscrição do bem no órgão competente, quando for o caso;
+1#pre8_10|É VEDADA A IDENTIFICAÇÃO DO LICITANTE ANTES DO TÉRMINO DA ETAPA DE LANCES POR QUALQUER MEIO, SOB PENA DE DESCLASSIFICAÇÃO POR QUEBRA DE SIGILO.
+2|Nos campos a serem preenchidos no sistema NÃO PODERÁ conter nenhuma identificação da licitante proponente (tais como nome, CNPJ, site da empresa, telefone, e-mail etc.). É VEDADA A IDENTIFICAÇÃO DO LICITANTE ANTES DO TÉRMINO DA ETAPA DE LANCES POR QUALQUER MEIO, SOB PENA DE DESCLASSIFICAÇÃO POR QUEBRA DE SIGILO.
+2|CASO O OBJETO SEJA DE PRODUÇÃO PRÓPRIA, PARA NÃO HAVER INDICAÇÃO DA EMPRESA E CONSEQUENTE DESCLASSIFICAÇÃO, O LICITANTE DEVERÁ PREENCHER COM “MARCA PRÓPRIA”.
+1|A identificação da licitante no arquivo da proposta inicial conforme modelo do Anexo II deste Edital mencionada no item {item:pre8_8} é obrigatória e não viola a disposição contida no item {item:pre8_10}.
+1|Todas as especificações do objeto contidas na proposta vinculam a Contratada.
+1|Nos valores propostos estarão inclusos todos os custos operacionais, encargos previdenciários, trabalhistas, tributários, comerciais e quaisquer outros que incidam direta ou indiretamente no fornecimento dos bens ou serviços.
+1|Os preços ofertados, tanto na proposta inicial, quanto na etapa de lances, serão de exclusiva responsabilidade do licitante, não lhe assistindo o direito de pleitear qualquer alteração, sob alegação de erro, omissão ou qualquer outro pretexto.
+1|O prazo de validade da proposta não será inferior a 90 (noventa) dias, a contar da data da assinatura;
+1|Os licitantes devem respeitar os preços máximos estabelecidos nas normas de regência de contratações públicas, quando participarem de licitações públicas;
+.|DA PROPOSTA FINAL AJUSTADA AO VALOR ARREMATADO
+1|A proposta final do licitante declarado vencedor deverá ser encaminhada no prazo de 04 (quatro) HORAS a contar da solicitação do Pregoeiro no sistema eletrônico.
+1|A proposta final deverá ser documentada nos autos e será levada em consideração no decorrer da execução do contrato e aplicação de eventual sanção à Contratada, se for o caso.
+1|A oferta deverá ser firme e precisa, limitada, rigorosamente, ao objeto deste Edital, sem conter alternativas de preço ou de qualquer outra condição que induza o julgamento a mais de um resultado, sob pena de desclassificação.
+1|A proposta deverá obedecer aos termos deste Edital e seus Anexos, não sendo considerada aquela que não corresponda às especificações ali contidas ou que estabeleça vínculo à proposta de outro licitante.
+1|As propostas que contenham a descrição do objeto, o valor e os documentos complementares estarão disponíveis na internet, após a homologação.
+1|A Proposta Comercial, ajustada ao preço final, poderá ser apresentada conforme Modelo do Anexo II, ou em modelo próprio, desde que contenha todas as informações ali previstas, com identificação da empresa proponente, número do CNPJ, endereço, números de telefone e fac-símile, e-mail e assinatura do seu representante legal ou procurador, devidamente identificado e qualificado, sem emendas, borrões, rasuras, ressalvas, entrelinhas ou omissões, salvo se, inequivocamente, tais falhas não acarretarem lesões ao direito dos demais licitantes, prejuízo à administração ou não impedirem a exata compreensão de seu conteúdo.
+2|Deverá conter ainda declaração de que a proposta econômica compreende a integralidade dos custos para atendimento dos direitos trabalhistas assegurados na Constituição Federal, nas leis trabalhistas, nas normas infralegais, nas convenções coletivas de trabalho e nos termos de ajustamento de conduta vigentes na data de entrega das propostas, sob pena de desclassificação em caso de ausência da declaração.
+1|A proposta de preços ajustada deverá conter, ainda:
+a|Modalidade e número da licitação;
+a?material|Especificação do objeto licitado, conforme este edital e anexos, sendo obrigatório constar nome do fabricante, marca e modelo do produto ofertado, se houver;
+a?!material|Descrição do serviço ofertado, conforme este Edital e seus anexos;
+a|Conter a indicação do banco, número da conta e agência do licitante vencedor, para fins de pagamento.
+a|No caso em que a marca possuir mais de um modelo, o licitante deverá informá-lo.
+a|Valor global do lote, discriminando o valor unitário e total do(s) item(ns) que o compõe, se for o caso;
+a|Valor global do item, discriminando o valor unitário e total do item, se for o caso;
+a|Os preços devem ser expressos em moeda corrente nacional, o valor unitário em algarismos e o valor global em algarismos e por extenso.
+a|Quando a divisão do valor total/global pela quantidade licitada resultar em valor com mais de 2 (duas) casas decimais, o valor unitário deverá ser adequado ao limite de duas casas decimais. O valor global de cada item/lote obtido após a adequação deverá ser igual ou inferior ao valor arrematado.
+a|Ocorrendo divergência entre os preços unitários e o preço global, prevalecerão os primeiros, observando as regras do item anterior.
+a|Declaração de validade da proposta de 90(noventa) dias, contados da assinatura;
+a|Documentos complementares, quando for o caso, previstos nos anexos deste Edital.
+1|Quando necessário, o Pregoeiro poderá estabelecer prazo para que o licitante demonstre a exequibilidade de seus preços por meio de documentos.
+1#pre8_25|No caso de desclassificação da proposta de menor preço ou inabilitação do licitante, o Pregoeiro examinará a proposta ou lance subsequente, verificando a sua aceitabilidade e habilitação do licitante, na ordem de classificação e, assim, sucessivamente, até a apuração de uma proposta ou lance que atenda às exigências deste Edital. Também neste caso poderá o Pregoeiro negociar com a licitante para a obtenção de melhor preço.
+1|O Pregoeiro, também, poderá negociar o preço com o licitante, para que sejam obtidas melhores condições para o Município.
+
+== abertura_da_sessao_e_lances | Abertura da sessão, classificação das propostas e lances
+1|A abertura da presente licitação dar-se-á em sessão pública, por meio de sistema eletrônico, na data, horário e local indicados neste Edital.
+2|A critério do pregoeiro, a disputa dos itens poderá ocorrer de forma simultânea.
+2|Informações relativas aos dados para acesso e encaminhamento da proposta, devem ser feitas na página inicial do site https://licitar.digital/.
+1|O Pregoeiro verificará as propostas apresentadas, desclassificando, desde logo, aquelas que não estejam em conformidade com os requisitos estabelecidos neste Edital, contenham vícios insanáveis ou não apresentem as especificações técnicas exigidas no Termo de Referência, conforme art. 59 da Lei nº 14.133/2021.
+2|Também será desclassificada a proposta que identifique o licitante conforme disposto no item {item:pre8_10} deste edital.
+2|A desclassificação será sempre fundamentada e registrada no sistema, com acompanhamento em tempo real por todos os participantes.
+2|A não desclassificação da proposta não impede o seu julgamento definitivo em sentido contrário, levado a efeito na fase de aceitação.
+1|O sistema ordenará automaticamente as propostas classificadas, sendo que somente estas participarão da fase de lances.
+1|O sistema disponibilizará campo próprio para troca de mensagens entre o Pregoeiro e os licitantes.
+1|Aberta a etapa competitiva, os representantes dos licitantes deverão estar conectados ao sistema para participar da etapa de lances, exclusivamente pelo meio eletrônico, observado o horário de duração e as regras estabelecidas neste edital.
+2|Iniciada a etapa competitiva, os licitantes deverão encaminhar lances exclusivamente por meio do sistema eletrônico, sendo imediatamente informados do seu recebimento e do valor consignado no registro.
+3|O lance deverá ser ofertado de acordo com o tipo de licitação indicada no preâmbulo deste Edital.
+1|Os licitantes poderão oferecer lances sucessivos, observando o horário fixado para abertura da sessão e as regras estabelecidas no Edital.
+1|O licitante somente poderá oferecer lance de valor inferior ao último por ele ofertado e registrado pelo sistema.
+1|O intervalo mínimo de diferença entre os lances, que incidirá tanto em relação aos lances intermediários quanto em relação à proposta que cobrir a melhor oferta, será de {intervalo}.
+1|Será adotado para o envio de lances na licitação o modo de disputa aberto, em que os licitantes apresentarão lances públicos e sucessivos, com prorrogações.
+1|A etapa de lances da sessão pública terá duração de dez minutos e, após isso, será prorrogada automaticamente pelo sistema quando houver lance ofertado nos últimos dois minutos do período de duração da sessão pública.
+1|A prorrogação automática da etapa de lances, de que trata o item anterior, será de dois minutos e ocorrerá sucessivamente sempre que houver lances enviados neste período de prorrogação, inclusive no caso de lances intermediários.
+1|Não havendo novos lances na forma estabelecida nos itens anteriores, a sessão pública encerrar-se-á automaticamente.
+1#pre9_13|Definida a melhor proposta, se a diferença em relação à proposta classificada em segundo lugar for de pelo menos 5% (cinco por cento), o agente de contratação ou a comissão de contratação, quando o substituir, auxiliado pela equipe de apoio, poderá admitir o reinício da disputa aberta, nos termos estabelecidos no edital de licitação, para a definição das demais colocações.
+2#pre9_13_1|Após o reinício previsto no item {item:pre9_13}, os licitantes serão convocados para apresentar lances intermediários.
+2|Encerrada a etapa de que trata o subitem {item:pre9_13_1}, o sistema ordenará e divulgará os lances conforme critério de menor valor.
+1|Em caso de falha no sistema, os lances em desacordo com os subitens anteriores deverão ser desconsiderados pelo Pregoeiro.
+1|Não serão aceitos dois ou mais lances de mesmo valor, prevalecendo aquele que for recebido e registrado primeiro.
+1|Durante o transcurso da sessão pública, os licitantes serão informados, em tempo real, do valor do menor lance registrado, vedada a identificação do licitante.
+1|No caso de desconexão com o Pregoeiro, no decorrer da etapa competitiva do Pregão, o sistema eletrônico poderá permanecer acessível aos licitantes para a recepção dos lances.
+1|Quando a desconexão do sistema eletrônico para o Pregoeiro persistir por tempo superior a dez minutos, a sessão pública será suspensa e terá reinício somente após comunicação expressa do pregoeiro aos participantes do certame, publicada no https://licitar.digital/, quando serão divulgadas data e hora para a sua reabertura. E será reiniciada somente após decorridas vinte e quatro horas da comunicação do fato pelo Pregoeiro aos participantes, no sítio eletrônico utilizado para divulgação.
+1|Caso o licitante não apresente lances, concorrerá com o valor de sua proposta.
+1|Em relação a itens não exclusivos para participação de microempresas e empresas de pequeno porte, uma vez encerrada a etapa de lances, será efetivada a verificação automática, junto à Receita Federal, do porte da entidade empresarial. O sistema identifica em coluna própria as microempresas e empresas de pequeno porte participantes, procedendo à comparação com os valores da primeira colocada, se esta for empresa de maior porte, assim como das demais classificadas, para o fim de aplicar-se o disposto nos arts. 44 e 45 da LC nº 123/2006, regulamentada pelo Decreto nº 8.538/2015.
+1|Nessas condições, as propostas de microempresas e empresas de pequeno porte que se encontrarem na faixa de até 5% (cinco por cento) acima da melhor proposta ou melhor lance serão consideradas empatadas com a primeira colocada.
+1|A melhor classificada nos termos do item anterior terá o direito de encaminhar uma última oferta para desempate, obrigatoriamente em valor inferior ao da primeira colocada, no prazo de 5 (cinco) minutos controlados pelo sistema, contados após a comunicação automática para tanto.
+1|Caso a microempresa ou a empresa de pequeno porte melhor classificada desista ou não se manifeste no prazo estabelecido, serão convocadas as demais licitantes microempresa e empresa de pequeno porte que se encontrem naquele intervalo de 5% (cinco por cento), na ordem de classificação, para o exercício do mesmo direito, no prazo estabelecido no subitem anterior.
+1|No caso de equivalência dos valores apresentados pelas microempresas e empresas de pequeno porte que se encontrem nos intervalos estabelecidos nos subitens anteriores, será realizado sorteio entre elas para que se identifique aquela que primeiro poderá apresentar melhor oferta.
+1|Quando houver propostas beneficiadas com as margens de preferência em relação ao produto estrangeiro, o critério de desempate será aplicado exclusivamente entre as propostas que fizerem jus às margens de preferência, conforme regulamento.
+1|A ordem de apresentação pelos licitantes é utilizada como um dos critérios de classificação, de maneira que só poderá haver empate entre propostas iguais (não seguidas de lances), ou entre lances finais da fase fechada do modo de disputa aberto e fechado.
+1|Em caso de empate entre duas ou mais propostas, serão utilizados os seguintes critérios de desempate, nesta ordem:
+2|disputa final, hipótese em que os licitantes empatados poderão apresentar nova proposta em ato contínuo à classificação;
+2|avaliação do desempenho contratual prévio dos licitantes;
+2|desenvolvimento pelo licitante de ações de equidade entre homens e mulheres no ambiente de trabalho, conforme regulamento;
+2|desenvolvimento pelo licitante de programa de integridade, conforme orientações dos órgãos de controle;
+1|Persistindo o empate, será assegurada preferência, sucessivamente, aos bens e serviços produzidos ou prestados por:
+2|empresas estabelecidas no território do Estado ou do Distrito Federal do órgão ou entidade da Administração Pública estadual ou distrital licitante ou, no caso de licitação realizada por órgão ou entidade de Município, no território do Estado em que este se localize;
+2|empresas brasileiras;
+2|empresas que invistam em pesquisa e no desenvolvimento de tecnologia no País;
+2|empresas que comprovem a prática de mitigação, nos termos da Lei nº 12.187/2009;
+2|sorteio (Acórdão 723/2024-TCU-Plenário).
+1|Caso o lance vencedor esteja acima do valor estimado no processo, o(a) Pregoeiro(a) deverá solicitar contraproposta formal à Licitante, visando reduzir o valor arrematado.
+1|Encerrada a etapa de envio de lances da sessão pública, o Pregoeiro poderá encaminhar, pelo sistema eletrônico, contraproposta ao licitante que tenha apresentado o melhor preço, para que seja obtida melhor proposta, vedada a negociação em condições diferentes das previstas neste Edital.
+2|A negociação será realizada por meio do sistema, podendo ser acompanhada pelos demais licitantes.
+2|O Pregoeiro solicitará ao licitante melhor classificado que, no prazo de 4 (quatro) horas, envie a proposta adequada ao último lance ofertado após a negociação realizada, acompanhada, se for o caso, dos documentos complementares, quando necessários à confirmação daqueles exigidos neste Edital e já apresentados.
+1|Nos casos em que a proposta ou o lance de menor valor, não for aceitável ou se a licitante desatender às exigências de habilitação, o(a) Pregoeiro(a) examinará a proposta ou o lance subsequente, verificando sua aceitabilidade e procedendo a sua habilitação, na ordem de classificação, e assim sucessivamente, até a apuração de um lance que atenda ao Edital. Também neste caso poderá o Pregoeiro negociar com a licitante para a obtenção de melhor preço.
+1|Após a negociação do preço, o Pregoeiro iniciará a fase de aceitação e julgamento da proposta.
+
+== aceitabilidade_da_proposta_vencedora | Aceitabilidade da proposta vencedora
+1|Encerrada a etapa de negociação, o Pregoeiro examinará a proposta classificada em primeiro lugar quanto à adequação ao objeto e à compatibilidade do preço em relação ao máximo estipulado para contratação neste Edital e em seus anexos.
+1|Será desclassificada a proposta que contiver vício insanável; que não obedecer às especificações técnicas pormenorizadas no edital ou apresentarem desconformidade com exigências do ato convocatório.
+1|Será desclassificada a proposta ou o lance vencedor, que apresentar preço final superior ao preço máximo fixado (Acórdão nº 1455/2018 -TCU - Plenário), ou que apresentar preço manifestamente inexequível.
+2|Considera-se inexequível a proposta que apresente preços global ou unitários simbólicos, irrisórios ou de valor zero, incompatíveis com os preços dos insumos e salários de mercado, acrescidos dos respectivos encargos, ainda que o ato convocatório da licitação não tenha estabelecido limites mínimos, exceto quando se referirem a materiais e instalações de propriedade do próprio licitante, para os quais ele renuncie a parcela ou à totalidade da remuneração.
+3|A inexequibilidade, na hipótese de que trata o subitem anterior, só será considerada após diligência do agente de contratação ou da comissão de contratação, quando o substituir, que comprove:
+a|Que o custo do licitante ultrapassa o valor da proposta; e,
+a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
+1|Qualquer interessado poderá requerer que se realizem diligências para aferir a exequibilidade e a legalidade das propostas, devendo apresentar as provas ou os indícios que fundamentam a suspeita;
+1|Se houver indícios de inexequibilidade da proposta de preço, ou em caso da necessidade de esclarecimentos complementares, poderão ser efetuadas diligências para que a licitante comprove a exequibilidade da proposta.
+1|Na hipótese de necessidade de suspensão da sessão pública para a realização de diligências, com vistas ao saneamento das propostas, a sessão pública somente poderá ser reiniciada mediante aviso prévio no sistema com, no mínimo, 24 (vinte e quatro horas) de antecedência, e a ocorrência será registrada em ata;
+1|O Pregoeiro poderá convocar o licitante para enviar documento digital complementar, por meio de funcionalidade disponível no sistema, no prazo de 2(duas) horas, sob pena de não aceitação da proposta.
+2|O prazo estabelecido poderá ser prorrogado pelo Pregoeiro por solicitação escrita e justificada do licitante, formulada antes de findo o prazo, e formalmente aceita pelo Pregoeiro.
+2?material|Dentre os documentos passíveis de solicitação pelo Pregoeiro, destacam-se os que contenham as características do material ofertado, tais como marca, modelo, tipo, fabricante e procedência, além de outras informações pertinentes, a exemplo de catálogos, folhetos ou propostas, encaminhados por meio eletrônico, ou, se for o caso, por outro meio e prazo indicados pelo Pregoeiro sem prejuízo do seu ulterior envio pelo sistema eletrônico, sob pena de não aceitação da proposta.
+1|Se a proposta ou lance vencedor for desclassificado, o Pregoeiro examinará a proposta ou lance subsequente, e, assim sucessivamente, na ordem de classificação.
+1|Havendo necessidade, o Pregoeiro suspenderá a sessão, informando no “chat” a nova data e horário para a sua continuidade.
+1|O Pregoeiro poderá encaminhar, por meio do sistema eletrônico, contraproposta ao licitante que apresentou o lance mais vantajoso, com o fim de negociar a obtenção de melhor preço, vedada a negociação em condições diversas das previstas neste Edital.
+2|Também nas hipóteses em que o Pregoeiro não aceitar a proposta e passar à subsequente, poderá negociar com o licitante para que seja obtido preço melhor.
+2|A negociação será realizada por meio do sistema, podendo ser acompanhada pelos demais licitantes.
+1|Nos itens não exclusivos para a participação de microempresas e empresas de pequeno porte, sempre que a proposta não for aceita, e antes de o Pregoeiro passar à subsequente, haverá nova verificação, pelo sistema, da eventual ocorrência do empate ficto, previsto nos artigos 44 e 45 da LC nº 123/ 2006, seguindo-se a disciplina antes estabelecida, se for o caso.
+1|O critério de julgamento será o de MENOR VALOR TOTAL DO ITEM, desde que observadas as especificações e demais condições estabelecidas neste Edital e seus anexos.
+1|Quaisquer erros de soma e/ou multiplicação apurados na proposta comercial serão corrigidos pela Equipe de Apoio.
+2|Serão corrigidos os valores dos preços unitários ou do preço total do lote, conforme a divergência apurada, de forma a prevalecer, sempre, o valor total menor ou igual ao valor do lance ofertado na sessão do pregão ou o valor negociado com o Pregoeiro, após diligência e mediante expressa anuência do licitante.
+1|O Pregoeiro poderá, no julgamento das propostas, desconsiderar evidentes falhas formais sanáveis e que não afetem o seu conteúdo.
+1|O orçamento estimado da presente contratação não será de caráter sigiloso, com valor total de {valor_total}.
+2|O detalhamento dos valores pode ser verificado conforme tabela constante no termo de Referência.
+2|Os preços propostos deverão ser inferiores ou iguais ao valor estimado.
+1?cota|Não havendo vencedor para a cota reservada, esta poderá ser adjudicada ao vencedor da cota principal ou, diante de sua recusa, aos licitantes remanescentes, desde que pratiquem o preço unitário do vencedor da cota principal.
+2?cota|Não havendo vencedor para a cota principal esta poderá ser adjudicada ao vencedor da cota reservada, ou, diante de sua recusa, aos licitantes remanescentes, desde que pratiquem o preço unitário do vencedor da cota reservada.
+2?cota|Se a mesma empresa vencer a cota reservada e a cota principal, a contratação deverá ocorrer pelo menor preço unitário apresentado, sob pena de desclassificação do licitante no lote em que ofertar o maior preço unitário.
+2?cota|Havendo vencedores distintos para as cotas principal e reservada, o percentual de diferença entre os preços ofertados não poderá ser superior a 10% (dez por cento) em relação ao menor preço, sob pena de desclassificação da proposta de maior valor.
+1|Encerrada a análise quanto à aceitação da proposta, o Pregoeiro verificará a habilitação do licitante, observado o disposto neste Edital.
+1?amostra|O licitante provisoriamente vencedor {tipo_da_prova}, {amostra}, nas condições e pelos critérios objetivos do Termo de Referência, Anexo I deste Edital, que diz quem fará a análise. A reprovação ou a falta da amostra desclassifica a proposta, e o seguinte na ordem de classificação é convocado (arts. 17, § 3º, 41, inciso II, e 42, § 3º, da Lei nº 14.133/2021 e art. 30, § 1º, do Decreto Municipal nº 973/2023).
+1?tem.documentos_da_proposta|Com a proposta, o licitante enviará também o que o Termo de Referência pede:
+>|documentos_da_proposta
+1?planilha|A planilha com os quantitativos e os custos unitários, e com o detalhamento das bonificações e despesas indiretas (BDI) e dos encargos sociais, será enviada pelo sistema com os valores readequados à proposta vencedora (art. 32 do Decreto Municipal nº 973/2023).
+
+== habilitacao | Habilitação
+1|COMO CONDIÇÃO PRÉVIA AO EXAME DA DOCUMENTAÇÃO DE HABILITAÇÃO DO LICITANTE DETENTOR DA PROPOSTA CLASSIFICADA EM PRIMEIRO LUGAR, O PREGOEIRO VERIFICARÁ O EVENTUAL DESCUMPRIMENTO DAS CONDIÇÕES DE PARTICIPAÇÃO, ESPECIALMENTE QUANTO À EXISTÊNCIA DE SANÇÃO QUE IMPEÇA A PARTICIPAÇÃO NO CERTAME OU A FUTURA CONTRATAÇÃO, MEDIANTE A CONSULTA AOS DOCUMENTOS INSERIDOS NA PLATAFORMA LICITAR DIGITAL, E AINDA NOS SEGUINTES CADASTROS:
+2#certidao_cgu|Certidão negativa correcional (CGU-PJ, CEIS, CNEP e CEPIM) (https://certidoes.cgu.gov.br/);
+2#certidao_cnj|Cadastro Nacional de Condenações Cíveis por Atos de Improbidade Administrativa, mantido pelo Conselho Nacional de Justiça (www.cnj.jus.br/improbidade_adm/consultar_requerido.php);
+2#certidao_tcu|Lista de Inidôneos, mantida pelo Tribunal de Contas da União – TCU (https://contas.tcu.gov.br/ords/f?p=1660:3:0);
+2|Cadastro Municipal de Impedidos de Licitar e Contratar com a Administração Pública - CADIMP, no endereço https://cadimp.contagem.mg.gov.br/cadimp/cadimpp;
+2|Para a consulta de fornecedores pessoa jurídica poderá haver a substituição das consultas dos itens {item:certidao_cgu}, {item:certidao_cnj} e {item:certidao_tcu} pela Consulta Consolidada de Pessoa Jurídica do TCU (https://certidoes-apf.apps.tcu.gov.br/).
+2|A consulta aos cadastros será realizada em nome da empresa licitante e também de seu sócio majoritário, por força do artigo 12 da Lei n° 8.429/1992, que prevê, dentre as sanções impostas ao responsável pela prática de ato de improbidade administrativa, a proibição de contratar com o Poder Público, inclusive por intermédio de pessoa jurídica da qual seja sócio majoritário.
+3|Caso conste na Consulta de Situação do Fornecedor a existência de Ocorrências Impeditivas Indiretas, o gestor diligência para verificar se houve fraude por parte das empresas apontadas no Relatório de Ocorrências Impeditivas Indiretas.
+3|A tentativa de burla será verificada por meio dos vínculos societários, linhas de fornecimento similares, dentre outros.
+3|O licitante será convocado para manifestação previamente à sua desclassificação.
+2|Constatada a existência de sanção, o Pregoeiro reputará o licitante inabilitado, por falta de condição de participação.
+2|No caso de inabilitação, haverá nova verificação, pelo sistema, da eventual ocorrência do empate ficto, previsto nos arts. 44 e 45 da Lei Complementar nº 123/ 2006, seguindo-se a disciplina antes estabelecida para aceitação da proposta subsequente.
+1|Caso atendidas as condições de participação, a habilitação dos licitantes será verificada por meio da PLATAFORMA LICITAR DIGITAL, em relação à habilitação jurídica, à regularidade fiscal e trabalhista, à qualificação econômico-financeira e à habilitação técnica.
+2|É dever do licitante atualizar previamente as comprovações constantes da PLATAFORMA LICITAR DIGITAL, para que estejam vigentes na data da abertura da sessão pública, ou encaminhar, em conjunto com a apresentação da proposta, a respectiva documentação atualizada.
+3|Será exigido os documentos de habilitação somente do licitante vencedor.
+2|O descumprimento do subitem acima implicará a inabilitação do licitante, exceto se a consulta aos sítios eletrônicos oficiais emissores de certidões feita pelo Pregoeiro lograr êxito em encontrar a(s) certidão(ões) válida(s).
+1|Os documentos exigidos para a habilitação serão enviados por meio do sistema em formato digital no prazo de 4 (quatro) horas, prorrogável por igual período, contado da solicitação do pregoeiro.
+2|Havendo a necessidade de envio de documentos de habilitação complementares, necessários à confirmação daqueles exigidos neste Edital e já apresentados, o licitante será convocado a encaminhá-los, em formato digital, via sistema, no prazo de 2 (duas) horas sob pena de inabilitação.
+1|Somente haverá a necessidade de comprovação do preenchimento de requisitos mediante apresentação dos documentos originais não-digitais quando houver dúvida em relação à integridade do documento digital.
+1|Não serão aceitos documentos de habilitação com indicação de CNPJ/CPF diferentes, salvo aqueles legalmente permitidos.
+1|Se o licitante for a matriz, todos os documentos deverão estar em nome da matriz, e se o licitante for a filial, todos os documentos deverão estar em nome da filial, exceto aqueles documentos que, pela própria natureza, comprovadamente, forem emitidos somente em nome da matriz.
+2|Serão aceitos registros de CNPJ de licitante matriz e filial com diferenças de números de documentos pertinentes ao CND e ao CRF/FGTS, quando for comprovada a centralização do recolhimento dessas contribuições.
+1|Os licitantes deverão encaminhar, nos termos deste Edital, a documentação relacionada nos itens a seguir, para fins de habilitação:
+1|Habilitação jurídica:
+2|Registro comercial se tratar de firma individual;
+2|Ato constitutivo, estatuto ou contrato social em vigor, devidamente arquivados, tratando-se de sociedade comercial, e no caso de sociedade por ações, acompanhados de documento da eleição de seus administradores.
+2|Inscrição no ato constitutivo, no caso de sociedade civil, acompanhada de prova de eleição da diretoria em exercício;
+2|Decreto de autorização, em se tratando de empresa ou sociedade estrangeira em funcionamento no País, e ato de registro ou autorização para funcionamento expedido pelo órgão competente, quando a atividade assim o exigir;
+2|Documento oficial de Identificação do Representante legal da empresa;
+2|Para todos os efeitos, considera-se como ato constitutivo, estatuto ou contrato social em vigor, o documento de constituição da empresa, acompanhado da(s) última(s) alteração(ões) referente(s) à natureza da atividade comercial e à administração da empresa, ou a última alteração consolidada.
+2|Os documentos acima deverão estar acompanhados de todas as alterações ou da consolidação respectiva.
+2|Documento oficial de Identificação do Representante legal da empresa
+1|Regularidade fiscal, social e trabalhista:
+2|Prova de inscrição no Cadastro Nacional de Pessoas Jurídicas ou no Cadastro de Pessoas Físicas, conforme o caso;
+2|Prova de regularidade fiscal perante a Fazenda Nacional, mediante apresentação de certidão expedida conjuntamente pela Secretaria da Receita Federal do Brasil (RFB) e pela Procuradoria-Geral da Fazenda Nacional (PGFN), referente a todos os créditos tributários federais e à Dívida Ativa da União (DAU) por elas administrados, inclusive aqueles relativos à Seguridade Social, nos termos da Portaria Conjunta nº 1.751, de 02/10/2014, do Secretário da Receita Federal do Brasil e da Procuradora-Geral da Fazenda Nacional.
+2|Prova de regularidade com o Fundo de Garantia do Tempo de Serviço (FGTS);
+2|Prova de regularidade para com a Fazenda Estadual do domicílio ou sede do licitante, mediante apresentação de certidão emitida pela Secretaria competente do Estado.
+2|Prova de inexistência de débitos inadimplidos perante a Justiça do Trabalho, mediante a apresentação de certidão negativa ou positiva com efeito de negativa, nos termos do Título VII-A da Consolidação das Leis do Trabalho, aprovada pelo Decreto-Lei nº 5.452, de 1º de maio de 1943;
+2|Prova de inscrição no cadastro de contribuintes estadual e/ou municipal, relativo ao domicílio ou sede do fornecedor, pertinente ao seu ramo de atividade e compatível com o objeto contratual;
+2|Prova de regularidade com a Fazenda Estadual e/ou Municipal do domicílio ou sede do fornecedor, relativa à atividade em cujo exercício contrata ou concorre;
+2|caso o fornecedor seja considerado isento dos tributos estaduais ou municipais relacionados ao objeto contratual, deverá comprovar tal condição mediante a apresentação de declaração da Fazenda respectiva do seu domicílio ou sede, ou outra equivalente, na forma da lei;
+2|declaração de que cumpre as exigências de reserva de cargos para pessoa com deficiência e para reabilitado da Previdência Social, previstas em lei e em outras normas específicas.
+2|declaração de que suas propostas econômicas compreendem a integralidade dos custos para atendimento dos direitos trabalhistas assegurados na Constituição Federal, nas leis trabalhistas, nas normas infralegais, nas convenções coletivas de trabalho e nos termos de ajustamento de conduta vigentes na data de entrega das propostas.
+2|declaração de que não emprega menor de 18 anos em trabalho noturno, perigoso ou insalubre e não emprega menor de 16 anos, salvo menor, a partir de 14 anos, na condição de aprendiz, nos termos do artigo 7°, XXXIII, da Constituição;
+1|Qualificação Econômico-Financeira:
+2|Certidão negativa de falência, recuperação judicial ou recuperação extrajudicial expedida pelo distribuidor da sede da pessoa jurídica, observada a validade nela consignada ou, na sua ausência, emitida há no máximo 6 (seis) meses da data de abertura da licitação.
+2|Nos casos de recuperação judicial ou extrajudicial, será admitida a participação do licitante desde que apresentada documentação judicial apta a demonstrar a regularidade do processo de recuperação e a capacidade de cumprimento das obrigações decorrentes da futura contratação, nos termos da legislação vigente.
+2|Havendo mais de um distribuidor na comarca competente, deverão ser apresentadas as certidões emitidas por todos eles.
+1|Qualificação Técnica
+>|qualificacao_tecnica
+2?!tem.qualificacao_tecnica|Não será exigida documentação de qualificação técnica, porque o Termo de Referência, Anexo I deste Edital, não a pede.
+1|ESPECIFICAÇÃO DA ME E EPP
+2|A Microempresa – ME e a Empresa de Pequeno Porte – EPP deverão apresentar toda a documentação exigida para a habilitação, inclusive os documentos comprobatórios da regularidade fiscal e trabalhista, mesmo que estes apresentem alguma restrição.
+2#prazo_da_micro|Havendo restrições nos documentos comprobatórios da regularidade fiscal e trabalhista, será assegurado o prazo de 05 (cinco) dias úteis, cujo termo inicial corresponderá ao momento em que a ME ou EPP for declarada vencedora do certame, prorrogável por igual período, a critério da Administração Pública, para a regularização da documentação, o pagamento ou parcelamento do débito e a emissão de eventuais certidões negativas ou positivas com efeito de negativa.
+3|Entende-se como a declaração do vencedor, de que trata este subitem, o momento situado após a habilitação do licitante e antes do início da fase recursal.
+2|A prorrogação do prazo para a regularização fiscal e trabalhista dependerá de requerimento devidamente fundamentado, a ser dirigido ao(à) Pregoeiro(a).
+3|Considera-se tempestivo o requerimento apresentado dentro do prazo de 05 (cinco) dias úteis inicialmente concedido.
+3|Estando o requerimento tempestivo, o(a) Pregoeiro(a) o submeterá à análise e decisão da Autoridade Superior.
+3|A fundamentação do requerimento para prorrogação do prazo é essencial, pois evidencia a necessidade e a legitimidade do pedido. Ela assegura que a extensão não se configure como mero adiamento sem justificativa válida, permitindo à autoridade competente avaliar adequadamente a situação. Dessa forma, a justificativa contribui para a aferição da razoabilidade e pertinência do pleito, prevenindo abusos e promovendo a equidade no tratamento entre as partes.
+2|Nos termos dos §§ 1º e 2º do art. 43 da Lei Complementar nº 123/2006, a não regularização da documentação no prazo previsto no item {item:prazo_da_micro} implicará a decadência do direito à contratação, sem prejuízo das sanções previstas na Lei Federal nº 14.133/2021, sendo facultado ao(à) Pregoeiro(a) convocar os licitantes remanescentes, na ordem de classificação, conforme disposto no item {item:pre8_25}, ou submeter o processo à Autoridade Competente para fins de revogação.
+2|Havendo necessidade de análise minuciosa dos documentos exigidos, o(a) Pregoeiro(a) suspenderá a sessão, informando, por meio do “chat”, a nova data e horário para sua continuidade.
+1|CONDIÇÕES GERAIS DE HABILITAÇÃO
+2|Os documentos necessários à habilitação poderão ser apresentados em original, por qualquer processo de cópia autenticada por cartório competente ou por servidor da Administração Pública, desde que contenha nome completo, cargo e matrícula, ou publicação em órgão da imprensa oficial.
+2|Os documentos que não possuírem prazo de vigência estabelecido pelo órgão expedidor deverão ser datados nos últimos 90 (noventa) dias anteriores à data de abertura do pregão.
+2|Os documentos mencionados neste Título não poderão ser substituídos por qualquer tipo de protocolo, ou apresentados por meio de discos magnéticos.
+2|Recebida a documentação da empresa que teve sua proposta classificada, o Agente de Contratação e Equipe de Apoio farão a análise frente às exigências do Edital, podendo inabilitar a empresa que não atender às exigências da habilitação, convocando os demais interessados pela ordem de classificação, além das providências cabíveis para apuração da prática de eventual crime, na forma da lei federal vigente, e suas alterações.
+2|Sob pena de inabilitação, os documentos apresentados para habilitação deverão estar em nome do Licitante, com número do CNPJ e endereço respectivo.
+2|Em se tratando de filial, os documentos de habilitação jurídica e regularidade fiscal deverão estar em nome da filial, exceto aqueles que, pela própria natureza, são emitidos somente em nome da matriz, mantendo está a responsabilidade pela entrega dos documentos mencionados.
+2|O Município de Contagem não se responsabilizará pela eventual indisponibilidade dos meios eletrônicos, hipótese em que, em face do não saneamento das falhas constatadas, o licitante será inabilitado.
+2|Demais documentos constantes no Termo de Referência.
+2|A declaração do vencedor acontecerá no momento imediatamente posterior à fase de habilitação.
+2|Será inabilitado o licitante que não comprovar sua habilitação, seja por não apresentar quaisquer dos documentos exigidos, ou apresentá-los em desacordo com o estabelecido neste Edital.
+2|Nos itens não exclusivos a microempresas e empresas de pequeno porte, em havendo inabilitação, haverá nova verificação, pelo sistema, da eventual ocorrência do empate ficto, previsto nos artigos 44 e 45 da LC nº 123/2006, seguindose a disciplina antes estabelecida para aceitação da proposta subsequente.
+2|Constatado o atendimento às exigências de habilitação fixadas no Edital, o licitante será declarado vencedor.
+2|Não serão exigidos coeficientes nem índices econômicos na habilitação econômico-financeira, salvo os que o Termo de Referência pedir com a justificativa (art. 69 da Lei nº 14.133/2021).
+2|A empresa estrangeira que não funcione no País apresentará documentos equivalentes, inicialmente em tradução livre. Se for a vencedora, apresentará a tradução juramentada e o apostilamento ou a consularização para assinar o contrato ou a ata de registro de preços e, quando o Termo de Referência pedir registro em entidade profissional, a solicitação desse registro no Brasil (arts. 67, § 7º, e 70, parágrafo único, da Lei nº 14.133/2021 e art. 38 do Decreto Municipal nº 973/2023).
+2|A sociedade cooperativa apresentará demonstrativo de atuação em regime cooperado, com repartição de receitas e despesas entre os cooperados (art. 16, inciso II, da Lei nº 14.133/2021).
+2?vistoria|A vistoria do local, quando o Termo de Referência a pedir, poderá ser substituída por declaração formal, assinada pelo responsável técnico do licitante, de que ele tem conhecimento pleno das condições e das peculiaridades da contratação (art. 63, §§ 2º e 3º, da Lei nº 14.133/2021).
+2?tem.qualificacao_tecnica|O atestado emitido em favor de consórcio que não disser o percentual de participação do licitante virá com a cópia do instrumento de constituição do consórcio (art. 67, § 11, da Lei nº 14.133/2021).
+
+== recursos_e_contrarrazoes | Recursos e contrarrazões
+1|Declarado o vencedor e decorrida a fase de regularização fiscal e trabalhista da licitante qualificada como microempresa ou empresa de pequeno porte, se for o caso, deverá o licitante interessado manifestar, imediatamente, a sua intenção de recorrer, em campo próprio do sistema.
+2|Qualquer licitante poderá, durante o prazo concedido na sessão pública, não inferior a 10 (dez) minutos, de forma imediata após o término do julgamento das propostas e do ato de habilitação ou inabilitação, em campo próprio do sistema, manifestar sua intenção de recorrer, sob pena de preclusão, ficando a autoridade superior autorizada a adjudicar o objeto ao licitante declarado vencedor.
+3|O licitante cuja proposta comercial tenha sido desclassificada antes da etapa de lances poderá manifestar a sua intenção de interpor recurso.
+1|As razões do recurso deverão ser apresentadas em momento único, pelo sistema eletrônico, no prazo de 3 (três) dias úteis, contados a partir da data de intimação ou de lavratura da ata de habilitação, ou inabilitação, ou na hipótese de adoção da inversão de fases prevista no § 1º do art. 9º do Decreto Municipal 973/2023.
+1|Os demais licitantes ficarão intimados para se desejarem, apresentarem suas contrarrazões, no prazo de 3 (três) dias úteis, contados da data de intimação ao licitante ou de divulgação da interposição do recurso.
+1|Será assegurado ao licitante vista dos elementos indispensáveis à defesa de seus interesses.
+1|O acolhimento do recurso importará na invalidação apenas dos atos que não possam ser aproveitados.
+1|Não serão acolhidos os recursos apresentados fora do prazo legal, nem os recursos subscritos por representante não habilitado legalmente ou não identificado no processo para representar o licitante.
+1|A falta de manifestação imediata do licitante, importará a decadência do direito de recurso ficando a autoridade superior autorizada a adjudicar o objeto ao licitante declarado vencedor.
+1|O recurso de que trata o caput deste item será dirigido à autoridade que tiver editado o ato ou proferido a decisão recorrida, que, se não reconsiderar o ato ou a decisão no prazo de 3 (três) dias úteis, encaminhará o recurso com a sua motivação à Autoridade Superior, a qual deverá proferir sua decisão no prazo máximo de 10 (dez) dias úteis, contado do recebimento dos autos.
+1|O Pregoeiro, mantendo sua decisão, fará subir os recursos, devidamente informados ao Secretário Municipal de Licitação e Contratos para decisão.
+1|Terá efeito suspensivo o recurso contra decisão do Pregoeiro.
+1|Recursos sobre assuntos meramente protelatórios, que não possuam fundamentação legal e que não demonstrarem claramente as intenções do mesmo, ou/e não forem impetrados no momento oportuno, não serão aceitos e serão indeferidos de plano, sem prejuízo das demais sanções.
+
+== reabertura_da_sessao_publica | Reabertura da sessão pública
+1|A sessão pública poderá ser reaberta:
+2|Nas hipóteses de provimento de recurso que leve à anulação de atos anteriores à realização da sessão pública precedente ou em que seja anulada a própria sessão pública, situação em que serão repetidos os atos anulados e os que dele dependam.
+2|Quando houver erro na aceitação do preço melhor classificado ou quando o licitante declarado vencedor não assinar o contrato, não retirar o instrumento equivalente ou não comprovar a regularização fiscal e trabalhista, nos termos do art. 43, §1º da LC nº 123/2006. Nessas hipóteses, serão adotados os procedimentos imediatamente posteriores ao encerramento da etapa de lances.
+1|Todos os licitantes remanescentes deverão ser convocados para acompanhar a sessão reaberta.
+2|A convocação se dará por meio do sistema eletrônico (“chat”), ou e-mail, ou de acordo com a fase do procedimento licitatório.
+2|A convocação feita por e-mail dar-se-á de acordo com os dados contidos no cadastro da PLATAFORMA LICITAR DIGITAL, sendo responsabilidade do licitante manter seus dados cadastrais atualizados.
+
+== adjudicacao_e_homologacao | Adjudicação e homologação
+1|Encerradas as fases de julgamento e habilitação, e exauridos os recursos administrativos, o processo licitatório será encaminhado à autoridade superior para adjudicar o objeto e homologar o procedimento, observado o disposto no art. 71 da Lei Federal nº 14.133, de 2021.
+1|Será permitida a adjudicação e a homologação parcial do procedimento licitatório, quando o seu objeto for dividido em lotes/itens.
+
+== responsabilidade_das_partes | Responsabilidade das partes
+1|No ato da assinatura do contrato ou documento equivalente, o contratado deverá prestar declaração de que cumprirá a cota de aprendiz a que está obrigado pelo Art. 429 e seguintes da Consolidação das Leis do Trabalho, conforme o Anexo III deste Edital.
+1|O fornecedor que se recusar a prestar a declaração, não poderá contratar com o Município de Contagem.
+1|Ao longo de toda a execução do contrato, o contratado deverá cumprir a reserva de cargos prevista em lei para pessoa com deficiência, para reabilitado da Previdência Social ou para aprendiz, bem como as reservas de cargos previstas em outras normas específicas.
+2|A emissão da Nota de Empenho estará condicionada a apresentação prévia da declaração assinada (Anexo III deste Edital).
+1#pre15_4|O fornecedor se obriga, quando cabível, a comprovar a contratação da cota de aprendiz prevista na CLT, no primeiro faturamento do contrato ou documento equivalente, sob pena das sanções previstas neste edital e no termo de contrato firmado.
+1|Fica o fiscal do contrato responsável pela verificação periódica do cumprimento do disposto no item {item:pre15_4}.
+1|Durante a vigência do contrato ou documento equivalente, é vedado ao contratado contratar cônjuge, companheiro ou parente em linha reta, colateral ou por afinidade, até o terceiro grau, de dirigente do órgão ou entidade contratante ou de agente público que desempenhe função na licitação ou atue na fiscalização ou na gestão do contrato.
+1|Obrigações do contratante:
+>|obrigacoes_do_contratante
+2?!tem.obrigacoes_do_contratante|São obrigações do contratante as previstas no Termo de Referência, Anexo I deste Edital.
+1|Obrigações do contratado:
+>|obrigacoes_do_contratado
+2?!tem.obrigacoes_do_contratado|São obrigações do contratado as previstas no Termo de Referência, Anexo I deste Edital.
+2?!tr_habilitacao|O contratado manterá, durante toda a execução do contrato, as condições de habilitação e de qualificação exigidas na licitação, nos termos do art. 92, inciso XVI, da Lei nº 14.133/2021.
+
+== medicao_e_pagamento | Recebimento e pagamento
+>|pagamento
+1?!tem.pagamento|O recebimento, a liquidação e o pagamento seguem as condições do Termo de Referência, Anexo I deste Edital.
+1?!tr_atraso|No atraso de pagamento imputável exclusivamente à Administração, o valor devido será corrigido pelo IPCA entre a data final do prazo e a data do pagamento (art. 92, inciso V, da Lei nº 14.133/2021).
+1?!tr_recebimento|O objeto será recebido provisoriamente pelo fiscal do contrato, de forma sumária, no ato da entrega ou no fim da execução, para a verificação posterior da conformidade com o Termo de Referência e com a proposta (art. 140 da Lei nº 14.133/2021 e art. 24 do Decreto Municipal nº 847/2023).
+1?!tr_recebimento|O recebimento definitivo será feito pelo gestor do contrato, em até 10 (dez) dias úteis do recebimento provisório, depois de verificadas a qualidade, a quantidade e a conformidade do objeto, por termo detalhado (art. 140, § 3º, da Lei nº 14.133/2021).
+1?remuneracao_variavel|A remuneração varia com o desempenho do contratado, conforme as metas, os padrões de qualidade, os critérios de sustentabilidade e os prazos definidos no Termo de Referência (art. 144 da Lei nº 14.133/2021).
+1?pagamento_antecipado|Haverá pagamento antecipado, nas condições e com as garantias do Termo de Referência, onde ele está justificado (art. 145, § 1º, da Lei nº 14.133/2021).
+
+== execucao | Fornecimento ou execução, local, prazo e garantia do objeto
+>|execucao
+1?!tem.execucao|O prazo, o local e as condições de entrega ou de execução são os do Termo de Referência, Anexo I deste Edital.
+
+== sancoes | Sanções administrativas
+1|Comete infração administrativa o fornecedor que cometer quaisquer das infrações previstas no art. 155 da Lei nº 14.133, de 2021, quais sejam:
+2#pre18_1_1|Dar causa à inexecução parcial do contrato;
+2#pre18_1_2|Dar causa à inexecução parcial do contrato que cause grave dano à Administração, ao funcionamento dos serviços públicos ou ao interesse coletivo;
+2|Dar causa à inexecução total do contrato;
+2|Deixar de entregar a documentação exigida para o certame;
+2|Não manter a proposta, salvo em decorrência de fato superveniente devidamente justificado;
+2|Não celebrar o contrato ou não entregar a documentação exigida para a contratação, quando convocado dentro do prazo de validade de sua proposta;
+2#pre18_1_7|Ensejar o retardamento da execução ou da entrega do objeto da licitação sem motivo justificado;
+2#pre18_1_8|Apresentar declaração ou documentação falsa exigida para o certame ou prestar declaração falsa durante o pregão eletrônico ou a execução do contrato;
+2|Fraudar o pregão eletrônica ou praticar ato fraudulento na execução do contrato;
+2|Comportar-se de modo inidôneo ou cometer fraude de qualquer natureza;
+3|Considera-se comportamento inidôneo, entre outros, a declaração falsa quanto às condições de participação, quanto ao enquadramento como ME/EPP ou o conluio entre os fornecedores, em qualquer momento do pregão, mesmo após o encerramento da fase de lances.
+2|Praticar atos ilícitos com vistas a frustrar os objetivos deste certame.
+2#pre18_1_12|Praticar ato lesivo previsto no art. 5º da Lei nº 12.846, de 1º de agosto de 2013
+1|Serão aplicadas ao responsável pelas infrações administrativas previstas na Lei nº 14.133 de 2021, as seguintes sanções:
+2|Advertência pela falta do subitem {item:pre18_1_1} deste edital, quando não se justificar a imposição de penalidade mais grave;
+2|Multa:
+>|multas
+3?!tem.multas|Multa moratória de 0,5% (cinco décimos por cento) por dia de atraso injustificado, sobre o valor da parcela inadimplida, até o limite de 30% (trinta por cento) do valor do contrato (art. 8º do Decreto Municipal nº 1.998/2026).
+3?!tem.multas|Multa compensatória de 10% (dez por cento) sobre o valor da parcela inadimplida, na inexecução parcial do contrato (art. 7º do Decreto Municipal nº 1.998/2026).
+3?!tem.multas|Multa compensatória de 20% (vinte por cento) sobre o valor da parcela inadimplida, na inexecução parcial que cause grave dano à Administração, ao funcionamento dos serviços públicos ou ao interesse coletivo (art. 7º do Decreto Municipal nº 1.998/2026).
+3?!tem.multas|Multa compensatória de 30% (trinta por cento) sobre o valor total atualizado do contrato, na inexecução total (art. 7º do Decreto Municipal nº 1.998/2026).
+3?!multa_propria|As multas podem ser somadas até o limite de 30% (trinta por cento) do valor do contrato, e podem ser descontadas dos pagamentos devidos ou cobradas administrativa ou judicialmente.
+2|Impedimento de licitar e contratar no âmbito da Administração Pública direta e indireta do ente federativo que tiver aplicado a sanção, pelo prazo de {impedimento}, nos casos dos subitens {item:pre18_1_2} a {item:pre18_1_7} deste edital, quando não se justificar a imposição de penalidade mais grave;
+2|Declaração de inidoneidade para licitar ou contratar, que impedirá o responsável de licitar ou contratar no âmbito da Administração Pública direta e indireta de todos os entes federativos, pelo prazo de {inidoneidade}, nos casos dos subitens {item:pre18_1_8} a {item:pre18_1_12}, bem como nos demais casos que justifiquem a imposição da penalidade mais grave.
+2|Na aplicação das sanções serão considerados:
+3|A natureza e a gravidade da infração cometida;
+3|As peculiaridades do caso concreto;
+3|As circunstâncias agravantes ou atenuantes;
+3|Os danos que dela provierem para a Administração Pública;
+3|A implantação ou o aperfeiçoamento de programa de integridade, conforme normas e orientações dos órgãos de controle.
+1|Se a multa aplicada e as indenizações cabíveis forem superiores ao valor de pagamento eventualmente devido pela Administração ao contratado, além da perda desse valor, a diferença será descontada da garantia prestada ou será cobrada judicialmente.
+1|A aplicação das sanções previstas neste edital não exclui, em hipótese alguma, a obrigação de reparação integral do dano causado à Administração Pública.
+1|A penalidade de multa pode ser aplicada cumulativamente com as demais sanções.
+1|Se, durante o processo de aplicação de penalidade, houver indícios de prática de infração administrativa tipificada pela Lei nº 12.846, de 1º de agosto de 2013, como ato lesivo à administração pública nacional ou estrangeira, cópias do processo administrativo necessárias à apuração da responsabilidade da empresa deverão ser remetidas à autoridade competente, com despacho fundamentado, para ciência e decisão sobre a eventual instauração de investigação preliminar ou Processo Administrativo de Responsabilização – PAR.
+1|A apuração e o julgamento das demais infrações administrativas não consideradas como ato lesivo à Administração Pública nacional ou estrangeira nos termos da Lei nº 12.846, de 1º de agosto de 2013, seguirão seu rito normal na unidade administrativa.
+1|O processamento do PAR não interfere no seguimento regular dos processos administrativos específicos para apuração da ocorrência de danos e prejuízos à Administração Pública resultantes de ato lesivo cometido por pessoa jurídica, com ou sem a participação de agente público.
+1|A aplicação de qualquer das penalidades previstas realizar-se-á em processo administrativo que assegurará o contraditório e a ampla defesa ao fornecedor/adjudicatário, observando-se o procedimento previsto na Lei nº 14.133, de 2021, e subsidiariamente na Lei nº 9.784, de 1999.
+1|DOS CRIMES EM LICITAÇÕES E CONTRATOS ADMINISTRATIVOS
+2|A contratada, nos termos do art. 178 a 180 da lei 14.133 de 01 de abril de 2021, garantindo o direito prévio da citação e da ampla defesa, no caso de crimes em licitações e contratos administrativos:
+2|Admitir, possibilitar ou dar causa à contratação direta fora das hipóteses previstas em lei: Pena - reclusão, de 4 (quatro) a 8 (oito) anos, e multa.
+2|Frustração do caráter competitivo de licitação
+3|Frustrar ou fraudar, com o intuito de obter para si ou para outrem vantagem decorrente da adjudicação do objeto da licitação, o caráter competitivo do processo licitatório: Pena - reclusão, de 4 (quatro) anos a 8 (oito) anos, e multa.
+2|Patrocínio de contratação indevida
+3|Patrocinar, direta ou indiretamente, interesse privado perante a Administração Pública, dando causa à instauração de licitação ou à celebração de contrato cuja invalidação vier a ser decretada pelo Poder Judiciário: Pena - reclusão, de 6 (seis) meses a 3 (três) anos, e multa.
+2|Modificação ou pagamento irregular em contrato administrativo
+3|Admitir, possibilitar ou dar causa a qualquer modificação ou vantagem, inclusive prorrogação contratual, em favor do contratado, durante a execução dos contratos celebrados com a Administração Pública, sem autorização em lei, no edital da licitação ou nos respectivos instrumentos contratuais, ou, ainda, pagar fatura com preterição da ordem cronológica de sua exigibilidade: Pena - reclusão, de 4 (quatro) anos a 8 (oito) anos, e multa.
+2|Perturbação de processo licitatório
+3|Impedir, perturbar ou fraudar a realização de qualquer ato de processo licitatório: Pena - detenção, de 6 (seis) meses a 3 (três) anos, e multa.
+2|Violação de sigilo em licitação
+3|Devassar o sigilo de proposta apresentada em processo licitatório ou proporcionar a terceiro o ensejo de devassá-lo: Pena - detenção, de 2 (dois) anos a 3 (três) anos, e multa.
+2|Afastamento de licitante
+3|Afastar ou tentar afastar licitante por meio de violência, grave ameaça, fraude ou oferecimento de vantagem de qualquer tipo: Pena - reclusão, de 3 (três) anos a 5 (cinco) anos, e multa, além da pena correspondente à violência.
+3|Parágrafo único. Incorre na mesma pena quem se abstém ou desiste de licitar em razão de vantagem oferecida.
+2|Fraude em licitação ou contrato
+3|Fraudar, em prejuízo da Administração Pública, licitação ou contrato dela decorrente, mediante:
+3|Entrega de mercadoria ou prestação de serviços com qualidade ou em quantidades diversas das previstas no edital ou nos instrumentos contratuais;
+3|Fornecimento, como verdadeira ou perfeita, de mercadoria falsificada, deteriorada, inservível para consumo ou com prazo de validade vencido;
+3|Entrega de uma mercadoria por outra;
+3|Alteração da substância, qualidade ou quantidade da mercadoria ou do serviço fornecido;
+3|Qualquer meio fraudulento que torne injustamente mais onerosa para a Administração Pública a proposta ou a execução do contrato: Pena - reclusão, de 4 (quatro) anos a 8 (oito) anos, e multa.
+2|Contratação inidônea
+3#pre18_10_10_1|Admitir à licitação empresa ou profissional declarado inidôneo: Pena - reclusão, de 1 (um) ano a 3 (três) anos, e multa.
+3#pre18_10_10_2|Celebrar contrato com empresa ou profissional declarado inidôneo: Pena - reclusão, de 3 (três) anos a 6 (seis) anos, e multa.
+3|Incide na mesma pena do item {item:pre18_10_10_1} aquele que, declarado inidôneo, venha a participar de licitação e, na mesma pena do item {item:pre18_10_10_2} aquele que, declarado inidôneo, venha a contratar com a Administração Pública.
+2|Impedimento indevido
+3|Obstar, impedir ou dificultar injustamente a inscrição de qualquer interessado nos registros cadastrais ou promover indevidamente a alteração, a suspensão ou o cancelamento de registro do inscrito: Pena - reclusão, de 6 (seis) meses a 2 (dois) anos, e multa.
+2|Omissão grave de dado ou de informação por projetista
+3#pre18_10_12_1|Omitir, modificar ou entregar à Administração Pública levantamento cadastral ou condição de contorno em relevante dissonância com a realidade, em frustração ao caráter competitivo da licitação ou em detrimento da seleção da proposta mais vantajosa para a Administração Pública, em contratação para a elaboração de projeto básico, projeto executivo ou anteprojeto, em diálogo competitivo ou em procedimento de manifestação de interesse: Pena - reclusão, de 6 (seis) meses a 3 (três) anos, e multa.
+3|Consideram-se condição de contorno as informações e os levantamentos suficientes e necessários para a definição da solução de projeto e dos respectivos preços pelo licitante, incluídos sondagens, topografia, estudos de demanda, condições ambientais e demais elementos ambientais impactantes, considerados requisitos mínimos ou obrigatórios em normas técnicas que orientam a elaboração de projetos.
+3|Se o crime é praticado com o fim de obter benefício, direto ou indireto, próprio ou de outrem, aplica-se em dobro a pena prevista no item {item:pre18_10_12_1}.
+3|A pena de multa cominada aos crimes previstos no item DOS CRIMES EM LICITAÇÕES E CONTRATOS ADMINISTRATIVOS seguirá a metodologia de cálculo prevista no Código Penal e não poderá ser inferior a 2% (dois por cento) do valor do contrato licitado ou celebrado com contratação direta.
+
+== ata_de_registro_de_precos | Ata de registro de preços | rp
+1|O licitante melhor classificado ou o fornecedor, no caso da contratação direta, será convocado para assinar a ata de registro de preços, no prazo de máximo de 05 (cinco) dias úteis sob pena de decair o direito, sem prejuízo das sanções previstas na Lei Federal nº 14.133, de 2021, e no Decreto Municipal 846/2023.
+
+== termo_de_contrato | Termo de contrato ou instrumento equivalente
+1?!sem_contrato|Após a homologação da licitação, em sendo realizada a contratação, será firmado Termo de Contrato ou emitido instrumento equivalente a saber: carta-contrato, nota de empenho de despesa, autorização de compra ou ordem de execução de serviço, conforme art. 95 da Lei Federal 14.133/2021.
+1?sem_contrato|Não será formalizado termo de contrato. Ele é substituído pela nota de empenho, como decidiu o Termo de Referência, nos termos do art. 95 da Lei nº 14.133/2021.
+2|O documento a ser formalizado será de acordo com o constante no Termo de Referência.
+1|O adjudicatário terá o prazo de 05 (cinco) dias úteis, contados a partir da data de sua convocação, para assinar o Termo de Contrato ou aceitar instrumento equivalente, conforme o caso (Nota de Empenho/Carta Contrato/Autorização), sob pena de decair do direito à contratação, sem prejuízo das sanções previstas neste Edital.
+2|Alternativamente à convocação para comparecer perante o órgão ou entidade para a assinatura do Termo de Contrato ou aceite do instrumento equivalente, a Administração poderá encaminhá-lo para assinatura ou aceite da Adjudicatária, mediante correspondência postal com aviso de recebimento (AR) ou meio eletrônico, para que seja assinado ou aceito no prazo de 05 (cinco) dias, a contar da data de seu recebimento.
+2|O prazo previsto no subitem anterior poderá ser prorrogado, por igual período, por solicitação justificada do adjudicatário e aceita pela Administração.
+1|O Aceite da Nota de Empenho ou do instrumento equivalente, emitida à empresa adjudicada, implica no reconhecimento de que:
+2|Referida Nota está substituindo o contrato, aplicando-se à relação de negócios ali estabelecida as disposições da Lei nº 14.133/2021;
+2|A contratada se vincula à sua proposta e às previsões contidas no edital e seus anexos;
+2|A contratada reconhece que as hipóteses de rescisão são aquelas previstas no artigo 137 da Lei nº 14.133/2021 e reconhece os direitos da Administração previstos nos artigos 138 e 139 da mesma Lei.
+1|O prazo de vigência da contratação é o estabelecido no Termo de Referência.
+1|Previamente à contratação a Administração realizará consultas para identificar possível suspensão temporária de participação em licitação, no âmbito do órgão ou entidade, proibição de contratar com o Poder Público.
+1|Na assinatura do contrato, será exigida a comprovação das condições de habilitação consignadas neste Edital, as quais deverão ser mantidas pelo licitante durante a vigência do contrato.
+2|Na hipótese de irregularidade, o contratado deverá regularizar a sua situação perante o cadastro no prazo de até 05 (cinco) dias úteis, sob pena de aplicação das penalidades previstas no edital e anexos.
+1|Na hipótese de o vencedor da licitação não comprovar as condições de habilitação consignadas no edital ou se recusar a assinar o contrato ou a ata de registro de preços, a Administração, sem prejuízo da aplicação das sanções das demais cominações legais cabíveis a esse licitante, poderá convocar outro licitante, respeitada a ordem de classificação, para, após a comprovação dos requisitos para habilitação, analisada a proposta e eventuais documentos complementares e, feita a negociação, assinar o contrato ou a ata de registro de preços.
+1|DO REAJUSTE
+2|Dentro do prazo de vigência do contrato e mediante solicitação do contratado, os preços poderão ser reajustados depois de um ano, contado da data-base do orçamento estimado, que é {data_base}, pelo Índice Nacional de Preços ao Consumidor Amplo (IPCA), conforme o Decreto Municipal nº 299/2006, com a redação do Decreto Municipal nº 1.936/2020.
+2|O índice poderá ser modificado, na renovação do contrato, por outro mais vantajoso para a Administração Pública do Município, em obediência ao princípio da supremacia do interesse público, conforme o art. 2º do Decreto Municipal nº 299/2006.
+2?dedicacao|Nos custos de mão de obra com dedicação exclusiva não se aplica o reajuste por índice: os preços serão repactuados, com demonstração analítica da variação dos custos, depois de um ano contado da data do acordo, da convenção ou do dissídio coletivo a que a proposta estiver vinculada, nos termos do art. 135 da Lei nº 14.133/2021, e o pedido será respondido em até 30 (trinta) dias.
+2|Nos reajustes subsequentes ao primeiro, o intervalo mínimo de um ano, será contado a partir dos efeitos financeiros do último reajuste.
+2|Eventuais alterações contratuais reger-se-ão pela disciplina dos arts. 124 e seguintes da Lei nº 14.133, de 2021.
+2|A Contratada é obrigada a aceitar, nas mesmas condições contratuais, os acréscimos ou supressões que se fizerem necessários, até o limite de 25% (vinte e cinco por cento) do valor inicial atualizado da contratação.
+2|As alterações contratuais deverão ser promovidas mediante celebração de termo aditivo, submetido à prévia aprovação da consultoria jurídica do Contratante, salvo nos casos de justificada necessidade de antecipação de seus efeitos, hipótese em que a formalização do aditivo deverá ocorrer no prazo máximo de 1 (um) mês.
+2|Registros que não caracterizam alterações contratuais podem ser realizados por simples apostila, dispensada a celebração de termo aditivo, na forma do art. 136 da Lei nº 14.133, de 2021.
+2|Com vistas à manutenção do equilíbrio econômico-financeiro da contratação, poderá ser promovida revisão dos preços, desde que eventuais solicitações nesse sentido estejam acompanhadas de comprovação da superveniência de fatos imprevisíveis, ou previsíveis porém de consequências incalculáveis, retardadores ou impeditivos da execução do ajustado, ou, ainda, em caso de força maior, caso fortuito ou fato do príncipe, configurando álea econômica extraordinária e extracontratual, bem como de demonstração analítica de seu impacto nos custos do Contrato, nos termos do art. 124, inciso II, alínea d, da Lei Federal nº 14.133/2021.
+2|A Administração Pública poderá realizar diligências para comprovar a variação de custos.
+2|Os efeitos financeiros do equilíbrio econômico-financeiro ficarão restritos exclusivamente aos itens que a motivaram, e apenas em relação à diferença porventura existente.
+2|O prazo máximo para resposta a pedido de restabelecimento do equilíbrio econômico-financeiro será de até 90 (noventa) dias.
+1|DA SUBCONTRATAÇÃO
+>|subcontratacao
+2?!tem.subcontratacao|Não será admitida a subcontratação do objeto (art. 122, § 2º, da Lei nº 14.133/2021).
+2|É vedada a subcontratação de pessoa física ou jurídica que mantenha, ou cujos dirigentes mantenham, vínculo de natureza técnica, comercial, econômica, financeira, trabalhista ou civil com dirigente do órgão contratante ou com agente público que desempenhe função na licitação ou atue na fiscalização ou na gestão do contrato, ou que deles seja cônjuge, companheiro ou parente em linha reta, colateral ou por afinidade, até o terceiro grau (art. 122, § 3º, da Lei nº 14.133/2021).
+1?prorrogavel|O contrato poderá ser prorrogado sucessivamente, respeitada a vigência máxima de 10 (dez) anos, desde que a autoridade competente ateste que as condições e os preços permanecem vantajosos para a Administração (art. 107 da Lei nº 14.133/2021).
+1?matriz|A alocação dos riscos entre o contratante e o contratado é a da matriz de riscos do Termo de Referência, que diz as hipóteses de alteração do contrato para restabelecer o equilíbrio econômico-financeiro, as de extinção e os seguros obrigatórios, e integra o contrato (arts. 22 e 92, inciso IX, da Lei nº 14.133/2021).
+
+== garantia_de_execucao | Garantia da contratação
+1?garantia_exigida|Será exigida a garantia da contratação de {garantia}. Cabe ao contratado escolher uma destas modalidades: caução em dinheiro ou em títulos da dívida pública, seguro-garantia, fiança bancária ou título de capitalização custeado por pagamento único, com resgate pelo valor total (art. 96, § 1º, da Lei nº 14.133/2021).
+1?!garantia_exigida|Não será exigida garantia da contratação, nos termos dos arts. 96 e seguintes da Lei nº 14.133/2021.
+1?garantia_exigida|O contratado que optar pelo seguro-garantia terá o prazo de 1 (um) mês, contado da data de homologação da licitação e anterior à assinatura do contrato, para apresentar a apólice (art. 96, § 3º, da Lei nº 14.133/2021).
+
+== garantia_modalidades | Modalidades e regras da garantia | garantia_exigida
+1|Em caso de opção pelo seguro-garantia, a parte adjudicatária deverá apresentá-la, no máximo, até a data de assinatura do contrato.
+2|A apólice de seguro-garantia permanecerá em vigor mesmo que o Contratado não pague o prêmio nas datas convencionadas.
+2|Caso o adjudicatário não apresente a apólice de seguro de garantia antes da assinatura do contrato, ocorrerá a preclusão do direito de escolha dessa modalidade de garantia.
+2|A apólice de seguro-garantia deverá acompanhar as modificações referentes à vigência do contrato principal mediante a emissão do respectivo endosso pela seguradora.
+2|Será permitida a substituição da apólice de seguro-garantia na data de renovação ou de aniversário, desde que mantidas as condições e coberturas da apólice vigente e nenhum período fique descoberto, ressalvados os períodos de suspensão contratual.
+2|Caso o adjudicatário não opte pelo seguro-garantia ou não apresente a apólice de seguro de garantia antes da assinatura do contrato, deverá apresentar, no prazo máximo de 10 (dez) dias úteis, prorrogáveis por igual período, a critério do Contratante, contado da assinatura do contrato, comprovante de prestação de garantia nas modalidades de caução em dinheiro ou títulos da dívida pública, fiança bancária ou títulos de capitalização.
+1|Caso seja a garantia em dinheiro a modalidade de garantia escolhida pelo Contratado, deverá ser efetuada em favor do Contratante, em conta específica na Caixa Econômica Federal, com correção monetária.
+1|Caso a opção seja por utilizar títulos da dívida pública, estes devem ter sido emitidos sob a forma escritural, mediante registro em sistema centralizado de liquidação e de custódia autorizado pelo Banco Central do Brasil, e avaliados pelos seus valores econômicos, conforme definido pelo Ministério competente.
+1|No caso de garantia na modalidade de fiança bancária, deverá ser emitida por banco ou instituição financeira devidamente autorizada a operar no País pelo Banco Central do Brasil, e deverá constar expressa renúncia do fiador aos benefícios do artigo 827 do Código Civil.
+1|Na hipótese de opção pelo título de capitalização, a garantia deverá ser custeada por pagamento único, com resgate pelo valor total, sob a modalidade de instrumento de garantia, emitido por sociedades de capitalização regulamente constituídas e autorizadas pelo Governo Federal.
+2|O título de capitalização deverá ser apresentado ao Contratante juntamente com as condições gerais e o número do processo administrativo sob o qual o plano de capitalização foi aprovado pela Susep (art. 8º, III, da Circular SUSEP nº 656, de 11 de março de 2022).
+1|A garantia assegurará, qualquer que seja a modalidade escolhida, sob pena de não aceitação, o pagamento de:
+2|prejuízos advindos do não cumprimento do objeto do contrato e do não adimplemento das demais obrigações nele previstas;
+2|multas moratórias e punitivas aplicadas pela Administração à contratada; e
+2|obrigações trabalhistas e previdenciárias de qualquer natureza e para com o FGTS, não adimplidas pelo Contratado.
+1|Em caso de seguro-garantia, a apólice deverá ter cobertura para pagamento direto ao empregado após decisão definitiva em processo administrativo que apure montante líquido e certo a ele devido em razão de inadimplência do Contratado, independentemente de trânsito em julgado de decisão judicial.
+1|No caso de alteração do valor do contrato, ou prorrogação de sua vigência, a garantia deverá ser ajustada ou renovada, no prazo máximo de 10 (dez) dias úteis, prorrogáveis por igual período, contado da data de assinatura do termo aditivo ou da emissão do apostilamento, seguindo os mesmos parâmetros utilizados quando da contratação.
+1|Na hipótese de suspensão do contrato por ordem ou inadimplemento da Administração, o Contratado ficará desobrigado de renovar a garantia ou de endossar a apólice de seguro até a ordem de reinício da execução ou o adimplemento pela Administração.
+1|Se o valor da garantia for utilizado total ou parcialmente em pagamento de qualquer obrigação, o Contratado obriga-se a fazer a respectiva reposição no prazo máximo de 10 (dez) dias úteis, prorrogáveis por igual período, a critério do Contratante, contados da data em que for notificada.
+1|O Contratante executará a garantia na forma prevista na legislação que rege a matéria.
+2|O emitente da garantia ofertada pelo Contratado deverá ser notificado pelo Contratante quanto ao início de processo administrativo para apuração de descumprimento de cláusulas contratuais.
+2|Caso se trate da modalidade seguro-garantia, ocorrido o sinistro durante a vigência da apólice, sua caracterização e comunicação poderão ocorrer fora desta vigência, não caracterizando fato que justifique a negativa do sinistro, desde que respeitados os prazos prescricionais aplicados ao contrato de seguro, nos termos do art. 20 da Circular Susep n° 662, de 11 de abril de 2022.
+1|Extinguir-se-á a garantia com a restituição da carta fiança, autorização para a liberação de importâncias depositadas em dinheiro a título de garantia ou anuência ao resgate do título de capitalização, acompanhada de declaração do Contratante, mediante termo circunstanciado, de que o Contratado cumpriu todas as cláusulas do contrato.
+2|A extinção da garantia na modalidade seguro-garantia observará a regulamentação da Susep.
+2|A Administração deverá apurar se há alguma pendência contratual antes do término da vigência da apólice.
+1|A garantia somente será liberada ou restituída após a fiel execução do contrato ou após a sua extinção por culpa exclusiva da Administração e, quando em dinheiro, será atualizada monetariamente.
+1|O Contratado autoriza o Contratante a reter, a qualquer tempo, a garantia, na forma prevista no Termo de Referência.
+1|O garantidor não é parte para figurar em processo administrativo instaurado pelo Contratante com o objetivo de apurar prejuízos e/ou aplicar sanções à contratada.
+1|A garantia de execução é independente de eventual garantia do produto ou serviço prevista no Termo de Referência.
+
+== gestao_e_fiscalizacao | Gestão e fiscalização
+>|gestao
+1?!tem.gestao|A gestão e a fiscalização do contrato seguem o Decreto Municipal nº 847/2023 e o Termo de Referência, Anexo I deste Edital.
+
+== disposicoes_gerais | Disposições gerais
+1|Não havendo expediente ou ocorrendo qualquer fato superveniente que impeça a realização do certame na data marcada, a sessão será automaticamente transferida para o primeiro dia útil subsequente, no mesmo horário anteriormente estabelecido, desde que não haja comunicação em contrário, pelo Pregoeiro.
+.|Todas as referências de tempo no Edital, no aviso e durante a sessão pública observarão o horário de Brasília – DF.
+1|No julgamento das propostas e da habilitação, o Pregoeiro poderá sanar erros ou falhas que não alterem a substância das propostas, dos documentos e sua validade jurídica, mediante despacho fundamentado, registrado em ata e acessível a todos, atribuindo-lhes validade e eficácia para fins de habilitação e classificação.
+1|A homologação do resultado desta licitação não implicará direito à contratação.
+1|As normas disciplinadoras da licitação serão sempre interpretadas em favor da ampliação da disputa entre os interessados, desde que não comprometam o interesse da Administração, o princípio da isonomia, a finalidade e a segurança da contratação.
+1|Os licitantes assumem todos os custos de preparação e apresentação de suas propostas e a Administração não será, em nenhum caso, responsável por esses custos, independentemente da condução ou do resultado do processo licitatório.
+1|Na contagem dos prazos estabelecidos neste Edital e seus Anexos, excluir-se-á o dia do início e incluir-se-á o do vencimento. Só se iniciam e vencem os prazos em dias de expediente na Administração.
+1|O desatendimento de exigências formais não essenciais não importará o afastamento do licitante, desde que seja possível o aproveitamento do ato, observados os princípios da isonomia e do interesse público.
+1|O licitante é o responsável pela fidelidade e legitimidade das informações prestadas e dos documentos apresentados em qualquer fase da licitação.
+1|A falsidade de qualquer documento apresentado ou a inverdade das informações nele contidas implicará a imediata desclassificação do proponente que o tiver apresentado, ou, caso tenha sido o vencedor, a rescisão do contrato ou do documento equivalente, sem prejuízo das demais sanções cabíveis.
+1|Em caso de divergência entre disposições deste Edital e de seus anexos ou demais peças que compõem o processo, prevalecerá as deste Edital.
+1|A Secretaria Municipal de Licitação e Contratos, poderá revogar este Pregão por razões de interesse público decorrente de fato superveniente que constitua óbice manifesto e incontornável, ou anulá-lo por ilegalidade, de ofício ou por provocação de terceiros, salvo quando for viável a convalidação do ato ou do procedimento viciado, desde que observados os princípios da ampla defesa e contraditório.
+2|A anulação do Pregão induz à extinção do contrato.
+2|A anulação da licitação por ilegalidade não exonera a Administração do dever de indenizar o contratado pelo que ele houver executado até a data em que a nulidade for declarada ou tornada eficaz e por outros prejuízos regularmente comprovados, desde que não lhe seja imputável, e será promovida a responsabilização de quem lhe tenha dado causa (art. 149 da Lei nº 14.133/2021).
+~|A anulação da licitação por motivo de ilegalidade não gera obrigação de indenizar.|O art. 149 da Lei 14.133/2021 manda indenizar o contratado pelo que ele executou e pelos prejuízos provados que não foram culpa dele. A frase da prefeitura negava essa indenização.
+1|É facultado à Autoridade Superior, em qualquer fase deste Pregão, promover diligência destinada a esclarecer ou completar a instrução do processo, vedada a inclusão posterior de informação ou de documentos que deveriam ter sido apresentados para fins de classificação e habilitação, salvo para complementar informação de documento já apresentado, quando necessária para apurar fato existente na abertura do certame, ou para atualizar documento cuja validade tenha expirado depois do recebimento das propostas (art. 64 da Lei nº 14.133/2021).
+~|É facultado à Autoridade Superior, em qualquer fase deste Pregão, promover diligência destinada a esclarecer ou completar a instrução do processo, vedada a inclusão posterior de informação ou de documentos que deveriam ter sido apresentados para fins de classificação e habilitação.|O art. 64 da Lei 14.133/2021 permite, em diligência, completar a informação de documento já apresentado e atualizar documento que venceu depois do recebimento das propostas. A frase da prefeitura vedava os dois casos.
+1|O Edital está disponibilizado, na íntegra, no endereço eletrônico: https://licitar.digital/.
+2|Caso deseje realizar vistas ao processo licitatório, os interessados deverão solicitar agendamento pelo e-mail cpl.contagem@contagem.mg.gov.br. Ressaltamos que nos casos em que o orçamento estimado pela Administração for sigiloso, os documentos que compõem o orçamento somente serão tornados públicos após definido o resultado do julgamento das propostas.
+2|O caráter sigiloso do orçamento estimado para a contratação não prevalecerá para os órgãos de controle interno e externo.
+2|Nas hipóteses em que for adotado o critério de julgamento pelo maior desconto, o valor estimado ou o valor de referência para aplicação do desconto constará obrigatoriamente do edital de licitação.
+1|Toda a documentação apresentada neste edital e seus anexos são complementares entre si, de modo que qualquer detalhe que se mencione em um documento e se omita em outro será considerado especificado e válido.
+1|O Município de Contagem poderá prorrogar, por conveniência exclusiva, a qualquer tempo, os prazos para recebimento das propostas ou para sua abertura.
+1|Integram este Edital, para todos os fins e efeitos, os seguintes anexos:
+.|Anexo I: Termo de Referência;
+.|Anexo II: modelo de proposta comercial;
+.|Anexo III: declaração unificada;
+.|Anexo IV: declaração do porte da empresa;
+.?!rp|Anexo V: minuta do contrato.
+.?rp+!sem_contrato|Anexo V: minuta do contrato e da ata de registro de preços.
+.?rp+sem_contrato|Anexo V: minuta da ata de registro de preços. A minuta do contrato não se aplica, porque a nota de empenho substitui o contrato (art. 95 da Lei nº 14.133/2021).
+1|Fica eleito o foro da Comarca de Contagem, Estado de Minas Gerais, para dirimir eventuais conflitos de interesses decorrentes desta licitação, valendo esta cláusula como renúncia expressa a qualquer outro foro, por mais privilegiado que seja ou venha a ser.
+1|A licitante/contratada/fornecedor/conveniada fica ciente de que ocorrerá a publicação dos dados pessoais como nome completo e CPF de seu sócio representante nos instrumentos jurídicos celebrados, que serão publicados em portal de transparência com acesso livre, para fins de cumprimento da Lei de Acesso à Informação.
+1|As normas que disciplinam este pregão serão sempre interpretadas em favor da ampliação da disputa entre os licitantes, desde que não comprometam o interesse da Administração, a finalidade e a segurança da contratação.
+1|As decisões referentes a este processo licitatório serão comunicadas aos licitantes via Sistema Eletrônico ou por qualquer meio de comunicação que comprove o recebimento ou, ainda, mediante publicação no Diário Oficial do Município.
+1|Deverão as licitantes intimadas a prestar quaisquer esclarecimentos adicionais, fazê-lo no prazo determinado pelo(a) Pregoeiro(a), sob pena de desclassificação/inabilitação no processo.
+1|Os casos não previstos neste edital serão decididos pelo Pregoeiro ou pela Autoridade Superior.

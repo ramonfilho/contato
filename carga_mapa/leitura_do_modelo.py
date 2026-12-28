@@ -961,7 +961,10 @@ def _chama(clientes: Callable[[str], object], cfg: Config) -> Callable[[rota_do_
                 raise rota_do_modelo.ErroDaRota(
                     f"o parâmetro {cfg.parametro_da_chave} não foi lido: {type(erro).__name__}",
                     definitivo=True) from None
-        return rota_do_modelo.chama_anthropic(guardado["chave"], pedido)
+        resposta = rota_do_modelo.chama_anthropic(guardado["chave"], pedido)
+        uso = resposta.get("usage") or {}
+        rodada.anotar_gasto_da_chave(rota_do_modelo.custo_medido(da_rota, uso.get("input_tokens") or 0, uso.get("output_tokens") or 0), "leitura dos contratos", None)   # o custo fica no banco da captação
+        return resposta
     return chamar
 
 
