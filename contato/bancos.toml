@@ -712,6 +712,26 @@ antes_do_mapa = true
 
 [[tabela]]
 banco = "compras-piloto"
+nome = "lei_guardada"
+para_que = "As leis e as normas que o sistema guarda inteiras, com o endereço oficial e o dia da última conferência."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/leis_guardadas.py"]
+por_que_nova = "A tabela norma só aceita lei e decreto, e a operação normas.estado do código no ar quebra com uma resolução ou uma norma regulamentadora. Ela também é refeita pela contagem dos artigos da norma_artigo a cada gravação."
+tabelas_conferidas = ["compras-piloto.norma", "compras-piloto.norma_artigo", "compras-piloto.norma_artigo_anterior", "compras-piloto.norma_citada", "compras-piloto.exigencia_do_documento_da_compra"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "dispositivo_da_lei"
+para_que = "O texto literal de cada parágrafo, inciso e alínea da lei, com o endereço oficial, a data da leitura, se está em vigor e a impressão digital."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/leis_guardadas.py"]
+por_que_nova = "A norma_artigo guarda o artigo inteiro num texto só, sem o parágrafo, sem o endereço e sem a impressão digital, e não aceita resolução, norma regulamentadora nem súmula."
+tabelas_conferidas = ["compras-piloto.norma", "compras-piloto.norma_artigo", "compras-piloto.norma_artigo_anterior", "compras-piloto.norma_citada", "compras-piloto.exigencia_do_documento_da_compra"]
+
+[[tabela]]
+banco = "compras-piloto"
 nome = "norma_citada"
 para_que = "As normas citadas que ainda não estão guardadas."
 grava = ["sisc"]
