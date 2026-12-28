@@ -74,7 +74,7 @@ def test_o_arquivo_do_pacote_so_traz_norma_da_lista_e_fato_conhecido():
     assert len(lidas) >= 6500 and len(obrigacoes) >= 3700
     assert {x["lei"] for x in lidas.values()} <= {n.chave for n in leis_conferencia.normas_da_lista()} | set(leis_obrigacoes.abertos())
     for o in obrigacoes:
-        assert set(o) == set(leis_obrigacoes.CAMPOS) - {"artigo"} and set(o["fatos"]) <= set(leis_obrigacoes.fatos()) and o["quem"] in leis_obrigacoes.QUEM
+        assert set(o) == {*leis_obrigacoes.CAMPOS, "sentido"} - {"artigo"} and len(o["sentido"]) == 192 and set(o["fatos"]) <= set(leis_obrigacoes.fatos()) and o["quem"] in leis_obrigacoes.QUEM
 
 
 def test_cada_pergunta_a_ia_diz_o_que_guarda_com_que_chave_e_quando_vence():

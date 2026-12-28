@@ -73,7 +73,8 @@ def test_a_compra_com_os_mesmos_fatos_nao_paga_de_novo_e_o_fato_com_nao_fecha_a_
     pede = lambda objeto: leis_obrigacoes.obrigacoes_da_compra(_pedir(con), ia, quem, secretaria="Saúde", objeto=objeto, itens="300 kg")
     r = pede("Raticida para o Prédio da Rua Azul")
     assert [(x["nome"], x["artigo"], x["trecho"], x["certeza"]) for x in r["obrigacoes"]] == [("RDC 682/2022", "1", UMA["trecho"], "vale")]
-    assert r["abertas"] == 1 and len(pedidos) == 2                   # a que precisa de atende_paciente ficou de fora sem IA
+    assert r["abertas"] == 2 and len(pedidos) == 2                   # a que precisa de atende_paciente não vem dos fatos, vem da procura direta, e quem decide é a escolha
+    assert len(_pedir(con)("leis.candidatas", {"usuario_id": quem, "fatos": {"limpeza_ou_veneno": "sim"}})) == 1
     assert pede("Raticida para o Prédio da Rua Azul")["da_guarda"] == {"fatos": True, "escolha": True} and len(pedidos) == 2
     assert pede("Veneno de rato para escolas")["da_guarda"] == {"fatos": False, "escolha": True} and len(pedidos) == 3
 

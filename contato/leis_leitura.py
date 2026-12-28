@@ -62,8 +62,9 @@ class SemTempo(Exception):
     """O tempo da rodada acabou antes da resposta."""
 
 
-def pela_assinatura(ate: float, esforco: str = "medium", relogio: Callable[[], float] = time.monotonic, usos: list | None = None) -> Perguntar:
-    """Pergunta ao programa claude do Mac, sem ferramenta, sem configuração da pasta e sem chave de API. `usos` recebe os tokens de cada chamada."""
+def pela_assinatura(ate: float, esforco: str | dict[str, str] = "medium", relogio: Callable[[], float] = time.monotonic, usos: list | None = None) -> Perguntar:
+    """Pergunta ao programa claude do Mac, sem ferramenta, sem configuração da pasta e sem chave de API. `usos` recebe os tokens de cada chamada, e `esforco` pode ser
+    um para cada modelo."""
     vazia = tempfile.mkdtemp(prefix="leis_leitura_")
     ambiente = {"DISABLE_PROMPT_CACHING": "1"} | {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ANTHROPIC_API_KEY"))}
 
@@ -71,7 +72,7 @@ def pela_assinatura(ate: float, esforco: str = "medium", relogio: Callable[[], f
         resta = ate - relogio()
         if resta < NAO_COMECA_COM_MENOS_DE_S:
             raise SemTempo
-        comando = ["claude", "-p", "--model", modelo, "--effort", esforco, "--system-prompt", instrucao, "--tools", "", "--setting-sources", "", "--strict-mcp-config",
+        comando = ["claude", "-p", "--model", modelo, "--effort", esforco if isinstance(esforco, str) else esforco.get(modelo, "medium"), "--system-prompt", instrucao, "--tools", "", "--setting-sources", "", "--strict-mcp-config",
                    "--disable-slash-commands", "--no-session-persistence", "--output-format", "json"]
         comeco = relogio()
         try:
@@ -135,7 +136,7 @@ def ler_pacote(pedir: Pedir, perguntar: Perguntar, pacote: Sequence[dict], model
 def ler(pedir: Pedir, perguntar: Perguntar, *, modelo: str = MODELO, juntas: int = 8, so: Sequence[str] = ()) -> dict:
     fila = [x for x in pedir("leis.para_ler", {}) if not so or x["lei"] in so]
     grupos = pacotes(fila)
-    r: dict[str, Any] = {"na_fila": len(fila), "pacotes": len(grupos), "lidos": 0, "obrigacoes": 0, "recusadas": [], "falhas": [], "sem_tempo": 0}
+    r: dict[str, Any] = {"na_fila": len(fila), "pacotes": len(grupos), "lidos": 0, "obrigacoes": 0, "recusadas": [], "sem_leitura_nova": [], "falhas": [], "sem_tempo": 0}
 
     def um(grupo: list[dict]) -> dict | str | None:
         try:
@@ -154,6 +155,7 @@ def ler(pedir: Pedir, perguntar: Perguntar, *, modelo: str = MODELO, juntas: int
                 r["lidos"] += feito["lidos"]
                 r["obrigacoes"] += feito["obrigacoes"]
                 r["recusadas"] += feito["recusadas"]
+                r["sem_leitura_nova"] += feito["sem_leitura_nova"]
     return r
 
 
