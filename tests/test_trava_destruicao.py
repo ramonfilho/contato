@@ -363,10 +363,12 @@ def test_papel_do_github_so_aceita_o_repositorio_na_main_e_nao_apaga():
     # desde que a publicação aplica a pasta infra/github, a trava do estado dela e a versão antiga de uma política.
     # Desde 21/12/2026 entra o relógio carga-mapa-*, o apagamento que a trava libera quando está declarado.
     # Desde 23/12/2026 entra UMA função, a do teste de São Paulo, que o próprio teste cria e apaga (Decisão 129).
+    # Desde 28/12/2026 entra tirar o limite de cópias de uma função (DeleteFunctionConcurrency), que não apaga a função.
     apagam = [linha.strip() for linha in texto.splitlines()
               if ("Delete" in linha or "Deregister" in linha) and not linha.strip().startswith("#")]
-    assert len(apagam) == 6
-    funcoes = [linha for linha in apagam if "lambda:DeleteFunction" in linha]
+    assert len(apagam) == 7
+    assert sum("lambda:DeleteFunctionConcurrency" in linha for linha in apagam) == 1
+    funcoes = [linha for linha in apagam if '"lambda:DeleteFunction"' in linha]
     assert len(funcoes) == 1
     assert "sa-east-1:${local.conta}:function:${var.prefixo}-teste-diario-tce-mg\"" in texto.split(funcoes[0])[1].splitlines()[1]
     assert sum("scheduler:DeleteSchedule" in linha for linha in apagam) == 1

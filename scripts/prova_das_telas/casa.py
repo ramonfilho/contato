@@ -320,7 +320,7 @@ class Casa:
                 r = tela.tratar(evento, self.fonte, SEGREDO, BASE)
             except tela.FonteIndisponivel as erro:
                 self.pedidos.append(f"{h.command} {partes.path} ficou sem resposta: {str(erro)[:160]}")
-                r = tela._resposta(503, visual.pagina_que_volta(BASE, *tela._para_onde_volta(evento, BASE)))
+                r = tela.resposta_da_queda(evento, BASE)
             except Exception as erro:  # noqa: BLE001 - o erro do servidor é um dos defeitos que a prova lista
                 self.pedidos.append(f"{h.command} {partes.path} quebrou no servidor: {type(erro).__name__}: {str(erro)[:160]}")
                 r = {"statusCode": 500, "headers": {"content-type": "text/plain; charset=utf-8"}, "body": json.dumps(str(type(erro)))}

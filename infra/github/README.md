@@ -408,3 +408,13 @@ O que não foi conferido: o plano contra a conta real, que pede a credencial da 
 publicação reescreve a própria política (as mudanças da `escrita` de 12/12/2026 e da `banco-do-piloto` de 18/12/2026
 foram aplicadas pelo administrador, porque mexiam num teto). O `terraform validate` passou, e
 `tests/test_teto_de_permissoes.py` confere as duas regras e que as cinco ações do piloto cabem no teto de hoje.
+
+## O limite de cópias de uma função (28/12/2026)
+
+A função do banco do piloto passa a ter até 15 cópias (`reserved_concurrent_executions`, em `carga_mapa/terraform/compras_funcoes.tf`). A regra `FuncoesDaCarga` da política `escrita`
+ganhou `lambda:PutFunctionConcurrency`, que põe o limite, e `lambda:DeleteFunctionConcurrency`, que o tira quando o pacote volta atrás. Nenhuma das duas apaga função.
+
+Nenhum comando do administrador é preciso. O teto da publicação já libera `lambda:*` nas funções `carga-mapa-*`, e a publicação muda a própria política no passo do vínculo, antes da
+carga. Isso já aconteceu duas vezes na mesma publicação em 22/12/2026: a permissão de apagar relógio foi usada 23 segundos depois de dada (publicação 51044590344), e a de criar
+filtro de log, 30 segundos depois (publicação 51190865963). A AWS não promete prazo, e por isso o workflow ganhou um passo entre os dois: ele pergunta pelo limite de uma função que não
+existe até a resposta deixar de ser acesso negado. Sem a permissão em 3 minutos, a publicação para antes do apply da carga, com nenhuma função trocada.

@@ -1161,26 +1161,74 @@
     empresa.addEventListener('toggle', function () { if (empresa.open && !pedido) { pedido = true; buscarOutros(lugar).catch(function () { pedido = false; }); } });
   });
 
-  // O envio que caiu fica marcado, e o pacote de interface devolve o que a pessoa escreveu quando ela voltar ao formulário.
-  if ($('[data-volta]')) try {
-    var caido = JSON.parse(sessionStorage.getItem('ui:envio'));
-    if (caido) sessionStorage.setItem('ui:envio', JSON.stringify(Object.assign(caido, { caiu: true })));
-  } catch (erro) { /* o navegador não deixa guardar nada */ }
-
-  // O sistema caiu: a página pergunta sozinha e abre o destino quando ele volta. Depois de 1 minuto, a frase diz que está fora do ar.
-  todos('[data-volta]').forEach(function (bloco) {
-    var inicio = Date.now(), frase = $('.espera span', bloco);
-    setTimeout(function () { frase.textContent = bloco.getAttribute('data-fora'); }, 60000);
+  // Pergunta sozinha se o sistema já responde, de 3 em 3 segundos no primeiro minuto e de 10 em 10 depois. Quando ele responde, `segue` roda uma vez.
+  function quandoResponder(endereco, segue) {
+    var inicio = Date.now();
     function outraVez() { setTimeout(perguntar, Date.now() - inicio < 60000 ? 3000 : 10000); }
     function perguntar() {
       var controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 30000);
-      fetch(bloco.getAttribute('data-verifica'), { credentials: 'same-origin', cache: 'no-store', signal: controle.signal }).then(function (r) {
+      fetch(endereco, { credentials: 'same-origin', cache: 'no-store', signal: controle.signal }).then(function (r) { return r.status < 500; }, function () { return false; }).then(function (responde) {
         clearTimeout(corte);
-        if (r.status >= 500) outraVez(); else window.trocaSozinha(function () { location.replace(bloco.getAttribute('data-volta')); });
-      }).catch(function () { clearTimeout(corte); outraVez(); });
+        if (responde) segue(); else outraVez();
+      });
     }
     outraVez();
+  }
+
+  // O pacote de interface guarda o que a pessoa escreveu antes de cada envio. `caiu` faz o formulário voltar preenchido quando ela o abre outra vez, e por isso quem sai da
+  // página que está esperando também acha o texto lá.
+  function marcarOEnvio(como) {
+    try {
+      var envio = JSON.parse(sessionStorage.getItem('ui:envio'));
+      if (envio) sessionStorage.setItem('ui:envio', JSON.stringify(Object.assign(envio, como)));
+    } catch (erro) { /* o navegador não deixa guardar nada */ }
+  }
+
+  // O sistema caiu: a página espera e abre o destino quando ele volta. A que guarda um envio (#reenvio) manda de novo o que a pessoa escreveu, com o mesmo número, e o
+  // banco grava uma vez só. Depois de 1 minuto, a frase diz que o sistema está fora do ar.
+  todos('[data-volta]').forEach(function (bloco) {
+    var frase = $('.espera span', bloco), guardado = $('#reenvio', bloco), destino = bloco.getAttribute('data-volta');
+    var demora = setTimeout(function () { frase.textContent = bloco.getAttribute('data-fora'); }, 60000);
+    marcarOEnvio({ caiu: true });
+    quandoResponder(bloco.getAttribute('data-verifica'), function () {
+      if (!guardado) { window.trocaSozinha(function () { location.replace(destino); }); return; }      // a troca não passa na frente do clique da pessoa
+      clearTimeout(demora);
+      frase.textContent = guardado.getAttribute('data-enviando');
+      marcarOEnvio({ caiu: false, passou: false });       // para o pacote, é como se o envio tivesse ido na primeira vez
+      HTMLFormElement.prototype.submit.call(guardado);
+    });
+    window.addEventListener('pageshow', function (e) { if (e.persisted) location.replace(destino); });      // quem chega aqui pelo Voltar não manda outra vez
   });
+
+  // O formulário que envia sem sair da página (data-ui-envia: os que levam senha ou arquivo) espera do mesmo jeito, com tudo o que a pessoa escreveu ainda nele, e sai de novo
+  // sozinho. Enquanto espera, nada muda nele, porque o banco reconhece o envio repetido pelo conteúdo. O campo reenvio diz ao servidor quantas vezes a página já mandou sozinha.
+  var quemEnviou = null, sozinho = false;
+  document.addEventListener('submit', function (e) {
+    quemEnviou = e.submitter;
+    var vezes = $('[name=reenvio]', e.target);
+    if (vezes && !sozinho) vezes.remove();
+  }, true);
+  new MutationObserver(function () {
+    var faixa = $('[data-ui-do-envio]'), forma = faixa && !faixa.esperando && faixa.closest('[data-sai-sozinho]');
+    if (!forma || faixa.textContent.indexOf(forma.getAttribute('data-sai-sozinho')) < 0) return;
+    faixa.esperando = true;
+    var botao = quemEnviou && quemEnviou.form === forma ? quemEnviou : null, vezes = $('[name=reenvio]', forma), partes = Array.prototype.filter.call(forma.children, function (p) { return p !== faixa; });
+    if (!vezes) {
+      vezes = forma.appendChild(document.createElement('input'));
+      vezes.type = 'hidden';
+      vezes.name = 'reenvio';
+    }
+    vezes.value = Number(vezes.value) + 1;
+    partes.forEach(function (p) { p.inert = true; });
+    if (botao) UI.prende(botao);
+    quandoResponder(logo.href + 'no-ar', function () {
+      partes.forEach(function (p) { p.inert = false; });
+      if (botao) UI.solta(botao);
+      sozinho = true;
+      forma.requestSubmit(botao);
+      sozinho = false;
+    });
+  }).observe(document.body, { childList: true, subtree: true });
 
   // Menu lateral como gaveta no celular.
   var botao = $('.menu-botao'), veu = $('.veu');

@@ -28,7 +28,7 @@ def pagina(*, base: str, cascata: dict[str, Any], erro: str = "", campo_errado: 
     """As três senhas nunca voltam para o formulário. `campo_errado` é o campo que o servidor recusou, e a frase sai embaixo dele."""
     no_campo = lambda nome: f' data-ui-erro="{_e(erro)}"' if erro and campo_errado == nome else ""  # noqa: E731
     aviso = visual.faixa_de_erro(erro, bool(campo_errado)) if erro else visual.aviso_certo(TROCADA, "", "feito") if trocada else ""
-    form = (f'<form class="filtros" method="post" action="{_e(base)}{ROTA}" aria-label="Trocar a minha senha" autocomplete="off">'
+    form = (f'<form class="filtros" method="post" action="{_e(base)}{ROTA}" aria-label="Trocar a minha senha" autocomplete="off" {visual.FICA_NA_PAGINA}>'
             f'<input type="hidden" name="token" value="{_e(cascata["token"])}">'
             '<div class="br-input"><label for="s-atual">Senha atual</label>'
             f'<input id="s-atual" name="senha_atual" type="password" autocomplete="current-password" data-errado="{_e(FALTA_A_ATUAL)}"{no_campo("senha_atual")} required></div>'
@@ -47,6 +47,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         return tela._resposta(200, pagina(base=base, cascata=cascata, trocada=consulta.get("feito") == "trocada"))
 
     def recusa(codigo: int, erro: str, campo: str = "", porque: str = "senha-fora-da-regra") -> dict:
+        if campos.get(tela.SEM_SAIR):      # a página não troca, e as três senhas continuam escritas nela
+            return {**tela._em_json(codigo, {"erros": {campo: erro}} if campo else {"aviso": erro}), "registro": {"detalhe": porque}}
         return {**tela._resposta(codigo, pagina(base=base, cascata=cascata, erro=erro, campo_errado=campo)), "registro": {"detalhe": porque}}
 
     atual, nova = campos.get("senha_atual", ""), campos.get("senha", "")

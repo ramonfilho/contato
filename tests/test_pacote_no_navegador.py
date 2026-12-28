@@ -45,13 +45,13 @@ class Casa:
                 envio = metodo == "POST" and campos.get("acao") != "linha"
                 if envio and casa.cai:
                     casa.cai -= 1
-                    r = tela._resposta(503, visual.pagina_que_volta(B, *tela._para_onde_volta(evento, B)))
+                    r = tela.resposta_da_queda(evento, B)
                 else:
                     with casa.vez:
                         r = tela.tratar(evento, casa.fonte, SEGREDO, B)
                     if envio and casa.grava_e_cai:
                         casa.grava_e_cai -= 1
-                        r = tela._resposta(503, visual.pagina_que_volta(B, *tela._para_onde_volta(evento, B)))
+                        r = tela.resposta_da_queda(evento, B)
                 dados = base64.b64decode(r["body"]) if r.get("isBase64Encoded") else r["body"].encode()
                 try:
                     self.send_response(r["statusCode"])
@@ -287,33 +287,102 @@ def test_o_rascunho_volta_com_todas_as_linhas_e_com_o_item_que_a_pessoa_escolheu
     assert "bola futsal" not in p.pg.evaluate("JSON.stringify(localStorage) + JSON.stringify(sessionStorage)")
 
 
-def test_o_pedido_reenviado_depois_da_queda_nao_grava_dois(casa, navegador, con):  # noqa: F811
+QUEDAS = pytest.mark.parametrize("queda", ["cai", "grava_e_cai"], ids=["caiu antes de gravar", "gravou e a resposta se perdeu"])
+
+
+@QUEDAS
+def test_o_pedido_que_cai_no_envio_fica_guardado_sai_de_novo_sozinho_e_grava_um(casa, navegador, con, queda):  # noqa: F811
     p = Pessoa(casa, navegador, "saude")
     p.abrir("/pedido")
     p.escrever(1, "bola futsal", "7")
     expect(p.pg.locator("#i_1-campo")).to_be_visible()
-    casa.grava_e_cai = 1                                                                          # o banco gravou, e a resposta se perdeu
+    setattr(casa, queda, 1)
     p.pg.click("button[value=abrir]")
-    p.pg.wait_for_url("**/compras/compras")
-    assert len(_abertos(con)) == 1
-    p.pg.click("#conteudo a[href$='/pedido']")
-    expect(p.pg.locator("#i_1-campo")).to_be_visible()
-    assert (p.pg.input_value("#t_1"), p.pg.input_value("#n_1")) == ("bola futsal", "7")
-    p.pg.click("button[value=abrir]")
-    expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-2026-\w+ aberto\."))
-    numeros = {c["pagina"] for m, r, c in casa.pedidos if c.get("acao") == "abrir"}
-    assert len(_abertos(con)) == 1 and len(numeros) == 1
+    expect(p.pg.locator(".espera span")).to_have_text(visual.ENVIO_GUARDADO)
+    assert "de novo" not in p.pg.inner_text("body") and len(con.execute("SELECT 1 FROM processo").fetchall()) == (queda == "grava_e_cai")
+    expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-2026-\w+ aberto\."))      # ninguém clicou outra vez
+    envios = [c for _, _, c in casa.pedidos if c.get("acao") == "abrir"]
+    assert len(_abertos(con)) == 1 and len(envios) == 2 and len({c["pagina"] for c in envios}) == 1 and envios[1]["t_1"] == "bola futsal"
+    p.abrir("/pedido")                                                                             # o envio deu certo, e o formulário abre em branco e sem aviso de queda
+    assert p.pg.input_value("#t_1") == "" and p.pg.locator(".ui-faixa").count() == 0 and p.erros == []
 
 
-def test_o_cadastro_que_caiu_no_envio_volta_preenchido_menos_a_senha(pessoa, casa, con):  # noqa: F811
+@QUEDAS
+def test_o_cadastro_que_cai_no_envio_nao_sai_da_pagina_guarda_a_senha_e_entra_uma_vez(pessoa, casa, con, queda):  # noqa: F811
     pg = pessoa.pg
     pessoa.abrir("/usuarios")
     pg.fill("#u-nome", "Ana"), pg.fill("#u-email", "ana@teste.invalid"), pg.select_option("#u-papel", "central"), pg.fill("#u-senha", CHAVE), pg.fill("#u-senha2", CHAVE)
-    casa.cai = 1
+    setattr(casa, queda, 1)
     pg.click("text=Cadastrar usuário")
-    expect(pg.locator(".ui-faixa")).to_contain_text("O sistema caiu durante o envio, e o que você escreveu está de volta.")      # a página que espera voltou sozinha
-    assert [pg.input_value(c) for c in ("#u-nome", "#u-email", "#u-papel", "#u-senha")] == ["Ana", "ana@teste.invalid", "central", ""]
-    assert not con.execute("SELECT 1 FROM usuario WHERE email = 'ana@teste.invalid'").fetchall()
+    expect(pg.locator(".ui-faixa")).to_contain_text(visual.SAI_SOZINHO)
+    assert [pg.input_value(c) for c in ("#u-nome", "#u-email", "#u-papel", "#u-senha", "#u-senha2")] == ["Ana", "ana@teste.invalid", "central", CHAVE, CHAVE]
+    assert pg.evaluate("document.querySelector('#u-nome').closest('[inert]') !== null && document.querySelector('.ui-faixa').closest('[inert]') === null")      # nada muda enquanto espera, e a frase se lê
+    pg.wait_for_url(re.compile("feito=criado"))
+    assert len(con.execute("SELECT 1 FROM usuario WHERE email = 'ana@teste.invalid'").fetchall()) == 1 and casa.quantos("POST", "/usuarios") == 2 and pessoa.erros == []
+    outra = Pessoa(casa, pessoa.ctx.browser, "ana")                                                 # a senha que ela escreveu uma vez só vale
+    assert "/entrar" not in outra.pg.url
+
+
+@QUEDAS
+def test_a_troca_da_propria_senha_que_cai_no_envio_guarda_as_tres_e_vale_uma_vez(pessoa, casa, con, queda):  # noqa: F811
+    pg, nova = pessoa.pg, "outra senha bem comprida 9"
+    pessoa.abrir("/minha-senha")
+    pg.fill("#s-atual", CHAVE), pg.fill("#s-senha", nova), pg.fill("#s-senha2", nova)
+    setattr(casa, queda, 1)
+    pg.click("text=Trocar a minha senha >> visible=true")
+    expect(pg.locator(".ui-faixa")).to_contain_text(visual.SAI_SOZINHO)
+    assert [pg.input_value(c) for c in ("#s-atual", "#s-senha", "#s-senha2")] == [CHAVE, nova, nova]
+    # a troca encerra as sessões. Se ela já tinha sido gravada, o envio repetido chega com a sessão encerrada, e a pessoa entra com a senha nova
+    pg.wait_for_url(re.compile("feito=trocada" if queda == "cai" else "/entrar"))
+    assert casa.quantos("POST", "/minha-senha") == 2 and pessoa.erros == []
+    if queda == "grava_e_cai":
+        pg.fill("#email", "central@teste.invalid"), pg.fill("#senha", nova)
+        pg.click("form button[type=submit]")
+        pg.wait_for_url(lambda u: "/entrar" not in u)
+
+
+@QUEDAS
+def test_o_campo_da_compra_que_cai_no_envio_grava_sozinho(casa, navegador, con, queda):  # noqa: F811
+    p = Pessoa(casa, navegador)
+    dono = casa.fonte.entrar("central@teste.invalid", CHAVE)["usuario"]["id"]
+    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
+    p.abrir(f"/compra?processo={compra}")
+    p.pg.fill("#c-sei", "2026.0001")
+    setattr(casa, queda, 1)
+    p.pg.click("#campos-sei button")
+    expect(p.pg.locator(".espera span")).to_have_text(visual.ENVIO_GUARDADO)
+    expect(p.pg.locator(".ui-aviso")).to_contain_text("Gravado")
+    assert "2026.0001" in p.pg.inner_text("main") and casa.quantos("POST", "/compra", processo_no_sei="2026.0001") == 2 and p.erros == []
+    assert len(con.execute("SELECT 1 FROM envio_da_tela").fetchall()) == 1
+
+
+def test_quem_sai_da_pagina_que_guarda_o_envio_acha_o_texto_no_formulario(casa, navegador, con):  # noqa: F811
+    p = Pessoa(casa, navegador, "saude")
+    p.abrir("/pedido")
+    p.escrever(1, "bola futsal", "7")
+    expect(p.pg.locator("#i_1-campo")).to_be_visible()
+    casa.cai = 1
+    p.pg.click("button[value=abrir]")
+    expect(p.pg.locator(".espera span")).to_have_text(visual.ENVIO_GUARDADO)
+    p.abrir("/pedido")
+    expect(p.pg.locator("#i_1-campo")).to_be_visible()
+    assert (p.pg.input_value("#t_1"), p.pg.input_value("#n_1")) == ("bola futsal", "7") and not con.execute("SELECT 1 FROM processo").fetchall()
+
+
+def test_o_envio_que_cai_sempre_para_depois_de_tres_e_o_texto_volta_no_formulario(casa, navegador, con):  # noqa: F811
+    """O sistema está de pé e só este envio cai. A página não insiste para sempre: ela abre a lista, e o que a pessoa escreveu espera por ela no formulário."""
+    p = Pessoa(casa, navegador, "saude")
+    p.abrir("/pedido")
+    p.escrever(1, "bola futsal", "7")
+    expect(p.pg.locator("#i_1-campo")).to_be_visible()
+    casa.cai = 9
+    p.pg.click("button[value=abrir]")
+    p.pg.wait_for_url("**/compras/compras", timeout=30_000)
+    assert casa.quantos("POST", "/pedido", acao="abrir") == 4 and not con.execute("SELECT 1 FROM processo").fetchall()
+    casa.cai = 0
+    p.pg.click("#conteudo a[href$='/pedido']")
+    expect(p.pg.locator("#i_1-campo")).to_be_visible()
+    assert (p.pg.input_value("#t_1"), p.pg.input_value("#n_1")) == ("bola futsal", "7")
 
 
 def test_sair_do_cadastro_pela_metade_pergunta_antes(pessoa):
@@ -430,18 +499,36 @@ def test_voltar_pela_trilha_abre_a_lista_na_mesma_altura(casa, navegador):  # no
 # ---------------------------------------------------------------------------------------------------------
 # A internet, o teclado, o arquivo e o dia (9, 30, 51 e 53).
 
-def test_sem_internet_a_faixa_diz_e_o_envio_sai_sozinho_quando_ela_volta(pessoa, casa):
+SEM_REDE = ("() => { Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => !window.caiu }); window.caiu = true; window.semRede = window.fetch;"
+            " window.fetch = (...a) => window.caiu ? Promise.reject(new TypeError('sem rede')) : window.semRede(...a); window.dispatchEvent(new Event('offline')); }")
+VOLTOU_A_REDE = "() => { window.caiu = false; window.dispatchEvent(new Event('online')); }"
+
+
+def test_sem_internet_o_pedido_espera_e_sai_sozinho_quando_ela_volta(casa, navegador, con):  # noqa: F811
+    p = Pessoa(casa, navegador, "saude")
+    p.abrir("/pedido")
+    p.escrever(1, "bola futsal", "7")
+    expect(p.pg.locator("#i_1-campo")).to_be_visible()
+    p.pg.evaluate(SEM_REDE)
+    p.pg.click("button[value=abrir]")
+    expect(p.pg.locator("button[value=abrir]")).to_have_text("Esperando a internet voltar")
+    assert casa.quantos("POST", "/pedido", acao="abrir") == 0 and p.pg.input_value("#t_1") == "bola futsal"
+    p.pg.evaluate(VOLTOU_A_REDE)
+    expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-2026-\w+ aberto\."))
+    assert casa.quantos("POST", "/pedido", acao="abrir") == 1 == len(con.execute("SELECT 1 FROM processo").fetchall())
+
+
+def test_sem_internet_a_faixa_diz_e_o_cadastro_sai_sozinho_da_pagina_quando_ela_volta(pessoa, casa):
     pg = pessoa.pg
     pessoa.abrir("/usuarios")
     pg.fill("#u-nome", "Ana"), pg.fill("#u-email", "ana@teste.invalid"), pg.select_option("#u-papel", "central"), pg.fill("#u-senha", CHAVE), pg.fill("#u-senha2", CHAVE)
     casa.pedidos.clear()
-    pg.evaluate("() => { Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => !window.caiu }); window.caiu = true; window.semRede = window.fetch;"
-                " window.fetch = (...a) => window.caiu ? Promise.reject(new TypeError('sem rede')) : window.semRede(...a); window.dispatchEvent(new Event('offline')); }")
+    pg.evaluate(SEM_REDE)
     expect(pg.locator(".ui-rede")).to_contain_text("A internet caiu. O que você escreveu continua aqui")
     pg.click("text=Cadastrar usuário")
-    expect(pg.locator("form[aria-label='Novo usuário'] button.primary")).to_have_text("Esperando a internet voltar")
-    assert casa.quantos("POST", "/usuarios") == 0 and pg.input_value("#u-nome") == "Ana"
-    pg.evaluate("() => { window.caiu = false; window.dispatchEvent(new Event('online')); }")
+    expect(pg.locator("form[aria-label='Novo usuário'] .ui-faixa")).to_have_text("O sistema ainda não respondeu. O envio continua sozinho, sem repetir o registro.")
+    assert casa.quantos("POST", "/usuarios") == 0 and pg.input_value("#u-nome") == "Ana" and pg.input_value("#u-senha") == CHAVE
+    pg.evaluate(VOLTOU_A_REDE)
     expect(pg.locator(".ui-aviso")).to_contain_text("Ana foi cadastrado")
     assert casa.quantos("POST", "/usuarios") == 1
 
@@ -561,7 +648,8 @@ def test_sair_do_campo_da_secretaria_nao_move_o_botao_e_o_primeiro_clique_chega(
     p.pg.evaluate("document.addEventListener('click', e => sessionStorage.setItem('clicou', e.target.closest('button') ? 'no botão' : 'fora'), true)")
     p.pg.mouse.down()
     p.pg.wait_for_timeout(120)
-    assert meio() == pytest.approx(antes, abs=1) and len(campo.input_value()) == 85                                     # a única que serve já ficou escolhida
+    # um ponto de folga: com o meio do botão em cima de meio ponto, o arredondamento cai para um lado com ele solto e para o outro com ele apertado. O defeito era de 25 pontos
+    assert max(abs(a - b) for a, b in zip(meio(), antes, strict=True)) <= 1 and len(campo.input_value()) == 85      # a única que serve já ficou escolhida
     p.pg.mouse.up()
     p.pg.wait_for_function("sessionStorage.getItem('clicou') === 'no botão'")
 

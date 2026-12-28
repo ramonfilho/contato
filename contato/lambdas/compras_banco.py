@@ -240,6 +240,7 @@ from contato import (
     compras_por_item,
     documentos_do_processo,
     empresas_consultadas,
+    envio_unico,
     conferencia_da_copia,
     config,
     cotacao_dolar,
@@ -298,6 +299,8 @@ OPERACOES = ("leis.para_ler", "leis.artigos", "leis.leitura_gravar", "leis.candi
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.preparar", "compras_para_escolher.candidatas", "compras_para_escolher.cartoes", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "compras_para_escolher.mostradas", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 OPERACOES += ("recusas_do_portal.ler", "recusas_do_portal.guardar", "recusas_do_portal.lista")
 OPERACOES += ("base_de_precos.gravar", "base_de_precos.contar_palavras")  # a base da pesquisa de preços (contato/precos_no_banco.py)
+OPERACOES += ("acesso.cascata_e_pagina", "telas.reler")  # os acessos e a lista da página numa conexão só, e a releitura de depois da carga da noite (27/12/2026)
+COM_OS_ACESSOS = frozenset({"compra.listar", "busca.buscar", "fornecedores.listar"})   # só leitura, e só as listas que uma página inteira espera
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
 OPERACOES += ("pedido.medidas", "pedido.guardado", "item_ja_escolhido.guardar", "item_ja_escolhido.por_pensar")      # o item que já foi escolhido para o mesmo texto (contato/item_ja_escolhido.py)
 OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
@@ -1108,12 +1111,36 @@ def rotinas(con: db.Conexao) -> dict:
 
 
 def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
-    """A única entrada das operações, na nuvem e na tela. Toda resposta sai pela porta do CPF (contato/porta_do_cpf.py).
-    O pedido de quem está dentro do sistema traz a sessão (de quem é e quando abriu), e nada roda, nem para ler, se ela não vale mais."""
+    """A única entrada das operações, na nuvem e na tela. Toda resposta sai pela porta do CPF (contato/porta_do_cpf.py). O pedido de quem está dentro do
+    sistema traz a sessão (de quem é e quando abriu), e nada roda, nem para ler, se ela não vale mais. A gravação que traz o número do envio da pessoa acontece uma vez só
+    (contato/envio_unico.py)."""
     if "sessao" in argumentos:
         argumentos = dict(argumentos)
         acesso_do_piloto.conferir_sessao(con, argumentos.pop("sessao"))
-    return resposta_sem_cpf(_executar(con, op, argumentos), op)
+    numero = argumentos.get("envio") if op in envio_unico.GRAVACOES else None
+    if numero is not None:
+        if not isinstance(numero, str) or not envio_unico.NUMERO.fullmatch(numero):
+            raise EventoInvalido("envio tem de ser o número que a página deu, de 16 a 64 letras, números e hífens")
+        argumentos = {k: v for k, v in argumentos.items() if k != "envio"}
+
+    def rodar() -> object:
+        return resposta_sem_cpf(_executar(con, op, argumentos), op)
+    return rodar() if numero is None else envio_unico.uma_vez(con, numero, op, argumentos, rodar)
+
+
+def _cascata_e_pagina(con: db.Conexao, argumentos: dict) -> dict:
+    """Os acessos da pessoa e a lista que a página dela mostra, na mesma conexão. A lista é sempre da mesma pessoa, e a que falha não volta: a página a
+    pede sozinha e trata a recusa como sempre."""
+    if set(argumentos) != {"usuario_id", "lista", "argumentos"} or argumentos["lista"] not in COM_OS_ACESSOS or not isinstance(argumentos["argumentos"], dict):
+        raise EventoInvalido("acesso.cascata_e_pagina recebe usuario_id, lista e argumentos, com uma das listas das paginas")
+    if argumentos["argumentos"].get("usuario_id") != argumentos["usuario_id"]:
+        raise EventoInvalido("acesso.cascata_e_pagina: a lista e de outro usuario")
+    juntas = {"cascata": executar(con, "acesso.cascata", {"usuario_id": argumentos["usuario_id"]})}
+    try:
+        juntas["pagina"] = executar(con, argumentos["lista"], argumentos["argumentos"])
+    except Exception as erro:  # noqa: BLE001 - a página pede de novo sozinha, e aí o erro aparece com o nome da operação
+        print(para_o_log(f"[compras-banco] junto com os acessos: {falha(argumentos['lista'], erro)['erro']}"), file=sys.stderr, flush=True)
+    return juntas
 
 
 def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
@@ -1179,6 +1206,11 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"usuario_id"}:
             raise EventoInvalido("acesso.cascata recebe so usuario_id")
         return acesso_do_piloto.cascata(con, argumentos["usuario_id"])
+    if op == "acesso.cascata_e_pagina":
+        return _cascata_e_pagina(con, argumentos)
+    if op == "telas.reler":
+        _sem_argumentos(op, argumentos)
+        return dict(con.execute("SELECT * FROM reler_as_telas()").fetchone())
     if op == "acesso.processos":
         if set(argumentos) != {"usuario_id", "sistema"}:
             raise EventoInvalido("acesso.processos recebe so usuario_id e sistema")
