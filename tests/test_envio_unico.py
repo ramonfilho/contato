@@ -277,3 +277,10 @@ def test_a_pagina_do_envio_recusado_diz_ao_navegador_para_guardar_o_que_a_pessoa
     recusado = tela._envio_recusado(pedido("POST", "/compra", corpo={"processo": "5"}), BASE, None)
     assert recusado["statusCode"] == 403 and " data-envio-recusado" in recusado["body"]
     assert " data-envio-recusado" not in tela.visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", BASE, None)
+
+
+def test_antes_da_migracao_do_rascunho_a_pagina_do_pedido_abre_e_confirma(banco, quem):  # noqa: F811
+    """Nos minutos da publicação o código novo encontra o banco sem a 0072."""
+    op, dados = do_complemento(banco, quem)[0]
+    banco.execute("DROP TABLE rascunho_do_complemento CASCADE")
+    assert "recusado" not in certo("complemento.ler", usuario_id=dados["usuario_id"], processo_id=dados["processo_id"]) and certo(op, **dados)["feito"] is True

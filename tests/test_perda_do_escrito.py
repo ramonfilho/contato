@@ -71,6 +71,8 @@ def test_o_rascunho_de_antes_da_confirmacao_da_colega_avisa(con, fonte, saude, p
     corpo = _abre(fonte, saude, pedido)
     assert r["statusCode"] == 303, re.findall(r"Nada foi gravado[^<]*", r["body"])
     assert _campos(corpo)["motivo"] == "O motivo que ela escreveu." and "outra pessoa confirmou este pedido" in corpo
+    _guarda(fonte, saude, pedido, **{**ESCRITO, "motivo": "O motivo que ela escreveu, e mais uma letra."})      # ela continua escrevendo na aba de antes, e o aviso continua
+    assert "outra pessoa confirmou este pedido" in _abre(fonte, saude, pedido)
 
 
 @pytest.mark.parametrize(("rota", "mais"), [("completar", {}), ("publicar", {}), ("documento", {"tipo": "estudo_tecnico"}), ("precos", {}), ("liberacoes", {}), ("compra", {})])

@@ -491,7 +491,7 @@ def _o_pedido(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, A
         outros = [dict(l) for l in v.execute(
             "SELECT p.referencia, (SELECT string_agg(i.texto, ', ' ORDER BY i.id) FROM item_do_pedido i WHERE i.processo_id = p.id) AS itens FROM processo p "
             "WHERE p.secretaria_id = (SELECT secretaria_id FROM processo WHERE id = %s) AND p.id <> %s ORDER BY p.id DESC LIMIT 30", (processo_id, processo_id)).fetchall()]
-        rascunho = v.execute("SELECT campos, gravado_em FROM rascunho_do_complemento WHERE processo_id = %s AND usuario_id = %s AND campos <> '{}'", (processo_id, usuario_id)).fetchone()
+        rascunho = v.execute("SELECT campos, gravado_em FROM rascunho_do_complemento WHERE processo_id = %s AND usuario_id = %s AND campos <> '{}'", (processo_id, usuario_id)).fetchone() if _ha_rascunho(v) else None
     if achado is None:
         raise ComplementoInvalido(FORA_DO_ALCANCE)
     classes = {(l["tipo"], l["codigo"]): dict(l) for l in con.execute(
@@ -616,12 +616,18 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
 def _rascunho_da_tela(p: dict[str, Any], usuario_id: int) -> dict[str, Any] | None:
     """O que a própria pessoa escreveu e não confirmou. `outra_confirmou` diz que alguém confirmou o pedido depois, e a tela avisa antes de ela trocar o que a outra gravou."""
     r = p["rascunho"]
-    return r and {**r, "outra_confirmou": any(g["confirmado"] and g["usuario_id"] != usuario_id and g["gravado_em"] > r["gravado_em"] for g in p["gravadas"])}
+    return r and {**r, "outra_confirmou": any(g["confirmado"] and g["usuario_id"] != usuario_id and g["gravado_em"] >= r["gravado_em"] for g in p["gravadas"])}
+
+
+def _ha_rascunho(v: db.Conexao) -> bool:
+    """Nos minutos da publicação o código novo encontra o banco sem a migração 0072, e a página abre e confirma do mesmo jeito."""
+    return bool(v.execute("SELECT to_regclass('rascunho_do_complemento') IS NOT NULL").fetchone()[0])
 
 
 def _guardar_rascunho(a: db.Conexao, usuario_id: int, processo_id: int, campos: dict[str, str], chegou: int) -> None:
+    """`gravado_em` é a hora em que este rascunho começou, e não a da última letra: a confirmação da colega que veio no meio continua mais nova do que ele, e a tela avisa."""
     a.execute("INSERT INTO rascunho_do_complemento AS r (processo_id, usuario_id, campos, chegou, gravado_em) VALUES (%s, %s, %s, %s, %s) ON CONFLICT (processo_id, usuario_id) DO UPDATE "
-              "SET campos = EXCLUDED.campos, chegou = EXCLUDED.chegou, gravado_em = EXCLUDED.gravado_em WHERE r.chegou <= EXCLUDED.chegou",
+              "SET campos = EXCLUDED.campos, chegou = EXCLUDED.chegou, gravado_em = CASE WHEN r.campos = '{}' THEN EXCLUDED.gravado_em ELSE r.gravado_em END WHERE r.chegou <= EXCLUDED.chegou",
               (processo_id, usuario_id, json.dumps(campos, ensure_ascii=False), chegou, db.agora_iso()))
 
 
@@ -792,7 +798,8 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
         novos.append(("objeto", None, _pesquisa_respondida(pesquisa["valor"], precos)))        # quem seguiu com as perguntas na tela já as viu, e a página da compra não pergunta de novo
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         _gravar_o_conferido(a, usuario_id, processo_id, novos)
-        _guardar_rascunho(a, usuario_id, processo_id, {}, int(time.time() * 1000))      # o rascunho some na mesma transação, e o que ainda estiver a caminho chega tarde
+        if _ha_rascunho(a):
+            _guardar_rascunho(a, usuario_id, processo_id, {}, int(time.time() * 1000))      # o rascunho some na mesma transação, e o que ainda estiver a caminho chega tarde
         aberta = next((g for g in _gravadas(a, processo_id) if g["assunto"] == "plano" and not g["confirmado"] and not g["pelo_modelo"]), None) if plano.get("depois") else None
         if aberta:                                                          # a mesma sugestão, com a hora em que a espera pela linha começa a contar (linha_que_falta)
             _gravar(a, usuario_id, processo_id, "plano", None, aberta["valor"], aberta["opcoes"], aberta["origem"])

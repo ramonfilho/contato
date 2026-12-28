@@ -289,11 +289,11 @@ jobs:
           for vez in $(seq 1 36); do
             resposta="$(aws lambda put-function-concurrency --function-name "${PREFIXO}-so-para-perguntar" --reserved-concurrent-executions 1 2>&1 || true)"
             case "$resposta" in
-              *AccessDenied*) sleep 5 ;;
-              *)
+              *ResourceNotFoundException*)
                 echo "a permissão vale (pergunta ${vez})"
                 exit 0
                 ;;
+              *) sleep 5 ;;      # negada, credencial vencida ou rede caída: nenhuma delas diz que a permissão vale
             esac
           done
           echo "::error::o papel da publicação ainda não pode limitar as cópias de uma função (lambda:PutFunctionConcurrency). Nenhuma função foi trocada. Rode esta publicação outra vez."
