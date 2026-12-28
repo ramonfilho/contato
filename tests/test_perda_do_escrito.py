@@ -1,10 +1,11 @@
 """O que a pessoa escreve em Complete o pedido não se perde, e o endereço da página recusada continua levando à compra dela (28/12/2026)."""
 from __future__ import annotations
 
+import contextlib
 import itertools
 import re
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -179,3 +180,47 @@ def test_quem_abriu_depois_da_colega_confirma_direto(fonte, saude, pedido):  # n
     _a_colega_confirma(fonte, pedido)
     assert _confirma(fonte, saude, pedido, _do_formulario(_abre(fonte, saude, pedido)), motivo="O motivo da secretaria.")["statusCode"] == 303
     assert _confirma(fonte, saude, pedido, _do_formulario(_abre(fonte, saude, pedido)), motivo="Outro motivo da secretaria.")["statusCode"] == 303
+
+
+@contextlib.contextmanager
+def _o_dono(con, papel):  # noqa: F811
+    """O dono do banco prepara e confere, e depois a conexão volta ao usuário do ar."""
+    con.commit()
+    con.execute("RESET ROLE")
+    yield
+    con.execute(f'SET ROLE "{papel}"')
+    con.commit()
+
+
+def test_o_rascunho_esquecido_sai_na_rotina_do_dia(con, fonte, saude, pedido, como_no_ar):  # noqa: F811
+    """Pelo usuário do ar, que não apaga em tabela nenhuma: sai o que passou de 30 dias sem ninguém mexer e o de conta apagada, e o da compra apagada sai junto com ela."""
+    colega, ha = sessao_de(fonte, "central"), lambda dias: (datetime.now(timezone.utc) - timedelta(days=dias)).isoformat(timespec="seconds")
+
+    def rotina():
+        saiu = compras_banco.executar(con, "teste.do_dia", {})["sairam_dos_rascunhos"]
+        with _o_dono(con, como_no_ar):
+            return saiu, [linha["email"].split("@")[0] for linha in con.execute("SELECT email FROM rascunho_do_complemento r JOIN usuario u ON u.id = r.usuario_id ORDER BY email").fetchall()]
+    for sessao in (saude, colega):
+        assert _guarda(fonte, sessao, pedido, **ESCRITO)["statusCode"] == 200
+    with _o_dono(con, como_no_ar):
+        con.execute("UPDATE rascunho_do_complemento SET gravado_em = %s", (ha(29),))
+    assert rotina() == (0, ["central", "saude"])
+    with _o_dono(con, como_no_ar):
+        con.execute("UPDATE rascunho_do_complemento SET gravado_em = %s WHERE usuario_id = (SELECT id FROM usuario WHERE email = 'saude@teste.invalid')", (ha(31),))
+    assert rotina() == (1, ["central"])
+    assert _guarda(fonte, saude, pedido, **ESCRITO)["statusCode"] == 200                  # quem voltou a escrever começa outro
+    with _o_dono(con, como_no_ar):
+        con.execute("SELECT apagar_conta(id, %s) FROM usuario WHERE email = 'central@teste.invalid'", (ha(0),))
+    assert rotina() == (1, ["saude"])
+    with _o_dono(con, como_no_ar):
+        con.execute("UPDATE processo SET referencia = 'TESTE-1' WHERE id = %s", (pedido,))
+        con.execute("SELECT apagar_dado_de_teste()")
+        assert not con.execute("SELECT 1 FROM processo WHERE id = %s", (pedido,)).fetchall()
+    assert rotina() == (0, [])
+
+
+def test_a_rotina_do_dia_nao_cai_antes_da_migracao_do_rascunho(con):  # noqa: F811
+    con.execute("DROP FUNCTION limpar_rascunho_do_complemento()")
+    con.execute("DROP TABLE rascunho_do_complemento")
+    con.commit()
+    assert compras_banco.executar(con, "teste.do_dia", {})["sairam_dos_rascunhos"] == 0

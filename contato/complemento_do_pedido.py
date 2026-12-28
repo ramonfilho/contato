@@ -645,6 +645,13 @@ def rascunho(con: db.Conexao, usuario_id: int, processo_id: int, *, campos: dict
     return {"feito": True}
 
 
+def limpar_rascunhos(con: db.Conexao) -> int:
+    """Tira o rascunho de conta apagada e o que passou de 30 dias sem ninguém mexer. O da compra apagada já saiu junto com ela. Quem apaga é a função do dono (migração 0072)."""
+    if con.execute("SELECT to_regprocedure('limpar_rascunho_do_complemento()') IS NULL AS falta").fetchone()["falta"]:
+        return 0                      # entre a troca do código e a migração, a rotina do dia segue sem esta parte
+    return con.execute("SELECT limpar_rascunho_do_complemento() AS n").fetchone()["n"]
+
+
 def o_modelo_disse(con: db.Conexao, usuario_id: int, processo_id: int, *, respostas: dict[str, str]) -> dict[str, Any]:
     """Grava a escolha do modelo no lugar da primeira sugestão. O que a pessoa já confirmou não muda, e a resposta fora do formato deixa a sugestão como estava."""
     p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])

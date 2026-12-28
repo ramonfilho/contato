@@ -1023,7 +1023,7 @@ tabelas_conferidas = ["compras-piloto.campo_da_compra", "compras-piloto.item_do_
 [[tabela]]
 banco = "compras-piloto"
 nome = "rascunho_do_complemento"
-para_que = "O que cada pessoa escreveu em Complete o pedido e ainda não confirmou, um por pessoa e por compra. Fica vazio quando o envio é aceito."
+para_que = "O que cada pessoa escreveu em Complete o pedido e ainda não confirmou, um por pessoa e por compra. Fica vazio quando o envio é aceito. Sai com a compra apagada, e pela rotina do dia com a conta apagada e depois de 30 dias sem mexer."
 grava = ["sisc"]
 le = ["sisc"]
 codigo = ["contato/complemento_do_pedido.py"]

@@ -943,7 +943,7 @@ def teste_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
     if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
         raise EventoInvalido(f"{op} recebe {sorted(obrigatorios | opcionais)}")
     if op == "teste.do_dia":
-        return {"sairam_do_registro": registro_de_acesso.limpar(con), "avisar": dados_do_teste.a_avisar(con)}
+        return {"sairam_do_registro": registro_de_acesso.limpar(con), "sairam_dos_rascunhos": complemento_do_pedido.limpar_rascunhos(con), "avisar": dados_do_teste.a_avisar(con)}
     if op == "teste.avisado":
         if not all(isinstance(argumentos[c], str) and 8 <= len(argumentos[c].strip()) <= 200 for c in ("codigo", "mensagem")):
             raise EventoInvalido("teste.avisado: o codigo do envio e o numero da mensagem sao textos de 8 a 200 letras")
