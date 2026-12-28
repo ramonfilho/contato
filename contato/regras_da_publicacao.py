@@ -1,8 +1,10 @@
 """O que só é obrigatório no Pronto para publicar: os números, o nome do pregoeiro, e a data da disputa contada de novo (27/12/2026).
 
 Para que serve: os números do edital, do processo e do pregão só existem depois do parecer. Eles não seguram nenhuma etapa antes, e no fim entram no texto do edital e da minuta de uma vez.
-Entrada: as partes do edital e da minuta, e o que o setor de compras digitou. Processamento: cada lugar marcado como [FALTA: o que é] recebe o valor dele, e as datas da capa são contadas
+Entrada: as partes do edital e da minuta como foram aprovadas, e o que o setor de compras digitou. Processamento: cada lugar reservado recebe o valor dele, e as datas da capa são contadas
 de hoje pelos dias úteis do decreto municipal 973/2023, artigo 18 (contato/regras_do_edital.py). Saída: o texto preenchido, e o que ainda falta.
+OS LUGARES RESERVADOS são três, e nada fora deles muda, porque documento aprovado não muda: o que está marcado como [FALTA: o que é], a linha da capa que é só de um número (LINHAS_DA_CAPA),
+e, na capa, a frase da abertura e o quadro das datas. Trocar um número depois preenche de novo o texto aprovado. Procurar o número velho no texto trocava também o decreto, o valor e o prazo.
 Este arquivo não abre banco nem monta tela, para os dois lados poderem usá-lo. Quem grava é contato/publicacao_da_compra.py.
 """
 from __future__ import annotations
@@ -16,15 +18,18 @@ from typing import Any
 
 from contato import regras_do_edital as regras
 
-# o campo: (o rótulo na tela, como se fala dele, a palavra que está na linha do documento em que ele aparece)
-CAMPOS = {"numero_do_edital": ("Número do edital", "o número do edital", r"edital"),
-          "numero_do_processo": ("Número do processo licitatório", "o número do processo", r"processo"),
-          "numero_do_pregao": ("Número do pregão eletrônico", "o número do pregão", r"preg[aã]o|concorr[eê]ncia"),
-          "processo_no_sei": ("Número do processo no SEI", "o número do processo no SEI", r"\bsei\b"),
-          "pregoeiro": ("Nome do pregoeiro", "o nome do pregoeiro", r"pregoeir|agente de contrata")}
+# o campo: (o rótulo na tela, como se fala dele)
+CAMPOS = {"numero_do_edital": ("Número do edital", "o número do edital"), "numero_do_processo": ("Número do processo licitatório", "o número do processo"),
+          "numero_do_pregao": ("Número do pregão eletrônico", "o número do pregão"), "processo_no_sei": ("Número do processo no SEI", "o número do processo no SEI"),
+          "pregoeiro": ("Nome do pregoeiro", "o nome do pregoeiro")}
 OBRIGATORIOS = ("numero_do_edital", "numero_do_processo", "numero_do_pregao", "processo_no_sei")
 FALTA = re.compile(r"\[FALTA:\s*([^\]]+?)\s*\]")
 PRAZO_CONTADO = "Prazo contado"
+_NUMERO = r"((?:[a-z]{1,5}[ .-]?)?\d+(?:(?:\s?/\s?|[.-])\w+)*)([.,;]?|\s+[-–(].*)"          # 15/2027, PE 15/2027 e 26.0.000001234-5, e o que vem depois dele na linha
+# a linha da capa que é o lugar de um número: (o que vem antes, o número, o que vem depois)
+LINHAS_DA_CAPA = {"numero_do_edital": rf"(edital de licita\S+ n[^\d\s\[]*\s*){_NUMERO}", "numero_do_processo": rf"(processo licitat\S+ n[^\d\s\[]*\s*){_NUMERO}",
+                  "numero_do_pregao": rf"((?:preg\S+|concorr\S+) eletr\S+ n[^\d\s\[]*\s*){_NUMERO}", "processo_no_sei": rf"(processo (?:(?:no|do) )?sei n[^\d\s\[]*\s*){_NUMERO}",
+                  "pregoeiro": r"((?:pregoeiro\S*|agente de contrata\S+):\s*)([^\[]{1,119}?)(\.?)"}
 
 
 def _sem_acento(texto: str) -> str:
@@ -52,13 +57,15 @@ def faltas(partes: Iterable[Mapping[str, Any]]) -> list[str]:
 def ja_digitados(partes: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     """Os números que a pessoa já tinha escrito na capa, para a tela não perguntar de novo."""
     achados: dict[str, str] = {}
-    for linha in (l for p in partes if p["chave"] == "capa" for l in (p["texto"] or "").split("\n")):
-        for campo, padrao in (("numero_do_edital", r"edital de licita\S+ n\S*\s+(.+)"), ("numero_do_processo", r"processo licitat\S+ n\S*\s+(.+)"),
-                              ("numero_do_pregao", r"(?:preg\S+|concorr\S+) eletr\S+ n\S*\s+(.+)"), ("pregoeiro", r"(?:pregoeiro\S*|agente de contrata\S+):\s*(.+)")):
-            m = re.fullmatch(padrao, linha.strip(), re.IGNORECASE)
-            if m and "[" not in m[1] and len(m[1]) <= 120:
-                achados.setdefault(campo, m[1].strip().rstrip("."))
+    for lugar in (_lugar_da_linha(l) for p in partes if p["chave"] == "capa" for l in (p["texto"] or "").split("\n")):
+        if lugar:
+            achados.setdefault(lugar[0], lugar[1][2])
     return achados
+
+
+def _lugar_da_linha(linha: str) -> tuple[str, re.Match[str]] | None:
+    """(o campo, as partes da linha) quando a linha da capa é só o lugar de um número, e alguém já o escreveu."""
+    return next(((campo, m) for campo, padrao in LINHAS_DA_CAPA.items() if (m := re.fullmatch(padrao, linha.strip(), re.IGNORECASE))), None)
 
 
 def natureza(itens: Iterable[Mapping[str, Any]]) -> str:
@@ -76,27 +83,25 @@ def calendario(itens: Iterable[Mapping[str, Any]], partes: Iterable[Mapping[str,
     return replace(c, disputa=disputa, limite_da_impugnacao=regras.somar_dias_uteis(disputa, -3)) if disputa and disputa != c.disputa else c
 
 
-def _trocar_o_velho(texto: str, campo: str, velho: str, novo: str) -> str:
-    """A pessoa mudou um número que já estava no texto: só as linhas que falam dele mudam."""
-    palavra = re.compile(CAMPOS[campo][2], re.IGNORECASE)
-    return "\n".join(l.replace(velho, novo) if palavra.search(l) else l for l in texto.split("\n"))
+def com_os_outros(parte: Mapping[str, Any], outros: Mapping[str, str]) -> dict[str, Any]:
+    """A parte com os dados que só este edital pede, e com os lugares dos números e da data ainda reservados. É dela que sai o texto a cada troca."""
+    return {**parte, "texto": FALTA.sub(lambda m: (None if campo_da_falta(m[1]) else outros.get(m[1])) or m[0], parte["texto"] or "") or None}
 
 
-def preencher(parte: Mapping[str, Any], valores: Mapping[str, str], antes: Mapping[str, str], outros: Mapping[str, str], c: regras.Calendario) -> dict[str, Any]:
-    """A parte com cada falta trocada pelo valor dela, e, na capa, com as datas de agora."""
-    dia = regras.por_extenso(c.disputa)
+def preencher(parte: Mapping[str, Any], valores: Mapping[str, str], c: regras.Calendario) -> dict[str, Any]:
+    """A parte aprovada com cada lugar reservado preenchido. O texto em volta não é procurado nem trocado, mesmo quando repete um dos números."""
+    dia, texto, quadros = regras.por_extenso(c.disputa), parte["texto"] or "", parte["quadros"]
 
-    def valor(m: re.Match[str]) -> str:
-        campo = campo_da_falta(m.group(1))
-        return dia if campo == "dia_da_disputa" else (valores.get(campo) if campo else outros.get(m.group(1))) or m.group(0)
+    def da_linha(linha: str) -> str:
+        lugar = _lugar_da_linha(linha)
+        return f"{lugar[1][1]}{valores[lugar[0]]}{lugar[1][3]}" if lugar and valores.get(lugar[0]) else linha
 
-    texto = FALTA.sub(valor, parte["texto"] or "")
-    for campo, velho in antes.items():
-        if campo in CAMPOS and velho != (novo := valores.get(campo) or velho):
-            texto = _trocar_o_velho(texto, campo, velho, novo)
-    if dia_velho := antes.get("dia_da_disputa"):
-        texto = texto.replace(regras.por_extenso(date.fromisoformat(dia_velho)), dia)
-    texto = re.sub(r"(torna pública a abertura, no dia )\d\d/\d\d/\d{4}", rf"\g<1>{dia}", texto)
-    novas = {l[0]: l for l in regras.linhas_do_calendario(c)}
-    quadros = [{**q, "linhas": [novas.get(l[0], l) if len(l) == 2 else l for l in q["linhas"]]} for q in parte["quadros"]] if parte["chave"] == "capa" else parte["quadros"]
-    return {**parte, "texto": texto or None, "quadros": quadros}
+    def da_falta(m: re.Match[str]) -> str:
+        campo = campo_da_falta(m[1])
+        return (dia if campo == "dia_da_disputa" else valores.get(campo or "")) or m[0]
+
+    if parte["chave"] == "capa":
+        texto = re.sub(r"(torna pública a abertura, no dia )\d\d/\d\d/\d{4}", rf"\g<1>{dia}", "\n".join(map(da_linha, texto.split("\n"))))
+        novas = {l[0]: l for l in regras.linhas_do_calendario(c)}
+        quadros = [{**q, "linhas": [novas.get(l[0], l) if len(l) == 2 else l for l in q["linhas"]]} for q in quadros]
+    return {**parte, "texto": FALTA.sub(da_falta, texto) or None, "quadros": quadros}

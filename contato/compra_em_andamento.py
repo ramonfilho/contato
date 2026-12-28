@@ -247,6 +247,8 @@ def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, ca
         gravados = {l["campo"]: l["valor"] for l in a.execute(
             "SELECT DISTINCT ON (campo) campo, valor FROM campo_da_compra WHERE processo_id = %s AND etapa = %s ORDER BY campo, id DESC", (processo_id, etapa)).fetchall()}
         mudaram = [c for c, valor in limpos.items() if valor != gravados.get(c)]
+        if "processo_no_sei" in mudaram and etapas_da_compra.situar(ler_para_gravar(a, processo_id, cadastro))["momento"] == "pronto":
+            raise CompraInvalida("o número do SEI já está gravado com os do edital, e muda na página Pronto para publicar")
         for campo in mudaram:
             a.execute("INSERT INTO campo_da_compra (processo_id, etapa, campo, valor, usuario_id, gravado_em) VALUES (%s, %s, %s, %s, %s, %s)",
                       (processo_id, etapa, campo, limpos[campo], usuario_id, db.agora_iso()))

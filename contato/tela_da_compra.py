@@ -437,6 +437,8 @@ def _sei(base: str, cascata: dict, compra: dict, abre: bool) -> str:
                   f'<div class="br-input"><label for="c-sei">Número do processo no SEI</label><input id="c-sei" name="processo_no_sei" type="text" maxlength="60" value="{_e(numero)}" autocomplete="off"></div>'
                   '<div class="acoes-linha"><button class="br-button secondary small" type="submit">Salvar</button></div></form>')
     dito = (f'<p><strong>{_e(numero)}</strong> <a class="br-button secondary small" href="{endereco(base, COMPRA, compra["processo"]["id"], preencher="sei")}#sei" data-abre="campos-sei">Mudar</a></p>' if numero else "")
+    if etapas.situar(compra)["momento"] == "pronto":          # daqui em diante ele está entre os números do edital, e muda junto com eles
+        formulario, dito = "", f'<p><strong>{_e(numero)}</strong></p><p class="quieto">Para mudar, use a página Pronto para publicar.</p>'
     return ('<section class="bloco" id="sei" aria-labelledby="h-sei"><h2 id="h-sei">Processo no SEI</h2><p class="quieto">O processo oficial e as assinaturas ficam no SEI, o sistema de processos da '
             f'prefeitura. Aqui os documentos são preparados.</p>{dito}{formulario}</section>')
 
@@ -529,7 +531,7 @@ def responder(tela: Any, fonte: Any, usuario_id: int, numero: int, campos: dict[
     r = fonte.andar(usuario_id, numero, campos["etapa"], acao, por, motivo[:2000] if acao == "devolveu" else None)
     if "recusado" in r:
         return "", a_recusa(r["recusado"])
-    return ("registrou" if por in AS_APROVACOES and acao == "aprovou" else acao) if r["feito"] else "andou", ""
+    return acao if r["feito"] else "andou", ""
 
 
 def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, str], fonte: Any, usuario_id: int, ler_cascata: Any, segredo: str, base: str) -> dict:

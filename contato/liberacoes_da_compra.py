@@ -59,14 +59,15 @@ def ler_arquivo(arquivo: Any) -> dict[str, Any] | None:
 
 
 def conferir(por: str, acao: str, liberacao: Any, motivo: str | None) -> dict[str, Any]:
-    """{resposta, dia, numero, texto, arquivo} de uma liberação, já conferidos. Quem anda com a compra sem dizer nada disso registra só a resposta, com o dia de hoje."""
+    """{resposta, dia, numero, texto, arquivo} de uma liberação, já conferidos. Sem o que veio no papel não há registro, nem do sim nem do não: a regra
+    mora aqui, e não na página, porque o envio direto não passa pela página."""
     vazia = {"resposta": None, "dia": None, "numero": None, "texto": None, "arquivo": None}
     if por not in RESPOSTAS or acao not in ("aprovou", "devolveu"):
         if liberacao is not None:
             raise LiberacaoInvalida("só a CCOAF, o jurídico e a autoridade dão liberação")
         return vazia
     if liberacao is None:
-        return {**vazia, "resposta": next(r for r, a in RESPOSTAS[por].items() if a == acao), "dia": hoje().isoformat()}
+        raise LiberacaoInvalida("a resposta da CCOAF, do jurídico e da autoridade entra na página das três liberações, com o dia e o que veio no papel")
     if not isinstance(liberacao, dict) or set(liberacao) - CAMPOS:
         raise LiberacaoInvalida(f"a liberação leva só {sorted(CAMPOS)}")
     resposta = liberacao.get("resposta")

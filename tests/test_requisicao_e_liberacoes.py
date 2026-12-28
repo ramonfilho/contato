@@ -20,7 +20,7 @@ from contato import (
     regras_do_edital,
     requisicao_da_compra,
 )
-from tests.test_compra_em_andamento import SENHA, abrir, andar, banco, certo, escolher, escrever, ponto, quem  # noqa: F401
+from tests.test_compra_em_andamento import SENHA, abrir, andar, banco, certo, chamar, escolher, escrever, ponto, quem  # noqa: F401
 from tests.test_compras_piloto import piloto  # noqa: F401
 
 HOJE = liberacoes_da_compra.hoje
@@ -69,10 +69,10 @@ def liberar(quem, compra, de, resposta, **mais):  # noqa: F811
                  liberacao={"resposta": resposta, "dia": mais.pop("dia", HOJE().isoformat()), **mais})
 
 
-def escrever_o_edital(quem, compra):  # noqa: F811
+def escrever_o_edital(quem, compra, capa=CAPA, corpo="O pregão é pelo menor preço.", minuta="Contrato do processo licitatório nº [FALTA: o número do processo]."):  # noqa: F811
     central = quem["central"]
-    for tipo, partes in (("edital", [("capa", "Capa", CAPA, [{"titulo": "Resumo", "cabeca": ["Item", "Regra"], "linhas": CALENDARIO}]), ("disputa", "A disputa", "O pregão é pelo menor preço.", [])]),
-                         ("minuta_do_contrato", [("capa", "Capa", "Contrato do processo licitatório nº [FALTA: o número do processo].", [])])):
+    for tipo, partes in (("edital", [("capa", "Capa", capa, [{"titulo": "Resumo", "cabeca": ["Item", "Regra"], "linhas": CALENDARIO}]), ("disputa", "A disputa", corpo, [])]),
+                         ("minuta_do_contrato", [("capa", "Capa", minuta, []), ("clausulas", "As cláusulas", corpo, [])])):
         d = certo("documento.comecar", usuario_id=central, processo_id=compra, tipo=tipo)
         certo("documento.partes", usuario_id=central, documento_id=d["documento_id"], redator="Redator de teste", partes=[{"ordem": n, "chave": c, "titulo": t} for n, (c, t, _, _) in enumerate(partes, 1)])
         for n, (_, _, texto, quadros) in enumerate(partes, 1):
@@ -80,16 +80,16 @@ def escrever_o_edital(quem, compra):  # noqa: F811
         certo("documento.terminar", usuario_id=central, documento_id=d["documento_id"])
 
 
-def ate_o_parecer(quem):  # noqa: F811
+def ate_o_parecer(quem, **textos):  # noqa: F811
     compra = ate_a_ccoaf(quem)
     assert liberar(quem, compra, "orcamento", "ha_dinheiro", numero="77/2026")["feito"] is True
-    escrever_o_edital(quem, compra)
+    escrever_o_edital(quem, compra, **textos)
     assert andar(quem["central"], compra, "edital", "enviou", "compras")["feito"] is True
     return compra
 
 
-def ate_os_numeros(quem):  # noqa: F811
-    compra = ate_o_parecer(quem)
+def ate_os_numeros(quem, **textos):  # noqa: F811
+    compra = ate_o_parecer(quem, **textos)
     assert liberar(quem, compra, "juridico", "favoravel", texto="Pela legalidade.")["feito"] is True
     assert liberar(quem, compra, "autoridade", "autorizada", numero="31/2026")["feito"] is True
     return compra
@@ -258,6 +258,68 @@ def test_mudar_um_numero_depois_troca_so_as_linhas_dele(com_precos, quem):  # no
     capa = documento(central, compra, "edital")[1]["capa"]
     assert "PROCESSO LICITATÓRIO Nº 202/2027" in capa["texto"] and "EDITAL DE LICITAÇÃO Nº 15/2027" in capa["texto"] and f"{depois:%d/%m/%Y}" in capa["texto"]
     assert "nº 202/2027" in documento(central, compra, "minuta_do_contrato")[1]["capa"]["texto"]
+
+
+def test_trocar_um_numero_nao_muda_o_texto_aprovado(com_precos, quem):  # noqa: F811
+    """Os números cabem por acaso dentro do decreto, do valor e do prazo, e o dia da disputa é igual a outro dia do texto. Só os lugares reservados mudam (Decisões 328 e 329)."""
+    central, minimo = quem["central"], regras_do_edital.calendario(HOJE(), "material").disputa
+    corpo = (f"Este edital segue o Decreto Municipal 11/2027 e a Portaria 21/2027. O valor estimado deste processo é de R$ 1.100,00 e a entrega no processo leva 10 dias.\n"
+             f"O pregão segue a Lei 14.133/2021, artigo 3, e a visita ao local é até {minimo:%d/%m/%Y}. O SEI guarda o processo por 26 anos.")
+    capa = CAPA + f"\n\nEste edital segue o Decreto Municipal 11/2027, e o processo leva 10 dias. A visita ao local é até {minimo:%d/%m/%Y}."
+    compra = ate_os_numeros(quem, capa=capa, corpo=corpo, minuta="Contrato do processo nº [FALTA: o número do processo], com entrega em [FALTA: o endereço da entrega], até 10 dias depois do pedido no processo.")
+    antes = {"numero_do_edital": "1/2027", "numero_do_processo": "10", "numero_do_pregao": "3", "processo_no_sei": "26", "pregoeiro": "Ana"}
+    assert certo("compra.deixar_pronta", usuario_id=central, processo_id=compra, campos=antes, faltas={"o endereço da entrega": "Rua 10, edital 1/2027"})["feito"] is True
+    outro_dia = regras_do_edital.somar_dias_uteis(minimo, 3)
+    for edital, processo in (("2/2027", "12"), ("3/2027", "2027")):
+        depois = {"numero_do_edital": edital, "numero_do_processo": processo, "numero_do_pregao": "4", "processo_no_sei": "27", "pregoeiro": "Bia", "dia_da_disputa": outro_dia.isoformat()}
+        assert certo("compra.deixar_pronta", usuario_id=central, processo_id=compra, campos=depois)["feito"] is True
+        do_edital, da_minuta = documento(central, compra, "edital")[1], documento(central, compra, "minuta_do_contrato")[1]
+        assert do_edital["disputa"]["texto"] == corpo and da_minuta["clausulas"]["texto"] == corpo
+        assert da_minuta["capa"]["texto"] == f"Contrato do processo nº {processo}, com entrega em Rua 10, edital 1/2027, até 10 dias depois do pedido no processo."
+        assert do_edital["capa"]["texto"] == (f"EDITAL DE LICITAÇÃO Nº {edital}\nPROCESSO LICITATÓRIO Nº {processo}\nPREGÃO ELETRÔNICO Nº 4\nPregoeiro(a): Bia\n\nO Município torna pública a abertura, no dia "
+                                              f"{outro_dia:%d/%m/%Y}, às 09h30min, da licitação na modalidade pregão eletrônico.\n\nEste edital segue o Decreto Municipal 11/2027, e o processo leva 10 dias. "
+                                              f"A visita ao local é até {minimo:%d/%m/%Y}.")
+        assert dict(do_edital["capa"]["quadros"][0]["linhas"])["Abertura das propostas e sessão de lances"].startswith(f"{outro_dia:%d/%m/%Y}")
+        assert ponto(central, compra)["momento"] == "pronto"
+    assert certo("compra.deixar_pronta", usuario_id=central, processo_id=compra, campos=depois)["feito"] is False
+
+
+def test_o_numero_ja_escrito_na_capa_muda_so_na_linha_dele(com_precos, quem):  # noqa: F811
+    """A pessoa pode escrever o número na capa antes do parecer. A linha da capa é o lugar do número, e quem cita o número no meio do texto fica como foi aprovado."""
+    capa = CAPA.replace("[FALTA: o número do edital]", "88/2027") + "\n\nEste edital troca o Edital 88/2027."
+    compra, central = ate_os_numeros(quem, capa=capa, corpo="Este edital segue o anexo do Edital 88/2027."), quem["central"]
+    certo("compra.deixar_pronta", usuario_id=central, processo_id=compra, campos={**NUMEROS, "numero_do_edital": "89/2027"})
+    do_edital = documento(central, compra, "edital")[1]
+    assert do_edital["capa"]["texto"].startswith("EDITAL DE LICITAÇÃO Nº 89/2027\n") and do_edital["capa"]["texto"].endswith("Este edital troca o Edital 88/2027.")
+    assert do_edital["disputa"]["texto"] == "Este edital segue o anexo do Edital 88/2027."
+
+
+@pytest.mark.parametrize("de, etapa", [("orcamento", "requisicao"), ("juridico", "aprovacoes"), ("autoridade", "aprovacoes")])
+def test_nenhuma_liberacao_entra_sem_o_que_veio_no_papel(com_precos, quem, de, etapa):  # noqa: F811
+    """O envio direto pela página da compra registrava o sim, com o dia de hoje, sem número, texto nem arquivo."""
+    compra = ate_a_ccoaf(quem) if de == "orcamento" else ate_o_parecer(quem)
+    if de == "autoridade":
+        liberar(quem, compra, "juridico", "favoravel", texto="Pela legalidade.")
+    antes = certo("compra.ler", usuario_id=quem["central"], processo_id=compra)
+    for acao, motivo in (("aprovou", {}), ("devolveu", {"motivo": "Falta algo."})):
+        assert "página das três liberações" in andar(quem["central"], compra, etapa, acao, de, **motivo)["recusado"]
+        assert "recusado" in andar(quem["central"], compra, etapa, acao, de, **motivo, liberacao={})
+    sim = next(r for r, a in liberacoes_da_compra.RESPOSTAS[de].items() if a == "aprovou")
+    assert "o dia da resposta" in andar(quem["central"], compra, etapa, "aprovou", de, liberacao={"resposta": sim})["recusado"]
+    depois = certo("compra.ler", usuario_id=quem["central"], processo_id=compra)
+    assert depois["andamentos"] == antes["andamentos"] and ponto(quem["central"], compra)["momento"] == de
+
+
+def test_sem_os_numeros_a_compra_nao_sai_do_pronto_para_publicar(com_precos, quem):  # noqa: F811
+    """Um movimento solto levava a compra para a etapa seguinte sem os números, e apagar o do SEI deixava pronta uma compra sem ele."""
+    compra, central = ate_os_numeros(quem), quem["central"]
+    r = chamar("processo.avancar", usuario_id=central, processo_id=compra, para_etapa="vencedor")
+    assert r["ok"] is False and "numeros do edital" in r["erro"] and ponto(central, compra)["momento"] == "numeros"
+    certo("compra.deixar_pronta", usuario_id=central, processo_id=compra, campos=NUMEROS)
+    for valor in ("", "27.0.1"):
+        assert "Pronto para publicar" in certo("compra.anotar", usuario_id=quem["saude"], processo_id=compra, etapa="pedido", campos={"processo_no_sei": valor})["recusado"]
+    assert certo("compra.ler", usuario_id=central, processo_id=compra)["campos"]["pedido"]["processo_no_sei"] == NUMEROS["processo_no_sei"]
+    assert certo("processo.avancar", usuario_id=central, processo_id=compra, para_etapa="vencedor")["etapa"] == "vencedor"
 
 
 def test_a_falta_de_cada_nome_vai_para_o_campo_dela():

@@ -82,6 +82,11 @@ def andar(usuario, compra, etapa, acao, por, **motivo):
     return certo("compra.andar", usuario_id=usuario, processo_id=compra, etapa=etapa, acao=acao, por=por, **motivo)
 
 
+def papel(resposta):
+    """O que vem no papel de quem está fora do setor de compras. Sem ele, nenhuma liberação entra."""
+    return {"resposta": resposta, "dia": db.agora_iso()[:10], "numero": "1/2026", "texto": "O texto da resposta."}
+
+
 def ate(usuario_da_secretaria, central, compra, parada):
     """Leva a compra até a etapa `parada`, pelo caminho inteiro."""
     escolher(usuario_da_secretaria, compra)
@@ -95,7 +100,7 @@ def ate(usuario_da_secretaria, central, compra, parada):
         assert andar(usuario_da_secretaria, compra, etapa, "enviou", "secretaria")["feito"] is True
         assert andar(central, compra, etapa, "aprovou", "compras")["feito"] is True
     assert ponto(central, compra)["momento"] == "orcamento"
-    assert andar(central, compra, "requisicao", "aprovou", "orcamento")["feito"] is True
+    assert andar(central, compra, "requisicao", "aprovou", "orcamento", liberacao=papel("ha_dinheiro"))["feito"] is True
     if parada == "edital":
         return
     for tipo in ("edital", "minuta_do_contrato"):
@@ -103,8 +108,8 @@ def ate(usuario_da_secretaria, central, compra, parada):
     assert andar(central, compra, "edital", "enviou", "compras")["feito"] is True
     if parada == "aprovacoes":
         return
-    for por in ("juridico", "autoridade"):
-        assert andar(central, compra, "aprovacoes", "aprovou", por)["feito"] is True
+    for por, resposta in (("juridico", "favoravel"), ("autoridade", "autorizada")):
+        assert andar(central, compra, "aprovacoes", "aprovou", por, liberacao=papel(resposta))["feito"] is True
 
 
 def test_a_compra_vai_do_pedido_ate_o_edital_pronto_nos_dois_perfis(quem):
@@ -184,9 +189,9 @@ def test_o_segundo_clique_nao_anda_duas_vezes(quem):
 def test_o_juridico_devolve_o_edital_e_as_duas_aprovacoes_sao_dadas_de_novo(quem):
     compra = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], compra, "aprovacoes")
-    assert andar(quem["central"], compra, "aprovacoes", "aprovou", "autoridade")["feito"] is False      # o jurídico vem antes
-    assert andar(quem["central"], compra, "aprovacoes", "aprovou", "juridico")["feito"] is True
-    assert andar(quem["central"], compra, "aprovacoes", "devolveu", "autoridade", motivo="A data da sessão caiu num feriado.")["feito"] is True
+    assert andar(quem["central"], compra, "aprovacoes", "aprovou", "autoridade", liberacao=papel("autorizada"))["feito"] is False      # o jurídico vem antes
+    assert andar(quem["central"], compra, "aprovacoes", "aprovou", "juridico", liberacao=papel("favoravel"))["feito"] is True
+    assert andar(quem["central"], compra, "aprovacoes", "devolveu", "autoridade", motivo="A data da sessão caiu num feriado.", liberacao=papel("nao_autorizada"))["feito"] is True
     volta = ponto(quem["central"], compra)
     assert (volta["etapa"], volta["momento"], volta["motivo"]) == ("edital", "corrigir", "A data da sessão caiu num feriado.")
     assert andar(quem["central"], compra, "edital", "enviou", "compras")["feito"] is True
@@ -199,7 +204,7 @@ def test_o_orcamento_devolve_e_a_requisicao_volta_para_a_secretaria(quem):
     escrever(quem["saude"], compra, "requisicao")
     andar(quem["saude"], compra, "requisicao", "enviou", "secretaria")
     andar(quem["central"], compra, "requisicao", "aprovou", "compras")
-    assert andar(quem["central"], compra, "requisicao", "devolveu", "orcamento", motivo="Não há dotação.")["feito"] is True
+    assert andar(quem["central"], compra, "requisicao", "devolveu", "orcamento", motivo="Não há dotação.", liberacao=papel("nao_ha_dinheiro"))["feito"] is True
     lida = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
     assert etapas_da_compra.situar(lida)["momento"] == "corrigir" and etapas_da_compra.estado_do_documento(lida, "requisicao") == "devolvido"
 
@@ -390,6 +395,7 @@ def test_antes_do_edital_pronto_nenhum_movimento_solto_pula_etapa(quem):
     # depois do edital pronto, o movimento vale daí em diante, e não traz a compra de volta para dentro das etapas da página
     pronta = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], pronta, "fim")
+    certo("compra.deixar_pronta", usuario_id=quem["central"], processo_id=pronta, campos={"numero_do_edital": "1/2027", "numero_do_processo": "2/2027", "numero_do_pregao": "3/2027", "processo_no_sei": "4"})
     assert certo("processo.avancar", usuario_id=quem["central"], processo_id=pronta, para_etapa="vencedor")["etapa"] == "vencedor"
     assert "so anda pela pagina dela" in chamar("processo.devolver", usuario_id=quem["central"], processo_id=pronta, para_etapa="edital", motivo="x")["erro"]
 

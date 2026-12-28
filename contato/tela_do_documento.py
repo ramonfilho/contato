@@ -86,9 +86,10 @@ def em_paragrafos(texto: str) -> str:
 
 def _quadro(q: dict[str, Any]) -> str:
     cabeca = "".join(f'<th scope="col">{_e(c)}</th>' for c in q["cabeca"])
-    celula = lambda c: f"<td{' class=valor' if str(c).startswith('R$ ') else ''}>{_e('' if c is None else c)}</td>"      # noqa: E731 - o valor em reais não quebra em duas linhas
-    linhas = "".join("<tr>" + "".join(map(celula, l)) + "</tr>" for l in q["linhas"])
-    return f'<div class="quadro" tabindex="0" role="region" aria-label="{_e(q["titulo"])}"><table class="do-documento"><caption>{_e(q["titulo"])}</caption><thead><tr>{cabeca}</tr></thead><tbody>{linhas}</tbody></table></div>'
+    # o valor em reais não quebra em duas linhas. No celular a tabela de muitas colunas vira uma lista, e cada dado leva o nome da coluna dele
+    celula = lambda nome, c: f"<td{' class=valor' if str(c).startswith('R$ ') else ''} data-coluna=\"{_e(nome)}\">{_e('' if c is None else c)}</td>"      # noqa: E731
+    linhas = "".join("<tr>" + "".join(map(celula, q["cabeca"], l)) + "</tr>" for l in q["linhas"])
+    return f'<div class="quadro" tabindex="0" role="region" aria-label="{_e(q["titulo"])}"><table class="do-documento{" larga" if len(q["cabeca"]) > 3 else ""}"><caption>{_e(q["titulo"])}</caption><thead><tr>{cabeca}</tr></thead><tbody>{linhas}</tbody></table></div>'
 
 
 def _parte(p: dict[str, Any], contexto: dict[str, Any]) -> str:

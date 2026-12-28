@@ -98,6 +98,25 @@ def test_da_ccoaf_ate_pronto_para_publicar_com_uma_volta_por_correcao(com_precos
         assert dito in historico, dito
 
 
+def test_o_envio_direto_pela_pagina_da_compra_nao_registra_liberacao(com_precos, site, quem):  # noqa: F811
+    """As páginas da compra e dos documentos aceitavam aprovar em nome da CCOAF, do jurídico e da autoridade, sem número, texto nem arquivo."""
+    compra = ate_a_ccoaf(quem)
+    for por, etapa in (("orcamento", "requisicao"), ("juridico", "aprovacoes"), ("autoridade", "aprovacoes")):
+        for rota in ("/compra", "/documento"):
+            for acao in ("aprovou", "devolveu"):
+                r = site.abre("central", rota, campos={"processo": str(compra), "tipo": "requisicao", "por": por, "etapa": etapa, "acao": acao, "motivo": "Falta algo.", "texto": "Pela legalidade."})
+                assert r["statusCode"] == 400 and "página das três liberações" in html.unescape(r["body"]), (por, rota, acao)
+        assert certo("compra.ler", usuario_id=quem["central"], processo_id=compra)["andamentos"][-1]["por"] != por
+        if por == "orcamento":
+            liberar_pela_tela(site, compra, "orcamento", "ha_dinheiro", numero="77/2026")
+            escrever_o_edital(quem, compra)
+            andar(quem["central"], compra, "edital", "enviou", "compras")
+        elif por == "juridico":
+            assert liberar_pela_tela(site, compra, "juridico", "favoravel", texto_da_liberacao="   ")["statusCode"] == 400
+            liberar_pela_tela(site, compra, "juridico", "favoravel", texto_da_liberacao="Pela legalidade.")
+    assert liberar_pela_tela(site, compra, "autoridade", "autorizada", dia="")["statusCode"] == 400
+
+
 def test_o_parecer_em_pdf_sobe_e_desce_inteiro(com_precos, site, banco, quem):  # noqa: F811
     compra = ate_o_parecer(quem)
     campos = {"processo": str(compra), "por": "juridico", "resposta": "favoravel", "dia": HOJE_BR, "numero": "12/2026", "texto_da_liberacao": ""}

@@ -117,7 +117,10 @@
 .do-documento{width:100%;border-collapse:collapse;font-size:15px}
 .do-documento caption{text-align:left;font-weight:600;padding:0 0 6px}
 .do-documento th{background:var(--bring-soft);text-align:left;padding:9px 11px;font-weight:600}
-.do-documento td.valor{white-space:nowrap}.do-documento td{border-top:1px solid var(--bring-soft);padding:8px 11px;vertical-align:top;overflow-wrap:anywhere}
+.do-documento td.valor{white-space:nowrap}.do-documento td{border-top:1px solid var(--bring-soft);padding:8px 11px;vertical-align:top;overflow-wrap:break-word}
+@media(max-width:640px){.do-documento.larga,.do-documento.larga tbody,.do-documento.larga tr,.do-documento.larga caption{display:block}.do-documento.larga thead{display:none}
+.do-documento.larga tr{border-top:1px solid var(--bring-soft);padding:10px 0}.do-documento.larga td{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:12px;border:0;padding:4px 0}
+.do-documento.larga td::before{content:attr(data-coluna);font-weight:600}}
 .indice{position:sticky;top:130px;background:#fff;border:1px solid var(--bring-soft);border-radius:16px;padding:14px 10px 12px;max-height:calc(100vh - 230px);overflow:auto}
 .indice h2{font-size:15px;padding:0 8px 8px;margin:0}
 .indice ol{list-style:none;margin:0;padding:0}
