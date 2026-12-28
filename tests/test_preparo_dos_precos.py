@@ -6,11 +6,10 @@ import re
 
 import pytest
 
-from contato.compras_leitor import hoje_em_brasilia
 from contato import acesso_do_piloto, pesquisa_de_precos, preparo_dos_precos
 from contato import juiz_da_base_de_leitura as juiz
 from tests.test_compra_em_andamento import andar, banco, certo, piloto, quem  # noqa: F401
-from tests.test_pesquisa_de_precos import abrir, carregar, preco
+from tests.test_pesquisa_de_precos import HOJE, abrir, carregar, preco
 
 COMUM = "UMA UNIDADE É: uma cadeira\nO TAMANHO DEPENDE DE: nada\nTIPO: comum\nNOMES: cadeira de rodas"
 SO = "UMA UNIDADE É: o serviço inteiro\nO TAMANHO DEPENDE DE: Número de cadeiras e o estado delas\nTIPO: só deste contrato\nNOMES: manutenção de cadeira"
@@ -69,7 +68,7 @@ def test_o_servico_de_um_contrato_so_vai_direto_ao_pedido_a_tres_empresas(banco,
     assert item["sem_comparacao"].startswith("Este serviço é feito para um contrato só: o preço muda com o tamanho do trabalho (número de cadeiras e o estado delas).")
     # a justificativa só diz por que não há preço comparável, e o pedido às empresas é a instrução da página
     assert item["justificativa_do_sistema"] == item["sem_comparacao"] and item["o_que_fazer"] == "Peça o preço a pelo menos três empresas."
-    base = dict(usuario_id=quem["saude"], processo_id=compra, item_id=item["item_id"], acao="cotou", dia=hoje_em_brasilia().isoformat())
+    base = dict(usuario_id=quem["saude"], processo_id=compra, item_id=item["item_id"], acao="cotou", dia=HOJE.isoformat())
     for n, valor in enumerate(("900.00", "1000.00", "1100.00"), 1):
         (item,) = certo("precos.anotar", **base, empresa=f"Oficina {n}", valor=valor)["itens"]
         assert item["justificativa_do_sistema"].endswith("Por isso o valor vem do preço pedido direto a empresas, pelo art. 5º, IV, do decreto 826/2023.")
@@ -88,6 +87,15 @@ def test_sem_o_modelo_a_pagina_pesquisa_sozinha_e_o_preparo_seguinte_poe_o_confe
     assert item["conferido"] is False and item["valem"] >= 3
     assert preparar(quem, compra, modelo(outro=("INFANTIL",)))["prontos"] == 1
     assert certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]["conferido"] is True
+
+
+def test_duas_chamadas_do_preparo_ao_mesmo_tempo_nao_mudam_o_preco_que_ja_apareceu(banco, quem, compra):  # noqa: F811
+    preparar(quem, compra, modelo())
+    (antes,) = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"]
+    # a segunda chamada começou antes de a primeira terminar, e o modelo dela recusou tudo
+    r = certo("precos.guardar", usuario_id=quem["saude"], processo_id=compra, item_id=antes["item_id"], conferencia=[])
+    assert r == {"guardou": True, "valem": None, "pronto": True}
+    assert certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"] == [antes] and antes["valem"] > 0
 
 
 def test_a_compra_que_passou_da_etapa_e_a_de_outra_secretaria_nao_mudam(quem, compra):  # noqa: F811
