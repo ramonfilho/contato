@@ -80,8 +80,19 @@ def quantos(n: int, um: str, varios: str) -> str:
 
 
 def pede_atencao(item: dict) -> bool:
-    """O que o filtro mostra: o item que segura o envio, e o que segue com menos de três preços."""
-    return bool(item["falta"]) or item["valem"] < MINIMO
+    """O que o filtro mostra: o item que segura o envio, o que segue com menos de três preços, o de valor incerto e o que tem outra medida para escolher. Os três últimos não seguram nada."""
+    return bool(item["falta"] or item.get("incerto") or pode_trocar_a_medida(item)) or item["valem"] < MINIMO
+
+
+def medidas(item: dict) -> list[dict]:
+    """As medidas que a pessoa pode escolher, da mais barata à mais cara. Com uma só não há o que escolher."""
+    faixas = (item.get("escolha") or {}).get("faixas", [])
+    return faixas if len(faixas) > 1 else []
+
+
+def pode_trocar_a_medida(item: dict) -> bool:
+    """O item segue com a medida sugerida, e ninguém olhou ainda."""
+    return bool(medidas(item)) and not item["escolha"]["da_pessoa"]
 
 
 def etiqueta_do_item(item: dict) -> str:
@@ -93,6 +104,10 @@ def etiqueta_do_item(item: dict) -> str:
         return tc.etiqueta("aviso", "alert", "Falta justificar")
     if espera_completar(item):
         return tc.etiqueta("info", "clock", "Provisório")
+    if pode_trocar_a_medida(item):
+        return tc.etiqueta("info", "info", "Escolha a medida")
+    if item.get("incerto"):
+        return tc.etiqueta("aviso", "alert", "Valor incerto")
     if item["valem"] < MINIMO:
         return tc.etiqueta("info", "info", "Com justificativa")
     return tc.etiqueta("ok", "check", "Resolvido")
@@ -142,6 +157,8 @@ def nota_do_preco(item: dict) -> str:
     """O que vai embaixo do preço de cada um: que ele é provisório, ou quanto era antes da última pesquisa."""
     if item["provisorio"]:
         return f'<small class="nota-do-preco">{"provisório" if preco_provisorio(item) else "por enquanto"}</small>'
+    if item.get("incerto"):
+        return '<small class="nota-do-preco">valor incerto</small>'
     m = item["mudou"]
     return f'<small class="nota-do-preco">antes {dinheiro(m["antes"]) or "sem preço"}</small>' if m and m["antes"] != m["agora"] == item["unitario"] else ""
 
@@ -306,6 +323,28 @@ def tabela_dos_precos(pg: Pagina, item: dict, precos: list[dict], nome: str) -> 
     colunas = "".join(f'<th scope="col"{" class=num" if c == "Preço" else ""}>{c}</th>' for c in ("Compra de origem", "Empresa que vendeu", "Data", "Preço", "Na conta"))
     return (f'<div class="br-table tabela-dos-precos"><div class="responsive" tabindex="0" role="region" aria-label="{_e(nome)}: {_e(item["texto"])}"><table><thead><tr>{colunas}</tr></thead>'
             f"<tbody>{linhas}</tbody></table></div></div>")
+
+
+def escolha_da_medida(pg: Pagina, item: dict) -> str:
+    """O pedido não diz a medida, e os preços achados são de medidas diferentes. O valor já sai com a da maioria das compras, e quem não mexe em nada segue com ela."""
+    if not (escolha := item.get("escolha")):
+        return ""
+    escolhida, faixas = escolha["escolhida"], medidas(item)
+    if not faixas or not pg.pode:
+        return f'<p class="sem-comparacao medida-usada">{icone("info")}<span>{_e(escolha["frase"])} O valor usa: <b>{_e(escolhida)}</b>.</span></p>'
+
+    def uma(f: dict) -> str:
+        dentro = f'<b>{_e(f["nome"])}</b><span>{dinheiro(f["meio"])}</span><small>{quantos(f["quantos"], "compra", "compras")}</small>'
+        if f["nome"] == escolhida:
+            return f'<div class="medida escolhida" aria-current="true">{dentro}<small class="marca">{icone("check")}No valor</small></div>'
+        return formulario(pg, item, "escolheu", f'<button class="medida" type="submit" aria-label="Usar {_e(f["nome"])}, {dinheiro(f["meio"])}">{dentro}</button>', texto=f["nome"])
+    return (f'<section class="parte-do-item escolha-da-medida"><h3>Escolha a medida</h3><p>{_e(escolha["frase"])} '
+            f'{"Você escolheu a marcada." if escolha["da_pessoa"] else "A marcada é a mais comprada, e já está no valor. Se for ela, siga em frente."}</p>'
+            f'<div class="medidas">{"".join(uma(f) for f in faixas)}</div></section>')
+
+
+def aviso_de_valor_incerto(item: dict) -> str:
+    return f'<p class="sem-comparacao valor-incerto">{icone("alert")}<span>{_e(item["incerto"]["frase"])}</span></p>' if item.get("incerto") else ""
 
 
 def precos_achados(pg: Pagina, item: dict) -> str:
@@ -550,7 +589,7 @@ def aviso_do_provisorio(pg: Pagina, item: dict) -> str:
 
 def dentro_do_item(pg: Pagina, item: dict) -> str:
     descricao = f'<p class="descricao">{_e(item["descricao"])}</p>' if item["descricao"] and item["descricao"] != item["texto"] else ""
-    return f'{descricao}{aviso_do_provisorio(pg, item)}{o_que_mudou(pg, item)}<section class="parte-do-item">{precos_achados(pg, item)}</section>{justificativa(pg, item)}{pedir(pg, item)}'
+    return f'{descricao}{aviso_do_provisorio(pg, item)}{o_que_mudou(pg, item)}{escolha_da_medida(pg, item)}{aviso_de_valor_incerto(item)}<section class="parte-do-item">{precos_achados(pg, item)}</section>{justificativa(pg, item)}{pedir(pg, item)}'
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -558,7 +597,7 @@ def dentro_do_item(pg: Pagina, item: dict) -> str:
 
 FEITOS = {"tirou": "Preço tirado da conta.", "pos": "Preço de volta na conta.", "justificou": "Justificativa gravada.", "justificou_todas": "Justificativas gravadas.",
           "cotou": "Resposta da empresa anotada.", "desfez_a_cotacao": "Resposta desfeita.", "consultou": "Empresa anotada na lista das consultadas.", "desfez_a_consulta": "Empresa tirada da lista.",
-          "pediu_de_novo": "Pesquisa nova pedida."}
+          "pediu_de_novo": "Pesquisa nova pedida.", "escolheu": "Medida trocada, e o valor já mudou."}
 
 
 def anotar(tela: Any, fonte: Any, usuario_id: int, compra: dict, quem: dict, campos: dict[str, str]) -> str:
@@ -601,7 +640,7 @@ def anotar(tela: Any, fonte: Any, usuario_id: int, compra: dict, quem: dict, cam
         if mais["preco_id"] is None:
             return "O pedido veio incompleto, e nada foi gravado."
         mais["preco_id"] *= -1 if campos["preco_id"].startswith("-") else 1       # o preço do Portal Nacional tem número negativo
-    if acao in ("tirou", "justificou"):
+    if acao in ("tirou", "justificou", "escolheu"):
         mais["texto"] = campos.get("texto", "")
         if acao == "justificou" and not mais["texto"]:
             return "Escreva a justificativa. Nada foi gravado ainda."

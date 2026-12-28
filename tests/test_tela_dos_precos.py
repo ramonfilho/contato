@@ -374,7 +374,11 @@ def modelo(monkeypatch):
             if c["unidade"] == "CAIXA":
                 return {"id": c["id"], "veredito": "outra_unidade", "cabem": 100, "porque": "uma unidade do item tem 1 luva, e uma da compra tem 100 luvas"}
             return {"id": c["id"], "veredito": "mesmo", "cabem": None, "porque": ""}
-        return {"respostas": [uma(c) for c in compras], "custo_usd": 0.002}
+        return {"respostas": [{"por": None, "falta": "", "a_mais": "", **uma(c)} for c in compras], "custo_usd": 0.002}
+
+    def reconferir(pedido, compras, primeira, chave, chamada=None, tempo=None, ja=None):
+        return {**primeira, "pensadas": set()}
+    monkeypatch.setattr(juiz_dos_precos, "reconferir", reconferir)
     monkeypatch.setenv(juiz_da_base_de_leitura.VARIAVEL_DO_PARAMETRO, "/teste/chave")
     monkeypatch.setattr(juiz_da_base_de_leitura, "chave_do_parametro", lambda nome: "chave-falsa")
     monkeypatch.setattr(juiz_dos_precos, "do_item", do_item)

@@ -202,6 +202,11 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 @media(max-width:760px){html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:172px}}
 .sem-comparacao{display:flex;gap:.75rem;align-items:flex-start;margin:0;padding:.9rem 1rem;border-left:4px solid var(--bring-primary);background:var(--bring-soft);border-radius:6px;max-width:80ch}
 .sem-comparacao .ic{flex:none;margin-top:.15rem}
+.valor-incerto{border-left-color:#8A5B00}.valor-incerto .ic{color:#8A5B00}
+.medidas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:.75rem;max-width:80ch}.medidas form{margin:0;display:grid}
+.medida{display:grid;gap:.15rem;align-content:start;width:100%;min-height:44px;padding:.75rem 1rem;font:inherit;text-align:left;color:inherit;background:#fff;border:1px solid var(--bring-muted);border-radius:6px;overflow-wrap:anywhere}
+button.medida{cursor:pointer}button.medida:hover{background:var(--bring-soft)}button.medida:focus-visible{outline:3px solid var(--bring-primary);outline-offset:2px}
+.medida small{font-size:14px;color:var(--bring-muted)}.medida.escolhida{border:2px solid var(--bring-primary);background:var(--bring-soft)}.medida .marca{display:flex;gap:.3rem;align-items:center;font-weight:600;color:var(--bring-primary)}
 .nota-do-preco{display:block;font-size:14px;font-weight:400;color:var(--bring-muted)}.valor-da-compra .nota-do-preco{display:inline}
 .noticia-dos-precos{display:grid;gap:10px;margin:0 0 12px}.noticia-dos-precos .br-message{margin:0}.preco-provisorio{border-left-color:#C2850C;background:#FFF8E1}
 .precos-que-mudaram{display:grid;gap:10px;margin:0;padding:0;list-style:none}.precos-que-mudaram li{display:grid;grid-template-columns:minmax(96px,max-content) minmax(0,1fr);gap:4px 16px}

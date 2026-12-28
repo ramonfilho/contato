@@ -307,7 +307,8 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
     justificativa, nao_diz = "", next((p["o_pedido_nao_diz"] for p in precos.values() if p.get("o_pedido_nao_diz")), None)
     # a medida já vem escolhida, com a conta feita. A que a pessoa escolheu entra antes do resto: o preço que ela tirou ou pôs continua valendo por cima
     sugerida, medidas = next((p["faixa"] for p in precos.values() if p.get("sugerida")), None), {p.get("faixa") for p in precos.values()}
-    escolhida = next((x["texto"] for x in reversed(acoes) if x["acao"] == "escolheu" and x["texto"] in medidas), sugerida)
+    escolheu = next((x["texto"] for x in reversed(acoes) if x["acao"] == "escolheu" and x["texto"] in medidas), None)
+    escolhida = escolheu or sugerida
     if escolhida != sugerida:
         precos = {p["id"]: p for p in busca_de_precos.da_faixa(list(precos.values()), escolhida)}
     for x in acoes:
@@ -344,7 +345,7 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
             "precos": list(precos.values()), "cotacoes": list(cotacoes.values()), "valem": len(valem), "unitario": unitario,
             "total": None if unitario is None else _centavos(unitario * item["quantidade"]), "falta": falta, "justificativa": justificativa,
             "conferido": bool((achado or {}).get("conferido")), "sem_comparacao": sem_comparacao, "o_que_fazer": o_que_fazer, "incerto": incerto,
-            "escolha": {"frase": f"O pedido não diz {nao_diz}.", "faixas": _faixas(list(precos.values())), "escolhida": escolhida, "sugerida": sugerida} if nao_diz else None,
+            "escolha": {"frase": f"O pedido não diz {nao_diz}.", "faixas": _faixas(list(precos.values())), "escolhida": escolhida, "da_pessoa": escolheu is not None} if nao_diz else None,
             "justificativa_do_sistema": _sem_comparar(sem_comparacao, bool(valem)) if sem_comparacao else _explica([p for p in precos.values() if p["usa"]], sum(1 for c in cotacoes.values() if c["usa"])), "quem_vendeu": list(vendeu.values())[::-1][:8], "pesquisado_em": (achado or {}).get("pesquisados_em")}
 
 
@@ -362,7 +363,7 @@ def _incerto(precos: Sequence[dict]) -> dict[str, Any] | None:
         return {**largo, "frase": f"O valor é incerto: os preços deste item vão de {busca_de_precos.reais(largo['menor'])} a {busca_de_precos.reais(largo['maior'])}."}
     if usados and all(p.get("falta") for p in usados):
         menor, maior = min(p["vale"] for p in usados), max(p["vale"] for p in usados)
-        return {"menor": menor, "maior": maior, "frase": f"O valor é incerto: nenhuma compra achada confirma uma medida do pedido ({usados[0]['falta']}). Os preços vão de {busca_de_precos.reais(menor)} a {busca_de_precos.reais(maior)}."}
+        return {"menor": menor, "maior": maior, "frase": f"O valor é incerto: as compras achadas {usados[0]['falta'].replace('não diz ', 'não dizem ', 1)}, e o pedido diz."}
     return None
 
 

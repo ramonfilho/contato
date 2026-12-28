@@ -27,8 +27,7 @@ from tests.test_compra_no_navegador import Pessoa
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_pedido_pelo_catalogo import semear_catalogo
 from tests.test_pesquisa_de_precos import carregar, preco
-from tests.test_preparo_dos_precos import modelo as modelo_falso
-
+from tests.test_preparo_dos_precos import _a_resposta_curta_do_teste, modelo as modelo_falso  # noqa: F401
 playwright = pytest.importorskip("playwright.sync_api")
 HOJE = pesquisa_de_precos._hoje()
 # o item, a quantidade e o preço de 2024, do pregão do material esportivo de Contagem
