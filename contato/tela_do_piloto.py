@@ -94,6 +94,7 @@ BASE_PADRAO = "/prefeituras/compras"
 COOKIE = "sessao_compras"
 VALIDADE_SEGUNDOS = 8 * 3600
 TAMANHO_MAXIMO_DO_CORPO = 4096
+ROTA_COM_ARQUIVO, ARQUIVO_MAXIMO = "/precos", 4_000_000      # bytes. A AWS recusa envio de mais de 6 MB, e o arquivo vai ao banco em base64, um terço maior
 TAMANHO_DA_LISTA_DAS_COMPRAS = 8192      # a lista assinada das compras de outros órgãos volta no formulário com até 15 delas. A maior de 400 listas teve 4.177 (25/12/2026)
 # quatro textos de até 500 letras por linha do pedido, e uma letra com acento ocupa 6 no envio
 TAMANHO_DA_LINHA_DO_PEDIDO = 4 * 500 * 6 + 200
@@ -208,9 +209,9 @@ class Fonte:
         """O que a pessoa aprova: o estudo técnico, o termo de referência, os dois ou nada. O banco decide se quem pede alcança o alvo."""
         return self._chamar("acesso.nomear_aprovador", {"usuario_id": usuario_id, "alvo_id": alvo_id, "tipos": tipos, **({"secretaria": secretaria} if secretaria else {})})
 
-    def compras(self, usuario_id: int, pagina: int = 1) -> dict:
+    def compras(self, usuario_id: int, pagina: int = 1, por: int = visual.POR_PAGINA, filtro: dict | None = None) -> dict:
         """As compras que o usuário vê, com o ponto de cada uma (contato/compra_em_andamento.py). A regra de acesso do banco separa a secretaria do setor central."""
-        return self._chamar("compra.listar", {"usuario_id": usuario_id, "pagina": pagina})
+        return self._chamar("compra.listar", {"usuario_id": usuario_id, "pagina": pagina, "por": por, "filtro": filtro or {}})
 
     def compra(self, usuario_id: int, compra_id: int) -> dict | None:
         return self._chamar("compra.ler", {"usuario_id": usuario_id, "processo_id": compra_id})
@@ -221,6 +222,46 @@ class Fonte:
 
     def anotar(self, usuario_id: int, compra_id: int, etapa: str, campos: dict) -> dict:
         return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos})
+
+    def precos(self, usuario_id: int, compra_id: int, so_item: int | None = None, procura: bool = True) -> dict | None:
+        """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py), com as empresas consultadas. O item que ninguém pesquisou é pesquisado nesta chamada, e com
+        `procura` falso ele volta como está, sem esperar. Com `so_item`, só ele vem com os preços dentro, e com 0 é o primeiro que falta resolver."""
+        return self._chamar("consultadas.pesquisa", {"usuario_id": usuario_id, "processo_id": compra_id, **({} if procura else {"procura": False}), **({} if so_item is None else {"so_item": so_item})})
+
+    def precos_do_item(self, usuario_id: int, compra_id: int, item_id: int) -> dict | None:
+        """O item que a pessoa abriu, com os preços, as respostas e as empresas consultadas."""
+        return self._chamar("consultadas.um_item", {"usuario_id": usuario_id, "processo_id": compra_id, "item_id": item_id})
+
+    def confere_os_precos(self) -> bool:
+        """Se há um modelo para conferir os preços achados. Sem a chave dele no ambiente, a página fica com a pesquisa que o banco faz sozinho."""
+        return bool(_parametro_do_juiz())
+
+    def preparar_precos(self, usuario_id: int, compra_id: int) -> dict:
+        """Confere os itens que faltam (contato/preparo_dos_precos.py). Volta {prontos, faltam}. O modelo fora do ar não segura a página: ela abre com a pesquisa que o banco faz sozinho."""
+        from contato import juiz_da_base_de_leitura as juiz, preparo_dos_precos
+        parametro = _parametro_do_juiz()
+        try:
+            feito = preparo_dos_precos.preparar(self._chamar, usuario_id, compra_id, juiz.chave_do_parametro(parametro)) if parametro else {}
+        except juiz.ErroDoJuiz as erro:
+            print(para_o_log(f"[tela-do-piloto] preparo dos precos: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+            feito = {}
+        return {"prontos": feito.get("prontos", 0), "faltam": feito.get("faltam", 0)}
+
+    def anexo_da_cotacao(self, usuario_id: int, compra_id: int, cotacao_id: int) -> dict | None:
+        """O arquivo que a empresa mandou com o preço: {nome, tipo, base64}."""
+        return self._chamar("precos.anexo", {"usuario_id": usuario_id, "processo_id": compra_id, "acao_id": cotacao_id})
+
+    def anotar_consulta(self, usuario_id: int, compra_id: int, item_id: int, acao: str, **mais: Any) -> dict:
+        """Anota a empresa que recebeu o pedido de preço, ou desfaz a anotação (contato/empresas_consultadas.py)."""
+        return self._chamar("consultadas.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "item_id": item_id, "acao": acao, **mais})
+
+    def anotar_preco(self, usuario_id: int, compra_id: int, item_id: int, acao: str, **mais: Any) -> dict:
+        """Tira ou põe um preço, justifica, anota ou desfaz a resposta de uma empresa. O banco refaz a conta."""
+        return self._chamar("precos.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "item_id": item_id, "acao": acao, "devolve": False, **mais})
+
+    def justificar_todas(self, usuario_id: int, compra_id: int) -> dict:
+        """Grava as justificativas que o sistema já escreveu, todas numa chamada só: {feitas}."""
+        return self._chamar("precos.justificar_todas", {"usuario_id": usuario_id, "processo_id": compra_id})
 
     def documento(self, usuario_id: int, compra_id: int, tipo: str, depois_de: int = 0) -> dict | None:
         """A compra e o documento por partes (contato/documentos_do_processo.py). Com `depois_de`, só o que mudou."""
@@ -348,6 +389,12 @@ def fonte_pela_lambda(funcao: str, api: Any = None, guardar_cascata_segundos: fl
 _FONTES: dict[str, Fonte] = {}
 
 
+def _parametro_do_juiz() -> str:
+    """O nome do parâmetro com a chave do modelo pequeno, o mesmo das compras parecidas. Vazio quer dizer que este ambiente não tem modelo."""
+    from contato import juiz_da_base_de_leitura as juiz
+    return os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
+
+
 def _fonte_do_container(funcao: str) -> Fonte:
     """Uma Fonte só por função do banco enquanto o container da tela vive, para a cascata guardada valer no pedido seguinte."""
     if funcao not in _FONTES:
@@ -451,6 +498,11 @@ def _resposta(codigo: int, corpo: str, cookies: list[str] | None = None, extra: 
     return r
 
 
+def _em_json(codigo: int, dados: dict) -> dict:
+    """A resposta que o programa da página lê. No envio sem trocar de página, `aviso` é a frase do que faltou, e `ir`, o endereço que a página abre depois de gravar."""
+    return _resposta(codigo, json.dumps(dados, ensure_ascii=False), extra={"content-type": "application/json; charset=utf-8"})
+
+
 def _redireciona(base: str, destino: str, cookies: list[str] | None = None) -> dict:
     return _resposta(303, "", cookies, {"location": f"{base}{destino}"})
 
@@ -477,7 +529,30 @@ def _campos(bruto: str) -> dict[str, str]:
     return {k: v[0] if k in CAMPOS_CRUS else limpo_com_linhas(v[0]) if k in CAMPOS_COM_LINHAS else limpo(v[0]) for k, v in parse_qs(bruto, keep_blank_values=True).items() if v}
 
 
+def _formulario_com_arquivo(evento: dict) -> dict[str, str]:
+    """O envio que leva um arquivo, como a proposta da empresa em /precos. Os campos saem limpos como nos outros formulários. O arquivo sai em <campo>_nome e <campo>_base64, e o que
+    passa do tamanho sai só com o nome e com <campo>_grande, para a página dizer o que houve."""
+    corpo = base64.b64decode(evento.get("body") or "") if evento.get("isBase64Encoded") else str(evento.get("body") or "").encode("utf-8", errors="replace")
+    limite = re.search(r'boundary="?([^";,\s]{1,70})"?', _cabecalho(evento, "content-type"), re.IGNORECASE)
+    campos: dict[str, str] = {}
+    for parte in (b"\r\n" + corpo).split(b"\r\n--" + limite[1].encode())[1:-1] if limite else ():
+        cabecalho, _, dados = parte.partition(b"\r\n\r\n")
+        nome = re.search(rb';\s*name="([^"]{1,60})"', cabecalho)
+        if nome is None:
+            continue
+        campo, arquivo = nome[1].decode("ascii", errors="ignore"), re.search(rb';\s*filename="([^"]*)"', cabecalho)
+        if arquivo is None:
+            texto = dados[:TAMANHO_MAXIMO_DO_CORPO].decode("utf-8", errors="replace")
+            campos.setdefault(campo, texto if campo in CAMPOS_CRUS else limpo(texto))
+        elif arquivo[1] and dados:
+            campos[f"{campo}_nome"] = limpo(arquivo[1].decode("utf-8", errors="replace").replace("\\", "/").rsplit("/", 1)[-1])[-160:]
+            campos[f"{campo}_grande" if len(dados) > ARQUIVO_MAXIMO else f"{campo}_base64"] = "1" if len(dados) > ARQUIVO_MAXIMO else base64.b64encode(dados).decode("ascii")
+    return campos
+
+
 def _formulario(evento: dict, maximo: int = TAMANHO_MAXIMO_DO_CORPO) -> dict[str, str]:
+    if _cabecalho(evento, "content-type").lower().startswith("multipart/form-data"):
+        return _formulario_com_arquivo(evento) if str(evento.get("rawPath") or "").rstrip("/").endswith(ROTA_COM_ARQUIVO) else {}
     corpo = evento.get("body") or ""
     if evento.get("isBase64Encoded"):
         corpo = base64.b64decode(corpo).decode("utf-8", errors="replace")
@@ -491,6 +566,13 @@ def _consulta(evento: dict) -> dict[str, str]:
     if bruto is None:
         bruto = "&".join(f"{k}={v}" for k, v in (evento.get("queryStringParameters") or {}).items())
     return {k: v for k, v in _campos(str(bruto)[:600]).items() if v}
+
+
+def _por_pagina(evento: dict, consulta: dict[str, str]) -> int:
+    """Quantos itens a pessoa quer por página. A escolha vem no endereço e fica no computador dela (o interface.js guarda em ui_por_pagina), e vale nas outras listas."""
+    guardado = next((c.partition("=")[2] for c in evento.get("cookies") or [] if c.startswith("ui_por_pagina=")), "")
+    pedido = consulta.get("por_pagina") or guardado
+    return int(pedido) if pedido in map(str, visual.ESCOLHAS_POR_PAGINA) else visual.POR_PAGINA
 
 
 def _valor(texto: str) -> Decimal | None:
@@ -836,9 +918,11 @@ def _renovar(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
     return _resposta(200, json.dumps({"segundos": VALIDADE_SEGUNDOS}), [_cookie(nova, base, VALIDADE_SEGUNDOS)], json_)
 
 
+SEM_CONFIRMACAO = "O formulário veio sem a confirmação da sua sessão, e nada foi gravado."
+
+
 def _envio_recusado(base: str, cascata: dict | None) -> dict:
-    return _resposta(403, visual.pagina_de_erro("Envio recusado", "O formulário veio sem a confirmação da sua sessão, e nada foi gravado.",
-                                                base, cascata))
+    return _resposta(403, visual.pagina_de_erro("Envio recusado", SEM_CONFIRMACAO, base, cascata))
 
 
 def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str, segredo: str) -> dict:
@@ -1084,23 +1168,29 @@ def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
     from contato import tela_da_compra  # só aqui: o resto da tela não paga a importação
-    return _resposta(200, tela_da_compra.pagina_das_compras(base=base, cascata=_cascata(fonte, usuario_id, segredo, sessao),
-                                                            lista=fonte.compras(usuario_id, _inteiro(_consulta(evento).get("pagina", ""), 1))))
+    consulta, cascata = _consulta(evento), _cascata(fonte, usuario_id, segredo, sessao)
+    p = {k: consulta.get(k, "")[:80] for k in tela_da_compra.FILTROS}
+    lista = fonte.compras(usuario_id, _inteiro(consulta.get("pagina", ""), 1), _por_pagina(evento, consulta), {k: v for k, v in p.items() if v})
+    return _resposta(200, tela_da_compra.pagina_das_compras(base=base, cascata=cascata, lista=lista, p=p))
 
 
+SEM_SAIR = "sem_sair"        # o campo que diz à página que o envio veio do programa dela, que não troca de página (data-ui-envia)
 # rota: (o módulo, o tamanho máximo do envio)
 PAGINAS_DA_COMPRA = {"/compra": ("tela_da_compra", 16_384), "/documento": ("tela_do_documento", 400_000), "/precos": ("tela_dos_precos", 16_384)}
 
 
 def _da_compra(rota: str, evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str, segredo: str) -> dict:
     """As páginas de uma compra: a dela, a de cada documento e a dos preços. Todas atendem com a mesma assinatura."""
+    sem_sair = metodo == "POST" and _cabecalho(evento, "x-requested-with") == "interface"
     if usuario_id is None:
-        return _para_entrar(evento, base, sessao)
+        return _em_json(401, {}) if sem_sair else _para_entrar(evento, base, sessao)
     modulo, tamanho = PAGINAS_DA_COMPRA[rota]
     pagina = importlib.import_module(f"contato.{modulo}")
     campos = _formulario(evento, tamanho) if metodo == "POST" else {}
     if metodo == "POST" and not _token_confere(campos, segredo, sessao):
-        return _envio_recusado(base, _cascata(fonte, usuario_id, segredo, sessao))
+        return _em_json(403, {"aviso": SEM_CONFIRMACAO}) if sem_sair else _envio_recusado(base, _cascata(fonte, usuario_id, segredo, sessao))
+    if sem_sair:
+        campos[SEM_SAIR] = "1"
     return pagina.atender(sys.modules[__name__], metodo, _consulta(evento), campos, fonte, usuario_id, lambda: _cascata(fonte, usuario_id, segredo, sessao), segredo, base)
 
 
@@ -1384,8 +1474,8 @@ def _anotar_a_lenta(evento: object, base: str, segundos: float) -> None:
     if segundos <= aviso_de_lentidao.LIMITE_S or not isinstance(evento, dict):
         return
     try:
-        # o que a página busca sozinha, com o resto já aberto: os contratos em outros órgãos, a escrita que anda e o preparo dos preços
-        por_tras = {"pedaco", "prepara"}.intersection(_consulta(evento))
+        # o que a página busca sozinha, com o resto já aberto: os contratos em outros órgãos, a escrita que anda, o preparo dos preços e os que chegaram
+        por_tras = {"pedaco", "prepara", "chegaram"}.intersection(_consulta(evento))
         acao = "outros_orgaos" if por_tras else _formulario(evento).get("acao", "")
     except Exception:  # noqa: BLE001 - o pedido que não se lê não esconde a demora
         acao = ""
