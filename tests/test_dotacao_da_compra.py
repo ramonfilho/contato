@@ -8,9 +8,10 @@ import subprocess
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import complemento_do_pedido, documento_em_pdf, dotacao_da_compra, etapas_da_compra
+from contato import complemento_do_pedido, db, documento_em_pdf, dotacao_da_compra, etapas_da_compra, processo_da_compra
 from tests.test_compra_em_andamento import abrir, andar, banco, certo, chamar, piloto, quem  # noqa: F401
 from tests.test_requisicao_e_liberacoes import ate_a_requisicao, com_precos, documento, escrever_o_edital, liberar  # noqa: F401
+from tests.test_tela_da_compra import site  # noqa: F401
 
 VELHA, NOVA, OUTRA_CASA = "1131.10.301.0016.2110.33903000", "1131.10.301.0016.2111.33903000", "1121.12.361.0014.2092.33903000"
 SEM_DINHEIRO = {"motivo": "A dotação não tem saldo.", "numero": "12/2026"}
@@ -20,10 +21,12 @@ SEM_DINHEIRO = {"motivo": "A dotação não tem saldo.", "numero": "12/2026"}
 def compra(com_precos, banco, quem):  # noqa: F811
     """A requisição pronta, com a dotação que a pessoa confirmou no Complete o pedido. A lei do orçamento diz o nome da nova."""
     nova = abrir(quem["saude"])
-    for acao, nome in (("2110", "Atenção básica"), ("2111", "Consultas Especializadas")):
-        banco.execute("INSERT INTO dotacao_do_orcamento VALUES (2026, %s, '1131', 'Fundo Municipal de Saúde', '10.301.0016', %s, %s, '33903000', '01600000', 1000)", (int(acao), acao, nome))
+    with db.escrever(banco):
+        for acao, nome in (("2110", "Atenção básica"), ("2111", "Consultas Especializadas")):
+            banco.execute("INSERT INTO dotacao_do_orcamento VALUES (2026, %s, '1131', 'Fundo Municipal de Saúde', '10.301.0016', %s, %s, '33903000', '01600000', 1000)", (int(acao), acao, nome))
+    na_lei = dotacao_da_compra.da_lei(banco, VELHA)
     with acesso.acao_do_usuario(banco, quem["saude"]) as a:
-        complemento_do_pedido._gravar(a, quem["saude"], nova, "dotacao", None, dotacao_da_compra._da_lei(a, VELHA), [], "A ação da lei do orçamento fala do mesmo assunto do pedido.", confirmado=True)
+        complemento_do_pedido._gravar(a, quem["saude"], nova, "dotacao", None, na_lei[VELHA], [], "A ação da lei do orçamento fala do mesmo assunto do pedido.", confirmado=True)
     return ate_a_requisicao(quem, termo=f"A despesa corre pela dotação {VELHA}. A vigência é de 12 meses.", compra=nova)
 
 
@@ -79,21 +82,21 @@ def test_a_parte_que_ela_ja_tinha_corrigido_fica_como_ela_escreveu_e_recebe_a_do
 def test_a_dotacao_que_nao_serve_e_recusada_e_nada_muda(quem, compra, de, para, diz):  # noqa: F811
     p = documento(quem["saude"], compra)[1]["dinheiro"]
     volta = chamar("documento.corrigir_parte", usuario_id=quem["saude"], processo_id=compra, tipo="requisicao", ordem=p["ordem"], texto=p["texto"].replace(de, para), sobre=p["id"])
-    assert diz in volta["recusado"] and documento(quem["saude"], compra)[1]["dinheiro"]["id"] == p["id"]
+    assert diz in volta["resultado"]["recusado"] and documento(quem["saude"], compra)[1]["dinheiro"]["id"] == p["id"]
     assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["pedido"]["dotacao"]["codigo"] == VELHA
 
 
 def test_o_termo_aprovado_com_a_dotacao_velha_volta_antes_do_edital(quem, compra):  # noqa: F811
     """O termo assinado com a verba antiga vai para o Anexo I como está. Ele não segue para a nova, e ninguém responde por ele que está certo assim."""
     corrige(quem["saude"], compra, "dinheiro", VELHA, NOVA)
-    lida = documento(quem["saude"], compra)[0]
+    lida = documento(quem["saude"], compra)[0]["documento"]
     assert [(d["chave"], d["aqui"], d["agora"]) for d in lida["o_termo_diz"]] == [("dotacao", VELHA, NOVA)]
     envia_e_aprova(quem, compra)
     liberar(quem, compra, "orcamento", "ha_dinheiro", numero="14/2026")
     escrever_o_edital(quem, compra)
-    no_edital = documento(quem["central"], compra, "edital")[0]
-    assert "dotação" in chamar("compra.andar", usuario_id=quem["central"], processo_id=compra, etapa="edital", acao="enviou", por="compras")["recusado"]
-    assert "Devolva o termo" in chamar("documento.trocar_dado", usuario_id=quem["central"], processo_id=compra, tipo="edital", visto=no_edital["o_termo_visto"], escolhidas=[])["recusado"]
+    do_edital = documento(quem["central"], compra, "edital")[0]["documento"]
+    assert "dotação" in chamar("compra.andar", usuario_id=quem["central"], processo_id=compra, etapa="edital", acao="enviou", por="compras")["resultado"]["recusado"]
+    assert "Devolva o termo" in chamar("documento.trocar_dado", usuario_id=quem["central"], processo_id=compra, tipo="edital", visto=do_edital["o_termo_visto"], escolhidas=[])["resultado"]["recusado"]
     assert certo("documento.devolver_o_termo", usuario_id=quem["central"], processo_id=compra)["feito"] is True
     chave = next(iter(documento(quem["saude"], compra, "termo_de_referencia")[1]))
     corrige(quem["saude"], compra, chave, VELHA, NOVA, "termo_de_referencia")
@@ -102,32 +105,108 @@ def test_o_termo_aprovado_com_a_dotacao_velha_volta_antes_do_edital(quem, compra
     assert etapas_da_compra.situar(certo("compra.ler", usuario_id=quem["saude"], processo_id=compra))["etapa"] == "edital"
 
 
-def test_a_dotacao_trocada_depois_do_sim_da_ccoaf_leva_a_requisicao_de_novo_a_ela(quem, compra):  # noqa: F811
+def no_edital(quem, compra):  # noqa: F811
+    """A CCOAF disse que há dinheiro, e o edital e a minuta estão escritos com a dotação que ela confirmou."""
     envia_e_aprova(quem, compra)
-    liberar(quem, compra, "orcamento", "ha_dinheiro", numero="14/2026")
+    assert liberar(quem, compra, "orcamento", "ha_dinheiro", numero="14/2026")["feito"] is True
     escrever_o_edital(quem, compra, corpo=f"A despesa corre pela dotação {VELHA}.")
-    corrige(quem["central"], compra, "clausulas", VELHA, NOVA, "minuta_do_contrato")
-    assert certo("documento.devolver_o_termo", usuario_id=quem["central"], processo_id=compra)["feito"] is True
-    chave = next(iter(documento(quem["saude"], compra, "termo_de_referencia")[1]))
-    corrige(quem["saude"], compra, chave, VELHA, NOVA, "termo_de_referencia")
-    envia_e_aprova(quem, compra, "termo-de-referencia")
+
+
+def confere_a_volta(quem, compra):  # noqa: F811
+    """A compra está na requisição, com o motivo na tela, a resposta de antes não vale, e todo papel que ainda muda diz a dotação nova."""
     agora = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
-    assert etapas_da_compra.situar(agora)["etapa"] == "requisicao" and etapas_da_compra.liberacoes(agora) == {}
+    ponto = etapas_da_compra.situar(agora)
+    assert (ponto["etapa"], ponto["momento"], ponto["vez"]) == ("requisicao", "corrigir", "secretaria") and etapas_da_compra.liberacoes(agora) == {}
+    assert VELHA in ponto["motivo"] and NOVA in ponto["motivo"] and "CCOAF" in ponto["motivo"]
     papel = no_papel(quem["saude"], compra)
-    assert NOVA in papel and VELHA not in papel
+    assert NOVA in papel and VELHA not in papel and "2110" not in papel
+    for tipo, chave in (("edital", "disputa"), ("minuta_do_contrato", "clausulas")):
+        assert NOVA in documento(quem["central"], compra, tipo)[1][chave]["texto"], tipo
+        assert VELHA not in no_papel(quem["central"], compra, tipo), tipo
 
 
-def test_sem_o_codigo_no_termo_o_edital_nao_troca_a_dotacao_que_a_ccoaf_confirmou(com_precos, banco, quem):  # noqa: F811
+def test_a_dotacao_trocada_depois_do_sim_da_ccoaf_volta_a_requisicao_com_o_motivo(quem, compra):  # noqa: F811
+    no_edital(quem, compra)
+    volta = corrige(quem["central"], compra, "clausulas", VELHA, NOVA, "minuta_do_contrato")
+    assert volta["gravada"] is True and NOVA in volta["voltou"]
+    confere_a_volta(quem, compra)
+    # ninguém registra a resposta da CCOAF antes de a requisição nova ser enviada e aprovada, e o edital só anda depois dela
+    assert liberar(quem, compra, "orcamento", "ha_dinheiro", numero="15/2026")["feito"] is False
+    assert andar(quem["central"], compra, "edital", "enviou", "compras")["feito"] is False
+    # o termo aprovado diz a velha, e volta à secretaria a partir da requisição
+    assert [d["agora"] for d in documento(quem["saude"], compra)[0]["documento"]["o_termo_diz"]] == [NOVA]
+    assert certo("documento.devolver_o_termo", usuario_id=quem["saude"], processo_id=compra)["feito"] is True
+    corrige(quem["saude"], compra, next(iter(documento(quem["saude"], compra, "termo_de_referencia")[1])), VELHA, NOVA, "termo_de_referencia")
+    envia_e_aprova(quem, compra, "termo-de-referencia")
+    envia_e_aprova(quem, compra)
+    assert liberar(quem, compra, "orcamento", "ha_dinheiro", numero="15/2026")["feito"] is True
+    agora = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
+    assert etapas_da_compra.situar(agora)["etapa"] == "edital" and etapas_da_compra.liberacoes(agora)["orcamento"]["numero"] == "15/2026"
+    assert "diz de outro jeito" not in str(chamar("compra.andar", usuario_id=quem["central"], processo_id=compra, etapa="edital", acao="enviou", por="compras"))
+
+
+def test_sem_o_codigo_no_termo_a_compra_tambem_volta_a_requisicao(com_precos, banco, quem):  # noqa: F811
     nova = abrir(quem["saude"])
     with acesso.acao_do_usuario(banco, quem["saude"]) as a:
         complemento_do_pedido._gravar(a, quem["saude"], nova, "dotacao", None, {"codigo": VELHA}, [], "Escrito por quem fez o pedido.", confirmado=True)
     ate_a_requisicao(quem, termo="A vigência é de 12 meses.", compra=nova)
+    corrige(quem["saude"], nova, "previsao", "Declaro, nos termos", "Observação da secretaria.\n\nDeclaro, nos termos")      # a parte escrita pela secretaria muda também quando quem troca é outra pessoa
+    no_edital(quem, nova)
+    corrige(quem["central"], nova, "disputa", VELHA, NOVA, "edital")
+    confere_a_volta(quem, nova)
+    assert "Observação da secretaria." in documento(quem["saude"], nova)[1]["previsao"]["texto"]
     envia_e_aprova(quem, nova)
-    liberar(quem, nova, "orcamento", "ha_dinheiro", numero="14/2026")
-    escrever_o_edital(quem, nova, corpo=f"A despesa corre pela dotação {VELHA}.")
-    p = documento(quem["central"], nova, "minuta_do_contrato")[1]["clausulas"]
-    volta = chamar("documento.corrigir_parte", usuario_id=quem["central"], processo_id=nova, tipo="minuta_do_contrato", ordem=p["ordem"], texto=p["texto"].replace(VELHA, NOVA), sobre=p["id"])
-    assert "a CCOAF confirmou o dinheiro para a dotação" in volta["recusado"]
+    assert liberar(quem, nova, "orcamento", "ha_dinheiro", numero="15/2026")["feito"] is True
+
+
+def test_a_dotacao_trocada_no_termo_que_voltou_do_edital_tambem_derruba_o_sim(banco, quem, compra):  # noqa: F811
+    """O termo voltou do edital por outro motivo, e a secretaria trocou também a dotação. Aprovado, a compra para na requisição, com o motivo."""
+    no_edital(quem, compra)
+    with acesso.acao_do_usuario(banco, quem["central"]) as a:
+        processo_da_compra._mover_em(a, quem["central"], compra, "devolucao", "termo-de-referencia", "O prazo mudou.")
+    assert corrige(quem["saude"], compra, next(iter(documento(quem["saude"], compra, "termo_de_referencia")[1])), VELHA, NOVA, "termo_de_referencia")["voltou"] == ""
+    envia_e_aprova(quem, compra, "termo-de-referencia")
+    confere_a_volta(quem, compra)
+
+
+def test_a_mesma_dotacao_e_o_registro_de_precos_nao_levam_a_compra_de_volta(com_precos, banco, quem):  # noqa: F811
+    """No registro de preços a dotação só sai no contrato. O código escrito na minuta não é o da compra."""
+    nova = abrir(quem["saude"])
+    with acesso.acao_do_usuario(banco, quem["saude"]) as a:
+        complemento_do_pedido._gravar(a, quem["saude"], nova, "dotacao", None, {"registro_de_precos": True}, [], "Escrito por quem fez o pedido.", confirmado=True)
+    ate_a_requisicao(quem, termo="A vigência é de 12 meses.", compra=nova)
+    no_edital(quem, nova)
+    assert corrige(quem["central"], nova, "clausulas", VELHA, NOVA, "minuta_do_contrato")["voltou"] == ""
+    assert etapas_da_compra.situar(certo("compra.ler", usuario_id=quem["saude"], processo_id=nova))["etapa"] == "edital"
+
+
+def test_a_tela_avisa_antes_e_mostra_o_motivo_depois(quem, compra, site):  # noqa: F811
+    """O setor de compras lê o aviso na caixa de corrigir, troca o código, e as duas páginas da compra dizem por que ela voltou."""
+    no_edital(quem, compra)
+    p = documento(quem["central"], compra, "minuta_do_contrato")[1]
+    antes = site.pagina("central", "/documento", f"processo={compra}&tipo=minuta_do_contrato&corrigir={p['clausulas']['ordem']}")
+    assert antes.count("Se você trocar o código, a compra volta para a requisição") == 1, "só a parte que diz a dotação leva o aviso"
+    r = site.abre("central", "/documento", campos={"processo": str(compra), "tipo": "minuta_do_contrato", "de": "compra", "acao": "corrigir", "ordem": str(p["clausulas"]["ordem"]), "sobre": str(p["clausulas"]["id"]),
+                                                   "texto_da_parte": p["clausulas"]["texto"].replace(VELHA, NOVA)})
+    assert r["statusCode"] == 303 and r["headers"]["location"].endswith(f"/compra?processo={compra}&feito=dotacao_mudou")
+    depois = {quem_le: site.pagina(quem_le, "/compra", f"processo={compra}&feito=dotacao_mudou") for quem_le in ("central", "saude")}
+    assert "A dotação mudou, e a compra voltou para a requisição." in depois["central"] and "A compra está com a secretaria." in depois["central"]
+    for pagina in depois.values():
+        assert f"Motivo: A dotação mudou de {VELHA} para {NOVA} depois de a CCOAF responder que há dinheiro" in pagina
+    assert "Corrigir e enviar" in depois["saude"]
+    assert f"A dotação mudou de {VELHA} para {NOVA}" in site.pagina("saude", "/documento", f"processo={compra}&tipo=requisicao")
+    assert "14/2026" not in site.pagina("central", "/liberacoes", f"processo={compra}"), "a resposta de antes não aparece como a que vale"
+
+
+def test_o_que_o_redator_grava_depois_da_troca_sai_com_a_dotacao_nova(quem, compra):  # noqa: F811
+    """O edital ainda está sendo escrito quando a dotação muda na minuta. A parte que chega depois traz o código que o redator leu no começo."""
+    no_edital(quem, compra)
+    central, p = quem["central"], documento(quem["central"], compra, "edital")
+    assert certo("documento.escrever_parte_de_novo", usuario_id=central, processo_id=compra, tipo="edital", ordem=2, sobre=p[1]["disputa"]["id"]).get("recusado") is None
+    corrige(central, compra, "clausulas", VELHA, NOVA, "minuta_do_contrato")
+    certo("documento.gravar_parte", usuario_id=central, documento_id=p[0]["documento"]["id"], ordem=2, estado="escrevendo")
+    certo("documento.gravar_parte", usuario_id=central, documento_id=p[0]["documento"]["id"], ordem=2, estado="pronta", texto=f"A despesa corre pela dotação {VELHA}.")
+    assert documento(central, compra, "edital")[1]["disputa"]["texto"] == f"A despesa corre pela dotação {NOVA}."
 
 
 @pytest.mark.parametrize("agora,antes,depois,novo", [

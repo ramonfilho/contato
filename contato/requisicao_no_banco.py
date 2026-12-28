@@ -32,7 +32,7 @@ def montar_em(a: db.Conexao, usuario_id: int, processo_id: int, cadastro: dict[s
             nova = dotacao_da_compra.na_parte_dela(a, atual, processo_id, sairam)
         if atual and atual["estado"] == "pronta" and (atual["texto"], atual["quadros"]) == (nova["texto"], nova["quadros"]):
             continue
-        troca_do_dado.inserir_parte(a, processo_id, documento_id, atual["usuario_id"] if dela else usuario_id, "pessoa" if dela else "sistema", {**nova, "estado": "pronta"})
+        troca_do_dado.inserir_parte(a, processo_id, documento_id, usuario_id, "pessoa" if dela else "sistema", {**nova, "estado": "pronta"})
     a.execute("UPDATE documento_do_processo SET redator = %s, terminou_em = COALESCE(terminou_em, %s) WHERE id = %s", (NOME, agora, documento_id))
     return documento_id
 

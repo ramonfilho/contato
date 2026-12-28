@@ -20,7 +20,7 @@ from decimal import Decimal
 from typing import Any
 
 from contato import etapas_da_compra as etapas
-from contato import nuvem
+from contato import nuvem, requisicao_da_compra
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.avisos_da_compra import dia as dia_gravado
@@ -33,6 +33,7 @@ VARIAVEL_DO_EXEMPLO = "CONTATO_TELA_REDATOR_DE_EXEMPLO"
 # {documento: módulo} do que é montado por regra, sem modelo de linguagem, na mesma hora em que a pessoa aperta o botão: o módulo tem escrever(evento, chamar), com a mesma
 # ordem de gravações do redator, e volta com o documento pronto
 DOTACAO_UMA_SO = "A dotação é uma só na compra inteira. O código que você trocar aqui muda também na outra parte, no quadro e no PDF."
+DOTACAO_JA_LIBERADA = "A CCOAF já respondeu para a dotação desta parte. Se você trocar o código, a compra volta para a requisição, e a CCOAF responde de novo."
 MONTADOS_POR_REGRA: dict[str, str] = {"requisicao": "contato.requisicao_da_compra"}
 # enquanto a escrita não está ligada, a página não mostra botão apagado: ela diz o que já dá para fazer
 SEM_REDATOR = "O sistema ainda não escreve {oque}. Enquanto isso, confira o pedido e a compra escolhida como modelo. Na página da compra você já pode preencher o responsável e o prazo de cada etapa."
@@ -110,7 +111,8 @@ def _parte(p: dict[str, Any], contexto: dict[str, Any]) -> str:
                       f'<textarea id="texto-{n}" name="texto_da_parte" rows="{linhas}" maxlength="60000" required data-falta="Escreva o texto desta parte.">{_e(escrito)}</textarea></div>'
                       # a linha que ela tinha na tela volta junto do texto dela, e o pacote de interface não guarda campo do tipo hidden. Fica depois da caixa, que recebe o cursor por ser o primeiro campo
                       f'<input type="text" hidden name="sobre" value="{_e(sobre)}">'
-                      + (f'<p class="ajuda">{DOTACAO_UMA_SO}</p>' if p["chave"] in ("dinheiro", "previsao") else
+                      + (f'<p class="ajuda">{DOTACAO_UMA_SO}</p>' if tipo == "requisicao" and p["chave"] in ("dinheiro", "previsao") else
+                         f'<p class="ajuda">{DOTACAO_JA_LIBERADA}</p>' if etapas.ETAPA_DO_DOCUMENTO.get(tipo) == "edital" and requisicao_da_compra.DOTACAO.search(p["texto"] or "") else
                          '<p class="ajuda">O quadro desta parte é montado pelo sistema e não muda aqui.</p>' if p["quadros"] else "")
                       + f'<div class="acoes-linha"><button class="br-button primary small" type="submit">Salvar</button><button class="br-button secondary small" type="button" data-fecha="corrigir-{n}">Cancelar</button></div></form>')
     quem = f'<p class="por-mim">Corrigida por {_e(p["quem"])}, {tc.quando(p["gravada_em"])}. O sistema só troca este texto se você mandar escrever a parte de novo.</p>' if p["por"] == "pessoa" else ""
@@ -489,6 +491,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         elif acao == "corrigir" and ordem.isdigit():
             digitado, extra = campos.get("texto_da_parte", ""), {"corrigir": ordem}
             r = fonte.corrigir_parte(usuario_id, numero, tipo, int(ordem), digitado, sobre) if digitado else {"recusado": "a parte precisa de um texto"}
+            if r.get("voltou"):          # a dotação mudou depois do sim da CCOAF, e a página da compra mostra o motivo
+                return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=dotacao_mudou")
             if r.get("gravada"):
                 # o nome do dado viaja pela chave dele, e a medida do quadro de requisitos, que tem nome livre, vai como "medida"
                 dados = ",".join(dict.fromkeys(m["chave"] if m["chave"] in etapas.NOMES_DOS_DADOS else etapas.MEDIDA for m in r.get("mudou_na_ficha") or []))
@@ -499,10 +503,10 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             escolhidas = sorted(int(k[6:]) for k in campos if re.fullmatch(r"frase_\d{1,4}", k)) if acao == "trocar_dado" else []
             if acao == "trocar_dado" and not escolhidas:
                 erro = "Nenhuma frase está escolhida, e nada mudou. Escolha as que mudam, ou use Está certo assim."
-            elif fonte.trocar_dado(usuario_id, numero, tipo, campos.get("visto", ""), escolhidas).get("feito"):
+            elif (r := fonte.trocar_dado(usuario_id, numero, tipo, campos.get("visto", ""), escolhidas)).get("feito"):
                 return tela._redireciona(base, f"{aqui}&feito={'trocou' if escolhidas else 'certo'}#o-dado-mudou")
             else:
-                erro = "Este documento mudou depois que você abriu a página, e nada foi trocado. As frases de agora estão aqui."
+                erro = f'Nada foi gravado: {r["recusado"]}.' if "recusado" in r else "Este documento mudou depois que você abriu a página, e nada foi trocado. As frases de agora estão aqui."
         elif acao == "desfazer":
             if fonte.desfazer_troca(usuario_id, numero, tipo, tela._inteiro(campos.get("troca", ""), 0, 0, 10 ** 9)).get("desfez"):
                 return tela._redireciona(base, f"{aqui}&feito=desfez#o-dado-mudou")

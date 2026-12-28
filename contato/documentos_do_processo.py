@@ -241,9 +241,11 @@ def gravar_parte(con: db.Conexao, usuario_id: int, documento_id: int, *, ordem: 
             return {"gravada": False, "parar": False}
         if estado == "pronta" and not (texto or atual["texto"] or "").strip() and not (quadros or atual["quadros"]):
             raise CompraInvalida("a parte pronta precisa do texto ou de um quadro")
-        troca_do_dado.inserir_parte(a, documento["processo_id"], documento_id, usuario_id, "sistema", {
-            **atual, "estado": estado, "texto": atual["texto"] if texto is None else texto.strip(), "quadros": atual["quadros"] if quadros is None else quadros,
-            "avisos": atual["avisos"] if avisos is None else avisos, "exigencias": atual["exigencias"] if exigencias is None else exigencias})
+        nova = {**atual, "estado": estado, "texto": atual["texto"] if texto is None else texto.strip(), "quadros": atual["quadros"] if quadros is None else quadros,
+                "avisos": atual["avisos"] if avisos is None else avisos, "exigencias": atual["exigencias"] if exigencias is None else exigencias}
+        if estado == "pronta" and not anexo_do_termo.e_do_anexo(atual["chave"]):          # a dotação que a pessoa trocou enquanto o redator escrevia
+            nova = dotacao_da_compra.na_parte_dela(a, nova, documento["processo_id"])
+        troca_do_dado.inserir_parte(a, documento["processo_id"], documento_id, usuario_id, "sistema", nova)
         if estado == "pronta" and documento["voltas_sem_parte"]:
             a.execute("UPDATE documento_do_processo SET voltas_sem_parte = 0 WHERE id = %s", (documento_id,))
     return {"gravada": True, "parar": False}
@@ -295,6 +297,7 @@ def corrigir_parte(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: 
     corrigiu não muda mais nada sozinho, menos a dotação, que é uma só na compra (contato/dotacao_da_compra.py), e `trocou` diz se a página tem o que perguntar: uma frase ou uma célula que ainda diz o valor de antes (contato/troca_do_dado.py)."""
     texto = _texto("texto", texto, TAMANHO_DO_TEXTO)
     usuario, cadastro = _para_a_pessoa(con, usuario_id, processo_id, tipo)
+    na_lei, voltou = dotacao_da_compra.da_lei(con, texto), ""
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra, documento, atual = _a_parte(a, usuario, processo_id, tipo, ordem, cadastro)
         if (atual["texto"] or "") == texto:                 # o segundo clique, ou quem abriu a caixa e não mudou nada
@@ -302,8 +305,7 @@ def corrigir_parte(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: 
         if atual["estado"] != "pronta" or _mudou(a, documento["id"], atual, sobre):
             return {"gravada": False, "id": atual["id"], "texto": atual["texto"] or "", "escrevendo": atual["estado"] != "pronta"}
         try:
-            termo = compra["documentos"].get(troca_do_dado.TERMO)
-            trocada = dotacao_da_compra.da_correcao(a, usuario_id, processo_id, tipo, atual["texto"] or "", texto, troca_do_dado.partes_de_agora(a, termo["id"]) if termo else ())
+            trocada = dotacao_da_compra.da_correcao(a, usuario_id, processo_id, tipo, atual["texto"] or "", texto, na_lei)
         except dotacao_da_compra.DotacaoInvalida as erro:
             raise CompraInvalida(str(erro)) from None
         certa = dotacao_da_compra.na_parte({**atual, "texto": texto}, trocada["valor"], trocada["velhos"], trocada["nomes"]) if trocada else {**atual, "texto": texto}
@@ -317,9 +319,15 @@ def corrigir_parte(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: 
             ficha, mudou = dotacao_da_compra.na_ficha(ficha, mudou, trocada, f"{ficha_guardada.CORRIGIDO} {NOME_DO_DOCUMENTO[tipo]}")
         if mudou:
             troca_do_dado.inserir_ficha(a, processo_id, documento["id"], usuario_id, "pessoa", ficha, mudou)
+        if trocada:
+            if trocada["antes"] != trocada["valor"]["codigo"] and etapas_da_compra.a_ccoaf_ja_respondeu(compra):
+                voltou = dotacao_da_compra.motivo_da_volta(trocada["antes"], trocada["valor"]["codigo"])
+                compra_em_andamento.voltar_a_requisicao(a, usuario_id, processo_id, cadastro, voltou, trocada["velhos"])
+                compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
+            dotacao_da_compra.nos_outros(a, usuario_id, processo_id, compra, trocada)
         mostra = bool(mudou and troca_do_dado.para_escolher(a, compra, troca_do_dado.juntos({"id": usuario.id, "papel": usuario.papel}, compra, tipo), ficha,
                                                             troca_do_dado.ler_ficha(a, processo_id)[1], troca_do_dado.cliques(a, processo_id)))
-    return {"gravada": True, "id": novo, "mudou_na_ficha": mudou, "trocou": mostra}
+    return {"gravada": True, "id": novo, "mudou_na_ficha": mudou, "trocou": mostra, "voltou": voltou}
 
 
 def trocar_dado(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, visto: str, escolhidas: list[int]) -> dict[str, Any]:
@@ -341,8 +349,6 @@ def trocar_dado(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str
         itens = do_termo if do_termo and troca_do_dado.visto(do_termo) == visto else troca_do_dado.para_escolher(a, compra, tipos if tipo in tipos else [], ficha, mudancas, linhas)
         if not itens or troca_do_dado.visto(itens) != visto:
             return {"feito": any(t.get("visto") == visto for l in linhas if l["usuario_id"] == usuario_id and not l["desfeito"] for t in l["trocas"])}
-        if any(x["chave"] == dotacao_da_compra.CHAVE and x["certo"] and n not in escolhidas for n, x in enumerate(itens)):
-            raise CompraInvalida(dotacao_da_compra.MUDA_JUNTO)
         troca_do_dado.no_clique(a, processo_id, usuario_id, ficha, itens, set(escolhidas))
     return {"feito": True}
 

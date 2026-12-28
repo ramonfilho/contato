@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import unicodedata
 from collections import Counter
+from collections.abc import Collection
 from datetime import date
 from typing import Any
 
@@ -330,13 +331,33 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
             proxima = (troca_do_dado.o_termo_foi_aprovado(a, usuario_id, compra) if etapa == troca_do_dado.DO_TERMO else None) or etapas_da_compra.PROXIMA[etapa]
             _mover_em(a, usuario_id, processo_id, "avanco", etapas_da_compra.PARA_O_BANCO.get(proxima, proxima), None)
             if proxima == "requisicao":
-                from contato import requisicao_no_banco  # ela lê a compra por este arquivo
+                from contato import dotacao_da_compra, requisicao_no_banco  # eles leem a compra por este arquivo
                 # o termo que voltou do edital e foi aprovado de novo já tem requisição: ela é montada de novo com o termo de agora, menos a parte que alguém corrigiu
-                requisicao_no_banco.montar_em(a, usuario_id, processo_id, cadastro, compra["documentos"].get("requisicao", {}).get("id"))
+                pronta = compra["documentos"].get("requisicao")
+                velha = dotacao_da_compra.a_requisicao_diz_outra(a, processo_id, troca_do_dado.partes_de_agora(a, pronta["id"])) if pronta and "orcamento" in etapas_da_compra.liberacoes(compra) else ""
+                requisicao_no_banco.montar_em(a, usuario_id, processo_id, cadastro, pronta["id"] if pronta else None)
+                if velha:
+                    _requisicao_para_corrigir(a, usuario_id, processo_id, compra, por, dotacao_da_compra.motivo_da_volta(velha, dotacao_da_compra.codigo_de_agora(dotacao_da_compra.historia(a, processo_id))))
         if ultima_autorizacao:
             _refazer_a_data_do_edital(a, usuario_id, processo_id, compra["documentos"].get("edital"))
         depois = etapas_da_compra.situar(ler_para_gravar(a, processo_id, cadastro))
     return {"feito": True, "situacao": depois}
+
+
+def voltar_a_requisicao(a: db.Conexao, usuario_id: int, processo_id: int, cadastro: dict[str, Any], motivo: str, sairam: Collection[str] = ()) -> None:
+    """A dotação mudou no edital ou na minuta, depois do sim da CCOAF: a compra volta para a requisição, já montada com a dotação de agora. A secretaria lê o motivo, confere e envia de novo."""
+    from contato import requisicao_no_banco
+    compra = ler_para_gravar(a, processo_id, cadastro)
+    _mover_em(a, usuario_id, processo_id, "devolucao", "requisicao", motivo)
+    requisicao_no_banco.montar_em(a, usuario_id, processo_id, cadastro, compra["documentos"]["requisicao"]["id"], sairam)
+    _requisicao_para_corrigir(a, usuario_id, processo_id, compra, "compras", motivo)
+
+
+def _requisicao_para_corrigir(a: db.Conexao, usuario_id: int, processo_id: int, compra: dict[str, Any], por: str, motivo: str) -> None:
+    """O motivo de a requisição ter voltado, na etapa em que a compra já está. O nome que a aprovação de antes escreveu sai, como em toda devolução."""
+    a.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, motivo, depois_do_movimento, usuario_id, feito_em) "
+              "SELECT %s, 'requisicao', 'devolveu', %s, %s, max(id), %s, %s FROM movimento_do_processo WHERE processo_id = %s", (processo_id, por, motivo, usuario_id, agora := db.agora_iso(), processo_id))
+    _guardar_quem_assina(a, compra, usuario_id, "requisicao", None, agora)
 
 
 def _refazer_a_data_do_edital(a: db.Conexao, usuario_id: int, processo_id: int, documento: dict[str, Any] | None) -> None:
