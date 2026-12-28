@@ -11,13 +11,13 @@ import io
 import re
 import zipfile
 from collections import Counter
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 from typing import Any
 
 from contato.busca_de_precos import REGRA_DO_DESCARTE
 from contato.fornecedores_na_tela import _cnpj
-from contato.pesquisa_de_precos import chave_da_empresa
+from contato.pesquisa_de_precos import mesma_empresa
 
 MINIMO = 3
 METODO = ("O valor de cada item é a mediana dos preços que valem, que é o preço do meio quando eles ficam em ordem. Não entraram na conta os preços de outro item e de outra unidade, e os que a "
@@ -32,7 +32,7 @@ def _dia(iso: str | None) -> dt.date | str:
 
 def _dinheiro(v: Any) -> Decimal | str:
     """Em centavos. O preço de menos de um real guarda as quatro casas que entram na conta."""
-    return "" if v is None else Decimal(str(v)).quantize(Decimal("0.01") if not 0 < abs(Decimal(str(v))) < 1 or Decimal(str(v)) == round(Decimal(str(v)), 2) else Decimal("0.0001"))
+    return "" if v is None else Decimal(str(v)).quantize(Decimal("0.01") if not 0 < abs(Decimal(str(v))) < 1 or Decimal(str(v)) == round(Decimal(str(v)), 2) else Decimal("0.0001"), ROUND_HALF_UP)
 
 
 def _precos(item: dict) -> list[dict]:
@@ -48,8 +48,7 @@ def _origem(p: dict) -> str:
 
 def _escolha(item: dict, empresa: dict) -> str:
     """Por que esta empresa foi consultada (art. 3º, VIII)."""
-    vendeu = {chave_da_empresa(e["empresa"]) for e in item["quem_vendeu"] if e["empresa"]} | {e["cnpj"] for e in item["quem_vendeu"] if e["cnpj"]}
-    ja = empresa.get("cnpj") in vendeu or chave_da_empresa(empresa["empresa"]) in vendeu
+    ja = any(mesma_empresa(empresa, e) for e in item["quem_vendeu"])
     return "Já vendeu o mesmo produto a um órgão público" if ja else "Escolhida por quem fez a pesquisa"
 
 

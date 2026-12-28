@@ -17,6 +17,7 @@ import base64
 import re
 from dataclasses import dataclass
 from datetime import date, timedelta
+from decimal import ROUND_HALF_UP
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -25,7 +26,7 @@ from contato import tabela_dos_precos as tabela_dos_precos_do_processo
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.fornecedores_na_tela import _cnpj as cnpj_escrito
-from contato.pesquisa_de_precos import chave_da_empresa
+from contato.pesquisa_de_precos import mesma_empresa
 from contato.tela_visual import _e, icone
 
 MINIMO = 3          # preços que o decreto 826/2023 pede (art. 6º). Com menos, o item pede a justificativa
@@ -72,7 +73,8 @@ def dinheiro(valor: Any) -> str:
     if valor is None:
         return ""
     valor = visual.Decimal(str(valor))
-    return visual.reais_com_casas(valor, 4 if 0 < valor < 1 and valor != round(valor, 2) else 2)
+    casas = 4 if 0 < valor < 1 and valor != round(valor, 2) else 2
+    return visual.reais_com_casas(valor.quantize(visual.Decimal(1).scaleb(-casas), ROUND_HALF_UP), casas)      # a metade para cima, como na conta
 
 
 def quantos(n: int, um: str, varios: str) -> str:
@@ -445,14 +447,22 @@ def _nome_da_empresa(e: dict) -> str:
     return f'{_e(e["empresa"])}{tc._se(_e(cnpj_escrito(e.get("cnpj") or "")), "<span>", "</span>")}'
 
 
+PELO_CNPJ = " | CNPJ "
+
+
+def na_lista(item: dict, e: dict) -> str:
+    """O nome que escolhe a empresa na lista das consultadas. Quando outra da lista tem o mesmo nome, ele leva o CNPJ junto."""
+    repete = sum(x["empresa"] == e["empresa"] for x in item["consultadas"]) > 1
+    return e["empresa"] + (PELO_CNPJ + cnpj_escrito(e["cnpj"]) if repete and e["cnpj"] else "")
+
+
 def quem_ja_vendeu(pg: Pagina, item: dict) -> str:
     """As empresas que já venderam o item a uma prefeitura, para a pessoa saber a quem pedir."""
     if not item["quem_vendeu"]:
         return '<p>Nenhuma empresa que já vendeu este item apareceu na base. Peça o preço a empresas da região.</p>'
-    ja = {e["cnpj"] for e in item["consultadas"] if e["cnpj"]} | {chave_da_empresa(e["empresa"]) for e in item["consultadas"]}
 
     def acao(e: dict) -> str:
-        if e["cnpj"] in ja or chave_da_empresa(e["empresa"]) in ja:
+        if any(mesma_empresa(e, x) for x in item["consultadas"]):
             return tc.etiqueta("info", "check", "Consultada")
         return formulario(pg, item, "consultou", '<button class="br-button secondary small" type="submit">Mandei o pedido hoje</button>', empresa=e["empresa"], cnpj=e["cnpj"],
                           dia=visual.data_br(tc.agora().date()))
@@ -477,8 +487,8 @@ def empresas_consultadas(pg: Pagina, item: dict) -> str:
         resposta = tc.etiqueta("ok", "check", "Respondeu") + f'<span>em {dia_br(e["respondeu_em"])}</span>' if e["respondeu_em"] else tc.etiqueta("aviso", "clock", "Não respondeu")
         botoes = ""
         if pg.pode and not e["respondeu_em"]:
-            destino = tc.endereco(pg.base, tc.PRECOS, pg.compra["processo"]["id"], de=pg.de, item=item["item_id"], empresa=e["empresa"])
-            botoes = (f'<div class="acoes-linha"><a class="br-button secondary small" href="{destino}#resposta-{item["item_id"]}" data-responde="{_e(e["empresa"])}" data-onde="resposta-{item["item_id"]}">Anotar a resposta</a>'
+            destino = tc.endereco(pg.base, tc.PRECOS, pg.compra["processo"]["id"], de=pg.de, item=item["item_id"], empresa=na_lista(item, e))
+            botoes = (f'<div class="acoes-linha"><a class="br-button secondary small" href="{destino}#resposta-{item["item_id"]}" data-responde="{_e(na_lista(item, e))}" data-onde="resposta-{item["item_id"]}">Anotar a resposta</a>'
                       + formulario(pg, item, "desfez_a_consulta", '<button class="br-button small" type="submit">Tirar da lista</button>', consulta_id=e["id"]) + "</div>")
         return (f'<tr><td>{_nome_da_empresa(e)}</td><td>{dia_br(e["pedido_em"]) if e["pedido_em"] else "Dia não anotado"}</td><td>{resposta}</td>{f"<td>{botoes}</td>" if pg.pode else ""}</tr>')
 
@@ -525,7 +535,7 @@ def quem_respondeu(pg: Pagina, item: dict, escrito: dict[str, str]) -> str:
     """De que empresa é a resposta. Quem recebeu o pedido se escolhe na lista, e assim o nome escrito de outro jeito não deixa a empresa como quem não respondeu. Só outra empresa se escreve."""
     n, esperam, ja = item["item_id"], [], []
     for e in item["consultadas"]:
-        (ja if e["respondeu_em"] else esperam).append((e["empresa"], e["empresa"] + (", que já respondeu" if e["respondeu_em"] else "")))
+        (ja if e["respondeu_em"] else esperam).append((na_lista(item, e), na_lista(item, e) + (", que já respondeu" if e["respondeu_em"] else "")))
     conhecidas = [nome for nome, _ in (*esperam, *ja)]
     veio = escrito.get("empresa", "") or (pg.empresa if pg.abre == n else "")
     da_lista = escrito.get("da_lista") or (veio if veio in conhecidas else OUTRA if veio else esperam[0][0] if len(esperam) == 1 else "")
@@ -545,6 +555,7 @@ def resposta(pg: Pagina, item: dict) -> str:
     O envio sai sem trocar de página (data-ui-envia): recusado, ou com o sistema fora do ar, o arquivo continua escolhido e o que a pessoa escreveu continua no lugar."""
     n, escrito = item["item_id"], pg.do_item(item, "cotou")
     campos = (quem_respondeu(pg, item, escrito)
+              + _campo(f"cnpj-da-resposta-{n}", "cnpj", "CNPJ, se tiver", escrito.get("cnpj", ""), mais=' maxlength="24" autocapitalize="characters"')
               + _campo(f"valor-{n}", "valor", "Preço de uma unidade, em reais", escrito.get("valor", ""), "Escreva o preço de uma unidade.", ' maxlength="20" inputmode="decimal" placeholder="0,00"')
               + _campo_do_dia(f"dia-{n}", "Data da proposta", escrito.get("dia", ""), "Escreva a data da proposta."))
     return (f'<h4 id="resposta-{n}">Anotar a resposta de uma empresa</h4>' + formulario(
@@ -621,7 +632,8 @@ def anotar(tela: Any, fonte: Any, usuario_id: int, compra: dict, quem: dict, cam
     if acao == "cotou":
         if not (da_lista := campos.get("da_lista", OUTRA)):
             return "Escolha a empresa que respondeu. Nada foi gravado ainda."
-        campos = {**campos, "empresa": campos.get("empresa", "") if da_lista == OUTRA else da_lista}
+        nome, _, cnpj = da_lista.partition(PELO_CNPJ)
+        campos = {**campos, "empresa": campos.get("empresa", "") if da_lista == OUTRA else nome, "cnpj": campos.get("cnpj") or cnpj}
     if acao in ("cotou", "consultou"):
         dia = tela._data(campos.get("dia", ""))
         if dia is None:
@@ -635,7 +647,7 @@ def anotar(tela: Any, fonte: Any, usuario_id: int, compra: dict, quem: dict, cam
         valor = tela._valor(campos.get("valor", ""))
         if not valor:
             return "Escreva o preço de uma unidade, como 1.234,56. Nada foi gravado ainda."
-        mais["valor"] = str(valor)
+        mais |= {"valor": str(valor), **({"cnpj": campos["cnpj"]} if campos["cnpj"] else {})}
         if campos.get("arquivo_grande"):
             return f"O arquivo passa de {ARQUIVO_MAXIMO // 1_000_000} MB. Mande um menor. Nada foi gravado ainda."
         if not campos.get("arquivo_base64"):

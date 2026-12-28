@@ -13,28 +13,31 @@ from collections.abc import Sequence
 from typing import Any
 
 from contato import acesso_do_piloto, db, pesquisa_de_precos
-from contato.pesquisa_de_precos import PesquisaInvalida, chave_da_empresa
+from contato.pesquisa_de_precos import PesquisaInvalida, mesma_empresa, so_o_cnpj
 from contato.porta_do_cpf import texto_sem_cpf as sem_cpf
 
 LISTAS_DO_ITEM = ("precos", "cotacoes", "quem_vendeu", "consultadas", "mudancas")      # o que só aparece com o item aberto
 
 
 def _a_mesma(e: dict, empresa: str, cnpj: str | None = None) -> bool:
-    return chave_da_empresa(e["empresa"]) == chave_da_empresa(empresa) or bool(cnpj and e["cnpj"] == cnpj)
+    return mesma_empresa(e, {"empresa": empresa, "cnpj": cnpj})
 
 
 def _do_item(linhas: Sequence[dict], cotacoes: Sequence[dict]) -> list[dict[str, Any]]:
-    respostas = {chave_da_empresa(c["empresa"]): c for c in sorted(cotacoes, key=lambda c: (c["dia"], c["id"]))}      # a proposta mais nova é a que vale
+    novas = sorted(cotacoes, key=lambda c: (c["dia"], c["id"]), reverse=True)      # a proposta mais nova é a que vale
     vivas: dict[int, dict[str, Any]] = {}
     for l in linhas:
         if l["acao"] == "consultou":
             vivas[l["id"]] = {"id": l["id"], "empresa": l["empresa"], "cnpj": l["cnpj"], "pedido_em": l["dia"].isoformat(),
-                              "respondeu_em": respostas.get(chave_da_empresa(l["empresa"]), {}).get("dia")}
+                              "respondeu_em": next((c["dia"] for c in novas if mesma_empresa(l, c)), None)}
         else:
             vivas.pop(l["consulta_id"], None)
-    ja = {chave_da_empresa(e["empresa"]) for e in vivas.values()}
+    outras: list[dict[str, Any]] = []
     # quem mandou o preço sem ter sido anotado antes também foi consultado: entra na relação, sem o dia do pedido
-    return list(vivas.values()) + [{"id": None, "empresa": c["empresa"], "cnpj": None, "pedido_em": None, "respondeu_em": c["dia"]} for k, c in respostas.items() if k not in ja]
+    for c in novas:
+        if not any(mesma_empresa(e, c) for e in (*vivas.values(), *outras)):
+            outras.append({"id": None, "empresa": c["empresa"], "cnpj": c.get("cnpj"), "pedido_em": None, "respondeu_em": c["dia"]})
+    return [*vivas.values(), *reversed(outras)]
 
 
 def um_item(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int) -> dict[str, Any] | None:
@@ -74,7 +77,7 @@ def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, 
     """Anota a empresa que recebeu o pedido, ou desfaz a anotação. A mesma empresa anotada duas vezes no mesmo item fica uma vez só."""
     quando = None
     if acao == "consultou":
-        empresa, cnpj = sem_cpf((empresa or "").strip())[:160], re.sub(r"[^0-9A-Z]", "", (cnpj or "").upper()).removeprefix("CNPJ") or None
+        empresa, cnpj = sem_cpf((empresa or "").strip())[:160], so_o_cnpj(cnpj)
         if len(empresa) < 2:
             raise PesquisaInvalida("Escreva o nome da empresa.")
         if cnpj and not re.fullmatch(r"[0-9A-Z]{12}[0-9]{2}", cnpj):

@@ -4,11 +4,12 @@ from __future__ import annotations
 import pytest
 
 import datetime as dt
+from decimal import ROUND_HALF_UP, Decimal
 
 import psycopg
 import pytest
 
-from contato import acesso_do_piloto, busca_de_precos as busca, db, pesquisa_de_precos, preparo_dos_precos, precos_do_tribunal, tabela_dos_precos
+from contato import acesso_do_piloto, busca_de_precos as busca, db, pesquisa_de_precos, preparo_dos_precos, precos_do_tribunal, tabela_dos_precos, tela_dos_precos
 from contato import juiz_da_base_de_leitura as juiz
 from tests.test_compra_em_andamento import andar, ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import abrir, carregar, preco
@@ -243,3 +244,31 @@ def test_o_banco_deixa_o_setor_de_compras_mexer_na_compra_que_ele_abriu_e_so_na_
     assert direto_no_banco(banco, quem, "central", compra, item) == {"achado"}
     ate(quem["central"], quem["central"], compra, "pesquisa-de-precos")
     assert direto_no_banco(banco, quem, "central", compra, item) == {"acao", "consulta", "achado"}
+
+
+@pytest.mark.parametrize(("valores", "unitario"), [((0.0100, 0.0101), "0.0101"), ((0.0240, 0.0241), "0.0241"), ((1.13, 1.14), "1.14"), ((1.14, 1.15), "1.15"), ((1.015,), "1.02")])
+def test_a_metade_vai_sempre_para_cima(banco, quem, valores, unitario):  # noqa: F811
+    carregar(banco, *(preco(n, v) for n, v in enumerate(valores, 1)))
+    compra = abrir(quem)
+    assert Decimal(str(certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]["unitario"])) == Decimal(unitario)
+
+
+def test_nenhum_par_de_precos_vizinhos_arredonda_para_baixo():
+    for casas, de, ate_ in ((4, 1, 9999), (2, 100, 3000), (2, 10 ** 9, 10 ** 9 + 2000)):       # de um décimo de milésimo a dez milhões de reais
+        for k in range(de, ate_):
+            a, b = Decimal(k).scaleb(-casas), Decimal(k + 1).scaleb(-casas)
+            assert Decimal(str(busca.da_moeda(busca.meio([float(a), float(b)])))) == ((a + b) / 2).quantize(a, ROUND_HALF_UP)
+
+
+@pytest.mark.parametrize(("valor", "escrito"), [(1.005, "1,01"), (2.675, "2,68"), (1.015, "1,02"), (0.01005, "0,0101"), (0.24, "0,24"), (1234.565, "1.234,57")])
+def test_a_tela_e_a_planilha_escrevem_a_metade_para_cima_como_na_conta(valor, escrito):
+    assert tela_dos_precos.dinheiro(valor).split()[-1] == escrito
+    assert tabela_dos_precos._dinheiro(valor) == Decimal(escrito.replace(".", "").replace(",", "."))
+    assert busca.reais(valor).split()[-1] == (escrito if valor >= 1 else escrito.ljust(6, "0"))
+
+
+def test_a_frase_do_descarte_nunca_diz_que_o_preco_passa_dele_mesmo():
+    for grupo in ([0.6028, 0.8261, 1.06], [0.2871, 0.3928, 0.8279, 0.8848, 0.9291, 1.04]):
+        precos = [{"vale": v, "usa": True, "motivo": ""} for v in grupo]
+        busca._descartar(precos)
+        assert not [p for p in precos if not p["usa"] and f"passa de {busca.reais(p['vale'])}," in p["motivo"]]

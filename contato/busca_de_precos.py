@@ -19,6 +19,7 @@ import math
 import re
 import statistics
 from collections.abc import Callable, Mapping, Sequence
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
 
@@ -91,15 +92,18 @@ def correcao(de: dt.date, ate: dt.date) -> dict[str, Any]:
 
 
 def da_moeda(valor: float) -> float:
-    """O preço de uma unidade em centavos, e o que vale menos de um real com quatro casas. 500.000 comprimidos a R$ 0,0240 são R$ 12.000, e com o centavo antes da conta seriam R$ 10.000."""
-    return round(valor, 2 if valor >= 1 else 4)
+    """O preço de uma unidade em centavos, e o que vale menos de um real com quatro casas. 500.000 comprimidos a R$ 0,0240 são R$ 12.000, e com o centavo antes da conta seriam R$ 10.000.
+    A metade vai sempre para cima. O round() manda 1,135 para 1,13 ou para 1,14 conforme a sobra do ponto flutuante, e por isso a sobra sai antes, na oitava casa."""
+    exato = Decimal(str(round(valor, 8)))
+    return float(exato.quantize(Decimal("0.01") if exato >= 1 else Decimal("0.0001"), ROUND_HALF_UP))
 
 
 def meio(valores: Sequence[float]) -> float | None:
     s = sorted(valores)
     if not s:
         return None
-    return s[len(s) // 2] if len(s) % 2 else (s[len(s) // 2 - 1] + s[len(s) // 2]) / 2
+    # a soma é em Decimal, sem a sobra do ponto flutuante: 1,13 e 1,14 dão 1,135
+    return s[len(s) // 2] if len(s) % 2 else float((Decimal(str(s[len(s) // 2 - 1])) + Decimal(str(s[len(s) // 2]))) / 2)
 
 
 _COLADO = re.compile(r"\b(de|com|para|em|por|ate|até)(\d)", re.IGNORECASE)   # "CAIXA DE10 LITROS"
@@ -293,7 +297,7 @@ def _que_servem(mesma: Sequence[dict], hoje: dt.date, um_ano: dt.date) -> tuple[
 
 
 def reais(valor: float) -> str:
-    return "R$ " + f"{valor:,.{2 if valor >= 1 else 4}f}".replace(",", " ").replace(".", ",").replace(" ", ".")
+    return "R$ " + f"{da_moeda(valor):,.{2 if valor >= 1 else 4}f}".replace(",", " ").replace(".", ",").replace(" ", ".")
 
 
 def _descartar(precos: Sequence[dict]) -> None:
@@ -302,13 +306,14 @@ def _descartar(precos: Sequence[dict]) -> None:
         return
     valores = [l["vale"] for l in precos]
     media, desvio = statistics.fmean(valores), statistics.stdev(valores)
-    folga = MEIO_CENTAVO if media >= 1 else MEIO_CENTAVO / 100      # abaixo de um real a conta tem quatro casas, e meio centavo é uma parte grande do preço
     if desvio <= VARIA_POUCO * media:
         return
+    # a folga é metade da última casa que a frase escreve: a do centavo a partir de um real, e a da quarta casa abaixo dele
+    teto, piso = (x + lado * (MEIO_CENTAVO if x >= 1 else MEIO_CENTAVO / 100) for x, lado in ((media + desvio, 1), (media - desvio, -1)))
     for l in precos:
-        if l["vale"] > media + desvio + folga:
+        if l["vale"] > teto:
             l["usa"], l["extremo"], l["motivo"] = False, True, f"Preço excessivamente elevado: passa de {reais(media + desvio)}, que é a média dos preços achados mais o desvio padrão."
-        elif l["vale"] < media - desvio - folga:
+        elif l["vale"] < piso:
             l["usa"], l["extremo"], l["motivo"] = False, True, f"Preço inexequível: fica abaixo de {reais(media - desvio)}, que é a média dos preços achados menos o desvio padrão."
 
 

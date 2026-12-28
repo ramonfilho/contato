@@ -22,7 +22,7 @@ import json
 import re
 import time
 import unicodedata
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -74,6 +74,29 @@ def chave_da_empresa(nome: str) -> str:
     """O nome da empresa para comparar com outro: sem acento, sem pontuação, em minúsculas e sem o tipo da sociedade no fim. Papelaria Silva e PAPELARIA SILVA LTDA. - ME são a mesma."""
     simples = " ".join(re.findall(r"[a-z0-9]+", unicodedata.normalize("NFKD", nome).encode("ascii", "ignore").decode().lower()))
     return _TIPO_DA_SOCIEDADE.sub("", simples).replace(" e ", " ") or simples
+
+
+def mesma_empresa(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+    """Com o CNPJ das duas, é ele que diz, e a filial é a mesma empresa (os 8 primeiros). Sem o de uma delas, vale o nome. "Silva ME" e "Silva Ltda" podem ser duas empresas."""
+    if a.get("cnpj") and b.get("cnpj"):
+        return a["cnpj"][:8] == b["cnpj"][:8]
+    return chave_da_empresa(a["empresa"] or "") == chave_da_empresa(b["empresa"] or "")
+
+
+def so_o_cnpj(escrito: str | None) -> str | None:
+    """As letras e os números do CNPJ que a pessoa escreveu, ou None quando o campo ficou vazio."""
+    return re.sub(r"[^0-9A-Z]", "", (escrito or "").upper()).removeprefix("CNPJ") or None
+
+
+def cnpj_fecha(cnpj: str) -> bool:
+    """Os dois últimos números fecham a conta dos outros doze. A letra do CNPJ novo vale o código dela menos 48, como manda a Receita."""
+    if not re.fullmatch(r"[0-9A-Z]{12}[0-9]{2}", cnpj) or cnpj == "0" * 14:
+        return False
+    conta = cnpj[:12]
+    for _ in range(2):
+        resto = sum((ord(c) - 48) * (2 + n % 8) for n, c in enumerate(reversed(conta))) % 11
+        conta += str(0 if resto < 2 else 11 - resto)
+    return conta == cnpj
 
 
 def _centavos(valor: float | Decimal) -> Decimal:
@@ -347,14 +370,14 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
             justificativa = x["texto"] or ""
         elif x["acao"] == "cotou":
             velha = (hoje - x["dia"]).days > VALE_A_COTACAO
-            cotacoes[x["id"]] = {"id": x["id"], "empresa": x["empresa"], "preco": float(x["valor"]), "vale": float(x["valor"]), "dia": x["dia"].isoformat(), "usa": not velha, "velha": velha,
+            cotacoes[x["id"]] = {"id": x["id"], "empresa": x["empresa"], "cnpj": x.get("cnpj"), "preco": float(x["valor"]), "vale": float(x["valor"]), "dia": x["dia"].isoformat(), "usa": not velha, "velha": velha,
                                  "motivo": "A resposta tem mais de seis meses, que é o prazo do art. 5º, IV, do decreto 826/2023." if velha else "", "anexo": x["anexo"], "fonte": "Resposta da empresa"}
         elif x["acao"] == "desfez_a_cotacao":
             cotacoes.pop(x["preco_id"], None)
     # a empresa que respondeu de novo conta uma vez só, com a proposta mais nova. A outra continua na lista e no processo, com o motivo
-    vigente = {chave_da_empresa(c["empresa"]): c for c in sorted(cotacoes.values(), key=lambda c: (c["dia"], c["id"]))}
-    for c in cotacoes.values():
-        if (nova := vigente[chave_da_empresa(c["empresa"])]) is not c:
+    ordem = sorted(cotacoes.values(), key=lambda c: (c["dia"], c["id"]))
+    for n, c in enumerate(ordem):
+        if nova := next((d for d in reversed(ordem[n + 1:]) if mesma_empresa(c, d)), None):
             c.update(usa=False, velha=False, motivo=f"A mesma empresa tem outra resposta, de {dt.date.fromisoformat(nova['dia']):%d/%m/%Y}, e cada empresa conta uma vez.")
     valem = [p["vale"] for p in (*precos.values(), *cotacoes.values()) if p["usa"]]
     centro = busca_de_precos.meio(valem)
@@ -447,10 +470,15 @@ def _montar(v: db.Conexao, processo_id: int, itens: Sequence[dict], mais: dict[s
     historia = _historia(v, processo_id, itens)
     achados = {l["id"]: dict(l) for l in v.execute("SELECT id, precos, conferido, sem_comparacao, pesquisados_em FROM precos_achados_do_item WHERE id = ANY(%s)", (
         [h[k]["id"] for h in historia.values() for k in ("vale", "antes") if h[k]],)).fetchall()}
+    # a resposta de quem recebeu o pedido se escolhe na lista, com o mesmo nome escrito, e o CNPJ dela é o que está lá
+    # (menos o da empresa tirada da lista, e o do nome que duas empresas da lista têm)
+    cnpjs = {(l["item_id"], l["empresa"]): l["cnpj"] for l in v.execute(
+        "SELECT item_id, empresa, min(cnpj) AS cnpj FROM consulta_a_empresa c WHERE processo_id = %s AND cnpj IS NOT NULL "
+        "AND NOT EXISTS (SELECT 1 FROM consulta_a_empresa d WHERE d.consulta_id = c.id) GROUP BY item_id, empresa HAVING count(DISTINCT cnpj) = 1", (processo_id,)).fetchall()}
     acoes: dict[int, list[dict]] = {}
     for l in v.execute("SELECT a.*, (SELECT x.nome FROM anexo_da_cotacao x WHERE x.acao_id = a.id) AS anexo FROM acao_na_pesquisa_de_precos a "
                        "WHERE a.processo_id = %s ORDER BY a.id", (processo_id,)).fetchall():
-        acoes.setdefault(l["item_id"], []).append(dict(l))
+        acoes.setdefault(l["item_id"], []).append({**l, "cnpj": l["cnpj"] or cnpjs.get((l["item_id"], l["empresa"]))})
     # o valor que saiu da mão da secretaria fica como estava no dia do envio: a resposta de empresa não vence depois dele
     enviou = v.execute("SELECT acao, feito_em FROM andamento_da_compra WHERE processo_id = %s AND etapa = 'pesquisa-de-precos' AND acao <> 'aprovou' ORDER BY id DESC LIMIT 1", (processo_id,)).fetchone()
     hoje = dt.date.fromisoformat(enviou["feito_em"][:10]) if enviou and enviou["acao"] == "enviou" else _hoje()
@@ -555,17 +583,17 @@ def justificar_todas(con: db.Conexao, usuario_id: int, processo_id: int) -> dict
     return {"feitas": len(prontas)}
 
 
-def _ja_anotada(a: db.Conexao, processo_id: int, item_id: int, empresa: str, valor: Decimal, dia: dt.date, arquivo: tuple[str, str, bytes]) -> bool:
+def _ja_anotada(a: db.Conexao, processo_id: int, item_id: int, empresa: str, cnpj: str | None, valor: Decimal, dia: dt.date, arquivo: tuple[str, str, bytes]) -> bool:
     """A mesma resposta, com o mesmo arquivo, já está neste item e ninguém a desfez."""
     return a.execute(
-        "SELECT 1 FROM acao_na_pesquisa_de_precos c JOIN anexo_da_cotacao x ON x.acao_id = c.id WHERE c.processo_id = %s AND c.item_id = %s AND c.acao = 'cotou' AND c.empresa = %s "
+        "SELECT 1 FROM acao_na_pesquisa_de_precos c JOIN anexo_da_cotacao x ON x.acao_id = c.id WHERE c.processo_id = %s AND c.item_id = %s AND c.acao = 'cotou' AND c.empresa = %s AND c.cnpj IS NOT DISTINCT FROM %s "
         "AND c.valor = round(%s, 4) AND c.dia = %s AND x.nome = %s AND sha256(x.arquivo) = %s AND NOT EXISTS (SELECT 1 FROM acao_na_pesquisa_de_precos d "
         "WHERE d.processo_id = c.processo_id AND d.acao = 'desfez_a_cotacao' AND d.preco_id = c.id)",
-        (processo_id, item_id, empresa, valor, dia, arquivo[0], hashlib.sha256(arquivo[2]).digest())).fetchone() is not None
+        (processo_id, item_id, empresa, cnpj, valor, dia, arquivo[0], hashlib.sha256(arquivo[2]).digest())).fetchone() is not None
 
 
 def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, acao: str, preco_id: int | None = None, texto: str | None = None, empresa: str | None = None,
-           valor: Any = None, dia: str | None = None, anexo: Any = None, devolve: bool = True) -> dict[str, Any]:
+           valor: Any = None, dia: str | None = None, anexo: Any = None, devolve: bool = True, cnpj: str | None = None) -> dict[str, Any]:
     """Grava o que a pessoa fez num item e devolve a pesquisa inteira de novo, com a conta refeita. A tela abre a página em seguida e lê tudo de novo: com `devolve` falso volta só que gravou."""
     if acao not in ("tirou", "pos", "justificou", "cotou", "desfez_a_cotacao", "escolheu"):
         raise PesquisaInvalida("Ação que a pesquisa de preços não conhece.")
@@ -584,9 +612,11 @@ def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, 
             raise PesquisaInvalida("Diga a empresa, o preço de uma unidade e a data da resposta, que não pode ser depois de hoje.")
         if valor >= MAIOR_PRECO or not MENOR_PRECO <= valor.quantize(MENOR_PRECO, ROUND_HALF_UP) < MAIOR_PRECO:
             raise PesquisaInvalida("Confira o preço de uma unidade: ele vai de R$ 0,0001 até menos de R$ 10 bilhões.")
-        empresa = sem_cpf(empresa.strip())[:160]
+        empresa, cnpj = sem_cpf(empresa.strip())[:160], so_o_cnpj(cnpj)
+        if cnpj and not cnpj_fecha(cnpj):
+            raise PesquisaInvalida("Confira o CNPJ: os números dele não fecham. Se quem mandou o preço é pessoa física, deixe esse campo vazio.")
     else:
-        empresa = valor = quando = None
+        empresa = cnpj = valor = quando = None
     with na_vez(con, usuario_id, processo_id) as a:
         if a.execute("SELECT 1 FROM item_do_pedido WHERE id = %s AND processo_id = %s", (item_id, processo_id)).fetchone() is None:
             raise PesquisaInvalida("Este item não é desta compra.")
@@ -596,11 +626,11 @@ def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, 
             posto = {"acao": "pos", "preco_id": preco_id, "texto": None, "valor": None, "feita_em": db.agora_iso()}
             valor = next((p["vale"] for p in _montar(a, processo_id, [_o_item(a, processo_id, item_id)], posto)[0]["precos"] if p["id"] == preco_id), None)
         # a resposta que se perdeu no caminho faz a página mandar o mesmo envio de novo: ele já está gravado, e não entra duas vezes
-        if not (arquivo and _ja_anotada(a, processo_id, item_id, empresa, valor, quando, arquivo)):
+        if not (arquivo and _ja_anotada(a, processo_id, item_id, empresa, cnpj, valor, quando, arquivo)):
             acao_id = a.execute(
-                "INSERT INTO acao_na_pesquisa_de_precos (processo_id, item_id, acao, preco_id, texto, empresa, valor, dia, usuario_id, feita_em) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-                (processo_id, item_id, acao, preco_id if acao in ("tirou", "pos", "desfez_a_cotacao") else None, texto, empresa, valor, quando, usuario_id, db.agora_iso())).fetchone()["id"]
+                "INSERT INTO acao_na_pesquisa_de_precos (processo_id, item_id, acao, preco_id, texto, empresa, cnpj, valor, dia, usuario_id, feita_em) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                (processo_id, item_id, acao, preco_id if acao in ("tirou", "pos", "desfez_a_cotacao") else None, texto, empresa, cnpj, valor, quando, usuario_id, db.agora_iso())).fetchone()["id"]
             if arquivo:
                 a.execute("INSERT INTO anexo_da_cotacao (acao_id, processo_id, nome, tipo, arquivo) VALUES (%s, %s, %s, %s, %s)", (acao_id, processo_id, *arquivo))
     return (ler(con, usuario_id, processo_id) or {}) if devolve else {"feito": True}

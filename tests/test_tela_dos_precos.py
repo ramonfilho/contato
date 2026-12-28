@@ -30,7 +30,7 @@ from contato import tela_do_piloto as tela
 from contato.compras_leitor import hoje_em_brasilia
 from contato.precos_do_tribunal import Preco
 from tests.test_compra_em_andamento import ate, banco, certo, piloto, quem  # noqa: F401
-from tests.test_pesquisa_de_precos import carregar, preco
+from tests.test_pesquisa_de_precos import abrir, carregar, preco
 
 BASE, SEGREDO = "/compras-teste", "s" * 40
 RAIZ = Path(__file__).resolve().parents[1]
@@ -915,3 +915,37 @@ setTimeout(() => console.log(JSON.stringify([chamadas, fins, esperou, marcou])),
 def test_a_espera_dos_precos_chama_de_novo_sozinha_e_sempre_termina(respostas, cai_no_fim, certo_):
     r = subprocess.run(["node", "-e", ESPERA, str(RAIZ / "contato/tela_estatica/compra.js"), json.dumps(respostas), str(cai_no_fim)], capture_output=True, text=True, timeout=20, check=False)
     assert r.stdout and json.loads(r.stdout) == certo_, r.stderr[-600:]
+
+
+def test_o_pedido_mandado_a_uma_empresa_nao_marca_a_outra_de_nome_parecido(banco, quem, dela):  # noqa: F811
+    um, outro = "11222333000181", "44555666000181"       # inventados
+    carregar(banco, preco(1, 500.0, cnpj=um)._replace(empresa="SILVA ME"), preco(2, 510.0, cnpj=outro)._replace(empresa="SILVA LTDA"))
+    compra = abrir(quem)
+    n = numero_do_item(dela.abre(compra), "cadeira de rodas")
+    aviso_e_volta(dela.manda(compra, acao="consultou", item=n, empresa="SILVA LTDA", cnpj=outro, dia=HOJE_BR))
+    cadeira = item(dela.abre(compra, item=n), "cadeira de rodas")
+    assert cadeira.count("Mandei o pedido hoje") == 1 and 'name="empresa" value="SILVA ME"' in cadeira and "Empresas consultadas (1)" in cadeira
+    aviso_e_volta(dela.manda(compra, acao="consultou", item=n, empresa="SILVA ME", cnpj=um, dia=HOJE_BR))
+    cadeira = item(dela.abre(compra, item=n), "cadeira de rodas")
+    assert "Mandei o pedido hoje" not in cadeira and "Empresas consultadas (2)" in cadeira
+
+
+def test_duas_consultadas_com_o_mesmo_nome_se_escolhem_pelo_cnpj(compra, dela):
+    n = numero_do_item(dela.abre(compra), "andador articulado")
+    for cnpj in ("11222333000181", "44555666000181"):
+        aviso_e_volta(dela.manda(compra, acao="consultou", item=n, empresa="Papelaria Central", cnpj=cnpj, dia=HOJE_BR))
+    andador = item(dela.abre(compra, item=n), "andador articulado")
+    escolhas = [e for e in re.findall(r'<option value="([^"]*)"', re.search(r'<select id="quem-.*?</select>', andador)[0]) if "Central" in e]
+    assert len(set(escolhas)) == 2 and set(re.findall(r'data-responde="([^"]*)"', andador)) == set(escolhas)       # o botão da linha escolhe a empresa certa na lista
+    aviso_e_volta(dela.responde(compra, item=n, da_lista=escolhas[1], valor="300,00", dia=HOJE_BR))
+    depois = item(dela.abre(compra, item=n), "andador articulado")
+    assert depois.count("Não respondeu") == 1 and set(re.findall(r'data-responde="([^"]*)"', depois)) == {escolhas[0]} and "1 preço que vale" in texto(depois)
+
+
+def test_o_cnpj_da_resposta_e_opcional_e_o_errado_volta_com_o_que_foi_escrito(compra, dela):
+    n = numero_do_item(dela.abre(compra), "andador articulado")
+    recusa = dela.responde(compra, item=n, da_lista="-", empresa="Silva ME", cnpj="11.222.333/0001-82", valor="300,00", dia=HOJE_BR)
+    assert recusa["statusCode"] == 400 and "Confira o CNPJ" in texto(recusa["body"]) and 'name="cnpj" type="text" value="11.222.333/0001-82"' in recusa["body"]
+    for nome, mais in (("Silva ME", {"cnpj": "11.222.333/0001-81"}), ("Silva Ltda", {"cnpj": "44555666000181"}), ("João da Silva", {"cnpj": ""})):
+        aviso_e_volta(dela.responde(compra, item=n, da_lista="-", empresa=nome, valor="300,00", dia=HOJE_BR, **mais))
+    assert "3 preços que valem" in texto(item(dela.abre(compra, item=n), "andador articulado"))
