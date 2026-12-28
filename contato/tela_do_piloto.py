@@ -287,6 +287,10 @@ class Fonte:
         """Só a linha do plano anual, de quem confirmou o resto do pedido antes de ela chegar."""
         return self._chamar("complemento.confirmar_linha", {"usuario_id": usuario_id, "processo_id": compra_id, "plano": plano})
 
+    def guardar_rascunho(self, usuario_id: int, compra_id: int, campos: dict[str, str], chegou: int) -> dict:
+        """O que a pessoa escreveu em Complete o pedido e ainda não confirmou. Só ela o vê."""
+        return self._chamar("complemento.rascunho", {"usuario_id": usuario_id, "processo_id": compra_id, "campos": campos, "chegou": chegou})
+
     def confirmar_complemento(self, usuario_id: int, compra_id: int, enviado: dict) -> dict:
         return self._chamar("complemento.confirmar", {"usuario_id": usuario_id, "processo_id": compra_id, **enviado})
 
@@ -1322,6 +1326,8 @@ def _da_compra(rota: str, evento: dict, fonte: Fonte, usuario_id: int | None, se
         return _em_json(403, {"aviso": SEM_CONFIRMACAO}) if sem_sair else _envio_recusado(base, _cascata(fonte, usuario_id, segredo, sessao))
     if sem_sair:
         campos[SEM_SAIR] = "1"
+    if rota == "/completar" and metodo == "POST":      # a hora da porta da nuvem põe em ordem as gravações do rascunho, e a que ficou na fila não passa por cima da mais nova
+        campos["chegou"] = str((evento.get("requestContext") or {}).get("timeEpoch") or int(time.time() * 1000))
     return pagina.atender(sys.modules[__name__], metodo, _consulta(evento), campos, fonte, usuario_id, lambda: _cascata(fonte, usuario_id, segredo, sessao), segredo, base)
 
 

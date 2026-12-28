@@ -1012,6 +1012,16 @@ tabelas_conferidas = ["compras-piloto.campo_da_compra", "compras-piloto.item_do_
 
 [[tabela]]
 banco = "compras-piloto"
+nome = "rascunho_do_complemento"
+para_que = "O que cada pessoa escreveu em Complete o pedido e ainda não confirmou, um por pessoa e por compra. Fica vazio quando o envio é aceito."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/complemento_do_pedido.py"]
+por_que_nova = "complemento_do_pedido só cresce e guarda o que já foi conferido, para todos que veem a compra. O rascunho é de uma pessoa só, troca a cada gravação e pode estar pela metade."
+tabelas_conferidas = ["compras-piloto.complemento_do_pedido", "compras-piloto.campo_da_compra"]
+
+[[tabela]]
+banco = "compras-piloto"
 nome = "arquivo_da_liberacao"
 para_que = "O arquivo que veio com a resposta da CCOAF, do jurídico ou da autoridade, como o PDF do parecer."
 grava = ["sisc"]
