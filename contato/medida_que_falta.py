@@ -28,7 +28,7 @@ QUASE_IGUAL = .02
 MAXIMO = 8
 LIDOS_DO_MESMO_NOME = 1500
 LETRAS_DE_TAMANHO = ("pp", "p", "m", "g", "gg", "xg", "xxg", "eg")
-PALAVRAS_DE_TAMANHO = ("mini", "infantil", "pequen", "medi", "adulto", "grande", "extra")
+PALAVRAS_DE_TAMANHO = tuple(map(re.compile, (r"\bmini\b", r"\binfantil", r"\bpequen", r"\bmedi[oa]s?\b", r"\badulto", r"\bgrande", r"\bextra")))      # SOB MEDIDA e ÚNICO não são tamanho
 _PARTE = re.compile(r",\s*(?=[^,:]{2,60}:)")
 _MAIS_OU_MENOS = re.compile(r"(?i)^(?:cerca(?: de)?|aproximad\w+(?: de)?|n[º°o.]+)\s*(?=\d)")
 _VOLTAGEM = re.compile(r"(?i)\b(?:bi-?volt|110|115|127|220|380|440)\b|\d ?(?:v|volts?)\b")
@@ -82,7 +82,7 @@ def _igual(valor: str) -> tuple:
     if numeros := _do_valor(valor):
         return 0, tuple(n for n, _ in numeros)
     sem = limpo.translate(SEM_ACENTO)
-    ordem = LETRAS_DE_TAMANHO.index(sem) if sem in LETRAS_DE_TAMANHO else next((n for n, p in enumerate(PALAVRAS_DE_TAMANHO) if p in sem), 99)
+    ordem = LETRAS_DE_TAMANHO.index(sem) if sem in LETRAS_DE_TAMANHO else next((n for n, p in enumerate(PALAVRAS_DE_TAMANHO) if p.search(sem)), 99)
     return 1, (ordem,), " ".join(sorted(palavras(sem))) or sem
 
 
@@ -100,11 +100,18 @@ def _e_medida(rotulo: str, valor: str) -> bool:
     return bool(re.search(r"\d", valor)) or (_primeira(rotulo) == "tamanho" and _igual(valor)[1] != (99,))
 
 
+def _como_escritos(texto: str) -> set[float]:
+    """Os números do texto como foram escritos, sem olhar a unidade."""
+    return {float(n.replace(",", ".")) for n in re.findall(r"\d+(?:[.,]\d+)?", re.sub(r"(?<=\d)\.(?=\d{3}\b)", "", texto))}
+
+
 def _escrita(texto: str, rotulo: str, valores: Collection[str], outros: Collection[str]) -> bool:
     """Se o pedido já diz esta medida. valores são os que ela pode ter, e outros, as outras medidas da sugestão: o número que é de uma delas não responde por esta. Na dúvida, conta como dita."""
     qual, dito = _primeira(rotulo), f" {texto.lower()} "
     if qual in ("voltagem", "tensao"):
         return bool(_VOLTAGEM.search(dito))
+    if not _como_escritos(dito).isdisjoint({n for v in valores for n in _como_escritos(v)}):      # "pneu 175/70", "brita 1": o número sem a unidade também diz a medida
+        return True
     if qual == "quantidade":
         coisa = next(iter(palavras(" ".join(rotulo.split()[1:]))), "")
         return bool(coisa and re.search(rf"\d+\s*(?:\w+\s+)?{re.escape(coisa[:5])}", dito.translate(SEM_ACENTO)))
@@ -113,7 +120,7 @@ def _escrita(texto: str, rotulo: str, valores: Collection[str], outros: Collecti
     if not familias:      # TAMANHO: 03, GRANDE ou G, e a unidade que não é das comuns: 18.000 BTU
         unidades = {u[:3] for v in valores for u in re.findall(r"\d\s*([a-z]{2,})", _limpo(v))}
         return any(re.search(rf"\d\s*{re.escape(u)}", dito) for u in unidades) or bool(re.search(r"\bn[º°o.]*\s*\d|\btam(?:anho)?\b|\b(?:pp|p|m|g|gg|xg|a[345]|of[ií]cio)\b|pequen|m[ée]di[oa]|grande|infantil|adulto|\bn[uú]mero", re.sub(r"\d\s*(?:m|g)\b", "", dito)))
-    de_outra = {n for v in outros for n, _ in _do_valor(v)}
+    de_outra = {n for v in outros for n, _ in _do_valor(v)} - {n for v in valores for n, _ in _do_valor(v)}
     return any((f in familias or (not f and re.search(r"\d\s*x\s*\d", dito))) and n not in de_outra for n, f in _numeros(dito))
 
 

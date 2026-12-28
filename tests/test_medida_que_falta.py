@@ -42,7 +42,9 @@ def test_a_medida_em_que_os_escolhidos_diferem_vira_pergunta(texto, itens, rotul
     ("escova de aço de 3 pol", dois("DIÂMETRO", "60 MM", "100 MM")),                            # a medida dita vale mesmo quando nenhum dos dois a tem
     ("fralda geriátrica G", dois("TAMANHO", "GRANDE", "MÉDIO")), ("luva tamanho 8", dois("TAMANHO", "7", "8")), ("marmitex nº 8", dois("TAMANHO", "8", "9")),
     ("switch de 24 portas", dois("QUANTIDADE PORTAS", "24 UN", "8 UN")), ("ar condicionado 18.000 btus", dois("CAPACIDADE", "18.000 BTU/H", "12.000 BTU/H")),
-    ("dipirona 500mg", dois("DOSAGEM", "500 MG", "1 G"))])
+    ("dipirona 500mg", dois("DOSAGEM", "500 MG", "1 G")),
+    ("placa de 20 x 20 cm", [item(1, "PLACA, COMPRIMENTO: 20 CM, LARGURA: 20 CM"), item(2, "PLACA, COMPRIMENTO: 30 CM, LARGURA: 20 CM")]),      # o 20 é das duas
+    ("pneu 175/70 R13", dois("LARGURA", "175 MM", "185 MM")), ("pedra brita 1", dois("TAMANHO", "BRITA 1", "BRITA 2")), ("livro de ponto 100 fls", dois("QUANTIDADE FOLHAS", "160", "100"))])
 def test_a_medida_que_esta_no_pedido_nunca_vira_pergunta(texto, itens):
     assert medida.rotulo(texto, itens) == ""
 
@@ -50,6 +52,7 @@ def test_a_medida_que_esta_no_pedido_nunca_vira_pergunta(texto, itens):
 @pytest.mark.parametrize("itens", [
     dois("COMPRIMENTO", "300 MM", "30 CM"), dois("LARGURA", "11,9 MM", "12 MM"), dois("TAMANHO", "CERCA DE 6 MM", "6 MM"), dois("CAPACIDADE", "18.000 BTU", "18.000 BTU/H"),
     dois("QUANTIDADE PASSAGEIRO", "MÍNIMO 5", "5"), dois("POTÊNCIA MOTOR", "86 CV", "160 CV"), dois("DOSAGEM MÍNIMA EXTRATO ETÉREO", "8 PER", "10 PER"), dois("COR DO FIO", "2", "3"),
+    dois("TAMANHO", "SOB MEDIDA", "ÚNICO"),
     [FORNO_110], [{"tipo": "servico", "codigo": 1, "descricao": "LIMPEZA"}, {"tipo": "servico", "codigo": 2, "descricao": "LIMPEZA PREDIAL"}]])
 def test_a_mesma_medida_escrita_de_outro_jeito_e_o_que_nao_e_medida_nao_perguntam(itens):
     assert medida.rotulo("uma coisa qualquer", itens) == ""
