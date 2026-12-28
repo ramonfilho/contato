@@ -225,8 +225,9 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
             raise CompraInvalida(f"o edital e a minuta ainda tem {faltam} dado{'s' if faltam > 1 else ''} para preencher")
         if etapa == "pesquisa-de-precos" and acao != "devolveu" and (impede := pesquisa_de_precos.o_que_impede(a, processo_id, acao)):
             raise CompraInvalida(impede)
-        a.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, motivo, depois_do_movimento, usuario_id, feito_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-                  (processo_id, etapa, acao, por, motivo.strip() if motivo else None, compra["ultimo_movimento"], usuario_id, db.agora_iso()))
+        a.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, motivo, depois_do_movimento, usuario_id, feito_em, conta_dos_precos) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                  (processo_id, etapa, acao, por, motivo.strip() if motivo else None, compra["ultimo_movimento"], usuario_id, db.agora_iso(),
+                   pesquisa_de_precos.CONTA if (etapa, acao) == ("pesquisa-de-precos", "enviou") else None))
         volta_ao_edital = acao == "devolveu" and etapa == "aprovacoes"
         fechou = (acao == "aprovou" and (por in ("compras", "aprovador") and etapa != "requisicao" or por in ("orcamento", etapas_da_compra.DAS_APROVACOES[-1]))) or (acao == "enviou" and etapa == "edital")
         if volta_ao_edital:

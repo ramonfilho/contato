@@ -15,7 +15,7 @@ import pytest
 from contato import db
 
 PASTA_DO_PILOTO = db.PASTA_MIGRACOES.parent / "migracoes_compras"
-RESERVADAS: tuple[int, ...] = (69, 70, 72, 73, 74, 75)  # as dos pacotes de 27/12/2026 que ainda não entraram. A 0071, da escolha da medida dos preços, já está na pasta
+RESERVADAS: tuple[int, ...] = (69, 70, 71, 72, 73, 74, 75)  # as dos pacotes de 27/12/2026 que ainda não entraram. A 0076 e a 0077, dos preços, já estão na pasta
 _DE_PRODUCAO = db.listar_migracoes  # guardada antes de qualquer troca, para o teste da recusa usar a de verdade
 
 

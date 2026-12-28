@@ -107,6 +107,17 @@ def meio(valores: Sequence[float]) -> float | None:
     return s[len(s) // 2] if len(s) % 2 else float((Decimal(str(s[len(s) // 2 - 1])) + Decimal(str(s[len(s) // 2]))) / 2)
 
 
+def da_moeda_de_antes(valor: float) -> float:
+    """O arredondamento da compra que passou da etapa dos preços antes da migração 0077. Não se conserta: o valor dela já está no processo (pesquisa_de_precos.CONTA)."""
+    return round(valor, 2 if valor >= 1 else 4)
+
+
+def meio_de_antes(valores: Sequence[float]) -> float | None:
+    """O preço do meio da mesma compra, com a sobra do ponto flutuante que ele tinha: 1,13 e 1,14 davam 1,13."""
+    s = sorted(valores)
+    return None if not s else s[len(s) // 2] if len(s) % 2 else (s[len(s) // 2 - 1] + s[len(s) // 2]) / 2
+
+
 _COLADO = re.compile(r"\b(de|com|para|em|por|ate|até)(\d)", re.IGNORECASE)   # "CAIXA DE10 LITROS"
 
 

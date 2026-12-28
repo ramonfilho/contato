@@ -47,6 +47,8 @@ PECA_AS_EMPRESAS = "Peça o preço a pelo menos três empresas."
 SEM_MEDIDA_QUE_SIRVA = "O pedido não diz a medida, e as compras achadas não concordam no preço de nenhuma delas."
 FORA_POR_LONGE = "Ficou fora porque o valor do item saía longe demais do que já se pagou."
 PECA_DE_NOVO = "Uma resposta de empresa passou de seis meses e saiu da conta. Peça o preço de novo."
+CONTA = 2                   # a conta de hoje, que o envio da etapa grava com a compra. A 1 é a de antes da migração 0077, e a compra enviada com ela fica com o valor com que passou.
+#                             Quem mudar a conta do valor (o arredondamento, a trava, que empresa é a mesma) soma um aqui e deixa a de antes valendo para as compras já enviadas (_do_item)
 PROCURA_POR_VEZ_S = 2.0      # a página abre em até 3 segundos: depois disto nenhum item novo começa, e ela pede o resto em seguida
 VEZ_S = 35                  # segundos: a função da tela para em 30, e depois disso a pergunta que ela deixou no meio pode ser feita por outra
 DO_MODELO = ("veredito", "cabem", "por", "porque", "falta", "a_mais")      # o que fica guardado da resposta sobre cada compra
@@ -81,6 +83,10 @@ def mesma_empresa(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
     """Com o CNPJ das duas, é ele que diz, e a filial é a mesma empresa (os 8 primeiros). Sem o de uma delas, vale o nome. "Silva ME" e "Silva Ltda" podem ser duas empresas."""
     if a.get("cnpj") and b.get("cnpj"):
         return a["cnpj"][:8] == b["cnpj"][:8]
+    return mesmo_nome(a, b)
+
+
+def mesmo_nome(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
     return chave_da_empresa(a["empresa"] or "") == chave_da_empresa(b["empresa"] or "")
 
 
@@ -170,7 +176,7 @@ def _historia(v: db.Conexao, processo_id: int, itens: Sequence[dict]) -> dict[in
         pedido, confirmou = todas[-1] if todas and todas[-1] is not vale else None, max(mexeu.get((item_id, bool(vale and vale["conferido"]))) or "", enviou or "")
         # o relógio marca o segundo. No mesmo segundo, a ação vem depois do preço provisório, que ela viu, e antes do pedido, que é a última coisa que ela fez
         confirmado = bool(todas) and (confirmou > pedido["pesquisados_em"] if pedido else confirmou >= vale["pesquisados_em"])
-        saida[item_id] = {"vale": vale, "antes": antes, "pedido": pedido, "a_pedido": bool(antes) and any(antes["id"] < l["id"] < vale["id"] for l in todas),
+        saida[item_id] = {"vale": vale, "antes": antes, "pedido": pedido, "ultima": (todas[-1:] or [None])[0], "a_pedido": bool(antes) and any(antes["id"] < l["id"] < vale["id"] for l in todas),
                           "espera": not todas or (bool(pedido or not vale["conferido"]) and not confirmado)}
     return saida
 
@@ -354,8 +360,11 @@ def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int,
     return {"guardou": True, "valem": None, "pronto": False, "espalhados": [l["id"] for l in espalhados], "chave_dos_tipos": chave}
 
 
-def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.date) -> dict[str, Any]:
-    """O item como a tela mostra: o que o sistema achou, com o que a pessoa mudou por cima, e a conta do valor."""
+def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.date, conta_usada: int = CONTA) -> dict[str, Any]:
+    """O item como a tela mostra: o que o sistema achou, com o que a pessoa mudou por cima, e a conta do valor. `conta_usada` é a conta com que a compra passou da etapa. Na 1, de antes da 0077, a trava do
+    valor absurdo não existia, a metade do centavo ia para qualquer lado e a mesma empresa era a do mesmo nome."""
+    de_antes = conta_usada < 2
+    o_meio, da_moeda = (busca_de_precos.meio_de_antes, busca_de_precos.da_moeda_de_antes) if de_antes else (busca_de_precos.meio, busca_de_precos.da_moeda)
     precos = {p["id"]: {**p, "mexido": False} for p in (achado or {}).get("precos", [])}
     cotacoes: dict[int, dict] = {}
     justificativa, nao_diz = "", next((p["o_pedido_nao_diz"] for p in precos.values() if p.get("o_pedido_nao_diz")), None)
@@ -370,7 +379,7 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
     # a dúvida de medida: sem a resposta da pessoa nenhum preço vale, nem o que ela pôs de volta. Quando nenhuma das medidas tem preços que concordam, o item fica a cotar, e não há o que perguntar
     sem_resposta = duvida and not escolheu
     # o valor absurdo não vira preço: as compras saem da conta antes das escolhas da pessoa, e a que ela põe de volta, ou a resposta de uma empresa, vale
-    if a_cotar := SEM_MEDIDA_QUE_SIRVA if sem_resposta and not faixas else bom_senso_dos_precos.a_cotar(list(precos.values()), escolheu is not None):
+    if a_cotar := "" if de_antes else SEM_MEDIDA_QUE_SIRVA if sem_resposta and not faixas else bom_senso_dos_precos.a_cotar(list(precos.values()), escolheu is not None):
         precos = {k: {**p, "usa": False, "motivo": FORA_POR_LONGE} if p["usa"] else p for k, p in precos.items()}
     for x in acoes:
         if x["acao"] in ("tirou", "pos") and x["preco_id"] in precos:
@@ -380,7 +389,7 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
             p.update(usa=x["acao"] == "pos", mexido=True, motivo=x["texto"] or "")
             if p["usa"] and p["vale"] is None:      # o antigo que a pessoa põe entra corrigido, como manda o art. 5º, § 3º
                 conta = busca_de_precos.correcao(dt.date.fromisoformat(p["dia"]), dt.date.fromisoformat(x["feita_em"][:10])) if p["antigo"] else None
-                p.update(conta=conta, vale=float(x["valor"]) if x["valor"] else busca_de_precos.da_moeda(p["preco"] * (conta["vezes"] if conta else 1)))
+                p.update(conta=conta, vale=float(x["valor"]) if x["valor"] else da_moeda(p["preco"] * (conta["vezes"] if conta else 1)))
         elif x["acao"] == "justificou":
             justificativa = x["texto"] or ""
         elif x["acao"] == "cotou":
@@ -392,11 +401,11 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
     # a empresa que respondeu de novo conta uma vez só, com a proposta mais nova. A outra continua na lista e no processo, com o motivo
     ordem = sorted(cotacoes.values(), key=lambda c: (c["dia"], c["id"]))
     for n, c in enumerate(ordem):
-        if nova := next((d for d in reversed(ordem[n + 1:]) if mesma_empresa(c, d)), None):
+        if nova := next((d for d in reversed(ordem[n + 1:]) if (mesmo_nome if de_antes else mesma_empresa)(c, d)), None):
             c.update(usa=False, velha=False, motivo=f"A mesma empresa tem outra resposta, de {dt.date.fromisoformat(nova['dia']):%d/%m/%Y}, e cada empresa conta uma vez.")
     valem = [p["vale"] for p in (*precos.values(), *cotacoes.values()) if p["usa"]]
-    centro = busca_de_precos.meio(valem)
-    unitario = None if centro is None else Decimal(str(busca_de_precos.da_moeda(centro))) if centro < 1 else _centavos(centro)
+    centro = o_meio(valem)
+    unitario = None if centro is None else Decimal(str(da_moeda(centro))) if centro < 1 else _centavos(centro)
     falta = ("medida" if unitario is None and sem_resposta and faixas else "sem_preco" if unitario is None else "justificativa" if len(valem) < busca_de_precos.MINIMO and not justificativa.strip() else None) if achado else "sem_pesquisa"
     incerto = _incerto(list(precos.values()), float(item["quantidade"])) if (achado or {}).get("conferido") else None        # o provisório já sai escrito como provisório
     # quem já vendeu, para a pessoa saber a quem pedir: uma vez cada empresa, a mais recente primeiro
@@ -483,6 +492,13 @@ def _explica(publicos: Sequence[dict], respostas: int = 0) -> str:
 def _montar(v: db.Conexao, processo_id: int, itens: Sequence[dict], mais: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """`mais` é a ação que ainda não foi gravada, para saber o valor que ela deixa."""
     historia = _historia(v, processo_id, itens)
+    # o valor que saiu da mão da secretaria fica como estava no dia do envio: a resposta de empresa não vence depois dele, e a conta é a daquele dia
+    enviou = v.execute("SELECT acao, feito_em, conta_dos_precos FROM andamento_da_compra WHERE processo_id = %s AND etapa = 'pesquisa-de-precos' AND acao <> 'aprovou' ORDER BY id DESC LIMIT 1",
+                       (processo_id,)).fetchone()
+    passou = bool(enviou and enviou["acao"] == "enviou")
+    hoje, conta_usada = (dt.date.fromisoformat(enviou["feito_em"][:10]), enviou["conta_dos_precos"] or 1) if passou else (_hoje(), CONTA)
+    if conta_usada < 2:         # antes da 0077 valia a última linha da pesquisa, conferida ou não, e não havia pedido de pesquisa nova
+        historia = {k: {**h, "vale": h["ultima"], "antes": None, "pedido": None} for k, h in historia.items()}
     achados = {l["id"]: dict(l) for l in v.execute("SELECT id, precos, conferido, sem_comparacao, pesquisados_em FROM precos_achados_do_item WHERE id = ANY(%s)", (
         [h[k]["id"] for h in historia.values() for k in ("vale", "antes") if h[k]],)).fetchall()}
     # a resposta de quem recebeu o pedido se escolhe na lista, com o mesmo nome escrito, e o CNPJ dela é o que está lá
@@ -494,14 +510,10 @@ def _montar(v: db.Conexao, processo_id: int, itens: Sequence[dict], mais: dict[s
     for l in v.execute("SELECT a.*, (SELECT x.nome FROM anexo_da_cotacao x WHERE x.acao_id = a.id) AS anexo FROM acao_na_pesquisa_de_precos a "
                        "WHERE a.processo_id = %s ORDER BY a.id", (processo_id,)).fetchall():
         acoes.setdefault(l["item_id"], []).append({**l, "cnpj": l["cnpj"] or cnpjs.get((l["item_id"], l["empresa"]))})
-    # o valor que saiu da mão da secretaria fica como estava no dia do envio: a resposta de empresa não vence depois dele
-    enviou = v.execute("SELECT acao, feito_em FROM andamento_da_compra WHERE processo_id = %s AND etapa = 'pesquisa-de-precos' AND acao <> 'aprovou' ORDER BY id DESC LIMIT 1", (processo_id,)).fetchone()
-    hoje = dt.date.fromisoformat(enviou["feito_em"][:10]) if enviou and enviou["acao"] == "enviou" else _hoje()
-
     def um(i: dict) -> dict[str, Any]:
         h, dele = historia[i["id"]], [*acoes.get(i["id"], ()), *([mais] if mais else [])]
         vale, antes = (achados[h[k]["id"]] if h[k] else None for k in ("vale", "antes"))
-        return {**_do_item(i, vale, dele, hoje), "espera": h["espera"], "pedida": h["espera"] and bool(h["pedido"]), "mudou": None, "mudancas": None,
+        return {**_do_item(i, vale, dele, hoje, conta_usada), "espera": h["espera"], "pedida": h["espera"] and bool(h["pedido"]), "mudou": None, "mudancas": None,
                 **(_o_que_mudou(i, antes, vale, dele, hoje, h["a_pedido"]) if vale and antes else {})}
     return [um(i) for i in itens]
 
