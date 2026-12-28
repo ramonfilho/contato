@@ -95,6 +95,7 @@ def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de
     if usuario is None:
         raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
     cadastro = compra_em_andamento.do_cadastro(con, usuario_id, processo_id)
+    no_teto = de_novo and _falhas_de_hoje(con, processo_id, tipo) >= TETO_DE_FALHAS
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
         antes = compra["documentos"].get(tipo)
@@ -105,6 +106,8 @@ def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de
             return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False, "mudou": True}
         if not etapas_da_compra.pode_mexer_no_texto({"id": usuario.id, "papel": usuario.papel}, compra, tipo):
             raise CompraInvalida("este documento nao pode ser escrito agora por este usuario")
+        if antes is not None and no_teto:          # a versão nova nasceria vazia e ficaria vazia até amanhã. As partes prontas são da versão de agora
+            return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False, "teto": True}
         agora, versao = db.agora_iso(), (antes["versao"] if antes else 0) + 1
         novo = a.execute("INSERT INTO documento_do_processo (processo_id, tipo, versao, usuario_id, comecou_em, chamado_em) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
                          (processo_id, tipo, versao, usuario_id, agora, agora)).fetchone()
@@ -386,12 +389,15 @@ def escrever_parte_de_novo(con: db.Conexao, usuario_id: int, processo_id: int, *
     """Põe a parte de volta na espera, para o redator escrever só ela. O texto de antes continua guardado e continua na tela até o novo chegar. `sobre` é a linha que a pessoa
     tinha na tela: se outra pessoa corrigiu a parte depois, nada muda, e volta mudou=True."""
     usuario, cadastro = _para_a_pessoa(con, usuario_id, processo_id, tipo)
+    no_teto = _falhas_de_hoje(con, processo_id, tipo) >= TETO_DE_FALHAS
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         _, documento, atual = _a_parte(a, usuario, processo_id, tipo, ordem, cadastro)
         if atual["estado"] != "pronta":
             return {"documento_id": documento["id"], "tipo": tipo, "chamar": False}
         if _mudou(a, documento["id"], atual, sobre):
             return {"documento_id": documento["id"], "tipo": tipo, "chamar": False, "mudou": True}
+        if no_teto:          # a parte presa na espera seguraria o documento inteiro até amanhã
+            return {"documento_id": documento["id"], "tipo": tipo, "chamar": False, "teto": True}
         troca_do_dado.inserir_parte(a, processo_id, documento["id"], usuario_id, "sistema", {**atual, "estado": "fila", "avisos": []})
         a.execute("UPDATE documento_do_processo SET chamado_em = %s, voltas_sem_parte = 0 WHERE id = %s", (db.agora_iso(), documento["id"]))
     return {"documento_id": documento["id"], "tipo": tipo, "chamar": True}

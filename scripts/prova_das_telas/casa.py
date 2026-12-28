@@ -28,6 +28,7 @@ from contato import (
     passado_das_compras,
     redator_de_exemplo,
     registro_de_acesso,
+    respostas_guardadas,
 )
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_documento as documento
@@ -159,6 +160,8 @@ def _semear(con: db.Conexao) -> dict[str, int]:
     for n in range(40):
         chamadas_de_ia.gravar(con, dict(tarefa="ler_plano", modelo="claude-haiku-5-5", uso={"entrada": 100, "saida": 10, "cache_lidos": 0, "cache_escritos": 0}, custo=0.0125, lote=False, itens=1,
                                         inicio=db.agora_iso(), passo="ler_plano", documento=f"termo de referência {n}", tipo="leitura"))
+    for assunto, quantas in (("compra_parecida", 1234), ("relacao", 312), ("compra_de_fora", 18), ("decisao_do_tribunal", 45)):
+        respostas_guardadas.contar(con, assunto, quantas)
     for n in range(60):         # duas páginas do registro de acesso, de todos os jeitos que ele fala
         registro_de_acesso.gravar(con, {"pedido": str(uuid.UUID(int=n)), "quando": time.time() - 60 * n, "usuario_id": n % 3 + 1, "resposta": 200, "endereco": "2804:14c:65a1:4f00:9d2e:7bff:fe31:88aa",
                                         **ACESSOS[n % len(ACESSOS)]})
@@ -320,7 +323,7 @@ class Casa:
                 r = tela.tratar(evento, self.fonte, SEGREDO, BASE)
             except tela.FonteIndisponivel as erro:
                 self.pedidos.append(f"{h.command} {partes.path} ficou sem resposta: {str(erro)[:160]}")
-                r = tela._resposta(503, visual.pagina_que_volta(BASE, *tela._para_onde_volta(evento, BASE)))
+                r = tela.resposta_da_queda(evento, BASE)
             except Exception as erro:  # noqa: BLE001 - o erro do servidor é um dos defeitos que a prova lista
                 self.pedidos.append(f"{h.command} {partes.path} quebrou no servidor: {type(erro).__name__}: {str(erro)[:160]}")
                 r = {"statusCode": 500, "headers": {"content-type": "text/plain; charset=utf-8"}, "body": json.dumps(str(type(erro)))}

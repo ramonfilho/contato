@@ -32,6 +32,7 @@ MODELO_QUE_ESCOLHE = "claude-sonnet-5-6"      # o que é pensado antes, no Mac
 MODELO_NA_HORA = "claude-opus-5-6"            # o maior, que responde na hora sem pensar. Nos 160 pedidos do ajuste acertou o que o médio só acertava pensando
 ESFORCOS = ("low", "medium")  # na hora, e na segunda leitura do que é pensado antes
 PRAZO_S = 2.8                 # do pedido da tela à resposta. A régua do Ramon é 3 segundos na tela
+ESPERA_PELA_OUTRA_S = 1.2     # quanto se espera pela escolha que outra pessoa já pediu para o mesmo texto. Uma escolha leva 1,24 s em 90% das vezes (28/12/2026), e o resto do prazo dá para outra
 FINALISTAS_LIDOS = 12
 # da leitura na hora: quantos finalistas, quantas letras da descrição de cada um, o teto da pergunta em letras, com a instrução dentro, e o da resposta em pedaços de palavra (a mais longa teve 14)
 LIDOS_NA_HORA, LETRAS_DE_CADA, LETRAS_NA_HORA, MAX_TOKENS_NA_HORA = 20, 240, 5050, 20

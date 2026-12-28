@@ -50,10 +50,12 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from typing import Any
 from pathlib import Path
 
 from carga_mapa import rodada
 from contato import decisoes_tribunais as dtr
+from contato import respostas_guardadas
 from contato.porta_do_cpf import para_o_log, pedido_sem_cpf, texto_sem_cpf
 
 MODOS = ("desligada", "regra", "regra_e_par")
@@ -307,7 +309,8 @@ def precisa_do_modelo(linha: Mapping) -> bool:
 
 
 def classifica(linhas: Iterable[Mapping], chave: str, teto: int, abre: Callable = urllib.request.urlopen,
-               dorme: Callable = time.sleep, modo: str = "regra_e_par", ao_responder: Callable[[str, Resposta], None] | None = None) -> dict:
+               dorme: Callable = time.sleep, modo: str = "regra_e_par", ao_responder: Callable[[str, Resposta], None] | None = None,
+               guarda: Any = None) -> dict:
     """Classifica as linhas novas conforme o modo. Em "desligada", toda linha fica aguardando classificação. Em "regra", a que a regra já
     classificou fica como está e as outras ficam aguardando, sem chamada. Em "regra_e_par", as outras vão aos dois modelos até o teto de
     decisões (duas chamadas por decisão). A que os dois rotulam diferente fica sem classe, e a que passa do teto, a que falha e a que não
@@ -346,8 +349,18 @@ def classifica(linhas: Iterable[Mapping], chave: str, teto: int, abre: Callable 
         respostas: list[Resposta] = []
         try:
             for modelo in PAR:
-                chamadas += 1
-                r = classifica_texto(chave, texto_da_decisao(linha), modelo, abre, dorme)
+                texto, novas = texto_sem_cpf(texto_da_decisao(linha)), []
+                nome = respostas_guardadas.chave_da_pergunta("decisao_do_tribunal", "", texto, versao=respostas_guardadas.versao_da_pergunta(SISTEMA, modelo, ESFORCO))
+
+                def perguntar(_, nome=nome, texto=texto, modelo=modelo, novas=novas):
+                    nonlocal chamadas
+                    chamadas += 1
+                    novas.append(r := classifica_texto(chave, texto, modelo, abre, dorme))
+                    # a resposta vale para todas as prefeituras e não vence: só fica a que passa na conferência, com o trecho palavra por palavra na decisão. O grupo sem causa não cita trecho
+                    citado = r.trecho.strip() if r.grupo in GRUPOS_COM_CAUSA else ""
+                    return {nome: respostas_guardadas.Resposta({"grupo": r.grupo, "causa_id": r.causa_id, "trecho": citado}, not aplica(linha, r)[1], texto_da_decisao(linha))}
+                dita = respostas_guardadas.perguntar_uma_vez("decisao_do_tribunal", [nome], perguntar, guarda)[nome][0]
+                r = novas[0] if novas else Resposta(dita["grupo"], dita["causa_id"], dita["trecho"], 0, 0)
                 respostas.append(r)
                 entrada += r.tokens_de_entrada
                 saida_tokens += r.tokens_de_saida

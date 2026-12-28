@@ -136,7 +136,7 @@ def test_a_conexao_que_caiu_sem_a_funcao_saber_e_trocada_e_a_boa_continua(copias
 
 def test_a_conexao_atravessa_o_intervalo_entre_um_toque_e_outro():
     assert 300 < cf.PARADA_NO_MAXIMO_S < cf.OCIOSA_NO_BANCO_S       # o relógio toca de 5 em 5 minutos (compras_toque.tf)
-    assert cf.PODEM_FICAR == copias_do_sentido.COPIAS <= compras_migracao.TETO_DE_CONEXOES / 2
+    assert copias_do_sentido.COPIAS <= cf.PODEM_FICAR <= compras_migracao.TETO_DE_CONEXOES / 2
 
 
 def _abertas(url):
@@ -232,7 +232,7 @@ def test_o_papel_leva_o_teto_e_o_tempo_da_conexao_parada(url, piloto):  # noqa: 
     dono, papel = piloto
     with psycopg.connect(url) as app, psycopg.connect(dono) as admin:
         assert app.execute("SHOW idle_session_timeout").fetchone()[0] == "7min"
-        assert admin.execute("SELECT rolconnlimit FROM pg_roles WHERE rolname = %s", (papel,)).fetchone()[0] == compras_migracao.TETO_DE_CONEXOES == 10
+        assert admin.execute("SELECT rolconnlimit FROM pg_roles WHERE rolname = %s", (papel,)).fetchone()[0] == compras_migracao.TETO_DE_CONEXOES == 40
 
 
 def test_outro_erro_de_abertura_nao_espera():
