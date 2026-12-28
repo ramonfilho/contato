@@ -53,6 +53,11 @@ def quem_aprova(compra: dict[str, Any], etapa: str) -> list[dict[str, Any]]:
     return compra.get("aprovadores", {}).get(DOCUMENTOS.get(etapa, ("",))[0], [])
 
 
+def quem_enviou(compra: dict[str, Any], etapa: str) -> int | None:
+    """O número de quem enviou a etapa por último. Sem responsável escrito, é o nome dessa pessoa que sai no documento."""
+    return next((a["usuario_id"] for a in reversed(compra["andamentos"]) if a["etapa"] == etapa and a["acao"] == "enviou"), None)
+
+
 def _ultima_resposta(compra: dict[str, Any], etapa: str) -> dict[str, Any] | None:
     """O último envio, aprovação ou devolução da etapa nesta volta. O sim do orçamento, do jurídico ou da autoridade não conta aqui, e a devolução deles conta."""
     return next((a for a in reversed(_da_volta_de_agora(compra, etapa)) if a["por"] in (SECRETARIA, COMPRAS, APROVADOR) or a["acao"] == "devolveu"), None)

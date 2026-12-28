@@ -182,7 +182,9 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
     for l in compra["campos_gravados"]:
         if l["valor"] is not None:
             campos.setdefault(l["etapa"], {})[l["campo"]] = l["valor"]
-    return {**compra, "campos": campos, "pessoas": {str(k): p for k, p in pessoas.items()}, "desde": _mudou_em(compra)}
+    # o responsável que a aprovação escreveu aparece na etapa e no documento. O histórico diz o que cada pessoa fez, e ninguém escreveu esse
+    das_pessoas = [l for l in compra["campos_gravados"] if l["campo"] != "responsavel" or not _veio_da_resposta(compra, l, l["etapa"])]
+    return {**compra, "campos": campos, "campos_gravados": das_pessoas, "pessoas": {str(k): p for k, p in pessoas.items()}, "desde": _mudou_em(compra)}
 
 
 def _quem(usuario: acesso_do_piloto.Usuario) -> dict[str, Any]:
@@ -198,6 +200,35 @@ def do_cadastro(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str,
         raise CompraInvalida(FORA_DO_ALCANCE)
     dono = con.execute("SELECT papel FROM usuario WHERE id = %s", (achado["aberto_por"],)).fetchone()
     return {"aberta_pelo_central": dono is not None and dono["papel"] == "central", "aprovadores": aprovadores(con, [achado["secretaria_id"]]).get(achado["secretaria_id"], {})}
+
+
+def _nomes_de_quem_enviou(con: db.Conexao, usuario_id: int, processo_id: int, etapa: str) -> dict[int, str]:
+    """{usuário: nome} de quem já enviou a etapa. É lido antes da gravação pelo mesmo motivo de do_cadastro: o papel que grava não lê o nome de ninguém."""
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        ids = [l["usuario_id"] for l in v.execute(
+            "SELECT DISTINCT usuario_id FROM andamento_da_compra WHERE processo_id = %s AND etapa = %s AND acao = 'enviou'", (processo_id, etapa)).fetchall()]
+    return {l["id"]: l["nome"] for l in con.execute("SELECT id, nome FROM usuario WHERE id = ANY(%s)", (ids,)).fetchall()}
+
+
+def _veio_da_resposta(compra: dict[str, Any], linha: dict[str, Any], etapa: str) -> bool:
+    """Se foi o sistema, e não uma pessoa, que escreveu ou tirou este responsável: a linha tem a hora e o autor da aprovação ou da devolução que a gravou."""
+    return any(a["etapa"] == etapa and a["acao"] != "enviou" and (a["feito_em"], a["usuario_id"]) == (linha["gravado_em"], linha["usuario_id"]) for a in compra["andamentos"])
+
+
+def _gravar_campo(a: db.Conexao, usuario_id: int, processo_id: int, etapa: str, campo: str, valor: str | None, agora: str) -> None:
+    a.execute("INSERT INTO campo_da_compra (processo_id, etapa, campo, valor, usuario_id, gravado_em) VALUES (%s, %s, %s, %s, %s, %s)",
+              (processo_id, etapa, campo, valor, usuario_id, agora))
+
+
+def _guardar_quem_assina(a: db.Conexao, compra: dict[str, Any], usuario_id: int, etapa: str, nome: str | None, agora: str) -> None:
+    """A aprovação escreve o responsável que ficou em branco com o nome de quem enviou, que é o que sai no documento (contato/documento_em_pdf.py). Sem isso, mudar o cadastro
+    depois trocaria o nome no documento aprovado. A devolução tira o que ela escreveu (`nome` vazio). O nome que uma pessoa escreveu na página não muda aqui."""
+    numero = compra["processo"]["id"]
+    tem = a.execute("SELECT valor, usuario_id, gravado_em FROM campo_da_compra WHERE processo_id = %s AND etapa = %s AND campo = 'responsavel' ORDER BY id DESC LIMIT 1",
+                    (numero, etapa)).fetchone()
+    antes = tem["valor"] if tem else None
+    if nome != antes and (antes is None or _veio_da_resposta(compra, tem, etapa)):
+        _gravar_campo(a, usuario_id, numero, etapa, "responsavel", nome, agora)
 
 
 def ler_para_gravar(a: db.Conexao, processo_id: int, cadastro: dict[str, Any]) -> dict[str, Any]:
@@ -220,6 +251,8 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
     if por not in ("secretaria", "aprovador") and usuario.papel != "central":
         raise CompraInvalida(SO_O_CENTRAL)
     cadastro = do_cadastro(con, usuario_id, processo_id)
+    aprova_o_documento = acao == "aprovou" and por in ("compras", "aprovador")
+    nomes = _nomes_de_quem_enviou(con, usuario_id, processo_id, etapa) if aprova_o_documento else {}
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra = ler_para_gravar(a, processo_id, cadastro)
         ponto = etapas_da_compra.situar(compra)
@@ -236,7 +269,9 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
         if etapa == "pesquisa-de-precos" and acao != "devolveu" and (impede := pesquisa_de_precos.o_que_impede(a, processo_id, acao)):
             raise CompraInvalida(impede)
         a.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, motivo, depois_do_movimento, usuario_id, feito_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-                  (processo_id, etapa, acao, por, motivo.strip() if motivo else None, compra["ultimo_movimento"], usuario_id, db.agora_iso()))
+                  (processo_id, etapa, acao, por, motivo.strip() if motivo else None, compra["ultimo_movimento"], usuario_id, agora := db.agora_iso()))
+        if aprova_o_documento or acao == "devolveu":
+            _guardar_quem_assina(a, compra, usuario_id, etapa, nomes.get(etapas_da_compra.quem_enviou(compra, etapa) or 0), agora)
         volta_ao_edital = acao == "devolveu" and etapa == "aprovacoes"
         fechou = (acao == "aprovou" and (por in ("compras", "aprovador") and etapa != "requisicao" or por in ("orcamento", etapas_da_compra.DAS_APROVACOES[-1]))) or (acao == "enviou" and etapa == "edital")
         if volta_ao_edital:
@@ -274,6 +309,5 @@ def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, ca
         if impede := next((travados[c] for c in mudaram if c in travados), None):
             raise CompraInvalida(impede)
         for campo in mudaram:
-            a.execute("INSERT INTO campo_da_compra (processo_id, etapa, campo, valor, usuario_id, gravado_em) VALUES (%s, %s, %s, %s, %s, %s)",
-                      (processo_id, etapa, campo, limpos[campo], usuario_id, db.agora_iso()))
+            _gravar_campo(a, usuario_id, processo_id, etapa, campo, limpos[campo], db.agora_iso())
     return {"mudaram": mudaram}

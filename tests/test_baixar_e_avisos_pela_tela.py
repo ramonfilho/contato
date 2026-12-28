@@ -14,7 +14,7 @@ import pytest
 from contato import avisos_da_compra as avisos
 from contato import documento_em_pdf
 from contato.lambdas import compras_banco
-from tests.test_compra_em_andamento import SENHA, abrir, acesso, andar, ate, banco, com_precos, escolher, escrever, nomear, piloto, quem  # noqa: F401
+from tests.test_compra_em_andamento import SENHA, abrir, acesso, andar, ate, banco, certo, com_precos, escolher, escrever, nomear, piloto, quem  # noqa: F401
 from tests.test_documento_em_pdf import DaTela, NO_PAPEL_OS_PRECOS, do_documento, paginas, sem_os_precos
 from tests.test_tela_da_compra import com_o_exemplo, site  # noqa: F401
 
@@ -194,3 +194,39 @@ def test_a_requisicao_aprovada_nao_troca_o_nome_de_quem_assina_nem_por_envio_fei
         codigo, corpo = envia(pessoa, **campos)
         assert codigo == 400 and "já acabou, e o responsável e o prazo dela não mudam mais." in corpo
     assert nomes() == assinam
+
+
+def test_o_nome_que_saiu_no_documento_aprovado_nao_muda_quando_o_cadastro_muda(site, quem, banco):  # noqa: F811
+    """Ninguém escreveu o responsável em etapa nenhuma, e por isso o documento sai com o nome de quem enviou."""
+    acesso.criar_usuario(banco, prefeitura="contagem", email="ana@x.example", nome="Ana Lima", papel="secretaria", secretaria="saude", senha_clara=SENHA)
+    ana = certo("acesso.entrar", email="ana@x.example", chave=SENHA)["usuario"]["id"]
+    compra = abrir(quem["saude"])
+
+    def assina(tipo):
+        baixado = base64.b64decode(site.abre("saude", "/documento/baixar", f"processo={compra}&tipo={tipo}")["body"])
+        return re.findall(r"Nome: (.*?) ?Matrícula", " ".join(" ".join(paginas(baixado, inteira=True)).split()))[0]
+
+    def muda_o_cadastro(pessoa, nome):
+        banco.execute("UPDATE usuario SET nome = %s WHERE id = %s", (nome, pessoa))
+    ate(quem["saude"], quem["central"], compra, "requisicao")
+    escrever(quem["saude"], compra, "requisicao")
+    andar(quem["saude"], compra, "requisicao", "enviou", "secretaria")
+    muda_o_cadastro(quem["saude"], "Sara Souza")          # enviada, e ainda não aprovada: o nome é o do cadastro de hoje
+    aprovados = ("estudo_tecnico", documento_em_pdf.MAPA, "termo_de_referencia")
+    assert assina("requisicao") == "Sara Souza" and [assina(t) for t in aprovados] == ["Sara Saúde"] * 3
+    andar(quem["central"], compra, "requisicao", "aprovou", "compras")
+    muda_o_cadastro(quem["saude"], "Sara Dias")
+    assert assina("requisicao") == "Sara Souza" and [assina(t) for t in aprovados] == ["Sara Saúde"] * 3
+    # o orçamento devolve, e a requisição deixa de estar aprovada: o nome é outra vez o de quem enviou por último, que agora é a colega
+    andar(quem["central"], compra, "requisicao", "devolveu", "orcamento", motivo="Não há dinheiro neste ano.")
+    assert assina("requisicao") == "Sara Dias"
+    andar(ana, compra, "requisicao", "enviou", "secretaria")
+    assert assina("requisicao") == "Ana Lima"
+    andar(quem["central"], compra, "requisicao", "aprovou", "compras")
+    andar(quem["central"], compra, "requisicao", "aprovou", "orcamento")
+    muda_o_cadastro(ana, "Outro Nome")
+    muda_o_cadastro(quem["saude"], "Mais Um Nome")
+    assert assina("requisicao") == "Ana Lima" and [assina(t) for t in aprovados] == ["Sara Saúde"] * 3
+    # a página diz na etapa o mesmo nome do papel, e o histórico não diz que alguém o escreveu
+    pagina = site.pagina("central", "/compra", f"processo={compra}")
+    assert (pagina.count("Sara Saúde"), pagina.count("Ana Lima"), "Responsável da etapa" in pagina) == (3, 1, False)

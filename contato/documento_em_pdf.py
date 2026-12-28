@@ -127,12 +127,11 @@ def _linhas_do_alto(compra: dict[str, Any], tipo: str, prefeitura: str) -> list[
 
 
 def _pessoa(compra: dict[str, Any], etapa: str) -> dict[str, str]:
-    """Quem responde pela etapa: o nome escrito na página da compra ou, sem ele, quem enviou por último. O cargo e a matrícula vêm do cadastro."""
+    """Quem responde pela etapa: o responsável escrito nela ou, sem ele, quem enviou por último. A aprovação escreve o que faltava (compra_em_andamento.andar), e por isso mudar o
+    cadastro depois não troca o nome no documento aprovado. O cargo e a matrícula vêm do cadastro."""
     pessoas = compra.get("pessoas", {})
     nome = compra.get("campos", {}).get(etapa, {}).get("responsavel", "")
-    enviou = next((a["usuario_id"] for a in reversed(compra["andamentos"]) if a["etapa"] == etapa and a["acao"] == "enviou"), None)
-    if etapa == "pedido":
-        enviou = compra["processo"].get("aberto_por")
+    enviou = compra["processo"].get("aberto_por") if etapa == "pedido" else etapas.quem_enviou(compra, etapa)
     achada = next((p for p in pessoas.values() if p["nome"] == nome), None) if nome else pessoas.get(str(enviou))
     return {"nome": nome or (achada or {}).get("nome", ""), "matricula": (achada or {}).get("matricula") or "", "cargo": (achada or {}).get("cargo") or ""}
 

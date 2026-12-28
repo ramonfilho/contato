@@ -414,6 +414,36 @@ def test_quem_foi_nomeado_aprova_e_o_setor_de_compras_so_aprova_quando_nao_ha_ni
     assert ponto(quem["central"], compra)["vez"] == "compras" and andar(quem["central"], compra, "termo-de-referencia", "aprovou", "compras")["feito"] is True
 
 
+def test_a_aprovacao_escreve_o_responsavel_que_ficou_em_branco_com_o_nome_de_quem_enviou(banco, quem):
+    """Ana foi nomeada para aprovar e não lê o cadastro de ninguém: o nome escrito é o de quem enviou, e não o dela."""
+    acesso.criar_usuario(banco, prefeitura="contagem", email="ana@x.example", nome="Ana Lima", papel="secretaria", secretaria="saude", senha_clara=SENHA)
+    ana = certo("acesso.entrar", email="ana@x.example", chave=SENHA)["usuario"]["id"]
+    nomear(quem["central"], ana, "estudo_tecnico")
+    compra = abrir(quem["saude"])
+    lida = lambda: certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)  # noqa: E731
+    anotar = lambda etapa, **campos: certo("compra.anotar", usuario_id=quem["saude"], processo_id=compra, etapa=etapa, campos=campos)  # noqa: E731
+    linhas = lambda: banco.execute("SELECT count(*) AS n FROM campo_da_compra WHERE processo_id = %s", (compra,)).fetchone()["n"]  # noqa: E731
+    escolher(quem["saude"], compra)
+    escrever(quem["saude"], compra, "estudo_tecnico")
+    andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")
+    andar(ana, compra, "estudo-tecnico", "devolveu", "aprovador", motivo="Falta o prazo.")
+    andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")
+    assert lida()["campos"] == {} and linhas() == 0
+    assert [andar(ana, compra, "estudo-tecnico", "aprovou", "aprovador")["feito"] for _ in range(2)] == [True, False]
+    assert lida()["campos"] == {"estudo-tecnico": {"responsavel": "Sara Saúde"}} and lida()["campos_gravados"] == [] and linhas() == 1
+    # o nome que uma pessoa escreveu é o que sai no documento, e nem a aprovação nem a devolução mexem nele
+    com_precos(quem["saude"], compra)
+    anotar("pesquisa-de-precos", responsavel="Bia")
+    andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
+    andar(quem["central"], compra, "pesquisa-de-precos", "devolveu", "compras", motivo="Falta um preço.")
+    andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
+    andar(quem["central"], compra, "pesquisa-de-precos", "aprovou", "compras")
+    assert lida()["campos"]["pesquisa-de-precos"] == {"responsavel": "Bia"} and [c["valor"] for c in lida()["campos_gravados"]] == ["Bia"] and linhas() == 2
+    # a conta apagada leva junto o nome que a aprovação escreveu (migração 0060)
+    banco.execute("SELECT apagar_conta(%s, %s)", (quem["saude"], db.agora_iso()))
+    assert certo("compra.ler", usuario_id=quem["central"], processo_id=compra)["campos"]["estudo-tecnico"]["responsavel"].startswith("Servidor, ")
+
+
 def test_quem_nomeia_e_quem_cuida_dos_usuarios(banco, quem):
     acesso.criar_usuario(banco, prefeitura="contagem", email="chefe@x.example", nome="Chefe da Saúde", papel="secretaria", secretaria="saude", senha_clara=SENHA)
     chefe = certo("acesso.entrar", email="chefe@x.example", chave=SENHA)["usuario"]["id"]
