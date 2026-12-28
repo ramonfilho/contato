@@ -467,7 +467,9 @@
     muda();
     if (!guia.isConnected) guia = oQueDiz(parte, dizia) || (antes = antesDaParte, parte);
     volta();
-    requestAnimationFrame(volta);      // o que chegou ainda monta as tabelas e os campos dele, e a janela só é pintada depois disto
+    // a interface monta as tabelas e os campos do que chegou duas microtarefas depois, e eles crescem. A conta se refaz logo a seguir, antes que um clique ou outra resposta ache a página fora do lugar
+    Promise.resolve().then(function () { Promise.resolve().then(volta); });
+    requestAnimationFrame(volta);
     return true;
   }
   function trazOsPrecos(fim) {

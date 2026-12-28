@@ -27,6 +27,24 @@ def test_a_jornada_que_passa_do_limite_vira_o_limite_e_o_resto_fica(escrito, sai
     assert jornada.trocar(escrito, ANTES) == (escrito, 0)
 
 
+@pytest.mark.parametrize("escrito, sai", [
+    ("Posto de limpeza, 220 horas por mês.", "Posto de limpeza, 210 horas por mês."),
+    ("Jornada de 44 horas semanais, ou 220 (duzentas e vinte) horas mensais.", "Jornada de 42 horas semanais, ou 210 (duzentas e dez) horas mensais."),
+    ("A carga horária mensal de 220 horas vale para cada empregado.", "A carga horária mensal de 210 horas vale para cada empregado."),
+    ("Escala de 12x36, com jornada de 220 horas mensais.",) * 2, ("Posto em jornada de 180 horas mensais.",) * 2, ("Posto de 200 horas mensais.",) * 2,
+    ("Locação de trator, 220 horas por mês.",) * 2, ("O sistema fica no ar 220 horas por mês.",) * 2,
+])
+def test_o_posto_dito_pelo_mes_muda_junto_com_a_semana(escrito, sai):
+    assert jornada.trocar(escrito, date(2026, 12, 28))[0] == sai
+
+
+def test_o_mesmo_aviso_acompanha_as_horas_do_mes_ate_na_tabela():
+    parte = jornada.na_parte({"texto": "Jornada de 44 horas semanais.", "quadros": [{"linhas": [["Servente", "220 horas mensais"]]}]}, date(2026, 12, 28))
+    assert parte["quadros"][0]["linhas"][0][1] == "210 horas mensais" and len(parte["avisos"]) == 1
+    so_o_mes = jornada.na_parte({"texto": "Cada posto tem 220 horas por mês.", "quadros": []}, date(2027, 12, 16))
+    assert so_o_mes["texto"] == "Cada posto tem 200 horas por mês." and so_o_mes["avisos"][0]["trecho"] == "200 horas" and "44 horas por semana" in so_o_mes["avisos"][0]["porque"]
+
+
 def test_em_dezembro_de_2027_o_limite_cai_para_40():
     assert jornada.trocar("44 (quarenta e quatro) horas semanais e 42 horas por semana", EM_2028) == ("40 (quarenta) horas semanais e 40 horas por semana", 44)
     assert "até 40 horas desde 16/12/2027 (Emenda" in jornada.aviso(44, EM_2028)["porque"] and "desde 16/12/2026, e a 40 a partir de 16/12/2027" in jornada.aviso(44, HOJE)["porque"]
