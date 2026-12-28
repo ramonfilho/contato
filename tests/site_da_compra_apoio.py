@@ -48,11 +48,12 @@ class Site:
                 partes, tamanho = urlsplit(self.path), int(self.headers.get("content-length") or 0)
                 corpo = self.rfile.read(tamanho).decode() if tamanho else ""
                 cookies = [c.strip() for c in (self.headers.get("cookie") or "").split(";") if c.strip()]
+                evento = {"rawPath": partes.path, "rawQueryString": partes.query, "cookies": cookies, "body": corpo, "headers": dict(self.headers.items()),
+                          "requestContext": {"http": {"method": metodo}}}
                 try:
-                    r = tela.tratar({"rawPath": partes.path, "rawQueryString": partes.query, "cookies": cookies, "body": corpo, "headers": dict(self.headers.items()),
-                                     "requestContext": {"http": {"method": metodo}}}, dono.fonte, SEGREDO, BASE)
-                except tela.FonteIndisponivel as erro:
-                    r = {"statusCode": 503, "headers": {"content-type": "text/plain"}, "body": str(erro)}
+                    r = tela.tratar(evento, dono.fonte, SEGREDO, BASE)
+                except tela.FonteIndisponivel:
+                    r = tela.resposta_da_queda(evento, BASE)
                 if r["statusCode"] >= 400:
                     dono.recusados.append((metodo, self.path, r["statusCode"], self.headers.get("referer", ""), self.headers.get("sec-fetch-dest", ""), self.headers.get("accept", "")[:30]))
                 if metodo == "POST" and dono.perde:      # o envio foi atendido, e a resposta se perdeu no caminho

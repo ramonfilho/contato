@@ -99,7 +99,7 @@ def conceder(con: db.Conexao, senha: str, papel: str = PAPEL_RESTRITO) -> list[s
     if con.execute("SELECT 1 FROM pg_proc WHERE proname = 'apagar_decisao_de_teste' AND pronamespace = current_schema()::regnamespace").fetchone():
         con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION apagar_decisao_de_teste() TO {}").format(nome))  # migração 0047: só a decisão com chave TESTE-
     if con.execute("SELECT 1 FROM pg_proc WHERE proname = 'reler_as_telas' AND pronamespace = current_schema()::regnamespace").fetchone():
-        con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION reler_as_telas() TO {}").format(nome))  # migração 0069: só lê as tabelas das telas, depois da carga
+        con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION reler_as_telas() TO {}").format(nome))  # migração 0071: só lê as tabelas das telas, depois da carga
     leitura = con.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (PAPEL_DE_LEITURA,)).fetchone()
     if leitura:  # o papel nasce na migracao 0004, e o usuario restrito troca para ele em cada leitura em nome de um usuario
         con.execute(sql.SQL("GRANT {} TO {}").format(sql.Identifier(PAPEL_DE_LEITURA), nome))

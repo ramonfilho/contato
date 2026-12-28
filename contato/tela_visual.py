@@ -267,22 +267,35 @@ def pagina_esqueci(base: str) -> str:
 ABRINDO = "Estamos abrindo esta página."
 FORA_DO_AR = "O sistema está fora do ar. Esta página volta sozinha."      # o tela.js troca a frase depois de 1 minuto
 ENVIO_SEM_CONFIRMACAO = "O seu envio não foi confirmado. Quando o sistema voltar, esta página mostra o que ficou gravado."
+ENVIO_GUARDADO = "O sistema demorou a responder. O que você escreveu está guardado nesta página, e ela envia sozinha assim que ele responder. Deixe a página aberta."
+ENVIO_COM_O_SISTEMA_FORA = "O sistema está fora do ar. O que você escreveu continua guardado nesta página, e ela envia sozinha quando ele voltar. Deixe a página aberta."
+ENVIANDO = "Estamos enviando o que você escreveu."
+# no formulário que envia sem sair da página (data-ui-envia). O tela.js reconhece a primeira frase por data-sai-sozinho, e manda de novo
+SAI_SOZINHO = "O sistema demorou a responder. O que você escreveu continua aqui, e sai sozinho assim que ele responder."
+NAO_CONFIRMOU = "O sistema não confirmou o envio. O que você escreveu continua na tela."
+FICA_NA_PAGINA = f'data-ui-envia data-sai-sozinho="{SAI_SOZINHO}"'
 
 
-def bloco_que_volta(destino: str, verifica: str | None = None, envio: bool = False, fora: bool = False) -> str:
+def bloco_que_volta(destino: str, verifica: str | None = None, envio: dict | None = None, fora: bool = False) -> str:
     """O que a tela mostra quando o banco não responde. O tela.js pergunta sozinho por `verifica` (ou pelo próprio destino) e abre o destino quando
-    ele responde. Nada aqui pede para a pessoa tentar de novo (Ramon, 23/12/2026: "Um aviso de tente novamente é inaceitável"). `envio` diz que
-    o pedido que caiu era uma gravação: ela não é refeita, porque pode ter sido gravada antes de a resposta se perder."""
-    return (f'<section class="volta" data-volta="{_e(destino)}" data-verifica="{_e(verifica or destino)}" data-fora="{_e(FORA_DO_AR)}" aria-busy="true">'
-            f'<p class="espera" role="status">{icone("refresh")}<span>{_e(FORA_DO_AR if fora else ABRINDO)}</span></p>'
-            f'{f"<p>{_e(ENVIO_SEM_CONFIRMACAO)}</p>" if envio else ""}'
+    ele responde. Nada aqui pede para a pessoa tentar de novo (Ramon, 23/12/2026: "Um aviso de tente novamente é inaceitável"). `envio` é a gravação
+    que caiu: com os campos, ela fica guardada aqui, e o tela.js a manda de novo. O banco grava o mesmo envio uma vez só (contato/envio_unico.py)."""
+    campos = envio["campos"] if envio else None
+    guardado = (f'<form id="reenvio" method="post" action="{_e(envio["para"])}" data-enviando="{_e(ENVIANDO)}">'
+                + "".join(f'<input type="hidden" name="{_e(nome)}" value="{_e(valor)}">' for nome, valor in campos)
+                + '<noscript><button class="br-button primary" type="submit">Enviar</button></noscript></form>') if campos else ""
+    return (f'<section class="volta" data-volta="{_e(destino)}" data-verifica="{_e(verifica or destino)}" data-fora="{_e(ENVIO_COM_O_SISTEMA_FORA if campos else FORA_DO_AR)}" '
+            f'aria-busy="true"><p class="espera" role="status">{icone("refresh")}<span>{_e(FORA_DO_AR if fora else ENVIO_GUARDADO if campos else ABRINDO)}</span></p>'
+            f'{f"<p>{_e(ENVIO_SEM_CONFIRMACAO)}</p>" if envio and not campos else ""}{guardado}'
             '<div class="barras-da-volta" aria-hidden="true"><i></i><i></i><i></i></div></section>')
 
 
-def pagina_que_volta(base: str, destino: str, verifica: str | None = None, envio: bool = False, fora: bool = False) -> str:
-    """A página inteira do bloco acima. Sem JavaScript, o navegador abre o destino de 10 em 10 segundos."""
-    cabeca = cabecalho_da_pagina("Abrindo", base).replace(
-        "</head>", f'<noscript><meta http-equiv="refresh" content="10;url={_e(destino)}"></noscript>\n</head>')
+def pagina_que_volta(base: str, destino: str, verifica: str | None = None, envio: dict | None = None, fora: bool = False) -> str:
+    """A página inteira do bloco acima. Sem JavaScript, o navegador abre o destino de 10 em 10 segundos, e a página que guarda um envio traz o botão que o manda."""
+    guarda = bool(envio and envio["campos"])
+    cabeca = cabecalho_da_pagina("Enviando" if guarda else "Abrindo", base)
+    if not guarda:
+        cabeca = cabeca.replace("</head>", f'<noscript><meta http-equiv="refresh" content="10;url={_e(destino)}"></noscript>\n</head>')
     return (cabeca + f'<body class="entrada">\n<main id="conteudo" class="cartao-entrada">{bloco_que_volta(destino, verifica, envio, fora)}</main>\n'
             '</body>\n</html>\n')
 

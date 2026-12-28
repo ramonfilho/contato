@@ -550,6 +550,16 @@ tabelas_conferidas = ["compras-piloto.prefeitura", "compras-piloto.usuario"]
 
 [[tabela]]
 banco = "compras-piloto"
+nome = "envio_da_tela"
+para_que = "Diz quais envios da tela já foram gravados e o que a gravação respondeu, para o envio que chega de novo não gravar outra vez. Tem só o resumo do envio e a resposta."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/envio_unico.py"]
+por_que_nova = "O envio repetido só era reconhecido em algumas gravações, cada uma do seu jeito. A resposta guardada do modelo é um cache que se pode apagar, e a marca do envio precisa nascer na mesma transação da gravação."
+tabelas_conferidas = ["compras-piloto.resposta_guardada_do_modelo", "compras-piloto.andamento_da_compra", "compras-piloto.acao_na_pesquisa_de_precos"]
+
+[[tabela]]
+banco = "compras-piloto"
 nome = "resposta_guardada_do_modelo"
 para_que = "Guarda por 30 dias o que o modelo respondeu na tela Compras parecidas, para as mesmas palavras darem a mesma resposta. Tem só o resumo da pergunta e chaves de compra."
 grava = ["sisc"]

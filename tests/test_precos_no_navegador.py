@@ -17,7 +17,7 @@ import zipfile
 
 import pytest
 
-from contato import acesso_do_piloto, db, juiz_da_base_de_leitura, juiz_dos_precos, pesquisa_de_precos
+from contato import acesso_do_piloto, db, juiz_da_base_de_leitura, juiz_dos_precos, pesquisa_de_precos, tela_do_piloto, tela_visual
 from contato.lambdas import compras_banco
 from tests import test_compra_em_andamento as caminho
 from tests.site_da_compra_apoio import CHAVE, Site
@@ -311,6 +311,37 @@ def test_a_espera_anda_sozinha_e_o_servico_de_um_contrato_so_vai_as_empresas(nav
     assert not defeitos, "\n".join(dict.fromkeys(defeitos))
     if fotos := os.environ.get("CONTATO_FOTOS_DOS_PRECOS"):
         pg.screenshot(path=f"{fotos}/servico_{largura}.png", full_page=True)
+
+
+@pytest.mark.parametrize("gravou", [False, True], ids=["caiu antes de gravar", "gravou e a resposta se perdeu"])
+def test_a_proposta_que_cai_no_envio_espera_na_pagina_e_sai_de_novo_sozinha_com_o_arquivo(navegador, site, gravou):  # noqa: F811
+    compra, defeitos, de_verdade, quedas = _na_etapa_dos_precos(site), [], site.fonte._chamar, []
+    dela = Pessoa(navegador, site, "saude", 1280, defeitos)
+    pg = dela.pg
+
+    def chamar(op, argumentos, **mais):
+        if op != "precos.anotar" or quedas:
+            return de_verdade(op, argumentos, **mais)
+        quedas.append(de_verdade(op, argumentos, **mais) if gravou else None)
+        raise tela_do_piloto.FonteIndisponivel("a conexão caiu no meio")
+
+    site.fonte._chamar = chamar
+    pg.goto(f"{site.raiz}/precos?processo={compra}")
+    sem = _abre(dela, SEM_PRECO)
+    forma = sem.locator("form[enctype]")
+    forma.locator("input[name=empresa]").fill("Esportes Contagem Ltda")
+    forma.locator("input[name=valor]").fill("1.250,00")
+    forma.locator("input[name=dia]").press_sequentially(HOJE.strftime("%d%m%Y"))
+    forma.locator("input[type=file]").set_input_files({"name": "proposta.pdf", "mimeType": "application/pdf", "buffer": PROPOSTA})
+    aqui = pg.url
+    forma.get_by_role("button", name="Anotar a resposta").click()
+    forma.get_by_text(tela_visual.SAI_SOZINHO).wait_for()
+    assert pg.url == aqui and forma.locator("input[type=file]").evaluate("c => c.files.length") == 1 and forma.locator("input[name=valor]").input_value() == "1.250,00"
+    pg.wait_for_url(re.compile("feito=cotou"))
+    _abre(dela, SEM_PRECO).get_by_role("link", name="proposta.pdf").wait_for()
+    con = site.con()
+    assert con.execute("SELECT count(*) FROM acao_na_pesquisa_de_precos WHERE acao = 'cotou'").fetchone()[0] == 1 == con.execute("SELECT count(*) FROM anexo_da_cotacao").fetchone()[0]
+    assert not [d for d in defeitos if "status of 503" not in d], defeitos
 
 
 RITMO_S = 1.0       # quanto o modelo falso demora em cada item. São 4 de cada vez, e os 50 chegam em uns 13 segundos

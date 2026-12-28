@@ -8,7 +8,7 @@ A página só mostra o botão que o banco aceitaria (`muda`, em cada usuário). 
 """
 from __future__ import annotations
 
-from contato.tela_visual import (CONFERE_EMAIL, CORRIJA_A_SENHA, EMAIL_REPETIDO, FALTA_A_SECRETARIA, USUARIOS, _campo_select, _e, aviso_certo, faixa_de_erro, icone,
+from contato.tela_visual import (CONFERE_EMAIL, CORRIJA_A_SENHA, EMAIL_REPETIDO, FALTA_A_SECRETARIA, FICA_NA_PAGINA, USUARIOS, _campo_select, _e, aviso_certo, faixa_de_erro, icone,
                                  numero_br, pagina_com_casca)
 
 COM_O_PODER = "responsavel"      # no formulário. No banco ele é o papel secretaria com cria_acessos
@@ -69,7 +69,7 @@ def _mudar(u: dict, base: str, token: str, central: bool, secretarias: list) -> 
     return (f'{abre}'
             f'<form method="post" action="{_e(base)}/{USUARIOS}">{escondidos}<div class="acoes">'
             + "".join(f'<button class="br-button secondary small" type="submit" name="muda" value="{valor}">{texto}</button>' for valor, texto in botoes)
-            + f'</div></form><form method="post" action="{_e(base)}/{USUARIOS}" autocomplete="off" aria-label="Trocar a senha de {_e(u["nome"])}">{escondidos}'
+            + f'</div></form><form method="post" action="{_e(base)}/{USUARIOS}" autocomplete="off" aria-label="Trocar a senha de {_e(u["nome"])}" {FICA_NA_PAGINA}>{escondidos}'
               f'<input type="hidden" name="muda" value="senha">{_duas_senhas("m" + str(int(u["id"])), "Nova senha")}'
               '<button class="br-button secondary small" type="submit">Trocar a senha</button></form></div></details>')
 
@@ -109,7 +109,7 @@ def pagina(*, base: str, cascata: dict, usuarios: list, valores: dict | None = N
     marcadas = [tipo for campo, tipo, _ in APROVA if v.get(campo)]
     aprova = (_caixas_de_quem_aprova("u", marcadas) + '<p class="ajuda o-que-aprova">Sem ninguém marcado, quem aprova é o setor de compras.'
               + (" No perfil Central de compras, escolha também a secretaria dos documentos." if central else "") + "</p>")
-    form = (f'<form class="filtros" method="post" action="{_e(base)}/{USUARIOS}" aria-label="Novo usuário" autocomplete="off" data-ui-protege>'
+    form = (f'<form class="filtros" method="post" action="{_e(base)}/{USUARIOS}" aria-label="Novo usuário" autocomplete="off" data-ui-protege {FICA_NA_PAGINA}>'
             f'<input type="hidden" name="token" value="{_e(token)}">'
             f'<div class="br-input"><label for="u-nome">Nome</label><input id="u-nome" name="nome" type="text" maxlength="120" '
             f'value="{_e(v.get("nome", ""))}" required></div>'

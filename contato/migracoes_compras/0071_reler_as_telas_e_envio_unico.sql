@@ -21,3 +21,13 @@ BEGIN
   $f$, current_schema(), current_schema(), current_schema());
 END $fora$;
 REVOKE EXECUTE ON FUNCTION reler_as_telas() FROM PUBLIC;
+
+-- O envio que chega duas vezes grava uma vez só (28/12/2026). Quando o sistema não responde, a página guarda o que a pessoa escreveu e manda de novo sozinha
+-- (contato/envio_unico.py). A primeira vez pode ter sido gravada com a resposta perdida no caminho.
+-- Entrada: o resumo (sha256) do número do envio, da operação e do que foi escrito, na mesma transação da gravação. O texto não entra.
+-- Saída: a resposta que a operação deu, para o envio repetido receber a mesma. A tabela nasce vazia, e nada é apagado nem regravado.
+CREATE TABLE envio_da_tela (
+    chave TEXT PRIMARY KEY CHECK (chave ~ '^[0-9a-f]{64}$'),
+    resposta JSONB,
+    feito_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);

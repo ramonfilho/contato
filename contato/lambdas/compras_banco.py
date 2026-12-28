@@ -224,6 +224,7 @@ from contato import (
     compras_para_escolher,
     documentos_do_processo,
     empresas_consultadas,
+    envio_unico,
     conferencia_da_copia,
     config,
     cotacao_dolar,
@@ -963,8 +964,14 @@ def rotinas(con: db.Conexao) -> dict:
 
 
 def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
-    """A única entrada das operações, na nuvem e na tela. Toda resposta sai pela porta do CPF (contato/porta_do_cpf.py)."""
-    return resposta_sem_cpf(_executar(con, op, argumentos), op)
+    """A única entrada das operações, na nuvem e na tela. Toda resposta sai pela porta do CPF (contato/porta_do_cpf.py). A gravação que traz o número do envio
+    da pessoa acontece uma vez só (contato/envio_unico.py)."""
+    if op not in envio_unico.GRAVACOES or "envio" not in argumentos:
+        return resposta_sem_cpf(_executar(con, op, argumentos), op)
+    numero, sem_numero = argumentos["envio"], {k: v for k, v in argumentos.items() if k != "envio"}
+    if not isinstance(numero, str) or not envio_unico.NUMERO.fullmatch(numero):
+        raise EventoInvalido("envio tem de ser o número que a página deu, de 16 a 64 letras, números e hífens")
+    return envio_unico.uma_vez(con, numero, op, sem_numero, lambda: resposta_sem_cpf(_executar(con, op, sem_numero), op))
 
 
 def _cascata_e_pagina(con: db.Conexao, argumentos: dict) -> dict:
