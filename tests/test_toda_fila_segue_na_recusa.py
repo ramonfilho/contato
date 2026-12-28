@@ -338,7 +338,7 @@ LUGARES = {  # a fila: o arquivo dela, quantas chamadas da função comum são d
     "as normas de Contagem": ("contato/normas_atualizacao.py", 1, normas_de_contagem),
     "a lista pública das normas": ("contato/normas_atualizacao.py", 0, lista_publica_das_normas),  # a mesma chamada das normas de Contagem
     "as normas federais": ("contato/normas_atualizacao.py", 1, normas_federais),
-    "as leis por parágrafo": ("contato/leis_conferencia.py", 1, leis_por_paragrafo),
+    "as leis por parágrafo": ("contato/leis_conferencia.py", 2, leis_por_paragrafo),                 # a norma e o portal que não entregou nenhuma página
     "os meses dos pagamentos": ("contato/pagamentos_do_municipio.py", 1, pagamentos_do_municipio),
 }
 
