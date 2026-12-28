@@ -19,6 +19,7 @@ from tests.test_compra_em_andamento import (  # noqa: F401 - as fixtures do banc
     certo,
     escrever,
     piloto,
+    papel,
 )
 from tests.test_compra_no_navegador import Pessoa, _corrige
 from tests.test_compras_piloto import _url_do_app
@@ -140,7 +141,7 @@ def test_no_edital_o_termo_aprovado_fica_como_esta_ou_volta_para_a_secretaria(na
         if etapa == "requisicao":
             escrever(saude, compra, "requisicao")
         for usuario, acao, por in passos:
-            assert andar(usuario, compra, etapa, acao, por)["feito"] is True
+            assert andar(usuario, compra, etapa, acao, por, **({"liberacao": papel("ha_dinheiro")} if por == "orcamento" else {}))["feito"] is True
     do_termo = certo("documento.ler", usuario_id=central, processo_id=compra, tipo=TERMO)["partes"]
     anexo = [{"ordem": n, "chave": chave, "titulo": titulo, "texto": texto, "quadros": quadros} for n, (chave, titulo, texto, quadros) in enumerate(anexo_do_termo.partes(do_termo), 3)]
     escreve(central, compra, "edital", [parte(1, "Entrega", "A entrega será feita em até 15 dias."), parte(2, "Pagamento", PAGA), *anexo])
