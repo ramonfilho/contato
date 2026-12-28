@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date
 
 from contato import db, etapas_da_compra, regras_do_edital
-from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, chamar, escrever, ponto, quem  # noqa: F401
+from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, chamar, escrever, papel, ponto, quem  # noqa: F401
 from tests.test_compras_piloto import piloto  # noqa: F401
 
 CAPA = [{"ordem": 1, "chave": "capa", "titulo": "Capa e resumo da licitação"}, {"ordem": 2, "chave": "objeto", "titulo": "Objeto"}]
@@ -37,8 +37,8 @@ def test_o_numero_do_edital_nao_segura_o_parecer_nem_a_autorizacao_e_a_data_e_re
     certo("documento.corrigir_parte", usuario_id=central, processo_id=compra, tipo="edital", ordem=2, texto="2.1. Coletes.", sobre=objeto["id"])
     enviado = andar(central, compra, "edital", "enviou", "compras")
     assert enviado.get("feito") is True, f"o número da capa não segura o parecer: {enviado}"
-    assert andar(central, compra, "aprovacoes", "aprovou", "juridico")["feito"] is True
-    assert andar(central, compra, "aprovacoes", "aprovou", "autoridade")["feito"] is True and ponto(central, compra)["etapa"] == "pronto"
+    assert andar(central, compra, "aprovacoes", "aprovou", "juridico", liberacao=papel("favoravel"))["feito"] is True
+    assert andar(central, compra, "aprovacoes", "aprovou", "autoridade", liberacao=papel("autorizada"))["feito"] is True and ponto(central, compra)["etapa"] == "pronto"
     capa, hoje = a_capa(central, compra), date.fromisoformat(db.agora_iso()[:10])
     disputa = regras_do_edital.por_extenso(regras_do_edital.calendario(hoje, regras_do_edital.BENS).disputa)
     assert "[FALTA: o número do edital]" in capa["texto"] and f"no dia {disputa}" in capa["texto"]
