@@ -1,8 +1,9 @@
 """A porta única da resposta guardada: toda pergunta à IA do sistema de compras passa por aqui, e a mesma pergunta não se paga duas vezes (Decisão 327, 27/12/2026).
 
 Para que serve: Ramon, 27/12/2026: "coloca no sistema, não só nesse momento, mas em qualquer outro momento em que cache possa ajudar a construção dele, para evitar custos de IA e
-dar respostas mais diretas e rápidas." Quem consome: a página Compras parecidas, a função dos outros órgãos e o leitor da noite. Como se prova: tests/test_respostas_guardadas.py e
-tests/test_toda_pergunta_tem_regra.py, que reprova a pergunta à IA que não está em NA_PORTA nem em FORA_DA_PORTA.
+dar respostas mais diretas e rápidas." Quem consome: a página Compras parecidas, a função dos outros órgãos, o leitor da noite, a pesquisa de preços e as obrigações da lei.
+Como se prova: tests/test_respostas_guardadas.py, tests/test_precos_e_lei_na_porta.py e tests/test_toda_pergunta_tem_regra.py, que reprova a pergunta à IA que não está em NA_PORTA nem
+em FORA_DA_PORTA.
 
 Entrada: o assunto, o que a pessoa digitou, o que mais o modelo lê, e a versão da pergunta (a instrução inteira, o modelo e o jeito de perguntar).
 O que acontece, em perguntar_uma_vez:
@@ -12,6 +13,7 @@ O que acontece, em perguntar_uma_vez:
 4- duas pessoas com a mesma pergunta ao mesmo tempo pagam uma vez. A segunda lê de novo por até ESPERA_S, até a resposta da primeira chegar, e sem ela pergunta por conta própria.
 5- da resposta só se guardam os campos do assunto, cada um no formato dele. Texto da pessoa não é formato de nenhum, e o CPF sai antes.
 6- a resposta que vale não é trocada por ninguém, e a que vale para todos os órgãos só o programa grava: o pedido que chega em nome de uma pessoa é recusado.
+A pesquisa de preços lê e grava dentro da função do banco, junto com o preço, e por isso usa as peças da porta (ler, primeiras e a vez) no lugar de perguntar_uma_vez.
 Saída: a resposta e de onde ela veio (GUARDADA ou MODELO). A tabela é a resposta_guardada_do_modelo (mudança 0055). O usuário da função não apaga linha: a vencida é trocada quando a
 pergunta volta, e a esquecida (esquecer) deixa de valer.
 """
@@ -73,6 +75,33 @@ def compras_publicas(v: Any) -> bool:
     return isinstance(v, list) and all(isinstance(c, dict) and "chave" in c for c in v)
 
 
+def frase_do_modelo(ate: int) -> Callable[[Any], bool]:
+    """O que o modelo escreveu com as palavras dele, até `ate` letras. Pode repetir o que a pessoa digitou, e por isso só entra em assunto da própria prefeitura, ou que só leu fatos."""
+    return lambda v: isinstance(v, str) and len(v) <= ate
+
+
+def sim_ou_nao(v: Any) -> bool:
+    return isinstance(v, bool)
+
+
+def nomes(v: Any) -> bool:
+    return isinstance(v, list) and len(v) <= 3 and all(isinstance(n, str) and 0 < len(n) <= 80 for n in v)
+
+
+def tamanho_ou_nada(v: Any) -> bool:
+    return v is None or isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+
+
+def fatos_da_compra(v: Any) -> bool:
+    return isinstance(v, dict) and all(codigo(f) and r in ("sim", "talvez") for f, r in v.items())
+
+
+def obrigacoes_escolhidas(v: Any) -> bool:
+    """[[o número da obrigação, vale ou depende, o motivo, a nota]]."""
+    return isinstance(v, list) and all(isinstance(x, list) and len(x) == 4 and isinstance(x[0], int) and x[1] in ("vale", "depende") and frase_do_modelo(200)(x[2])
+                                       and isinstance(x[3], (int, float)) for x in v)
+
+
 @dataclass(frozen=True)
 class Regra:
     guarda: str                                   # o que fica guardado
@@ -85,34 +114,60 @@ class Regra:
     passo: str = ""                               # o nome do passo na tela Custo de IA
     tipo: str = "leitura"
     motivo: str = ""                              # em FORA_DA_PORTA, por que ainda não passa por aqui
+    por_vez: int = MAXIMO_POR_VEZ                 # quantas chaves cabem em um pedido
+    na_pergunta: int = 1                          # quantas delas vão em uma pergunta paga só: é o que a tela Custo de IA conta como respondida sem pagar
+    tamanho: int = TAMANHO_MAXIMO                 # quantas letras a resposta guardada pode ter
 
 
 _JUIZ, _PRECOS, _DECISOES = "contato/juiz_da_base_de_leitura.py", "contato/juiz_dos_precos.py", "contato/classificador_das_decisoes.py"
 _DA_TELA, _RELACAO = "compras_parecidas", ("igual", "parecida", "nenhuma")
+_LEI = "contato/leis_obrigacoes.py"
+_DO_PAR = {"veredito": palavra_de("mesmo", "outra_unidade", "outro"), "cabem": tamanho_ou_nada, "porque": frase_do_modelo(400)}
+_CHAVE_DO_PAR = "o texto e a unidade do item, a faixa da quantidade (1, 2 a 12, 13 a 999, 1.000 ou mais), e o texto e a unidade da compra comparada"
 
 NA_PORTA: dict[str, Regra] = {
     "compra_parecida": Regra(
         "a chave da compra igual ou da parecida, e os votos", "o texto do pedido e a lista das compras que o modelo lê", "30 dias, ou quando a lista muda", PREFEITURA,
-        (f"{_JUIZ}:SISTEMA_COM_PARECIDA", f"{_JUIZ}:corpo", f"{_JUIZ}:chamar"), 30, {"escolha": compra_ou_nada, "parecida": compra_ou_nada, "votos": votos}, _DA_TELA),
+        (f"{_JUIZ}:SISTEMA_COM_PARECIDA", f"{_JUIZ}:corpo", f"{_JUIZ}:chamar", f"{_JUIZ}:_responder"), 30, {"escolha": compra_ou_nada, "parecida": compra_ou_nada, "votos": votos}, _DA_TELA),
     "relacao": Regra(
-        "igual, parecida ou nenhuma", "o texto do pedido e o objeto da compra", "30 dias", PREFEITURA, (f"{_JUIZ}:SISTEMA_COM_PARECIDA", f"{_JUIZ}:corpo", f"{_JUIZ}:chamar"), 30,
+        "igual, parecida ou nenhuma", "o texto do pedido e o objeto da compra", "30 dias", PREFEITURA, (f"{_JUIZ}:SISTEMA_COM_PARECIDA", f"{_JUIZ}:corpo", f"{_JUIZ}:chamar", f"{_JUIZ}:_responder"), 30,
         {"relacao": palavra_de(*_RELACAO)}, _DA_TELA),
     "compra_de_fora": Regra(
         "as compras publicadas que servem ao pedido, sem a frase do modelo", "o texto do pedido, o documento, a forma, o índice do dia, o programa no ar e os nomes que não vieram do modelo",
-        "1 dia, porque a lista das compras do país é refeita toda noite", PREFEITURA, (f"{_JUIZ}:SISTEMA_DE_FORA", f"{_JUIZ}:corpo", f"{_JUIZ}:chamar"), 1,
+        "1 dia, porque a lista das compras do país é refeita toda noite", PREFEITURA, (f"{_JUIZ}:SISTEMA_DE_FORA", f"{_JUIZ}:corpo", f"{_JUIZ}:chamar", f"{_JUIZ}:_responder"), 1,
         {"compras": compras_publicas, "reserva": compras_publicas, "recusadas_pelo_juiz": compras_publicas, "situacao": palavra_de("encontradas", "nenhuma"), "motivo": texto_publico,
          "regra_da_forma": lambda v: isinstance(v, dict)}, "compras_de_outros_orgaos"),
     "decisao_do_tribunal": Regra(
         "o grupo, a causa e o trecho da decisão publicada", "o texto que o tribunal publicou", "não vence: a decisão publicada não muda", TODOS,
-        (f"{_DECISOES}:SISTEMA", f"{_DECISOES}:pedido", f"{_DECISOES}:chama"), None, {"grupo": codigo, "causa_id": codigo, "trecho": texto_publico}, "leitura_da_noite"),
+        (f"{_DECISOES}:SISTEMA", f"{_DECISOES}:pedido", f"{_DECISOES}:chama", f"{_DECISOES}:_responder"), None, {"grupo": codigo, "causa_id": codigo, "trecho": texto_publico}, "leitura_da_noite"),
+    # a pesquisa de preços (contato/pesquisa_de_precos.py): a primeira resposta vale sempre, e a mesma compra com a mesma base dá o mesmo valor
+    "tipo_do_item": Regra(
+        "se o item é só desta compra, do que o tamanho depende, e até 3 nomes dele", "o texto, a unidade e a faixa da quantidade (1, 2 a 12, 13 a 999, 1.000 ou mais)",
+        "não vence: a mesma compra tem de dar o mesmo valor", PREFEITURA, (f"{_PRECOS}:SISTEMA_DO_ITEM", f"{_PRECOS}:_perguntar"), None,
+        {"so_deste_contrato": sim_ou_nao, "depende_de": frase_do_modelo(1000), "nomes": nomes}, "pesquisa_de_precos"),
+    "par_de_precos": Regra(
+        "o veredito, quanto cabe na embalagem e o motivo", _CHAVE_DO_PAR, "não vence: os dois textos não mudam", PREFEITURA, (f"{_PRECOS}:SISTEMA_DAS_COMPRAS", f"{_PRECOS}:_perguntar"), None,
+        _DO_PAR, "pesquisa_de_precos", por_vez=100, na_pergunta=20),
+    "par_de_precos_pensando": Regra(
+        "o veredito, quanto cabe na embalagem e o motivo, da segunda vez, em que o modelo pensa antes", _CHAVE_DO_PAR, "não vence: os dois textos não mudam", PREFEITURA,
+        (f"{_PRECOS}:SISTEMA_DAS_COMPRAS", f"{_PRECOS}:_perguntar"), None, _DO_PAR, "pesquisa_de_precos", por_vez=100, na_pergunta=20),
+    # o que a lei obriga na compra (contato/leis_obrigacoes.py). Quem relê a lei troca a impressão digital do artigo, e com ela a chave
+    "fatos_da_compra": Regra(
+        "os fatos com sim ou talvez, e o resumo da compra em três campos, sem quantidade, marca nem nome", "o texto do pedido e a instrução, com as 25 perguntas",
+        "180 dias, ou quando uma das perguntas muda", PREFEITURA, (f"{_LEI}:INSTRUCAO_DOS_FATOS",), 180,
+        {"objeto": frase_do_modelo(160), "jeito": frase_do_modelo(80), "uso": frase_do_modelo(160), "fatos": fatos_da_compra}, "obrigacoes_da_lei"),
+    "obrigacoes_da_compra": Regra(
+        "o número de cada obrigação escolhida, se ela vale ou depende, o motivo e a nota", "os fatos com as perguntas deles, o resumo, e cada obrigação aberta com a impressão digital do artigo",
+        "180 dias, ou quando uma pergunta ou um dos artigos muda", TODOS, (f"{_LEI}:INSTRUCAO_DO_FILTRO", f"{_LEI}:INSTRUCAO_DA_ESCOLHA"), 180, {"escolha": obrigacoes_escolhidas},
+        "obrigacoes_da_lei", tamanho=60_000),
 }
 
 _NA_COMPRA = "não vence: fica nas tabelas da compra e some com ela"
+_MANDA = "contato/tela_do_piloto.py:perguntar_ao_modelo"
 _449 = "no rascunho 449, com o agente da escolha do item"
-_442 = "nos rascunhos 442 e 457, e a resposta depende da compra"
-_437 = "nos rascunhos 437 e 457, com os agentes do redator, e a parte pronta já fica na compra"
-_441 = "no rascunho 441, e o documento pronto já fica na compra"
-_464 = "com o agente do rascunho 464, que já guarda a resposta na mesma tabela e passa a usar a porta"
+_442 = "com o agente do Complete o pedido: a resposta já fica nas tabelas da compra, e só a compra nova com os mesmos itens pagaria de novo"
+_437 = "com os agentes do redator: a parte pronta já fica na compra, e a pergunta leva os fatos só dela"
+_441 = "com o agente do edital: o documento pronto já fica na compra"
 
 
 def _fora(guarda: str, chave: str, vence: str, alcance: str, motivo: str, *onde: str, dias: int | None = None) -> Regra:
@@ -124,27 +179,25 @@ FORA_DA_PORTA: dict[str, Regra] = {
     "item_do_pedido": _fora("o código do item", "o texto e a unidade, sem os finalistas", "180 dias, ou quando o código sai do Catálogo", PREFEITURA, _449, "contato/escolha_do_item.py", dias=180),
     "item_sem_pensar": _fora("o código do item", "o texto e a unidade, sem os finalistas", "180 dias, ou quando o código sai do Catálogo", PREFEITURA, _449, "contato/escolha_do_item.py", dias=180),
     "nomes_da_coisa": _fora("até 3 nomes e o da compra mais comum", "o texto do pedido", "180 dias", PREFEITURA, "com o agente do ramo procura-do-pedido-2026-12-27, que já guarda os nomes",
-                            f"{_JUIZ}:SISTEMA_DOS_NOMES", f"{_JUIZ}:nomes_da_coisa", f"{_JUIZ}:chamar", dias=180),
-    "linha_do_plano": _fora("a linha do plano anual", "a compra e os itens dela", _NA_COMPRA, COMPRA, _442, "contato/complemento_do_pedido.py"),
-    "dotacao": _fora("a dotação", "a compra e a secretaria", _NA_COMPRA, COMPRA, _442, "contato/complemento_do_pedido.py"),
-    "motivo_da_compra": _fora("o motivo escrito", "a compra e os itens dela", _NA_COMPRA, COMPRA, _442, "contato/complemento_do_pedido.py"),
-    "medidas_do_preco": _fora("as medidas que formam o preço", "o objeto e a versão das normas", "90 dias, porque norma muda", PREFEITURA, _442, "contato/medidas_do_preco.py", dias=90),
-    "valores_das_medidas": _fora("o valor que mais órgãos usam", "o objeto, as medidas e a versão das normas", "90 dias, porque norma muda", PREFEITURA, _442, "contato/medidas_do_preco.py", dias=90),
-    "tipo_do_item": _fora("se o item é só desta compra, e os nomes dele", "o texto, a unidade e a faixa da quantidade (1, 2 a 12, 13 a 999, 1.000 ou mais)", "180 dias", PREFEITURA, _464,
-                          f"{_PRECOS}:SISTEMA_DO_ITEM", f"{_PRECOS}:_perguntar", dias=180),
-    "par_de_precos": _fora("o veredito e os tamanhos", "o texto e a unidade do item e os da compra", "não vence: os dois textos não mudam", PREFEITURA, _464,
-                           f"{_PRECOS}:SISTEMA_DAS_COMPRAS", f"{_PRECOS}:_perguntar"),
-    "par_de_precos_pensando": _fora("o veredito e os tamanhos", "o texto e a unidade do item e os da compra", "não vence: os dois textos não mudam", PREFEITURA, _464,
-                                    f"{_PRECOS}:SISTEMA_DAS_COMPRAS", f"{_PRECOS}:_perguntar"),
+                            f"{_JUIZ}:SISTEMA_DOS_NOMES", f"{_JUIZ}:nomes_da_coisa", f"{_JUIZ}:chamar", f"{_JUIZ}:_responder", dias=180),
+    "linha_do_plano": _fora("a linha do plano anual", "a compra e os itens dela", _NA_COMPRA, COMPRA, _442, "contato/complemento_do_pedido.py", _MANDA),
+    "dotacao": _fora("a dotação", "a compra e a secretaria", _NA_COMPRA, COMPRA, _442, "contato/complemento_do_pedido.py", _MANDA),
+    "motivo_da_compra": _fora("o motivo escrito", "a compra e os itens dela", _NA_COMPRA, COMPRA, _442, "contato/complemento_do_pedido.py", _MANDA),
+    "medidas_do_preco": _fora("as medidas que formam o preço", "o objeto e a versão das normas", "90 dias, porque norma muda", PREFEITURA, _442, "contato/medidas_do_preco.py", _MANDA, dias=90),
+    "valores_das_medidas": _fora("o valor que mais órgãos usam", "o objeto, as medidas e a versão das normas", "90 dias, porque norma muda", PREFEITURA, _442, "contato/medidas_do_preco.py", _MANDA, dias=90),
     **{nome: _fora(guarda, "a compra, a parte e os fatos dela", _NA_COMPRA, COMPRA, _437, "contato/redator.py") for nome, guarda in (
         ("ficha_da_compra", "a ficha"), ("partes_dificeis", "a parte escrita"), ("partes_leves", "a parte escrita"), ("leitura_das_partes", "as frases a corrigir"),
         ("correcao_da_parte", "a frase corrigida"), ("exigencia_que_faltou", "a frase nova"), ("leitura_do_fim", "as dúvidas do documento"))},
     "onde_o_termo_diz": _fora("onde o termo diz cada coisa", "a compra e o termo aprovado", _NA_COMPRA, COMPRA, _441, "contato/edital.py"),
     # as duas abaixo não estavam nas 25 do desenho: o teste que lê o código as achou
     "escolha_do_redator": _fora("a chave da compra igual", "o texto do pedido e a lista das compras", "30 dias", PREFEITURA,
-                                "só a operação direta base_de_leitura.buscar a faz, e nenhuma página a chama", f"{_JUIZ}:SISTEMA", f"{_JUIZ}:corpo", f"{_JUIZ}:chamar", dias=30),
+                                "só a operação direta base_de_leitura.buscar a faz, e nenhuma página a chama", f"{_JUIZ}:SISTEMA", f"{_JUIZ}:corpo", f"{_JUIZ}:chamar", f"{_JUIZ}:_responder", dias=30),
     "linha_do_plano_pela_leitura": _fora("o veredito da linha do plano", "a linha e os candidatos", "não vence: vira a ligação gravada da linha", PREFEITURA,
                                          "nada no ar a chama: a função que a faz só roda nos testes", "contato/leitura_da_ligacao.py"),
+    "leitura_do_artigo": _fora("o que o artigo obriga em uma compra, com o trecho literal", "a norma, o artigo e a impressão digital do texto", "quando o artigo muda", TODOS,
+                               "a leitura já fica na tabela obrigacao_da_lei, e só o artigo que mudou volta à fila", "contato/leis_leitura.py:INSTRUCAO"),
+    "prova_da_chave": _fora("nada: a chamada mínima só prova que a chave do modelo vale de dentro da função", "nenhuma", "na hora", TODOS, "a resposta guardada não provaria nada",
+                            "contato/lambdas/redator.py:_pronto"),
     "regras_do_termo": _fora("as regras do termo", "a compra e o termo aprovado", _NA_COMPRA, COMPRA, _441, "contato/edital.py"),
 }
 
@@ -181,7 +234,7 @@ def _na_tabela(assunto: str, chave: Any, prefeitura: Any, compra: Any) -> str:
     return chave_da_resposta(chave, *de_quem)
 
 
-def _da_vez(assunto: str, chave: Any, prefeitura: Any, compra: Any) -> str:
+def da_vez(assunto: str, chave: Any, prefeitura: Any, compra: Any) -> str:
     """A chave da linha que diz que alguém está fazendo esta pergunta agora."""
     return chave_da_resposta(_na_tabela(assunto, chave, prefeitura, compra), "a vez")
 
@@ -208,14 +261,18 @@ def _so_os_campos(assunto: str, resposta: Any) -> dict[str, Any]:
 _LIMITE = "CASE WHEN %s::int IS NULL THEN 'epoch'::timestamptz ELSE now() - make_interval(days => %s::int) END"
 
 
-def ler(con: db.Conexao, assunto: str, chaves: Any, *, prefeitura: int | None = None, compra: int | None = None) -> dict[str, dict]:
-    """{chave: resposta} das que estão guardadas e ainda valem para quem pede, contadas na tela Custo de IA como respondidas sem pagar."""
-    if not isinstance(chaves, list) or not 1 <= len(chaves) <= MAXIMO_POR_VEZ:
-        raise EntradaInvalida(f"chaves tem de ser uma lista de 1 a {MAXIMO_POR_VEZ} resumos")
+def _ate_o_maximo(assunto: str, chaves: Any, tipo: type = list) -> None:
+    if not isinstance(chaves, tipo) or not 1 <= len(chaves) <= regra(assunto).por_vez:
+        raise EntradaInvalida(f"{assunto} recebe de 1 a {regra(assunto).por_vez} chaves por vez, em {'uma lista' if tipo is list else '{chave: resposta}'}")
+
+
+def ler(con: db.Conexao, assunto: str, chaves: Any, *, prefeitura: int | None = None, compra: int | None = None, conta: bool = True) -> dict[str, dict]:
+    """{chave: resposta} das que estão guardadas e ainda valem para quem pede, contadas na tela Custo de IA como respondidas sem pagar. `conta` é falso em quem só confere a que vale."""
+    _ate_o_maximo(assunto, chaves)
     qual, linhas = regra(assunto), {_na_tabela(assunto, c, prefeitura, compra): c for c in chaves}
     achadas = con.execute(f"SELECT chave, resposta FROM resposta_guardada_do_modelo WHERE chave = ANY(%s) AND guardada_em > {_LIMITE}", (list(linhas), qual.dias, qual.dias)).fetchall()
-    if achadas:
-        contar(con, assunto, len(achadas))
+    if achadas and conta:
+        contar(con, assunto, -(-len(achadas) // qual.na_pergunta))
     return {linhas[l["chave"]]: l["resposta"]["resposta"] for l in achadas}
 
 
@@ -233,35 +290,30 @@ def contar(con: db.Conexao, assunto: str, quantas: int = 1) -> dict[str, int]:
 def guardar(con: db.Conexao, assunto: str, respostas: Any, *, prefeitura: int | None = None, compra: int | None = None) -> dict[str, int]:
     """Guarda as que ainda não existem, e solta a vez de cada uma no mesmo passo. A que já está guardada e vale fica como está: quem chegou primeiro responde por todos."""
     _so_o_programa(assunto, prefeitura)
-    if not isinstance(respostas, dict) or not 1 <= len(respostas) <= MAXIMO_POR_VEZ:
-        raise EntradaInvalida(f"respostas tem de ser {{chave: resposta}}, de 1 a {MAXIMO_POR_VEZ}")
-    qual, linhas = regra(assunto), []
+    _ate_o_maximo(assunto, respostas, dict)
+    qual, linhas = regra(assunto), {}
     for chave, resposta in respostas.items():
         texto = json.dumps({"assunto": assunto, "resposta": _so_os_campos(assunto, resposta)}, ensure_ascii=False)
-        if len(texto) > TAMANHO_MAXIMO:
+        if len(texto) > qual.tamanho:
             raise EntradaInvalida("resposta comprida demais")
-        linhas.append((_na_tabela(assunto, chave, prefeitura, compra), texto, qual.dias, qual.dias))
-    guardadas = 0
+        linhas[_na_tabela(assunto, chave, prefeitura, compra)] = texto
     with con.transaction():
-        for linha in sorted(linhas):
-            guardadas += con.execute(
-                "INSERT INTO resposta_guardada_do_modelo AS t (chave, resposta) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET resposta = EXCLUDED.resposta, guardada_em = now() "
-                f"WHERE t.guardada_em <= {_LIMITE}", linha).rowcount
+        guardadas = con.execute(
+            "INSERT INTO resposta_guardada_do_modelo AS t (chave, resposta) SELECT n.c, n.r::jsonb FROM unnest(%s::text[], %s::text[]) AS n(c, r) ORDER BY n.c "
+            f"ON CONFLICT (chave) DO UPDATE SET resposta = EXCLUDED.resposta, guardada_em = now() WHERE t.guardada_em <= {_LIMITE}",
+            (list(linhas), list(linhas.values()), qual.dias, qual.dias)).rowcount
         soltar(con, assunto, list(respostas), prefeitura=prefeitura, compra=compra)
     return {"guardadas": guardadas}
 
 
-def primeiras(con: db.Conexao, respostas: dict[str, dict]) -> dict[str, dict]:
-    """Guarda as respostas que ainda não existem e devolve a que vale para cada chave, que é sempre a primeira que chegou, sem prazo. É o que faz a pesquisa de preços dar o mesmo valor
-    para a mesma compra com a mesma base (contato/pesquisa_de_precos.py)."""
-    if respostas:
-        con.execute("INSERT INTO resposta_guardada_do_modelo (chave, resposta) SELECT t.c, t.r::jsonb FROM unnest(%s::text[], %s::text[]) AS t(c, r) ON CONFLICT (chave) DO NOTHING",
-                    (list(respostas), [json.dumps(r, ensure_ascii=False) for r in respostas.values()]))
-    return as_que_ha(con, list(respostas))
-
-
-def as_que_ha(con: db.Conexao, chaves: list[str]) -> dict[str, dict]:
-    return {l["chave"]: l["resposta"] for l in con.execute("SELECT chave, resposta FROM resposta_guardada_do_modelo WHERE chave = ANY(%s)", (chaves,)).fetchall()} if chaves else {}
+def primeiras(con: db.Conexao, assunto: str, respostas: Mapping[str, dict], *, prefeitura: int | None = None, compra: int | None = None) -> dict[str, dict]:
+    """A resposta que vale para cada chave, que é sempre a primeira que chegou: guarda as que faltam e lê de volta. É o que faz a pesquisa de preços dar o mesmo valor para a mesma compra
+    com a mesma base (contato/pesquisa_de_precos.py). A que não está no formato do assunto serve a quem perguntou, volta como veio e não se guarda."""
+    servem = _as_que_servem(assunto, {c: Resposta(r) for c, r in respostas.items()})
+    if not servem:
+        return dict(respostas)
+    guardar(con, assunto, servem, prefeitura=prefeitura, compra=compra)
+    return {**respostas, **ler(con, assunto, list(servem), prefeitura=prefeitura, compra=compra, conta=False)}
 
 
 def pegar_a_vez(con: db.Conexao, chaves: list[str], quem: str, segundos: float) -> set[str]:
@@ -272,7 +324,9 @@ def pegar_a_vez(con: db.Conexao, chaves: list[str], quem: str, segundos: float) 
         (quem, segundos, chaves)).fetchall()} if chaves else set()
 
 
-def soltar_a_vez(con: db.Conexao, quem: str, chaves: list[str]) -> int:
+def soltar_a_vez(con: db.Conexao, quem: str, chaves: Any) -> int:
+    if not isinstance(chaves, list) or not all(isinstance(c, str) and CHAVE.fullmatch(c) for c in chaves):
+        raise EntradaInvalida("a vez se solta pela lista das chaves dela")
     # as linhas são presas na mesma ordem de pegar_a_vez: quem solta e quem relê ao mesmo tempo não se travam
     return con.execute("UPDATE resposta_guardada_do_modelo SET resposta = jsonb_build_object('quem', '', 'ate', 0) WHERE chave IN (SELECT chave FROM resposta_guardada_do_modelo "
                        "WHERE chave = ANY(%s) AND resposta->>'quem' = %s ORDER BY chave FOR UPDATE)", (chaves, quem)).rowcount
@@ -283,7 +337,7 @@ def ler_ou_pegar_a_vez(con: db.Conexao, assunto: str, chaves: Any, *, prefeitura
     prontas = ler(con, assunto, chaves, prefeitura=prefeitura, compra=compra)
     if regra(assunto).alcance == TODOS and prefeitura is not None:       # a pessoa lê o que vale para todos, e não grava nem a vez
         return prontas, []
-    vezes = {_da_vez(assunto, c, prefeitura, compra): c for c in chaves if c not in prontas}
+    vezes = {da_vez(assunto, c, prefeitura, compra): c for c in chaves if c not in prontas}
     minhas = pegar_a_vez(con, list(vezes), assunto, VEZ_S)
     if minhas:                   # a resposta da outra pessoa pode ter chegado entre a leitura e a vez que ela soltou
         prontas.update(ler(con, assunto, [vezes[vez] for vez in minhas], prefeitura=prefeitura, compra=compra))
@@ -293,9 +347,8 @@ def ler_ou_pegar_a_vez(con: db.Conexao, assunto: str, chaves: Any, *, prefeitura
 def soltar(con: db.Conexao, assunto: str, chaves: Any, *, prefeitura: int | None = None, compra: int | None = None) -> dict[str, int]:
     """A pergunta acabou, com resposta ou sem: a próxima pessoa não espera por ela."""
     _so_o_programa(assunto, prefeitura)
-    if not isinstance(chaves, list) or not 1 <= len(chaves) <= MAXIMO_POR_VEZ:
-        raise EntradaInvalida(f"chaves tem de ser uma lista de 1 a {MAXIMO_POR_VEZ} resumos")
-    return {"soltas": soltar_a_vez(con, assunto, [_da_vez(assunto, c, prefeitura, compra) for c in chaves])}
+    _ate_o_maximo(assunto, chaves)
+    return {"soltas": soltar_a_vez(con, assunto, [da_vez(assunto, c, prefeitura, compra) for c in chaves])}
 
 
 def esquecer(con: db.Conexao, assunto: str) -> dict[str, int]:
@@ -357,7 +410,7 @@ class NoDeposito:
         for c in chaves:
             onde = _na_tabela(assunto, c, self._prefeitura, None)
             r = self._deposito.resposta(onde)
-            vez = self._deposito.pegar_a_vez_da_resposta(_da_vez(assunto, c, self._prefeitura, None), VEZ_S) if r is None else ""
+            vez = self._deposito.pegar_a_vez_da_resposta(da_vez(assunto, c, self._prefeitura, None), VEZ_S) if r is None else ""
             if vez == "tomada":        # a resposta da outra pessoa pode ter chegado entre a leitura e a vez que ela soltou
                 r = self._deposito.resposta(onde)
             elif r is None and not vez:
@@ -367,7 +420,7 @@ class NoDeposito:
 
     def soltar(self, assunto: str, chaves: Sequence[str]) -> None:
         for chave in chaves:
-            self._deposito.soltar_a_vez_da_resposta(_da_vez(assunto, chave, self._prefeitura, None))
+            self._deposito.soltar_a_vez_da_resposta(da_vez(assunto, chave, self._prefeitura, None))
 
     def guardar(self, assunto: str, respostas: Mapping[str, dict]) -> None:
         for chave, resposta in respostas.items():

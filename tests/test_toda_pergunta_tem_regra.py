@@ -49,7 +49,7 @@ def test_toda_pergunta_do_codigo_tem_regra():
     'SISTEMA_NOVO = "Diga"\ndef f():\n    return {"messages": []}\n'])
 def test_a_pergunta_nova_de_mentira_reprova(codigo):
     assert sem_regra(perguntas("contato/pergunta_nova.py", codigo))
-    assert not sem_regra(perguntas("contato/redator.py", codigo))      # a do rascunho 437 já está na lista, com o motivo
+    assert not sem_regra(perguntas("contato/redator.py", codigo))      # o arquivo do redator já está na lista, com o motivo
 
 
 def test_a_instrucao_nova_num_arquivo_que_ja_pergunta_tambem_reprova():
@@ -57,8 +57,13 @@ def test_a_instrucao_nova_num_arquivo_que_ja_pergunta_tambem_reprova():
     assert sem_regra(perguntas("contato/juiz_da_base_de_leitura.py", juiz)) == {"contato/juiz_da_base_de_leitura.py:SISTEMA_NOVO"}
 
 
-def test_as_25_do_desenho_e_as_duas_que_o_codigo_mostrou_dizem_tudo():
-    assert len(porta.NA_PORTA) == 4 and len(porta.FORA_DA_PORTA) == 23 and set(porta.NA_PORTA).isdisjoint(porta.FORA_DA_PORTA)
+# as que não estavam nas 25 do desenho: duas que este teste achou no código, as três da lei e a prova da chave do redator
+ALEM_DAS_25 = {"escolha_do_redator", "linha_do_plano_pela_leitura", "fatos_da_compra", "obrigacoes_da_compra", "leitura_do_artigo", "prova_da_chave"}
+
+
+def test_as_25_do_desenho_e_as_outras_que_o_codigo_mostrou_dizem_tudo():
+    assert len(set(porta.NA_PORTA) - ALEM_DAS_25) == 7 and len(set(porta.FORA_DA_PORTA) - ALEM_DAS_25) == 18 and ALEM_DAS_25 <= {*porta.NA_PORTA, *porta.FORA_DA_PORTA}
+    assert set(porta.NA_PORTA).isdisjoint(porta.FORA_DA_PORTA)
     for nome, r in {**porta.NA_PORTA, **porta.FORA_DA_PORTA}.items():
         assert r.guarda and r.chave and r.vence and r.onde and r.alcance in (porta.COMPRA, porta.PREFEITURA, porta.TODOS), nome
         assert (r.dias is None) == (not re.match(r"\d+ dias?", r.vence)) and (r.dias is None or r.vence.startswith(f"{r.dias} dia")), nome
@@ -66,11 +71,12 @@ def test_as_25_do_desenho_e_as_duas_que_o_codigo_mostrou_dizem_tudo():
 
 
 def test_quem_esta_na_porta_passa_mesmo_por_ela():
+    """Por perguntar_uma_vez, ou por primeiras, que a pesquisa de preços usa dentro da função do banco."""
     chamadas = set()
     for a in (RAIZ / "contato").rglob("*.py"):
         for n in ast.walk(ast.parse(a.read_text(encoding="utf-8"))):
-            if isinstance(n, ast.Call) and any(getattr(f, "attr", getattr(f, "id", "")) == "perguntar_uma_vez" for f in (n.func, *n.args)):
-                chamadas |= {x.value for x in n.args if isinstance(x, ast.Constant)}
+            if isinstance(n, ast.Call) and any(getattr(f, "attr", getattr(f, "id", "")) in ("perguntar_uma_vez", "primeiras") for f in (n.func, *n.args)):
+                chamadas |= {x.value for x in n.args if isinstance(x, ast.Constant) and isinstance(x.value, str)}
     assert chamadas == set(porta.NA_PORTA)
 
 

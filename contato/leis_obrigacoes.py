@@ -6,14 +6,15 @@ O que acontece:
 1- a IA responde as 25 perguntas de sim ou não (contato/dados/leis/fatos.json) e resume a compra em três campos sem quantidade, marca nem nome.
 2- o banco abre as obrigações desses fatos (candidatas). A obrigação que precisa de um fato respondido com não fica de fora aqui, sem IA.
 3- a IA escolhe as que se aplicam, com o motivo. Ela só vê os fatos e o resumo. Por isso a escolha serve para outra compra igual sem levar o texto da primeira.
-As duas respostas ficam na resposta_guardada_do_modelo. A chave da escolha junta os fatos, o resumo, a instrução e a lista de obrigações. O artigo que muda, muda a
-lista, e a escolha velha não volta.
+As duas perguntas passam pela porta única (contato/respostas_guardadas.py, assuntos fatos_da_compra e obrigacoes_da_compra), que diz o que se guarda, com que chave e quando
+vence. A dos fatos vale para a prefeitura de quem pede. A da escolha vale para todos os órgãos, porque a IA só leu os fatos e o resumo, e por isso só o programa a grava, sem o
+usuário. A chave dela junta os fatos com as perguntas deles, o resumo, as instruções e as obrigações com a impressão digital do artigo. A pergunta ou o artigo que muda, muda a
+chave, e a resposta velha não volta.
 Saída (obrigacoes_da_compra): as obrigações, da lei para o termo: a norma, o artigo, o trecho, a frase, o motivo e, na que depende de algo que o pedido não diz, a condição.
 """
 from __future__ import annotations
 
 import concurrent.futures as cf
-import hashlib
 import json
 import re
 from collections.abc import Callable, Sequence
@@ -25,6 +26,7 @@ from contato import db
 from contato.leis_corte import so_espacos
 from contato.leis_guardadas import PedidoInvalido, _acha
 from contato.porta_do_cpf import resposta_sem_cpf, texto_sem_cpf
+from contato.respostas_guardadas import GUARDADA, PelaFuncaoDoBanco, Resposta, chave_da_pergunta, perguntar_uma_vez, versao_da_pergunta
 
 FATOS = Path(__file__).parent / "dados" / "leis" / "fatos.json"
 MODELO = "claude-sonnet-5-6"
@@ -36,26 +38,6 @@ NOTA_MINIMA = 0                     # a nota de cada escolha só ordena. Na medi
 JEITOS = ("só entrega", "entrega com instalação ou montagem", "locação", "serviço da empresa em área do município", "serviço da empresa fora do município", "obra", "inscrição ou curso")
 QUEM = ("produto", "empresa", "trabalhador", "municipio")
 CAMPOS = ("artigo", "trecho", "obriga", "quem", "quando", "quando_nao", "fatos", "frase")
-VALE_POR_DIAS = 180                 # a chave já muda com a lei e com a instrução. O prazo só limpa o que ninguém pede mais
-# O que cada pergunta à IA guarda, com que chave e quando a resposta vence (Decisão 327, 27/12/2026). Os nomes são os da Regra da porta única das respostas guardadas, que está
-# noutro ramo: quando ela entrar na main, estas três linhas mudam para lá. O texto do pedido entra só na chave, já resumido, e nunca na resposta.
-PERGUNTAS = {
-    "fatos_da_compra": {
-        "guarda": "os fatos com sim ou talvez, e o resumo da compra em três campos, sem quantidade, marca nem nome",
-        "chave": "o texto inteiro do pedido, a instrução com as 25 perguntas e o modelo",
-        "vence": f"{VALE_POR_DIAS} dias, ou quando uma pergunta muda", "dias": VALE_POR_DIAS, "alcance": "quem faz o mesmo pedido, palavra por palavra",
-        "campo": "ficha", "onde": ("contato/leis_obrigacoes.py:INSTRUCAO_DOS_FATOS",)},
-    "obrigacoes_da_compra": {
-        "guarda": "o número de cada obrigação escolhida, se ela vale ou depende, o motivo e a nota",
-        "chave": "os fatos, o resumo, as obrigações abertas com a impressão digital do artigo, as duas instruções e os dois modelos",
-        "vence": f"{VALE_POR_DIAS} dias, ou quando um dos artigos muda", "dias": VALE_POR_DIAS, "alcance": "todos os órgãos, porque a IA só leu os fatos e o resumo",
-        "campo": "escolha", "onde": ("contato/leis_obrigacoes.py:INSTRUCAO_DO_FILTRO", "contato/leis_obrigacoes.py:INSTRUCAO_DA_ESCOLHA")},
-    "leitura_do_artigo": {
-        "guarda": "o que o artigo obriga em uma compra, com o trecho literal, em obrigacao_da_lei",
-        "chave": "a norma, o artigo e a impressão digital do texto",
-        "vence": "quando o artigo muda", "dias": None, "alcance": "todos os órgãos, porque a lei é pública",
-        "campo": "obrigacoes", "onde": ("contato/leis_leitura.py:INSTRUCAO",)},
-}
 
 Perguntar = Callable[[str, str, str], str]          # a instrução, o texto e o modelo
 Pedir = Callable[[str, dict], Any]
@@ -163,20 +145,6 @@ def candidatas(con: db.Conexao, respostas: dict, *, onde: Sequence[str] = ()) ->
     return [dict(x) for x in linhas if any(_na_faixa(x["artigo"], f) for f in faixas[x["lei"]])]
 
 
-def ler_guardadas(con: db.Conexao, chaves: Sequence[str]) -> dict[str, dict]:
-    return {x["chave"]: x["resposta"] for x in con.execute("SELECT chave, resposta FROM resposta_guardada_do_modelo WHERE chave = ANY(%s) AND guardada_em > now() - make_interval(days => %s)",
-                                                           (list(chaves), VALE_POR_DIAS)).fetchall()}
-
-
-def guardar_resposta(con: db.Conexao, chave: str, resposta: dict) -> dict:
-    regra = PERGUNTAS.get(str(resposta.get("assunto"))) if isinstance(resposta, dict) else None
-    if not re.fullmatch(r"[0-9a-f]{64}", str(chave)) or not regra or not regra["dias"] or set(resposta) != {"assunto", regra["campo"]}:
-        raise PedidoInvalido("a resposta guardada tem de trazer a chave, o assunto fatos_da_compra ou obrigacoes_da_compra, e só o campo dele")
-    con.execute("INSERT INTO resposta_guardada_do_modelo (chave, resposta) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET resposta = EXCLUDED.resposta, guardada_em = now()",
-                (chave, json.dumps(resposta_sem_cpf(resposta), ensure_ascii=False)))
-    return {"guardada": chave}
-
-
 # ---------- as duas perguntas à IA ----------
 
 INSTRUCAO_DOS_FATOS = """Você descreve uma compra de prefeitura por fatos. Pense em como a compra acontece de verdade: o que é entregue, quem trabalha, onde, quem usa e o que sobra.
@@ -221,10 +189,6 @@ def _json(texto: str) -> Any:
         return json.JSONDecoder().raw_decode(texto[comeco:])[0]
     except ValueError:
         raise PedidoInvalido("a IA devolveu um JSON quebrado") from None
-
-
-def _chave(*partes: Any) -> str:
-    return hashlib.sha256(json.dumps(partes, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
 def instrucao_dos_fatos() -> str:
@@ -282,8 +246,10 @@ def escolher(ficha: dict, obrigacoes: Sequence[dict], perguntar: Perguntar, mode
     def um(comeco: int) -> list[list]:
         grupo = restam[comeco:comeco + tamanho]
         bruto = _json(perguntar(INSTRUCAO_DA_ESCOLHA, _entrada_da_escolha(ficha, [_linha(n, o, ficha, True) for n, o in enumerate(grupo, 1)]), modelo))
+        if not isinstance(bruto, list):          # a resposta pela metade não vira "nenhuma obrigação", que ficaria guardada para todos
+            raise PedidoInvalido("a escolha das obrigações veio fora do formato")
         ditas: dict[int, list] = {}
-        for x in bruto if isinstance(bruto, list) else []:
+        for x in bruto:
             if isinstance(x, list) and len(x) == 4 and isinstance(x[0], int) and 1 <= x[0] <= len(grupo) and x[1] in ("vale", "depende") and isinstance(x[2], (int, float)):
                 o = grupo[x[0] - 1]
                 duvida = [fatos()[f]["pergunta"] for f in o["fatos"] if ficha["fatos"].get(f) == "talvez"]
@@ -300,22 +266,20 @@ def obrigacoes_da_compra(pedir: Pedir, perguntar: Perguntar, usuario_id: int, *,
     """O que a lei obriga nesta compra. `pedir` é a função do banco, e `perguntar` recebe a instrução, o texto e o modelo e devolve a resposta da IA.
     `fatos_confirmados` troca a resposta da IA pela do servidor, na pergunta que ficou em dúvida."""
     texto = texto_da_compra(secretaria, objeto, itens)
-    chave_dos_fatos = _chave("fatos_da_compra", modelo, instrucao_dos_fatos(), texto)
-    guardada = pedir("leis.guardadas", {"usuario_id": usuario_id, "chaves": [chave_dos_fatos]}).get(chave_dos_fatos)
-    ficha = guardada["ficha"] if guardada else responder_fatos(texto, perguntar, modelo)
-    if not guardada:
-        pedir("leis.guardar", {"usuario_id": usuario_id, "chave": chave_dos_fatos, "resposta": {"assunto": "fatos_da_compra", "ficha": ficha}})
+    chave = chave_da_pergunta("fatos_da_compra", texto, versao=versao_da_pergunta(instrucao_dos_fatos(), modelo))
+    ficha, veio_a_ficha = perguntar_uma_vez("fatos_da_compra", [chave], lambda _: {chave: Resposta(responder_fatos(texto, perguntar, modelo))},
+                                            PelaFuncaoDoBanco(pedir, usuario_id, espera=False))[chave]
+    ficha = {**ficha, "fatos": dict(sorted(ficha["fatos"].items()))}      # o banco devolve os fatos noutra ordem, e os mesmos fatos são a mesma pergunta
     if fatos_confirmados:
         juntos = {**ficha["fatos"], **fatos_confirmados}
         ficha = {**ficha, "fatos": {f: r for f, r in sorted(juntos.items()) if r != "nao"}}
     abertas = pedir("leis.candidatas", {"usuario_id": usuario_id, "fatos": ficha["fatos"], "onde": list(onde)})
-    chave = _chave("obrigacoes_da_compra", modelo, modelo_do_filtro, INSTRUCAO_DO_FILTRO, INSTRUCAO_DA_ESCOLHA, ficha, [[o["id"], o["impressao"]] for o in abertas])
-    dita = pedir("leis.guardadas", {"usuario_id": usuario_id, "chaves": [chave]}).get(chave)
-    escolha = dita["escolha"] if dita else escolher(ficha, abertas, perguntar, modelo, modelo_do_filtro)
-    if not dita:
-        pedir("leis.guardar", {"usuario_id": usuario_id, "chave": chave, "resposta": {"assunto": "obrigacoes_da_compra", "escolha": escolha}})
+    da_escolha = chave_da_pergunta("obrigacoes_da_compra", "", [_entrada_da_escolha(ficha, []), [[o["id"], o["impressao"]] for o in abertas]], versao=versao_da_pergunta(
+        INSTRUCAO_DA_ESCOLHA, modelo, INSTRUCAO_DO_FILTRO, modelo_do_filtro, POR_FILTRO, POR_ESCOLHA, SEM_FILTRO_ATE))
+    dita, veio_a_escolha = perguntar_uma_vez("obrigacoes_da_compra", [da_escolha], lambda _: {da_escolha: Resposta({"escolha": escolher(ficha, abertas, perguntar, modelo, modelo_do_filtro)})},
+                                             PelaFuncaoDoBanco(pedir, espera=False))[da_escolha]
     por_id = {o["id"]: o for o in abertas}
     return {**ficha, "duvidas": {f: fatos()[f]["pergunta"] for f, r in ficha["fatos"].items() if r == "talvez"}, "abertas": len(abertas),
-            "da_guarda": {"fatos": bool(guardada), "escolha": bool(dita)},
+            "da_guarda": {"fatos": veio_a_ficha == GUARDADA, "escolha": veio_a_escolha == GUARDADA},
             "obrigacoes": [{**{c: por_id[i][c] for c in ("id", "lei", "nome", "artigo", "dispositivos", "trecho", "obriga", "quem", "frase", "endereco")},
-                            "certeza": certeza, "motivo": motivo, "nota": nota} for i, certeza, motivo, nota in escolha if i in por_id and nota >= nota_minima]}
+                            "certeza": certeza, "motivo": motivo, "nota": nota} for i, certeza, motivo, nota in dita["escolha"] if i in por_id and nota >= nota_minima]}
