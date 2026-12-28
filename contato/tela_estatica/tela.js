@@ -380,7 +380,7 @@
       if (s && (!qual || qual === campo(linha, 'i').value)) s.remove();
     };
     // A resposta que chega depois de ela ter escolhido não troca nada: vira uma sugestão embaixo do item, e só o clique dela troca, nesta compra (Decisões 328 e 331).
-    // Quando o texto mudou depois da escolha e o modelo não respondeu, no lugar da sugestão a linha diz isso e pede para ela conferir o item (28/12/2026).
+    // Quando o texto mudou depois da escolha e o modelo não deu resposta, no lugar da sugestão a linha diz isso e pede para ela conferir o item (28/12/2026).
     var sugerir = function (linha, html) {
       var caixa = document.createElement('div'), velha = sugestao(linha);
       caixa.innerHTML = html;
@@ -436,14 +436,14 @@
     };
     // A escolha do modelo sai junto com a consulta da linha e chega em seguida. Ela troca a sugestão se a pessoa ainda não mexeu no item: nem escolheu outro, nem está com o foco nele, nem
     // procurou por outro nome. Se ela já mexeu, a escolha do modelo entra como sugestão, com um clique. Se ela falha ou demora, fica a que já está, sem aviso, a não ser que o texto tenha
-    // mudado depois da escolha dela. `linha.escolha` é null enquanto não há resposta, e vazia quando o modelo não respondeu.
+    // mudado depois da escolha dela. `linha.escolha` é null enquanto não há resposta, e vazia quando o modelo não deu nenhuma.
     var trocarPelaEscolha = function (linha) {
       if (linha.escolha === null || linha.pedindo) return;
       depoisDoClique(function () {
         var html = linha.escolha;
         if (html === null || linha.pedindo || linha.escolhendo !== texto(linha)) return;
         var dela = linha.mexeu || porProcurar(linha) || campo(linha, 'b').value || doItem(linha).contains(document.activeElement);
-        if (dela && !campo(linha, 'i')) return;      // o catálogo não respondeu, e o item dela ainda não voltou à tela
+        if (dela && !campo(linha, 'i')) return;      // o catálogo não deu resposta, e o item dela ainda não voltou à tela
         linha.escolha = null;
         if (dela) sugerir(linha, html); else if (html) porItem(linha, html);
       });
