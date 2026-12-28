@@ -227,6 +227,36 @@ def test_quem_confirma_antes_da_linha_do_plano_a_encontra_na_pagina_da_compra(co
     assert "linha-do-plano" not in compra() and "A compra está na linha 8 do plano anual" in compra() and envia(acao="linha")["body"] == ""
 
 
+def test_cada_secretaria_so_ve_e_so_grava_a_linha_e_a_dotacao_dela(con, fonte, saude, pedido, monkeypatch, usuario_do_ar):  # noqa: F811
+    """O caso da conferência de 27/12/2026: a Saúde via a linha 9, da Educação, e o servidor gravava a linha e a dotação mandadas por fora da página. As operações correm com o usuário do ar."""
+    with db.escrever(con):
+        con.execute("INSERT INTO item_do_plano_anual (id_pca, numero_item, cnpj_orgao, ano, unidade_requisitante, descricao, classe_nome, valor_total, data_desejada, lido_em) SELECT id_pca, n, cnpj_orgao, ano, 'EDUCAÇÃO', "
+                    "'GRUPO', 'GRUPO', 99000, data_desejada, lido_em FROM item_do_plano_anual, (VALUES (9), (10)) AS v(n) WHERE numero_item = 7")
+        con.execute("INSERT INTO secretaria_do_item_do_plano (id_pca, numero_item, secretaria_id, nome_lido, origem, como, calculada_em) "
+                    "VALUES ('p', 9, (SELECT id FROM secretaria WHERE slug = 'educacao'), 'EDUCAÇÃO', 'portal', 'portal', %s)", (db.agora_iso(),))
+    antiga = {"chave": "18715508000131-1-000208/2026", "objeto": "papel sulfite", "publicada_em": HOJE.isoformat(), "unidade": "Saúde", "enderecos": [], "prazo": None, "forma": None, "secretaria": "saude",
+              "dotacoes": ["1123.12.122.0001.2069.33903000", "1131.10.301.0016.2110.33903000"]}      # a compra feita para as duas secretarias traz a dotação das duas
+    monkeypatch.setattr(complemento_do_pedido, "compras_antigas", lambda *a: ([dict(antiga)], [dict(antiga)]))
+    monkeypatch.setattr(tela, "perguntar_ao_modelo", lambda perguntas: {"plano": "ASSUNTOS: 1, 2\nSERVEM: 1", "dotacao": "DOTACOES: 1, 2, 3"})
+    pede = {"token": tok(saude), "processo": pedido}
+    envia = lambda **mais: tratar(fonte, "/completar", "POST", pede | mais, sessao=saude)
+    corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
+    for visto in (corpo, envia(acao="modelo")["body"]):
+        assert "Linha 7: Grupo" in visto and "1131.10.301.0016.2110.33903000" in visto
+        assert not re.search(r'name="plano" type="radio" value="(9|10)"|Educa|value="1123', visto)
+    certo = _campos(corpo) | {"acao": "confirmar", "endereco": "Rua Dois, 225"}
+    da_educacao = "1123.12.122.0001.2069.33901400"
+    for mandado, frase in (({"plano": "9"}, "a linha 9 do plano anual é de outra secretaria"), ({"plano": "outra", "plano_outra": "9"}, "é de outra secretaria"), ({"plano": "10"}, "não diz de qual secretaria é a linha 10"),
+                           ({"dotacao": da_educacao}, "esta dotação é de outra secretaria"), ({"dotacao": "outra", "dotacao_outra": da_educacao}, "esta dotação é de outra secretaria"),
+                           ({"dotacao": "outra", "dotacao_outra": "2069"}, "começa pelo número da unidade")):
+        volta = envia(**certo | mandado)
+        assert volta["statusCode"] == 400 and frase in html.unescape(volta["body"]), mandado
+    assert envia(acao="plano", plano="9")["statusCode"] == 400
+    gravado = lambda: [json.dumps(l["valor"]) for l in con.execute("SELECT valor FROM complemento_do_pedido WHERE assunto IN ('plano', 'dotacao')").fetchall()]
+    assert not any(re.search(r'"numero": (9|10)\b|"1123\.', v) for v in gravado())
+    assert envia(**certo)["statusCode"] == 303 and any('"numero": 7' in v for v in gravado())
+
+
 def test_a_pagina_recusada_guarda_tudo_o_que_a_pessoa_enviou(con, fonte, saude, pedido):  # noqa: F811
     """O campo que o sistema também preenche volta com o que ela enviou, a escolha que saiu da lista vai para o campo "outra", e o modelo não é perguntado de novo por cima."""
     pede = {"token": tok(saude), "processo": pedido}
