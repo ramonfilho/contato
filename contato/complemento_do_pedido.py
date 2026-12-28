@@ -641,7 +641,7 @@ def guardar_objeto(con: db.Conexao, usuario_id: int, processo_id: int, *, pesqui
     return {"gravada": True}
 
 
-TRABALHOS = ("preparo", "modelo")        # o que o sistema faz sozinho, uma rodada por vez: a pesquisa do objeto com os preços, e a escolha da compra que serve de modelo
+TRABALHOS = ("preparo", "modelo", "lei")        # o que o sistema faz sozinho, uma rodada por vez: a pesquisa do objeto com os preços, a escolha da compra que serve de modelo, e a consulta à lei
 
 
 def pegar_a_vez(con: db.Conexao, usuario_id: int, processo_id: int, *, trabalho: str, quem: str, segundos: int = 90) -> dict[str, Any]:

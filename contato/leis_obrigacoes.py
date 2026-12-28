@@ -69,6 +69,11 @@ PERGUNTAS = {
         "chave": "a pergunta inteira: a instrução, a lei, o pedido, a ficha e o documento, com o modelo e o esforço. O texto de uma compra nunca responde por outra",
         "vence": f"{VALE_POR_DIAS} dias, ou quando uma letra do documento muda", "dias": VALE_POR_DIAS, "alcance": "só a mesma versão do mesmo documento, para a leitura que caiu no meio não ser paga duas vezes",
         "campo": "achados", "onde": ("contato/redator_instrucoes/leitura_forte.md",)},
+    "lei_da_compra": {
+        "guarda": "a lista da lei de uma compra: as obrigações certas e as que a pessoa confere, cada uma com a norma, o artigo e o trecho literal",
+        "chave": "o número da compra, a secretaria, o objeto e os itens com o que a pessoa respondeu, e as perguntas à IA. A lista de uma compra nunca responde por outra",
+        "vence": f"{VALE_POR_DIAS} dias, ou quando um fato da compra ou uma pergunta muda", "dias": VALE_POR_DIAS, "alcance": "só a mesma compra, com os mesmos fatos",
+        "campo": "lista", "onde": ("contato/lei_da_compra.py:PARTES",)},
     "leitura_do_artigo": {
         "guarda": "o que o artigo obriga em uma compra, com o trecho literal, em obrigacao_da_lei",
         "chave": "a norma, o artigo e a impressão digital do texto",

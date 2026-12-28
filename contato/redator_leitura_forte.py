@@ -24,6 +24,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from contato import lei_da_compra as a_lei
 from contato import redator_conferencia as conferencia
 from contato import redator_leitura, redator_trechos
 from contato.redator_palavras import FALTA
@@ -40,6 +41,10 @@ _FONTE = re.compile(r"(?i)\bart(?:igos?|s)?\.?\s*\d|\b(?:lei|decreto)\b[^.;]{0,4
 _OP = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
 SEGUNDA = ("Esta é a segunda e última volta. Um programa trocou os trechos abaixo. Leia só eles e o que eles tocam. Aponte só o que uma destas trocas criou: contradição com outra cláusula, conta ou prazo que "
            "deixou de fechar, frase que não encaixa mais. Não procure outros problemas. Se nada foi criado, devolva a lista vazia, no mesmo JSON.")
+
+
+A_LISTA = ("A lei desta compra vem em <lei_que_esta_compra_abre>, uma obrigação por linha, com a norma, o artigo e o trecho literal. Toda linha que começa por VALE NESTA COMPRA tem de estar no documento, "
+           "no estudo aprovado ou no termo, com o artigo citado. O artigo que o documento cita e que não está na lista não é erro por isso.")
 
 
 class LeituraIlegivel(ValueError):
@@ -68,10 +73,11 @@ def lei_de_toda_compra() -> str:
     return INSTRUCOES.joinpath("leitura_forte_lei.md").read_text(encoding="utf-8")
 
 
-@lru_cache(maxsize=1)
-def sistema() -> str:
-    """A parte fixa, igual letra por letra em toda compra e nos dois documentos: é ela que o serviço guarda e cobra a um décimo do preço."""
-    return INSTRUCOES.joinpath("leitura_forte.md").read_text(encoding="utf-8") + "\n<lei_que_toda_compra_abre>\n" + lei_de_toda_compra() + "\n</lei_que_toda_compra_abre>"
+@lru_cache(maxsize=2)
+def sistema(com_a_lista: bool = False) -> str:
+    """A parte fixa, igual letra por letra em toda compra e nos dois documentos: é ela que o serviço guarda e cobra a um décimo do preço. Com a lista da lei desta compra na mão
+    (contato/lei_da_compra.py), o texto grande da lei sai daqui, e a lista vai na parte que muda."""
+    return INSTRUCOES.joinpath("leitura_forte.md").read_text(encoding="utf-8") + "\n<lei_que_toda_compra_abre>\n" + (A_LISTA if com_a_lista else lei_de_toda_compra()) + "\n</lei_que_toda_compra_abre>"
 
 
 def _bloco(nome: str, texto: str) -> str:
@@ -107,8 +113,8 @@ def citados(texto: str) -> dict[str, list[str]]:
 
 
 def lei_da_compra(r: Any, texto: str) -> str:
-    """O texto dos artigos que o documento cita. A norma que o banco não tem sai dita como tal, para o leitor não supor."""
-    saem = []
+    """O texto dos artigos que o documento cita. A norma que o banco não tem sai dita como tal, para o leitor não supor. Antes dele vem a lista da lei desta compra, quando ela existe."""
+    saem = [a_lei.para_o_leitor(r.lei)] if getattr(r, "lei", None) else []
     for lei, artigos in citados(texto).items():
         try:
             for x in (r.abrir_lei(lei, artigos) if r.abrir_lei else []) or []:
@@ -318,12 +324,13 @@ def _tocados(partes: Sequence[Any], trocas: Sequence[Achado], estudo: str) -> st
 
 def _perguntar(r: Any, texto: str) -> str:
     """Uma chamada só, sem insistir: quem chama tem outro caminho. A resposta já paga desta mesma pergunta volta sem pagar de novo (contato/leis_obrigacoes.py, PERGUNTAS)."""
-    chave = hashlib.sha256("\n".join([*r.modelo_da(TAREFA), sistema(), texto]).encode()).hexdigest()
+    fixa = sistema(bool(getattr(r, "lei", None)))
+    chave = hashlib.sha256("\n".join([*r.modelo_da(TAREFA), fixa, texto]).encode()).hexdigest()
     if r.leitura_guardada and (tem := r.leitura_guardada(chave)):
         return tem
     if r.so_a_guardada:
         raise r.fora_do_ar("a leitura forte já não terminou uma vez neste documento")
-    resposta = r.perguntar_uma_vez(texto, TAREFA, sistema())
+    resposta = r.perguntar_uma_vez(texto, TAREFA, fixa)
     if r.guardar_leitura:
         r.guardar_leitura(chave, resposta)
     return resposta

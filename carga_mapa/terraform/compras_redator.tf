@@ -22,6 +22,13 @@ variable "redator_leitura_forte" {
   description = "Liga a leitura forte do estudo e do termo antes de ficarem prontos"
 }
 
+# A lei da compra dentro do estudo e do termo (contato/lei_da_compra.py). Custa uns US$ 0,17 por compra na chave paga, e por isso nasce desligada.
+variable "redator_lei_da_compra" {
+  type        = bool
+  default     = false
+  description = "Liga a consulta a lei depois da confirmacao do pedido e a conferencia dela no estudo e no termo"
+}
+
 variable "redator_ligado" {
   description = "Deixa o redator chamar o modelo, que é pago. Desligado, a função responde sem gastar nada."
   type        = bool
@@ -107,6 +114,7 @@ resource "aws_lambda_function" "compras_redator" {
       CONTATO_GRUPO_DOS_AVISOS              = aws_cloudwatch_log_group.compras_redator.name # o nome de cada aviso já mandado
       CONTATO_REDATOR_LIGADO                = var.redator_ligado ? "1" : "0"
       CONTATO_REDATOR_LEITURA_FORTE         = var.redator_leitura_forte ? "1" : "0"
+      CONTATO_REDATOR_LEI_DA_COMPRA         = var.redator_lei_da_compra ? "1" : "0"
       # o que contato/segue_sozinho.py usa na tela, para escolher o modelo e começar o estudo com a página fechada
       CONTATO_TELA_FUNCAO_EDITAL_DE_FORA = local.nome_compras_edital_de_fora
       CONTATO_TELA_FUNCAO_REDATOR        = var.redator_ligado ? local.nome_compras_redator : ""

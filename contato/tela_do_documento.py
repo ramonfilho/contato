@@ -20,7 +20,7 @@ from decimal import Decimal
 from typing import Any
 
 from contato import etapas_da_compra as etapas
-from contato import nuvem, segue_sozinho
+from contato import lei_da_compra, nuvem, segue_sozinho
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.porta_do_cpf import para_o_log
@@ -143,7 +143,8 @@ def _indice(partes: list[dict[str, Any]]) -> str:
 def _relatorio(partes: list[dict[str, Any]]) -> str:
     """O que o sistema corrigiu sozinho e as exigências que ele aplicou. Os dois ficam fechados: ninguém é obrigado a ler."""
     todos = [(p["ordem"], a) for p in partes for a in p["avisos"]]
-    da_pessoa, avisos = [x for x in todos if not x[1].get("do_sistema")], [x for x in todos if x[1].get("do_sistema")]
+    da_lei = [x for x in todos if x[1]["porque"].startswith(lei_da_compra.DA_PESSOA)]
+    da_pessoa, avisos = [x for x in todos if not x[1].get("do_sistema") and x not in da_lei], [x for x in todos if x[1].get("do_sistema")]
     vistas: dict[str, dict[str, Any]] = {}
     for p in partes:
         for x in p["exigencias"]:
@@ -152,6 +153,9 @@ def _relatorio(partes: list[dict[str, Any]]) -> str:
     if da_pessoa:
         linhas = "".join(f'<li><strong>Parte {n}.</strong> {_e(a["trecho"])}<p>{_e(a["porque"])}</p></li>' for n, a in da_pessoa)
         saida += f'<details class="bloco" open><summary>Confira antes de enviar ({len(da_pessoa)})</summary><ul class="relatorio">{linhas}</ul></details>'
+    if da_lei:          # as regras que a peça da lei não deu como certas (contato/lei_da_compra.py), cada uma com o artigo
+        linhas = "".join(f'<li><strong>Parte {n}.</strong> {_e(a["trecho"])}<p>{_e(a["porque"])}</p></li>' for n, a in da_lei)
+        saida += f'<details class="bloco" open><summary>Regras da lei para você conferir ({len(da_lei)})</summary><ul class="relatorio">{linhas}</ul></details>'
     if avisos:
         linhas = "".join(f'<li><strong>Parte {n}.</strong> {_e(a["trecho"])}<p>{_e(a["porque"])}</p></li>' for n, a in avisos)
         saida += f'<details class="bloco"><summary>De onde veio cada valor e o que o sistema corrigiu ({len(avisos)})</summary><ul class="relatorio">{linhas}</ul></details>'
