@@ -66,6 +66,7 @@ class NoArquivo:
         return str({k: corpo.decode() for k, (corpo, _) in self.s3.guardados.items()})
 
     def vence(self):
+        self.s3.guardados = {k: v for k, v in self.s3.guardados.items() if not k.startswith(VEZES)}      # a vez dura 20 segundos
         for chave in self.s3.guardados:
             self.s3.envelhece(chave, VALIDADE_S)
 
@@ -246,11 +247,13 @@ def test_quem_caiu_no_meio_e_a_outra_prefeitura_nao_seguram_ninguem(lugar, monke
 
 
 def test_a_resposta_que_chega_entre_a_leitura_e_a_vez_tambem_serve(lugar, monkeypatch):
-    nome, pagas = porta.chave_da_pergunta("relacao", "oxigênio", "a compra", versao=VERSAO), []
+    nome, pagas, primeira = porta.chave_da_pergunta("relacao", "oxigênio", "a compra", versao=VERSAO), [], lugar.ao_lado("contagem")
+    assert primeira.ler("relacao", [nome]) == ({}, [])
 
     def no_meio(pega):
         def agora(*argumentos):
-            lugar.ao_lado("contagem").guardar("relacao", {nome: {"relacao": "igual"}})
+            primeira.guardar("relacao", {nome: {"relacao": "igual"}})
+            primeira.soltar("relacao", [nome])
             return pega(*argumentos)
         return agora
     monkeypatch.setattr(porta, "pegar_a_vez", no_meio(porta.pegar_a_vez))

@@ -112,25 +112,29 @@ class Deposito:
         except Exception as erro:  # noqa: BLE001 - a resposta já está na mão de quem chama
             _aviso("nao guardei a resposta", erro)
 
-    def _marcar_a_vez(self, vez: str, ate: float, **so_se: str) -> bool:
+    def _marcar_a_vez(self, vez: str, ate: float, **so_se: str) -> None:
         self._s3.put_object(Bucket=self._balde, Key=f"{VEZES}{vez}.json", ContentType="application/json", Body=json.dumps({"ate": ate}).encode("utf-8"), **so_se)
-        return True
 
-    def pegar_a_vez_da_resposta(self, vez: str, segundos: float) -> bool:
-        """Falso quando outra pessoa está fazendo esta pergunta agora. Sem saber, é verdadeiro: quem chama pergunta, como se estivesse só."""
+    def pegar_a_vez_da_resposta(self, vez: str, segundos: float) -> str:
+        """Devolve "livre" quando ninguém fez a pergunta hoje, "tomada" quando quem a fez já soltou a vez ou caiu, e vazio quando outra pessoa a está fazendo agora. Sem saber, é "livre":
+        quem chama pergunta, como se estivesse só."""
         try:
             try:
-                return self._marcar_a_vez(vez, time.time() + segundos, IfNoneMatch="*")
+                self._marcar_a_vez(vez, time.time() + segundos, IfNoneMatch="*")
+                return "livre"
             except Exception as erro:  # noqa: BLE001 - a que já existe pode estar solta ou vencida
                 if _codigo(erro) not in OCUPADA:
                     raise
             objeto = self._s3.get_object(Bucket=self._balde, Key=f"{VEZES}{vez}.json")
-            return json.loads(objeto["Body"].read())["ate"] < time.time() and self._marcar_a_vez(vez, time.time() + segundos, IfMatch=objeto["ETag"])
+            if json.loads(objeto["Body"].read())["ate"] >= time.time():
+                return ""
+            self._marcar_a_vez(vez, time.time() + segundos, IfMatch=objeto["ETag"])
+            return "tomada"
         except Exception as erro:  # noqa: BLE001 - outra pessoa a pegou no meio, ou o S3 falhou
             if _codigo(erro) in OCUPADA:
-                return False
+                return ""
             _aviso("nao sei de quem e a vez", erro)
-            return True
+            return "livre"
 
     def soltar_a_vez_da_resposta(self, vez: str) -> None:
         try:

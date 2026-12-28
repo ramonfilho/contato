@@ -344,9 +344,10 @@ class NoDeposito:
         for c in chaves:
             onde = _na_tabela(assunto, c, self._prefeitura, None)
             r = self._deposito.resposta(onde)
-            if r is None and self._deposito.pegar_a_vez_da_resposta(_da_vez(assunto, c, self._prefeitura, None), VEZ_S):
-                r = self._deposito.resposta(onde)      # a da outra pessoa pode ter chegado entre a leitura e a vez que ela soltou
-            elif r is None:
+            vez = self._deposito.pegar_a_vez_da_resposta(_da_vez(assunto, c, self._prefeitura, None), VEZ_S) if r is None else ""
+            if vez == "tomada":        # a resposta da outra pessoa pode ter chegado entre a leitura e a vez que ela soltou
+                r = self._deposito.resposta(onde)
+            elif r is None and not vez:
                 com_outra.append(c)
             achadas.update({} if r is None else {c: r})
         return achadas, com_outra
@@ -361,7 +362,6 @@ class NoDeposito:
                 self._deposito.guardar_resposta(_na_tabela(assunto, chave, self._prefeitura, None), _so_os_campos(assunto, resposta))
             except EntradaInvalida as erro:      # a busca já tem a resposta na mão, e não cai por não a guardar
                 print(para_o_log(f"[respostas-guardadas] {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
-        self.soltar(assunto, list(respostas))
 
 
 def _as_que_servem(assunto: str, novas: Mapping[str, Resposta]) -> dict[str, dict[str, Any]]:

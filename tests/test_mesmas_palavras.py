@@ -166,7 +166,7 @@ class _Deposito:
     def guardar_resposta(self, nome, resposta):
         self.guardadas[nome] = resposta
 
-    pegar_a_vez_da_resposta = staticmethod(lambda vez, segundos: True)
+    pegar_a_vez_da_resposta = staticmethod(lambda vez, segundos: "livre")
     soltar_a_vez_da_resposta = staticmethod(lambda vez: None)
 
 
