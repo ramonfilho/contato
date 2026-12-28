@@ -167,7 +167,7 @@ def _semear(con: db.Conexao) -> dict[str, int]:
     _do_complemento(con)
     fonte, central, numeros = tela.fonte_direta(con), con.execute("SELECT id FROM usuario WHERE email = 'central@prova.invalid'").fetchone()["id"], []
     for n, (texto, secretaria) in enumerate((("papel sulfite a4", "educacao"), ("oxigênio medicinal", "saude"), ("arroz tipo 1", "educacao"), ("cadeira giratória com braço", "saude")) * 7):
-        achado = fonte.encaixar([texto])[0]
+        achado = fonte.encaixar(central, [texto])[0]
         item = achado["item"] or achado["alternativas"][0]
         numeros.append(fonte.abrir_pedido(central, secretaria, [{"tipo": item["tipo"], "codigo": item["codigo"], "quantidade": str(n + 2), "texto": texto, "unidade": "unidade"}], f"prova{n}")["id"])
     # para a página Complete o pedido: um material que tem tamanho e um serviço, os dois da saúde

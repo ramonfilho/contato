@@ -27,6 +27,8 @@ CAMPOS_FORA = {
     "compras_para_escolher.pedido": {"texto": "o pedido que o servidor digitou, na caixa em que ele o edita",
                                      "texto_buscado": "o mesmo pedido, como ele o deixou na escolha anterior"},
     "pedido.encaixar": {"texto": "a linha do pedido que ele acabou de digitar", "descricao": "o catálogo federal, sem dado de pessoa"},
+    "pedido.candidatos": {"descricao": "o catálogo federal, sem dado de pessoa"},
+    "pedido.medidas": {"descricao": "o catálogo federal, sem dado de pessoa"},
     "catalogo.buscar": {"descricao": "o catálogo federal, sem dado de pessoa"},
     "busca.buscar": {"termo": "o que ele digitou na busca"},
 }

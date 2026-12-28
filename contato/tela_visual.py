@@ -331,6 +331,9 @@ def tem_cpf(texto: str) -> bool:
     return texto_sem_cpf(texto) != texto
 
 
+QUAL_DESTES = "Qual destes é o que você precisa?"
+
+
 def item_da_linha(n: int, linha: dict) -> str:
     """O que vai na coluna do item: a lista com o item encaixado e as alternativas, o caminho para procurar outro e, em a_n, o texto que gerou a lista. Quando o catálogo não tem o
     que a linha pede, o aviso de que o pedido segue com o texto dela. Antes da consulta, só o item que a pessoa já tinha escolhido, para a consulta o manter."""
@@ -349,6 +352,18 @@ def item_da_linha(n: int, linha: dict) -> str:
                 f'<p class="ajuda" data-segue-com-o-texto{escondido(sem_item)}>{_e(SEGUE_COM_O_TEXTO)}</p>')
     else:
         item = f'<p class="ajuda">{_e(NAO_ACHAMOS)}</p><input type="hidden" name="i_{n}" value="{SEM_ITEM}">'
+    if medida := linha.get("medida"):
+        from contato import medida_que_falta  # só aqui: a página que não pergunta medida não paga a importação
+    # falta informação no pedido: até três itens diferentes ficam à vista, ou uma pergunta curta com as medidas do catálogo, com o mais provável já escolhido
+    a_vista = [(o, o["descricao"]) for o in linha.get("a_vista") or []] or [(o, medida_que_falta.valor(o, medida["rotulo"])) for o in (medida or {}).get("itens", [])]
+    if a_vista:
+        radios = ""
+        for o, dito in a_vista:
+            valor = f'{o["tipo"]}:{o["codigo"]}'
+            radios += f'<label><input type="radio" name="v_{n}" value="{_e(valor)}"{" checked" if valor == e["escolhido"] else ""}> {_e(dito)}</label>'
+        curta = not linha.get("a_vista")
+        item = (f'<fieldset class="a-vista{" medidas" if curta else ""}" data-a-vista><legend>{_e(medida_que_falta.pergunta(medida["rotulo"]) if curta else QUAL_DESTES)}</legend>'
+                f'{radios}</fieldset>{item}')
     trocou = "antes" in linha
     confirmacao = (f'<p class="trocou" role="status" data-trocou{escondido(trocou)}>{icone("check", "ic mini")}'
                    f'<span>{_e(MESMO_ITEM if trocou and linha["antes"] == e["escolhido"] else ITEM_TROCADO)}</span></p>' if e["opcoes"] else "")
@@ -400,7 +415,7 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
     # o número da página (pagina) é o do pacote de interface: o mesmo pedido enviado de novo, depois de uma queda, leva o mesmo número, e o banco devolve o processo já gravado
     # sem JavaScript, o Enter aciona o primeiro botão do formulário: ele procura os itens, e nunca abre o pedido
     form = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Pedido" autocomplete="off" data-ui-primeiro-campo data-ui-rascunho="pedido" data-ui-numero="pagina" data-pedido="{CONSULTAS_JUNTAS_DO_PEDIDO}" data-teto="{LINHAS_DO_PEDIDO}" '
-            f'data-espera="{_e(ESPERA_DA_LINHA)}" data-sem-resposta="{_e(LINHA_SEM_RESPOSTA)}" data-troca-sem-resposta="{_e(TROCA_SEM_RESPOSTA)}" '
+            f'data-espera="{_e(ESPERA_DA_LINHA)}" data-sem-resposta="{_e(LINHA_SEM_RESPOSTA)}" data-sugere="Para este texto, o sistema sugere" data-sugere-trocar="Trocar por este item" data-troca-sem-resposta="{_e(TROCA_SEM_RESPOSTA)}" '
             f'data-terminando="{_e(ESPERA_DO_PEDIDO)}" data-no-botao="{_e(PROCURANDO_O_ITEM)}" data-confira="{_e(CONFIRA_O_PEDIDO)}" data-trocado="{_e(ITEM_TROCADO)}" data-falta-n="{_e(FALTA_A_QUANTIDADE)}" data-falta-t="{_e(FALTA_O_TEXTO)}" data-falta-tudo="{_e(FALTA_TUDO)}">'
             '<button type="submit" name="acao" value="encaixar" hidden formnovalidate>Encontrar no catálogo</button>'
             f'<input type="hidden" name="token" value="{_e(token)}"><noscript><input type="hidden" name="pagina" value="{secrets.token_hex(8)}"></noscript><input type="hidden" name="linhas" value="{quantas}">'

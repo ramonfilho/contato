@@ -86,10 +86,10 @@ def tok(sessao):
 
 def campos_de(corpo):
     """O que o navegador enviaria desta página, sem JavaScript: os campos do pedido com o valor de cada um."""
-    form = re.search(r"<form\b[^>]*data-pedido.*?</form>", re.sub(r"<template.*?</template>", "", corpo, flags=re.S), re.S)[0]
+    form = re.search(r"<form\b[^>]*data-pedido.*?</form>", re.sub(r"<template.*?</template>", "", corpo, flags=re.DOTALL), re.DOTALL)[0]
     campos = {a["name"]: a.get("value", "") for a in (dict(re.findall(r'([\w-]+)="([^"]*)"', i)) for i in re.findall(r"<input\b[^>]*>", form)) if "name" in a}
-    campos |= dict(re.findall(r'<textarea\b[^>]*\bname="([^"]+)"[^>]*>(.*?)</textarea>', form, re.S))
-    for nome, opcoes in re.findall(r'<select\b[^>]*\bname="([^"]+)"[^>]*>(.*?)</select>', form, re.S):
+    campos |= dict(re.findall(r'<textarea\b[^>]*\bname="([^"]+)"[^>]*>(.*?)</textarea>', form, re.DOTALL))
+    for nome, opcoes in re.findall(r'<select\b[^>]*\bname="([^"]+)"[^>]*>(.*?)</select>', form, re.DOTALL):
         campos[nome] = (re.findall(r'value="([^"]*)" selected', opcoes) or re.findall(r'value="([^"]*)"', opcoes))[0]
     return {k: html.unescape(v) for k, v in campos.items()}
 
@@ -303,7 +303,7 @@ def test_todo_campo_de_numero_das_telas_le_o_ponto_do_milhar(monkeypatch):
 def test_o_pedido_com_cpf_avisa_e_abre_mesmo_assim(fonte, con):
     """Decisão 264. A regra do que é CPF é a do sistema, com e sem JavaScript, e nada do que sai do sistema mostra o número."""
     saude, numero = sessao_de(fonte, "saude"), "529.982.247" + "-25"
-    ligado = lambda corpo: " hidden" not in re.search(r"<div[^>]*data-aviso-do-cpf[^>]*>", corpo)[0]  # noqa: E731
+    ligado = lambda corpo: " hidden" not in re.search(r"<div[^>]*data-aviso-do-cpf[^>]*>", corpo)[0]
     sem = encaixa(fonte, saude, [("papel", "1")])
     assert not ligado(sem["body"]) and visual.LINHA_COM_CPF not in sem["body"] and not ligado(tratar(fonte, "/pedido", sessao=saude)["body"])
     com = encaixa(fonte, saude, [("papel", "1"), (f"papel para {numero}", "1")])
@@ -318,7 +318,7 @@ def test_o_pedido_com_cpf_avisa_e_abre_mesmo_assim(fonte, con):
 def test_mais_uma_linha_sem_javascript_e_o_teto_de_50(fonte):
     """Decisão 267. A página abre com 5 linhas, cada clique põe mais uma, e o que já estava escrito continua."""
     saude = sessao_de(fonte, "saude")
-    linhas = lambda corpo: len(re.findall(r'<tr data-linha="\d', corpo))  # noqa: E731
+    linhas = lambda corpo: len(re.findall(r'<tr data-linha="\d', corpo))
     pagina = tratar(fonte, "/pedido", sessao=saude)
     assert linhas(pagina["body"]) == visual.LINHAS_QUE_ABREM == 5 and "Cabem até 50 itens num pedido." in pagina["body"]
     pagina = envia(fonte, saude, pagina, "mais", t_1="papel", n_1="")                    # sem a quantidade, a linha nova não vira recusa
@@ -398,12 +398,12 @@ def test_nenhuma_regra_do_banco_exige_codigo_sem_repeticao_no_pedido(con):
 
 def test_a_consulta_de_uma_linha_devolve_so_a_coluna_dela_e_nao_grava(fonte, con):
     saude = sessao_de(fonte, "saude")
-    linha = lambda **c: tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "linha", "n": "3", **c}, sessao=saude)  # noqa: E731
+    linha = lambda **c: tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "linha", "n": "3", **c}, sessao=saude)
     r = linha(t="papel")
     assert r["statusCode"] == 200 and "<html" not in r["body"] and '<select id="i_3" name="i_3"' in r["body"] and 'name="a_3" value="papel"' in r["body"]
     outro = "material:1002" if '<option value="material:1001" selected>' in r["body"] else "material:1001"
     assert f'<option value="{outro}" selected>' in linha(t="papel", item=outro)["body"]          # o item que ela já tinha escolhido continua
-    assert f'<option value="{visual.SEM_ITEM}" selected>' in linha(t="papel", item=visual.SEM_ITEM)["body"]
+    assert f'<option value="{visual.SEM_ITEM}" selected>' in linha(t="papel", item=visual.SEM_ITEM, a="papel")["body"]
     assert visual.NAO_ACHAMOS in linha(t="zzzzqq")["body"] and 'name="a_3" value="zzzzqq"' in linha(t="zzzzqq")["body"]
     trocada = linha(t="papel", p="caneta azul", item=outro)["body"]
     assert '<option value="material:1003" selected>' in trocada and 'name="a_3" value="caneta azul"' in trocada and visual.ITEM_TROCADO in trocada
@@ -461,7 +461,7 @@ def _pagina(fonte, sessao):
 
 def test_o_segundo_clique_da_mesma_pagina_abre_o_processo_que_o_primeiro_gravou(fonte, con):
     saude, central = sessao_de(fonte, "saude"), sessao_de(fonte, "central")
-    quantos = lambda: con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"]  # noqa: E731
+    quantos = lambda: con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"]
     esc, pagina = {1: "material:1001", 2: "material:1002"}, _pagina(fonte, saude)
     for _ in range(3):
         assert abre(fonte, saude, LINHAS, esc, pagina=pagina)["statusCode"] == 303
@@ -494,7 +494,7 @@ def test_dois_envios_ao_mesmo_tempo_gravam_um_processo_so(novo_banco_url):
 
 def test_a_referencia_que_coincide_com_a_de_outro_pedido_vira_outra(fonte, con):
     quem = acesso.autenticar(con, "saude@teste.invalid", CHAVES["saude"]).id
-    abrir = lambda texto: processo_da_compra.abrir_pedido(con, quem, secretaria="saude", pagina="a1", itens=[  # noqa: E731
+    abrir = lambda texto: processo_da_compra.abrir_pedido(con, quem, secretaria="saude", pagina="a1", itens=[
         {"tipo": "material", "codigo": 1001, "quantidade": 1, "texto": texto}])
     primeiro = abrir("papel")
     con.execute("UPDATE item_do_pedido SET texto = 'outro pedido'")                   # como se os seis caracteres fossem os de outro
@@ -542,3 +542,113 @@ def test_o_encaixe_em_texto_livre_responde_em_menos_de_1_segundo_com_50_mil_iten
         pagina = encaixa(fonte, saude, [(texto, "1")])
         assert pagina["statusCode"] == 200 and time.perf_counter() - t0 < 1.0, texto
     conexao.close()
+
+
+# ---------- o item escolhido pelo modelo (acao=escolher, 27/12/2026)
+
+def _pedir_ao_modelo(fonte, monkeypatch, escolher, chave="parametro", **campos):
+    from contato import escolha_do_item
+    from contato import juiz_da_base_de_leitura as juiz
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, chave)
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave")
+    monkeypatch.setattr(escolha_do_item, "escolher", escolher)
+    saude = sessao_de(fonte, "saude")
+    return tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "escolher", "n": "2", "t": "papel", **campos}, sessao=saude)
+
+
+def _da_caneta(texto, buscar, chave, prazo_s):
+    return {"itens": [i for i in buscar(["caneta"]) if i["codigo"] == 1003]}
+
+
+def test_sem_o_modelo_ou_sem_a_chave_a_resposta_e_vazia_e_a_linha_fica_como_esta(fonte, monkeypatch):
+    from contato import escolha_do_item
+
+    def fora_do_ar(*_, **__):
+        raise escolha_do_item.EscolhaIndisponivel("o prazo acabou")
+    for r in (_pedir_ao_modelo(fonte, monkeypatch, fora_do_ar), _pedir_ao_modelo(fonte, monkeypatch, _da_caneta, chave=""), _pedir_ao_modelo(fonte, monkeypatch, _da_caneta, t="1001")):
+        assert (r["statusCode"], r["body"]) == (204, "")
+    assert _pedir_ao_modelo(fonte, monkeypatch, _da_caneta, t="")["statusCode"] == 400
+
+
+def test_a_pagina_que_volta_com_erro_mantem_o_item_que_so_o_modelo_achou(fonte):
+    saude = sessao_de(fonte, "saude")
+    enviar = lambda aplicada: tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "mais", "linhas": "1", "t_1": "papel", "n_1": "2", "i_1": "material:1003", "a_1": aplicada}, sessao=saude)["body"]
+    assert '<option value="material:1003" selected>' in enviar("papel")
+    assert '<option value="material:1003"' not in enviar("lápis")      # o texto mudou, e o item era do texto velho
+
+
+def test_a_linha_consultada_de_novo_mantem_a_escolha_dela_que_a_busca_nao_traz(fonte):
+    """27/12/2026: o item que só o modelo achou se perdia quando a linha era consultada de novo. a é o texto de que saiu o item."""
+    saude = sessao_de(fonte, "saude")
+    linha = lambda **c: tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "linha", "n": "3", "t": "papel", **c}, sessao=saude)["body"]
+    dela = '<option value="material:1003" selected>'
+    assert "material:1003" not in linha() and dela in linha(item="material:1003", a="papel")
+    assert dela in linha(item="material:1003", b="papel toalha", a="papel toalha")
+    nada = linha(item="material:1003", a="papel", p="zzzzqq")            # procurou outro nome e não achou: "O item de antes continua"
+    assert dela in nada and visual.TROCA_SEM_ITEM.format("zzzzqq") in nada
+    for do_texto_velho in ({"a": "lápis"}, {}):                          # o item do texto velho não segue para o novo, nem na página aberta antes desta versão, que não manda a
+        assert "material:1003" not in linha(item="material:1003", **do_texto_velho)
+
+
+@pytest.mark.parametrize("n_papel, n_caneta", [(1, 2), (2, 1), (9, 4)])
+def test_a_escolha_dela_fica_na_linha_dela_em_qualquer_ordem(fonte, con, n_papel, n_caneta):
+    """As duas linhas com item que a busca daquele texto não traz. Uma terceira, sem resposta, faz a página voltar, e o Abrir pedido grava o que ela escolheu."""
+    saude = sessao_de(fonte, "saude")
+    campos = {"token": tok(saude), "linhas": "10", f"t_{n_papel}": "papel", f"n_{n_papel}": "2", f"i_{n_papel}": "material:1003", f"a_{n_papel}": "papel",
+              f"t_{n_caneta}": "caneta azul", f"n_{n_caneta}": "1", f"i_{n_caneta}": "material:1001", f"a_{n_caneta}": "caneta azul"}
+    volta = tratar(fonte, "/pedido", "POST", {**campos, "acao": "abrir", "t_10": "papel toalha", "n_10": "1"}, sessao=saude)["body"]
+    assert "Confira a linha 10 e clique" in volta
+    for n, item in ((n_papel, "material:1003"), (n_caneta, "material:1001")):
+        assert f'<option value="{item}" selected>' in volta.split(f'<select id="i_{n}"')[1].split("</select>")[0]
+    assert tratar(fonte, "/pedido", "POST", {**campos, "acao": "abrir"}, sessao=saude)["statusCode"] == 303
+    assert {l["texto"]: l["codigo"] for l in con.execute("SELECT texto, codigo FROM item_do_pedido").fetchall()} == {"papel": 1003, "caneta azul": 1001}
+
+
+def test_a_escolha_guardada_da_linha_que_nao_respondeu_aparece_antes_de_gravar(fonte, con):
+    """g_n é a escolha dela que a página guardou e não conseguiu mostrar, porque a consulta da linha não voltou."""
+    saude = sessao_de(fonte, "saude")
+    r = abre(fonte, saude, [("papel", "2")], g_1="material:1003")
+    assert "Confira a linha 1 e clique" in r["body"] and '<option value="material:1003" selected>' in r["body"]
+    r = abre(fonte, saude, [("papel", "")], g_1="material:1003")         # falta a quantidade: a página volta com a escolha, que a consulta seguinte mantém
+    assert r["statusCode"] == 400 and 'name="i_1" value="material:1003"' in r["body"]
+    assert con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0
+
+
+def test_a_palavra_inteira_vem_antes_da_que_so_tem_a_mesma_raiz():
+    """Caso do Ramon, 27/12/2026: "poste" trazia posto de serviço, e "bota" trazia bote, porque a raiz do Postgres junta as duas."""
+    from contato import encaixe_no_catalogo as encaixe
+    linha = lambda *nomes: [{"descricao": n} for n in nomes]
+    pares = [("poste", "POSTO DE SERVICO (VEICULO)", "POSTE CONCRETO"), ("bota", "BOTE INFLÁVEL", "BOTAS DE SEGURANÇA"), ("carta", "CARTÃO", "CARTA NÁUTICA"),
+             ("cabo", "CABELO SINTÉTICO", "CABO ELÉTRICO"), ("pena", "CÓDIGO PENAL", "PENA CANETA")]
+    for digitado, engana, certa in pares:
+        lidas = []
+        achadas = encaixe._so_a_palavra_inteira(digitado, linha(engana), lambda quantas: lidas.append(quantas) or linha(engana, certa))
+        assert [l["descricao"] for l in achadas] == [certa] and lidas == [encaixe.LINHAS_ATE_A_PALAVRA_INTEIRA]
+    # quando todas já têm a palavra inteira, a busca não lê de novo, e quando nenhuma tem, a lista fica como veio
+    assert encaixe._so_a_palavra_inteira("poste", linha("POSTES DE MADEIRA"), lambda quantas: 1 / 0) == linha("POSTES DE MADEIRA")
+    assert encaixe._so_a_palavra_inteira("pintar", linha("PINTURA PREDIAL"), lambda quantas: linha("PINTURA PREDIAL")) == linha("PINTURA PREDIAL")
+
+
+def test_vinte_linhas_vao_ao_banco_em_chamadas_ao_mesmo_tempo_e_cada_uma_volta_na_sua_linha():
+    import threading
+    import time
+
+    from contato import tela_do_piloto as tela
+
+    class Banco:
+        agora = maximo = 0
+        trava = threading.Lock()
+
+        def encaixar(self, usuario_id, textos):
+            with self.trava:
+                Banco.agora += 1
+                Banco.maximo = max(Banco.maximo, Banco.agora)
+            time.sleep(0.05)
+            with self.trava:
+                Banco.agora -= 1
+            return [{"item": None, "alternativas": [], "texto": t} for t in textos]
+
+    textos = [f"item numero {n}" for n in range(20)]
+    achados = tela._procurar(Banco(), 1, [*textos, textos[0]])
+    assert list(achados) == textos and all(e["texto"] == t for t, e in achados.items())
+    assert Banco.maximo == tela.CONSULTAS_AO_MESMO_TEMPO and tela.TEXTOS_POR_CONSULTA <= 10
