@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import threading
 import time
 import zipfile
 
@@ -505,6 +506,31 @@ def test_a_tela_abre_em_ate_3_segundos_completa_sozinha_e_duas_paginas_pagam_uma
     vezes = collections.Counter(dele["perguntas"])
     assert {n for p, n in vezes.items() if "Compras:" in p} == {1} and {n for p, n in vezes.items() if "Compras:" not in p} == {juiz_dos_precos.VOTOS_DO_ITEM}
     assert len({_total_da(uma) for uma in paginas}) == 1 and defeitos == [], "\n".join(defeitos)
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_o_primeiro_preco_aparece_em_ate_3_segundos_antes_de_o_modelo_responder(navegador, site, monkeypatch, largura):  # noqa: F811
+    """O modelo fica preso até a página mostrar os dez preços do banco, escritos como provisórios. Quando ele responde, a conferência troca cada um, e nada conta a troca como mudança."""
+    _modelo_na_porta(monkeypatch)
+    solta, chamar = threading.Event(), juiz_da_base_de_leitura.chamar
+    monkeypatch.setattr(juiz_da_base_de_leitura, "chamar", lambda *a, **k: solta.wait(30) and chamar(*a, **k))
+    compra, defeitos = _compra(site, [(t, q) for t, q, _ in ITENS[:10]]), []
+    dela = Pessoa(navegador, site, "saude", largura, defeitos)
+    pg, comeco = dela.pg, time.monotonic()
+    try:
+        pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras", wait_until="commit")
+        pg.locator("details.item-preco[data-procurando] summary", has_text="provisório").nth(9).wait_for()
+        assert time.monotonic() - comeco <= 3.0 and pg.locator(".por-chegar").count() == 0
+        dela.confere("dez itens, com o preço provisório")
+        assert pg.get_by_role("button", name="Enviar ao setor de compras").is_disabled() and "procurando os preços" in pg.locator(".valor-da-compra").inner_text()
+        pg.locator("details.item-preco summary").first.click()
+        pg.locator("details.item-preco[open]").get_by_text("aparecem aqui quando ficarem prontos").wait_for()
+    finally:
+        solta.set()
+    pg.locator("[data-prepara]:not(:has([data-procurando]))").wait_for()
+    pg.locator(".valor-da-compra", has_text="R$").wait_for()
+    escrito = pg.locator("#conteudo").inner_text()
+    assert not any(x in escrito for x in ("provisório", "Provisório", "antes R$", "se completaram")) and defeitos == [], (defeitos, escrito[:600])
 
 
 def _total_da(pg) -> str:

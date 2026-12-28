@@ -9,7 +9,8 @@ Só o item aberto vem com os preços dentro. Os outros trazem o endereço deles,
 corta em 6 MB. Sem JavaScript, o endereço abre a página com aquele item aberto.
 
 A pesquisa que ainda não foi feita demora mais do que uma página comum. Por isso a abertura mostra a moldura na hora, e o compra.js prepara os preços em seguida
-(contato/preparo_dos_precos.py) e abre a página quando eles estão prontos. Se uma chamada cai, ele chama de novo sozinho, e nada é pedido à pessoa.
+(contato/preparo_dos_precos.py). Enquanto o modelo confere, a linha mostra o preço que o banco já achou, escrito como provisório, e ele não fica guardado: a conferência o troca.
+Se uma chamada cai, o compra.js chama de novo sozinho, e nada é pedido à pessoa.
 """
 from __future__ import annotations
 
@@ -751,6 +752,9 @@ def chegada(pg: Pagina, pesquisa: dict, esperam: str, so_atencao: bool) -> dict:
     volta = {"conta": quantos_ja(pg, pesquisa["itens"])} if pg.procura else {
         "alto": aviso_do_alto(pg.compra, quem, s, minha, pesquisa), "barra": barra(pg, pesquisa["itens"], so_atencao), "fim": fim(pg.base, pg.cascata, pg.compra, pesquisa, s, pg.de, minha, False)}
     return {"itens": [linha_do_item(pg, i, False) for i in pesquisa["itens"] if i["item_id"] in pedidos - pg.procura], "partes": volta, "faltam": len(pg.procura),
+            # o preço que o banco achou sozinho entra só na linha, como provisório. O item continua esperando a conferência, e o que há dentro dele também
+            **({"mostrados": mostrados, "provisorios": [linha_do_item(pg, i, False) for i in pesquisa["itens"] if i["item_id"] in pg.procura.intersection(mostrados) and preco_provisorio(i)]}
+               if (mostrados := pesquisa.get("mostrados")) else {}),
             **({} if pg.procura else {"abre": o_primeiro_que_falta(pesquisa["itens"])})}
 
 
@@ -850,7 +854,9 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     para_o_processo = metodo == "GET" and "1" in (consulta.get("planilha"), consulta.get("tabela"))
     # a página abre na hora com o que já está pronto, e o resto chega nela. Com procura=1, que é o fim da espera e o caminho de quem está sem JavaScript, o banco pesquisa o que falta e nada mais se espera
     inteira, abre, so_atencao = para_o_processo or entrada.get("procura") == "1", inteiro(entrada.get("item")), entrada.get("atencao") == "1"
-    pesquisa = fonte.precos(usuario_id, numero, so_item=None if para_o_processo else abre or 0, procura=inteira) if comecou else None
+    # sem um modelo que confira, ou com a etapa já passada, não há o que mostrar antes: o preço é o que está guardado
+    mostra = [n for n in map(inteiro, consulta.get("mostra", "").split("-")) if n] if consulta.get("chegaram") == "1" and confere and not inteira and etapas.ainda_procura_precos(s) else []
+    pesquisa = fonte.precos(usuario_id, numero, so_item=None if para_o_processo else abre or 0, procura=inteira, **({"mostra": mostra} if mostra else {})) if comecou else None
     for _ in range(10):      # a planilha e a folha que vão para o processo precisam da lista inteira
         if not (para_o_processo and pesquisa and any(i["falta"] == "sem_pesquisa" for i in pesquisa["itens"])):
             break

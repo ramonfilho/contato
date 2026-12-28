@@ -8,7 +8,7 @@ import threading
 import time
 import pytest
 
-from contato import acesso_do_piloto, pesquisa_de_precos, preparo_dos_precos
+from contato import acesso_do_piloto, busca_de_precos, pesquisa_de_precos, preparo_dos_precos
 from contato import juiz_da_base_de_leitura as juiz
 from tests.test_compra_em_andamento import andar, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import HOJE, abrir, carregar, preco
@@ -188,3 +188,22 @@ def test_dez_itens_andam_juntos_e_o_banco_atende_quatro_por_vez():
         return {"stop_reason": "end_turn", "content": [{"type": "text", "text": "1: nada = MESMO"}], "usage": {"input_tokens": 1, "output_tokens": 1}}
     assert preparo_dos_precos.preparar(banco_falso, 1, 1, "chave", chamada)["prontos"] == 10
     assert 1 < mais[0] <= preparo_dos_precos.LIGACOES_AO_BANCO == 4
+
+
+def test_a_busca_de_cada_item_nao_segura_a_gravacao_do_banco(quem, compra, monkeypatch):  # noqa: F811
+    """Há uma trava só para toda gravação. Com a busca dentro dela, os dez itens de uma compra iam em fila, e a gravação de qualquer outra pessoa esperava por eles."""
+    presas, de_verdade = [], {n: getattr(busca_de_precos, n) for n in ("para_conferir", "achar")}
+
+    def olha(nome):
+        def busca(con, *resto):
+            presas.append((nome, con.execute("SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()").fetchone()["n"]))
+            return de_verdade[nome](con, *resto)
+        return busca
+    for nome in de_verdade:
+        monkeypatch.setattr(busca_de_precos, nome, olha(nome))
+    como = {"usuario_id": quem["saude"], "processo_id": compra, "procura": False}
+    (item,) = certo("consultadas.pesquisa", **como)["itens"]
+    mostrado = certo("consultadas.pesquisa", **como, mostra=[item["item_id"]])
+    assert mostrado["mostrados"] == [item["item_id"]] and mostrado["itens"][0]["unitario"] is not None and mostrado["itens"][0]["conferido"] is False
+    assert preparar(quem, compra, modelo())["prontos"] == 1
+    assert presas == [("achar", 0), ("para_conferir", 0)]

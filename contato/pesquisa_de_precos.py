@@ -49,6 +49,7 @@ PECA_DE_NOVO = "Uma resposta de empresa passou de seis meses e saiu da conta. Pe
 CONTA = 2                   # a conta de hoje, que o envio da etapa grava com a compra. A 1 é a de antes de o envio gravar a conta, e a compra enviada com ela fica com o valor com que passou.
 #                             Quem mudar a conta do valor (o arredondamento, a trava, que empresa é a mesma) soma um aqui e deixa a de antes valendo para as compras já enviadas (_do_item)
 PROCURA_POR_VEZ_S = 2.0      # a página abre em até 3 segundos: depois disto nenhum item novo começa, e ela pede o resto em seguida
+MOSTRA_POR_VEZ_S = 0.5       # o mesmo para o preço que aparece enquanto o modelo confere: o primeiro item não espera o décimo, e a página pede o resto em seguida
 VEZ_S = 35                  # segundos: a função da tela para em 30, e depois disso a pergunta que ela deixou no meio pode ser feita por outra
 DO_MODELO = ("veredito", "cabem", "por", "porque", "falta", "a_mais")      # o que fica guardado da resposta sobre cada compra
 CONFERENCIA_MAXIMA = 100    # preços por item: a busca manda 60
@@ -139,11 +140,27 @@ def pesquisar(a: db.Conexao, usuario_id: int, processo_id: int, itens: Sequence[
     for feitos, i in enumerate(itens):
         if feitos and time.monotonic() - comeco >= PROCURA_POR_VEZ_S:
             return feitos
-        def relidas(linhas: Sequence[dict], do_item: dict = _para_o_juiz(i)) -> list[dict]:
-            return bom_senso_dos_precos.sem_modelo(do_item, linhas, _orgaos_daqui(a, linhas))
-        _gravar(a, usuario_id, processo_id, i, busca_de_precos.achar(a, _texto(i), i["unidade"] or "unidade", hoje, float(i["quantidade"]), relidas,
-                                                                              functools.partial(bom_senso_dos_precos.falta_ver_as_antigas, _para_o_juiz(i))))
+        _gravar(a, usuario_id, processo_id, i, _sozinho(a, i, hoje))
     return len(itens)
+
+
+def _sozinho(v: db.Conexao, item: dict, hoje: dt.date) -> list[dict]:
+    """O que o banco acha para um item sem o modelo, com a leitura do preço já acertada."""
+    do_item = _para_o_juiz(item)
+    return busca_de_precos.achar(v, _texto(item), item["unidade"] or "unidade", hoje, float(item["quantidade"]), lambda linhas: bom_senso_dos_precos.sem_modelo(do_item, linhas, _orgaos_daqui(v, linhas)),
+                                 functools.partial(bom_senso_dos_precos.falta_ver_as_antigas, do_item))
+
+
+def _enquanto_confere(con: db.Conexao, usuario_id: int, itens: Sequence[dict]) -> dict[int, dict[str, Any]]:
+    """{item_id: a linha que `pesquisar` gravaria}, para a página ter um preço antes de o modelo responder. Nada se grava aqui: o envio, a tabela e a história do item não veem este preço, e a conferência é
+    que dá o valor. Para em MOSTRA_POR_VEZ_S, com pelo menos um item."""
+    comeco, achados = time.monotonic(), {}
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        for i in itens:
+            if achados and time.monotonic() - comeco >= MOSTRA_POR_VEZ_S:
+                break
+            achados[i["id"]] = {"precos": json.loads(json.dumps(_com_nomes(v, _sozinho(v, i, _hoje())), ensure_ascii=False)), "conferido": False, "sem_comparacao": None, "pesquisados_em": db.agora_iso()}
+    return achados
 
 
 def _gravar(a: db.Conexao, usuario_id: int, processo_id: int, item: dict, achados: Sequence[dict] = (), conferido: bool = False, sem_comparacao: str | None = None) -> None:
@@ -248,9 +265,10 @@ def candidatos(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: i
         nomes = _guardar_o_tipo(con, usuario_id, processo_id, item_id, tipo)["nomes"]
     if not isinstance(nomes, (list, tuple)) or len(nomes) > 3 or not all(isinstance(n, str) and len(n) <= 80 for n in nomes):
         raise PesquisaInvalida("A procura aceita até 3 outros nomes, de até 80 letras.")
-    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-        item = _o_item(a, processo_id, item_id)
-        achados = busca_de_precos.para_conferir(a, _texto(item), _hoje(), nomes)
+    # a busca é só leitura. Dentro da gravação ela segurava a trava única do banco: os dez itens de uma compra iam em fila, e a gravação de qualquer outra pessoa esperava por eles
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        item = _o_item(v, processo_id, item_id)
+        achados = busca_de_precos.para_conferir(v, _texto(item), _hoje(), nomes)
     lista = [{"id": l["id"], "nota": round(l["nota"], 3), "unidade": l["unidade"], "descricao": l["descricao"]} for l in achados]
     para_o_juiz, prefeitura = _para_o_juiz(item), acesso_do_piloto.numero_da_prefeitura(con, usuario_id)
     for c in lista:
@@ -509,8 +527,8 @@ def _explica(publicos: Sequence[dict], respostas: int = 0) -> str:
     return ""
 
 
-def _montar(v: db.Conexao, processo_id: int, itens: Sequence[dict], mais: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """`mais` é a ação que ainda não foi gravada, para saber o valor que ela deixa."""
+def _montar(v: db.Conexao, processo_id: int, itens: Sequence[dict], mais: dict[str, Any] | None = None, mostra: Mapping[int, dict] | None = None) -> list[dict[str, Any]]:
+    """`mais` é a ação que ainda não foi gravada, para saber o valor que ela deixa. `mostra` é o preço de _enquanto_confere, e só vale para o item sem nenhuma pesquisa guardada."""
     historia = _historia(v, processo_id, itens)
     # o valor que saiu da mão da secretaria fica como estava no dia do envio: a resposta de empresa não vence depois dele, e a conta é a daquele dia
     enviou = v.execute("SELECT acao, feito_em, conta_dos_precos FROM andamento_da_compra WHERE processo_id = %s AND etapa = 'pesquisa-de-precos' AND acao <> 'aprovou' ORDER BY id DESC LIMIT 1",
@@ -533,6 +551,7 @@ def _montar(v: db.Conexao, processo_id: int, itens: Sequence[dict], mais: dict[s
     def um(i: dict) -> dict[str, Any]:
         h, dele = historia[i["id"]], [*acoes.get(i["id"], ()), *([mais] if mais else [])]
         vale, antes = (achados[h[k]["id"]] if h[k] else None for k in ("vale", "antes"))
+        vale = vale or (mostra or {}).get(i["id"])
         return {**_do_item(i, vale, dele, hoje, conta_usada), "espera": h["espera"], "pedida": h["espera"] and bool(h["pedido"]), "mudou": None, "mudancas": None,
                 **(_o_que_mudou(i, antes, vale, dele, hoje, h["a_pedido"]) if vale and antes else {})}
     return [um(i) for i in itens]
@@ -550,9 +569,12 @@ def _o_que_mudou(item: dict, antes: dict, depois: dict, acoes: Sequence[dict], h
                       "entraram": len(entrou), "sairam": len(saiu)}, "mudancas": {"entrou": entrou, "saiu": saiu}}
 
 
-def ler(con: db.Conexao, usuario_id: int, processo_id: int, procura: bool = True) -> dict[str, Any] | None:
+def ler(con: db.Conexao, usuario_id: int, processo_id: int, procura: bool = True, mostra: Any = ()) -> dict[str, Any] | None:
     """A pesquisa inteira para a tela, ou None quando a compra não existe ou é de outra secretaria. O item sem pesquisa é pesquisado aqui mesmo.
-    Com `procura` falso nada é pesquisado nem gravado, e o item sem pesquisa vem com falta "sem_pesquisa": é a leitura de quem acompanha os preços chegando."""
+    Com `procura` falso nada é pesquisado nem gravado, e o item sem pesquisa vem com falta "sem_pesquisa": é a leitura de quem acompanha os preços chegando.
+    `mostra` são os itens que essa pessoa ainda vê sem preço nenhum: eles voltam com o que o banco acha sozinho, sem gravar (_enquanto_confere), e `mostrados` diz quais couberam nesta chamada."""
+    if not isinstance(mostra, (list, tuple)) or not all(isinstance(n, int) for n in mostra):
+        raise PesquisaInvalida("A lista dos itens não chegou inteira.")
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         itens = _itens(v, processo_id)
         if not itens:
@@ -565,9 +587,11 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, procura: bool = True
                 for i in (i for i in novos if i["id"] in ditas):
                     _gravar(a, usuario_id, processo_id, i, _escolher(a, i, ditas[i["id"]]))
                 pesquisar(a, usuario_id, processo_id, [i for i in novos if i["id"] not in ditas], _hoje())
+    mostrados = _enquanto_confere(con, usuario_id, [i for i in itens if i["id"] in mostra and not historia[i["id"]]["vale"]]) if mostra and not procura else {}
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
-        lista = _montar(v, processo_id, itens)
-    return {"itens": lista, "total": sum((i["total"] for i in lista if i["total"] is not None), Decimal("0.00")), "faltam": sum(1 for i in lista if i["falta"])}
+        lista = _montar(v, processo_id, itens, mostra=mostrados)
+    return {"itens": lista, "total": sum((i["total"] for i in lista if i["total"] is not None), Decimal("0.00")), "faltam": sum(1 for i in lista if i["falta"]),
+            **({"mostrados": sorted(mostrados)} if mostra else {})}
 
 
 def resumo(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:

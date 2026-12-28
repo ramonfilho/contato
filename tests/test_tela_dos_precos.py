@@ -114,7 +114,7 @@ def esperando(pagina: str) -> list[str]:
 
 
 def chega(dela, compra: int, itens: list[str], **mais: object) -> dict:
-    """O que o compra.js pede de 2 em 2 segundos, com a página aberta."""
+    """O que o compra.js pede a cada segundo, com a página aberta. `mostra` são os itens que ainda estão sem preço nenhum nela."""
     r = dela.pede("GET", "/precos?" + urlencode({"processo": compra, "chegaram": 1, "esperam": "-".join(itens), **mais}))
     assert r["statusCode"] == 200, r["body"][:300]
     return json.loads(r["body"])
@@ -427,6 +427,35 @@ def test_cada_preco_aparece_quando_o_modelo_confere_e_quem_ja_mexe_num_item_cont
     # quem grava alguma coisa num item pronto volta para a mesma lista, e só o que falta continua chegando
     volta = dela.pede("GET", f"/precos?processo={compra}&feito=justificou&item={itens[2]}")["body"]
     assert esperando(volta) == itens[1:2] and re.search(rf'id="item-{itens[2]}" data-atencao open', volta) and "Justificativa gravada." in volta
+
+
+def test_enquanto_o_modelo_confere_a_linha_mostra_o_preco_do_banco_como_provisorio_e_nada_fica_guardado(compra, dela, modelo, banco, monkeypatch):  # noqa: F811
+    """O primeiro preço esperava as três perguntas ao modelo, 4,8 s com 1,5 s cada uma. O que o banco já achou entra na linha, escrito como provisório, e a conferência o troca."""
+    itens = esperando(dela.pede("GET", f"/precos?processo={compra}")["body"])
+    todos, na_base = "-".join(itens), lambda: banco.execute("SELECT count(*) AS n FROM precos_achados_do_item").fetchone()["n"]
+    d = chega(dela, compra, itens, mostra=todos)
+    assert (d["itens"], d["faltam"], d["mostrados"]) == ([], 3, [int(n) for n in itens]) and d["partes"] == {"conta": "Procurando os preços. 0 de 3 itens já estão prontos."}
+    cadeira = next(h for h in d["provisorios"] if "cadeira de rodas" in h)
+    assert re.search(r"R\$ [\d.]+,\d\d provisório", " ".join(texto(cadeira).split())) and " data-procurando" in cadeira and ">Procurando</span>" in cadeira
+    # dentro do item não há o que mexer antes da conferência, e o item sem preço no banco não aparece como sem preço antes da hora
+    assert tela_dos_precos.AINDA_PROCURA in cadeira and "<form" not in cadeira and not any("Sem preço" in h for h in d["provisorios"])
+    # nada se gravou: a leitura do banco e o envio não veem esse preço
+    assert na_base() == 0 and {i["falta"] for i in dela.fonte.precos(dela.id, compra, procura=False)["itens"]} == {"sem_pesquisa"}
+    dela.manda(compra, acao="enviou")
+    assert dela.fonte.compra(dela.id, compra)["andamentos"][-1]["acao"] != "enviou" or dela.fonte.compra(dela.id, compra)["andamentos"][-1]["etapa"] != "pesquisa-de-precos"
+    # o primeiro item não espera o último: o que não coube nesta chamada vem na seguinte
+    monkeypatch.setattr(pesquisa_de_precos, "MOSTRA_POR_VEZ_S", 0.0)
+    assert [chega(dela, compra, itens, mostra="-".join(itens[k:]))["mostrados"] for k in range(3)] == [[int(n)] for n in itens]
+    # com a conferência o preço é o dela, sem "provisório" nem "antes", e a página não conta a troca como notícia
+    assert _prepara(dela, compra)["faltam"] == 0
+    pronta = chega(dela, compra, itens, mostra=todos)
+    assert len(pronta["itens"]) == 3 and pronta["faltam"] == 0 and "provisorios" not in pronta
+    assert not any(x in texto(h) for h in (*pronta["itens"], *pronta["partes"].values()) for x in ("provisório", "Provisório", "antes R$", "se completou", "se completaram"))
+
+
+def test_sem_um_modelo_que_confira_a_pagina_nao_mostra_preco_que_nao_esta_guardado(compra, dela):
+    itens = esperando(dela.pede("GET", f"/precos?processo={compra}")["body"])
+    assert chega(dela, compra, itens, mostra="-".join(itens)) == chega(dela, compra, itens) and "mostrados" not in chega(dela, compra, itens, mostra="x-0-")
 
 
 def test_o_modelo_fora_do_ar_nao_prende_ninguem(compra, dela, modelo, monkeypatch):
@@ -894,7 +923,7 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {
   document: { querySelector: (s) => s === '[data-prepara]' ? procura : s === '[data-muda=conta]' ? conta : null, querySelectorAll: () => [], getElementById: () => null, addEventListener: nada, activeElement: null },
   window: { addEventListener: nada }, location: { search: '', href: 'https://exemplo.invalid/precos?processo=1' }, URL, history: { state: null, replaceState: (_e, _t, u) => { marcou += u.searchParams.get('procura') === '1'; } },
   scrollY: 0, innerHeight: 800, scrollBy: nada, clearTimeout: nada,
-  setTimeout: (faz, ms) => { if (ms === 2000) return; esperou += ms || 0; setImmediate(faz); },      // a de 2 segundos só pergunta o que já chegou, e aqui não conta
+  setTimeout: (faz, ms) => { if (ms === 1000 && String(faz).includes('trazOsPrecos')) return; esperou += ms || 0; setImmediate(faz); },      // a que só pergunta o que já chegou não conta aqui
   fetch: (url) => {
     let r = { itens: [], partes: {}, faltam: 1 };
     if (url === 'data-prepara') { r = respostas[chamadas]; chamadas += 1; }

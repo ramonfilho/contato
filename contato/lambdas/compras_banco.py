@@ -881,7 +881,7 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "precos.soltar": ({"quem", "chaves"}, set()),   # a página que terminou, ou falhou, deixa a outra perguntar ao modelo
     "precos.guardar": ({"usuario_id", "processo_id", "item_id"}, {"conferencia", "sem_comparacao", "final", "como_estava", "tipo", "so_as_respostas", "tipos"}),
     "precos.pedir_de_novo": ({"usuario_id", "processo_id"}, set()),   # a pessoa pediu uma pesquisa nova: só assim o preço conferido muda
-    "consultadas.pesquisa": ({"usuario_id", "processo_id"}, {"so_item", "procura"}),   # o precos.ler com as empresas consultadas em cada item (contato/empresas_consultadas.py)
+    "consultadas.pesquisa": ({"usuario_id", "processo_id"}, {"so_item", "procura", "mostra"}),   # o precos.ler com as empresas consultadas em cada item (contato/empresas_consultadas.py)
     "consultadas.um_item": ({"usuario_id", "processo_id", "item_id"}, set()),   # o item que a pessoa abriu, sem ler os preços dos outros
     "consultadas.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"empresa", "cnpj", "dia", "consulta_id"}),
     # as liberações que vêm de fora, a requisição montada por regra e o fim da compra (migração 0063)
