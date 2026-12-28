@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import html
 import re
 from datetime import date
 from decimal import Decimal
@@ -22,6 +23,7 @@ from contato import (
 )
 from tests.test_compra_em_andamento import SENHA, abrir, andar, ate, banco, certo, chamar, escolher, escrever, ponto, quem  # noqa: F401
 from tests.test_compras_piloto import piloto  # noqa: F401
+from tests.test_tela_da_compra import site  # noqa: F401
 
 HOJE = liberacoes_da_compra.hoje
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer<<>>\n%%EOF"
@@ -476,3 +478,17 @@ def test_a_ultima_etapa_recebe_responsavel_e_prazo_ate_os_numeros_serem_gravados
     certo("compra.deixar_pronta", usuario_id=central, processo_id=compra, campos=NUMEROS)
     assert ponto(central, compra)["momento"] == "pronto"
     assert "já acabou" in anotar(responsavel="Outra")["recusado"] and "já acabou" in anotar(prazo="2027-03-01")["recusado"]
+
+
+def test_a_etapa_que_acabou_recusa_o_responsavel_e_o_prazo_da_pagina_que_ficou_aberta(com_precos, quem, site):  # noqa: F811
+    """A página ficou aberta, outra pessoa aprovou o estudo, e o Salvar trocava o nome da etapa que já tinha acabado."""
+    compra = ate_a_ccoaf(quem)
+    antes = certo("compra.ler", usuario_id=quem["central"], processo_id=compra)["campos"]
+    for pessoa in ("saude", "central"):
+        r = site.abre(pessoa, "/compra", campos={"processo": str(compra), "acao": "anotar", "etapa": "estudo-tecnico", "responsavel": "Outro Nome", "prazo": "15/01/2027"})
+        assert r["statusCode"] == 400 and "a etapa Estudo técnico já acabou" in html.unescape(r["body"])
+    r = site.abre("saude", "/compra", campos={"processo": str(compra), "acao": "anotar", "etapa": "requisicao", "responsavel": "Outro Nome"})
+    assert r["statusCode"] == 400 and "a requisição já foi aprovada" in html.unescape(r["body"])
+    assert certo("compra.ler", usuario_id=quem["central"], processo_id=compra)["campos"] == antes, "nada foi gravado"
+    for etapa, campos in (("requisicao", {"prazo": "15/01/2027"}), ("edital", {"responsavel": "Otto", "prazo": "20/01/2027"}), ("pedido", {"processo_no_sei": "26.0.1"})):
+        assert site.abre("saude", "/compra", campos={"processo": str(compra), "acao": "anotar", "etapa": etapa, **campos})["statusCode"] == 303, etapa
