@@ -25,6 +25,7 @@ from contato import etapas_da_compra as etapas
 from contato import tabela_dos_precos as tabela_dos_precos_do_processo
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
+from contato.busca_de_precos import fora_do_total
 from contato.fornecedores_na_tela import _cnpj as cnpj_escrito
 from contato.pesquisa_de_precos import mesma_empresa
 from contato.tela_visual import _e, icone
@@ -719,7 +720,8 @@ def fim(base: str, cascata: dict, compra: dict, pesquisa: dict | None, s: dict, 
         devolver = tc.formulario_de_devolver(base, cascata, compra, rota=tc.PRECOS, de=de, por=etapas.COMPRAS, aberto=devolvendo, para_quem="à secretaria")
     quantos_provisorios = 0 if procura or not pesquisa else sum(map(preco_provisorio, pesquisa["itens"]))
     provisorios = f' <small class="nota-do-preco">com {quantos(quantos_provisorios, "preço provisório", "preços provisórios")}</small>' if quantos_provisorios else ""
-    total = f'<p class="valor-da-compra">Valor da compra: <strong>{"procurando os preços" if procura else dinheiro(pesquisa["total"])}</strong>{provisorios}</p>' if pesquisa else ""
+    fora = f' <small class="nota-do-preco">{_e(fora_do_total(pesquisa["itens"]))}</small>' if pesquisa and not procura and any(i["total"] is None for i in pesquisa["itens"]) else ""
+    total = f'<p class="valor-da-compra">Valor da compra: <strong>{"procurando os preços" if procura else dinheiro(pesquisa["total"])}</strong>{provisorios}{fora}</p>' if pesquisa else ""
     return f'<section class="fim-do-documento" id="fim">{total}<div class="acoes-linha">{botoes}{tc.botao_de_voltar(base, compra, de)}</div>{devolver}</section>'
 
 

@@ -309,6 +309,14 @@ def _que_servem(mesma: Sequence[dict], hoje: dt.date, um_ano: dt.date) -> tuple[
     return saida, corte
 
 
+def fora_do_total(itens: Sequence[Mapping[str, Any]]) -> str:
+    """O total soma só os itens que têm preço, e a frase diz quantos ficaram de fora. Sem ela, um total pela metade, ou R$ 0,00, parecia o valor da compra."""
+    n = sum(i["total"] is None for i in itens)
+    if n and n == len(itens):
+        return "O item ainda não tem preço." if n == 1 else f"Nenhum dos {n} itens tem preço ainda."
+    return "" if not n else "1 item ainda está sem preço e não entra neste valor." if n == 1 else f"{n} itens ainda estão sem preço e não entram neste valor."
+
+
 def reais(valor: float) -> str:
     return "R$ " + f"{da_moeda(valor):,.{2 if valor >= 1 else 4}f}".replace(",", " ").replace(".", ",").replace(" ", ".")
 

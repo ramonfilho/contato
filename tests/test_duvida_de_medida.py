@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from contato import busca_de_precos, tabela_dos_precos
 from contato import tela_dos_precos as tela
 from tests.test_compra_em_andamento import andar, ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import carregar, preco
@@ -138,3 +139,18 @@ def a_caixa_tem_cinquenta(_chave, corpo):
     resposta = COMUM if "Compras:" not in texto else "\n".join(l.split(".")[0] + (": item 1 caneta, compra 50 canetas = OUTRA UNIDADE" if "COM 50" in l else ": nada = MESMO")
                                                                for l in texto.split("Compras:\n")[1].splitlines())
     return {"stop_reason": "end_turn", "content": [{"type": "text", "text": resposta}], "usage": {"input_tokens": 2000, "output_tokens": 200}}
+
+
+def test_o_total_pela_metade_diz_quantos_itens_estao_sem_preco(banco, quem):  # noqa: F811
+    texto, rolo, caro, metro, barato, _ = CASOS["led"]
+    carregar(banco, *(preco(n, caro + n / 10, descricao=rolo) for n in range(1, 7)), *(preco(n, barato + n / 100, descricao=metro, unidade="METRO") for n in range(11, 17)))
+    eu, compra = abrir(quem, texto)
+    pesquisa, lida = certo("precos.ler", usuario_id=eu, processo_id=compra), certo("compra.ler", usuario_id=eu, processo_id=compra)
+    da_tabela = tabela_dos_precos.em_html(tabela_dos_precos.documento(lida, pesquisa, "Sara", "Contagem"))
+    assert "Valor estimado da compra: R$ 0,00. O item ainda não tem preço." in da_tabela
+
+
+@pytest.mark.parametrize("totais, frase", [((1, 2), ""), ((1, None), "1 item ainda está sem preço e não entra neste valor."), ((None, None, 3), "2 itens ainda estão sem preço e não entram neste valor."),
+                                           ((None, None), "Nenhum dos 2 itens tem preço ainda.")])
+def test_a_frase_do_que_ficou_fora_do_total(totais, frase):
+    assert busca_de_precos.fora_do_total([{"total": t} for t in totais]) == frase

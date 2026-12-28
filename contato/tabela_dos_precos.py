@@ -15,7 +15,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 from typing import Any
 
-from contato.busca_de_precos import REGRA_DO_DESCARTE
+from contato.busca_de_precos import REGRA_DO_DESCARTE, fora_do_total
 from contato.fornecedores_na_tela import _cnpj
 from contato.pesquisa_de_precos import mesma_empresa
 
@@ -81,7 +81,7 @@ def documento(compra: dict, pesquisa: dict, quem: str, prefeitura: str) -> dict[
     medidas += [f'Item {n} ({i["texto"]}): {i.get("a_cotar") or i["incerto"]["frase"]}' for n, i in enumerate(itens, 1) if i.get("a_cotar") or i.get("incerto")]
     provisorios = [f'{n} ({i["texto"]})' for n, i in enumerate(itens, 1) if i.get("provisorio") and i["unitario"] is not None]      # quem não passou pela tela não tem a marca
     quadros = [
-        ("Objeto e valor estimado", [f'{processo["titulo"]}. {processo["referencia"]}, {processo["secretaria"]}.', f'Valor estimado da compra: {_escrito(_dinheiro(pesquisa["total"]))}.',
+        ("Objeto e valor estimado", [f'{processo["titulo"]}. {processo["referencia"]}, {processo["secretaria"]}.', " ".join(f for f in (f'Valor estimado da compra: {_escrito(_dinheiro(pesquisa["total"]))}.', fora_do_total(pesquisa["itens"])) if f),
                                      *([f'Preço provisório, porque as compras achadas ainda não foram conferidas: {"item" if len(provisorios) == 1 else "itens"} {", ".join(provisorios)}.'] if provisorios else [])],
          ["Item", "Nome", "Descrição", "Quantidade", "Unidade", "Preços que valem", "Preço de cada um", "Total"], resumo),
         ("Quem fez a pesquisa", [f'{quem}.' + (f" Pesquisa feita em {_escrito(_dia(feita))}." if feita else "")], [], []),
