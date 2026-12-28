@@ -11,7 +11,7 @@ from contato import precos_no_banco
 from contato.precos_do_tribunal import Preco
 from tests.test_compra_em_andamento import andar, ate, banco, certo, piloto, quem  # noqa: F401
 
-HOJE = dt.date.today()
+HOJE = dt.datetime.now(dt.timezone(dt.timedelta(hours=-3))).date()      # o dia de Brasília, que é o do programa: das 21:00 à meia-noite a máquina do GitHub já está no dia seguinte
 
 
 def preco(n, valor, dias=30, descricao="CADEIRA DE RODAS DOBRAVEL EM ACO", unidade="UNIDADE", cidade="Betim", cnpj=None):
