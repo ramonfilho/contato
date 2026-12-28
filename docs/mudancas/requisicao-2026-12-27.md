@@ -15,7 +15,7 @@ A compra anda da requisição até o Pronto para publicar, com as três liberaç
 - A página que se troca sozinha (o fim da escrita, os preços prontos e o sistema que voltou) cancelava o link ou o envio em que a pessoa tinha acabado de clicar. Agora a troca espera a vez dela (`trocaSozinha`, em `contato/tela_estatica/tela.js`), e `tests/test_troca_sozinha_no_navegador.py` prova isso nos dois motores.
 - Toda operação do banco nos testes roda com as permissões do usuário do ar (`tests/usuario_do_ar.py`, igual ao do pacote 458). Nenhuma permissão deste pacote faltava.
 
-## O que a conferência de 27/12 devolveu
+O que a conferência de 27/12 devolveu:
 - Trocar um número já gravado mudava o texto aprovado: o Decreto 11/2027 virava 12/2027. Agora a compra guarda até que linha vai o texto aprovado (o campo `ultima_parte_aprovada`), e toda troca preenche de novo esse texto. Só mudam os lugares reservados: o que está marcado como `[FALTA: ...]`, a linha da capa que é só de um número, a frase da abertura e o quadro das datas.
 - Nenhuma liberação entra sem o que veio no papel. A regra está em `liberacoes_da_compra.conferir`, no lado do banco, e vale para a CCOAF, o jurídico e a autoridade.
 - A compra não sai do Pronto para publicar sem os números, e o número do SEI já gravado só muda junto com eles.
