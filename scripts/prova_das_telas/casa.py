@@ -91,7 +91,7 @@ def _invocar(_funcao: str, pedido: dict, **_k):
     return {"ok": True, "resultado": RESPOSTAS_DA_NUVEM[pedido["op"]](pedido)}
 
 
-PARADAS = ("compra_requisicao", "compra_ccoaf", "compra_parecer", "compra_voltou", "compra_numeros", "compra_pronta")       # os nomes que o telas.txt usa entre chaves
+PONTOS = ("compra_requisicao", "compra_ccoaf", "compra_parecer", "compra_voltou", "compra_numeros", "compra_pronta")       # os nomes que o telas.txt usa entre chaves
 
 
 def _levar(fonte: tela.Fonte, quem: int, compra: int, parada: str) -> int:
@@ -199,7 +199,7 @@ def _semear(con: db.Conexao) -> dict[str, int]:
         for n in range(40):
             con.execute("INSERT INTO usuario (prefeitura_id, secretaria_id, email, nome, papel, senha_hash, acesso_bloqueado_em) SELECT prefeitura_id, secretaria_id, %s, %s, papel, senha_hash, %s "
                         "FROM usuario WHERE email = 'saude@prova.invalid'", (f"servidor{n:02d}@prova.invalid", f"Servidor Inventado {n:02d}", "2026-12-20T10:00:00-03:00" if n % 10 == 0 else None))
-    paradas = {p: _levar(fonte, central, numero, p.removeprefix("compra_")) for p, numero in zip(PARADAS, (numeros[3], numeros[5], numeros[7], numeros[9], numeros[11], numeros[10]), strict=True)}
+    paradas = {p: _levar(fonte, central, numero, p.removeprefix("compra_")) for p, numero in zip(PONTOS, (numeros[3], numeros[5], numeros[7], numeros[9], numeros[11], numeros[10]), strict=True)}
     return {**paradas, **da_saude, "nos_precos": _na_etapa_dos_precos(con, fonte), "processo": numeros[0], "outro_processo": numeros[1], "da_saude": quem_da_saude, **nas_etapas}
 
 
