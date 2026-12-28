@@ -722,7 +722,8 @@ def test_a_agenda_diaria_sobe_o_job_das_fontes_fechadas_no_conteiner_sem_esperar
     assert tarefa["wait_for_completion"] is False and tarefa["launch_type"] == "FARGATE" and tarefa["retries"] == 1
     (sobrescrita,) = tarefa["overrides"]["containerOverrides"]
     assert sobrescrita["command"][-1] == (
-        "timeout -k 60 x python -m contato.jobs.carga_fonte_fechada --instancia venda --fonte todas --avisa-atraso")
+        "timeout -k 60 x python -m contato.jobs.carga_fonte_fechada --instancia venda --fonte todas --avisa-atraso; a=$?; "
+        "timeout -k 60 1h python -m contato.jobs.chegada_dos_precos --instancia venda --funcao x; b=$?; [ $a -eq 0 ] && exit $b; exit $a")
     fontes = (PASTA / "terraform" / "fontes.tf").read_text(encoding="utf-8")
     assert re.search(r'tcemg\s+=\s+"carga_tce_mg\.yaml\.tftpl"', fontes)
     assert re.search(r'teto_fechadas\s+=\s+"\$\{var\.teto_fontes_fechadas_horas\}h"', fontes)

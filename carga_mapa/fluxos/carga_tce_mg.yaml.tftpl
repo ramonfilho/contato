@@ -34,7 +34,7 @@ carga_mapa_fontes_fechadas:
       overrides:
         containerOverrides:
           - name: fontes
-            command: ["sh", "-c", "timeout -k 60 ${teto_fechadas} python -m contato.jobs.carga_fonte_fechada --instancia venda --fonte todas --avisa-atraso"]
+            command: ["sh", "-c", "timeout -k 60 ${teto_fechadas} python -m contato.jobs.carga_fonte_fechada --instancia venda --fonte todas --avisa-atraso; a=$?; timeout -k 60 1h python -m contato.jobs.chegada_dos_precos --instancia venda --funcao ${funcao_dos_precos}; b=$?; [ $a -eq 0 ] && exit $b; exit $a"]
       network_configuration:
         awsvpcConfiguration:
           subnets: ${subredes_json}

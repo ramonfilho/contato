@@ -7,10 +7,10 @@ import re
 
 import pytest
 
-from contato import documentos_do_processo, etapas_da_compra, nuvem, pesquisa_de_precos, redator_de_exemplo, tela_da_compra
+from contato import documentos_do_processo, etapas_da_compra, nuvem, redator_de_exemplo, tela_da_compra
 from contato import tela_do_documento as doc
 from contato import tela_do_piloto as tela
-from tests.test_compra_em_andamento import abrir, andar, ate, banco, escolher, escrever, nomear, piloto, quem  # noqa: F401
+from tests.test_compra_em_andamento import abrir, andar, ate, banco, com_precos, escolher, escrever, nomear, piloto, quem  # noqa: F401
 from tests.test_pedido_pelo_catalogo import BASE, SEGREDO
 
 
@@ -71,6 +71,7 @@ def test_sem_redator_ligado_o_botao_fica_apagado_e_diz_por_que(site, quem, monke
     escolher(quem["saude"], compra)
     onde = f"processo={compra}&tipo=estudo_tecnico"
     pagina = site.pagina("saude", "/documento", onde)
+    assert pagina.count("data-de-volta") == 1 and "Voltar para a compra" in pagina      # a página que ainda não tem texto também tem a volta
     assert doc.SEM_REDATOR in pagina and re.search(r'type="submit" disabled>Escrever o estudo técnico</button>', pagina)
     r = site.abre("saude", "/documento", campos={"processo": str(compra), "tipo": "estudo_tecnico", "acao": "escrever"})
     assert r["statusCode"] == 400 and "Escrevendo" not in r["body"]
@@ -138,7 +139,7 @@ def test_o_que_e_montado_por_regra_volta_pronto_no_mesmo_clique(site, quem, banc
     assert r["statusCode"] == 303 and "Escrito em" in site.pagina("saude", "/documento", f"processo={compra}&tipo=requisicao")
 
 
-def test_das_aprovacoes_cada_documento_volta_para_elas_e_o_aviso_segue_a_etapa(site, quem, monkeypatch):  # noqa: F811
+def test_das_aprovacoes_cada_documento_volta_para_elas_e_o_aviso_segue_a_etapa(site, quem):  # noqa: F811
     compra = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], compra, "aprovacoes")
     pagina = site.pagina("central", "/compra", f"processo={compra}")
@@ -156,11 +157,10 @@ def test_das_aprovacoes_cada_documento_volta_para_elas_e_o_aviso_segue_a_etapa(s
     # sem preço nenhum, a pesquisa não se envia
     terceira = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], terceira, "pesquisa-de-precos")
-    monkeypatch.setattr(pesquisa_de_precos, "resumo", lambda v, processo_id: None)
-    assert re.search(r'type="submit" disabled>Enviar ao setor de compras</button>', site.pagina("saude", "/precos", f"processo={terceira}"))
+    assert re.search(r'type="submit" disabled[^>]*>Enviar ao setor de compras</button>', site.pagina("saude", "/precos", f"processo={terceira}"))
     assert "recusado" in andar(quem["saude"], terceira, "pesquisa-de-precos", "enviou", "secretaria")       # nem por envio direto
-    monkeypatch.setattr(pesquisa_de_precos, "resumo", redator_de_exemplo.precos_de_exemplo)
-    assert "Valor da compra: <strong>R$ 21,00</strong>" in site.pagina("saude", "/precos", f"processo={terceira}")
+    com_precos(quem["saude"], terceira)
+    assert "Valor da compra: <strong>R$ 220,00</strong>" in site.pagina("saude", "/precos", f"processo={terceira}&procura=1")
 
 
 def test_so_a_pessoa_nomeada_ve_aprovar_e_a_pagina_diz_o_nome_dela(site, quem):  # noqa: F811

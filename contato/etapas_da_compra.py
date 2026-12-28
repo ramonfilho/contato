@@ -156,3 +156,14 @@ def pode_mexer_no_texto(quem: dict[str, Any], compra: dict[str, Any], tipo: str)
     situacao = situar(compra)
     return (situacao["etapa"] == ETAPA_DO_DOCUMENTO[tipo] and situacao["momento"] in ("escrever", "escrevendo", "conferir", "corrigir")
             and quem_escreve(tipo) in faz_a_parte_de(quem, compra))
+
+
+def ainda_procura_precos(situacao: dict[str, Any]) -> bool:
+    """O preço de cada item se procura até a secretaria enviar a pesquisa, e de novo quando ela volta para corrigir. Depois disso, abrir a página não muda o valor da compra."""
+    return ORDEM[situacao["etapa"]] <= ORDEM["pesquisa-de-precos"] and situacao["momento"] != "aprovar"
+
+
+def pode_mexer_nos_precos(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
+    """Tirar, pôr, justificar e anotar preço só antes de enviar, ou depois de devolvida. O preço enviado ou fechado não muda, nem por um envio direto."""
+    situacao = situar(compra)
+    return situacao["etapa"] == "pesquisa-de-precos" and situacao["momento"] in ("conferir", "corrigir") and e_a_vez_de(quem, compra, situacao)
