@@ -82,6 +82,13 @@ def _escrita(palavra: list[Any]) -> str:
     return "".join(bytes.fromhex(codigo).decode("utf-16-be", "replace") for codigo, *_ in palavra[0])
 
 
+def _enderecos(linhas: list[tuple[list[Any], float]]) -> list[str]:
+    """De cada linha da célula, o endereço inteiro de que ela é um pedaço, ou vazio. O endereço fecha a célula, e a coluna estreita o parte em mais de uma linha."""
+    escritas = [_escrita(p[0]) if len(p) == 1 else "" for p, _ in linhas]
+    comeco = next((n for n, t in enumerate(escritas) if t.startswith("https://")), len(escritas))
+    return ["" if n < comeco else "".join(escritas[comeco:]) for n in range(len(escritas))]
+
+
 def _parte_a_palavra(palavra: list[Any], cabe: float) -> list[list[Any]]:
     """A palavra mais larga que a linha, como um endereço da internet, continua na linha de baixo, de preferência depois de uma barra ou de um sinal que não esteja dentro de um
     número. Nenhum pedaço acaba em hífen, porque quem copia do PDF perderia esse hífen."""
@@ -140,7 +147,7 @@ class Escrita:
     def pagina_nova(self, deitada: bool | None = None) -> None:
         deitada = self.paginas[-1]["deitada"] if deitada is None else deitada
         larga, alta = (ALTA, LARGA) if deitada else (LARGA, ALTA)
-        self.paginas.append({"deitada": deitada, "larga": larga, "alta": alta, "ops": [], "papel": self.papel, "no_pe": self.no_pe})
+        self.paginas.append({"deitada": deitada, "larga": larga, "alta": alta, "ops": [], "links": [], "papel": self.papel, "no_pe": self.no_pe})
         self.y = ALTO
 
     def outro_papel(self, no_pe: str) -> None:
@@ -381,8 +388,12 @@ class Escrita:
                 self._retangulo(ESQUERDA, self.y, sum(largas), alta, CINZA)
             for c in range(colunas):
                 self._retangulo(x, self.y, largas[c], alta, RISCO)
+                enderecos = _enderecos(linha[c] if c < len(linha) else [])[de:ate]
                 for n, (p, l) in enumerate((linha[c] if c < len(linha) else [])[de:ate]):
                     self._linha(p, l, x + 4, self.y + folga + n * altura, corpo, altura, largas[c] - 8, lados[c])
+                    if enderecos[n]:
+                        embaixo = self.folha["alta"] - self.y - folga - (n + 1) * altura
+                        self.folha["links"].append(([x + 4, embaixo, x + 4 + l * corpo / 1000, embaixo + altura], enderecos[n]))
                 x += largas[c]
             self.y += alta
 
@@ -533,7 +544,9 @@ class Escrita:
             fundo, por_cima = self._alto_e_pe(folha, next(n for n, f in enumerate(do_papel, 1) if f is folha), len(do_papel))
             ordens = "\n".join(x for x in (fundo, *folha["ops"], "/Artifact << /Type /Pagination >> BDC", por_cima, "EMC") if x)
             corrente = novo("", ordens.encode("latin-1"))
-            filhas.append(novo(f"<< /Type /Page /Parent {folhas} 0 R /MediaBox [0 0 {_n(folha['larga'])} {_n(folha['alta'])}] /Resources {recursos} 0 R /Contents {corrente} 0 R >>"))
+            ligados = [novo(f"<< /Type /Annot /Subtype /Link /Border [0 0 0] /Rect [{' '.join(map(_n, onde))}] /A << /S /URI /URI ({para}) >> >>") for onde, para in folha["links"]]
+            anexos = f" /Annots [{' '.join(f'{n} 0 R' for n in ligados)}]" if ligados else ""
+            filhas.append(novo(f"<< /Type /Page /Parent {folhas} 0 R /MediaBox [0 0 {_n(folha['larga'])} {_n(folha['alta'])}] /Resources {recursos} 0 R /Contents {corrente} 0 R{anexos} >>"))
         objetos[folhas - 1] = f"<< /Type /Pages /Count {len(filhas)} /Kids [{' '.join(f'{f} 0 R' for f in filhas)}] >>".encode()
         objetos[catalogo - 1] = f"<< /Type /Catalog /Pages {folhas} 0 R /Lang (pt-BR) /ViewerPreferences << /DisplayDocTitle true >> >>".encode()
         dito = lambda t: "<feff" + t.encode("utf-16-be").hex() + ">"

@@ -292,7 +292,12 @@ def _origem(base: str, compra: dict, p: dict) -> str:
     if p.get("quantidade"):
         linhas.append(f'Comprou {tc.quantidade_falada(p["quantidade"])} {p.get("unidade") or ""}'.strip())
     linhas.append(f'Fonte: {p["fonte"]}')
-    return f'<strong>{_e(p["descricao"])}</strong>' + "".join(f"<span>{_e(x)}</span>" for x in linhas if x)
+    onde_ver, link = tabela_dos_precos_do_processo.onde_conferir(p), ""
+    if onde_ver.startswith("https://"):
+        link = f'<a href="{_e(onde_ver)}" target="_blank" rel="noopener noreferrer">{icone("external")}<span>Abrir a compra no portal nacional</span></a>'
+    elif onde_ver:
+        linhas.append(f"Onde consultar: {onde_ver}")
+    return f'<strong>{_e(p["descricao"])}</strong>' + "".join(f"<span>{_e(x)}</span>" for x in linhas if x) + link
 
 
 def _na_conta(p: dict) -> str:

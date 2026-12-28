@@ -17,9 +17,10 @@ from typing import Any
 
 from contato.busca_de_precos import REGRA_DO_DESCARTE, fora_do_total
 from contato.fornecedores_na_tela import _cnpj
-from contato.pesquisa_de_precos import mesma_empresa
+from contato.pesquisa_de_precos import TRIBUNAL, mesma_empresa
 
 MINIMO = 3
+PORTAL_DO_TRIBUNAL = "dadosabertos.tce.mg.gov.br"      # de onde vêm os contratos do Tribunal, aberto a qualquer pessoa
 METODO = ("O valor de cada item é a mediana dos preços que valem, que é o preço do meio quando eles ficam em ordem. Não entraram na conta os preços de outro item e de outra unidade, e os que a "
           f"pessoa tirou com o motivo escrito (decreto 826/2023, art. 6º). {REGRA_DO_DESCARTE} O preço com mais de um ano só entrou quando o último ano não tinha três, e com o valor corrigido pelo "
           "IPCA (art. 5º, § 3º).")
@@ -44,6 +45,15 @@ def _origem(p: dict) -> str:
         return "Resposta ao pedido de preço da prefeitura" + (f' (arquivo {p["anexo"]})' if p["anexo"] else "")
     onde = ", ".join(x for x in (p.get("cidade"), p.get("uf")) if x)
     return ", ".join(x for x in (p.get("orgao"), onde, p.get("compra")) if x)
+
+
+def onde_conferir(p: dict) -> str:
+    """Onde quem lê a pesquisa acha a compra de origem: o endereço da página dela no portal nacional ou, no Tribunal de Contas de Minas, que não tem página por contrato, o portal dele e o
+    número do contrato. Sai do número da compra, e por isso serve também ao preço que já estava guardado. A resposta de empresa não tem."""
+    compra = "" if "anexo" in p else p.get("compra") or ""
+    if m := re.fullmatch(r"(\d{14})-1-(\d+)/(\d{4})", compra):
+        return f"https://pncp.gov.br/app/editais/{m[1]}/{m[3]}/{int(m[2])}"
+    return f"{PORTAL_DO_TRIBUNAL}, {compra}" if compra and p["fonte"] == TRIBUNAL else ""
 
 
 def _escolha(item: dict, empresa: dict) -> str:
@@ -72,7 +82,7 @@ def documento(compra: dict, pesquisa: dict, quem: str, prefeitura: str) -> dict[
                                               + (" O valor já está corrigido pelo IPCA." if p.get("conta") else ""), motivo) if x)
             elif p.get("conta") and p.get("vale"):
                 motivo = " ".join(x for x in (f'Corrigido pelo IPCA de {_escrito(_dinheiro(p["preco"]))} para {_escrito(_dinheiro(p["vale"]))}.', motivo) if x)
-            serie.append([n, i["texto"], p.get("descricao") or "", _origem(p), p.get("empresa") or "", _cnpj(p.get("cnpj") or ""), _dia(p["dia"]), p["fonte"], _dinheiro(p["preco"]), "Sim" if p["usa"] else "Não", motivo])
+            serie.append([n, i["texto"], p.get("descricao") or "", _origem(p), p.get("empresa") or "", _cnpj(p.get("cnpj") or ""), _dia(p["dia"]), p["fonte"], onde_conferir(p), _dinheiro(p["preco"]), "Sim" if p["usa"] else "Não", motivo])
         for e in i.get("consultadas", ()):
             consultadas.append([n, i["texto"], e["empresa"], _cnpj(e["cnpj"] or ""), _dia(e["pedido_em"]) or "Dia não anotado", _dia(e["respondeu_em"]) or "Não respondeu", _escolha(i, e)])
     # a medida que o pedido não diz, a que entrou no valor e quem escolheu, e o valor incerto: o processo mostra o que a tela mostrou
@@ -88,13 +98,18 @@ def documento(compra: dict, pesquisa: dict, quem: str, prefeitura: str) -> dict[
          ["Item", "Nome", "Descrição", "Quantidade", "Unidade", "Preços que valem", "Preço de cada um", "Total"], resumo),
         ("Quem fez a pesquisa", [f'{quem}.' + (f" Pesquisa feita em {_escrito(_dia(feita))}." if feita else "")], [], []),
         ("Fontes consultadas", [], ["Fonte", "Preços achados"], [[f, n] for f, n in sorted(fontes.items())]),
-        ("Preços coletados", [], ["Item", "Nome", "Produto como foi vendido", "Compra de origem", "Empresa", "CNPJ", "Data", "Fonte", "Preço", "Vale", "Motivo"], serie),
+        ("Preços coletados", [], ["Item", "Nome", "Produto como foi vendido", "Compra de origem", "Empresa", "CNPJ", "Data", "Fonte", "Onde conferir", "Preço", "Vale", "Motivo"], serie),
         ("Como o valor foi calculado", [METODO, *medidas], [], []),
         ("Justificativas", [] if justificativas else [f"Todos os itens têm {MINIMO} preços ou mais do último ano, e nenhum precisou de justificativa."], ["Item", "Nome", "Justificativa"] if justificativas else [], justificativas),
         ("Memória de cálculo", [], ["Item", "Nome", "Preços que valem, em ordem", "Preço do meio", "Quantidade", "Total"], calculo),
         ("Empresas consultadas", [] if consultadas else ["Nenhuma empresa foi consultada diretamente. Os preços vieram de compras públicas."],
          ["Item", "Nome", "Empresa", "CNPJ", "Pedido mandado em", "Respondeu em", "Por que foi escolhida"] if consultadas else [], consultadas)]
     return {"titulo": f"Pesquisa de preços, {prefeitura}", "quadros": quadros}
+
+
+def _na_pagina(texto: str) -> str:
+    """O texto da célula na página e no que se copia dela. O endereço vira link, em outra aba."""
+    return f'<a href="{escape(texto)}" target="_blank" rel="noopener noreferrer">{escape(texto)}</a>' if texto.startswith("https://") else escape(texto)
 
 
 def _escrito(v: Celula) -> str:
@@ -118,7 +133,7 @@ def em_html(doc: dict[str, Any]) -> str:
             numero = [any(isinstance(l[c], (Decimal, float, int)) for l in linhas) for c in range(len(colunas))]
             classe = [' class="num"' if sim else "" for sim in numero]
             saida += ('<div class="rola"><table border="1"><thead><tr>' + "".join(f"<th{classe[c]}>{escape(t)}</th>" for c, t in enumerate(colunas)) + "</tr></thead><tbody>"
-                      + "".join("<tr>" + "".join(f"<td{classe[c]}>{escape(_escrito(v))}</td>" for c, v in enumerate(l)) + "</tr>" for l in linhas) + "</tbody></table></div>")
+                      + "".join("<tr>" + "".join(f"<td{classe[c]}>{_na_pagina(_escrito(v))}</td>" for c, v in enumerate(l)) + "</tr>" for l in linhas) + "</tbody></table></div>")
     return saida
 
 
@@ -133,7 +148,7 @@ _ESTILOS = ('<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/
                       for fmt, fonte, fundo in ((0, 0, 0), (0, 1, 2), (170, 0, 0), (4, 0, 0), (171, 0, 0), (0, 2, 0), (172, 0, 0))) + "</cellXfs></styleSheet>")
 _NORMAL, _CABECA, _REAIS, _QUANTIDADE, _DATA, _TITULO, _REAIS_COM_QUATRO_CASAS = range(7)
 _XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
-_LARGURAS = {"Item": 7, "Nome": 34, "Descrição": 46, "Produto como foi vendido": 46, "Compra de origem": 46, "Empresa": 34, "Motivo": 46, "Justificativa": 90, "CNPJ": 20, "Por que foi escolhida": 40,
+_LARGURAS = {"Item": 7, "Nome": 34, "Descrição": 46, "Produto como foi vendido": 46, "Compra de origem": 46, "Onde conferir": 58, "Empresa": 34, "Motivo": 46, "Justificativa": 90, "CNPJ": 20, "Por que foi escolhida": 40,
              "Preços que valem, em ordem": 60, "Fonte": 28}
 
 
