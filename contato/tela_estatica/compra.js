@@ -512,6 +512,9 @@
   if (!painel) return;
   var segundos = Number(painel.getAttribute('data-segundos')) || 0, desde = Date.now() - segundos * 1000, ultima = Number(painel.getAttribute('data-ultima')) || 0;
   var relogio = $('[data-relogio]', painel), conta = $('[data-conta]', painel), progresso = $('progress', painel), demorando = $('[data-demora]', painel), falhas = 0;
+  // Depois de 60 segundos sem parte nova a página diz que está demorando, mesmo que o servidor ainda não tenha percebido ou nem responda. Sem parte pronta, conta do começo da escrita.
+  var prontas = progresso.value, parteEm = prontas ? Date.now() : desde, noServidor = !!demorando && !demorando.hidden, noTeto = !!painel.querySelector('[data-teto]:not([hidden])');
+  function confereDemora() { if (demorando) demorando.hidden = noTeto || !(noServidor || Date.now() - parteEm > 60000); }
   function anda() {
     var s = Math.max(0, Math.floor((Date.now() - desde) / 1000));
     relogio.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
@@ -536,7 +539,10 @@
       desde = Date.now() - d.segundos * 1000;       // o relógio é o do servidor
       ultima = Math.max(ultima, d.ultima);
       conta.textContent = d.todas ? d.prontas + ' de ' + d.todas + ' partes prontas.' : 'Separando as partes.';
-      if (demorando) demorando.hidden = !d.demora || d.teto;
+      if (d.prontas !== prontas) { prontas = d.prontas; parteEm = Date.now(); }
+      noServidor = d.demora;
+      noTeto = d.teto;
+      confereDemora();
       painel.querySelectorAll('[data-teto]').forEach(function (e) { e.hidden = !d.teto; });
       painel.querySelectorAll('[data-sem-teto]').forEach(function (e) { e.hidden = d.teto; });
       progresso.max = Math.max(1, d.todas);
@@ -546,6 +552,7 @@
       setTimeout(pergunta, 2000);
     }).catch(function () {
       falhas += 1;                                    // sem internet, ou o sistema voltando: a escrita segue no servidor, e a página só pergunta mais devagar
+      confereDemora();
       setTimeout(pergunta, Math.min(15000, 2000 * falhas));
     });
   }

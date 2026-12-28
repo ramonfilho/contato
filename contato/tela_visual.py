@@ -218,7 +218,7 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
     # quantos segundos a sessão ainda dura, para o pacote de interface avisar um minuto antes do fim e oferecer mais tempo
     sessao = f' data-ui-sessao="{int(c["sessao_segundos"])}" data-renova="{_e(base)}/renovar"' if c.get("sessao_segundos") else ""
     return (cabecalho_da_pagina(titulo, base, da_compra=True) +
-            f'<body class="app" data-ui-usuario="{_e(u.get("id"))}" data-entrar="{_e(base)}/entrar"{sessao}>\n<a class="skip" href="#conteudo">Ir para o conteúdo</a>\n'
+            f'<body class="app" data-ui-usuario="{_e(u.get("id"))}" data-entrar="{_e(base)}/entrar" data-ui-falha="{_e(base)}/arquivo-que-nao-veio"{sessao}>\n<a class="skip" href="#conteudo">Ir para o conteúdo</a>\n'
             '<header class="topo">\n'
             f'<button class="br-button circle menu-botao" type="button" aria-controls="menu-lateral" aria-expanded="false">{icone("menu")}'
             '<span class="sr-only">Menu</span></button>\n'

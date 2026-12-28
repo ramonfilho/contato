@@ -6,12 +6,13 @@
   var todos = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   // O clique que tira a pessoa de um campo ainda não acabou quando a página fica sabendo da saída. O que muda a altura da página espera o botão do mouse soltar, senão o botão
   // que ela está apertando foge do clique. No motor do Safari, o clique que começa num lugar e acaba em outro não chega.
-  var apertado = false, depois = [];
+  var apertado = false, depois = [], relogio = 0;
   var depoisDoClique = function (faz) { if (apertado) depois.push(faz); else faz(); };
-  window.addEventListener('pointerdown', function (e) { apertado = e.button === 0; }, true);      // o botão direito abre o menu do computador, e o soltar dele pode não chegar aqui
+  window.addEventListener('pointerdown', function (e) { apertado = e.button === 0; if (apertado) clearTimeout(relogio); }, true);      // o botão direito abre o menu do computador, e o soltar dele pode não chegar aqui
   ['pointerup', 'pointercancel', 'keydown', 'blur'].forEach(function (gesto) { window.addEventListener(gesto, function (e) {
     if (gesto === 'blur' && e.target !== window) return;
-    setTimeout(function () { apertado = false; depois.splice(0).forEach(function (faz) { faz(); }); }, 30);
+    clearTimeout(relogio);      // o relógio de um clique não solta nada no meio do clique seguinte
+    relogio = setTimeout(function () { apertado = false; depois.splice(0).forEach(function (faz) { faz(); }); }, 30);
   }, true); });
 
   // A página que se troca sozinha (o fim da escrita e o sistema que voltou) não passa na frente da pessoa: a troca cancelava o link ou o envio em que ela tinha acabado de

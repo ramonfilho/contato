@@ -892,7 +892,7 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
     return resposta
 
 
-SEM_REGISTRO = ("/static/", "/no-ar", "/renovar")       # as peças da página, a espera do sistema voltar e a sessão que se renova sozinha
+SEM_REGISTRO = ("/static/", "/no-ar", "/renovar", "/arquivo-que-nao-veio")       # as peças da página, a espera do sistema voltar, a sessão que se renova sozinha e o aviso do arquivo que não chegou
 
 
 def _registrar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | None, comecou: float, resposta: dict) -> None:
@@ -946,6 +946,10 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
                 "registro": {"detalhe": porque, "conta": retorno.get("conta")}}
     if rota == "/renovar" and metodo == "POST":
         return _renovar(evento, fonte, usuario_id, sessao, base, segredo, agora)
+    if rota == "/arquivo-que-nao-veio" and metodo == "POST":    # a página pediu o arquivo 3 vezes e ele não chegou: a linha no registro vira o e-mail à equipe, com o limite por pessoa
+        if aceito := usuario_id is not None and _envio_do_proprio_site(evento):
+            aviso_de_lentidao.anotar_arquivo("/" + _formulario(evento).get("pagina", "").removeprefix(base).strip("/"), _assinar(segredo, f"aviso:{usuario_id}")[:12])
+        return _resposta(200 if aceito else 403, "{}", extra={"content-type": "application/json; charset=utf-8"})
     if rota == "/privacidade" and metodo == "GET":       # abre sem login: quem vai entrar precisa poder ler antes
         from contato import tela_da_privacidade  # só aqui: o resto da tela não paga a importação
         return _resposta(200, tela_da_privacidade.pagina(base), extra={"cache-control": "public, max-age=300"})
