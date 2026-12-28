@@ -27,7 +27,8 @@ PARECIDA = 0.7              # a nota da compra que é a mesma coisa só pelo tex
 BASTAM = 3                  # quantas compras dos outros órgãos fazem uma referência
 COMBINA = 3.0               # até quantas vezes a leitura de uma compra pode ficar da referência
 CONTADO = 100               # no item desta quantidade em diante, a compra de uma unidade só tem o preço do contrato inteiro: em 53% dos itens ela passou de 10 vezes o pago, e em 81% nos de mil ou mais
-POUCAS_DE_SERVICO = 12      # no serviço contado, também a de 2 a 12, que são os meses do contrato: passou de 10 vezes o pago em 60%. No serviço de 2 a 99, só a de uma: 45%
+POUCAS_DE_SERVICO = 12      # no serviço contado, também a de 2 a 12, que são os meses do contrato: passou de 10 vezes o pago em 60%. No serviço de 2 a 99, só a de uma: 45%.
+                            # No item de mil ou mais, a dúvida vai até a compra de 99 (a lavanderia de 22.500 serviços achou contratos de 24 meses, a R$ 596.660 cada um)
 CONCORDA = 2.0              # mais da metade das compras usadas fica até esta distância do valor
 LONGE_DOS_OUTROS = 8.0      # com estes limites a trava barrou 8 de 125 valores certos (até 3 vezes o pago), e 12 de 38 errados, em 210 itens de Contagem com o preço pago
 LONGE_DAQUI = 10.0
@@ -46,9 +47,11 @@ def _e_servico(item: Mapping[str, Any]) -> bool:
 def _do_contrato(item: Mapping[str, Any], compra: Mapping[str, Any]) -> bool | None:
     """True quando a compra de poucas unidades é quase sempre o contrato inteiro, False quando pode ser, e None quando não há dúvida."""
     pede, dela, servico = float(item["quantidade"] or 1), compra["quantidade"] or 1, _e_servico(item)
-    if pede <= 1 or dela > (POUCAS_DE_SERVICO if servico and pede >= CONTADO else 1):
-        return None
-    return servico or pede >= CONTADO
+    if pede > 1 and dela <= 1:
+        return servico or pede >= CONTADO
+    if servico and pede >= CONTADO and (dela <= POUCAS_DE_SERVICO or dela in trava.MESES_DO_CONTRATO):
+        return True
+    return servico if pede >= busca.MIL and dela < busca.COMPRA_CONTADA else None
 
 
 def _embalagens(compra: Mapping[str, Any]) -> list[float]:

@@ -47,7 +47,7 @@ def test_sem_com_o_que_conferir_o_preco_de_duas_leituras_nao_entra_na_conta():
 
 
 def test_o_preco_do_contrato_inteiro_nao_vira_o_de_uma_lavagem():
-    inteiros = [compra(n, p, "PRESTACAO DE SERVICOS DE LAVANDERIA HOSPITALAR", quantidade=q) for n, p, q in ((1, 448145.07, 1.0), (2, 745175.0, 1.0), (3, 57000.0, 12.0))]
+    inteiros = [compra(n, p, "PRESTACAO DE SERVICOS DE LAVANDERIA HOSPITALAR", quantidade=q) for n, p, q in ((1, 448145.07, 1.0), (2, 745175.0, 24.0), (3, 57000.0, 12.0), (7, 81000.0, 30.0))]
     meio, a_cotar, precos = valor(LAVAGEM, inteiros)
     assert meio is None and a_cotar == bom.SO_CONTRATOS and {p["motivo"] for p in precos} == {bom.DO_CONTRATO}
     # quando há compra contada, ela dá o preço, e a do contrato inteiro continua fora
