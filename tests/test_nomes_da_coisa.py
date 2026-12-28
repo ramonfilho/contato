@@ -154,3 +154,12 @@ def test_a_relacao_guardada_com_a_duvida_nao_se_pergunta_de_novo():
     primeira, segunda = uma_busca(), uma_busca()
     assert perguntas == ["fogao"] and primeira.custo_usd == 0.0001 and segunda.custo_usd == 0
     assert primeira.ditas == segunda.ditas == {"fogao": "parecida"} and primeira.duvidas == segunda.duvidas == {"fogao"}
+
+
+def test_na_busca_curta_o_modelo_le_14_compras_antes_as_que_tem_o_nome():
+    """O gasto da busca curta: com a lista inteira, a mais cara passava de 1 centavo de dólar (28/12/2026)."""
+    from contato import base_de_leitura, nomes_da_coisa
+    juntas = [{"chave_compra": n, "numero": n + 1, "objeto": "[Portal de Compras Públicas] - " + "x" * 400, "bate_por": nomes_da_coisa.PERTO if n < 20 else nomes_da_coisa.PALAVRA} for n in range(25)]
+    lidas = base_de_leitura._as_que_o_modelo_le(juntas)
+    assert [c["chave_compra"] for c in lidas] == [*range(9), *range(20, 25)] and [c["numero"] for c in lidas] == list(range(1, 15)) and {c["objeto"] for c in lidas} == {"x" * 300}
+    assert nomes_da_coisa.busca_curta("poste de concreto para a rua") and not nomes_da_coisa.busca_curta("poste de concreto armado para a rua")

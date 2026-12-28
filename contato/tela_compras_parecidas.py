@@ -11,13 +11,13 @@ Como se prova: tests/test_compras_para_escolher.py.
 
 Entrada: o processo, o documento da vez e o texto do pedido, que a pessoa pode trocar.
 O que acontece:
-1- O banco dá as 20 candidatas de Contagem, já sem as formas que não servem (Decisão 188). O modelo barato responde 3 vezes ao mesmo tempo
-   qual compra a mesma coisa, qual é só parecida, ou "nenhuma" (Decisão 191), e vale a maioria (Decisão 182). A só parecida vem primeiro, sem
-   vir selecionada, com o aviso de que não há uma igual e de que as mais próximas estão abaixo (Decisão 179). A escolhida vem primeiro e já selecionada, e as 2
-   seguintes são as primeiras da busca, com as da mesma secretaria na frente (Decisão 145). Com "nenhuma" ou com o modelo fora do ar,
-   nenhuma vem selecionada.
-2- Quando o modelo diz "nenhuma", a página avisa que não encontrou compra parecida em Contagem. Com "nenhuma" ou só parecida, ela diz que está procurando em outros órgãos e faz
-   essa busca sem segurar a página (Decisão 142). As mais próximas de Contagem ficam embaixo, para quem discordar do modelo. Se o modelo
+1- O banco dá as 20 compras de Contagem mais perto do pedido e, depois delas, as que têm o nome da coisa, já sem as formas que não servem (Decisão 188). Na busca curta, de até 4 palavras, são no
+   máximo 14, antes as que têm o nome. O modelo barato lê a lista em duas perguntas ao mesmo tempo: uma aponta a mais próxima e diz se ela é a mesma coisa ou só parecida, 3 vezes (Decisões 182 e 191), e a
+   outra diz todas as iguais e as parecidas. Na busca curta ele diz também a relação de cada uma das primeiras com o pedido. Aparece a compra em que as respostas concordam (_Concordancia,
+   28/12/2026), com a apontada na frente, e ela só vem selecionada quando é a mesma coisa. A só parecida vem com o aviso de que não há uma igual (Decisão 179). Num pedido comprido, as
+   mais perto completam as 3, com as da mesma secretaria na frente (Decisão 145), e a primeira parte da lista não usa os outros nomes da coisa. Na busca curta nada completa: a lista pode ter menos de 3.
+2- Quando nenhuma compra de Contagem serve, a página diz que não encontrou compra parecida em Contagem. Aí, ou com só parecida, ela diz que está procurando em outros órgãos e faz
+   essa busca sem segurar a página (Decisão 142). No pedido comprido as mais próximas de Contagem ficam embaixo, para quem discordar do modelo. Se o modelo
    também recusa as de fora, elas aparecem com o aviso de que são só as mais próximas (Decisão 147). Quando a busca de fora volta, a página
    manda baixar o texto delas, para o redator não esperar a escolha (Decisão 149, forma A).
 3- Quando Contagem tem compra parecida mas nenhuma das 3 tem o documento da vez, ou a selecionada ou a escolhida não tem, a página avisa e
@@ -82,7 +82,7 @@ from typing import Any
 
 from contato import etapas_da_compra, formas_do_documento, nuvem, palavra_certa
 from contato import tela_visual as visual
-from contato.nomes_da_coisa import ORDEM as DO_NOME, PALAVRA, PARTE, PERTO
+from contato.nomes_da_coisa import ORDEM as DO_NOME, PALAVRA, PARTE, PERTO, busca_curta as _busca_curta
 from contato.tela_visual import _e, icone
 from contato.cpf_no_texto import sem_cpf
 from contato.mesmas_palavras import para_o_modelo
@@ -98,7 +98,6 @@ FORMA_PARA_A_BUSCA_DE_FORA = {"licitacao": "pregao_eletronico", "dispensa": "dis
 TEMPO_DA_BUSCA_DE_FORA_S = 19.5          # os 20 s de espera (Ramon, 23/12/2026) menos meio segundo, como PRAZO_DA_BUSCA_S
 TEMPO_DA_CONFERENCIA_S = 5.0             # o que já se sabe dos documentos de fora: uma leitura do depósito, que o tela.js repete a cada 3 s sem segurar nada
 QUANTAS = 3
-PALAVRAS_DA_BUSCA_CURTA = 4              # até quantas palavras de mais de 2 letras o texto é uma busca, e não a descrição de uma compra
 RELACOES_DA_LISTA, RELACOES_DO_NOME = 6, 4   # na busca curta, de quantas das primeiras da lista, e das primeiras que têm o nome da coisa, o modelo diz a relação com o pedido
 PRAZO_DA_LISTA_S = 2.6                   # os 3 s de espera menos a rede e a página: daí em diante a lista sai com o que o modelo já disse, se há compra com o nome no título ou nos itens
 QUANTAS_DE_RESERVA = 12                  # as de fora que o sistema abre quando nenhuma das 3 tem o documento, como em contato/entrega_do_edital_de_fora.py
@@ -136,10 +135,6 @@ NOME_DA_FORMA = {"leilao_eletronico": "Leilão eletrônico", "dialogo_competitiv
 def _uma(c: dict[str, Any]) -> str:
     """A compra, em qualquer das publicações dela: o cartão pode ser o de outra publicação, a que tem o documento da vez."""
     return min(c["linhas_da_mesma_compra"])
-
-
-def _busca_curta(texto: str) -> bool:
-    return sum(len(p) > 2 for p in texto.split()) <= PALAVRAS_DA_BUSCA_CURTA
 
 
 def _as_da_relacao(candidatas: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -408,7 +403,8 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
             preparo, t_preparo = no_prazo(lambda: _preparar(chamar_banco, usuario_id, objeto)), time.perf_counter()
             pronto, medida = do_vetor.result(timeout=sobra())
         t_vetor = time.perf_counter()
-        com_nomes = not em_partes or bool(na_tela) or nomes is None or getattr(nomes, "prontos", lambda: True)()
+        # no pedido comprido a primeira parte já sai completa, e é sempre a lista sem os outros nomes: a segunda busca igual recebe a mesma lista e as respostas guardadas
+        com_nomes = not em_partes or bool(na_tela) or nomes is None or curta and getattr(nomes, "prontos", lambda: True)()
         achadas = no_prazo(lambda: as_candidatas(com_nomes))
         candidatas = achadas["candidatas"]
         t_banco = t_cartoes = time.perf_counter()

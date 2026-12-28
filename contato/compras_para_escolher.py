@@ -276,7 +276,7 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
         raise EntradaInvalida("nomes tem de ser a lista dos nomes da coisa que o modelo disse")
     usuario = _quem_pede(con, usuario_id)
     lista = base_de_leitura.candidatas_de_contagem(con, objeto, vetor_do_pedido, quantas=CANDIDATAS_DA_PAGINA, guardada=guardada, preparo=_preparo(preparo), nomes=None if so_o_digitado else nomes or [], nenhuma_digitada=nenhuma_digitada,
-                                                   serve=lambda modalidade: formas_do_documento.serve(tipo, forma, modalidade))
+                                                   serve=lambda modalidade: formas_do_documento.serve(tipo, forma, modalidade), para_o_modelo=pergunta is not None)
     resposta: dict[str, Any] = {}
     if pergunta is not None:
         if not isinstance(pergunta, str) or not respostas_guardadas.CHAVE.fullmatch(pergunta):

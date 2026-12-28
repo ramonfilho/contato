@@ -50,6 +50,12 @@ SELECT a.chave_compra, a.sequencial_documento, min(v.vezes) AS vezes
 FROM a CROSS JOIN q JOIN palavras_do_documento_por_balde b ON b.chave_compra = a.chave_compra AND b.sequencial_documento = a.sequencial_documento AND b.balde = ANY(q.baldes)
 CROSS JOIN LATERAL (SELECT array_length(u.positions, 1) AS vezes FROM unnest(b.palavras) u WHERE u.lexeme = ANY(q.palavras)) v
 GROUP BY a.chave_compra, a.sequencial_documento HAVING min(v.vezes) >= %(vezes)s ORDER BY vezes DESC, a.chave_compra, a.sequencial_documento LIMIT %(quantos)s"""
+PALAVRAS_DA_BUSCA_CURTA = 4              # até quantas palavras de mais de 2 letras o texto é uma busca, e não a descrição de uma compra
+
+
+def busca_curta(texto: str) -> bool:
+    """A página (contato/tela_compras_parecidas.py) e a lista que o modelo lê (contato/base_de_leitura.py) usam a mesma conta."""
+    return sum(len(p) > 2 for p in texto.split()) <= PALAVRAS_DA_BUSCA_CURTA
 
 
 def marca_da_pergunta() -> str:

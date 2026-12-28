@@ -186,6 +186,12 @@ def _na_ordem(chamada: dict[str, Any]) -> int:
     return ORDEM_DAS_CHAMADAS.get(chamada["op"], len(ORDEM_DAS_CHAMADAS))
 
 
+def quantas_respostas(juiz: Any, sistema: Any) -> int:
+    """Quantas respostas a versão pede a cada pergunta: os nomes da coisa e a que diz todas as iguais de Contagem têm mais do que a escolha."""
+    de_cada = {getattr(juiz, "SISTEMA_DOS_NOMES", None): getattr(juiz, "VOTOS_DOS_NOMES", 0), getattr(juiz, "SISTEMA_DE_CONTAGEM", None): getattr(juiz, "VOTOS_DE_FORA", 0)}
+    return de_cada.get(sistema) or juiz.VOTOS
+
+
 class Versao:
     def __init__(self, tarefa: dict[str, Any]):
         self.tarefa, self.v = tarefa, abrir_as_portas(tarefa["codigo"])
@@ -205,19 +211,21 @@ class Versao:
         if tarefa["modo"] == "acerto":
             # o programa do Claude leva de 2 a 4 s para começar, e a assinatura às vezes espera. Nada disso existe no ar, e por isso o acerto não tem prazo: os
             # limites da versão valem na conta do tempo
-            self.v.pagina.PRAZO_DA_BUSCA_S = 3600.0
+            for prazo in ("PRAZO_DA_BUSCA_S", "PRAZO_DA_LISTA_S", "PRAZO_DO_RESTO_S"):
+                if hasattr(self.v.pagina, prazo):
+                    setattr(self.v.pagina, prazo, 3600.0)
         if hasattr(self.v.tela, "adiantar_os_nomes"):
-            self.v.tela.adiantar_os_nomes = self._os_nomes(self.v.tela.adiantar_os_nomes)
+            self.v.tela.adiantar_os_nomes = self._os_nomes(self.v.tela.adiantar_os_nomes, prontos=tarefa["modo"] != "acerto")
         self.con = None if tarefa["modo"] in ("eventos", "migrar") else self.v.db.conectar_leitura("compras", tarefa["banco"])
 
     @staticmethod
-    def _os_nomes(de_verdade: Any) -> Any:
+    def _os_nomes(de_verdade: Any, prontos: bool = True) -> Any:
         """Desde 27/12/2026 a página mostra a lista em duas partes quando os outros nomes da coisa não chegaram, e o número de chamadas ao banco depende de quem responde primeiro.
-        A bancada mede a lista inteira, que espera os nomes: a mesma busca faz sempre as mesmas chamadas."""
+        No tempo a bancada mede a lista inteira, que espera os nomes: a mesma busca faz sempre as mesmas chamadas. No acerto a primeira parte sai sempre sem eles (_em_partes)."""
         def adiantar(*a: Any, **mais: Any) -> Any:
             chegaram = de_verdade(*a, **mais)
             if chegaram is not None:
-                chegaram.prontos = lambda: True
+                chegaram.prontos = lambda: prontos
             return chegaram
         return adiantar
 
@@ -256,8 +264,7 @@ class Versao:
         resumo = resumo_de(pedido)
         with self.trava:
             # as respostas da mesma pergunta se repetem em rodízio. A terceira pode começar com o pedido seguinte já rodando, e a lista é a do pedido dela
-            dos_nomes = pedido.get("system") == getattr(self.v.juiz, "SISTEMA_DOS_NOMES", "")
-            quantas = self.v.juiz.VOTOS_DOS_NOMES if dos_nomes else self.v.juiz.VOTOS
+            quantas = quantas_respostas(self.v.juiz, pedido.get("system"))
             vez, self.vez[resumo], votos = self.vez[resumo] % quantas, self.vez[resumo] + 1, self.votos
         _, resposta, nova = self.respostas.pegar(pedido, vez)
         uso = resposta["corpo"]["usage"]
@@ -269,10 +276,13 @@ class Versao:
 
     def _na_copia(self, anotadas: list[dict[str, Any]]) -> Any:
         """A função do banco: a mesma operação, na cópia, com a ida e a volta em JSON."""
+        uma_por_vez = threading.Lock()
+
         def chamar(op: str, argumentos: dict[str, Any], leitura_s: float | None = None) -> Any:
             inicio = time.perf_counter()
             try:
-                resposta = json.loads(json.dumps(self.v.banco.executar(self.con, op, json.loads(json.dumps(argumentos)))))
+                with uma_por_vez:                # a cópia tem uma conexão só, e a página em duas partes chama o banco de duas linhas ao mesmo tempo
+                    resposta = json.loads(json.dumps(self.v.banco.executar(self.con, op, json.loads(json.dumps(argumentos)))))
             except ForaDaBancada:
                 raise
             except Exception as erro:  # noqa: BLE001 - no ar toda falha da função volta à tela como recusa
@@ -301,13 +311,29 @@ class Versao:
 
     # ---- um pedido
 
+    def _em_partes(self, fonte: Any) -> Any:
+        """O acerto conta a lista que a pessoa vê: a página a pede em duas partes desde 27/12/2026, a primeira sem os outros nomes da coisa, e a segunda só quando a primeira diz que falta."""
+        if self.tarefa["modo"] != "acerto" or not hasattr(self.v.pagina, "PRAZO_DA_LISTA_S"):
+            return fonte
+        inteira = fonte.tres_compras
+
+        def em_partes(*a: Any, **mais: Any) -> dict[str, Any]:
+            parte = inteira(*a, **mais, em_partes=True)
+            if not parte.get("falta_completar"):
+                return parte
+            resto = inteira(*a, **mais, na_tela=[c["chave_compra"] for c in parte["compras"]])
+            resto["medida"]["custo_usd"] = round(resto["medida"].get("custo_usd", 0.0) + parte["medida"].get("custo_usd", 0.0), 8)
+            return resto
+        fonte.tres_compras = em_partes
+        return fonte
+
     def _listar(self, pedido: dict[str, Any], chamar: Any) -> dict[str, Any]:
         """As 3 compras que a página mostraria, com o texto cortado como a página corta. Cada busca da medida é a primeira daquele texto: a versão que guarda o vetor na
         memória da tela (27/12/2026) responderia na hora à segunda, e a espera do vetor sumia da conta (1.505 ms no lugar de 1.800)."""
         getattr(self.v.tela, "_VETORES_FEITOS", {}).clear()
         evento = {"op": "compras_para_escolher.listar", "usuario_id": self.tarefa["usuario_id"], "tipo": pedido["tipo"],
                   "objeto": " ".join(pedido["pedido"].split())[:self.v.pagina.TAMANHO_DO_TEXTO], **{k: pedido[k] for k in ("forma", "secretaria") if pedido.get(k)}}
-        resposta = self.v.tela.listar_tres(evento, self.v.tela.Fonte(chamar))
+        resposta = self.v.tela.listar_tres(evento, self._em_partes(self.v.tela.Fonte(chamar)))
         if resposta.get("ok") is not True:
             raise ForaDaBancada(f"a busca recusou o pedido {pedido['n']} ({motivo_sem_o_pedido(resposta.get('erro'))})")
         medida = resposta["resultado"]["medida"]

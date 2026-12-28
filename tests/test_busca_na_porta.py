@@ -71,6 +71,17 @@ def test_o_pedido_comprido_tambem_nao_paga_de_novo_e_nao_pergunta_a_relacao(busc
     assert busca.pagas == [] and chaves(segunda) == chaves(primeira) and segunda["medida"]["resposta_guardada"] and segunda["medida"]["custo_usd"] == 0.0
 
 
+def test_a_primeira_parte_do_pedido_comprido_e_a_mesma_quando_os_nomes_ja_se_sabem(busca):
+    """Na segunda busca igual os outros nomes da coisa já estão guardados. A lista continua a primeira, e o modelo não é perguntado de outra."""
+    pedido = "poste de concreto armado para iluminação pública das avenidas"
+    listar = lambda: busca.fonte.tres_compras(busca.lugar.pessoas["contagem"], "edital", pedido, adiantada=busca.vetor, em_partes=True)  # noqa: E731
+    primeira = listar()
+    busca.fonte.tres_compras(busca.lugar.pessoas["contagem"], "edital", pedido, adiantada=busca.vetor)      # a lista inteira, que espera os nomes e os guarda
+    busca.pagas.clear()
+    segunda = listar()
+    assert busca.pagas == [] and chaves(segunda) == chaves(primeira) == [A, B, C] and not primeira["falta_completar"]
+
+
 def test_so_uma_das_duas_respostas_guardada_paga_so_a_outra(busca, monkeypatch):
     """A pergunta que caiu na primeira vez é a única que a segunda busca igual faz."""
     da_lista = juiz.iguais_de_contagem

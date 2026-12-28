@@ -128,6 +128,7 @@ NENHUMA = "nenhuma"
 # Até PEDIDO_CURTO palavras, o que a pessoa digitou também é um nome da coisa (contato/nomes_da_coisa.py). No pedido comprido valem só os que o modelo disse.
 PEDIDO_CURTO = 4
 DOS_OUTROS_NOMES = 6                     # o lugar das compras com os outros nomes na lista que já tem as do nome digitado
+PARA_LER_NA_BUSCA_CURTA, LETRAS_NA_BUSCA_CURTA = 14, 300      # na busca curta, quantas compras o modelo lê e quantas letras de cada uma: com até 40 de 400 letras, a mais cara custava 1,2 centavo de dólar
 TITULO_ANTES_DO_ITEM = 85                # a relação lê 150 letras da compra, e o item achado tem de caber nelas
 MEDIDA_DE_SENTIDO = f"cosseno entre o vetor do pedido e o do objeto da compra ({vetor_de_sentido.MODELO}, {vetor_de_sentido.DIMENSOES} numeros)"
 LIMITE_PADRAO_DE_TRECHOS = 12
@@ -632,6 +633,13 @@ def _juntar_as_procuras(perto: list[dict[str, Any]], pelos_nomes: list[dict[str,
     return [{**c, "numero": n} for n, c in enumerate([*juntas, *do_nome.values()], 1)]
 
 
+def _as_que_o_modelo_le(juntas: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Da lista da busca curta, as PARA_LER_NA_BUSCA_CURTA que o modelo lê, na mesma ordem: antes as que têm o nome da coisa, e as que só estão perto do pedido enchem o resto. O texto de cada
+    uma vai sem a etiqueta do portal e com até LETRAS_NA_BUSCA_CURTA letras."""
+    quais = {c["chave_compra"] for c in sorted(juntas, key=lambda c: c["bate_por"] == nomes_da_coisa.PERTO)[:PARA_LER_NA_BUSCA_CURTA]}
+    return [{**c, "numero": n, "objeto": _ETIQUETA_DO_OBJETO.sub("", c["objeto"])[:LETRAS_NA_BUSCA_CURTA]} for n, c in enumerate((c for c in juntas if c["chave_compra"] in quais), 1)]
+
+
 def _vetor_conferido(vetor_do_pedido: str | None) -> Any:
     if vetor_do_pedido is None:
         return None
@@ -674,12 +682,13 @@ def preparar_candidatas(con: db.Conexao, objeto: str, guardada: ComprasNaMemoria
 
 def candidatas_de_contagem(con: db.Conexao, objeto: str, vetor_do_pedido: str | None = None, *, quantas: int | None = None,
                            serve: Callable[[Any], bool] | None = None, guardada: ComprasNaMemoria | None = None,
-                           preparo: dict[str, Any] | None = None, nomes: list[str] | None = None, nenhuma_digitada: bool = False) -> list[dict[str, Any]]:
+                           preparo: dict[str, Any] | None = None, nomes: list[str] | None = None, nenhuma_digitada: bool = False, para_o_modelo: bool = False) -> list[dict[str, Any]]:
     """Só as candidatas do juiz (regra 10), sem ler documento nenhum: a mesma conta de `buscar`, para a página em que o servidor escolhe
     entre 3 compras (contato/compras_para_escolher.py). `serve` recebe a modalidade da compra, e a que não serve sai antes de a lista ser
     montada, para não ocupar o lugar de outra. O peso das palavras continua vindo de todas.
     São as `quantas` mais perto do pedido e, depois delas, até `quantas` que têm o nome da coisa no título ou nos itens (_juntar_as_procuras). `nomes` são os que o modelo disse, e com None vale só o
     que a pessoa digitou.
+    Com `para_o_modelo`, a lista da busca curta é menor (_as_que_o_modelo_le).
     Com `preparo` (preparar_candidatas), a semelhança pelas palavras já vem pronta, e a memória só é conferida no banco quando não é a mesma."""
     vetor, guardada = _vetor_conferido(vetor_do_pedido), guardada or ComprasNaMemoria()
     if preparo is None or preparo["versao"] != guardada.versao:
@@ -694,7 +703,8 @@ def candidatas_de_contagem(con: db.Conexao, objeto: str, vetor_do_pedido: str | 
     de_contagem = [c for c in de_contagem if serve is None or serve(c["modalidade_nome"])]
     _dar_sentido(de_contagem, vetor)
     distintas = _distintas(de_contagem)
-    return _juntar_as_procuras(_candidatas_do_juiz(distintas, vetor is not None, quantas), _candidatas_pelos_nomes(con, distintas, objeto, nomes, quantas, nenhuma_digitada))
+    juntas = _juntar_as_procuras(_candidatas_do_juiz(distintas, vetor is not None, quantas), _candidatas_pelos_nomes(con, distintas, objeto, nomes, quantas, nenhuma_digitada))
+    return _as_que_o_modelo_le(juntas) if para_o_modelo and nomes_da_coisa.busca_curta(objeto) else juntas
 
 
 def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: int = LIMITE_PADRAO_DE_TRECHOS,

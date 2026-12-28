@@ -761,7 +761,10 @@ comum = lambda t: len({{p for p in sem(t).intersection(sem(pedido)) if len(p) > 
 numero, objeto = max(candidatas, key=lambda c: comum(c[1]))
 resultado = "igual" if comum(objeto) >= 2 else "diferente"
 open(os.path.join({pasta!r}, uuid.uuid4().hex), "w").close()
-diz(f"PEDIDO: x\\nMAIS PRÓXIMA: {{numero}}\\nELA COMPRA: y\\nDIFERENÇA: nada\\nRESULTADO: {{resultado}}")
+if "IGUAIS:" in sys.argv[sys.argv.index("--system-prompt") + 1]:
+    diz(f"O PEDIDO QUER: x\\nIGUAIS: {{numero if resultado == 'igual' else 'nenhuma'}}\\nPARECIDAS: {{numero if resultado == 'parecida' else 'nenhuma'}}")
+else:
+    diz(f"PEDIDO: x\\nMAIS PRÓXIMA: {{numero}}\\nELA COMPRA: y\\nDIFERENÇA: nada\\nRESULTADO: {{resultado}}")
 '''
 
 
@@ -791,11 +794,11 @@ def test_a_versao_responde_pela_mesma_porta_da_pagina_e_a_resposta_do_modelo_e_g
     assert eventos["1"]["evento"] == {"op": "vetores", "tipo": "query", "textos": ["comprar café torrado para a copa"]}
     r = {linha["n"]: linha for linha in versoes.rodar(RAIZ, {**pronta, "modo": "acerto"}, 2)}
     cafe, show = f"{MUNICIPIO}-1-000001/2026", f"{MUNICIPIO}-1-000004/2026"
-    assert (r["1"]["cartoes"][0], r["1"]["selecionada"], r["1"]["disse"]) == ([cafe], [cafe], "escolheu") and len(r["1"]["cartoes"]) == 1      # só entra a compra que tem o nome da coisa
-    assert r["2"]["cartoes"][0] == [show] and r["3"]["disse"] == "nenhuma" and r["3"]["selecionada"] is None and r["3"]["cartoes"] == [] and len(r["1"]["lista"]) == 1
+    assert (r["1"]["cartoes"][0], r["1"]["selecionada"], r["1"]["disse"]) == ([cafe], [cafe], "escolheu") and len(r["1"]["cartoes"]) == 3      # as mais perto do pedido comprido completam as 3
+    assert r["2"]["cartoes"][0] == [show] and r["3"]["disse"] == "nenhuma" and r["3"]["selecionada"] is None and r["3"]["cartoes"] == [] and [cafe] in r["1"]["lista"]
     feitas = len(list((tmp_path / "chamadas").iterdir()))
-    # em cada pedido, 5 respostas com os nomes da coisa. Nos dois que têm compra, mais 3 da escolha, e as da relação são as mesmas dela, porque a compra é uma só.
-    assert feitas == 3 * 5 + 2 * 3 and versoes.rodar(RAIZ, {**pronta, "modo": "acerto"}) and len(list((tmp_path / "chamadas").iterdir())) == feitas      # a mesma pergunta não se repete
+    # em cada pedido, 5 respostas com os nomes da coisa, 3 da escolha e 5 da que diz todas as iguais. A busca curta que tem o nome da coisa faz mais 2, da relação.
+    assert feitas == 3 * (5 + 3 + 5) + 2 and versoes.rodar(RAIZ, {**pronta, "modo": "acerto"}) and len(list((tmp_path / "chamadas").iterdir())) == feitas      # a mesma pergunta não se repete
 
 
 def test_o_tempo_sai_do_codigo_da_versao(tarefa, tmp_path):
@@ -804,7 +807,7 @@ def test_o_tempo_sai_do_codigo_da_versao(tarefa, tmp_path):
     versoes.rodar(RAIZ, {**pronta, "modo": "acerto", "pedidos": pronta["pedidos"][:1]})
     feitas = len(list((tmp_path / "chamadas").iterdir()))
     primeira, *medidas = versoes.rodar(RAIZ, {**pronta, "modo": "banco"})
-    assert primeira["primeira_busca_ms"] > 0 and [op.rsplit(".", 1)[-1] for op, _ in medidas[0]["chamadas"]] == ["preparar", "candidatas", "cartoes", "ler", "ler"]      # o que o modelo já disse, dos nomes e da relação
+    assert primeira["primeira_busca_ms"] > 0 and [op.rsplit(".", 1)[-1] for op, _ in medidas[0]["chamadas"]] == ["preparar", "candidatas", "cartoes", "ler"]      # o que o modelo já disse dos nomes. O pedido comprido não pergunta a relação
     chamadas = lambda **ms: {m["n"]: [[op, ms.get(op.rsplit(".", 1)[-1], 5.0)] for op, _ in m["chamadas"]] for m in medidas}
     espera = lambda vetor, modelo: {n: {"vetor": vetor, "modelo": modelo} for n in "123"}
     # os nomes da coisa correm junto com o vetor e o preparo, e os cartões junto com a escolha
@@ -1097,8 +1100,8 @@ def test_as_respostas_do_modelo_ficam_comprimidas(tarefa, tmp_path):
     versoes.rodar(RAIZ, {**pronta, "modo": "acerto"})
     arquivos = list((tmp_path / "respostas").rglob("*.json.gz"))
     abertos = [gzip.decompress(a.read_bytes()).decode() for a in arquivos]
-    assert len(arquivos) == 21 and sum("RESULTADO" in t for t in abertos) == 6 and all("RESULTADO" in t or "POPULAR" in t for t in abertos)
-    assert not any(palavra in a.read_bytes() for a in arquivos for palavra in (b"RESULTADO", b"POPULAR"))
+    assert len(arquivos) == 41 and sum("RESULTADO" in t for t in abertos) == 11 and all(any(x in t for x in ("RESULTADO", "POPULAR", "IGUAIS")) for t in abertos)
+    assert not any(palavra in a.read_bytes() for a in arquivos for palavra in (b"RESULTADO", b"POPULAR", b"IGUAIS"))
 
 
 # ------------------------------------------------------------------------------------------------------------ de ponta a ponta, sem nuvem
