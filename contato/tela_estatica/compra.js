@@ -7,7 +7,7 @@
   var trocaSozinha = window.trocaSozinha || function (troca) { troca(); };      // do tela.js: a troca que ninguém pediu espera o clique da pessoa
 
   // ---- as perguntas que mexem no preço chegam de 12 a 18 segundos depois de o pedido abrir. A página pergunta a cada 3, por até 1 minuto, e depois para. Ninguém espera por elas
-  var procura = function (f, acao, cada, chegaram) {
+  var perguntaAteChegar = function (f, acao, cada, chegaram) {
     var ate = Date.now() + 60000, daVez = null, vai = function () {
       if (Date.now() >= ate) { return; }
       var pede = new URLSearchParams(), corta = daVez = new AbortController(); pede.set('acao', acao);
@@ -53,7 +53,7 @@
   if (daLinha) {
     var tocou = false;
     aoMexer(daLinha, function () { tocou = true; });
-    procura(daLinha, 'linha', 2000, function (html) {
+    perguntaAteChegar(daLinha, 'linha', 2000, function (html) {
       var caixa = document.createElement('div'), dita = $('[data-estado]', daLinha); caixa.innerHTML = html;
       var nova = $('[data-assunto]', caixa), como = $('[data-estado]', caixa);
       tocou = tocou || usando($('[data-assunto]', daLinha));
@@ -65,7 +65,7 @@
   // quem confirmou o pedido antes de elas chegarem encontra as perguntas na página da compra, embaixo do que completa o pedido. A frase troca no mesmo lugar, e a página só muda no clique
   var depois = $('form[data-medidas-da-compra]');
   if (depois) {
-    procura(depois, 'medidas', 3000, function (html) {
+    perguntaAteChegar(depois, 'medidas', 3000, function (html) {
       var frase = $('[data-estado]', depois), abre = document.createElement('button');
       frase.textContent = html ? 'Falta responder o que muda o preço. ' : '';
       if (!html) { return; }
@@ -76,8 +76,8 @@
   }
 
   // o aviso de pedido aberto sai do canto da janela, onde cobria um campo, e fica no lugar dele, no alto da página
-  var lugar = $('[data-lugar-do-aviso]');
-  if (lugar) { document.addEventListener('DOMContentLoaded', function () { var casa = $('.ui-avisos'); if (casa) { lugar.appendChild(casa); } }); }
+  var lugarDoAviso = $('[data-lugar-do-aviso]');
+  if (lugarDoAviso) { document.addEventListener('DOMContentLoaded', function () { var casa = $('.ui-avisos'); if (casa) { lugarDoAviso.appendChild(casa); } }); }
 
   // ---- complete o pedido: a soma dos tamanhos ao vivo, e a linha do plano e a dotação que o modelo escolhe sem travar a página
   var completar = $('form[data-completar]');
@@ -113,7 +113,7 @@
         abre.addEventListener('click', function () { entra(); $('[data-assunto="preco"] input', completar).focus(); });
         aviso.textContent = uma ? ' Uma pergunta muda o preço. ' : ' Algumas perguntas mudam o preço. '; aviso.appendChild(abre);
       };
-      procura(completar, 'medidas', 3000, function (html) { chegou = html; cabe(); if (chegou) { avisa(); } });
+      perguntaAteChegar(completar, 'medidas', 3000, function (html) { chegou = html; cabe(); if (chegou) { avisa(); } });
     }
     if (completar.hasAttribute('data-perguntar')) {
       var mexeu = {}, nomes = { motivo: 'o motivo', plano: 'a linha do plano', dotacao: 'a dotação' };
@@ -510,7 +510,7 @@
   var painel = $('[data-escrita]');
   if (!painel) return;
   var segundos = Number(painel.getAttribute('data-segundos')) || 0, desde = Date.now() - segundos * 1000, ultima = Number(painel.getAttribute('data-ultima')) || 0;
-  var relogio = $('[data-relogio]', painel), conta = $('[data-conta]', painel), progresso = $('progress', painel), demora = $('[data-demora]', painel), falhas = 0;
+  var relogio = $('[data-relogio]', painel), conta = $('[data-conta]', painel), progresso = $('progress', painel), demorando = $('[data-demora]', painel), falhas = 0;
   function anda() {
     var s = Math.max(0, Math.floor((Date.now() - desde) / 1000));
     relogio.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
@@ -535,7 +535,7 @@
       desde = Date.now() - d.segundos * 1000;       // o relógio é o do servidor
       ultima = Math.max(ultima, d.ultima);
       conta.textContent = d.todas ? d.prontas + ' de ' + d.todas + ' partes prontas.' : 'Separando as partes.';
-      if (demora) demora.hidden = !d.demora || d.teto;
+      if (demorando) demorando.hidden = !d.demora || d.teto;
       painel.querySelectorAll('[data-teto]').forEach(function (e) { e.hidden = !d.teto; });
       painel.querySelectorAll('[data-sem-teto]').forEach(function (e) { e.hidden = d.teto; });
       progresso.max = Math.max(1, d.todas);
