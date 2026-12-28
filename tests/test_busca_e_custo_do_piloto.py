@@ -2,6 +2,7 @@
 com dados inventados e dois papéis: o setor central (acha tudo) e a secretaria de Saúde (acha só o que é dela). Nenhuma chamada
 de modelo pago: as chamadas de IA são linhas gravadas direto na tabela."""
 import base64
+import time
 from decimal import Decimal
 from urllib.parse import urlencode
 
@@ -10,11 +11,11 @@ import unicodedata
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import busca_do_piloto, chamadas_de_ia, db
+from contato import busca_do_piloto, chamadas_de_ia, db, respostas_guardadas
 from contato import tela_do_piloto as tela
 from contato.lambdas import compras_banco
 
-PTAX_REAL = tela.cotacao_dolar.buscar_ptax  # o conftest troca a função do módulo por uma que falha, e este teste precisa da verdadeira
+PTAX_REAL = tela.cotacao_dolar.buscar_periodo  # o conftest troca a função do módulo por uma que falha, e este teste precisa da verdadeira
 
 BASE = "/prefeituras/compras"
 SEGREDO = "x" * 40
@@ -342,17 +343,34 @@ def test_planilha_de_custo_fecha_com_o_relatorio_e_filtro_funciona(con, fonte):
     planilha = tela.tratar(_pedido("/custo-ia/exportar", central), fonte, SEGREDO, BASE)
     assert planilha["headers"]["content-type"].startswith("text/csv")
     linhas = [l.split(";") for l in planilha["body"].lstrip("\ufeff").strip().split("\r\n")]
-    assert linhas[0] == ["Passo", "Documento", "Tipo", "Modelo", "Chamadas", "Custo (US$)", "Custo (R$)"]
+    assert linhas[0] == ["Passo", "Documento", "Tipo", "Modelo", "Chamadas", "Sem pagar", "Custo (US$)", "Custo (R$)"]
     corpo, rodape = linhas[1:-1], linhas[-1]
-    assert len(corpo) == 3 and rodape[0] == "Total" and rodape[4] == "4"
-    assert sum(Decimal(l[5].replace(",", ".")) for l in corpo) == Decimal(rodape[5].replace(",", ".")) == Decimal("1.7700")
-    assert sum(Decimal(l[6].replace(",", ".")) for l in corpo) == Decimal(rodape[6].replace(",", "."))
-    assert float(rodape[5].replace(",", ".")) == pytest.approx(chamadas_de_ia.relatorio(con)["total"]["custo_usd"], abs=1e-4)
+    assert len(corpo) == 3 and rodape[0] == "Total" and rodape[4:6] == ["4", "0"]
+    assert sum(Decimal(l[6].replace(",", ".")) for l in corpo) == Decimal(rodape[6].replace(",", ".")) == Decimal("1.7700")
+    assert sum(Decimal(l[7].replace(",", ".")) for l in corpo) == Decimal(rodape[7].replace(",", "."))
+    assert float(rodape[6].replace(",", ".")) == pytest.approx(chamadas_de_ia.relatorio(con)["total"]["custo_usd"], abs=1e-4)
     so_redacao = tela.tratar(_pedido("/custo-ia", central, "tipo=redacao&passo=redator"), fonte, SEGREDO, BASE)["body"]
     assert "modelo-caro" in so_redacao and "modelo-barato" not in so_redacao.split("<tbody>")[1]
     assert "Nada encontrado com esses filtros." in tela.tratar(_pedido("/custo-ia", central, "de=2030-01-01"), fonte, SEGREDO, BASE)["body"]
     lixo = tela.tratar(_pedido("/custo-ia", central, "tipo=drop&passo=A%27--&modelo=&de=ontem&pagina=x"), fonte, SEGREDO, BASE)
     assert lixo["statusCode"] == 200 and "modelo-barato" in lixo["body"]
+
+
+def test_a_tela_e_a_planilha_dizem_em_cada_linha_quantas_se_responderam_sem_pagar(con, fonte):
+    central, abre = _sessao(fonte, "central@teste.invalid", CHAVE_CENTRAL), lambda rota: tela.tratar(_pedido(rota, central), fonte, SEGREDO, BASE)["body"]
+    antes = abre("/custo-ia")
+    for assunto, quantas in (("compra_parecida", 3), ("relacao", 4), ("compra_de_fora", 2)):
+        respostas_guardadas.contar(con, assunto, quantas)
+    pagina = abre("/custo-ia")
+    celulas = lambda pedaco: [c.split(">", 1)[1].split("<")[0] for c in pedaco.split("<td")[1:]]  # noqa: E731
+    linhas = [celulas(l) for l in pagina.split('aria-label="Tabela de custo de IA"')[1].split("<tbody>")[1].split("</tbody>")[0].split("<tr>")[1:]]
+    assert sorted(l for l in linhas if l[3] == "Já guardada") == [["Compras parecidas", "(sem documento)", "Leitura", "Já guardada", "0", "7", "US$ 0,0000", "R$ 0,0000"],
+                                                                  ["Compras parecidas de outros órgãos", "(sem documento)", "Leitura", "Já guardada", "0", "2", "US$ 0,0000", "R$ 0,0000"]]
+    # o cartão do alto e o rodapé somam as linhas, e nem as chamadas nem o custo mudam por causa delas
+    assert '<p class="rotulo">Respondidas sem pagar</p><p class="grande">9</p>' in pagina and {l[5] for l in linhas if l[3] != "Já guardada"} == {"0"}
+    assert [celulas(p.split("<tfoot>")[1])[:3] for p in (antes, pagina)] == [["4", "0", "US$ 1,7700"], ["4", "9", "US$ 1,7700"]]
+    planilha = [l.split(";") for l in abre("/custo-ia/exportar").lstrip("\ufeff").strip().split("\r\n")]
+    assert ["compras_parecidas", "(sem documento)", "Leitura", "Já guardada", "0", "7", "0,0000", "0,0000"] in planilha and planilha[-1][4:6] == ["4", "9"]
 
 
 def test_sem_nenhuma_chamada_a_tela_diz_que_ainda_nao_ha_registro(con, fonte):
@@ -402,13 +420,12 @@ def test_redefinir_sem_a_permissao_desliga_o_custo(con):
 # O dólar do relatório: PTAX de venda do Banco Central do dia da chamada.
 
 def _cotacoes(valores):
-    """Um buscador de teste: {data: valor}. Data fora do mapa é dia sem publicação. Guarda quais datas foram pedidas."""
+    """Um buscador de teste: {data: valor}. Data fora do mapa é dia sem publicação. Guarda os períodos pedidos."""
     pedidos = []
 
-    def buscar(dia):
-        pedidos.append(dia.isoformat())
-        v = valores.get(dia.isoformat())
-        return None if v is None else Decimal(v)
+    def buscar(de, ate):
+        pedidos.append((de.isoformat(), ate.isoformat()))
+        return {dia: Decimal(v) for dia, v in valores.items() if de.isoformat() <= dia <= ate.isoformat()}
     buscar.pedidos = pedidos
     return buscar
 
@@ -431,8 +448,9 @@ def test_o_relatorio_converte_cada_dia_pela_ptax_do_proprio_dia_e_grava_a_cotaca
     gravadas = {g["data_pedida"]: g for g in fonte.cotacoes_gravadas()}
     assert gravadas["2026-12-12"]["data_publicada"] == "2026-12-11" and Decimal(gravadas["2026-12-14"]["venda"]) == Decimal("6.0000")
     # segunda visita: tudo gravado, nada é buscado de novo
+    assert buscar.pedidos == [("2026-12-04", "2026-12-14")]      # os três dias num pedido só
     de_novo = _cotacoes({})
-    assert tela.cotacoes_do_relatorio(fonte, relatorio, de_novo, hoje=tela.date(2026, 12, 18))["2026-12-12"]["venda"] == Decimal("5.00")
+    assert tela.cotacoes_do_relatorio(fonte, fonte.custo({}), de_novo, hoje=tela.date(2026, 12, 18))["2026-12-12"]["venda"] == Decimal("5.00")
     assert de_novo.pedidos == []
 
 
@@ -441,11 +459,11 @@ def test_falha_da_consulta_usa_a_ultima_cotacao_gravada_e_diz_a_data_dela(con, f
     with db.escrever(con):
         con.execute("UPDATE chamada_de_ia SET inicio = '2026-12-16T09:00:00-03:00'")
     relatorio = fonte.custo({})
-    cotacoes = tela.cotacoes_do_relatorio(fonte, relatorio, tela.cotacao_dolar.buscar_ptax, hoje=tela.date(2026, 12, 18))  # a do conftest falha
+    cotacoes = tela.cotacoes_do_relatorio(fonte, relatorio, tela.cotacao_dolar.buscar_periodo, hoje=tela.date(2026, 12, 18))  # a do conftest falha
     assert cotacoes["2026-12-16"] == {"venda": Decimal("5.1234"), "publicada": "2026-12-10", "origem": "ultima_gravada"}
     assert fonte.cotacoes_gravadas()[-1]["data_pedida"] == "2026-12-10"  # a falha não grava nada
     central = _sessao(fonte, "central@teste.invalid", CHAVE_CENTRAL)
-    corpo = tela.tratar(_pedido("/custo-ia", central), fonte, SEGREDO, BASE, buscar_cotacao=tela.cotacao_dolar.buscar_ptax)["body"]
+    corpo = tela.tratar(_pedido("/custo-ia", central), fonte, SEGREDO, BASE, buscar_cotacao=tela.cotacao_dolar.buscar_periodo)["body"]
     assert "PTAX" in corpo and "10/12/2026" in corpo
 
 
@@ -467,10 +485,27 @@ def test_a_resposta_do_banco_central_e_lida_do_json_oficial(monkeypatch):
 
     def abrir(url, timeout):
         pedidos.append((url, timeout))
-        return io.BytesIO(json.dumps({"value": [{"cotacaoVenda": 5.4321, "dataHoraCotacao": "2026-12-17 13:11:00.0"}]}).encode())
+        return io.BytesIO(json.dumps({"value": [{"cotacaoVenda": 5.1, "dataHoraCotacao": "2026-12-16 13:05:00.0"}, {"cotacaoVenda": 5.2, "dataHoraCotacao": "2026-12-17 10:05:00.0"},
+                                                {"cotacaoVenda": 5.4321, "dataHoraCotacao": "2026-12-17 13:11:00.0"}]}).encode())
 
     monkeypatch.setattr(tela.cotacao_dolar.urllib.request, "urlopen", abrir)
-    assert PTAX_REAL(dt.date(2026, 12, 17)) == Decimal("5.4321")
-    assert pedidos[0][0].startswith("https://olinda.bcb.gov.br/") and "12-17-2026" in pedidos[0][0] and pedidos[0][1] == 6
+    assert PTAX_REAL(dt.date(2026, 12, 10), dt.date(2026, 12, 17)) == {"2026-12-16": Decimal("5.1"), "2026-12-17": Decimal("5.4321")}      # vale o último boletim do dia
+    assert len(pedidos) == 1 and pedidos[0][0].startswith("https://olinda.bcb.gov.br/") and "+" not in pedidos[0][0] and "12-10-2026" in pedidos[0][0] and "12-17-2026" in pedidos[0][0] and pedidos[0][1] == 6
     monkeypatch.setattr(tela.cotacao_dolar.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(b'{"value": []}'))
-    assert PTAX_REAL(dt.date(2026, 12, 12)) is None  # sábado: o Banco Central não publica
+    assert PTAX_REAL(dt.date(2026, 12, 12), dt.date(2026, 12, 12)) == {}  # sábado: o Banco Central não publica
+
+
+def test_o_banco_central_lento_nao_segura_a_pagina_e_a_resposta_dele_vale_na_proxima():
+    import threading
+    solta, pedidos = threading.Event(), []
+
+    def lento(de, ate):
+        pedidos.append((de, ate))
+        solta.wait(10)
+        return {"2026-12-16": Decimal("5.50")}
+    comecou = time.monotonic()
+    cotacoes, novas = tela.cotacao_dolar.cotacoes_dos_dias(["2026-12-16"], [], tela.date(2026, 12, 18), lento)
+    assert time.monotonic() - comecou < 1 and cotacoes["2026-12-16"]["origem"] == "reserva" and novas == []
+    solta.set()
+    cotacoes, novas = tela.cotacao_dolar.cotacoes_dos_dias(["2026-12-16"], [], tela.date(2026, 12, 18), lento)
+    assert cotacoes["2026-12-16"]["venda"] == Decimal("5.50") and len(novas) == len(pedidos) == 1

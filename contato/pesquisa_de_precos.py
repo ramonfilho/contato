@@ -37,7 +37,6 @@ from contato import (
     respostas_guardadas,
 )
 from contato.cpf_no_texto import sem_cpf
-from contato.mesmas_palavras import chave_da_resposta
 
 VALE_A_COTACAO = 180        # dias: o preço pedido à empresa vale por seis meses (decreto 826/2023, art. 5º, IV)
 ANEXO_MAXIMO = 4_000_000    # bytes
@@ -215,13 +214,20 @@ def a_preparar(con: db.Conexao, usuario_id: int, processo_id: int, quem: str | N
             novos = novos if pergunta(a) else []
     itens, prefeitura = [{"item_id": i["id"], "como_estava": _como_esta(i), **_para_o_juiz(i)} for i in novos], acesso_do_piloto.numero_da_prefeitura(con, usuario_id)
     for i in itens:
-        i["chave"] = juiz_dos_precos.chave_do_item(i, prefeitura)
-        i["vez"] = chave_da_resposta("a vez da pergunta", i["chave"])
+        i["chave"] = juiz_dos_precos.chave_do_item(i)
+        i["vez"] = respostas_guardadas.da_vez("tipo_do_item", i["chave"], prefeitura, None)
     if quem:
         minhas = respostas_guardadas.pegar_a_vez(con, sorted({i["vez"] for i in itens}), quem, VEZ_S)
-        ja = respostas_guardadas.as_que_ha(con, [i["chave"] for i in itens])
-        return {"itens": [{**i, "tipo": ja.get(i["chave"])} for i in itens if i["vez"] in minhas], "esperando": sum(i["vez"] not in minhas for i in itens)}
+        meus = [i for i in itens if i["vez"] in minhas]
+        ja = _ja_ditas(con, "tipo_do_item", [i["chave"] for i in meus], prefeitura)
+        return {"itens": [{**i, "tipo": ja.get(i["chave"])} for i in meus], "esperando": len(itens) - len(meus)}
     return {"itens": itens}
+
+
+def _ja_ditas(con: db.Conexao, assunto: str, chaves: Sequence[str], prefeitura: int, conta: bool = True) -> dict[str, dict]:
+    """O que o modelo já disse, pela porta única das respostas (contato/respostas_guardadas.py), em quantos pedidos forem precisos. `conta` é falso quando a leitura não evita pergunta nenhuma."""
+    por_vez, unicas = respostas_guardadas.regra(assunto).por_vez, list(dict.fromkeys(chaves))
+    return {c: r for n in range(0, len(unicas), por_vez) for c, r in respostas_guardadas.ler(con, assunto, unicas[n:n + por_vez], prefeitura=prefeitura, conta=conta).items()}
 
 
 def soltar(con: db.Conexao, quem: str, chaves: Any) -> dict[str, int]:
@@ -235,7 +241,7 @@ def _o_item(a: db.Conexao, processo_id: int, item_id: int) -> dict[str, Any]:
     return item
 
 
-def candidatos(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, nomes: Any = (), tipo: dict | None = None) -> dict[str, Any]:
+def candidatos(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, nomes: Any = (), tipo: dict | None = None, conta: bool = True) -> dict[str, Any]:
     """As compras que o modelo vai conferir para um item, sem o preço delas. `tipo` é a resposta de juiz_dos_precos.do_item: vale a primeira já dada para este item, e os nomes saem dela.
     `dito` e `pensado` são as respostas que o modelo já deu sobre cada compra, e ele não é perguntado de novo."""
     if tipo is not None:
@@ -248,9 +254,9 @@ def candidatos(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: i
     lista = [{"id": l["id"], "nota": round(l["nota"], 3), "unidade": l["unidade"], "descricao": l["descricao"]} for l in achados]
     para_o_juiz, prefeitura = _para_o_juiz(item), acesso_do_piloto.numero_da_prefeitura(con, usuario_id)
     for c in lista:
-        c["chaves"] = [juiz_dos_precos.chave_da_compra(para_o_juiz, c, prefeitura, pensando) for pensando in (False, True)]
-    ja = respostas_guardadas.as_que_ha(con, [k for c in lista for k in c["chaves"]])
-    return {"candidatos": [{**c, "dito": ja.get(c["chaves"][0]), "pensado": ja.get(c["chaves"][1])} for c in lista]}
+        c["chaves"] = [juiz_dos_precos.chave_da_compra(para_o_juiz, c, pensando) for pensando in (False, True)]
+    ditas, pensadas = (_ja_ditas(con, assunto, [c["chaves"][n] for c in lista], prefeitura, conta) for n, assunto in enumerate(juiz_dos_precos.DO_PAR))
+    return {"candidatos": [{**c, "dito": ditas.get(c["chaves"][0]), "pensado": pensadas.get(c["chaves"][1])} for c in lista]}
 
 
 def pedir_de_novo(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, int]:
@@ -273,9 +279,10 @@ def _guardar_o_tipo(con: db.Conexao, usuario_id: int, processo_id: int, item_id:
     """O tipo do item que vale: o da primeira vez em que as três respostas do modelo chegaram. A resposta com menos votos serve agora e não se guarda."""
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         item = _o_item(v, processo_id, item_id)
-    chave = juiz_dos_precos.chave_do_item(_para_o_juiz(item), acesso_do_piloto.numero_da_prefeitura(con, usuario_id))
-    tipo = {**tipo, "depende_de": sem_cpf(tipo["depende_de"]), "nomes": [sem_cpf(n) for n in tipo["nomes"]]}
-    return respostas_guardadas.primeiras(con, {chave: tipo} if tipo.get("inteira") else {}).get(chave, tipo)
+    chave, tipo = juiz_dos_precos.chave_do_item(_para_o_juiz(item)), {**tipo, "depende_de": sem_cpf(tipo["depende_de"]), "nomes": [sem_cpf(n) for n in tipo["nomes"]]}
+    if not tipo.get("inteira"):
+        return tipo
+    return respostas_guardadas.primeiras(con, "tipo_do_item", {chave: tipo}, prefeitura=acesso_do_piloto.numero_da_prefeitura(con, usuario_id))[chave]
 
 
 def _orgaos_daqui(v: db.Conexao, linhas: Sequence[dict]) -> frozenset[int]:
@@ -298,11 +305,11 @@ def _escolher(a: db.Conexao, item: dict, conferencia: Sequence[dict]) -> list[di
 def _o_que_ja_foi_dito(con: db.Conexao, usuario_id: int, processo_id: int, itens: Sequence[dict]) -> dict[int, list[dict]]:
     """Quando o modelo caiu no meio, o que ele já disse vale mais do que a busca sozinha: {item: conferência}, só do item em que ele respondeu sobre todas as compras achadas."""
     prefeitura = acesso_do_piloto.numero_da_prefeitura(con, usuario_id)
-    chaves = {i["id"]: juiz_dos_precos.chave_do_item(_para_o_juiz(i), prefeitura) for i in itens}
-    tipos, saida = respostas_guardadas.as_que_ha(con, list(chaves.values())), {}
+    chaves = {i["id"]: juiz_dos_precos.chave_do_item(_para_o_juiz(i)) for i in itens}
+    tipos, saida = _ja_ditas(con, "tipo_do_item", list(chaves.values()), prefeitura, conta=False), {}
     for i in itens:
         if (tipo := tipos.get(chaves[i["id"]])) and not tipo["so_deste_contrato"]:
-            compras = candidatos(con, usuario_id, processo_id, item_id=i["id"], tipo=tipo)["candidatos"]
+            compras = candidatos(con, usuario_id, processo_id, item_id=i["id"], tipo=tipo, conta=False)["candidatos"]
             if compras and all(c["dito"] for c in compras):
                 saida[i["id"]] = [{"id": c["id"], "nota": c["nota"], **(c["pensado"] or c["dito"])} for c in compras]
     return saida
@@ -310,7 +317,7 @@ def _o_que_ja_foi_dito(con: db.Conexao, usuario_id: int, processo_id: int, itens
 
 def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, conferencia: Any = (), sem_comparacao: str | None = None, final: bool = True, como_estava: str | None = None,
             tipo: dict | None = None, so_as_respostas: bool = False, tipos: dict | None = None) -> dict[str, Any]:
-    """Grava a pesquisa de um item já conferida. `conferencia` é uma lista de {id, nota, veredito, cabem, por, porque, falta}, e `sem_comparacao` é por que o serviço feito para um contrato só não
+    """Grava a pesquisa de um item já conferida. `conferencia` é uma lista de {id, nota, veredito, cabem, por, porque, falta, a_mais, chave, pensada}, e `sem_comparacao` é por que o serviço feito para um contrato só não
     tem preço comparável. A compra que passou da etapa enquanto o modelo respondia não muda: guardou volta falso.
     `final` falso é a primeira leitura: ficam as respostas, nada muda no preço, e o item continua na lista do preparo, que lê de novo as compras aceitas. `pronto` diz se ele saiu dela.
     `espalhados` são as compras que o preparo ainda separa em tipos, porque os preços se espalharam. A resposta dele volta em `tipos`: {"chave", "nao_diz", "de_cada": [[lugar na lista, nome]]}.
@@ -318,13 +325,18 @@ def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int,
     if not isinstance(conferencia, (list, tuple)) or len(conferencia) > CONFERENCIA_MAXIMA:
         raise PesquisaInvalida("A conferência não chegou inteira.")
     # vale a primeira resposta que o modelo deu sobre cada compra, e o preço sai dela: a mesma compra, com a mesma base, dá sempre o mesmo valor
-    valendo = respostas_guardadas.primeiras(con, {c["chave"]: {k: sem_cpf(c[k]) if k == "porque" else c[k] for k in DO_MODELO} for c in conferencia if c.get("chave")})
-    conferencia = [{**{k: v for k, v in c.items() if k != "chave"}, **valendo.get(c.get("chave"), {})} for c in conferencia]
+    novas: tuple[dict[str, dict], dict[str, dict]] = ({}, {})       # as da primeira leitura e as da segunda, em que o modelo pensa antes
+    for c in conferencia:
+        if c.get("chave"):
+            novas[bool(c.get("pensada"))][c["chave"]] = {k: sem_cpf(c[k]) if k == "porque" else c[k] for k in DO_MODELO}
+    dela = {"prefeitura": acesso_do_piloto.numero_da_prefeitura(con, usuario_id)}
+    valendo = {**respostas_guardadas.primeiras(con, "par_de_precos", novas[False], **dela), **respostas_guardadas.primeiras(con, "par_de_precos_pensando", novas[True], **dela)}
+    conferencia = [{**{k: v for k, v in c.items() if k not in ("chave", "pensada")}, **valendo.get(c.get("chave"), {})} for c in conferencia]
     if tipo:
         _guardar_o_tipo(con, usuario_id, processo_id, item_id, tipo)
     if tipos and (chave := tipos.get("chave")):
         tipos = {"nao_diz": sem_cpf(str(tipos["nao_diz"]))[:200], "de_cada": [[int(k), sem_cpf(str(nome))[:60]] for k, nome in tipos["de_cada"]]}
-        tipos = respostas_guardadas.primeiras(con, {chave: tipos})[chave]
+        tipos = respostas_guardadas.primeiras(con, "tipos_do_item", {chave: tipos}, **dela)[chave]
     if so_as_respostas:
         return {"guardou": True, "valem": None, "pronto": False}
     pergunta = _ainda_pesquisa(con, usuario_id, processo_id)
@@ -354,8 +366,8 @@ def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int,
         if tipos is not None or not espalhados:
             _gravar(a, usuario_id, processo_id, item, achados, True, sem_cpf(sem_comparacao)[:600] if sem_comparacao else None)
             return {"guardou": True, "valem": sum(l["usa"] for l in achados), "pronto": True}
-    chave = juiz_dos_precos.chave_dos_tipos(_para_o_juiz(item), espalhados, acesso_do_piloto.numero_da_prefeitura(con, usuario_id))
-    if ja := respostas_guardadas.as_que_ha(con, [chave]).get(chave):        # a mesma pergunta já foi paga
+    chave = juiz_dos_precos.chave_dos_tipos(_para_o_juiz(item), espalhados)
+    if ja := respostas_guardadas.ler(con, "tipos_do_item", [chave], **dela).get(chave):        # a mesma pergunta já foi paga
         return guardar(con, usuario_id, processo_id, item_id=item_id, conferencia=conferencia, como_estava=como_estava, tipos=ja)
     return {"guardou": True, "valem": None, "pronto": False, "espalhados": [l["id"] for l in espalhados], "chave_dos_tipos": chave}
 

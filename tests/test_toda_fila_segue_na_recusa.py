@@ -19,7 +19,7 @@ import pytest
 from carga_mapa import armazem as arm
 from carga_mapa import evento, laco, pncp, recusa_do_portal as regra
 from carga_mapa import leitor_lento as lento
-from contato import compras_leitor, db, decisoes_atualizacao, decisoes_doc_tce_mg, documentos_da_compra_leitor, leitor_da_noite, recusas_no_banco
+from contato import compras_leitor, db, decisoes_atualizacao, decisoes_doc_tce_mg, documentos_da_compra_leitor, leis_conferencia, leis_fontes, leitor_da_noite, recusas_no_banco
 from contato.lambdas import compras_banco
 from tests import (
     test_carga_mapa as t_laco,
@@ -293,6 +293,23 @@ def normas_federais(m: Mundo):
     return lidos, [norma(nome) for nome in outras], primeira, marcas
 
 
+def leis_por_paragrafo(m: Mundo):
+    con, pedir = m.compras()
+    normas = [leis_fontes.Norma("resolucao_anvisa", n, 2020, portal="anvisa") for n in (5, 6, 7)]
+
+    def abre(endereco: str) -> tuple[int, str, bytes]:
+        if endereco.endswith("/robots.txt"):
+            return 404, endereco, b""
+        numero = int(re.search(r"numeroAto=0*(\d+)", endereco).group(1))
+        return (403, endereco, b"") if numero == 5 else (200, endereco, f"<p>RDC Nº {numero}, de 2020</p><p>Art. 1º Vale.</p>".encode())
+    lidos = []
+    for n in range(3):
+        passam_os_dias(con)
+        leitor = leis_fontes.Leitor(abre=abre, dorme=lambda s: None)
+        lidos.append(leis_conferencia.conferir(pedir, dt.date(2027, 1, 4 + n), leitor=leitor, normas=normas)["entraram"])
+    return lidos, ["RDC 6/2020", "RDC 7/2020"], "resolucao-anvisa-5-2020", lista_visivel(pedir)
+
+
 def pagamentos_do_municipio(m: Mundo):
     con, pedir = m.compras()
     lidos = []
@@ -321,6 +338,7 @@ LUGARES = {  # a fila: o arquivo dela, quantas chamadas da função comum são d
     "as normas de Contagem": ("contato/normas_atualizacao.py", 1, normas_de_contagem),
     "a lista pública das normas": ("contato/normas_atualizacao.py", 0, lista_publica_das_normas),  # a mesma chamada das normas de Contagem
     "as normas federais": ("contato/normas_atualizacao.py", 1, normas_federais),
+    "as leis por parágrafo": ("contato/leis_conferencia.py", 2, leis_por_paragrafo),                 # a norma e o portal que não entregou nenhuma página
     "os meses dos pagamentos": ("contato/pagamentos_do_municipio.py", 1, pagamentos_do_municipio),
 }
 

@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
 
+from contato import etapas_da_compra
 from contato import tela_exemplo as ex
 from contato.caracteres_dos_campos import SOMEM, VIRAM_ESPACO
 from contato.codigo_html_no_texto import sem_codigo_html
@@ -75,6 +76,7 @@ _ICONES = {
     "chevron": '<path d="m9 6 6 6-6 6"/>',
     "back": '<path d="M19 12H5m6-6-6 6 6 6"/>',
     "external": '<path d="M14 4.5h5.5V10M19.5 4.5 11 13M17 14v5.5H4.5V7H10"/>',
+    "copiar": '<rect x="8.5" y="8.5" width="11" height="11" rx="1.8"/><path d="M15.5 8.5V6A1.5 1.5 0 0 0 14 4.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>',
     "lock": '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
     "list": '<path d="M8 7h12M8 12h12M8 17h12M4 7h.1M4 12h.1M4 17h.1"/>',
     "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.8v.1"/>',
@@ -216,7 +218,7 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
     # quantos segundos a sessão ainda dura, para o pacote de interface avisar um minuto antes do fim e oferecer mais tempo
     sessao = f' data-ui-sessao="{int(c["sessao_segundos"])}" data-renova="{_e(base)}/renovar"' if c.get("sessao_segundos") else ""
     return (cabecalho_da_pagina(titulo, base, da_compra=True) +
-            f'<body class="app" data-ui-usuario="{_e(u.get("id"))}" data-entrar="{_e(base)}/entrar"{sessao}>\n<a class="skip" href="#conteudo">Ir para o conteúdo</a>\n'
+            f'<body class="app" data-ui-usuario="{_e(u.get("id"))}" data-entrar="{_e(base)}/entrar" data-ui-falha="{_e(base)}/arquivo-que-nao-veio"{sessao}>\n<a class="skip" href="#conteudo">Ir para o conteúdo</a>\n'
             '<header class="topo">\n'
             f'<button class="br-button circle menu-botao" type="button" aria-controls="menu-lateral" aria-expanded="false">{icone("menu")}'
             '<span class="sr-only">Menu</span></button>\n'
@@ -261,28 +263,41 @@ def pagina_de_entrada(base: str, aviso: str | None = None, email: str = "", volt
 ABRINDO = "Estamos abrindo esta página."
 FORA_DO_AR = "O sistema está fora do ar. Esta página volta sozinha."      # o tela.js troca a frase depois de 1 minuto
 ENVIO_SEM_CONFIRMACAO = "O seu envio não foi confirmado. Quando o sistema voltar, esta página mostra o que ficou gravado."
+ENVIO_GUARDADO = "O sistema demorou a responder. O que você escreveu está guardado nesta página, e ela envia sozinha assim que ele responder. Deixe a página aberta."
+ENVIO_COM_O_SISTEMA_FORA = "O sistema está fora do ar. O que você escreveu continua guardado nesta página, e ela envia sozinha quando ele voltar. Deixe a página aberta."
+ENVIANDO = "Estamos enviando o que você escreveu."
+# no formulário que envia sem sair da página (data-ui-envia). O tela.js reconhece a primeira frase por data-sai-sozinho, e manda de novo
+SAI_SOZINHO = "O sistema demorou a responder. O que você escreveu continua aqui, e sai sozinho assim que ele responder."
+NAO_CONFIRMOU = "O sistema não confirmou o envio. O que você escreveu continua na tela."
+FICA_NA_PAGINA = f'data-ui-envia data-sai-sozinho="{SAI_SOZINHO}"'
 
 
-def bloco_que_volta(destino: str, verifica: str | None = None, envio: bool = False, fora: bool = False) -> str:
+def bloco_que_volta(destino: str, verifica: str | None = None, envio: dict | None = None, fora: bool = False) -> str:
     """O que a tela mostra quando o banco não responde. O tela.js pergunta sozinho por `verifica` (ou pelo próprio destino) e abre o destino quando
-    ele responde. Nada aqui pede para a pessoa tentar de novo (Ramon, 23/12/2026: "Um aviso de tente novamente é inaceitável"). `envio` diz que
-    o pedido que caiu era uma gravação: ela não é refeita, porque pode ter sido gravada antes de a resposta se perder."""
-    return (f'<section class="volta" data-volta="{_e(destino)}" data-verifica="{_e(verifica or destino)}" data-fora="{_e(FORA_DO_AR)}" aria-busy="true">'
-            f'<p class="espera" role="status">{icone("refresh")}<span>{_e(FORA_DO_AR if fora else ABRINDO)}</span></p>'
-            f'{f"<p>{_e(ENVIO_SEM_CONFIRMACAO)}</p>" if envio else ""}'
+    ele responde. Nada aqui pede para a pessoa tentar de novo (Ramon, 23/12/2026: "Um aviso de tente novamente é inaceitável"). `envio` é a gravação
+    que caiu: com os campos, ela fica guardada aqui, e o tela.js a manda de novo. O banco grava o mesmo envio uma vez só (contato/envio_unico.py)."""
+    campos = envio["campos"] if envio else None
+    guardado = (f'<form id="reenvio" method="post" action="{_e(envio["para"])}" data-enviando="{_e(ENVIANDO)}">'
+                + "".join(f'<input type="hidden" name="{_e(k)}" value="{_e(v)}">' for k, v in campos)
+                + '<noscript><button class="br-button primary" type="submit">Enviar</button></noscript></form>') if campos else ""
+    return (f'<section class="volta" data-volta="{_e(destino)}" data-verifica="{_e(verifica or destino)}" data-fora="{_e(ENVIO_COM_O_SISTEMA_FORA if campos else FORA_DO_AR)}" '
+            f'aria-busy="true"{" data-sem-confirmacao" if envio and not campos else ""}><p class="espera" role="status">{icone("refresh")}<span>{_e(FORA_DO_AR if fora else ENVIO_GUARDADO if campos else ABRINDO)}</span></p>'
+            f'{f"<p>{_e(ENVIO_SEM_CONFIRMACAO)}</p>" if envio and not campos else ""}{guardado}'
             '<div class="barras-da-volta" aria-hidden="true"><i></i><i></i><i></i></div></section>')
 
 
-def pagina_que_volta(base: str, destino: str, verifica: str | None = None, envio: bool = False, fora: bool = False) -> str:
-    """A página inteira do bloco acima. Sem JavaScript, o navegador abre o destino de 10 em 10 segundos."""
-    cabeca = cabecalho_da_pagina("Abrindo", base).replace(
-        "</head>", f'<noscript><meta http-equiv="refresh" content="10;url={_e(destino)}"></noscript>\n</head>')
+def pagina_que_volta(base: str, destino: str, verifica: str | None = None, envio: dict | None = None, fora: bool = False) -> str:
+    """A página inteira do bloco acima. Sem JavaScript, o navegador abre o destino de 10 em 10 segundos, e a página que guarda um envio traz o botão que o manda."""
+    guarda = bool(envio and envio["campos"])
+    cabeca = cabecalho_da_pagina("Enviando" if guarda else "Abrindo", base)
+    if not guarda:
+        cabeca = cabeca.replace("</head>", f'<noscript><meta http-equiv="refresh" content="10;url={_e(destino)}"></noscript>\n</head>')
     return (cabeca + f'<body class="entrada">\n<main id="conteudo" class="cartao-entrada">{bloco_que_volta(destino, verifica, envio, fora)}</main>\n'
             '</body>\n</html>\n')
 
 
-def pagina_de_erro(titulo: str, texto: str, base: str, cascata: dict | None = None) -> str:
-    corpo = (f'<section class="vazio" aria-labelledby="h-erro">{icone("alert", "ic grande")}<h1 id="h-erro">{_e(titulo)}</h1>'
+def pagina_de_erro(titulo: str, texto: str, base: str, cascata: dict | None = None, marca: str = "") -> str:
+    corpo = (f'<section class="vazio" aria-labelledby="h-erro"{marca}>{icone("alert", "ic grande")}<h1 id="h-erro">{_e(titulo)}</h1>'
              f'<p>{_e(texto)}</p><a class="br-button primary" href="{_e(base)}/">Voltar ao início</a></section>')
     if cascata:
         return pagina_com_casca(titulo, corpo, base=base, cascata=cascata)
@@ -318,6 +333,7 @@ LINHA_SEM_RESPOSTA = "O catálogo não respondeu em 3 tentativas. O seu texto es
 ESPERA_DO_PEDIDO = "Estamos terminando de achar os itens. Nada foi gravado ainda."
 PROCURANDO_O_ITEM = "Procurando o item"      # no botão Abrir pedido, enquanto uma linha espera o item
 CONFIRA_O_PEDIDO = "Confira o item que acabou de aparecer e clique em Abrir pedido."
+TEXTO_MUDOU = "Confira o item desta linha, porque o texto mudou depois da sua escolha."      # o modelo não respondeu para o texto novo, e o item dela ficou (28/12/2026)
 VARIAS_SECRETARIAS, NENHUMA_SECRETARIA = "Mais de uma secretaria tem esse nome. Escolha uma na lista.", "Nenhuma secretaria tem esse nome."
 FALTA_ESCOLHER_A_SECRETARIA = "Escolha na lista a secretaria que pede."
 FALTA_A_QUANTIDADE, FALTA_O_TEXTO = "Escreva na linha {n} um número maior que zero.", "Escreva na linha {n} o que você precisa."
@@ -327,6 +343,9 @@ FALTA_TUDO = "Escreva o que você precisa e a quantidade em pelo menos uma linha
 def tem_cpf(texto: str) -> bool:
     """A regra é a que esconde o CPF em todas as saídas do sistema (contato/porta_do_cpf.py)."""
     return texto_sem_cpf(texto) != texto
+
+
+QUAL_DESTES = "Qual destes é o que você precisa?"
 
 
 def item_da_linha(n: int, linha: dict) -> str:
@@ -347,6 +366,18 @@ def item_da_linha(n: int, linha: dict) -> str:
                 f'<p class="ajuda" data-segue-com-o-texto{escondido(sem_item)}>{_e(SEGUE_COM_O_TEXTO)}</p>')
     else:
         item = f'<p class="ajuda">{_e(NAO_ACHAMOS)}</p><input type="hidden" name="i_{n}" value="{SEM_ITEM}">'
+    if medida := linha.get("medida"):
+        from contato import medida_que_falta  # só aqui: a página que não pergunta medida não paga a importação
+    # falta informação no pedido: até três itens diferentes ficam à vista, ou uma pergunta curta com as medidas do catálogo, com o mais provável já escolhido
+    a_vista = [(o, o["descricao"]) for o in linha.get("a_vista") or []] or [(o, medida_que_falta.valor(o, medida["rotulo"])) for o in (medida or {}).get("itens", [])]
+    if a_vista:
+        radios = ""
+        for o, dito in a_vista:
+            valor = f'{o["tipo"]}:{o["codigo"]}'
+            radios += f'<label><input type="radio" name="v_{n}" value="{_e(valor)}"{" checked" if valor == e["escolhido"] else ""}> {_e(dito)}</label>'
+        curta = not linha.get("a_vista")
+        item = (f'<fieldset class="a-vista{" medidas" if curta else ""}" data-a-vista><legend>{_e(medida_que_falta.pergunta(medida["rotulo"]) if curta else QUAL_DESTES)}</legend>'
+                f'{radios}</fieldset>{item}')
     trocou = "antes" in linha
     confirmacao = (f'<p class="trocou" role="status" data-trocou{escondido(trocou)}>{icone("check", "ic mini")}'
                    f'<span>{_e(MESMO_ITEM if trocou and linha["antes"] == e["escolhido"] else ITEM_TROCADO)}</span></p>' if e["opcoes"] else "")
@@ -398,7 +429,7 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
     # o número da página (pagina) é o do pacote de interface: o mesmo pedido enviado de novo, depois de uma queda, leva o mesmo número, e o banco devolve o processo já gravado
     # sem JavaScript, o Enter aciona o primeiro botão do formulário: ele procura os itens, e nunca abre o pedido
     form = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Pedido" autocomplete="off" data-ui-primeiro-campo data-ui-rascunho="pedido" data-ui-numero="pagina" data-pedido="{CONSULTAS_JUNTAS_DO_PEDIDO}" data-teto="{LINHAS_DO_PEDIDO}" '
-            f'data-espera="{_e(ESPERA_DA_LINHA)}" data-sem-resposta="{_e(LINHA_SEM_RESPOSTA)}" data-troca-sem-resposta="{_e(TROCA_SEM_RESPOSTA)}" '
+            f'data-espera="{_e(ESPERA_DA_LINHA)}" data-sem-resposta="{_e(LINHA_SEM_RESPOSTA)}" data-sugere="Para este texto, o sistema sugere" data-sugere-trocar="Trocar por este item" data-texto-mudou="{_e(TEXTO_MUDOU)}" data-troca-sem-resposta="{_e(TROCA_SEM_RESPOSTA)}" '
             f'data-terminando="{_e(ESPERA_DO_PEDIDO)}" data-no-botao="{_e(PROCURANDO_O_ITEM)}" data-confira="{_e(CONFIRA_O_PEDIDO)}" data-trocado="{_e(ITEM_TROCADO)}" data-falta-n="{_e(FALTA_A_QUANTIDADE)}" data-falta-t="{_e(FALTA_O_TEXTO)}" data-falta-tudo="{_e(FALTA_TUDO)}">'
             '<button type="submit" name="acao" value="encaixar" hidden formnovalidate>Encontrar no catálogo</button>'
             f'<input type="hidden" name="token" value="{_e(token)}"><noscript><input type="hidden" name="pagina" value="{secrets.token_hex(8)}"></noscript><input type="hidden" name="linhas" value="{quantas}">'
@@ -609,7 +640,7 @@ def reais_com_casas(valor: Decimal, casas: int = 2) -> str:
 
 
 def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: list, pagina_itens: list, total: dict,
-                    por_tipo: list, cotacoes: dict, sem_registro: bool) -> str:
+                    por_tipo: list, cotacoes: dict, sem_registro: bool, por_dia: list | None = None, credito: dict | None = None) -> str:
     """Relatório de custo de IA (só o perfil central): por passo, documento, tipo (leitura ou redação) e modelo.
     `linhas` já vêm somadas por passo, documento, tipo e modelo, e o total é a soma delas."""
     def op(valores: list[str], rotulo=lambda v: v) -> list[tuple[str, str]]:
@@ -618,7 +649,7 @@ def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: 
                + _campo_data("c-de", "de", "De", p["de"]) + _campo_data("c-ate", "ate", "Até", p["ate"])
                + _campo_select("c-passo", "passo", "Passo", op(opcoes["passos"], rotulo_do_passo), p["passo"])
                + _campo_select("c-tipo", "tipo", "Tipo", op(opcoes["tipos"], rotulo_do_tipo), p["tipo"])
-               + _campo_select("c-modelo", "modelo", "Modelo", op(opcoes["modelos"]), p["modelo"])
+               + _campo_select("c-modelo", "modelo", "Modelo", op(opcoes["modelos"], rotulo_do_modelo), p["modelo"])
                + f'<div class="acoes"><button class="br-button primary" type="submit">Filtrar</button>'
                f'<a class="br-button secondary" href="{_e(base)}/custo-ia">Limpar filtros</a></div></form>')
     if sem_registro:
@@ -630,32 +661,58 @@ def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: 
         exportar = ""
     else:
         corpo = "".join(f'<tr><td>{_e(rotulo_do_passo(l["passo"]))}</td><td>{_e(l["documento"])}</td><td>{_e(rotulo_do_tipo(l["tipo"]))}</td>'
-                        f'<td>{_e(l["modelo"])}</td><td class="num">{numero_br(l["chamadas"])}</td>'
+                        f'<td>{_e(rotulo_do_modelo(l["modelo"]))}</td><td class="num">{numero_br(l["chamadas"])}</td><td class="num">{numero_br(l["sem_pagar"])}</td>'
                         f'<td class="num">{dolares(l["usd"], 4)}</td><td class="num">{reais_com_casas(l["brl"], 4)}</td></tr>' for l in pagina_itens)
-        area = ('<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Tabela de custo de IA">'
+        area = ('<div class="br-table tabela-plano tabela-do-custo"><div class="responsive" tabindex="0" role="region" aria-label="Tabela de custo de IA">'
                 '<table><caption>Custo de IA por passo, documento, tipo e modelo</caption><thead><tr><th scope="col">Passo</th>'
-                '<th scope="col">Documento</th><th scope="col">Tipo</th><th scope="col">Modelo</th><th scope="col" class="num">Chamadas</th>'
+                '<th scope="col">Documento</th><th scope="col">Tipo</th><th scope="col">Modelo</th><th scope="col" class="num">Chamadas</th><th scope="col" class="num">Sem pagar</th>'
                 '<th scope="col" class="num">Custo (US$)</th>'
                 f'<th scope="col" class="num">Custo (R$)</th></tr></thead><tbody>{corpo}</tbody>'
-                f'<tfoot><tr><th scope="row" colspan="4">Total do período</th><td class="num">{numero_br(total["chamadas"])}</td>'
+                f'<tfoot><tr><th scope="row" colspan="4">Total do período</th><td class="num">{numero_br(total["chamadas"])}</td><td class="num">{numero_br(total["sem_pagar"])}</td>'
                 f'<td class="num">{dolares(total["usd"], 4)}</td><td class="num">{reais_com_casas(total["brl"], 4)}</td></tr></tfoot></table></div></div>')
         area += paginacao_simples(len(linhas), p["pagina"], p, base, CUSTO_IA)
         exportar = (f'<a class="br-button secondary small exportar" href="{_e(base)}/{CUSTO_IA}/exportar{_e(consulta_custo(p))}" '
                     f'data-ui-baixa data-aviso="Planilha gerada com {numero_br(len(linhas))} linhas.">{icone("download")}Exportar para planilha</a>')
-    cartoes = (f'<div class="resumo"><p class="rotulo">Total em R$</p><p class="grande valor">{reais_com_casas(total["brl"])}</p></div>'
+    if credito is None:
+        do_credito = '<div class="resumo"><p class="rotulo">Sobra do crédito</p><p class="grande">Sem leitura agora</p><p class="ajuda">O gasto de cada dia continua na tabela abaixo.</p></div>'
+    else:
+        do_credito = (f'<div class="resumo"><p class="rotulo">Sobra do crédito</p><p class="grande valor">{dolares(max(0.0, credito["falta_usd"]))}</p>'
+                      f'<p class="ajuda">Gastos {dolares(credito["gasto_usd"])} de {dolares(credito["credito_usd"])}, com a leitura dos contratos do mercado, que usa a mesma chave.</p></div>')
+    cartoes = do_credito + (f'<div class="resumo"><p class="rotulo">Total em R$</p><p class="grande valor">{reais_com_casas(total["brl"])}</p></div>'
                f'<div class="resumo"><p class="rotulo">Total em US$</p><p class="grande valor">{dolares(total["usd"])}</p></div>'
                f'<div class="resumo"><p class="rotulo">Chamadas</p><p class="grande">{numero_br(total["chamadas"])}</p>'
-               f'<p class="ajuda">{numero_br(total["falharam"])} falharam, com custo zero.</p></div>'
+               f'<p class="ajuda">{numero_br(total["falharam"])} {"falhou" if total["falharam"] == 1 else "falharam"}.</p></div>'
+               f'<div class="resumo"><p class="rotulo">Respondidas sem pagar</p><p class="grande">{numero_br(total["sem_pagar"])}</p>'
+               '<p class="ajuda">perguntas repetidas, com a resposta que já estava guardada.</p></div>'
                + "".join(f'<div class="resumo"><p class="rotulo">{_e(rotulo_do_tipo(t["tipo"]))}</p><p class="grande valor">{reais_com_casas(t["brl"])}</p>'
                          f'<p class="ajuda">{numero_br(t["chamadas"])} chamadas</p></div>' for t in por_tipo))
     corpo = ('<div class="titulo-pagina"><h1>Custo de IA</h1></div>\n'
              f'<section class="resumos" aria-label="Total do período">{cartoes}</section>\n'
-             f'<p class="sub">{_e(nota_do_dolar(cotacoes))} Chamada que falhou entra com custo zero.</p>\n'
-             f'{filtros}\n<section class="area-tabela" aria-labelledby="h-c"><div class="barra-tabela"><h2 id="h-c">Chamadas</h2>{exportar}</div>{area}</section>')
+             f'<p class="sub">{_e(nota_do_dolar(cotacoes))} A chamada que falhou entra com o que gastou até ali, que pode ser zero.</p>\n'
+             f'{filtros}\n{_gasto_por_dia(por_dia or [])}<section class="area-tabela" aria-labelledby="h-c"><div class="barra-tabela"><h2 id="h-c">Chamadas</h2>{exportar}</div>{area}</section>')
     return pagina_com_casca("Custo de IA", corpo, base=base, cascata=cascata, ativo=CUSTO_IA,
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Custo de IA", None)])
 
 
+DIAS_NA_TABELA = 31
+
+
+def _gasto_por_dia(dias: list[dict]) -> str:
+    """O gasto de cada dia, com uma coluna por tipo de uso. Mais de 31 dias: ficam os últimos, e a frase embaixo diz que os filtros De e Até mostram os outros."""
+    if not dias:
+        return ""
+    tipos = [t for t in TIPO_ROTULO if any(t in d["tipos"] for d in dias)]
+    corpo = "".join(f'<tr><th scope="row">{data_br(dt_.date.fromisoformat(d["dia"]))}</th>' + "".join(f'<td class="num">{dolares(d["tipos"].get(t, 0), 4)}</td>' for t in tipos)
+                    + f'<td class="num">{dolares(d["usd"], 4)}</td><td class="num">{reais_com_casas(d["brl"], 2)}</td></tr>' for d in dias[:DIAS_NA_TABELA])
+    resto = f'<p class="ajuda">São os últimos {DIAS_NA_TABELA} dias com uso. Os outros aparecem com os filtros De e Até.</p>' if len(dias) > DIAS_NA_TABELA else ""
+    return ('<section class="area-tabela" aria-labelledby="h-d"><div class="barra-tabela"><h2 id="h-d">Gasto por dia</h2></div>'
+            '<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Tabela do gasto por dia"><table><caption>Custo de IA por dia e por tipo</caption>'
+            '<thead><tr><th scope="col">Dia</th>' + "".join(f'<th scope="col" class="num">{_e(rotulo_do_tipo(t))} (US$)</th>' for t in tipos)
+            + f'<th scope="col" class="num">Total (US$)</th><th scope="col" class="num">Total (R$)</th></tr></thead><tbody>{corpo}</tbody></table></div></div>{resto}</section>\n')
+
+
+PASSO_ROTULO = {"compras_parecidas": "Compras parecidas", "compras_de_outros_orgaos": "Compras parecidas de outros órgãos", "novo_pedido": "Novo pedido",
+                "pesquisa_de_precos": "Pesquisa de preços", "leitura_da_noite": "Leitura das 00:30", "obrigacoes_da_lei": "Obrigações da lei", "escolha_do_item": "Escolha do item", "conferencia_da_chave": "Conferência da chave"}
 TIPO_ROTULO = {"leitura": "Leitura", "redacao": "Redação", "conferencia": "Conferência"}
 
 
@@ -663,8 +720,17 @@ def rotulo_do_tipo(tipo: str) -> str:
     return TIPO_ROTULO.get(tipo, tipo)
 
 
+def rotulo_do_modelo(modelo: str) -> str:
+    """A linha das perguntas respondidas sem pagar não tem modelo, e diz de onde a resposta veio."""
+    return "Já guardada" if modelo == "resposta_guardada" else modelo
+
+
 def rotulo_do_passo(passo: str) -> str:
-    """O nome do passo como gente lê: ler_plano vira "Ler plano"."""
+    """O nome do passo como gente lê: o redator grava o tipo do documento, que tem nome próprio (Estudo técnico), e ler_plano vira "Ler plano"."""
+    if passo in etapas_da_compra.NOMES_DOS_DOCUMENTOS:
+        return etapas_da_compra.NOMES_DOS_DOCUMENTOS[passo][0]
+    if passo in PASSO_ROTULO:
+        return PASSO_ROTULO[passo]
     texto = passo.replace("_", " ")
     return texto[:1].upper() + texto[1:]
 

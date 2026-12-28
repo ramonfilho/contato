@@ -113,11 +113,15 @@
 @media(prefers-reduced-motion:no-preference){.parte.escrevendo .por-vir i,.parte.conferindo .por-vir i{animation:brilho-da-escrita 1.4s linear infinite;background:linear-gradient(100deg,#E7EEF3 30%,#F6F9FB 50%,#E7EEF3 70%) 0 0/300% 100%}
 @keyframes brilho-da-escrita{from{background-position:120% 0}to{background-position:-20% 0}}}
 .falta-dado{background:#FFF1B3;color:#4A3A00;border-radius:4px;padding:1px 6px;font-weight:600}
-.quadro{overflow-x:auto;margin:6px 0 14px}
+.quadro{overflow-x:auto;margin:6px 0 14px;container-type:inline-size}
 .do-documento{width:100%;border-collapse:collapse;font-size:15px}
 .do-documento caption{text-align:left;font-weight:600;padding:0 0 6px}
 .do-documento th{background:var(--bring-soft);text-align:left;padding:9px 11px;font-weight:600}
-.do-documento td{border-top:1px solid var(--bring-soft);padding:8px 11px;vertical-align:top;overflow-wrap:anywhere}
+.do-documento td.valor{white-space:nowrap}.do-documento td{border-top:1px solid var(--bring-soft);padding:8px 11px;vertical-align:top;overflow-wrap:break-word}
+.do-documento.larga{font-size:14px}.do-documento.larga th,.do-documento.larga td{padding:8px 7px}
+@container(max-width:680px){.do-documento.larga,.do-documento.larga tbody,.do-documento.larga tr,.do-documento.larga caption{display:block}.do-documento.larga thead{display:none}
+.do-documento.larga tr{border-top:1px solid var(--bring-soft);padding:10px 0}.do-documento.larga td{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:12px;border:0;padding:4px 0}
+.do-documento.larga td::before{content:attr(data-coluna);font-weight:600}}
 .indice{position:sticky;top:130px;background:#fff;border:1px solid var(--bring-soft);border-radius:16px;padding:14px 10px 12px;max-height:calc(100vh - 230px);overflow:auto}
 .indice h2{font-size:15px;padding:0 8px 8px;margin:0}
 .indice ol{list-style:none;margin:0;padding:0}
@@ -140,7 +144,6 @@
 .cabeca-precos{background:var(--bring-primary);color:#fff;font-weight:600;line-height:1.3}.cabeca-precos span:nth-child(n+2):nth-child(-n+5){text-align:right}
 .item-preco{border-top:1px solid var(--bring-soft);scroll-margin-top:140px}
 .item-preco>summary{position:relative;cursor:pointer;list-style:none;min-height:56px}.item-preco>summary::-webkit-details-marker{display:none}
-.item-preco:not([open]) .nome{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .item-preco>summary:hover,.item-preco[open]>summary{background:var(--bring-bg)}.item-preco>summary:focus-visible{outline:3px solid #C2850C;outline-offset:-3px}
 .item-preco .seta{position:absolute;left:14px;top:50%;width:20px;height:20px;margin-top:-10px;color:var(--bring-primary);transition:transform .16s}.item-preco[open]>summary .seta{transform:rotate(180deg)}
 .item-preco .nome{font-weight:600;overflow-wrap:anywhere}.item-preco .celula.num{text-align:right;font-variant-numeric:tabular-nums}.item-preco .forte{font-weight:700}
@@ -181,9 +184,41 @@ div[data-muda]{display:contents}html:has([data-prepara]){overflow-anchor:none}
 @media(max-width:1180px){.duas{grid-template-columns:minmax(0,1fr)}.folha{grid-template-columns:minmax(0,1fr)}.indice{display:none}
 .lista-etapas li{grid-template-columns:34px minmax(0,1fr) minmax(0,1.4fr) auto}.lista-etapas .dono,.lista-etapas .resp,.lista-etapas .prazo{grid-column:auto}.lista-etapas .dono{grid-column:2}
 .linha-compra{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
-@media(max-width:760px){.etapas li>a>span,.etapas li>span>span{display:none}.etapas li>a,.etapas li>span{padding:0}.etapas i{width:26px;height:26px}.etapas li+li::before{top:12px}.fita{position:static}
+@media(max-width:760px){.etapas li>a>span,.etapas li>span>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.etapas li>a,.etapas li>span{padding:0}.etapas i{width:26px;height:26px}.etapas li+li::before{top:12px}.fita{position:static}
 .linha-compra,.lista-etapas li,.lista-etapas .campos-da-etapa,.documentos-da-compra li,.as-aprovacoes li{grid-template-columns:minmax(0,1fr)}.lista-etapas .dono,.lista-etapas .campos-da-etapa{grid-column:auto}.folha .texto{padding:4px 16px 12px}}
+/* o arquivo anexado e o texto de copiar */
+.para-copiar{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px 28px;background:#fff;border:1px solid var(--bring-soft);border-radius:12px;padding:12px 18px;margin:12px 0}
+.para-copiar>div{display:grid;gap:8px;align-content:space-between}.para-copiar p{margin:0}
+/* as três liberações e o Pronto para publicar */
+.o-que-entra{max-width:80ch;margin:8px 0 16px}
+.liberacoes{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:12px}
+.liberacoes>li{background:#fff;border:1px solid var(--bring-soft);border-radius:16px;padding:18px 22px;display:grid;gap:12px;scroll-margin-top:140px}
+.liberacoes>li>*{min-width:0}.liberacoes>li.vez{border:2px solid var(--bring-primary)}.liberacoes>li.depois h2{color:var(--bring-muted)}
+.liberacoes header{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;justify-content:space-between}
+.liberacoes h2{font-size:19px;margin:0}.liberacoes p{margin:0}.liberacoes details p{margin-top:8px}
+.texto-do-papel{white-space:pre-line;overflow-wrap:anywhere;max-height:320px;overflow:auto}
+.liberar,.numeros{display:grid;gap:16px;border-top:1px solid var(--bring-soft);padding-top:16px}.numeros[hidden]{display:none}
+.opcoes{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:10px}.opcoes legend{font-weight:600;padding:0;margin-bottom:8px}
+.opcao{display:inline-flex;gap:10px;align-items:center;min-height:44px;border:1px solid #888;border-radius:10px;padding:8px 16px;cursor:pointer;background:#fff}
+.opcao input{width:18px;height:18px;accent-color:var(--bring-primary);margin:0}.opcao:has(input:checked){border-color:var(--bring-primary);box-shadow:inset 0 0 0 1px var(--bring-primary);font-weight:600}
+.opcao:focus-within{outline:3px solid #C2850C;outline-offset:2px}
+.dois-campos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px 18px}.dois-campos .br-input input{width:100%}
+.numeros>.ajuda{color:var(--bring-muted);font-size:14.5px;margin:0;max-width:90ch}
+.pronto-fim h2{display:flex;gap:10px;align-items:center}
+.numeros-da-compra{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px 18px;margin:0}
+.numeros-da-compra dt{font-size:14px;color:var(--bring-muted)}.numeros-da-compra dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.fim-da-pagina{margin-top:16px}
 @media print{.etapas,.fita,.barra-da-leitura,.indice,.ferramentas,.fim-do-documento{display:none}}
+
+/* o dado que mudou: cada frase com a escolha dela, e o valor de antes marcado */
+#o-dado-mudou{scroll-margin-top:144px}
+fieldset.dado-a-trocar{border:0;padding:0;margin:8px 0 0;min-width:0}
+.dado-a-trocar legend{padding:0;margin:0 0 4px;max-width:100%}
+.dado-a-trocar~p{margin:10px 0 0}
+.br-message .trecho{margin:8px 0 0}
+.trecho.br-checkbox{display:grid;grid-template-columns:20px minmax(0,1fr);gap:0 10px;align-items:start}
+.trecho input{width:20px;height:20px;margin:2px 0 0;accent-color:var(--bring-primary)}
+.trecho mark{background:#FFD966;color:inherit;font-weight:600;padding:1px 3px;border-radius:4px}
 
 /* o que a pessoa aprova, na tela Usuários */
 fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padding:10px 16px 12px;margin:0 0 10px;min-width:0;display:flex;gap:8px 22px;flex-wrap:wrap}
@@ -203,6 +238,40 @@ fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padd
 @media(min-width:761px){.da-compra:has(.fita) :is(a,button,summary,input,select,textarea,label){scroll-margin-top:140px}}
 html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 @media(max-width:760px){html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:172px}}
+/* complete o pedido: um cartão por assunto, com a origem da sugestão embaixo do título */
+.filtros.completar{grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));align-items:stretch}
+/* as caixas da mesma linha têm a mesma altura: sem isto ficava um vão acima do quadro dos tamanhos */
+.filtros.completar>fieldset{align-content:start}
+.lugar-do-aviso:not(:empty){min-height:60px;margin-bottom:12px}
+.lugar-do-aviso .ui-avisos{position:static;width:auto;max-width:40rem}
+.filtros.completar>fieldset{border:1px solid var(--bring-soft);border-radius:12px;padding:12px 16px 16px;margin:0;min-width:0;display:grid;gap:10px}
+.filtros.completar legend{font-weight:600;padding:0 6px}
+.filtros.completar>.explica,.filtros.completar>.acoes{grid-column:1/-1;margin:0}
+/* o lugar da frase do pé fica guardado, e o texto que muda ali não mexe no botão */
+.filtros.completar{overflow-anchor:none}
+/* a linha do plano que falta confirmar: um quadro só, da largura da página */
+.da-compra #linha-do-plano{margin-bottom:16px;scroll-margin-top:140px}
+#linha-do-plano .filtros{border:0;padding:0;margin:0;background:none}#linha-do-plano fieldset{grid-column:1/-1}
+.completar:is([data-perguntar],[data-medidas],[data-medidas-da-compra])>[data-estado]{min-height:3em}
+@media(max-width:760px){.completar:is([data-perguntar],[data-medidas])>[data-estado]{min-height:7.5em}}
+.completar .abre{border:0;background:none;padding:4px 0;font:inherit;color:var(--interactive);text-decoration:underline;cursor:pointer}
+.filtros.completar :is(.br-radio,.br-checkbox){margin:0;display:flex;gap:10px;align-items:flex-start;min-width:0}
+.filtros.completar :is(.br-radio,.br-checkbox) label{flex:1;min-width:0;overflow-wrap:anywhere}
+.filtros.completar :is(.br-radio,.br-checkbox) input{flex:none;width:20px;height:20px;margin:2px 0 0;accent-color:var(--interactive)}
+.filtros.completar .br-select-nativo label{font-size:14px;font-weight:600}
+.filtros.completar .codigo{display:block;font-size:13px;color:#46566a;white-space:nowrap}
+@media(max-width:760px){.filtros.completar #motivo{min-height:216px}.filtros.completar #endereco{min-height:120px}}
+.filtros.completar .enderecos:not([hidden]){display:grid;gap:6px;justify-items:start}
+.filtros.completar .enderecos .br-button{height:auto;min-height:36px;padding:6px 14px;text-align:left;white-space:normal;font-size:14.5px;overflow-wrap:anywhere}
+.filtros.completar table{width:100%;max-width:420px;border-collapse:collapse;table-layout:fixed}
+.filtros.completar th{text-align:left;font-size:14.5px;padding:4px 8px 4px 0}
+.filtros.completar td{padding:3px 8px 3px 0}
+.filtros.completar :is(td input,select){width:100%;min-width:0;min-height:44px;padding:8px 10px;border:1px solid var(--border-color,#888);border-radius:8px;font:inherit;background:#fff}
+/* no Safari, a data ficava colada no alto do campo, e o campo de escolher saía com metade da altura dos outros */
+.filtros.completar .br-select-nativo select{appearance:none;padding-right:34px;background:#fff var(--abre) no-repeat right 8px center;text-overflow:ellipsis}
+.o-que-completa{margin:0;padding:0 0 4px;overflow-wrap:anywhere}
+.o-que-completa dt{font-weight:600;margin-top:10px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.o-que-completa dd{margin:2px 0 0}
 .sem-comparacao{display:flex;gap:.75rem;align-items:flex-start;margin:0;padding:.9rem 1rem;border-left:4px solid var(--bring-primary);background:var(--bring-soft);border-radius:6px;max-width:80ch}
 .sem-comparacao .ic{flex:none;margin-top:.15rem}
 .valor-incerto{border-left-color:#8A5B00}.valor-incerto .ic{color:#8A5B00}
@@ -219,3 +288,17 @@ button.medida{cursor:pointer}button.medida:hover{background:var(--bring-soft)}bu
 .campo-do-arquivo [hidden]{display:none}
 /* a faixa e o andamento do envio, que entram no formulário da resposta, tomam a linha inteira */
 .campos-em-linha>:is([data-ui-do-envio],.ui-andamento){grid-column:1/-1}
+.baixar-todos{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-content:space-between;border-top:1px solid var(--bring-soft);padding-top:14px}
+.baixar-todos p{flex:1 1 260px;margin:0;font-size:14.5px;color:var(--bring-muted)}
+.avisos-de-prazo{margin-top:16px}
+.avisos-de-prazo ul{list-style:none;margin:0;padding:0}
+.avisos-de-prazo li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:12px 0;border-top:1px solid var(--bring-soft)}
+.avisos-de-prazo p{margin:0;overflow-wrap:anywhere}
+.avisos-de-prazo .de-que{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;margin-bottom:4px}.avisos-de-prazo .de-que strong{flex:1 1 220px;min-width:0}
+@media(max-width:760px){.avisos-de-prazo li{grid-template-columns:minmax(0,1fr);gap:10px}}
+/* no celular a tabela do documento já rola de lado, e a palavra do item fica inteira */
+@media(max-width:760px){.do-documento td{overflow-wrap:break-word}}
+.com-quem .passou,.falta .passou{color:#8A1500;font-weight:600}
+.passos-de-fora ul,.da-compra-inteira ul{margin:0;padding-left:1.2rem}
+.passos-de-fora li,.da-compra-inteira li{margin:6px 0;overflow-wrap:anywhere}
+.passos-de-fora .norma,.da-compra-inteira .norma{color:var(--bring-muted);font-size:14.5px}

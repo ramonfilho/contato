@@ -39,6 +39,7 @@ Linha de comando (chamada real e cobrada):
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import sys
 import threading
@@ -49,10 +50,13 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from typing import Any
 from pathlib import Path
 
+from carga_mapa import rodada
 from contato import decisoes_tribunais as dtr
-from contato.porta_do_cpf import para_o_log, texto_sem_cpf
+from contato import respostas_guardadas
+from contato.porta_do_cpf import para_o_log, pedido_sem_cpf, texto_sem_cpf
 
 MODOS = ("desligada", "regra", "regra_e_par")
 MODELO_BARATO = "claude-haiku-5-5"
@@ -150,8 +154,29 @@ def pedido(texto: str, modelo: str) -> dict:
             "messages": [{"role": "user", "content": f"<decisao>\n{texto_sem_cpf(texto)}\n</decisao>"}]}
 
 
+FUSO = dt.timezone(dt.timedelta(hours=-3))
+
+
 def chama(chave: str, corpo: Mapping, abre: Callable = urllib.request.urlopen, tempo: float = TEMPO_DA_CHAMADA_S) -> dict:
-    """Uma chamada pela Messages API. O erro traz o status e o tipo, nunca o cabeçalho com a chave."""
+    """Uma chamada pela Messages API, com o custo anotado. A que falhou também vira linha, sem custo. Quem roda o programa grava (carga_mapa/rodada.py, gravar_chamadas)."""
+    chamada = {"tarefa": "classificacao_da_decisao", "tipo": "leitura", "modelo": str(corpo.get("model")), "inicio": dt.datetime.now(FUSO).isoformat(timespec="seconds")}
+    dado, falha = {}, {"estado": "falhou"}
+    try:
+        dado = _responder(chave, pedido_sem_cpf(corpo), abre, tempo)
+        falha = {}
+        return dado
+    except ErroDoModelo as erro:
+        falha["erro"] = para_o_log(erro)[:300]
+        raise
+    finally:
+        uso = dado.get("usage") or {}
+        rodada.anotar_gasto_da_chave(custo_em_dolar(dado, corpo["model"])[2] if dado else 0.0, "classificação das decisões", {**chamada, "uso": {
+            nome: int(uso.get(campo) or 0) for nome, campo in (("entrada", "input_tokens"), ("saida", "output_tokens"), ("cache_lidos", "cache_read_input_tokens"),
+                                                              ("cache_escritos", "cache_creation_input_tokens"))}, **falha})
+
+
+def _responder(chave: str, corpo: Mapping, abre: Callable, tempo: float) -> dict:
+    """O erro traz o status e o tipo, nunca o cabeçalho com a chave."""
     if not chave:
         raise ErroDoModelo("a chave veio vazia", definitivo=True)
     requisicao = urllib.request.Request(URL, data=json.dumps(corpo, ensure_ascii=False).encode("utf-8"), method="POST",
@@ -174,6 +199,13 @@ def chama(chave: str, corpo: Mapping, abre: Callable = urllib.request.urlopen, t
     return dado
 
 
+def custo_em_dolar(dado: Mapping, modelo: str) -> tuple[int, int, float]:
+    """Tokens de entrada, tokens de saída e o custo de uma resposta."""
+    uso = dado.get("usage") or {}
+    partes = [int(uso.get(c) or 0) for c in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")]
+    return sum(partes[:3]), partes[3], sum(n * preco for n, preco in zip(partes, PRECOS[modelo], strict=True)) / 1e6
+
+
 def le_resposta(dado: Mapping, modelo: str) -> Resposta:
     """O JSON que o modelo escreveu, no bloco de texto da resposta. Fora do esquema, ErroDoModelo."""
     textos = [b.get("text", "") for b in dado.get("content", []) if isinstance(b, dict) and b.get("type") == "text"]
@@ -183,10 +215,7 @@ def le_resposta(dado: Mapping, modelo: str) -> Resposta:
         raise ErroDoModelo("a resposta do modelo não é JSON") from None
     if not (isinstance(r, dict) and all(isinstance(r.get(c), str) for c in ("grupo", "causa_id", "trecho"))):
         raise ErroDoModelo("a resposta do modelo não tem grupo, causa_id e trecho")
-    uso = dado.get("usage") or {}
-    partes = [int(uso.get(c) or 0) for c in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")]
-    custo = sum(n * preco for n, preco in zip(partes, PRECOS[modelo], strict=True)) / 1e6
-    return Resposta(r["grupo"], r["causa_id"], r["trecho"], sum(partes[:3]), partes[3], custo)
+    return Resposta(r["grupo"], r["causa_id"], r["trecho"], *custo_em_dolar(dado, modelo))
 
 
 def classifica_texto(chave: str, texto: str, modelo: str, abre: Callable = urllib.request.urlopen, dorme: Callable = time.sleep) -> Resposta:
@@ -280,7 +309,8 @@ def precisa_do_modelo(linha: Mapping) -> bool:
 
 
 def classifica(linhas: Iterable[Mapping], chave: str, teto: int, abre: Callable = urllib.request.urlopen,
-               dorme: Callable = time.sleep, modo: str = "regra_e_par", ao_responder: Callable[[str, Resposta], None] | None = None) -> dict:
+               dorme: Callable = time.sleep, modo: str = "regra_e_par", ao_responder: Callable[[str, Resposta], None] | None = None,
+               guarda: Any = None) -> dict:
     """Classifica as linhas novas conforme o modo. Em "desligada", toda linha fica aguardando classificação. Em "regra", a que a regra já
     classificou fica como está e as outras ficam aguardando, sem chamada. Em "regra_e_par", as outras vão aos dois modelos até o teto de
     decisões (duas chamadas por decisão). A que os dois rotulam diferente fica sem classe, e a que passa do teto, a que falha e a que não
@@ -319,8 +349,18 @@ def classifica(linhas: Iterable[Mapping], chave: str, teto: int, abre: Callable 
         respostas: list[Resposta] = []
         try:
             for modelo in PAR:
-                chamadas += 1
-                r = classifica_texto(chave, texto_da_decisao(linha), modelo, abre, dorme)
+                texto, novas = texto_sem_cpf(texto_da_decisao(linha)), []
+                nome = respostas_guardadas.chave_da_pergunta("decisao_do_tribunal", "", texto, versao=respostas_guardadas.versao_da_pergunta(SISTEMA, modelo, ESFORCO))
+
+                def perguntar(_, nome=nome, texto=texto, modelo=modelo, novas=novas):
+                    nonlocal chamadas
+                    chamadas += 1
+                    novas.append(r := classifica_texto(chave, texto, modelo, abre, dorme))
+                    # a resposta vale para todas as prefeituras e não vence: só fica a que passa na conferência, com o trecho palavra por palavra na decisão. O grupo sem causa não cita trecho
+                    citado = r.trecho.strip() if r.grupo in GRUPOS_COM_CAUSA else ""
+                    return {nome: respostas_guardadas.Resposta({"grupo": r.grupo, "causa_id": r.causa_id, "trecho": citado}, not aplica(linha, r)[1], texto_da_decisao(linha))}
+                dita = respostas_guardadas.perguntar_uma_vez("decisao_do_tribunal", [nome], perguntar, guarda)[nome][0]
+                r = novas[0] if novas else Resposta(dita["grupo"], dita["causa_id"], dita["trecho"], 0, 0)
                 respostas.append(r)
                 entrada += r.tokens_de_entrada
                 saida_tokens += r.tokens_de_saida

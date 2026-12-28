@@ -1,9 +1,221 @@
-/* As páginas de uma compra (contato/tela_da_compra.py, tela_do_documento.py e tela_dos_precos.py). Sem este arquivo tudo continua funcionando pelos endereços: ele abre no
+/* As páginas de uma compra (contato/tela_da_compra.py, tela_do_documento.py, tela_dos_precos.py, tela_das_liberacoes.py e tela_do_publicar.py). Sem este arquivo tudo continua funcionando pelos endereços: ele abre no
    lugar o que o servidor abriria noutra página, mostra a escrita acontecendo e guarda a altura da página de onde a pessoa veio. */
 (function () {
   'use strict';
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var todos = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var trocaSozinha = window.trocaSozinha || function (troca) { troca(); };      // do tela.js: a troca que ninguém pediu espera o clique da pessoa
+
+  // ---- as perguntas que mexem no preço chegam de 12 a 18 segundos depois de o pedido abrir. A página pergunta a cada 3, por até 1 minuto, e depois para. Ninguém espera por elas
+  var perguntaAteChegar = function (f, acao, cada, chegaram) {
+    var ate = Date.now() + 60000, daVez = null, vai = function () {
+      if (Date.now() >= ate) { return; }
+      var pede = new URLSearchParams(), corta = daVez = new AbortController(); pede.set('acao', acao);
+      ['token', 'processo'].forEach(function (n) { pede.set(n, f.elements[n].value); });
+      var deNovo = function () { if (Date.now() < ate) { setTimeout(vai, cada); } else { chegaram(''); } };
+      setTimeout(function () { corta.abort(); }, 10000);
+      fetch(f.action, { method: 'POST', body: pede, credentials: 'same-origin', signal: corta.signal }).then(function (r) {
+        if (r.status === 202) { deNovo(); return null; }
+        return (r.ok ? r.text() : Promise.resolve('')).then(chegaram);
+      }).catch(deNovo);
+    };
+    // quem envia ou sai da página encerra a procura. Cortada pela troca de página, ela virava erro no Safari
+    var para = function () { ate = 0; if (daVez) { daVez.abort(); } };
+    document.addEventListener('submit', function (e) { if (!e.defaultPrevented) { para(); } }); window.addEventListener('pagehide', para);
+    setTimeout(vai, 1000);
+  };
+  // o que chega depois não mexe no que a pessoa está usando: a parte onde está o mouse ou o cursor, ou a primeira à vista, fica no mesmo lugar da janela
+  var rato = null;
+  document.addEventListener('pointermove', function (e) { rato = e.pointerType === 'mouse' ? e.target : null; }, { passive: true });
+  var parado = function (f, muda) {
+    var parte = function (el) { var p = el && el.closest ? el.closest('[data-assunto],.acoes,section') : null; return p && !p.contains(f) ? p : null; };
+    var vista = function (el) { var r = el && el.getBoundingClientRect(); return r && r.bottom > 0 && r.top < innerHeight; };
+    var usa = [parte(rato), parte(document.activeElement)].concat(todos('[data-assunto],.acoes', f)).filter(vista)[0];
+    if (!usa) { muda(); return; }
+    var nome = usa.getAttribute('data-assunto'), onde = function () { return (nome ? $('[data-assunto="' + nome + '"]', f) : usa).getBoundingClientRect().top; }, antes = onde();
+    var acerta = function () { window.scrollBy({ top: onde() - antes, behavior: 'instant' }); };
+    muda(); acerta(); requestAnimationFrame(acerta);      // o interface.js veste os campos novos logo depois, e eles ainda mudam uns pontos
+  };
+  // quem escreve o número da outra linha, ou o código da outra dotação, já escolheu a opção "outra". Sem isto, o que ela escreveu se perdia calado, e valia a sugestão
+  document.addEventListener('input', function (e) {
+    var de = /^(plano|dotacao)_outra$/.exec(e.target.name || '');
+    if (de && e.target.value.trim()) { $('input[name="' + de[1] + '"][value="outra"]', e.target.form).checked = true; }
+  });
+  // mexer é escrever, escolher ou clicar num campo, mesmo na opção que já estava marcada, que não avisa a página. O que a pessoa mexeu, ou o campo em que ela está, nenhuma resposta do sistema troca
+  var aoMexer = function (f, faz) {
+    ['input', 'change', 'click'].forEach(function (quando) {
+      f.addEventListener(quando, function (e) { if (quando !== 'click' || e.target.closest('input,select,textarea,label')) { faz(e.target); } });
+    });
+  };
+  var usando = function (parte) { return parte.contains(document.activeElement); };
+  // a linha do plano de quem confirmou antes de ela chegar entra sozinha na página da compra, já marcada, com o aviso. A escolha que a pessoa já fez ali não muda
+  var daLinha = $('form[data-linha-da-compra]');
+  if (daLinha) {
+    var tocou = false;
+    aoMexer(daLinha, function () { tocou = true; });
+    perguntaAteChegar(daLinha, 'linha', 2000, function (html) {
+      var caixa = document.createElement('div'), dita = $('[data-estado]', daLinha); caixa.innerHTML = html;
+      var nova = $('[data-assunto]', caixa), como = $('[data-estado]', caixa);
+      tocou = tocou || usando($('[data-assunto]', daLinha));
+      if (tocou || !nova) { dita.textContent = tocou ? 'Confirme a linha que você escolheu.' : 'Escolha você a linha do plano.'; return; }
+      parado(daLinha, function () { $('[data-assunto]', daLinha).replaceWith(nova); dita.replaceWith(como); });
+      if (como.getAttribute('data-estado') === 'chegou' && window.UI) { UI.aviso('O sistema preencheu a linha do plano anual.', { link: ['Conferir', '#linha-do-plano'] }); }
+    });
+  }
+  // quem confirmou o pedido antes de elas chegarem encontra as perguntas na página da compra, embaixo do que completa o pedido. A frase troca no mesmo lugar, e a página só muda no clique
+  var depois = $('form[data-medidas-da-compra]');
+  if (depois) {
+    perguntaAteChegar(depois, 'medidas', 3000, function (html) {
+      var frase = $('[data-estado]', depois), abre = document.createElement('button');
+      frase.textContent = html ? 'Falta responder o que muda o preço. ' : '';
+      if (!html) { return; }
+      abre.type = 'button'; abre.className = 'abre'; abre.textContent = 'Ver as perguntas';
+      abre.addEventListener('click', function () { frase.insertAdjacentHTML('beforebegin', html); frase.outerHTML = '<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="precos">Guardar as respostas</button></div>'; $('input[type="text"]', depois).focus(); });
+      frase.appendChild(abre);
+    });
+  }
+
+  // o aviso de pedido aberto sai do canto da janela, onde cobria um campo, e fica no lugar dele, no alto da página
+  var lugarDoAviso = $('[data-lugar-do-aviso]');
+  if (lugarDoAviso) { document.addEventListener('DOMContentLoaded', function () { var casa = $('.ui-avisos'); if (casa) { lugarDoAviso.appendChild(casa); } }); }
+
+  // ---- complete o pedido: a soma dos tamanhos ao vivo, e a linha do plano e a dotação que o modelo escolhe sem travar a página
+  var completar = $('form[data-completar]');
+  if (completar) {
+    var valor = function (t) { return parseFloat(String(t).replace(/\./g, '').replace(',', '.')) || 0; };
+    var somar = function () {
+      todos('[data-total]', completar).forEach(function (f) {
+        var soma = todos('[data-parte]', f).reduce(function (s, i) { return s + valor(i.value); }, 0), total = valor(f.getAttribute('data-total'));
+        $('[data-soma]', f).textContent = soma === total ? 'O total fecha com o pedido: ' + f.getAttribute('data-total') + '.'
+          : soma === 0 ? 'Sem quantidades, o item segue sem divisão.' : 'A soma deu ' + String(soma).replace('.', ',') + ', e o pedido é de ' + f.getAttribute('data-total') + '.';
+      });
+    };
+    completar.addEventListener('input', somar); somar();
+    todos('[data-enderecos]', completar).forEach(function (b) { b.hidden = false; });      // sem JavaScript os botões não fazem nada, e ficam escondidos
+    completar.addEventListener('click', function (e) {
+      var outro = e.target.closest('[data-endereco]'), campo = completar.elements.endereco;
+      if (outro) { var antes = campo.value; campo.value = outro.textContent; outro.textContent = antes; campo.focus(); }      // troca os dois, e o de antes continua à mão
+    });
+    var estado = $('[data-estado]', completar), frase = document.createElement('span');
+    estado.textContent = ''; estado.appendChild(frase);
+    var diz = function (texto) { frase.textContent = texto; };
+    // as perguntas que mexem no preço entram no fim da página só quando esse fim está fora da janela. Com ele à vista, a frase do pé avisa, e a pessoa abre quando quiser
+    if (completar.hasAttribute('data-medidas')) {
+      var chegou = '', aviso = document.createElement('span');
+      estado.appendChild(aviso);
+      var entra = function () { estado.insertAdjacentHTML('beforebegin', chegou); chegou = ''; aviso.textContent = ''; };
+      var cabe = function () { if (chegou && estado.getBoundingClientRect().top > innerHeight) { entra(); } };
+      ['scroll', 'resize'].forEach(function (quando) { window.addEventListener(quando, cabe, { passive: true }); });
+      var avisa = function () {
+        var caixa = document.createElement('div'), abre = document.createElement('button'); caixa.innerHTML = chegou;
+        var uma = todos('input', caixa).length === 1;
+        abre.type = 'button'; abre.className = 'abre'; abre.textContent = uma ? 'Ver a pergunta' : 'Ver as perguntas';
+        abre.addEventListener('click', function () { entra(); $('[data-assunto="preco"] input', completar).focus(); });
+        aviso.textContent = uma ? ' Uma pergunta muda o preço. ' : ' Algumas perguntas mudam o preço. '; aviso.appendChild(abre);
+      };
+      perguntaAteChegar(completar, 'medidas', 3000, function (html) { chegou = html; cabe(); if (chegou) { avisa(); } });
+    }
+    // a página recusada e o rascunho voltam com o que a pessoa escreveu, e isso já é dela. O que o pacote de interface devolveu antes deste arquivo ligar também: o campo está diferente do que veio do servidor
+    var mexeu = {}, dela = function (el) { var f = el.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } };
+    ((completar.getAttribute('data-mexeu') || '') + (completar.hasAttribute('data-recusada') ? ' entrega variacao preco' : '')).split(' ').forEach(function (nome) { mexeu[nome] = 1; });
+    var campos = function (r) { return todos('input,select,textarea', r).filter(function (c) { return c.name && c.closest('[data-assunto]'); }); };
+    var mudou = function (c) {
+      if (c.type === 'radio' || c.type === 'checkbox') { return c.checked !== c.defaultChecked; }
+      if (c.options) { return c.selectedIndex !== Math.max(0, todos('option', c).findIndex(function (o) { return o.defaultSelected; })); }
+      return c.type !== 'hidden' && c.value !== c.defaultValue;
+    };
+    var devolvidos = campos(completar).filter(mudou); devolvidos.forEach(dela);
+    // o envio que caiu volta pelo pacote, que liga depois deste arquivo e avisa cada campo mexido (aoMexer). Com o rascunho na página, a frase é uma só: a do servidor, que sabe se a confirmação entrou
+    document.addEventListener('ui:pronto', function () {
+      var doPacote = completar.previousElementSibling;
+      if (doPacote && doPacote.classList.contains('ui-faixa') && $('[data-rascunho]')) { doPacote.remove(); }
+    });
+
+    // ---- o rascunho: o que a pessoa escreveu vai para o banco 2 segundos depois de ela parar, a cada 10 segundos se ela não para, e ao sair da página, só com as partes em que ela mexeu. Entre uma gravação e outra há pelo menos 10
+    // segundos, e por isso são no máximo 6 por minuto. A cópia da aba cobre a página que recarrega antes de a última gravação chegar ao banco, e leva o número da pessoa: outra não a recebe
+    var COPIA = 'completar:' + completar.getAttribute('data-de-quem') + ':' + completar.elements.processo.value, PAUSA = 2000, ENTRE = 10000;
+    var visto = completar.elements.visto;      // não vem nos segundos da publicação em que a função do banco ainda é a de antes
+    var escrito = function () {
+      var s = new URLSearchParams();
+      campos(completar).forEach(function (c) {
+        if (mexeu[c.closest('[data-assunto]').getAttribute('data-assunto')] && (c.type !== 'radio' || c.checked)) { s.set(c.name, c.type === 'checkbox' && !c.checked ? '0' : c.value); }
+      });
+      return s.toString();
+    };
+    // o que já chegou diferente do que veio do servidor (o navegador devolve o texto ao recarregar) é mais novo do que o rascunho do banco, e vai para lá como se a pessoa tivesse acabado de escrever
+    var guardado = devolvidos.length ? null : escrito(), marcado = null, ultima = 0, indo = false, enviou = false, semGravar = 0;      // semGravar é a hora da primeira mudança que ainda não foi para o banco
+    try {
+      var copia = JSON.parse(sessionStorage.getItem(COPIA)); sessionStorage.removeItem(COPIA);
+      if (copia && Date.now() - copia.quando < 60000 && copia.escrito !== guardado) {
+        new URLSearchParams(copia.escrito).forEach(function (v, nome) {
+          campos(completar).filter(function (c) { return c.name === nome; }).forEach(function (c) {
+            if (c.type === 'radio') { c.checked = c.value === v; } else if (c.type === 'checkbox') { c.checked = v === '1'; } else { c.value = v; }
+            dela(c);
+          });
+        });
+        guardado = null; somar();
+        if (visto && copia.visto) { visto.value = copia.visto; }      // o que ela escreveu é de antes desta página, e a confirmação da colega ainda não foi vista
+      }
+    } catch (erro) { /* o navegador não deixa guardar nada na aba, e fica o rascunho do banco */ }
+    var guarda = function (saindo) {
+      clearTimeout(marcado); marcado = null; semGravar = 0;
+      var agora = escrito();
+      if (enviou || agora === guardado) { return; }
+      if (saindo === true) { try { sessionStorage.setItem(COPIA, JSON.stringify({ escrito: agora, quando: Date.now(), visto: visto ? visto.value : '' })); } catch (erro) { /* idem */ } } else if (indo) { marca(); return; }
+      var pede = new URLSearchParams(agora); pede.set('acao', 'rascunho');
+      ['token', 'processo'].forEach(function (n) { pede.set(n, completar.elements[n].value); });
+      ultima = Date.now(); indo = true; guardado = agora;
+      fetch(completar.action, { method: 'POST', body: pede, credentials: 'same-origin', keepalive: true, headers: { 'x-requested-with': 'interface' } }).then(function (r) {
+        // a sessão acabou: o aviso é o de toda página, que guarda o texto na aba e leva à entrada
+        if (r.status === 401 && window.UI) { guardado = null; window.UI.carrega(document.createElement('div'), completar.action); return true; }
+        return r.ok && !r.redirected;      // quem é levado a outra página não teve o texto gravado
+      }, function () { return false; }).then(function (foi) { indo = false; if (!foi) { guardado = null; marca(); } });
+    };
+    var marca = function () {
+      var agora = Date.now(); semGravar = semGravar || agora;
+      clearTimeout(marcado); marcado = setTimeout(guarda, Math.max(Math.min(PAUSA, semGravar + ENTRE - agora), ultima + ENTRE - agora));
+    };
+    if (guardado === null) { marca(); }
+    aoMexer(completar, function (el) { dela(el); marca(); });
+    completar.addEventListener('submit', function (e) { setTimeout(function () { if (!e.defaultPrevented) { enviou = true; clearTimeout(marcado); } }, 0); });
+    window.addEventListener('pageshow', function (e) { if (e.persisted) { enviou = false; } });
+    window.addEventListener('pagehide', function () { guarda(true); });
+    document.addEventListener('visibilitychange', function () { if (document.hidden && Date.now() - ultima >= ENTRE) { guarda(); } });      // o celular pode fechar a página escondida sem avisar
+
+    if (completar.hasAttribute('data-perguntar')) {
+      var nomes = { motivo: 'o motivo', plano: 'a linha do plano', dotacao: 'a dotação' };
+      diz(mexeu.motivo ? 'O sistema ainda está comparando o pedido com o plano anual. Você já pode confirmar.'
+        : 'O sistema está escrevendo o motivo e comparando o pedido com o plano anual e com as dotações. Você já pode confirmar.');
+      // quem confirma antes da resposta segue na hora. A linha do plano, que ainda não chegou, fica sem confirmar, e entra sozinha na página da compra
+      var lendo = /plano/.test(completar.getAttribute('data-perguntar'));
+      completar.addEventListener('submit', function () {
+        var fica = $('[name="plano_depois"]', completar);
+        if (fica) { fica.remove(); }
+        if (lendo && !mexeu.plano) { completar.insertAdjacentHTML('beforeend', '<input type="hidden" name="plano_depois" value="1">'); }
+      }, true);
+      // quem sai da página larga a resposta, e o servidor termina e grava a linha do mesmo jeito. O pedido novo tem 0,3 segundo para sair do navegador antes disso
+      var sai = new AbortController(), desde = Date.now(), larga = function () { sai.abort(); };
+      completar.addEventListener('submit', function (e) { if (!e.defaultPrevented) { setTimeout(larga, Math.max(0, desde + 300 - Date.now())); } });
+      window.addEventListener('pagehide', larga);
+      var envio = new URLSearchParams(); envio.set('acao', 'modelo');
+      ['token', 'processo'].forEach(function (n) { envio.set(n, completar.elements[n].value); });
+      fetch(completar.action, { method: 'POST', body: envio, credentials: 'same-origin', signal: sai.signal })
+        .then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
+        var caixa = document.createElement('div'); caixa.innerHTML = html;
+        parado(completar, function () {
+          var trocou = [];
+          todos('[data-assunto]', caixa).forEach(function (novo) {
+            var nome = novo.getAttribute('data-assunto'), velho = $('[data-assunto="' + nome + '"]', completar);
+            if (velho && !mexeu[nome] && !usando(velho)) {
+              // o campo do dia é o mesmo de antes com o valor novo, porque é nele que a tela.js põe as barras
+              todos('input[data-dia]', novo).forEach(function (dia) { var de = document.getElementById(dia.id); de.value = dia.value; dia.replaceWith(de); });
+              velho.replaceWith(novo); trocou.push(nomes[nome]); }
+          });
+          diz(trocou.length === 3 ? 'O motivo, a linha do plano e a dotação estão prontos para você conferir.' : trocou.length ? 'Pronto para você conferir: ' + trocou.join(', ').replace(/, ([^,]*)$/, ' e $1') + '.' : '');
+        });
+      }).catch(function () { diz(''); }).then(function () { lendo = false; });
+    }
+  }
 
   // ---- abrir e fechar no lugar: corrigir uma parte, devolver com o motivo, preencher o responsável e o prazo
   function mostra(id, abre) {
@@ -152,6 +364,7 @@
   }
   function ligaArquivo(caixa) {
     var campo = $('input[type=file]', caixa);
+    if (caixa.vazio) return;      // a caixa que ficou na página quando o resto trocou em volta dela já está ligada
     caixa.vazio = $('[data-nome]', caixa).textContent;
     campo.addEventListener('change', function () { escolheu(caixa); });
     $('[data-tira-arquivo]', caixa).addEventListener('click', function () {
@@ -219,13 +432,56 @@
     item.lastElementChild.replaceWith(novo.lastElementChild);
     chegou(item.lastElementChild);
   }
-  function escreve(lugar) {
-    return todos('textarea, input:not([type=hidden])', lugar).some(function (c) { return c.type === 'file' ? c.files.length > 0 : c.value !== c.defaultValue; });
+  var CAMPOS = 'textarea, select[name], input:not([type=hidden])';
+  function mudou(c) {
+    if (c.type === 'file') return c.files.length > 0;
+    if (c.tagName !== 'SELECT') return c.value !== c.defaultValue;
+    var veio = todos('option[selected]', c).pop() || c.options[0];
+    return !!veio && c.value !== veio.value;
+  }
+  function escreve(lugar) { return todos(CAMPOS, lugar).some(mudou); }
+  // o que chegou entra em volta do que ela escreve. A caixa do campo com texto dela, ou com o cursor, não sai da página: ficam o cursor, o acento pela metade e o arquivo escolhido.
+  // O par de cada campo se acha pelo id. Se o que ela escreveu não tem lugar no que chegou, nada troca até ela gravar, e a volta é falsa
+  function entraEmVolta(velho, novo) {
+    var fica = new Map(), caixas = [], cabe = true;
+    function parDe(c) { return c.id && $('[id="' + c.id + '"]', novo); }
+    function caixaDe(c, raiz) { while (c.parentNode !== raiz && !c.parentNode.matches('form, .pedir-dentro')) c = c.parentNode; return c; }
+    todos(CAMPOS, velho).forEach(function (c) {
+      var par = parDe(c), dela = mudou(c), caminho = [];
+      if (!dela && c !== document.activeElement) return;
+      var a = caixaDe(c, velho), b = par && caixaDe(par, novo), caixa = a;
+      for (; b && a !== velho && b !== novo && a.tagName === b.tagName; a = a.parentNode, b = b.parentNode) caminho.push([b, a]);
+      if (a !== velho || b !== novo) { if (dela) cabe = false; return; }
+      caminho.forEach(function (p) { fica.set(p[0], p[1]); });
+      caixas.push(caixa);
+    });
+    if (!cabe) return false;
+    if (!caixas.length) { velho.replaceWith(novo); return true; }
+    caixas.forEach(function (caixa) {
+      todos('textarea, input:not([type=hidden]):not([type=file])', caixa).forEach(function (c) {
+        var par = parDe(c), dela = mudou(c), dizia = c.value, de = c.selectionStart, ate = c.selectionEnd;
+        if (!par) return;
+        c.defaultValue = par.defaultValue;
+        if (!dela && c.value !== par.value) c.value = par.value;
+        if (c.value !== dizia && c === document.activeElement) c.setSelectionRange(de, ate);
+      });
+    });
+    (function troca(a, b) {
+      var chegam = Array.from(b.childNodes), ficam = chegam.map(function (n) { return fica.get(n); });
+      Array.from(a.childNodes).forEach(function (n) { if (ficam.indexOf(n) < 0) n.remove(); });
+      var antesDe = a.firstChild;
+      chegam.forEach(function (n, i) {
+        if (!ficam[i]) { a.insertBefore(n, antesDe); return; }
+        if (caixas.indexOf(ficam[i]) < 0) troca(ficam[i], n);
+        antesDe = ficam[i].nextSibling;
+      });
+    })(velho, novo);
+    return true;
   }
   // o item que ela abriu antes da hora guarda a frase da espera até o que há dentro chegar, e aí troca de uma vez só
   function trocaODentro(item, lugar) {
     var url = lugar.getAttribute('data-dentro');
-    function poe() { item.lastElementChild.replaceWith(lugar); chegou(lugar); }
+    function poe() { if (entraEmVolta(item.lastElementChild, lugar)) chegou(item.lastElementChild); }      // ela pode ter começado a escrever enquanto a resposta vinha
     if (!url) { poe(); return; }      // com o último preço, o que há dentro já vem na mesma resposta
     fetch(url, { credentials: 'same-origin' }).then(function (r) {
       if (!r.ok || r.redirected) throw new Error('resposta ' + r.status);
@@ -234,7 +490,12 @@
       lugar.innerHTML = html;
       lugar.removeAttribute('data-dentro');
       semSairDoLugar(poe);
-    }).catch(function () { semSairDoLugar(poe); chegaODentro(item); });      // a sessão que venceu e a rede que caiu ficam com o aviso de toda página
+    }).catch(function () {
+      var foco = document.activeElement;
+      if (escreve(item) || item.contains(foco) && foco.matches(CAMPOS)) return;      // a resposta caiu com ela escrevendo: o que há dentro fica até ela gravar
+      semSairDoLugar(poe);
+      chegaODentro(item);      // a sessão que venceu e a rede que caiu ficam com o aviso de toda página
+    });
   }
   function oQueDiz(parte, dizia) { return todos('a, button', parte).filter(function (b) { return b.textContent.trim() === dizia; })[0]; }
   function trocaAParte(nome, html) {
@@ -266,6 +527,7 @@
     muda();
     if (!guia.isConnected) guia = oQueDiz(parte, dizia) || (antes = antesDaParte, parte);
     volta();
+    Promise.resolve().then(function () { Promise.resolve().then(volta); });
     requestAnimationFrame(volta);      // o que chegou ainda monta as tabelas e os campos dele, e a janela só é pintada depois disto
     return true;
   }
@@ -323,11 +585,49 @@
     if (!jaFoi) preparaOsPrecos(endereco, function () {}, function (tudo) { try { if (tudo) sessionStorage.setItem(endereco, 'prontos'); } catch (e) { return; } });
   }
 
+  // ---- o registro de uma liberação: o botão diz o que vai ser gravado, e fica apagado, com o motivo ao lado, enquanto falta o que aquela resposta precisa
+  todos('form[data-liberar]').forEach(function (forma) {
+    var botao = $('button[type=submit]', forma), diz = $('[data-o-que-falta]', forma), caixa = $('[data-caixa-do-texto]', forma);
+    var valor = function (nome) { var c = forma.elements[nome]; return c ? (c.type === 'file' ? c.files.length : c.value.trim()) : ''; };
+    var de = { numero: 'numero', texto: 'texto_da_liberacao', arquivo: 'arquivo' };
+    function olha() {
+      var r = $('input[name=resposta]:checked', forma), pede = r.getAttribute('data-pede'), rotulo = r.getAttribute('data-rotulo');
+      var falta = (pede && !pede.split('|').some(function (p) { return valor(de[p]); })) || !valor('dia');
+      // o texto só é escrito quando muda: trocar o que está dentro do botão enquanto o mouse aperta faz o Safari perder o clique, e esta conta roda também na saída do campo
+      if (botao.textContent !== r.getAttribute('data-botao')) botao.textContent = r.getAttribute('data-botao');
+      botao.disabled = !!falta;
+      diz.textContent = falta ? (valor('dia') ? r.getAttribute('data-dica') : 'Escreva o dia.') : '';
+      caixa.hidden = !rotulo;
+      if (rotulo) $('label', caixa).textContent = rotulo;
+    }
+    forma.addEventListener('input', olha);
+    forma.addEventListener('change', olha);
+    forma.addEventListener('click', function (e) { if (e.target.closest('[data-tira-arquivo]')) setTimeout(olha, 0); });
+    olha();
+  });
+  // ---- os números do fim: o botão acende quando todos estão escritos e alguma coisa mudou
+  todos('form[data-acende]').forEach(function (forma) {
+    var botao = $('button[type=submit]', forma), diz = $('[data-o-que-falta]', forma), campos = todos('input:not([type=hidden])', forma);
+    var agora = function () { return campos.map(function (c) { return c.value.trim(); }).join('|'); }, primeira = agora(), jaGravado = !!$('[data-fecha]', forma);
+    function olha() {
+      var vazio = campos.filter(function (c) { return !c.value.trim(); })[0], igual = jaGravado && agora() === primeira;
+      botao.disabled = !!vazio || igual;
+      diz.textContent = vazio ? vazio.getAttribute('data-falta') || 'Escreva o dia da disputa.' : '';
+    }
+    forma.addEventListener('input', olha);
+    forma.addEventListener('change', olha);
+    forma.addEventListener('reset', function () { setTimeout(olha, 0); });
+    olha();
+  });
+
   // ---- a escrita: o relógio anda sozinho, e a página pergunta o que mudou de 2 em 2 segundos
   var painel = $('[data-escrita]');
   if (!painel) return;
   var segundos = Number(painel.getAttribute('data-segundos')) || 0, desde = Date.now() - segundos * 1000, ultima = Number(painel.getAttribute('data-ultima')) || 0;
-  var relogio = $('[data-relogio]', painel), conta = $('[data-conta]', painel), progresso = $('progress', painel), falhas = 0;
+  var relogio = $('[data-relogio]', painel), conta = $('[data-conta]', painel), progresso = $('progress', painel), demorando = $('[data-demora]', painel), falhas = 0;
+  // Depois de 60 segundos sem parte nova a página diz que está demorando, mesmo que o servidor ainda não tenha percebido ou nem responda. Sem parte pronta, conta do começo da escrita.
+  var prontas = progresso.value, parteEm = prontas ? Date.now() : desde, noServidor = !!demorando && !demorando.hidden, noTeto = !!painel.querySelector('[data-teto]:not([hidden])');
+  function confereDemora() { if (demorando) demorando.hidden = noTeto || !(noServidor || Date.now() - parteEm > 60000); }
   function anda() {
     var s = Math.max(0, Math.floor((Date.now() - desde) / 1000));
     relogio.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
@@ -352,13 +652,20 @@
       desde = Date.now() - d.segundos * 1000;       // o relógio é o do servidor
       ultima = Math.max(ultima, d.ultima);
       conta.textContent = d.todas ? d.prontas + ' de ' + d.todas + ' partes prontas.' : 'Separando as partes.';
+      if (d.prontas !== prontas) { prontas = d.prontas; parteEm = Date.now(); }
+      noServidor = d.demora;
+      noTeto = d.teto;
+      confereDemora();
+      painel.querySelectorAll('[data-teto]').forEach(function (e) { e.hidden = !d.teto; });
+      painel.querySelectorAll('[data-sem-teto]').forEach(function (e) { e.hidden = d.teto; });
       progresso.max = Math.max(1, d.todas);
       progresso.value = d.prontas;
       // a lista das partes acabou de chegar, ou a escrita terminou: a página abre de novo, inteira, com os botões da hora
-      if (d.terminou || !d.partes.every(poe)) return location.reload();
+      if (d.terminou || !d.partes.every(poe)) return trocaSozinha(function () { location.reload(); });
       setTimeout(pergunta, 2000);
     }).catch(function () {
       falhas += 1;                                    // sem internet, ou o sistema voltando: a escrita segue no servidor, e a página só pergunta mais devagar
+      confereDemora();
       setTimeout(pergunta, Math.min(15000, 2000 * falhas));
     });
   }

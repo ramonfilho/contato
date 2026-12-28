@@ -37,10 +37,19 @@ def sem_rede_para_a_ptax(monkeypatch):
     """Nenhum teste consulta o Banco Central: a consulta falha, e o relatório usa o dólar de reserva (R$ 5,40) até o teste dar a sua."""
     from contato import cotacao_dolar
 
-    def falha(_dia):
+    def falha(_de, _ate):
         raise OSError("sem rede nos testes")
 
-    monkeypatch.setattr(cotacao_dolar, "buscar_ptax", falha)
+    monkeypatch.setattr(cotacao_dolar, "buscar_periodo", falha)
+
+
+@pytest.fixture(autouse=True)
+def custo_de_ia_de_um_teste_so():
+    """O custo que um teste anotou não vai ao banco no pedido de outro (carga_mapa/rodada.py)."""
+    from carga_mapa import rodada
+    rodada._chamadas.clear()
+    yield
+    rodada._chamadas.clear()
 
 
 @pytest.fixture(autouse=True)

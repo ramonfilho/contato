@@ -218,7 +218,7 @@ def test_os_papeis_da_carga_e_o_papel_do_github_levam_o_teto():
     # e o da entrega do edital de outro órgão ao redator (compras_edital_de_fora.tf, 23/12/2026)
     # e o da função que repassa o pedido ao diário do TCE-MG por São Paulo (compras_diario_de_minas.tf, 23/12/2026, Decisão 174)
     # e o da conferência diária dos programas agendados (confere_agendados.tf, 24/12/2026, Decisão 231)
-    assert papeis == 21
+    assert papeis == 22          # 27/12/2026: o do redator
     principal = (VINCULO / "main.tf").read_text(encoding="utf-8")
     assert 'permissions_boundary = aws_iam_policy.teto["publicacao"].arn' in principal
     assert 'permissions_boundary = aws_iam_policy.teto["agentes"].arn' in (VINCULO / "teto.tf").read_text(encoding="utf-8")
@@ -285,3 +285,40 @@ def test_a_publicacao_chama_as_funcoes_do_banco_do_piloto_e_cria_o_endereco_da_t
     # Fora do projeto o teto continua negando a chamada, a permissão e a mudança do endereço.
     for acao in ("lambda:InvokeFunction", "lambda:AddPermission", "lambda:UpdateFunctionUrlConfig"):
         assert negada_sem_condicao(documento, acao, funcao + "outra-funcao"), acao
+
+
+def test_a_publicacao_espera_a_permissao_nova_valer_antes_de_trocar_qualquer_funcao(tmp_path):
+    """28/12/2026: o limite de cópias da função do banco do piloto. A permissão entra no passo do vínculo e é usada no apply da carga, na mesma publicação. Entre os dois, a
+    publicação pergunta se a permissão já vale, e sem ela para antes de mexer na carga. Nenhum teto muda."""
+    import os
+    import subprocess
+
+    workflow = (RAIZ / ".github" / "workflows" / "publica.yml").read_text(encoding="utf-8")
+    passo = workflow.index("- name: a permissão nova já vale (nenhuma função foi trocada até aqui)")
+    assert workflow.index("- name: apply do vínculo e das permissões") < passo < workflow.index("- name: terraform init (estado no bucket do S3)")
+    programa = workflow[workflow.index("run: |", passo) + 6:workflow.index("- name: terraform init (estado no bucket do S3)")]
+    recuo = re.search(r"\n( +)for ", programa).group(1)
+    programa = programa.replace("\n" + recuo, "\n")
+    (tmp_path / "sleep").write_text("#!/bin/bash\n")
+    for negadas, saida, perguntas in ((0, 0, 1), (4, 0, 5), (99, 1, 36)):
+        (tmp_path / "vezes").write_text("")
+        (tmp_path / "aws").write_text(f"""#!/bin/bash
+echo "$*" >> {tmp_path}/vezes
+if [ "$(wc -l < {tmp_path}/vezes)" -le {negadas} ]; then echo "An error occurred (AccessDeniedException) when calling the PutFunctionConcurrency operation" >&2; exit 254; fi
+echo "An error occurred (ResourceNotFoundException) when calling the PutFunctionConcurrency operation: Function not found" >&2; exit 254
+""")
+        for nome in ("aws", "sleep"):
+            (tmp_path / nome).chmod(0o755)
+        r = subprocess.run(["bash", "-eo", "pipefail", "-c", programa], env={"PATH": f"{tmp_path}:{os.environ['PATH']}", "PREFIXO": "carga-mapa"}, capture_output=True, text=True, timeout=60)
+        feitas = (tmp_path / "vezes").read_text().splitlines()
+        assert (r.returncode, len(feitas)) == (saida, perguntas) and set(feitas) == {
+            "lambda put-function-concurrency --function-name carga-mapa-so-para-perguntar --reserved-concurrent-executions 1"}, (negadas, r.stdout, r.stderr)
+        assert ("::error::" in r.stdout) is (saida == 1)
+    # a função da pergunta não existe na carga, e a política e o teto deixam limitar e tirar o limite só dentro do projeto
+    carga = "".join(arquivo.read_text(encoding="utf-8") for arquivo in (RAIZ / "carga_mapa" / "terraform").glob("*.tf"))
+    assert "so-para-perguntar" not in carga and re.search(r"reserved_concurrent_executions\s*=\s*15", carga)
+    documento, funcao = teto("publicacao"), "arn:aws:lambda:us-east-1:111122223333:function:"
+    for acao in ("lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"):
+        assert f'"{acao}"' in (VINCULO / "main.tf").read_text(encoding="utf-8") and cabe(acao, liberadas(documento))
+        assert not negada_sem_condicao(documento, acao, funcao + "carga-mapa-compras-banco")
+    assert negada_sem_condicao(documento, "lambda:PutFunctionConcurrency", funcao + "de-outro-projeto")

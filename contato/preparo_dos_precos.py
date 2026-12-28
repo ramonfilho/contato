@@ -76,7 +76,7 @@ def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: i
                 # a compra sobre a qual o modelo não respondeu vai sem o nome da resposta, e por isso não se guarda: na próxima pesquisa ela é perguntada. A reserva não é resposta dele
                 return no_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "final": final, **mais, **({"so_as_respostas": True} if caiu else {}), "conferencia": [
                     {**{k: r.get(k) for k in ("id", "veredito", "cabem", "por", "porque", "falta", "a_mais")}, "nota": notas[r["id"]],
-                     "chave": None if r.get("sem_resposta") or r["veredito"] == juiz_dos_precos.RESERVA else chaves[r["id"]][r["id"] in pensadas]}
+                     "chave": None if r.get("sem_resposta") or r["veredito"] == juiz_dos_precos.RESERVA else chaves[r["id"]][r["id"] in pensadas], "pensada": r["id"] in pensadas}
                     for r in conferidas["respostas"]]})
 
             def separar_em_tipos(conferidas: dict[str, Any], quais: list[int], nome: str) -> tuple[bool, float]:

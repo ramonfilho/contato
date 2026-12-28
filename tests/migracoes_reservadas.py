@@ -15,7 +15,7 @@ import pytest
 from contato import db
 
 PASTA_DO_PILOTO = db.PASTA_MIGRACOES.parent / "migracoes_compras"
-RESERVADAS: tuple[int, ...] = (69, 70, 71, 72, 73, 74, 75)  # as dos pacotes de 27/12/2026 que ainda não entraram. As duas dos preços já estão na pasta, e o número delas está só no nome do arquivo
+RESERVADAS: tuple[int, ...] = ()  # nenhum desde 28/12/2026: a pasta vai até a 0074, sem salto. O pacote com número provisório escreve aqui os que faltam antes do dele
 _DE_PRODUCAO = db.listar_migracoes  # guardada antes de qualquer troca, para o teste da recusa usar a de verdade
 
 

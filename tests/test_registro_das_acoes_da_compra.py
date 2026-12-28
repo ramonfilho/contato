@@ -1,9 +1,10 @@
 """O registro de acesso diz o que cada pessoa fez dentro da compra (rascunhos 435 e 436): cada botão da página da compra vira uma frase que se lê sozinha."""
+from contato import baixar_documentos, documento_em_pdf, tela_da_compra, tela_dos_acessos
 from contato import registro_de_acesso as registro
-from contato import tela_da_compra, tela_dos_acessos
 from contato import etapas_da_compra as etapas
 from tests.test_compra_em_andamento import abrir, ate, banco, piloto, quem  # noqa: F401
 from tests.test_tela_da_compra import com_o_exemplo, site  # noqa: F401
+from tests.test_telas_das_liberacoes import liberar_pela_tela
 
 
 def _frases(banco):  # noqa: F811
@@ -35,14 +36,20 @@ def test_cada_botao_da_compra_vira_uma_frase_com_o_documento(banco, site, quem, 
 def test_a_resposta_de_fora_do_setor_diz_de_quem_ela_e(banco, site, quem):  # noqa: F811
     compra = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], compra, "aprovacoes")
-    for por in ("juridico", "autoridade"):
-        assert site.abre("central", "/compra", campos={"processo": str(compra), "acao": "aprovou", "etapa": "aprovacoes", "por": por})["statusCode"] == 303
-    assert [f for _, f in _frases(banco)] == ["Aprovou: Página da compra (parecer do Jurídico)", "Aprovou: Página da compra (autorização da autoridade)"]
+    for por, resposta, falta, papel in (("juridico", "favoravel", {"texto_da_liberacao": ""}, {"texto_da_liberacao": "Pela legalidade."}), ("autoridade", "autorizada", {"dia": ""}, {"numero": "31/2026"})):
+        # pela página da compra ela não entra, porque ali falta o dia e o que veio no papel. Na página certa, sem o parecer ou sem o dia da autorização, também não
+        recusa = site.abre("central", "/compra", campos={"processo": str(compra), "acao": "aprovou", "etapa": "aprovacoes", "por": por})
+        assert recusa["statusCode"] == 400 and "Nada foi gravado" in recusa["body"]
+        assert liberar_pela_tela(site, compra, por, resposta, **falta)["statusCode"] == 400
+        assert liberar_pela_tela(site, compra, por, resposta, **papel)["statusCode"] == 303
+    assert [f for _, f in _frases(banco) if f.startswith("Aprovou")] == ["Aprovou: As três liberações (parecer do Jurídico)", "Aprovou: As três liberações (autorização da autoridade)"]
+    assert banco.execute("SELECT count(*) AS n FROM andamento_da_compra WHERE etapa = 'aprovacoes' AND por <> 'compras' AND (dia IS NULL OR resposta IS NULL)").fetchone()["n"] == 0
 
 
 def test_todo_nome_de_documento_etapa_e_acao_cabe_no_registro_e_vira_texto():
     assert set(registro.DE_FORA_DO_SETOR) == set(tela_da_compra.AS_APROVACOES) and set(registro.PASSOS_DA_COMPRA) == set(tela_da_compra.O_QUE_FOI_FEITO)
-    assert {t.replace("_", "-") for t in etapas.NOMES_DOS_DOCUMENTOS} | set(etapas.ORDEM) == set(registro.DETALHES)
+    de_baixar = {baixar_documentos.TODOS, *documento_em_pdf.NA_ORDEM}
+    assert {t.replace("_", "-") for t in de_baixar | set(etapas.NOMES_DOS_DOCUMENTOS)} | set(etapas.ORDEM) == set(registro.DETALHES)
     assert all(isinstance(nome, str) for nome in registro.DETALHES.values())
     for pagina, acoes in registro.ACOES.items():
         for acao, nome in acoes.items():

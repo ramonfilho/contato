@@ -26,6 +26,7 @@ from contato import tabela_dos_precos as tabela_dos_precos_do_processo
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.busca_de_precos import fora_do_total
+from contato.documento_em_pdf import MAPA
 from contato.fornecedores_na_tela import _cnpj as cnpj_escrito
 from contato.pesquisa_de_precos import cnpj_fecha, mesma_empresa
 from contato.tela_visual import _e, icone
@@ -575,7 +576,7 @@ def resposta(pg: Pagina, item: dict) -> str:
               + _campo_do_dia(f"dia-{n}", "Data da proposta", escrito.get("dia", ""), "Escreva a data da proposta."))
     return (f'<h4 id="resposta-{n}">Anotar a resposta de uma empresa</h4>' + formulario(
         pg, item, "cotou", f'{campos}{_campo_do_arquivo(f"arquivo-{n}")}<button class="br-button primary" type="submit">Anotar a resposta</button>', classe="campos-em-linha",
-        extra=' enctype="multipart/form-data" data-ui-envia'))
+        extra=f' enctype="multipart/form-data" {visual.FICA_NA_PAGINA}'))
 
 
 def pedir(pg: Pagina, item: dict) -> str:
@@ -725,7 +726,8 @@ def fim(base: str, cascata: dict, compra: dict, pesquisa: dict | None, s: dict, 
     provisorios = f' <small class="nota-do-preco">com {quantos(quantos_provisorios, "preço provisório", "preços provisórios")}</small>' if quantos_provisorios else ""
     fora = f' <small class="nota-do-preco">{_e(fora_do_total(pesquisa["itens"]))}</small>' if pesquisa and not procura and any(i["total"] is None for i in pesquisa["itens"]) else ""
     total = f'<p class="valor-da-compra">Valor da compra: <strong>{"procurando os preços" if procura else dinheiro(pesquisa["total"])}</strong>{provisorios}{fora}</p>' if pesquisa else ""
-    return f'<section class="fim-do-documento" id="fim">{total}<div class="acoes-linha">{botoes}{tc.botao_de_voltar(base, compra, de)}</div>{devolver}</section>'
+    mapa = tc.botao_de_baixar(base, compra, MAPA) if pesquisa and not procura else ""  # com preço ainda chegando, o mapa sairia pela metade
+    return f'<section class="fim-do-documento" id="fim">{total}<div class="acoes-linha">{botoes}{mapa}{tc.botao_de_voltar(base, compra, de)}</div>{devolver}</section>'
 
 
 def por_chegar(situacao: dict, pesquisa: dict, confere: bool) -> frozenset[int]:
@@ -782,6 +784,7 @@ def pagina_da_tabela(*, base: str, cascata: dict, compra: dict, pesquisa: dict, 
     numero = compra["processo"]["id"]
     botoes = ('<button class="br-button primary" type="button" data-copia-a-tabela="tabela-do-processo" data-copiado="Tabela copiada. Cole no processo.">Copiar a tabela</button>'
               f'<a class="br-button secondary" href="{tc.endereco(base, tc.PRECOS, numero, planilha=1)}" data-ui-baixa data-aviso="Planilha baixada.">{icone("download")}<span>Baixar a planilha</span></a>'
+              f'{tc.botao_de_baixar(base, compra, MAPA)}'
               f'<a class="br-button" href="{tc.endereco(base, tc.PRECOS, numero, de=de)}" data-de-volta>{icone("back")}<span>Voltar para os preços</span></a><span class="copiou" role="status"></span>')
     corpo = (f'<div class="cabeca-compra"><h1>Tabela para o processo</h1></div><p class="sub">{_e(compra["processo"]["referencia"])}</p>'
              + (tc.recado("warning", f'{quantos(pesquisa["faltam"], "item ainda não está resolvido", "itens ainda não estão resolvidos")}.', "A tabela mostra o que há até agora.") if pesquisa["faltam"] else "")
@@ -817,7 +820,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             volta = {"processo": numero, "de": de, "item": inteiro(campos.get("item")), "feito": campos["acao"], **{k: 1 for k in ("atencao", "procura") if campos.get(k) == "1" and (k, campos["acao"]) != ("procura", "pediu_de_novo")}}      # a pesquisa nova espera pelo modelo
             onde = f'item-{volta["item"]}' if volta["item"] else "h-precos"
             destino = f"{tc.PRECOS}?{urlencode({k: v for k, v in volta.items() if v})}#{onde}"
-            return tela._em_json(200, {"ir": base + destino}) if campos.get(tela.SEM_SAIR) else tela._redireciona(base, destino)
+            return tela._redireciona(base, destino)
         if campos.get(tela.SEM_SAIR):
             return tela._em_json(400, {"aviso": erro})
     elif metodo == "POST":

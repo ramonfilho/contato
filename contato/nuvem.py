@@ -20,13 +20,15 @@ import hmac
 import http.client
 import json
 import os
+import random
 import re
 import select
 import ssl
+import sys
 import threading
 import time
 import urllib.parse
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from contato.porta_do_cpf import para_o_log
@@ -34,6 +36,7 @@ from contato.porta_do_cpf import para_o_log
 VARIAVEL_LAMBDA = "AWS_LAMBDA_FUNCTION_NAME"  # a própria Lambda define esta variável em toda execução
 TEMPO_CONEXAO_S = 5
 TEMPO_LEITURA_S = 30
+ESPERA_DA_VAGA_S = 20.0       # quanto uma chamada espera a vaga de uma função com todas as cópias ocupadas (HTTP 429). A função não rodou, e esperar não repete nada
 
 
 PADRAO_FUNCAO = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -85,26 +88,53 @@ def cliente(servico: str, regiao: str | None = None) -> Any:
     return boto3.client(servico, config=opcoes, region_name=regiao)
 
 
-def _ler_parametro_leve(nome: str, decifrar: bool) -> str | None:
-    """O GetParameter sem o boto3, pela mesma assinatura e conexão da chamada leve da Lambda. Uma cópia nova da tela esperava o boto3 ser importado
+def _pedir_leve(servico: str, alvo: str, versao: str, campos: dict[str, Any]) -> dict[str, Any] | None:
+    """Uma leitura da AWS em JSON sem o boto3, pela mesma assinatura e conexão da chamada leve da Lambda. Uma cópia nova da tela esperava o boto3 ser importado
     antes da primeira pergunta ao modelo (na prova de 23/12/2026, a etapa do modelo levou de 2,1 a 2,4 s nas cópias novas, contra 0,7 a 1,2 s).
     Devolve None em qualquer falha, e o boto3 assume: é só leitura, e repetir não grava nada."""
     regiao = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
     if not na_lambda() or not regiao or not all(os.environ.get(v) for v in VARIAVEIS_DA_CHAVE):
         return None
-    host = f"ssm.{regiao}.amazonaws.com"
-    corpo = json.dumps({"Name": nome, "WithDecryption": decifrar}).encode("utf-8")
+    host = f"{servico}.{regiao}.amazonaws.com"
+    corpo = json.dumps(campos).encode("utf-8")
     try:
         cab = _assinar(os.environ["AWS_ACCESS_KEY_ID"], os.environ["AWS_SECRET_ACCESS_KEY"], os.environ.get("AWS_SESSION_TOKEN"), regiao, host, "/", corpo,
-                       dt.datetime.now(dt.timezone.utc), {"content-type": "application/x-amz-json-1.1", "x-amz-target": "AmazonSSM.GetParameter"},
-                       servico="ssm")
+                       dt.datetime.now(dt.timezone.utc), {"content-type": f"application/x-amz-json-{versao}", "x-amz-target": alvo}, servico=servico)
         with conexao(host) as con:
             con.sock.settimeout(TEMPO_CONEXAO_S)
             con.request("POST", "/", body=corpo, headers={**cab, "content-length": str(len(corpo))})
             resposta, dados = resposta_inteira(con)
-        return str(json.loads(dados)["Parameter"]["Value"]) if resposta.status == 200 else None
+        lido = json.loads(dados) if resposta.status == 200 else None
+        return lido if isinstance(lido, dict) else None
     except Exception:  # noqa: BLE001 - nada da resposta (que pode ter o segredo) vira mensagem
         return None
+
+
+def _ler_parametro_leve(nome: str, decifrar: bool) -> str | None:
+    try:
+        return str((_pedir_leve("ssm", "AmazonSSM.GetParameter", "1.1", {"Name": nome, "WithDecryption": decifrar}) or {})["Parameter"]["Value"])
+    except (KeyError, TypeError):
+        return None
+
+
+class LeituraLeve:
+    """As duas leituras do crédito da chave (contato/gasto_da_chave.py, situacao) sem o boto3, para a tela Custo de IA abrir em menos de 1 segundo. Os nomes e as respostas são
+    os do boto3, que assume quando a leitura leve falha."""
+
+    def __init__(self, servico: str):
+        self.servico = servico
+
+    def get_parameter(self, **campos: Any) -> dict[str, Any]:
+        lido = _pedir_leve("ssm", "AmazonSSM.GetParameter", "1.1", campos)
+        if lido is None or "Parameter" not in lido:
+            return cliente("ssm").get_parameter(**campos)
+        quando = lido["Parameter"].get("LastModifiedDate")
+        return {"Parameter": {**lido["Parameter"], "LastModifiedDate": dt.datetime.fromtimestamp(float(quando or 0), dt.timezone.utc)}}
+
+    def get_metric_data(self, **campos: Any) -> dict[str, Any]:
+        em_numero = {c: v.timestamp() if isinstance(v, dt.datetime) else v for c, v in campos.items()}
+        lido = _pedir_leve("monitoring", "GraniteServiceVersion20100801.GetMetricData", "1.0", em_numero)
+        return lido if lido is not None and "MetricDataResults" in lido else cliente("cloudwatch").get_metric_data(**campos)
 
 
 def ler_parametro(nome: str, *, decifrar: bool = False, ssm: Any = None) -> str:
@@ -243,15 +273,61 @@ def _invocar_leve(funcao: str, corpo: bytes, ambiente: dict[str, str] | None = N
     if resposta.status in (400, 401, 403):
         _leve_desligado = True  # a função não rodou (a recusa é da assinatura ou da permissão), então repetir pelo boto3 não duplica nada
         return None
+    if resposta.status == 429:
+        raise FuncaoCheia(f"invocacao de {funcao} falhou: HTTP 429: todas as copias ocupadas")
     if resposta.status != (202 if tipo == "Event" else 200):
         raise NuvemErro(f"invocacao de {funcao} falhou: HTTP {resposta.status}: {para_o_log(repr(dados[:2000]))[:200]}")
     return dados, bool(resposta.getheader("x-amz-function-error"))
 
 
+class FuncaoCheia(NuvemErro):
+    """Todas as cópias que a função pode ter estão ocupadas (HTTP 429). O pedido não chegou a rodar."""
+
+
+_fila_ate: float | None = None      # até quando a página desta cópia pode ficar na fila, somando todas as chamadas dela
+
+
+def esperar_vaga_ate(momento: float | None) -> None:
+    """A página diz até quando espera (time.monotonic). Uma cópia atende um pedido por vez, e por isso o prazo é um só."""
+    global _fila_ate
+    _fila_ate = momento
+
+
+def tempo_na_fila() -> float:
+    """Quantos segundos a próxima espera ainda pode levar."""
+    return ESPERA_DA_VAGA_S if _fila_ate is None else min(ESPERA_DA_VAGA_S, _fila_ate - time.monotonic())
+
+
+def pausa_na_fila(esperou_s: float) -> float:
+    """Quem espera há mais tempo pergunta mais vezes, e por isso entra antes de quem chegou agora. A pergunta vai à nuvem e não toca no banco."""
+    return max(0.05, 0.15 - 0.03 * esperou_s) * random.uniform(0.5, 1.0)
+
+
+def _com_vaga(funcao: str, chamar: Callable[[], Any]) -> Any:
+    """Chama, e com a função cheia espera a vaga e chama de novo, até o prazo da página."""
+    inicio, limite, vezes = time.monotonic(), tempo_na_fila(), 0
+    while True:
+        try:
+            resposta = chamar()
+            if vezes:
+                print(f"[nuvem] {funcao} estava cheia: esperou {time.monotonic() - inicio:.2f} s", file=sys.stderr, flush=True)
+            return resposta
+        except FuncaoCheia:
+            pausa, vezes = pausa_na_fila(time.monotonic() - inicio), vezes + 1
+            if time.monotonic() - inicio + pausa > limite:
+                raise
+        time.sleep(pausa)
+
+
 def invocar(funcao: str, evento: dict, *, api: Any = None, leitura_s: float = TEMPO_LEITURA_S) -> Any:
     """Invoca a Lambda e espera a resposta (RequestResponse). Erro da função vira NuvemErro com o tipo e a mensagem.
     Dentro de uma Lambda e sem `api`, a chamada vai pela API direto (_invocar_leve), com a conexão reaproveitada.
-    leitura_s é quanto essa chamada direta espera a resposta (o boto3 espera sempre TEMPO_LEITURA_S)."""
+    leitura_s é quanto essa chamada direta espera a resposta (o boto3 espera sempre TEMPO_LEITURA_S).
+    Com todas as cópias da função ocupadas o pedido não roda, e a chamada espera a vez dela (_com_vaga)."""
+    return _com_vaga(funcao, lambda: _invocar_uma_vez(funcao, evento, api, leitura_s))
+
+
+def _invocar_uma_vez(funcao: str, evento: dict, api: Any, leitura_s: float) -> Any:
     try:
         carga = json.dumps(evento).encode("utf-8")
     except (TypeError, ValueError) as erro:
@@ -268,7 +344,9 @@ def invocar(funcao: str, evento: dict, *, api: Any = None, leitura_s: float = TE
         except NuvemErro:
             raise
         except Exception as erro:  # noqa: BLE001 - qualquer falha da AWS vira o mesmo erro
-            raise NuvemErro(f"invocacao de {funcao} falhou: {type(erro).__name__}: {erro}") from None
+            codigo = str(((getattr(erro, "response", None) or {}).get("Error") or {}).get("Code", ""))
+            raise (FuncaoCheia if codigo == "TooManyRequestsException" else NuvemErro)(
+                f"invocacao de {funcao} falhou: {type(erro).__name__}: {erro}") from None
     try:
         dados = json.loads(corpo) if corpo else None
     except json.JSONDecodeError:

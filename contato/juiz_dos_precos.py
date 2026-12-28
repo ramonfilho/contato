@@ -26,7 +26,8 @@ from typing import Any
 from contato import busca_de_precos as busca
 from contato import juiz_da_base_de_leitura as juiz
 from contato import trava_das_unidades as trava
-from contato.mesmas_palavras import chave_da_resposta, para_o_modelo
+from contato.mesmas_palavras import para_o_modelo
+from contato.respostas_guardadas import chave_da_pergunta, versao_da_pergunta
 
 VOTOS_DO_ITEM = 3
 FAIXAS_DA_QUANTIDADE = ((1, "1"), (12, "2 a 12"), (999, "13 a 999"))      # e "1.000 ou mais"
@@ -44,6 +45,7 @@ NOME_DA_MEDIDA = {"calibre": "é o número {}", "papel": "é papel A{}", "lugar"
 O_QUE_MEDE = {"por cento": "a porcentagem", "canai": "quantos canais", "potencia": "a potência", "btu": "a potência", "volume": "a capacidade", "peso": "o peso", "tela": "o tamanho da tela", "lugar": "quantos lugares", "folha": "quantas folhas",
               "tamanho": "o tamanho", "calibre": "o número", "papel": "o tamanho do papel", "boca": "quantas bocas", "porta": "quantas portas", "gaveta": "quantas gavetas", "via": "quantas vias"}
 _ALUGA = re.compile(r"\b(?:locac\w+|locar|alugue[lr]\w*|diaria de)\b")
+DO_PAR = ("par_de_precos", "par_de_precos_pensando")      # o assunto da porta única (contato/respostas_guardadas.py) na primeira leitura e na segunda
 SISTEMA_DO_ITEM = (
     "Você ajuda na pesquisa de preços de uma prefeitura. Vem um item que ela quer comprar, com a unidade e a quantidade. Diga se o texto do item basta para comparar o preço de uma unidade "
     "com o que outros órgãos pagaram. Responda só com estas quatro linhas, curtas:\n"
@@ -88,6 +90,9 @@ _TAMANHOS = re.compile(rf"item\D{{0,12}}?{_NUMERO}\s*([^,;]*?)[,;]?\s*(?:e\s+)?c
 _SABIDOS = {1.0, 12.0, 30.0, 365.0, 24.0, 60.0, 1000.0}
 
 
+juiz.TAREFAS.update({SISTEMA_DO_ITEM: "tipo_do_item", SISTEMA_DAS_COMPRAS: "mesmo_item_do_preco", SISTEMA_DOS_TIPOS: "tipos_do_item"})      # o nome de cada pergunta na tela Custo de IA
+
+
 def _limpo(texto: Any, tamanho: int) -> str:
     return " ".join(str(texto or "").split())[:tamanho]
 
@@ -107,17 +112,22 @@ def _pergunta_das_compras(item: Mapping[str, Any], compras: Sequence[Mapping[str
             "Compras:\n" + "\n".join(linhas))
 
 
-def chave_do_item(item: Mapping[str, Any], prefeitura: int) -> str:
-    """O nome da resposta de `do_item`: muda com o modelo, a instrução, a prefeitura (o número dela no banco) e com o texto, a unidade e a faixa da quantidade do item."""
-    return chave_da_resposta("tipo do item", prefeitura, juiz.MODELO, SISTEMA_DO_ITEM, para_o_modelo(_pergunta_do_item(item)))
+def _do_item_na_chave(item: Mapping[str, Any]) -> list[str]:
+    return [para_o_modelo(item["unidade"] or "unidade"), faixa_da_quantidade(item["quantidade"])]
 
 
-def chave_da_compra(item: Mapping[str, Any], compra: Mapping[str, Any], prefeitura: int, pensando: bool = False) -> str:
+def chave_do_item(item: Mapping[str, Any]) -> str:
+    """O nome da resposta de `do_item`: muda com o modelo, a instrução, a regra, os votos, e com o texto, a unidade e a faixa da quantidade do item. A prefeitura entra na porta, pelo cadastro."""
+    return chave_da_pergunta("tipo_do_item", _limpo(item["texto"], TAMANHO_DO_ITEM), _do_item_na_chave(item),
+                             versao=versao_da_pergunta(SISTEMA_DO_ITEM, juiz.MODELO, VOTOS_DO_ITEM, REGRA_DA_LEITURA))
+
+
+def chave_da_compra(item: Mapping[str, Any], compra: Mapping[str, Any], pensando: bool = False) -> str:
     """O nome da resposta sobre uma compra para um item. Cada compra tem a sua: a que entra na base é a única perguntada, e a resposta das outras não muda por causa dela.
-    Vale para todas as secretarias da mesma `prefeitura`, porque o motivo pode repetir o que a pessoa digitou, e não vence: muda só com o texto, a unidade ou a faixa da quantidade do item, a
+    Vale para todas as secretarias da mesma prefeitura, que a porta põe na chave, porque o motivo pode repetir o que a pessoa digitou, e não vence: muda só com o texto, a unidade ou a faixa da quantidade do item, a
     compra comparada, a instrução, a regra ou o modelo. Só caixa, espaço e o acento que falta se juntam (mesmas_palavras.para_o_modelo): baia e baía são dois itens."""
-    return chave_da_resposta("par de preços", prefeitura, juiz.MODELO, SISTEMA_DAS_COMPRAS, REGRA_DA_LEITURA, "pensando" if pensando else "", faixa_da_quantidade(item["quantidade"]), *(para_o_modelo(t) for t in (
-        _limpo(item["texto"], TAMANHO_DO_ITEM), item["unidade"] or "unidade", _limpo(compra["descricao"], TAMANHO_DA_COMPRA), compra["unidade"] or "")))
+    return chave_da_pergunta(DO_PAR[pensando], _limpo(item["texto"], TAMANHO_DO_ITEM), [*_do_item_na_chave(item), para_o_modelo(_limpo(compra["descricao"], TAMANHO_DA_COMPRA)),
+                                                                                        para_o_modelo(compra["unidade"] or "")], versao=versao_da_pergunta(SISTEMA_DAS_COMPRAS, juiz.MODELO, pensando, REGRA_DA_LEITURA))
 
 
 def _perguntar(sistema: str, texto: str, chave: str, chamada: Callable[[str, dict], dict] | None, pensar: bool = False, tempo: float | None = None) -> tuple[str, float]:
@@ -282,9 +292,10 @@ def reconferir(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], pr
     return {**({"falhou": True} if falhou else {}), "pensadas": pensadas, "respostas": [respostas[c["id"]] for c in compras], "custo_usd": gasto}
 
 
-def chave_dos_tipos(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], prefeitura: int) -> str:
-    """O nome da resposta de `tipos`: muda com o item, com as compras que foram perguntadas e com a ordem delas. A mesma pergunta não se paga duas vezes."""
-    return chave_da_resposta("tipos do item", prefeitura, juiz.MODELO, SISTEMA_DOS_TIPOS, para_o_modelo(_pergunta_das_compras(item, compras[:TIPOS_DE_UMA_VEZ])))
+def chave_dos_tipos(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]]) -> str:
+    """O nome da resposta de `tipos`: muda com o item, com as compras que foram perguntadas e com a ordem delas. A mesma pergunta não se paga duas vezes. A prefeitura entra na porta."""
+    lidas = [para_o_modelo(t) for c in compras[:TIPOS_DE_UMA_VEZ] for t in (_limpo(c["descricao"], TAMANHO_DA_COMPRA), c["unidade"] or "")]
+    return chave_da_pergunta("tipos_do_item", _limpo(item["texto"], TAMANHO_DO_ITEM), [*_do_item_na_chave(item), *lidas], versao=versao_da_pergunta(SISTEMA_DOS_TIPOS, juiz.MODELO, REGRA_DA_LEITURA))
 
 
 def tipos(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None, tempo: float | None = None) -> dict[str, Any]:

@@ -10,15 +10,18 @@ import json
 import re
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from contato import busca_do_piloto, classificador_das_decisoes, conferencia_dos_numeros, db, documentos_da_compra, entrega_do_edital_de_fora, nuvem, numeros_em_duvida, porta_do_cpf, processo_da_compra, vetor_de_sentido
 from contato import juiz_da_base_de_leitura as juiz
+from contato import redator
 from contato import tela_compras_parecidas as pagina
 from contato import tela_do_piloto as tela
 from contato.cpf_no_texto import OCULTO, cpf_mal_lido_com_bolinhas
 from contato.lambdas import compras_banco, falha
+from contato.lambdas import redator as na_nuvem
 from contato.porta_do_cpf import CAMPOS_FORA, CODIGOS, FORA, resposta_sem_cpf
 from tests.test_compras_para_escolher import TR, compras, con, processo, site, usuarios  # noqa: F401 - as fixtures
 from tests.test_tela_do_piloto import consultar
@@ -48,7 +51,8 @@ def _limpo(saida) -> None:
 def test_as_excecoes_sao_so_as_combinadas():
     assert set(FORA) == {"leitura_de_imagem.paginas_pendentes", "exigencias.textos"} and all(FORA.values())
     assert {op: set(c) for op, c in CAMPOS_FORA.items()} == {
-        "compras_para_escolher.pedido": {"texto", "texto_buscado"}, "pedido.encaixar": {"texto", "descricao"}, "catalogo.buscar": {"descricao"},
+        "compras_para_escolher.pedido": {"texto", "texto_buscado"}, "pedido.encaixar": {"texto", "descricao"}, "pedido.candidatos": {"descricao"}, "pedido.medidas": {"descricao"},
+        "catalogo.buscar": {"descricao"},
         "busca.buscar": {"termo"}}
     assert set(FORA).union(CAMPOS_FORA) <= set(compras_banco.OPERACOES)
     assert CODIGOS.isdisjoint({"texto", "titulo", "objeto", "trecho", "nome", "motivo", "orgao", "fornecedor", "credor", "linha", "comeco", "erro"})
@@ -181,7 +185,8 @@ FALAM_COM_MODELO = {
     "contato/copias_do_sentido.py": "só o toque, sem texto", "contato/nuvem.py": "só o transporte",
     "contato/modelo.py": "da venda, fora do sistema de compras", "contato/fontes/pncp_assinatura.py": "da captação, fora do sistema de compras",
     "contato/fontes/portal_prefeitura.py": "da captação, fora do sistema de compras", "carga_mapa/rota_do_modelo.py": "da captação, fora do sistema de compras",
-    "carga_mapa/leitura_do_modelo.py": "da captação, fora do sistema de compras"}
+    "carga_mapa/leitura_do_modelo.py": "da captação, fora do sistema de compras",
+    "contato/lambdas/redator.py": "toda chamada passa a regra, em EscritorDaChavePaga"}
 
 
 def test_nenhum_arquivo_novo_fala_com_um_modelo_sem_entrar_na_lista():
@@ -203,7 +208,15 @@ def test_o_modelo_nao_le_o_cpf_do_pedido_nem_das_compras(cpf, monkeypatch):
     with pytest.raises(nuvem.NuvemErro):
         vetor_de_sentido.calcular_um(texto, modelo)
     pagina.buscar_de_fora(texto, "funcao", "edital", None, modelo)
-    assert len(enviados) == 4
+
+    def do_redator(**pedido):
+        enviados.append(pedido)
+        raise redator.ServicoForaDoAr("fora do ar")
+    cliente = SimpleNamespace(api_key="x", messages=SimpleNamespace(stream=do_redator))
+    escritor = na_nuvem.EscritorDaChavePaga(lambda: cliente, SimpleNamespace(documento="", gravar=lambda **_: None), lambda: 900.0)
+    with pytest.raises(redator.ServicoForaDoAr):
+        escritor.escrever(texto, texto, tarefa="redacao_escreve")
+    assert len(enviados) == 5
     for enviado in enviados:
         assert "café para joana" in json.dumps(enviado, ensure_ascii=False).lower()
         _limpo(enviado)
@@ -456,7 +469,7 @@ GRAVAM_CORTADO = {
     ("tela_compras_parecidas", "TAMANHO_DO_TEXTO"): [(MODELO, "texto_buscado")],
     ("documentos_da_compra", "120"): LIMPO, ("compras_para_escolher", "400"): LIMPO, ("compras_para_escolher", "200"): LIMPO,
     ("compras_para_escolher", "TAMANHO_DO_COMECO"): LIMPO, ("orgaos_do_cliente", "160"): LIMPO, ("fila_da_leitura_de_imagem", "MAXIMO_DO_RESULTADO"): LIMPO,
-    ("tela_compras_parecidas", "TAMANHO_DO_OBJETO"): LIMPO, ("tela_compras_parecidas", "juiz.TAMANHO_DO_NOME"): LIMPO,
+    ("tela_compras_parecidas", "TAMANHO_DO_OBJETO"): LIMPO,
     ("tela_compras_parecidas", "200"): LIMPO, ("tela_compras_parecidas", "80"): LIMPO, ("tela_compras_parecidas", "160"): LIMPO,
     ("compras_da_copia", "orgaos_do_cliente.TAMANHO_DO_TEXTO"): "só sai na pista do órgão, cortada em 160 depois da regra",
     ("compras_para_escolher", "TAMANHO_DO_TEXTO[1]"): "não corta o que grava: recusa o comprido. A saída é a caixa do próprio servidor",

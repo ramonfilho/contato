@@ -19,11 +19,11 @@ import zipfile
 
 import pytest
 
-from contato import acesso_do_piloto, db, juiz_da_base_de_leitura, juiz_dos_precos, pesquisa_de_precos, tela_dos_precos
+from contato import acesso_do_piloto, db, juiz_da_base_de_leitura, juiz_dos_precos, pesquisa_de_precos, tela_do_piloto, tela_dos_precos, tela_visual
 from contato.lambdas import compras_banco
 from tests import test_compra_em_andamento as caminho
 from tests.site_da_compra_apoio import CHAVE, Site
-from tests.test_compra_no_navegador import Pessoa, clica_e_espera
+from tests.test_compra_no_navegador import Pessoa
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_pedido_pelo_catalogo import semear_catalogo
 from tests.test_pesquisa_de_precos import carregar, preco
@@ -140,17 +140,23 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     bola, antes = _dentro(dela, ITENS[0][0]), _total(dela)
     bola.get_by_text("Tirar da conta").first.click()
     bola.locator("form:visible input[name=texto]").fill("O produto é de outro tamanho.")
-    clica_e_espera(pg, bola.get_by_role("button", name="Tirar", exact=True), "tirou")
+    # A página chega com feito= no endereço, e o aviso dela o tira, para não voltar no recarregar. Quem só olha o endereço depois do clique pode chegar tarde, e esperava 12 segundos à toa
+    # numa máquina lenta (28/12/2026). Por isso a espera começa antes do clique, em todo este arquivo
+    with pg.expect_navigation(url=re.compile("feito=tirou")):
+        bola.get_by_role("button", name="Tirar", exact=True).click()
     bola = _dentro(dela, ITENS[0][0])
     assert _aberto(bola) and _a_vista(dela, bola)
     if not bola.get_by_text("O produto é de outro tamanho.").is_visible():
         bola.locator(".mais-precos > summary", has_text="fora da conta").click()
-    clica_e_espera(pg, bola.locator("tr", has_text="O produto é de outro tamanho.").get_by_role("button", name="Pôr na conta"), "pos")
+    with pg.expect_navigation(url=re.compile("feito=pos")):
+        bola.locator("tr", has_text="O produto é de outro tamanho.").get_by_role("button", name="Pôr na conta").click()
     assert _total(dela) == antes
     # 3. a justificativa já escrita resolve os que têm um ou dois preços
     while (sobra := pg.locator("details.item-preco[data-atencao]", has_text="Falta justificar")).count():
         numero = sobra.first.get_attribute("id")
-        clica_e_espera(pg, _abre(dela, sobra.first.locator("span.nome").inner_text()).get_by_role("button", name="Usar esta justificativa"), f"justificou#{numero}")
+        usar = _abre(dela, sobra.first.locator("span.nome").inner_text()).get_by_role("button", name="Usar esta justificativa")
+        with pg.expect_navigation(url=re.compile(f"feito=justificou#{numero}")):
+            usar.click()
         feito = pg.locator(f"#{numero}", has_text="Com justificativa")
         feito.wait_for()
         assert _a_vista(dela, feito)
@@ -174,7 +180,8 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     lista.locator("input[name=empresa]").fill("Esportes Contagem Ltda")
     lista.locator("input[name=cnpj]").fill("11.222.333/0001-81")
     lista.locator("input[name=dia]").press_sequentially(HOJE.strftime("%d%m%Y"))
-    clica_e_espera(pg, lista.get_by_role("button", name="Pôr na lista"), "consultou")
+    with pg.expect_navigation(url=re.compile("feito=consultou")):
+        lista.get_by_role("button", name="Pôr na lista").click()
     sem = _dentro(dela, SEM_PRECO)
     sem.get_by_text("Não respondeu").wait_for()
     sem.get_by_role("link", name="Anotar a resposta").click()
@@ -211,7 +218,8 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     assert forma.locator("input[name=valor]").input_value() == "1.250,00"
     dia.fill(certo_)
     site.perde = 1
-    clica_e_espera(pg, forma.get_by_role("button", name="Anotar a resposta"), "cotou")
+    with pg.expect_navigation(url=re.compile("feito=cotou")):
+        forma.get_by_role("button", name="Anotar a resposta").click()
     sem = _dentro(dela, SEM_PRECO)
     assert site.perdidos == [200] and sem.locator("[value=desfez_a_cotacao]").count() == 1
     avisados = [d for d in defeitos if "Failed to load resource" in d]      # o navegador escreve no console a recusa e a queda, que este teste provocou
@@ -220,7 +228,8 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     assert "R$ 1.250,00" in sem.inner_text() and "Respondeu" in sem.inner_text()
     baixa = dela.ctx.request.get(sem.get_by_role("link", name="proposta.pdf").evaluate("a => a.href"))
     assert baixa.body() == PROPOSTA
-    clica_e_espera(pg, sem.get_by_role("button", name="Usar esta justificativa"), "justificou")
+    with pg.expect_navigation(url=re.compile("feito=justificou")):
+        sem.get_by_role("button", name="Usar esta justificativa").click()
     # 7. a tabela para o processo, copiada e em planilha
     dela.clica("Tabela para o processo", vai="tabela=1")
     dela.confere("tabela para o processo")
@@ -300,7 +309,8 @@ def test_a_espera_anda_sozinha_e_o_servico_de_um_contrato_so_vai_as_empresas(nav
     forma.locator("input[name=dia]").press_sequentially(HOJE.strftime("%d%m%Y"))
     forma.locator("input[type=file]").set_input_files({"name": "proposta.pdf", "mimeType": "application/pdf", "buffer": PROPOSTA + b"0" * (4_000_000 - len(PROPOSTA))})
     forma.locator("[data-nome]", has_text="proposta.pdf (4,0 MB)").wait_for()
-    clica_e_espera(pg, forma.get_by_role("button", name="Anotar a resposta"), "cotou")
+    with pg.expect_navigation(url=re.compile("feito=cotou")):
+        forma.get_by_role("button", name="Anotar a resposta").click()
     servico = _dentro(dela, "Manutenção dos elevadores")
     servico.get_by_text("1 resposta de empresa").wait_for()
     baixa = dela.ctx.request.get(servico.get_by_role("link", name="proposta.pdf").evaluate("a => a.href"))
@@ -309,6 +319,37 @@ def test_a_espera_anda_sozinha_e_o_servico_de_um_contrato_so_vai_as_empresas(nav
     assert not defeitos, "\n".join(dict.fromkeys(defeitos))
     if fotos := os.environ.get("CONTATO_FOTOS_DOS_PRECOS"):
         pg.screenshot(path=f"{fotos}/servico_{largura}.png", full_page=True)
+
+
+@pytest.mark.parametrize("gravou", [False, True], ids=["caiu antes de gravar", "gravou e a resposta se perdeu"])
+def test_a_proposta_que_cai_no_envio_espera_na_pagina_e_sai_de_novo_sozinha_com_o_arquivo(navegador, site, gravou):  # noqa: F811
+    compra, defeitos, de_verdade, quedas = _na_etapa_dos_precos(site), [], site.fonte._chamar, []
+    dela = Pessoa(navegador, site, "saude", 1280, defeitos)
+    pg = dela.pg
+
+    def chamar(op, argumentos, **mais):
+        if op != "precos.anotar" or quedas:
+            return de_verdade(op, argumentos, **mais)
+        quedas.append(de_verdade(op, argumentos, **mais) if gravou else None)
+        raise tela_do_piloto.FonteIndisponivel("a conexão caiu no meio")
+
+    site.fonte._chamar = chamar
+    pg.goto(f"{site.raiz}/precos?processo={compra}")
+    sem = _abre(dela, SEM_PRECO)
+    forma = sem.locator("form[enctype]")
+    forma.locator("input[name=empresa]").fill("Esportes Contagem Ltda")
+    forma.locator("input[name=valor]").fill("1.250,00")
+    forma.locator("input[name=dia]").press_sequentially(HOJE.strftime("%d%m%Y"))
+    forma.locator("input[type=file]").set_input_files({"name": "proposta.pdf", "mimeType": "application/pdf", "buffer": PROPOSTA})
+    aqui = pg.url
+    forma.get_by_role("button", name="Anotar a resposta").click()
+    forma.get_by_text(tela_visual.SAI_SOZINHO).wait_for()
+    assert pg.url == aqui and forma.locator("input[type=file]").evaluate("c => c.files.length") == 1 and forma.locator("input[name=valor]").input_value() == "1.250,00"
+    pg.wait_for_url(re.compile("feito=cotou"))
+    _abre(dela, SEM_PRECO).get_by_role("link", name="proposta.pdf").wait_for()
+    con = site.con()
+    assert con.execute("SELECT count(*) FROM acao_na_pesquisa_de_precos WHERE acao = 'cotou'").fetchone()[0] == 1 == con.execute("SELECT count(*) FROM anexo_da_cotacao").fetchone()[0]
+    assert not [d for d in defeitos if "status of 503" not in d], defeitos
 
 
 RITMO_S = 2.5       # quanto o modelo falso demora em cada item. São 10 de cada vez, e os 50 chegam em uns 13 segundos
@@ -370,11 +411,14 @@ def test_com_50_itens_a_lista_abre_na_hora_e_cada_preco_entra_sem_tirar_a_pessoa
     assert defeitos == [], "\n".join(defeitos)
 
 
-# de cada quadro, depois de pintado: o que está debaixo do mouse, a altura dele na janela, se o item aberto ficou vazio e onde começa a frase da contagem
-CADA_QUADRO = """([x, y]) => { window.vistos = []; const canal = new MessageChannel(); canal.port1.onmessage = () => {
+# de cada quadro, depois de pintado: o que está debaixo do mouse, a altura dele na janela, se o item aberto ficou vazio e onde começa a frase da contagem. O que a página deixou marcado
+# para o próximo quadro ela ainda acerta antes de pintar, e essa hora, que ninguém vê, não conta: na nuvem a medida caiu nela em 27/12/2026
+CADA_QUADRO = """([x, y]) => { window.vistos = []; const canal = new MessageChannel(), quadro = requestAnimationFrame.bind(window); let marcados = 0;
+  window.requestAnimationFrame = f => { marcados += 1; return quadro(t => { marcados -= 1; f(t); }); };
+  canal.port1.onmessage = () => {
   const e = document.elementFromPoint(x, y), dele = e && e.closest('.item-preco, button'), aberto = document.querySelector('.item-preco[open] .dentro-do-item'), conta = document.querySelector('[data-muda=conta]');
-  vistos.push([dele && (dele.id || dele.textContent.trim()), dele && dele.getBoundingClientRect().top, !!aberto && !aberto.textContent.trim(), conta && conta.getBoundingClientRect().left]);
-  requestAnimationFrame(() => canal.port2.postMessage(0)); }; canal.port2.postMessage(0); }"""
+  if (!marcados) vistos.push([dele && (dele.id || dele.textContent.trim()), dele && dele.getBoundingClientRect().top, !!aberto && !aberto.textContent.trim(), conta && conta.getBoundingClientRect().left]);
+  quadro(() => canal.port2.postMessage(0)); }; canal.port2.postMessage(0); }"""
 
 
 @pytest.mark.parametrize("onde", ["outro item", "o botão de enviar"])
@@ -598,3 +642,62 @@ def test_a_duvida_entre_o_rolo_e_o_metro_se_resolve_com_um_clique(navegador, sit
     expect(_dentro(p, "Mangueira de LED").locator("summary").first).to_contain_text("R$ 13,", timeout=20000)
     expect(pg.locator("main")).not_to_contain_text("O item ainda não tem preço.")
     assert defeitos == []
+
+
+@pytest.mark.parametrize("resposta", ["chega", "cai"])
+def test_quem_comeca_a_escrever_enquanto_o_item_chega_nao_perde_o_texto(navegador, site, monkeypatch, resposta):  # noqa: F811
+    """O preço provisório se completa com o item aberto. Ela escreve antes de o conteúdo novo dele chegar: o texto e o cursor ficam, e o resto entra em volta. Se a resposta cai, nada some."""
+    monkeypatch.setattr(tela_dos_precos, "COMPLETA_DEPOIS_MS", 1500)
+    dele = _modelo_na_porta(monkeypatch)
+    dele["no_ar"] = False
+    # duas traves, porque o primeiro item que falta resolver já vem com o conteúdo na mesma resposta. O outro é que pede o conteúdo dele à parte
+    compra, defeitos, presas = _compra(site, (("Trave de futsal com rede 21", 2), ("Trave de futsal com rede 22", 2))), [], []
+    dela = Pessoa(navegador, site, "saude", 1280, defeitos)
+    pg = dela.pg
+    pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras")
+    pg.get_by_text("2 itens estão com o preço provisório.").wait_for(timeout=30_000)
+    trave = _abre(dela, "Trave de futsal com rede 22")
+    justifica, valor = trave.locator("textarea[name=texto]"), trave.locator("input[name=valor]")
+    justifica.wait_for()
+    do_item = re.compile(r"[?&]dentro=")
+    pg.route(do_item, lambda rota: rota.continue_() if presas else presas.append(rota))    # a primeira resposta do item fica presa no caminho, e as outras passam
+    dele["no_ar"] = True
+    limite = time.monotonic() + 40
+    while not presas and time.monotonic() < limite:
+        pg.wait_for_timeout(50)
+    assert len(presas) == 1 and trave.locator(".preco-provisorio").count() == 1
+    justifica.fill("Só duas empresas fazem esta trave.")
+    valor.fill("2.500,00")
+    trave.locator("input[type=file]").set_input_files({"name": "proposta.pdf", "mimeType": "application/pdf", "buffer": PROPOSTA})
+    valor.evaluate("c => { c.focus(); c.setSelectionRange(1, 1); }")
+    presas[0].continue_() if resposta == "chega" else presas[0].abort()
+    if resposta == "chega":
+        trave.locator(".preco-provisorio").wait_for(state="detached")   # o conteúdo novo entrou
+    pg.wait_for_timeout(500)
+    pg.keyboard.type("9")                                               # ela continua a escrever de onde estava
+    assert (justifica.input_value(), valor.input_value()) == ("Só duas empresas fazem esta trave.", "29.500,00")
+    assert valor.evaluate("c => c === document.activeElement") and trave.locator("textarea[name=texto]").count() == 1
+    trave.get_by_role("button", name="Tirar o arquivo").click()         # o arquivo também ficou, e o botão dele ainda responde
+    trave.get_by_text("Nenhum arquivo escolhido.").wait_for()
+    trave.get_by_role("button", name="Usar esta justificativa").click()
+    pg.get_by_text("Justificativa gravada.").first.wait_for()
+    assert "Só duas empresas fazem esta trave." in _abre(dela, "Trave de futsal com rede 22").locator("textarea[name=texto]").input_value()
+    defeitos[:] = [d for d in defeitos if resposta == "chega" or "Failed to load" not in d and "access control" not in d]      # a queda é deste teste
+    assert defeitos == [], "\n".join(defeitos)
+
+
+def test_o_cursor_no_campo_vazio_fica_quando_o_conteudo_vem_na_mesma_resposta(navegador, site, monkeypatch):  # noqa: F811
+    """O primeiro item que falta resolver já vem com o conteúdo dentro da resposta dos preços. Ela só pôs o cursor no preço da empresa, e o que escreve depois da troca entra nele."""
+    monkeypatch.setattr(tela_dos_precos, "COMPLETA_DEPOIS_MS", 1500)
+    dele = _modelo_na_porta(monkeypatch)
+    dele["no_ar"] = False
+    compra, defeitos = _compra(site, (("Trave de futsal com rede 21", 2), ("Trave de futsal com rede 22", 2))), []
+    dela = Pessoa(navegador, site, "saude", 1280, defeitos)
+    dela.pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras")
+    dela.pg.get_by_text("2 itens estão com o preço provisório.").wait_for(timeout=30_000)
+    trave = _abre(dela, "Trave de futsal com rede 21")
+    trave.locator("input[name=valor]").focus()
+    dele["no_ar"] = True
+    trave.locator(".preco-provisorio").wait_for(state="detached", timeout=40_000)
+    dela.pg.keyboard.type("2.500,00")
+    assert trave.locator("input[name=valor]").input_value() == "2.500,00" and defeitos == [], "\n".join(defeitos)
