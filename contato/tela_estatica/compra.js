@@ -153,13 +153,14 @@
           });
         });
         guardado = null; somar();
+        completar.elements.visto.value = copia.visto;      // o que ela escreveu é de antes desta página, e a confirmação da colega ainda não foi vista
       }
     } catch (erro) { /* o navegador não deixa guardar nada na aba, e fica o rascunho do banco */ }
     var guarda = function (saindo) {
       clearTimeout(marcado); marcado = null;
       var agora = escrito();
       if (enviou || agora === guardado) { return; }
-      if (saindo === true) { try { sessionStorage.setItem(COPIA, JSON.stringify({ escrito: agora, quando: Date.now() })); } catch (erro) { /* idem */ } } else if (indo) { marca(); return; }
+      if (saindo === true) { try { sessionStorage.setItem(COPIA, JSON.stringify({ escrito: agora, quando: Date.now(), visto: completar.elements.visto.value })); } catch (erro) { /* idem */ } } else if (indo) { marca(); return; }
       var pede = new URLSearchParams(agora); pede.set('acao', 'rascunho');
       ['token', 'processo'].forEach(function (n) { pede.set(n, completar.elements[n].value); });
       ultima = Date.now(); indo = true; guardado = agora;

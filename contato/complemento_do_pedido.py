@@ -505,7 +505,7 @@ def _o_pedido(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, A
 def _gravadas(v: db.Conexao, processo_id: int, todas: bool = False) -> list[dict[str, Any]]:
     """O que vale hoje em cada assunto. Com `todas`, vem também o que já valeu, da mais nova para a mais velha."""
     return [dict(l) for l in v.execute(
-        "SELECT " + ("" if todas else "DISTINCT ON (assunto, item_id) ") + "assunto, item_id, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em FROM complemento_do_pedido "
+        "SELECT " + ("" if todas else "DISTINCT ON (assunto, item_id) ") + "id, assunto, item_id, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em FROM complemento_do_pedido "
         "WHERE processo_id = %s ORDER BY assunto, item_id, id DESC", (processo_id,)).fetchall()]
 
 
@@ -610,13 +610,15 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
                 p["gravadas"] = _gravadas(a, processo_id)
     abertas = {g["assunto"] for g in p["gravadas"] if not g["pelo_modelo"] and not g["confirmado"]}
     return {"itens": p["itens"], "secretaria": p["nome"], "outros_pedidos": p["outros_pedidos"], "pedido": no_formato(p["gravadas"], p["itens"]), "opcoes": {g["assunto"]: _opcoes_da_tela(g) for g in p["gravadas"]},
-            "perguntas": {k: t for k, t in perguntas.items() if k in abertas and p["itens"]}, "preco": medidas(con, usuario_id, processo_id), "rascunho": _rascunho_da_tela(p, usuario_id)}
+            "perguntas": {k: t for k, t in perguntas.items() if k in abertas and p["itens"]}, "preco": medidas(con, usuario_id, processo_id), "rascunho": _rascunho_da_tela(p, usuario_id),
+            "visto": max((g["id"] for g in p["gravadas"]), default=0)}
 
 
 def _rascunho_da_tela(p: dict[str, Any], usuario_id: int) -> dict[str, Any] | None:
-    """O que a própria pessoa escreveu e não confirmou. `outra_confirmou` diz que alguém confirmou o pedido depois, e a tela avisa antes de ela trocar o que a outra gravou."""
-    r = p["rascunho"]
-    return r and {**r, "outra_confirmou": any(g["confirmado"] and g["usuario_id"] != usuario_id and g["gravado_em"] >= r["gravado_em"] for g in p["gravadas"])}
+    """O que a própria pessoa escreveu e não confirmou. `de_outra` traz as partes do pedido que hoje valem como outra pessoa confirmou, e a tela avisa antes de ela trocar.
+    A hora não entra na conta: quem abriu a página antes da colega pode começar a escrever só depois de ela confirmar."""
+    r, de_outra = p["rascunho"], {g["assunto"] for g in p["gravadas"] if g["confirmado"] and g["usuario_id"] != usuario_id}
+    return r and {**r, "de_outra": sorted("preco" if assunto == "objeto" else assunto for assunto in de_outra)}      # "preco" é o nome desta parte na tela
 
 
 def _ha_rascunho(v: db.Conexao) -> bool:
@@ -625,9 +627,8 @@ def _ha_rascunho(v: db.Conexao) -> bool:
 
 
 def _guardar_rascunho(a: db.Conexao, usuario_id: int, processo_id: int, campos: dict[str, str], chegou: int) -> None:
-    """`gravado_em` é a hora em que este rascunho começou, e não a da última letra: a confirmação da colega que veio no meio continua mais nova do que ele, e a tela avisa."""
     a.execute("INSERT INTO rascunho_do_complemento AS r (processo_id, usuario_id, campos, chegou, gravado_em) VALUES (%s, %s, %s, %s, %s) ON CONFLICT (processo_id, usuario_id) DO UPDATE "
-              "SET campos = EXCLUDED.campos, chegou = EXCLUDED.chegou, gravado_em = CASE WHEN r.campos = '{}' THEN EXCLUDED.gravado_em ELSE r.gravado_em END WHERE r.chegou <= EXCLUDED.chegou",
+              "SET campos = EXCLUDED.campos, chegou = EXCLUDED.chegou, gravado_em = EXCLUDED.gravado_em WHERE r.chegou <= EXCLUDED.chegou",
               (processo_id, usuario_id, json.dumps(campos, ensure_ascii=False), chegou, db.agora_iso()))
 
 
@@ -638,6 +639,8 @@ def rascunho(con: db.Conexao, usuario_id: int, processo_id: int, *, campos: dict
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         if a.execute("SELECT 1 FROM processo WHERE id = %s", (processo_id,)).fetchone() is None:
             raise ComplementoInvalido(FORA_DO_ALCANCE)
+        if not _ha_rascunho(a):
+            raise ComplementoInvalido("o sistema está sendo atualizado, e o rascunho ainda não foi guardado")      # a página recebe 404 e tenta de novo em 10 segundos
         _guardar_rascunho(a, usuario_id, processo_id, {k: texto_sem_cpf(v)[:2000] for k, v in campos.items()}, chegou)
     return {"feito": True}
 
@@ -776,12 +779,19 @@ def confirmar_linha(con: db.Conexao, usuario_id: int, processo_id: int, *, plano
     return {"feito": True}
 
 
+def _se_outra_confirmou(gravadas: list[dict[str, Any]], usuario_id: int, visto: int | None) -> None:
+    """`visto` é a última linha gravada que a página mostrou. Quem abriu a página antes de a colega confirmar é avisada uma vez, e a página que volta já conta com a confirmação dela."""
+    if visto is not None and any(g["confirmado"] and g["usuario_id"] != usuario_id and g["id"] > visto for g in gravadas):
+        raise ComplementoInvalido("outra pessoa confirmou este pedido depois que você abriu a página. O que você escreveu está abaixo, e confirmar de novo troca o que ela gravou")
+
+
 def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dict[str, Any], entrega: dict[str, Any], variacoes: list[dict[str, Any]], plano: dict[str, Any], dotacao: dict[str, Any],
-              precos: dict[str, str] | None = None) -> dict[str, Any]:
+              precos: dict[str, str] | None = None, visto: int | None = None) -> dict[str, Any]:
     """Grava o que a pessoa conferiu, tudo de uma vez. `precos` são as respostas das medidas, pela chave, e só a que ela mudou é gravada: sem mudança, vale a sugestão. Com plano = {"depois": True}, a linha do plano ainda não tinha chegado, e fica sem confirmar para a página da compra."""
     p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
     if not ainda_muda(p["etapa"]):
         raise ComplementoInvalido(NAO_MUDA_MAIS)
+    _se_outra_confirmou(p["gravadas"], usuario_id, visto)
     itens, antes = {i["id"]: i for i in p["itens"]}, {(g["assunto"], g["item_id"]): g for g in p["gravadas"]}
     novos: list[tuple[str, int | None, dict[str, Any]]] = [("motivo", None, _motivo_conferido(motivo, p["outros_pedidos"], hoje)), ("entrega", None, {**_entrega_conferida(entrega), **_e_servico(p["itens"])})]
     for v in variacoes:
@@ -797,6 +807,7 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
     if precos and (pesquisa := antes.get(("objeto", None))):
         novos.append(("objeto", None, _pesquisa_respondida(pesquisa["valor"], precos)))        # quem seguiu com as perguntas na tela já as viu, e a página da compra não pergunta de novo
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        _se_outra_confirmou(_gravadas(a, processo_id), usuario_id, visto)          # de novo com a trava: a colega pode ter confirmado neste instante
         _gravar_o_conferido(a, usuario_id, processo_id, novos)
         if _ha_rascunho(a):
             _guardar_rascunho(a, usuario_id, processo_id, {}, int(time.time() * 1000))      # o rascunho some na mesma transação, e o que ainda estiver a caminho chega tarde

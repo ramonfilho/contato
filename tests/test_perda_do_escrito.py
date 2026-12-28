@@ -1,13 +1,15 @@
 """O que a pessoa escreve em Complete o pedido não se perde, e o endereço da página recusada continua levando à compra dela (28/12/2026)."""
 from __future__ import annotations
 
+import itertools
 import re
 import time
+from datetime import datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from contato import tela_dos_acessos
+from contato import db, tela_dos_acessos
 from contato import tela_do_piloto as tela
 from tests.test_complemento_pela_tela import _campos, como_no_ar, pedido, saude  # noqa: F401 - peças de teste de lá
 from tests.test_pedido_pelo_catalogo import BASE, SEGREDO, con, fonte, sessao_de, tok, tratar  # noqa: F401
@@ -61,18 +63,50 @@ def test_a_gravacao_atrasada_nao_passa_por_cima_da_mais_nova_nem_da_confirmacao(
     assert fonte.complemento(quem, int(pedido))["rascunho"]["campos"] == {"motivo": "O mais novo."}
 
 
-def test_o_rascunho_de_antes_da_confirmacao_da_colega_avisa(con, fonte, saude, pedido):  # noqa: F811
-    _guarda(fonte, saude, pedido, **ESCRITO)
+def _a_colega_confirma(fonte, pedido):  # noqa: F811
     colega = sessao_de(fonte, "central")
     dela = _campos(_abre(fonte, colega, pedido))
-    con.execute("UPDATE rascunho_do_complemento SET gravado_em = '2026-01-01T00:00:00+00:00'")
-    con.commit()
-    r = tratar(fonte, "/completar", "POST", dela | {"token": tok(colega), "processo": pedido, "acao": "confirmar", "motivo": "O motivo da colega.", "dotacao": "registro", "endereco": "Rua da Colega, 10", "partes": "1", "prazo_dias": "10"}, sessao=colega)
-    corpo = _abre(fonte, saude, pedido)
+    r = tratar(fonte, "/completar", "POST", dela | {"token": tok(colega), "processo": pedido, "acao": "confirmar", "motivo": "O motivo da colega.", "dotacao": "registro", "endereco": "Rua da Colega, 10",
+                                                     "partes": "1", "prazo_dias": "10"}, sessao=colega)
     assert r["statusCode"] == 303, re.findall(r"Nada foi gravado[^<]*", r["body"])
-    assert _campos(corpo)["motivo"] == "O motivo que ela escreveu." and "outra pessoa confirmou este pedido" in corpo
-    _guarda(fonte, saude, pedido, **{**ESCRITO, "motivo": "O motivo que ela escreveu, e mais uma letra."})      # ela continua escrevendo na aba de antes, e o aviso continua
-    assert "outra pessoa confirmou este pedido" in _abre(fonte, saude, pedido)
+
+
+@pytest.mark.parametrize("passo", [0, 1], ids=["no mesmo segundo", "com segundos entre uma e outra"])
+@pytest.mark.parametrize("quando", ["só antes da colega", "antes e depois da colega", "só depois da colega"])
+def test_o_rascunho_avisa_que_a_colega_confirmou(fonte, saude, pedido, monkeypatch, quando, passo):  # noqa: F811
+    """A hora não decide: a página aberta grava o rascunho de novo a cada pausa, quem a abriu antes pode começar a escrever só depois da colega, e o banco guarda só o segundo."""
+    comeco, vezes = datetime.fromisoformat(db.agora_iso()), itertools.count()
+    monkeypatch.setattr(db, "agora_iso", lambda: (comeco + timedelta(seconds=passo * next(vezes))).isoformat(timespec="seconds"))
+    if quando != "só depois da colega":
+        _guarda(fonte, saude, pedido, **ESCRITO)
+    _a_colega_confirma(fonte, pedido)
+    if quando != "só antes da colega":
+        _guarda(fonte, saude, pedido, **ESCRITO)
+    corpo = _abre(fonte, saude, pedido)
+    assert _campos(corpo)["motivo"] == "O motivo que ela escreveu." and "Outra pessoa confirmou este pedido" in corpo
+
+
+def test_o_aviso_da_colega_so_sai_na_parte_que_vale_como_ela_confirmou(fonte, saude, pedido):  # noqa: F811
+    _a_colega_confirma(fonte, pedido)
+    dela = _campos(_abre(fonte, saude, pedido)) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "motivo": "O motivo da secretaria."}
+    assert tratar(fonte, "/completar", "POST", dela, sessao=saude)["statusCode"] == 303
+    _guarda(fonte, saude, pedido, **ESCRITO)                                        # o motivo já é dela, e não troca nada da colega
+    corpo = _abre(fonte, saude, pedido)
+    assert "ainda não foi confirmado" in corpo and "Outra pessoa confirmou" not in corpo
+    _guarda(fonte, saude, pedido, **ESCRITO, endereco="Rua da Pessoa, 77")          # o endereço é o da colega
+    assert "Outra pessoa confirmou este pedido" in _abre(fonte, saude, pedido)
+
+
+def test_sem_a_tabela_do_rascunho_a_pagina_abre_recusa_e_confirma(con, fonte, saude, pedido):  # noqa: F811
+    """Entre a troca do código e a migração 0072 a tabela não existe. A página segue no ar, e só não guarda rascunho."""
+    con.execute("DROP TABLE rascunho_do_complemento")
+    con.commit()
+    campos = _campos(_abre(fonte, saude, pedido)) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "motivo": "O motivo da secretaria.", "dotacao": "registro", "endereco": "Rua Dois, 225",
+                                                     "partes": "1", "prazo_dias": "10"}
+    assert _guarda(fonte, saude, pedido, **ESCRITO)["statusCode"] == 404              # a página recebe a recusa e tenta de novo em 10 segundos
+    assert tratar(fonte, "/completar", "POST", campos | {"data": "01/01/2020"}, sessao=saude)["statusCode"] == 400
+    assert tratar(fonte, "/completar", "POST", campos, sessao=saude)["statusCode"] == 303
+    assert _campos(_abre(fonte, saude, pedido))["motivo"] == "O motivo da secretaria."
 
 
 @pytest.mark.parametrize(("rota", "mais"), [("completar", {}), ("publicar", {}), ("documento", {"tipo": "estudo_tecnico"}), ("precos", {}), ("liberacoes", {}), ("compra", {})])
@@ -96,3 +130,28 @@ def test_a_sessao_que_caiu_nao_diz_que_a_compra_andou():
     linha = {"o_que": "recusado", "pagina": "compras", "detalhe": "acesso-fechado", "resposta": 303}
     assert "andado" not in tela_dos_acessos.frase(linha, {}) and "o acesso foi bloqueado ou a senha foi trocada" in tela_dos_acessos.frase(linha, {})
     assert tela_dos_acessos.frase({**linha, "pagina": "compra", "detalhe": ""}, {}).endswith("porque a compra já tinha andado")
+
+
+def _do_formulario(corpo):
+    return _campos(corpo) | {"visto": re.search(r'name="visto" value="(\d+)"', corpo)[1]}
+
+
+def _confirma(fonte, sessao, numero, campos, **muda):  # noqa: F811
+    return tratar(fonte, "/completar", "POST", campos | {"token": tok(sessao), "processo": numero, "acao": "confirmar", "dotacao": "registro", **muda}, sessao=sessao)
+
+
+def test_quem_abriu_antes_da_colega_e_avisada_uma_vez_ao_confirmar(fonte, saude, pedido):  # noqa: F811
+    """A aba aberta antes confirma sem passar pela página nova. O aviso vem antes de qualquer outra recusa, e o clique seguinte vale."""
+    aba = _do_formulario(_abre(fonte, saude, pedido)) | {"motivo": "O motivo da secretaria.", "endereco": "Rua da Secretaria, 20", "partes": "1", "prazo_dias": "10"}
+    _a_colega_confirma(fonte, pedido)
+    r = _confirma(fonte, saude, pedido, aba, data="01/01/2020")
+    assert r["statusCode"] == 400 and "Nada foi gravado: outra pessoa confirmou este pedido" in r["body"] and _campos(r["body"])["motivo"] == "O motivo da secretaria."
+    assert _campos(_abre(fonte, sessao_de(fonte, "central"), pedido))["motivo"] == "O motivo da colega."
+    assert _confirma(fonte, saude, pedido, _do_formulario(r["body"]), data="31/12/2099")["statusCode"] == 303
+    assert _campos(_abre(fonte, sessao_de(fonte, "central"), pedido))["motivo"] == "O motivo da secretaria."
+
+
+def test_quem_abriu_depois_da_colega_confirma_direto(fonte, saude, pedido):  # noqa: F811
+    _a_colega_confirma(fonte, pedido)
+    assert _confirma(fonte, saude, pedido, _do_formulario(_abre(fonte, saude, pedido)), motivo="O motivo da secretaria.")["statusCode"] == 303
+    assert _confirma(fonte, saude, pedido, _do_formulario(_abre(fonte, saude, pedido)), motivo="Outro motivo da secretaria.")["statusCode"] == 303

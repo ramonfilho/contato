@@ -98,7 +98,7 @@ def _frase_do_rascunho(c: dict) -> str:
     r = c.get("rascunho") or {}
     if not r.get("campos") or not c.get("mexeu") or c.get("recusada"):
         return ""
-    outra = " Depois disso, outra pessoa confirmou este pedido, e confirmar agora troca o que ela gravou." if r.get("outra_confirmou") else ""
+    outra = " Outra pessoa confirmou este pedido, e confirmar agora troca o que ela gravou." if any(nome in r.get("de_outra", ()) for nome in c["mexeu"].split()) else ""
     return f'<p class="explica" role="status" data-rascunho>O que você escreveu está de volta, e ainda não foi confirmado.{outra}</p>'
 
 
@@ -187,7 +187,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", a
     corpo = (f'{no_alto}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Complete o pedido</h1></div>'
              '<p class="sub">O sistema já preencheu o que pôde com a melhor sugestão. Confira, troque o que estiver errado e confirme.</p>'
              f'{_frase_do_rascunho(c)}<form id="completar-{numero}" class="filtros completar" data-de-quem="{_e(de_quem)}"{recusada} method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{perguntar}{"" if c["preco"]["prontas"] else " data-medidas"}>'
-             f'{tc.escondidos(cascata, compra, "")}{bloco_do_motivo(c)}{_bloco_da_entrega(c["pedido"]["entrega"], c["opcoes"].get("entrega", []))}'
+             f'{tc.escondidos(cascata, compra, "", visto=c["visto"])}{bloco_do_motivo(c)}{_bloco_da_entrega(c["pedido"]["entrega"], c["opcoes"].get("entrega", []))}'
              f'{"".join(_bloco_da_variacao(v, itens[v["item_id"]]) for v in c["pedido"]["variacoes"] if v["item_id"] in itens)}{bloco_do_plano(c)}{bloco_da_dotacao(c)}{bloco_do_preco(c["preco"])}'
              '<p class="explica" role="status" data-estado></p><div class="acoes"><button class="br-button primary" type="submit" name="acao" value="confirmar">Confirmar e seguir</button>'
              f'<a class="br-button secondary" href="{tc.endereco(base, tc.COMPRA, numero)}">Deixar para depois</a></div></form>')
@@ -203,7 +203,8 @@ def do_formulario(campos: dict[str, str]) -> dict[str, Any]:
             variacoes.append({"item_id": int(achado.group(1)), "nome": valor, "partes": [p for p in partes if p["nome"] or p["quantidade"]]})
     plano, dotacao = campos.get("plano", ""), campos.get("dotacao", "")
     precos = {nome[7:]: valor for nome, valor in campos.items() if nome.startswith("medida_") and re.fullmatch(CHAVE_DA_MEDIDA, nome[7:])}
-    return {**({"precos": precos} if precos else {}), "motivo": {**{k: campos.get(k, "") for k in ("motivo", "prioridade", "vinculo")}, "data": _em_iso(campos.get("data", ""))}, "entrega": {"endereco": campos.get("endereco", ""), "partes": campos.get("partes", ""), "cada_dias": campos.get("cada_dias", ""), "prazo_dias": campos.get("prazo_dias", ""),
+    visto = {"visto": int(campos["visto"])} if re.fullmatch(r"\d{1,12}", campos.get("visto", "")) else {}
+    return {**({"precos": precos} if precos else {}), **visto, "motivo": {**{k: campos.get(k, "") for k in ("motivo", "prioridade", "vinculo")}, "data": _em_iso(campos.get("data", ""))}, "entrega": {"endereco": campos.get("endereco", ""), "partes": campos.get("partes", ""), "cada_dias": campos.get("cada_dias", ""), "prazo_dias": campos.get("prazo_dias", ""),
                         "prazo_uteis": campos.get("prazo_uteis") == "1"}, "variacoes": variacoes,
             "plano": {"depois": True} if campos.get("plano_depois") == "1" else {"fora_do_plano": True} if plano == "fora" else {"numero": campos.get("plano_outra", "") if plano == "outra" else plano},
             "dotacao": {"registro_de_precos": True} if dotacao == "registro" else {"codigo": campos.get("dotacao_outra", "") if dotacao == "outra" else dotacao}}
