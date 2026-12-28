@@ -178,10 +178,10 @@ def _o_servico_segue_sem_modelo(p):
 def _segue_sem_modelo(p):
     p.clica("Escolher o modelo")
     p.pg.wait_for_url(re.compile("/compras-parecidas"))
-    # escrever sem modelo vem depois das compras que existem, e está na janela sem a pessoa rolar a página
+    # escrever sem modelo vem depois das compras que existem, e no computador está na janela sem a pessoa rolar a página. No celular as compras sozinhas já passam da janela
     p.pg.locator(".compras-parecidas .compra").first.wait_for()
     sem_modelo = p.pg.get_by_role("button", name="Escrever sem modelo").first.bounding_box()
-    assert p.pg.evaluate("window.scrollY") == 0 and sem_modelo["y"] + sem_modelo["height"] <= 800, sem_modelo
+    assert p.pg.evaluate("window.scrollY") == 0 and (p.largura < 1280 or sem_modelo["y"] + sem_modelo["height"] <= 800), sem_modelo
     ordem = p.pg.eval_on_selector_all(".compras-parecidas .compra, .rodape-da-escolha", "l => l.map(e => e.className)")
     assert len(ordem) >= 2 and "rodape-da-escolha" in ordem[-1] and not any("rodape-da-escolha" in o for o in ordem[:-1]), ordem
     p.confere("modelo").volta_para("Voltar para a compra", r"/compra\?processo=")
@@ -219,8 +219,8 @@ def _escreve(p, botao):
 def _corrige(p, ordem, texto):
     p.pg.click(f"#parte-{ordem} [data-abre]")
     p.pg.fill(f"#texto-{ordem}", texto)
-    p.pg.click(f"#corrigir-{ordem} button[type=submit]")
-    p.pg.wait_for_url(re.compile("feito=|/documento"))
+    with p.pg.expect_navigation(url=re.compile("feito=corrigiu")):       # o endereço de antes também é o do documento: sem esperar a página nova, o clique seguinte caía na velha e se perdia
+        p.pg.click(f"#corrigir-{ordem} button[type=submit]")
     p.pg.locator(f"#parte-{ordem}", has_text=texto[:30]).wait_for()
 
 
@@ -269,7 +269,9 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     # o estudo técnico: escreve, corrige, escreve uma parte de novo, envia, volta com o motivo e é aprovado
     _escreve(dela, "Escrever o estudo técnico")
     _corrige(dela, 4, "A despesa corre por conta da dotação 10.302.0001.")
-    dela.pg.click("#parte-2 .ferramentas button")
+    with dela.pg.expect_navigation(url=re.compile("#parte-2$")):         # a página de antes também diz "Escrito em", e o Enviar clicado nela se perdia quando a nova chegava
+        dela.pg.click("#parte-2 .ferramentas button")
+    dela.pg.locator("[data-escrita]").wait_for(state="detached", timeout=30_000)
     dela.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
     if "dotação 10.302.0001" not in dela.pg.inner_text("#parte-4"):
         defeitos.append("escrever a parte 2 de novo apagou a correção da parte 4")
