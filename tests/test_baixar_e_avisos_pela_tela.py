@@ -16,6 +16,7 @@ from contato import documento_em_pdf
 from contato.lambdas import compras_banco
 from tests.test_compra_em_andamento import SENHA, abrir, acesso, andar, ate, banco, certo, com_precos, escolher, escrever, nomear, piloto, quem  # noqa: F401
 from tests.test_documento_em_pdf import DaTela, NO_PAPEL_OS_PRECOS, do_documento, paginas, sem_os_precos
+from tests.test_registro_das_acoes_da_compra import _frases
 from tests.test_tela_da_compra import com_o_exemplo, site  # noqa: F401
 
 
@@ -230,3 +231,11 @@ def test_o_nome_que_saiu_no_documento_aprovado_nao_muda_quando_o_cadastro_muda(s
     # a página diz na etapa o mesmo nome do papel, e o histórico não diz que alguém o escreveu
     pagina = site.pagina("central", "/compra", f"processo={compra}")
     assert (pagina.count("Sara Saúde"), pagina.count("Ana Lima"), "Responsável da etapa" in pagina) == (3, 1, False)
+
+
+def test_o_registro_de_acesso_diz_qual_documento_a_pessoa_baixou(site, quem, banco):  # noqa: F811
+    compra = abrir(quem["saude"])
+    ate(quem["saude"], quem["central"], compra, "termo-de-referencia")
+    for tipo in ("estudo_tecnico", documento_em_pdf.MAPA, "todos"):
+        assert site.abre("saude", "/documento/baixar", f"processo={compra}&tipo={tipo}")["statusCode"] == 200
+    assert [f for _, f in _frases(banco)] == [f"Baixou: Documento da compra ({qual})" for qual in ("Estudo técnico", "Mapa de preços", "Todos os documentos prontos")]

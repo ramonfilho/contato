@@ -10,6 +10,8 @@ import json
 import os
 import re
 import threading
+import time
+import uuid
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -17,7 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 import psycopg
 
 from contato import acesso_do_piloto as acesso
-from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem
+from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, registro_de_acesso
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
@@ -28,9 +30,14 @@ from tests.test_compras_para_escolher import _compra
 from tests.test_fornecedores_do_piloto import ALFA, SAUDE, _contrato, _de_fora
 
 BASE, SEGREDO, SENHA = tela.BASE_PADRAO, "prova-das-telas-" + "x" * 24, "senha-inventada-da-prova"
-PESSOAS = {"central": ("Marina Duarte de Albuquerque", "central", None), "saude": ("Paulo Neves", "secretaria", "saude"), "educacao": ("Rosa Lima", "secretaria", "educacao")}
+PESSOAS = {"central": ("Marina Duarte de Albuquerque", "central", None), "saude": ("Paulo Neves", "secretaria", "saude"), "educacao": ("Rosa Lima", "secretaria", "educacao"),
+           "colega": ("Vera Colares", "central", None)}
 CATALOGO = ("PAPEL A4, MATERIAL: PAPEL SULFITE, GRAMATURA: 75 G/M2, COR: BRANCA", "OXIGÊNIO MEDICINAL, APLICAÇÃO: USO HOSPITALAR, ACONDICIONAMENTO: CILINDRO", "ARROZ, TIPO: 1, CLASSE: LONGO FINO",
             "CADEIRA GIRATÓRIA, MATERIAL: AÇO, TIPO ENCOSTO: REGULÁVEL, CARACTERÍSTICAS ADICIONAIS: COM BRAÇO, REVESTIMENTO: COURVIN", "CANETA ESFEROGRÁFICA, COR TINTA: AZUL")
+ACESSOS = ({"o_que": "entrou", "pagina": "entrada", "resposta": 303}, {"o_que": "abriu", "pagina": "compras"}, {"o_que": "mudou", "pagina": "usuarios", "detalhe": "senha-3", "resposta": 303},
+           {"o_que": "nao-entrou", "pagina": "entrada", "detalhe": "senha-errada-cinco-vezes", "resposta": 429}, {"o_que": "mudou", "pagina": "minha-senha", "resposta": 303},
+           {"o_que": "mudou", "pagina": "documento", "detalhe": "parte-de-novo-termo-de-referencia", "resposta": 303}, {"o_que": "baixou", "pagina": "plano-anual"},
+           {"o_que": "recusado", "pagina": "compra", "detalhe": "termo-de-referencia", "resposta": 303})
 OBJETOS = ("Aquisição de papel sulfite A4 para as unidades da Secretaria Municipal de Saúde", "Registro de preços para futura e eventual aquisição de papel A4 e outros materiais de expediente, conforme "
            "as especificações do termo de referência e os quantitativos de cada secretaria participante", "Aquisição de oxigênio medicinal em cilindros para a atenção básica", "Contratação de empresa para manutenção "
            "preventiva e corretiva de cadeiras giratórias", "Aquisição de arroz tipo 1 para a alimentação escolar", "Aquisição de canetas e materiais de escritório")
@@ -74,6 +81,9 @@ def _semear(con: db.Conexao) -> dict[str, int]:
     for n in range(40):
         chamadas_de_ia.gravar(con, dict(tarefa="ler_plano", modelo="claude-haiku-5-5", uso={"entrada": 100, "saida": 10, "cache_lidos": 0, "cache_escritos": 0}, custo=0.0125, lote=False, itens=1,
                                         inicio=db.agora_iso(), passo="ler_plano", documento=f"termo de referência {n}", tipo="leitura"))
+    for n in range(60):         # duas páginas do registro de acesso, de todos os jeitos que ele fala
+        registro_de_acesso.gravar(con, {"pedido": str(uuid.UUID(int=n)), "quando": time.time() - 60 * n, "usuario_id": n % 3 + 1, "resposta": 200, "endereco": "2804:14c:65a1:4f00:9d2e:7bff:fe31:88aa",
+                                        **ACESSOS[n % len(ACESSOS)]})
     fonte, central, numeros = tela.fonte_direta(con), con.execute("SELECT id FROM usuario WHERE email = 'central@prova.invalid'").fetchone()["id"], []
     for n, (texto, secretaria) in enumerate((("papel sulfite a4", "educacao"), ("oxigênio medicinal", "saude"), ("arroz tipo 1", "educacao"), ("cadeira giratória com braço", "saude")) * 7):
         achado = fonte.encaixar([texto])[0]

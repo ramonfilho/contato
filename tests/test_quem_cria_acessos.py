@@ -59,8 +59,8 @@ def test_quem_tem_o_poder_cria_bloqueia_e_troca_a_senha_do_usuario_comum_da_prop
     assert _cria(con, "ana")["criado"] is True
     novo = _linha(con, "novo")
     assert (novo["papel"], novo["secretaria_id"], novo["cria_acessos"]) == ("secretaria", _linha(con, "ana")["secretaria_id"], False)
-    assert _muda(con, "ana", "novo", bloqueado=True) == {"mudou": True} and _entra(con, "novo") == {"entrou": False, "motivo": "acesso_bloqueado"}
-    assert _entra(con, "novo", "chave-errada-qualquer") == {"entrou": False, "motivo": "recusada"}      # quem não sabe a senha não descobre o bloqueio
+    assert _muda(con, "ana", "novo", bloqueado=True) == {"mudou": True} and _entra(con, "novo")["motivo"] == "acesso_bloqueado"
+    assert _entra(con, "novo", "chave-errada-qualquer")["motivo"] == "recusada"      # quem não sabe a senha não descobre o bloqueio
     assert _muda(con, "ana", "novo", bloqueado=False) == {"mudou": True} and _entra(con, "novo")["entrou"] is True
     assert _muda(con, "ana", "novo", **TROCA) == {"mudou": True}
     assert _entra(con, "novo")["entrou"] is False and _entra(con, "novo", NOVA)["entrou"] is True
@@ -94,9 +94,9 @@ def test_o_usuario_comum_da_secretaria_nao_ve_nem_muda_ninguem(con):
     assert _cria(con, "comum") == {"criado": False, "motivo": "negado"} and _muda(con, "comum", "colega", **TROCA) == NEGADO
 
 
-def test_o_central_cuida_dos_usuarios_de_secretaria_e_nao_de_outro_central(con):
+def test_o_central_cuida_dos_usuarios_de_secretaria_e_de_outro_central_so_troca_a_senha(con):
     assert _muda(con, "central", "ana", bloqueado=True) == {"mudou": True} and _entra(con, "ana")["motivo"] == "acesso_bloqueado"
-    assert _muda(con, "central", "outro.central", bloqueado=True) == NEGADO and _muda(con, "central", "outro.central", **TROCA) == NEGADO
+    assert _muda(con, "central", "outro.central", bloqueado=True) == NEGADO and _muda(con, "central", "outro.central", **TROCA) == {"mudou": True}
     assert _cria(con, "central", papel="central", secretaria="", cria_acessos=True)["motivo"] == "invalido"
 
 

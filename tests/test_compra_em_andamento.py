@@ -357,7 +357,8 @@ def test_a_limpeza_de_teste_leva_junto_o_que_pende_da_compra(banco, quem, monkey
     ate(prova, prova, compra, "aprovacoes")
     certo("compra.anotar", usuario_id=prova, processo_id=compra, etapa="aprovacoes", campos={"responsavel": "Prova"})
     r = certo("dado_de_teste.apagar")
-    assert r["processo"] == 1 and r["documento_do_processo"] == 5 and r["andamento_da_compra"] > 5 and r["campo_da_compra"] == 1
+    # os campos são o que ela anotou e o nome de quem assina, que cada uma das quatro aprovações escreveu
+    assert r["processo"] == 1 and r["documento_do_processo"] == 5 and r["andamento_da_compra"] > 5 and r["campo_da_compra"] == 5
     assert banco.execute("SELECT count(*) AS n FROM parte_do_documento").fetchone()["n"] == 0
     assert certo("compra.ler", usuario_id=quem["saude"], processo_id=de_verdade)["processo"]["id"] == de_verdade
 
