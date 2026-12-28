@@ -166,11 +166,16 @@ def _candidata(chave, mesma=False, modalidade="Dispensa"):
 
 
 def test_a_do_modelo_vem_primeiro_e_as_da_mesma_secretaria_vem_antes_entre_as_que_completam():
-    lista = [_candidata("a"), _candidata("b", True), _candidata("c"), _candidata("d", True)]
-    assert [c["chave_compra"] for c in pagina.as_tres(lista, "c")] == ["c", "b", "a"]
+    """Num pedido comprido a lista tem sempre 3 compras: as que o modelo diz e, para completar, as mais perto do pedido."""
+    lista = [{**_candidata(k, mesma), "objeto": k, "linhas_da_mesma_compra": [k], "documentos": {}} for k, mesma in (("a", False), ("b", True), ("c", False), ("d", True))]
+
+    def as_tres(candidatas, escolha):
+        return [c["chave_compra"] for c in pagina.listar(lambda *_, **__: {"candidatas": candidatas}, 1, tipo=TR, objeto="café torrado e moído para todas as escolas", vetor=None,
+                                                         julgar=lambda *_: {"escolha": escolha})["compras"]]
+    assert as_tres(lista, "c") == ["c", "b", "a"]
     # a da mesma secretaria que está fora das 3 primeiras da busca não entra no lugar de uma mais parecida
-    assert [c["chave_compra"] for c in pagina.as_tres(lista, None)] == ["b", "a", "c"]
-    assert pagina.as_tres([], None) == []
+    assert as_tres(lista, None) == ["b", "a", "c"]
+    assert as_tres([], None) == []
 
 
 def test_a_regra_da_forma_vale_so_no_edital_e_a_forma_sem_decisao_nunca_sai():

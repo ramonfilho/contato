@@ -429,13 +429,13 @@ def test_o_preambulo_do_edital_sai_antes_do_corte(texto, fica):
 
 def test_o_juiz_le_o_que_a_compra_comprou_e_nao_o_preambulo():
     preambulo = "A Prefeitura torna pública a abertura do Processo número 7/2024, " + "regido pela Lei Federal, " * 20
-    [c] = base_de_leitura._candidatas_do_juiz([_linha("x-1", 1.0, "1", "7/2024", f"{preambulo}. OBJETO: Aquisição de cadeiras escolares, CPF 111.444." + "777-35")], com_vetor=False)
+    [c] = base_de_leitura._candidatas_do_juiz(base_de_leitura._distintas([_linha("x-1", 1.0, "1", "7/2024", f"{preambulo}. OBJETO: Aquisição de cadeiras escolares, CPF 111.444." + "777-35")]), com_vetor=False)
     assert c["objeto"] == "Aquisição de cadeiras escolares, CPF [CPF oculto]"
 
 
 def test_as_linhas_da_mesma_compra_viram_uma_candidata(monkeypatch):
     monkeypatch.setattr(base_de_leitura, "CANDIDATAS_DO_JUIZ", 3)
-    c = base_de_leitura._candidatas_do_juiz([dict(x) for x in REPUBLICADA], com_vetor=False)
+    c = base_de_leitura._candidatas_do_juiz(base_de_leitura._distintas([dict(x) for x in REPUBLICADA]), com_vetor=False)
     assert [x["chave_compra"] for x in c] == ["x-000037", "x-000200", "x-000201"] and [x["numero"] for x in c] == [1, 2, 3]
     assert c[0]["linhas_da_mesma_compra"] == ["x-000037", "x-000105", "x-000159"]
     assert c[1]["linhas_da_mesma_compra"] == ["x-000200"] and c[2]["linhas_da_mesma_compra"] == ["x-000201"]
@@ -447,7 +447,7 @@ def test_com_vetor_as_linhas_da_mesma_compra_tambem_viram_uma(monkeypatch):
     monkeypatch.setattr(base_de_leitura, "CANDIDATAS_DO_JUIZ", 3)
     monkeypatch.setattr(base_de_leitura, "PELAS_PALAVRAS_DO_JUIZ", 1)
     linhas = [dict(x, sentido=s, nota=s) for x, s in zip(REPUBLICADA, (0.5, 0.5, 0.9, 0.4, None, 0.8), strict=True)]
-    c = base_de_leitura._candidatas_do_juiz(linhas, com_vetor=True)
+    c = base_de_leitura._candidatas_do_juiz(base_de_leitura._distintas(linhas), com_vetor=True)
     # a primeira pelas palavras (000037, que leva as três linhas) e as duas mais perto no sentido, sem repetir a mesma compra. A nota da
     # compra 000037 é a melhor das três linhas dela (0,9, da 000159), e por isso ela vem antes da 000300 (0,8)
     assert [x["chave_compra"] for x in c] == ["x-000037", "x-000300", "x-000200"]
@@ -460,7 +460,7 @@ def test_a_compra_entra_pela_melhor_nota_de_sentido_entre_as_linhas_dela(monkeyp
     cafe, outra = _linha("x-000001", 1.0, "1", "1", "Aquisição de café", 0.1), _linha("x-000002", 0.5, "2", "2", "Aquisição de chá", 0.6)
     primeira, segunda = _linha("x-000037", 0.3, "8", "40", MOTOBOY, None), _linha("x-000105", 0.2, "8", "40", MOTOBOY, 0.7)
     linhas = [cafe, outra, primeira, segunda]
-    c = base_de_leitura._candidatas_do_juiz(linhas, com_vetor=True)
+    c = base_de_leitura._candidatas_do_juiz(base_de_leitura._distintas(linhas), com_vetor=True)
     # a compra das duas linhas entra com a chave da primeira pelas palavras, mesmo com a nota de sentido vindo da outra linha
     assert [(x["chave_compra"], x["sentido"]) for x in c] == [("x-000037", 0.7), ("x-000001", 0.1)]
     assert primeira["sentido"] is None and segunda["sentido"] == 0.7  # as linhas da busca ficam como estavam

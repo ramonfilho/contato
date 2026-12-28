@@ -5,7 +5,8 @@ import time
 
 import pytest
 
-from contato import compras_para_escolher as escolher, juiz_da_base_de_leitura as juiz, tela_compras_parecidas as parecidas
+from contato import base_de_leitura, compras_para_escolher as escolher, juiz_da_base_de_leitura as juiz, tela_compras_parecidas as parecidas
+from contato.nomes_da_coisa import PERTO
 from tests.test_compras_para_escolher import TR, _compra, compras, con, usuarios  # noqa: F401
 
 NOMES = {"poste": ["poste de concreto", "postes de iluminação"], "post": ["postagem", "poste"], "posted de concreto": ["poste de concreto"],
@@ -20,7 +21,10 @@ def base(con):  # noqa: F811
 
 
 def _da_lista(con, usuarios, texto, **mais):  # noqa: F811
-    return [(c["chave_compra"], c["digitada"]) for c in escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto=texto, **mais)["candidatas"]]
+    """As que têm o nome da coisa. As outras estão na lista só por serem as mais perto do pedido, e o modelo é quem diz se alguma delas aparece."""
+    lista = escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto=texto, **mais)["candidatas"]
+    assert [c["numero"] for c in lista] == list(range(1, len(lista) + 1)) and not any(c["digitada"] for c in lista if c["bate_por"] == PERTO)
+    return [(c["chave_compra"], c["digitada"]) for c in lista if c["bate_por"] != PERTO]
 
 
 @pytest.mark.parametrize(("texto", "na_frente", "depois"), [("poste", ["poste"], []), ("post", [], ["poste"]), ("posted de concreto", ["poste"], []),
@@ -65,14 +69,16 @@ def test_a_lista_sai_so_com_as_digitadas_e_se_completa_no_fim_sem_mexer_no_que_e
     resto, perguntas = _listar(banco, na_tela=["a", "b"])
     assert chaves(resto) == ["a", "b", "c"] and not resto["falta_completar"] and "c" in perguntas and set(perguntas) <= {"c", "d"}      # as que já estão na tela não são perguntadas de novo
     assert chaves(_listar(banco)[0]) == ["a", "b", "c"]                                                             # com os nomes guardados, a mesma lista de uma vez só
-    sem_digitada, _ = _listar(_banco([], ["c"]), em_partes=True, prontos=False)
-    assert chaves(sem_digitada) == ["c"] and not sem_digitada["falta_completar"]                                    # nada tem a palavra: a busca espera os nomes
+    sem_digitada, perguntas = _listar(_banco([], ["c"]), em_partes=True, prontos=False)
+    assert chaves(sem_digitada) == [] and sem_digitada["falta_completar"] and perguntas == []                       # nada tem a palavra: o resto da lista espera os nomes
+    assert chaves(_listar(_banco([], ["c"]))[0]) == ["c"]
     nenhuma, _ = _listar(banco, em_partes=True, relacoes={"a": juiz.NENHUMA, "b": juiz.NENHUMA, "d": juiz.NENHUMA})
     assert chaves(nenhuma) == ["c"]
 
 
 def test_a_lista_nao_espera_o_modelo_que_demora(monkeypatch):
-    monkeypatch.setattr(parecidas, "PRAZO_DA_LISTA_S", 0.2)
+    """A que tem o nome inteiro no título aparece sem a relação, e a etiqueta dela vem depois."""
+    monkeypatch.setattr(parecidas, "PRAZO_DO_RESTO_S", 0.2)
     monkeypatch.setattr(parecidas, "PRAZO_MINIMO_DO_MODELO_S", 0.1)
     inicio = time.perf_counter()
     r, _ = _listar(_banco(["a", "b", "c"], []), demora=1.0)
@@ -81,20 +87,48 @@ def test_a_lista_nao_espera_o_modelo_que_demora(monkeypatch):
 
 def test_a_compra_que_as_duas_respostas_nao_confirmam_nao_aparece():
     """A régua é 9 em 10 mostradas (Ramon, 27/12/2026): a que uma resposta do modelo disse que serve e a outra disse que não fica fora, no nome inteiro, nos itens e na parte do nome."""
-    from contato import tela_compras_parecidas as parecidas
-    compra = lambda chave, por, **mais: {"chave_compra": chave, "bate_por": por, "digitada": True, **mais}  # noqa: E731
-    lista = [compra("geladeira", "palavra"), compra("freezer", "itens", duvida=True), compra("fogao", "palavra", duvida=True), compra("cama", "palavra")]
-    parecidas._as_que_servem(lista, {"geladeira": "parecida", "freezer": "parecida", "fogao": "parecida", "cama": "nenhuma"}, None, None)
-    assert [c["serve"] for c in lista] == [True, False, False, False]
-    sozinha = [compra("fogao", "parte", duvida=True)]
-    parecidas._as_que_servem(sozinha, {"fogao": "parecida"}, None, None)
-    assert [c["serve"] for c in sozinha] == [False]
+    lista = [_compra_da_lista("geladeira"), _compra_da_lista("freezer", "itens"), _compra_da_lista("fogao"), _compra_da_lista("cama"), _compra_da_lista("forno", "parte")]
+    ditas = {"geladeira": "parecida", "freezer": "parecida", "fogao": "parecida", "cama": "nenhuma", "forno": "parecida"}
+    for todas in ({}, {"iguais": [[], [], []], "parecidas": [["geladeira", "freezer", "fogao"]] * 3}):      # sem e com a resposta da pergunta que lista todas
+        assert _aparecem(lista, ditas=ditas, duvidas=("freezer", "fogao", "forno"), todas=todas) == ["geladeira"]
 
 
-def test_sem_o_nome_em_nenhum_titulo_a_busca_nao_traz_as_mais_perto_pelo_sentido():
-    """Nas 60 buscas de 28/12/2026, das mais perto pelo sentido serviam 7 em 11. Sem elas a lista fica vazia, e a página traz as de outros órgãos."""
-    from contato import nomes_da_coisa
-    assert not hasattr(nomes_da_coisa, "SENTIDO")
+def _compra_da_lista(chave, por="palavra"):
+    return {"chave_compra": chave, "linhas_da_mesma_compra": [chave], "bate_por": por, "digitada": por != PERTO}
+
+
+def _aparecem(lista, curta=True, aponta=None, todas=None, ditas=None, duvidas=()):
+    relacoes = parecidas._Relacoes(None, None, "geladeira")
+    relacoes.ditas, relacoes.duvidas = ditas or {}, set(duvidas)
+    return [c["chave_compra"] for c in parecidas._Concordancia(lista, curta, aponta or {}, todas or {}, relacoes).as_primeiras(lista, 9)[0]]
+
+
+def test_a_que_esta_so_perto_do_pedido_precisa_ser_apontada_e_nenhuma_resposta_pode_negar():
+    """Nas 60 buscas de 28/12/2026, das mais perto pelo sentido serviam 7 em 11. A que não tem o nome só aparece na busca curta quando a pergunta que aponta a mais próxima a diz."""
+    lista, aponta = [_compra_da_lista("freezer", PERTO), _compra_da_lista("cama", PERTO)], {"escolha": None, "parecida": "freezer", "votos": ["parecida freezer"] * 3}
+    iguais = lambda n: {"iguais": [["freezer"]] * n + [[]] * (3 - n), "parecidas": [[], [], []]}  # noqa: E731
+    assert _aparecem(lista, aponta=aponta, todas=iguais(2)) == ["freezer"]
+    assert _aparecem(lista, aponta=aponta, todas=iguais(1)) == []                                                   # uma resposta só não basta
+    assert _aparecem(lista, aponta=aponta, todas=iguais(1), ditas={"freezer": "parecida"}) == ["freezer"]           # com a relação a favor, basta
+    assert _aparecem(lista, aponta=aponta, todas=iguais(3), ditas={"freezer": "nenhuma"}) == []
+    assert _aparecem(lista, aponta=aponta, todas=iguais(3), ditas={"freezer": "parecida"}, duvidas=["freezer"]) == []
+    assert _aparecem(lista, aponta={"escolha": None, "votos": ["nenhuma"] * 3}, todas=iguais(3), ditas={"freezer": "igual"}) == []
+
+
+def test_num_pedido_comprido_vale_a_maioria_das_respostas_e_a_apontada_vem_na_frente():
+    lista = [_compra_da_lista(k, por) for k, por in (("a", "palavra"), ("b", PERTO), ("c", "itens"), ("d", PERTO))]
+    todas = {"iguais": [["a", "b"], ["b"], ["a", "c"]], "parecidas": [["d"], ["d"], []]}
+    assert _aparecem(lista, False, {"escolha": None, "parecida": "d", "votos": ["parecida d", "parecida d", "nenhuma"]}, todas) == ["d", "a", "b"]
+    assert _aparecem(lista, False, {"escolha": "b", "votos": ["igual b"] * 3}, todas) == ["b", "a"]                  # a c só tem uma resposta, e a d ninguém apontou
+    assert _aparecem(lista, False, {"escolha": "b", "votos": ["igual b"] * 3}) == ["b"]                              # sem a segunda pergunta, vale a apontada
+
+
+def test_as_duas_procuras_viram_uma_lista_so_e_cada_compra_entra_uma_vez():
+    perto = [{"chave_compra": k, "numero": n} for n, k in enumerate("abc", 1)]
+    pelos_nomes = [{"chave_compra": k, "numero": n, "bate_por": "itens", "digitada": k == "d", "item": f"item {k}"} for n, k in enumerate("db", 1)]
+    juntas = base_de_leitura._juntar_as_procuras(perto, pelos_nomes)
+    assert [(c["numero"], c["chave_compra"], c["bate_por"], c["digitada"], c.get("item")) for c in juntas] == [
+        (1, "a", PERTO, False, None), (2, "b", "itens", False, "item b"), (3, "c", PERTO, False, None), (4, "d", "itens", True, "item d")]
 
 
 def test_a_relacao_guardada_com_a_duvida_nao_se_pergunta_de_novo():

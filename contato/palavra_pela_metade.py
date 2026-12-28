@@ -99,9 +99,20 @@ def ler(con: db.Conexao, texto: str) -> Metade | None:
     return Metade(digitada, dict(compras), escritas)
 
 
+def _inteira_nos_documentos(con: db.Conexao, metade: Metade) -> bool:
+    """Se a palavra digitada, escrita assim mesmo, está em mais documentos do que a que a completa, no singular ou no plural. Em 28/12/2026, "van" estava em 80 e "vans" em 13, e "post" em 7 e
+    "postes" em 38."""
+    conta = "(SELECT count(*) FROM texto_do_documento_da_compra WHERE palavras @@ to_tsquery('simple', %s))"
+    a_que_completa = " | ".join(palavra_inteira.formas_escritas(palavra_inteira.sem_acento(metade.palavras()[0])))
+    return con.execute(f"SELECT {conta} > {conta} AS inteira", (metade.digitada, a_que_completa)).fetchone()["inteira"]
+
+
 def nos_documentos(con: db.Conexao, metade: Metade) -> str:
-    """A palavra que se procura no texto dos documentos. É a primeira que completa a digitada: "post" está no texto de um nobreak, e quem o digita quer poste. É a própria digitada quando um
-    documento tem o plural dela que muda o fim, porque só a palavra inteira tem esse plural. Sem isso, "hospital" não achava o documento que fala dos hospitais."""
+    """A palavra que se procura no texto dos documentos. É a primeira que completa a digitada: "post" está no texto de um nobreak, e quem o digita quer poste. É a própria digitada quando ela
+    está sozinha em mais documentos do que a que a completa, e quando um documento tem o plural dela que muda o fim, porque só a palavra inteira tem esse plural. Sem isso, "hospital" não
+    achava o documento que fala dos hospitais."""
+    if _inteira_nos_documentos(con, metade):
+        return metade.digitada
     plurais = [] if metade.digitada.endswith("s") else sorted(f for f in _outras_formas(metade.digitada) if not f.startswith(metade.digitada))
     if plurais and con.execute("SELECT EXISTS (SELECT 1 FROM texto_do_documento_da_compra WHERE palavras @@ to_tsquery('simple', %s)) AS tem", (" | ".join(plurais),)).fetchone()["tem"]:
         return metade.digitada

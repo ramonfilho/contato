@@ -1,4 +1,4 @@
-"""As três perguntas da busca de compras parecidas passam pela porta única (contato/respostas_guardadas.py): a segunda busca igual não paga nada, e a falha da guarda não derruba a página."""
+"""As perguntas da busca de compras parecidas passam pela porta única (contato/respostas_guardadas.py): a segunda busca igual não paga nada, e a falha da guarda não derruba a página."""
 from __future__ import annotations
 
 import json
@@ -29,6 +29,7 @@ def busca(con, monkeypatch):  # noqa: F811
     monkeypatch.setattr(juiz, "chave_do_parametro", lambda _: "segredo")
     monkeypatch.setattr(juiz, "nomes_da_coisa", lambda *_: pagas.append("nomes") or {"nomes": ["poste de concreto"], "comum": "iluminação pública", "custo_usd": 0.001})
     monkeypatch.setattr(juiz, "julgar_por_maioria", lambda *_: pagas.append("escolha") or {"escolha": A, "parecida": None, "votos": [f"igual {A}"] * 3, "custo_usd": 0.001})
+    monkeypatch.setattr(juiz, "iguais_de_contagem", lambda *_: pagas.append("iguais") or {"iguais": [[A], [A, B], [A, D]], "parecidas": [[B, D], [D], [B]], "inteira": True, "ms": 1.0, "custo_usd": 0.001})
     monkeypatch.setattr(juiz, "relacoes", lambda _o, compras, *_, **__: pagas.append("relacao") or {
         "relacao": {c["chave"]: "igual" if c["chave"] == A else "parecida" for c in compras}, "duvida": [c["chave"] for c in compras if c["chave"] == C], "custo_usd": 0.001, "ms": 1.0})
     trava = threading.Lock()
@@ -49,12 +50,37 @@ chaves = lambda lista: [c["chave_compra"] for c in lista["compras"]]  # noqa: E7
 
 
 def test_a_segunda_busca_igual_nao_chama_o_modelo(busca):
+    """As três perguntas sobre as compras: a que aponta a mais próxima, a que lista todas as iguais e a relação de cada uma. Os nomes da coisa são a quarta, antes delas."""
     primeira = busca.tres()
-    assert {q: busca.pagas.count(q) for q in ("nomes", "escolha")} == {"nomes": juiz.VOTOS_DOS_NOMES, "escolha": 1} and busca.pagas.count("relacao") == 4
+    assert {q: busca.pagas.count(q) for q in ("nomes", "escolha", "iguais", "relacao")} == {"nomes": juiz.VOTOS_DOS_NOMES, "escolha": 1, "iguais": 1, "relacao": 4}
+    assert primeira["relacoes"] == {A: "igual", B: "parecida", D: "parecida"}
     busca.pagas.clear()
     segunda = busca.tres()
     assert busca.pagas == [] and chaves(segunda) == chaves(primeira) == [A, B, D]      # a C, de resposta dividida, também não volta quando a resposta vem da guarda
     assert segunda["medida"]["resposta_guardada"] and segunda["medida"]["custo_usd"] == 0.0 and segunda["relacoes"] == primeira["relacoes"]
+
+
+def test_o_pedido_comprido_tambem_nao_paga_de_novo_e_nao_pergunta_a_relacao(busca):
+    pedido = "poste de concreto armado para iluminação pública das avenidas"
+    listar = lambda: busca.fonte.tres_compras(busca.lugar.pessoas["contagem"], "edital", pedido, adiantada=busca.vetor)  # noqa: E731
+    primeira = listar()
+    assert sorted(busca.pagas) == sorted(["nomes"] * juiz.VOTOS_DOS_NOMES + ["escolha", "iguais"]) and chaves(primeira) == [A, B, C]      # a B e a C completam as 3
+    assert primeira["relacoes"] == {A: "igual"} and primeira["sugerida"] == A
+    busca.pagas.clear()
+    segunda = listar()
+    assert busca.pagas == [] and chaves(segunda) == chaves(primeira) and segunda["medida"]["resposta_guardada"] and segunda["medida"]["custo_usd"] == 0.0
+
+
+def test_so_uma_das_duas_respostas_guardada_paga_so_a_outra(busca, monkeypatch):
+    """A pergunta que caiu na primeira vez é a única que a segunda busca igual faz."""
+    da_lista = juiz.iguais_de_contagem
+    monkeypatch.setattr(juiz, "iguais_de_contagem", lambda *_: (_ for _ in ()).throw(juiz.ErroDoJuiz("fora do ar")))
+    primeira = busca.tres()
+    monkeypatch.setattr(juiz, "iguais_de_contagem", da_lista)
+    busca.pagas.clear()
+    segunda = busca.tres()
+    assert primeira["medida"]["erro_do_modelo"] == "fora do ar" and busca.pagas == ["iguais"] and "resposta_guardada" not in segunda["medida"]
+    assert chaves(primeira) == chaves(segunda) == [A, B, D]
 
 
 def test_a_lista_em_partes_e_o_resto_dela_tambem_nao_pagam_de_novo(busca):
@@ -77,22 +103,25 @@ def test_a_falha_da_guarda_nao_derruba_a_busca(busca):
             raise tela.FonteIndisponivel("fora do ar")
         return busca.chamar(op, {k: v for k, v in argumentos.items() if k != "pergunta"}, leitura_s)
     lista = tela.Fonte(chamar, disparar=chamar).tres_compras(busca.lugar.pessoas["contagem"], "edital", "poste", adiantada=busca.vetor)
-    assert chaves(lista) == [A, B, D] and {"nomes", "escolha", "relacao"} == set(busca.pagas)
+    assert chaves(lista) == [A, B, D] and {"nomes", "escolha", "iguais", "relacao"} == set(busca.pagas)
 
 
 def test_a_pergunta_que_ficou_no_meio_nao_segura_o_pedido_seguinte(busca, monkeypatch):
-    """A nuvem para a cópia da tela quando a página volta. Sem soltar a vez, o pedido que completa a lista esperaria 2 s por ela."""
+    """A nuvem para a cópia da tela quando a página volta. Sem soltar a vez, o pedido que completa a lista esperaria 2 s por ela. E sem as respostas do modelo a primeira parte não mostra
+    compra nenhuma: a que aparecesse podia não servir, e o que está na tela não sai mais dela."""
     solta = threading.Event()
     monkeypatch.setattr(juiz, "relacoes", lambda *_, **__: solta.wait(5) and {"relacao": {}, "duvida": [], "custo_usd": 0.0, "ms": 1.0})
     monkeypatch.setattr(juiz, "nomes_da_coisa", lambda *_: solta.wait(5) and {"nomes": [], "comum": None, "custo_usd": 0.0})
     monkeypatch.setattr(juiz, "julgar_por_maioria", lambda *_: solta.wait(5) and {"escolha": None, "votos": []})
+    monkeypatch.setattr(juiz, "iguais_de_contagem", lambda *_: solta.wait(5) and {"iguais": [], "parecidas": [], "inteira": False, "custo_usd": 0.0})
     monkeypatch.setattr(pagina, "PRAZO_DA_LISTA_S", 1.5)
     try:
         inicio = time.monotonic()
-        assert chaves(busca.tres(em_partes=True)) == [A, B, C] and time.monotonic() - inicio < 2.5
+        parte = busca.tres(em_partes=True)
+        assert chaves(parte) == [] and parte["falta_completar"] and time.monotonic() - inicio < 2.5
         guarda = busca.fonte.respostas_guardadas(busca.lugar.pessoas["contagem"])
         pedido = busca.chamar("compras_para_escolher.candidatas", {"pergunta": juiz.RESUMO_DA_PERGUNTA, "usuario_id": busca.lugar.pessoas["contagem"], "tipo": "edital", "objeto": "poste"})
-        assert not pedido["com_outra_pessoa"]
+        assert not pedido["com_outra_pessoa"] and not pedido["das_iguais"]["com_outra_pessoa"]
         assert guarda.ler("nomes_da_coisa", [juiz.chave_dos_nomes("poste")]) == ({}, [])
         assert guarda.ler("relacao", [juiz.chave_da_relacao("poste", TEXTOS[k]) for k in (A, B, C)]) == ({}, [])
     finally:

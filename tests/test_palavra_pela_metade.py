@@ -95,3 +95,15 @@ def test_a_outra_forma_que_e_outra_palavra_nao_desliga_a_metade(con, usuarios, u
     _compra(con, 11, outra)
     _compra(con, 12, f"Aquisição de {completa}")
     assert _no_alto(con, usuarios["central"], digitado)[0] == [f"Aquisição de {completa}"]
+
+
+@pytest.mark.parametrize(("digitada", "titulo", "nos_textos", "achados"), [
+    ("van", "Locação de vans com motorista", ["Uma van leva os alunos"] * 3 + ["O transporte é feito em vans"], 3),            # inteira nos documentos
+    ("post", "Aquisição de postes de concreto", ["O nobreak mostra o POST ao ligar"] + ["Troca de poste da praça"] * 2, 2)])    # menos comum que a que a completa
+def test_a_palavra_que_mais_documentos_tem_inteira_conta_como_inteira_neles(con, usuarios, usuario_do_ar, digitada, titulo, nos_textos, achados):  # noqa: F811
+    """Em Contagem, "van" está em 80 documentos e "vans" em 13, e a busca do alto trazia só os 13. As compras são as mesmas: a do título vem primeiro."""
+    _compra(con, 11, titulo)
+    for n, texto in enumerate(nos_textos):
+        _compra_com_partes(con, MUNICIPIO, 40 + n, f"Compra número {n}", _parte(TR, 1, [texto, "fim"]))
+    no_alto, documentos = _no_alto(con, usuarios["central"], digitada)
+    assert no_alto == [titulo] and len(documentos) == achados      # um documento a mais ou a menos é o da outra palavra
