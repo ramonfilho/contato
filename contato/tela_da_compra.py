@@ -474,7 +474,8 @@ def linha_escolhida(compra: dict) -> str:
     """A linha do plano já sugerida, as outras que servem e a frase que diz se ela chegou."""
     from contato.tela_do_complemento import bloco_do_plano
     falta = compra["plano"]
-    como, frase = (("chegou", "O sistema preencheu a linha do plano. Confira e confirme.") if falta["chegou"]
+    como, frase = (("dela", "Confirme a linha que você escolheu, ou escolha outra.") if falta.get("enviado")
+                   else ("chegou", "O sistema preencheu a linha do plano. Confira e confirme.") if falta["chegou"]
                    else ("espera", "O sistema ainda está comparando o pedido com o plano anual. Se achar uma linha melhor, ela entra aqui sozinha. Você já pode escolher.") if falta["esperando"]
                    else ("falta", "O sistema não conseguiu comparar o pedido com o plano anual. Escolha você a linha."))
     return (f'<p class="explica" role="status" data-estado="{como}">{frase}</p>'
@@ -487,7 +488,7 @@ def linha_que_falta(base: str, cascata: dict, compra: dict, s: dict) -> str:
     if not falta or s["numero"] > etapas.ORDEM["pesquisa-de-precos"]:
         return ""
     return (f'<section class="bloco" id="linha-do-plano" aria-labelledby="h-linha"><h2 id="h-linha">Falta confirmar a linha do plano anual</h2><form class="filtros completar" method="post" '
-            f'action="{_e(base)}/completar" autocomplete="off"{" data-linha-da-compra" if falta["esperando"] else ""}>{escondidos(cascata, compra, "")}{linha_escolhida(compra)}'
+            f'action="{_e(base)}/completar" autocomplete="off"{" data-linha-da-compra" if falta["esperando"] and not falta.get("enviado") else ""}>{escondidos(cascata, compra, "")}{linha_escolhida(compra)}'
             '<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="plano">Confirmar a linha</button></div></form></section>')
 
 

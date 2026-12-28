@@ -157,3 +157,58 @@ def test_escrever_em_outra_ja_marca_a_opcao_e_os_campos_ficam_da_mesma_altura(na
         assert p.locator(f"input[name={nome}][value=outra]").is_checked()                # sem isto o número escrito se perdia, e valia a sugestão
     assert all(p.locator(f"#{campo}").bounding_box()["height"] >= 40 for campo in ("data", "prioridade", "vinculo", "cada_dias"))      # no Safari do Mac o de escolher tinha 25 pontos
     assert p.evaluate("() => { const e = getComputedStyle(document.querySelector('#data')); return [e.display, e.alignItems]; }") == ["flex", "center"]      # e a data ficava no alto do campo
+
+
+def _do_modelo() -> str:
+    """O que o modelo devolve tarde: outro motivo, outra linha e outra dotação, cada um no seu bloco."""
+    novo = _completo(True, [], " Texto do modelo.")
+    novo["pedido"]["linha_do_plano"], novo["pedido"]["dotacao"] = {**LINHAS[1], "origem": "Do modelo."}, {**DOTACOES[1], "origem": "Do modelo."}
+    novo["opcoes"] = {"plano": [], "dotacao": []}
+    return tela_do_complemento.bloco_do_motivo(novo) + tela_do_complemento.bloco_do_plano(novo) + tela_do_complemento.bloco_da_dotacao(novo)
+
+
+TELA = """() => Object.fromEntries([...document.querySelectorAll('[data-completar] :is(input:not([type=hidden]),select,textarea)')]
+  .filter(c => c.type !== 'radio' || c.checked).map(c => [c.name, c.type === 'checkbox' ? c.checked : c.value]))"""
+
+
+@pytest.mark.parametrize("plano_depois", [False, True])
+def test_a_pagina_recusada_fica_como_a_pessoa_enviou_mesmo_quando_o_modelo_responde_tarde(navegador, plano_depois):  # noqa: F811
+    """O caso da conferência de 27/12/2026: a data no passado volta a página, e a resposta que chega depois apagava o motivo, a outra linha e a outra dotação."""
+    escrito = {"motivo": "O motivo que a pessoa escreveu.", "data": "2020-01-01", "prioridade": "alta", "vinculo": "", "endereco": "Rua da Pessoa, 77", "partes": "3", "cada_dias": "15", "prazo_dias": "9", "plano": "outra", "plano_outra": "8",
+               "dotacao": "outra", "dotacao_outra": "1131.10.301.0016.2110.33903000"} | ({"plano": "491", "plano_outra": "", "plano_depois": "1"} if plano_depois else {})
+    c = _completo(True, [])
+    c["perguntas"] = {"plano": {}, "dotacao": {}, "motivo": {}}
+    c = tela_do_complemento.recusado(c, escrito)
+    p, solto = _abre(navegador, 1280, c, "", espera=True)
+    antes = p.evaluate(TELA)
+    assert antes["motivo"] == escrito["motivo"] and antes["dotacao_outra"] == escrito["dotacao_outra"] and antes["dotacao"] == "outra" and antes["endereco"] == "Rua da Pessoa, 77"
+    if plano_depois:                                                                         # só a linha que a pessoa nunca viu continua chegando
+        solto["rota"].fulfill(status=200, content_type="text/html; charset=utf-8", body=_do_modelo())
+        p.locator("[data-estado]", has_text="Pronto para você conferir: a linha do plano.").wait_for()
+        assert p.evaluate(TELA) == antes | {"plano": "12"}
+    else:
+        p.wait_for_timeout(500)
+        assert antes["plano"] == "outra" and antes["plano_outra"] == "8" and solto["pedidos"] == [] and p.evaluate(TELA) == antes
+
+
+@pytest.mark.parametrize("fez", ["clicou na que já estava marcada", "está no campo e ainda não escreveu", "escreveu"])
+def test_o_que_a_pessoa_mexeu_ou_esta_mexendo_a_resposta_do_modelo_nao_troca(navegador, fez):  # noqa: F811
+    c = _completo(True, [])
+    c["perguntas"] = {"plano": {}, "dotacao": {}, "motivo": {}}
+    p, solto = _abre(navegador, 1280, c, "", espera=True)
+    if fez.startswith("clicou"):
+        p.locator("label", has_text="Linha 491").click()                                     # o navegador não avisa de mudança nenhuma, e a escolha é dela
+        p.evaluate("document.activeElement.blur()")
+    elif fez.startswith("está"):
+        p.focus("#motivo")
+    else:
+        p.fill("#dotacao_outra", "5555")
+    antes = p.evaluate(TELA)
+    solto["rota"].fulfill(status=200, content_type="text/html; charset=utf-8", body=_do_modelo())
+    p.locator("[data-estado]", has_text="Pronto para você conferir").wait_for()
+    depois = p.evaluate(TELA)
+    fica = {"clicou": ["plano"], "está": ["motivo"], "escreveu": ["dotacao", "dotacao_outra"]}[fez.split()[0]]
+    assert {n: depois[n] for n in fica} == {n: antes[n] for n in fica} and depois != antes
+    if fez.startswith("está"):
+        p.keyboard.type("Oi ")
+        assert "Oi " in p.input_value("#motivo")                                             # o cursor continua no campo, e a letra não se perde

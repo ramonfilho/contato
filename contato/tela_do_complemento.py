@@ -67,10 +67,15 @@ def _da_pessoa(c: dict, nome: str, sugerida: str) -> tuple[str, str]:
     return enviado.get(nome) or sugerida, enviado.get(f"{nome}_outra", "")
 
 
+def _ainda_na_lista(qual: str, escrito: str, da_lista: list[str]) -> tuple[str, str]:
+    """A lista pode ter mudado entre a página que a pessoa viu e a que volta recusada. A escolha dela que saiu da lista fica no campo "outra", em vez de sumir."""
+    return (qual, escrito) if qual in ("", "outra", *da_lista) else ("outra", qual)
+
+
 def bloco_do_plano(c: dict) -> str:
     atual = c["pedido"]["linha_do_plano"] or {"fora_do_plano": True, "origem": "", "texto": ""}
     linhas = ([] if atual.get("fora_do_plano") else [atual]) + c["opcoes"].get("plano", [])
-    qual, escrito = _da_pessoa(c, "plano", "fora" if atual.get("fora_do_plano") else str(atual["numero"]))
+    qual, escrito = _ainda_na_lista(*_da_pessoa(c, "plano", "fora" if atual.get("fora_do_plano") else str(atual["numero"])), ["fora", *(str(l["numero"]) for l in linhas)])
     dita = lambda l: f'Linha {l["numero"]}: {(l["classe"] or "").capitalize()}. {l["secretaria"] or ""}'
     opcoes = "".join(_opcao("plano", str(l["numero"]), dita(l), str(l["numero"]) == qual, n) for n, l in enumerate(linhas))
     fora = _opcao("plano", "fora", "A compra não está no plano, e falta a aprovação do secretário de Planejamento", qual == "fora", 9)
@@ -82,7 +87,8 @@ def bloco_do_plano(c: dict) -> str:
 def bloco_da_dotacao(c: dict) -> str:
     atual = c["pedido"]["dotacao"] or {"codigo": "", "origem": ""}
     linhas = ([atual] if atual.get("codigo") else []) + c["opcoes"].get("dotacao", [])
-    qual, escrito = _da_pessoa(c, "dotacao", "registro" if atual.get("registro_de_precos") else atual.get("codigo") or ("" if linhas else "outra"))
+    sugerida = "registro" if atual.get("registro_de_precos") else atual.get("codigo") or ("" if linhas else "outra")
+    qual, escrito = _ainda_na_lista(*_da_pessoa(c, "dotacao", sugerida), ["registro", *(d["codigo"] for d in linhas)])
     dita = lambda d: ". ".join(p[:1].upper() + p[1:] for p in (d.get("nome_da_acao"), d.get("natureza")) if p) or "Dotação"
     opcoes = "".join(_opcao("dotacao", d["codigo"], dita(d), d["codigo"] == qual, n, d["codigo"]) for n, d in enumerate(linhas))
     return (f'<fieldset data-assunto="dotacao">{_nome_da_parte("Dotação orçamentária", c["pedido"]["dotacao"])}{_de_onde(atual)}<p class="ajuda">A CCOAF confirma depois se há dinheiro.</p>{opcoes}'
@@ -123,7 +129,7 @@ def visual_numero(quantidade: Any) -> str:
 
 def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", aviso: str = "") -> str:
     itens = {i["id"]: i for i in c["itens"]}
-    numero, perguntar = compra["processo"]["id"], tc._se(" ".join(c["perguntas"]), ' data-perguntar="', '"')
+    numero, perguntar = compra["processo"]["id"], tc._se(" ".join(c["perguntas"]), ' data-perguntar="', '"') + tc._se(c.get("mexeu", ""), ' data-mexeu="', '"')
     corpo = (f'{visual.aviso_certo(aviso, tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Complete o pedido</h1></div>'
              '<p class="sub">O sistema já preencheu o que pôde com a melhor sugestão. Confira, troque o que estiver errado e confirme.</p>'
              f'<form class="filtros completar" method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{perguntar}{"" if c["preco"]["prontas"] else " data-medidas"}>'
@@ -140,7 +146,7 @@ def do_formulario(campos: dict[str, str]) -> dict[str, Any]:
     for nome, valor in campos.items():
         if (achado := re.fullmatch(r"v(\d{1,9})", nome)) and valor in NOMES_DA_VARIACAO:
             partes = [{"nome": campos.get(f"{nome}n{k}", ""), "quantidade": campos.get(f"{nome}q{k}", "")} for k in range(MAXIMO_DE_TAMANHOS)]
-            variacoes.append({"item_id": int(achado.group(1)), "nome": valor, "partes": [p for p in partes if p["quantidade"]]})
+            variacoes.append({"item_id": int(achado.group(1)), "nome": valor, "partes": [p for p in partes if p["nome"] or p["quantidade"]]})
     plano, dotacao = campos.get("plano", ""), campos.get("dotacao", "")
     precos = {nome[7:]: valor for nome, valor in campos.items() if nome.startswith("medida_") and re.fullmatch(CHAVE_DA_MEDIDA, nome[7:])}
     return {**({"precos": precos} if precos else {}), "motivo": {k: campos.get(k, "") for k in ("motivo", "data", "prioridade", "vinculo")}, "entrega": {"endereco": campos.get("endereco", ""), "partes": campos.get("partes", ""), "cada_dias": campos.get("cada_dias", ""), "prazo_dias": campos.get("prazo_dias", ""),
@@ -150,16 +156,30 @@ def do_formulario(campos: dict[str, str]) -> dict[str, Any]:
 
 
 def com_o_digitado(c: dict, enviado: dict[str, Any]) -> dict:
-    """A página recusada volta com o que a pessoa escreveu e com as opções que ela marcou."""
+    """A página recusada volta com o que a pessoa escreveu e com as opções que ela marcou, e o que o modelo responder depois não troca nada disso (data-mexeu, no compra.js).
+    Só a linha do plano que ela ainda não tinha visto continua chegando."""
+    depois = bool(enviado["plano"].get("depois"))
+    c["mexeu"], c["perguntas"] = "motivo dotacao" + ("" if depois else " plano"), {k: p for k, p in c["perguntas"].items() if k == "plano" and depois}
     if c["pedido"]["motivo"]:
         c["pedido"]["motivo"].update(enviado["motivo"])
     c["pedido"]["entrega"].update(enviado["entrega"])
-    for q in c["preco"]["perguntas"]:
-        q["resposta"] = enviado.get("precos", {}).get(q["chave"], q["resposta"])
+    com_as_respostas(c, enviado)
     por_item = {v["item_id"]: v["partes"] for v in enviado["variacoes"]}
     for v in c["pedido"]["variacoes"]:
         v["partes"] = por_item.get(v["item_id"], v["partes"])
     return c
+
+
+def recusado(c: dict, campos: dict[str, str]) -> dict:
+    """O complemento para a página que volta recusada, com o que a pessoa enviou no formulário."""
+    enviado = do_formulario(campos)
+    com_o_digitado(c, enviado)["enviado"] = {k: campos.get(k, "") for k in (*(() if enviado["plano"].get("depois") else ("plano", "plano_outra")), "dotacao", "dotacao_outra")}
+    return c
+
+
+def com_as_respostas(c: dict, enviado: dict[str, Any]) -> None:
+    for q in c["preco"]["perguntas"]:
+        q["resposta"] = enviado.get("precos", {}).get(q["chave"], q["resposta"])
 
 
 def _depois_de_confirmar(cascata: dict, compra: dict, enviado: dict[str, Any]) -> str:
@@ -195,17 +215,18 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             c = fonte.o_modelo_disse(usuario_id, numero, respostas)
         return tela._resposta(200, bloco_do_motivo(c) + bloco_do_plano(c) + bloco_da_dotacao(c))
     if metodo == "POST" and campos.get("acao") == "precos":                   # as perguntas que chegaram depois, respondidas na página da compra
-        retorno = fonte.responder_medidas(usuario_id, numero, do_formulario(campos).get("precos", {}))
+        enviado = do_formulario(campos)
+        retorno = fonte.responder_medidas(usuario_id, numero, enviado.get("precos", {}))
         if not retorno.get("recusado"):
             return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=precos")
         erro = "Nada foi gravado: " + retorno["recusado"] + "."
+        com_as_respostas(c, enviado)
     elif metodo == "POST":
         enviado = do_formulario(campos)
         retorno = fonte.confirmar_complemento(usuario_id, numero, enviado)
         if not retorno.get("recusado"):
             feito = "guardado" if enviado["plano"].get("depois") else "completo"
             return tela._redireciona(base, f"{_depois_de_confirmar(cascata, compra, enviado)}?processo={numero}&feito={feito}")
-        erro, c = "Nada foi gravado: " + retorno["recusado"] + ".", com_o_digitado(c, enviado)
-        c["enviado"] = {k: campos.get(k, "") for k in ("plano", "plano_outra", "dotacao", "dotacao_outra")}
+        erro, c = "Nada foi gravado: " + retorno["recusado"] + ".", recusado(c, campos)
     aviso = tc.AVISOS["aberta"].format(compra["processo"]["referencia"]) if consulta.get("feito") == "aberta" and not erro else ""
     return tela._resposta(400 if erro else 200, pagina(base=base, cascata=cascata, compra=compra, c=c, erro=erro, aviso=aviso))

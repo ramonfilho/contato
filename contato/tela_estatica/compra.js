@@ -40,14 +40,22 @@
     var de = /^(plano|dotacao)_outra$/.exec(e.target.name || '');
     if (de && e.target.value.trim()) { $('input[name="' + de[1] + '"][value="outra"]', e.target.form).checked = true; }
   });
+  // mexer é escrever, escolher ou clicar num campo, mesmo na opção que já estava marcada, que não avisa a página. O que a pessoa mexeu, ou o campo em que ela está, nenhuma resposta do sistema troca
+  var aoMexer = function (f, faz) {
+    ['input', 'change', 'click'].forEach(function (quando) {
+      f.addEventListener(quando, function (e) { if (quando !== 'click' || e.target.closest('input,select,textarea,label')) { faz(e.target); } });
+    });
+  };
+  var usando = function (parte) { return parte.contains(document.activeElement); };
   // a linha do plano de quem confirmou antes de ela chegar entra sozinha na página da compra, já marcada, com o aviso. A escolha que a pessoa já fez ali não muda
   var daLinha = $('form[data-linha-da-compra]');
   if (daLinha) {
     var tocou = false;
-    ['input', 'change'].forEach(function (quando) { daLinha.addEventListener(quando, function () { tocou = true; }); });
+    aoMexer(daLinha, function () { tocou = true; });
     procura(daLinha, 'linha', 2000, function (html) {
       var caixa = document.createElement('div'), dita = $('[data-estado]', daLinha); caixa.innerHTML = html;
       var nova = $('[data-assunto]', caixa), como = $('[data-estado]', caixa);
+      tocou = tocou || usando($('[data-assunto]', daLinha));
       if (tocou || !nova) { dita.textContent = tocou ? 'Confirme a linha que você escolheu.' : 'Escolha você a linha do plano.'; return; }
       parado(daLinha, function () { $('[data-assunto]', daLinha).replaceWith(nova); dita.replaceWith(como); });
       if (como.getAttribute('data-estado') === 'chegou' && window.UI) { UI.aviso('O sistema preencheu a linha do plano anual.', { link: ['Conferir', '#linha-do-plano'] }); }
@@ -103,12 +111,12 @@
       procura(completar, 'medidas', 3000, function (html) { chegou = html; cabe(); if (chegou) { avisa(); } });
     }
     if (completar.hasAttribute('data-perguntar')) {
-      var mexeu = {};
-      // quem está escrevendo quando a resposta chega não perde o que escreveu
-      ['input', 'change'].forEach(function (quando) {
-        completar.addEventListener(quando, function (e) { var f = e.target.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } });
-      });
-      diz('O sistema está escrevendo o motivo e comparando o pedido com o plano anual e com as dotações. Você já pode confirmar.');
+      var mexeu = {}, nomes = { motivo: 'o motivo', plano: 'a linha do plano', dotacao: 'a dotação' };
+      // a página recusada volta com o que a pessoa enviou, e isso já é dela
+      (completar.getAttribute('data-mexeu') || '').split(' ').forEach(function (nome) { mexeu[nome] = 1; });
+      aoMexer(completar, function (el) { var f = el.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } });
+      diz(mexeu.motivo ? 'O sistema ainda está comparando o pedido com o plano anual. Você já pode confirmar.'
+        : 'O sistema está escrevendo o motivo e comparando o pedido com o plano anual e com as dotações. Você já pode confirmar.');
       // quem confirma antes da resposta segue na hora. A linha do plano, que ainda não chegou, fica sem confirmar, e entra sozinha na página da compra
       var lendo = /plano/.test(completar.getAttribute('data-perguntar'));
       completar.addEventListener('submit', function () {
@@ -126,11 +134,12 @@
         .then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
         var caixa = document.createElement('div'); caixa.innerHTML = html;
         parado(completar, function () {
+          var trocou = [];
           todos('[data-assunto]', caixa).forEach(function (novo) {
             var nome = novo.getAttribute('data-assunto'), velho = $('[data-assunto="' + nome + '"]', completar);
-            if (velho && !mexeu[nome]) { velho.replaceWith(novo); }
+            if (velho && !mexeu[nome] && !usando(velho)) { velho.replaceWith(novo); trocou.push(nomes[nome]); }
           });
-          diz(html ? 'O motivo, a linha do plano e a dotação estão prontos para você conferir.' : '');
+          diz(trocou.length === 3 ? 'O motivo, a linha do plano e a dotação estão prontos para você conferir.' : trocou.length ? 'Pronto para você conferir: ' + trocou.join(', ').replace(/, ([^,]*)$/, ' e $1') + '.' : '');
         });
       }).catch(function () { diz(''); }).then(function () { lendo = false; });
     }

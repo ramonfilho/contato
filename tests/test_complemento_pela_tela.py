@@ -222,8 +222,25 @@ def test_quem_confirma_antes_da_linha_do_plano_a_encontra_na_pagina_da_compra(co
     assert "Falta só confirmar a linha do plano anual" in tratar(fonte, "/compras-parecidas", consulta=f"processo={pedido}&feito=guardado", sessao=saude)["body"]
     errada = envia(acao="plano", plano="outra", plano_outra="99")
     assert errada["statusCode"] == 400 and "não está no plano anual" in errada["body"] and 'value="99"' in errada["body"] and 'value="outra" checked' in errada["body"]
+    assert "Confirme a linha que você escolheu" in errada["body"] and " data-linha-da-compra" not in errada["body"]
     assert envia(acao="plano", plano="8")["headers"]["location"].endswith(f"compra?processo={pedido}&feito=plano")
     assert "linha-do-plano" not in compra() and "A compra está na linha 8 do plano anual" in compra() and envia(acao="linha")["body"] == ""
+
+
+def test_a_pagina_recusada_guarda_tudo_o_que_a_pessoa_enviou(con, fonte, saude, pedido):  # noqa: F811
+    """O campo que o sistema também preenche volta com o que ela enviou, a escolha que saiu da lista vai para o campo "outra", e o modelo não é perguntado de novo por cima."""
+    pede = {"token": tok(saude), "processo": pedido}
+    corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
+    ruim = _campos(corpo) | pede | {"acao": "confirmar", "data": "2020-01-01", "motivo": "O motivo que a pessoa escreveu.", "endereco": "Rua da Pessoa, 77", "v1": "cor", "v1n0": "azul", "v1q0": ""}
+    volta = tratar(fonte, "/completar", "POST", ruim | {"plano": "4321", "dotacao": "1131.10.301.0016.2110.33903000"}, sessao=saude)
+    assert volta["statusCode"] == 400 and " data-perguntar" not in volta["body"] and 'data-mexeu="motivo dotacao plano"' in volta["body"]
+    voltou = _campos(volta["body"])
+    assert (voltou["motivo"], voltou["endereco"], voltou["plano"], voltou["plano_outra"]) == ("O motivo que a pessoa escreveu.", "Rua da Pessoa, 77", "outra", "4321")
+    assert (voltou["dotacao"], voltou["dotacao_outra"]) == ("outra", "1131.10.301.0016.2110.33903000")
+    pendente = tratar(fonte, "/completar", "POST", ruim | {"plano_depois": "1"}, sessao=saude)["body"]
+    assert 'data-perguntar="plano"' in pendente and 'data-mexeu="motivo dotacao"' in pendente and _campos(pendente)["plano"] == "7"
+    assert tela_do_complemento.do_formulario(ruim)["variacoes"][0]["partes"] == [{"nome": "azul", "quantidade": ""}]      # o nome sem quantidade também volta
+    assert con.execute("SELECT count(*) AS n FROM complemento_do_pedido WHERE confirmado").fetchone()["n"] == 0
 
 
 def test_a_espera_pelas_perguntas_acaba_e_as_que_chegam_depois_do_envio_ficam_na_pagina_da_compra(con, fonte, saude, pedido):  # noqa: F811
