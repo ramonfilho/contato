@@ -14,20 +14,26 @@ central | novo pedido | /pedido
 saude | novo pedido com itens | /pedido | escreve #t_1 = papel sulfite a4 > escreve #n_1 = 40 > escreve #t_2 = oxigênio medicinal > escreve #n_2 = 3 > tecla Tab > espera #i_2-campo
 saude | novo pedido procurando outro item | /pedido | escreve #t_1 = papel sulfite a4 > escreve #n_1 = 40 > tecla Tab > espera #i_1-campo > clica tr[data-linha='1'] summary > pausa 100
 central | novo pedido com erros | /pedido | escreve #t_1 = papel sulfite a4 > escreve #t_2 = arroz tipo 1 > tecla Tab > espera #i_2-campo > clica button[value=abrir] > espera .ui-resumo
-central | processos | /processos
-central | processos com o aviso do pedido aberto | /processos?aberto={processo} | espera .ui-aviso | main, .ui-avisos
+central | compras | /compras
+central | compras com filtros | /compras?secretaria=saude&busca=pedido&ordem=nome
+central | compras na segunda página | /compras?pagina=2
+central | compras sem resultado | /compras?busca=zzzqqq
+saude | compras da secretaria | /compras
+central | compra com o aviso do pedido aberto | /compra?processo={processo}&feito=aberta | espera .ui-aviso | main, .ui-avisos
 central | compras parecidas | /compras-parecidas?processo={processo} | espera #lista li.compra > pausa 400
 central | compras parecidas com uma aberta | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .compra summary > pausa 200
 central | compras parecidas de outros órgãos | /compras-parecidas?processo={outro_processo} | espera #lista li.compra > clica #de-fora button[type=submit] > espera #de-fora li.compra > pausa 2500
 central | compras parecidas com o texto mudado | /compras-parecidas?processo={processo} | espera #lista li.compra > escreve form.procurar textarea = papel branco | form.procurar
-central | compra já escolhida | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .do-cartao button > espera text=Compra escolhida como modelo
-central | trocar a compra escolhida | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .do-cartao button > espera text=Compra escolhida como modelo > clica text=Trocar > espera #lista li.compra
+central | compra já escolhida | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .do-cartao button > espera h1:has-text('Pedido de') > clica .etapas a[href*=compras-parecidas] > espera text=Compra escolhida como modelo
+central | trocar a compra escolhida | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .do-cartao button > espera h1:has-text('Pedido de') > clica .etapas a[href*=compras-parecidas] > espera text=Compra escolhida como modelo > clica text=Trocar > espera #lista li.compra
 central | usuários | /usuarios
+central | usuários com filtro e ordem | /usuarios?usuarios-busca=servidor&usuarios-ordem=0&usuarios-dir=desc&usuarios-pagina=2 | | main section:last-of-type
+central | usuários sem resultado | /usuarios?usuarios-busca=zzzqqq | | main section:last-of-type
 central | usuários com erros | /usuarios | clica form[aria-label='Novo usuário'] button.primary > espera .ui-resumo | main section:first-of-type
 central | mudar um usuário | /usuarios | clica details.muda-usuario summary > pausa 100 | details[open]
 saude | usuários de quem cria na secretaria | /usuarios
 central | aviso com o desfazer | /usuarios?feito=bloquear&quem={da_saude} | espera .ui-aviso | .ui-avisos
-central | sair sem salvar | /usuarios | escreve #u-nome = Ana > no celular clica .menu-botao > no celular pausa 400 > clica nav.lateral a[href$='/processos'] > espera dialog[open] > pausa 700 | dialog[open]
+central | sair sem salvar | /usuarios | escreve #u-nome = Ana > no celular clica .menu-botao > no celular pausa 400 > clica nav.lateral a[href$='/compras'] > espera dialog[open] > pausa 700 | dialog[open]
 central | custo de IA | /custo-ia
 central | custo de IA sem resultado | /custo-ia?de=01/01/2020&ate=02/01/2020
 central | fornecedores | /fornecedores
@@ -39,7 +45,7 @@ central | busca vazia | /busca
 central | página que não existe | /nao-existe
 saude | pesquisa de preços | /precos?processo={nos_precos}&procura=1 | espera details.item-preco > pausa 300
 saude | pesquisa de preços com um item aberto | /precos?processo={nos_precos}&procura=1&item=0 | espera details.item-preco > clica #lista-dos-precos details.item-preco:nth-of-type(1) summary > clica details.item-preco[open] details.pedir summary > pausa 300 | details.item-preco[open]
-saude | pesquisa de preços do serviço de um contrato só | /precos?processo={nos_precos}&procura=1&item=0 | espera details.item-preco > clica details.item-preco:has-text("elevadores") summary > espera .sem-comparacao > pausa 300 | details.item-preco:has(.sem-comparacao)
+saude | pesquisa de preços do serviço de um contrato só | /precos?processo={nos_precos}&procura=1&item=0 | espera details.item-preco > clica details.item-preco:has-text('elevadores') summary > espera .sem-comparacao > pausa 300 | details.item-preco:has(.sem-comparacao)
 saude | pesquisa de preços só com o que pede atenção | /precos?processo={nos_precos}&procura=1&atencao=1 | espera details.item-preco[data-atencao] | .area-tabela
 saude | pesquisa de preços na tabela para o processo | /precos?processo={nos_precos}&tabela=1 | espera #tabela-do-processo table | main
 saude | compras com o que voltou para corrigir | /compras | espera .avisos-de-prazo

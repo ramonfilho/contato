@@ -197,7 +197,10 @@ fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padd
 .da-compra:not(:has(li.compra:not([hidden]))):not(:has(.carregando:not([hidden]))) .rodape-da-escolha form .br-button,.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .rodape-da-escolha form .br-button,.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .mostrar[form="fora-sem-modelo"]{background:var(--bring-primary);border-color:var(--bring-primary);color:#fff}
 .da-compra:has(.rodape-da-escolha form) .mostrar[form="fora-sem-modelo"]{visibility:hidden}
 @media(max-width:760px){.da-compra .rodape-da-escolha{padding:8px 14px;gap:4px 12px}.da-compra .rodape-da-escolha p{flex-basis:100%;font-size:14px;line-height:1.35}}
-/* quem anda pelo teclado não fica com o campo ou o botão da vez debaixo da barra do pé da janela */
+/* no celular ela tem três linhas e cobriria os cartões: ali fica no fim da lista */
+@media(max-width:640px){.da-compra .rodape-da-escolha{position:static;box-shadow:none;border-radius:14px}}
+/* quem anda pelo teclado não fica com o campo ou o botão da vez debaixo da faixa do alto nem da barra do pé da janela */
+@media(min-width:761px){.da-compra:has(.fita) :is(a,button,summary,input,select,textarea,label){scroll-margin-top:140px}}
 html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 @media(max-width:760px){html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:172px}}
 .sem-comparacao{display:flex;gap:.75rem;align-items:flex-start;margin:0;padding:.9rem 1rem;border-left:4px solid var(--bring-primary);background:var(--bring-soft);border-radius:6px;max-width:80ch}

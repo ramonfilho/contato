@@ -574,12 +574,23 @@
 
   const ICONE_DO_TIPO = { certo: 'certo', erro: 'erro', atencao: 'atencao', info: 'info' };
   let casaDosAvisos = null;
+  // Fechado pelo teclado, o aviso devolve o cursor ao lugar em que a pessoa estava antes de entrar nele, ou ao conteúdo da página. Sem isso o Tab seguinte recomeçava no alto, a 27 paradas dali.
+  function fechaAviso(el) {
+    const dentro = el.contains(document.activeElement), volta = el.uiDeOnde;
+    el.remove();
+    const alvo = volta && volta.isConnected && volta.getClientRects().length ? volta : $('main');
+    if (!dentro || !alvo) return;
+    if (alvo !== volta && !alvo.hasAttribute('tabindex')) alvo.setAttribute('tabindex', '-1');
+    alvo.focus({ preventScroll: alvo !== volta });
+  }
+  const guardaDeOnde = (el) => el.addEventListener('focusin', (e) => { if (e.relatedTarget && !el.contains(e.relatedTarget)) el.uiDeOnde = e.relatedTarget; });
   function avisoQueSome(filhos, tempo) {
     if (!casaDosAvisos) { casaDosAvisos = cria('div', { class: 'ui-avisos' }); }
     if (!casaDosAvisos.isConnected) document.body.append(casaDosAvisos);
     const caixa = cria('div', { class: 'ui-aviso', 'data-tipo': 'certo' }, icone('certo'), cria('div', { class: 'ui-aviso-texto' }, ...filhos));
     let resta = tempo || tempos.aviso, desde = Date.now(), t = null;
-    const some = () => { clearTimeout(t); caixa.remove(); };
+    const some = () => { clearTimeout(t); fechaAviso(caixa); };
+    guardaDeOnde(caixa);
     const anda = () => { desde = Date.now(); clearTimeout(t); t = setTimeout(some, resta); };
     const para = () => { clearTimeout(t); resta = Math.max(1500, resta - (Date.now() - desde)); };
     caixa.append(cria('button', { type: 'button', class: 'ui-fecha', 'aria-label': textos.fechar, click: some }, icone('x')));
@@ -624,7 +635,8 @@
     el.classList.add('ui-faixa');
     if (!el.hasAttribute('role')) el.setAttribute('role', tipo === 'erro' ? 'alert' : 'status');
     const corpo = cria('div', { class: 'ui-aviso-texto' }, ...Array.from(el.childNodes));
-    el.append(icone(ICONE_DO_TIPO[tipo] || 'info'), corpo, cria('button', { type: 'button', class: 'ui-fecha', 'aria-label': textos.fechar, click: () => el.remove() }, icone('x')));
+    el.append(icone(ICONE_DO_TIPO[tipo] || 'info'), corpo, cria('button', { type: 'button', class: 'ui-fecha', 'aria-label': textos.fechar, click: () => fechaAviso(el) }, icone('x')));
+    guardaDeOnde(el);
   }
 
   // ------------------------------------------------------------------------------------------------ formulários: erro no campo e resumo (14, 15)
@@ -2129,16 +2141,19 @@
     forma.uiInicial = forma.uiInicial || valoresDe(forma);
     if (!forma.noValidate && !forma.hasAttribute('data-ui-nativo')) { forma.noValidate = true; nossos.add(forma); }
     const erros = Array.from(forma.elements).filter((c) => c.hasAttribute && c.hasAttribute('data-ui-erro')).map((c) => [c, c.getAttribute('data-ui-erro')]);
-    if (erros.length) setTimeout(() => { erros.forEach(([c]) => doServidor.add(donoDoErro(c))); mostraErros(forma, erros); }, 0);
+    if (erros.length) quandoPronta(() => { erros.forEach(([c]) => doServidor.add(donoDoErro(c))); mostraErros(forma, erros); });
   }
   function ligaRotulo(input) { input.id = input.id || novoId('campo'); input.before(cria('label', { for: input.id, class: 'ui-rotulo', texto: input.getAttribute('data-ui-rotulo') })); }
+  // O cursor entra no instante em que o pacote acaba de ligar a página. O setTimeout chegava depois do que a pessoa já escrevia num computador ocupado, e a primeira letra se perdia ("entral@").
+  // O formulário que chega com a página pronta espera só as peças dele ficarem ligadas, antes de qualquer tecla. O que volta com erro do servidor já tem o cursor no campo do erro.
+  function quandoPronta(faz) { if (paginaPronta) queueMicrotask(faz); else document.addEventListener('ui:pronto', faz, { once: true }); }
   function ligaPrimeiroCampo(forma) {
-    setTimeout(() => {
-      const a = document.activeElement;
-      if ((a && a !== document.body && a !== document.documentElement) || location.hash || !window.matchMedia('(pointer: fine)').matches) return;
-      const c = camposDe(forma).map(visivelDe).find((x) => x.getClientRects().length && !x.value);
+    quandoPronta(() => {
+      const a = document.activeElement, campos = camposDe(forma);
+      if ((a && a !== document.body && a !== document.documentElement) || location.hash || campos.some((c) => c.hasAttribute('data-ui-erro')) || !window.matchMedia('(pointer: fine)').matches) return;
+      const c = campos.map(visivelDe).find((x) => x.getClientRects().length && !x.value && !x.readOnly && !x.matches(':disabled'));
       if (c) c.focus();
-    }, 0);
+    });
   }
   function ligaDepende(b) {
     const alvos = $$(b.getAttribute('data-ui-depende'));

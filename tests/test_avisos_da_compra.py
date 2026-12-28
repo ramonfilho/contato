@@ -28,7 +28,7 @@ def linha(n: int, grupo: str, ha: int, *, prazo_ha: int | None = None, momento: 
 
 
 def pagina(linhas: list[dict]) -> str:
-    lista = {"compras": linhas, "pagina": 1, "por": 20, "total": len(linhas), "quantas": {g: sum(c["grupo"] == g for c in linhas) for g in ("minhas", "outras", "prontas")}, **avisos.da_lista(linhas)}
+    lista = {"compras": linhas, "pagina": 1, "por": 25, "total": len(linhas), "todas": len(linhas), "opcoes": {f: {} for f in ("situacao", "etapa", "secretaria", "tipo")}, "quantas": {g: sum(c["grupo"] == g for c in linhas) for g in ("minhas", "outras", "prontas")}, **avisos.da_lista(linhas)}
     return tc.pagina_das_compras(base="", cascata={"usuario": {"papel": "secretaria", "nome": "Ana"}}, lista=lista)
 
 
@@ -54,6 +54,7 @@ def test_sem_nada_parado_nao_ha_bloco_de_avisos_e_mais_de_cinco_ficam_no_botao_f
     assert "avisos-de-prazo" not in pagina([linha(1, "minhas", 0), linha(2, "outras", 3, prazo_ha=-2)])
     html = pagina([linha(n, "outras", 5, prazo_ha=n) for n in range(1, 9)])
     assert "<summary>Mais 3</summary>" in html and html.index("Compra 8") < html.index("<details>")      # a que passou há mais tempo vem primeiro
+    assert html.index("avisos-de-prazo") < html.index("Filtrar as compras") < html.index("grupo-compras")      # os filtros ficam junto da lista que eles mudam
 
 
 def test_a_compra_que_tem_aviso_nao_aparece_de_novo_na_frase_da_espera():

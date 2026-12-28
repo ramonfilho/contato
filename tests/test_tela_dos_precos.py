@@ -27,9 +27,10 @@ from contato import (
     tela_dos_precos,
 )
 from contato import tela_do_piloto as tela
+from contato.compras_leitor import hoje_em_brasilia
 from contato.precos_do_tribunal import Preco
 from tests.test_compra_em_andamento import ate, banco, certo, piloto, quem  # noqa: F401
-from tests.test_pesquisa_de_precos import HOJE, carregar, preco
+from tests.test_pesquisa_de_precos import carregar, preco
 
 BASE, SEGREDO = "/compras-teste", "s" * 40
 RAIZ = Path(__file__).resolve().parents[1]
@@ -234,7 +235,7 @@ def test_o_pedido_de_preco_vem_pronto_com_quem_ja_vendeu_e_a_resposta_entra_na_c
     assert all(t in pedido for t in ("Assunto: Pedido de preço de muleta axilar", "Quantidade: 10 unidade", "Contagem", "CNPJ", "A data da proposta", "Sara Saúde"))
     assert not re.search(r"[;\u2014]|marca", pedido, re.IGNORECASE) and re.search(r"até \d{2}/\d{2}/\d{4}\.", pedido)
     assert "Empresas que já venderam este item" in texto(muleta) and "EMPRESA 11" in texto(muleta) and "Nenhuma empresa foi consultada para este item." in texto(muleta)
-    hoje = HOJE.strftime("%d/%m/%Y")
+    hoje = hoje_em_brasilia().strftime("%d/%m/%Y")
     aviso_e_volta(dela.manda(compra, acao="consultou", item=numero, empresa="EMPRESA 11", cnpj="00.000.000/0000-11", dia=hoje))
     aviso_e_volta(dela.manda(compra, acao="consultou", item=numero, empresa="Ortopedia Betim", dia=hoje))
     muleta = item(dela.abre(compra), "muleta axilar")
@@ -265,7 +266,7 @@ def test_a_resposta_recusada_volta_com_o_que_foi_escrito(compra, dela, central):
 
 def test_a_proposta_anexada_volta_igual_e_o_que_nao_serve_diz_por_que(compra, dela, quem):  # noqa: F811
     numero = re.search(r'id="item-(\d+)"', item(dela.abre(compra), "andador articulado"))[1]
-    hoje, dados = HOJE.strftime("%d/%m/%Y"), b"%PDF-1.4\r\n--\r\n\x00\xff\r\n\r\nfim\r\n"
+    hoje, dados = hoje_em_brasilia().strftime("%d/%m/%Y"), b"%PDF-1.4\r\n--\r\n\x00\xff\r\n\r\nfim\r\n"
     for arquivo, frase in ((None, "Anexe a proposta da empresa"), (("x.pdf", b"%PDF" + b"0" * 4_000_000), "O arquivo passa de 4 MB"), (("x.docx", b"PK\x03\x04"), "precisa ser um PDF ou uma foto")):
         r = dela.responde(compra, arquivo, item=numero, empresa="Casa do Andador", valor="250", dia=hoje)
         assert r["statusCode"] == 400 and frase in texto(r["body"]) and 'value="Casa do Andador"' in r["body"]
@@ -290,7 +291,7 @@ def test_enviar_fechar_e_devolver_levam_o_total_e_a_situacao_para_a_compra(compr
     assert "disabled" in botao_de_enviar() and "Falta resolver: muleta axilar, andador articulado." in botao_de_enviar()
     cedo = dela.manda(compra, acao="enviou", por="secretaria", etapa="pesquisa-de-precos")
     assert cedo["statusCode"] == 400 and "Faltam 2 itens na pesquisa de preços" in texto(cedo["body"])          # o envio direto também é recusado
-    hoje = HOJE.strftime("%d/%m/%Y")
+    hoje = hoje_em_brasilia().strftime("%d/%m/%Y")
     por_nome = {n: re.search(r'id="item-(\d+)"', item(dela.abre(compra), n))[1] for n in ("muleta axilar", "andador articulado")}
     aviso_e_volta(dela.responde(compra, item=por_nome["andador articulado"], empresa="Casa do Andador", valor="250,00", dia=hoje))
     for numero in por_nome.values():
@@ -325,7 +326,7 @@ def test_voltar_leva_a_pagina_de_onde_a_pessoa_veio_tambem_depois_de_gravar(comp
 
 
 def test_a_tabela_do_processo_traz_os_oito_conteudos_do_decreto_na_tela_e_na_planilha(compra, dela):
-    hoje = HOJE
+    hoje = hoje_em_brasilia()
     dito = hoje.strftime("%d/%m/%Y")
     muleta = item(dela.abre(compra, de="compras"), "muleta axilar")
     numero = re.search(r'id="item-(\d+)"', muleta)[1]
@@ -457,7 +458,7 @@ def test_o_servico_de_um_contrato_so_mostra_a_frase_e_vai_direto_ao_pedido_as_em
     assert "O serviço feito só para este contrato precisa do preço de empresas." in texto(pagina)
     numero = re.search(r'id="item-(\d+)"', servico)[1]
     for n, valor in enumerate(("900,00", "1.000,00", "1.100,00")):
-        r = dela.responde(com_servico, item=numero, empresa=f"Elevadores {n}", valor=valor, dia=HOJE.strftime("%d/%m/%Y"))
+        r = dela.responde(com_servico, item=numero, empresa=f"Elevadores {n}", valor=valor, dia=hoje_em_brasilia().strftime("%d/%m/%Y"))
         aviso_e_volta(r)
     servico = item(dela.abre(com_servico), "manutenção dos elevadores")
     assert "3 respostas de empresas" in texto(servico) and "Resolvido" in texto(servico) and "R$ 1.000,00" in texto(servico)
@@ -506,7 +507,7 @@ def test_a_resposta_sai_sem_trocar_de_pagina_e_o_envio_repetido_entra_uma_vez_so
     numero = re.search(r'id="item-(\d+)"', andador)[1]
     [forma] = [f for f in re.findall(r"<form[^>]*>", andador) if "multipart/form-data" in f]
     assert "data-ui-envia" in forma
-    certa = {"item": numero, "empresa": "Ortopedia Um", "valor": "190,00", "dia": HOJE.strftime("%d/%m/%Y")}
+    certa = {"item": numero, "empresa": "Ortopedia Um", "valor": "190,00", "dia": hoje_em_brasilia().strftime("%d/%m/%Y")}
 
     def manda(**muda):
         r = dela.responde(compra, sem_sair=True, **{**certa, **muda})
@@ -564,7 +565,7 @@ def test_o_maior_arquivo_que_a_tela_aceita_cabe_em_cada_chamada_da_aws(compra, d
     monkeypatch.setattr(tela, "tratar", lambda evento, *a: viagens.update(envio=max(viagens.get("envio", 0), len(json.dumps(evento)))) or pede(evento, *a))
     numero = re.search(r'id="item-(\d+)"', item(pagina, "muleta axilar"))[1]
     volta = dela.responde(compra, arquivo=("proposta.pdf", b"%PDF" + b"0" * (tela_dos_precos.ARQUIVO_MAXIMO - 4)), item=numero, empresa="Empresa grande", valor="85,00",
-                       dia=HOJE.strftime("%d/%m/%Y"))
+                       dia=hoje_em_brasilia().strftime("%d/%m/%Y"))
     aviso_e_volta(volta)
     baixa = html.unescape(re.search(r'href="([^"]*anexo=\d+)"', dela.abre(compra))[1])
     viagens["arquivo baixado"] = len(json.dumps(dela.pede("GET", baixa.removeprefix(BASE))))
@@ -574,7 +575,7 @@ def test_o_maior_arquivo_que_a_tela_aceita_cabe_em_cada_chamada_da_aws(compra, d
 
 # ---- o que a conferência de 27/12/2026 achou, e o que nenhum teste pegava
 
-HOJE_BR = HOJE.strftime("%d/%m/%Y")
+HOJE_BR = hoje_em_brasilia().strftime("%d/%m/%Y")
 
 
 def numero_do_item(pagina: str, nome: str) -> str:
@@ -605,7 +606,7 @@ def abrir_na_etapa(quem, *itens) -> int:  # noqa: F811
 
 def test_o_preco_do_portal_nacional_sai_e_volta_para_a_conta(banco, quem, dela):  # noqa: F811
     """O número do Portal é negativo e tem até 17 algarismos. Com o limite antigo, de 15, os dois botões recusavam."""
-    dia = (HOJE - dt.timedelta(days=30)).isoformat()
+    dia = (hoje_em_brasilia() - dt.timedelta(days=30)).isoformat()
     carregar(banco, *(Preco("portal", f"chave-{n}", dia, f"PREFEITURA {n}", "Betim", "MG", f"{n:014d}", f"EMPRESA {n}", f"compra {n}/2026", "CADEIRA DE RODAS DOBRAVEL EM ACO", "UNIDADE", 10.0, v)
                       for n, v in ((1, 500.0), (2, 600.0), (3, 700.0), (4, 610.0))))
     compra = abrir_na_etapa(quem, ("cadeira de rodas", "2"))
@@ -649,7 +650,7 @@ def test_as_datas_da_tabela_e_da_planilha_saem_no_dia_certo_e_no_formato_daqui(c
     aviso_e_volta(dela.manda(compra, acao="consultou", item=n, empresa="Empresa que calou", dia="05/01/2026"))
     aviso_e_volta(dela.responde(compra, item=n, empresa="Ortopedia Betim", valor="95,00", dia="02/02/2026"))
     quadro = texto(dela.abre(compra, tabela=1))
-    do_preco = HOJE - dt.timedelta(days=30)
+    do_preco = hoje_em_brasilia() - dt.timedelta(days=30)
     assert "05/01/2026 Não respondeu" in quadro and "02/02/2026" in quadro and f"{do_preco:%d/%m/%Y}" in quadro and f"Pesquisa feita em {HOJE_BR}." in quadro
     assert not re.search(r"\d{4}-\d{2}-\d{2}", quadro)
     abas = planilha(dela, compra)
@@ -666,7 +667,7 @@ def test_enquanto_procura_a_pagina_nao_diz_que_todos_os_itens_tem_preco(compra, 
 
 def test_a_mesma_empresa_que_responde_tres_vezes_conta_uma_vez_com_a_ultima_resposta(compra, dela):
     n = numero_do_item(dela.abre(compra), "andador articulado")
-    dias = [(HOJE - dt.timedelta(days=d)).strftime("%d/%m/%Y") for d in (10, 2, 5)]
+    dias = [(hoje_em_brasilia() - dt.timedelta(days=d)).strftime("%d/%m/%Y") for d in (10, 2, 5)]
     for dia, nome, valor in zip(dias, ("Papelaria Silva", "PAPELARIA SILVA LTDA", "Papelaria Silva ME"), ("100,00", "300,00", "200,00"), strict=True):
         aviso_e_volta(dela.responde(compra, item=n, da_lista="-", empresa=nome, valor=valor, dia=dia))
     andador = texto(item(dela.abre(compra, item=n), "andador articulado"))
@@ -781,7 +782,7 @@ def test_o_que_a_pessoa_faz_aparece_na_tela_e_nunca_no_processo(com_servico, mod
 
 
 def test_a_resposta_que_venceu_pede_o_preco_de_novo_e_o_valor_enviado_nao_muda(compra, dela, central, monkeypatch):
-    n, hoje = numero_do_item(dela.abre(compra), "andador articulado"), HOJE
+    n, hoje = numero_do_item(dela.abre(compra), "andador articulado"), hoje_em_brasilia()
     for k, dias in enumerate((170, 175, 178)):
         aviso_e_volta(dela.responde(compra, item=n, empresa=f"Empresa {k}", valor=f"{100 + k},00", dia=(hoje - dt.timedelta(days=dias)).strftime("%d/%m/%Y")))
     monkeypatch.setattr(pesquisa_de_precos, "_hoje", lambda: hoje + dt.timedelta(days=20))

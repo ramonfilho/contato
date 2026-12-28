@@ -9,7 +9,9 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import subprocess
 import sys
+import threading
 import time
 import unicodedata
 from pathlib import Path
@@ -17,6 +19,7 @@ from pathlib import Path
 AQUI = Path(__file__).resolve().parent
 sys.path[:0] = [str(AQUI), str(AQUI.parents[1])]
 LARGURA_DO_MENU_EM_GAVETA = 960
+LIMITE_DA_TELA = 150      # segundos. A tela mais demorada leva 30
 
 # os elementos que se clicam. Dos repetidos, que são a mesma coisa em linhas da mesma lista, ficam o primeiro e o último
 MARCA = r"""(raiz) => {
@@ -54,14 +57,19 @@ OLHA = r"""(raiz) => {
     if ((r.right > w + 1 || r.left < -1) && r.right - r.left > 2 && !e.closest('.lateral')) ruim.push('sai da janela: ' + nome(e));
     if (e.matches('button, .br-button, .br-tag, label, h1, h2, th, summary') && /hidden|clip/.test(c.overflowX) && e.scrollWidth > e.clientWidth + 1) ruim.push('texto cortado de lado: ' + nome(e));
     if (e.matches('input:not([type=search])') && e.value && e.scrollWidth > e.clientWidth + 1 && !(e.closest('.br-input') || e.parentElement).querySelector('.nome-inteiro:not(:empty)')) ruim.push('texto cortado no campo: ' + nome(e));
+    if (e.matches('select') && e.selectedOptions[0]) { const regua = document.createElement('canvas').getContext('2d'), dito = e.selectedOptions[0].text; regua.font = c.font;
+      if (regua.measureText(dito).width > e.clientWidth - parseFloat(c.paddingLeft) - Math.max(parseFloat(c.paddingRight), 18) + 1) ruim.push('texto cortado na lista de escolha: "' + dito + '"'); }
     if (e.matches('button, .br-button, .br-tag') && e.scrollHeight > e.clientHeight + 3) ruim.push('texto passa da altura: ' + nome(e)); });
   const folhas = els.filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) || e.matches('input, select, textarea'));
   folhas.filter(e => !/^(radio|checkbox)$/.test(e.type)).forEach(e => { if (parseFloat(getComputedStyle(e).fontSize) < 13.99) ruim.push('letra de ' + getComputedStyle(e).fontSize + ': ' + nome(e)); });
-  const parado = e => { for (let p = e; p && p !== document.body; p = p.parentElement) if (/sticky|fixed/.test(getComputedStyle(p).position)) return p; return null; };
-  const porCima = '.topo, thead, .ui-avisos, .ui-senha-botao, .ui-escolha-seta', caixas = folhas.filter(e => !e.closest(porCima) && !parado(e)).map(e => { const a = document.createRange(); a.selectNodeContents(e);
+  // a faixa e a barra que ficam presas na janela são medidas no lugar delas na página: o que passa por baixo a pessoa rola, e o clique confere (PONTO)
+  const presas = els.filter(e => getComputedStyle(e).position === 'sticky' && !e.closest('table')).map(e => [e, e.style.cssText]);
+  presas.forEach(([e]) => { e.style.setProperty('position', 'relative', 'important'); e.style.setProperty('inset', 'auto', 'important'); });
+  const porCima = '.topo, thead, .ui-avisos, .ui-senha-botao, .ui-escolha-seta', caixas = folhas.filter(e => !e.closest(porCima)).map(e => { const a = document.createRange(); a.selectNodeContents(e);
     return [e, corta(e, e.matches('input, select, textarea') ? e.getBoundingClientRect() : a.getBoundingClientRect())]; });
   caixas.forEach(([a, r], i) => caixas.slice(i + 1).forEach(([b, s]) => { if (a.contains(b) || b.contains(a)) return;
     if (Math.min(r.right, s.right) - Math.max(r.left, s.left) > 3 && Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top) > 3) ruim.push('um por cima do outro: ' + nome(a) + ' e ' + nome(b)); }));
+  presas.forEach(([e, antes]) => { e.style.cssText = antes; });
   return [...new Set(ruim)]; }"""
 # cada clique acontece numa aba nova: nada do clique anterior sobra nela, nem rascunho nem troca de página pela metade
 LIMPA = "try { if (!sessionStorage.getItem('prova')) { localStorage.clear(); sessionStorage.setItem('prova', '1'); } } catch (e) { /* o navegador não guarda nada */ }"
@@ -94,13 +102,58 @@ def escolhidas(todas: list[dict], pedido: str | None, mensagem: str) -> list[dic
     return [t for t in todas if not nomes or any(sem_acento(t["nome"]).startswith(n) for n in nomes)]
 
 
+class Relogio:
+    """Derruba o navegador que parou de responder. O clique e a pergunta à página não têm prazo no Playwright: em 27/12/2026 o Chrome travou em 390 e em 1800 na máquina do GitHub, e as duas
+    rodadas só acabaram cortadas aos 40 minutos, sem lista nenhuma. Derrubado o navegador, a espera vira erro, e a tela roda de novo num navegador novo."""
+
+    def __init__(self, marca: str) -> None:
+        self.marca, self.fim, self.caiu = marca, 0.0, False
+        threading.Thread(target=self._vigia, daemon=True).start()
+
+    def _vigia(self) -> None:
+        while True:
+            time.sleep(1)
+            if self.fim and time.time() > self.fim:
+                self.fim, self.caiu = 0.0, True
+                subprocess.run(["pkill", "-9", "-f", "--", self.marca], check=False)
+
+
+def abre_navegador(p, motor: str, marca: str):
+    """O navegador escondido. O do Chrome leva a marca na linha de comando, que é por onde o relógio o acha. O do Safari nunca travou, e recusa opção que não conhece."""
+    return getattr(p, motor).launch(args=[marca] if motor == "chromium" else [])
+
+
+def prova_a_tela(prova: "Prova", tela: dict, relogio: Relogio, abre) -> None:
+    """Uma tela, dentro do prazo. Se o navegador caiu no meio, ela roda mais uma vez num novo, e só a segunda queda vira defeito da tela."""
+    for vez in (1, 2):
+        antes, relogio.caiu, relogio.fim = len(prova.defeitos), False, time.time() + LIMITE_DA_TELA
+        prova.prova(tela)
+        relogio.fim = 0.0
+        if not relogio.caiu and prova.navegador.is_connected():
+            return
+        prova.gente, prova.pg, prova.de_quem, prova.navegador = {}, None, "", abre()
+        if vez == 1:
+            del prova.defeitos[antes:]
+            print(f"{tela['nome']}: o navegador parou de responder, e a tela roda de novo", flush=True)
+
+
 class Prova:
     def __init__(self, casa, navegador, motor: str, largura: int, saida: Path) -> None:
         self.casa, self.navegador, self.motor, self.largura, self.saida = casa, navegador, motor, largura, saida
-        self.gente, self.pg, self.erros, self.defeitos, self.cliques = {}, None, [], [], 0
+        self.gente, self.pg, self.de_quem, self.erros, self.defeitos, self.cliques = {}, None, "", [], [], 0
 
     def aba(self, perfil: str):
-        """Uma aba nova da pessoa deste perfil, que já entrou no sistema. A aba do clique anterior se fecha."""
+        """Uma aba limpa da pessoa deste perfil, que já entrou no sistema. No motor do Safari ela é nova, e a do clique anterior se fecha. No do Chrome, abrir aba na máquina do GitHub
+        demora mais do que o clique, e a mesma aba serve depois de esvaziada."""
+        if self.pg and self.motor == "chromium" and self.de_quem == perfil:
+            for _ in range(6):
+                try:
+                    self.pg.wait_for_timeout(120)       # a troca de página que o clique anterior começou acaba antes
+                    self.pg.wait_for_load_state()
+                    self.pg.evaluate("() => { localStorage.clear(); sessionStorage.clear(); }")
+                    return self.pg
+                except Exception:  # noqa: BLE001 - a página trocou no meio
+                    self.pg.wait_for_timeout(200)
         if self.pg:
             if self.motor == "chromium":                # na rodada 52167320342 a prova parou 35 minutos na troca de perfil, em 390 e em 1280: a aba se fechava com uma troca de página pela metade
                 try:
@@ -109,6 +162,7 @@ class Prova:
                 except Exception:  # noqa: BLE001 - a página trocou no meio
                     pass
             self.pg.close()
+        self.de_quem = perfil
         novo = perfil not in self.gente
         if novo:
             contexto = self.navegador.new_context(locale="pt-BR", timezone_id="America/Sao_Paulo", viewport={"width": self.largura, "height": 844 if self.largura < 500 else 900})
@@ -212,7 +266,8 @@ class Prova:
                 if suja:
                     pg = self.abre(tela)
                     pg.evaluate(MARCA, tela["onde"])
-                suja = not rotulo.startswith(("input", "textarea", "select", "label"))      # quem só recebe o cursor não muda a tela, e ela não precisa abrir de novo
+                # quem só recebe o cursor não muda a tela, e ela não precisa abrir de novo. A busca é exceção: o Esc daqui de baixo apaga o que está escrito nela
+                suja = not rotulo.startswith(("input", "textarea", "select", "label")) or pg.locator(f"[data-prova='{n}'][type=search]").count() > 0
                 try:
                     achado = self.clica(pg, n, rotulo)
                     if achado.startswith("não responde"):      # só entra na lista o que falha de novo, com a tela recém-aberta
@@ -251,14 +306,15 @@ def main() -> int:
     casa = Casa()
     try:
         with sync_playwright() as p:
-            navegador = getattr(p, opcoes.motor).launch()
-            prova = Prova(casa, navegador, opcoes.motor, opcoes.largura, opcoes.saida)
+            marca = f"--prova-das-telas={os.getpid()}"
+            abre, relogio = (lambda: abre_navegador(p, opcoes.motor, marca)), Relogio(marca)
+            prova = Prova(casa, abre(), opcoes.motor, opcoes.largura, opcoes.saida)
             for tela in telas(casa.numeros):
                 if tela["nome"] in quais:
                     antes = len(prova.defeitos)
-                    prova.prova(tela)
+                    prova_a_tela(prova, tela, relogio, abre)
                     print(f"{tela['nome']}: {len(prova.defeitos) - antes} defeitos, {time.time() - comeco:.0f} s", flush=True)
-            navegador.close()
+            prova.navegador.close()
     finally:
         casa.fecha()
     resumo = f"{opcoes.motor} {opcoes.largura}: {len(quais)} telas, {prova.cliques} cliques, {len(prova.defeitos)} defeitos, {time.time() - comeco:.0f} s"

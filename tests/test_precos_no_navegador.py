@@ -24,9 +24,10 @@ from tests.site_da_compra_apoio import CHAVE, Site
 from tests.test_compra_no_navegador import Pessoa
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_pedido_pelo_catalogo import semear_catalogo
-from tests.test_pesquisa_de_precos import HOJE, carregar, preco
+from tests.test_pesquisa_de_precos import carregar, preco
 
 playwright = pytest.importorskip("playwright.sync_api")
+HOJE = pesquisa_de_precos._hoje()       # o dia de Brasília, como na tela: depois das 21:00 a máquina do GitHub já está no dia seguinte
 # o item, a quantidade e o preço de 2024, do pregão do material esportivo de Contagem
 ITENS = (("Bola de futsal oficial", 16, 113.33), ("Bola de basquete mirim", 16, 114.63), ("Bola de basquete adulto", 16, 138.96), ("Bola de futsal com guizo", 5, 154.66),
          ("Bola de futebol infantil", 16, 155.09), ("Bola de handebol feminina", 16, 178.33), ("Bola de handebol mirim", 16, 159.27), ("Bola de vôlei de quadra", 16, 158.99),
