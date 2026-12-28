@@ -106,5 +106,5 @@ def test_toda_pergunta_do_juiz_tem_nome_e_toda_parte_do_sistema_tem_rotulo():
     perguntas = {getattr(m, n) for m in (juiz, juiz_dos_precos) for n in dir(m) if n.startswith("SISTEMA")}
     assert perguntas == set(juiz.TAREFAS)
     escritos = "".join((Path(__file__).parent.parent / "contato" / a).read_text(encoding="utf-8") for a in (
-        "tela_do_piloto.py", "entrega_do_edital_de_fora.py", "atualizacao_da_noite.py", "prova_do_par.py", "lambdas/redator.py"))
+        "tela_do_piloto.py", "entrega_do_edital_de_fora.py", "atualizacao_da_noite.py", "prova_do_par.py", "lambdas/redator.py", "respostas_guardadas.py"))
     assert all(f'"{passo}"' in escritos for passo in tela_visual.PASSO_ROTULO) and tela_visual.rotulo_do_passo("pesquisa_de_precos") == "Pesquisa de preços"
