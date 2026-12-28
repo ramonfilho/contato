@@ -31,7 +31,7 @@ from contato.lambdas import compras_banco
 from contato.lambdas import redator as na_nuvem
 from tests.test_busca_e_custo_do_piloto import BASE, SEGREDO
 from tests.test_complemento_pela_tela import _campos
-from tests.test_compra_em_andamento import andar, banco, certo, com_precos, escrever, piloto, quem  # noqa: F401
+from tests.test_compra_em_andamento import andar, banco, certo, com_precos, papel, piloto, quem  # noqa: F401
 from tests.test_redator_na_nuvem import CHAVE, PARTE, CopiasDaFuncaoDoBanco, ModeloDeMentira, _juntos, resposta
 
 CHAVE_NOVA, REDATOR, BANCO, COFRE = "a-chave-da-outra-conta", "a-do-redator", "a-do-banco", "/o/nome/dela"
@@ -54,8 +54,9 @@ class Nuvem:
             self.rodadas.append(rodada)
             rodada.fio.start()
             return b"", False
-        assert funcao == BANCO and tipo == "RequestResponse"
-        return json.dumps(compras_banco.handler(json.loads(corpo)), default=float).encode(), False
+        pedido = json.loads(corpo)
+        assert funcao == BANCO and (tipo == "RequestResponse" or pedido["op"] == "registro_de_acesso.gravar")          # só o registro de acesso vai sem esperar a resposta
+        return json.dumps(compras_banco.handler(pedido), default=float).encode() if tipo == "RequestResponse" else b"", False
 
     @property
     def escritas(self):
@@ -306,11 +307,11 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
     assert "é de R$ 220,00" in termo and "entre os preços que a pesquisa usou: 3 orçamentos de empresas." in termo and textos(casa, compra, "estudo_tecnico") == do_estudo
     envia_e_aprova(casa, compra, "termo_de_referencia")
 
-    # a requisição e a resposta do orçamento têm página própria em outra frente: aqui elas só precisam existir para a compra andar
-    if certo("compra.ler", usuario_id=casa.ids["saude"], processo_id=compra)["documentos"].get("requisicao") is None:
-        escrever(casa.ids["saude"], compra, "requisicao")
-    for quem_faz, acao, por in (("saude", "enviou", "secretaria"), ("central", "aprovou", "compras"), ("central", "aprovou", "orcamento")):
-        assert andar(casa.ids[quem_faz], compra, "requisicao", acao, por)["feito"] is True
+    # a requisição nasceu pronta quando o termo foi aprovado, sem chamar o modelo, e a resposta da CCOAF entra com o número do papel dela
+    da_requisicao = certo("documento.ler", usuario_id=casa.ids["saude"], processo_id=compra, tipo="requisicao")
+    assert da_requisicao["documento"]["estado"] == "pronto" and any("R$ 220,00" in (p["texto"] or "") for p in da_requisicao["partes"])
+    for quem_faz, acao, por, mais in (("saude", "enviou", "secretaria", {}), ("central", "aprovou", "compras", {}), ("central", "aprovou", "orcamento", {"liberacao": papel("ha_dinheiro")})):
+        assert andar(casa.ids[quem_faz], compra, "requisicao", acao, por, **mais)["feito"] is True
 
     # 3- o edital e a minuta: duas pessoas com a página aberta ao mesmo tempo, os dois escritos juntos, com o modelo fora do ar na primeira resposta de cada um
     partida, chamadas = len(aws.escritas), len(mentira.pedidos)

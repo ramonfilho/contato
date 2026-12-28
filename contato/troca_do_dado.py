@@ -27,6 +27,8 @@ from contato import anexo_do_termo, db, etapas_da_compra, ficha_guardada
 COLUNAS_DA_PARTE = "id, ordem, chave, titulo, estado, texto, quadros, avisos, exigencias, por, usuario_id, gravada_em"
 # a parte de agora é a linha mais nova de cada ordem
 PARTES_DE_AGORA = f"SELECT DISTINCT ON (ordem) {COLUNAS_DA_PARTE} FROM parte_do_documento WHERE documento_id = %s ORDER BY ordem, id DESC"
+# a parte como ela era quando a linha de número X foi gravada (contato/publicacao_da_compra.py)
+PARTES_ATE = PARTES_DE_AGORA.replace("documento_id = %s", "documento_id = %s AND id <= %s")
 TERMO, DO_TERMO = "termo_de_referencia", "termo-de-referencia"
 
 

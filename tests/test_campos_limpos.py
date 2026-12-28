@@ -175,6 +175,24 @@ def _com_um_nome_para_conferir(con):
                 "WHERE email = 'saude@teste.invalid' ON CONFLICT DO NOTHING")
 
 
+def _nas_ultimas_etapas(con, monkeypatch, quem):
+    """Duas compras do setor de compras: uma à espera do parecer e outra à espera dos números, para as páginas mostrarem os formulários do fim. Ninguém foi nomeado para aprovar nesta secretaria."""
+    import importlib.util
+
+    from contato import pesquisa_de_precos, redator_de_exemplo
+    espec = importlib.util.spec_from_file_location("casa_da_prova", Path(tela.__file__).resolve().parents[1] / "scripts" / "prova_das_telas" / "casa.py")
+    casa = importlib.util.module_from_spec(espec)
+    espec.loader.exec_module(casa)
+    monkeypatch.setattr(pesquisa_de_precos, "pesquisar", redator_de_exemplo.precos_de_exemplo)
+    capa, *resto = redator_de_exemplo.PARTES["edital"]                                 # um dado além dos números, para a página dos números pedir também o que não tem nome certo
+    monkeypatch.setitem(redator_de_exemplo.PARTES, "edital", [(capa[0], capa[1] + "\nLOCAL: [FALTA: o local da sessão]"), *resto])
+    fonte = tela.Fonte.__new__(tela.Fonte)
+    fonte._chamar = fonte.chamar = lambda op, argumentos: compras_banco.executar(con, op, argumentos)
+    for parada in ("parecer", "numeros"):
+        compra = fonte.chamar("pedido.abrir", {"usuario_id": quem, "secretaria": "educacao", "itens": [{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}]})["id"]
+        yield parada, casa._levar(fonte, quem, compra, parada)
+
+
 def _todos(con, monkeypatch):
     visitas = [Visita(con, monkeypatch)]
     visitas[0].andar(f"{BASE}/entrar?volta={BASE}/pedido")                              # quem perdeu a sessão entra e volta para a página em que estava
@@ -185,6 +203,8 @@ def _todos(con, monkeypatch):
             visitas[-1].andar(f"{BASE}/documento?processo={_com_um_estudo_escrito(con)}&tipo=estudo_tecnico&de=compra")
         else:
             _com_um_nome_para_conferir(con)
+            for parada, compra in _nas_ultimas_etapas(con, monkeypatch, con.execute("SELECT id FROM usuario WHERE email = %s", (email,)).fetchone()["id"]):
+                visitas[-1].andar(f"{BASE}/{'liberacoes' if parada == 'parecer' else 'publicar'}?processo={compra}")
         visitas[-1].andar(f"{BASE}/")
         for tipo in parecidas.TIPOS:                                                   # a etapa de cada documento, que o processo de teste ainda não alcançou
             visitas[-1].andar(f"{BASE}/compras-parecidas?processo=1&tipo={tipo}&trocar=1")
@@ -222,7 +242,7 @@ def test_nenhum_campo_escrito_no_codigo_das_telas_ficou_fora_do_percurso(con, mo
         texto = arquivo.read_text(encoding="utf-8")
         no_codigo |= {re.sub(r"\{n\}$", "n", nome) for nome in re.findall(r'<(?:input|textarea|select|button)\b[^>]*?\bname="([^"]+)"', texto)}
         no_codigo |= set(re.findall(r'_campo_select\("[^"]+", "([^"]+)"', texto))
-    assert no_codigo - achados - {"{nome}", "{k}", "{_e(k)}", "{id_}", "v{v["} - {"volta"} == set()    # os cinco são moldes, e os nomes que eles recebem estão no percurso
+    assert no_codigo - achados - {"{nome}", "{k}", "{_e(k)}", "{id_}", "v{v[", "{c}"} - {"volta"} == set()    # os seis são moldes, e os nomes que eles recebem estão no percurso
     # volta é a página em que a pessoa estava quando a sessão acabou. Ninguém a escreve, e quem a confere é tests/test_pacote_de_interface.py
 
 

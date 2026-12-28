@@ -25,6 +25,7 @@ PASSOS_DA_COMPRA = ("enviou", "aprovou", "devolveu")
 ENTRADA, SAIDA, OUTRA = "entrada", "saida", "outra"
 # o nome de cada página no registro, e como ele aparece para quem lê. A página nova que não está aqui entra com o próprio endereço, que é nome do sistema
 PAGINAS = {"compras": "Lista de compras", "compra": "Página da compra", "documento": "Documento da compra", "precos": "Pesquisa de preços", "novo-pedido": "Novo pedido",
+           "completar": "Complete o pedido", "liberacoes": "As três liberações", "publicar": "Pronto para publicar",
            "compras-parecidas": "Compras parecidas", "busca": "Busca", "fornecedores": "Fornecedores", "plano-anual": "Plano anual", "usuarios": "Usuários",
            "acessos": "Registro de acesso", "dados-do-teste": "Dados do teste", "custo-de-ia": "Custo de IA", "minha-senha": "Minha senha", "privacidade": "Aviso de privacidade", ENTRADA: "Entrada", SAIDA: "Botão Sair",
            OUTRA: "Endereço que não existe"}
@@ -34,11 +35,13 @@ DETALHES = {**{e.replace("_", "-"): n for e, n in etapas_da_compra.NOMES.items()
             **{d.replace("_", "-"): n[0] for d, n in etapas_da_compra.NOMES_DOS_DOCUMENTOS.items()},
             "pedido": etapas_da_compra.NOMES["pedido"]}
 # quem respondeu fora do setor de compras, na etapa das aprovações
-DE_FORA_DO_SETOR = {"orcamento": "resposta do Orçamento", "juridico": "parecer do Jurídico", "autoridade": "autorização da autoridade"}
+DE_FORA_DO_SETOR = {"orcamento": "resposta da CCOAF", "juridico": "parecer do Jurídico", "autoridade": "autorização da autoridade"}
 # o que a pessoa fez nas páginas da compra, pelo nome fixo do botão. O que não está aqui aparece só como mudança da página
 ACOES = {"compra": {"anotar": "Anotou o responsável, o prazo ou o número do SEI"}, "precos": {"anotar": "Anotou na pesquisa de preços"},
          "documento": {"escrever": "Mandou escrever o documento", "de-novo": "Mandou escrever o documento de novo", "corrigir": "Corrigiu uma parte do documento",
-                       "parte-de-novo": "Mandou escrever de novo uma parte do documento"},
+                       "parte-de-novo": "Mandou escrever de novo uma parte do documento", "trocar-dado": "Trocou no texto o dado que mudou", "esta-certo": "Disse que o texto está certo assim",
+                       "desfazer": "Desfez a troca de um dado", "devolver-o-termo": "Devolveu o termo de referência"},
+         "completar": {"confirmar": "Confirmou o pedido", "plano": "Confirmou a linha do plano anual", "precos": "Respondeu às perguntas do preço"},
          "compras-parecidas": {"escolher": "Escolheu a compra que serve de modelo", "sem-modelo": "Escolheu escrever sem modelo"}}
 NADA_GRAVADO = re.compile(r"[?&]feito=andou(&|#|$)")      # a página da compra volta assim quando outra pessoa já tinha feito a compra andar
 CABECALHO_DO_VISITANTE = "x-visitante-bring"      # quem põe é o site, com o endereço que a rede dele viu. O que vem de fora com este nome, o site apaga

@@ -953,10 +953,10 @@ tabelas_conferidas = ["compras-piloto.parte_do_documento_da_compra", "compras-pi
 [[tabela]]
 banco = "compras-piloto"
 nome = "andamento_da_compra"
-para_que = "Quem enviou, aprovou ou devolveu cada etapa de uma compra, quando e com que motivo."
+para_que = "Quem enviou, aprovou ou devolveu cada etapa de uma compra, quando e com que motivo. Nas três liberações que vêm de fora, também a resposta, o dia e o número do papel."
 grava = ["sisc"]
 le = ["sisc"]
-codigo = ["contato/compra_em_andamento.py"]
+codigo = ["contato/compra_em_andamento.py", "contato/liberacoes_da_compra.py", "contato/publicacao_da_compra.py"]
 por_que_nova = "movimento_do_processo só aceita a mudança de uma etapa para outra. O envio, a aprovação e a devolução dentro da mesma etapa não cabem nele."
 tabelas_conferidas = ["compras-piloto.movimento_do_processo"]
 
@@ -1013,10 +1013,10 @@ tabelas_conferidas = ["compras-piloto.campo_da_compra", "compras-piloto.parte_do
 [[tabela]]
 banco = "compras-piloto"
 nome = "campo_da_compra"
-para_que = "O responsável e o prazo de cada etapa e o número do processo no SEI, que a pessoa preenche na página da compra."
+para_que = "O responsável e o prazo de cada etapa e o número do processo no SEI, que a pessoa preenche na página da compra, e os números do edital, do processo e do pregão, que só são obrigatórios no fim."
 grava = ["sisc"]
 le = ["sisc"]
-codigo = ["contato/compra_em_andamento.py"]
+codigo = ["contato/compra_em_andamento.py", "contato/publicacao_da_compra.py"]
 por_que_nova = "A tabela processo não muda depois de criada, e estes campos mudam, com quem mudou e quando."
 tabelas_conferidas = ["compras-piloto.processo", "compras-piloto.movimento_do_processo"]
 

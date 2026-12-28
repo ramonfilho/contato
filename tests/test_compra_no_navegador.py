@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from contato import complemento_do_pedido, db, tela_do_documento, tela_do_piloto
+from contato import complemento_do_pedido, db, regras_do_edital, tela_da_compra, tela_do_documento, tela_do_piloto
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
 from tests import medidas_de_mentira
@@ -35,9 +35,11 @@ CORTES = """() => {
   const saida = [], largura = document.documentElement.clientWidth;
   if (document.documentElement.scrollWidth > largura + 1) saida.push('a pagina passa da janela em ' + (document.documentElement.scrollWidth - largura) + ' pontos');
   const rola = (e) => { for (let p = e.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowX)) return true; return false; };
+  // o que só quem ouve a tela recebe: no celular, o cabeçalho das tabelas e o nome das etapas ficam numa caixa de um ponto
+  const soParaOuvir = (e) => { for (let p = e; p && p.id !== 'conteudo'; p = p.parentElement) { const q = p.getBoundingClientRect(); if (q.width <= 1 && q.height <= 1) return true; } return false; };
   document.querySelectorAll('#conteudo *').forEach((e) => {
     const c = e.getBoundingClientRect(), s = getComputedStyle(e);
-    if (!c.width || !c.height || s.visibility === 'hidden' || e.closest('svg') || e.closest('.sr-only') || e.closest('[hidden]') || rola(e)) return;
+    if (!c.width || !c.height || s.visibility === 'hidden' || e.closest('svg') || e.closest('.sr-only') || e.closest('[hidden]') || soParaOuvir(e) || rola(e)) return;
     if (c.right > largura + 1 || c.left < -1) saida.push(e.tagName + '.' + e.className + ' sai da janela');
     const caixa = e.parentElement.closest('.bloco,.proximo,.aprovar,.texto,.linha-compra,.fim-do-documento,.barra-da-leitura,.etapas,.fita,.area-tabela');
     if (caixa && c.right > caixa.getBoundingClientRect().right + 1) saida.push(e.tagName + ' passa da caixa: ' + e.textContent.trim().slice(0, 40));
@@ -146,17 +148,17 @@ def _cadastra_quem_aprova(navegador, site, central, largura, defeitos):  # noqa:
     return Pessoa(navegador, site, "ana", largura, defeitos)
 
 
-def _abre_o_pedido(p, central):
+def _abre_o_pedido(p, central, servico=False):
     p.confere("lista vazia").clica("Nova compra")
     p.pg.wait_for_url(re.compile("/pedido"))
     if central:
         p.pg.select_option("select[name=secretaria]", "saude") if p.pg.locator("select[name=secretaria]").is_visible() else _escolhe_a_secretaria(p)
-    p.pg.fill("#t_1", "papel sulfite a4 branco")
-    p.pg.fill("#n_1", "1.000")
-    p.pg.fill("#t_2", "papel toalha")
-    p.pg.fill("#n_2", "40")
-    p.pg.press("#n_2", "Tab")
-    for n in (1, 2):
+    itens = (("limpeza predial", "12"),) if servico else (("papel sulfite a4 branco", "1.000"), ("papel toalha", "40"))
+    for n, (texto, quantidade) in enumerate(itens, 1):
+        p.pg.fill(f"#t_{n}", texto)
+        p.pg.fill(f"#n_{n}", quantidade)
+    p.pg.press(f"#n_{len(itens)}", "Tab")
+    for n in range(1, len(itens) + 1):
         p.pg.locator(f"[name=i_{n}]").first.wait_for(state="attached")
     p.clica("Abrir pedido")
     p.pg.wait_for_url(re.compile(r"/completar\?processo="))
@@ -167,8 +169,8 @@ def _abre_o_pedido(p, central):
         p.pg.get_by_label("É registro de preços", exact=False).check()
 
 
-def _abre_a_compra(p, central, site):
-    _abre_o_pedido(p, central)
+def _abre_a_compra(p, central, site, servico=False):
+    _abre_o_pedido(p, central, servico)
     if central:      # a compra simples, sem pergunta do preço: o clique leva direto à escolha do modelo
         quem = site.con().execute("SELECT id FROM usuario ORDER BY id LIMIT 1").fetchone()["id"]
         site.con().execute("INSERT INTO complemento_do_pedido (processo_id, assunto, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em) VALUES (%s, 'objeto', %s, '[]', 'O pedido já diz tudo.', "
@@ -292,17 +294,22 @@ def _valor_da_compra(p):
     return visual.reais(Decimal(p.site.chamar("precos.ler", {"usuario_id": quem, "processo_id": int(re.search(r"processo=(\d+)", p.pg.url)[1])})["total"]))
 
 
-@pytest.mark.parametrize("largura", [1280, 1800])
-@pytest.mark.parametrize("quem_abre", ["saude", "central"])
-def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, largura):  # noqa: F811
+@pytest.mark.parametrize("quem_abre, servico, largura", [
+    ("saude", False, 390), ("saude", False, 1280), ("saude", False, 1800), ("central", False, 390), ("central", False, 1280), ("central", False, 1800),
+    ("saude", True, 1800), ("central", True, 1280)], ids=lambda v: {False: "material", True: "servico"}.get(v, str(v)) if isinstance(v, bool) else str(v))
+def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, servico, largura):  # noqa: F811
     defeitos: list[str] = []
     central = Pessoa(navegador, site, "central", largura, defeitos)
     dela = Pessoa(navegador, site, "saude", largura, defeitos) if quem_abre == "saude" else central
     # na compra que a secretaria abre, quem aprova o estudo e o termo é uma pessoa nomeada na tela Usuários. Na outra, ninguém foi nomeado, e aprova o setor de compras
     aprova = _cadastra_quem_aprova(navegador, site, central, largura, defeitos) if quem_abre == "saude" else central
     central.pg.goto(site.raiz + "/compras")
-    _abre_a_compra(dela, quem_abre == "central", site)
-    _troca_o_modelo(dela, "Escrever sem modelo" if quem_abre == "saude" else re.compile("^Continuar com"))
+    _abre_a_compra(dela, quem_abre == "central", site, servico)
+    if servico:          # as compras de Contagem no banco de teste são de papel, e nenhuma serve de modelo para a limpeza predial: o sistema escreve sem modelo, sozinho
+        dela.pg.get_by_role("link", name="Ler o estudo técnico").first.wait_for(timeout=30_000)
+        dela.confere("estudo do serviço escrito sozinho")
+    else:
+        _troca_o_modelo(dela, "Escrever sem modelo" if quem_abre == "saude" else re.compile("^Continuar com"))
 
     # o responsável e o prazo, e o número do SEI
     dela.pg.click("#etapa-estudo-tecnico [data-abre]")
@@ -318,8 +325,9 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     # o estudo técnico: escreve, corrige, escreve uma parte de novo, envia, volta com o motivo e é aprovado
     _le_o_que_saiu(dela, "Ler o estudo técnico")
     _corrige(dela, 4, "A despesa corre por conta da dotação 10.302.0001.")
-    with dela.pg.expect_navigation():        # sem esperar a página que volta a escrever, o "Escrito em" que se acha é o de antes, e o clique em Enviar se perde na troca
+    with dela.pg.expect_navigation(url=re.compile("#parte-2$")):         # a página de antes também diz "Escrito em", e o Enviar clicado nela se perdia quando a nova chegava
         dela.pg.click("#parte-2 .ferramentas button")
+    dela.pg.locator("[data-escrita]").wait_for(state="detached", timeout=30_000)
     dela.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
     if "dotação 10.302.0001" not in dela.pg.inner_text("#parte-4"):
         defeitos.append("escrever a parte 2 de novo apagou a correção da parte 4")
@@ -352,36 +360,64 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     _abre_da_lista(central).espera(valor).confere("precos para fechar").clica("Fechar o valor")
     central.pg.get_by_role("heading", name=re.compile("termo de referência|A compra está com")).first.wait_for()
 
-    # o termo e a requisição, aprovados pela barra e pela página da compra
+    # o termo sai escrito, e a requisição já nasceu pronta com a aprovação dele. A pessoa confere e envia pela barra, e quem aprova, pela página da compra
     for nome, quem in (("Ler o termo de referência", aprova), ("Ler a requisição", central)):
         _abre_da_lista(dela)
         _le_o_que_saiu(dela, nome)
+        if nome == "Ler a requisição":
+            dela.espera("Copie este texto e cole lá.").confere("requisicao").clica("Copiar o texto").espera("Texto copiado.").clica("Copiar a previsão de recursos").espera("Previsão copiada.")
         _envia(dela)
         _abre_da_lista(quem).clica(nome, vai="/documento")
         quem.confere(nome).clica("Aprovar", dentro="#fim")
         quem.pg.wait_for_url(re.compile(r"/compra\?processo="))
-    central.espera("Falta registrar a aprovação do orçamento").confere("orcamento").clica("Registrar: há dinheiro")
 
-    # o edital com a minuta sai sozinho, e o dado que falta segura o envio
+    # há dinheiro: o botão só acende com o número da resposta
+    central.espera("Falta a CCOAF dizer se há dinheiro para a compra.").confere("ccoaf").clica("Registrar a resposta da CCOAF", vai="/liberacoes")
+    assert central.pg.locator("#liberar button[type=submit]").is_disabled()
+    central.pg.fill("#numero-da-liberacao", "77/2026")
+    central.confere("liberacoes com a ccoaf").clica("Registrar que há dinheiro")
+
+    # o edital com a minuta sai sozinho, e o dado que falta segura o envio. Os números da capa ficam para o fim
     central.pg.get_by_role("link", name="Preencher o que falta").first.wait_for(timeout=30_000)
     central.confere("edital escrito sozinho").clica("Preencher o que falta", vai="/documento")
     central.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
-    assert central.pg.locator("#fim").get_by_role("button", name="Mandar para as aprovações").is_disabled()
-    _corrige(central, 2, "A sessão pública será em 20/01/2027, pela plataforma da prefeitura.")
+    assert central.pg.locator("#fim").get_by_role("button", name="Mandar para o parecer").is_disabled()
+    _corrige(central, 3, "A sessão pública será pela plataforma da prefeitura.")
     central.clica("Minuta do contrato", dentro=".abas-do-edital", vai="tipo=minuta_do_contrato")
     central.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
-    central.confere("minuta").clica("Mandar para as aprovações", dentro="#fim")
-    central.espera("Falta registrar a aprovação do jurídico").confere("juridico")
+    central.confere("minuta").clica("Mandar para o parecer", dentro="#fim")
+    central.espera("Falta o parecer do jurídico.").confere("juridico").clica("Registrar o parecer", vai="/liberacoes")
 
-    # das aprovações a pessoa abre cada documento, e o Voltar traz de volta para elas
-    for n in range(central.pg.locator(".documentos-da-compra a").count()):
-        central.pg.locator(".documentos-da-compra a").nth(n).click()
+    # das liberações a pessoa abre cada documento, e o Voltar traz de volta para elas
+    for n in range(central.pg.locator(".para-abrir a").count()):
+        central.pg.locator(".para-abrir a").nth(n).click()
         central.pg.wait_for_url(re.compile("/documento|/precos"))
-        central.confere(f"documento {n} pelas aprovações").volta_para("Voltar para as aprovações", r"/compra\?processo=\d+").espera("Falta registrar a aprovação do jurídico")
-    central.clica("Registrar: parecer favorável")
-    central.espera("Falta registrar a aprovação da autoridade").confere("autoridade").clica("Registrar: autorizada")
-    central.espera("O edital está pronto para publicar.").confere("pronto")
+        central.confere(f"documento {n} pelas liberações").volta_para("Voltar para as liberações", r"/liberacoes\?processo=\d+").espera("O parecer do jurídico")
+
+    # o parecer com correções traz a compra de volta ao edital, com o motivo à vista, e o edital corrigido vai de novo
+    central.pg.check("input[value=com_correcoes]")
+    assert central.pg.locator("#liberar button[type=submit]").is_disabled()
+    central.pg.fill("#texto-da-liberacao", "Falta dizer o índice que corrige o preço.")
+    central.confere("parecer com correcoes").clica("Registrar e voltar ao edital")
+    central.espera("O jurídico pediu correções.").espera("Falta dizer o índice que corrige o preço.").confere("compra que voltou").clica("Corrigir o edital e a minuta", vai="tipo=edital")
+    _corrige(central.espera("O jurídico pediu correções.").confere("edital que voltou"), 2, "O preço é corrigido pelo IPCA depois de 12 meses.")
+    central.clica("Mandar para o parecer", dentro="#fim")
+    central.espera("Falta o parecer do jurídico.").clica("Registrar o parecer", vai="/liberacoes")
+    central.pg.set_input_files("#arquivo-da-liberacao", {"name": "parecer.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4\n%%EOF"})
+    central.espera("parecer.pdf").clica("Registrar o parecer favorável")
+    central.espera("Falta a autorização da autoridade.").confere("autoridade").clica("Registrar a autorização", vai="/publicar")
+
+    # só agora os números são obrigatórios, e a data da disputa já vem contada
+    central.espera("Faltam só os números.").confere("numeros")
+    # o prazo é o do art. 18 do Decreto Municipal 973/2023, e o do serviço é maior que o do material
+    assert central.pg.input_value("[name=dia_da_disputa]") == f'{regras_do_edital.calendario(tela_da_compra.agora().date(), "servico" if servico else "material").disputa:%d/%m/%Y}'
+    assert central.pg.locator("#numeros button[type=submit]").is_disabled()
+    for campo, valor in (("numero_do_edital", "15/2027"), ("numero_do_processo", "201/2027"), ("numero_do_pregao", "9/2027"), ("processo_no_sei", "26.0.000001234-5"), ("pregoeiro", "Pregoeira de Teste")):
+        central.pg.fill(f"#p-{campo}", valor)
+    central.clica("Gravar e deixar pronto para publicar")
+    central.espera("O edital está pronto para publicar.").espera("26.0.000001234-5").confere("pronto")
     _abre_da_lista(dela).espera("O edital está pronto para publicar.").confere("pronto para a secretaria")
+    assert "Feito hoje" in dela.pg.inner_text("#etapa-pronto")            # a última etapa diz a hora, como as outras
     # o aviso de cada documento segue a etapa da compra: ninguém lê "falta enviar" num documento que já passou
     dela.clica("Pedido", dentro=".etapas", exato=False, vai="tipo=pedido")
     dela.espera("O pedido está pronto desde que foi aberto").espera("A compra está na etapa 9 de 9").confere("pedido no fim")
