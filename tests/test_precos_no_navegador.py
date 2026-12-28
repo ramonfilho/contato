@@ -540,3 +540,39 @@ def test_o_provisorio_se_completa_na_pagina_aberta_e_a_pesquisa_nova_mostra_o_qu
     assert defeitos == [], "\n".join(dict.fromkeys(defeitos))
     if fotos:
         pg.screenshot(path=f"{fotos}/pesquisa_nova_{largura}.png", full_page=True)
+
+
+@pytest.mark.parametrize("resposta", ["chega", "cai"])
+def test_quem_comeca_a_escrever_enquanto_o_item_chega_nao_perde_o_texto(navegador, site, monkeypatch, resposta):  # noqa: F811
+    """O preço provisório se completa com o item aberto. Ela escreve antes de o conteúdo novo dele chegar: o texto e o cursor ficam, e o resto entra em volta. Se a resposta cai, nada some."""
+    monkeypatch.setattr(tela_dos_precos, "COMPLETA_DEPOIS_MS", 1500)
+    dele = _modelo_na_porta(monkeypatch)
+    dele["no_ar"] = False
+    compra, defeitos, presas = _compra(site, (("Bola de futsal oficial", 16), ("Trave de futsal com rede", 2))), [], []
+    dela = Pessoa(navegador, site, "saude", 1280, defeitos)
+    pg = dela.pg
+    pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras")
+    pg.get_by_text("2 itens estão com o preço provisório.").wait_for(timeout=30_000)
+    trave = _abre(dela, "Trave de futsal com rede")
+    justifica, valor = trave.locator("textarea[name=texto]"), trave.locator("input[name=valor]")
+    justifica.wait_for()
+    do_item = re.compile(r"[?&]dentro=")
+    pg.route(do_item, presas.append)                                    # a resposta do item fica presa no caminho
+    dele["no_ar"] = True
+    limite = time.monotonic() + 40
+    while not presas and time.monotonic() < limite:
+        pg.wait_for_timeout(50)
+    assert len(presas) == 1 and trave.locator(".preco-provisorio").count() == 1
+    justifica.fill("Só duas empresas fazem esta trave.")
+    valor.fill("2.500,00")
+    valor.evaluate("c => c.setSelectionRange(1, 1)")
+    pg.unroute(do_item)
+    presas[0].continue_() if resposta == "chega" else presas[0].abort()
+    if resposta == "chega":
+        trave.locator(".preco-provisorio").wait_for(state="detached")   # o conteúdo novo entrou
+    pg.wait_for_timeout(500)
+    pg.keyboard.type("9")                                               # ela continua a escrever de onde estava
+    assert (justifica.input_value(), valor.input_value()) == ("Só duas empresas fazem esta trave.", "29.500,00")
+    assert valor.evaluate("c => c === document.activeElement") and trave.locator("textarea[name=texto]").count() == 1
+    defeitos[:] = [d for d in defeitos if resposta == "chega" or "Failed to load" not in d and "access control" not in d]      # a queda é deste teste
+    assert defeitos == [], "\n".join(defeitos)
