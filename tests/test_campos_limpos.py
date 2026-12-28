@@ -119,7 +119,7 @@ class Visita:
         partes, corpo = urlsplit(endereco), urlencode(campos or {})
         self.chamadas.clear()
         return tela.tratar({"rawPath": partes.path, "rawQueryString": corpo if metodo == "GET" and campos is not None else partes.query,
-                            "body": corpo if metodo == "POST" else "", "requestContext": {"http": {"method": metodo}, "timeEpoch": 1798444800000}, "cookies": self.cookies},      # a hora de chegada vem da nuvem, e vai ao banco
+                            "body": corpo if metodo == "POST" else "", "requestContext": {"http": {"method": metodo}, "timeEpoch": 1_798_000_000_000}, "cookies": self.cookies},
                            self.fonte, SEGREDO, BASE)
 
     def andar(self, inicio):

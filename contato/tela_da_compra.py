@@ -197,7 +197,7 @@ def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:
 def envios_com_o_numero(corpo: str) -> str:
     """A recusa sai no endereço do envio, e é ele que fica no navegador. Com os campos que abrem a página, recarregar ou entrar de novo leva à mesma compra (28/12/2026)."""
     def um(f: re.Match) -> str:
-        campos = {k: html.unescape(v) for k, v in re.findall(r' type="hidden" name="(processo|tipo|forma|de)" value="([^"]+)"', f[0])}
+        campos = {k: html.unescape(v) for k, v in re.findall(r'type="hidden" name="(processo|tipo|forma|de)" value="([^"]+)"', f[0])}
         return f[0].replace(f'action="{f[1]}"', f'action="{f[1]}?{_e(urlencode(campos))}"', 1) if "processo" in campos else f[0]
     return re.sub(r'<form\b[^>]*\bmethod="post"[^>]*\baction="([^"?]+)"[^>]*>.*?</form>', um, corpo, flags=re.DOTALL)
 
