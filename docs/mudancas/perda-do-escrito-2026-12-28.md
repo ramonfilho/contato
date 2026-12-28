@@ -1,4 +1,6 @@
-# O que a pessoa escreve em Complete o pedido não se perde (28/12/2026)
+## Sem tag, 28/12/2026 (branch perda-do-escrito-2026-12-28)
+
+O que a pessoa escreve em Complete o pedido não se perde.
 
 - O texto vai para o banco 2 segundos depois de a pessoa parar de escrever e ao sair da página (`rascunho_do_complemento`, migração 0072). Há um rascunho por pessoa e por compra.
 - Ele volta em qualquer aparelho, só para quem escreveu, com a frase "ainda não foi confirmado", e some na mesma transação do envio aceito. A página recusada também guarda.
