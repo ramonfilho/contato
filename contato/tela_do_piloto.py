@@ -99,7 +99,9 @@ BASE_PADRAO = "/prefeituras/compras"
 COOKIE = "sessao_compras"
 VALIDADE_SEGUNDOS = 8 * 3600
 TAMANHO_MAXIMO_DO_CORPO = 4096
-TAMANHO_DA_LISTA_DAS_COMPRAS = 8192      # a lista assinada das compras de outros órgãos volta no formulário com até 15 delas. A maior de 400 listas teve 4.177 (25/12/2026)
+# a lista assinada das compras de outros órgãos volta no formulário com até 15 delas (a maior de 400 listas teve 4.177, em 25/12/2026), e o texto da procura
+# vai junto: 2.000 letras, que com acento ocupam 6 cada uma no envio
+TAMANHO_DA_LISTA_DAS_COMPRAS = 16384
 # quatro textos de até 500 letras por linha do pedido, e uma letra com acento ocupa 6 no envio
 TAMANHO_DA_LINHA_DO_PEDIDO = 4 * 500 * 6 + 200
 # A limpeza de todo campo que a pessoa escreve, num lugar só: _campos a aplica na entrada, e nenhuma tela limpa campo por conta própria. O caractere que
