@@ -39,6 +39,8 @@ resource "aws_lambda_function" "prorrogacao" {
       CARGA_FUNCAO_BANCO = var.funcao_banco
       # O teto de pedidos ao Portal por rodada. Cada contrato custa dois pedidos.
       CARGA_PEDIDOS_PRORROGACAO = tostring(var.pedidos_conferencia_prorrogacao)
+      # Os CNPJs dos órgãos do cliente: os contratos deles são relidos mesmo sem marca de produto.
+      CARGA_ORGAOS_DO_CLIENTE = join(",", var.orgaos_do_cliente_na_prorrogacao)
       # As dúvidas da classificação (carga_mapa/duvidas.py) andam de carona nesta função: ela grava os lotes das
       # dúvidas abertas e lê as respostas da pessoa em estado/duvidas_da_classificacao/ do bucket, onde o papel
       # do leitor já grava e lê. Para desligar, uma PR põe false em var.duvidas_da_classificacao_ligadas.

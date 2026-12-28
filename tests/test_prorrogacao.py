@@ -83,6 +83,15 @@ def test_a_fila_tem_so_o_contrato_marcado_perto_do_fim_ou_vencido(con):
     assert prorrogacao.a_conferir(con, "outra_fonte", agora=AGORA)["contratos"] == []
 
 
+def test_o_contrato_do_orgao_do_cliente_entra_na_fila_sem_marca_de_produto(con):
+    """Até 28/12/2026 só o contrato marcado com produto era relido, e a aba de fornecedores do cliente mostrava a data de fim de antes do aditivo."""
+    do_cliente = {"orgaos_do_cliente": [CNPJ]}
+    assert fila(con, **do_cliente) == [chave(1), chave(2), chave(4)]            # o 4 é a merenda. O longe do fim, o cancelado, o sem data e a compra continuam fora
+    assert fila(con, orgaos_do_cliente=["22222222000122"]) == fila(con, orgaos_do_cliente=[]) == fila(con) == [chave(1), chave(2)]
+    prorrogacao.gravar(con, [conferida(4, fim_da_vigencia_nos_aditivos="2027-12-31", aditivos=3)], agora=AGORA)
+    assert fila(con, conferidas_antes_de="2026-12-09T12:00:00-03:00", **do_cliente) == [chave(1), chave(2)]      # prorrogado para longe, sai até chegar perto do fim de novo
+
+
 def test_o_contrato_conferido_sai_da_fila_ate_a_hora_pedida_e_o_prorrogado_sai_de_vez(con):
     assert prorrogacao.gravar(con, [conferida(1, fim_da_vigencia_no_contrato="2027-02-01")], agora=AGORA) == {
         "gravadas": 1, "sem_publicacao": 0}
@@ -134,6 +143,7 @@ def test_gravar_recusa_a_lista_fora_da_regra_sem_gravar_nada(con, conferencias):
 
 @pytest.mark.parametrize("argumentos", [
     {"fonte": "PNCP"}, {"fonte": "pncp", "limite": 0}, {"fonte": "pncp", "conferidas_antes_de": "2026-12-09"},
+    {"fonte": "pncp", "orgaos_do_cliente": CNPJ}, {"fonte": "pncp", "orgaos_do_cliente": ["11.111.111/0001-11"]}, {"fonte": "pncp", "orgaos_do_cliente": [None]},
 ])
 def test_a_fila_recusa_pedido_fora_da_regra(con, argumentos):
     with pytest.raises(ValueError):
@@ -335,6 +345,12 @@ def test_a_lambda_banco_devolve_a_fila_e_grava_a_conferencia(na_banco, com_a_lis
     assert gravada["ok"] is True and gravada["resultado"] == {"gravadas": 1, "sem_publicacao": 0}
     assert banco.handler({"op": "prorrogacoes.a_conferir", "fonte": "pncp"}, None)["resultado"]["contratos"] == []
     assert banco.handler({"op": "prorrogacoes.a_conferir"}, None)["ok"] is False
+    dono = db.conectar("venda", na_banco)
+    publicacao.gravar(dono, [contrato(4, "Aquisição de merenda escolar", vigencia_fim="2026-10-01")])
+    dono.close()
+    do_cliente = banco.handler({"op": "prorrogacoes.a_conferir", "fonte": "pncp", "orgaos_do_cliente": [CNPJ]}, None)
+    assert [item["chave_origem"] for item in do_cliente["resultado"]["contratos"]] == [chave(4)]
+    assert banco.handler({"op": "prorrogacoes.a_conferir", "fonte": "pncp", "orgaos_do_cliente": "11111111000111"}, None)["ok"] is False
     assert banco.handler({"op": "prorrogacoes.a_conferir", "fonte": "pncp", "etapa": "contrato"}, None)["ok"] is False
     assert banco.handler({"op": "prorrogacoes.gravar", "conferencias": [{"fonte": "pncp"}]}, None)["ok"] is False
     assert banco.handler({"op": "prorrogacoes.gravar"}, None)["ok"] is False
@@ -374,6 +390,12 @@ def test_o_teto_de_pedidos_vem_da_variavel_da_funcao_e_o_valor_errado_cai_no_pad
     assert leitor.teto_do_ambiente() == esperado
 
 
+@pytest.mark.parametrize("valor, esperado", [(None, []), ("", []), ("11111111000111", ["11111111000111"]), ("11111111000111, 22222222000122,", ["11111111000111", "22222222000122"])])
+def test_os_orgaos_do_cliente_vem_da_variavel_da_funcao(monkeypatch, valor, esperado):
+    monkeypatch.delenv("CARGA_ORGAOS_DO_CLIENTE", raising=False) if valor is None else monkeypatch.setenv("CARGA_ORGAOS_DO_CLIENTE", valor)
+    assert leitor.orgaos_do_cliente() == esperado
+
+
 def test_a_entrada_da_funcao_pede_a_fila_do_tamanho_do_teto_e_escreve_o_resumo_no_log(monkeypatch, capsys):
     pedidos: list[dict] = []
 
@@ -389,7 +411,9 @@ def test_a_entrada_da_funcao_pede_a_fila_do_tamanho_do_teto_e_escreve_o_resumo_n
     monkeypatch.setattr(leitor.publicacao, "BancoLambda", BancoDeTeste)
     monkeypatch.setenv("CARGA_FUNCAO_BANCO", "banco-de-teste")
     monkeypatch.setenv("CARGA_PEDIDOS_PRORROGACAO", "40")
+    monkeypatch.setenv("CARGA_ORGAOS_DO_CLIENTE", "11111111000111,22222222000122")
     resumo = leitor.handler({}, None)
+    assert pedidos[1]["orgaos_do_cliente"] == ["11111111000111", "22222222000122"]
     # as duas filas vazias, nada a gravar: primeiro as compras abertas, depois a prorrogação
     assert [pedido["op"] for pedido in pedidos] == ["compras_abertas.a_conferir", "prorrogacoes.a_conferir"]
     assert pedidos[1]["limite"] == 20 and resumo["na_fila"] == 0  # 40 pedidos são 20 contratos
