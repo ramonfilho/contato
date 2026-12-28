@@ -1,0 +1,107 @@
+# Texto padrão da minuta da ata de registro de preços dos pregões de Contagem.
+# Âncora: Anexo V do pregão eletrônico 018/2026 da Secretaria de Licitação e Contratos, publicado em 16/12/2026.
+
+== ata_partes | Ata: partes, objeto e preços registrados
+.|ATA DE REGISTRO DE PREÇOS Nº ____/____. No dia ____ de ________________ de ________, o Município de Contagem, por meio da {quem_licita}, órgão gerenciador deste registro de preços, com sede na Praça Presidente Tancredo Neves, nº 200, Bairro Camilo Alves, Contagem/MG, inscrito no CNPJ sob o nº 18.715.508/0001-31, registra os preços da empresa vencedora da licitação, ________________, inscrita no CNPJ sob o nº ________________.
+1|A presente ata tem por objeto o registro de preços para {objeto_da_ata}, conforme o Edital e o Termo de Referência, que a integram.
+1|O preço registrado, as especificações do objeto, as quantidades de cada item, os fornecedores e as demais condições das propostas são os da tabela desta ata.
+1|A listagem do cadastro de reserva referente ao presente registro de preços consta como anexo desta ata.
+1|O órgão gerenciador é a {quem_licita}. {participantes}.
+
+== ata_adesao | Ata: adesão
+1|Durante a vigência da ata, os órgãos e as entidades da Administração Pública Municipal que não participaram do procedimento de IRP poderão aderir à ata de registro de preços na condição de não participantes, observados os seguintes requisitos:
+2|apresentação de justificativa da vantagem da adesão, inclusive em situações de provável desabastecimento ou descontinuidade de serviço público;
+2|demonstração de que os valores registrados estão compatíveis com os valores praticados pelo mercado na forma do art. 23 da Lei nº 14.133, de 2021; e
+2|consulta e aceitação prévias do órgão ou da entidade gerenciadora e do fornecedor.
+1|A autorização do órgão ou entidade gerenciadora apenas será realizada após a aceitação da adesão pelo fornecedor.
+2|O órgão ou entidade gerenciadora poderá rejeitar adesões caso elas possam acarretar prejuízo à execução de seus próprios contratos ou à sua capacidade de gerenciamento.
+1|Após a autorização do órgão ou da entidade gerenciadora, o órgão ou entidade não participante deverá efetivar a aquisição ou a contratação solicitada em até noventa dias, observado o prazo de vigência da ata.
+1|O prazo de que trata o subitem anterior, relativo à efetivação da contratação, poderá ser prorrogado excepcionalmente, mediante solicitação do órgão ou da entidade não participante aceita pelo órgão ou pela entidade gerenciadora, desde que respeitado o limite temporal de vigência da ata de registro de preços.
+1|O órgão ou a entidade poderá aderir a item da ata de registro de preços da qual seja integrante, na qualidade de não participante, para aqueles itens para os quais não tenha quantitativo registrado.
+1|As aquisições ou contratações adicionais não poderão exceder, por órgão ou entidade, a cinquenta por cento dos quantitativos dos itens do instrumento convocatório registrados na ata de registro de preços para o gerenciador e para os participantes.
+1#ata3_7|O quantitativo decorrente das adesões não poderá exceder, na totalidade, ao dobro do quantitativo de cada item registrado na ata de registro de preços para o gerenciador e os participantes, independentemente do número de órgãos ou entidades não participantes que aderirem à ata de registro de preços.
+1|A adesão à ata de registro de preços por órgãos e entidades da Administração Pública Municipal poderá ser exigida para fins de transferências voluntárias, não ficando sujeita ao limite de que trata o item {item:ata3_7}, desde que seja destinada à execução descentralizada de programa e comprovada a compatibilidade dos preços registrados com os valores praticados no mercado na forma do art. 23 da Lei nº 14.133, de 2021.
+1|É vedado efetuar acréscimos nos quantitativos fixados na ata de registro de preços.
+
+== ata_validade | Ata: validade, formalização e cadastro de reserva
+1|A validade da Ata de Registro de Preços será de 1 (um) ano, contado a partir do primeiro dia útil subsequente à data de divulgação no PNCP, podendo ser prorrogada por igual período, mediante a anuência do fornecedor, desde que comprovado o preço vantajoso.
+1|A contratação com os fornecedores registrados na ata será formalizada pelo órgão ou pela entidade interessada por intermédio de instrumento contratual, emissão de nota de empenho de despesa, autorização de compra ou outro instrumento hábil, conforme o art. 95 da Lei nº 14.133, de 2021.
+1|Após a homologação da licitação ou da contratação direta, deverão ser observadas as seguintes condições para formalização da ata de registro de preços:
+2|Serão registrados na ata os preços e os quantitativos do adjudicatário, devendo ser observada a possibilidade de o licitante oferecer ou não proposta em quantitativo inferior ao máximo previsto no edital e se obrigar nos limites dela;
+2|Será incluído na ata, na forma de anexo, o registro dos licitantes ou dos fornecedores que:
+2|Aceitarem cotar os bens, as obras ou os serviços com preços iguais aos do adjudicatário, observada a classificação da licitação; e
+2#ata5_3_4|Mantiverem sua proposta original.
+1|Será respeitada, nas contratações, a ordem de classificação dos licitantes ou dos fornecedores registrados na ata.
+1|Para fins da ordem de classificação, os licitantes ou fornecedores que aceitarem reduzir suas propostas para o preço do adjudicatário antecederão aqueles que mantiverem sua proposta original.
+1|A habilitação dos licitantes que comporão o cadastro de reserva a que se refere o item {item:ata5_3_4} somente será efetuada quando houver necessidade de contratação dos licitantes remanescentes, nas seguintes hipóteses:
+2|Quando o licitante vencedor não assinar a ata de registro de preços, no prazo de 5 (CINCO) dias uteis e nas condições estabelecidos no edital ou no aviso de contratação direta; e
+2|Quando houver o cancelamento do registro do licitante ou do registro de preços nas hipóteses previstas no item {secao:ata_cancelamento}.
+1|O preço registrado com indicação dos licitantes e fornecedores será divulgado no PNCP e ficará disponibilizado durante a vigência da ata de registro de preços.
+1|Após a homologação da licitação ou da contratação direta, o licitante mais bem classificado ou o fornecedor, no caso da contratação direta, será convocado para assinar a ata de registro de preços, no prazo e nas condições estabelecidos no edital de licitação ou no aviso de contratação direta, sob pena de decair o direito, sem prejuízo das sanções previstas na Lei nº 14.133, de 2021.
+2|O prazo de convocação poderá ser prorrogado 1 (uma) vez, por igual período, mediante solicitação do licitante ou fornecedor convocado, desde que apresentada dentro do prazo, devidamente justificada, e que a justificativa seja aceita pela Administração.
+1|A ata de registro de preços será assinada por meio de assinatura digital e disponibilizada no Sistema de Registro de Preços.
+1|Quando o convocado não assinar a ata de registro de preços no prazo de 5 (CINCO) dias uteis e nas condições estabelecidos no edital, fica facultado à Administração convocar os licitantes remanescentes do cadastro de reserva, na ordem de classificação, para fazê-lo em igual prazo e nas condições propostas pelo primeiro classificado.
+1|Na hipótese de nenhum dos licitantes, aceitar a contratação nos termos do item anterior, a Administração, observados o valor estimado e sua eventual atualização nos termos do edital, poderá:
+2|Convocar para negociação os demais licitantes ou fornecedores remanescentes cujos preços foram registrados sem redução, observada a ordem de classificação, com vistas à obtenção de preço melhor, mesmo que acima do preço do adjudicatário; ou
+2|Adjudicar e firmar o contrato nas condições ofertadas pelos licitantes ou fornecedores remanescentes, atendida a ordem classificatória, quando frustrada a negociação de melhor condição.
+1|A existência de preços registrados implicará compromisso de fornecimento nas condições estabelecidas, mas não obrigará a Administração a contratar, facultada a realização de licitação específica para a aquisição pretendida, desde que devidamente justificada.
+
+== ata_alteracao_dos_precos | Ata: alteração ou atualização dos preços registrados
+1|Os preços registrados poderão ser alterados ou atualizados em decorrência de eventual redução dos preços praticados no mercado ou de fato que eleve o custo dos bens, das obras ou dos serviços registrados, nas seguintes situações:
+2|Em caso de força maior, caso fortuito ou fato do príncipe ou em decorrência de fatos imprevisíveis ou previsíveis de consequências incalculáveis, que inviabilizem a execução da ata tal como pactuada, nos termos da alínea “d” do inciso II do caput do art. 124 da Lei nº 14.133, de 2021;
+2|Em caso de criação, alteração ou extinção de quaisquer tributos ou encargos legais ou a superveniência de disposições legais, com comprovada repercussão sobre os preços registrados;
+2|Na hipótese de previsão no edital ou no aviso de contratação direta de cláusula de reajustamento ou repactuação sobre os preços registrados, nos termos da Lei nº 14.133, de 2021.
+3|No caso do reajustamento, deverá ser respeitada a contagem da anualidade e o índice previstos para a contratação;
+3|No caso da repactuação, poderá ser a pedido do interessado, conforme critérios definidos para a contratação.
+
+== ata_negociacao_dos_precos | Ata: negociação dos preços registrados
+1|Na hipótese de o preço registrado tornar-se superior ao preço praticado no mercado por motivo superveniente, o órgão ou entidade gerenciadora convocará o fornecedor para negociar a redução do preço registrado.
+2|Caso não aceite reduzir seu preço aos valores praticados pelo mercado, o fornecedor será liberado do compromisso assumido quanto ao item registrado, sem aplicação de penalidades administrativas.
+2|Na hipótese prevista no item anterior, o gerenciador convocará os fornecedores do cadastro de reserva, na ordem de classificação, para verificar se aceitam reduzir seus preços aos valores de mercado e não convocará os licitantes ou fornecedores que tiveram seu registro cancelado.
+2|Se não obtiver êxito nas negociações, o órgão ou entidade gerenciadora procederá ao cancelamento da ata de registro de preços, adotando as medidas cabíveis para obtenção de contratação mais vantajosa.
+2|Na hipótese de redução do preço registrado, o gerenciador comunicará aos órgãos e às entidades que tiverem firmado contratos decorrentes da ata de registro de preços para que avaliem a conveniência e a oportunidade de diligenciarem negociação com vistas à alteração contratual, observado o disposto no art. 124 da Lei nº 14.133, de 2021.
+1#ata7_2|Na hipótese de o preço de mercado tornar-se superior ao preço registrado e o fornecedor não poder cumprir as obrigações estabelecidas na ata, será facultado ao fornecedor requerer ao gerenciador a alteração do preço registrado, mediante comprovação de fato superveniente que supostamente o impossibilite de cumprir o compromisso.
+2#ata7_2_1|Neste caso, o fornecedor encaminhará, juntamente com o pedido de alteração, a documentação comprobatória ou à planilha de custos que demonstre a inviabilidade do preço registrado em relação às condições inicialmente pactuadas.
+2|Na hipótese de não comprovação da existência de fato superveniente que inviabilize o preço registrado, o pedido será indeferido pelo órgão ou entidade gerenciadora e o fornecedor deverá cumprir as obrigações estabelecidas na ata, sob pena de cancelamento do seu registro, nos termos do item {item:ata9_1}, sem prejuízo das sanções previstas na Lei nº 14.133, de 2021, e na legislação aplicável.
+2|Na hipótese de cancelamento do registro do fornecedor, nos termos do item anterior, o gerenciador convocará os fornecedores do cadastro de reserva, na ordem de classificação, para verificar se aceitam manter seus preços registrados.
+2|Se não obtiver êxito nas negociações, o órgão ou entidade gerenciadora procederá ao cancelamento da ata de registro de preços, nos termos do item {item:ata9_4}, e adotará as medidas cabíveis para a obtenção da contratação mais vantajosa.
+2|Na hipótese de comprovação da majoração do preço de mercado que inviabilize o preço registrado, conforme previsto no item {item:ata7_2} e no item {item:ata7_2_1}, o órgão ou entidade gerenciadora atualizará o preço registrado, de acordo com a realidade dos valores praticados pelo mercado.
+2|O órgão ou entidade gerenciadora comunicará aos órgãos e às entidades que tiverem firmado contratos decorrentes da ata de registro de preços sobre a efetiva alteração do preço registrado, para que avaliem a necessidade de alteração contratual, observado o disposto no art. 124 da Lei nº 14.133, de 2021.
+
+== ata_remanejamento | Ata: remanejamento das quantidades registradas
+1|As quantidades previstas para os itens com preços registrados nas atas de registro de preços poderão ser remanejadas pelo órgão ou entidade gerenciadora entre os órgãos ou as entidades participantes e não participantes do registro de preços.
+1|O remanejamento somente poderá ser feito:
+2|De órgão ou entidade participante para órgão ou entidade participante; ou
+2|De órgão ou entidade participante para órgão ou entidade não participante.
+1#ata8_3|O órgão ou entidade gerenciadora que tiver estimado as quantidades que pretende contratar será considerado participante para efeito do remanejamento.
+1|Na hipótese de remanejamento de órgão ou entidade participante para órgão ou entidade não participante, serão observados os limites previstos no art. 31 do Decreto Municipal nº 846/2023.
+1|Competirá ao órgão ou à entidade gerenciadora autorizar o remanejamento solicitado, com a redução do quantitativo inicialmente informado pelo órgão ou pela entidade participante, desde que haja prévia anuência do órgão ou da entidade que sofrer redução dos quantitativos informados.
+1|Caso o remanejamento seja feito entre órgãos ou entidades dos Estados, do Distrito Federal ou de Municípios distintos, caberá ao fornecedor beneficiário da ata de registro de preços, observadas as condições nela estabelecidas, optar pela aceitação ou não do fornecimento decorrente do remanejamento dos itens.
+1|Na hipótese da compra centralizada, não havendo indicação pelo órgão ou pela entidade gerenciadora, dos quantitativos dos participantes da compra centralizada, nos termos do item {item:ata8_3}, a distribuição das quantidades para a execução descentralizada será por meio do remanejamento.
+
+== ata_cancelamento | Ata: cancelamento do registro
+1#ata9_1|O registro do fornecedor será cancelado pelo gerenciador, quando o fornecedor:
+2|Descumprir as condições da ata de registro de preços, sem motivo justificado;
+2|Não retirar a nota de empenho, ou instrumento equivalente, no prazo estabelecido pela Administração sem justificativa razoável;
+2|Não aceitar reduzir o preço registrado que ficar superior ao praticado no mercado, na hipótese do art. 27 do Decreto Municipal nº 846/2023; ou
+2|Sofrer sanção prevista nos incisos III ou IV do caput do art. 156 da Lei nº 14.133, de 2021.
+3|Na hipótese de aplicação de sanção prevista nos incisos III ou IV do caput do art. 156 da Lei nº 14.133, de 2021, caso a penalidade aplicada ao fornecedor não ultrapasse o prazo de vigência da ata de registro de preços, poderá o órgão ou a entidade gerenciadora poderá, mediante decisão fundamentada, decidir pela manutenção do registro de preços, vedadas contratações derivadas da ata enquanto perdurarem os efeitos da sanção.
+1|O cancelamento de registros nas hipóteses previstas no item {item:ata9_1} será formalizado por despacho do órgão ou da entidade gerenciadora, garantidos os princípios do contraditório e da ampla defesa.
+1|Na hipótese de cancelamento do registro do fornecedor, o órgão ou a entidade gerenciadora poderá convocar os licitantes que compõem o cadastro de reserva, observada a ordem de classificação.
+1#ata9_4|O cancelamento dos preços registrados poderá ser realizado pelo gerenciador, em determinada ata de registro de preços, total ou parcialmente, nas seguintes hipóteses, desde que devidamente comprovadas e justificadas:
+2|Por razão de interesse público;
+2|A pedido do fornecedor, decorrente de caso fortuito ou força maior; ou
+2|Se não houver êxito nas negociações, nas hipóteses em que o preço de mercado tornar-se superior ou inferior ao preço registrado, nos termos dos arts. 27 e 28 do Decreto Municipal nº 846/2023.
+
+== ata_penalidades | Ata: penalidades
+1|O descumprimento da Ata de Registro de Preços ensejará aplicação das penalidades estabelecidas no edital.
+2|As sanções também se aplicam aos integrantes do cadastro de reserva no registro de preços que, convocados, não honrarem o compromisso assumido injustificadamente após terem assinado a ata.
+1|É da competência do gerenciador a aplicação das penalidades decorrentes do descumprimento do pactuado nesta ata de registro de preço exceto nas hipóteses em que o descumprimento disser respeito às contratações dos órgãos ou entidade participante, caso no qual caberá ao respectivo órgão participante a aplicação da penalidade.
+1|O órgão ou entidade participante deverá comunicar ao órgão gerenciador qualquer das ocorrências previstas no item {item:ata9_1}, dada a necessidade de instauração de procedimento para cancelamento do registro do fornecedor.
+
+== ata_condicoes_gerais | Ata: condições gerais
+1|As condições gerais de execução do objeto, tais como os prazos para entrega e recebimento, as obrigações da Administração e do fornecedor registrado, penalidades e demais condições do ajuste, encontram-se definidos no Termo de Referência, ANEXO AO EDITAL.
+1|No caso de adjudicação por preço global de grupo de itens, só será admitida a contratação de parte de itens do grupo se houver prévia pesquisa de mercado e demonstração de sua vantagem para o órgão ou a entidade.
+.|Contagem, na data da última assinatura eletrônica.
+.|Pelo órgão gerenciador: ________________
+.|Pelo fornecedor registrado: ________________

@@ -16,7 +16,7 @@ from contato import acesso_do_piloto, db, pesquisa_de_precos
 from contato.pesquisa_de_precos import PesquisaInvalida, chave_da_empresa
 from contato.porta_do_cpf import texto_sem_cpf as sem_cpf
 
-LISTAS_DO_ITEM = ("precos", "cotacoes", "quem_vendeu", "consultadas")      # o que só aparece com o item aberto
+LISTAS_DO_ITEM = ("precos", "cotacoes", "quem_vendeu", "consultadas", "mudancas")      # o que só aparece com o item aberto
 
 
 def _a_mesma(e: dict, empresa: str, cnpj: str | None = None) -> bool:

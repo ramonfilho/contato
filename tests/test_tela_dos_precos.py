@@ -437,9 +437,74 @@ def test_o_modelo_fora_do_ar_nao_prende_ninguem(compra, dela, modelo, monkeypatc
     def caiu(*_a, **_k):
         raise juiz_da_base_de_leitura.ErroDoJuiz("fora do ar")
     monkeypatch.setattr(juiz_dos_precos, "do_item", caiu)
-    assert json.loads(dela.pede("GET", f"/precos?processo={compra}&prepara=1")["body"]) == {"prontos": 0, "faltam": 3}
+    # o item que ela justificou está confirmado, e só os outros dois ainda esperam o modelo
+    assert json.loads(dela.pede("GET", f"/precos?processo={compra}&prepara=1")["body"]) == {"prontos": 0, "faltam": 2}
     monkeypatch.setattr(juiz_da_base_de_leitura, "chave_do_parametro", caiu)
     assert json.loads(dela.pede("GET", f"/precos?processo={compra}&prepara=1")["body"]) == {"prontos": 0, "faltam": 0}
+
+
+def _prepara(dela, compra) -> dict:
+    return json.loads(dela.pede("GET", f"/precos?processo={compra}&prepara=1")["body"])
+
+
+def _da_cadeira(dela, compra) -> dict:
+    return next(i for i in dela.fonte.precos(dela.id, compra)["itens"] if i["texto"] == "cadeira de rodas")
+
+
+def test_o_botao_pede_a_pesquisa_nova_e_a_pagina_mostra_o_que_mudou(compra, dela, central, modelo, banco):  # noqa: F811
+    assert "Pesquisar os preços de novo" not in dela.pede("GET", f"/precos?processo={compra}")["body"] and _prepara(dela, compra)["faltam"] == 0
+    pronta, antes = dela.pede("GET", f"/precos?processo={compra}")["body"], _da_cadeira(dela, compra)
+    assert "Pesquisar os preços de novo" in pronta and "Pesquisar os preços de novo" not in central.pede("GET", f"/precos?processo={compra}")["body"]
+    carregar(banco, preco(5, 640.0), preco(6, 645.0))
+    assert _prepara(dela, compra) == {"prontos": 0, "faltam": 0} and _da_cadeira(dela, compra) == antes                      # abrir a página não muda o preço
+    volta = dela.manda(compra, acao="pediu_de_novo", procura="1")["headers"]["location"]
+    assert "procura=1" not in volta and "feito=pediu_de_novo" in volta
+    andando = dela.pede("GET", volta.removeprefix(BASE))["body"]
+    itens = esperando(andando)
+    era = tela_dos_precos.dinheiro(antes["unitario"])
+    assert len(itens) == 3 and "Estamos fazendo a pesquisa nova." in andando and era in texto(item(andando, "cadeira de rodas")) and "Pesquisar os preços de novo" not in andando
+    assert _prepara(dela, compra) == {"prontos": 3, "faltam": 0}
+    d, depois = chega(dela, compra, itens), _da_cadeira(dela, compra)
+    ficou = tela_dos_precos.dinheiro(depois["unitario"])
+    assert era != ficou and d["faltam"] == 0 and len(d["itens"]) == 3
+    assert f"antes {era}" in texto(next(l for l in d["itens"] if "cadeira de rodas" in l)) and "antes R$" not in texto(next(l for l in d["itens"] if "muleta" in l))
+    aviso = texto(d["partes"]["barra"])
+    assert "A pesquisa nova terminou em" in aviso and "1 item mudou. O valor da compra foi de R$" in aviso
+    dentro = texto(item(dela.abre(compra, item=itens[0]), "cadeira de rodas"))
+    assert f"O preço de cada um foi de {era} para {ficou}" in dentro and "O que mudou na pesquisa nova de" in dentro and "entraram na conta" in dentro and "R$ 640,00" in dentro
+    # a segunda pesquisa com a mesma base diz que nada mudou
+    dela.manda(compra, acao="pediu_de_novo")
+    assert _prepara(dela, compra)["faltam"] == 0 and "Nenhum preço mudou." in texto(dela.pede("GET", f"/precos?processo={compra}")["body"])
+    assert "Pesquisa nova pedida." not in dela.manda(compra, acao="enviou", etapa="pesquisa-de-precos", por="secretaria")["body"]
+
+
+def test_o_preco_provisorio_sai_escrito_na_lista_no_item_na_tabela_e_na_planilha_e_se_completa_avisando(compra, dela, modelo, monkeypatch):
+    def caiu(*_a, **_k):
+        raise juiz_da_base_de_leitura.ErroDoJuiz("fora do ar")
+    de_pe = juiz_dos_precos.do_item
+    monkeypatch.setattr(juiz_dos_precos, "do_item", caiu)
+    assert _prepara(dela, compra) == {"prontos": 0, "faltam": 3}
+    pagina = dela.abre(compra)
+    escrito, itens = texto(pagina), re.findall(r'id="item-(\d+)"[^>]* data-provisorio', pagina)
+    assert len(itens) == 3 and "2 itens estão com o preço provisório. A conferência das compras não respondeu. Quando ela voltar, o preço se completa sozinho, uma vez só, e esta página avisa." in escrito
+    assert "com 2 preços provisórios" in escrito and "Este preço é provisório: a conferência das compras não respondeu" in texto(item(pagina, "cadeira de rodas"))
+    assert re.search(r'data-completa="[^"]*prepara=1" data-completa-em="60000" data-chegaram="', pagina) and "data-prepara" not in pagina
+    tabela = texto(dela.pede("GET", f"/precos?processo={compra}&tabela=1")["body"])
+    assert "2 itens estão com o preço provisório." in tabela and "Preço provisório, porque as compras achadas ainda não foram conferidas: itens 1 (cadeira de rodas), 2 (muleta axilar)." in tabela
+    # ela justifica a muleta: aquele preço está confirmado, e o modelo que volta não o muda
+    muleta = next(i for i in dela.fonte.precos(dela.id, compra)["itens"] if "muleta" in i["texto"])
+    dela.manda(compra, acao="justificou", item=muleta["item_id"], texto="Só há dois fabricantes.", procura="1")
+    monkeypatch.setattr(juiz_dos_precos, "do_item", de_pe)
+    assert _prepara(dela, compra) == {"prontos": 2, "faltam": 0}
+    d = chega(dela, compra, itens, procura=1)
+    assert d["faltam"] == 0 and "Os preços provisórios se completaram em" in texto(d["partes"]["barra"]) and "1 item está com o preço provisório." in texto(d["partes"]["barra"])
+    assert "O item em que você já mexeu só muda se você pedir uma pesquisa nova." in texto(d["partes"]["barra"])
+    assert [("provisório" in texto(l), "data-provisorio" in l) for l in d["itens"]] == [(False, False), (True, False), (False, False)]
+
+
+def test_sem_um_modelo_no_ambiente_nada_e_provisorio(compra, dela):
+    pagina = dela.abre(compra)
+    assert "provisóri" not in pagina and "Pesquisar os preços de novo" not in pagina and "data-completa" not in pagina
 
 
 def test_outra_secretaria_nao_prepara_os_precos_da_compra(compra, quem, modelo, banco):  # noqa: F811
@@ -526,7 +591,7 @@ def test_a_resposta_sai_sem_trocar_de_pagina_e_o_envio_repetido_entra_uma_vez_so
 
 
 def test_o_arquivo_que_chega_quebrado_manda_apertar_de_novo_e_nao_escolher_de_novo():
-    with pytest.raises(pesquisa_de_precos.PesquisaInvalida, match="não chegou inteiro, e nada foi gravado. Aperte Anotar a resposta de novo."):
+    with pytest.raises(pesquisa_de_precos.PesquisaInvalida, match="não chegou inteiro, e nada foi gravado. Ele continua escolhido, e o botão Anotar a resposta manda os dois."):
         pesquisa_de_precos._anexo({"nome": "proposta.pdf", "base64": "JVBERi0*"})
 
 

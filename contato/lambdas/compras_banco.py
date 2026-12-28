@@ -77,6 +77,13 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    varredura mensal dos decretos (contato/atualizacao_da_noite.py) chama essa operação. prova.versoes_das_normas recebe usuario_id,
    norma e artigo, grava um texto de prova no artigo vigente numa transação que termina sempre desfeita, e devolve cada passo com o
    esperado, o visto e se bateu (normas_por_artigo.prova_de_versao).
+9.2.1- leis.gravar, leis.estado, leis.assunto e leis.trecho (Decisão 335, migração 0069, contato/leis_guardadas.py): a lei inteira por parágrafo e inciso.
+   leis.gravar recebe lei, dispositivos e dia, só grava o que mudou e devolve o que mudou com as exigências que dependem. leis.estado não recebe nada.
+   leis.assunto recebe usuario_id e assunto (e onde, leis e limite) e abre os artigos em vigor. leis.trecho recebe usuario_id, lei e trecho (e artigo e
+   onde) e diz se o trecho está na norma, palavra por palavra.
+9.2.2- As obrigações da lei (migração 0070, contato/leis_obrigacoes.py). leis.para_ler devolve os artigos sem leitura do texto de hoje, leis.artigos abre alguns
+   artigos de uma norma, e leis.leitura_gravar guarda a leitura do Mac e recusa o trecho que não está na lei. leis.candidatas recebe usuario_id e fatos (e
+   onde) e devolve as obrigações que os fatos abrem. leis.guardadas e leis.guardar leem e guardam as respostas da IA para a compra com os mesmos fatos.
 9.3- decisoes.gravar e decisoes.buscar (item 0.1.8, decisões do TCE-MG e do TCU sobre compras, migração 0027, contato/decisoes_no_banco.py).
    decisoes.gravar recebe linhas (até 200 por chamada, cada uma no formato de decisoes.jsonl: tribunal, numero, chave, data, link, orgao,
    municipio, de_contagem, natureza, grupo, resultado, decisao, causa, causa_id, causas, documento, artigo, trecho, como_causa) e grava
@@ -200,6 +207,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 21- as doze da página da compra (27/12/2026, migração 0057). compra.listar e compra.ler dizem em que ponto cada compra está e de quem é a vez. compra.andar envia, aprova ou
    devolve com o motivo, e muda a etapa na mesma transação (contato/compra_em_andamento.py). compra.anotar guarda o responsável, o prazo e o número do SEI. As documento.*
    guardam o texto de cada documento por versão e por parte, e são também a porta do programa que escreve (contato/documentos_do_processo.py diz a ordem delas).
+22- as três do fim da compra (27/12/2026, migração 0063). compra.andar aceita também liberacao, com o que veio escrito no papel da CCOAF, do jurídico ou da autoridade, e
+   compra.arquivo devolve o arquivo anexado nela (contato/liberacoes_da_compra.py). documento.montar escreve a requisição por regra, sem modelo de linguagem
+   (contato/requisicao_no_banco.py). compra.deixar_pronta grava os números do edital, do processo e do pregão e refaz a data da disputa (contato/publicacao_da_compra.py).
 """
 from __future__ import annotations
 
@@ -207,48 +217,54 @@ import datetime as dt
 import re
 import sys
 import time
+from collections.abc import Callable
 
 import psycopg
-from collections.abc import Callable
 
 from contato import (
     acesso_do_piloto,
     banco_do_piloto,
     base_de_leitura,
-    encaixe_no_catalogo,
-    compra_de_fora,
     busca_do_piloto,
     catalogo_federal,
     catalogo_federal_em_lotes,
     chamadas_de_ia,
-    compras_contratos,
+    complemento_do_pedido,
+    compra_de_fora,
     compra_em_andamento,
-    pesquisa_de_precos,
+    compras_contratos,
     compras_para_escolher,
-    documentos_do_processo,
-    empresas_consultadas,
     conferencia_da_copia,
     config,
     cotacao_dolar,
     dado_de_teste,
+    dados_do_teste,
     db,
     decisoes_no_banco,
     documentos_da_compra,
+    documentos_do_processo,
+    empresas_consultadas,
+    encaixe_no_catalogo,
     exigencias_da_compra,
     fila_da_leitura_de_imagem,
     isolamento_pelo_plano,
+    leis_guardadas,
+    leis_obrigacoes,
     leitura_do_piloto,
+    liberacoes_da_compra,
     modelo_de_documento,
     normas_por_artigo,
     numeros_em_duvida,
     orgaos_do_cliente,
     pagamentos_do_municipio,
     partes_no_banco,
-    recusas_no_banco,
-    dados_do_teste,
-    registro_de_acesso,
-    respostas_guardadas,
+    pesquisa_de_precos,
     processo_da_compra,
+    publicacao_da_compra,
+    recusas_no_banco,
+    registro_de_acesso,
+    requisicao_no_banco,
+    respostas_guardadas,
     secretaria_do_plano,
     toque,
     trava_do_leitor,
@@ -260,7 +276,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
 
 INSTANCIA = "compras"
-OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
+OPERACOES = ("leis.para_ler", "leis.artigos", "leis.leitura_gravar", "leis.candidatas", "leis.procuradas", "leis.guardadas", "leis.guardar", "leis.trocar_guardada", "leis.gravar", "leis.estado", "leis.assunto", "leis.trecho", "catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gravar_varias", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "acesso.mudar_usuario", "acesso.nomear_aprovador", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos",
              "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
@@ -280,8 +296,10 @@ OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornece
 OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
+OPERACOES += ("acesso.identificar_usuario", "complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.confirmar_linha", "complemento.preparar", "complemento.medidas",
+              "complemento.responder_medidas", "complemento.do_mesmo_objeto", "complemento.descricoes_pagas", "complemento.guardar_objeto")   # a entrega, os tamanhos, o plano e a dotação do pedido
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
-              "documento.terminar", "documento.ler", "documento.corrigir_parte", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.candidatos", "precos.guardar", "precos.justificar_todas",
+              "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.trocar_dado", "documento.desfazer_troca", "documento.devolver_o_termo", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.preliminar", "precos.candidatos", "precos.soltar", "precos.guardar", "precos.pedir_de_novo", "precos.justificar_todas",
               "consultadas.pesquisa", "consultadas.um_item", "consultadas.anotar", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
 OPERACOES += ("acesso.nomes_que_ficaram", "acesso.decidir_o_que_ficou")   # o nome de conta apagada que continua nos textos: a pessoa vê os trechos e decide
 OPERACOES += ("acesso.apagar_conta",)   # a conta sai de verdade, e o histórico das compras fica (migração 0060)
@@ -289,6 +307,10 @@ OPERACOES += ("acesso.trocar_a_propria_senha",)   # usuario_id, atual e nova: a 
 OPERACOES += ("teste.estado", "teste.marcar", "teste.apagar", "teste.do_dia", "teste.avisado")   # a saída das contas do teste (contato/dados_do_teste.py)
 OPERACOES += ("acesso.sessao",)      # a sessão ainda vale: a página que saiu da cópia guardada do acesso pergunta antes de responder
 OPERACOES += ("registro_de_acesso.gravar", "registro_de_acesso.ler")   # quem entrou e o que fez (contato/registro_de_acesso.py, migração 0060)
+OPERACOES += ("compra.arquivo", "compra.deixar_pronta", "documento.montar")   # as liberações, o Pronto para publicar e a requisição (migração 0063)
+OPERACOES += ("documento.ler_ficha", "documento.guardar_ficha")   # a ficha da compra, que os quatro documentos leem (migração 0059)
+OPERACOES += ("documento.pegar_a_vez", "documento.soltar_a_vez", "documento.parados")   # um redator por documento de cada vez (migração 0059), e os que ficaram sem ninguém escrevendo
+OPERACOES += ("complemento.pegar_a_vez", "complemento.soltar_a_vez")   # só uma rodada prepara o pedido ou escolhe o modelo por vez, e a segunda espera a primeira
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
 TOQUE = {"op": "toque"}
 TAMANHO_MAXIMO_DA_PROVA = 200
@@ -398,6 +420,47 @@ def normas_gravar(con: db.Conexao, argumentos: dict) -> dict:
     r = normas_por_artigo.gravar(con, conferidas)
     return {"linhas": r.lidas, "novas": r.novas, "mudadas": r.mudadas, "iguais": r.iguais, "por_situacao": r.por_situacao,
             "normas_do_catalogo": r.normas_do_catalogo}
+
+
+def leis_operacao(con: db.Conexao, op: str, argumentos: dict) -> dict | list:
+    """A lei por parágrafo e inciso (migração 0069, contato/leis_guardadas.py). A rotina da noite grava e pergunta o estado. O redator e a conferência leem."""
+    podem = {"leis.gravar": ({"lei", "dispositivos", "dia"}, set()), "leis.estado": (set(), set()), "leis.assunto": ({"usuario_id", "assunto"}, {"onde", "leis", "limite"}),
+             "leis.trecho": ({"usuario_id", "lei", "trecho"}, {"artigo", "onde"}), "leis.para_ler": (set(), set()), "leis.artigos": ({"lei", "artigos"}, set()),
+             "leis.leitura_gravar": ({"lei", "modelo", "artigos"}, set()), "leis.candidatas": ({"usuario_id", "fatos"}, {"onde"}), "leis.procuradas": ({"usuario_id", "fatos", "frases"}, {"onde", "citadas", "caminhos"}),
+             "leis.guardadas": ({"usuario_id", "chaves"}, set()), "leis.guardar": ({"usuario_id", "chave", "resposta"}, {"so_do_orgao"}),
+             "leis.trocar_guardada": ({"chave", "resposta"}, set())}
+    obrigatorios, opcionais = podem[op]
+    if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
+        raise EventoInvalido(f"{op} recebe {', '.join(sorted(obrigatorios)) or 'nada'}" + (f" e, opcionais, {', '.join(sorted(opcionais))}" if opcionais else ""))
+    try:
+        if op == "leis.gravar":
+            return leis_guardadas.gravar(con, argumentos["lei"], argumentos["dispositivos"], argumentos["dia"])
+        if op == "leis.estado":
+            return leis_guardadas.estado(con)
+        if op == "leis.para_ler":
+            return leis_obrigacoes.para_ler(con)
+        if op == "leis.artigos":
+            return leis_guardadas.artigos_da_lei(con, argumentos["lei"], argumentos["artigos"])
+        if op == "leis.leitura_gravar":
+            return leis_obrigacoes.gravar_leitura(con, argumentos["lei"], argumentos["modelo"], argumentos["artigos"])
+        if op == "leis.trocar_guardada":                       # sem usuário, como a carga da lei: só quem cuida do sistema chama, e nenhuma tela a usa
+            return leis_obrigacoes.guardar_resposta(con, argumentos["chave"], argumentos["resposta"], cuida_do_sistema=True)
+        quem = acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1))
+        if quem is None:
+            raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+        resto = {c: v for c, v in argumentos.items() if c != "usuario_id"}
+        if op == "leis.guardar":
+            return leis_obrigacoes.guardar_resposta(con, resto["chave"], resto["resposta"], orgao=quem.prefeitura_id if resto.get("so_do_orgao") else None)
+        with leitura_do_piloto.transacao_so_leitura(con):
+            if op == "leis.candidatas":
+                return leis_obrigacoes.candidatas(con, resto["fatos"], onde=resto.get("onde", ()))
+            if op == "leis.procuradas":
+                return leis_obrigacoes.procuradas(con, resto.pop("fatos"), resto.pop("frases"), **resto)
+            if op == "leis.guardadas":
+                return leis_obrigacoes.ler_guardadas(con, resto["chaves"], quem.prefeitura_id)
+            return leis_guardadas.abrir_assunto(con, **resto) if op == "leis.assunto" else leis_guardadas.conferir_trecho(con, **resto)
+    except (leis_guardadas.PedidoInvalido, leis_guardadas.LeiForaDoSistema, leis_guardadas.LeituraPelaMetade) as erro:
+        raise EventoInvalido(f"{op}: {erro}") from None
 
 
 def normas_estado(con: db.Conexao, argumentos: dict) -> dict:
@@ -797,24 +860,41 @@ CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campo
 
 CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A regra de cada uma está em compra_em_andamento.py e em documentos_do_processo.py
     "compra.listar": ({"usuario_id"}, {"pagina", "por", "filtro"}), "compra.ler": ({"usuario_id", "processo_id"}, set()),
-    "compra.andar": ({"usuario_id", "processo_id", "etapa", "acao", "por"}, {"motivo"}), "compra.anotar": ({"usuario_id", "processo_id", "etapa", "campos"}, set()),
-    "documento.comecar": ({"usuario_id", "processo_id", "tipo"}, {"de_novo"}), "documento.retomar": ({"usuario_id", "processo_id", "tipo"}, set()),
+    "compra.andar": ({"usuario_id", "processo_id", "etapa", "acao", "por"}, {"motivo", "liberacao"}), "compra.anotar": ({"usuario_id", "processo_id", "etapa", "campos"}, set()),
+    "documento.comecar": ({"usuario_id", "processo_id", "tipo"}, {"de_novo", "sobre", "sozinho"}), "documento.retomar": ({"usuario_id", "processo_id", "tipo"}, set()),
     "documento.partes": ({"usuario_id", "documento_id", "redator", "partes"}, set()),
-    "documento.gravar_parte": ({"usuario_id", "documento_id", "ordem", "estado"}, {"texto", "quadros", "avisos", "exigencias"}),
-    "documento.terminar": ({"usuario_id", "documento_id"}, set()), "documento.ler": ({"usuario_id", "processo_id", "tipo"}, {"depois_de"}),
+    "documento.gravar_parte": ({"usuario_id", "documento_id", "ordem", "estado"}, {"texto", "quadros", "avisos", "exigencias", "vez", "lido", "se_mudou"}),
+    "documento.pegar_a_vez": ({"usuario_id", "documento_id", "quem"}, {"segundos"}), "documento.soltar_a_vez": ({"usuario_id", "documento_id", "quem"}, {"so_se_acabou"}),   # migração 0059
+    "documento.ler_ficha": ({"usuario_id", "processo_id"}, set()), "documento.guardar_ficha": ({"usuario_id", "documento_id", "ficha"}, {"vez"}),
+    "documento.parados": (set(), set()), "documento.terminar": ({"usuario_id", "documento_id"}, set()), "documento.ler": ({"usuario_id", "processo_id", "tipo"}, {"depois_de"}),
+    "complemento.ler": ({"usuario_id", "processo_id"}, set()), "complemento.o_modelo_disse": ({"usuario_id", "processo_id", "respostas"}, set()),
+    "complemento.confirmar": ({"usuario_id", "processo_id", "motivo", "entrega", "variacoes", "plano", "dotacao"}, {"precos"}), "complemento.confirmar_linha": ({"usuario_id", "processo_id", "plano"}, set()), "complemento.medidas": ({"usuario_id", "processo_id"}, set()), "complemento.responder_medidas": ({"usuario_id", "processo_id", "precos"}, set()), "complemento.preparar": ({"limite"}, set()),
+    "complemento.do_mesmo_objeto": ({"usuario_id", "processo_id"}, set()), "complemento.descricoes_pagas": ({"textos"}, set()),   # as três da pesquisa do objeto, que a função do redator chama
+    "complemento.guardar_objeto": ({"usuario_id", "processo_id", "pesquisa"}, set()),
+    "complemento.pegar_a_vez": ({"usuario_id", "processo_id", "trabalho", "quem"}, {"segundos"}), "complemento.soltar_a_vez": ({"usuario_id", "processo_id", "trabalho", "quem"}, set()),
     "documento.corrigir_parte": ({"usuario_id", "processo_id", "tipo", "ordem", "texto", "sobre"}, set()),
-    "documento.escrever_parte_de_novo": ({"usuario_id", "processo_id", "tipo", "ordem"}, set()),
+    "documento.escrever_parte_de_novo": ({"usuario_id", "processo_id", "tipo", "ordem", "sobre"}, set()),
+    "documento.trocar_dado": ({"usuario_id", "processo_id", "tipo", "visto", "escolhidas"}, set()),
+    "documento.desfazer_troca": ({"usuario_id", "processo_id", "tipo", "troca"}, set()),
+    "documento.devolver_o_termo": ({"usuario_id", "processo_id"}, set()),
     "precos.ler": ({"usuario_id", "processo_id"}, set()),   # a pesquisa de preços (contato/pesquisa_de_precos.py): ler pesquisa sozinho o item que falta
     "precos.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"preco_id", "texto", "empresa", "valor", "dia", "anexo", "devolve"}),
     "precos.justificar_todas": ({"usuario_id", "processo_id"}, set()),
     "precos.anexo": ({"usuario_id", "processo_id", "acao_id"}, set()),
-    "precos.a_preparar": ({"usuario_id", "processo_id"}, set()),   # as três do preparo (contato/preparo_dos_precos.py): o que falta conferir, as compras achadas e o resultado
-    "precos.candidatos": ({"usuario_id", "processo_id", "item_id"}, {"nomes"}),
-    "precos.guardar": ({"usuario_id", "processo_id", "item_id"}, {"conferencia", "sem_comparacao", "final", "como_estava"}),
+    "precos.preliminar": ({"usuario_id", "processo_id"}, set()),       # o valor que o estudo técnico escreve (contato/valor_preliminar.py)
+    "precos.a_preparar": ({"usuario_id", "processo_id"}, {"quem"}),   # as três do preparo (contato/preparo_dos_precos.py): o que falta conferir, as compras achadas e o resultado
+    "precos.candidatos": ({"usuario_id", "processo_id", "item_id"}, {"nomes", "tipo"}),
+    "precos.soltar": ({"quem", "chaves"}, set()),   # a página que terminou, ou falhou, deixa a outra perguntar ao modelo
+    "precos.guardar": ({"usuario_id", "processo_id", "item_id"}, {"conferencia", "sem_comparacao", "final", "como_estava", "tipo", "so_as_respostas"}),
+    "precos.pedir_de_novo": ({"usuario_id", "processo_id"}, set()),   # a pessoa pediu uma pesquisa nova: só assim o preço conferido muda
     "consultadas.pesquisa": ({"usuario_id", "processo_id"}, {"so_item", "procura"}),   # o precos.ler com as empresas consultadas em cada item (contato/empresas_consultadas.py)
     "consultadas.um_item": ({"usuario_id", "processo_id", "item_id"}, set()),   # o item que a pessoa abriu, sem ler os preços dos outros
     "consultadas.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"empresa", "cnpj", "dia", "consulta_id"}),
+    # as liberações que vêm de fora, a requisição montada por regra e o fim da compra (migração 0063)
+    "compra.arquivo": ({"usuario_id", "processo_id", "andamento_id"}, set()), "compra.deixar_pronta": ({"usuario_id", "processo_id", "campos"}, {"faltas"}),
+    "documento.montar": ({"usuario_id", "documento_id"}, set()),
 }
+DE_OUTRO_ARQUIVO = {"compra.arquivo": liberacoes_da_compra, "compra.deixar_pronta": publicacao_da_compra, "documento.montar": requisicao_no_banco}
 
 
 def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
@@ -822,19 +902,26 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     obrigatorios, opcionais = CAMPOS_DA_COMPRA[op]
     if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
         raise EventoInvalido(f"{op} recebe {sorted(obrigatorios)}" + (f" e, se quiser, {sorted(opcionais)}" if opcionais else ""))
-    numeros = [_inteiro(argumentos, campo, 1) for campo in ("usuario_id", "processo_id", "documento_id") if campo in obrigatorios]
-    resto = {k: v for k, v in argumentos.items() if k not in ("usuario_id", "processo_id", "documento_id")}
-    for campo in ("ordem", "sobre", "depois_de", "pagina", "item_id", "acao_id", "consulta_id", "so_item", *(("por",) if op == "compra.listar" else ())):      # em compra.andar, `por` é o papel de quem age
+    de_quem_e_qual = ("usuario_id", "processo_id", "documento_id", "andamento_id")
+    numeros = [_inteiro(argumentos, campo, 1) for campo in de_quem_e_qual if campo in obrigatorios]
+    resto = {k: v for k, v in argumentos.items() if k not in de_quem_e_qual}
+    for campo in ("ordem", "sobre", "depois_de", "pagina", "limite", "item_id", "acao_id", "consulta_id", "so_item", *(("por",) if op == "compra.listar" else ())):      # em compra.andar, `por` é o papel de quem age
         if campo in resto:
             resto[campo] = _inteiro(resto, campo, 0)
     if "filtro" in resto and not (isinstance(resto["filtro"], dict) and set(resto["filtro"]) <= set(compra_em_andamento.FILTROS_DA_LISTA)
                                   and all(isinstance(v, str) for v in resto["filtro"].values())):
         raise EventoInvalido("filtro tem de trazer só textos, em " + ", ".join(compra_em_andamento.FILTROS_DA_LISTA))
-    modulo = {"compra": compra_em_andamento, "precos": pesquisa_de_precos, "consultadas": empresas_consultadas}.get(op.partition(".")[0], documentos_do_processo)
+    modulo = DE_OUTRO_ARQUIVO.get(op) or {"compra": compra_em_andamento, "complemento": complemento_do_pedido, "precos": pesquisa_de_precos, "consultadas": empresas_consultadas}.get(op.partition(".")[0], documentos_do_processo)
     try:
-        return getattr(modulo, op.partition(".")[2])(con, *numeros, **resto)
+        r = getattr(modulo, op.partition(".")[2])(con, *numeros, **resto)
+        if op in MUDAM_O_VALOR:
+            documentos_do_processo.valor_no_estudo(con, *numeros[:2])
+        return r
     except (compra_em_andamento.CompraInvalida, processo_da_compra.ProcessoInvalido, pesquisa_de_precos.PesquisaInvalida) as erro:
         return {"recusado": str(erro)}
+
+
+MUDAM_O_VALOR = ("precos.guardar", "precos.anotar", "precos.justificar_todas", "complemento.confirmar")       # o estudo pronto acompanha o preço que chega depois
 
 
 # operação: (campos obrigatórios, campos opcionais). As três primeiras são de quem é da Bring, e as duas últimas, da rotina diária (contato/lambdas/confere_agendados.py)
@@ -1038,6 +1125,10 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return prova_ler(con, argumentos)
     if op == "chamadas_de_ia.gravar":
         return chamadas_de_ia.gravar(con, argumentos)
+    if op == "chamadas_de_ia.gravar_varias":
+        if set(argumentos) != {"linhas"}:
+            raise EventoInvalido("chamadas_de_ia.gravar_varias recebe so o campo linhas")
+        return chamadas_de_ia.gravar_varias(con, argumentos["linhas"])
     if op == "chamadas_de_ia.gasto_hoje":
         _sem_argumentos(op, argumentos)
         return chamadas_de_ia.gasto_hoje(con)
@@ -1048,8 +1139,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "chamadas_de_ia.relatorio":
         if not set(argumentos) <= {"desde", "ate", "passo", "tipo", "modelo"}:
             raise EventoInvalido("chamadas_de_ia.relatorio recebe so desde, ate, passo, tipo e modelo, todos opcionais")
-        return chamadas_de_ia.relatorio(con, argumentos.get("desde"), argumentos.get("ate"), argumentos.get("passo"),
-                                        argumentos.get("tipo"), argumentos.get("modelo"))
+        return {**chamadas_de_ia.relatorio(con, argumentos.get("desde"), argumentos.get("ate"), argumentos.get("passo"), argumentos.get("tipo"), argumentos.get("modelo")),
+                "cotacoes": cotacao_dolar.ler_gravadas(con)}       # na mesma ida, para a tela não esperar outra
     if op == "cotacao_dolar.ler":
         _sem_argumentos(op, argumentos)
         return cotacao_dolar.ler_gravadas(con)
@@ -1110,6 +1201,16 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return {"criado": False, "motivo": "email_repetido"}
         except acesso_do_piloto.CadastroInvalido as erro:
             return {"criado": False, "motivo": "invalido", "texto": str(erro)}
+    if op == "acesso.identificar_usuario":
+        if set(argumentos) - {"portaria"} != {"usuario_id", "alvo_id", "cargo", "matricula"}:
+            raise EventoInvalido("acesso.identificar_usuario recebe usuario_id, alvo_id, cargo, matricula e portaria")
+        try:
+            acesso_do_piloto.identificar_usuario(con, argumentos["usuario_id"], argumentos["alvo_id"], cargo=argumentos["cargo"], matricula=argumentos["matricula"], portaria=argumentos.get("portaria", ""))
+            return {"mudou": True}
+        except acesso_do_piloto.AcessoNegado:
+            return {"mudou": False, "motivo": "negado"}
+        except acesso_do_piloto.CadastroInvalido as erro:
+            return {"mudou": False, "motivo": "invalido", "texto": str(erro)}
     if op == "acesso.nomear_aprovador":
         if not {"usuario_id", "alvo_id", "tipos"} <= set(argumentos) <= {"usuario_id", "alvo_id", "tipos", "secretaria"}:
             raise EventoInvalido("acesso.nomear_aprovador recebe usuario_id, alvo_id, tipos e, se quiser, secretaria")
@@ -1181,6 +1282,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return busca_do_piloto.buscar(con, argumentos["usuario_id"], argumentos["q"], tipo=argumentos.get("tipo"), pagina=argumentos.get("pagina", 1))
         except busca_do_piloto.TermoInvalido as erro:
             raise EventoInvalido(str(erro)) from None
+    if op.startswith("leis."):
+        return leis_operacao(con, op, argumentos)
     if op == "normas.gravar":
         return normas_gravar(con, argumentos)
     if op == "normas.buscar":

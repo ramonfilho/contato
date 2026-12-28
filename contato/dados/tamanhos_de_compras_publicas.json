@@ -1,0 +1,275 @@
+{
+ "feito_em": "2026-12-27",
+ "fontes": "Portal Nacional de Contratações Públicas e Tribunal de Contas de Minas Gerais",
+ "tipos": {
+  "fralda_de_adulto": {
+   "partes": {
+    "P": 11.7,
+    "M": 26.3,
+    "G": 34.7,
+    "XG": 27.2
+   },
+   "contratos": [],
+   "compras": 74,
+   "orgaos": 59,
+   "de": 2022,
+   "ate": 2026,
+   "exemplos": [
+    "FUNDO MUNICIPAL DE SAUDE - CATALAO, Catalão/GO, 03532661000156-1-000073/2026",
+    "PREFEITURA MUNICIPAL DE LAGOA DA PRATA, Lagoa da Prata/MG, contrato 485/2024",
+    "MUNICIPIO DE GUARULHOS, Guarulhos/SP, 46319000000150-1-000394/2026"
+   ]
+  },
+  "fralda_infantil": {
+   "partes": {
+    "P": 16.5,
+    "M": 24.7,
+    "G": 33.5,
+    "XG": 25.2
+   },
+   "contratos": [],
+   "compras": 67,
+   "orgaos": 51,
+   "de": 2022,
+   "ate": 2026,
+   "exemplos": [
+    "MUNICIPIO DE CAMPINA GRANDE, Campina Grande/PB, 08993917000146-1-000245/2026",
+    "HOSPITAL MUNICIPAL ODILON BEHRENS, Belo Horizonte/MG, contrato 1202223010139/2022",
+    "PREFEITURA MUNICIPAL DE DELTA, Delta/MG, contrato 154/2026"
+   ]
+  },
+  "bota_de_borracha": {
+   "partes": {
+    "35": 273,
+    "36": 439,
+    "37": 442,
+    "38": 445,
+    "39": 281,
+    "40": 398,
+    "41": 390,
+    "42": 397,
+    "43": 378,
+    "44": 252,
+    "45": 223
+   },
+   "contratos": [
+    "3/2026",
+    "36/2026",
+    "191/2026"
+   ],
+   "pecas": 3918
+  },
+  "calcado": {
+   "partes": {
+    "36": 5.1,
+    "37": 6.9,
+    "38": 8.5,
+    "39": 10.6,
+    "40": 18.4,
+    "41": 15.3,
+    "42": 19.7,
+    "43": 9.7,
+    "44": 5.8
+   },
+   "contratos": [],
+   "compras": 320,
+   "orgaos": 196,
+   "de": 2022,
+   "ate": 2026,
+   "exemplos": [
+    "PREFEITURA MUNICIPAL DE ARAXA, Araxá/MG, contrato 562/2022",
+    "PREFEITURA MUNICIPAL DE MUTUM, Mutum/MG, contrato 129/2024",
+    "PREFEITURA MUNICIPAL DE MUTUM, Mutum/MG, contrato 128/2024"
+   ]
+  },
+  "luva_de_borracha": {
+   "partes": {
+    "P": 8,
+    "M": 31,
+    "G": 19
+   },
+   "contratos": [
+    "189/2026"
+   ],
+   "pecas": 58
+  },
+  "luva": {
+   "partes": {
+    "P": 30.7,
+    "M": 41.9,
+    "G": 27.3
+   },
+   "contratos": [],
+   "compras": 264,
+   "orgaos": 186,
+   "de": 2022,
+   "ate": 2026,
+   "exemplos": [
+    "DISTRITO FEDERAL SECRETARIA DE SAUDE, Brasília/DF, 00394700000108-1-000303/2026",
+    "HOSPITAL OPHIR LOYOLA, Belém/PA, 08109444000171-1-000118/2026",
+    "PREFEITURA MUNICIPAL CABO VERDE, Cabo Verde/MG, contrato 166/2024"
+   ]
+  },
+  "camisa": {
+   "partes": {
+    "P": 17.2,
+    "M": 30.8,
+    "G": 33.2,
+    "GG": 18.8
+   },
+   "contratos": [],
+   "compras": 233,
+   "orgaos": 167,
+   "de": 2022,
+   "ate": 2026,
+   "exemplos": [
+    "MUNICIPIO DE JOINVILLE, Joinville/SC, 83169623000110-1-000488/2026",
+    "SUP. EST. DE LICITACAO, Porto Velho/RO, 04696490000163-1-000050/2024",
+    "CONSORCIO INTERFEDERATIVO DE DESENVOLVIMENTO DO ESTADO DE RONDONIA, Porto Velho/RO, 47615394000156-1-000038/2024"
+   ]
+  },
+  "calca": {
+   "partes": {
+    "40": 10.0,
+    "42": 18.2,
+    "44": 18.5,
+    "46": 18.8,
+    "48": 13.1,
+    "50": 9.6,
+    "52": 11.8
+   },
+   "contratos": [],
+   "compras": 100,
+   "orgaos": 69,
+   "de": 2022,
+   "ate": 2026,
+   "exemplos": [
+    "MUNICIPIO DE CAXIAS DO SUL, Caxias Do Sul/RS, 88830609000139-1-000847/2025",
+    "SAO PAULO SECRETARIA DA ADMINISTRACAO PENITENCIARIA, Hortolândia/SP, 96291141000180-1-003261/2025",
+    "PREFEITURA MUNICIPAL DE BELO HORIZONTE, Belo Horizonte/MG, contrato 1202223020507/2022"
+   ]
+  },
+  "jaleco": {
+   "partes": {
+    "P": 20.5,
+    "M": 37.5,
+    "G": 26.2,
+    "GG": 15.8
+   },
+   "contratos": [],
+   "compras": 70,
+   "orgaos": 55,
+   "de": 2022,
+   "ate": 2026,
+   "exemplos": [
+    "MUNICIPIO DE RIO DE JANEIRO, Rio De Janeiro/RJ, 42498733000148-1-002024/2024",
+    "SAO PAULO SECRETARIA DA EDUCACAO, São Paulo/SP, 46384111000140-1-000932/2025",
+    "FUNDACAO OSWALDO CRUZ, Belo Horizonte/MG, 33781055000135-1-001393/2026"
+   ]
+  },
+  "colete": {
+   "partes": {
+    "P": 21.0,
+    "M": 36.7,
+    "G": 29.7,
+    "GG": 12.5
+   },
+   "contratos": [],
+   "compras": 41,
+   "orgaos": 34,
+   "de": 2022,
+   "ate": 2026,
+   "exemplos": [
+    "TRIBUNAL SUPERIOR ELEITORAL, Florianópolis/SC, 00509018000113-1-003339/2025",
+    "PREFEITURA MUNICIPAL DE DELTA, Delta/MG, contrato 118/2025",
+    "MUNICIPIO DE SAO DOMINGOS DO CAPIM, São Domingos Do Capim/PA, 05193115000163-1-000026/2024"
+   ]
+  },
+  "roupa": {
+   "partes": {
+    "P": 20.1,
+    "M": 24.7,
+    "G": 30.5,
+    "GG": 15.5,
+    "XG": 9.3
+   },
+   "contratos": [],
+   "compras": 28,
+   "orgaos": 22,
+   "de": 2022,
+   "ate": 2026,
+   "exemplos": [
+    "MUNICIPIO DE JOINVILLE, Joinville/SC, 83169623000110-1-000488/2026",
+    "PREFEITURA MUNICIPAL DE BELO HORIZONTE, Belo Horizonte/MG, contrato 1202223020464/2022",
+    "PREFEITURA MUNICIPAL DE BELO HORIZONTE, Belo Horizonte/MG, contrato 1202323020516/2023"
+   ]
+  },
+  "caneta_de_quadro": {
+   "partes": {
+    "Preta": 33.9,
+    "Azul": 33.8,
+    "Vermelha": 24.9,
+    "Verde": 7.4
+   },
+   "contratos": [],
+   "compras": 630,
+   "orgaos": 437,
+   "de": 2022,
+   "ate": 2026,
+   "exemplos": [
+    "FUNDACAO PARA O DESENVOLVIMENTO DA EDUCACAO, São Paulo/SP, 60509015000101-1-000006/2024",
+    "SECRETARIA DE ESTADO DA ADMINISTRACAO E DA PREVIDENCIA - SEAP, Curitiba/PR, 77071579000108-1-000036/2026",
+    "MUNICIPIO DE JOINVILLE, Joinville/SC, 83169623000110-1-000177/2025"
+   ]
+  },
+  "marca_texto": {
+   "partes": {
+    "Amarela": 38.1,
+    "Verde": 25.8,
+    "Rosa": 14.7,
+    "Laranja": 12.7,
+    "Azul": 8.7
+   },
+   "contratos": [],
+   "compras": 223,
+   "orgaos": 169,
+   "de": 2022,
+   "ate": 2026,
+   "exemplos": [
+    "SECRETARIA DE ESTADO DA ADMINISTRACAO E DA PREVIDENCIA - SEAP, Curitiba/PR, 77071579000108-1-000240/2025",
+    "SECRETARIA DE ESTADO DE ECONOMIA DO DISTRITO FEDERAL, Brasília/DF, 00394684000153-1-000752/2024",
+    "COMANDO DA MARINHA, Niterói/RJ, 00394502000144-1-008287/2026"
+   ]
+  },
+  "pincel_atomico": {
+   "partes": {
+    "Azul": 36.7,
+    "Preta": 35.8,
+    "Vermelha": 27.5
+   },
+   "contratos": [],
+   "compras": 382,
+   "orgaos": 302,
+   "de": 2022,
+   "ate": 2026,
+   "exemplos": [
+    "ESTADO DO PARANA, Curitiba/PR, 76416940000128-1-002914/2023",
+    "INSTITUTO FEDERAL DE EDUCACAO, CIENCIA E TECNOLOGIA DO SUL DE MINAS GERAIS, Pouso Alegre/MG, 10648539000105-1-000222/2024",
+    "UNIVERSIDADE FEDERAL DO RIO GRANDE DO NORTE, Natal/RN, 24365710000183-1-000150/2024"
+   ]
+  },
+  "caneta": {
+   "partes": {
+    "Azul": 193877,
+    "Preta": 73238,
+    "Vermelha": 73238
+   },
+   "contratos": [
+    "581/2023",
+    "277/2024",
+    "31/2026"
+   ],
+   "pecas": 340353
+  }
+ }
+}

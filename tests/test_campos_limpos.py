@@ -25,6 +25,7 @@ from contato.lambdas import compras_banco
 from tests.test_compras_para_escolher import DE_FORA, _compra
 from tests.test_fornecedores_do_piloto import ALFA, SAUDE, _contrato, _de_fora
 from tests.test_pedido_pelo_catalogo import BASE, SEGREDO, semear_catalogo
+from tests.test_troca_do_dado import FICHA
 
 CHAVE = "chave-de-teste-0001"
 PASTA = Path(tela.__file__).parent
@@ -154,8 +155,15 @@ def _com_um_estudo_escrito(con):
     dela = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
     compra = chamar("pedido.abrir", {"usuario_id": dela, "secretaria": "saude", "itens": [{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}]})["id"]
     chamar("compras_para_escolher.escolher", {"usuario_id": dela, "processo_id": compra, "tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "cadeira de rodas"})
-    documento = chamar("documento.comecar", {"usuario_id": dela, "processo_id": compra, "tipo": "estudo_tecnico"})
+    do_estudo = {"usuario_id": dela, "processo_id": compra, "tipo": "estudo_tecnico"}
+    documento = chamar("documento.comecar", do_estudo)
+    chamar("documento.guardar_ficha", {"usuario_id": dela, "documento_id": documento["documento_id"], "ficha": FICHA})
     redator_de_exemplo.escrever({"usuario_id": dela, "processo_id": compra, **documento}, chamar)
+    # a caixa das frases só existe quando um dado foi corrigido numa parte e outra parte ainda diz o valor de antes
+    for ordem, dias in ((1, 15), (2, 15), (1, 20)):
+        sobre = next(p["id"] for p in chamar("documento.ler", do_estudo)["partes"] if p["ordem"] == ordem)
+        r = chamar("documento.corrigir_parte", {**do_estudo, "ordem": ordem, "texto": f"A entrega será feita em até {dias} dias.", "sobre": sobre})
+    assert r["trocou"] is True, r
     return compra
 
 
@@ -165,6 +173,24 @@ def _com_um_nome_para_conferir(con):
     con.execute("INSERT INTO fim_do_teste (prefeitura_id, terminou_em, avisado_em, aviso_mensagem) SELECT prefeitura_id, current_date - 31, now() - INTERVAL '8 days', 'mensagem-1' FROM usuario WHERE email = 'saude@teste.invalid' ON CONFLICT DO NOTHING")
     con.execute("INSERT INTO campo_da_compra (processo_id, etapa, campo, valor, usuario_id, gravado_em) SELECT 1, 'edital', 'responsavel', 'Falar com Rosa', id, '2026-12-27T12:00:00-03:00' FROM usuario "
                 "WHERE email = 'saude@teste.invalid' ON CONFLICT DO NOTHING")
+
+
+def _nas_ultimas_etapas(con, monkeypatch, quem):
+    """Duas compras do setor de compras: uma à espera do parecer e outra à espera dos números, para as páginas mostrarem os formulários do fim. Ninguém foi nomeado para aprovar nesta secretaria."""
+    import importlib.util
+
+    from contato import pesquisa_de_precos, redator_de_exemplo
+    espec = importlib.util.spec_from_file_location("casa_da_prova", Path(tela.__file__).resolve().parents[1] / "scripts" / "prova_das_telas" / "casa.py")
+    casa = importlib.util.module_from_spec(espec)
+    espec.loader.exec_module(casa)
+    monkeypatch.setattr(pesquisa_de_precos, "pesquisar", redator_de_exemplo.precos_de_exemplo)
+    capa, *resto = redator_de_exemplo.PARTES["edital"]                                 # um dado além dos números, para a página dos números pedir também o que não tem nome certo
+    monkeypatch.setitem(redator_de_exemplo.PARTES, "edital", [(capa[0], capa[1] + "\nLOCAL: [FALTA: o local da sessão]"), *resto])
+    fonte = tela.Fonte.__new__(tela.Fonte)
+    fonte._chamar = fonte.chamar = lambda op, argumentos: compras_banco.executar(con, op, argumentos)
+    for parada in ("parecer", "numeros"):
+        compra = fonte.chamar("pedido.abrir", {"usuario_id": quem, "secretaria": "educacao", "itens": [{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}]})["id"]
+        yield parada, casa._levar(fonte, quem, compra, parada)
 
 
 def _todos(con, monkeypatch):
@@ -177,6 +203,8 @@ def _todos(con, monkeypatch):
             visitas[-1].andar(f"{BASE}/documento?processo={_com_um_estudo_escrito(con)}&tipo=estudo_tecnico&de=compra")
         else:
             _com_um_nome_para_conferir(con)
+            for parada, compra in _nas_ultimas_etapas(con, monkeypatch, con.execute("SELECT id FROM usuario WHERE email = %s", (email,)).fetchone()["id"]):
+                visitas[-1].andar(f"{BASE}/{'liberacoes' if parada == 'parecer' else 'publicar'}?processo={compra}")
         visitas[-1].andar(f"{BASE}/")
         for tipo in parecidas.TIPOS:                                                   # a etapa de cada documento, que o processo de teste ainda não alcançou
             visitas[-1].andar(f"{BASE}/compras-parecidas?processo=1&tipo={tipo}&trocar=1")
@@ -214,7 +242,7 @@ def test_nenhum_campo_escrito_no_codigo_das_telas_ficou_fora_do_percurso(con, mo
         texto = arquivo.read_text(encoding="utf-8")
         no_codigo |= {re.sub(r"\{n\}$", "n", nome) for nome in re.findall(r'<(?:input|textarea|select|button)\b[^>]*?\bname="([^"]+)"', texto)}
         no_codigo |= set(re.findall(r'_campo_select\("[^"]+", "([^"]+)"', texto))
-    assert no_codigo - achados - {"{nome}", "{k}", "{_e(k)}"} - {"volta"} == set()    # os três são moldes, e os nomes que eles recebem estão no percurso
+    assert no_codigo - achados - {"{nome}", "{k}", "{_e(k)}", "{c}", "{id_}", "v{v["} - {"volta"} == set()    # os seis são moldes, e os nomes que eles recebem estão no percurso
     # volta é a página em que a pessoa estava quando a sessão acabou. Ninguém a escreve, e quem a confere é tests/test_pacote_de_interface.py
 
 
