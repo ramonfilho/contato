@@ -571,8 +571,17 @@ class _Pagina:
         # com compras na tela, o tela.js põe aqui a assinatura do formulário delas. Sem nenhuma, a assinatura da lista vazia já vai pronta, e os cartões cinza seguram o lugar
         vazia = "" if lista["compras"] else selar(self.segredo, {"u": self.usuario_id, "p": self.processo, "t": self.tipo, "x": self.texto, "o": "contagem", "s": None, "n": 0, "c": []})
         return (f'<form class="falta-completar" method="post" action="{_e(self.base)}{ROTA}" data-completar>{self.escondidos("completar", texto=self.texto, lista=vazia)}'
-                f'<p class="espera" role="status">{icone("search")}<span>{_e(PROCURANDO_OUTRO_NOME if vazia else COMPLETANDO)}</span></p></form>'
+                f'{self._lugar_do_resto(PROCURANDO_OUTRO_NOME if vazia else COMPLETANDO, not vazia)}</form>'
                 + ('<div class="cartoes-por-vir" aria-hidden="true"><i></i><i></i><i></i></div>' if vazia else ""))
+
+    def _lugar_do_resto(self, frase: str, tem_compras: bool) -> str:
+        """A frase da espera. Com compras na tela, o aviso e o botão "Ver mais 2 compras" entram neste mesmo lugar, que já nasce com a altura deles: o botão de continuar e tudo o que
+        a pessoa vê ficam parados, e as compras que chegaram só entram na lista quando ela pede (28/12/2026)."""
+        espera = f'<p class="espera" role="status">{icone("search")}<span>{_e(frase)}</span></p>'
+        if not tem_compras:
+            return espera
+        guarda = _so_o_lugar(f'<p class="ajuda" aria-hidden="true" hidden><span>{_e(f"Nenhuma destas compras de Contagem tem {self.documento}.")} {_e(PODE_SEGUIR)}</span></p>')
+        return f'<div class="pilha" role="status">{espera}{guarda}</div><div class="botoes"><button class="br-button secondary small mostrar" type="button" data-ver-mais hidden>&nbsp;</button></div>'
 
     def formulario_da_lista(self, lista: dict[str, Any], origem: str, so_o_documento: bool) -> str:
         de_fora = origem == "outro_orgao"
@@ -615,11 +624,11 @@ class _Pagina:
         selo = selar(self.segredo, {"u": self.usuario_id, "t": self.tipo, "f": self.forma, "k": compras, "r": reserva})
         return f'<form method="post" action="{_e(self.base)}{ROTA}" data-conferir hidden>{self.escondidos("conferir", lista=selo)}</form>'
 
-    def procura_de_fora(self, motivo: str, sozinha: bool) -> str:
-        """O pedaço que busca em outros órgãos. `sozinha` faz a busca assim que a página abre (tela.js). Sem JavaScript, é um botão. O lugar dos cartões fica
+    def procura_de_fora(self, motivo: str, sozinha: bool, depois_da_lista: bool = False) -> str:
+        """O pedaço que busca em outros órgãos. `sozinha` faz a busca assim que a página abre (tela.js), e com `depois_da_lista` ela espera a lista de Contagem se completar. Sem JavaScript, é um botão. O lugar dos cartões fica
         guardado enquanto a busca corre, para nada do que está abaixo andar quando eles entram."""
         botao = f"Procurar {self.documento} em outros órgãos" if motivo == "falta_o_documento" else "Procurar em outros órgãos"
-        return (f'<form id="de-fora" class="de-fora" method="post" action="{_e(self.base)}{ROTA}" data-de-fora="{"ja" if sozinha else "clique"}" data-falhou="{_e(FORA_SEM_RESPOSTA)}">'
+        return (f'<form id="de-fora" class="de-fora" method="post" action="{_e(self.base)}{ROTA}" data-de-fora="{"depois" if depois_da_lista else "ja" if sozinha else "clique"}" data-falhou="{_e(FORA_SEM_RESPOSTA)}">'
                 f'{self.escondidos("de_fora", texto=self.texto, motivo=motivo, nomes=_nomes_no_campo(self.nomes()))}'
                 f'<div class="lugar-dos-cartoes" hidden><p class="espera" role="status" data-frases="{_e(json.dumps(FRASES_DA_ESPERA_DE_FORA, ensure_ascii=False))}">{icone("search")}'
                 f'<span>{_e(ESPERA_DE_FORA)}</span></p><div aria-hidden="true">{_cartoes_por_vir(self.tipo)}<div class="pilha">{self._lugar_da_frase()}</div><div class="botoes"><span class="br-button secondary small mostrar">&nbsp;</span></div>'
@@ -652,8 +661,8 @@ class _Pagina:
             return self.procura_de_fora(motivo, False)      # o tela.js pede de novo sozinho, e só depois diz no lugar o que houve (data-falhou)
         so_o_documento = self.so_o_documento or motivo == "falta_o_documento"
         if not achadas["compras"]:
-            return (f'<section id="de-fora" class="de-fora">{_aviso("Também não encontramos compras parecidas em outros órgãos.")}<div data-sinal><div class="pilha" role="status">'
-                    f'{NADA_SERVE}</div><div class="botoes">{SEGUIR_SEM_MODELO}</div></div>{self.seguir_sem_modelo(so_o_documento)}</section>')
+            return (f'<section id="de-fora" class="de-fora"><div>{_aviso("Também não encontramos compras parecidas em outros órgãos.")}<div data-sinal><div class="pilha" role="status">'
+                    f'{NADA_SERVE}</div><div class="botoes">{SEGUIR_SEM_MODELO}</div></div>{self.seguir_sem_modelo(so_o_documento)}</div></section>')
         aviso, titulo = "", "Compras parecidas de outros órgãos"
         if achadas["so_proximas"]:
             aviso, titulo = _aviso("Também não encontramos compras parecidas em outros órgãos.", "As compras abaixo são só as mais próximas."), "As mais próximas em outros órgãos"
@@ -675,26 +684,28 @@ class _Pagina:
         if self.falta_na_escolhida and not completou:
             topo = _aviso(f"A compra escolhida não tem {self.documento} que sirva de modelo.",
                           f'Escolha outra só para esse documento. A escolhida continua valendo para os outros: {_objeto(self.p["estado"]["escolha"])[:160]}')
-        if lista.get("falta_completar"):       # o que vem depois da lista inteira só se sabe com ela
+        # com a lista já na tela, o aviso entra no lugar que a espera guardou, numa frase (_lugar_do_resto)
+        dizer = (lambda titulo, texto="": f'<p class="ajuda">{_e(" ".join(filter(None, (titulo, texto))))}</p>') if completou else _aviso
+        if lista.get("falta_completar"):       # o aviso só se sabe com a lista inteira. O lugar dos outros órgãos já nasce guardado, porque há menos de 3 compras na tela
+            fora = self.procura_de_fora("falta_o_documento" if self.falta_na_escolhida else "sem_parecida", True, True) if tem_de_fora and cartoes else ""
             return (f'{topo if cartoes else ""}<section aria-labelledby="h-contagem"><h2 id="h-contagem" class="h-mini">As mais parecidas em Contagem</h2>{cartoes}'
-                    f"{self.pergunta_do_resto(lista)}</section>")
+                    f"{self.pergunta_do_resto(lista)}</section>{fora}")
         if lista["modelo_disse"] in ("parecida", "nenhuma"):
             fora = self.procura_de_fora("falta_o_documento" if self.falta_na_escolhida else "sem_parecida", True) if tem_de_fora else ""
             perto = f'<section aria-labelledby="h-perto"><h2 id="h-perto" class="h-mini">As mais próximas em Contagem</h2>{cartoes}</section>' if cartoes else ""
-            aviso = (_aviso("Não encontramos uma compra igual em Contagem.", f"As mais próximas estão {'acima' if completou else 'abaixo'}.") if lista["modelo_disse"] == "parecida"
-                     else _aviso("Não encontramos compras parecidas em Contagem."))
+            aviso = (dizer("Não encontramos uma compra igual em Contagem.", f"As mais próximas estão {'acima' if completou else 'abaixo'}.") if lista["modelo_disse"] == "parecida"
+                     else dizer("Não encontramos compras parecidas em Contagem."))
             return topo + aviso + fora + perto
         selecionada = next((c for c in lista["compras"] if c["chave_compra"] == self.marcada(lista)), None)
         poucas = tem_de_fora and len(lista["compras"]) < QUANTAS and lista["modelo_disse"] != RELIDA      # as de outros órgãos completam a lista, sem clique
         # na lista do Trocar não se sabe se o modelo achou só parecidas: sem sugerida, a oferta fica, sem aviso
         fora = self.procura_de_fora("sem_parecida", False) if tem_de_fora and lista["modelo_disse"] == RELIDA and lista["sugerida"] is None else ""
         if not any(self.tipo in c["documentos"] for c in lista["compras"]):
-            topo += _aviso(f"Nenhuma destas compras de Contagem tem {self.documento}.",
-                           "Você pode seguir com uma delas ou procurar em outros órgãos." if tem_de_fora else "")
+            topo += dizer(f"Nenhuma destas compras de Contagem tem {self.documento}.", PODE_SEGUIR if tem_de_fora else "")
             fora = self.procura_de_fora("falta_o_documento", False) if tem_de_fora else ""
         elif selecionada is not None and self.tipo not in selecionada["documentos"]:
             # o tela.js esconde este aviso quando a pessoa marca outra compra, e a oferta fica
-            aviso = _aviso(f"A compra selecionada não tem {self.documento}.",
+            aviso = dizer(f"A compra selecionada não tem {self.documento}.",
                            "Você pode escolher outra da lista" + (" ou procurar em outros órgãos." if tem_de_fora else "."))
             topo += f'<div data-da-selecionada="{_e(selecionada["chave_compra"])}">{aviso}</div>'
             fora = self.procura_de_fora("falta_o_documento", False) if tem_de_fora else ""
@@ -783,6 +794,8 @@ SEGUIR_SEM_MODELO = '<button class="br-button secondary small mostrar" type="sub
 CONTINUAR_COM_ESTA = "Continuar com esta"      # em cada cartão, ao lado de Abrir esta compra: quem já sabe qual quer não precisa abrir (26/12/2026)
 CONTINUAR, ESCOLHA_UMA, SEM_ESCOLHA = "Continuar com a selecionada", "Escolha uma compra", "Escolha uma compra para continuar."
 RELIDA = "relida"                        # a lista do Trocar: o que o modelo disse não fica gravado, só a sugerida
+PODE_SEGUIR = "Você pode seguir com uma delas ou procurar em outros órgãos."
+VER_MAIS = ("Ver mais 1 compra", "Ver mais {} compras")
 COMPLETANDO = "Procurando também as compras que têm outro nome para a mesma coisa."
 PROCURANDO_OUTRO_NOME = "Procurando as compras que têm outro nome para a mesma coisa."      # quando nenhuma apareceu ainda
 ESPERA_DE_FORA = f"{UM_MOMENTO} em outros órgãos."
@@ -1016,7 +1029,7 @@ def _completar(tela: Any, pg: _Pagina, fonte: Any, campos: dict[str, str], tem_d
     selo.update(c=[*selo["c"], *([c["chave_compra"], c["linhas_da_mesma_compra"]] for c in novas)], n=len(na_tela) + len(novas))
     inteira = {**lista, "completou": True, "sugerida": selo["s"], "modelo_disse": "escolheu" if igual else "parecida"}
     return tela._resposta(200, json.dumps({
-        "cartoes": _cartoes({"compras": novas}, pg.tipo, "contagem", None, len(na_tela)) if novas else "", "lista": selar(pg.segredo, selo),
+        "cartoes": _cartoes({"compras": novas}, pg.tipo, "contagem", None, len(na_tela)) if novas else "", "mais": VER_MAIS[len(novas) > 1].format(len(novas)), "lista": selar(pg.segredo, selo),
         "depois": pg._avisos_e_cartoes(inteira, tem_de_fora) + pg.pergunta_das_relacoes({**inteira, "compras": [c for c in lista["compras"] if c["chave_compra"] in sem_etiqueta]}, lista["relacoes"])}, ensure_ascii=False),
         extra={"content-type": "application/json"})
 

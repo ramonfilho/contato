@@ -606,7 +606,8 @@
       semEmpurrar(form, function () {
         form.replaceWith(novo);
         // o lugar continua embaixo dos cartões, sem aparecer: a altura é a mesma da espera, também quando a janela muda de largura
-        if ($('.compra', novo)) { lugar.setAttribute('aria-hidden', 'true'); novo.appendChild(lugar); }
+        lugar.setAttribute('aria-hidden', 'true');
+        novo.appendChild(lugar);
       });
       ligarDeFora(novo);
       conferirDocumentos(novo);
@@ -618,8 +619,11 @@
   // Muda `pedaco` sem tirar do lugar o que está abaixo dele e debaixo do mouse ou do foco: se a altura mudou, a página rola a diferença. Só é preciso quando a busca
   // não trouxe os 3 cartões, porque o lugar deles já estava guardado. Quem está no fim da página não tem mais o que rolar, e aí o que saiu de baixo dele deixa o lugar em branco.
   function semEmpurrar(pedaco, mudar) {
-    var foco = document.activeElement, usado = todos('.compra, button, a, textarea, select', $('#conteudo') || document).filter(function (e) {
-      return pedaco.compareDocumentPosition(e) === 4 && (e.matches(':hover') || e === foco || (e.matches('.compra') && e.contains(foco)));
+    // o mouse pode estar a caminho: sem nada debaixo dele, vale o primeiro que está à vista. A barra presa no pé da janela já não anda
+    var foco = document.activeElement, abaixo = todos('.compra, button, a, textarea, select', $('#conteudo') || document).filter(function (e) { return pedaco.compareDocumentPosition(e) === 4; });
+    var usado = abaixo.filter(function (e) { return e.matches(':hover') || e === foco || (e.matches('.compra') && e.contains(foco)); })[0] || abaixo.filter(function (e) {
+      var r = e.getBoundingClientRect(), pe = e.closest('.rodape-da-escolha');
+      return r.height && r.bottom > 0 && r.top < innerHeight && !(pe && getComputedStyle(pe).position === 'sticky');
     })[0], andou = function () { return usado.getBoundingClientRect().top - antes; }, antes = usado && usado.getBoundingClientRect().top, fim = $('#conteudo') || document.body;
     mudar();
     if (!usado) return;
@@ -633,7 +637,7 @@
     depois = depois || function () {};
     if (!form || !form.matches('form[data-de-fora]')) { depois(); return; }
     form.addEventListener('submit', function (e) { e.preventDefault(); procurarDeFora(form); });
-    if (form.getAttribute('data-de-fora') === 'ja') { procurarDeFora(form).then(depois); return; }
+    if (form.getAttribute('data-de-fora') !== 'clique') { procurarDeFora(form).then(depois); return; }
     // o botão espera a pessoa. Se a página não veio de uma busca, os nomes da coisa são pedidos já, e a busca de fora não os espera depois do clique
     var nomes = form.elements.nomes;
     if (!nomes || nomes.value) { depois(); return; }
@@ -681,12 +685,27 @@
     form.elements.lista.value = daLista.elements.lista.value;
     function entrar(d) {
       if (!form.isConnected) return;      // uma busca nova já trocou a lista
-      semEmpurrar(cartoes.lastElementChild, function () {
-        filhos(d.cartoes).forEach(function (cartao) { cartoes.appendChild(cartao); });
-        if (d.lista) daLista.elements.lista.value = d.lista;
-        form.remove();
-        filhos(d.depois).reverse().forEach(function (e) { secao.after(e); });
+      // nada do que está na tela anda: as compras novas esperam a pessoa pedir, e o aviso e o botão entram no lugar da frase da espera, que já tem a altura deles
+      var novas = d.cartoes ? Array.prototype.slice.call(filhos(d.cartoes)[0].children) : [], mais = $('[data-ver-mais]', form), pilha = $('.pilha', form), fora = $('#de-fora');
+      $('.espera', form).remove();
+      novas.forEach(function (cartao) { cartao.hidden = true; cartoes.appendChild(cartao); });
+      filhos(d.depois).forEach(function (e) {
+        if (e.id === 'de-fora') { if (fora) fora.elements.motivo.value = e.elements.motivo.value; else secao.after(e); }
+        else if (e.matches('form')) secao.after(e);
+        else pilha.appendChild(e);
       });
+      if (novas.length) {
+        mais.textContent = d.mais;
+        mais.hidden = false;
+        mais.addEventListener('click', function () {
+          var ate = Date.now() + 500;      // o segundo clique de um clique duplo cairia na compra que acabou de entrar
+          daLista.addEventListener('click', function (e) { if (Date.now() < ate) { e.preventDefault(); e.stopPropagation(); } }, true);
+          novas.forEach(function (cartao) { cartao.hidden = false; });
+          daLista.elements.lista.value = d.lista;
+          mais.hidden = true;
+          $('input[name="escolha"]', novas[0]).focus({ preventScroll: true });
+        });
+      }
       depois();
     }
     pedir().then(entrar, function () { entrar({ cartoes: '', depois: '' }); });

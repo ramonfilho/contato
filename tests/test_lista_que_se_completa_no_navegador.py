@@ -4,6 +4,7 @@ Sem o Playwright ou sem o navegador instalado, o arquivo é pulado. Com CONTATO_
 from __future__ import annotations
 
 import threading
+from urllib.parse import parse_qs
 
 import pytest
 
@@ -59,7 +60,55 @@ def test_as_de_outro_nome_entram_no_fim_e_o_que_esta_debaixo_do_mouse_nao_anda(l
     depois = pg.evaluate(DEBAIXO_DO_MOUSE)
     assert depois[0] == antes[0] and abs(depois[1] - antes[1]) <= 1, (antes, depois)
     assert pg.locator(CARTOES).first.inner_text() == primeira and pg.get_by_text(parecidas.COMPLETANDO).count() == 0
+    pg.get_by_role("button", name="Ver mais 2 compras").click()
+    playwright.expect(pg.locator(f"{CARTOES}:visible")).to_have_count(3)
     assert pg.evaluate("() => document.documentElement.scrollWidth <= innerWidth")
+
+
+A_VISTA = """() => [...document.querySelectorAll('button, a, summary, textarea, select, li.compra, li.compra label, li.compra input')].map(e => [e, e.getBoundingClientRect()])
+    .filter(([e, r]) => r.height && r.bottom > 0 && r.top < innerHeight && getComputedStyle(e).visibility === 'visible')
+    .map(([e, r]) => [e.tagName + ' ' + (e.innerText || e.value || '').slice(0, 30), Math.round(r.left), Math.round(r.top)])"""
+
+
+@pytest.mark.parametrize("rolada", [0, 1], ids=["no alto", "na barra do pé"])
+@pytest.mark.parametrize("de_fora", [False, True], ids=["só Contagem", "com outros órgãos"])
+def test_com_o_mouse_a_caminho_nada_do_que_esta_na_tela_anda_e_o_clique_vai_no_botao_mirado(lista, compras, monkeypatch, de_fora, rolada):  # noqa: F811
+    """A conferência de 28/12/2026: a lista se completava com o mouse a caminho, o botão descia 630 pontos em 390 de largura e 416 em 1280, e o clique trocava a compra marcada."""
+    pg = lista.pg
+    if de_fora:
+        monkeypatch.setenv(parecidas.VARIAVEL_FUNCAO_DE_FORA, "funcao-de-fora")
+        lista.outras["de_fora"] = lambda campos: "segura"
+    lista.procurar("leite em pó")
+    playwright.expect(pg.get_by_text(parecidas.COMPLETANDO)).to_be_visible()
+    marcada = pg.locator("#lista input[name=escolha]:checked").get_attribute("value")
+    continuar = pg.locator("#lista .acoes button:visible").first
+    (pg.locator(".rodape-da-escolha") if rolada else continuar).scroll_into_view_if_needed()
+    caixa = continuar.bounding_box()
+    alvo = (caixa["x"] + caixa["width"] / 2, caixa["y"] + caixa["height"] / 2)
+    antes = pg.evaluate(A_VISTA)
+    pg.mouse.move(5, 5)
+    pg.mouse.move(alvo[0] - 60, alvo[1] - 90, steps=4)
+    lista.chegar()
+    playwright.expect(pg.locator(CARTOES)).to_have_count(3)
+    pg.mouse.move(*alvo, steps=4)
+    depois = pg.evaluate(A_VISTA)
+    andou = [(a, d) for a in antes for d in depois if a[0] == d[0] and a[1] == d[1] and abs(a[2] - d[2]) > 1]
+    assert [a for a in antes if a not in depois and not any(a[0] == d[0] and abs(a[1] - d[1]) <= 1 and abs(a[2] - d[2]) <= 1 for d in depois)] == [], andou
+    if alvo[1] < pg.viewport_size["height"] and alvo[1] > 0:
+        with pg.expect_request(lambda r: r.method == "POST" and "acao=escolher" in (r.post_data or "")) as pedido:
+            pg.mouse.click(*alvo)
+        assert parse_qs(pedido.value.post_data)["escolha"] == [marcada]
+
+
+def test_ver_mais_poe_as_novas_no_fim_e_o_clique_duplo_nao_troca_a_marcada(lista):
+    pg = lista.pg
+    lista.procurar("leite em pó")
+    playwright.expect(pg.get_by_text(parecidas.COMPLETANDO)).to_be_visible()
+    marcada = pg.locator("#lista input[name=escolha]:checked").get_attribute("value")
+    lista.chegar()
+    pg.get_by_role("button", name="Ver mais 2 compras").dblclick()
+    playwright.expect(pg.locator(f"{CARTOES}:visible")).to_have_count(3)
+    assert pg.locator("#lista input[name=escolha]:checked").get_attribute("value") == marcada and pg.get_by_role("button", name="Ver mais 2 compras").count() == 0
 
 
 def test_sem_a_palavra_digitada_a_pagina_diz_que_procura_os_outros_nomes_e_a_lista_chega_sozinha(lista):
