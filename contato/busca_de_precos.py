@@ -18,7 +18,7 @@ import json
 import math
 import re
 import statistics
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -50,12 +50,14 @@ NOME_NO_LUGAR = (1, 0.9, 0.75)   # a nota quando o nome do produto é a primeira
 PESO_DA_QUANTIDADE = 0.06  # quanto a nota cai a cada vez que a quantidade muda dez vezes
 FOLGAS = (0.05, 0.1, 0.2, 0.3)   # quanto abaixo do mais parecido um preço ainda pode ficar: a seguinte só quando a de antes não deixa três preços que valem
 SEMELHANCA_MINIMA = 0.4
+ESPALHADO = 3.0           # o maior preço que vale, dividido pelo menor: daqui para cima o valor do meio é incerto
+MIL = 1000                # um serviço contado aos milhares é pago por uma medida, e não pelo contrato inteiro
+COMPRA_CONTADA = 100      # daqui para cima a compra foi paga por unidade mesmo, e não pelo contrato inteiro
+SEPARA = 1.4              # quantas vezes o preço do meio de um tipo passa o do outro, para valer a pena perguntar
 QUEDA = 0.6               # quanto cada palavra pesa menos que a anterior: o começo do texto diz o que é, e o fim diz o detalhe
 # palavras que estão em qualquer descrição e não dizem qual é o produto
-GENERICAS = frozenset("aquisica compr material materia produt tip diversos divers fornec serv servic contrataca prestaca empres especializ confec item und unidad unid "
-                      "marc model conform descrica descrit especificaca caracteristic minim maxim aproxim qualidad primeir boa registr prec eventual futur licitaca global lot unic "
-                      "continu cot ampl concorrent exclus reserv apresent rot regional fornecedor contrat objet execuca atend necess credenc trat municipal municipi prefeitur secret destin demand".split())
-_UNIDADES = {
+GENERICAS = frozenset(["aquisica", "compr", "material", "materia", "produt", "tip", "diversos", "divers", "fornec", "serv", "servic", "contrataca", "prestaca", "empres", "especializ", "confec", "item", "und", "unidad", "unid", "marc", "model", "conform", "descrica", "descrit", "especificaca", "caracteristic", "minim", "maxim", "aproxim", "qualidad", "primeir", "boa", "registr", "prec", "eventual", "futur", "licitaca", "global", "lot", "unic", "continu", "cot", "ampl", "concorrent", "exclus", "reserv", "apresent", "rot", "regional", "fornecedor", "contrat", "objet", "execuca", "atend", "necess", "credenc", "trat", "municipal", "municipi", "prefeitur", "secret", "destin", "demand"])
+SIGLAS = {
     "unidade": "un und uni unid unidade unidades uniade peca pecas pc pca cada", "par": "par pares", "caixa": "cx caixa caixas", "pacote": "pct pacote pacotes pac pcte",
     "conjunto": "cj conj conjunto conjuntos kit kits jogo jogos jg", "quilo": "kg quilo quilos quilograma quilogramas kilo kilograma kgs", "litro": "l lt litro litros lts",
     "metro": "m mt metro metros mts ml", "metro quadrado": "m2 m² metroquadrado", "metro cúbico": "m3 m³ metrocubico", "serviço": "sv serv servico servicos srv",
@@ -63,7 +65,7 @@ _UNIDADES = {
     "saco": "sc saco sacos", "resma": "rs resma resmas", "tubo": "tb tubo tubos", "comprimido": "comp cp comprimido comprimidos cpr", "ampola": "amp ampola ampolas ap",
     "balde": "bd balde baldes", "lata": "lata latas", "fardo": "fd fardo fardos", "bloco": "bl bloco blocos", "quilômetro": "km quilometro quilometros",
 }
-_DA_SIGLA = {s: nome for nome, siglas in _UNIDADES.items() for s in siglas.split()}
+_DA_SIGLA = {s: nome for nome, siglas in SIGLAS.items() for s in siglas.split()}
 
 
 def unidade(texto: str | None) -> str | None:
@@ -125,16 +127,22 @@ def _janelas(de: dt.date, ate: dt.date) -> list[tuple[int, int]]:
     return saida
 
 
-def _procura(con: Any, pedidas: Sequence[str], de: dt.date, ate: dt.date) -> list[dict]:
+def _procura(con: Any, pedidas: Sequence[str], de: dt.date, ate: dt.date, ja: Sequence[int] = ()) -> list[dict]:
+    """As compras mais novas com todas as palavras pedidas, até POR_PROCURA. As de `ja` voltam sem os radicais, que quem chama já tem.
+    Cada ida ao banco relê a lista de espera do índice, que uma carga recente deixa com até 4 MB. Por isso os meses que faltam vão juntos quando os primeiros trouxeram pouco."""
     juntas = " & ".join("'" + p.replace("'", "''") + "'" for p in pedidas)
     achadas: list[dict] = []
-    for comeco, fim in _janelas(de, ate):
+    janelas, ultimo = _janelas(de, ate), ate.year * 12 + ate.month
+    while janelas:
+        comeco, fim = janelas.pop(0)
+        if janelas and fim < ultimo and len(achadas) / (ultimo - fim) * (fim - janelas[-1][0] + 1) < POR_PROCURA:
+            comeco, janelas = janelas[-1][0], []      # o ritmo dos meses já lidos diz que o resto cabe numa ida só
         meses = " | ".join(f"'mes:{m}'" for m in range(comeco, fim + 1))
         achadas += con.execute(
-            f"SELECT p.id, p.dia, p.quantidade, p.preco::float8 AS preco, p.unidade, p.compra, p.descricao, p.orgao_id, p.empresa_id, "
-            f"(SELECT array_agg(t.lexeme ORDER BY t.positions[1]) FROM unnest({VETOR.format('p.descricao')}) AS t) AS radicais "
-            f"FROM {TABELA} p WHERE ({INDICE}) @@ %s::tsquery AND p.dia > %s AND p.dia <= %s ORDER BY p.dia DESC LIMIT {POR_PROCURA}",
-            (f"{juntas} & ({meses})", de, ate)).fetchall()
+            f"SELECT p.id, p.dia, p.quantidade, p.preco::float8 AS preco, p.unidade, p.compra, p.descricao, p.orgao_id, p.empresa_id, CASE WHEN p.id <> ALL(%s::bigint[]) THEN "
+            f"(SELECT array_agg(t.lexeme ORDER BY t.positions[1]) FROM unnest({VETOR.format('p.descricao')}) AS t) END AS radicais "
+            f"FROM {TABELA} p WHERE ({INDICE}) @@ %s::tsquery AND p.dia > %s AND p.dia <= %s ORDER BY p.dia DESC, p.id DESC LIMIT {POR_PROCURA}",
+            (list(ja), f"{juntas} & ({meses})", de, ate)).fetchall()
         if len(achadas) >= POR_PROCURA:
             break
     return achadas[:POR_PROCURA]
@@ -142,6 +150,10 @@ def _procura(con: Any, pedidas: Sequence[str], de: dt.date, ate: dt.date) -> lis
 
 _MEDIDA = re.compile(r"(\d+(?:[.,]\d+)?)\s*(litros?|lts?|l|ml|kgs?|quilos?|gramas?|grs?|g|mg|cm|mm|metros?|mts?|m|polegadas?|pol|folhas?|fls?|btus?|watts?|w|lugares|passageiros|gb|tb|"
                      r"paginas?|gavetas?|portas?|bocas?|furos?|vias?|velocidades?|canais|hp|cv|kva|volts?|v)\b")
+_POR_CENTO = re.compile(r"(\d{1,3}(?:[.,]\d+)?)\s*(?:%|por cento\b)")      # "proteína mínima de 21%", "álcool 70%"
+_MILHAR = re.compile(r"(?<![\d.,])[1-9]\d{0,2}(?:(?:\.\d{3})+| 000)(?!\d)")      # "12.000 BTUs", e o "12 000 BTUS" do Tribunal, que tira a pontuação: os dois são 12000
+_CALIBRE = re.compile(r"\bn(?:[ºo°]|umero|r)?\.?\s*[ºo°]?\s*(\d{1,2}(?:[.,]\d)?)\b(?!\s*(?:mm|cm|ml|mg|kg|g|l|m|x))")     # "SONDA N 14", "BOTA Nº 39"
+_DO_EDITAL = re.compile(r"\b(?:lotes?|item|itens|grupo|cota|preg[ãa]o|processo|edital|contrato|ata|anexo|lei|decreto|portaria|resolu[çc][ãa]o|norma|nbr|rdc|catmat|catser|c[óo]d(?:igo)?)\b\W{0,3}(?:n(?:[ºo°]|r|umero)?\W{0,2})?\d+(?:[./]\d+)*\b", re.IGNORECASE)
 _PAPEL = re.compile(r"\b(?:papel |formato |tamanho |tam\.? )?a([2-6])\b")
 # o grupo da medida e quantas vezes ela cabe na unidade do grupo: 2 L e 2000 ML são a mesma coisa
 _GRUPO = {"litro": ("volume", 1000), "lt": ("volume", 1000), "l": ("volume", 1000), "ml": ("volume", 1), "kg": ("peso", 1000), "quilo": ("peso", 1000), "grama": ("peso", 1), "gr": ("peso", 1),
@@ -153,18 +165,28 @@ CONTRARIOS = ((r"\bcolorid", r"\b(p ?[&/]? ?b|preto e branco|monocrom)"), (r"\bi
 OUTRA_MEDIDA = 0.8        # a nota de quem diz outra medida ou o lado contrário
 
 
-def _sem_acento(texto: str) -> str:
+def sem_acento(texto: str) -> str:
     return texto.lower().translate(str.maketrans(_DE, _PARA))
+
+
+def sem_numero_do_edital(texto: str) -> str:
+    """O texto sem "LOTE 4", "ITEM 12" e "EDITAL 30/2025": esse número é do papel da compra, e já foi lido como tamanho (a agenda escolar do "LOTE 4" virou pacote de 4)."""
+    return _DO_EDITAL.sub(" ", texto)
 
 
 @functools.lru_cache(maxsize=4096)
 def medidas(texto: str) -> Mapping[str, frozenset[float]]:
     """As medidas escritas no texto, por grupo e na mesma unidade: "2 L" vira volume 2000, e "A3" vira papel 3."""
     achadas: dict[str, set[float]] = {}
-    limpo = _sem_acento(texto)
+    limpo = _MILHAR.sub(lambda m: re.sub(r"[. ]", "", m[0]), sem_acento(sem_numero_do_edital(texto)))
     for numero, sigla in _MEDIDA.findall(limpo):
         grupo, vezes = _GRUPO.get(sigla) or _GRUPO.get(sigla.rstrip("s")) or (sigla.rstrip("s"), 1)
-        achadas.setdefault(grupo, set()).add(round(float(numero.replace(",", ".")) * vezes, 3))
+        if quanto := round(float(numero.replace(",", ".")) * vezes, 3):       # "000 ML" não é medida, e a conta por ela dividiria por zero. O "nº 0" do pincel é, e fica logo abaixo
+            achadas.setdefault(grupo, set()).add(quanto)
+    if calibre := _CALIBRE.findall(limpo):
+        achadas["calibre"] = {float(n.replace(",", ".")) for n in calibre}
+    if por_cento := _POR_CENTO.findall(limpo):
+        achadas["por cento"] = {float(n.replace(",", ".")) for n in por_cento}
     if papel := _PAPEL.findall(limpo):
         achadas["papel"] = {float(n) for n in papel}
     return {g: frozenset(v) for g, v in achadas.items()}
@@ -172,18 +194,19 @@ def medidas(texto: str) -> Mapping[str, frozenset[float]]:
 
 @functools.lru_cache(maxsize=4096)
 def _lados(texto: str) -> tuple[int, ...]:
-    limpo = _sem_acento(texto)
+    limpo = sem_acento(texto)
     pares = [(bool(re.search(a, limpo)), bool(re.search(b, limpo))) for a, b in CONTRARIOS]
     return tuple(0 if um == outro else 1 if um else 2 for um, outro in pares)
 
 
 def _e_outra_coisa(pedido: str, descricao: str) -> bool:
     """O pedido diz uma medida ou um lado, e a descrição diz outro. Quem não diz nada não perde nota."""
-    minhas, dela = medidas(pedido), medidas(descricao)
+    minhas, meus_lados = medidas(pedido), _lados(pedido)
+    dela = medidas(descricao) if minhas else {}
     # comprimento, largura e altura vêm juntos e em outra ordem, e por isso o tamanho não diz sozinho que é outro produto
     if any(minhas[g].isdisjoint(dela[g]) for g in minhas if g in dela and g != "tamanho"):
         return True
-    return any(a and b and a != b for a, b in zip(_lados(pedido), _lados(descricao), strict=True))
+    return any(meus_lados) and any(a and b and a != b for a, b in zip(meus_lados, _lados(descricao), strict=True))
 
 
 def _semelhanca(pesos: Sequence[tuple[str, float]], linha: Mapping[str, Any], pedido: str = "") -> float:
@@ -197,17 +220,30 @@ def _semelhanca(pesos: Sequence[tuple[str, float]], linha: Mapping[str, Any], pe
 
 
 def candidatos(con: Any, pesos: Sequence[tuple[str, float]], de: dt.date, ate: dt.date, pedido: str = "", bastam: int = 40) -> dict[int, dict]:
-    """Os preços que têm as palavras do item. Começa com as de mais peso juntas e solta uma por vez, sem nunca soltar o nome do produto."""
+    """Os preços que têm as palavras do item. Começa com as de mais peso juntas e solta uma por vez, sem nunca soltar o nome do produto.
+    A procura mais larga vai primeiro ao banco. Quando ela cabe inteira em POR_PROCURA, as outras são pedaços dela e saem daqui mesmo, e uma ida serve no lugar de cinco. Era onde
+    ia o tempo da compra com 10 itens: 221 idas ao banco (27/12/2026)."""
     if not pesos:
         return {}
     nome, resto = pesos[0][0], sorted(pesos[1:], key=lambda x: -x[1])
     achados: dict[int, dict] = {}
-    for quantas in [n for n in (6, 4, 3, 2, 1) if n <= len(resto)] or [0]:
-        for linha in _procura(con, [nome, *(w for w, _ in resto[:quantas])], de, ate):
-            achados.setdefault(linha["id"], dict(linha))
+    passos = [n for n in (6, 4, 3, 2, 1) if n <= len(resto)] or [0]
+    larga = [dict(l) for l in _procura(con, [nome, *(w for w, _ in resto[:passos[-1]])], de, ate)]
+    conhecidas = {l["id"]: l for l in larga}
+    for quantas in passos:
+        pedidas = [nome, *(w for w, _ in resto[:quantas])]
+        if quantas == passos[-1]:
+            linhas = larga
+        elif len(larga) < POR_PROCURA:
+            linhas = [l for l in larga if set(pedidas) <= set(l["radicais"] or ())]
+        else:
+            linhas = [conhecidas.setdefault(l["id"], dict(l)) for l in _procura(con, pedidas, de, ate, list(conhecidas))]
+        for linha in linhas:
+            achados.setdefault(linha["id"], linha)
         if len(achados) >= bastam:
             break
     for linha in achados.values():
+        linha["radicais"] = linha["radicais"] or []
         linha["nota"] = _semelhanca(pesos, linha, pedido)
     return achados
 
@@ -256,7 +292,7 @@ def _que_servem(mesma: Sequence[dict], hoje: dt.date, um_ano: dt.date) -> tuple[
     return saida, corte
 
 
-def _reais(valor: float) -> str:
+def reais(valor: float) -> str:
     return "R$ " + f"{valor:,.{2 if valor >= 1 else 4}f}".replace(",", " ").replace(".", ",").replace(" ", ".")
 
 
@@ -271,9 +307,9 @@ def _descartar(precos: Sequence[dict]) -> None:
         return
     for l in precos:
         if l["vale"] > media + desvio + folga:
-            l["usa"], l["motivo"] = False, f"Preço excessivamente elevado: passa de {_reais(media + desvio)}, que é a média dos preços achados mais o desvio padrão."
+            l["usa"], l["extremo"], l["motivo"] = False, True, f"Preço excessivamente elevado: passa de {reais(media + desvio)}, que é a média dos preços achados mais o desvio padrão."
         elif l["vale"] < media - desvio - folga:
-            l["usa"], l["motivo"] = False, f"Preço inexequível: fica abaixo de {_reais(media - desvio)}, que é a média dos preços achados menos o desvio padrão."
+            l["usa"], l["extremo"], l["motivo"] = False, True, f"Preço inexequível: fica abaixo de {reais(media - desvio)}, que é a média dos preços achados menos o desvio padrão."
 
 
 def escolher(linhas: Sequence[dict], hoje: dt.date, quer: str | None, quantidade: float | None = None) -> list[dict]:
@@ -284,7 +320,7 @@ def escolher(linhas: Sequence[dict], hoje: dt.date, quer: str | None, quantidade
     # a quantidade muda a ordem entre os parecidos, e não faz de outro produto o mesmo nem do mesmo outro
     linhas = [{**l, "texto_igual": l["nota"], "nota": l["nota"] - (PESO_DA_QUANTIDADE * (abs(math.log10(l["quantidade"] / quantidade)) if l["quantidade"] else 1) if quantidade else 0)}
               for l in linhas]
-    ordem = _sem_repetir(sorted(linhas, key=lambda l: (-round(l["nota"], 2), -l["dia"].toordinal())))
+    ordem = _sem_repetir(sorted(linhas, key=lambda l: (-round(l["nota"], 2), -l["dia"].toordinal(), -l["id"])))
     mesma = [l for l in ordem if unidade(l["unidade"]) in (quer, None)] if quer else ordem
     saida, corte = _que_servem(mesma, hoje, um_ano) if mesma else ([], SEMELHANCA_MINIMA)
     dentro, ha_tres_novos = {l["id"] for l in saida}, sum(l["usa"] and not l["antigo"] for l in saida) >= MINIMO      # é o que a frase do motivo diz
@@ -328,7 +364,7 @@ def _parecidos(con: Any, texto: str, pesos: Sequence[tuple[str, float]], hoje: d
                 linha["nota"] = max(_semelhanca(pesos, linha, texto) if pesos else 0, PESO_DO_OUTRO_NOME * linha["nota"])
                 if id_ not in achados or achados[id_]["nota"] < linha["nota"]:
                     achados[id_] = linha
-        ordem = _sem_repetir(sorted(achados.values(), key=lambda l: (-round(l["nota"], 2), -l["dia"].toordinal())))
+        ordem = _sem_repetir(sorted(achados.values(), key=lambda l: (-round(l["nota"], 2), -l["dia"].toordinal(), -l["id"])))
         saida += [l for l in ordem if l["nota"] >= NOTA_PARA_CONFERIR][:quantos]
     return saida
 
@@ -338,38 +374,108 @@ def pelos_numeros(con: Any, ids: Sequence[int]) -> dict[int, dict]:
         f"SELECT p.id, p.dia, p.quantidade, p.preco::float8 AS preco, p.unidade, p.compra, p.descricao, p.orgao_id, p.empresa_id FROM {TABELA} p WHERE p.id = ANY(%s)", (list(ids),)).fetchall()}
 
 
+def _que_entram(podem: Sequence[dict]) -> list[dict]:
+    """Os preços que entram na conta, já sem os extremos. Primeiro as compras que dizem tudo o que o item pede, as do último ano antes das antigas, e só quando faltam três as que não dizem."""
+    valem: list[dict] = []
+    for falta, antigo in ((False, False), (False, True), (True, False), (True, True)):
+        mais = [l for l in podem if bool(l.get("falta")) == falta and l["antigo"] == antigo]
+        if mais and sum(l["usa"] for l in valem) < MINIMO:
+            valem = [{**l, "usa": True, "extremo": False, "motivo": ""} for l in (*valem, *mais)][:PARECIDOS]
+            _descartar(valem)
+    return valem
+
+
 def escolher_conferidos(linhas: Sequence[dict], hoje: dt.date, quantidade: float | None = None) -> list[dict]:
-    """O valor sai só do mesmo item. Cada linha traz a resposta da conferência: `veredito` (mesmo, outra_unidade ou outro), `cabem` (quantas unidades do item vêm em uma da compra) e
-    `porque`. Valem primeiro os do último ano, e os antigos entram, corrigidos pelo IPCA, quando não há três. O outro item fica fora, com o motivo que a conferência deu."""
+    """O valor sai só do mesmo item. Cada linha traz a resposta da conferência: `veredito` (mesmo, outra_unidade, reserva, duvida ou outro), `cabem` (quantas unidades do item vêm em uma da compra), `falta` (a medida
+    que o item pede e a compra não diz), `por` (a medida da compra, quando o item não diz a dele) e `porque`. Valem primeiro as que dizem tudo, do último ano e depois as antigas, corrigidas pelo IPCA. A que
+    não diz só entra quando faltam três, e a de outra medida nunca entra sem a escolha da pessoa. O outro item fica fora, com o motivo que a conferência deu."""
     um_ano, mesmas, fora = hoje - dt.timedelta(days=365), [], []
     for l in linhas:
-        if l["veredito"] == "outro":
-            fora.append({**l, "antigo": l["dia"] <= um_ano, "conta": None, "vale": None, "usa": False, "motivo": f"É outro item: {l['porque'].rstrip('.')}." if l["porque"] else "É outro item."})
+        if l["veredito"] in ("outro", "duvida"):
+            dito = l["porque"] if l["veredito"] == "duvida" else f"É outro item: {l['porque'].rstrip('.')}." if l["porque"] else "É outro item."
+            fora.append({**l, "antigo": l["dia"] <= um_ano, "conta": None, "vale": None, "usa": False, "motivo": dito})
             continue
         quantas = (l["quantidade"] or 0) * (l["cabem"] or 1)
         longe = (abs(math.log10(quantas / quantidade)) if quantas else 1) if quantidade else 0
         mesmas.append(_com_a_conta({**l, "ordem": l["nota"] - PESO_DA_QUANTIDADE * longe}, hoje, um_ano))
-    mesmas = _sem_repetir(sorted(mesmas, key=lambda l: (-round(l["ordem"], 2), -l["dia"].toordinal())))
-    novos = [l for l in mesmas if not l["antigo"]][:PARECIDOS]
-    antigos = [l for l in mesmas if l["antigo"]][:PARECIDOS - len(novos)]
-    valem = [dict(l) for l in novos]
-    _descartar(valem)
-    if antigos and sum(l["usa"] for l in valem) < MINIMO:
-        valem = [*novos, *antigos]
-        _descartar(valem)
+    mesmas = _sem_repetir(sorted(mesmas, key=lambda l: (-round(l["ordem"], 2), -l["dia"].toordinal(), -l["id"])))
+    podem = [l for l in mesmas if l["veredito"] != "reserva" and not l.get("por")]
+    valem = _que_entram(podem)
     dentro, ha_tres_novos = {l["id"] for l in valem}, sum(l["usa"] and not l["antigo"] for l in valem) >= MINIMO      # é o que a frase do motivo diz
-    sobram = [{**l, "usa": False, "motivo": "A compra tem mais de um ano, e já há três preços do último ano." if l["antigo"] and ha_tres_novos else "Já há preços bastantes do mesmo produto."}
-              for l in mesmas if l["id"] not in dentro]
-    return [*valem, *sobram, *sorted(fora, key=lambda l: -l["nota"])[:MOSTRA_OUTROS]]
+
+    def motivo(l: dict) -> str:
+        if l.get("por"):
+            return f"A compra é por {l['por']}, e o pedido não diz a medida."
+        return "A compra tem mais de um ano, e já há três preços do último ano." if l["antigo"] and ha_tres_novos else "Já há preços bastantes do mesmo produto."
+    sobram = [{**l, "usa": False, "motivo": motivo(l)} for l in mesmas if l["id"] not in dentro]
+    return [*valem, *sobram, *sorted(fora, key=lambda l: (-l["nota"], -l["id"]))[:MOSTRA_OUTROS]]
 
 
-def achar(con: Any, texto: str, quer: str | None, hoje: dt.date, quantidade: float | None = None) -> list[dict]:
-    """Os preços de um item, já separados. Procura no último ano, e só vai às compras antigas quando não há três preços que valem."""
+def espalhou(precos: Sequence[Mapping[str, Any]]) -> dict[str, float] | None:
+    """O menor e o maior preço do mesmo item, quando são tão diferentes que o valor do meio é incerto. None quando não são. Conta também o preço que o descarte tirou, porque é ele que denuncia dois
+    produtos no mesmo texto. Com cinco preços ou mais, um só em cada ponta não basta."""
+    todos = sorted(p["vale"] for p in precos if p["usa"] or p.get("extremo"))
+    ponta = 1 if len(todos) >= 5 else 0
+    return {"menor": todos[0], "maior": todos[-1]} if len(todos) >= 2 and todos[-1 - ponta] > ESPALHADO * todos[ponta] else None
+
+
+def pergunta_a_medida(precos: Sequence[Mapping[str, Any]], quantidade: float | None) -> bool:
+    """O pedido não diz por qual medida o preço é pago, e isso decide o valor: faltam três compras na unidade dele, ou ele é contado aos milhares e a maioria das compras é paga por uma medida."""
+    por, valem = sum(bool(p.get("por")) for p in precos if p["veredito"] != "reserva"), [p for p in precos if p["usa"]]
+    return por > 0 and (len(valem) < MINIMO or ((quantidade or 0) >= MIL and por >= sum(_contada(p) for p in valem)))
+
+
+def _contada(preco: Mapping[str, Any]) -> bool:
+    """A compra de muitas unidades. A de uma, de um serviço, é o contrato inteiro, e o preço dela vezes 22.500 lavagens passaria de bilhões."""
+    return (preco.get("quantidade") or 0) >= COMPRA_CONTADA
+
+
+def _juntar_as_parecidas(grupos: Mapping[str, list[dict]]) -> dict[str, list[dict]]:
+    """Dois tipos de preço parecido viram um, com os dois nomes: escolher entre eles não mudaria o valor."""
+    juntos: list[tuple[list[str], list[dict]]] = []
+    for nome, dela in sorted(grupos.items(), key=lambda g: (statistics.median(p["vale"] for p in g[1]), g[0])):
+        if juntos and statistics.median(p["vale"] for p in dela) < SEPARA * statistics.median(p["vale"] for p in juntos[-1][1]):
+            juntos[-1][0].append(nome)
+            juntos[-1][1].extend(dela)
+        else:
+            juntos.append(([nome], list(dela)))
+    return {" ou ".join(nomes): dela for nomes, dela in juntos}
+
+
+def dar_faixas(precos: Sequence[dict], de_cada: Mapping[Any, str], quantidade: float | None = None, por_medida: bool = False) -> list[dict]:
+    """Os preços com a `faixa` de cada um, e a conta já feita com a sugerida. A faixa é o tipo que o modelo deu ou, com `por_medida`, a medida da compra. Sem dois preços diferentes de verdade não há o que
+    escolher, e eles voltam como vieram. A sugerida é a da maioria das compras e, no empate, a das mais parecidas com o pedido. O pedido de poucas unidades fica com as compras na unidade dele, quando há."""
+    servem = [p for p in precos if p.get("vale") is not None and p["veredito"] != "reserva"]
+    grupos: dict[str, list[dict]] = {}
+    for p in servem:
+        if por_medida and (quantidade or 0) >= MIL and not p.get("por") and not _contada(p):
+            continue
+        if nome := (f"por {p.get('por') or 'unidade'}" if por_medida else de_cada.get(p["id"])):
+            grupos.setdefault(nome, []).append(p)
+    if not por_medida:
+        grupos = _juntar_as_parecidas(grupos)
+        if len(grupos) < 2:
+            return list(precos)
+    na_unidade_dele = por_medida and (quantidade or 0) < MIL and "por unidade" in grupos
+    sugerida = "por unidade" if na_unidade_dele else max(grupos, key=lambda n: (len(grupos[n]), sum(p["nota"] for p in grupos[n]), n))
+    faixa = {p["id"]: nome for nome, dela in grupos.items() for p in dela}
+    return da_faixa([{**p, "faixa": faixa.get(p["id"]), "sugerida": faixa.get(p["id"]) == sugerida} for p in precos], sugerida)
+
+
+def da_faixa(precos: Sequence[dict], faixa: str) -> list[dict]:
+    """Os preços com a conta refeita só com os da faixa, na mesma ordem e com o mesmo descarte dos extremos. Os das outras ficam na lista, com o motivo."""
+    feitos = {p["id"]: p for p in _que_entram([p for p in precos if p.get("faixa") == faixa and p.get("vale") is not None])}
+    return [feitos.get(p["id"]) or ({**p, "usa": False, "extremo": False, "motivo": f"É de outro tipo: o valor deste item usa {faixa}."} if p.get("faixa") not in (None, faixa) or p["usa"] else p)
+            for p in precos]
+
+
+def achar(con: Any, texto: str, quer: str | None, hoje: dt.date, quantidade: float | None = None, reler: Callable[[Sequence[dict]], list[dict]] = list) -> list[dict]:
+    """Os preços de um item, já separados. Procura no último ano, e só vai às compras antigas quando não há três preços que valem. `reler` acerta a leitura do preço de cada compra antes da conta."""
     pesos = palavras(con, texto)
     um_ano, quer = hoje - dt.timedelta(days=365), unidade(quer)
     linhas = candidatos(con, pesos, um_ano, hoje, texto)
-    escolhidos = escolher(list(linhas.values()), hoje, quer, quantidade)
+    escolhidos = escolher(reler(list(linhas.values())), hoje, quer, quantidade)
     if sum(l["usa"] for l in escolhidos) < MINIMO:
         linhas |= candidatos(con, pesos, _de_antes(hoje), um_ano, texto)
-        escolhidos = escolher(list(linhas.values()), hoje, quer, quantidade)
+        escolhidos = escolher(reler(list(linhas.values())), hoje, quer, quantidade)
     return escolhidos

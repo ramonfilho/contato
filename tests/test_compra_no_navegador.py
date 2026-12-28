@@ -43,6 +43,13 @@ CORTES = """() => {
 }"""
 
 
+def clica_e_espera(pg, botao, feito):
+    """Clica e espera a página que diz o que foi feito. A espera começa antes do clique, porque a página apaga o "feito=" do endereço assim que abre: num computador ocupado, ela já tinha apagado quando a
+    espera começava, e o teste caía por prazo (os 16 itens, no Chrome do GitHub, em 27/12/2026)."""
+    with pg.expect_navigation(url=re.compile(f"feito={feito}")):
+        botao.click()
+
+
 class Pessoa:
     """Uma pessoa com a sessão dela. Toda página que ela abre passa pela conferência."""
 
@@ -51,7 +58,8 @@ class Pessoa:
         self.ctx = navegador.new_context(viewport={"width": largura, "height": 800})
         self.pg = self.ctx.new_page()
         self.pg.set_default_timeout(12_000)
-        self.pg.on("pageerror", lambda e: defeitos.append(f"{quem}: erro de script: {e}"))
+        # a troca de página com movimento que a página seguinte corta não é defeito: o motor do Chrome avisa, e nada se perde (tests/test_espera_no_navegador.py)
+        self.pg.on("pageerror", lambda e: defeitos.append(f"{quem}: erro de script: {e}") if "Transition was skipped" not in str(e) else None)
         # a foto do Playwright põe uma folha de estilo na página, e a política do site a recusa: esse aviso só existe quando há foto
         da_foto = lambda m: bool(os.environ.get("CONTATO_FOTOS")) and "apply a stylesheet" in m.text  # noqa: E731
         self.pg.on("console", lambda m: defeitos.append(f"{quem}: console: {m.text[:160]}") if m.type == "error" and not da_foto(m) else None)
@@ -209,8 +217,7 @@ def _escreve(p, botao):
 def _corrige(p, ordem, texto):
     p.pg.click(f"#parte-{ordem} [data-abre]")
     p.pg.fill(f"#texto-{ordem}", texto)
-    p.pg.click(f"#corrigir-{ordem} button[type=submit]")
-    p.pg.wait_for_url(re.compile("feito=|/documento"))
+    clica_e_espera(p.pg, p.pg.locator(f"#corrigir-{ordem} button[type=submit]"), "|/documento")
     p.pg.locator(f"#parte-{ordem}", has_text=texto[:30]).wait_for()
 
 
@@ -258,7 +265,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     # o estudo técnico: escreve, corrige, escreve uma parte de novo, envia, volta com o motivo e é aprovado
     _escreve(dela, "Escrever o estudo técnico")
     _corrige(dela, 4, "A despesa corre por conta da dotação 10.302.0001.")
-    dela.pg.click("#parte-2 .ferramentas button")
+    clica_e_espera(dela.pg, dela.pg.locator("#parte-2 .ferramentas button"), "|/documento")      # a página de antes também diz "Escrito em"
     dela.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
     if "dotação 10.302.0001" not in dela.pg.inner_text("#parte-4"):
         defeitos.append("escrever a parte 2 de novo apagou a correção da parte 4")

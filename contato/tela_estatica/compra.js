@@ -179,40 +179,48 @@
     if ($('#lista-dos-precos') && /[?&]procura=1/.test(location.search)) leva(e.target, 'procura');
   }, true);
   // os preços: cada chamada confere os itens que cabem em 20 segundos, e a seguinte continua de onde ela parou. A chamada que cai é feita de novo, e quem espera não faz nada.
-  function preparaOsPrecos(url, diz, fim) {
+  // Com para() valendo, a chamada seguinte não sai
+  function preparaOsPrecos(url, diz, fim, para) {
     var prontos = 0, paradas = 0, quedas = 0;
     (function pede() {
+      if (para && para()) { fim(false, prontos); return; }
       fetch(url, { credentials: 'same-origin', keepalive: true }).then(function (r) {
         if (!r.ok || r.redirected) throw new Error('sem resposta');
         return r.json();
       }).then(function (d) {
         prontos += d.prontos;
+        if (d.esperando && !d.prontos) { setTimeout(pede, 2000); return; }      // outra página está conferindo estes itens: esta espera, e o modelo não é pago de novo
         paradas = d.prontos ? 0 : paradas + 1;
-        if (!d.faltam || paradas > 1) { fim(!d.faltam); return; }
+        if (!d.faltam || paradas > 1) { fim(!d.faltam, prontos); return; }
         diz(prontos);
         setTimeout(pede, paradas ? 1000 : 0);      // o modelo fora do ar: mais uma chamada, e a página abre com a pesquisa do próprio banco
       }).catch(function () {
         quedas += 1;
-        if (quedas > 2) { fim(false); return; }
+        if (quedas > 2) { fim(false, prontos); return; }
         diz(0);
         setTimeout(pede, 3000);
       });
     })();
   }
   // a lista abre inteira na hora, e a linha de cada item recebe o preço dele quando fica pronto. A página não abre de novo: quem já está num item, ou escrevendo, continua onde estava
-  var procura = $('[data-prepara]'), adianta = $('[data-adianta-os-precos]'), pedida = 0, proxima = 0, partes = {};
+  var procura = $('[data-prepara]'), adianta = $('[data-adianta-os-precos]'), lugar = procura || $('[data-completa]'), pedida = 0, proxima = 0, partes = {};
   function chegou(lugar) { lugar.dispatchEvent(new CustomEvent('ui:chegou', { bubbles: true })); }
   function poeOPreco(html) {
     var molde = document.createElement('template');
     molde.innerHTML = html;
     var novo = molde.content.firstElementChild, item = document.getElementById(novo.id), celulas = todos('.celula', item);
-    if (!item.hasAttribute('data-procurando')) return;
+    // o provisório que ainda não se completou fica como está
+    if (!item.hasAttribute('data-procurando') && (!item.hasAttribute('data-provisorio') || novo.hasAttribute('data-provisorio'))) return;
     todos('.celula', novo).forEach(function (celula, i) { celulas[i].innerHTML = celula.innerHTML; });      // a linha é a mesma: o foco e o clique que já começou nela continuam valendo
     item.removeAttribute('data-procurando');
-    item.toggleAttribute('data-atencao', novo.hasAttribute('data-atencao'));
+    ['data-atencao', 'data-provisorio'].forEach(function (nome) { item.toggleAttribute(nome, novo.hasAttribute(nome)); });
+    if (escreve(item)) return;      // ela está escrevendo dentro dele: o preço da linha troca, e o que há dentro fica até ela gravar
     if (item.open) { trocaODentro(item, novo.lastElementChild); return; }
     item.lastElementChild.replaceWith(novo.lastElementChild);
     chegou(item.lastElementChild);
+  }
+  function escreve(lugar) {
+    return todos('textarea, input:not([type=hidden])', lugar).some(function (c) { return c.type === 'file' ? c.files.length > 0 : c.value !== c.defaultValue; });
   }
   // o item que ela abriu antes da hora guarda a frase da espera até o que há dentro chegar, e aí troca de uma vez só
   function trocaODentro(item, lugar) {
@@ -262,8 +270,8 @@
     return true;
   }
   function trazOsPrecos(fim) {
-    var esperam = todos('.item-preco[data-procurando]').map(function (i) { return i.id.slice(5); }).join('-'), vez = ++pedida;
-    var url = procura.getAttribute('data-chegaram') + '&esperam=' + esperam + (fim ? '&procura=1' : ''), conta = $('[data-muda=conta]');
+    var esperam = todos('.item-preco[data-procurando], .item-preco[data-provisorio]').map(function (i) { return i.id.slice(5); }).join('-'), vez = ++pedida;
+    var url = lugar.getAttribute('data-chegaram') + '&esperam=' + esperam + (fim ? '&procura=1' : ''), conta = $('[data-muda=conta]');
     clearTimeout(proxima);
     fetch(url, { credentials: 'same-origin' }).then(function (r) {
       if (r.redirected && conta) { window.UI.carrega(conta, url); return null; }      // a sessão venceu: o aviso é o de toda página
@@ -272,7 +280,7 @@
     }).then(function (d) {
       if (!d || vez !== pedida) return;
       var usa = semSairDoLugar(function () { d.itens.forEach(poeOPreco); Object.keys(d.partes).forEach(function (nome) { trocaAParte(nome, d.partes[nome]); }); });
-      if (d.faltam) proxima = setTimeout(trazOsPrecos, 2000);
+      if (d.faltam) proxima = setTimeout(function () { trazOsPrecos(fim); }, fim ? 0 : 2000);
       else if (d.abre && !usa && !$('.item-preco[open]')) document.getElementById('item-' + d.abre).open = true;      // quem só esperou vê a página como ela abre pronta, no primeiro item que falta resolver
     }).catch(function () {
       if (vez !== pedida) return;
@@ -280,17 +288,34 @@
       proxima = setTimeout(function () { trazOsPrecos(fim); }, 3000);
     });
   }
+  // o modelo caiu e há preço provisório na lista: a página tenta de novo mais tarde, e troca o preço quando ele se completa. Com a página escondida, ou a pessoa escrevendo num desses
+  // itens, ela espera a próxima vez. Quem começa a escrever no meio de uma tentativa para a tentativa ali
+  function escreveNumProvisorio() { return todos('.item-preco[data-provisorio]').some(escreve); }
+  function completaDepois(espera) {
+    if (!lugar) return;
+    setTimeout(function () {
+      if (!$('.item-preco[data-provisorio]')) return;
+      if (document.hidden || escreveNumProvisorio()) { completaDepois(espera); return; }
+      preparaOsPrecos(lugar.getAttribute('data-prepara') || lugar.getAttribute('data-completa'), function () {}, function (tudo, prontos) {
+        if (tudo || prontos) trazOsPrecos(true);
+        if (!tudo) completaDepois(escreveNumProvisorio() ? espera : Math.min(espera * 2, 600000));
+      }, escreveNumProvisorio);
+    }, espera);
+  }
   function demora() { var conta = $('[data-muda=conta]'); if (conta) conta.textContent = conta.getAttribute('data-demora'); }
   if (procura) {
-    proxima = setTimeout(trazOsPrecos, 2000);
+    proxima = setTimeout(function () { trazOsPrecos(); }, 2000);
     preparaOsPrecos(procura.getAttribute('data-prepara'), function (prontos) { if (prontos) trazOsPrecos(); else demora(); }, function (tudo) {
       if (!tudo) {
         var aqui = new URL(location.href);
         aqui.searchParams.set('procura', '1');
         history.replaceState(history.state, '', aqui);
+        completaDepois(Number(lugar.getAttribute('data-completa-em')));
       }
       trazOsPrecos(true);
     });
+  } else if (lugar) {
+    completaDepois(Number(lugar.getAttribute('data-completa-em')));
   } else if (adianta) {
     // a compra aberta já deixa os preços prontos, sem espera nem aviso. Depois de prontos, esta aba não pergunta de novo
     var endereco = adianta.getAttribute('data-adianta-os-precos'), jaFoi = false;

@@ -1,6 +1,8 @@
 """A conta do decreto 826/2023 no caminho que a conferência do modelo usa, a leitura do Tribunal e quem lê os preços: cada teste cai se a regra dele sair do lugar."""
 from __future__ import annotations
 
+import pytest
+
 import datetime as dt
 
 import psycopg
@@ -11,6 +13,7 @@ from contato import juiz_da_base_de_leitura as juiz
 from tests.test_compra_em_andamento import andar, ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import abrir, carregar, preco
 from tests.test_preparo_dos_precos import modelo, no_banco
+from tests.test_preparo_dos_precos import _a_resposta_curta_do_teste  # noqa: F401
 
 HOJE = dt.date(2026, 12, 27)
 
@@ -197,6 +200,7 @@ def test_a_justificativa_cita_a_fonte_de_cada_preco_usado(banco, quem, achados, 
     pesquisa["itens"][0]["consultadas"] = []
     quadros = {q[0]: q for q in tabela_dos_precos.documento(aberta, pesquisa, "Ana", "Prefeitura de Contagem")["quadros"]}
     assert [l[-1] for l in quadros["Justificativas"][3]] == [escrita]        # e daqui a planilha e o texto de colar
+    assert "provisorio" not in item and not any("rovisório" in f for f in quadros["Objeto e valor estimado"][1])      # a pesquisa sem a marca do provisório abre, e sem o aviso
 
 
 def direto_no_banco(banco, quem, de, compra, item):  # noqa: F811

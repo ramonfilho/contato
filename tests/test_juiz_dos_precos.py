@@ -5,6 +5,7 @@ import pytest
 
 from contato import juiz_da_base_de_leitura as juiz
 from contato import juiz_dos_precos as precos
+from tests.test_preparo_dos_precos import _a_resposta_curta_do_teste  # noqa: F401
 
 CAIXA = {"texto": "PAPEL A4 75 G CAIXA COM 5 000 FOLHAS", "unidade": "CAIXA", "quantidade": 250}
 
@@ -44,13 +45,20 @@ def test_a_conta_da_outra_unidade_e_do_programa_e_os_tamanhos_precisam_estar_esc
 
 
 @pytest.mark.parametrize(("dito", "item", "da_compra", "cabem"), [
-    ("item 1 mês, compra 12 meses", {"texto": "locação de impressora", "unidade": "mês", "quantidade": 12}, compra(1, "LOCACAO DE IMPRESSORA PELO ANO"), 12.0),
+    ("item 1 mês, compra 12 meses", {"texto": "locação de impressora", "unidade": "mês", "quantidade": 12}, compra(1, "LOCACAO DE IMPRESSORA", "ANO"), 12.0),
     ("item 1 folha, compra 500 folhas", {"texto": "papel A4", "unidade": "folha", "quantidade": 10}, compra(1, "PAPEL A4 RESMA 500 FOLHAS"), 500.0),
     ("item 1 quilo, compra 0,5 quilo", {"texto": "café em pó", "unidade": "kg", "quantidade": 10}, compra(1, "CAFE PACOTE DE 0,5 KG"), 0.5),
 ])
 def test_a_conversao_de_medida_conhecida(dito, item, da_compra, cabem):
     (r,) = precos.ler_resposta(f"1: {dito} = OUTRA UNIDADE", item, [da_compra])
     assert (r["veredito"], r["cabem"]) == ("outra_unidade", cabem)
+
+
+def test_o_ano_escrito_no_texto_nao_vira_conta_quando_a_unidade_da_compra_e_unidade():
+    """Pode ser o preço de um mês num contrato de um ano. A conta só sai da tabela das unidades, e nunca do que o modelo leu (contato/trava_das_unidades.py)."""
+    item = {"texto": "locação de impressora", "unidade": "mês", "quantidade": 12}
+    (r,) = precos.ler_resposta("1: item 1 mês, compra 12 meses = OUTRA UNIDADE", item, [compra(1, "LOCACAO DE IMPRESSORA PELO ANO")])
+    assert r["veredito"] == "outro" and "não diz a conta" in r["porque"]
 
 
 def test_o_modelo_nao_ve_o_preco_de_nenhuma_compra():
@@ -61,7 +69,7 @@ def test_o_modelo_nao_ve_o_preco_de_nenhuma_compra():
 
 def test_as_compras_vao_em_blocos_e_cada_resposta_fica_na_compra_certa():
     chamada, pedidos = falso("\n".join(f"{k}: {'nada = MESMO' if k == 3 else 'outra medida = OUTRO'}" for k in range(1, 21)))
-    r = precos.conferir(CAIXA, [compra(n, "PAPEL A4") for n in range(100, 145)], "chave", chamada)
+    r = precos.conferir(CAIXA, [compra(n, "PAPEL A4", "CAIXA") for n in range(100, 145)], "chave", chamada)
     assert len(pedidos) == 3 and [x["id"] for x in r["respostas"]] == list(range(100, 145))
     assert [x["id"] for x in r["respostas"] if x["veredito"] == "mesmo"] == [102, 122, 142]
     assert 0 < r["custo_usd"] < 0.01
@@ -69,9 +77,9 @@ def test_as_compras_vao_em_blocos_e_cada_resposta_fica_na_compra_certa():
 
 def test_o_bloco_que_falha_e_pedido_de_novo_e_a_segunda_falha_para_tudo():
     chamada, pedidos = falso(juiz.ErroDoJuiz("HTTP 529"), "1: nada = MESMO")
-    assert precos.conferir(CAIXA, [compra(1, "PAPEL A4")], "chave", chamada)["respostas"][0]["veredito"] == "mesmo" and len(pedidos) == 2
+    assert precos.conferir(CAIXA, [compra(1, "PAPEL A4", "CAIXA")], "chave", chamada)["respostas"][0]["veredito"] == "mesmo" and len(pedidos) == 2
     with pytest.raises(juiz.ErroDoJuiz):
-        precos.conferir(CAIXA, [compra(1, "PAPEL A4")], "chave", falso(juiz.ErroDoJuiz("HTTP 529"))[0])
+        precos.conferir(CAIXA, [compra(1, "PAPEL A4", "CAIXA")], "chave", falso(juiz.ErroDoJuiz("HTTP 529"))[0])
 
 
 def test_o_servico_de_um_contrato_so_sai_pela_maioria_de_tres():
@@ -89,7 +97,7 @@ def test_com_uma_resposta_so_de_tres_o_tipo_do_item_nao_e_decidido():
 
 def test_a_compra_que_o_modelo_pulou_e_perguntada_de_novo_sozinha():
     chamada, pedidos = falso("1: nada = MESMO\n3: 18.000 BTUs = OUTRO", "1: nada = MESMO")
-    r = precos.conferir(CAIXA, [compra(k, f"PAPEL {k}") for k in (1, 2, 3)], "chave", chamada)["respostas"]
+    r = precos.conferir(CAIXA, [compra(k, f"PAPEL {k}", "CAIXA") for k in (1, 2, 3)], "chave", chamada)["respostas"]
     assert [x["veredito"] for x in r] == ["mesmo", "mesmo", "outro"] and [x["id"] for x in r] == [1, 2, 3]
     assert len(pedidos) == 2 and "PAPEL 2" in pedidos[1]["messages"][0]["content"] and "PAPEL 1" not in pedidos[1]["messages"][0]["content"]
     # pulada nas duas vezes, ela não entra
@@ -104,12 +112,35 @@ def test_a_primeira_vez_nao_pensa_e_a_segunda_pensa_em_blocos_menores():
     assert precos.MAX_TOKENS_PENSANDO * 3 * 0.5 / 1e6 < 0.0061          # três blocos no teto da resposta ainda cabem no centavo do item
 
 
-def test_a_segunda_vez_pensa_so_sobre_o_que_foi_recusado_e_nao_tira_o_que_foi_aceito():
-    compras = [compra(k, f"PAPEL {k}") for k in range(1, 4)]
+def test_a_segunda_leitura_pensa_sobre_as_aceitas_e_so_com_menos_de_tres_volta_as_recusadas():
+    compras = [compra(k, f"PAPEL {k}", "CAIXA") for k in range(1, 6)]
+    primeira = precos.conferir(CAIXA, compras, "chave", falso("1: nada = MESMO\n2: nada = MESMO\n3: nada = MESMO\n4: tripé = OUTRO\n5: A3 = OUTRO")[0])
+    chamada, pedidos = falso("1: nada = MESMO\n2: item A4, compra A3 = OUTRO\n3: nada = MESMO", "1: nada = MESMO\n2: A3 = OUTRO")
+    r = precos.reconferir(CAIXA, compras, primeira, "chave", chamada, tempo=15)
+    # a compra 2 caiu na segunda leitura, sobraram duas, e as recusadas foram lidas de novo: a 4 voltou
+    assert [x["veredito"] for x in r["respostas"]] == ["mesmo", "outro", "mesmo", "mesmo", "outro"] and r["respostas"][1]["porque"] == "item A4, compra A3" and r["custo_usd"] > primeira["custo_usd"]
+    perguntas = [p["messages"][0]["content"] for p in pedidos]
+    assert len(pedidos) == 2 and "PAPEL 3" in perguntas[0] and "PAPEL 4" not in perguntas[0] and "PAPEL 4" in perguntas[1] and "PAPEL 1" not in perguntas[1]
+    assert all(p["thinking"] == {"type": "adaptive"} and p["output_config"] == {"effort": "low"} for p in pedidos) and r["pensadas"] == {1, 2, 3, 4, 5}
+    # com três que passam, as recusadas não são lidas, e a leitura que já foi paga não se paga de novo
+    chamada, pedidos = falso("1: nada = MESMO")
+    r = precos.reconferir(CAIXA, compras, primeira, "chave", chamada, ja={x["id"]: x for x in primeira["respostas"][:2]})
+    assert len(pedidos) == 1 and "PAPEL 3" in pedidos[0]["messages"][0]["content"] and "PAPEL 1" not in pedidos[0]["messages"][0]["content"] and r["pensadas"] == {1, 2, 3}
+
+
+def test_a_segunda_leitura_que_nao_acaba_deixa_a_primeira_e_diz_que_falhou():
+    compras = [compra(k, f"PAPEL {k}", "CAIXA") for k in range(1, 4)]
     primeira = precos.conferir(CAIXA, compras, "chave", falso("1: nada = MESMO\n2: tripé = OUTRO\n3: A3 = OUTRO")[0])
-    chamada, pedidos = falso("1: nada = MESMO\n2: item A4, compra A3 = OUTRO")
-    r = precos.pensar_de_novo(CAIXA, compras, primeira, "chave", chamada, tempo=15)
-    assert [x["veredito"] for x in r["respostas"]] == ["mesmo", "mesmo", "outro"] and r["respostas"][2]["porque"] == "item A4, compra A3" and r["custo_usd"] > primeira["custo_usd"]
-    assert len(pedidos) == 1 and pedidos[0]["thinking"] == {"type": "adaptive"} and pedidos[0]["output_config"] == {"effort": "low"} and "PAPEL 1" not in pedidos[0]["messages"][0]["content"]
-    # o modelo caiu na segunda vez: fica a primeira
-    assert precos.pensar_de_novo(CAIXA, compras, primeira, "chave", falso(juiz.ErroDoJuiz("HTTP 529"))[0]) == primeira
+    volta = precos.reconferir(CAIXA, compras, primeira, "chave", falso(juiz.ErroDoJuiz("HTTP 529"))[0])
+    assert volta == {**primeira, "falhou": True, "pensadas": set()}
+    # e a leitura que não cabe no tempo desta chamada nem começa
+    chamada, pedidos = falso("1: nada = MESMO")
+    assert precos.reconferir(CAIXA, compras, primeira, "chave", chamada, tempo=1)["falhou"] and not pedidos
+
+
+def test_a_aceita_que_nao_cabe_na_segunda_leitura_fica_de_reserva_e_nao_da_o_valor():
+    compras = [compra(k, f"PAPEL {k}", "CAIXA") for k in range(1, precos.BLOCO + 3)]
+    todas = "\n".join(f"{k}: nada = MESMO" for k in range(1, precos.BLOCO + 1))
+    primeira = precos.conferir(CAIXA, compras, "chave", falso(todas)[0])
+    r = precos.reconferir(CAIXA, compras, primeira, "chave", falso(todas)[0])
+    assert [x["veredito"] for x in r["respostas"][-3:]] == ["mesmo", "reserva", "reserva"] and len(r["pensadas"]) == precos.BLOCO

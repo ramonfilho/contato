@@ -121,17 +121,16 @@ def test_a_segunda_vez_que_nao_melhora_deixa_a_primeira_e_o_item_sai_da_lista(qu
     assert vezes == ["disabled", "adaptive"] and certo("precos.a_preparar", usuario_id=quem["saude"], processo_id=compra)["itens"] == []
 
 
-def test_sem_tempo_para_pensar_o_item_volta_na_chamada_seguinte_e_a_pagina_ja_mostra_o_que_ha(quem, compra, monkeypatch):  # noqa: F811
+def test_sem_tempo_para_a_segunda_leitura_o_item_volta_na_chamada_seguinte_e_a_pagina_ja_mostra_o_provisorio(quem, compra, monkeypatch):  # noqa: F811
+    vezes = []
     monkeypatch.setattr(preparo_dos_precos, "PENSAR_PRECISA_DE_S", 99.0)
-    r = preparar(quem, compra, modelo(outro=("INFANTIL", "COM 2", "500", "520", "540")))
-    assert r["prontos"] == 1            # três preços iguais bastam, e nada fica para depois
-    outra = abrir(quem)
-    r = preparar(quem, outra, modelo(outro=("CADEIRA",), pensando_aceita=True))
-    assert (r["prontos"], r["faltam"]) == (0, 1)
-    (item,) = certo("precos.ler", usuario_id=quem["saude"], processo_id=outra)["itens"]
-    assert item["falta"] == "sem_preco" and item["conferido"] is False and len(item["precos"]) == 5
+    r = preparar(quem, compra, modelo(vezes=vezes))
+    (item,) = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"]
+    assert (r["prontos"], r["faltam"]) == (0, 1) and vezes == ["disabled"] and item["conferido"] is False and item["valem"] >= 3 and item["incerto"] is None
+    # a chamada seguinte só paga a segunda leitura
     monkeypatch.setattr(preparo_dos_precos, "PENSAR_PRECISA_DE_S", 12.0)
-    assert preparar(quem, outra, modelo(outro=("CADEIRA",), pensando_aceita=True))["prontos"] == 1
+    assert preparar(quem, compra, modelo(vezes=vezes))["prontos"] == 1 and vezes == ["disabled", "adaptive"]
+    assert certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]["conferido"] is True
 
 
 def test_o_item_que_muda_e_o_unico_refeito(banco, quem, compra):  # noqa: F811
@@ -145,3 +144,18 @@ def test_o_item_que_muda_e_o_unico_refeito(banco, quem, compra):  # noqa: F811
     banco.execute("UPDATE item_do_pedido SET quantidade = quantidade + 1 WHERE id = %s", (item["item_id"],))
     banco.commit()
     assert [i["item_id"] for i in certo("precos.a_preparar", usuario_id=quem["saude"], processo_id=compra)["itens"]] == [item["item_id"]]
+
+
+@pytest.fixture(autouse=True)
+def _a_resposta_curta_do_teste(monkeypatch):
+    """Os testes escrevem a resposta do modelo no jeito curto ("1: 18.000 BTUs = OUTRO"), e aqui ela vira as quatro partes que o juiz lê."""
+    import re
+
+    from contato import juiz_dos_precos as juiz_real
+    ler = juiz_real.ler_resposta
+
+    def linha(m):
+        dito, tipo = m[2], m[3]
+        contraria = (dito if dito != "nada" else "outra coisa") if tipo == "OUTRO" else "nada"
+        return f"{m[1]}: CONTRARIA {contraria} | FALTA nada | A MAIS nada | UNIDADE {dito if tipo == 'OUTRA UNIDADE' else 'igual'}"
+    monkeypatch.setattr(juiz_real, "ler_resposta", lambda r, i, c: ler(re.sub(r"(?m)^(\d+): (.*) = (MESMO|OUTRA UNIDADE|OUTRO)$", linha, r), i, c))

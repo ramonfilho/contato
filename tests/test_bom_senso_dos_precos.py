@@ -1,0 +1,144 @@
+"""A trava de bom senso dos preços: a leitura certa de cada compra, e o valor absurdo que não vira preço. Os casos são da base de 27/12/2026, com o número que saiu errado."""
+from __future__ import annotations
+
+import datetime as dt
+
+import pytest
+
+from contato import bom_senso_dos_precos as bom
+from contato import busca_de_precos as busca
+from contato import juiz_dos_precos as juiz
+
+HOJE = dt.date(2026, 12, 27)
+RACAO = {"texto": "ração seca para cães adultos, proteína bruta mínima de 21%", "unidade": "quilo", "quantidade": 3000.0}
+SACO = "RACAO SECA PARA CAES ADULTOS 20KG, EMBALAGEM COM 20 KG, SODIO NO MINIMO 2.000MG/KG, OMEGA 6 NO MINIMO 15G/KG"
+LAVAGEM = {"texto": "prestação de serviços de lavanderia hospitalar", "unidade": "serviço", "quantidade": 22500.0}
+
+
+def compra(n, preco, descricao, unidade="UNIDADE", quantidade=500.0, veredito="mesmo", cabem=None, orgao=None, nota=0.9):
+    return {"id": n, "preco": preco, "descricao": descricao, "unidade": unidade, "quantidade": quantidade, "veredito": veredito, "cabem": cabem, "por": None, "porque": "", "falta": "", "a_mais": "",
+            "orgao_id": orgao or n, "empresa_id": n, "compra": f"contrato {n}", "dia": HOJE - dt.timedelta(days=30 + n), "nota": nota}
+
+
+def valor(item, linhas, daqui=frozenset()):
+    """O caminho da pesquisa: a referência, a releitura, a conta e a trava. Volta o preço do meio, o motivo de ficar a cotar e as compras."""
+    ref = bom.referencia(item, linhas, daqui)
+    precos = [{**p, "referencia": ref} for p in busca.escolher_conferidos(bom.reler(item, linhas, ref), HOJE, item["quantidade"])]
+    return busca.meio([p["vale"] for p in precos if p["usa"]]), bom.a_cotar(precos), precos
+
+
+def test_o_preco_do_saco_escrito_como_preco_do_quilo_vira_o_do_quilo():
+    por_quilo = [compra(n, p, "RACAO SECA PARA CAES ADULTOS", "QUILOGRAMA") for n, p in ((1, 5.6), (2, 6.0), (3, 6.4))]
+    meio, a_cotar, precos = valor(RACAO, [compra(9, 116.08, SACO, "KG"), *por_quilo])
+    saco = next(p for p in precos if p["id"] == 9)
+    assert (saco["cabem"], saco["vale"], saco["usa"]) == (20.0, 5.8, True) and saco["porque"] == "o preço é o da embalagem inteira, que tem 20 quilos"
+    assert meio == pytest.approx(5.9) and a_cotar == ""
+
+
+def test_o_quilo_que_diz_o_saco_e_ja_tem_o_preco_do_quilo_fica_como_esta():
+    por_quilo = [compra(n, p, "RACAO SECA PARA CAES ADULTOS", "QUILOGRAMA") for n, p in ((1, 5.6), (2, 6.0), (3, 6.4))]
+    saco = next(p for p in valor(RACAO, [compra(9, 4.09, "RACAO PARA CAES ADULTOS EM SACOS DE 20KG", "KG"), *por_quilo])[2] if p["id"] == 9)
+    assert (saco["cabem"], saco["vale"], saco["usa"]) == (None, 4.09, True)
+
+
+def test_sem_com_o_que_conferir_o_preco_de_duas_leituras_nao_entra_na_conta():
+    meio, _, precos = valor(RACAO, [compra(1, 116.08, SACO, "KG"), compra(2, 4.09, "RACAO PARA CAES ADULTOS EM SACOS DE 20KG", "KG")])
+    assert meio is None and {p["motivo"] for p in precos} == {bom.DA_EMBALAGEM}
+
+
+def test_o_preco_do_contrato_inteiro_nao_vira_o_de_uma_lavagem():
+    inteiros = [compra(n, p, "PRESTACAO DE SERVICOS DE LAVANDERIA HOSPITALAR", quantidade=q) for n, p, q in ((1, 448145.07, 1.0), (2, 745175.0, 24.0), (3, 57000.0, 12.0), (7, 81000.0, 30.0))]
+    meio, a_cotar, precos = valor(LAVAGEM, inteiros)
+    assert meio is None and a_cotar == bom.SO_CONTRATOS and {p["motivo"] for p in precos} == {bom.DO_CONTRATO}
+    # quando há compra contada, ela dá o preço, e a do contrato inteiro continua fora
+    contadas = [compra(n, p, "PRESTACAO DE SERVICOS DE LAVANDERIA HOSPITALAR", quantidade=9000.0) for n, p in ((4, 21.0), (5, 24.0), (6, 28.0))]
+    assert valor(LAVAGEM, [*inteiros, *contadas])[0] == pytest.approx(24.0)
+
+
+def test_a_compra_de_uma_unidade_so_vale_quando_combina_com_as_outras():
+    pneu = {"texto": "pneu 175/70 R13", "unidade": "unidade", "quantidade": 80.0}
+    outras = [compra(n, p, "PNEU 175/70 R13", quantidade=40.0) for n, p in ((1, 210.0), (2, 230.0), (3, 250.0))]
+    usadas = {p["id"]: p["usa"] for p in valor(pneu, [*outras, compra(4, 240.0, "PNEU 175/70 R13", quantidade=1.0), compra(5, 19200.0, "PNEU 175/70 R13", quantidade=1.0)])[2]}
+    assert usadas == {1: True, 2: True, 3: True, 4: True, 5: False}
+
+
+def test_a_caixa_com_doze_e_a_unidade_do_item_quando_os_outros_pagaram_pela_caixa():
+    giz = {"texto": "giz pastel oleoso com 12 cores", "unidade": "unidade", "quantidade": 800.0}
+    divididas = [compra(n, p, "GIZ PASTEL OLEOSO", "Caixa 12,00 UN", veredito="outra_unidade", cabem=12.0) for n, p in ((1, 5.03), (2, 9.0), (3, 14.0))]
+    por_caixa = [compra(n, p, "GIZ PASTEL OLEOSO 12 CORES") for n, p in ((4, 10.0), (5, 12.0), (6, 13.0))]
+    meio, a_cotar, _ = valor(giz, [*divididas, *por_caixa])
+    assert meio == pytest.approx(11.0) and a_cotar == ""
+    # e a caneta avulsa continua dividida, porque os outros pagaram pela caneta
+    caneta = {"texto": "caneta azul para quadro branco", "unidade": "unidade", "quantidade": 300.0}
+    avulsas = [compra(n, p, "CANETA AZUL PARA QUADRO BRANCO") for n, p in ((4, 2.0), (5, 2.2), (6, 2.4))]
+    caixa = compra(1, 26.4, "CANETA AZUL PARA QUADRO BRANCO", "Caixa 12,00 UN", veredito="outra_unidade", cabem=12.0)
+    assert next(p for p in valor(caneta, [caixa, *avulsas])[2] if p["id"] == 1)["vale"] == 2.2
+
+
+MANGUEIRA = {"texto": "MANGUEIRA LED C ESTROBINHO OURO", "unidade": "UNIDADE", "quantidade": 100.0}
+ROLO = "MANGUEIRA DE LED, 13MM DE DIÂMETRO, CORTE A CADA METRO, 40 LEDS POR METRO COM ESTROBINHOS, 220 VOLTS. ROLO COM 100 METROS CONTENDO: 5 CABOS DE FORÇA"
+
+
+def test_o_preco_do_rolo_inteiro_nao_vira_o_do_metro():
+    """A mangueira de LED saiu a R$ 1.360,80, contra R$ 13,84 pagos: as compras dos outros são do rolo de 100 metros, e o item diz só "unidade"."""
+    rolos = [compra(n, 1360.8, ROLO, "UN", 20.0) for n in range(1, 6)] + [compra(6, 1360.8, ROLO[:90], "UN", 6.0)]        # a última perdeu o fim do texto, e tem o mesmo preço
+    meio, _, precos = valor(MANGUEIRA, rolos)
+    assert meio is None and {p["motivo"] for p in precos} == {bom.DA_EMBALAGEM}
+    meio, a_cotar, precos = valor(MANGUEIRA, [*rolos, compra(9, 13.84, "MANGUEIRA LED C ESTROBINHO OURO", quantidade=100.0, orgao=77)], frozenset({77}))
+    assert meio == pytest.approx(13.61, abs=0.01) and a_cotar == "" and sum(p["porque"] == "o preço é o da embalagem inteira, que tem 100 metros" for p in precos) == 6
+
+
+def test_o_rolo_vira_metro_quando_outras_compras_tem_o_preco_do_metro():
+    fio = {"texto": "FIO PARALELO 2X1,5", "unidade": "UND", "quantidade": 3000.0}
+    por_metro = [compra(n, p, "FIO PARALELO 2X1,5", u, 1000.0) for n, p, u in ((1, 2.9, "METRO"), (2, 3.1, "M"), (3, 3.0, "UN"))]
+    meio, a_cotar, precos = valor(fio, [compra(9, 340.0, "FIO PARALELO 2X1,5 ROLO DE 100 METROS", "UN", 5.0), *por_metro])
+    assert next(p for p in precos if p["id"] == 9)["cabem"] == 100 and meio == pytest.approx(3.2, abs=0.21) and a_cotar == ""
+
+
+@pytest.mark.parametrize("item, descricao, preco", [
+    ({"texto": "FITA ZEBRADA DE SINALIZAÇÃO", "unidade": "UN", "quantidade": 137.0}, "FITA ZEBRADA 70 MM ROLO COM 200 M", 17.0),         # o metro sairia a centavos: a unidade é o rolo
+    ({"texto": "MANGUEIRA DE LED ROLO COM 100 METROS", "unidade": "UN", "quantidade": 100.0}, ROLO, 1360.8),                          # o item já diz o rolo
+    ({"texto": "MANGUEIRA DE LED", "unidade": "UN", "quantidade": 10.0}, ROLO, 1360.8),                                               # dez rolos é um pedido comum
+    ({"texto": "LOCAÇÃO DE PISO", "unidade": "UN", "quantidade": 500.0}, "LOCACAO DE BANHEIRO, SUPORTE PARA PAPEL HIGIENICO (ROLO DE 300M)", 990.0),      # o rolo é de outra coisa
+])
+def test_o_rolo_que_e_a_unidade_do_item_fica_como_esta(item, descricao, preco):
+    assert valor(item, [compra(n, preco, descricao, "UN", 200.0) for n in (1, 2, 3)])[:2] == (preco, "")
+
+
+def test_a_referencia_nao_usa_o_que_o_modelo_disse_nem_a_compra_de_duas_leituras():
+    linhas = [compra(1, 5.6, "RACAO SECA PARA CAES ADULTOS", "KG", veredito="outro"), compra(2, 6.0, "RACAO SECA PARA CAES ADULTOS", "KG"), compra(3, 6.4, "RACAO SECA PARA CAES ADULTOS", "KG", orgao=77),
+              compra(4, 7.0, "RACAO SECA PARA CAES ADULTOS", "KG"), compra(5, 116.0, SACO, "KG"), compra(6, 90.0, "RACAO PARA GATOS", "KG", nota=0.5)]
+    assert bom.referencia(RACAO, linhas, frozenset((77,))) == {"outros": {"valor": 6.0, "quantas": 3}, "daqui": {"valor": 6.4, "quantas": 1}}
+    assert bom.referencia(RACAO, linhas[:2]) == {}
+
+
+def test_o_valor_longe_do_que_ja_se_pagou_nao_vira_preco():
+    ref = {"outros": {"valor": 6.0, "quantas": 9}, "daqui": {"valor": 5.0, "quantas": 1}}
+    assert bom.longe(67.39, {"outros": ref["outros"]}) == "O valor achado, R$ 67,39, é 11 vezes o que outros órgãos pagaram (R$ 6,00), e por isso não vira preço."
+    assert bom.longe(60.0, {"daqui": ref["daqui"]}) == "O valor achado, R$ 60,00, é 12 vezes o que a prefeitura já pagou (R$ 5,00), e por isso não vira preço."
+    assert "é 12 vezes menor que o que outros órgãos pagaram" in bom.longe(0.5, {"outros": ref["outros"]})
+    assert [bom.longe(v, ref) for v in (None, 6.0, 24.0, 1.1)] == ["", "", "", ""] and bom.longe(703453.0, {}) == ""
+
+
+def test_as_compras_que_nao_concordam_entre_si_nao_dao_preco():
+    def de(*valores):
+        return bom.a_cotar([{"usa": True, "vale": v, "motivo": "", "referencia": {}} for v in valores])
+    assert de(4.09, 130.7) == "As compras achadas vão de R$ 4,09 a R$ 130,70, longe demais uma da outra, e por isso o valor do meio delas não vira preço."
+    assert de(5.0) == de(5.0, 9.0) == de(4.0, 6.0, 40.0) == "" and de(1.0, 10.0, 100.0) != ""
+    assert bom.a_cotar([]) == ""
+
+
+def test_o_tipo_que_a_pessoa_escolheu_nao_e_barrado_pela_referencia_que_mistura_os_tipos():
+    motorizadas = [{"usa": True, "vale": v, "motivo": "", "referencia": {"outros": {"valor": 510.0, "quantas": 9}}} for v in (7000.0, 7200.0, 7400.0)]
+    assert bom.a_cotar(motorizadas) != "" and bom.a_cotar(motorizadas, da_pessoa=True) == ""
+
+
+def test_a_medida_zero_nao_e_medida():
+    assert "volume" not in busca.medidas("SABONETE 000 ML") and busca.medidas("SABONETE 500 ML")["volume"] == {500.0}
+    assert busca.medidas("PINCEL CHATO REF 815 N 0")["calibre"] == {0.0}
+
+
+def test_a_compra_do_aparelho_nao_da_o_preco_do_aluguel_dele():
+    aluguel, venda = {"texto": "locação de workstation", "unidade": "unidade", "quantidade": 12.0}, {"texto": "workstation", "unidade": "unidade", "quantidade": 12.0}
+    comprada, alugada = compra(1, 14540.0, "WORKSTATION"), compra(2, 1400.0, "LOCACAO DE WORKSTATION")
+    assert [juiz._contradiz(i, c, False) for i in (aluguel, venda) for c in (comprada, alugada)] == ["é compra, e não aluguel", "", "", "é aluguel, e não compra"]
