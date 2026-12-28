@@ -1,0 +1,138 @@
+"""As compras de Contagem que têm um dos nomes da coisa pedida, no título ou nos itens (27/12/2026).
+
+Para que serve: a coisa às vezes tem outro nome na compra (soro fisiológico e cloreto de sódio, asfalto e pavimentação), e o sentido sozinho punha os Correios na frente de quem
+digitava poste. A compra entra na lista quando tem um dos nomes, e o sentido só ordena quem entrou.
+O que consome: o texto do pedido, os nomes que o modelo já diz para a busca em outros órgãos (contato/juiz_da_base_de_leitura.py, nomes_da_coisa, guardados em
+resposta_guardada_do_modelo), o objeto das compras e o texto dos documentos delas. Quem usa: contato/base_de_leitura.py (candidatas_de_contagem). Como se prova:
+tests/test_nomes_da_coisa.py.
+
+Medida de 27/12/2026, pelo código da página e com o rótulo do Sonnet: 53 das 63 compras mostradas servem em 40 textos, e 51 de 63 em outros 46.
+"""
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+from contato import db, palavra_inteira
+
+# Por que a compra está na lista, do que diz mais para o que diz menos: o título tem o nome inteiro, os itens dela têm o nome, ou o título tem duas palavras ou mais do nome.
+PALAVRA, ITENS, PARTE = "palavra", "itens", "parte"
+ORDEM = (PALAVRA, ITENS, PARTE)
+NOMES_NO_MAXIMO, TAMANHO_DO_NOME = 6, 120
+PRONTOS = Path(__file__).parent / "dados" / "nomes_da_coisa.jsonl"     # os nomes das palavras que Contagem já comprou, perguntados antes por scripts/nomes_prontos.py
+SEM_A_COISA = frozenset(["prestação", "prestacao"])       # além das de palavra_inteira.DA_COMPRA: dizem que é uma contratação, e não o quê
+PALAVRAS_DA_PARTE = 2
+# O item: o nome começa uma descrição e, logo depois, vêm a unidade e a quantidade. No documento em que ele só é citado no meio de outro item ("pneus maciços" na cadeira de rodas), a
+# maioria das vezes não é item, e a compra não entra.
+VEZES_COMO_ITEM, PARTE_COMO_ITEM = 3, 0.6
+DOCUMENTOS_LIDOS = 12                    # os que mais repetem o nome. Ler todos os que têm a palavra "mesa" seriam 414
+BASTAM_PELO_TITULO = 6                   # com estas já achadas pelo título, os documentos não são lidos
+_UNIDADE = (r"(?:unidades?|unid|und|un|caixas?|cx|pacotes?|pct|frascos?|fr|quilos?|kg|litros?|lt|l|metros?|m2|m²|m3|m³|m|pares|par|peças?|pç|resmas?|rolos?|gal(?:ão|ões)|serviços?|sv|"
+            r"m[eê]s|meses|diárias?|kits?|jogos?|conjuntos?|cj|tubos?|ampolas?|bolsas?|comprimidos?|exames?|toneladas?|ton|t|km|horas?|h|mensal|latas?|sacos?|fardos?|embalagens?|"
+            r"bombonas?|cilindros?)")
+_QUANTIDADE = r"\d{1,3}(?:[.,]\d{3})*(?:,\d+)?"
+_COM_QUANTIDADE = re.compile(rf"\b{_UNIDADE}\b\.?\s*[|:-]?\s*{_QUANTIDADE}\b|\b{_QUANTIDADE}\s*[|:-]?\s*{_UNIDADE}\b", re.IGNORECASE)
+_COMECA_O_ITEM = re.compile(r"(?:^|[\n|;:.)\]]|\d|\b(?:un|und|unid|unidade|item|cx|kg|pct|fr)\b)[\s\-–|]*$", re.IGNORECASE)
+_ANTES, _DEPOIS, _TRECHO = 14, 260, 90
+_LIGACAO = r"\W+(?:(?:de|da|do|das|dos|para|em|com|e|a|o)\W+){0,2}"
+_TIPOS_COM_ITENS = ["termo_de_referencia", "edital", "anexo", "ata_de_registro_de_precos", "nao_identificada"]
+# os documentos com todas as palavras do nome, e quantas vezes cada um repete a mais rara delas, pelos baldes da busca do alto (migração 0052), sem abrir a lista inteira de palavras
+_OS_QUE_MAIS_REPETEM = """
+WITH q AS (SELECT array_agg(DISTINCT p[1]) AS palavras, array_agg(DISTINCT balde_da_palavra(p[1])) AS baldes
+           FROM regexp_matches(to_tsquery('portuguese', normaliza_busca(%(radicais)s))::text, '''([^'']+)''', 'g') AS p),
+     a AS MATERIALIZED (SELECT chave_compra, sequencial_documento FROM texto_do_documento_da_compra
+                        WHERE palavras @@ to_tsquery('simple', %(formas)s) AND chave_compra = ANY(%(chaves)s))
+SELECT a.chave_compra, a.sequencial_documento, min(v.vezes) AS vezes
+FROM a CROSS JOIN q JOIN palavras_do_documento_por_balde b ON b.chave_compra = a.chave_compra AND b.sequencial_documento = a.sequencial_documento AND b.balde = ANY(q.baldes)
+CROSS JOIN LATERAL (SELECT array_length(u.positions, 1) AS vezes FROM unnest(b.palavras) u WHERE u.lexeme = ANY(q.palavras)) v
+GROUP BY a.chave_compra, a.sequencial_documento HAVING min(v.vezes) >= %(vezes)s ORDER BY vezes DESC, a.chave_compra, a.sequencial_documento LIMIT %(quantos)s"""
+
+
+def marca_da_pergunta() -> str:
+    """Muda junto com o modelo ou com a pergunta dos nomes. A resposta dada para outra pergunta não serve."""
+    from contato import juiz_da_base_de_leitura as juiz      # só aqui: a função do banco abre sem ele nas buscas
+    return juiz.chave_dos_nomes("")
+
+
+def linhas_prontas(arquivo: Path = PRONTOS) -> list[dict[str, Any]]:
+    """O que o arquivo do pacote traz: [{"palavra", "nomes", "comum"}], ou nada quando ele não existe ou responde a outra pergunta."""
+    linhas = [json.loads(x) for x in arquivo.read_text(encoding="utf-8").splitlines() if x.strip()] if arquivo.exists() else []
+    return linhas[1:] if linhas and linhas[0].get("pergunta") == marca_da_pergunta() else []
+
+
+def respostas_prontas(arquivo: Path = PRONTOS) -> dict[str, dict[str, Any]]:
+    """{chave da resposta: os nomes} de cada palavra do arquivo, no singular e no plural, como a página guarda quando o modelo acaba de responder."""
+    from contato import juiz_da_base_de_leitura as juiz
+    prontas: dict[str, dict[str, Any]] = {}
+    for x in linhas_prontas(arquivo):
+        for forma in (x["palavra"], *palavra_inteira.formas_escritas(x["palavra"])):
+            prontas.setdefault(juiz.chave_dos_nomes(forma), {"nomes": x["nomes"], "comum": x["comum"], "custo_usd": 0.0})
+    return prontas
+
+
+def palavras_do_nome(nome: str) -> list[str]:
+    """As palavras do nome que dizem a coisa: sem o número, que muda de uma compra para a outra, e sem "aquisição", "serviços" e "prestação"."""
+    contam = [p for p in palavra_inteira.que_contam(nome) if not p.isdigit()]
+    return [p for p in contam if p not in SEM_A_COISA] or contam
+
+
+def que_valem(objeto: str, nomes: Iterable[str], textos: list[str], no_catalogo: Iterable[str]) -> list[str]:
+    """Os nomes que servem para este pedido. Quando a pessoa errou uma letra, valem os que têm a palavra certa: para "post" o modelo diz poste e também postagem, e as compras de
+    Contagem dizem que a palavra é poste."""
+    nomes = [n for n in dict.fromkeys(nomes) if palavras_do_nome(n)]
+    for certas in palavra_inteira.as_certas(palavra_inteira.que_contam(objeto), textos, no_catalogo):
+        nomes = [n for n in nomes if any(palavra_inteira.mesma(c, p) for c in certas for p in palavra_inteira.palavras(n))] or nomes
+    return nomes
+
+
+def no_titulo(objeto: str, nomes: list[str], textos: dict[str, str], no_catalogo: list[str], *, com_o_digitado: bool) -> dict[str, str]:
+    """{chave da compra: PALAVRA ou PARTE} das que têm no título um dos nomes. `textos` é o título de cada compra. O que a pessoa digitou também é um nome, com a letra errada
+    perdoada, quando `com_o_digitado`: num pedido comprido, "rede municipal" também são duas palavras dele."""
+    achadas: dict[str, str] = {}
+    procurados = ([(palavras_do_nome(objeto), no_catalogo)] if com_o_digitado else []) + [(p, p) for p in map(palavras_do_nome, nomes)]
+    for contam, certas in procurados:
+        quantas = dict(zip(textos, palavra_inteira.quantas_valem(contam, textos.values(), certas)))
+        for chave in palavra_inteira.em_ordem(" ".join(contam), textos, textos.__getitem__, achadas=certas, so_com_a_metade=True):
+            if contam and quantas[chave] == len(contam):
+                achadas[chave] = PALAVRA
+            elif quantas[chave] >= PALAVRAS_DA_PARTE:
+                achadas.setdefault(chave, PARTE)
+    return achadas
+
+
+def nos_itens(con: db.Conexao, nomes: Iterable[str], chaves: Iterable[str]) -> dict[str, str]:
+    """{chave da compra: o começo do item} das que têm um dos nomes como item de um documento."""
+    chaves, achadas, lidos = list(chaves), {}, {}
+    inteiros = [tuple(palavras_do_nome(n)) for n in nomes]
+    # também o começo do nome comprido: para "cloreto de sódio solução", o item diz "CLORETO DE SÓDIO 0,9% FRASCO 500 ML"
+    for contam in dict.fromkeys([*inteiros, *(c[:PALAVRAS_DA_PARTE] for c in inteiros)]):
+        formas = [palavra_inteira.formas_escritas(p) for p in contam]
+        if not formas:
+            continue
+        documentos = [(l["chave_compra"], l["sequencial_documento"]) for l in con.execute(_OS_QUE_MAIS_REPETEM, {
+            "radicais": " & ".join(contam), "formas": " & ".join("(" + " | ".join(dict.fromkeys(map(palavra_inteira.sem_acento, f))) + ")" for f in formas),
+            "chaves": chaves, "vezes": VEZES_COMO_ITEM, "quantos": DOCUMENTOS_LIDOS}).fetchall()]
+        faltam = [d for d in documentos if d not in lidos]
+        if faltam:
+            lidos.update({d: [] for d in faltam})
+            for l in con.execute("SELECT chave_compra, sequencial_documento, texto FROM parte_do_documento_da_compra WHERE vigente AND tipo = ANY(%s) "
+                                 "AND (chave_compra, sequencial_documento) IN (SELECT * FROM unnest(%s::text[], %s::int[]))",
+                                 (_TIPOS_COM_ITENS, [d[0] for d in faltam], [d[1] for d in faltam])).fetchall():
+                lidos[l["chave_compra"], l["sequencial_documento"]].append(l["texto"])
+        regra = re.compile(r"\b" + _LIGACAO.join("(?:" + "|".join(map(re.escape, f)) + ")" for f in formas) + r"\b", re.IGNORECASE)
+        contas: dict[str, list[Any]] = {}
+        for documento in documentos:
+            conta = contas.setdefault(documento[0], [0, 0, ""])          # quantas vezes como item, quantas ao todo e o começo do primeiro item
+            for texto in lidos[documento]:
+                for m in regra.finditer(texto):
+                    conta[1] += 1
+                    if _COMECA_O_ITEM.search(texto[max(0, m.start() - _ANTES):m.start()]) and _COM_QUANTIDADE.search(texto[m.end():m.end() + _DEPOIS]):
+                        conta[0] += 1
+                        conta[2] = conta[2] or " ".join(texto[m.start():m.end() + _TRECHO].split())
+        for chave, (como_item, vezes, trecho) in contas.items():
+            if como_item >= VEZES_COMO_ITEM and como_item >= vezes * PARTE_COMO_ITEM:
+                achadas.setdefault(chave, trecho)
+    return achadas

@@ -548,6 +548,7 @@ def test_cada_atributo_da_pagina_tem_um_uso_so_no_tela_js():
     procuras = [a for texto in re.findall(r"(?:\$|todos|matches)\('([^']*)'", codigo) for a in re.findall(r"\[(data-[a-z-]+)", texto)]
     assert len(set(procuras)) > 10
     assert {a for a in procuras if procuras.count(a) > 1} == {
+        "data-chave",        # a compra de cada cartão da busca do alto, para saber quais já estão na tela e quais entram com a lista inteira
         "data-volta",        # a página que espera o sistema voltar: marca o envio que caiu e pergunta se já pode abrir
         "data-procurar",     # o botão Procurar da linha, no clique e na espera dele
         "data-em-lista",     # a lista que abre, na secretaria e no item da linha, que chega depois

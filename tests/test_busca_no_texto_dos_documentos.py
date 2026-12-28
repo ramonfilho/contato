@@ -155,6 +155,20 @@ def test_plural_e_singular_tambem_valem_nos_titulos_do_plano_das_compras_e_dos_c
 # ---------------------------------------------------------------------------------------------------------
 # 3- Erro de digitação pequeno
 
+def test_no_texto_dos_documentos_poste_nao_traz_posto_nem_marca_posterior(con):
+    """O radical do Postgres é o mesmo em "poste" e em "posto": quem procurava poste via o edital do posto de saúde e o do posto de combustível."""
+    _compra(con, "18715508000131-1-000901/2026", "Iluminação da praça", "901", "Secretaria de Obras")
+    _documento(con, "18715508000131-1-000901/2026", 1, "Edital da praça", "Em data posterior, no posto da obra, a empresa entrega 12 postes de concreto armado. " + "O posto fecha às 18 horas. " * 9)
+    _compra(con, "18715508000131-1-000902/2026", "Abastecimento da frota", "902", "Secretaria de Obras")
+    _documento(con, "18715508000131-1-000902/2026", 1, "Edital do combustível", "O posto de combustível fica a até 5 km. " * 20)
+    for digitado in ("poste", "postes", "POSTE de concreto"):
+        total, itens = _docs(con, "central@teste.invalid", digitado)
+        assert [i["titulo"] for i in itens] == ["Edital da praça"] and total == 1, digitado
+        (a, b), trecho = itens[0]["destaque"], itens[0]["trecho"]
+        assert trecho[a:b] in ("postes", "concreto"), trecho
+    assert {i["titulo"] for i in _docs(con, "central@teste.invalid", "posto")[1]} >= {"Edital da praça", "Edital do combustível"}
+
+
 @pytest.mark.parametrize("errado, certo", [("fotopolimerizvel", "fotopolimerizável"), ("medicamnto", "medicamento"), ("nutricionisa", "nutricionista"),
                                            ("cardapio", "cardápio"), ("licitnte", "licitante")])
 def test_erro_de_digitacao_pequeno_acha_o_documento_e_marca_como_aproximado(con, errado, certo):
@@ -177,14 +191,14 @@ def test_palavra_que_algum_documento_tem_nunca_e_tratada_como_erro_de_outra(con)
     assert total == 1 and itens[0]["titulo"] == "Edital Pregão 100.pdf" and itens[0]["acerto"] == "aproximado"
 
 
-def test_nos_titulos_o_exato_vem_antes_do_aproximado(con):
+def test_nos_titulos_a_palavra_parecida_nao_aparece_quando_ha_a_inteira(con):
     with db.escrever(con):
         _compra(con, "C-TIPO", "Aquisição de merenca para as creches", "103", EDUCACAO)
         _compra(con, "C-CERTA", "Aquisição de merenda para as creches", "104", EDUCACAO)
     r = busca_do_piloto.buscar(con, _id(con, "central@teste.invalid"), "merenda")
     compras = next(g for g in r["grupos"] if g["tipo"] == "compra")
-    assert [i["acerto"] for i in compras["itens"]] == ["exato", "exato", "aproximado"]
-    assert {i["numero"] for i in compras["itens"][:2]} == {"101/2026", "104/2026"} and compras["itens"][2]["numero"] == "103/2026"
+    assert [i["acerto"] for i in compras["itens"]] == ["exato", "exato"]
+    assert {i["numero"] for i in compras["itens"]} == {"101/2026", "104/2026"}, "merenca é erro de digitação de quem publicou, e fica de fora"
 
 
 def test_palavra_curta_ou_inexistente_nao_vira_erro_de_digitacao(con):
@@ -390,7 +404,7 @@ def test_real_singular_e_plural_nos_dois_sentidos(con_real, textos_reais):
     plural = busca_do_piloto.buscar(con_real, _id(con_real, "central@teste.invalid"), "bombas")["grupos"][3]
     assert singular["total"] >= len(com_plural) and plural["total"] >= len(com_plural)     # um acha o outro
     achadas = {i["trecho"][i["destaque"][0]:i["destaque"][1]].lower() for i in singular["itens"] + plural["itens"] if i["destaque"]}
-    assert achadas == {"bombas"}       # nos 12 editais só há o plural, e o singular digitado acha ele
+    assert "bombas" in achadas and achadas <= {"bomba", "bombas"}       # o singular digitado acha também o edital que só tem o plural
     # texto só com o singular: "extintor" no edital, procurado no plural
     ext = busca_do_piloto.buscar(con_real, _id(con_real, "central@teste.invalid"), "extintores")["grupos"][3]
     assert ext["total"] >= 1 and ext["itens"][0]["acerto"] in ("exato", "forma")

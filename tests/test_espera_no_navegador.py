@@ -19,7 +19,7 @@ from contato import compras_para_escolher as escolher
 from contato import fornecedores_na_tela as fornecedores
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
-from tests.test_compras_para_escolher import TR, _de_fora, _mostradas, compras, con, processo, site, usuarios  # noqa: F401 - as fixtures da página
+from tests.test_compras_para_escolher import _juiz, TR, _de_fora, _mostradas, compras, con, processo, site, usuarios  # noqa: F401 - as fixtures da página
 from tests.test_tela_do_piloto import BASE, SEGREDO
 
 playwright = pytest.importorskip("playwright.sync_api")
@@ -149,7 +149,8 @@ class Pagina:
 @pytest.fixture
 def pagina(navegador, site, monkeypatch, compras):  # noqa: F811
     p = Pagina(navegador, site, monkeypatch)
-    site.juiz(compras["leite"])
+    # o modelo escolhe a do café com leite, quando ela está na lista: só entra a compra que tem o nome da coisa
+    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, lidas: _juiz(compras["leite"] if compras["leite"] in {c["chave_compra"] for c in lidas} else None)(objeto, lidas))
     yield p
     assert p.erros == []
     texto = p.pg.inner_text("body").lower()
@@ -560,6 +561,42 @@ def test_quem_ja_escolheu_ve_a_escolha_no_clique(nos_processos):
     nos_processos.pg.locator(".etapas a", has_text="Modelo").click()      # com o modelo escolhido, o caminho até ele é a etapa que já passou
     playwright.expect(nos_processos.pg.get_by_role("link", name="Trocar")).to_be_visible()
     assert nos_processos.buscas == [] and nos_processos.cartoes == 0 and "lista=1" not in nos_processos.pg.url
+
+
+# ---------- a troca animada de uma página para a outra (27/12/2026) ----------
+
+NO_MENU = "nav.lateral a[href$='/{}']"
+
+
+def test_o_segundo_clique_durante_a_troca_de_pagina_nao_vira_erro(nos_processos):
+    """Quem clica de novo antes de a troca acabar faz o navegador cortar a animação, e ele avisava disso com um erro que ninguém tratava ("Transition was skipped"). O instante em que ele
+    corta muda com a máquina. Por isso o teste corta cada troca no começo, com a função do próprio navegador, e dá o segundo clique em seguida."""
+    pg = nos_processos.pg
+    pg.add_init_script("addEventListener('pagereveal', e => { window.cortou = !!e.viewTransition; if (e.viewTransition) e.viewTransition.skipTransition(); });")
+    for nome, titulo in (("compras", "Compras"), ("fornecedores", "Fornecedores")):
+        pg.click(NO_MENU.format(nome))
+        playwright.expect(pg.locator("h1")).to_have_text(titulo)
+        while pg.evaluate("window.cortou === undefined"):      # o título já está na página antes de ela aparecer
+            time.sleep(.02)
+        assert pg.evaluate("window.cortou") is True
+    assert nos_processos.erros == []
+
+
+def test_o_clique_no_comeco_da_pagina_nova_chega_ao_botao(nos_processos):
+    """A página nova entrava na animação da troca, e o navegador não entrega clique ao que está nela: o clique dos primeiros 100 a 150 ms se perdia. Aqui a animação fica parada no começo,
+    e por isso o clique cai sempre dentro dela, em qualquer máquina."""
+    pg = nos_processos.pg
+    pg.add_init_script("""addEventListener('pagereveal', e => { if (e.viewTransition) e.viewTransition.ready.then(() => {
+        const partes = document.getAnimations().filter(a => (a.effect.pseudoElement || '').startsWith('::view-transition')); partes.forEach(a => a.pause()); window.trocando = partes.length; }); });
+        addEventListener('click', e => { window.clicado = (e.target.closest('a, button') || e.target).textContent.trim(); e.preventDefault(); }, true);""")
+    pg.click(NO_MENU.format("compras"))
+    playwright.expect(pg.locator("h1")).to_have_text("Compras")
+    while pg.evaluate("window.trocando === undefined"):
+        time.sleep(.02)
+    alvo = pg.locator(NO_MENU.format("fornecedores"))
+    caixa = alvo.bounding_box()
+    pg.mouse.click(caixa["x"] + caixa["width"] / 2, caixa["y"] + caixa["height"] / 2)
+    assert pg.evaluate("[window.trocando > 0, window.clicado]") == [True, alvo.text_content().strip()]
 
 
 # ---------- o documento das compras de outros órgãos ----------
@@ -1039,7 +1076,7 @@ def test_na_pagina_sem_busca_os_nomes_da_coisa_sao_pedidos_antes_do_clique(pagin
     pagina.abrir(processo)
     pagina.pg.click("#lista >> text=Continuar com a selecionada")
     pagina.pg.wait_for_selector("text=vai para")
-    monkeypatch.setattr(tela, "adiantar_os_nomes", lambda objeto: lambda espera=False: {"nomes": ["obra", "reforma"], "comum": "pintura", "custo_usd": 0.0})
+    monkeypatch.setattr(tela, "adiantar_os_nomes", lambda objeto, fonte=None: lambda espera=False: {"nomes": ["obra", "reforma"], "comum": "pintura", "custo_usd": 0.0})
     pagina.abrir(processo)                                                                       # a página da escolha feita, que não busca nada
     playwright.expect(pagina.pg.locator("#de-fora input[name=nomes]")).to_have_value("obra|reforma||pintura")
     assert [e["op"] for _, e in pagina.site.pedidos if e["op"].endswith("sugerir")] == []
@@ -1105,7 +1142,7 @@ def test_a_pagina_seleciona_assim_que_a_escolha_esta_decidida_e_nao_troca_mais_s
 
 def test_a_pagina_pergunta_mais_depressa_so_ate_a_escolha_e_o_preparo_segue_no_mesmo_passo(de_fora):
     perguntas = lambda: de_fora.acoes.count("conferir")  # noqa: E731
-    de_fora.passar(6)                                                                            # 6,5 segundos desde os cartões
+    de_fora.passar(6.5)                                                                          # 6,5 segundos desde os cartões
     antes = perguntas()
     assert antes in (3, 4) and len(de_fora.site.adiantados) == 2                                 # a cada 1,5 s, e o preparo pedido de novo só aos 6 s
     de_fora.site.documentos = {A: True}
@@ -1215,19 +1252,18 @@ def test_a_etiqueta_de_contagem_chega_depois_dentro_do_cartao_e_nada_anda(pagina
 
 
 @pytest.mark.parametrize("serve", [False, True])
-def test_so_quando_nenhuma_de_contagem_serve_os_cartoes_dela_saem_sem_etiqueta(pagina, processo, compras, serve):  # noqa: F811
-    """26/12/2026: 7 dos 10 erros da etiqueta vinham das páginas em que a busca recusa todas, e o alto da página já diz isso. Nas outras ela fica, também a de sem relação."""
+def test_a_compra_de_contagem_que_o_modelo_recusa_nao_aparece(pagina, processo, compras, serve):  # noqa: F811
+    """27/12/2026: a compra sem relação com o pedido sai da lista, em vez de ficar nela com a etiqueta que dizia isso."""
     _contagem_com(pagina, compras, parecida=compras["leite"] if serve else None)
     pagina.site.documentos = {A: False, B: False, C: False}
-    pagina.site.relacoes = dict.fromkeys(compras.values(), "nenhuma")
+    pagina.site.relacoes = {**dict.fromkeys(compras.values(), "nenhuma"), **({compras["leite"]: "parecida"} if serve else {})}
     pagina.abrir(processo)
     pagina.passar(4)
     etiquetas = {k: [e for e in tags if "pedido" in e] for k, (_, tags) in _em_contagem(pagina).items()}
-    assert len(etiquetas) == 3 and etiquetas == {k: [] if not serve else ["Parecida com o pedido" if k == compras["leite"] else "Sem relação com o pedido"] for k in etiquetas}
-    assert pagina.acoes.count("relacoes") == int(serve)
-    # por dentro a relação continua no cartão, e a frase de que nada serve a lê
+    assert etiquetas == ({compras["leite"]: ["Parecida com o pedido"]} if serve else {})
+    # por dentro a relação vai no cartão, e a frase de que nada serve aparece também sem cartão nenhum
     por_dentro = pagina.pg.evaluate("() => [...document.querySelectorAll('section:has(#h-perto) li.compra')].map(c => c.getAttribute('data-relacao'))")
-    assert por_dentro == ["parecida" if serve else "nenhuma", "nenhuma", "nenhuma"] and _sinal(pagina) == (SO_CONTAGEM if serve else NADA_SERVE)
+    assert por_dentro == (["parecida"] if serve else []) and _sinal(pagina) == (SO_CONTAGEM if serve else NADA_SERVE)
 
 
 @pytest.mark.parametrize("como", ["no clique, já com a lista", "no Trocar"])
@@ -1242,7 +1278,7 @@ def test_a_etiqueta_tambem_chega_na_pagina_que_ja_vem_com_a_lista(pagina, proces
     pagina.site.relacoes = {k: "parecida" for k in compras.values()}
     pagina.abrir(processo, "&trocar=1" if "Trocar" in como else "&lista=1")
     pagina.passar(1)
-    assert "buscar" not in pagina.acoes and pagina.acoes[-1] == "relacoes" and pagina.acoes.count("relacoes") == 1
+    assert "buscar" not in pagina.acoes and pagina.acoes.count("relacoes") == int("Trocar" in como)      # a página que já vem com a lista traz as etiquetas
     assert {k: tags[-1] for k, (_, tags) in _em_contagem(pagina).items()} == {k: "Mesma coisa que o pedido" if k == compras["leite"] else "Parecida com o pedido" for k in _em_contagem(pagina)}
     assert [k for k, (marcada, _) in _em_contagem(pagina).items() if marcada] == [compras["leite"]]
 

@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
 
+from contato import etapas_da_compra
 from contato import tela_exemplo as ex
 from contato.caracteres_dos_campos import SOMEM, VIRAM_ESPACO
 from contato.codigo_html_no_texto import sem_codigo_html
@@ -44,6 +45,7 @@ from contato.porta_do_cpf import texto_sem_cpf
 VERSAO_ESTATICA = "1"
 # A regra do e-mail é a de acesso_do_piloto.PADRAO_EMAIL, e tests/test_campos_limpos.py exige que as duas sejam iguais. Ela é escrita aqui porque a
 # tela não carrega o acesso_do_piloto, que traz o cliente do banco. O tela.js confere por ela antes de enviar.
+TAMANHO_DA_BUSCA = 500                    # o mesmo do pedido (tela_compras_parecidas.TAMANHO_DO_TEXTO): a busca do alto que corta antes dá outras compras parecidas
 REGRA_DO_EMAIL = r"^[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$"
 SENHAS_DIFERENTES = "As duas senhas não são iguais. Digite a senha de novo nos dois campos."  # a do servidor: os campos voltam vazios
 CORRIJA_A_SENHA = "As duas senhas não são iguais. Confira as duas e corrija a que está errada."          # a da página: os campos continuam preenchidos
@@ -75,6 +77,7 @@ _ICONES = {
     "chevron": '<path d="m9 6 6 6-6 6"/>',
     "back": '<path d="M19 12H5m6-6-6 6 6 6"/>',
     "external": '<path d="M14 4.5h5.5V10M19.5 4.5 11 13M17 14v5.5H4.5V7H10"/>',
+    "copiar": '<rect x="8.5" y="8.5" width="11" height="11" rx="1.8"/><path d="M15.5 8.5V6A1.5 1.5 0 0 0 14 4.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>',
     "lock": '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
     "list": '<path d="M8 7h12M8 12h12M8 17h12M4 7h.1M4 12h.1M4 17h.1"/>',
     "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.8v.1"/>',
@@ -197,11 +200,12 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
     if central or u.get("cria_acessos") is True:
         itens += (f'<li><a href="{_e(base)}/{USUARIOS}"{CORRENTE if ativo == USUARIOS else ""}>{icone("list")}<span>Usuários</span></a></li>')
         itens += (f'<li><a href="{_e(base)}/acessos"{CORRENTE if ativo == "acessos" else ""}>{icone("list")}<span>Registro de acesso</span></a></li>')
-    if u.get("ve_custo") is True:
-        itens += (f'<li><a href="{_e(base)}/{CUSTO_IA}"{CORRENTE if ativo == CUSTO_IA else ""}>{icone("list")}<span>Custo de IA</span></a></li>')
-        itens += (f'<li><a href="{_e(base)}/dados-do-teste"{CORRENTE if ativo == "dados-do-teste" else ""}>{icone("list")}<span>Dados do teste</span></a></li>')
+    so_da_bring = ""
+    if u.get("ve_custo") is True:              # a permissão é dada à mão, só à conta da Bring. O setor de compras da prefeitura não a tem
+        so_da_bring = "".join(f'<li class="so-da-bring"><a href="{_e(base)}/{rota}"{CORRENTE if ativo == rota else ""}>{icone("list")}<span>{nome}<small>Só a Bring vê</small></span></a></li>'
+                              for rota, nome in ((CUSTO_IA, "Custo de IA"), ("dados-do-teste", "Dados do teste")))
     itens += f'<li><a href="{_e(base)}/fornecedores"{CORRENTE if ativo == "fornecedores" else ""}>{icone("list")}<span>Fornecedores</span></a></li>'
-    itens += f'<li><a href="{_e(base)}/minha-senha"{CORRENTE if ativo == "minha-senha" else ""}>{icone("lock")}<span>Minha senha</span></a></li>'
+    itens += f'<li><a href="{_e(base)}/minha-senha"{CORRENTE if ativo == "minha-senha" else ""}>{icone("lock")}<span>Minha senha</span></a></li>' + so_da_bring
     trilha = ""
     if migalhas:
         partes = []
@@ -224,7 +228,7 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
             f'<span class="orgao">{_e(c["prefeitura"]["nome"])}</span>\n'
             f'<form class="busca-geral" role="search" method="get" action="{_e(base)}/busca">'
             f'<label for="busca-geral">Buscar<span class="sr-only"> em tudo que você pode ver</span></label>'
-            f'<input id="busca-geral" name="q" type="search" placeholder="Ex.: oxigênio" value="{_e(busca)}" maxlength="80" autocomplete="off">'
+            f'<input id="busca-geral" name="q" type="search" placeholder="Ex.: oxigênio" value="{_e(busca)}" maxlength="{TAMANHO_DA_BUSCA}" autocomplete="off">'
             f'<button type="submit" class="br-button circle" aria-label="Buscar">{icone("search")}</button></form>\n'
             f'<div class="usuario"><span class="nome">{_e(u["nome"])}</span><span class="etiqueta-perfil">{_e(etiqueta)}</span>\n'
             f'<form method="post" action="{_e(base)}/sair" data-ui-sair><input type="hidden" name="token" value="{_e(c.get("token", ""))}">'
@@ -609,7 +613,7 @@ def reais_com_casas(valor: Decimal, casas: int = 2) -> str:
 
 
 def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: list, pagina_itens: list, total: dict,
-                    por_tipo: list, cotacoes: dict, sem_registro: bool) -> str:
+                    por_tipo: list, cotacoes: dict, sem_registro: bool, por_dia: list | None = None, credito: dict | None = None) -> str:
     """Relatório de custo de IA (só o perfil central): por passo, documento, tipo (leitura ou redação) e modelo.
     `linhas` já vêm somadas por passo, documento, tipo e modelo, e o total é a soma delas."""
     def op(valores: list[str], rotulo=lambda v: v) -> list[tuple[str, str]]:
@@ -642,20 +646,44 @@ def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: 
         area += paginacao_simples(len(linhas), p["pagina"], p, base, CUSTO_IA)
         exportar = (f'<a class="br-button secondary small exportar" href="{_e(base)}/{CUSTO_IA}/exportar{_e(consulta_custo(p))}" '
                     f'data-ui-baixa data-aviso="Planilha gerada com {numero_br(len(linhas))} linhas.">{icone("download")}Exportar para planilha</a>')
-    cartoes = (f'<div class="resumo"><p class="rotulo">Total em R$</p><p class="grande valor">{reais_com_casas(total["brl"])}</p></div>'
+    if credito is None:
+        do_credito = '<div class="resumo"><p class="rotulo">Sobra do crédito</p><p class="grande">Sem leitura agora</p><p class="ajuda">O gasto de cada dia continua na tabela abaixo.</p></div>'
+    else:
+        do_credito = (f'<div class="resumo"><p class="rotulo">Sobra do crédito</p><p class="grande valor">{dolares(max(0.0, credito["falta_usd"]))}</p>'
+                      f'<p class="ajuda">Gastos {dolares(credito["gasto_usd"])} de {dolares(credito["credito_usd"])}, com a leitura dos contratos do mercado, que usa a mesma chave.</p></div>')
+    cartoes = do_credito + (f'<div class="resumo"><p class="rotulo">Total em R$</p><p class="grande valor">{reais_com_casas(total["brl"])}</p></div>'
                f'<div class="resumo"><p class="rotulo">Total em US$</p><p class="grande valor">{dolares(total["usd"])}</p></div>'
                f'<div class="resumo"><p class="rotulo">Chamadas</p><p class="grande">{numero_br(total["chamadas"])}</p>'
-               f'<p class="ajuda">{numero_br(total["falharam"])} falharam, com custo zero.</p></div>'
+               f'<p class="ajuda">{numero_br(total["falharam"])} {"falhou" if total["falharam"] == 1 else "falharam"}.</p></div>'
                + "".join(f'<div class="resumo"><p class="rotulo">{_e(rotulo_do_tipo(t["tipo"]))}</p><p class="grande valor">{reais_com_casas(t["brl"])}</p>'
                          f'<p class="ajuda">{numero_br(t["chamadas"])} chamadas</p></div>' for t in por_tipo))
     corpo = ('<div class="titulo-pagina"><h1>Custo de IA</h1></div>\n'
              f'<section class="resumos" aria-label="Total do período">{cartoes}</section>\n'
-             f'<p class="sub">{_e(nota_do_dolar(cotacoes))} Chamada que falhou entra com custo zero.</p>\n'
-             f'{filtros}\n<section class="area-tabela" aria-labelledby="h-c"><div class="barra-tabela"><h2 id="h-c">Chamadas</h2>{exportar}</div>{area}</section>')
+             f'<p class="sub">{_e(nota_do_dolar(cotacoes))} A chamada que falhou entra com o que gastou até ali, que pode ser zero.</p>\n'
+             f'{filtros}\n{_gasto_por_dia(por_dia or [])}<section class="area-tabela" aria-labelledby="h-c"><div class="barra-tabela"><h2 id="h-c">Chamadas</h2>{exportar}</div>{area}</section>')
     return pagina_com_casca("Custo de IA", corpo, base=base, cascata=cascata, ativo=CUSTO_IA,
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Custo de IA", None)])
 
 
+DIAS_NA_TABELA = 31
+
+
+def _gasto_por_dia(dias: list[dict]) -> str:
+    """O gasto de cada dia, com uma coluna por tipo de uso. Mais de 31 dias: ficam os últimos, e a frase embaixo diz que os filtros De e Até mostram os outros."""
+    if not dias:
+        return ""
+    tipos = [t for t in TIPO_ROTULO if any(t in d["tipos"] for d in dias)]
+    corpo = "".join(f'<tr><th scope="row">{data_br(dt_.date.fromisoformat(d["dia"]))}</th>' + "".join(f'<td class="num">{dolares(d["tipos"].get(t, 0), 4)}</td>' for t in tipos)
+                    + f'<td class="num">{dolares(d["usd"], 4)}</td><td class="num">{reais_com_casas(d["brl"], 2)}</td></tr>' for d in dias[:DIAS_NA_TABELA])
+    resto = f'<p class="ajuda">São os últimos {DIAS_NA_TABELA} dias com uso. Os outros aparecem com os filtros De e Até.</p>' if len(dias) > DIAS_NA_TABELA else ""
+    return ('<section class="area-tabela" aria-labelledby="h-d"><div class="barra-tabela"><h2 id="h-d">Gasto por dia</h2></div>'
+            '<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Tabela do gasto por dia"><table><caption>Custo de IA por dia e por tipo</caption>'
+            '<thead><tr><th scope="col">Dia</th>' + "".join(f'<th scope="col" class="num">{_e(rotulo_do_tipo(t))} (US$)</th>' for t in tipos)
+            + f'<th scope="col" class="num">Total (US$)</th><th scope="col" class="num">Total (R$)</th></tr></thead><tbody>{corpo}</tbody></table></div></div>{resto}</section>\n')
+
+
+PASSO_ROTULO = {"compras_parecidas": "Compras parecidas", "compras_de_outros_orgaos": "Compras parecidas de outros órgãos", "novo_pedido": "Novo pedido",
+                "pesquisa_de_precos": "Pesquisa de preços", "leitura_da_noite": "Leitura das 00:30", "conferencia_da_chave": "Conferência da chave"}
 TIPO_ROTULO = {"leitura": "Leitura", "redacao": "Redação", "conferencia": "Conferência"}
 
 
@@ -664,7 +692,11 @@ def rotulo_do_tipo(tipo: str) -> str:
 
 
 def rotulo_do_passo(passo: str) -> str:
-    """O nome do passo como gente lê: ler_plano vira "Ler plano"."""
+    """O nome do passo como gente lê: o redator grava o tipo do documento, que tem nome próprio (Estudo técnico), e ler_plano vira "Ler plano"."""
+    if passo in etapas_da_compra.NOMES_DOS_DOCUMENTOS:
+        return etapas_da_compra.NOMES_DOS_DOCUMENTOS[passo][0]
+    if passo in PASSO_ROTULO:
+        return PASSO_ROTULO[passo]
     texto = passo.replace("_", " ")
     return texto[:1].upper() + texto[1:]
 

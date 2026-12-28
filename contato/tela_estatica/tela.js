@@ -14,6 +14,27 @@
     setTimeout(function () { apertado = false; depois.splice(0).forEach(function (faz) { faz(); }); }, 30);
   }, true); });
 
+  // A página que se troca sozinha (o fim da escrita e o sistema que voltou) não passa na frente da pessoa: a troca cancelava o link ou o envio em que ela tinha acabado de
+  // clicar. Enquanto ela aperta alguma coisa, espera a página do clique dela, responde a uma pergunta, usa o menu do celular ou escreve num campo, a troca fica para depois.
+  var troca = null, pedida = false;
+  function ocupada() {
+    var campo = document.activeElement;
+    return apertado || !!$('.ui-barra-do-topo, [data-ui-esperando], dialog[open], .menu-aberto, .da-compra .carregando')
+      || (!!campo && campo.matches('textarea, input[type=search], input[type=text]') && !!campo.value);
+  }
+  function trocar() {
+    pedida = !ocupada();
+    if (pedida) troca(); else setTimeout(trocar, 250);
+  }
+  window.trocaSozinha = function (faz) { troca = faz; trocar(); };
+  // a página nova já foi pedida e ainda não chegou: o que a pessoa aperta agora ainda é desta. A troca para, e volta a esperar a vez dela
+  ['pointerdown', 'keydown'].forEach(function (gesto) { window.addEventListener(gesto, function () {
+    if (!pedida) return;
+    pedida = false;
+    window.stop();
+    setTimeout(trocar, 250);
+  }, true); });
+
   // Números do resumo contam até o valor (a ideia do Count Up do site). Com movimento reduzido o número já vem pronto.
   function reais(centavos) {
     var v = (centavos / 100).toFixed(2).split('.');
@@ -606,7 +627,8 @@
       semEmpurrar(form, function () {
         form.replaceWith(novo);
         // o lugar continua embaixo dos cartões, sem aparecer: a altura é a mesma da espera, também quando a janela muda de largura
-        if ($('.compra', novo)) { lugar.setAttribute('aria-hidden', 'true'); novo.appendChild(lugar); }
+        lugar.setAttribute('aria-hidden', 'true');
+        novo.appendChild(lugar);
       });
       ligarDeFora(novo);
       conferirDocumentos(novo);
@@ -616,20 +638,27 @@
     });
   }
   // Muda `pedaco` sem tirar do lugar o que está abaixo dele e debaixo do mouse ou do foco: se a altura mudou, a página rola a diferença. Só é preciso quando a busca
-  // não trouxe os 3 cartões, porque o lugar deles já estava guardado.
+  // não trouxe os 3 cartões, porque o lugar deles já estava guardado. Quem está no fim da página não tem mais o que rolar, e aí o que saiu de baixo dele deixa o lugar em branco.
   function semEmpurrar(pedaco, mudar) {
-    var foco = document.activeElement, usado = todos('.compra, button, a, textarea, select', $('#conteudo') || document).filter(function (e) {
-      return pedaco.compareDocumentPosition(e) === 4 && (e.matches(':hover') || e === foco || (e.matches('.compra') && e.contains(foco)));
-    })[0], antes = usado && usado.getBoundingClientRect().top;
+    // o mouse pode estar a caminho: sem nada debaixo dele, vale o primeiro que está à vista. A barra presa no pé da janela já não anda
+    var foco = document.activeElement, abaixo = todos('.compra, button, a, textarea, select', $('#conteudo') || document).filter(function (e) { return pedaco.compareDocumentPosition(e) === 4; });
+    var usado = abaixo.filter(function (e) { return e.matches(':hover') || e === foco || (e.matches('.compra') && e.contains(foco)); })[0] || abaixo.filter(function (e) {
+      var r = e.getBoundingClientRect(), pe = e.closest('.rodape-da-escolha');
+      return r.height && r.bottom > 0 && r.top < innerHeight && !(pe && getComputedStyle(pe).position === 'sticky');
+    })[0], andou = function () { return usado.getBoundingClientRect().top - antes; }, antes = usado && usado.getBoundingClientRect().top, fim = $('#conteudo') || document.body;
     mudar();
-    if (usado) window.scrollBy({ top: usado.getBoundingClientRect().top - antes, behavior: 'instant' });
+    if (!usado) return;
+    window.scrollBy({ top: andou(), behavior: 'instant' });
+    if (andou() < 1) return;
+    fim.style.paddingBottom = parseFloat(getComputedStyle(fim).paddingBottom) + andou() + 'px';
+    window.scrollBy({ top: andou(), behavior: 'instant' });
   }
   // `depois` roda quando a página já não tem pedido de outros órgãos no caminho.
   function ligarDeFora(form, depois) {
     depois = depois || function () {};
     if (!form || !form.matches('form[data-de-fora]')) { depois(); return; }
     form.addEventListener('submit', function (e) { e.preventDefault(); procurarDeFora(form); });
-    if (form.getAttribute('data-de-fora') === 'ja') { procurarDeFora(form).then(depois); return; }
+    if (form.getAttribute('data-de-fora') !== 'clique') { procurarDeFora(form).then(depois); return; }
     // o botão espera a pessoa. Se a página não veio de uma busca, os nomes da coisa são pedidos já, e a busca de fora não os espera depois do clique
     var nomes = form.elements.nomes;
     if (!nomes || nomes.value) { depois(); return; }
@@ -637,6 +666,72 @@
     dados.set('acao', 'nomes');
     fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) { nomes.value = d.nomes; }).catch(function () {}).then(depois);
   }
+
+  // Um pedido que cai é refeito a cada 2 s, por até 18 s. `ler` recebe a resposta que veio.
+  function pedirAteVir(endereco, dados, ler) {
+    var inicio = Date.now();
+    return (function pedir() {
+      return fetch(endereco, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) {
+        if (!r.ok || r.redirected) throw new Error('resposta ' + r.status);
+        return ler(r);
+      }).catch(function (erro) {
+        if (Date.now() - inicio > 18000 || String(erro.message) === 'resposta 400') throw erro;
+        return new Promise(function (volta) { setTimeout(volta, 2000); }).then(pedir);
+      });
+    })();
+  }
+  // A lista chega na hora só com as compras que têm o nome digitado, e se completa com as que têm outro nome da coisa. As novas entram no fim dela, e o que está na tela não muda.
+  // O que vem depois (o aviso e a busca em outros órgãos) só se sabe com a lista inteira, e entra abaixo dela.
+  function completarLista(depois) {
+    var form = $('#lista form[data-completar]'), cartoes = $('#lista ol.compras-parecidas');
+    if (!form) { depois(); return; }
+    var secao = form.parentNode, pedir = function () { return pedirAteVir(form.action, new URLSearchParams(new FormData(form)), function (r) { return r.json(); }); };
+    var filhos = function (html) { return Array.prototype.slice.call(new DOMParser().parseFromString(html, 'text/html').body.children); };
+    if (!cartoes) {      // nenhuma compra apareceu ainda: a lista inteira entra no lugar da espera
+      pedir().then(function (d) {
+        if (!form.isConnected) return;
+        semEmpurrar(secao, function () {
+          filhos(d.inteira).reverse().forEach(function (e) { secao.after(e); });
+          secao.remove();
+        });
+        depois();
+      }, function () {
+        if (!form.isConnected) return;
+        $('.cartoes-por-vir', secao).remove();
+        form.textContent = espera.getAttribute('data-parou');
+      });
+      return;
+    }
+    var daLista = cartoes.closest('form');
+    form.elements.lista.value = daLista.elements.lista.value;
+    function entrar(d) {
+      if (!form.isConnected) return;      // uma busca nova já trocou a lista
+      // nada do que está na tela anda: as compras novas esperam a pessoa pedir, e o aviso e o botão entram no lugar da frase da espera, que já tem a altura deles
+      var novas = d.cartoes ? Array.prototype.slice.call(filhos(d.cartoes)[0].children) : [], mais = $('[data-ver-mais]', form), pilha = $('.pilha', form), fora = $('#de-fora');
+      $('.espera', form).remove();
+      novas.forEach(function (cartao) { cartao.hidden = true; cartoes.appendChild(cartao); });
+      filhos(d.depois).forEach(function (e) {
+        if (e.id === 'de-fora') { if (fora) fora.elements.motivo.value = e.elements.motivo.value; else secao.after(e); }
+        else if (e.matches('form')) secao.after(e);
+        else pilha.appendChild(e);
+      });
+      if (novas.length) {
+        mais.textContent = d.mais;
+        mais.hidden = false;
+        mais.addEventListener('click', function () {
+          var ate = Date.now() + 500;      // o segundo clique de um clique duplo cairia na compra que acabou de entrar
+          daLista.addEventListener('click', function (e) { if (Date.now() < ate) { e.preventDefault(); e.stopPropagation(); } }, true);
+          novas.forEach(function (cartao) { cartao.hidden = false; });
+          daLista.elements.lista.value = d.lista;
+          mais.hidden = true;
+          $('input[name="escolha"]', novas[0]).focus({ preventScroll: true });
+        });
+      }
+      depois();
+    }
+    pedir().then(entrar, function () { entrar({ cartoes: '', depois: '' }); });
+  }
+  function seguirDaLista() { completarLista(function () { ligarDeFora($('#de-fora'), pedirRelacoes); }); }
 
   // A etiqueta de cada compra de Contagem que a busca ainda não disse: a mesma coisa que o pedido, parecida ou sem relação. A pergunta sai por último, para não tomar o lugar da
   // busca de outros órgãos, e a resposta só mostra a etiqueta no lugar já guardado dela: nada anda, e nada muda de seleção. Se não vier, o cartão fica como está.
@@ -789,7 +884,7 @@
     seguir();
   }
   todos('form[data-conferir]').forEach(function (form) { conferirDocumentos(form.parentNode); });
-  ligarDeFora($('#de-fora'), pedirRelacoes);
+  seguirDaLista();
 
   // Compras parecidas de Contagem: a página abre com a frase de espera, e a lista entra no lugar quando a busca responde. As frases e os
   // segundos de cada uma vêm da página (FRASES_DA_ESPERA). Enquanto o sistema insiste, nada aqui diz que a busca falhou.
@@ -839,7 +934,7 @@
           if (!$('#lista input[name="escolha"]:checked, #lista details[open]')) {
             pronto(pagina);
             UI.aviso(espera.getAttribute('data-chegou'));
-            ligarDeFora($('#de-fora'), pedirRelacoes);
+            seguirDaLista();
             return;
           }
           semEmpurrar($('.recado-da-busca', $('#lista')), function () {
@@ -849,7 +944,7 @@
             ver.textContent = espera.getAttribute('data-ver');
             ver.addEventListener('click', function () {
               pronto(pagina);
-              ligarDeFora($('#de-fora'), pedirRelacoes);
+              seguirDaLista();
             });
             dizer('data-chegou').appendChild(ver);
           });
@@ -858,7 +953,7 @@
       }
       if (pagina) pronto(pagina); else if (nada) nada();
       esperando(false);
-      if (pagina) { ligarDeFora($('#de-fora'), pedirRelacoes); return; }
+      if (pagina) { seguirDaLista(); return; }
       pedirBusca(form, marca, pronto, null, true);
       dizer('data-continua');
     }
@@ -1008,6 +1103,53 @@
     empresa.addEventListener('toggle', function () { if (empresa.open && !pedido) { pedido = true; buscarOutros(lugar).catch(function () { pedido = false; }); } });
   });
 
+  // A busca do alto: as compras parecidas chegam depois da página, com a mesma procura do pedido. Contagem vem primeiro, e os outros órgãos completam quando ela tem menos de 3 ou nenhuma igual, como no pedido.
+  // O pedido que cai é refeito a cada 2 s, por até 20 s. Se nada volta, a frase diz que elas ainda não chegaram, com o botão que procura de novo.
+  todos('form[data-parecidas]').forEach(function (lugar, n, lugares) {
+    function seguir(sem) { if (lugares[n + 1]) { if (sem) lugares[n + 1].remove(); else lugares[n + 1].dispatchEvent(new Event('procurar')); } }
+    var espera = $('.espera', lugar), botao = $('button', lugar), aindaNao = $('.ainda-nao', lugar);
+    function procurar() {
+      var inicio = Date.now(), controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 20000);
+      var pararFrases = contarFrases($('span', espera), lugar), dados = new URLSearchParams(new FormData(lugar));
+      dados.append('pedaco', '1');
+      espera.hidden = false; botao.hidden = true; aindaNao.hidden = true;
+      lugar.setAttribute('aria-busy', 'true');
+      (function pedir() {
+        fetch(lugar.action, { method: 'POST', body: dados, credentials: 'same-origin', signal: controle.signal }).then(function (r) {
+          if (!r.ok) throw new Error('resposta ' + r.status);
+          return r.text();
+        }).then(function (html) {
+          var novo = $('.parecidas-da-busca', new DOMParser().parseFromString(html, 'text/html'));
+          if (!novo) throw new Error('sem o pedaco');
+          clearTimeout(corte); pararFrases();
+          lugar.replaceWith(novo);
+          if (!novo.hasAttribute('data-completar')) { seguir(novo.hasAttribute('data-sem-fora')); return; }
+          // como no pedido: as que têm outro nome da coisa entram no fim, e os outros órgãos esperam a lista inteira
+          var naTela = todos('li[data-chave]', novo).map(function (li) { return li.getAttribute('data-chave'); });
+          dados.set('na_tela', naTela.join(' '));
+          if ($('li[data-relacao="igual"]', novo)) dados.set('tem_igual', '1');
+          pedirAteVir(lugar.action, dados, function (r) { return r.text(); }).then(function (html) {
+            var inteira = $('.parecidas-da-busca', new DOMParser().parseFromString(html, 'text/html'));
+            semEmpurrar($('ul', novo).lastElementChild, function () {
+              todos('li[data-chave]', inteira).forEach(function (li) { if (naTela.indexOf(li.getAttribute('data-chave')) < 0) $('ul', novo).appendChild(li); });
+              $('.espera', novo).remove();
+            });
+            seguir(inteira.hasAttribute('data-sem-fora'));
+          }).catch(function () { $('.espera', novo).remove(); seguir(false); });
+        }).catch(function () {
+          if (!controle.signal.aborted && Date.now() - inicio < 18000) { setTimeout(pedir, 2000); return; }
+          seguir(false);
+          clearTimeout(corte); pararFrases();
+          espera.hidden = true; botao.hidden = false; aindaNao.hidden = false;
+          lugar.removeAttribute('aria-busy');
+        });
+      })();
+    }
+    lugar.addEventListener('submit', function (e) { e.preventDefault(); procurar(); });
+    lugar.addEventListener('procurar', procurar);
+    if (n) { botao.hidden = true; espera.hidden = false; lugar.setAttribute('aria-busy', 'true'); } else procurar();
+  });
+
   // O envio que caiu fica marcado, e o pacote de interface devolve o que a pessoa escreveu quando ela voltar ao formulário.
   if ($('[data-volta]')) try {
     var caido = JSON.parse(sessionStorage.getItem('ui:envio'));
@@ -1023,7 +1165,7 @@
       var controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 30000);
       fetch(bloco.getAttribute('data-verifica'), { credentials: 'same-origin', cache: 'no-store', signal: controle.signal }).then(function (r) {
         clearTimeout(corte);
-        if (r.status >= 500) outraVez(); else location.replace(bloco.getAttribute('data-volta'));
+        if (r.status >= 500) outraVez(); else window.trocaSozinha(function () { location.replace(bloco.getAttribute('data-volta')); });
       }).catch(function () { clearTimeout(corte); outraVez(); });
     }
     outraVez();

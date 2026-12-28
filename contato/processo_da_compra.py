@@ -28,7 +28,7 @@ from typing import Any
 
 import psycopg
 
-from contato import acesso_do_piloto, db
+from contato import acesso_do_piloto, db, nome_da_compra
 from contato.cpf_no_texto import sem_cpf
 
 TAMANHO_DA_REFERENCIA = 80
@@ -43,6 +43,7 @@ COLUNAS_DA_COMPRA = ("chave_origem", "unidade", "ano_da_compra", "numero_da_comp
 # até o edital ficar pronto, a compra só anda pela página dela (compra_em_andamento.andar), que confere quem responde por cada etapa. Os movimentos soltos valem daqui em diante
 PRIMEIRA_ETAPA_FORA_DA_PAGINA = "publicacao-e-disputa"
 ANDA_PELA_PAGINA = "ate o edital ficar pronto, a compra so anda pela pagina dela (compra.andar)"
+FALTAM_OS_NUMEROS = "faltam os numeros do edital, que se gravam no Pronto para publicar (compra.deixar_pronta)"
 SISTEMA_DO_PEDIDO = "edital-com-ia"  # o produto de redação e tramitação (passos 2 a 10 do fluxo): o pedido é o primeiro passo dele
 MAXIMO_DE_ITENS_DO_PEDIDO = 50
 QUANTIDADE_MAXIMA = Decimal(10) ** 9
@@ -122,7 +123,9 @@ def _ler_em(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:
         (processo_id,)).fetchall()]
     ligadas = {l["chave_compra"]: l["ligada_em"] for l in v.execute(
         "SELECT chave_compra, ligada_em FROM compra_publicada_do_processo WHERE processo_id = %s", (processo_id,)).fetchall()}
-    return {"processo": dict(processo), "historico": historico, "ligadas": ligadas}
+    lido = dict(processo)
+    nome_da_compra.nas_linhas(v, [lido])
+    return {"processo": lido, "historico": historico, "ligadas": ligadas}
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -150,6 +153,10 @@ def _so_depois_do_edital(a: db.Conexao, processo_id: int, para_etapa: str | None
     limite = passos[PRIMEIRA_ETAPA_FORA_DA_PAGINA]
     if atual is not None and (atual["passo"] < limite or passos.get(para_etapa or "", limite) < limite):
         raise ProcessoInvalido(ANDA_PELA_PAGINA)
+    # quem grava a linha dos números é contato/publicacao_da_compra.py. O processo que nunca passou pelas páginas da compra não tem andamento nenhum, e a conta volta vazia
+    if atual is not None and atual["passo"] == limite and a.execute("SELECT bool_or(etapa = %s AND acao = 'aprovou') AS numeros FROM andamento_da_compra WHERE processo_id = %s",
+                                                                    (PRIMEIRA_ETAPA_FORA_DA_PAGINA, processo_id)).fetchone()["numeros"] is False:
+        raise ProcessoInvalido(FALTAM_OS_NUMEROS)
 
 
 def avancar(con: db.Conexao, usuario_id: int, processo_id: int, para_etapa: str) -> dict[str, Any]:
@@ -180,10 +187,12 @@ def listar(con: db.Conexao, usuario_id: int, limite: int = 200) -> list[dict[str
     decide o que sai é a regra de acesso por linha do banco: a secretaria recebe só os dela e o setor central recebe os da
     prefeitura inteira. O limite corta a lista em 200 por padrão."""
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
-        return [dict(l) for l in v.execute(
+        achados = [dict(l) for l in v.execute(
             f"SELECT {acesso_do_piloto.COLUNAS_DO_PROCESSO}, si.slug AS sistema_slug, si.nome AS sistema "
             f"FROM {acesso_do_piloto.TABELAS_DO_PROCESSO} JOIN sistema si ON si.id = p.sistema_id "
             "ORDER BY p.criado_em DESC, p.id DESC LIMIT %s", (limite,)).fetchall()]
+        nome_da_compra.nas_linhas(v, achados)
+    return achados
 
 
 TAMANHO_DO_TEXTO_DO_PEDIDO = 500
@@ -220,13 +229,9 @@ def _itens_do_pedido(itens: Any) -> list[tuple[str | None, int | None, Decimal, 
 
 
 def _titulo_do_pedido(linhas: list[tuple[str | None, int | None, str | None, Decimal, str, str | None]]) -> str:
-    """Com a descrição do catálogo ou, no item que ele não tem, com o texto da secretaria, sem o CPF que ela possa ter escrito."""
-    _, _, descricao, quantidade, texto_dela, _ = linhas[0]
-    numero = f"{quantidade.normalize():f}".replace(".", ",")      # 1.125 no título seria lido como mil cento e vinte e cinco
-    texto = f"Pedido de {numero} x {descricao or sem_cpf(texto_dela)}"
-    if len(linhas) > 1:
-        texto = f"{texto[:TAMANHO_DO_TITULO - 20]} e mais {len(linhas) - 1}"
-    return texto[:TAMANHO_DO_TITULO]
+    """O nome curto da compra (contato/nome_da_compra.py), do que a secretaria escreveu, sem o CPF que ela possa ter escrito."""
+    itens = [{"texto": texto, "descricao": descricao, "quantidade": quantidade, "unidade": unidade} for _, _, descricao, quantidade, texto, unidade in linhas]
+    return (nome_da_compra.da_compra(itens) or "Pedido")[:TAMANHO_DO_TITULO]
 
 
 def abrir_pedido(con: db.Conexao, usuario_id: int, *, secretaria: str, itens: Any, pagina: str = "") -> dict[str, Any]:

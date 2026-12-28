@@ -197,6 +197,7 @@ def test_a_justificativa_cita_a_fonte_de_cada_preco_usado(banco, quem, achados, 
     pesquisa["itens"][0]["consultadas"] = []
     quadros = {q[0]: q for q in tabela_dos_precos.documento(aberta, pesquisa, "Ana", "Prefeitura de Contagem")["quadros"]}
     assert [l[-1] for l in quadros["Justificativas"][3]] == [escrita]        # e daqui a planilha e o texto de colar
+    assert "provisorio" not in item and not any("rovisório" in f for f in quadros["Objeto e valor estimado"][1])      # a pesquisa sem a marca do provisório abre, e sem o aviso
 
 
 def direto_no_banco(banco, quem, de, compra, item):  # noqa: F811
