@@ -797,8 +797,9 @@ def test_a_versao_responde_pela_mesma_porta_da_pagina_e_a_resposta_do_modelo_e_g
     assert (r["1"]["cartoes"][0], r["1"]["selecionada"], r["1"]["disse"]) == ([cafe], [cafe], "escolheu") and len(r["1"]["cartoes"]) == 3      # as mais perto do pedido comprido completam as 3
     assert r["2"]["cartoes"][0] == [show] and r["3"]["disse"] == "nenhuma" and r["3"]["selecionada"] is None and r["3"]["cartoes"] == [] and [cafe] in r["1"]["lista"]
     feitas = len(list((tmp_path / "chamadas").iterdir()))
-    # em cada pedido, 5 respostas com os nomes da coisa, 3 da escolha e 5 da que diz todas as iguais. A busca curta que tem o nome da coisa faz mais 2, da relação.
-    assert feitas == 3 * (5 + 3 + 5) + 2 and versoes.rodar(RAIZ, {**pronta, "modo": "acerto"}) and len(list((tmp_path / "chamadas").iterdir())) == feitas      # a mesma pergunta não se repete
+    # em cada pedido, 5 respostas com os nomes da coisa, 3 da escolha e 5 da que diz todas as iguais. A busca curta que tem o nome da coisa faz mais 2, da relação, e a que não
+    # tem nenhuma com o nome faz mais 4, das duas primeiras que só estão perto.
+    assert feitas == 3 * (5 + 3 + 5) + 2 + 4 and versoes.rodar(RAIZ, {**pronta, "modo": "acerto"}) and len(list((tmp_path / "chamadas").iterdir())) == feitas      # a mesma pergunta não se repete
 
 
 def test_o_tempo_sai_do_codigo_da_versao(tarefa, tmp_path):
@@ -1100,7 +1101,7 @@ def test_as_respostas_do_modelo_ficam_comprimidas(tarefa, tmp_path):
     versoes.rodar(RAIZ, {**pronta, "modo": "acerto"})
     arquivos = list((tmp_path / "respostas").rglob("*.json.gz"))
     abertos = [gzip.decompress(a.read_bytes()).decode() for a in arquivos]
-    assert len(arquivos) == 41 and sum("RESULTADO" in t for t in abertos) == 11 and all(any(x in t for x in ("RESULTADO", "POPULAR", "IGUAIS")) for t in abertos)
+    assert len(arquivos) == 45 and sum("RESULTADO" in t for t in abertos) == 15 and all(any(x in t for x in ("RESULTADO", "POPULAR", "IGUAIS")) for t in abertos)
     assert not any(palavra in a.read_bytes() for a in arquivos for palavra in (b"RESULTADO", b"POPULAR", b"IGUAIS"))
 
 

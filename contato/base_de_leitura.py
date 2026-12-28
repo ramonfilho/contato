@@ -128,7 +128,9 @@ NENHUMA = "nenhuma"
 # Até PEDIDO_CURTO palavras, o que a pessoa digitou também é um nome da coisa (contato/nomes_da_coisa.py). No pedido comprido valem só os que o modelo disse.
 PEDIDO_CURTO = 4
 DOS_OUTROS_NOMES = 6                     # o lugar das compras com os outros nomes na lista que já tem as do nome digitado
-PARA_LER_NA_BUSCA_CURTA, LETRAS_NA_BUSCA_CURTA, MENOS_LETRAS_NA_BUSCA_CURTA = 14, 300, 150      # na busca curta, quantas compras o modelo lê e quantas letras de cada uma: com até 40 de 400 letras, a mais cara custava 1,2 centavo de dólar
+PARA_LER_NA_BUSCA_CURTA, LETRAS_NA_BUSCA_CURTA, MENOS_LETRAS_NA_BUSCA_CURTA = 20, 300, 150
+LETRAS_DA_LISTA_CURTA = 4200             # a lista inteira. Eram 14 compras de 300 letras, e a que servia estava do 15o ao 19o lugar em 2 de 60 buscas de 28/12/2026
+# na busca curta, quantas compras o modelo lê e quantas letras de cada uma: com até 40 de 400 letras, a mais cara custava 1,2 centavo de dólar
 TITULO_ANTES_DO_ITEM = 85                # a relação lê 150 letras da compra, e o item achado tem de caber nelas
 MEDIDA_DE_SENTIDO = f"cosseno entre o vetor do pedido e o do objeto da compra ({vetor_de_sentido.MODELO}, {vetor_de_sentido.DIMENSOES} numeros)"
 LIMITE_PADRAO_DE_TRECHOS = 12
@@ -620,7 +622,8 @@ def _candidatas_pelos_nomes(con: db.Conexao, as_distintas: list[dict[str, Any]],
     achadas = sorted(({**distintas[k], "bate_por": p, "digitada": k in digitadas, **({"item": itens[k]} if k in itens else {})} for k, p in porque.items()),
                      key=lambda c: (not c["digitada"], nomes_da_coisa.ORDEM.index(c["bate_por"]), *_pela_nota(c)))
     quantas, na_frente = quantas or CANDIDATAS_DO_JUIZ, [c for c in achadas if c["digitada"]]
-    lugar_das_outras = min(DOS_OUTROS_NOMES, max(0, quantas - len(na_frente))) if na_frente else quantas
+    # na busca curta quem corta a lista é _as_que_o_modelo_le: a que perdia o lugar aqui voltava pelas mais perto, sem o nome que tem
+    lugar_das_outras = quantas if curto or not na_frente else min(DOS_OUTROS_NOMES, max(0, quantas - len(na_frente)))
     return _numeradas(na_frente[:quantas] + [c for c in achadas if not c["digitada"]][:lugar_das_outras])
 
 
@@ -635,12 +638,12 @@ def _juntar_as_procuras(perto: list[dict[str, Any]], pelos_nomes: list[dict[str,
 
 def _as_que_o_modelo_le(juntas: list[dict[str, Any]], letras: int | None = None) -> list[dict[str, Any]]:
     """Da lista da busca curta, as PARA_LER_NA_BUSCA_CURTA que o modelo lê, na mesma ordem: antes as que têm o nome da coisa, e as que só estão perto do pedido enchem o resto. O texto de cada
-    uma vai sem a etiqueta do portal e com até LETRAS_NA_BUSCA_CURTA letras. Com `letras`, o tamanho que a lista pode ter, os textos encolhem juntos até caber, e nunca para menos de
-    MENOS_LETRAS_NA_BUSCA_CURTA: nenhuma compra sai da lista por causa do gasto."""
+    uma vai sem a etiqueta do portal e com até LETRAS_NA_BUSCA_CURTA letras, e a lista inteira até `letras`, ou LETRAS_DA_LISTA_CURTA: os textos encolhem juntos até caber, e nunca para menos de
+    MENOS_LETRAS_NA_BUSCA_CURTA, porque nenhuma compra sai da lista por causa do gasto."""
     quais = {c["chave_compra"] for c in sorted(juntas, key=lambda c: c["bate_por"] == nomes_da_coisa.PERTO)[:PARA_LER_NA_BUSCA_CURTA]}
     textos = {c["chave_compra"]: _ETIQUETA_DO_OBJETO.sub("", c["objeto"])[:LETRAS_NA_BUSCA_CURTA] for c in juntas if c["chave_compra"] in quais}
-    ate = LETRAS_NA_BUSCA_CURTA
-    while letras is not None and ate > MENOS_LETRAS_NA_BUSCA_CURTA and sum(len(x[:ate]) for x in textos.values()) > letras:
+    ate, cabem = LETRAS_NA_BUSCA_CURTA, min(LETRAS_DA_LISTA_CURTA, LETRAS_DA_LISTA_CURTA if letras is None else letras)
+    while ate > MENOS_LETRAS_NA_BUSCA_CURTA and sum(len(x[:ate]) for x in textos.values()) > cabem:
         ate -= 10
     return [{**c, "numero": n, "objeto": textos[c["chave_compra"]][:ate]} for n, c in enumerate((c for c in juntas if c["chave_compra"] in quais), 1)]
 

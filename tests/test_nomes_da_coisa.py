@@ -156,10 +156,20 @@ def test_a_relacao_guardada_com_a_duvida_nao_se_pergunta_de_novo():
     assert primeira.ditas == segunda.ditas == {"fogao": "parecida"} and primeira.duvidas == segunda.duvidas == {"fogao"}
 
 
-def test_na_busca_curta_o_modelo_le_14_compras_antes_as_que_tem_o_nome():
+def test_na_busca_curta_o_modelo_le_20_compras_antes_as_que_tem_o_nome():
     """O gasto da busca curta: com a lista inteira, a mais cara passava de 1 centavo de dólar (28/12/2026)."""
     from contato import base_de_leitura, nomes_da_coisa
     juntas = [{"chave_compra": n, "numero": n + 1, "objeto": "[Portal de Compras Públicas] - " + "x" * 400, "bate_por": nomes_da_coisa.PERTO if n < 20 else nomes_da_coisa.PALAVRA} for n in range(25)]
     lidas = base_de_leitura._as_que_o_modelo_le(juntas)
-    assert [c["chave_compra"] for c in lidas] == [*range(9), *range(20, 25)] and [c["numero"] for c in lidas] == list(range(1, 15)) and {c["objeto"] for c in lidas} == {"x" * 300}
+    assert [c["chave_compra"] for c in lidas] == [*range(15), *range(20, 25)] and [c["numero"] for c in lidas] == list(range(1, 21)) and {c["objeto"] for c in lidas} == {"x" * 210}      # 4.200 letras na lista inteira
     assert nomes_da_coisa.busca_curta("poste de concreto para a rua") and not nomes_da_coisa.busca_curta("poste de concreto armado para a rua")
+
+
+def test_o_item_com_acento_e_achado_e_uma_vez_basta(con):
+    """Até 28/12/2026 o nome era procurado sem acento num texto com acento, e a coisa que o contrato escreve uma vez só não contava: 7 de 25 buscas vazias tinham a compra num item."""
+    from contato import nomes_da_coisa
+    from tests.test_base_de_leitura import MUNICIPIO, TR as TIPO, _compra_com_partes, _parte
+    _compra_com_partes(con, MUNICIPIO, 71, "Mobiliário para as escolas", _parte(TIPO, 1, ["ITEM 4: CADEIRA DE ESCRITÓRIO GIRATÓRIA UN 30 R$ 410,00"]))
+    _compra_com_partes(con, MUNICIPIO, 72, "Serviço de limpeza", _parte(TIPO, 1, ["O posto terá mesa, armário e cadeira de escritório para o vigia."]))
+    achadas = nomes_da_coisa.nos_itens(con, ["cadeira de escritorio"], [f"{MUNICIPIO}-1-000071/2026", f"{MUNICIPIO}-1-000072/2026"])
+    assert list(achadas) == [f"{MUNICIPIO}-1-000071/2026"] and achadas[f"{MUNICIPIO}-1-000071/2026"].startswith("CADEIRA DE ESCRITÓRIO")

@@ -1660,11 +1660,22 @@ VETORES_NA_MEMORIA = 200                       # uns 4 KB cada um, nesta cópia 
 _VETORES_FEITOS: dict[str, str] = {}
 
 
+LETRAS_NO_SENTIDO = 300                  # quantas letras do pedido entram no cálculo do sentido
+
+
+def _para_o_sentido(objeto: str) -> str:
+    """O começo do pedido, até uma palavra inteira. Em 28/12/2026 o cálculo de um pedido de 1.844 letras levava 2,1 s no ar, e a busca passava de 4,5. O texto inteiro também acha menos: em 60 pedidos
+    de 1.900 letras tirados dos documentos, a compra certa ficou entre as 3 primeiras em 28, e com 300 letras em 36. As palavras e o modelo que escolhe continuam lendo o pedido inteiro."""
+    texto = " ".join(objeto.split())
+    return texto if len(texto) <= LETRAS_NO_SENTIDO else texto[:LETRAS_NO_SENTIDO + 1].rsplit(" ", 1)[0][:LETRAS_NO_SENTIDO]
+
+
 def vetor_do_pedido(objeto: str, invocar_modelo: Callable[[str, dict], dict] | None = None,
                     relogio: Callable[[], float] = time.monotonic) -> tuple[str | None, dict[str, Any]]:
     """O vetor de sentido do pedido em base64, com o que a chamada gastou, ou None com o erro (a busca sai então só pelas palavras)."""
     global _sentido_parado_ate
     from contato import vetor_de_sentido
+    objeto = _para_o_sentido(objeto)
     palavras = vetor_de_sentido.texto_do_vetor(objeto)
     if invocar_modelo is None and palavras in _VETORES_FEITOS:      # o mesmo texto dá sempre o mesmo vetor
         return _VETORES_FEITOS[palavras], {"ms_do_vetor": 0.0, "custo_usd": 0.0}

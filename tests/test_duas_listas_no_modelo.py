@@ -139,7 +139,7 @@ def test_as_duas_listas_cabem_no_teto_de_um_centavo():
     assert "letras" not in leve.pedidos[1], "a busca que cabe no teto lê a mesma lista que a busca igual vai ler depois"
 
 
-@pytest.mark.parametrize(("letras", "cada"), [(None, 300), (4200, 300), (3000, 210), (100, 150)])
+@pytest.mark.parametrize(("letras", "cada"), [(None, 210), (4200, 210), (3500, 170), (100, 150)])
 def test_o_banco_encolhe_o_texto_das_compras_e_nao_tira_nenhuma(letras, cada):
     juntas = [{"chave_compra": str(n), "objeto": "[Portal] - " + "x" * 500, "bate_por": "perto"} for n in range(20)]
     lidas = base_de_leitura._as_que_o_modelo_le(juntas, letras)

@@ -28,7 +28,8 @@ SEM_A_COISA = frozenset(["prestação", "prestacao"])       # além das de palav
 PALAVRAS_DA_PARTE = 2
 # O item: o nome começa uma descrição e, logo depois, vêm a unidade e a quantidade. No documento em que ele só é citado no meio de outro item ("pneus maciços" na cadeira de rodas), a
 # maioria das vezes não é item, e a compra não entra.
-VEZES_COMO_ITEM, PARTE_COMO_ITEM = 3, 0.6
+VEZES_COMO_ITEM, PARTE_COMO_ITEM = 1, 0.6            # eram 3 vezes até 28/12/2026: a compra que só tem a coisa num item o escreve uma vez. Quem barra a errada é a IA, que lê o item
+_COM_ACENTO = {"a": "[aáàâã]", "e": "[eéê]", "i": "[ií]", "o": "[oóôõ]", "u": "[uúü]", "c": "[cç]"}
 DOCUMENTOS_LIDOS = 12                    # os que mais repetem o nome. Ler todos os que têm a palavra "mesa" seriam 414
 BASTAM_PELO_TITULO = 6                   # com estas já achadas pelo título, os documentos não são lidos
 _UNIDADE = (r"(?:unidades?|unid|und|un|caixas?|cx|pacotes?|pct|frascos?|fr|quilos?|kg|litros?|lt|l|metros?|m2|m²|m3|m³|m|pares|par|peças?|pç|resmas?|rolos?|gal(?:ão|ões)|serviços?|sv|"
@@ -110,6 +111,12 @@ def no_titulo(objeto: str, nomes: list[str], textos: dict[str, str], no_catalogo
     return achadas
 
 
+def _com_ou_sem_acento(palavra: str) -> str:
+    """O nome chega sem acento, e o documento o escreve com. Até 28/12/2026 a procura era pela letra sem acento, e "cadeira de escritório" só era achada no documento que a escreveu errado. O texto
+    fica como está, porque tirar o acento dele levava meio segundo por busca: são uns 2 milhões de letras."""
+    return "".join(_COM_ACENTO.get(letra, re.escape(letra)) for letra in palavra_inteira.sem_acento(palavra))
+
+
 def nos_itens(con: db.Conexao, nomes: Iterable[str], chaves: Iterable[str]) -> dict[str, str]:
     """{chave da compra: o começo do item} das que têm um dos nomes como item de um documento."""
     chaves, achadas, lidos = list(chaves), {}, {}
@@ -129,7 +136,7 @@ def nos_itens(con: db.Conexao, nomes: Iterable[str], chaves: Iterable[str]) -> d
                                  "AND (chave_compra, sequencial_documento) IN (SELECT * FROM unnest(%s::text[], %s::int[]))",
                                  (_TIPOS_COM_ITENS, [d[0] for d in faltam], [d[1] for d in faltam])).fetchall():
                 lidos[l["chave_compra"], l["sequencial_documento"]].append(l["texto"])
-        regra = re.compile(r"\b" + _LIGACAO.join("(?:" + "|".join(map(re.escape, f)) + ")" for f in formas) + r"\b", re.IGNORECASE)
+        regra = re.compile(r"\b" + _LIGACAO.join("(?:" + "|".join(map(_com_ou_sem_acento, f)) + ")" for f in formas) + r"\b", re.IGNORECASE)
         contas: dict[str, list[Any]] = {}
         for documento in documentos:
             conta = contas.setdefault(documento[0], [0, 0, ""])          # quantas vezes como item, quantas ao todo e o começo do primeiro item

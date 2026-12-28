@@ -98,7 +98,8 @@ FORMA_PARA_A_BUSCA_DE_FORA = {"licitacao": "pregao_eletronico", "dispensa": "dis
 TEMPO_DA_BUSCA_DE_FORA_S = 19.5          # os 20 s de espera (Ramon, 23/12/2026) menos meio segundo, como PRAZO_DA_BUSCA_S
 TEMPO_DA_CONFERENCIA_S = 5.0             # o que já se sabe dos documentos de fora: uma leitura do depósito, que o tela.js repete a cada 3 s sem segurar nada
 QUANTAS = 3
-LETRAS_SEM_CORTE = 4200                  # a lista da busca curta inteira: base_de_leitura.PARA_LER_NA_BUSCA_CURTA compras de LETRAS_NA_BUSCA_CURTA letras
+LETRAS_SEM_CORTE = 4200                  # a lista da busca curta inteira: base_de_leitura.LETRAS_DA_LISTA_CURTA
+RELACOES_DE_PERTO = 2                    # e, quando nenhuma da lista tem o nome inteiro, a relação das primeiras que só estão perto do pedido
 RELACOES_DA_LISTA, RELACOES_DO_NOME = 6, 4   # na busca curta, de quantas das primeiras da lista, e das primeiras que têm o nome da coisa, o modelo diz a relação com o pedido
 PRAZO_DA_LISTA_S = 2.6                   # os 3 s de espera menos a rede e a página: daí em diante a lista sai com o que o modelo já disse, se há compra com o nome no título ou nos itens
 QUANTAS_DE_RESERVA = 12                  # as de fora que o sistema abre quando nenhuma das 3 tem o documento, como em contato/entrega_do_edital_de_fora.py
@@ -144,10 +145,12 @@ def _uma(c: dict[str, Any]) -> str:
 
 def _as_da_relacao(candidatas: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """De quais o modelo diz a relação, na ordem em que as perguntas valem: das que têm o nome da coisa, as que estão entre as primeiras da lista e as primeiras pelo nome, antes as que têm o que a pessoa digitou. A que só está
-    perto do pedido não é perguntada: com ela, a busca de 28/12/2026 chegava a custar 1,27 centavo de dólar, e o teto é 1. Ela aparece quando a maioria a chama de igual."""
+    perto do pedido quase nunca é perguntada: com todas elas, a busca de 28/12/2026 chegava a custar 1,27 centavo de dólar, e o teto é 1. Ela aparece quando a maioria a chama de igual."""
     do_nome = sorted((c for c in candidatas if c.get("bate_por", PALAVRA) != PERTO), key=lambda c: (not c.get("digitada", True), DO_NOME.index(c.get("bate_por", PALAVRA))))
     quais = {_uma(c) for c in [*(c for c in candidatas[:RELACOES_DA_LISTA] if c in do_nome), *do_nome[:RELACOES_DO_NOME]]}
-    return [c for c in do_nome if _uma(c) in quais]
+    # sem nenhuma com o nome inteiro, a que serve costuma ser das primeiras, e sem a relação a regra barrava a que o modelo apontou: em 60 buscas de 28/12/2026, isso trouxe uma certa e nenhuma errada
+    perto = [] if any(c.get("bate_por", PALAVRA) not in (PARTE, PERTO) for c in candidatas) else [c for c in candidatas if c.get("bate_por") == PERTO][:RELACOES_DE_PERTO]
+    return [*(c for c in do_nome if _uma(c) in quais), *perto]
 
 
 class _Concordancia:
