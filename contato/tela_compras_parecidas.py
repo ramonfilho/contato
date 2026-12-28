@@ -81,7 +81,7 @@ from typing import Any
 
 from contato import etapas_da_compra, formas_do_documento, nuvem, palavra_certa
 from contato import tela_visual as visual
-from contato.nomes_da_coisa import PALAVRA, PARTE, SENTIDO, SENTIDO_NA_TELA
+from contato.nomes_da_coisa import PALAVRA, PARTE
 from contato.tela_visual import _e, icone
 from contato.cpf_no_texto import sem_cpf
 from contato.porta_do_cpf import corta_sem_cpf, para_o_log, ponta_do_corte, texto_sem_cpf
@@ -142,14 +142,14 @@ def _as_que_servem(candidatas: list[dict[str, Any]], relacao: dict[str, str], es
                    atrasadas: Iterable[str] = ()) -> tuple[str | None, str | None]:
     """Diz em `serve` quais aparecem, e devolve a igual e a parecida que valem. Serve a que tem relação com o pedido e tem o nome inteiro, no título ou nos itens. Sem a relação, só a
     do título. A que tem só parte do nome aparece quando é a mesma coisa, ou sozinha, quando nenhuma outra serve: em 86 textos de 27/12/2026, das só parecidas com parte do nome
-    serviam 8 em 18, e das que têm o nome inteiro, 57 em 69. A de `atrasadas` foi perguntada e a resposta do modelo não chegou a tempo: ela aparece também pelo item, e a etiqueta vem depois."""
+    serviam 8 em 18, e das que têm o nome inteiro, 57 em 69. A de `duvida`, que uma resposta do modelo disse que serve e a outra disse que não, não aparece: serviam 5 em 12
+    (28/12/2026). A de `atrasadas` foi perguntada e a resposta do modelo não chegou a tempo: ela aparece também pelo item, e a etiqueta vem depois."""
     from contato import juiz_da_base_de_leitura as juiz
     qual = lambda c: relacao.get(c["chave_compra"])  # noqa: E731
-    com_relacao = [c for c in candidatas if qual(c) in (juiz.IGUAL, juiz.PARECIDA) or (qual(c) is None and (c.get("bate_por", PALAVRA) == PALAVRA or (c["bate_por"] not in (PARTE, SENTIDO) and c["chave_compra"] in atrasadas)))]
-    pelo_nome = [c for c in com_relacao if c.get("bate_por") != SENTIDO]
-    servem = [c for c in pelo_nome if c.get("bate_por") != PARTE or qual(c) == juiz.IGUAL]
+    com_relacao = [c for c in candidatas if (qual(c) in (juiz.IGUAL, juiz.PARECIDA) and not c.get("duvida")) or (qual(c) is None and (c.get("bate_por", PALAVRA) == PALAVRA or (c["bate_por"] != PARTE and c["chave_compra"] in atrasadas)))]
+    servem = [c for c in com_relacao if c.get("bate_por") != PARTE or qual(c) == juiz.IGUAL]
     if not servem and not escolha:
-        servem = sorted(pelo_nome, key=lambda c: c["chave_compra"] != parecida)[:1] or [c for c in com_relacao if not c.get("duvida")][:SENTIDO_NA_TELA]
+        servem = sorted(com_relacao, key=lambda c: c["chave_compra"] != parecida)[:1]
     for c in candidatas:
         c["serve"] = c in servem
     chaves = [c["chave_compra"] for c in servem]
@@ -272,7 +272,7 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
     uma = lambda c: min(c["linhas_da_mesma_compra"])  # noqa: E731 - o cartão pode ser o de outra publicação da mesma compra, a que tem o documento da vez
     para_perguntar = lambda quais: [{"chave": uma(c), "objeto": texto_do_modelo(c)} for c in quais]  # noqa: E731
 
-    tem_o_que_mostrar = lambda quais: any(c.get("bate_por", PALAVRA) not in (PARTE, SENTIDO) for c in quais)  # noqa: E731 - sem o modelo, a que tem o nome inteiro
+    tem_o_que_mostrar = lambda quais: any(c.get("bate_por", PALAVRA) != PARTE for c in quais)  # noqa: E731 - sem o modelo, a que tem o nome inteiro
 
     def bastam(quais: list[dict[str, Any]]) -> Callable[[dict[str, str]], bool]:
         """Se as respostas que faltam ainda mudam as 3: as primeiras da ordem que servem já são 3, ou não falta nenhuma."""
@@ -281,7 +281,7 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
             for c in quais:
                 if uma(c) not in ditas:
                     return False
-                servem += ditas[uma(c)] != juiz.NENHUMA and c.get("bate_por") not in (PARTE, SENTIDO)
+                servem += ditas[uma(c)] != juiz.NENHUMA and uma(c) not in relacoes.duvidas and c.get("bate_por") != PARTE
                 if servem >= QUANTAS:
                     return True
             return True

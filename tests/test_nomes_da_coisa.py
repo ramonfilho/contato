@@ -79,13 +79,41 @@ def test_a_lista_nao_espera_o_modelo_que_demora(monkeypatch):
     assert time.perf_counter() - inicio < 0.8 and len(r["compras"]) == 3 and r["relacoes"] == {}
 
 
-def test_sem_o_nome_a_mais_perto_pelo_sentido_so_aparece_com_as_duas_respostas():
-    """Geladeira e frigobar: nenhum título tem o nome, e a compra que serve aparecia só na versão do ar (conferência de 28/12/2026)."""
+def test_a_compra_que_as_duas_respostas_nao_confirmam_nao_aparece():
+    """A régua é 9 em 10 mostradas (Ramon, 27/12/2026): a que uma resposta do modelo disse que serve e a outra disse que não fica fora, no nome inteiro, nos itens e na parte do nome."""
     from contato import tela_compras_parecidas as parecidas
-    compra = lambda chave, por, **mais: {"chave_compra": chave, "bate_por": por, "digitada": False, **mais}  # noqa: E731
-    perto = [compra("frigobar", "sentido"), compra("fogao", "sentido", duvida=True), compra("cama", "sentido")]
-    parecidas._as_que_servem(perto, {"frigobar": "parecida", "fogao": "parecida", "cama": "nenhuma"}, None, None, ["cama"])
-    assert [c["serve"] for c in perto] == [True, False, False]
-    com_o_nome = [compra("geladeira", "itens"), *perto]
-    parecidas._as_que_servem(com_o_nome, {"geladeira": "parecida", "frigobar": "parecida"}, None, None)
-    assert [c["serve"] for c in com_o_nome] == [True, False, False, False]
+    compra = lambda chave, por, **mais: {"chave_compra": chave, "bate_por": por, "digitada": True, **mais}  # noqa: E731
+    lista = [compra("geladeira", "palavra"), compra("freezer", "itens", duvida=True), compra("fogao", "palavra", duvida=True), compra("cama", "palavra")]
+    parecidas._as_que_servem(lista, {"geladeira": "parecida", "freezer": "parecida", "fogao": "parecida", "cama": "nenhuma"}, None, None)
+    assert [c["serve"] for c in lista] == [True, False, False, False]
+    sozinha = [compra("fogao", "parte", duvida=True)]
+    parecidas._as_que_servem(sozinha, {"fogao": "parecida"}, None, None)
+    assert [c["serve"] for c in sozinha] == [False]
+
+
+def test_sem_o_nome_em_nenhum_titulo_a_busca_nao_traz_as_mais_perto_pelo_sentido():
+    """Nas 60 buscas de 28/12/2026, das mais perto pelo sentido serviam 7 em 11. Sem elas a lista fica vazia, e a página traz as de outros órgãos."""
+    from contato import nomes_da_coisa
+    assert not hasattr(nomes_da_coisa, "SENTIDO")
+
+
+def test_a_relacao_guardada_com_a_duvida_nao_se_pergunta_de_novo():
+    """A segunda pessoa com o mesmo pedido lê a resposta do banco, com a dúvida junto, e o modelo não é pago outra vez."""
+    import time
+
+    from contato import tela_compras_parecidas as parecidas
+    guardado, perguntas = {}, []
+
+    def relacionar(objeto, compras):
+        perguntas.append(compras[0]["chave"])
+        return {"relacao": {"fogao": "parecida"}, "duvida": ["fogao"], "custo_usd": 0.0001}
+
+    def uma_busca():
+        r = parecidas._Relacoes(lambda op, dados: {"respostas": {k: guardado[k] for k in dados["chaves"] if k in guardado}}, relacionar, guardado.update, "geladeira")
+        chegou = lambda ditas: "fogao" in ditas  # noqa: E731
+        r.perguntar([{"chave": "fogao", "objeto": "aquisição de fogão"}], chegou)
+        r.esperar(time.perf_counter() + 5, chegou)
+        return r
+    primeira, segunda = uma_busca(), uma_busca()
+    assert perguntas == ["fogao"] and primeira.custo_usd == 0.0001 and segunda.custo_usd == 0
+    assert primeira.ditas == segunda.ditas == {"fogao": "parecida"} and primeira.duvidas == segunda.duvidas == {"fogao"}

@@ -19,5 +19,5 @@ A palavra com letra errada e a busca vazia, em 28/12/2026:
 - A palavra que não existe nos títulos nem nos itens é trocada, antes da IA, pela mais próxima que existe (contato/palavra_certa.py). Vale 1 letra de diferença, e 2 na palavra de 8 letras ou mais. A que existe nunca é trocada.
 - O pedido e a busca do alto, em Contagem e em outros órgãos, partem do mesmo texto corrigido. A página diz "Procurando por poste de concreto."
 - A ida ao banco (compras_para_escolher.corrigir) só sai quando há palavra que o pacote não conhece.
-- Quando nenhum título tem o nome da coisa, aparecem até 2 compras próximas pelo sentido, se as duas respostas do modelo dizem que servem.
+- A compra que uma resposta do modelo diz que serve e a outra diz que não não aparece. Quando nada em Contagem serve, a página avisa e procura sozinha em outros órgãos.
 - A compra que não foi perguntada ao modelo não aparece quando ele respondeu sobre as outras. Em "gasolina", ele recusava as 6 primeiras, e 3 de baixo apareciam sem leitura.

@@ -795,8 +795,7 @@ def test_a_versao_responde_pela_mesma_porta_da_pagina_e_a_resposta_do_modelo_e_g
     assert r["2"]["cartoes"][0] == [show] and r["3"]["disse"] == "nenhuma" and r["3"]["selecionada"] is None and r["3"]["cartoes"] == [] and len(r["1"]["lista"]) == 1
     feitas = len(list((tmp_path / "chamadas").iterdir()))
     # em cada pedido, 5 respostas com os nomes da coisa. Nos dois que têm compra, mais 3 da escolha, e as da relação são as mesmas dela, porque a compra é uma só.
-    # No terceiro nenhum título tem o nome, e são lidas as mais perto pelo sentido: 3 respostas da escolha e 2 da relação de cada uma das 4
-    assert feitas == 3 * 5 + 2 * 3 + 3 + 4 * 2 and versoes.rodar(RAIZ, {**pronta, "modo": "acerto"}) and len(list((tmp_path / "chamadas").iterdir())) == feitas      # a mesma pergunta não se repete
+    assert feitas == 3 * 5 + 2 * 3 and versoes.rodar(RAIZ, {**pronta, "modo": "acerto"}) and len(list((tmp_path / "chamadas").iterdir())) == feitas      # a mesma pergunta não se repete
 
 
 def test_o_tempo_sai_do_codigo_da_versao(tarefa, tmp_path):
@@ -1098,7 +1097,7 @@ def test_as_respostas_do_modelo_ficam_comprimidas(tarefa, tmp_path):
     versoes.rodar(RAIZ, {**pronta, "modo": "acerto"})
     arquivos = list((tmp_path / "respostas").rglob("*.json.gz"))
     abertos = [gzip.decompress(a.read_bytes()).decode() for a in arquivos]
-    assert len(arquivos) == 32 and sum("RESULTADO" in t for t in abertos) == 17 and all("RESULTADO" in t or "POPULAR" in t for t in abertos)
+    assert len(arquivos) == 21 and sum("RESULTADO" in t for t in abertos) == 6 and all("RESULTADO" in t or "POPULAR" in t for t in abertos)
     assert not any(palavra in a.read_bytes() for a in arquivos for palavra in (b"RESULTADO", b"POPULAR"))
 
 

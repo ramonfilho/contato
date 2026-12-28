@@ -49,6 +49,10 @@ CORTES = """() => {
 }"""
 
 
+# O motor do Safari escreve isto como erro quando a pessoa sai da página com um pedido dela ainda no meio. Em 28/12/2026 aconteceu em 1 de 5 rodadas, no /completar, sem defeito na página.
+PEDIDO_CORTADO = "due to access control checks"
+
+
 class Pessoa:
     """Uma pessoa com a sessão dela. Toda página que ela abre passa pela conferência."""
 
@@ -58,7 +62,7 @@ class Pessoa:
         self.pg = self.ctx.new_page()
         self.pg.set_default_timeout(12_000)
         # a troca de página com movimento que a página seguinte corta não é defeito: o motor do Chrome avisa, e nada se perde (tests/test_espera_no_navegador.py)
-        self.pg.on("pageerror", lambda e: defeitos.append(f"{quem}: erro de script: {e}") if "Transition was skipped" not in str(e) else None)
+        self.pg.on("pageerror", lambda e: defeitos.append(f"{quem}: erro de script: {e}") if not any(m in str(e) for m in ("Transition was skipped", PEDIDO_CORTADO)) else None)
         # a foto do Playwright põe uma folha de estilo na página, e a política do site a recusa: esse aviso só existe quando há foto
         da_foto = lambda m: bool(os.environ.get("CONTATO_FOTOS")) and "apply a stylesheet" in m.text  # noqa: E731
         self.pg.on("console", lambda m: defeitos.append(f"{quem}: console: {m.text[:160]}") if m.type == "error" and not da_foto(m) else None)
