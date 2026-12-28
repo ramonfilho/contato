@@ -8,11 +8,12 @@ import pytest
 
 from contato import busca_de_precos as busca
 from contato import precos_no_banco
+from contato.compras_leitor import hoje_em_brasilia
 from contato.lambdas import compras_banco
 from contato.precos_do_tribunal import Preco
 from tests.test_compra_em_andamento import andar, ate, banco, certo, piloto, quem  # noqa: F401
 
-HOJE = dt.date.today()
+HOJE = hoje_em_brasilia()
 
 
 def preco(n, valor, dias=30, descricao="CADEIRA DE RODAS DOBRAVEL EM ACO", unidade="UNIDADE", cidade="Betim", cnpj=None):
