@@ -21,8 +21,10 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from contato import juiz_da_base_de_leitura as juiz
+from contato.mesmas_palavras import chave_da_resposta, para_o_modelo
 
 VOTOS_DO_ITEM = 3
+FAIXAS_DA_QUANTIDADE = ((1, "1"), (12, "2 a 12"), (999, "13 a 999"))      # e "1.000 ou mais"
 BLOCO = 20                  # quantas compras vão em cada pergunta. Os blocos de um item vão ao mesmo tempo
 TAMANHO_DO_ITEM, TAMANHO_DA_COMPRA = 600, 260
 MAX_TOKENS = 2500           # a resposta de 20 compras tem uns 500, e a cortada no meio não vale
@@ -73,14 +75,32 @@ def _limpo(texto: Any, tamanho: int) -> str:
     return " ".join(str(texto or "").split())[:tamanho]
 
 
+def faixa_da_quantidade(quantidade: Any) -> str:
+    """A pergunta e o nome da resposta levam a faixa em vez do número: 10 e 11 unidades do mesmo item são a mesma pergunta. O preço de uma unidade não depende dela, e a conta do total é do banco."""
+    return next((nome for ate, nome in FAIXAS_DA_QUANTIDADE if float(quantidade or 1) <= ate), "1.000 ou mais")
+
+
 def _pergunta_do_item(item: Mapping[str, Any]) -> str:
-    return f"Item: {_limpo(item['texto'], TAMANHO_DO_ITEM)}\nUnidade: {(item['unidade'] or 'unidade').lower()}\nQuantidade: {float(item['quantidade'] or 1):g}"
+    return f"Item: {_limpo(item['texto'], TAMANHO_DO_ITEM)}\nUnidade: {(item['unidade'] or 'unidade').lower()}\nQuantidade: {faixa_da_quantidade(item['quantidade'])}"
 
 
 def _pergunta_das_compras(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]]) -> str:
     linhas = [f"{k}. [{(c['unidade'] or 'sem unidade').lower()}] {_limpo(c['descricao'], TAMANHO_DA_COMPRA)}" for k, c in enumerate(compras, 1)]
-    return (f"Item: {_limpo(item['texto'], TAMANHO_DO_ITEM)}\nUnidade do item: {(item['unidade'] or 'unidade').lower()}\nQuantidade: {float(item['quantidade'] or 1):g}\n\n"
+    return (f"Item: {_limpo(item['texto'], TAMANHO_DO_ITEM)}\nUnidade do item: {(item['unidade'] or 'unidade').lower()}\nQuantidade: {faixa_da_quantidade(item['quantidade'])}\n\n"
             "Compras:\n" + "\n".join(linhas))
+
+
+def chave_do_item(item: Mapping[str, Any], prefeitura: int) -> str:
+    """O nome da resposta de `do_item`: muda com o modelo, a instrução, a prefeitura (o número dela no banco) e com o texto, a unidade e a faixa da quantidade do item."""
+    return chave_da_resposta("tipo do item", prefeitura, juiz.MODELO, SISTEMA_DO_ITEM, para_o_modelo(_pergunta_do_item(item)))
+
+
+def chave_da_compra(item: Mapping[str, Any], compra: Mapping[str, Any], prefeitura: int, pensando: bool = False) -> str:
+    """O nome da resposta sobre uma compra para um item. Cada compra tem a sua: a que entra na base é a única perguntada, e a resposta das outras não muda por causa dela.
+    Vale para todas as secretarias da mesma `prefeitura`, porque o motivo pode repetir o que a pessoa digitou, e não vence: muda só com o texto, a unidade ou a faixa da quantidade do item, a
+    compra comparada, a instrução ou o modelo. Só caixa, espaço e o acento que falta se juntam (mesmas_palavras.para_o_modelo): baia e baía são dois itens."""
+    return chave_da_resposta("par de preços", prefeitura, juiz.MODELO, SISTEMA_DAS_COMPRAS, "pensando" if pensando else "", faixa_da_quantidade(item["quantidade"]), *(para_o_modelo(t) for t in (
+        _limpo(item["texto"], TAMANHO_DO_ITEM), item["unidade"] or "unidade", _limpo(compra["descricao"], TAMANHO_DA_COMPRA), compra["unidade"] or "")))
 
 
 def _perguntar(sistema: str, texto: str, chave: str, chamada: Callable[[str, dict], dict] | None, pensar: bool = False, tempo: float | None = None) -> tuple[str, float]:
@@ -96,7 +116,8 @@ def _campo(resposta: str, nome: str) -> str:
 
 
 def do_item(item: Mapping[str, Any], chave: str, chamada: Callable[[str, dict], dict] | None = None) -> dict[str, Any]:
-    """{"so_deste_contrato", "depende_de", "nomes", "custo_usd"} pela maioria de 3 respostas. Levanta ErroDoJuiz quando menos de 2 chegam."""
+    """{"so_deste_contrato", "depende_de", "nomes", "inteira", "custo_usd"} pela maioria de 3 respostas. Levanta ErroDoJuiz quando menos de 2 chegam, e `inteira` diz se as 3 chegaram: só assim ela
+    fica guardada para as próximas vezes."""
     def uma(_: int) -> tuple[str, float] | None:
         try:
             return _perguntar(SISTEMA_DO_ITEM, _pergunta_do_item(item), chave, chamada)
@@ -109,7 +130,7 @@ def do_item(item: Mapping[str, Any], chave: str, chamada: Callable[[str, dict], 
     so = [v for v, _ in votos if _campo(v, "TIPO").lower().startswith(("só", "so "))]
     nomes = Counter(n.strip(" .").lower() for v, _ in votos for n in _campo(v, "NOMES").split(",") if 2 < len(n.strip()) <= 80)
     motivo = next((m for m in (_campo(v, "O TAMANHO DEPENDE DE") for v in so) if m and not m.lower().startswith("nada")), "")
-    return {"so_deste_contrato": len(so) * 2 > len(votos), "depende_de": motivo, "nomes": [n for n, _ in nomes.most_common(3)], "custo_usd": sum(c for _, c in votos)}
+    return {"so_deste_contrato": len(so) * 2 > len(votos), "depende_de": motivo, "nomes": [n for n, _ in nomes.most_common(3)], "inteira": len(votos) == VOTOS_DO_ITEM, "custo_usd": sum(c for _, c in votos)}
 
 
 def _valor(numero: str) -> float:
@@ -158,49 +179,52 @@ def ler_resposta(resposta: str, item: Mapping[str, Any], compras: Sequence[Mappi
 
 
 def conferir(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None) -> dict[str, Any]:
-    """{"respostas": [{id, veredito, cabem, porque}], "custo_usd"}. O bloco que falha, e a compra que o modelo pulou, são perguntados mais uma vez. Se o bloco falhar de novo, a
-    conferência inteira levanta ErroDoJuiz."""
+    """{"respostas": [{id, veredito, cabem, porque}], "custo_usd"}. A resposta que o modelo não deu leva `sem_resposta`, e não se guarda. O bloco que falha, e a compra que o modelo pulou, são perguntados mais uma vez. Se o bloco cair de novo,
+    `falhou` vem com as respostas dos outros, que já foram pagas. ErroDoJuiz é só quando nenhum respondeu."""
     blocos = [compras[k:k + BLOCO] for k in range(0, len(compras), BLOCO)]
 
-    def um(bloco: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], float]:
+    def um(bloco: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]] | None, float]:
         faltam, ditas, gasto = list(bloco), {}, 0.0
         for vez in (1, 2):
             try:
                 resposta, custo = _perguntar(SISTEMA_DAS_COMPRAS, _pergunta_das_compras(item, faltam), chave, chamada)
             except juiz.ErroDoJuiz:
                 if vez == 2 and not ditas:
-                    raise
+                    return None, gasto
                 continue
             gasto += custo
             ditas.update({r["id"]: r for r in ler_resposta(resposta, item, faltam) if r})
             faltam = [c for c in faltam if c["id"] not in ditas]
             if not faltam:
                 break
-        return [ditas.get(c["id"]) or {"id": c["id"], "veredito": OUTRO, "cabem": None, "porque": "a conferência não respondeu sobre esta compra"} for c in bloco], gasto
+        return [ditas.get(c["id"]) or {"id": c["id"], "veredito": OUTRO, "cabem": None, "porque": "a conferência não respondeu sobre esta compra", "sem_resposta": True} for c in bloco], gasto
     if not blocos:
         return {"respostas": [], "custo_usd": 0.0}
     with ThreadPoolExecutor(len(blocos)) as grupo:
         partes = list(grupo.map(um, blocos))
-    return {"respostas": [r for lista, _ in partes for r in lista], "custo_usd": sum(c for _, c in partes)}
+    if all(lista is None for lista, _ in partes):
+        raise juiz.ErroDoJuiz("o modelo nao respondeu sobre nenhuma compra")
+    return {**({"falhou": True} if any(lista is None for lista, _ in partes) else {}), "respostas": [r for lista, _ in partes for r in lista or ()], "custo_usd": sum(c for _, c in partes)}
 
 
 def pensar_de_novo(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], primeira: Mapping[str, Any], chave: str, chamada: Callable[[str, dict], dict] | None = None,
                    tempo: float | None = None) -> dict[str, Any]:
     """A `primeira` conferência com as compras recusadas julgadas de novo, agora com o modelo pensando. O que ela aceitou continua aceito, e o bloco que falha fica como estava.
-    `tempo` é o teto de cada chamada, em segundos. Mesmo formato de `conferir`, com o custo das duas."""
+    `tempo` é o teto de cada chamada, em segundos. Mesmo formato de `conferir`, com o custo das duas, e `pensadas` diz de quais compras a resposta é nova."""
     recusadas = {r["id"] for r in primeira["respostas"] if r["veredito"] == OUTRO}
     de_novo = [c for c in compras if c["id"] in recusadas]
 
-    def um(bloco: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], float]:
+    def um(bloco: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]] | None, float]:
         try:
             resposta, custo = _perguntar(SISTEMA_DAS_COMPRAS, _pergunta_das_compras(item, bloco), chave, chamada, True, tempo)
         except juiz.ErroDoJuiz:
-            return [], 0.0
+            return None, 0.0
         return [r for r in ler_resposta(resposta, item, bloco) if r], custo
     if not de_novo:
-        return {"respostas": list(primeira["respostas"]), "custo_usd": primeira["custo_usd"]}
+        return {"pensadas": set(), "respostas": list(primeira["respostas"]), "custo_usd": primeira["custo_usd"]}
     blocos = [de_novo[k:k + BLOCO] for k in range(0, len(de_novo), BLOCO)]
     with ThreadPoolExecutor(len(blocos)) as grupo:
         partes = list(grupo.map(um, blocos))
-    novas = {r["id"]: r for lista, _ in partes for r in lista}
-    return {"respostas": [novas.get(r["id"], r) for r in primeira["respostas"]], "custo_usd": primeira["custo_usd"] + sum(c for _, c in partes)}
+    novas = {r["id"]: r for lista, _ in partes for r in lista or ()}
+    return {**({"falhou": True} if any(lista is None for lista, _ in partes) else {}), "pensadas": set(novas),
+            "respostas": [novas.get(r["id"], r) for r in primeira["respostas"]], "custo_usd": primeira["custo_usd"] + sum(c for _, c in partes)}

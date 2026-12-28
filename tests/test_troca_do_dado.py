@@ -155,7 +155,8 @@ def test_o_texto_so_muda_com_o_clique_e_o_termo_aprovado_volta_ou_fica_como_esta
     assert clica(secretaria, termo_de, [0, 1], visto) is True
     passos("termo-de-referencia", (secretaria, "enviou", "secretaria"), (central, "aprovou", "compras"))
     escrever(secretaria, compra, "requisicao")
-    passos("requisicao", (secretaria, "enviou", "secretaria"), (central, "aprovou", "compras"), (central, "aprovou", "orcamento"))
+    passos("requisicao", (secretaria, "enviou", "secretaria"), (central, "aprovou", "compras"))
+    assert andar(central, compra, "requisicao", "aprovou", "orcamento", liberacao=papel("ha_dinheiro"))["feito"] is True
 
     # no edital: a mesma caixa traz a frase da minuta, que vai no mesmo envio. O Anexo I não entra nela, e o edital não segue enquanto o termo diz outra coisa
     anexo = [{"ordem": n, "chave": chave, "titulo": titulo, "texto": texto, "quadros": quadros} for n, (chave, titulo, texto, quadros) in enumerate(anexo_do_termo.partes(ler(termo_de)["partes"]), 3)]

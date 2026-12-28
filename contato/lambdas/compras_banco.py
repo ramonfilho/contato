@@ -77,6 +77,13 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    varredura mensal dos decretos (contato/atualizacao_da_noite.py) chama essa operação. prova.versoes_das_normas recebe usuario_id,
    norma e artigo, grava um texto de prova no artigo vigente numa transação que termina sempre desfeita, e devolve cada passo com o
    esperado, o visto e se bateu (normas_por_artigo.prova_de_versao).
+9.2.1- leis.gravar, leis.estado, leis.assunto e leis.trecho (Decisão 335, migração 0069, contato/leis_guardadas.py): a lei inteira por parágrafo e inciso.
+   leis.gravar recebe lei, dispositivos e dia, só grava o que mudou e devolve o que mudou com as exigências que dependem. leis.estado não recebe nada.
+   leis.assunto recebe usuario_id e assunto (e onde, leis e limite) e abre os artigos em vigor. leis.trecho recebe usuario_id, lei e trecho (e artigo e
+   onde) e diz se o trecho está na norma, palavra por palavra.
+9.2.2- As obrigações da lei (migração 0070, contato/leis_obrigacoes.py). leis.para_ler devolve os artigos sem leitura do texto de hoje, leis.artigos abre alguns
+   artigos de uma norma, e leis.leitura_gravar guarda a leitura do Mac e recusa o trecho que não está na lei. leis.candidatas recebe usuario_id e fatos (e
+   onde) e devolve as obrigações que os fatos abrem. leis.guardadas e leis.guardar leem e guardam as respostas da IA para a compra com os mesmos fatos.
 9.3- decisoes.gravar e decisoes.buscar (item 0.1.8, decisões do TCE-MG e do TCU sobre compras, migração 0027, contato/decisoes_no_banco.py).
    decisoes.gravar recebe linhas (até 200 por chamada, cada uma no formato de decisoes.jsonl: tribunal, numero, chave, data, link, orgao,
    municipio, de_contagem, natureza, grupo, resultado, decisao, causa, causa_id, causas, documento, artigo, trecho, como_causa) e grava
@@ -241,6 +248,8 @@ from contato import (
     exigencias_da_compra,
     fila_da_leitura_de_imagem,
     isolamento_pelo_plano,
+    leis_guardadas,
+    leis_obrigacoes,
     leitura_do_piloto,
     liberacoes_da_compra,
     modelo_de_documento,
@@ -267,7 +276,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
 
 INSTANCIA = "compras"
-OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gravar_varias", "chamadas_de_ia.gasto_hoje",
+OPERACOES = ("leis.para_ler", "leis.artigos", "leis.leitura_gravar", "leis.candidatas", "leis.guardadas", "leis.guardar", "leis.gravar", "leis.estado", "leis.assunto", "leis.trecho", "catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gravar_varias", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "acesso.mudar_usuario", "acesso.nomear_aprovador", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos",
              "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
@@ -290,18 +299,18 @@ OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova c
 OPERACOES += ("acesso.identificar_usuario", "complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.confirmar_linha", "complemento.preparar", "complemento.medidas",
               "complemento.responder_medidas", "complemento.do_mesmo_objeto", "complemento.descricoes_pagas", "complemento.guardar_objeto")   # a entrega, os tamanhos, o plano e a dotação do pedido
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
-              "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.trocar_dado", "documento.desfazer_troca", "documento.devolver_o_termo", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.preliminar", "precos.candidatos", "precos.guardar", "precos.justificar_todas",
+              "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.trocar_dado", "documento.desfazer_troca", "documento.devolver_o_termo", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.preliminar", "precos.candidatos", "precos.soltar", "precos.guardar", "precos.pedir_de_novo", "precos.justificar_todas",
               "consultadas.pesquisa", "consultadas.um_item", "consultadas.anotar", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
-OPERACOES += ("documento.ler_ficha", "documento.guardar_ficha")   # a ficha da compra, que os quatro documentos leem (migração 0059)
-OPERACOES += ("documento.pegar_a_vez", "documento.soltar_a_vez", "documento.parados")   # um redator por documento de cada vez (migração 0059), e os que ficaram sem ninguém escrevendo
 OPERACOES += ("acesso.nomes_que_ficaram", "acesso.decidir_o_que_ficou")   # o nome de conta apagada que continua nos textos: a pessoa vê os trechos e decide
 OPERACOES += ("acesso.apagar_conta",)   # a conta sai de verdade, e o histórico das compras fica (migração 0060)
 OPERACOES += ("acesso.trocar_a_propria_senha",)   # usuario_id, atual e nova: a pessoa troca a senha dela, e as sessões abertas antes acabam
 OPERACOES += ("teste.estado", "teste.marcar", "teste.apagar", "teste.do_dia", "teste.avisado")   # a saída das contas do teste (contato/dados_do_teste.py)
 OPERACOES += ("acesso.sessao",)      # a sessão ainda vale: a página que saiu da cópia guardada do acesso pergunta antes de responder
 OPERACOES += ("registro_de_acesso.gravar", "registro_de_acesso.ler")   # quem entrou e o que fez (contato/registro_de_acesso.py, migração 0060)
-OPERACOES += ("complemento.pegar_a_vez", "complemento.soltar_a_vez")   # só uma rodada prepara o pedido ou escolhe o modelo por vez, e a segunda espera a primeira
 OPERACOES += ("compra.arquivo", "compra.deixar_pronta", "documento.montar")   # as liberações, o Pronto para publicar e a requisição (migração 0063)
+OPERACOES += ("documento.ler_ficha", "documento.guardar_ficha")   # a ficha da compra, que os quatro documentos leem (migração 0059)
+OPERACOES += ("documento.pegar_a_vez", "documento.soltar_a_vez", "documento.parados")   # um redator por documento de cada vez (migração 0059), e os que ficaram sem ninguém escrevendo
+OPERACOES += ("complemento.pegar_a_vez", "complemento.soltar_a_vez")   # só uma rodada prepara o pedido ou escolhe o modelo por vez, e a segunda espera a primeira
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
 TOQUE = {"op": "toque"}
 TAMANHO_MAXIMO_DA_PROVA = 200
@@ -411,6 +420,41 @@ def normas_gravar(con: db.Conexao, argumentos: dict) -> dict:
     r = normas_por_artigo.gravar(con, conferidas)
     return {"linhas": r.lidas, "novas": r.novas, "mudadas": r.mudadas, "iguais": r.iguais, "por_situacao": r.por_situacao,
             "normas_do_catalogo": r.normas_do_catalogo}
+
+
+def leis_operacao(con: db.Conexao, op: str, argumentos: dict) -> dict | list:
+    """A lei por parágrafo e inciso (migração 0069, contato/leis_guardadas.py). A rotina da noite grava e pergunta o estado. O redator e a conferência leem."""
+    podem = {"leis.gravar": ({"lei", "dispositivos", "dia"}, set()), "leis.estado": (set(), set()), "leis.assunto": ({"usuario_id", "assunto"}, {"onde", "leis", "limite"}),
+             "leis.trecho": ({"usuario_id", "lei", "trecho"}, {"artigo", "onde"}), "leis.para_ler": (set(), set()), "leis.artigos": ({"lei", "artigos"}, set()),
+             "leis.leitura_gravar": ({"lei", "modelo", "artigos"}, set()), "leis.candidatas": ({"usuario_id", "fatos"}, {"onde"}),
+             "leis.guardadas": ({"usuario_id", "chaves"}, set()), "leis.guardar": ({"usuario_id", "chave", "resposta"}, set())}
+    obrigatorios, opcionais = podem[op]
+    if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
+        raise EventoInvalido(f"{op} recebe {', '.join(sorted(obrigatorios)) or 'nada'}" + (f" e, opcionais, {', '.join(sorted(opcionais))}" if opcionais else ""))
+    try:
+        if op == "leis.gravar":
+            return leis_guardadas.gravar(con, argumentos["lei"], argumentos["dispositivos"], argumentos["dia"])
+        if op == "leis.estado":
+            return leis_guardadas.estado(con)
+        if op == "leis.para_ler":
+            return leis_obrigacoes.para_ler(con)
+        if op == "leis.artigos":
+            return leis_guardadas.artigos_da_lei(con, argumentos["lei"], argumentos["artigos"])
+        if op == "leis.leitura_gravar":
+            return leis_obrigacoes.gravar_leitura(con, argumentos["lei"], argumentos["modelo"], argumentos["artigos"])
+        if acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1)) is None:
+            raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+        resto = {c: v for c, v in argumentos.items() if c != "usuario_id"}
+        if op == "leis.guardar":
+            return leis_obrigacoes.guardar_resposta(con, resto["chave"], resto["resposta"])
+        with leitura_do_piloto.transacao_so_leitura(con):
+            if op == "leis.candidatas":
+                return leis_obrigacoes.candidatas(con, resto["fatos"], onde=resto.get("onde", ()))
+            if op == "leis.guardadas":
+                return leis_obrigacoes.ler_guardadas(con, resto["chaves"])
+            return leis_guardadas.abrir_assunto(con, **resto) if op == "leis.assunto" else leis_guardadas.conferir_trecho(con, **resto)
+    except (leis_guardadas.PedidoInvalido, leis_guardadas.LeiForaDoSistema, leis_guardadas.LeituraPelaMetade) as erro:
+        raise EventoInvalido(f"{op}: {erro}") from None
 
 
 def normas_estado(con: db.Conexao, argumentos: dict) -> dict:
@@ -832,9 +876,11 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "precos.justificar_todas": ({"usuario_id", "processo_id"}, set()),
     "precos.anexo": ({"usuario_id", "processo_id", "acao_id"}, set()),
     "precos.preliminar": ({"usuario_id", "processo_id"}, set()),       # o valor que o estudo técnico escreve (contato/valor_preliminar.py)
-    "precos.a_preparar": ({"usuario_id", "processo_id"}, set()),   # as três do preparo (contato/preparo_dos_precos.py): o que falta conferir, as compras achadas e o resultado
-    "precos.candidatos": ({"usuario_id", "processo_id", "item_id"}, {"nomes"}),
-    "precos.guardar": ({"usuario_id", "processo_id", "item_id"}, {"conferencia", "sem_comparacao", "final", "como_estava"}),
+    "precos.a_preparar": ({"usuario_id", "processo_id"}, {"quem"}),   # as três do preparo (contato/preparo_dos_precos.py): o que falta conferir, as compras achadas e o resultado
+    "precos.candidatos": ({"usuario_id", "processo_id", "item_id"}, {"nomes", "tipo"}),
+    "precos.soltar": ({"quem", "chaves"}, set()),   # a página que terminou, ou falhou, deixa a outra perguntar ao modelo
+    "precos.guardar": ({"usuario_id", "processo_id", "item_id"}, {"conferencia", "sem_comparacao", "final", "como_estava", "tipo", "so_as_respostas"}),
+    "precos.pedir_de_novo": ({"usuario_id", "processo_id"}, set()),   # a pessoa pediu uma pesquisa nova: só assim o preço conferido muda
     "consultadas.pesquisa": ({"usuario_id", "processo_id"}, {"so_item", "procura"}),   # o precos.ler com as empresas consultadas em cada item (contato/empresas_consultadas.py)
     "consultadas.um_item": ({"usuario_id", "processo_id", "item_id"}, set()),   # o item que a pessoa abriu, sem ler os preços dos outros
     "consultadas.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"empresa", "cnpj", "dia", "consulta_id"}),
@@ -859,8 +905,7 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if "filtro" in resto and not (isinstance(resto["filtro"], dict) and set(resto["filtro"]) <= set(compra_em_andamento.FILTROS_DA_LISTA)
                                   and all(isinstance(v, str) for v in resto["filtro"].values())):
         raise EventoInvalido("filtro tem de trazer só textos, em " + ", ".join(compra_em_andamento.FILTROS_DA_LISTA))
-    modulo = DE_OUTRO_ARQUIVO.get(op) or {"compra": compra_em_andamento, "complemento": complemento_do_pedido, "precos": pesquisa_de_precos,
-              "consultadas": empresas_consultadas}.get(op.partition(".")[0], documentos_do_processo)
+    modulo = DE_OUTRO_ARQUIVO.get(op) or {"compra": compra_em_andamento, "complemento": complemento_do_pedido, "precos": pesquisa_de_precos, "consultadas": empresas_consultadas}.get(op.partition(".")[0], documentos_do_processo)
     try:
         r = getattr(modulo, op.partition(".")[2])(con, *numeros, **resto)
         if op in MUDAM_O_VALOR:
@@ -1231,6 +1276,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return busca_do_piloto.buscar(con, argumentos["usuario_id"], argumentos["q"], tipo=argumentos.get("tipo"), pagina=argumentos.get("pagina", 1))
         except busca_do_piloto.TermoInvalido as erro:
             raise EventoInvalido(str(erro)) from None
+    if op.startswith("leis."):
+        return leis_operacao(con, op, argumentos)
     if op == "normas.gravar":
         return normas_gravar(con, argumentos)
     if op == "normas.buscar":

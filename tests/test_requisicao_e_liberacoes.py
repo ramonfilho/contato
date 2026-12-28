@@ -41,8 +41,8 @@ def documento(usuario, compra, tipo="requisicao"):
     return lido, {p["chave"]: p for p in lido["partes"]}
 
 
-def ate_a_requisicao(quem, termo="A despesa corre pela dotação 1.12.1.12.361.0014.2092.33903000.0101 do orçamento."):  # noqa: F811
-    compra = abrir(quem["saude"])
+def ate_a_requisicao(quem, termo="A despesa corre pela dotação 1.12.1.12.361.0014.2092.33903000.0101 do orçamento.", compra=None):  # noqa: F811
+    compra = compra or abrir(quem["saude"])
     escolher(quem["saude"], compra)
     for etapa, tipo, texto in (("estudo-tecnico", "estudo_tecnico", "O estoque de cadeiras acabou.\n\nSem elas, o paciente não sai do leito."), ("pesquisa-de-precos", None, ""),
                                ("termo-de-referencia", "termo_de_referencia", termo)):
@@ -145,7 +145,7 @@ def test_o_botao_de_escrever_de_novo_monta_a_requisicao_na_hora(com_precos, quem
     requisicao_da_compra.escrever({"usuario_id": quem["saude"], "documento_id": novo["documento_id"]}, lambda op, campos: certo(op, **campos))
     lido, partes = documento(quem["saude"], compra)
     assert lido["documento"]["versao"] == 2 and lido["documento"]["estado"] == "pronto" and len(partes) == 7
-    de_novo = certo("documento.escrever_parte_de_novo", usuario_id=quem["saude"], processo_id=compra, tipo="requisicao", ordem=3, sobre=partes["itens"]["id"])
+    de_novo = certo("documento.escrever_parte_de_novo", usuario_id=quem["saude"], processo_id=compra, tipo="requisicao", ordem=3, sobre=next(p["id"] for p in partes.values() if p["ordem"] == 3))
     assert de_novo["chamar"] is True and documento(quem["saude"], compra)[0]["documento"]["estado"] == "escrevendo"
     assert certo("documento.montar", usuario_id=quem["saude"], documento_id=novo["documento_id"]) == {"terminou": True, "parar": False}
     assert documento(quem["saude"], compra)[0]["documento"]["estado"] == "pronto"

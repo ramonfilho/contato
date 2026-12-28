@@ -18,7 +18,16 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from contato import acesso_do_piloto, complemento_do_pedido, db, etapas_da_compra, liberacoes_da_compra, pesquisa_de_precos, regras_do_edital, troca_do_dado
+from contato import (
+    acesso_do_piloto,
+    complemento_do_pedido,
+    db,
+    etapas_da_compra,
+    liberacoes_da_compra,
+    pesquisa_de_precos,
+    regras_do_edital,
+    troca_do_dado,
+)
 from contato.processo_da_compra import FORA_DO_ALCANCE, TAMANHO_DO_MOTIVO, _mover_em
 
 LIMITE_DA_LISTA = 2000                  # as compras que uma leitura da lista considera. A página mostra POR_PAGINA por vez
@@ -179,6 +188,7 @@ def completar(v: db.Conexao, compra: dict[str, Any]) -> dict[str, Any]:
     compra["pedido"], compra["objeto"] = complemento_do_pedido.do_banco(v, *um, compra["itens"]), complemento_do_pedido.objeto_do_banco(v, *um)
     compra["preco"], compra["plano"] = complemento_do_pedido.preco_do_banco(v, *um), complemento_do_pedido.linha_que_falta(v, *um)
     compra["papeis"] = liberacoes_da_compra.papeis(v, *um)
+    compra["pedido"] = complemento_do_pedido.do_banco(v, *um, compra["itens"])      # a entrega, a linha do plano e a dotação do Complete o pedido, que a requisição leva
     return compra
 
 

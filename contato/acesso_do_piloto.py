@@ -369,23 +369,6 @@ def nomear_aprovador(con: db.Conexao, quem_id: int, alvo_id: int, *, tipos: list
                       "ON CONFLICT (secretaria_id, tipo, usuario_id) WHERE retirado_em IS NULL DO NOTHING", (alvo.id, linha["id"], tipo, quem.id, agora))
 
 
-def identificar_usuario(con: db.Conexao, quem_id: int, alvo_id: int, *, cargo: str, matricula: str, portaria: str = "") -> None:
-    """Grava o cargo, a matrícula e a portaria de nomeação, que saem com o nome da pessoa nos documentos da compra (mudança 0062). Vazio apaga. Vale o mesmo alcance de nomear_aprovador: o central,
-    qualquer pessoa, e quem tem o poder na secretaria, só a gente dela."""
-    quem = _quem_cuida(usuario_por_id(con, quem_id))
-    limpos = {}
-    for nome, valor, maximo in (("cargo", cargo, 120), ("matrícula", matricula, 30), ("portaria", portaria, 120)):
-        limpos[nome] = " ".join(valor.split()) if isinstance(valor, str) else ""
-        if not isinstance(valor, str) or len(limpos[nome]) > maximo:
-            raise CadastroInvalido(f"{'o' if nome == 'cargo' else 'a'} {nome} pode ter até {maximo} letras e números")
-    alvo = usuario_por_id(con, alvo_id) if isinstance(alvo_id, int) and not isinstance(alvo_id, bool) else None
-    if alvo is None or alvo.prefeitura_id != quem.prefeitura_id or (quem.papel != "central" and alvo.secretaria_id != quem.secretaria_id):
-        raise AcessoNegado("usuario fora do alcance de quem pede")
-    with acao_do_usuario(con, quem_id) as a:
-        if a.execute("SELECT compras_identifica_usuario(%s, %s, %s, %s) AS id", (alvo.id, *(limpos[c] or None for c in ("cargo", "matrícula", "portaria")))).fetchone()["id"] is None:
-            raise AcessoNegado("usuario fora do alcance de quem pede")
-
-
 def _sessoes_desde_agora() -> int:
     """A hora desde a qual as sessões valem: o segundo seguinte. A sessão guarda a hora em segundos inteiros, e a que abriu no mesmo segundo da troca é de antes dela."""
     return int(time.time()) + 1
@@ -416,6 +399,23 @@ def trocar_a_propria_senha(con: db.Conexao, quem_id: int, *, atual: str, nova: s
             return campos["sessoes_valem_desde"]
         _contar_o_erro(con, linha, agora)
     raise SenhaAtualErrada("a senha atual nao confere")
+
+
+def identificar_usuario(con: db.Conexao, quem_id: int, alvo_id: int, *, cargo: str, matricula: str, portaria: str = "") -> None:
+    """Grava o cargo, a matrícula e a portaria de nomeação, que saem com o nome da pessoa nos documentos da compra (mudança 0062). Vazio apaga. Vale o mesmo alcance de nomear_aprovador: o central,
+    qualquer pessoa, e quem tem o poder na secretaria, só a gente dela."""
+    quem = _quem_cuida(usuario_por_id(con, quem_id))
+    limpos = {}
+    for nome, valor, maximo in (("cargo", cargo, 120), ("matrícula", matricula, 30), ("portaria", portaria, 120)):
+        limpos[nome] = " ".join(valor.split()) if isinstance(valor, str) else ""
+        if not isinstance(valor, str) or len(limpos[nome]) > maximo:
+            raise CadastroInvalido(f"{'o' if nome == 'cargo' else 'a'} {nome} pode ter até {maximo} letras e números")
+    alvo = usuario_por_id(con, alvo_id) if isinstance(alvo_id, int) and not isinstance(alvo_id, bool) else None
+    if alvo is None or alvo.prefeitura_id != quem.prefeitura_id or (quem.papel != "central" and alvo.secretaria_id != quem.secretaria_id):
+        raise AcessoNegado("usuario fora do alcance de quem pede")
+    with acao_do_usuario(con, quem_id) as a:
+        if a.execute("SELECT compras_identifica_usuario(%s, %s, %s, %s) AS id", (alvo.id, *(limpos[c] or None for c in ("cargo", "matrícula", "portaria")))).fetchone()["id"] is None:
+            raise AcessoNegado("usuario fora do alcance de quem pede")
 
 
 def mudar_usuario(con: db.Conexao, quem_id: int, alvo_id: int, *, cria_acessos: bool | None = None, bloqueado: bool | None = None,
@@ -515,6 +515,14 @@ def conta_do_email(con: db.Conexao, email: Any) -> dict[str, int]:
     """De que conta é a tentativa de entrar que não deu certo, só para o registro de acesso. Vazio quando o e-mail está fora do cadastro. A tela não mostra a ninguém."""
     linha = con.execute("SELECT id FROM usuario WHERE email = %s", (email.strip().lower() if isinstance(email, str) else "",)).fetchone()
     return {"conta": linha["id"]} if linha else {}
+
+
+def numero_da_prefeitura(con: db.Conexao, usuario_id: int) -> int:
+    """O número, no banco, da prefeitura desta pessoa. Ele entra no nome da resposta guardada do modelo: o que uma prefeitura digitou nunca responde a outra."""
+    usuario = usuario_por_id(con, usuario_id)
+    if usuario is None:
+        raise AcessoNegado("usuario fora do cadastro")
+    return usuario.prefeitura_id
 
 
 def autenticar(con: db.Conexao, email: str, senha_digitada: str, agora: dt.datetime | None = None) -> Usuario:

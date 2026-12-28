@@ -242,7 +242,7 @@ def gravar_parte(con: db.Conexao, usuario_id: int, documento_id: int, *, ordem: 
             return {"gravada": False, "parar": False}
         # no documento enviado ou aprovado só entra a parte que alguém mandou escrever de novo, e essa não está pronta. Quem aprova não importa aqui, só a etapa em que a compra está
         if atual["estado"] == "pronta" and etapas_da_compra.estado_do_documento(compra_em_andamento.ler_para_gravar(
-                a, documento["processo_id"], {"aberta_pelo_central": False, "aprovadores": {}}), documento["tipo"]) in ("enviado", "aprovado"):
+                a, documento["processo_id"], {"aberta_pelo_central": False, "aberta_por": None, "aprovadores": {}}), documento["tipo"]) in ("enviado", "aprovado"):
             return {"gravada": False, "parar": False}
         if estado == "pronta" and not (texto or atual["texto"] or "").strip() and not (quadros or atual["quadros"]):
             raise CompraInvalida("a parte pronta precisa do texto ou de um quadro")
@@ -474,5 +474,6 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
                                             "diferente": diferente, "a_trocar": a_trocar, "o_termo_visto": troca_do_dado.visto(no_termo) if no_termo else "",
                                             "o_termo_diz": [{**d, "frases": [{k: x[k] for k in ("ordem", "tabela", "antes", "valor", "depois")} for x in no_termo if x["chave"] == d["chave"]]}
                                                             for d in com_quem(ficha_guardada.por_dado(no_termo))],
-                                            "trocou": [{**{k: v for k, v in t.items() if k != "usuario_id"}, "no_termo": t.get("no_termo", False), "quem": pessoas.get(t["usuario_id"], "")} for t in trocou]},
+                                            "trocou": [{**{k: t[k] for k in "troca quando dados".split()}, "no_termo": t.get("no_termo", False), "quem": pessoas.get(t["usuario_id"], "")}      # os três juntos: sozinho entre aspas, o último seria lido como a pasta (scripts/caminho_do_leitor.py)
+                                                       for t in trocou]},
             "partes": [{**{k: v for k, v in p.items() if k != "usuario_id"}, "quem": pessoas.get(p["usuario_id"], "")} for p in lidas if p["id"] > depois_de]}

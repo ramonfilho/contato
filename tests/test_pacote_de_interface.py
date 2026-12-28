@@ -8,6 +8,7 @@ import ast
 import base64
 import json
 import re
+from pathlib import Path
 
 import pytest
 
@@ -61,6 +62,42 @@ def test_nada_do_pacote_vem_de_fora_e_as_frases_seguem_a_regra_das_telas():
     pacote = (pasta / "interface.js").read_text(encoding="utf-8")
     todas = {**frases(pacote[pacote.index("const textos = {"):pacote.index("const tempos = {")]), **frases((pasta / "interface-ajustes.js").read_text(encoding="utf-8"))}
     assert len(todas) > 80 and {k: v for k, v in todas.items() if PROIBIDO.search(v)} == {}
+
+
+def _nomes_de_fora(texto):
+    """Os nomes declarados na função que abraça o script inteiro (dois espaços de recuo), com as linhas de cada um."""
+    linhas_do_nome = {}
+    for n, linha in enumerate(texto.split("\n"), 1):
+        achou = re.match(r"  (?:function (?P<funcao>\w+)|(?:var|let|const) (?P<resto>.+))", linha)
+        if not achou:
+            continue
+        if achou["funcao"]:
+            linhas_do_nome.setdefault(achou["funcao"], []).append(n)
+            continue
+        fundo, espera = 0, True                    # "var a = f(x, y), b = 2;" declara a e b, e a vírgula de dentro dos parênteses não conta
+        for pedaco in re.findall(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[\w$]+|[()\[\]{},;]""", achou["resto"]):
+            if pedaco in "([{":
+                fundo += 1
+            elif pedaco in ")]}":
+                fundo -= 1
+            elif fundo <= 0 and pedaco == ";":
+                break
+            elif fundo == 0 and pedaco == ",":
+                espera = True
+            elif espera:
+                linhas_do_nome.setdefault(pedaco, []).append(n)
+                espera = False
+    return linhas_do_nome
+
+
+def test_nenhum_script_das_telas_declara_o_mesmo_nome_duas_vezes_na_funcao_de_fora():
+    """Dois pacotes puseram um "lugar" cada um no compra.js (28/12/2026). O segundo apagou o primeiro, e o aviso de pedido aberto ficou em cima dos campos."""
+    assert _nomes_de_fora("  var a = f(b, c), d = [e, g];\n    var a = 1;\n  function a(h) {") == {"a": [1, 3], "d": [1]}
+    scripts = sorted((Path(tela.__file__).parent / "tela_estatica").glob("*.js"))
+    assert "compra.js" in [s.name for s in scripts]
+    for script in scripts:
+        nomes = _nomes_de_fora(script.read_text(encoding="utf-8"))
+        assert {nome: linhas for nome, linhas in nomes.items() if len(linhas) > 1} == {}, script.name
 
 
 def test_o_guia_de_como_uma_tela_nova_usa_o_pacote_cabe_em_15_linhas_e_so_cita_o_que_existe():

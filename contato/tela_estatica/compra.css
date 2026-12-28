@@ -278,6 +278,10 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .o-que-completa dd{margin:2px 0 0}
 .sem-comparacao{display:flex;gap:.75rem;align-items:flex-start;margin:0;padding:.9rem 1rem;border-left:4px solid var(--bring-primary);background:var(--bring-soft);border-radius:6px;max-width:80ch}
 .sem-comparacao .ic{flex:none;margin-top:.15rem}
+.nota-do-preco{display:block;font-size:14px;font-weight:400;color:var(--bring-muted)}.valor-da-compra .nota-do-preco{display:inline}
+.noticia-dos-precos{display:grid;gap:10px;margin:0 0 12px}.noticia-dos-precos .br-message{margin:0}.preco-provisorio{border-left-color:#C2850C;background:#FFF8E1}
+.precos-que-mudaram{display:grid;gap:10px;margin:0;padding:0;list-style:none}.precos-que-mudaram li{display:grid;grid-template-columns:minmax(96px,max-content) minmax(0,1fr);gap:4px 16px}
+.precos-que-mudaram li>strong{font-variant-numeric:tabular-nums}.precos-que-mudaram div{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}@media(max-width:600px){.precos-que-mudaram li{grid-template-columns:minmax(0,1fr)}}
 .o-que-fazer{display:flex;gap:.6rem;align-items:flex-start;font-weight:600;max-width:80ch}.o-que-fazer .ic{flex:none;margin-top:.15rem;color:#8A5B00}
 .quem-respondeu{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0}.quem-respondeu [hidden]{display:none}.dentro-do-item[aria-busy]{min-height:120px;align-content:start}
 .campo-do-arquivo [hidden]{display:none}

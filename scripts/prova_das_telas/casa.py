@@ -18,7 +18,16 @@ from urllib.parse import parse_qs, urlsplit
 import psycopg
 
 from contato import acesso_do_piloto as acesso
-from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, orcamento_da_prefeitura, passado_das_compras, redator_de_exemplo, registro_de_acesso
+from contato import (
+    chamadas_de_ia,
+    db,
+    fornecedores_na_tela,
+    nuvem,
+    orcamento_da_prefeitura,
+    passado_das_compras,
+    redator_de_exemplo,
+    registro_de_acesso,
+)
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_documento as documento
 from contato import tela_do_piloto as tela
@@ -63,29 +72,6 @@ def _invocar(_funcao: str, pedido: dict, **_k):
     if pedido.get("op") not in RESPOSTAS_DA_NUVEM:
         raise nuvem.NuvemErro(f"a prova das telas não tem resposta para {pedido.get('op')}")
     return {"ok": True, "resultado": RESPOSTAS_DA_NUVEM[pedido["op"]](pedido)}
-
-
-def _do_complemento(con: db.Conexao) -> None:
-    """O que a página Complete o pedido lê: o plano anual, o orçamento e as compras antigas que dizem onde entregar, em quanto tempo e com que dotação."""
-    for tipo, codigo, descricao, classe in (("material", 901, "CAMISETA, MATERIAL: MALHA FRIA, TIPO MANGA: CURTA, COR: BRANCA", "VESTUÁRIO E UNIFORMES"),
-                                            ("servico", 902, "MANUTENÇÃO E INSTALAÇÃO DE AR CONDICIONADO", "MANUTENÇÃO DE EQUIPAMENTOS")):
-        con.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, classe_codigo, classe_nome, situacao, incluido_em) "
-                    "VALUES (%s, %s, %s, 2, %s, 2, %s, 'ativo', '2026-12-20')", (tipo, codigo, descricao, classe, classe))
-    orcamento_da_prefeitura.carregar(con)
-    with db.escrever(con):
-        ano, agora = int(db.agora_iso()[:4]), db.agora_iso()
-        for do_ano in (ano, ano + 1):
-            con.execute("INSERT INTO plano_anual_de_contratacoes (id_pca, cnpj_orgao, ano, total_de_itens, valor_total, lido_em, conferido_em) VALUES (%s, %s, %s, 4, 460000, %s, %s)",
-                        (f"plano-{do_ano}", ALFA, do_ano, agora, agora))
-            for n, (classe, valor) in enumerate((("VESTUÁRIO E UNIFORMES", 120000), ("MANUTENÇÃO DE EQUIPAMENTOS", 240000), ("MATERIAL DE ESCRITÓRIO", 60000), ("GÊNEROS ALIMENTÍCIOS", 40000)), 101):
-                con.execute("INSERT INTO item_do_plano_anual (id_pca, numero_item, cnpj_orgao, ano, unidade_requisitante, descricao, classe_nome, valor_total, lido_em) "
-                            "VALUES (%s, %s, %s, %s, 'SECRETARIA MUNICIPAL DE SAÚDE', %s, %s, %s, %s)", (f"plano-{do_ano}", n, ALFA, do_ano, classe, classe, valor, agora))
-                con.execute("INSERT INTO secretaria_do_item_do_plano (id_pca, numero_item, secretaria_id, nome_lido, origem, como, calculada_em) "
-                            "VALUES (%s, %s, (SELECT id FROM secretaria WHERE slug = 'saude'), 'SECRETARIA MUNICIPAL DE SAÚDE', 'portal', 'portal', %s)", (f"plano-{do_ano}", n, agora))
-        for l in con.execute("SELECT chave_origem FROM compra_publicada_do_orgao ORDER BY chave_origem").fetchall():
-            con.execute("INSERT INTO passado_da_compra (chave_compra, enderecos, prazo, forma, dotacoes, versao, lida_em) VALUES (%s, %s, %s, %s, %s, %s, %s)", (
-                l["chave_origem"], json.dumps([{"via": "Rua Dois", "numero": "225", "bairro": "Jardim Riacho das Pedras", "cep": "32250010", "vezes": 2}]), json.dumps({"dias": 10, "uteis": True}),
-                json.dumps({"partes": True, "cada_dias": 30}), json.dumps(["1113.10.301.0004.2062.339030"]), passado_das_compras.VERSAO, agora))
 
 
 PARADAS = ("compra_requisicao", "compra_ccoaf", "compra_parecer", "compra_voltou", "compra_numeros", "compra_pronta")       # os nomes que o telas.txt usa entre chaves
@@ -133,6 +119,29 @@ def _levar(fonte: tela.Fonte, quem: int, compra: int, parada: str) -> int:
     return compra
 
 
+def _do_complemento(con: db.Conexao) -> None:
+    """O que a página Complete o pedido lê: o plano anual, o orçamento e as compras antigas que dizem onde entregar, em quanto tempo e com que dotação."""
+    for tipo, codigo, descricao, classe in (("material", 901, "CAMISETA, MATERIAL: MALHA FRIA, TIPO MANGA: CURTA, COR: BRANCA", "VESTUÁRIO E UNIFORMES"),
+                                            ("servico", 902, "MANUTENÇÃO E INSTALAÇÃO DE AR CONDICIONADO", "MANUTENÇÃO DE EQUIPAMENTOS")):
+        con.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, classe_codigo, classe_nome, situacao, incluido_em) "
+                    "VALUES (%s, %s, %s, 2, %s, 2, %s, 'ativo', '2026-12-20')", (tipo, codigo, descricao, classe, classe))
+    orcamento_da_prefeitura.carregar(con)
+    with db.escrever(con):
+        ano, agora = int(db.agora_iso()[:4]), db.agora_iso()
+        for do_ano in (ano, ano + 1):
+            con.execute("INSERT INTO plano_anual_de_contratacoes (id_pca, cnpj_orgao, ano, total_de_itens, valor_total, lido_em, conferido_em) VALUES (%s, %s, %s, 4, 460000, %s, %s)",
+                        (f"plano-{do_ano}", ALFA, do_ano, agora, agora))
+            for n, (classe, valor) in enumerate((("VESTUÁRIO E UNIFORMES", 120000), ("MANUTENÇÃO DE EQUIPAMENTOS", 240000), ("MATERIAL DE ESCRITÓRIO", 60000), ("GÊNEROS ALIMENTÍCIOS", 40000)), 101):
+                con.execute("INSERT INTO item_do_plano_anual (id_pca, numero_item, cnpj_orgao, ano, unidade_requisitante, descricao, classe_nome, valor_total, lido_em) "
+                            "VALUES (%s, %s, %s, %s, 'SECRETARIA MUNICIPAL DE SAÚDE', %s, %s, %s, %s)", (f"plano-{do_ano}", n, ALFA, do_ano, classe, classe, valor, agora))
+                con.execute("INSERT INTO secretaria_do_item_do_plano (id_pca, numero_item, secretaria_id, nome_lido, origem, como, calculada_em) "
+                            "VALUES (%s, %s, (SELECT id FROM secretaria WHERE slug = 'saude'), 'SECRETARIA MUNICIPAL DE SAÚDE', 'portal', 'portal', %s)", (f"plano-{do_ano}", n, agora))
+        for l in con.execute("SELECT chave_origem FROM compra_publicada_do_orgao ORDER BY chave_origem").fetchall():
+            con.execute("INSERT INTO passado_da_compra (chave_compra, enderecos, prazo, forma, dotacoes, versao, lida_em) VALUES (%s, %s, %s, %s, %s, %s, %s)", (
+                l["chave_origem"], json.dumps([{"via": "Rua Dois", "numero": "225", "bairro": "Jardim Riacho das Pedras", "cep": "32250010", "vezes": 2}]), json.dumps({"dias": 10, "uteis": True}),
+                json.dumps({"partes": True, "cada_dias": 30}), json.dumps(["1113.10.301.0004.2062.339030"]), passado_das_compras.VERSAO, agora))
+
+
 def _semear(con: db.Conexao) -> dict[str, int]:
     """As pessoas e os dados inventados. Devolve os números que o telas.txt usa entre chaves."""
     acesso.semear_cadastro(con, acesso.carregar_cadastro())
@@ -149,12 +158,12 @@ def _semear(con: db.Conexao) -> dict[str, int]:
     for n in range(40):
         chamadas_de_ia.gravar(con, dict(tarefa="ler_plano", modelo="claude-haiku-5-5", uso={"entrada": 100, "saida": 10, "cache_lidos": 0, "cache_escritos": 0}, custo=0.0125, lote=False, itens=1,
                                         inicio=db.agora_iso(), passo="ler_plano", documento=f"termo de referência {n}", tipo="leitura"))
-    _do_complemento(con)
     for n in range(60):         # duas páginas do registro de acesso, de todos os jeitos que ele fala
         registro_de_acesso.gravar(con, {"pedido": str(uuid.UUID(int=n)), "quando": time.time() - 60 * n, "usuario_id": n % 3 + 1, "resposta": 200, "endereco": "2804:14c:65a1:4f00:9d2e:7bff:fe31:88aa",
                                         **ACESSOS[n % len(ACESSOS)]})
     from tests.test_pesquisa_de_precos import carregar, preco
     carregar(con, *(preco(1000 + 10 * n + k, round(valor * vezes, 2), descricao=CATALOGO[n]) for n, valor in enumerate((23.9, 1480.0, 5.35, 689.0)) for k, vezes in enumerate((0.95, 1.0, 1.04, 1.1))))
+    _do_complemento(con)
     fonte, central, numeros = tela.fonte_direta(con), con.execute("SELECT id FROM usuario WHERE email = 'central@prova.invalid'").fetchone()["id"], []
     for n, (texto, secretaria) in enumerate((("papel sulfite a4", "educacao"), ("oxigênio medicinal", "saude"), ("arroz tipo 1", "educacao"), ("cadeira giratória com braço", "saude")) * 7):
         achado = fonte.encaixar([texto])[0]
@@ -173,7 +182,7 @@ def _semear(con: db.Conexao) -> dict[str, int]:
             con.execute("INSERT INTO usuario (prefeitura_id, secretaria_id, email, nome, papel, senha_hash, acesso_bloqueado_em) SELECT prefeitura_id, secretaria_id, %s, %s, papel, senha_hash, %s "
                         "FROM usuario WHERE email = 'saude@prova.invalid'", (f"servidor{n:02d}@prova.invalid", f"Servidor Inventado {n:02d}", "2026-12-20T10:00:00-03:00" if n % 10 == 0 else None))
     paradas = {p: _levar(fonte, central, numero, p.removeprefix("compra_")) for p, numero in zip(PARADAS, (numeros[3], numeros[5], numeros[7], numeros[9], numeros[11], numeros[10]), strict=True)}
-    return {**da_saude, **paradas, "nos_precos": _na_etapa_dos_precos(con, fonte), "processo": numeros[0], "outro_processo": numeros[1], "da_saude": con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]}
+    return {**paradas, **da_saude, "nos_precos": _na_etapa_dos_precos(con, fonte), "processo": numeros[0], "outro_processo": numeros[1], "da_saude": con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]}
 
 
 def _na_etapa_dos_precos(con: db.Conexao, fonte: tela.Fonte) -> int:

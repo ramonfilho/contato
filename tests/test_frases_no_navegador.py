@@ -18,6 +18,7 @@ from tests.test_compra_em_andamento import (  # noqa: F401 - as fixtures do banc
     banco,
     certo,
     escrever,
+    papel,
     piloto,
     papel,
 )

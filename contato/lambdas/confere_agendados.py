@@ -177,14 +177,6 @@ def _agora(evento: object) -> tuple[dt.datetime, bool]:
     return hora, True
 
 
-def _conferir_o_gasto() -> dict:
-    """O crédito da chave da Anthropic (contato/gasto_da_chave.py). O erro sobe, e o alarme desta função avisa."""
-    r = gasto_da_chave.conferir(_cliente, os.environ[VARIAVEL_DO_TOPICO], os.environ[gasto_da_chave.VARIAVEL_DO_PARAMETRO],
-                                os.environ[gasto_da_chave.VARIAVEL_DO_GRUPO], dt.datetime.now(db.FUSO))
-    print(json.dumps({"gasto_da_chave": r}), flush=True)
-    return r
-
-
 def do_dia_do_piloto(funcao: str, publicar: Callable[[str, str], Any], invocar: Callable[..., Any] | None = None) -> dict:
     """O que o sistema de compras precisa uma vez por dia: tirar do registro de acesso o que passou de 6 meses e avisar, sete dias antes, que as contas de um teste sem
     contrato podem sair. Nada sai aqui: só na página Dados do teste, com a confirmação. O e-mail vai antes da anotação, e assim a falha no meio repete o aviso no
@@ -201,6 +193,14 @@ def do_dia_do_piloto(funcao: str, publicar: Callable[[str, str], Any], invocar: 
             raise RuntimeError("o servico de e-mail nao devolveu o numero do aviso, e ele nao foi anotado")
         pedir("teste.avisado", prefeitura_id=e["prefeitura_id"], terminou_em=e["terminou_em"], codigo=e["codigo"], mensagem=saiu["MessageId"])
     return {"sairam_do_registro": dia["sairam_do_registro"], "avisos_do_teste": len(dia["avisar"])}
+
+
+def _conferir_o_gasto() -> dict:
+    """O crédito da chave da Anthropic (contato/gasto_da_chave.py). O erro sobe, e o alarme desta função avisa."""
+    r = gasto_da_chave.conferir(_cliente, os.environ[VARIAVEL_DO_TOPICO], os.environ[gasto_da_chave.VARIAVEL_DO_PARAMETRO],
+                                os.environ[gasto_da_chave.VARIAVEL_DO_GRUPO], dt.datetime.now(db.FUSO))
+    print(json.dumps({"gasto_da_chave": r}), flush=True)
+    return r
 
 
 def handler(evento: object = None, contexto: object = None) -> dict:

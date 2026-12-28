@@ -23,15 +23,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from contato import documentos_do_processo, juiz_da_base_de_leitura, modelo, nuvem
+from contato import documentos_do_processo, juiz_da_base_de_leitura, modelo, nuvem, regras_do_edital
 from contato import gasto_da_chave as gasto
 from contato import tela_do_documento as documento
 from contato import tela_do_piloto as tela
+from contato.tela_da_compra import agora
 from contato.lambdas import compras_banco
 from contato.lambdas import redator as na_nuvem
 from tests.test_busca_e_custo_do_piloto import BASE, SEGREDO
-from tests.test_complemento_pela_tela import _campos
-from tests.test_compra_em_andamento import andar, banco, certo, com_precos, papel, piloto, quem  # noqa: F401
+from tests.test_complemento_pela_tela import _campos, semear_plano
+from tests.test_compra_em_andamento import andar, banco, certo, com_precos, escrever, papel, piloto, quem  # noqa: F401
 from tests.test_redator_na_nuvem import CHAVE, PARTE, CopiasDaFuncaoDoBanco, ModeloDeMentira, _juntos, resposta
 
 CHAVE_NOVA, REDATOR, BANCO, COFRE = "a-chave-da-outra-conta", "a-do-redator", "a-do-banco", "/o/nome/dela"
@@ -407,6 +408,76 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
     assert certo("documento.parados") == [] and not aws.erros and [a for a in aws.emails if "parou de pagar" not in a] == [] and len(aws.emails) == 1
     achou = [(quem_leu, rota, consulta, m[0]) for quem_leu, rota, consulta, corpo in casa.lidas if (m := PEDE_PARA_A_PESSOA.search(re.sub(r"<(script|style).*?</\1>|<[^>]+>", " ", corpo, flags=re.S)))]
     assert achou == [] and CHAVE not in "".join(capsys.readouterr()) and CHAVE_NOVA not in "".join(corpo for *_, corpo in casa.lidas)
+
+
+def test_do_pedido_completo_ao_pronto_para_publicar_com_o_redator_da_nuvem(casa, banco):  # noqa: F811
+    """As etapas uma entregando para a outra, pelas páginas (28/12/2026): o que a pessoa confirma no Complete o pedido chega à requisição e ao edital, as três respostas de fora entram pela página
+    delas, e os números do fim caem na capa que o redator escreveu, sem mexer no corpo aprovado."""
+    casa.mentira.responde, saude, central = copia_a_ficha, casa.saude, casa.central
+    semear_plano(banco)
+    banco.execute("UPDATE usuario SET cargo = 'Assistente administrativo', matricula = '1234-5'")
+    destino = saude.aperta("/pedido", "", "Abrir pedido", t_1="cadeira de rodas", n_1="2", u_1="", a_1="cadeira de rodas", i_1="nenhum")
+    compra = int(re.search(r"/completar\?processo=(\d+)", destino)[1])
+    onde = f"processo={compra}"
+    saude.aperta("/completar", onde, "Confirmar e seguir", **{**_campos(saude.ve("/completar", onde)), "endereco": "Rua Dois, 225, Centro", "plano": "7", "dotacao": "outra",
+                                                              "dotacao_outra": "1131.10.301.0016.2110.33903000"})
+    saude.aperta("/compras-parecidas", onde, "Escrever sem modelo")
+
+    def escreve(pessoa, tipo, botao, *tipos):
+        pessoa.aperta("/documento", f"{onde}&tipo={tipo}", botao)
+        for t in tipos or (tipo,):
+            pessoa.acompanha(compra, t)
+
+    def responde(por, resposta, **mais):
+        r = central._pede("POST", "/liberacoes", campos={"token": tela.token_do_formulario(SEGREDO, central.sessao), "processo": str(compra), "por": por, "resposta": resposta,
+                                                         "dia": f"{agora().date():%d/%m/%Y}", **mais})
+        assert r["statusCode"] == 303, re.sub(r"<[^>]+>", " ", r["body"])[:600]
+
+    def preenche(pessoa, *tipos):
+        """Cada dado que ficou marcado como falta, fora os da capa, a pessoa escreve na caixa da parte."""
+        for tipo in tipos:
+            while p := next((p for p in lido(casa, compra, tipo)["partes"] if "[FALTA" in (p["texto"] or "") and p["chave"] != "capa"), None):
+                corrige(pessoa, casa, compra, tipo, re.search(r"\[FALTA:[^\]]+\]", p["texto"])[0], "o que a pessoa escreveu")
+
+    escreve(saude, "estudo_tecnico", "Escrever o estudo técnico")
+    envia_e_aprova(casa, compra, "estudo_tecnico")
+    com_precos(casa.ids["saude"], compra)
+    envia_e_aprova(casa, compra, None)
+    escreve(saude, "termo_de_referencia", "Escrever o termo de referência")
+    preenche(saude, "termo_de_referencia")
+    envia_e_aprova(casa, compra, "termo_de_referencia")
+
+    # a requisição já nasceu com o que a pessoa confirmou no pedido e com o valor da pesquisa de preços
+    requisicao = {p["chave"]: p["texto"] for p in certo("documento.ler", usuario_id=casa.ids["saude"], processo_id=compra, tipo="requisicao")["partes"]}
+    assert "linha 7 do plano anual" in requisicao["pedido"] and "Rua Dois, 225, Centro" in requisicao["responsavel"] and "1131.10.301.0016.2110.33903000" in requisicao["dinheiro"]
+    assert "R$ 220,00" in requisicao["itens"] and "Dotação orçamentária: 1131.10.301.0016.2110.33903000." in requisicao["previsao"]
+    envia_e_aprova(casa, compra, "requisicao")
+    responde("orcamento", "ha_dinheiro", numero="77/2026")
+
+    # o edital e a minuta que o redator escreveu. Os números da capa não seguram a ida ao parecer
+    escreve(central, "edital", "Escrever o edital e a minuta", "edital", "minuta_do_contrato")
+    preenche(central, "edital", "minuta_do_contrato")
+    central.aperta("/documento", f"{onde}&tipo=edital", "Mandar para o parecer")
+    responde("juridico", "favoravel", numero="14/2026", texto_da_liberacao="Opino pela legalidade da disputa.")
+    aprovado = {(tipo, p["ordem"]): p["texto"] for tipo in ("edital", "minuta_do_contrato") for p in lido(casa, compra, tipo)["partes"]}
+    responde("autoridade", "autorizada", numero="31/2026")
+
+    # só agora os números são obrigatórios. Eles entram na capa e nos lugares marcados, e o dia da disputa é contado de hoje
+    pagina = central.ve("/publicar", onde)
+    assert "Faltam só os números." in pagina
+    numeros = {"numero_do_edital": "15/2027", "numero_do_processo": "201/2027", "numero_do_pregao": "9/2027", "processo_no_sei": "26.0.000001234-5", "pregoeiro": "Célia Prado"}
+    r = central._pede("POST", "/publicar", campos={"token": tela.token_do_formulario(SEGREDO, central.sessao), "processo": str(compra), "sugerido": re.search(r'name="sugerido" value="([^"]+)"', pagina)[1], **numeros})
+    assert r["statusCode"] == 303, re.sub(r"<[^>]+>", " ", r["body"])[:600]
+    capa = lido(casa, compra, "edital")["partes"][0]
+    disputa = regras_do_edital.calendario(agora().date(), regras_do_edital.BENS).disputa
+    for dito in ("EDITAL DE LICITAÇÃO Nº 15/2027", "PROCESSO LICITATÓRIO Nº 201/2027", "PREGÃO ELETRÔNICO Nº 9/2027", "Pregoeiro(a): Célia Prado", f"no dia {regras_do_edital.por_extenso(disputa)}, às"):
+        assert dito in capa["texto"], dito
+    for tipo in ("edital", "minuta_do_contrato"):
+        for p in lido(casa, compra, tipo)["partes"]:
+            assert "[FALTA" not in (p["texto"] or "") + str(p["quadros"]), (tipo, p["ordem"])
+            if "[FALTA" not in (aprovado[tipo, p["ordem"]] or "") and p["chave"] != "capa":
+                assert p["texto"] == aprovado[tipo, p["ordem"]], (tipo, p["ordem"], "o documento aprovado não muda")
+    assert "O edital está pronto para publicar." in central.ve("/publicar", onde) and "Pronto para publicar" in saude.ve("/compra", onde)
 
 
 def _na_funcao(aws, pedido):

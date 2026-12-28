@@ -43,8 +43,8 @@ central | usuários com erros | /usuarios | clica form[aria-label='Novo usuário
 central | mudar um usuário | /usuarios | clica details.muda-usuario summary > pausa 100 | details[open]
 saude | usuários de quem cria na secretaria | /usuarios
 central | senha de quem esqueceu | /usuarios | clica tr:has-text('Rosa Lima') details.muda-usuario summary > pausa 100 | details[open]
-central | senha de uma colega da central | /usuarios?usuarios-pagina=2 | clica tr:has-text('Vera Colares') details.muda-usuario summary > pausa 100 | details[open]
-central | senha com as duas diferentes | /usuarios?usuarios-pagina=2 | clica tr:has-text('Vera Colares') details.muda-usuario summary > escreve details[open] input[name=senha] = senha-inventada-1 > escreve details[open] input[name=senha2] = senha-inventada-2 > clica details[open] form[aria-label^='Trocar a senha'] button > pausa 300 | details[open]
+central | senha de uma colega da central | /usuarios?usuarios-busca=Vera | clica tr:has-text('Vera Colares') details.muda-usuario summary > pausa 100 | details[open]
+central | senha com as duas diferentes | /usuarios?usuarios-busca=Vera | clica tr:has-text('Vera Colares') details.muda-usuario summary > escreve details[open] input[name=senha] = senha-inventada-1 > escreve details[open] input[name=senha2] = senha-inventada-2 > clica details[open] form[aria-label^='Trocar a senha'] button > pausa 300 | details[open]
 saude | minha senha | /minha-senha
 saude | minha senha com a atual errada | /minha-senha | escreve #s-atual = nao-e-esta > escreve #s-senha = senha-inventada-1 > escreve #s-senha2 = senha-inventada-1 > clica main form button[type=submit] > pausa 800
 saude | minha senha trocada | /minha-senha?feito=trocada | espera .ui-aviso | main, .ui-avisos
