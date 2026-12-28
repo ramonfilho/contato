@@ -46,7 +46,7 @@ def na_0070(novo_banco_url, tmp_path):
 
 
 def _duas_compras_e_duas_pessoas(con) -> tuple[list[int], list[int]]:
-    um = lambda sql, *valores: con.execute(sql, valores).fetchone()["id"]  # noqa: E731
+    um = lambda sql, *valores: con.execute(sql, valores).fetchone()["id"]
     acesso_do_piloto.semear_cadastro(con, acesso_do_piloto.carregar_cadastro())
     secretaria, sistema = um("SELECT min(id) AS id FROM secretaria"), um("SELECT min(id) AS id FROM sistema")
     pessoas = [um("INSERT INTO usuario (prefeitura_id, email, nome, senha_hash, papel, secretaria_id) SELECT prefeitura_id, %s, 'Prova', 'x', 'secretaria', id FROM secretaria WHERE id = %s RETURNING id",
