@@ -1041,7 +1041,7 @@ def test_na_pagina_sem_busca_os_nomes_da_coisa_sao_pedidos_antes_do_clique(pagin
     pagina.pg.wait_for_selector("text=vai para")
     monkeypatch.setattr(tela, "adiantar_os_nomes", lambda objeto: lambda espera=False: {"nomes": ["obra", "reforma"], "comum": "pintura", "custo_usd": 0.0})
     pagina.abrir(processo)                                                                       # a página da escolha feita, que não busca nada
-    playwright.expect(pagina.pg.locator("#de-fora input[name=nomes]")).to_have_value("obra|reforma||pintura")
+    playwright.expect(pagina.pg.locator("#de-fora input[name=nomes]")).to_have_value(re.compile(r"[\w=-]+\.\w+"))      # assinados
     assert [e["op"] for _, e in pagina.site.pedidos if e["op"].endswith("sugerir")] == []
     pagina.pg.click("#de-fora button[type=submit]")
     playwright.expect(pagina.pg.locator("#de-fora li.compra")).to_have_count(3)
