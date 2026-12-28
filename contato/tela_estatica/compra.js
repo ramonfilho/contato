@@ -315,8 +315,10 @@
   (function () {
     var caixa = $('[data-acompanha]');
     if (!caixa) return;
-    var indo = false, vezes = 0, ultimo = '', saindo = false;
-    window.addEventListener('beforeunload', function () { saindo = true; });      // quem clicou noutra página não é trazido de volta por esta
+    var indo = false, vezes = 0, ultimo = '', saindo = false, daVez = null;
+    // quem clicou noutra página não é trazido de volta por esta. A pergunta no ar é encerrada antes: cortada pela troca de página, ela vira erro no Safari
+    var para = function () { saindo = true; if (daVez) { daVez.abort(); } };
+    window.addEventListener('beforeunload', para); window.addEventListener('pagehide', para);
     // com o JavaScript de pé quem começa é a página, e o botão só aparece se três chamadas não saírem
     var esconde = function () { var f = $('[data-segue]', caixa); if (f) f.hidden = indo || vezes < 3; };
     var comeca = function () {
@@ -335,7 +337,8 @@
       // quem clicou em Trocar o modelo vê a espera no lugar da página: nada anda embaixo dela, e a pergunta volta quando a página voltar
       if (!document.contains(caixa)) { setTimeout(pergunta, 3000); return; }
       var antes = caixa.getAttribute('data-momento');
-      fetch(caixa.getAttribute('data-acompanha'), { credentials: 'same-origin', headers: { accept: 'application/json' } }).then(function (r) {
+      daVez = new AbortController();
+      fetch(caixa.getAttribute('data-acompanha'), { credentials: 'same-origin', headers: { accept: 'application/json' }, signal: daVez.signal }).then(function (r) {
         if (!r.ok || r.redirected) throw new Error('sem resposta');
         return r.json();
       }).then(function (d) {
