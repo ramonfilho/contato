@@ -500,6 +500,14 @@ def conta_do_email(con: db.Conexao, email: Any) -> dict[str, int]:
     return {"conta": linha["id"]} if linha else {}
 
 
+def numero_da_prefeitura(con: db.Conexao, usuario_id: int) -> int:
+    """O número, no banco, da prefeitura desta pessoa. Ele entra no nome da resposta guardada do modelo: o que uma prefeitura digitou nunca responde a outra."""
+    usuario = usuario_por_id(con, usuario_id)
+    if usuario is None:
+        raise AcessoNegado("usuario fora do cadastro")
+    return usuario.prefeitura_id
+
+
 def autenticar(con: db.Conexao, email: str, senha_digitada: str, agora: dt.datetime | None = None) -> Usuario:
     """O usuário do par e-mail e senha. Erra de três jeitos, todos com a mesma recusa: e-mail que não existe, senha errada e
     conta bloqueada (esta com ContaBloqueada, que a tela mostra como espera). Cinco senhas erradas seguidas bloqueiam a conta

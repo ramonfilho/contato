@@ -276,7 +276,7 @@ class Fonte:
         except juiz.ErroDoJuiz as erro:
             print(para_o_log(f"[tela-do-piloto] preparo dos precos: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
             feito = {}
-        return {"prontos": feito.get("prontos", 0), "faltam": feito.get("faltam", 0)}
+        return {"prontos": feito.get("prontos", 0), "faltam": feito.get("faltam", 0), **({"esperando": feito["esperando"]} if feito.get("esperando") else {})}
 
     def anexo_da_cotacao(self, usuario_id: int, compra_id: int, cotacao_id: int) -> dict | None:
         """O arquivo que a empresa mandou com o preço: {nome, tipo, base64}."""
@@ -289,6 +289,10 @@ class Fonte:
     def anotar_preco(self, usuario_id: int, compra_id: int, item_id: int, acao: str, **mais: Any) -> dict:
         """Tira ou põe um preço, justifica, anota ou desfaz a resposta de uma empresa. O banco refaz a conta."""
         return self._chamar("precos.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "item_id": item_id, "acao": acao, "devolve": False, **mais})
+
+    def pesquisar_de_novo(self, usuario_id: int, compra_id: int) -> dict:
+        """Anota o pedido de pesquisa nova em cada item: {pedidos}. O preço de antes vale até o preparo terminar."""
+        return self._chamar("precos.pedir_de_novo", {"usuario_id": usuario_id, "processo_id": compra_id})
 
     def justificar_todas(self, usuario_id: int, compra_id: int) -> dict:
         """Grava as justificativas que o sistema já escreveu, todas numa chamada só: {feitas}."""
