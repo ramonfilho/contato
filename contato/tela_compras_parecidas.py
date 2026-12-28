@@ -339,8 +339,8 @@ class _Relacoes:
 class _Gasto:
     """Quanto a busca curta ainda pode gastar no modelo. A conta é feita antes de perguntar, pelas letras e pelo número de perguntas, porque a segunda lista sai antes de as respostas da primeira
     dizerem o que custaram. Os números são de 1.266 perguntas de 28/12/2026, em dólar: cada uma tem uma parte fixa, que é a instrução e a resposta, e a lista inteira é lida em 8 perguntas."""
-    DOS_NOMES, DA_RELACAO, FIXO_DA_LISTA, POR_LETRA = 0.00066, 0.00042, 0.0019, 0.00000037
-    A_MENOR_LISTA = 0.0035               # uma lista com 150 letras de cada compra (base_de_leitura.MENOS_LETRAS_NA_BUSCA_CURTA) e a relação de duas delas
+    DOS_NOMES, DA_RELACAO, FIXO_DA_LISTA, POR_LETRA = 0.00066, 0.00046, 0.0020, 0.00000037
+    A_MENOR_LISTA = 0.0037               # uma lista com 150 letras de cada compra (base_de_leitura.MENOS_LETRAS_NA_BUSCA_CURTA) e a relação de duas delas
 
     def __init__(self, ja_gastou: float):
         self.previsto, self.reserva, self.antes_da_segunda = ja_gastou, 0.0, None
@@ -590,6 +590,9 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
                 etiquetas, sugerida = {**{c["chave_compra"]: ditas[c["chave_compra"]] for c in mais if c["chave_compra"] in ditas}, **etiquetas}, sugerida if tres else a_sugerida
                 tres = [*tres, *mais]
             falta_completar = len(tres) < QUANTAS and (not com_nomes or falta)
+            # as respostas que não chegaram se perdem quando a página volta. Pedir o resto pagaria a segunda lista outra vez, e a busca passava de 1 centavo: a que tem o que mostrar para aqui
+            perdidas = len(rodadas) > 1 and any(uma.falta_chegar() for uma in rodadas[1].perguntas)
+            falta_completar = falta_completar and not (tres and perdidas and gasto.previsto + gasto.A_MENOR_LISTA > TETO_DA_BUSCA_USD)
         else:
             falta_completar = True
     except TimeoutError:                      # o banco, o vetor ou os nomes passaram do limite da primeira parte: ainda não há o que mostrar

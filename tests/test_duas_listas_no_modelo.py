@@ -122,6 +122,11 @@ def test_o_que_a_primeira_aprovou_sai_quando_a_segunda_demora(monkeypatch):
     papel.nomes_s = 0.3
     r, levou = papel.listar()
     assert chaves(r) == ["p1"] and r["falta_completar"] and 0.55 < levou < 0.75
+    # com listas que gastam o teto, o pedido do resto pagaria de novo as respostas que se perderam: a página fica com o que a primeira aprovou
+    cara = Papel(["p1", *(f"n{i}" for i in range(19))], ["p1", *(f"m{i}" for i in range(19))], serve=["p1"], letras=210)
+    cara.nomes_s = 0.3
+    r, _ = cara.listar()
+    assert chaves(r) == ["p1"] and not r["falta_completar"] and r["gastou_usd"] <= parecidas.TETO_DA_BUSCA_USD
 
 
 def test_as_duas_listas_cabem_no_teto_de_um_centavo():
