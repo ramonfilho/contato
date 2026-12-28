@@ -29,7 +29,9 @@
     pedacoRecusado: 'O sistema não encontrou esta parte: {oque}.',
     pedaco: 'Esta parte',
     arquivoDemora: 'O arquivo ainda não chegou: {oque}. O sistema está pedindo de novo sozinho.',
-    arquivoParado: 'O arquivo não chegou em {n} tentativas: {oque}. O sistema continua pedindo, e ele baixa sozinho nesta página quando ficar pronto.',
+    arquivoParado: 'O arquivo pedido em “{oque}” não chegou em {n} tentativas.',
+    arquivoParadoAvisado: 'O arquivo pedido em “{oque}” não chegou em {n} tentativas, e a equipe já foi avisada.',
+    arquivoSemAcesso: 'Você não tem acesso a este arquivo: {oque}.',
     arquivoRecusado: 'O sistema não encontrou este arquivo: {oque}. Ele pode ter mudado depois que você abriu esta página.',
     equipeAvisada: 'A equipe já foi avisada.',
     segundos: '{n} segundos',
@@ -706,7 +708,9 @@
     e.p.classList.remove('ui-sentada');
     e.p.removeAttribute('style');
   }
-  // A frase de quem só saiu do campo senta na borda de baixo dele e não ocupa lugar: nada da página se mexe, e o botão que a pessoa vai clicar continua onde estava (28/12/2026).
+  // A frase de quem só saiu do campo fica logo embaixo dele, por cima do que houver ali, e não ocupa lugar: nada da página se mexe, e o botão que a pessoa vai clicar continua
+  // onde estava (28/12/2026). Ela nunca cobre o campo, porque a frase comprida quebra em 3 linhas e escondia o que a pessoa escreveu. Quando a pessoa entra em outro campo,
+  // ela ganha a linha dela.
   // Quando a pessoa envia o formulário, ela passa a ocupar a linha dela, embaixo do campo.
   function senta(campo) {
     const e = comErro.get(donoDoErro(campo)), alvo = visivelDe(campo);
@@ -716,7 +720,7 @@
     const c = alvo.getBoundingClientRect(), base = p.offsetParent || document.documentElement, b = base.getBoundingClientRect();
     p.style.maxWidth = c.width - 16 + 'px';
     p.style.left = c.left + 8 - b.left - base.clientLeft + base.scrollLeft + 'px';
-    p.style.top = c.bottom + 9 - p.offsetHeight - b.top - base.clientTop + base.scrollTop + 'px';
+    p.style.top = c.bottom + 2 - b.top - base.clientTop + base.scrollTop + 'px';
   }
   window.addEventListener('resize', () => $$('.ui-sentada').forEach((p) => { const c = $('[aria-describedby~="' + p.id + '"]'); if (c) senta(c.uiSelect || c); }));
   function tiraErro(campo) {
@@ -793,12 +797,21 @@
     // quem saiu do campo clicando em outra coisa recebe a frase depois do clique, para o botão não fugir do mouse
     if (comMouse) depoisDoMouse.push(agora); else agora();
   });
+  // Quem entra num campo, ou muda um, está preenchendo. A frase que estava por cima do que há embaixo ganha a linha dela, e o nome do campo seguinte volta a aparecer.
+  // A mudança também conta porque no Safari o clique numa caixa de marcar não dá o foco.
+  const acomoda = (forma) => $$('.ui-sentada', forma).forEach((p) => { p.classList.remove('ui-sentada'); p.removeAttribute('style'); });
+  document.addEventListener('focusin', (e) => {
+    const forma = e.target.form;
+    if (!forma || !e.target.matches('input,select,textarea')) return;
+    if (comMouse) depoisDoMouse.push(() => acomoda(forma)); else acomoda(forma);
+  });
   const aoMudar = (e) => {
     const c = e.target;
     if (!c.matches || !c.matches('input,select,textarea')) return;
     mexidos.add(c);
     const dono = donoDoErro(c);
     if (comErro.has(dono) && (doServidor.has(dono) || !motivo(dono))) tiraErro(dono);
+    if (c.form) acomoda(c.form);
   };
   document.addEventListener('input', aoMudar);
   document.addEventListener('change', aoMudar);
@@ -1244,32 +1257,33 @@
       setTimeout(() => { a.remove(); URL.revokeObjectURL(u); }, 10000);
     });
   }
-  // O arquivo que não vem é pedido de novo sozinho, com o botão esperando. Na terceira falta a equipe é avisada (o endereço vem em data-ui-falha, no body), e a página
-  // continua pedindo: quando o arquivo fica pronto, ele baixa aqui mesmo. A frase só diz que a equipe foi avisada depois de o servidor confirmar.
+  // O arquivo que não vem é pedido de novo sozinho, com o botão esperando. Na terceira falta a página para, avisa a equipe uma vez (o endereço vem em data-ui-falha, no
+  // body), diz o que houve e solta o botão. A frase só diz que a equipe foi avisada depois de o servidor confirmar. O acesso negado não é defeito, e a equipe não recebe nada.
   function baixa(el, p) {
     const oque = nomeDoBotao(el) || 'arquivo', menu = el && el.closest('.ui-menu-caixa'), perto = menu ? menu.closest('.ui-rola') || menu.closest('table') || menu : el && (el.closest('p') || el);
-    let falhas = 0, avisada = false;
+    let falhas = 0;
     const tira = () => { if (el && el.uiFalhou) { el.uiFalhou.remove(); el.uiFalhou = null; } };
     const diz = (modelo, tipo) => {       // o aviso fica junto do botão, onde a pessoa está olhando
       tira();
-      const f = faixa(frase(modelo, { oque, n: falhas }) + (avisada ? ' ' + textos.equipeAvisada : ''), tipo, perto);
+      const f = faixa(frase(modelo, { oque, n: falhas }), tipo, perto);
       if (el) el.uiFalhou = f;
       f.scrollIntoView({ block: 'nearest' });
     };
     const avisa = () => {
       const para = document.body.getAttribute('data-ui-falha');
-      return para ? busca(para, { method: 'POST', body: new URLSearchParams({ pagina: location.pathname }) }, 10000).then((r) => { avisada = r.ok && !r.redirected; }, () => {}) : Promise.resolve();
+      return para ? busca(para, { method: 'POST', body: new URLSearchParams({ pagina: location.pathname }) }, 10000).then((r) => r.ok && !r.redirected, () => false) : Promise.resolve(false);
     };
     const tenta = () => busca(p.url, p.opcoes, 300000).then((r) => {
       if (sessaoVenceu(r)) { tira(); return null; }
+      if (r.status === 403) { diz(textos.arquivoSemAcesso, 'erro'); return null; }
       if (!r.ok) { const e = new Error('resposta ' + r.status); e.fim = r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429; throw e; }
       return guardaArquivo(r, p.url).then(tira);
     }).catch((erro) => {
       falhas += 1;
-      if (erro.fim) return avisa().then(() => diz(textos.arquivoRecusado, 'erro'));
+      if (erro.fim) return avisa().then((foi) => diz(textos.arquivoRecusado + (foi ? ' ' + textos.equipeAvisada : ''), 'erro'));
+      if (falhas === 3) return avisa().then((foi) => diz(foi ? textos.arquivoParadoAvisado : textos.arquivoParado, 'erro'));
       if (falhas === 1) diz(textos.arquivoDemora, 'atencao');
-      const deNovo = () => dormir(Math.min(15000, 1000 * Math.pow(2, falhas - 1))).then(tenta);
-      return falhas < 3 || avisada ? deNovo() : avisa().then(() => { if (falhas === 3 || avisada) diz(textos.arquivoParado, 'atencao'); return deNovo(); });
+      return dormir(1000 * falhas).then(tenta);
     });
     tira();
     return espera(el, tenta());

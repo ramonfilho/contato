@@ -55,23 +55,46 @@ def _arquivo(pedidos, faltas, codigo=503):
 BOTAO = '<p><a class="br-button" href="/planilha" data-ui-baixa>Baixar a planilha</a></p>'
 
 
-def test_o_arquivo_que_nao_vem_e_pedido_de_novo_sozinho_a_equipe_e_avisada_e_ele_chega(abre):
+def test_o_arquivo_que_nao_vem_e_pedido_de_novo_sozinho_e_chega(abre):
     pedidos, avisos = [], []
-    pg = abre(BOTAO, body='data-ui-falha="/avisa"', planilha=_arquivo(pedidos, 3), avisa=lambda: avisos.append(1) or {"body": "{}", "content_type": "application/json"})
+    pg = abre(BOTAO, body='data-ui-falha="/avisa"', planilha=_arquivo(pedidos, 2), avisa=lambda: avisos.append(1) or {"body": "{}", "content_type": "application/json"})
     with pg.expect_download(timeout=20_000) as chegou:
         pg.click("a[data-ui-baixa]")
         playwright.expect(pg.locator(".ui-faixa")).to_contain_text("O sistema está pedindo de novo sozinho.")
-        playwright.expect(pg.locator(".ui-faixa")).to_contain_text("ele baixa sozinho nesta página quando ficar pronto. A equipe já foi avisada.")
-    assert chegou.value.suggested_filename == "precos.csv" and (len(pedidos), len(avisos)) == (4, 1)
+    assert chegou.value.suggested_filename == "precos.csv" and (len(pedidos), len(avisos)) == (3, 0)
     playwright.expect(pg.locator(".ui-faixa")).to_have_count(0)
 
 
-def test_o_arquivo_que_nao_existe_mais_nao_se_repete_e_sem_confirmacao_a_pagina_nao_diz_que_avisou(abre):
-    pedidos = []
-    pg = abre(BOTAO, body='data-ui-falha="/avisa"', planilha=_arquivo(pedidos, 9, 404), avisa=lambda: {"status": 503, "body": ""})
+@pytest.mark.parametrize("codigo_do_aviso, frase", [
+    (200, "O arquivo pedido em “Baixar a planilha” não chegou em 3 tentativas, e a equipe já foi avisada."),
+    (503, "O arquivo pedido em “Baixar a planilha” não chegou em 3 tentativas.")])
+def test_o_arquivo_que_falha_sempre_para_na_terceira_vez_solta_o_botao_e_gera_um_aviso_so(abre, codigo_do_aviso, frase):
+    pedidos, avisos = [], []
+    pg = abre(BOTAO, body='data-ui-falha="/avisa"', planilha=_arquivo(pedidos, 99), avisa=lambda: avisos.append(1) or {"status": codigo_do_aviso, "body": "{}", "content_type": "application/json"})
+    pg.clock.install()      # o relógio da página anda por conta própria: a espera de 15 segundos cabe no teste
     pg.click("a[data-ui-baixa]")
-    playwright.expect(pg.locator(".ui-faixa")).to_contain_text("O sistema não encontrou este arquivo: Baixar a planilha.")
-    assert "avisada" not in pg.inner_text(".ui-faixa") and len(pedidos) == 1
+    playwright.expect(pg.locator("a[data-ui-baixa]")).to_have_attribute("aria-busy", "true")
+    for _ in range(12):
+        pg.clock.run_for(5_000)
+        pg.wait_for_timeout(40)
+    assert (len(pedidos), len(avisos)) == (3, 1)
+    playwright.expect(pg.locator(".ui-faixa .ui-aviso-texto")).to_have_text(frase)
+    botao = pg.locator("a[data-ui-baixa]")
+    assert (botao.get_attribute("aria-busy"), botao.get_attribute("aria-disabled")) == (None, None)
+    botao.click()       # o botão solto atende: é outro pedido da pessoa, e a frase de antes sai
+    playwright.expect(pg.locator(".ui-faixa")).to_contain_text("O sistema está pedindo de novo sozinho.")
+    assert len(pedidos) == 4
+
+
+@pytest.mark.parametrize("codigo, frase, quantos_avisos", [
+    (404, "O sistema não encontrou este arquivo: Baixar a planilha.", 1), (403, "Você não tem acesso a este arquivo: Baixar a planilha.", 0)])
+def test_o_arquivo_que_nao_existe_e_o_que_a_pessoa_nao_pode_abrir_nao_se_repetem(abre, codigo, frase, quantos_avisos):
+    """Sem a confirmação do servidor a página não diz que avisou. O acesso negado não é defeito, e a equipe não recebe nada."""
+    pedidos, avisos = [], []
+    pg = abre(BOTAO, body='data-ui-falha="/avisa"', planilha=_arquivo(pedidos, 9, codigo), avisa=lambda: avisos.append(1) or {"status": 503, "body": ""})
+    pg.click("a[data-ui-baixa]")
+    playwright.expect(pg.locator(".ui-faixa")).to_contain_text(frase)
+    assert "avisada" not in pg.inner_text(".ui-faixa") and (len(pedidos), len(avisos)) == (1, quantos_avisos)
 
 
 CORTADO = "e => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1"
@@ -102,6 +125,33 @@ def test_a_frase_do_campo_vazio_nao_mexe_o_botao_e_o_clique_seguinte_chega(abre,
     assert pg.locator("#b").bounding_box() == antes and pg.evaluate("() => window.cliques") == 1
 
 
+@pytest.mark.parametrize("largura", [390, 1280, 1800])
+def test_a_frase_comprida_fica_embaixo_do_campo_e_nao_esconde_o_que_a_pessoa_escreveu(abre, largura):
+    """O campo estreito quebra a frase em 3 linhas, como o e-mail do Novo usuário. Ela fica toda embaixo dele, e não esconde o nome do campo seguinte de quem vai escrever."""
+    pg = abre('<form method="post" action="/"><div class="br-input" style="width:190px"><label for="m">E-mail</label><input id="m" name="email" type="email" required></div>'
+              '<div class="br-input" style="width:190px"><label for="s">Senha</label><input id="s" name="senha" type="password"></div><label><input id="c" type="checkbox" name="ciente"> Li o aviso</label><button class="br-button primary">Salvar</button></form><p>Fora do formulário</p>', largura)
+    pg.evaluate("() => document.fonts.ready.then(() => new Promise((ok) => setTimeout(ok, 300)))")
+    antes = pg.locator("button.br-button").bounding_box()
+    frase, botao = pg.locator(".ui-erro"), pg.locator("button.br-button")
+
+    def onde():
+        """A distância do campo até a frase, a altura dela, e a distância dela até o nome do campo seguinte."""
+        campo, dita, seguinte = (x.bounding_box() for x in (pg.locator("#m"), frase, pg.locator("label[for=s]")))
+        return dita["y"] - campo["y"] - campo["height"], dita["height"], seguinte["y"] - dita["y"] - dita["height"]
+    pg.fill("#m", "abc@")
+    pg.locator("p", has_text="Fora do formulário").click()      # quem sai clicando em outra coisa: a frase fica por cima do que há embaixo, e o botão não foge do mouse
+    playwright.expect(frase).to_be_visible()
+    assert onde()[1] > 40 and 0 <= onde()[0] <= 8 and botao.bounding_box() == antes
+    pg.set_viewport_size({"width": largura - 40, "height": 844})      # a janela que muda de tamanho leva a frase junto com o campo
+    pg.wait_for_timeout(100)
+    assert 0 <= onde()[0] <= 8
+    pg.click("#c")      # quem entra em outro campo vai escrever: a frase ganha a linha dela, o nome do campo seguinte aparece, e o clique não se perde
+    pg.wait_for_timeout(100)
+    assert pg.is_checked("#c") and 0 <= onde()[0] <= 8 and onde()[2] >= 0
+    pg.click("#m")
+    assert 0 <= onde()[0] <= 8 and onde()[2] >= 0 and pg.input_value("#m") == "abc@"
+
+
 def test_o_aviso_do_arquivo_vai_ao_registro_e_vira_email_mesmo_com_a_lentidao_calada(monkeypatch, capsys):
     monkeypatch.setenv(aviso.VARIAVEL_DO_TOPICO, "topico")
     banco: list[str] = []
@@ -114,3 +164,4 @@ def test_o_aviso_do_arquivo_vai_ao_registro_e_vira_email_mesmo_com_a_lentidao_ca
     calado = f"{aviso.MINHA} {json.dumps({'lido_ate': 9_700.0, 'cala_ate': 99_999.0, 'cala_a_crise_ate': 99_999.0})}"
     aviso.conferir(lambda: 10_000.0, lambda grupos, frases, inicio, fim: [(9_700.0, calado)] if frases == (aviso.MINHA,) else [(9_800.0, linha)], lambda *x: mandados.append(x))
     assert [m[0] for m in mandados] == [aviso.ASSUNTO_ARQUIVO] and "Pesquisa de preços (1)" in mandados[0][1]
+    assert json.loads(linha.removeprefix(aviso.ARQUIVO))["quem"] not in ("", "7", 7)       # o registro distingue uma pessoa da outra sem dizer quem ela é

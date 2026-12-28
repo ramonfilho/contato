@@ -54,6 +54,7 @@ TELAS = {"/": "Início", "/entrar": "Entrada", "/processos": "Processos de compr
 # o assunto do SNS só aceita letra sem acento
 ASSUNTO_LENTO, ASSUNTO_CHEIO = "Sistema de compras de Contagem lento agora", "Sistema de compras de Contagem perto do limite de uso"
 ASSUNTO_ARQUIVO = "Um arquivo nao chegou no sistema de compras de Contagem"
+POR_PESSOA, HORA_S = 3, 3600    # o limite de avisos por pessoa em cada hora do relógio. O que passa dele fica só no registro da tela
 BRASILIA = timezone(timedelta(hours=-3))
 
 
@@ -63,17 +64,28 @@ def anotar(rota: str, acao: str, segundos: float) -> None:
         print(f"{MARCA} {json.dumps({'tela': TELAS.get(rota, OUTRA), 's': round(segundos, 2)}, ensure_ascii=False)}", flush=True)
 
 
-def anotar_arquivo(rota: str) -> None:
-    """A página pediu um arquivo 3 vezes e ele não chegou, ou não existe mais (28/12/2026). A pessoa leu que a equipe foi avisada, e por isso este aviso nunca cala."""
-    print(f"{ARQUIVO} {json.dumps({'tela': TELAS.get(rota, OUTRA)}, ensure_ascii=False)}", flush=True)
+def anotar_arquivo(rota: str, quem: str) -> None:
+    """A página pediu um arquivo 3 vezes e ele não chegou, ou não existe mais (28/12/2026). `quem` só distingue uma pessoa da outra para o limite por hora, e não diz quem ela é."""
+    print(f"{ARQUIVO} {json.dumps({'tela': TELAS.get(rota, OUTRA), 'quem': quem}, ensure_ascii=False)}", flush=True)
+
+
+def _do_arquivo(linha: str) -> dict[str, str]:
+    return json.loads(linha[linha.index(ARQUIVO) + len(ARQUIVO):])
+
+
+def _no_limite(antes: list[tuple[float, str]], novos: list[tuple[float, str]]) -> list[str]:
+    """Os avisos novos que ainda cabem no limite da pessoa, contando os que ela já gerou na mesma hora do relógio."""
+    vez = [(_do_arquivo(x)["quem"], t // HORA_S) for t, x in antes + novos]
+    return [x for n, (_, x) in enumerate(novos, len(antes)) if vez[:n].count(vez[n]) < POR_PESSOA]
 
 
 def email_dos_arquivos(linhas: list[str], inicio: float, fim: float) -> tuple[str, str]:
     de, ate = (datetime.fromtimestamp(t, BRASILIA) for t in (inicio, fim))
-    telas = collections.Counter(json.loads(x[x.index(ARQUIVO) + len(ARQUIVO):])["tela"] for x in linhas)
+    telas = collections.Counter(_do_arquivo(x)["tela"] for x in linhas)
     return ASSUNTO_ARQUIVO, (f"Entre {de:%H:%M} e {ate:%H:%M} de {de:%d/%m/%Y}, alguém pediu um arquivo no sistema de compras de Contagem e ele não chegou.\n\n"
                              f"As telas: {', '.join(f'{nome} ({n})' for nome, n in telas.most_common())}.\n\n"
-                             "A página continua pedindo sozinha, e o arquivo baixa nela quando ficar pronto. O motivo está no registro da tela, no mesmo horário.")
+                             "A página já parou de pedir, e a pessoa ficou sem ele. O motivo está no registro da tela, no mesmo horário.\n\n"
+                             f"Cada pessoa gera até {POR_PESSOA} avisos por hora. O que passar disso fica só no registro da tela.")
 
 
 def _cliente(servico: str) -> Any:
@@ -143,9 +155,11 @@ def conferir(agora: Callable[[], float] = time.time, ler: Callable[[Sequence[str
         antes = _de_antes(ler((MEU_REGISTRO,), (MINHA,), hora - MEMORIA_S, hora))
         inicio = max(antes.get("lido_ate", fim - JANELA_S), fim - QUIETO_S)
         lidas = sorted(ler(REGISTROS, (MARCA, ESPERA, ARQUIVO), inicio, fim)) if inicio < fim else []
-        arquivos, novas = [x for _, x in lidas if ARQUIVO in x], [x for x in lidas if ARQUIVO not in x[1]]
-        if arquivos:
-            mandar(*email_dos_arquivos(arquivos, inicio, fim))
+        arquivos, novas = [x for x in lidas if ARQUIVO in x[1]], [x for x in lidas if ARQUIVO not in x[1]]
+        if arquivos:                 # só com arquivo perdido se lê o começo da hora, para contar o que cada pessoa já gerou nela
+            da_hora = ler(REGISTROS[:1], (ARQUIVO,), arquivos[0][0] // HORA_S * HORA_S, inicio) if arquivos[0][0] // HORA_S * HORA_S < inicio else []
+            if cabem := _no_limite([x for x in da_hora if ARQUIVO in x[1]], arquivos):
+                mandar(*email_dos_arquivos(cabem, inicio, fim))
         linhas, cala, cala_a_crise = [x for _, x in novas], antes.get("cala_ate", 0.0), antes.get("cala_a_crise_ate", 0.0)
         crise = _crise(linhas)
         mandou = bool(novas) and (novas[0][0] >= cala or crise and novas[0][0] >= cala_a_crise)
