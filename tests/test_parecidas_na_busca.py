@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from contato import busca_na_tela, db, juiz_da_base_de_leitura as juiz, nuvem, parecidas_na_busca, vetor_de_sentido
+from contato import acesso_do_piloto as acesso, busca_na_tela, db, juiz_da_base_de_leitura as juiz, nuvem, parecidas_na_busca, vetor_de_sentido
 from contato import entrega_do_edital_de_fora as de_fora
 from contato import tela_compras_parecidas as pagina
 from contato import tela_do_piloto as tela
@@ -22,7 +22,7 @@ from contato.lambdas import compras_banco
 
 TEXTOS = ("postes de concreto", "oxigênio medicinal", "cadeira de rodas", "luva de procedimento", "papel A4", "ar condicionado", "uniforme escolar", "extintor de incêndio",
           "seringa descartável", "limpeza urbana")
-CASCATA = {"usuario": {"nome": "Ana", "papel": "central", "permissoes": []}, "secretarias": [{"slug": "saude", "nome": "Saúde"}], "prefeitura": {"nome": "Contagem"}, "setor": {"nome": "Setor de Compras"}, "sistemas": [], "token": "t"}
+CASCATA = {"usuario": {"nome": "Ana", "papel": "central", "permissoes": []}, "secretarias": [{"slug": "saude", "nome": "Saúde"}], "prefeitura": {"nome": "Contagem", "slug": "contagem"}, "setor": {"nome": "Setor de Compras"}, "sistemas": [], "token": "t"}
 
 
 class Bancada:
@@ -53,7 +53,8 @@ class Bancada:
         monkeypatch.setattr(juiz, "nomes_da_coisa", self._nomes)
         monkeypatch.setattr(de_fora, "sugerir", self._sugere)
         monkeypatch.setattr(de_fora, "_indice_do_arquivo", lambda: SimpleNamespace(pasta="indice-do-dia"))
-        deposito = SimpleNamespace(resposta=guardadas.get, guardar_resposta=guardadas.__setitem__, vistos=None)
+        deposito = SimpleNamespace(resposta=guardadas.get, guardar_resposta=guardadas.__setitem__, vistos=None, pegar_a_vez_da_resposta=lambda _vez, _segundos: "minha",
+                                   soltar_a_vez_da_resposta=lambda _vez: None)
         monkeypatch.setattr(nuvem, "invocar", lambda _funcao, evento, leitura_s=None: {"ok": True, "resultado": de_fora.sugerir_ou_repetir(evento, evento["documento"], deposito)})
 
     def _anota(self, parte, lista):
@@ -73,7 +74,7 @@ class Bancada:
         self.perguntas.append("nomes")
         return {"nomes": [self.sorte.choice(("poste", "coluna", "torre"))], "comum": None, "custo_usd": 0.0}
 
-    def _sugere(self, _objeto, _forma, _documento, _prova, nomes, _comum, ja_vistos=None):
+    def _sugere(self, _objeto, _forma, _documento, _prova, nomes, _comum, ja_vistos=None, comecou=None):
         self.perguntas += ["fora"] * 3 + ([] if nomes else ["nomes"] * juiz.VOTOS_DOS_NOMES)
         compras = [{"chave": f"{self.sorte.randrange(10 ** 13, 10 ** 14)}-1-000001/2026", "objeto": "Compra de fora", "orgao": "Outra", "relacao": "igual", "escolhida_pelo_juiz": n == 0}
                    for n in range(3)]
@@ -103,6 +104,8 @@ class Bancada:
 @pytest.fixture
 def con(banco_url):
     c = db.conectar("compras", banco_url, pasta_migracoes=compras_banco.PASTA)
+    acesso.semear_cadastro(c, acesso.carregar_cadastro())            # a resposta guardada é da prefeitura de quem pergunta
+    assert acesso.criar_usuario(c, prefeitura="contagem", email="central@teste.invalid", nome="Central", papel="central", senha_clara="c" * 40) == 1
     yield c
     c.close()
 
@@ -112,7 +115,7 @@ def _de_mentira(con, op, argumentos):
     if op == "compras_para_escolher.corrigir":
         return {"texto": argumentos["objeto"], "trocas": {}}
     from contato import respostas_guardadas
-    from contato.mesmas_palavras import chave_da_resposta, para_o_modelo
+    from contato.mesmas_palavras import para_o_modelo
     palavras = para_o_modelo(argumentos.get("objeto", ""))
     if op.endswith(".preparar"):
         return {"versao": "1", "palavras": {}}
@@ -121,8 +124,9 @@ def _de_mentira(con, op, argumentos):
     lista = [{"chave_compra": f"18715508000131-1-{sum(map(ord, palavras)) + n:06d}/2026", "objeto": f"{palavras} {n}", "secretaria": "Saúde", "mesma_secretaria": n % 2 == 0, "ano_da_compra": 2026,
               "documentos": {}} for n in range(20)]
     lista = [{**c, "linhas_da_mesma_compra": [c["chave_compra"]]} for c in lista]
-    chave = chave_da_resposta("escolha", argumentos["pergunta"], palavras, [[c["chave_compra"], c["objeto"]] for c in lista])
-    return {"candidatas": lista, "chave_da_resposta": chave, "resposta_guardada": respostas_guardadas.ler(con, [chave]).get(chave)}
+    chave = respostas_guardadas.chave_da_pergunta("compra_parecida", palavras, [[c["chave_compra"], c["objeto"]] for c in lista], versao=argumentos["pergunta"])
+    de_quem = con.execute("SELECT prefeitura_id FROM usuario WHERE id = %s", (argumentos["usuario_id"],)).fetchone()["prefeitura_id"]
+    return {"candidatas": lista, "chave_da_resposta": chave, "resposta_guardada": respostas_guardadas.ler(con, "compra_parecida", [chave], prefeitura=de_quem).get(chave)}
 
 
 def test_dez_textos_dao_as_mesmas_compras_nos_dois_lugares_e_a_segunda_vez_nao_pergunta_nada(con, monkeypatch):
@@ -176,8 +180,9 @@ def test_o_texto_comprido_da_as_mesmas_compras_na_busca_do_alto_e_no_pedido(con,
     assert da_busca == do_pedido and len(da_busca) == 2 and perguntas and de_novo == []
 
 
-def test_o_limite_do_texto_e_um_so_na_busca_do_alto_no_pedido_e_nas_compras_parecidas():
+def test_o_limite_do_texto_e_um_so_na_busca_do_alto_e_no_item_do_pedido_e_as_compras_parecidas_leem_o_texto_inteiro():
+    """A procura das compras parecidas lê até 2.000 letras desde o lote 38 (8a03121b), e por isso nunca corta o que chega da busca do alto."""
     from contato import busca_do_piloto, processo_da_compra, tela_visual
-    assert {busca_do_piloto.TAMANHO_MAXIMO, processo_da_compra.TAMANHO_DO_TEXTO_DO_PEDIDO, pagina.TAMANHO_DO_TEXTO, tela_visual.TAMANHO_DA_BUSCA} == {500}
+    assert {busca_do_piloto.TAMANHO_MAXIMO, processo_da_compra.TAMANHO_DO_TEXTO_DO_PEDIDO, tela_visual.TAMANHO_DA_BUSCA} == {500} and pagina.TAMANHO_DO_TEXTO == 2000
     casca = tela_visual.pagina_com_casca("Busca", "", base="", cascata=CASCATA, busca=LONGO)
     assert f'value="{html.escape(LONGO)}" maxlength="500"' in casca

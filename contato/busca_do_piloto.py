@@ -391,8 +391,10 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
     chao = _dobrar(termo)
     digitos = re.sub(r"\D", "", termo)
     metade = palavra_pela_metade.ler(con, termo)
-    # nos documentos, a palavra pela metade é a primeira que a completa: "post" está no texto de um nobreak, e quem o digita quer poste
-    tokens = [_dobrar(metade.palavras()[0])] if metade else _tokens(chao)
+    tokens = _tokens(chao)
+    if metade is not None:                       # a palavra que a completa, ou a digitada quando os documentos provam que ela é inteira
+        with _so_pelos_indices(con):
+            tokens = [_dobrar(palavra_pela_metade.nos_documentos(con, metade))]
     unidades = [l["unidade"] for l in con.execute("SELECT DISTINCT unidade FROM compra_publicada_do_orgao WHERE origem = 'contagem'").fetchall()]
     nomes = [l["secretaria"] for l in con.execute("SELECT DISTINCT secretaria FROM contrato_do_cliente WHERE absorvido_por_fonte IS NULL").fetchall()]
     vizinhas = _vizinhas(con, tokens)

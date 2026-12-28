@@ -9,7 +9,7 @@ import re
 
 import pytest
 
-from contato import parecidas_na_busca, tela_do_piloto as tela
+from contato import palavra_pela_metade, parecidas_na_busca, tela_do_piloto as tela
 from contato.lambdas import compras_banco
 from tests.test_base_de_leitura import MUNICIPIO, _compra_com_partes, _parte
 from tests.test_compras_para_escolher import TR, _compra, con, usuarios  # noqa: F401
@@ -70,3 +70,28 @@ def test_letra_por_letra_as_dez_vezes_dao_a_mesma_lista_e_a_certa_vem_primeiro(c
     assert not set(nunca).intersection(no_alto, parecidas) and "Aquisição de nobreak" not in nos_documentos
     assert digitado in INTEIRAS or ia.perguntas == [], "a palavra pela metade não é pergunta para a IA"
     assert usuario_do_ar.chamadas["busca.buscar"] == antes + 10
+
+
+# 28/12/2026: "hospital" era dado como metade de "hospitalares", e a busca não achava mais os hospitais. Em cada linha, a palavra inteira, a outra forma dela, que é a única nos
+# títulos, e uma palavra maior que começa com ela. As onze primeiras só existem no plural nos títulos de verdade de Contagem.
+INTEIRAS_EM_OUTRA_FORMA = (
+    ("refeição", "refeições", None), ("galão", "galões", None), ("leilão", "leilões", None), ("competição", "competições", None), ("mensagem", "mensagens", None),
+    ("reciclável", "recicláveis", None), ("removível", "removíveis", None), ("cadeira", "cadeiras", "cadeirante"), ("armário", "armários", None), ("lixeira", "lixeiras", None),
+    ("colete", "coletes", None), ("hospital", "hospitais", "hospitalares"), ("sinal", "sinais", "sinalização"), ("carnaval", "carnavais", "carnavalesca"), ("cortes", "corte", "cortesia"))
+
+
+@pytest.mark.parametrize(("digitada", "no_titulo", "maior"), INTEIRAS_EM_OUTRA_FORMA)
+def test_a_palavra_inteira_que_os_titulos_so_tem_em_outra_forma_nao_e_metade(con, usuarios, usuario_do_ar, digitada, no_titulo, maior):  # noqa: F811
+    _compra(con, 11, f"Aquisição de {no_titulo} para a rede")
+    if maior:
+        _compra(con, 12, f"Aquisição de material {maior}")
+    assert palavra_pela_metade.ler(con, digitada) is None
+    assert _no_alto(con, usuarios["central"], digitada)[0] == [f"Aquisição de {no_titulo} para a rede"]
+
+
+@pytest.mark.parametrize(("digitado", "outra", "completa"), [("lim", "Contratação do escritório Lins", "limpeza"), ("cadas", "Um cartão para cada servidor", "cadastro"),
+                                                             ("ultras", "Aquisição de filtro ultra", "ultrassom")])
+def test_a_outra_forma_que_e_outra_palavra_nao_desliga_a_metade(con, usuarios, usuario_do_ar, digitado, outra, completa):  # noqa: F811
+    _compra(con, 11, outra)
+    _compra(con, 12, f"Aquisição de {completa}")
+    assert _no_alto(con, usuarios["central"], digitado)[0] == [f"Aquisição de {completa}"]
