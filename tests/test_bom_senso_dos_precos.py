@@ -7,6 +7,7 @@ import pytest
 
 from contato import bom_senso_dos_precos as bom
 from contato import busca_de_precos as busca
+from contato import juiz_dos_precos as juiz
 
 HOJE = dt.date(2026, 12, 27)
 RACAO = {"texto": "ração seca para cães adultos, proteína bruta mínima de 21%", "unidade": "quilo", "quantidade": 3000.0}
@@ -84,7 +85,7 @@ def test_a_referencia_nao_usa_o_que_o_modelo_disse_nem_a_compra_de_duas_leituras
 def test_o_valor_longe_do_que_ja_se_pagou_nao_vira_preco():
     ref = {"outros": {"valor": 6.0, "quantas": 9}, "daqui": {"valor": 5.0, "quantas": 1}}
     assert bom.longe(67.39, {"outros": ref["outros"]}) == "O valor achado, R$ 67,39, é 11 vezes o que outros órgãos pagaram (R$ 6,00), e por isso não vira preço."
-    assert bom.longe(30.0, ref) == "O valor achado, R$ 30,00, é 6 vezes o que a prefeitura já pagou (R$ 5,00), e por isso não vira preço."
+    assert bom.longe(60.0, {"daqui": ref["daqui"]}) == "O valor achado, R$ 60,00, é 12 vezes o que a prefeitura já pagou (R$ 5,00), e por isso não vira preço."
     assert "é 12 vezes menor que o que outros órgãos pagaram" in bom.longe(0.5, {"outros": ref["outros"]})
     assert [bom.longe(v, ref) for v in (None, 6.0, 24.0, 1.1)] == ["", "", "", ""] and bom.longe(703453.0, {}) == ""
 
@@ -100,3 +101,9 @@ def test_as_compras_que_nao_concordam_entre_si_nao_dao_preco():
 def test_a_medida_zero_nao_e_medida():
     assert "volume" not in busca.medidas("SABONETE 000 ML") and busca.medidas("SABONETE 500 ML")["volume"] == {500.0}
     assert busca.medidas("PINCEL CHATO REF 815 N 0")["calibre"] == {0.0}
+
+
+def test_a_compra_do_aparelho_nao_da_o_preco_do_aluguel_dele():
+    aluguel, venda = {"texto": "locação de workstation", "unidade": "unidade", "quantidade": 12.0}, {"texto": "workstation", "unidade": "unidade", "quantidade": 12.0}
+    comprada, alugada = compra(1, 14540.0, "WORKSTATION"), compra(2, 1400.0, "LOCACAO DE WORKSTATION")
+    assert [juiz._contradiz(i, c, False) for i in (aluguel, venda) for c in (comprada, alugada)] == ["é compra, e não aluguel", "", "", "é aluguel, e não compra"]

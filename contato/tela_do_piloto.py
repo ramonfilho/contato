@@ -207,9 +207,9 @@ class Fonte:
         """O que a pessoa aprova: o estudo técnico, o termo de referência, os dois ou nada. O banco decide se quem pede alcança o alvo."""
         return self._chamar("acesso.nomear_aprovador", {"usuario_id": usuario_id, "alvo_id": alvo_id, "tipos": tipos, **({"secretaria": secretaria} if secretaria else {})})
 
-    def compras(self, usuario_id: int, pagina: int = 1) -> dict:
+    def compras(self, usuario_id: int, pagina: int = 1, por: int = visual.POR_PAGINA, filtro: dict | None = None) -> dict:
         """As compras que o usuário vê, com o ponto de cada uma (contato/compra_em_andamento.py). A regra de acesso do banco separa a secretaria do setor central."""
-        return self._chamar("compra.listar", {"usuario_id": usuario_id, "pagina": pagina})
+        return self._chamar("compra.listar", {"usuario_id": usuario_id, "pagina": pagina, "por": por, "filtro": filtro or {}})
 
     def compra(self, usuario_id: int, compra_id: int) -> dict | None:
         return self._chamar("compra.ler", {"usuario_id": usuario_id, "processo_id": compra_id})
@@ -549,6 +549,13 @@ def _consulta(evento: dict) -> dict[str, str]:
     if bruto is None:
         bruto = "&".join(f"{k}={v}" for k, v in (evento.get("queryStringParameters") or {}).items())
     return {k: v for k, v in _campos(str(bruto)[:600]).items() if v}
+
+
+def _por_pagina(evento: dict, consulta: dict[str, str]) -> int:
+    """Quantos itens a pessoa quer por página. A escolha vem no endereço e fica no computador dela (o interface.js guarda em ui_por_pagina), e vale nas outras listas."""
+    guardado = next((c.partition("=")[2] for c in evento.get("cookies") or [] if c.startswith("ui_por_pagina=")), "")
+    pedido = consulta.get("por_pagina") or guardado
+    return int(pedido) if pedido in map(str, visual.ESCOLHAS_POR_PAGINA) else visual.POR_PAGINA
 
 
 def _valor(texto: str) -> Decimal | None:
@@ -1092,8 +1099,10 @@ def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
     from contato import tela_da_compra  # só aqui: o resto da tela não paga a importação
-    return _resposta(200, tela_da_compra.pagina_das_compras(base=base, cascata=_cascata(fonte, usuario_id, segredo, sessao),
-                                                            lista=fonte.compras(usuario_id, _inteiro(_consulta(evento).get("pagina", ""), 1))))
+    consulta, cascata = _consulta(evento), _cascata(fonte, usuario_id, segredo, sessao)
+    p = {k: consulta.get(k, "")[:80] for k in tela_da_compra.FILTROS}
+    lista = fonte.compras(usuario_id, _inteiro(consulta.get("pagina", ""), 1), _por_pagina(evento, consulta), {k: v for k, v in p.items() if v})
+    return _resposta(200, tela_da_compra.pagina_das_compras(base=base, cascata=cascata, lista=lista, p=p))
 
 
 SEM_SAIR = "sem_sair"        # o campo que diz à página que o envio veio do programa dela, que não troca de página (data-ui-envia)

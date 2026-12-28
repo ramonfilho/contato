@@ -37,7 +37,7 @@ MAX_TOKENS_PENSANDO = 4000  # o pensamento conta neste teto, e com ele o item ma
 MESMO, OUTRA_UNIDADE, OUTRO, RESERVA = "mesmo", "outra_unidade", "outro", "reserva"
 TIPOS_DE_UMA_VEZ = 30
 LEITURA_PRECISA_DE_S = 5.0  # a segunda leitura não começa com menos do que isto: ela volta na chamada seguinte
-REGRA_DA_LEITURA = "1"      # o que este arquivo e a trava das unidades decidem fica dentro da resposta guardada: quem muda a regra muda este número, e a compra é lida de novo
+REGRA_DA_LEITURA = "2"      # o que este arquivo e a trava das unidades decidem fica dentro da resposta guardada: quem muda a regra muda este número, e a compra é lida de novo
 # a medida que não faz de uma compra outro produto, a que muda só porque a embalagem é outra, e a folga entre duas medidas que valem como a mesma
 NAO_DECIDEM, EMBALAM, FOLGA_DA_MEDIDA = frozenset(("tamanho", "volt", "v")), frozenset(("volume", "peso", "folha")), 0.15
 NOME_DA_MEDIDA = {"calibre": "é o número {}", "papel": "é papel A{}", "lugar": "tem {} lugares", "potencia": "tem {} W", "canai": "tem {} canais", "por cento": "tem {}%", "via": "tem {} vias", "folha": "tem {} folhas"}
@@ -181,14 +181,13 @@ def _ditos(texto: str, item: Mapping[str, Any], compra: Mapping[str, Any]) -> tu
 
 
 def _contradiz(item: Mapping[str, Any], compra: Mapping[str, Any], outro_tamanho: bool) -> str:
-    """A medida que os dois textos dizem e não combina, e o aluguel no lugar da compra. O modelo pequeno às vezes lê "6 kg" num item de 8 kg e não reclama."""
+    """A medida que os dois textos dizem e não combina, o aluguel no lugar da compra e a compra no lugar do aluguel. O modelo pequeno às vezes lê "6 kg" num item de 8 kg e não reclama."""
     minhas, dela = busca.medidas(item["texto"]), busca.medidas(compra["descricao"])
     for grupo in minhas:
         if grupo in dela and grupo not in NAO_DECIDEM and not (outro_tamanho and grupo in EMBALAM) and all(abs(a - b) > FOLGA_DA_MEDIDA * max(a, b) for a in minhas[grupo] for b in dela[grupo]):
             return NOME_DA_MEDIDA.get(grupo, "outra medida: {}").format(" e ".join(f"{n:g}".replace(".", ",") for n in sorted(dela[grupo])[:2]))
-    if _ALUGA.search(busca.sem_acento(compra["descricao"])) and not _ALUGA.search(busca.sem_acento(f"{item['texto']} {item['unidade'] or ''}")):
-        return "é aluguel, e não compra"
-    return ""
+    aluga, pede_aluguel = (bool(_ALUGA.search(busca.sem_acento(f"{texto} {unidade or ''}"))) for texto, unidade in ((compra["descricao"], compra["unidade"]), (item["texto"], item["unidade"])))
+    return "" if aluga == pede_aluguel else "é aluguel, e não compra" if aluga else "é compra, e não aluguel"
 
 
 def _nao_diz(item: Mapping[str, Any], compra: Mapping[str, Any]) -> str:
