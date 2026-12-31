@@ -669,7 +669,7 @@ def _o_que_completa(base: str, cascata: dict, compra: dict, s: dict) -> str:
 def _forma_da_compra(base: str, cascata: dict, compra: dict, aberto: bool, digitado: dict[str, str]) -> str:
     """A forma que vale, de onde ela veio, e o botão de mudar aqui mesmo. Quem não mexe segue com a sugestão, sem clique nenhum."""
     vale, pode = formas.da_compra(compra), etapas.pode_mudar_a_forma(cascata["usuario"], compra)
-    escolha, marcada = vale["escolha"], digitado.get("forma") or vale["forma"]
+    escolha, ligada = vale["escolha"], digitado.get("forma") or vale["forma"]
     if escolha:
         de_onde = f'Escolhida por {_e(quem_fez(compra, escolha["usuario_id"], True))}, {quando(escolha["gravado_em"])}.' + (f' {_e(vale["motivo"])}' if vale["motivo"] else "")
         de_onde += f' O sistema sugere {_e(formas.FORMAS[vale["sugestao"]][0].lower())}. {_e(vale["porque"])}' if vale["sugestao"] != vale["forma"] and not vale["aviso"] else ""
@@ -677,7 +677,7 @@ def _forma_da_compra(base: str, cascata: dict, compra: dict, aberto: bool, digit
         de_onde = f'Sugestão do sistema. {_e(vale["porque"])}'
     else:                                             # a compra de antes desta mudança, que já passou dos preços
         de_onde = f'O sistema sugere {_e(formas.FORMAS[vale["sugestao"]][0].lower())}. {_e(vale["porque"])}'
-    opcoes = "".join(f'<div class="br-radio"><input id="forma-{f}" type="radio" name="forma" value="{f}"{" checked" if f == marcada else ""}><label for="forma-{f}"><strong>{nome}.</strong> {dica}</label></div>'
+    opcoes = "".join(f'<div class="br-radio"><input id="forma-{f}" type="radio" name="forma" value="{f}"{" checked" if f == ligada else ""}><label for="forma-{f}"><strong>{nome}.</strong> {dica}</label></div>'
                      for f, (nome, dica) in formas.FORMAS.items())
     formulario = (f'<form class="campos-da-etapa mudar-a-forma" id="campos-forma" method="post" action="{_e(base)}{COMPRA}"{"" if aberto else " hidden"}>{escondidos(cascata, compra, "", acao="mudar_a_forma", visto=formas.vista(compra))}'
                   f'<fieldset><legend>Como esta compra vai ser feita?</legend>{opcoes}</fieldset><div class="br-textarea motivo-da-forma"><label for="motivo-da-forma">O motivo, em uma frase</label>'
