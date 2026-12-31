@@ -2,12 +2,13 @@
 
 Para que serve: o sistema sugere a forma e diz por quê, e o servidor muda na página da compra quando quiser. A forma decide se a compra passa pelo estudo técnico e que documento fecha a compra.
 Entrada: a compra como compra_em_andamento.py a lê, com o que está em campo_da_compra (a forma que a pessoa escolheu, o motivo dela, e a que o sistema seguiu) e o resumo da pesquisa de preços.
-Processamento: `sugestao` compara o valor da pesquisa com o limite do art. 75 da Lei 14.133. `da_compra` junta a escolha e a sugestão. `justificativa` escreve por que não há estudo, com os dados desta compra.
+Processamento: `sugestao` compara o valor da pesquisa com o limite do art. 75 da Lei 14.133, que é o do inciso I na obra, no serviço de engenharia e na manutenção de veículo (`do_inciso_i`), e o do inciso II no resto. `da_compra` junta a escolha e a sugestão. `justificativa` escreve por que não há estudo, com os dados desta compra.
 Saída: {forma, escolha, motivo, sugestao, porque, aviso} para a tela, e o texto da justificativa para o termo, a requisição e o PDF. Quem grava e move a compra é contato/compra_em_andamento.py.
 Este arquivo não abre banco, porque a tela, que não tem acesso a ele, também o usa. Como se prova: tests/test_forma_da_compra.py."""
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -58,10 +59,42 @@ def sem_disputa(forma: str) -> bool:
     return forma in FORMAS and forma != LICITACAO
 
 
-def limite(ano: int | None = None) -> tuple[Decimal, str]:
-    """(o valor, o ato que o fixou). Vale para tudo o menor dos dois limites do art. 75: a obra e o conserto de veículo têm um maior, e quem conhece a compra pode mudar a forma."""
-    valor, ato, _ = regras_do_edital.valor_do_art_75_ii(ano or datetime.now(FUSO).year)
-    return Decimal(str(valor)), ato
+# Os grupos do Catálogo Federal que são obra ou serviço de engenharia, e os itens que ele pôs neles e não são: pneu, coleta de lixo, móvel, rede de computador e aluguel de máquina
+_GRUPO_DE_ENGENHARIA = re.compile(r"^\s*(tipos especiais de servicos de constru|servicos gerais de constru|servicos? de preparacao do local da constru|montagem e instalacao de constru|servicos de engenharia\b)")
+_NAO_E_ENGENHARIA, _REFORMA_DE_QUADRA = {4030, 10170, 13200, 13692, 14265}, 30315
+_ENGENHARIA = re.compile(r"^(?:(?:execucao|contratacao|servicos?|empresa|para|de|da|do)\s+)*(?:obras?|construcao|reforma|ampliacao|pavimentacao|recapeamento|terraplenagem|drenagem|demolicao|engenharia)\b")
+_CONSERTO = re.compile(r"\b(manutencao|reparos?|consertos?|revisao|assistencia tecnica|alinhamento|balanceamento|cambagem|lanternagem|funilaria|pintura|troca de oleo|troca (?:de )?filtro|estofamento|retifica)\b")
+_VEICULO = re.compile(r"\b(veiculos?|automove(?:l|is)|automotiv[oa]s?|carros?|caminhao|caminhoes|caminhonetes?|onibus|micro-?onibus|vans?|ambulancias?|viaturas?|motocicletas?|motos?)\b")
+_NAO_E_CONSERTO = re.compile(r"\b(transporte|locacao|aluguel|maquina|elevador|gerenciamento|administracao|placa|seguro|polimento|rebocaveis|nao motorizados)\b")
+
+
+def _simples(texto: Any) -> str:
+    limpo = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"\bmaos? de obras?\b", " ", limpo).strip()
+
+
+def _item_do_inciso_i(i: Mapping[str, Any]) -> bool:
+    if i.get("tipo") == "material":
+        return False
+    codigo, texto = int(i["codigo"]) if i.get("codigo") else None, _simples(i.get("descricao") if i.get("codigo") else i.get("texto"))
+    if _CONSERTO.search(texto) and _VEICULO.search(texto) and not _NAO_E_CONSERTO.search(texto):
+        return True
+    if codigo is None:
+        return bool(_ENGENHARIA.search(texto))
+    return codigo == _REFORMA_DE_QUADRA or codigo not in _NAO_E_ENGENHARIA and bool(_GRUPO_DE_ENGENHARIA.search(_simples(i.get("grupo"))))
+
+
+def do_inciso_i(itens: Sequence[Mapping[str, Any]]) -> bool:
+    """O limite da compra é o do inciso I do art. 75: obra, serviço de engenharia e manutenção de veículo automotor. Basta um item fora disso para valer o do inciso II, que é o menor.
+    O item com código vale pelo que o Catálogo Federal diz dele (`descricao` e `grupo`), e o sem código, pelo que a pessoa escreveu."""
+    return bool(itens) and all(_item_do_inciso_i(i) for i in itens)
+
+
+def limite(compra: Mapping[str, Any], ano: int | None = None) -> tuple[Decimal, str, str]:
+    """(o valor, o ato que o fixou, o inciso do art. 75). A dispensa cabe abaixo dele."""
+    ano, inciso = ano or datetime.now(FUSO).year, "I" if compra.get("inciso_i") else "II"
+    valor, ato, _ = (regras_do_edital.valor_do_art_75_i if inciso == "I" else regras_do_edital.valor_do_art_75_ii)(ano)
+    return Decimal(str(valor)), ato, inciso
 
 
 def total_firme(precos: Mapping[str, Any] | None) -> Decimal | None:
@@ -72,14 +105,15 @@ def total_firme(precos: Mapping[str, Any] | None) -> Decimal | None:
     return Decimal(str((precos or {})["total"]))
 
 
-def sugestao(precos: Mapping[str, Any] | None, ano: int | None = None) -> tuple[str, str] | None:
+def sugestao(compra: Mapping[str, Any], ano: int | None = None) -> tuple[str, str] | None:
     """(a forma, por quê), ou None enquanto o valor não está firme. O valor igual ao limite já não cabe na dispensa: a lei diz "valores inferiores"."""
-    if (total := total_firme(precos)) is None:
+    if (total := total_firme(compra.get("precos"))) is None:
         return None
-    teto, reais = limite(ano)[0], regras_do_edital.reais
+    (teto, _, inciso), reais = limite(compra, ano), regras_do_edital.reais
+    de_que = " para obra, serviço de engenharia e manutenção de veículo" if inciso == "I" else ""
     if total < teto:
-        return DISPENSA, f"O valor estimado é {reais(float(total))}, abaixo do limite de {reais(float(teto))}."
-    return LICITACAO, f"O valor estimado é {reais(float(total))}, e a dispensa só vai até menos de {reais(float(teto))}."
+        return DISPENSA, f"O valor estimado é {reais(float(total))}, abaixo do limite de {reais(float(teto))}{de_que}."
+    return LICITACAO, f"O valor estimado é {reais(float(total))}, e a dispensa só vai até menos de {reais(float(teto))}{de_que}."
 
 
 SEM_VALOR = "O valor ainda não está pronto. Se ele ficar abaixo do limite da dispensa, o sistema muda para dispensa sozinho."
@@ -88,7 +122,7 @@ SEM_VALOR = "O valor ainda não está pronto. Se ele ficar abaixo do limite da d
 def da_compra(compra: Mapping[str, Any], ano: int | None = None) -> dict[str, Any]:
     """A forma que vale agora. Vale a que a pessoa escolheu. Sem escolha, até o valor fechar, vale a sugestão de agora, e depois a que o sistema gravou no fechamento.
     A compra de antes desta mudança, que já passou dos preços, continua como licitação até alguém dizer outra coisa."""
-    dita, dela = compra.get("forma") or {}, sugestao(compra.get("precos"), ano)
+    dita, dela = compra.get("forma") or {}, sugestao(compra, ano)
     escolha, seguiu, fechou = dita.get("escolha"), dita.get("do_sistema"), valor_fechado(compra)
     forma = escolha["valor"] if escolha else (seguiu or LICITACAO) if fechou or dela is None else dela[0]
     aviso = ""
@@ -131,9 +165,9 @@ def razao(compra: Mapping[str, Any], ano: int | None = None) -> str:
     vale = da_compra(compra, ano)
     forma, motivo = vale["forma"], str(vale["motivo"]).strip().rstrip(".")
     if forma == DISPENSA:
-        teto, ato = limite(ano)
+        teto, ato, inciso = limite(compra, ano)
         cabe = (total := total_firme(compra.get("precos"))) is None or total < teto
-        return (f"A compra é por dispensa de licitação em razão do valor (Lei 14.133/2021, artigo 75, II). {_valor(compra)} O limite é {regras_do_edital.reais(float(teto))}{f' ({ato})' if ato else ''}. "
+        return (f"A compra é por dispensa de licitação em razão do valor (Lei 14.133/2021, artigo 75, {inciso}). {_valor(compra)} O limite é {regras_do_edital.reais(float(teto))}{f' ({ato})' if ato else ''}. "
                 + ("" if cabe else "O valor não fica abaixo dele, e a forma foi escolhida pelo servidor. ")
                 + "Quem aprova certifica que a compra não foi dividida, e que a soma do ano da unidade com objetos da mesma natureza cabe no limite (Decreto Municipal 875/2023, artigo 3º).")
     if forma == UNICO:

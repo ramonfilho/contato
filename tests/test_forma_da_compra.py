@@ -30,7 +30,7 @@ from tests.test_compra_em_andamento import (  # noqa: F401
 from tests.test_requisicao_e_liberacoes import documento, liberar
 from tests.test_tela_da_compra import site  # noqa: F401
 
-LIMITE = forma_da_compra.limite()[0]
+LIMITE = forma_da_compra.limite({})[0]
 MOTIVO = "Só o fabricante vende a peça original, com carta de exclusividade."
 DIRETAS = {"dispensa_por_valor": None, "fornecedor_unico": MOTIVO, "emergencia": "A chuva derrubou o telhado da unidade."}
 ATA = "Ata 12/2026, da Secretaria de Administração"
@@ -66,16 +66,44 @@ def valor(monkeypatch):
 
 def test_a_sugestao_sai_do_valor_e_o_valor_igual_ao_limite_ja_e_licitacao():
     um_centavo = Decimal("0.01")
-    assert forma_da_compra.sugestao(precos(LIMITE - um_centavo))[0] == "dispensa_por_valor"
-    assert forma_da_compra.sugestao(precos(LIMITE))[0] == forma_da_compra.sugestao(precos(LIMITE + um_centavo))[0] == "licitacao"
-    assert forma_da_compra.limite(2027) == (Decimal("68817.19"), regras_do_edital.valor_do_art_75_ii(2027)[1]) and "10.379" in forma_da_compra.limite(2027)[1]
+    for inciso_i, teto in ((False, Decimal("68817.19")), (True, Decimal("137634.36"))):
+        diz = lambda valor: forma_da_compra.sugestao({"precos": precos(valor), "inciso_i": inciso_i}, 2027)[0]  # noqa: B023, E731
+        assert diz(teto - um_centavo) == "dispensa_por_valor" and diz(teto) == diz(teto + um_centavo) == "licitacao"
+        valor, ato, inciso = forma_da_compra.limite({"inciso_i": inciso_i}, 2027)
+        assert (valor, inciso) == (teto, "I" if inciso_i else "II") and "10.379" in ato
+    assert forma_da_compra.limite({}, 2027)[0] == Decimal(str(regras_do_edital.valor_do_art_75_ii(2027)[0]))
+
+
+def test_obra_engenharia_e_conserto_de_veiculo_usam_o_inciso_i_e_o_resto_o_ii():
+    servico = lambda codigo, descricao, grupo: {"tipo": "servico", "codigo": codigo, "texto": "", "descricao": descricao, "grupo": grupo}  # noqa: E731
+    solto = lambda texto, tipo=None: {"tipo": tipo, "codigo": None, "texto": texto, "descricao": None, "grupo": None}  # noqa: E731
+    conserta, obras = "SERVIÇOS DE MANUTENÇÃO E REPARO DE PRODUTOS FABRICADOS DE METAL,MAQUINARIA E EQUIPAMENTOS", "TIPOS ESPECIAIS DE SERVIÇOS DE CONSTRUÇÃO"
+    do_i = [servico(1627, "MANUTENCAO / REFORMA PREDIAL", obras), servico(22225, "SERVICO ENGENHARIA", "SERVIÇOS DE ENGENHARIA"), servico(3565, "MANUTENCAO DE VEICULOS LEVES / PESADOS", conserta),
+            servico(13560, "TROCA DE OLEO DE VEICULO AUTOMOTIVO", "SERVIÇOS DE REPARO DE OUTROS BENS"), servico(12599, "MANUTENCAO E REPARO EM SISTEMA MECANICO DE MOTOCICLETA", conserta),
+            solto("Reforma da escola municipal"), solto("manutenção das ambulâncias", "servico"), solto("Serviço de engenharia para laudo")]
+    do_ii = [servico(10170, "RECAUCHUTAGEM / RECAPAGEM / MONTAGEM PNEUS", obras), servico(14265, "COLETA DE LIXO", "SERVIÇOS GERAIS DE CONSTRUÇÃO DOS EDIFÍCIOS"),
+             servico(20303, "MANUTENCAO MAQUINA LAVAR - VEICULO AUTOMOTIVO", conserta), servico(4022, "LOCACAO DE VEICULOS - PESADOS", "SERVIÇOS DE LEASING"), servico(24000, "MANUTENCAO DE IMPRESSORA", conserta),
+             solto("limpeza com mão de obra dedicada", "servico"), solto("cadeira de rodas"), solto("tinta para a reforma da escola"), solto("peça para manutenção de veículo", "material")]
+    assert [i for i in do_i if not forma_da_compra.do_inciso_i([i])] == [] and [i for i in do_ii if forma_da_compra.do_inciso_i([i])] == []
+    assert forma_da_compra.do_inciso_i(do_i) and not forma_da_compra.do_inciso_i([*do_i, do_ii[0]]) and not forma_da_compra.do_inciso_i([])
+
+
+def test_a_reforma_acima_do_inciso_ii_e_abaixo_do_i_segue_como_dispensa_com_o_inciso_certo_no_papel(quem, valor):  # noqa: F811
+    valor(LIMITE + 1)
+    r = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "1", "texto": "Reforma da unidade de saúde", "unidade": "serviço"}])["id"]
+    comum = abrir(quem["saude"], forma=None)
+    da_reforma, da_comum = (forma_da_compra.da_compra(ler(quem["saude"], c)) for c in (r, comum))
+    assert (da_reforma["forma"], da_comum["forma"]) == ("dispensa_por_valor", "licitacao") and "obra, serviço de engenharia e manutenção de veículo" in da_reforma["porque"]
+    assert "artigo 75, I)" in forma_da_compra.razao(ler(quem["saude"], r)) and "R$ 137.634,36" in forma_da_compra.razao(ler(quem["saude"], r), 2027)
+    mudar(quem["saude"], comum, "dispensa_por_valor")
+    assert "artigo 75, II)" in forma_da_compra.razao(ler(quem["saude"], comum))
 
 
 def test_sem_o_preco_firme_de_todos_os_itens_nao_ha_sugestao():
     dois = {"total": Decimal("100.00"), "itens": [*precos(100)["itens"], *precos(None, falta="sem_preco")["itens"]]}
     for incerto in (None, {"total": Decimal("0.00"), "itens": []}, dois, precos(100, provisorio=True), precos(100, falta="medida")):
-        assert forma_da_compra.sugestao(incerto) is None
-    assert forma_da_compra.sugestao(precos(100, falta="justificativa"))[0] == "dispensa_por_valor"      # tem preço, e só falta dizer por que são poucos
+        assert forma_da_compra.sugestao({"precos": incerto}) is None
+    assert forma_da_compra.sugestao({"precos": precos(100, falta="justificativa")})[0] == "dispensa_por_valor"      # tem preço, e só falta dizer por que são poucos
 
 
 # ---- a compra que ninguém mexe

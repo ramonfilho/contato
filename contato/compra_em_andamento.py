@@ -219,6 +219,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
         if etapas_da_compra.situar(compra)["momento"] == "numeros":
             from contato import publicacao_da_compra  # ela lê a compra por este arquivo
             compra["pregoeiro_de_antes"] = publicacao_da_compra.pregoeiro_de_antes(v, processo_id, compra["processo"]["secretaria_id"])
+    compra["inciso_i"] = _do_inciso_i(con, compra["itens"])
     # o item de informática pede o parecer da Secretaria de Tecnologia (contato/passos_de_fora.py). O catálogo é público, e o papel de quem só vê a compra não o lê
     do_catalogo = [i for i in compra["itens"] if i["codigo"] is not None]
     compra["de_informatica"] = bool(do_catalogo) and con.execute(
@@ -245,15 +246,23 @@ def _quem(usuario: acesso_do_piloto.Usuario) -> dict[str, Any]:
     return {"id": usuario.id, "papel": usuario.papel}
 
 
+def _do_inciso_i(con: db.Conexao, itens: list[dict[str, Any]]) -> bool:
+    """Qual limite do art. 75 vale para a compra (contato/forma_da_compra.py). O grupo do item sai do catálogo, que o papel restrito não lê."""
+    codigos = [int(i["codigo"]) for i in itens if i["codigo"] is not None and i["tipo"] == "servico"]
+    grupos = {l["codigo"]: l["grupo_nome"] for l in con.execute("SELECT codigo, grupo_nome FROM item_do_catalogo_federal WHERE tipo = 'servico' AND codigo = ANY(%s)", (codigos,)).fetchall()} if codigos else {}
+    return forma_da_compra.do_inciso_i([{**i, "grupo": grupos.get(int(i["codigo"])) if i["codigo"] is not None else None} for i in itens])
+
+
 def do_cadastro(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
     """O que a compra precisa saber do cadastro de usuários: quem abriu, se é do setor de compras, e quem aprova. É lido antes da gravação, porque o papel dela não lê o
     cadastro, e a regra de acesso do banco confere o aprovador de novo na hora de gravar."""
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         achado = v.execute("SELECT aberto_por, secretaria_id FROM processo WHERE id = %s", (processo_id,)).fetchone()
+        itens = [dict(l) for l in v.execute("SELECT tipo, codigo, texto, descricao FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (processo_id,)).fetchall()]
     if achado is None:
         raise CompraInvalida(FORA_DO_ALCANCE)
     dono = con.execute("SELECT papel, nome FROM usuario WHERE id = %s", (achado["aberto_por"],)).fetchone()
-    return {"aberta_pelo_central": dono is not None and dono["papel"] == "central", "aberta_por": dono["nome"] if dono else None, "aprovadores": aprovadores(con, [achado["secretaria_id"]]).get(achado["secretaria_id"], {})}
+    return {"inciso_i": _do_inciso_i(con, itens), "aberta_pelo_central": dono is not None and dono["papel"] == "central", "aberta_por": dono["nome"] if dono else None, "aprovadores": aprovadores(con, [achado["secretaria_id"]]).get(achado["secretaria_id"], {})}
 
 
 def _nomes_de_quem_enviou(con: db.Conexao, usuario_id: int, processo_id: int, etapa: str) -> dict[int, str]:
@@ -356,7 +365,7 @@ def seguir_a_sugestao_em(a: db.Conexao, quem: dict[str, Any], processo_id: int, 
 def _fechou_o_valor(a: db.Conexao, usuario_id: int, processo_id: int, cadastro: dict[str, Any]) -> tuple[str, str, str | None]:
     """O setor de compras fechou os preços: a forma que ninguém escolheu fica gravada pelo valor. A licitação sem estudo passa por ele agora, e depois vai direto ao termo, com o valor já fechado."""
     compra = completar(a, ler_para_gravar(a, processo_id, cadastro))
-    dita, dela = compra["forma"], forma_da_compra.sugestao(compra["precos"])
+    dita, dela = compra["forma"], forma_da_compra.sugestao(compra)
     if dela and not dita.get("escolha") and dita.get("do_sistema") != dela[0]:
         _gravar_campo(a, usuario_id, processo_id, forma_da_compra.ETAPA, forma_da_compra.DO_SISTEMA, dela[0], db.agora_iso())
         dita["do_sistema"] = dela[0]
@@ -389,7 +398,7 @@ def ler_para_gravar(a: db.Conexao, processo_id: int, cadastro: dict[str, Any]) -
     if compra is None:
         raise CompraInvalida(FORA_DO_ALCANCE)
     compra["processo"].update({k: cadastro[k] for k in ("aberta_pelo_central", "aberta_por")})
-    compra["aprovadores"] = cadastro["aprovadores"]
+    compra["aprovadores"], compra["inciso_i"] = cadastro["aprovadores"], cadastro.get("inciso_i", False)
     return compra
 
 
