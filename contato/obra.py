@@ -203,6 +203,15 @@ def _endereco(compra: Mapping[str, Any]) -> str:
     return str(entrega.get("endereco") or "").strip() if entrega.get("confirmado") else ""
 
 
+def entrega(compra: Mapping[str, Any]) -> dict[str, Any] | None:
+    """O que os papéis dizem do lugar e do prazo. Na obra o prazo é o da planilha da engenharia, e não os dias de entrega que o Complete o pedido sugere. Na compra comum nada muda."""
+    dela, prazo = (compra.get("pedido") or {}).get("entrega"), _dita(compra).get("prazo")
+    if not dela or not e_de_engenharia(compra):
+        return dela
+    return {**dela, "servico": True, "texto": f"O serviço será feito neste endereço: {dela.get('endereco') or '[FALTA: o endereço do serviço]'}. "
+            + (f"O prazo é de {prazo}, pela planilha da engenharia." if prazo else "O prazo vem da planilha da engenharia.")}
+
+
 def _motivo(compra: Mapping[str, Any]) -> str:
     return str(((compra.get("pedido") or {}).get("motivo") or {}).get("motivo") or "").strip()
 

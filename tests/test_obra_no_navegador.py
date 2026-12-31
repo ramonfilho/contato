@@ -6,10 +6,12 @@ Saída: até 5 cliques em cada visita, e nenhuma peça cortada, botão morto ou 
 from __future__ import annotations
 
 import re
+import zipfile
 
 import pytest
 
 from tests.test_compra_no_navegador import Pessoa, site  # noqa: F401 - a fixture do site
+from tests.test_documento_em_pdf import paginas
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 
 pytest.importorskip("playwright.sync_api")
@@ -58,6 +60,9 @@ def test_a_obra_cabe_em_cinco_cliques_por_visita(navegador, site, largura):  # n
     with pg.expect_download() as baixado:
         p.aperta("Copiar o recado e baixar os PDFs")
     assert baixado.value.suggested_filename.endswith(".zip")
+    with zipfile.ZipFile(baixado.value.path()) as z:          # o documento do pedido diz o lugar, e o prazo é o da planilha, e não os dias de entrega que o Complete o pedido já traz
+        do_pedido = " ".join(paginas(z.read(z.namelist()[0])))
+    assert "O prazo vem da planilha da engenharia." in do_pedido and "ordem de fornecimento" not in do_pedido
     p.espera("Recado copiado.")
     assert "Projeto básico completo" in pg.input_value("#recado-da-obra") and "Rua Dois, 225" in pg.input_value("#recado-da-obra")
     assert p.visita() <= TETO
@@ -96,4 +101,63 @@ def test_a_obra_cabe_em_cinco_cliques_por_visita(navegador, site, largura):  # n
     assert not pg.locator("#conteudo button:has-text('Escrever')").count()
     # e a volta para a compra comum é um clique
     p.clica("Abrir a compra", vai="/compra").aperta("É compra comum", vai="feito=tipo").espera("Tipo da compra: Compra comum").confere("virou compra comum")
+    assert defeitos == [] and site.recusados == []
+
+
+def compra_em(site, etapa, com_estudo):  # noqa: F811
+    """Uma compra comum que já está na etapa, com o estudo aprovado ou sem estudo nenhum, como a dispensa. O caminho inteiro está em tests/test_forma_da_compra.py e em tests/test_compra_no_navegador.py."""
+    con = site.con()
+    dona = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
+    compra = site.chamar("pedido.abrir", {"usuario_id": dona, "secretaria": "saude", "itens": [{"tipo": None, "codigo": None, "quantidade": "1", "texto": "papel sulfite a4", "unidade": "resma"}]})["id"]
+    site.chamar("compras_para_escolher.escolher", {"usuario_id": dona, "processo_id": compra, "tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "papel"})
+    antes = "pedido"
+    for n, para in enumerate(("estudo-tecnico", "pesquisa-de-precos", "termo-de-referencia", "requisicao", "edital")):
+        quando = f"2026-12-31T08:00:0{n}-03:00"
+        movimento = con.execute("INSERT INTO movimento_do_processo (processo_id, tipo, de_etapa, para_etapa, usuario_id, feito_em) VALUES (%s, 'avanco', %s, %s, %s, %s) RETURNING id", (compra, antes, para, dona, quando)).fetchone()["id"]
+        if para == "estudo-tecnico" and com_estudo:
+            con.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, depois_do_movimento, usuario_id, feito_em) VALUES (%s, %s, 'enviou', 'secretaria', %s, %s, %s)", (compra, para, movimento, dona, quando))
+        antes = para
+        if para == etapa:
+            return compra
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_a_troca_que_faz_a_compra_voltar_pergunta_antes(navegador, site, largura):  # noqa: F811
+    defeitos: list[str] = []
+    compra = compra_em(site, "edital", False)
+    p = Pessoa(navegador, site, "saude", largura, defeitos)
+    pg = p.pg
+    pg.goto(f"{site.raiz}/compra?processo={compra}")
+    p.clica("É obra")
+    janela = pg.locator("dialog.ui-pergunta")
+    janela.wait_for()
+    p.confere("pergunta antes de voltar")
+    assert "A compra volta para o estudo técnico. Mudar mesmo assim?" in janela.inner_text() and "Ela está em Edital e minuta" in janela.inner_text()
+    janela.get_by_role("button", name="Manter como está").click()
+    janela.wait_for(state="detached")
+    pg.reload()
+    p.espera("Tipo da compra: Compra comum")          # nada foi gravado
+    p.clica("É obra")
+    janela.get_by_role("button", name="Mudar o tipo").click()
+    pg.wait_for_url(re.compile("feito=tipo"))
+    p.espera("Nesta compra, a engenharia traz o projeto e a planilha.")
+    assert defeitos == [] and site.recusados == []
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+@pytest.mark.parametrize("etapa, quem, frase, volta", [
+    ("termo-de-referencia", "saude", "O termo de referência desta obra é feito fora do sistema.", "Escrever o termo de referência"),
+    ("edital", "central", "O edital e a minuta desta obra são feitos fora do sistema.", "Escrever o edital e a minuta")])
+def test_a_obra_com_estudo_nao_cai_num_botao_que_nao_leva_a_nada(navegador, site, largura, etapa, quem, frase, volta):  # noqa: F811
+    defeitos: list[str] = []
+    compra = compra_em(site, etapa, True)
+    p = Pessoa(navegador, site, quem, largura, defeitos)
+    pg = p.pg
+    pg.goto(f"{site.raiz}/compra?processo={compra}")
+    p.clica("É obra", vai="feito=tipo").espera(frase).confere(f"obra com estudo, {etapa}")          # ela não sai do lugar, e por isso não há pergunta
+    assert not pg.locator("#conteudo").get_by_text(re.compile("Escrever o (termo|edital)")).count()
+    with pg.expect_download() as baixado:
+        p.clica("Copiar o recado e baixar os PDFs")
+    assert baixado.value.suggested_filename.endswith(".zip")
+    p.clica("É compra comum", vai="feito=tipo").espera(volta)
     assert defeitos == [] and site.recusados == []

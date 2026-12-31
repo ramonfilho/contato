@@ -421,7 +421,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
     na_obra = not obra.o_sistema_escreve(compra, tipo)
     nome, ligado = etapas.NOMES_DOS_DOCUMENTOS[tipo][0], redator_ligado(tipo) and not na_obra
     s = etapas.situar(compra)
-    if na_obra and s["momento"] == etapas.DA_ENGENHARIA:
+    if na_obra and (s["momento"] == etapas.DA_ENGENHARIA or s["momento"] == etapas.FORA_DO_SISTEMA and s["etapa"] == etapas.ETAPA_DO_DOCUMENTO[tipo]):
         documento, partes = None, []
     contexto = {"base": base, "cascata": cascata, "compra": compra, "tipo": tipo, "de": de, "ligado": ligado, "na_obra": na_obra, "pode": False}
     aviso = visual.aviso_certo(_aviso_da_correcao(consulta), tira="feito") if consulta.get("feito") == "corrigiu" else visual.aviso_certo("O texto de antes voltou.", tira="feito") if consulta.get("feito") == "desfez" else visual.aviso_certo("Pronto. As frases que você escolheu já dizem o valor de agora.", tira="feito") if consulta.get("feito") == "trocou" else visual.aviso_certo("Ficou gravado que está certo assim.", tira="feito") if consulta.get("feito") == "certo" else ""
@@ -435,7 +435,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
         marca = tc.etiqueta_do_estado(estado)
         if documento is None or tipo == "estudo_tecnico" and estudo_dispensado.no_lugar_do_estudo(compra):          # o estudo que já existia fica guardado
             from contato import tela_da_obra  # ela abre os arquivos da compra
-            corpo = tela_da_obra.no_documento(base, compra, de) if na_obra else _sem_documento(base, cascata, compra, tipo, de, ligado, consulta.get("devolver") == "1")
+            corpo = tela_da_obra.no_documento(base, compra, tipo, de) if na_obra else _sem_documento(base, cascata, compra, tipo, de, ligado, consulta.get("devolver") == "1")
             documento, partes = None, []
         else:
             pode = etapas.pode_mexer_no_texto(cascata["usuario"], compra, tipo)

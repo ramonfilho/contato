@@ -339,9 +339,9 @@ class Fonte:
     def anotar(self, usuario_id: int, compra_id: int, etapa: str, campos: dict) -> dict:
         return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos})
 
-    def mudar_o_tipo(self, usuario_id: int, compra_id: int, tipo: str) -> dict:
+    def mudar_o_tipo(self, usuario_id: int, compra_id: int, tipo: str, ciente: bool = False) -> dict:
         """Obra, serviço de engenharia ou compra comum (contato/obra.py). Volta mudou, ou recusado com a frase da regra."""
-        return self._chamar("compra.mudar_o_tipo", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo})
+        return self._chamar("compra.mudar_o_tipo", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, **({"ciente": True} if ciente else {})})
 
     def anotar_a_obra(self, usuario_id: int, compra_id: int, campos: dict) -> dict:
         """Os papéis da engenharia que chegaram, o valor da planilha, a data-base, o prazo e o número do SEI."""

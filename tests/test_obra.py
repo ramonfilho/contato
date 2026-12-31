@@ -12,7 +12,8 @@ import pytest
 
 from contato import etapas_da_compra, obra, tela_do_documento
 from contato import forma_da_compra as formas
-from tests.test_compra_em_andamento import ate, banco, certo, escolher, piloto, quem  # noqa: F401
+from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, escolher, escrever, piloto, quem  # noqa: F401
+from tests.test_consertos_do_qa import CONFIRMA
 from tests.test_documento_em_pdf import paginas
 from tests.test_requisicao_e_liberacoes import com_precos  # noqa: F401
 from tests.test_tela_da_compra import site  # noqa: F401
@@ -39,8 +40,8 @@ def ler(usuario, compra):
     return certo("compra.ler", usuario_id=usuario, processo_id=compra)
 
 
-def mudar(usuario, compra, tipo):
-    return certo("compra.mudar_o_tipo", usuario_id=usuario, processo_id=compra, tipo=tipo)
+def mudar(usuario, compra, tipo, **mais):
+    return certo("compra.mudar_o_tipo", usuario_id=usuario, processo_id=compra, tipo=tipo, **mais)
 
 
 def momento(usuario, compra):
@@ -181,7 +182,7 @@ def test_a_compra_comum_que_passou_do_estudo_sem_ter_um_volta_quando_vira_obra(c
     catalogo.execute("INSERT INTO movimento_do_processo (processo_id, tipo, de_etapa, para_etapa, usuario_id, feito_em) VALUES (%s, 'avanco', 'pedido', 'estudo-tecnico', %s, '2026-12-31T08:00:00-03:00'), "
                      "(%s, 'avanco', 'estudo-tecnico', 'pesquisa-de-precos', %s, '2026-12-31T08:00:01-03:00')", (compra, quem["saude"], compra, quem["saude"]))
     assert momento(quem["saude"], compra) == "conferir"
-    mudar(quem["saude"], compra, obra.OBRA)
+    mudar(quem["saude"], compra, obra.OBRA, ciente=True)
     lida = ler(quem["saude"], compra)
     assert lida["processo"]["etapa"] == "estudo-tecnico" and etapas_da_compra.situar(lida)["momento"] == "engenharia" and "mudou para obra" in lida["movimentos"][-1]["motivo"]
 
@@ -268,3 +269,105 @@ def test_a_coleta_de_lixo_nao_e_obra_mesmo_no_grupo_da_construcao(catalogo, quem
     catalogo.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) VALUES ('servico', 14265, 'COLETA DE LIXO', 54, "
                      "'SERVIÇOS GERAIS DE CONSTRUÇÃO DOS EDIFÍCIOS', 'ativo', '2026-12-20') ON CONFLICT DO NOTHING")
     assert obra.tipo(ler(quem["saude"], pedir(quem["saude"], "coleta de lixo", 14265))) == obra.COMUM
+
+
+# ---------- o que a conferência de 31/12/2026 achou ----------
+
+def confirmar(usuario, compra):
+    """A pessoa confirma o que o sistema sugeriu no Complete o pedido, com o prazo de 15 dias úteis que ele já traz."""
+    certo("complemento.ler", usuario_id=usuario, processo_id=compra)
+    certo("complemento.confirmar", usuario_id=usuario, processo_id=compra, **{**CONFIRMA, "entrega": {**CONFIRMA["entrega"], "prazo_dias": "15", "prazo_uteis": True}})
+
+
+def test_o_papel_da_obra_diz_o_lugar_e_o_prazo_e_so_o_da_planilha(catalogo, quem, site):  # noqa: F811
+    """O documento do pedido dizia 15 dias úteis, e a folha que ia no mesmo arquivo dizia 180 dias."""
+    compra = pedir(quem["saude"], "reforma do telhado da escola")
+    confirmar(quem["saude"], compra)
+    do_pedido = lambda: texto_do_pdf(site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=pedido"))  # noqa: E731
+    papel, pagina = do_pedido(), site.pagina("saude", "/compra", f"processo={compra}")
+    assert "O serviço será feito neste endereço: Rua Dois, 225, Centro. O prazo vem da planilha da engenharia." in papel
+    for dito in ("15 dias", "ordem de fornecimento", "A entrega será"):
+        assert dito not in papel and dito not in pagina, dito
+    assert certo("compra.anotar_a_obra", usuario_id=quem["saude"], processo_id=compra, campos={obra.PRAZO: "180 dias"})["mudou"]
+    assert "Rua Dois, 225, Centro. O prazo é de 180 dias, pela planilha da engenharia." in do_pedido() and "15 dias" not in do_pedido()
+    # a compra comum continua com o prazo que a pessoa confirmou
+    mudar(quem["saude"], compra, obra.COMUM)
+    assert "em até 15 dias úteis" in do_pedido() and "180 dias" not in do_pedido()
+
+
+def test_a_requisicao_da_obra_tambem_nao_traz_o_prazo_da_entrega(com_precos, catalogo, quem):  # noqa: F811
+    compra = abrir(quem["saude"])
+    confirmar(quem["saude"], compra)
+    ate(quem["saude"], quem["central"], compra, "requisicao")
+    diz = lambda: " ".join(p["texto"] for p in certo("documento.ler", usuario_id=quem["saude"], processo_id=compra, tipo="requisicao")["partes"])  # noqa: E731
+    assert "em até 15 dias úteis" in diz()
+    mudar(quem["saude"], compra, obra.OBRA)          # a requisição que ninguém enviou é montada de novo
+    assert "15 dias" not in diz() and "O prazo vem da planilha da engenharia." in diz()
+
+
+def sem_estudo_ate(quem, banco, etapa):  # noqa: F811
+    """Uma compra sem estudo enviado, que já está na etapa. O caminho inteiro da dispensa está em tests/test_forma_da_compra.py."""
+    compra = abrir(quem["saude"])
+    escolher(quem["saude"], compra)
+    anterior = "pedido"
+    for n, para in enumerate(("estudo-tecnico", "pesquisa-de-precos", "termo-de-referencia", "requisicao", "edital")):
+        banco.execute("INSERT INTO movimento_do_processo (processo_id, tipo, de_etapa, para_etapa, usuario_id, feito_em) VALUES (%s, 'avanco', %s, %s, %s, %s)", (compra, anterior, para, quem["saude"], f"2026-12-31T08:00:0{n}-03:00"))
+        anterior = para
+        if para == etapa:
+            return compra
+
+
+@pytest.mark.parametrize("etapa", ["pesquisa-de-precos", "termo-de-referencia", "requisicao", "edital"])
+@pytest.mark.parametrize("pessoa", ["saude", "central"])
+def test_a_troca_que_faz_a_compra_voltar_pergunta_antes(catalogo, quem, site, etapa, pessoa):  # noqa: F811
+    compra = sem_estudo_ate(quem, catalogo, etapa)
+    pagina = site.pagina(pessoa, "/compra", f"processo={compra}")
+    assert pagina.count('data-ui-pergunta="A compra volta para o estudo técnico. Mudar mesmo assim?"') == 2 and f"Ela está em {etapas_da_compra.NOMES[etapa]}" in pagina
+    # a página que estava aberta desde antes não tem a pergunta, e o servidor não deixa passar
+    campos = {"processo": str(compra), "acao": "mudar_o_tipo", "tipo_da_compra": obra.OBRA}
+    volta = site.abre(pessoa, "/compra", campos=campos)
+    assert volta["statusCode"] == 400 and "volta para o estudo técnico" in html.unescape(volta["body"]) and ler(quem["saude"], compra)["processo"]["etapa"] == etapa
+    assert not catalogo.execute("SELECT 1 FROM campo_da_compra WHERE processo_id = %s AND campo = %s", (compra, obra.TIPO)).fetchone()
+    assert site.abre(pessoa, "/compra", campos={**campos, "ciente": "1"})["statusCode"] == 303 and momento(quem["saude"], compra) == "engenharia"
+    # daqui a troca não tira a compra do lugar, e não há o que perguntar
+    assert "data-ui-pergunta=\"A compra volta" not in site.pagina(pessoa, "/compra", f"processo={compra}")
+
+
+@pytest.mark.parametrize("etapa, pessoa, frase", [("termo-de-referencia", "saude", "O termo de referência desta obra é feito fora do sistema."), ("edital", "central", "O edital e a minuta desta obra são feitos fora do sistema.")])
+def test_a_obra_com_o_estudo_aprovado_nao_tem_botao_de_escrever(com_precos, catalogo, quem, site, monkeypatch, etapa, pessoa, frase):  # noqa: F811
+    """A caixa mandava escrever o termo, a página do termo mandava ver o que falta, e a pessoa voltava à mesma caixa."""
+    monkeypatch.setenv(tela_do_documento.VARIAVEL_DO_EXEMPLO, "1")
+    monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
+    compra = abrir(quem["saude"])
+    ate(quem["saude"], quem["central"], compra, etapa)
+    assert f"Escrever {etapas_da_compra.O_QUE_SE_ESCREVE[etapa]}" in site.pagina(pessoa, "/compra", f"processo={compra}")
+    assert "data-ui-pergunta=\"A compra volta" not in site.pagina(pessoa, "/compra", f"processo={compra}")          # ela tem estudo, e não sai do lugar
+    mudar(quem["saude"], compra, obra.OBRA)
+    s = etapas_da_compra.situar(ler(quem["saude"], compra))
+    assert (s["etapa"], s["falta"]) == (etapa, frase)
+    tipo = etapas_da_compra.DOCUMENTOS[etapa][0]
+    for quem_ve in ("saude", "central"):
+        pagina, do_documento = site.pagina(quem_ve, "/compra", f"processo={compra}"), site.pagina(quem_ve, "/documento", f"processo={compra}&tipo={tipo}")
+        assert frase in pagina and frase in do_documento and frase in site.pagina(quem_ve, "/compras")
+        for errado in ("Escrever o termo", "Escrever o edital", "mandar escrever", "O sistema escreve", "Falta escrever"):
+            assert errado not in pagina and errado not in do_documento, errado
+    dela = site.pagina(pessoa, "/compra", f"processo={compra}")
+    assert "Copiar o recado e baixar os PDFs" in dela
+    certo("compra.anotar_a_obra", usuario_id=quem["saude"], processo_id=compra, campos={obra.CHEGARAM: list(obra.PAPEIS)})
+    dela = site.pagina(pessoa, "/compra", f"processo={compra}")
+    assert "Baixar a folha" in dela and "Copiar o recado" not in dela and frase in dela
+    # o servidor que errou desfaz com um clique, e a compra está no mesmo ponto
+    mudar(quem["saude"], compra, obra.COMUM)
+    assert (etapas_da_compra.situar(ler(quem["saude"], compra))["etapa"], momento(quem["saude"], compra)) == (etapa, "escrever")
+
+
+def test_a_compra_que_vira_obra_no_meio_da_escrita_do_termo_nao_fica_esperando(com_precos, catalogo, quem, site):  # noqa: F811
+    compra = abrir(quem["saude"])
+    ate(quem["saude"], quem["central"], compra, "termo-de-referencia")
+    assert certo("documento.comecar", usuario_id=quem["saude"], processo_id=compra, tipo="termo_de_referencia")["chamar"]
+    mudar(quem["saude"], compra, obra.OBRA)
+    pagina, do_termo = site.pagina("saude", "/compra", f"processo={compra}"), site.pagina("saude", "/documento", f"processo={compra}&tipo=termo_de_referencia")
+    for lugar in (pagina, do_termo):
+        assert "feito fora do sistema" in lugar and "está escrevendo" not in lugar and "separando as partes" not in lugar
+    mudar(quem["saude"], compra, obra.COMUM)
+    assert momento(quem["saude"], compra) == "escrevendo"

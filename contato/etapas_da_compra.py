@@ -45,6 +45,7 @@ APROVADOR = "aprovador"          # o servidor nomeado para aprovar o estudo téc
 DAS_APROVACOES = ("juridico", "autoridade")          # as duas de depois do edital, na ordem. A do orçamento vem antes, no fim da requisição (Decisão 278)
 QUEM_APROVA = {"orcamento": ("CCOAF", "da CCOAF"), "juridico": ("Jurídico", "do jurídico"), "autoridade": ("Autoridade", "da autoridade")}
 DA_ENGENHARIA = "engenharia"          # o momento da compra de obra que espera o projeto e a planilha (contato/obra.py)
+FORA_DO_SISTEMA = "fora_do_sistema"          # o momento da obra que já tem estudo e chegou a um documento que o sistema não escreve nela
 DA_RESSALVA = ("ressalvas", "ordenador")          # as duas que entram no lugar do segundo parecer, na ordem: a conferência das correções e o atestado do ordenador de despesas
 DE_FORA = tuple(QUEM_APROVA)          # as três liberações que vêm de fora do setor de compras, na ordem em que saem
 QUEM_E_A_CCOAF = "o grupo da Secretaria de Planejamento que libera o dinheiro"
@@ -52,6 +53,12 @@ O_QUE_FALTA_DE_FORA = {"orcamento": ("Falta a CCOAF dizer se há dinheiro para a
                        "juridico": ("Falta o parecer do jurídico.", "Registrar o parecer"),
                        "ressalvas": ("Falta conferir se as correções atendem ao parecer.", "Conferir as correções"), "ordenador": ("Falta o ordenador de despesas atestar as correções.", "Registrar o atestado"),
                        "autoridade": ("Falta a autorização da autoridade.", "Registrar a autorização")}
+
+
+def feito_fora(compra: dict[str, Any], etapa: str) -> str:
+    """O termo, o edital e a minuta de uma obra não saem daqui."""
+    oque = O_QUE_SE_ESCREVE[etapa]
+    return f"{oque[0].upper()}{oque[1:]} d{obra.TIPOS[obra.tipo(compra)][1]} {'são feitos' if etapa == 'edital' else 'é feito'} fora do sistema."
 
 
 def etapa_na_tela(do_banco: str, tem_modelo: bool) -> str:
@@ -94,7 +101,7 @@ def estado_do_documento(compra: dict[str, Any], tipo: str) -> str:
     if documento is None or ORDEM[atual] < ORDEM[etapa]:
         return "nao" if documento is None else "pronto"
     if documento["estado"] == "escrevendo":
-        return "escrevendo"
+        return "escrevendo" if obra.o_sistema_escreve(compra, tipo) else "nao"          # a compra virou obra no meio da escrita, e ninguém a continua
     ultimo = _ultima_resposta(compra, etapa)
     if ultimo is not None:
         return {"enviou": "enviado", "aprovou": "aprovado", "devolveu": "devolvido"}[ultimo["acao"]]
@@ -204,6 +211,8 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
     if ultimo and ultimo["acao"] == "enviou":
         return ponto("aprovar", APROVADOR if quem_aprova(compra, etapa) else COMPRAS, f"Falta conferir {oque} e aprovar.", "Conferir e aprovar")
     estados = [(compra["documentos"].get(tipo) or {"estado": "nao"})["estado"] for tipo in DOCUMENTOS[etapa]]
+    if any(e in estados for e in ("escrevendo", "nao")) and not obra.o_sistema_escreve(compra, DOCUMENTOS[etapa][0]):
+        return ponto(FORA_DO_SISTEMA, dono, feito_fora(compra, etapa), "Abrir a compra")
     if "escrevendo" in estados:
         return ponto("escrevendo", dono, f"O sistema está escrevendo {oque}.", "Ver a escrita")
     if "nao" in estados:
@@ -287,6 +296,12 @@ def para_onde_leva_o_tipo(compra: dict[str, Any], era: str) -> tuple[str, str, s
     if era == obra.COMUM and obra.espera_a_engenharia(compra) and ORDEM[etapa] > ORDEM["estudo-tecnico"]:
         return "devolucao", "estudo-tecnico", f"O tipo da compra mudou para {obra.TIPOS[obra.tipo(compra)][0].lower()}. A engenharia traz o projeto e a planilha antes de ela seguir."
     return None
+
+
+def o_tipo_faz_voltar(compra: dict[str, Any], novo: str) -> bool:
+    """Se a troca para o tipo `novo` tira a compra da etapa em que ela está. A página pergunta antes, porque desfazer depois não devolve as aprovações."""
+    com_ele = {**compra, "obra": {**(compra.get("obra") or {}), "escolha": {"valor": novo}}}
+    return para_onde_leva_o_tipo(com_ele, obra.tipo(compra)) is not None
 
 
 MUDOU_A_FORMA = "A forma da compra mudou para"

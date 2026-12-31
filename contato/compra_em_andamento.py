@@ -234,6 +234,7 @@ def completar(v: db.Conexao, compra: dict[str, Any]) -> dict[str, Any]:
     compra["precos"] = pesquisa_de_precos.resumo(v, *um)
     compra["papeis"] = liberacoes_da_compra.papeis(v, *um)
     compra["pedido"] = complemento_do_pedido.do_banco(v, *um, compra["itens"])      # a entrega, a linha do plano e a dotação do Complete o pedido, que a requisição leva
+    compra["pedido"]["entrega"] = obra.entrega(compra)
     return compra
 
 
@@ -259,6 +260,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
         ([i["tipo"] for i in do_catalogo], [int(i["codigo"]) for i in do_catalogo])).fetchone() if do_catalogo else {"de_informatica": False}
     compra["de_informatica"] = grupos["de_informatica"]
     _reconhece_a_obra(con, {processo_id: compra})
+    compra["pedido"]["entrega"] = obra.entrega(compra)          # em completar ainda não se sabia o que o catálogo diz do item
     pessoas = _quem_abriu(con, {processo_id: compra})
     quem_elabora = {tipo: quem_faz(compra["campos"].get(etapa, {}).get("responsavel"), pessoas, compra["processo"]["aberto_por"]) for tipo, etapa in etapas_da_compra.ETAPA_DO_DOCUMENTO.items()}
     # o responsável que a aprovação escreveu aparece na etapa e no documento. O histórico diz o que cada pessoa fez, e ninguém escreveu esse
@@ -361,12 +363,19 @@ def guardar_o_estudo_de_antes(a: db.Conexao, usuario_id: int, processo_id: int, 
         _gravar_campo(a, usuario_id, processo_id, estudo_dispensado.ETAPA, estudo_dispensado.CAMPO, chave or None, db.agora_iso())
 
 
-def mudar_o_tipo(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str) -> dict[str, Any]:
+def mudar_o_tipo(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, ciente: bool = False) -> dict[str, Any]:
     """A pessoa diz se é obra, serviço de engenharia ou compra comum, e a compra vai para onde esse tipo pede (etapas_da_compra.para_onde_leva_o_tipo). A escolha de antes continua guardada, e o segundo
-    clique não grava outra linha."""
+    clique não grava outra linha. A troca que faz a compra voltar de etapa só vale com `ciente`, que a página manda depois de perguntar: a página aberta desde antes não perguntou."""
     if tipo not in obra.TIPOS:
         raise CompraInvalida(f"o tipo da compra tem de ser um destes: {', '.join(obra.TIPOS)}")
-    return _na_obra(con, usuario_id, processo_id, lambda compra: {} if obra.tipo(compra) == tipo else {obra.TIPO: tipo})
+
+    def o_que_muda(compra: dict[str, Any]) -> dict[str, str | None]:
+        if obra.tipo(compra) == tipo:
+            return {}
+        if not ciente and etapas_da_compra.o_tipo_faz_voltar(compra, tipo):
+            raise CompraInvalida("Com esta mudança a compra volta para o estudo técnico. Aperte o botão de novo e confirme.")
+        return {obra.TIPO: tipo}
+    return _na_obra(con, usuario_id, processo_id, o_que_muda)
 
 
 def anotar_a_obra(con: db.Conexao, usuario_id: int, processo_id: int, *, campos: Any) -> dict[str, Any]:

@@ -14,3 +14,8 @@ migração própria: os dados cabem em `campo_da_compra`.
 - **O limite da dispensa.** Obra e serviço de engenharia usam o art. 75, I (R$ 137.634,36 em 2027), com o valor da planilha. As outras compras continuam no inciso II (R$ 68.817,19).
 - **A obra que começou antes,** com o estudo já enviado, segue de onde estava e ganha o lugar de anotar os papéis. A compra comum que passou do estudo sem ter um volta a esperar a engenharia quando vira obra.
 - **O que ficou para depois:** anexar arquivo, a entrada do engenheiro, a aprovação da planilha, a compra direta com a concessionária de energia e o estudo e o termo da obra.
+- **O prazo no papel.** Na obra, o documento do pedido e a requisição dizem só o lugar, e o prazo é o da planilha da engenharia. Antes, o documento do pedido trazia os dias de entrega que o Complete o
+  pedido sugere, e desmentia a folha que ia no mesmo arquivo.
+- **A troca que faz a compra voltar.** A compra que passou do estudo sem ter um volta para ele quando vira obra. A página agora pergunta antes. A página aberta desde antes não pergunta, e o servidor
+  recusa o envio dela até a pessoa confirmar. Desfazer depois não devolve as aprovações, e a pergunta diz isso.
+- **A obra que já tem estudo.** Na etapa do termo e na do edital, a página diz que o documento é feito fora do sistema, sem botão de escrever, e oferece o recado ou a folha. O setor de compras lê o mesmo.

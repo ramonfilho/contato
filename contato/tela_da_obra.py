@@ -39,20 +39,20 @@ def botao_da_folha(base: str, compra: dict, forte: bool = False, sozinha: bool =
             f'{icone("download")}<span>Baixar a folha</span></a>')
 
 
-def caixa(base: str, cascata: dict, compra: dict, consulta: dict[str, str]) -> str:
-    """O alto da página, no lugar do próximo passo. Vale só enquanto a compra espera a engenharia."""
+def caixa(base: str, cascata: dict, compra: dict, consulta: dict[str, str], fora: str = "") -> str:
+    """O alto da página, no lugar do próximo passo. Vale enquanto a compra espera a engenharia, e na obra que já tem estudo e chegou a um documento feito fora do sistema. `fora` diz qual é ele."""
     tem, falta = obra.chegaram(compra), obra.faltam(compra)
-    titulo = "Nesta compra, a engenharia traz o projeto e a planilha." if not tem else obra.frase_da_vez(compra)
+    titulo = fora or ("Nesta compra, a engenharia traz o projeto e a planilha." if not tem else obra.frase_da_vez(compra))
     if not pode(cascata, compra):
         return tc._caixa(titulo, "Quem acompanha os papéis é a secretaria.")
     sozinha = consulta.get("baixar") == "1"
     if not tem:
-        texto, acoes = "O recado para ela está pronto. Copie e mande. Quando os papéis chegarem, volte aqui.", _botao_do_recado(base, cascata, compra, "Copiar o recado e baixar os PDFs")
+        texto, acoes = f"O recado para {'a engenharia' if fora else 'ela'} está pronto. Copie e mande. Quando os papéis chegarem, volte aqui.", _botao_do_recado(base, cascata, compra, "Copiar o recado e baixar os PDFs")
     elif falta:
         nomes = [obra.PAPEIS[p][0] for p in falta]
         texto, acoes = f'Falta chegar: {", ".join(nomes)}.', f'{botao_da_folha(base, compra, sozinha=sozinha)}{_botao_do_recado(base, cascata, compra, "Copiar o recado do que falta")}'
     else:
-        texto, acoes = "A folha está pronta. Ponha no processo do SEI, junto dos papéis.", f"{botao_da_folha(base, compra, True, sozinha)}</div>"
+        texto, acoes = f"{'Os papéis da engenharia chegaram. ' if fora else ''}A folha está pronta. Ponha no processo do SEI, junto dos papéis.", f"{botao_da_folha(base, compra, True, sozinha)}</div>"
     return f'<section class="proximo da-obra" id="responder" aria-labelledby="h-prox"><div><h2 id="h-prox">{_e(titulo)}</h2><p>{_e(texto)}</p></div><div class="acoes-linha">{acoes}</section>'
 
 
@@ -94,7 +94,12 @@ def do_tipo(base: str, cascata: dict, compra: dict) -> str:
     if not pode(cascata, compra):
         return ""
     de_onde = f'Quem escolheu foi {_e(tc.quem_fez(compra, escolha["usuario_id"], True))}, {tc.quando(escolha["gravado_em"])}.' if escolha else "O sistema escolheu pelo pedido." if vale != obra.COMUM else ""
-    botoes = "".join(f'<form method="post" action="{_e(base)}{tc.COMPRA}">{tc.escondidos(cascata, compra, "", acao=MUDAR, tipo_da_compra=t)}<button class="br-button secondary small" type="submit">{diz}</button></form>'
+    # a compra que passou do estudo sem ter um volta para ele, e a pessoa confirma antes. A que fica no lugar troca com um clique
+    volta = {t: etapas.o_tipo_faz_voltar(compra, t) for t in obra.TIPOS}
+    pergunta = (f' data-ui-pergunta="A compra volta para o estudo técnico. Mudar mesmo assim?" data-sim="Mudar o tipo" data-texto="Ela está em {_e(etapas.situar(compra)["nome"])} e passa a esperar a engenharia. '
+                'Se você desfizer depois, o que já foi aprovado precisa ser aprovado de novo. Os textos e os preços ficam guardados."')
+    botoes = "".join(f'<form method="post" action="{_e(base)}{tc.COMPRA}">{tc.escondidos(cascata, compra, "", acao=MUDAR, tipo_da_compra=t, ciente="1" if volta[t] else "")}'
+                     f'<button class="br-button secondary small" type="submit"{pergunta if volta[t] else ""}>{diz}</button></form>'
                      for t, (_, _, diz) in obra.TIPOS.items() if t != vale)
     return (f'<section class="tipo-da-compra" id="tipo" aria-label="Tipo da compra"><p>Tipo da compra: <strong>{obra.TIPOS[vale][0]}</strong>. <span class="quieto">{de_onde}</span></p>'
             f'<div class="acoes-linha"><span class="quieto">Não é isso?</span>{botoes}</div></section>')
@@ -108,9 +113,11 @@ def linha_do_documento(base: str, compra: dict) -> str:
             f'{tc.botao_de_baixar(base, compra, obra.FOLHA, "Baixar", "Folha baixada.", True)}</div></li>')
 
 
-def no_documento(base: str, compra: dict, de: str) -> str:
+def no_documento(base: str, compra: dict, tipo: str, de: str) -> str:
     """O que a página do estudo, do termo, do edital e da minuta mostra na obra: onde ver o que falta, sem botão de escrever."""
-    return (f'<section class="proximo"><div><h2>Nesta compra, a engenharia traz o projeto e a planilha.</h2><p>{_e(obra.frase_da_vez(compra))} Veja na página da compra o que chegou.</p></div>'
+    espera = etapas.situar(compra)["momento"] == etapas.DA_ENGENHARIA
+    titulo = "Nesta compra, a engenharia traz o projeto e a planilha." if espera else etapas.feito_fora(compra, etapas.ETAPA_DO_DOCUMENTO[tipo])
+    return (f'<section class="proximo"><div><h2>{_e(titulo)}</h2><p>{_e(obra.frase_da_vez(compra))} Veja na página da compra o que chegou.</p></div>'
             f'<a class="br-button primary" href="{tc.endereco(base, tc.COMPRA, compra["processo"]["id"])}#obra">{"Ver o que falta" if obra.faltam(compra) else "Abrir a compra"}</a></section><div class="acoes">{tc.botao_de_voltar(base, compra, de)}</div>')
 
 
@@ -131,7 +138,7 @@ def historico(campo: dict[str, Any]) -> str | None:
 def gravar(tela: Any, fonte: Any, usuario_id: int, numero: int, campos: dict[str, str]) -> tuple[str, str]:
     """Atende os dois envios desta parte. Volta (o que pôr no endereço da compra, a frase do erro)."""
     if campos["acao"] == MUDAR:
-        r = fonte.mudar_o_tipo(usuario_id, numero, campos.get("tipo_da_compra", ""))
+        r = fonte.mudar_o_tipo(usuario_id, numero, campos.get("tipo_da_compra", ""), campos.get("ciente") == "1")
         return "feito=tipo#conteudo", tc.a_recusa(r["recusado"]) if "recusado" in r else ""
     ditos: dict[str, Any] = {no_banco: campos[na_tela] for na_tela, no_banco in CAMPOS_DA_TELA.items() if na_tela in campos}
     if ditos.get(obra.VALOR):
