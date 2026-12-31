@@ -237,7 +237,7 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
     mentira.responde = copia_a_ficha
 
     # o pedido e a escolha do modelo
-    destino = saude.aperta("/pedido", "", "Abrir pedido", t_1="cadeira de rodas", n_1="2", u_1="", a_1="cadeira de rodas", i_1="nenhum")
+    destino = saude.aperta("/pedido", "", "Abrir pedido", t_1="cadeira de rodas", n_1="2", u_1="", a_1="cadeira de rodas", i_1="nenhum", c_1="pessoa:cadeira de rodas")
     compra = int(re.search(r"processo=(\d+)", destino)[1])
     saude.aperta("/compras-parecidas", f"processo={compra}", "Escrever sem modelo")
 
@@ -387,7 +387,7 @@ def test_do_pedido_completo_ao_pronto_para_publicar_com_o_redator_da_nuvem(casa,
     casa.mentira.responde, saude, central = copia_a_ficha, casa.saude, casa.central
     semear_plano(banco)
     banco.execute("UPDATE usuario SET cargo = 'Assistente administrativo', matricula = '1234-5'")
-    destino = saude.aperta("/pedido", "", "Abrir pedido", t_1="cadeira de rodas", n_1="2", u_1="", a_1="cadeira de rodas", i_1="nenhum")
+    destino = saude.aperta("/pedido", "", "Abrir pedido", t_1="cadeira de rodas", n_1="2", u_1="", a_1="cadeira de rodas", i_1="nenhum", c_1="pessoa:cadeira de rodas")
     compra = int(re.search(r"/completar\?processo=(\d+)", destino)[1])
     onde = f"processo={compra}"
     saude.aperta("/completar", onde, "Confirmar e seguir", **{**_campos(saude.ve("/completar", onde)), "endereco": "Rua Dois, 225, Centro", "plano": "7", "dotacao": "outra",

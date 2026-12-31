@@ -292,7 +292,7 @@ def _acoes(base: str, cascata: dict, compra: dict, tipo: str, de: str, devolvend
                                 f'<button class="br-button primary{classe}" type="submit"{" disabled" if preso else ""}>{dito}</button></form>')
         texto = ("Antes de seguir, o termo de referência precisa dizer o mesmo que o edital. O aviso no alto da página mostra o que ficou diferente e devolve o termo." if volta_o_termo
                  else "O edital só segue para o parecer com estes dados preenchidos. Os números da capa ficam para o fim." if preso
-                 else f'{"Falta 1 dado" if faltas == 1 else f"Faltam {faltas} dados"}. Dá para enviar assim, e quem recebe vê o que falta.' if faltas else "Depois de enviar, o texto não muda até a resposta chegar.")
+                 else f'{"Falta 1 dado" if faltas == 1 else f"Faltam {faltas} dados"}. Dá para enviar assim, e quem recebe vê o que falta.{" O PDF da requisição só sai com tudo preenchido, e depois da aprovação o texto não muda mais." if tipo == "requisicao" else ""}' if faltas else "Depois de enviar, o texto não muda até a resposta chegar.")
         return "Pronto? Mande para o parecer." if do_edital else "Pronto? Envie para aprovação.", f'<p>{texto}{_e(quem_responde)}</p><div class="acoes-linha">{envio("")}</div>', envio(" small")
     return "", "", ""
 
@@ -389,15 +389,25 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
             {**comum, "ordem": 8, "titulo": "Modelo dos documentos", "texto": modelo, "quadros": []}]
 
 
-def _o_que_falta_no_papel(base: str, compra: dict, tipo: str, partes: list[dict[str, Any]]) -> str:
+def _o_que_falta_no_papel(base: str, compra: dict, tipo: str, partes: list[dict[str, Any]], pode: bool = False) -> str:
     """O aviso antes de gerar o PDF, com cada dado que falta e o lugar de responder. Enquanto ele aparece, o botão de baixar traz a pessoa para cá, porque o papel não sai com campo em aberto."""
     from contato import complemento_do_pedido as cp
     compra["por_preencher"] = faltam = documento_em_pdf.por_preencher([p for p in partes if p["titulo"] != documento_em_pdf.SO_DO_SISTEMA]) if tipo in documento_em_pdf.SO_COMPLETO else []
     if not faltam:
         return ""
-    completa = tipo == "pedido" and cp.ainda_muda(etapas.situar(compra)["etapa"])
+    s = etapas.situar(compra)
+    completa = tipo == "pedido" and cp.ainda_muda(s["etapa"])
     linhas = "".join(f'<li><a href="#parte-{ordem}">Parte {ordem}</a>: {_e(dito)}</li>' for ordem, dito in faltam)
-    onde = "Responda no Complete o pedido, e o PDF sai na hora." if completa else "Corrija a parte de cada um, e o PDF sai na hora." if tipo != "pedido" else "O que falta aqui se responde na tela Usuários ou no Complete o pedido, antes da pesquisa de preços."
+    if completa:
+        onde = "Responda no Complete o pedido, e o PDF sai na hora."
+    elif tipo == "pedido":
+        onde = "O que falta aqui se responde na tela Usuários ou no Complete o pedido, antes da pesquisa de preços."
+    elif pode:
+        onde = "Corrija a parte de cada um, e o PDF sai na hora."
+    elif s["etapa"] == etapas.ETAPA_DO_DOCUMENTO[tipo] and s["momento"] == "aprovar":
+        onde = "O setor de compras devolve com o motivo, a secretaria preenche, e o PDF sai na hora."
+    else:
+        onde = "Quem preenche é a secretaria, enquanto o documento está com ela."
     return ('<div id="falta-no-papel">' + tc.recado("warning", "O PDF ainda não sai, porque falta preencher:", f"<ul>{linhas}</ul>{onde}",
                                                       f'<a class="br-button primary small" href="{tc.endereco(base, "/completar", compra["processo"]["id"])}">Completar o pedido</a>' if completa else "") + "</div>")
 
@@ -433,7 +443,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
                 desfaz = {**documento, "trocou": [t for t in documento.get("trocou") or [] if (contexto["pode"] if not t.get("no_termo") else etapas.quem_devolve_o_termo(cascata["usuario"], compra))]}
                 do_dado = (_o_termo_precisa_voltar(documento, base, cascata, compra, tipo, de) + _o_que_o_sistema_trocou(desfaz, base, cascata, compra, tipo, de)
                            + (_as_frases_a_trocar(documento, contexto) if contexto["pode"] else _o_que_ficou_diferente(documento, estado)))
-                falta_no_papel = _o_que_falta_no_papel(base, compra, tipo, partes)          # antes dos botões, que olham o que ela achou
+                falta_no_papel = _o_que_falta_no_papel(base, compra, tipo, partes, contexto["pode"])          # antes dos botões, que olham o que ela achou
                 alto = (_aviso_do_documento(base, compra, tipo, documento, estado, contexto["pode"]) + falta_no_papel + (_para_o_sigma(partes) if tipo == "requisicao" else "")
                         + (f'<div id="o-dado-mudou">{do_dado}</div>' if do_dado else ""))
                 compra["documentos"][tipo] = {**(compra["documentos"].get(tipo) or {}), "o_termo_diz": documento.get("o_termo_diz")}

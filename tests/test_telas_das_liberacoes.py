@@ -68,7 +68,7 @@ def test_o_que_a_pessoa_confirma_no_complete_o_pedido_sai_na_requisicao(com_prec
     assert f"Dotação sugerida, que está no pedido:\n\n{dito}" in partes["dinheiro"]["texto"]
     assert "confirmar a" not in "".join(p["texto"] for p in partes.values()) and "[FALTA: a dotação" not in partes["previsao"]["texto"]
     quadro = [q["linhas"] for q in partes["previsao"]["quadros"] if q["titulo"] == "Dotação orçamentária"]
-    assert quadro == ([colunas] if colunas else []) and lido["documento"]["faltas"] == 1                # só o prazo da compra, que é da página da compra
+    assert quadro == ([colunas] if colunas else []) and lido["documento"]["faltas"] == 0                # o prazo é o dia que ela disse no Complete o pedido
     pagina = site.pagina("central", "/documento", f"processo={compra}&tipo=requisicao")
     assert "Rua Dois, 225, Centro" in pagina and "linha 7 do plano anual" in pagina
 
