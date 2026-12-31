@@ -582,6 +582,21 @@ def test_sem_o_modelo_ou_sem_a_chave_a_resposta_e_vazia_e_a_linha_fica_como_esta
     assert _pedir_ao_modelo(fonte, monkeypatch, _da_caneta, t="")["statusCode"] == 400
 
 
+def test_a_sugestao_da_busca_tambem_mostra_as_tres_e_o_que_contraria_o_pedido_sai_da_frente(fonte, monkeypatch):
+    """31/12/2026: é o que fica na linha quando o modelo não responde. Sem nada achado, e pelo código do item, não há opção para mostrar."""
+    itens = [{"tipo": "material", "codigo": c, "descricao": d} for c, d in ((1, "ARROZ, SUBGRUPO: INTEGRAL"), (2, "ARROZ, SUBGRUPO: POLIDO"), (3, "ARROZ"), (4, "ARROZ, SUBGRUPO: PARBOILIZADO"), (5, "ARROZ, TIPO: 1"))]
+    achado = {"arroz branco": {"item": itens[0], "alternativas": itens[1:]}, "2": {"item": itens[1], "alternativas": []}, "zzz": {"item": None, "alternativas": []}}
+    monkeypatch.setattr(fonte, "encaixar", lambda _, textos: [{"texto": t, "palavras": [], **achado[t]} for t in textos])
+    saude = sessao_de(fonte, "saude")
+    linha = lambda t: tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "linha", "n": "1", "t": t}, sessao=saude)["body"]  # noqa: E731
+    corpo = linha("arroz branco")
+    assert re.findall(r'type="radio" name="v_1" value="material:(\d+)"( checked)?>', corpo) == [("2", " checked"), ("3", ""), ("5", "")]
+    assert '<option value="material:2" selected>' in corpo and '<option value="material:1">' in corpo      # nenhum some da lista
+    assert "data-a-vista" not in linha("2") + linha("zzz")
+    monkeypatch.setenv(tela.TRES_OPCOES_A_VISTA, "nao")
+    assert "data-a-vista" not in linha("arroz branco")
+
+
 def test_a_pagina_que_volta_com_erro_mantem_o_item_que_so_o_modelo_achou(fonte):
     saude = sessao_de(fonte, "saude")
     enviar = lambda aplicada: tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "mais", "linhas": "1", "t_1": "papel", "n_1": "2", "i_1": "material:1003", "a_1": aplicada}, sessao=saude)["body"]
