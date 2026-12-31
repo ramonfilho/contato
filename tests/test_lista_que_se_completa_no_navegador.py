@@ -32,6 +32,7 @@ def lista(request, pagina, processo, monkeypatch):  # noqa: F811
     nomes.prontos = chegaram.is_set
     monkeypatch.setattr(tela, "adiantar_os_nomes", lambda objeto, fonte=None: nomes)
     monkeypatch.setattr(parecidas, "PRAZO_DA_LISTA_S", 1.0)
+    monkeypatch.setattr(parecidas, "TEMPO_DA_PERGUNTA_S", 0.2)      # com o 1,2 s de verdade, nenhuma pergunta caberia no prazo encurtado, e a primeira parte sairia vazia
     pagina.outras["completar"] = lambda campos: "segura"
 
     def chegar():
