@@ -19,7 +19,7 @@ from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from contato import anexo_do_termo, complemento_do_pedido, db, etapas_da_compra, orcamento_da_prefeitura, previsao_de_recursos, troca_do_dado
-from contato.codigo_da_dotacao import ESCREVA, achar, codigos, iguais, ler, mesma, parece, sobram
+from contato.codigo_da_dotacao import ESCREVA, achar, codigos, iguais, juntos, ler, mesma, parece, perto
 
 CHAVE, NOME = "dotacao", "Dotação orçamentária"
 SEM_CONFIRMAR = f"[FALTA: {complemento_do_pedido.CONFIRMAR[CHAVE]}]"
@@ -79,10 +79,10 @@ def _conferir_o_que_sobra(agora: str, antes: str, depois: str, novo: str | None,
     `nomes` são os da ação e da despesa que o sistema escreve depois do código, e o número de dentro deles não é da dotação."""
     for nome in nomes:
         antes, depois = antes.replace(nome, ""), depois.replace(nome, "")
-    tinha, tem = sobram(antes), sobram(depois)
-    da_compra = {n: q for n, q in (tinha - tem).items() if n in sobram(agora)}          # a compra gravada antes desta regra, com o pedaço que não se lê
+    tinha, tem = juntos(antes), juntos(depois)
+    da_compra = {n: q for n, q in (tinha - tem).items() if n in juntos(agora)}          # a compra gravada antes desta regra, com o pedaço que não se lê
     saiu_um = len(list(achar(depois))) < len(list(achar(antes)))
-    if (tem if novo is not None else tem - tinha or da_compra) or parece(depois, saiu_um=saiu_um) - parece(antes, saiu_um=saiu_um):
+    if (tem if novo is not None else tem - tinha or da_compra) or perto(depois) - perto(antes) or parece(depois, saiu_um=saiu_um) - parece(antes, saiu_um=saiu_um):
         raise DotacaoInvalida(NAO_LIDO)
 
 

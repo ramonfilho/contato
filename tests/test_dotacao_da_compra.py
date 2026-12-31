@@ -396,6 +396,20 @@ def test_o_numero_que_nao_e_da_dotacao_passa(codigo, depois):
     dotacao_da_compra._conferir_o_que_sobra(VELHA, antes, depois, dotacao_da_compra._codigo_novo(VELHA, antes, depois))
 
 
+@pytest.mark.parametrize("numero", ["339015", "44905200", "33903A", "150000", "12F150"])
+@pytest.mark.parametrize("objeto", ["1500 cadeiras de banho", "fonte 1200 W", "33903000", "Fonte: 1500 volts", "código 350539 do catálogo"])
+def test_o_numero_do_pedido_e_o_nome_da_compra_nao_seguram_a_troca(numero, objeto):
+    """O número do pedido tem seis letras ou algarismos do acaso, e PED-2026-339015 tem cara de natureza da despesa."""
+    compra = {"processo": {"titulo": f"Pedido de {objeto}", "secretaria": "Saúde", "referencia": f"PED-2026-{numero}"}, "precos": {"total": 339030.0}}
+    antes, _ = previsao_de_recursos.montar(compra, [], {"codigo": VELHA}, "Maria")
+    for novo in (NOVA, f"{NOVA} - Fonte 1500", "1131 10 301 0016 2111 33903000"):
+        depois = antes.replace(VELHA, novo)
+        dotacao_da_compra._conferir_o_que_sobra(VELHA, antes, depois, dotacao_da_compra._codigo_novo(VELHA, antes, depois))
+    depois = antes.replace(VELHA, f"{VELHA} (F. 1600)")
+    with pytest.raises(dotacao_da_compra.DotacaoInvalida):
+        dotacao_da_compra._conferir_o_que_sobra(VELHA, antes, depois, dotacao_da_compra._codigo_novo(VELHA, antes, depois))
+
+
 def test_o_numero_no_nome_da_acao_nao_segura_a_troca():
     nome = " (Manutenção do SAMU 192, material de consumo)"
     dotacao_da_compra._conferir_o_que_sobra(VELHA, f"{VELHA}{nome}", f"{NOVA}{nome}", NOVA, {nome})

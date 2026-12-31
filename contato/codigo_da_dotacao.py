@@ -2,7 +2,7 @@
 
 Para que serve: dotação é o código que diz de qual verba sai o dinheiro. Cada pessoa o escreve de um jeito, com ponto, espaço, hífen, sem a natureza da despesa ou com "Fonte 1500" no fim. Quem lia
 só o código todo ligado por pontos deixava duas verbas no mesmo papel.
-Nem toda escrita se lê, como "2110 Codigo 33.90.30.00 Fonte: 1500", com palavra no meio. O número que sobra fora do código lido não é ignorado: `tem_sobra`, `sobram` e `parece` o acham, e quem
+Nem toda escrita se lê, como "2110 Codigo 33.90.30.00 Fonte: 1500", com palavra no meio. O número que sobra fora do código lido não é ignorado: `tem_sobra`, `juntos`, `perto` e `parece` o acham, e quem
 grava recusa e diz o que escrever. A escrita que ninguém previu para ali, em vez de virar duas verbas no papel.
 Entrada: um texto. O que acontece: `achar` separa os pedaços do código (unidade, função, subfunção, programa, ação, natureza e fonte), e `iguais` compara os pedaços, e não as letras.
 Saída: os códigos como a pessoa os escreveu, com os pedaços. Quem usa: contato/dotacao_da_compra.py, contato/complemento_do_pedido.py, que só aceita o código que se lê aqui,
@@ -34,10 +34,12 @@ ESCREVA = ("Escreva a dotação só com números e pontos, por exemplo 1131.10.3
 _DE_OUTRA_COISA = re.compile(
     r"\d{1,2}/\d{1,2}/\d{2,4}|R\$\s*\d[\d.,]*|\b\d[\d.,]*\s*(?:\([^()\d\n]*\)\s*)?(?:%|(?:por\s+cento|dias?|m[eê]s(?:es)?|anos?|horas?)\b)"
     r"|\b(?:exerc[ií]cios?(?:\s+financeiros?)?|anos?|janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+de)?\s+20\d\d(?:\s*(?:,|e|a)\s*20\d\d)*\b"
-    r"|\b(?:lei(?:\s+complementar)?|decreto|portaria|artigos?|arts?\.|cl[aá]usulas?|processo|protocolo|contrato|edital|preg[aã]o|anexo)\s+(?:n[º°o.]{1,2}\s*)?\d[\d./-]*", re.IGNORECASE)
+    r"|\b(?:lei(?:\s+complementar)?|decreto|portaria|artigos?|arts?\.|cl[aá]usulas?|processo|protocolo|contrato|edital|preg[aã]o|anexo)\s+(?:n[º°o.]{1,2}\s*)?\d[\d./-]*|\bPED-\d{4}-\w+", re.IGNORECASE)          # PED-2026-339015 é o número do pedido
 _NUMERO = re.compile(r"\d(?:[\d.]*\d)?")
-_COM_NOME = re.compile(r"\b(?:naturezas?|elementos?|despesas?|nd|fontes?|fr|f|c[óo]d(?:igo)?|reduzid[ao]|ficha|projeto|atividade|a[çc][ãa]o|programa|unidade)\b[^\w\n]{0,4}(?P<n>\d[\d.]*\d)(?!\w|[^\S\n][a-z]{1,3}\b)"
-                       rf"|(?<![\w.,])(?P<m>{_NATUREZA})(?!\w|[.,/]\d)", re.IGNORECASE)          # Fonte: 1500, e o número com cara de natureza da despesa
+_NOME = (r"(?:(?:naturezas?|elementos?)(?:\s+d[ae]\s+despesa)?|nd|fontes?(?:\s+de\s+recursos?)?|fr|f|c[óo]d(?:igo)?|reduzid[ao]|ficha|projeto|atividade|a[çc][ãa]o|programa|unidade)\b[^\w\n]{0,4}"
+         r"(?P<n>\d[\d.]*\d)(?!\w|[^\S\n][a-z]{1,3}\b)")
+_COM_NOME = re.compile(rf"\b{_NOME}|(?<![\w.,/-])(?P<m>{_NATUREZA})(?!\w|[.,/-]\w)", re.IGNORECASE)          # Fonte: 1500, e o número com cara de natureza da despesa
+_LINHA_DE_BAIXO = re.compile(rf"[^\n]*\n{{1,2}}[^\S\n]*(?:[-–•*][^\S\n]*)?{_NOME}", re.IGNORECASE)          # o código numa linha, e "Natureza: 33903000" na de baixo
 _PERTO = 300          # letras em volta do código: o que passa disso fala de outra coisa
 _FIM_DA_FRASE = re.compile(r"\n|[.!?]\s+(?=[A-ZÀ-Ý])")
 _LOGO_ANTES = re.compile(r"(?<![\w.,])\d[\d.]*\d[^\w\n]{0,4}$")
@@ -137,20 +139,29 @@ def tem_sobra(codigo: str) -> bool:
     return bool(re.search(r"\d", _sem_os_codigos(codigo)))
 
 
-def sobram(texto: str) -> Counter[str]:
-    """Os números em volta de cada código que podem ser um pedaço dele e que não foram lidos: os que vêm depois dele na mesma frase, o que vem encostado antes e, perto dele, os que dizem o nome
-    ("Fonte: 1500") ou têm cara de natureza da despesa."""
+def juntos(texto: str) -> Counter[str]:
+    """Os números que podem ser um pedaço de um código do texto e que não foram lidos: os que vêm depois dele na mesma frase, o que vem encostado antes, e os das linhas de baixo que começam pelo
+    nome do pedaço ("Fonte: 1500")."""
     limpo, lidos, onde = _so_o_que_pode_ser(texto), list(achar(texto)), {}
     for c, seguinte in zip(lidos, [*(x.inicio for x in lidos[1:]), len(texto)], strict=False):          # sem código nenhum, não há o que olhar
         ate = m.start() if (m := _FIM_DA_FRASE.search(texto, c.fim, seguinte)) else seguinte
         onde.update({n.start(): n[0] for n in _NUMERO.finditer(limpo, c.fim, ate)})
         if m := _LOGO_ANTES.search(limpo[max(0, c.inicio - 40):c.inicio]):
             onde[max(0, c.inicio - 40) + m.start()] = m[0]
-        for n in _COM_NOME.finditer(limpo, max(0, c.inicio - _PERTO), c.fim + _PERTO):
-            qual = "n" if n["n"] else "m"
-            if len(re.sub(r"\D", "", n[qual])) >= 3:
-                onde.setdefault(n.start(qual), n[qual])
+        fim = c.fim
+        while m := _LINHA_DE_BAIXO.match(limpo, fim, seguinte):
+            onde[m.start("n")], fim = m["n"], m.end()
     return Counter(re.sub(r"\D", "", n) for n in onde.values())
+
+
+def perto(texto: str) -> Counter[str]:
+    """Os números em volta de cada código, em qualquer linha, que dizem o nome de um pedaço ou têm cara de natureza da despesa. O nome da compra também pode ter um, como "fonte 1200", e por isso
+    só o que a correção acrescenta conta."""
+    limpo, onde = _so_o_que_pode_ser(texto), {}
+    for c in achar(texto):
+        for n in _COM_NOME.finditer(limpo, max(0, c.inicio - _PERTO), c.fim + _PERTO):
+            onde[n.start()] = re.sub(r"\D", "", n["n"] or n["m"])
+    return Counter(n for n in onde.values() if len(n) >= 3)
 
 
 def parece(texto: str, *, saiu_um: bool = False) -> Counter[str]:
