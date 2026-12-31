@@ -538,9 +538,10 @@ def test_a_tabela_dos_processos_volta_quando_a_espera_nao_serve_mais(nos_process
 
 
 def test_quem_volta_a_mexer_na_pagina_abre_o_caminho_antes_do_clique(nos_processos):
-    """Um pedido leve no primeiro movimento depois de 20 s, e não um por movimento."""
+    """Um pedido leve no primeiro movimento depois de 20 s, e não um por movimento. No ar o site troca o endereço do logotipo por /inicio, e o pedido ia para /iniciono-ar (31/12/2026)."""
     leves, pg = [], nos_processos.pg
-    pg.on("request", lambda r: leves.append(r.url) if r.url.endswith("/no-ar") else None)
+    pg.evaluate("document.querySelector('a.logo').href += 'inicio'")
+    pg.on("request", lambda r: leves.append(r.url) if r.url.endswith("no-ar") else None)
     pg.mouse.move(300, 300)
     assert leves == []                           # a página acabou de abrir, e o caminho está aberto
     for vez in (1, 2):

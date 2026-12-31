@@ -77,6 +77,11 @@ class Casa:
         with self.vez:
             return self.con.execute(consulta).fetchall()
 
+    def le(self, consulta):
+        """A leitura do teste espera a vez dela. O servidor usa a mesma conexão, e no meio de um pedido ela correria com o acesso de quem está na página."""
+        with self.vez:
+            return self.con.execute(consulta).fetchall()
+
     def quantos(self, metodo, rota, **campos):
         return len([1 for m, r, c in self.pedidos if (m, r) == (metodo, rota) and all(c.get(k) == v for k, v in campos.items())])
 

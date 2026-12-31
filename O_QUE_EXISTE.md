@@ -1084,6 +1084,15 @@ Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
   Portal já mostra dispensa atualizada hoje (`portal_mostra_hoje`). Em 2.000 noites simuladas com a lista mudando, as compras sem ler
   foram de 15.175 para 0, com 13% de pedidos a mais (testes em `tests/test_carga_mapa.py`).
 - 27/12/2026 (escrito, ainda não publicado): a página **Complete o pedido** (`/completar`, `contato/tela_do_complemento.py` e `contato/complemento_do_pedido.py`), que abre logo depois de Abrir pedido com o motivo, a entrega, os tamanhos, a linha do plano anual e a dotação já sugeridos, cada um com a origem. As três perguntas que mexem no preço (`contato/medidas_do_preco.py`, Decisão 318) chegam depois, sem mexer no que está à vista, e quem já confirmou responde na página da compra. A espera acaba em 1 minuto na página, 2 no servidor e 8 segundos no botão. Tabelas `complemento_do_pedido`, `passado_da_compra` e `dotacao_do_orcamento` (0064), e cargo e matrícula do usuário (0062).
+- 31/12/2026 (escrito, ainda não publicado): os consertos do teste de ponta a ponta de 31/12/2026, no ramo `consertos-do-qa`, todos com teste em `tests/test_consertos_do_qa.py`:
+  - A publicação carrega sozinha a lei do orçamento (`scripts/aws/carrega_o_orcamento.py`, passo em `.github/workflows/publica.yml`). Sem ela a dotação e o endereço de entrega nunca eram sugeridos.
+    O pedido aberto antes da carga recebe a sugestão que faltou na próxima vez que alguém o abre (`_sugestoes_que_faltaram`, em `contato/complemento_do_pedido.py`).
+  - As compras do país por item chegam ao banco todo dia, no fim da chegada dos preços (`contato/jobs/chegada_dos_precos.py` chama `contato/jobs/chegada_das_compras_por_item.py`), em levas
+    (operação `compras_por_item.itens`). Até aqui ninguém as trazia, e o endereço do arquivo do governo estava errado.
+  - Complete o pedido abre e confirma sem ler o Catálogo inteiro: o tipo de cada assunto do plano vem de `contato/tipos_do_catalogo.py` e de `contato/dados/tipos_do_catalogo.json`.
+  - A obra lê a regra de preço dela e não pede só o pregoeiro, o pedido de preço à empresa diz o endereço e o que muda o preço, o documento do pedido diz o valor da compra, e quem volta ao
+    Complete o pedido depois do estudo aprovado lê que os dados não mudam mais.
+  - O histórico não mostra campo interno, a dotação vazia não diz "Sugerida", e o pedido que mantém o site acordado vai para o endereço certo.
 - 27/12/2026 (escrito, ainda não publicado): no Novo pedido, um modelo escolhe o item do Catálogo Federal pelo texto da linha, em até 3 segundos, no lugar da sugestão da
   busca (`contato/escolha_do_item.py`, `acao=escolher` em `contato/tela_do_piloto.py`). Os finalistas saem das compras do país por item (migração 0067,
   `contato/compras_por_item.py`, carga em `contato/jobs/chegada_das_compras_por_item.py`), das palavras inteiras do pedido (`contato/palavra_inteira.py`,
