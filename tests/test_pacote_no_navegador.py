@@ -77,6 +77,11 @@ class Casa:
         with self.vez:
             return self.con.execute(consulta).fetchall()
 
+    def le(self, consulta):
+        """A leitura do teste espera a vez dela. O servidor usa a mesma conexão, e no meio de um pedido ela correria com o acesso de quem está na página."""
+        with self.vez:
+            return self.con.execute(consulta).fetchall()
+
     def quantos(self, metodo, rota, **campos):
         return len([1 for m, r, c in self.pedidos if (m, r) == (metodo, rota) and all(c.get(k) == v for k, v in campos.items())])
 
@@ -785,7 +790,7 @@ def test_sem_internet_o_pedido_espera_e_sai_sozinho_quando_ela_volta(casa, naveg
     assert casa.quantos("POST", "/pedido", acao="abrir") == 0 and p.pg.input_value("#t_1") == "bola futsal"
     p.pg.evaluate(VOLTOU_A_REDE)
     expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-2026-\w+ aberto\."))
-    assert casa.quantos("POST", "/pedido", acao="abrir") == 1 == len(_abertos(con))
+    assert casa.quantos("POST", "/pedido", acao="abrir") == 1 == len(casa.le("SELECT 1 FROM processo"))
 
 
 def test_sem_internet_a_faixa_diz_e_o_cadastro_sai_sozinho_da_pagina_quando_ela_volta(pessoa, casa):
