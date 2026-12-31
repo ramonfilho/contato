@@ -19,6 +19,7 @@ import pytest
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from tests.test_compra_em_andamento import PARTES
+from tests.test_compra_no_navegador import PEDIDO_CORTADO
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_telas_sem_corte_no_navegador import CHAVE, con  # noqa: F401 - o banco com as pessoas, o catálogo e as compras
 
@@ -76,6 +77,11 @@ class Casa:
         with self.vez:
             return self.con.execute(consulta).fetchall()
 
+    def le(self, consulta):
+        """A leitura do teste espera a vez dela. O servidor usa a mesma conexão, e no meio de um pedido ela correria com o acesso de quem está na página."""
+        with self.vez:
+            return self.con.execute(consulta).fetchall()
+
     def quantos(self, metodo, rota, **campos):
         return len([1 for m, r, c in self.pedidos if (m, r) == (metodo, rota) and all(c.get(k) == v for k, v in campos.items())])
 
@@ -92,8 +98,8 @@ class Pessoa:
     def aba(self):
         self.pg = self.ctx.new_page()
         self.pg.set_default_timeout(10_000)
-        # o motor do Chrome avisa quando a página seguinte corta a troca com movimento, e nada se perde (tests/test_espera_no_navegador.py)
-        self.pg.on("pageerror", lambda e: self.erros.append(str(e)) if "Transition was skipped" not in str(e) else None)
+        # o motor do Chrome avisa quando a página seguinte corta a troca com movimento, e o do Safari quando ela corta um pedido no meio (tests/test_compra_no_navegador.py). Nada se perde nos dois
+        self.pg.on("pageerror", lambda e: self.erros.append(str(e)) if not any(m in str(e) for m in ("Transition was skipped", PEDIDO_CORTADO)) else None)
 
     def abrir(self, rota):
         self.pg.goto(self.casa.raiz + rota)
@@ -784,7 +790,7 @@ def test_sem_internet_o_pedido_espera_e_sai_sozinho_quando_ela_volta(casa, naveg
     assert casa.quantos("POST", "/pedido", acao="abrir") == 0 and p.pg.input_value("#t_1") == "bola futsal"
     p.pg.evaluate(VOLTOU_A_REDE)
     expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-2026-\w+ aberto\."))
-    assert casa.quantos("POST", "/pedido", acao="abrir") == 1 == len(con.execute("SELECT 1 FROM processo").fetchall())
+    assert casa.quantos("POST", "/pedido", acao="abrir") == 1 == len(casa.le("SELECT 1 FROM processo"))
 
 
 def test_sem_internet_a_faixa_diz_e_o_cadastro_sai_sozinho_da_pagina_quando_ela_volta(pessoa, casa):
