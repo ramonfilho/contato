@@ -295,7 +295,7 @@ OPERACOES = ("leis.para_ler", "leis.artigos", "leis.leitura_gravar", "leis.candi
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
-             "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "pedido.abrir", "pedido.encaixar", "pedido.candidatos", "compras_por_item.ja_lidos", "compras_por_item.descricoes", "compras_por_item.gravar", "compras_por_item.nomes", "prova.processo", "partes_do_documento_da_compra.gravar", "partes_do_documento_da_compra.refazer",
+             "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "pedido.abrir", "pedido.encaixar", "pedido.candidatos", "compras_por_item.ja_lidos", "compras_por_item.descricoes", "compras_por_item.itens", "compras_por_item.gravar", "compras_por_item.nomes", "prova.processo", "partes_do_documento_da_compra.gravar", "partes_do_documento_da_compra.refazer",
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.preparar", "compras_para_escolher.candidatas", "compras_para_escolher.cartoes", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "compras_para_escolher.mostradas", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 OPERACOES += ("recusas_do_portal.ler", "recusas_do_portal.guardar", "recusas_do_portal.lista")
 OPERACOES += ("base_de_precos.gravar", "base_de_precos.contar_palavras")  # a base da pesquisa de preços (contato/precos_no_banco.py)
@@ -1531,6 +1531,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return {"meses": compras_por_item.ja_lidos(con)}
     if op == "compras_por_item.descricoes":
         return {"itens": [(s, c, d) for (s, c), d in compras_por_item.descricoes_do_catalogo(con, [(bool(s), int(c)) for s, c in argumentos["itens"]]).items()]}
+    if op == "compras_por_item.itens":
+        return compras_por_item.gravar_os_itens(con, [(bool(s), int(c)) for s, c in argumentos["itens"]])
     if op == "compras_por_item.nomes":
         return compras_por_item.gravar_os_nomes(con)
     if op == "compras_por_item.gravar":

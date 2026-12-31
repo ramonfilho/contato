@@ -3,16 +3,21 @@ from __future__ import annotations
 
 import html
 import importlib.util
+import io
+import json
 import re
+import urllib.error
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from contato import complemento_do_pedido, orcamento_da_prefeitura, preparo_dos_precos, publicacao_da_compra, regras_da_publicacao, tela_da_compra, tela_dos_precos, tipos_do_catalogo
+from contato import complemento_do_pedido, compras_por_item, orcamento_da_prefeitura, preparo_dos_precos, publicacao_da_compra, regras_da_publicacao, tela_da_compra, tela_dos_precos, tipos_do_catalogo
 from contato import tela_visual as visual
 from contato.compra_em_andamento import CAMPOS_DO_FIM, TAMANHO_DOS_CAMPOS
+from contato.jobs import chegada_das_compras_por_item, chegada_dos_precos
 from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_complemento_pela_tela import _campos
 from tests.test_compras_para_escolher import _compra
@@ -213,3 +218,90 @@ def test_o_tipo_de_cada_assunto_do_plano_continua_o_do_catalogo(banco):  # noqa:
     banco.execute("""INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) VALUES
                      ('material', 1, 'A', 1, 'PAPÉIS', 'ativo', '2026-12-20'), ('servico', 2, 'B', 2, 'Limpeza e Conservação', 'ativo', '2026-12-20'), ('material', 3, 'C', 3, 'ALUGUEL', 'ativo', '2026-12-20'), ('servico', 4, 'D', 3, 'Aluguel', 'ativo', '2026-12-20')""")
     assert tipos_do_catalogo.do_banco(banco) == {"papeis": "material", "limpezaeconservacao": "servico", "aluguel": tipos_do_catalogo.OS_DOIS}
+
+
+# ---------- o arroz branco que virava integral: as compras do país nunca tinham chegado ao banco ----------
+
+@pytest.fixture
+def governo(monkeypatch):
+    """O repositório do governo, com os meses que ele tem hoje, no endereço em que ele os publica (conferido em 31/12/2026)."""
+    pedidos, tem = [], {"2026/10", "2026/11", "2026/12"}
+
+    def abre(pedido, timeout):
+        achou = re.fullmatch(r"https://repositorio\.dados\.gov\.br/seges/comprasgov/pncp/(\d{4}/\d{2})/compra_item_(\d{4}_\d{2})\.csv\.zip", pedido.full_url)
+        pedidos.append((pedido.get_method(), achou and achou[1]))
+        if not achou or achou[1] not in tem or achou[1].replace("/", "_") != achou[2]:
+            raise urllib.error.HTTPError(pedido.full_url, 404, "nao existe", {}, None)
+        resposta = io.BytesIO(b"mes")
+        resposta.headers = {"Content-Length": "3"}
+        return resposta
+    monkeypatch.setattr(chegada_das_compras_por_item.urllib.request, "urlopen", abre)
+    monkeypatch.setattr(chegada_das_compras_por_item, "PAUSA_S", 0)
+    monkeypatch.setattr(chegada_das_compras_por_item.compras, "ler_o_mes", lambda arquivo, descricoes: [])
+    return SimpleNamespace(pedidos=pedidos, tem=tem)
+
+
+def _banco_que_guarda(meses):
+    def pedir(op, argumentos):
+        if op == "respostas_guardadas.esquecer":
+            return meses.update(esquecidas=argumentos["assunto"])
+        if op == "compras_por_item.gravar":
+            meses[argumentos["mes"]] = argumentos["tamanho"]
+        return {"meses": {m: t for m, t in meses.items() if m != "esquecidas"}} if op == "compras_por_item.ja_lidos" else {"itens": 1, "textos": 2, "itens_novos": 0, "palavras": 3}
+    return pedir
+
+
+def test_os_meses_das_compras_por_item_sao_lidos_no_endereco_que_o_governo_usa(governo):
+    guardados = {}
+    contas = chegada_das_compras_por_item.rodada(_banco_que_guarda(guardados), None, "2027-01")
+    assert [c["mes"] for c in contas] == ["2026-12", "2026-11", "2026-10"] and {"2026-10", "2026-11", "2026-12"} < set(guardados)
+    assert guardados.pop("esquecidas") == "item_do_pedido"      # o item escolhido com a base incompleta não fica guardado por 180 dias
+    del guardados["2026-12"]
+    chegada_das_compras_por_item.rodada(_banco_que_guarda(guardados), None, "2027-01")
+    assert "2026-12" in guardados and "esquecidas" not in guardados                        # o mês novo de sempre não faz ninguém pagar de novo
+    governo.pedidos.clear()
+    governo.tem.add("2024/05")      # o mês que nunca entrou volta a ser procurado, e o que já entrou só quando o governo ainda o refaz
+    assert [c["mes"] for c in chegada_das_compras_por_item.rodada(_banco_que_guarda(guardados), None, "2027-01")] == ["2024-05"]
+    assert ("HEAD", "2026/10") not in governo.pedidos and ("HEAD", "2026/12") in governo.pedidos
+
+
+def test_a_chegada_que_nao_acha_mes_nenhum_falha_em_vez_de_acabar_certa(governo):
+    governo.tem.clear()
+    with pytest.raises(RuntimeError, match="o endereço mudou"):
+        chegada_das_compras_por_item.rodada(_banco_que_guarda({}), None, "2027-01")
+    assert "o endereço mudou" in chegada_dos_precos.das_compras_por_item(_banco_que_guarda({}))["parou"]
+
+
+def test_a_chegada_diaria_dos_precos_traz_as_compras_por_item(governo, monkeypatch, banco_url):
+    guardados = {}
+    monkeypatch.setattr(chegada_dos_precos, "rodada", lambda *_: {})
+    monkeypatch.setattr(chegada_dos_precos, "cliente_s3", lambda: None)
+    monkeypatch.setattr(chegada_dos_precos, "hoje", lambda: date(2027, 1, 2))
+    monkeypatch.setattr(chegada_dos_precos.envio, "pela_funcao", lambda funcao: _banco_que_guarda(guardados))
+    argumentos = ["--instancia", "venda", "--banco", banco_url, "--balde", "b", "--funcao", "carga-mapa-compras-banco"]
+    assert chegada_dos_precos.main(argumentos) == 0 and {"2026-10", "2026-11", "2026-12"} < set(guardados)
+    governo.tem.clear()
+    guardados.clear()
+    assert chegada_dos_precos.main(argumentos) == 1
+
+
+def test_a_chegada_nao_comeca_outro_mes_depois_da_hora(governo):
+    guardados = {}
+    assert chegada_das_compras_por_item.rodada(_banco_que_guarda(guardados), None, "2027-01", parar_em=0.0) == [] and not guardados
+
+
+def test_os_itens_do_mes_entram_em_levas_antes_dele(governo, banco, monkeypatch):  # noqa: F811
+    """A primeira carga leva 40 mil itens novos num mês só, e numa gravação ela passa dos 30 segundos da função do banco."""
+    banco.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) SELECT 'material', 700000 + n, 'ARROZ, TIPO: ' || n, 89, 'SUBSISTÊNCIA', 'ativo', '2026-12-20' "
+                  "FROM generate_series(1, 5) n")
+    governo.tem.intersection_update({"2026/12"})
+    linhas = [(False, 700000 + n, 10 * n, None) for n in range(1, 6)] + [(False, 700001, 3, "ARROZ branco pacote de 5 kg")]
+    monkeypatch.setattr(chegada_das_compras_por_item.compras, "ler_o_mes", lambda arquivo, descricoes: linhas)
+    monkeypatch.setattr(chegada_das_compras_por_item, "ITENS_POR_LEVA", 2)
+    pedidos = []
+    pedir = lambda op, argumentos: pedidos.append((op, len(argumentos.get("itens", [])))) or certo(op, **json.loads(json.dumps(argumentos)))
+    [conta] = chegada_das_compras_por_item.rodada(pedir, None, "2026-12")
+    assert pedidos[1:] == [("compras_por_item.itens", 2), ("compras_por_item.itens", 2), ("compras_por_item.itens", 1), ("compras_por_item.gravar", 0)]
+    assert (conta["itens"], conta["textos"], conta["itens_novos"]) == (5, 1, 0)
+    assert compras_por_item.quantos_compraram(banco, [(False, 700005)]) == {(False, 700005): 50}
+    assert [a[0] for a in compras_por_item.parecidas(banco, "arroz branco")][:1] == [(False, 700001)]
