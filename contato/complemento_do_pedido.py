@@ -22,11 +22,12 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from contato import acesso_do_piloto, avisos_da_compra, db, etapas_da_compra, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras, tipos_do_catalogo
+from contato import acesso_do_piloto, avisos_da_compra, db, etapas_da_compra, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras
 from contato.passado_das_compras import chave_da_via, mapa_dos_acentos
 from contato.porta_do_cpf import texto_sem_cpf
 from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
 from contato.tipos_do_catalogo import nome_igual as _nome_igual
+from contato.tipos_do_catalogo import tipos as _tipos_do_catalogo
 
 QUANTAS_OPCOES = 3
 QUE_CITAM_O_PLANO = Path(__file__).parent / "dados" / "compras_que_citam_o_plano.json"
@@ -444,7 +445,7 @@ def linhas_do_plano(con: db.Conexao, ano: int) -> list[dict[str, Any]]:
 def tipos_dos_assuntos(con: db.Conexao) -> dict[str, str]:
     """{assunto do plano: "material" ou "servico"}, pelo nome da classe ou do grupo no Catálogo Federal, que é o do plano. O nome que está nos dois lados fica de fora, e vai nas duas listas.
     Os nomes do catálogo vêm de um arquivo do pacote: lê-los na tabela custava 240 MB de disco por página."""
-    tipos = tipos_do_catalogo.tipos()
+    tipos = _tipos_do_catalogo()
     do_plano = [l["classe"] for l in con.execute("SELECT DISTINCT COALESCE(classe_nome, descricao) AS classe FROM item_do_plano_anual WHERE retirado_em IS NULL").fetchall()]
     return {a: tipo for a in do_plano if a and (tipo := tipos.get(_nome_igual(a))) in ("material", "servico")}
 
