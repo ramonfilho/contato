@@ -22,6 +22,7 @@ from contato.escrita_em_pdf import CORPO, ENTRE, Escrita, Trecho
 FUSO = dt.timezone(dt.timedelta(hours=-3))
 FALTA = re.compile(r"\[FALTA:\s*([^\]]+)\]")
 MAPA = "mapa_de_precos"
+SO_COMPLETO = ("pedido", "requisicao", MAPA)      # os papéis que só saem com todos os campos respondidos. O estudo, o termo e o edital são conferidos pelo redator
 # o nome no papel, que na prefeitura é mais comprido que o da tela
 NO_PAPEL = {"pedido": "Documento de Formalização da Demanda", "estudo_tecnico": "Estudo Técnico Preliminar", MAPA: "Mapa de Apuração de Pesquisa de Preços",
             "termo_de_referencia": "Termo de Referência", "requisicao": "Requisição de Compra", "edital": "Edital", "minuta_do_contrato": "Minuta do Contrato"}
@@ -38,6 +39,24 @@ _ANEXO = re.compile(r"ANEXO ([IVXLC]+)(?:, ITEM (\d+))?: (.+)", re.IGNORECASE)
 # as duas últimas linhas da previsão de recursos, que no papel viram os lugares de assinar
 _SE_ASSINA_FORA = re.compile(r"(?m)^(?:Responsável pela elaboração: .*|De acordo do ordenador de despesa: .*)assinatura no SEI\.$")
 _EM_BRANCO = {"nome": "", "matricula": "", "cargo": ""}
+
+
+class FaltaPreencher(ValueError):
+    """O papel não sai com campo por preencher. `campos` diz o que falta, com as palavras da tela."""
+
+    def __init__(self, campos: list[str]) -> None:
+        super().__init__(f"falta preencher: {', '.join(campos)}")
+        self.campos = campos
+
+
+def por_preencher(partes: list[dict[str, Any]]) -> list[tuple[int, str]]:
+    """[(a parte, o que falta nela)], na ordem do documento e sem repetir. É a mesma marca que a tela pinta de amarelo, no texto e nas tabelas."""
+    ditos: dict[str, int] = {}
+    for p in partes:
+        for t in (p["texto"] or "", *(str(c) for q in p["quadros"] for l in q["linhas"] for c in l)):
+            for m in FALTA.finditer(t):
+                ditos.setdefault(m[1].strip(), p["ordem"])
+    return [(ordem, dito) for dito, ordem in ditos.items()]
 
 
 def _trechos(texto: str, negrito: bool = False) -> list[Trecho]:
@@ -201,6 +220,8 @@ def _da_capa(texto: str) -> tuple[list[str], str]:
 
 def _monta(compra: dict[str, Any], tipo: str, partes: list[dict[str, Any]], *, prefeitura: str, agora: dt.datetime | None, deitado: bool = False) -> bytes:
     p, partes = compra["processo"], [dict(x) for x in partes if tipo != "pedido" or x["titulo"] != SO_DO_SISTEMA]
+    if tipo in SO_COMPLETO and (faltam := por_preencher(partes)):
+        raise FaltaPreencher([dito for _, dito in faltam])
     no_alto = _linhas_do_alto(compra, tipo, prefeitura)
     no_sei = next((c["processo_no_sei"] for c in compra.get("campos", {}).values() if c.get("processo_no_sei")), "")
     de_qual = [p["referencia"], *([f"Processo no SEI: {no_sei}"] if no_sei else [])]

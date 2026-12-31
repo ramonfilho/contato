@@ -114,9 +114,12 @@ def _a_dotacao(compra: Mapping[str, Any], termo: Sequence[Mapping[str, Any]], es
 
 
 def _responsavel_e_prazo(compra: Mapping[str, Any]) -> str:
-    """O nome e o dia que estão na página da compra: primeiro os da requisição, depois os do pedido e os das outras etapas."""
+    """O nome e o dia da compra. O dia é o que a pessoa escreveu para a requisição ou para o pedido na página da compra. Sem ele, é o dia em que a contratação precisa estar pronta, que ela
+    confirmou no Complete o pedido, e só depois o prazo das outras etapas."""
     campos, nome = compra["campos"], _responsavel(compra)
-    prazo = next((campos[e]["prazo"] for e in ORDEM_DOS_CAMPOS if campos.get(e, {}).get("prazo")), "")
+    motivo = (compra.get("pedido") or {}).get("motivo") or {}
+    dias = {e: campos.get(e, {}).get("prazo") for e in ORDEM_DOS_CAMPOS}
+    prazo = dias.pop("requisicao") or dias.pop("pedido") or (motivo.get("data") if motivo.get("confirmado") else "") or next(filter(None, dias.values()), "")
     dia = "/".join(reversed(prazo.split("-"))) if prazo else "[FALTA: o prazo da compra]"
     entrega = _do_pedido(compra, "entrega")
     return f'Responsável: {nome or "[FALTA: o responsável na secretaria]"}.\n\nPrazo: {dia}.' + (f"\n\nEntrega: {entrega}" if entrega else "")

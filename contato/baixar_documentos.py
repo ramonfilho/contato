@@ -27,8 +27,19 @@ def prefeitura_no_papel(cascata: dict) -> str:
     return f'Prefeitura Municipal de {re.sub(r"^(prefeitura (municipal )?(de|do|da) )", "", nome, flags=re.IGNORECASE)}'
 
 
+def incompletos(compra: dict) -> list[str]:
+    """Os papéis prontos que ainda têm campo por preencher: a página deles diz o que falta, e nenhum sai em PDF assim."""
+    faltam = {"pedido": bool(papel.por_preencher(tela_do_documento._do_pedido(compra))), "requisicao": bool((compra["documentos"].get("requisicao") or {}).get("faltas"))}
+    return [t for t in _enviados(compra) if faltam.get(t)]
+
+
 def prontos(compra: dict) -> list[str]:
     """O que o botão de baixar todos leva agora, na ordem do processo."""
+    fora = incompletos(compra)
+    return [t for t in _enviados(compra) if t not in fora]
+
+
+def _enviados(compra: dict) -> list[str]:
     def vai(tipo: str) -> bool:
         if tipo == papel.MAPA:
             return bool(compra["precos"]) and not papel.e_rascunho(compra, tipo)
@@ -38,6 +49,13 @@ def prontos(compra: dict) -> list[str]:
 
 def _um(fonte: Any, usuario_id: int, compra: dict, cascata: dict, tipo: str) -> bytes | None:
     numero, prefeitura = compra["processo"]["id"], prefeitura_no_papel(cascata)
+    try:
+        return _o_papel(fonte, usuario_id, compra, cascata, tipo, numero, prefeitura)
+    except papel.FaltaPreencher:          # a página do documento diz o que falta, e o papel só sai completo
+        return None
+
+
+def _o_papel(fonte: Any, usuario_id: int, compra: dict, cascata: dict, tipo: str, numero: int, prefeitura: str) -> bytes | None:
     if tipo == papel.MAPA:
         pesquisa = fonte.precos(usuario_id, numero) if compra["precos"] else None
         return papel.mapa(compra, tela_dos_precos.tabela_do_processo(cascata, compra, pesquisa), prefeitura=prefeitura) if pesquisa else None
@@ -75,14 +93,17 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if tipo == TODOS:
         return arquivo(tela, f"Documentos - {referencia}.zip", "application/zip", juntos([(t, d) for t, d in zip(quais, feitos, strict=True) if d]))
     if feitos[0] is None:
-        return tela._redireciona(base, f"{tc.PRECOS if tipo == papel.MAPA else tc.DOCUMENTO}?processo={numero}" + ("" if tipo == papel.MAPA else f"&tipo={tipo}"))
+        return tela._redireciona(base, f"{tc.PRECOS if tipo == papel.MAPA else tc.DOCUMENTO}?processo={numero}" + ("" if tipo == papel.MAPA else f"&tipo={tipo}" + ("#falta-no-papel" if tipo in papel.SO_COMPLETO else "")))
     rascunho = " (rascunho)" if papel.e_rascunho(compra, tipo) else ""
     return arquivo(tela, f"{papel.NO_PAPEL[tipo]} - {referencia}{rascunho}.pdf", "application/pdf", feitos[0])
 
 
 def bloco_de_baixar(base: str, compra: dict) -> str:
     """O pé da lista de documentos da compra: o botão que baixa todos os prontos, e quais são."""
-    vao = [etapas.NOMES_DOS_DOCUMENTOS[t][0] if t != papel.MAPA else "Mapa de preços" for t in prontos(compra)]
+    fora = [f'<a href="{tc.endereco(base, tc.DOCUMENTO, compra["processo"]["id"], tipo=t)}#falta-no-papel">{tc._e(etapas.NOMES_DOS_DOCUMENTOS[t][0])}</a>' for t in incompletos(compra)]
+    falta = f'<p>Ainda não {"saem" if len(fora) > 1 else "sai"} em PDF, porque falta preencher: {" e ".join(fora)}.</p>' if fora else ""
+    if not (vao := [etapas.NOMES_DOS_DOCUMENTOS[t][0] if t != papel.MAPA else "Mapa de preços" for t in prontos(compra)]):
+        return f'<div class="baixar-todos">{falta}</div>'
     quais = f'{", ".join(vao[:-1])} e {vao[-1]}' if len(vao) > 1 else vao[0]
     dito = f'{"Vão" if len(vao) > 1 else "Vai"} em PDF, para pôr no SEI: {quais}. O que ainda não foi enviado fica de fora.'
-    return f'<div class="baixar-todos"><p>{tc._e(dito)}</p>{tc.botao_de_baixar(base, compra, TODOS, "Baixar todos os prontos", "Documentos baixados.")}</div>'
+    return f'<div class="baixar-todos"><p>{tc._e(dito)}</p>{falta}{tc.botao_de_baixar(base, compra, TODOS, "Baixar todos os prontos", "Documentos baixados.")}</div>'

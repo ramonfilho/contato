@@ -20,7 +20,7 @@ from decimal import Decimal
 from typing import Any
 
 from contato import etapas_da_compra as etapas
-from contato import nuvem, requisicao_da_compra
+from contato import documento_em_pdf, nuvem, requisicao_da_compra
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.avisos_da_compra import dia as dia_gravado
@@ -389,6 +389,19 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
             {**comum, "ordem": 8, "titulo": "Modelo dos documentos", "texto": modelo, "quadros": []}]
 
 
+def _o_que_falta_no_papel(base: str, compra: dict, tipo: str, partes: list[dict[str, Any]]) -> str:
+    """O aviso antes de gerar o PDF, com cada dado que falta e o lugar de responder. Enquanto ele aparece, o botão de baixar traz a pessoa para cá, porque o papel não sai com campo em aberto."""
+    from contato import complemento_do_pedido as cp
+    compra["por_preencher"] = faltam = documento_em_pdf.por_preencher([p for p in partes if p["titulo"] != documento_em_pdf.SO_DO_SISTEMA]) if tipo in documento_em_pdf.SO_COMPLETO else []
+    if not faltam:
+        return ""
+    completa = tipo == "pedido" and cp.ainda_muda(etapas.situar(compra)["etapa"])
+    linhas = "".join(f'<li><a href="#parte-{ordem}">Parte {ordem}</a>: {_e(dito)}</li>' for ordem, dito in faltam)
+    onde = "Responda no Complete o pedido, e o PDF sai na hora." if completa else "Corrija a parte de cada um, e o PDF sai na hora." if tipo != "pedido" else "O que falta aqui se responde na tela Usuários ou no Complete o pedido, antes da pesquisa de preços."
+    return ('<div id="falta-no-papel">' + tc.recado("warning", "O PDF ainda não sai, porque falta preencher:", f"<ul>{linhas}</ul>{onde}",
+                                                      f'<a class="br-button primary small" href="{tc.endereco(base, "/completar", compra["processo"]["id"])}">Completar o pedido</a>' if completa else "") + "</div>")
+
+
 def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta: dict[str, str], erro: str = "", digitado: str | None = None) -> str:
     compra, documento, partes = lido["compra"], lido["documento"], lido["partes"]
     nome, ligado = etapas.NOMES_DOS_DOCUMENTOS[tipo][0], redator_ligado(tipo)
@@ -399,6 +412,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
     if tipo == "pedido":
         partes = _do_pedido(compra)
         alto = tc.recado("success", f'O pedido está pronto desde que foi aberto, {tc.quando(compra["processo"]["criado_em"])}.', f'A compra está na etapa {s["numero"]} de 9: {_e(s["nome"])}.')
+        alto += _o_que_falta_no_papel(base, compra, tipo, partes)
         marca = tc.etiqueta("ok", "check", "Pronto")
     else:
         estado = etapas.estado_do_documento(compra, tipo)
@@ -419,7 +433,8 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
                 desfaz = {**documento, "trocou": [t for t in documento.get("trocou") or [] if (contexto["pode"] if not t.get("no_termo") else etapas.quem_devolve_o_termo(cascata["usuario"], compra))]}
                 do_dado = (_o_termo_precisa_voltar(documento, base, cascata, compra, tipo, de) + _o_que_o_sistema_trocou(desfaz, base, cascata, compra, tipo, de)
                            + (_as_frases_a_trocar(documento, contexto) if contexto["pode"] else _o_que_ficou_diferente(documento, estado)))
-                alto = (_aviso_do_documento(base, compra, tipo, documento, estado, contexto["pode"]) + (_para_o_sigma(partes) if tipo == "requisicao" else "")
+                falta_no_papel = _o_que_falta_no_papel(base, compra, tipo, partes)          # antes dos botões, que olham o que ela achou
+                alto = (_aviso_do_documento(base, compra, tipo, documento, estado, contexto["pode"]) + falta_no_papel + (_para_o_sigma(partes) if tipo == "requisicao" else "")
                         + (f'<div id="o-dado-mudou">{do_dado}</div>' if do_dado else ""))
                 compra["documentos"][tipo] = {**(compra["documentos"].get(tipo) or {}), "o_termo_diz": documento.get("o_termo_diz")}
                 titulo, botoes, barra = _acoes(base, cascata, compra, tipo, de, consulta.get("devolver") == "1")

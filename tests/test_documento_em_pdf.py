@@ -153,7 +153,7 @@ def test_sessenta_paginas_saem_em_menos_de_tres_segundos():
 def baixa(c: dict | None, tipo: str) -> dict:
     fonte = Mock()
     fonte.compra.return_value = c
-    fonte.documento.side_effect = lambda _, __, t: {"compra": c, "documento": c["documentos"].get(t), "partes": partes()}
+    fonte.documento.side_effect = lambda _, __, t: {"compra": c, "documento": c["documentos"].get(t), "partes": [parte(1, "O pedido", "Quem pede: Meio Ambiente.")] if t == "requisicao" else partes()}
     return baixar_documentos.atender(tela, "GET", {"processo": "5", "tipo": tipo}, {}, fonte, 7, lambda: {"prefeitura": {"nome": "Contagem"}, "usuario": {"papel": "secretaria", "nome": "Ana"}}, "", "")
 
 
@@ -163,9 +163,10 @@ def test_baixar_um_e_baixar_todos_os_prontos():
     assert um["headers"]["content-type"] == "application/pdf" and "%28rascunho%29.pdf" in um["headers"]["content-disposition"] and base64.b64decode(um["body"]).startswith(b"%PDF-1.7")
     todos = baixa(c, "todos")
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(todos["body"]))) as z:
-        assert z.namelist() == ["1 Documento de Formalização da Demanda.pdf", "2 Estudo Técnico Preliminar.pdf", "3 Termo de Referência.pdf"]      # a requisição ainda é rascunho
+        assert z.namelist() == ["1 Estudo Técnico Preliminar.pdf", "2 Termo de Referência.pdf"]      # a requisição ainda é rascunho, e o pedido desta compra tem campo por preencher
         assert all(pdfium.PdfDocument(z.read(n)) for n in z.namelist())
-    assert "Documento do pedido, Estudo técnico e Termo de referência" in baixar_documentos.bloco_de_baixar("", c)
+    pe = baixar_documentos.bloco_de_baixar("", c)
+    assert "Vão em PDF, para pôr no SEI: Estudo técnico e Termo de referência." in pe and "Ainda não sai em PDF, porque falta preencher: <a " in pe and "Documento do pedido</a>" in pe
     assert baixa(c, "edital")["headers"]["location"].endswith(f"{tc.DOCUMENTO}?processo=5&tipo=edital")
 
 
