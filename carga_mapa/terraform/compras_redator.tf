@@ -13,12 +13,42 @@ locals {
   chave_do_redator     = coalesce(var.redator_parametro_da_chave, var.leitura_do_modelo_parametro_da_chave)
   # a chave e, ao lado, a configuração do crédito, sem segredo, que o comando da troca escreve (contato/gasto_da_chave.py)
   chave_e_credito = [for fim in ["", "_credito"] : "arn:aws:ssm:${var.regiao}:${local.conta}:parameter${local.chave_do_redator}${fim}"]
+  escrita_da_compra = {
+    CONTATO_ESCRITA_DA_COMPRA       = var.escrita_da_compra
+    CONTATO_PERGUNTAS_POR_DOCUMENTO = tostring(var.perguntas_por_documento)
+    CONTATO_PERGUNTAS_POR_COMPRA    = tostring(var.perguntas_por_compra)
+  }
 }
 
 variable "redator_ligado" {
   description = "Deixa o redator chamar o modelo, que é pago. Desligado, a função responde sem gastar nada."
   type        = bool
   default     = false
+}
+
+# A escrita nova do estudo técnico e do termo de referência (contato/escrita_da_compra.py). As três funções recebem os mesmos valores, porque a do banco escreve, a da tela mostra e a do
+# redator chama o modelo. Qualquer valor fora de sem_ia e agente_redator deixa o sistema como ele é sem a escrita nova.
+variable "escrita_da_compra" {
+  description = "Quem escreve o estudo técnico e o termo de referência: desligada (o de antes), sem_ia (só código) ou agente_redator (com o modelo)."
+  type        = string
+  default     = "desligada"
+
+  validation {
+    condition     = contains(["desligada", "sem_ia", "agente_redator"], var.escrita_da_compra)
+    error_message = "escrita_da_compra aceita desligada, sem_ia ou agente_redator."
+  }
+}
+
+variable "perguntas_por_documento" {
+  description = "O máximo de perguntas que um documento faz à pessoa, na escrita nova."
+  type        = number
+  default     = 5
+}
+
+variable "perguntas_por_compra" {
+  description = "O máximo de perguntas que uma compra faz à pessoa, somando o estudo técnico e o termo de referência, na escrita nova."
+  type        = number
+  default     = 5
 }
 
 variable "redator_parametro_da_chave" {
@@ -91,14 +121,14 @@ resource "aws_lambda_function" "compras_redator" {
   source_code_hash = filebase64sha256(var.pacote_tela_zip)
 
   environment {
-    variables = {
+    variables = merge(local.escrita_da_compra, {
       CONTATO_REDATOR_FUNCAO_BANCO          = local.nome_compras_banco_da_tela
       CONTATO_REDATOR_FUNCAO_EDITAL_DE_FORA = local.nome_compras_edital_de_fora
       CONTATO_REDATOR_PARAMETRO_DA_CHAVE    = local.chave_do_redator # o nome, nunca o valor
       CONTATO_TOPICO_DO_ALERTA              = aws_sns_topic.alerta.arn
       CONTATO_GRUPO_DOS_AVISOS              = aws_cloudwatch_log_group.compras_redator.name # o nome de cada aviso já mandado
       CONTATO_REDATOR_LIGADO                = var.redator_ligado ? "1" : "0"
-    }
+    })
   }
 
   depends_on = [aws_cloudwatch_log_group.compras_redator, aws_iam_role_policy.compras_redator]

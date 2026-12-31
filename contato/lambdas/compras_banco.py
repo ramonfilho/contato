@@ -212,6 +212,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 22- as três do fim da compra (27/12/2026, migração 0063). compra.andar aceita também liberacao, com o que veio escrito no papel da CCOAF, do jurídico ou da autoridade, e
    compra.arquivo devolve o arquivo anexado nela (contato/liberacoes_da_compra.py). documento.montar escreve a requisição por regra, sem modelo de linguagem
    (contato/requisicao_no_banco.py). compra.deixar_pronta grava os números do edital, do processo e do pregão e refaz a data da disputa (contato/publicacao_da_compra.py).
+23- documento.entrada (31/12/2026) recebe usuario_id, processo_id e tipo e devolve o que quem escreve o estudo e o termo recebe, igual para as duas versões do programa que escreve
+   (contato/entrada_da_escrita.py). Só lê, e recusa com a chave CONTATO_ESCRITA_DA_COMPRA desligada.
 """
 from __future__ import annotations
 
@@ -242,6 +244,7 @@ from contato import (
     compras_por_item,
     documentos_do_processo,
     empresas_consultadas,
+    entrada_da_escrita,
     envio_unico,
     conferencia_da_copia,
     config,
@@ -321,6 +324,7 @@ OPERACOES += ("acesso.sessao",)      # a sessão ainda vale: a página que saiu 
 OPERACOES += ("registro_de_acesso.gravar", "registro_de_acesso.ler")   # quem entrou e o que fez (contato/registro_de_acesso.py, migração 0060)
 OPERACOES += ("compra.arquivo", "compra.deixar_pronta", "documento.montar")   # as liberações, o Pronto para publicar e a requisição (migração 0063)
 OPERACOES += ("documento.ler_ficha", "documento.guardar_ficha")   # a ficha da compra, que os quatro documentos leem (migração 0059)
+OPERACOES += ("documento.entrada",)   # o que quem escreve o estudo e o termo recebe (contato/entrada_da_escrita.py). Recusa com a escrita nova desligada, e só lê
 OPERACOES += ("documento.pegar_a_vez", "documento.soltar_a_vez", "documento.parados")   # um redator por documento de cada vez (migração 0059), e os que ficaram sem ninguém escrevendo
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
 TOQUE = {"op": "toque"}
@@ -889,11 +893,13 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "consultadas.pesquisa": ({"usuario_id", "processo_id"}, {"so_item", "procura"}),   # o precos.ler com as empresas consultadas em cada item (contato/empresas_consultadas.py)
     "consultadas.um_item": ({"usuario_id", "processo_id", "item_id"}, set()),   # o item que a pessoa abriu, sem ler os preços dos outros
     "consultadas.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"empresa", "cnpj", "dia", "consulta_id"}),
+    "documento.entrada": ({"usuario_id", "processo_id", "tipo"}, set()),   # contato/entrada_da_escrita.py
     # as liberações que vêm de fora, a requisição montada por regra e o fim da compra (migração 0063)
     "compra.arquivo": ({"usuario_id", "processo_id", "andamento_id"}, set()), "compra.deixar_pronta": ({"usuario_id", "processo_id", "campos"}, {"faltas"}),
     "documento.montar": ({"usuario_id", "documento_id"}, set()),
 }
 DE_OUTRO_ARQUIVO = {"compra.arquivo": liberacoes_da_compra, "compra.deixar_pronta": publicacao_da_compra, "documento.montar": requisicao_no_banco}
+DE_OUTRO_ARQUIVO["documento.entrada"] = entrada_da_escrita
 
 
 def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
