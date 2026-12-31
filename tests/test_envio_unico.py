@@ -144,7 +144,7 @@ def test_toda_gravacao_da_lista_marca_o_envio(banco, quem):  # noqa: F811
                    ("acesso.apagar_conta", dict(usuario_id=central, alvo_id=ana)),
                    ("precos.pedir_de_novo", dict(usuario_id=saude, processo_id=precos["processo_id"])),
                    ("compra.deixar_pronta", dict(usuario_id=central, processo_id=pronta, campos={"numero_do_edital": "1/2027", "numero_do_processo": "2/2027", "numero_do_pregao": "3/2027", "processo_no_sei": "4"})),
-                   ("compra.mudar_o_tipo", dict(usuario_id=saude, processo_id=da_obra, tipo="obra")), ("compra.anotar_a_obra", dict(usuario_id=saude, processo_id=da_obra, campos={"prazo_da_obra": "180 dias"})),
+                   ("compra.mudar_a_forma", dict(usuario_id=saude, processo_id=da_obra, forma="emergencia", motivo="O teto caiu.")), ("compra.mudar_o_tipo", dict(usuario_id=saude, processo_id=da_obra, tipo="obra")), ("compra.anotar_a_obra", dict(usuario_id=saude, processo_id=da_obra, campos={"prazo_da_obra": "180 dias"})),
                    *do_complemento(banco, quem), *do_termo(quem)])
     assert set(feitas) == envio_unico.GRAVACOES
     for n, (op, dados) in enumerate(feitas.items(), 1):

@@ -103,7 +103,7 @@ def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de
         if (de_novo or antes is None) and not obra.o_sistema_escreve(compra, tipo):
             raise CompraInvalida(obra.SO_A_ENGENHARIA)
         # quem descarta no meio da escrita abre outra versão. O segundo clique dessa mesma ordem encontra a versão que acabou de nascer
-        if antes is not None and (not de_novo or (antes["estado"] == "escrevendo" and _segundos(antes["comecou_em"]) < SEGUNDO_CLIQUE_S)):
+        if antes is not None and antes["estado"] != "nao" and (not de_novo or (antes["estado"] == "escrevendo" and _segundos(antes["comecou_em"]) < SEGUNDO_CLIQUE_S)):
             return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False}
         if antes is not None and sobre is not None and a.execute("SELECT 1 FROM parte_do_documento WHERE documento_id = %s AND id > %s AND por = 'pessoa' LIMIT 1", (antes["id"], sobre)).fetchone():
             return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False, "mudou": True}
@@ -417,7 +417,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
     if compra is None:
         return None
     documento = compra["documentos"].get(tipo)
-    if documento is None:
+    if documento is None or documento["estado"] == "nao":          # o que foi montado para a compra sem disputa fica guardado, e não é o edital da licitação
         return {"compra": compra, "documento": None, "partes": []}
     quem_le = acesso_do_piloto.usuario_por_id(con, usuario_id)          # antes da visão dele, que não lê a tabela de usuários
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:

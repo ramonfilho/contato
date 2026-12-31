@@ -40,7 +40,7 @@ def _os_campos(compra: dict, partes: list[dict[str, Any]]) -> tuple[dict[str, st
     """({campo: o que já se sabe dele}, os outros dados que este edital pede pelo nome)."""
     gravados, faltam = {**compra["campos"].get("pronto", {}), "processo_no_sei": compra["campos"].get("pedido", {}).get("processo_no_sei", "")}, regras.faltas(partes)
     da_capa, pedidos = {"pregoeiro": compra.get("pregoeiro_de_antes", ""), **regras.ja_digitados(partes)}, {regras.campo_da_falta(f) for f in faltam}
-    campos = {c: gravados.get(c) or da_capa.get(c, "") for c in regras.CAMPOS if c in regras.OBRIGATORIOS or c in pedidos or gravados.get(c)}
+    campos = {c: gravados.get(c) or da_capa.get(c, "") for c in regras.CAMPOS if c in regras.obrigatorios(compra) or c in pedidos or gravados.get(c)}
     return campos, [f for f in faltam if regras.campo_da_falta(f) is None][:MAXIMO_DE_OUTROS]
 
 
@@ -56,10 +56,11 @@ def _formulario(base: str, cascata: dict, compra: dict, partes: list[dict[str, A
         f'required data-falta="Preencha {_e(nome)}." value="{_e(digitado.get(f"outro_{n}", ""))}" autocomplete="off"></div>' for n, nome in enumerate(outros, 1))
     escolhido = digitado.get("dia_da_disputa") or compra["campos"].get("pronto", {}).get("dia_da_disputa", "")
     dia = escolhido if escolhido > sugerido.isoformat() else sugerido.isoformat()
+    o_dia, ajuda = (visual._campo_data("p-dia_da_disputa", "dia_da_disputa", "Dia da disputa", dia), f'<p class="ajuda">{_da_data(compra, partes, sugerido)} Troque só se precisar.</p>') if (
+        regras.obrigatorios(compra) == regras.OBRIGATORIOS) else ("", "")          # a compra sem licitação não tem dia de disputa
     cancelar = '<button class="br-button secondary" type="button" data-fecha="numeros">Cancelar</button>' if etapas.numeros_gravados(compra) else ""
     return (f'<form class="numeros" id="numeros" method="post" action="{_e(base)}{tc.PUBLICAR}" data-acende data-ui-protege{"" if aberto else " hidden"}>{tc.escondidos(cascata, compra, de, sugerido=sugerido.isoformat())}'
-            f'<div class="dois-campos">{entradas}{visual._campo_data("p-dia_da_disputa", "dia_da_disputa", "Dia da disputa", dia)}</div>'
-            f'<p class="ajuda">{_da_data(compra, partes, sugerido)} Troque só se precisar.</p>'
+            f'<div class="dois-campos">{entradas}{o_dia}</div>{ajuda}'
             f'<div class="acoes-linha"><button class="br-button primary" type="submit">Gravar e deixar pronto para publicar</button>{cancelar}<span class="quieto" data-o-que-falta role="status"></span></div></form>')
 
 
@@ -84,8 +85,8 @@ def _os_documentos(base: str, compra: dict) -> str:
                      f'{icone("download")}<span>Baixar em PDF</span></a>') if pdf else ""
             linhas += linha(nome, f'Escrito {tc.quando(d["terminou_em"])}.' + (f' {d["corrigidas"]} {"parte corrigida" if d["corrigidas"] == 1 else "partes corrigidas"} à mão.' if d["corrigidas"] else ""),
                             tc.pagina_do_documento(base, compra, tipo, "publicar"), baixa)
-        elif tipo == "estudo_tecnico" and estudo_dispensado.chave(compra):
-            linhas += linha(etapas.NOMES_DOS_DOCUMENTOS[tipo][0], "Vem de uma compra anterior que pede a mesma coisa.", tc.pagina_do_documento(base, compra, tipo, "publicar"))
+        elif tipo == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra):
+            linhas += linha(etapas.NOMES_DOS_DOCUMENTOS[tipo][0], "Vem de uma compra anterior que pede a mesma coisa." if estudo_dispensado.chave(compra) else "A compra segue sem ele, com a justificativa aprovada.", tc.pagina_do_documento(base, compra, tipo, "publicar"))
         if tipo == "estudo_tecnico":
             total = (compra["precos"] or {}).get("total")
             linhas += linha("Pesquisa de preços", f"Valor da compra: {visual.reais(visual.Decimal(str(total)))}." if total is not None else "Fechada pelo setor de compras.", tc.endereco(base, tc.PRECOS, p["id"], de="publicar"))

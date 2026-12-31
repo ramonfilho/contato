@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from contato import documento_em_pdf as papel
+from contato import estudo_dispensado
 from contato import etapas_da_compra as etapas
 from contato import obra
 from contato import tela_da_compra as tc
@@ -33,7 +34,7 @@ def prontos(compra: dict) -> list[str]:
     def vai(tipo: str) -> bool:
         if tipo == papel.MAPA:
             return bool(compra["precos"]) and not papel.e_rascunho(compra, tipo)
-        return tipo == "pedido" or (tipo in compra["documentos"] and not papel.e_rascunho(compra, tipo))
+        return tipo == "pedido" or ((tipo in compra["documentos"] or tipo == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra)) and not papel.e_rascunho(compra, tipo))
     da_obra = [obra.FOLHA] if compra.get("de_obra") else []
     return ["pedido", *da_obra, *(tipo for tipo in papel.NA_ORDEM if tipo != "pedido" and vai(tipo))]
 
@@ -47,6 +48,8 @@ def _um(fonte: Any, usuario_id: int, compra: dict, cascata: dict, tipo: str) -> 
         return papel.pdf({"compra": compra, "partes": tela_do_documento._do_pedido(compra)}, tipo, prefeitura=prefeitura)
     if tipo == obra.FOLHA:          # a compra comum não tem esta folha
         return papel.pdf({"compra": compra, "partes": obra.folha(compra)}, tipo, prefeitura=prefeitura) if compra["de_obra"] else None
+    if tipo == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra):
+        return papel.justificativa(compra, prefeitura=prefeitura)
     lido = fonte.documento(usuario_id, numero, tipo)
     if lido is None or lido["documento"] is None or lido["documento"]["estado"] != "pronto":
         return None
@@ -58,10 +61,11 @@ def arquivo(tela: Any, nome: str, tipo: str, dados: bytes) -> dict:
 
 
 def juntos(pdfs: list[tuple[str, bytes]]) -> bytes:
+    """[(o nome do papel, o PDF)], num arquivo só e com o número da ordem na frente."""
     saida = io.BytesIO()
     with zipfile.ZipFile(saida, "w", zipfile.ZIP_STORED) as z:      # o PDF já vem comprimido
-        for n, (tipo, dados) in enumerate(pdfs, 1):
-            z.writestr(f"{n} {papel.NO_PAPEL[tipo]}.pdf", dados)
+        for n, (nome, dados) in enumerate(pdfs, 1):
+            z.writestr(f"{n} {nome}.pdf", dados)
     return saida.getvalue()
 
 
@@ -77,18 +81,18 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         feitos = list(fila.map(lambda t: _um(fonte, usuario_id, compra, cascata, t), quais))
     referencia = compra["processo"]["referencia"].replace("/", "-")
     if tipo == TODOS:
-        return arquivo(tela, f"Documentos - {referencia}.zip", "application/zip", juntos([(t, d) for t, d in zip(quais, feitos, strict=True) if d]))
+        return arquivo(tela, f"Documentos - {referencia}.zip", "application/zip", juntos([(papel.nome_no_papel(compra, t), d) for t, d in zip(quais, feitos, strict=True) if d]))
     if feitos[0] is None and tipo == obra.FOLHA:
         return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}")
     if feitos[0] is None:
         return tela._redireciona(base, f"{tc.PRECOS if tipo == papel.MAPA else tc.DOCUMENTO}?processo={numero}" + ("" if tipo == papel.MAPA else f"&tipo={tipo}"))
     rascunho = " (rascunho)" if papel.e_rascunho(compra, tipo) else ""
-    return arquivo(tela, f"{papel.NO_PAPEL[tipo]} - {referencia}{rascunho}.pdf", "application/pdf", feitos[0])
+    return arquivo(tela, f"{papel.nome_no_papel(compra, tipo)} - {referencia}{rascunho}.pdf", "application/pdf", feitos[0])
 
 
 def bloco_de_baixar(base: str, compra: dict) -> str:
     """O pé da lista de documentos da compra: o botão que baixa todos os prontos, e quais são."""
-    vao = [{papel.MAPA: "Mapa de preços", obra.FOLHA: "Folha dos papéis da engenharia"}.get(t) or etapas.NOMES_DOS_DOCUMENTOS[t][0] for t in prontos(compra)]
+    vao = ["Mapa de preços" if t == papel.MAPA else "Folha dos papéis da engenharia" if t == obra.FOLHA else "Justificativa da compra sem estudo novo" if papel.nome_no_papel(compra, t) == papel.JUSTIFICATIVA else etapas.NOMES_DOS_DOCUMENTOS[t][0] for t in prontos(compra)]
     quais = f'{", ".join(vao[:-1])} e {vao[-1]}' if len(vao) > 1 else vao[0]
     dito = f'{"Vão" if len(vao) > 1 else "Vai"} em PDF, para pôr no SEI: {quais}. O que ainda não foi enviado fica de fora.'
     return f'<div class="baixar-todos"><p>{tc._e(dito)}</p>{tc.botao_de_baixar(base, compra, TODOS, "Baixar todos os prontos", "Documentos baixados.")}</div>'

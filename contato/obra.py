@@ -46,12 +46,12 @@ _JEITO = r"(?:\s+(?:pequen[ao]|geral|complet[ao]|parcial|total|preventiva|corret
 _LUGAR = (r"(?:\s+(?:predial|prediais|civil)\b|\s+(?:de|da|do|das|dos|em|na|no|nas|nos|a|o)\s+(?:(?:um|uma|nova|novo|a|o)\s+)?(?:predios?|edificios?|escolas?|creches?|cmeis?|telhados?|coberturas?|quadras?|muros?|"
           r"calcadas?|passeios?|ruas?|avenidas?|vias?|pracas?|parques?|pontes?|viadutos?|galpao|galpoes|banheiros?|fachadas?|pisos?|salas?|cozinhas?|auditorios?|ginasios?|campos?|unidades?|ubs|upas?|postos?|hospital|"
           r"hospitais|sede|imove(?:l|is)|pistas?|estacionamentos?|centros?|cras|creas|cemiterios?|mercados?|teatros?|bibliotecas?)\b)")
-_SEM_LUGAR = re.compile(_COMECO + r"(?:pavimentacao|pavimentar|recapeamento|recapear|asfaltamento|asfaltar|drenagem|terraplenagem|obras? civi[sl])\b")
+_SEM_LUGAR = re.compile(_COMECO + r"(?:pavimentacao|pavimentar|recapeamento|recapear|asfaltamento|asfaltar|drenagem|terraplenagem|obras? civi[sl]|engenharia(?! de (?:software|requisitos|dados|trafego)))\b")
 _COM_LUGAR = re.compile(_COMECO + rf"(?:{_DE_OBRA}|{_DE_MANUTENCAO}){_JEITO}{_LUGAR}")
 _OBRA_DE_LUGAR = re.compile(rf"^(?:execucao d[ae]s? )?obras?{_JEITO}{_LUGAR}")
 # a pessoa já diz que há planilha de engenheiro. A planilha eletrônica e a do computador não contam
 _COM_PLANILHA = re.compile(r"\bplanilha (?:orcamentaria|de engenh\w+|d[ao] engenh\w+|de custos? d[ae] obra|sinapi|sicro|sudecap)\b")
-_E_OBRA, _E_MANUTENCAO = re.compile(rf"\b{_DE_OBRA}\b"), re.compile(rf"\b(?:{_DE_MANUTENCAO}|laudo|projetos?|consultoria|supervisao|fiscalizacao|vistoria|sondagem|topografia)\b")
+_E_OBRA, _E_MANUTENCAO = re.compile(rf"\b{_DE_OBRA}\b"), re.compile(rf"\b(?:{_DE_MANUTENCAO}|laudo|engenharia|projetos?|consultoria|supervisao|fiscalizacao|vistoria|sondagem|topografia)\b")
 
 
 def _simples(texto: Any) -> str:
@@ -86,9 +86,19 @@ def _dita(compra: Mapping[str, Any]) -> Mapping[str, Any]:
     return compra.get("obra") or {}
 
 
+def escolhido(compra: Mapping[str, Any]) -> str:
+    """O tipo que uma pessoa escolheu, ou vazio."""
+    return str((_dita(compra).get("escolha") or {}).get("valor") or "")
+
+
+def so_de_engenharia(compra: Mapping[str, Any]) -> bool:
+    """A compra inteira é de engenharia: a pessoa disse, ou nenhum item dela é de outra coisa. A compra que mistura obra com cadeira fica com o limite menor até alguém dizer o tipo."""
+    return escolhido(compra) in (OBRA, ENGENHARIA) or bool(compra.get("so_obra")) and not any(i.get("tipo") == "material" for i in compra.get("itens") or [])
+
+
 def tipo(compra: Mapping[str, Any]) -> str:
     """O tipo que vale agora: o que a pessoa escolheu ou, sem escolha, a sugestão."""
-    return (_dita(compra).get("escolha") or {}).get("valor") or sugestao(compra)
+    return escolhido(compra) or sugestao(compra)
 
 
 def e_de_engenharia(compra: Mapping[str, Any]) -> bool:

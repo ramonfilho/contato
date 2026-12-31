@@ -11,6 +11,7 @@ from decimal import Decimal
 import pytest
 
 from contato import etapas_da_compra, obra, tela_do_documento
+from contato import forma_da_compra as formas
 from tests.test_compra_em_andamento import ate, banco, certo, escolher, piloto, quem  # noqa: F401
 from tests.test_documento_em_pdf import paginas
 from tests.test_requisicao_e_liberacoes import com_precos  # noqa: F401
@@ -60,7 +61,7 @@ def texto_do_pdf(resposta):
     # a compra comum que cita obra no texto
     ("limpeza com mão de obra", LIMPEZA, obra.COMUM), ("limpeza com mão de obra", None, obra.COMUM), ("limpeza depois da obra da escola", None, obra.COMUM), ("tinta para a reforma da escola", None, obra.COMUM),
     ("capacete para obra", None, obra.COMUM), ("manutenção do elevador da escola", None, obra.COMUM), ("reforma de cadeiras", None, obra.COMUM), ("armário para a obra da creche", MESA, obra.COMUM),
-    ("planilha eletrônica", None, obra.COMUM), ("recuperação de obra de arte", None, obra.COMUM), ("papel sulfite", None, obra.COMUM)])
+    ("planilha eletrônica", None, obra.COMUM), ("recuperação de obra de arte", None, obra.COMUM), ("papel sulfite", None, obra.COMUM), ("serviço de engenharia para laudo", None, obra.ENGENHARIA), ("engenharia de software", None, obra.COMUM)])
 def test_o_tipo_sai_do_item_e_do_comeco_da_frase(catalogo, quem, texto, codigo, tipo):  # noqa: F811
     lida = ler(quem["saude"], pedir(quem["saude"], texto, codigo))
     assert obra.tipo(lida) == tipo and lida["de_obra"] is (tipo != obra.COMUM)
@@ -217,3 +218,53 @@ def test_a_compra_comum_recusa_os_papeis_e_o_campo_que_nao_existe(catalogo, quem
     comum = pedir(quem["saude"], "papel sulfite", None)
     assert "compra comum" in certo("compra.anotar_a_obra", usuario_id=quem["saude"], processo_id=comum, campos={obra.VALOR: "10"})["recusado"]
     assert "recusado" in certo("compra.anotar_a_obra", usuario_id=quem["saude"], processo_id=comum, campos={obra.TIPO: obra.OBRA})
+
+
+# ---------- a forma da compra, com o valor da planilha e o limite da engenharia ----------
+
+@pytest.mark.parametrize("tipo, valor, forma, artigo", [
+    (obra.OBRA, "100000", formas.DISPENSA, "artigo 75, I)"), (obra.ENGENHARIA, "137634.35", formas.DISPENSA, "artigo 75, I)"), (obra.OBRA, "137634.36", formas.LICITACAO, ""), (obra.OBRA, None, formas.LICITACAO, "")])
+def test_a_obra_usa_o_limite_do_inciso_i_e_o_valor_da_planilha(tipo, valor, forma, artigo):
+    compra = {"processo": {"etapa": "pedido"}, "obra": {"escolha": {"valor": tipo}, "valor": valor}, "andamentos": [], "itens": [], "campos": {},
+              # a pesquisa de preços que alguém fez antes não vale para a obra que espera a planilha
+              "precos": {"total": "50000", "itens": [{"total": "50000", "precos": 3}]}}
+    vale = formas.da_compra(compra, 2027)
+    assert vale["forma"] == forma and "137.634,36" in vale["porque"] and artigo in formas.razao(compra, 2027)
+    assert "concorrência" in formas.formas_de(compra)[formas.LICITACAO][1]
+    comum = {**compra, "obra": {"escolha": {"valor": obra.COMUM}, "valor": valor}, "precos": {"total": "100000", "itens": [{"total": "100000", "precos": 3}]}}
+    assert formas.da_compra(comum, 2027)["forma"] == formas.LICITACAO and "68.817,19" in formas.da_compra(comum, 2027)["porque"] and formas.formas_de(comum) == formas.FORMAS
+
+
+def test_mudar_a_forma_da_obra_nao_tira_ela_da_espera_da_engenharia(catalogo, quem, site):  # noqa: F811
+    compra = pedir(quem["saude"], "papel sulfite", None)
+    escolher(quem["saude"], compra)
+    mudar(quem["saude"], compra, obra.OBRA)
+    assert site.abre("saude", "/compra", campos={"processo": str(compra), "acao": "mudar_a_forma", "forma": formas.DISPENSA})["statusCode"] == 303
+    lida = ler(quem["saude"], compra)
+    assert formas.da_compra(lida)["forma"] == formas.DISPENSA and etapas_da_compra.situar(lida)["momento"] == "engenharia"
+    assert certo("compra.seguir_a_sugestao", usuario_id=quem["saude"], processo_id=compra) == {"andou": False}
+    # quando ela volta a ser compra comum, a forma que a pessoa escolheu vale, e a compra vai para os preços
+    mudar(quem["saude"], compra, obra.COMUM)
+    assert etapas_da_compra.situar(ler(quem["saude"], compra))["etapa"] == "pesquisa-de-precos"
+    # e volta a esperar a engenharia quando vira obra outra vez
+    mudar(quem["saude"], compra, obra.ENGENHARIA)
+    assert momento(quem["saude"], compra) == "engenharia"
+
+
+def test_a_pessoa_decide_o_limite_e_a_compra_misturada_fica_com_o_menor():
+    escolhe = lambda tipo: {"escolha": {"valor": tipo}} if tipo else {}  # noqa: E731
+    base = {"processo": {}, "andamentos": [], "itens": [{"tipo": "servico"}], "de_servico": [{"texto": "reforma do telhado"}], "obra_no_catalogo": True, "so_obra": True, "inciso_i": True}
+    inciso = lambda tipo=None, **muda: formas.limite({**base, "obra": escolhe(tipo), **muda}, 2027)[2]  # noqa: E731
+    assert (inciso(), inciso(obra.ENGENHARIA), inciso(obra.COMUM)) == ("I", "I", "II")
+    # obra junto com cadeira: vale o menor, até alguém dizer que a compra é de obra
+    com_cadeira = {"itens": [{"tipo": "servico"}, {"tipo": "material"}], "inciso_i": False}
+    assert (inciso(**com_cadeira), inciso(obra.OBRA, **com_cadeira)) == ("II", "I")
+    # o conserto de veículo é compra comum e tem o limite maior, com a escolha da pessoa ou sem ela
+    veiculo = {"obra_no_catalogo": False, "so_obra": False}
+    assert (inciso(**veiculo), inciso(obra.COMUM, **veiculo)) == ("I", "I")
+
+
+def test_a_coleta_de_lixo_nao_e_obra_mesmo_no_grupo_da_construcao(catalogo, quem):  # noqa: F811
+    catalogo.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) VALUES ('servico', 14265, 'COLETA DE LIXO', 54, "
+                     "'SERVIÇOS GERAIS DE CONSTRUÇÃO DOS EDIFÍCIOS', 'ativo', '2026-12-20') ON CONFLICT DO NOTHING")
+    assert obra.tipo(ler(quem["saude"], pedir(quem["saude"], "coleta de lixo", 14265))) == obra.COMUM
