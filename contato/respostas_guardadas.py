@@ -191,7 +191,7 @@ NA_PORTA: dict[str, Regra] = {
         "o veredito, quanto cabe na embalagem, o motivo, o que a compra não diz e o que ela diz a mais", _CHAVE_DO_PAR, "não vence: os dois textos não mudam", PREFEITURA, (f"{_PRECOS}:SISTEMA_DAS_COMPRAS", f"{_PRECOS}:_perguntar"), None,
         _DO_PAR, "pesquisa_de_precos", por_vez=100, na_pergunta=20),
     "par_de_precos_pensando": Regra(
-        "o mesmo da primeira leitura, agora com o modelo pensando antes", _CHAVE_DO_PAR, "não vence: os dois textos não mudam", PREFEITURA,
+        "o que o modelo disse da compra que o programa deixou em dúvida (contato/leitura_das_compras.py): o veredito, quanto cabe na embalagem, o motivo e o que ela não diz", _CHAVE_DO_PAR, "não vence: os dois textos não mudam", PREFEITURA,
         (f"{_PRECOS}:SISTEMA_DAS_COMPRAS", f"{_PRECOS}:_perguntar"), None, _DO_PAR, "pesquisa_de_precos", por_vez=100, na_pergunta=20),
     "tipos_do_item": Regra(
         "o que o pedido não diz, e de que tipo é cada compra, quando os preços aceitos se espalham", "o texto, a unidade e a faixa da quantidade do item, e o texto e a unidade das até 30 compras, na ordem",

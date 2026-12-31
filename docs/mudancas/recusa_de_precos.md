@@ -1,0 +1,13 @@
+## Sem tag, 31/12/2026 (branch recusa_de_precos)
+
+- A pesquisa de preços que saiu do ar no #506 volta, com um programa antes da IA (`ler`, em `contato/leitura_das_compras.py`). Ele lê cada compra achada e diz se ela entra, sai ou fica em dúvida.
+  A recusa clara sai dele, com o trecho da compra que prova o motivo.
+- A IA recebe só as dúvidas, com as medidas que o programa já leu, e não contraria nenhuma. A resposta tem uma linha por compra: ENTRA, FALTA, SAI ou TAMANHO.
+- A recusa da IA só vale com um trecho que está na compra e um motivo que não fala de medida, de cor nem de material. Sem prova, a compra fica fora da conta com "não deu para confirmar".
+- A demora vinha da segunda leitura, que punha 20 compras numa pergunta só. O pensamento passava do teto de 4.000 tokens, a resposta cortada ia para o lixo e a pergunta era paga de novo.
+  Agora vão 5 compras por pergunta, a linha inteira que chegou se aproveita, e só a compra sem resposta volta.
+- O primeiro preço sai do programa, sem esperar a IA. Se ela não responde, o item termina com o que o programa conferiu, sem aviso de tentar de novo.
+- "250 a 300 litros" é uma faixa, e a medida vale entre as duas pontas. O nome com vírgula no número ("agulha 40 x 1,2 mm") não se parte mais.
+- A embalagem dentro da outra conta pelo total: "caixa com 25 pacotes de 100" são 2.500.
+- O aluguel de um aparelho ou de um veículo não é mais tratado como serviço de um contrato só. Sem a medida no pedido, a página pergunta se o preço é por dia, por mês ou por quilômetro.
+- O modelo se troca na variável `CONTATO_PRECOS_MODELO`. Sem ela, é o Haiku 5.5. Quem muda uma regra da leitura soma um em `REGRA_DA_LEITURA`, e as compras são lidas de novo.
