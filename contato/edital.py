@@ -219,8 +219,8 @@ class RedacaoDoEdital:
         total, ano = float((self.compra.get("precos") or {}).get("total") or 0), self.calendario.publicacao.year
         f["fala_em_sigilo"] = any(re.search(r"(?:pesquisa|orcamento|valores de referencia|precos)[^.;]{0,120}(?:sigil|restrit|acesso restrito)|(?:sigil|restrit|restring)[^.;]{0,120}(?:pesquisa de precos|orcamento|valores de referencia)", simples(p.texto)) for p in self.leitura.paragrafos)
         f["grande_vulto"] = total > GRANDE_VULTO
-        limite = regras.valor_do_art_75_i(ano)[0]
-        f["equipamento_sus"] = self.familia == "pregao_saude" and self.natureza == regras.BENS and total > limite / 2 and bool(_DO_SUS.search(simples(self._objeto())))      # o inciso II é metade do I
+        limite = regras.valor_do_art_75_ii(ano)[0]
+        f["equipamento_sus"] = self.familia == "pregao_saude" and self.natureza == regras.BENS and total > limite and bool(_DO_SUS.search(simples(self._objeto())))
         return f
 
     def _objeto(self) -> str:

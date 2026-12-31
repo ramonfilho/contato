@@ -142,6 +142,15 @@ def test_cada_secretaria_tem_o_texto_dela(secretaria, familia, plataforma):
     assert r.familia == familia and plataforma in texto(r, "capa")
 
 
+@pytest.mark.parametrize("hoje, ano, limite", [(date(2026, 12, 21), 2026, 65_492.11), (date(2026, 12, 30), 2027, 68_817.19), (date(2027, 1, 4), 2027, 68_817.19)])
+def test_o_equipamento_de_saude_acima_do_inciso_ii_diz_a_capacidade_instalada(hoje, ano, limite):
+    """O art. 44-A da Lei 14.133 vale para o valor superior ao do art. 75, II. O ano é o da publicação do edital, e não o do dia em que ele é escrito."""
+    for centavo, pede in ((-0.01, False), (0, False), (0.01, True)):
+        compra = {**COMPRA, "titulo": "aparelho de raio x", "secretaria_nome": "Secretaria Municipal de Saúde", "precos": {**COMPRA["precos"], "total": round(limite + centavo, 2)}}
+        e = edital.RedacaoDoEdital(edital.EDITAL, compra, Mudo(), lambda p, x: None, termo=[], antigo="", hoje=hoje, dormir=lambda s: None)
+        assert e.calendario.publicacao.year == ano and e._fatos()["equipamento_sus"] is pede, (hoje, centavo)
+
+
 def test_o_registro_de_precos_traz_as_secoes_e_a_ata():
     termo = [{**TERMO[0], "texto": "O objeto é o registro de preços para futura e eventual aquisição de coletes refletivos."}, *TERMO[1:]]
     e, resumo, _ = rodar(edital.EDITAL, termo=termo)
@@ -158,7 +167,7 @@ def test_a_data_e_refeita_quando_a_ultima_autorizacao_sai():
     linhas = {l[0]: l[1] for q in nova["quadros"] for l in q["linhas"]}
     assert linhas["Divulgação no Portal Nacional de Contratações Públicas"] == "01/02/2027" and linhas["Abertura das propostas e sessão de lances"].startswith("17/02/2027")
     assert "no dia 17/02/2027" in nova["texto"] and "70/2026" in nova["texto"] and "13/01/2027" not in json.dumps(nova)
-    assert "137.638,20" in nova["avisos"][0]["porque"], "escrito em 2026 e publicado em 2027"
+    assert "137.634,36" in nova["avisos"][0]["porque"], "escrito em 2026 e publicado em 2027"
     assert regras_do_edital.refazer_a_data({**nova, "avisos": []}, date(2027, 2, 10))["avisos"] == []
     assert regras_do_edital.refazer_a_data({"texto": "x", "quadros": []}, date(2027, 1, 29)) is None
 
