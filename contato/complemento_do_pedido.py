@@ -49,6 +49,7 @@ SEM_SECRETARIA = "sem secretaria no plano"
 NO_REGISTRO_DE_PRECOS = "A dotação orçamentária será indicada na formalização de cada contrato (Decreto Municipal 846/2023, artigo 18)."
 ESPERA_DA_PESQUISA = 120                # segundos. A pesquisa das medidas leva de 12 a 18 depois de o pedido abrir, e a que não veio até aqui não segura mais a página
 ESPERA_DO_PLANO = 25                   # segundos. O modelo tem 20 para achar a linha do plano (TEMPO_DO_COMPLEMENTO_S, na tela), e a que não veio até aqui a pessoa escolhe
+COM_QUEM_APROVA = "o estudo técnico está com quem aprova, e o pedido não muda enquanto isso. Se ele voltar para corrigir, o pedido volta a mudar"
 NAO_MUDA_MAIS = "a compra já está na pesquisa de preços ou depois dela, e estes dados não mudam mais"
 PRIORIDADES = ("baixa", "média", "alta")      # o que o artigo 7 do Decreto Municipal 1.316/2024 aceita
 DIAS_ATE_A_COMPRA = 90                  # a data sugerida quando o plano não ajuda. A tela diz que é sugestão
@@ -798,10 +799,13 @@ def confirmar_linha(con: db.Conexao, usuario_id: int, processo_id: int, *, plano
     p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
     if not ainda_muda(p["etapa"]):
         raise ComplementoInvalido(NAO_MUDA_MAIS)
-    linha = _plano_conferido(con, plano, hoje, p["secretaria"])
+    from contato import nascimento_do_documento as nascimento  # ele lê o pedido por este arquivo
+    linha, cadastro = _plano_conferido(con, plano, hoje, p["secretaria"]), nascimento.cadastro_do_pedido(con, usuario_id, processo_id)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        if nascimento.com_quem_aprova(a, processo_id, cadastro):
+            raise ComplementoInvalido(COM_QUEM_APROVA)
         _gravar_o_conferido(a, usuario_id, processo_id, [("plano", None, linha)])
-    return {"feito": True}
+        return nascimento.na_resposta({"feito": True}, nascimento.nascer(a, usuario_id, processo_id, cadastro))
 
 
 def _se_outra_confirmou(gravadas: list[dict[str, Any]], usuario_id: int, visto: int | None) -> None:
@@ -831,7 +835,11 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
     novos.append(("dotacao", None, {"registro_de_precos": True} if dotacao.get("registro_de_precos") else next((d for d in da_tela if d.get("codigo") == codigo), {"codigo": codigo})))
     if precos and (pesquisa := antes.get(("objeto", None))):
         novos.append(("objeto", None, _pesquisa_respondida(pesquisa["valor"], precos)))        # quem seguiu com as perguntas na tela já as viu, e a página da compra não pergunta de novo
+    from contato import nascimento_do_documento as nascimento  # ele lê o pedido por este arquivo
+    cadastro = nascimento.cadastro_do_pedido(con, usuario_id, processo_id)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        if nascimento.com_quem_aprova(a, processo_id, cadastro):
+            raise ComplementoInvalido(COM_QUEM_APROVA)
         _se_outra_confirmou(_gravadas(a, processo_id), usuario_id, visto)          # de novo com a trava: a colega pode ter confirmado neste instante
         _gravar_o_conferido(a, usuario_id, processo_id, novos)
         if _ha_rascunho(a):
@@ -839,7 +847,7 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
         aberta = next((g for g in _gravadas(a, processo_id) if g["assunto"] == "plano" and not g["confirmado"] and not g["pelo_modelo"]), None) if plano.get("depois") else None
         if aberta:                                                          # a mesma sugestão, com a hora em que a espera pela linha começa a contar (linha_que_falta)
             _gravar(a, usuario_id, processo_id, "plano", None, aberta["valor"], aberta["opcoes"], aberta["origem"])
-        return {"feito": True, "pedido": no_formato(_gravadas(a, processo_id), p["itens"])}
+        return nascimento.na_resposta({"feito": True, "pedido": no_formato(_gravadas(a, processo_id), p["itens"])}, nascimento.nascer(a, usuario_id, processo_id, cadastro))
 
 
 def preparar(con: db.Conexao, *, limite: int) -> dict[str, Any]:

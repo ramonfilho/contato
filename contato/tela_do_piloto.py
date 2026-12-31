@@ -178,8 +178,15 @@ class Fonte:
         self._adiantada: tuple[str, str, Any] | None = None      # a lista que veio junto com os acessos, até a página a pedir
 
     def _com_o_numero(self, chamar: Callable[..., Any]) -> Callable[..., Any]:
-        """Cada gravação leva o número do envio da pessoa, e o banco grava o mesmo envio uma vez só (contato/envio_unico.py)."""
+        """Cada gravação leva o número do envio da pessoa, e o banco grava o mesmo envio uma vez só (contato/envio_unico.py). A gravação que fez nascer um documento volta com ele em
+        "escrever", e quem escreve é chamado aqui, seja qual for a página (contato/nascimento_do_documento.py)."""
         def com(op: str, argumentos: dict, **mais: Any) -> Any:
+            resposta = uma(op, argumentos, **mais)
+            if isinstance(resposta, dict) and resposta.get("escrever"):
+                self._mandar_escrever(argumentos, resposta["escrever"])
+            return resposta
+
+        def uma(op: str, argumentos: dict, **mais: Any) -> Any:
             if self.envio is None or op not in envio_unico.GRAVACOES:
                 return chamar(op, argumentos, **mais)
             resposta = chamar(op, {**argumentos, "envio": self.envio}, **mais)
@@ -187,6 +194,15 @@ class Fonte:
                 raise EnvioJaGravado(op)
             return resposta
         return com
+
+    def _mandar_escrever(self, argumentos: dict, novo: dict) -> None:
+        """Se a chamada não sai, o documento fica à espera, e a página dele chama de novo sozinha. O que a pessoa gravou já está no banco, e por isso nada daqui vira erro para ela."""
+        from contato import tela_do_documento
+        try:
+            if tela_do_documento.redator_ligado(novo["tipo"]):
+                tela_do_documento.chamar_o_redator(self, argumentos["usuario_id"], argumentos["processo_id"], novo)
+        except Exception as erro:  # noqa: BLE001
+            print(para_o_log(f"[tela-do-piloto] o documento que nasceu espera a pagina dele: {type(erro).__name__}"), file=sys.stderr, flush=True)
 
     def comecar(self, envio: str | None) -> None:
         """No começo de cada pedido: a lista e o número de uma pessoa nunca chegam a outra."""
