@@ -32,7 +32,7 @@ PRECO_PRESTA = (None, "justificativa")        # o item com um ou dois preços j�
 MONTADO = "Montado pelo sistema, sem disputa"       # o nome de quem escreveu, nos dois documentos do fim da compra que não tem edital
 FUSO = timezone(timedelta(hours=-3))
 O_QUE_FECHA = {DISPENSA: ("o aviso da dispensa", "o contrato da dispensa"), UNICO: ("a justificativa da inexigibilidade", "o contrato da inexigibilidade"),
-               EMERGENCIA: ("a justificativa da dispensa por emergência", "o contrato da emergência"), ATA: ("o pedido de compra pela ata", "o contrato da compra por ata")}
+               EMERGENCIA: ("a justificativa da dispensa por emergência", "o contrato da compra por emergência"), ATA: ("o pedido de compra pela ata", "o contrato da compra por ata")}
 
 
 ANTES_DE_FECHAR = ("pedido", "estudo-tecnico", "pesquisa-de-precos")        # as etapas do banco em que o valor ainda não fechou
@@ -49,6 +49,11 @@ def montado(forma: str) -> str:
     return f"{MONTADO}: {FORMAS[forma][0].lower()}"
 
 
+def escrito_para(redator: str | None, forma: str) -> bool:
+    """O documento do fim serve à forma de agora: o que foi montado para ela, ou, na licitação, o edital e a minuta de verdade. O que não serve fica guardado, e volta se a forma voltar."""
+    return redator == montado(forma) if sem_disputa(forma) else not (redator or "").startswith(MONTADO)
+
+
 def pula_o_estudo(forma: str) -> bool:
     """A dispensa e a inexigibilidade (Decreto Municipal 832/2023, artigo 4º, § 1º, I, e § 2º, IV). A compra por ata não está nas exceções do decreto, e passa pelo estudo como a licitação."""
     return forma in (DISPENSA, UNICO, EMERGENCIA)
@@ -62,10 +67,21 @@ def sem_disputa(forma: str) -> bool:
 # Os grupos do Catálogo Federal que são obra ou serviço de engenharia, e os itens que ele pôs neles e não são: pneu, coleta de lixo, móvel, rede de computador e aluguel de máquina
 _GRUPO_DE_ENGENHARIA = re.compile(r"^\s*(tipos especiais de servicos de constru|servicos gerais de constru|servicos? de preparacao do local da constru|montagem e instalacao de constru|servicos de engenharia\b)")
 _NAO_E_ENGENHARIA, _REFORMA_DE_QUADRA = {4030, 10170, 13200, 13692, 14265}, 30315
-_ENGENHARIA = re.compile(r"^(?:(?:execucao|contratacao|servicos?|empresa|para|de|da|do)\s+)*(?:obras?|construcao|reforma|ampliacao|pavimentacao|recapeamento|terraplenagem|drenagem|demolicao|engenharia)\b")
+# O item sem código vale pelo que a pessoa escreveu. "Reforma de cadeiras" e "obras de arte" não são obra: depois de obra, construção, reforma, ampliação ou demolição tem de vir o que se constrói. Na dúvida
+# fica o inciso II, que é o limite menor, e a compra vai para a licitação em vez de passar do limite sem aviso
+_COMECO = r"^(?:(?:execucao|contratacao|prestacao|servicos?|empresa|para|de|da|do)\s+)*"
+_CONSTRUIDO = (r"(?:escolas?|creches?|cemeis?|umeis?|hospita(?:l|is)|maternidade|ubs|upas?|unidades? (?:basicas? )?de (?:saude|pronto|ensino|educacao)|unidades? (?:basicas?|escolar(?:es)?)|postos? de saude|"
+               r"centros? (?:de (?:saude|educacao|referencia|convivencia|especialidades)|municipa(?:l|is)|cultura(?:l|is)|comunitarios?|esportivos?|administrativos?)|predios?|edificios?|edificac(?:ao|oes)|imove(?:l|is)|"
+               r"sede|galpao|galpoes|ginasios?|quadras?|pracas?|parques? (?:municipa(?:l|is)|urbanos?|ecologicos?)|muros?|calcadas?|passeios?|pontes?|viadutos?|passarelas?|ruas?|avenidas?|vias?|estradas?|"
+               r"telhados?|coberturas?|fachadas?|banheiros?|vestiarios?|salas? de aula|auditorios?|teatros?|bibliotecas?|mercados?|cemiterios?|terminais?|abrigos? de onibus|casas?|moradias?|contencao|encostas?|"
+               r"corregos?|cana(?:l|is) de (?:agua|drenagem)|redes? (?:de (?:agua|esgoto|drenagem)|pluvia(?:l|is))|galerias? (?:de aguas? )?pluvia(?:l|is)|reservatorios?)\b")
+_NAO_E_OBRA = re.compile(r"\b(softwares?|sites?|aplicativos?|online|virtua(?:l|is)|digita(?:l|is)|licencas?|mov(?:el|eis)|mobiliario|bonecas?|brinquedos?|maquetes?|pneus?)\b")
+_ENGENHARIA = re.compile(_COMECO + r"(?:obras? (?:de )?)?(?:engenharia\b(?! clinica| de (?:dados|sistemas?|producao))|(?:pavimentacao|recapeamento|terraplenagem)\b|drenagem (?:pluvial|urbana|superficial|profunda|de (?:agua|aguas|via|vias|rua|ruas))\b|"
+                         r"(?:(?:obras?|construcao|reforma|ampliacao|demolicao)(?: (?:gera(?:l|is)|completas?|parcia(?:l|is)|tota(?:l|is)|predia(?:l|is)|eletricas?|hidraulicas?|estrutura(?:l|is)))*(?: e | de | da | do | das | dos | na | no | em |, ))+(?:nov[ao]s? |antig[ao]s? )?"
+                         + _CONSTRUIDO + r"|reforma predial\b)")
 _CONSERTO = re.compile(r"\b(manutencao|reparos?|consertos?|revisao|assistencia tecnica|alinhamento|balanceamento|cambagem|lanternagem|funilaria|pintura|troca de oleo|troca (?:de )?filtro|estofamento|retifica)\b")
 _VEICULO = re.compile(r"\b(veiculos?|automove(?:l|is)|automotiv[oa]s?|carros?|caminhao|caminhoes|caminhonetes?|onibus|micro-?onibus|vans?|ambulancias?|viaturas?|motocicletas?|motos?)\b")
-_NAO_E_CONSERTO = re.compile(r"\b(transporte|locacao|aluguel|maquina|elevador|gerenciamento|administracao|placa|seguro|polimento|rebocaveis|nao motorizados)\b")
+_NAO_E_CONSERTO = re.compile(r"\b(softwares?|aplicativos?|rastread\w+|rastreamento|carros? (?:maca|funcional|de (?:limpeza|emergencia|curativos?))|motos?[ -](?:bombas?|serras?|gerador(?:es)?)|transporte|locacao|aluguel|maquina|elevador|gerenciamento|administracao|placa|seguro|polimento|rebocaveis|nao motorizados)\b")
 
 
 def _simples(texto: Any) -> str:
@@ -80,7 +96,7 @@ def _item_do_inciso_i(i: Mapping[str, Any]) -> bool:
     if _CONSERTO.search(texto) and _VEICULO.search(texto) and not _NAO_E_CONSERTO.search(texto):
         return True
     if codigo is None:
-        return bool(_ENGENHARIA.search(texto))
+        return bool(_ENGENHARIA.search(texto)) and not _NAO_E_OBRA.search(texto)
     return codigo == _REFORMA_DE_QUADRA or codigo not in _NAO_E_ENGENHARIA and bool(_GRUPO_DE_ENGENHARIA.search(_simples(i.get("grupo"))))
 
 
@@ -168,22 +184,24 @@ def _valor(compra: Mapping[str, Any]) -> str:
     return f"O valor estimado é {regras_do_edital.reais(float(total))}, pela pesquisa que comparou {sum(quantos)} {'preço' if sum(quantos) == 1 else 'preços'}."
 
 
-def razao(compra: Mapping[str, Any], ano: int | None = None) -> str:
-    """Por que a compra vai sem licitação, com o que a pessoa escreveu. Vazio na licitação."""
-    vale = da_compra(compra, ano)
+def razao(compra: Mapping[str, Any], ano: int | None = None, *, com_valor: bool = True) -> str:
+    """Por que a compra vai sem licitação, com o que a pessoa escreveu. Vazio na licitação. `com_valor` é falso na justificativa da etapa do estudo, que é aprovada antes de o valor fechar: o que ela
+    dissesse do valor ficaria velho no papel. O valor e o limite são aprovados com o termo de referência."""
+    vale, valor = da_compra(compra, ano), f" {_valor(compra)}" if com_valor else ""
     forma, motivo = vale["forma"], str(vale["motivo"]).strip().rstrip(".")
     if forma == DISPENSA:
         teto, ato, inciso = limite(compra, ano)
         cabe = (total := total_firme(compra.get("precos"))) is None or total < teto
-        return (f"A compra é por dispensa de licitação em razão do valor (Lei 14.133/2021, artigo 75, {inciso}). {_valor(compra)} O limite é {regras_do_edital.reais(float(teto))}{f' ({ato})' if ato else ''}. "
-                + ("" if cabe else "O valor não fica abaixo dele, e a forma foi escolhida pelo servidor. ")
+        do_valor = (f"{_valor(compra)} O limite é {regras_do_edital.reais(float(teto))}{f' ({ato})' if ato else ''}. " + ("" if cabe else "O valor não fica abaixo dele, e a forma foi escolhida pelo servidor. ")
+                    if com_valor else "O valor sai da pesquisa de preços e é conferido com o limite da lei na aprovação do termo de referência. ")
+        return (f"A compra é por dispensa de licitação em razão do valor (Lei 14.133/2021, artigo 75, {inciso}). {do_valor}"
                 + "O sistema não tem a soma do que a unidade já gastou no ano com objetos da mesma natureza, e este texto não a confirma. A autoridade certifica à parte que a compra não foi dividida (Decreto Municipal 875/2023, artigo 3º).")
     if forma == UNICO:
-        return f"A compra é por inexigibilidade, porque só um fornecedor pode atender (Lei 14.133/2021, artigo 74). O motivo: {motivo}. {_valor(compra)}"
+        return f"A compra é por inexigibilidade, porque só um fornecedor pode atender (Lei 14.133/2021, artigo 74). O motivo: {motivo}.{valor}"
     if forma == EMERGENCIA:
-        return f"A compra é por dispensa em razão de emergência (Lei 14.133/2021, artigo 75, VIII). A emergência: {motivo}. {_valor(compra)}"
+        return f"A compra é por dispensa em razão de emergência (Lei 14.133/2021, artigo 75, VIII). A emergência: {motivo}.{valor}"
     if forma == ATA:
-        return f"A compra usa uma ata de registro de preços (Decreto Municipal 846/2023). A ata: {motivo or '[FALTA: o número da ata e o órgão dela]'}. {_valor(compra)}"
+        return f"A compra usa uma ata de registro de preços (Decreto Municipal 846/2023). A ata: {motivo or '[FALTA: o número da ata e o órgão dela]'}.{valor}"
     return ""
 
 

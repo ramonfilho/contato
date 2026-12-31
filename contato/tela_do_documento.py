@@ -157,7 +157,7 @@ def _aviso_do_documento(contexto_base: str, compra: dict, tipo: str, documento: 
     onde = f'A compra está na etapa {situacao["numero"]} de 9: {situacao["nome"]}.'
     if estado == "aprovado":
         if etapa == "edital":
-            return tc.recado("success", "O parecer e a autorização já saíram.", "O edital está pronto para publicar." if situacao["momento"] == "pronto" else "Faltam só os números, no Pronto para publicar.",
+            return tc.recado("success", "O parecer e a autorização já saíram.", situacao["falta"] if situacao["momento"] == "pronto" else "Faltam só os números, no Pronto para publicar.",
                              "" if situacao["momento"] == "pronto" else tc.botao("Preencher os números", tc.endereco(contexto_base, tc.PUBLICAR, compra["processo"]["id"], de=tipo)))
         return tc.recado("success", f'Aprovado por {tc.quem_fez(compra, ultima["usuario_id"])}, {tc.quando(ultima["feito_em"])}.' if ultima else "Aprovado.", _e(onde))
     if estado == "enviado":
@@ -167,6 +167,8 @@ def _aviso_do_documento(contexto_base: str, compra: dict, tipo: str, documento: 
     if estado == "devolvido":
         from contato import tela_das_liberacoes  # a resposta de fora traz o dia, o número e o arquivo dela
         return tela_das_liberacoes.recado_de_quem_devolveu(contexto_base, compra) or tc.recado("danger", "Este documento foi devolvido para corrigir.", f'Motivo: {_e(situacao["motivo"] or "")}')
+    if tipo == "requisicao" and situacao["numero"] <= etapas.ORDEM[etapa] and not etapas.a_requisicao_ainda_serve(compra):          # o texto ainda pode dizer a forma ou o valor de antes
+        return tc.recado("warning", "Esta requisição é de antes de a compra voltar.", "O sistema a refaz quando o termo de referência for aprovado de novo.")
     faltas, da_capa = documento["faltas"] - documento.get("faltas_da_capa", 0), documento.get("faltas_da_capa", 0)
     falta = (("Faltam só os números da capa, que o Pronto para publicar pede no fim." if da_capa else "Não falta nenhum dado.") if not faltas else f'{"Falta 1 dado" if faltas == 1 else f"Faltam {faltas} dados"} que só a prefeitura sabe. {"Ele está pintado" if faltas == 1 else "Eles estão pintados"} de amarelo no texto.')
     segue = " Confira, corrija o que quiser e envie." if pode else ""
@@ -308,9 +310,9 @@ def _abas(base: str, compra: dict, tipo: str, de: str) -> str:
     """O edital e a minuta são escritos juntos, e cada um tem a página dele."""
     if etapas.ETAPA_DO_DOCUMENTO.get(tipo) != "edital":
         return ""
-    itens = "".join(f'<li class="tab-item{" active is-active" if t == tipo else ""}"><a href="{tc.pagina_do_documento(base, compra, t, de)}"{visual.CORRENTE if t == tipo else ""}>{etapas.NOMES_DOS_DOCUMENTOS[t][0]}</a></li>'
+    itens = "".join(f'<li class="tab-item{" active is-active" if t == tipo else ""}"><a href="{tc.pagina_do_documento(base, compra, t, de)}"{visual.CORRENTE if t == tipo else ""}>{etapas.nome_do_documento(compra, t)}</a></li>'
                     for t in etapas.DOCUMENTOS["edital"])
-    return f'<nav class="abas-do-edital" aria-label="Edital ou minuta"><ul>{itens}</ul></nav>'
+    return f'<nav class="abas-do-edital" aria-label="Os dois documentos do fim"><ul>{itens}</ul></nav>'
 
 
 NO_TETO = ("O serviço que escreve voltou 6 vezes sem uma resposta que sirva, e o sistema não insiste mais hoje, para não gastar à toa. As partes prontas estão guardadas, e a equipe que cuida do "
@@ -406,7 +408,7 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
 
 def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta: dict[str, str], erro: str = "", digitado: str | None = None) -> str:
     compra, documento, partes = lido["compra"], lido["documento"], lido["partes"]
-    nome, ligado = etapas.NOMES_DOS_DOCUMENTOS[tipo][0], redator_ligado(tipo)
+    nome, ligado = etapas.nome_do_documento(compra, tipo), redator_ligado(tipo)
     s = etapas.situar(compra)
     contexto = {"base": base, "cascata": cascata, "compra": compra, "tipo": tipo, "de": de, "ligado": ligado, "pode": False}
     aviso = visual.aviso_certo(_aviso_da_correcao(consulta), tira="feito") if consulta.get("feito") == "corrigiu" else visual.aviso_certo("O texto de antes voltou.", tira="feito") if consulta.get("feito") == "desfez" else visual.aviso_certo("Pronto. As frases que você escolheu já dizem o valor de agora.", tira="feito") if consulta.get("feito") == "trocou" else visual.aviso_certo("Ficou gravado que está certo assim.", tira="feito") if consulta.get("feito") == "certo" else ""

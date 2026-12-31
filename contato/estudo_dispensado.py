@@ -160,16 +160,24 @@ def justificativa(compra: Mapping[str, Any]) -> str:
     forma = forma_da_compra.da_compra(compra)["forma"]
     if not forma_da_compra.pula_o_estudo(forma):
         return ""
-    return "\n\n".join(x for x in (forma_da_compra.o_que_pede(compra).strip(), _por_que(compra) or "[FALTA: por que esta compra não precisa de estudo técnico]", forma_da_compra.razao(compra), forma_da_compra.SEM_ESTUDO[forma]) if x)
+    return "\n\n".join(x for x in (forma_da_compra.o_que_pede(compra).strip(), _por_que(compra) or "[FALTA: por que esta compra não precisa de estudo técnico]", forma_da_compra.razao(compra, com_valor=False), forma_da_compra.SEM_ESTUDO[forma]) if x)
+
+
+def na_requisicao(compra: Mapping[str, Any]) -> str:
+    """A justificativa aprovada, sem a parte de por que não há licitação: a requisição leva a que foi aprovada depois, com o termo de referência, que já tem o valor fechado."""
+    repetida = forma_da_compra.razao(compra, com_valor=False)
+    return "\n\n".join(p for p in justificativa(compra).split("\n\n") if not repetida or p != repetida)
 
 
 def sem_licitacao(compra: Mapping[str, Any]) -> str:
-    """Por que a compra vai sem licitação. É aprovado com o termo de referência, e depois disso vale o texto que foi aprovado."""
+    """Por que a compra vai sem licitação. É aprovado com o termo de referência, e depois disso vale o texto que foi aprovado. Vazio na licitação, diga o que disser um termo aprovado com outra forma."""
+    if not (agora := forma_da_compra.razao(compra)):
+        return ""
     if compra["processo"].get("etapa", "pedido") not in ATE_O_TERMO:
         ultimo = next((a for a in reversed(compra.get("andamentos") or []) if a["etapa"] == "termo-de-referencia" and a["acao"] == "aprovou"), None)
         if ultimo and ultimo.get("justificativa"):
             return str(ultimo["justificativa"])
-    return forma_da_compra.razao(compra)
+    return agora
 
 
 def vista(compra: Mapping[str, Any]) -> str:

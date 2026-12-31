@@ -81,13 +81,13 @@ def _os_documentos(base: str, compra: dict) -> str:
     linhas += linha("Documento do pedido", f'Aberto {tc.quando(p["criado_em"])}.', tc.pagina_do_documento(base, compra, "pedido", "publicar"))
     for tipo in etapas.ETAPA_DO_DOCUMENTO:
         if d := compra["documentos"].get(tipo):
-            nome = etapas.NOMES_DOS_DOCUMENTOS[tipo][0]
+            nome = etapas.nome_do_documento(compra, tipo)
             baixa = (f'<a class="br-button secondary small" href="{tc.endereco(base, "/documento/baixar", p["id"], tipo=tipo)}" data-ui-baixa data-aviso="Arquivo baixado." aria-label="Baixar em PDF: {_e(nome)}">'
                      f'{icone("download")}<span>Baixar em PDF</span></a>') if pdf else ""
             linhas += linha(nome, f'Escrito {tc.quando(d["terminou_em"])}.' + (f' {d["corrigidas"]} {"parte corrigida" if d["corrigidas"] == 1 else "partes corrigidas"} à mão.' if d["corrigidas"] else ""),
                             tc.pagina_do_documento(base, compra, tipo, "publicar"), baixa)
         elif tipo == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra):
-            linhas += linha(etapas.NOMES_DOS_DOCUMENTOS[tipo][0], "Vem de uma compra anterior que pede a mesma coisa." if estudo_dispensado.chave(compra) else "A compra segue sem ele, com a justificativa aprovada.", tc.pagina_do_documento(base, compra, tipo, "publicar"))
+            linhas += linha(etapas.nome_do_documento(compra, tipo), "Vem de uma compra anterior que pede a mesma coisa." if estudo_dispensado.chave(compra) else "A compra segue sem ele, com a justificativa aprovada.", tc.pagina_do_documento(base, compra, tipo, "publicar"))
         if tipo == "estudo_tecnico":
             total = (compra["precos"] or {}).get("total")
             linhas += linha("Pesquisa de preços", f"Valor da compra: {visual.reais(visual.Decimal(str(total)))}." if total is not None else "Fechada pelo setor de compras.", tc.endereco(base, tc.PRECOS, p["id"], de="publicar"))
