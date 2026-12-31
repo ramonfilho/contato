@@ -119,7 +119,7 @@ def ate(usuario_da_secretaria, central, compra, parada):
 
 def test_a_compra_vai_do_pedido_ate_o_edital_pronto_nos_dois_perfis(quem):
     compra = abrir(quem["saude"])
-    assert [ponto(quem["saude"], compra)[k] for k in ("etapa", "numero", "vez", "momento")] == ["modelo", 2, "secretaria", "escolhendo"]
+    assert [ponto(quem["saude"], compra)[k] for k in ("etapa", "numero", "vez", "momento")] == ["modelo", 2, "secretaria", "escolher"]
     ate(quem["saude"], quem["central"], compra, "fim")
     agora = ponto(quem["central"], compra)
     assert (agora["etapa"], agora["numero"], agora["momento"]) == ("pronto", 9, "numeros")                # só agora os números são obrigatórios

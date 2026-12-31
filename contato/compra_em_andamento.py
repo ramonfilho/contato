@@ -80,7 +80,7 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
                        "WHERE processo_id = ANY(%s) ORDER BY id", todas).fetchall():
         compras[l["processo_id"]]["andamentos"].append(dict(l))
     # a escolha que vale é a mais nova para a compra inteira. A de um documento só não troca o modelo da compra
-    for l in v.execute("SELECT DISTINCT ON (processo_id) processo_id, id, origem, chave_compra, linhas_da_mesma_compra AS linhas, objeto, orgao, usuario_id, pelo_sistema, escolhida_em FROM escolha_da_compra_parecida "
+    for l in v.execute("SELECT DISTINCT ON (processo_id) processo_id, id, origem, chave_compra, linhas_da_mesma_compra AS linhas, objeto, orgao, usuario_id, escolhida_em FROM escolha_da_compra_parecida "
                        "WHERE processo_id = ANY(%s) ORDER BY processo_id, (vale_para = 'compra') DESC, id DESC", todas).fetchall():
         compras[l["processo_id"]]["modelo"] = dict(l)
     for l in v.execute("SELECT DISTINCT ON (processo_id, campo) processo_id, id, campo, valor, usuario_id, gravado_em FROM campo_da_compra WHERE processo_id = ANY(%s) AND campo = ANY(%s) "
@@ -285,7 +285,7 @@ def do_cadastro(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str,
     if achado is None:
         raise CompraInvalida(FORA_DO_ALCANCE)
     dono = con.execute("SELECT papel, nome FROM usuario WHERE id = %s", (achado["aberto_por"],)).fetchone()
-    return {"inciso_i": _do_inciso_i(con, itens), "aberta_pelo_central": dono is not None and dono["papel"] == "central", "aberta_por": dono["nome"] if dono else None, "aprovadores": aprovadores(con, [achado["secretaria_id"]]).get(achado["secretaria_id"], {})}
+    return {"itens": itens, "secretaria_id": achado["secretaria_id"], "inciso_i": _do_inciso_i(con, itens), "aberta_pelo_central": dono is not None and dono["papel"] == "central", "aberta_por": dono["nome"] if dono else None, "aprovadores": aprovadores(con, [achado["secretaria_id"]]).get(achado["secretaria_id"], {})}
 
 
 def _nomes_de_quem_enviou(con: db.Conexao, usuario_id: int, processo_id: int, etapa: str) -> dict[int, str]:
@@ -319,13 +319,17 @@ def _guardar_quem_assina(a: db.Conexao, compra: dict[str, Any], usuario_id: int,
 
 def decidir_o_caminho(a: db.Conexao, usuario_id: int, processo_id: int, cadastro: dict[str, Any]) -> bool:
     """A compra está na etapa do estudo, e a forma ou o modelo dela mudou: fica gravado se ela espera o estudo, a aprovação da justificativa ou a frase da secretaria (contato/estudo_dispensado.py).
-    Volta verdadeiro quando ela deixou de esperar um estudo novo."""
+    A emergência não espera nada disso, e passa aos preços aqui mesmo. Volta verdadeiro quando a compra deixou de esperar um estudo novo."""
     compra = completar(a, ler_para_gravar(a, processo_id, cadastro))
     if compra["modelo"] is None or compra["processo"]["etapa"] not in estudo_dispensado.ATE_O_ESTUDO:
         return False
     novo, dita, agora = estudo_dispensado.que_caminho(compra), compra["forma"], db.agora_iso()
     if novo != estudo_dispensado.ESCREVER and not estudo_dispensado.chave(compra) and not dita.get("escolha") and dita.get("do_sistema") != (forma := forma_da_compra.da_compra(compra)["forma"]):
         _gravar_campo(a, usuario_id, processo_id, forma_da_compra.ETAPA, forma_da_compra.DO_SISTEMA, forma, agora)
+    if novo == estudo_dispensado.SEGUIR:
+        depois = etapas_da_compra.depois_do_estudo(compra)
+        _mover_em(a, usuario_id, processo_id, "avanco", depois, None)
+        return True
     if novo == estudo_dispensado.caminho(compra):
         return False
     _gravar_campo(a, usuario_id, processo_id, estudo_dispensado.ETAPA, estudo_dispensado.CAMINHO, novo, agora)

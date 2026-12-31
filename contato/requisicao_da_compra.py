@@ -20,7 +20,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from contato import estudo_dispensado, etapas_da_compra, previsao_de_recursos, regras_do_edital
+from contato import estudo_dispensado, etapas_da_compra, forma_da_compra, previsao_de_recursos, regras_do_edital
 
 NOME = "Montada pelo sistema"
 ORDEM_DOS_CAMPOS = ("requisicao", "pedido", *(e for e, _ in etapas_da_compra.ETAPAS if e not in ("requisicao", "pedido")))      # de quem é o nome e o dia que valem primeiro
@@ -105,7 +105,8 @@ DO_ESTUDO, DO_TERMO = " A justificativa foi aprovada antes do termo de referênc
 
 def _da_forma(compra: Mapping[str, Any]) -> list[str]:
     """Os parágrafos que dizem por que não há um estudo novo e por que não há licitação."""
-    sem_estudo = f"{estudo_dispensado.na_requisicao(compra)}{DO_ESTUDO}" if estudo_dispensado.sem_estudo_novo(compra) else ""
+    aprovada = "" if estudo_dispensado.dispensavel(compra) else DO_ESTUDO          # na emergência ninguém aprova: o decreto não pede
+    sem_estudo = f"{estudo_dispensado.na_requisicao(compra)}{aprovada}" if estudo_dispensado.sem_estudo_novo(compra) else ""
     sem_licitacao = estudo_dispensado.sem_licitacao(compra)
     return [p for p in (*sem_estudo.split("\n\n"), f"{sem_licitacao}{DO_TERMO}" if sem_licitacao else "") if p]
 
@@ -117,6 +118,7 @@ def com_a_forma_de_agora(compra: Mapping[str, Any], da_pessoa: str) -> str | Non
         return None
     agora = _da_forma(compra)
     velhos = {p + fim for a in compra["andamentos"] if a["etapa"] in ("estudo-tecnico", "termo-de-referencia") for p in str(a.get("justificativa") or "").split("\n\n") if p for fim in ("", DO_ESTUDO, DO_TERMO)}
+    velhos |= set(estudo_dispensado.da_emergencia(compra))          # o texto da emergência não fica em nenhuma aprovação, porque ninguém o aprova
     ficam = [p for p in re.split(r"\n\s*\n", da_pessoa.strip()) if p in agora or p not in velhos]
     return "\n\n".join([*ficam, *(p for p in agora if p not in ficam)])
 
@@ -133,7 +135,8 @@ def _por_que_comprar(compra: Mapping[str, Any], estudo: Sequence[Mapping[str, An
 
 def _a_dotacao(compra: Mapping[str, Any], termo: Sequence[Mapping[str, Any]], estudo: Sequence[Mapping[str, Any]]) -> str:
     """A sugestão, e de onde ela saiu. Quem confirma é a CCOAF."""
-    confirma = f"A CCOAF, {etapas_da_compra.QUEM_E_A_CCOAF}, confirma a dotação antes de o edital começar."
+    antes_de = "a compra seguir" if forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)) else "o edital começar"
+    confirma = f"A CCOAF, {etapas_da_compra.QUEM_E_A_CCOAF}, confirma a dotação antes de {antes_de}."
     if do_pedido := _do_pedido(compra, "dotacao"):
         return f"Dotação sugerida, que está no pedido:\n\n{do_pedido}\n\n{confirma}"
     for nome, partes_ in (("termo de referência", termo), ("estudo técnico", estudo)):

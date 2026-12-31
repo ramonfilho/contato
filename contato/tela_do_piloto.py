@@ -469,15 +469,19 @@ class Fonte:
                                                              **({"tipo": tipo} if tipo else {}), **({"forma": forma} if forma else {})})
 
     def tres_compras(self, usuario_id: int, tipo: str, objeto: str, secretaria: str | None = None, forma: str | None = None,
-                     so_palavras: bool = False, adiantada: Any = None) -> dict:
+                     so_palavras: bool = False, adiantada: Any = None, prazo_s: float | None = None) -> dict:
         """As 3 compras parecidas de Contagem, com a escolhida pelo modelo na frente (contato/tela_compras_parecidas.py). `so_palavras` pula o
         vetor de sentido e dá menos tempo ao modelo: é o pedido que a página faz aos 12 s de espera, e que tem de voltar antes dos 20 s. `adiantada` é o
-        que adiantar_a_busca devolveu para este mesmo objeto."""
+        que adiantar_a_busca devolveu para este mesmo objeto. `prazo_s` é o tempo da busca inteira nas três que saem na página da compra (contato/modelo_em_tres.py): o vetor e o
+        modelo que passam dele ficam de fora, e a lista sai com o que chegou."""
         from contato import tela_compras_parecidas
         if so_palavras:
             return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=None, secretaria=secretaria,
                                                  forma=forma, prazo_s=tela_compras_parecidas.PRAZO_SO_PALAVRAS_S, guarda=self.respostas_guardadas(usuario_id))
         adiantada = adiantada or adiantar_a_busca(objeto)
+        if prazo_s is not None:
+            return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=lambda _: _o_vetor_no_prazo(adiantada),
+                                                 secretaria=secretaria, forma=forma, prazo_s=prazo_s, guarda=self.respostas_guardadas(usuario_id))
         return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=lambda _: adiantada.result(),
                                              secretaria=secretaria, forma=forma, guarda=self.respostas_guardadas(usuario_id))
 
@@ -1656,6 +1660,15 @@ def vetor_do_pedido(objeto: str, invocar_modelo: Callable[[str, dict], dict] | N
         if isinstance(erro, nuvem.LimiteDoModelo):
             _sentido_parado_ate = relogio() + PAUSA_DO_SENTIDO_DEPOIS_DO_LIMITE_S
         return None, {"erro": f"{type(erro).__name__}: {para_o_log(erro)[:200]}", **levou()}
+
+
+def _o_vetor_no_prazo(adiantada: Future) -> tuple[str | None, dict[str, Any]]:
+    """O vetor que chegou até PRAZO_DO_VETOR_S, ou nenhum: a busca sai então só pelas palavras."""
+    from contato import modelo_em_tres
+    try:
+        return adiantada.result(timeout=modelo_em_tres.PRAZO_DO_VETOR_S)
+    except TimeoutError:
+        return None, {"erro": "o vetor passou do prazo da pagina"}
 
 
 def _aquecer_o_modelo() -> None:

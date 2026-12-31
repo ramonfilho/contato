@@ -2,7 +2,7 @@
 
 Para que serve: os documentos já foram aprovados, cada um na sua etapa, e a compra só segue com o sim de quem está fora do setor de compras. No teste é o setor de compras quem
 registra as três, em nome de cada um, com o dia e o número do papel que chegou.
-Quando o parecer pede correções, entram mais duas no lugar do segundo parecer: a conferência das correções e o atestado do ordenador de despesas (migração 0077).
+Quando o parecer pede correções, entram mais duas no lugar do segundo parecer: a conferência das correções e o atestado do ordenador de despesas (migração 0076).
 Entrada: de quem é a resposta, o que ela diz, o dia, o número, o texto e o arquivo. Processamento: `conferir` recusa o que falta e lê o tipo do arquivo pelos primeiros bytes, e não
 pelo nome. Saída: os campos que compra_em_andamento.andar grava junto com o andamento, na mesma transação, e o arquivo de volta para quem vê a compra (`arquivo`).
 As colunas e a tabela são da migração 0063.

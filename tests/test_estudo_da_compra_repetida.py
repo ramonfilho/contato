@@ -27,7 +27,7 @@ def antigas(banco):  # noqa: F811
 
 def fica_com(usuario, compra, chave, **mais):
     return certo("compras_para_escolher.escolher", **({"usuario_id": usuario, "processo_id": compra, "tipo": "estudo_tecnico", "origem": "contagem", "chave_compra": chave, "mostradas": [chave],
-                                                       "texto_buscado": "cadeira de rodas", "sozinho": True} | mais))
+                                                       "texto_buscado": "cadeira de rodas"} | mais))
 
 
 def ler(usuario, compra):
@@ -100,21 +100,34 @@ def test_o_estudo_confirmado_vale_ate_a_requisicao_e_em_qualquer_forma(quem, ant
     assert antigas["com"] in motivo and "aprovada antes do termo" in motivo and DO_PEDIDO in motivo
 
 
-def test_sem_o_estudo_na_base_ou_sem_o_sistema_dizer_que_e_a_mesma_coisa_o_estudo_novo_continua(quem, antigas):  # noqa: F811
-    sem_estudo, preferida, sem_modelo = (abrir(quem["saude"]) for _ in range(3))
+@pytest.mark.parametrize(("objeto", "unidade"), [("Aquisição de cadeira de rodas", "Secretaria Municipal de Educação"), ("Aquisição de cadeira de rodas", "Unidade Única"),
+                                                 ("Aquisição de cadeira de banho", "Secretaria Municipal de Saúde"), ("Manutenção de cadeira de rodas", "Secretaria Municipal de Saúde")])
+def test_o_estudo_de_outra_secretaria_ou_de_outra_coisa_nunca_e_apontado_mesmo_que_a_ia_diga_que_e_igual(quem, banco, objeto, unidade):  # noqa: F811
+    outra, compra = _compra(banco, 9, objeto, unidade=unidade, tipos=(ETP, TR, EDITAL)), abrir(quem["saude"])
+    fica_com(quem["saude"], compra, outra, sugerida=outra)
+    assert onde(quem["saude"], compra) == ("estudo-tecnico", "escrever") and estudo_dispensado.chave(ler(quem["saude"], compra)) == "" and estudo_dispensado.justificativa(ler(quem["saude"], compra)) == ""
+
+
+def test_sem_o_estudo_na_base_ou_sem_modelo_o_estudo_novo_continua(quem, antigas):  # noqa: F811
+    sem_estudo, sem_modelo = abrir(quem["saude"]), abrir(quem["saude"])
     fica_com(quem["saude"], sem_estudo, antigas["sem"])
-    fica_com(quem["saude"], preferida, antigas["com"], sozinho=False)      # a pessoa preferiu esta, e ninguém disse que ela é a mesma coisa
     escolher(quem["saude"], sem_modelo)
-    assert {onde(quem["saude"], c) for c in (sem_estudo, preferida, sem_modelo)} == {("estudo-tecnico", "escrever")}
-    assert estudo_dispensado.justificativa(ler(quem["saude"], preferida)) == ""
+    assert {onde(quem["saude"], c) for c in (sem_estudo, sem_modelo)} == {("estudo-tecnico", "escrever")}
+
+
+def test_o_mesmo_item_e_conta_de_programa():
+    igual = lambda nomes, objeto: estudo_dispensado.mesmo_item([{"texto": n} for n in nomes], objeto)  # noqa: E731
+    assert igual(["cadeira de rodas"], "[Portal] - AQUISIÇÃO DE CADEIRAS DE RODAS para as unidades") and igual(["papel sulfite A4"], "Compra de papel A4 sulfite e canetas") and igual(["locação de tenda"], "Locação de tendas e palco")
+    assert not igual(["cadeira de rodas"], "Locação de cadeira de rodas") and not igual(["cadeira de rodas", "cama hospitalar"], "Aquisição de cadeira de rodas") and not igual(["cadeira de rodas 120 kg"], "Cadeira de rodas 200 kg")
+    assert not igual([], "Aquisição de cadeira") and not igual(["cadeira"], "") and not igual(["de"], "Aquisição de cadeira")
 
 
 def test_trocar_o_modelo_antes_da_resposta_muda_o_que_se_espera(quem, antigas):  # noqa: F811
     compra = abrir(quem["saude"])
-    fica_com(quem["saude"], compra, antigas["com"], sozinho=False, sugerida=antigas["com"])          # a sugerida que a pessoa aceitou vale como a do sistema
+    fica_com(quem["saude"], compra, antigas["com"])          # quem aponta é o programa, com ou sem a sugestão da IA
     assert onde(quem["saude"], compra) == ("estudo-tecnico", "justificativa")
     velha = estudo_dispensado.vista(ler(quem["central"], compra))
-    fica_com(quem["saude"], compra, antigas["sem"], sozinho=False)
+    fica_com(quem["saude"], compra, antigas["sem"])
     assert onde(quem["saude"], compra) == ("estudo-tecnico", "escrever") and estudo_dispensado.chave(ler(quem["saude"], compra)) == ""
     assert ler(quem["saude"], compra)["modelo"]["chave_compra"] == antigas["sem"] and responde(quem, compra, visto=velha)["feito"] is False
 
@@ -124,7 +137,7 @@ def test_depois_da_resposta_a_troca_do_modelo_vale_so_para_o_documento(quem, ant
     fica_com(quem["saude"], compra, antigas["com"])
     confirma_o_motivo(quem["saude"], compra)
     responde(quem, compra)
-    fica_com(quem["saude"], compra, antigas["sem"], sozinho=False, tipo="termo_de_referencia")
+    fica_com(quem["saude"], compra, antigas["sem"], tipo="termo_de_referencia")
     lida = ler(quem["saude"], compra)
     assert onde(quem["saude"], compra) == ("pesquisa-de-precos", "conferir") and lida["modelo"]["chave_compra"] == estudo_dispensado.chave(lida) == antigas["com"]
 
@@ -142,9 +155,12 @@ def test_a_tela_mostra_o_estudo_e_a_conta_a_quem_aprova(quem, site, antigas, com
     confirma_o_motivo(quem["saude"], compra)
     assert "A compra está com o setor de compras." in site.pagina("saude", "/compra", f"processo={compra}")
     da_compra = site.pagina("central", "/compra", f"processo={compra}")
-    assert "O estudo de uma compra anterior serve para esta?" in da_compra and "Ver o estudo e responder" in da_compra and 'value="aprovou"' not in da_compra          # a resposta se dá com o estudo e a conta à vista
+    assert "O estudo de uma compra anterior serve para esta?" in da_compra and "Quem decide se ele atende por inteiro a este pedido é você" in da_compra
+    # a resposta é um clique só, com o caminho do estudo e a quantidade antiga ao lado da nova à vista
+    for dito in ("A conta da quantidade", "2 unidades de cadeira de rodas", "Foram estimadas 40 cadeiras", f'https://pncp.gov.br/app/editais/{antigas["com"][:14]}/2026/1', "Confirmar que serve e aprovar", 'value="aprovou"'):
+        assert dito in da_compra, dito
     do_estudo = site.pagina("central", "/documento", f"processo={compra}&tipo=estudo_tecnico")
-    for dito in ("A conta da quantidade", "2 unidades de cadeira de rodas", "Foram estimadas 40 cadeiras", "O estudo começa na página 1 do arquivo", f'https://pncp.gov.br/app/editais/{antigas["com"][:14]}/2026/1', "Confirmar que serve e aprovar"):
+    for dito in ("A conta da quantidade", "2 unidades de cadeira de rodas", "Foram estimadas 40 cadeiras", "O estudo começa na página 1 do arquivo", f'https://pncp.gov.br/app/editais/{antigas["com"][:14]}/2026/1', "Confirmar que serve e aprovar", "Quem decide se ele atende por inteiro a este pedido é você"):
         assert dito in do_estudo, dito
     assert "Confirmar que serve e aprovar" not in site.pagina("saude", "/documento", f"processo={compra}&tipo=estudo_tecnico")
     r = site.abre("central", "/documento", campos={"processo": str(compra), "tipo": "estudo_tecnico", "acao": "aprovou", "por": "compras", "etapa": "estudo-tecnico", "visto": estudo_dispensado.vista(ler(quem["central"], compra))})

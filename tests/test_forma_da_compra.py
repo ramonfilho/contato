@@ -1,4 +1,4 @@
-"""A forma da compra (contato/forma_da_compra.py): o sistema sugere pelo valor, o servidor muda em qualquer etapa, e a compra segue pelas etapas que a forma pede (migração 0076)."""
+"""A forma da compra (contato/forma_da_compra.py): o sistema sugere pelo valor, o servidor muda em qualquer etapa, e a compra segue pelas etapas que a forma pede (migração 0075)."""
 import html
 from decimal import Decimal
 
@@ -73,14 +73,16 @@ def responde(quem, compra, acao="aprovou", pessoa="central", por="compras", **ma
 
 
 def sem_estudo(quem, forma="dispensa_por_valor", motivo=None, porque=True):  # noqa: F811
-    """Uma compra direta com a justificativa aprovada, na etapa dos preços."""
+    """Uma compra direta sem estudo, na etapa dos preços."""
     compra = abrir(quem["saude"], forma=None)
     mudar(quem["saude"], compra, forma, motivo)
     confirma_o_motivo(quem["saude"], compra)
     escolher(quem["saude"], compra)
     if onde(quem["saude"], compra)[1] == "justificar":
         assert certo("compra.justificar", usuario_id=quem["saude"], processo_id=compra, porque=PORQUE)["feito"] is True
-    assert responde(quem, compra)["feito"] is True
+    if forma != "emergencia":          # na emergência não há o que aprovar, e ela já está nos preços
+        assert responde(quem, compra)["feito"] is True
+    assert onde(quem["saude"], compra) == ("pesquisa-de-precos", "conferir")
     return compra
 
 
@@ -125,6 +127,11 @@ def test_obra_engenharia_e_conserto_de_veiculo_usam_o_inciso_i_e_o_resto_o_ii():
              servico(20303, "MANUTENCAO MAQUINA LAVAR - VEICULO AUTOMOTIVO", conserta), servico(4022, "LOCACAO DE VEICULOS - PESADOS", "SERVIÇOS DE LEASING"), servico(24000, "MANUTENCAO DE IMPRESSORA", conserta),
              solto("limpeza com mão de obra dedicada", "servico"), solto("cadeira de rodas"), solto("tinta para a reforma da escola"), solto("peça para manutenção de veículo", "material")]
     assert [i for i in do_i if not forma_da_compra.do_inciso_i([i])] == [] and [i for i in do_ii if forma_da_compra.do_inciso_i([i])] == []
+    do_i += [solto(t) for t in ("Manutenção preventiva e corretiva da frota de veículos", "Contratação de empresa especializada em manutenção de veículos, com peças", "Troca de óleo dos caminhões", "Funilaria e pintura de viaturas",
+                                "Contratação de empresa de engenharia para reforma da escola municipal")]
+    do_ii += [solto(t) for t in ("Peças para manutenção dos veículos da frota", "Óleo lubrificante para a manutenção dos veículos", "Filtro para troca de óleo de caminhão", "Tinta automotiva para pintura de viaturas",
+                                 "Ferramentas para conserto de carros", "Kit de reparo para ônibus", "Curso de manutenção de motocicletas", "Contratação de empresa de engenharia para fornecer cadeiras", "Construção de casas de passarinho")]
+    assert [i["texto"] for i in do_i if not forma_da_compra.do_inciso_i([i])] == [] and [i["texto"] for i in do_ii if forma_da_compra.do_inciso_i([i])] == []
     assert forma_da_compra.do_inciso_i(do_i) and not forma_da_compra.do_inciso_i([*do_i, do_ii[0]]) and not forma_da_compra.do_inciso_i([])
 
 
@@ -209,7 +216,7 @@ def test_quem_foi_nomeado_para_o_estudo_e_quem_aprova_a_justificativa(quem):  # 
     nomear(quem["central"], quem["saude"], "estudo_tecnico")
     compra = abrir(quem["saude"], forma=None)
     confirma_o_motivo(quem["saude"], compra)
-    mudar(quem["saude"], compra, "emergencia", "O telhado caiu.")
+    mudar(quem["saude"], compra, "fornecedor_unico", MOTIVO)
     escolher(quem["saude"], compra)
     assert ponto(quem["saude"], compra)["vez"] == "aprovador" and "nomeado" in responde(quem, compra)["recusado"]
     assert responde(quem, compra, pessoa="saude", por="aprovador")["feito"] is True
@@ -221,7 +228,7 @@ def test_a_justificativa_que_mudou_depois_de_a_pagina_abrir_nao_e_aprovada(quem)
     mudar(quem["saude"], compra, "fornecedor_unico", MOTIVO)
     escolher(quem["saude"], compra)
     velha = estudo_dispensado.vista(ler(quem["central"], compra))
-    mudar(quem["saude"], compra, "emergencia", "O telhado caiu.")
+    mudar(quem["saude"], compra, "fornecedor_unico", "Só o fabricante tem a peça.")
     for visto in (velha, None):
         assert responde(quem, compra, visto=visto)["feito"] is False if visto else andar(quem["central"], compra, "estudo-tecnico", "aprovou", "compras")["feito"] is False
     assert onde(quem["central"], compra) == ("estudo-tecnico", "justificativa") and responde(quem, compra)["feito"] is True
@@ -405,9 +412,9 @@ def test_a_dispensa_vira_outra_compra_direta_e_a_justificativa_nova_e_aprovada_a
     compra = sem_estudo(quem)
     dispensa_ate(quem, compra, parada)
     antes = ler(quem["saude"], compra)
-    mudar(quem[pessoa], compra, "emergencia", "O telhado caiu.")
+    mudar(quem[pessoa], compra, "fornecedor_unico", MOTIVO)
     lida = ler(quem["saude"], compra)
-    assert onde(quem["saude"], compra) == ("estudo-tecnico", "justificativa") and "O telhado caiu" in estudo_dispensado.justificativa(lida)
+    assert onde(quem["saude"], compra) == ("estudo-tecnico", "justificativa") and MOTIVO.rstrip(".") in estudo_dispensado.justificativa(lida)
     assert lida["precos"] == antes["precos"] and {t: d["id"] for t, d in lida["documentos"].items()} == {t: d["id"] for t, d in antes["documentos"].items()}
     assert responde(quem, compra)["feito"] is True
     assert onde(quem["saude"], compra)[0] == ("pesquisa-de-precos" if parada == "pesquisa-de-precos" else "termo-de-referencia")
@@ -588,7 +595,7 @@ def test_a_justificativa_sai_em_pdf_no_lugar_do_estudo_depois_de_aprovada(quem):
     pendente = abrir(quem["saude"], forma=None)
     escolher(quem["saude"], pendente)
     escrever(quem["saude"], pendente, "estudo_tecnico")
-    mudar(quem["saude"], pendente, "emergencia", "O telhado caiu.")
+    mudar(quem["saude"], pendente, "fornecedor_unico", MOTIVO)
     assert "estudo_tecnico" not in baixar_documentos.prontos(ler(quem["saude"], pendente))          # nem a justificativa sem resposta, nem o estudo que ficou guardado
     lida = ler(quem["saude"], sem_estudo(quem))
     assert documento_em_pdf.nome_no_papel(lida, "estudo_tecnico") == documento_em_pdf.JUSTIFICATIVA and not documento_em_pdf.e_rascunho(lida, "estudo_tecnico") and "estudo_tecnico" in baixar_documentos.prontos(lida)
@@ -833,3 +840,101 @@ def test_o_parecer_com_correcoes_nao_vale_quando_a_forma_muda_com_a_compra_ja_no
         cola(quem, compra)
     andar(quem["central"], compra, "edital", "enviou", "compras")
     assert onde(quem["central"], compra) == ("aprovacoes", vem)
+
+
+# ---- a emergência: o estudo é dispensável, e o decreto não pede aprovação (832/2023, artigo 4º, § 1º, I, e § 2º, IV)
+
+def test_a_emergencia_vai_direto_aos_precos_sem_ninguem_aprovar_e_o_motivo_vai_na_requisicao(quem, site):  # noqa: F811
+    compra = abrir(quem["saude"], forma=None)
+    confirma_o_motivo(quem["saude"], compra)
+    mudar(quem["saude"], compra, "emergencia", "A chuva derrubou o telhado.")
+    escolher(quem["saude"], compra)
+    lida = ler(quem["saude"], compra)
+    assert onde(quem["saude"], compra) == ("pesquisa-de-precos", "conferir") and lida["andamentos"] == [] and etapas_da_compra.estado_do_documento(lida, "estudo_tecnico") == "dispensavel"
+    pagina = site.pagina("saude", "/compra", f"processo={compra}")
+    assert "Dispensado na emergência" in pagina and "ninguém precisa aprovar isso" in pagina and "Justificativa aprovada" not in pagina
+    assert "A chuva derrubou o telhado" in site.pagina("saude", "/documento", f"processo={compra}&tipo=estudo_tecnico")
+    dispensa_ate(quem, compra, "requisicao")
+    motivo = documento(quem["saude"], compra)[1]["motivo"]["texto"]
+    assert "artigo 4º, § 2º, IV" in motivo and "A chuva derrubou o telhado" in motivo and "justificativa foi aprovada" not in motivo and "FALTA" not in motivo
+    from contato import baixar_documentos, documento_em_pdf
+    lida = ler(quem["saude"], compra)
+    assert "estudo_tecnico" in baixar_documentos.prontos(lida) and documento_em_pdf.justificativa(lida).startswith(b"%PDF") and "prova" not in str(documento_em_pdf.assinam(lida, "estudo_tecnico"))
+
+
+@pytest.mark.parametrize("parada", ["estudo-tecnico", "pesquisa-de-precos", "termo-de-referencia", "requisicao", "edital"])
+def test_a_dispensa_vira_emergencia_e_volta_e_so_a_dispensa_pede_aprovacao(quem, parada):  # noqa: F811
+    if parada == "estudo-tecnico":
+        compra = abrir(quem["saude"], forma=None)
+        mudar(quem["saude"], compra, "dispensa_por_valor")
+        confirma_o_motivo(quem["saude"], compra)
+        escolher(quem["saude"], compra)
+    else:
+        compra = sem_estudo(quem)
+        dispensa_ate(quem, compra, parada)
+    mudar(quem["saude"], compra, "emergencia", "O telhado caiu.")
+    na_emergencia = onde(quem["saude"], compra)[0]
+    assert na_emergencia == ("pesquisa-de-precos" if parada in ("estudo-tecnico", "pesquisa-de-precos") else "termo-de-referencia")
+    assert "O telhado caiu" in estudo_dispensado.justificativa(ler(quem["saude"], compra))
+    mudar(quem["saude"], compra, "fornecedor_unico", MOTIVO)
+    assert onde(quem["saude"], compra)[0] == "estudo-tecnico"
+    if onde(quem["saude"], compra)[1] == "justificar":
+        certo("compra.justificar", usuario_id=quem["saude"], processo_id=compra, porque=PORQUE)
+    assert "O telhado caiu" not in estudo_dispensado.justificativa(ler(quem["saude"], compra)) and responde(quem, compra)["feito"] is True
+
+
+def test_a_emergencia_que_vira_licitacao_passa_pelo_estudo(quem):  # noqa: F811
+    compra = sem_estudo(quem, "emergencia", "O telhado caiu.")
+    mudar(quem["saude"], compra, "licitacao")
+    assert onde(quem["saude"], compra) == ("estudo-tecnico", "escrever")
+
+
+def test_a_requisicao_corrigida_a_mao_nao_fica_com_o_texto_da_emergencia_quando_a_forma_muda(quem):  # noqa: F811
+    compra = sem_estudo(quem, "emergencia", "O telhado caiu.")
+    dispensa_ate(quem, compra, "requisicao")
+    p = documento(quem["saude"], compra)[1]["motivo"]
+    certo("documento.corrigir_parte", usuario_id=quem["saude"], processo_id=compra, tipo="requisicao", ordem=p["ordem"], sobre=p["id"], texto=p["texto"] + "\n\nA frase da pessoa.")
+    mudar(quem["saude"], compra, "fornecedor_unico", MOTIVO)
+    responde(quem, compra)
+    anda_ate(quem, compra, "requisicao")
+    texto = documento(quem["saude"], compra)[1]["motivo"]["texto"]
+    assert "A frase da pessoa." in texto and "O telhado caiu" not in texto and "§ 2º, IV" not in texto and MOTIVO.rstrip(".") in texto
+
+
+# ---- o papel do fim da compra sem licitação é colado pela pessoa, e o agente redator não mexe nele
+
+@pytest.mark.parametrize(("forma", "motivo"), [("dispensa_por_valor", None), ("fornecedor_unico", MOTIVO), ("emergencia", "O telhado caiu."), ("compra_por_ata", ATA)])
+def test_o_texto_colado_nao_vira_edital_de_pregao(quem, site, forma, motivo):  # noqa: F811
+    if forma == "compra_por_ata":
+        compra = abrir(quem["saude"], forma=None)
+        mudar(quem["saude"], compra, forma, motivo)
+        ate(quem["saude"], quem["central"], compra, "edital")
+    else:
+        compra = sem_estudo(quem, forma, motivo)
+        dispensa_ate(quem, compra, "edital")
+    cola(quem, compra)
+    for tipo in ("edital", "minuta_do_contrato"):
+        antes = certo("documento.ler", usuario_id=quem["central"], processo_id=compra, tipo=tipo)
+        p = antes["partes"][0]
+        pagina = site.pagina("central", "/documento", f"processo={compra}&tipo={tipo}")
+        assert "Corrigir" in pagina and "Escrever de novo" not in pagina and "Escrever tudo de novo" not in pagina and "mandar escrever a parte de novo" not in pagina
+        comum = {"usuario_id": quem["central"], "processo_id": compra, "tipo": tipo, "sobre": p["id"]}
+        assert "o sistema ainda nao escreve" in chamar("documento.escrever_parte_de_novo", ordem=p["ordem"], **comum)["resultado"]["recusado"]
+        assert "o sistema ainda nao escreve" in chamar("documento.comecar", de_novo=True, **comum)["resultado"]["recusado"]
+        depois = certo("documento.ler", usuario_id=quem["central"], processo_id=compra, tipo=tipo)
+        assert depois["partes"] == antes["partes"] and depois["documento"]["id"] == antes["documento"]["id"] and depois["documento"]["estado"] == "pronto"
+
+
+def test_a_licitacao_continua_com_os_dois_botoes(quem, site):  # noqa: F811
+    compra = abrir(quem["saude"])
+    ate(quem["saude"], quem["central"], compra, "edital")
+    escrever(quem["central"], compra, "edital")
+    pagina = site.pagina("central", "/documento", f"processo={compra}&tipo=edital")
+    assert "Escrever de novo" in pagina and "Escrever tudo de novo" in pagina
+
+
+def test_a_dotacao_da_compra_sem_licitacao_nao_fala_em_edital(quem):  # noqa: F811
+    compra = sem_estudo(quem)
+    dispensa_ate(quem, compra, "requisicao")
+    textos = " ".join(p["texto"] or "" for p in documento(quem["saude"], compra)[1].values())
+    assert "confirma a dotação antes de a compra seguir" in textos and "edital" not in textos

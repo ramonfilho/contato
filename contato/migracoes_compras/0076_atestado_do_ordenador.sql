@@ -1,4 +1,4 @@
--- Migração 0077 do banco do piloto de compras (31/12/2026): a conferência das correções e o atestado do ordenador de despesas, depois do parecer do jurídico com ressalvas.
+-- Migração 0076 do banco do piloto de compras (31/12/2026): a conferência das correções e o atestado do ordenador de despesas, depois do parecer do jurídico com ressalvas.
 -- Para que serve: o Decreto 730/2018 (artigos 3º, § 2º, 4º e 6º) dispensa o segundo parecer quando o ordenador de despesas atesta que as recomendações foram seguidas. Antes disso, a Gerência de
 -- Análise de Ressalvas, do setor de compras, confere se as correções atendem a elas (Decreto 1.519/2025, artigo 23, IV e V). As duas são respostas separadas da autorização de abrir a disputa.
 -- Quem grava e lê: contato/compra_em_andamento.py e contato/liberacoes_da_compra.py. No teste quem registra o atestado é o setor de compras, como nas três liberações da 0063.
