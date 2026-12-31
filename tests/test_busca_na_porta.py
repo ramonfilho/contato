@@ -95,7 +95,9 @@ def test_so_uma_das_duas_respostas_guardada_paga_so_a_outra(busca, monkeypatch):
     assert chaves(primeira) == chaves(segunda) == [A, B, D]
 
 
-def test_a_lista_em_partes_e_o_resto_dela_tambem_nao_pagam_de_novo(busca):
+def test_a_lista_em_partes_e_o_resto_dela_tambem_nao_pagam_de_novo(busca, monkeypatch):
+    das_iguais = juiz.iguais_de_contagem          # chega depois das relações: com uma compra na tela, a página não espera a relação que falta
+    monkeypatch.setattr(juiz, "iguais_de_contagem", lambda *a, **k: time.sleep(0.5) or das_iguais(*a, **k))
     for vez in range(2):
         parte = busca.tres(em_partes=True)
         resto = busca.tres(na_tela=chaves(parte)) if parte["falta_completar"] else parte
