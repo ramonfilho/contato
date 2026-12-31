@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import threading
 import time
 from decimal import Decimal
 from pathlib import Path
@@ -19,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from contato import complemento_do_pedido, db, regras_do_edital, tela_da_compra, tela_do_piloto
+from contato import db, orcamento_da_prefeitura, regras_do_edital, tela_da_compra
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
 from tests import medidas_de_mentira
@@ -191,23 +190,26 @@ def _abre_a_compra(p, central, site, servico=False):
 
 @pytest.mark.parametrize("largura", [390, 1280])
 def test_a_verba_escrita_no_texto_leva_ao_campo_e_todos_os_documentos_mudam(navegador, site, largura):  # noqa: F811
-    """Quem escreve o código na requisição cai no campo da verba com ele já marcado. Um clique guarda, e a requisição inteira diz a nova."""
-    con = site.con()
+    """Quem escreve o código no documento cai no campo da verba com ele já marcado. Um clique guarda, e o documento inteiro diz a nova."""
+    con, faz = site.con(), lambda op, **dados: site.chamar(op, dados)          # noqa: E731
     orcamento_da_prefeitura.carregar(con)
     velha, nova = [orcamento_da_prefeitura.codigo(dict(l)) + "." + l["fonte"] for l in con.execute("SELECT * FROM dotacao_do_orcamento WHERE unidade = '1131' AND natureza = '33903000' ORDER BY ordem LIMIT 2").fetchall()]
-    saude = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
-    central = con.execute("SELECT id FROM usuario WHERE papel = 'central' ORDER BY id LIMIT 1").fetchone()["id"]
-    compra = abrir(saude)
-    with acesso_do_piloto.acao_do_usuario(con, saude) as a:
-        complemento_do_pedido._gravar(a, saude, compra, "dotacao", None, {"codigo": velha}, [], "Escrito por quem fez o pedido.", confirmado=True)
-    ate_a_requisicao({"saude": saude, "central": central}, termo="A vigência é de 12 meses.", compra=compra)
+    da_pessoa = {"usuario_id": con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]}
+    compra = faz("pedido.abrir", **da_pessoa, secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])["id"]
+    assert faz("complemento.trocar_verba", **da_pessoa, processo_id=compra, dotacao={"codigos": [velha]})["feito"]
+    faz("compras_para_escolher.escolher", **da_pessoa, processo_id=compra, tipo="estudo_tecnico", origem="sem_modelo", mostradas=[], texto_buscado="cadeira de rodas")
+    escrito = faz("documento.comecar", **da_pessoa, processo_id=compra, tipo="estudo_tecnico")["documento_id"]
+    faz("documento.partes", **da_pessoa, documento_id=escrito, redator="Redator de teste", partes=[{"ordem": n, "chave": f"p{n}", "titulo": t} for n, t in ((1, "A despesa"), (2, "O orçamento"))])
+    for n in (1, 2):
+        faz("documento.gravar_parte", **da_pessoa, documento_id=escrito, ordem=n, estado="pronta", texto=f"A despesa corre pela dotação {velha}, do orçamento do município.")
+    faz("documento.terminar", **da_pessoa, documento_id=escrito)
     defeitos = []
     p = Pessoa(navegador, site, "saude", largura, defeitos)
-    p.pg.goto(f"{site.raiz}/documento?processo={compra}&tipo=requisicao&corrigir=4")
-    caixa = p.pg.locator("#texto-4")
+    p.pg.goto(f"{site.raiz}/documento?processo={compra}&tipo=estudo_tecnico&corrigir=1")
+    caixa = p.pg.locator("#texto-1")
     assert velha in caixa.input_value()
     caixa.fill(caixa.input_value().replace(velha, nova))
-    p.pg.locator("#corrigir-4").get_by_role("button", name="Salvar").click()
+    p.pg.locator("#corrigir-1").get_by_role("button", name="Salvar").click()
     p.pg.wait_for_url(re.compile("so=verba"))
     p.pg.get_by_text("Seu texto foi gravado.").first.wait_for()
     assert p.pg.locator(f'[data-lista-das-verbas] [data-verba="{nova}"]').is_visible()
@@ -215,8 +217,8 @@ def test_a_verba_escrita_no_texto_leva_ao_campo_e_todos_os_documentos_mudam(nave
     p.clica("Guardar a verba", vai=r"/documento\?processo=")
     p.pg.get_by_text("Verba guardada. Todos os documentos já saem com ela.").first.wait_for()
     texto = p.pg.inner_text("article.texto")
-    assert texto.count(nova) >= 2 and velha not in texto
-    p.confere("a requisição com a verba nova")
+    assert texto.count(nova) == 2 and velha not in texto
+    p.confere("o documento com a verba nova")
     assert [d for d in defeitos if not re.search(r": TH\b|: THEAD\b", d)] == []
 
 

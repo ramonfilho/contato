@@ -6,8 +6,8 @@ Entrada: um texto. O que acontece: `achar` separa os pedaços do código (unidad
 16 vira 0016, e a natureza 339030 vira 33903000. `iguais` compara os pedaços. O código sem a unidade é o mesmo do que a tem, porque na lei do orçamento cada ação é de uma unidade só. `mesma` aceita também o
 que só um dos dois diz, como o subelemento.
 O número que sobra fora do código lido não é ignorado: `tem_sobra`, `juntos`, `perto` e `parece` o acham, e quem grava recusa e diz o que escrever.
-Saída: os códigos com os pedaços, e `escrito`, que é a forma única em que o sistema os grava: 1131.10.301.0016.2110.33903000.01500000. Quem usa: contato/dotacao_da_compra.py,
-contato/complemento_do_pedido.py, contato/requisicao_da_compra.py, contato/previsao_de_recursos.py, contato/leitura_do_termo.py e contato/ficha_guardada.py. Como se prova: tests/test_dotacao_da_compra.py.
+Saída: os códigos com os pedaços, e `escrito`, que é a forma única em que o sistema os grava: 1131.10.301.0016.2110.33903000.01500000. Quem usa: contato/verba_da_compra.py,
+contato/dotacao_da_compra.py, contato/complemento_do_pedido.py, contato/previsao_de_recursos.py e contato/leitura_do_termo.py. Como se prova: tests/test_dotacao_da_compra.py.
 """
 from __future__ import annotations
 

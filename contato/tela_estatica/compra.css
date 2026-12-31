@@ -270,8 +270,9 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .filtros.completar .verbas li{display:flex;gap:12px;align-items:center;justify-content:space-between;margin:0;padding:8px 12px;border:1px solid var(--bring-soft);border-radius:8px;overflow-wrap:anywhere}
 .filtros.completar .verbas li.dita{border:0;padding:4px 0}
 .filtros.completar .verbas li>span{min-width:0}
-.filtros.completar .verbas .codigo{white-space:normal}
-.filtros.completar .verbas .br-button{flex:none;min-height:44px}
+.filtros.completar .verbas .codigo{white-space:normal;font-size:12.5px}
+.filtros.completar .verbas .br-button{flex:none;min-height:44px;padding:0 10px}
+@media(max-width:760px){.filtros.completar .codigo{white-space:normal}}
 .troca-a-verba{white-space:nowrap}
 .filtros.completar table{width:100%;max-width:420px;border-collapse:collapse;table-layout:fixed}
 .filtros.completar th{text-align:left;font-size:14.5px;padding:4px 8px 4px 0}

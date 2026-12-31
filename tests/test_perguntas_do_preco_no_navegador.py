@@ -3,6 +3,7 @@
 Roda no motor do Safari e no do Chrome, no celular e no computador, com o HTML, o CSS e o JavaScript da página. O modelo que ordena as opções da verba também responde depois, e não mexe no botão."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
