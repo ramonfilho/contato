@@ -76,6 +76,11 @@ NAO_LIDAS = {
     "só a ação": "ação 2111 da unidade 1131",
     "o programa sem os zeros e sem a unidade": "10.301.16.2111",
 }
+# o que vem logo depois do código. A palavra do prazo ou o % apagava o código inteiro antes da leitura, e o papel saía com duas verbas (quarta conferência de 31/12/2026)
+DEPOIS = ["ano corrente", "mês de março", "Mês de referência: março", "dia útil", "dias", "Dias de entrega: segunda a sexta", "horas de atendimento", "Horas de entrega: manhã", "%", "% do total", "por cento",
+          "ano 2027", "exercício de 2027", "12 meses", "12 (doze) meses", "24\nmeses", "30 dias", "1 ano", "1.000 horas", "2000 horas", "10% do total", "5 de março", "15/03/2027", "R$ 10.000,00"]
+SEPARA = [" ", ", ", ". ", "; ", " - ", " (", "\n", ".\n", "\n\n"]
+NO_PAPEL = [", ano corrente", " mês de março", "\nMês de referência: março", "\n\nDias de entrega: segunda a sexta", " horas", " %"]
 SEM_DINHEIRO = {"motivo": "A dotação não tem saldo.", "numero": "12/2026"}
 
 
@@ -323,6 +328,64 @@ def test_toda_escrita_vira_os_mesmos_pedacos_e_a_mesma_forma(nome):
     assert not codigo_da_dotacao.iguais(velha, nova) and not codigo_da_dotacao.mesma(velha, forma.format(2111))
     assert codigo_da_dotacao.na_forma_unica(lida.escrito) == lida.escrito, "a forma única se lê e volta igual"
     assert len(codigo_da_dotacao.codigos(f"Dotação: {velha}.\nDotação: {forma.format(2110)}.")) == 1 and len(codigo_da_dotacao.codigos(f"Dotação: {velha}.\nDotação: {forma.format(2111)}.")) == 2
+
+
+@pytest.mark.parametrize("nome", TODAS)
+def test_o_que_vem_depois_do_codigo_nunca_come_um_pedaco_dele(nome):
+    """Cada escrita com cada palavra e cada número de prazo, valor ou dia logo depois: ou o código novo é lido inteiro, ou a correção é recusada. Calada, nunca."""
+    escrita, forma = (x.format(2111) for x in TODAS[nome])
+    antes, recusadas = f"A despesa corre pela dotação {VELHA}.", 0
+    for palavra in DEPOIS:
+        for separa in SEPARA:
+            depois = f"A despesa corre pela dotação {escrita}{separa}{palavra}."
+            try:
+                novo = dotacao_da_compra._codigo_novo(VELHA, antes, depois)
+                dotacao_da_compra._conferir_o_que_sobra(VELHA, antes, depois, novo)
+            except dotacao_da_compra.DotacaoInvalida:
+                recusadas += 1
+                continue
+            assert novo and novo in (forma, forma.removeprefix("1131.")), depois
+    assert recusadas == 0
+
+
+@pytest.mark.parametrize("texto,lido", [
+    ("1131 10 301 0016 2111 dias de entrega", "1131.10.301.0016.2111"), ("1131.10.301.0016.2111 - Fonte 1500 dias úteis", "1131.10.301.0016.2111 - Fonte 1500"), ("1131.10.301.0016.2111 3 3 90 30 dias", "1131.10.301.0016.2111.33903000"),
+    ("1131.10.301.0016.2111.3.3.90.30 de março", "1131.10.301.0016.2111.33903000"), ("1131.10.301.0016.2111.339030-25\nDias úteis", "1131.10.301.0016.2111.33903025"), ("1131.10.301.0016.2111.33903000.1500 horas", "1131.10.301.0016.2111.33903000.1500"),
+    ("1131.10.301.0016.2111.33903000 - 1500 horas de serviço", "1131.10.301.0016.2111.33903000"), ("R$ 1131.10.301.0016.2111.33903000", "1131.10.301.0016.2111.33903000"), ("1131.10.301.0016.2111.339030 - 12 meses", "1131.10.301.0016.2111.33903000"), ("1131.10.301.0016.2111.339030 - 12\nmeses", "1131.10.301.0016.2111.33903000")])
+def test_o_prazo_e_o_valor_nao_se_confundem_com_um_pedaco(texto, lido):
+    assert codigo_da_dotacao.codigos(texto) == [lido]
+
+
+@pytest.mark.parametrize("depois", ["Dotação: item 1131.10.301.2111.33903000.", f"Dotação: {NOVA} 1500 ano corrente."])
+def test_o_numero_que_pode_ser_da_dotacao_e_recusado(depois):
+    antes = f"Dotação: {VELHA}."
+    with pytest.raises(dotacao_da_compra.DotacaoInvalida, match="não reconheceu"):
+        dotacao_da_compra._conferir_o_que_sobra(VELHA, antes, depois, dotacao_da_compra._codigo_novo(VELHA, antes, depois))
+
+
+@pytest.mark.parametrize("chave", ["dinheiro", "previsao"])
+@pytest.mark.parametrize("extra", NO_PAPEL)
+def test_a_palavra_do_prazo_depois_do_codigo_troca_nos_dois_lugares(quem, compra, extra, chave):  # noqa: F811
+    corrige(quem["saude"], compra, chave, VELHA, NOVA + extra)
+    papel = no_papel(quem["saude"], compra)
+    assert "2110" not in papel and papel.count(NOVA) == 2
+    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["pedido"]["dotacao"]["codigo"] == NOVA
+
+
+@pytest.mark.parametrize("extra", NO_PAPEL)
+def test_a_palavra_do_prazo_depois_do_codigo_velho_nao_o_deixa_para_tras(quem, compra, extra):  # noqa: F811
+    corrige(quem["saude"], compra, "previsao", VELHA, VELHA + extra)
+    corrige(quem["saude"], compra, "dinheiro", VELHA, NOVA)
+    papel = no_papel(quem["saude"], compra)
+    assert "2110" not in papel and papel.count(NOVA) == 2
+
+
+@pytest.mark.parametrize("extra", NO_PAPEL)
+def test_a_palavra_do_prazo_na_minuta_depois_do_sim_volta_a_requisicao(quem, compra, extra):  # noqa: F811
+    """A minuta dizia a nova, o edital a velha, e a compra seguia ao parecer com o sim dado à velha."""
+    no_edital(quem, compra)
+    corrige(quem["central"], compra, "clausulas", VELHA, NOVA + extra, "minuta_do_contrato")
+    confere_a_volta(quem, compra)
 
 
 def test_as_escritas_dizem_a_mesma_dotacao_entre_si():

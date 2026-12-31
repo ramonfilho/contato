@@ -30,7 +30,7 @@ _MEDIDA = r"(?!\w|[^\S\n]?(?:v|w|a|va|kva|kw|volts?|watts?|amperes?)\b)"
 _FONTE = (rf"(?:{_J}(?:fontes?|recursos?|fr|dr|f)(?![^\W\d_])(?:\s+de\s+recursos?)?{_S}(?P<f>\d[^\S\n]\d{{3}}(?!\d)|\d[\d.]*\d){_MEDIDA}"          # - Fonte 1500
           rf"|{_S}(?P<g>\d[12]\d{{6}})(?![\d]|[.,/]\d)"          # 01600000, em qualquer coluna
           r"%s)")
-_FONTE_CURTA = (r"|[^\S\n]{0,3}[.\-–—/|][^\S\n]{0,3}(?P<h>\d{3,10}(?:\.\d{3,4})*)(?![\d]|[.,/]\d)"          # .1500
+_FONTE_CURTA = (r"|(?:[.\-–—/|]|[^\S\n]{0,3}[.\-–—/|][^\S\n]{0,3}(?!\d{3,5}[^\S\n]*(?:%|dias|meses|anos|horas)))(?P<h>\d{3,10}(?:\.\d{3,4})*)(?![\d]|[.,/]\d)"          # .1500
                 r"|[^\S\n](?P<i>\d{4}(?:\d{4})?)(?=[^\S\n]*(?:[.,;)\n]\D|[.,;)]?$))")          # 33903000 1500, no fim da frase
 _RESTO = rf"(?:{_COM_NATUREZA}{_FONTE % _FONTE_CURTA}?|{(_FONTE % '').replace('<f>', '<f2>').replace('<g>', '<g2>')})?"          # sem a natureza, 2110 / 2111 são duas ações, e não uma fonte
 _FIM = r"(?!\d|\.\d)"
@@ -46,13 +46,24 @@ COMECO = re.compile(rf"{_ANTES}(?P<u>1[01]\d\d|12\d\d|13\d\d)\.(?P<fu>\d{{2}})\.
 DE_FORA = re.compile(r"\b\d{1,4}(?:\.\d{1,8}){5,}(?:\s*[-–/]\s*(?:fonte\s*:?\s*)?\d[\d.]*\d)*", re.IGNORECASE)
 ESCREVA = ("Escreva a dotação só com números e pontos, por exemplo 1131.10.301.0016.2110.33903000.01500000: unidade, função, subfunção, programa, ação, natureza da despesa e fonte. "
            "Tire as palavras e os outros números do meio")
-# o número que não é da dotação, na mesma frase dela: o dia, o valor, o prazo e o ano, e depois o número da lei ou do processo e a quantidade
+# o número que não é da dotação, na mesma frase dela: o dia, o valor, o prazo e o ano, e depois o número da lei ou do processo e a quantidade. Cada um tem a forma dele, e nenhum pode comer um pedaço do
+# código: a palavra ano, mês, dias ou horas logo depois do código apagava o código inteiro, e o papel saía com duas verbas (quarta conferência, 31/12/2026)
+_NAO_E_NATUREZA = (r"(?<!\d{6}-)(?<!\.\d\d-)(?<!\D(?:3[1-3]|4[4-6])\d\d[ .,/\-])(?<!\D(?:3[1-3]|4[4-6])[ .,/\-]\d\d[ .,/\-])"
+                   r"(?<!\D[34][ .,/\-]\d[ .,/\-]\d\d[ .,/\-])")          # o 30 de 3 3 90 30, e o 25 de 339030-25
+_MUITOS = r"(?:dias|meses|anos|horas|dia\(s\)|m[eê]s\(es\)|ano\(s\)|hora\(s\))(?!\w)"
+_NA_LINHA = r"(?:[^\S\n]*(?:\([^()\d\n]*\)[^\S\n]*)?|[^\S\n]*(?:\([^()\d\n]*\)[^\S\n]*)?\n[^\S\n]*(?=(?-i:[a-z])))"          # a linha só quebra no meio do prazo quando a de baixo continua a frase
+_PRAZO = (rf"(?<![\w.])(?<!\d,){_NAO_E_NATUREZA}(?:(?P<prazo>\d{{1,3}}(?:\.\d{{3}})+|\d{{1,5}})(?:[.,]\d{{1,2}})?{_NA_LINHA}(?:%|por\s+cento\b|{_MUITOS})"
+          rf"|0?[01](?:,\d+)?{_NA_LINHA}(?:dia|m[eê]s|ano|hora)\b)")          # 30 dias, 12 (doze) meses, 1.000 horas, 1 ano. "2111 ano corrente" não é prazo
 _MEDIDAS = (
-    r"(?<![\w./])\d{1,2}/\d{1,2}/\d{2,4}(?![\w/])|\b\d{1,2}º?\s+de\s+(?:janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b|\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}|R\$\s*\d[\d.,]*|\b\d[\d.,]*\s*(?:\([^()\d\n]*\)\s*)?(?:%|(?:por\s+cento|dias?|m[eê]s(?:es)?|anos?|horas?)\b)"
-    r"|\b(?:exerc[ií]cios?(?:\s+financeiros?)?|or[çc]amentos?|anos?|janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+de)?\s+20\d\d(?:\s*(?:,|e|a)\s*20\d\d)*\b")
+    r"(?<![\w./])\d{1,2}/\d{1,2}/(?:\d{2}|[12]\d{3})(?![\w/])"
+    rf"|(?<![\w.]){_NAO_E_NATUREZA}\d{{1,2}}º?\s+de\s+(?:janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b"
+    r"|\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}|R\$\s*(?:\d{1,3}(?:\.\d{3})+|\d{1,12})(?:[.,]\d{1,2})?(?!\d|[.,/-]\d)"
+    rf"|{_PRAZO}"
+    r"|\b(?:exerc[ií]cios?(?:\s+financeiros?)?|or[çc]amentos?|anos?|janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+de)?\s+20\d\d(?:\s*(?:,|e|a)\s*20\d\d)*\b(?!\.\d)")
+_DO_CODIGO = re.compile(r"(?:\d|(?<![^\W\d_])(?:a[çc][ãa]o|atividade|naturezas?|elementos?|fontes?|recursos?|fr|f))[\s.:(\-–—/|]{0,6}$", re.IGNORECASE)          # o que vem logo antes de um pedaço do código
 _DO_TEMPO_E_DO_VALOR = re.compile(_MEDIDAS, re.IGNORECASE)
 _DE_OUTRA_COISA = re.compile(
-    _MEDIDAS + r"|\b(?:lei(?:\s+complementar|\s+or[çc]ament[áa]ria(?:\s+anual)?)?|reserva|empenho|decreto|portaria|artigos?|arts?\.|cl[aá]usulas?|processo|protocolo|contrato|edital|parecer|of[ií]cio|sei|item|itens|preg[aã]o|anexo)\s+(?:[A-Z]{2,4}(?:/[A-Z]{2,4})*\s+)?(?:n[º°o.]{1,2}\s*)?\d[\d./-]*|\bPED-\d{4}-\w+"
+    _MEDIDAS + r"|\b(?:lei(?:\s+complementar|\s+or[çc]ament[áa]ria(?:\s+anual)?)?|reserva|empenho|decreto|portaria|artigos?|arts?\.|cl[aá]usulas?|processo|protocolo|contrato|edital|parecer|of[ií]cio|sei|item|itens|preg[aã]o|anexo)\s+(?:[A-Z]{2,4}(?:/[A-Z]{2,4})*\s+)?(?:n[º°o.]{1,2}\s*)?(?!1[0-3]\d\d\.\d\d\.\d{3}\.\d)\d[\d./-]*|\bPED-\d{4}-\w+"
     r"|(?<![\w.,/:-])(?<!fonte )(?<!ficha )(?<!digo )(?<!zida )(?<!zido )\d{1,3}(?=[^\S\n][a-zà-ÿ]{4,})(?![^\S\n](?:fonte|ficha|recurso|projeto|programa|natureza|elemento))", re.IGNORECASE)          # PED-2026-339015 é o número do pedido
 _NUMERO = re.compile(r"\d(?:[\d.]*\d)?")
 _NOME = (r"(?:(?:naturezas?|elementos?)(?:\s+d[ae]\s+despesa)?|nd|fontes?(?:\s+de\s+recursos?)?|fr|f|c[óo]d(?:igo)?|reduzid[ao]|ficha|projeto|atividade|a[çc][ãa]o|programa|unidade)\b[^\w\n]{0,4}"
@@ -139,10 +150,19 @@ def _com_os_pedacos(texto: str, m: re.Match[str]) -> Codigo:
     return Codigo(texto[m.start():fim], m.start(), do("u")[-4:], do("fu"), do("s"), do("p").zfill(4) if do("p") else "", do("a"), do("n").ljust(8, "0") if do("n") else "", do("f", "g", "h", "i", "f2", "g2"))
 
 
+def _apagar(padrao: re.Pattern[str], texto: str, por: str) -> str:
+    """O texto sem os números que não são da dotação, do mesmo tamanho. O número de quatro algarismos ou mais que vem encostado no código, ou depois do nome de um pedaço, não é prazo: em
+    1131 10 301 0016 2111 dias de entrega, 2111 é a ação."""
+    def troca(m: re.Match[str]) -> str:
+        do_codigo = len(re.sub(r"\D", "", m["prazo"] or "")) >= 4 and _DO_CODIGO.search(texto[max(0, m.start() - 20):m.start()])
+        return m[0] if do_codigo else por * len(m[0])
+    return padrao.sub(troca, texto)
+
+
 def achar(texto: str) -> Iterator[Codigo]:
     """Cada código do texto, na ordem. No mesmo lugar vale a leitura mais comprida, e a de Contagem antes da de fora. O dia, o valor, o prazo e o ano nunca são um pedaço."""
     texto, fim = texto or "", 0
-    limpo = _DO_TEMPO_E_DO_VALOR.sub(lambda m: "\0" * len(m[0]), texto)
+    limpo = _apagar(_DO_TEMPO_E_DO_VALOR, texto, "\0")
     lidos = [(m.start(), n == 4, -m.end(), n, m) for n, padrao in enumerate((INTEIRO, SEM_UNIDADE, CURTO, COMECO, DE_FORA)) for m in padrao.finditer(limpo)]
     for inicio, _, _, n, m in sorted(lidos, key=lambda x: x[:4]):
         if inicio >= fim:
@@ -194,7 +214,7 @@ def _sem_os_codigos(texto: str) -> str:
 
 
 def _so_o_que_pode_ser(texto: str) -> str:
-    return _DE_OUTRA_COISA.sub(lambda m: " " * len(m[0]), _sem_os_codigos(texto))
+    return _apagar(_DE_OUTRA_COISA, _sem_os_codigos(texto), " ")
 
 
 def tem_sobra(codigo: str) -> bool:
