@@ -205,7 +205,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    devolve a semelhança de cada uma e as palavras do pedido da mais rara para a mais comum. compra_de_fora.guardadas recebe chaves e devolve
    os tipos de parte seguros das compras que o banco já tem.
 21- as doze da página da compra (27/12/2026, migração 0057). compra.listar e compra.ler dizem em que ponto cada compra está e de quem é a vez. compra.andar envia, aprova ou
-   devolve com o motivo, e muda a etapa na mesma transação (contato/compra_em_andamento.py). compra.anotar guarda o responsável, o prazo e o número do SEI. As documento.*
+   devolve com o motivo, e muda a etapa na mesma transação (contato/compra_em_andamento.py). compra.anotar guarda o responsável, o prazo e o número do SEI. compra.mudar_a_forma
+   grava a forma da compra que a pessoa escolheu e a leva à etapa certa, e compra.seguir_a_sugestao passa do estudo a de valor pequeno. As documento.*
    guardam o texto de cada documento por versão e por parte, e são também a porta do programa que escreve (contato/documentos_do_processo.py diz a ordem delas).
 22- as três do fim da compra (27/12/2026, migração 0063). compra.andar aceita também liberacao, com o que veio escrito no papel da CCOAF, do jurídico ou da autoridade, e
    compra.arquivo devolve o arquivo anexado nela (contato/liberacoes_da_compra.py). documento.montar escreve a requisição por regra, sem modelo de linguagem
@@ -307,7 +308,7 @@ OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar", "respost
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("acesso.identificar_usuario", "complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.confirmar_linha", "complemento.preparar", "complemento.medidas", "complemento.responder_medidas", "complemento.rascunho")   # a entrega, os tamanhos, o plano e a dotação do pedido
-OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
+OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "compra.mudar_a_forma", "compra.seguir_a_sugestao", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
               "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.trocar_dado", "documento.desfazer_troca", "documento.devolver_o_termo", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.candidatos", "precos.soltar", "precos.guardar", "precos.pedir_de_novo", "precos.justificar_todas",
               "consultadas.pesquisa", "consultadas.um_item", "consultadas.anotar", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
 OPERACOES += ("acesso.nomes_que_ficaram", "acesso.decidir_o_que_ficou")   # o nome de conta apagada que continua nos textos: a pessoa vê os trechos e decide
@@ -857,7 +858,8 @@ CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campo
 
 CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A regra de cada uma está em compra_em_andamento.py e em documentos_do_processo.py
     "compra.listar": ({"usuario_id"}, {"pagina", "por", "filtro"}), "compra.ler": ({"usuario_id", "processo_id"}, set()),
-    "compra.andar": ({"usuario_id", "processo_id", "etapa", "acao", "por"}, {"motivo", "liberacao"}), "compra.anotar": ({"usuario_id", "processo_id", "etapa", "campos"}, set()),
+    "compra.andar": ({"usuario_id", "processo_id", "etapa", "acao", "por"}, {"motivo", "liberacao", "visto"}), "compra.anotar": ({"usuario_id", "processo_id", "etapa", "campos"}, set()),
+    "compra.mudar_a_forma": ({"usuario_id", "processo_id", "forma"}, {"motivo", "visto"}), "compra.seguir_a_sugestao": ({"usuario_id", "processo_id"}, set()),   # contato/forma_da_compra.py
     "documento.comecar": ({"usuario_id", "processo_id", "tipo"}, {"de_novo", "sobre"}), "documento.retomar": ({"usuario_id", "processo_id", "tipo"}, set()),
     "documento.partes": ({"usuario_id", "documento_id", "redator", "partes"}, set()),
     "documento.gravar_parte": ({"usuario_id", "documento_id", "ordem", "estado"}, {"texto", "quadros", "avisos", "exigencias", "vez"}),

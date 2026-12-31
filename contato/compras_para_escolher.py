@@ -389,6 +389,7 @@ def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, o
              cpf_mal_lido_com_bolinhas(sem_cpf(objeto) or "")[:400] or None, corta_sem_cpf(orgao or "", 200) or None, mostradas, sugerida, texto_buscado, db.agora_iso(), sozinho)).fetchone()
         if decide_o_estudo:
             compra_em_andamento.decidir_o_estudo(a, usuario_id, processo_id, com_o_de_antes, de_antes)
+            compra_em_andamento.seguir_a_sugestao_em(a, eu, processo_id, cadastro)
     return {"id": novo["id"], "origem": origem, "chave_compra": chave_compra}
 
 

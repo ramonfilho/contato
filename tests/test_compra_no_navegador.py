@@ -174,8 +174,17 @@ def _abre_o_pedido(p, central, servico=False):
         p.pg.get_by_label("É registro de preços", exact=False).check()
 
 
+def sem_estudo_na_base(site):  # noqa: F811
+    """A compra antiga com o estudo serviria no lugar de um estudo novo (tests/test_estudo_da_compra_repetida.py), e aqui a etapa do estudo é percorrida."""
+    site.con().execute("DELETE FROM parte_do_documento_da_compra WHERE tipo = 'estudo_tecnico'")
+    site.con().commit()
+
+
 def _abre_a_compra(p, central, site, servico=False):
+    sem_estudo_na_base(site)
     _abre_o_pedido(p, central, servico)
+    compra = int(re.search(r"processo=(\d+)", p.pg.url)[1])          # o valor é pequeno, e a licitação é que passa por todas as etapas
+    site.chamar("compra.mudar_a_forma", {"usuario_id": site.con().execute("SELECT aberto_por FROM processo WHERE id = %s", (compra,)).fetchone()["aberto_por"], "processo_id": compra, "forma": "licitacao"})
     if central:      # a compra simples, sem pergunta do preço
         quem = site.con().execute("SELECT id FROM usuario ORDER BY id LIMIT 1").fetchone()["id"]
         site.con().execute("INSERT INTO complemento_do_pedido (processo_id, assunto, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em) VALUES (%s, 'objeto', %s, '[]', 'O pedido já diz tudo.', "
@@ -194,6 +203,7 @@ def _abre_a_compra(p, central, site, servico=False):
 def test_a_linha_do_plano_que_chega_depois_entra_sozinha_na_pagina_da_compra(navegador, site, monkeypatch, responde, largura):  # noqa: F811
     """Quem confirma segue em menos de 3 segundos com o modelo ainda pensando. Na página da compra a linha entra sozinha, com o aviso, ou a página diz o que falta e deixa escolher ali."""
     semear_plano(site.con())
+    sem_estudo_na_base(site)
     solta, defeitos = threading.Event(), []
     monkeypatch.setattr(tela_do_piloto, "perguntar_ao_modelo", lambda perguntas: {"plano": "ASSUNTOS: 2, 1\nSERVEM: 2"} if solta.wait(40) and responde else {})
     monkeypatch.setattr(complemento_do_pedido, "ESPERA_DO_PLANO", 40 if responde else 5)

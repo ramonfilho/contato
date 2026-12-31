@@ -315,10 +315,14 @@ class Fonte:
     def compra(self, usuario_id: int, compra_id: int) -> dict | None:
         return self._chamar("compra.ler", {"usuario_id": usuario_id, "processo_id": compra_id})
 
-    def andar(self, usuario_id: int, compra_id: int, etapa: str, acao: str, por: str, motivo: str | None = None, liberacao: dict | None = None) -> dict:
+    def andar(self, usuario_id: int, compra_id: int, etapa: str, acao: str, por: str, motivo: str | None = None, liberacao: dict | None = None, visto: str | None = None) -> dict:
         """Envia, aprova ou devolve. Volta feito, ou recusado com a frase da regra. `liberacao` é o que veio no papel da CCOAF, do jurídico ou da autoridade."""
         return self._chamar("compra.andar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "acao": acao, "por": por, **({"motivo": motivo} if motivo else {}),
-                                             **({"liberacao": liberacao} if liberacao else {})})
+                                             **({"liberacao": liberacao} if liberacao else {}), **({"visto": visto} if visto else {})})
+
+    def mudar_a_forma(self, usuario_id: int, compra_id: int, forma: str, motivo: str, visto: str | None) -> dict:
+        """Dispensa, licitação, fornecedor único, emergência ou ata (contato/forma_da_compra.py). Volta mudou, ou recusado com a frase da regra."""
+        return self._chamar("compra.mudar_a_forma", {"usuario_id": usuario_id, "processo_id": compra_id, "forma": forma, "motivo": motivo, **({"visto": visto} if visto else {})})
 
     def arquivo_da_liberacao(self, usuario_id: int, compra_id: int, andamento_id: int) -> dict | None:
         """O arquivo que veio com a resposta, como o PDF do parecer: {nome, tipo, base64}."""
@@ -382,7 +386,8 @@ class Fonte:
         except juiz.ErroDoJuiz as erro:
             print(para_o_log(f"[tela-do-piloto] preparo dos precos: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
             feito = {}
-        return {"prontos": feito.get("prontos", 0), "faltam": feito.get("faltam", 0), **({"esperando": feito["esperando"]} if feito.get("esperando") else {})}
+        andou = not feito.get("faltam") and self._chamar("compra.seguir_a_sugestao", {"usuario_id": usuario_id, "processo_id": compra_id}).get("andou")      # o valor saiu: a compra pequena passa do estudo sozinha
+        return {"prontos": feito.get("prontos", 0), "faltam": feito.get("faltam", 0), **({"andou": True} if andou else {}), **({"esperando": feito["esperando"]} if feito.get("esperando") else {})}
 
     def anexo_da_cotacao(self, usuario_id: int, compra_id: int, cotacao_id: int) -> dict | None:
         """O arquivo que a empresa mandou com o preço: {nome, tipo, base64}."""

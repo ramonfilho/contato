@@ -63,18 +63,17 @@
     });
   }
   // o sistema escolhe a compra que serve de modelo enquanto a pessoa lê a página. Quando ele termina, só o que mudou é trocado, e a parte em que ela está escrevendo fica como está
-  var escolhe = $('form[data-escolhe-o-modelo]');
-  if (escolhe) {
-    perguntaAteChegar(escolhe, 'modelo_sozinho', 1500, function () {
-      fetch(location.pathname + location.search, { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
-        var nova = new DOMParser().parseFromString(html, 'text/html');
-        ['nav.etapas', '.fita', '.cabeca-compra', '#responder', '[aria-labelledby="h-etapas"]', '[aria-labelledby="h-itens"]', '[aria-labelledby="h-hist"]'].forEach(function (onde) {
-          var velha = $(onde), outra = nova.querySelector(onde);
-          if (velha && outra && !usando(velha)) { velha.replaceWith(document.importNode(outra, true)); }
-        });
-      }).catch(function () {});
-    });
+  function trocaOQueMudou() {
+    fetch(location.pathname + location.search, { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
+      var nova = new DOMParser().parseFromString(html, 'text/html');
+      ['nav.etapas', '.fita', '.cabeca-compra', '#responder', '#forma', '[aria-labelledby="h-etapas"]', '[aria-labelledby="h-docs"]', '[aria-labelledby="h-itens"]', '[aria-labelledby="h-hist"]'].forEach(function (onde) {
+        var velha = $(onde), outra = nova.querySelector(onde), aberta = velha && $('form.campos-da-etapa:not([hidden])', velha);
+        if (velha && outra && !usando(velha) && !(onde === '#forma' && aberta)) { velha.replaceWith(document.importNode(outra, true)); }
+      });
+    }).catch(function () {});
   }
+  var escolhe = $('form[data-escolhe-o-modelo]');
+  if (escolhe) perguntaAteChegar(escolhe, 'modelo_sozinho', 1500, trocaOQueMudou);
   // quem confirmou o pedido antes de elas chegarem encontra as perguntas na página da compra, embaixo do que completa o pedido. A frase troca no mesmo lugar, e a página só muda no clique
   var depois = $('form[data-medidas-da-compra]');
   if (depois) {
@@ -595,7 +594,7 @@
     // a compra aberta já deixa os preços prontos, sem espera nem aviso. Depois de prontos, esta aba não pergunta de novo
     var endereco = adianta.getAttribute('data-adianta-os-precos'), jaFoi = false;
     try { jaFoi = sessionStorage.getItem(endereco) === 'prontos'; } catch (e) { jaFoi = false; }
-    if (!jaFoi) preparaOsPrecos(endereco, function () {}, function (tudo) { try { if (tudo) sessionStorage.setItem(endereco, 'prontos'); } catch (e) { return; } });
+    if (!jaFoi) preparaOsPrecos(endereco, function () {}, function (tudo) { if (tudo) trocaOQueMudou(); try { if (tudo) sessionStorage.setItem(endereco, 'prontos'); } catch (e) { return; } });
   }
 
   // ---- o registro de uma liberação: o botão diz o que vai ser gravado, e fica apagado, com o motivo ao lado, enquanto falta o que aquela resposta precisa

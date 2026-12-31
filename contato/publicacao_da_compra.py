@@ -46,8 +46,6 @@ def _conferir(campos: Any, faltas: Any) -> tuple[dict[str, str], dict[str, str]]
     for campo, valor in limpos.items():
         if len(valor) > TAMANHOS[campo] or "[" in valor:
             raise CompraInvalida(f"{regras_da_publicacao.CAMPOS[campo][1] if campo in regras_da_publicacao.CAMPOS else 'o dia da disputa'} vai até {TAMANHOS[campo]} caracteres")
-    if vazios := [regras_da_publicacao.CAMPOS[c][1] for c in regras_da_publicacao.OBRIGATORIOS if c not in limpos]:
-        raise CompraInvalida(f"falta preencher {', '.join(vazios)}")
     return limpos, {k: v.strip() for k, v in faltas.items() if v.strip() and "[" not in v}
 
 
@@ -85,6 +83,9 @@ def deixar_pronta(con: db.Conexao, usuario_id: int, processo_id: int, *, campos:
         compra = compra_em_andamento.completar(a, compra_em_andamento.ler_para_gravar(a, processo_id, cadastro))
         if etapas_da_compra.situar(compra)["etapa"] != "pronto":
             raise CompraInvalida("as três liberações ainda não saíram")
+        if vazios := [regras_da_publicacao.CAMPOS[c][1] for c in regras_da_publicacao.obrigatorios(compra) if c not in valores]:
+            raise CompraInvalida(f"falta preencher {', '.join(vazios)}")
+        com_disputa = regras_da_publicacao.obrigatorios(compra) == regras_da_publicacao.OBRIGATORIOS
         antes = {**compra["campos"].get("pronto", {}), **{k: v for k, v in compra["campos"].get("pedido", {}).items() if k == "processo_no_sei"}}
         partes = _partes(a, compra)
         aprovadas = _partes(a, compra, int(antes[APROVADA])) if APROVADA in antes else [regras_da_publicacao.com_os_outros(p, outros) for p in partes]
@@ -103,7 +104,7 @@ def deixar_pronta(con: db.Conexao, usuario_id: int, processo_id: int, *, campos:
             valores[APROVADA] = str(max(gravar(partes, aprovadas), default=0))
             partes = aprovadas
         mudou = gravar(partes, novas) != [p["id"] for p in partes]
-        for campo, valor in {**valores, "dia_da_disputa": c.disputa.isoformat()}.items():
+        for campo, valor in {**valores, **({"dia_da_disputa": c.disputa.isoformat()} if com_disputa else {})}.items():
             if antes.get(campo) != valor:
                 a.execute("INSERT INTO campo_da_compra (processo_id, etapa, campo, valor, usuario_id, gravado_em) VALUES (%s, %s, %s, %s, %s, %s)",
                           (processo_id, "pedido" if campo == "processo_no_sei" else "pronto", campo, valor, usuario_id, db.agora_iso()))

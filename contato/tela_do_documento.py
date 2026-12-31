@@ -336,15 +336,15 @@ def _andamento(documento: dict, partes: list[dict[str, Any]], base: str, cascata
 
 
 def _estudo_de_antes(compra: dict) -> str:
-    return f'<a class="br-button secondary small" href="{_e(estudo_dispensado.no_portal(compra))}" target="_blank" rel="noopener noreferrer">Abrir o estudo no portal nacional</a>'
+    return "" if not estudo_dispensado.chave(compra) else f'<a class="br-button secondary small" href="{_e(estudo_dispensado.no_portal(compra))}" target="_blank" rel="noopener noreferrer">Abrir o estudo no portal nacional</a>'
 
 
 def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, ligado: bool) -> str:
     """Antes de o documento existir: o botão de escrever para quem é a vez, ou o que falta acontecer antes."""
     s, etapa = etapas.situar(compra), etapas.ETAPA_DO_DOCUMENTO[tipo]
     oque = etapas.O_QUE_SE_ESCREVE[etapa]
-    if tipo == "estudo_tecnico" and (texto := estudo_dispensado.justificativa(compra)):
-        return tc.recado("info", estudo_dispensado.TITULO, f"{_e(texto)} {estudo_dispensado.APROVA_JUNTO}", _estudo_de_antes(compra)) + f'<div class="acoes">{tc.botao_de_voltar(base, compra, de)}</div>'
+    if tipo == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra):
+        return tc.recado("info", estudo_dispensado.titulo(compra), f"{_linha_do_texto(estudo_dispensado.justificativa(compra))} {estudo_dispensado.APROVA_JUNTO}", _estudo_de_antes(compra)) + f'<div class="acoes">{tc.botao_de_baixar(base, compra, tipo)}{tc.botao_de_voltar(base, compra, de)}</div>'
     if s["etapa"] == etapa and etapas.quem_escreve(tipo) in etapas.faz_a_parte_de(cascata["usuario"], compra):
         if not ligado:
             pedido = tc.endereco(base, tc.DOCUMENTO, compra["processo"]["id"], tipo="pedido", de=tipo)
@@ -421,7 +421,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
                            + (_as_frases_a_trocar(documento, contexto) if contexto["pode"] else _o_que_ficou_diferente(documento, estado)))
                 de_antes = estudo_dispensado.justificativa(compra) if tipo == "termo_de_referencia" else ""
                 alto = (_aviso_do_documento(base, compra, tipo, documento, estado, contexto["pode"])
-                        + (tc.recado("info", estudo_dispensado.TITULO, f"{_e(de_antes)} {estudo_dispensado.APROVA_JUNTO}", _estudo_de_antes(compra)) if de_antes else "") + (_para_o_sigma(partes) if tipo == "requisicao" else "")
+                        + (tc.recado("info", estudo_dispensado.titulo(compra), f"{_linha_do_texto(de_antes)} {estudo_dispensado.APROVA_JUNTO}", _estudo_de_antes(compra)) if de_antes else "") + (_para_o_sigma(partes) if tipo == "requisicao" else "")
                         + (f'<div id="o-dado-mudou">{do_dado}</div>' if do_dado else ""))
                 compra["documentos"][tipo] = {**(compra["documentos"].get(tipo) or {}), "o_termo_diz": documento.get("o_termo_diz")}
                 titulo, botoes, barra = _acoes(base, cascata, compra, tipo, de, consulta.get("devolver") == "1")
