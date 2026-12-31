@@ -255,7 +255,7 @@ def _preparo(preparo: Any) -> dict[str, Any] | None:
 def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, vetor_do_pedido: str | None = None,
                secretaria: str | None = None, forma: str | None = None, preparo: dict[str, Any] | None = None, com_o_cartao: bool = True,
                guardada: ComprasNaMemoria | None = None, pergunta: str | None = None, nomes: Any = None, so_o_digitado: bool = False,
-               nenhuma_digitada: bool = False, letras: int | None = None) -> dict[str, Any]:
+               nenhuma_digitada: bool = False, letras: int | None = None, so_as_mais_perto: bool = False) -> dict[str, Any]:
     """As candidatas do juiz, na ordem da busca, com os dados do cartão e da compra aberta. `forma` é a da compra nova: as que não servem
     para ela saem antes de a lista ser montada. `secretaria` é o slug de quem pede: cada compra
     volta com o nome da secretaria dela pelo cadastro (ou a unidade, como o portal escreveu, ou
@@ -263,6 +263,7 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
     São as mais perto do pedido e, depois delas, as que têm um nome da coisa (contato/nomes_da_coisa.py): o que a pessoa digitou e os `nomes` que o modelo já disse. `so_o_digitado` deixa de fora as dos
     outros nomes, enquanto o modelo não os disse, e `nenhuma_digitada` diz que a procura do que ela digitou já voltou vazia. `letras` é o tamanho que a lista da busca curta pode ter: a página manda o
     que sobra do teto de gasto da busca, e o texto de cada compra encolhe até caber (base_de_leitura._as_que_o_modelo_le).
+    Com `so_as_mais_perto`, só as mais perto do pedido, sem nome nenhum e sem ler documento: é a lista da busca que passou do prazo (tela_compras_parecidas._as_mais_perto).
     Com `pergunta`, o resumo da pergunta que a tela vai fazer, volta também o que o modelo já respondeu sobre esta lista: a que aponta a mais próxima em "chave_da_resposta", "resposta_guardada" (ou None) e
     "com_outra_pessoa", e a que diz todas as iguais em "das_iguais", com "chave", "guardada" e "com_outra_pessoa"."""
     _tipo(tipo)
@@ -272,6 +273,8 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
         raise EntradaInvalida("com_o_cartao tem de ser verdadeiro ou falso")
     if not isinstance(so_o_digitado, bool) or not isinstance(nenhuma_digitada, bool) or (so_o_digitado and (nomes is not None or nenhuma_digitada)):
         raise EntradaInvalida("so_o_digitado e nenhuma_digitada têm de ser verdadeiro ou falso, e so_o_digitado vem sozinho")
+    if not isinstance(so_as_mais_perto, bool) or so_as_mais_perto and (so_o_digitado or nenhuma_digitada or nomes is not None or letras is not None):
+        raise EntradaInvalida("so_as_mais_perto tem de ser verdadeiro ou falso, e vem sozinho")
     if letras is not None and (isinstance(letras, bool) or not isinstance(letras, int) or letras < 0):
         raise EntradaInvalida("letras tem de ser um número inteiro, de zero para cima")
     if nomes is not None and (not isinstance(nomes, list) or len(nomes) > nomes_da_coisa.NOMES_NO_MAXIMO
@@ -279,7 +282,7 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
         raise EntradaInvalida("nomes tem de ser a lista dos nomes da coisa que o modelo disse")
     usuario = _quem_pede(con, usuario_id)
     lista = base_de_leitura.candidatas_de_contagem(con, objeto, vetor_do_pedido, quantas=CANDIDATAS_DA_PAGINA, guardada=guardada, preparo=_preparo(preparo), nomes=None if so_o_digitado else nomes or [], nenhuma_digitada=nenhuma_digitada,
-                                                   serve=lambda modalidade: formas_do_documento.serve(tipo, forma, modalidade), para_o_modelo=pergunta is not None, letras=letras)
+                                                   serve=lambda modalidade: formas_do_documento.serve(tipo, forma, modalidade), para_o_modelo=pergunta is not None, letras=letras, so_as_mais_perto=so_as_mais_perto)
     resposta: dict[str, Any] = {}
     if pergunta is not None:
         if not isinstance(pergunta, str) or not respostas_guardadas.CHAVE.fullmatch(pergunta):

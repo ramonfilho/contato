@@ -124,7 +124,9 @@ def test_ver_mais_poe_as_novas_no_fim_e_o_clique_duplo_nao_troca_a_marcada(lista
 def test_sem_a_palavra_digitada_a_pagina_diz_que_procura_os_outros_nomes_e_a_lista_chega_sozinha(lista):
     pg = lista.pg
     lista.site.juiz(None)
-    lista.procurar("cappuccino")
+    with pg.expect_request(lambda r: "acao=completar" in (r.post_data or "")) as pedido:
+        lista.procurar("cappuccino")
+    assert 0.5 <= float(parse_qs(pedido.value.post_data)["passou"][0]) < 7      # o prazo do servidor conta desde o clique, e não desde este segundo pedido
     playwright.expect(pg.get_by_text(parecidas.PROCURANDO_OUTRO_NOME)).to_be_visible()
     assert pg.locator(CARTOES).count() == 0 and not lista.esperando
     lista.chegar()

@@ -691,12 +691,13 @@ def preparar_candidatas(con: db.Conexao, objeto: str, guardada: ComprasNaMemoria
 def candidatas_de_contagem(con: db.Conexao, objeto: str, vetor_do_pedido: str | None = None, *, quantas: int | None = None,
                            serve: Callable[[Any], bool] | None = None, guardada: ComprasNaMemoria | None = None,
                            preparo: dict[str, Any] | None = None, nomes: list[str] | None = None, nenhuma_digitada: bool = False, para_o_modelo: bool = False,
-                           letras: int | None = None) -> list[dict[str, Any]]:
+                           letras: int | None = None, so_as_mais_perto: bool = False) -> list[dict[str, Any]]:
     """Só as candidatas do juiz (regra 10), sem ler documento nenhum: a mesma conta de `buscar`, para a página em que o servidor escolhe
     entre 3 compras (contato/compras_para_escolher.py). `serve` recebe a modalidade da compra, e a que não serve sai antes de a lista ser
     montada, para não ocupar o lugar de outra. O peso das palavras continua vindo de todas.
     São as `quantas` mais perto do pedido e, depois delas, até `quantas` que têm o nome da coisa no título ou nos itens (_juntar_as_procuras). `nomes` são os que o modelo disse, e com None vale só o
     que a pessoa digitou.
+    Com `so_as_mais_perto`, voltam só as primeiras, e nenhum documento é lido.
     Com `para_o_modelo`, a lista da busca curta é menor, e tem até `letras` (_as_que_o_modelo_le).
     Com `preparo` (preparar_candidatas), a semelhança pelas palavras já vem pronta, e a memória só é conferida no banco quando não é a mesma."""
     vetor, guardada = _vetor_conferido(vetor_do_pedido), guardada or ComprasNaMemoria()
@@ -712,7 +713,10 @@ def candidatas_de_contagem(con: db.Conexao, objeto: str, vetor_do_pedido: str | 
     de_contagem = [c for c in de_contagem if serve is None or serve(c["modalidade_nome"])]
     _dar_sentido(de_contagem, vetor)
     distintas = _distintas(de_contagem)
-    juntas = _juntar_as_procuras(_candidatas_do_juiz(distintas, vetor is not None, quantas), _candidatas_pelos_nomes(con, distintas, objeto, nomes, quantas, nenhuma_digitada))
+    perto = _candidatas_do_juiz(distintas, vetor is not None, quantas)
+    if so_as_mais_perto:
+        return perto
+    juntas = _juntar_as_procuras(perto, _candidatas_pelos_nomes(con, distintas, objeto, nomes, quantas, nenhuma_digitada))
     return _as_que_o_modelo_le(juntas, letras) if para_o_modelo and nomes_da_coisa.busca_curta(objeto) else juntas
 
 

@@ -47,8 +47,11 @@ _QUANTIDADE = r"\d{1,3}(?:[.,]\d{3})*(?:,\d+)?"
 _COM_QUANTIDADE = re.compile(rf"\b{_UNIDADE}\b\.?\s*[|:-]?\s*{_QUANTIDADE}\b|\b{_QUANTIDADE}\s*[|:-]?\s*{_UNIDADE}\b", re.IGNORECASE)
 # O que a empresa contratada tem de dar aos empregados dela não é o que a prefeitura compra: "os seus funcionários usarão crachá, 2 unidades por pessoa". No texto dobrado (_DOBRA).
 _GENTE = rb"\b(?:empregad\w+|funcionari\w+|colaborador\w*|trabalhador\w*|profissiona\w+|prestador\w*|operari\w+|equipes?)\b"
+# Também não é o que a lei do trabalho ou o sindicato manda a empresa pagar a eles: "convenções que exijam plano de saúde e cesta básica", ou a coluna da cesta na planilha da folha.
+_DA_FOLHA = rb"\b(?:cct|dissidio|sindica(?:l|to|tos)|(?:acordos?|convenc(?:ao|oes))\W+coletiv\w+|leis\W+sociais|gratificacao\W+de\W+ferias|adicional\W+(?:de\W+hora\W+)?noturno)\b"
 _DOS_EMPREGADOS_DELA = re.compile(rb"\b(?:contratada|empresa|licitante|fornecedora)\b[^;]{0,160}\b(?:seus|sua)\b[^;]{0,60}" + _GENTE
-                                  + rb"|" + _GENTE + rb"[^.;]{0,60}\b(?:uso|us(?:ar|arao|em|arem|ando)|utiliz\w*|port(?:ar|arao|ando|em|arem)|traj\w+|uniformiz\w+)\b")
+                                  + rb"|" + _GENTE + rb"[^.;]{0,60}\b(?:uso|us(?:ar|arao|em|arem|ando)|utiliz\w*|port(?:ar|arao|ando|em|arem)|traj\w+|uniformiz\w+)\b"
+                                  + rb"|" + _DA_FOLHA)
 _COMECA_O_ITEM = re.compile(r"(?:^|[\n|;:.)\]]|\d|\b(?:un|und|unid|unidade|item|cx|kg|pct|fr)\b)[\s\-–|]*$", re.IGNORECASE)
 _ANTES, _DEPOIS, _TRECHO, _ANTES_DO_TRECHO = 14, 260, 90, 170
 _LIGACAO = r"\W+(?:(?:de|da|do|das|dos|para|em|com|e|a|o)\W+){0,2}"

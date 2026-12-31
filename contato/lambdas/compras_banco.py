@@ -849,7 +849,7 @@ CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campo
     "compras_para_escolher.preparar": ({"usuario_id", "objeto"}, set()),
     "compras_para_escolher.corrigir": ({"usuario_id", "objeto"}, set()),
     "compras_para_escolher.pela_metade": ({"usuario_id", "tipo", "objeto"}, {"secretaria"}),
-    "compras_para_escolher.candidatas": ({"usuario_id", "tipo", "objeto"}, {"vetor_do_pedido", "secretaria", "forma", "preparo", "com_o_cartao", "pergunta", "nomes", "so_o_digitado", "nenhuma_digitada", "letras"}),
+    "compras_para_escolher.candidatas": ({"usuario_id", "tipo", "objeto"}, {"vetor_do_pedido", "secretaria", "forma", "preparo", "com_o_cartao", "pergunta", "nomes", "so_o_digitado", "nenhuma_digitada", "letras", "so_as_mais_perto"}),
     "compras_para_escolher.cartoes": ({"usuario_id", "tipo", "candidatas"}, {"secretaria"}),
     "compras_para_escolher.escolher": ({"usuario_id", "processo_id", "tipo", "origem", "mostradas", "texto_buscado"},
                                        {"chave_compra", "linhas", "objeto", "orgao", "sugerida", "so_o_documento"}),

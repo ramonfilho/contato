@@ -27,8 +27,8 @@ O que acontece:
 5- A escolha vai ao banco assinada: a lista mostrada volta no formulário com uma assinatura, e chave fora dela é recusada.
    Quem já escolheu vê marcada só a escolha dele, ou nenhuma se ela não está ali, e o alto da lista diz qual é a escolha atual. A assinatura leva a
    que veio marcada: Continuar sem mexer deixa a escolha gravada como está, também na página velha, e o clique em outra sempre grava.
-6- A busca pode levar até 20 segundos (Decisão 189 e a troca do teto, 23/12/2026), e a frase da espera muda com o tempo. Passando
-   disso, saem as achadas só pelas palavras, sem aviso (Decisão 193: "193 Sim."). Nada na página pede
+6- Do clique até a lista são no máximo 7 segundos (31/12/2026), e a frase da espera muda com o tempo. Quando a busca não termina em PRAZO_DA_BUSCA_S, sai a lista da busca de antes, a das
+   compras mais perto do pedido (_as_mais_perto), sem aviso, e a página não a troca depois. O tempo do banco fora do ar é outro: aí não há lista nenhuma, e o tela.js insiste até 20 segundos. Nada na página pede
    para tentar de novo ("Um aviso de tente novamente é inaceitável"): o sistema insiste sozinho, e só depois de 40 segundos a página diz no próprio lugar o
    que houve e o que ficou guardado (27/12/2026). Por isso a página abre na hora, com a mensagem de espera e o carregamento, e o
    tela.js pede a lista e a põe no lugar. Aos 12 segundos ele pede também só pelas palavras, sem largar a busca completa, e mostra essa resposta
@@ -95,7 +95,7 @@ OP_ADIANTAR = "edital_de_fora.adiantar"
 OP_CONFERIDAS = "edital_de_fora.conferidas"
 # a função dos outros órgãos recebe uma modalidade: qualquer uma das licitações dá no mesmo, porque elas servem entre si (Decisão 143)
 FORMA_PARA_A_BUSCA_DE_FORA = {"licitacao": "pregao_eletronico", "dispensa": "dispensa", "credenciamento": "credenciamento"}
-TEMPO_DA_BUSCA_DE_FORA_S = 19.5          # os 20 s de espera (Ramon, 23/12/2026) menos meio segundo, como PRAZO_DA_BUSCA_S
+TEMPO_DA_BUSCA_DE_FORA_S = 19.5          # os 20 s de espera (Ramon, 23/12/2026) menos meio segundo
 TEMPO_DA_CONFERENCIA_S = 5.0             # o que já se sabe dos documentos de fora: uma leitura do depósito, que o tela.js repete a cada 3 s sem segurar nada
 QUANTAS = 3
 LETRAS_SEM_CORTE = 4200                  # a lista da busca curta inteira: base_de_leitura.LETRAS_DA_LISTA_CURTA
@@ -106,8 +106,9 @@ QUANTAS_DE_RESERVA = 12                  # as de fora que o sistema abre quando 
 ESPERA_DA_PRIMEIRA_S = 1.5               # na busca curta com uma compra que tem o que a pessoa digitou, desde o clique: se até aqui nenhuma delas tem lugar certo, a lista com os outros nomes vai ao modelo também
 PRAZO_DAS_DUAS_S = 2.85                  # com as duas listas no modelo: daí em diante sai o que a primeira aprovou, ou a frase de que falta o resto. Eram 3,5 s sem nenhuma aprovada até 31/12/2026, e a página passava dos 3
 TETO_DA_BUSCA_USD = 0.0095               # a régua do Ramon é até 1 centavo de dólar por busca. A segunda lista é cortada para as duas caberem aqui (_Gasto)
-PRAZO_DO_RESTO_S = 6.0                   # o resto da lista que já está na tela pode esperar o modelo dizer se a compra serve
-PRAZO_DA_BUSCA_S = 19.5                  # os 20 s de espera (Ramon, 23/12/2026) menos meio segundo do site e da rede. O vetor para aos 17,5 s
+PRAZO_DA_BUSCA_S = 6.2                   # do clique até a lista são no máximo 7 s (31/12/2026), e sobra 0,8 s para a rede e a página. Passando disso, sai a lista de _as_mais_perto, sem aviso. Eram 19,5 s
+RESERVA_DAS_MAIS_PERTO_S = 2.2           # quanto antes do prazo a lista de _as_mais_perto começa a ser feita: uma ida ao banco e uma pergunta ao modelo
+TEMPO_DO_BANCO_S = 1.5                   # nela, o vetor que não chegou até aqui antes do prazo fica de fora, e a busca é só pelas palavras
 PRAZO_SO_PALAVRAS_S = 5.0                # o pedido só pelas palavras sai aos 12 s da espera: sobram 3 s para o site e a rede antes dos 20 s
 PRAZO_DA_TROCA_S = 3.0                   # o Trocar relê as compras antes de a página abrir. Passando disso, ela abre com a espera e a busca
 PRAZO_DO_CLIQUE_S = 5.0                  # quanto o clique espera a página já com a lista. Em 192 buscas de 24/12/2026, 1,7 s na mediana e 2,3 s em 95% delas
@@ -301,9 +302,10 @@ class _Relacoes:
         ditas = respostas_guardadas.perguntar_uma_vez("relacao", list(compras), perguntar, self.guarda, {}, com_outra)
         return {nome: dita for nome, (dita, _) in ditas.items()}, sum(custos)
 
-    def perguntar(self, compras: list[dict[str, Any]], bastam: Callable[[dict[str, str]], bool], da_tempo: Callable[[], bool] = lambda: True, quantas: int | None = None) -> None:
+    def perguntar(self, compras: list[dict[str, Any]], bastam: Callable[[dict[str, str]], bool], da_tempo: Callable[[], bool] = lambda: True, quantas: int | None = None,
+                  muda: Callable[[str], bool] = lambda _: True) -> None:
         """`compras` traz a chave e o texto que o modelo lê. Quando as guardadas já bastam, ou não `da_tempo` de o modelo responder, nenhuma pergunta sai. Com `quantas`, só saem as primeiras,
-        porque a busca tem um teto de gasto (_Gasto), e as outras ficam sem relação."""
+        porque a busca tem um teto de gasto (_Gasto), e as outras ficam sem relação. Também não sai a da compra que não `muda` a lista, diga o que disser."""
         from contato import juiz_da_base_de_leitura as juiz
         novas = {c["chave"]: c for c in compras if c["chave"] not in self.nomes}
         if self.relacionar is None or not novas:
@@ -313,10 +315,10 @@ class _Relacoes:
         guardadas, com_outra = self.guarda.ler("relacao", list(por_nome)) if self.guarda is not None else ({}, [])
         self._juntar(guardadas)
         minhas = [nome for nome in por_nome if nome not in guardadas and nome not in com_outra]
-        if quantas is not None and len(minhas) > quantas:
-            if self.guarda is not None:
-                self.guarda.soltar("relacao", minhas[quantas:])
-            minhas = minhas[:quantas]
+        valem = [nome for nome in minhas if muda(por_nome[nome]["chave"])][:quantas]
+        if len(minhas) > len(valem) and self.guarda is not None:
+            self.guarda.soltar("relacao", [nome for nome in minhas if nome not in valem])
+        minhas = valem
         self.da_vez.update(minhas)
         if bastam(self.ditas) or not da_tempo() or not (minhas or com_outra):
             return
@@ -345,11 +347,15 @@ class _Gasto:
     DOS_NOMES, DA_RELACAO, FIXO_DA_LISTA, POR_LETRA = 0.00066, 0.00046, 0.0020, 0.00000037
     A_MENOR_LISTA = 0.0037               # uma lista com 150 letras de cada compra (base_de_leitura.MENOS_LETRAS_NA_BUSCA_CURTA) e a relação de duas delas
 
-    def __init__(self, ja_gastou: float):
+    def __init__(self, ja_gastou: float, ja_perdeu: float = 0.0):
         self.previsto, self.reserva, self.antes_da_segunda = ja_gastou, 0.0, None
+        self.ja_perdeu = ja_perdeu           # o que a primeira parte gastou na segunda lista. A conta das letras não o soma, para a lista ser a mesma
 
     def da_lista(self, candidatas: list[dict[str, Any]], texto: Callable[[dict[str, Any]], str]) -> None:
-        self.previsto += self.FIXO_DA_LISTA + self.POR_LETRA * sum(len(texto(c)) for c in candidatas)
+        self.previsto += self.quanto_a_lista(candidatas, texto)
+
+    def quanto_a_lista(self, candidatas: list[dict[str, Any]], texto: Callable[[dict[str, Any]], str]) -> float:
+        return self.FIXO_DA_LISTA + self.POR_LETRA * sum(len(texto(c)) for c in candidatas)
 
     def das_relacoes(self, quantas: int) -> None:
         self.previsto += self.DA_RELACAO * quantas
@@ -358,9 +364,17 @@ class _Gasto:
         """Quantas letras a lista que falta pode ter, com lugar para a relação de duas compras dela."""
         return max(0, int((TETO_DA_BUSCA_USD - self.previsto - self.FIXO_DA_LISTA - 2 * self.DA_RELACAO) / self.POR_LETRA))
 
+    def cabe_a_que_aponta(self, candidatas: list[dict[str, Any]], texto: Callable[[dict[str, Any]], str]) -> bool:
+        """Se a pergunta que aponta a mais próxima, feita 3 vezes, ainda cabe no teto. São 3 das 8 perguntas da conta da lista. Quando cabe, ela já entra na conta."""
+        quanto = self.quanto_a_lista(candidatas, texto) * 3 / 8
+        if self.previsto + self.ja_perdeu + quanto > TETO_DA_BUSCA_USD:
+            return False
+        self.previsto += quanto
+        return True
+
     def quantas_relacoes(self) -> int:
         """Enquanto a segunda lista ainda pode vir, a primeira deixa o lugar da menor que ela pode ser."""
-        return max(0, int((TETO_DA_BUSCA_USD - self.reserva - self.previsto) / self.DA_RELACAO))
+        return max(0, int((TETO_DA_BUSCA_USD - self.reserva - self.previsto - self.ja_perdeu) / self.DA_RELACAO))
 
 
 class _Rodada:
@@ -382,17 +396,21 @@ class _Rodada:
             return
         as_que_ele_le = [{"numero": n, "chave_compra": c["chave_compra"], "objeto": _texto_do_modelo(c)} for n, c in enumerate(self.candidatas, 1)]
         self.perguntas = (self.aponta, self.todas) if iguais is not None else (self.aponta,)
+        # a primeira parte já pagou as duas listas e não ouviu a resposta: pagar de novo passaria do teto, e a página fica com a lista de _as_mais_perto
+        cabe = not gasto.ja_perdeu or gasto.previsto + gasto.ja_perdeu + gasto.quanto_a_lista(self.candidatas, _texto_do_modelo) <= TETO_DA_BUSCA_USD
         for uma, fazer, inteira in ((self.aponta, julgar, juiz.inteira), (self.todas, iguais, lambda dita: dita["inteira"])):
-            if fazer is not None and (uma.guardada or da_tempo()):
+            if fazer is not None and (uma.guardada or cabe and da_tempo()):
                 uma.perguntar(fila, functools.partial(fazer, objeto, as_que_ele_le), inteira)
         self.saiu = all(uma.futura is not None for uma in self.perguntas)
         if self.saiu and not all(uma.guardada for uma in self.perguntas):
             gasto.da_lista(self.candidatas, _texto_do_modelo)
 
     def perguntar_as_relacoes(self, da_tempo: Callable[[], bool], gasto: _Gasto) -> None:
-        antes = len(self.relacoes.da_vez)
+        antes, por_chave = len(self.relacoes.da_vez), {_uma(c): c for c in self.candidatas}
+        # com as duas respostas sobre a lista já guardadas, sabe-se de quais compras a relação ainda decide alguma coisa. As outras não se pagam
+        muda = lambda k: not all(uma.guardada for uma in self.perguntas) or self.concordam().aparece(por_chave[k], {k}) is None  # noqa: E731
         self.relacoes.perguntar([{"chave": _uma(c), "objeto": _texto_do_modelo(c)} for c in _as_da_relacao(self.candidatas) if c in self.novas()],
-                                lambda _: all(uma.dita for uma in self.perguntas) and self.acabou(), da_tempo, gasto.quantas_relacoes())
+                                lambda _: all(uma.dita for uma in self.perguntas) and self.acabou(), da_tempo, gasto.quantas_relacoes(), muda)
         gasto.das_relacoes(len(self.relacoes.da_vez) - antes)
 
     def novas(self) -> list[dict[str, Any]]:
@@ -411,6 +429,10 @@ class _Rodada:
     def aprovou(self) -> bool:
         """Se já se sabe de alguma compra que aparece, com as perguntas sobre a lista respondidas."""
         return self.saiu and self.acabou() and bool(self.as_primeiras()[0])
+
+    def respondida(self, mostradas: list[dict[str, Any]], relacoes: _Relacoes) -> bool:
+        """Se o que a página vai mostrar tem alguma resposta do modelo por trás. Dizer que não há nenhuma pede a da pergunta que aponta a mais próxima, que lê a lista inteira."""
+        return not self.candidatas or bool(self.aponta.dita) or bool(mostradas) and (bool(self.todas.dita) or any(_uma(c) in relacoes.ditas for c in mostradas))
 
     def tem_uma_certa(self) -> bool:
         """Se alguma compra já tem lugar na lista, digam o que disserem as respostas que faltam: tem o nome da coisa no título ou nos itens, e a relação disse que ela serve."""
@@ -458,19 +480,19 @@ def _preparar(chamar_banco: Callable[..., dict], usuario_id: int, objeto: str) -
         return None
 
 
-def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, objeto: str, vetor: Callable[[str], tuple[str | None, dict]] | None,
+def _pela_nova(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, objeto: str, vetor: Callable[[str], tuple[str | None, dict]] | None,
            julgar: Callable[[str, list[dict]], dict], secretaria: str | None = None, forma: str | None = None,
            prazo_s: float | None = None, guarda: Any = None,
            nomes: Callable[..., dict[str, Any] | None] | None = None, relacionar: Callable[[str, list[dict]], dict] | None = None,
            iguais: Callable[[str, list[dict]], dict] | None = None, em_partes: bool = False, na_tela: list[str] | None = None, ja_passou_s: float = 0.0,
-           ja_gastou_usd: float = 0.0) -> dict[str, Any]:
+           ja_gastou_usd: float = 0.0, gasto: _Gasto | None = None) -> dict[str, Any]:
     """As 3 de Contagem pelo caminho C. O banco dá as mais perto do pedido e as que têm o nome da coisa, e o modelo lê a lista em duas perguntas ao mesmo tempo: `julgar` aponta a mais próxima, e
     `iguais` diz todas as iguais e as parecidas. Na busca curta, `relacionar` diz também a relação de cada uma das primeiras com o pedido. Aparece a compra em que as respostas concordam
     (_Concordancia), com a apontada na frente e, nas seguintes, antes as que têm o que a pessoa digitou e as da mesma secretaria. Num pedido comprido, as mais perto completam as 3 (Decisão 145):
     o modelo não as escolheu, e a etiqueta do cartão diz o que cada uma é.
     Quando o modelo já respondeu a esta mesma lista e às mesmas palavras, vale a resposta guardada, e ele não é perguntado de novo. As que ele dá agora ficam em `guarda`
     (contato/respostas_guardadas.py), quando são inteiras. `vetor` devolve o vetor em base64 (ou None) e a medida, ou é None na busca só pelas palavras. `nomes` diz os nomes da coisa (adiantar_os_nomes).
-    `prazo_s` é o tempo da busca inteira (PRAZO_DA_BUSCA_S sem ele): a resposta do modelo que chega depois não entra.
+    `prazo_s` é o tempo da busca inteira (sem ele, PRAZO_DA_BUSCA_S desde o clique): a resposta do modelo que chega depois não entra.
     Com `em_partes` (27/12/2026), a lista sai até PRAZO_DA_LISTA_S, contado desde o clique (`ja_passou_s` é o que a página gastou antes), sem esperar os outros nomes da coisa.
     `falta_completar` diz que a página tem de pedir o resto. Esse pedido traz em `na_tela` as que já estão nela: elas ficam como estão, e as novas vêm depois. Sem as respostas do modelo no
     prazo da primeira parte, "compras" vem vazia, com `falta_completar`.
@@ -487,11 +509,13 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
     inicio = t_preparo = time.perf_counter()
     t_vetor = t_banco = t_cartoes = None
     tres, etiquetas, sugerida, falta_completar, rodadas = [], {}, None, False, []
-    gasto = _Gasto(ja_gastou_usd or (_Gasto.DOS_NOMES if curta else 0.0))
+    gasto = gasto or _Gasto(ja_gastou_usd or (_Gasto.DOS_NOMES if curta else 0.0))
     limite = inicio + PRAZO_DA_LISTA_S - ja_passou_s if em_partes else None
     ate_quando = lambda prazo: inicio + prazo - ja_passou_s  # noqa: E731
     sobra = lambda: None if limite is None else max(0.0, limite - time.perf_counter())  # noqa: E731
-    da_tempo = lambda: limite is None or sobra() >= TEMPO_DA_PERGUNTA_S  # noqa: E731
+    # a busca que ficou presa no banco e voltou depois do prazo não pergunta mais nada: a página já saiu, e ninguém leria a resposta
+    fim_do_prazo = ate_quando(PRAZO_DA_BUSCA_S) if prazo_s is None else inicio + prazo_s
+    da_tempo = lambda: time.perf_counter() < fim_do_prazo if limite is None else sobra() >= TEMPO_DA_PERGUNTA_S  # noqa: E731
 
     def no_prazo(fazer: Callable[[], Any]) -> Any:
         """O que `fazer` devolve. Na primeira parte da lista, o que passa do limite levanta TimeoutError, e a página pede a lista de novo."""
@@ -533,7 +557,10 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
         except TimeoutError:
             return None, False
         gasto.reserva, gasto.antes_da_segunda = 0.0, gasto.previsto
-        achadas = as_candidatas(True, gasto.letras())
+        try:
+            achadas = fila.submit(as_candidatas, True, gasto.letras()).result(timeout=max(0.0, ate_quando(PRAZO_DA_BUSCA_S - RESERVA_DAS_MAIS_PERTO_S) - time.perf_counter()))
+        except TimeoutError:                  # o banco ficou preso lendo os documentos: a página pede o resto, que tem outro caminho (_as_mais_perto)
+            return None, False
         if primeira.lida == [(c["chave_compra"], _texto_do_modelo(c)) for c in achadas["candidatas"]]:
             return None, True
         segunda, da_tempo = uma_rodada(achadas), lambda: ate_quando(PRAZO_DAS_DUAS_S) - time.perf_counter() >= TEMPO_DA_PERGUNTA_S
@@ -583,13 +610,12 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
             vale = segunda if segunda is not None and segunda.saiu and (segunda.acabou() or not primeira.aprovou()) else primeira
         if limite is not None:
             ate = limite
-        elif na_tela or prazo_s is None and (not curta or any(c.get("bate_por", PALAVRA) == PALAVRA for c in primeira.candidatas)):      # há o que mostrar sem o modelo
-            ate = max(t_banco + PRAZO_MINIMO_DO_MODELO_S, inicio + PRAZO_DO_RESTO_S)
         else:
-            ate = max(t_banco + PRAZO_MINIMO_DO_MODELO_S, inicio + (PRAZO_DA_BUSCA_S if prazo_s is None else prazo_s))
+            ate = max(t_banco + PRAZO_MINIMO_DO_MODELO_S, fim_do_prazo)
         _esperar([vale], relacoes, ate, vale.acabou)
-        if limite is not None and curta and vale.saiu and not vale.aprovou():      # sem nada para mostrar, esperar mais um pouco leva menos do que um pedido novo
-            _esperar([vale], relacoes, ate_quando(PRAZO_DAS_DUAS_S), vale.acabou)
+        if limite is not None and vale.saiu and not vale.aprovou():      # sem nada para mostrar, esperar aqui leva menos do que um pedido novo, que pagaria as mesmas perguntas outra vez
+            _esperar([vale], relacoes, ate_quando(PRAZO_DA_BUSCA_S - RESERVA_DAS_MAIS_PERTO_S), vale.acabou)
+            com_nomes = com_nomes or vale is not primeira and vale.acabou()      # a segunda lista acabou nessa espera, e ela já é a final
         atrasou = limite is not None and bool(vale.candidatas) and (not vale.saiu or any(uma.falta_chegar() for uma in vale.perguntas))
         if not atrasou:
             tres, etiquetas, sugerida, falta = a_lista_de(vale)
@@ -603,6 +629,8 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
             # as respostas que não chegaram se perdem quando a página volta. Pedir o resto pagaria a segunda lista outra vez, e a busca passava de 1 centavo: a que tem o que mostrar para aqui
             perdidas = len(rodadas) > 1 and any(uma.falta_chegar() for uma in rodadas[1].perguntas)
             falta_completar = falta_completar and not (tres and perdidas and gasto.previsto + gasto.A_MENOR_LISTA > TETO_DA_BUSCA_USD)
+            if limite is not None and not vale.respondida(tres, relacoes):      # o modelo caiu: o pedido do resto pergunta de novo e tem a lista de _as_mais_perto
+                tres, etiquetas, sugerida, falta_completar = [], {}, None, True
         else:
             falta_completar = True
     except TimeoutError:                      # o banco, o vetor ou os nomes passaram do limite da primeira parte: ainda não há o que mostrar
@@ -626,7 +654,8 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
     erro_do_modelo = next((uma.erro for uma in da_vez if uma.erro), "") or ("o modelo passou do prazo da pagina" if any(uma.falta_chegar() for uma in da_vez) else "")
     votos = next((uma.dita["votos"] for uma in da_vez if "votos" in uma.dita), None)
     return {"compras": tres, "relacoes": etiquetas, "sugerida": sugerida, "modelo_disse": disse,
-            "falta_completar": falta_completar, "gastou_usd": round(gasto.previsto if gasto.antes_da_segunda is None else gasto.antes_da_segunda, 6),
+            "falta_completar": falta_completar, "respondida": not rodadas or vale.respondida(tres, relacoes), "gastou_usd": round(gasto.previsto if gasto.antes_da_segunda is None else gasto.antes_da_segunda, 6),
+            "perdeu_usd": round(0.0 if gasto.antes_da_segunda is None else gasto.previsto - gasto.antes_da_segunda, 6),
             "medida": {"candidatas": len(vale.candidatas) if rodadas else 0, **({"resposta_guardada": True} if de_onde and set(de_onde) == {respostas_guardadas.GUARDADA} else {}), **({"votos": votos} if votos is not None else {}),
                        "ms_do_vetor": medida.get("ms_do_vetor", ms(inicio, t_vetor)), "ms_do_preparo": ms(inicio, t_preparo),
                        "ms_dos_nomes": round(espera_dos_nomes * 1000, 1), "ms_do_banco": ms(t_vetor, t_banco), "ms_dos_cartoes": ms(t_banco, t_cartoes), "ms_do_modelo": ms(t_banco, fim),
@@ -634,6 +663,93 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
                        **({"em_partes": True} if falta_completar else {}), **({"completou": len(tres) - len(na_tela)} if na_tela else {}), **({"duas_listas": True} if sum(r.saiu for r in rodadas) > 1 else {}),
                        **({"erro_do_vetor": medida["erro"]} if "erro" in medida else {}),
                        **({"erro_do_modelo": erro_do_modelo} if erro_do_modelo else {})}}
+
+
+def as_tres(candidatas: list[dict[str, Any]], escolha: str | None) -> list[dict[str, Any]]:
+    """A escolhida pelo modelo primeiro. As que completam são as primeiras da busca, e entre elas as da mesma secretaria vão na frente."""
+    primeira = [c for c in candidatas if escolha is not None and escolha in c["linhas_da_mesma_compra"]]
+    outras = [c for c in candidatas if c not in primeira][:QUANTAS - len(primeira)]
+    return primeira + sorted(outras, key=lambda c: not c["mesma_secretaria"])
+
+
+def _as_mais_perto(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, objeto: str, vetor: Callable[[str], tuple[str | None, dict]] | None,
+                   julgar: Callable[[str, list[dict]], dict], secretaria: str | None, forma: str | None, guarda: Any, ate: float, gasto: _Gasto) -> dict[str, Any]:
+    """A lista da busca que estava no ar até 31/12/2026, para quando a nova não termina no prazo: as compras mais perto do pedido, sem os nomes da coisa e sem ler documento, com a que o modelo
+    aponta na frente. O vetor que não chegou fica de fora, como sempre ficou. O modelo que não disse nada até `ate`, ou que faria a busca passar do teto de gasto, também, e aí saem as 3 mais perto."""
+    from contato import juiz_da_base_de_leitura as juiz
+    inicio, pronto, fila, aponta = time.perf_counter(), None, ThreadPoolExecutor(2), None
+    sobra = lambda menos=0.0: max(0.0, ate - menos - time.perf_counter())  # noqa: E731
+    try:
+        if vetor is not None:
+            try:
+                pronto = fila.submit(vetor, objeto).result(timeout=sobra(TEMPO_DO_BANCO_S))[0]
+            except Exception as erro:  # noqa: BLE001 - sem o vetor, a busca é só pelas palavras
+                print(para_o_log(f"[tela-do-piloto] as mais perto, sem o vetor: {type(erro).__name__}"), file=sys.stderr, flush=True)
+        achadas = chamar_banco("compras_para_escolher.candidatas", {
+            "pergunta": juiz.RESUMO_DA_PERGUNTA, "usuario_id": usuario_id, "tipo": tipo, "objeto": objeto, "so_as_mais_perto": True,
+            **({"vetor_do_pedido": pronto} if pronto else {}), **({"forma": forma} if forma else {}), **({"secretaria": secretaria} if secretaria else {})})
+        candidatas = achadas["candidatas"]
+        aponta = _DaLista("compra_parecida", {"chave": achadas.get("chave_da_resposta"), "guardada": achadas.get("resposta_guardada"), "com_outra_pessoa": achadas.get("com_outra_pessoa")}, guarda, 0.0)
+        if candidatas and (aponta.guardada or sobra() >= TEMPO_DA_PERGUNTA_S and gasto.cabe_a_que_aponta(candidatas, _texto_do_modelo)):
+            lidas = [{"numero": n, "chave_compra": c["chave_compra"], "objeto": _texto_do_modelo(c)} for n, c in enumerate(candidatas, 1)]
+            aponta.perguntar(fila, functools.partial(julgar, objeto, lidas), juiz.inteira)
+            if wait([aponta.futura], timeout=sobra())[0]:
+                aponta.juntar()
+    finally:
+        fila.shutdown(wait=False)
+        if aponta is not None:
+            aponta.encerrar()
+    dita = aponta.dita
+    tres = as_tres(candidatas, dita.get("escolha") or dita.get("parecida"))
+    disse = "escolheu" if dita.get("escolha") else "parecida" if dita.get("parecida") else "nenhuma" if dita or not candidatas else "falhou"
+    return {"compras": tres, "relacoes": {}, "sugerida": tres[0]["chave_compra"] if disse == "escolheu" else None, "modelo_disse": disse, "falta_completar": False, "gastou_usd": round(gasto.previsto, 6),
+            "medida": {"candidatas": len(candidatas), "as_mais_perto": True, "ms_total": round((time.perf_counter() - inicio) * 1000, 1), "custo_usd": dita.get("custo_usd", 0.0),
+                       **({"erro_do_modelo": aponta.erro} if aponta.erro else {})}}
+
+
+def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, objeto: str, vetor: Callable[[str], tuple[str | None, dict]] | None,
+           julgar: Callable[[str, list[dict]], dict], secretaria: str | None = None, forma: str | None = None, prazo_s: float | None = None, guarda: Any = None,
+           em_partes: bool = False, na_tela: list[str] | None = None, ja_passou_s: float = 0.0, ja_gastou_usd: float = 0.0, ja_perdeu_usd: float = 0.0,
+           **mais: Any) -> dict[str, Any]:
+    """As 3 de Contagem (_pela_nova, com as mesmas entradas e a mesma saída), sem passar do prazo: `prazo_s`, ou PRAZO_DA_BUSCA_S desde o clique, contando o que `ja_passou_s`.
+    Ramon, 31/12/2026: "Acertando 58 de 60, a gente aceita pagar mais de latência em edge cases." e "Um aviso de tente novamente é inaceitável". A busca que não terminou RESERVA_DAS_MAIS_PERTO_S
+    antes do prazo, ou que voltou sem resposta do modelo, corre ao lado de _as_mais_perto. Até o prazo vale a nova, e dali em diante a outra, sem aviso. A página não troca a lista depois.
+    A primeira parte da lista (`em_partes`) tem o prazo dela, e o resto da lista que já está na tela (`na_tela`) não precisa de outra."""
+    gasto = _Gasto(ja_gastou_usd or (_Gasto.DOS_NOMES if _busca_curta(objeto) else 0.0), ja_perdeu_usd)
+    procurar = functools.partial(_pela_nova, chamar_banco, usuario_id, tipo=tipo, objeto=objeto, vetor=vetor, julgar=julgar, secretaria=secretaria, forma=forma, prazo_s=prazo_s, guarda=guarda,
+                                 em_partes=em_partes, na_tela=na_tela, ja_passou_s=ja_passou_s, ja_gastou_usd=ja_gastou_usd, gasto=gasto, **mais)
+    if na_tela:
+        return procurar()
+    if em_partes:
+        try:
+            return procurar()
+        except Exception as erro:  # noqa: BLE001 - uma parte da busca caiu: a página abre e pede o resto, que tem a outra lista. Só sobe o que a outra também não responderia
+            from contato.tela_do_piloto import SemAcesso
+            if isinstance(erro, SemAcesso) or "palavra que a busca entenda" in str(erro):
+                raise
+            print(para_o_log(f"[tela-do-piloto] primeira parte da lista: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+            return {"compras": [], "relacoes": {}, "sugerida": None, "modelo_disse": "falhou", "falta_completar": True, "medida": {"caiu": True, "em_partes": True}}
+    ate, fila = time.perf_counter() + (PRAZO_DA_BUSCA_S - ja_passou_s if prazo_s is None else prazo_s), ThreadPoolExecutor(2)
+
+    def chegou(busca: Future, quando: float | None) -> dict[str, Any] | None:
+        """A lista que `busca` trouxe até `quando`, ou None se ela não chegou, caiu ou veio sem resposta do modelo."""
+        try:
+            lista = busca.result(timeout=None if quando is None else max(0.0, quando - time.perf_counter()))
+        except Exception as erro:  # noqa: BLE001 - a outra lista ainda pode sair, e sem nenhuma o erro sobe no fim
+            if busca.done():
+                print(para_o_log(f"[tela-do-piloto] lista de Contagem: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+            return None
+        return lista if lista.get("respondida", True) else None
+    try:
+        nova = fila.submit(procurar)
+        lista = chegou(nova, ate - RESERVA_DAS_MAIS_PERTO_S)
+        if lista is None:
+            perto = fila.submit(_as_mais_perto, chamar_banco, usuario_id, tipo=tipo, objeto=objeto, vetor=vetor, julgar=julgar, secretaria=secretaria, forma=forma, guarda=guarda, ate=ate, gasto=gasto)
+            # a nova para sozinha no prazo, com o que o modelo já disse
+            lista = (None if nova.done() else chegou(nova, ate + 0.1)) or chegou(perto, None)
+        return lista if lista is not None else nova.result()
+    finally:
+        fila.shutdown(wait=False)
 
 
 def _cartao_de_fora(c: dict[str, Any]) -> dict[str, Any]:
@@ -841,7 +957,7 @@ class _Pagina:
         if not lista.get("falta_completar"):
             return ""
         # com compras na tela, o tela.js põe aqui a assinatura do formulário delas. Sem nenhuma, a assinatura da lista vazia já vai pronta, e os cartões cinza seguram o lugar
-        vazia = "" if lista["compras"] else selar(self.segredo, {"u": self.usuario_id, "p": self.processo, "t": self.tipo, "x": self.texto, "o": "contagem", "s": None, "n": 0, "c": [], "g": lista.get("gastou_usd", 0.0)})
+        vazia = "" if lista["compras"] else selar(self.segredo, {"u": self.usuario_id, "p": self.processo, "t": self.tipo, "x": self.texto, "o": "contagem", "s": None, "n": 0, "c": [], "g": lista.get("gastou_usd", 0.0), "gp": lista.get("perdeu_usd", 0.0)})
         return (f'<form class="falta-completar" method="post" action="{_e(self.base)}{ROTA}" data-completar>{self.escondidos("completar", texto=self.texto, lista=vazia)}'
                 f'{self._lugar_do_resto(PROCURANDO_OUTRO_NOME if vazia else COMPLETANDO, not vazia)}</form>'
                 + ('<div class="cartoes-por-vir" aria-hidden="true"><i></i><i></i><i></i></div>' if vazia else ""))
@@ -1288,16 +1404,24 @@ def _relacoes(tela: Any, campos: dict[str, str], fonte: Any, usuario_id: int, se
     return tela._resposta(200, json.dumps(ditas), extra={"content-type": "application/json"})
 
 
-def _completar(tela: Any, pg: _Pagina, fonte: Any, campos: dict[str, str], tem_de_fora: bool, adiantada: Any, nomes: Any) -> dict:
+def quanto_passou(campos: dict[str, str], sem_dizer: float = 0.0) -> float:
+    """Quantos segundos a pessoa já esperou desde o clique, que o tela.js manda em `passou`. Depois do prazo o banco esteve fora do ar, e a busca começa outra vez do zero."""
+    passou = float(campos["passou"]) if re.fullmatch(r"\d{1,4}(\.\d{1,3})?", campos.get("passou", "")) else sem_dizer
+    return passou if passou < PRAZO_DA_BUSCA_S else 0.0
+
+
+def _completar(tela: Any, pg: _Pagina, fonte: Any, campos: dict[str, str], tem_de_fora: bool, adiantada: Any, nomes: Any, inicio: float) -> dict:
     """O resto da lista que já está na tela, em JSON, para o tela.js: os cartões novos, que entram no fim dela, a assinatura da lista inteira e o que vem depois dela (o aviso e a
     busca em outros órgãos). O que está na tela não muda. A assinatura da lista mostrada diz quais são, e o texto do pedido é o dela. Quando a primeira parte saiu sem nenhuma compra,
     volta a lista inteira ("inteira"), que entra no lugar da espera."""
     selo = abrir_selo(pg.segredo, campos.get("lista", ""))
     if selo is None or (selo.get("u"), selo.get("p"), selo.get("t"), selo.get("o")) != (pg.usuario_id, pg.processo, pg.tipo, "contagem") or selo["x"] != pg.texto:
         return tela._resposta(400, "{}", extra={"content-type": "application/json"})
-    na_tela, ja_gastou = [c[0] for c in selo["c"]], selo.pop("g", 0.0)
+    na_tela, ja_gastou, ja_perdeu = [c[0] for c in selo["c"]], selo.pop("g", 0.0), selo.pop("gp", 0.0)
+    ja_passou = quanto_passou(campos, PRAZO_DAS_DUAS_S) + time.monotonic() - inicio
     try:
-        lista = fonte.tres_compras(pg.usuario_id, pg.tipo, pg.texto_para_fora, pg.p["processo"]["secretaria"], pg.forma, adiantada=adiantada, nomes=nomes, na_tela=na_tela, ja_gastou_usd=ja_gastou)
+        lista = fonte.tres_compras(pg.usuario_id, pg.tipo, pg.texto_para_fora, pg.p["processo"]["secretaria"], pg.forma, adiantada=adiantada, nomes=nomes, na_tela=na_tela, ja_gastou_usd=ja_gastou,
+                                   ja_perdeu_usd=ja_perdeu, ja_passou_s=ja_passou)
     except tela.FonteIndisponivel as falha:
         print(para_o_log(f"[tela-do-piloto] completar a lista: {para_o_log(falha)[:200]}"), file=sys.stderr, flush=True)
         return tela._resposta(503, "{}", extra={"content-type": "application/json"})
@@ -1383,7 +1507,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         return _pagina_do_clique(tela, pg, fonte, adiantada, bool(funcao_de_fora), inicio)
 
     if acao == "completar":
-        return _completar(tela, pg, fonte, campos, bool(funcao_de_fora), adiantada, nomes)
+        return _completar(tela, pg, fonte, campos, bool(funcao_de_fora), adiantada, nomes, inicio)
     if acao == "sem_modelo":
         gravada = fonte.gravar_escolha(usuario_id, pg.processo, {"tipo": pg.tipo, "origem": "sem_modelo", "mostradas": [], "texto_buscado": pg.texto,
                                                       "so_o_documento": pg.so_o_documento or campos.get("so_o_documento") == "1"})
@@ -1428,10 +1552,13 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     so_a_lista = campos.get("pedaco") == "1"
     if len(pg.texto) < 3:
         return _recusa(tela, pg, so_a_lista, "Escreva o que você quer comprar.")
+    # a busca que o clique não terminou volta aqui com o tempo já gasto: o que sobra não dá para a lista em partes
+    ja_passou = quanto_passou(campos) + time.monotonic() - inicio
+    em_partes = (so_a_lista or campos.get("refaz") == "1") and ja_passou < PRAZO_DA_LISTA_S - TEMPO_DA_PERGUNTA_S
     try:
-        lista = fonte.tres_compras(usuario_id, pg.tipo, pg.texto_para_fora, p["processo"]["secretaria"], forma, **({"so_palavras": True} if campos.get("so_palavras") == "1" else {}),
+        lista = fonte.tres_compras(usuario_id, pg.tipo, pg.texto_para_fora, p["processo"]["secretaria"], forma, ja_passou_s=ja_passou, **({"so_palavras": True} if campos.get("so_palavras") == "1" else {}),
                                    **({"adiantada": adiantada} if adiantada is not None and pg.texto == digitado else {}),
-                                   **({"nomes": nomes} if nomes is not None and pg.texto == digitado else {}), **({"em_partes": True, "ja_passou_s": time.monotonic() - inicio} if so_a_lista or campos.get("refaz") == "1" else {}))
+                                   **({"nomes": nomes} if nomes is not None and pg.texto == digitado else {}), **({"em_partes": True} if em_partes else {}))
     except tela.FonteIndisponivel as falha:
         if "palavra que a busca entenda" not in str(falha):
             print(para_o_log(f"[tela-do-piloto] compras parecidas: a busca caiu: {para_o_log(falha)[:200]}"), file=sys.stderr, flush=True)

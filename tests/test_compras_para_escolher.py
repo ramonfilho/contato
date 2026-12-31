@@ -197,6 +197,11 @@ def test_as_candidatas_trazem_o_cartao_a_secretaria_e_o_comeco_do_documento(con,
     assert cha["documentos"] == {TR: 2, EDITAL: 2} and cha["comeco"].startswith("COMEÇO termo_de_referencia 2")
     assert obra["documentos"] == {ETP: 2, EDITAL: 2} and obra["comeco"] is None
     assert len(cha["comeco"]) <= escolher.TAMANHO_DO_COMECO and cha["modalidade_nome"] == "Pregão - Eletrônico"
+    # a lista da busca que passou do prazo: as mesmas mais perto, sem nome nenhum e sem ler documento
+    perto = escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto="aquisição de café", secretaria="educacao", so_as_mais_perto=True)["candidatas"]
+    assert {c["chave_compra"] for c in perto} == set(por) and all("bate_por" not in c and "documentos" in c for c in perto)
+    with pytest.raises(escolher.EntradaInvalida):
+        escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto="aquisição de café", so_as_mais_perto=True, nomes=["café"])
 
 
 @pytest.mark.parametrize("unidade, no_cartao", [
@@ -433,10 +438,10 @@ def test_o_texto_digitado_chega_ao_redator_e_volta_no_trocar(con, compras, site,
 
 
 def test_quando_o_vetor_demora_a_pagina_segue_so_pelas_palavras(compras, site, processo, na_lambda, monkeypatch, capsys):  # noqa: F811
-    """A função do vetor recebe o pedido e não responde. A página espera até 20 s ao todo (aqui, o vetor tem 0,3 s) e mostra as compras
+    """A função do vetor recebe o pedido e não responde. A lista sai em até 7 s desde o clique (aqui, o vetor tem 0,3 s) e mostra as compras
     da busca por palavras, sem aviso nenhum."""
     site.juiz(compras["leite"])
-    assert vetor_de_sentido.ESPERA_S[vetor_de_sentido.TIPO_PEDIDO] == 17.5 and pagina.PRAZO_DA_BUSCA_S == 19.5
+    assert vetor_de_sentido.ESPERA_S[vetor_de_sentido.TIPO_PEDIDO] == 17.5 and pagina.PRAZO_DA_BUSCA_S < 7
     monkeypatch.setitem(vetor_de_sentido.ESPERA_S, vetor_de_sentido.TIPO_PEDIDO, 0.3)
     with socket.create_server(("127.0.0.1", 0)) as mudo:
         def conexao(host):

@@ -28,3 +28,11 @@ A palavra com letra errada e a busca vazia, em 28/12/2026:
 - A lista com os outros nomes vai ao modelo assim que os nomes chegam, sem esperar a primeira. A página responde sempre antes de 3 segundos.
 - A frase em que a empresa contratada dá alguma coisa aos empregados dela não conta mais como item comprado.
 - Na busca do alto, a primeira parte sem compra diz que a procura continua, e a lista que chega depois entra inteira. Antes a página dizia que não havia nenhuma e perdia as que chegavam.
+
+31/12/2026, à tarde: a busca volta ao comportamento do `dc9c805c`, que acerta mais, e ganha um limite de 7 segundos. Não muda o banco.
+
+- Do clique até a lista são no máximo 7 segundos: 6,2 no servidor (`PRAZO_DA_BUSCA_S`) e o resto para a rede e a página. O limite era de 19,5 segundos. O `tela.js` manda em `passou` quanto a pessoa já esperou, e os dois pedidos da mesma busca dividem o mesmo prazo.
+- Quando a busca não termina, a página mostra a lista da busca de antes: as compras mais perto do pedido, com a que o modelo aponta na frente (`_as_mais_perto`, em contato/tela_compras_parecidas.py). Ela começa a ser feita 2,2 segundos antes do prazo, sai sem aviso e não é trocada depois. Vale também quando o modelo, o vetor ou a leitura dos documentos cai.
+- Sem nada para mostrar, a primeira parte da lista espera a resposta do modelo por até 4 segundos. Antes ela parava em 2,85 e a página pedia tudo outra vez.
+- No pedido do resto só se paga a relação da compra que ainda pode mudar a lista, e a conta soma o que a primeira parte já gastou.
+- A cesta que o sindicato manda a empresa pagar aos empregados não conta mais como item comprado. Em 346 buscas e nomes, a regra só mudou "cesta básica" e "coffee break", que mostrava o vale lanche da folha.

@@ -114,6 +114,17 @@ def test_sem_nenhuma_certa_a_segunda_nao_espera_a_primeira_acabar(monkeypatch):
     assert parecidas.PRAZO_DA_LISTA_S <= parecidas.PRAZO_DAS_DUAS_S < 3 and not hasattr(parecidas, "PRAZO_SEM_NADA_S")
 
 
+def test_sem_nada_para_mostrar_a_pagina_espera_a_segunda_em_vez_de_pagar_outra_vez(monkeypatch):
+    """31/12/2026: a lista pode passar um pouco de 3 s, e a resposta que chega nessa espera já é a final. O pedido do resto pagaria a segunda lista de novo e passaria de 1 centavo."""
+    monkeypatch.setattr(parecidas, "PRAZO_DA_LISTA_S", 0.9)
+    monkeypatch.setattr(parecidas, "PRAZO_DAS_DUAS_S", 1.0)
+    monkeypatch.setattr(parecidas, "TEMPO_DA_PERGUNTA_S", 0.1)
+    papel = Papel([], ["n1"], serve=["n1"], modelo_s=1.0)
+    papel.nomes_s = 0.3
+    r, levou = papel.listar()
+    assert chaves(r) == ["n1"] and not r["falta_completar"] and 1.2 < levou < 2.0
+
+
 def test_a_que_so_a_primeira_lista_aprovou_nao_some():
     papel = Papel(["p1", "p2"], ["p2", "n1"], serve=["p1", "n1"])
     r, _ = papel.listar()

@@ -800,10 +800,12 @@
     fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) { nomes.value = d.nomes; }).catch(function () {}).then(depois);
   }
 
+  var clicou = performance.timeOrigin || Date.now();      // a hora do clique: o que abriu esta página ou, depois, o de Procurar
   // Um pedido que cai é refeito a cada 2 s, por até 18 s. `ler` recebe a resposta que veio.
   function pedirAteVir(endereco, dados, ler) {
     var inicio = Date.now();
     return (function pedir() {
+      dados.set('passou', ((Date.now() - clicou) / 1000).toFixed(1));      // o servidor conta o prazo da lista desde o clique (PRAZO_DA_BUSCA_S)
       return fetch(endereco, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) {
         if (!r.ok || r.redirected) throw new Error('resposta ' + r.status);
         return ler(r);
@@ -1043,6 +1045,7 @@
     var ja = Number(form.getAttribute('data-ja-esperou')) || 0;
     var inicio = Date.now() - ja * 1000, controle = new AbortController(), guardada = null, acabou = false;
     form.removeAttribute('data-ja-esperou');
+    clicou = inicio;
     if (encerrarBusca) encerrarBusca();
     function encerrar() {
       acabou = true;
@@ -1094,6 +1097,7 @@
       if (acabou) return;
       var dados = new URLSearchParams(new FormData(form));
       dados.append(marca, '1');
+      dados.append('passou', ((Date.now() - inicio) / 1000).toFixed(1));
       if (soPalavras) dados.append('so_palavras', '1');
       fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin', signal: controle.signal }).then(function (r) {
         if (!r.ok && r.status !== 400) throw new Error('resposta ' + r.status);
@@ -1285,7 +1289,7 @@
         });
       })();
     }
-    lugar.addEventListener('submit', function (e) { e.preventDefault(); procurar(); });
+    lugar.addEventListener('submit', function (e) { e.preventDefault(); clicou = Date.now(); procurar(); });
     lugar.addEventListener('procurar', procurar);
     if (n) { botao.hidden = true; espera.hidden = false; lugar.setAttribute('aria-busy', 'true'); } else procurar();
   });

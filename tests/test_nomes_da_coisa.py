@@ -78,7 +78,7 @@ def test_a_lista_sai_so_com_as_digitadas_e_se_completa_no_fim_sem_mexer_no_que_e
 
 def test_a_lista_nao_espera_o_modelo_que_demora(monkeypatch):
     """A que tem o nome inteiro no título aparece sem a relação, e a etiqueta dela vem depois."""
-    monkeypatch.setattr(parecidas, "PRAZO_DO_RESTO_S", 0.2)
+    monkeypatch.setattr(parecidas, "PRAZO_DA_BUSCA_S", 0.2)
     monkeypatch.setattr(parecidas, "PRAZO_MINIMO_DO_MODELO_S", 0.1)
     inicio = time.perf_counter()
     r, _ = _listar(_banco(["a", "b", "c"], []), demora=1.0)
@@ -201,6 +201,17 @@ def test_o_que_a_empresa_da_aos_empregados_dela_nao_e_item_comprado(con):
     _compra_com_partes(con, MUNICIPIO, 77, "Material para o recadastramento", _parte(TIPO, 1, ["Lote 2: cordão e crachá em PVC para os servidores. Quantidade: 900 unidades"]))
     chaves = [f"{MUNICIPIO}-1-0000{n}/2026" for n in (75, 76, 77)]
     assert list(nomes_da_coisa.nos_itens(con, ["crachá com cordão"], chaves, com_trechos=True)) == chaves[2:]
+
+
+def test_a_cesta_que_o_sindicato_manda_pagar_aos_empregados_nao_e_cesta_comprada(con):
+    """31/12/2026: "cesta básica" mostrava como igual a manutenção predial, em que a empresa dá a cesta aos empregados dela."""
+    from contato import nomes_da_coisa
+    from tests.test_base_de_leitura import MUNICIPIO, TR as TIPO, _compra_com_partes, _parte
+    _compra_com_partes(con, MUNICIPIO, 78, "Manutenção predial", _parte(TIPO, 1, ["Verificar com a entidade sindical os acordos que exijam plano de saúde e cesta básica por categoria, 12 meses"]))
+    _compra_com_partes(con, MUNICIPIO, 79, "Limpeza de vias", _parte(TIPO, 1, ["VALE TRANSP. (2 UN P/DIA) GRATIFICAÇÃO DE\nFÉRIAS CESTA BÁSICA R$ / MÊS CESTA NATALINA 2 UN"]))
+    _compra_com_partes(con, MUNICIPIO, 80, "Gêneros para as famílias", _parte(TIPO, 1, ["Gêneros alimentícios no formato cesta básica lacrada. Quantidade: 900 unidades"]))
+    chaves = [f"{MUNICIPIO}-1-0000{n}/2026" for n in (78, 79, 80)]
+    assert list(nomes_da_coisa.nos_itens(con, ["cesta básica"], chaves, com_trechos=True)) == chaves[2:]
 
 
 @pytest.mark.parametrize("texto", ["AQUISIÇÃO DE CADEIRA", "3º café m² – ação", "a\u2013ç\U0001f600é"])
