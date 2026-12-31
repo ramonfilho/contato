@@ -18,7 +18,6 @@ from contato.tela_visual import _e, icone
 AVISO_DA_FOLHA = ' data-aviso="Folha baixada."'          # a que baixa sozinha não avisa de novo: a página já diz que os papéis foram gravados
 MUDAR, ANOTAR = "mudar_o_tipo", "obra"          # os dois envios desta parte
 CAMPOS_DA_TELA = {"valor_da_planilha": obra.VALOR, "data_base": obra.DATA_BASE, "prazo_da_obra": obra.PRAZO, "sei_da_obra": obra.SEI}
-OUTRA_PESSOA = "Nada foi gravado. Outra pessoa mudou o mesmo campo enquanto você escrevia. O que você escreveu está na caixa. Confira e salve de novo."
 
 
 def pode(cascata: dict, compra: dict) -> bool:
@@ -86,9 +85,10 @@ def papeis(base: str, cascata: dict, compra: dict, consulta: dict[str, str]) -> 
         ajuda = f"<small>{_e(detalhe)}</small>" if detalhe else ""
         return f'<div class="br-checkbox"><input id="{nome}" name="{nome}" type="checkbox" value="1"{" checked" if sim else ""}{mais}><label for="{nome}"><strong>{_e(rotulo)}</strong>{ajuda}</label></div>'
     linhas = "".join(linha(f"chegou_{p}", nome, vem, p in tem, " data-um-papel") for p, (nome, vem, _) in obra.PAPEIS.items())
+    # sem o autocomplete, o Voltar do navegador devolvia as caixas de antes junto da linha de agora, e salvar apagava o que outra pessoa marcou
     # vazio de propósito no começo: a folha é um papel do processo, e quem diz que chegou é a pessoa
     return (f'<section class="bloco papeis-da-obra" id="obra" aria-labelledby="h-obra"><h2 id="h-obra">Os papéis chegaram?</h2>'
-            f'<form method="post" action="{_e(base)}{tc.COMPRA}" data-ui-protege>{tc.escondidos(cascata, compra, "", acao=ANOTAR)}'
+            f'<form method="post" action="{_e(base)}{tc.COMPRA}" autocomplete="off" data-ui-protege>{tc.escondidos(cascata, compra, "", acao=ANOTAR)}'
             f'<fieldset><legend>O que a engenharia mandou</legend>{linha("chegou_tudo", "Chegou tudo", "", len(tem) == len(obra.PAPEIS), " data-todos-os-papeis")}{linhas}</fieldset>'
             f'<div class="campos-da-obra">{_campo("sei_da_obra", "Número do processo no SEI", v["sei_da_obra"], "", 60, erros["sei_da_obra"])}{_campo("valor_da_planilha", "Valor total da planilha, em reais", v["valor_da_planilha"], "195.500,00", 24, erros["valor_da_planilha"])}'
             f'{_campo("data_base", "Data-base da planilha, mês e ano", v["data_base"], "10/2026", 40, erros["data_base"])}{_campo("prazo_da_obra", "Prazo da obra", v["prazo_da_obra"], "180 dias", 40, erros["prazo_da_obra"])}</div><input type="text" hidden name="sobre" value="{_e(sobre)}">'
@@ -167,6 +167,5 @@ def gravar(tela: Any, fonte: Any, usuario_id: int, numero: int, campos: dict[str
             campos[nome] = _na_tela(campo, r["escrito"][campo])
     tem = (r["escrito"].get(obra.CHEGARAM) or "").split(",")
     campos.update({f"chegou_{p}": "1" if p in tem else "" for p in obra.PAPEIS}, sobre=str(r["sobre"]))
-    campos.update({f"errado_{na_tela[c]}": f"Enquanto você escrevia, outra pessoa gravou {_na_tela(c, agora)}. Confira qual vale e salve." if agora
-                   else "Enquanto você escrevia, outra pessoa apagou este campo. Confira e salve." for c, agora in r["batem"].items()})
-    return "", OUTRA_PESSOA
+    campos.update({f"errado_{na_tela[c]}": tc.o_que_a_outra_fez(_na_tela(c, agora)) for c, agora in r["batem"].items()})
+    return "", tc.OUTRA_PESSOA

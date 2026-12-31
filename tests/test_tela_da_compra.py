@@ -44,7 +44,7 @@ def test_a_pagina_mostra_as_9_etapas_com_quem_esta_a_vez_e_o_proximo_passo(site,
     compra = abrir(quem["saude"])
     dela, central = site.pagina("saude", "/compra", f"processo={compra}"), site.pagina("central", "/compra", f"processo={compra}")
     assert [nome for _, nome in etapas_da_compra.ETAPAS if f"<span>{nome}</span>" not in dela] == []
-    assert "Etapa 2 de 9:" in dela and "Está com você." in dela and "O sistema está escolhendo a compra que serve de modelo." in dela and "cadeira de rodas" in dela
+    assert "Etapa 2 de 9:" in dela and "Está com você." in dela and "Falta escolher a compra que serve de modelo." in dela and "cadeira de rodas" in dela
     assert "A compra está com a secretaria." in central and "data-escolhe-o-modelo" not in central
     # preencher é de quem vê a compra, e a etapa que já acabou não tem mais o botão
     assert dela.count(">Preencher</a>") == 8 and 'id="campos-pedido"' not in dela
@@ -203,3 +203,70 @@ def test_escrever_sem_modelo_vem_depois_das_compras_que_existem(site, quem):  # 
     compra = abrir(quem["saude"])
     pagina = site.pagina("saude", "/compras-parecidas", f"processo={compra}")
     assert pagina.index('id="lista"') < pagina.index("Nenhuma serve? O sistema também escreve") < pagina.index(">Escrever sem modelo</button>") and "Voltar para a compra" in pagina
+
+
+# ---------- duas pessoas na mesma compra ----------
+
+def da_etapa(pagina, qual):
+    """O que o navegador manda se a pessoa salvar o formulário como ele veio."""
+    dentro = re.search(rf'<form class="campos-da-etapa" id="campos-{qual}".*?</form>', pagina, re.DOTALL)[0]
+    campos = {re.search(r' name="([^"]*)"', c)[1]: html.unescape(re.search(r' value="([^"]*)"', c)[1]) for c in re.findall(r"<input [^>]*>", dentro)}
+    del campos["token"]          # é de cada sessão, e o site de teste põe o de quem envia
+    return campos
+
+
+def dois(campos):
+    return {c: campos[c] for c in ("responsavel", "prazo")}
+
+
+def test_a_pagina_aberta_antes_nao_apaga_o_responsavel_nem_o_prazo(site, quem):  # noqa: F811
+    compra = abrir(quem["saude"])
+    pagina = lambda pessoa, mais="": site.pagina(pessoa, "/compra", f"processo={compra}{mais}")  # noqa: E731
+    velha = da_etapa(pagina("central"), "edital")
+    assert "feito=anotou#" in site.abre("saude", "/compra", campos={**velha, "responsavel": "Otto", "prazo": "30/12/2027"})["headers"]["location"]
+    # a página velha salva sem mudar nada, e depois mudando só o prazo por cima do que ela mostrava
+    assert "feito=anotou_de_duas#etapa-edital" in site.abre("central", "/compra", campos=velha)["headers"]["location"]
+    assert dois(da_etapa(pagina("saude"), "edital")) == {"responsavel": "Otto", "prazo": "30/12/2027"}
+    assert "O que mudou nesta compra enquanto você escrevia também está aqui." in pagina("central", "&feito=anotou_de_duas")
+    outra = da_etapa(pagina("central"), "edital")
+    assert site.abre("saude", "/compra", campos={**outra, "responsavel": "Olga"})["statusCode"] == 303
+    assert "feito=anotou_de_duas" in site.abre("central", "/compra", campos={**outra, "prazo": "15/01/2028"})["headers"]["location"]
+    assert dois(da_etapa(pagina("saude"), "edital")) == {"responsavel": "Olga", "prazo": "15/01/2028"}
+    # quem está com a página em dia apaga, e isso vale. O segundo clique igual não diz que outra pessoa mexeu
+    em_dia = da_etapa(pagina("saude"), "edital")
+    for _ in range(2):
+        assert "feito=anotou#" in site.abre("saude", "/compra", campos={**em_dia, "prazo": ""})["headers"]["location"]
+    assert dois(da_etapa(pagina("central"), "edital")) == {"responsavel": "Olga", "prazo": ""}
+
+
+def test_as_duas_mudaram_o_mesmo_campo_da_etapa_e_nada_se_perde(site, quem):  # noqa: F811
+    compra = abrir(quem["saude"])
+    pagina = lambda pessoa: site.pagina(pessoa, "/compra", f"processo={compra}")  # noqa: E731
+    velha, do_sei = da_etapa(pagina("central"), "edital"), da_etapa(pagina("central"), "sei")
+    assert site.abre("saude", "/compra", campos={**velha, "responsavel": "Otto", "prazo": "30/12/2027"})["statusCode"] == 303
+    volta = site.abre("central", "/compra", campos={**velha, "prazo": "15/01/2028"})
+    corpo = html.unescape(volta["body"])
+    assert volta["statusCode"] == 400 and "Outra pessoa mudou o mesmo campo enquanto você escrevia." in corpo
+    assert 'data-ui-erro="Enquanto você escrevia, outra pessoa gravou 30/12/2027. Confira qual vale e salve."' in corpo and corpo.count(' data-ui-erro="') == 1
+    assert dois(da_etapa(pagina("saude"), "edital")) == {"responsavel": "Otto", "prazo": "30/12/2027"}          # nada foi trocado ainda
+    agora = da_etapa(volta["body"], "edital")
+    assert dois(agora) == {"responsavel": "Otto", "prazo": "15/01/2028"} and dois(da_etapa(volta["body"], "requisicao")) == {"responsavel": "", "prazo": ""}
+    assert site.abre("central", "/compra", campos=agora)["statusCode"] == 303
+    assert dois(da_etapa(pagina("saude"), "edital")) == {"responsavel": "Otto", "prazo": "15/01/2028"}
+    # o número do SEI segue a mesma regra, e a página que não diz a linha não apaga nada
+    assert site.abre("saude", "/compra", campos={**do_sei, "processo_no_sei": "2026.01.123"})["statusCode"] == 303
+    volta = site.abre("central", "/compra", campos={**do_sei, "processo_no_sei": "2026.09.999"})
+    assert volta["statusCode"] == 400 and "outra pessoa gravou 2026.01.123." in html.unescape(volta["body"]) and da_etapa(volta["body"], "sei")["processo_no_sei"] == "2026.09.999"
+    sem_linha = {k: v for k, v in do_sei.items() if k != "sobre"}
+    assert site.abre("central", "/compra", campos=sem_linha)["statusCode"] == 303 and da_etapa(pagina("saude"), "sei")["processo_no_sei"] == "2026.01.123"
+
+
+def test_o_dia_que_nao_existe_volta_com_o_que_a_pessoa_escreveu(site, quem):  # noqa: F811
+    """O envio recusado perdia o nome e o dia que ela tinha escrito. A linha continua a de antes, porque outra pessoa pode gravar enquanto ela corrige."""
+    compra = abrir(quem["saude"])
+    velha = da_etapa(site.pagina("central", "/compra", f"processo={compra}"), "edital")
+    assert site.abre("saude", "/compra", campos={**velha, "prazo": "30/12/2027"})["statusCode"] == 303
+    volta = da_etapa(site.abre("central", "/compra", campos={**velha, "responsavel": "Olga", "prazo": "31/02/2028"})["body"], "edital")
+    assert dois(volta) == {"responsavel": "Olga", "prazo": "31/02/2028"} and volta["sobre"] == velha["sobre"]
+    assert site.abre("central", "/compra", campos={**volta, "prazo": ""})["statusCode"] == 303
+    assert dois(da_etapa(site.pagina("saude", "/compra", f"processo={compra}"), "edital")) == {"responsavel": "Olga", "prazo": "30/12/2027"}

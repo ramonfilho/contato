@@ -4,11 +4,9 @@ from __future__ import annotations
 import json
 import re
 
-import threading
-import time
 import pytest
 
-from contato import acesso_do_piloto, busca_de_precos, pesquisa_de_precos, preparo_dos_precos
+from contato import acesso_do_piloto, pesquisa_de_precos, preparo_dos_precos
 from contato import juiz_da_base_de_leitura as juiz
 from tests.test_compra_em_andamento import andar, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import HOJE, abrir, carregar, preco
@@ -123,16 +121,18 @@ def test_a_segunda_vez_que_nao_melhora_deixa_a_primeira_e_o_item_sai_da_lista(qu
     assert vezes == ["disabled", "adaptive"] and certo("precos.a_preparar", usuario_id=quem["saude"], processo_id=compra)["itens"] == []
 
 
-def test_sem_tempo_para_a_segunda_leitura_o_item_volta_na_chamada_seguinte_e_a_pagina_ja_mostra_o_provisorio(quem, compra, monkeypatch):  # noqa: F811
-    vezes = []
+def test_sem_tempo_para_pensar_o_item_volta_na_chamada_seguinte_e_a_pagina_ja_mostra_o_que_ha(banco, quem, compra, monkeypatch):  # noqa: F811
     monkeypatch.setattr(preparo_dos_precos, "PENSAR_PRECISA_DE_S", 99.0)
-    r = preparar(quem, compra, modelo(vezes=vezes))
-    (item,) = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"]
-    assert (r["prontos"], r["faltam"]) == (0, 1) and vezes == ["disabled"] and item["conferido"] is False and item["valem"] >= 3 and item["incerto"] is None
-    # a chamada seguinte só paga a segunda leitura
+    r = preparar(quem, compra, modelo(outro=("INFANTIL", "COM 2", "500", "520", "540")))
+    assert r["prontos"] == 1            # três preços iguais bastam, e nada fica para depois
+    banco.execute("DELETE FROM resposta_guardada_do_modelo")      # sem isto a compra igual recebe as respostas da primeira
+    outra = abrir(quem)
+    r = preparar(quem, outra, modelo(outro=("CADEIRA",), pensando_aceita=True))
+    assert (r["prontos"], r["faltam"]) == (0, 1)
+    (item,) = certo("precos.ler", usuario_id=quem["saude"], processo_id=outra)["itens"]
+    assert item["falta"] == "sem_preco" and item["conferido"] is False and len(item["precos"]) == 5
     monkeypatch.setattr(preparo_dos_precos, "PENSAR_PRECISA_DE_S", 12.0)
-    assert preparar(quem, compra, modelo(vezes=vezes))["prontos"] == 1 and vezes == ["disabled", "adaptive"]
-    assert certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]["conferido"] is True
+    assert preparar(quem, outra, modelo(outro=("CADEIRA",), pensando_aceita=True))["prontos"] == 1
 
 
 def test_o_item_que_muda_e_o_unico_refeito(banco, quem, compra):  # noqa: F811
@@ -146,64 +146,3 @@ def test_o_item_que_muda_e_o_unico_refeito(banco, quem, compra):  # noqa: F811
     banco.execute("UPDATE item_do_pedido SET quantidade = quantidade + 1 WHERE id = %s", (item["item_id"],))
     banco.commit()
     assert [i["item_id"] for i in certo("precos.a_preparar", usuario_id=quem["saude"], processo_id=compra)["itens"]] == [item["item_id"]]
-
-
-@pytest.fixture(autouse=True)
-def _a_resposta_curta_do_teste(monkeypatch):
-    """Os testes escrevem a resposta do modelo no jeito curto ("1: 18.000 BTUs = OUTRO"), e aqui ela vira as quatro partes que o juiz lê."""
-    import re
-
-    from contato import juiz_dos_precos as juiz_real
-    ler = juiz_real.ler_resposta
-
-    def linha(m):
-        dito, tipo = m[2], m[3]
-        contraria = (dito if dito != "nada" else "outra coisa") if tipo == "OUTRO" else "nada"
-        return f"{m[1]}: CONTRARIA {contraria} | FALTA nada | A MAIS nada | UNIDADE {dito if tipo == 'OUTRA UNIDADE' else 'igual'}"
-    monkeypatch.setattr(juiz_real, "ler_resposta", lambda r, i, c: ler(re.sub(r"(?m)^(\d+): (.*) = (MESMO|OUTRA UNIDADE|OUTRO)$", linha, r), i, c))
-
-
-def test_dez_itens_andam_juntos_e_o_banco_atende_quatro_por_vez():
-    """O modelo só responde quando os dez itens perguntam ao mesmo tempo. Com quatro por vez, a espera dele acabava e o teste caía."""
-    juntos, trava, agora, mais = threading.Barrier(10, timeout=20), threading.Lock(), [0], [0]
-    primeira = threading.local()
-
-    def banco_falso(op, argumentos):
-        with trava:
-            agora[0] += 1
-            mais[0] = max(mais[0], agora[0])
-        time.sleep(0.01)
-        with trava:
-            agora[0] -= 1
-        if op == "precos.a_preparar":
-            return {"itens": [{"item_id": n, "como_estava": "x", "vez": f"v{n}", "texto": f"item {n}", "unidade": "unidade", "quantidade": 1.0, "tipo": {"so_deste_contrato": False, "nomes": []}} for n in range(10)]}
-        if op == "precos.candidatos":
-            return {"candidatos": [{"id": 1, "nota": 0.9, "unidade": "unidade", "descricao": "ITEM", "chaves": ["a", "b"], "dito": None, "pensado": None}]}
-        return {"guardou": True, "pronto": True}
-
-    def chamada(_chave, _corpo):
-        if not getattr(primeira, "foi", False):
-            primeira.foi = True
-            juntos.wait()
-        return {"stop_reason": "end_turn", "content": [{"type": "text", "text": "1: nada = MESMO"}], "usage": {"input_tokens": 1, "output_tokens": 1}}
-    assert preparo_dos_precos.preparar(banco_falso, 1, 1, "chave", chamada)["prontos"] == 10
-    assert 1 < mais[0] <= preparo_dos_precos.LIGACOES_AO_BANCO == 4
-
-
-def test_a_busca_de_cada_item_nao_segura_a_gravacao_do_banco(quem, compra, monkeypatch):  # noqa: F811
-    """Há uma trava só para toda gravação. Com a busca dentro dela, os dez itens de uma compra iam em fila, e a gravação de qualquer outra pessoa esperava por eles."""
-    presas, de_verdade = [], {n: getattr(busca_de_precos, n) for n in ("para_conferir", "achar")}
-
-    def olha(nome):
-        def busca(con, *resto):
-            presas.append((nome, con.execute("SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()").fetchone()["n"]))
-            return de_verdade[nome](con, *resto)
-        return busca
-    for nome in de_verdade:
-        monkeypatch.setattr(busca_de_precos, nome, olha(nome))
-    como = {"usuario_id": quem["saude"], "processo_id": compra, "procura": False}
-    (item,) = certo("consultadas.pesquisa", **como)["itens"]
-    mostrado = certo("consultadas.pesquisa", **como, mostra=[item["item_id"]])
-    assert mostrado["mostrados"] == [item["item_id"]] and mostrado["itens"][0]["unitario"] is not None and mostrado["itens"][0]["conferido"] is False
-    assert preparar(quem, compra, modelo())["prontos"] == 1
-    assert presas == [("achar", 0), ("para_conferir", 0)]

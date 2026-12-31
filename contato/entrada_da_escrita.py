@@ -209,7 +209,7 @@ def _normas(compra: Mapping[str, Any], forma: str, registro: bool, servico: bool
     if forma == forma_da_compra.DISPENSA:
         valor, ato, inciso = forma_da_compra.limite(compra, dia.year)
         saem.append(f"{LEI}, art. 75, {inciso}, com o limite de {regras_do_edital.reais(float(valor))}, que vale em {dia.year}" + (f" ({ato})" if ato else ""))
-    if sem_estudo and estudo_dispensado.chave(compra):
+    if sem_estudo and estudo_dispensado.chave(compra) and not estudo_dispensado.dispensavel(compra):
         saem.append(SEM_ESTUDO.format("III"))
     elif sem_estudo and forma in (forma_da_compra.DISPENSA, forma_da_compra.UNICO):
         saem.append(SEM_ESTUDO.format("I"))
@@ -229,10 +229,10 @@ def _regulado(compra: Mapping[str, Any], dia: date) -> str:
 def _estudo(compra: Mapping[str, Any], forma: str) -> str:
     if not estudo_dispensado.no_lugar_do_estudo(compra):
         return "feito nesta compra e aprovado" if estudo_dispensado.aprovado(compra) else "não existe ainda. O agente escreve o estudo desta compra antes do termo"
+    if estudo_dispensado.dispensavel(compra):          # na emergência ninguém aprova a justificativa, porque o decreto não pede
+        return f"não feito, porque a compra é de emergência. A aprovação da justificativa {NAO_SE_APLICA}"
     if estudo_dispensado.chave(compra):
         dito = "reaproveitado do estudo de uma compra anterior"
-    elif forma == forma_da_compra.EMERGENCIA:
-        dito = "não feito, porque a compra é de emergência"
     else:
         dito = "dispensado, com justificativa: " + (_limpo(estudo_dispensado.porque_da_pessoa(compra)) or ("não há outra solução para comparar" if forma == forma_da_compra.UNICO else "a solução já está definida"))
     sim = next((a for a in reversed(compra["andamentos"]) if a["etapa"] == estudo_dispensado.ETAPA), None) if estudo_dispensado.sem_estudo_novo(compra) else None

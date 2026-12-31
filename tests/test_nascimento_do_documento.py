@@ -362,7 +362,7 @@ def test_a_tela_manda_escrever_o_que_nasceu_e_a_queda_nao_chega_a_pessoa(monkeyp
     assert chamados == []          # sem quem escreva, nada é chamado
     monkeypatch.setenv(tela_do_documento.VARIAVEL_DO_REDATOR, "quem-escreve")
     fonte.na_sessao(1, 0).andar(1, 2, "pesquisa-de-precos", "aprovou", "compras")
-    fonte.anotar(1, 2, "pedido", {})
+    fonte.anotar(1, 2, "pedido", {}, 0)
     assert chamados == [("quem-escreve", {"op": "redator.escrever", "usuario_id": 1, "processo_id": 2, "documento_id": 7, "tipo": TERMO})]
 
     def cai(*_):

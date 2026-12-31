@@ -1,4 +1,4 @@
--- Migração 0076 do banco do piloto de compras (31/12/2026): a forma da compra que a pessoa escolhe, e a justificativa de seguir sem estudo ou sem licitação.
+-- Migração 0075 do banco do piloto de compras (31/12/2026): a forma da compra que a pessoa escolhe, e a justificativa de seguir sem estudo ou sem licitação.
 -- Para que serve: a forma (dispensa por valor, licitação, fornecedor único, emergência ou compra por ata) mora em campo_da_compra, que já guarda quem gravou e quando, e nunca apaga a linha de antes.
 -- O motivo dela, e o porquê de não haver estudo, são frases, e não cabiam nos 200 caracteres dos outros campos.
 -- O texto da justificativa fica na linha de quem a aprovou ou devolveu, na etapa do estudo. O motivo de não haver licitação fica na da aprovação do termo.

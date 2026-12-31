@@ -130,7 +130,7 @@ def test_a_forma_que_o_servidor_muda_troca_a_base_legal_o_documento_e_a_norma(qu
     normas = " ".join(e["lei"]["normas_na_data_da_compra"])
     assert e["forma_da_compra"].startswith(nome) and base in e["base_legal"] and e["documento_pedido"] == documento and norma in normas
     assert e["alem_das_seis"].get("motivo_da_forma", "") == (motivo.rstrip(".") + " [forma da compra]" if motivo else "")
-    assert ("A aprovação da autoridade é VAZIO" in e["alem_das_seis"]["estudo_da_mesma_compra"]) == (documento == "termo")
+    assert ("A aprovação da autoridade é VAZIO" in e["alem_das_seis"]["estudo_da_mesma_compra"]) == (documento == "termo" and forma != "emergencia")          # na emergência ninguém aprova a justificativa
 
 
 def test_o_limite_e_a_norma_seguem_o_dia_do_documento_e_o_registro_de_precos_sai_da_dotacao(quem, banco, ligada):  # noqa: F811

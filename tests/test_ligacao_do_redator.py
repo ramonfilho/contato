@@ -9,9 +9,10 @@ import pytest
 from contato import escrita_da_compra as escrita
 from contato import tela_do_documento
 from contato.escrita_da_compra import ESTUDO, TERMO
-from tests.test_compra_em_andamento import andar, banco, certo, piloto, quem  # noqa: F401
+from tests.test_compra_em_andamento import abrir, banco, certo, escolher, piloto, quem  # noqa: F401
+from tests.test_entrada_da_escrita import completa
 from tests.test_forma_da_compra import _banco_do_teste, mudar, onde  # noqa: F401
-from tests.test_nascimento_do_documento import DELA, corrigir, documento, enviar_e_aprovar, ligada, no_estudo, no_termo, quantos, uma_ligada  # noqa: F401
+from tests.test_nascimento_do_documento import DELA, conferir_precos, corrigir, documento, enviar_e_aprovar, ligada, no_estudo, no_termo, quantos, uma_ligada  # noqa: F401
 from tests.test_nascimento_do_documento import gravar as gravar_simples
 from tests.test_resposta_no_documento import responde
 
@@ -97,3 +98,16 @@ def test_a_pagina_avisa_que_o_texto_e_novo_e_mostra_a_parte_da_pessoa_que_saiu(e
     aviso = tela_do_documento._reescrito({"reescrito": {"porque": "o pedido mudou", "fora": fora}}, [{"por": "sistema"}], estado)
     assert diz in aviso and cala not in aviso and bool(aviso) is bool(diz)
     assert tela_do_documento._reescrito({}, [], estado) == ""
+
+
+def test_na_emergencia_o_termo_nasce_sem_estudo_e_sem_pedir_a_aprovacao_da_justificativa(quem, uma_ligada, banco):  # noqa: F811
+    compra = abrir(quem["saude"], forma=None)
+    mudar(quem["saude"], compra, "emergencia", "A chuva derrubou o telhado da unidade.")
+    completa(banco, quem["saude"], compra)
+    conferir_precos(quem["saude"], compra)
+    escolher(quem["saude"], compra)
+    assert onde(quem["saude"], compra)[0] == "pesquisa-de-precos"
+    termo = enviar_e_aprovar(quem, compra, "pesquisa-de-precos")["escrever"]
+    assert termo["tipo"] == TERMO and termo["porque"] == ""
+    entrada = certo("documento.entrada", usuario_id=quem["saude"], processo_id=compra, tipo=TERMO)["entrada"]
+    assert "não feito, porque a compra é de emergência. A aprovação da justificativa não se aplica" in str(entrada) and entrada["documento_pedido"] == "termo"

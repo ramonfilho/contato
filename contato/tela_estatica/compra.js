@@ -11,7 +11,7 @@
     var ate = Date.now() + 60000, daVez = null, vai = function () {
       if (Date.now() >= ate) { return; }
       var pede = new URLSearchParams(), corta = daVez = new AbortController(); pede.set('acao', acao);
-      ['token', 'processo', 'desde'].forEach(function (n) { if (f.elements[n]) { pede.set(n, f.elements[n].value); } });
+      ['token', 'processo'].forEach(function (n) { if (f.elements[n]) { pede.set(n, f.elements[n].value); } });
       var deNovo = function () { if (Date.now() < ate) { setTimeout(vai, cada); } else { chegaram(''); } };
       setTimeout(function () { corta.abort(); }, 10000);
       fetch(f.action, { method: 'POST', body: pede, credentials: 'same-origin', signal: corta.signal }).then(function (r) {
@@ -62,7 +62,31 @@
       if (como.getAttribute('data-estado') === 'chegou' && window.UI) { UI.aviso('O sistema preencheu a linha do plano anual.', { link: ['Conferir', '#linha-do-plano'] }); }
     });
   }
-  // o sistema escolhe a compra que serve de modelo enquanto a pessoa lê a página. Quando ele termina, só o que mudou é trocado, e a parte em que ela está escrevendo fica como está
+  // as três compras que podem servir de modelo (contato/modelo_em_tres.py): a página as pede assim que abre, e elas entram com a melhor já escolhida. Ninguém espera por elas para usar o resto
+  todos('[data-as-tres]').forEach(function (lugar) {
+    var f = lugar.closest('form'), ate = Date.now() + 60000, daVez = null;
+    var deNovo = function () { if (Date.now() < ate) { setTimeout(pede, 1000); } };
+    var pede = function () {
+      if (Date.now() >= ate) { return; }
+      var corta = daVez = new AbortController(), dados = new URLSearchParams();
+      dados.set('acao', 'as_tres'); dados.set('escolhida', lugar.getAttribute('data-escolhida') || '');
+      if (lugar.hasAttribute('data-obriga')) { dados.set('obriga', '1'); }
+      ['token', 'processo'].forEach(function (n) { dados.set(n, f.elements[n].value); });
+      setTimeout(function () { corta.abort(); }, 10000);
+      fetch(lugar.getAttribute('data-as-tres'), { method: 'POST', body: dados, credentials: 'same-origin', signal: corta.signal }).then(function (r) {
+        if (r.status !== 200) { deNovo(); return null; }
+        return r.text().then(function (html) {
+          parado(f, function () { if (html) { lugar.innerHTML = html; } else { lugar.remove(); } });
+          var segue = $('[data-com-as-tres]', f);
+          if (segue && html) { segue.hidden = false; } else if (segue) { location.reload(); }      // outra pessoa já escolheu
+        });
+      }).catch(deNovo);
+    };
+    var para = function () { ate = 0; if (daVez) { daVez.abort(); } };      // cortada pela troca de página, a busca virava erro no Safari
+    document.addEventListener('submit', function (e) { if (!e.defaultPrevented) { para(); } }); window.addEventListener('pagehide', para);
+    pede();
+  });
+  // quando o sistema anda com a compra sozinho, só o que mudou é trocado, e a parte em que ela está escrevendo fica como está
   function trocaOQueMudou() {
     var corta = new AbortController();      // quem sai da página encerra a busca. Cortada pela troca de página, ela virava erro no Safari
     window.addEventListener('pagehide', function () { corta.abort(); });
@@ -74,8 +98,6 @@
       });
     }).catch(function () {});
   }
-  var escolhe = $('form[data-escolhe-o-modelo]');
-  if (escolhe) perguntaAteChegar(escolhe, 'modelo_sozinho', 1500, trocaOQueMudou);
   // quem confirmou o pedido antes de elas chegarem encontra as perguntas na página da compra, embaixo do que completa o pedido. A frase troca no mesmo lugar, e a página só muda no clique
   var depois = $('form[data-medidas-da-compra]');
   if (depois) {
@@ -443,16 +465,15 @@
     })();
   }
   // a lista abre inteira na hora, e a linha de cada item recebe o preço dele quando fica pronto. A página não abre de novo: quem já está num item, ou escrevendo, continua onde estava
-  var procura = $('[data-prepara]'), adianta = $('[data-adianta-os-precos]'), lugar = procura || $('[data-completa]'), pedida = 0, proxima = 0, partes = {}, mostrados = {};
+  var procura = $('[data-prepara]'), adianta = $('[data-adianta-os-precos]'), lugar = procura || $('[data-completa]'), pedida = 0, proxima = 0, partes = {};
   function chegou(lugar) { lugar.dispatchEvent(new CustomEvent('ui:chegou', { bubbles: true })); }
-  function poeOPreco(html, soMostra) {
+  function poeOPreco(html) {
     var molde = document.createElement('template');
     molde.innerHTML = html;
     var novo = molde.content.firstElementChild, item = document.getElementById(novo.id), celulas = todos('.celula', item);
     // o provisório que ainda não se completou fica como está
     if (!item.hasAttribute('data-procurando') && (!item.hasAttribute('data-provisorio') || novo.hasAttribute('data-provisorio'))) return;
     todos('.celula', novo).forEach(function (celula, i) { celulas[i].innerHTML = celula.innerHTML; });      // a linha é a mesma: o foco e o clique que já começou nela continuam valendo
-    if (soMostra) return;      // é o que o banco achou sozinho, escrito como provisório: o item continua esperando a conferência
     item.removeAttribute('data-procurando');
     ['data-atencao', 'data-provisorio'].forEach(function (nome) { item.toggleAttribute(nome, novo.hasAttribute(nome)); });
     if (escreve(item)) return;      // ela está escrevendo dentro dele: o preço da linha troca, e o que há dentro fica até ela gravar
@@ -559,14 +580,9 @@
     requestAnimationFrame(volta);      // o que chegou ainda monta as tabelas e os campos dele, e a janela só é pintada depois disto
     return true;
   }
-  // o item sem preço nenhum mostra o que o banco já achou, enquanto o modelo confere. Cada um é pedido uma vez, na ordem da lista, e a resposta diz quais couberam nela
-  function semNada() {
-    return todos('.item-preco[data-procurando]').filter(function (i) { return $('.por-chegar', i); }).map(function (i) { return i.id.slice(5); }).filter(function (n) { return !mostrados[n]; });
-  }
   function trazOsPrecos(fim) {
     var esperam = todos('.item-preco[data-procurando], .item-preco[data-provisorio]').map(function (i) { return i.id.slice(5); }).join('-'), vez = ++pedida;
-    var mostra = fim ? '' : semNada().join('-'), conta = $('[data-muda=conta]');
-    var url = lugar.getAttribute('data-chegaram') + '&esperam=' + esperam + (fim ? '&procura=1' : '') + (mostra ? '&mostra=' + mostra : '');
+    var url = lugar.getAttribute('data-chegaram') + '&esperam=' + esperam + (fim ? '&procura=1' : ''), conta = $('[data-muda=conta]');
     clearTimeout(proxima);
     fetch(url, { credentials: 'same-origin' }).then(function (r) {
       if (r.redirected && conta) { window.UI.carrega(conta, url); return null; }      // a sessão venceu: o aviso é o de toda página
@@ -574,13 +590,8 @@
       return r.json();
     }).then(function (d) {
       if (!d || vez !== pedida) return;
-      (d.mostrados || []).forEach(function (n) { mostrados[n] = true; });
-      var usa = semSairDoLugar(function () {
-        (d.provisorios || []).forEach(function (html) { poeOPreco(html, true); });
-        d.itens.forEach(function (html) { poeOPreco(html); });
-        Object.keys(d.partes).forEach(function (nome) { trocaAParte(nome, d.partes[nome]); });
-      });
-      if (d.faltam) proxima = setTimeout(function () { trazOsPrecos(fim); }, fim || (d.mostrados && semNada().length) ? 0 : 1000);
+      var usa = semSairDoLugar(function () { d.itens.forEach(poeOPreco); Object.keys(d.partes).forEach(function (nome) { trocaAParte(nome, d.partes[nome]); }); });
+      if (d.faltam) proxima = setTimeout(function () { trazOsPrecos(fim); }, fim ? 0 : 2000);
       else if (d.abre && !usa && !$('.item-preco[open]')) document.getElementById('item-' + d.abre).open = true;      // quem só esperou vê a página como ela abre pronta, no primeiro item que falta resolver
     }).catch(function () {
       if (vez !== pedida) return;
@@ -604,7 +615,7 @@
   }
   function demora() { var conta = $('[data-muda=conta]'); if (conta) conta.textContent = conta.getAttribute('data-demora'); }
   if (procura) {
-    trazOsPrecos();
+    proxima = setTimeout(function () { trazOsPrecos(); }, 2000);
     preparaOsPrecos(procura.getAttribute('data-prepara'), function (prontos) { if (prontos) trazOsPrecos(); else demora(); }, function (tudo) {
       if (!tudo) {
         var aqui = new URL(location.href);

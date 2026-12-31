@@ -103,7 +103,7 @@ def _por_item(colunas: list[str], linhas: list[list[str]]) -> dict[str, Any]:
         if l["Item"] != ultimo:
             ultimo = l["Item"]
             grupos[len(saida)] = (f'Item {ultimo}. {_curto(l["Nome"], 900)}', f'Item {ultimo}. {_curto(l["Nome"])}')
-        saida.append([l["Produto como foi vendido"], "\n".join(x for x in (l["Compra de origem"], l["Fonte"], l["Onde conferir"]) if x), "\n".join(x for x in (l["Empresa"], l["CNPJ"]) if x), l["Data"], l["Preço"],
+        saida.append([l["Produto como foi vendido"], "\n".join(x for x in (l["Compra de origem"], l["Fonte"]) if x), "\n".join(x for x in (l["Empresa"], l["CNPJ"]) if x), l["Data"], l["Preço"],
                       f'{l["Vale"]}. {l["Motivo"]}' if l["Motivo"] else l["Vale"]])
     return {"titulo": "", "cabeca": ["Produto como foi vendido", "Compra de origem e fonte", "Empresa e CNPJ", "Data", "Preço", "Vale para a conta"], "linhas": saida, "grupos": grupos}
 
@@ -133,7 +133,7 @@ def nome_no_papel(compra: dict[str, Any], tipo: str) -> str:
 
 
 def justificativa(compra: dict[str, Any], *, prefeitura: str = "Prefeitura Municipal de Contagem", agora: dt.datetime | None = None) -> bytes:
-    """O papel que fica no lugar do estudo, com o texto que foi aprovado na etapa dele."""
+    """O papel que fica no lugar do estudo, com o texto que foi aprovado na etapa dele. Na emergência ninguém o aprova."""
     no_portal = estudo_dispensado.no_portal(compra)
     texto = estudo_dispensado.justificativa(compra) + (f"\n\nO estudo aproveitado está em {no_portal}." if no_portal else "")
     return _monta(compra, "estudo_tecnico", [{"ordem": 1, "titulo": "Por que não há um estudo técnico novo", "texto": texto, "quadros": []}], prefeitura=prefeitura, agora=agora)
@@ -185,6 +185,8 @@ def assinam(compra: dict[str, Any], tipo: str) -> list[dict[str, Any]]:
         return [_campo("Contratante", None, "Município de Contagem", secretario["rotulo"]), _campo("Contratada", None, "Nome:", "CPF:"), testemunha, testemunha]
     rotulo = {"pedido": "Responsável pelo pedido", obra.FOLHA: "Responsável pelo pedido", "estudo_tecnico": "Responsável pela elaboração", MAPA: "Responsável pela pesquisa de preços",
               "termo_de_referencia": "Responsável pela consolidação do termo", "requisicao": "Requisitante"}[tipo]
+    if tipo == "estudo_tecnico" and estudo_dispensado.dispensavel(compra):          # na emergência o decreto não pede aprovação
+        return [_campo("Responsável pelo pedido", quem)]
     if tipo == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra):
         secretario = {**secretario, "aprova": ("Aprovação da justificativa", APROVO_A_JUSTIFICATIVA)}
     if tipo == "termo_de_referencia":

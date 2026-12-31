@@ -86,7 +86,7 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
                        "WHERE processo_id = ANY(%s) ORDER BY id", todas).fetchall():
         compras[l["processo_id"]]["andamentos"].append(dict(l))
     # a escolha que vale é a mais nova para a compra inteira. A de um documento só não troca o modelo da compra
-    for l in v.execute("SELECT DISTINCT ON (processo_id) processo_id, id, origem, chave_compra, linhas_da_mesma_compra AS linhas, objeto, orgao, usuario_id, pelo_sistema, escolhida_em FROM escolha_da_compra_parecida "
+    for l in v.execute("SELECT DISTINCT ON (processo_id) processo_id, id, origem, chave_compra, linhas_da_mesma_compra AS linhas, objeto, orgao, usuario_id, escolhida_em FROM escolha_da_compra_parecida "
                        "WHERE processo_id = ANY(%s) ORDER BY processo_id, (vale_para = 'compra') DESC, id DESC", todas).fetchall():
         compras[l["processo_id"]]["modelo"] = dict(l)
     da_obra = {obra.TIPO: "escolha", obra.VALOR: "valor", obra.DATA_BASE: "data_base", obra.PRAZO: "prazo", obra.CHEGARAM: "chegaram", obra.SEI: "sei"}
@@ -234,7 +234,8 @@ def completar(v: db.Conexao, compra: dict[str, Any]) -> dict[str, Any]:
     compra["itens"] = [dict(l) for l in v.execute(
         "SELECT id, tipo, codigo, texto, descricao, quantidade, unidade FROM item_do_pedido WHERE processo_id = %s ORDER BY id", um).fetchall()]
     compra["campos_gravados"] = [dict(l) for l in v.execute(
-        "SELECT DISTINCT ON (etapa, campo) etapa, campo, valor, usuario_id, gravado_em FROM campo_da_compra WHERE processo_id = %s ORDER BY etapa, campo, id DESC", um).fetchall()]
+        "SELECT DISTINCT ON (etapa, campo) id, etapa, campo, valor, usuario_id, gravado_em FROM campo_da_compra WHERE processo_id = %s ORDER BY etapa, campo, id DESC", um).fetchall()]
+    compra["sobre"] = max((l.pop("id") for l in compra["campos_gravados"]), default=0)          # a última linha do que a página mostra, lida junto com ele: é o que ela manda de volta ao salvar
     compra["campos"] = {}
     for l in compra["campos_gravados"]:
         if l["valor"] is not None and l["campo"] not in (*forma_da_compra.CAMPOS, *estudo_dispensado.CAMPOS, *obra.CAMPOS):          # estes já estão em compra["forma"], em compra["sem_estudo"] e em compra["obra"]
@@ -320,7 +321,7 @@ def do_cadastro(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str,
     dono = con.execute("SELECT papel, nome FROM usuario WHERE id = %s", (achado["aberto_por"],)).fetchone()
     compra: dict[str, Any] = {"processo": {}, "de_servico": [i for i in itens if i["tipo"] != "material"]}
     _reconhece_a_obra(con, {processo_id: compra})
-    return {"inciso_i": _do_inciso_i(con, itens), "obra_no_catalogo": compra["obra_no_catalogo"], "so_obra": compra["so_obra"], "aberta_pelo_central": dono is not None and dono["papel"] == "central", "aberta_por": dono["nome"] if dono else None, "aprovadores": aprovadores(con, [achado["secretaria_id"]]).get(achado["secretaria_id"], {})}
+    return {"itens": itens, "secretaria_id": achado["secretaria_id"], "inciso_i": _do_inciso_i(con, itens), "obra_no_catalogo": compra["obra_no_catalogo"], "so_obra": compra["so_obra"], "aberta_pelo_central": dono is not None and dono["papel"] == "central", "aberta_por": dono["nome"] if dono else None, "aprovadores": aprovadores(con, [achado["secretaria_id"]]).get(achado["secretaria_id"], {})}
 
 
 def _nomes_de_quem_enviou(con: db.Conexao, usuario_id: int, processo_id: int, etapa: str) -> dict[int, str]:
@@ -354,13 +355,17 @@ def _guardar_quem_assina(a: db.Conexao, compra: dict[str, Any], usuario_id: int,
 
 def decidir_o_caminho(a: db.Conexao, usuario_id: int, processo_id: int, cadastro: dict[str, Any]) -> bool:
     """A compra está na etapa do estudo, e a forma ou o modelo dela mudou: fica gravado se ela espera o estudo, a aprovação da justificativa ou a frase da secretaria (contato/estudo_dispensado.py).
-    Volta verdadeiro quando ela deixou de esperar um estudo novo."""
+    A emergência não espera nada disso, e passa aos preços aqui mesmo. Volta verdadeiro quando a compra deixou de esperar um estudo novo."""
     compra = completar(a, ler_para_gravar(a, processo_id, cadastro))
     if compra["modelo"] is None or compra["processo"]["etapa"] not in estudo_dispensado.ATE_O_ESTUDO:
         return False
     novo, dita, agora = estudo_dispensado.que_caminho(compra), compra["forma"], db.agora_iso()
     if novo != estudo_dispensado.ESCREVER and not estudo_dispensado.chave(compra) and not dita.get("escolha") and dita.get("do_sistema") != (forma := forma_da_compra.da_compra(compra)["forma"]):
         _gravar_campo(a, usuario_id, processo_id, forma_da_compra.ETAPA, forma_da_compra.DO_SISTEMA, forma, agora)
+    if novo == estudo_dispensado.SEGUIR and estudo_dispensado.motivo_confirmado(compra):          # sem o motivo confirmado ela espera por ele aqui, porque dos preços em diante os dados do pedido fecham
+        depois = etapas_da_compra.depois_do_estudo(compra)
+        _mover_em(a, usuario_id, processo_id, "avanco", depois, None)
+        return True
     if novo == estudo_dispensado.caminho(compra):
         return False
     _gravar_campo(a, usuario_id, processo_id, estudo_dispensado.ETAPA, estudo_dispensado.CAMINHO, novo, agora)
@@ -394,6 +399,13 @@ def _o_que_a_pagina_mostrava(a: db.Conexao, processo_id: int, etapa: str, sobre:
         "SELECT DISTINCT ON (campo) campo, valor FROM campo_da_compra WHERE processo_id = %s AND etapa = %s AND (%s::bigint IS NULL OR id <= %s) ORDER BY campo, id DESC", (processo_id, etapa, sobre, sobre)).fetchall()}
 
 
+def _juntar_com_a_outra(a: db.Conexao, processo_id: int, etapa: str, limpos: dict[str, str | None], gravados: dict[str, str | None], sobre: int) -> tuple[dict[str, str | None], list[str], bool]:
+    """O que grava quando a página pode estar velha: só o que a pessoa mudou nela (obra.juntar). Volta também os campos que as duas mudaram, e se outra pessoa gravou depois da linha `sobre`."""
+    mostrava = _o_que_a_pagina_mostrava(a, processo_id, etapa, sobre)
+    junto, batem = obra.juntar(limpos, mostrava, gravados)
+    return junto, batem, any(gravados.get(c) not in (mostrava.get(c), limpos[c]) for c in limpos)
+
+
 def anotar_a_obra(con: db.Conexao, usuario_id: int, processo_id: int, *, campos: Any, sobre: int | None = None) -> dict[str, Any]:
     """O que a secretaria informa quando os papéis da engenharia chegam: quais chegaram, o valor da planilha, a data-base, o prazo e o número do SEI. Campo vazio apaga, e o que já estava igual não grava
     outra linha.
@@ -417,9 +429,7 @@ def anotar_a_obra(con: db.Conexao, usuario_id: int, processo_id: int, *, campos:
             limpos.pop("processo_no_sei")          # daqui em diante ele está entre os números do edital
         if sobre is None:
             return limpos
-        mostrava = _o_que_a_pagina_mostrava(a, processo_id, obra.ETAPA, sobre)
-        junto, batem = obra.juntar(limpos, mostrava, gravados)
-        volta["de_outra"] = any(gravados.get(c) not in (mostrava.get(c), limpos[c]) for c in limpos)
+        junto, batem, volta["de_outra"] = _juntar_com_a_outra(a, processo_id, obra.ETAPA, limpos, gravados, sobre)
         if batem:
             volta.update(gravada=False, escrito=junto, batem={c: gravados.get(c) for c in batem}, sobre=compra["obra"].get("sobre", 0))
             return {}
@@ -523,7 +533,7 @@ def seguir_a_sugestao_em(a: db.Conexao, quem: dict[str, Any], processo_id: int, 
     """Só muda a compra que está para começar o estudo. O estudo que alguém já começou continua, e o que a pessoa escolheu vale mais que a sugestão."""
     compra = ler_para_gravar(a, processo_id, cadastro)
     s = etapas_da_compra.situar(compra)
-    if s["etapa"] != "estudo-tecnico" or s["momento"] != "escrever" or etapas_da_compra.SECRETARIA not in etapas_da_compra.faz_a_parte_de(quem, compra) or forma_da_compra.valor_fechado(compra):
+    if s["etapa"] != "estudo-tecnico" or s["momento"] not in ("escrever", "completar") or etapas_da_compra.SECRETARIA not in etapas_da_compra.faz_a_parte_de(quem, compra) or forma_da_compra.valor_fechado(compra):
         return False
     return decidir_o_caminho(a, quem["id"], processo_id, cadastro)
 
@@ -655,10 +665,10 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
             dita["texto"] = "\n\n".join(x for x in (etapas_da_compra.atestado(compra, etapas_da_compra.ressalva_do_juridico(compra) or {}), dita["texto"] and f'Assinado por {dita["texto"]}.') if x)
         if etapa == "pesquisa-de-precos" and acao != "devolveu" and (impede := pesquisa_de_precos.o_que_impede(a, processo_id, acao)):
             raise CompraInvalida(impede)
-        novo = a.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, motivo, resposta, dia, numero, texto, depois_do_movimento, usuario_id, feito_em, conta_dos_precos) "
-                         "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        novo = a.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, motivo, resposta, dia, numero, texto, depois_do_movimento, usuario_id, feito_em) "
+                         "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
                          (processo_id, etapa, acao, por, motivo.strip() if motivo else None, dita["resposta"], dita["dia"], dita["numero"], dita["texto"], compra["ultimo_movimento"],
-                          usuario_id, agora := db.agora_iso(), pesquisa_de_precos.CONTA if (etapa, acao) == ("pesquisa-de-precos", "enviou") else None)).fetchone()
+                          usuario_id, agora := db.agora_iso())).fetchone()
         liberacoes_da_compra.guardar_arquivo(a, novo["id"], processo_id, dita["arquivo"])
         if aprova_o_documento or acao == "devolveu":
             _guardar_quem_assina(a, compra, usuario_id, etapa, nomes.get(etapas_da_compra.quem_enviou(compra, etapa) or 0), agora)
@@ -702,9 +712,10 @@ def _refazer_a_data_do_edital(a: db.Conexao, usuario_id: int, processo_id: int, 
                   (processo_id, documento["id"], nova["ordem"], nova["chave"], nova["titulo"], nova["texto"], Jsonb(nova["quadros"]), Jsonb(nova["avisos"]), Jsonb(nova["exigencias"]), usuario_id, db.agora_iso()))
 
 
-def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, campos: Any) -> dict[str, Any]:
+def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, campos: Any, sobre: int | None = None) -> dict[str, Any]:
     """Grava o responsável e o prazo de uma etapa, ou o número do processo no SEI (etapa pedido). Campo vazio apaga. O que já estava igual não grava outra linha.
-    O nome que está num documento aprovado não muda, e a etapa que já acabou não recebe mais nada (etapas_da_compra.o_que_ja_nao_muda)."""
+    O nome que está num documento aprovado não muda, e a etapa que já acabou não recebe mais nada (etapas_da_compra.o_que_ja_nao_muda).
+    `sobre` é a última linha que a pessoa tinha na tela, como em anotar_a_obra: só entra o que ela mudou, e o campo que as duas mudaram volta sem gravar nada."""
     if etapa not in etapas_da_compra.ORDEM or not isinstance(campos, dict) or not campos or set(campos) - set(TAMANHO_DOS_CAMPOS):
         raise CompraInvalida(f"os campos da compra sao {sorted(TAMANHO_DOS_CAMPOS)}, em uma das 9 etapas")
     limpos: dict[str, str | None] = {}
@@ -718,21 +729,27 @@ def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, ca
         except ValueError:
             raise CompraInvalida("o prazo tem de ser um dia do calendario") from None
     cadastro = do_cadastro(con, usuario_id, processo_id)
+    batem: list[str] = []
+    de_outra = False
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra = ler_para_gravar(a, processo_id, cadastro)
-        gravados = {l["campo"]: l["valor"] for l in a.execute(
-            "SELECT DISTINCT ON (campo) campo, valor FROM campo_da_compra WHERE processo_id = %s AND etapa = %s ORDER BY campo, id DESC", (processo_id, etapa)).fetchall()}
+        gravados = _o_que_a_pagina_mostrava(a, processo_id, etapa)
+        if sobre is not None:
+            limpos, batem, de_outra = _juntar_com_a_outra(a, processo_id, etapa, limpos, gravados, sobre)
         mudaram = [c for c, valor in limpos.items() if valor != gravados.get(c)]
         if "processo_no_sei" in mudaram and etapas_da_compra.situar(compra)["momento"] == "pronto":
             raise CompraInvalida("o número do SEI já está gravado com os do edital, e muda na página Pronto para publicar")
         travados = etapas_da_compra.o_que_ja_nao_muda(compra, etapa)
         if impede := next((travados[c] for c in mudaram if c in travados), None):
             raise CompraInvalida(impede)
+        if batem:
+            ultima = a.execute("SELECT max(id) AS id FROM campo_da_compra WHERE processo_id = %s", (processo_id,)).fetchone()["id"]
+            return {"mudaram": [], "gravada": False, "de_outra": True, "escrito": limpos, "batem": {c: gravados.get(c) for c in batem}, "sobre": ultima}
         for campo in mudaram:
             _gravar_campo(a, usuario_id, processo_id, etapa, campo, limpos[campo], db.agora_iso())
         if mudaram:
             _requisicao_em_dia(a, usuario_id, processo_id, cadastro)
-    return {"mudaram": mudaram}
+    return {"mudaram": mudaram, **({"gravada": True, "de_outra": de_outra} if sobre is not None else {})}
 
 
 def _requisicao_em_dia(a: db.Conexao, usuario_id: int, processo_id: int, cadastro: dict[str, Any]) -> None:

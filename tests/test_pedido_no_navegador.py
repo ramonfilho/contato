@@ -17,7 +17,6 @@ from contato import escolha_do_item
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
-from tests.test_compra_no_navegador import PEDIDO_CORTADO
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do Chromium
 from tests.test_telas_sem_corte_no_navegador import (  # noqa: F401 - as fixtures das telas
     CHAVE,
@@ -38,8 +37,8 @@ class Pedido(Telas):
         super().__init__(navegador, con, "saude", (1366, 768))
         self.regra, self.presas, self.consultas, self.juntas, self.mais_juntas, self.erros = lambda q: "responde", [], [], 0, 0, []
         self.escolhas, self.segura_a_escolha, self.escolhas_presas, self.falha_da_escolha = [], False, [], ""
-        # o motor do Chrome avisa quando a página seguinte corta a troca com movimento, e o do Safari quando ela corta um pedido no meio (tests/test_compra_no_navegador.py). Nada se perde nos dois
-        self.pg.on("pageerror", lambda e: self.erros.append(str(e)) if not any(m in str(e) for m in ("Transition was skipped", PEDIDO_CORTADO)) else None)
+        # o motor do Chrome avisa quando a página seguinte corta a troca com movimento, e nada se perde (tests/test_espera_no_navegador.py)
+        self.pg.on("pageerror", lambda e: self.erros.append(str(e)) if "Transition was skipped" not in str(e) else None)
         self.abrir("/pedido")
 
     def _responder(self, rota):
@@ -1010,7 +1009,6 @@ def test_o_que_ela_escolheu_antes_de_a_pagina_voltar_com_erro_continua_dela(tela
     t.escolher_na_lista(1, 0)
     t.pg.click("button.primary[value=abrir]")
     playwright.expect(t.pg.get_by_text("quantidade maior que zero. Confira a linha 1.")).to_be_visible()
-    t.pg.wait_for_load_state()      # o aviso aparece antes de o tela.js da página nova rodar, e a troca feita nesse instante não é a de uma pessoa
     t.escrever(1, "filtro desidratador")
     t.pg.click("h1")
     playwright.expect(t.linha(1, "[data-sugestao-do-sistema]")).to_have_text(f"Linha 1: {visual.TEXTO_MUDOU}")

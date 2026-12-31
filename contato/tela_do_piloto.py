@@ -340,6 +340,10 @@ class Fonte:
         """Dispensa, licitação, fornecedor único, emergência ou ata (contato/forma_da_compra.py). Volta mudou, ou recusado com a frase da regra."""
         return self._chamar("compra.mudar_a_forma", {"usuario_id": usuario_id, "processo_id": compra_id, "forma": forma, "motivo": motivo, **({"visto": visto} if visto else {})})
 
+    def seguir_a_sugestao(self, usuario_id: int, compra_id: int) -> bool:
+        """A compra que esperava o valor, ou o motivo do pedido na emergência, segue sozinha quando ele chega (contato/compra_em_andamento.py). Verdadeiro quando ela andou."""
+        return bool(self._chamar("compra.seguir_a_sugestao", {"usuario_id": usuario_id, "processo_id": compra_id}).get("andou"))
+
     def justificar(self, usuario_id: int, compra_id: int, porque: str) -> dict:
         """Por que a compra não precisa de estudo técnico, na frase da secretaria (contato/estudo_dispensado.py). Volta feito, ou recusado com a frase da regra."""
         return self._chamar("compra.justificar", {"usuario_id": usuario_id, "processo_id": compra_id, "porque": porque})
@@ -352,8 +356,9 @@ class Fonte:
         """Os números do edital, do processo, do pregão e do SEI, com a data da disputa contada de novo (contato/publicacao_da_compra.py)."""
         return self._chamar("compra.deixar_pronta", {"usuario_id": usuario_id, "processo_id": compra_id, "campos": campos, "faltas": faltas})
 
-    def anotar(self, usuario_id: int, compra_id: int, etapa: str, campos: dict) -> dict:
-        return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos})
+    def anotar(self, usuario_id: int, compra_id: int, etapa: str, campos: dict, sobre: int) -> dict:
+        """O responsável e o prazo de uma etapa, ou o número do SEI. `sobre` é a última linha que a pessoa tinha na tela."""
+        return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos, "sobre": sobre})
 
     def mudar_o_tipo(self, usuario_id: int, compra_id: int, tipo: str, ciente: bool = False) -> dict:
         """Obra, serviço de engenharia ou compra comum (contato/obra.py). Volta mudou, ou recusado com a frase da regra."""
@@ -392,11 +397,10 @@ class Fonte:
     def confirmar_complemento(self, usuario_id: int, compra_id: int, enviado: dict) -> dict:
         return self._chamar("complemento.confirmar", {"usuario_id": usuario_id, "processo_id": compra_id, **enviado})
 
-    def precos(self, usuario_id: int, compra_id: int, so_item: int | None = None, procura: bool = True, mostra: list[int] | None = None) -> dict | None:
+    def precos(self, usuario_id: int, compra_id: int, so_item: int | None = None, procura: bool = True) -> dict | None:
         """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py), com as empresas consultadas. O item que ninguém pesquisou é pesquisado nesta chamada, e com
-        `procura` falso ele volta como está, sem esperar. Com `so_item`, só ele vem com os preços dentro, e com 0 é o primeiro que falta resolver.
-        `mostra` são os itens que voltam com o preço que o banco acha sozinho, sem gravar, enquanto o modelo confere."""
-        return self._chamar("consultadas.pesquisa", {"usuario_id": usuario_id, "processo_id": compra_id, **({} if procura else {"procura": False}), **({"mostra": mostra} if mostra else {}), **({} if so_item is None else {"so_item": so_item})})
+        `procura` falso ele volta como está, sem esperar. Com `so_item`, só ele vem com os preços dentro, e com 0 é o primeiro que falta resolver."""
+        return self._chamar("consultadas.pesquisa", {"usuario_id": usuario_id, "processo_id": compra_id, **({} if procura else {"procura": False}), **({} if so_item is None else {"so_item": so_item})})
 
     def precos_do_item(self, usuario_id: int, compra_id: int, item_id: int) -> dict | None:
         """O item que a pessoa abriu, com os preços, as respostas e as empresas consultadas."""
@@ -415,7 +419,7 @@ class Fonte:
         except juiz.ErroDoJuiz as erro:
             print(para_o_log(f"[tela-do-piloto] preparo dos precos: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
             feito = {}
-        andou = not feito.get("faltam") and self._chamar("compra.seguir_a_sugestao", {"usuario_id": usuario_id, "processo_id": compra_id}).get("andou")      # o valor saiu: a justificativa da compra pequena vai sozinha para quem aprova
+        andou = not feito.get("faltam") and self.seguir_a_sugestao(usuario_id, compra_id)      # o valor saiu: a justificativa da compra pequena vai sozinha para quem aprova
         return {"prontos": feito.get("prontos", 0), "faltam": feito.get("faltam", 0), **({"andou": True} if andou else {}), **({"esperando": feito["esperando"]} if feito.get("esperando") else {})}
 
     def anexo_da_cotacao(self, usuario_id: int, compra_id: int, cotacao_id: int) -> dict | None:
@@ -519,15 +523,19 @@ class Fonte:
                                                              **({"tipo": tipo} if tipo else {}), **({"forma": forma} if forma else {})})
 
     def tres_compras(self, usuario_id: int, tipo: str, objeto: str, secretaria: str | None = None, forma: str | None = None,
-                     so_palavras: bool = False, adiantada: Any = None) -> dict:
+                     so_palavras: bool = False, adiantada: Any = None, prazo_s: float | None = None) -> dict:
         """As 3 compras parecidas de Contagem, com a escolhida pelo modelo na frente (contato/tela_compras_parecidas.py). `so_palavras` pula o
         vetor de sentido e dá menos tempo ao modelo: é o pedido que a página faz aos 12 s de espera, e que tem de voltar antes dos 20 s. `adiantada` é o
-        que adiantar_a_busca devolveu para este mesmo objeto."""
+        que adiantar_a_busca devolveu para este mesmo objeto. `prazo_s` é o tempo da busca inteira nas três que saem na página da compra (contato/modelo_em_tres.py): o vetor e o
+        modelo que passam dele ficam de fora, e a lista sai com o que chegou."""
         from contato import tela_compras_parecidas
         if so_palavras:
             return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=None, secretaria=secretaria,
                                                  forma=forma, prazo_s=tela_compras_parecidas.PRAZO_SO_PALAVRAS_S, guarda=self.respostas_guardadas(usuario_id))
         adiantada = adiantada or adiantar_a_busca(objeto)
+        if prazo_s is not None:
+            return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=lambda _: _o_vetor_no_prazo(adiantada),
+                                                 secretaria=secretaria, forma=forma, prazo_s=prazo_s, guarda=self.respostas_guardadas(usuario_id))
         return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=lambda _: adiantada.result(),
                                              secretaria=secretaria, forma=forma, guarda=self.respostas_guardadas(usuario_id))
 
@@ -1708,6 +1716,15 @@ def vetor_do_pedido(objeto: str, invocar_modelo: Callable[[str, dict], dict] | N
         if isinstance(erro, nuvem.LimiteDoModelo):
             _sentido_parado_ate = relogio() + PAUSA_DO_SENTIDO_DEPOIS_DO_LIMITE_S
         return None, {"erro": f"{type(erro).__name__}: {para_o_log(erro)[:200]}", **levou()}
+
+
+def _o_vetor_no_prazo(adiantada: Future) -> tuple[str | None, dict[str, Any]]:
+    """O vetor que chegou até PRAZO_DO_VETOR_S, ou nenhum: a busca sai então só pelas palavras."""
+    from contato import modelo_em_tres
+    try:
+        return adiantada.result(timeout=modelo_em_tres.PRAZO_DO_VETOR_S)
+    except TimeoutError:
+        return None, {"erro": "o vetor passou do prazo da pagina"}
 
 
 def _aquecer_o_modelo() -> None:

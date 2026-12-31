@@ -172,6 +172,8 @@ def _abre_o_pedido(p, central, servico=False):
         p.pg.fill("#endereco", "Rua Dois, 225, Centro")
     if not p.pg.locator("[name=dotacao][value^='1']:checked").count():
         p.pg.get_by_label("É registro de preços", exact=False).check()
+    p.pg.locator("[name=modelo_da_compra]:checked").wait_for(state="attached")          # as três compras de modelo chegam sozinhas, com a melhor já escolhida (contato/modelo_em_tres.py)
+    p.confere("as tres de modelo")
 
 
 def sem_estudo_na_base(site):  # noqa: F811
@@ -190,12 +192,12 @@ def _abre_a_compra(p, central, site, servico=False):
         site.con().execute("INSERT INTO complemento_do_pedido (processo_id, assunto, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em) VALUES (%s, 'objeto', %s, '[]', 'O pedido já diz tudo.', "
                          "true, false, %s, %s)", (parse_qs(urlsplit(p.pg.url).query)["processo"][0], json.dumps(medidas_de_mentira.SIMPLES), quem, db.agora_iso()))
         site.con().commit()
-    # a pesquisa do que muda o preço pode não ter terminado, e ninguém espera por ela. O sistema escolhe o modelo sozinho, com a página já aberta (31/12/2026)
+    # a pesquisa do que muda o preço pode não ter terminado, e ninguém espera por ela. O mesmo clique confirma a compra que serve de modelo (31/12/2026)
     p.clica("Confirmar e seguir", vai=r"/compra\?processo=")
     p.pg.get_by_text("completo. Os documentos já saem com estes dados.").first.wait_for()      # o aviso de certo sai do corpo da página
     p.espera("O próximo passo é o estudo técnico.").confere("compra aberta")
     assert "Ainda não foi escolhido" not in p.pg.inner_text("#conteudo")
-    assert "Etapa 3 de 9" in p.pg.inner_text(".fita") and p.pg.locator(".historico-da-compra li", has_text="Sistema").count()      # a página se acerta sem recarregar
+    assert "Etapa 3 de 9" in p.pg.inner_text(".fita") and p.pg.locator(".historico-da-compra li", has_text="Modelo escolhido").count()
 
 
 @pytest.mark.parametrize("largura", [390, 1280, 1800])
@@ -214,7 +216,7 @@ def test_a_linha_do_plano_que_chega_depois_entra_sozinha_na_pagina_da_compra(nav
     p.clica("Confirmar e seguir", vai=rf"/compra\?processo={numero}")
     assert time.monotonic() - clicou < 3
     p.pg.get_by_text("Falta só confirmar a linha do plano anual").first.wait_for()
-    p.espera("O próximo passo é o estudo técnico.")          # o sistema já escolheu o modelo, e nada mais se mexe na página
+    p.espera("O próximo passo é o estudo técnico.")          # o modelo foi confirmado no mesmo clique, e nada mais se mexe na página
     falta, marcada = p.pg.locator("#linha-do-plano"), lambda: p.pg.locator("#linha-do-plano [name=plano]:checked").get_attribute("value")
     falta.get_by_text("ainda está comparando").wait_for()
     assert marcada() == "7"
@@ -252,7 +254,7 @@ def _troca_o_modelo(p):
     """Quem quer outra compra de modelo a troca na etapa Modelo."""
     p.clica("Modelo", dentro=".etapas", exato=False)
     p.pg.wait_for_url(re.compile("/compras-parecidas"))
-    p.confere("o modelo que o sistema escolheu").clica("Trocar")
+    p.confere("o modelo escolhido").clica("Trocar")
 
 
 def _o_servico_segue_sem_modelo(p):
@@ -458,3 +460,58 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     assert dela.pg.locator("#conteudo", has_text="Falta enviar").count() == 0
     assert not site.recusados, site.recusados
     assert not defeitos, "\n".join(dict.fromkeys(defeitos))
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_duas_pessoas_na_mesma_etapa_e_nada_se_apaga(navegador, site, largura):  # noqa: F811
+    """O setor de compras deixa a página aberta com a etapa do edital, a secretaria grava o nome e o prazo, e ele salva a página de antes. Depois os dois mudam o mesmo prazo, e no fim ele usa o voltar do
+    navegador."""
+    defeitos: list[str] = []
+    dela, dele = Pessoa(navegador, site, "saude", largura, defeitos), Pessoa(navegador, site, "central", largura, defeitos)
+    con = site.con()
+    dona = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
+    numero = site.chamar("pedido.abrir", {"usuario_id": dona, "secretaria": "saude", "itens": [{"tipo": None, "codigo": None, "quantidade": "10", "texto": "cadeira de escritório", "unidade": "unidade"}]})["id"]
+    endereco = f"{site.raiz}/compra?processo={numero}"
+
+    def escreve(p, nome=None, prazo=None):
+        if not p.pg.locator("#campos-edital").is_visible():
+            p.pg.click("#etapa-edital [data-abre]")
+        if nome is not None:
+            p.pg.fill("#resp-edital", nome)
+        if prazo is not None:
+            p.pg.fill("#prazo-edital", prazo)
+        p.pg.click("#campos-edital button[type=submit]")
+
+    def nas_caixas(p):
+        return p.pg.input_value("#resp-edital"), p.pg.input_value("#prazo-edital")
+    for p in (dele, dela):
+        p.pg.goto(endereco)
+    escreve(dela, "Otto", "30/12/2027")
+    dela.pg.wait_for_url(re.compile("feito=anotou#"))
+    escreve(dele)
+    dele.pg.wait_for_url(re.compile("feito=anotou_de_duas"))
+    assert nas_caixas(dele) == ("Otto", "30/12/2027")
+    # o mesmo campo: ele vê os dois valores, e o que ele escreveu continua na caixa
+    escreve(dela, prazo="10/01/2028")
+    dela.pg.wait_for_url(re.compile("feito=anotou#"))
+    escreve(dele, prazo="20/01/2028")
+    dele.espera("Outra pessoa mudou o mesmo campo enquanto você escrevia.").espera("outra pessoa gravou 10/01/2028").confere("as duas mudaram o prazo")
+    assert nas_caixas(dele) == ("Otto", "20/01/2028")
+    escreve(dele)
+    dele.pg.wait_for_url(re.compile("feito=anotou#"))
+    # ele escreve um nome, desiste e sai. A secretaria troca o nome, e o voltar do navegador mostra o nome de agora
+    dele.pg.goto(endereco)
+    dele.pg.click("#etapa-edital [data-abre]")
+    dele.pg.fill("#prazo-edital", "25/01/2028")
+    dele.pg.goto(f"{site.raiz}/compras")
+    dela.pg.goto(endereco)
+    escreve(dela, "Olga", "30/01/2028")
+    dela.pg.wait_for_url(re.compile("feito=anotou#"))
+    dele.pg.go_back()
+    dele.pg.wait_for_url(re.compile(r"/compra\?processo="))
+    dele.pg.wait_for_load_state()
+    escreve(dele)
+    dele.pg.wait_for_url(re.compile("feito=anotou"))
+    dela.pg.goto(endereco)
+    assert nas_caixas(dela) == ("Olga", "30/01/2028")
+    assert [d for d in defeitos if "400" not in d] == [] and [r[2] for r in site.recusados] == [400]
