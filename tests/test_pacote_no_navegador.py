@@ -19,6 +19,7 @@ import pytest
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from tests.test_compra_em_andamento import PARTES
+from tests.test_compra_no_navegador import PEDIDO_CORTADO
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_telas_sem_corte_no_navegador import CHAVE, con  # noqa: F401 - o banco com as pessoas, o catálogo e as compras
 
@@ -92,8 +93,8 @@ class Pessoa:
     def aba(self):
         self.pg = self.ctx.new_page()
         self.pg.set_default_timeout(10_000)
-        # o motor do Chrome avisa quando a página seguinte corta a troca com movimento, e nada se perde (tests/test_espera_no_navegador.py)
-        self.pg.on("pageerror", lambda e: self.erros.append(str(e)) if "Transition was skipped" not in str(e) else None)
+        # o motor do Chrome avisa quando a página seguinte corta a troca com movimento, e o do Safari quando ela corta um pedido no meio (tests/test_compra_no_navegador.py). Nada se perde nos dois
+        self.pg.on("pageerror", lambda e: self.erros.append(str(e)) if not any(m in str(e) for m in ("Transition was skipped", PEDIDO_CORTADO)) else None)
 
     def abrir(self, rota):
         self.pg.goto(self.casa.raiz + rota)
