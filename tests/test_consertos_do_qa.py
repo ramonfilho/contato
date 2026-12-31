@@ -10,10 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from contato import complemento_do_pedido, orcamento_da_prefeitura, preparo_dos_precos, publicacao_da_compra, regras_da_publicacao, tela_da_compra, tela_dos_precos
+from contato import complemento_do_pedido, orcamento_da_prefeitura, preparo_dos_precos, publicacao_da_compra, regras_da_publicacao, tela_da_compra, tela_dos_precos, tipos_do_catalogo
 from contato import tela_visual as visual
 from contato.compra_em_andamento import CAMPOS_DO_FIM, TAMANHO_DOS_CAMPOS
 from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, piloto, quem  # noqa: F401
+from tests.test_complemento_pela_tela import _campos
 from tests.test_compras_para_escolher import _compra
 from tests.test_requisicao_e_liberacoes import NUMEROS, ate_a_requisicao, ate_os_numeros, com_precos  # noqa: F401
 from tests.test_tela_da_compra import site  # noqa: F401
@@ -179,3 +180,36 @@ def test_o_pedido_aberto_antes_da_carga_recebe_a_sugestao_que_faltou(site, quem,
     antes = banco.execute("SELECT count(*) AS n FROM complemento_do_pedido").fetchone()["n"]
     _da_dotacao(site, aberto)
     assert banco.execute("SELECT count(*) AS n FROM complemento_do_pedido").fetchone()["n"] == antes      # e abrir de novo não grava outra vez
+
+
+# ---------- a página que passava de 3 segundos ----------
+
+def test_quem_confirma_o_pedido_nao_espera_as_sugestoes_serem_montadas_de_novo(site, quem, monkeypatch):  # noqa: F811
+    """O "Confirmar e seguir" montava a página inteira que a pessoa já tinha preenchido, para jogar fora em seguida, e foi a espera mais longa do teste (7,3 segundos)."""
+    pedido = abrir(quem["saude"])
+    r = site.abre("saude", "/completar", f"processo={pedido}")
+    montadas, ler = [], complemento_do_pedido.ler
+    monkeypatch.setattr(complemento_do_pedido, "ler", lambda *a, **k: montadas.append(1) or ler(*a, **k))
+    envia = _campos(r["body"]) | {"processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "registro"}
+    recusado = site.abre("saude", "/completar", campos=envia | {"endereco": ""})
+    assert recusado["statusCode"] == 400 and "Nada foi gravado" in recusado["body"] and len(montadas) == 1          # a recusada precisa da página
+    aceito = site.abre("saude", "/completar", campos=envia)
+    assert aceito["statusCode"] in (302, 303) and len(montadas) == 1
+
+
+def test_a_pagina_do_pedido_nao_le_o_catalogo_inteiro(quem, banco, monkeypatch):  # noqa: F811
+    """O catálogo tem 350 mil itens e 240 MB em disco, e a página o lia inteiro só para saber quais assuntos do plano são material e quais são serviço."""
+    pedido, feitas, executar = abrir(quem["saude"]), [], type(banco).execute
+    monkeypatch.setattr(type(banco), "execute", lambda self, sql, *a, **k: feitas.append(" ".join(str(sql).split())) or executar(self, sql, *a, **k))
+    certo("complemento.ler", usuario_id=quem["saude"], processo_id=pedido)
+    do_catalogo = [s for s in feitas if "FROM item_do_catalogo_federal" in s]
+    assert feitas and not [s for s in do_catalogo if "WHERE" not in s]
+
+
+def test_o_tipo_de_cada_assunto_do_plano_continua_o_do_catalogo(banco):  # noqa: F811
+    tipos = tipos_do_catalogo.tipos()
+    assert len(tipos) > 1000 and set(tipos.values()) <= {"material", "servico", tipos_do_catalogo.OS_DOIS}
+    banco.execute("DELETE FROM item_do_catalogo_federal")
+    banco.execute("""INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) VALUES
+                     ('material', 1, 'A', 1, 'PAPÉIS', 'ativo', '2026-12-20'), ('servico', 2, 'B', 2, 'Limpeza e Conservação', 'ativo', '2026-12-20'), ('material', 3, 'C', 3, 'ALUGUEL', 'ativo', '2026-12-20'), ('servico', 4, 'D', 3, 'Aluguel', 'ativo', '2026-12-20')""")
+    assert tipos_do_catalogo.do_banco(banco) == {"papeis": "material", "limpezaeconservacao": "servico", "aluguel": tipos_do_catalogo.OS_DOIS}

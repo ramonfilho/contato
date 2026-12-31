@@ -22,10 +22,11 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from contato import acesso_do_piloto, avisos_da_compra, db, etapas_da_compra, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras
+from contato import acesso_do_piloto, avisos_da_compra, db, etapas_da_compra, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras, tipos_do_catalogo
 from contato.passado_das_compras import chave_da_via, mapa_dos_acentos
 from contato.porta_do_cpf import texto_sem_cpf
 from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
+from contato.tipos_do_catalogo import nome_igual as _nome_igual
 
 QUANTAS_OPCOES = 3
 QUE_CITAM_O_PLANO = Path(__file__).parent / "dados" / "compras_que_citam_o_plano.json"
@@ -148,10 +149,6 @@ def sugerir_variacao(item: dict[str, Any]) -> tuple[dict[str, Any], list[Any], s
         return None
     achado = tamanhos_de_compras.sugerir(f"{item['texto']} {item['descricao'] or ''}")
     return achado and ({"nome": achado[0], "partes": dividir(item["quantidade"], achado[1]) if achado[1] else []}, [], achado[2])
-
-
-def _nome_igual(texto: str | None) -> str:
-    return re.sub(r"[^a-z0-9]", "", mapa_dos_acentos(texto or "").lower())
 
 
 def _linha(l: dict[str, Any]) -> dict[str, Any]:
@@ -445,13 +442,11 @@ def linhas_do_plano(con: db.Conexao, ano: int) -> list[dict[str, Any]]:
 
 
 def tipos_dos_assuntos(con: db.Conexao) -> dict[str, str]:
-    """{assunto do plano: "material" ou "servico"}, pelo nome da classe ou do grupo no Catálogo Federal, que é o do plano. O nome que está nos dois lados fica de fora, e vai nas duas listas."""
-    tipos: dict[str, set[str]] = defaultdict(set)
-    for l in con.execute("SELECT DISTINCT tipo, classe_nome, grupo_nome FROM item_do_catalogo_federal").fetchall():
-        for nome in (l["classe_nome"], l["grupo_nome"]):
-            tipos[_nome_igual(nome)].add(l["tipo"])
+    """{assunto do plano: "material" ou "servico"}, pelo nome da classe ou do grupo no Catálogo Federal, que é o do plano. O nome que está nos dois lados fica de fora, e vai nas duas listas.
+    Os nomes do catálogo vêm de um arquivo do pacote: lê-los na tabela custava 240 MB de disco por página."""
+    tipos = tipos_do_catalogo.tipos()
     do_plano = [l["classe"] for l in con.execute("SELECT DISTINCT COALESCE(classe_nome, descricao) AS classe FROM item_do_plano_anual WHERE retirado_em IS NULL").fetchall()]
-    return {a: next(iter(tipos[_nome_igual(a)])) for a in do_plano if a and len(tipos.get(_nome_igual(a), ())) == 1}
+    return {a: tipo for a in do_plano if a and (tipo := tipos.get(_nome_igual(a))) in ("material", "servico")}
 
 
 def compras_antigas(con: db.Conexao, prefeitura: str, secretaria: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:

@@ -283,8 +283,9 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         if compra.get("plano"):
             compra["plano"]["enviado"] = {k: campos.get(k, "") for k in ("plano", "plano_outra")}
         return tela._resposta(400, tc.pagina(base=base, cascata=cascata, compra=compra, consulta={}, erro="Nada foi gravado: " + retorno["recusado"] + "."))
-    c, erro = fonte.complemento(usuario_id, numero), ""
+    c, erro = None, ""                                                      # montar as sugestões é a parte cara, e quem confirmou não volta a esta página
     if metodo == "POST" and campos.get("acao") == "modelo":
+        c = fonte.complemento(usuario_id, numero)
         if c["perguntas"] and (respostas := tela.perguntar_ao_modelo({k: {**p, "modelo": MODELOS[k], "esforco": ESFORCOS.get(k, "medium")} for k, p in c["perguntas"].items()})):
             c = fonte.o_modelo_disse(usuario_id, numero, respostas)
         return tela._resposta(200, bloco_do_motivo(c) + bloco_do_plano(c) + bloco_da_dotacao(c))
@@ -294,17 +295,18 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         if not retorno.get("recusado"):
             return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=precos")
         erro = "Nada foi gravado: " + retorno["recusado"] + "."
-        com_as_respostas(c, enviado)
+        com_as_respostas(c := fonte.complemento(usuario_id, numero), enviado)
     elif metodo == "POST":
         enviado = do_formulario(campos)
         retorno = fonte.confirmar_complemento(usuario_id, numero, enviado)
         if not retorno.get("recusado"):
             feito = "guardado" if enviado["plano"].get("depois") else "completo"
             return tela._redireciona(base, f"{_depois_de_confirmar(cascata, compra, enviado)}?processo={numero}&feito={feito}")
+        c = fonte.complemento(usuario_id, numero)
         fonte.guardar_rascunho(usuario_id, numero, {k: v for k, v in para_o_rascunho({"prazo_uteis": "0", **campos}).items() if not (enviado["plano"].get("depois") and k.startswith("plano"))},
                                int(campos["chegou"]))                         # a caixa desmarcada não vem no envio, e o rascunho a guarda como desmarcada
         erro, c = "Nada foi gravado: " + retorno["recusado"] + ".", recusado(c, campos)
     if not erro:
-        c = com_o_rascunho(c)
+        c = com_o_rascunho(fonte.complemento(usuario_id, numero))
     aviso = tc.AVISOS["aberta"].format(compra["processo"]["referencia"]) if consulta.get("feito") == "aberta" and not erro else ""
     return tela._resposta(400 if erro else 200, pagina(base=base, cascata=cascata, compra=compra, c=c, erro=erro, aviso=aviso))
