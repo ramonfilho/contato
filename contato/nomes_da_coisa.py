@@ -12,15 +12,16 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
 from contato import db, palavra_inteira
 
-# Por que a compra está na lista, do que diz mais para o que diz menos: o título tem o nome inteiro, os itens dela têm o nome, ou o título tem duas palavras ou mais do nome.
-PALAVRA, ITENS, PARTE = "palavra", "itens", "parte"
-ORDEM = (PALAVRA, ITENS, PARTE)
+# Por que a compra está na lista, do que diz mais para o que diz menos: o título tem o nome inteiro, os itens dela têm o nome, as palavras do nome estão juntas num pedaço de documento que tem
+# quantidade, ou o título tem duas palavras ou mais do nome.
+PALAVRA, ITENS, TRECHO, PARTE = "palavra", "itens", "trecho", "parte"
+ORDEM = (PALAVRA, ITENS, TRECHO, PARTE)
 PERTO = "perto"     # a compra que não tem o nome: está na lista por ser uma das mais perto do pedido, pelo sentido e pelas palavras
 NOMES_NO_MAXIMO, TAMANHO_DO_NOME = 6, 120
 PRONTOS = Path(__file__).parent / "dados" / "nomes_da_coisa.jsonl"     # os nomes das palavras que Contagem já comprou, perguntados antes por scripts/nomes_prontos.py
@@ -29,8 +30,13 @@ PALAVRAS_DA_PARTE = 2
 # O item: o nome começa uma descrição e, logo depois, vêm a unidade e a quantidade. No documento em que ele só é citado no meio de outro item ("pneus maciços" na cadeira de rodas), a
 # maioria das vezes não é item, e a compra não entra.
 VEZES_COMO_ITEM, PARTE_COMO_ITEM = 1, 0.6            # eram 3 vezes até 28/12/2026: a compra que só tem a coisa num item o escreve uma vez. Quem barra a errada é a IA, que lê o item
+# O pedaço de item (31/12/2026): o documento escreve a coisa em outra ordem ou com palavras no meio, e a regra do item não a vê. Basta as palavras do nome caberem em LETRAS_DO_TRECHO, com unidade e
+# quantidade por perto. De 21 buscas curtas sem compra nenhuma que servisse, 10 tinham uma na base, e assim entram na lista 6 delas. Quem barra a errada é a relação, que lê o pedaço.
+LETRAS_DO_TRECHO, TRECHOS_NO_MAXIMO = 150, 6
+# o item diz a coisa, e não a forma do contrato: quem pede "locação de tendas" é servido pelo item "TENDA 4 X 4 M"
+DA_FORMA = frozenset(["aluguel", "compra", "conserto", "contratacao", "fornecimento", "instalacao", "locacao", "manutencao", "recarga", "reforma", "reparo"])
 _COM_ACENTO = {"a": "[aáàâã]", "e": "[eéê]", "i": "[ií]", "o": "[oóôõ]", "u": "[uúü]", "c": "[cç]"}
-DOCUMENTOS_LIDOS = 12                    # os que mais repetem o nome. Ler todos os que têm a palavra "mesa" seriam 414
+DOCUMENTOS_LIDOS, LIDOS_PELO_TRECHO = 12, 18    # os que mais repetem o nome, e quantos quando vale o pedaço de item: com 12, a compra que só tem a coisa num item ficava depois deles. Ler todos os que têm a palavra "mesa" seriam 414
 BASTAM_PELO_TITULO = 6                   # com estas já achadas pelo título, os documentos não são lidos
 _UNIDADE = (r"(?:unidades?|unid|und|un|caixas?|cx|pacotes?|pct|frascos?|fr|quilos?|kg|litros?|lt|l|metros?|m2|m²|m3|m³|m|pares|par|peças?|pç|resmas?|rolos?|gal(?:ão|ões)|serviços?|sv|"
             r"m[eê]s|meses|diárias?|kits?|jogos?|conjuntos?|cj|tubos?|ampolas?|bolsas?|comprimidos?|exames?|toneladas?|ton|t|km|horas?|h|mensal|latas?|sacos?|fardos?|embalagens?|"
@@ -38,7 +44,7 @@ _UNIDADE = (r"(?:unidades?|unid|und|un|caixas?|cx|pacotes?|pct|frascos?|fr|quilo
 _QUANTIDADE = r"\d{1,3}(?:[.,]\d{3})*(?:,\d+)?"
 _COM_QUANTIDADE = re.compile(rf"\b{_UNIDADE}\b\.?\s*[|:-]?\s*{_QUANTIDADE}\b|\b{_QUANTIDADE}\s*[|:-]?\s*{_UNIDADE}\b", re.IGNORECASE)
 _COMECA_O_ITEM = re.compile(r"(?:^|[\n|;:.)\]]|\d|\b(?:un|und|unid|unidade|item|cx|kg|pct|fr)\b)[\s\-–|]*$", re.IGNORECASE)
-_ANTES, _DEPOIS, _TRECHO = 14, 260, 90
+_ANTES, _DEPOIS, _TRECHO, _ANTES_DO_TRECHO = 14, 260, 90, 170
 _LIGACAO = r"\W+(?:(?:de|da|do|das|dos|para|em|com|e|a|o)\W+){0,2}"
 _TIPOS_COM_ITENS = ["termo_de_referencia", "edital", "anexo", "ata_de_registro_de_precos", "nao_identificada"]
 # os documentos com todas as palavras do nome, e quantas vezes cada um repete a mais rara delas, pelos baldes da busca do alto (migração 0052), sem abrir a lista inteira de palavras
@@ -117,36 +123,101 @@ def _com_ou_sem_acento(palavra: str) -> str:
     return "".join(_COM_ACENTO.get(letra, re.escape(letra)) for letra in palavra_inteira.sem_acento(palavra))
 
 
-def nos_itens(con: db.Conexao, nomes: Iterable[str], chaves: Iterable[str]) -> dict[str, str]:
-    """{chave da compra: o começo do item} das que têm um dos nomes como item de um documento."""
-    chaves, achadas, lidos = list(chaves), {}, {}
-    inteiros = [tuple(palavras_do_nome(n)) for n in nomes]
+def _uma_das_formas(palavra: str) -> str:
+    return "(?:" + "|".join(map(_com_ou_sem_acento, palavra_inteira.formas_escritas(palavra))) + ")"
+
+
+def _coisas_do_nome(nome: str) -> list[tuple[str, ...]]:
+    """As palavras que o pedaço de item precisa ter: as do nome sem as da forma do contrato, e cada coisa por si quando o nome tem duas ("tendas e palco")."""
+    def sem_a_forma(texto: str) -> tuple[str, ...]:
+        return tuple(p for p in palavras_do_nome(texto) if palavra_inteira.sem_acento(p) not in DA_FORMA)
+    partes = [x for x in re.split(r"\s+e\s+|,", nome) if x.strip()]
+    return [x for x in dict.fromkeys([sem_a_forma(nome) or tuple(palavras_do_nome(nome)), *(sem_a_forma(x) for x in partes if len(partes) > 1)]) if x]
+
+
+class _Lidos:
+    """Os textos dos documentos que esta busca abriu, e onde cada palavra está neles. Os nomes da coisa repetem as palavras, e cada uma é procurada uma vez em cada texto."""
+
+    def __init__(self) -> None:
+        self.textos: dict[tuple[str, int], list[str]] = {}
+        self._onde: dict[tuple[tuple[str, int], int, str], list[tuple[int, int]]] = {}
+        self._regras: dict[str, re.Pattern[str]] = {}
+
+    def onde(self, documento: tuple[str, int], parte: int, palavra: str) -> list[tuple[int, int]]:
+        """[(começo, fim)] da palavra no texto, em qualquer das formas dela."""
+        if palavra not in self._regras:
+            self._regras[palavra] = re.compile(r"\b" + _uma_das_formas(palavra) + r"\b", re.IGNORECASE)
+        chave = (documento, parte, palavra)
+        if chave not in self._onde:
+            self._onde[chave] = [m.span() for m in self._regras[palavra].finditer(self.textos[documento][parte])]
+        return self._onde[chave]
+
+    def com_todas(self, documento: tuple[str, int], contam: tuple[str, ...]) -> Iterator[tuple[int, str]]:
+        """(número, texto) das partes do documento que têm todas as palavras. A mais comprida é procurada antes, porque é a que mais falta."""
+        for parte, texto in enumerate(self.textos[documento]):
+            if all(self.onde(documento, parte, p) for p in sorted(contam, key=len, reverse=True)):
+                yield parte, texto
+
+
+def _nos_trechos(texto: str, lugares: list[list[tuple[int, int]]]) -> list[str]:
+    """Os pedaços do texto em que as palavras do nome estão juntas, em qualquer ordem, com unidade e quantidade por perto. `lugares` diz onde cada palavra está."""
+    achados: list[str] = []
+    ate = 0
+    primeira, *outras = sorted(lugares, key=len)          # a mais rara diz onde olhar
+    for lugar in primeira:
+        if lugar[0] < ate:
+            continue
+        onde = [lugar, *(min(uma, key=lambda x: abs(x[0] - lugar[0])) for uma in outras)]
+        comeco, fim = min(x[0] for x in onde), max(x[1] for x in onde)
+        if fim - comeco <= LETRAS_DO_TRECHO and _COM_QUANTIDADE.search(texto[max(0, comeco - _ANTES_DO_TRECHO):fim + _DEPOIS]):
+            achados.append(" ".join(texto[comeco:comeco + max(_TRECHO, fim - comeco)].split()))
+            ate = fim + LETRAS_DO_TRECHO
+    return achados
+
+
+def _os_documentos(con: db.Conexao, contam: tuple[str, ...], chaves: list[str], lidos: _Lidos, quantos: int) -> list[tuple[str, int]]:
+    """Os `quantos` documentos que mais repetem estas palavras, com o texto deles em `lidos`."""
+    formas = [palavra_inteira.formas_escritas(p) for p in contam]
+    documentos = [(l["chave_compra"], l["sequencial_documento"]) for l in con.execute(_OS_QUE_MAIS_REPETEM, {
+        "radicais": " & ".join(contam), "formas": " & ".join("(" + " | ".join(dict.fromkeys(map(palavra_inteira.sem_acento, f))) + ")" for f in formas),
+        "chaves": chaves, "vezes": VEZES_COMO_ITEM, "quantos": quantos}).fetchall()]
+    faltam = [d for d in documentos if d not in lidos.textos]
+    if faltam:
+        lidos.textos.update({d: [] for d in faltam})
+        for l in con.execute("SELECT chave_compra, sequencial_documento, texto FROM parte_do_documento_da_compra WHERE vigente AND tipo = ANY(%s) "
+                             "AND (chave_compra, sequencial_documento) IN (SELECT * FROM unnest(%s::text[], %s::int[]))",
+                             (_TIPOS_COM_ITENS, [d[0] for d in faltam], [d[1] for d in faltam])).fetchall():
+            lidos.textos[l["chave_compra"], l["sequencial_documento"]].append(l["texto"])
+    return documentos
+
+
+def nos_itens(con: db.Conexao, nomes: Iterable[str], chaves: Iterable[str], com_trechos: bool = False) -> dict[str, tuple[str, str]]:
+    """{chave da compra: (ITENS ou TRECHO, o começo do item)} das que têm um dos nomes como item de um documento e, `com_trechos`, das que têm as palavras dele juntas num pedaço com quantidade."""
+    nomes, chaves, quantos = list(nomes), list(chaves), LIDOS_PELO_TRECHO if com_trechos else DOCUMENTOS_LIDOS
+    achadas: dict[str, tuple[str, str]] = {}
+    trechos: dict[str, list[str]] = {}
+    lidos = _Lidos()
+    documentos: dict[tuple[str, ...], list[tuple[str, int]]] = {}
+    inteiros = [c for c in (tuple(palavras_do_nome(n)) for n in nomes) if c]
     # também o começo do nome comprido: para "cloreto de sódio solução", o item diz "CLORETO DE SÓDIO 0,9% FRASCO 500 ML"
     for contam in dict.fromkeys([*inteiros, *(c[:PALAVRAS_DA_PARTE] for c in inteiros)]):
-        formas = [palavra_inteira.formas_escritas(p) for p in contam]
-        if not formas:
-            continue
-        documentos = [(l["chave_compra"], l["sequencial_documento"]) for l in con.execute(_OS_QUE_MAIS_REPETEM, {
-            "radicais": " & ".join(contam), "formas": " & ".join("(" + " | ".join(dict.fromkeys(map(palavra_inteira.sem_acento, f))) + ")" for f in formas),
-            "chaves": chaves, "vezes": VEZES_COMO_ITEM, "quantos": DOCUMENTOS_LIDOS}).fetchall()]
-        faltam = [d for d in documentos if d not in lidos]
-        if faltam:
-            lidos.update({d: [] for d in faltam})
-            for l in con.execute("SELECT chave_compra, sequencial_documento, texto FROM parte_do_documento_da_compra WHERE vigente AND tipo = ANY(%s) "
-                                 "AND (chave_compra, sequencial_documento) IN (SELECT * FROM unnest(%s::text[], %s::int[]))",
-                                 (_TIPOS_COM_ITENS, [d[0] for d in faltam], [d[1] for d in faltam])).fetchall():
-                lidos[l["chave_compra"], l["sequencial_documento"]].append(l["texto"])
-        regra = re.compile(r"\b" + _LIGACAO.join("(?:" + "|".join(map(_com_ou_sem_acento, f)) + ")" for f in formas) + r"\b", re.IGNORECASE)
+        documentos[contam] = _os_documentos(con, contam, chaves, lidos, quantos)
+        regra = re.compile(r"\b" + _LIGACAO.join(map(_uma_das_formas, contam)) + r"\b", re.IGNORECASE)
         contas: dict[str, list[Any]] = {}
-        for documento in documentos:
+        for documento in documentos[contam]:
             conta = contas.setdefault(documento[0], [0, 0, ""])          # quantas vezes como item, quantas ao todo e o começo do primeiro item
-            for texto in lidos[documento]:
-                for m in regra.finditer(texto):
+            for parte, texto in lidos.com_todas(documento, contam):
+                for m in filter(None, (regra.match(texto, comeco) for comeco, _ in lidos.onde(documento, parte, contam[0]))):
                     conta[1] += 1
                     if _COMECA_O_ITEM.search(texto[max(0, m.start() - _ANTES):m.start()]) and _COM_QUANTIDADE.search(texto[m.end():m.end() + _DEPOIS]):
                         conta[0] += 1
                         conta[2] = conta[2] or " ".join(texto[m.start():m.end() + _TRECHO].split())
         for chave, (como_item, vezes, trecho) in contas.items():
             if como_item >= VEZES_COMO_ITEM and como_item >= vezes * PARTE_COMO_ITEM:
-                achadas.setdefault(chave, trecho)
-    return achadas
+                achadas.setdefault(chave, (ITENS, trecho))
+    for contam in dict.fromkeys(c for n in (nomes if com_trechos else []) for c in _coisas_do_nome(n)):
+        for documento in documentos[contam] if contam in documentos else _os_documentos(con, contam, chaves, lidos, quantos):
+            for parte, texto in lidos.com_todas(documento, contam):
+                trechos.setdefault(documento[0], []).extend(_nos_trechos(texto, [lidos.onde(documento, parte, p) for p in contam]))
+    so_no_trecho = sorted((c for c, t in trechos.items() if t and c not in achadas), key=lambda c: (-len(trechos[c]), c))
+    return {**achadas, **{c: (TRECHO, trechos[c][0]) for c in so_no_trecho[:TRECHOS_NO_MAXIMO]}}

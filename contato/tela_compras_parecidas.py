@@ -82,7 +82,7 @@ from typing import Any
 
 from contato import etapas_da_compra, formas_do_documento, nuvem, palavra_certa
 from contato import tela_visual as visual
-from contato.nomes_da_coisa import ORDEM as DO_NOME, PALAVRA, PARTE, PERTO, busca_curta as _busca_curta
+from contato.nomes_da_coisa import ORDEM as DO_NOME, PALAVRA, PARTE, PERTO, TRECHO, busca_curta as _busca_curta
 from contato.tela_visual import _e, icone
 from contato.cpf_no_texto import sem_cpf
 from contato.mesmas_palavras import para_o_modelo
@@ -149,7 +149,7 @@ def _as_da_relacao(candidatas: list[dict[str, Any]]) -> list[dict[str, Any]]:
     do_nome = sorted((c for c in candidatas if c.get("bate_por", PALAVRA) != PERTO), key=lambda c: (not c.get("digitada", True), DO_NOME.index(c.get("bate_por", PALAVRA))))
     quais = {_uma(c) for c in [*(c for c in candidatas[:RELACOES_DA_LISTA] if c in do_nome), *do_nome[:RELACOES_DO_NOME]]}
     # sem nenhuma com o nome inteiro, a que serve costuma ser das primeiras, e sem a relação a regra barrava a que o modelo apontou: em 60 buscas de 28/12/2026, isso trouxe uma certa e nenhuma errada
-    perto = [] if any(c.get("bate_por", PALAVRA) not in (PARTE, PERTO) for c in candidatas) else [c for c in candidatas if c.get("bate_por") == PERTO][:RELACOES_DE_PERTO]
+    perto = [] if any(c.get("bate_por", PALAVRA) not in (TRECHO, PARTE, PERTO) for c in candidatas) else [c for c in candidatas if c.get("bate_por") == PERTO][:RELACOES_DE_PERTO]
     return [*(c for c in do_nome if _uma(c) in quais), *perto]
 
 
@@ -158,6 +158,8 @@ class _Concordancia:
     `relacoes` a da que olha uma compra por vez, que só a busca curta faz.
     Num pedido comprido aparece a que a maioria chama de igual, e a apontada que a maioria põe ao menos entre as parecidas.
     Na busca curta, a compra que tem o nome da coisa aparece quando todas a chamam de igual, ou quando a relação diz que ela serve. A que tem só parte do nome precisa também da maioria.
+    A que só tem as palavras do nome num pedaço de documento precisa das duas coisas: todas a chamam de igual, e a relação não diz que não. Em 60 buscas de 31/12/2026, bastando uma, 83% das mostradas
+    serviam, e com as duas, 91%.
     A que está na lista só por ser das mais perto do pedido precisa ser apontada, com a maioria ou a relação a favor, e a relação não pode dizer que não.
     Sem a resposta de `todas`, vale a apontada, e na busca curta também a que tem o nome e a relação diz que serve. Sem resposta nenhuma sobre ela, a que tem o nome inteiro no título."""
 
@@ -194,6 +196,8 @@ class _Concordancia:
         maioria = self.iguais[k] >= self.maioria
         if not self.curta:
             return maioria or self.votos[k] > 0 and self.citadas[k] >= self.maioria
+        if por == TRECHO:
+            return False if self.iguais[k] < self.quantas else None if falta else not nega
         if tem_o_nome:
             if self.iguais[k] >= self.quantas:
                 return True
@@ -514,7 +518,8 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
     def com_os_outros_nomes(primeira: _Rodada) -> tuple[_Rodada | None, bool]:
         """Na busca curta, a lista com os outros nomes da coisa ao lado da primeira: (a segunda rodada, ou None, e se a lista já é a final). Assim que os nomes chegam, o banco diz se eles mudam a
         lista. Quando não mudam, vale a primeira, e a vez de perguntar dela já é desta página: perguntar de novo era esperar por ela mesma. Quando mudam, a segunda sai se até ESPERA_DA_PRIMEIRA_S
-        a primeira não aprovou nada. Quando alguma compra tem o que a pessoa digitou, a primeira aprova quase sempre (21 de 22 buscas), e a segunda espera ela acabar."""
+        a primeira não aprovou nada. Quando alguma compra tem o que a pessoa digitou, a primeira aprova quase sempre (21 de 22 buscas), e a segunda espera ela acabar.
+        A que só tem o digitado num pedaço de documento não conta, porque quase metade delas não passa."""
         dos_nomes, terminou = fila.submit(nomes, espera=True), lambda: primeira.acabou()
         _esperar([primeira], relacoes, ate_quando(PRAZO_DA_LISTA_S), lambda: dos_nomes.done() or primeira.aprovou(), dos_nomes)
         if primeira.aprovou() and not dos_nomes.done():
@@ -528,7 +533,7 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
         if primeira.lida == [(c["chave_compra"], _texto_do_modelo(c)) for c in achadas["candidatas"]]:
             return None, True
         segunda, da_tempo = uma_rodada(achadas), lambda: ate_quando(PRAZO_SEM_NADA_S) - time.perf_counter() >= TEMPO_DA_PERGUNTA_S
-        tem_o_digitado = any(c.get("digitada", True) for c in primeira.candidatas)
+        tem_o_digitado = any(c.get("digitada", True) and c.get("bate_por") != TRECHO for c in primeira.candidatas)
         if not (segunda.aponta.guardada and segunda.todas.guardada):
             _esperar([primeira], relacoes, ate_quando(PRAZO_DA_LISTA_S if tem_o_digitado else ESPERA_DA_PRIMEIRA_S), terminou)
         if primeira.aprovou():

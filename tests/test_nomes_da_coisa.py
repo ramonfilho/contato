@@ -172,4 +172,36 @@ def test_o_item_com_acento_e_achado_e_uma_vez_basta(con):
     _compra_com_partes(con, MUNICIPIO, 71, "Mobiliário para as escolas", _parte(TIPO, 1, ["ITEM 4: CADEIRA DE ESCRITÓRIO GIRATÓRIA UN 30 R$ 410,00"]))
     _compra_com_partes(con, MUNICIPIO, 72, "Serviço de limpeza", _parte(TIPO, 1, ["O posto terá mesa, armário e cadeira de escritório para o vigia."]))
     achadas = nomes_da_coisa.nos_itens(con, ["cadeira de escritorio"], [f"{MUNICIPIO}-1-000071/2026", f"{MUNICIPIO}-1-000072/2026"])
-    assert list(achadas) == [f"{MUNICIPIO}-1-000071/2026"] and achadas[f"{MUNICIPIO}-1-000071/2026"].startswith("CADEIRA DE ESCRITÓRIO")
+    assert list(achadas) == [f"{MUNICIPIO}-1-000071/2026"]
+    por, item = achadas[f"{MUNICIPIO}-1-000071/2026"]
+    assert por == nomes_da_coisa.ITENS and item.startswith("CADEIRA DE ESCRITÓRIO")
+
+
+def test_o_pedaco_de_item_com_as_palavras_fora_de_ordem_entra_so_na_busca_curta(con, usuarios):  # noqa: F811
+    """31/12/2026: de 21 buscas curtas sem compra que servisse, 10 tinham uma na base, e o documento a escreve com outra ordem ou com palavras no meio."""
+    from contato import nomes_da_coisa
+    from tests.test_base_de_leitura import MUNICIPIO, TR as TIPO, _compra_com_partes, _parte
+    _compra_com_partes(con, MUNICIPIO, 73, "Apoio às festas da cidade", _parte(TIPO, 1, ["O lote traz: estrutura com tenda piramidal branca, 4 x 4 m. Quantidade: 15 unidades"]))
+    _compra_com_partes(con, MUNICIPIO, 74, "Serviço de limpeza", _parte(TIPO, 1, ["O vigia fica na tenda da entrada durante o dia, sem outra tarefa. " + "Texto comum do contrato. " * 30]))
+    com, sem = f"{MUNICIPIO}-1-000073/2026", f"{MUNICIPIO}-1-000074/2026"
+    achadas = nomes_da_coisa.nos_itens(con, ["locação de tendas"], [com, sem], com_trechos=True)
+    assert list(achadas) == [com] and achadas[com][0] == nomes_da_coisa.TRECHO and achadas[com][1].startswith("tenda piramidal")
+    assert nomes_da_coisa.nos_itens(con, ["locação de tendas"], [com, sem]) == {}
+    por = {texto: {c["chave_compra"]: c["bate_por"] for c in escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto=texto, nomes=["tendas"])["candidatas"]}
+           for texto in ("locação de tendas", "locação de tendas brancas grandes para as festas da cidade")}
+    assert por["locação de tendas"][com] == nomes_da_coisa.TRECHO and nomes_da_coisa.TRECHO not in por["locação de tendas brancas grandes para as festas da cidade"].values()
+
+
+@pytest.mark.parametrize(("nome", "coisas"), [("locação de tendas", [("tendas",)]), ("tendas e palco", [("tendas", "palco"), ("tendas",), ("palco",)]), ("manutenção", [("manutencao",)])])
+def test_a_forma_do_contrato_nao_conta_e_cada_coisa_vale_por_si(nome, coisas):
+    from contato import nomes_da_coisa, palavra_inteira
+    assert [tuple(map(palavra_inteira.sem_acento, c)) for c in nomes_da_coisa._coisas_do_nome(nome)] == coisas
+
+
+def test_a_do_pedaco_de_item_precisa_das_tres_respostas_e_a_relacao_nao_pode_negar():
+    """Em 60 buscas de 31/12/2026, com a relação ou com as três respostas serviam 83% das mostradas, e com as duas, 91%."""
+    lista = [_compra_da_lista("tenda", "trecho")]
+    iguais = lambda n: {"iguais": [["tenda"]] * n + [[]] * (3 - n), "parecidas": [[], [], []]}  # noqa: E731
+    assert _aparecem(lista, todas=iguais(3), ditas={"tenda": "parecida"}) == _aparecem(lista, todas=iguais(3)) == ["tenda"]
+    assert _aparecem(lista, todas=iguais(2), ditas={"tenda": "igual"}) == []
+    assert _aparecem(lista, todas=iguais(3), ditas={"tenda": "nenhuma"}) == _aparecem(lista, todas=iguais(3), ditas={"tenda": "parecida"}, duvidas=["tenda"]) == []

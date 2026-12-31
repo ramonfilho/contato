@@ -607,9 +607,9 @@ def _candidatas_pelos_nomes(con: db.Conexao, as_distintas: list[dict[str, Any]],
 
     def pelos_itens(quais: list[str]) -> None:
         if quais and sum(p == nomes_da_coisa.PALAVRA for p in porque.values()) < nomes_da_coisa.BASTAM_PELO_TITULO:
-            for linha, item in nomes_da_coisa.nos_itens(con, quais, da_linha).items():
+            for linha, (por, item) in nomes_da_coisa.nos_itens(con, quais, da_linha, com_trechos=nomes_da_coisa.busca_curta(objeto)).items():
                 if porque.get(da_linha[linha]) != nomes_da_coisa.PALAVRA and da_linha[linha] not in itens:
-                    porque[da_linha[linha]], itens[da_linha[linha]] = nomes_da_coisa.ITENS, cpf_mal_lido_com_bolinhas(sem_cpf(item))
+                    porque[da_linha[linha]], itens[da_linha[linha]] = por, cpf_mal_lido_com_bolinhas(sem_cpf(item))
     pelos_itens([objeto] if curto and not nenhuma_digitada else [])
     digitadas = set(porque)
     if nomes is not None:
