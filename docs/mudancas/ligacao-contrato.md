@@ -9,4 +9,4 @@ sistema, e serve às duas versões dele. Este ramo sai do `obra-primeira-parte` 
 - **A sugestão** fica no texto sem a origem, que vai à parte. Assim ela não sai no PDF.
 - **Os quadros fecham.** A linha do total da versão sem inteligência artificial vinha com duas colunas numa tabela de seis. O quadro também diz de que item ele é, para a tela o mostrar no lugar.
 - **A resposta** já dada entra na escrita nova, e a pergunta respondida não volta.
-- **Desligado.** Nenhuma tela e nenhuma função chama o arquivo ainda. A chave e os dois limites de perguntas são valores de configuração.
+- **Desligado.** A chave e os dois limites de perguntas são valores de configuração.

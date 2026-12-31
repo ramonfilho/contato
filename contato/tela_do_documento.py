@@ -192,6 +192,18 @@ def _aviso_do_documento(contexto_base: str, compra: dict, tipo: str, documento: 
     return tc.recado("warning" if faltas else "success", f'Escrito em {tc.tempo_falado(documento["segundos"])}.', falta + segue, '<a class="br-button secondary small" href="#" data-primeira-falta>Ir para o dado que falta</a>' if faltas else "")
 
 
+def _reescrito(documento: dict, partes: list[dict], estado: str) -> str:
+    """O sistema escreveu de novo porque um dado mudou. A parte corrigida à mão que a versão nova não tem mais fica aqui, para a pessoa aproveitar o que quiser. No documento que voltou, o motivo já
+    está no aviso da volta."""
+    foi = documento.get("reescrito") or {}
+    if not foi or estado == "devolvido" and not foi["fora"]:
+        return ""
+    sairam = "".join(f'<li><strong>{_e(x["titulo"])}</strong>{em_paragrafos(x["texto"] or "")}</li>' for x in foi["fora"])
+    return tc.recado("info", f'O sistema escreveu este documento de novo, porque {foi["porque"]}.', ("O que foi corrigido à mão continua como a pessoa deixou." if any(p["por"] == "pessoa" for p in partes) else "") if not sairam else
+                     "O texto novo não tem mais uma parte que alguém corrigiu à mão. O que estava nela:" if len(foi["fora"]) == 1 else f'O texto novo não tem mais {len(foi["fora"])} partes que alguém corrigiu à mão. O que estava nelas:',
+                     f'<ul class="relatorio">{sairam}</ul>' if sairam else "")
+
+
 def _mudado(d: dict) -> str:
     return f'mudado por {_e(d["quem"])} n{_e(etapas.NOMES_DOS_DOCUMENTOS[d["onde"]][1])}, {tc.quando(d["quando"])}' if d["quem"] else f'que mudou n{_e(etapas.NOMES_DOS_DOCUMENTOS[d["onde"]][1])}, {tc.quando(d["quando"])}'
 
@@ -483,7 +495,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
                 do_dado = (_o_termo_precisa_voltar(documento, base, cascata, compra, tipo, de) + _o_que_o_sistema_trocou(desfaz, base, cascata, compra, tipo, de)
                            + (_as_frases_a_trocar(documento, contexto) if contexto["pode"] else _o_que_ficou_diferente(documento, estado)))
                 sem_licitacao = estudo_dispensado.sem_licitacao(compra) if tipo == "termo_de_referencia" else ""
-                alto = (_aviso_do_documento(base, compra, tipo, documento, estado, contexto["pode"])
+                alto = (_aviso_do_documento(base, compra, tipo, documento, estado, contexto["pode"]) + (_reescrito(documento, partes, estado) if contexto["pode"] else "")
                         + (tc.recado("info", "Por que esta compra segue sem licitação", f"{_linha_do_texto(sem_licitacao)} Quem aprova o termo de referência aprova também este motivo.") if sem_licitacao else "") + (_para_o_sigma(partes) if tipo == "requisicao" else "")
                         + (f'<div id="o-dado-mudou">{do_dado}</div>' if do_dado or escrita else "") + (respostas.bloco(base, cascata, compra, tipo, de, escrita, max(p["id"] for p in partes)) if escrita and contexto["pode"] else ""))
                 compra["documentos"][tipo] = {**(compra["documentos"].get(tipo) or {}), "o_termo_diz": documento.get("o_termo_diz"), **({"faltas": documento["faltas"]} if escrita else {})}

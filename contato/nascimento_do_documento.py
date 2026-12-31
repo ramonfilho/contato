@@ -103,6 +103,8 @@ def nascer_ja(a: db.Conexao, usuario_id: int, processo_id: int, cadastro: dict[s
         mudou = [k for k, v in feito_com(compra, tipo).items() if v != nasceu["feito_com"].get(k)] if nasceu else ["forma"] if a_forma_mudou else []
         if not mudou:
             return None
+        if "forma" in mudou and estudo_dispensado.no_lugar_do_estudo(compra):          # sem estudo, o que muda no lugar dele é a justificativa, e ela mudou por causa da forma
+            mudou = [k for k in mudou if k != "estudo"]
         porque, da_pessoa = " e ".join(O_QUE_MUDOU[k] for k in mudou), _corrigidas(a, antes, nasceu)
     from contato import documentos_do_processo  # ele lê a compra por compra_em_andamento, que chama este arquivo
     novo = documentos_do_processo.abrir_versao(a, usuario_id, processo_id, tipo)
