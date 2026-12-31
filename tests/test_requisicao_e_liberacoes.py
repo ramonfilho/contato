@@ -110,7 +110,7 @@ def test_a_requisicao_nasce_pronta_quando_o_termo_e_aprovado(com_precos, quem): 
     assert partes["motivo"]["texto"].startswith("O estoque de cadeiras acabou.\n\nSem elas, o paciente não sai do leito.")
     assert "Valor total estimado: R$ 21,00 (vinte e um reais)" in partes["itens"]["texto"]
     assert partes["itens"]["quadros"][0]["linhas"] == [["1", "cadeira de rodas", "Sem código", "2", "unidade", "R$ 10,50", "R$ 21,00"]]
-    assert "- 1.12.1.12.361.0014.2092.33903000.0101" in partes["dinheiro"]["texto"] and "termo de referência" in partes["dinheiro"]["texto"]
+    assert "- 1121.12.361.0014.2092.33903000.0101" in partes["dinheiro"]["texto"] and "termo de referência" in partes["dinheiro"]["texto"]
     assert partes["responsavel"]["texto"] == "Responsável: Sara Saúde.\n\nPrazo: [FALTA: o prazo da compra]."
 
 
