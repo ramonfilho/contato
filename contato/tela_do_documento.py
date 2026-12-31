@@ -161,7 +161,7 @@ def _aviso_do_documento(contexto_base: str, compra: dict, tipo: str, documento: 
                              "" if situacao["momento"] == "pronto" else tc.botao("Preencher os números", tc.endereco(contexto_base, tc.PUBLICAR, compra["processo"]["id"], de=tipo)))
         return tc.recado("success", f'Aprovado por {tc.quem_fez(compra, ultima["usuario_id"])}, {tc.quando(ultima["feito_em"])}.' if ultima else "Aprovado.", _e(onde))
     if estado == "enviado":
-        destino = f'Espera {"" if etapas.ressalva_do_juridico(compra) else "o parecer e "}a autorização' if etapa == "edital" else f"Enviado para {tc.nome_da_vez(compra, situacao)}"
+        destino = f'Espera {"a conferência das correções" if etapas.ressalva_do_juridico(compra) else "o parecer"} e a autorização' if etapa == "edital" else f"Enviado para {tc.nome_da_vez(compra, situacao)}"
         return tc.recado("info", f'{destino}, {tc.quando(ultima["feito_em"])}, por {tc.quem_fez(compra, ultima["usuario_id"], ultima["por"] == etapas.SECRETARIA)}.' if ultima else f"{destino}.",
                          "O texto não muda enquanto a resposta não chega.")
     if estado == "devolvido":
@@ -268,7 +268,7 @@ def _acoes(base: str, cascata: dict, compra: dict, tipo: str, de: str, devolvend
     s, etapa = etapas.situar(compra), etapas.ETAPA_DO_DOCUMENTO[tipo]
     minha, numero = etapas.e_a_vez_de(cascata["usuario"], compra, s), compra["processo"]["id"]
     abre = tc.endereco(base, tc.DOCUMENTO, numero, tipo=tipo, de=de, devolver=1) + "#fim"
-    if minha and {"orcamento": "requisicao", "juridico": "edital", "autoridade": "edital", "numeros": "edital"}.get(s["momento"]) == etapa:      # a resposta de fora é registrada na página dela
+    if minha and {"orcamento": "requisicao", "juridico": "edital", "ressalvas": "edital", "ordenador": "edital", "autoridade": "edital", "numeros": "edital"}.get(s["momento"]) == etapa:      # a resposta de fora é registrada na página dela
         destino = tc.endereco(base, tc.PUBLICAR if s["momento"] == "numeros" else tc.LIBERACOES, numero, de=tipo)
         return s["falta"], f'<div class="acoes-linha">{tc.botao(s["botao"], destino, True)}</div>', f'<a class="br-button primary small" href="{destino}">{_e(s["botao"])}</a>'
     if minha and s["vez"] in (etapas.COMPRAS, etapas.APROVADOR) and s["momento"] == "aprovar" and s["etapa"] == etapa:

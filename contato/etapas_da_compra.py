@@ -44,10 +44,13 @@ MUDAM_A_FORMA = ("central", "secretaria")          # os perfis que mudam a forma
 APROVADOR = "aprovador"          # o servidor nomeado para aprovar o estudo técnico ou o termo de referência de uma secretaria (acesso_do_piloto.nomear_aprovador)
 DAS_APROVACOES = ("juridico", "autoridade")          # as duas de depois do edital, na ordem. A do orçamento vem antes, no fim da requisição (Decisão 278)
 QUEM_APROVA = {"orcamento": ("CCOAF", "da CCOAF"), "juridico": ("Jurídico", "do jurídico"), "autoridade": ("Autoridade", "da autoridade")}
+DA_RESSALVA = ("ressalvas", "ordenador")          # as duas que entram no lugar do segundo parecer, na ordem: a conferência das correções e o atestado do ordenador de despesas
 DE_FORA = tuple(QUEM_APROVA)          # as três liberações que vêm de fora do setor de compras, na ordem em que saem
 QUEM_E_A_CCOAF = "o grupo da Secretaria de Planejamento que libera o dinheiro"
 O_QUE_FALTA_DE_FORA = {"orcamento": ("Falta a CCOAF dizer se há dinheiro para a compra.", "Registrar a resposta da CCOAF"),
-                       "juridico": ("Falta o parecer do jurídico.", "Registrar o parecer"), "autoridade": ("Falta a autorização da autoridade.", "Registrar a autorização")}
+                       "juridico": ("Falta o parecer do jurídico.", "Registrar o parecer"),
+                       "ressalvas": ("Falta conferir se as correções atendem ao parecer.", "Conferir as correções"), "ordenador": ("Falta o ordenador de despesas atestar as correções.", "Registrar o atestado"),
+                       "autoridade": ("Falta a autorização da autoridade.", "Registrar a autorização")}
 
 
 def etapa_na_tela(do_banco: str, tem_modelo: bool) -> str:
@@ -113,8 +116,8 @@ def liberacoes(compra: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def ressalva_do_juridico(compra: dict[str, Any]) -> dict[str, Any] | None:
-    """O parecer que só pediu correções. Com elas feitas a compra não volta ao jurídico: a autoridade atesta que foram atendidas, no mesmo clique da autorização (Decreto 730/2018,
-    artigo 6º). O parecer novo toma o lugar deste, e a autoridade que devolve pede outro, porque o edital muda por um motivo que o jurídico não leu."""
+    """O parecer que só pediu correções. Com elas feitas a compra não volta ao jurídico (Decreto 730/2018, artigo 6º): a Gerência de Análise de Ressalvas confere as correções
+    (Decreto 1.519/2025, artigo 23, IV e V), e o ordenador de despesas atesta (Decreto 730/2018, artigos 3º, § 2º, e 4º). O parecer novo toma o lugar deste, e a autoridade que devolve pede outro, porque o edital muda por um motivo que o jurídico não leu."""
     ressalva = None
     for a in compra["andamentos"]:
         if a["por"] == "juridico":
@@ -127,21 +130,33 @@ def ressalva_do_juridico(compra: dict[str, Any]) -> dict[str, Any] | None:
     return ressalva
 
 
-def atestado(ressalva: dict[str, Any]) -> str:
-    """O que a autoridade atesta no mesmo clique da autorização, no lugar do segundo parecer. O texto é o do Anexo I do Decreto 730/2018."""
-    qual = " ".join(x for x in (f'nº {ressalva["numero"]},' if ressalva.get("numero") else "", f'de {"/".join(reversed(ressalva["dia"].split("-")))}' if ressalva.get("dia") else "") if x)
-    return (f"Atesto que foram seguidas as recomendações do parecer jurídico {qual}".strip() + ", e que as ressalvas foram supridas no caso concreto. Fica dispensada a remessa dos autos para "
-            "reexame pela Procuradoria-Geral do Município, conforme o Decreto nº 730/2018, artigo 6º.")
+def atestado(compra: dict[str, Any], ressalva: dict[str, Any]) -> str:
+    """O texto que o ordenador de despesas assina, no lugar do segundo parecer. É o do Anexo I do Decreto 730/2018."""
+    dia = "/".join(reversed(ressalva["dia"].split("-"))) if ressalva.get("dia") else ""
+    qual = f'nº {ressalva["numero"]}' if ressalva.get("numero") else f"de {dia}" if dia else "[FALTA: o número do parecer]"
+    return (f'Processo: {compra["processo"]["referencia"]}\nReferência/objeto: {compra["processo"]["titulo"]}\n\nAtesto que foram seguidas as recomendações jurídicas dispostas no Parecer {qual}, cujas ressalvas foram '
+            "supridas no caso concreto. Fica, assim, dispensada a remessa dos autos para reexame pela Procuradoria-Geral do Município, conforme autorizado pelo Decreto nº 730, de 2018.")
+
+
+def da_ressalva(compra: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """{ressalvas, ordenador: o andamento} do sim que vale agora. O que foi dito de um edital que voltou depois não vale para o novo."""
+    valem: dict[str, dict[str, Any]] = {}
+    for a in compra["andamentos"]:
+        if a["etapa"] == "aprovacoes" and a["acao"] == "devolveu":
+            valem = {}
+        elif a["por"] in DA_RESSALVA:
+            valem[a["por"]] = a
+    return valem
 
 
 def devolvida_por_quem_libera(compra: dict[str, Any]) -> dict[str, Any] | None:
     """A resposta de fora que trouxe a compra de volta, enquanto ninguém enviou de novo. É dela que a página tira o motivo, o dia e o arquivo."""
     ultimo = next((a for a in reversed(compra["andamentos"]) if a["acao"] in ("enviou", "devolveu")), None)
-    return ultimo if ultimo and ultimo["acao"] == "devolveu" and ultimo["por"] in DE_FORA else None
+    return ultimo if ultimo and ultimo["acao"] == "devolveu" and ultimo["por"] in (*DE_FORA, *DA_RESSALVA) else None
 
 
 def para_onde_vai_o_edital(compra: dict[str, Any]) -> str:
-    return "a autorização" if ressalva_do_juridico(compra) else "o parecer"
+    return "a conferência das correções" if ressalva_do_juridico(compra) else "o parecer"
 
 
 def numeros_gravados(compra: dict[str, Any]) -> bool:
@@ -163,8 +178,8 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
             return ponto("pronto", COMPRAS, "O edital está pronto para publicar.", "Ver os documentos")
         return ponto("numeros", COMPRAS, "Faltam os números do processo." if forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)) else "Faltam os números do edital, do processo e do pregão.", "Preencher os números")
     if etapa == "aprovacoes":
-        dadas = {a["por"] for a in _da_volta_de_agora(compra, etapa) if a["acao"] == "aprovou"} | ({"juridico"} if ressalva_do_juridico(compra) else set())
-        falta = next((q for q in DAS_APROVACOES if q not in dadas), DAS_APROVACOES[-1])
+        dadas = {a["por"] for a in _da_volta_de_agora(compra, etapa) if a["acao"] == "aprovou"}
+        falta = next((q for q in ((*DA_RESSALVA, "autoridade") if ressalva_do_juridico(compra) else DAS_APROVACOES) if q not in dadas), "autoridade")
         return ponto(falta, COMPRAS, *O_QUE_FALTA_DE_FORA[falta])
     ultimo, onde = _ultima_resposta(compra, etapa), estudo_dispensado.caminho(compra)
     if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.APROVAR:

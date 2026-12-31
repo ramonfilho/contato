@@ -41,12 +41,15 @@ ESTADOS = {"nao": ("mudo", "clock", "Ainda não começou"), "escrevendo": ("info
 AS_APROVACOES = {
     "orcamento": ("CCOAF", f"Ela é {etapas.QUEM_E_A_CCOAF}. O edital começa a ser escrito depois do sim dela.", "Há dinheiro"),
     "juridico": ("Jurídico", "O edital e a minuta do contrato esperam o parecer dele.", "Parecer favorável"),
-    "autoridade": ("Autoridade", "O parecer do jurídico já saiu. Depois da autorização, faltam só os números do edital.", "Autorizada")}
-EM_NOME_DE = {"orcamento": "da CCOAF", "juridico": "do jurídico", "autoridade": "da autoridade"}
+    "ressalvas": ("Gerência de Análise de Ressalvas", "O jurídico pediu correções, e elas já foram feitas. Confira se atendem por inteiro ao parecer.", "As correções atendem"),
+    "ordenador": ("Ordenador de despesas", "É quem responde pela despesa na secretaria que pediu. Com o atestado dele, a compra não volta ao jurídico.", "Atestou"),
+    "autoridade": ("Autoridade", "O jurídico já respondeu. Depois da autorização, faltam só os números do edital.", "Autorizada")}
+EM_NOME_DE = {"orcamento": "da CCOAF", "juridico": "do jurídico", "ordenador": "do ordenador de despesas", "autoridade": "da autoridade"}
 # o que cada resposta de fora quer dizer, no histórico
 RESPOSTAS_DE_FORA = {"ha_dinheiro": "a CCOAF disse que há dinheiro", "nao_ha_dinheiro": "a CCOAF disse que não há dinheiro", "favoravel": "o parecer do jurídico é favorável",
                      "com_correcoes": "o jurídico pediu correções", "contrario": "o parecer do jurídico é contrário", "autorizada": "a autoridade autorizou a disputa",
-                     "nao_autorizada": "a autoridade não autorizou a disputa"}
+                     "nao_autorizada": "a autoridade não autorizou a disputa", "atendidas": "as correções atendem ao parecer", "pendentes": "as correções ainda não atendem ao parecer",
+                     "atestado": "o ordenador de despesas atestou as correções", "nao_atestado": "o ordenador de despesas não atestou as correções"}
 # a página de onde a pessoa veio: (como se fala no botão Voltar, o endereço)
 VOLTAS = {"compras": ("Voltar para Compras", LISTA), "compra": ("Voltar para a compra", COMPRA), "modelo": ("Voltar para o modelo", MODELO), "precos": ("Voltar para os preços", PRECOS),
           "aprovacoes": ("Voltar para as liberações", LIBERACOES), "publicar": ("Voltar para o Pronto para publicar", PUBLICAR),
@@ -230,7 +233,7 @@ def quem_registrou(compra: dict, a: dict) -> str:
         return f'{pessoa["nome"]}, do setor de compras, em nome {EM_NOME_DE[a["por"]]}'
     if a["por"] == etapas.APROVADOR:
         return f'{pessoa["nome"]}, que aprova este documento em nome da secretaria ({secretaria})'
-    if a["por"] == etapas.COMPRAS:
+    if a["por"] in (etapas.COMPRAS, "ressalvas"):
         return f'{pessoa["nome"]}, do setor de compras'
     return quem_fez(compra, a["usuario_id"], True) if pessoa["papel"] == "central" else f'{pessoa["nome"]}, da secretaria ({secretaria})'
 
@@ -399,9 +402,10 @@ def _proximo_passo(base: str, cascata: dict, compra: dict, s: dict, minha: bool)
                   "justificativa": "O sistema preparou o texto com os dados da compra. A resposta aparece aqui.", "justificar": s["falta"] + (f' Motivo: {s["motivo"]}' if s["motivo"] else ""),
                   "escrevendo": s["falta"], "aprovar": "Quando a aprovação ou a devolução for feita, ela aparece aqui.", "corrigir": f'{s["falta"]} Motivo: {s["motivo"]}',
                   "orcamento": f"Agora a CCOAF diz se há dinheiro. {AS_APROVACOES['orcamento'][1]}", "juridico": "Agora o jurídico lê o edital e dá o parecer. A resposta aparece aqui.",
+                  "ressalvas": "Ele confere se as correções atendem ao parecer do jurídico.", "ordenador": "O ordenador de despesas da secretaria que pediu atesta as correções. O texto para assinar está nas liberações.",
                   "autoridade": "O parecer já saiu. Agora a autoridade decide se a disputa pode abrir.", "numeros": "As três liberações saíram. Ele preenche os números do edital."}
         ver = etapas.DOCUMENTOS.get(etapa)
-        abre = botao("Ver o documento", pagina_do_documento(base, compra, ver[0], "compra")) if ver and (ver[0] in compra["documentos"] or momento == "justificativa") else ""
+        abre = botao("Ver o documento", pagina_do_documento(base, compra, ver[0], "compra")) if ver and (ver[0] in compra["documentos"] or momento == "justificativa") else botao("Ver as liberações", endereco(base, LIBERACOES, numero, de="compra")) if momento == "ordenador" else ""
         return _caixa(f"A compra está com {setor}.", frases.get(momento, s["falta"]), abre)
     if momento == "escolhendo":      # a página pergunta sozinha (compra.js), e o botão só aparece para quem está sem JavaScript
         return _caixa(s["falta"], "Leva alguns segundos, e você não precisa fazer nada. Se quiser outra compra, abra a etapa Modelo, no alto da página.",
