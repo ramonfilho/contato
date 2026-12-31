@@ -15,7 +15,7 @@ import pytest
 from contato import db
 
 PASTA_DO_PILOTO = db.PASTA_MIGRACOES.parent / "migracoes_compras"
-RESERVADAS: tuple[int, ...] = (54, 55, 58, 59, 60, 61, 63, 71)  # a 0071 é do rascunho 478 (até 120 pessoas). De 27/12/2026: 0058 preços, 0059 vez do redator, 0060 segurança, 0061 empresas consultadas e 0063 liberações
+RESERVADAS: tuple[int, ...] = ()  # nenhum desde 28/12/2026: a pasta vai até a 0074, sem salto. O pacote com número provisório escreve aqui os que faltam antes do dele
 _DE_PRODUCAO = db.listar_migracoes  # guardada antes de qualquer troca, para o teste da recusa usar a de verdade
 
 
