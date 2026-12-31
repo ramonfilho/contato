@@ -30,7 +30,7 @@ VARIAVEL_DO_NAVEGADOR = "CONTATO_TESTE_NAVEGADOR"      # chromium, webkit ou fir
 
 def pedido_cortado(erro) -> bool:
     """O motor do Safari escreve como erro o pedido que a página da compra faz sozinha (as três de modelo e o que mudou) e que a pessoa corta ao sair dela. Nada se perde: a página seguinte pergunta de novo."""
-    return "/compra?processo=" in str(erro) and "due to access control checks" in str(erro)
+    return any(onde in str(erro) for onde in ("/compra?processo=", "/compra due to")) and "due to access control checks" in str(erro)
 # Marca cada pergunta que a página faz ao servidor com um número, e guarda as que ela ainda não leu. O teste olha essa lista antes de adiantar o relógio.
 PERGUNTAS_ABERTAS = """(() => {
   const buscar = window.fetch, abertas = window.perguntasAbertas = new Set();
