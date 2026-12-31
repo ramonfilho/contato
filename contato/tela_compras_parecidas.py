@@ -563,7 +563,8 @@ def _pela_nova(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str,
             return None, False
         if primeira.lida == [(c["chave_compra"], _texto_do_modelo(c)) for c in achadas["candidatas"]]:
             return None, True
-        segunda, da_tempo = uma_rodada(achadas), lambda: ate_quando(PRAZO_DAS_DUAS_S) - time.perf_counter() >= TEMPO_DA_PERGUNTA_S
+        # sem nada da primeira para mostrar, a página espera pela segunda até a hora de _as_mais_perto começar, e a relação que decide a lista cabe nesse tempo
+        segunda, da_tempo = uma_rodada(achadas), lambda: ate_quando(PRAZO_DA_BUSCA_S - RESERVA_DAS_MAIS_PERTO_S) - time.perf_counter() >= TEMPO_DA_PERGUNTA_S
         tem_o_digitado = any(c.get("digitada", True) and c.get("bate_por") != TRECHO for c in primeira.candidatas)
         if tem_o_digitado and not (segunda.aponta.guardada and segunda.todas.guardada):
             _esperar([primeira], relacoes, ate_quando(ESPERA_DA_PRIMEIRA_S), lambda: terminou() or primeira.tem_uma_certa())
