@@ -336,8 +336,9 @@ class Fonte:
         """Os números do edital, do processo, do pregão e do SEI, com a data da disputa contada de novo (contato/publicacao_da_compra.py)."""
         return self._chamar("compra.deixar_pronta", {"usuario_id": usuario_id, "processo_id": compra_id, "campos": campos, "faltas": faltas})
 
-    def anotar(self, usuario_id: int, compra_id: int, etapa: str, campos: dict) -> dict:
-        return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos})
+    def anotar(self, usuario_id: int, compra_id: int, etapa: str, campos: dict, sobre: int) -> dict:
+        """O responsável e o prazo de uma etapa, ou o número do SEI. `sobre` é a última linha que a pessoa tinha na tela."""
+        return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos, "sobre": sobre})
 
     def mudar_o_tipo(self, usuario_id: int, compra_id: int, tipo: str, ciente: bool = False) -> dict:
         """Obra, serviço de engenharia ou compra comum (contato/obra.py). Volta mudou, ou recusado com a frase da regra."""

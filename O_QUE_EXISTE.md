@@ -1097,6 +1097,8 @@ Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
     ele é feito fora do sistema (`etapas_da_compra.FORA_DO_SISTEMA`).
   - Duas pessoas na mesma obra: a página manda a última linha que mostrava (`sobre`), `obra.juntar` põe só o que a pessoa mudou por cima do que está gravado, e o campo que as duas mudaram volta para ela
     conferir, com os dois valores à vista. O formulário pergunta antes de sair sem salvar, também no botão de outro formulário (`contato/tela_estatica/interface.js`).
+  - Duas pessoas na mesma compra comum: o responsável e o prazo de cada etapa e o número do SEI seguem a mesma regra do `sobre` (`compra_em_andamento.anotar` e `tela_da_compra.anotar`). O envio recusado
+    volta com o que a pessoa escreveu. O voltar do navegador não repõe caixas antigas nesses formulários nem no dos papéis da obra.
   - O valor que vai nos papéis da compra sai de `obra.total`: o da planilha, na obra que já a recebeu, e o da pesquisa de preços nas outras.
   - Na obra, a forma da compra (`contato/forma_da_compra.py`) usa o valor da planilha e o limite do art. 75, I, e não o do inciso II.
   - Ainda não existe: anexar o projeto e a planilha, a entrada do engenheiro no sistema, a aprovação da planilha, a compra direta com a concessionária de energia e o estudo e o termo da obra.

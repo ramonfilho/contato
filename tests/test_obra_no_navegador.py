@@ -154,6 +154,36 @@ def test_duas_pessoas_na_mesma_obra_e_nada_se_apaga(navegador, site, largura):  
 
 
 @pytest.mark.parametrize("largura", [390, 1280])
+def test_o_voltar_do_navegador_nao_apaga_os_papeis_que_outra_pessoa_marcou(navegador, site, largura):  # noqa: F811
+    """O setor de compras abre a obra, liga um papel e desiste, e abre outra página. A secretaria grava quatro papéis e os campos. Ele aperta o voltar do navegador, liga a licença e salva."""
+    defeitos: list[str] = []
+    numero = obra_pedida(site)
+    dela, dele = Pessoa(navegador, site, "saude", largura, defeitos), Pessoa(navegador, site, "central", largura, defeitos)
+    dele.pg.goto(f"{site.raiz}/compra?processo={numero}")
+    for _ in range(2):          # a caixa em que ele tocou fica na lembrança do navegador mesmo quando volta ao que era
+        dele.pg.locator("label[for=chegou_licenca]").click()
+    dele.pg.locator(f"#conteudo a[href*='/documento?processo={numero}']").first.click()
+    dele.pg.wait_for_url(re.compile("/documento"))
+    dele.pg.wait_for_load_state()
+    dela.pg.goto(f"{site.raiz}/compra?processo={numero}")
+    for papel in ("projeto", "executivo", "planilha", "art"):
+        dela.pg.locator(f"label[for=chegou_{papel}]").click()
+    for campo, valor in ESCRITO.items():
+        dela.pg.fill(f"#{campo}", valor)
+    with dela.pg.expect_download():
+        dela.clica("Salvar e baixar a folha", vai="feito=obra")
+    dele.pg.go_back()
+    dele.pg.wait_for_url(re.compile(r"/compra\?processo="))
+    dele.pg.wait_for_load_state()
+    dele.pg.locator("label[for=chegou_licenca]").click()
+    with dele.pg.expect_download():
+        dele.clica("Salvar e baixar a folha", vai="feito=obra")
+    dela.pg.goto(f"{site.raiz}/compra?processo={numero}")
+    assert nas_caixas(dela.pg) == ESCRITO and dela.pg.locator("[data-um-papel]:checked").count() == 5
+    assert defeitos == [] and site.recusados == []
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
 @pytest.mark.parametrize("como", ["trocar o tipo", "mudar a forma", "sair pelo link"])
 def test_sair_sem_salvar_os_papeis_pergunta_antes(navegador, site, largura, como):  # noqa: F811
     defeitos: list[str] = []

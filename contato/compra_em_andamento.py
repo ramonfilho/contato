@@ -232,7 +232,8 @@ def completar(v: db.Conexao, compra: dict[str, Any]) -> dict[str, Any]:
     compra["itens"] = [dict(l) for l in v.execute(
         "SELECT id, tipo, codigo, texto, descricao, quantidade, unidade FROM item_do_pedido WHERE processo_id = %s ORDER BY id", um).fetchall()]
     compra["campos_gravados"] = [dict(l) for l in v.execute(
-        "SELECT DISTINCT ON (etapa, campo) etapa, campo, valor, usuario_id, gravado_em FROM campo_da_compra WHERE processo_id = %s ORDER BY etapa, campo, id DESC", um).fetchall()]
+        "SELECT DISTINCT ON (etapa, campo) id, etapa, campo, valor, usuario_id, gravado_em FROM campo_da_compra WHERE processo_id = %s ORDER BY etapa, campo, id DESC", um).fetchall()]
+    compra["sobre"] = max((l.pop("id") for l in compra["campos_gravados"]), default=0)          # a última linha do que a página mostra, lida junto com ele: é o que ela manda de volta ao salvar
     compra["campos"] = {}
     for l in compra["campos_gravados"]:
         if l["valor"] is not None and l["campo"] not in (*forma_da_compra.CAMPOS, *estudo_dispensado.CAMPOS, *obra.CAMPOS):          # estes já estão em compra["forma"], em compra["sem_estudo"] e em compra["obra"]
@@ -392,6 +393,13 @@ def _o_que_a_pagina_mostrava(a: db.Conexao, processo_id: int, etapa: str, sobre:
         "SELECT DISTINCT ON (campo) campo, valor FROM campo_da_compra WHERE processo_id = %s AND etapa = %s AND (%s::bigint IS NULL OR id <= %s) ORDER BY campo, id DESC", (processo_id, etapa, sobre, sobre)).fetchall()}
 
 
+def _juntar_com_a_outra(a: db.Conexao, processo_id: int, etapa: str, limpos: dict[str, str | None], gravados: dict[str, str | None], sobre: int) -> tuple[dict[str, str | None], list[str], bool]:
+    """O que grava quando a página pode estar velha: só o que a pessoa mudou nela (obra.juntar). Volta também os campos que as duas mudaram, e se outra pessoa gravou depois da linha `sobre`."""
+    mostrava = _o_que_a_pagina_mostrava(a, processo_id, etapa, sobre)
+    junto, batem = obra.juntar(limpos, mostrava, gravados)
+    return junto, batem, any(gravados.get(c) not in (mostrava.get(c), limpos[c]) for c in limpos)
+
+
 def anotar_a_obra(con: db.Conexao, usuario_id: int, processo_id: int, *, campos: Any, sobre: int | None = None) -> dict[str, Any]:
     """O que a secretaria informa quando os papéis da engenharia chegam: quais chegaram, o valor da planilha, a data-base, o prazo e o número do SEI. Campo vazio apaga, e o que já estava igual não grava
     outra linha.
@@ -415,9 +423,7 @@ def anotar_a_obra(con: db.Conexao, usuario_id: int, processo_id: int, *, campos:
             limpos.pop("processo_no_sei")          # daqui em diante ele está entre os números do edital
         if sobre is None:
             return limpos
-        mostrava = _o_que_a_pagina_mostrava(a, processo_id, obra.ETAPA, sobre)
-        junto, batem = obra.juntar(limpos, mostrava, gravados)
-        volta["de_outra"] = any(gravados.get(c) not in (mostrava.get(c), limpos[c]) for c in limpos)
+        junto, batem, volta["de_outra"] = _juntar_com_a_outra(a, processo_id, obra.ETAPA, limpos, gravados, sobre)
         if batem:
             volta.update(gravada=False, escrito=junto, batem={c: gravados.get(c) for c in batem}, sobre=compra["obra"].get("sobre", 0))
             return {}
@@ -674,9 +680,10 @@ def _refazer_a_data_do_edital(a: db.Conexao, usuario_id: int, processo_id: int, 
                   (processo_id, documento["id"], nova["ordem"], nova["chave"], nova["titulo"], nova["texto"], Jsonb(nova["quadros"]), Jsonb(nova["avisos"]), Jsonb(nova["exigencias"]), usuario_id, db.agora_iso()))
 
 
-def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, campos: Any) -> dict[str, Any]:
+def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, campos: Any, sobre: int | None = None) -> dict[str, Any]:
     """Grava o responsável e o prazo de uma etapa, ou o número do processo no SEI (etapa pedido). Campo vazio apaga. O que já estava igual não grava outra linha.
-    O nome que está num documento aprovado não muda, e a etapa que já acabou não recebe mais nada (etapas_da_compra.o_que_ja_nao_muda)."""
+    O nome que está num documento aprovado não muda, e a etapa que já acabou não recebe mais nada (etapas_da_compra.o_que_ja_nao_muda).
+    `sobre` é a última linha que a pessoa tinha na tela, como em anotar_a_obra: só entra o que ela mudou, e o campo que as duas mudaram volta sem gravar nada."""
     if etapa not in etapas_da_compra.ORDEM or not isinstance(campos, dict) or not campos or set(campos) - set(TAMANHO_DOS_CAMPOS):
         raise CompraInvalida(f"os campos da compra sao {sorted(TAMANHO_DOS_CAMPOS)}, em uma das 9 etapas")
     limpos: dict[str, str | None] = {}
@@ -690,21 +697,27 @@ def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, ca
         except ValueError:
             raise CompraInvalida("o prazo tem de ser um dia do calendario") from None
     cadastro = do_cadastro(con, usuario_id, processo_id)
+    batem: list[str] = []
+    de_outra = False
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra = ler_para_gravar(a, processo_id, cadastro)
-        gravados = {l["campo"]: l["valor"] for l in a.execute(
-            "SELECT DISTINCT ON (campo) campo, valor FROM campo_da_compra WHERE processo_id = %s AND etapa = %s ORDER BY campo, id DESC", (processo_id, etapa)).fetchall()}
+        gravados = _o_que_a_pagina_mostrava(a, processo_id, etapa)
+        if sobre is not None:
+            limpos, batem, de_outra = _juntar_com_a_outra(a, processo_id, etapa, limpos, gravados, sobre)
         mudaram = [c for c, valor in limpos.items() if valor != gravados.get(c)]
         if "processo_no_sei" in mudaram and etapas_da_compra.situar(compra)["momento"] == "pronto":
             raise CompraInvalida("o número do SEI já está gravado com os do edital, e muda na página Pronto para publicar")
         travados = etapas_da_compra.o_que_ja_nao_muda(compra, etapa)
         if impede := next((travados[c] for c in mudaram if c in travados), None):
             raise CompraInvalida(impede)
+        if batem:
+            ultima = a.execute("SELECT max(id) AS id FROM campo_da_compra WHERE processo_id = %s", (processo_id,)).fetchone()["id"]
+            return {"mudaram": [], "gravada": False, "de_outra": True, "escrito": limpos, "batem": {c: gravados.get(c) for c in batem}, "sobre": ultima}
         for campo in mudaram:
             _gravar_campo(a, usuario_id, processo_id, etapa, campo, limpos[campo], db.agora_iso())
         if mudaram:
             _requisicao_em_dia(a, usuario_id, processo_id, cadastro)
-    return {"mudaram": mudaram}
+    return {"mudaram": mudaram, **({"gravada": True, "de_outra": de_outra} if sobre is not None else {})}
 
 
 def _requisicao_em_dia(a: db.Conexao, usuario_id: int, processo_id: int, cadastro: dict[str, Any]) -> None:

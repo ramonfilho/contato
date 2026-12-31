@@ -27,3 +27,7 @@ migração própria: os dados cabem em `campo_da_compra`.
 - **O valor nos papéis.** Na obra que já tem a planilha, a requisição, a previsão de recursos, as liberações e o Pronto para publicar dizem o valor dela. Antes diziam o da pesquisa de preços, e o documento
   do pedido dizia outro. O valor escrito como 195,500.00, copiado de uma planilha em inglês, é lido certo em todas as telas.
 - **O campo recusado** mostra a frase do erro junto dele.
+- **O voltar do navegador.** Ele devolvia as caixas dos papéis como estavam antes, junto da linha de agora (`sobre`), e salvar apagava o que outra pessoa marcou. O formulário agora vem sempre com o que
+  está gravado (`autocomplete="off"`).
+- **Duas pessoas na mesma compra comum.** O responsável e o prazo de cada etapa e o número do SEI ganharam a regra dos papéis da obra: só entra o que a pessoa mudou, e o campo que as duas mudaram volta com
+  os dois valores, sem gravar nada. Antes, a página aberta há mais tempo apagava o nome e o prazo. O envio recusado, como o de um dia que não existe, volta com o que a pessoa escreveu.
