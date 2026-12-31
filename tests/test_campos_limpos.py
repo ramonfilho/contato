@@ -170,6 +170,19 @@ def _com_um_estudo_escrito(con):
     return compra
 
 
+def _com_a_escrita_nova(con, monkeypatch):
+    """Um estudo da escrita nova, com as perguntas, os campos no texto e uma sugestão (contato/tela_das_respostas.py)."""
+    from contato import escrita_da_compra as escrita
+    from tests.test_resposta_no_documento import CONTA, LISTA_DA_CONTA, gravar
+    monkeypatch.setenv(escrita.VARIAVEL_DA_VERSAO, "sem_ia")
+    certo = lambda op, **campos: compras_banco.executar(con, op, campos)  # noqa: E731
+    dela = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
+    compra = certo("pedido.abrir", usuario_id=dela, secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "2", "texto": "vaso de barro", "unidade": "unidade"}])["id"]
+    certo("compras_para_escolher.escolher", usuario_id=dela, processo_id=compra, tipo="estudo_tecnico", origem="sem_modelo", mostradas=[], texto_buscado="vaso de barro")
+    gravar(dela, compra, escrita.ESTUDO, escrita.converter({escrita.ESTUDO: CONTA}, LISTA_DA_CONTA)[escrita.ESTUDO], certo=certo)
+    return compra
+
+
 def _com_um_nome_para_conferir(con):
     """O teste acabou há 31 dias, o aviso saiu há 8, e o nome de uma palavra só de uma conta está num texto: é quando a página Dados do teste mostra a lista de nomes."""
     con.execute("UPDATE usuario SET nome = 'Rosa' WHERE email = 'saude@teste.invalid'")
@@ -204,6 +217,7 @@ def _todos(con, monkeypatch):
         if email.startswith("saude"):
             # a caixa de corrigir só existe no documento pronto de quem o escreve
             visitas[-1].andar(f"{BASE}/documento?processo={_com_um_estudo_escrito(con)}&tipo=estudo_tecnico&de=compra")
+            visitas[-1].andar(f"{BASE}/documento?processo={_com_a_escrita_nova(con, monkeypatch)}&tipo=estudo_tecnico&de=compras")
         else:
             _com_um_nome_para_conferir(con)
             for parada, compra in _nas_ultimas_etapas(con, monkeypatch, con.execute("SELECT id FROM usuario WHERE email = %s", (email,)).fetchone()["id"]):
@@ -245,7 +259,8 @@ def test_nenhum_campo_escrito_no_codigo_das_telas_ficou_fora_do_percurso(con, mo
         texto = arquivo.read_text(encoding="utf-8")
         no_codigo |= {re.sub(r"\{n\}$", "n", nome) for nome in re.findall(r'<(?:input|textarea|select|button)\b[^>]*?\bname="([^"]+)"', texto)}
         no_codigo |= set(re.findall(r'_campo_select\("[^"]+", "([^"]+)"', texto))
-    assert no_codigo - achados - {"{nome}", "{k}", "{_e(k)}", "{c}", "{id_}", "v{v["} - {"volta", "v_n"} == set()    # os seis são moldes, e os nomes que eles recebem estão no percurso
+    assert no_codigo - achados - {"{nome}", "{k}", "{_e(k)}", "{c}", "{id_}", "v{v[", "{qual}", "{qual}_{c[", "{x["} - {"volta", "v_n"} == set()    # são moldes, e os nomes que eles recebem estão no percurso, menos os três últimos
+    # os três últimos são os das perguntas, dos lugares e das sugestões: o nome é um código, e quem os prova é tests/test_resposta_no_documento.py
     # v_n são as opções à vista da linha do pedido: elas só movem a lista do item no navegador, e o servidor não as lê
     # volta é a página em que a pessoa estava quando a sessão acabou. Ninguém a escreve, e quem a confere é tests/test_pacote_de_interface.py
 

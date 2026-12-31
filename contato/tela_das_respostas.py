@@ -113,7 +113,7 @@ class Texto:
 
 def do_formulario(campos: Mapping[str, str]) -> list[dict[str, Any]]:
     """As respostas que o envio trouxe, no formato de documento.responder."""
-    marcas = dict(x.split(":", 1) for x in campos.get("vistos", "").split(",") if ":" in x)
+    marcas = dict(re.findall(r"([pls]-[0-9a-f]{10}):([0-9a-f]{12})", campos.get("vistos", "")))
     saem: dict[str, dict[str, Any]] = {}
     for nome, valor in campos.items():
         if not (m := _CAMPO.fullmatch(nome)):
