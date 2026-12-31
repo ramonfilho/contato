@@ -341,14 +341,15 @@ def mostradas(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, 
 
 def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, origem: str, mostradas: Any, texto_buscado: str,
              chave_compra: str | None = None, linhas: Any = None, objeto: str | None = None, orgao: str | None = None,
-             sugerida: str | None = None, so_o_documento: bool = False) -> dict[str, Any]:
-    """Grava a escolha em nome do usuário. A compra de Contagem tem de estar na base, e a escolhida tem de ser uma das mostradas."""
+             sugerida: str | None = None, so_o_documento: bool = False, sozinho: bool = False) -> dict[str, Any]:
+    """Grava a escolha em nome do usuário. A compra de Contagem tem de estar na base, e a escolhida tem de ser uma das mostradas. `sozinho` é a escolha do sistema
+    (contato/modelo_sozinho.py): ela só entra na compra que ainda não tem modelo, e a de uma pessoa nunca é trocada por ela."""
     _tipo(tipo)
     texto_buscado = _texto("texto_buscado", texto_buscado, 1, TAMANHO_DO_TEXTO[1])
     if origem not in (CONTAGEM, OUTRO_ORGAO, SEM_MODELO):
         raise EntradaInvalida("origem tem de ser contagem, outro_orgao ou sem_modelo")
-    if not isinstance(so_o_documento, bool):
-        raise EntradaInvalida("so_o_documento tem de ser verdadeiro ou falso")
+    if not isinstance(so_o_documento, bool) or not isinstance(sozinho, bool):
+        raise EntradaInvalida("so_o_documento e sozinho tem de ser verdadeiro ou falso")
     if not isinstance(mostradas, list) or len(mostradas) > MAXIMO_DE_MOSTRADAS or not all(isinstance(m, str) and m for m in mostradas):
         raise EntradaInvalida(f"mostradas tem de ser uma lista de ate {MAXIMO_DE_MOSTRADAS} chaves")
     if (origem == SEM_MODELO) != (chave_compra is None) or (chave_compra is not None and chave_compra not in mostradas):
@@ -372,14 +373,16 @@ def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, o
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
         eu = {"id": usuario.id, "papel": usuario.papel}
+        if sozinho and compra["modelo"] is not None:
+            raise EscolhaFechada("a compra ja tem modelo")
         if not etapas_da_compra.pode_escolher_o_modelo(eu, compra, tipo):
             raise EscolhaFechada("o modelo deste documento nao muda mais nesta etapa da compra")
         so_o_documento = so_o_documento or etapas_da_compra.o_estudo_ja_saiu_da_mao(compra) or etapas_da_compra.SECRETARIA not in etapas_da_compra.faz_a_parte_de(eu, compra)      # o modelo em que o estudo foi escrito continua guardado como era
         novo = a.execute(
             "INSERT INTO escolha_da_compra_parecida (processo_id, usuario_id, tipo, vale_para, origem, chave_compra, linhas_da_mesma_compra, "
-            "objeto, orgao, mostradas, sugerida, texto_buscado, escolhida_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            "objeto, orgao, mostradas, sugerida, texto_buscado, escolhida_em, pelo_sistema) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
             (processo_id, usuario_id, tipo, "documento" if so_o_documento else "compra", origem, chave_compra, linhas,
-             cpf_mal_lido_com_bolinhas(sem_cpf(objeto) or "")[:400] or None, corta_sem_cpf(orgao or "", 200) or None, mostradas, sugerida, texto_buscado, db.agora_iso())).fetchone()
+             cpf_mal_lido_com_bolinhas(sem_cpf(objeto) or "")[:400] or None, corta_sem_cpf(orgao or "", 200) or None, mostradas, sugerida, texto_buscado, db.agora_iso(), sozinho)).fetchone()
     return {"id": novo["id"], "origem": origem, "chave_compra": chave_compra}
 
 

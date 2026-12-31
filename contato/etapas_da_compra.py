@@ -147,7 +147,7 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
         return {"etapa": etapa, "numero": ORDEM[etapa] + 1, "nome": NOMES[etapa], "momento": momento, "vez": vez, "falta": falta, "botao": botao, "motivo": motivo}
 
     if etapa == "modelo":
-        return ponto("escolher", SECRETARIA, "Falta escolher a compra que serve de modelo.", "Escolher o modelo")
+        return ponto("escolhendo", SECRETARIA, "O sistema está escolhendo a compra que serve de modelo.", "Abrir a compra")
     if etapa == "pronto":
         if numeros_gravados(compra):
             return ponto("pronto", COMPRAS, "O edital está pronto para publicar.", "Ver os documentos")

@@ -11,7 +11,7 @@
     var ate = Date.now() + 60000, daVez = null, vai = function () {
       if (Date.now() >= ate) { return; }
       var pede = new URLSearchParams(), corta = daVez = new AbortController(); pede.set('acao', acao);
-      ['token', 'processo'].forEach(function (n) { pede.set(n, f.elements[n].value); });
+      ['token', 'processo', 'desde'].forEach(function (n) { if (f.elements[n]) { pede.set(n, f.elements[n].value); } });
       var deNovo = function () { if (Date.now() < ate) { setTimeout(vai, cada); } else { chegaram(''); } };
       setTimeout(function () { corta.abort(); }, 10000);
       fetch(f.action, { method: 'POST', body: pede, credentials: 'same-origin', signal: corta.signal }).then(function (r) {
@@ -60,6 +60,19 @@
       if (tocou || !nova) { dita.textContent = tocou ? 'Confirme a linha que você escolheu.' : 'Escolha você a linha do plano.'; return; }
       parado(daLinha, function () { $('[data-assunto]', daLinha).replaceWith(nova); dita.replaceWith(como); });
       if (como.getAttribute('data-estado') === 'chegou' && window.UI) { UI.aviso('O sistema preencheu a linha do plano anual.', { link: ['Conferir', '#linha-do-plano'] }); }
+    });
+  }
+  // o sistema escolhe a compra que serve de modelo enquanto a pessoa lê a página. Quando ele termina, só o que mudou é trocado, e a parte em que ela está escrevendo fica como está
+  var escolhe = $('form[data-escolhe-o-modelo]');
+  if (escolhe) {
+    perguntaAteChegar(escolhe, 'modelo_sozinho', 1500, function () {
+      fetch(location.pathname + location.search, { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
+        var nova = new DOMParser().parseFromString(html, 'text/html');
+        ['nav.etapas', '.fita', '.cabeca-compra', '#responder', '[aria-labelledby="h-etapas"]', '[aria-labelledby="h-itens"]', '[aria-labelledby="h-hist"]'].forEach(function (onde) {
+          var velha = $(onde), outra = nova.querySelector(onde);
+          if (velha && outra && !usando(velha)) { velha.replaceWith(document.importNode(outra, true)); }
+        });
+      }).catch(function () {});
     });
   }
   // quem confirmou o pedido antes de elas chegarem encontra as perguntas na página da compra, embaixo do que completa o pedido. A frase troca no mesmo lugar, e a página só muda no clique

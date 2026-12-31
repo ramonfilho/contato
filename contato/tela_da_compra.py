@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import html
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -185,7 +186,7 @@ def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:
         classe, atual = "feita" if feita else "agora" if n == s["numero"] else "depois", ' aria-current="step"' if n == s["numero"] else ""
         itens.append(f'<li class="{classe}"{atual}>' + (f'<a href="{pagina_da_etapa(base, compra, slug, aqui)}">{dentro}</a>' if n <= s["numero"] else f"<span>{dentro}</span>") + "</li>")
     quem = com_quem(compra, pessoa, s)
-    falta = "Falta conferir este pedido e escolher a compra que serve de modelo." if aqui == "completar" and s["etapa"] == "modelo" else s["falta"]
+    falta = "Falta conferir este pedido." if aqui == "completar" and s["etapa"] == "modelo" else s["falta"]
     passou = do_prazo(compra["campos"].get(s["etapa"], {}).get("prazo"), s) if quem and etapas.e_a_vez_de(pessoa, compra, s) else ""      # o prazo que passou só chama quem está com a vez
     return (f'<nav class="etapas" aria-label="Etapas da compra"><ol>{"".join(itens)}</ol></nav>'
             f'<div class="fita"><a class="nome" title="{_e(compra["processo"]["titulo"])}" href="{endereco(base, COMPRA, compra["processo"]["id"])}">{_e(nome_curto(compra["processo"]["titulo"]))}</a>'
@@ -237,7 +238,7 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
     p = compra["processo"]
     saida = [{"em": p["criado_em"], "oque": "Pedido aberto", "quem": quem_fez(compra, p["aberto_por"], True)}]
     if m := compra["modelo"]:
-        saida.append({"em": m["escolhida_em"], "oque": f'Modelo escolhido: {m["objeto"]}' if m["origem"] != "sem_modelo" else "A compra segue sem modelo", "quem": quem_fez(compra, m["usuario_id"], True)})
+        saida.append({"em": m["escolhida_em"], "oque": f'Modelo escolhido: {m["objeto"]}' if m["origem"] != "sem_modelo" else "A compra segue sem modelo", "quem": "Sistema" if m.get("pelo_sistema") else quem_fez(compra, m["usuario_id"], True)})
     for tipo, d in compra["documentos"].items():
         nome = etapas.NOMES_DOS_DOCUMENTOS[tipo][0]
         pela_secretaria = etapas.quem_escreve(tipo) == etapas.SECRETARIA
@@ -373,16 +374,17 @@ def _proximo_passo(base: str, cascata: dict, compra: dict, s: dict, minha: bool)
         return _caixa("O edital está pronto para publicar.", "O parecer e a autorização já saíram, e os números estão no edital. O setor de compras o põe na plataforma da disputa e no SEI.",
                       botao("Abrir o Pronto para publicar", endereco(base, PUBLICAR, numero, de="compra"), True))
     if not minha:
-        frases = {"escolher": "Ela está escolhendo a compra que serve de modelo.", "escrever": f'O próximo passo dela é mandar escrever {etapas.O_QUE_SE_ESCREVE.get(etapa, "")}.',
+        frases = {"escolhendo": "O sistema escolhe a compra que serve de modelo quando ela abrir esta página.", "escrever": f'O próximo passo dela é mandar escrever {etapas.O_QUE_SE_ESCREVE.get(etapa, "")}.',
                   "escrevendo": s["falta"], "aprovar": "Quando a aprovação ou a devolução for feita, ela aparece aqui.", "corrigir": f'{s["falta"]} Motivo: {s["motivo"]}',
                   "orcamento": f"Agora a CCOAF diz se há dinheiro. {AS_APROVACOES['orcamento'][1]}", "juridico": "Agora o jurídico lê o edital e dá o parecer. A resposta aparece aqui.",
                   "autoridade": "O parecer já saiu. Agora a autoridade decide se a disputa pode abrir.", "numeros": "As três liberações saíram. Ele preenche os números do edital."}
         ver = etapas.DOCUMENTOS.get(etapa)
         abre = botao("Ver o documento", pagina_do_documento(base, compra, ver[0], "compra")) if ver and ver[0] in compra["documentos"] else ""
         return _caixa(f"A compra está com {setor}.", frases.get(momento, s["falta"]), abre)
-    if momento == "escolher":
-        return _caixa("O próximo passo é escolher o modelo.", "O sistema escreve os documentos seguindo uma compra parecida, com os dados do seu pedido. Você também pode escrever sem modelo.",
-                      f'<a class="br-button primary" href="{endereco(base, MODELO, numero, de="compra")}" data-parecidas>Escolher o modelo</a>')
+    if momento == "escolhendo":      # a página pergunta sozinha (compra.js), e o botão só aparece para quem está sem JavaScript
+        return _caixa(s["falta"], "Leva alguns segundos, e você não precisa fazer nada. Se quiser outra compra, abra a etapa Modelo, no alto da página.",
+                      f'<form method="post" action="{_e(base)}{COMPRA}" data-escolhe-o-modelo>{escondidos(cascata, compra, "", desde=int(time.time()))}'
+                      f'<noscript><input type="hidden" name="pagina" value="1"><button class="br-button primary" type="submit" name="acao" value="modelo_sozinho">Continuar</button></noscript></form>')
     if etapa == "pesquisa-de-precos":
         return _caixa("O próximo passo é a pesquisa de preços." if momento != "corrigir" else "A pesquisa de preços voltou para corrigir.",
                       f'Motivo: {s["motivo"]}' if momento == "corrigir" else "O sistema junta os preços de cada item. Você confere e envia ao setor de compras, que fecha o valor.",
@@ -699,6 +701,10 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                 r = fonte.anotar(usuario_id, numero, etapa, valores)
                 erro = f'Nada foi gravado: {r["recusado"]}.' if "recusado" in r else ""
             feito, onde = "anotou", "sei" if "processo_no_sei" in campos else f"etapa-{etapa}"
+        elif campos.get("acao") == "modelo_sozinho":
+            from contato import modelo_sozinho
+            terminou = modelo_sozinho.escolher(tela, fonte, cascata, numero, campos.get("desde", ""))
+            return tela._redireciona(base, f"{COMPRA}?processo={numero}") if campos.get("pagina") == "1" else tela._resposta(200 if terminou else 202, "")
         else:
             feito, erro = responder(tela, fonte, usuario_id, numero, campos)
             onde = "conteudo"

@@ -10,7 +10,6 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from contato import etapas_da_compra as etapas
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES, SEM_SECRETARIA
@@ -242,14 +241,6 @@ def com_as_respostas(c: dict, enviado: dict[str, Any]) -> None:
         q["resposta"] = enviado.get("precos", {}).get(q["chave"], q["resposta"])
 
 
-def _depois_de_confirmar(cascata: dict, compra: dict, enviado: dict[str, Any]) -> str:
-    """Sem pergunta do preço à espera de resposta, quem confirma vai direto escolher o modelo (27/12/2026). Quem confirma antes de a pesquisa das medidas terminar também vai na hora: a pergunta
-    que ela trouxer fica na página da compra. Param nela quem tem pergunta que não estava na tela e quem voltou só para mudar um dado, com o modelo já escolhido."""
-    preco, s = compra.get("preco") or {"prontas": True, "perguntas": [], "vistas": False}, etapas.situar(compra)
-    sem_pergunta = not preco["perguntas"] or preco["vistas"] or bool(enviado.get("precos"))
-    return tc.MODELO if sem_pergunta and s["momento"] == "escolher" and etapas.e_a_vez_de(cascata["usuario"], compra, s) else tc.COMPRA
-
-
 def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, str], fonte: Any, usuario_id: int, ler_cascata: Any, segredo: str, base: str) -> dict:
     numero = tc.numero_da_compra(campos if metodo == "POST" else consulta)
     if metodo == "POST" and campos.get("acao") == "rascunho":                 # uma chamada só ao banco: a página grava sozinha enquanto a pessoa escreve
@@ -289,7 +280,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         retorno = fonte.confirmar_complemento(usuario_id, numero, enviado)
         if not retorno.get("recusado"):
             feito = "guardado" if enviado["plano"].get("depois") else "completo"
-            return tela._redireciona(base, f"{_depois_de_confirmar(cascata, compra, enviado)}?processo={numero}&feito={feito}")
+            return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito={feito}")
         fonte.guardar_rascunho(usuario_id, numero, {k: v for k, v in para_o_rascunho({"prazo_uteis": "0", **campos}).items() if not (enviado["plano"].get("depois") and k.startswith("plano"))},
                                int(campos["chegou"]))                         # a caixa desmarcada não vem no envio, e o rascunho a guarda como desmarcada
         erro, c = "Nada foi gravado: " + retorno["recusado"] + ".", recusado(c, campos)

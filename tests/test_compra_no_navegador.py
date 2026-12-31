@@ -176,17 +176,17 @@ def _abre_o_pedido(p, central, servico=False):
 
 def _abre_a_compra(p, central, site, servico=False):
     _abre_o_pedido(p, central, servico)
-    if central:      # a compra simples, sem pergunta do preço: o clique leva direto à escolha do modelo
+    if central:      # a compra simples, sem pergunta do preço
         quem = site.con().execute("SELECT id FROM usuario ORDER BY id LIMIT 1").fetchone()["id"]
         site.con().execute("INSERT INTO complemento_do_pedido (processo_id, assunto, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em) VALUES (%s, 'objeto', %s, '[]', 'O pedido já diz tudo.', "
                          "true, false, %s, %s)", (parse_qs(urlsplit(p.pg.url).query)["processo"][0], json.dumps(medidas_de_mentira.SIMPLES), quem, db.agora_iso()))
         site.con().commit()
-        p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=")
-        p.pg.get_by_text("completo. Os documentos já saem com estes dados.").first.wait_for()      # o aviso de certo sai do corpo da página
-        return
-    # a pesquisa do que muda o preço ainda não terminou, e ninguém espera por ela: o clique também leva direto à escolha do modelo
-    p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=").volta_para("Voltar para a compra", r"/compra\?processo=")
-    p.espera("O próximo passo é escolher o modelo.").confere("compra aberta")
+    # a pesquisa do que muda o preço pode não ter terminado, e ninguém espera por ela. O sistema escolhe o modelo sozinho, com a página já aberta (31/12/2026)
+    p.clica("Confirmar e seguir", vai=r"/compra\?processo=")
+    p.pg.get_by_text("completo. Os documentos já saem com estes dados.").first.wait_for()      # o aviso de certo sai do corpo da página
+    p.espera("O próximo passo é o estudo técnico.").confere("compra aberta")
+    assert "Ainda não foi escolhido" not in p.pg.inner_text("#conteudo")
+    assert "Etapa 3 de 9" in p.pg.inner_text(".fita") and p.pg.locator(".historico-da-compra li", has_text="Sistema").count()      # a página se acerta sem recarregar
 
 
 @pytest.mark.parametrize("largura", [390, 1280, 1800])
@@ -201,11 +201,10 @@ def test_a_linha_do_plano_que_chega_depois_entra_sozinha_na_pagina_da_compra(nav
     p.pg.goto(site.raiz + "/compras")
     _abre_o_pedido(p, False)
     numero, clicou = parse_qs(urlsplit(p.pg.url).query)["processo"][0], time.monotonic()
-    p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=")
+    p.clica("Confirmar e seguir", vai=rf"/compra\?processo={numero}")
     assert time.monotonic() - clicou < 3
     p.pg.get_by_text("Falta só confirmar a linha do plano anual").first.wait_for()
-    p.pg.wait_for_load_state("networkidle")                  # a lista de compras termina de chegar. Cortada pelo endereço novo, ela vira erro no Safari
-    p.pg.goto(f"{site.raiz}/compra?processo={numero}")
+    p.espera("O próximo passo é o estudo técnico.")          # o sistema já escolheu o modelo, e nada mais se mexe na página
     falta, marcada = p.pg.locator("#linha-do-plano"), lambda: p.pg.locator("#linha-do-plano [name=plano]:checked").get_attribute("value")
     falta.get_by_text("ainda está comparando").wait_for()
     assert marcada() == "7"
@@ -239,18 +238,23 @@ def _escolhe_a_secretaria(p):
     p.pg.get_by_role("option", name=re.compile("Saúde")).first.click()
 
 
+def _troca_o_modelo(p):
+    """Quem quer outra compra de modelo a troca na etapa Modelo."""
+    p.clica("Modelo", dentro=".etapas", exato=False)
+    p.pg.wait_for_url(re.compile("/compras-parecidas"))
+    p.confere("o modelo que o sistema escolheu").clica("Trocar")
+
+
 def _o_servico_segue_sem_modelo(p):
-    """As compras de Contagem no banco de teste são de papel, e nenhuma serve de modelo para a limpeza predial. A pessoa segue sem modelo."""
-    if "/compras-parecidas" not in p.pg.url:          # quem confirma o pedido sem pergunta do preço já cai na escolha do modelo
-        p.clica("Escolher o modelo", vai="/compras-parecidas")
+    """As compras de Contagem no banco de teste são de papel, e o juiz de teste fica sempre com a primeira. A pessoa troca, e segue sem modelo na limpeza predial."""
+    _troca_o_modelo(p)
     p.pg.get_by_role("button", name="Escrever sem modelo").first.wait_for()
     p.confere("modelo do serviço").clica("Escrever sem modelo", vai=r"/compra\?processo=")
     p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")
 
 
 def _segue_sem_modelo(p):
-    p.clica("Escolher o modelo")
-    p.pg.wait_for_url(re.compile("/compras-parecidas"))
+    _troca_o_modelo(p)
     # escrever sem modelo vem depois das compras que existem, e no computador está na janela sem a pessoa rolar a página. No celular as compras sozinhas já passam da janela
     p.pg.locator(".compras-parecidas .compra").first.wait_for()
     sem_modelo = p.pg.get_by_role("button", name="Escrever sem modelo").first.bounding_box()
@@ -258,13 +262,14 @@ def _segue_sem_modelo(p):
     ordem = p.pg.eval_on_selector_all(".compras-parecidas .compra, .rodape-da-escolha", "l => l.map(e => e.className)")
     assert len(ordem) >= 2 and "rodape-da-escolha" in ordem[-1] and not any("rodape-da-escolha" in o for o in ordem[:-1]), ordem
     p.confere("modelo").volta_para("Voltar para a compra", r"/compra\?processo=")
-    p.clica("Modelo", dentro=".etapas", exato=False)
+    _troca_o_modelo(p)
     p.clica("Escrever sem modelo")
     p.pg.wait_for_url(re.compile(r"/compra\?processo="))
     p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")
 
 
 def _escolhe_a_parecida(p):
+    _troca_o_modelo(p)
     p.pg.locator(".compras-parecidas .compra").first.wait_for()
     p.confere("compras parecidas").clica("Continuar com esta", vai=r"/compra\?processo=")
     p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")

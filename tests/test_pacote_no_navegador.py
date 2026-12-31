@@ -44,7 +44,7 @@ class Casa:
                 if "/static/" not in partes.path:
                     casa.pedidos.append((metodo, partes.path.removeprefix(B), campos))
                     time.sleep(casa.demora)
-                envio = metodo == "POST" and campos.get("acao") not in ("linha", "escolher", "medidas", "modelo", "rascunho")      # o que a página pergunta e guarda sozinha não é envio da pessoa
+                envio = metodo == "POST" and campos.get("acao") not in ("linha", "escolher", "medidas", "modelo", "modelo_sozinho", "rascunho")      # o que a página pergunta e guarda sozinha não é envio da pessoa
                 if envio and casa.cai:
                     casa.cai -= 1
                     r = tela.resposta_da_queda(evento, B)
@@ -200,7 +200,7 @@ def test_quatro_cliques_em_abrir_pedido_gravam_um_pedido_e_o_aviso_diz_o_numero_
     assert p.pg.locator(".ui-aviso").count() == 0
     p.pg.get_by_role("link", name="Deixar para depois").click()
     expect(p.pg.locator("h1")).to_contain_text("BOLA FUTSAL")
-    assert p.pg.locator("#responder a").get_attribute("href") == f"{B}/compras-parecidas?processo={gravado[0]['id']}&de=compra"
+    expect(p.pg.locator("#responder h2")).to_contain_text("O sistema está escolhendo a compra que serve de modelo.")      # aqui o juiz da nuvem não responde, e a página segue perguntando
     p.abrir("/pedido")
     assert p.pg.input_value("#t_1") == "" and p.erros == []                                      # o rascunho do pedido aberto não volta
 
