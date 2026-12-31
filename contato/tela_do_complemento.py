@@ -142,7 +142,7 @@ def bloco_da_dotacao(c: dict) -> str:
     qual, escrito = _ainda_na_lista(*_da_pessoa(c, "dotacao", sugerida), ["registro", *(d["codigo"] for d in linhas)])
     dita = lambda d: ". ".join(p[:1].upper() + p[1:] for p in (d.get("nome_da_acao"), d.get("natureza")) if p) or "Dotação"
     opcoes = "".join(_opcao("dotacao", d["codigo"], dita(d), d["codigo"] == qual, n, d["codigo"]) for n, d in enumerate(linhas))
-    return (f'<fieldset data-assunto="dotacao">{_nome_da_parte("Dotação orçamentária", c["pedido"]["dotacao"])}{_de_onde(atual)}<p class="ajuda">A CCOAF confirma depois se há dinheiro.</p>{opcoes}'
+    return (f'<fieldset data-assunto="dotacao">{_nome_da_parte("Dotação orçamentária", atual if linhas or atual.get("registro_de_precos") else None)}{_de_onde(atual)}<p class="ajuda">A CCOAF confirma depois se há dinheiro.</p>{opcoes}'
             f'{_opcao("dotacao", "outra", "Outra dotação", qual == "outra", 8)}{_campo("dotacao_outra", "Código da outra dotação", escrito, " maxlength=80")}'
             f'{_opcao("dotacao", "registro", "É registro de preços, e a dotação fica para cada contrato", qual == "registro", 9)}</fieldset>')
 

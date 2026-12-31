@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from contato import publicacao_da_compra, tela_da_compra
+from contato import orcamento_da_prefeitura, publicacao_da_compra, tela_da_compra
 from contato.compra_em_andamento import CAMPOS_DO_FIM, TAMANHO_DOS_CAMPOS
 from tests.test_compra_em_andamento import abrir, andar, banco, certo, piloto, quem  # noqa: F401
 from tests.test_requisicao_e_liberacoes import NUMEROS, ate_os_numeros, com_precos  # noqa: F401
@@ -21,3 +21,17 @@ def test_o_historico_nao_mostra_o_campo_que_e_so_do_sistema(com_precos, site, qu
     lida = certo("compra.ler", usuario_id=quem["central"], processo_id=compra)
     ditos = [a["oque"] for a in tela_da_compra.acontecimentos({**lida, "campos_gravados": gravados})]
     assert len([d for d in ditos if d.endswith(": 01/02/2027") or d.endswith(": 2027-02-01")]) == len(gravados) and not [d for d in ditos if re.match(r"[a-z]+(_[a-z]+)+:", d)]
+
+
+def _da_dotacao(site, compra):  # noqa: F811
+    pagina = site.pagina("saude", "/completar", f"processo={compra}")
+    return re.search(r'<fieldset data-assunto="dotacao">.*?</fieldset>', pagina, re.DOTALL)[0]
+
+
+def test_a_dotacao_vazia_nao_diz_que_foi_sugerida(site, quem, banco):  # noqa: F811
+    """Sem a lei do orçamento no banco, a página dizia "Sugerida" ao lado do campo vazio. Com ela, a mesma secretaria recebe a sugestão, com a etiqueta e com o código."""
+    vazia = _da_dotacao(site, abrir(quem["saude"]))
+    assert "Escreva o código." in vazia and 'name="dotacao_outra" type="text" value=""' in vazia and "Sugerida" not in vazia
+    orcamento_da_prefeitura.carregar(banco)
+    com_a_lei = _da_dotacao(site, abrir(quem["saude"]))
+    assert "Sugerida" in com_a_lei and re.search(r'name="dotacao" type="radio" value="113\d\.[\d.]+" checked', com_a_lei)
