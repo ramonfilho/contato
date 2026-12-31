@@ -13,7 +13,7 @@ from typing import Any
 from contato import etapas_da_compra as etapas
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
-from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES, SEM_SECRETARIA
+from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES, SEM_SECRETARIA, ainda_muda
 from contato.tela_da_compra import CHAVE_DA_MEDIDA, bloco_do_preco
 from contato.tela_visual import _e
 
@@ -198,6 +198,15 @@ def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", a
     return tc.moldura("Complete o pedido", corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
 
 
+def pagina_fechada(*, base: str, cascata: dict, compra: dict) -> str:
+    """Depois do estudo aprovado nada daqui se grava. A página dizia isso só no fim, com o formulário inteiro já preenchido de novo pela pessoa (31/12/2026)."""
+    s, numero = tc.etapas.situar(compra), compra["processo"]["id"]
+    corpo = ('<div class="cabeca-compra"><h1>Complete o pedido</h1></div>' + tc.recado("info", "Os dados deste pedido não mudam mais.", f'A compra está na etapa {s["numero"]} de 9: {_e(s["nome"])}.')
+             + tc._o_que_completa(base, cascata, compra, s) + f'<div class="acoes"><a class="br-button primary" href="{tc.endereco(base, tc.COMPRA, numero)}">Voltar para a compra</a>'
+             f'<a class="br-button secondary" href="{tc.endereco(base, tc.DOCUMENTO, numero, tipo="pedido")}">Ver o documento do pedido</a></div>')
+    return tc.moldura("Complete o pedido", corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
+
+
 def do_formulario(campos: dict[str, str]) -> dict[str, Any]:
     """O que a pessoa enviou, no formato de complemento_do_pedido.confirmar."""
     variacoes = []
@@ -259,6 +268,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     compra = fonte.compra(usuario_id, numero) if numero is not None else None
     if compra is None:
         return tc.nao_achou(tela, base, cascata)
+    if metodo == "GET" and not ainda_muda(compra["processo"]["etapa"]):
+        return tela._resposta(200, pagina_fechada(base=base, cascata=cascata, compra=compra))
     if metodo == "POST" and campos.get("acao") == "medidas":
         preco = fonte.medidas_do_preco(usuario_id, numero)                   # 202 enquanto a pesquisa do objeto não termina: a página pergunta de novo
         return tela._resposta(200 if preco["prontas"] else 202, bloco_do_preco(preco))
