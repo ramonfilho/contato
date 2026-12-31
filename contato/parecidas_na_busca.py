@@ -68,7 +68,7 @@ def _cartao(c: dict[str, Any], relacao: str | None) -> str:
 
 
 def _lista(parte: str, compras: list[dict[str, Any]], relacoes: dict[str, str], so_proximas: bool, atributo: str = "", no_fim: str = "", no_alto: str = "") -> str:
-    aviso = NENHUMA[parte] if not compras else SO_PROXIMAS if so_proximas else ""
+    aviso = "" if "data-completar" in atributo else NENHUMA[parte] if not compras else SO_PROXIMAS if so_proximas else ""      # com o resto por vir, ainda não se sabe que não há nenhuma
     cartoes = "".join(_cartao(c, relacoes.get(c["chave_compra"])) for c in compras)
     return (f'<div class="parecidas-da-busca"{atributo}><h3>{PARTES[parte][0]}</h3>{no_alto}{f"<p>{aviso}</p>" if aviso else ""}'
             + (f'<ul class="resultados">{cartoes}</ul>' if cartoes else "") + f'{no_fim}</div>')
@@ -76,11 +76,13 @@ def _lista(parte: str, compras: list[dict[str, Any]], relacoes: dict[str, str], 
 
 def _de_contagem(fonte: Any, usuario_id: int, texto: str, secretaria: str | None, em_partes: bool = False, na_tela: list[str] | None = None, tem_igual: bool = False, no_alto: str = "") -> str:
     """Com `em_partes`, as compras com a palavra procurada voltam na hora, e o data-completar diz ao tela.js para pedir as que têm outro nome da coisa, como no pedido. Esse pedido
-    traz em `na_tela` as que já estão nela."""
+    traz em `na_tela` as que já estão nela. Quando nenhuma voltou ainda, a frase diz que a procura continua, e a lista do segundo pedido entra inteira no lugar."""
     lista = fonte.tres_compras(usuario_id, DOCUMENTO, texto, secretaria, **({"em_partes": True} if em_partes else {}), **({"na_tela": na_tela} if na_tela else {}))
     print(para_o_log(f"[tela-do-piloto] compras parecidas na busca: {json.dumps(lista['medida'])}"), flush=True)
     if lista.get("falta_completar"):
-        return _lista("contagem", lista["compras"], lista["relacoes"], False, " data-completar", f'<p class="espera" role="status">{visual.icone("search")}<span>{visual._e(parecidas.COMPLETANDO)}</span></p>', no_alto)
+        frase, se_nao_vier = (parecidas.COMPLETANDO, "") if lista["compras"] else (parecidas.PROCURANDO_OUTRO_NOME, f'<p class="ainda-nao" hidden>{AINDA_NAO}</p>')
+        return _lista("contagem", lista["compras"], lista["relacoes"], False, " data-completar",
+                      f'<p class="espera" role="status">{visual.icone("search")}<span>{visual._e(frase)}</span></p>{se_nao_vier}', no_alto)
     if na_tela:
         tem_igual = tem_igual or "igual" in lista["relacoes"].values()
         return _lista("contagem", lista["compras"], lista["relacoes"], False, " data-sem-fora" if tem_igual and len(lista["compras"]) == parecidas.QUANTAS else "")
@@ -119,7 +121,7 @@ def atender(tela: Any, campos: dict[str, str], fonte: Any, usuario_id: int, ler_
     limpo = parecidas.texto_certo(fonte, usuario_id, escrito)
     try:
         lista = _de_fora(tela, fonte.respostas_guardadas(usuario_id), cascata["prefeitura"].get("slug", ""), limpo) if parte == "fora" else _de_contagem(
-            fonte, usuario_id, limpo, sua, campos.get("pedaco") == "1" and not na_tela, na_tela, campos.get("tem_igual") == "1",
+            fonte, usuario_id, limpo, sua, campos.get("pedaco") == "1" and campos.get("resto") != "1" and not na_tela, na_tela, campos.get("tem_igual") == "1",
             parecidas.procurando_por(limpo, escrito))
     except tela.FonteIndisponivel as erro:
         print(para_o_log(f"[tela-do-piloto] compras parecidas na busca: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)

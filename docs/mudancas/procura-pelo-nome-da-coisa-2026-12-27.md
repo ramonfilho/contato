@@ -21,3 +21,10 @@ A palavra com letra errada e a busca vazia, em 28/12/2026:
 - A ida ao banco (compras_para_escolher.corrigir) só sai quando há palavra que o pacote não conhece.
 - A compra que uma resposta do modelo diz que serve e a outra diz que não não aparece. Quando nada em Contagem serve, a página avisa e procura sozinha em outros órgãos.
 - A compra que não foi perguntada ao modelo não aparece quando ele respondeu sobre as outras. Em "gasolina", ele recusava as 6 primeiras, e 3 de baixo apareciam sem leitura.
+
+31/12/2026, depois da segunda conferência. Não muda o banco.
+
+- A escolha dos documentos lê pelo índice, e só um balde de cada palavra. O banco lia as palavras de todos os documentos, e a lista demorava até 2,6 segundos. Em 96 buscas, a procura nos itens com os outros nomes foi de 0,77 para 0,07 segundo no meio, com o mesmo resultado.
+- A lista com os outros nomes vai ao modelo assim que os nomes chegam, sem esperar a primeira. A página responde sempre antes de 3 segundos.
+- A frase em que a empresa contratada dá alguma coisa aos empregados dela não conta mais como item comprado.
+- Na busca do alto, a primeira parte sem compra diz que a procura continua, e a lista que chega depois entra inteira. Antes a página dizia que não havia nenhuma e perdia as que chegavam.

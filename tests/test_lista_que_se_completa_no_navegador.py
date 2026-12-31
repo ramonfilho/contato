@@ -71,6 +71,13 @@ A_VISTA = """() => [...document.querySelectorAll('button, a, summary, textarea, 
     .map(([e, r]) => [e.tagName + ' ' + (e.innerText || e.value || '').slice(0, 30), Math.round(r.left), Math.round(r.top)])"""
 
 
+# Ao trazer a barra do pé para a tela, o Playwright às vezes rola 258 pontos a mais, e o botão fica debaixo da faixa das etapas antes de a lista se completar. Quem usa a página não mira um botão que
+# não vê. Medido em 26 vezes no chromium, em 31/12/2026: a única que caiu já tinha a faixa por cima do botão antes de o mouse se mexer.
+DEIXA_O_BOTAO_A_VISTA = """b => { const r = b.getBoundingClientRect(), y = r.top + r.height / 2;
+    if (!b.contains(document.elementFromPoint(r.left + r.width / 2, y))) scrollBy({ top: y - innerHeight / 2, behavior: 'instant' }); }"""
+NO_BOTAO = "(b, [x, y]) => b.contains(document.elementFromPoint(x, y))"
+
+
 @pytest.mark.parametrize("rolada", [0, 1], ids=["no alto", "na barra do pé"])
 @pytest.mark.parametrize("de_fora", [False, True], ids=["só Contagem", "com outros órgãos"])
 def test_com_o_mouse_a_caminho_nada_do_que_esta_na_tela_anda_e_o_clique_vai_no_botao_mirado(lista, compras, monkeypatch, de_fora, rolada):  # noqa: F811
@@ -84,8 +91,10 @@ def test_com_o_mouse_a_caminho_nada_do_que_esta_na_tela_anda_e_o_clique_vai_no_b
     marcada = pg.locator("#lista input[name=escolha]:checked").get_attribute("value")
     continuar = pg.locator("#lista .acoes button:visible").first
     (pg.locator(".rodape-da-escolha") if rolada else continuar).scroll_into_view_if_needed()
+    continuar.evaluate(DEIXA_O_BOTAO_A_VISTA)
     caixa = continuar.bounding_box()
     alvo = (caixa["x"] + caixa["width"] / 2, caixa["y"] + caixa["height"] / 2)
+    assert continuar.evaluate(NO_BOTAO, list(alvo)), "o teste mirou um botão coberto"
     antes = pg.evaluate(A_VISTA)
     pg.mouse.move(5, 5)
     pg.mouse.move(alvo[0] - 60, alvo[1] - 90, steps=4)
@@ -95,10 +104,10 @@ def test_com_o_mouse_a_caminho_nada_do_que_esta_na_tela_anda_e_o_clique_vai_no_b
     depois = pg.evaluate(A_VISTA)
     andou = [(a, d) for a in antes for d in depois if a[0] == d[0] and a[1] == d[1] and abs(a[2] - d[2]) > 1]
     assert [a for a in antes if a not in depois and not any(a[0] == d[0] and abs(a[1] - d[1]) <= 1 and abs(a[2] - d[2]) <= 1 for d in depois)] == [], andou
-    if alvo[1] < pg.viewport_size["height"] and alvo[1] > 0:
-        with pg.expect_request(lambda r: r.method == "POST" and "acao=escolher" in (r.post_data or "")) as pedido:
-            pg.mouse.click(*alvo)
-        assert parse_qs(pedido.value.post_data)["escolha"] == [marcada]
+    assert continuar.evaluate(NO_BOTAO, list(alvo)), "a lista que chegou pôs outra coisa por cima do botão"
+    with pg.expect_request(lambda r: r.method == "POST" and "acao=escolher" in (r.post_data or "")) as pedido:
+        pg.mouse.click(*alvo)
+    assert parse_qs(pedido.value.post_data)["escolha"] == [marcada]
 
 
 def test_ver_mais_poe_as_novas_no_fim_e_o_clique_duplo_nao_troca_a_marcada(lista):

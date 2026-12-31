@@ -1259,16 +1259,23 @@
           if (!novo.hasAttribute('data-completar')) { seguir(novo.hasAttribute('data-sem-fora')); return; }
           // como no pedido: as que têm outro nome da coisa entram no fim, e os outros órgãos esperam a lista inteira
           var naTela = todos('li[data-chave]', novo).map(function (li) { return li.getAttribute('data-chave'); });
-          dados.set('na_tela', naTela.join(' '));
+          dados.set('na_tela', naTela.join(' ')); dados.set('resto', '1');
           if ($('li[data-relacao="igual"]', novo)) dados.set('tem_igual', '1');
           pedirAteVir(lugar.action, dados, function (r) { return r.text(); }).then(function (html) {
             var inteira = $('.parecidas-da-busca', new DOMParser().parseFromString(html, 'text/html'));
+            if (!inteira) throw new Error('sem o pedaco');
+            if (!naTela.length) { novo.replaceWith(inteira); seguir(inteira.hasAttribute('data-sem-fora')); return; }      // a primeira parte veio sem compra: a lista, ou a frase de que não há, entra inteira
             semEmpurrar($('ul', novo).lastElementChild, function () {
               todos('li[data-chave]', inteira).forEach(function (li) { if (naTela.indexOf(li.getAttribute('data-chave')) < 0) $('ul', novo).appendChild(li); });
               $('.espera', novo).remove();
             });
             seguir(inteira.hasAttribute('data-sem-fora'));
-          }).catch(function () { $('.espera', novo).remove(); seguir(false); });
+          }).catch(function () {
+            var falta = $('.ainda-nao', novo);
+            $('.espera', novo).remove();
+            if (falta) falta.hidden = false;
+            seguir(false);
+          });
         }).catch(function () {
           if (!controle.signal.aborted && Date.now() - inicio < 18000) { setTimeout(pedir, 2000); return; }
           seguir(false);

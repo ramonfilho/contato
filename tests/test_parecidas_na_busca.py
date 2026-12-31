@@ -46,7 +46,7 @@ class Bancada:
         de_verdade = pagina.buscar_de_fora
         monkeypatch.setattr(pagina, "buscar_de_fora", lambda *a, **k: self._anota("fora", de_verdade(*a, **k)))
         monkeypatch.setattr(pagina, "adiantar_os_textos", lambda *a, **k: None)
-        for prazo in ("PRAZO_DA_LISTA_S", "PRAZO_DAS_DUAS_S", "PRAZO_SEM_NADA_S"):          # o que se mede aqui são as compras e as perguntas, e não a pressa do computador
+        for prazo in ("PRAZO_DA_LISTA_S", "PRAZO_DAS_DUAS_S"):          # o que se mede aqui são as compras e as perguntas, e não a pressa do computador
             monkeypatch.setattr(pagina, prazo, 30.0)
         monkeypatch.setenv(pagina.VARIAVEL_FUNCAO_DE_FORA, "funcao-de-fora")
         monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "/parametro")

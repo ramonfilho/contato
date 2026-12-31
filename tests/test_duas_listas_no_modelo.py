@@ -76,16 +76,11 @@ class Papel:
         return r, time.perf_counter() - inicio
 
 
-@pytest.fixture(autouse=True)
-def _espera_curta(monkeypatch):
-    monkeypatch.setattr(parecidas, "ESPERA_DA_PRIMEIRA_S", 0.15)
-
-
 def test_sem_o_que_a_pessoa_digitou_a_outra_lista_vai_ao_lado_da_primeira():
     papel = Papel(["p1", "p2"], ["p1", "p2", "n1"], serve=["n1"])
     r, levou = papel.listar()
     assert chaves(r) == ["n1"] and r["sugerida"] == "n1" and r["modelo_disse"] == "escolheu" and not r["falta_completar"] and r["medida"]["duas_listas"]
-    assert levou < 0.15 + 2 * papel.modelo_s, "a segunda lista esperou a primeira acabar"
+    assert levou < papel.nomes_s + 1.6 * papel.modelo_s, "a segunda lista esperou pela primeira, em vez de sair assim que os nomes chegaram"
 
 
 def test_quando_os_nomes_nao_mudam_a_lista_nada_se_pergunta_de_novo_nem_se_espera_por_si_mesma():
@@ -110,6 +105,15 @@ def test_a_primeira_que_o_digitado_nao_salva_da_lugar_a_segunda():
     assert chaves(r) == ["n1"] and not r["falta_completar"]
 
 
+def test_sem_nenhuma_certa_a_segunda_nao_espera_a_primeira_acabar(monkeypatch):
+    """31/12/2026: a página não passa de 3 s desde o clique. Com o que a pessoa digitou na lista, a segunda espera até ESPERA_DA_PRIMEIRA_S, e só continua esperando se uma compra já tem lugar certo."""
+    monkeypatch.setattr(parecidas, "ESPERA_DA_PRIMEIRA_S", 0.2)
+    papel = Papel(["d1"], ["d1", "n1"], serve=["n1"], modelo_s=0.6)
+    r, levou = papel.listar()
+    assert chaves(r) == ["n1"] and levou < 1.1, "a segunda só saiu quando a primeira acabou"
+    assert parecidas.PRAZO_DA_LISTA_S <= parecidas.PRAZO_DAS_DUAS_S < 3 and not hasattr(parecidas, "PRAZO_SEM_NADA_S")
+
+
 def test_a_que_so_a_primeira_lista_aprovou_nao_some():
     papel = Papel(["p1", "p2"], ["p2", "n1"], serve=["p1", "n1"])
     r, _ = papel.listar()
@@ -118,6 +122,7 @@ def test_a_que_so_a_primeira_lista_aprovou_nao_some():
 
 def test_o_que_a_primeira_aprovou_sai_quando_a_segunda_demora(monkeypatch):
     monkeypatch.setattr(parecidas, "PRAZO_DAS_DUAS_S", 0.6)
+    monkeypatch.setattr(parecidas, "TEMPO_DA_PERGUNTA_S", 0.1)
     papel = Papel(["p1"], ["p1", "n1"], serve=["p1", "n1"])
     papel.nomes_s = 0.3
     r, levou = papel.listar()

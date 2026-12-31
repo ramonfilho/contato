@@ -11,6 +11,7 @@ Medida de 27/12/2026, pelo código da página e com o rótulo do Sonnet: 53 das 
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Iterable, Iterator
 from pathlib import Path
@@ -35,7 +36,8 @@ VEZES_COMO_ITEM, PARTE_COMO_ITEM = 1, 0.6            # eram 3 vezes até 28/12/2
 LETRAS_DO_TRECHO, TRECHOS_NO_MAXIMO = 150, 6
 # o item diz a coisa, e não a forma do contrato: quem pede "locação de tendas" é servido pelo item "TENDA 4 X 4 M"
 DA_FORMA = frozenset(["aluguel", "compra", "conserto", "contratacao", "fornecimento", "instalacao", "locacao", "manutencao", "recarga", "reforma", "reparo"])
-_COM_ACENTO = {"a": "[aáàâã]", "e": "[eéê]", "i": "[ií]", "o": "[oóôõ]", "u": "[uúü]", "c": "[cç]"}
+# O documento sem acento e em minúscula, um byte por letra, com cada letra no mesmo lugar do original. A letra que não é daqui vira "_", que ainda é parte de palavra, ou "?", que não é.
+_DOBRA = bytes(ord(d) if (d := palavra_inteira.sem_acento(chr(n))) < "\x80" else ord("_") if chr(n).isalnum() else n for n in range(256))
 DOCUMENTOS_LIDOS, LIDOS_PELO_TRECHO = 12, 18    # os que mais repetem o nome, e quantos quando vale o pedaço de item: com 12, a compra que só tem a coisa num item ficava depois deles. Ler todos os que têm a palavra "mesa" seriam 414
 BASTAM_PELO_TITULO = 6                   # com estas já achadas pelo título, os documentos não são lidos
 _UNIDADE = (r"(?:unidades?|unid|und|un|caixas?|cx|pacotes?|pct|frascos?|fr|quilos?|kg|litros?|lt|l|metros?|m2|m²|m3|m³|m|pares|par|peças?|pç|resmas?|rolos?|gal(?:ão|ões)|serviços?|sv|"
@@ -43,19 +45,24 @@ _UNIDADE = (r"(?:unidades?|unid|und|un|caixas?|cx|pacotes?|pct|frascos?|fr|quilo
             r"bombonas?|cilindros?)")
 _QUANTIDADE = r"\d{1,3}(?:[.,]\d{3})*(?:,\d+)?"
 _COM_QUANTIDADE = re.compile(rf"\b{_UNIDADE}\b\.?\s*[|:-]?\s*{_QUANTIDADE}\b|\b{_QUANTIDADE}\s*[|:-]?\s*{_UNIDADE}\b", re.IGNORECASE)
+# O que a empresa contratada tem de dar aos empregados dela não é o que a prefeitura compra: "os seus funcionários usarão crachá, 2 unidades por pessoa". No texto dobrado (_DOBRA).
+_GENTE = rb"\b(?:empregad\w+|funcionari\w+|colaborador\w*|trabalhador\w*|profissiona\w+|prestador\w*|operari\w+|equipes?)\b"
+_DOS_EMPREGADOS_DELA = re.compile(rb"\b(?:contratada|empresa|licitante|fornecedora)\b[^;]{0,160}\b(?:seus|sua)\b[^;]{0,60}" + _GENTE
+                                  + rb"|" + _GENTE + rb"[^.;]{0,60}\b(?:uso|us(?:ar|arao|em|arem|ando)|utiliz\w*|port(?:ar|arao|ando|em|arem)|traj\w+|uniformiz\w+)\b")
 _COMECA_O_ITEM = re.compile(r"(?:^|[\n|;:.)\]]|\d|\b(?:un|und|unid|unidade|item|cx|kg|pct|fr)\b)[\s\-–|]*$", re.IGNORECASE)
 _ANTES, _DEPOIS, _TRECHO, _ANTES_DO_TRECHO = 14, 260, 90, 170
 _LIGACAO = r"\W+(?:(?:de|da|do|das|dos|para|em|com|e|a|o)\W+){0,2}"
 _TIPOS_COM_ITENS = ["termo_de_referencia", "edital", "anexo", "ata_de_registro_de_precos", "nao_identificada"]
-# os documentos com todas as palavras do nome, e quantas vezes cada um repete a mais rara delas, pelos baldes da busca do alto (migração 0052), sem abrir a lista inteira de palavras
+# os documentos com todas as palavras do nome, e quantas vezes cada um repete a mais rara delas, pelos baldes da busca do alto (migração 0052). Cada palavra lê um balde de cada documento, pela chave
+# da tabela. Até 31/12/2026 o banco lia os 128 e, com duas palavras, a lista inteira de palavras de todos os documentos: a lista demorava até 2,6 s, e o modelo ficava sem tempo de responder
 _OS_QUE_MAIS_REPETEM = """
-WITH q AS (SELECT array_agg(DISTINCT p[1]) AS palavras, array_agg(DISTINCT balde_da_palavra(p[1])) AS baldes
+WITH q AS MATERIALIZED (SELECT DISTINCT p[1] AS palavra, balde_da_palavra(p[1]) AS balde
            FROM regexp_matches(to_tsquery('portuguese', normaliza_busca(%(radicais)s))::text, '''([^'']+)''', 'g') AS p),
      a AS MATERIALIZED (SELECT chave_compra, sequencial_documento FROM texto_do_documento_da_compra
                         WHERE palavras @@ to_tsquery('simple', %(formas)s) AND chave_compra = ANY(%(chaves)s))
 SELECT a.chave_compra, a.sequencial_documento, min(v.vezes) AS vezes
-FROM a CROSS JOIN q JOIN palavras_do_documento_por_balde b ON b.chave_compra = a.chave_compra AND b.sequencial_documento = a.sequencial_documento AND b.balde = ANY(q.baldes)
-CROSS JOIN LATERAL (SELECT array_length(u.positions, 1) AS vezes FROM unnest(b.palavras) u WHERE u.lexeme = ANY(q.palavras)) v
+FROM (SELECT * FROM a CROSS JOIN q OFFSET 0) a JOIN palavras_do_documento_por_balde b ON b.chave_compra = a.chave_compra AND b.sequencial_documento = a.sequencial_documento AND b.balde = a.balde
+CROSS JOIN LATERAL (SELECT array_length(u.positions, 1) AS vezes FROM unnest(b.palavras) u WHERE u.lexeme = a.palavra) v
 GROUP BY a.chave_compra, a.sequencial_documento HAVING min(v.vezes) >= %(vezes)s ORDER BY vezes DESC, a.chave_compra, a.sequencial_documento LIMIT %(quantos)s"""
 PALAVRAS_DA_BUSCA_CURTA = 4              # até quantas palavras de mais de 2 letras o texto é uma busca, e não a descrição de uma compra
 
@@ -117,14 +124,8 @@ def no_titulo(objeto: str, nomes: list[str], textos: dict[str, str], no_catalogo
     return achadas
 
 
-def _com_ou_sem_acento(palavra: str) -> str:
-    """O nome chega sem acento, e o documento o escreve com. Até 28/12/2026 a procura era pela letra sem acento, e "cadeira de escritório" só era achada no documento que a escreveu errado. O texto
-    fica como está, porque tirar o acento dele levava meio segundo por busca: são uns 2 milhões de letras."""
-    return "".join(_COM_ACENTO.get(letra, re.escape(letra)) for letra in palavra_inteira.sem_acento(palavra))
-
-
 def _uma_das_formas(palavra: str) -> str:
-    return "(?:" + "|".join(map(_com_ou_sem_acento, palavra_inteira.formas_escritas(palavra))) + ")"
+    return "(?:" + "|".join(map(re.escape, palavra_inteira.formas_escritas(palavra))) + ")"
 
 
 def _coisas_do_nome(nome: str) -> list[tuple[str, ...]]:
@@ -136,20 +137,33 @@ def _coisas_do_nome(nome: str) -> list[tuple[str, ...]]:
 
 
 class _Lidos:
-    """Os textos dos documentos que esta busca abriu, e onde cada palavra está neles. Os nomes da coisa repetem as palavras, e cada uma é procurada uma vez em cada texto."""
+    """Os textos dos documentos que esta busca abriu, e onde cada palavra está neles. Os nomes da coisa repetem as palavras, e cada uma é procurada uma vez em cada texto.
+    A procura é no texto dobrado (_DOBRA), porque o nome chega sem acento e o documento o escreve com. São uns 2,5 milhões de letras por busca."""
 
     def __init__(self) -> None:
         self.textos: dict[tuple[str, int], list[str]] = {}
+        self._dobrados: dict[tuple[tuple[str, int], int], bytes] = {}
         self._onde: dict[tuple[tuple[str, int], int, str], list[tuple[int, int]]] = {}
-        self._regras: dict[str, re.Pattern[str]] = {}
+        self._regras: dict[str, tuple[bytes, re.Pattern[bytes]]] = {}
+
+    def dobrado(self, documento: tuple[str, int], parte: int) -> bytes:
+        if (documento, parte) not in self._dobrados:
+            self._dobrados[documento, parte] = self.textos[documento][parte].encode("latin-1", "replace").translate(_DOBRA)
+        return self._dobrados[documento, parte]
 
     def onde(self, documento: tuple[str, int], parte: int, palavra: str) -> list[tuple[int, int]]:
         """[(começo, fim)] da palavra no texto, em qualquer das formas dela."""
         if palavra not in self._regras:
-            self._regras[palavra] = re.compile(r"\b" + _uma_das_formas(palavra) + r"\b", re.IGNORECASE)
+            self._regras[palavra] = (os.path.commonprefix(palavra_inteira.formas_escritas(palavra)).encode(), re.compile(rf"\b{_uma_das_formas(palavra)}\b".encode()))
         chave = (documento, parte, palavra)
         if chave not in self._onde:
-            self._onde[chave] = [m.span() for m in self._regras[palavra].finditer(self.textos[documento][parte])]
+            (comeco, regra), texto, achados = self._regras[palavra], self.dobrado(documento, parte), []
+            lugar = texto.find(comeco)          # o começo que as formas da palavra têm em comum é o que se acha depressa, e a regra confere cada lugar
+            while lugar >= 0:
+                if m := regra.match(texto, lugar):
+                    achados.append(m.span())
+                lugar = texto.find(comeco, m.end() if m else lugar + 1)
+            self._onde[chave] = achados
         return self._onde[chave]
 
     def com_todas(self, documento: tuple[str, int], contam: tuple[str, ...]) -> Iterator[tuple[int, str]]:
@@ -159,8 +173,9 @@ class _Lidos:
                 yield parte, texto
 
 
-def _nos_trechos(texto: str, lugares: list[list[tuple[int, int]]]) -> list[str]:
-    """Os pedaços do texto em que as palavras do nome estão juntas, em qualquer ordem, com unidade e quantidade por perto. `lugares` diz onde cada palavra está."""
+def _nos_trechos(texto: str, dobrado: bytes, lugares: list[list[tuple[int, int]]]) -> list[str]:
+    """Os pedaços do texto em que as palavras do nome estão juntas, em qualquer ordem, com unidade e quantidade por perto. `lugares` diz onde cada palavra está.
+    A obrigação da empresa com os empregados dela não é item comprado: em 62 compras mostradas pelo pedaço em 31/12/2026, tirar essa frase tirou 3 das 14 erradas e nenhuma das 48 certas."""
     achados: list[str] = []
     ate = 0
     primeira, *outras = sorted(lugares, key=len)          # a mais rara diz onde olhar
@@ -169,7 +184,8 @@ def _nos_trechos(texto: str, lugares: list[list[tuple[int, int]]]) -> list[str]:
             continue
         onde = [lugar, *(min(uma, key=lambda x: abs(x[0] - lugar[0])) for uma in outras)]
         comeco, fim = min(x[0] for x in onde), max(x[1] for x in onde)
-        if fim - comeco <= LETRAS_DO_TRECHO and _COM_QUANTIDADE.search(texto[max(0, comeco - _ANTES_DO_TRECHO):fim + _DEPOIS]):
+        volta = slice(max(0, comeco - _ANTES_DO_TRECHO), fim + _TRECHO)
+        if fim - comeco <= LETRAS_DO_TRECHO and _COM_QUANTIDADE.search(texto[volta.start:fim + _DEPOIS]) and not _DOS_EMPREGADOS_DELA.search(dobrado[volta]):
             achados.append(" ".join(texto[comeco:comeco + max(_TRECHO, fim - comeco)].split()))
             ate = fim + LETRAS_DO_TRECHO
     return achados
@@ -178,9 +194,11 @@ def _nos_trechos(texto: str, lugares: list[list[tuple[int, int]]]) -> list[str]:
 def _os_documentos(con: db.Conexao, contam: tuple[str, ...], chaves: list[str], lidos: _Lidos, quantos: int) -> list[tuple[str, int]]:
     """Os `quantos` documentos que mais repetem estas palavras, com o texto deles em `lidos`."""
     formas = [palavra_inteira.formas_escritas(p) for p in contam]
-    documentos = [(l["chave_compra"], l["sequencial_documento"]) for l in con.execute(_OS_QUE_MAIS_REPETEM, {
-        "radicais": " & ".join(contam), "formas": " & ".join("(" + " | ".join(dict.fromkeys(map(palavra_inteira.sem_acento, f))) + ")" for f in formas),
-        "chaves": chaves, "vezes": VEZES_COMO_ITEM, "quantos": quantos}).fetchall()]
+    with con.transaction():
+        con.execute("SET LOCAL enable_seqscan = off")          # sem isto o Postgres troca o índice pela leitura das palavras de todos os documentos (busca_do_piloto.py, _so_pelos_indices)
+        documentos = [(l["chave_compra"], l["sequencial_documento"]) for l in con.execute(_OS_QUE_MAIS_REPETEM, {
+            "radicais": " & ".join(contam), "formas": " & ".join("(" + " | ".join(dict.fromkeys(map(palavra_inteira.sem_acento, f))) + ")" for f in formas),
+            "chaves": chaves, "vezes": VEZES_COMO_ITEM, "quantos": quantos}).fetchall()]
     faltam = [d for d in documentos if d not in lidos.textos]
     if faltam:
         lidos.textos.update({d: [] for d in faltam})
@@ -202,12 +220,13 @@ def nos_itens(con: db.Conexao, nomes: Iterable[str], chaves: Iterable[str], com_
     # também o começo do nome comprido: para "cloreto de sódio solução", o item diz "CLORETO DE SÓDIO 0,9% FRASCO 500 ML"
     for contam in dict.fromkeys([*inteiros, *(c[:PALAVRAS_DA_PARTE] for c in inteiros)]):
         documentos[contam] = _os_documentos(con, contam, chaves, lidos, quantos)
-        regra = re.compile(r"\b" + _LIGACAO.join(map(_uma_das_formas, contam)) + r"\b", re.IGNORECASE)
+        regra = re.compile((r"\b" + _LIGACAO.join(map(_uma_das_formas, contam)) + r"\b").encode())
         contas: dict[str, list[Any]] = {}
         for documento in documentos[contam]:
             conta = contas.setdefault(documento[0], [0, 0, ""])          # quantas vezes como item, quantas ao todo e o começo do primeiro item
             for parte, texto in lidos.com_todas(documento, contam):
-                for m in filter(None, (regra.match(texto, comeco) for comeco, _ in lidos.onde(documento, parte, contam[0]))):
+                dobrado = lidos.dobrado(documento, parte)
+                for m in filter(None, (regra.match(dobrado, comeco) for comeco, _ in lidos.onde(documento, parte, contam[0]))):
                     conta[1] += 1
                     if _COMECA_O_ITEM.search(texto[max(0, m.start() - _ANTES):m.start()]) and _COM_QUANTIDADE.search(texto[m.end():m.end() + _DEPOIS]):
                         conta[0] += 1
@@ -218,6 +237,6 @@ def nos_itens(con: db.Conexao, nomes: Iterable[str], chaves: Iterable[str], com_
     for contam in dict.fromkeys(c for n in (nomes if com_trechos else []) for c in _coisas_do_nome(n)):
         for documento in documentos[contam] if contam in documentos else _os_documentos(con, contam, chaves, lidos, quantos):
             for parte, texto in lidos.com_todas(documento, contam):
-                trechos.setdefault(documento[0], []).extend(_nos_trechos(texto, [lidos.onde(documento, parte, p) for p in contam]))
+                trechos.setdefault(documento[0], []).extend(_nos_trechos(texto, lidos.dobrado(documento, parte), [lidos.onde(documento, parte, p) for p in contam]))
     so_no_trecho = sorted((c for c, t in trechos.items() if t and c not in achadas), key=lambda c: (-len(trechos[c]), c))
     return {**achadas, **{c: (TRECHO, trechos[c][0]) for c in so_no_trecho[:TRECHOS_NO_MAXIMO]}}

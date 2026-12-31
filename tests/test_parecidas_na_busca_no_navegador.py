@@ -124,3 +124,41 @@ def test_com_a_busca_fora_do_ar_ela_e_refeita_por_20_segundos_e_o_botao_procura_
     for titulo in ("Em Contagem", "Em outros órgãos"):
         busca.parte(titulo).locator("li.resultado").first.wait_for()
     assert busca.pg.locator("form[data-parecidas]").count() == 0
+
+
+@pytest.mark.parametrize("resto", ["traz", "nenhuma", "cai"])
+def test_a_primeira_parte_sem_compra_nao_diz_que_nao_ha_e_o_resto_entra_inteiro(busca, compras, resto):  # noqa: F811
+    """Até 31/12/2026 a página dizia que não havia nenhuma enquanto ainda procurava, e jogava fora as compras que chegavam depois."""
+    fonte, busca.site.resposta = busca.site.fonte, {"ok": True, "resultado": {"situacao": "nenhuma", "compras": [], "recusadas_pelo_juiz": []}}
+    de_verdade, pedidos = fonte.tres_compras, []
+
+    def tres_compras(*a, **k):
+        pedidos.append(k)
+        vazia = {"compras": [], "relacoes": {}, "sugerida": None, "modelo_disse": "nenhuma", "medida": {}}
+        if k.get("em_partes"):
+            return {**vazia, "falta_completar": True}
+        return de_verdade(*a, **k) if resto == "traz" else vazia
+    fonte.tres_compras = tres_compras
+    regra = busca.p.outras["na_busca"]
+    busca.p.outras["na_busca"] = lambda campos: "segura" if campos.get("resto") == "1" and campos["parte"] == "contagem" else regra(campos)
+    busca.abre("leite")
+    parte = busca.parte("Em Contagem")
+    parte.locator("p", has_text=parecidas.PROCURANDO_OUTRO_NOME).wait_for()
+    assert busca.lida("Em Contagem") == parecidas.PROCURANDO_OUTRO_NOME                       # nem "nenhuma", nem duas frases
+    if resto == "cai":
+        busca.p.outras["na_busca"] = lambda campos: "cai" if campos.get("resto") == "1" else regra(campos)
+        for rota in busca.p.presas:
+            rota.abort()
+        busca.p.presas.clear()
+        for _ in range(12):
+            busca.p.passar(4)
+        parte.locator("p", has_text=peca.AINDA_NAO).wait_for()
+        assert busca.lida("Em Contagem") == peca.AINDA_NAO
+        return
+    busca.solta()
+    if resto == "traz":
+        parte.locator("li.resultado").first.wait_for()
+        assert "Aquisição de café com leite em pó" in parte.inner_text()
+    else:
+        parte.locator("p", has_text=peca.NENHUMA["contagem"]).wait_for()
+    assert parte.count() == 1 and parte.locator(".espera").count() == 0 and [bool(k.get("em_partes")) for k in pedidos] == [True, False]

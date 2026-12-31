@@ -82,7 +82,7 @@ from typing import Any
 
 from contato import etapas_da_compra, formas_do_documento, nuvem, palavra_certa
 from contato import tela_visual as visual
-from contato.nomes_da_coisa import ORDEM as DO_NOME, PALAVRA, PARTE, PERTO, TRECHO, busca_curta as _busca_curta
+from contato.nomes_da_coisa import ITENS, ORDEM as DO_NOME, PALAVRA, PARTE, PERTO, TRECHO, busca_curta as _busca_curta
 from contato.tela_visual import _e, icone
 from contato.cpf_no_texto import sem_cpf
 from contato.mesmas_palavras import para_o_modelo
@@ -103,9 +103,8 @@ RELACOES_DE_PERTO = 2                    # e, quando nenhuma da lista tem o nome
 RELACOES_DA_LISTA, RELACOES_DO_NOME = 6, 4   # na busca curta, de quantas das primeiras da lista, e das primeiras que têm o nome da coisa, o modelo diz a relação com o pedido
 PRAZO_DA_LISTA_S = 2.6                   # os 3 s de espera menos a rede e a página: daí em diante a lista sai com o que o modelo já disse, se há compra com o nome no título ou nos itens
 QUANTAS_DE_RESERVA = 12                  # as de fora que o sistema abre quando nenhuma das 3 tem o documento, como em contato/entrega_do_edital_de_fora.py
-ESPERA_DA_PRIMEIRA_S = 1.2               # na busca curta, desde o clique: se até aqui a primeira lista não aprovou nada, a lista com os outros nomes da coisa vai ao modelo junto com ela
-PRAZO_DAS_DUAS_S = 2.85                  # com as duas listas no modelo: daí em diante sai o que a primeira aprovou
-PRAZO_SEM_NADA_S = 3.5                   # e, enquanto nenhuma das duas aprovou nada, a página espera até aqui, porque um pedido novo levaria mais
+ESPERA_DA_PRIMEIRA_S = 1.5               # na busca curta com uma compra que tem o que a pessoa digitou, desde o clique: se até aqui nenhuma delas tem lugar certo, a lista com os outros nomes vai ao modelo também
+PRAZO_DAS_DUAS_S = 2.85                  # com as duas listas no modelo: daí em diante sai o que a primeira aprovou, ou a frase de que falta o resto. Eram 3,5 s sem nenhuma aprovada até 31/12/2026, e a página passava dos 3
 TETO_DA_BUSCA_USD = 0.0095               # a régua do Ramon é até 1 centavo de dólar por busca. A segunda lista é cortada para as duas caberem aqui (_Gasto)
 PRAZO_DO_RESTO_S = 6.0                   # o resto da lista que já está na tela pode esperar o modelo dizer se a compra serve
 PRAZO_DA_BUSCA_S = 19.5                  # os 20 s de espera (Ramon, 23/12/2026) menos meio segundo do site e da rede. O vetor para aos 17,5 s
@@ -413,6 +412,11 @@ class _Rodada:
         """Se já se sabe de alguma compra que aparece, com as perguntas sobre a lista respondidas."""
         return self.saiu and self.acabou() and bool(self.as_primeiras()[0])
 
+    def tem_uma_certa(self) -> bool:
+        """Se alguma compra já tem lugar na lista, digam o que disserem as respostas que faltam: tem o nome da coisa no título ou nos itens, e a relação disse que ela serve."""
+        regra = self.concordam()
+        return any(c.get("bate_por", PALAVRA) in (PALAVRA, ITENS) and self.relacoes.ditas.get(_uma(c)) in regra.serve and _uma(c) not in self.relacoes.duvidas for c in self.novas())
+
     def encerrar(self) -> None:
         for uma in (self.aponta, self.todas):
             uma.encerrar()
@@ -517,25 +521,27 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
 
     def com_os_outros_nomes(primeira: _Rodada) -> tuple[_Rodada | None, bool]:
         """Na busca curta, a lista com os outros nomes da coisa ao lado da primeira: (a segunda rodada, ou None, e se a lista já é a final). Assim que os nomes chegam, o banco diz se eles mudam a
-        lista. Quando não mudam, vale a primeira, e a vez de perguntar dela já é desta página: perguntar de novo era esperar por ela mesma. Quando mudam, a segunda sai se até ESPERA_DA_PRIMEIRA_S
-        a primeira não aprovou nada. Quando alguma compra tem o que a pessoa digitou, a primeira aprova quase sempre (21 de 22 buscas), e a segunda espera ela acabar.
-        A que só tem o digitado num pedaço de documento não conta, porque quase metade delas não passa."""
+        lista. Quando não mudam, vale a primeira, e a vez de perguntar dela já é desta página: perguntar de novo era esperar por ela mesma. Quando mudam, a segunda sai na hora: até 31/12/2026 ela
+        esperava 1,2 s pela primeira, que nunca respondia antes disso. Quando alguma compra tem o que a pessoa digitou, a primeira aprova quase sempre (21 de 22 buscas), e a segunda só sai se ela
+        acabou sem aprovar, ou se até ESPERA_DA_PRIMEIRA_S nenhuma tem lugar certo. A que só tem o digitado num pedaço de documento não conta, porque quase metade delas não passa."""
         dos_nomes, terminou = fila.submit(nomes, espera=True), lambda: primeira.acabou()
         _esperar([primeira], relacoes, ate_quando(PRAZO_DA_LISTA_S), lambda: dos_nomes.done() or primeira.aprovou(), dos_nomes)
         if primeira.aprovou() and not dos_nomes.done():
             return None, False
         try:
-            dos_nomes.result(timeout=max(0.0, ate_quando(PRAZO_SEM_NADA_S - TEMPO_DA_PERGUNTA_S) - time.perf_counter()))
+            dos_nomes.result(timeout=max(0.0, ate_quando(PRAZO_DAS_DUAS_S - TEMPO_DA_PERGUNTA_S) - time.perf_counter()))
         except TimeoutError:
             return None, False
         gasto.reserva, gasto.antes_da_segunda = 0.0, gasto.previsto
         achadas = as_candidatas(True, gasto.letras())
         if primeira.lida == [(c["chave_compra"], _texto_do_modelo(c)) for c in achadas["candidatas"]]:
             return None, True
-        segunda, da_tempo = uma_rodada(achadas), lambda: ate_quando(PRAZO_SEM_NADA_S) - time.perf_counter() >= TEMPO_DA_PERGUNTA_S
+        segunda, da_tempo = uma_rodada(achadas), lambda: ate_quando(PRAZO_DAS_DUAS_S) - time.perf_counter() >= TEMPO_DA_PERGUNTA_S
         tem_o_digitado = any(c.get("digitada", True) and c.get("bate_por") != TRECHO for c in primeira.candidatas)
-        if not (segunda.aponta.guardada and segunda.todas.guardada):
-            _esperar([primeira], relacoes, ate_quando(PRAZO_DA_LISTA_S if tem_o_digitado else ESPERA_DA_PRIMEIRA_S), terminou)
+        if tem_o_digitado and not (segunda.aponta.guardada and segunda.todas.guardada):
+            _esperar([primeira], relacoes, ate_quando(ESPERA_DA_PRIMEIRA_S), lambda: terminou() or primeira.tem_uma_certa())
+            if primeira.tem_uma_certa():
+                _esperar([primeira], relacoes, ate_quando(PRAZO_DA_LISTA_S), terminou)
         if primeira.aprovou():
             return segunda, False
         segunda.perguntar(fila, objeto, julgar, iguais, da_tempo, gasto)
@@ -544,7 +550,6 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
             com_os_cartoes(segunda)
             pronta = lambda: segunda.aprovou() or segunda.acabou() and primeira.acabou()  # noqa: E731
             _esperar([primeira, segunda], relacoes, ate_quando(PRAZO_DAS_DUAS_S), pronta)
-            _esperar([primeira, segunda], relacoes, ate_quando(PRAZO_SEM_NADA_S), lambda: pronta() or primeira.aprovou())
         return segunda, segunda.saiu and segunda.acabou()
 
     def a_lista_de(r: _Rodada) -> tuple[list[dict[str, Any]], dict[str, str], str | None, bool]:
@@ -584,7 +589,7 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
             ate = max(t_banco + PRAZO_MINIMO_DO_MODELO_S, inicio + (PRAZO_DA_BUSCA_S if prazo_s is None else prazo_s))
         _esperar([vale], relacoes, ate, vale.acabou)
         if limite is not None and curta and vale.saiu and not vale.aprovou():      # sem nada para mostrar, esperar mais um pouco leva menos do que um pedido novo
-            _esperar([vale], relacoes, ate_quando(PRAZO_SEM_NADA_S), vale.acabou)
+            _esperar([vale], relacoes, ate_quando(PRAZO_DAS_DUAS_S), vale.acabou)
         atrasou = limite is not None and bool(vale.candidatas) and (not vale.saiu or any(uma.falta_chegar() for uma in vale.perguntas))
         if not atrasou:
             tres, etiquetas, sugerida, falta = a_lista_de(vale)

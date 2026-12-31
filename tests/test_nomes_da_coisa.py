@@ -192,6 +192,43 @@ def test_o_pedaco_de_item_com_as_palavras_fora_de_ordem_entra_so_na_busca_curta(
     assert por["locação de tendas"][com] == nomes_da_coisa.TRECHO and nomes_da_coisa.TRECHO not in por["locação de tendas brancas grandes para as festas da cidade"].values()
 
 
+def test_o_que_a_empresa_da_aos_empregados_dela_nao_e_item_comprado(con):
+    """31/12/2026: três compras de outro assunto apareciam como a mesma coisa, porque o contrato manda os funcionários da empresa usarem o que a pessoa procurou."""
+    from contato import nomes_da_coisa
+    from tests.test_base_de_leitura import MUNICIPIO, TR as TIPO, _compra_com_partes, _parte
+    _compra_com_partes(con, MUNICIPIO, 75, "Serviço de limpeza", _parte(TIPO, 1, ["A CONTRATADA deverá entregar aos seus empregados crachá com foto e cordão, 2 unidades por pessoa."]))
+    _compra_com_partes(con, MUNICIPIO, 76, "Serviço de portaria", _parte(TIPO, 1, ["Os funcionários do posto usarão, por todo o mês, o crachá com cordão. Quantidade: 2 unidades"]))
+    _compra_com_partes(con, MUNICIPIO, 77, "Material para o recadastramento", _parte(TIPO, 1, ["Lote 2: cordão e crachá em PVC para os servidores. Quantidade: 900 unidades"]))
+    chaves = [f"{MUNICIPIO}-1-0000{n}/2026" for n in (75, 76, 77)]
+    assert list(nomes_da_coisa.nos_itens(con, ["crachá com cordão"], chaves, com_trechos=True)) == chaves[2:]
+
+
+@pytest.mark.parametrize("texto", ["AQUISIÇÃO DE CADEIRA", "3º café m² – ação", "a\u2013ç\U0001f600é"])
+def test_o_texto_dobrado_tem_cada_letra_no_mesmo_lugar(texto):
+    from contato import nomes_da_coisa
+    lidos = nomes_da_coisa._Lidos()
+    lidos.textos["x", 1] = [texto]
+    dobrado = lidos.dobrado(("x", 1), 0)
+    assert len(dobrado) == len(texto) and all(chr(b) == letra.lower() for b, letra in zip(dobrado, texto) if letra.isascii())
+
+
+def test_a_escolha_dos_documentos_le_pelo_indice(con):
+    """O que fazia a lista demorar até 2,6 s: com duas palavras, o Postgres trocava o índice pela leitura das palavras de todos os documentos. A proibição vale só para esta consulta."""
+    from contato import nomes_da_coisa
+    na_consulta: list[str] = []
+
+    class Espia:
+        def transaction(self):
+            return con.transaction()
+
+        def execute(self, sql, *a):
+            if "palavras_do_documento_por_balde" in sql:
+                na_consulta.append(con.execute("SHOW enable_seqscan").fetchone()[0])
+            return con.execute(sql, *a)
+    nomes_da_coisa._os_documentos(Espia(), ("mesa", "cadeira"), ["x"], nomes_da_coisa._Lidos(), 18)
+    assert na_consulta == ["off"] and con.execute("SHOW enable_seqscan").fetchone()[0] == "on"
+
+
 @pytest.mark.parametrize(("nome", "coisas"), [("locação de tendas", [("tendas",)]), ("tendas e palco", [("tendas", "palco"), ("tendas",), ("palco",)]), ("manutenção", [("manutencao",)])])
 def test_a_forma_do_contrato_nao_conta_e_cada_coisa_vale_por_si(nome, coisas):
     from contato import nomes_da_coisa, palavra_inteira
