@@ -6,7 +6,9 @@ import re
 from datetime import date, timedelta
 from decimal import Decimal
 
-from contato import orcamento_da_prefeitura, preparo_dos_precos, publicacao_da_compra, tela_da_compra
+import pytest
+
+from contato import orcamento_da_prefeitura, preparo_dos_precos, publicacao_da_compra, regras_da_publicacao, tela_da_compra, tela_dos_precos
 from contato import tela_visual as visual
 from contato.compra_em_andamento import CAMPOS_DO_FIM, TAMANHO_DOS_CAMPOS
 from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, piloto, quem  # noqa: F401
@@ -93,3 +95,33 @@ def test_a_frase_do_servico_vai_e_volta():
     for dita in ("Área do telhado, tipo de cobertura (telha ou laje) e estado do prédio.", "número de candidatos", ""):
         frase = preparo_dos_precos.frase_sem_comparacao(dita)
         assert preparo_dos_precos.do_que_depende(frase).lower() == dita.strip(".").lower() and preparo_dos_precos.do_que_depende(None) == ""
+
+
+GRUPO_DO_TELHADO, GRUPO_DO_SOFTWARE = "TIPOS ESPECIAIS DE SERVIÇOS DE CONSTRUÇÃO", "SERVIÇOS SE ENGENHARIA DE REQUISITOS DE SOFTWARE"
+
+
+@pytest.mark.parametrize("codigo, grupo, texto, obra", [
+    (19224, GRUPO_DO_TELHADO, "reforma do telhado da escola", True), (22225, "SERVIÇOS DE ENGENHARIA", "laudo de engenharia", True), (13200, GRUPO_DO_TELHADO, "armário de madeira sob medida", False),
+    (27100, "SERVIÇOS DE INSTALAÇÃO(À EXCEÇÃO DA CONSTRUÇÃO)", "instalação de bebedouro", False), (27200, GRUPO_DO_SOFTWARE, "requisitos de sistema", False)])
+def test_a_obra_le_a_regra_de_preco_dela_e_nao_pede_so_o_pregao(com_precos, site, quem, banco, codigo, grupo, texto, obra):  # noqa: F811
+    """A reforma do telhado seguia como compra comum: três empresas no preço, e "Número do pregão eletrônico" e "Nome do pregoeiro" no fim."""
+    banco.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) VALUES ('servico', %s, %s, 54, %s, 'ativo', '2026-12-20')", (codigo, texto.upper(), grupo))
+    compra = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[{"tipo": "servico", "codigo": codigo, "quantidade": "1", "texto": texto, "unidade": "unidade"}])["id"]
+    ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    dos_precos = site.pagina("saude", "/precos", f"processo={compra}")
+    assert (tela_dos_precos.DA_OBRA in dos_precos) is obra and "Sinapi" in tela_dos_precos.DA_OBRA
+    lida = certo("compra.ler", usuario_id=quem["central"], processo_id=compra)
+    nomes = regras_da_publicacao.nomes_dos_campos(lida)
+    assert (nomes["numero_do_pregao"][0], nomes["pregoeiro"][0]) == (("Número da concorrência ou do pregão eletrônico", "Nome do agente de contratação ou do pregoeiro") if obra
+                                                                      else ("Número do pregão eletrônico", "Nome do pregoeiro"))
+
+
+def test_o_pronto_para_publicar_da_obra_usa_os_nomes_dela(com_precos, site, quem, banco):  # noqa: F811
+    compra = ate_os_numeros(quem)
+    assert "Número do pregão eletrônico" in site.pagina("central", "/publicar", f"processo={compra}")
+    banco.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) VALUES ('servico', 19224, 'TELHADO', 54, %s, 'ativo', '2026-12-20')", (GRUPO_DO_TELHADO,))
+    banco.execute("UPDATE item_do_pedido SET tipo = 'servico', codigo = 19224, descricao = 'TELHADO' WHERE processo_id = %s", (compra,))
+    pagina = site.pagina("central", "/publicar", f"processo={compra}")
+    assert "Número da concorrência ou do pregão eletrônico" in pagina and "Nome do agente de contratação ou do pregoeiro" in pagina and "Nome do pregoeiro" not in pagina
+    certo("compra.deixar_pronta", usuario_id=quem["central"], processo_id=compra, campos=NUMEROS)
+    assert "Número da concorrência ou do pregão: " in site.pagina("central", "/compra", f"processo={compra}") and "Agente de contratação ou pregoeiro: " in site.pagina("central", "/compra", f"processo={compra}")

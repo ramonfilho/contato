@@ -264,6 +264,8 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
     # o que não tem nome aqui é do sistema, como a última parte aprovada do edital (publicacao_da_compra.APROVADA), e não aparece
     rotulos = {"responsavel": "Responsável", "prazo": "Prazo", "processo_no_sei": "Número do processo no SEI", "numero_do_edital": "Número do edital", "numero_do_processo": "Número do processo",
                "numero_do_pregao": "Número do pregão", "pregoeiro": "Pregoeiro", "dia_da_disputa": "Dia da disputa"}
+    if compra.get("de_obra"):
+        rotulos |= {"numero_do_pregao": "Número da concorrência ou do pregão", "pregoeiro": "Agente de contratação ou pregoeiro"}
     for c in compra["campos_gravados"]:
         if c["campo"] not in rotulos:
             continue

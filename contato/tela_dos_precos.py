@@ -40,6 +40,9 @@ TIPOS_DO_ARQUIVO = (".pdf", ".png", ".jpg", ".jpeg")
 ESCREVA_A_EMPRESA = "Escreva o nome da empresa."
 OUTRA = "-"         # na lista de quem respondeu, a escolha de escrever o nome de outra empresa
 COMPLETA_DEPOIS_MS = 60_000      # de quanto em quanto tempo a página aberta com preço provisório pergunta se o modelo voltou. O intervalo dobra a cada tentativa, até 10 minutos
+DA_OBRA = ("O valor vem da planilha orçamentária do projeto, assinada por profissional habilitado, com os custos do Sinapi, ou os do Sicro na obra de transporte (Lei 14.133/2021, artigo 23, § 2º, e "
+           "Decreto Municipal 902/2023, artigos 3º, 4º e 11). Outra fonte só entra quando as tabelas não servem, com o motivo escrito e a concordância do ordenador de despesa (artigo 8º, § 1º). "
+           "O sistema ainda não lê essas tabelas. Peça a planilha a quem fez o projeto e ponha no processo.")
 NAO_E_A_VEZ = "Esta pesquisa de preços não está com você agora, e nada foi gravado."
 
 
@@ -698,8 +701,9 @@ def pagina(*, base: str, cascata: dict, compra: dict, pesquisa: dict | None, de:
     estado = tc.etiqueta("ok", "check", "Fechada") if passou else tc.etiqueta("info", "clock", "Aberta") if da_vez else tc.etiqueta_do_estado("nao")
     pg = Pagina(base, cascata, compra, de, etapas.pode_mexer_nos_precos(quem, compra), escrito or {}, abre, empresa, procura, confere)
     meio = lista(pg, pesquisa, abre=abre, so_atencao=so_atencao) if pesquisa else ""
+    da_obra = tc.recado("info", "Obra e serviço de engenharia têm regra própria de preço.", DA_OBRA) if compra.get("de_obra") and not passou else ""
     corpo = (f'{visual.aviso_certo(aviso, tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Pesquisa de preços</h1>{estado}</div>'
-             f'<p class="sub">{_e(compra["processo"]["referencia"])}</p><div data-muda="alto">{aviso_do_alto(compra, quem, s, minha, pesquisa, bool(procura))}</div>{meio}'
+             f'<p class="sub">{_e(compra["processo"]["referencia"])}</p><div data-muda="alto">{aviso_do_alto(compra, quem, s, minha, pesquisa, bool(procura))}</div>{da_obra}{meio}'
              f'<div data-muda="fim">{fim(base, cascata, compra, pesquisa, s, de, minha, devolvendo, bool(procura))}</div>')
     return tc.moldura("Pesquisa de preços", corpo, base=base, cascata=cascata, compra=compra, aqui="precos")
 
