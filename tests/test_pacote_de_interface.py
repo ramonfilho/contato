@@ -196,7 +196,7 @@ def test_a_sessao_vencida_diz_que_o_tempo_acabou_e_o_envio_nao_vira_pagina_de_vo
 
 def _pede(fonte, sessao, **campos):
     return abrir(fonte, "/pedido", sessao, metodo="POST", corpo={"token": tela.token_do_formulario(SEGREDO, sessao), "acao": "abrir", "pagina": "p1", "linhas": "5", "t_1": "bola", "n_1": "2",
-                                                               "a_1": "bola", "i_1": "material:1", **campos})
+                                                               "a_1": "bola", "i_1": "material:1", "c_1": "pessoa:bola", **campos})
 
 
 def test_o_pedido_aberto_diz_o_numero_e_leva_a_ele_so_para_quem_o_ve(fonte):
@@ -261,7 +261,7 @@ def test_o_dia_vai_e_volta_como_31_12_2026_e_nenhuma_tela_usa_o_campo_do_navegad
 def test_os_itens_do_pedido_se_leem_com_virgula_e_a_busca_recebe_o_texto_de_sempre(fonte):
     """No ar, em 27/12/2026, a caixa do pedido mostrava os itens separados por ponto e vírgula. Só o que se lê muda: o texto que vai à busca e ao modelo é o mesmo."""
     _, saude = entrar(fonte, "saude@teste.invalid", CHAVE)
-    destino = _pede(fonte, saude, t_2="bola de borracha", n_2="3", a_2="bola de borracha", i_2="material:1")["headers"]["location"]
+    destino = _pede(fonte, saude, t_2="bola de borracha", n_2="3", a_2="bola de borracha", i_2="material:1", c_2="pessoa:bola de borracha")["headers"]["location"]
     corpo = abrir(fonte, "/compras-parecidas", saude, "processo=" + destino.partition("=")[2])["body"]
     assert re.search(r'<textarea id="cp-texto"[^>]*>([^<]*)</textarea>', corpo)[1] == "bola, bola de borracha"
     assert set(re.findall(r'name="texto" value="([^"]*)"', corpo)) == {"bola; bola de borracha"}

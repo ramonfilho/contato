@@ -172,10 +172,10 @@ def _semear(con: db.Conexao) -> dict[str, int]:
     for n, (texto, secretaria) in enumerate((("papel sulfite a4", "educacao"), ("oxigênio medicinal", "saude"), ("arroz tipo 1", "educacao"), ("cadeira giratória com braço", "saude")) * 7):
         achado = fonte.encaixar(central, [texto])[0]
         item = achado["item"] or achado["alternativas"][0]
-        numeros.append(fonte.abrir_pedido(central, secretaria, [{"tipo": item["tipo"], "codigo": item["codigo"], "quantidade": str(n + 2), "texto": texto, "unidade": "unidade"}], f"prova{n}")["id"])
+        numeros.append(fonte.abrir_pedido(central, secretaria, [{"tipo": item["tipo"], "codigo": item["codigo"], "quantidade": str(n + 2), "texto": texto, "unidade": "unidade", "escolha": {"por": "pessoa", "para": texto}}], f"prova{n}")["id"])
     # para a página Complete o pedido: um material que tem tamanho e um serviço, os dois da saúde
-    itens = {"uniforme": {"tipo": "material", "codigo": 901, "quantidade": "40", "texto": "camiseta de malha para uniforme", "unidade": "unidade"},
-             "servico": {"tipo": "servico", "codigo": 902, "quantidade": "12", "texto": "manutenção de ar condicionado", "unidade": "mês"}}
+    itens = {"uniforme": {"tipo": "material", "codigo": 901, "quantidade": "40", "texto": "camiseta de malha para uniforme", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "camiseta de malha para uniforme"}},
+             "servico": {"tipo": "servico", "codigo": 902, "quantidade": "12", "texto": "manutenção de ar condicionado", "unidade": "mês", "escolha": {"por": "pessoa", "para": "manutenção de ar condicionado"}}}
     da_saude = {nome: fonte.abrir_pedido(central, "saude", [item], f"prova-{nome}")["id"] for nome, item in itens.items()}
     quem = con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]
     for nome, pesquisa in (("servico", medidas_de_mentira.PESQUISA), ("uniforme", medidas_de_mentira.SIMPLES)):      # o serviço mostra as três perguntas do preço, e a compra simples nenhuma

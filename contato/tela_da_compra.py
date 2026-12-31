@@ -144,6 +144,8 @@ def botao_de_voltar(base: str, compra: dict, de: str) -> str:
 
 
 def botao_de_baixar(base: str, compra: dict, tipo: str, texto: str = "Baixar em PDF", aviso: str = "PDF baixado.", pequeno: bool = False) -> str:
+    if compra.get("por_preencher"):          # quem diz é a página do documento (tela_do_documento.pagina): o papel espera o que alguém ainda pode preencher, e o aviso dela mostra o que é
+        return f'<a class="br-button secondary{" small" if pequeno else ""}" href="#falta-no-papel">{icone("info")}<span>Preencher antes do PDF</span></a>'
     return (f'<a class="br-button secondary{" small" if pequeno else ""}" href="{endereco(base, BAIXAR, compra["processo"]["id"], tipo=tipo)}" data-ui-baixa data-aviso="{_e(aviso)}">'
             f'{icone("download")}<span>{_e(texto)}</span></a>')
 
@@ -659,7 +661,8 @@ AVISOS = {"aberta": "Pedido {} aberto.", "precos": "Respostas do pedido {} guard
           "guardado": "Pedido {} guardado. Falta só confirmar a linha do plano anual, na página da compra.", "plano": "Linha do plano anual confirmada. Os documentos já saem com ela.",
           "modelo": "Modelo escolhido.", "enviou": "Enviado.", "aprovou": "Aprovado.", "devolveu": "Devolvido, com o motivo.", "anotou": "Gravado.",
           "andou": JA_ANDOU, "ha_dinheiro": "Resposta registrada: há dinheiro. O edital já pode ser escrito.", "sem_dinheiro": "Resposta registrada. A requisição voltou para a secretaria, com o motivo.",
-          "voltou": "Resposta registrada. A compra voltou ao edital, com o motivo."}
+          "voltou": "Resposta registrada. A compra voltou ao edital, com o motivo.",
+          "dotacao_mudou": "A dotação mudou, e a compra voltou para a requisição. A CCOAF responde de novo para a dotação nova."}
 
 
 def numero_da_compra(entrada: dict[str, str]) -> int | None:

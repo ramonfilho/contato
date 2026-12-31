@@ -144,9 +144,10 @@ def desfazer(a: db.Conexao, processo_id: int, documentos: Collection[int], usuar
 # --- o termo aprovado, que é o Anexo I do edital ------------------------------------------------------------------------------------------------------
 
 def mudou_depois_da_aprovacao(compra: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    """As mudanças da ficha de quando o termo já estava aprovado. A hora vai até o segundo, e a do mesmo segundo conta: entre corrigir e aprovar há um envio e outra pessoa."""
+    """As mudanças da ficha de quando o termo já estava aprovado. A hora vai até o segundo, e a do mesmo segundo conta: entre corrigir e aprovar há um envio e outra pessoa.
+    A da dotação conta sempre: aprovar de novo um termo que ainda diz a verba de antes não faz essa verba valer."""
     aprovado = next((x["feito_em"] for x in reversed(compra["andamentos"]) if x["etapa"] == DO_TERMO and x["acao"] == "aprovou"), None)
-    return [m for m in mudancas if aprovado and m["quando"] >= aprovado]
+    return [m for m in mudancas if aprovado and (m["quando"] >= aprovado or m["chave"] == "dotacao")]
 
 
 def no_termo_aprovado(v: db.Conexao, compra: Mapping[str, Any], ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]], linhas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -200,4 +201,5 @@ def o_termo_foi_aprovado(a: db.Conexao, usuario_id: int, compra: Mapping[str, An
     requisicao = compra["documentos"].get("requisicao")
     if volta["de_etapa"] != "edital" or not requisicao or ficha_guardada.diferencas(partes_de_agora(a, requisicao["id"]), ficha, mudancas, certas(cliques(a, processo_id), requisicao["id"])):
         return None
-    return "edital"
+    from contato import dotacao_da_compra  # só aqui: ele lê o complemento do pedido, e o resto deste arquivo não precisa dele
+    return None if dotacao_da_compra.a_requisicao_diz_outra(a, processo_id, partes_de_agora(a, requisicao["id"])) else "edital"

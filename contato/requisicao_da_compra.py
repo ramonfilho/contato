@@ -20,13 +20,11 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from contato import etapas_da_compra, previsao_de_recursos, regras_do_edital
+from contato import codigo_da_dotacao, etapas_da_compra, previsao_de_recursos, regras_do_edital
 
 NOME = "Montada pelo sistema"
 ORDEM_DOS_CAMPOS = ("requisicao", "pedido", *(e for e, _ in etapas_da_compra.ETAPAS if e not in ("requisicao", "pedido")))      # de quem é o nome e o dia que valem primeiro
 TAMANHO_DO_MOTIVO = 1500                 # letras copiadas do estudo técnico, sempre em parágrafos inteiros
-# o código de uma dotação tem pelo menos seis números separados por ponto: unidade, função, subfunção, programa, projeto ou atividade, elemento e fonte
-DOTACAO = re.compile(r"\b\d{1,4}(?:\.\d{1,8}){5,}(?:\s*[-–/]\s*(?:fonte\s*:?\s*)?\d[\d.]*\d)*", re.IGNORECASE)
 DE_PASSAGEM = re.compile(r"passage(?:m|ns)\s+aerea")
 EXIGENCIAS = {                           # a parte: as chaves das exigências que ela cumpre (contato/dados/exigencias_da_lei_e_dos_decretos.jsonl)
     "pedido": ("decreto-361-2021-art-3-caput-requisicao", "decreto-361-2021-art-1-par2-requisicao"),
@@ -72,7 +70,7 @@ def _do_pedido(compra: Mapping[str, Any], campo: str) -> str:
 
 
 def _codigos_da_dotacao(partes_: Sequence[Mapping[str, Any]]) -> list[str]:
-    return list(dict.fromkeys(m.group(0).strip() for p in partes_ for m in DOTACAO.finditer(p["texto"] or "")))
+    return codigo_da_dotacao.codigos("\n".join(p["texto"] or "" for p in partes_))
 
 
 def _responsavel(compra: Mapping[str, Any]) -> str:
@@ -114,9 +112,12 @@ def _a_dotacao(compra: Mapping[str, Any], termo: Sequence[Mapping[str, Any]], es
 
 
 def _responsavel_e_prazo(compra: Mapping[str, Any]) -> str:
-    """O nome e o dia que estão na página da compra: primeiro os da requisição, depois os do pedido e os das outras etapas."""
+    """O nome e o dia da compra. O dia é o que a pessoa escreveu para a requisição ou para o pedido na página da compra. Sem ele, é o dia em que a contratação precisa estar pronta, que ela
+    confirmou no Complete o pedido, e só depois o prazo das outras etapas."""
     campos, nome = compra["campos"], _responsavel(compra)
-    prazo = next((campos[e]["prazo"] for e in ORDEM_DOS_CAMPOS if campos.get(e, {}).get("prazo")), "")
+    motivo = (compra.get("pedido") or {}).get("motivo") or {}
+    dias = {e: campos.get(e, {}).get("prazo") for e in ORDEM_DOS_CAMPOS}
+    prazo = dias.pop("requisicao") or dias.pop("pedido") or (motivo.get("data") if motivo.get("confirmado") else "") or next(filter(None, dias.values()), "")
     dia = "/".join(reversed(prazo.split("-"))) if prazo else "[FALTA: o prazo da compra]"
     entrega = _do_pedido(compra, "entrega")
     return f'Responsável: {nome or "[FALTA: o responsável na secretaria]"}.\n\nPrazo: {dia}.' + (f"\n\nEntrega: {entrega}" if entrega else "")
