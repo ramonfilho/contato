@@ -35,6 +35,7 @@ from contato import (
     estudo_dispensado,
     etapas_da_compra,
     ficha_guardada,
+    forma_da_compra,
     obra,
     troca_do_dado,
 )
@@ -52,6 +53,7 @@ SEGUNDO_CLIQUE_S = 10
 # a parte como ela era quando a linha de número X foi gravada
 PARTES_ATE = PARTES_DE_AGORA.replace("documento_id = %s", "documento_id = %s AND id <= %s")
 NOME_DO_DOCUMENTO = {"estudo_tecnico": "estudo técnico", "termo_de_referencia": "termo de referência", "requisicao": "documento da requisição", "edital": "edital", "minuta_do_contrato": "contrato"}
+SO_A_PESSOA_ESCREVE = "o sistema ainda nao escreve este documento. O texto e o do modelo da prefeitura, que a pessoa cola"
 TETO_DE_FALHAS = 6                       # por documento e por dia, com todas as versões dele (_falhas_de_hoje). As partes prontas ficam guardadas, e no dia seguinte a escrita continua
 
 
@@ -112,6 +114,8 @@ def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de
             return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False, "mudou": True}
         if not no_lugar_da_justificativa and not etapas_da_compra.pode_mexer_no_texto(quem, compra, tipo):
             raise CompraInvalida("este documento nao pode ser escrito agora por este usuario")
+        if tipo in etapas_da_compra.DOCUMENTOS["edital"] and forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)):
+            raise CompraInvalida(SO_A_PESSOA_ESCREVE)
         if antes is not None and no_teto:          # a versão nova nasceria vazia e ficaria vazia até amanhã. As partes prontas são da versão de agora
             return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False, "teto": True}
         agora, versao = db.agora_iso(), compra_em_andamento.proxima_versao(a, processo_id, tipo)
@@ -402,6 +406,8 @@ def escrever_parte_de_novo(con: db.Conexao, usuario_id: int, processo_id: int, *
         compra, documento, atual = _a_parte(a, usuario, processo_id, tipo, ordem, cadastro)
         if not obra.o_sistema_escreve(compra, tipo):
             raise CompraInvalida(obra.SO_A_ENGENHARIA)
+        if forma_da_compra.colado_pela_pessoa(documento["redator"]):
+            raise CompraInvalida(SO_A_PESSOA_ESCREVE)
         if atual["estado"] != "pronta":
             return {"documento_id": documento["id"], "tipo": tipo, "chamar": False}
         if _mudou(a, documento["id"], atual, sobre):

@@ -10,7 +10,7 @@ from decimal import Decimal
 
 import pytest
 
-from contato import etapas_da_compra, obra, tela_do_documento, tela_do_piloto
+from contato import acesso_do_piloto, complemento_do_pedido, etapas_da_compra, obra, tela_do_documento, tela_do_piloto
 from contato import forma_da_compra as formas
 from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, escolher, escrever, piloto, quem  # noqa: F401
 from tests.test_consertos_do_qa import CONFIRMA
@@ -174,12 +174,26 @@ def test_o_prazo_tem_dias_ou_meses(escrito, lido):
 def test_trocar_o_tipo_nos_dois_sentidos_e_um_clique(catalogo, quem, site):  # noqa: F811
     compra = pedir(quem["saude"], "reforma do telhado da escola")
     muda = lambda tipo: site.abre("saude", "/compra", campos={"processo": str(compra), "acao": "mudar_o_tipo", "tipo_da_compra": tipo})["statusCode"]  # noqa: E731
-    assert muda(obra.COMUM) == 303 and momento(quem["saude"], compra) == "escolhendo" and ler(quem["saude"], compra)["de_obra"] is False
+    assert muda(obra.COMUM) == 303 and momento(quem["saude"], compra) == "escolher" and ler(quem["saude"], compra)["de_obra"] is False
     pagina = site.pagina("saude", "/compra", f"processo={compra}")
     assert "Tipo da compra: compra comum" in pagina and "Os papéis chegaram?" not in pagina
     assert muda(obra.ENGENHARIA) == 303 and momento(quem["saude"], compra) == "engenharia"
     assert muda(obra.OBRA) == 303 and obra.tipo(ler(quem["saude"], compra)) == obra.OBRA
     assert mudar(quem["saude"], compra, obra.OBRA)["mudou"] is False and "recusado" in certo("compra.mudar_o_tipo", usuario_id=quem["saude"], processo_id=compra, tipo="ponte")
+
+
+def test_a_obra_de_emergencia_espera_a_engenharia_e_so_a_compra_comum_vai_direto_aos_precos(catalogo, quem):  # noqa: F811
+    """A emergência passa por cima do estudo (tests/test_forma_da_compra.py), e não por cima do projeto e da planilha."""
+    compra = pedir(quem["saude"], "reforma do telhado da escola")
+    with acesso_do_piloto.acao_do_usuario(catalogo, quem["saude"]) as a:
+        complemento_do_pedido._gravar(a, quem["saude"], compra, "motivo", None, {"motivo": "O telhado caiu.", "data": "2099-12-31", "prioridade": "alta", "vinculo": ""}, [], "da pessoa", confirmado=True)
+    certo("compra.mudar_a_forma", usuario_id=quem["saude"], processo_id=compra, forma=formas.EMERGENCIA, motivo="A chuva derrubou o telhado.")
+    assert momento(quem["saude"], compra) == "engenharia"
+    mudar(quem["saude"], compra, obra.COMUM)
+    escolher(quem["saude"], compra)
+    assert etapas_da_compra.situar(ler(quem["saude"], compra))["etapa"] == "pesquisa-de-precos"
+    mudar(quem["saude"], compra, obra.OBRA, ciente=True)
+    assert momento(quem["saude"], compra) == "engenharia"
 
 
 def test_a_compra_comum_que_passou_do_estudo_sem_ter_um_volta_quando_vira_obra(catalogo, quem):  # noqa: F811

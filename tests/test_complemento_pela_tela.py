@@ -177,7 +177,7 @@ def test_a_compra_simples_nao_mostra_pergunta_e_a_pesquisa_que_chega_antes_nao_a
 
 
 def test_quem_confirma_volta_a_compra_e_a_pergunta_do_preco_que_chega_depois_espera_la(con, fonte, saude, pedido):  # noqa: F811
-    """A tela de escolha do modelo saiu do caminho em 31/12/2026: quem confirma vai sempre para a compra, e o sistema escolhe o modelo (contato/modelo_sozinho.py)."""
+    """A tela de escolha do modelo saiu do caminho em 31/12/2026: quem confirma vai sempre para a compra, com o modelo que estava escolhido no Complete o pedido (contato/modelo_em_tres.py)."""
     def confirma(**mais):
         corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
         campos = _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "registro"} | mais

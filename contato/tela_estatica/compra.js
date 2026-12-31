@@ -11,7 +11,7 @@
     var ate = Date.now() + 60000, daVez = null, vai = function () {
       if (Date.now() >= ate) { return; }
       var pede = new URLSearchParams(), corta = daVez = new AbortController(); pede.set('acao', acao);
-      ['token', 'processo', 'desde'].forEach(function (n) { if (f.elements[n]) { pede.set(n, f.elements[n].value); } });
+      ['token', 'processo'].forEach(function (n) { if (f.elements[n]) { pede.set(n, f.elements[n].value); } });
       var deNovo = function () { if (Date.now() < ate) { setTimeout(vai, cada); } else { chegaram(''); } };
       setTimeout(function () { corta.abort(); }, 10000);
       fetch(f.action, { method: 'POST', body: pede, credentials: 'same-origin', signal: corta.signal }).then(function (r) {
@@ -62,7 +62,31 @@
       if (como.getAttribute('data-estado') === 'chegou' && window.UI) { UI.aviso('O sistema preencheu a linha do plano anual.', { link: ['Conferir', '#linha-do-plano'] }); }
     });
   }
-  // o sistema escolhe a compra que serve de modelo enquanto a pessoa lê a página. Quando ele termina, só o que mudou é trocado, e a parte em que ela está escrevendo fica como está
+  // as três compras que podem servir de modelo (contato/modelo_em_tres.py): a página as pede assim que abre, e elas entram com a melhor já escolhida. Ninguém espera por elas para usar o resto
+  todos('[data-as-tres]').forEach(function (lugar) {
+    var f = lugar.closest('form'), ate = Date.now() + 60000, daVez = null;
+    var deNovo = function () { if (Date.now() < ate) { setTimeout(pede, 1000); } };
+    var pede = function () {
+      if (Date.now() >= ate) { return; }
+      var corta = daVez = new AbortController(), dados = new URLSearchParams();
+      dados.set('acao', 'as_tres'); dados.set('escolhida', lugar.getAttribute('data-escolhida') || '');
+      if (lugar.hasAttribute('data-obriga')) { dados.set('obriga', '1'); }
+      ['token', 'processo'].forEach(function (n) { dados.set(n, f.elements[n].value); });
+      setTimeout(function () { corta.abort(); }, 10000);
+      fetch(lugar.getAttribute('data-as-tres'), { method: 'POST', body: dados, credentials: 'same-origin', signal: corta.signal }).then(function (r) {
+        if (r.status !== 200) { deNovo(); return null; }
+        return r.text().then(function (html) {
+          parado(f, function () { if (html) { lugar.innerHTML = html; } else { lugar.remove(); } });
+          var segue = $('[data-com-as-tres]', f);
+          if (segue && html) { segue.hidden = false; } else if (segue) { location.reload(); }      // outra pessoa já escolheu
+        });
+      }).catch(deNovo);
+    };
+    var para = function () { ate = 0; if (daVez) { daVez.abort(); } };      // cortada pela troca de página, a busca virava erro no Safari
+    document.addEventListener('submit', function (e) { if (!e.defaultPrevented) { para(); } }); window.addEventListener('pagehide', para);
+    pede();
+  });
+  // quando o sistema anda com a compra sozinho, só o que mudou é trocado, e a parte em que ela está escrevendo fica como está
   function trocaOQueMudou() {
     var corta = new AbortController();      // quem sai da página encerra a busca. Cortada pela troca de página, ela virava erro no Safari
     window.addEventListener('pagehide', function () { corta.abort(); });
@@ -74,8 +98,6 @@
       });
     }).catch(function () {});
   }
-  var escolhe = $('form[data-escolhe-o-modelo]');
-  if (escolhe) perguntaAteChegar(escolhe, 'modelo_sozinho', 1500, trocaOQueMudou);
   // quem confirmou o pedido antes de elas chegarem encontra as perguntas na página da compra, embaixo do que completa o pedido. A frase troca no mesmo lugar, e a página só muda no clique
   var depois = $('form[data-medidas-da-compra]');
   if (depois) {

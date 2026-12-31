@@ -172,6 +172,8 @@ def _abre_o_pedido(p, central, servico=False):
         p.pg.fill("#endereco", "Rua Dois, 225, Centro")
     if not p.pg.locator("[name=dotacao][value^='1']:checked").count():
         p.pg.get_by_label("É registro de preços", exact=False).check()
+    p.pg.locator("[name=modelo_da_compra]:checked").wait_for(state="attached")          # as três compras de modelo chegam sozinhas, com a melhor já escolhida (contato/modelo_em_tres.py)
+    p.confere("as tres de modelo")
 
 
 def sem_estudo_na_base(site):  # noqa: F811
@@ -190,12 +192,12 @@ def _abre_a_compra(p, central, site, servico=False):
         site.con().execute("INSERT INTO complemento_do_pedido (processo_id, assunto, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em) VALUES (%s, 'objeto', %s, '[]', 'O pedido já diz tudo.', "
                          "true, false, %s, %s)", (parse_qs(urlsplit(p.pg.url).query)["processo"][0], json.dumps(medidas_de_mentira.SIMPLES), quem, db.agora_iso()))
         site.con().commit()
-    # a pesquisa do que muda o preço pode não ter terminado, e ninguém espera por ela. O sistema escolhe o modelo sozinho, com a página já aberta (31/12/2026)
+    # a pesquisa do que muda o preço pode não ter terminado, e ninguém espera por ela. O mesmo clique confirma a compra que serve de modelo (31/12/2026)
     p.clica("Confirmar e seguir", vai=r"/compra\?processo=")
     p.pg.get_by_text("completo. Os documentos já saem com estes dados.").first.wait_for()      # o aviso de certo sai do corpo da página
     p.espera("O próximo passo é o estudo técnico.").confere("compra aberta")
     assert "Ainda não foi escolhido" not in p.pg.inner_text("#conteudo")
-    assert "Etapa 3 de 9" in p.pg.inner_text(".fita") and p.pg.locator(".historico-da-compra li", has_text="Sistema").count()      # a página se acerta sem recarregar
+    assert "Etapa 3 de 9" in p.pg.inner_text(".fita") and p.pg.locator(".historico-da-compra li", has_text="Modelo escolhido").count()
 
 
 @pytest.mark.parametrize("largura", [390, 1280, 1800])
@@ -214,7 +216,7 @@ def test_a_linha_do_plano_que_chega_depois_entra_sozinha_na_pagina_da_compra(nav
     p.clica("Confirmar e seguir", vai=rf"/compra\?processo={numero}")
     assert time.monotonic() - clicou < 3
     p.pg.get_by_text("Falta só confirmar a linha do plano anual").first.wait_for()
-    p.espera("O próximo passo é o estudo técnico.")          # o sistema já escolheu o modelo, e nada mais se mexe na página
+    p.espera("O próximo passo é o estudo técnico.")          # o modelo foi confirmado no mesmo clique, e nada mais se mexe na página
     falta, marcada = p.pg.locator("#linha-do-plano"), lambda: p.pg.locator("#linha-do-plano [name=plano]:checked").get_attribute("value")
     falta.get_by_text("ainda está comparando").wait_for()
     assert marcada() == "7"
@@ -252,7 +254,7 @@ def _troca_o_modelo(p):
     """Quem quer outra compra de modelo a troca na etapa Modelo."""
     p.clica("Modelo", dentro=".etapas", exato=False)
     p.pg.wait_for_url(re.compile("/compras-parecidas"))
-    p.confere("o modelo que o sistema escolheu").clica("Trocar")
+    p.confere("o modelo escolhido").clica("Trocar")
 
 
 def _o_servico_segue_sem_modelo(p):

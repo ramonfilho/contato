@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import db, pesquisa_de_precos, redator_de_exemplo
+from contato import db, estudo_dispensado, pesquisa_de_precos, redator_de_exemplo
 from contato import etapas_da_compra as etapas
 from tests.site_da_compra_apoio import CHAVE
 from tests.test_compra_no_navegador import CORTES, sem_estudo_na_base, site  # noqa: F401 - a fixture do site
@@ -121,10 +121,8 @@ def _um_passo(p, s, compra, site, ids, ressalva, chegou):  # noqa: F811
         p.foto("abrir a compra")
     abre = lambda botao, onde: p if onde in p.pg.url else p.clica(botao, espera=onde)  # noqa: E731
     if etapa == "modelo":
-        if p.pg.get_by_role("link", name="Escolher o modelo").count():
-            p.clica("Escolher o modelo", espera="/compras-parecidas")
-        p.pg.locator(".compras-parecidas .compra").first.wait_for()
-        p.clica("Continuar com esta", espera=r"/compra\?processo=")
+        p.pg.locator("[name=modelo_da_compra]:checked").wait_for(state="attached")
+        p.clica("Continuar", dentro="#responder")
     elif momento == "escrever":
         abre(s["botao"], "/documento")
         p.clica(s["botao"], espera="/documento")
@@ -146,8 +144,7 @@ def _um_passo(p, s, compra, site, ids, ressalva, chegou):  # noqa: F811
         oque = etapas.O_QUE_SE_ESCREVE[etapa]
         p.clica(f"Ler {oque}", espera="/documento")
         p.clica("Aprovar", dentro="#fim", espera=r"/compra\?processo=")
-    elif momento == "justificativa" and p.pg.get_by_role("link", name="Ver o estudo e responder").count():
-        p.clica("Ver o estudo e responder", espera="/documento")
+    elif momento == "justificativa" and estudo_dispensado.chave(site.chamar("compra.ler", {"usuario_id": ids["central"], "processo_id": compra})):
         p.clica("Confirmar que serve e aprovar", dentro="#responder", espera=r"/compra\?processo=")
     elif momento == "justificativa":
         p.clica("Aprovar", dentro="#responder", espera=r"/compra\?processo=")
@@ -207,9 +204,9 @@ def _o_modelo_confere(site):  # noqa: F811
     site.fonte.preparar_precos = preparar
 
 
-def percorre(navegador, site, largura, *, quantidade="1.000", ressalva=False, repetida=False, sem_estudo=False, segunda=False):  # noqa: F811
+def percorre(navegador, site, largura, *, quantidade="1.000", ressalva=False, repetida=False, sem_estudo=False, segunda=False, emergencia=""):  # noqa: F811
     """{quem: {cliques, telas, escritos, passos}} de uma compra inteira, e os defeitos vistos no caminho. `segunda` leva antes outra compra igual até o fim, sem contar. `repetida` é a compra que já tem o
-    estudo na base, e `sem_estudo` a que segue com a justificativa aprovada no lugar dele."""
+    estudo na base, e `sem_estudo` a que segue com a justificativa aprovada no lugar dele. `emergencia` é o motivo de quem muda a forma na página da compra."""
     defeitos: list[str] = []
     _o_modelo_confere(site)
     if not repetida:
@@ -225,7 +222,7 @@ def percorre(navegador, site, largura, *, quantidade="1.000", ressalva=False, re
         dela.pg.goto(site.raiz + "/compras")
         dela.antes = dela.pg.url
         dela.pg.get_by_role("link", name="Nova compra").first.click()
-        dela.pg.fill("#t_1", "papel sulfite a4 branco")
+        dela.pg.fill("#t_1", "papel sulfite a4" if repetida else "papel sulfite a4 branco")          # o estudo anterior só é apontado para o mesmo item
         dela.pg.fill("#n_1", quantidade)
         dela.pg.press("#n_1", "Tab")
         dela.pg.locator("[name=i_1]").first.wait_for(state="attached")
@@ -236,6 +233,7 @@ def percorre(navegador, site, largura, *, quantidade="1.000", ressalva=False, re
         if not dela.pg.locator("[name=dotacao][value^='1']:checked").count():
             dela.pg.check("[name=dotacao][value=outra]", force=True)
             dela.pg.fill("[name=dotacao_outra]", "1131.10.301.0001.2001.33903000.1500")
+        dela.pg.locator("[name=modelo_da_compra]:checked").wait_for(state="attached")          # a melhor já vem escolhida, e o clique de baixo a confirma
         dela.pg.get_by_role("button", name="Confirmar e seguir").click()
         try:
             dela.pg.wait_for_url(re.compile(r"/(compra|compras-parecidas)\?processo="))
@@ -245,13 +243,20 @@ def percorre(navegador, site, largura, *, quantidade="1.000", ressalva=False, re
         dela.pg.wait_for_load_state()
         dela.foto("confirmou")
         compra = max(l["id"] for l in site.con().execute("SELECT id FROM processo").fetchall())
+        if emergencia:
+            dela.pg.locator("[data-abre=campos-forma]").click()
+            dela.pg.locator("label[for=forma-emergencia]").click()
+            dela.cliques += 2
+            dela.passos += ["Mudar a forma da compra", "Emergência"]
+            dela.escreve("#motivo-da-forma", emergencia)
+            dela.clica("Salvar", dentro="#campos-forma")
         ate, antes = time.monotonic() + 400, "saude"
         while time.monotonic() < ate:
             lida = site.chamar("compra.ler", {"usuario_id": ids["central"], "processo_id": compra})
             s = etapas.situar(lida)
             if s["momento"] == "pronto":
                 break
-            if etapas_sozinha(s) or (sem_estudo and s["etapa"] == "estudo-tecnico" and s["momento"] == "escrever"):                         # o sistema anda sozinho: a página aberta pede, e ninguém clica
+            if sem_estudo and s["etapa"] == "estudo-tecnico" and s["momento"] == "escrever":                         # o sistema anda sozinho: a página aberta pede, e ninguém clica
                 time.sleep(0.2)
                 continue
             agora = DE_QUEM[s["vez"]]
@@ -262,11 +267,8 @@ def percorre(navegador, site, largura, *, quantidade="1.000", ressalva=False, re
     return {n: {"cliques": p.cliques, "telas": p.telas, "escritos": p.escritos, "passos": p.passos} for n, p in gente.items()}, defeitos
 
 
-def etapas_sozinha(s) -> bool:
-    return s.get("momento") == "escolhendo"
-
-
-CASOS = {"pequena": {"quantidade": "1.000", "sem_estudo": True}, "grande": {"quantidade": "20.000"}, "repetida": {"quantidade": "20.000", "repetida": True}, "ressalva": {"quantidade": "20.000", "ressalva": True}}
+CASOS = {"pequena": {"quantidade": "1.000", "sem_estudo": True}, "grande": {"quantidade": "20.000"}, "repetida": {"quantidade": "20.000", "repetida": True}, "ressalva": {"quantidade": "20.000", "ressalva": True},
+         "emergencia": {"quantidade": "20.000", "emergencia": "A chuva derrubou o telhado da unidade."}}
 
 
 @pytest.mark.parametrize("largura", [390, 1280])

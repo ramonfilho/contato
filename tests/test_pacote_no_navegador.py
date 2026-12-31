@@ -44,7 +44,7 @@ class Casa:
                 if "/static/" not in partes.path:
                     casa.pedidos.append((metodo, partes.path.removeprefix(B), campos))
                     time.sleep(casa.demora)
-                envio = metodo == "POST" and campos.get("acao") not in ("linha", "escolher", "medidas", "modelo", "modelo_sozinho", "rascunho")      # o que a página pergunta e guarda sozinha não é envio da pessoa
+                envio = metodo == "POST" and campos.get("acao") not in ("linha", "escolher", "medidas", "modelo", "as_tres", "rascunho")      # o que a página pergunta e guarda sozinha não é envio da pessoa
                 if envio and casa.cai:
                     casa.cai -= 1
                     r = tela.resposta_da_queda(evento, B)
@@ -70,11 +70,6 @@ class Casa:
         self.porta = ThreadingHTTPServer(("127.0.0.1", 0), Porta)
         threading.Thread(target=self.porta.serve_forever, daemon=True).start()
         self.raiz = f"http://127.0.0.1:{self.porta.server_port}{B}"
-
-    def le(self, consulta):
-        """A leitura do teste espera a vez dela. O servidor usa a mesma conexão, e no meio de um pedido ela correria com o acesso de quem está na página."""
-        with self.vez:
-            return self.con.execute(consulta).fetchall()
 
     def le(self, consulta):
         """A leitura do teste espera a vez dela. O servidor usa a mesma conexão, e no meio de um pedido ela correria com o acesso de quem está na página."""
@@ -205,7 +200,7 @@ def test_quatro_cliques_em_abrir_pedido_gravam_um_pedido_e_o_aviso_diz_o_numero_
     assert p.pg.locator(".ui-aviso").count() == 0
     p.pg.get_by_role("link", name="Deixar para depois").click()
     expect(p.pg.locator("h1")).to_contain_text("BOLA FUTSAL")
-    expect(p.pg.locator("#responder h2")).to_contain_text("O sistema está escolhendo a compra que serve de modelo.")      # aqui o juiz da nuvem não responde, e a página segue perguntando
+    expect(p.pg.locator("#responder h2")).to_contain_text("Falta escolher a compra que serve de modelo.")
     p.abrir("/pedido")
     assert p.pg.input_value("#t_1") == "" and p.erros == []                                      # o rascunho do pedido aberto não volta
 

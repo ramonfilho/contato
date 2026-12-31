@@ -103,10 +103,12 @@ def _ultima_resposta(compra: dict[str, Any], etapa: str) -> dict[str, Any] | Non
 
 
 def estado_do_documento(compra: dict[str, Any], tipo: str) -> str:
-    """nao, escrevendo, pronto, enviado, devolvido, aprovado, de_antes no estudo que veio de uma compra anterior, ou sem_estudo na compra que segue sem ele. Na etapa do estudo, a justificativa que está com quem aprova conta como enviada. É o que a etiqueta do documento diz em toda tela."""
+    """nao, escrevendo, pronto, enviado, devolvido, aprovado, de_antes no estudo que veio de uma compra anterior, sem_estudo na compra que segue sem ele, ou dispensavel na emergência. Na etapa do estudo, a justificativa que está com quem aprova conta como enviada. É o que a etiqueta do documento diz em toda tela."""
     documento, etapa = compra["documentos"].get(tipo), ETAPA_DO_DOCUMENTO[tipo]
+    if tipo == "estudo_tecnico" and estudo_dispensado.dispensavel(compra):
+        return "dispensavel"
     if tipo == "estudo_tecnico" and estudo_dispensado.no_lugar_do_estudo(compra):
-        return {estudo_dispensado.APROVAR: "enviado", estudo_dispensado.JUSTIFICAR: "nao", estudo_dispensado.DEVOLVIDA: "devolvido"}.get(estudo_dispensado.caminho(compra), "de_antes" if estudo_dispensado.chave(compra) else "sem_estudo")
+        return {estudo_dispensado.APROVAR: "enviado", estudo_dispensado.JUSTIFICAR: "nao", estudo_dispensado.DEVOLVIDA: "devolvido", estudo_dispensado.SEGUIR: "nao"}.get(estudo_dispensado.caminho(compra), "de_antes" if estudo_dispensado.chave(compra) else "sem_estudo")
     if documento is not None and documento["estado"] == "nao":
         return "nao"
     atual = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
@@ -225,7 +227,7 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
         etapa = "estudo-tecnico"
         return ponto(DA_ENGENHARIA, SECRETARIA, obra.frase_da_vez(compra), "Abrir a compra")
     if etapa == "modelo":
-        return ponto("escolhendo", SECRETARIA, "O sistema está escolhendo a compra que serve de modelo.", "Abrir a compra")
+        return ponto("escolher", SECRETARIA, "Falta escolher a compra que serve de modelo.", "Abrir a compra")
     if etapa == "pronto":
         if numeros_gravados(compra):
             return ponto("pronto", COMPRAS, "A compra está pronta para publicar." if _do_fim_sem_disputa(compra) else "O edital está pronto para publicar.", "Ver os documentos")
@@ -238,6 +240,8 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
     if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.APROVAR:
         return ponto("justificativa", APROVADOR if quem_aprova(compra, etapa) else COMPRAS,
                      "Falta dizer se o estudo de uma compra anterior serve." if estudo_dispensado.chave(compra) else "Falta aprovar a justificativa de seguir sem estudo técnico.", "Ler e responder")
+    if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.SEGUIR:
+        return ponto("completar", SECRETARIA, "Falta confirmar o motivo do pedido.", "Completar o pedido")
     if etapa == estudo_dispensado.ETAPA and onde != estudo_dispensado.ESCREVER:
         voltou = ultimo["motivo"] if onde == estudo_dispensado.DEVOLVIDA and ultimo else None
         return ponto("justificar", SECRETARIA, "Quem aprova pediu mudança no estudo técnico." if voltou else "Falta dizer por que esta compra não precisa de estudo técnico.", "Responder", voltou)
@@ -365,13 +369,13 @@ def depois_do_estudo(compra: dict[str, Any]) -> str:
 
 def para_onde_leva_a_forma(compra: dict[str, Any], sem_licitacao_de_antes: str) -> tuple[str, str, str | None] | None:
     """(devolucao, a etapa, o motivo) que a forma escolhida agora pede, ou nada quando a compra fica onde está. Nada do que já foi feito se perde: a compra que volta encontra os documentos e os
-    preços como estavam. A compra direta que não tem estudo volta para a justificativa nova ser aprovada antes do termo. As outras voltam ao termo, também quando viram licitação: a requisição diz a
+    preços como estavam. A dispensa e o fornecedor único sem estudo voltam para a justificativa nova ser aprovada antes do termo. As outras voltam ao termo, também quando viram licitação: a requisição diz a
     forma, e é montada de novo depois dele. `sem_licitacao_de_antes` é o motivo que valia com a forma de antes."""
     etapa, forma = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None), forma_da_compra.gravada(compra)
     motivo = f"{MUDOU_A_FORMA} {forma_da_compra.FORMAS[forma][0].lower()}."
     if ORDEM[etapa] <= ORDEM["estudo-tecnico"] or forma_da_compra.razao(compra) == sem_licitacao_de_antes:          # a pessoa só confirmou a forma que já valia
         return None
-    if not estudo_dispensado.tem_estudo(compra):
+    if not estudo_dispensado.tem_estudo(compra) and forma != forma_da_compra.EMERGENCIA:          # a emergência não para na etapa do estudo
         porque = "A justificativa de seguir sem estudo técnico é outra, e precisa ser aprovada." if forma_da_compra.pula_o_estudo(forma) else "Ela passa pelo estudo técnico."
         return "devolucao", "estudo-tecnico", f"{motivo} {porque} Os preços e os documentos já feitos ficam guardados."
     if ORDEM[etapa] > ORDEM["termo-de-referencia"]:          # quem aprova o termo aprova a compra por aquela forma, e a requisição e as liberações vêm depois dele

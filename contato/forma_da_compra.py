@@ -52,11 +52,11 @@ def montado(forma: str) -> str:
 
 def escrito_para(redator: str | None, forma: str) -> bool:
     """O documento do fim serve à forma de agora: o que foi montado para ela, ou, na licitação, o edital e a minuta de verdade. O que não serve fica guardado, e volta se a forma voltar."""
-    return redator == montado(forma) if sem_disputa(forma) else not (redator or "").startswith(MONTADO)
+    return redator == montado(forma) if sem_disputa(forma) else not colado_pela_pessoa(redator)
 
 
 def pula_o_estudo(forma: str) -> bool:
-    """A dispensa e a inexigibilidade (Decreto Municipal 832/2023, artigo 4º, § 1º, I, e § 2º, IV). A compra por ata não está nas exceções do decreto, e passa pelo estudo como a licitação."""
+    """A dispensa e a inexigibilidade (Decreto Municipal 832/2023, artigo 4º, § 1º, I), e a emergência (§ 2º, IV). A compra por ata não está nas exceções do decreto, e passa pelo estudo como a licitação."""
     return forma in (DISPENSA, UNICO, EMERGENCIA)
 
 
@@ -70,22 +70,30 @@ _GRUPO_DE_ENGENHARIA = re.compile(r"^\s*(tipos especiais de servicos de constru|
 _NAO_E_ENGENHARIA, _REFORMA_DE_QUADRA = {4030, 10170, 13200, 13692, 14265}, 30315
 # O item sem código vale pelo que a pessoa escreveu. "Reforma de cadeiras" e "obras de arte" não são obra: depois de obra, construção, reforma, ampliação ou demolição tem de vir o que se constrói. Na dúvida
 # fica o inciso II, que é o limite menor, e a compra vai para a licitação em vez de passar do limite sem aviso
-_COMECO = r"^(?:(?:execucao|contratacao|prestacao|servicos?|empresa|para|de|da|do)\s+)*"
+_COMECO = r"^(?:(?:execucao|contratacao|prestacao|servicos?|empresa|especializad[ao]s?|para|de|da|do|em|na|no)\s+)*"
 _CONSTRUIDO = (r"(?:escolas?|creches?|cemeis?|umeis?|hospita(?:l|is)|maternidade|ubs|upas?|unidades? (?:basicas? )?de (?:saude|pronto|ensino|educacao)|unidades? (?:basicas?|escolar(?:es)?)|postos? de saude|"
                r"centros? (?:de (?:saude|educacao|referencia|convivencia|especialidades)|municipa(?:l|is)|cultura(?:l|is)|comunitarios?|esportivos?|administrativos?)|predios?|edificios?|edificac(?:ao|oes)|imove(?:l|is)|"
                r"sede|galpao|galpoes|ginasios?|quadras?|pracas?|parques? (?:municipa(?:l|is)|urbanos?|ecologicos?)|muros?|calcadas?|passeios?|pontes?|viadutos?|passarelas?|ruas?|avenidas?|vias?|estradas?|"
                r"telhados?|coberturas?|fachadas?|banheiros?|vestiarios?|salas? de aula|auditorios?|teatros?|bibliotecas?|mercados?|cemiterios?|terminais?|abrigos? de onibus|casas?|moradias?|contencao|encostas?|"
                r"corregos?|cana(?:l|is) de (?:agua|drenagem)|redes? (?:de (?:agua|esgoto|drenagem)|pluvia(?:l|is))|galerias? (?:de aguas? )?pluvia(?:l|is)|reservatorios?)\b")
-_NAO_E_OBRA = re.compile(r"\b(softwares?|sites?|aplicativos?|online|virtua(?:l|is)|digita(?:l|is)|licencas?|mov(?:el|eis)|mobiliario|bonecas?|brinquedos?|maquetes?|pneus?)\b")
+_NAO_E_OBRA = re.compile(r"\b(softwares?|sites?|aplicativos?|online|virtua(?:l|is)|digita(?:l|is)|licencas?|mov(?:el|eis)|mobiliario|bonecas?|brinquedos?|maquetes?|pneus?|passarinhos?|passaros?)\b")
+_EMPRESA_DE_ENGENHARIA = re.compile(r"^(?:contratacao de )?(?:uma )?(?:empresas?|firmas?) (?:especializadas? )?(?:de|em) engenharia(?: civil| especializada)?\b[ ,]*(?:para |na |no |em )?(?:a |o )?")
+_TRABALHO_DE_ENGENHEIRO = re.compile(r"(?:elaboracao de |execucao de |realizacao de )?(?:projetos?|laudos?|vistorias?|pericias?|fiscalizacao de obras?|obras?)\b(?! de arte)")
 _ENGENHARIA = re.compile(_COMECO + r"(?:obras? (?:de )?)?(?:engenharia\b(?! clinica| de (?:dados|sistemas?|producao))|(?:pavimentacao|recapeamento|terraplenagem)\b|drenagem (?:pluvial|urbana|superficial|profunda|de (?:agua|aguas|via|vias|rua|ruas))\b|"
                          r"(?:(?:obras?|construcao|reforma|ampliacao|demolicao)(?: (?:gera(?:l|is)|completas?|parcia(?:l|is)|tota(?:l|is)|predia(?:l|is)|eletricas?|hidraulicas?|estrutura(?:l|is)))*(?: e | de | da | do | das | dos | na | no | em |, ))+(?:nov[ao]s? |antig[ao]s? )?"
                          + _CONSTRUIDO + r"|reforma predial\b)")
-_CONSERTO = re.compile(r"\b(manutencao|reparos?|consertos?|revisao|assistencia tecnica|alinhamento|balanceamento|cambagem|lanternagem|funilaria|pintura|troca de oleo|troca (?:de )?filtro|estofamento|retifica)\b")
+_ATO_DO_CONSERTO = r"(?:manutencao|reparos?|consertos?|revisao|assistencia tecnica|alinhamento|balanceamento|cambagem|lanternagem|funilaria|pintura|troca de oleo|troca (?:de )?filtro|estofamento|retifica)"
+_CONSERTO = re.compile(rf"\b{_ATO_DO_CONSERTO}\b")
 _VEICULO = re.compile(r"\b(veiculos?|automove(?:l|is)|automotiv[oa]s?|carros?|caminhao|caminhoes|caminhonetes?|onibus|micro-?onibus|vans?|ambulancias?|viaturas?|motocicletas?|motos?)\b")
 _NAO_E_CONSERTO = re.compile(r"\b(softwares?|aplicativos?|rastread\w+|rastreamento|carros? (?:maca|funcional|de (?:limpeza|emergencia|curativos?))|motos?[ -](?:bombas?|serras?|gerador(?:es)?)|transporte|locacao|aluguel|maquina|elevador|gerenciamento|administracao|placa|seguro|polimento|rebocaveis|nao motorizados)\b")
+# O item sem código não diz se é serviço ou coisa que se compra. Só vale como conserto o que começa pelo conserto e diz logo o veículo: "peças para manutenção dos veículos" e "tinta para pintura de viaturas"
+# são compra de material, e "curso de manutenção de motocicletas" é aula. Na dúvida fica o inciso II, que é o limite menor
+_CONSERTO_DE_VEICULO = re.compile(_COMECO + rf"{_ATO_DO_CONSERTO}(?:[ ,/]+(?:{_ATO_DO_CONSERTO}|preventiv[ao]s?|corretiv[ao]s?|preditiv[ao]s?|gera(?:l|is)|mecanic[ao]s?|eletric[ao]s?|automotiv[ao]s?|complet[ao]s?|periodic[ao]s?|"
+                                  rf"e|em|n[ao]s?|d[eao]s?|toda|frotas?|motor(?:es)?|cambio|freios?|suspensao|conjunto|servicos?))*[ ,/]+{_VEICULO.pattern}")
 
 
-def _simples(texto: Any) -> str:
+def simples(texto: Any) -> str:
+    """Sem acento, em minúsculas e sem \"mão de obra\", para as regras de palavra."""
     limpo = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode().lower()
     return re.sub(r"\bmaos? de obras?\b", " ", limpo).strip()
 
@@ -93,12 +101,15 @@ def _simples(texto: Any) -> str:
 def _item_do_inciso_i(i: Mapping[str, Any]) -> bool:
     if i.get("tipo") == "material":
         return False
-    codigo, texto = int(i["codigo"]) if i.get("codigo") else None, _simples(i.get("descricao") if i.get("codigo") else i.get("texto"))
+    codigo, texto = int(i["codigo"]) if i.get("codigo") else None, simples(i.get("descricao") if i.get("codigo") else i.get("texto"))
+    if codigo is None:
+        dela = _EMPRESA_DE_ENGENHARIA.sub("", texto)          # quem é de engenharia é a empresa, e vale o que ela vai fazer
+        if dela != texto and _TRABALHO_DE_ENGENHEIRO.match(dela):
+            return True
+        return bool(_CONSERTO_DE_VEICULO.search(texto)) and not _NAO_E_CONSERTO.search(texto) or bool(_ENGENHARIA.search(dela)) and not _NAO_E_OBRA.search(texto)
     if _CONSERTO.search(texto) and _VEICULO.search(texto) and not _NAO_E_CONSERTO.search(texto):
         return True
-    if codigo is None:
-        return bool(_ENGENHARIA.search(texto)) and not _NAO_E_OBRA.search(texto)
-    return codigo == _REFORMA_DE_QUADRA or codigo not in _NAO_E_ENGENHARIA and bool(_GRUPO_DE_ENGENHARIA.search(_simples(i.get("grupo"))))
+    return codigo == _REFORMA_DE_QUADRA or codigo not in _NAO_E_ENGENHARIA and bool(_GRUPO_DE_ENGENHARIA.search(simples(i.get("grupo"))))
 
 
 def do_inciso_i(itens: Sequence[Mapping[str, Any]]) -> bool:
@@ -239,6 +250,11 @@ def vista(compra: Mapping[str, Any]) -> str:
     dita = compra.get("forma") or {}
     escolha = dita.get("escolha") or {}
     return f'{gravada(compra)}:{escolha.get("id") or 0}'
+
+
+def colado_pela_pessoa(redator: str | None) -> bool:
+    """O documento do fim que o sistema só abre, com o texto do modelo da prefeitura colado pela pessoa. O agente redator não o escreve: ele poria um edital de pregão no lugar."""
+    return (redator or "").startswith(MONTADO)
 
 
 def do_fim(forma: str, minuta: bool) -> str:
