@@ -26,6 +26,11 @@ from tests.test_tela_do_piloto import BASE, SEGREDO
 playwright = pytest.importorskip("playwright.sync_api")
 RAIZ = "https://tela.invalid"
 VARIAVEL_DO_NAVEGADOR = "CONTATO_TESTE_NAVEGADOR"      # chromium, webkit ou firefox
+
+
+def pedido_cortado(erro) -> bool:
+    """O motor do Safari escreve como erro o pedido que a página da compra faz sozinha (o modelo e o que mudou) e que a pessoa corta ao sair dela. Nada se perde: a página seguinte pergunta de novo."""
+    return "/compra?processo=" in str(erro) and "due to access control checks" in str(erro)
 # Marca cada pergunta que a página faz ao servidor com um número, e guarda as que ela ainda não leu. O teste olha essa lista antes de adiantar o relógio.
 PERGUNTAS_ABERTAS = """(() => {
   const buscar = window.fetch, abertas = window.perguntasAbertas = new Set();
@@ -64,7 +69,7 @@ class Pagina:
         self.pg = navegador.new_context(locale="pt-BR").new_page()
         self.pg.clock.install()
         self.pg.add_init_script(PERGUNTAS_ABERTAS)
-        self.pg.on("pageerror", lambda e: self.erros.append(str(e)))
+        self.pg.on("pageerror", lambda e: self.erros.append(str(e)) if not pedido_cortado(e) else None)
         self.pg.route("**/*", self._responder)
 
     def _responder(self, rota):

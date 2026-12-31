@@ -19,7 +19,7 @@ import pytest
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from tests.test_compra_em_andamento import PARTES
-from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
+from tests.test_espera_no_navegador import navegador, pedido_cortado  # noqa: F401 - a fixture do navegador
 from tests.test_telas_sem_corte_no_navegador import CHAVE, con  # noqa: F401 - o banco com as pessoas, o catálogo e as compras
 
 playwright = pytest.importorskip("playwright.sync_api")
@@ -93,7 +93,7 @@ class Pessoa:
         self.pg = self.ctx.new_page()
         self.pg.set_default_timeout(10_000)
         # o motor do Chrome avisa quando a página seguinte corta a troca com movimento, e nada se perde (tests/test_espera_no_navegador.py)
-        self.pg.on("pageerror", lambda e: self.erros.append(str(e)) if "Transition was skipped" not in str(e) else None)
+        self.pg.on("pageerror", lambda e: self.erros.append(str(e)) if "Transition was skipped" not in str(e) and not pedido_cortado(e) else None)
 
     def abrir(self, rota):
         self.pg.goto(self.casa.raiz + rota)
