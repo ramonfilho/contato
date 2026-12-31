@@ -95,13 +95,16 @@ def test_quando_o_modelo_nao_acha_igual_nem_parecida_as_mais_proximas_vem_com_o_
         assert busca.lida(titulo).startswith(peca.SO_PROXIMAS) and set(busca.etiquetas(titulo)) == {""}
 
 
-def test_com_o_modelo_fora_do_ar_as_compras_achadas_pelas_palavras_chegam_sem_etiqueta(busca, compras):  # noqa: F811
+def test_com_o_modelo_fora_do_ar_as_compras_chegam_sem_etiqueta(busca, compras):  # noqa: F811
     busca.site.resposta = {"ok": True, "resultado": {"situacao": "juiz_falhou", "motivo": "fora do ar", "compras": [], "primeiras_da_busca": _de_fora((1, None, None, {}), (2, None, None, {}))}}
-    busca.site.juiz("falha")
-    busca.abre("leite")                          # com 3 de Contagem a página não procura em outros órgãos
-    for titulo, quantas in (("Em Contagem", 1), ("Em outros órgãos", 2)):
-        busca.parte(titulo).locator("li.resultado").first.wait_for()
-        assert busca.etiquetas(titulo) == [""] * quantas
+    busca.abre("leite")
+    busca.parte("Em outros órgãos").locator("li.resultado").first.wait_for()
+    assert busca.etiquetas("Em outros órgãos") == [""] * 2
+    busca.site.juiz("falha")                     # em Contagem saem as 3 mais perto (31/12/2026), e com 3 a página não procura em outros órgãos
+    busca.pedidas.clear()
+    busca.abre("leite em pó")
+    busca.parte("Em Contagem").locator("li.resultado").first.wait_for()
+    assert busca.etiquetas("Em Contagem") == [""] * 3 and "fora" not in busca.pedidas
 
 
 def test_com_a_busca_fora_do_ar_ela_e_refeita_por_20_segundos_e_o_botao_procura_de_novo(busca, compras):  # noqa: F811
