@@ -133,7 +133,7 @@ def gravar(tela: Any, fonte: Any, usuario_id: int, numero: int, campos: dict[str
     if campos["acao"] == MUDAR:
         r = fonte.mudar_o_tipo(usuario_id, numero, campos.get("tipo_da_compra", ""))
         return "feito=tipo#conteudo", tc.a_recusa(r["recusado"]) if "recusado" in r else ""
-    ditos: dict[str, Any] = {no_banco: campos[na_tela].strip() for na_tela, no_banco in CAMPOS_DA_TELA.items() if na_tela in campos}
+    ditos: dict[str, Any] = {no_banco: campos[na_tela] for na_tela, no_banco in CAMPOS_DA_TELA.items() if na_tela in campos}
     if ditos.get(obra.VALOR):
         lido = tela._valor(ditos[obra.VALOR])
         ditos[obra.VALOR] = str(lido) if lido is not None else ditos[obra.VALOR]
