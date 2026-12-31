@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from contato import db
+from contato.codigo_da_dotacao import NATUREZAS
 
 ARQUIVO = Path(__file__).parent / "dados" / "dotacoes_de_contagem.json"
 CAMPOS = ("unidade", "nome_da_unidade", "funcional", "acao", "nome_da_acao", "natureza", "fonte", "valor")
@@ -32,8 +33,6 @@ SECRETARIA_DO_ORGAO = {"102": "gabinete-da-prefeita", "103": "governo-e-particip
                        "125": "tecnologia-da-informacao", "126": "parques-e-pracas-de-contagem", "127": "geral", "128": "licitacao-e-contratos", "129": "habitacao",
                        "130": "servicos-urbanos", "131": "trabalho-e-geracao-de-renda", "132": "mulher-e-da-juventude"}
 SECRETARIA_DA_UNIDADE = {"1072": "iprevicon", "1073": "iprevicon", "1074": "iprevicon", "1122": "fundacao-de-ensino-de-contagem"}
-NATUREZAS = {"339030": "material de consumo", "339032": "material para distribuição gratuita", "339039": "serviços de empresa", "339040": "serviços de tecnologia",
-             "449052": "equipamento e material permanente", "449051": "obra", "339036": "serviços de pessoa física", "339033": "passagens"}
 FORA_DO_NOME = re.compile(r"Aplicação Programada|Resu\. Ação|EM R\$|^\s*[\d.]+\s*$|TOTAL|Página|PREFEITURA MUNICIPAL", re.IGNORECASE)
 
 

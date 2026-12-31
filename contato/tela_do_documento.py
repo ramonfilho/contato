@@ -18,9 +18,10 @@ import re
 import sys
 from decimal import Decimal
 from typing import Any
+from urllib.parse import quote
 
 from contato import etapas_da_compra as etapas
-from contato import codigo_da_dotacao, documento_em_pdf, nuvem
+from contato import documento_em_pdf, nuvem
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.avisos_da_compra import dia as dia_gravado
@@ -32,8 +33,7 @@ VARIAVEL_DO_REDATOR = "CONTATO_TELA_FUNCAO_REDATOR"
 VARIAVEL_DO_EXEMPLO = "CONTATO_TELA_REDATOR_DE_EXEMPLO"
 # {documento: módulo} do que é montado por regra, sem modelo de linguagem, na mesma hora em que a pessoa aperta o botão: o módulo tem escrever(evento, chamar), com a mesma
 # ordem de gravações do redator, e volta com o documento pronto
-DOTACAO_UMA_SO = "A dotação é uma só na compra inteira. O código que você trocar aqui muda também na outra parte, no quadro e no PDF."
-DOTACAO_JA_LIBERADA = "A CCOAF já respondeu para a dotação desta parte. Se você trocar o código, a compra volta para a requisição, e a CCOAF responde de novo."
+A_VERBA_NO_CAMPO = "O código da verba não muda neste texto. Ele fica num campo só, e todos os documentos leem dali."
 MONTADOS_POR_REGRA: dict[str, str] = {"requisicao": "contato.requisicao_da_compra"}
 # enquanto a escrita não está ligada, a página não mostra botão apagado: ela diz o que já dá para fazer
 SEM_REDATOR = "O sistema ainda não escreve {oque}. Enquanto isso, confira o pedido e a compra escolhida como modelo. Na página da compra você já pode preencher o responsável e o prazo de cada etapa."
@@ -106,13 +106,15 @@ def _parte(p: dict[str, Any], contexto: dict[str, Any]) -> str:
         ferramentas = (f'<a class="br-button secondary small" href="{abre}" data-abre="corrigir-{n}" aria-label="Corrigir a parte {n}">Corrigir</a>'
                        f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="parte_de_novo", sobre=p["id"], **comum)}'
                        f'<button class="br-button small" type="submit" aria-label="Escrever de novo a parte {n}"{"" if contexto["ligado"] else " disabled"}>Escrever de novo</button></form>')
+        # a verba não se corrige no texto: o caminho do campo dela fica à vista na parte que a diz
+        troca = tc.endereco(base, "/completar", compra["processo"]["id"], so="verba", de=tipo) if (p.get("diz_a_verba") or aberta and contexto.get("na_verba")) and etapas.pode_trocar_a_verba(cascata["usuario"], compra) else ""
+        ferramentas = tc._se(troca, '<a class="br-button secondary small" href="', '">Trocar a verba</a>') + ferramentas
         formulario = (f'<form class="corrigir" id="corrigir-{n}" method="post" action="{_e(base)}{tc.DOCUMENTO}" data-ui-protege{"" if aberta else " hidden"}>'
                       f'{tc.escondidos(cascata, compra, de, acao="corrigir", **comum)}<div class="br-textarea"><label for="texto-{n}">Texto da parte {n}</label>'
                       f'<textarea id="texto-{n}" name="texto_da_parte" rows="{linhas}" maxlength="60000" required data-falta="Escreva o texto desta parte.">{_e(escrito)}</textarea></div>'
                       # a linha que ela tinha na tela volta junto do texto dela, e o pacote de interface não guarda campo do tipo hidden. Fica depois da caixa, que recebe o cursor por ser o primeiro campo
                       f'<input type="text" hidden name="sobre" value="{_e(sobre)}">'
-                      + (f'<p class="ajuda">{DOTACAO_UMA_SO}</p>' if tipo == "requisicao" and p["chave"] in ("dinheiro", "previsao") else
-                         f'<p class="ajuda">{DOTACAO_JA_LIBERADA}</p>' if etapas.ETAPA_DO_DOCUMENTO.get(tipo) == "edital" and codigo_da_dotacao.codigos(p["texto"] or "") else
+                      + (f'<p class="ajuda">{A_VERBA_NO_CAMPO} <a href="{troca}">Trocar a verba</a></p>' if troca else
                          '<p class="ajuda">O quadro desta parte é montado pelo sistema e não muda aqui.</p>' if p["quadros"] else "")
                       + f'<div class="acoes-linha"><button class="br-button primary small" type="submit">Salvar</button><button class="br-button secondary small" type="button" data-fecha="corrigir-{n}">Cancelar</button></div></form>')
     quem = f'<p class="por-mim">Corrigida por {_e(p["quem"])}, {tc.quando(p["gravada_em"])}. O sistema só troca este texto se você mandar escrever a parte de novo.</p>' if p["por"] == "pessoa" else ""
@@ -242,24 +244,26 @@ def _o_que_o_sistema_trocou(documento: dict, base: str, cascata: dict, compra: d
 
 def _o_termo_precisa_voltar(documento: dict, base: str, cascata: dict, compra: dict, tipo: str, de: str) -> str:
     """O dado mudou depois da aprovação do termo. Quem está com a vez lê as frases dele e resolve com um clique: devolve o termo, com o motivo pronto, ou diz que está certo assim."""
-    diz = documento.get("o_termo_diz") or []
-    if not diz or etapas.situar(compra)["etapa"] not in ("requisicao", "edital"):
+    diz, verba = documento.get("o_termo_diz") or [], documento.get("a_verba_do_termo")
+    if not (diz or verba) or etapas.situar(compra)["etapa"] not in ("requisicao", "edital"):
         return ""
     linhas = [f'<b>{_e(d["nome"])}</b>: o termo diz “{_e(d["aqui"])}”, e agora vale “{_e(d["agora"])}”, {"mudado por " + _e(d["quem"]) if d["quem"] else "que mudou"} n{_e(etapas.NOMES_DOS_DOCUMENTOS[d["onde"]][1])}, {tc.quando(d["quando"])}.'
               + "".join(f'<p class="trecho">{_a_frase(x, "Parte " + str(x["ordem"]))}</p>' if x["antes"] or x["depois"] else "" for x in d.get("frases") or []) for d in diz]
+    if verba:          # o texto do termo já diz a verba nova, e a aprovação foi dada para a de antes
+        linhas.insert(0, f'<b>Dotação orçamentária</b>: o termo foi aprovado com {_e(verba["antes"] or "a verba em branco")}, e agora vale {_e(verba["agora"])}, trocada por {_e(verba["quem"])}, {tc.quando(verba["quando"])}. '
+                         "O texto dele já diz a nova, e falta aprovar de novo.")
     if etapas.quem_devolve_o_termo(cascata["usuario"], compra):
-        da_dotacao = any(d["chave"] == "dotacao" for d in diz)          # o papel aprovado com a dotação velha não vale para a nova
-        linhas.append("O Anexo I do edital é o termo aprovado, e ele não muda sozinho. Devolvido, o termo chega à secretaria com estas frases, e ela escolhe as que mudam. "
-                      + ("A dotação do termo tem de ser a mesma da requisição." if da_dotacao else "Se o termo está certo, o edital segue com ele como está."))
+        linhas.append(("O Anexo I do edital é o termo aprovado, e ele não muda sozinho. Devolvido, o termo chega à secretaria com estas frases, e ela escolhe as que mudam. " if diz else "")
+                      + ("A secretaria só confere e envia, sem escrever nada." if verba and not diz else "" if verba else "Se o termo está certo, o edital segue com ele como está."))
         certo = ('<button class="br-button secondary small" type="submit" name="acao" value="esta_certo" aria-label="Está certo assim, no termo de referência">Está certo assim</button>'
-                 if not da_dotacao else "")
+                 if not verba else "")
         volta = (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, tipo=tipo, visto=documento.get("o_termo_visto") or "")}'
                  '<button class="br-button primary small" type="submit" name="acao" value="devolver_o_termo">Devolver o termo de referência</button>'
                  f'{certo}</form>')
     else:
         linhas.append(f"Quem devolve o termo é {_e(tc.nome_da_vez(compra, etapas.situar(compra)))}, que está com a compra agora.")
         volta = ""
-    return tc.recado("warning", "O termo de referência aprovado diz outra coisa.", "<br>".join(linhas), volta)
+    return tc.recado("warning", "O termo de referência aprovado diz outra coisa." if diz else "O termo de referência precisa ser aprovado de novo.", "<br>".join(linhas), volta)
 
 
 def _aviso_da_correcao(consulta: dict[str, str]) -> str:
@@ -361,14 +365,11 @@ def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, l
     return f'<section class="vazio">{icone("clock", "ic grande")}<h2>Este documento ainda não começou.</h2><p>{espera}</p>{tc.botao_de_voltar(base, compra, de)}</section>'
 
 
-def _quanto_custa(compra: dict, linha: dict[str, Any]) -> str:
+def _quanto_custa(compra: dict) -> str:
     """O valor da pesquisa de preços, depois que o setor de compras a fechou. Antes disso ele ainda pode mudar, e o papel só diz de onde ele vai sair."""
     total = (compra.get("precos") or {}).get("total")
     fechada = total is not None and etapas.situar(compra)["numero"] > etapas.ORDEM["pesquisa-de-precos"] + 1
-    da_compra = f"O valor estimado da compra é {visual.reais(Decimal(str(total)))}, pela pesquisa de preços que o setor de compras fechou." if fechada else "O valor da compra sai da pesquisa de preços."
-    do_plano = (f"O plano anual de {linha['ano']} prevê {visual.reais(Decimal(str(linha['valor'])))} para a linha {linha['numero']}, em que esta compra está. "
-                if linha.get("valor") and linha["confirmado"] else "")
-    return do_plano + da_compra
+    return f"O valor estimado da compra é {visual.reais(Decimal(str(total)))}, pela pesquisa de preços que o setor de compras fechou." if fechada else "O valor da compra sai da pesquisa de preços."
 
 
 def _do_pedido(compra: dict) -> list[dict[str, Any]]:
@@ -376,7 +377,7 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
     Ninguém escreve nem envia: ele fica pronto quando o pedido é aberto, e o que falta confirmar aparece marcado."""
     from contato import complemento_do_pedido as cp
     pedido = {**cp.no_formato([], []), **(compra.get("pedido") or {})}
-    motivo, linha = pedido["motivo"], pedido["linha_do_plano"] or {}
+    motivo = pedido["motivo"]
     falta = "" if motivo and motivo["confirmado"] else f" [FALTA: {cp.CONFIRMAR['motivo']}]"
     resto = [t["texto"] for t in cp.para_o_documento({**pedido, "motivo": None})]
     p, m = compra["processo"], compra["modelo"]
@@ -388,9 +389,9 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
     quando = f'{visual.data_br(aberto)}, às {p["criado_em"][11:16]}' if aberto else "[FALTA: a data em que o pedido foi aberto]"
     return [{**comum, "ordem": 1, "titulo": "Quem pede", "texto": "Documento de formalização da demanda, com o que pede o artigo 7 do Decreto Municipal 1.316/2024.\n\n"
              f'{p["secretaria"]}\n\nResponsável: {cp.texto_da_pessoa(compra["pessoas"].get(str(p["aberto_por"])))}\n\nPedido {p["referencia"]}, aberto em {quando}, por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
-            {**comum, "ordem": 2, "titulo": "Por que a secretaria precisa", "texto": (motivo["motivo"] if motivo else "") + falta, "quadros": []},
+            {**comum, "ordem": 2, "titulo": "Por que a secretaria precisa", "texto": (motivo["motivo"] + cp.falta_no_motivo(motivo) if motivo else "") + falta, "quadros": []},
             {**comum, "ordem": 3, "titulo": "O que foi pedido", "texto": "", "quadros": [{"titulo": "Itens do pedido", "cabeca": ["Item", "Quantidade", "Unidade", "Catálogo Federal"], "linhas": linhas}]},
-            {**comum, "ordem": 4, "titulo": "Quanto deve custar", "texto": _quanto_custa(compra, linha), "quadros": []},
+            {**comum, "ordem": 4, "titulo": "Quanto deve custar", "texto": _quanto_custa(compra), "quadros": []},
             {**comum, "ordem": 5, "titulo": "Até quando e com que prioridade", "texto": cp.prazo_do_motivo(motivo) + falta if motivo else falta.strip(), "quadros": []},
             {**comum, "ordem": 6, "titulo": "Ligação com outro pedido", "texto": cp.vinculo_do_motivo(motivo) + falta if motivo else falta.strip(), "quadros": []},
             {**comum, "ordem": 7, "titulo": "Entrega, plano anual e dotação", "texto": "\n\n".join(resto) or "[FALTA: completar o pedido]", "quadros": []},
@@ -429,7 +430,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
     nome, ligado = etapas.NOMES_DOS_DOCUMENTOS[tipo][0], redator_ligado(tipo)
     s = etapas.situar(compra)
     contexto = {"base": base, "cascata": cascata, "compra": compra, "tipo": tipo, "de": de, "ligado": ligado, "pode": False}
-    aviso = visual.aviso_certo(_aviso_da_correcao(consulta), tira="feito") if consulta.get("feito") == "corrigiu" else visual.aviso_certo("O texto de antes voltou.", tira="feito") if consulta.get("feito") == "desfez" else visual.aviso_certo("Pronto. As frases que você escolheu já dizem o valor de agora.", tira="feito") if consulta.get("feito") == "trocou" else visual.aviso_certo("Ficou gravado que está certo assim.", tira="feito") if consulta.get("feito") == "certo" else ""
+    aviso = visual.aviso_certo(_aviso_da_correcao(consulta), tira="feito") if consulta.get("feito") == "corrigiu" else visual.aviso_certo("O texto de antes voltou.", tira="feito") if consulta.get("feito") == "desfez" else visual.aviso_certo("Pronto. As frases que você escolheu já dizem o valor de agora.", tira="feito") if consulta.get("feito") == "trocou" else visual.aviso_certo("Ficou gravado que está certo assim.", tira="feito") if consulta.get("feito") == "certo" else visual.aviso_certo(tc.AVISOS["verba"], tira="feito") if consulta.get("feito") == "verba" else ""
     alto, fim, barra, corpo, estado = "", "", "", "", "aprovado"
     if tipo == "pedido":
         partes = _do_pedido(compra)
@@ -446,7 +447,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
             contexto["pode"] = pode and documento["estado"] == "pronto"
             contexto["pode_na_capa"] = documento["estado"] == "pronto" and etapas.pode_mexer_no_texto(cascata["usuario"], compra, tipo, etapas.CAPA_DO_EDITAL)
             if erro and consulta.get("corrigir", "").isdigit():
-                contexto.update(editando=int(consulta["corrigir"]), digitado=digitado, sobre=next((p["id"] for p in partes if str(p["ordem"]) == consulta["corrigir"]), 0))
+                contexto.update(editando=int(consulta["corrigir"]), na_verba=consulta.get("na_verba"), digitado=digitado, sobre=next((p["id"] for p in partes if str(p["ordem"]) == consulta["corrigir"]), 0))
             elif consulta.get("corrigir", "").isdigit():
                 contexto["editando"] = int(consulta["corrigir"])
             if documento["estado"] == "escrevendo":
@@ -458,7 +459,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
                 falta_no_papel = _o_que_falta_no_papel(base, compra, tipo, partes, contexto["pode"])          # antes dos botões, que olham o que ela achou
                 alto = (_aviso_do_documento(base, compra, tipo, documento, estado, contexto["pode"]) + falta_no_papel + (_para_o_sigma(partes) if tipo == "requisicao" else "")
                         + (f'<div id="o-dado-mudou">{do_dado}</div>' if do_dado else ""))
-                compra["documentos"][tipo] = {**(compra["documentos"].get(tipo) or {}), "o_termo_diz": documento.get("o_termo_diz")}
+                compra["documentos"][tipo] = {**(compra["documentos"].get(tipo) or {}), "o_termo_diz": documento.get("o_termo_diz") or documento.get("a_verba_do_termo")}
                 titulo, botoes, barra = _acoes(base, cascata, compra, tipo, de, consulta.get("devolver") == "1")
                 de_novo = (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="de_novo", tipo=tipo, sobre=max([p["id"] for p in partes], default=0))}<button class="br-button" type="submit"{"" if ligado else " disabled"} '
                            'data-ui-pergunta="Escrever tudo de novo?" data-texto="O sistema começa este documento do zero. O texto de agora, com as suas correções, fica guardado." data-sim="Escrever de novo">Escrever tudo de novo</button></form>'
@@ -528,13 +529,14 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         elif acao == "corrigir" and ordem.isdigit():
             digitado, extra = campos.get("texto_da_parte", ""), {"corrigir": ordem}
             r = fonte.corrigir_parte(usuario_id, numero, tipo, int(ordem), digitado, sobre) if digitado else {"recusado": "a parte precisa de um texto"}
-            if r.get("voltou"):          # a dotação mudou depois do sim da CCOAF, e a página da compra mostra o motivo
-                return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=dotacao_mudou")
+            if r.get("verba"):          # ela escreveu um código no texto: a parte ficou com a verba da compra, e a página leva ao campo, com o código já marcado
+                return tela._redireciona(base, f"/completar?processo={numero}&so=verba&de={tipo}&procura={quote('|'.join(r['verba']))}")
             if r.get("gravada"):
                 # o nome do dado viaja pela chave dele, e a medida do quadro de requisitos, que tem nome livre, vai como "medida"
                 dados = ",".join(dict.fromkeys(m["chave"] if m["chave"] in etapas.NOMES_DOS_DADOS else etapas.MEDIDA for m in r.get("mudou_na_ficha") or []))
                 return tela._redireciona(base, f"{aqui}&feito=corrigiu{'&dados=' + dados if dados else ''}#{'o-dado-mudou' if r.get('trocou') else f'parte-{ordem}'}")
             erro = (f'Nada foi gravado: {r["recusado"]}.' if "recusado" in r else "Outra pessoa mudou esta parte enquanto você escrevia. O seu texto está na caixa. Confira e salve de novo.")
+            extra["na_verba"] = "1" if r.get("na_verba") else ""
             print(para_o_log(f"[tela-do-piloto] correcao recusada: {para_o_log(erro)[:160]}"), file=sys.stderr, flush=True)
         elif acao in ("trocar_dado", "esta_certo"):
             escolhidas = sorted(int(k[6:]) for k in campos if re.fullmatch(r"frase_\d{1,4}", k)) if acao == "trocar_dado" else []

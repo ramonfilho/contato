@@ -109,7 +109,7 @@ TAMANHO_DA_LINHA_DO_PEDIDO = 5 * 500 * 6 + 200
 # contato/caracteres_dos_campos.py, e a página usa a mesma, porque a página e o servidor comparam o texto do pedido.
 INVISIVEIS, ESPACOS = expressao(SOMEM), expressao(VIRAM_ESPACO, "+")
 CAMPOS_CRUS = frozenset({"senha", "senha2", "senha_atual"})      # a senha é conferida letra por letra: limpar mudaria a senha de quem a criou com esse caractere
-TEMPO_DO_COMPLEMENTO_S, TOKENS_DO_COMPLEMENTO = 20.0, 1500      # o pensamento conta nos tokens da resposta, que mede de 100 a 900. quanto o modelo tem para achar a linha do plano e a dotação. A página já está aberta, e a pessoa não espera por ele
+TEMPO_DO_COMPLEMENTO_S, TOKENS_DO_COMPLEMENTO = 20.0, 1500      # o pensamento conta nos tokens da resposta, que mede de 100 a 900. quanto o modelo tem para ordenar as opções da verba. A página já está aberta, e a pessoa não espera por ele
 # o texto de uma parte de documento tem parágrafos e listas: cada linha dele é limpa como os outros campos, e a quebra de linha fica
 CAMPOS_COM_LINHAS = frozenset({"texto_da_parte", "texto_da_liberacao"})
 ROTA_COM_ARQUIVO, ARQUIVO_MAXIMO = ("/precos", "/liberacoes"), 4_000_000      # bytes. A AWS recusa envio de mais de 6 MB, e o arquivo vai ao banco em base64, um terço maior
@@ -332,7 +332,7 @@ class Fonte:
         return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos})
 
     def complemento(self, usuario_id: int, compra_id: int) -> dict:
-        """A entrega, os tamanhos, a linha do plano e a dotação do pedido, já com a sugestão (contato/complemento_do_pedido.py)."""
+        """A entrega, os tamanhos e a verba do pedido, já com a sugestão (contato/complemento_do_pedido.py)."""
         return self._chamar("complemento.ler", {"usuario_id": usuario_id, "processo_id": compra_id})
 
     def o_modelo_disse(self, usuario_id: int, compra_id: int, respostas: dict[str, str]) -> dict:
@@ -344,9 +344,9 @@ class Fonte:
     def responder_medidas(self, usuario_id: int, compra_id: int, precos: dict[str, str]) -> dict:
         return self._chamar("complemento.responder_medidas", {"usuario_id": usuario_id, "processo_id": compra_id, "precos": precos})
 
-    def confirmar_linha(self, usuario_id: int, compra_id: int, plano: dict) -> dict:
-        """Só a linha do plano anual, de quem confirmou o resto do pedido antes de ela chegar."""
-        return self._chamar("complemento.confirmar_linha", {"usuario_id": usuario_id, "processo_id": compra_id, "plano": plano})
+    def trocar_verba(self, usuario_id: int, compra_id: int, dotacao: dict, visto: int | None = None) -> dict:
+        """As verbas da compra, em qualquer etapa em que ela está com quem escreve. `voltou` traz o motivo quando a compra foi para a requisição."""
+        return self._chamar("complemento.trocar_verba", {"usuario_id": usuario_id, "processo_id": compra_id, "dotacao": dotacao, **({} if visto is None else {"visto": visto})})
 
     def guardar_rascunho(self, usuario_id: int, compra_id: int, campos: dict[str, str], chegou: int) -> dict:
         """O que a pessoa escreveu em Complete o pedido e ainda não confirmou. Só ela o vê."""

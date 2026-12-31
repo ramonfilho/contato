@@ -24,7 +24,6 @@ from contato import tela_visual as visual
 from contato.lambdas import compras_banco
 from tests import medidas_de_mentira
 from tests.site_da_compra_apoio import CHAVE, Site, cadastrar
-from tests.test_complemento_pela_tela import semear_plano
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_pedido_pelo_catalogo import semear_catalogo
 
@@ -172,6 +171,7 @@ def _abre_o_pedido(p, central, servico=False):
         p.pg.fill("#endereco", "Rua Dois, 225, Centro")
     if not p.pg.locator("[name=dotacao][value^='1']:checked").count():
         p.pg.get_by_label("É registro de preços", exact=False).check()
+    p.pg.locator("[name=plano][value=sim]").check()
 
 
 def _abre_a_compra(p, central, site, servico=False):
@@ -189,48 +189,35 @@ def _abre_a_compra(p, central, site, servico=False):
     p.espera("O próximo passo é escolher o modelo.").confere("compra aberta")
 
 
-@pytest.mark.parametrize("largura", [390, 1280, 1800])
-@pytest.mark.parametrize("responde", [True, False])
-def test_a_linha_do_plano_que_chega_depois_entra_sozinha_na_pagina_da_compra(navegador, site, monkeypatch, responde, largura):  # noqa: F811
-    """Quem confirma segue em menos de 3 segundos com o modelo ainda pensando. Na página da compra a linha entra sozinha, com o aviso, ou a página diz o que falta e deixa escolher ali."""
-    semear_plano(site.con())
-    solta, defeitos = threading.Event(), []
-    monkeypatch.setattr(tela_do_piloto, "perguntar_ao_modelo", lambda perguntas: {"plano": "ASSUNTOS: 2, 1\nSERVEM: 2"} if solta.wait(40) and responde else {})
-    monkeypatch.setattr(complemento_do_pedido, "ESPERA_DO_PLANO", 40 if responde else 5)
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_a_verba_escrita_no_texto_leva_ao_campo_e_todos_os_documentos_mudam(navegador, site, largura):  # noqa: F811
+    """Quem escreve o código na requisição cai no campo da verba com ele já marcado. Um clique guarda, e a requisição inteira diz a nova."""
+    con = site.con()
+    orcamento_da_prefeitura.carregar(con)
+    velha, nova = [orcamento_da_prefeitura.codigo(dict(l)) + "." + l["fonte"] for l in con.execute("SELECT * FROM dotacao_do_orcamento WHERE unidade = '1131' AND natureza = '33903000' ORDER BY ordem LIMIT 2").fetchall()]
+    saude = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
+    central = con.execute("SELECT id FROM usuario WHERE papel = 'central' ORDER BY id LIMIT 1").fetchone()["id"]
+    compra = abrir(saude)
+    with acesso_do_piloto.acao_do_usuario(con, saude) as a:
+        complemento_do_pedido._gravar(a, saude, compra, "dotacao", None, {"codigo": velha}, [], "Escrito por quem fez o pedido.", confirmado=True)
+    ate_a_requisicao({"saude": saude, "central": central}, termo="A vigência é de 12 meses.", compra=compra)
+    defeitos = []
     p = Pessoa(navegador, site, "saude", largura, defeitos)
-    p.pg.goto(site.raiz + "/compras")
-    _abre_o_pedido(p, False)
-    numero, clicou = parse_qs(urlsplit(p.pg.url).query)["processo"][0], time.monotonic()
-    p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=")
-    assert time.monotonic() - clicou < 3
-    p.pg.get_by_text("Falta só confirmar a linha do plano anual").first.wait_for()
-    p.pg.wait_for_load_state("networkidle")                  # a lista de compras termina de chegar. Cortada pelo endereço novo, ela vira erro no Safari
-    p.pg.goto(f"{site.raiz}/compra?processo={numero}")
-    falta, marcada = p.pg.locator("#linha-do-plano"), lambda: p.pg.locator("#linha-do-plano [name=plano]:checked").get_attribute("value")
-    falta.get_by_text("ainda está comparando").wait_for()
-    assert marcada() == "7"
-    p.confere("falta a linha do plano")
-    p.pg.locator("#etapa-estudo-tecnico [data-abre]").hover()                 # quem está com o mouse num botão mais abaixo não perde o lugar
-    onde = lambda: round(p.pg.locator("#etapa-estudo-tecnico").bounding_box()["y"])
-    antes = onde()
-    if responde:
-        solta.set()
-        falta.get_by_text("O sistema preencheu a linha do plano. Confira e confirme.").wait_for()
-        p.pg.get_by_text("O sistema preencheu a linha do plano anual.").first.wait_for()
-        assert marcada() == "8" and onde() == antes
-        p.confere("a linha do plano chegou")
-    else:
-        falta.get_by_text("Escolha você a linha.").wait_for()
-        assert marcada() == "7" and onde() == antes
-        falta.locator("[name=plano_outra]").fill("99")
-        p.clica("Confirmar a linha").espera("esta linha não está no plano anual").confere("a linha errada")
-        falta.locator("[name=plano_outra]").fill("8")
-    p.clica("Confirmar a linha")
-    p.pg.get_by_text("Linha do plano anual confirmada.").first.wait_for()
-    assert not falta.count() and "A compra está na linha 8 do plano anual" in p.pg.inner_text("#completa")
-    solta.set()
-    # a linha errada responde 400, que o navegador anota como erro. No celular, o nome das colunas de "O que foi pedido" fica escondido de propósito
-    assert [d for d in defeitos if "status of 400" not in d and not re.search(r": TH\b|: THEAD\b", d)] == []
+    p.pg.goto(f"{site.raiz}/documento?processo={compra}&tipo=requisicao&corrigir=4")
+    caixa = p.pg.locator("#texto-4")
+    assert velha in caixa.input_value()
+    caixa.fill(caixa.input_value().replace(velha, nova))
+    p.pg.locator("#corrigir-4").get_by_role("button", name="Salvar").click()
+    p.pg.wait_for_url(re.compile("so=verba"))
+    p.pg.get_by_text("Seu texto foi gravado.").first.wait_for()
+    assert p.pg.locator(f'[data-lista-das-verbas] [data-verba="{nova}"]').is_visible()
+    p.confere("o campo da verba")
+    p.clica("Guardar a verba", vai=r"/documento\?processo=")
+    p.pg.get_by_text("Verba guardada. Todos os documentos já saem com ela.").first.wait_for()
+    texto = p.pg.inner_text("article.texto")
+    assert texto.count(nova) >= 2 and velha not in texto
+    p.confere("a requisição com a verba nova")
+    assert [d for d in defeitos if not re.search(r": TH\b|: THEAD\b", d)] == []
 
 
 def _escolhe_a_secretaria(p):

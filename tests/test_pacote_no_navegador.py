@@ -455,8 +455,8 @@ def test_complete_o_pedido_que_cai_no_envio_volta_uma_vez_com_o_texto_mais_novo(
     p.abrir(f"/completar?processo={compra}")
     p.pg.fill("[name=endereco]", "Rua das Compras, 100, Centro")
     # à vista ou recolhida. Achar e marcar vão num passo só: em dois, a resposta do modelo trocava o campo no meio, e o teste marcava o que já tinha saído da página
-    p.pg.evaluate("""() => { const r = document.querySelector('[name=dotacao][value=registro]'); r.checked = true;
-                             ['input', 'change'].forEach(q => r.dispatchEvent(new Event(q, { bubbles: true }))); }""")
+    p.pg.evaluate("""() => { ['[name=dotacao][value=registro]', '[name=plano][value=sim]'].forEach(qual => { const r = document.querySelector(qual); r.checked = true;
+                             ['input', 'change'].forEach(q => r.dispatchEvent(new Event(q, { bubbles: true }))); }); }""")
     with p.pg.expect_response(lambda r: "acao=rascunho" in (r.request.post_data or ""), timeout=20_000):
         p.pg.fill("#motivo", antes)
     p.pg.fill("#motivo", novo)
@@ -487,9 +487,9 @@ def test_complete_o_pedido_que_cai_no_envio_volta_uma_vez_com_o_texto_mais_novo(
 
 
 # escrever e clicar vão num passo só: em dois, numa máquina lenta, o rascunho saía antes do clique, e com a sessão vencida era ele que levava a pessoa à entrada
-ESCREVE_E_CONFIRMA = """([motivo, clica]) => { const forma = document.querySelector('[data-completar]'), registro = forma.querySelector('[name=dotacao][value=registro]');
+ESCREVE_E_CONFIRMA = """([motivo, clica]) => { const forma = document.querySelector('[data-completar]'), registro = forma.querySelector('[name=dotacao][value=registro]'), plano = forma.querySelector('[name=plano][value=sim]');
   const mexe = (c) => ['input', 'change'].forEach(q => c.dispatchEvent(new Event(q, { bubbles: true })));
-  registro.checked = true; mexe(registro);
+  registro.checked = plano.checked = true; mexe(registro); mexe(plano);
   Object.entries({ endereco: 'Rua das Compras, 100, Centro', motivo }).forEach(([nome, texto]) => { forma.elements[nome].value = texto; mexe(forma.elements[nome]); });
   if (clica) forma.querySelector('button[value=confirmar]').click(); }"""
 # a cópia que a aba guarda vale 60 segundos. Aqui ela envelhece na hora, e o teste não espera

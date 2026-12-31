@@ -1,96 +1,58 @@
-"""A dotação da compra mora num lugar só, o complemento do pedido, e tudo o que a imprime sai de lá (28/12/2026).
+"""A verba da compra (a dotação) mora num campo só, e todo documento lê dali (28/12/2026, com o campo único de 31/12/2026).
 
-Para que serve: na prova no ar a CCOAF respondeu que não havia dinheiro, a pessoa trocou o código nas partes 4 e 7 da requisição, e a tabela que se assina continuou com a dotação velha. A correção
-gravava só o texto da parte, e a mesma dotação estava em três lugares: no pedido, na ficha dos documentos e no texto escrito à mão.
-Entrada: a parte de um documento, antes e depois da correção da pessoa.
+Para que serve: na prova no ar a CCOAF respondeu que não havia dinheiro, a pessoa trocou o código em duas partes da requisição, e a tabela que se assina continuou com o velho. O programa passou a procurar
+o código em cada texto, e três conferências acharam escritas que escapavam. Por isso ninguém mais troca a verba dentro do texto.
+Entrada: o que está gravado no campo (complemento_do_pedido, assunto dotacao) e a parte de um documento.
 O que acontece:
-1- o código que ela troca numa parte, de qualquer documento e em qualquer escrita, vira a dotação da compra, na forma única (contato/codigo_da_dotacao.py), com o nome da ação e da despesa que
-   estão na lei do orçamento. Sem a unidade, vale a que a lei dá para a ação ou, quando a lei não está no banco, a que a compra já tinha. O que o sistema não lê é recusado;
-2- a requisição inteira passa a dizer a dotação nova: o texto das partes 4 e 7, mesmo o que ela corrigiu à mão, a tabela da Previsão de Recursos, o texto para o SEI e o PDF. O edital e a minuta também;
-3- o termo de referência aprovado com a dotação velha não vai ao edital: ele volta à secretaria, que troca o código, e é aprovado de novo;
-4- a CCOAF diz que há dinheiro para a dotação que estava escrita. Trocada depois disso, a compra volta para a requisição, com o motivo na tela, e a resposta de antes deixa de valer:
-   a secretaria confere e envia, o setor de compras aprova, e a CCOAF responde de novo.
-Saída: a dotação gravada e as partes com ela. Quem usa: contato/documentos_do_processo.py, contato/requisicao_no_banco.py, contato/compra_em_andamento.py e contato/troca_do_dado.py.
-Como se prova: tests/test_dotacao_da_compra.py.
+1- o texto guardado traz uma marca no lugar do código (contato/verba_da_compra.py). `parte_na_tela` põe o código de agora, e a tabela da Previsão de Recursos, na hora de mostrar;
+2- quem escreve um código dentro do texto não grava dois: a parte fica com a marca, e a página leva ao campo, já com o código escrito. O número que parece um pedaço da verba e que o sistema não lê é
+   recusado, com o texto da pessoa ainda na caixa e o caminho do campo na mensagem;
+3- `trocar_verba` grava a lista nova: a pessoa troca, tira e acrescenta. A que está na lei do orçamento leva os nomes que estão nela;
+4- a CCOAF diz que há dinheiro para a verba que estava na compra. Trocada depois disso, a compra volta para a requisição, com o motivo na tela, e a resposta de antes deixa de valer;
+5- o termo de referência aprovado com outra verba não vai ao edital. O texto dele já diz a nova, mas a aprovação foi dada para a de antes: ele volta à secretaria e é aprovado de novo.
+Saída: a verba gravada, e as partes com ela. Quem usa: contato/documentos_do_processo.py, contato/requisicao_no_banco.py, contato/compra_em_andamento.py e contato/troca_do_dado.py.
+Como se prova: tests/test_dotacao_da_compra.py e tests/test_verba_da_compra.py.
 """
 from __future__ import annotations
 
 import difflib
-import re
-from collections.abc import Collection, Mapping, Sequence
-from dataclasses import replace
+from collections.abc import Mapping, Sequence
 from typing import Any
 
-from contato import anexo_do_termo, complemento_do_pedido, db, etapas_da_compra, orcamento_da_prefeitura, previsao_de_recursos, troca_do_dado
-from contato.codigo_da_dotacao import ESCREVA, achar, codigos, iguais, juntos, ler, mesma, numeros, parece, perto
+from contato import acesso_do_piloto, complemento_do_pedido, db, etapas_da_compra, verba_da_compra
+from contato.codigo_da_dotacao import achar, juntos, mesma, numeros, parece, perto
+from contato.complemento_do_pedido import ComplementoInvalido
 
 CHAVE, NOME = "dotacao", "Dotação orçamentária"
-SEM_CONFIRMAR = f"[FALTA: {complemento_do_pedido.CONFIRMAR[CHAVE]}]"
-UMA_SO = "a compra tem uma dotação só. Deixe no texto apenas o código que vale"
-NAO_LIDO = f"há número que o sistema não reconheceu na dotação. {ESCREVA}. O número que não é da dotação vai em outra linha"
+NO_CAMPO = "a verba não se escreve no texto. Ela se troca num campo só, em Trocar a verba, e todos os documentos mudam juntos"
+NAO_PODE = "a verba não pode ser trocada agora por este usuário. Ela muda enquanto a compra está com quem escreve os documentos"
 VOLTOU = ("A dotação {} depois de a CCOAF responder que há dinheiro, e a resposta dela vale só para o que estava escrito. A requisição já diz a dotação nova. "
           "Confira e envie de novo, para a CCOAF responder outra vez.")
 
 
 class DotacaoInvalida(ValueError):
-    """A correção não pode virar a dotação da compra. O texto diz por quê, e nada é gravado."""
-
-
-def _onde(codigo: str) -> re.Pattern[str]:
-    return re.compile(rf"(?<![\d.]){re.escape(codigo)}(?!\d|\.\d)")
-
-
-def _quantas(codigo: str, texto: str) -> int:
-    """Quantas vezes o texto diz esta dotação, em qualquer escrita."""
-    return sum(iguais(c.texto, codigo) for c in achar(texto)) if ler(codigo) else len(_onde(codigo).findall(texto))
-
-
-def _sairam(antes: str, depois: str) -> list[str]:
-    return [c for c in codigos(antes) if not _quantas(c, depois)]
-
-
-def _nomes(valor: Mapping[str, Any]) -> str:
-    """O que vem escrito depois do código: (Atenção básica, material de consumo)."""
-    nomes = [n for n in (valor.get("nome_da_acao"), valor.get("natureza")) if n]
-    return f" ({', '.join(nomes)})" if nomes else ""
+    """A correção mexe num pedaço da verba que o sistema não leu. O texto diz por quê, e nada é gravado."""
 
 
 def historia(v: db.Conexao, processo_id: int) -> list[dict[str, Any]]:
-    """As dotações que a compra já teve, da mais nova para a mais velha. A primeira é a que vale."""
+    """O que o campo já guardou, do mais novo para o mais velho. O primeiro é o que vale."""
     return [g for g in complemento_do_pedido._gravadas(v, processo_id, todas=True) if g["assunto"] == CHAVE]
 
 
-def codigo_de_agora(dela: Sequence[Mapping[str, Any]]) -> str:
-    return str(dela[0]["valor"].get("codigo") or "") if dela else ""
+def de_agora(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:
+    return next(iter(historia(v, processo_id)), None)
 
 
-def _codigo_novo(agora: str, antes: str, depois: str) -> str | None:
-    """O código que a correção pôs no lugar do que valia, ou None quando ela não mexeu na dotação. Quem só tira o aviso de que falta confirmar confirma a mesma."""
-    novos = _sairam(depois, antes)
-    if not novos:
-        return agora if agora and SEM_CONFIRMAR in antes and SEM_CONFIRMAR not in depois and _quantas(agora, depois) else None
-    if len(novos) == 1 and iguais(novos[0], agora):          # o termo que voltou ainda dizia a de antes, e a pessoa escreveu nele a que vale
-        return agora
-    ficou = agora and _quantas(agora, depois) >= max(1, _quantas(agora, antes))
-    if len(novos) > 1 or ficou:
-        raise DotacaoInvalida(UMA_SO)
-    return novos[0] if agora or len(codigos(depois)) == 1 else None
+def para_guardar(a: db.Conexao, processo_id: int, parte: Mapping[str, Any]) -> dict[str, Any]:
+    """A parte que o sistema grava, sem código nenhum. Na compra em que ninguém abriu o campo, o código do texto fica: é dele que a página tira a sugestão."""
+    dela = historia(a, processo_id)
+    return verba_da_compra.parte_para_guardar(parte, [g["valor"] for g in dela]) if dela else dict(parte)
 
 
-def _conferir_o_que_sobra(agora: str, antes: str, depois: str, novo: str | None, nomes: Collection[str] = ()) -> None:
-    """Recusa a correção que mexe num pedaço da dotação que o sistema não leu. Sem isto a página dizia que corrigiu, e o papel saía com duas verbas (conferência de 31/12/2026).
-    `nomes` são os da ação e da despesa que o sistema escreve depois do código, e o número de dentro deles não é da dotação."""
-    for nome in nomes:
-        antes, depois = antes.replace(nome, ""), depois.replace(nome, "")
-    tinha, tem = juntos(antes), juntos(depois)
-    da_compra = {n: q for n, q in (tinha - tem).items() if n in juntos(agora)}          # a compra gravada antes desta regra, com o pedaço que não se lê
-    saiu_um = len(list(achar(depois))) < len(list(achar(antes)))
-    if (tem if novo is not None else tem - tinha or da_compra) or _no_lugar_do_codigo(antes, depois) or perto(depois) - perto(antes) or parece(depois, saiu_um=saiu_um) - parece(antes, saiu_um=saiu_um):
-        raise DotacaoInvalida(NAO_LIDO)
-
+# --- a correção que a pessoa faz no texto -------------------------------------------------------------------------------------------------------------
 
 def _no_lugar_do_codigo(antes: str, depois: str) -> bool:
-    """Se um código saiu de uma linha, nenhum entrou nela, e ficou ali um número que não estava antes: é o código novo numa escrita que o sistema não lê. Quem só apaga a frase não deixa número."""
+    """Se um código saiu de uma linha, nenhum entrou nela, e ficou ali um número que não estava antes: é a verba nova numa escrita que o sistema não lê. Quem só apaga a frase não deixa número."""
     a, b = antes.split("\n"), depois.split("\n")
     for tipo, de, ate, para, fim in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         velho, novo = "\n".join(a[de:ate]), "\n".join(b[para:fim])
@@ -99,133 +61,82 @@ def _no_lugar_do_codigo(antes: str, depois: str) -> bool:
     return False
 
 
-def da_lei(con: db.Conexao, texto: str) -> dict[str, dict[str, Any]]:
-    """{código: a dotação com os nomes que estão na lei do orçamento} de cada código do texto. Lê com a conexão da função, antes da transação da pessoa, que não alcança a lei."""
-    return {c: achada for c in codigos(texto) if (achada := _na_lei(con, c))}
+def do_texto(um: Mapping[str, Any] | None, antes: str, texto: str) -> tuple[str, list[str]]:
+    """(o texto como ele fica guardado, os códigos que a pessoa escreveu nele). `antes` é o texto guardado. Sem código nenhum escrito por ela, a lista vem vazia, e só a marca toma o lugar da verba."""
+    na_tela, marcado = verba_da_compra.mostrar(antes, um), verba_da_compra.marcar(texto, [um["valor"]] if um else [])
+    ja_tinha = [] if um else [c.texto for c in verba_da_compra.os_codigos(antes)]          # a compra antiga, em que o código ainda mora no texto
+    novos = [c.escrito for c in verba_da_compra.os_codigos(marcado) if c.texto not in ja_tinha]
+    # os nomes da ação e da despesa que o sistema escreve depois do código podem ter número, e ele não é da verba
+    nomes = [str(n) for v in verba_da_compra.lista(um["valor"] if um else None) for n in (v.get("nome_da_acao"), v.get("natureza")) if n]
+    a, d = na_tela, texto
+    for nome in nomes:
+        a, d = a.replace(nome, ""), d.replace(nome, "")
+    saiu_um = len(list(achar(d))) < len(list(achar(a)))
+    if not novos and (juntos(d) - juntos(a) or _no_lugar_do_codigo(a, d) or perto(d) - perto(a) or parece(d, saiu_um=saiu_um) - parece(a, saiu_um=saiu_um)):
+        raise DotacaoInvalida(NO_CAMPO)
+    if not novos:
+        return marcado, []
+    ja = verba_da_compra.codigos(um["valor"]) if um else []
+    if len(ja) == 1 and all(mesma(n, ja[0]) for n in novos):          # a mesma verba, só escrita de outro jeito
+        novos = []
+    ficou = verba_da_compra.COMECO in marcado          # quem escreveu a nova ao lado da de antes quer as duas
+    return verba_da_compra.sem_os_codigos(marcado), list(dict.fromkeys([*(ja if ficou and novos else []), *novos]))
 
 
-def _na_lei(con: db.Conexao, codigo: str) -> dict[str, Any] | None:
-    """A do ano mais novo. A fonte é a que a pessoa escreveu ou, sem ela, a da lei. O código sem a unidade recebe a da ação, que na lei é de uma unidade só."""
-    dela = ler(codigo)
-    if dela is None or dela.outro:
+# --- a troca, que é sempre no campo -------------------------------------------------------------------------------------------------------------------
+
+def _dita(valor: Mapping[str, Any] | None) -> str:
+    return "registro de preços" if (valor or {}).get("registro_de_precos") else verba_da_compra.juntas(verba_da_compra.codigos(valor))
+
+
+def _as_mesmas(a: Mapping[str, Any] | None, b: Mapping[str, Any] | None) -> bool:
+    """Se os dois valores dizem as mesmas verbas. A ordem e o jeito de escrever não contam."""
+    return bool((a or {}).get("registro_de_precos")) == bool((b or {}).get("registro_de_precos")) and set(verba_da_compra.codigos(a)) == set(verba_da_compra.codigos(b))
+
+
+def mudou_desde(dela: Sequence[Mapping[str, Any]], quando: str) -> dict[str, Any] | None:
+    """{"antes", "agora", "linha"} quando a verba de agora não é a que valia em `quando`, ou nada. `dela` é a história do campo. A hora vai até o segundo, e a troca do mesmo segundo conta como depois."""
+    if not dela:
         return None
-    completada = None
-    if not dela.unidade:
-        dona = con.execute("SELECT unidade FROM dotacao_do_orcamento WHERE funcional = %s AND acao = %s ORDER BY ano DESC, ordem LIMIT 1", (f"{dela.funcao}.{dela.subfuncao}.{dela.programa}", dela.acao)).fetchone()
-        if dona is None:
-            return None
-        dela = replace(dela, unidade=dona["unidade"])
-        completada = {"codigo": dela.escrito}
-    for l in con.execute("SELECT * FROM dotacao_do_orcamento WHERE unidade = %s ORDER BY ano DESC, ordem", (dela.unidade,)).fetchall():
-        da_linha = ler(orcamento_da_prefeitura.codigo(l))
-        if da_linha.pedacos[:5] == dela.pedacos[:5] and da_linha.natureza[:6] == dela.natureza[:6]:          # a lei vai até o elemento, e a pessoa pode dizer também o subelemento
-            return {"codigo": dela.escrito, "acao": l["acao"], "nome_da_acao": orcamento_da_prefeitura.nome_em_portugues(l["nome_da_acao"]),
-                    "natureza": orcamento_da_prefeitura.NATUREZAS.get(l["natureza"][:6], l["natureza"]), "fonte": dela.fonte or l["fonte"], "unidade": l["nome_da_unidade"], "ano": l["ano"], "compra": None}
-    return completada
+    valia = next((g for g in dela if g["gravado_em"] < quando), dela[-1])
+    return None if _as_mesmas(valia["valor"], dela[0]["valor"]) else {"antes": _dita(valia["valor"]), "agora": _dita(dela[0]["valor"]), "linha": dela[0]}
 
 
-def _com_a_unidade(novo: str, agora: str, na_lei: Mapping[str, Mapping[str, Any]]) -> str:
-    """O código que a pessoa escreveu sem a unidade, com a que a lei dá para a ação ou, sem a lei, com a da dotação que a compra já tem."""
-    lido, de_agora = ler(novo), ler(agora)
-    if lido is None or lido.unidade or lido.outro:
-        return novo
-    return str(na_lei[novo]["codigo"]) if novo in na_lei else replace(lido, unidade=de_agora.unidade if de_agora else "").escrito
-
-
-def da_correcao(a: db.Conexao, usuario_id: int, processo_id: int, tipo: str, antes: str, depois: str, na_lei: Mapping[str, Mapping[str, Any]]) -> dict[str, Any] | None:
-    """Grava a dotação que a pessoa escreveu numa parte. `na_lei` é o que da_lei achou para o texto novo. Volta {"antes", "valor", "velhos", "nomes"}, ou None quando a correção não mexeu nela.
-    No registro de preços a dotação só sai no contrato (decreto 846/2023, artigo 18), e o código escrito no edital ou na minuta não é o da compra."""
-    dela = historia(a, processo_id)
-    agora = codigo_de_agora(dela)
-    if tipo in etapas_da_compra.DOCUMENTOS["edital"] and dela and dela[0]["valor"].get("registro_de_precos"):
+def no_termo_aprovado(v: db.Conexao, compra: Mapping[str, Any], partes: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """O que mudou na verba depois da última aprovação do termo, quando ele fala dela. `partes` são as do termo. É o que segura o edital até o termo ser aprovado de novo."""
+    aprovado = next((x["feito_em"] for x in reversed(compra["andamentos"]) if x["etapa"] == "termo-de-referencia" and x["acao"] == "aprovou"), None)
+    if not aprovado or etapas_da_compra.estado_do_documento(compra, "termo_de_referencia") != "aprovado" or not any(map(verba_da_compra.tem, partes)):
         return None
-    novo = _codigo_novo(agora, antes, depois)
-    _conferir_o_que_sobra(agora, antes, depois, novo, {_nomes(d) for d in (*(g["valor"] for g in dela), *na_lei.values())} - {""})
-    if novo is None:
-        return None
-    pela_lei, novo = na_lei.get(novo), _com_a_unidade(novo, agora, na_lei)
-    secretaria = a.execute("SELECT s.slug FROM processo p JOIN secretaria s ON s.id = p.secretaria_id WHERE p.id = %s", (processo_id,)).fetchone()["slug"]
-    try:
-        novo = complemento_do_pedido._codigo_conferido(novo, secretaria)
-    except complemento_do_pedido.ComplementoInvalido as erro:
-        raise DotacaoInvalida(str(erro)) from None
-    valor = next(({**d, "codigo": novo} for g in dela for d in (g["valor"], *g["opcoes"]) if d.get("codigo") and iguais(d["codigo"], novo)), None) or pela_lei or {"codigo": novo}
-    complemento_do_pedido._gravar_o_conferido(a, usuario_id, processo_id, [(CHAVE, None, dict(valor))])
-    sairam = _sairam(antes, depois)
-    return {"antes": agora or next(iter(sairam), ""), "valor": valor, **_velhas(dela, sairam)}
+    return mudou_desde(historia(v, compra["processo"]["id"]), aprovado)
 
 
-def _velhas(dela: Sequence[Mapping[str, Any]], sairam: Collection[str] = ()) -> dict[str, set[str]]:
-    return {"velhos": {str(g["valor"]["codigo"]) for g in dela if g["valor"].get("codigo")} | set(sairam), "nomes": {_nomes(g["valor"]) for g in dela} - {""}}
+def depois_do_sim(v: db.Conexao, compra: Mapping[str, Any]) -> dict[str, Any] | None:
+    """O que mudou na verba depois de a CCOAF dizer que há dinheiro, enquanto o sim dela ainda vale."""
+    sim = etapas_da_compra.liberacoes(compra).get("orcamento")
+    return mudou_desde(historia(v, compra["processo"]["id"]), sim["feito_em"]) if sim else None
 
 
-def _com_a_de_agora(texto: str, valor: Mapping[str, Any], velhos: Collection[str], nomes: Collection[str]) -> str:
-    """O texto com o código de agora no lugar dos que a compra já teve, em qualquer escrita e com menos ou mais pedaços. A que já é a de agora vai para a
-    forma única, menos quando a pessoa escreveu palavras no meio dela, que ficam. O nome da ação e da despesa, escrito logo depois do código, troca junto."""
-    novo = str(valor.get("codigo") or "")
-    if not novo:
-        return texto
-    por_tamanho = lambda uns: sorted(uns, key=len, reverse=True)  # noqa: E731
-    marcas = [(m.start(), m.end()) for velho in por_tamanho({v for v in velhos if v != novo and (ler(v) is None or ler(v).texto != v)}) for m in _onde(velho).finditer(texto)]          # o que foi gravado com palavras junto
-    for c in achar(texto):
-        e_o_de_agora = mesma(c.texto, novo)
-        if not c.com_nome if iguais(c.texto, novo) else any(iguais(c.texto, v) or (not e_o_de_agora and mesma(c.texto, v)) for v in velhos):
-            marcas.append((c.inicio, c.fim))
-    saida, fim = [], 0
-    for inicio, ate in sorted(marcas, key=lambda x: (x[0], -x[1])):
-        if inicio < fim:
-            continue
-        nome = next((n for n in por_tamanho(nomes) if texto.startswith(n, ate)), "")
-        saida += [texto[fim:inicio], (novo + _nomes(valor)) if nome else novo]
-        fim = ate + len(nome)
-    return "".join([*saida, texto[fim:]])
+def motivo_da_volta(mudou: Mapping[str, Any]) -> str:
+    return VOLTOU.format(f"mudou de {mudou['antes']} para {mudou['agora']}" if mudou["antes"] else f"{mudou['agora']} foi escolhida")
 
 
-def na_parte(parte: Mapping[str, Any], valor: Mapping[str, Any], velhos: Collection[str], nomes: Collection[str]) -> dict[str, Any]:
-    """A parte com a dotação de agora no texto e nos quadros. O resto fica como a pessoa escreveu."""
-    troca = lambda c: _com_a_de_agora(c, valor, velhos, nomes) if isinstance(c, str) else c  # noqa: E731
-    outros = [{**q, "linhas": [[troca(c) for c in linha] for linha in q["linhas"]]} for q in parte["quadros"] if q["titulo"] != previsao_de_recursos.QUADRO_DA_DOTACAO]
-    da_dotacao = previsao_de_recursos.quadro_da_dotacao(valor) if parte["titulo"] == previsao_de_recursos.TITULO else []
-    return {**parte, "texto": troca(parte["texto"] or ""), "quadros": [*da_dotacao, *outros]}
-
-
-def na_parte_dela(a: db.Conexao, parte: Mapping[str, Any], processo_id: int, sairam: Collection[str] = ()) -> dict[str, Any]:
-    """A parte da requisição que a pessoa já corrigiu à mão, com a dotação que vale agora."""
-    dela = historia(a, processo_id)
-    return na_parte(parte, dela[0]["valor"], **_velhas(dela, sairam)) if dela else dict(parte)
-
-
-def nos_outros(a: db.Conexao, usuario_id: int, processo_id: int, compra: Mapping[str, Any], trocada: Mapping[str, Any]) -> None:
-    """Os outros documentos que ainda mudam passam a dizer a mesma dotação. O que já foi enviado ou aprovado fica como está, e o Anexo I do edital segue o termo. A requisição é montada de novo
-    por contato/requisicao_no_banco.py."""
-    for tipo, documento in compra["documentos"].items():
-        if tipo == "requisicao" or etapas_da_compra.estado_do_documento(compra, tipo) in ("enviado", "aprovado"):
-            continue
-        for p in troca_do_dado.partes_de_agora(a, documento["id"]):
-            nova = na_parte(p, trocada["valor"], trocada["velhos"], trocada["nomes"])
-            if p["estado"] == "pronta" and not anexo_do_termo.e_do_anexo(p["chave"]) and (nova["texto"], nova["quadros"]) != (p["texto"] or "", p["quadros"]):
-                troca_do_dado.inserir_parte(a, processo_id, documento["id"], usuario_id, p["por"], nova)
-
-
-def mudou_mesmo(trocada: Mapping[str, Any]) -> bool:
-    """Se a dotação é outra. Só escrever a mesma de outro jeito não derruba a resposta da CCOAF."""
-    return not iguais(trocada["antes"], trocada["valor"]["codigo"])
-
-
-def na_ficha(ficha: Mapping[str, Any], mudou: Sequence[Mapping[str, str]], trocada: Mapping[str, Any], origem: str) -> tuple[dict[str, Any], list[dict[str, str]]]:
-    """A ficha dos documentos passa a dizer a mesma dotação, e o que mudou nela é o que faz a página do edital mostrar o termo que ainda diz a velha."""
-    novo, regras = trocada["valor"]["codigo"], dict(ficha.get("regras") or {})
-    regras[CHAVE] = {**regras.get(CHAVE, {}), "texto": f"{NOME}: {novo}.", "origem": origem}
-    resto = [dict(m) for m in mudou if m["chave"] != CHAVE]
-    return {**ficha, "regras": regras}, resto + ([{"chave": CHAVE, "nome": NOME, "antes": trocada["antes"], "agora": novo}] if mudou_mesmo(trocada) else [])
-
-
-def a_requisicao_diz_outra(a: db.Conexao, processo_id: int, partes: Sequence[Mapping[str, Any]]) -> str:
-    """O código escrito na requisição, quando ele não é mais o da compra: ela precisa ser enviada e liberada de novo. Vazio quando os dois dizem o mesmo."""
-    agora = codigo_de_agora(historia(a, processo_id))
-    escritos = [c for p in partes if p["chave"] in ("dinheiro", "previsao") for c in codigos(p["texto"])]
-    return escritos[0] if agora and escritos and not any(iguais(e, agora) for e in escritos) else ""
-
-
-def motivo_da_volta(de: str, para: str) -> str:
-    return VOLTOU.format(f"mudou de {de} para {para}" if de else f"{para} foi escrita")
+def trocar_verba(con: db.Conexao, usuario_id: int, processo_id: int, *, dotacao: Mapping[str, Any], visto: int | None = None) -> dict[str, Any]:
+    """A verba escolhida na página dela, em qualquer etapa em que a compra está com quem escreve. `voltou` traz o motivo quando a compra foi para a requisição."""
+    from contato import compra_em_andamento  # ele lê o complemento, e o complemento não o lê
+    usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
+    if usuario is None:
+        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+    p, cadastro, voltou = complemento_do_pedido._o_pedido(con, usuario_id, processo_id), compra_em_andamento.do_cadastro(con, usuario_id, processo_id), ""
+    valor = complemento_do_pedido._dotacao_conferida(con, usuario_id, processo_id, dotacao, p["secretaria"])
+    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
+        if not etapas_da_compra.pode_trocar_a_verba({"id": usuario.id, "papel": usuario.papel}, compra):
+            raise ComplementoInvalido(NAO_PODE)
+        complemento_do_pedido._se_outra_confirmou([g for g in complemento_do_pedido._gravadas(a, processo_id) if g["assunto"] == CHAVE], usuario_id, visto)
+        antes = de_agora(a, processo_id)
+        complemento_do_pedido._gravar_o_conferido(a, usuario_id, processo_id, [(CHAVE, None, valor)])
+        mudou = not _as_mesmas(antes["valor"] if antes else None, valor)
+        if mudou and etapas_da_compra.a_ccoaf_ja_respondeu(compra):
+            voltou = motivo_da_volta({"antes": _dita(antes["valor"]) if antes else "", "agora": _dita(valor)})
+            compra_em_andamento.voltar_a_requisicao(a, usuario_id, processo_id, cadastro, voltou)
+    return {"feito": True, "mudou": mudou, "voltou": voltou}

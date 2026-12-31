@@ -1,8 +1,10 @@
-"""A dotação mora num lugar só (contato/dotacao_da_compra.py, 28/12/2026).
+"""A verba da compra num campo só (contato/dotacao_da_compra.py e contato/verba_da_compra.py, 28 e 31/12/2026).
 
-O caso é o da prova no ar: a CCOAF responde que não há dinheiro, a secretaria troca o código da dotação numa parte da requisição, e a tabela que se assina continuava com o velho."""
+O caso é o da prova no ar: a CCOAF responde que não há dinheiro, a secretaria troca o código numa parte da requisição, e a tabela que se assina continuava com o velho. Hoje o texto guardado traz só uma
+marca, a verba se troca no campo dela, e estes testes leem o PDF de todos os documentos depois de cada troca."""
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import json
 import re
@@ -11,8 +13,8 @@ import pypdfium2 as pdfium
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import codigo_da_dotacao, complemento_do_pedido, db, documento_em_pdf, dotacao_da_compra, etapas_da_compra, orcamento_da_prefeitura, previsao_de_recursos, processo_da_compra
-from tests.test_compra_em_andamento import abrir, andar, banco, certo, chamar, piloto, quem  # noqa: F401
+from contato import codigo_da_dotacao, complemento_do_pedido, db, dotacao_da_compra, etapas_da_compra, orcamento_da_prefeitura, processo_da_compra, verba_da_compra
+from tests.test_compra_em_andamento import abrir, andar, banco, certo, chamar, escolher, escrever, piloto, quem  # noqa: F401
 from tests.test_requisicao_e_liberacoes import ate_a_requisicao, com_precos, documento, escrever_o_edital, liberar  # noqa: F401
 from tests.test_tela_da_compra import site  # noqa: F401
 
@@ -67,7 +69,7 @@ COM_NOME = {
     "a planilha com a coluna dos nomes": ("1131\tFundo Municipal de Saúde\t10.301.0016\t{}\tAtenção básica\t33903000\t01500000", COM_FONTE),
 }
 TODAS = {**FORMAS, **COM_NOME}
-# o que sobra quando alguém escreve um número que não é de nenhum pedaço, ou só um pedaço do código: é recusado, e a página diz como escrever
+# o número que parece um pedaço da verba e que o sistema não lê: a correção do texto é recusada, e a página mostra o caminho do campo
 NAO_LIDAS = {
     "a ficha": "1131.10.301.0016.2111.33903000 ficha 245",
     "o código reduzido": "1131.10.301.0016.2111.33903000.01500000 código reduzido 1023",
@@ -76,31 +78,42 @@ NAO_LIDAS = {
     "só a ação": "ação 2111 da unidade 1131",
     "o programa sem os zeros e sem a unidade": "10.301.16.2111",
 }
-# o que vem logo depois do código. A palavra do prazo ou o % apagava o código inteiro antes da leitura, e o papel saía com duas verbas (quarta conferência de 31/12/2026)
-DEPOIS = ["ano corrente", "mês de março", "Mês de referência: março", "dia útil", "dias", "Dias de entrega: segunda a sexta", "horas de atendimento", "Horas de entrega: manhã", "%", "% do total", "por cento",
-          "ano 2027", "exercício de 2027", "12 meses", "12 (doze) meses", "24\nmeses", "30 dias", "1 ano", "1.000 horas", "2000 horas", "10% do total", "5 de março", "15/03/2027", "R$ 10.000,00"]
-SEPARA = [" ", ", ", ". ", "; ", " - ", " (", "\n", ".\n", "\n\n"]
-NO_PAPEL = [", ano corrente", " mês de março", "\nMês de referência: março", "\n\nDias de entrega: segunda a sexta", " horas", " %"]
 SEM_DINHEIRO = {"motivo": "A dotação não tem saldo.", "numero": "12/2026"}
 
 
+FONTE = ".01600000"          # a da lei de teste, que o código escolhido no campo leva junto
+DE_SERVICO = "1131.10.301.0016.2110.33903900"
+
+
 def confirma(a, usuario, compra, dotacao, por_que="Escrito por quem fez o pedido."):
-    """A dotação e o dia da compra que a pessoa confirmou no Complete o pedido. Sem o dia, a requisição não sai em PDF."""
-    complemento_do_pedido._gravar(a, usuario, compra, "motivo", None, {"motivo": "A unidade nova precisa.", "data": "2027-03-15", "prioridade": "alta", "vinculo": ""}, [], "Escrito por quem fez o pedido.", confirmado=True)
-    complemento_do_pedido._gravar(a, usuario, compra, "dotacao", None, dotacao, [], por_que, confirmado=True)
+    """O que a pessoa confirmou no Complete o pedido. Sem o dia e o plano, o papel não sai em PDF."""
+    for assunto, valor in (("motivo", {"motivo": "A unidade nova precisa.", "data": "2027-03-15", "prioridade": "alta", "vinculo": ""}), ("plano", {"no_plano": True}),
+                           ("entrega", {"endereco": "Rua A, 10", "partes": 1, "cada_dias": None, "prazo_dias": 15, "prazo_uteis": True}), ("dotacao", dotacao)):
+        complemento_do_pedido._gravar(a, usuario, compra, assunto, None, valor, [], por_que, confirmado=True)
 
 
 @pytest.fixture
-def compra(com_precos, banco, quem):  # noqa: F811
-    """A requisição pronta, com a dotação que a pessoa confirmou no Complete o pedido. A lei do orçamento diz o nome da nova."""
-    nova = abrir(quem["saude"])
+def lei(banco, quem):  # noqa: F811
+    """Uma lei do orçamento com quatro verbas da Saúde e uma da Educação, e o cadastro de quem assina."""
     with db.escrever(banco):
-        for acao, nome in (("2110", "Atenção básica"), ("2111", "Consultas Especializadas")):
-            banco.execute("INSERT INTO dotacao_do_orcamento VALUES (2026, %s, '1131', 'Fundo Municipal de Saúde', '10.301.0016', %s, %s, '33903000', '01600000', 1000)", (int(acao), acao, nome))
-    na_lei = dotacao_da_compra.da_lei(banco, VELHA)
+        for n, (unidade, funcional, acao, nome, natureza) in enumerate((("1131", "10.301.0016", "2110", "Atenção básica", "33903000"), ("1131", "10.301.0016", "2111", "Consultas Especializadas", "33903000"),
+                                                                        ("1131", "10.301.0016", "2110", "Atenção básica", "33903900"), ("1131", "10.302.0017", "2151", "Urgência do SAMU 192", "33903000"),
+                                                                        ("1121", "12.361.0014", "2092", "Merenda", "33903000")), 1):
+            banco.execute("INSERT INTO dotacao_do_orcamento VALUES (2026, %s, %s, 'Fundo Municipal de Saúde', %s, %s, %s, %s, '01600000', 1000)", (n, unidade, funcional, acao, nome, natureza))
+        banco.execute("UPDATE usuario SET cargo = 'Assistente', matricula = '123'")
+
+
+def aberta(banco, quem, dotacao):  # noqa: F811
+    nova = abrir(quem["saude"])
     with acesso.acao_do_usuario(banco, quem["saude"]) as a:
-        confirma(a, quem["saude"], nova, na_lei[VELHA], "A ação da lei do orçamento fala do mesmo assunto do pedido.")
-    return ate_a_requisicao(quem, termo=f"A despesa corre pela dotação {VELHA}. A vigência é de 12 meses.", compra=nova)
+        confirma(a, quem["saude"], nova, dotacao)
+    return nova
+
+
+@pytest.fixture
+def compra(com_precos, lei, banco, quem):  # noqa: F811
+    """A requisição pronta, com a verba que a pessoa confirmou no Complete o pedido."""
+    return ate_a_requisicao(quem, termo=f"A despesa corre pela dotação {VELHA}. A vigência é de 12 meses.", compra=aberta(banco, quem, {"codigo": VELHA + FONTE}))
 
 
 def envia_e_aprova(quem, compra, etapa="requisicao"):  # noqa: F811
@@ -108,12 +121,21 @@ def envia_e_aprova(quem, compra, etapa="requisicao"):  # noqa: F811
     assert andar(quem["central"], compra, etapa, "aprovou", "compras")["feito"] is True
 
 
-def corrige(usuario, compra, chave, de, para, tipo="requisicao"):  # noqa: F811
+def troca(usuario, compra, *codigos, **mais):  # noqa: F811
+    return certo("complemento.trocar_verba", usuario_id=usuario, processo_id=compra, dotacao=mais or {"codigos": [c if c.count(".") > 5 else c + FONTE for c in codigos]})
+
+
+def corrige(usuario, compra, chave, faz, tipo="requisicao"):  # noqa: F811
     p = documento(usuario, compra, tipo)[1][chave]
-    assert de in p["texto"]
-    volta = certo("documento.corrigir_parte", usuario_id=usuario, processo_id=compra, tipo=tipo, ordem=p["ordem"], texto=p["texto"].replace(de, para), sobre=p["id"])
-    assert "recusado" not in volta and volta["gravada"] is True, volta
-    return volta
+    return certo("documento.corrigir_parte", usuario_id=usuario, processo_id=compra, tipo=tipo, ordem=p["ordem"], texto=faz(p["texto"]), sobre=p["id"])
+
+
+def lida(quem, compra):  # noqa: F811
+    return certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
+
+
+def as_verbas(quem, compra):  # noqa: F811
+    return [v["codigo"] for v in lida(quem, compra)["pedido"]["dotacao"]["verbas"]]
 
 
 def texto_do_pdf(dados: bytes) -> str:
@@ -121,200 +143,304 @@ def texto_do_pdf(dados: bytes) -> str:
     return " ".join(" ".join(p.get_textpage().get_text_range() for p in pdfium.PdfDocument(dados)).split())
 
 
-def no_papel(usuario, compra, tipo="requisicao"):  # noqa: F811
-    lido = {**documento(usuario, compra, tipo)[0], "compra": certo("compra.ler", usuario_id=usuario, processo_id=compra)}
-    return texto_do_pdf(documento_em_pdf.pdf(lido, tipo))
+def os_papeis(site, compra) -> dict[str, str]:  # noqa: F811
+    """O texto de cada PDF que já sai desta compra, baixado pela página, como a pessoa baixa."""
+    saem = {}
+    for tipo in ("pedido", "estudo_tecnico", "mapa_de_precos", "termo_de_referencia", "requisicao", "edital", "minuta_do_contrato"):
+        r = site.abre("central", "/documento/baixar", f"processo={compra}&tipo={tipo}")
+        if r["statusCode"] == 200:
+            saem[tipo] = texto_do_pdf(base64.b64decode(r["body"]))
+    return saem
 
 
-@pytest.mark.parametrize("chave,a_outra", [("dinheiro", "previsao"), ("previsao", "dinheiro")])
-def test_a_dotacao_trocada_numa_parte_muda_a_requisicao_inteira_a_tabela_e_o_papel(quem, compra, chave, a_outra):  # noqa: F811
-    envia_e_aprova(quem, compra)
-    assert liberar(quem, compra, "orcamento", "nao_ha_dinheiro", **SEM_DINHEIRO)["feito"] is True
-    corrige(quem["saude"], compra, chave, VELHA, NOVA)
-    partes = documento(quem["saude"], compra)[1]
-    for c in (chave, a_outra):
-        assert NOVA in partes[c]["texto"] and VELHA not in partes[c]["texto"] and "Atenção básica" not in partes[c]["texto"], c
-    assert "(Consultas Especializadas" in partes["dinheiro"]["texto"]
-    tabela = next(q for q in partes["previsao"]["quadros"] if q["titulo"] == "Dotação orçamentária")
-    assert tabela["linhas"][0][:2] == ["Fundo Municipal de Saúde", "2111 Consultas Especializadas"] and tabela["linhas"][0][3] == "01600000"
-    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["pedido"]["dotacao"]["codigo"] == NOVA
-    papel = no_papel(quem["saude"], compra)
-    assert NOVA in papel and VELHA not in papel and "2110" not in papel
-    # a aprovação e a resposta de antes não valem para a dotação nova
-    agora = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
-    assert etapas_da_compra.liberacoes(agora) == {} and etapas_da_compra.situar(agora)["momento"] == "corrigir"
-    assert not chamar("compra.andar", usuario_id=quem["central"], processo_id=compra, etapa="requisicao", acao="aprovou", por="orcamento",
-                      liberacao={"resposta": "ha_dinheiro", "dia": agora["processo"]["criado_em"][:10], "numero": "13/2026"}).get("feito")
+def guardado(banco, compra) -> str:  # noqa: F811
+    """Tudo o que o banco guarda como parte de agora dos documentos, no texto e nos quadros."""
+    return "\n".join((l["texto"] or "") + json.dumps(l["quadros"], ensure_ascii=False) for l in banco.execute(
+        "SELECT DISTINCT ON (documento_id, ordem) texto, quadros FROM parte_do_documento WHERE processo_id = %s ORDER BY documento_id, ordem, id DESC", (compra,)).fetchall())
+
+
+def confere_os_papeis(site, quem, compra, valem, faltam=()):  # noqa: F811
+    """Em todo papel que fala da verba estão as de agora, e nenhuma outra em lugar nenhum."""
+    papeis, agora = os_papeis(site, compra), as_verbas(quem, compra)
+    assert [c.removesuffix(FONTE) for c in agora] == list(valem)
+    for tipo, texto in papeis.items():
+        ditos = {c.removesuffix(FONTE) for c in codigo_da_dotacao.codigos(texto) if c.count(".") >= 5}
+        assert ditos == (set() if tipo in ("mapa_de_precos", "estudo_tecnico") else set(valem)), (tipo, ditos)
+    assert not set(faltam) - set(papeis), papeis.keys()
+    if "requisicao" in papeis:
+        for acao in {v.split(".")[4] for v in valem}:
+            assert re.search(rf"{acao} [A-Z]", papeis["requisicao"]), "a tabela que se assina também diz a verba"
+    return papeis
+
+
+def no_edital(quem, compra, corpo=f"A despesa corre pela dotação {VELHA}."):  # noqa: F811
+    """A CCOAF disse que há dinheiro, e o edital e a minuta estão escritos."""
     envia_e_aprova(quem, compra)
     assert liberar(quem, compra, "orcamento", "ha_dinheiro", numero="14/2026")["feito"] is True
+    escrever_o_edital(quem, compra, corpo=corpo)
 
 
-def test_a_parte_que_ela_ja_tinha_corrigido_fica_como_ela_escreveu_e_recebe_a_dotacao_nova(quem, compra):  # noqa: F811
-    corrige(quem["saude"], compra, "previsao", "Declaro, nos termos", "Observação da secretaria.\n\nDeclaro, nos termos")
-    corrige(quem["saude"], compra, "dinheiro", VELHA, NOVA)
-    dela = documento(quem["saude"], compra)[1]["previsao"]
-    assert dela["por"] == "pessoa" and "Observação da secretaria." in dela["texto"] and NOVA in dela["texto"] and VELHA not in dela["texto"]
-    assert dela["quadros"][0]["linhas"][0][1].startswith("2111")
+# ---- o caminho inteiro
 
+def test_em_toda_etapa_a_verba_trocada_tirada_e_acrescentada_muda_em_todos_os_papeis(com_precos, lei, banco, quem, site):  # noqa: F811
+    """Do pedido ao edital, a pessoa troca, acrescenta e tira. Depois de cada clique, o texto de todos os PDFs é lido, e nenhum código que saiu continua em papel nenhum."""
+    compra = aberta(banco, quem, {"codigo": VELHA + FONTE})
+    a_mais = "1131.10.302.0017.2151.33903000"
+    escolhas = [[NOVA], [VELHA, NOVA], [NOVA, a_mais, DE_SERVICO], [DE_SERVICO]]          # troca, acrescenta, tira uma e põe duas, tira duas
 
-@pytest.mark.parametrize("de,para,diz", [(VELHA, OUTRA_CASA, "outra secretaria"), (VELHA, f"{VELHA} e {NOVA}", "uma dotação só")])
-def test_a_dotacao_que_nao_serve_e_recusada_e_nada_muda(quem, compra, de, para, diz):  # noqa: F811
-    p = documento(quem["saude"], compra)[1]["dinheiro"]
-    volta = chamar("documento.corrigir_parte", usuario_id=quem["saude"], processo_id=compra, tipo="requisicao", ordem=p["ordem"], texto=p["texto"].replace(de, para), sobre=p["id"])
-    assert diz in volta["resultado"]["recusado"] and documento(quem["saude"], compra)[1]["dinheiro"]["id"] == p["id"]
-    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["pedido"]["dotacao"]["codigo"] == VELHA
-
-
-def test_o_termo_aprovado_com_a_dotacao_velha_volta_antes_do_edital(quem, compra):  # noqa: F811
-    """O termo assinado com a verba antiga vai para o Anexo I como está. Ele não segue para a nova, e ninguém responde por ele que está certo assim."""
-    corrige(quem["saude"], compra, "dinheiro", VELHA, NOVA)
-    lida = documento(quem["saude"], compra)[0]["documento"]
-    assert [(d["chave"], d["aqui"], d["agora"]) for d in lida["o_termo_diz"]] == [("dotacao", VELHA, NOVA)]
-    envia_e_aprova(quem, compra)
-    liberar(quem, compra, "orcamento", "ha_dinheiro", numero="14/2026")
-    escrever_o_edital(quem, compra)
-    do_edital = documento(quem["central"], compra, "edital")[0]["documento"]
-    assert "dotação" in chamar("compra.andar", usuario_id=quem["central"], processo_id=compra, etapa="edital", acao="enviou", por="compras")["resultado"]["recusado"]
-    assert "Devolva o termo" in chamar("documento.trocar_dado", usuario_id=quem["central"], processo_id=compra, tipo="edital", visto=do_edital["o_termo_visto"], escolhidas=[])["resultado"]["recusado"]
-    assert certo("documento.devolver_o_termo", usuario_id=quem["central"], processo_id=compra)["feito"] is True
-    chave = next(iter(documento(quem["saude"], compra, "termo_de_referencia")[1]))
-    corrige(quem["saude"], compra, chave, VELHA, NOVA, "termo_de_referencia")
+    def mexe(quem_troca, *papeis):
+        for valem in escolhas:
+            assert troca(quem[quem_troca], compra, *valem)["voltou"] == ""
+            confere_os_papeis(site, quem, compra, valem, papeis)
+        troca(quem[quem_troca], compra, VELHA)
+    mexe("saude", "pedido")
+    escolher(quem["saude"], compra)
+    escrever(quem["saude"], compra, "estudo_tecnico", "O estoque de cadeiras acabou.")
+    mexe("saude", "pedido", "estudo_tecnico")
+    envia_e_aprova(quem, compra, "estudo-tecnico")
+    certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)
+    mexe("saude", "pedido", "mapa_de_precos")
+    envia_e_aprova(quem, compra, "pesquisa-de-precos")
+    escrever(quem["saude"], compra, "termo_de_referencia", f"A despesa corre pela dotação {VELHA}{FONTE} (Atenção básica, material de consumo). A vigência é de 12 meses.")
+    mexe("saude", "termo_de_referencia")
     envia_e_aprova(quem, compra, "termo-de-referencia")
-    # a CCOAF já respondeu para a dotação nova, e a compra volta direto ao edital
-    assert etapas_da_compra.situar(certo("compra.ler", usuario_id=quem["saude"], processo_id=compra))["etapa"] == "edital"
-
-
-def no_edital(quem, compra):  # noqa: F811
-    """A CCOAF disse que há dinheiro, e o edital e a minuta estão escritos com a dotação que ela confirmou."""
+    mexe("saude", "termo_de_referencia", "requisicao")
     envia_e_aprova(quem, compra)
-    assert liberar(quem, compra, "orcamento", "ha_dinheiro", numero="14/2026")["feito"] is True
-    escrever_o_edital(quem, compra, corpo=f"A despesa corre pela dotação {VELHA}.")
+    liberar(quem, compra, "orcamento", "nao_ha_dinheiro", **SEM_DINHEIRO)
+    mexe("saude", "requisicao")
+    no_edital(quem, compra)
+    confere_os_papeis(site, quem, compra, [VELHA], ["requisicao", "edital", "minuta_do_contrato"])
+    volta = troca(quem["central"], compra, NOVA, a_mais)
+    assert NOVA in volta["voltou"] and a_mais in volta["voltou"]
+    confere_os_papeis(site, quem, compra, [NOVA, a_mais], ["requisicao", "edital", "minuta_do_contrato", "termo_de_referencia"])
+    mexe("saude", "requisicao", "edital", "minuta_do_contrato")
+    assert not [c for c in codigo_da_dotacao.achar(guardado(banco, compra)) if c.acao], "nenhum texto guardado traz código"
 
 
 def confere_a_volta(quem, compra):  # noqa: F811
-    """A compra está na requisição, com o motivo na tela, a resposta de antes não vale, e todo papel que ainda muda diz a dotação nova."""
-    agora = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
+    """A compra está na requisição, com o motivo na tela, e a resposta de antes não vale."""
+    agora = lida(quem, compra)
     ponto = etapas_da_compra.situar(agora)
     assert (ponto["etapa"], ponto["momento"], ponto["vez"]) == ("requisicao", "corrigir", "secretaria") and etapas_da_compra.liberacoes(agora) == {}
     assert VELHA in ponto["motivo"] and NOVA in ponto["motivo"] and "CCOAF" in ponto["motivo"]
-    papel = no_papel(quem["saude"], compra)
-    assert NOVA in papel and VELHA not in papel and "2110" not in papel
-    for tipo, chave in (("edital", "disputa"), ("minuta_do_contrato", "clausulas")):
-        assert NOVA in documento(quem["central"], compra, tipo)[1][chave]["texto"], tipo
-        assert VELHA not in no_papel(quem["central"], compra, tipo), tipo
 
 
-def test_a_dotacao_trocada_depois_do_sim_da_ccoaf_volta_a_requisicao_com_o_motivo(quem, compra):  # noqa: F811
+def test_a_verba_trocada_depois_do_sim_volta_a_requisicao_e_o_termo_e_aprovado_de_novo_sem_escrever_nada(quem, compra, site):  # noqa: F811
     no_edital(quem, compra)
-    volta = corrige(quem["central"], compra, "clausulas", VELHA, NOVA, "minuta_do_contrato")
-    assert volta["gravada"] is True and NOVA in volta["voltou"]
+    assert NOVA in troca(quem["central"], compra, NOVA)["voltou"]
     confere_a_volta(quem, compra)
     # ninguém registra a resposta da CCOAF antes de a requisição nova ser enviada e aprovada, e o edital só anda depois dela
     assert liberar(quem, compra, "orcamento", "ha_dinheiro", numero="15/2026")["feito"] is False
     assert andar(quem["central"], compra, "edital", "enviou", "compras")["feito"] is False
-    # o termo aprovado diz a velha, e volta à secretaria a partir da requisição
-    assert [d["agora"] for d in documento(quem["saude"], compra)[0]["documento"]["o_termo_diz"]] == [NOVA]
+    verba = documento(quem["saude"], compra)[0]["documento"]["a_verba_do_termo"]
+    assert (verba["antes"], verba["agora"]) == (VELHA + FONTE, NOVA + FONTE)
+    pagina = site.pagina("saude", "/documento", f"processo={compra}&tipo=requisicao")
+    assert "O termo de referência precisa ser aprovado de novo." in pagina and "sem escrever nada" in pagina and "Está certo assim" not in pagina
     assert certo("documento.devolver_o_termo", usuario_id=quem["saude"], processo_id=compra)["feito"] is True
-    corrige(quem["saude"], compra, next(iter(documento(quem["saude"], compra, "termo_de_referencia")[1])), VELHA, NOVA, "termo_de_referencia")
+    assert "O texto já diz a nova" in etapas_da_compra.situar(lida(quem, compra))["motivo"]
     envia_e_aprova(quem, compra, "termo-de-referencia")
     envia_e_aprova(quem, compra)
     assert liberar(quem, compra, "orcamento", "ha_dinheiro", numero="15/2026")["feito"] is True
-    agora = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
+    agora = lida(quem, compra)
     assert etapas_da_compra.situar(agora)["etapa"] == "edital" and etapas_da_compra.liberacoes(agora)["orcamento"]["numero"] == "15/2026"
-    assert "diz de outro jeito" not in str(chamar("compra.andar", usuario_id=quem["central"], processo_id=compra, etapa="edital", acao="enviou", por="compras"))
+    confere_os_papeis(site, quem, compra, [NOVA])
 
 
-def test_sem_o_codigo_no_termo_a_compra_tambem_volta_a_requisicao(com_precos, banco, quem):  # noqa: F811
-    nova = abrir(quem["saude"])
-    with acesso.acao_do_usuario(banco, quem["saude"]) as a:
-        confirma(a, quem["saude"], nova, {"codigo": VELHA})
-    ate_a_requisicao(quem, termo="A vigência é de 12 meses.", compra=nova)
-    corrige(quem["saude"], nova, "previsao", "Declaro, nos termos", "Observação da secretaria.\n\nDeclaro, nos termos")      # a parte escrita pela secretaria muda também quando quem troca é outra pessoa
-    no_edital(quem, nova)
-    corrige(quem["central"], nova, "disputa", VELHA, NOVA, "edital")
-    confere_a_volta(quem, nova)
-    assert "Observação da secretaria." in documento(quem["saude"], nova)[1]["previsao"]["texto"]
-    envia_e_aprova(quem, nova)
-    assert liberar(quem, nova, "orcamento", "ha_dinheiro", numero="15/2026")["feito"] is True
+def test_o_termo_aprovado_com_outra_verba_segura_o_edital_ate_ser_aprovado_de_novo(quem, compra, monkeypatch):  # noqa: F811
+    depois = (dt.datetime.fromisoformat(db.agora_iso()) + dt.timedelta(minutes=5)).isoformat()
+    monkeypatch.setattr(db, "agora_iso", lambda: depois)
+    troca(quem["saude"], compra, NOVA)
+    na_resposta = (dt.datetime.fromisoformat(depois) + dt.timedelta(minutes=2)).isoformat()
+    monkeypatch.setattr(db, "agora_iso", lambda: na_resposta)
+    no_edital(quem, compra)
+    assert "outra dotação" in chamar("compra.andar", usuario_id=quem["central"], processo_id=compra, etapa="edital", acao="enviou", por="compras")["resultado"]["recusado"]
+    assert "Devolva o termo" in chamar("documento.trocar_dado", usuario_id=quem["central"], processo_id=compra, tipo="requisicao", visto="", escolhidas=[])["resultado"]["recusado"]
+    assert certo("documento.devolver_o_termo", usuario_id=quem["central"], processo_id=compra)["feito"] is True
+    mais_tarde = (dt.datetime.fromisoformat(depois) + dt.timedelta(minutes=5)).isoformat()
+    monkeypatch.setattr(db, "agora_iso", lambda: mais_tarde)
+    envia_e_aprova(quem, compra, "termo-de-referencia")
+    # a CCOAF já respondeu para a verba nova, e a compra volta direto ao edital
+    assert etapas_da_compra.situar(lida(quem, compra))["etapa"] == "edital"
+    assert andar(quem["central"], compra, "edital", "enviou", "compras")["feito"] is True
 
 
-def test_a_dotacao_trocada_no_termo_que_voltou_do_edital_tambem_derruba_o_sim(banco, quem, compra):  # noqa: F811
-    """O termo voltou do edital por outro motivo, e a secretaria trocou também a dotação. Aprovado, a compra para na requisição, com o motivo."""
+def test_a_verba_trocada_no_termo_que_voltou_do_edital_tambem_derruba_o_sim(banco, quem, compra):  # noqa: F811
+    """O termo voltou do edital por outro motivo, e a secretaria trocou também a verba. Aprovado, a compra para na requisição, com o motivo."""
     no_edital(quem, compra)
     with acesso.acao_do_usuario(banco, quem["central"]) as a:
         processo_da_compra._mover_em(a, quem["central"], compra, "devolucao", "termo-de-referencia", "O prazo mudou.")
-    assert corrige(quem["saude"], compra, next(iter(documento(quem["saude"], compra, "termo_de_referencia")[1])), VELHA, NOVA, "termo_de_referencia")["voltou"] == ""
+    assert troca(quem["saude"], compra, NOVA)["voltou"] == ""
     envia_e_aprova(quem, compra, "termo-de-referencia")
     confere_a_volta(quem, compra)
 
 
-def test_a_mesma_dotacao_e_o_registro_de_precos_nao_levam_a_compra_de_volta(com_precos, banco, quem):  # noqa: F811
-    """No registro de preços a dotação só sai no contrato. O código escrito na minuta não é o da compra."""
+def test_a_mesma_verba_nao_derruba_o_sim_e_so_troca_quem_esta_com_a_compra(quem, compra):  # noqa: F811
+    assert chamar("complemento.trocar_verba", usuario_id=quem["central"], processo_id=compra, dotacao={"codigos": [NOVA]})["resultado"]["recusado"] == dotacao_da_compra.NAO_PODE
+    no_edital(quem, compra)
+    assert troca(quem["central"], compra, VELHA) == {"feito": True, "mudou": False, "voltou": ""}
+    assert "orcamento" in etapas_da_compra.liberacoes(lida(quem, compra))
+    assert chamar("complemento.trocar_verba", usuario_id=quem["saude"], processo_id=compra, dotacao={"codigos": [NOVA]})["resultado"]["recusado"] == dotacao_da_compra.NAO_PODE
+
+
+def test_o_registro_de_precos_entra_e_sai_do_campo_e_todos_os_papeis_acompanham(quem, compra, site):  # noqa: F811
+    troca(quem["saude"], compra, registro_de_precos=True)
+    papel = confere_os_papeis(site, quem, compra, [])["requisicao"]
+    assert papel.count("a ser indicada na formalização de cada contrato") == 1 and "será indicada na formalização de cada contrato" in papel
+    troca(quem["saude"], compra, NOVA, DE_SERVICO)
+    papel = confere_os_papeis(site, quem, compra, [NOVA, DE_SERVICO])["requisicao"]
+    assert "As dotações indicadas para a despesa são" in papel and "formalização de cada contrato" not in papel
+
+
+@pytest.mark.parametrize("dotacao,diz", [({"codigos": []}, "escolha a verba"), ({"codigos": [OUTRA_CASA]}, "outra secretaria"), ({"codigos": ["1131.10.301.0016.2110"]}, "pela metade"), ({"codigos": ["2069"]}, "número da unidade"),
+                                         ({"codigos": [f"1131.10.301.0016.{n}.33903000" for n in range(3000, 3013)]}, "até 12 verbas")])
+def test_a_verba_que_nao_serve_e_recusada_e_nada_muda(quem, compra, dotacao, diz):  # noqa: F811
+    assert diz in chamar("complemento.trocar_verba", usuario_id=quem["saude"], processo_id=compra, dotacao=dotacao)["resultado"]["recusado"]
+    assert as_verbas(quem, compra) == [VELHA + FONTE]
+
+
+def test_a_verba_que_nao_esta_na_lei_ainda_vale_e_a_da_lei_ganha_os_nomes(quem, compra):  # noqa: F811
+    """O crédito aberto depois da lei não está na lista, e ele não pode parar a compra."""
+    troca(quem["saude"], compra, "1131.10.301.0016.2999.33903000.01500000", NOVA)
+    fora, da_lei = lida(quem, compra)["pedido"]["dotacao"]["verbas"]
+    assert (fora["codigo"], fora["nome_da_acao"]) == ("1131.10.301.0016.2999.33903000.01500000", None) and da_lei["nome_da_acao"] == "Consultas Especializadas"
+    [tabela] = [q["linhas"] for q in documento(quem["saude"], compra)[1]["previsao"]["quadros"] if q["titulo"] == "Dotação orçamentária"]
+    assert tabela == [["1131", "2999", "33903000", "01500000"], ["Fundo Municipal de Saúde", "2111 Consultas Especializadas", "material de consumo", "01600000"]]
+
+
+# ---- quem escreve o código no texto
+
+@pytest.mark.parametrize("nome,chave", [(n, ("previsao", "dinheiro")[i % 2]) for i, n in enumerate(TODAS)])
+def test_o_codigo_escrito_no_texto_leva_ao_campo_e_nenhum_papel_fica_com_dois(quem, compra, nome, chave):  # noqa: F811
+    escrita, forma = (x.format(2111) for x in TODAS[nome])
+    volta = corrige(quem["saude"], compra, chave, lambda t: t.replace(VELHA + FONTE, escrita))
+    assert volta["gravada"] is True and [v.removeprefix("1131.") for v in volta["verba"]] == [forma.removeprefix("1131.")]
+    texto = documento(quem["saude"], compra)[1][chave]["texto"]
+    assert VELHA + FONTE in texto and "2111" not in texto, "até ela guardar a verba no campo, todos os documentos continuam iguais"
+
+
+def test_quem_escreve_a_nova_ao_lado_da_velha_leva_as_duas_ao_campo_e_a_mesma_so_fica(quem, compra):  # noqa: F811
+    assert corrige(quem["saude"], compra, "dinheiro", lambda t: t.replace(VELHA + FONTE, f"{VELHA}{FONTE} e {NOVA}{FONTE}"))["verba"] == [VELHA + FONTE, NOVA + FONTE]
+    assert corrige(quem["saude"], compra, "dinheiro", lambda t: t.replace(VELHA + FONTE, "1131 10 301 0016 2110 33903000"))["verba"] == []
+    volta = corrige(quem["saude"], compra, "dinheiro", lambda t: t + "\n\nObservação da secretaria.")
+    assert volta["verba"] == [] and "Observação da secretaria." in documento(quem["saude"], compra)[1]["dinheiro"]["texto"]
+    troca(quem["saude"], compra, NOVA)          # a parte que ela corrigiu fica como ela escreveu, com a verba nova
+    dela = documento(quem["saude"], compra)[1]["dinheiro"]
+    assert dela["por"] == "pessoa" and "Observação da secretaria." in dela["texto"] and NOVA in dela["texto"] and VELHA not in dela["texto"]
+
+
+@pytest.mark.parametrize("nome,chave", [(n, ("previsao", "dinheiro")[i % 2]) for i, n in enumerate(NAO_LIDAS)])
+def test_o_numero_que_parece_verba_e_ninguem_le_e_recusado_com_o_caminho_do_campo(quem, compra, nome, chave):  # noqa: F811
+    p = documento(quem["saude"], compra)[1][chave]
+    volta = corrige(quem["saude"], compra, chave, lambda t: t.replace(VELHA + FONTE, NAO_LIDAS[nome]))
+    if volta.get("verba"):          # sobrou um código inteiro no que ela escreveu, e ele vai ao campo
+        assert "2110" in documento(quem["saude"], compra)[1][chave]["texto"] and "2111" not in documento(quem["saude"], compra)[1][chave]["texto"]
+        return
+    assert volta["recusado"] == dotacao_da_compra.NO_CAMPO and volta["na_verba"] and documento(quem["saude"], compra)[1][chave]["id"] == p["id"]
+
+
+UM = {"valor": {"codigo": VELHA}, "confirmado": True}
+
+
+@pytest.mark.parametrize("depois", [
+    "A despesa corre pela dotação {}, do exercício financeiro de 2027, no valor de R$ 10.000,00, por 12 (doze) meses.", "A dotação é a {}, conforme o art. 18 da Lei 14.133/2021 e o processo 1131.123456/2026-10.",
+    "A despesa corre pela dotação {}. Medidas: 1200 10 150 mm.", "A despesa corre pela dotação {}. Protocolo 1131.10.301/2026.", "A despesa corre pela dotação {}.\nLote 1131-20-120, com 300 unidades.",
+    "A dotação é a {}, do orçamento de 2027, conforme a Lei Orçamentária 5.500/2026 e a reserva nº 14/2026.", "A dotação é a {}, para a compra de 300 cadeiras, do Fundo Municipal de Saúde, CNPJ 12.345.678/0001-90.",
+    "Entrega em 30 dias, com 100 unidades.", "A despesa corre pela dotação da saúde."])
+def test_o_numero_comum_perto_da_verba_e_apagar_a_frase_passam(depois):
+    texto, verba = dotacao_da_compra.do_texto(UM, f"A despesa corre pela dotação {verba_da_compra.MARCA}.", depois.format(VELHA))
+    assert verba == [] and VELHA not in texto and (verba_da_compra.MARCA in texto) == ("{}" in depois)
+
+
+def test_o_numero_no_nome_da_acao_nao_segura_a_correcao():
+    um = {"valor": {"codigo": VELHA, "nome_da_acao": "Manutenção do SAMU 192", "natureza": "material de consumo"}, "confirmado": True}
+    na_tela = verba_da_compra.mostrar(verba_da_compra.FRASE, um)
+    assert "SAMU 192" in na_tela and dotacao_da_compra.do_texto(um, verba_da_compra.FRASE, f"{na_tela} Obrigado.") == (f"{verba_da_compra.FRASE} Obrigado.", [])
+
+
+def test_a_tela_avisa_leva_ao_campo_e_mostra_o_motivo_da_volta(quem, compra, site):  # noqa: F811
+    no_edital(quem, compra)
+    p = documento(quem["central"], compra, "minuta_do_contrato")[1]["clausulas"]
+    antes = site.pagina("central", "/documento", f"processo={compra}&tipo=minuta_do_contrato&corrigir={p['ordem']}")
+    assert antes.count("O código da verba não muda neste texto.") == 1, "só a parte que diz a verba leva o aviso"
+    comum = {"processo": str(compra), "tipo": "minuta_do_contrato", "de": "compra", "acao": "corrigir", "ordem": str(p["ordem"]), "sobre": str(p["id"])}
+    r = site.abre("central", "/documento", campos={**comum, "texto_da_parte": p["texto"].replace(VELHA + FONTE, NOVA) + " Frase nova."})
+    onde = r["headers"]["location"].split("/prefeituras/compras")[-1] if "/prefeituras/compras" in r["headers"]["location"] else r["headers"]["location"]
+    assert r["statusCode"] == 303 and f"so=verba&de=minuta_do_contrato&procura={NOVA}" in onde
+    campo = site.pagina("central", "/completar", onde.split("?", 1)[1])
+    assert "Seu texto foi gravado." in campo and "Trocar a verba leva a compra de volta à requisição" in campo and f'name="dotacao_mais" value="{NOVA}{FONTE}"' in campo and "Consultas Especializadas" in campo
+    r = site.abre("central", "/completar", campos={"processo": str(compra), "so": "verba", "de": "minuta_do_contrato", "acao": "verba", "dotacao": "outra", "dotacao_mais": NOVA + FONTE})
+    assert r["statusCode"] == 303 and r["headers"]["location"].endswith(f"/compra?processo={compra}&feito=dotacao_mudou")
+    depois = {quem_le: site.pagina(quem_le, "/compra", f"processo={compra}&feito=dotacao_mudou") for quem_le in ("central", "saude")}
+    assert "A dotação mudou, e a compra voltou para a requisição." in depois["central"] and "Trocar a verba</a>" not in depois["central"] and "Trocar a verba</a>" in depois["saude"]
+    for pagina in depois.values():
+        assert f"Motivo: A dotação mudou de {VELHA}{FONTE} para {NOVA}{FONTE} depois de a CCOAF responder que há dinheiro" in pagina
+    assert "Frase nova." in documento(quem["saude"], compra, "minuta_do_contrato")[1]["clausulas"]["texto"], "o resto do que ela escreveu não se perde"
+    assert "14/2026" not in site.pagina("central", "/liberacoes", f"processo={compra}"), "a resposta de antes não aparece como a que vale"
+    # o que não se lê volta com o texto dela na caixa e com o caminho do campo
+    q = documento(quem["saude"], compra)[1]["dinheiro"]
+    ruim = site.abre("saude", "/documento", campos={**comum, "tipo": "requisicao", "ordem": str(q["ordem"]), "sobre": str(q["id"]), "texto_da_parte": "A verba é a ação 2111 da unidade 1131, ficha 245."})
+    assert ruim["statusCode"] == 400 and "ficha 245" in ruim["body"] and "a verba não se escreve no texto" in ruim["body"] and "so=verba" in ruim["body"]
+
+
+def test_guardar_a_verba_volta_ao_documento_de_onde_a_pessoa_veio(quem, compra, site):  # noqa: F811
+    envia = lambda **mais: site.abre("saude", "/completar", campos={"processo": str(compra), "so": "verba", "de": "requisicao", "acao": "verba", **mais})          # noqa: E731
+    r = envia(dotacao=VELHA + FONTE, dotacao_mais=f"{NOVA}{FONTE}|{DE_SERVICO}{FONTE}")
+    assert r["headers"]["location"].endswith(f"/documento?processo={compra}&tipo=requisicao&feito=verba") and as_verbas(quem, compra) == [c + FONTE for c in (VELHA, NOVA, DE_SERVICO)]
+    assert "Verba guardada. Todos os documentos já saem com ela." in site.pagina("saude", "/documento", f"processo={compra}&tipo=requisicao&feito=verba")
+    campo = site.pagina("saude", "/completar", f"processo={compra}&so=verba")
+    assert f'value="{VELHA}{FONTE}" checked' in campo and campo.count("data-tira-a-verba") == 3          # as duas acrescentadas e o molde
+    errada = envia(dotacao="outra", dotacao_mais="1121.12.361.0014.2092.33903000")
+    assert errada["statusCode"] == 400 and "outra secretaria" in errada["body"] and 'data-verba="1121.12.361.0014.2092.33903000"' in errada["body"]
+
+
+# ---- o que o sistema escreve, e a compra de antes
+
+@pytest.mark.parametrize("nome", TODAS)
+def test_o_codigo_que_o_redator_escreve_vira_a_marca(banco, quem, compra, nome):  # noqa: F811
+    """O redator recebe a marca, e às vezes copia o código de um documento que leu no começo, em qualquer escrita."""
+    no_edital(quem, compra, corpo=f"A despesa corre pela dotação {TODAS[nome][0].format(2110)}. O prazo é de 30 dias.")
+    p = documento(quem["central"], compra, "edital")[1]["disputa"]["texto"]
+    assert p.startswith("A despesa corre pela dotação ") and p.endswith(f"{VELHA}{FONTE}. O prazo é de 30 dias.") and p.count("2110") == 1
+    assert not [c for c in codigo_da_dotacao.achar(guardado(banco, compra)) if c.acao]
+
+
+def test_a_compra_de_antes_do_campo_passa_o_codigo_do_termo_para_ele(com_precos, lei, banco, quem, site):  # noqa: F811
+    """A compra sem nada no Complete o pedido, com o código escrito à mão no termo, e a que guardou o código como a pessoa digitou."""
+    sem_campo = ate_a_requisicao(quem, termo=f"A despesa corre pela dotação 1.13.1 10.301.0016.2110 339030 01600000 e pela {DE_SERVICO}. A vigência é de 12 meses.")
+    dela = lida(quem, sem_campo)["pedido"]["dotacao"]
+    assert [v["codigo"].removesuffix(FONTE) for v in dela["verbas"]] == [VELHA, DE_SERVICO] and dela["origem"] == complemento_do_pedido.ESTAVA_NOS_DOCUMENTOS and dela["confirmado"]
+    troca(quem["saude"], sem_campo, NOVA)
+    assert all("2110" not in p["texto"] for p in documento(quem["saude"], sem_campo, "termo_de_referencia")[1].values())
+    digitada = aberta(banco, quem, {"codigo": "1131 10 301 0016 2110 33903000"})
+    assert as_verbas(quem, digitada) == [VELHA]
+
+
+@pytest.mark.parametrize("velho", ["1131.10.301", "a mesma do ano passado", f"{VELHA} ficha 245"])
+def test_o_codigo_antigo_que_ninguem_le_deixa_o_campo_vazio_e_a_tela_pede_para_escolher(com_precos, lei, banco, quem, site, velho):  # noqa: F811
+    compra = ate_a_requisicao(quem, termo="A vigência é de 12 meses.", compra=aberta(banco, quem, {"codigo": velho}))
+    lido, partes = documento(quem["saude"], compra)
+    assert as_verbas(quem, compra) == [] and "[FALTA: a dotação orçamentária]" in partes["dinheiro"]["texto"] and "[FALTA: a dotação orçamentária]" in partes["previsao"]["texto"]
+    assert lido["documento"]["faltas"] == 2 and velho not in partes["dinheiro"]["texto"]
+    campo = site.pagina("saude", "/completar", f"processo={compra}&so=verba")
+    assert campo.count('name="dotacao" type="radio" value="1131.') == 3 and not re.search(r'value="1131[^"]*" checked', campo)
+    troca(quem["saude"], compra, NOVA)
+    lido, partes = documento(quem["saude"], compra)
+    assert lido["documento"]["faltas"] == 0 and NOVA in partes["dinheiro"]["texto"]
+
+
+def test_a_verba_sugerida_e_nao_confirmada_conta_como_falta_ate_alguem_guardar(com_precos, lei, banco, quem):  # noqa: F811
     nova = abrir(quem["saude"])
     with acesso.acao_do_usuario(banco, quem["saude"]) as a:
         confirma(a, quem["saude"], nova, {"registro_de_precos": True})
+        complemento_do_pedido._gravar(a, quem["saude"], nova, "dotacao", None, {"codigo": VELHA}, [], "A ação da lei.", confirmado=False)
     ate_a_requisicao(quem, termo="A vigência é de 12 meses.", compra=nova)
-    no_edital(quem, nova)
-    assert corrige(quem["central"], nova, "clausulas", VELHA, NOVA, "minuta_do_contrato")["voltou"] == ""
-    assert etapas_da_compra.situar(certo("compra.ler", usuario_id=quem["saude"], processo_id=nova))["etapa"] == "edital"
+    lido, partes = documento(quem["saude"], nova)
+    assert lido["documento"]["faltas"] == 1 and "A secretaria ainda não confirmou. [FALTA: confirmar a dotação]" in partes["dinheiro"]["texto"]
+    troca(quem["saude"], nova, VELHA)
+    assert documento(quem["saude"], nova)[0]["documento"]["faltas"] == 0
 
 
-def test_a_tela_avisa_antes_e_mostra_o_motivo_depois(quem, compra, site):  # noqa: F811
-    """O setor de compras lê o aviso na caixa de corrigir, troca o código, e as duas páginas da compra dizem por que ela voltou."""
-    no_edital(quem, compra)
-    p = documento(quem["central"], compra, "minuta_do_contrato")[1]
-    antes = site.pagina("central", "/documento", f"processo={compra}&tipo=minuta_do_contrato&corrigir={p['clausulas']['ordem']}")
-    assert antes.count("Se você trocar o código, a compra volta para a requisição") == 1, "só a parte que diz a dotação leva o aviso"
-    r = site.abre("central", "/documento", campos={"processo": str(compra), "tipo": "minuta_do_contrato", "de": "compra", "acao": "corrigir", "ordem": str(p["clausulas"]["ordem"]), "sobre": str(p["clausulas"]["id"]),
-                                                   "texto_da_parte": p["clausulas"]["texto"].replace(VELHA, NOVA)})
-    assert r["statusCode"] == 303 and r["headers"]["location"].endswith(f"/compra?processo={compra}&feito=dotacao_mudou")
-    depois = {quem_le: site.pagina(quem_le, "/compra", f"processo={compra}&feito=dotacao_mudou") for quem_le in ("central", "saude")}
-    assert "A dotação mudou, e a compra voltou para a requisição." in depois["central"] and "A compra está com a secretaria." in depois["central"]
-    for pagina in depois.values():
-        assert f"Motivo: A dotação mudou de {VELHA} para {NOVA} depois de a CCOAF responder que há dinheiro" in pagina
-    assert "Corrigir e enviar" in depois["saude"]
-    assert f"A dotação mudou de {VELHA} para {NOVA}" in site.pagina("saude", "/documento", f"processo={compra}&tipo=requisicao")
-    assert "14/2026" not in site.pagina("central", "/liberacoes", f"processo={compra}"), "a resposta de antes não aparece como a que vale"
-
-
-def test_o_que_o_redator_grava_depois_da_troca_sai_com_a_dotacao_nova(quem, compra):  # noqa: F811
-    """O edital ainda está sendo escrito quando a dotação muda na minuta. A parte que chega depois traz o código que o redator leu no começo."""
-    no_edital(quem, compra)
-    central, p = quem["central"], documento(quem["central"], compra, "edital")
-    assert certo("documento.escrever_parte_de_novo", usuario_id=central, processo_id=compra, tipo="edital", ordem=2, sobre=p[1]["disputa"]["id"]).get("recusado") is None
-    corrige(central, compra, "clausulas", VELHA, NOVA, "minuta_do_contrato")
-    certo("documento.gravar_parte", usuario_id=central, documento_id=p[0]["documento"]["id"], ordem=2, estado="escrevendo")
-    certo("documento.gravar_parte", usuario_id=central, documento_id=p[0]["documento"]["id"], ordem=2, estado="pronta", texto=f"A despesa corre pela dotação {VELHA}.")
-    assert documento(central, compra, "edital")[1]["disputa"]["texto"] == f"A despesa corre pela dotação {NOVA}."
-
-
-def test_o_termo_que_voltou_e_foi_aprovado_ainda_com_a_velha_nao_segue(quem, compra, monkeypatch):  # noqa: F811
-    """A secretaria enviou o termo de novo sem trocar o código. A hora da aprovação nova vem depois da troca, e mesmo assim o edital não anda com a verba de antes."""
-    no_edital(quem, compra)
-    corrige(quem["central"], compra, "clausulas", VELHA, NOVA, "minuta_do_contrato")
-    certo("documento.devolver_o_termo", usuario_id=quem["saude"], processo_id=compra)
-    depois = (dt.datetime.fromisoformat(db.agora_iso()) + dt.timedelta(minutes=5)).isoformat()
-    monkeypatch.setattr(db, "agora_iso", lambda: depois)
-    envia_e_aprova(quem, compra, "termo-de-referencia")
-    envia_e_aprova(quem, compra)
-    liberar(quem, compra, "orcamento", "ha_dinheiro", numero="15/2026")
-    assert "dotação" in chamar("compra.andar", usuario_id=quem["central"], processo_id=compra, etapa="edital", acao="enviou", por="compras")["resultado"]["recusado"]
-
-
-@pytest.mark.parametrize("agora,antes,depois,novo", [
-    (VELHA, f"é a {VELHA}.", f"é a {NOVA}.", NOVA), (VELHA, f"é a {VELHA}.", "sem o código", None), (VELHA, f"{VELHA} e outra vez {VELHA}", f"{NOVA} e outra vez {VELHA}", NOVA),
-    (VELHA, f"é a {VELHA} {dotacao_da_compra.SEM_CONFIRMAR}", f"é a {VELHA}", VELHA), (VELHA, "nada", "nada mudou", None), ("", "[FALTA: a dotação orçamentária]", NOVA, NOVA),
-    (NOVA, f"é a {VELHA}.", f"é a {NOVA}.", NOVA)])
-def test_qual_codigo_a_correcao_pos(agora, antes, depois, novo):
-    assert dotacao_da_compra._codigo_novo(agora, antes, depois) == novo
-
-
-def com_a_dotacao(banco, quem, codigo, termo="A vigência é de 12 meses."):  # noqa: F811
-    nova = abrir(quem["saude"])
-    with acesso.acao_do_usuario(banco, quem["saude"]) as a:
-        confirma(a, quem["saude"], nova, {"codigo": codigo})
-    return ate_a_requisicao(quem, termo=termo, compra=nova)
-
+# ---- o leitor do código
 
 @pytest.mark.parametrize("nome", TODAS)
 def test_toda_escrita_vira_os_mesmos_pedacos_e_a_mesma_forma(nome):
@@ -330,24 +456,6 @@ def test_toda_escrita_vira_os_mesmos_pedacos_e_a_mesma_forma(nome):
     assert len(codigo_da_dotacao.codigos(f"Dotação: {velha}.\nDotação: {forma.format(2110)}.")) == 1 and len(codigo_da_dotacao.codigos(f"Dotação: {velha}.\nDotação: {forma.format(2111)}.")) == 2
 
 
-@pytest.mark.parametrize("nome", TODAS)
-def test_o_que_vem_depois_do_codigo_nunca_come_um_pedaco_dele(nome):
-    """Cada escrita com cada palavra e cada número de prazo, valor ou dia logo depois: ou o código novo é lido inteiro, ou a correção é recusada. Calada, nunca."""
-    escrita, forma = (x.format(2111) for x in TODAS[nome])
-    antes, recusadas = f"A despesa corre pela dotação {VELHA}.", 0
-    for palavra in DEPOIS:
-        for separa in SEPARA:
-            depois = f"A despesa corre pela dotação {escrita}{separa}{palavra}."
-            try:
-                novo = dotacao_da_compra._codigo_novo(VELHA, antes, depois)
-                dotacao_da_compra._conferir_o_que_sobra(VELHA, antes, depois, novo)
-            except dotacao_da_compra.DotacaoInvalida:
-                recusadas += 1
-                continue
-            assert novo and novo in (forma, forma.removeprefix("1131.")), depois
-    assert recusadas == 0
-
-
 @pytest.mark.parametrize("texto,lido", [
     ("1131 10 301 0016 2111 dias de entrega", "1131.10.301.0016.2111"), ("1131.10.301.0016.2111 - Fonte 1500 dias úteis", "1131.10.301.0016.2111 - Fonte 1500"), ("1131.10.301.0016.2111 3 3 90 30 dias", "1131.10.301.0016.2111.33903000"),
     ("1131.10.301.0016.2111.3.3.90.30 de março", "1131.10.301.0016.2111.33903000"), ("1131.10.301.0016.2111.339030-25\nDias úteis", "1131.10.301.0016.2111.33903025"), ("1131.10.301.0016.2111.33903000.1500 horas", "1131.10.301.0016.2111.33903000.1500"),
@@ -356,89 +464,12 @@ def test_o_prazo_e_o_valor_nao_se_confundem_com_um_pedaco(texto, lido):
     assert codigo_da_dotacao.codigos(texto) == [lido]
 
 
-@pytest.mark.parametrize("depois", ["Dotação: item 1131.10.301.2111.33903000.", f"Dotação: {NOVA} 1500 ano corrente."])
-def test_o_numero_que_pode_ser_da_dotacao_e_recusado(depois):
-    antes = f"Dotação: {VELHA}."
-    with pytest.raises(dotacao_da_compra.DotacaoInvalida, match="não reconheceu"):
-        dotacao_da_compra._conferir_o_que_sobra(VELHA, antes, depois, dotacao_da_compra._codigo_novo(VELHA, antes, depois))
-
-
-@pytest.mark.parametrize("chave", ["dinheiro", "previsao"])
-@pytest.mark.parametrize("extra", NO_PAPEL)
-def test_a_palavra_do_prazo_depois_do_codigo_troca_nos_dois_lugares(quem, compra, extra, chave):  # noqa: F811
-    corrige(quem["saude"], compra, chave, VELHA, NOVA + extra)
-    papel = no_papel(quem["saude"], compra)
-    assert "2110" not in papel and papel.count(NOVA) == 2
-    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["pedido"]["dotacao"]["codigo"] == NOVA
-
-
-@pytest.mark.parametrize("extra", NO_PAPEL)
-def test_a_palavra_do_prazo_depois_do_codigo_velho_nao_o_deixa_para_tras(quem, compra, extra):  # noqa: F811
-    corrige(quem["saude"], compra, "previsao", VELHA, VELHA + extra)
-    corrige(quem["saude"], compra, "dinheiro", VELHA, NOVA)
-    papel = no_papel(quem["saude"], compra)
-    assert "2110" not in papel and papel.count(NOVA) == 2
-
-
-@pytest.mark.parametrize("extra", NO_PAPEL)
-def test_a_palavra_do_prazo_na_minuta_depois_do_sim_volta_a_requisicao(quem, compra, extra):  # noqa: F811
-    """A minuta dizia a nova, o edital a velha, e a compra seguia ao parecer com o sim dado à velha."""
-    no_edital(quem, compra)
-    corrige(quem["central"], compra, "clausulas", VELHA, NOVA + extra, "minuta_do_contrato")
-    confere_a_volta(quem, compra)
-
-
 def test_as_escritas_dizem_a_mesma_dotacao_entre_si():
     """Cada escrita contra todas as outras: as que têm os mesmos pedaços são iguais, e a ação trocada nunca é."""
     for escrita, forma in TODAS.values():
         for outra, dela in TODAS.values():
             assert codigo_da_dotacao.iguais(escrita.format(2110), outra.format(2110)) == codigo_da_dotacao.iguais(forma.format(2110), dela.format(2110)), (escrita, outra)
             assert not codigo_da_dotacao.mesma(escrita.format(2110), outra.format(2111)), (escrita, outra)
-
-
-@pytest.mark.parametrize("nome,chave", [(n, ("previsao", "dinheiro")[i % 2]) for i, n in enumerate(TODAS)])
-def test_a_dotacao_nova_em_qualquer_escrita_muda_a_requisicao_inteira_a_tabela_e_o_papel(quem, compra, nome, chave):  # noqa: F811
-    """O papel saía com duas verbas a cada escrita que ninguém tinha previsto (três conferências de 31/12/2026)."""
-    escrita, forma = (x.format(2111) for x in TODAS[nome])
-    envia_e_aprova(quem, compra)
-    liberar(quem, compra, "orcamento", "nao_ha_dinheiro", **SEM_DINHEIRO)
-    corrige(quem["saude"], compra, chave, VELHA, escrita)
-    partes, papel = documento(quem["saude"], compra)[1], no_papel(quem["saude"], compra)
-    assert "2110" not in papel and papel.count(forma) == (1 if nome in COM_NOME else 2)
-    for c in ("dinheiro", "previsao"):
-        assert [codigo_da_dotacao.iguais(x, forma) for x in codigo_da_dotacao.codigos(partes[c]["texto"])] == [True], c
-    [tabela] = [q["linhas"][0] for q in partes["previsao"]["quadros"] if q["titulo"] == "Dotação orçamentária"]
-    assert tabela[1].startswith("2111")
-    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["pedido"]["dotacao"]["codigo"] == forma
-
-
-@pytest.mark.parametrize("nome", [*list(FORMAS)[::3], *COM_NOME])
-def test_a_compra_gravada_em_qualquer_escrita_troca_nos_dois_lugares(com_precos, banco, quem, nome):  # noqa: F811
-    """O pedido confirmado antes desta regra guarda o texto como a pessoa o digitou."""
-    escrita, _ = TODAS[nome]
-    velha = " ".join(re.sub(r"\s*[\t\n]\s*", " - ", escrita.format(2110)).split())
-    compra = com_a_dotacao(banco, quem, velha)
-    corrige(quem["saude"], compra, "previsao", velha, f"{NOVA}.01600000")
-    papel = no_papel(quem["saude"], compra)
-    assert papel.count(f"{NOVA}.01600000") == 2 and "2110" not in papel and "1500" not in papel
-
-
-@pytest.mark.parametrize("nome", [*list(FORMAS)[1::3], *COM_NOME])
-def test_a_troca_em_qualquer_escrita_depois_do_sim_volta_a_requisicao(quem, compra, nome):  # noqa: F811
-    no_edital(quem, compra)
-    corrige(quem["central"], compra, "clausulas", VELHA, TODAS[nome][0].format(2111), "minuta_do_contrato")
-    agora = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
-    assert etapas_da_compra.situar(agora)["etapa"] == "requisicao" and etapas_da_compra.liberacoes(agora) == {}
-    assert "2110" not in no_papel(quem["saude"], compra) and "2110" not in no_papel(quem["central"], compra, "edital") and "2110" not in no_papel(quem["central"], compra, "minuta_do_contrato")
-    assert andar(quem["central"], compra, "edital", "enviou", "compras")["feito"] is False
-
-
-def test_sem_a_unidade_vale_a_que_a_lei_da_para_a_acao(banco, quem, compra):  # noqa: F811
-    """A lei diz que a ação 2151 é da unidade 1132. O código sem a unidade não pode ganhar a 1131 da dotação de antes."""
-    with db.escrever(banco):
-        banco.execute("INSERT INTO dotacao_do_orcamento VALUES (2026, 2151, '1132', 'Fundo de prova', '10.302.0016', '2151', 'Urgência', '33903000', '01600000', 1000)")
-    corrige(quem["saude"], compra, "previsao", VELHA, "10.302.0016.2151 339030-25")
-    assert no_papel(quem["saude"], compra).count("1132.10.302.0016.2151.33903025") == 2
 
 
 def test_na_lei_do_orcamento_cada_acao_e_de_uma_unidade_so():
@@ -450,34 +481,18 @@ def test_na_lei_do_orcamento_cada_acao_e_de_uma_unidade_so():
     assert len(donas) > 200 and [k for k, v in donas.items() if len(v) > 1] == []
 
 
-@pytest.mark.parametrize("escrita", [n for n, (_, forma) in FORMAS.items() if forma == INTEIRA and n != "com pontos"][::3])
-def test_escrever_a_mesma_dotacao_de_outro_jeito_nao_derruba_o_sim(quem, compra, escrita):  # noqa: F811
-    no_edital(quem, compra)
-    assert corrige(quem["central"], compra, "clausulas", VELHA, FORMAS[escrita][0].format(2110), "minuta_do_contrato")["voltou"] == ""
-    agora = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
-    assert etapas_da_compra.situar(agora)["etapa"] == "edital" and "orcamento" in etapas_da_compra.liberacoes(agora)
-
-
-@pytest.mark.parametrize("no_termo", [e for e, _ in TODAS.values()][2::3])
-def test_o_termo_que_diz_a_velha_em_outra_escrita_tambem_segura_o_edital(com_precos, banco, quem, no_termo):  # noqa: F811
-    compra = com_a_dotacao(banco, quem, VELHA, termo=f"A despesa corre pela dotação {no_termo.format(2110)}. A vigência é de 12 meses.")
-    corrige(quem["saude"], compra, "dinheiro", VELHA, NOVA)
-    [diz_outra] = documento(quem["saude"], compra)[0]["documento"]["o_termo_diz"]
-    assert (diz_outra["chave"], diz_outra["agora"]) == ("dotacao", NOVA) and codigo_da_dotacao.mesma(diz_outra["aqui"], VELHA)
-
-
 @pytest.mark.parametrize("escrito,gravado", [
     *((e.format(2110), f.format(2110)) for n, (e, f) in TODAS.items() if not n.startswith("sem a unidade")), ("1131.10.301", "1131.10.301"),
     ("1131.10.301.0016.2110.33903000 (material de consumo)", "1131.10.301.0016.2110.33903000 (material de consumo)"), ("Dotação: 1131 10 301 16 2110", "1131.10.301.0016.2110")])
-def test_o_complete_o_pedido_grava_a_forma_unica(escrito, gravado):
+def test_o_codigo_digitado_na_busca_grava_a_forma_unica(escrito, gravado):
     assert complemento_do_pedido._codigo_conferido(escrito, "saude") == gravado
 
 
 @pytest.mark.parametrize("escrito,diz", [
     *((x, "não reconheceu.*Escreva a dotação só com números e pontos") for n, x in NAO_LIDAS.items() if n not in ("só a ação", "o programa sem os zeros e sem a unidade")),
     ("1131 dotação da saúde", "não reconheceu"), ("1131.33903000", "não reconheceu"), ("1131-10-301", "não reconheceu"), (f"{VELHA} {'de consumo ' * 6}1500", "não reconheceu"),
-    (f"{VELHA} e {NOVA}", "uma dotação só"), *((e.format(2110), "começa pelo número da unidade") for n, (e, _) in FORMAS.items() if n.startswith("sem a unidade")), ("ação 2111 da unidade 1131", "começa pelo número da unidade")])
-def test_o_complete_o_pedido_recusa_o_que_o_sistema_nao_le(escrito, diz):
+    (f"{VELHA} e {NOVA}", "um código de cada vez"), *((e.format(2110), "começa pelo número da unidade") for n, (e, _) in FORMAS.items() if n.startswith("sem a unidade")), ("ação 2111 da unidade 1131", "começa pelo número da unidade")])
+def test_o_codigo_digitado_na_busca_recusa_o_que_o_sistema_nao_le(escrito, diz):
     with pytest.raises(complemento_do_pedido.ComplementoInvalido, match=diz):
         complemento_do_pedido._codigo_conferido(escrito, "saude")
 
@@ -495,95 +510,6 @@ def test_quando_dois_codigos_dizem_a_mesma_dotacao(a, b, iguais, mesma):
     assert (codigo_da_dotacao.iguais(a, b), codigo_da_dotacao.mesma(a, b)) == (codigo_da_dotacao.iguais(b, a), codigo_da_dotacao.mesma(b, a)) == (iguais, mesma)
 
 
-def test_a_tabela_deixa_em_branco_o_pedaco_que_a_pessoa_nao_escreveu():
-    assert previsao_de_recursos.quadro_da_dotacao({"codigo": "1131.10.301.0016.2110"})[0]["linhas"] == [["1131", "2110", "", ""]]
-    assert previsao_de_recursos.quadro_da_dotacao({"codigo": "1131.10.301"}) == []
-
-
-def recusa(usuario, compra, chave, texto, tipo="requisicao"):  # noqa: F811
-    """A correção é recusada com a frase que diz o que escrever, e a parte fica como estava."""
-    p = documento(usuario, compra, tipo)[1][chave]
-    volta = chamar("documento.corrigir_parte", usuario_id=usuario, processo_id=compra, tipo=tipo, ordem=p["ordem"], texto=texto(p["texto"]), sobre=p["id"])
-    assert "Escreva a dotação só com números e pontos" in volta["resultado"].get("recusado", ""), volta
-    assert documento(usuario, compra, tipo)[1][chave]["id"] == p["id"]
-
-
-@pytest.mark.parametrize("nome,chave", [(n, ("previsao", "dinheiro")[i % 2]) for i, n in enumerate(NAO_LIDAS)])
-def test_o_que_o_sistema_nao_le_nunca_troca_calado(quem, compra, nome, chave):  # noqa: F811
-    """O código da compra sai da parte, nenhum entra no lugar, e a página dizia que corrigiu (terceira conferência de 31/12/2026)."""
-    recusa(quem["saude"], compra, chave, lambda t: t.replace(VELHA, NAO_LIDAS[nome]))
-    papel = no_papel(quem["saude"], compra)
-    assert papel.count(VELHA) == 2 and NAO_LIDAS[nome] not in papel
-    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["pedido"]["dotacao"]["codigo"] == VELHA
-
-
-@pytest.mark.parametrize("nome", ["a ficha", "só a unidade e a ação", "o programa sem os zeros e sem a unidade"])
-def test_depois_do_sim_o_que_nao_se_le_e_recusado_na_minuta(quem, compra, nome):  # noqa: F811
-    """A troca passava calada, e o edital seguia ao parecer com o sim que a CCOAF deu para a verba velha."""
-    no_edital(quem, compra)
-    recusa(quem["central"], compra, "clausulas", lambda t: t.replace(VELHA, NAO_LIDAS[nome]), "minuta_do_contrato")
-    assert no_papel(quem["central"], compra, "minuta_do_contrato").count(VELHA) == 1
-
-
-def test_o_codigo_sem_a_unidade_numa_frase_nova_com_o_velho_no_lugar_e_recusado(quem, compra):  # noqa: F811
-    p = documento(quem["saude"], compra)[1]["dinheiro"]
-    volta = chamar("documento.corrigir_parte", usuario_id=quem["saude"], processo_id=compra, tipo="requisicao", ordem=p["ordem"], texto=p["texto"] + "\n\nA verba nova é a 10.301.0016.2111.33903000.", sobre=p["id"])
-    assert "uma dotação só" in volta["resultado"]["recusado"]
-
-
-def test_apagar_a_frase_da_dotacao_sem_por_outra_continua_podendo():
-    antes = f"A despesa corre pela dotação {VELHA}.\nEntrega em 30 dias, com 100 unidades."
-    for depois in ("Entrega em 30 dias, com 100 unidades.", "A despesa corre pela dotação da saúde.\nEntrega em 30 dias, com 100 unidades."):
-        assert dotacao_da_compra._codigo_novo(VELHA, antes, depois) is None
-        dotacao_da_compra._conferir_o_que_sobra(VELHA, antes, depois, None)
-
-
-@pytest.mark.parametrize("depois", [
-    f"Dotação: {VELHA}, 44905200.", f"Dotação: 44905200 - {VELHA}.", "Dotação: 1131-10-301.",
-    f"Dotação: {VELHA}.\nFicha: 245", f"Dotação: {VELHA}.\nE também a 1131.2111."])
-def test_o_numero_solto_perto_da_dotacao_e_recusado(depois):
-    antes = f"Dotação: {VELHA}."
-    with pytest.raises(dotacao_da_compra.DotacaoInvalida, match="não reconheceu"):
-        dotacao_da_compra._conferir_o_que_sobra(VELHA, antes, depois, dotacao_da_compra._codigo_novo(VELHA, antes, depois))
-
-
-@pytest.mark.parametrize("depois,novo", [(f"Dotação: {VELHA}.\nFonte: 1600", f"{VELHA}.1600"), ("Dotação: 1131.10.301.0016.2110\nNatureza: 44905200\nFonte: 1600", "1131.10.301.0016.2110.44905200.1600")])
-def test_o_pedaco_escrito_na_linha_de_baixo_e_do_codigo(depois, novo):
-    antes = f"Dotação: {VELHA}."
-    assert dotacao_da_compra._codigo_novo(VELHA, antes, depois) == novo
-    dotacao_da_compra._conferir_o_que_sobra(VELHA, antes, depois, novo)
-
-
-@pytest.mark.parametrize("depois", [
-    "5.1. A despesa corre pela dotação {}, do exercício financeiro de 2027, no valor de R$ 10.000,00, por 12 (doze) meses.", "A dotação é a {}, conforme o art. 18 da Lei 14.133/2021 e o processo 1131.123456/2026-10.",
-    "A despesa corre pela dotação {}. Medidas: 1200 10 150 mm.", "A despesa corre pela dotação {}. Protocolo 1131.10.301/2026.", "A despesa corre pela dotação {}.\nLote 1131-20-120, com 300 unidades.",
-    "A dotação é a {}, do orçamento de 2027, conforme a Lei Orçamentária 5.500/2026 e a reserva nº 14/2026.", "A dotação é a {}, para a compra de 300 cadeiras, do Fundo Municipal de Saúde, CNPJ 12.345.678/0001-90."])
-@pytest.mark.parametrize("codigo", [VELHA, NOVA])
-def test_o_numero_que_nao_e_da_dotacao_passa(codigo, depois):
-    antes, depois = f"A despesa corre pela dotação {VELHA}.", depois.format(codigo)
-    dotacao_da_compra._conferir_o_que_sobra(VELHA, antes, depois, dotacao_da_compra._codigo_novo(VELHA, antes, depois))
-
-
-@pytest.mark.parametrize("numero", ["339015", "44905200", "33903A", "150000", "12F150"])
-@pytest.mark.parametrize("objeto", ["1500 cadeiras de banho", "fonte 1200 W", "33903000", "Fonte: 1500 volts", "código 350539 do catálogo"])
-def test_o_numero_do_pedido_e_o_nome_da_compra_nao_seguram_a_troca(numero, objeto):
-    """O número do pedido tem seis letras ou algarismos do acaso, e PED-2026-339015 tem cara de natureza da despesa."""
-    compra = {"processo": {"titulo": f"Pedido de {objeto}", "secretaria": "Saúde", "referencia": f"PED-2026-{numero}"}, "precos": {"total": 339030.0}}
-    antes, _ = previsao_de_recursos.montar(compra, [], {"codigo": VELHA}, "Maria")
-    for novo in (NOVA, f"{NOVA} - Fonte 1500", "1131 10 301 0016 2111 33903000"):
-        depois = antes.replace(VELHA, novo)
-        dotacao_da_compra._conferir_o_que_sobra(VELHA, antes, depois, dotacao_da_compra._codigo_novo(VELHA, antes, depois))
-    assert dotacao_da_compra._codigo_novo(VELHA, antes, antes.replace(VELHA, f"{VELHA} (F. 1600)")) == f"{VELHA}.1600"
-    depois = antes.replace(VELHA, f"{VELHA} ficha 1600")
-    with pytest.raises(dotacao_da_compra.DotacaoInvalida):
-        dotacao_da_compra._conferir_o_que_sobra(VELHA, antes, depois, dotacao_da_compra._codigo_novo(VELHA, antes, depois))
-
-
-def test_o_numero_no_nome_da_acao_nao_segura_a_troca():
-    nome = " (Manutenção do SAMU 192, material de consumo)"
-    dotacao_da_compra._conferir_o_que_sobra(VELHA, f"{VELHA}{nome}", f"{NOVA}{nome}", NOVA, {nome})
-
-
 def test_todo_codigo_da_lei_do_orcamento_e_aceito_inteiro():
     """A lista do Complete o pedido sai da lei, e nenhum código dela pode ser recusado."""
     lei = json.loads(orcamento_da_prefeitura.ARQUIVO.read_text())
@@ -592,15 +518,7 @@ def test_todo_codigo_da_lei_do_orcamento_e_aceito_inteiro():
 
 
 def test_o_subelemento_que_so_uma_escrita_diz_e_da_mesma_verba():
-    """O termo que diz 339030-25 fala da verba 33903000, e segura o edital quando ela é trocada. Quem escreve o subelemento numa parte o leva para as outras."""
+    """O termo que diz 339030-25 fala da verba 33903000."""
     com, outro = "1131.10.301.0016.2110.339030-25", "1131.10.301.0016.2110.339030-15"
     assert codigo_da_dotacao.mesma(VELHA, com) and codigo_da_dotacao.mesma(com, VELHA) and not codigo_da_dotacao.mesma(com, outro)
     assert not codigo_da_dotacao.mesma(com, "1131.10.301.0016.2110.339039-25")
-    assert dotacao_da_compra._codigo_novo(VELHA, f"Dotação: {VELHA}.", f"Dotação: {com}.") == "1131.10.301.0016.2110.33903025"
-    assert dotacao_da_compra._com_a_de_agora(f"É a {VELHA}.", {"codigo": "1131.10.301.0016.2110.33903025"}, {VELHA}, set()) == "É a 1131.10.301.0016.2110.33903025."
-
-
-def test_a_parte_que_diz_a_verba_duas_vezes_nao_fica_com_um_pedaco_que_nao_se_le():
-    antes, depois = f"Dotação: {VELHA}.\nO dinheiro sai da {VELHA}.", f"Dotação: {NOVA}.\nO dinheiro sai da 1131.2111."
-    with pytest.raises(dotacao_da_compra.DotacaoInvalida, match="não reconheceu"):
-        dotacao_da_compra._conferir_o_que_sobra(VELHA, antes, depois, dotacao_da_compra._codigo_novo(VELHA, antes, depois))

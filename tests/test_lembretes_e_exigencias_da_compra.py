@@ -19,7 +19,7 @@ def test_a_compra_comum_tem_tres_lembretes_e_os_outros_dois_so_quando_ela_precis
     assert falam(c) == ["decreto 846/2023", "decreto 361/2021", "decreto 361/2021"]
     assert "decreto 1.379/2024" in falam({**c, "de_informatica": True}) and len(falam({**c, "de_informatica": True})) == 4
     assert "decreto 1.316/2024" in falam({**c, "pedido": {"linha_do_plano": {"fora_do_plano": True}}})
-    assert falam({**c, "pedido": {"linha_do_plano": {"ano": 2027, "numero": 214}}}) == falam(c) == falam({**c, "pedido": None})
+    assert falam({**c, "pedido": {"linha_do_plano": {"no_plano": True}}}) == falam(c) == falam({**c, "pedido": None})
 
 
 def test_so_aparece_a_exigencia_que_esta_escrita_e_sem_dado_faltando():

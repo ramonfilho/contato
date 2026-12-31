@@ -1,6 +1,6 @@
 """As três perguntas do preço na página Complete o pedido de verdade: sem nenhuma, com uma e com três, com e sem sugestão, prontas ao abrir ou chegando depois sem empurrar nada (27/12/2026).
 
-Roda no motor do Safari e no do Chrome, no celular e no computador, com o HTML, o CSS e o JavaScript da página. O modelo do plano e da dotação também responde depois, e não mexe no botão."""
+Roda no motor do Safari e no do Chrome, no celular e no computador, com o HTML, o CSS e o JavaScript da página. O modelo que ordena as opções da verba também responde depois, e não mexe no botão."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -16,9 +16,10 @@ ESTATICA = Path(tela_do_complemento.__file__).parent / "tela_estatica"
 TIPOS = {".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2", ".svg": "image/svg+xml"}
 TODAS = medidas_do_preco.perguntas(medidas_de_mentira.PESQUISA)
 QUAIS = {"nenhuma": [], "uma com sugestão": TODAS[:1], "uma sem sugestão": TODAS[2:], "três": TODAS}
-LINHAS = [{"numero": n, "classe": c, "secretaria": s} for n, c, s in ((491, "SERVIÇOS DE MANUTENÇÃO DE AR CONDICIONADO", "Secretaria Municipal de Saúde"), (12, "MANUTENÇÃO PREDIAL", "Secretaria Municipal de Educação"))]
-DOTACOES = [{"codigo": f"1131.10.301.0043.2164.3390390{n}.150000", "nome_da_acao": nome, "natureza": "serviço de empresa"} for n, nome in enumerate(("manutenção das unidades básicas de saúde", "atividades administrativas da saúde"))]
-
+DOTACOES = [{"codigo": f"1131.10.301.0043.2164.3390390{n}.01500000", "nome_da_acao": nome, "natureza": "serviço de empresa"} for n, nome in enumerate(("manutenção das unidades básicas de saúde", "atividades administrativas da saúde"))]
+LEI = [[d["codigo"], d["nome_da_acao"], d["natureza"], "Fundo Municipal de Saúde"] for d in DOTACOES] + [
+    ["1131.10.302.0017.2151.33903000.01500000", "Urgência do SAMU 192", "material de consumo", "Fundo Municipal de Saúde"], ["1131.10.302.0017.2151.33903000.01600000", "Urgência do SAMU 192", "material de consumo", "Fundo Municipal de Saúde"],
+    ["1131.10.305.0020.2090.33903000.01600000", "Vigilância em Saúde", "material de consumo", "Fundo Municipal de Saúde"]]
 
 
 class _Tudo(dict):
@@ -31,11 +32,11 @@ class _Tudo(dict):
 
 
 def _completo(prontas: bool, perguntas: list, extra: str = "") -> dict:
-    return {"itens": [], "secretaria": "Secretaria Municipal de Saúde", "outros_pedidos": [], "perguntas": {}, "opcoes": {"plano": LINHAS[1:], "dotacao": DOTACOES[1:], "entrega": ["Rua Um, 10, Centro"]},
+    return {"itens": [], "secretaria": "Secretaria Municipal de Saúde", "outros_pedidos": [], "perguntas": {}, "lei": LEI, "ano_da_lei": 2026, "ano_da_compra": 2027, "opcoes": {"dotacao": DOTACOES[1:], "entrega": ["Rua Um, 10, Centro"]},
             "preco": {"prontas": prontas, "perguntas": perguntas}, "pedido": {
                 "motivo": {"motivo": "A secretaria precisa da manutenção para manter o atendimento." + extra, "data": "2027-03-27", "prioridade": "média", "vinculo": "", "origem": "A data é uma sugestão."},
                 "entrega": {"endereco": "Avenida João César de Oliveira, 2.415, Eldorado", "partes": 12, "cada_dias": 30, "prazo_dias": 5, "servico": True, "origem": "O endereço das últimas compras."},
-                "variacoes": [], "linha_do_plano": {**LINHAS[0], "origem": "A linha é da secretaria que pede e do mesmo assunto." + extra}, "dotacao": {**DOTACOES[0], "origem": "A mesma das compras antigas." + extra}}}
+                "variacoes": [], "linha_do_plano": {"no_plano": True, "confirmado": True}, "dotacao": {**DOTACOES[0], "verbas": DOTACOES[:1], "origem": "A mesma das compras antigas." + extra}}}
 
 
 def _abre(navegador, largura, c, medidas, modelo="", espera=False, aviso=""):  # noqa: F811
@@ -123,8 +124,8 @@ def test_com_o_pe_fora_da_janela_as_perguntas_entram_sozinhas_e_nada_a_vista_mud
 def test_a_resposta_do_modelo_nao_tira_o_botao_de_debaixo_do_mouse(navegador, largura):  # noqa: F811
     c = _completo(True, [])
     novo = _completo(True, [], " O sistema comparou com as compras de 2026 e achou a mesma escolha em três compras parecidas desta secretaria, que foram publicadas no portal nacional.")
-    respostas = tela_do_complemento.bloco_do_motivo(novo) + tela_do_complemento.bloco_do_plano(novo) + tela_do_complemento.bloco_da_dotacao(novo)
-    c["perguntas"] = {"plano": {}}
+    respostas = tela_do_complemento.bloco_da_dotacao(novo)
+    c["perguntas"] = {"dotacao": {}}
     p, solto = _abre(navegador, largura, c, "", espera=True)
     p.evaluate("document.querySelector('.acoes').scrollIntoView({ block: 'center' })")
     p.hover("[data-completar] .acoes button")
@@ -133,30 +134,73 @@ def test_a_resposta_do_modelo_nao_tira_o_botao_de_debaixo_do_mouse(navegador, la
         return round(p.locator("[data-completar] .acoes").bounding_box()["y"])              # a linha dos botões: o botão com o mouse em cima sobe 3 pontos sozinho
     antes = onde()
     solto["rota"].fulfill(status=200, content_type="text/html; charset=utf-8", body=respostas)
-    p.locator("[data-estado]", has_text="estão prontos").wait_for()
+    p.locator("[data-estado]", has_text="A verba está pronta para você conferir.").wait_for()
     p.evaluate("() => new Promise(f => requestAnimationFrame(() => requestAnimationFrame(f)))")      # o acerto do lugar termina no quadro seguinte à troca, antes de a pessoa ver
-    assert onde() == antes and "três compras parecidas" in p.inner_text("[data-assunto=plano]")
+    assert onde() == antes and "três compras parecidas" in p.inner_text("[data-assunto=dotacao]")
 
 
-@pytest.mark.parametrize("escolheu", [False, True])
-def test_quem_confirma_segue_na_hora_mesmo_quando_o_modelo_nao_responde(navegador, escolheu):  # noqa: F811
-    """A linha que não chegou vai marcada para a página da compra. A que a pessoa escolheu vale, e não espera nada."""
+def test_quem_confirma_segue_na_hora_mesmo_quando_o_modelo_nao_responde(navegador):  # noqa: F811
+    """A verba sugerida na hora já está marcada, e ninguém espera a do modelo."""
     c = _completo(False, [])
-    c["perguntas"] = {"plano": {}}
+    c["perguntas"] = {"dotacao": {}}
     p, solto = _abre(navegador, 1280, c, "", espera=True)
-    if escolheu:
-        p.locator("[name=plano][value=fora]").check(force=True)
     p.click("[data-completar] .acoes button")
     p.locator("h1", has_text="Seguiu").wait_for(timeout=3000)
-    assert solto["pedidos"].count("confirmar") == 1 and ("plano_depois=1" in solto["enviado"]) is not escolheu
+    assert solto["pedidos"].count("confirmar") == 1 and f"dotacao={DOTACOES[0]['codigo']}" in solto["enviado"] and "dotacao_mais=&" in solto["enviado"]
 
 
-def test_escrever_em_outra_ja_marca_a_opcao_e_os_campos_ficam_da_mesma_altura(navegador):  # noqa: F811
+def test_a_pergunta_do_plano_sem_resposta_segura_o_envio_e_diz_o_que_falta(navegador):  # noqa: F811
+    c = _completo(True, [])
+    c["pedido"]["linha_do_plano"] = {"texto": "", "origem": "", "confirmado": False}
+    p, solto = _abre(navegador, 1280, c, "")
+    p.click("[data-completar] .acoes button")
+    p.get_by_text("Diga se a compra está no plano anual.").first.wait_for()
+    assert "confirmar" not in solto["pedidos"]
+    p.locator("label", has_text=re.compile("^Sim$")).click()
+    p.click("[data-completar] .acoes button")
+    p.locator("h1", has_text="Seguiu").wait_for(timeout=3000)
+    assert "plano=sim" in solto["enviado"]
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_acrescentar_e_tirar_uma_verba_pela_palavra_e_pelo_codigo(navegador, largura):  # noqa: F811
+    p, solto = _abre(navegador, largura, _completo(True, []), "")
+    mais, campo = lambda: p.input_value("[name=dotacao_mais]"), p.locator("#procura-a-verba")          # noqa: E731
+    assert not campo.is_visible() and mais() == ""
+    p.get_by_role("button", name="Acrescentar outra verba").click()
+    campo.press_sequentially("urgencia")          # sem acento, e na hora: a lista está na página, e nada é pedido ao servidor
+    assert p.locator("[data-achadas] [data-poe-a-verba]").count() == 2
+    p.get_by_role("button", name="Usar a verba 1131.10.302.0017.2151.33903000.01600000").click()
+    assert mais() == "1131.10.302.0017.2151.33903000.01600000" and not campo.is_visible()
+    p.get_by_role("button", name="Acrescentar outra verba").click()
+    campo.press_sequentially("10.305.0020")
+    campo.press("Enter")          # um resultado só: Enter escolhe, e não envia o pedido
+    assert mais().split("|") == ["1131.10.302.0017.2151.33903000.01600000", "1131.10.305.0020.2090.33903000.01600000"] and solto["pedidos"] == []
+    p.get_by_role("button", name="Tirar a verba 1131.10.302.0017.2151.33903000.01600000").click()
+    assert mais() == "1131.10.305.0020.2090.33903000.01600000" and p.locator("[data-lista-das-verbas] li").count() == 1
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), "o código comprido não estoura a tela do celular"
+    # o que já está na compra não aparece de novo, e o que não existe diz o que fazer
+    p.get_by_role("button", name="Acrescentar outra verba").click()
+    campo.fill("vigilancia")
+    p.locator("[data-achadas]", has_text="Nenhuma verba desta secretaria tem isso.").wait_for()
+    campo.fill("1131.10.305.0020")
+    p.locator("[data-achadas]", has_text="Esta verba já está na compra.").wait_for()
+    campo.fill("1131.10.301.0043.2999.33903000.01500000")
+    p.locator("[data-achadas]", has_text="não está na lei do orçamento").wait_for()
+    p.get_by_role("button", name="Usar a verba 1131.10.301.0043.2999.33903000.01500000").click()
+    p.locator("label", has_text="É registro de preços").click()
+    assert not p.locator("[data-mais-verbas]").is_visible()
+    p.locator("label", has_text="Nenhuma destas").click()
+    p.click("[data-completar] .acoes button")
+    p.locator("h1", has_text="Seguiu").wait_for(timeout=3000)
+    assert "dotacao=outra&dotacao_mais=1131.10.305.0020.2090.33903000.01600000%7C1131.10.301.0043.2999.33903000.01500000" in solto["enviado"]
+
+
+def test_os_campos_ficam_da_mesma_altura(navegador):  # noqa: F811
     p, _ = _abre(navegador, 1280, _completo(True, QUAIS[next(iter(QUAIS))]), "")
-    for nome in ("plano", "dotacao"):
-        p.fill(f"#{nome}_outra", "5555")
-        assert p.locator(f"input[name={nome}][value=outra]").is_checked()                # sem isto o número escrito se perdia, e valia a sugestão
-    assert all(p.locator(f"#{campo}").bounding_box()["height"] >= 40 for campo in ("data", "prioridade", "vinculo", "cada_dias"))      # no Safari do Mac o de escolher tinha 25 pontos
+    p.locator("label", has_text="Nenhuma destas").click()          # um clique abre a busca, já com o cursor nela
+    assert p.evaluate("document.activeElement.id") == "procura-a-verba"
+    assert all(p.locator(f"#{campo}").bounding_box()["height"] >= 40 for campo in ("data", "prioridade", "vinculo", "cada_dias", "procura-a-verba"))      # no Safari do Mac o de escolher tinha 25 pontos
 
 
 @pytest.mark.parametrize("largura", [390, 1280, 1800])
@@ -181,55 +225,53 @@ def test_a_data_o_aviso_e_as_caixas_no_lugar_certo(navegador, largura):  # noqa:
 
 
 def _do_modelo() -> str:
-    """O que o modelo devolve tarde: outro motivo, outra linha e outra dotação, cada um no seu bloco."""
+    """O que o modelo devolve tarde: a outra verba em primeiro."""
     novo = _completo(True, [], " Texto do modelo.")
-    novo["pedido"]["linha_do_plano"], novo["pedido"]["dotacao"] = {**LINHAS[1], "origem": "Do modelo."}, {**DOTACOES[1], "origem": "Do modelo."}
-    novo["opcoes"] = {"plano": [], "dotacao": []}
-    return tela_do_complemento.bloco_do_motivo(novo) + tela_do_complemento.bloco_do_plano(novo) + tela_do_complemento.bloco_da_dotacao(novo)
+    novo["pedido"]["dotacao"], novo["opcoes"] = {**DOTACOES[1], "verbas": DOTACOES[1:], "origem": "Do modelo."}, {"dotacao": DOTACOES[:1]}
+    return tela_do_complemento.bloco_da_dotacao(novo)
 
 
 TELA = """() => Object.fromEntries([...document.querySelectorAll('[data-completar] :is(input:not([type=hidden]),select,textarea)')]
   .filter(c => c.type !== 'radio' || c.checked).map(c => [c.name, c.type === 'checkbox' ? c.checked : c.value]))"""
 
 
-@pytest.mark.parametrize("plano_depois", [False, True])
-def test_a_pagina_recusada_fica_como_a_pessoa_enviou_mesmo_quando_o_modelo_responde_tarde(navegador, plano_depois):  # noqa: F811
-    """O caso da conferência de 27/12/2026: a data no passado volta a página, e a resposta que chega depois apagava o motivo, a outra linha e a outra dotação."""
-    escrito = {"motivo": "O motivo que a pessoa escreveu.", "data": "2020-01-01", "prioridade": "alta", "vinculo": "", "endereco": "Rua da Pessoa, 77", "partes": "3", "cada_dias": "15", "prazo_dias": "9", "plano": "outra", "plano_outra": "8",
-               "dotacao": "outra", "dotacao_outra": "1131.10.301.0016.2110.33903000"} | ({"plano": "491", "plano_outra": "", "plano_depois": "1"} if plano_depois else {})
+def test_a_pagina_recusada_fica_como_a_pessoa_enviou(navegador):  # noqa: F811
+    """O caso da conferência de 27/12/2026: a data no passado volta a página, e a resposta que chegava depois apagava o motivo e a outra dotação."""
+    fora = "1131.10.301.0016.2110.33903000"
+    escrito = {"motivo": "O motivo que a pessoa escreveu.", "data": "2020-01-01", "prioridade": "alta", "vinculo": "", "endereco": "Rua da Pessoa, 77", "partes": "3", "cada_dias": "15", "prazo_dias": "9", "plano": "fora",
+               "dotacao": DOTACOES[1]["codigo"], "dotacao_mais": fora}
     c = _completo(True, [])
-    c["perguntas"] = {"plano": {}, "dotacao": {}, "motivo": {}}
-    c = tela_do_complemento.recusado(c, escrito)
-    p, solto = _abre(navegador, 1280, c, "", espera=True)
+    c["perguntas"] = {"dotacao": {}}
+    p, solto = _abre(navegador, 1280, tela_do_complemento.recusado(c, escrito), "", espera=True)
     antes = p.evaluate(TELA)
-    assert antes["motivo"] == escrito["motivo"] and antes["dotacao_outra"] == escrito["dotacao_outra"] and antes["dotacao"] == "outra" and antes["endereco"] == "Rua da Pessoa, 77"
-    if plano_depois:                                                                         # só a linha que a pessoa nunca viu continua chegando
-        solto["rota"].fulfill(status=200, content_type="text/html; charset=utf-8", body=_do_modelo())
-        p.locator("[data-estado]", has_text="Pronto para você conferir: a linha do plano.").wait_for()
-        assert p.evaluate(TELA) == antes | {"plano": "12"}
-    else:
-        p.wait_for_timeout(500)
-        assert antes["plano"] == "outra" and antes["plano_outra"] == "8" and solto["pedidos"] == [] and p.evaluate(TELA) == antes
+    assert {k: antes[k] for k in ("motivo", "dotacao", "dotacao_mais", "endereco", "plano")} == {k: escrito[k] for k in ("motivo", "dotacao", "dotacao_mais", "endereco", "plano")}
+    p.wait_for_timeout(500)
+    assert solto["pedidos"] == [] and p.evaluate(TELA) == antes and p.locator(f'[data-lista-das-verbas] [data-verba="{fora}"]').is_visible()
 
 
-@pytest.mark.parametrize("fez", ["clicou na que já estava marcada", "está no campo e ainda não escreveu", "escreveu"])
+@pytest.mark.parametrize("fez", ["clicou na que já estava marcada", "está no campo e ainda não escreveu", "acrescentou"])
 def test_o_que_a_pessoa_mexeu_ou_esta_mexendo_a_resposta_do_modelo_nao_troca(navegador, fez):  # noqa: F811
     c = _completo(True, [])
-    c["perguntas"] = {"plano": {}, "dotacao": {}, "motivo": {}}
+    c["perguntas"] = {"dotacao": {}}
     p, solto = _abre(navegador, 1280, c, "", espera=True)
     if fez.startswith("clicou"):
-        p.locator("label", has_text="Linha 491").click()                                     # o navegador não avisa de mudança nenhuma, e a escolha é dela
+        p.locator("label", has_text="unidades básicas").click()                                     # o navegador não avisa de mudança nenhuma, e a escolha é dela
         p.evaluate("document.activeElement.blur()")
     elif fez.startswith("está"):
         p.focus("#motivo")
     else:
-        p.fill("#dotacao_outra", "5555")
+        p.get_by_role("button", name="Acrescentar outra verba").click()
+        p.fill("#procura-a-verba", "vigilancia")
+        p.get_by_role("button", name="Usar a verba").click()
+        p.evaluate("document.activeElement.blur()")
     antes = p.evaluate(TELA)
     solto["rota"].fulfill(status=200, content_type="text/html; charset=utf-8", body=_do_modelo())
-    p.locator("[data-estado]", has_text="Pronto para você conferir").wait_for()
-    depois = p.evaluate(TELA)
-    fica = {"clicou": ["plano"], "está": ["motivo"], "escreveu": ["dotacao", "dotacao_outra"]}[fez.split()[0]]
-    assert {n: depois[n] for n in fica} == {n: antes[n] for n in fica} and depois != antes
+    if not fez.startswith("está"):
+        p.wait_for_timeout(500)
+        assert p.evaluate(TELA) == antes
+        return
+    p.locator("[data-estado]", has_text="A verba está pronta para você conferir.").wait_for()
+    assert p.evaluate(TELA) == antes | {"dotacao": DOTACOES[1]["codigo"]}
     if fez.startswith("está"):
         p.keyboard.type("Oi ")
         assert "Oi " in p.input_value("#motivo")                                             # o cursor continua no campo, e a letra não se perde

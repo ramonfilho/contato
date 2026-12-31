@@ -8,9 +8,9 @@ from datetime import timedelta
 
 import pytest
 
-from contato import publicacao_da_compra, registro_de_acesso, regras_do_edital, tela_da_compra, tela_das_liberacoes
+from contato import complemento_do_pedido, publicacao_da_compra, registro_de_acesso, regras_do_edital, tela_da_compra, tela_das_liberacoes
 from contato import tela_do_piloto as tela
-from tests.test_complemento_pela_tela import _campos, semear_plano
+from tests.test_complemento_pela_tela import _campos
 from tests.test_compra_em_andamento import abrir, andar, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pedido_pelo_catalogo import BASE, SEGREDO
 from tests.test_requisicao_e_liberacoes import HOJE, NUMEROS, PDF, ate_a_ccoaf, ate_a_requisicao, ate_o_parecer, ate_os_numeros, com_precos, escrever_o_edital  # noqa: F401
@@ -54,23 +54,22 @@ def test_a_pagina_diz_o_que_entra_ali_e_so_a_da_vez_tem_formulario(com_precos, s
      [["1131", "2110", "33903000", ""]]),
     ({"dotacao": "registro"}, "A dotação orçamentária será indicada na formalização de cada contrato (Decreto Municipal 846/2023, artigo 18).", None)], ids=["codigo digitado", "registro de preços"])
 def test_o_que_a_pessoa_confirma_no_complete_o_pedido_sai_na_requisicao(com_precos, site, banco, quem, dotacao, dito, colunas):  # noqa: F811
-    """O pedido entrega para a requisição, duas etapas depois: o endereço e o prazo da entrega, a linha do plano anual e a dotação, sem ninguém escrever de novo."""
-    semear_plano(banco)
+    """O pedido entrega para a requisição, duas etapas depois: o endereço e o prazo da entrega, o plano anual e a dotação, sem ninguém escrever de novo."""
     compra = abrir(quem["saude"])
     aberta = site.abre("saude", "/completar", f"processo={compra}")["body"]
-    feito = site.abre("saude", "/completar", campos={**_campos(aberta), "processo": str(compra), "acao": "confirmar", "endereco": "Rua Dois, 225, Centro", "plano": "7", **dotacao})
+    feito = site.abre("saude", "/completar", campos={**_campos(aberta), "processo": str(compra), "acao": "confirmar", "endereco": "Rua Dois, 225, Centro", "plano": "sim", **dotacao})
     assert feito["statusCode"] == 303, re.findall(r'class="br-message danger".*?</div>', html.unescape(feito["body"]), re.S)
     ate_a_requisicao(quem, termo="A vigência do contrato é de 12 meses.", compra=compra)
     lido = certo("documento.ler", usuario_id=quem["saude"], processo_id=compra, tipo="requisicao")
     partes = {p["chave"]: p for p in lido["partes"]}
     assert "Entrega: A entrega será neste endereço: Rua Dois, 225, Centro, de uma vez só, e chega em até " in partes["responsavel"]["texto"]
-    assert "Linha do plano anual: A compra está na linha 7 do plano anual de contratações de " in partes["pedido"]["texto"]
-    assert f"Dotação sugerida, que está no pedido:\n\n{dito}" in partes["dinheiro"]["texto"]
+    assert complemento_do_pedido.NO_PLANO in partes["pedido"]["texto"]
+    assert f"A verba da compra, como está no pedido:\n\n{dito}" in partes["dinheiro"]["texto"]
     assert "confirmar a" not in "".join(p["texto"] for p in partes.values()) and "[FALTA: a dotação" not in partes["previsao"]["texto"]
     quadro = [q["linhas"] for q in partes["previsao"]["quadros"] if q["titulo"] == "Dotação orçamentária"]
     assert quadro == ([colunas] if colunas else []) and lido["documento"]["faltas"] == 0                # o prazo é o dia que ela disse no Complete o pedido
     pagina = site.pagina("central", "/documento", f"processo={compra}&tipo=requisicao")
-    assert "Rua Dois, 225, Centro" in pagina and "linha 7 do plano anual" in pagina
+    assert "Rua Dois, 225, Centro" in pagina and complemento_do_pedido.NO_PLANO in pagina
 
 
 def liberar_pela_tela(site, compra, por, resposta, **mais):  # noqa: F811

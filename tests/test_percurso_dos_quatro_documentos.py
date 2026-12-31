@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from contato import db, documentos_do_processo, modelo, nuvem, regras_do_edital
+from contato import complemento_do_pedido, db, documentos_do_processo, modelo, nuvem, regras_do_edital
 from contato import gasto_da_chave as gasto
 from contato import tela_do_documento as documento
 from contato import tela_do_piloto as tela
@@ -30,7 +30,7 @@ from contato.tela_da_compra import agora
 from contato.lambdas import compras_banco
 from contato.lambdas import redator as na_nuvem
 from tests.test_busca_e_custo_do_piloto import BASE, SEGREDO
-from tests.test_complemento_pela_tela import _campos, semear_plano
+from tests.test_complemento_pela_tela import _campos
 from tests.test_compra_em_andamento import andar, banco, certo, com_precos, escrever, papel, piloto, quem  # noqa: F401
 from tests.test_redator_na_nuvem import CHAVE, PARTE, CopiasDaFuncaoDoBanco, ModeloDeMentira, _juntos, resposta
 
@@ -385,12 +385,11 @@ def test_do_pedido_completo_ao_pronto_para_publicar_com_o_redator_da_nuvem(casa,
     """As etapas uma entregando para a outra, pelas páginas (28/12/2026): o que a pessoa confirma no Complete o pedido chega à requisição e ao edital, as três respostas de fora entram pela página
     delas, e os números do fim caem na capa que o redator escreveu, sem mexer no corpo aprovado."""
     casa.mentira.responde, saude, central = copia_a_ficha, casa.saude, casa.central
-    semear_plano(banco)
     banco.execute("UPDATE usuario SET cargo = 'Assistente administrativo', matricula = '1234-5'")
     destino = saude.aperta("/pedido", "", "Abrir pedido", t_1="cadeira de rodas", n_1="2", u_1="", a_1="cadeira de rodas", i_1="nenhum", c_1="pessoa:cadeira de rodas")
     compra = int(re.search(r"/completar\?processo=(\d+)", destino)[1])
     onde = f"processo={compra}"
-    saude.aperta("/completar", onde, "Confirmar e seguir", **{**_campos(saude.ve("/completar", onde)), "endereco": "Rua Dois, 225, Centro", "plano": "7", "dotacao": "outra",
+    saude.aperta("/completar", onde, "Confirmar e seguir", **{**_campos(saude.ve("/completar", onde)), "endereco": "Rua Dois, 225, Centro", "plano": "sim", "dotacao": "outra",
                                                               "dotacao_outra": "1131.10.301.0016.2110.33903000"})
     saude.aperta("/compras-parecidas", onde, "Escrever sem modelo")
 
@@ -420,7 +419,7 @@ def test_do_pedido_completo_ao_pronto_para_publicar_com_o_redator_da_nuvem(casa,
 
     # a requisição já nasceu com o que a pessoa confirmou no pedido e com o valor da pesquisa de preços
     requisicao = {p["chave"]: p["texto"] for p in certo("documento.ler", usuario_id=casa.ids["saude"], processo_id=compra, tipo="requisicao")["partes"]}
-    assert "linha 7 do plano anual" in requisicao["pedido"] and "Rua Dois, 225, Centro" in requisicao["responsavel"] and "1131.10.301.0016.2110.33903000" in requisicao["dinheiro"]
+    assert complemento_do_pedido.NO_PLANO in requisicao["pedido"] and "Rua Dois, 225, Centro" in requisicao["responsavel"] and "1131.10.301.0016.2110.33903000" in requisicao["dinheiro"]
     assert "R$ 220,00" in requisicao["itens"] and "Dotação orçamentária: 1131.10.301.0016.2110.33903000." in requisicao["previsao"]
     envia_e_aprova(casa, compra, "requisicao")
     responde("orcamento", "ha_dinheiro", numero="77/2026")

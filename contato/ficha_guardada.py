@@ -22,7 +22,7 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from contato import codigo_da_dotacao, ficha_do_termo, leitura_do_termo, regras_do_edital
+from contato import ficha_do_termo, leitura_do_termo, regras_do_edital
 from contato.etapas_da_compra import NOMES_DOS_DADOS as NOMES
 from contato.redator_ficha import CORRIGIDO, PEDIDO_DELA, PRAZOS
 from contato.redator_palavras import _COM_UNIDADE, FALTA, simples
@@ -66,8 +66,8 @@ _QUEM = re.compile(r"(?:pel[oa]s?|por)\s+((?:um[a]?\s+)?(?:gestor|fiscal|comiss|
 _SEM_AMOSTRA = re.compile(r"\b(?:nao|dispens\w+|sem|nenhuma|desnecessari\w+)\b[^.;]{0,60}\bamostras?\b|\bamostras?\b[^.;]{0,60}\b(?:nao|dispensad\w+|desnecessari\w+)\b")
 _COM_AMOSTRA = re.compile(r"\b(?:exig\w+|apresent\w+|entreg\w+|envi\w+|solicit\w+|pede\w*|deve\w*)\b[^.;]{0,80}\bamostras?\b|\bamostras?\b[^.;]{0,80}\b(?:exigid\w+|apresentad\w+|entreg\w+|enviad\w+|obrigatori\w+|avaliad\w+|aprova\w+)")
 _PRAZO_CLARO = re.compile(r"(?:prazo (?:de|da|do|para a?|maximo de|maximo para a?)\s*(?:entrega|execucao|fornecimento)|entreg\w+[^.;]{0,60}?(?:em ate|no prazo|prazo de))")
-_DO_CAMPO = {"prazo": r"\bprazo\b[^\]]*(?:entrega|execucao)", "local": r"\bendereco\b|\blocal d", "dotacao": r"\bdotacao", "plano": r"\bplano\b"}
-_TEXTO_DO_CAMPO = {"prazo": "Prazo da entrega: {}.", "local": "Local: {}.", "dotacao": "Dotação orçamentária: {}.", "plano": "Linha do plano anual: {}."}
+_DO_CAMPO = {"prazo": r"\bprazo\b[^\]]*(?:entrega|execucao)", "local": r"\bendereco\b|\blocal d", "plano": r"\bplano\b"}
+_TEXTO_DO_CAMPO = {"prazo": "Prazo da entrega: {}.", "local": "Local: {}.", "plano": "Plano anual: {}."}
 
 
 @dataclass(frozen=True)
@@ -168,13 +168,13 @@ def valores(ficha: Mapping[str, Any]) -> dict[str, str]:
     saem, regras, decide = {}, ficha.get("regras") or {}, ficha.get("decide") or {}
     for k, r in regras.items():
         t = r.get("texto") or ""
-        if k == "amostra" or k not in NOMES or (k == "prazo" and "ainda não informou" in t):
+        if k in ("amostra", "dotacao") or k not in NOMES or (k == "prazo" and "ainda não informou" in t):
             continue
         if k == "provisorio":
             saem[k] = _quem(t) or t
         elif k == "prazo":
             saem[k] = re.sub(r"^Prazo d[ao] \w+:\s*", "", t).rstrip(".")
-        elif k in ("local", "dotacao", "plano"):
+        elif k in ("local", "plano"):
             saem[k] = t.partition(": ")[2].rstrip(".")
         elif k == "definitivo":
             saem[k] = f"{r.get('valor') or ''}, {_quem(t)}".strip(", ")
@@ -453,9 +453,6 @@ def _lugares(texto: str, titulo: str, ficha: Mapping[str, Any], mudancas: Sequen
     for m in FALTA.finditer(texto):                          # o que faltava e já foi informado
         if (k := next((k for k, padrao in _DO_CAMPO.items() if re.search(padrao, simples(m.group(0)))), None)) and agora.get(k):
             saem.append(Lugar(k, m.group(0), m.start(), m.end(), agora[k], True))
-    for c in codigo_da_dotacao.achar(texto) if antigos.get("dotacao") else ():          # a verba de antes, em qualquer escrita
-        if not codigo_da_dotacao.mesma(c.texto, agora["dotacao"]) and any(codigo_da_dotacao.mesma(c.texto, v) for v in antigos["dotacao"]):
-            saem.append(Lugar("dotacao", next(f for i, f in _frases(texto) if i + len(f) > c.inicio), c.inicio, c.fim, agora["dotacao"], not _entre_aspas(texto, c.inicio)))
     if _marcas(texto).isdisjoint(_marcas(" ".join(v for vs in antigos.values() for v in vs))):
         return saem
     tem = {k: [n for v in vs for n in _normas(v)] for k, vs in antigos.items() if not k.startswith(REQUISITO)}
@@ -604,9 +601,7 @@ def na_compra(compra: Mapping[str, Any], ficha: Mapping[str, Any] | None) -> dic
         saem["entrega"] = entrega
         if pedido:
             saem["pedido"] = {**pedido, "entrega": nova}
-    for k, campo in (("dotacao", "dotacao"), ("plano", "linha_do_plano")):
-        if k == "dotacao" and (saem.get("pedido") or {}).get(campo):
-            continue          # a dotação que vale é a do pedido, e a correção num documento já a trocou lá (contato/dotacao_da_compra.py)
+    for k, campo in (("plano", "linha_do_plano"),):          # a verba não é dado da ficha: ela mora num campo só (contato/verba_da_compra.py)
         if v := ditos_por_ela.get(k):
             saem[campo] = v
             if (saem.get("pedido") or {}).get(campo):

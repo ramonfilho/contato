@@ -77,6 +77,8 @@ _L = r"[^\S\n]{0,3}[.\-–—/|]?[^\S\n]{0,3}"
 _QUASE = re.compile(rf"{_ANTES}\d{{4}}{_L}\d{{2}}{_L}\d{{3}}[^\w\n]{{1,4}}\d[\d.\-–/ ]*")          # quatro pedaços ou mais que ninguém leu
 _QUASE_SEM = re.compile(rf"(?<![\w.,/]){_FUNCAO}[^\w\n]{{1,4}}\d{{3}}[^\w\n]{{1,4}}\d{{1,4}}[^\w\n]{{1,4}}\d\.?\d{{3}}(?!\d)|{_ANTES}1[0-3]\d\d\.[0-29]\d{{3}}(?![\d/]|[.,]\d)")          # o mesmo sem a unidade, e só a unidade e a ação
 _QUASE_CURTO = re.compile(rf"{_ANTES}\d{{4}}(?:[^\w\n]{{1,4}}\d{{2,8}}){{2,}}")
+NATUREZAS = {"339030": "material de consumo", "339032": "material para distribuição gratuita", "339039": "serviços de empresa", "339040": "serviços de tecnologia",
+             "449052": "equipamento e material permanente", "449051": "obra", "339036": "serviços de pessoa física", "339033": "passagens"}
 PEDACOS = ("unidade", "funcao", "subfuncao", "programa", "acao", "natureza", "fonte")
 
 

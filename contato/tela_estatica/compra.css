@@ -263,6 +263,16 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 @media(max-width:760px){.filtros.completar #motivo{min-height:216px}.filtros.completar #endereco{min-height:120px}}
 .filtros.completar .enderecos:not([hidden]){display:grid;gap:6px;justify-items:start}
 .filtros.completar .enderecos .br-button{height:auto;min-height:36px;padding:6px 14px;text-align:left;white-space:normal;font-size:14.5px;overflow-wrap:anywhere}
+/* a verba da compra: as acrescentadas e as achadas na busca, cada uma com um botão só */
+.filtros.completar .mais-verbas:not([hidden]){display:grid;gap:8px;justify-items:start}
+.filtros.completar .mais-verbas>div{width:100%}
+.filtros.completar .verbas{list-style:none;margin:0;padding:0;width:100%;display:grid;gap:6px}
+.filtros.completar .verbas li{display:flex;gap:12px;align-items:center;justify-content:space-between;margin:0;padding:8px 12px;border:1px solid var(--bring-soft);border-radius:8px;overflow-wrap:anywhere}
+.filtros.completar .verbas li.dita{border:0;padding:4px 0}
+.filtros.completar .verbas li>span{min-width:0}
+.filtros.completar .verbas .codigo{white-space:normal}
+.filtros.completar .verbas .br-button{flex:none;min-height:44px}
+.troca-a-verba{white-space:nowrap}
 .filtros.completar table{width:100%;max-width:420px;border-collapse:collapse;table-layout:fixed}
 .filtros.completar th{text-align:left;font-size:14.5px;padding:4px 8px 4px 0}
 .filtros.completar td{padding:3px 8px 3px 0}

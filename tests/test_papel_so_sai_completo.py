@@ -21,7 +21,7 @@ from tests.test_tela_da_compra import site  # noqa: F401
 POR_PREENCHER = re.compile(r"\[(?:FALTA|a secretaria informa)|\bFalta (?:dizer|[ao]s?) ")
 RESPOSTAS = {"motivo": {"motivo": "A unidade nova precisa de cadeiras.", "data": "2027-03-15", "prioridade": "alta", "vinculo": ""},
              "entrega": {"endereco": "Rua A, 10", "partes": 1, "cada_dias": 0, "prazo_dias": 15, "prazo_uteis": True},
-             "plano": {"numero": 7, "ano": 2027, "classe": "CADEIRAS", "secretaria": "Saúde", "valor": 100}, "dotacao": {"codigo": VELHA}}
+             "plano": {"no_plano": True}, "dotacao": {"codigo": VELHA}}
 
 
 def responde(banco, usuario, compra, confirmado=True, **outras):  # noqa: F811

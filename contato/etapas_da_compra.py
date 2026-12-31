@@ -30,7 +30,7 @@ ETAPA_DO_DOCUMENTO = {tipo: etapa for etapa, tipos in DOCUMENTOS.items() for tip
 NOMES_DOS_DADOS = {"prazo": "Prazo da entrega", "local": "Local da entrega", "provisorio": "Quem faz o recebimento provisório", "definitivo": "Recebimento definitivo", "troca": "Prazo da troca do item recusado",
          "pagamento": "Prazo do pagamento", "vigencia": "Vigência do contrato", "reajuste": "Índice do reajuste", "garantia": "Garantia do produto", "amostra": "Amostra", "horario": "Horário da entrega",
          "participacao": "Participação de microempresa", "multa_atraso": "Multa por atraso", "multa_fora_da_especificacao": "Multa por entregar fora da especificação",
-         "multa_outra_obrigacao": "Multa por descumprir outra obrigação", "multa_extincao": "Multa na extinção do contrato", "dotacao": "Dotação orçamentária", "plano": "Linha do plano anual"}
+         "multa_outra_obrigacao": "Multa por descumprir outra obrigação", "multa_extincao": "Multa na extinção do contrato", "dotacao": "Dotação orçamentária", "plano": "Plano anual"}
 MEDIDA, NOME_DA_MEDIDA = "medida", "Medida do que é pedido"
 NOMES_DOS_DOCUMENTOS = {
     "pedido": ("Documento do pedido", "o documento do pedido"), "estudo_tecnico": ("Estudo técnico", "o estudo técnico"),
@@ -215,6 +215,13 @@ def pode_mexer_no_texto(quem: dict[str, Any], compra: dict[str, Any], tipo: str,
         return quem_escreve(tipo) in faz_a_parte_de(quem, compra)
     return (situacao["etapa"] == ETAPA_DO_DOCUMENTO[tipo] and situacao["momento"] in ("escrever", "escrevendo", "conferir", "corrigir")
             and quem_escreve(tipo) in faz_a_parte_de(quem, compra))
+
+
+def pode_trocar_a_verba(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
+    """A verba muda num campo só, enquanto a compra está com quem escreve: a secretaria até a pesquisa de preços, e depois quem pode corrigir o documento da etapa."""
+    if ORDEM[situar(compra)["etapa"]] <= ORDEM["pesquisa-de-precos"]:
+        return SECRETARIA in faz_a_parte_de(quem, compra)
+    return any(pode_mexer_no_texto(quem, compra, t) for t in ("termo_de_referencia", "requisicao", *DOCUMENTOS["edital"]))
 
 
 def ainda_procura_precos(situacao: dict[str, Any]) -> bool:

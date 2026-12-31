@@ -226,7 +226,6 @@ FORA_DA_PORTA: dict[str, Regra] = {
                                 f"{_ITEM}:ESCOLHA", f"{_ITEM}:CONFERENCIA", f"{_ITEM}:_corpo", dias=180),
     "nomes_da_coisa": _fora("até 3 nomes e o da compra mais comum", "o texto do pedido", "180 dias", PREFEITURA, "com o agente do ramo procura-do-pedido-2026-12-27, que já guarda os nomes",
                             f"{_JUIZ}:SISTEMA_DOS_NOMES", f"{_JUIZ}:nomes_da_coisa", f"{_JUIZ}:chamar", f"{_JUIZ}:_responder", dias=180),
-    "linha_do_plano": _fora("a linha do plano anual", "a compra e os itens dela", _NA_COMPRA, COMPRA, _442, "contato/complemento_do_pedido.py", _MANDA),
     "dotacao": _fora("a dotação", "a compra e a secretaria", _NA_COMPRA, COMPRA, _442, "contato/complemento_do_pedido.py", _MANDA),
     "motivo_da_compra": _fora("o motivo escrito", "a compra e os itens dela", _NA_COMPRA, COMPRA, _442, "contato/complemento_do_pedido.py", _MANDA),
     "medidas_do_preco": _fora("as medidas que formam o preço", "o objeto e a versão das normas", "90 dias, porque norma muda", PREFEITURA, _442, "contato/medidas_do_preco.py", _MANDA, dias=90),
