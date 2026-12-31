@@ -406,7 +406,7 @@ def test_quem_entra_de_novo_em_outra_aba_enquanto_a_pagina_espera_nao_perde_o_te
     velho = next(c for c in p.ctx.cookies() if c["name"] == tela.COOKIE)
     p.ctx.add_cookies([{**velho, "value": tela.abrir_sessao(SEGREDO, dono)}])
     expect(p.pg.locator("#c-sei")).to_have_value("2026.0001")
-    assert casa.quantos("POST", "/compra") == 2 and "Envio recusado" not in p.pg.inner_text("main") and p.erros == []
+    assert casa.quantos("POST", "/compra", acao="anotar") == 2 and "Envio recusado" not in p.pg.inner_text("main") and p.erros == []
     if queda == "cai":
         expect(p.pg.locator(".ui-faixa")).to_contain_text("o que você escreveu está de volta")
         assert not casa.le("SELECT 1 FROM envio_da_tela")
