@@ -11,3 +11,6 @@
 - A embalagem dentro da outra conta pelo total: "caixa com 25 pacotes de 100" são 2.500.
 - O aluguel de um aparelho ou de um veículo não é mais tratado como serviço de um contrato só. Sem a medida no pedido, a página pergunta se o preço é por dia, por mês ou por quilômetro.
 - O modelo se troca na variável `CONTATO_PRECOS_MODELO`. Sem ela, é o Haiku 5.5. Quem muda uma regra da leitura soma um em `REGRA_DA_LEITURA`, e as compras são lidas de novo.
+- O pedido de uma palavra só ("tablet") avisa que o preço muda com o tipo, e o do pacote sem tamanho diz de que tamanho são os preços.
+- A medida sugerida que não dá valor (o freezer por diária ia de R$ 22 a R$ 277) dá lugar à seguinte, e o preço não some depois da conferência.
+- A troca para o Sonnet 5.6 não manda mais o pedido que ele recusa, que é o de desligar o pensamento.

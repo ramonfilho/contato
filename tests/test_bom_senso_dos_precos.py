@@ -192,3 +192,10 @@ def test_a_compra_do_aparelho_nao_da_o_preco_do_aluguel_dele():
     aluguel, venda = {"texto": "locação de workstation", "unidade": "unidade", "quantidade": 12.0}, {"texto": "workstation", "unidade": "unidade", "quantidade": 12.0}
     comprada, alugada = compra(1, 14540.0, "WORKSTATION"), compra(2, 1400.0, "LOCACAO DE WORKSTATION")
     assert [leitura.contradiz(i, c, False) for i in (aluguel, venda) for c in (comprada, alugada)] == ["é compra, e não aluguel", "", "", "é aluguel, e não compra"]
+
+
+def test_o_pedido_que_diz_o_fardo_nao_pergunta_se_o_preco_e_do_rolo():
+    papel = {"texto": "papel higiênico fardo contendo 64 unidades", "unidade": "UNIDADE", "quantidade": 180}
+    linhas = [{"id": n, "preco": 70.0 + n, "unidade": "FARDO", "descricao": "PAPEL HIGIÊNICO", "veredito": "outra_unidade", "cabem": 16.0} for n in range(3)]
+    assert bom._caixa(papel, linhas) is None
+    assert bom._caixa({**papel, "texto": "papel higiênico"}, linhas) is not None

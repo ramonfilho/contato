@@ -273,3 +273,24 @@ def test_o_aluguel_de_um_aparelho_nao_e_so_deste_contrato(texto, so_deste):
     dita = "UMA UNIDADE É: um serviço\nO TAMANHO DEPENDE DE: o prazo\nTIPO: só deste contrato\nNOMES: locação"
     tipo = precos.do_item({"texto": texto, "unidade": "serviço", "quantidade": 6}, "chave", lambda _chave, _corpo: {"content": [{"type": "text", "text": dita}], "usage": {"input_tokens": 1, "output_tokens": 1}, "stop_reason": "end_turn"})
     assert tipo["so_deste_contrato"] is so_deste
+
+
+@pytest.mark.parametrize(("modelo", "desliga"), [("claude-haiku-5-5", True), ("claude-sonnet-5-6", False)])
+def test_trocar_o_modelo_nao_manda_o_pedido_que_ele_recusa(monkeypatch, modelo, desliga):
+    monkeypatch.setattr(precos, "MODELO", modelo)
+    corpos = []
+
+    def chamada(_chave, corpo):
+        corpos.append(corpo)
+        return {"content": [{"type": "text", "text": "TIPO: comum"}], "usage": {"input_tokens": 1, "output_tokens": 1}, "stop_reason": "end_turn"}
+    precos.do_item({"texto": "tablet", "unidade": "unidade", "quantidade": 10}, "chave", chamada)
+    assert len(corpos) == 3 and all(c["model"] == modelo and (c.get("thinking") == {"type": "disabled"}) == desliga for c in corpos)
+
+
+@pytest.mark.usefixtures("o_programa_decide")
+def test_a_recusa_por_um_detalhe_do_fim_do_texto_fica_sem_confirmar():
+    item = {"texto": "bebedouro industrial 100 litros 3 torneiras", "unidade": "unidade", "quantidade": 2}
+    compra = {"id": 1, "descricao": "BEBEDOURO INDUSTRIAL, 100 LITROS, EM ACO INOXIDAVEL, 03 TORNEIRAS, PINTURA EPOXI, GABINETE REFORCADO, PES REGULAVEIS, TAMPA PLASTICA, SERPENTINA EM COBRE, COM BIOFILTRO ACOPLADO",
+              "unidade": "UNIDADE", "quantidade": 4}
+    lida = precos.ler_uma(item, compra, [])
+    assert precos.ler_resposta("1: SAI | BIOFILTRO ACOPLADO | conjunto com filtro", item, [compra], {1: lida})[1]["veredito"] == "duvida"

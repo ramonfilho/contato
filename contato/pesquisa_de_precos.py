@@ -15,6 +15,7 @@ Saída: `ler` devolve tudo o que a tela mostra, `resumo` devolve o que os docume
 from __future__ import annotations
 
 import base64
+import collections
 import datetime as dt
 import functools
 import hashlib
@@ -34,7 +35,9 @@ from contato import (
     db,
     etapas_da_compra,
     juiz_dos_precos,
+    leitura_das_compras,
     respostas_guardadas,
+    trava_das_unidades,
 )
 from contato.cpf_no_texto import sem_cpf
 
@@ -174,7 +177,20 @@ def _pela_medida(item: dict, achados: list[dict]) -> list[dict]:
         achados, falta = busca_de_precos.dar_faixas(achados, de_cada, quantidade), "o tamanho do pacote"
     elif busca_de_precos.pergunta_a_medida(achados, quantidade):
         achados, falta = busca_de_precos.dar_faixas(achados, {}, quantidade, por_medida=True), "por qual medida o preço é pago"
+        achados = _a_que_da_valor(achados)
     return [{**l, "o_pedido_nao_diz": l.get("o_pedido_nao_diz") or falta} for l in achados] if any(l.get("faixa") for l in achados) else achados
+
+
+def _a_que_da_valor(achados: list[dict]) -> list[dict]:
+    """A medida sugerida é a da maioria das compras. Quando os preços dela vão longe demais um do outro e não dão valor, vale a seguinte: o freezer por diária ia de R$ 22 a R$ 277, e por mês saía a R$ 649."""
+    if _da_valor(achados):
+        return achados
+    contadas = collections.Counter(l["faixa"] for l in achados if l.get("faixa"))
+    for nome, _ in contadas.most_common():
+        outra = [{**l, "sugerida": l.get("faixa") == nome} for l in busca_de_precos.da_faixa(achados, nome)]
+        if _da_valor(outra):
+            return outra
+    return achados
 
 
 def _da_valor(achados: Sequence[dict]) -> bool:
@@ -401,9 +417,9 @@ def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int,
         if not _historia(a, processo_id, [item])[item_id]["espera"]:
             return {"guardou": True, "valem": None, "pronto": True}
         achados = [] if sem_comparacao else _escolher(a, item, conferencia)
-        espalhados, achados = [], _pela_medida(item, achados)
+        espalhados, achados, vago = [], _pela_medida(item, achados), leitura_das_compras.so_o_nome(_para_o_juiz(item))
         # os preços das compras que o programa achou claras são da mesma coisa, por mais longe que estejam um do outro
-        if not busca_de_precos.em_duvida(achados) and not any(l.get("faixa") for l in achados) and busca_de_precos.espalhou(achados) and not (busca_de_precos.sao_claras(achados) and _da_valor(achados)):
+        if not busca_de_precos.em_duvida(achados) and not any(l.get("faixa") for l in achados) and busca_de_precos.espalhou(achados, busca_de_precos.ESPALHADO_SEM_DETALHE if vago else busca_de_precos.ESPALHADO) and (vago or not (busca_de_precos.sao_claras(achados) and _da_valor(achados))):
             espalhados = [l for l in achados if l["vale"] is not None and l["veredito"] != "reserva"]
             if tipos is not None:
                 achados = busca_de_precos.dar_faixas(achados, {espalhados[k - 1]["id"]: nome for k, nome in tipos["de_cada"] if 0 < k <= len(espalhados)}, float(item["quantidade"]))
@@ -482,7 +498,7 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
     return {"item_id": item["id"], "texto": item["texto"], "descricao": item["descricao"], "quantidade": item["quantidade"], "unidade": item["unidade"] or "unidade",
             "precos": list(precos.values()), "cotacoes": list(cotacoes.values()), "valem": len(valem), "unitario": unitario,
             "total": None if unitario is None else _centavos(unitario * item["quantidade"]), "falta": falta, "justificativa": justificativa,
-            "conferido": bool((achado or {}).get("conferido")), "sem_comparacao": sem_comparacao, "o_que_fazer": o_que_fazer, "incerto": incerto,
+            "conferido": bool((achado or {}).get("conferido")), "sem_comparacao": sem_comparacao, "o_que_fazer": o_que_fazer, "incerto": incerto or (_o_pedido_diz_pouco(item, [p for p in precos.values() if p["usa"]], bool(nao_diz)) if (achado or {}).get("conferido") and not de_antes else None),
             "a_cotar": a_cotar,
             "escolha": {"frase": f"O pedido não diz {nao_diz}.", "faixas": faixas, "escolhida": escolhida, "da_pessoa": escolheu is not None, "pendente": bool(sem_resposta and faixas)} if nao_diz else None,
             "justificativa_do_sistema": _sem_comparar(motivo, bool(valem)) if motivo else _explica(publicos, sum(1 for c in cotacoes.values() if c["usa"])), "quem_vendeu": list(vendeu.values())[::-1][:8], "pesquisado_em": (achado or {}).get("pesquisados_em")}
@@ -510,6 +526,25 @@ def _incerto(precos: Sequence[dict], quantidade: float = 0) -> dict[str, Any] | 
         quantas = "nenhuma compra achada diz" if not dizem else f"só {dizem} das {len(usados)} compras {'diz' if dizem == 1 else 'dizem'}"
         return {"menor": min(p["vale"] for p in usados), "maior": max(p["vale"] for p in usados), "frase": f"O valor é incerto: {quantas} {medida}, que o pedido pede."}
     return None
+
+
+def _so_de_um_tamanho(item: Mapping[str, Any], usados: Sequence[dict]) -> dict[str, Any] | None:
+    """O pedido do pacote que não diz quanto vem nele, quando os preços são todos do mesmo tamanho: a pessoa precisa saber qual é."""
+    ditos = {trava_das_unidades.do_pacote(p) for p in usados} - {None}
+    if trava_das_unidades.embalagem(item["unidade"]) not in trava_das_unidades.DE_UMA_COISA_SO or trava_das_unidades.quantas_vem(item) or trava_das_unidades.do_pacote(item) or len(ditos) != 1:
+        return None
+    grupo, tamanho = ditos.pop()
+    return {"menor": min(p["vale"] for p in usados), "maior": max(p["vale"] for p in usados), "frase": f"O pedido não diz quanto vem em cada pacote. Estes preços são de pacotes de {trava_das_unidades.da_medida(tamanho, grupo)}."}
+
+
+def _o_pedido_diz_pouco(item: Mapping[str, Any], usados: Sequence[dict], perguntou: bool) -> dict[str, Any] | None:
+    """O aviso do pedido que não diz o que muda o preço: o tamanho do pacote, ou nada além do nome da coisa ("tablet"). A página que já pergunta não avisa de novo."""
+    if not usados or perguntou:
+        return None
+    if leitura_das_compras.so_o_nome(_para_o_juiz(item)):
+        return {"menor": min(p["vale"] for p in usados), "maior": max(p["vale"] for p in usados),
+                "frase": f'O pedido só diz "{(item["texto"] or "").strip().lower()}", sem medida nem tipo. As compras achadas podem ser de tipos diferentes, e o preço muda com isso.'}
+    return _so_de_um_tamanho(item, usados)
 
 
 def _sem_comparar(motivo: str, empresa_respondeu: bool) -> str:

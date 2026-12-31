@@ -193,7 +193,7 @@ def _caixa(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]]) -> Duas
     a licença com 16 núcleos e a locação de 3 carros também dizem quantos vêm, e ninguém compra "por embalagem" delas."""
     caixas = [l for l in linhas if l["veredito"] == "outra_unidade" and (l.get("cabem") or 1) > 1 and l["preco"] > 0 and _outras_leituras(item, l) == [1.0]]
     nomes = [_nome_da_caixa(l) for l in caixas if trava.nome(l["unidade"]) not in trava.SEM_MEDIDA]
-    if not nomes or _e_servico(item) or any(trava.tamanhos(item, g) for g in ("peso", "volume")):       # quem pede "copo de 200 ml" já disse o que é uma unidade
+    if not nomes or _e_servico(item) or trava.quantas_vem(item) - {1} or any(trava.tamanhos(item, g) for g in ("peso", "volume")):       # quem pede "copo de 200 ml" ou "fardo contendo 64 unidades" já disse o que é uma unidade
         return None
     grande = max(dict.fromkeys(nomes), key=nomes.count)
     iguais = [l for l in caixas if _nome_da_caixa(l) == grande]

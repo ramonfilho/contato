@@ -5,6 +5,7 @@ import pytest
 
 from contato import busca_de_precos as busca
 from contato import leitura_das_compras as leitura
+from contato import pesquisa_de_precos
 from contato import trava_das_unidades as trava
 
 ACUCAR = {"texto": "ACUCAR TIPO CRISTAL BRANCO DE ORIGEM VEGETAL CONSTITUIDO FUNDAMENTALMENTE DE SACAROSE DE CANA DE ACUCAR", "unidade": "PACOTE", "quantidade": 350}
@@ -176,3 +177,38 @@ def test_o_registro_de_outro_diametro_nominal_sai():
     registro = {"texto": "REGISTRO DE ESFERA PVC COM VOLANTE VS SOLDAVEL DN 25 MM COM CORPO DIVIDIDO", "unidade": "unidade", "quantidade": 150}
     assert ler(registro, "REGISTRO DE ESFERA, PVC, COM VOLANTE, VS, SOLDAVEL, DN 25 MM, COM CORPO DIVIDIDO")["decide"] == "entra"
     assert "DN 50 MM" in ler(registro, "REGISTRO DE ESFERA, PVC, COM VOLANTE, VS, SOLDAVEL, DN 50 MM, COM CORPO DIVIDIDO")["porque"]
+
+
+def test_as_faixas_que_so_se_encostam_nao_sao_a_mesma():
+    geladeira = {"texto": "geladeira 1 porta de 250 a 300 litros", "unidade": "unidade", "quantidade": 10}
+    assert ler(geladeira, "GELADEIRA 1 PORTA, CAPACIDADE 300 A 350 L")["decide"] == ler(geladeira, "GELADEIRA 1 PORTA 240 LITROS")["decide"] == "sai"
+    assert ler(geladeira, "GELADEIRA 1 PORTA, CAPACIDADE 280 A 320 L")["decide"] == ler(geladeira, "GELADEIRA 1 PORTA 300 LITROS")["decide"] == "entra"
+
+
+def test_o_que_serve_para_adulto_e_crianca_nao_e_o_de_adulto():
+    assert "INFANTIL E ADULTO" in ler({"texto": "protetor de tireoide adulto", "unidade": "unidade", "quantidade": 8}, "PROTETOR DE TIREOIDE TAMANHO INFANTIL E ADULTO")["porque"]
+
+
+def test_o_pedido_de_uma_palavra_e_o_que_diz_mais():
+    assert leitura.so_o_nome({"texto": "TABLET"}) and not leitura.so_o_nome({"texto": "tablet 64 gb"}) and not leitura.so_o_nome({"texto": "cadeira giratória"})
+
+
+def test_o_pacote_sem_tamanho_avisa_de_que_tamanho_sao_os_precos():
+    usados = [{"descricao": f"AÇÚCAR CRISTAL 5KG {n}", "unidade": "PACOTE", "vale": 18.0 + n} for n in range(3)]
+    dito = pesquisa_de_precos._so_de_um_tamanho({"texto": "açúcar cristal", "unidade": "pacote", "quantidade": 350}, usados)
+    assert dito["frase"] == "O pedido não diz quanto vem em cada pacote. Estes preços são de pacotes de 5 quilos."
+    assert pesquisa_de_precos._so_de_um_tamanho({"texto": "açúcar cristal 5 kg", "unidade": "pacote", "quantidade": 350}, usados) is None
+
+
+def test_o_pedido_de_uma_palavra_so_avisa_que_o_preco_muda_com_o_tipo():
+    usados, item = [{"descricao": "TABLET 64 GB", "unidade": "UN", "vale": 1000.0}], {"texto": "Tablet", "descricao": None, "unidade": "unidade", "quantidade": 10}
+    assert pesquisa_de_precos._o_pedido_diz_pouco(item, usados, False)["frase"].startswith('O pedido só diz "tablet", sem medida nem tipo.')
+    assert pesquisa_de_precos._o_pedido_diz_pouco(item, usados, True) is None is pesquisa_de_precos._o_pedido_diz_pouco({**item, "texto": "tablet 64 gb"}, usados, False)
+
+
+def test_a_medida_sem_valor_nao_e_a_sugerida():
+    def linha(n, faixa, vale):
+        return {"id": n, "faixa": faixa, "vale": vale, "usa": True, "antigo": False, "nota": 0.9, "veredito": "mesmo", "falta": "", "motivo": "", "sugerida": faixa == "por diária", "preco": vale, "por": faixa.removeprefix("por ")}
+    linhas = busca.da_faixa([linha(1, "por diária", 20.0), linha(2, "por diária", 80.0), linha(3, "por diária", 270.0), linha(4, "por mês", 649.0)], "por diária")
+    usados = [l for l in pesquisa_de_precos._a_que_da_valor(linhas) if l["usa"]]
+    assert [l["vale"] for l in usados] == [649.0] and usados[0]["sugerida"]

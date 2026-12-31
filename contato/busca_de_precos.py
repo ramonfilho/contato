@@ -52,6 +52,7 @@ NOME_NO_LUGAR = (1, 0.9, 0.75)   # a nota quando o nome do produto é a primeira
 PESO_DA_QUANTIDADE = 0.06  # quanto a nota cai a cada vez que a quantidade muda dez vezes
 FOLGAS = (0.05, 0.1, 0.2, 0.3)   # quanto abaixo do mais parecido um preço ainda pode ficar: a seguinte só quando a de antes não deixa três preços que valem
 SEMELHANCA_MINIMA = 0.4
+ESPALHADO_SEM_DETALHE = 2.0   # o mesmo, para o pedido que só diz o nome da coisa ("tablet"): a memória e a tela mudam o preço, e o pedido não diz nenhuma
 ESPALHADO = 3.0           # o maior preço que vale, dividido pelo menor: daqui para cima o valor do meio é incerto
 FALTA_A_MEDIDA = "Falta escolher a medida deste item. O preço entra na conta com a sua resposta."
 MIL = 1000                # um serviço contado aos milhares é pago por uma medida, e não pelo contrato inteiro
@@ -288,6 +289,11 @@ def no_comeco(texto: str) -> str:
     """A medida com que o texto começa, com a faixa inteira ("200 g a 400 g"), ou "". O texto vem sem acento e em minúsculas."""
     achada = _FAIXA.match(texto) or _MEDIDA.match(texto)
     return achada[0] if achada else ""
+
+
+def se_cruzam(umas: frozenset[tuple[float, float]], outras: frozenset[tuple[float, float]]) -> bool:
+    """Duas faixas que só se encostam na ponta não são a mesma: "250 A 300 LITROS" e "300 A 350 LITROS"."""
+    return any(min(a[1], b[1]) > max(a[0], b[0]) if a[0] < a[1] and b[0] < b[1] else a[1] >= b[0] and b[1] >= a[0] for a in umas for b in outras)
 
 
 def combinam(umas: frozenset[tuple[float, float]], outras: frozenset[tuple[float, float]], folga: float = 0) -> bool:
@@ -564,12 +570,12 @@ def sao_claras(precos: Sequence[Mapping[str, Any]]) -> bool:
     return sum(bool(p["usa"] and p.get("lido") == "entra" and not p.get("falta")) for p in precos) >= MINIMO
 
 
-def espalhou(precos: Sequence[Mapping[str, Any]]) -> dict[str, float] | None:
+def espalhou(precos: Sequence[Mapping[str, Any]], vezes: float = ESPALHADO) -> dict[str, float] | None:
     """O menor e o maior preço do mesmo item, quando são tão diferentes que o valor do meio é incerto. None quando não são. Conta também o preço que o descarte tirou, porque é ele que denuncia dois
     produtos no mesmo texto. Com cinco preços ou mais, um só em cada ponta não basta."""
     todos = sorted(p["vale"] for p in precos if p["usa"] or p.get("extremo"))
     ponta = 1 if len(todos) >= 5 else 0
-    return {"menor": todos[0], "maior": todos[-1]} if len(todos) >= 2 and todos[-1 - ponta] > ESPALHADO * todos[ponta] else None
+    return {"menor": todos[0], "maior": todos[-1]} if len(todos) >= 2 and todos[-1 - ponta] > vezes * todos[ponta] else None
 
 
 def pergunta_a_medida(precos: Sequence[Mapping[str, Any]], quantidade: float | None) -> bool:

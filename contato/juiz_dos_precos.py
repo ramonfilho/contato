@@ -39,6 +39,7 @@ FAIXAS_DA_QUANTIDADE = ((1, "1"), (12, "2 a 12"), (999, "13 a 999"))      # e "1
 MODELO_PADRAO = "claude-haiku-5-5"
 MODELO = os.environ.get("CONTATO_PRECOS_MODELO") or MODELO_PADRAO
 BASTAM_CLARAS = 6           # com tantas compras claras do último ano que dizem tudo, as em dúvida não mudam o valor, e o modelo não é perguntado
+DO_COMECO = 10              # a compra que diz tudo o que o pedido diz só é outra coisa pelo que está nas primeiras palavras. Daí para a frente é detalhe, e a recusa por ele fica sem confirmar
 BLOCO = 5                   # quantas compras vão em cada pergunta. O pensamento gasta uns 280 tokens por compra, e 20 numa pergunta só passavam do teto
 PERGUNTAS = (20, 20)        # quantas dúvidas vão na primeira leva, e quantas na segunda, que só sai quando ainda faltam três preços
 TAMANHO_DO_ITEM, TAMANHO_DA_COMPRA = 600, 260
@@ -133,6 +134,7 @@ SISTEMA_DOS_TIPOS = (
     "Depois, uma linha por compra da lista, só com o número e a letra do tipo dela, ou o número e nada quando o texto dela não diz: 1: A")
 # as palavras com que o modelo repete o "não diz", e as que dão nome a uma medida que o programa lê: a compra que diz 460 litros não "deixa de dizer a capacidade"
 _DA_FORMULA = re.compile(r"\w*(?:benzeno|sulfonat|sulfat|lauril|tensoativ|sodio)\w*")      # o que a coisa leva dentro não diz que ela é outra
+_SO_DIZ_OUTRO = re.compile(r"(?:(?:de |e )?(?:outr[oa]|uso|produto|tipo|aparelho|item|finalidade|diferente|coisa)[\s,]*)+")      # "outro uso", sem dizer qual
 _SO_FALTA = re.compile(r"\b(?:ausencia|mesma coisa|sem diferenca|ignorar|ver (?:abaixo|nota)|nao (?:cita|inform\w+|diz|const\w+|mencion\w+|especific\w+)|sem (?:inform\w+|medidas?|especific\w+))\b")
 _ALUGUEL_DO_CONTRATO = re.compile(r"\b(?:imove\w*|predi\w+|salas?|salao|saloes|espacos?|terrenos?|galpa\w+|casas?|lojas?|andar\w*|estacionamento|eventos?|shows?|festas?|palcos?|estruturas?|decorac\w+|softwares?|sistemas?|mao de obra|postos?)\b")
 _VAZIAS = re.compile(r"\b(?:n[ãa]o (?:est[áa] )?(?:const\w+|inform\w+|confirm\w+|especific\w+|diz|mencion\w+|cit\w+)(?: como)?|faltam?|falta de|aus[êe]n\w+(?: de)?)\b", re.IGNORECASE)
@@ -140,7 +142,7 @@ _O_QUE_ELE_MEDE = (("volume", r"\bcapacidade|\bvolume"), ("peso", r"\bpeso\b"), 
 _LINHA = re.compile(r"^\W*(\d+)\s*[:.)-]\W*(ENTRA|FALTA|SAI|TAMANHO)\b[\s:|*]*([^|]*)(?:\|\s*(.*?))?\W*$", re.IGNORECASE)
 _SO_DETALHE = re.compile(r"\b(?:material|composic\w+|formula\w*|cobranca|preco|periodo|pagamento|cor|cores|marca|processador|memoria|acabamento|velocidade|modelo|tamanho|medida|dimens\w+|capacidade|peso|embalagem|quantidade|voltagem|tensao|unidade|especificac\w+|maior(?:es)?|menor(?:es)?|superior(?:es)?|inferior(?:es)?|diarias?|mensal)\b|\b(?:item|pedido) (?:nao )?pedi[ru]?\b|\b(?:item|pedido) nao (?:pede|diz|exige)\b")
 # o que não prova que a compra é outra coisa: a palavra que está em qualquer descrição, o lugar onde a coisa fica e o uso comum dela
-_NAO_PROVAM = leitura.COMUNS | leitura.LIGAM | frozenset("vazao ponta furo orificio lateral courvin latao cobre tungstenio esfera couro couros courino tecido tecidos poliester sintetico ecologico pintura eletrostatica chao piso lavagem manual louca loucas utensilio utensilios frente verso".split())
+_NAO_PROVAM = leitura.COMUNS | leitura.LIGAM | frozenset("natural naturais gelada geladas gelado agua forno fornos higienizador vazao ponta furo orificio lateral courvin latao cobre tungstenio esfera couro couros courino tecido tecidos poliester sintetico ecologico pintura eletrostatica chao piso lavagem manual louca loucas utensilio utensilios frente verso".split())
 _NAO_EXPLICA = frozenset("nao com sem que ver outro outra outros outras nota motivo item compra veja pedido mesmo mesma".split())
 _NUMERO = r"(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)"
 _TAMANHOS = re.compile(rf"item\D{{0,12}}?{_NUMERO}\s*([^,;]*?)[,;]?\s*(?:e\s+)?compra\D{{0,12}}?{_NUMERO}\s*([^,;.]*)", re.IGNORECASE)
@@ -218,7 +220,9 @@ def _o_que_chegou(dado: Mapping[str, Any]) -> str:
 
 
 def _perguntar(sistema: str, texto: str, chave: str, chamada: Callable[[str, dict], dict] | None, pensar: bool = False, tempo: float | None = None) -> tuple[str, float]:
-    jeito = {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}, "max_tokens": MAX_TOKENS_PENSANDO} if pensar else {"thinking": {"type": "disabled"}, "max_tokens": MAX_TOKENS}
+    jeito: dict[str, Any] = {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}, "max_tokens": MAX_TOKENS_PENSANDO}
+    if not pensar:       # só o Haiku aceita o pedido que desliga o pensamento. O Sonnet 5.6 responde 400, e nele a pergunta curta vai com o esforço baixo
+        jeito = {"thinking": {"type": "disabled"}, "max_tokens": MAX_TOKENS} if "haiku" in MODELO else {"output_config": {"effort": "low"}, "max_tokens": MAX_TOKENS_PENSANDO}
     corpo = {"model": MODELO, "inference_geo": juiz.PAIS_DO_MODELO, **jeito, "system": sistema, "messages": [{"role": "user", "content": texto}]}
     dado = chamada(chave, corpo) if chamada else juiz.chamar(chave, corpo, tempo=tempo or juiz.TEMPO_DA_CHAMADA_S)
     return _o_que_chegou(dado), juiz.custo_em_dolar(dado.get("usage") or {}, MODELO)
@@ -337,7 +341,7 @@ def _da_resposta(qual: str, dito: str, porque: str, item: Mapping[str, Any], com
             return None
         razao, novas = busca.sem_acento(porque), [p for p in re.findall(r"[a-z]{3,}", trecho) if p[:5] not in pedido]
         # sem prova de que é outra coisa, a compra fica de fora da conta e a página diz que não deu para confirmar: o motivo com número é uma medida, que é do programa, e o "não é tradicional" de quem diz TRADICIONAL é falso
-        if (re.search(r"\d", porque) or _SO_FALTA.search(razao) or not set(re.findall(r"[a-z]{3,}", razao)) - _NAO_EXPLICA or all(p in _NAO_PROVAM or _DA_FORMULA.fullmatch(p) for p in novas)
+        if (re.search(r"\d", porque) or _SO_FALTA.search(razao) or not set(re.findall(r"[a-z]{3,}", razao)) - _NAO_EXPLICA or ((not lida["falta"] or _SO_DIZ_OUTRO.fullmatch(razao.strip(" ."))) and lida.get("comeca", True) and leitura.onde_diz(compra, dito) >= DO_COMECO) or all(p in _NAO_PROVAM or _DA_FORMULA.fullmatch(p) for p in novas)
                 or any(f" {m} " in texto for m in re.findall(r"\bnao e (?:[oau]m?a? )?([a-z]{4,})", razao))):
             return {**saida, "veredito": DUVIDA, "cabem": None, "por": None, "porque": SEM_CONFIRMAR, "falta": "", "a_mais": ""}
         trecho, curto = _limpo(dito, 70).strip(" .,;:-"), _limpo(re.sub(r"[()]", "", porque), 60).strip(" .")

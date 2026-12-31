@@ -25,7 +25,7 @@ ENTRA, SAI, DUVIDA = "entra", "sai", "duvida"
 MESMO, OUTRA_UNIDADE, OUTRO, SEM_CONTA = "mesmo", "outra_unidade", "outro", "duvida"      # a última é o mesmo item sem uma conta segura do preço (bom_senso_dos_precos.DUVIDA)
 # a medida que não faz de uma compra outro produto, a que muda só porque a embalagem é outra, e a folga entre duas medidas que valem como a mesma
 NAO_DECIDEM, EMBALAM, FOLGA_DA_MEDIDA = frozenset(("tamanho", "volt", "v")), frozenset(("volume", "peso", "folha")), 0.15
-FOLGA_DA_FAIXA = 0.05       # o pedido que já diz "400 a 439 litros" disse até onde aceita, e o de 513 litros é outro
+FOLGA_DA_FAIXA = 0.02       # o pedido que já diz "250 a 300 litros" disse até onde aceita, e o de 240 litros é outro
 FOLGA_DO_APROXIMADO = 0.2
 NOME_DA_MEDIDA = {"calibre": "número {}", "papel": "papel A{}", "lugar": "{} lugares", "potencia": "{} W", "canai": "{} canais", "por cento": "{}%", "via": "{} vias", "folha": "{} folhas", "boca": "{} bocas", "torneira": "{} torneiras",
                   "porta": "{} portas", "gaveta": "{} gavetas", "btu": "{} BTUs", "tela": "{} polegadas", "furo": "{} furos"}
@@ -69,6 +69,7 @@ _OUTRA_CLASSE = re.compile(r"(?:kit|acupuntura|gengiva\w+|odontologic\w+|veterin
 _SERVICO_NELA = re.compile(r"^(?:(?:prestacao|contratacao|execucao)\b[^,.;]{0,40}?\b)?(?:servicos? (?:de |tecnicos? )?)*(manutenc\w+|instalac\w+|desinstalac\w+|consert\w+|reparo\w*|reform\w+|recarga\w*|higienizac\w+|assistencia tecnica|montage\w+|calibrac\w+)\b")
 _FAZ_NELA = re.compile(r"\bservicos? (?:tecnicos? )?(?:de |com )?(?:manutenc\w+|consert\w+|reparos?|recarga\w*)(?: preventiv\w+| corretiv\w+)?")
 _DE_LADO_A_LADO = re.compile(r"\b(comprimento|largura|altura)\W{0,3}(\d+(?:[.,]\d+)?)\s*(mm|cm|m)?\b")
+_DOS_DOIS = re.compile(r"\b(?:adulto (?:e|ou|/) infantil|infantil (?:e|ou|/) adulto)\b")
 _VERDE = re.compile(r"\bbiodegrad")
 _EM_MM = {"mm": 1, "cm": 10, "m": 1000, "mts": 1000, "mt": 1000, "metros": 1000, "metro": 1000}
 _DIAMETRO = re.compile(r"\bdiametro\W{1,3}(?:(?:aproximad\w+|aprox|minimo|interno|externo|nominal|de|da|do)\W{1,3}){0,3}(\d+(?:[.,]\d+)?)\s*(mm|cm)\b")
@@ -183,6 +184,18 @@ def _dita(grupo: str, medida: tuple[float, float]) -> str:
     return dita.rstrip("s") if numeros == "1" else dita
 
 
+def so_o_nome(item: Mapping[str, Any]) -> bool:
+    """O pedido de uma palavra só, sem medida nenhuma: "tablet"."""
+    escrito = item.get("escrito") or item["texto"]
+    return len(_do_pedido(escrito)[1]) == 1 and not re.search(r"\d", escrito)
+
+
+def onde_diz(compra: Mapping[str, Any], trecho: str) -> int:
+    """Em que palavra da compra o trecho começa, contando só as que dizem algo. O começo diz o que a coisa é, e o resto é detalhe."""
+    dela, dele = [p for p, _, _ in _palavras(busca.direito(compra["descricao"]))], [p for p, _, _ in _palavras(trecho)]
+    return next((k for k in range(len(dela)) if dele and dela[k:k + len(dele)] == dele), 0)
+
+
 def aluga(registro: Mapping[str, Any]) -> bool:
     return bool(_ALUGA.search(busca.sem_acento(f"{registro.get('descricao') or registro.get('texto') or ''} {registro.get('unidade') or ''}")))
 
@@ -217,6 +230,11 @@ def _folga(minhas: frozenset[tuple[float, float]]) -> float:
     return FOLGA_DA_FAIXA if minhas and all(de < ate for de, ate in minhas) else FOLGA_DA_MEDIDA
 
 
+def _cabe(minhas: frozenset[tuple[float, float]], dela: frozenset[tuple[float, float]]) -> bool:
+    folga = _folga(minhas)
+    return busca.combinam(minhas, dela, folga) and (folga != FOLGA_DA_FAIXA or any(de == ate for de, ate in dela) or busca.se_cruzam(minhas, dela))
+
+
 def _outro_diametro(pedido: str, descricao: str) -> str:
     """O ventilador de 65 cm, num pedido do de 500 mm. O diâmetro só se compara quando os dois textos dizem a palavra e a unidade."""
     meu, dela = (_DN.search(busca.sem_acento(t)) or _DIAMETRO.search(busca.sem_acento(t)) for t in (pedido, descricao))
@@ -240,15 +258,15 @@ def contradiz(item: Mapping[str, Any], compra: Mapping[str, Any], outro_tamanho:
     """A medida que os dois textos dizem e não combina, o aluguel no lugar da compra e a compra no lugar do aluguel. Com `outro_tamanho`, o peso e o volume são da embalagem, e quem faz a conta é a trava."""
     minhas, dela = busca.faixas(item["texto"]), busca.faixas(compra["descricao"])
     for grupo in minhas:
-        if grupo in dela and grupo not in NAO_DECIDEM and not (outro_tamanho and grupo in EMBALAM) and not busca.combinam(minhas[grupo], dela[grupo], _folga(minhas[grupo])):
+        if grupo in dela and grupo not in NAO_DECIDEM and not (outro_tamanho and grupo in EMBALAM) and not _cabe(minhas[grupo], dela[grupo]):
             escrito = next((t for t in busca.medidas_escritas(compra["descricao"]) if grupo in busca.faixas(t)), "") or " e ".join(_dita(grupo, m) for m in sorted(dela[grupo])[:2])
             return f'a compra diz "{escrito}", e o pedido é de {" e ".join(_dita(grupo, m) for m in sorted(minhas[grupo])[:2])}'
     for grupo in ("volume", "peso"):       # o frasco de 500 ml e o galão de 5 litros são compras diferentes. Quando uma das unidades já é o litro ou o quilo, quem faz a conta é a trava, e a diária do aluguel não é uma delas
         meus, seus = trava.tamanhos(item, grupo), trava.tamanhos(compra, grupo)
         # a geladeira de 262 litros com uma gaveta de 2,5 litros: contada por unidade, basta uma das medidas dela caber no pedido
-        if all(trava.nome(r["unidade"]) in trava.SEM_MEDIDA for r in (item, compra)) and busca.combinam(minhas.get(grupo, frozenset()), dela.get(grupo, frozenset()), _folga(frozenset(meus))):
+        if all(trava.nome(r["unidade"]) in trava.SEM_MEDIDA for r in (item, compra)) and _cabe(minhas.get(grupo, frozenset()), dela.get(grupo, frozenset())):
             continue
-        if outro_tamanho and meus and seus and (aluga(item) or not any(trava.medida_de(r["unidade"])[0] for r in (item, compra))) and not busca.combinam(frozenset(meus), frozenset(seus), _folga(frozenset(meus))):
+        if outro_tamanho and meus and seus and (aluga(item) or not any(trava.medida_de(r["unidade"])[0] for r in (item, compra))) and not _cabe(frozenset(meus), frozenset(seus)):
             escrito = next((t for t in busca.medidas_escritas(trava.escrito(compra)) if seus[0] in busca.faixas(t).get(grupo, ())), "") or _dita(grupo, seus[0])
             return f'a compra diz "{escrito}", e o pedido é de {_dita(grupo, meus[0])}'
     if aluga(compra) == aluga(item):
@@ -376,6 +394,8 @@ def _outra_coisa(item: Mapping[str, Any], compra: Mapping[str, Any], nomes: Sequ
     if sem := _sem_o_que_pede(item["texto"], nome, descricao):
         return f'a compra diz "{sem}"'
     no_comeco_dele = tuple(p for p, _, _ in _palavras(_ate_o_detalhe(item.get("escrito") or item["texto"])))[:TEXTO_CURTO]
+    if (dos_dois := _DOS_DOIS.search(limpo)) and re.search(r"\b(?:adulto|infantil)", busca.sem_acento(item["texto"])) and not _DOS_DOIS.search(busca.sem_acento(item["texto"])):
+        return f'a compra diz "{_trecho(descricao, dos_dois.start(), dos_dois.end())}", e o pedido é de um só'
     if outro := _exclui(tuple(dict.fromkeys((*nome, *no_comeco_dele))), dela):
         return f'a compra diz "{_trecho(descricao, outro[1], outro[2])}", e o pedido diz "{outro[0]}"'
     uteis = [d for d in dela if d[0] not in COMUNS]
