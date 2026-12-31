@@ -411,6 +411,12 @@ def test_a_compra_de_antes_do_campo_passa_o_codigo_do_termo_para_ele(com_precos,
     assert [v["codigo"].removesuffix(FONTE) for v in dela["verbas"]] == [VELHA, DE_SERVICO] and dela["origem"] == complemento_do_pedido.ESTAVA_NOS_DOCUMENTOS and dela["confirmado"]
     troca(quem["saude"], sem_campo, NOVA)
     assert all("2110" not in p["texto"] for p in documento(quem["saude"], sem_campo, "termo_de_referencia")[1].values())
+    # o campo que ficou em branco, porque não havia sugestão: o código do termo continua à vista e passa para ele quando a requisição nasce
+    em_branco = abrir(quem["saude"])
+    with acesso.acao_do_usuario(banco, quem["saude"]) as a:
+        complemento_do_pedido._gravar(a, quem["saude"], em_branco, "dotacao", None, {"codigo": ""}, [], "Procure a verba.")
+    ate_a_requisicao(quem, termo=f"A despesa corre pela dotação {DE_SERVICO}. A vigência é de 12 meses.", compra=em_branco)
+    assert as_verbas(quem, em_branco) == [DE_SERVICO] and DE_SERVICO in documento(quem["saude"], em_branco)[1]["dinheiro"]["texto"]
     digitada = aberta(banco, quem, {"codigo": "1131 10 301 0016 2110 33903000"})
     assert as_verbas(quem, digitada) == [VELHA]
 

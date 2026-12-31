@@ -460,7 +460,6 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
                                                             for d in com_quem(ficha_guardada.por_dado(no_termo))],
                                             # a verba que mudou depois da aprovação do termo: o texto dele já diz a nova, e falta aprovar de novo
                                             "a_verba_do_termo": {"antes": verba["antes"], "agora": verba["agora"], "quem": pessoas.get(verba["linha"]["usuario_id"], ""), "quando": verba["linha"]["gravado_em"]} if verba else None,
-                                            "codigos_no_texto": [c for p in lidas for c in [x.escrito for x in verba_da_compra.os_codigos(p["texto"] or "")]] if um is None else [],
                                             "trocou": [{**{k: t[k] for k in "troca quando dados".split()}, "no_termo": t.get("no_termo", False), "quem": pessoas.get(t["usuario_id"], "")}      # os três juntos: sozinho entre aspas, o último seria lido como a pasta (scripts/caminho_do_leitor.py)
                                                        for t in trocou]},
             "partes": [{**{k: v for k, v in p.items() if k != "usuario_id"}, "quem": pessoas.get(p["usuario_id"], "")} for p in (verba_da_compra.parte_na_tela(p, um) for p in lidas if p["id"] > depois_de)]}

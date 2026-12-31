@@ -124,6 +124,7 @@ def bloco_do_plano(c: dict) -> str:
     """Só o sim ou o não. Ninguém procura a linha: nenhuma norma pede o número dela, e a pessoa sabe se a compra foi prevista."""
     dito = c["pedido"].get("linha_do_plano") or {}
     marcada = (c.get("enviado") or {}).get("plano") or ("" if not dito.get("confirmado") else "fora" if dito.get("fora_do_plano") else "sim")
+    marcada = marcada if marcada in ("", "fora") else "sim"          # o rascunho de antes de 31/12/2026 guardava o número da linha, e quem escolheu uma linha disse que a compra está no plano
     return ('<fieldset data-assunto="plano"><legend>A compra está no plano anual de contratações?</legend>'
             + _opcao("plano", "sim", "Sim", marcada == "sim", 1, exige="Diga se a compra está no plano anual.") + _opcao("plano", "fora", "Não", marcada == "fora", 2)
             + '<p class="ajuda">Fora do plano, a compra precisa da aprovação do secretário de Planejamento (Decreto 1.316/2024, artigo 14).</p></fieldset>')
@@ -132,8 +133,8 @@ def bloco_do_plano(c: dict) -> str:
 def _codigos_enviados(campos: dict[str, str]) -> list[str]:
     """As verbas que o formulário traz: a opção marcada e as que a pessoa acrescentou, cada uma uma vez."""
     marcada = campos.get("dotacao", "")
-    mais = [*campos.get("dotacao_mais", "").split("|"), campos.get("dotacao_outra", "") if marcada == "outra" else ""]
-    return [c for c in dict.fromkeys(x.strip() for x in ("" if marcada in ("outra", "registro") else marcada, *mais)) if c]
+    mais = [*re.findall(r"[^|]+", campos.get("dotacao_mais", "")), campos.get("dotacao_outra", "") if marcada == "outra" else ""]
+    return [c for c in dict.fromkeys(("" if marcada in ("outra", "registro") else marcada, *mais)) if c]
 
 
 def _nome_da_verba(v: dict) -> str:
@@ -324,7 +325,7 @@ def _a_verba(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str,
     c, aviso = fonte.complemento(usuario_id, numero), ""
     if erro:
         c["enviado"] = {k: campos.get(k, "") for k in DA_VERBA}
-    elif escritos := [x for x in consulta.get("procura", "").split("|") if x][:12]:
+    elif escritos := re.findall(r"[^|]+", consulta.get("procura", ""))[:12]:
         inteiros = [next((l[0] for l in c["lei"] if l[0] == x or l[0].startswith(f"{x}.")), x) for x in escritos]
         c["enviado"] = {"dotacao": "outra", "dotacao_mais": "|".join(inteiros)}
         aviso = "O código que você escreveu nele está marcado aqui embaixo. Guarde a verba, e ela muda em todos os documentos."

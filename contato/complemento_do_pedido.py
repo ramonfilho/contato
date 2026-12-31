@@ -441,15 +441,17 @@ def objeto_do_banco(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:
 
 
 def dos_documentos_para_o_campo(a: db.Conexao, usuario_id: int, processo_id: int, secretaria: str, opcoes: list[dict[str, Any]]) -> bool:
-    """A compra aberta antes de o campo existir: o código que os documentos dela dizem passa para o campo, já confirmado, porque alguém o enviou assim. Falso quando nenhum código se lê,
+    """A compra aberta antes de o campo existir: o código que os documentos dela dizem passa para o campo, já confirmado, porque alguém o enviou assim.
+    Quando o campo existe e ficou em branco, o código entra como sugestão, e a pessoa confirma. Falso quando nenhum código se lê,
     ou quando o campo já tem alguma coisa."""
-    if any(g["assunto"] == "dotacao" for g in _gravadas(a, processo_id)):
+    gravadas = [g for g in _gravadas(a, processo_id) if g["assunto"] == "dotacao"]
+    if any(g["confirmado"] or g["valor"].get("registro_de_precos") or verba_da_compra.lista(g["valor"]) for g in gravadas):
         return False
     textos = [l["texto"] or "" for l in a.execute("SELECT DISTINCT ON (documento_id, ordem) texto FROM parte_do_documento WHERE processo_id = %s ORDER BY documento_id, ordem, id DESC", (processo_id,)).fetchall()]
     ditos = [c.escrito for t in textos for c in verba_da_compra.os_codigos(t) if not c.unidade or not orcamento_da_prefeitura.tem_unidade(secretaria) or orcamento_da_prefeitura.secretaria_da_unidade(c.unidade) == secretaria]
     if ditos:
         _gravar(a, usuario_id, processo_id, "dotacao", None, verba_da_compra.valor_de({"codigo": c} for c in list(dict.fromkeys(ditos))[:MAXIMO_DE_VERBAS]), opcoes[:QUANTAS_OPCOES - 1], ESTAVA_NOS_DOCUMENTOS,
-                pelo_modelo=True, confirmado=True)
+                pelo_modelo=True, confirmado=not gravadas)
     return bool(ditos)
 
 

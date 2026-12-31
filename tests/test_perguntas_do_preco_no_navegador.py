@@ -200,7 +200,7 @@ def test_acrescentar_e_tirar_uma_verba_pela_palavra_e_pelo_codigo(navegador, lar
 def test_os_campos_ficam_da_mesma_altura(navegador):  # noqa: F811
     p, _ = _abre(navegador, 1280, _completo(True, QUAIS[next(iter(QUAIS))]), "")
     p.locator("label", has_text="Nenhuma destas").click()          # um clique abre a busca, já com o cursor nela
-    assert p.evaluate("document.activeElement.id") == "procura-a-verba"
+    p.wait_for_function("document.activeElement.id === 'procura-a-verba'")
     assert all(p.locator(f"#{campo}").bounding_box()["height"] >= 40 for campo in ("data", "prioridade", "vinculo", "cada_dias", "procura-a-verba"))      # no Safari do Mac o de escolher tinha 25 pontos
 
 

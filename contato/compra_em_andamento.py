@@ -87,10 +87,12 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
     for l in v.execute(
             "SELECT documento_id, count(*) AS partes, count(*) FILTER (WHERE estado = 'pronta') AS prontas, "
             "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s), 0) AS faltas, "
-            "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s) FILTER (WHERE chave = %s), 0) AS faltas_da_capa, count(*) FILTER (WHERE por = 'pessoa') AS corrigidas, max(id) AS ultima "
+            "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s) FILTER (WHERE chave = %s), 0) AS faltas_da_capa, count(*) FILTER (WHERE por = 'pessoa') AS corrigidas, max(id) AS ultima, "
+            "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s), 0) AS marcas, COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s), 0) AS frases "
             "FROM (SELECT DISTINCT ON (documento_id, ordem) id, documento_id, chave, estado, texto, por FROM parte_do_documento WHERE documento_id = ANY(%s) "
-            "ORDER BY documento_id, ordem, id DESC) p GROUP BY documento_id", (FALTA, len(FALTA), FALTA, len(FALTA), etapas_da_compra.CAPA_DO_EDITAL, a_contar)).fetchall():
-        documentos[l["documento_id"]].update({k: int(l[k]) for k in ("partes", "prontas", "faltas", "faltas_da_capa", "corrigidas", "ultima")})
+            "ORDER BY documento_id, ordem, id DESC) p GROUP BY documento_id", (FALTA, len(FALTA), FALTA, len(FALTA), etapas_da_compra.CAPA_DO_EDITAL, verba_da_compra.COMECO, len(verba_da_compra.COMECO), verba_da_compra.FRASE,
+                                                                                      len(verba_da_compra.FRASE), a_contar)).fetchall():
+        documentos[l["documento_id"]].update({k: int(l[k]) for k in ("partes", "prontas", "faltas", "faltas_da_capa", "corrigidas", "ultima", "marcas", "frases")})
     _contar_a_verba_que_falta(v, documentos)
     for d in documentos.values():
         d["estado"] = "escrevendo" if d["terminou_em"] is None or d["prontas"] < d["partes"] else "pronto"
@@ -100,18 +102,16 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
 
 def _contar_a_verba_que_falta(v: db.Conexao, documentos: dict[int, dict[str, Any]]) -> None:
     """O documento guarda uma marca no lugar da verba da compra. Enquanto ninguém a escolheu ou confirmou, a marca aparece como um dado que falta, e conta junto dos outros."""
-    com_a_marca = v.execute(
-        "SELECT documento_id, processo_id, sum((length(texto) - length(replace(texto, %s, ''))) / %s) AS marcas, sum((length(texto) - length(replace(texto, %s, ''))) / %s) AS frases FROM "
-        "(SELECT DISTINCT ON (documento_id, ordem) documento_id, processo_id, texto FROM parte_do_documento WHERE documento_id = ANY(%s) ORDER BY documento_id, ordem, id DESC) p "
-        "WHERE strpos(texto, %s) > 0 GROUP BY documento_id, processo_id",
-        (verba_da_compra.COMECO, len(verba_da_compra.COMECO), verba_da_compra.FRASE, len(verba_da_compra.FRASE), [i for i, d in documentos.items() if d["partes"]], verba_da_compra.COMECO)).fetchall()
+    com_a_marca = [d for d in documentos.values() if d.get("marcas")]
     campo = {l["processo_id"]: l for l in v.execute(
         "SELECT DISTINCT ON (processo_id) processo_id, valor, confirmado FROM complemento_do_pedido WHERE processo_id = ANY(%s) AND assunto = 'dotacao' ORDER BY processo_id, id DESC",
-        ([l["processo_id"] for l in com_a_marca],)).fetchall()} if com_a_marca else {}
-    for l in com_a_marca:
-        um = campo.get(l["processo_id"])
+        ([d["processo_id"] for d in com_a_marca],)).fetchall()} if com_a_marca else {}
+    for d in com_a_marca:
+        um = campo.get(d["processo_id"])
         tem = bool(um and (um["valor"].get("registro_de_precos") or verba_da_compra.lista(um["valor"])))
-        documentos[l["documento_id"]]["faltas"] += int(l["marcas"]) if not tem else 0 if um["confirmado"] else int(l["frases"])
+        d["faltas"] += d["marcas"] if not tem else 0 if um["confirmado"] else d["frases"]
+    for d in documentos.values():
+        d.pop("marcas", None), d.pop("frases", None)
 
 
 def _quem_abriu(con: db.Conexao, compras: dict[int, dict[str, Any]]) -> dict[int, dict[str, Any]]:

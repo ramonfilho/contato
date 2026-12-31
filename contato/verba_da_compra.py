@@ -117,8 +117,9 @@ def mostrar(texto: str, um: Mapping[str, Any] | None) -> str:
     """O texto como a página e o PDF mostram. `um` é o que está gravado no campo: {"valor", "confirmado"}, ou None na compra em que ninguém abriu o campo ainda.
     O documento gravado antes de a marca existir ainda traz o código no texto, e ele também sai com a verba de agora."""
     valor, confirmado = (um["valor"], um["confirmado"]) if um else ({}, True)
-    texto = sem_os_codigos(texto) if um else texto
-    falta = "" if confirmado or not (lista(valor) or valor.get("registro_de_precos")) else f" {CONFIRMAR}"
+    escolhida = bool(lista(valor) or valor.get("registro_de_precos"))
+    texto = sem_os_codigos(texto) if escolhida else texto          # com o campo vazio, o código escrito num documento antigo continua à vista
+    falta = "" if confirmado or not escolhida else f" {CONFIRMAR}"
     return texto.replace(FRASE, frase(valor, confirmado) + falta).replace(MARCA, em_linha(valor))
 
 

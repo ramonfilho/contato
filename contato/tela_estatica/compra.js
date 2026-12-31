@@ -70,7 +70,7 @@
   };
   var abreABusca = function (f, abre) {
     $('[data-busca-da-verba]', f).hidden = !abre; $('[data-procura-a-verba]', f).hidden = abre;
-    if (abre) { $('#procura-a-verba', f).focus(); }
+    if (abre) { setTimeout(function () { $('#procura-a-verba', f).focus(); }, 0); }      // no Safari, o clique na opção ainda leva o cursor para ela depois deste aviso
   };
   document.addEventListener('input', function (e) { if (e.target.id === 'procura-a-verba') { procuraDaVerba(campoDaVerba(e.target)); } });
   document.addEventListener('keydown', function (e) {
