@@ -402,7 +402,8 @@ serve para voltar atrás, e não para subir pacote novo.
    em 6 a 9 minutos. A `main` exige os testes verdes, que levam uns 11 minutos, e recusa o merge antes disso. Para juntar sem esperar, o
    administrador do repositório acrescenta `--admin`: `gh pr merge <número da PR> --squash --admin`.
 3. Confira com `python3 scripts/publica.py <número da PR> --sem-merge`.
-4. Escreva no registro das publicações que o roteiro foi pulado, e por quê. O próximo lote pede o registro do lote anterior com `saida 0`, então ele
+4. Escreva no registro das publicações que o roteiro foi pulado, e por quê. O próximo lote pede o registro do lote anterior com `saida 0`, ou com
+   `saida 4` quando só falta a leitura que espera um portal de fora voltar (`scripts/pendencia_de_portal.py`), então ele
    recebe o número do último lote que deu certo.
 
 A volta atrás não desfaz mudança de banco. Quando a publicação que quebrou trouxe migração, leia antes a migração de volta dela.
