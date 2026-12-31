@@ -1,0 +1,16 @@
+## Sem tag, 31/12/2026 (branch obra-primeira-parte)
+
+A primeira parte da compra de obra. A engenharia manda o projeto e a planilha, e o sistema prepara o que vai em volta. Este ramo junta o `consertos-do-qa` e o `cortes-dia-4`, e entra depois deles. Não tem
+migração própria: os dados cabem em `campo_da_compra`.
+
+- **O tipo.** O sistema reconhece sozinho a obra e o serviço de engenharia, pelo grupo do item no Catálogo Federal ou, no item sem código, pelo começo da frase. "Limpeza com mão de obra" e "tinta para a
+  reforma da escola" são compra comum. Na dúvida entre obra e serviço de engenharia, vale obra. A pessoa muda o tipo com um clique, nos dois sentidos.
+- **O que a pessoa recebe.** O documento do pedido em PDF, o recado para a engenharia e a folha em PDF com o que chegou e o que falta. Um botão copia o recado e baixa os dois PDFs.
+- **Quando os papéis chegam.** Ela informa o número do processo no SEI, o valor da planilha, a data-base, o prazo e quais dos cinco papéis chegaram. O mesmo clique salva e baixa a folha. A folha diz
+  "Informado pela secretaria, sem conferência do conteúdo".
+- **Cliques.** No navegador, em 390 e 1280 pontos: 4 para pedir, ou 5 com a troca do tipo. Na volta são 3 quando chegou tudo, e no máximo 5. Escrever não conta como clique.
+- **Reforma e manutenção** que precisam de planilha de engenheiro seguem o mesmo caminho.
+- **O sistema não escreve em obra.** O estudo, o termo, o edital e a minuta ficam travados na tela e no servidor, com o redator ligado ou não.
+- **O limite da dispensa.** Obra e serviço de engenharia usam o art. 75, I (R$ 137.634,36 em 2027), com o valor da planilha. As outras compras continuam no inciso II (R$ 68.817,19).
+- **A obra que começou antes,** com o estudo já enviado, segue de onde estava e ganha o lugar de anotar os papéis. A compra comum que passou do estudo sem ter um volta a esperar a engenharia quando vira obra.
+- **O que ficou para depois:** anexar arquivo, a entrada do engenheiro, a aprovação da planilha, a compra direta com a concessionária de energia e o estudo e o termo da obra.

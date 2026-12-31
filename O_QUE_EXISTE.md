@@ -1083,6 +1083,14 @@ Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
   Portal já mostra dispensa atualizada hoje (`portal_mostra_hoje`). Em 2.000 noites simuladas com a lista mudando, as compras sem ler
   foram de 15.175 para 0, com 13% de pedidos a mais (testes em `tests/test_carga_mapa.py`).
 - 27/12/2026 (escrito, ainda não publicado): a página **Complete o pedido** (`/completar`, `contato/tela_do_complemento.py` e `contato/complemento_do_pedido.py`), que abre logo depois de Abrir pedido com o motivo, a entrega, os tamanhos, a linha do plano anual e a dotação já sugeridos, cada um com a origem. As três perguntas que mexem no preço (`contato/medidas_do_preco.py`, Decisão 318) chegam depois, sem mexer no que está à vista, e quem já confirmou responde na página da compra. A espera acaba em 1 minuto na página, 2 no servidor e 8 segundos no botão. Tabelas `complemento_do_pedido`, `passado_da_compra` e `dotacao_do_orcamento` (0064), e cargo e matrícula do usuário (0062).
+- 31/12/2026 (escrito, ainda não publicado): a primeira parte da compra de obra, no ramo `obra-primeira-parte`, com teste em `tests/test_obra.py` e `tests/test_obra_no_navegador.py`:
+  - `contato/obra.py` tem as regras, sem banco e sem tela. `reconhece` diz se a compra é de obra ou de serviço de engenharia, pelo grupo do item no Catálogo Federal ou pelo começo da frase, e a pessoa
+    muda o tipo. Ele monta por regra o recado para a engenharia e a folha com o que chegou e o que falta. Os dados moram em `campo_da_compra`, sem tabela nova.
+  - `contato/tela_da_obra.py` é a parte da página da compra que só a obra tem: o recado, os papéis que chegaram e a troca do tipo. A compra de obra espera a engenharia no lugar do estudo técnico.
+  - As operações `compra.mudar_o_tipo` e `compra.anotar_a_obra` gravam (`contato/compra_em_andamento.py`). A folha em PDF sai de `contato/documento_em_pdf.py`, em `/documento/baixar?tipo=folha_da_obra`.
+  - O sistema não escreve estudo, termo, edital nem minuta de obra, com o redator ligado ou não. A trava está na tela e no servidor (`obra.o_sistema_escreve`).
+  - Na obra, a forma da compra (`contato/forma_da_compra.py`) usa o valor da planilha e o limite do art. 75, I, e não o do inciso II.
+  - Ainda não existe: anexar o projeto e a planilha, a entrada do engenheiro no sistema, a aprovação da planilha, a compra direta com a concessionária de energia e o estudo e o termo da obra.
 - 31/12/2026 (escrito, ainda não publicado): os consertos do teste de ponta a ponta de 31/12/2026, no ramo `consertos-do-qa`, todos com teste em `tests/test_consertos_do_qa.py`:
   - A publicação carrega sozinha a lei do orçamento (`scripts/aws/carrega_o_orcamento.py`, passo em `.github/workflows/publica.yml`). Sem ela a dotação e o endereço de entrega nunca eram sugeridos.
     O pedido aberto antes da carga recebe a sugestão que faltou na próxima vez que alguém o abre (`_sugestoes_que_faltaram`, em `contato/complemento_do_pedido.py`).
