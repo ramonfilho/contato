@@ -574,7 +574,7 @@ def _documentos(base: str, compra: dict, s: dict) -> str:
             aberta = s["numero"] >= etapas.ORDEM["pesquisa-de-precos"] + 1
             precos = compra["precos"] if aberta else None
             fechada = s["numero"] > etapas.ORDEM["pesquisa-de-precos"] + 1
-            valor = f'Valor da compra: {visual.reais(visual.Decimal(str(precos["total"])))}.' if precos and precos.get("total") is not None else "O valor da compra sai daqui." if s["momento"] != etapas.DA_ENGENHARIA else "O valor vem da planilha da engenharia."
+            valor = "O valor vem da planilha da engenharia." if compra.get("de_obra") and obra.valor(compra) is not None else f'Valor da compra: {visual.reais(visual.Decimal(str(precos["total"])))}.' if precos and precos.get("total") is not None else "O valor da compra sai daqui." if s["momento"] != etapas.DA_ENGENHARIA else "O valor vem da planilha da engenharia."
             linhas += linha("Pesquisa de preços", etiqueta("ok", "check", "Fechada") if fechada else etiqueta("info", "clock", "Aberta") if aberta else etiqueta_do_estado("nao"), valor,
                             endereco(base, PRECOS, numero, de=de) if aberta else None)
     from contato import baixar_documentos  # aqui dentro, porque ele abre este arquivo
@@ -773,6 +773,7 @@ AVISOS = {"aberta": "Pedido {} aberto.", "precos": "Respostas do pedido {} guard
           "modelo": "Modelo escolhido.", "enviou": "Enviado.", "aprovou": "Aprovado.", "devolveu": "Devolvido, com o motivo.", "anotou": "Gravado.",
           "andou": JA_ANDOU, "ha_dinheiro": "Resposta registrada: há dinheiro. O edital já pode ser escrito.", "sem_dinheiro": "Resposta registrada. A requisição voltou para a secretaria, com o motivo.",
           "tipo": "Tipo da compra gravado.", "obra": "Papéis gravados. A folha já está com eles.",
+          "obra_de_duas": "Papéis gravados. O que mudou nesta compra enquanto você escrevia também está aqui.",
           "voltou": "Resposta registrada. A compra voltou ao edital, com o motivo.",
           "forma": "Forma da compra gravada.", "justificou": "Enviado para aprovação."}
 

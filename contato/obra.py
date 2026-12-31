@@ -23,6 +23,7 @@ TIPOS: dict[str, tuple[str, str, str]] = {
     OBRA: ("Obra", "esta obra", "É obra"), ENGENHARIA: ("Serviço de engenharia", "este serviço de engenharia", "É serviço de engenharia"), COMUM: ("Compra comum", "esta compra", "É compra comum")}
 ETAPA, TIPO, VALOR, DATA_BASE, PRAZO, CHEGARAM = "pedido", "tipo_da_compra", "valor_da_planilha", "data_base_da_planilha", "prazo_da_obra", "papeis_que_chegaram"      # onde e com que nome moram em campo_da_compra
 CAMPOS = (TIPO, VALOR, DATA_BASE, PRAZO, CHEGARAM)
+SEI = "processo_no_sei"          # mora na mesma etapa, e a página da compra comum também o grava
 FOLHA = "folha_da_obra"          # o nome da folha no endereço de baixar, junto dos documentos (contato/documento_em_pdf.py)
 # papel: (o nome, o que vem nele, a norma). A planilha completa é a do Decreto 902/2023, e as outras linhas são da Lei 14.133/2021
 PAPEIS: dict[str, tuple[str, str, str]] = {
@@ -134,6 +135,12 @@ def valor(compra: Mapping[str, Any]) -> Decimal | None:
     return Decimal(str(dito)) if dito else None
 
 
+def total(compra: Mapping[str, Any]) -> Any:
+    """O valor que vai nos papéis da compra: o da planilha, na obra que já a recebeu, e o da pesquisa de preços nas outras. Um papel não diz um valor diferente do outro."""
+    da_planilha = valor(compra) if e_de_engenharia(compra) else None
+    return (compra.get("precos") or {}).get("total") if da_planilha is None else da_planilha
+
+
 def limite_da_dispensa(ano: int) -> tuple[float, str]:
     """(o valor, o ato). O da obra e do serviço de engenharia é o do inciso I do artigo 75, e o das outras compras é o do inciso II."""
     return regras_do_edital.valor_do_art_75_i(ano)[:2]
@@ -181,6 +188,24 @@ def limpar(campos: Mapping[str, Any]) -> tuple[dict[str, str | None], str]:
         ditos = campos[CHEGARAM] or []
         limpos[CHEGARAM] = ",".join(p for p in PAPEIS if p in ditos) or None
     return limpos, ""
+
+
+def juntar(escrito: Mapping[str, str | None], visto: Mapping[str, str | None], gravado: Mapping[str, str | None]) -> tuple[dict[str, str | None], list[str]]:
+    """Duas pessoas na mesma obra. `visto` é o que a página mostrava a quem salva, e `gravado` é o de agora. O que ela não mudou fica como a outra deixou, e o que ela mudou entra. Volta também os campos que
+    as duas mudaram, cada uma com um valor: nesses o sistema não escolhe. O papel é só chegou ou não chegou, e nele as duas nunca discordam."""
+    junto: dict[str, str | None] = {}
+    batem = []
+    for campo, dela in escrito.items():
+        antes, agora = visto.get(campo), gravado.get(campo)
+        if campo == CHEGARAM:
+            ela, na_tela, tem = (set((v or "").split(",")) for v in (dela, antes, agora))
+            fica = tem - (na_tela - ela) | (ela - na_tela)
+            junto[campo] = ",".join(p for p in PAPEIS if p in fica) or None
+            continue
+        junto[campo] = agora if dela == antes else dela
+        if agora != antes and dela not in (antes, agora):
+            batem.append(campo)
+    return junto, batem
 
 
 # ---------------------------------------------------------------------------------------------------------

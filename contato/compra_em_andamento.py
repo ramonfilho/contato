@@ -87,11 +87,12 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
     for l in v.execute("SELECT DISTINCT ON (processo_id) processo_id, id, origem, chave_compra, linhas_da_mesma_compra AS linhas, objeto, orgao, usuario_id, pelo_sistema, escolhida_em FROM escolha_da_compra_parecida "
                        "WHERE processo_id = ANY(%s) ORDER BY processo_id, (vale_para = 'compra') DESC, id DESC", todas).fetchall():
         compras[l["processo_id"]]["modelo"] = dict(l)
-    da_obra = {obra.TIPO: "escolha", obra.VALOR: "valor", obra.DATA_BASE: "data_base", obra.PRAZO: "prazo", obra.CHEGARAM: "chegaram"}
-    for l in v.execute("SELECT DISTINCT ON (processo_id, campo) processo_id, campo, valor, usuario_id, gravado_em FROM campo_da_compra WHERE processo_id = ANY(%s) AND etapa = %s AND campo = ANY(%s) "
+    da_obra = {obra.TIPO: "escolha", obra.VALOR: "valor", obra.DATA_BASE: "data_base", obra.PRAZO: "prazo", obra.CHEGARAM: "chegaram", obra.SEI: "sei"}
+    for l in v.execute("SELECT DISTINCT ON (processo_id, campo) processo_id, id, campo, valor, usuario_id, gravado_em FROM campo_da_compra WHERE processo_id = ANY(%s) AND etapa = %s AND campo = ANY(%s) "
                        "ORDER BY processo_id, campo, id DESC", (*todas, obra.ETAPA, list(da_obra))).fetchall():
-        nome = da_obra[l["campo"]]
-        compras[l["processo_id"]]["obra"][nome] = {k: l[k] for k in ("valor", "usuario_id", "gravado_em")} if nome == "escolha" else l["valor"]
+        nome, dela = da_obra[l["campo"]], compras[l["processo_id"]]["obra"]
+        dela[nome] = {k: l[k] for k in ("valor", "usuario_id", "gravado_em")} if nome == "escolha" else l["valor"]
+        dela["sobre"] = max(l["id"], dela.get("sobre", 0))          # a última linha do que a página mostra, lida junto com ele: é o que ela manda de volta ao salvar
     # o que diz se a compra é de obra (contato/obra.py). O material nunca é
     for l in v.execute("SELECT processo_id, tipo, codigo, texto FROM item_do_pedido WHERE processo_id = ANY(%s) AND tipo IS DISTINCT FROM 'material' ORDER BY id", todas).fetchall():
         compras[l["processo_id"]]["de_servico"].append({k: l[k] for k in ("tipo", "codigo", "texto")})
@@ -376,7 +377,7 @@ def mudar_o_tipo(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: st
     if tipo not in obra.TIPOS:
         raise CompraInvalida(f"o tipo da compra tem de ser um destes: {', '.join(obra.TIPOS)}")
 
-    def o_que_muda(compra: dict[str, Any]) -> dict[str, str | None]:
+    def o_que_muda(compra: dict[str, Any], *_: Any) -> dict[str, str | None]:
         if obra.tipo(compra) == tipo:
             return {}
         if not ciente and etapas_da_compra.o_tipo_faz_voltar(compra, tipo):
@@ -385,9 +386,17 @@ def mudar_o_tipo(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: st
     return _na_obra(con, usuario_id, processo_id, o_que_muda)
 
 
-def anotar_a_obra(con: db.Conexao, usuario_id: int, processo_id: int, *, campos: Any) -> dict[str, Any]:
+def _o_que_a_pagina_mostrava(a: db.Conexao, processo_id: int, etapa: str, sobre: int | None = None) -> dict[str, str | None]:
+    """Os campos da etapa como estavam até a linha `sobre`, ou os de agora."""
+    return {l["campo"]: l["valor"] for l in a.execute(
+        "SELECT DISTINCT ON (campo) campo, valor FROM campo_da_compra WHERE processo_id = %s AND etapa = %s AND (%s::bigint IS NULL OR id <= %s) ORDER BY campo, id DESC", (processo_id, etapa, sobre, sobre)).fetchall()}
+
+
+def anotar_a_obra(con: db.Conexao, usuario_id: int, processo_id: int, *, campos: Any, sobre: int | None = None) -> dict[str, Any]:
     """O que a secretaria informa quando os papéis da engenharia chegam: quais chegaram, o valor da planilha, a data-base, o prazo e o número do SEI. Campo vazio apaga, e o que já estava igual não grava
-    outra linha."""
+    outra linha.
+    `sobre` é a última linha que a pessoa tinha na tela, como na correção de uma parte do documento (documentos_do_processo.corrigir_parte). Se outra pessoa gravou no meio, só entra o que esta mudou, e
+    `de_outra` diz que a página dela estava velha. Se as duas mudaram o mesmo campo, nada é gravado: volta gravada=False, com o que ela escreveu, o que está gravado nos campos que `batem` e a linha de agora."""
     aceitos = {*obra.CAMPOS, "processo_no_sei"} - {obra.TIPO}
     if not isinstance(campos, dict) or not campos or set(campos) - aceitos:
         raise CompraInvalida(f"os campos da obra sao {sorted(aceitos)}")
@@ -397,14 +406,23 @@ def anotar_a_obra(con: db.Conexao, usuario_id: int, processo_id: int, *, campos:
         raise CompraInvalida(erro or f"O número do SEI vai até {TAMANHO_DOS_CAMPOS['processo_no_sei']} caracteres.")
     if "processo_no_sei" in campos:
         limpos["processo_no_sei"] = (sei or "").strip() or None
+    volta: dict[str, Any] = {"gravada": True, "de_outra": False}
 
-    def o_que_muda(compra: dict[str, Any]) -> dict[str, str | None]:
+    def o_que_muda(compra: dict[str, Any], a: db.Conexao, gravados: dict[str, str | None]) -> dict[str, str | None]:
         if not obra.e_de_engenharia(compra):
             raise CompraInvalida("Esta compra agora é uma compra comum, e não espera os papéis da engenharia.")
         if limpos.get("processo_no_sei", 0) != 0 and etapas_da_compra.situar(compra)["momento"] == "pronto":
             limpos.pop("processo_no_sei")          # daqui em diante ele está entre os números do edital
-        return limpos
-    return _na_obra(con, usuario_id, processo_id, o_que_muda)
+        if sobre is None:
+            return limpos
+        mostrava = _o_que_a_pagina_mostrava(a, processo_id, obra.ETAPA, sobre)
+        junto, batem = obra.juntar(limpos, mostrava, gravados)
+        volta["de_outra"] = any(gravados.get(c) not in (mostrava.get(c), limpos[c]) for c in limpos)
+        if batem:
+            volta.update(gravada=False, escrito=junto, batem={c: gravados.get(c) for c in batem}, sobre=compra["obra"].get("sobre", 0))
+            return {}
+        return junto
+    return {**_na_obra(con, usuario_id, processo_id, o_que_muda), **volta}
 
 
 def _na_obra(con: db.Conexao, usuario_id: int, processo_id: int, o_que_muda: Any) -> dict[str, Any]:
@@ -416,10 +434,9 @@ def _na_obra(con: db.Conexao, usuario_id: int, processo_id: int, o_que_muda: Any
         compra = ler_para_gravar(a, processo_id, cadastro)
         if not etapas_da_compra.pode_mexer_na_obra(_quem(usuario), compra):
             raise CompraInvalida("Estes dados não mudam mais aqui: ou os números do edital já foram gravados, ou o seu perfil só responde.")
-        gravados = {l["campo"]: l["valor"] for l in a.execute(
-            "SELECT DISTINCT ON (campo) campo, valor FROM campo_da_compra WHERE processo_id = %s AND etapa = %s ORDER BY campo, id DESC", (processo_id, obra.ETAPA)).fetchall()}
+        gravados = _o_que_a_pagina_mostrava(a, processo_id, obra.ETAPA)
         era, agora = obra.tipo(compra), db.agora_iso()
-        mudaram = {c: v for c, v in o_que_muda(compra).items() if v != gravados.get(c)}
+        mudaram = {c: v for c, v in o_que_muda(compra, a, gravados).items() if v != gravados.get(c)}
         for campo, valor in mudaram.items():
             _gravar_campo(a, usuario_id, processo_id, obra.ETAPA, campo, valor, agora)
         if mudaram:

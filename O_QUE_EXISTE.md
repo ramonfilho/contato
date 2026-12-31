@@ -1095,6 +1095,9 @@ Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
   - Na obra, o prazo que sai no documento do pedido e na requisição é o da planilha (`obra.entrega`), e não os dias de entrega do Complete o pedido.
   - A troca de tipo que faz a compra voltar de etapa pergunta antes, e o servidor só a aceita confirmada (`etapas_da_compra.o_tipo_faz_voltar`). A obra que já tem estudo chega ao termo ou ao edital e lê que
     ele é feito fora do sistema (`etapas_da_compra.FORA_DO_SISTEMA`).
+  - Duas pessoas na mesma obra: a página manda a última linha que mostrava (`sobre`), `obra.juntar` põe só o que a pessoa mudou por cima do que está gravado, e o campo que as duas mudaram volta para ela
+    conferir, com os dois valores à vista. O formulário pergunta antes de sair sem salvar, também no botão de outro formulário (`contato/tela_estatica/interface.js`).
+  - O valor que vai nos papéis da compra sai de `obra.total`: o da planilha, na obra que já a recebeu, e o da pesquisa de preços nas outras.
   - Na obra, a forma da compra (`contato/forma_da_compra.py`) usa o valor da planilha e o limite do art. 75, I, e não o do inciso II.
   - Ainda não existe: anexar o projeto e a planilha, a entrada do engenheiro no sistema, a aprovação da planilha, a compra direta com a concessionária de energia e o estudo e o termo da obra.
 - 31/12/2026 (escrito, ainda não publicado): os consertos do teste de ponta a ponta de 31/12/2026, no ramo `consertos-do-qa`, todos com teste em `tests/test_consertos_do_qa.py`:

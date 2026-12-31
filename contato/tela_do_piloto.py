@@ -343,9 +343,9 @@ class Fonte:
         """Obra, serviço de engenharia ou compra comum (contato/obra.py). Volta mudou, ou recusado com a frase da regra."""
         return self._chamar("compra.mudar_o_tipo", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, **({"ciente": True} if ciente else {})})
 
-    def anotar_a_obra(self, usuario_id: int, compra_id: int, campos: dict) -> dict:
-        """Os papéis da engenharia que chegaram, o valor da planilha, a data-base, o prazo e o número do SEI."""
-        return self._chamar("compra.anotar_a_obra", {"usuario_id": usuario_id, "processo_id": compra_id, "campos": campos})
+    def anotar_a_obra(self, usuario_id: int, compra_id: int, campos: dict, sobre: int) -> dict:
+        """Os papéis da engenharia que chegaram, o valor da planilha, a data-base, o prazo e o número do SEI. `sobre` é a última linha que a pessoa tinha na tela."""
+        return self._chamar("compra.anotar_a_obra", {"usuario_id": usuario_id, "processo_id": compra_id, "campos": campos, "sobre": sobre})
 
     def complemento(self, usuario_id: int, compra_id: int) -> dict:
         """A entrega, os tamanhos, a linha do plano e a dotação do pedido, já com a sugestão (contato/complemento_do_pedido.py)."""
@@ -794,6 +794,8 @@ def _valor(texto: str) -> Decimal | None:
     t = (texto or "").replace("R$", "").replace(" ", "")
     if not t:
         return None
+    if re.fullmatch(r"\d{1,3}(,\d{3})+\.\d{1,2}", t):          # 195,500.00, copiado de uma planilha em inglês: lido como o daqui, virava 195,50
+        t = t.replace(",", "")
     t = t.replace(".", "").replace(",", ".") if "," in t or re.fullmatch(r"[1-9]\d{0,2}(\.\d{3})+", t) else t
     try:
         v = Decimal(t)
