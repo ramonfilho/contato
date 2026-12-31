@@ -145,7 +145,7 @@ def test_a_etiqueta_guardada_nao_e_perguntada_de_novo(con, monkeypatch):
     quem = acesso.criar_usuario(con, prefeitura="contagem", email="central@teste.invalid", nome="Central", papel="central", senha_clara="c" * 20)
     segredo, perguntadas = "s" * 40, []
     fonte = tela.Fonte(lambda op, a, leitura_s=None: compras_banco.executar(con, op, a), disparar=lambda op, a: compras_banco.executar(con, op, a))
-    monkeypatch.setattr(tela, "dizer_as_relacoes", lambda o, c: perguntadas.append(o) or {
+    monkeypatch.setattr(tela, "dizer_as_relacoes", lambda o, c, **_: perguntadas.append(o) or {
         "relacao": {x["chave"]: "parecida" if len(perguntadas) == 1 else "nenhuma" for x in c}, "custo_usd": 0, "ms": 1})
 
     def etiqueta(texto):

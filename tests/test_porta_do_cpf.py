@@ -322,7 +322,7 @@ def test_o_pedido_comprido_vai_sem_pedaco_de_cpf_ao_modelo_e_a_pagina():
 def test_o_pedido_comprido_pela_pagina_inteira(cheio, site, monkeypatch):  # noqa: F811
     enviados = []
     monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto: enviados.append(objeto) or (None, {}))
-    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: enviados.append(objeto) or {"escolha": None, "custo_usd": 0.0})
+    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas, **_: enviados.append(objeto) or {"escolha": None, "custo_usd": 0.0})
     # no pedido comprido só entra a compra que tem um dos nomes que o modelo disse, e a pergunta deles também leva o texto para fora
     monkeypatch.setattr(tela, "adiantar_os_nomes", lambda objeto, fonte=None: enviados.append(objeto) or (lambda espera=False: {"nomes": ["café"], "comum": None, "custo_usd": 0.0}))
     site.ligar_a_busca_de_fora()

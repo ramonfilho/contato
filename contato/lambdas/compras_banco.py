@@ -846,7 +846,7 @@ def partes_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
 
 CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campos opcionais)
     "compras_para_escolher.pedido": ({"usuario_id", "processo_id"}, {"tipo", "forma"}),
-    "compras_para_escolher.preparar": ({"usuario_id", "objeto"}, set()),
+    "compras_para_escolher.preparar": ({"usuario_id", "objeto"}, {"tipo", "forma", "nomes"}),
     "compras_para_escolher.corrigir": ({"usuario_id", "objeto"}, set()),
     "compras_para_escolher.pela_metade": ({"usuario_id", "tipo", "objeto"}, {"secretaria"}),
     "compras_para_escolher.candidatas": ({"usuario_id", "tipo", "objeto"}, {"vetor_do_pedido", "secretaria", "forma", "preparo", "com_o_cartao", "pergunta", "nomes", "so_o_digitado", "nenhuma_digitada", "letras"}),

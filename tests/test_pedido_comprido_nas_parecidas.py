@@ -35,7 +35,7 @@ def lidos(monkeypatch):
     # sem "branca" em título nenhum do teste, a palavra vira "branco" antes da procura (contato/palavra_certa.py, com teste próprio). Aqui a conta é só das linhas lidas
     monkeypatch.setattr(palavra_certa, "corrigir", lambda _con, texto: {"texto": texto, "trocas": {}})
     monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto, *a, **k: textos.append(objeto) or (None, {"erro": "sem vetor no teste"}))
-    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: textos.append(objeto) or {"escolha": None, "custo_usd": 0.0})
+    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas, **_: textos.append(objeto) or {"escolha": None, "custo_usd": 0.0})
     return textos
 
 
@@ -48,7 +48,7 @@ def test_a_procura_le_as_linhas_do_fim_e_a_compra_certa_vem_na_frente(banco, que
     monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "/parametro")
     monkeypatch.setattr(juiz, "chave_do_parametro", lambda _nome: "chave")
     monkeypatch.setattr(juiz, "nomes_da_coisa", lambda *_a: {"nomes": ["caneta esferográfica", "ventilador pulmonar"], "comum": None, "custo_usd": 0.0})
-    monkeypatch.setattr(tela, "dizer_as_relacoes", lambda _objeto, compras: {"relacao": {c["chave"]: "igual" for c in compras}, "custo_usd": 0.0, "ms": 1})
+    monkeypatch.setattr(tela, "dizer_as_relacoes", lambda _objeto, compras, **_: {"relacao": {c["chave"]: "igual" for c in compras}, "custo_usd": 0.0, "ms": 1})
     escritorio = _compra(banco, 1, "Aquisição de material de escritório: caneta esferográfica, lápis, borracha, clipe e grampo")
     saude = _compra(banco, 2, "Aquisição de desfibrilador externo automático, ventilador pulmonar, monitor multiparâmetro e bomba de infusão")
     corpo = site.pagina("saude", "/compras-parecidas", f"processo={abrir(quem['saude'], ESCRITORIO + SAUDE)}&lista=1")

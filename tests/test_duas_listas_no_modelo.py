@@ -91,10 +91,10 @@ def test_quando_os_nomes_nao_mudam_a_lista_nada_se_pergunta_de_novo_nem_se_esper
         assert levou < 2 * papel.modelo_s and papel.pedidos[1]["nomes"] == ["outro"]
 
 
-def test_com_o_que_a_pessoa_digitou_a_primeira_aprova_e_a_vez_da_outra_lista_fica_solta():
+def test_com_o_que_a_pessoa_digitou_a_primeira_aprova_e_a_outra_lista_nem_sai():
     papel = Papel(["d1", "p1"], ["d1", "p1", "n1"], serve=["d1", "n1"])
     r, _ = papel.listar()
-    assert chaves(r) == ["d1"] and r["falta_completar"] and {quais for _, quais in papel.perguntas} == {("d1", "p1")}
+    assert chaves(r) == ["d1"] and not r["falta_completar"] and {quais for _, quais in papel.perguntas} == {("d1", "p1")}
     resto, levou = papel.listar(em_partes=False, na_tela=["d1"], ja_gastou_usd=r["gastou_usd"])
     assert chaves(resto) == ["d1", "n1"] and not resto["falta_completar"] and levou < 2 * papel.modelo_s, "o pedido seguinte esperou pela vez que a própria página deixou presa"
 
@@ -114,10 +114,11 @@ def test_sem_nenhuma_certa_a_segunda_nao_espera_a_primeira_acabar(monkeypatch):
     assert parecidas.PRAZO_DA_LISTA_S <= parecidas.PRAZO_DAS_DUAS_S < 3 and not hasattr(parecidas, "PRAZO_SEM_NADA_S")
 
 
-def test_a_que_so_a_primeira_lista_aprovou_nao_some():
+def test_a_primeira_que_ja_tem_o_que_mostrar_e_a_resposta():
+    """31/12/2026: a segunda lista só traria mais uma, e a página esperava 0,7 s a mais por ela."""
     papel = Papel(["p1", "p2"], ["p2", "n1"], serve=["p1", "n1"])
     r, _ = papel.listar()
-    assert chaves(r) == ["n1", "p1"] and r["sugerida"] == "n1" and r["relacoes"] == {"n1": "igual", "p1": "igual"}
+    assert chaves(r) == ["p1"] and r["sugerida"] == "p1" and r["relacoes"] == {"p1": "igual"} and not r["falta_completar"]
 
 
 def test_o_que_a_primeira_aprovou_sai_quando_a_segunda_demora(monkeypatch):
@@ -126,7 +127,7 @@ def test_o_que_a_primeira_aprovou_sai_quando_a_segunda_demora(monkeypatch):
     papel = Papel(["p1"], ["p1", "n1"], serve=["p1", "n1"])
     papel.nomes_s = 0.3
     r, levou = papel.listar()
-    assert chaves(r) == ["p1"] and r["falta_completar"] and 0.55 < levou < 0.75
+    assert chaves(r) == ["p1"] and not r["falta_completar"] and levou < 0.75
     # com listas que gastam o teto, o pedido do resto pagaria de novo as respostas que se perderam: a página fica com o que a primeira aprovou
     cara = Papel(["p1", *(f"n{i}" for i in range(19))], ["p1", *(f"m{i}" for i in range(19))], serve=["p1"], letras=210)
     cara.nomes_s = 0.3

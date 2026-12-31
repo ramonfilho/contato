@@ -60,6 +60,7 @@ NENHUMA = "nenhuma"              # a escolha que manda o banco tirar a compra pa
 # pergunta fica como foi calibrada, porque trocar a frase muda as escolhas. Só se paga o que o modelo escreve, e não o limite.
 MAX_TOKENS = 1000
 VOTOS = 3                       # Decisão 182 (Ramon, 23/12/2026: "Cento e oitenta e dois, pode ser."): 3 respostas, e vale a maioria
+PERGUNTAS_COM_PRESSA = 5        # quantas saem na busca curta com os nomes prontos (31/12/2026). Os votos continuam 3: valem as primeiras que chegam, como em VOTOS_DE_FORA e BASTAM
 TEMPO_DA_CHAMADA_S = 8.0        # o pior caso da prova foi 4,4 s, e a tela tem 30 s para tudo
 SISTEMA = ("Você compara o pedido de compra de um servidor da prefeitura com compras que a prefeitura já fez. Escreva "
            "uma frase curta com o motivo e, na última linha, só o número da candidata que compra a mesma coisa do pedido (o mesmo assunto, "
@@ -454,17 +455,18 @@ def _votar(uma: Callable[[], dict[str, Any]], candidatas: list[dict[str, Any]], 
 
 
 def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None, *,
-                       prazo_s: float | None = None) -> dict[str, Any]:
+                       prazo_s: float | None = None, perguntas: int = VOTOS) -> dict[str, Any]:
     """A pergunta de três respostas (igual, parecida ou nenhuma), VOTOS vezes ao mesmo tempo, porque o modelo às vezes muda de resposta com a mesma
     lista. Volta assim que duas dizem o mesmo, sem esperar a que falta. A resposta que falha não vota. O custo soma as que chegaram e conta a
     que falta pela média delas, porque ela também é cobrada. Saída: "veredito", "escolha" (só na igual), "parecida" e "votos".
-    Com `prazo_s`, a resposta que não chegou até lá não vota, e sem nenhuma levanta ErroDoJuiz. Sem ele a espera é a de cada chamada."""
+    Com `prazo_s`, a resposta que não chegou até lá não vota, e sem nenhuma levanta ErroDoJuiz. Sem ele a espera é a de cada chamada.
+    Com mais `perguntas` do que VOTOS, votam só as VOTOS primeiras que chegam, e a página não espera a mais lenta (PERGUNTAS_COM_PRESSA)."""
     votos, _, ms = _votar(lambda: julgar(objeto, candidatas, chave, chamada, com_parecida=True), candidatas, prazo_s,
-                          lambda votos: Counter((v["veredito"], v["escolha"] or v["parecida"]) for v in votos).most_common(1)[0][1] * 2 > VOTOS)
+                          lambda votos: Counter((v["veredito"], v["escolha"] or v["parecida"]) for v in votos).most_common(1)[0][1] * 2 > VOTOS or len(votos) >= VOTOS, perguntas)
     qual, compra = _maioria(votos, candidatas)
     return {"modelo": votos[0]["modelo"], "veredito": qual, "escolha": compra if qual == IGUAL else None, "parecida": compra if qual == PARECIDA else None,
             "votos": [" ".join(filter(None, (v["veredito"], v["escolha"] or v["parecida"]))) for v in votos], "ms": ms,
-            "custo_usd": _custo_de_todos(votos)}
+            "custo_usd": _custo_de_todos(votos, perguntas)}
 
 
 def inteira(decisao: dict[str, Any]) -> bool:
@@ -478,6 +480,7 @@ def inteira(decisao: dict[str, Any]) -> bool:
 # cortado abaixo acerta o mesmo que o inteiro. O começo do termo de referência na pergunta não ajudou.
 LETRAS_DO_PEDIDO_NA_RELACAO, LETRAS_DA_COMPRA_NA_RELACAO = 300, 150
 RESPOSTAS_DA_RELACAO, TENTATIVAS_DA_RELACAO = 2, 3
+RELACAO_COM_PRESSA = 3           # quantas saem de cada compra na busca curta com os nomes prontos, em que a página espera por elas
 
 
 def chave_da_relacao(objeto: str, da_compra: str) -> str:
@@ -508,16 +511,27 @@ def _juntar_as_duas(ditas: list[str | None]) -> str | None:
     return None if None in ditas else ditas[0]
 
 
-def relacoes(objeto: str, compras: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None, *, prazo_s: float) -> dict[str, Any]:
+def relacoes(objeto: str, compras: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None, *, prazo_s: float, perguntas: int = RESPOSTAS_DA_RELACAO) -> dict[str, Any]:
     """{"relacao": {chave da compra: igual, parecida ou nenhuma}, "custo_usd", "ms"} das `compras` ({"chave", "objeto"}), cada uma na sua pergunta e todas ao mesmo tempo. A de que
-    não vieram as respostas não aparece, e depois de `prazo_s` nenhuma pergunta nova sai. Sem nenhuma relação, levanta ErroDoJuiz."""
+    não vieram as respostas não aparece, e depois de `prazo_s` nenhuma pergunta nova sai. Sem nenhuma relação, levanta ErroDoJuiz. Com mais `perguntas` por compra do que RESPOSTAS_DA_RELACAO,
+    valem as primeiras que chegam (RELACAO_COM_PRESSA)."""
     inicio = time.perf_counter()
-    # as duas respostas de cada compra saem juntas, porque a página espera por elas antes de mostrar a lista
-    with ThreadPoolExecutor(max(1, len(compras) * RESPOSTAS_DA_RELACAO)) as fila:
-        prontas = list(fila.map(lambda c: _uma_relacao(objeto, c, chave, chamada, inicio + prazo_s), [c for c in compras for _ in range(RESPOSTAS_DA_RELACAO)]))
-    ditas = [_juntar_as_duas([qual for qual, _ in prontas[i:i + RESPOSTAS_DA_RELACAO]]) for i in range(0, len(prontas), RESPOSTAS_DA_RELACAO)]
+    prontas: list[list[str]] = [[] for _ in compras]          # as respostas de cada compra, na ordem em que chegam
+    custos: list[float] = []
+    # as respostas de cada compra saem juntas, porque a página espera por elas antes de mostrar a lista
+    fila = ThreadPoolExecutor(max(1, len(compras) * perguntas))
+    de_qual = {fila.submit(_uma_relacao, objeto, c, chave, chamada, inicio + prazo_s): i for i, c in enumerate(compras) for _ in range(perguntas)}
+    for lidas, pronta in enumerate(as_completed(de_qual), 1):
+        qual, custo = pronta.result()
+        if qual is not None:
+            prontas[de_qual[pronta]].append(qual)
+            custos.append(custo)
+        if all(len(p) >= RESPOSTAS_DA_RELACAO for p in prontas):
+            break
+    fila.shutdown(wait=False)
+    ditas = [_juntar_as_duas([*p, *[None] * RESPOSTAS_DA_RELACAO][:RESPOSTAS_DA_RELACAO]) for p in prontas]
     saida = {c["chave"]: qual for c, qual in zip(compras, ditas, strict=True) if qual is not None}
     if not saida:
         raise ErroDoJuiz("nenhuma resposta sobre as compras de Contagem")
-    duvida = [c["chave"] for i, c in enumerate(compras) if NENHUMA in (duas := [qual for qual, _ in prontas[i * RESPOSTAS_DA_RELACAO:(i + 1) * RESPOSTAS_DA_RELACAO]]) and len(set(duas)) > 1]
-    return {"relacao": saida, "duvida": duvida, "custo_usd": round(sum(custo for _, custo in prontas), 8), "ms": round((time.perf_counter() - inicio) * 1000, 1)}
+    duvida = [c["chave"] for c, p in zip(compras, prontas, strict=True) if NENHUMA in p[:RESPOSTAS_DA_RELACAO] and len({*p[:RESPOSTAS_DA_RELACAO], *([None] if len(p) < RESPOSTAS_DA_RELACAO else [])}) > 1]
+    return {"relacao": saida, "duvida": duvida, "custo_usd": round(sum(custos) * (1 + (len(de_qual) - lidas) / len(custos)), 8), "ms": round((time.perf_counter() - inicio) * 1000, 1)}

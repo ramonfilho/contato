@@ -103,7 +103,7 @@ def site(con, usuarios, monkeypatch):
 
         def juiz(self, escolha, **mais):
             """`mais` traz o que o modelo de verdade também diz: a parecida, a relacao de cada compra e o nome da coisa."""
-            monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: {**_juiz(escolha)(objeto, candidatas), **mais})
+            monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas, **_: {**_juiz(escolha)(objeto, candidatas), **mais})
 
         def ligar_a_busca_de_fora(self):
             monkeypatch.setenv(pagina.VARIAVEL_FUNCAO_DE_FORA, "funcao-de-fora")
@@ -141,7 +141,7 @@ def site(con, usuarios, monkeypatch):
     monkeypatch.delenv(pagina.VARIAVEL_FUNCAO_DE_FORA, raising=False)
     s = Site()
 
-    def dizer_as_relacoes(objeto, compras):
+    def dizer_as_relacoes(objeto, compras, **_):
         s.perguntadas.append((objeto, compras))
         if s.relacoes is None:
             raise juiz.ErroDoJuiz("fora do ar")
@@ -531,7 +531,7 @@ def test_a_pagina_da_compra_leva_a_espera_para_o_clique_e_o_endereco_comum(site,
 
 def test_o_modelo_que_demora_nao_segura_a_pagina_alem_do_prazo(compras, site, processo, monkeypatch):
     solta = threading.Event()
-    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: solta.wait(20) and {"escolha": None})
+    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas, **_: solta.wait(20) and {"escolha": None})
     monkeypatch.setattr(pagina, "PRAZO_DA_BUSCA_S", 0.0)
     monkeypatch.setattr(pagina, "PRAZO_MINIMO_DO_MODELO_S", 0.2)
     try:
@@ -603,7 +603,7 @@ def test_sem_parecida_avisa_espera_e_traz_3_de_outros_orgaos_de_uma_busca_so(con
 
 def test_o_aviso_das_mais_proximas_so_sai_com_compra_parecida(compras, site, processo, monkeypatch):
     """Decisões 179 e 191: "parecida" traz o aviso que aponta para as de baixo, com ela na frente e nenhuma selecionada. "Nenhuma" não traz."""
-    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: {"escolha": None, "parecida": compras["leite"], "custo_usd": 0.0002})
+    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas, **_: {"escolha": None, "parecida": compras["leite"], "custo_usd": 0.0002})
     corpo = site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
     aviso = " ".join(re.sub(r"<[^>]+>", " ", corpo).split())
     assert "Não encontramos uma compra igual em Contagem. As mais próximas estão abaixo." in aviso
@@ -1382,7 +1382,7 @@ def test_o_pedido_so_pelas_palavras_da_menos_tempo_ao_modelo(compras, site, usua
     """Ele sai aos 12 s da espera e tem de voltar antes dos 20 s, mesmo com o modelo parado."""
     assert 12 + pagina.PRAZO_SO_PALAVRAS_S <= 17
     solta = threading.Event()
-    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: solta.wait(20) and {"escolha": None})
+    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas, **_: solta.wait(20) and {"escolha": None})
     monkeypatch.setattr(pagina, "PRAZO_SO_PALAVRAS_S", 0.3)
     monkeypatch.setattr(pagina, "PRAZO_MINIMO_DO_MODELO_S", 0.1)
     try:
@@ -1417,11 +1417,11 @@ def test_o_modelo_le_20_e_a_forma_que_nao_serve_nao_ocupa_lugar(con, usuarios):
         lista(forma="outra")
 
 
-def test_a_pagina_pergunta_3_vezes_ao_modelo_e_fica_com_a_maioria(con, compras, usuarios, site, monkeypatch):
+def test_a_pagina_fica_com_a_maioria_de_3_votos_e_na_busca_curta_pergunta_5_vezes(con, compras, usuarios, site, monkeypatch):
     monkeypatch.setattr(tela, "julgar_candidatas", JUIZ_DE_VERDADE)
     monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "/x/chave")
     monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave-falsa")
-    respostas = [("nenhuma", None), ("igual", compras["leite"]), ("igual", compras["leite"])]
+    respostas = [("nenhuma", None), *[("igual", compras["leite"])] * 4]          # valem as 3 primeiras que chegam: a página não espera a mais lenta
 
     def julgar(*a, com_parecida):
         qual, chave = respostas.pop(0)
@@ -1430,7 +1430,7 @@ def test_a_pagina_pergunta_3_vezes_ao_modelo_e_fica_com_a_maioria(con, compras, 
     r = site.fonte.tres_compras(usuarios["saude"], TR, "café")
     assert r["modelo_disse"] == "escolheu" and r["compras"][0]["chave_compra"] == compras["leite"] and respostas == []
     assert not any("relacao" in c for c in r["compras"])          # a etiqueta é só das compras de outros órgãos
-    assert r["medida"]["custo_usd"] == 0.0006 and r["medida"]["votos"].count("igual " + compras["leite"]) == 2   # a que disse nenhuma pode chegar depois
+    assert r["medida"]["custo_usd"] == 0.001 and r["medida"]["votos"].count("igual " + compras["leite"]) == 2   # a que disse nenhuma pode chegar depois
 
 
 def test_a_lista_mexida_de_outra_sessao_ou_sem_token_nao_grava(con, compras, site, processo):

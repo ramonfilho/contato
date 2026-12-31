@@ -1,11 +1,12 @@
 """A compra entra na lista pelo nome da coisa (contato/nomes_da_coisa.py), com o usuário do ar no banco, e a lista sai em duas partes (27/12/2026)."""
 from __future__ import annotations
 
+import json
 import time
 
 import pytest
 
-from contato import base_de_leitura, compras_para_escolher as escolher, juiz_da_base_de_leitura as juiz, tela_compras_parecidas as parecidas
+from contato import base_de_leitura, compras_para_escolher as escolher, juiz_da_base_de_leitura as juiz, nomes_da_coisa, tela_compras_parecidas as parecidas
 from contato.nomes_da_coisa import PERTO
 from tests.test_compras_para_escolher import TR, _compra, compras, con, usuarios  # noqa: F401
 
@@ -62,10 +63,10 @@ def _banco(digitadas, outras):
     return chamar
 
 
-def test_a_lista_sai_so_com_as_digitadas_e_se_completa_no_fim_sem_mexer_no_que_esta_na_tela():
+def test_a_lista_com_as_digitadas_ja_e_a_final_e_o_pedido_do_resto_nao_mexe_no_que_esta_na_tela():
     banco, chaves = _banco(["a", "b"], ["c", "d"]), lambda r: [c["chave_compra"] for c in r["compras"]]  # noqa: E731
     primeira, _ = _listar(banco, em_partes=True, prontos=False)
-    assert chaves(primeira) == ["a", "b"] and primeira["falta_completar"]
+    assert chaves(primeira) == ["a", "b"] and not primeira["falta_completar"]          # até 31/12/2026 a página pedia o resto, e a lista só ficava inteira depois dos 3 segundos
     resto, perguntas = _listar(banco, na_tela=["a", "b"])
     assert chaves(resto) == ["a", "b", "c"] and not resto["falta_completar"] and "c" in perguntas and set(perguntas) <= {"c", "d"}      # as que já estão na tela não são perguntadas de novo
     assert chaves(_listar(banco)[0]) == ["a", "b", "c"]                                                             # com os nomes guardados, a mesma lista de uma vez só
@@ -225,7 +226,7 @@ def test_a_escolha_dos_documentos_le_pelo_indice(con):
             if "palavras_do_documento_por_balde" in sql:
                 na_consulta.append(con.execute("SHOW enable_seqscan").fetchone()[0])
             return con.execute(sql, *a)
-    nomes_da_coisa._os_documentos(Espia(), ("mesa", "cadeira"), ["x"], nomes_da_coisa._Lidos(), 18)
+    nomes_da_coisa.nos_itens(Espia(), ["mesa cadeira"], ["x"])
     assert na_consulta == ["off"] and con.execute("SHOW enable_seqscan").fetchone()[0] == "on"
 
 
@@ -242,3 +243,91 @@ def test_a_do_pedaco_de_item_precisa_das_tres_respostas_e_a_relacao_nao_pode_neg
     assert _aparecem(lista, todas=iguais(3), ditas={"tenda": "parecida"}) == _aparecem(lista, todas=iguais(3)) == ["tenda"]
     assert _aparecem(lista, todas=iguais(2), ditas={"tenda": "igual"}) == []
     assert _aparecem(lista, todas=iguais(3), ditas={"tenda": "nenhuma"}) == _aparecem(lista, todas=iguais(3), ditas={"tenda": "parecida"}, duvidas=["tenda"]) == []
+
+
+# A busca curta numa ida só ao modelo (31/12/2026): os nomes prontos da palavra principal entram na primeira lista, e ela não espera o que não muda a resposta
+
+
+@pytest.mark.parametrize(("texto", "palavra"), [("abraçadeira", "abracadeira"), ("Abraçadeiras de nylon", "abracadeira"), ("aquisição de abridor", "abridor"), ("locação de abridor", "abridor")])
+def test_os_nomes_prontos_sao_os_da_palavra_que_diz_a_coisa(texto, palavra):
+    da_lista = {x["palavra"]: [*x["nomes"], x["comum"]] for x in nomes_da_coisa.linhas_prontas()}
+    assert nomes_da_coisa.da_palavra_principal(texto) == da_lista[palavra]
+
+
+def test_sem_a_palavra_no_arquivo_ou_num_pedido_comprido_nao_ha_nome_pronto():
+    assert nomes_da_coisa.da_palavra_principal("xyzwq de abridor") == [] == nomes_da_coisa.da_palavra_principal("abridor de latas manual em inox para a cozinha central")
+
+
+def _busca_curta(iguais, relacoes=None, demora_da_relacao=None, demora_dos_nomes=2.0, da_palavra=("poste de luz",), chaves=("a", "b")):
+    """(a resposta da primeira parte, quanto ela levou, os argumentos de cada leitura da lista)."""
+    leituras = []
+
+    def banco(op, argumentos, **_):
+        if op == "respostas_guardadas.ler":
+            return {"respostas": {}}
+        leituras.append(argumentos)
+        return {"candidatas": [{"chave_compra": k, "objeto": k, "objeto_para_o_juiz": k, "linhas_da_mesma_compra": [k], "mesma_secretaria": False, "bate_por": "palavra", "digitada": True, "documentos": {}}
+                               for k in [*chaves, *(["com o outro nome"] if argumentos.get("nomes") == ["do modelo"] else [])]]}
+
+    def nomes(espera=False):
+        time.sleep(demora_dos_nomes)
+        return {"nomes": ["do modelo"], "comum": None}
+    nomes.prontos, nomes.da_palavra = (lambda: False), list(da_palavra)
+
+    def relacionar(objeto, compras_, perguntas=None):
+        time.sleep((demora_da_relacao or {}).get(compras_[0]["chave"], 0.0))
+        return {"relacao": {c["chave"]: (relacoes or {}).get(c["chave"], juiz.NENHUMA) for c in compras_}, "custo_usd": 0.0}
+    inicio = time.perf_counter()
+    r = parecidas.listar(banco, 1, tipo=TR, objeto="poste", vetor=None, julgar=lambda o, c, perguntas=None: {"escolha": None, "parecida": None, "votos": ["nenhuma"] * 3}, nomes=nomes,
+                         iguais=lambda o, c: {"iguais": iguais, "parecidas": [[], [], []], "inteira": True}, relacionar=relacionar, em_partes=True)
+    return r, time.perf_counter() - inicio, leituras
+
+
+def test_com_os_nomes_prontos_a_primeira_lista_ja_e_a_inteira_e_nao_espera_os_do_modelo():
+    r, levou, leituras = _busca_curta([["a"], ["a"], ["a"]])
+    assert [c["chave_compra"] for c in r["compras"]] == ["a"] and not r["falta_completar"] and levou < 1.5
+    assert [x.get("nomes") for x in leituras] == [["poste de luz"]] and "so_o_digitado" not in leituras[0]
+    nenhuma, levou, leituras = _busca_curta([[], [], []])
+    assert nenhuma["compras"] == [] and nenhuma["modelo_disse"] == "nenhuma" and not nenhuma["falta_completar"] and levou < 1.5 and len(leituras) == 1
+
+
+def test_com_uma_compra_na_tela_a_relacao_que_falta_nao_segura_a_pagina():
+    r, levou, _ = _busca_curta([["a"], ["a"], ["a"]], relacoes={"b": juiz.IGUAL}, demora_da_relacao={"b": 2.0})
+    assert [c["chave_compra"] for c in r["compras"]] == ["a"] and not r["falta_completar"] and levou < 1.5
+    r, levou, _ = _busca_curta([[], [], []], relacoes={"b": juiz.IGUAL}, demora_da_relacao={"b": 1.6})          # sem nenhuma na tela, ela é esperada
+    assert [c["chave_compra"] for c in r["compras"]] == ["b"] and levou >= 1.6
+
+
+def test_a_primeira_lista_sem_nenhuma_e_a_resposta_quando_os_nomes_do_modelo_nao_chegam_a_tempo():
+    r, levou, _ = _busca_curta([[], [], []], demora_dos_nomes=4.0, da_palavra=())
+    assert r["compras"] == [] and r["modelo_disse"] == "nenhuma" and not r["falta_completar"] and levou < 3
+
+
+def test_as_que_tem_o_nome_sao_achadas_no_preparo_e_a_lista_e_a_mesma(con, usuarios, base, monkeypatch):  # noqa: F811
+    from contato.compras_na_memoria import ComprasNaMemoria
+    guardada, pede = ComprasNaMemoria(), {"tipo": TR, "objeto": "soro fisiológico", "nomes": NOMES["soro fisiológico"]}
+    sem_o_preparo = escolher.candidatas(con, usuarios["saude"], guardada=guardada, **pede)["candidatas"]
+    preparo = json.loads(json.dumps(escolher.preparar(con, usuarios["saude"], guardada=guardada, **pede)))
+    assert base["sodio"] in preparo["quem_tem"]
+    de_verdade, vezes = base_de_leitura._quem_tem_o_nome, []
+    monkeypatch.setattr(base_de_leitura, "_quem_tem_o_nome", lambda *a, **k: vezes.append(1) or de_verdade(*a, **k))
+    assert escolher.candidatas(con, usuarios["saude"], guardada=guardada, preparo=preparo, **pede)["candidatas"] == sem_o_preparo and not vezes
+    escolher.candidatas(con, usuarios["saude"], guardada=guardada, preparo=preparo, **{**pede, "nomes": ["outro nome"]})
+    assert vezes == [1]                    # os nomes do preparo são outros, e a procura é feita de novo
+    with pytest.raises(escolher.EntradaInvalida):
+        escolher.candidatas(con, usuarios["saude"], guardada=guardada, preparo={**preparo, "quem_tem": {"x": ["qualquer", True, None]}}, **pede)
+
+
+def test_com_pressa_saem_mais_perguntas_e_valem_as_primeiras_que_chegam(monkeypatch):
+    lugar = iter(range(20))
+
+    def uma(objeto, candidatas, chave, chamada=None, com_parecida=False):
+        n = next(lugar)
+        time.sleep(1.5 if n in (0, 4) else 0.0)
+        return {"modelo": "m", "veredito": juiz.IGUAL, "escolha": "a", "parecida": None, "custo_usd": 0.1}
+    monkeypatch.setattr(juiz, "julgar", uma)
+    inicio = time.perf_counter()
+    r = juiz.julgar_por_maioria("poste", [{"numero": 1, "chave_compra": "a", "objeto": "a"}], "chave", perguntas=4)
+    ditas = juiz.relacoes("poste", [{"chave": "a", "objeto": "a"}], "chave", prazo_s=5, perguntas=juiz.RELACAO_COM_PRESSA)
+    assert time.perf_counter() - inicio < 1 and r["escolha"] == "a" and r["custo_usd"] == pytest.approx(0.4)
+    assert ditas["relacao"] == {"a": juiz.IGUAL} and ditas["duvida"] == [] and ditas["custo_usd"] == pytest.approx(0.3)

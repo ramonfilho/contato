@@ -28,7 +28,7 @@ def busca(con, monkeypatch):  # noqa: F811
     monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "parametro")
     monkeypatch.setattr(juiz, "chave_do_parametro", lambda _: "segredo")
     monkeypatch.setattr(juiz, "nomes_da_coisa", lambda *_: pagas.append("nomes") or {"nomes": ["poste de concreto"], "comum": "iluminação pública", "custo_usd": 0.001})
-    monkeypatch.setattr(juiz, "julgar_por_maioria", lambda *_: pagas.append("escolha") or {"escolha": A, "parecida": None, "votos": [f"igual {A}"] * 3, "custo_usd": 0.001})
+    monkeypatch.setattr(juiz, "julgar_por_maioria", lambda *_, **__: pagas.append("escolha") or {"escolha": A, "parecida": None, "votos": [f"igual {A}"] * 3, "custo_usd": 0.001})
     monkeypatch.setattr(juiz, "iguais_de_contagem", lambda *_: pagas.append("iguais") or {"iguais": [[A], [A, B], [A, D]], "parecidas": [[B, D], [D], [B]], "inteira": True, "ms": 1.0, "custo_usd": 0.001})
     monkeypatch.setattr(juiz, "relacoes", lambda _o, compras, *_, **__: pagas.append("relacao") or {
         "relacao": {c["chave"]: "igual" if c["chave"] == A else "parecida" for c in compras}, "duvida": [c["chave"] for c in compras if c["chave"] == C], "custo_usd": 0.001, "ms": 1.0})
@@ -124,7 +124,7 @@ def test_a_pergunta_que_ficou_no_meio_nao_segura_o_pedido_seguinte(busca, monkey
     solta = threading.Event()
     monkeypatch.setattr(juiz, "relacoes", lambda *_, **__: solta.wait(5) and {"relacao": {}, "duvida": [], "custo_usd": 0.0, "ms": 1.0})
     monkeypatch.setattr(juiz, "nomes_da_coisa", lambda *_: solta.wait(5) and {"nomes": [], "comum": None, "custo_usd": 0.0})
-    monkeypatch.setattr(juiz, "julgar_por_maioria", lambda *_: solta.wait(5) and {"escolha": None, "votos": []})
+    monkeypatch.setattr(juiz, "julgar_por_maioria", lambda *_, **__: solta.wait(5) and {"escolha": None, "votos": []})
     monkeypatch.setattr(juiz, "iguais_de_contagem", lambda *_: solta.wait(5) and {"iguais": [], "parecidas": [], "inteira": False, "custo_usd": 0.0})
     for prazo, segundos in (("PRAZO_DA_LISTA_S", 1.5), ("PRAZO_DAS_DUAS_S", 1.9), ("TEMPO_DA_PERGUNTA_S", 0.5)):
         monkeypatch.setattr(pagina, prazo, segundos)

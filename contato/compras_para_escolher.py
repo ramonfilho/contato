@@ -217,11 +217,23 @@ def _quem_pede(con: db.Conexao, usuario_id: int) -> acesso_do_piloto.Usuario:
     return usuario
 
 
-def preparar(con: db.Conexao, usuario_id: int, *, objeto: str, guardada: ComprasNaMemoria) -> dict[str, Any]:
-    """A parte de `candidatas` que não depende do vetor do pedido. A resposta volta inteira no campo `preparo` de `candidatas`."""
+def _nomes(nomes: Any) -> list[str] | None:
+    if nomes is not None and (not isinstance(nomes, list) or len(nomes) > nomes_da_coisa.NOMES_NO_MAXIMO
+                              or not all(isinstance(n, str) and 0 < len(n) <= nomes_da_coisa.TAMANHO_DO_NOME for n in nomes)):
+        raise EntradaInvalida("nomes tem de ser a lista dos nomes da coisa que o modelo disse")
+    return nomes
+
+
+def preparar(con: db.Conexao, usuario_id: int, *, objeto: str, guardada: ComprasNaMemoria, tipo: str | None = None, forma: str | None = None, nomes: Any = None) -> dict[str, Any]:
+    """A parte de `candidatas` que não depende do vetor do pedido. A resposta volta inteira no campo `preparo` de `candidatas`. Com o `tipo` do documento, ela traz também as compras que têm o nome da
+    coisa, para a mesma `forma` e os mesmos `nomes` que vão em `candidatas`. Sem `nomes`, são só as do que a pessoa digitou."""
     objeto = _texto("objeto", objeto, *TAMANHO_DO_TEXTO)
+    if tipo is not None:
+        _tipo(tipo)
+    _forma(forma)
+    _nomes(nomes)
     _quem_pede(con, usuario_id)
-    return base_de_leitura.preparar_candidatas(con, objeto, guardada)
+    return base_de_leitura.preparar_candidatas(con, objeto, guardada, nomes=nomes, serve=None if tipo is None else lambda modalidade: formas_do_documento.serve(tipo, forma, modalidade))
 
 
 def corrigir(con: db.Conexao, usuario_id: int, *, objeto: str) -> dict[str, Any]:
@@ -244,10 +256,16 @@ def pela_metade(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, sec
     return {"palavras": palavras, "candidatas": list(achadas.values())[:MOSTRADAS_PELA_METADE]}
 
 
+def _quem_tem_o_nome(quem_tem: Any) -> bool:
+    return isinstance(quem_tem, dict) and all(isinstance(x, list) and len(x) == 3 and x[0] in nomes_da_coisa.ORDEM and isinstance(x[1], bool) and (x[2] is None or isinstance(x[2], str))
+                                              for x in quem_tem.values())
+
+
 def _preparo(preparo: Any) -> dict[str, Any] | None:
-    if preparo is not None and (not isinstance(preparo, dict) or set(preparo) != {"versao", "palavras"} or not isinstance(preparo["versao"], str)
+    if preparo is not None and (not isinstance(preparo, dict) or set(preparo) not in ({"versao", "palavras"}, {"versao", "palavras", "nomes", "quem_tem"}) or not isinstance(preparo["versao"], str)
                                 or not isinstance(preparo["palavras"], dict)
-                                or not all(isinstance(n, (int, float)) and not isinstance(n, bool) and 0 <= n <= 1.000001 for n in preparo["palavras"].values())):
+                                or not all(isinstance(n, (int, float)) and not isinstance(n, bool) and 0 <= n <= 1.000001 for n in preparo["palavras"].values())
+                                or not _quem_tem_o_nome(preparo.get("quem_tem", {}))):
         raise EntradaInvalida("preparo tem de ser a resposta de compras_para_escolher.preparar")
     return preparo
 
@@ -274,9 +292,7 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
         raise EntradaInvalida("so_o_digitado e nenhuma_digitada têm de ser verdadeiro ou falso, e so_o_digitado vem sozinho")
     if letras is not None and (isinstance(letras, bool) or not isinstance(letras, int) or letras < 0):
         raise EntradaInvalida("letras tem de ser um número inteiro, de zero para cima")
-    if nomes is not None and (not isinstance(nomes, list) or len(nomes) > nomes_da_coisa.NOMES_NO_MAXIMO
-                              or not all(isinstance(n, str) and 0 < len(n) <= nomes_da_coisa.TAMANHO_DO_NOME for n in nomes)):
-        raise EntradaInvalida("nomes tem de ser a lista dos nomes da coisa que o modelo disse")
+    _nomes(nomes)
     usuario = _quem_pede(con, usuario_id)
     lista = base_de_leitura.candidatas_de_contagem(con, objeto, vetor_do_pedido, quantas=CANDIDATAS_DA_PAGINA, guardada=guardada, preparo=_preparo(preparo), nomes=None if so_o_digitado else nomes or [], nenhuma_digitada=nenhuma_digitada,
                                                    serve=lambda modalidade: formas_do_documento.serve(tipo, forma, modalidade), para_o_modelo=pergunta is not None, letras=letras)
