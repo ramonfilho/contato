@@ -25,7 +25,7 @@ from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture d
 
 playwright = pytest.importorskip("playwright.sync_api")
 
-DE_QUEM = {"secretaria": "saude", "compras": "central", "aprovador": "ana", "orcamento": "ccoaf", "juridico": "juridico", "autoridade": "autoridade"}
+DE_QUEM = {"secretaria": "saude", "compras": "central", "aprovador": "ana", "orcamento": "ccoaf", "juridico": "juridico", "ressalvas": "central", "ordenador": "central", "autoridade": "autoridade"}
 
 
 class Quem:
@@ -146,7 +146,15 @@ def _um_passo(p, s, compra, site, ids, ressalva, chegou):  # noqa: F811
         oque = etapas.O_QUE_SE_ESCREVE[etapa]
         p.clica(f"Ler {oque}", espera="/documento")
         p.clica("Aprovar", dentro="#fim", espera=r"/compra\?processo=")
-    elif momento in ("orcamento", "juridico", "autoridade"):
+    elif momento == "justificativa" and p.pg.get_by_role("link", name="Ver o estudo e responder").count():
+        p.clica("Ver o estudo e responder", espera="/documento")
+        p.clica("Confirmar que serve e aprovar", dentro="#responder", espera=r"/compra\?processo=")
+    elif momento == "justificativa":
+        p.clica("Aprovar", dentro="#responder", espera=r"/compra\?processo=")
+    elif momento == "justificar":
+        p.escreve("#porque", "É o mesmo papel que as unidades já usam, e só a quantidade muda.")
+        p.clica("Mandar para aprovação", dentro="#responder", espera=r"/compra\?processo=")
+    elif momento in ("orcamento", "juridico", "ressalvas", "ordenador", "autoridade"):
         abre(s["botao"], "/liberacoes")
         if momento == "orcamento":
             p.escreve("#numero-da-liberacao", "77/2026")
@@ -159,6 +167,11 @@ def _um_passo(p, s, compra, site, ids, ressalva, chegou):  # noqa: F811
         elif momento == "juridico":
             p.escreve("#texto-da-liberacao", "O edital segue a lei.")
             p.clica("Registrar o parecer favorável")
+        elif momento == "ressalvas":
+            p.clica("Registrar que atendem")
+        elif momento == "ordenador":
+            p.escreve("#texto-da-liberacao", "Secretária da pasta")
+            p.clica("Registrar o atestado")
         else:
             p.clica("Registrar a autorização")
     elif momento == "numeros":
@@ -196,7 +209,7 @@ def _o_modelo_confere(site):  # noqa: F811
 
 def percorre(navegador, site, largura, *, quantidade="1.000", ressalva=False, repetida=False, sem_estudo=False, segunda=False):  # noqa: F811
     """{quem: {cliques, telas, escritos, passos}} de uma compra inteira, e os defeitos vistos no caminho. `segunda` leva antes outra compra igual até o fim, sem contar. `repetida` é a compra que já tem o
-    estudo na base, e `sem_estudo` a que o sistema passa dele sozinha."""
+    estudo na base, e `sem_estudo` a que segue com a justificativa aprovada no lugar dele."""
     defeitos: list[str] = []
     _o_modelo_confere(site)
     if not repetida:
@@ -238,7 +251,7 @@ def percorre(navegador, site, largura, *, quantidade="1.000", ressalva=False, re
             s = etapas.situar(lida)
             if s["momento"] == "pronto":
                 break
-            if etapas_sozinha(s) or (sem_estudo and s["etapa"] == "estudo-tecnico"):                         # o sistema anda sozinho: a página aberta pede, e ninguém clica
+            if etapas_sozinha(s) or (sem_estudo and s["etapa"] == "estudo-tecnico" and s["momento"] == "escrever"):                         # o sistema anda sozinho: a página aberta pede, e ninguém clica
                 time.sleep(0.2)
                 continue
             agora = DE_QUEM[s["vez"]]

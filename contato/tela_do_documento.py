@@ -358,7 +358,7 @@ def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, l
         aponta = pendente and bool(estudo_dispensado.chave(compra))
         titulo = "O que quem aprova confirma" if aponta else "A justificativa de seguir sem estudo técnico" if pendente else estudo_dispensado.titulo(compra)
         responde = tc.responder_a_justificativa(base, cascata, compra, rota=tc.DOCUMENTO, devolvendo=devolvendo, de=de, so_os_botoes=True, tipo=tipo) if pendente and etapas.e_a_vez_de(cascata["usuario"], compra, s) else ""
-        return ((_o_estudo_apontado(compra) if aponta else "") + tc.recado("info", titulo, _linha_do_texto(estudo_dispensado.justificativa(compra)), "" if aponta else _estudo_de_antes(compra)) + responde
+        return ((_o_estudo_apontado(compra) if aponta else "") + tc.recado("info", titulo, _linha_do_texto(estudo_dispensado.justificativa(compra)).replace("\n\n", "<br><br>"), "" if aponta else _estudo_de_antes(compra)) + responde
                 + f'<div class="acoes">{"" if pendente else tc.botao_de_baixar(base, compra, tipo)}{tc.botao_de_voltar(base, compra, de)}</div>')
     if s["etapa"] == etapa and etapas.quem_escreve(tipo) in etapas.faz_a_parte_de(cascata["usuario"], compra):
         if not ligado:
