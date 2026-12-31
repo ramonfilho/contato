@@ -329,12 +329,12 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
 
     # o estudo técnico: escreve, corrige, escreve uma parte de novo, envia, volta com o motivo e é aprovado
     _escreve(dela, "Escrever o estudo técnico")
-    _corrige(dela, 4, "A despesa corre por conta da dotação 10.302.0001.")
+    _corrige(dela, 4, "A despesa corre por conta do orçamento da saúde.")          # o código da verba não se escreve aqui: ele tem o campo dele
     with dela.pg.expect_navigation(url=re.compile("#parte-2$")):         # a página de antes também diz "Escrito em", e o Enviar clicado nela se perdia quando a nova chegava
         dela.pg.click("#parte-2 .ferramentas button")
     dela.pg.locator("[data-escrita]").wait_for(state="detached", timeout=30_000)
     dela.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
-    if "dotação 10.302.0001" not in dela.pg.inner_text("#parte-4"):
+    if "orçamento da saúde" not in dela.pg.inner_text("#parte-4"):
         defeitos.append("escrever a parte 2 de novo apagou a correção da parte 4")
     _envia(dela)
     dela.espera("A compra está com Ana Lima." if aprova is not central else "espera a sua resposta").confere("estudo enviado")
