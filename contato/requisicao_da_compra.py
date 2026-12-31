@@ -101,14 +101,17 @@ def _o_motivo(estudo: Sequence[Mapping[str, Any]]) -> str:
 
 
 def _por_que_comprar(compra: Mapping[str, Any], estudo: Sequence[Mapping[str, Any]]) -> str:
-    """Sem estudo novo, o motivo é o que a secretaria confirmou no pedido. A justificativa de não haver estudo, ou de não haver licitação, vai junto, já aprovada com o termo de referência."""
-    if not (aprovada := estudo_dispensado.justificativa(compra)):
-        return _o_motivo(estudo)
-    if not estudo_dispensado.sem_estudo_novo(compra):
-        return f"{_o_motivo(estudo)}\n\n{aprovada} A justificativa foi aprovada junto com o termo de referência."
-    motivo = (compra.get("pedido") or {}).get("motivo") or {}
-    dito = str(motivo.get("motivo") or "").strip() + ("" if motivo.get("confirmado") else " [FALTA: confirmar o motivo da compra]")
-    return f"{dito.strip()}\n\n{aprovada} A justificativa foi aprovada junto com o termo de referência."
+    """Sem estudo novo, o motivo é o que a secretaria confirmou no pedido, e a justificativa aprovada na etapa do estudo vai junto. Sem licitação, vai o motivo aprovado com o termo de referência."""
+    sem_estudo, sem_licitacao = estudo_dispensado.sem_estudo_novo(compra), estudo_dispensado.sem_licitacao(compra)
+    if not sem_estudo:
+        dito = _o_motivo(estudo)
+    else:
+        motivo = (compra.get("pedido") or {}).get("motivo") or {}
+        dito = (str(motivo.get("motivo") or "").strip() + ("" if motivo.get("confirmado") else " [FALTA: confirmar o motivo da compra]")).strip()
+        dito += f"\n\n{estudo_dispensado.justificativa(compra)} A justificativa foi aprovada antes do termo de referência."
+    if sem_licitacao and not (sem_estudo and not estudo_dispensado.chave(compra)):          # a justificativa da compra direta já diz por que não há licitação
+        dito += f"\n\n{sem_licitacao} Este motivo foi aprovado junto com o termo de referência."
+    return dito
 
 
 def _a_dotacao(compra: Mapping[str, Any], termo: Sequence[Mapping[str, Any]], estudo: Sequence[Mapping[str, Any]]) -> str:

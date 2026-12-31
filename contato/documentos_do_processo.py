@@ -32,6 +32,7 @@ from contato import (
     anexo_do_termo,
     compra_em_andamento,
     db,
+    estudo_dispensado,
     etapas_da_compra,
     ficha_guardada,
     troca_do_dado,
@@ -98,13 +99,16 @@ def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de
     no_teto = de_novo and _falhas_de_hoje(con, processo_id, tipo) >= TETO_DE_FALHAS
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
-        antes = compra["documentos"].get(tipo)
+        antes, quem = compra["documentos"].get(tipo), {"id": usuario.id, "papel": usuario.papel}
+        no_lugar_da_justificativa = tipo == "estudo_tecnico" and etapas_da_compra.pode_escrever_o_estudo(quem, compra)
+        if no_lugar_da_justificativa:          # o estudo que já existia volta como estava, com o motivo de quem devolveu
+            compra_em_andamento._gravar_campo(a, usuario_id, processo_id, estudo_dispensado.ETAPA, estudo_dispensado.CAMINHO, estudo_dispensado.ESCREVER, db.agora_iso())
         # quem descarta no meio da escrita abre outra versão. O segundo clique dessa mesma ordem encontra a versão que acabou de nascer
         if antes is not None and antes["estado"] != "nao" and (not de_novo or (antes["estado"] == "escrevendo" and _segundos(antes["comecou_em"]) < SEGUNDO_CLIQUE_S)):
             return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False}
         if antes is not None and sobre is not None and a.execute("SELECT 1 FROM parte_do_documento WHERE documento_id = %s AND id > %s AND por = 'pessoa' LIMIT 1", (antes["id"], sobre)).fetchone():
             return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False, "mudou": True}
-        if not etapas_da_compra.pode_mexer_no_texto({"id": usuario.id, "papel": usuario.papel}, compra, tipo):
+        if not no_lugar_da_justificativa and not etapas_da_compra.pode_mexer_no_texto(quem, compra, tipo):
             raise CompraInvalida("este documento nao pode ser escrito agora por este usuario")
         if antes is not None and no_teto:          # a versão nova nasceria vazia e ficaria vazia até amanhã. As partes prontas são da versão de agora
             return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False, "teto": True}

@@ -1,27 +1,32 @@
 """A compra que segue sem um estudo técnico novo, e a justificativa que fica no lugar dele (31/12/2026).
 
-Para que serve: o Decreto Municipal 832/2023 (artigo 4º) deixa a compra seguir sem estudo novo em dois casos que o sistema reconhece. No primeiro, o estudo de uma compra anterior atende integralmente à
-necessidade (§ 1º, III). No segundo, a compra não tem licitação (§ 1º, I, e § 2º, IV), o que a forma dela diz (contato/forma_da_compra.py). O sistema escreve a justificativa sozinho, e quem aprova o
-termo de referência aprova as duas coisas no mesmo clique.
+Para que serve: o Decreto Municipal 832/2023 (artigo 4º) deixa a compra seguir sem estudo novo em dois casos que o sistema reconhece: a compra direta (§ 1º, I, e § 2º, IV), o que a forma dela diz
+(contato/forma_da_compra.py), e a que tem um estudo anterior que atende integralmente à necessidade (§ 1º, III). Nos dois, quem aprova o estudo aprova a justificativa na própria etapa do estudo,
+antes dos preços e do termo de referência. O sistema prepara o texto, e quem afirma é a pessoa que aprova.
 Entrada: a compra completa, com o modelo, a forma e o que está em campo_da_compra.
-Processamento: na hora em que o modelo é escolhido, contato/compras_para_escolher.py vê se ele é a mesma coisa que o pedido, em Contagem, e se tem o estudo na base. Se tem, guarda a chave dele em
-campo_da_compra, na etapa do estudo, e a compra vai direto para os preços. `justificativa` escreve o texto a partir daí. O texto aprovado fica gravado no andamento, e é ele que vale depois.
-Saída: o texto que sai na página do estudo, na do termo, na requisição e no PDF, e o endereço do estudo de antes no portal nacional.
-Este arquivo não abre banco, porque a tela, que não tem acesso a ele, também o usa."""
+Processamento: `que_caminho` diz se a etapa do estudo espera um estudo, a aprovação da justificativa ou uma frase da secretaria. A justificativa que só repete a norma, ou que serviria para qualquer
+compra, não vale (artigo 10): sem um dado desta compra que explique a dispensa do estudo, a secretaria escreve o porquê. O texto aprovado fica gravado no andamento, e é ele que vale depois.
+Saída: o caminho, o texto que sai na página do estudo, na requisição e no PDF, e o endereço do estudo de antes no portal nacional.
+Este arquivo não abre banco, porque a tela, que não tem acesso a ele, também o usa. Quem grava é contato/compra_em_andamento.py. Como se prova: tests/test_forma_da_compra.py e
+tests/test_estudo_da_compra_repetida.py."""
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Mapping
 from typing import Any
 
 from contato import forma_da_compra
 
-ETAPA, CAMPO = "estudo-tecnico", "estudo_de_antes"
+ETAPA, CAMPO, CAMINHO, POR_QUE = "estudo-tecnico", "estudo_de_antes", "caminho_do_estudo", "porque_sem_estudo"       # onde e com que nome moram em campo_da_compra
+CAMPOS = (CAMPO, CAMINHO)
+# o caminho da etapa do estudo. APROVAR: a justificativa está com quem aprova. JUSTIFICAR: falta a frase da secretaria. DEVOLVIDA: quem aprova não aceitou
+ESCREVER, APROVAR, JUSTIFICAR, DEVOLVIDA = "escrever", "aprovar", "justificar", "devolvida"
 TITULO = "Esta compra segue com o estudo técnico de uma compra anterior."
 SEM_NENHUM = "Esta compra segue sem estudo técnico."
-SEM_DISPUTA = "Esta compra segue sem licitação."
-APROVA_JUNTO = "Quem aprova o termo de referência aprova também esta justificativa."
-MUDOU_O_MODELO = "A compra que serve de modelo mudou, e o estudo técnico passa a ser escrito."
+TAMANHO_DO_PORQUE = (20, 600)
+FALTA_O_PORQUE = "Escreva, em uma frase ou duas, por que esta compra não precisa de um estudo técnico."
+FALTA_O_MOTIVO = "A secretaria ainda não confirmou o motivo do pedido. Depois disso a justificativa pode ser aprovada."
 CHAVE = re.compile(r"(\d{14})-1-0*(\d+)/(\d{4})")
 ATE_O_ESTUDO = ("pedido", "estudo-tecnico")                                           # as etapas do banco
 ATE_O_TERMO = (*ATE_O_ESTUDO, "pesquisa-de-precos", "termo-de-referencia", "conferencia")
@@ -29,37 +34,79 @@ ATE_O_TERMO = (*ATE_O_ESTUDO, "pesquisa-de-precos", "termo-de-referencia", "conf
 
 def chave(compra: Mapping[str, Any]) -> str:
     """A compra de que o estudo é aproveitado, ou vazio na compra que escreve o dela."""
-    return str((compra.get("campos") or {}).get(ETAPA, {}).get(CAMPO) or "")
+    return str((compra.get("sem_estudo") or {}).get(CAMPO) or "")
+
+
+def _na_etapa(compra: Mapping[str, Any]) -> bool:
+    return compra.get("modelo") is not None and compra["processo"].get("etapa", "pedido") in ATE_O_ESTUDO
+
+
+def caminho(compra: Mapping[str, Any]) -> str:
+    """O que a etapa do estudo espera agora. Fora dela, e na compra de antes desta mudança, é ESCREVER."""
+    return str((compra.get("sem_estudo") or {}).get(CAMINHO) or ESCREVER) if _na_etapa(compra) else ESCREVER
+
+
+def _resposta(compra: Mapping[str, Any]) -> Mapping[str, Any]:
+    return next((a for a in reversed(compra.get("andamentos") or []) if a["etapa"] == ETAPA), {})
 
 
 def aprovado(compra: Mapping[str, Any]) -> bool:
-    """O estudo desta compra foi aprovado, mesmo que ela tenha voltado depois."""
-    return next((a["acao"] for a in reversed(compra.get("andamentos") or []) if a["etapa"] == ETAPA), None) == "aprovou"
+    """Um estudo escrito para esta compra foi aprovado, mesmo que ela tenha voltado depois."""
+    return _resposta(compra).get("acao") == "aprovou" and not _resposta(compra).get("justificativa")
 
 
 def sem_estudo_novo(compra: Mapping[str, Any]) -> bool:
-    """A compra passou da etapa do estudo sem escrever um: aproveita o de antes, ou a forma dela não pede."""
-    return bool(chave(compra)) or (compra["processo"].get("etapa", "pedido") not in ATE_O_ESTUDO and not aprovado(compra) and forma_da_compra.pula_o_estudo(forma_da_compra.gravada(compra)))
+    """A compra passou da etapa do estudo com a justificativa aprovada, e não com um estudo dela."""
+    return not _na_etapa(compra) and _resposta(compra).get("acao") == "aprovou" and bool(_resposta(compra).get("justificativa"))
 
 
-def do_banco(v: Any, processo_id: int) -> str:
-    """A mesma chave, lida na conexão que quem chama já abriu, antes de a compra estar completa."""
-    l = v.execute("SELECT valor FROM campo_da_compra WHERE processo_id = %s AND etapa = %s AND campo = %s ORDER BY id DESC LIMIT 1", (processo_id, ETAPA, CAMPO)).fetchone()
-    return (l and l["valor"]) or ""
+def tem_estudo(compra: Mapping[str, Any]) -> bool:
+    """Há um estudo que serve a qualquer forma da compra: o dela, ou o anterior que quem aprova confirmou."""
+    return aprovado(compra) or bool(chave(compra)) and sem_estudo_novo(compra)
 
 
-def do_banco_sem_estudo(v: Any, processo_id: int) -> bool:
-    """sem_estudo_novo, para quem só tem a conexão: a compra aproveita o estudo de antes, ou a forma dela não pede estudo e nenhum foi aprovado."""
-    if do_banco(v, processo_id):
-        return True
-    ditas = {l["campo"]: l["valor"] for l in v.execute("SELECT DISTINCT ON (campo) campo, valor FROM campo_da_compra WHERE processo_id = %s AND etapa = %s AND campo = ANY(%s) ORDER BY campo, id DESC",
-                                                       (processo_id, forma_da_compra.ETAPA, [forma_da_compra.ESCOLHIDA, forma_da_compra.DO_SISTEMA])).fetchall()}
-    ultimo = v.execute("SELECT acao FROM andamento_da_compra WHERE processo_id = %s AND etapa = %s ORDER BY id DESC LIMIT 1", (processo_id, ETAPA)).fetchone()
-    return forma_da_compra.pula_o_estudo(ditas.get(forma_da_compra.ESCOLHIDA) or ditas.get(forma_da_compra.DO_SISTEMA) or "") and (ultimo is None or ultimo["acao"] != "aprovou")
+def no_lugar_do_estudo(compra: Mapping[str, Any]) -> bool:
+    """A página do estudo mostra a justificativa. O estudo que alguém já tinha escrito fica guardado, e volta se a compra passar a precisar dele."""
+    return sem_estudo_novo(compra) or caminho(compra) != ESCREVER
+
+
+def _codigos(compra: Mapping[str, Any]) -> list[str]:
+    itens = compra.get("itens") or []
+    return [str(i["codigo"]) for i in itens] if itens and all(i.get("codigo") for i in itens) else []
+
+
+def porque_da_pessoa(compra: Mapping[str, Any]) -> str:
+    return str((compra.get("campos") or {}).get(ETAPA, {}).get(POR_QUE) or "").strip()
+
+
+def _por_que(compra: Mapping[str, Any]) -> str:
+    """Por que esta compra dispensa o estudo, com os dados dela. Vazio quando o sistema não tem um dado que explique, e aí quem explica é a secretaria."""
+    forma, dela = forma_da_compra.da_compra(compra)["forma"], porque_da_pessoa(compra)
+    if forma == forma_da_compra.UNICO:
+        fatos = ["O estudo serve para comparar soluções, e aqui não há outra para comparar."]
+    elif forma == forma_da_compra.EMERGENCIA:
+        fatos = ["O estudo levaria um tempo que esta emergência não dá."]
+    else:
+        codigos, m, fatos = _codigos(compra), compra.get("modelo") or {}, []
+        if codigos:
+            fatos.append(f"O item já está descrito no Catálogo Federal, com o código {codigos[0]}." if len(codigos) == 1 else f"Os {len(codigos)} itens já estão descritos no Catálogo Federal, cada um com o seu código.")
+        if m.get("chave_compra") and m.get("objeto"):
+            fatos.append(f'A compra parecida “{m["objeto"].strip().rstrip(".")}”{", de " + m["orgao"] if m.get("orgao") else ""}, já foi feita e serve de modelo.')
+        if fatos:
+            fatos.insert(0, "O estudo serve para comparar soluções, e aqui a solução já está definida.")
+    return " ".join([*fatos, *([dela if dela[-1] in ".!?" else f"{dela}."] if dela else [])])
+
+
+def que_caminho(compra: Mapping[str, Any]) -> str:
+    if chave(compra):
+        return APROVAR
+    if not forma_da_compra.pula_o_estudo(forma_da_compra.da_compra(compra)["forma"]):
+        return ESCREVER
+    return APROVAR if _por_que(compra) else JUSTIFICAR
 
 
 def titulo(compra: Mapping[str, Any]) -> str:
-    return TITULO if chave(compra) else SEM_NENHUM if sem_estudo_novo(compra) else SEM_DISPUTA
+    return TITULO if chave(compra) else SEM_NENHUM
 
 
 def no_portal(compra: Mapping[str, Any]) -> str:
@@ -67,21 +114,42 @@ def no_portal(compra: Mapping[str, Any]) -> str:
     return f"https://pncp.gov.br/app/editais/{partes[1]}/{partes[3]}/{partes[2]}" if partes else ""
 
 
+def motivo_confirmado(compra: Mapping[str, Any]) -> bool:
+    motivo = (compra.get("pedido") or {}).get("motivo") or {}
+    return bool(str(motivo.get("motivo") or "").strip() and motivo.get("confirmado"))
+
+
 def _do_de_antes(compra: Mapping[str, Any]) -> str:
+    """O que a pessoa que aprova confirma. Antes do clique dela é só um texto a confirmar."""
     de_antes, m = chave(compra), compra.get("modelo") or {}
-    qual = f'“{m["objeto"]}”, ' if m.get("chave_compra") == de_antes and m.get("objeto") else ""
-    return (f"Esta compra aproveita o estudo técnico preliminar da compra {qual}publicada no portal nacional com o número {de_antes}, que pede a mesma coisa. A solução daquele estudo atende integralmente à "
-            "necessidade deste pedido, e as quantidades são as do pedido de agora. Por isso não foi escrito um estudo novo (Decreto Municipal 832/2023, artigo 4º, § 1º, III).")
+    qual = f'“{m["objeto"].strip().rstrip(".")}”, ' if m.get("chave_compra") == de_antes and m.get("objeto") else ""
+    return (f"{forma_da_compra.o_que_pede(compra)}O estudo técnico preliminar da compra {qual}publicada no portal nacional com o número {de_antes}, atende integralmente à necessidade deste pedido. "
+            "Quem aprova confirma isso depois de ver o estudo e a conta da quantidade (Decreto Municipal 832/2023, artigo 4º, § 1º, III).")
 
 
 def justificativa(compra: Mapping[str, Any]) -> str:
-    """O que se aprova junto com o termo: por que não há estudo novo, e por que não há licitação. Vazio na licitação com o estudo dela. Depois da aprovação, vale o texto que foi aprovado."""
+    """Por que a compra segue sem um estudo novo. Vazio quando ela tem ou espera o dela. Depois da aprovação, vale o texto que foi aprovado."""
+    if sem_estudo_novo(compra):
+        return str(_resposta(compra)["justificativa"])
+    if caminho(compra) == ESCREVER:
+        return ""
+    if chave(compra):
+        return _do_de_antes(compra)
+    forma = forma_da_compra.da_compra(compra)["forma"]
+    if not forma_da_compra.pula_o_estudo(forma):
+        return ""
+    return " ".join(x for x in (forma_da_compra.o_que_pede(compra).strip(), _por_que(compra) or "[FALTA: por que esta compra não precisa de estudo técnico]", forma_da_compra.razao(compra), forma_da_compra.SEM_ESTUDO[forma]) if x)
+
+
+def sem_licitacao(compra: Mapping[str, Any]) -> str:
+    """Por que a compra vai sem licitação. É aprovado com o termo de referência, e depois disso vale o texto que foi aprovado."""
     if compra["processo"].get("etapa", "pedido") not in ATE_O_TERMO:
         ultimo = next((a for a in reversed(compra.get("andamentos") or []) if a["etapa"] == "termo-de-referencia" and a["acao"] == "aprovou"), None)
         if ultimo and ultimo.get("justificativa"):
             return str(ultimo["justificativa"])
-    if chave(compra):
-        return f"{_do_de_antes(compra)} {forma_da_compra.razao(compra)}".strip()
-    if sem_estudo_novo(compra):
-        return forma_da_compra.justificativa(compra)
     return forma_da_compra.razao(compra)
+
+
+def vista(compra: Mapping[str, Any]) -> str:
+    """O resumo do texto que a pessoa tinha na tela quando aprovou. Se um dado da compra mudou depois, a aprovação não vale para o texto novo."""
+    return hashlib.sha256(justificativa(compra).encode("utf-8")).hexdigest()[:20]

@@ -36,7 +36,7 @@ FUSO = timezone(timedelta(hours=-3))
 JA_ANDOU = "Esta compra já tinha andado. A página mostra como ela está agora."
 O_QUE_FOI_FEITO = {"enviou": "Enviado.", "aprovou": "Aprovado.", "devolveu": "Devolvido com o motivo."}
 ESTADOS = {"nao": ("mudo", "clock", "Ainda não começou"), "escrevendo": ("info", "refresh", "Escrevendo"), "pronto": ("aviso", "info", "Falta enviar"),
-           "enviado": ("info", "clock", "Esperando a resposta"), "devolvido": ("erro", "back", "Devolvido"), "aprovado": ("ok", "check", "Aprovado"), "de_antes": ("ok", "check", "De uma compra anterior"), "sem_estudo": ("mudo", "check", "A compra segue sem ele")}
+           "enviado": ("info", "clock", "Esperando a resposta"), "devolvido": ("erro", "back", "Devolvido"), "aprovado": ("ok", "check", "Aprovado"), "de_antes": ("ok", "check", "De uma compra anterior"), "sem_estudo": ("ok", "check", "Justificativa aprovada")}
 # as três liberações que vêm de fora: (quem é, o que a página da compra diz quando é a vez dela, como se fala o sim)
 AS_APROVACOES = {
     "orcamento": ("CCOAF", f"Ela é {etapas.QUEM_E_A_CCOAF}. O edital começa a ser escrito depois do sim dela.", "Há dinheiro"),
@@ -262,15 +262,20 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
             oque = "Gravou os números do edital. Pronto para publicar"
         else:
             destino = f'para {etapas.para_onde_vai_o_edital({"andamentos": compra["andamentos"][:n]})}' if a["etapa"] == "edital" else "para aprovação" if a["etapa"] in ("estudo-tecnico", "termo-de-referencia") else "ao setor de compras"
+            if a["etapa"] == dispensado.ETAPA and a.get("justificativa"):
+                nome = "a justificativa de seguir sem um estudo novo"
             oque = {"enviou": f"Enviou {nome} {destino}", "aprovou": f"Aprovou {nome}", "devolveu": f"Devolveu {nome}"}[a["acao"]]
         saida.append({"em": a["feito_em"], "oque": oque, "quem": quem_registrou(compra, a), "motivo": a["motivo"] or ""})
     rotulos = {"responsavel": "Responsável", "prazo": "Prazo", "processo_no_sei": "Número do processo no SEI", "numero_do_edital": "Número do edital", "numero_do_processo": "Número do processo",
                "numero_do_pregao": "Número do pregão", "pregoeiro": "Pregoeiro", "dia_da_disputa": "Dia da disputa"}
     for c in compra["campos_gravados"]:
         if c["campo"] == dispensado.CAMPO:
-            saida.append({"em": c["gravado_em"], "oque": "Estudo técnico: vem de uma compra anterior que pede a mesma coisa" if c["valor"] else "O estudo técnico passa a ser escrito", "quem": "Sistema"})
+            saida.append({"em": c["gravado_em"], "oque": "O sistema achou um estudo técnico de uma compra anterior" if c["valor"] else "O estudo da compra anterior saiu desta compra", "quem": "Sistema"})
             continue
-        if c["campo"] == formas.MOTIVO:              # sai junto com a forma
+        if c["campo"] in (formas.MOTIVO, dispensado.CAMINHO):              # o motivo sai junto com a forma, e o caminho do estudo aparece pelas respostas
+            continue
+        if c["campo"] == dispensado.POR_QUE:
+            saida.append({"em": c["gravado_em"], "oque": "Disse por que a compra não precisa de estudo técnico", "quem": quem_fez(compra, c["usuario_id"], True), "motivo": c["valor"] or ""})
             continue
         if c["campo"] in (formas.ESCOLHIDA, formas.DO_SISTEMA):
             da_pessoa = c["campo"] == formas.ESCOLHIDA
@@ -299,6 +304,8 @@ def botoes_de_responder(base: str, cascata: dict, compra: dict, *, rota: str, de
     pequeno = " small" if na_barra else ""
     if etapa == "termo-de-referencia":           # a justificativa da forma se aprova junto: a que mudar depois de a página abrir não foi lida
         campos["visto"] = formas.vista(compra)
+    elif etapas.situar(compra)["momento"] == "justificativa":
+        campos["visto"] = dispensado.vista(compra)
     return (f'<form method="post" action="{_e(base)}{rota}">{escondidos(cascata, compra, de, acao="aprovou", por=por, etapa=etapa, **campos)}'
             f'<button class="br-button primary{pequeno}" type="submit">{icone("check")}<span>{_e(sim)}</span></button></form>'
             f'<a class="br-button secondary{pequeno}" href="{abre_devolver}" data-abre="devolver">Devolver com o motivo</a>')
@@ -389,16 +396,19 @@ def _proximo_passo(base: str, cascata: dict, compra: dict, s: dict, minha: bool)
                       botao("Abrir o Pronto para publicar", endereco(base, PUBLICAR, numero, de="compra"), True))
     if not minha:
         frases = {"escolhendo": "O sistema escolhe a compra que serve de modelo quando ela abrir esta página.", "escrever": f'O próximo passo dela é mandar escrever {etapas.O_QUE_SE_ESCREVE.get(etapa, "")}.',
+                  "justificativa": "O sistema preparou o texto com os dados da compra. A resposta aparece aqui.", "justificar": s["falta"] + (f' Motivo: {s["motivo"]}' if s["motivo"] else ""),
                   "escrevendo": s["falta"], "aprovar": "Quando a aprovação ou a devolução for feita, ela aparece aqui.", "corrigir": f'{s["falta"]} Motivo: {s["motivo"]}',
                   "orcamento": f"Agora a CCOAF diz se há dinheiro. {AS_APROVACOES['orcamento'][1]}", "juridico": "Agora o jurídico lê o edital e dá o parecer. A resposta aparece aqui.",
                   "autoridade": "O parecer já saiu. Agora a autoridade decide se a disputa pode abrir.", "numeros": "As três liberações saíram. Ele preenche os números do edital."}
         ver = etapas.DOCUMENTOS.get(etapa)
-        abre = botao("Ver o documento", pagina_do_documento(base, compra, ver[0], "compra")) if ver and ver[0] in compra["documentos"] else ""
+        abre = botao("Ver o documento", pagina_do_documento(base, compra, ver[0], "compra")) if ver and (ver[0] in compra["documentos"] or momento == "justificativa") else ""
         return _caixa(f"A compra está com {setor}.", frases.get(momento, s["falta"]), abre)
     if momento == "escolhendo":      # a página pergunta sozinha (compra.js), e o botão só aparece para quem está sem JavaScript
         return _caixa(s["falta"], "Leva alguns segundos, e você não precisa fazer nada. Se quiser outra compra, abra a etapa Modelo, no alto da página.",
                       f'<form method="post" action="{_e(base)}{COMPRA}" data-escolhe-o-modelo>{escondidos(cascata, compra, "", desde=int(time.time()))}'
                       f'<noscript><input type="hidden" name="pagina" value="1"><button class="br-button primary" type="submit" name="acao" value="modelo_sozinho">Continuar</button></noscript></form>')
+    if momento == "justificar":
+        return _justificar(base, cascata, compra, s)
     if etapa == "pesquisa-de-precos":
         return _caixa("O próximo passo é a pesquisa de preços." if momento != "corrigir" else "A pesquisa de preços voltou para corrigir.",
                       f'Motivo: {s["motivo"]}' if momento == "corrigir" else "O sistema junta os preços de cada item. Você confere e envia ao setor de compras, que fecha o valor.",
@@ -417,8 +427,39 @@ def _proximo_passo(base: str, cascata: dict, compra: dict, s: dict, minha: bool)
                   botao(s["botao"], destino, True))
 
 
+def _justificar(base: str, cascata: dict, compra: dict, s: dict) -> str:
+    """A secretaria diz por que a compra não precisa de estudo, ou manda escrever um. Na licitação e na compra por ata só cabe o estudo."""
+    escrever = botao("Escrever o estudo técnico", pagina_do_documento(base, compra, "estudo_tecnico", "compra"), not (direta := formas.pula_o_estudo(formas.gravada(compra))))
+    motivo = f'<p>Motivo: {_e(s["motivo"])}</p>' if s["motivo"] else ""
+    if not direta:
+        return f'<section class="proximo" id="responder" aria-labelledby="h-prox"><div><h2 id="h-prox">{_e(s["falta"])}</h2>{motivo}</div><div class="acoes-linha">{escrever}</div></section>'
+    return (f'<section class="aprovar" id="responder" aria-labelledby="h-prox"><h2 id="h-prox">{_e(s["falta"])}</h2>{motivo}'
+            f'<form method="post" action="{_e(base)}{COMPRA}">{escondidos(cascata, compra, "", acao="justificar")}<div class="br-textarea"><label for="porque">Por que esta compra não precisa de um estudo técnico?</label>'
+            f'<textarea id="porque" name="porque" rows="3" maxlength="{dispensado.TAMANHO_DO_PORQUE[1]}" required data-falta="{dispensado.FALTA_O_PORQUE}">{_e(dispensado.porque_da_pessoa(compra))}</textarea></div>'
+            f'<div class="acoes-linha"><button class="br-button primary" type="submit">Mandar para aprovação</button>{escrever}</div></form></section>')
+
+
+def responder_a_justificativa(base: str, cascata: dict, compra: dict, *, rota: str, devolvendo: bool, de: str = "", so_os_botoes: bool = False, **campos: Any) -> str:
+    """Quem aprova o estudo aprova a justificativa de seguir sem um novo, com o texto inteiro à vista e num clique. O estudo de uma compra anterior se responde na página dele, onde estão o estudo e a
+    conta da quantidade."""
+    s, numero = etapas.situar(compra), compra["processo"]["id"]
+    if dispensado.chave(compra) and not so_os_botoes:
+        return (f'<section class="aprovar" id="responder" aria-labelledby="h-resp"><h2 id="h-resp">O estudo de uma compra anterior serve para esta?</h2><p>O sistema achou um estudo parecido. Quem diz se ele atende por inteiro é você.</p>'
+                f'<div class="acoes-linha">{botao("Ver o estudo e responder", pagina_do_documento(base, compra, "estudo_tecnico", "compra"), True)}</div></section>')
+    abre = endereco(base, rota, numero, devolver=1, **{k: v for k, v in campos.items() if k == "tipo"}) + "#responder"
+    sim = "Confirmar que serve e aprovar" if dispensado.chave(compra) else "Aprovar"
+    responde = botoes_de_responder(base, cascata, compra, rota=rota, de=de, por=s["vez"], sim=sim, abre_devolver=abre, **campos)
+    if not dispensado.motivo_confirmado(compra):
+        responde = f'<p class="quieto">{dispensado.FALTA_O_MOTIVO}</p><a class="br-button secondary" href="{abre}" data-abre="devolver">Devolver com o motivo</a>'
+    texto = "" if so_os_botoes else f"<p>{_e(dispensado.justificativa(compra))}</p>"
+    return (f'<section class="aprovar" id="responder" aria-labelledby="h-resp"><h2 id="h-resp">{"A sua resposta" if so_os_botoes else "A compra pode seguir sem estudo técnico?"}</h2>{texto}<div class="acoes-linha">{responde}</div>'
+            + formulario_de_devolver(base, cascata, compra, rota=rota, de=de, por=s["vez"], aberto=devolvendo, para_quem="à secretaria", **campos) + "</section>")
+
+
 def _responder(base: str, cascata: dict, compra: dict, s: dict, devolvendo: bool) -> str:
     """Só para quem está com a vez de responder: o servidor nomeado para aprovar o documento, ou o setor de compras."""
+    if s["momento"] == "justificativa":
+        return responder_a_justificativa(base, cascata, compra, rota=COMPRA, devolvendo=devolvendo)
     etapa, numero = s["etapa"], compra["processo"]["id"]
     abre_devolver = endereco(base, COMPRA, numero, devolver=1) + "#responder"
     enviado = next(a for a in reversed(compra["andamentos"]) if a["etapa"] == etapa and a["acao"] == "enviou")
@@ -447,10 +488,10 @@ def _quadro_das_etapas(base: str, cascata: dict, compra: dict, s: dict, preenche
             situacao = f'Feito {quando(compra["processo"]["criado_em"])}'
         elif slug == "modelo" and feita and compra["modelo"]:
             situacao = f'Feito {quando(compra["modelo"]["escolhida_em"])}'
-        elif slug == dispensado.ETAPA and feita and dispensado.chave(compra):
-            situacao = "Vem de uma compra anterior"
+        elif slug == dispensado.ETAPA and feita and dispensado.sem_estudo_novo(compra) and dispensado.chave(compra):
+            situacao = f'O de uma compra anterior, aprovado {quando(por_etapa[slug]["feito_em"])}'
         elif slug == dispensado.ETAPA and feita and dispensado.sem_estudo_novo(compra):
-            situacao = "A compra segue sem ele"
+            situacao = f'A justificativa foi aprovada {quando(por_etapa[slug]["feito_em"])}'
         elif feita:
             situacao = f'Feito {quando(por_etapa[slug]["feito_em"])}' if slug in por_etapa else "Feito"
         else:
@@ -494,9 +535,11 @@ def _documentos(base: str, compra: dict, s: dict) -> str:
     for tipo, etapa in etapas.ETAPA_DO_DOCUMENTO.items():
         d, estado = compra["documentos"].get(tipo), etapas.estado_do_documento(compra, tipo)
         if estado == "de_antes":
-            detalhe = "Outra compra já pediu a mesma coisa, e o estudo dela serve para esta."
+            detalhe = "Quem aprova confirmou que o estudo de uma compra anterior serve para esta."
         elif estado == "sem_estudo":
-            detalhe = f'A justificativa vai com o termo de referência.{" O que já foi escrito dele fica guardado." if d else ""}'
+            detalhe = f'A compra segue sem ele, com a justificativa aprovada.{" O que já foi escrito dele fica guardado." if d else ""}'
+        elif tipo == "estudo_tecnico" and dispensado.no_lugar_do_estudo(compra):
+            detalhe = "No lugar dele há uma justificativa, e quem aprova ainda vai responder." if estado == "enviado" else "Falta dizer por que esta compra não precisa dele."
         elif d is None or d["estado"] == "nao":
             detalhe = de_onde[tipo]
         elif d["estado"] == "escrevendo":
@@ -508,7 +551,7 @@ def _documentos(base: str, compra: dict, s: dict) -> str:
                        else f'Escrito {quando(d["terminou_em"])}.')
             if d["corrigidas"]:
                 detalhe += f' {d["corrigidas"]} {"parte corrigida" if d["corrigidas"] == 1 else "partes corrigidas"} à mão.'
-        linhas += linha(etapas.NOMES_DOS_DOCUMENTOS[tipo][0], etiqueta_do_estado(estado), detalhe, pagina_do_documento(base, compra, tipo, de) if d and d["estado"] != "nao" or estado in ("de_antes", "sem_estudo") else None)
+        linhas += linha(etapas.NOMES_DOS_DOCUMENTOS[tipo][0], etiqueta_do_estado(estado), detalhe, pagina_do_documento(base, compra, tipo, de) if d and d["estado"] != "nao" or estado in ("de_antes", "sem_estudo") or tipo == "estudo_tecnico" and dispensado.no_lugar_do_estudo(compra) else None)
         if tipo == "estudo_tecnico":            # na ordem das etapas
             aberta = s["numero"] >= etapas.ORDEM["pesquisa-de-precos"] + 1
             precos = compra["precos"] if aberta else None
@@ -595,14 +638,10 @@ def linha_escolhida(compra: dict) -> str:
             f'{bloco_do_plano({"pedido": {"linha_do_plano": falta["linha"]}, "opcoes": {"plano": falta["opcoes"]}, "enviado": falta.get("enviado")})}')
 
 
-def _o_pedido_ainda_muda(compra: dict) -> bool:
-    return etapas.o_pedido_ainda_muda(compra["processo"]["etapa"], dispensado.sem_estudo_novo(compra))
-
-
 def linha_que_falta(base: str, cascata: dict, compra: dict, s: dict) -> str:
     """A linha do plano anual de quem confirmou o pedido antes de ela chegar (27/12/2026). Ninguém espera por ela: a pessoa já pode escolher, e a que o sistema acha entra sozinha."""
     falta = compra.get("plano")
-    if not falta or not _o_pedido_ainda_muda(compra):
+    if not falta or s["numero"] > etapas.ORDEM["pesquisa-de-precos"]:
         return ""
     return (f'<section class="bloco" id="linha-do-plano" aria-labelledby="h-linha"><h2 id="h-linha">Falta confirmar a linha do plano anual</h2><form class="filtros completar" method="post" '
             f'action="{_e(base)}/completar" autocomplete="off"{" data-linha-da-compra" if falta["esperando"] and not falta.get("enviado") else ""}>{escondidos(cascata, compra, "")}{linha_escolhida(compra)}'
@@ -610,7 +649,7 @@ def linha_que_falta(base: str, cascata: dict, compra: dict, s: dict) -> str:
 
 
 def _o_que_completa(base: str, cascata: dict, compra: dict, s: dict) -> str:
-    """A entrega, os tamanhos, a linha do plano e a dotação, como saem nos documentos, e o caminho para confirmar ou mudar enquanto o termo não foi aprovado."""
+    """A entrega, os tamanhos, a linha do plano e a dotação, como saem nos documentos, e o caminho para confirmar ou mudar enquanto a compra não chegou aos preços."""
     pedido = compra.get("pedido") or {"variacoes": []}
     uns = [("Motivo e prazo", pedido.get("motivo")), ("Onde e quando" if (pedido.get("entrega") or {}).get("servico") else "Entrega", pedido.get("entrega")), *((f"Quantos de cada {v['nome']}", v) for v in pedido["variacoes"]), ("Plano anual de contratações", None if compra.get("plano") else pedido.get("linha_do_plano")),
            ("Dotação orçamentária", pedido.get("dotacao"))]
@@ -618,7 +657,7 @@ def _o_que_completa(base: str, cascata: dict, compra: dict, s: dict) -> str:
     falta = len(ditos) < 3 or any(not um["confirmado"] for _, um in ditos)
     linhas = "".join(f'<dt>{nome}{"" if um["confirmado"] else etiqueta("aviso", "clock", "Falta confirmar")}</dt><dd>{_e(um["texto"])}</dd>' for nome, um in ditos)
     leva = (f'<p><a class="br-button {"primary" if falta else "secondary"}" href="{endereco(base, "/completar", compra["processo"]["id"])}">{"Completar o pedido" if falta else "Mudar estes dados"}</a></p>'
-            if _o_pedido_ainda_muda(compra) else "")
+            if s["numero"] <= etapas.ORDEM["pesquisa-de-precos"] else "")
     vazio = '<p class="quieto">O sistema sugere a entrega, os tamanhos, a linha do plano e a dotação, e você confirma.</p>' if not ditos else ""
     return f'<section class="bloco" id="completa" aria-labelledby="h-completa"><h2 id="h-completa">O que completa o pedido</h2>{vazio}<dl class="o-que-completa">{linhas}</dl>{leva}{"" if falta or not leva else _perguntas_que_chegaram_depois(base, cascata, compra)}</section>'
 
@@ -676,7 +715,7 @@ def _da_compra_inteira(base: str, compra: dict, aplicadas: list[dict[str, str]] 
 def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], aviso: str = "", erro: str = "", exigencias: list[dict[str, str]] | None = None) -> str:
     p, s = compra["processo"], etapas.situar(compra)
     minha = etapas.e_a_vez_de(cascata["usuario"], compra, s)
-    responde = minha and s["vez"] in (etapas.COMPRAS, etapas.APROVADOR) and s["momento"] == "aprovar"
+    responde = minha and s["vez"] in (etapas.COMPRAS, etapas.APROVADOR) and s["momento"] in ("aprovar", "justificativa")
     agora_ = _responder(base, cascata, compra, s, consulta.get("devolver") == "1") if responde else _proximo_passo(base, cascata, compra, s, minha)
     preenchendo = consulta.get("preencher", "")
     corpo = (f'{visual.aviso_certo(aviso.format(p["referencia"]), tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}'
@@ -702,7 +741,7 @@ AVISOS = {"aberta": "Pedido {} aberto.", "precos": "Respostas do pedido {} guard
           "modelo": "Modelo escolhido.", "enviou": "Enviado.", "aprovou": "Aprovado.", "devolveu": "Devolvido, com o motivo.", "anotou": "Gravado.",
           "andou": JA_ANDOU, "ha_dinheiro": "Resposta registrada: há dinheiro. O edital já pode ser escrito.", "sem_dinheiro": "Resposta registrada. A requisição voltou para a secretaria, com o motivo.",
           "voltou": "Resposta registrada. A compra voltou ao edital, com o motivo.",
-          "forma": "Forma da compra gravada."}
+          "forma": "Forma da compra gravada.", "justificou": "Enviado para aprovação."}
 
 
 def numero_da_compra(entrada: dict[str, str]) -> int | None:
@@ -755,6 +794,10 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             r = fonte.mudar_a_forma(usuario_id, numero, campos.get("forma", ""), campos.get("motivo_da_forma", "")[:formas.TAMANHO_DO_MOTIVO], campos.get("visto"))
             erro = a_recusa(r["recusado"]) if "recusado" in r else ""
             feito, onde = "forma" if r.get("mudou") else "andou", "conteudo"
+        elif campos.get("acao") == "justificar":
+            r = fonte.justificar(usuario_id, numero, campos.get("porque", ""))
+            erro = a_recusa(r["recusado"]) if "recusado" in r else ""
+            feito, onde = "justificou" if r.get("feito") else "andou", "conteudo"
         elif campos.get("acao") == "modelo_sozinho":
             from contato import modelo_sozinho
             terminou = modelo_sozinho.escolher(tela, fonte, cascata, numero, campos.get("desde", ""))

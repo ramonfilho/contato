@@ -2,8 +2,8 @@
 
 Para que serve: o sistema sugere a forma e diz por quê, e o servidor muda na página da compra quando quiser. A forma decide se a compra passa pelo estudo técnico e que documento fecha a compra.
 Entrada: a compra como compra_em_andamento.py a lê, com o que está em campo_da_compra (a forma que a pessoa escolheu, o motivo dela, e a que o sistema seguiu) e o resumo da pesquisa de preços.
-Processamento: `sugestao` compara o valor da pesquisa com o limite do art. 75 da Lei 14.133, que é o do inciso I na obra, no serviço de engenharia e na manutenção de veículo (`do_inciso_i`), e o do inciso II no resto. `da_compra` junta a escolha e a sugestão. `justificativa` escreve por que não há estudo, com os dados desta compra.
-Saída: {forma, escolha, motivo, sugestao, porque, aviso} para a tela, e o texto da justificativa para o termo, a requisição e o PDF. Quem grava e move a compra é contato/compra_em_andamento.py.
+Processamento: `sugestao` compara o valor da pesquisa com o limite do art. 75 da Lei 14.133, que é o do inciso I na obra, no serviço de engenharia e na manutenção de veículo (`do_inciso_i`), e o do inciso II no resto. `da_compra` junta a escolha e a sugestão. `razao` escreve por que não há licitação, com os dados desta compra. Por que não há estudo está em contato/estudo_dispensado.py.
+Saída: {forma, escolha, motivo, sugestao, porque, aviso} para a tela, e o texto de por que não há licitação para o termo, a requisição e o PDF. Quem grava e move a compra é contato/compra_em_andamento.py.
 Este arquivo não abre banco, porque a tela, que não tem acesso a ele, também o usa. Como se prova: tests/test_forma_da_compra.py."""
 from __future__ import annotations
 
@@ -152,6 +152,11 @@ def _motivo_do_pedido(compra: Mapping[str, Any]) -> str:
     return str(((compra.get("pedido") or {}).get("motivo") or {}).get("motivo") or "").strip().rstrip(".")
 
 
+def o_que_pede(compra: Mapping[str, Any]) -> str:
+    motivo, itens = _motivo_do_pedido(compra), _itens(compra.get("itens") or [])
+    return (f"Esta compra pede {itens}. " if itens else "") + (f"O motivo do pedido: {motivo}. " if motivo else "")
+
+
 def _valor(compra: Mapping[str, Any]) -> str:
     precos = compra.get("precos") or {}
     if (total := total_firme(precos)) is None:
@@ -169,7 +174,7 @@ def razao(compra: Mapping[str, Any], ano: int | None = None) -> str:
         cabe = (total := total_firme(compra.get("precos"))) is None or total < teto
         return (f"A compra é por dispensa de licitação em razão do valor (Lei 14.133/2021, artigo 75, {inciso}). {_valor(compra)} O limite é {regras_do_edital.reais(float(teto))}{f' ({ato})' if ato else ''}. "
                 + ("" if cabe else "O valor não fica abaixo dele, e a forma foi escolhida pelo servidor. ")
-                + "Quem aprova certifica que a compra não foi dividida, e que a soma do ano da unidade com objetos da mesma natureza cabe no limite (Decreto Municipal 875/2023, artigo 3º).")
+                + "O sistema não tem a soma do que a unidade já gastou no ano com objetos da mesma natureza, e este texto não a confirma. A autoridade certifica à parte que a compra não foi dividida (Decreto Municipal 875/2023, artigo 3º).")
     if forma == UNICO:
         return f"A compra é por inexigibilidade, porque só um fornecedor pode atender (Lei 14.133/2021, artigo 74). O motivo: {motivo}. {_valor(compra)}"
     if forma == EMERGENCIA:
@@ -180,19 +185,9 @@ def razao(compra: Mapping[str, Any], ano: int | None = None) -> str:
 
 
 SEM_ESTUDO = {
-    DISPENSA: "O estudo é facultativo na dispensa, com justificativa aprovada (Decreto Municipal 832/2023, artigo 4º, § 1º, I).",
-    UNICO: "O estudo é facultativo na inexigibilidade, com justificativa aprovada (Decreto Municipal 832/2023, artigo 4º, § 1º, I).",
+    DISPENSA: "O estudo é facultativo na dispensa, com justificativa aprovada pela autoridade competente (Decreto Municipal 832/2023, artigo 4º, § 1º, I).",
+    UNICO: "O estudo é facultativo na inexigibilidade, com justificativa aprovada pela autoridade competente (Decreto Municipal 832/2023, artigo 4º, § 1º, I).",
     EMERGENCIA: "O estudo é dispensável na emergência (Decreto Municipal 832/2023, artigo 4º, § 2º, IV)."}
-
-
-def justificativa(compra: Mapping[str, Any], ano: int | None = None) -> str:
-    """Por que esta compra segue sem estudo técnico, com os dados dela. Vazio na licitação e na compra por ata."""
-    forma = da_compra(compra, ano)["forma"]
-    if not pula_o_estudo(forma):
-        return ""
-    motivo, itens = _motivo_do_pedido(compra), _itens(compra.get("itens") or [])
-    pede = f"Esta compra pede {itens}. " if itens else ""
-    return f"{pede}{f'O motivo do pedido: {motivo}. ' if motivo else ''}{razao(compra, ano)} {SEM_ESTUDO[forma]}"
 
 
 def vista(compra: Mapping[str, Any]) -> str:

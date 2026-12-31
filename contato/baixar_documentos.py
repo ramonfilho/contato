@@ -33,7 +33,9 @@ def prontos(compra: dict) -> list[str]:
     def vai(tipo: str) -> bool:
         if tipo == papel.MAPA:
             return bool(compra["precos"]) and not papel.e_rascunho(compra, tipo)
-        return tipo == "pedido" or ((tipo in compra["documentos"] or tipo == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra)) and not papel.e_rascunho(compra, tipo))
+        if tipo == "estudo_tecnico" and estudo_dispensado.no_lugar_do_estudo(compra):          # a justificativa sai em papel depois de aprovada
+            return estudo_dispensado.sem_estudo_novo(compra)
+        return tipo == "pedido" or (tipo in compra["documentos"] and not papel.e_rascunho(compra, tipo))
     return [tipo for tipo in papel.NA_ORDEM if vai(tipo)]
 
 
@@ -44,8 +46,8 @@ def _um(fonte: Any, usuario_id: int, compra: dict, cascata: dict, tipo: str) -> 
         return papel.mapa(compra, tela_dos_precos.tabela_do_processo(cascata, compra, pesquisa), prefeitura=prefeitura) if pesquisa else None
     if tipo == "pedido":
         return papel.pdf({"compra": compra, "partes": tela_do_documento._do_pedido(compra)}, tipo, prefeitura=prefeitura)
-    if tipo == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra):
-        return papel.justificativa(compra, prefeitura=prefeitura)
+    if tipo == "estudo_tecnico" and estudo_dispensado.no_lugar_do_estudo(compra):
+        return papel.justificativa(compra, prefeitura=prefeitura) if estudo_dispensado.sem_estudo_novo(compra) else None
     lido = fonte.documento(usuario_id, numero, tipo)
     if lido is None or lido["documento"] is None or lido["documento"]["estado"] != "pronto":
         return None

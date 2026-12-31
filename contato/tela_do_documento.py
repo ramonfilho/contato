@@ -339,12 +339,16 @@ def _estudo_de_antes(compra: dict) -> str:
     return "" if not estudo_dispensado.chave(compra) else f'<a class="br-button secondary small" href="{_e(estudo_dispensado.no_portal(compra))}" target="_blank" rel="noopener noreferrer">Abrir o estudo no portal nacional</a>'
 
 
-def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, ligado: bool) -> str:
+def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, ligado: bool, devolvendo: bool = False) -> str:
     """Antes de o documento existir: o botão de escrever para quem é a vez, ou o que falta acontecer antes."""
     s, etapa = etapas.situar(compra), etapas.ETAPA_DO_DOCUMENTO[tipo]
     oque = etapas.O_QUE_SE_ESCREVE[etapa]
-    if tipo == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra):
-        return tc.recado("info", estudo_dispensado.titulo(compra), f"{_linha_do_texto(estudo_dispensado.justificativa(compra))} {estudo_dispensado.APROVA_JUNTO}", _estudo_de_antes(compra)) + f'<div class="acoes">{tc.botao_de_baixar(base, compra, tipo)}{tc.botao_de_voltar(base, compra, de)}</div>'
+    if tipo == "estudo_tecnico" and s["momento"] != "justificar" and estudo_dispensado.no_lugar_do_estudo(compra):
+        pendente = s["momento"] == "justificativa"
+        titulo = "Um estudo de outra compra pode servir para esta." if pendente and estudo_dispensado.chave(compra) else "A justificativa de seguir sem estudo técnico" if pendente else estudo_dispensado.titulo(compra)
+        responde = tc.responder_a_justificativa(base, cascata, compra, rota=tc.DOCUMENTO, devolvendo=devolvendo, de=de, so_os_botoes=True, tipo=tipo) if pendente and etapas.e_a_vez_de(cascata["usuario"], compra, s) else ""
+        return (tc.recado("info", titulo, _linha_do_texto(estudo_dispensado.justificativa(compra)), _estudo_de_antes(compra)) + responde
+                + f'<div class="acoes">{"" if pendente else tc.botao_de_baixar(base, compra, tipo)}{tc.botao_de_voltar(base, compra, de)}</div>')
     if s["etapa"] == etapa and etapas.quem_escreve(tipo) in etapas.faz_a_parte_de(cascata["usuario"], compra):
         if not ligado:
             pedido = tc.endereco(base, tc.DOCUMENTO, compra["processo"]["id"], tipo="pedido", de=tipo)
@@ -403,8 +407,8 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
     else:
         estado = etapas.estado_do_documento(compra, tipo)
         marca = tc.etiqueta_do_estado(estado)
-        if documento is None:
-            corpo = _sem_documento(base, cascata, compra, tipo, de, ligado)
+        if documento is None or tipo == "estudo_tecnico" and estudo_dispensado.no_lugar_do_estudo(compra):          # o estudo que já existia fica guardado
+            corpo, documento, partes = _sem_documento(base, cascata, compra, tipo, de, ligado, consulta.get("devolver") == "1"), None, []
         else:
             pode = etapas.pode_mexer_no_texto(cascata["usuario"], compra, tipo)
             contexto["pode"] = pode and documento["estado"] == "pronto"
@@ -419,9 +423,9 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
                 desfaz = {**documento, "trocou": [t for t in documento.get("trocou") or [] if (contexto["pode"] if not t.get("no_termo") else etapas.quem_devolve_o_termo(cascata["usuario"], compra))]}
                 do_dado = (_o_termo_precisa_voltar(documento, base, cascata, compra, tipo, de) + _o_que_o_sistema_trocou(desfaz, base, cascata, compra, tipo, de)
                            + (_as_frases_a_trocar(documento, contexto) if contexto["pode"] else _o_que_ficou_diferente(documento, estado)))
-                de_antes = estudo_dispensado.justificativa(compra) if tipo == "termo_de_referencia" else ""
+                sem_licitacao = estudo_dispensado.sem_licitacao(compra) if tipo == "termo_de_referencia" else ""
                 alto = (_aviso_do_documento(base, compra, tipo, documento, estado, contexto["pode"])
-                        + (tc.recado("info", estudo_dispensado.titulo(compra), f"{_linha_do_texto(de_antes)} {estudo_dispensado.APROVA_JUNTO}", _estudo_de_antes(compra)) if de_antes else "") + (_para_o_sigma(partes) if tipo == "requisicao" else "")
+                        + (tc.recado("info", "Por que esta compra segue sem licitação", f"{_linha_do_texto(sem_licitacao)} Quem aprova o termo de referência aprova também este motivo.") if sem_licitacao else "") + (_para_o_sigma(partes) if tipo == "requisicao" else "")
                         + (f'<div id="o-dado-mudou">{do_dado}</div>' if do_dado else ""))
                 compra["documentos"][tipo] = {**(compra["documentos"].get(tipo) or {}), "o_termo_diz": documento.get("o_termo_diz")}
                 titulo, botoes, barra = _acoes(base, cascata, compra, tipo, de, consulta.get("devolver") == "1")
