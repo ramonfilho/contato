@@ -12,8 +12,9 @@ uma linha com a hora e a resposta. Essa linha é a primeira prova.
 O que acontece depois da publicação (decide), só para as funções de PORTAIS:
 1- A resposta de antes da publicação tem de ser portal fora do ar: erro 5xx ou tempo esgotado. A última rodada do relógio não serve de prova, porque ela pode
    ser de horas antes: em 28/12/2026 a das 22:58 deu certo, e o lote das 00:43 já saiu com o portal fora.
-2- Toda rodada da versão nova tem de ter caído pela resposta do portal, em todos os meses que ela pediu. Uma falha nossa, mesmo antiga, ou uma rodada aberta
-   tira a espera.
+2- Toda rodada da versão nova que lê os pagamentos tem de ter caído pela resposta do portal, em todos os meses que ela pediu. Uma falha nossa, mesmo antiga, ou uma
+   rodada aberta tira a espera. As outras operações da função, como a rotina do plano anual, rodam na mesma versão e não leem esse portal: a falha delas nunca é dele, e
+   segura o lote.
 3- Um pedido feito agora pelo curl, sem o código do leitor, tem de cair do mesmo jeito. Ele só é feito quando 1 e 2 valem.
 Saída: (vale, frase). A frase diz a hora, a resposta do portal e como refazer a leitura, ou por que a espera não vale.
 O que não conta como portal fora: a conexão que nem abre (URLError no leitor, erro do curl que não é tempo), porque pode ser rede nossa, e a página que
@@ -78,8 +79,9 @@ def de_antes(registros: Iterable[str], lote: str, funcao: str) -> tuple[str, boo
 
 
 def consulta(portal: Portal, tabela: str) -> str:
-    return (f"SELECT inicio, estado, left(coalesce(erro, ''), 4000) FROM {tabela} WHERE job = '{portal.programa}' "
-            f"ORDER BY inicio DESC LIMIT {RODADAS}")
+    """As últimas rodadas de todas as operações da função, porque todas rodam na mesma versão."""
+    return (f"SELECT job, inicio, estado, left(coalesce(erro, ''), 4000) FROM {tabela} "
+            f"WHERE split_part(job, ' ', 1) = '{portal.programa.split()[0]}' ORDER BY inicio DESC LIMIT {RODADAS}")
 
 
 def do_portal(portal: Portal, erro: str) -> str | None:
@@ -102,19 +104,22 @@ def pergunta(portal: Portal, roda: Callable = subprocess.run) -> tuple[bool, str
     return bool(re.fullmatch(r"5\d\d", codigo)), f"resposta {codigo}"
 
 
-def decide(portal: Portal, antes: tuple[str, bool, str] | None, rodadas: Iterable[tuple[datetime, str, str]], troca: datetime,
+def decide(portal: Portal, antes: tuple[str, bool, str] | None, rodadas: Iterable[tuple[str, datetime, str, str]], troca: datetime,
            perguntar: Callable[[], tuple[bool, str]]) -> tuple[bool, str]:
-    """(a espera vale, a frase). antes é o que de_antes leu. rodadas são (começo, estado, erro), em qualquer ordem, e só contam as da versão nova."""
+    """(a espera vale, a frase). antes é o que de_antes leu. rodadas são (programa, começo, estado, erro), em qualquer ordem, e só
+    contam as da versão nova."""
     if antes is None:
         return False, "ninguém perguntou ao portal antes de publicar"
     if not antes[1]:
         return False, f"às {antes[0]}, logo antes da publicação, o portal não estava fora ({antes[2]})"
     chamada = "a versão nova ainda não foi chamada"
-    for inicio, estado, erro in sorted((r for r in rodadas if r[0] >= troca), key=lambda r: r[0]):
-        resposta = do_portal(portal, erro) if estado == "falhou" else None
+    for programa, inicio, estado, erro in sorted((r for r in rodadas if r[1] >= troca), key=lambda r: r[1]):
+        if programa != portal.programa and estado == "ok":
+            continue
+        resposta = do_portal(portal, erro) if programa == portal.programa and estado == "falhou" else None
         if not resposta:
             como = {"ok": "deu certo", "falhou": "caiu por outro motivo, que não é a resposta do portal"}.get(estado, "ainda não terminou")
-            return False, f"a rodada da versão nova, das {inicio:%H:%M de %d/%m}, {como}"
+            return False, f"a rodada da versão nova em {programa.partition(' ')[2]}, das {inicio:%H:%M de %d/%m}, {como}"
         chamada = f"a versão nova foi chamada às {inicio:%H:%M} e caiu com {resposta}"
     fora, agora = perguntar()
     if not fora:

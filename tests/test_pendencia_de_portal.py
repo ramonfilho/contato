@@ -28,10 +28,11 @@ COMECO = "RuntimeError: RuntimeError: " + PORTAL.comeco
 CAIU_500 = COMECO + "2026-11: o portal respondeu 500 a pagamentosDespesas, em 3 tentativa(s) | 2026-12: o portal respondeu 503 a update, em 2 tentativa(s)"
 CAIU_TEMPO = "TentaMaisTarde: " + PORTAL.comeco + "2026-12: o portal nao respondeu (TimeoutError), em 3 tentativa(s)"
 NOSSA = "NameError: name 'campo' is not defined"
+PLANO = compras_leitor._programa({"op": "plano.rotina", "modo": "mensal"})      # outra operação da mesma função, que não lê o portal da prefeitura
 
 
-def rodada(minutos, estado="falhou", erro=CAIU_500):
-    return TROCA + timedelta(minutes=minutos), estado, erro if estado == "falhou" else ""
+def rodada(minutos, estado="falhou", erro=CAIU_500, programa=PORTAL.programa):
+    return programa, TROCA + timedelta(minutes=minutos), estado, erro if estado == "falhou" else ""
 
 
 def curl(codigo="500", saida=0):
@@ -81,6 +82,23 @@ def test_sem_o_portal_fora_na_pergunta_de_antes_nao_vale_mesmo_com_a_rodada_de_a
 def test_falha_nossa_ou_rodada_aberta_na_versao_nova_nao_vale(rodadas, motivo):
     vale, frase, pedidos = decide(*rodadas)
     assert not vale and motivo in frase and pedidos == 0
+
+
+@pytest.mark.parametrize("do_plano, dito", [
+    (rodada(5, erro=NOSSA, programa=PLANO), "caiu por outro motivo"),
+    (rodada(30, erro=NOSSA, programa=PLANO), "caiu por outro motivo"),              # a ordem das duas quedas não muda nada
+    (rodada(5, erro=CAIU_500, programa=PLANO), "caiu por outro motivo"),            # nem o texto do portal vale, porque o plano não lê o portal da prefeitura
+    (rodada(5, "rodando", programa=PLANO), "ainda não terminou")])
+def test_falha_da_rotina_do_plano_na_versao_nova_segura_mesmo_com_o_portal_fora(do_plano, dito):
+    vale, frase, pedidos = decide(rodada(11), do_plano)
+    assert not vale and pedidos == 0 and "em plano.rotina mensal" in frase and dito in frase
+
+
+@pytest.mark.parametrize("do_plano", [(), (rodada(-5, erro=NOSSA, programa=PLANO),), (rodada(5, "ok", programa=PLANO),)])
+def test_so_com_o_portal_fora_a_publicacao_segue(do_plano):
+    """Sem rodada da rotina do plano, com a falha dela na versão velha ou com ela certa, só falta o portal."""
+    vale, frase, pedidos = decide(rodada(11), *do_plano)
+    assert vale and pedidos == 1 and "caiu com erro 500" in frase
 
 
 def test_a_pergunta_de_antes_sai_numa_linha_com_a_hora_e_a_conferencia_le_a_mesma_linha(capsys):
@@ -137,6 +155,6 @@ def test_o_texto_e_o_que_o_leitor_de_verdade_escreve(falha, dito):
 
 def test_a_lista_e_curta_e_o_programa_e_o_do_relogio():
     assert list(espera.PORTAIS) == [LEITOR] and PORTAL.programa == compras_leitor.PAGAMENTOS_DO_DIA
-    assert f"job = '{PORTAL.programa}'" in espera.consulta(PORTAL, "t")
+    assert f"split_part(job, ' ', 1) = '{LEITOR}'" in espera.consulta(PORTAL, "t") and PLANO.split()[0] == LEITOR      # todas as operações da função
     relogio = (Path(__file__).resolve().parents[1] / "carga_mapa" / "terraform" / "compras_leitor.tf").read_text(encoding="utf-8")
     assert [f"{int(h):02d}:00" for h in re.search(r'"cron\(0 ([\d,]+) \* \* \? \*\)"', relogio)[1].split(",")] == re.findall(r"\d\d:00", PORTAL.agenda)
