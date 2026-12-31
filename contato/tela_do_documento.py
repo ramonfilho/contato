@@ -400,7 +400,7 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
     p, m = compra["processo"], compra["modelo"]
     linhas = [[i["texto"], tc.quantidade_falada(i["quantidade"]), i["unidade"] or "", f'{i["codigo"]}: {i["descricao"]}' if i["codigo"] else "Sem item no Catálogo Federal"]
               for i in compra["itens"]]
-    modelo = "A obra não usa modelo." if etapas.situar(compra)["momento"] == etapas.DA_ENGENHARIA else "O modelo ainda não foi escolhido." if m is None else "A compra segue sem modelo." if m["origem"] == "sem_modelo" else f'{m["objeto"]}\n{m["orgao"]}'
+    modelo = "A obra não usa modelo." if etapas.situar(compra)["momento"] in (etapas.DA_ENGENHARIA, etapas.FORA_DO_SISTEMA) else "O modelo ainda não foi escolhido." if m is None else "A compra segue sem modelo." if m["origem"] == "sem_modelo" else f'{m["objeto"]}\n{m["orgao"]}'
     comum = {"estado": "pronta", "avisos": [], "exigencias": [], "por": "sistema", "quem": "", "gravada_em": p["criado_em"], "id": 0}
     aberto = dia_gravado(p["criado_em"])
     quando = f'{visual.data_br(aberto)}, às {p["criado_em"][11:16]}' if aberto else "[FALTA: a data em que o pedido foi aberto]"

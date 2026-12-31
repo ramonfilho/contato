@@ -613,7 +613,7 @@ def _o_que_foi_pedido(base: str, compra: dict, s: dict) -> str:
         linhas += (f'<tr><td>{_e(i["texto"])}</td><td class="num">{quantidade_falada(i["quantidade"])}</td><td>{_e(i["unidade"] or "")}</td><td>{_e(catalogo)}</td>'
                    + (f'<td class="num">{visual.reais(visual.Decimal(str(total))) if total is not None else ""}</td>' if precos else "") + "</tr>")
     m = compra["modelo"]
-    modelo = ("Não se usa na obra." if s["momento"] == etapas.DA_ENGENHARIA else 'Ainda não foi escolhido.' if m is None else "Nenhum. O sistema escreve só com o pedido e a lei." if m["origem"] == "sem_modelo" else f'{m["objeto"]}, {m["orgao"]}.')
+    modelo = ("Não se usa na obra." if s["momento"] in (etapas.DA_ENGENHARIA, etapas.FORA_DO_SISTEMA) else 'Ainda não foi escolhido.' if m is None else "Nenhum. O sistema escreve só com o pedido e a lei." if m["origem"] == "sem_modelo" else f'{m["objeto"]}, {m["orgao"]}.')
     return (f'<section class="area-tabela" aria-labelledby="h-itens"><div class="barra-tabela"><h2 id="h-itens">O que foi pedido ({len(compra["itens"])})</h2></div>'
             f'<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Itens do pedido"><table><thead><tr><th scope="col">Item</th><th scope="col" class="num">Quantidade</th>'
             f'<th scope="col">Unidade</th><th scope="col">Catálogo Federal</th>{COLUNA_DO_VALOR if precos else ""}</tr></thead><tbody>{linhas}</tbody></table></div></div>'
