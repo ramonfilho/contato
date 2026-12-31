@@ -704,7 +704,10 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
     preenchendo = consulta.get("preencher", "")
     do_tipo, da_forma = tela_da_obra.do_tipo(base, cascata, compra), _forma_da_compra(base, cascata, compra, preenchendo == "forma", consulta)
     do_tipo_e_da_forma = f"{do_tipo}{tela_da_obra.papeis(base, cascata, compra, consulta)}{da_forma}" if compra.get("de_obra") else f"{da_forma}{do_tipo}"
-    corpo = (f'{visual.aviso_certo(aviso.format(p["referencia"]), tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}'
+    certo = visual.aviso_certo(aviso.format(p["referencia"]), tira="feito") if aviso else ""
+    if certo and espera:          # na obra ele fica no alto da página: no canto da janela, no celular, cobria o botão do recado
+        certo = '<div class="lugar-do-aviso" data-lugar-do-aviso>' + certo.replace("<div ", '<div data-tempo="86400000" ', 1) + "</div>"
+    corpo = (f'{certo}{visual.faixa_de_erro(erro) if erro else ""}'
              f'<div class="cabeca-compra"><h1>{_e(p["titulo"])}</h1>{etiqueta("ok", "check", "Pronto para publicar") if s["momento"] == "pronto" else etiqueta("info", "clock", s["nome"])}</div>'
              f'<p class="sub">{_e(p["referencia"])} · {_e(p["secretaria"])} · Aberta {quando(p["criado_em"])} por {_e(quem_fez(compra, p["aberto_por"], True))}</p>'
              f'{agora_}{do_tipo_e_da_forma}{linha_que_falta(base, cascata, compra, s)}{_fora_do_sistema(compra)}{_quadro_das_etapas(base, cascata, compra, s, preenchendo)}'
