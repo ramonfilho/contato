@@ -45,7 +45,7 @@ ESTUDO, TERMO = "estudo_tecnico", "termo_de_referencia"
 NA_ORDEM = (ESTUDO, TERMO)
 # A chave que liga a escrita nova. Sem ela, ou com outro valor, nada muda no sistema.
 VARIAVEL_DA_VERSAO, VERSOES = "CONTATO_ESCRITA_DA_COMPRA", ("sem_ia", "agente_redator")
-# Os limites de perguntas. O 5 por compra é o da Decisão 374. O de cada documento ainda vai ser escolhido, e por enquanto não corta nada a mais.
+# Os limites de perguntas. O 5 por compra, somando o estudo e o termo, é o das Decisões 374 e 379. O de cada documento nasce igual, e assim não corta nada a mais.
 VARIAVEL_POR_DOCUMENTO, VARIAVEL_POR_COMPRA, PADRAO = "CONTATO_PERGUNTAS_POR_DOCUMENTO", "CONTATO_PERGUNTAS_POR_COMPRA", 5
 
 Escrita = dict[str, Any]
