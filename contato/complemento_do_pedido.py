@@ -763,7 +763,9 @@ def _codigo_conferido(codigo: str, secretaria: str) -> str:
         raise ComplementoInvalido("esta dotação é de outra secretaria. Escolha uma da sua")
     if len(escritos := list(codigo_da_dotacao.achar(codigo))) != 1 or escritos[0].inicio:          # o código que o sistema não lê ficaria velho nos documentos quando alguém o trocasse
         raise ComplementoInvalido("a compra tem uma dotação só. Escreva apenas o código que vale" if len(escritos) > 1
-                                  else "o sistema não reconheceu o código da dotação. Escreva os números como estão no orçamento, por exemplo 1131.10.301.0016.2110.33903000")
+                                  else f"o sistema não reconheceu o código da dotação. {codigo_da_dotacao.ESCREVA}")
+    if codigo_da_dotacao.tem_sobra(codigo):          # o número que ficasse de fora sairia velho num papel e novo no outro
+        raise ComplementoInvalido(f"há número que o sistema não reconheceu no código da dotação. {codigo_da_dotacao.ESCREVA}")
     return codigo
 
 
@@ -812,7 +814,7 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
         novos.append(("plano", None, _plano_conferido(con, plano, hoje, p["secretaria"])))
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:           # a resposta do modelo pode ter chegado ao banco sem chegar à tela, e a pessoa confirma o que ela viu
         da_tela = [d for g in _gravadas(v, processo_id, todas=True) if g["assunto"] == "dotacao" for d in (g["valor"], *g["opcoes"])]
-    codigo = "" if dotacao.get("registro_de_precos") else _codigo_conferido(" ".join(str(dotacao.get("codigo") or "").split())[:80], p["secretaria"])
+    codigo = "" if dotacao.get("registro_de_precos") else _codigo_conferido(" ".join(str(dotacao.get("codigo") or "").split()), p["secretaria"])[:80]
     novos.append(("dotacao", None, {"registro_de_precos": True} if dotacao.get("registro_de_precos") else next((d for d in da_tela if d.get("codigo") == codigo), {"codigo": codigo})))
     if precos and (pesquisa := antes.get(("objeto", None))):
         novos.append(("objeto", None, _pesquisa_respondida(pesquisa["valor"], precos)))        # quem seguiu com as perguntas na tela já as viu, e a página da compra não pergunta de novo

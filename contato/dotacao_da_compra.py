@@ -19,11 +19,12 @@ from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from contato import anexo_do_termo, complemento_do_pedido, db, etapas_da_compra, orcamento_da_prefeitura, previsao_de_recursos, troca_do_dado
-from contato.codigo_da_dotacao import achar, codigos, iguais, ler, mesma
+from contato.codigo_da_dotacao import ESCREVA, achar, codigos, iguais, ler, mesma, parece, sobram
 
 CHAVE, NOME = "dotacao", "Dotação orçamentária"
 SEM_CONFIRMAR = f"[FALTA: {complemento_do_pedido.CONFIRMAR[CHAVE]}]"
 UMA_SO = "a compra tem uma dotação só. Deixe no texto apenas o código que vale"
+NAO_LIDO = f"há número que o sistema não reconheceu na dotação. {ESCREVA}. O número que não é da dotação vai em outra linha"
 VOLTOU = ("A dotação {} depois de a CCOAF responder que há dinheiro, e a resposta dela vale só para o que estava escrito. A requisição já diz a dotação nova. "
           "Confira e envie de novo, para a CCOAF responder outra vez.")
 
@@ -73,6 +74,18 @@ def _codigo_novo(agora: str, antes: str, depois: str) -> str | None:
     return novos[0] if agora or len(codigos(depois)) == 1 else None
 
 
+def _conferir_o_que_sobra(agora: str, antes: str, depois: str, novo: str | None, nomes: Collection[str] = ()) -> None:
+    """Recusa a correção que mexe num pedaço da dotação que o sistema não leu. Sem isto a página dizia que corrigiu, e o papel saía com duas verbas (conferência de 31/12/2026).
+    `nomes` são os da ação e da despesa que o sistema escreve depois do código, e o número de dentro deles não é da dotação."""
+    for nome in nomes:
+        antes, depois = antes.replace(nome, ""), depois.replace(nome, "")
+    tinha, tem = sobram(antes), sobram(depois)
+    da_compra = {n: q for n, q in (tinha - tem).items() if n in sobram(agora)}          # a compra gravada antes desta regra, com o pedaço que não se lê
+    saiu_um = len(list(achar(depois))) < len(list(achar(antes)))
+    if (tem if novo is not None else tem - tinha or da_compra) or parece(depois, saiu_um=saiu_um) - parece(antes, saiu_um=saiu_um):
+        raise DotacaoInvalida(NAO_LIDO)
+
+
 def da_lei(con: db.Conexao, texto: str) -> dict[str, dict[str, Any]]:
     """{código: a dotação com os nomes que estão na lei do orçamento} de cada código do texto. Lê com a conexão da função, antes da transação da pessoa, que não alcança a lei."""
     return {c: achada for c in codigos(texto) if (achada := _na_lei(con, c))}
@@ -95,7 +108,10 @@ def da_correcao(a: db.Conexao, usuario_id: int, processo_id: int, tipo: str, ant
     No registro de preços a dotação só sai no contrato (decreto 846/2023, artigo 18), e o código escrito no edital ou na minuta não é o da compra."""
     dela = historia(a, processo_id)
     agora = codigo_de_agora(dela)
-    novo = None if tipo in etapas_da_compra.DOCUMENTOS["edital"] and dela and dela[0]["valor"].get("registro_de_precos") else _codigo_novo(agora, antes, depois)
+    if tipo in etapas_da_compra.DOCUMENTOS["edital"] and dela and dela[0]["valor"].get("registro_de_precos"):
+        return None
+    novo = _codigo_novo(agora, antes, depois)
+    _conferir_o_que_sobra(agora, antes, depois, novo, {_nomes(d) for d in (*(g["valor"] for g in dela), *na_lei.values())} - {""})
     if novo is None:
         return None
     secretaria = a.execute("SELECT s.slug FROM processo p JOIN secretaria s ON s.id = p.secretaria_id WHERE p.id = %s", (processo_id,)).fetchone()["slug"]

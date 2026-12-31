@@ -4,12 +4,13 @@ O caso é o da prova no ar: a CCOAF responde que não há dinheiro, a secretaria
 from __future__ import annotations
 
 import datetime as dt
+import json
 
 import pypdfium2 as pdfium
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import codigo_da_dotacao, complemento_do_pedido, db, documento_em_pdf, dotacao_da_compra, etapas_da_compra, previsao_de_recursos, processo_da_compra
+from contato import codigo_da_dotacao, complemento_do_pedido, db, documento_em_pdf, dotacao_da_compra, etapas_da_compra, orcamento_da_prefeitura, previsao_de_recursos, processo_da_compra
 from tests.test_compra_em_andamento import abrir, andar, banco, certo, chamar, piloto, quem  # noqa: F401
 from tests.test_requisicao_e_liberacoes import ate_a_requisicao, com_precos, documento, escrever_o_edital, liberar  # noqa: F401
 from tests.test_tela_da_compra import site  # noqa: F401
@@ -18,6 +19,20 @@ VELHA, NOVA, OUTRA_CASA = "1131.10.301.0016.2110.33903000", "1131.10.301.0016.21
 # o mesmo código como cada pessoa o escreve, com 2110 na velha e 2111 na nova
 ESCRITAS = ("1131.10.301.0016.{}.33903000", "1131 10 301 0016 {} 33903000", "1131-10-301-0016-{}-33903000", "1131.10.301.0016.{} - 33903000 - Fonte 1500", "1131.10.301.0016.{}",
             "1131.10.301.0016.{}.3.3.90.30.01600000", "1131.{}.33903000.1500")
+# como os documentos publicados de Contagem também escrevem, com palavra, traço ou número que o leitor não junta ao código: (a velha, o que a pessoa troca, pelo quê)
+NAO_LIDAS = {
+    "a natureza depois de Codigo": ("1131.10.301.0016.2110 Codigo 33.90.30.00 Fonte: 01500000", "33.90.30.00", "44.90.52.00"),
+    "a fonte depois de Codigo": ("1131.10.301.0016.2110 Codigo 33.90.30.00 Fonte: 01500000", "01500000", "01600000"),
+    "a fonte depois do subelemento": ("1131.10.301.0016.2110.339030-01 Fonte: 01500000", "01500000", "01600000"),
+    "a ação por extenso": ("1131.10.301.0016 Projeto Atividade 2110 Elemento 33903000 Fonte 01500000", "2110", "2111"),
+    "a fonte depois da reduzida": ("1131.10.301.0016.2110.33903000; reduzida: 1059; fonte: 01500000", "01500000", "01600000"),
+    "a natureza depois do nome": ("1131.10.301.0016.2110 - Atenção básica - 3.3.90.30.00 - Fonte 1500", "3.3.90.30.00", "4.4.90.52.00"),
+    "a ação antes do nome": ("1131.10.301.0016.2110 - Atenção básica - 3.3.90.30.00 - Fonte 1500", "2110", "2111"),
+    "a ação sem os zeros do programa": ("1131 10 301 16 2110 33903000", "2110", "2111"),
+    "a ação sem os zeros, com hífen": ("1131-10-301-16-2110-33903000", "2110", "2111"),
+    "a fonte entre parênteses": ("1131.10.301.0016.2110.33903000 (F. 1500)", "1500", "1600"),
+    "a ficha": ("1131.10.301.0016.2110.33903000 ficha 245", "245", "300"),
+}
 SEM_DINHEIRO = {"motivo": "A dotação não tem saldo.", "numero": "12/2026"}
 
 
@@ -296,23 +311,25 @@ def test_o_termo_que_diz_a_velha_em_outra_escrita_tambem_segura_o_edital(com_pre
 
 @pytest.mark.parametrize("escrito,serve", [
     *((e.format(2110), True) for e in ESCRITAS), ("1131.10.301", True), ("1131103010016211033903000", True), ("1131.10.301.0016.2110.33903000 (material de consumo)", True),
-    ("1131 dotação da saúde", False), (f"{VELHA} e {NOVA}", False), ("1131.33903000", False)])
+    ("1131 dotação da saúde", False), (f"{VELHA} e {NOVA}", False), ("1131.33903000", False),
+    *((x, False) for x in dict.fromkeys(e for e, _, _ in NAO_LIDAS.values())), ("1131.10.301.0016.2110 - 33903001 - FONTES: 31500000", True), ("1131-10-301", False), (f"{VELHA} {'de consumo ' * 6}1500", False)])
 def test_o_complete_o_pedido_so_aceita_o_codigo_que_o_sistema_le(escrito, serve):
     if serve:
         assert complemento_do_pedido._codigo_conferido(escrito, "saude") == escrito
         return
-    with pytest.raises(complemento_do_pedido.ComplementoInvalido, match="uma dotação só" if " e " in escrito else "não reconheceu"):
+    with pytest.raises(complemento_do_pedido.ComplementoInvalido, match="uma dotação só" if " e " in escrito else "não reconheceu.*Escreva a dotação só com números e pontos"):
         complemento_do_pedido._codigo_conferido(escrito, "saude")
 
 
-@pytest.mark.parametrize("texto", ["dia 01.10.2026 a 31.12.2026", "CNPJ 12.345.678/0001-90", "R$ 1.131.103,00", "telefone 3391 10 301", "processo 1131.123456/2026-10", "2069", "1.131 unidades em 10.301 metros"])
+@pytest.mark.parametrize("texto", ["dia 01.10.2026 a 31.12.2026", "CNPJ 12.345.678/0001-90", "R$ 1.131.103,00", "telefone 3391 10 301", "processo 1131.123456/2026-10", "2069", "1.131 unidades em 10.301 metros",
+                                   "Medidas: 1200 10 150 mm.", "Protocolo 1131.10.301/2026.", "Lote 1131-20-120."])
 def test_o_que_nao_e_dotacao_nao_e_lido_como_uma(texto):
     assert codigo_da_dotacao.codigos(texto) == []
 
 
 @pytest.mark.parametrize("a,b,iguais,mesma", [
     (VELHA, ESCRITAS[1].format(2110), True, True), (VELHA, "1131.10.301.0016.2110.339030", True, True), (VELHA, ESCRITAS[4].format(2110), False, True), (VELHA, NOVA, False, False),
-    (f"{VELHA} - Fonte 1500", f"{VELHA}.01500000", True, True), (f"{VELHA} - Fonte 1500", f"{VELHA} - Fonte 1600", False, False), ("1131.10.301", VELHA, False, True), ("", VELHA, False, False)])
+    (f"{VELHA} - Fonte 1500", f"{VELHA}.01500000", True, True), (f"{VELHA} - Fonte 1500", f"{VELHA} - Fonte 1600", False, False), (f"{VELHA} - Fonte 1500", f"{VELHA} - Fonte 150", False, False), ("1131.10.301", VELHA, False, True), ("", VELHA, False, False)])
 def test_quando_dois_codigos_dizem_a_mesma_dotacao(a, b, iguais, mesma):
     assert (codigo_da_dotacao.iguais(a, b), codigo_da_dotacao.mesma(a, b)) == (codigo_da_dotacao.iguais(b, a), codigo_da_dotacao.mesma(b, a)) == (iguais, mesma)
 
@@ -320,3 +337,72 @@ def test_quando_dois_codigos_dizem_a_mesma_dotacao(a, b, iguais, mesma):
 def test_a_tabela_deixa_em_branco_o_pedaco_que_a_pessoa_nao_escreveu():
     assert previsao_de_recursos.quadro_da_dotacao({"codigo": "1131.10.301.0016.2110"})[0]["linhas"] == [["1131", "2110", "", ""]]
     assert previsao_de_recursos.quadro_da_dotacao({"codigo": "1131.10.301"}) == []
+
+
+def recusa(usuario, compra, chave, texto, tipo="requisicao"):  # noqa: F811
+    """A correção é recusada com a frase que diz o que escrever, e a parte fica como estava."""
+    p = documento(usuario, compra, tipo)[1][chave]
+    volta = chamar("documento.corrigir_parte", usuario_id=usuario, processo_id=compra, tipo=tipo, ordem=p["ordem"], texto=texto(p["texto"]), sobre=p["id"])
+    assert "Escreva a dotação só com números e pontos" in volta["resultado"].get("recusado", ""), volta
+    assert documento(usuario, compra, tipo)[1][chave]["id"] == p["id"]
+
+
+@pytest.mark.parametrize("chave", ["dinheiro", "previsao"])
+@pytest.mark.parametrize("nome", NAO_LIDAS)
+def test_o_pedaco_que_o_sistema_nao_le_nunca_troca_calado(quem, compra, nome, chave):  # noqa: F811
+    """O sistema lia o começo do código e ignorava o resto. A página dizia que corrigiu, e o papel saía com duas verbas (segunda conferência de 31/12/2026)."""
+    velha, de, para = NAO_LIDAS[nome]
+    recusa(quem["saude"], compra, chave, lambda t: t.replace(VELHA, velha.replace(de, para)))
+    papel = no_papel(quem["saude"], compra)
+    assert papel.count(VELHA) == 2 and velha.replace(de, para) not in papel
+    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["pedido"]["dotacao"]["codigo"] == VELHA
+
+
+@pytest.mark.parametrize("nome", NAO_LIDAS)
+def test_a_compra_gravada_antes_com_essa_escrita_tambem_nao_sai_com_duas_verbas(com_precos, banco, quem, nome):  # noqa: F811
+    """O pedido confirmado antes desta regra guarda o texto inteiro. Trocar um pedaço dele é recusado, e o código escrito só com números e pontos conserta os dois lugares."""
+    velha, de, para = NAO_LIDAS[nome]
+    compra = com_a_dotacao(banco, quem, velha)
+    recusa(quem["saude"], compra, "previsao", lambda t: t.replace(velha, velha.replace(de, para)))
+    corrige(quem["saude"], compra, "previsao", velha, f"{NOVA}.01600000")
+    papel = no_papel(quem["saude"], compra)
+    assert papel.count(f"{NOVA}.01600000") == 2 and "2110" not in papel and "1500" not in papel
+
+
+@pytest.mark.parametrize("nome", NAO_LIDAS)
+def test_depois_do_sim_o_pedaco_que_nao_se_le_e_recusado_na_minuta(quem, compra, nome):  # noqa: F811
+    """A troca passava calada, e o edital seguia ao parecer com o sim que a CCOAF deu para a verba velha."""
+    no_edital(quem, compra)
+    velha, de, para = NAO_LIDAS[nome]
+    recusa(quem["central"], compra, "clausulas", lambda t: t.replace(VELHA, velha.replace(de, para)), "minuta_do_contrato")
+    assert no_papel(quem["central"], compra, "minuta_do_contrato").count(VELHA) == 1
+
+
+@pytest.mark.parametrize("depois", [
+    f"Dotação: {VELHA}.\nFonte: 1600", "Dotação: 1131.10.301.0016.2110\nNatureza: 44905200\nFonte: 1600", f"Dotação: {VELHA}, 44905200.", f"Dotação: 44905200 - {VELHA}.", "Dotação: 1131-10-301.",
+    f"Dotação: {VELHA}.\nE também a 1131 10 301 16 2111 33903000."])
+def test_o_numero_solto_perto_da_dotacao_e_recusado(depois):
+    antes = f"Dotação: {VELHA}."
+    with pytest.raises(dotacao_da_compra.DotacaoInvalida, match="não reconheceu"):
+        dotacao_da_compra._conferir_o_que_sobra(VELHA, antes, depois, dotacao_da_compra._codigo_novo(VELHA, antes, depois))
+
+
+@pytest.mark.parametrize("depois", [
+    "5.1. A despesa corre pela dotação {}, do exercício financeiro de 2027, no valor de R$ 10.000,00, por 12 (doze) meses.", "A dotação é a {}, conforme o art. 18 da Lei 14.133/2021 e o processo 1131.123456/2026-10.",
+    "A despesa corre pela dotação {}. Medidas: 1200 10 150 mm.", "A despesa corre pela dotação {}. Protocolo 1131.10.301/2026.", "A despesa corre pela dotação {}.\nLote 1131-20-120, com 300 unidades."])
+@pytest.mark.parametrize("codigo", [VELHA, NOVA])
+def test_o_numero_que_nao_e_da_dotacao_passa(codigo, depois):
+    antes, depois = f"A despesa corre pela dotação {VELHA}.", depois.format(codigo)
+    dotacao_da_compra._conferir_o_que_sobra(VELHA, antes, depois, dotacao_da_compra._codigo_novo(VELHA, antes, depois))
+
+
+def test_o_numero_no_nome_da_acao_nao_segura_a_troca():
+    nome = " (Manutenção do SAMU 192, material de consumo)"
+    dotacao_da_compra._conferir_o_que_sobra(VELHA, f"{VELHA}{nome}", f"{NOVA}{nome}", NOVA, {nome})
+
+
+def test_todo_codigo_da_lei_do_orcamento_e_aceito_inteiro():
+    """A lista do Complete o pedido sai da lei, e nenhum código dela pode ser recusado."""
+    lei = json.loads(orcamento_da_prefeitura.ARQUIVO.read_text())
+    codigos = {orcamento_da_prefeitura.codigo(dict(zip(lei["campos"], l, strict=True))) for linhas in lei["anos"].values() for l in linhas}
+    assert len(codigos) > 1000 and [c for c in codigos if codigo_da_dotacao.tem_sobra(c) or len(codigo_da_dotacao.codigos(c)) != 1] == []
