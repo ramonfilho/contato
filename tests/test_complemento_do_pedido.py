@@ -95,19 +95,24 @@ LINHAS = [{"ano": 2026, "numero": n, "classe_codigo": "1", "classe": k, "secreta
 
 def test_a_linha_do_assunto_e_a_da_secretaria_que_pede():
     assert c.assuntos_do_plano(LINHAS) == ["CAFÉ, CHÁ E CHOCOLATE", "GRÁFICA"]
-    assert [l["numero"] for l in c.linhas_do_modelo("ASSUNTOS: 1, 2, 9999", LINHAS, "educacao")] == [207, 15]
-    assert [l["numero"] for l in c.linhas_do_modelo("ASSUNTOS: 1", LINHAS, "administracao")] == [208]
+    assert [l["numero"] for l in c.linhas_do_modelo("ASSUNTOS: 1, 2, 9999", LINHAS, "educacao")] == [207, 208, 15]      # a dela vem primeiro, e nenhuma do assunto some
+    assert [l["numero"] for l in c.linhas_do_modelo("ASSUNTOS: 1", LINHAS, "administracao")] == [208, 207]
     assert c.linhas_do_modelo("ASSUNTOS: nenhum", LINHAS, "educacao") == []
     assert c.linhas_do_modelo("não sei", LINHAS, "educacao") is None
+
+
+def _dita(saida):
+    """(o número sugerido, os que esperam a escolha, as opções, se é a compra fora do plano)."""
+    valor, outras, _ = saida
+    return valor.get("numero"), valor.get("a_escolher"), [l["numero"] for l in outras], bool(valor.get("fora_do_plano"))
 
 
 def test_a_linha_que_o_plano_deixou_sem_secretaria_vem_depois_da_dela_e_nunca_e_a_sugerida():
     sem = [{**LINHAS[0], "numero": n, "classe": k, "secretaria": s, "secretaria_slug": None, "valor": 90.0} for n, k, s in ((300, "CAFÉ, CHÁ E CHOCOLATE", None), (301, "GRÁFICA", " "), (302, "GRÁFICA", "Instituto de Previdência"))]
     assert [c.sem_dona(l) for l in sem] == [True, True, False]                   # a que traz um nome fora do cadastro tem dona
-    assert [l["numero"] for l in c.linhas_do_modelo("ASSUNTOS: 1, 2", LINHAS + sem, "educacao")] == [207, 300, 301]
+    assert [l["numero"] for l in c.linhas_do_modelo("ASSUNTOS: 1, 2", LINHAS + sem, "educacao")] == [207, 300, 208, 301, 15, 302]
     do_modelo = lambda quem: c.arrumar_plano(c.linhas_do_modelo("ASSUNTOS: 1, 2", LINHAS + sem, quem), {"CAFÉ, CHÁ E CHOCOLATE"}, [], quem, 2026)
-    assert [(v.get("numero"), [l["numero"] for l in o]) for v, o, _ in map(do_modelo, ("educacao", "saude"))] == [(207, [300, 301]), (None, [300, 301])]
-    assert c.arrumar_plano([sem[2]], {"GRÁFICA"}, [], "saude", 2026)[1] == []
+    assert [_dita(do_modelo(quem)) for quem in ("educacao", "saude")] == [(207, None, [300, 301], False), (None, [207, 208], [300, 301, 207, 208], False)]
     assert c.texto_do_assunto("plano", do_modelo("saude")[1][0]) == "A compra está na linha 300 do plano anual de contratações de 2026, Café, chá e chocolate, sem secretaria no plano."
 
 
@@ -241,15 +246,107 @@ DO_BARCO = [{"ano": 2027, "numero": n, "classe_codigo": "1", "classe": k, "secre
 
 @pytest.mark.parametrize("ordem, servem, numero, abaixo, frase", [
     ([0, 1], set(), None, [491], "Nenhuma linha do plano de 2027 compra a mesma coisa que o pedido."),                     # o drone não compra o barco
-    ([1, 0], {"EMBARCAÇÕES"}, None, [491], "Esta secretaria não tem linha com este assunto no plano de 2027."),            # a linha é de outra secretaria, e não aparece
-    ([1, 2], {"EMBARCAÇÕES", "OUTROS"}, None, [12], "Esta secretaria não tem linha com este assunto no plano de 2027."),   # a genérica da secretaria não toma o lugar
+    ([1, 0], {"EMBARCAÇÕES"}, 0, [491, 60], "Esta secretaria não tem linha com este assunto no plano de 2027. Outra secretaria tem, e a linha está abaixo."),      # a linha é de outra secretaria, e a página pergunta
+    ([1, 2], {"EMBARCAÇÕES", "OUTROS"}, 0, [12, 60], "Esta secretaria não tem linha com este assunto no plano de 2027. Outra secretaria tem"),   # a genérica da secretaria não toma o lugar
     ([2, 0], {"OUTROS"}, None, [12, 491], "Esta secretaria não tem linha com este assunto no plano de 2027."),                 # a classe do que não coube em nenhuma não serve de sugestão
     ([0, 1], {"AERONAVES TELEGUIADAS"}, 491, [], "Esta secretaria tem no plano de 2027 uma linha com o assunto do pedido."),
 ])
 def test_a_primeira_linha_e_sempre_da_secretaria_e_do_assunto(ordem, servem, numero, abaixo, frase):
-    valor, outras, origem = c.arrumar_plano([DO_BARCO[n] for n in ordem], servem, [_item("embarcação elétrica")], "meio-ambiente", 2027)
-    assert (valor.get("numero"), [l["numero"] for l in outras], bool(valor.get("fora_do_plano"))) == (numero, abaixo, numero is None)
-    assert origem.startswith(frase)
+    saida = c.arrumar_plano([DO_BARCO[n] for n in ordem], servem, [_item("embarcação elétrica")], "meio-ambiente", 2027)
+    assert _dita(saida) == (numero or None, [60] if numero == 0 else None, abaixo, numero is None)
+    assert saida[2].startswith(frase)
+
+
+DO_ESCRITORIO = [{"ano": 2027, "numero": n, "classe_codigo": "1", "classe": k, "secretaria": s, "secretaria_slug": s, "valor": v, "data": "2027-03-15"}
+                 for n, k, s, v in ((308, "ACESSÓRIOS PARA ESCRITÓRIO", "transcon", 200000.0), (109, "ARTIGOS PARA ESCRITÓRIO", "transcon", 250000.0), (106, "ARTIGOS PARA ESCRITÓRIO", "transcon", 50000.0),
+                                    (107, "ARTIGOS PARA ESCRITÓRIO", "transcon", 15000.0), (90, "ARTIGOS PARA ESCRITÓRIO", "saude", 900000.0))]
+
+
+def test_com_tres_linhas_do_mesmo_assunto_o_sistema_pergunta_e_mostra_as_tres_com_o_valor():
+    """O caso da TransCon de 31/12/2026: o programa pegava sozinho a de maior valor, e a 107 nem aparecia."""
+    lidas = c.linhas_do_modelo("ASSUNTOS: 2, 1\nSERVEM: 2, 1", DO_ESCRITORIO, "transcon")
+    for servem, itens in (({"ARTIGOS PARA ESCRITÓRIO", "ACESSÓRIOS PARA ESCRITÓRIO"}, [_item("estilete")]), (set(), [_item("estilete", classe_nome="Artigos para escritório")])):
+        saida = c.arrumar_plano(lidas, servem, itens, "transcon", 2027)
+        quais = [106, 107, 109] + [308] * bool(servem)                    # a 308 é de outro assunto, e entra na pergunta quando o modelo diz que ela também serve
+        assert _dita(saida) == (None, quais, [106, 107, 109, 308], False) and f"Esta secretaria tem {len(quais)} linhas" in saida[2]
+    gravada = {"assunto": "plano", "item_id": None, "valor": saida[0], "opcoes": saida[1], "origem": saida[2], "confirmado": False, "usuario_id": 1, "gravado_em": "2027-01-04"}
+    texto = c.no_formato([gravada], [])["linha_do_plano"]["texto"]
+    assert "as linhas 106, 107 e 109, que podem servir para esta compra, e ainda não escolheu qual é" in texto
+    html = tela_do_complemento.bloco_do_plano({"pedido": c.no_formato([gravada], []), "opcoes": {"plano": c._opcoes_da_tela(gravada)}})
+    assert " checked" not in html and "Sugerida" not in html and all(f'value="{n}"' in html for n in (106, 107, 109)) and "R$ 15.000,00, para 15/03/2027" in html
+    escolhida = c._linha(DO_ESCRITORIO[3], "transcon", 2027)                      # depois de escolhida, ela é a marcada, e aparece uma vez só
+    html = tela_do_complemento.bloco_do_plano({"pedido": c.no_formato([{**gravada, "valor": escolhida, "confirmado": True}], []), "opcoes": {"plano": saida[1]}})
+    assert html.count('value="107"') == 1 and 'value="107" checked' in html and html.count(" checked") == 1
+    assert tela_do_complemento.do_formulario({"endereco": "Rua Dois, 225"})["plano"] == {"depois": True}      # quem não sabe qual é segue, e a linha fica por confirmar
+
+
+def test_a_linha_com_o_nome_da_coisa_entra_na_pergunta():
+    """Os carimbos da TransCon, compra 000079/2026: a IA dizia que só "artigos para escritório" servia, e o plano tem uma linha de carimbos."""
+    linhas = [{**DO_ESCRITORIO[1], "numero": n, "classe": k} for n, k in ((115, "ARTIGOS PARA ESCRITÓRIO"), (458, "SERVIÇOS DE MANUFATURA DE FUNDIDOS, CARIMBOS, MOLDES"), (113, "MÁQUINAS PARA ESCRITÓRIO"))]
+    do_modelo = lambda texto: c.arrumar_plano(linhas, {"ARTIGOS PARA ESCRITÓRIO"}, [_item(texto)], "transcon", 2027)
+    assert _dita(do_modelo("carimbo automático com refil")) == (None, [115, 458], [115, 458, 113], False)
+    assert _dita(do_modelo("estilete")) == (115, None, [458, 113], False)
+
+
+def test_a_linha_de_outra_secretaria_aparece_com_aviso_e_nunca_em_primeiro():
+    """Os enfeites de Natal de 2026: Serviços Urbanos comprou, e a previsão era da Comunicação. A página marcava "não está no plano" e escondia a linha."""
+    valor, outras, origem = c.arrumar_plano([DO_BARCO[1]], {"EMBARCAÇÕES"}, [_item("barco")], "meio-ambiente", 2027)
+    assert valor == {"a_escolher": [60], "de_outra": True, "ano": 2027} and outras[0]["de_outra"] is True and "marque que a compra não está no plano" in origem
+    gravada = {"assunto": "plano", "item_id": None, "valor": valor, "opcoes": outras, "origem": origem, "confirmado": False, "usuario_id": 1, "gravado_em": "2027-01-04"}
+    html = tela_do_complemento.bloco_do_plano({"pedido": c.no_formato([gravada], []), "opcoes": {"plano": outras}})
+    assert " checked" not in html and html.index('value="fora"') < html.index('value="60"') and "Esta linha é de outra secretaria" in html
+    assert c.texto_do_assunto("plano", outras[0]) == ("A compra está na linha 60 do plano anual de contratações de 2027, Embarcações, da defesa-civil. "
+                                                      "Esta linha é de outra secretaria, e não da que faz este pedido.")
+    assert "não achou" not in c.texto_do_assunto("plano", valor, None, False) and "Outra secretaria tem a linha 60" in c.texto_do_assunto("plano", valor, None, False)
+    muitas = [{**DO_BARCO[1], "numero": n, "secretaria": f"s{n}", "secretaria_slug": f"s{n}", "valor": float(n)} for n in range(1, 6)]
+    valor, _, origem = c.arrumar_plano(muitas, {"EMBARCAÇÕES"}, [_item("barco")], "meio-ambiente", 2027)
+    assert valor["a_escolher"] == [5, 4, 3] and "5 outras secretarias têm, e as 3 de maior valor estão abaixo." in origem
+
+
+@pytest.mark.parametrize("confirmado", [False, True])
+def test_o_papel_diz_que_falta_o_plano_do_ano_da_compra(confirmado):
+    """A agulha da Saúde de 31/12/2026: a tela avisava que o plano de 2027 não estava no sistema, e o papel só dizia "de 2026"."""
+    da_linha = c.arrumar_plano([DO_BARCO[0]], {"AERONAVES TELEGUIADAS"}, [_item("drone")], "meio-ambiente", 2028)[0]
+    fora = c.arrumar_plano([DO_BARCO[0]], set(), [_item("barco")], "meio-ambiente", 2028)[0]
+    pergunta = c.arrumar_plano([DO_BARCO[1]], {"EMBARCAÇÕES"}, [_item("barco")], "meio-ambiente", 2028)[0]
+    assert da_linha["numero"] == 491 and fora["fora_do_plano"] and pergunta["a_escolher"] == [60]
+    for valor in (da_linha, fora, *([] if confirmado else [pergunta])):
+        dito = c.texto_do_assunto("plano", valor, None, confirmado)
+        assert "O plano de 2028 ainda não está no sistema" in dito and "de 2027" in dito, dito
+    do_ano = c.arrumar_plano([DO_BARCO[0]], {"AERONAVES TELEGUIADAS"}, [_item("drone")], "meio-ambiente", 2027)[0]
+    assert "ainda não está no sistema" not in c.texto_do_assunto("plano", do_ano, None, confirmado) + c.texto_do_assunto("plano", {"fora_do_plano": True}, None, confirmado)
+
+
+def test_o_motivo_diz_so_o_que_o_pedido_disse_e_o_resto_e_pergunta():
+    """Em 31/12/2026 o modelo escreveu "o reforço previsto no programa", que não existe, e "uma delas com acessibilidade" num pedido de duas."""
+    itens = [_item("Locação de ambulância tipo A", 11, unidade="unidade"), _item("Locação de ambulância tipo A furgão com acessibilidade", 2, unidade="unidade")]
+    valor, _, origem = c.sugerir_motivo(itens, {}, date(2027, 1, 4))
+    assert valor["motivo"] == "A secretaria precisa de locação de ambulância tipo A (11 unidades) e locação de ambulância tipo A furgão com acessibilidade (2 unidades)."
+    assert valor["falta_o_porque"] and "só o que está no pedido" in origem and "motivo" not in tela_do_complemento.MODELOS
+    gravada = {"assunto": "motivo", "item_id": None, "valor": valor, "origem": origem, "confirmado": True, "usuario_id": 1, "gravado_em": "2027-01-04"}
+    assert f"[FALTA: {c.O_PORQUE}]" in c.no_formato([gravada], [])["motivo"]["texto"]                    # confirmado sem o porquê, o papel mostra a falta
+    pedido = {"pedido": {"motivo": {**valor, "origem": origem}}}
+    assert "o que aconteceu para precisar agora?" in tela_do_complemento.bloco_do_motivo(pedido)
+    conferido = lambda motivo: c._motivo_conferido({**valor, "motivo": motivo, "data": "2027-02-01"}, [], date(2027, 1, 4), itens)
+    assert conferido(valor["motivo"].replace(".", "") + " ").get("falta_o_porque") and "falta_o_porque" not in conferido(valor["motivo"] + " O contrato acabou.")
+
+
+@pytest.mark.parametrize(("texto", "falta"), [("freezer horizontal para guardar vacina", False), ("borracha para carimbo", True), ("filtro de ar para uso em espirômetro", True), ("mochila para qualquer escola", True)])
+def test_o_item_que_ja_diz_para_que_serve_nao_tem_a_falta(texto, falta):
+    assert bool(c.sugerir_motivo([_item(texto)], {}, date(2027, 1, 4))[0].get("falta_o_porque")) is falta
+
+
+def _da_lei(acao, nome, ano=2026):
+    return {"ano": ano, "unidade": "1131", "nome_da_unidade": "FMS", "funcional": "10.302.0017", "acao": acao, "nome_da_acao": nome, "natureza": "44905200", "fonte": "01500000", "valor": 1000}
+
+
+def test_a_verba_que_saiu_da_lei_do_ano_nao_entra_na_lista():
+    """A triagem auditiva da Saúde de 31/12/2026: a primeira era a ação 2075, de uma compra de 2024, e ela não está na lei de 2026."""
+    antigas = c.com_peso("triagem auditiva", [_antiga(objeto="triagem auditiva", dotacoes=["1131.10.302.0017.2075.449052"])], date(2026, 12, 31))
+    dotacoes, origem = c.sugerir_dotacao("triagem auditiva", antigas, [_da_lei("2112", "Atenção especializada")], 24, "material", "saude", 2027)
+    assert [d["acao"] for d in dotacoes] == ["2112"] and origem.endswith(" A lei de 2027 ainda não está no sistema, e o código é o de 2026.")
+    assert [d["acao"] for d in c.sugerir_dotacao("triagem auditiva", antigas, [], 24, "material", "saude", 2027)[0]] == ["2075"]      # sem lei no banco não há com o que conferir
+    assert "ainda não está" not in c.sugerir_dotacao("triagem auditiva", antigas, [_da_lei("2112", "Atenção especializada", 2027)], 24, "material", "saude", 2027)[1]
 
 
 def test_a_classe_do_catalogo_poe_a_linha_da_secretaria_na_frente_e_o_plano_do_ano_passado_e_dito():
@@ -287,4 +384,3 @@ def test_o_objeto_comprido_vai_ao_modelo_cortado_com_o_nome_e_a_classe():
     muitos = [{"texto": f"item{n} " + "descrição longa " * 90, "descricao": None, "classe_nome": f"CLASSE {n}", "quantidade": "1"} for n in range(12)]
     dito = complemento_do_pedido.texto_para_o_modelo(muitos)
     assert all(f"item{n} " in dito and f"CLASSE {n}" in dito for n in range(8)) and dito.endswith("E mais 4 itens") and len(dito) < 700
-    assert len(complemento_do_pedido.pergunta_do_motivo(muitos, [], "Saúde")["texto"]) < 1200

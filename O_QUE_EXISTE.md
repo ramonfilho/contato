@@ -1094,6 +1094,11 @@ Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
   - A obra lê a regra de preço dela e não pede só o pregoeiro, o pedido de preço à empresa diz o endereço e o que muda o preço, o documento do pedido diz o valor da compra, e quem volta ao
     Complete o pedido depois do estudo aprovado lê que os dados não mudam mais.
   - O histórico não mostra campo interno, a dotação vazia não diz "Sugerida", e o pedido que mantém o site acordado vai para o endereço certo.
+- 31/12/2026 (escrito, ainda não publicado): a verba, a linha do plano e o motivo só dizem o que tem fonte (`contato/complemento_do_pedido.py`, ramo `verba_plano_motivo`).
+  - O motivo da compra vem sem IA, só com o que o pedido disse, e a página pergunta o porquê. Sem a resposta, o documento do pedido mostra a falta e não sai em PDF.
+  - A verba que não está na lei do orçamento não é sugerida, e o aviso de que falta a lei do ano da compra continua na tela depois que o modelo responde.
+  - Com mais de uma linha do plano que pode servir, a página mostra todas, com o valor e a data, e a pessoa escolhe. A linha de outra secretaria aparece com aviso, nunca em primeiro.
+  - O documento avisa quando o plano do ano da compra ainda não está no sistema.
 - 27/12/2026 (escrito, ainda não publicado): no Novo pedido, um modelo escolhe o item do Catálogo Federal pelo texto da linha, em até 3 segundos, no lugar da sugestão da
   busca (`contato/escolha_do_item.py`, `acao=escolher` em `contato/tela_do_piloto.py`). Os finalistas saem das compras do país por item (migração 0067,
   `contato/compras_por_item.py`, carga em `contato/jobs/chegada_das_compras_por_item.py`), das palavras inteiras do pedido (`contato/palavra_inteira.py`,

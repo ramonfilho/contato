@@ -183,9 +183,8 @@
     document.addEventListener('visibilitychange', function () { if (document.hidden && Date.now() - ultima >= ENTRE) { guarda(); } });      // o celular pode fechar a página escondida sem avisar
 
     if (completar.hasAttribute('data-perguntar')) {
-      var nomes = { motivo: 'o motivo', plano: 'a linha do plano', dotacao: 'a dotação' };
-      diz(mexeu.motivo ? 'O sistema ainda está comparando o pedido com o plano anual. Você já pode confirmar.'
-        : 'O sistema está escrevendo o motivo e comparando o pedido com o plano anual e com as dotações. Você já pode confirmar.');
+      var nomes = { plano: 'a linha do plano', dotacao: 'a dotação' };      // do motivo só a data muda, junto com a linha
+      diz('O sistema está comparando o pedido com o plano anual e com as dotações. Você já pode confirmar.');
       // quem confirma antes da resposta segue na hora. A linha do plano, que ainda não chegou, fica sem confirmar, e entra sozinha na página da compra
       var lendo = /plano/.test(completar.getAttribute('data-perguntar'));
       completar.addEventListener('submit', function () {
@@ -209,9 +208,9 @@
             if (velho && !mexeu[nome] && !usando(velho)) {
               // o campo do dia é o mesmo de antes com o valor novo, porque é nele que a tela.js põe as barras
               todos('input[data-dia]', novo).forEach(function (dia) { var de = document.getElementById(dia.id); de.value = dia.value; dia.replaceWith(de); });
-              velho.replaceWith(novo); trocou.push(nomes[nome]); }
+              velho.replaceWith(novo); if (nomes[nome]) { trocou.push(nomes[nome]); } }
           });
-          diz(trocou.length === 3 ? 'O motivo, a linha do plano e a dotação estão prontos para você conferir.' : trocou.length ? 'Pronto para você conferir: ' + trocou.join(', ').replace(/, ([^,]*)$/, ' e $1') + '.' : '');
+          diz(trocou.length ? 'Pronto para você conferir: ' + trocou.join(', ').replace(/, ([^,]*)$/, ' e $1') + '.' : '');
         });
       }).catch(function () { diz(''); }).then(function () { lendo = false; });
     }

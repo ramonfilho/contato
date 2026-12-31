@@ -571,6 +571,7 @@ def linha_escolhida(compra: dict) -> str:
     from contato.tela_do_complemento import bloco_do_plano
     falta = compra["plano"]
     como, frase = (("dela", "Confirme a linha que você escolheu, ou escolha outra.") if falta.get("enviado")
+                   else ("escolha", "Escolha a linha do plano anual desta compra.") if falta["linha"].get("a_escolher") and not falta["esperando"]
                    else ("chegou", "O sistema preencheu a linha do plano. Confira e confirme.") if falta["chegou"]
                    else ("espera", "O sistema ainda está comparando o pedido com o plano anual. Se achar uma linha melhor, ela entra aqui sozinha. Você já pode escolher.") if falta["esperando"]
                    else ("falta", "O sistema não conseguiu comparar o pedido com o plano anual. Escolha você a linha."))
@@ -594,16 +595,18 @@ DADOS_FECHADOS = ("Estes dados fecharam quando o estudo técnico foi aprovado, p
 
 def _o_que_completa(base: str, cascata: dict, compra: dict, s: dict) -> str:
     """A entrega, os tamanhos, a linha do plano e a dotação, como saem nos documentos, e o caminho para confirmar ou mudar enquanto o termo não foi aprovado."""
+    from contato.tela_do_documento import _linha_do_texto
     pedido = compra.get("pedido") or {"variacoes": []}
     uns = [("Motivo e prazo", pedido.get("motivo")), ("Onde e quando" if (pedido.get("entrega") or {}).get("servico") else "Entrega", pedido.get("entrega")), *((f"Quantos de cada {v['nome']}", v) for v in pedido["variacoes"]), ("Plano anual de contratações", None if compra.get("plano") else pedido.get("linha_do_plano")),
            ("Dotação orçamentária", pedido.get("dotacao"))]
     ditos = [(nome, um) for nome, um in uns if um and um["texto"]]
-    falta = len(ditos) < 3 or any(not um["confirmado"] for _, um in ditos)
-    linhas = "".join(f'<dt>{nome}{"" if um["confirmado"] else etiqueta("aviso", "clock", "Falta confirmar")}</dt><dd>{_e(um["texto"])}</dd>' for nome, um in ditos)
+    por_confirmar = len(ditos) < 3 or any(not um["confirmado"] for _, um in ditos)
+    falta = por_confirmar or any("[FALTA:" in um["texto"] for _, um in ditos)
+    linhas = "".join(f'<dt>{nome}{"" if um["confirmado"] else etiqueta("aviso", "clock", "Falta confirmar")}</dt><dd>{_linha_do_texto(um["texto"])}</dd>' for nome, um in ditos)
     leva = (f'<p><a class="br-button {"primary" if falta else "secondary"}" href="{endereco(base, "/completar", compra["processo"]["id"])}">{"Completar o pedido" if falta else "Mudar estes dados"}</a></p>'
             if s["numero"] <= etapas.ORDEM["pesquisa-de-precos"] else f'<p class="quieto">{DADOS_FECHADOS}</p>')
     vazio = '<p class="quieto">O sistema sugere a entrega, os tamanhos, a linha do plano e a dotação, e você confirma.</p>' if not ditos else ""
-    return f'<section class="bloco" id="completa" aria-labelledby="h-completa"><h2 id="h-completa">O que completa o pedido</h2>{vazio}<dl class="o-que-completa">{linhas}</dl>{leva}{"" if falta or s["numero"] > etapas.ORDEM["pesquisa-de-precos"] else _perguntas_que_chegaram_depois(base, cascata, compra)}</section>'
+    return f'<section class="bloco" id="completa" aria-labelledby="h-completa"><h2 id="h-completa">O que completa o pedido</h2>{vazio}<dl class="o-que-completa">{linhas}</dl>{leva}{"" if por_confirmar or s["numero"] > etapas.ORDEM["pesquisa-de-precos"] else _perguntas_que_chegaram_depois(base, cascata, compra)}</section>'
 
 
 def _historico(compra: dict) -> str:
