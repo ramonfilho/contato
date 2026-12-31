@@ -784,7 +784,7 @@ def test_sem_internet_o_pedido_espera_e_sai_sozinho_quando_ela_volta(casa, naveg
     assert casa.quantos("POST", "/pedido", acao="abrir") == 0 and p.pg.input_value("#t_1") == "bola futsal"
     p.pg.evaluate(VOLTOU_A_REDE)
     expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-2026-\w+ aberto\."))
-    assert casa.quantos("POST", "/pedido", acao="abrir") == 1 == len(con.execute("SELECT 1 FROM processo").fetchall())
+    assert casa.quantos("POST", "/pedido", acao="abrir") == 1 == len(_abertos(con))
 
 
 def test_sem_internet_a_faixa_diz_e_o_cadastro_sai_sozinho_da_pagina_quando_ela_volta(pessoa, casa):
