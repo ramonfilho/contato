@@ -455,7 +455,7 @@ def responder_a_justificativa(base: str, cascata: dict, compra: dict, *, rota: s
     responde = botoes_de_responder(base, cascata, compra, rota=rota, de=de, por=s["vez"], sim=sim, abre_devolver=abre, **campos)
     if not dispensado.motivo_confirmado(compra):
         responde = f'<p class="quieto">{dispensado.FALTA_O_MOTIVO}</p><a class="br-button secondary" href="{abre}" data-abre="devolver">Devolver com o motivo</a>'
-    texto = "" if so_os_botoes else f"<p>{_e(dispensado.justificativa(compra))}</p>"
+    texto = "" if so_os_botoes else "".join(f"<p>{_e(p)}</p>" for p in dispensado.justificativa(compra).split("\n\n"))
     return (f'<section class="aprovar" id="responder" aria-labelledby="h-resp"><h2 id="h-resp">{"A sua resposta" if so_os_botoes else "A compra pode seguir sem estudo técnico?"}</h2>{texto}<div class="acoes-linha">{responde}</div>'
             + formulario_de_devolver(base, cascata, compra, rota=rota, de=de, por=s["vez"], aberto=devolvendo, para_quem="à secretaria", **campos) + "</section>")
 

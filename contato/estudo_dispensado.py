@@ -94,7 +94,7 @@ def _por_que(compra: Mapping[str, Any]) -> str:
         if codigos:
             fatos.append(f"O item já está descrito no Catálogo Federal, com o código {codigos[0]}." if len(codigos) == 1 else f"Os {len(codigos)} itens já estão descritos no Catálogo Federal, cada um com o seu código.")
         if m.get("chave_compra") and m.get("objeto"):
-            fatos.append(f'A compra parecida “{m["objeto"].strip().rstrip(".")}”{", de " + m["orgao"] if m.get("orgao") else ""}, já foi feita e serve de modelo.')
+            fatos.append(f'A compra parecida “{m["objeto"].strip().rstrip(".")}”{", de " + m["orgao"] if m.get("orgao") else ""}, já foi publicada e serve de modelo.')
         if fatos:
             fatos.insert(0, "O estudo serve para comparar soluções, e aqui a solução já está definida.")
     return " ".join([*fatos, *([dela if dela[-1] in ".!?" else f"{dela}."] if dela else [])])
@@ -144,8 +144,8 @@ def _do_de_antes(compra: Mapping[str, Any]) -> str:
     de_antes, m = chave(compra), compra.get("modelo") or {}
     qual = f'“{m["objeto"].strip().rstrip(".")}”, ' if m.get("chave_compra") == de_antes and m.get("objeto") else ""
     motivo = str(((compra.get("pedido") or {}).get("motivo") or {}).get("motivo") or "").strip().rstrip(".")
-    return (f"O estudo técnico preliminar da compra {qual}publicada no portal nacional com o número {de_antes}, atende integralmente à necessidade deste pedido. "
-            f"{f'O motivo do pedido: {motivo}. ' if motivo else ''}{conta_da_quantidade(compra)} "
+    return (f"O estudo técnico preliminar da compra {qual}publicada no portal nacional com o número {de_antes}, atende integralmente à necessidade deste pedido.\n\n"
+            f"{f'O motivo do pedido: {motivo}. ' if motivo else ''}{conta_da_quantidade(compra)}\n\n"
             "Quem aprova confirma isso depois de ver o estudo e a conta da quantidade (Decreto Municipal 832/2023, artigo 4º, § 1º, III).")
 
 
@@ -160,7 +160,7 @@ def justificativa(compra: Mapping[str, Any]) -> str:
     forma = forma_da_compra.da_compra(compra)["forma"]
     if not forma_da_compra.pula_o_estudo(forma):
         return ""
-    return " ".join(x for x in (forma_da_compra.o_que_pede(compra).strip(), _por_que(compra) or "[FALTA: por que esta compra não precisa de estudo técnico]", forma_da_compra.razao(compra), forma_da_compra.SEM_ESTUDO[forma]) if x)
+    return "\n\n".join(x for x in (forma_da_compra.o_que_pede(compra).strip(), _por_que(compra) or "[FALTA: por que esta compra não precisa de estudo técnico]", forma_da_compra.razao(compra), forma_da_compra.SEM_ESTUDO[forma]) if x)
 
 
 def sem_licitacao(compra: Mapping[str, Any]) -> str:

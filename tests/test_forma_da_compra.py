@@ -553,7 +553,7 @@ def test_quem_aprova_le_o_texto_inteiro_e_aprova_num_clique_na_pagina_da_compra(
     confirma_o_motivo(quem["saude"], compra)
     pagina, texto = site.pagina("central", "/compra", f"processo={compra}"), estudo_dispensado.justificativa(ler(quem["central"], compra))
     visto = estudo_dispensado.vista(ler(quem["central"], compra))
-    assert "A compra pode seguir sem estudo técnico?" in pagina and html.escape(texto, quote=False) in pagina and f'name="visto" value="{visto}"' in pagina
+    assert "A compra pode seguir sem estudo técnico?" in pagina and all(html.escape(p, quote=False) in pagina for p in texto.split("\n\n")) and f'name="visto" value="{visto}"' in pagina
     do_estudo = site.pagina("central", "/documento", f"processo={compra}&tipo=estudo_tecnico")
     assert "A sua resposta" in do_estudo and visto in do_estudo and "Baixar em PDF" not in do_estudo
     r = site.abre("central", "/compra", campos={"processo": str(compra), "acao": "aprovou", "por": "compras", "etapa": "estudo-tecnico", "visto": visto})
