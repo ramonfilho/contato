@@ -29,6 +29,13 @@ MAXIMO_DE_FALTAS = 30
 APROVADA = "ultima_parte_aprovada"
 
 
+def pregoeiro_de_antes(v: db.Conexao, processo_id: int, secretaria_id: int) -> str:
+    """O nome gravado na última compra da mesma secretaria. Ninguém o digita de novo: o Decreto 973/2023, artigo 11, I, pede a designação no processo, e não uma nova por compra."""
+    linha = v.execute("SELECT c.valor FROM campo_da_compra c JOIN processo p ON p.id = c.processo_id WHERE c.etapa = 'pronto' AND c.campo = 'pregoeiro' AND strpos(c.valor, '[') = 0 "
+                      "AND p.secretaria_id = %s AND p.id <> %s ORDER BY c.id DESC LIMIT 1", (secretaria_id, processo_id)).fetchone()
+    return linha["valor"] if linha else ""
+
+
 def _conferir(campos: Any, faltas: Any) -> tuple[dict[str, str], dict[str, str]]:
     if not isinstance(campos, dict) or set(campos) - set(TAMANHOS) or not all(isinstance(v, str) for v in campos.values()):
         raise CompraInvalida(f"os campos do fim da compra são {sorted(TAMANHOS)}")

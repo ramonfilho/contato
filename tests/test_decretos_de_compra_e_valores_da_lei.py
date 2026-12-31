@@ -96,6 +96,28 @@ def test_o_decreto_do_ano_avisa_uma_vez_para_a_leitura_e_ela_volta_no_ano_seguin
     assert "Decreto Federal 13.900/2026, nos arts. 6, 75: é o decreto do ano" in avisos[0][1]
 
 
+@pytest.mark.parametrize("nota, nome", [
+    ("(Vide Portaria MGI nº 10.379, de 30/12/2026)", "Portaria MGI nº 10.379/2026"),
+    ("(Vide Portaria nº 10.379, de 30/12/2026, do MGI)", "Portaria nº 10.379/2026"),
+    ("(Vide Decreto nº 12.807, de 29/12/2025, e Portaria MGI nº 10.379, de 30/12/2026)", "Portaria MGI nº 10.379/2026")])
+def test_a_portaria_do_ano_avisa_como_o_decreto(raiz, nota, nome):
+    """Os valores de 2027 saíram por portaria. A página da Câmara pode citar só ela, ou ela ao lado do decreto que já estava lá."""
+    def pagina(dia):
+        return pagina_da_lei().replace("(Vide Decreto nº 12.807, de 29/12/2025)", nota) if dia >= dt.date(2027, 1, 3) else pagina_da_lei()
+
+    tudo = noites(raiz, dt.date(2026, 12, 29), dt.date(2027, 1, 31), pagina)
+    assert [d for d, r in tudo if r["rodou"]] == ["2026-12-29", "2027-01-05"]
+    avisos = [a for _, r in tudo for a in r["aviso"]]
+    assert len(avisos) == 1 and f"cita uma portaria nova, a {nome}, nos arts. 6, 75: é a portaria do ano" in avisos[0]
+
+
+def test_so_a_nota_de_decreto_ou_de_portaria_conta():
+    pagina = pagina_da_lei().replace("(Vide Decreto nº 12.807, de 29/12/2025)", "(Vide ADI nº 6.890/2021) (Vide Decreto-Lei nº 200, de 25/2/1967) pela Portaria MGI nº 1, de 2/1/2027")
+    assert vl.decretos_citados(normas_da_camara.le_texto(pagina, vl.LEI)["texto"]) == {}
+    guardada = (SEMENTE / normas_corte.LEI_NA_CAMARA_REFERENCIA).read_text(encoding="utf-8")
+    assert list(vl.decretos_citados(normas_corte.linhas_do_md(guardada)[0])) == ["12.807/2025"]
+
+
 def test_decreto_novo_fora_do_artigo_da_dispensa_avisa_e_a_leitura_continua(raiz):
     tudo = noites(raiz, dt.date(2026, 12, 29), dt.date(2027, 1, 12), lambda d: pagina_da_lei("13.901, de 30/12/2026", ("6",)))
     assert [d for d, r in tudo if r["rodou"]] == ["2026-12-29", "2027-01-05", "2027-01-12"]

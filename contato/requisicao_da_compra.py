@@ -3,7 +3,7 @@
 Para que serve: a requisição é o pedido formal da secretaria ao setor de compras. Quando o termo de referência é aprovado, ela já nasce pronta, e a pessoa só confere, copia no Sigma
 (o sistema da prefeitura) e envia.
 Entrada: o processo, os itens, os preços fechados, o responsável e o prazo, o estudo técnico e o termo de referência aprovados.
-Processamento: `partes` escreve cada parte por regra. O motivo é copiado do estudo técnico, e a dotação sai do pedido ou do termo de referência. O que ninguém informou fica marcado no
+Processamento: `partes` escreve cada parte por regra. O motivo é copiado do estudo técnico, ou do pedido quando a compra aproveita o estudo de antes, e a dotação sai do pedido ou do termo de referência. O que ninguém informou fica marcado no
 texto como [FALTA: o que é], e não segura o envio.
 Saída: as partes prontas, que contato/requisicao_no_banco.py grava. `texto_corrido` é o que o botão de copiar leva.
 Este arquivo não abre banco, porque a tela, que não tem acesso a ele, também o usa.
@@ -20,7 +20,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from contato import etapas_da_compra, previsao_de_recursos, regras_do_edital
+from contato import estudo_dispensado, etapas_da_compra, previsao_de_recursos, regras_do_edital
 
 NOME = "Montada pelo sistema"
 ORDEM_DOS_CAMPOS = ("requisicao", "pedido", *(e for e, _ in etapas_da_compra.ETAPAS if e not in ("requisicao", "pedido")))      # de quem é o nome e o dia que valem primeiro
@@ -100,6 +100,15 @@ def _o_motivo(estudo: Sequence[Mapping[str, Any]]) -> str:
     return "\n\n".join([*cabem, resto])
 
 
+def _por_que_comprar(compra: Mapping[str, Any], estudo: Sequence[Mapping[str, Any]]) -> str:
+    """Sem estudo novo, o motivo é o que a secretaria confirmou no pedido, e a justificativa de não haver estudo vai junto, já aprovada com o termo de referência."""
+    if not (de_antes := estudo_dispensado.justificativa(compra)):
+        return _o_motivo(estudo)
+    motivo = (compra.get("pedido") or {}).get("motivo") or {}
+    dito = str(motivo.get("motivo") or "").strip() + ("" if motivo.get("confirmado") else " [FALTA: confirmar o motivo da compra]")
+    return f"{dito.strip()}\n\n{de_antes} A justificativa foi aprovada junto com o termo de referência."
+
+
 def _a_dotacao(compra: Mapping[str, Any], termo: Sequence[Mapping[str, Any]], estudo: Sequence[Mapping[str, Any]]) -> str:
     """A sugestão, e de onde ela saiu. Quem confirma é a CCOAF."""
     confirma = f"A CCOAF, {etapas_da_compra.QUEM_E_A_CCOAF}, confirma a dotação antes de o edital começar."
@@ -154,7 +163,7 @@ def partes(compra: Mapping[str, Any], estudo: Sequence[Mapping[str, Any]], termo
     dotacao = (compra.get("pedido") or {}).get("dotacao") or next(iter([*_codigos_da_dotacao(termo), *_codigos_da_dotacao(estudo)]), "")
     previsao, quadros_da_previsao = previsao_de_recursos.montar(compra, termo, dotacao, _responsavel(compra))
     quadro = {"titulo": "Itens da requisição", "cabeca": ["Número", "Item", "Código", "Quantidade", "Unidade", "Valor unitário", "Valor total"], "linhas": linhas}
-    textos = (("pedido", "O pedido", "\n\n".join(pedido), []), ("motivo", "Por que comprar", _o_motivo(estudo), []), ("itens", "Itens, quantidades e valores", valor, [quadro]),
+    textos = (("pedido", "O pedido", "\n\n".join(pedido), []), ("motivo", "Por que comprar", _por_que_comprar(compra, estudo), []), ("itens", "Itens, quantidades e valores", valor, [quadro]),
               ("dinheiro", "De onde sai o dinheiro", _a_dotacao(compra, termo, estudo), []), ("responsavel", "Responsável e prazo", _responsavel_e_prazo(compra), []),
               ("junto", "O que vai junto", junto, []), ("previsao", previsao_de_recursos.TITULO, previsao, quadros_da_previsao))
     return [{"ordem": n, "chave": chave, "titulo": titulo, "texto": texto, "quadros": quadros, "avisos": [], "exigencias": exigencias.get(chave, [])}

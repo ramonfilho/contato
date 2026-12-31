@@ -22,6 +22,7 @@ from contato import (
     avisos_da_compra,
     complemento_do_pedido,
     db,
+    estudo_dispensado,
     etapas_da_compra,
     liberacoes_da_compra,
     pesquisa_de_precos,
@@ -74,7 +75,7 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
                        "WHERE processo_id = ANY(%s) ORDER BY id", todas).fetchall():
         compras[l["processo_id"]]["andamentos"].append(dict(l))
     # a escolha que vale é a mais nova para a compra inteira. A de um documento só não troca o modelo da compra
-    for l in v.execute("SELECT DISTINCT ON (processo_id) processo_id, id, origem, chave_compra, objeto, orgao, usuario_id, escolhida_em FROM escolha_da_compra_parecida "
+    for l in v.execute("SELECT DISTINCT ON (processo_id) processo_id, id, origem, chave_compra, objeto, orgao, usuario_id, pelo_sistema, escolhida_em FROM escolha_da_compra_parecida "
                        "WHERE processo_id = ANY(%s) ORDER BY processo_id, (vale_para = 'compra') DESC, id DESC", todas).fetchall():
         compras[l["processo_id"]]["modelo"] = dict(l)
     documentos = {l["id"]: {**l, "partes": 0, "prontas": 0, "faltas": 0, "faltas_da_capa": 0, "corrigidas": 0} for l in v.execute(
@@ -209,6 +210,9 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
         completar(v, compra)
         compra["objeto"] = complemento_do_pedido.objeto_do_banco(v, processo_id)
         compra["preco"], compra["plano"] = complemento_do_pedido.preco_do_banco(v, processo_id), complemento_do_pedido.linha_que_falta(v, processo_id)
+        if etapas_da_compra.situar(compra)["momento"] == "numeros":
+            from contato import publicacao_da_compra  # ela lê a compra por este arquivo
+            compra["pregoeiro_de_antes"] = publicacao_da_compra.pregoeiro_de_antes(v, processo_id, compra["processo"]["secretaria_id"])
     # o item de informática pede o parecer da Secretaria de Tecnologia (contato/passos_de_fora.py), e a obra tem regra própria de preço e de disputa (tela_dos_precos.DA_OBRA).
     # O catálogo é público, e o papel de quem só vê a compra não o lê
     do_catalogo = [i for i in compra["itens"] if i["codigo"] is not None]
@@ -279,6 +283,16 @@ def _guardar_quem_assina(a: db.Conexao, compra: dict[str, Any], usuario_id: int,
         _gravar_campo(a, usuario_id, numero, etapa, "responsavel", nome, agora)
 
 
+def decidir_o_estudo(a: db.Conexao, usuario_id: int, processo_id: int, era: str, chave: str) -> None:
+    """O modelo acabou de ser escolhido, e com ele se sabe se o estudo de antes serve. Se serve, a compra vai direto para os preços. Quem troca o modelo por um que não serve volta ao estudo."""
+    if chave != era:
+        _gravar_campo(a, usuario_id, processo_id, estudo_dispensado.ETAPA, estudo_dispensado.CAMPO, chave or None, db.agora_iso())
+    if chave and not era:
+        _mover_em(a, usuario_id, processo_id, "avanco", "pesquisa-de-precos", None)
+    elif era and not chave:
+        _mover_em(a, usuario_id, processo_id, "devolucao", "estudo-tecnico", estudo_dispensado.MUDOU_O_MODELO)
+
+
 def ler_para_gravar(a: db.Conexao, processo_id: int, cadastro: dict[str, Any]) -> dict[str, Any]:
     """A compra dentro da transação que vai gravar, com a trava já segura: é este retrato que diz se a ação cabe."""
     compra = _das_compras(a, [processo_id]).get(processo_id)
@@ -320,6 +334,8 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
         if etapa == "edital" and (impede := troca_do_dado.o_que_impede_o_edital(a, compra)):
             raise CompraInvalida(impede)
         ultima_autorizacao = etapa == "aprovacoes" and acao == "aprovou" and por == etapas_da_compra.DAS_APROVACOES[-1]
+        if ultima_autorizacao and (ressalva := etapas_da_compra.ressalva_do_juridico(compra)):
+            dita["texto"] = "\n\n".join(x for x in (etapas_da_compra.atestado(ressalva), dita["texto"]) if x)
         if etapa == "pesquisa-de-precos" and acao != "devolveu" and (impede := pesquisa_de_precos.o_que_impede(a, processo_id, acao)):
             raise CompraInvalida(impede)
         novo = a.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, motivo, resposta, dia, numero, texto, depois_do_movimento, usuario_id, feito_em) "

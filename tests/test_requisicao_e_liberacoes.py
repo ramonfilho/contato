@@ -203,9 +203,7 @@ def test_o_parecer_com_correcoes_volta_ao_edital_com_o_motivo_e_o_arquivo(com_pr
     assert base64.b64decode(baixado["base64"]) == PDF and baixado["tipo"] == "application/pdf"
     assert certo("compra.arquivo", usuario_id=quem["obras"], processo_id=compra, andamento_id=papel["id"]) is None      # a compra é de outra secretaria
     assert andar(quem["central"], compra, "edital", "enviou", "compras")["feito"] is True
-    assert liberar(quem, compra, "autoridade", "autorizada")["feito"] is False                                       # o parecer novo vem antes
-    assert liberar(quem, compra, "juridico", "favoravel", arquivo=anexo)["feito"] is True
-    assert ponto(quem["central"], compra)["momento"] == "autoridade"
+    assert ponto(quem["central"], compra)["momento"] == "autoridade"                                                 # as correções não voltam ao jurídico (Decreto 730/2018, artigo 6º)
 
 
 def test_o_parecer_contrario_tambem_nao_deixa_seguir(com_precos, quem):  # noqa: F811

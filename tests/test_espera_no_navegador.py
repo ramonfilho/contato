@@ -17,6 +17,7 @@ import pytest
 
 from contato import compras_para_escolher as escolher
 from contato import fornecedores_na_tela as fornecedores
+from contato import modelo_sozinho
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from tests.test_compras_para_escolher import TR, _de_fora, _mostradas, compras, con, processo, site, usuarios  # noqa: F401 - as fixtures da página
@@ -451,12 +452,13 @@ def test_o_aviso_da_selecionada_some_quando_ela_deixa_de_ser_a_marcada(pagina, p
     assert pagina.pg.locator(".lista-antiga").is_visible() and not aviso.is_visible()
 
 
-# ---------- o clique em Escolher o modelo, na página da compra: a busca começa nele, num pedido só (24/12/2026)
+# ---------- o clique na etapa Modelo, na página da compra: a busca começa nele, num pedido só (24/12/2026). A escolha que o sistema faz sozinho fica parada, para a página pedir a lista
 
 @pytest.fixture
-def nos_processos(pagina, processo):  # noqa: F811
+def nos_processos(pagina, processo, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(modelo_sozinho, "escolher", lambda *_: False)
     pagina.pg.goto(f"{RAIZ}{BASE}/compra?processo={processo}")
-    pagina.link, pagina.endereco = pagina.pg.get_by_role("link", name="Escolher o modelo"), f"/compras-parecidas?processo={processo}&de=compra"
+    pagina.link, pagina.endereco = pagina.pg.locator(".etapas a", has_text="Modelo"), f"/compras-parecidas?processo={processo}&de=compra"
     pagina.da_compra = f"/compra?processo={processo}"
     return pagina
 
@@ -531,7 +533,7 @@ def test_a_tabela_dos_processos_volta_quando_a_espera_nao_serve_mais(nos_process
         nos_processos.pg.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))")
     else:
         nos_processos.passar(30)
-    assert nos_processos.link.is_visible() and nos_processos.pg.inner_text("#responder h2") == "O próximo passo é escolher o modelo."
+    assert nos_processos.link.is_visible() and nos_processos.pg.inner_text("#responder h2") == "O sistema está escolhendo a compra que serve de modelo."
     nos_processos.no_clique = "responde"
     nos_processos.link.click()                   # e o clique seguinte funciona como o primeiro
     playwright.expect(nos_processos.pg.locator("#lista li.compra")).to_have_count(3)

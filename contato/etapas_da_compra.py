@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from contato import estudo_dispensado
+
 ETAPAS: tuple[tuple[str, str], ...] = (
     ("pedido", "Pedido"), ("modelo", "Modelo"), ("estudo-tecnico", "Estudo técnico"), ("pesquisa-de-precos", "Preços"),
     ("termo-de-referencia", "Termo de referência"), ("requisicao", "Requisição"), ("edital", "Edital e minuta"), ("aprovacoes", "Parecer e autorização"),
@@ -74,8 +76,10 @@ def _ultima_resposta(compra: dict[str, Any], etapa: str) -> dict[str, Any] | Non
 
 
 def estado_do_documento(compra: dict[str, Any], tipo: str) -> str:
-    """nao, escrevendo, pronto, enviado, devolvido ou aprovado. É o que a etiqueta do documento diz em toda tela."""
+    """nao, escrevendo, pronto, enviado, devolvido, aprovado, ou de_antes no estudo que veio de uma compra anterior. É o que a etiqueta do documento diz em toda tela."""
     documento, etapa = compra["documentos"].get(tipo), ETAPA_DO_DOCUMENTO[tipo]
+    if tipo == "estudo_tecnico" and estudo_dispensado.chave(compra):
+        return "de_antes"
     atual = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
     if ORDEM[atual] > ORDEM[etapa]:
         # o edital está escrito e enviado, e só vira aprovado com o parecer e a autorização do fim
@@ -105,10 +109,33 @@ def liberacoes(compra: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return valem
 
 
+def ressalva_do_juridico(compra: dict[str, Any]) -> dict[str, Any] | None:
+    """O parecer que só pediu correções. Com elas feitas a compra não volta ao jurídico: a autoridade atesta que foram atendidas, no mesmo clique da autorização (Decreto 730/2018,
+    artigo 6º). O parecer novo toma o lugar deste, e a autoridade que devolve pede outro, porque o edital muda por um motivo que o jurídico não leu."""
+    ressalva = None
+    for a in compra["andamentos"]:
+        if a["por"] == "juridico":
+            ressalva = a if a["resposta"] == "com_correcoes" else None
+        elif a["por"] in DE_FORA and a["acao"] == "devolveu":
+            ressalva = None
+    return ressalva
+
+
+def atestado(ressalva: dict[str, Any]) -> str:
+    """O que a autoridade atesta no mesmo clique da autorização, no lugar do segundo parecer. O texto é o do Anexo I do Decreto 730/2018."""
+    qual = " ".join(x for x in (f'nº {ressalva["numero"]},' if ressalva.get("numero") else "", f'de {"/".join(reversed(ressalva["dia"].split("-")))}' if ressalva.get("dia") else "") if x)
+    return (f"Atesto que foram seguidas as recomendações do parecer jurídico {qual}".strip() + ", e que as ressalvas foram supridas no caso concreto. Fica dispensada a remessa dos autos para "
+            "reexame pela Procuradoria-Geral do Município, conforme o Decreto nº 730/2018, artigo 6º.")
+
+
 def devolvida_por_quem_libera(compra: dict[str, Any]) -> dict[str, Any] | None:
     """A resposta de fora que trouxe a compra de volta, enquanto ninguém enviou de novo. É dela que a página tira o motivo, o dia e o arquivo."""
     ultimo = next((a for a in reversed(compra["andamentos"]) if a["acao"] in ("enviou", "devolveu")), None)
     return ultimo if ultimo and ultimo["acao"] == "devolveu" and ultimo["por"] in DE_FORA else None
+
+
+def para_onde_vai_o_edital(compra: dict[str, Any]) -> str:
+    return "a autorização" if ressalva_do_juridico(compra) else "o parecer"
 
 
 def numeros_gravados(compra: dict[str, Any]) -> bool:
@@ -124,13 +151,13 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
         return {"etapa": etapa, "numero": ORDEM[etapa] + 1, "nome": NOMES[etapa], "momento": momento, "vez": vez, "falta": falta, "botao": botao, "motivo": motivo}
 
     if etapa == "modelo":
-        return ponto("escolher", SECRETARIA, "Falta escolher a compra que serve de modelo.", "Escolher o modelo")
+        return ponto("escolhendo", SECRETARIA, "O sistema está escolhendo a compra que serve de modelo.", "Abrir a compra")
     if etapa == "pronto":
         if numeros_gravados(compra):
             return ponto("pronto", COMPRAS, "O edital está pronto para publicar.", "Ver os documentos")
         return ponto("numeros", COMPRAS, "Faltam os números do edital, do processo e do pregão.", "Preencher os números")
     if etapa == "aprovacoes":
-        dadas = {a["por"] for a in _da_volta_de_agora(compra, etapa) if a["acao"] == "aprovou"}
+        dadas = {a["por"] for a in _da_volta_de_agora(compra, etapa) if a["acao"] == "aprovou"} | ({"juridico"} if ressalva_do_juridico(compra) else set())
         falta = next((q for q in DAS_APROVACOES if q not in dadas), DAS_APROVACOES[-1])
         return ponto(falta, COMPRAS, *O_QUE_FALTA_DE_FORA[falta])
     ultimo = _ultima_resposta(compra, etapa)
@@ -154,7 +181,7 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
     if voltou:
         return ponto("corrigir", dono, f"{oque[0].upper()}{oque[1:]} {'voltaram' if etapa == 'edital' else 'voltou'} para corrigir.", "Corrigir e enviar", voltou["motivo"])
     escrito = "estão escritos" if etapa == "edital" else "está escrita" if etapa == "requisicao" else "está escrito"
-    return ponto("conferir", dono, f"{oque[0].upper()}{oque[1:]} {escrito}. Falta conferir e {'mandar para o parecer' if etapa == 'edital' else 'enviar'}.", "Conferir e enviar")
+    return ponto("conferir", dono, f"{oque[0].upper()}{oque[1:]} {escrito}. Falta conferir e {f'mandar para {para_onde_vai_o_edital(compra)}' if etapa == 'edital' else 'enviar'}.", "Conferir e enviar")
 
 
 def faz_a_parte_de(quem: dict[str, Any], compra: dict[str, Any]) -> tuple[str, ...]:
@@ -208,6 +235,11 @@ def pode_mexer_no_texto(quem: dict[str, Any], compra: dict[str, Any], tipo: str,
         return quem_escreve(tipo) in faz_a_parte_de(quem, compra)
     return (situacao["etapa"] == ETAPA_DO_DOCUMENTO[tipo] and situacao["momento"] in ("escrever", "escrevendo", "conferir", "corrigir")
             and quem_escreve(tipo) in faz_a_parte_de(quem, compra))
+
+
+def o_pedido_ainda_muda(do_banco: str | None, sem_estudo_novo: bool) -> bool:
+    na_tela = DO_BANCO.get(do_banco or "", do_banco) or ""
+    return ORDEM.get(na_tela, 0) < ORDEM["pesquisa-de-precos"] or (sem_estudo_novo and na_tela == "pesquisa-de-precos")
 
 
 def ainda_procura_precos(situacao: dict[str, Any]) -> bool:
