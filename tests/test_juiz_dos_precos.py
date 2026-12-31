@@ -235,3 +235,41 @@ def test_o_modelo_da_leitura_e_um_valor_de_configuracao(monkeypatch):
     assert [p["model"] for p in pedidos] == ["claude-haiku-5-5", "claude-sonnet-5-6"] and mais_caro > caro
     monkeypatch.undo()
     assert outra != precos.chave_da_compra(CAIXA, compra(1, "PAPEL"))      # a resposta de um modelo não responde pela do outro
+
+
+@pytest.mark.parametrize(("dito", "fica"), [("faltam dimensões e capacidade exata", ""), ("tripla ação não consta", "não diz tripla ação")])
+def test_o_que_o_modelo_diz_que_falta_nao_contraria_a_medida_que_o_programa_leu(dito, fica):
+    item = {"texto": "locação de freezer horizontal de 400 a 439 litros tripla ação largura 132 cm", "unidade": "serviço", "quantidade": 6}
+    compra = {"id": 1, "descricao": "LOCACAO DE FREEZER HORIZONTAL 430 L, LARGURA 130 CM, DIARIA", "unidade": "SERVIÇO", "quantidade": 80}
+    lida = {**precos.ler_uma(item, compra, []), "falta": ""}
+    assert precos.ler_resposta(f"1: FALTA | {dito}", item, [compra], {1: lida})[1]["falta"] == fica
+
+
+@pytest.mark.parametrize(("pedido", "descricao", "linha", "fica"), [
+    ("tablet", "TABLET, TELA SUPERIOR A 10 POL, 8 GB", "TELA SUPERIOR A 10 POL | tela maior que o item", "mesmo"),
+    ("impressora laser", "IMPRESSORA LASER, IMPRESSÃO FRENTE / VERSO", "FRENTE / VERSO | sem o item pedir", "mesmo"),
+    ("café em pó 500 g", "CAFE TORRADO MOIDO TRADICIONAL 500 G, 20% CONILON", "CONILON | mistura, não é tradicional", "duvida"),
+    ("fogão industrial 6 bocas", "FOGÃO INDUSTRIAL DE CHÃO 6 BOCAS", "INDUSTRIAL DE CHÃO | outro tipo de aparelho", "duvida"),
+    ("detergente neutro", "DETERGENTE NEUTRO, DODECILBENZENO SULFONATO DE SÓDIO", "DODECILBENZENO SULFONATO | outro uso", "duvida"),
+    ("impressora laser", "IMPRESSORA LASER COM PADRÃO DE COR MONOCROMÁTICO", "IMPRESSORA LASER COM PADRÃO | outro uso", "duvida"),
+    ("caneta azul", "CANETA AZUL COM FURO DE VENTILAÇÃO", "FURO DE VENTILAÇÃO | outro", "duvida"),
+    ("geladeira 1 porta", "GELADEIRA 1 PORTA PARA CONSERVAÇÃO DE VACINA", "CONSERVAÇÃO DE VACINA | outro uso", "outro")])
+def test_a_recusa_do_modelo_sem_prova_nao_vira_motivo_na_pagina(pedido, descricao, linha, fica):
+    item, compra = {"texto": pedido, "unidade": "unidade", "quantidade": 10}, {"id": 1, "descricao": descricao, "unidade": "UNIDADE", "quantidade": 10}
+    dita = precos.ler_resposta(f"1: SAI | {linha}", item, [compra], {1: precos.ler_uma(item, compra, [])})[1]
+    assert dita["veredito"] == fica
+    assert ("a compra diz" in dita["porque"]) == (fica == "outro")
+
+
+@pytest.mark.usefixtures("o_programa_decide")
+def test_o_entra_do_modelo_nao_basta_para_quem_so_fala_do_item_no_meio_do_texto():
+    item = {"texto": "agulha 40 x 1,2 mm", "unidade": "unidade", "quantidade": 16950}
+    fio = {"id": 1, "descricao": "Fio De Sutura Agulhado material fio: catgut cromado, tipo agulha: agulha 1/2 círculo", "unidade": "Unidade", "quantidade": 100}
+    assert precos.ler_resposta("1: ENTRA", item, [fio], {1: precos.ler_uma(item, fio, [])})[1]["veredito"] == "duvida"
+
+
+@pytest.mark.parametrize(("texto", "so_deste"), [("locação de freezer horizontal de 400 litros", False), ("locação de imóvel para o posto de saúde", True), ("serviço de limpeza das unidades", True)])
+def test_o_aluguel_de_um_aparelho_nao_e_so_deste_contrato(texto, so_deste):
+    dita = "UMA UNIDADE É: um serviço\nO TAMANHO DEPENDE DE: o prazo\nTIPO: só deste contrato\nNOMES: locação"
+    tipo = precos.do_item({"texto": texto, "unidade": "serviço", "quantidade": 6}, "chave", lambda _chave, _corpo: {"content": [{"type": "text", "text": dita}], "usage": {"input_tokens": 1, "output_tokens": 1}, "stop_reason": "end_turn"})
+    assert tipo["so_deste_contrato"] is so_deste

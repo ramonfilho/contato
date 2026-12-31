@@ -116,3 +116,63 @@ def test_antes_da_ia_a_compra_achada_por_outra_palavra_nao_da_preco():
 @pytest.mark.parametrize(("texto", "volume"), [("250 A 300 LITROS", {(250000, 300000)}), ("ENTRE 75 E 85 L", {(75000, 85000)}), ("CX 12-500 ML", {(500, 500)}), ("100 LITROS - 2 TORNEIRAS", {(100000, 100000)})])
 def test_a_faixa_de_medidas_guarda_as_duas_pontas(texto, volume):
     assert busca.faixas(texto)["volume"] == volume
+
+
+def test_a_faixa_que_o_pedido_diz_nao_ganha_a_folga_da_medida_solta():
+    freezer = {"texto": "freezer horizontal de 400 a 439 litros", "unidade": "unidade", "quantidade": 6}
+    assert ler(freezer, "FREEZER HORIZONTAL, MINIMO DE 513 L")["decide"] == "sai"
+    assert ler(freezer, "FREEZER HORIZONTAL 420 LITROS")["decide"] == "entra"
+    alugado = {**freezer, "texto": "locação de freezer horizontal de 400 a 439 litros", "unidade": "serviço"}
+    assert "513 L" in ler(alugado, "LOCAÇÃO DE FREEZER HORIZONTAL, MINIMO DE 513 L", "DIARIAS")["porque"]
+
+
+def test_o_diametro_o_ph_e_o_biodegradavel_contam():
+    ventilador = {"texto": "ventilador de coluna com diâmetro aproximado de 500mm potência 160W", "unidade": "unidade", "quantidade": 20}
+    assert "65 CM" in ler(ventilador, "VENTILADOR DE COLUNA, POTÊNCIA 160 W, DIÂMETRO 65 CM")["porque"]
+    assert ler(ventilador, "VENTILADOR DE COLUNA, POTÊNCIA 160 W, DIÂMETRO DE 40CM")["decide"] != "sai"
+    assert "10,5" in ler(DETERGENTE, "Detergente líquido 500 ml, ph 10,5 a 11,5")["porque"]
+    assert ler(DETERGENTE, "Detergente neutro 500 ml, ph 6,5 a 7,5")["decide"] == "entra"
+    copo = {"texto": "copo descartável biodegradável 200 ml", "unidade": "unidade", "quantidade": 100}
+    assert ler(copo, "COPO DESCARTAVEL 200ML")["falta"] == 'não diz "biodegradável"'
+
+
+def test_o_que_a_compra_diz_de_passagem_nao_a_tira():
+    geladeira = {"texto": "geladeira 1 porta de 250 a 300 litros", "unidade": "unidade", "quantidade": 10}
+    assert ler(geladeira, "GELADEIRA CAPACIDADE 262 LITROS, 1 PORTA, GAVETA 2,5 LITROS")["decide"] == "entra"
+    ventilador = {"texto": "ventilador de coluna 160 W", "unidade": "unidade", "quantidade": 20}
+    assert ler(ventilador, "VENTILADOR, TIPO COLUNA, POTÊNCIA MOTOR 1/5 HP")["decide"] != "sai"
+    copo = {"texto": "copo descartável 200 ml embalagem com 100 unidades", "unidade": "pacote", "quantidade": 100}
+    assert ler(copo, "COPO DESCARTÁVEL 200 ML", "Saco 100,00 UN")["decide"] == "entra"
+
+
+def test_a_ponta_fina_nao_e_a_media():
+    caneta = {"texto": "CANETA ESFEROGRAFICA AZUL ESCRITA MEDIA CORPO HEXAGONAL QUE ASSEGURA O CONFORTO", "unidade": "unidade", "quantidade": 1000}
+    assert ler(caneta, "CANETA ESFEROGRÁFICA, TIPO ESCRITA FINA 0.7, COR TINTA AZUL")["decide"] == "sai"
+    assert ler(caneta, "CANETA ESFEROGRÁFICA AZUL TIPO ESCRITA MÉDIA")["decide"] == "entra"
+
+
+def test_a_palavra_que_nasce_do_nome_do_item_e_outra_coisa():
+    agulha = {"texto": "agulha 40 x 1,2 mm", "unidade": "unidade", "quantidade": 16950}
+    fio = ler(agulha, "Fio De Sutura Agulhado material fio: catgut cromado, tipo agulha: agulha 1/2 círculo")
+    assert fio["decide"] == "duvida" and not fio["comeca"]
+    assert ler(agulha, "AGULHAS DESCARTÁVEIS 40 X 1,2 MM")["decide"] == "entra"
+
+
+@pytest.mark.parametrize(("pedido", "descricao"), [
+    ("tomada 2p t 10a conjunto montado para sobrepor", "TOMADA 2P+T 10A, CONJUNTO MONTADO PARA EMBUTIR"),
+    ("luva de procedimento tamanho pequeno nitrílica", "LUVA DE PROCEDIMENTO NITRILICA TAMANHO GRANDE"),
+    ("luva de procedimento nitrílica", "LUVA DE PROCEDIMENTO DE LÁTEX NATURAL"),
+    ("joelho pvc roscável 90 graus", "JOELHO PVC SOLDAVEL 90 GRAUS")])
+def test_o_lado_contrario_do_que_o_pedido_diz_sai(pedido, descricao):
+    assert ler({"texto": pedido, "unidade": "unidade", "quantidade": 10}, descricao)["decide"] == "sai"
+
+
+def test_o_pacote_de_dez_placas_nao_e_o_de_cinco():
+    placa = {"texto": "placa de eva com gliter pacote com 05 placas", "unidade": "pacote", "quantidade": 7}
+    assert ler(placa, "PLACA DE EVA COM GLITER PCT C/ 10 UN", "PACOTE")["porque"] == "A compra vem com 10, e o pedido é com 5."
+
+
+def test_o_registro_de_outro_diametro_nominal_sai():
+    registro = {"texto": "REGISTRO DE ESFERA PVC COM VOLANTE VS SOLDAVEL DN 25 MM COM CORPO DIVIDIDO", "unidade": "unidade", "quantidade": 150}
+    assert ler(registro, "REGISTRO DE ESFERA, PVC, COM VOLANTE, VS, SOLDAVEL, DN 25 MM, COM CORPO DIVIDIDO")["decide"] == "entra"
+    assert "DN 50 MM" in ler(registro, "REGISTRO DE ESFERA, PVC, COM VOLANTE, VS, SOLDAVEL, DN 50 MM, COM CORPO DIVIDIDO")["porque"]

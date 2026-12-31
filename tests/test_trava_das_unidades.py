@@ -91,3 +91,11 @@ def test_a_porcentagem_e_medida_e_o_contrato_inteiro_contado_aos_milhares_sai_co
     assert contradiz({"texto": "álcool 70%", "unidade": "litro"}, {"descricao": "ALCOOL 92%", "unidade": "LITRO"}, False)
     lavagem = [{"vale": 700000.0 + n, "usa": True, "falta": "", "quantidade": 1} for n in range(4)]
     assert "contrato inteiro" in _incerto(lavagem, 22500)["frase"] and _incerto(lavagem, 2) is None and "22.500" in _incerto(lavagem, 22500)["frase"]
+
+
+@pytest.mark.parametrize("descricao", ["COPO 200 ML, ACONDICIONADO EM CAIXA COM 25 SACOS COM 100 UNIDADES EM CADA", "COPO 200 ML, CX C/25 PCTS DE 100 UNIDADES CADA",
+                                       "COPO 200 ML, EMBALAGEM CONTENDO 100 UNIDADES. CAIXA COM 2.500 UNID. (25X100)"])
+def test_a_caixa_de_pacotes_nao_vale_um_pacote(descricao):
+    item = {"texto": "copo descartável 200 ml embalagem com 100 unidades", "unidade": "pacote", "quantidade": 100}
+    conta = trava.encaixar(item, {"descricao": descricao, "unidade": "CAIXA", "quantidade": 10}, pelos_textos=True)
+    assert conta["nao"] or conta["cabem"] == 25

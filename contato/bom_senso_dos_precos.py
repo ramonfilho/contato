@@ -33,6 +33,7 @@ POUCAS_DE_SERVICO = 12      # no serviço contado, também a de 2 a 12, que são
                             # No item de mil ou mais, a dúvida vai até a compra de 99 (a lavanderia de 22.500 serviços achou contratos de 24 meses, a R$ 596.660 cada um)
 METROS_DO_ROLO = 20         # a compra que diz "rolo com 100 metros", quando o item é de CONTADO unidades ou mais e não diz rolo nem metro: a unidade dele pode ser o metro
 CUSTA_O_METRO = 0.5         # abaixo disto ninguém compra por metro, e a unidade é o rolo (a fita adesiva, o barbante, o fio dental)
+CAIXA_PEQUENA = 6           # a embalagem de menos que isto não faz a pergunta: o par de pilhas custa duas vezes a pilha, e entre duas marcas a diferença é a mesma
 METRO_APARECE = 0.25        # as compras servem às duas medidas quando as de uma são ao menos esta parte das da outra
 SEPARADAS = 0.5             # e quando o preço do meio de um grupo é o do outro vezes ao menos esta parte do que vem na caixa: na de 12, 6 vezes
 POR_METRO, POR_UNIDADE = "por metro", "por unidade"
@@ -196,13 +197,16 @@ def _caixa(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]]) -> Duas
         return None
     grande = max(dict.fromkeys(nomes), key=nomes.count)
     iguais = [l for l in caixas if _nome_da_caixa(l) == grande]
+    if iguais[0]["cabem"] < CAIXA_PEQUENA:
+        return None
     return Duas(POR_UNIDADE, grande, statistics.median(l["preco"] for l in iguais), float(iguais[0]["cabem"]), grande)
 
 
 def _servem_as_duas(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]], duas: Duas) -> Duas | None:
     """As mesmas duas medidas, com a sugerida, quando as compras por unidade não dizem qual das duas é a do item, ou None quando dizem. Contam as que o modelo aceitou e as que são a mesma coisa pelo texto.
     As compras servem às duas quando a menor parte é ao menos METRO_APARECE da maior e os dois grupos estão mesmo separados: o pano de chão de R$ 2 a R$ 15 é um grupo só, com o preço espalhado."""
-    precos = {l["id"]: v for l, v in _de_uma_leitura(item, linhas)}
+    # a compra por caixa que não diz quantas vêm não conta como "por unidade": o preço dela é o da caixa, e não diz nada da unidade do item
+    precos = {l["id"]: v for l, v in _de_uma_leitura(item, linhas) if trava.nome(l["unidade"]) not in trava.JUNTA_VARIAS or l.get("cabem")}
     precos |= {l["id"]: l["preco"] for l in linhas if l["veredito"] == "mesmo" and not l.get("cabem") and l["preco"] > 0 and trava.nome(l["unidade"]) in trava.SEM_MEDIDA and not _do_contrato(item, l)}
     da_grande, da_pequena = ([v for v in precos.values() if duas.de(v) == nome] for nome in (duas.grande, POR_UNIDADE))
     poucas, muitas = sorted((len(da_grande), len(da_pequena)))

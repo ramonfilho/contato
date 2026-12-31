@@ -42,11 +42,11 @@ _GUARDA = (r"(?:pct|pcte|pacotes?|pac|embalage(?:m|ns)|embalad[oa]s?|emb|latas?|
            r"peso liquido|contendo|acondicionad[oa]s?)")
 _NA_EMBALAGEM = re.compile(rf"\b{_GUARDA}\b[^\d.;|]{{0,30}}(?=\d)")
 _AVULSAS = (r"(?:un|und|unid|unids|unidades?|pecas?|pcs|ro|rl|rolos?|comprimidos?|capsulas?|tiras|copos?|garrafas?|garrafinhas|frascos?|latas?|canetas?|lapis|agulhas?|seringas?|luvas?|mascaras?|envelopes|barras?|pilhas?|"
-            r"lampadas?|fraldas?|sabonetes?|ampolas?)")
+            r"lampadas?|fraldas?|sabonetes?|ampolas?|placas?|saches?|refis|bastoes|pares)")
 _QUANTOS = r"(\d{1,3}(?:\.\d{3})+|\d+)"
-_VARIAS = re.compile(rf"\b(?:pct|pcte|pacotes?|embalage(?:m|ns)|emb|fardos?|fd|caixas?|cx|cartelas?|blocos?|kits?)\b\W{{0,3}}(?:(?:com|contendo|de|c)\b\W{{0,3}})?{_QUANTOS}(?:,0+)?\s*(?:{_AVULSAS}\b|unidades|(?=\W*$|\s*[|)]|[.;-]\s))"
+_VARIAS = re.compile(rf"\b(?:pct|pcte|pacotes?|embalage(?:m|ns)|emb|fardos?|fd|caixas?|cx|cartelas?|blocos?|kits?|sacos?(?=\W{{0,3}}(?:com |contendo |de )?[\d.]+(?:,0+)?\s*un))\b\W{{0,3}}(?:(?:com|contendo|de|c)\b\W{{0,3}})?{_QUANTOS}(?:,0+)?\s*(?:{_AVULSAS}\b|unidades|(?=\W*$|\s*[|)]|[.;-]\s))"
                      rf"|\b(?:com|contendo|c/?)\s*{_QUANTOS}\s*(?:{_AVULSAS}\b|unidades)")
-_DENTRO_DE_OUTRA = re.compile(rf"\b0*(\d{{1,3}})\s*(?:pacotes|embalagens|caixas|cartelas)\s*(?:com|de|c/?|contendo)\s*0*(\d{{1,3}})\s*{_AVULSAS}\b")
+_DENTRO_DE_OUTRA = re.compile(rf"\b0*(\d{{1,3}})\s*(?:pacotes|pcts?|embalagens|caixas|cartelas|sacos|mangas|tubos|unidades)\s*(?:com|de|c/?|contendo)\s*0*(\d{{1,3}})\s*{_AVULSAS}\b")
 _NO_TOTAL = re.compile(rf"\btotalizando\W{{1,3}}{_QUANTOS}\s*{_AVULSAS}\b")
 POR_EXTENSO = {"volume": (("litro", 1000), ("mililitro", 1)), "peso": (("quilo", 1000), ("grama", 1)), "tamanho": (("metro", 1000), ("centímetro", 10), ("milímetro", 1)), "folha": (("folha", 1),)}
 _CONTAGEM = re.compile(r"\b(?:c/?|com|contendo|de)\s*(\d+)\b(?!\s*(?:mg|ml|cm|mm|kg|g|l|m|w|v|x)\b)|\b(\d+)\s*(?:un|und|unid|unidades|pecas|pcs|comprimidos|tiras|cores|pares)\b")
@@ -226,6 +226,10 @@ def encaixar(item: Mapping[str, Any], compra: Mapping[str, Any], ditos: tuple[fl
     minhas, dela = quantas_vem(item), quantas_vem(compra)
     if pelos_textos and not dela and da_compra in JUNTA_VARIAS and (chama := re.search(r"[a-z]{4,}", busca.sem_acento(item["texto"]))):       # "CAIXA COM 2 CADEIRAS", num pedido de cadeira
         dela = {int(n) for n in re.findall(rf"\b(?:com|contendo|c/?)\s*(\d{{1,4}})\s*{chama[0][:-1]}\w*", busca.sem_acento(compra["descricao"]))}
+    if len(dela) > 1 and da_compra in JUNTA_VARIAS:       # "EMBALAGEM CONTENDO 100 UNIDADES. CAIXA COM 2.500": o que se compra é a caixa
+        chamam = "|".join(map(re.escape, busca.SIGLAS.get(da_compra, da_compra).split()))
+        propria = re.findall(rf"\b(?:{chamam})\b\W{{0,3}}(?:(?:com|contendo|de|c)\b\W{{0,3}})?{_QUANTOS}", busca.sem_acento(compra["descricao"]))
+        dela = dela.intersection(int(n.replace(".", "")) for n in propria) or dela
     if not minhas.isdisjoint(dela) and (item.get("quantidade") or 0) < busca.MIL:       # os dois textos dizem o fardo de 64, e a unidade do pedido é ele
         return _conta(1, "")
     if traz := _traz_do_item(item, compra):

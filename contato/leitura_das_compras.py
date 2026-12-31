@@ -25,6 +25,8 @@ ENTRA, SAI, DUVIDA = "entra", "sai", "duvida"
 MESMO, OUTRA_UNIDADE, OUTRO, SEM_CONTA = "mesmo", "outra_unidade", "outro", "duvida"      # a última é o mesmo item sem uma conta segura do preço (bom_senso_dos_precos.DUVIDA)
 # a medida que não faz de uma compra outro produto, a que muda só porque a embalagem é outra, e a folga entre duas medidas que valem como a mesma
 NAO_DECIDEM, EMBALAM, FOLGA_DA_MEDIDA = frozenset(("tamanho", "volt", "v")), frozenset(("volume", "peso", "folha")), 0.15
+FOLGA_DA_FAIXA = 0.05       # o pedido que já diz "400 a 439 litros" disse até onde aceita, e o de 513 litros é outro
+FOLGA_DO_APROXIMADO = 0.2
 NOME_DA_MEDIDA = {"calibre": "número {}", "papel": "papel A{}", "lugar": "{} lugares", "potencia": "{} W", "canai": "{} canais", "por cento": "{}%", "via": "{} vias", "folha": "{} folhas", "boca": "{} bocas", "torneira": "{} torneiras",
                   "porta": "{} portas", "gaveta": "{} gavetas", "btu": "{} BTUs", "tela": "{} polegadas", "furo": "{} furos"}
 O_QUE_MEDE = {"por cento": "a porcentagem", "canai": "quantos canais", "potencia": "a potência", "btu": "a potência", "volume": "a capacidade", "peso": "o peso", "tela": "o tamanho da tela", "lugar": "quantos lugares", "folha": "quantas folhas",
@@ -35,9 +37,9 @@ DO_NOME = 4                 # quantas palavras do começo de um texto longo dize
 NO_COMECO = 5               # quantas palavras do começo da compra dizem o que ela é
 TEXTO_CURTO = 8             # até aqui, todas as palavras do pedido contam
 TRECHO = 60                 # letras do trecho da compra que o motivo mostra
-_LIGA = frozenset(re.findall(r"\w+", "de da do das dos em no na nos nas com sem para por ao aos as os um uma uns umas que ou se e a o pelo pela cada ser sera deve devera nao mais ate entre tipo c p s"))
+LIGAM = frozenset(re.findall(r"\w+", "de da do das dos em no na nos nas com sem para por ao aos as os um uma uns umas que ou se e a o pelo pela cada ser sera deve devera nao mais ate entre tipo c p s"))
 # o que aparece em qualquer descrição e não faz da compra outra coisa: o rótulo do catálogo, o aspecto, a embalagem e a papelada
-_COMUNS = frozenset(re.findall(r"[a-z]+", """material materiais comprimento largura altura profundidade diametro espessura cor cores tipo quantidade caracteristica caracteristicas adicional adicionais aspecto fisico composicao
+COMUNS = frozenset(re.findall(r"[a-z]+", """material materiais comprimento largura altura profundidade diametro espessura cor cores tipo quantidade caracteristica caracteristicas adicional adicionais aspecto fisico composicao
  degradabilidade aplicacao capacidade tamanho tamanhos medida medidas medindo dimensao dimensoes dimensional aproximado aproximada aproximadas aproximadamente minimo minima maximo maxima modelo modelos marca marcas referencia
  validade prazo fabricacao fabricante data registro anvisa inmetro ministerio saude norma normas abnt certificado certificacao selo qualidade boa alta primeira linha produto produtos item itens
  embalagem embalagens embalado embalada acondicionado acondicionada acondicionamento frasco frascos garrafa garrafas pacote pacotes caixa caixas unidade unidades und unid uni pct pcte cx fardo fardos rolo rolos galao galoes bombona balde
@@ -54,19 +56,25 @@ _COMUNS = frozenset(re.findall(r"[a-z]+", """material materiais comprimento larg
  dois duas tres quatro cinco seis sete oito nove dez doze quinze vinte cem cento quinhentas quinhentos mil
  azul azuis preta preto pretas pretos vermelha vermelho verde verdes amarela amarelo rosa cinza marrom bege colorido colorida
  eletrica eletrico hidratado hidratada teor inpm gl alcoolico alcoolica apresentacao concentracao contratacao empresa especializada prestacao servico servicos destinado destinada destinados destinadas
- branco branca incolor transparente translucido translucida descartavel descartaveis esteril estereis"""))
+ branco branca incolor transparente translucido translucida descartavel descartaveis esteril estereis corpo injetado reforcado reforcada"""))
 # palavras que se excluem: a compra que diz uma, sem dizer a do pedido, é de outra coisa
 _SE_EXCLUEM = tuple(tuple(frozenset(lado.split()) for lado in grupo.split("|")) for grupo in (
     "azul azuis|preta preto pretas pretos|vermelha vermelho vermelhas vermelhos|verde verdes|amarela amarelo amarelas amarelos|rosa|roxa roxo|laranja|marrom|cinza|branca branco brancas brancos",
     "adulto adultos|infantil infantis pediatrico pediatrica neonatal", "laser|jato|matricial|termica termico termosensivel", "monocromatica monocromatico|colorida colorido policromatica",
     "e27|e14|e40|g13|gu10|g5|g9|gu53", "integral|desnatado|semidesnatado", "cristal|refinado|mascavo|demerara|confeiteiro", "gel|liquido liquida|barra", "simples|dupla duplo duplas|tripla triplo",
-    "secretaria|presidente|diretor diretora|longarina", "esferografica|hidrografica hidrocor|marcatexto", "industrial|domestico domestica residencial", "coluna|parede|teto|mesa", "aluminio|madeira|ferro"))
+    "secretaria|presidente|diretor diretora|longarina", "esferografica|hidrografica hidrocor|marcatexto", "industrial|domestico domestica residencial", "coluna|parede|teto|mesa", "fina fino|media medio|grossa grosso", "pequeno pequena pequenos pequenas|medio media medios medias|grande grandes",
+    "embutir|sobrepor", "latex|nitrilica nitrilico nitrile nitrila|vinil vinilica|raspa vaqueta", "roscavel roscaveis|soldavel soldaveis", "masculino masculina|feminino feminina", "aluminio|madeira|ferro"))
 # a palavra que, no começo da compra, diz que ela é de outra classe de coisa, quando o pedido não a diz. "Multifuncional" só separa a impressora, porque o papel multifuncional é o comum
 _OUTRA_CLASSE = re.compile(r"(?:kit|acupuntura|gengiva\w+|odontologic\w+|veterinari\w+|automotiv\w+|seminov\w+|recondicionad\w+|remanufaturad\w+|outsourcing)$")
 _SERVICO_NELA = re.compile(r"^(?:(?:prestacao|contratacao|execucao)\b[^,.;]{0,40}?\b)?(?:servicos? (?:de |tecnicos? )?)*(manutenc\w+|instalac\w+|desinstalac\w+|consert\w+|reparo\w*|reform\w+|recarga\w*|higienizac\w+|assistencia tecnica|montage\w+|calibrac\w+)\b")
 _FAZ_NELA = re.compile(r"\bservicos? (?:tecnicos? )?(?:de |com )?(?:manutenc\w+|consert\w+|reparos?|recarga\w*)(?: preventiv\w+| corretiv\w+)?")
 _DE_LADO_A_LADO = re.compile(r"\b(comprimento|largura|altura)\W{0,3}(\d+(?:[.,]\d+)?)\s*(mm|cm|m)?\b")
+_VERDE = re.compile(r"\bbiodegrad")
 _EM_MM = {"mm": 1, "cm": 10, "m": 1000, "mts": 1000, "mt": 1000, "metros": 1000, "metro": 1000}
+_DIAMETRO = re.compile(r"\bdiametro\W{1,3}(?:(?:aproximad\w+|aprox|minimo|interno|externo|nominal|de|da|do)\W{1,3}){0,3}(\d+(?:[.,]\d+)?)\s*(mm|cm)\b")
+_DN = re.compile(r"\bdn\W{0,3}(\d{2,3})\b(?:\s*(mm)\b)?")      # o diâmetro nominal do cano e do registro: "DN 25 MM"
+_PH = re.compile(r"\bph\W{0,3}(?:entre |de )?(\d{1,2}(?:[.,]\d+)?)(?:\s*(?:a|e|ate|-)\s*(\d{1,2}(?:[.,]\d+)?))?")
+PH_NEUTRO = (5.5, 8.5)
 # daqui em diante o pedido fala da marca, que a compra não precisa ter, ou do detalhe
 _MARCA = re.compile(r"\b(?:marcas?|referencia|fazer|possuir|possui|constituid[oa]|confeccionad[oa]|fabricad[oa]|compost[oa]|acondicionad[oa]|contendo|obtid[oa]|produto|caracteristicas?|especificac\w+|descricao|que|dever\w+|deve|"
                     r"aplicacao|equivalencia)\b")
@@ -85,7 +93,7 @@ _PERIODOS = {"diária": r"\bdiarias?\b|\bpor dia\b", "mês": r"\bmensa(?:l|is)\b
 def _palavras(texto: str) -> tuple[tuple[str, int, int], ...]:
     """As palavras que dizem algo, em ordem, com o lugar delas no texto direito. Número e medida não são palavras, e a base da lâmpada ("E27") é."""
     sem_medida = busca.apaga_as_medidas(busca.sem_acento(texto))
-    return tuple((m[0], m.start(), m.end()) for m in re.finditer(r"\b[a-z]{1,2}\d{1,2}\b|[a-z]+", sem_medida) if m[0] not in _LIGA and (len(m[0]) > 2 or m[0] in ("po", "aa") or m[0][-1].isdigit()))
+    return tuple((m[0], m.start(), m.end()) for m in re.finditer(r"\b[a-z]{1,2}\d{1,2}\b|[a-z]+", sem_medida) if m[0] not in LIGAM and (len(m[0]) > 2 or m[0] in ("po", "aa") or m[0][-1].isdigit()))
 
 
 def _raiz(palavra: str) -> str:
@@ -102,6 +110,12 @@ def _mesma(a: str, b: str) -> bool:
     """A mesma palavra, com gênero, número ou abreviação diferente: "descartáveis" e "desc" valem "descartável"."""
     x, y = _raiz(a), _raiz(b)
     return x == y or (min(len(x), len(y)) >= 4 and (x.startswith(y) or y.startswith(x)))
+
+
+def _e_o_nome(palavra: str, nome: str) -> bool:
+    """A palavra da compra é o nome do item, inteiro ou abreviado. A palavra que nasce dele é outra coisa: o fio "agulhado" não é agulha, e o doce em "tabletes" não é tablet."""
+    x, y = _raiz(palavra), _raiz(nome)
+    return x == y or (len(x) >= 4 and y.startswith(x))
 
 
 def _trecho(texto: str, comeco: int, fim: int) -> str:
@@ -121,8 +135,14 @@ def _do_pedido(texto: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
     detalhe = _MARCA.search(busca.sem_acento(certo), 3)
     todas, dizem = (tuple(dict.fromkeys(p for p, _, _ in _palavras(t) if p not in _POR_EXTENSO)) for t in (certo, certo[:detalhe.start()] if detalhe else certo))
     # a cor e a base que o pedido diz contam no nome dele, e nas compras elas são detalhe
-    uteis = tuple(p for p in dizem[:TEXTO_CURTO] if p not in _COMUNS or any(p in lado for grupo in _SE_EXCLUEM for lado in grupo)) or todas[:1]
+    uteis = tuple(p for p in dizem[:TEXTO_CURTO] if p not in COMUNS or any(p in lado for grupo in _SE_EXCLUEM for lado in grupo)) or todas[:1]
     return (uteis if len(todas) <= TEXTO_CURTO else uteis[:DO_NOME]), todas
+
+
+def _ate_o_detalhe(texto: str) -> str:
+    limpo = busca.sem_acento(busca.direito(texto))
+    detalhe = _MARCA.search(limpo, 3)
+    return limpo[:detalhe.start()] if detalhe else limpo
 
 
 @functools.lru_cache(maxsize=512)
@@ -133,7 +153,7 @@ def _soltos(texto: str) -> frozenset[str]:
     fim = next((c for p, _, c in _palavras(certo) if len(palavras) > TEXTO_CURTO and p == palavras[TEXTO_CURTO - 1]), len(certo))
     exige = re.search(r"\b(?:dever\w+|marcas?|que)\b", busca.sem_acento(certo[:fim]))
     limpo = busca.em_algarismos(busca.sem_acento(busca.sem_numero_do_edital(certo[:exige.start()] if exige else certo[:fim])))
-    return _digitos(_LADOS.sub(" ", busca.apaga_as_medidas(re.sub(r"\d+\s*(?:meses|dias|anos|hz)\b", " ", limpo))))
+    return _digitos(_LADOS.sub(" ", busca.apaga_as_medidas(re.sub(r"\d+\s*(?:meses|dias|anos|hz)\b|\b100\s+(?=(?:biodeg|algod|celul|poli|natur|virge)[a-z]+)", " ", limpo))))
 
 
 def _digitos(texto: str) -> frozenset[str]:
@@ -145,8 +165,14 @@ def _nome_do(item: Mapping[str, Any]) -> tuple[str, ...]:
     return _do_pedido(item.get("escrito") or item["texto"])[0] or _do_pedido(item["texto"])[0]
 
 
+def _como_o_pedido(item: Mapping[str, Any], palavra: str) -> str:
+    """A palavra do jeito que o pedido a escreve, com o acento, porque a pessoa lê o motivo."""
+    certo = busca.direito(item["texto"])
+    return next((certo[c:f].lower() if len(palavra) > 3 or palavra.isalpha() else certo[c:f] for p, c, f in _palavras(certo) if p == palavra), palavra)
+
+
 def _primeira(texto: str) -> str:
-    return next((p for p, _, _ in _palavras(busca.direito(texto)) if p not in _COMUNS), "")
+    return next((p for p, _, _ in _palavras(busca.direito(texto)) if p not in COMUNS), "")
 
 
 def _dita(grupo: str, medida: tuple[float, float]) -> str:
@@ -187,16 +213,42 @@ def _do_aluguel(item: Mapping[str, Any], compra: Mapping[str, Any]) -> dict[str,
     return {"cabem": None, "por": None, "nao": False, "porque": ""} if meu == dela else trava.sem_conta(f"a compra é por {dela}, e o pedido é por {meu}")
 
 
+def _folga(minhas: frozenset[tuple[float, float]]) -> float:
+    return FOLGA_DA_FAIXA if minhas and all(de < ate for de, ate in minhas) else FOLGA_DA_MEDIDA
+
+
+def _outro_diametro(pedido: str, descricao: str) -> str:
+    """O ventilador de 65 cm, num pedido do de 500 mm. O diâmetro só se compara quando os dois textos dizem a palavra e a unidade."""
+    meu, dela = (_DN.search(busca.sem_acento(t)) or _DIAMETRO.search(busca.sem_acento(t)) for t in (pedido, descricao))
+    if not meu or not dela:
+        return ""
+    um, outro = (float(m[1].replace(",", ".")) * _EM_MM[m[2] or "mm"] for m in (meu, dela))
+    folga = FOLGA_DO_APROXIMADO if "aprox" in meu[0] or "aprox" in dela[0] else FOLGA_DA_MEDIDA
+    return "" if abs(um - outro) <= folga * max(um, outro) + 1e-6 else f'a compra diz "{_trecho(descricao, dela.start(), dela.end())}", e o pedido é de {meu[1]} {meu[2] or "mm"}'
+
+
+def _outro_ph(pedido: str, descricao: str) -> str:
+    """O detergente alcalino, num pedido do neutro: o texto da compra diz o pH."""
+    dela = _PH.search(busca.sem_acento(descricao))
+    if not dela or not re.search(r"\bneutr[oa]s?\b", busca.sem_acento(pedido)):
+        return ""
+    menor, maior = (float((n or dela[1]).replace(",", ".")) for n in dela.groups())
+    return f'a compra diz "{_trecho(descricao, dela.start(), dela.end())}", e o pedido diz "neutro"' if menor > PH_NEUTRO[1] or maior < PH_NEUTRO[0] else ""
+
+
 def contradiz(item: Mapping[str, Any], compra: Mapping[str, Any], outro_tamanho: bool) -> str:
     """A medida que os dois textos dizem e não combina, o aluguel no lugar da compra e a compra no lugar do aluguel. Com `outro_tamanho`, o peso e o volume são da embalagem, e quem faz a conta é a trava."""
     minhas, dela = busca.faixas(item["texto"]), busca.faixas(compra["descricao"])
     for grupo in minhas:
-        if grupo in dela and grupo not in NAO_DECIDEM and not (outro_tamanho and grupo in EMBALAM) and not busca.combinam(minhas[grupo], dela[grupo], FOLGA_DA_MEDIDA):
+        if grupo in dela and grupo not in NAO_DECIDEM and not (outro_tamanho and grupo in EMBALAM) and not busca.combinam(minhas[grupo], dela[grupo], _folga(minhas[grupo])):
             escrito = next((t for t in busca.medidas_escritas(compra["descricao"]) if grupo in busca.faixas(t)), "") or " e ".join(_dita(grupo, m) for m in sorted(dela[grupo])[:2])
             return f'a compra diz "{escrito}", e o pedido é de {" e ".join(_dita(grupo, m) for m in sorted(minhas[grupo])[:2])}'
-    for grupo in ("volume", "peso"):       # o frasco de 500 ml e o galão de 5 litros são compras diferentes. Quando uma das unidades já é o litro ou o quilo, quem faz a conta é a trava
+    for grupo in ("volume", "peso"):       # o frasco de 500 ml e o galão de 5 litros são compras diferentes. Quando uma das unidades já é o litro ou o quilo, quem faz a conta é a trava, e a diária do aluguel não é uma delas
         meus, seus = trava.tamanhos(item, grupo), trava.tamanhos(compra, grupo)
-        if outro_tamanho and meus and seus and not any(trava.medida_de(r["unidade"])[0] for r in (item, compra)) and not busca.combinam(frozenset(meus), frozenset(seus), FOLGA_DA_MEDIDA):
+        # a geladeira de 262 litros com uma gaveta de 2,5 litros: contada por unidade, basta uma das medidas dela caber no pedido
+        if all(trava.nome(r["unidade"]) in trava.SEM_MEDIDA for r in (item, compra)) and busca.combinam(minhas.get(grupo, frozenset()), dela.get(grupo, frozenset()), _folga(frozenset(meus))):
+            continue
+        if outro_tamanho and meus and seus and (aluga(item) or not any(trava.medida_de(r["unidade"])[0] for r in (item, compra))) and not busca.combinam(frozenset(meus), frozenset(seus), _folga(frozenset(meus))):
             escrito = next((t for t in busca.medidas_escritas(trava.escrito(compra)) if seus[0] in busca.faixas(t).get(grupo, ())), "") or _dita(grupo, seus[0])
             return f'a compra diz "{escrito}", e o pedido é de {_dita(grupo, meus[0])}'
     if aluga(compra) == aluga(item):
@@ -296,7 +348,7 @@ def _do_rotulo(item: Mapping[str, Any], limpo: str, descricao: str) -> str:
     """O número do catálogo sem a unidade ("capacidade: 480"), quando nenhuma unidade faz dele a medida do pedido, e o "duplex", que tem duas portas."""
     minhas = busca.faixas(item["texto"])
     for grupo, rotulo in (("volume", r"capacidade(?: total| liquida| minima| aproximada)?"), ("potencia", r"potencia(?: motor| nominal| minima)?")):
-        m = re.search(rf"\b{rotulo}\W{{1,3}}(\d+(?:[.,]\d+)?)(?:\s*a\s*(\d+(?:[.,]\d+)?))?(?!\s*(?:{busca.SIGLA_DA_MEDIDA})\b)(?![\d.,]*\d)", limpo)
+        m = re.search(rf"\b{rotulo}\W{{1,3}}(\d+(?:[.,]\d+)?)(?:\s*a\s*(\d+(?:[.,]\d+)?))?(?!\s*(?:{busca.SIGLA_DA_MEDIDA})\b)(?![\d.,]*\d)(?!\s*/)", limpo)
         if grupo in minhas and m and grupo not in busca.faixas(descricao):
             de, ate = (float((n or m[1]).replace(",", ".")) for n in m.groups())
             if not any(busca.combinam(minhas[grupo], frozenset(((de * vezes, ate * vezes),)), FOLGA_DA_MEDIDA) for vezes in (1, 1000)):
@@ -311,7 +363,7 @@ def _outra_coisa(item: Mapping[str, Any], compra: Mapping[str, Any], nomes: Sequ
     descricao, nome = busca.direito(compra["descricao"]), _nome_do(item)
     dela, limpo = _palavras(descricao), busca.sem_acento(descricao)
     chamam = [n for n in (*nome[:1], *map(_primeira, nomes)) if n]
-    achada = next((c for p, c, _ in dela if any(_mesma(p, n) for n in chamam)), None)
+    achada = next((c for p, c, _ in dela if any(_e_o_nome(p, n) for n in chamam)), None)
     if nomes and chamam and achada is None:
         return f'a compra é de outra coisa: "{comeco_da_compra(compra)}"'
     if porque := contradiz(item, compra, True):
@@ -323,13 +375,14 @@ def _outra_coisa(item: Mapping[str, Any], compra: Mapping[str, Any], nomes: Sequ
         return f'a compra é do serviço: "{_trecho(descricao, feito.start(), feito.end())}"'
     if sem := _sem_o_que_pede(item["texto"], nome, descricao):
         return f'a compra diz "{sem}"'
-    if outro := _exclui(nome, dela):
+    no_comeco_dele = tuple(p for p, _, _ in _palavras(_ate_o_detalhe(item.get("escrito") or item["texto"])))[:TEXTO_CURTO]
+    if outro := _exclui(tuple(dict.fromkeys((*nome, *no_comeco_dele))), dela):
         return f'a compra diz "{_trecho(descricao, outro[1], outro[2])}", e o pedido diz "{outro[0]}"'
-    uteis = [d for d in dela if d[0] not in _COMUNS]
+    uteis = [d for d in dela if d[0] not in COMUNS]
     for n, (p, comeco, fim) in enumerate(uteis):
         if ((n < NO_COMECO and _OUTRA_CLASSE.match(p)) or (p == "multifuncional" and nome[0].startswith("impressora"))) and p[:6] not in busca.sem_acento(item["texto"]):
             return f'a compra diz "{_trecho(descricao, comeco, fim)}", e o pedido não'
-    if porque := _outro_lado(item["texto"], descricao) or _do_rotulo(item, limpo, descricao):
+    if porque := _outro_lado(item["texto"], descricao) or _outro_diametro(item["texto"], descricao) or _outro_ph(" ".join(nome), descricao) or _do_rotulo(item, limpo, descricao):
         return porque
     if achada and uteis and uteis[0][1] < achada and re.search(r"\b(?:para|p/)\s*(?:o |a |os |as |uso em )?$", limpo[:achada]):
         return f'a compra é da peça ou do acessório: "{comeco_da_compra(compra)}"'
@@ -347,7 +400,7 @@ def ler(item: Mapping[str, Any], compra: Mapping[str, Any], nomes: Sequence[str]
         return _resposta(DUVIDA if sobra else SAI, compra, frase(conta["porque"]), SEM_CONTA)
     nome, todas, dela = _nome_do(item), _do_pedido(item["texto"])[1], _palavras(descricao)
     conhecidas, chamam = (*todas, *(p for x in nomes for p, _, _ in _palavras(busca.direito(x)))), [n for n in (*nome[:1], *map(_primeira, nomes)) if n]
-    uteis = [p for p, _, _ in dela if p not in _COMUNS]
+    uteis = [p for p, _, _ in dela if p not in COMUNS]
     estranhas = list(dict.fromkeys(p for p in uteis if not any(_mesma(p, c) for c in conhecidas)))
     faltam = [p for p in nome[1:] if not any(_mesma(p, d) for d, _, _ in dela)]
     meus_lados, seus_lados = _lados(busca.direito(item["texto"])), _lados(descricao)
@@ -356,13 +409,16 @@ def ler(item: Mapping[str, Any], compra: Mapping[str, Any], nomes: Sequence[str]
         falta = "não diz a largura" if um_so[1] == "comprimento" else "não diz o comprimento"
     if trava.quantas_vem(item) - {1} and not trava.quantas_vem(compra):
         falta = falta or FALTA_QUANTAS_VEM
-    falta = falta or (f'não diz "{faltam[0]}"' if faltam else "")
+    falta = falta or (f'não diz "{_como_o_pedido(item, faltam[0])}"' if faltam else "")
+    if _VERDE.search(_ate_o_detalhe(item.get("escrito") or item["texto"])) and not _VERDE.search(busca.sem_acento(descricao)):
+        falta = falta or 'não diz "biodegradável"'
     no_comeco = [p for p in estranhas if p in uteis[:NO_COMECO]]
-    soltos = _soltos(item["texto"]) - _digitos(busca.sem_acento(descricao))
+    soltos = _soltos(item["texto"]) - _digitos(busca.sem_acento(f"{descricao} {compra['unidade'] or ''}"))
     if soltos:
         falta = falta or f"não diz {min(soltos, key=len)}"
-    claro = not soltos and uteis and any(_mesma(uteis[0], n) for n in chamam) and not (no_comeco if not falta else estranhas)
-    return _resposta(ENTRA if claro else DUVIDA, compra, conta["porque"], OUTRA_UNIDADE if conta["cabem"] else MESMO, conta["cabem"], conta["por"], falta, ", ".join(estranhas[:4]))
+    comeca = bool(uteis) and any(_e_o_nome(uteis[0], n) for n in chamam)
+    claro = not soltos and comeca and not (no_comeco if not falta else estranhas)
+    return {"comeca": any(_e_o_nome(p, n) for p in uteis[:DO_NOME] for n in chamam)} | _resposta(ENTRA if claro else DUVIDA, compra, conta["porque"], OUTRA_UNIDADE if conta["cabem"] else MESMO, conta["cabem"], conta["por"], falta, ", ".join(estranhas[:4]))
 
 
 FALTA_QUANTAS_VEM = "não diz quantas unidades vêm na embalagem"
@@ -372,8 +428,8 @@ def pode_servir(item: Mapping[str, Any], compra: Mapping[str, Any]) -> bool:
     """Para o preço que aparece antes da IA, sem os outros nomes do item: a compra que o programa não tira, que diz o nome do item nas duas primeiras palavras e que não esconde quantas vêm nela.
     O doce em "tablete" é achado pela mesma palavra do tablet, e o preço dele não diz nada."""
     lida = ler(item, compra)
-    comeco = [p for p, _, _ in _palavras(busca.direito(compra["descricao"])) if p not in _COMUNS][:2]
-    return lida["decide"] != SAI and lida["falta"] != FALTA_QUANTAS_VEM and any(_mesma(p, _nome_do(item)[0]) for p in comeco)
+    comeco = [p for p, _, _ in _palavras(busca.direito(compra["descricao"])) if p not in COMUNS][:2]
+    return lida["decide"] != SAI and lida["falta"] != FALTA_QUANTAS_VEM and any(_e_o_nome(p, _nome_do(item)[0]) for p in comeco)
 
 
 def o_que_leu(compra: Mapping[str, Any]) -> str:

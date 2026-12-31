@@ -131,8 +131,17 @@ SISTEMA_DOS_TIPOS = (
     "O PEDIDO NÃO DIZ: o que falta, em até 12 palavras, sem ponto. Exemplo: se o certificado é de pessoa, de empresa ou de site\n"
     "TIPO A: o nome do tipo mais simples, em até 6 palavras, com a medida dele\nTIPO B: o do seguinte. São de 2 a 4 tipos, que uma pessoa sem conhecimento técnico sabe escolher\n"
     "Depois, uma linha por compra da lista, só com o número e a letra do tipo dela, ou o número e nada quando o texto dela não diz: 1: A")
+# as palavras com que o modelo repete o "não diz", e as que dão nome a uma medida que o programa lê: a compra que diz 460 litros não "deixa de dizer a capacidade"
+_DIZ_O_USO = re.compile(r"\b(?:de|da|do|para|p|uso|aplicac\w*)\b")
+_SO_FALTA = re.compile(r"\b(?:ausencia|mesma coisa|sem diferenca|ignorar|ver (?:abaixo|nota)|nao (?:cita|inform\w+|diz|const\w+|mencion\w+|especific\w+)|sem (?:inform\w+|medidas?|especific\w+))\b")
+_ALUGUEL_DO_CONTRATO = re.compile(r"\b(?:imove\w*|predi\w+|salas?|salao|saloes|espacos?|terrenos?|galpa\w+|casas?|lojas?|andar\w*|estacionamento|eventos?|shows?|festas?|palcos?|estruturas?|decorac\w+|softwares?|sistemas?|mao de obra|postos?)\b")
+_VAZIAS = re.compile(r"\b(?:n[ãa]o (?:est[áa] )?(?:const\w+|inform\w+|confirm\w+|especific\w+|diz|mencion\w+|cit\w+)(?: como)?|faltam?|falta de|aus[êe]n\w+(?: de)?)\b", re.IGNORECASE)
+_O_QUE_ELE_MEDE = (("volume", r"\bcapacidade|\bvolume"), ("peso", r"\bpeso\b"), ("tamanho", r"\bdimens|\btamanho|\blargura|\baltura|\bdiametro"), ("potencia", r"\bpotencia"))
 _LINHA = re.compile(r"^\W*(\d+)\s*[:.)-]\W*(ENTRA|FALTA|SAI|TAMANHO)\b[\s:|*]*([^|]*)(?:\|\s*(.*?))?\W*$", re.IGNORECASE)
-_SO_DETALHE = re.compile(r"\b(?:material|composic\w+|formula\w*|cobranca|preco|periodo|pagamento|cor|cores|marca|processador|memoria|acabamento|velocidade|modelo|tamanho|medida|dimens\w+|capacidade|peso|embalagem|quantidade|voltagem|tensao|unidade|especificac\w+)\b")
+_SO_DETALHE = re.compile(r"\b(?:material|composic\w+|formula\w*|cobranca|preco|periodo|pagamento|cor|cores|marca|processador|memoria|acabamento|velocidade|modelo|tamanho|medida|dimens\w+|capacidade|peso|embalagem|quantidade|voltagem|tensao|unidade|especificac\w+|maior(?:es)?|menor(?:es)?|superior(?:es)?|inferior(?:es)?|diarias?|mensal)\b|\b(?:item|pedido) (?:nao )?pedi[ru]?\b|\b(?:item|pedido) nao (?:pede|diz|exige)\b")
+# o que não prova que a compra é outra coisa: a palavra que está em qualquer descrição, o lugar onde a coisa fica e o uso comum dela
+_NAO_PROVAM = leitura.COMUNS | leitura.LIGAM | frozenset("vazao ponta furo orificio lateral courvin latao cobre tungstenio esfera couro couros courino tecido tecidos poliester sintetico ecologico pintura eletrostatica chao piso lavagem manual louca loucas utensilio utensilios frente verso".split())
+_NAO_EXPLICA = frozenset("nao com sem que ver outro outra outros outras nota motivo item compra veja pedido mesmo mesma".split())
 _NUMERO = r"(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)"
 _TAMANHOS = re.compile(rf"item\D{{0,12}}?{_NUMERO}\s*([^,;]*?)[,;]?\s*(?:e\s+)?compra\D{{0,12}}?{_NUMERO}\s*([^,;.]*)", re.IGNORECASE)
 # o que não precisa estar escrito em nenhum dos dois textos: 1, os meses do ano, os dias do mês e do ano, as horas, os minutos, a dúzia e o milheiro
@@ -220,6 +229,11 @@ def _campo(resposta: str, nome: str) -> str:
     return achado[1].strip(" *.") if achado else ""
 
 
+def _aluga_uma_coisa(item: Mapping[str, Any]) -> bool:
+    """O aluguel de um aparelho ou de um veículo, que outros órgãos também alugam por dia ou por mês. O modelo ora o dizia comum, ora só deste contrato, e o freezer alugado perdia o preço numa de cada três vezes."""
+    return leitura.aluga(item) and not _ALUGUEL_DO_CONTRATO.search(busca.sem_acento(item["texto"]))
+
+
 def do_item(item: Mapping[str, Any], chave: str, chamada: Callable[[str, dict], dict] | None = None) -> dict[str, Any]:
     """{"so_deste_contrato", "depende_de", "nomes", "inteira", "custo_usd"} pela maioria de 3 respostas. Levanta ErroDoJuiz quando menos de 2 chegam, e `inteira` diz se as 3 chegaram: só assim ela
     fica guardada para as próximas vezes."""
@@ -239,7 +253,7 @@ def do_item(item: Mapping[str, Any], chave: str, chamada: Callable[[str, dict], 
     # a vírgula seguida de número é do número: "agulha 40 x 1,2 mm" é um nome só
     nomes = Counter(n.strip(" .").lower() for v, _ in votos for n in re.split(r",(?!\d)", _campo(v, "NOMES")) if 2 < len(n.strip()) <= 80)
     motivo = next((m for m in (_campo(v, "O TAMANHO DEPENDE DE") for v in so) if m and not m.lower().startswith("nada")), "")
-    return {"vago": False, "so_deste_contrato": len(so) * 2 > len(votos) and float(item["quantidade"] or 1) < busca.MIL, "depende_de": motivo, "nomes": [n for n, _ in nomes.most_common(3)],
+    return {"vago": False, "so_deste_contrato": len(so) * 2 > len(votos) and float(item["quantidade"] or 1) < busca.MIL and not _aluga_uma_coisa(item), "depende_de": motivo, "nomes": [n for n, _ in nomes.most_common(3)],
             "inteira": len(votos) == VOTOS_DO_ITEM, "custo_usd": sum(c for _, c in votos)}
 
 
@@ -291,7 +305,7 @@ def que_podem_servir(item: Mapping[str, Any], compras: Sequence[Any]) -> list[An
 
 
 def _sem_o_que_decide(lida: Mapping[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in lida.items() if k != "decide"}
+    return {k: v for k, v in lida.items() if k not in ("decide", "comeca")}
 
 
 def _serve(resposta: Mapping[str, Any]) -> bool:
@@ -312,6 +326,8 @@ def _da_resposta(qual: str, dito: str, porque: str, item: Mapping[str, Any], com
     saida, qual = _sem_o_que_decide(lida), qual.upper()
     if qual == "SAI" and _SO_DETALHE.search(busca.sem_acento(porque)):         # a cor, o material e a marca que o pedido não diz nunca fazem sair
         qual, dito = "ENTRA", ""
+    if qual != "SAI" and not lida.get("comeca", True):       # "FIO DE SUTURA ... TIPO AGULHA", num pedido de agulha: a compra só fala do item no meio do texto, e o "entra" do modelo não basta
+        return {**saida, "veredito": DUVIDA, "cabem": None, "por": None, "porque": SEM_CONFIRMAR, "falta": "", "a_mais": ""}
     if qual == "SAI":
         trecho, texto, pedido = _palavras(dito), f" {_palavras(busca.direito(compra['descricao']))} ", _palavras(busca.direito(item["texto"]))
         # a prova é um pedaço que está na compra, com alguma palavra que o pedido não diz, e um motivo
@@ -319,17 +335,23 @@ def _da_resposta(qual: str, dito: str, porque: str, item: Mapping[str, Any], com
             return None
         if not re.search(r"[a-z]{3}", " ".join(p for p in _palavras(busca.sem_as_medidas(busca.sem_acento(dito))).split() if not p.isdigit())):       # só a medida, que o programa já conferiu
             return None
-        motivo = _motivo(f'a compra diz "{_limpo(dito, 70).strip(" .,;:-")}"' + (f" ({_limpo(porque.replace("(", "").replace(")", ""), 60).strip(' .')})" if porque and not re.search(r"\d", porque) else ""), 160, "o que a compra diz não combina com o item")
+        razao, novas = busca.sem_acento(porque), [p for p in re.findall(r"[a-z]{3,}", trecho) if p[:5] not in pedido]
+        # sem prova de que é outra coisa, a compra fica de fora da conta e a página diz que não deu para confirmar: o motivo com número é uma medida, que é do programa, e o "não é tradicional" de quem diz TRADICIONAL é falso
+        if (re.search(r"\d", porque) or _SO_FALTA.search(razao) or (re.search(r"\buso\b", razao) and not _DIZ_O_USO.search(trecho)) or not set(re.findall(r"[a-z]{3,}", razao)) - _NAO_EXPLICA or all(p in _NAO_PROVAM for p in novas)
+                or any(f" {m} " in texto for m in re.findall(r"\bnao e (?:[oau]m?a? )?([a-z]{4,})", razao))):
+            return {**saida, "veredito": DUVIDA, "cabem": None, "por": None, "porque": SEM_CONFIRMAR, "falta": "", "a_mais": ""}
+        trecho, curto = _limpo(dito, 70).strip(" .,;:-"), _limpo(re.sub(r"[()]", "", porque), 60).strip(" .")
+        motivo = _motivo(f'a compra diz "{trecho}" ({curto})', 160, "o que a compra diz não combina com o item")
         return {**saida, "veredito": OUTRO, "cabem": None, "por": None, "porque": motivo, "falta": "", "a_mais": ""}
     if qual == "TAMANHO" or saida["veredito"] == DUVIDA:         # o programa não achou a conta entre as duas embalagens, e o modelo pode ter lido os dois tamanhos
         ditos = _ditos(dito, item, compra)
         conta = trava.encaixar(item, compra, ditos) if ditos else {"nao": saida["veredito"] == DUVIDA, **{k: saida[k] for k in ("cabem", "por", "porque")}}
         saida |= {"cabem": conta["cabem"], "por": conta["por"], "porque": leitura.frase(conta["porque"]) if conta["nao"] else conta["porque"], "veredito": DUVIDA if conta["nao"] else OUTRA_UNIDADE if conta["cabem"] else MESMO}
     if qual == "FALTA" and saida["veredito"] != DUVIDA and not saida["falta"]:
-        falta, pedido, dela = _limpo(dito, 72).strip(" ."), _palavras(busca.direito(item["texto"])), _palavras(busca.direito(compra["descricao"]))
+        falta, pedido, dela = " ".join(_VAZIAS.sub(" ", _limpo(dito, 72)).split()).strip(" .,"), _palavras(busca.direito(item["texto"])), _palavras(busca.direito(compra["descricao"]))
         # só falta o que o pedido diz e a compra não, diga o modelo o que disser
-        ditas = busca.faixas(falta)
-        if not (ditas and ditas.keys() <= busca.faixas(trava.escrito(compra)).keys()) and any(p[:5] in pedido and p[:5] not in dela for p in re.findall(r"[a-z]{4,}|\d+", _palavras(falta))):
+        medidas, ditas = busca.faixas(trava.escrito(compra)).keys(), busca.faixas(falta).keys() | {grupo for grupo, nome in _O_QUE_ELE_MEDE if re.search(nome, busca.sem_acento(falta))}
+        if not (ditas and ditas <= medidas) and any(p[:5] in pedido and p[:5] not in dela for p in re.findall(r"[a-z]{4,}|\d+", _palavras(falta))):
             saida["falta"] = f"não diz {_motivo(falta, 72, 'a medida')}"
     return saida
 
