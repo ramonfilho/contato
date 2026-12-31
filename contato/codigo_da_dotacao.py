@@ -1,12 +1,13 @@
 """O código da dotação orçamentária dentro de um texto, em qualquer escrita (31/12/2026).
 
-Para que serve: dotação é o código que diz de qual verba sai o dinheiro. Cada pessoa o escreve de um jeito, com ponto, espaço, hífen, sem a natureza da despesa ou com "Fonte 1500" no fim. Quem lia
-só o código todo ligado por pontos deixava duas verbas no mesmo papel.
-Nem toda escrita se lê, como "2110 Codigo 33.90.30.00 Fonte: 1500", com palavra no meio. O número que sobra fora do código lido não é ignorado: `tem_sobra`, `juntos`, `perto` e `parece` o acham, e quem
-grava recusa e diz o que escrever. A escrita que ninguém previu para ali, em vez de virar duas verbas no papel.
-Entrada: um texto. O que acontece: `achar` separa os pedaços do código (unidade, função, subfunção, programa, ação, natureza e fonte), e `iguais` compara os pedaços, e não as letras.
-Saída: os códigos como a pessoa os escreveu, com os pedaços. Quem usa: contato/dotacao_da_compra.py, contato/complemento_do_pedido.py, que só aceita o código que se lê aqui,
-contato/requisicao_da_compra.py, contato/previsao_de_recursos.py e contato/ficha_guardada.py. Como se prova: tests/test_dotacao_da_compra.py.
+Para que serve: dotação é o código que diz de qual verba sai o dinheiro. Cada pessoa o escreve de um jeito: com ou sem a unidade, com ponto, espaço, hífen ou barra, com o nome da ação no meio, colado
+de uma planilha. Quem comparava a escrita deixava duas verbas no mesmo papel. Aqui, e só aqui, toda escrita vira os mesmos pedaços antes de qualquer comparação.
+Entrada: um texto. O que acontece: `achar` separa os pedaços do código (unidade, função, subfunção, programa, ação, natureza e fonte) e os põe na forma da lei do orçamento: 1.13.1 vira 1131, o programa
+16 vira 0016, e a natureza 339030 vira 33903000. `iguais` compara os pedaços. O código sem a unidade é o mesmo do que a tem, porque na lei do orçamento cada ação é de uma unidade só. `mesma` aceita também o
+que só um dos dois diz, como o subelemento.
+O número que sobra fora do código lido não é ignorado: `tem_sobra`, `juntos`, `perto` e `parece` o acham, e quem grava recusa e diz o que escrever.
+Saída: os códigos com os pedaços, e `escrito`, que é a forma única em que o sistema os grava: 1131.10.301.0016.2110.33903000.01500000. Quem usa: contato/dotacao_da_compra.py,
+contato/complemento_do_pedido.py, contato/requisicao_da_compra.py, contato/previsao_de_recursos.py, contato/leitura_do_termo.py e contato/ficha_guardada.py. Como se prova: tests/test_dotacao_da_compra.py.
 """
 from __future__ import annotations
 
@@ -15,26 +16,44 @@ from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-_S = r"[^\S\n]{0,3}[.\-–—/|]?[^\S\n]{0,3}"            # o que separa dois pedaços: ponto, hífen, barra, espaço ou nada
-_NATUREZA = r"[34][.\s]?[1-9][.\s]?\d{2}[.\s]?\d{2}(?:[.\s]?\d{2})?"
-_COM_NATUREZA = rf"(?:[^\S\n]?[,;(]?{_S}(?:(?:natureza|elemento)(?:\s+d[ae]\s+despesa)?|nd)?[^\S\n]?:?{_S}(?P<n>{_NATUREZA})(?!\d))"
-_FONTE = (r"(?:[^\S\n]?[,;(]?[^\S\n]{0,3}[.\-–—/|]?[^\S\n]{0,3}(?:fontes?|fr)(?:\s+de\s+recursos?)?\s*:?\s*(?P<f>\d(?:[\d.]*\d)?)"          # - Fonte 1500
-          r"|[^\S\n]{0,3}[.\-–—/|][^\S\n]{0,3}(?P<g>\d{3,10}(?:\.\d{3,4})*)(?![\d]|[.,/]\d)"                                                # .01600000
-          r"|[^\S\n](?P<h>\d{4}(?:\d{4})?)(?=[^\S\n]*(?:[.,;)\n]\D|[.,;)]?$)))")                                                                # 33903000 1500, no fim da frase
+_S = r"[\s.,:;()\-–—/|_]{0,40}"          # o que separa dois pedaços: ponto, espaço, hífen, barra, a coluna ou a linha da planilha, ou nada
+_ROTULO = (r"(?:[óo]rg[ãa]o|unidade|or[çc]ament[áa]ri[ao]|(?:sub-?)?fun[çc][ãa]o|programa|trabalho|funcional|program[áa]tic[ao]|projeto|atividade|a[çc][ãa]o|naturezas?|elementos?|despesas?|c[óo]d(?:igo)?"
+           r"|nd|d[aeo])(?![^\W\d_])")
+_G = rf"{_S}(?:{_ROTULO}{_S}){{0,6}}"
+_NOME_NO_MEIO = r"[^\S\n]{0,3}[-–—(/|:\t\n](?:[^\d\n.;\0]|\.(?=\S)){2,90}?"          # - Atenção básica -, (FMS), ou a coluna do nome
+_J = rf"(?:{_G}|{_NOME_NO_MEIO}{_G})"
+_P = r"[ .,\-]"
+_UNIDADE = (rf"(?P<u>(?P<junta>1[0-3]\d\d)|(?:1{_P}1{_P}?[0-3]\d{_P}\d|1{_P}[0-3]\d{_P}\d|11[0-3]\d{_P}\d|1{_P}1[0-3]\d\d|1{_P}1{_P}[0-3]\d|1[0-3]{_P}\d\d|1{_P}[0-3]\d\d)(?!\d))")          # 1131, 1.13.1, 1.1.13.1, 1113.1, 1.1131: as de Contagem vão de 1011 a 1321
+_NATUREZA = r"(?:(?:3[.,\s]?[1-3]|4[.,\s]?[4-6])[.,\s]?(?:[2-7]\d|80|9[0-6])|9999)[.,\s]?\d{2}(?:[^\S\n]{0,3}[.\-–/]?[^\S\n]{0,3}\d{2})?"          # 33903000, 3.3.90.30, 339030-25
+_COM_NATUREZA = rf"(?:{_J}(?P<n>{_NATUREZA})(?:(?!\d)|(?=\d{{8}}(?!\d))))"
+_MEDIDA = r"(?!\w|[^\S\n]?(?:v|w|a|va|kva|kw|volts?|watts?|amperes?)\b)"
+_FONTE = (rf"(?:{_J}(?:fontes?|recursos?|fr|dr|f)(?![^\W\d_])(?:\s+de\s+recursos?)?{_S}(?P<f>\d[^\S\n]\d{{3}}(?!\d)|\d[\d.]*\d){_MEDIDA}"          # - Fonte 1500
+          rf"|{_S}(?P<g>\d[12]\d{{6}})(?![\d]|[.,/]\d)"          # 01600000, em qualquer coluna
+          r"%s)")
+_FONTE_CURTA = (r"|[^\S\n]{0,3}[.\-–—/|][^\S\n]{0,3}(?P<h>\d{3,10}(?:\.\d{3,4})*)(?![\d]|[.,/]\d)"          # .1500
+                r"|[^\S\n](?P<i>\d{4}(?:\d{4})?)(?=[^\S\n]*(?:[.,;)\n]\D|[.,;)]?$))")          # 33903000 1500, no fim da frase
+_RESTO = rf"(?:{_COM_NATUREZA}{_FONTE % _FONTE_CURTA}?|{(_FONTE % '').replace('<f>', '<f2>').replace('<g>', '<g2>')})?"          # sem a natureza, 2110 / 2111 são duas ações, e não uma fonte
 _FIM = r"(?!\d|\.\d)"
 _ANTES = r"(?<![\w.,])"
-INTEIRO = re.compile(rf"{_ANTES}(?P<u>\d{{4}}){_S}(?P<fu>\d{{2}}){_S}(?P<s>\d{{3}}){_S}(?P<p>\d{{4}}){_S}(?P<a>\d\.?\d{{3}}){_COM_NATUREZA}?{_FONTE}?{_FIM}", re.IGNORECASE)
-CURTO = re.compile(rf"{_ANTES}(?P<u>\d{{4}}){_S}(?P<a>\d\.?\d{{3}}){_COM_NATUREZA}{_FONTE}?{_FIM}", re.IGNORECASE)          # só a unidade, a ação e a natureza
+_ACAO = r"(?P<a>\d\.?\d{3})"
+INTEIRO = re.compile(rf"{_ANTES}{_UNIDADE}{_J}(?P<fu>\d{{2}}){_J}(?P<s>(?!00)\d{{3}}){_J}(?P<p>00\d\d|9999|(?(junta)(?<!\d)\d{{1,3}}(?!\d)|(?!))){_J}{_ACAO}{_RESTO}{_FIM}", re.IGNORECASE)
+_FUNCAO = r"(?:0[1-9]|1\d|2[0-8]|99)"
+_ENTRE = r"[\s.,\-–/]{1,6}"
+SEM_UNIDADE = re.compile(rf"(?<![\w.,/])(?P<fu>{_FUNCAO}){_ENTRE}(?P<s>\d{{3}}){_ENTRE}(?P<p>00\d\d|9999)(?!\d){_J}{_ACAO}(?!\d){_RESTO}{_FIM}", re.IGNORECASE)          # 10.301.0016.2110
+CURTO = re.compile(rf"{_ANTES}{_UNIDADE}{_G}(?=[0129]){_ACAO}{_COM_NATUREZA}{_FONTE % _FONTE_CURTA}?{_FIM}", re.IGNORECASE)          # só a unidade, a ação e a natureza
 COMECO = re.compile(rf"{_ANTES}(?P<u>1[01]\d\d|12\d\d|13\d\d)\.(?P<fu>\d{{2}})\.(?P<s>\d{{3}})(?:\.(?P<p>\d{{4}}))?(?!/\d){_FIM}")          # quem só sabe o começo
 # o de fora de Contagem, ou com outro número de algarismos: pelo menos seis números separados por ponto
 DE_FORA = re.compile(r"\b\d{1,4}(?:\.\d{1,8}){5,}(?:\s*[-–/]\s*(?:fonte\s*:?\s*)?\d[\d.]*\d)*", re.IGNORECASE)
 ESCREVA = ("Escreva a dotação só com números e pontos, por exemplo 1131.10.301.0016.2110.33903000.01500000: unidade, função, subfunção, programa, ação, natureza da despesa e fonte. "
            "Tire as palavras e os outros números do meio")
-# o número que não é da dotação, na mesma frase dela: o dia, o valor, o prazo, o ano e o número da lei ou do processo
+# o número que não é da dotação, na mesma frase dela: o dia, o valor, o prazo e o ano, e depois o número da lei ou do processo e a quantidade
+_MEDIDAS = (
+    r"(?<![\w./])\d{1,2}/\d{1,2}/\d{2,4}(?![\w/])|\b\d{1,2}º?\s+de\s+(?:janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b|\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}|R\$\s*\d[\d.,]*|\b\d[\d.,]*\s*(?:\([^()\d\n]*\)\s*)?(?:%|(?:por\s+cento|dias?|m[eê]s(?:es)?|anos?|horas?)\b)"
+    r"|\b(?:exerc[ií]cios?(?:\s+financeiros?)?|or[çc]amentos?|anos?|janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+de)?\s+20\d\d(?:\s*(?:,|e|a)\s*20\d\d)*\b")
+_DO_TEMPO_E_DO_VALOR = re.compile(_MEDIDAS, re.IGNORECASE)
 _DE_OUTRA_COISA = re.compile(
-    r"\d{1,2}/\d{1,2}/\d{2,4}|R\$\s*\d[\d.,]*|\b\d[\d.,]*\s*(?:\([^()\d\n]*\)\s*)?(?:%|(?:por\s+cento|dias?|m[eê]s(?:es)?|anos?|horas?)\b)"
-    r"|\b(?:exerc[ií]cios?(?:\s+financeiros?)?|anos?|janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+de)?\s+20\d\d(?:\s*(?:,|e|a)\s*20\d\d)*\b"
-    r"|\b(?:lei(?:\s+complementar)?|decreto|portaria|artigos?|arts?\.|cl[aá]usulas?|processo|protocolo|contrato|edital|preg[aã]o|anexo)\s+(?:n[º°o.]{1,2}\s*)?\d[\d./-]*|\bPED-\d{4}-\w+", re.IGNORECASE)          # PED-2026-339015 é o número do pedido
+    _MEDIDAS + r"|\b(?:lei(?:\s+complementar|\s+or[çc]ament[áa]ria(?:\s+anual)?)?|reserva|empenho|decreto|portaria|artigos?|arts?\.|cl[aá]usulas?|processo|protocolo|contrato|edital|parecer|of[ií]cio|sei|item|itens|preg[aã]o|anexo)\s+(?:[A-Z]{2,4}(?:/[A-Z]{2,4})*\s+)?(?:n[º°o.]{1,2}\s*)?\d[\d./-]*|\bPED-\d{4}-\w+"
+    r"|(?<![\w.,/:-])(?<!fonte )(?<!ficha )(?<!digo )(?<!zida )(?<!zido )\d{1,3}(?=[^\S\n][a-zà-ÿ]{4,})(?![^\S\n](?:fonte|ficha|recurso|projeto|programa|natureza|elemento))", re.IGNORECASE)          # PED-2026-339015 é o número do pedido
 _NUMERO = re.compile(r"\d(?:[\d.]*\d)?")
 _NOME = (r"(?:(?:naturezas?|elementos?)(?:\s+d[ae]\s+despesa)?|nd|fontes?(?:\s+de\s+recursos?)?|fr|f|c[óo]d(?:igo)?|reduzid[ao]|ficha|projeto|atividade|a[çc][ãa]o|programa|unidade)\b[^\w\n]{0,4}"
          r"(?P<n>\d[\d.]*\d)(?!\w|[^\S\n][a-z]{1,3}\b)")
@@ -43,20 +62,22 @@ _LINHA_DE_BAIXO = re.compile(rf"[^\n]*\n{{1,2}}[^\S\n]*(?:[-–•*][^\S\n]*)?{_
 _PERTO = 300          # letras em volta do código: o que passa disso fala de outra coisa
 _FIM_DA_FRASE = re.compile(r"\n|[.!?]\s+(?=[A-ZÀ-Ý])")
 _LOGO_ANTES = re.compile(r"(?<![\w.,])\d[\d.]*\d[^\w\n]{0,4}$")
-_QUASE = re.compile(rf"{_ANTES}\d{{4}}{_S}\d{{2}}{_S}\d{{3}}[^\w\n]{{1,4}}\d[\d.\-–/ ]*")          # quatro pedaços ou mais que ninguém leu: 1131 10 301 16 2110
+_L = r"[^\S\n]{0,3}[.\-–—/|]?[^\S\n]{0,3}"
+_QUASE = re.compile(rf"{_ANTES}\d{{4}}{_L}\d{{2}}{_L}\d{{3}}[^\w\n]{{1,4}}\d[\d.\-–/ ]*")          # quatro pedaços ou mais que ninguém leu
+_QUASE_SEM = re.compile(rf"(?<![\w.,/]){_FUNCAO}[^\w\n]{{1,4}}\d{{3}}[^\w\n]{{1,4}}\d{{1,4}}[^\w\n]{{1,4}}\d\.?\d{{3}}(?!\d)|{_ANTES}1[0-3]\d\d\.[0-29]\d{{3}}(?![\d/]|[.,]\d)")          # o mesmo sem a unidade, e só a unidade e a ação
 _QUASE_CURTO = re.compile(rf"{_ANTES}\d{{4}}(?:[^\w\n]{{1,4}}\d{{2,8}}){{2,}}")
 PEDACOS = ("unidade", "funcao", "subfuncao", "programa", "acao", "natureza", "fonte")
 
 
 def _so_a_fonte(fonte: str) -> str:
-    """1500, 01500000 e 1.500.000 são a mesma fonte, e 150 é outra."""
+    """1500, 01500000 e 1.500.000 são a mesma fonte, e 150 e 15000 são outras."""
     numeros = re.sub(r"\D", "", fonte).lstrip("0")
-    return numeros[:4] if not numeros[4:].strip("0") else numeros
+    return numeros[:4] if len(numeros) == 7 and numeros.endswith("000") else numeros
 
 
 @dataclass(frozen=True)
 class Codigo:
-    """`texto` é o que está escrito, e os pedaços são o que ele quer dizer. O código de fora traz só `outro`."""
+    """`texto` é o que está escrito, e os pedaços são o que ele quer dizer, na forma da lei do orçamento. O código de fora traz só `outro`."""
     texto: str
     inicio: int
     unidade: str = ""
@@ -74,27 +95,60 @@ class Codigo:
 
     @property
     def pedacos(self) -> tuple[str, ...]:
-        return (*(getattr(self, k) for k in PEDACOS[:-2]), re.sub(r"\D", "", self.natureza).ljust(8, "0") if self.natureza else "", _so_a_fonte(self.fonte), self.outro)
+        return (*(getattr(self, k) for k in PEDACOS[:-1]), _so_a_fonte(self.fonte), self.outro)
+
+    @property
+    def escrito(self) -> str:
+        """A forma única em que o sistema grava e imprime o código, venha ele como vier."""
+        if self.outro:
+            return self.texto
+        inteiro = ".".join(p for k in PEDACOS[:-1] if (p := getattr(self, k)))
+        return inteiro + (f"{'.' if self.natureza else ' - Fonte '}{self.fonte}" if self.fonte else "")
+
+    @property
+    def com_nome(self) -> bool:
+        """Se há palavra da pessoa no meio dos pedaços, como o nome da ação."""
+        return bool(re.search(r"[^\W\d_]{2}", _SO_ROTULOS.sub("", self.texto)))
+
+    def _mesmo_elemento(self, outro: Codigo) -> bool:
+        """339030-25 é 33903000 com o subelemento, que a lei do orçamento não diz. 339030-25 e 339030-15 são diferentes."""
+        a, b = self.natureza, outro.natureza
+        return a == b or bool(a and b and a[:6] == b[:6] and "00" in (a[6:], b[6:]))
+
+    def igual(self, outro: Codigo) -> bool:
+        """Os mesmos pedaços. A unidade que um dos dois não diz não conta: na lei do orçamento cada ação é de uma unidade só."""
+        a, b = self.pedacos, outro.pedacos
+        return a == b or bool(a[1:] == b[1:] and self.programa and self.acao and not (self.unidade and outro.unidade))
 
     def fala_da_mesma(self, outro: Codigo) -> bool:
-        """Se um é o outro escrito com menos pedaços: 1131.10.301.0016.2110 e 1131.10.301.0016.2110.33903000, Fonte 1500."""
-        os_dois = [(a, b) for a, b in zip(self.pedacos, outro.pedacos, strict=True) if a and b]
+        """Se um é o outro escrito com menos pedaços: 1131.10.301.0016.2110 e 1131.10.301.0016.2110.33903025, Fonte 1500."""
+        os_dois = [(a, a if n == 5 and self._mesmo_elemento(outro) else b) for n, (a, b) in enumerate(zip(self.pedacos, outro.pedacos, strict=True)) if a and b]
         curto = min((self, outro), key=lambda c: sum(map(bool, c.pedacos)))
         return bool(os_dois) and all(a == b for a, b in os_dois) and (bool(self.acao and outro.acao) or len(os_dois) == sum(map(bool, curto.pedacos)))
 
 
+_SO_ROTULOS = re.compile(rf"(?<![^\W\d_])(?:{_ROTULO}|(?:fontes?|fr|dr|recursos?)(?![^\W\d_]))", re.IGNORECASE)
+
+
+def _com_os_pedacos(texto: str, m: re.Match[str]) -> Codigo:
+    g = {k: re.sub(r"\D", "", v or "") for k, v in m.groupdict().items()}
+    do = lambda *nomes: next((g[k] for k in nomes if g.get(k)), "")  # noqa: E731
+    fim = m.end()
+    if texto.count("(", m.start(), fim) > texto.count(")", m.start(), fim) and texto.startswith(")", fim):          # (Fonte 1500) sai inteiro
+        fim += 1
+    return Codigo(texto[m.start():fim], m.start(), do("u")[-4:], do("fu"), do("s"), do("p").zfill(4) if do("p") else "", do("a"), do("n").ljust(8, "0") if do("n") else "", do("f", "g", "h", "i", "f2", "g2"))
+
+
 def achar(texto: str) -> Iterator[Codigo]:
-    """Cada código do texto, na ordem. No mesmo lugar vale a leitura mais comprida."""
+    """Cada código do texto, na ordem. No mesmo lugar vale a leitura mais comprida, e a de Contagem antes da de fora. O dia, o valor, o prazo e o ano nunca são um pedaço."""
     texto, fim = texto or "", 0
-    lidos = [(m.start(), -m.end(), n, m) for n, padrao in enumerate((INTEIRO, CURTO, COMECO, DE_FORA)) for m in padrao.finditer(texto)]
-    for inicio, _, n, m in sorted(lidos, key=lambda x: x[:3]):
-        if inicio < fim:
-            continue
-        fim, g = m.end(), m.groupdict()
-        if n == 3:
-            yield Codigo(m[0], inicio, outro=re.sub(r"\D", "", m[0]))
-        else:
-            yield Codigo(m[0], inicio, g["u"], g.get("fu") or "", g.get("s") or "", g.get("p") or "", (g.get("a") or "").replace(".", ""), g.get("n") or "", g.get("f") or g.get("g") or g.get("h") or "")
+    limpo = _DO_TEMPO_E_DO_VALOR.sub(lambda m: "\0" * len(m[0]), texto)
+    lidos = [(m.start(), n == 4, -m.end(), n, m) for n, padrao in enumerate((INTEIRO, SEM_UNIDADE, CURTO, COMECO, DE_FORA)) for m in padrao.finditer(limpo)]
+    for inicio, _, _, n, m in sorted(lidos, key=lambda x: x[:4]):
+        if inicio >= fim:
+            lido = Codigo(m[0], inicio, outro=re.sub(r"\D", "", m[0])) if n == 4 else _com_os_pedacos(texto, m)
+            fim = lido.fim
+            yield lido
 
 
 def ler(codigo: str) -> Codigo | None:
@@ -102,10 +156,16 @@ def ler(codigo: str) -> Codigo | None:
     return next(achar(codigo), None)
 
 
+def na_forma_unica(codigo: str) -> str:
+    """O código como o sistema o grava, ou o texto como veio quando não há código nele."""
+    lido = ler(codigo)
+    return lido.escrito if lido else codigo
+
+
 def iguais(a: str, b: str) -> bool:
     """Se os dois dizem a mesma dotação, com os mesmos pedaços, em qualquer escrita."""
     x, y = ler(a), ler(b)
-    return a == b or bool(x and y and x.pedacos == y.pedacos)
+    return a == b or bool(x and y and x.igual(y))
 
 
 def mesma(a: str, b: str) -> bool:
@@ -114,11 +174,14 @@ def mesma(a: str, b: str) -> bool:
 
 
 def codigos(texto: str) -> list[str]:
-    """Os códigos do texto, na ordem e uma vez cada um, como a pessoa os escreveu."""
-    saem: dict[tuple[str, ...], str] = {}
+    """Os códigos do texto, na ordem, uma vez cada um e já na forma única."""
+    saem: list[Codigo] = []
     for c in achar(texto):
-        saem.setdefault(c.pedacos, c.texto)
-    return list(saem.values())
+        if (ja := next((n for n, x in enumerate(saem) if x.igual(c)), None)) is None:
+            saem.append(c)
+        elif not saem[ja].unidade:          # o mesmo código escrito também com a unidade
+            saem[ja] = c
+    return [c.escrito for c in saem]
 
 
 def _sem_os_codigos(texto: str) -> str:
@@ -167,5 +230,10 @@ def perto(texto: str) -> Counter[str]:
 def parece(texto: str, *, saiu_um: bool = False) -> Counter[str]:
     """O que tem cara de dotação e ninguém leu, como 1131 10 301 16 2110. Quando um código acabou de sair do texto (`saiu_um`), basta parecer um pedaço dele."""
     limpo = _so_o_que_pode_ser(texto)
-    achados = [re.sub(r"\D", "", m[0]) for p in ((_QUASE, _QUASE_CURTO, _COM_NOME) if saiu_um else (_QUASE,)) for m in p.finditer(limpo)]
+    achados = [re.sub(r"\D", "", m[0]) for p in ((_QUASE, _QUASE_SEM, _QUASE_CURTO, _COM_NOME) if saiu_um else (_QUASE, _QUASE_SEM)) for m in p.finditer(limpo)]
     return Counter(n for n in achados if len(n) >= 3)
+
+
+def numeros(texto: str) -> Counter[str]:
+    """Os números que podem ser um pedaço de dotação, estejam onde estiverem."""
+    return Counter(re.sub(r"\D", "", m[0]) for m in _NUMERO.finditer(_so_o_que_pode_ser(texto)))

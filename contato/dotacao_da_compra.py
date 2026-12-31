@@ -4,7 +4,8 @@ Para que serve: na prova no ar a CCOAF respondeu que não havia dinheiro, a pess
 gravava só o texto da parte, e a mesma dotação estava em três lugares: no pedido, na ficha dos documentos e no texto escrito à mão.
 Entrada: a parte de um documento, antes e depois da correção da pessoa.
 O que acontece:
-1- o código que ela troca numa parte, de qualquer documento, vira a dotação da compra, com o nome da ação e da despesa que estão na lei do orçamento;
+1- o código que ela troca numa parte, de qualquer documento e em qualquer escrita, vira a dotação da compra, na forma única (contato/codigo_da_dotacao.py), com o nome da ação e da despesa que
+   estão na lei do orçamento. Sem a unidade, vale a que a lei dá para a ação ou, quando a lei não está no banco, a que a compra já tinha. O que o sistema não lê é recusado;
 2- a requisição inteira passa a dizer a dotação nova: o texto das partes 4 e 7, mesmo o que ela corrigiu à mão, a tabela da Previsão de Recursos, o texto para o SEI e o PDF. O edital e a minuta também;
 3- o termo de referência aprovado com a dotação velha não vai ao edital: ele volta à secretaria, que troca o código, e é aprovado de novo;
 4- a CCOAF diz que há dinheiro para a dotação que estava escrita. Trocada depois disso, a compra volta para a requisição, com o motivo na tela, e a resposta de antes deixa de valer:
@@ -14,12 +15,14 @@ Como se prova: tests/test_dotacao_da_compra.py.
 """
 from __future__ import annotations
 
+import difflib
 import re
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 from contato import anexo_do_termo, complemento_do_pedido, db, etapas_da_compra, orcamento_da_prefeitura, previsao_de_recursos, troca_do_dado
-from contato.codigo_da_dotacao import ESCREVA, achar, codigos, iguais, juntos, ler, mesma, parece, perto
+from contato.codigo_da_dotacao import ESCREVA, achar, codigos, iguais, juntos, ler, mesma, numeros, parece, perto
 
 CHAVE, NOME = "dotacao", "Dotação orçamentária"
 SEM_CONFIRMAR = f"[FALTA: {complemento_do_pedido.CONFIRMAR[CHAVE]}]"
@@ -82,8 +85,18 @@ def _conferir_o_que_sobra(agora: str, antes: str, depois: str, novo: str | None,
     tinha, tem = juntos(antes), juntos(depois)
     da_compra = {n: q for n, q in (tinha - tem).items() if n in juntos(agora)}          # a compra gravada antes desta regra, com o pedaço que não se lê
     saiu_um = len(list(achar(depois))) < len(list(achar(antes)))
-    if (tem if novo is not None else tem - tinha or da_compra) or perto(depois) - perto(antes) or parece(depois, saiu_um=saiu_um) - parece(antes, saiu_um=saiu_um):
+    if (tem if novo is not None else tem - tinha or da_compra) or _no_lugar_do_codigo(antes, depois) or perto(depois) - perto(antes) or parece(depois, saiu_um=saiu_um) - parece(antes, saiu_um=saiu_um):
         raise DotacaoInvalida(NAO_LIDO)
+
+
+def _no_lugar_do_codigo(antes: str, depois: str) -> bool:
+    """Se um código saiu de uma linha, nenhum entrou nela, e ficou ali um número que não estava antes: é o código novo numa escrita que o sistema não lê. Quem só apaga a frase não deixa número."""
+    a, b = antes.split("\n"), depois.split("\n")
+    for tipo, de, ate, para, fim in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        velho, novo = "\n".join(a[de:ate]), "\n".join(b[para:fim])
+        if tipo == "replace" and len(list(achar(novo))) < len(list(achar(velho))) and numeros(novo) - numeros(velho):
+            return True
+    return False
 
 
 def da_lei(con: db.Conexao, texto: str) -> dict[str, dict[str, Any]]:
@@ -92,15 +105,31 @@ def da_lei(con: db.Conexao, texto: str) -> dict[str, dict[str, Any]]:
 
 
 def _na_lei(con: db.Conexao, codigo: str) -> dict[str, Any] | None:
-    """A do ano mais novo. A fonte é a que a pessoa escreveu ou, sem ela, a da lei."""
+    """A do ano mais novo. A fonte é a que a pessoa escreveu ou, sem ela, a da lei. O código sem a unidade recebe a da ação, que na lei é de uma unidade só."""
     dela = ler(codigo)
-    if dela is None or not dela.unidade:
+    if dela is None or dela.outro:
         return None
+    completada = None
+    if not dela.unidade:
+        dona = con.execute("SELECT unidade FROM dotacao_do_orcamento WHERE funcional = %s AND acao = %s ORDER BY ano DESC, ordem LIMIT 1", (f"{dela.funcao}.{dela.subfuncao}.{dela.programa}", dela.acao)).fetchone()
+        if dona is None:
+            return None
+        dela = replace(dela, unidade=dona["unidade"])
+        completada = {"codigo": dela.escrito}
     for l in con.execute("SELECT * FROM dotacao_do_orcamento WHERE unidade = %s ORDER BY ano DESC, ordem", (dela.unidade,)).fetchall():
-        if ler(orcamento_da_prefeitura.codigo(l)).pedacos[:6] == dela.pedacos[:6]:
-            return {"codigo": codigo, "acao": l["acao"], "nome_da_acao": orcamento_da_prefeitura.nome_em_portugues(l["nome_da_acao"]),
+        da_linha = ler(orcamento_da_prefeitura.codigo(l))
+        if da_linha.pedacos[:5] == dela.pedacos[:5] and da_linha.natureza[:6] == dela.natureza[:6]:          # a lei vai até o elemento, e a pessoa pode dizer também o subelemento
+            return {"codigo": dela.escrito, "acao": l["acao"], "nome_da_acao": orcamento_da_prefeitura.nome_em_portugues(l["nome_da_acao"]),
                     "natureza": orcamento_da_prefeitura.NATUREZAS.get(l["natureza"][:6], l["natureza"]), "fonte": dela.fonte or l["fonte"], "unidade": l["nome_da_unidade"], "ano": l["ano"], "compra": None}
-    return None
+    return completada
+
+
+def _com_a_unidade(novo: str, agora: str, na_lei: Mapping[str, Mapping[str, Any]]) -> str:
+    """O código que a pessoa escreveu sem a unidade, com a que a lei dá para a ação ou, sem a lei, com a da dotação que a compra já tem."""
+    lido, de_agora = ler(novo), ler(agora)
+    if lido is None or lido.unidade or lido.outro:
+        return novo
+    return str(na_lei[novo]["codigo"]) if novo in na_lei else replace(lido, unidade=de_agora.unidade if de_agora else "").escrito
 
 
 def da_correcao(a: db.Conexao, usuario_id: int, processo_id: int, tipo: str, antes: str, depois: str, na_lei: Mapping[str, Mapping[str, Any]]) -> dict[str, Any] | None:
@@ -114,12 +143,13 @@ def da_correcao(a: db.Conexao, usuario_id: int, processo_id: int, tipo: str, ant
     _conferir_o_que_sobra(agora, antes, depois, novo, {_nomes(d) for d in (*(g["valor"] for g in dela), *na_lei.values())} - {""})
     if novo is None:
         return None
+    pela_lei, novo = na_lei.get(novo), _com_a_unidade(novo, agora, na_lei)
     secretaria = a.execute("SELECT s.slug FROM processo p JOIN secretaria s ON s.id = p.secretaria_id WHERE p.id = %s", (processo_id,)).fetchone()["slug"]
     try:
         novo = complemento_do_pedido._codigo_conferido(novo, secretaria)
     except complemento_do_pedido.ComplementoInvalido as erro:
         raise DotacaoInvalida(str(erro)) from None
-    valor = next(({**d, "codigo": novo} for g in dela for d in (g["valor"], *g["opcoes"]) if d.get("codigo") and iguais(d["codigo"], novo)), None) or na_lei.get(novo) or {"codigo": novo}
+    valor = next(({**d, "codigo": novo} for g in dela for d in (g["valor"], *g["opcoes"]) if d.get("codigo") and iguais(d["codigo"], novo)), None) or pela_lei or {"codigo": novo}
     complemento_do_pedido._gravar_o_conferido(a, usuario_id, processo_id, [(CHAVE, None, dict(valor))])
     sairam = _sairam(antes, depois)
     return {"antes": agora or next(iter(sairam), ""), "valor": valor, **_velhas(dela, sairam)}
@@ -130,7 +160,8 @@ def _velhas(dela: Sequence[Mapping[str, Any]], sairam: Collection[str] = ()) -> 
 
 
 def _com_a_de_agora(texto: str, valor: Mapping[str, Any], velhos: Collection[str], nomes: Collection[str]) -> str:
-    """O texto com o código de agora no lugar dos que a compra já teve, em qualquer escrita e com menos ou mais pedaços. O nome da ação e da despesa, escrito logo depois do código, troca junto."""
+    """O texto com o código de agora no lugar dos que a compra já teve, em qualquer escrita e com menos ou mais pedaços. A que já é a de agora vai para a
+    forma única, menos quando a pessoa escreveu palavras no meio dela, que ficam. O nome da ação e da despesa, escrito logo depois do código, troca junto."""
     novo = str(valor.get("codigo") or "")
     if not novo:
         return texto
@@ -138,7 +169,7 @@ def _com_a_de_agora(texto: str, valor: Mapping[str, Any], velhos: Collection[str
     marcas = [(m.start(), m.end()) for velho in por_tamanho({v for v in velhos if v != novo and (ler(v) is None or ler(v).texto != v)}) for m in _onde(velho).finditer(texto)]          # o que foi gravado com palavras junto
     for c in achar(texto):
         e_o_de_agora = mesma(c.texto, novo)
-        if iguais(c.texto, novo) or any(iguais(c.texto, v) or (not e_o_de_agora and mesma(c.texto, v)) for v in velhos):
+        if not c.com_nome if iguais(c.texto, novo) else any(iguais(c.texto, v) or (not e_o_de_agora and mesma(c.texto, v)) for v in velhos):
             marcas.append((c.inicio, c.fim))
     saida, fim = [], 0
     for inicio, ate in sorted(marcas, key=lambda x: (x[0], -x[1])):

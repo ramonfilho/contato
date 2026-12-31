@@ -756,12 +756,16 @@ def _codigo_conferido(codigo: str, secretaria: str) -> str:
     Quem não tem unidade na lista, como a Chefia de Gabinete, gasta pela unidade de outro órgão, e o sistema não sabe qual: vale o código que a pessoa escrever, e a CCOAF confirma."""
     if not codigo:
         raise ComplementoInvalido("escreva o código da dotação, ou marque que é registro de preços")
+    codigo = " ".join(re.sub(r"\s*[\t\n]\s*", " | ", codigo.strip()).split())          # a coluna da planilha continua separando os pedaços
+    escritos = list(codigo_da_dotacao.achar(codigo))
+    if escritos and not escritos[0].outro and not re.search(r"\d", codigo[:escritos[0].inicio]):          # qualquer escrita vira a forma única, e o que vem depois dela fica
+        codigo = escritos[0].escrito + codigo[escritos[0].fim:]
     dona, sem_unidade = orcamento_da_prefeitura.secretaria_da_unidade(codigo), not orcamento_da_prefeitura.tem_unidade(secretaria)
     if not re.match(r"\d{4}\.\d", codigo) if sem_unidade else dona is None:
         raise ComplementoInvalido("o código da dotação começa pelo número da unidade no orçamento, como 1131.10.301. Confira o código")
     if dona != secretaria and not sem_unidade:
         raise ComplementoInvalido("esta dotação é de outra secretaria. Escolha uma da sua")
-    if len(escritos := list(codigo_da_dotacao.achar(codigo))) != 1 or escritos[0].inicio:          # o código que o sistema não lê ficaria velho nos documentos quando alguém o trocasse
+    if len(escritos) != 1 or codigo_da_dotacao.ler(codigo).inicio:          # o código que o sistema não lê ficaria velho nos documentos quando alguém o trocasse
         raise ComplementoInvalido("a compra tem uma dotação só. Escreva apenas o código que vale" if len(escritos) > 1
                                   else f"o sistema não reconheceu o código da dotação. {codigo_da_dotacao.ESCREVA}")
     if codigo_da_dotacao.tem_sobra(codigo):          # o número que ficasse de fora sairia velho num papel e novo no outro
@@ -814,8 +818,8 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
         novos.append(("plano", None, _plano_conferido(con, plano, hoje, p["secretaria"])))
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:           # a resposta do modelo pode ter chegado ao banco sem chegar à tela, e a pessoa confirma o que ela viu
         da_tela = [d for g in _gravadas(v, processo_id, todas=True) if g["assunto"] == "dotacao" for d in (g["valor"], *g["opcoes"])]
-    codigo = "" if dotacao.get("registro_de_precos") else _codigo_conferido(" ".join(str(dotacao.get("codigo") or "").split()), p["secretaria"])[:80]
-    novos.append(("dotacao", None, {"registro_de_precos": True} if dotacao.get("registro_de_precos") else next((d for d in da_tela if d.get("codigo") == codigo), {"codigo": codigo})))
+    codigo = "" if dotacao.get("registro_de_precos") else _codigo_conferido(str(dotacao.get("codigo") or ""), p["secretaria"])[:80]
+    novos.append(("dotacao", None, {"registro_de_precos": True} if dotacao.get("registro_de_precos") else next((d for d in da_tela if d.get("codigo") and codigo in (d["codigo"], codigo_da_dotacao.na_forma_unica(d["codigo"]))), {"codigo": codigo})))
     if precos and (pesquisa := antes.get(("objeto", None))):
         novos.append(("objeto", None, _pesquisa_respondida(pesquisa["valor"], precos)))        # quem seguiu com as perguntas na tela já as viu, e a página da compra não pergunta de novo
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:

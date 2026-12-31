@@ -196,7 +196,7 @@ def pelo_programa(partes: Sequence[Mapping[str, Any]], compra: Mapping[str, Any]
         frase = re.split(r"(?<=[a-zà-ÿ)”\"])\s*[.;](?=\s+[A-ZÀ-Ý]|\s*$)", p.texto)[0]           # o termo da prefeitura escreve o objeto direto: "Registro de Preços para futura e eventual aquisição de ..."
         l.valores["objeto"] = (re.sub(r"\s+", " ", frase).strip(" .;"), p.n)
     for p in ps:
-        if "dotac" in simples(p.texto) and (lida := (m.group(0) if (m := _DOTACAO.search(p.texto)) else next(iter(codigo_da_dotacao.codigos(p.texto)), ""))):
+        if "dotac" in simples(p.texto) and (lida := next(iter(codigo_da_dotacao.codigos(p.texto)), "") or (m.group(0) if (m := _DOTACAO.search(p.texto)) else "")):
             l.valores["dotacao"] = (lida, p.n)
             break
     inicio = simples(" ".join([str(compra.get("titulo") or ""), *(p.texto for p in ps if p.chave == "objeto"), *(p.titulo for p in ps[:1])]))
