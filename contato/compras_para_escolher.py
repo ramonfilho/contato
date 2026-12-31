@@ -39,7 +39,7 @@ from typing import Any
 
 import psycopg
 
-from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, etapas_da_compra, formas_do_documento, parte_que_vale, plano_pdf, respostas_guardadas
+from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, etapas_da_compra, formas_do_documento, juiz_da_base_de_leitura as juiz, nomes_da_coisa, palavra_certa, palavra_pela_metade, parte_que_vale, plano_pdf, respostas_guardadas
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.cpf_no_texto import FOLGA, cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA
@@ -51,7 +51,9 @@ PASSO_DO_TERMO, PASSO_DO_EDITAL = 4, 6    # o estudo é o passo 3, o termo o 5 e
 TAMANHO_DO_COMECO = 1200                  # caracteres do começo do documento na compra aberta
 TAMANHO_DO_TEXTO = (3, 2000)
 MAXIMO_DE_MOSTRADAS = 6
+MOSTRADAS_PELA_METADE, PALAVRAS_PELA_METADE = 3, 5
 CANDIDATAS_DA_PAGINA = 20                 # Decisão 188 (23/12/2026: "Decisão 188, sim."). Com 10, a certa de 2 dos 25 pedidos reais nem chegava ao modelo
+CANDIDATAS_DAS_DUAS_PROCURAS = 2 * CANDIDATAS_DA_PAGINA      # as mais perto do pedido e as que têm o nome da coisa (base_de_leitura.candidatas_de_contagem)
 OBJETO_IGUAL = 0.98                       # a mesma compra republicada muda uma letra ou um espaço do objeto, nunca mais que isso na base de 23/12/2026
 SECRETARIA_NAO_INFORMADA = "Secretaria não informada no portal"
 # o que o portal traz no lugar da secretaria, já normalizado: o vazio, "Unidade Única" ou o nome da prefeitura inteira. O nome tem de ser só isso
@@ -222,6 +224,26 @@ def preparar(con: db.Conexao, usuario_id: int, *, objeto: str, guardada: Compras
     return base_de_leitura.preparar_candidatas(con, objeto, guardada)
 
 
+def corrigir(con: db.Conexao, usuario_id: int, *, objeto: str) -> dict[str, Any]:
+    """O pedido com a palavra errada trocada pela que existe (contato/palavra_certa.py), antes de o vetor, o modelo e a busca lerem o texto."""
+    _quem_pede(con, usuario_id)
+    return palavra_certa.corrigir(con, _texto("objeto", objeto, *TAMANHO_DO_TEXTO))
+
+
+def pela_metade(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, secretaria: str | None = None) -> dict[str, Any]:
+    """As compras de quem digitou a palavra pela metade, pela regra e sem o modelo (contato/palavra_pela_metade.py): primeiro as da palavra que mais perto a completa. Sai vazia
+    quando a palavra está inteira. Saída: {"palavras": as que a completam, "candidatas": até MOSTRADAS_PELA_METADE, com o cartão}."""
+    _quem_pede(con, usuario_id)
+    metade = palavra_pela_metade.ler(con, _texto("objeto", objeto, *TAMANHO_DO_TEXTO))
+    palavras, achadas = metade.palavras()[:PALAVRAS_PELA_METADE] if metade else [], {}
+    for palavra in palavras:
+        if len(achadas) < MOSTRADAS_PELA_METADE:
+            for c in candidatas(con, usuario_id, tipo=tipo, objeto=palavra, secretaria=secretaria, so_o_digitado=True)["candidatas"]:
+                if c.get("bate_por", nomes_da_coisa.PALAVRA) == nomes_da_coisa.PALAVRA:
+                    achadas.setdefault(c["chave_compra"], c)
+    return {"palavras": palavras, "candidatas": list(achadas.values())[:MOSTRADAS_PELA_METADE]}
+
+
 def _preparo(preparo: Any) -> dict[str, Any] | None:
     if preparo is not None and (not isinstance(preparo, dict) or set(preparo) != {"versao", "palavras"} or not isinstance(preparo["versao"], str)
                                 or not isinstance(preparo["palavras"], dict)
@@ -232,32 +254,52 @@ def _preparo(preparo: Any) -> dict[str, Any] | None:
 
 def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, vetor_do_pedido: str | None = None,
                secretaria: str | None = None, forma: str | None = None, preparo: dict[str, Any] | None = None, com_o_cartao: bool = True,
-               guardada: ComprasNaMemoria | None = None, pergunta: str | None = None) -> dict[str, Any]:
+               guardada: ComprasNaMemoria | None = None, pergunta: str | None = None, nomes: Any = None, so_o_digitado: bool = False,
+               nenhuma_digitada: bool = False, letras: int | None = None, so_as_mais_perto: bool = False) -> dict[str, Any]:
     """As candidatas do juiz, na ordem da busca, com os dados do cartão e da compra aberta. `forma` é a da compra nova: as que não servem
     para ela saem antes de a lista ser montada. `secretaria` é o slug de quem pede: cada compra
     volta com o nome da secretaria dela pelo cadastro (ou a unidade, como o portal escreveu, ou
     SECRETARIA_NAO_INFORMADA quando ele não a diz) e se é a mesma (Decisões 145 e 183). Sem `com_o_cartao` volta só o que o modelo lê.
-    Com `pergunta`, o resumo da pergunta que a tela vai fazer, volta também a "chave_da_resposta" desta lista e a "resposta_guardada" que o modelo já deu a ela, ou None."""
+    São as mais perto do pedido e, depois delas, as que têm um nome da coisa (contato/nomes_da_coisa.py): o que a pessoa digitou e os `nomes` que o modelo já disse. `so_o_digitado` deixa de fora as dos
+    outros nomes, enquanto o modelo não os disse, e `nenhuma_digitada` diz que a procura do que ela digitou já voltou vazia. `letras` é o tamanho que a lista da busca curta pode ter: a página manda o
+    que sobra do teto de gasto da busca, e o texto de cada compra encolhe até caber (base_de_leitura._as_que_o_modelo_le).
+    Com `so_as_mais_perto`, só as mais perto do pedido, sem nome nenhum e sem ler documento: é a lista da busca que passou do prazo (tela_compras_parecidas._as_mais_perto).
+    Com `pergunta`, o resumo da pergunta que a tela vai fazer, volta também o que o modelo já respondeu sobre esta lista: a que aponta a mais próxima em "chave_da_resposta", "resposta_guardada" (ou None) e
+    "com_outra_pessoa", e a que diz todas as iguais em "das_iguais", com "chave", "guardada" e "com_outra_pessoa"."""
     _tipo(tipo)
     _forma(forma)
     objeto = _texto("objeto", objeto, *TAMANHO_DO_TEXTO)
     if not isinstance(com_o_cartao, bool):
         raise EntradaInvalida("com_o_cartao tem de ser verdadeiro ou falso")
+    if not isinstance(so_o_digitado, bool) or not isinstance(nenhuma_digitada, bool) or (so_o_digitado and (nomes is not None or nenhuma_digitada)):
+        raise EntradaInvalida("so_o_digitado e nenhuma_digitada têm de ser verdadeiro ou falso, e so_o_digitado vem sozinho")
+    if not isinstance(so_as_mais_perto, bool) or so_as_mais_perto and (so_o_digitado or nenhuma_digitada or nomes is not None or letras is not None):
+        raise EntradaInvalida("so_as_mais_perto tem de ser verdadeiro ou falso, e vem sozinho")
+    if letras is not None and (isinstance(letras, bool) or not isinstance(letras, int) or letras < 0):
+        raise EntradaInvalida("letras tem de ser um número inteiro, de zero para cima")
+    if nomes is not None and (not isinstance(nomes, list) or len(nomes) > nomes_da_coisa.NOMES_NO_MAXIMO
+                              or not all(isinstance(n, str) and 0 < len(n) <= nomes_da_coisa.TAMANHO_DO_NOME for n in nomes)):
+        raise EntradaInvalida("nomes tem de ser a lista dos nomes da coisa que o modelo disse")
     usuario = _quem_pede(con, usuario_id)
-    lista = base_de_leitura.candidatas_de_contagem(con, objeto, vetor_do_pedido, quantas=CANDIDATAS_DA_PAGINA, guardada=guardada, preparo=_preparo(preparo),
-                                                   serve=lambda modalidade: formas_do_documento.serve(tipo, forma, modalidade))
+    lista = base_de_leitura.candidatas_de_contagem(con, objeto, vetor_do_pedido, quantas=CANDIDATAS_DA_PAGINA, guardada=guardada, preparo=_preparo(preparo), nomes=None if so_o_digitado else nomes or [], nenhuma_digitada=nenhuma_digitada,
+                                                   serve=lambda modalidade: formas_do_documento.serve(tipo, forma, modalidade), para_o_modelo=pergunta is not None, letras=letras, so_as_mais_perto=so_as_mais_perto)
     resposta: dict[str, Any] = {}
     if pergunta is not None:
         if not isinstance(pergunta, str) or not respostas_guardadas.CHAVE.fullmatch(pergunta):
             raise EntradaInvalida("pergunta tem de ser o resumo da pergunta que a tela faz ao modelo")
-        chave = respostas_guardadas.chave_da_pergunta("compra_parecida", objeto, [[c["chave_compra"], c["objeto"]] for c in lista], versao=pergunta)
-        prontas, com_outra = {}, []
+        chaves = {"compra_parecida": respostas_guardadas.chave_da_pergunta("compra_parecida", objeto, [[c["chave_compra"], c["objeto"]] for c in lista], versao=pergunta),
+                  "iguais_de_contagem": juiz.chave_das_iguais(objeto, lista)}
+        ditas: dict[str, tuple[dict[str, dict], list[str]]] = {}
         try:
             with con.transaction():      # a falha daqui desfaz só isto, e a lista sai: sem a resposta guardada, a tela pergunta ao modelo
-                prontas, com_outra = respostas_guardadas.ler_ou_pegar_a_vez(con, "compra_parecida", [chave], prefeitura=usuario.prefeitura_id)
+                for assunto, chave in chaves.items() if lista else ():            # sem compra não há escolha, e ninguém soltaria a vez de a perguntar
+                    ditas[assunto] = respostas_guardadas.ler_ou_pegar_a_vez(con, assunto, [chave], prefeitura=usuario.prefeitura_id)
         except psycopg.Error as erro:
             print(para_o_log(f"[compras-para-escolher] resposta guardada: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
-        resposta = {"chave_da_resposta": chave, "resposta_guardada": prontas.get(chave), "com_outra_pessoa": bool(com_outra)}
+            ditas = {}
+        guardada, com_outra = ({a: ditas.get(a, ({}, []))[n] for a in chaves} for n in (0, 1))
+        resposta = {"chave_da_resposta": chaves["compra_parecida"], "resposta_guardada": guardada["compra_parecida"].get(chaves["compra_parecida"]), "com_outra_pessoa": bool(com_outra["compra_parecida"]),
+                    "das_iguais": {"chave": chaves["iguais_de_contagem"], "guardada": guardada["iguais_de_contagem"].get(chaves["iguais_de_contagem"]), "com_outra_pessoa": bool(com_outra["iguais_de_contagem"])}}
     return {"tipo": tipo, "objeto": objeto, "candidatas": _com_o_cartao(con, usuario.prefeitura_id, lista, tipo, secretaria) if com_o_cartao else lista, **resposta}
 
 
@@ -265,7 +307,7 @@ def cartoes(con: db.Conexao, usuario_id: int, *, tipo: str, candidatas: Any, sec
     """O cartão e a compra aberta das candidatas que a operação `candidatas` devolveu sem eles, na mesma ordem."""
     _tipo(tipo)
     usuario = _quem_pede(con, usuario_id)
-    if (not isinstance(candidatas, list) or len(candidatas) > CANDIDATAS_DA_PAGINA
+    if (not isinstance(candidatas, list) or len(candidatas) > CANDIDATAS_DAS_DUAS_PROCURAS
             or not all(isinstance(c, dict) and {"chave_compra", "objeto", "linhas_da_mesma_compra"} <= set(c) and isinstance(c["linhas_da_mesma_compra"], list)
                        and c["chave_compra"] in c["linhas_da_mesma_compra"] for c in candidatas)):
         raise EntradaInvalida("candidatas tem de ser a lista que compras_para_escolher.candidatas devolveu")

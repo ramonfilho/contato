@@ -779,6 +779,7 @@ def test_cada_atributo_da_pagina_tem_um_uso_so_no_tela_js():
     procuras = [a for texto in re.findall(r"(?:\$|todos|matches)\('([^']*)'", codigo) for a in re.findall(r"\[(data-[a-z-]+)", texto)]
     assert len(set(procuras)) > 10
     assert {a for a in procuras if procuras.count(a) > 1} == {
+        "data-chave",        # a compra de cada cartão da busca do alto, para saber quais já estão na tela e quais entram com a lista inteira
         "data-procurar",     # o botão Procurar da linha, no clique e na espera dele
         "data-a-vista",      # as opções à vista, no clique em uma delas e na marca que acompanha a lista
         "data-em-lista",     # a lista que abre, na secretaria e no item da linha, que chega depois
@@ -1009,6 +1010,7 @@ def test_o_que_ela_escolheu_antes_de_a_pagina_voltar_com_erro_continua_dela(tela
     t.escolher_na_lista(1, 0)
     t.pg.click("button.primary[value=abrir]")
     playwright.expect(t.pg.get_by_text("quantidade maior que zero. Confira a linha 1.")).to_be_visible()
+    t.pg.wait_for_load_state()                    # a frase vem no HTML, e o teste escrevia antes de o programa da página começar a ouvir o campo
     t.escrever(1, "filtro desidratador")
     t.pg.click("h1")
     playwright.expect(t.linha(1, "[data-sugestao-do-sistema]")).to_have_text(f"Linha 1: {visual.TEXTO_MUDOU}")

@@ -75,6 +75,9 @@ SISTEMA_DE_FORA = (
     "PARECIDAS: os números das que compram outra coisa do mesmo tipo, com um documento que serviria de ponto de partida, no máximo 6, ou nenhuma\n"
     "É a mesma coisa quando o produto ou o serviço principal da compra é o do pedido, mesmo com outras palavras, outra quantidade, outro lugar ou outro público. "
     "Não é quando só o assunto, a secretaria ou o lugar é o mesmo. O serviço e o material dele são coisas diferentes: a compra só do material não é igual ao pedido do serviço, nem o contrário.")
+# A mesma pergunta para as compras de Contagem (28/12/2026), feita junto da que aponta a mais próxima (SISTEMA_COM_PARECIDA): a página mostra a compra em que as respostas concordam
+# (contato/tela_compras_parecidas.py, _Concordancia).
+SISTEMA_DE_CONTAGEM = SISTEMA_DE_FORA.replace("compras que outros órgãos já fizeram", "compras que a prefeitura já fez")
 # Com a mesma lista, as 3 da tela mudavam de uma vez para a outra mais do que com outros nomes: metade delas era outra. Por isso são 5 perguntas ao mesmo tempo, e decidem as 3
 # primeiras que chegam, no mesmo tempo da segunda de 3. Em 49 pedidos, a compra que as 3 chamaram de igual é a mesma coisa em 97 de cada 100, a de 2 iguais e 1 parecida em
 # 88, a de 1 igual e 2 parecidas em 69 e a que só uma citou em 24.
@@ -140,6 +143,11 @@ def nomes_da_coisa(objeto: str, chave: str, chamada: Callable[[str, dict], dict]
             "custo_usd": round(custo_em_dolar(dado.get("usage") or {}), 8)}
 
 
+def chave_dos_nomes(objeto: str) -> str:
+    """O nome da resposta guardada: o modelo, a pergunta dos nomes e as palavras do pedido. Quando um deles muda, a pergunta é feita de novo."""
+    return chave_da_pergunta("nomes_da_coisa", objeto, versao=versao_da_pergunta(SISTEMA_DOS_NOMES, MODELO, VOTOS_DOS_NOMES, QUANTOS_NOMES))
+
+
 def juntar_os_nomes(respostas: list[dict[str, Any]]) -> dict[str, Any]:
     """Os nomes que mais respostas deram, até QUANTOS_NOMES, e o comum mais citado: {"nomes", "comum", "custo_usd"}. No empate vale o que elas puseram mais na frente."""
     citados = Counter(n for r in respostas for n in r["nomes"])
@@ -151,7 +159,7 @@ def juntar_os_nomes(respostas: list[dict[str, Any]]) -> dict[str, Any]:
 
 def nomes_por_maioria(objeto: str, chave: str, chamada: Callable[[str, dict], dict] | None = None) -> dict[str, Any]:
     """VOTOS_DOS_NOMES respostas ao mesmo tempo, juntas (juntar_os_nomes) assim que BASTAM delas chegam, porque quem chama espera por elas. A que falha não conta, e sem
-    nenhuma levanta ErroDoJuiz: a busca sai só com o pedido."""
+    nenhuma levanta ErroDoJuiz: a busca sai só com o pedido. "inteira" diz se as BASTAM chegaram: com menos, os nomes servem à página da vez, e não se guardam."""
     respostas, erro = [], None
     fila = ThreadPoolExecutor(VOTOS_DOS_NOMES)
     for pronta in as_completed([fila.submit(nomes_da_coisa, objeto, chave, chamada) for _ in range(VOTOS_DOS_NOMES)]):
@@ -164,7 +172,7 @@ def nomes_por_maioria(objeto: str, chave: str, chamada: Callable[[str, dict], di
     fila.shutdown(wait=False)
     if not respostas:
         raise erro or ErroDoJuiz("nenhuma resposta")
-    return juntar_os_nomes(respostas)
+    return {**juntar_os_nomes(respostas), "inteira": len(respostas) == BASTAM}
 
 
 def corpo(objeto: str, candidatas: list[dict[str, Any]], sistema: str = SISTEMA) -> dict[str, Any]:
@@ -249,7 +257,7 @@ def aquecer(parametro: str) -> None:
 
 FUSO = timezone(timedelta(hours=-3))
 # {o texto de sistema: o nome da pergunta na tela Custo de IA}. contato/juiz_dos_precos.py põe as dele. Pergunta sem nome reprova em tests/test_custo_de_tudo_no_banco.py
-TAREFAS = {SISTEMA: "escolha_da_compra", SISTEMA_COM_PARECIDA: "escolha_da_compra", SISTEMA_DE_FORA: "escolha_em_outros_orgaos", SISTEMA_DOS_NOMES: "nomes_da_coisa"}
+TAREFAS = {SISTEMA: "escolha_da_compra", SISTEMA_COM_PARECIDA: "escolha_da_compra", SISTEMA_DE_CONTAGEM: "escolha_da_compra", SISTEMA_DE_FORA: "escolha_em_outros_orgaos", SISTEMA_DOS_NOMES: "nomes_da_coisa"}
 
 
 def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: float = TEMPO_DA_CHAMADA_S) -> dict:
@@ -371,8 +379,9 @@ def _maioria(votos: list[dict[str, Any]], candidatas: list[dict[str, Any]]) -> t
     return NENHUMA, None
 
 
-def _uma_de_fora(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict]) -> dict[str, Any]:
-    dado = chamada(chave, corpo(objeto, candidatas, SISTEMA_DE_FORA))
+def _uma_com_todas(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict], sistema: str) -> dict[str, Any]:
+    """Uma resposta da pergunta que diz todas as iguais e as parecidas, dos outros órgãos ou de Contagem."""
+    dado = chamada(chave, corpo(objeto, candidatas, sistema))
     texto = _texto_da_resposta(dado)
     uso = dado.get("usage") or {}
     iguais, parecidas = escolhas(texto, candidatas)
@@ -386,7 +395,7 @@ def julgar_todas_as_iguais(objeto: str, candidatas: list[dict[str, Any]], chave:
     mais da metade delas chamou de igual, das "parecidas", que mais da metade citou numa das duas linhas, e das "duvidosas", que só a minoria citou. Em cada lista a mais
     bem votada vem antes, com a igual valendo 2 e a parecida 1, e no empate vale a ordem das candidatas. "escolha" é a chave da primeira igual. A resposta que falha ou passa de
     `prazo_s` não vota, e sem nenhuma levanta ErroDoJuiz."""
-    votos, erro, ms = _votar(lambda: _uma_de_fora(objeto, candidatas, chave, chamada or chamar), candidatas, prazo_s, lambda votos: len(votos) >= BASTAM, VOTOS_DE_FORA)
+    votos, erro, ms = _votar(lambda: _uma_com_todas(objeto, candidatas, chave, chamada or chamar, SISTEMA_DE_FORA), candidatas, prazo_s, lambda votos: len(votos) >= BASTAM, VOTOS_DE_FORA)
     de_igual = Counter(n for v in votos for n in v["iguais"])
     citadas = de_igual + Counter(n for v in votos for n in v["parecidas"])
     na_ordem = sorted(citadas, key=lambda n: (-citadas[n] - de_igual[n], n))
@@ -396,6 +405,20 @@ def julgar_todas_as_iguais(objeto: str, candidatas: list[dict[str, Any]], chave:
             "escolha": next((c["chave_compra"] for c in candidatas if iguais and c["numero"] == iguais[0]), None), "resposta": votos[0]["resposta"], "votos": [v["iguais"] for v in votos],
             "tokens_de_saida": max(v["tokens_de_saida"] for v in votos), **({"falhas": para_o_log(erro)[:200]} if erro else {}),
             "ms": ms, "custo_usd": _custo_de_todos(votos, VOTOS_DE_FORA)}
+
+
+def chave_das_iguais(objeto: str, candidatas: list[dict[str, Any]]) -> str:
+    """O nome da resposta guardada de iguais_de_contagem: as palavras do pedido e a lista que o modelo lê."""
+    versao = versao_da_pergunta(SISTEMA_DE_CONTAGEM, MODELO, VOTOS_DE_FORA, BASTAM)
+    return chave_da_pergunta("iguais_de_contagem", objeto, [[c["chave_compra"], c["objeto"]] for c in candidatas], versao=versao)
+
+
+def iguais_de_contagem(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None, *, prazo_s: float | None = None) -> dict[str, Any]:
+    """Quais das compras de Contagem são a mesma coisa que o pedido, e quais são parecidas, em VOTOS_DE_FORA respostas ao mesmo tempo, das quais valem as BASTAM primeiras. Saída: em "iguais" e em
+    "parecidas", as chaves que cada resposta disse, uma lista por resposta, porque quem monta a lista conta em quantas a compra está. "inteira" diz se as BASTAM chegaram. Sem nenhuma, levanta ErroDoJuiz."""
+    votos, _, ms = _votar(lambda: _uma_com_todas(objeto, candidatas, chave, chamada or chamar, SISTEMA_DE_CONTAGEM), candidatas, prazo_s, lambda votos: len(votos) >= BASTAM, VOTOS_DE_FORA)
+    da = {c["numero"]: c["chave_compra"] for c in candidatas}
+    return {**{qual: [[da[n] for n in v[qual]] for v in votos] for qual in ("iguais", "parecidas")}, "inteira": len(votos) >= BASTAM, "ms": ms, "custo_usd": _custo_de_todos(votos, VOTOS_DE_FORA)}
 
 
 def _custo_de_todos(votos: list[dict[str, Any]], quantas: int = VOTOS) -> float:
@@ -458,37 +481,43 @@ RESPOSTAS_DA_RELACAO, TENTATIVAS_DA_RELACAO = 2, 3
 
 
 def chave_da_relacao(objeto: str, da_compra: str) -> str:
-    """O nome da resposta guardada desta relação: as palavras do pedido e o texto da compra que o modelo lê."""
-    return chave_da_pergunta("relacao", corta_sem_cpf(para_o_modelo(objeto), LETRAS_DO_PEDIDO_NA_RELACAO), corta_sem_cpf(da_compra, LETRAS_DA_COMPRA_NA_RELACAO), versao=RESUMO_DA_PERGUNTA)
+    """O nome da resposta guardada desta relação: as palavras do pedido e o texto da compra que o modelo lê. A versão diz quantas respostas ela junta e que guarda a dúvida: a guardada
+    antes de 28/12/2026 não dizia se as duas discordaram, e não serve mais."""
+    versao = versao_da_pergunta(SISTEMA_COM_PARECIDA, MODELO, RESPOSTAS_DA_RELACAO, "com a duvida")
+    return chave_da_pergunta("relacao", corta_sem_cpf(para_o_modelo(objeto), LETRAS_DO_PEDIDO_NA_RELACAO), corta_sem_cpf(da_compra, LETRAS_DA_COMPRA_NA_RELACAO), versao=versao)
 
 
-def _relacao_de_uma(objeto: str, compra: dict[str, Any], chave: str, chamada: Callable[[str, dict], dict] | None, ate: float) -> tuple[str | None, float]:
-    """(igual, parecida, nenhuma ou None quando não se sabe, custo). Quando a primeira resposta diz parecida ela basta, porque a segunda não mudaria a etiqueta. Na igual e na sem
-    relação vem uma segunda, e só vale o que as duas dizem: na dúvida é parecida, porque o erro que importa é esconder uma compra que serve."""
+def _uma_relacao(objeto: str, compra: dict[str, Any], chave: str, chamada: Callable[[str, dict], dict] | None, ate: float) -> tuple[str | None, float]:
+    """(igual, parecida, nenhuma ou None quando não se sabe, custo) de uma resposta. A que falha é pedida de novo enquanto há prazo."""
     candidata = [{"numero": 1, "chave_compra": compra["chave"], "objeto": corta_sem_cpf(str(compra["objeto"]), LETRAS_DA_COMPRA_NA_RELACAO)}]
-    ditas: list[str] = []
-    custo = 0.0
-    for _ in range(TENTATIVAS_DA_RELACAO):
-        if PARECIDA in ditas or len(ditas) == RESPOSTAS_DA_RELACAO or time.perf_counter() > ate:
+    for _ in range(TENTATIVAS_DA_RELACAO - 1):
+        if time.perf_counter() > ate:
             break
         try:
             r = julgar(corta_sem_cpf(para_o_modelo(objeto), LETRAS_DO_PEDIDO_NA_RELACAO), candidata, chave, chamada, com_parecida=True)
+            return r["veredito"], r["custo_usd"]
         except ErroDoJuiz:
             continue
-        ditas.append(r["veredito"])
-        custo += r["custo_usd"]
-    if PARECIDA in ditas or len(set(ditas)) == 2:
-        return PARECIDA, custo
-    return (ditas[0] if len(ditas) == RESPOSTAS_DA_RELACAO else None), custo
+    return None, 0.0
+
+
+def _juntar_as_duas(ditas: list[str | None]) -> str | None:
+    """Só vale igual ou nenhuma quando as duas respostas dizem o mesmo. Na dúvida é parecida, porque o erro que importa é esconder uma compra que serve."""
+    if PARECIDA in ditas or len(set(ditas) - {None}) == 2:
+        return PARECIDA
+    return None if None in ditas else ditas[0]
 
 
 def relacoes(objeto: str, compras: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None, *, prazo_s: float) -> dict[str, Any]:
     """{"relacao": {chave da compra: igual, parecida ou nenhuma}, "custo_usd", "ms"} das `compras` ({"chave", "objeto"}), cada uma na sua pergunta e todas ao mesmo tempo. A de que
     não vieram as respostas não aparece, e depois de `prazo_s` nenhuma pergunta nova sai. Sem nenhuma relação, levanta ErroDoJuiz."""
     inicio = time.perf_counter()
-    with ThreadPoolExecutor(max(1, len(compras))) as fila:
-        prontas = list(fila.map(lambda c: _relacao_de_uma(objeto, c, chave, chamada, inicio + prazo_s), compras))
-    saida = {c["chave"]: qual for c, (qual, _) in zip(compras, prontas, strict=True) if qual is not None}
+    # as duas respostas de cada compra saem juntas, porque a página espera por elas antes de mostrar a lista
+    with ThreadPoolExecutor(max(1, len(compras) * RESPOSTAS_DA_RELACAO)) as fila:
+        prontas = list(fila.map(lambda c: _uma_relacao(objeto, c, chave, chamada, inicio + prazo_s), [c for c in compras for _ in range(RESPOSTAS_DA_RELACAO)]))
+    ditas = [_juntar_as_duas([qual for qual, _ in prontas[i:i + RESPOSTAS_DA_RELACAO]]) for i in range(0, len(prontas), RESPOSTAS_DA_RELACAO)]
+    saida = {c["chave"]: qual for c, qual in zip(compras, ditas, strict=True) if qual is not None}
     if not saida:
         raise ErroDoJuiz("nenhuma resposta sobre as compras de Contagem")
-    return {"relacao": saida, "custo_usd": round(sum(custo for _, custo in prontas), 8), "ms": round((time.perf_counter() - inicio) * 1000, 1)}
+    duvida = [c["chave"] for i, c in enumerate(compras) if NENHUMA in (duas := [qual for qual, _ in prontas[i * RESPOSTAS_DA_RELACAO:(i + 1) * RESPOSTAS_DA_RELACAO]]) and len(set(duas)) > 1]
+    return {"relacao": saida, "duvida": duvida, "custo_usd": round(sum(custo for _, custo in prontas), 8), "ms": round((time.perf_counter() - inicio) * 1000, 1)}

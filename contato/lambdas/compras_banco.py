@@ -296,7 +296,7 @@ OPERACOES = ("leis.para_ler", "leis.artigos", "leis.leitura_gravar", "leis.candi
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
              "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "pedido.abrir", "pedido.encaixar", "pedido.candidatos", "compras_por_item.ja_lidos", "compras_por_item.descricoes", "compras_por_item.gravar", "compras_por_item.nomes", "prova.processo", "partes_do_documento_da_compra.gravar", "partes_do_documento_da_compra.refazer",
-             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.preparar", "compras_para_escolher.candidatas", "compras_para_escolher.cartoes", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "compras_para_escolher.mostradas", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
+             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.corrigir", "compras_para_escolher.pela_metade", "compras_para_escolher.preparar", "compras_para_escolher.candidatas", "compras_para_escolher.cartoes", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "compras_para_escolher.mostradas", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 OPERACOES += ("recusas_do_portal.ler", "recusas_do_portal.guardar", "recusas_do_portal.lista")
 OPERACOES += ("base_de_precos.gravar", "base_de_precos.contar_palavras")  # a base da pesquisa de preços (contato/precos_no_banco.py)
 OPERACOES += ("acesso.cascata_e_pagina", "telas.reler")  # os acessos e a lista da página numa conexão só, e a releitura de depois da carga da noite (27/12/2026)
@@ -304,6 +304,7 @@ COM_OS_ACESSOS = frozenset({"compra.listar", "busca.buscar", "fornecedores.lista
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
 OPERACOES += ("pedido.medidas", "pedido.guardado", "item_ja_escolhido.guardar", "item_ja_escolhido.por_pensar")      # o item que já foi escolhido para o mesmo texto (contato/item_ja_escolhido.py)
 OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar", "respostas_guardadas.contar", "respostas_guardadas.soltar", "respostas_guardadas.esquecer")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
+OPERACOES += ("respostas_guardadas.guardar_os_nomes_prontos",)            # os nomes que vêm no pacote, chamada pela cópia das 23:50 (contato/lambdas/compras_copia.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("acesso.identificar_usuario", "complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.confirmar_linha", "complemento.preparar", "complemento.medidas", "complemento.responder_medidas", "complemento.rascunho")   # a entrega, os tamanhos, o plano e a dotação do pedido
@@ -846,7 +847,9 @@ def partes_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
 CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campos opcionais)
     "compras_para_escolher.pedido": ({"usuario_id", "processo_id"}, {"tipo", "forma"}),
     "compras_para_escolher.preparar": ({"usuario_id", "objeto"}, set()),
-    "compras_para_escolher.candidatas": ({"usuario_id", "tipo", "objeto"}, {"vetor_do_pedido", "secretaria", "forma", "preparo", "com_o_cartao", "pergunta"}),
+    "compras_para_escolher.corrigir": ({"usuario_id", "objeto"}, set()),
+    "compras_para_escolher.pela_metade": ({"usuario_id", "tipo", "objeto"}, {"secretaria"}),
+    "compras_para_escolher.candidatas": ({"usuario_id", "tipo", "objeto"}, {"vetor_do_pedido", "secretaria", "forma", "preparo", "com_o_cartao", "pergunta", "nomes", "so_o_digitado", "nenhuma_digitada", "letras", "so_as_mais_perto"}),
     "compras_para_escolher.cartoes": ({"usuario_id", "tipo", "candidatas"}, {"secretaria"}),
     "compras_para_escolher.escolher": ({"usuario_id", "processo_id", "tipo", "origem", "mostradas", "texto_buscado"},
                                        {"chave_compra", "linhas", "objeto", "orgao", "sugerida", "so_o_documento"}),
@@ -981,6 +984,10 @@ def compras_para_escolher_executar(con: db.Conexao, op: str, argumentos: dict) -
     try:
         if op == "compras_para_escolher.preparar":
             return compras_para_escolher.preparar(con, usuario, **resto, guardada=_compras)
+        if op == "compras_para_escolher.pela_metade":
+            return compras_para_escolher.pela_metade(con, usuario, **resto)
+        if op == "compras_para_escolher.corrigir":
+            return compras_para_escolher.corrigir(con, usuario, **resto)
         if op == "compras_para_escolher.candidatas":
             return compras_para_escolher.candidatas(con, usuario, **resto, guardada=_compras)
         if op == "compras_para_escolher.cartoes":
@@ -1459,6 +1466,10 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return precos_no_banco.contar_palavras(con)
     if op.startswith("compras_para_escolher."):
         return compras_para_escolher_executar(con, op, argumentos)
+    if op == "respostas_guardadas.guardar_os_nomes_prontos":
+        if argumentos:
+            raise EventoInvalido(f"{op} nao recebe nada")
+        return respostas_guardadas.guardar_os_nomes_prontos(con)
     if op.startswith("respostas_guardadas."):
         campo = {"ler": {"chaves"}, "guardar": {"respostas"}, "soltar": {"chaves"}, "contar": set(), "esquecer": set()}[op.partition(".")[2]]
         de_uma_pessoa = set() if op.endswith(".esquecer") else {"usuario_id"}      # esquecer vale para todas as prefeituras: só o programa, nunca uma pessoa

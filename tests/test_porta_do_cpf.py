@@ -323,6 +323,8 @@ def test_o_pedido_comprido_pela_pagina_inteira(cheio, site, monkeypatch):  # noq
     enviados = []
     monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto: enviados.append(objeto) or (None, {}))
     monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: enviados.append(objeto) or {"escolha": None, "custo_usd": 0.0})
+    # no pedido comprido só entra a compra que tem um dos nomes que o modelo disse, e a pergunta deles também leva o texto para fora
+    monkeypatch.setattr(tela, "adiantar_os_nomes", lambda objeto, fonte=None: enviados.append(objeto) or (lambda espera=False: {"nomes": ["café"], "comum": None, "custo_usd": 0.0}))
     site.ligar_a_busca_de_fora()
     for texto in list(_cortados(pagina.TAMANHO_DO_TEXTO))[::4]:
         espera = site.so_abrir(f"processo={cheio['processo']}&tipo={TR}")["body"]
@@ -474,7 +476,6 @@ GRAVAM_CORTADO = {
     ("compras_da_copia", "orgaos_do_cliente.TAMANHO_DO_TEXTO"): "só sai na pista do órgão, cortada em 160 depois da regra",
     ("compras_para_escolher", "TAMANHO_DO_TEXTO[1]"): "não corta o que grava: recusa o comprido. A saída é a caixa do próprio servidor",
     ("processo_da_compra", "TAMANHO_DO_TITULO"): "o fim do título é a medida ou o código do produto do catálogo",
-    ("processo_da_compra", "TAMANHO_DO_TITULO - 20"): "o mesmo título",
     ("documentos_da_compra", "80"): NADA, ("documentos_da_compra", "64"): NADA, ("documentos_da_compra", "60"): NADA, ("partes_no_banco", "MAXIMO_DA_VERSAO"): NADA,
     ("documentos_da_compra", "MAXIMO_DE_PALAVRAS_NOVAS"): NADA, ("compra_de_fora", "80"): NADA, ("compra_de_fora", "120"): NADA, ("compra_de_fora", "300"): NADA,
     ("fila_da_leitura_de_imagem", "60"): NADA, ("leitura_de_imagem", "MAXIMO_NO_ZIP"): NADA, ("referencia_ao_plano", "MAXIMO_NO_ZIP"): NADA,

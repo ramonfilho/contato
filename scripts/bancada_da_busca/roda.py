@@ -48,8 +48,10 @@ PORTAS = {
     "banco": ("contato.lambdas.compras_banco", ("executar", "PASTA")),
     "vetor": ("contato.vetor_de_sentido", ("MODELO", "DIMENSOES")),
 }
+ORDEM_DAS_CHAMADAS = {f"compras_para_escolher.{op}": n for n, op in enumerate(("preparar", "candidatas", "cartoes"))}      # as outras correm ao lado destas, e vão no fim
 VOLTAS_DO_BANCO = 3
 TENTATIVAS_DO_MODELO = 6
+SO_NA_CHAVE_PAGA = ("inference_geo",)      # o país em que o modelo roda. A assinatura recusa o campo desde 28/12/2026 (erro 400), e ele muda o preço, e não a resposta
 TENTATIVA_S = 15                  # a resposta boa chega em 1 a 3 s. A que passa disso está presa na assinatura, e perguntar de novo é mais curto
 
 
@@ -87,7 +89,7 @@ def perguntar_ao_claude(claude: str, pedido: dict[str, Any], ate: float = float(
     limpo = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "AWS")) and "THINK" not in k and "EFFORT" not in k}
     ambiente = {**limpo, **{f"CLAUDE_CODE_DISABLE_{nome}": "1" for nome in ("AUTO_MEMORY", "CLAUDE_MDS", "ATTACHMENTS", "GIT_INSTRUCTIONS", "THINKING")},
                 "CLAUDE_CODE_MAX_RETRIES": "0", "API_TIMEOUT_MS": str(1000 * TENTATIVA_S),
-                "CLAUDE_CODE_EXTRA_BODY": json.dumps({k: v for k, v in pedido.items() if k not in ("model", "system", "messages")})}
+                "CLAUDE_CODE_EXTRA_BODY": json.dumps({k: v for k, v in pedido.items() if k not in ("model", "system", "messages", *SO_NA_CHAVE_PAGA)})}
     comando = [claude, "-p", "--model", pedido["model"], "--output-format", "stream-json", "--verbose",
                "--setting-sources", "project", "--system-prompt", _texto_de(pedido.get("system") or ""), "--tools", "", "--strict-mcp-config",
                "--no-session-persistence", "--disable-slash-commands"]
@@ -128,11 +130,26 @@ class Respostas:
 
     def __init__(self, pasta: str, claude: str, ate: float):
         self.pasta, self.claude, self.ate = Path(pasta), claude, ate
+        self.trava, self.uma_por_vez = threading.Lock(), defaultdict(threading.Lock)
+
+    def _arquivo(self, resumo: str, vez: int) -> Path:
+        return self.pasta / resumo[:2] / f"{resumo}_{vez}.json.gz"
+
+    def ja_dita(self, pedido: dict[str, Any]) -> dict[str, Any] | None:
+        """O que o modelo já respondeu a esta mesma pergunta, ou None. Nenhuma pergunta sai daqui."""
+        arquivo = self._arquivo(resumo_de(pedido), 0)
+        return json.loads(gzip.decompress(arquivo.read_bytes()))["corpo"] if arquivo.exists() else None
 
     def pegar(self, pedido: dict[str, Any], vez: int) -> tuple[str, dict[str, Any], bool]:
         """(o resumo da pergunta, a resposta, se ela foi feita agora)."""
         resumo = resumo_de(pedido)
-        arquivo = self.pasta / resumo[:2] / f"{resumo}_{vez}.json.gz"
+        arquivo = self._arquivo(resumo, vez)
+        with self.trava:                 # a escolha entre uma compra só e a relação dela são a mesma pergunta, feitas ao mesmo tempo
+            desta = self.uma_por_vez[arquivo.name]
+        with desta:
+            return self._pegar(pedido, resumo, arquivo)
+
+    def _pegar(self, pedido: dict[str, Any], resumo: str, arquivo: Path) -> tuple[str, dict[str, Any], bool]:
         if arquivo.exists():
             return resumo, json.loads(gzip.decompress(arquivo.read_bytes())), False
         resposta = perguntar_ao_claude(self.claude, pedido, self.ate)
@@ -166,6 +183,16 @@ def abrir_as_portas(codigo: str) -> SimpleNamespace:
     return abertas
 
 
+def _na_ordem(chamada: dict[str, Any]) -> int:
+    return ORDEM_DAS_CHAMADAS.get(chamada["op"], len(ORDEM_DAS_CHAMADAS))
+
+
+def quantas_respostas(juiz: Any, sistema: Any) -> int:
+    """Quantas respostas a versão pede a cada pergunta: os nomes da coisa e a que diz todas as iguais de Contagem têm mais do que a escolha."""
+    de_cada = {getattr(juiz, "SISTEMA_DOS_NOMES", None): getattr(juiz, "VOTOS_DOS_NOMES", 0), getattr(juiz, "SISTEMA_DE_CONTAGEM", None): getattr(juiz, "VOTOS_DE_FORA", 0)}
+    return de_cada.get(sistema) or juiz.VOTOS
+
+
 class Versao:
     def __init__(self, tarefa: dict[str, Any]):
         self.tarefa, self.v = tarefa, abrir_as_portas(tarefa["codigo"])
@@ -176,8 +203,8 @@ class Versao:
         self.eventos: dict[str, dict[str, Any]] = {}
         self.votos: list[dict[str, Any]] = []
         self.espera: dict[str, float] | None = None          # no modo espera, do pedido da vez: {"vetor": ms, "modelo": ms}
-        self.ultima: dict[str, Any] | None = None            # a última resposta do modelo, no formato que esta versão entende
-        self.pronta: dict[str, Any] | None = None            # nos modos do tempo, a resposta que serve para todo pedido
+        self.ultimas: dict[str, dict[str, Any]] = {}         # de cada pergunta que esta versão faz (a escolha, os nomes da coisa, a relação), a última resposta do modelo
+        self.prontas: dict[str, dict[str, Any]] | None = None      # nos modos do tempo, a resposta de cada pergunta, que serve para todo pedido
         nuvem, juiz = self.v.nuvem, self.v.juiz
         nuvem.invocar, nuvem.cliente, nuvem.ler_parametro = self._funcao_do_vetor, self._sem_nuvem, lambda nome, **_: "a bancada nao tem chave"
         juiz.chamar = self._modelo
@@ -185,8 +212,27 @@ class Versao:
         if tarefa["modo"] == "acerto":
             # o programa do Claude leva de 2 a 4 s para começar, e a assinatura às vezes espera. Nada disso existe no ar, e por isso o acerto não tem prazo: os
             # limites da versão valem na conta do tempo
-            self.v.pagina.PRAZO_DA_BUSCA_S = 3600.0
+            for prazo in ("PRAZO_DA_BUSCA_S", "PRAZO_DA_LISTA_S", "PRAZO_DO_RESTO_S", "PRAZO_DAS_DUAS_S", "PRAZO_SEM_NADA_S"):
+                if hasattr(self.v.pagina, prazo):
+                    setattr(self.v.pagina, prazo, 3600.0)
+            if hasattr(self.v.pagina, "ESPERA_DA_PRIMEIRA_S"):      # a segunda lista sai assim que se sabe que é outra, e o que aparece não depende da pressa do Mac
+                self.v.pagina.ESPERA_DA_PRIMEIRA_S = 0.0
+        if hasattr(self.v.tela, "adiantar_os_nomes"):
+            self.v.tela.adiantar_os_nomes = self._os_nomes(self.v.tela.adiantar_os_nomes, prontos=tarefa["modo"] != "acerto")
+        if tarefa.get("sem_modelo") and hasattr(self.v.pagina, "_Rodada"):      # sem o modelo de propósito, só se mede o banco da busca: a lista das mais perto, que entra quando ele cai, fica de fora
+            self.v.pagina._Rodada.respondida = lambda *_: True
         self.con = None if tarefa["modo"] in ("eventos", "migrar") else self.v.db.conectar_leitura("compras", tarefa["banco"])
+
+    @staticmethod
+    def _os_nomes(de_verdade: Any, prontos: bool = True) -> Any:
+        """Desde 27/12/2026 a página mostra a lista em duas partes quando os outros nomes da coisa não chegaram, e o número de chamadas ao banco depende de quem responde primeiro.
+        No tempo a bancada mede a lista inteira, que espera os nomes: a mesma busca faz sempre as mesmas chamadas. No acerto a primeira parte sai sempre sem eles (_em_partes)."""
+        def adiantar(*a: Any, **mais: Any) -> Any:
+            chegaram = de_verdade(*a, **mais)
+            if chegaram is not None:
+                chegaram.prontos = lambda: prontos
+            return chegaram
+        return adiantar
 
     # ---- o que sai do programa
 
@@ -209,31 +255,39 @@ class Versao:
     def _modelo(self, chave: str, pedido: dict[str, Any], abre: Any = None, tempo: float | None = None) -> dict[str, Any]:
         if self.tarefa.get("sem_modelo"):
             raise self.v.juiz.ErroDoJuiz("a bancada so mede o banco")
-        if self.pronta is not None:
+        qual = resumo_de({k: v for k, v in pedido.items() if k != "messages"})
+        if self.prontas is not None:
+            guardada = self.respostas.ja_dita(pedido)          # os nomes da coisa mudam o que o banco procura, e por isso vale a resposta do próprio pedido quando o acerto já a tem
+            if guardada is None and qual not in self.prontas:
+                raise ForaDaBancada("a versão fez ao modelo uma pergunta que o pedido de resposta sabida não tinha feito")
             if self.espera is not None:
                 ms, limite = self.espera["modelo"], 1000 * (tempo or self.v.juiz.TEMPO_DA_CHAMADA_S)
                 time.sleep(min(ms, limite) / 1000)
                 if ms > limite:                               # no ar a chamada teria parado no limite da versão
                     raise self.v.juiz.ErroDoJuiz("TimeoutError")
-            return copy.deepcopy(self.pronta)
+            return copy.deepcopy(guardada or self.prontas[qual])
         resumo = resumo_de(pedido)
         with self.trava:
             # as respostas da mesma pergunta se repetem em rodízio. A terceira pode começar com o pedido seguinte já rodando, e a lista é a do pedido dela
-            vez, self.vez[resumo], votos = self.vez[resumo] % self.v.juiz.VOTOS, self.vez[resumo] + 1, self.votos
+            quantas = quantas_respostas(self.v.juiz, pedido.get("system"))
+            vez, self.vez[resumo], votos = self.vez[resumo] % quantas, self.vez[resumo] + 1, self.votos
         _, resposta, nova = self.respostas.pegar(pedido, vez)
         uso = resposta["corpo"]["usage"]
         with self.trava:
-            self.ultima = resposta["corpo"]
+            self.ultimas[qual] = resposta["corpo"]
             votos.append({"ms": resposta["ms"], "entrada": uso["input_tokens"], "saida": uso["output_tokens"], "nova": nova,
-                          "pergunta": resumo_de({k: v for k, v in pedido.items() if k != "messages"})})
+                          "pergunta": qual})
         return copy.deepcopy(resposta["corpo"])
 
     def _na_copia(self, anotadas: list[dict[str, Any]]) -> Any:
         """A função do banco: a mesma operação, na cópia, com a ida e a volta em JSON."""
+        uma_por_vez = threading.Lock()
+
         def chamar(op: str, argumentos: dict[str, Any], leitura_s: float | None = None) -> Any:
             inicio = time.perf_counter()
             try:
-                resposta = json.loads(json.dumps(self.v.banco.executar(self.con, op, json.loads(json.dumps(argumentos)))))
+                with uma_por_vez:                # a cópia tem uma conexão só, e a página em duas partes chama o banco de duas linhas ao mesmo tempo
+                    resposta = json.loads(json.dumps(self.v.banco.executar(self.con, op, json.loads(json.dumps(argumentos)))))
             except ForaDaBancada:
                 raise
             except Exception as erro:  # noqa: BLE001 - no ar toda falha da função volta à tela como recusa
@@ -243,12 +297,20 @@ class Versao:
         return chamar
 
     def _das_gravadas(self, gravadas: list[dict[str, Any]]) -> Any:
-        fila = iter(gravadas)
+        """As respostas gravadas, com o tempo de cada uma. A página lê o que o modelo já respondeu numa linha à parte, e por isso a ordem só vale entre as chamadas da mesma operação."""
+        filas: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for g in gravadas:
+            filas[g["op"]].append(g)
 
         def chamar(op: str, argumentos: dict[str, Any], leitura_s: float | None = None) -> Any:
-            gravada = next(fila, None)
-            if gravada is None or gravada["op"] != op:
-                raise ForaDaBancada("na repetição, a versão chamou o banco em outra ordem")
+            if argumentos.get("so_as_mais_perto"):       # a lista da busca que passou do prazo não foi gravada: ela é a primeira da mesma busca, com os cartões
+                op = "compras_para_escolher.cartoes"
+                time.sleep(sum(g["ms"] for g in gravadas if g["op"] in (op, "compras_para_escolher.candidatas")) / 1000)
+                return {"candidatas": copy.deepcopy(next(g["resposta"]["candidatas"] for g in gravadas if g["op"] == op))}
+            with self.trava:
+                gravada = filas[op].pop(0) if filas[op] else None
+            if gravada is None:
+                raise ForaDaBancada("na repetição, a versão fez ao banco uma chamada que não tinha feito")
             s = gravada["ms"] / 1000
             time.sleep(min(s, leitura_s) if leitura_s else s)
             if leitura_s and s > leitura_s:
@@ -258,11 +320,32 @@ class Versao:
 
     # ---- um pedido
 
+    def _em_partes(self, fonte: Any) -> Any:
+        """O acerto conta a lista que a pessoa vê: a página a pede em duas partes desde 27/12/2026, a primeira sem os outros nomes da coisa, e a segunda só quando a primeira diz que falta."""
+        if self.tarefa["modo"] != "acerto" or not hasattr(self.v.pagina, "PRAZO_DA_LISTA_S"):
+            return fonte
+        inteira = fonte.tres_compras
+
+        def em_partes(*a: Any, **mais: Any) -> dict[str, Any]:
+            parte = inteira(*a, **mais, em_partes=True)
+            if not parte.get("falta_completar"):
+                return parte
+            resto = inteira(*a, **mais, na_tela=[c["chave_compra"] for c in parte["compras"]])
+            if parte["compras"]:         # a segunda parte só fala das compras novas. A que já estava na tela continua nela, com a seleção que tinha (tela_compras_parecidas._completar)
+                igual = parte["sugerida"] or "igual" in (resto.get("relacoes") or {}).values()
+                resto.update(sugerida=parte["sugerida"], modelo_disse="escolheu" if igual else "parecida")
+            resto["medida"]["custo_usd"] = round(resto["medida"].get("custo_usd", 0.0) + parte["medida"].get("custo_usd", 0.0), 8)
+            return resto
+        fonte.tres_compras = em_partes
+        return fonte
+
     def _listar(self, pedido: dict[str, Any], chamar: Any) -> dict[str, Any]:
-        """As 3 compras que a página mostraria, com o texto cortado como a página corta."""
+        """As 3 compras que a página mostraria, com o texto cortado como a página corta. Cada busca da medida é a primeira daquele texto: a versão que guarda o vetor na
+        memória da tela (27/12/2026) responderia na hora à segunda, e a espera do vetor sumia da conta (1.505 ms no lugar de 1.800)."""
+        getattr(self.v.tela, "_VETORES_FEITOS", {}).clear()
         evento = {"op": "compras_para_escolher.listar", "usuario_id": self.tarefa["usuario_id"], "tipo": pedido["tipo"],
                   "objeto": " ".join(pedido["pedido"].split())[:self.v.pagina.TAMANHO_DO_TEXTO], **{k: pedido[k] for k in ("forma", "secretaria") if pedido.get(k)}}
-        resposta = self.v.tela.listar_tres(evento, self.v.tela.Fonte(chamar))
+        resposta = self.v.tela.listar_tres(evento, self._em_partes(self.v.tela.Fonte(chamar)))
         if resposta.get("ok") is not True:
             raise ForaDaBancada(f"a busca recusou o pedido {pedido['n']} ({motivo_sem_o_pedido(resposta.get('erro'))})")
         medida = resposta["resultado"]["medida"]
@@ -314,7 +397,7 @@ class Versao:
     def _aprontar(self) -> list[dict[str, Any]]:
         """A primeira busca, com o pedido de resposta sabida. Devolve as chamadas dela ao banco, que são as mais lentas: a cópia nova da função lê as compras inteiras."""
         chamadas = self._pedido(self.tarefa["sabido"])["chamadas"]
-        self.pronta = self.ultima
+        self.prontas = dict(self.ultimas)
         return chamadas
 
     def banco(self) -> None:
@@ -322,6 +405,7 @@ class Versao:
         _escreve({"primeira_busca_ms": round(sum(c["ms"] for c in self._aprontar()), 1)})
         voltas = [[self._pedido(p)["chamadas"] for p in pedidos] for _ in range(VOLTAS_DO_BANCO)]
         for p, *passadas in zip(pedidos, *voltas, strict=True):
+            passadas = [sorted(passada, key=_na_ordem) for passada in passadas]      # as que correm juntas acabam ora uma, ora outra na frente
             if len({tuple(c["op"] for c in passada) for passada in passadas}) != 1:
                 raise ForaDaBancada("a mesma busca chamou o banco de jeitos diferentes")
             _escreve({"n": p["n"], "chamadas": [[iguais[0]["op"], round(statistics.median(c["ms"] for c in iguais), 1)] for iguais in zip(*passadas, strict=True)]})
@@ -329,7 +413,7 @@ class Versao:
     def esperar(self) -> None:
         self._aprontar()
         for p in self.tarefa["pedidos"]:
-            gravadas, medidas = self._pedido(p)["chamadas"], self.tarefa["chamadas"][p["n"]]
+            gravadas, medidas = sorted(self._pedido(p)["chamadas"], key=_na_ordem), self.tarefa["chamadas"][p["n"]]
             if [c["op"] for c in gravadas] != [op for op, _ in medidas]:
                 raise ForaDaBancada("a mesma busca chamou o banco de jeitos diferentes")
             self.espera = self.tarefa["espera"][p["n"]]

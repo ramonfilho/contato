@@ -22,6 +22,7 @@ from contato import etapas_da_compra as etapas
 from contato import exigencias_da_compra_inteira as da_inteira
 from contato import passos_de_fora
 from contato import tela_visual as visual
+from contato.nome_da_compra import titulo_limpo
 from contato.tela_visual import _e, icone
 
 COLUNA_DO_VALOR = '<th scope="col" class="num">Valor estimado</th>'
@@ -204,7 +205,8 @@ def moldura(titulo: str, corpo: str, *, base: str, cascata: dict, compra: dict, 
     """Toda página da compra: o menu, a trilha, as 9 etapas e o corpo. `aqui` é o nome desta página, que vai no `de` dos caminhos das etapas."""
     numero = compra["processo"]["id"]
     trilha: list[tuple[str, str | None]] = [("Compras", f"{base}{LISTA}")]
-    trilha += [(compra["processo"]["referencia"], None)] if aqui == "compra" else [(compra["processo"]["referencia"], f"{base}{COMPRA}?processo={numero}"), (titulo, None)]
+    nome = nome_curto(compra["processo"]["titulo"], 40)
+    trilha += [(nome, None)] if aqui == "compra" else [(nome, f"{base}{COMPRA}?processo={numero}"), (titulo, None)]
     return visual.pagina_com_casca(titulo, f'<div class="da-compra">{faixa_das_etapas(compra, cascata["usuario"], base, aqui)}{envios_com_o_numero(corpo)}</div>', base=base, cascata=cascata, ativo="compras", migalhas=trilha)
 
 
@@ -237,7 +239,7 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
     p = compra["processo"]
     saida = [{"em": p["criado_em"], "oque": "Pedido aberto", "quem": quem_fez(compra, p["aberto_por"], True)}]
     if m := compra["modelo"]:
-        saida.append({"em": m["escolhida_em"], "oque": f'Modelo escolhido: {m["objeto"]}' if m["origem"] != "sem_modelo" else "A compra segue sem modelo", "quem": quem_fez(compra, m["usuario_id"], True)})
+        saida.append({"em": m["escolhida_em"], "oque": f'Modelo escolhido: {titulo_limpo(m["objeto"])}' if m["origem"] != "sem_modelo" else "A compra segue sem modelo", "quem": quem_fez(compra, m["usuario_id"], True)})
     for tipo, d in compra["documentos"].items():
         nome = etapas.NOMES_DOS_DOCUMENTOS[tipo][0]
         pela_secretaria = etapas.quem_escreve(tipo) == etapas.SECRETARIA
@@ -520,12 +522,12 @@ def _o_que_foi_pedido(base: str, compra: dict, s: dict) -> str:
     precos = {i["item_id"]: i for i in (compra["precos"] or {}).get("itens", [])} if s["numero"] > etapas.ORDEM["pesquisa-de-precos"] else {}
     linhas = ""
     for i in compra["itens"]:
-        catalogo = f'{"Material" if i["tipo"] == "material" else "Serviço"} {i["codigo"]}: {i["descricao"]}' if i["codigo"] else "Sem item no Catálogo Federal"
+        catalogo = f'{titulo_limpo(i["descricao"])} ({"material" if i["tipo"] == "material" else "serviço"} {i["codigo"]} do Catálogo Federal)' if i["codigo"] else "Sem item no Catálogo Federal"
         total = precos.get(i["id"], {}).get("total")
         linhas += (f'<tr><td>{_e(i["texto"])}</td><td class="num">{quantidade_falada(i["quantidade"])}</td><td>{_e(i["unidade"] or "")}</td><td>{_e(catalogo)}</td>'
                    + (f'<td class="num">{visual.reais(visual.Decimal(str(total))) if total is not None else ""}</td>' if precos else "") + "</tr>")
     m = compra["modelo"]
-    modelo = ('Ainda não foi escolhido.' if m is None else "Nenhum. O sistema escreve só com o pedido e a lei." if m["origem"] == "sem_modelo" else f'{m["objeto"]}, {m["orgao"]}.')
+    modelo = ('Ainda não foi escolhido.' if m is None else "Nenhum. O sistema escreve só com o pedido e a lei." if m["origem"] == "sem_modelo" else f'{titulo_limpo(m["objeto"])}, {m["orgao"]}.')
     return (f'<section class="area-tabela" aria-labelledby="h-itens"><div class="barra-tabela"><h2 id="h-itens">O que foi pedido ({len(compra["itens"])})</h2></div>'
             f'<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Itens do pedido"><table><thead><tr><th scope="col">Item</th><th scope="col" class="num">Quantidade</th>'
             f'<th scope="col">Unidade</th><th scope="col">Catálogo Federal</th>{COLUNA_DO_VALOR if precos else ""}</tr></thead><tbody>{linhas}</tbody></table></div></div>'

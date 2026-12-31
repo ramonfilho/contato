@@ -280,10 +280,12 @@ def test_o_que_vale_para_todos_so_o_programa_grava(con, usuario_do_ar):  # noqa:
 
 
 def test_a_falha_da_guarda_nao_derruba_a_lista(con, monkeypatch):  # noqa: F811
-    lugar = NaTabela(con)
+    from contato import base_de_leitura
+    lugar, compra = NaTabela(con), {"chave_compra": "18457226000181-1-000001/2026", "objeto": "Oxigênio", "linhas_da_mesma_compra": ["18457226000181-1-000001/2026"]}
+    monkeypatch.setattr(base_de_leitura, "candidatas_de_contagem", lambda *_, **__: [compra])
     monkeypatch.setattr(porta, "ler_ou_pegar_a_vez", lambda con, *_, **__: con.execute("SELECT 1 FROM tabela_que_nao_existe"))
-    r = compras_banco.executar(con, "compras_para_escolher.candidatas", {"pergunta": juiz.RESUMO_DA_PERGUNTA, "usuario_id": lugar.pessoas["contagem"], "tipo": "edital", "objeto": "oxigênio"})
-    assert (r["resposta_guardada"], r["com_outra_pessoa"], r["candidatas"]) == (None, False, []) and porta.CHAVE.fullmatch(r["chave_da_resposta"])
+    r = compras_banco.executar(con, "compras_para_escolher.candidatas", {"pergunta": juiz.RESUMO_DA_PERGUNTA, "usuario_id": lugar.pessoas["contagem"], "tipo": "edital", "objeto": "oxigênio", "com_o_cartao": False})
+    assert (r["resposta_guardada"], r["com_outra_pessoa"], r["candidatas"]) == (None, False, [compra]) and porta.CHAVE.fullmatch(r["chave_da_resposta"])
 
 
 @pytest.mark.parametrize("atrasada", [False, True])

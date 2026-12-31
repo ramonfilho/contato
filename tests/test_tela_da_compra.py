@@ -203,3 +203,12 @@ def test_escrever_sem_modelo_vem_depois_das_compras_que_existem(site, quem):  # 
     compra = abrir(quem["saude"])
     pagina = site.pagina("saude", "/compras-parecidas", f"processo={compra}")
     assert pagina.index('id="lista"') < pagina.index("Nenhuma serve? O sistema também escreve") < pagina.index(">Escrever sem modelo</button>") and "Voltar para a compra" in pagina
+
+
+def test_a_pagina_do_documento_nao_mostra_o_nome_do_programa_que_escreveu(site, quem):  # noqa: F811
+    compra = abrir(quem["saude"])
+    ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    for tipo in ("pedido", "estudo_tecnico"):                             # no documento do pedido saía o nome de quem escreveu o estudo técnico
+        aberto = site.pagina("saude", "/documento", f"processo={compra}&tipo={tipo}")
+        assert "Texto da parte." in aberto or tipo == "pedido"
+        assert "Redator" not in aberto and " · versão" not in aberto, tipo

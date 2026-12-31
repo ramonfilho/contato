@@ -429,13 +429,13 @@ def test_o_preambulo_do_edital_sai_antes_do_corte(texto, fica):
 
 def test_o_juiz_le_o_que_a_compra_comprou_e_nao_o_preambulo():
     preambulo = "A Prefeitura torna pública a abertura do Processo número 7/2024, " + "regido pela Lei Federal, " * 20
-    [c] = base_de_leitura._candidatas_do_juiz([_linha("x-1", 1.0, "1", "7/2024", f"{preambulo}. OBJETO: Aquisição de cadeiras escolares, CPF 111.444." + "777-35")], com_vetor=False)
+    [c] = base_de_leitura._candidatas_do_juiz(base_de_leitura._distintas([_linha("x-1", 1.0, "1", "7/2024", f"{preambulo}. OBJETO: Aquisição de cadeiras escolares, CPF 111.444." + "777-35")]), com_vetor=False)
     assert c["objeto"] == "Aquisição de cadeiras escolares, CPF [CPF oculto]"
 
 
 def test_as_linhas_da_mesma_compra_viram_uma_candidata(monkeypatch):
     monkeypatch.setattr(base_de_leitura, "CANDIDATAS_DO_JUIZ", 3)
-    c = base_de_leitura._candidatas_do_juiz([dict(x) for x in REPUBLICADA], com_vetor=False)
+    c = base_de_leitura._candidatas_do_juiz(base_de_leitura._distintas([dict(x) for x in REPUBLICADA]), com_vetor=False)
     assert [x["chave_compra"] for x in c] == ["x-000037", "x-000200", "x-000201"] and [x["numero"] for x in c] == [1, 2, 3]
     assert c[0]["linhas_da_mesma_compra"] == ["x-000037", "x-000105", "x-000159"]
     assert c[1]["linhas_da_mesma_compra"] == ["x-000200"] and c[2]["linhas_da_mesma_compra"] == ["x-000201"]
@@ -447,7 +447,7 @@ def test_com_vetor_as_linhas_da_mesma_compra_tambem_viram_uma(monkeypatch):
     monkeypatch.setattr(base_de_leitura, "CANDIDATAS_DO_JUIZ", 3)
     monkeypatch.setattr(base_de_leitura, "PELAS_PALAVRAS_DO_JUIZ", 1)
     linhas = [dict(x, sentido=s, nota=s) for x, s in zip(REPUBLICADA, (0.5, 0.5, 0.9, 0.4, None, 0.8), strict=True)]
-    c = base_de_leitura._candidatas_do_juiz(linhas, com_vetor=True)
+    c = base_de_leitura._candidatas_do_juiz(base_de_leitura._distintas(linhas), com_vetor=True)
     # a primeira pelas palavras (000037, que leva as três linhas) e as duas mais perto no sentido, sem repetir a mesma compra. A nota da
     # compra 000037 é a melhor das três linhas dela (0,9, da 000159), e por isso ela vem antes da 000300 (0,8)
     assert [x["chave_compra"] for x in c] == ["x-000037", "x-000300", "x-000200"]
@@ -460,7 +460,7 @@ def test_a_compra_entra_pela_melhor_nota_de_sentido_entre_as_linhas_dela(monkeyp
     cafe, outra = _linha("x-000001", 1.0, "1", "1", "Aquisição de café", 0.1), _linha("x-000002", 0.5, "2", "2", "Aquisição de chá", 0.6)
     primeira, segunda = _linha("x-000037", 0.3, "8", "40", MOTOBOY, None), _linha("x-000105", 0.2, "8", "40", MOTOBOY, 0.7)
     linhas = [cafe, outra, primeira, segunda]
-    c = base_de_leitura._candidatas_do_juiz(linhas, com_vetor=True)
+    c = base_de_leitura._candidatas_do_juiz(base_de_leitura._distintas(linhas), com_vetor=True)
     # a compra das duas linhas entra com a chave da primeira pelas palavras, mesmo com a nota de sentido vindo da outra linha
     assert [(x["chave_compra"], x["sentido"]) for x in c] == [("x-000037", 0.7), ("x-000001", 0.1)]
     assert primeira["sentido"] is None and segunda["sentido"] == 0.7  # as linhas da busca ficam como estavam
@@ -691,26 +691,27 @@ def _uma_a_uma(respostas):
 
 
 @pytest.mark.parametrize(("respostas", "relacao"), [
-    (["parecida"], "parecida"), (["diferente", "diferente"], "nenhuma"), (["igual", "igual"], "igual"), (["diferente", "parecida"], "parecida"), (["igual", "parecida"], "parecida"),
-    (["igual", "diferente"], "parecida"), ([None, "diferente", "diferente"], "nenhuma"), ([None, "parecida"], "parecida"), (["diferente", None, None], None), ([None, None, None], None)])
+    (["parecida", "parecida"], "parecida"), (["diferente", "diferente"], "nenhuma"), (["igual", "igual"], "igual"), (["diferente", "parecida"], "parecida"), (["igual", "parecida"], "parecida"),
+    (["igual", "diferente"], "parecida"), ([None, "diferente", "diferente"], "nenhuma"), ([None, "parecida", "parecida"], "parecida"), ([None, None, None, None], None)])
 def test_a_relacao_da_compra_de_contagem_na_duvida_e_parecida(respostas, relacao):
-    """26/12/2026: o erro que importa é esconder uma que serve. "Sem relação" pede duas respostas iguais, e a que ficou com uma só não ganha etiqueta."""
-    chamada, perguntas = _uma_a_uma({"café": respostas, "chá": ["parecida"]})
+    """26/12/2026: o erro que importa é esconder uma que serve. "Sem relação" pede duas respostas iguais, e a que ficou com uma só não ganha etiqueta. As duas saem
+    juntas (27/12/2026), porque a página espera por elas antes de mostrar a lista, e a que falha é pedida de novo uma vez."""
+    chamada, perguntas = _uma_a_uma({"café": respostas, "chá": ["parecida", "parecida"]})
     r = juiz.relacoes("café em pó", [{"chave": "a", "objeto": "café"}, {"chave": "b", "objeto": "chá"}], CHAVE_FALSA, chamada=chamada, prazo_s=5)
-    assert r["relacao"] == {**({"a": relacao} if relacao else {}), "b": "parecida"} and len(perguntas) == len(respostas) + 1
-    assert r["custo_usd"] == pytest.approx(0.00015 * (sum(x is not None for x in respostas) + 1))
+    assert r["relacao"] == {**({"a": relacao} if relacao else {}), "b": "parecida"} and len(perguntas) == len(respostas) + 2
+    assert r["custo_usd"] == pytest.approx(0.00015 * (sum(x is not None for x in respostas) + 2))
 
 
 def test_cada_compra_de_contagem_vai_sozinha_na_pergunta_que_escolhe_as_3():
     """Com duas na mesma pergunta, a resposta seguia o lugar da compra na lista: 40 de 62 etiquetas mudavam quando a ordem trocava."""
     compridas = {n: f"{n} {'x' * 400}" for n in ("café", "chá", "obra")}
-    chamada, perguntas = _uma_a_uma({n: ["parecida"] for n in compridas})
+    chamada, perguntas = _uma_a_uma({n: ["parecida", "parecida"] for n in compridas})
     juiz.relacoes("café " + "y" * 600, [{"chave": n, "objeto": texto} for n, texto in compridas.items()], CHAVE_FALSA, chamada=chamada, prazo_s=5)
-    assert sorted(q for q, _ in perguntas) == ["café", "chá", "obra"]
+    assert sorted(q for q, _ in perguntas) == ["café", "café", "chá", "chá", "obra", "obra"]
     for qual, corpo in perguntas:
         assert corpo == juiz.corpo(("café " + "y" * 600)[:juiz.LETRAS_DO_PEDIDO_NA_RELACAO], [{"numero": 1, "chave_compra": qual, "objeto": compridas[qual][:juiz.LETRAS_DA_COMPRA_NA_RELACAO]}], juiz.SISTEMA_COM_PARECIDA)
     with pytest.raises(juiz.ErroDoJuiz):
-        juiz.relacoes("café", [{"chave": "a", "objeto": "café"}], CHAVE_FALSA, chamada=_uma_a_uma({"café": [None] * 3})[0], prazo_s=5)
+        juiz.relacoes("café", [{"chave": "a", "objeto": "café"}], CHAVE_FALSA, chamada=_uma_a_uma({"café": [None] * 4})[0], prazo_s=5)
     with pytest.raises(juiz.ErroDoJuiz):      # passado o prazo, nenhuma pergunta sai
         juiz.relacoes("café", [{"chave": "a", "objeto": "café"}], CHAVE_FALSA, chamada=lambda *a: pytest.fail("perguntou"), prazo_s=-1)
     # palavra por palavra a de antes: a etiqueta não muda a escolha

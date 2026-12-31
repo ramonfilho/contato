@@ -9,7 +9,7 @@ import re
 
 import pytest
 
-from contato import compras_para_escolher, tela_compras_parecidas as pagina, tela_do_piloto as tela
+from contato import compras_para_escolher, juiz_da_base_de_leitura as juiz, palavra_certa, tela_compras_parecidas as pagina, tela_do_piloto as tela
 from tests.test_compra_em_andamento import banco, certo, piloto, quem  # noqa: F401
 from tests.test_compras_para_escolher import _compra
 from tests.test_porta_do_cpf import NUMEROS, _sem_pedaco
@@ -32,6 +32,8 @@ def abrir(usuario: int, textos: list[str]) -> int:
 def lidos(monkeypatch):
     """O texto que cada procura manda para o modelo do sentido e para a pergunta da melhor compra."""
     textos: list[str] = []
+    # sem "branca" em título nenhum do teste, a palavra vira "branco" antes da procura (contato/palavra_certa.py, com teste próprio). Aqui a conta é só das linhas lidas
+    monkeypatch.setattr(palavra_certa, "corrigir", lambda _con, texto: {"texto": texto, "trocas": {}})
     monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto, *a, **k: textos.append(objeto) or (None, {"erro": "sem vetor no teste"}))
     monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: textos.append(objeto) or {"escolha": None, "custo_usd": 0.0})
     return textos
@@ -41,7 +43,12 @@ def comprido(quantas: int = 22) -> list[str]:
     return [f"{t}, na embalagem de fábrica, com nota fiscal, garantia de um ano e entrega na farmácia central" for t in (ESCRITORIO + SAUDE)[:quantas]]
 
 
-def test_a_procura_le_as_linhas_do_fim_e_a_compra_certa_vem_na_frente(banco, quem, site, lidos):  # noqa: F811
+def test_a_procura_le_as_linhas_do_fim_e_a_compra_certa_vem_na_frente(banco, quem, site, lidos, monkeypatch):  # noqa: F811
+    # com 26 itens nenhuma compra tem metade das palavras do pedido, e quem acha as duas são os nomes da coisa que o modelo diz (contato/nomes_da_coisa.py)
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "/parametro")
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda _nome: "chave")
+    monkeypatch.setattr(juiz, "nomes_da_coisa", lambda *_a: {"nomes": ["caneta esferográfica", "ventilador pulmonar"], "comum": None, "custo_usd": 0.0})
+    monkeypatch.setattr(tela, "dizer_as_relacoes", lambda _objeto, compras: {"relacao": {c["chave"]: "igual" for c in compras}, "custo_usd": 0.0, "ms": 1})
     escritorio = _compra(banco, 1, "Aquisição de material de escritório: caneta esferográfica, lápis, borracha, clipe e grampo")
     saude = _compra(banco, 2, "Aquisição de desfibrilador externo automático, ventilador pulmonar, monitor multiparâmetro e bomba de infusão")
     corpo = site.pagina("saude", "/compras-parecidas", f"processo={abrir(quem['saude'], ESCRITORIO + SAUDE)}&lista=1")
@@ -91,3 +98,15 @@ def test_o_texto_mais_comprido_da_caixa_cabe_no_envio(banco, quem, site, lidos):
     r = site.abre("saude", "/compras-parecidas", campos={"processo": str(abrir(quem["saude"], ["caneta azul"])), "tipo": "estudo_tecnico", "acao": "buscar", "texto": texto, "lista": "x" * 6000})
     assert r["statusCode"] == 200 and texto in html.unescape(r["body"]) and lidos[0] == texto
     assert compras_para_escolher.TAMANHO_DO_TEXTO[1] == pagina.TAMANHO_DO_TEXTO, "a página e a função do banco leem o mesmo tanto"
+
+
+def test_o_calculo_do_sentido_le_so_o_comeco_do_pedido_comprido(monkeypatch):
+    """O cálculo cresce com o texto, e um pedido de 1.844 letras passava dos 3 segundos no ar (28/12/2026). O corte é numa palavra inteira, e o pedido curto vai como veio."""
+    from contato import tela_do_piloto, vetor_de_sentido
+    lidos = []
+    monkeypatch.setattr(tela_do_piloto, "_VETORES_FEITOS", {})
+    monkeypatch.setattr(vetor_de_sentido, "calcular_um", lambda texto, _invocar=None: (lidos.append(texto), ([0.1] * vetor_de_sentido.DIMENSOES, {"custo_usd": 0.0}))[1])
+    comprido = "postes de concreto para a iluminação das praças " * 40
+    for pedido in ("postes  de concreto", comprido, comprido + " e das escolas"):
+        assert tela_do_piloto.vetor_do_pedido(pedido)[0]
+    assert lidos[0] == "postes de concreto" and len(lidos) == 2 and 250 < len(lidos[1]) <= tela_do_piloto.LETRAS_NO_SENTIDO and comprido.startswith(lidos[1] + " ")
