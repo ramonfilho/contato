@@ -2,6 +2,9 @@
 import datetime as dt
 import re
 
+import pypdfium2 as pdfium
+import pytest
+
 from contato import documento_em_pdf, tabela_dos_precos, tela_dos_precos
 from contato.escrita_em_pdf import Escrita
 from contato.pesquisa_de_precos import PORTAL, TRIBUNAL
@@ -33,3 +36,32 @@ def test_no_mapa_em_pdf_o_endereco_partido_em_linhas_leva_inteiro():
     pdf = papel.bytes("Mapa", "Prefeitura", dt.datetime(2026, 12, 28, 11, 0))
     ligados = re.findall(rb"/URI \(([^)]+)\)", pdf)
     assert ligados and set(ligados) == {ENDERECO.encode()} and b"/Annots [" in pdf
+
+
+def _links_da_celula(celula: str) -> list[str]:
+    """Os endereços para onde a célula leva, lidos por um leitor de PDF, que também recusa o arquivo com erro de formato."""
+    papel = Escrita(linhas_do_alto=["PREFEITURA"])
+    papel.quadro("", ["Item", "Fonte", "Motivo"], [["1", celula, "Motivo " * 60]])
+    dados = papel.bytes("Mapa", "Prefeitura", dt.datetime(2026, 12, 28, 11, 0))
+    crus = re.findall(rb"/A << /S /URI /URI \(((?:\\.|[^\\()])*)\) >> >>\n", dados)
+    assert len(crus) == dados.count(b"/URI /URI")           # nenhum endereço fecha o parêntese antes da hora
+    assert len(pdfium.PdfDocument(dados)) >= 1
+    return [re.sub(rb"\\(.)", rb"\1", c).decode("ascii") for c in crus]
+
+
+@pytest.mark.parametrize("celula, leva", [
+    ("https://exemplo.com.br/cadeira-dobravel…", "https://exemplo.com.br/cadeira-dobravel"),
+    ("https://exemplo.com.br/cadeira–dobravel", "https://exemplo.com.br/cadeira%E2%80%93dobravel"),
+    ("https://exemplo.com.br/licitação?p=1%20", "https://exemplo.com.br/licita%C3%A7%C3%A3o?p=1%20"),
+    ("https://exemplo.com.br/a)b", "https://exemplo.com.br/a)b"),
+    ("https://exemplo.com.br/a(b", "https://exemplo.com.br/a(b"),
+    ("https://exemplo.com.br/item_(1)", "https://exemplo.com.br/item_(1)"),
+    ("https://exemplo.com.br/item\\", "https://exemplo.com.br/item%5C"),
+    ("https://exemplo.com.br/“preço”", "https://exemplo.com.br/"),
+    ("Fora do mercado (veja em https://exemplo.com.br/" + "cadeira-de-rodas/" * 8 + "fim).", "https://exemplo.com.br/" + "cadeira-de-rodas/" * 8 + "fim"),
+    ("https://exemplo.com.br/" + "cadeira-de-rodas/" * 8 + "fim Empresa", "https://exemplo.com.br/" + "cadeira-de-rodas/" * 8 + "fim"),
+    ("https://exemplo.com.br/" + "relatorio-de-precos/" * 3 + " Empresa", "https://exemplo.com.br/" + "relatorio-de-precos/" * 3),
+    ("https://um.com.br/" + "relatorio/" * 8 + " https://dois.com.br/" + "relatorio/" * 8, "https://um.com.br/" + "relatorio/" * 8 + " https://dois.com.br/" + "relatorio/" * 8),
+    ("https://", ""), ("https://…", ""), ("https://)", "")])
+def test_o_pdf_sai_com_qualquer_endereco_e_o_link_leva_so_ao_endereco(celula, leva):
+    assert list(dict.fromkeys(_links_da_celula(celula))) == leva.split()

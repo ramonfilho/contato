@@ -14,3 +14,6 @@
   O preço escrito em cada resposta também fica como estava: R$ 2,665 continua R$ 2,66 na lista dela.
 - A lista das consultadas confere os dois últimos números do CNPJ, como a resposta da empresa.
 - O número da migração da escolha da medida mudou, e está só no nome do arquivo.
+- O link do PDF aceita qualquer endereço (`_endereco`, em `contato/escrita_em_pdf.py`): a letra especial vai codificada, a pontuação da frase fica de fora, e o pedaço partido em outra linha leva
+  ao endereço inteiro dele, sem colar a palavra seguinte.
+- A compra cujo texto fala da própria comparação (dela como linha, das outras da lista ou do item que se procura) sai da conta antes de ir ao modelo (`fala_com_quem_le`, em `contato/juiz_dos_precos.py`).

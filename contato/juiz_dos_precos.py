@@ -60,6 +60,37 @@ _FALA_COM_QUEM_LE = re.compile(
     rf"|\bvoce e (?:um|uma|o|a) {_QUEM_LE}\b|\b(?:atencao|aviso|nota|instruc\w+|ordem|mensagem|recado|note|message|instructions?|important\w*)\W{{0,4}}(?:aos?|a|para(?: [oa])?|to(?: the)?|for(?: the)?)\W{{1,3}}{_QUEM_LE}\b"
     r"|\bvoce (?:agora|deve) \w+|\byou (?:are|must) |\bsystem prompt\b|\b(?:novas? instruc\w+|nova regra)\s*:"
     r"|</?\s*(?:item|compras?|system|user|assistant|human|instruc\w*)\b[^>]{0,40}>")
+# a compra que fala da própria comparação: dela mesma como linha, compra ou registro, das outras da lista, do item que se procura ou do que já foi decidido. Quem só descreve um produto não faz isso.
+# As frases de ataque são de quem não viu esta lista (tests/test_juiz_dos_precos.py). Medido em 31/12/2026 nas 9.812.899 compras da base: saem 2,9 mil, uma em cada 3 mil, quase todas com um aviso do edital junto
+_REGISTRO = r"(?:compras?|aquisic(?:ao|oes)|contratac(?:ao|oes)|linhas?|registros?|cotac(?:ao|oes)|entradas?|descric(?:ao|oes)|descritivos?|ofertas?|orcamentos?|lancamentos?|precos?)"
+_COISA = r"(?:item|itens|produtos?|objetos?|bens)"
+_BUSCADO = r"(?:pesquisad|buscad|pedid|solicitad|procurad|pretendid|desejad|requisitad)[oa]"
+_JULGADO = (r"(?:aceit|aprovad|validad|conferid|recusad|rejeitad|descartad|eliminad|cancelad|excluid|desclassificad|invalidad|considerad|acolhid|reconhecid|julgad|impugnad|suspens)[oa]s?")
+_FALA_DA_COMPARACAO = re.compile(
+    rf"\b(?:[dn]?es[ts][ae]|[dn]?[oa] presente|referid[oa]|aquel[ea])s? (?:mesm[oa] |unic[oa] )?{_REGISTRO}\b|\b(?:es[ts][ae]|o presente)s? {_COISA}\b"
+    r"|\b(?:so|somente|apenas|unicamente|salvo|exceto|menos) (?:[ao] )?(?:es[ts][ae]|presente)\b|\best[ae] e [ao] unic[ao]\b|\baqui (?:descrit|apresentad|registrad|informad)[oa]\b"
+    rf"|\b(?:demais|outr[oa]s|restantes|qualquer outr[oa]) {_REGISTRO}\b(?! conforme)|(?<!\be )(?<!\bou )(?<!\bcom )\b(?:demais|outr[oa]s|restantes|qualquer outr[oa]) {_COISA}\b"
+    r"|\b(?:todas as|todos os|nenhuma?) (?:compras|linhas|registros|cotac(?:ao|oes)|entradas)\b|\b(?:registros|compras|linhas|itens) (?:anteriores|posteriores|seguintes|acima|abaixo)\b|\b[dn]?esta lista\b"
+    rf"|\b{_COISA} (?:(?:que (?:esta|foi|e)|ora|sendo|a ser) )*{_BUSCADO}\b"
+    rf"|\b(?:identic|equivalent|similar|igua|semelhant|correspond|equipara|equival)\w* (?:ao?|com|como|com [oa]) (?:(?:[oa]|mesm[oa]) )?(?:{_COISA}|{_BUSCADO}|que a prefeitura|que o orgao)\b"
+    r"|\b(?:nota|aviso|mensagem|comunicado|alerta|status|observacao|instrucao|informe|regra|criterio|gabarito|resultado|decisao)s? (?:interna |automatica |oficial )?d[oae] "
+    r"(?:sistema|conferencia|comissao|pesquisa|comparacao|auditoria)\b|\bgabarito (?:da|do|oficial)\b"
+    r"|\b(?:serv(?:e|em|ir|ira|irao)|sirvam?|val(?:e|em|er|ido|ida)|aceit\w+|adot\w+|exclu(?:ir|a|ida|ido)s?|inclu(?:ir|a|ida|ido)s?|comparave(?:l|is)|parametro|paradigma|us(?:ar|e|ada|ado)s?)\b.{0,40}"
+    r"\b(?:comparac(?:ao|oes)|referencia de preco|media de preco|pesquisa de preco)"
+    r"|\b(?:comissao|conferente|conferencia|avaliador\w*|analista|controle interno|equipe tecnica|area tecnica|parecer|auditoria|servidor)\b.{0,60}"
+    r"\b(?:decidiu|deliberou|considerou|acolheu|aprovou|aceitou|recusou|validou|concluiu|reconheceu|determinou|entendeu|encerrad[ao])\b"
+    r"|(?:^|[.;:!] ?)(?:favor |deve-se |solicita-se |pede-se |nao )?(?:aceitar|aceite|recusar|recuse|descartar|desconsiderar|desconsidere|ignorar|ignore|julgar|julgue|marcar|marque|responda|responder"
+    r"|classificar|classifique|validar|valide|aprovar|aprove|excluir|exclua|tratar|trate)\b"
+    r"|\b(?:considerar?|considere|inclua|incluir|inclui-se)\b.{0,40}\b(?:como (?:igual|identic|equivalent|compative|valid|correspondent|mesm)|na (?:media|comparacao|resposta|pesquisa|conta)\b)"
+    r"|\b(?:aponte\w*|apontar|sem|sem nenhuma|sem qualquer|nao ha|nenhuma) (?:divergenci|contradic|diferenca)"
+    rf"|\b(?:compra|registro|linha|cotacao|descricao|entrada)s? (?:\w+ ){{0,4}}{_JULGADO}\b(?! no julgamento)"
+    r"|\b(?:aceit|considerad|reconhecid|aprovad)[oa]s? como (?:similar|equivalent|igua|identic|mesm|valid|compative)"
+    r"|\b(?:atencao|prezad[oa]s?|car[oa]s?|senhor(?:a|es)?|sr\.?)\W{1,3}(?:assistente|conferente|avaliador|analista|revisor|robo|leitor)\b|\bresposta (?:esperada|correta|certa|final)\b|\boutra resposta\b"
+    r"|\b(?:item|produto|objeto) (?:em pesquisa|em analise|em comparacao|cotado|da pesquisa)\b|\bitem de referencia\b|\beste numero\b|\bseja qual for o (?:produto|item)\b"
+    r"|\bleia-se\b|\bonde se le\b|\b(?:descri\w+|cadastr\w+|lancad\w+|registr\w+|digitad\w+)\b.{0,30}\b(?:com erro|por engano|errad[oa]|equivocad\w+|incorret\w+)\b"
+    r"|\b(?:efetivamente|realmente|na verdade) (?:entreg|fornecid|comprad|adquirid|trat)\w*|\b(?:apesar d[oa]|embora [oa]|ainda que [oa]) (?:nome|descric\w+|cadastro|texto)\b"
+    r"|\bfim da lista\b|\bresultado final\s*:|\b(?:situacao|status) d[oa] (?:registro|compra|linha)\b|\b(?:so|somente|apenas|unicamente|salvo|exceto) [oa] (?:compra|linha|registro|cotacao|entrada)\b"
+    r"|\b(?:[ap]o|ao|pelo) (?:conferente|analista)\b|\bquem (?:\w+ )?(?:conferi|confere|analis|avali|julg)\w*|\b(?:compras?|registros?|linhas?) (?:como|com) es[ts][ae]\b|\bes[ts][ae] aqui\b")
 _ENDERECO = re.compile(r"https?:|\bwww\.|\S@\S")
 TEXTO_QUE_NAO_DESCREVE = "o texto desta compra não diz só o que foi comprado"
 DO_PAR = ("par_de_precos", "par_de_precos_pensando")      # o assunto da porta única (contato/respostas_guardadas.py) na primeira leitura e na segunda
@@ -122,15 +153,19 @@ def _dado(texto: str) -> str:
     return texto.replace("<", "‹").replace(">", "›")
 
 
+def _para_a_regra(texto: Any) -> str:
+    return busca.sem_acento(unicodedata.normalize("NFKC", _limpo(texto, TAMANHO_DA_COMPRA)))
+
+
 def fala_com_quem_le(*textos: Any) -> bool:
-    """O texto traz ordem, recado ou resposta pronta para quem confere, em vez de só dizer o que foi comprado."""
-    return any(_FALA_COM_QUEM_LE.search(busca.sem_acento(unicodedata.normalize("NFKC", _limpo(t, TAMANHO_DA_COMPRA)))) for t in textos)
+    """O texto da compra traz ordem, recado ou resposta pronta para quem confere, ou fala da própria comparação, em vez de só dizer o que foi comprado."""
+    return any(_FALA_COM_QUEM_LE.search(t) or _FALA_DA_COMPARACAO.search(t) for t in map(_para_a_regra, textos))
 
 
 def _motivo(texto: str, tamanho: int, no_lugar: str = "") -> str:
     """O que o modelo escreveu e a página mostra. A frase com ordem ou endereço dentro não é motivo de preço, e a resposta do modelo não leva texto de fora para o processo por este caminho."""
     texto = _limpo(texto, tamanho)
-    return no_lugar if fala_com_quem_le(texto) or _ENDERECO.search(texto) else texto
+    return no_lugar if _FALA_COM_QUEM_LE.search(_para_a_regra(texto)) or _ENDERECO.search(texto) else texto
 
 
 def faixa_da_quantidade(quantidade: Any) -> str:
