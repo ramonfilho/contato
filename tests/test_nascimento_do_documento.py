@@ -323,6 +323,26 @@ def test_a_pagina_nao_espera_para_sempre_pelos_precos(quem, uma_ligada, banco): 
     assert abrir_a_pagina(quem["saude"], compra, ESTUDO)["chamar"] is True
 
 
+def test_abrir_a_pagina_pela_tela_faz_nascer_e_manda_escrever_uma_vez(quem, uma_ligada, banco, monkeypatch):  # noqa: F811
+    compra = abrir(quem["saude"])
+    conferir_precos(quem["saude"], compra)
+    with monkeypatch.context() as m:
+        m.setattr(documentos_do_processo, "abrir_versao", lambda *_: 1 / 0)
+        escolher(quem["saude"], compra)
+    chamados = []
+    monkeypatch.delenv(tela_do_documento.VARIAVEL_DO_EXEMPLO, raising=False)
+    monkeypatch.setenv(tela_do_documento.VARIAVEL_DO_REDATOR, "quem-escreve")
+    monkeypatch.setattr(tela_do_documento.nuvem, "disparar", lambda _funcao, evento: chamados.append(evento["documento_id"]))
+    fonte = tela.Fonte(lambda op, argumentos: certo(op, **argumentos))
+    assert fonte.documento(quem["central"], compra, ESTUDO)["documento"] is None and fonte.documento(quem["saude"], compra, TERMO)["documento"] is None and chamados == []
+    aberto = [fonte.documento(quem["saude"], compra, ESTUDO)["documento"] for _ in range(2)]
+    assert aberto[0]["estado"] == "escrevendo" and chamados == [aberto[0]["id"]] == [aberto[1]["id"]] and quantos(banco) == 1
+    monkeypatch.delenv(escrita_da_compra.VARIAVEL_DA_VERSAO)
+    outra = abrir(quem["saude"])
+    escolher(quem["saude"], outra)
+    assert fonte.documento(quem["saude"], outra, ESTUDO)["documento"] is None and len(chamados) == 1
+
+
 def test_a_ficha_gravada_por_quem_escreve_nao_apaga_o_nascimento(quem, uma_ligada, banco):  # noqa: F811
     compra, estudo = no_estudo(quem)
     dele = {"usuario_id": quem["saude"], "documento_id": estudo["documento_id"]}

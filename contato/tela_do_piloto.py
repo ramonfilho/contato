@@ -438,8 +438,29 @@ class Fonte:
         return self._chamar("precos.justificar_todas", {"usuario_id": usuario_id, "processo_id": compra_id})
 
     def documento(self, usuario_id: int, compra_id: int, tipo: str, depois_de: int = 0) -> dict | None:
-        """A compra e o documento por partes (contato/documentos_do_processo.py). Com `depois_de`, só o que mudou."""
-        return self._chamar("documento.ler", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "depois_de": depois_de})
+        """A compra e o documento por partes (contato/documentos_do_processo.py). Com `depois_de`, só o que mudou. Com a escrita nova ligada, o estudo ou o termo que não nasceu na hora nasce
+        aqui, quando a página dele abre. Quem decide se ele cabe é o banco."""
+        def ler() -> dict | None:
+            return self._chamar("documento.ler", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "depois_de": depois_de})
+        lido = ler()
+        return ler() if lido and lido["documento"] is None and self._nasceu_na_pagina(usuario_id, compra_id, tipo, lido["compra"]) else lido
+
+    def _nasceu_na_pagina(self, usuario_id: int, compra_id: int, tipo: str, compra: dict) -> bool:
+        from contato import escrita_da_compra, etapas_da_compra
+        if not escrita_da_compra.versao() or tipo not in escrita_da_compra.NA_ORDEM:
+            return False
+        s = etapas_da_compra.situar(compra)
+        if (s["etapa"], s["momento"]) != (etapas_da_compra.ETAPA_DO_DOCUMENTO[tipo], "escrever"):
+            return False
+        try:
+            novo = self.retomar_documento(usuario_id, compra_id, tipo)
+        except SemAcesso:
+            raise
+        except FonteIndisponivel:          # a página abre como está, e a próxima vez tenta de novo
+            return False
+        if novo.get("chamar"):
+            self._mandar_escrever({"usuario_id": usuario_id, "processo_id": compra_id}, novo)
+        return bool(novo.get("chamar"))
 
     def comecar_documento(self, usuario_id: int, compra_id: int, tipo: str, de_novo: bool = False, sobre: int | None = None) -> dict:
         return self._chamar("documento.comecar", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "de_novo": de_novo, **({} if sobre is None else {"sobre": sobre})})
