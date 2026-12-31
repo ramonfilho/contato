@@ -20,6 +20,7 @@ from datetime import date, timedelta
 from typing import Any
 from urllib.parse import quote, urlencode
 
+from contato import preparo_dos_precos
 from contato import etapas_da_compra as etapas
 from contato import tabela_dos_precos as tabela_dos_precos_do_processo
 from contato import tela_da_compra as tc
@@ -39,6 +40,9 @@ TIPOS_DO_ARQUIVO = (".pdf", ".png", ".jpg", ".jpeg")
 ESCREVA_A_EMPRESA = "Escreva o nome da empresa."
 OUTRA = "-"         # na lista de quem respondeu, a escolha de escrever o nome de outra empresa
 COMPLETA_DEPOIS_MS = 60_000      # de quanto em quanto tempo a página aberta com preço provisório pergunta se o modelo voltou. O intervalo dobra a cada tentativa, até 10 minutos
+DA_OBRA = ("O valor vem da planilha orçamentária do projeto, assinada por profissional habilitado, com os custos do Sinapi, ou os do Sicro na obra de transporte (Lei 14.133/2021, artigo 23, § 2º, e "
+           "Decreto Municipal 902/2023, artigos 3º, 4º e 11). Outra fonte só entra quando as tabelas não servem, com o motivo escrito e a concordância do ordenador de despesa (artigo 8º, § 1º). "
+           "O sistema ainda não lê essas tabelas. Peça a planilha a quem fez o projeto e ponha no processo.")
 NAO_E_A_VEZ = "Esta pesquisa de preços não está com você agora, e nada foi gravado."
 
 
@@ -384,13 +388,25 @@ def ultimo_dia_da_resposta() -> str:
     return visual.data_br(dia_util_depois(tc.agora().date(), PRAZO_DA_RESPOSTA))
 
 
+def e_servico(compra: dict, item: dict) -> bool:
+    """O item de serviço no Catálogo Federal, e o que está fora dele mas a pesquisa disse que é trabalho feito para um contrato só."""
+    return bool(item.get("sem_comparacao")) or any(i["id"] == item["item_id"] and i["tipo"] == "servico" for i in compra["itens"])
+
+
 def texto_do_pedido(pg: Pagina, item: dict) -> str:
     """O pedido pronto para mandar, com o que o decreto 826/2023 exige na resposta (art. 5º, § 2º, II) e o que a empresa precisa saber para dar o preço (art. 4º)."""
     prefeitura, secretaria = nome_da_prefeitura(pg.cascata), pg.compra["processo"]["secretaria"]
     descricao = f'Descrição: {item["descricao"]}\n' if item["descricao"] and item["descricao"] != item["texto"] else ""
+    servico, depende = e_servico(pg.compra, item), preparo_dos_precos.do_que_depende(item.get("sem_comparacao"))
+    entrega = (pg.compra.get("pedido") or {}).get("entrega") or {}
+    cidade = f"{prefeitura.removeprefix('Prefeitura de ')}, Minas Gerais"
+    onde = entrega["texto"] + ("" if cidade.split(",")[0].lower() in entrega["endereco"].lower() else f" A cidade é {cidade}.") if entrega.get("endereco") and entrega.get("confirmado") else f'{"Local do serviço" if servico else "Local de entrega"}: {cidade}'
+    muda = f"O preço depende do tamanho do trabalho: {depende}. Escreva na proposta a medida que você considerou em cada um.\n" if depende else ""
+    pede = (("A descrição do serviço, o preço de uma unidade e o preço total, com todos os custos e os impostos.", "O prazo para começar e para terminar, a garantia e a forma de pagamento.") if servico
+            else ("A descrição do item, o preço de uma unidade e o preço total, com o frete e os impostos.", "O prazo de entrega, a garantia e a forma de pagamento."))
     return (f'Assunto: Pedido de preço de {item["texto"]}\n\nPrezados,\n\nA {prefeitura}, pela {secretaria}, está pesquisando preços para uma compra e pede a sua proposta para este item.\n\n'
-            f'Item: {item["texto"]}\n{descricao}Quantidade: {quantidade(item)}\nLocal de entrega: {prefeitura.removeprefix("Prefeitura de ")}, Minas Gerais\n\nEscreva na proposta:\n'
-            "1. A descrição do item, o preço de uma unidade e o preço total, com o frete e os impostos.\n2. O prazo de entrega, a garantia e a forma de pagamento.\n"
+            f'Item: {item["texto"]}\n{descricao}Quantidade: {quantidade(item)}\n{onde}\n{muda}\nEscreva na proposta:\n'
+            f"1. {pede[0]}\n2. {pede[1]}\n"
             "3. O CNPJ ou o CPF, o endereço, o e-mail e o telefone.\n4. A data da proposta.\n5. O nome completo e o cargo de quem assina.\n\n"
             f"Mande a proposta em PDF, em resposta a esta mensagem, até {ultimo_dia_da_resposta()}.\n\n"
             "Esta pesquisa serve para calcular o valor estimado da compra e não obriga a prefeitura a comprar.\n\n"
@@ -514,7 +530,9 @@ def pedir(pg: Pagina, item: dict) -> str:
         return f'<section class="parte-do-item">{empresas_consultadas(pg, item)}</section>'
     n = item["item_id"]
     texto = texto_do_pedido(pg, item)
-    dentro = (f'<p>Mande o pedido por e-mail ou por ofício a pelo menos três empresas. O texto está pronto, e você pode mudar antes de copiar.</p>'
+    depende = preparo_dos_precos.do_que_depende(item.get("sem_comparacao"))
+    completa = f'<p class="o-que-fazer">{icone("alert")}<span>Se você já sabe a medida de cada um destes, escreva no texto antes de copiar, porque o preço depende dela: {_e(depende)}.</span></p>' if depende else ""
+    dentro = (f'<p>Mande o pedido por e-mail ou por ofício a pelo menos três empresas. O texto está pronto, e você pode mudar antes de copiar.</p>{completa}'
               f'{_campo_do_prazo(n)}<div class="br-textarea"><label for="pedido-{n}">Texto do pedido</label><textarea id="pedido-{n}" class="texto-do-pedido" rows="{texto.count(chr(10)) + 2}" data-ui-nao-guarda>{_e(texto)}</textarea></div>'
               f'<div class="acoes-linha"><button class="br-button secondary" type="button" data-copia="pedido-{n}" data-copiado="Pedido copiado.">Copiar o pedido</button><span class="copiou" role="status"></span></div>'
               f'{quem_ja_vendeu(pg, item)}{empresas_consultadas(pg, item)}{outra_empresa(pg, item)}{resposta(pg, item)}')
@@ -683,8 +701,9 @@ def pagina(*, base: str, cascata: dict, compra: dict, pesquisa: dict | None, de:
     estado = tc.etiqueta("ok", "check", "Fechada") if passou else tc.etiqueta("info", "clock", "Aberta") if da_vez else tc.etiqueta_do_estado("nao")
     pg = Pagina(base, cascata, compra, de, etapas.pode_mexer_nos_precos(quem, compra), escrito or {}, abre, empresa, procura, confere)
     meio = lista(pg, pesquisa, abre=abre, so_atencao=so_atencao) if pesquisa else ""
+    da_obra = tc.recado("info", "Obra e serviço de engenharia têm regra própria de preço.", DA_OBRA) if compra.get("de_obra") and not passou else ""
     corpo = (f'{visual.aviso_certo(aviso, tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Pesquisa de preços</h1>{estado}</div>'
-             f'<p class="sub">{_e(compra["processo"]["referencia"])}</p><div data-muda="alto">{aviso_do_alto(compra, quem, s, minha, pesquisa, bool(procura))}</div>{meio}'
+             f'<p class="sub">{_e(compra["processo"]["referencia"])}</p><div data-muda="alto">{aviso_do_alto(compra, quem, s, minha, pesquisa, bool(procura))}</div>{da_obra}{meio}'
              f'<div data-muda="fim">{fim(base, cascata, compra, pesquisa, s, de, minha, devolvendo, bool(procura))}</div>')
     return tc.moldura("Pesquisa de preços", corpo, base=base, cascata=cascata, compra=compra, aqui="precos")
 

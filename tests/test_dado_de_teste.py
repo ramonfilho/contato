@@ -160,7 +160,7 @@ def pedir(con, quem, texto="papel"):
     if con.execute("SELECT count(*) FROM item_do_catalogo_federal").fetchone()[0] == 0:
         semear_catalogo(con)
     return certo("pedido.abrir", usuario_id=quem, secretaria="saude", itens=[
-        {"tipo": "material", "codigo": 1001, "quantidade": n, "texto": f"{texto} {n}"} for n in (1, 2)])
+        {"tipo": "material", "codigo": 1001, "quantidade": n, "texto": f"{texto} {n}", "escolha": {"por": "pessoa", "para": f"{texto} {n}"}} for n in (1, 2)])
 
 
 def tudo(con):

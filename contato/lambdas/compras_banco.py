@@ -302,6 +302,7 @@ OPERACOES += ("base_de_precos.gravar", "base_de_precos.contar_palavras")  # a ba
 OPERACOES += ("acesso.cascata_e_pagina", "telas.reler")  # os acessos e a lista da página numa conexão só, e a releitura de depois da carga da noite (27/12/2026)
 COM_OS_ACESSOS = frozenset({"compra.listar", "busca.buscar", "fornecedores.listar"})   # só leitura, e só as listas que uma página inteira espera
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
+OPERACOES += ("compras_por_item.itens",)      # as descrições novas do Catálogo, em levas, antes do mês delas (contato/jobs/chegada_das_compras_por_item.py)
 OPERACOES += ("pedido.medidas", "pedido.guardado", "item_ja_escolhido.guardar", "item_ja_escolhido.por_pensar")      # o item que já foi escolhido para o mesmo texto (contato/item_ja_escolhido.py)
 OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar", "respostas_guardadas.contar", "respostas_guardadas.soltar", "respostas_guardadas.esquecer")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
@@ -1531,6 +1532,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return {"meses": compras_por_item.ja_lidos(con)}
     if op == "compras_por_item.descricoes":
         return {"itens": [(s, c, d) for (s, c), d in compras_por_item.descricoes_do_catalogo(con, [(bool(s), int(c)) for s, c in argumentos["itens"]]).items()]}
+    if op == "compras_por_item.itens":
+        return compras_por_item.gravar_os_itens(con, [(bool(s), int(c)) for s, c in argumentos["itens"]])
     if op == "compras_por_item.nomes":
         return compras_por_item.gravar_os_nomes(con)
     if op == "compras_por_item.gravar":
@@ -1539,10 +1542,12 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "pedido.abrir":
         pagina = argumentos.get("pagina", "")
         if set(argumentos) - {"pagina"} != {"usuario_id", "secretaria", "itens"} or not isinstance(pagina, str) or len(pagina) > 64:
-            raise EventoInvalido("pedido.abrir recebe usuario_id, secretaria, itens (lista de tipo, codigo, quantidade, texto e unidade) e, se quiser, pagina")
+            raise EventoInvalido("pedido.abrir recebe usuario_id, secretaria, itens (lista de tipo, codigo, quantidade, texto, unidade e escolha) e, se quiser, pagina")
         try:
             return {"aberto": True, **processo_da_compra.abrir_pedido(
                 con, _inteiro(argumentos, "usuario_id", 1), secretaria=_texto(argumentos, "secretaria"), itens=argumentos["itens"], pagina=pagina)}
+        except processo_da_compra.ItemPorConferir as erro:      # a tela mostra essas linhas de novo, com o item, e a pessoa confere
+            return {"aberto": False, "texto": str(erro), "conferir": erro.linhas}
         except processo_da_compra.ProcessoInvalido as erro:
             return {"aberto": False, "texto": str(erro)}
         except psycopg.errors.UndefinedColumn:      # só entre o código novo e a migração 0056. A transação foi desfeita, e nada ficou gravado

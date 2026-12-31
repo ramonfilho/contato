@@ -260,6 +260,7 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .filtros.completar :is(.br-radio,.br-checkbox) input{flex:none;width:20px;height:20px;margin:2px 0 0;accent-color:var(--interactive)}
 .filtros.completar .br-select-nativo label{font-size:14px;font-weight:600}
 .filtros.completar .codigo{display:block;font-size:13px;color:#46566a;white-space:nowrap}
+.filtros.completar [data-assunto=plano] .codigo{white-space:normal}
 @media(max-width:760px){.filtros.completar #motivo{min-height:216px}.filtros.completar #endereco{min-height:120px}}
 .filtros.completar .enderecos:not([hidden]){display:grid;gap:6px;justify-items:start}
 .filtros.completar .enderecos .br-button{height:auto;min-height:36px;padding:6px 14px;text-align:left;white-space:normal;font-size:14.5px;overflow-wrap:anywhere}

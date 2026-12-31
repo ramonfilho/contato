@@ -97,12 +97,19 @@ def devolvida_das_aprovacoes(compra: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def liberacoes(compra: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """{orcamento, juridico, autoridade: o andamento} do sim que vale agora. A devolução do jurídico ou da autoridade derruba os dois, e a da CCOAF derruba tudo."""
+    """{orcamento, juridico, autoridade: o andamento} do sim que vale agora. A devolução do jurídico ou da autoridade derruba os dois, e a da CCOAF derruba tudo. O sim vale para a requisição
+    que foi lida: quando a compra chega de novo à requisição, ele deixa de valer."""
     valem: dict[str, dict[str, Any]] = {}
+    chegou = max((m["id"] for m in compra["movimentos"] if m["para_etapa"] == "requisicao"), default=0)
     for a in compra["andamentos"]:
         if a["por"] in DE_FORA:
             valem = {**valem, a["por"]: a} if a["acao"] == "aprovou" else {k: v for k, v in valem.items() if k == "orcamento" and a["por"] != "orcamento"}
-    return valem
+    return {k: v for k, v in valem.items() if v["depois_do_movimento"] >= chegou}
+
+
+def a_ccoaf_ja_respondeu(compra: dict[str, Any]) -> bool:
+    """A compra passou da requisição com o sim da CCOAF, e está no edital ou depois dele."""
+    return ORDEM[situar(compra)["etapa"]] > ORDEM["requisicao"] and "orcamento" in liberacoes(compra)
 
 
 def devolvida_por_quem_libera(compra: dict[str, Any]) -> dict[str, Any] | None:
