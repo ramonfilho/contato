@@ -7,7 +7,7 @@ import pytest
 
 from contato import bom_senso_dos_precos as bom
 from contato import busca_de_precos as busca
-from contato import juiz_dos_precos as juiz
+from contato import leitura_das_compras as leitura
 
 HOJE = dt.date(2026, 12, 27)
 RACAO = {"texto": "ração seca para cães adultos, proteína bruta mínima de 21%", "unidade": "quilo", "quantidade": 3000.0}
@@ -191,4 +191,4 @@ def test_a_medida_zero_nao_e_medida():
 def test_a_compra_do_aparelho_nao_da_o_preco_do_aluguel_dele():
     aluguel, venda = {"texto": "locação de workstation", "unidade": "unidade", "quantidade": 12.0}, {"texto": "workstation", "unidade": "unidade", "quantidade": 12.0}
     comprada, alugada = compra(1, 14540.0, "WORKSTATION"), compra(2, 1400.0, "LOCACAO DE WORKSTATION")
-    assert [juiz._contradiz(i, c, False) for i in (aluguel, venda) for c in (comprada, alugada)] == ["é compra, e não aluguel", "", "", "é aluguel, e não compra"]
+    assert [leitura.contradiz(i, c, False) for i in (aluguel, venda) for c in (comprada, alugada)] == ["é compra, e não aluguel", "", "", "é aluguel, e não compra"]

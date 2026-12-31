@@ -46,6 +46,8 @@ _AVULSAS = (r"(?:un|und|unid|unids|unidades?|pecas?|pcs|ro|rl|rolos?|comprimidos
 _QUANTOS = r"(\d{1,3}(?:\.\d{3})+|\d+)"
 _VARIAS = re.compile(rf"\b(?:pct|pcte|pacotes?|embalage(?:m|ns)|emb|fardos?|fd|caixas?|cx|cartelas?|blocos?|kits?)\b\W{{0,3}}(?:(?:com|contendo|de|c)\b\W{{0,3}})?{_QUANTOS}(?:,0+)?\s*(?:{_AVULSAS}\b|unidades|(?=\W*$|\s*[|)]|[.;-]\s))"
                      rf"|\b(?:com|contendo|c/?)\s*{_QUANTOS}\s*(?:{_AVULSAS}\b|unidades)")
+_DENTRO_DE_OUTRA = re.compile(rf"\b0*(\d{{1,3}})\s*(?:pacotes|embalagens|caixas|cartelas)\s*(?:com|de|c/?|contendo)\s*0*(\d{{1,3}})\s*{_AVULSAS}\b")
+_NO_TOTAL = re.compile(rf"\btotalizando\W{{1,3}}{_QUANTOS}\s*{_AVULSAS}\b")
 POR_EXTENSO = {"volume": (("litro", 1000), ("mililitro", 1)), "peso": (("quilo", 1000), ("grama", 1)), "tamanho": (("metro", 1000), ("centímetro", 10), ("milímetro", 1)), "folha": (("folha", 1),)}
 _CONTAGEM = re.compile(r"\b(?:c/?|com|contendo|de)\s*(\d+)\b(?!\s*(?:mg|ml|cm|mm|kg|g|l|m|w|v|x)\b)|\b(\d+)\s*(?:un|und|unid|unidades|pecas|pcs|comprimidos|tiras|cores|pares)\b")
 
@@ -92,9 +94,14 @@ def _so_uma(registro: Mapping[str, Any], grupo: str) -> float | None:
 
 
 def quantas_vem(registro: Mapping[str, Any]) -> set[int]:
-    """Quantas unidades vêm na embalagem: {64} em "FARDO CONTENDO 64 UNIDADES" e em "Fardo 64 RO". O campo da unidade vale antes da descrição."""
-    ditas = ({int((a or b).replace(".", "")) for a, b in _VARIAS.findall(busca.sem_acento(busca.sem_numero_do_edital(t or "")))} - {0} for t in (registro.get("unidade"), registro.get("descricao") or registro.get("texto")))
-    return next(ditas) or next(ditas)
+    """Quantas unidades vêm na embalagem: {64} em "FARDO CONTENDO 64 UNIDADES", em "Fardo 64 RO" e em "FARDO COM 16 PACOTES DE 4 ROLOS". O campo da unidade vale antes da descrição."""
+    for t in (registro.get("unidade"), registro.get("descricao") or registro.get("texto")):
+        limpo = busca.sem_acento(busca.sem_numero_do_edital(t or ""))
+        if inteira := {int(a) * int(b) for a, b in _DENTRO_DE_OUTRA.findall(limpo)} | {int(n.replace(".", "")) for n in _NO_TOTAL.findall(limpo)}:
+            return inteira
+        if ditas := {int((a or b).replace(".", "")) for a, b in _VARIAS.findall(limpo)} - {0}:
+            return ditas
+    return set()
 
 
 def do_pacote(registro: Mapping[str, Any]) -> tuple[str, float] | None:
@@ -217,6 +224,8 @@ def encaixar(item: Mapping[str, Any], compra: Mapping[str, Any], ditos: tuple[fl
             return sem_conta(f"a compra é por {embalagem(compra['unidade'])}, e o pedido é por {embalagem(item['unidade'])}")
         return _conta(CONTADAS.get(da_compra or "", 1) / CONTADAS.get(do_item or "", 1), f"a compra é por {da_compra or 'unidade'}, e o pedido é por {do_item or 'unidade'}")
     minhas, dela = quantas_vem(item), quantas_vem(compra)
+    if pelos_textos and not dela and da_compra in JUNTA_VARIAS and (chama := re.search(r"[a-z]{4,}", busca.sem_acento(item["texto"]))):       # "CAIXA COM 2 CADEIRAS", num pedido de cadeira
+        dela = {int(n) for n in re.findall(rf"\b(?:com|contendo|c/?)\s*(\d{{1,4}})\s*{chama[0][:-1]}\w*", busca.sem_acento(compra["descricao"]))}
     if not minhas.isdisjoint(dela) and (item.get("quantidade") or 0) < busca.MIL:       # os dois textos dizem o fardo de 64, e a unidade do pedido é ele
         return _conta(1, "")
     if traz := _traz_do_item(item, compra):

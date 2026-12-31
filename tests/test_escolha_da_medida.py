@@ -10,7 +10,7 @@ import pytest
 from contato import acesso_do_piloto, db, juiz_da_base_de_leitura, juiz_dos_precos, tabela_dos_precos, tela_dos_precos
 from tests.test_compra_em_andamento import andar, banco, certo, chamar, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import abrir, carregar, preco
-from tests.test_preparo_dos_precos import _a_resposta_curta_do_teste, modelo, preparar  # noqa: F401
+from tests.test_preparo_dos_precos import tudo_em_duvida, modelo, preparar  # noqa: F401
 
 SIMPLES, MOTORIZADA = "simples, em aço", "motorizada"
 
@@ -44,7 +44,7 @@ def ler(quem, compra):  # noqa: F811
 
 def test_a_medida_da_maioria_ja_vem_escolhida_e_nada_segura_o_envio(quem, compra):  # noqa: F811
     perguntas = []
-    assert preparar(quem, compra, separa(perguntas))["prontos"] == 1 and perguntas == ["disabled", "adaptive", "tipos"]
+    assert preparar(quem, compra, separa(perguntas))["prontos"] == 1 and perguntas == ["adaptive", "tipos"]
     (item,) = ler(quem, compra)["itens"]
     assert item["escolha"]["escolhida"] == SIMPLES and item["escolha"]["da_pessoa"] is False and [f["nome"] for f in item["escolha"]["faixas"]] == [SIMPLES, MOTORIZADA]
     assert Decimal(str(item["unitario"])) == Decimal("515.00") and item["falta"] is None and item["incerto"] is None
@@ -67,15 +67,17 @@ def test_a_pessoa_troca_a_medida_e_o_preco_que_ela_tirou_continua_fora(quem, com
     assert "não está mais na lista" in str(chamar("precos.anotar", **faz, acao="escolheu", texto="por quilo"))
 
 
-def test_o_modelo_que_cai_na_pergunta_dos_tipos_nao_deixa_valor_pronto_e_so_ela_se_repete(quem, compra):  # noqa: F811
+def test_o_modelo_que_cai_na_pergunta_dos_tipos_deixa_o_item_pronto_com_o_aviso_e_ela_nao_se_repete(quem, compra):  # noqa: F811
+    """A resposta que não veio não segura a página nem é paga de novo (31/12/2026)."""
     perguntas = []
-    assert preparar(quem, compra, separa(perguntas, cai=True))["prontos"] == 0 and ler(quem, compra)["itens"][0]["conferido"] is False
+    assert preparar(quem, compra, separa(perguntas, cai=True))["prontos"] == 1
+    item = ler(quem, compra)["itens"][0]
+    assert item["conferido"] is True and item["escolha"] is None and (item["incerto"] or item["a_cotar"])
     perguntas.clear()
-    assert preparar(quem, compra, separa(perguntas))["prontos"] == 1 and perguntas == ["tipos"]
-    # outra compra com o mesmo item não paga pergunta nenhuma, e sai com o mesmo valor
+    assert preparar(quem, compra, separa(perguntas))["prontos"] == 0 and perguntas == []
+    # outra compra com o mesmo item paga só a pergunta que ficou sem resposta
     outra = abrir(quem)
-    perguntas.clear()
-    assert preparar(quem, outra, separa(perguntas))["prontos"] == 1 and perguntas == [] and ler(quem, outra)["itens"][0]["escolha"]["escolhida"] == SIMPLES
+    assert preparar(quem, outra, separa(perguntas))["prontos"] == 1 and perguntas == ["tipos"] and ler(quem, outra)["itens"][0]["escolha"]["escolhida"] == SIMPLES
 
 
 def test_o_processo_diz_a_medida_que_entrou_e_quem_escolheu(quem, compra):  # noqa: F811

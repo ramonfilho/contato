@@ -176,7 +176,7 @@ def test_o_item_mostra_de_que_compra_veio_cada_preco_e_por_que_o_resto_nao_vale(
     dito = texto(cadeira)
     assert "4 preços que valem" in dito and "PREFEITURA DE BETIM 1 (Betim, MG)" in dito and "contrato 1/2026" in dito and "Comprou 10 UNIDADE" in dito
     assert "EMPRESA 1" in dito and "00.000.000/0000-01" in dito and "Tribunal de Contas de Minas" in dito and re.search(r"\d{2}/\d{2}/\d{4}", dito)
-    assert "2 preços ficaram de fora da conta" in dito and "Preço excessivamente elevado: passa de R$" in dito and "unidade é outra" in dito, dito[-900:]
+    assert "2 preços ficaram de fora da conta" in dito and "Preço excessivamente elevado: passa de R$" in dito and "A compra é por caixa, e o texto não diz quantas unidades vêm nela." in dito, dito[-900:]
 
 
 def test_tirar_pede_o_motivo_refaz_a_conta_e_por_de_volta_desfaz(compra, dela):
@@ -370,18 +370,15 @@ def modelo(monkeypatch):
         so = "manutenção" in pedido["texto"]
         return {"so_deste_contrato": so, "depende_de": "O número de elevadores" if so else "", "nomes": [], "custo_usd": 0.001}
 
-    def conferir(pedido, compras, chave, chamada=None):
+    def conferir(pedido, compras, chave, *_resto):
         def uma(c):
             if c["descricao"].startswith("MULETA INFANTIL"):
                 return {"id": c["id"], "veredito": "outro", "cabem": None, "porque": "tamanho infantil"}
             if c["unidade"] == "CAIXA":
                 return {"id": c["id"], "veredito": "outra_unidade", "cabem": 100, "porque": "uma unidade do item tem 1 luva, e uma da compra tem 100 luvas"}
             return {"id": c["id"], "veredito": "mesmo", "cabem": None, "porque": ""}
-        return {"respostas": [{"por": None, "falta": "", "a_mais": "", **uma(c)} for c in compras], "custo_usd": 0.002}
+        return {"respostas": [{"por": None, "falta": "", "a_mais": "", **uma(c)} for c in compras], "do_modelo": {c["id"] for c in compras}, "custo_usd": 0.002}
 
-    def reconferir(pedido, compras, primeira, chave, chamada=None, tempo=None, ja=None):
-        return {**primeira, "pensadas": set()}
-    monkeypatch.setattr(juiz_dos_precos, "reconferir", reconferir)
     monkeypatch.setenv(juiz_da_base_de_leitura.VARIAVEL_DO_PARAMETRO, "/teste/chave")
     monkeypatch.setattr(juiz_da_base_de_leitura, "chave_do_parametro", lambda nome: "chave-falsa")
     monkeypatch.setattr(juiz_dos_precos, "do_item", do_item)
@@ -409,6 +406,9 @@ def test_a_compra_recem_aberta_manda_preparar_os_precos_e_a_pagina_deles_ja_abre
     assert "data-prepara" not in pagina and pagina.count('class="item-preco"') == 3 and len(modelo) == 3          # nada é conferido duas vezes
 
 
+NADA = {"respostas": [], "do_modelo": set(), "custo_usd": 0.0, "falhou": True}      # o modelo fora do ar, e o programa sem três compras claras
+
+
 def test_cada_preco_aparece_quando_o_modelo_confere_e_quem_ja_mexe_num_item_continua_vendo_os_prontos(compra, dela, modelo, monkeypatch):
     dela.abre(compra)                                                              # alguém já pesquisou sem a conferência, e esse preço ainda pode mudar
     itens = esperando(dela.pede("GET", f"/precos?processo={compra}&de=compra")["body"])
@@ -420,6 +420,8 @@ def test_cada_preco_aparece_quando_o_modelo_confere_e_quem_ja_mexe_num_item_cont
             raise juiz_da_base_de_leitura.ErroDoJuiz("fora do ar")
         return do_item(pedido, *resto, **mais)
     monkeypatch.setattr(juiz_dos_precos, "do_item", cai_na_muleta)
+    conferir = juiz_dos_precos.conferir
+    monkeypatch.setattr(juiz_dos_precos, "conferir", lambda pedido, *resto: NADA if "muleta" in pedido["texto"] else conferir(pedido, *resto))
     assert json.loads(dela.pede("GET", f"/precos?processo={compra}&prepara=1")["body"]) == {"prontos": 2, "faltam": 1}
     d = chega(dela, compra, itens)
     assert len(d["itens"]) == 2 and d["faltam"] == 1 and d["partes"] == {"conta": "Procurando os preços. 2 de 3 itens já estão prontos."}
@@ -473,6 +475,7 @@ def test_o_modelo_fora_do_ar_nao_prende_ninguem(compra, dela, modelo, monkeypatc
     def caiu(*_a, **_k):
         raise juiz_da_base_de_leitura.ErroDoJuiz("fora do ar")
     monkeypatch.setattr(juiz_dos_precos, "do_item", caiu)
+    monkeypatch.setattr(juiz_dos_precos, "conferir", lambda *_resto: NADA)
     # o item que ela justificou está confirmado, e só os outros dois ainda esperam o modelo
     assert json.loads(dela.pede("GET", f"/precos?processo={compra}&prepara=1")["body"]) == {"prontos": 0, "faltam": 2}
     monkeypatch.setattr(juiz_da_base_de_leitura, "chave_do_parametro", caiu)
@@ -517,8 +520,9 @@ def test_o_botao_pede_a_pesquisa_nova_e_a_pagina_mostra_o_que_mudou(compra, dela
 def test_o_preco_provisorio_sai_escrito_na_lista_no_item_na_tabela_e_na_planilha_e_se_completa_avisando(compra, dela, modelo, monkeypatch):
     def caiu(*_a, **_k):
         raise juiz_da_base_de_leitura.ErroDoJuiz("fora do ar")
-    de_pe = juiz_dos_precos.do_item
+    de_pe = juiz_dos_precos.do_item, juiz_dos_precos.conferir
     monkeypatch.setattr(juiz_dos_precos, "do_item", caiu)
+    monkeypatch.setattr(juiz_dos_precos, "conferir", lambda *_resto: NADA)
     assert _prepara(dela, compra) == {"prontos": 0, "faltam": 3}
     pagina = dela.abre(compra)
     escrito, itens = texto(pagina), re.findall(r'id="item-(\d+)"[^>]* data-provisorio', pagina)
@@ -530,7 +534,8 @@ def test_o_preco_provisorio_sai_escrito_na_lista_no_item_na_tabela_e_na_planilha
     # ela justifica a muleta: aquele preço está confirmado, e o modelo que volta não o muda
     muleta = next(i for i in dela.fonte.precos(dela.id, compra)["itens"] if "muleta" in i["texto"])
     dela.manda(compra, acao="justificou", item=muleta["item_id"], texto="Só há dois fabricantes.", procura="1")
-    monkeypatch.setattr(juiz_dos_precos, "do_item", de_pe)
+    monkeypatch.setattr(juiz_dos_precos, "do_item", de_pe[0])
+    monkeypatch.setattr(juiz_dos_precos, "conferir", de_pe[1])
     assert _prepara(dela, compra) == {"prontos": 2, "faltam": 0}
     d = chega(dela, compra, itens, procura=1)
     assert d["faltam"] == 0 and "Os preços provisórios se completaram em" in texto(d["partes"]["barra"]) and "1 item está com o preço provisório." in texto(d["partes"]["barra"])

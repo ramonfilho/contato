@@ -8,7 +8,8 @@ import threading
 import time
 import pytest
 
-from contato import acesso_do_piloto, busca_de_precos, pesquisa_de_precos, preparo_dos_precos
+from contato import acesso_do_piloto, busca_de_precos, leitura_das_compras, pesquisa_de_precos, preparo_dos_precos
+from contato import trava_das_unidades as trava
 from contato import juiz_da_base_de_leitura as juiz
 from tests.test_compra_em_andamento import andar, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import HOJE, abrir, carregar, preco
@@ -21,8 +22,8 @@ def no_banco(op, argumentos):
     return certo(op, **argumentos)
 
 
-def modelo(tipo=COMUM, outro=(), pensando_aceita=False, vezes=None):
-    """Responde como o modelo: o tipo do item, e "outro" para as compras cuja linha tem uma das palavras dadas."""
+def modelo(tipo=COMUM, outro=(), vezes=None):
+    """Responde como o modelo: o tipo do item, e que é outra coisa a compra cuja linha tem uma das palavras dadas."""
     vezes = [] if vezes is None else vezes
 
     def chamada(_chave, corpo):
@@ -30,9 +31,10 @@ def modelo(tipo=COMUM, outro=(), pensando_aceita=False, vezes=None):
         if "Compras:" not in texto:
             resposta = tipo
         else:
-            linhas = texto.split("Compras:\n")[1].splitlines()
-            resposta = "\n".join(l.split(".")[0] + (": é infantil, o item é de adulto = OUTRO" if any(p in l for p in outro) and not (corpo["thinking"]["type"] == "adaptive" and pensando_aceita)
-                                                      else ": item 1 cadeira, compra 2 cadeiras = OUTRA UNIDADE" if "COM 2 " in l else ": nada = MESMO") for l in linhas)
+            def uma(linha):
+                tem = next((p for p in outro if p in linha), None)
+                return linha.split(".")[0] + (f": SAI | {tem} | de outro uso" if tem else ": ENTRA")
+            resposta = "\n".join(map(uma, texto.split("Compras:\n")[1].split("\n</compras>")[0].splitlines()))
             vezes.append(corpo["thinking"]["type"])
         return {"stop_reason": "end_turn", "content": [{"type": "text", "text": resposta}], "usage": {"input_tokens": 2000, "output_tokens": 200}}
     return chamada
@@ -55,9 +57,9 @@ def test_so_o_mesmo_item_da_o_valor_e_o_outro_fica_com_o_motivo(quem, compra):  
     (item,) = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"]
     por_preco = {p["preco"]: p for p in item["precos"]}
     assert item["conferido"] is True and item["sem_comparacao"] is None and item["valem"] == 4
-    assert por_preco[90.0]["usa"] is False and por_preco[90.0]["motivo"] == "É outro item: é infantil, o item é de adulto."
+    assert por_preco[90.0]["usa"] is False and por_preco[90.0]["motivo"] == 'É outro item: a compra diz "INFANTIL" (de outro uso).'
     # a caixa com 2 cadeiras entra pelo preço de uma, com a conta à mostra
-    assert por_preco[1100.0]["vale"] == 550.0 and por_preco[1100.0]["conversao"]["cabem"] == 2 and "2 cadeiras" in por_preco[1100.0]["conversao"]["conta"]
+    assert por_preco[1100.0]["vale"] == 550.0 and por_preco[1100.0]["conversao"]["cabem"] == 2 and "2 unidades" in por_preco[1100.0]["conversao"]["conta"]
     assert float(item["unitario"]) == 530.0
     # a segunda chamada não gasta nada, porque tudo já está conferido
     assert preparar(quem, compra, None) == {"prontos": 0, "faltam": 0, "custo_usd": 0.0}
@@ -109,30 +111,28 @@ def test_a_compra_que_passou_da_etapa_e_a_de_outra_secretaria_nao_mudam(quem, co
     assert certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]["unitario"] == item["unitario"]
 
 
-def test_com_menos_de_tres_precos_o_modelo_pensa_e_fica_o_resultado_melhor(quem, compra):  # noqa: F811
+def test_o_modelo_que_recusa_tudo_termina_o_item_sem_preco(quem, compra):  # noqa: F811
     vezes = []
-    # sem pensar ele recusa tudo, e pensando aceita: vale a segunda vez
-    assert preparar(quem, compra, modelo(outro=("CADEIRA",), pensando_aceita=True, vezes=vezes))["prontos"] == 1
+    assert preparar(quem, compra, modelo(outro=("ACO",), vezes=vezes)) | {"custo_usd": 0} == {"prontos": 1, "faltam": 0, "custo_usd": 0}
+    assert vezes == ["adaptive"] and certo("precos.a_preparar", usuario_id=quem["saude"], processo_id=compra)["itens"] == []
+
+
+def test_sem_tempo_para_ler_as_duvidas_o_item_nao_espera_e_a_pagina_ja_mostra_o_provisorio(quem, compra, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(preparo_dos_precos, "PRAZO_S", 0.0)
+    r = preparo_dos_precos.preparar(no_banco, quem["saude"], compra, "chave", modelo(), prazo_s=-1)
     (item,) = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"]
-    assert vezes == ["disabled", "adaptive"] and item["valem"] >= 3 and item["conferido"] is True
+    assert (r["prontos"], r["faltam"]) == (0, 1) and item["conferido"] is False and item["valem"] >= 3 and item["incerto"] is None
 
 
-def test_a_segunda_vez_que_nao_melhora_deixa_a_primeira_e_o_item_sai_da_lista(quem, compra):  # noqa: F811
-    vezes = []
-    assert preparar(quem, compra, modelo(outro=("CADEIRA",), vezes=vezes)) | {"custo_usd": 0} == {"prontos": 1, "faltam": 0, "custo_usd": 0}
-    assert vezes == ["disabled", "adaptive"] and certo("precos.a_preparar", usuario_id=quem["saude"], processo_id=compra)["itens"] == []
-
-
-def test_sem_tempo_para_a_segunda_leitura_o_item_volta_na_chamada_seguinte_e_a_pagina_ja_mostra_o_provisorio(quem, compra, monkeypatch):  # noqa: F811
-    vezes = []
-    monkeypatch.setattr(preparo_dos_precos, "PENSAR_PRECISA_DE_S", 99.0)
-    r = preparar(quem, compra, modelo(vezes=vezes))
+def test_com_tres_compras_claras_o_item_termina_mesmo_com_o_modelo_fora_do_ar(banco, quem, o_programa_decide):  # noqa: F811
+    """A conferência que falha não segura a página: vale o que o programa leu, e ninguém tenta de novo (31/12/2026)."""
+    def fora_do_ar(_chave, _corpo):
+        raise juiz.ErroDoJuiz("HTTP 529")
+    carregar(banco, *(preco(n, 500.0 + n, descricao="CADEIRA DE RODAS EM ACO") for n in range(1, 4)), preco(9, 90.0, descricao="CADEIRA DE RODAS DE BRINQUEDO"))
+    compra = abrir(quem)
+    assert preparar(quem, compra, fora_do_ar)["prontos"] == 1
     (item,) = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"]
-    assert (r["prontos"], r["faltam"]) == (0, 1) and vezes == ["disabled"] and item["conferido"] is False and item["valem"] >= 3 and item["incerto"] is None
-    # a chamada seguinte só paga a segunda leitura
-    monkeypatch.setattr(preparo_dos_precos, "PENSAR_PRECISA_DE_S", 12.0)
-    assert preparar(quem, compra, modelo(vezes=vezes))["prontos"] == 1 and vezes == ["disabled", "adaptive"]
-    assert certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]["conferido"] is True
+    assert item["conferido"] is True and item["valem"] >= 3 and item["unitario"] is not None
 
 
 def test_o_item_que_muda_e_o_unico_refeito(banco, quem, compra):  # noqa: F811
@@ -148,19 +148,23 @@ def test_o_item_que_muda_e_o_unico_refeito(banco, quem, compra):  # noqa: F811
     assert [i["item_id"] for i in certo("precos.a_preparar", usuario_id=quem["saude"], processo_id=compra)["itens"]] == [item["item_id"]]
 
 
+LER = leitura_das_compras.ler
+
+
 @pytest.fixture(autouse=True)
-def _a_resposta_curta_do_teste(monkeypatch):
-    """Os testes escrevem a resposta do modelo no jeito curto ("1: 18.000 BTUs = OUTRO"), e aqui ela vira as quatro partes que o juiz lê."""
-    import re
+def tudo_em_duvida(monkeypatch):
+    """Nestes testes o programa deixa toda compra em dúvida, e quem decide é o modelo falso. O que o programa decide sozinho está em tests/test_leitura_das_compras.py."""
+    def em_duvida(item, compra, nomes=()):
+        conta = trava.encaixar(item, compra, pelos_textos=True)
+        if conta["nao"]:
+            return LER(item, compra, nomes)
+        return {"id": compra["id"], "decide": "duvida", "veredito": "outra_unidade" if conta["cabem"] else "mesmo", "cabem": conta["cabem"], "por": conta["por"], "porque": conta["porque"], "falta": "", "a_mais": ""}
+    monkeypatch.setattr(leitura_das_compras, "ler", em_duvida)
 
-    from contato import juiz_dos_precos as juiz_real
-    ler = juiz_real.ler_resposta
 
-    def linha(m):
-        dito, tipo = m[2], m[3]
-        contraria = (dito if dito != "nada" else "outra coisa") if tipo == "OUTRO" else "nada"
-        return f"{m[1]}: CONTRARIA {contraria} | FALTA nada | A MAIS nada | UNIDADE {dito if tipo == 'OUTRA UNIDADE' else 'igual'}"
-    monkeypatch.setattr(juiz_real, "ler_resposta", lambda r, i, c: ler(re.sub(r"(?m)^(\d+): (.*) = (MESMO|OUTRA UNIDADE|OUTRO)$", linha, r), i, c))
+@pytest.fixture
+def o_programa_decide(monkeypatch, tudo_em_duvida):
+    monkeypatch.setattr(leitura_das_compras, "ler", LER)
 
 
 def test_dez_itens_andam_juntos_e_o_banco_atende_quatro_por_vez():
@@ -178,14 +182,14 @@ def test_dez_itens_andam_juntos_e_o_banco_atende_quatro_por_vez():
         if op == "precos.a_preparar":
             return {"itens": [{"item_id": n, "como_estava": "x", "vez": f"v{n}", "texto": f"item {n}", "unidade": "unidade", "quantidade": 1.0, "tipo": {"so_deste_contrato": False, "nomes": []}} for n in range(10)]}
         if op == "precos.candidatos":
-            return {"candidatos": [{"id": 1, "nota": 0.9, "unidade": "unidade", "descricao": "ITEM", "chaves": ["a", "b"], "dito": None, "pensado": None}]}
-        return {"guardou": True, "pronto": True}
+            return {"candidatos": [{"id": 1, "nota": 0.9, "unidade": "unidade", "descricao": "ITEM", "chave": "a", "dito": None, "nova": True}], "nomes": [], "bastam": False}
+        return {"guardou": True}
 
     def chamada(_chave, _corpo):
         if not getattr(primeira, "foi", False):
             primeira.foi = True
             juntos.wait()
-        return {"stop_reason": "end_turn", "content": [{"type": "text", "text": "1: nada = MESMO"}], "usage": {"input_tokens": 1, "output_tokens": 1}}
+        return {"stop_reason": "end_turn", "content": [{"type": "text", "text": "1: ENTRA"}], "usage": {"input_tokens": 1, "output_tokens": 1}}
     assert preparo_dos_precos.preparar(banco_falso, 1, 1, "chave", chamada)["prontos"] == 10
     assert 1 < mais[0] <= preparo_dos_precos.LIGACOES_AO_BANCO == 4
 
@@ -195,9 +199,9 @@ def test_a_busca_de_cada_item_nao_segura_a_gravacao_do_banco(quem, compra, monke
     presas, de_verdade = [], {n: getattr(busca_de_precos, n) for n in ("para_conferir", "achar")}
 
     def olha(nome):
-        def busca(con, *resto):
+        def busca(con, *resto, **mais):
             presas.append((nome, con.execute("SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()").fetchone()["n"]))
-            return de_verdade[nome](con, *resto)
+            return de_verdade[nome](con, *resto, **mais)
         return busca
     for nome in de_verdade:
         monkeypatch.setattr(busca_de_precos, nome, olha(nome))
@@ -206,4 +210,4 @@ def test_a_busca_de_cada_item_nao_segura_a_gravacao_do_banco(quem, compra, monke
     mostrado = certo("consultadas.pesquisa", **como, mostra=[item["item_id"]])
     assert mostrado["mostrados"] == [item["item_id"]] and mostrado["itens"][0]["unitario"] is not None and mostrado["itens"][0]["conferido"] is False
     assert preparar(quem, compra, modelo())["prontos"] == 1
-    assert presas == [("achar", 0), ("para_conferir", 0)]
+    assert presas == [("para_conferir", 0), ("para_conferir", 0)]

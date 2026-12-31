@@ -227,6 +227,14 @@ def _no_grupo(numero: str, sigla: str) -> tuple[str, float]:
     return grupo, round(float(numero.replace(",", ".")) * vezes, 3)
 
 
+def _e_faixa(m: re.Match[str]) -> tuple[str, float, float] | None:
+    """(o que ela mede, o menor e o maior), ou None quando são dois números soltos: "100 LITROS - 2 TORNEIRAS" e "12-500 ML"."""
+    (grupo, de), (outro, ate) = _no_grupo(m["de"], m["dela"] or m["sigla"]), _no_grupo(m["ate"], m["sigla"])
+    if grupo != outro or not 0 < de < ate or (m["liga"] == "e" and not m["entre"]) or (m["liga"] in "-–" and ate > 3 * de):
+        return None
+    return grupo, de, ate
+
+
 @functools.lru_cache(maxsize=4096)
 def faixas(texto: str) -> Mapping[str, frozenset[tuple[float, float]]]:
     """As medidas escritas no texto, por grupo e na mesma unidade, do menor ao maior valor que cada uma aceita: "2 L" vira volume (2000, 2000), "250 A 300 LITROS" vira (250000, 300000), e "A3" vira papel (3, 3)."""
@@ -235,10 +243,9 @@ def faixas(texto: str) -> Mapping[str, frozenset[tuple[float, float]]]:
     limpo = em_algarismos(limpo)
 
     def da_faixa(m: re.Match[str]) -> str:
-        (grupo, de), (outro, ate) = _no_grupo(m["de"], m["dela"] or m["sigla"]), _no_grupo(m["ate"], m["sigla"])
-        if grupo != outro or not 0 < de < ate or (m["liga"] == "e" and not m["entre"]) or (m["liga"] in "-–" and ate > 3 * de):
+        if not (achada := _e_faixa(m)):
             return m[0]
-        achadas.setdefault(grupo, set()).add((de, ate))
+        achadas.setdefault(achada[0], set()).add(achada[1:])
         return " | "
     for numero, sigla in _MEDIDA.findall(_FAIXA.sub(da_faixa, limpo)):
         grupo, quanto = _no_grupo(numero, sigla)
@@ -272,7 +279,7 @@ _FIM_DA_SIGLA = re.compile(rf"\s+{SIGLA_DA_MEDIDA}\b")
 def medidas_escritas(texto: str) -> list[str]:
     """As medidas como a compra as escreveu: "400 LITROS" e "250 A 300 L"."""
     limpo = sem_acento(texto)
-    achadas = {m.start(): m.end() for numeros in (_PAPEL, _CALIBRE, _POR_CENTO, _MEDIDA, _FAIXA) for m in numeros.finditer(limpo)}
+    achadas = {m.start(): m.end() for numeros in (_PAPEL, _CALIBRE, _POR_CENTO, _MEDIDA, _FAIXA) for m in numeros.finditer(limpo) if numeros is not _FAIXA or _e_faixa(m)}
     achadas |= {m.start(): _FIM_DA_SIGLA.match(limpo, m.end()).end() for m in _SO_POR_EXTENSO.finditer(limpo)}
     return [texto[a:b].strip() for a, b in sorted(achadas.items())]
 

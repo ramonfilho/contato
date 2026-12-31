@@ -153,7 +153,8 @@ def _dita(grupo: str, medida: tuple[float, float]) -> str:
     if grupo in trava.POR_EXTENSO:
         return trava.da_medida(medida[0], grupo, medida[1])
     numeros = " a ".join(f"{n:g}".replace(".", ",") for n in dict.fromkeys(medida))
-    return NOME_DA_MEDIDA.get(grupo, "{} " + grupo).format(numeros)
+    dita = NOME_DA_MEDIDA.get(grupo, "{} " + grupo).format(numeros)
+    return dita.rstrip("s") if numeros == "1" else dita
 
 
 def aluga(registro: Mapping[str, Any]) -> bool:

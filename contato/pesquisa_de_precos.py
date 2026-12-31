@@ -355,8 +355,7 @@ def _escolher(a: db.Conexao, item: dict, conferencia: Sequence[dict]) -> list[di
     linhas = busca_de_precos.pelos_numeros(a, [int(c["id"]) for c in conferencia])
     todas, do_item = [{**linhas[c["id"]], **c} for c in conferencia if c["id"] in linhas], _para_o_juiz(item)
     daqui = _orgaos_daqui(a, todas)
-    # a compra que o programa leu e tirou não diz quanto custa o item: a diária do tablet alugado entrava na referência do tablet
-    ref = bom_senso_dos_precos.referencia(do_item, [l for l in todas if l.get("lido") != "sai"], daqui)
+    ref = bom_senso_dos_precos.referencia(do_item, todas, daqui)
     achados = busca_de_precos.escolher_conferidos(bom_senso_dos_precos.reler(do_item, todas, ref, daqui), _hoje(), float(item["quantidade"]))
     return [{**l, "referencia": ref} for l in achados]
 

@@ -141,7 +141,8 @@ def _de_uma_leitura(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]]
     """(a compra, o preço de uma unidade do item), só das que são a mesma coisa pelo texto e têm uma leitura só."""
     saida = []
     for l in linhas:
-        if l["nota"] < PARECIDA or l["preco"] <= 0 or _embalagens(l) or _do_contrato(item, l) or (l["quantidade"] or 1) <= 1 < float(item["quantidade"] or 1):
+        # a que o programa leu e tirou (contato/leitura_das_compras.py) não diz quanto custa o item, por mais parecido que seja o texto
+        if l.get("lido") == "sai" or l["nota"] < PARECIDA or l["preco"] <= 0 or _embalagens(l) or _do_contrato(item, l) or (l["quantidade"] or 1) <= 1 < float(item["quantidade"] or 1):
             continue
         conta = trava.encaixar(item, l)
         if not (conta["nao"] or conta["por"]):

@@ -14,7 +14,7 @@ from contato import juiz_da_base_de_leitura as juiz
 from tests.test_compra_em_andamento import andar, ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import abrir, carregar, preco
 from tests.test_preparo_dos_precos import modelo, no_banco
-from tests.test_preparo_dos_precos import _a_resposta_curta_do_teste  # noqa: F401
+from tests.test_preparo_dos_precos import tudo_em_duvida  # noqa: F401
 
 HOJE = dt.date(2026, 12, 27)
 

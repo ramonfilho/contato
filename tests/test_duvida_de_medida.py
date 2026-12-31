@@ -12,7 +12,7 @@ from contato import busca_de_precos, tabela_dos_precos
 from contato import tela_dos_precos as tela
 from tests.test_compra_em_andamento import andar, ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import carregar, preco
-from tests.test_preparo_dos_precos import COMUM, _a_resposta_curta_do_teste, modelo, preparar  # noqa: F401
+from tests.test_preparo_dos_precos import COMUM, tudo_em_duvida, modelo, preparar  # noqa: F401
 
 # o texto do item, a compra do rolo, o preço dela, a compra por metro e o preço do metro
 CASOS = {"jardim": ("mangueira jardim", "MANGUEIRA JARDIM ROLO 30M", 44.0, "MANGUEIRA JARDIM", 1.5, 30),
@@ -136,10 +136,9 @@ def test_entre_a_caixa_e_a_unidade_so_pergunta_quando_as_compras_servem_as_duas(
 
 
 def a_caixa_tem_cinquenta(_chave, corpo):
-    """O modelo que lê 50 canetas na compra da caixa."""
+    """O modelo que aceita todas. Quantas canetas vêm na caixa quem lê é o programa."""
     texto = corpo["messages"][0]["content"]
-    resposta = COMUM if "Compras:" not in texto else "\n".join(l.split(".")[0] + (": item 1 caneta, compra 50 canetas = OUTRA UNIDADE" if "COM 50" in l else ": nada = MESMO")
-                                                               for l in texto.split("Compras:\n")[1].splitlines())
+    resposta = COMUM if "Compras:" not in texto else "\n".join(l.split(".")[0] + ": ENTRA" for l in texto.split("Compras:\n")[1].splitlines() if l[:1].isdigit())
     return {"stop_reason": "end_turn", "content": [{"type": "text", "text": resposta}], "usage": {"input_tokens": 2000, "output_tokens": 200}}
 
 

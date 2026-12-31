@@ -9,7 +9,7 @@ import pytest
 from contato import acesso_do_piloto, busca_de_precos, juiz_dos_precos, pesquisa_de_precos, preparo_dos_precos
 from tests.test_compra_em_andamento import andar, banco, certo, chamar, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import abrir, carregar, preco
-from tests.test_preparo_dos_precos import _a_resposta_curta_do_teste, compra, modelo, no_banco, preparar  # noqa: F401
+from tests.test_preparo_dos_precos import tudo_em_duvida, compra, modelo, no_banco, preparar  # noqa: F401
 
 
 def _valor(quem, numero):  # noqa: F811
@@ -26,7 +26,7 @@ def test_a_mesma_compra_pesquisada_de_novo_da_o_mesmo_valor_mesmo_com_o_modelo_r
     carregar(banco, preco(6, 530.0, descricao="CADEIRA DE RODAS DOBRAVEL EM ALUMINIO"))
     terceira = abrir(quem)
     preparar(quem, terceira, modelo(vezes=vezes))
-    assert vezes == ["disabled", "adaptive"] and set(_valor(quem, compra)[1]) < set(_valor(quem, terceira)[1])
+    assert vezes == ["adaptive"] and set(_valor(quem, compra)[1]) < set(_valor(quem, terceira)[1])
 
 
 def test_as_duas_paginas_abertas_juntas_pagam_a_conferencia_uma_vez(quem, compra):  # noqa: F811
@@ -92,24 +92,24 @@ def _perguntas(quem, usuario, numero, **respostas) -> int:  # noqa: F811
 
 
 def test_a_mesma_faixa_de_quantidade_em_outra_secretaria_nao_paga_nada_e_outra_faixa_ou_outro_item_paga(quem, compra):  # noqa: F811
-    assert _perguntas(quem, "saude", compra, outro=("INFANTIL",)) == 5                  # as três do tipo do item e as duas leituras das compras
+    assert _perguntas(quem, "saude", compra, outro=("INFANTIL",)) == 4                  # as três do tipo do item e a das compras
     dela = _outra(quem, "obras")
     assert _perguntas(quem, "obras", dela, outro=("DOBRAVEL",)) == 0                    # 2 e 7 cadeiras são a mesma faixa
     (visto,) = certo("precos.ler", usuario_id=quem["obras"], processo_id=dela)["itens"]
     assert visto["unitario"] == _valor(quem, compra)[0] and visto["total"] != visto["unitario"]
-    assert _perguntas(quem, "obras", _outra(quem, "obras", quantidade="13")) == 5
-    assert _perguntas(quem, "obras", _outra(quem, "obras", texto="cadeira de rodas infantil")) == 5
+    assert _perguntas(quem, "obras", _outra(quem, "obras", quantidade="13")) == 4
+    assert _perguntas(quem, "obras", _outra(quem, "obras", texto="cadeira de rodas infantil")) == 4
     assert [juiz_dos_precos.faixa_da_quantidade(n) for n in (0.5, 1, 2, 12, 13, 999, 1000)] == ["1", "1", "2 a 12", "2 a 12", "13 a 999", "13 a 999", "1.000 ou mais"]
 
 
 def test_o_que_uma_prefeitura_perguntou_nao_responde_a_outra(banco, quem, compra):  # noqa: F811
-    assert _perguntas(quem, "saude", compra) == 5
+    assert _perguntas(quem, "saude", compra) == 4
     cadastro = acesso_do_piloto.carregar_cadastro()
     cadastro["prefeitura"] = {"slug": "betim", "nome": "Prefeitura de Betim"}
     acesso_do_piloto.semear_cadastro(banco, cadastro)
     dela = acesso_do_piloto.criar_usuario(banco, prefeitura="betim", email="b@teste.invalid", nome="Bia", papel="secretaria", senha_clara="uma-senha-comprida-9", secretaria="saude")
     de_la = {**quem, "saude": dela}
-    assert _perguntas(de_la, "saude", _outra(de_la, "saude")) == 5 and _perguntas(de_la, "saude", _outra(de_la, "saude")) == 0
+    assert _perguntas(de_la, "saude", _outra(de_la, "saude")) == 4 and _perguntas(de_la, "saude", _outra(de_la, "saude")) == 0
     no_cadastro = {l["slug"]: l["id"] for l in banco.execute("SELECT slug, id FROM prefeitura").fetchall()}
     assert [acesso_do_piloto.numero_da_prefeitura(banco, u) for u in (quem["saude"], quem["obras"], dela)] == [no_cadastro[s] for s in ("contagem", "contagem", "betim")]
     with pytest.raises(acesso_do_piloto.AcessoNegado):
@@ -125,7 +125,7 @@ def test_a_resposta_que_o_modelo_nao_deu_nao_fica_guardada(quem, compra):  # noq
         if "Compras:" not in texto and next(tipos) == 0:
             raise juiz.ErroDoJuiz("o tempo acabou")                                     # uma das três respostas do tipo do item não chega
         r = responde(chave, corpo)
-        r["content"][0]["text"] = "\n".join(l for l in r["content"][0]["text"].splitlines() if "infantil" not in l)
+        r["content"][0]["text"] = "\n".join(l for l in r["content"][0]["text"].splitlines() if "INFANTIL" not in l)
         return r
     assert preparar(quem, compra, pela_metade)["prontos"] == 1
     # o tipo veio com dois votos, e sobre a cadeira infantil o modelo não respondeu: os dois são perguntados na próxima vez, e o resto não
@@ -144,19 +144,20 @@ def test_o_modelo_que_cai_no_meio_nao_perde_as_respostas_que_ja_deu(banco, quem)
     carregar(banco, *(preco(n, 400.0 + n, descricao=f"CADEIRA DE RODAS DOBRAVEL EM ACO MODELO {n}") for n in range(1, 31)))
     numero, responde, lidas = abrir(quem), modelo(), []
 
-    def cai_no_segundo_bloco(chave, corpo):
+    def so_um_bloco_responde(chave, corpo):
         texto = corpo["messages"][0]["content"]
-        if "Compras:" in texto and "\n20. " not in texto:
+        if "Compras:" in texto and "MODELO 30\n" not in texto:
             raise juiz.ErroDoJuiz("HTTP 529")
         return responde(chave, corpo)
 
     def conta(chave, corpo):
         lidas.append(corpo["messages"][0]["content"])
         return responde(chave, corpo)
-    assert preparar(quem, numero, cai_no_segundo_bloco)["faltam"] == 1
-    assert certo("precos.ler", usuario_id=quem["saude"], processo_id=numero)["itens"][0]["conferido"] is False
-    assert preparar(quem, numero, conta)["prontos"] == 1
-    assert len(lidas) == 2 and "\n10. " in lidas[0] and "\n11. " not in lidas[0]      # só as 10 compras que faltavam, e depois a segunda leitura das aceitas
+    # as cinco do bloco que respondeu dão o preço, as outras não entram, e nenhuma pergunta se repete
+    assert preparar(quem, numero, so_um_bloco_responde)["prontos"] == 1
+    assert _valor(quem, numero)[1] and len(_valor(quem, numero)[1]) == juiz_dos_precos.BLOCO
+    assert preparar(quem, abrir(quem), conta)["prontos"] == 1
+    assert len(lidas) == juiz_dos_precos.PERGUNTAS[0] / juiz_dos_precos.BLOCO and not any("MODELO 30\n" in t for t in lidas)      # e na próxima compra só as outras são perguntadas
 
 
 # ---- o preço só muda quando a pessoa pede
@@ -184,7 +185,7 @@ def test_o_valor_so_muda_quando_a_pessoa_pede_e_ela_ve_o_que_entrou_e_o_valor_an
     pedido = _item(quem, compra)
     assert (pedido["unitario"], pedido["pedida"], pedido["espera"], pedido["conferido"]) == (antes["unitario"], True, True, True)
     vezes = []
-    assert preparar(quem, compra, modelo(vezes=vezes))["prontos"] == 1 and vezes == ["disabled", "adaptive"]
+    assert preparar(quem, compra, modelo(vezes=vezes))["prontos"] == 1 and vezes == ["adaptive"]
     depois = _item(quem, compra)
     assert (depois["mudou"]["antes"], depois["mudou"]["agora"], depois["mudou"]["a_pedido"]) == (antes["unitario"], depois["unitario"], True) and depois["unitario"] != antes["unitario"]
     assert [p["id"] for p in depois["mudancas"]["entrou"]] == [6] and depois["mudancas"]["saiu"] == [] and not depois["espera"]
@@ -219,7 +220,7 @@ def test_o_provisorio_se_completa_uma_vez_so_e_diz_o_que_saiu(quem, compra):  # 
     assert preparar(quem, compra, dobraveis)["prontos"] == 1
     completo = _item(quem, compra)
     assert completo["conferido"] and completo["mudou"]["a_pedido"] is False and completo["mudou"]["antes"] == provisorio["unitario"]
-    assert completo["mudancas"]["saiu"] and all("infantil" in p["motivo"] for p in completo["mudancas"]["saiu"])
+    assert completo["mudancas"]["saiu"] and all("DOBRAVEL" in p["motivo"] for p in completo["mudancas"]["saiu"])
     assert preparar(quem, compra, modelo())["prontos"] == 0 and _item(quem, compra) == completo
 
 
@@ -260,8 +261,8 @@ def test_a_carga_deixa_a_lista_de_espera_do_indice_pequena(banco, quem):  # noqa
 def test_a_falha_da_conta_ou_da_guarda_nao_derruba_o_preparo(banco, piloto, quem, compra, capsys, tirada):  # noqa: F811
     """Sem a conta, a resposta guardada serve do mesmo jeito. Sem a guarda, o modelo é perguntado de novo. Nas duas o preço sai, e a falha fica no registro."""
     vezes = []
-    assert preparar(quem, compra, modelo(vezes=vezes))["faltam"] == 0 and vezes == ["disabled", "adaptive"]      # as duas leituras
+    assert preparar(quem, compra, modelo(vezes=vezes))["faltam"] == 0 and vezes == ["adaptive"]
     banco.execute(f'REVOKE {tirada} FROM "{piloto[1]}"')
     outra = abrir(quem)
     assert preparar(quem, outra, modelo(vezes=vezes))["faltam"] == 0 and _valor(quem, outra) == _valor(quem, compra)
-    assert len(vezes) == (2 if "chamada_de_ia" in tirada else 4) and "[respostas-guardadas]" in (registro := capsys.readouterr().err) and "InsufficientPrivilege" in registro
+    assert len(vezes) == (1 if "chamada_de_ia" in tirada else 2) and "[respostas-guardadas]" in (registro := capsys.readouterr().err) and "InsufficientPrivilege" in registro

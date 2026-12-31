@@ -28,7 +28,7 @@ from tests.test_compra_no_navegador import Pessoa
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_pedido_pelo_catalogo import semear_catalogo
 from tests.test_pesquisa_de_precos import carregar, preco
-from tests.test_preparo_dos_precos import _a_resposta_curta_do_teste  # noqa: F401
+from tests.test_preparo_dos_precos import tudo_em_duvida  # noqa: F401
 from tests.test_preparo_dos_precos import modelo as modelo_falso
 
 playwright = pytest.importorskip("playwright.sync_api")
@@ -266,12 +266,11 @@ def test_a_espera_anda_sozinha_e_o_servico_de_um_contrato_so_vai_as_empresas(nav
     """O preparo com o modelo falso: duas chamadas caem e a página chama de novo sozinha. Depois o serviço mostra a frase, o prazo muda no texto e a resposta entra com o arquivo."""
     monkeypatch.setenv(juiz_da_base_de_leitura.VARIAVEL_DO_PARAMETRO, "/teste/chave")
     monkeypatch.setattr(juiz_da_base_de_leitura, "chave_do_parametro", lambda nome: "chave-falsa")
-    monkeypatch.setattr(juiz_dos_precos, "reconferir", lambda pedido, compras, primeira, chave, chamada=None, tempo=None, ja=None: {**primeira, "pensadas": set()})
     monkeypatch.setattr(juiz_dos_precos, "do_item", lambda pedido, chave, chamada=None: {
         "so_deste_contrato": "Manutenção" in pedido["texto"], "depende_de": "O número de elevadores", "nomes": [], "custo_usd": 0.0})
-    monkeypatch.setattr(juiz_dos_precos, "conferir", lambda pedido, compras, chave, chamada=None: {
+    monkeypatch.setattr(juiz_dos_precos, "conferir", lambda pedido, compras, chave, *_resto: {
         "respostas": [{"id": c["id"], "veredito": "outro" if "GUIZO" in c["descricao"] else "mesmo", "cabem": None, "porque": "bola com guizo, para cegos" if "GUIZO" in c["descricao"] else ""}
-                      for c in compras], "custo_usd": 0.0})
+                      for c in compras], "do_modelo": {c["id"] for c in compras}, "custo_usd": 0.0})
     quem = {n: site.chamar("acesso.entrar", {"email": f"{n}@teste.invalid", "chave": CHAVE})["usuario"]["id"] for n in ("saude", "central")}
     itens = [{"tipo": None, "codigo": None, "quantidade": q, "texto": t, "unidade": "unidade"} for t, q in (("Bola de futsal oficial", "16"), ("Manutenção dos elevadores", "12"))]
     compra, defeitos = site.chamar("pedido.abrir", {"usuario_id": quem["saude"], "secretaria": "saude", "itens": itens})["id"], []
@@ -361,11 +360,10 @@ def _modelo_que_demora(monkeypatch) -> None:
         time.sleep(RITMO_S)
         return {"so_deste_contrato": False, "depende_de": "", "nomes": [], "custo_usd": 0.0}
     monkeypatch.setenv(juiz_da_base_de_leitura.VARIAVEL_DO_PARAMETRO, "/teste/chave")
-    monkeypatch.setattr(juiz_dos_precos, "reconferir", lambda pedido, compras, primeira, chave, chamada=None, tempo=None, ja=None: {**primeira, "pensadas": set()})
     monkeypatch.setattr(juiz_da_base_de_leitura, "chave_do_parametro", lambda nome: "chave-falsa")
     monkeypatch.setattr(juiz_dos_precos, "do_item", do_item)
-    monkeypatch.setattr(juiz_dos_precos, "conferir", lambda pedido, compras, chave, chamada=None: {
-        "respostas": [{"id": c["id"], "veredito": "mesmo", "cabem": None, "porque": ""} for c in compras], "custo_usd": 0.0})
+    monkeypatch.setattr(juiz_dos_precos, "conferir", lambda pedido, compras, chave, *_resto: {
+        "respostas": [{"id": c["id"], "veredito": "mesmo", "cabem": None, "porque": ""} for c in compras], "do_modelo": {c["id"] for c in compras}, "custo_usd": 0.0})
 
 
 def test_com_50_itens_a_lista_abre_na_hora_e_cada_preco_entra_sem_tirar_a_pessoa_do_lugar(navegador, site, monkeypatch):  # noqa: F811

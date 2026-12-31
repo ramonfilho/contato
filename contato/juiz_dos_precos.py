@@ -326,9 +326,10 @@ def _da_resposta(qual: str, dito: str, porque: str, item: Mapping[str, Any], com
         conta = trava.encaixar(item, compra, ditos) if ditos else {"nao": saida["veredito"] == DUVIDA, **{k: saida[k] for k in ("cabem", "por", "porque")}}
         saida |= {"cabem": conta["cabem"], "por": conta["por"], "porque": leitura.frase(conta["porque"]) if conta["nao"] else conta["porque"], "veredito": DUVIDA if conta["nao"] else OUTRA_UNIDADE if conta["cabem"] else MESMO}
     if qual == "FALTA" and saida["veredito"] != DUVIDA and not saida["falta"]:
-        falta, pedido = _limpo(dito, 72).strip(" ."), _palavras(busca.direito(item["texto"]))
+        falta, pedido, dela = _limpo(dito, 72).strip(" ."), _palavras(busca.direito(item["texto"])), _palavras(busca.direito(compra["descricao"]))
         # só falta o que o pedido diz e a compra não, diga o modelo o que disser
-        if any(p[:5] in pedido for p in re.findall(r"[a-z]{4,}|\d+", _palavras(falta))) and f" {_palavras(falta)} " not in f" {_palavras(busca.direito(compra['descricao']))} ":
+        ditas = busca.faixas(falta)
+        if not (ditas and ditas.keys() <= busca.faixas(trava.escrito(compra)).keys()) and any(p[:5] in pedido and p[:5] not in dela for p in re.findall(r"[a-z]{4,}|\d+", _palavras(falta))):
             saida["falta"] = f"não diz {_motivo(falta, 72, 'a medida')}"
     return saida
 
@@ -398,7 +399,7 @@ def conferir(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], chav
             return None
         return ler_resposta(resposta, item, bloco, lidas), custo
 
-    sozinho = _dizem_tudo(respostas, compras, True) >= busca.MINIMO
+    sozinho = sum(respostas[c["id"]].get("lido") == leitura.ENTRA and _serve(respostas[c["id"]]) and not respostas[c["id"]]["falta"] and bool(c.get("nova", True)) for c in compras) >= busca.MINIMO
     for leva, quantas in enumerate(PERGUNTAS):
         chega = _dizem_tudo(respostas, compras) >= busca.MINIMO if leva else bastam and _dizem_tudo(respostas, compras, True) >= BASTAM_CLARAS
         if chega or not fila or (tempo is not None and tempo - (time.monotonic() - comeco) < LEITURA_PRECISA_DE_S):

@@ -5,6 +5,7 @@ import pytest
 
 from contato import busca_de_precos as busca
 from contato import juiz_dos_precos as juiz
+from contato import leitura_das_compras as leitura
 from contato import trava_das_unidades as trava
 
 
@@ -34,8 +35,8 @@ def test_sem_conta_segura_a_compra_nao_entra():
 
 def test_o_numero_do_lote_nao_e_medida_e_a_medida_contraria_tira():
     assert "folha" in busca.medidas("LOTE 4 AGENDA 200 FOLHAS") and 4.0 not in juiz._numeros(busca.sem_numero_do_edital("LOTE 4 AGENDA"))
-    assert juiz._contradiz(item("EXTINTOR ABC 8 KG", "UNIDADE"), compra("EXTINTOR ABC 6 KG", "UNIDADE"), False)
-    assert juiz._nao_diz(item("MESA DE SOM 48 CANAIS", "UNIDADE"), compra("MESA DE SOM DIGITAL", "UNIDADE")) == "não diz quantos canais"
+    assert leitura.contradiz(item("EXTINTOR ABC 8 KG", "UNIDADE"), compra("EXTINTOR ABC 6 KG", "UNIDADE"), False)
+    assert leitura.nao_diz(item("MESA DE SOM 48 CANAIS", "UNIDADE"), compra("MESA DE SOM DIGITAL", "UNIDADE")) == "não diz quantos canais"
 
 
 def test_precos_espalhados_viram_aviso_e_a_faixa_da_maioria_ja_vem_com_a_conta():
@@ -51,9 +52,11 @@ def test_precos_espalhados_viram_aviso_e_a_faixa_da_maioria_ja_vem_com_a_conta()
 
 def test_dois_tipos_de_preco_parecido_viram_uma_faixa_so():
     """Um botão por faixa só quando a diferença é de verdade: entre R$ 47 e R$ 55 não há o que escolher."""
-    precos = [{"id": n, "vale": v, "usa": True, "veredito": "mesmo", "antigo": False, "motivo": "", "nota": 0.9} for n, v in enumerate((47.0, 55.0, 1300.0))]
-    com = busca.dar_faixas(precos, {0: "de pessoa", 1: "de empresa", 2: "de site"})
-    assert [p["faixa"] for p in com] == ["de pessoa ou de empresa", "de pessoa ou de empresa", "de site"]
+    precos = [{"id": n, "vale": v, "usa": True, "veredito": "mesmo", "antigo": False, "motivo": "", "nota": 0.9} for n, v in enumerate((47.0, 55.0, 1300.0, 1350.0))]
+    com = busca.dar_faixas(precos, {0: "de pessoa", 1: "de empresa", 2: "de site", 3: "de site"})
+    assert [p["faixa"] for p in com] == ["de pessoa ou de empresa", "de pessoa ou de empresa", "de site", "de site"]
+    # a compra que ficou sozinha num tipo não faz uma escolha
+    assert all("faixa" not in p for p in busca.dar_faixas(precos[:3], {0: "de pessoa", 1: "de empresa", 2: "de site"}))
     assert all("faixa" not in p for p in busca.dar_faixas(precos[:2], {0: "de pessoa", 1: "de empresa"}))
 
 
@@ -81,10 +84,10 @@ def test_o_valor_e_incerto_quando_menos_de_tres_compras_dizem_a_medida_do_pedido
 
 
 def test_a_porcentagem_e_medida_e_o_contrato_inteiro_contado_aos_milhares_sai_com_aviso():
-    from contato.juiz_dos_precos import _contradiz, _nao_diz
+    from contato.leitura_das_compras import contradiz, nao_diz
     from contato.pesquisa_de_precos import _incerto
     racao = {"texto": "ração para cães, proteína mínima de 21%", "unidade": "quilo"}
-    assert _nao_diz(racao, {"descricao": "RACAO PARA CAES ADULTOS", "unidade": "KG"}) == "não diz a porcentagem" and not _nao_diz(racao, {"descricao": "RACAO CAES 22% PROTEINA", "unidade": "KG"})
-    assert _contradiz({"texto": "álcool 70%", "unidade": "litro"}, {"descricao": "ALCOOL 92%", "unidade": "LITRO"}, False)
+    assert nao_diz(racao, {"descricao": "RACAO PARA CAES ADULTOS", "unidade": "KG"}) == "não diz a porcentagem" and not nao_diz(racao, {"descricao": "RACAO CAES 22% PROTEINA", "unidade": "KG"})
+    assert contradiz({"texto": "álcool 70%", "unidade": "litro"}, {"descricao": "ALCOOL 92%", "unidade": "LITRO"}, False)
     lavagem = [{"vale": 700000.0 + n, "usa": True, "falta": "", "quantidade": 1} for n in range(4)]
     assert "contrato inteiro" in _incerto(lavagem, 22500)["frase"] and _incerto(lavagem, 2) is None and "22.500" in _incerto(lavagem, 22500)["frase"]

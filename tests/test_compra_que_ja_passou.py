@@ -18,7 +18,7 @@ import pytest
 from contato import pesquisa_de_precos, preparo_dos_precos, tabela_dos_precos, tela_dos_precos
 from tests.test_compra_em_andamento import andar, ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import carregar, preco
-from tests.test_preparo_dos_precos import _a_resposta_curta_do_teste, modelo  # noqa: F401
+from tests.test_preparo_dos_precos import tudo_em_duvida, modelo  # noqa: F401
 
 MESA, LAPIS, PASTA = "MESA DE ESCRITORIO EM MADEIRA", "LAPIS PRETO REDONDO", "PASTA PLASTICA TRANSPARENTE"
 ANEXO = {"nome": "proposta.pdf", "base64": base64.b64encode(b"%PDF-1.4 proposta").decode()}
