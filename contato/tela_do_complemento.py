@@ -12,7 +12,7 @@ from typing import Any
 
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
-from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES, SEM_SECRETARIA
+from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES, SEM_SECRETARIA, ainda_muda
 from contato.tela_da_compra import CHAVE_DA_MEDIDA, bloco_do_preco
 from contato.tela_visual import _e
 
@@ -259,7 +259,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     compra = fonte.compra(usuario_id, numero) if numero is not None else None
     if compra is None:
         return tc.nao_achou(tela, base, cascata)
-    if metodo == "GET" and not tc._o_pedido_ainda_muda(compra):
+    if metodo == "GET" and not ainda_muda(compra["processo"]["etapa"]):
         return tela._resposta(200, pagina_fechada(base=base, cascata=cascata, compra=compra))
     if metodo == "POST" and campos.get("acao") == "medidas":
         preco = fonte.medidas_do_preco(usuario_id, numero)                   # 202 enquanto a pesquisa do objeto não termina: a página pergunta de novo

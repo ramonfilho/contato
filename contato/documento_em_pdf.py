@@ -36,6 +36,7 @@ PREVISAO = "Previsão de Recursos Orçamentários"         # o formulário do de
 APROVO = "Aprovo o termo de referência e a realização do processo licitatório."
 APROVO_SEM_DISPUTA = "Aprovo o termo de referência e a justificativa desta contratação sem licitação."
 JUSTIFICATIVA = "Justificativa da Compra sem Estudo Técnico Novo"       # sai no lugar do estudo, quando a compra segue sem escrever um (contato/estudo_dispensado.py)
+APROVO_A_JUSTIFICATIVA = "Aprovo a justificativa, e a compra segue sem um estudo técnico novo."
 # as linhas do alto da capa do edital, que na prefeitura ficam na faixa cinza
 _DA_CAPA = re.compile(r"((?:EDITAL DE LICITA|PROCESSO LICITAT|PREG[ÃA]O ELETR|CONCORR[ÊE]NCIA ELETR)\S+)\s+(?:N[º°]|N[ÚU]MERO)\s+(\S.*?)\.?", re.IGNORECASE)
 _ANEXO = re.compile(r"ANEXO ([IVXLC]+)(?:, ITEM (\d+))?: (.+)", re.IGNORECASE)
@@ -118,7 +119,7 @@ def nome_no_papel(compra: dict[str, Any], tipo: str) -> str:
 
 
 def justificativa(compra: dict[str, Any], *, prefeitura: str = "Prefeitura Municipal de Contagem", agora: dt.datetime | None = None) -> bytes:
-    """O papel que fica no lugar do estudo, com o texto que se aprova junto com o termo."""
+    """O papel que fica no lugar do estudo, com o texto que foi aprovado na etapa dele."""
     no_portal = estudo_dispensado.no_portal(compra)
     texto = estudo_dispensado.justificativa(compra) + (f"\n\nO estudo aproveitado está em {no_portal}." if no_portal else "")
     return _monta(compra, "estudo_tecnico", [{"ordem": 1, "titulo": "Por que não há um estudo técnico novo", "texto": texto, "quadros": []}], prefeitura=prefeitura, agora=agora)
@@ -146,7 +147,7 @@ def _pessoa(compra: dict[str, Any], etapa: str) -> dict[str, str]:
     cadastro depois não troca o nome no documento aprovado. O cargo e a matrícula vêm do cadastro."""
     pessoas = compra.get("pessoas", {})
     nome = compra.get("campos", {}).get(etapa, {}).get("responsavel", "")
-    enviou = compra["processo"].get("aberto_por") if etapa == "pedido" else etapas.quem_enviou(compra, etapa)
+    enviou = compra["processo"].get("aberto_por") if etapa == "pedido" or etapa == estudo_dispensado.ETAPA and estudo_dispensado.sem_estudo_novo(compra) else etapas.quem_enviou(compra, etapa)
     achada = next((p for p in pessoas.values() if p["nome"] == nome), None) if nome else pessoas.get(str(enviou))
     return {"nome": nome or (achada or {}).get("nome", ""), "matricula": (achada or {}).get("matricula") or "", "cargo": (achada or {}).get("cargo") or ""}
 
@@ -161,8 +162,6 @@ def _campo(rotulo: str, quem: dict[str, str] | None = None, *linhas: str) -> dic
 def assinam(compra: dict[str, Any], tipo: str) -> list[dict[str, Any]]:
     secretario = _campo(secretario_de(compra["processo"]["secretaria"]), _EM_BRANCO)
     etapa = {"pedido": "pedido", obra.FOLHA: "pedido", MAPA: "pesquisa-de-precos"}.get(tipo) or etapas.ETAPA_DO_DOCUMENTO[tipo]
-    if etapa == estudo_dispensado.ETAPA and estudo_dispensado.sem_estudo_novo(compra):          # quem envia o termo envia a justificativa
-        etapa = "termo-de-referencia"
     quem = _pessoa(compra, etapa)
     if tipo == "edital":
         da_casa = any(x in compra["processo"]["secretaria"].lower() for x in FAZEM_O_PROPRIO_EDITAL)
@@ -172,6 +171,8 @@ def assinam(compra: dict[str, Any], tipo: str) -> list[dict[str, Any]]:
         return [_campo("Contratante", None, "Município de Contagem", secretario["rotulo"]), _campo("Contratada", None, "Nome:", "CPF:"), testemunha, testemunha]
     rotulo = {"pedido": "Responsável pelo pedido", obra.FOLHA: "Responsável pelo pedido", "estudo_tecnico": "Responsável pela elaboração", MAPA: "Responsável pela pesquisa de preços",
               "termo_de_referencia": "Responsável pela consolidação do termo", "requisicao": "Requisitante"}[tipo]
+    if tipo == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra):
+        secretario = {**secretario, "aprova": ("Aprovação da justificativa", APROVO_A_JUSTIFICATIVA)}
     if tipo == "termo_de_referencia":
         secretario = {**secretario, "aprova": ("Aprovação do termo de referência", APROVO_SEM_DISPUTA if forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)) else APROVO)}
     return [_campo(rotulo, quem)] if tipo in (MAPA, obra.FOLHA) else [_campo(rotulo, quem), secretario]
@@ -195,8 +196,6 @@ def e_rascunho(compra: dict[str, Any], tipo: str) -> bool:
     if tipo == MAPA:
         s = etapas.situar(compra)
         return s["etapa"] == "pesquisa-de-precos" and s["momento"] in ("conferir", "corrigir")
-    if tipo == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra):          # a justificativa vale quando o termo é aprovado
-        return compra["processo"]["etapa"] in estudo_dispensado.ATE_O_TERMO
     return etapas.estado_do_documento(compra, tipo) in ("nao", "escrevendo", "pronto", "devolvido")
 
 

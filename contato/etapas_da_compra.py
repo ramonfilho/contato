@@ -45,10 +45,13 @@ APROVADOR = "aprovador"          # o servidor nomeado para aprovar o estudo téc
 DAS_APROVACOES = ("juridico", "autoridade")          # as duas de depois do edital, na ordem. A do orçamento vem antes, no fim da requisição (Decisão 278)
 QUEM_APROVA = {"orcamento": ("CCOAF", "da CCOAF"), "juridico": ("Jurídico", "do jurídico"), "autoridade": ("Autoridade", "da autoridade")}
 DA_ENGENHARIA = "engenharia"          # o momento da compra de obra que espera o projeto e a planilha (contato/obra.py)
+DA_RESSALVA = ("ressalvas", "ordenador")          # as duas que entram no lugar do segundo parecer, na ordem: a conferência das correções e o atestado do ordenador de despesas
 DE_FORA = tuple(QUEM_APROVA)          # as três liberações que vêm de fora do setor de compras, na ordem em que saem
 QUEM_E_A_CCOAF = "o grupo da Secretaria de Planejamento que libera o dinheiro"
 O_QUE_FALTA_DE_FORA = {"orcamento": ("Falta a CCOAF dizer se há dinheiro para a compra.", "Registrar a resposta da CCOAF"),
-                       "juridico": ("Falta o parecer do jurídico.", "Registrar o parecer"), "autoridade": ("Falta a autorização da autoridade.", "Registrar a autorização")}
+                       "juridico": ("Falta o parecer do jurídico.", "Registrar o parecer"),
+                       "ressalvas": ("Falta conferir se as correções atendem ao parecer.", "Conferir as correções"), "ordenador": ("Falta o ordenador de despesas atestar as correções.", "Registrar o atestado"),
+                       "autoridade": ("Falta a autorização da autoridade.", "Registrar a autorização")}
 
 
 def etapa_na_tela(do_banco: str, tem_modelo: bool) -> str:
@@ -78,12 +81,10 @@ def _ultima_resposta(compra: dict[str, Any], etapa: str) -> dict[str, Any] | Non
 
 
 def estado_do_documento(compra: dict[str, Any], tipo: str) -> str:
-    """nao, escrevendo, pronto, enviado, devolvido, aprovado, de_antes no estudo que veio de uma compra anterior, ou sem_estudo na compra que segue sem ele. É o que a etiqueta do documento diz em toda tela."""
+    """nao, escrevendo, pronto, enviado, devolvido, aprovado, de_antes no estudo que veio de uma compra anterior, ou sem_estudo na compra que segue sem ele. Na etapa do estudo, a justificativa que está com quem aprova conta como enviada. É o que a etiqueta do documento diz em toda tela."""
     documento, etapa = compra["documentos"].get(tipo), ETAPA_DO_DOCUMENTO[tipo]
-    if tipo == "estudo_tecnico" and estudo_dispensado.chave(compra):
-        return "de_antes"
-    if tipo == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra):
-        return "sem_estudo"
+    if tipo == "estudo_tecnico" and estudo_dispensado.no_lugar_do_estudo(compra):
+        return {estudo_dispensado.APROVAR: "enviado", estudo_dispensado.JUSTIFICAR: "nao", estudo_dispensado.DEVOLVIDA: "devolvido"}.get(estudo_dispensado.caminho(compra), "de_antes" if estudo_dispensado.chave(compra) else "sem_estudo")
     if documento is not None and documento["estado"] == "nao":
         return "nao"
     atual = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
@@ -116,8 +117,8 @@ def liberacoes(compra: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def ressalva_do_juridico(compra: dict[str, Any]) -> dict[str, Any] | None:
-    """O parecer que só pediu correções. Com elas feitas a compra não volta ao jurídico: a autoridade atesta que foram atendidas, no mesmo clique da autorização (Decreto 730/2018,
-    artigo 6º). O parecer novo toma o lugar deste, e a autoridade que devolve pede outro, porque o edital muda por um motivo que o jurídico não leu."""
+    """O parecer que só pediu correções. Com elas feitas a compra não volta ao jurídico (Decreto 730/2018, artigo 6º): a Gerência de Análise de Ressalvas confere as correções
+    (Decreto 1.519/2025, artigo 23, IV e V), e o ordenador de despesas atesta (Decreto 730/2018, artigos 3º, § 2º, e 4º). O parecer novo toma o lugar deste, e a autoridade que devolve pede outro, porque o edital muda por um motivo que o jurídico não leu."""
     ressalva = None
     for a in compra["andamentos"]:
         if a["por"] == "juridico":
@@ -130,21 +131,33 @@ def ressalva_do_juridico(compra: dict[str, Any]) -> dict[str, Any] | None:
     return ressalva
 
 
-def atestado(ressalva: dict[str, Any]) -> str:
-    """O que a autoridade atesta no mesmo clique da autorização, no lugar do segundo parecer. O texto é o do Anexo I do Decreto 730/2018."""
-    qual = " ".join(x for x in (f'nº {ressalva["numero"]},' if ressalva.get("numero") else "", f'de {"/".join(reversed(ressalva["dia"].split("-")))}' if ressalva.get("dia") else "") if x)
-    return (f"Atesto que foram seguidas as recomendações do parecer jurídico {qual}".strip() + ", e que as ressalvas foram supridas no caso concreto. Fica dispensada a remessa dos autos para "
-            "reexame pela Procuradoria-Geral do Município, conforme o Decreto nº 730/2018, artigo 6º.")
+def atestado(compra: dict[str, Any], ressalva: dict[str, Any]) -> str:
+    """O texto que o ordenador de despesas assina, no lugar do segundo parecer. É o do Anexo I do Decreto 730/2018."""
+    dia = "/".join(reversed(ressalva["dia"].split("-"))) if ressalva.get("dia") else ""
+    qual = f'nº {ressalva["numero"]}' if ressalva.get("numero") else f"de {dia}" if dia else "[FALTA: o número do parecer]"
+    return (f'Processo: {compra["processo"]["referencia"]}\nReferência/objeto: {compra["processo"]["titulo"]}\n\nAtesto que foram seguidas as recomendações jurídicas dispostas no Parecer {qual}, cujas ressalvas foram '
+            "supridas no caso concreto. Fica, assim, dispensada a remessa dos autos para reexame pela Procuradoria-Geral do Município, conforme autorizado pelo Decreto nº 730, de 2018.")
+
+
+def da_ressalva(compra: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """{ressalvas, ordenador: o andamento} do sim que vale agora. O que foi dito de um edital que voltou depois não vale para o novo."""
+    valem: dict[str, dict[str, Any]] = {}
+    for a in compra["andamentos"]:
+        if a["etapa"] == "aprovacoes" and a["acao"] == "devolveu":
+            valem = {}
+        elif a["por"] in DA_RESSALVA:
+            valem[a["por"]] = a
+    return valem
 
 
 def devolvida_por_quem_libera(compra: dict[str, Any]) -> dict[str, Any] | None:
     """A resposta de fora que trouxe a compra de volta, enquanto ninguém enviou de novo. É dela que a página tira o motivo, o dia e o arquivo."""
     ultimo = next((a for a in reversed(compra["andamentos"]) if a["acao"] in ("enviou", "devolveu")), None)
-    return ultimo if ultimo and ultimo["acao"] == "devolveu" and ultimo["por"] in DE_FORA else None
+    return ultimo if ultimo and ultimo["acao"] == "devolveu" and ultimo["por"] in (*DE_FORA, *DA_RESSALVA) else None
 
 
 def para_onde_vai_o_edital(compra: dict[str, Any]) -> str:
-    return "a autorização" if ressalva_do_juridico(compra) else "o parecer"
+    return "a conferência das correções" if ressalva_do_juridico(compra) else "o parecer"
 
 
 def numeros_gravados(compra: dict[str, Any]) -> bool:
@@ -169,10 +182,16 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
             return ponto("pronto", COMPRAS, "O edital está pronto para publicar.", "Ver os documentos")
         return ponto("numeros", COMPRAS, "Faltam os números do processo." if forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)) else "Faltam os números do edital, do processo e do pregão.", "Preencher os números")
     if etapa == "aprovacoes":
-        dadas = {a["por"] for a in _da_volta_de_agora(compra, etapa) if a["acao"] == "aprovou"} | ({"juridico"} if ressalva_do_juridico(compra) else set())
-        falta = next((q for q in DAS_APROVACOES if q not in dadas), DAS_APROVACOES[-1])
+        dadas = {a["por"] for a in _da_volta_de_agora(compra, etapa) if a["acao"] == "aprovou"}
+        falta = next((q for q in ((*DA_RESSALVA, "autoridade") if ressalva_do_juridico(compra) else DAS_APROVACOES) if q not in dadas), "autoridade")
         return ponto(falta, COMPRAS, *O_QUE_FALTA_DE_FORA[falta])
-    ultimo = _ultima_resposta(compra, etapa)
+    ultimo, onde = _ultima_resposta(compra, etapa), estudo_dispensado.caminho(compra)
+    if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.APROVAR:
+        return ponto("justificativa", APROVADOR if quem_aprova(compra, etapa) else COMPRAS,
+                     "Falta dizer se o estudo de uma compra anterior serve." if estudo_dispensado.chave(compra) else "Falta aprovar a justificativa de seguir sem estudo técnico.", "Ler e responder")
+    if etapa == estudo_dispensado.ETAPA and onde != estudo_dispensado.ESCREVER:
+        voltou = ultimo["motivo"] if onde == estudo_dispensado.DEVOLVIDA and ultimo else None
+        return ponto("justificar", SECRETARIA, "Quem aprova pediu mudança no estudo técnico." if voltou else "Falta dizer por que esta compra não precisa de estudo técnico.", "Responder", voltou)
     if etapa == "pesquisa-de-precos":
         if ultimo and ultimo["acao"] == "enviou":
             return ponto("aprovar", COMPRAS, "Falta conferir os preços e fechar o valor da compra.", "Conferir e fechar o valor")
@@ -213,7 +232,7 @@ def pode_escolher_o_modelo(quem: dict[str, Any], compra: dict[str, Any], tipo: s
     etapa = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
     if not obra.o_sistema_escreve(compra, tipo):          # o modelo serve ao que o sistema escreve
         return False
-    if etapa == "modelo":
+    if etapa == "modelo" or estudo_dispensado.caminho(compra) != estudo_dispensado.ESCREVER:
         return SECRETARIA in faz_a_parte_de(quem, compra)
     adiante = ORDEM[etapa] < ORDEM[ETAPA_DO_DOCUMENTO[tipo]] and quem_escreve(tipo) in faz_a_parte_de(quem, compra)
     return adiante or pode_mexer_no_texto(quem, compra, tipo)
@@ -251,9 +270,9 @@ def pode_mexer_no_texto(quem: dict[str, Any], compra: dict[str, Any], tipo: str,
             and quem_escreve(tipo) in faz_a_parte_de(quem, compra))
 
 
-def o_pedido_ainda_muda(do_banco: str | None, sem_estudo_novo: bool) -> bool:
-    na_tela = DO_BANCO.get(do_banco or "", do_banco) or ""
-    return ORDEM.get(na_tela, 0) < ORDEM["pesquisa-de-precos"] or (sem_estudo_novo and na_tela == "pesquisa-de-precos")
+def pode_escrever_o_estudo(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
+    """O estudo é facultativo na compra direta, e não proibido: a secretaria que ainda vai justificar, ou que recebeu a justificativa de volta, pode mandar escrever um."""
+    return situar(compra)["momento"] == "justificar" and SECRETARIA in faz_a_parte_de(quem, compra)
 
 
 def pode_mexer_na_obra(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
@@ -262,13 +281,11 @@ def pode_mexer_na_obra(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
 
 
 def para_onde_leva_o_tipo(compra: dict[str, Any], era: str) -> tuple[str, str, str | None] | None:
-    """(avanco ou devolucao, a etapa, o motivo) que o tipo escolhido agora pede, ou nada quando a compra fica onde está. A que passou do estudo sem ter um volta para esperar a engenharia. Os preços e os
+    """(devolucao, a etapa, o motivo) que o tipo escolhido agora pede, ou nada quando a compra fica onde está. A que passou do estudo sem ter um volta para esperar a engenharia. Os preços e os
     documentos já feitos ficam guardados. A que tem estudo aprovado segue de onde está."""
     etapa = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
     if era == obra.COMUM and obra.espera_a_engenharia(compra) and ORDEM[etapa] > ORDEM["estudo-tecnico"]:
         return "devolucao", "estudo-tecnico", f"O tipo da compra mudou para {obra.TIPOS[obra.tipo(compra)][0].lower()}. A engenharia traz o projeto e a planilha antes de ela seguir."
-    if not obra.e_de_engenharia(compra) and etapa == "estudo-tecnico" and (estudo_dispensado.chave(compra) or forma_da_compra.pula_o_estudo(forma_da_compra.gravada(compra))):
-        return "avanco", depois_do_estudo(compra), None
     return None
 
 
@@ -289,20 +306,19 @@ def depois_do_estudo(compra: dict[str, Any]) -> str:
     return "termo-de-referencia" if vale else "pesquisa-de-precos"
 
 
-def para_onde_leva_a_forma(compra: dict[str, Any], justificativa_de_antes: str) -> tuple[str, str, str | None] | None:
-    """(avanco ou devolucao, a etapa, o motivo) que a forma escolhida agora pede, ou nada quando a compra fica onde está. Nada do que já foi feito se perde: a compra que volta encontra os documentos e os
-    preços como estavam. `justificativa_de_antes` é a que valia com a forma de antes: a que mudou é aprovada outra vez, junto com o termo."""
+def para_onde_leva_a_forma(compra: dict[str, Any], sem_licitacao_de_antes: str) -> tuple[str, str, str | None] | None:
+    """(devolucao, a etapa, o motivo) que a forma escolhida agora pede, ou nada quando a compra fica onde está. Nada do que já foi feito se perde: a compra que volta encontra os documentos e os
+    preços como estavam. A compra direta que não tem estudo volta para a justificativa nova ser aprovada antes do termo. `sem_licitacao_de_antes` é o motivo que valia com a forma de antes: o que
+    mudou é aprovado outra vez, com o termo."""
     etapa, forma = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None), forma_da_compra.gravada(compra)
-    motivo, com_estudo = f"{MUDOU_A_FORMA} {forma_da_compra.FORMAS[forma][0].lower()}.", bool(estudo_dispensado.chave(compra)) or estudo_dispensado.aprovado(compra)
-    if etapa in ("pedido", "modelo") or etapa == "estudo-tecnico" and obra.espera_a_engenharia(compra):          # a obra espera o projeto e a planilha em qualquer forma
+    motivo = f"{MUDOU_A_FORMA} {forma_da_compra.FORMAS[forma][0].lower()}."
+    if ORDEM[etapa] <= ORDEM["estudo-tecnico"]:
         return None
-    if etapa == "estudo-tecnico":
-        return ("avanco", depois_do_estudo(compra), None) if forma_da_compra.pula_o_estudo(forma) else None
-    if not forma_da_compra.pula_o_estudo(forma) and not com_estudo:
-        return "devolucao", "estudo-tecnico", f"{motivo} Ela passa pelo estudo técnico. Os preços e os documentos já feitos ficam guardados."
-    if ORDEM[etapa] > ORDEM["termo-de-referencia"] and forma_da_compra.sem_disputa(forma) and estudo_dispensado.justificativa({**compra, "andamentos": [
-            {k: v for k, v in a.items() if k != "justificativa"} for a in compra["andamentos"]]}) != justificativa_de_antes:
-        return "devolucao", "termo-de-referencia", f"{motivo} A justificativa nova é aprovada junto com o termo de referência, que ficou como estava."
+    if not estudo_dispensado.tem_estudo(compra):
+        porque = "A justificativa de seguir sem estudo técnico é outra, e precisa ser aprovada." if forma_da_compra.pula_o_estudo(forma) else "Ela passa pelo estudo técnico."
+        return "devolucao", "estudo-tecnico", f"{motivo} {porque} Os preços e os documentos já feitos ficam guardados."
+    if ORDEM[etapa] > ORDEM["termo-de-referencia"] and forma_da_compra.sem_disputa(forma) and forma_da_compra.razao(compra) != sem_licitacao_de_antes:
+        return "devolucao", "termo-de-referencia", f"{motivo} O motivo novo é aprovado junto com o termo de referência, que ficou como estava."
     if etapa in ("aprovacoes", "pronto"):
         return "devolucao", "edital", f"{motivo} Os documentos do fim da compra são outros, e o parecer e a autorização são dados de novo."
     return None

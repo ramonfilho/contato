@@ -47,9 +47,11 @@ def _os_campos(compra: dict, partes: list[dict[str, Any]]) -> tuple[dict[str, st
 def _formulario(base: str, cascata: dict, compra: dict, partes: list[dict[str, Any]], de: str, digitado: dict[str, str], aberto: bool, sugerido: date) -> str:
     campos, outros = _os_campos(compra, partes)
     nomes = regras.nomes_dos_campos(compra)
+    sugerido_antes = bool(compra.get("pregoeiro_de_antes")) and campos.get("pregoeiro") == compra["pregoeiro_de_antes"] and "pregoeiro" not in digitado
     entradas = "".join(
         f'<div class="br-input"><label for="p-{c}">{_e(nomes[c][0])}</label><input id="p-{c}" name="{c}" type="text" maxlength="{120 if c == "pregoeiro" else 60}" required '
-        f'data-falta="Escreva {_e(nomes[c][1])}." value="{_e(digitado.get(c, valor))}" autocomplete="off"{" placeholder=" + chr(34) + "número/ano" + chr(34) if c.startswith("numero") else ""}></div>'
+        f'data-falta="Escreva {_e(nomes[c][1])}." value="{_e(digitado.get(c, valor))}" autocomplete="off"{" placeholder=" + chr(34) + "número/ano" + chr(34) if c.startswith("numero") else ""}{" aria-describedby=de-onde-o-pregoeiro" if c == "pregoeiro" and sugerido_antes else ""}>'
+        + ('<p class="ajuda" id="de-onde-o-pregoeiro">O nome veio da última compra. Troque se for outra pessoa.</p>' if c == "pregoeiro" and sugerido_antes else "") + "</div>"
         for c, valor in campos.items())
     entradas += "".join(
         f'<div class="br-input"><label for="p-outro-{n}">{_e(nome[0].upper() + nome[1:])}</label><input type="hidden" name="nome_{n}" value="{_e(nome)}"><input id="p-outro-{n}" name="outro_{n}" type="text" maxlength="300" '

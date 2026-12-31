@@ -324,6 +324,10 @@ class Fonte:
         """Dispensa, licitação, fornecedor único, emergência ou ata (contato/forma_da_compra.py). Volta mudou, ou recusado com a frase da regra."""
         return self._chamar("compra.mudar_a_forma", {"usuario_id": usuario_id, "processo_id": compra_id, "forma": forma, "motivo": motivo, **({"visto": visto} if visto else {})})
 
+    def justificar(self, usuario_id: int, compra_id: int, porque: str) -> dict:
+        """Por que a compra não precisa de estudo técnico, na frase da secretaria (contato/estudo_dispensado.py). Volta feito, ou recusado com a frase da regra."""
+        return self._chamar("compra.justificar", {"usuario_id": usuario_id, "processo_id": compra_id, "porque": porque})
+
     def arquivo_da_liberacao(self, usuario_id: int, compra_id: int, andamento_id: int) -> dict | None:
         """O arquivo que veio com a resposta, como o PDF do parecer: {nome, tipo, base64}."""
         return self._chamar("compra.arquivo", {"usuario_id": usuario_id, "processo_id": compra_id, "andamento_id": andamento_id})
@@ -394,7 +398,7 @@ class Fonte:
         except juiz.ErroDoJuiz as erro:
             print(para_o_log(f"[tela-do-piloto] preparo dos precos: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
             feito = {}
-        andou = not feito.get("faltam") and self._chamar("compra.seguir_a_sugestao", {"usuario_id": usuario_id, "processo_id": compra_id}).get("andou")      # o valor saiu: a compra pequena passa do estudo sozinha
+        andou = not feito.get("faltam") and self._chamar("compra.seguir_a_sugestao", {"usuario_id": usuario_id, "processo_id": compra_id}).get("andou")      # o valor saiu: a justificativa da compra pequena vai sozinha para quem aprova
         return {"prontos": feito.get("prontos", 0), "faltam": feito.get("faltam", 0), **({"andou": True} if andou else {}), **({"esperando": feito["esperando"]} if feito.get("esperando") else {})}
 
     def anexo_da_cotacao(self, usuario_id: int, compra_id: int, cotacao_id: int) -> dict | None:

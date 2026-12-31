@@ -243,9 +243,9 @@ def test_mudar_a_forma_da_obra_nao_tira_ela_da_espera_da_engenharia(catalogo, qu
     lida = ler(quem["saude"], compra)
     assert formas.da_compra(lida)["forma"] == formas.DISPENSA and etapas_da_compra.situar(lida)["momento"] == "engenharia"
     assert certo("compra.seguir_a_sugestao", usuario_id=quem["saude"], processo_id=compra) == {"andou": False}
-    # quando ela volta a ser compra comum, a forma que a pessoa escolheu vale, e a compra vai para os preços
+    # quando ela volta a ser compra comum, a forma que a pessoa escolheu vale, e a dispensa espera a justificativa de seguir sem estudo
     mudar(quem["saude"], compra, obra.COMUM)
-    assert etapas_da_compra.situar(ler(quem["saude"], compra))["etapa"] == "pesquisa-de-precos"
+    assert momento(quem["saude"], compra) in ("justificar", "justificativa")
     # e volta a esperar a engenharia quando vira obra outra vez
     mudar(quem["saude"], compra, obra.ENGENHARIA)
     assert momento(quem["saude"], compra) == "engenharia"

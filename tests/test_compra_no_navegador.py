@@ -434,9 +434,12 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     central.espera("parecer.pdf").confere("parecer com correcoes").clica("Registrar e voltar ao edital")
     central.espera("O jurídico pediu correções.").espera("Falta dizer o índice que corrige o preço.").confere("compra que voltou").clica("Corrigir e enviar", vai="tipo=edital")
     _corrige(central.espera("O jurídico pediu correções.").confere("edital que voltou"), 2, "O preço é corrigido pelo IPCA depois de 12 meses.")
-    # corrigido, o edital não volta ao jurídico: a autoridade atesta as correções no clique da autorização
-    central.clica("Mandar para a autorização", dentro="#fim").espera("Falta a autorização da autoridade.").confere("autoridade").clica("Registrar a autorização", vai="/liberacoes")
-    central.espera("Atesto que foram seguidas as recomendações do parecer jurídico").confere("atestado").clica("Registrar a autorização", vai="/publicar")
+    # corrigido, o edital não volta ao jurídico: o setor de compras confere, o ordenador de despesas atesta, e depois a autoridade autoriza
+    central.clica("Mandar para a conferência das correções", dentro="#fim").espera("Falta conferir se as correções atendem ao parecer.").confere("conferencia").clica("Conferir as correções", vai="/liberacoes")
+    central.confere("conferir as correcoes").clica("Registrar que atendem", vai="feito=atendidas").espera("Atesto que foram seguidas as recomendações jurídicas")
+    assert central.pg.locator("#liberar button[type=submit]").is_disabled()          # quem atesta é o ordenador, e o registro diz quem assinou
+    central.pg.fill("#texto-da-liberacao", "Secretária da pasta")
+    central.confere("atestado").clica("Registrar o atestado", vai="feito=atestado").clica("Registrar a autorização", vai="/publicar")
 
     # só agora os números são obrigatórios, e a data da disputa já vem contada
     central.espera("Faltam só os números.").confere("numeros")

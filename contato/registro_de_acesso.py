@@ -36,7 +36,7 @@ DETALHES = {**{e.replace("_", "-"): n for e, n in etapas_da_compra.NOMES.items()
             "pedido": etapas_da_compra.NOMES["pedido"],
             "mapa-de-precos": "Mapa de preços", "folha-da-obra": "Folha dos papéis da engenharia", "todos": "Todos os documentos prontos"}      # os três só existem em /documento/baixar
 # quem respondeu fora do setor de compras, na etapa das aprovações
-DE_FORA_DO_SETOR = {"orcamento": "resposta do Orçamento", "juridico": "parecer do Jurídico", "autoridade": "autorização da autoridade"}
+DE_FORA_DO_SETOR = {"orcamento": "resposta do Orçamento", "juridico": "parecer do Jurídico", "ressalvas": "conferência das correções", "ordenador": "atestado do ordenador de despesas", "autoridade": "autorização da autoridade"}
 # o que a pessoa fez nas páginas da compra, pelo nome fixo do botão. O que não está aqui aparece só como mudança da página
 ACOES = {"compra": {"anotar": "Anotou o responsável, o prazo ou o número do SEI", "mudar-o-tipo": "Mudou o tipo da compra", "obra": "Anotou os papéis da engenharia"}, "precos": {"anotar": "Anotou na pesquisa de preços"},
          "documento": {"escrever": "Mandou escrever o documento", "de-novo": "Mandou escrever o documento de novo", "corrigir": "Corrigiu uma parte do documento",
