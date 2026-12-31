@@ -73,9 +73,14 @@ def do_texto(um: Mapping[str, Any] | None, antes: str, texto: str) -> tuple[str,
     for nome in nomes:
         a, d = a.replace(nome, ""), d.replace(nome, "")
     saiu_um = len(list(achar(d))) < len(list(achar(a)))
-    if not novos and (juntos(d) - juntos(a) or _no_lugar_do_codigo(a, d) or perto(d) - perto(a) or parece(d, saiu_um=saiu_um) - parece(a, saiu_um=saiu_um)):
+    if (juntos(d) - juntos(a) or _no_lugar_do_codigo(a, d) or perto(d) - perto(a) or parece(d, saiu_um=saiu_um) - parece(a, saiu_um=saiu_um)):
         raise DotacaoInvalida(NO_CAMPO)
     if not novos:
+        # a verba saiu de um lugar do texto e um número entrou, ou alguém escreveu um código com um algarismo a menos: é a verba mexida à mão, e ela só muda no campo
+        velhos, sumiu = {c.texto for c in achar(antes)}, marcado.count(verba_da_compra.COMECO) < antes.count(verba_da_compra.COMECO)
+        estranhos = [c for c in achar(marcado) if c.texto not in velhos]
+        if any(sumiu or len(c.outro) >= 14 for c in estranhos) or sumiu and numeros(marcado) - numeros(antes):
+            raise DotacaoInvalida(NO_CAMPO)
         return marcado, []
     ja = verba_da_compra.codigos(um["valor"]) if um else []
     if len(ja) == 1 and all(mesma(n, ja[0]) for n in novos):          # a mesma verba, só escrita de outro jeito

@@ -332,9 +332,6 @@ def test_quem_escreve_a_nova_ao_lado_da_velha_leva_as_duas_ao_campo_e_a_mesma_so
 def test_o_numero_que_parece_verba_e_ninguem_le_e_recusado_com_o_caminho_do_campo(quem, compra, nome, chave):  # noqa: F811
     p = documento(quem["saude"], compra)[1][chave]
     volta = corrige(quem["saude"], compra, chave, lambda t: t.replace(VELHA + FONTE, NAO_LIDAS[nome]))
-    if volta.get("verba"):          # sobrou um código inteiro no que ela escreveu, e ele vai ao campo
-        assert "2110" in documento(quem["saude"], compra)[1][chave]["texto"] and "2111" not in documento(quem["saude"], compra)[1][chave]["texto"]
-        return
     assert volta["recusado"] == dotacao_da_compra.NO_CAMPO and volta["na_verba"] and documento(quem["saude"], compra)[1][chave]["id"] == p["id"]
 
 
@@ -349,6 +346,22 @@ UM = {"valor": {"codigo": VELHA}, "confirmado": True}
 def test_o_numero_comum_perto_da_verba_e_apagar_a_frase_passam(depois):
     texto, verba = dotacao_da_compra.do_texto(UM, f"A despesa corre pela dotação {verba_da_compra.MARCA}.", depois.format(VELHA))
     assert verba == [] and VELHA not in texto and (verba_da_compra.MARCA in texto) == ("{}" in depois)
+
+
+def test_nenhum_pedaco_apagado_do_codigo_deixa_um_codigo_errado_no_texto():
+    """Cada trecho possível do código apagado, um por um, e cada escrita da lista ao lado do código: ou a página leva ao campo, ou recusa, ou o texto fica só com a verba da compra. Calada, nunca."""
+    inteiro = VELHA + FONTE
+    um = {"valor": {"codigo": inteiro}, "confirmado": True}
+    escritas = [x.format(2111) for x, _ in TODAS.values()] + list(NAO_LIDAS.values())
+    trocas = [inteiro[:i] + inteiro[j:] for i in range(len(inteiro)) for j in range(i + 1, len(inteiro) + 1)] + escritas + [f"{inteiro}. A nova é a {x}" for x in escritas]
+    for frase in ("A despesa corre pela dotação {}.", "Dotação orçamentária: {}.\nPrazo de 30 dias."):
+        for dito in trocas:
+            try:
+                texto, verba = dotacao_da_compra.do_texto(um, frase.format(verba_da_compra.MARCA), frase.format(dito))
+            except dotacao_da_compra.DotacaoInvalida:
+                continue
+            resto = verba_da_compra.mostrar(texto, um).replace(inteiro, "").replace("Prazo de 30 dias", "")
+            assert not re.search(r"\d", resto), (dito, resto) if not verba else (dito, verba, resto)
 
 
 def test_o_numero_no_nome_da_acao_nao_segura_a_correcao():
