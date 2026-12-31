@@ -97,7 +97,7 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
         d["estado"] = "escrevendo" if d["terminou_em"] is None or d["prontas"] < d["partes"] else "pronto"
         compra = compras[d["processo_id"]]
         # o que foi montado para a compra sem disputa não serve à licitação: ele fica guardado, e o edital de verdade se escreve por cima, em outra versão
-        if (d["redator"] or "").startswith(forma_da_compra.MONTADO) and not forma_da_compra.pula_o_estudo(forma_da_compra.gravada(compra)):
+        if (d["redator"] or "").startswith(forma_da_compra.MONTADO) and not forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)):
             d["estado"] = "nao"
         compra["documentos"][d["tipo"]] = d
     return compras
@@ -361,7 +361,7 @@ def _fechou_o_valor(a: db.Conexao, usuario_id: int, processo_id: int, cadastro: 
         _gravar_campo(a, usuario_id, processo_id, forma_da_compra.ETAPA, forma_da_compra.DO_SISTEMA, dela[0], db.agora_iso())
         dita["do_sistema"] = dela[0]
     com_estudo = estudo_dispensado.chave(compra) or estudo_dispensado.aprovado(compra)
-    if dela and not com_estudo and forma_da_compra.gravada(compra) == forma_da_compra.LICITACAO:
+    if dela and not com_estudo and not forma_da_compra.pula_o_estudo(forma_da_compra.gravada(compra)):
         return "devolucao", "estudo-tecnico", f"{dela[1]} A licitação passa pelo estudo técnico. O valor fechado fica guardado."
     return "avanco", etapas_da_compra.PROXIMA["pesquisa-de-precos"], None
 
@@ -370,7 +370,7 @@ def _fim_sem_disputa(a: db.Conexao, usuario_id: int, processo_id: int, cadastro:
     """A compra sem disputa chegou ao fim: os dois documentos dela já nascem abertos, dizendo o que se cola em cada um. O sistema ainda não os escreve, e um edital de pregão seria o papel errado."""
     compra = ler_para_gravar(a, processo_id, cadastro)
     forma = forma_da_compra.gravada(compra)
-    if etapas_da_compra.situar(compra)["etapa"] != "edital" or not forma_da_compra.pula_o_estudo(forma):
+    if etapas_da_compra.situar(compra)["etapa"] != "edital" or not forma_da_compra.sem_disputa(forma):
         return
     for tipo in etapas_da_compra.DOCUMENTOS["edital"]:
         antes, agora, nome = compra["documentos"].get(tipo), db.agora_iso(), forma_da_compra.montado(forma)

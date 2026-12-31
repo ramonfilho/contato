@@ -22,7 +22,7 @@ FORMAS: dict[str, tuple[str, str]] = {
     LICITACAO: ("Licitação", "As empresas disputam, e a compra passa pelo estudo técnico."),
     UNICO: ("Fornecedor único", "Só uma empresa pode vender o que se pede."),
     EMERGENCIA: ("Emergência", "Esperar pela licitação causa prejuízo ou risco às pessoas."),
-    ATA: ("Compra por ata", "O item já está numa lista de preços licitada, a ata de registro de preços.")}
+    ATA: ("Compra por ata", "O item já está numa ata de registro de preços. A compra passa pelo estudo técnico.")}
 PEDEM_MOTIVO = {UNICO: "Escreva por que só uma empresa pode vender.", EMERGENCIA: "Escreva qual é a emergência."}
 ETAPA, ESCOLHIDA, MOTIVO, DO_SISTEMA = "pedido", "forma_da_compra", "motivo_da_forma", "forma_do_sistema"       # onde e com que nome a forma mora em campo_da_compra
 CAMPOS = (ESCOLHIDA, MOTIVO, DO_SISTEMA)
@@ -49,6 +49,12 @@ def montado(forma: str) -> str:
 
 
 def pula_o_estudo(forma: str) -> bool:
+    """A dispensa e a inexigibilidade (Decreto Municipal 832/2023, artigo 4º, § 1º, I, e § 2º, IV). A compra por ata não está nas exceções do decreto, e passa pelo estudo como a licitação."""
+    return forma in (DISPENSA, UNICO, EMERGENCIA)
+
+
+def sem_disputa(forma: str) -> bool:
+    """A compra que não tem edital, pregão nem dia da disputa."""
     return forma in FORMAS and forma != LICITACAO
 
 
@@ -135,19 +141,18 @@ def razao(compra: Mapping[str, Any], ano: int | None = None) -> str:
     if forma == EMERGENCIA:
         return f"A compra é por dispensa em razão de emergência (Lei 14.133/2021, artigo 75, VIII). A emergência: {motivo}. {_valor(compra)}"
     if forma == ATA:
-        return f"A compra usa uma ata de registro de preços, que já passou por licitação (Decreto Municipal 846/2023). A ata: {motivo or '[FALTA: o número da ata e o órgão dela]'}. {_valor(compra)}"
+        return f"A compra usa uma ata de registro de preços (Decreto Municipal 846/2023). A ata: {motivo or '[FALTA: o número da ata e o órgão dela]'}. {_valor(compra)}"
     return ""
 
 
 SEM_ESTUDO = {
     DISPENSA: "O estudo é facultativo na dispensa, com justificativa aprovada (Decreto Municipal 832/2023, artigo 4º, § 1º, I).",
     UNICO: "O estudo é facultativo na inexigibilidade, com justificativa aprovada (Decreto Municipal 832/2023, artigo 4º, § 1º, I).",
-    EMERGENCIA: "O estudo é dispensável na emergência (Decreto Municipal 832/2023, artigo 4º, § 2º, IV).",
-    ATA: "O estudo da licitação que deu origem à ata serve para esta compra, e quem aprova confirma que ele atende integralmente à necessidade (Decreto Municipal 832/2023, artigo 4º, § 1º, III)."}
+    EMERGENCIA: "O estudo é dispensável na emergência (Decreto Municipal 832/2023, artigo 4º, § 2º, IV)."}
 
 
 def justificativa(compra: Mapping[str, Any], ano: int | None = None) -> str:
-    """Por que esta compra segue sem estudo técnico, com os dados dela. Vazio na licitação."""
+    """Por que esta compra segue sem estudo técnico, com os dados dela. Vazio na licitação e na compra por ata."""
     forma = da_compra(compra, ano)["forma"]
     if not pula_o_estudo(forma):
         return ""

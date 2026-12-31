@@ -32,7 +32,8 @@ from tests.test_tela_da_compra import site  # noqa: F401
 
 LIMITE = forma_da_compra.limite()[0]
 MOTIVO = "Só o fabricante vende a peça original, com carta de exclusividade."
-DIRETAS = {"dispensa_por_valor": None, "fornecedor_unico": MOTIVO, "emergencia": "A chuva derrubou o telhado da unidade.", "compra_por_ata": "Ata 12/2026, da Secretaria de Administração"}
+DIRETAS = {"dispensa_por_valor": None, "fornecedor_unico": MOTIVO, "emergencia": "A chuva derrubou o telhado da unidade."}
+ATA = "Ata 12/2026, da Secretaria de Administração"
 
 
 def mudar(usuario, compra, forma, motivo=None, **mais):
@@ -154,7 +155,30 @@ def test_duas_compras_diferentes_tem_justificativas_diferentes(quem):  # noqa: F
         texto = estudo_dispensado.justificativa(ler(quem["saude"], compra))
         assert "832/2023" in texto and (motivo or "").rstrip(".") in texto
         textos.add(texto)
-    assert len(textos) == 4
+    assert len(textos) == 3
+
+
+@pytest.mark.parametrize("pessoa", ["saude", "central"])
+def test_a_compra_por_ata_continua_com_o_estudo(quem, valor, pessoa):  # noqa: F811
+    """Nenhuma norma diz que a ata dispensa o estudo, e a ata pode nascer sem licitação (Decreto 846/2023, artigo 17)."""
+    valor(100)
+    antes_do_modelo, sem_estudo = abrir(quem["saude"], forma=None), abrir(quem["saude"], forma="dispensa_por_valor")
+    mudar(quem[pessoa], antes_do_modelo, "compra_por_ata", ATA)
+    for compra in (antes_do_modelo, sem_estudo):
+        escolher(quem["saude"], compra)
+    mudar(quem[pessoa], sem_estudo, "compra_por_ata", ATA)
+    for compra in (antes_do_modelo, sem_estudo):
+        assert certo("compra.seguir_a_sugestao", usuario_id=quem["saude"], processo_id=compra) == {"andou": False}
+        assert onde(quem["saude"], compra) == ("estudo-tecnico", "escrever")
+        texto = estudo_dispensado.justificativa(ler(quem["saude"], compra))
+        assert ATA in texto and "licitação" not in texto and "832/2023" not in texto
+
+
+def test_a_ata_com_o_estudo_aprovado_fecha_sem_edital_de_pregao(quem):  # noqa: F811
+    compra = abrir(quem["saude"], forma="compra_por_ata")
+    ate(quem["saude"], quem["central"], compra, "edital")
+    lida = ler(quem["central"], compra)
+    assert onde(quem["central"], compra) == ("edital", "conferir") and lida["documentos"]["edital"]["redator"].endswith("compra por ata") and etapas_da_compra.estado_do_documento(lida, "estudo_tecnico") == "aprovado"
 
 
 def test_o_valor_que_passa_do_limite_no_fechamento_traz_o_estudo_e_depois_vai_direto_ao_termo(quem, valor):  # noqa: F811

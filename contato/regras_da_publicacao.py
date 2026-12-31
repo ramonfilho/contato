@@ -28,7 +28,7 @@ SEM_DISPUTA = ("numero_do_processo", "processo_no_sei")          # a compra sem 
 
 
 def obrigatorios(compra: Mapping[str, Any]) -> tuple[str, ...]:
-    return SEM_DISPUTA if forma_da_compra.pula_o_estudo(forma_da_compra.gravada(compra)) else OBRIGATORIOS
+    return SEM_DISPUTA if forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)) else OBRIGATORIOS
 
 
 FALTA = re.compile(r"\[FALTA:\s*([^\]]+?)\s*\]")

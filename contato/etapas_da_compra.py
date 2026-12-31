@@ -163,7 +163,7 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
     if etapa == "pronto":
         if numeros_gravados(compra):
             return ponto("pronto", COMPRAS, "O edital está pronto para publicar.", "Ver os documentos")
-        return ponto("numeros", COMPRAS, "Faltam os números do processo." if forma_da_compra.pula_o_estudo(forma_da_compra.gravada(compra)) else "Faltam os números do edital, do processo e do pregão.", "Preencher os números")
+        return ponto("numeros", COMPRAS, "Faltam os números do processo." if forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)) else "Faltam os números do edital, do processo e do pregão.", "Preencher os números")
     if etapa == "aprovacoes":
         dadas = {a["por"] for a in _da_volta_de_agora(compra, etapa) if a["acao"] == "aprovou"} | ({"juridico"} if ressalva_do_juridico(compra) else set())
         falta = next((q for q in DAS_APROVACOES if q not in dadas), DAS_APROVACOES[-1])
@@ -277,8 +277,8 @@ def para_onde_leva_a_forma(compra: dict[str, Any], justificativa_de_antes: str) 
     if etapa == "estudo-tecnico":
         return ("avanco", depois_do_estudo(compra), None) if forma_da_compra.pula_o_estudo(forma) else None
     if not forma_da_compra.pula_o_estudo(forma) and not com_estudo:
-        return "devolucao", "estudo-tecnico", f"{motivo} A licitação passa pelo estudo técnico. Os preços e os documentos já feitos ficam guardados."
-    if ORDEM[etapa] > ORDEM["termo-de-referencia"] and forma_da_compra.pula_o_estudo(forma) and estudo_dispensado.justificativa({**compra, "andamentos": [
+        return "devolucao", "estudo-tecnico", f"{motivo} Ela passa pelo estudo técnico. Os preços e os documentos já feitos ficam guardados."
+    if ORDEM[etapa] > ORDEM["termo-de-referencia"] and forma_da_compra.sem_disputa(forma) and estudo_dispensado.justificativa({**compra, "andamentos": [
             {k: v for k, v in a.items() if k != "justificativa"} for a in compra["andamentos"]]}) != justificativa_de_antes:
         return "devolucao", "termo-de-referencia", f"{motivo} A justificativa nova é aprovada junto com o termo de referência, que ficou como estava."
     if etapa in ("aprovacoes", "pronto"):

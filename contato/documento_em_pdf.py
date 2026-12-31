@@ -172,7 +172,7 @@ def assinam(compra: dict[str, Any], tipo: str) -> list[dict[str, Any]]:
     rotulo = {"pedido": "Responsável pelo pedido", "estudo_tecnico": "Responsável pela elaboração", MAPA: "Responsável pela pesquisa de preços",
               "termo_de_referencia": "Responsável pela consolidação do termo", "requisicao": "Requisitante"}[tipo]
     if tipo == "termo_de_referencia":
-        secretario = {**secretario, "aprova": ("Aprovação do termo de referência", APROVO_SEM_DISPUTA if forma_da_compra.pula_o_estudo(forma_da_compra.gravada(compra)) else APROVO)}
+        secretario = {**secretario, "aprova": ("Aprovação do termo de referência", APROVO_SEM_DISPUTA if forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)) else APROVO)}
     return [_campo(rotulo, quem)] if tipo == MAPA else [_campo(rotulo, quem), secretario]
 
 
