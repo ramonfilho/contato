@@ -296,13 +296,14 @@ OPERACOES = ("leis.para_ler", "leis.artigos", "leis.leitura_gravar", "leis.candi
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
-             "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "pedido.abrir", "pedido.encaixar", "pedido.candidatos", "compras_por_item.ja_lidos", "compras_por_item.descricoes", "compras_por_item.itens", "compras_por_item.gravar", "compras_por_item.nomes", "prova.processo", "partes_do_documento_da_compra.gravar", "partes_do_documento_da_compra.refazer",
+             "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "pedido.abrir", "pedido.encaixar", "pedido.candidatos", "compras_por_item.ja_lidos", "compras_por_item.descricoes", "compras_por_item.gravar", "compras_por_item.nomes", "prova.processo", "partes_do_documento_da_compra.gravar", "partes_do_documento_da_compra.refazer",
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.preparar", "compras_para_escolher.candidatas", "compras_para_escolher.cartoes", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "compras_para_escolher.mostradas", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 OPERACOES += ("recusas_do_portal.ler", "recusas_do_portal.guardar", "recusas_do_portal.lista")
 OPERACOES += ("base_de_precos.gravar", "base_de_precos.contar_palavras")  # a base da pesquisa de preços (contato/precos_no_banco.py)
 OPERACOES += ("acesso.cascata_e_pagina", "telas.reler")  # os acessos e a lista da página numa conexão só, e a releitura de depois da carga da noite (27/12/2026)
 COM_OS_ACESSOS = frozenset({"compra.listar", "busca.buscar", "fornecedores.listar"})   # só leitura, e só as listas que uma página inteira espera
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
+OPERACOES += ("compras_por_item.itens",)      # as descrições novas do Catálogo, em levas, antes do mês delas (contato/jobs/chegada_das_compras_por_item.py)
 OPERACOES += ("pedido.medidas", "pedido.guardado", "item_ja_escolhido.guardar", "item_ja_escolhido.por_pensar")      # o item que já foi escolhido para o mesmo texto (contato/item_ja_escolhido.py)
 OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar", "respostas_guardadas.contar", "respostas_guardadas.soltar", "respostas_guardadas.esquecer")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"

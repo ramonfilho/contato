@@ -20,6 +20,7 @@ from datetime import date, timedelta
 from typing import Any
 from urllib.parse import quote, urlencode
 
+from contato import preparo_dos_precos
 from contato import etapas_da_compra as etapas
 from contato import tabela_dos_precos as tabela_dos_precos_do_processo
 from contato import tela_da_compra as tc
@@ -27,7 +28,6 @@ from contato import tela_visual as visual
 from contato.documento_em_pdf import MAPA
 from contato.fornecedores_na_tela import _cnpj as cnpj_escrito
 from contato.pesquisa_de_precos import chave_da_empresa
-from contato.preparo_dos_precos import do_que_depende
 from contato.tela_visual import _e, icone
 
 MINIMO = 3          # preços que o decreto 826/2023 pede (art. 6º). Com menos, o item pede a justificativa
@@ -397,7 +397,7 @@ def texto_do_pedido(pg: Pagina, item: dict) -> str:
     """O pedido pronto para mandar, com o que o decreto 826/2023 exige na resposta (art. 5º, § 2º, II) e o que a empresa precisa saber para dar o preço (art. 4º)."""
     prefeitura, secretaria = nome_da_prefeitura(pg.cascata), pg.compra["processo"]["secretaria"]
     descricao = f'Descrição: {item["descricao"]}\n' if item["descricao"] and item["descricao"] != item["texto"] else ""
-    servico, depende = e_servico(pg.compra, item), do_que_depende(item.get("sem_comparacao"))
+    servico, depende = e_servico(pg.compra, item), preparo_dos_precos.do_que_depende(item.get("sem_comparacao"))
     entrega = (pg.compra.get("pedido") or {}).get("entrega") or {}
     cidade = f"{prefeitura.removeprefix('Prefeitura de ')}, Minas Gerais"
     onde = entrega["texto"] + ("" if cidade.split(",")[0].lower() in entrega["endereco"].lower() else f" A cidade é {cidade}.") if entrega.get("endereco") and entrega.get("confirmado") else f'{"Local do serviço" if servico else "Local de entrega"}: {cidade}'
@@ -530,7 +530,7 @@ def pedir(pg: Pagina, item: dict) -> str:
         return f'<section class="parte-do-item">{empresas_consultadas(pg, item)}</section>'
     n = item["item_id"]
     texto = texto_do_pedido(pg, item)
-    depende = do_que_depende(item.get("sem_comparacao"))
+    depende = preparo_dos_precos.do_que_depende(item.get("sem_comparacao"))
     completa = f'<p class="o-que-fazer">{icone("alert")}<span>Se você já sabe a medida de cada um destes, escreva no texto antes de copiar, porque o preço depende dela: {_e(depende)}.</span></p>' if depende else ""
     dentro = (f'<p>Mande o pedido por e-mail ou por ofício a pelo menos três empresas. O texto está pronto, e você pode mudar antes de copiar.</p>{completa}'
               f'{_campo_do_prazo(n)}<div class="br-textarea"><label for="pedido-{n}">Texto do pedido</label><textarea id="pedido-{n}" class="texto-do-pedido" rows="{texto.count(chr(10)) + 2}" data-ui-nao-guarda>{_e(texto)}</textarea></div>'
