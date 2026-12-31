@@ -163,10 +163,10 @@ def test_baixar_um_e_baixar_todos_os_prontos():
     assert um["headers"]["content-type"] == "application/pdf" and "%28rascunho%29.pdf" in um["headers"]["content-disposition"] and base64.b64decode(um["body"]).startswith(b"%PDF-1.7")
     todos = baixa(c, "todos")
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(todos["body"]))) as z:
-        assert z.namelist() == ["1 Estudo Técnico Preliminar.pdf", "2 Termo de Referência.pdf"]      # a requisição ainda é rascunho, e o pedido desta compra tem campo por preencher
+        assert z.namelist() == ["1 Documento de Formalização da Demanda.pdf", "2 Estudo Técnico Preliminar.pdf", "3 Termo de Referência.pdf"]      # a requisição ainda é rascunho
         assert all(pdfium.PdfDocument(z.read(n)) for n in z.namelist())
     pe = baixar_documentos.bloco_de_baixar("", c)
-    assert "Vão em PDF, para pôr no SEI: Estudo técnico e Termo de referência." in pe and "Ainda não sai em PDF, porque falta preencher: <a " in pe and "Documento do pedido</a>" in pe
+    assert "Vão em PDF, para pôr no SEI: Documento do pedido, Estudo técnico e Termo de referência." in pe and "Ainda não sai em PDF" not in pe
     assert baixa(c, "edital")["headers"]["location"].endswith(f"{tc.DOCUMENTO}?processo=5&tipo=edital")
 
 

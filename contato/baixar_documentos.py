@@ -28,8 +28,9 @@ def prefeitura_no_papel(cascata: dict) -> str:
 
 
 def incompletos(compra: dict) -> list[str]:
-    """Os papéis prontos que ainda têm campo por preencher: a página deles diz o que falta, e nenhum sai em PDF assim."""
-    faltam = {"pedido": bool(papel.por_preencher(tela_do_documento._do_pedido(compra))), "requisicao": bool((compra["documentos"].get("requisicao") or {}).get("faltas"))}
+    """Os papéis prontos com campo que alguém ainda pode preencher: a página deles diz o que falta, e nenhum sai em PDF assim."""
+    faltam = {"pedido": bool(papel.o_que_segura(compra, "pedido", tela_do_documento._do_pedido(compra))),
+              "requisicao": bool((compra["documentos"].get("requisicao") or {}).get("faltas")) and papel.ainda_se_preenche(compra, "requisicao")}
     return [t for t in _enviados(compra) if faltam.get(t)]
 
 
@@ -51,7 +52,7 @@ def _um(fonte: Any, usuario_id: int, compra: dict, cascata: dict, tipo: str) -> 
     numero, prefeitura = compra["processo"]["id"], prefeitura_no_papel(cascata)
     try:
         return _o_papel(fonte, usuario_id, compra, cascata, tipo, numero, prefeitura)
-    except papel.FaltaPreencher:          # a página do documento diz o que falta, e o papel só sai completo
+    except papel.FaltaPreencher:          # a página do documento diz o que falta e quem preenche
         return None
 
 

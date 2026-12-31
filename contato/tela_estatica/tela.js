@@ -398,7 +398,7 @@
       var c = daTroca(linha);
       linha.mexeu = true;
       linha.dela = 1;
-      linha.item = '';
+      linha.item = linha.pedindo ? campo(linha, 'i').value : '';      // com a consulta do texto novo na rua, a lista sai da tela, e é daqui que o item dela volta
       linha.semResposta = false;
       c.removeAttribute('name');
       c.setAttribute('data-procurado', limpo(c.value));
@@ -506,11 +506,11 @@
       });
     };
     var consultar = function (linha) {
-      var q = pergunta(linha), controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 8000);
+      var q = pergunta(linha), levou = itemDela(linha), controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 8000);
       correndo += 1;
-      // o texto que mudou no meio da consulta pede outra
+      // o texto que mudou no meio da consulta pede outra, e o item que ela escolheu nesse meio-tempo também: a resposta saiu com o item de antes, e passaria por cima da escolha dela
       function acabar(resposta) {
-        var mudou = pergunta(linha) !== q;
+        var mudou = pergunta(linha) !== q || !!linha.item && linha.item !== levou;
         clearTimeout(corte);
         if (!mudou) resposta(linha);
         linha.pedindo = null;

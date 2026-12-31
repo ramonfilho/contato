@@ -320,7 +320,7 @@ def corrigir_parte(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: 
         if mudou:
             troca_do_dado.inserir_ficha(a, processo_id, documento["id"], usuario_id, "pessoa", ficha, mudou)
         if trocada:
-            if trocada["antes"] != trocada["valor"]["codigo"] and etapas_da_compra.a_ccoaf_ja_respondeu(compra):
+            if dotacao_da_compra.mudou_mesmo(trocada) and etapas_da_compra.a_ccoaf_ja_respondeu(compra):
                 voltou = dotacao_da_compra.motivo_da_volta(trocada["antes"], trocada["valor"]["codigo"])
                 compra_em_andamento.voltar_a_requisicao(a, usuario_id, processo_id, cadastro, voltou, trocada["velhos"])
                 compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)

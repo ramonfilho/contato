@@ -20,13 +20,11 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from contato import etapas_da_compra, previsao_de_recursos, regras_do_edital
+from contato import codigo_da_dotacao, etapas_da_compra, previsao_de_recursos, regras_do_edital
 
 NOME = "Montada pelo sistema"
 ORDEM_DOS_CAMPOS = ("requisicao", "pedido", *(e for e, _ in etapas_da_compra.ETAPAS if e not in ("requisicao", "pedido")))      # de quem é o nome e o dia que valem primeiro
 TAMANHO_DO_MOTIVO = 1500                 # letras copiadas do estudo técnico, sempre em parágrafos inteiros
-# o código de uma dotação tem pelo menos seis números separados por ponto: unidade, função, subfunção, programa, projeto ou atividade, elemento e fonte
-DOTACAO = re.compile(r"\b\d{1,4}(?:\.\d{1,8}){5,}(?:\s*[-–/]\s*(?:fonte\s*:?\s*)?\d[\d.]*\d)*", re.IGNORECASE)
 DE_PASSAGEM = re.compile(r"passage(?:m|ns)\s+aerea")
 EXIGENCIAS = {                           # a parte: as chaves das exigências que ela cumpre (contato/dados/exigencias_da_lei_e_dos_decretos.jsonl)
     "pedido": ("decreto-361-2021-art-3-caput-requisicao", "decreto-361-2021-art-1-par2-requisicao"),
@@ -72,7 +70,7 @@ def _do_pedido(compra: Mapping[str, Any], campo: str) -> str:
 
 
 def _codigos_da_dotacao(partes_: Sequence[Mapping[str, Any]]) -> list[str]:
-    return list(dict.fromkeys(m.group(0).strip() for p in partes_ for m in DOTACAO.finditer(p["texto"] or "")))
+    return codigo_da_dotacao.codigos("\n".join(p["texto"] or "" for p in partes_))
 
 
 def _responsavel(compra: Mapping[str, Any]) -> str:

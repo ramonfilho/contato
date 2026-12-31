@@ -16,7 +16,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from contato import regras_do_edital
+from contato import codigo_da_dotacao, regras_do_edital
 
 TITULO = "Previsão de recursos, para assinar"
 CONTAGEM = ZoneInfo("America/Sao_Paulo")
@@ -55,6 +55,8 @@ def _da_dotacao(dotacao: Any) -> list[str] | None:
     if isinstance(dotacao, Mapping):
         acao = " ".join(str(dotacao[k]) for k in ("acao", "nome_da_acao") if dotacao.get(k))
         return [str(dotacao.get("unidade") or ""), acao, str(dotacao.get("natureza") or ""), str(dotacao.get("fonte") or "")]
+    if (lido := codigo_da_dotacao.ler(str(dotacao))) and lido.unidade:          # o pedaço que a pessoa não escreveu fica em branco
+        return [lido.unidade, lido.acao, lido.natureza, lido.fonte] if lido.acao else None
     achada = NATUREZA.search(str(dotacao))
     if achada is None:
         return None

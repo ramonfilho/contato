@@ -22,7 +22,7 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from contato import ficha_do_termo, leitura_do_termo, regras_do_edital
+from contato import codigo_da_dotacao, ficha_do_termo, leitura_do_termo, regras_do_edital
 from contato.etapas_da_compra import NOMES_DOS_DADOS as NOMES
 from contato.redator_ficha import CORRIGIDO, PEDIDO_DELA, PRAZOS
 from contato.redator_palavras import _COM_UNIDADE, FALTA, simples
@@ -453,6 +453,9 @@ def _lugares(texto: str, titulo: str, ficha: Mapping[str, Any], mudancas: Sequen
     for m in FALTA.finditer(texto):                          # o que faltava e já foi informado
         if (k := next((k for k, padrao in _DO_CAMPO.items() if re.search(padrao, simples(m.group(0)))), None)) and agora.get(k):
             saem.append(Lugar(k, m.group(0), m.start(), m.end(), agora[k], True))
+    for c in codigo_da_dotacao.achar(texto) if antigos.get("dotacao") else ():          # a verba de antes, em qualquer escrita
+        if not codigo_da_dotacao.mesma(c.texto, agora["dotacao"]) and any(codigo_da_dotacao.mesma(c.texto, v) for v in antigos["dotacao"]):
+            saem.append(Lugar("dotacao", next(f for i, f in _frases(texto) if i + len(f) > c.inicio), c.inicio, c.fim, agora["dotacao"], not _entre_aspas(texto, c.inicio)))
     if _marcas(texto).isdisjoint(_marcas(" ".join(v for vs in antigos.values() for v in vs))):
         return saem
     tem = {k: [n for v in vs for n in _normas(v)] for k, vs in antigos.items() if not k.startswith(REQUISITO)}
@@ -481,7 +484,7 @@ def _lugares(texto: str, titulo: str, ficha: Mapping[str, Any], mudancas: Sequen
                     and any(simples(_quem("pelo " + v.split(", ")[-1])) == simples(_quem(f)) for v in antigos[k]):
                 achou(k, m.start(), m.end(), _por_quem(agora[k].split(", ")[-1]), not all(re.search(_DO_TEMPO[x], chao) for x in ("provisorio", "definitivo")))
     chao = _chao(texto)
-    for k in ("local", "dotacao", "plano"):
+    for k in ("local", "plano"):
         for v in antigos.get(k, ()):
             for m in re.finditer(r"\s+".join(re.escape(x) for x in _chao(v).split()), chao) if len(v) >= 8 else ():          # valor curto demais é palavra comum
                 f = next(f for i, f in _frases(texto) if i + len(f) > m.start())

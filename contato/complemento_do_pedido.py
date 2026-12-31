@@ -22,7 +22,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from contato import acesso_do_piloto, avisos_da_compra, db, etapas_da_compra, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras
+from contato import acesso_do_piloto, avisos_da_compra, codigo_da_dotacao, db, etapas_da_compra, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras
 from contato.passado_das_compras import chave_da_via, mapa_dos_acentos
 from contato.porta_do_cpf import texto_sem_cpf
 from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
@@ -761,6 +761,9 @@ def _codigo_conferido(codigo: str, secretaria: str) -> str:
         raise ComplementoInvalido("o código da dotação começa pelo número da unidade no orçamento, como 1131.10.301. Confira o código")
     if dona != secretaria and not sem_unidade:
         raise ComplementoInvalido("esta dotação é de outra secretaria. Escolha uma da sua")
+    if len(escritos := list(codigo_da_dotacao.achar(codigo))) != 1 or escritos[0].inicio:          # o código que o sistema não lê ficaria velho nos documentos quando alguém o trocasse
+        raise ComplementoInvalido("a compra tem uma dotação só. Escreva apenas o código que vale" if len(escritos) > 1
+                                  else "o sistema não reconheceu o código da dotação. Escreva os números como estão no orçamento, por exemplo 1131.10.301.0016.2110.33903000")
     return codigo
 
 
@@ -846,13 +849,14 @@ def vinculo_do_motivo(valor: dict[str, Any]) -> str:
 
 
 def texto_da_pessoa(p: dict[str, Any] | None) -> str:
-    """O nome, o cargo, a matrícula e a portaria, como saem no papel. O que falta no cadastro aparece como falta. A portaria só entra quando a pessoa tem uma."""
+    """O nome, o cargo, a matrícula e a portaria, como saem no papel. O que falta no cadastro aparece como falta. A portaria só entra quando a pessoa tem uma.
+    A conta apagada não volta à tela Usuários, e a falta dela não manda ninguém para lá."""
     p = p or {}
     if not p.get("nome"):
         return "[FALTA: o responsável pelo pedido]"
     falta = [nome for campo, nome in (("cargo", "o cargo"), ("matricula", "a matrícula")) if not p.get(campo)]
     partes = [p["nome"], p.get("cargo"), f"matrícula {p['matricula']}" if p.get("matricula") else "", p.get("portaria")]
-    return ", ".join(x for x in partes if x) + (f" [FALTA: {' e '.join(falta)}, na tela Usuários]" if falta else "")
+    return ", ".join(x for x in partes if x) + (f" [FALTA: {' e '.join(falta)}{'' if p.get('apagada') else ', na tela Usuários'}]" if falta else "")
 
 
 def texto_do_assunto(assunto: str, valor: dict[str, Any], item: dict[str, Any] | None = None, confirmado: bool = True) -> str:

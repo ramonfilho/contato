@@ -9,12 +9,15 @@ import pypdfium2 as pdfium
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import complemento_do_pedido, db, documento_em_pdf, dotacao_da_compra, etapas_da_compra, processo_da_compra
+from contato import codigo_da_dotacao, complemento_do_pedido, db, documento_em_pdf, dotacao_da_compra, etapas_da_compra, previsao_de_recursos, processo_da_compra
 from tests.test_compra_em_andamento import abrir, andar, banco, certo, chamar, piloto, quem  # noqa: F401
 from tests.test_requisicao_e_liberacoes import ate_a_requisicao, com_precos, documento, escrever_o_edital, liberar  # noqa: F401
 from tests.test_tela_da_compra import site  # noqa: F401
 
 VELHA, NOVA, OUTRA_CASA = "1131.10.301.0016.2110.33903000", "1131.10.301.0016.2111.33903000", "1121.12.361.0014.2092.33903000"
+# o mesmo código como cada pessoa o escreve, com 2110 na velha e 2111 na nova
+ESCRITAS = ("1131.10.301.0016.{}.33903000", "1131 10 301 0016 {} 33903000", "1131-10-301-0016-{}-33903000", "1131.10.301.0016.{} - 33903000 - Fonte 1500", "1131.10.301.0016.{}",
+            "1131.10.301.0016.{}.3.3.90.30.01600000", "1131.{}.33903000.1500")
 SEM_DINHEIRO = {"motivo": "A dotação não tem saldo.", "numero": "12/2026"}
 
 
@@ -241,3 +244,79 @@ def test_o_termo_que_voltou_e_foi_aprovado_ainda_com_a_velha_nao_segue(quem, com
     (NOVA, f"é a {VELHA}.", f"é a {NOVA}.", NOVA)])
 def test_qual_codigo_a_correcao_pos(agora, antes, depois, novo):
     assert dotacao_da_compra._codigo_novo(agora, antes, depois) == novo
+
+
+def com_a_dotacao(banco, quem, codigo, termo="A vigência é de 12 meses."):  # noqa: F811
+    nova = abrir(quem["saude"])
+    with acesso.acao_do_usuario(banco, quem["saude"]) as a:
+        confirma(a, quem["saude"], nova, {"codigo": codigo})
+    return ate_a_requisicao(quem, termo=termo, compra=nova)
+
+
+@pytest.mark.parametrize("chave", ["dinheiro", "previsao"])
+@pytest.mark.parametrize("de,para", [(e, e) for e in ESCRITAS] + [(ESCRITAS[0], e) for e in ESCRITAS[1:]] + [(e, ESCRITAS[0]) for e in ESCRITAS[1:]])
+def test_o_codigo_em_qualquer_escrita_muda_a_requisicao_inteira(com_precos, banco, quem, de, para, chave):  # noqa: F811
+    """Só o código todo ligado por pontos era reconhecido, e o papel saía com duas verbas (conferência de 31/12/2026)."""
+    velha, nova = de.format(2110), para.format(2111)
+    compra = com_a_dotacao(banco, quem, velha)
+    envia_e_aprova(quem, compra)
+    liberar(quem, compra, "orcamento", "nao_ha_dinheiro", **SEM_DINHEIRO)
+    corrige(quem["saude"], compra, chave, velha, nova)
+    partes, papel = documento(quem["saude"], compra)[1], no_papel(quem["saude"], compra)
+    assert papel.count(nova) == 2 and "2110" not in papel
+    tabela = next(q for q in partes["previsao"]["quadros"] if q["titulo"] == "Dotação orçamentária")
+    assert tabela["linhas"][0][:2] == ["1131", "2111"]
+    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["pedido"]["dotacao"]["codigo"] == nova
+
+
+@pytest.mark.parametrize("para", ESCRITAS[1:])
+def test_a_troca_em_qualquer_escrita_depois_do_sim_volta_a_requisicao(quem, compra, para):  # noqa: F811
+    no_edital(quem, compra)
+    corrige(quem["central"], compra, "clausulas", VELHA, para.format(2111), "minuta_do_contrato")
+    agora = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
+    assert etapas_da_compra.situar(agora)["etapa"] == "requisicao" and etapas_da_compra.liberacoes(agora) == {}
+    assert "2110" not in no_papel(quem["saude"], compra) and "2110" not in no_papel(quem["central"], compra, "edital")
+    assert andar(quem["central"], compra, "edital", "enviou", "compras")["feito"] is False
+
+
+def test_escrever_a_mesma_dotacao_de_outro_jeito_nao_derruba_o_sim(quem, compra):  # noqa: F811
+    no_edital(quem, compra)
+    assert corrige(quem["central"], compra, "clausulas", VELHA, ESCRITAS[1].format(2110), "minuta_do_contrato")["voltou"] == ""
+    agora = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
+    assert etapas_da_compra.situar(agora)["etapa"] == "edital" and "orcamento" in etapas_da_compra.liberacoes(agora)
+
+
+@pytest.mark.parametrize("no_termo", ESCRITAS)
+def test_o_termo_que_diz_a_velha_em_outra_escrita_tambem_segura_o_edital(com_precos, banco, quem, no_termo):  # noqa: F811
+    compra = com_a_dotacao(banco, quem, VELHA, termo=f"A despesa corre pela dotação {no_termo.format(2110)}. A vigência é de 12 meses.")
+    corrige(quem["saude"], compra, "dinheiro", VELHA, NOVA)
+    [diz_outra] = documento(quem["saude"], compra)[0]["documento"]["o_termo_diz"]
+    assert (diz_outra["chave"], diz_outra["agora"]) == ("dotacao", NOVA) and codigo_da_dotacao.mesma(diz_outra["aqui"], VELHA)
+
+
+@pytest.mark.parametrize("escrito,serve", [
+    *((e.format(2110), True) for e in ESCRITAS), ("1131.10.301", True), ("1131103010016211033903000", True), ("1131.10.301.0016.2110.33903000 (material de consumo)", True),
+    ("1131 dotação da saúde", False), (f"{VELHA} e {NOVA}", False), ("1131.33903000", False)])
+def test_o_complete_o_pedido_so_aceita_o_codigo_que_o_sistema_le(escrito, serve):
+    if serve:
+        assert complemento_do_pedido._codigo_conferido(escrito, "saude") == escrito
+        return
+    with pytest.raises(complemento_do_pedido.ComplementoInvalido, match="uma dotação só" if " e " in escrito else "não reconheceu"):
+        complemento_do_pedido._codigo_conferido(escrito, "saude")
+
+
+@pytest.mark.parametrize("texto", ["dia 01.10.2026 a 31.12.2026", "CNPJ 12.345.678/0001-90", "R$ 1.131.103,00", "telefone 3391 10 301", "processo 1131.123456/2026-10", "2069", "1.131 unidades em 10.301 metros"])
+def test_o_que_nao_e_dotacao_nao_e_lido_como_uma(texto):
+    assert codigo_da_dotacao.codigos(texto) == []
+
+
+@pytest.mark.parametrize("a,b,iguais,mesma", [
+    (VELHA, ESCRITAS[1].format(2110), True, True), (VELHA, "1131.10.301.0016.2110.339030", True, True), (VELHA, ESCRITAS[4].format(2110), False, True), (VELHA, NOVA, False, False),
+    (f"{VELHA} - Fonte 1500", f"{VELHA}.01500000", True, True), (f"{VELHA} - Fonte 1500", f"{VELHA} - Fonte 1600", False, False), ("1131.10.301", VELHA, False, True), ("", VELHA, False, False)])
+def test_quando_dois_codigos_dizem_a_mesma_dotacao(a, b, iguais, mesma):
+    assert (codigo_da_dotacao.iguais(a, b), codigo_da_dotacao.mesma(a, b)) == (codigo_da_dotacao.iguais(b, a), codigo_da_dotacao.mesma(b, a)) == (iguais, mesma)
+
+
+def test_a_tabela_deixa_em_branco_o_pedaco_que_a_pessoa_nao_escreveu():
+    assert previsao_de_recursos.quadro_da_dotacao({"codigo": "1131.10.301.0016.2110"})[0]["linhas"] == [["1131", "2110", "", ""]]
+    assert previsao_de_recursos.quadro_da_dotacao({"codigo": "1131.10.301"}) == []

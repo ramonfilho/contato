@@ -19,7 +19,7 @@ from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from contato import anexo_do_termo, complemento_do_pedido, db, etapas_da_compra, orcamento_da_prefeitura, previsao_de_recursos, troca_do_dado
-from contato.requisicao_da_compra import DOTACAO
+from contato.codigo_da_dotacao import achar, codigos, iguais, ler, mesma
 
 CHAVE, NOME = "dotacao", "Dotação orçamentária"
 SEM_CONFIRMAR = f"[FALTA: {complemento_do_pedido.CONFIRMAR[CHAVE]}]"
@@ -32,12 +32,17 @@ class DotacaoInvalida(ValueError):
     """A correção não pode virar a dotação da compra. O texto diz por quê, e nada é gravado."""
 
 
-def codigos(texto: str) -> list[str]:
-    return list(dict.fromkeys(m.group(0).strip() for m in DOTACAO.finditer(texto or "")))
-
-
 def _onde(codigo: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![\d.]){re.escape(codigo)}(?!\d|\.\d)")
+
+
+def _quantas(codigo: str, texto: str) -> int:
+    """Quantas vezes o texto diz esta dotação, em qualquer escrita."""
+    return sum(iguais(c.texto, codigo) for c in achar(texto)) if ler(codigo) else len(_onde(codigo).findall(texto))
+
+
+def _sairam(antes: str, depois: str) -> list[str]:
+    return [c for c in codigos(antes) if not _quantas(c, depois)]
 
 
 def _nomes(valor: Mapping[str, Any]) -> str:
@@ -57,15 +62,15 @@ def codigo_de_agora(dela: Sequence[Mapping[str, Any]]) -> str:
 
 def _codigo_novo(agora: str, antes: str, depois: str) -> str | None:
     """O código que a correção pôs no lugar do que valia, ou None quando ela não mexeu na dotação. Quem só tira o aviso de que falta confirmar confirma a mesma."""
-    novos = [c for c in codigos(depois) if c not in codigos(antes)]
+    novos = _sairam(depois, antes)
     if not novos:
-        return agora if agora and SEM_CONFIRMAR in antes and SEM_CONFIRMAR not in depois and _onde(agora).search(depois) else None
-    if novos == [agora]:          # o termo que voltou ainda dizia a de antes, e a pessoa escreveu nele a que vale
+        return agora if agora and SEM_CONFIRMAR in antes and SEM_CONFIRMAR not in depois and _quantas(agora, depois) else None
+    if len(novos) == 1 and iguais(novos[0], agora):          # o termo que voltou ainda dizia a de antes, e a pessoa escreveu nele a que vale
         return agora
-    ficou = agora and len(_onde(agora).findall(depois)) >= max(1, len(_onde(agora).findall(antes)))
+    ficou = agora and _quantas(agora, depois) >= max(1, _quantas(agora, antes))
     if len(novos) > 1 or ficou:
         raise DotacaoInvalida(UMA_SO)
-    return novos[0] if agora or codigos(depois) == novos else None
+    return novos[0] if agora or len(codigos(depois)) == 1 else None
 
 
 def da_lei(con: db.Conexao, texto: str) -> dict[str, dict[str, Any]]:
@@ -74,11 +79,14 @@ def da_lei(con: db.Conexao, texto: str) -> dict[str, dict[str, Any]]:
 
 
 def _na_lei(con: db.Conexao, codigo: str) -> dict[str, Any] | None:
-    """A do ano mais novo."""
-    for l in con.execute("SELECT * FROM dotacao_do_orcamento WHERE unidade = %s ORDER BY ano DESC, ordem", (codigo[:4],)).fetchall():
-        if orcamento_da_prefeitura.codigo(l) == codigo:
+    """A do ano mais novo. A fonte é a que a pessoa escreveu ou, sem ela, a da lei."""
+    dela = ler(codigo)
+    if dela is None or not dela.unidade:
+        return None
+    for l in con.execute("SELECT * FROM dotacao_do_orcamento WHERE unidade = %s ORDER BY ano DESC, ordem", (dela.unidade,)).fetchall():
+        if ler(orcamento_da_prefeitura.codigo(l)).pedacos[:6] == dela.pedacos[:6]:
             return {"codigo": codigo, "acao": l["acao"], "nome_da_acao": orcamento_da_prefeitura.nome_em_portugues(l["nome_da_acao"]),
-                    "natureza": orcamento_da_prefeitura.NATUREZAS.get(l["natureza"][:6], l["natureza"]), "fonte": l["fonte"], "unidade": l["nome_da_unidade"], "ano": l["ano"], "compra": None}
+                    "natureza": orcamento_da_prefeitura.NATUREZAS.get(l["natureza"][:6], l["natureza"]), "fonte": dela.fonte or l["fonte"], "unidade": l["nome_da_unidade"], "ano": l["ano"], "compra": None}
     return None
 
 
@@ -95,9 +103,9 @@ def da_correcao(a: db.Conexao, usuario_id: int, processo_id: int, tipo: str, ant
         novo = complemento_do_pedido._codigo_conferido(novo, secretaria)
     except complemento_do_pedido.ComplementoInvalido as erro:
         raise DotacaoInvalida(str(erro)) from None
-    valor = next((d for g in dela for d in (g["valor"], *g["opcoes"]) if d.get("codigo") == novo), None) or na_lei.get(novo) or {"codigo": novo}
+    valor = next(({**d, "codigo": novo} for g in dela for d in (g["valor"], *g["opcoes"]) if d.get("codigo") and iguais(d["codigo"], novo)), None) or na_lei.get(novo) or {"codigo": novo}
     complemento_do_pedido._gravar_o_conferido(a, usuario_id, processo_id, [(CHAVE, None, dict(valor))])
-    sairam = [c for c in codigos(antes) if c not in codigos(depois)]
+    sairam = _sairam(antes, depois)
     return {"antes": agora or next(iter(sairam), ""), "valor": valor, **_velhas(dela, sairam)}
 
 
@@ -106,17 +114,24 @@ def _velhas(dela: Sequence[Mapping[str, Any]], sairam: Collection[str] = ()) -> 
 
 
 def _com_a_de_agora(texto: str, valor: Mapping[str, Any], velhos: Collection[str], nomes: Collection[str]) -> str:
-    """O texto com o código de agora no lugar dos que a compra já teve. O nome da ação e da despesa, escrito logo depois do código, troca junto."""
-    novo, marca = str(valor.get("codigo") or ""), "\0"
+    """O texto com o código de agora no lugar dos que a compra já teve, em qualquer escrita e com menos ou mais pedaços. O nome da ação e da despesa, escrito logo depois do código, troca junto."""
+    novo = str(valor.get("codigo") or "")
     if not novo:
         return texto
     por_tamanho = lambda uns: sorted(uns, key=len, reverse=True)  # noqa: E731
-    for velho in por_tamanho({*velhos, novo}):
-        for nome in por_tamanho(nomes):
-            texto = texto.replace(velho + nome, marca)
-    for velho in por_tamanho(set(velhos) - {novo}):
-        texto = _onde(velho).sub(novo, texto)
-    return texto.replace(marca, novo + _nomes(valor))
+    marcas = [(m.start(), m.end()) for velho in por_tamanho({v for v in velhos if v != novo and (ler(v) is None or ler(v).texto != v)}) for m in _onde(velho).finditer(texto)]          # o que foi gravado com palavras junto
+    for c in achar(texto):
+        e_o_de_agora = mesma(c.texto, novo)
+        if iguais(c.texto, novo) or any(iguais(c.texto, v) or (not e_o_de_agora and mesma(c.texto, v)) for v in velhos):
+            marcas.append((c.inicio, c.fim))
+    saida, fim = [], 0
+    for inicio, ate in sorted(marcas, key=lambda x: (x[0], -x[1])):
+        if inicio < fim:
+            continue
+        nome = next((n for n in por_tamanho(nomes) if texto.startswith(n, ate)), "")
+        saida += [texto[fim:inicio], (novo + _nomes(valor)) if nome else novo]
+        fim = ate + len(nome)
+    return "".join([*saida, texto[fim:]])
 
 
 def na_parte(parte: Mapping[str, Any], valor: Mapping[str, Any], velhos: Collection[str], nomes: Collection[str]) -> dict[str, Any]:
@@ -145,19 +160,24 @@ def nos_outros(a: db.Conexao, usuario_id: int, processo_id: int, compra: Mapping
                 troca_do_dado.inserir_parte(a, processo_id, documento["id"], usuario_id, p["por"], nova)
 
 
+def mudou_mesmo(trocada: Mapping[str, Any]) -> bool:
+    """Se a dotação é outra. Só escrever a mesma de outro jeito não derruba a resposta da CCOAF."""
+    return not iguais(trocada["antes"], trocada["valor"]["codigo"])
+
+
 def na_ficha(ficha: Mapping[str, Any], mudou: Sequence[Mapping[str, str]], trocada: Mapping[str, Any], origem: str) -> tuple[dict[str, Any], list[dict[str, str]]]:
     """A ficha dos documentos passa a dizer a mesma dotação, e o que mudou nela é o que faz a página do edital mostrar o termo que ainda diz a velha."""
     novo, regras = trocada["valor"]["codigo"], dict(ficha.get("regras") or {})
     regras[CHAVE] = {**regras.get(CHAVE, {}), "texto": f"{NOME}: {novo}.", "origem": origem}
     resto = [dict(m) for m in mudou if m["chave"] != CHAVE]
-    return {**ficha, "regras": regras}, resto + ([{"chave": CHAVE, "nome": NOME, "antes": trocada["antes"], "agora": novo}] if trocada["antes"] != novo else [])
+    return {**ficha, "regras": regras}, resto + ([{"chave": CHAVE, "nome": NOME, "antes": trocada["antes"], "agora": novo}] if mudou_mesmo(trocada) else [])
 
 
 def a_requisicao_diz_outra(a: db.Conexao, processo_id: int, partes: Sequence[Mapping[str, Any]]) -> str:
     """O código escrito na requisição, quando ele não é mais o da compra: ela precisa ser enviada e liberada de novo. Vazio quando os dois dizem o mesmo."""
     agora = codigo_de_agora(historia(a, processo_id))
     escritos = [c for p in partes if p["chave"] in ("dinheiro", "previsao") for c in codigos(p["texto"])]
-    return escritos[0] if agora and escritos and agora not in escritos else ""
+    return escritos[0] if agora and escritos and not any(iguais(e, agora) for e in escritos) else ""
 
 
 def motivo_da_volta(de: str, para: str) -> str:

@@ -101,8 +101,8 @@ def _quem_abriu(con: db.Conexao, compras: dict[int, dict[str, Any]]) -> dict[int
         ids |= {x["usuario_id"] for x in (*c["movimentos"], *c["andamentos"], *c["documentos"].values(), *c.get("campos_gravados", ()), *c.get("quem_completou", ()), *([c["modelo"]] if c["modelo"] else []))}
     # o responsável é um nome escrito na etapa: quando ele é de alguém que entra no sistema, o cargo e a matrícula vêm junto
     nomes = sorted({x["valor"].strip().lower() for c in compras.values() for x in c.get("campos_gravados", ()) if x["campo"] == "responsavel" and x["valor"]})
-    pessoas = {l["id"]: {k: l[k] for k in ("nome", "papel", "cargo", "matricula", "portaria")} for l in con.execute(
-        "SELECT id, nome, papel, cargo, matricula, portaria FROM usuario WHERE id = ANY(%(ids)s) OR lower(nome) = ANY(%(nomes)s) AND prefeitura_id IN (SELECT prefeitura_id FROM usuario WHERE id = ANY(%(ids)s))",
+    pessoas = {l["id"]: {**{k: l[k] for k in ("nome", "papel", "cargo", "matricula", "portaria")}, **({"apagada": True} if l["apagada"] else {})} for l in con.execute(
+        "SELECT id, nome, papel, cargo, matricula, portaria, apagada_em IS NOT NULL AS apagada FROM usuario WHERE id = ANY(%(ids)s) OR lower(nome) = ANY(%(nomes)s) AND prefeitura_id IN (SELECT prefeitura_id FROM usuario WHERE id = ANY(%(ids)s))",
         {"ids": [i for i in ids if i is not None], "nomes": nomes}).fetchall()}
     nomeados = aprovadores(con, [c["processo"]["secretaria_id"] for c in compras.values()])
     for c in compras.values():

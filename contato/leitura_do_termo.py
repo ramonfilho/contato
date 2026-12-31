@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from contato import ficha_do_termo
+from contato import codigo_da_dotacao, ficha_do_termo
 from contato import quebras_do_texto as quebras
 from contato.redator_palavras import simples
 
@@ -196,8 +196,8 @@ def pelo_programa(partes: Sequence[Mapping[str, Any]], compra: Mapping[str, Any]
         frase = re.split(r"(?<=[a-zà-ÿ)”\"])\s*[.;](?=\s+[A-ZÀ-Ý]|\s*$)", p.texto)[0]           # o termo da prefeitura escreve o objeto direto: "Registro de Preços para futura e eventual aquisição de ..."
         l.valores["objeto"] = (re.sub(r"\s+", " ", frase).strip(" .;"), p.n)
     for p in ps:
-        if "dotac" in simples(p.texto) and (m := _DOTACAO.search(p.texto)):
-            l.valores["dotacao"] = (m.group(0), p.n)
+        if "dotac" in simples(p.texto) and (lida := (m.group(0) if (m := _DOTACAO.search(p.texto)) else next(iter(codigo_da_dotacao.codigos(p.texto)), ""))):
+            l.valores["dotacao"] = (lida, p.n)
             break
     inicio = simples(" ".join([str(compra.get("titulo") or ""), *(p.texto for p in ps if p.chave == "objeto"), *(p.titulo for p in ps[:1])]))
     consorcio = [p for p in ps if "consorcio" in simples(p.texto)]

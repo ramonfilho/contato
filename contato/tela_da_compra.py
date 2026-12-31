@@ -144,7 +144,7 @@ def botao_de_voltar(base: str, compra: dict, de: str) -> str:
 
 
 def botao_de_baixar(base: str, compra: dict, tipo: str, texto: str = "Baixar em PDF", aviso: str = "PDF baixado.", pequeno: bool = False) -> str:
-    if compra.get("por_preencher"):          # quem diz é a página do documento (tela_do_documento.pagina): o papel só sai completo, e o aviso dela mostra o que falta
+    if compra.get("por_preencher"):          # quem diz é a página do documento (tela_do_documento.pagina): o papel espera o que alguém ainda pode preencher, e o aviso dela mostra o que é
         return f'<a class="br-button secondary{" small" if pequeno else ""}" href="#falta-no-papel">{icone("info")}<span>Preencher antes do PDF</span></a>'
     return (f'<a class="br-button secondary{" small" if pequeno else ""}" href="{endereco(base, BAIXAR, compra["processo"]["id"], tipo=tipo)}" data-ui-baixa data-aviso="{_e(aviso)}">'
             f'{icone("download")}<span>{_e(texto)}</span></a>')

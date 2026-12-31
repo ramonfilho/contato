@@ -20,7 +20,7 @@ from decimal import Decimal
 from typing import Any
 
 from contato import etapas_da_compra as etapas
-from contato import documento_em_pdf, nuvem, requisicao_da_compra
+from contato import codigo_da_dotacao, documento_em_pdf, nuvem
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.avisos_da_compra import dia as dia_gravado
@@ -112,7 +112,7 @@ def _parte(p: dict[str, Any], contexto: dict[str, Any]) -> str:
                       # a linha que ela tinha na tela volta junto do texto dela, e o pacote de interface não guarda campo do tipo hidden. Fica depois da caixa, que recebe o cursor por ser o primeiro campo
                       f'<input type="text" hidden name="sobre" value="{_e(sobre)}">'
                       + (f'<p class="ajuda">{DOTACAO_UMA_SO}</p>' if tipo == "requisicao" and p["chave"] in ("dinheiro", "previsao") else
-                         f'<p class="ajuda">{DOTACAO_JA_LIBERADA}</p>' if etapas.ETAPA_DO_DOCUMENTO.get(tipo) == "edital" and requisicao_da_compra.DOTACAO.search(p["texto"] or "") else
+                         f'<p class="ajuda">{DOTACAO_JA_LIBERADA}</p>' if etapas.ETAPA_DO_DOCUMENTO.get(tipo) == "edital" and codigo_da_dotacao.codigos(p["texto"] or "") else
                          '<p class="ajuda">O quadro desta parte é montado pelo sistema e não muda aqui.</p>' if p["quadros"] else "")
                       + f'<div class="acoes-linha"><button class="br-button primary small" type="submit">Salvar</button><button class="br-button secondary small" type="button" data-fecha="corrigir-{n}">Cancelar</button></div></form>')
     quem = f'<p class="por-mim">Corrigida por {_e(p["quem"])}, {tc.quando(p["gravada_em"])}. O sistema só troca este texto se você mandar escrever a parte de novo.</p>' if p["por"] == "pessoa" else ""
@@ -292,7 +292,7 @@ def _acoes(base: str, cascata: dict, compra: dict, tipo: str, de: str, devolvend
                                 f'<button class="br-button primary{classe}" type="submit"{" disabled" if preso else ""}>{dito}</button></form>')
         texto = ("Antes de seguir, o termo de referência precisa dizer o mesmo que o edital. O aviso no alto da página mostra o que ficou diferente e devolve o termo." if volta_o_termo
                  else "O edital só segue para o parecer com estes dados preenchidos. Os números da capa ficam para o fim." if preso
-                 else f'{"Falta 1 dado" if faltas == 1 else f"Faltam {faltas} dados"}. Dá para enviar assim, e quem recebe vê o que falta.{" O PDF da requisição só sai com tudo preenchido, e depois da aprovação o texto não muda mais." if tipo == "requisicao" else ""}' if faltas else "Depois de enviar, o texto não muda até a resposta chegar.")
+                 else f'{"Falta 1 dado" if faltas == 1 else f"Faltam {faltas} dados"}. Dá para enviar assim, e quem recebe vê o que falta.{" O PDF da requisição só sai com tudo preenchido. Depois da aprovação o texto não muda mais, e ele sai com a falta marcada." if tipo == "requisicao" else ""}' if faltas else "Depois de enviar, o texto não muda até a resposta chegar.")
         return "Pronto? Mande para o parecer." if do_edital else "Pronto? Envie para aprovação.", f'<p>{texto}{_e(quem_responde)}</p><div class="acoes-linha">{envio("")}</div>', envio(" small")
     return "", "", ""
 
@@ -390,25 +390,29 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
 
 
 def _o_que_falta_no_papel(base: str, compra: dict, tipo: str, partes: list[dict[str, Any]], pode: bool = False) -> str:
-    """O aviso antes de gerar o PDF, com cada dado que falta e o lugar de responder. Enquanto ele aparece, o botão de baixar traz a pessoa para cá, porque o papel não sai com campo em aberto."""
-    from contato import complemento_do_pedido as cp
-    compra["por_preencher"] = faltam = documento_em_pdf.por_preencher([p for p in partes if p["titulo"] != documento_em_pdf.SO_DO_SISTEMA]) if tipo in documento_em_pdf.SO_COMPLETO else []
+    """O aviso antes de gerar o PDF, com cada dado que falta e o lugar de responder. Enquanto alguém ainda pode preencher, o botão de baixar traz a pessoa para cá, porque o papel não sai com
+    campo em aberto. O que já não muda sai marcado no papel, e o aviso diz isso."""
+    compra["por_preencher"] = seguram = documento_em_pdf.o_que_segura(compra, tipo, partes)
+    faltam = documento_em_pdf.por_preencher([p for p in partes if p["titulo"] != documento_em_pdf.SO_DO_SISTEMA]) if tipo in documento_em_pdf.SO_COMPLETO else []
     if not faltam:
         return ""
-    s = etapas.situar(compra)
-    completa = tipo == "pedido" and cp.ainda_muda(s["etapa"])
-    linhas = "".join(f'<li><a href="#parte-{ordem}">Parte {ordem}</a>: {_e(dito)}</li>' for ordem, dito in faltam)
+    em_lista = lambda quais: "<ul>" + "".join(f'<li><a href="#parte-{ordem}">Parte {ordem}</a>: {_e(dito)}</li>' for ordem, dito in quais) + "</ul>"  # noqa: E731
+    marcadas = [f for f in faltam if f not in seguram]
+    s, por_que = etapas.situar(compra), "O pedido não muda depois da pesquisa de preços" if tipo == "pedido" else "A requisição já foi aprovada, e o texto dela não muda mais"
+    if not seguram:
+        return ('<div id="falta-no-papel">' + tc.recado("warning", "O PDF sai com a falta marcada:", f"{em_lista(marcadas)}{por_que}.") + "</div>")
+    completa, linhas = tipo == "pedido" and documento_em_pdf.ainda_se_preenche(compra, tipo), em_lista(seguram)
     if completa:
         onde = "Responda no Complete o pedido, e o PDF sai na hora."
     elif tipo == "pedido":
-        onde = "O que falta aqui se responde na tela Usuários ou no Complete o pedido, antes da pesquisa de preços."
+        onde = "Quem cuida dos acessos preenche na tela Usuários, e o PDF sai na hora." + (f" {por_que}, e isto sai marcado no papel:{em_lista(marcadas)}" if marcadas else "")
     elif pode:
         onde = "Corrija a parte de cada um, e o PDF sai na hora."
     elif s["etapa"] == etapas.ETAPA_DO_DOCUMENTO[tipo] and s["momento"] == "aprovar":
         onde = "O setor de compras devolve com o motivo, a secretaria preenche, e o PDF sai na hora."
     else:
         onde = "Quem preenche é a secretaria, enquanto o documento está com ela."
-    return ('<div id="falta-no-papel">' + tc.recado("warning", "O PDF ainda não sai, porque falta preencher:", f"<ul>{linhas}</ul>{onde}",
+    return ('<div id="falta-no-papel">' + tc.recado("warning", "O PDF ainda não sai, porque falta preencher:", f"{linhas}{onde}",
                                                       f'<a class="br-button primary small" href="{tc.endereco(base, "/completar", compra["processo"]["id"])}">Completar o pedido</a>' if completa else "") + "</div>")
 
 

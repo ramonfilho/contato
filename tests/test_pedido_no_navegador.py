@@ -906,6 +906,35 @@ def test_o_item_que_ela_escolheu_so_troca_com_o_clique_dela(tela_do_pedido, con,
     playwright.expect(sugestao).to_have_count(0)
 
 
+@pytest.mark.parametrize("consulta", ["responde", "segura", "cai"])
+@pytest.mark.parametrize("ja_marcou", [True, False])
+def test_o_item_marcado_logo_depois_de_mudar_o_texto_e_o_que_fica(tela_do_pedido, con, modelo_de_mentira, ja_marcou, consulta):  # noqa: F811
+    """O clique na opção é também o que tira o foco do texto: a consulta sai com o item de antes, e a resposta dela passava por cima do que a pessoa acabou de marcar (31/12/2026)."""
+    t = tela_do_pedido
+    t.escrever(1, "bola 4")
+    t.pg.click("h1")
+    playwright.expect(t.linha(1, "[data-a-vista] input:checked")).to_have_value("material:1")
+    if ja_marcou:
+        t.linha(1, "[data-a-vista] input[value='material:2']").click()
+        t.linha(1, "[data-a-vista] input[value='material:1']").click()
+    t.regra = lambda q: consulta
+    t.pg.fill("#t_1", "bola 4 azul")
+    t.linha(1, "[data-a-vista] input[value='material:2']").click()
+    if consulta == "segura":
+        t.pg.wait_for_timeout(300)
+        t.regra = lambda q: "responde"
+        t.soltar()
+    if consulta == "cai":          # as três tentativas falham, e o servidor mostra o item dela antes de gravar
+        t.pg.wait_for_function("() => document.querySelector('[name=g_1]')", timeout=8000)
+        assert t.pg.locator("[name=g_1]").input_value() == "material:2"
+        return
+    t.pg.wait_for_timeout(900)
+    playwright.expect(t.item(1)).to_have_value("material:2")
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con) == [(2, "bola 4 azul")]
+
+
 def _confirma_e_muda_o_texto(t, novo, n=1, antes="bola a"):
     """Ela fica com o item que a busca sugeriu (material:1), com um clique na lista, e depois muda o texto da linha."""
     t.escrever(n, antes)
