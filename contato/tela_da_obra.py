@@ -15,6 +15,7 @@ from contato import tela_da_compra as tc
 from contato.documento_em_pdf import nome_da_secretaria
 from contato.tela_visual import _e, icone
 
+AVISO_DA_FOLHA = ' data-aviso="Folha baixada."'          # a que baixa sozinha não avisa de novo: a página já diz que os papéis foram gravados
 MUDAR, ANOTAR = "mudar_o_tipo", "obra"          # os dois envios desta parte
 CAMPOS_DA_TELA = {"valor_da_planilha": obra.VALOR, "data_base": obra.DATA_BASE, "prazo_da_obra": obra.PRAZO, "sei_da_obra": "processo_no_sei"}
 
@@ -34,7 +35,7 @@ def _botao_do_recado(base: str, cascata: dict, compra: dict, texto: str) -> str:
 
 def botao_da_folha(base: str, compra: dict, forte: bool = False, sozinha: bool = False) -> str:
     destino = tc.endereco(base, tc.BAIXAR, compra["processo"]["id"], tipo=obra.FOLHA)
-    return (f'<a class="br-button {"primary" if forte else "secondary"}" href="{destino}" data-ui-baixa data-aviso="Folha baixada."{" data-baixa-sozinho" if sozinha else ""}>'
+    return (f'<a class="br-button {"primary" if forte else "secondary"}" href="{destino}" data-ui-baixa{" data-baixa-sozinho" if sozinha else AVISO_DA_FOLHA}>'
             f'{icone("download")}<span>Baixar a folha</span></a>')
 
 
@@ -110,7 +111,7 @@ def linha_do_documento(base: str, compra: dict) -> str:
 def no_documento(base: str, compra: dict, de: str) -> str:
     """O que a página do estudo, do termo, do edital e da minuta mostra na obra: onde ver o que falta, sem botão de escrever."""
     return (f'<section class="proximo"><div><h2>Nesta compra, a engenharia traz o projeto e a planilha.</h2><p>{_e(obra.frase_da_vez(compra))} Veja na página da compra o que chegou.</p></div>'
-            f'<a class="br-button primary" href="{tc.endereco(base, tc.COMPRA, compra["processo"]["id"])}#obra">Ver o que falta</a></section><div class="acoes">{tc.botao_de_voltar(base, compra, de)}</div>')
+            f'<a class="br-button primary" href="{tc.endereco(base, tc.COMPRA, compra["processo"]["id"])}#obra">{"Ver o que falta" if obra.faltam(compra) else "Abrir a compra"}</a></section><div class="acoes">{tc.botao_de_voltar(base, compra, de)}</div>')
 
 
 def historico(campo: dict[str, Any]) -> str | None:

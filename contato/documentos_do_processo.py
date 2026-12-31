@@ -396,7 +396,9 @@ def escrever_parte_de_novo(con: db.Conexao, usuario_id: int, processo_id: int, *
     usuario, cadastro = _para_a_pessoa(con, usuario_id, processo_id, tipo)
     no_teto = _falhas_de_hoje(con, processo_id, tipo) >= TETO_DE_FALHAS
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-        _, documento, atual = _a_parte(a, usuario, processo_id, tipo, ordem, cadastro)
+        compra, documento, atual = _a_parte(a, usuario, processo_id, tipo, ordem, cadastro)
+        if not obra.o_sistema_escreve(compra, tipo):
+            raise CompraInvalida(obra.SO_A_ENGENHARIA)
         if atual["estado"] != "pronta":
             return {"documento_id": documento["id"], "tipo": tipo, "chamar": False}
         if _mudou(a, documento["id"], atual, sobre):

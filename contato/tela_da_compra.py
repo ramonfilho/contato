@@ -513,7 +513,7 @@ def _documentos(base: str, compra: dict, s: dict) -> str:
             aberta = s["numero"] >= etapas.ORDEM["pesquisa-de-precos"] + 1
             precos = compra["precos"] if aberta else None
             fechada = s["numero"] > etapas.ORDEM["pesquisa-de-precos"] + 1
-            valor = f'Valor da compra: {visual.reais(visual.Decimal(str(precos["total"])))}.' if precos and precos.get("total") is not None else "O valor da compra sai daqui."
+            valor = f'Valor da compra: {visual.reais(visual.Decimal(str(precos["total"])))}.' if precos and precos.get("total") is not None else "O valor da compra sai daqui." if s["momento"] != etapas.DA_ENGENHARIA else "O valor vem da planilha da engenharia."
             linhas += linha("Pesquisa de preços", etiqueta("ok", "check", "Fechada") if fechada else etiqueta("info", "clock", "Aberta") if aberta else etiqueta_do_estado("nao"), valor,
                             endereco(base, PRECOS, numero, de=de) if aberta else None)
     from contato import baixar_documentos  # aqui dentro, porque ele abre este arquivo
@@ -627,7 +627,7 @@ def _o_que_completa(base: str, cascata: dict, compra: dict, s: dict) -> str:
     leva = (f'<p><a class="br-button {"primary" if falta else "secondary"}" href="{endereco(base, "/completar", compra["processo"]["id"])}">{"Completar o pedido" if falta else "Mudar estes dados"}</a></p>'
             if _o_pedido_ainda_muda(compra) else f'<p class="quieto">{DADOS_FECHADOS}</p>')
     vazio = '<p class="quieto">O sistema sugere a entrega, os tamanhos, a linha do plano e a dotação, e você confirma.</p>' if not ditos else ""
-    return f'<section class="bloco" id="completa" aria-labelledby="h-completa"><h2 id="h-completa">O que completa o pedido</h2>{vazio}<dl class="o-que-completa">{linhas}</dl>{leva}{"" if falta or not _o_pedido_ainda_muda(compra) else _perguntas_que_chegaram_depois(base, cascata, compra)}</section>'
+    return f'<section class="bloco" id="completa" aria-labelledby="h-completa"><h2 id="h-completa">O que completa o pedido</h2>{vazio}<dl class="o-que-completa">{linhas}</dl>{leva}{"" if falta or not _o_pedido_ainda_muda(compra) or s["momento"] == etapas.DA_ENGENHARIA else _perguntas_que_chegaram_depois(base, cascata, compra)}</section>'
 
 
 def _historico(compra: dict) -> str:

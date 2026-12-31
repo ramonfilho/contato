@@ -116,9 +116,10 @@ GRUPO_DO_TELHADO, GRUPO_DO_SOFTWARE = "TIPOS ESPECIAIS DE SERVIÇOS DE CONSTRUÇ
     (27100, "SERVIÇOS DE INSTALAÇÃO(À EXCEÇÃO DA CONSTRUÇÃO)", "instalação de bebedouro", False), (27200, GRUPO_DO_SOFTWARE, "requisitos de sistema", False)])
 def test_a_obra_le_a_regra_de_preco_dela_e_nao_pede_so_o_pregao(com_precos, site, quem, banco, codigo, grupo, texto, obra):  # noqa: F811
     """A reforma do telhado seguia como compra comum: três empresas no preço, e "Número do pregão eletrônico" e "Nome do pregoeiro" no fim."""
-    banco.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) VALUES ('servico', %s, %s, 54, %s, 'ativo', '2026-12-20')", (codigo, texto.upper(), grupo))
+    banco.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) VALUES ('servico', %s, %s, 54, %s, 'ativo', '2026-12-20')", (codigo, texto.upper(), "SERVIÇOS DIVERSOS"))
     compra = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[{"tipo": "servico", "codigo": codigo, "quantidade": "1", "texto": texto, "unidade": "unidade"}])["id"]
     ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    banco.execute("UPDATE item_do_catalogo_federal SET grupo_nome = %s WHERE tipo = 'servico' AND codigo = %s", (grupo, codigo))      # a obra nova espera a engenharia (tests/test_obra.py). Esta começou antes
     dos_precos = site.pagina("saude", "/precos", f"processo={compra}")
     assert (tela_dos_precos.DA_OBRA in dos_precos) is obra and "Sinapi" in tela_dos_precos.DA_OBRA
     lida = certo("compra.ler", usuario_id=quem["central"], processo_id=compra)

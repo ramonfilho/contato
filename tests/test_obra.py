@@ -116,7 +116,7 @@ def test_os_papeis_que_chegam_entram_na_folha_e_no_documento_do_pedido(catalogo,
     volta = site.abre("saude", "/compra", campos=campos)
     assert volta["statusCode"] == 303 and "baixar=1" in volta["headers"]["location"]
     folha = texto_do_pdf(site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=folha_da_obra"))
-    for trecho in ("Chegaram 2 de 5.", "R$ 195.500,00", "10/2026", "180 dias", "Processo no SEI: 2026.01.123"):
+    for trecho in ("Chegaram 2 de 5.", "R$ 195.500,00", "10/2026", "180 dias", "SEI: 2026.01.123"):
         assert trecho in folha, trecho
     assert "R$ 195.500,00, pela planilha da engenharia, com data-base de 10/2026" in texto_do_pdf(site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=pedido"))
     pagina = site.pagina("saude", "/compra", f"processo={compra}&feito=obra&baixar=1")

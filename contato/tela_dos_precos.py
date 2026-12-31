@@ -701,7 +701,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, pesquisa: dict | None, de:
     estado = tc.etiqueta("ok", "check", "Fechada") if passou else tc.etiqueta("info", "clock", "Aberta") if da_vez else tc.etiqueta_do_estado("nao")
     pg = Pagina(base, cascata, compra, de, etapas.pode_mexer_nos_precos(quem, compra), escrito or {}, abre, empresa, procura, confere)
     meio = lista(pg, pesquisa, abre=abre, so_atencao=so_atencao) if pesquisa else ""
-    da_obra = tc.recado("info", "Obra e serviço de engenharia têm regra própria de preço.", DA_OBRA) if compra.get("de_obra") and not passou else ""
+    da_obra = tc.recado("info", "Obra e serviço de engenharia têm regra própria de preço.", DA_OBRA, tc.botao("Anotar a planilha na página da compra", f'{tc.endereco(base, tc.COMPRA, compra["processo"]["id"])}#obra')) if compra.get("de_obra") and not passou else ""
     corpo = (f'{visual.aviso_certo(aviso, tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Pesquisa de preços</h1>{estado}</div>'
              f'<p class="sub">{_e(compra["processo"]["referencia"])}</p><div data-muda="alto">{aviso_do_alto(compra, quem, s, minha, pesquisa, bool(procura))}</div>{da_obra}{meio}'
              f'<div data-muda="fim">{fim(base, cascata, compra, pesquisa, s, de, minha, devolvendo, bool(procura))}</div>')

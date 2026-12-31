@@ -233,8 +233,8 @@ def folha(compra: Mapping[str, Any]) -> list[dict[str, Any]]:
     ditos = [("Valor total da planilha", regras_do_edital.reais(float(total)) if total else "[FALTA: o valor da planilha]"), ("Data-base", dita.get("data_base") or "[FALTA: a data-base]"),
              ("Prazo da obra", dita.get("prazo") or "[FALTA: o prazo da obra]")]
     sei = no_sei(compra)
+    ditos.append(("Os papéis estão no processo do SEI", sei or "[FALTA: o número do processo no SEI]"))
     partes = [("O que foi pedido", "\n".join([f"Tipo: {TIPOS[tipo(compra)][0]}", *_itens(compra), f"Endereço: {_endereco(compra) or '[FALTA: o endereço]'}", *([f"Motivo: {motivo}"] if motivo else [])]), []),
               ("O que chegou e o que falta", f"{resumo} {SEM_CONFERENCIA}", [{"titulo": "Papéis da engenharia", "cabeca": ["Papel", "O que vem nele", "Situação"], "linhas": linhas}]),
-              ("Valor, data-base e prazo", "\n".join(f"{nome}: {dito}" for nome, dito in ditos), []),
-              ("Onde os papéis estão", f"Processo no SEI: {sei}" if sei else "[FALTA: o número do processo no SEI]", [])]
+              ("Valor, prazo e onde os papéis estão", "\n".join(f"{nome}: {dito}" for nome, dito in ditos), [])]
     return [{"ordem": n, "titulo": titulo, "texto": texto, "quadros": quadros} for n, (titulo, texto, quadros) in enumerate(partes, 1)]
