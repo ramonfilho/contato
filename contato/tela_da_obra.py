@@ -63,8 +63,9 @@ def _na_tela(campo: str, valor: str | None) -> str:
 
 
 def _campo(nome: str, rotulo: str, valor: str, exemplo: str, largo: int, erro: str = "") -> str:
+    do_erro = f' data-ui-erro="{_e(erro)}"' if erro else ""
     return (f'<div class="br-input"><label for="{nome}">{rotulo}</label><input id="{nome}" name="{nome}" type="text" maxlength="{largo}" value="{_e(valor)}" placeholder="{_e(exemplo)}" autocomplete="off"'
-            f'{" inputmode=decimal" if nome == "valor_da_planilha" else ""}{f' data-ui-erro="{_e(erro)}"' if erro else ""}></div>')
+            f'{" inputmode=decimal" if nome == "valor_da_planilha" else ""}{do_erro}></div>')
 
 
 def papeis(base: str, cascata: dict, compra: dict, consulta: dict[str, str]) -> str:
