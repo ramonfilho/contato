@@ -205,6 +205,12 @@ class _Concordancia:
             return False if por == PARTE and not maioria else None if falta else serve
         return False if not self.votos[k] else None if falta else not nega and (maioria or serve)
 
+    def certas(self, candidatas: list[dict[str, Any]], quantas: int) -> list[dict[str, Any]]:
+        """As que têm lugar só pelas duas perguntas sobre a lista: têm o nome da coisa, e todas as respostas as chamam de igual. A relação não muda isso, tenha ela chegado ou não, e por isso a
+        mesma busca dá a mesma lista nos dois lugares da tela."""
+        sim = [c for c in candidatas if self.com_todas and c.get("bate_por", PALAVRA) not in (TRECHO, PERTO) and self.iguais[_uma(c)] >= self.quantas]
+        return sorted(sim, key=self.ordem)[:quantas]
+
     def as_primeiras(self, candidatas: list[dict[str, Any]], quantas: int, esperando: bool = False) -> tuple[list[dict[str, Any]], bool]:
         """As que aparecem, até `quantas`, na ordem das respostas, e se falta a resposta de alguma que pode entrar antes de a conta fechar."""
         aparecem: list[dict[str, Any]] = []
@@ -417,8 +423,8 @@ class _Rodada:
         return self.saiu and self.acabou() and bool(self.as_primeiras()[0])
 
     def ja_tem_o_que_mostrar(self) -> bool:
-        """Se as duas perguntas sobre a lista responderam e alguma compra já aparece, sem contar as que ainda esperam a relação."""
-        return self.saiu and not any(uma.falta_chegar() for uma in self.perguntas) and bool(self.as_primeiras()[0])
+        """Se as duas perguntas sobre a lista responderam e só elas já dão lugar a uma compra, ou se a relação deu, sem faltar nenhuma que mude isso."""
+        return self.saiu and not any(uma.falta_chegar() for uma in self.perguntas) and bool(self.concordam().certas(self.novas(), QUANTAS)) or self.aprovou()
 
     def disse_que_nao(self) -> bool:
         """Se o modelo respondeu e nenhuma compra da lista serve. A pergunta que falhou não diz isso."""
@@ -574,7 +580,8 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
     def a_lista_de(r: _Rodada) -> tuple[list[dict[str, Any]], dict[str, str], str | None, bool]:
         """As compras que aparecem, a etiqueta de cada uma, a sugerida e se falta a resposta de alguma que pode entrar."""
         regra, fixas = r.concordam(), [c for k in na_tela for c in r.candidatas if k in c["linhas_da_mesma_compra"]]
-        aparecem, falta = regra.as_primeiras(r.novas(), QUANTAS - len(fixas), esperando=limite is not None)
+        certas = regra.certas(r.novas(), QUANTAS) if limite is not None and curta else []
+        aparecem, falta = (certas, False) if certas else regra.as_primeiras(r.novas(), QUANTAS - len(fixas), esperando=limite is not None)
         na_frente = 1 if aparecem and regra.relacao_da_tela(aparecem[0]) else 0      # só a compra de que as respostas falaram tem o primeiro lugar garantido
         aparecem = [*aparecem[:na_frente], *sorted(aparecem[na_frente:], key=lambda c: (not c.get("digitada", True), not c["mesma_secretaria"]))] if not fixas else aparecem
         ditas = {c["chave_compra"]: relacao for c in aparecem if (relacao := regra.relacao_da_tela(c))}
@@ -608,7 +615,7 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
             ate = max(t_banco + PRAZO_MINIMO_DO_MODELO_S, inicio + PRAZO_DO_RESTO_S)
         else:
             ate = max(t_banco + PRAZO_MINIMO_DO_MODELO_S, inicio + (PRAZO_DA_BUSCA_S if prazo_s is None else prazo_s))
-        # a relação que falta só segura a busca curta enquanto nenhuma compra tem lugar: com uma na tela, ela só diria se há mais, e a mais lenta das relações somava 0,3 s a cada busca (31/12/2026)
+        # a relação só conta na busca curta quando nenhuma compra tem lugar sem ela: com uma na tela, ela só diria se há mais, e a mais lenta das relações somava 0,3 s a cada busca (31/12/2026)
         if limite is not None and curta:
             _esperar([vale], relacoes, ate, lambda: vale.acabou() or vale.ja_tem_o_que_mostrar())
         sem_as_relacoes = limite is not None and curta and vale.ja_tem_o_que_mostrar()

@@ -331,3 +331,11 @@ def test_com_pressa_saem_mais_perguntas_e_valem_as_primeiras_que_chegam(monkeypa
     ditas = juiz.relacoes("poste", [{"chave": "a", "objeto": "a"}], "chave", prazo_s=5, perguntas=juiz.RELACAO_COM_PRESSA)
     assert time.perf_counter() - inicio < 1 and r["escolha"] == "a" and r["custo_usd"] == pytest.approx(0.4)
     assert ditas["relacao"] == {"a": juiz.IGUAL} and ditas["duvida"] == [] and ditas["custo_usd"] == pytest.approx(0.3)
+
+
+def test_a_lista_nao_depende_de_a_relacao_chegar_antes_ou_depois():
+    """31/12/2026: a mesma busca dava uma lista no pedido e outra na busca do alto, conforme a ordem de chegada das respostas."""
+    listas = [[c["chave_compra"] for c in _busca_curta([["a"], ["a"], ["a"]], relacoes={"b": juiz.IGUAL}, demora_da_relacao=demora)[0]["compras"]] for demora in ({}, {"b": 0.8})]
+    assert listas == [["a"], ["a"]]
+    listas = [[c["chave_compra"] for c in _busca_curta([["a"], ["a"], []], relacoes={"a": juiz.IGUAL, "b": juiz.IGUAL}, demora_da_relacao=demora)[0]["compras"]] for demora in ({}, {"b": 0.8})]
+    assert listas == [["a", "b"], ["a", "b"]]                  # sem nenhuma certa só pelas perguntas da lista, todas as relações contam
