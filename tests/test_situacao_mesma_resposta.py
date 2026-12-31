@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import pytest
 
-from contato import publicacao, situacao
+from contato import db, publicacao, situacao
+from tests.test_prorrogacao import _nos
 from tests.test_situacao import (AGORA, CHATBOT, CIDADES, OBJETO_DO_ROTULO, ORGAOS, PARES, cnpj,  # noqa: F401 - fixtures
                                  com_a_lista, con, gravar_lido, pub)
 from tests.test_situacao_classificacao import classifica
@@ -164,3 +165,65 @@ def test_o_pedido_que_diz_o_orgao_so_abre_as_marcas_de_quem_assina_por_ele(con, 
     # O pedido do mapa inteiro não tem órgão para cortar, e a evidência da página dele já leva a lista.
     (do_mapa, da_pagina) = marcas_lidas(situacao.consultar, uf="MG", tipo_de_orgao="camara", limite=1)
     assert do_mapa is None and da_pagina == da_camara
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A lista das marcas com o índice da migração 0038 (31/12/2026): as mesmas marcas, sem abrir a publicação de cada uma
+
+MARCAS_DE_ANTES = """SELECT DISTINCT m.chave_origem FROM contrato_potencial m
+  JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem
+  WHERE p.cnpj_orgao = ANY(%(assinam)s) AND m.produto = ANY(%(vendidos)s)"""
+
+
+def _marcas(con, consulta: str, numeros: list[int], vendidos: list[str]) -> set[str]:
+    return {linha[0] for linha in con.execute(consulta, {"assinam": [cnpj(n) for n in numeros], "vendidos": vendidos}).fetchall()}
+
+
+def test_a_lista_das_marcas_tem_toda_marca_de_antes_mesmo_com_o_cnpj_fora_da_chave(con, igual):
+    """A chave do Portal começa com o CNPJ do órgão, e a de outra fonte não. O contrato do Portal que mudar de órgão continua na lista."""
+    mudar(con, pub(2, 2), cnpj_orgao=cnpj(11))  # a chave é a da Câmara 2, e quem assina é a prefeitura 11
+    mudar(con, pub(1, 1), cnpj_orgao=None)
+    a_mais = 0
+    for numeros in ([1], [2], [11], [12], [FORA_DO_MAPA], [numero for numero, *_ in ORGAOS]):
+        for vendidos in (["ouvidoria"], ["atendimento"], ["atendimento", "ouvidoria"], []):
+            antes, agora = (_marcas(con, texto, numeros, vendidos) for texto in (MARCAS_DE_ANTES, situacao._MARCAS_DE_QUEM_ASSINA))
+            assert antes <= agora
+            a_mais += len(agora - antes)
+    assert a_mais > 0  # a marca a mais é do contrato que saiu do órgão da chave, e o corte do órgão a tira da resposta
+    assert pub(2, 2)["chave_origem"] in _marcas(con, situacao._MARCAS_DE_QUEM_ASSINA, [11], ["ouvidoria"])
+    for numero in (1, 2, 11, 12):
+        igual(situacao.consultar, cnpj=cnpj(numero))
+    igual(situacao.orgaos_com_potencial, nomes=NOMES)
+
+
+def test_a_lista_das_marcas_so_procura_a_publicacao_no_indice_da_0038(con):
+    """Até 31/12/2026 cada página da lista dos órgãos abria a publicação de todas as marcas do país, e a função do banco caía em 15 segundos."""
+    gravar_os_casos(con)
+    publicacao.gravar(con, [pub(numero, n, **VALE) for numero in (1, 2, 11) for n in range(100, 250)])
+    con.execute("VACUUM ANALYZE publicacao")
+    con.execute("VACUUM ANALYZE contrato_potencial")
+    con.execute("SET enable_seqscan = off")  # as tabelas do teste são pequenas, e nelas o banco leria tudo de uma vez
+    con.execute("SET enable_bitmapscan = off")
+    valores = {"assinam": [cnpj(1), cnpj(2)], "vendidos": ["ouvidoria", "atendimento"]}
+    nos = _nos(con.execute("EXPLAIN (FORMAT JSON) " + situacao._MARCAS_DE_QUEM_ASSINA, valores).fetchone()[0][0]["Plan"])
+    procura, = [no for no in nos if no.get("Relation Name") == "publicacao"]
+    assert (procura["Node Type"], procura["Index Name"]) == ("Index Only Scan", "idx_publicacao_orgao_fora_da_chave")
+    assert "chave_origem = " in procura["Index Cond"]
+
+
+def test_a_migracao_0038_vai_volta_e_roda_de_novo_sem_mudar_a_resposta(con):
+    gravar_os_casos(con)
+    existem = ("SELECT COUNT(*) AS n FROM pg_indexes WHERE schemaname = current_schema() "
+               "AND indexname IN ('idx_publicacao_orgao_fora_da_chave', 'idx_publicacao_compra_em_aberto')")
+
+    def resposta() -> dict:
+        return situacao.orgaos_com_potencial(con, agora=AGORA, pares=PARES, nomes=NOMES)
+
+    antes = resposta()
+    assert antes["orgaos"] and con.execute(existem).fetchone()["n"] == 2
+    con.execute((db.PASTA_MIGRACOES / "volta" / "0038_indices_da_rotina_das_0845.sql").read_text(encoding="utf-8"))
+    assert con.execute(existem).fetchone()["n"] == 0 and resposta() == antes
+    for _ in range(2):
+        con.execute("DELETE FROM schema_version WHERE versao >= 38")
+        assert db.migrar(con) == [38]
+        assert con.execute(existem).fetchone()["n"] == 2 and resposta() == antes
