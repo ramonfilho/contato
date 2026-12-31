@@ -60,6 +60,8 @@ def _codigo_novo(agora: str, antes: str, depois: str) -> str | None:
     novos = [c for c in codigos(depois) if c not in codigos(antes)]
     if not novos:
         return agora if agora and SEM_CONFIRMAR in antes and SEM_CONFIRMAR not in depois and _onde(agora).search(depois) else None
+    if novos == [agora]:          # o termo que voltou ainda dizia a de antes, e a pessoa escreveu nele a que vale
+        return agora
     ficou = agora and len(_onde(agora).findall(depois)) >= max(1, len(_onde(agora).findall(antes)))
     if len(novos) > 1 or ficou:
         raise DotacaoInvalida(UMA_SO)
