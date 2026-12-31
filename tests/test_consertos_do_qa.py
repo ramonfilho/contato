@@ -20,6 +20,8 @@ from tests.test_tela_da_compra import site  # noqa: F401
 from tests.test_tela_dos_precos import com_servico, dela, item, modelo, texto  # noqa: F401
 
 RAIZ = Path(__file__).resolve().parents[1]
+CONFIRMA = {"motivo": {"motivo": "O elevador parou e o paciente não sobe.", "data": (date.today() + timedelta(days=90)).isoformat(), "prioridade": "alta", "vinculo": ""}, "variacoes": [],
+            "entrega": {"endereco": "Rua Dois, 225, Centro", "partes": "1", "cada_dias": "30", "prazo_dias": "10", "prazo_uteis": False}, "plano": {"fora_do_plano": True}, "dotacao": {"registro_de_precos": True}}
 
 
 def test_o_historico_nao_mostra_o_campo_que_e_so_do_sistema(com_precos, site, quem):  # noqa: F811
@@ -88,9 +90,7 @@ def test_o_pedido_de_preco_diz_a_empresa_onde_e_e_o_que_muda_o_preco(com_servico
 
 def test_o_pedido_de_preco_leva_o_endereco_que_a_pessoa_confirmou(com_servico, modelo, dela, quem):  # noqa: F811
     certo("complemento.ler", usuario_id=quem["saude"], processo_id=com_servico)
-    certo("complemento.confirmar", usuario_id=quem["saude"], processo_id=com_servico, motivo={"motivo": "O elevador parou e o paciente não sobe.", "data": (date.today() + timedelta(days=90)).isoformat(),
-          "prioridade": "alta", "vinculo": ""}, entrega={"endereco": "Rua Dois, 225, Centro", "partes": "1", "cada_dias": "30", "prazo_dias": "10", "prazo_uteis": False}, variacoes=[],
-          plano={"fora_do_plano": True}, dotacao={"registro_de_precos": True})
+    certo("complemento.confirmar", usuario_id=quem["saude"], processo_id=com_servico, **CONFIRMA)
     ate(quem["saude"], quem["central"], com_servico, "pesquisa-de-precos")
     pedido = _pedido_de(dela.abre(com_servico), "muleta de aluminio")
     assert "Rua Dois, 225, Centro" in pedido and "em até 10 dias corridos" in pedido and pedido.count("A cidade é Contagem, Minas Gerais.") == 1 and "Local de entrega" not in pedido
@@ -165,3 +165,17 @@ def test_a_carga_que_cai_tenta_de_novo_e_so_falha_quando_a_lei_pode_nao_ter_entr
         fila, ditas = list(respostas), []
         assert carga.roda(lambda fila=fila: fila.pop(0), 5, ditas.append, lambda s: None) == volta
         assert ("::error::" in ditas[-1]) is (volta == carga.FALHOU)
+
+
+def test_o_pedido_aberto_antes_da_carga_recebe_a_sugestao_que_faltou(site, quem, banco):  # noqa: F811
+    """A sugestão era gravada uma vez só, na primeira abertura. O pedido aberto sem a lei no banco ficava sem dotação para sempre, mesmo depois da carga."""
+    aberto, confirmado = abrir(quem["saude"]), abrir(quem["saude"])
+    assert "Escreva o código." in _da_dotacao(site, aberto) and "Escreva o código." in _da_dotacao(site, confirmado)
+    certo("complemento.confirmar", usuario_id=quem["saude"], processo_id=confirmado, **{**CONFIRMA, "dotacao": {"codigo": "1131.10.301.0016.2110.33903000"}})
+    orcamento_da_prefeitura.carregar(banco)
+    depois = _da_dotacao(site, aberto)
+    assert re.search(r'name="dotacao" type="radio" value="113\d\.[\d.]+" checked', depois) and "Escreva o código." not in depois
+    assert 'value="1131.10.301.0016.2110.33903000" checked' in _da_dotacao(site, confirmado)          # o que a pessoa confirmou não muda
+    antes = banco.execute("SELECT count(*) AS n FROM complemento_do_pedido").fetchone()["n"]
+    _da_dotacao(site, aberto)
+    assert banco.execute("SELECT count(*) AS n FROM complemento_do_pedido").fetchone()["n"] == antes      # e abrir de novo não grava outra vez
