@@ -672,6 +672,12 @@ def as_tres(candidatas: list[dict[str, Any]], escolha: str | None) -> list[dict[
     return primeira + sorted(outras, key=lambda c: not c["mesma_secretaria"])
 
 
+def _vale_para_as_duas(erro: Exception) -> bool:
+    """O erro que a outra lista também teria: o pedido sem palavra que a busca entenda, e a pessoa que perdeu o acesso."""
+    from contato.tela_do_piloto import SemAcesso
+    return isinstance(erro, SemAcesso) or "palavra que a busca entenda" in str(erro)
+
+
 def _as_mais_perto(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, objeto: str, vetor: Callable[[str], tuple[str | None, dict]] | None,
                    julgar: Callable[[str, list[dict]], dict], secretaria: str | None, forma: str | None, guarda: Any, ate: float, gasto: _Gasto) -> dict[str, Any]:
     """A lista da busca que estava no ar até 31/12/2026, para quando a nova não termina no prazo: as compras mais perto do pedido, sem os nomes da coisa e sem ler documento, com a que o modelo
@@ -683,12 +689,13 @@ def _as_mais_perto(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: 
         if vetor is not None:
             try:
                 pronto = fila.submit(vetor, objeto).result(timeout=sobra(TEMPO_DO_BANCO_S))[0]
-            except Exception as erro:  # noqa: BLE001 - sem o vetor, a busca é só pelas palavras
+            except (RuntimeError, TimeoutError) as erro:      # sem o vetor, a busca é só pelas palavras
                 print(para_o_log(f"[tela-do-piloto] as mais perto, sem o vetor: {type(erro).__name__}"), file=sys.stderr, flush=True)
+        t_vetor = time.perf_counter()
         achadas = chamar_banco("compras_para_escolher.candidatas", {
             "pergunta": juiz.RESUMO_DA_PERGUNTA, "usuario_id": usuario_id, "tipo": tipo, "objeto": objeto, "so_as_mais_perto": True,
             **({"vetor_do_pedido": pronto} if pronto else {}), **({"forma": forma} if forma else {}), **({"secretaria": secretaria} if secretaria else {})})
-        candidatas = achadas["candidatas"]
+        candidatas, t_banco = achadas["candidatas"], time.perf_counter()
         aponta = _DaLista("compra_parecida", {"chave": achadas.get("chave_da_resposta"), "guardada": achadas.get("resposta_guardada"), "com_outra_pessoa": achadas.get("com_outra_pessoa")}, guarda, 0.0)
         if candidatas and (aponta.guardada or sobra() >= TEMPO_DA_PERGUNTA_S and gasto.cabe_a_que_aponta(candidatas, _texto_do_modelo)):
             lidas = [{"numero": n, "chave_compra": c["chave_compra"], "objeto": _texto_do_modelo(c)} for n, c in enumerate(candidatas, 1)]
@@ -699,11 +706,12 @@ def _as_mais_perto(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: 
         fila.shutdown(wait=False)
         if aponta is not None:
             aponta.encerrar()
-    dita = aponta.dita
+    dita, fim, ms = aponta.dita, time.perf_counter(), lambda a, b: round((b - a) * 1000, 1)
     tres = as_tres(candidatas, dita.get("escolha") or dita.get("parecida"))
     disse = "escolheu" if dita.get("escolha") else "parecida" if dita.get("parecida") else "nenhuma" if dita or not candidatas else "falhou"
     return {"compras": tres, "relacoes": {}, "sugerida": tres[0]["chave_compra"] if disse == "escolheu" else None, "modelo_disse": disse, "falta_completar": False, "gastou_usd": round(gasto.previsto, 6),
-            "medida": {"candidatas": len(candidatas), "as_mais_perto": True, "ms_total": round((time.perf_counter() - inicio) * 1000, 1), "custo_usd": dita.get("custo_usd", 0.0),
+            "medida": {"candidatas": len(candidatas), "as_mais_perto": True, "ms_do_vetor": ms(inicio, t_vetor), "ms_do_banco": ms(t_vetor, t_banco), "ms_do_modelo": ms(t_banco, fim), "ms_total": ms(inicio, fim),
+                       "custo_usd": dita.get("custo_usd", 0.0),
                        **({"erro_do_modelo": aponta.erro} if aponta.erro else {})}}
 
 
@@ -723,9 +731,8 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
     if em_partes:
         try:
             return procurar()
-        except Exception as erro:  # noqa: BLE001 - uma parte da busca caiu: a página abre e pede o resto, que tem a outra lista. Só sobe o que a outra também não responderia
-            from contato.tela_do_piloto import SemAcesso
-            if isinstance(erro, SemAcesso) or "palavra que a busca entenda" in str(erro):
+        except RuntimeError as erro:            # uma parte da busca caiu: a página abre e pede o resto, que tem a outra lista
+            if _vale_para_as_duas(erro):
                 raise
             print(para_o_log(f"[tela-do-piloto] primeira parte da lista: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
             return {"compras": [], "relacoes": {}, "sugerida": None, "modelo_disse": "falhou", "falta_completar": True, "medida": {"caiu": True, "em_partes": True}}
@@ -735,7 +742,9 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
         """A lista que `busca` trouxe até `quando`, ou None se ela não chegou, caiu ou veio sem resposta do modelo."""
         try:
             lista = busca.result(timeout=None if quando is None else max(0.0, quando - time.perf_counter()))
-        except Exception as erro:  # noqa: BLE001 - a outra lista ainda pode sair, e sem nenhuma o erro sobe no fim
+        except (RuntimeError, TimeoutError) as erro:      # a outra lista ainda pode sair, e sem nenhuma o erro sobe no fim
+            if _vale_para_as_duas(erro):
+                raise
             if busca.done():
                 print(para_o_log(f"[tela-do-piloto] lista de Contagem: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
             return None

@@ -219,6 +219,8 @@ class Versao:
                 self.v.pagina.ESPERA_DA_PRIMEIRA_S = 0.0
         if hasattr(self.v.tela, "adiantar_os_nomes"):
             self.v.tela.adiantar_os_nomes = self._os_nomes(self.v.tela.adiantar_os_nomes, prontos=tarefa["modo"] != "acerto")
+        if tarefa.get("sem_modelo") and hasattr(self.v.pagina, "_Rodada"):      # sem o modelo de propósito, só se mede o banco da busca: a lista das mais perto, que entra quando ele cai, fica de fora
+            self.v.pagina._Rodada.respondida = lambda *_: True
         self.con = None if tarefa["modo"] in ("eventos", "migrar") else self.v.db.conectar_leitura("compras", tarefa["banco"])
 
     @staticmethod
@@ -301,6 +303,10 @@ class Versao:
             filas[g["op"]].append(g)
 
         def chamar(op: str, argumentos: dict[str, Any], leitura_s: float | None = None) -> Any:
+            if argumentos.get("so_as_mais_perto"):       # a lista da busca que passou do prazo não foi gravada: ela é a primeira da mesma busca, com os cartões
+                op = "compras_para_escolher.cartoes"
+                time.sleep(sum(g["ms"] for g in gravadas if g["op"] in (op, "compras_para_escolher.candidatas")) / 1000)
+                return {"candidatas": copy.deepcopy(next(g["resposta"]["candidatas"] for g in gravadas if g["op"] == op))}
             with self.trava:
                 gravada = filas[op].pop(0) if filas[op] else None
             if gravada is None:
