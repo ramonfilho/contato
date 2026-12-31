@@ -1,8 +1,8 @@
 """O sistema escolhe sozinho a compra que serve de modelo, e a secretaria não passa pela tela de escolha (31/12/2026).
 
-Para que serve: a compra que o sistema já trazia marcada era a que quase todos confirmavam, e a página pedia só o clique. Agora ele fica com ela, e a pessoa que quiser outra a troca na etapa Modelo.
+Para que serve: a compra que o sistema já trazia escolhida era a que quase todos confirmavam, e a página pedia só o clique. Agora ele fica com ela, e a pessoa que quiser outra a troca na etapa Modelo.
 Entrada: a fonte da tela (contato/tela_do_piloto.py), quem está com a página da compra aberta, o número da compra e a hora em que a página abriu.
-Processamento: vale a mesma que a página do modelo traria marcada. Primeiro a que é a mesma coisa em Contagem. Sem ela, a que é a mesma coisa em outro órgão, com o documento já conferido. Sem nenhuma
+Processamento: vale a mesma que a página do modelo traria escolhida. Primeiro a que é a mesma coisa em Contagem. Sem ela, a que é a mesma coisa em outro órgão, com o documento já conferido. Sem nenhuma
 das duas, os documentos saem sem modelo.
 Saída: verdadeiro quando não há mais o que esperar, e falso enquanto a busca não terminou, para a página perguntar de novo.
 Quem chama: a página da compra (contato/tela_da_compra.py), que pergunta pelo compra.js. A escolha que uma pessoa fez enquanto isso vale mais que esta (compras_para_escolher.escolher, sozinho=True)."""
@@ -61,7 +61,7 @@ def _achar(tela: Any, fonte: Any, cascata: dict[str, Any], p: dict[str, Any], te
 
 
 def _de_outro_orgao(fonte: Any, cascata: dict[str, Any], funcao: str, tipo: str, texto: str) -> dict[str, Any] | None:
-    """A que a página marcaria sozinha: a mesma coisa que o pedido, com o documento aberto e conferido. O que a função já abriu fica guardado nela, e a pergunta seguinte continua dali."""
+    """A que a página escolheria sozinha: a mesma coisa que o pedido, com o documento aberto e conferido. O que a função já abriu fica guardado nela, e a pergunta seguinte continua dali."""
     achadas = parecidas.buscar_de_fora(texto, funcao, tipo, None, prefeitura=(cascata.get("prefeitura") or {}).get("slug", ""), guarda=fonte.respostas_guardadas(cascata["usuario"]["id"]))
     if achadas["situacao"] == "falhou" or achadas.get("sem_o_modelo"):
         return None

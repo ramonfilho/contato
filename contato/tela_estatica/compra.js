@@ -64,7 +64,9 @@
   }
   // o sistema escolhe a compra que serve de modelo enquanto a pessoa lê a página. Quando ele termina, só o que mudou é trocado, e a parte em que ela está escrevendo fica como está
   function trocaOQueMudou() {
-    fetch(location.pathname + location.search, { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
+    var corta = new AbortController();      // quem sai da página encerra a busca. Cortada pela troca de página, ela virava erro no Safari
+    window.addEventListener('pagehide', function () { corta.abort(); });
+    fetch(location.pathname + location.search, { credentials: 'same-origin', signal: corta.signal }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
       var nova = new DOMParser().parseFromString(html, 'text/html');
       ['nav.etapas', '.fita', '.cabeca-compra', '#responder', '#forma', '[aria-labelledby="h-etapas"]', '[aria-labelledby="h-docs"]', '[aria-labelledby="h-itens"]', '[aria-labelledby="h-hist"]'].forEach(function (onde) {
         var velha = $(onde), outra = nova.querySelector(onde), aberta = velha && $('form.campos-da-etapa:not([hidden])', velha);
