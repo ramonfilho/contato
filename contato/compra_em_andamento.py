@@ -30,6 +30,7 @@ from contato import (
     regras_do_edital,
     troca_do_dado,
 )
+from contato.cpf_no_texto import sem_cpf
 from contato.processo_da_compra import FORA_DO_ALCANCE, TAMANHO_DO_MOTIVO, _mover_em
 
 LIMITE_DA_LISTA = 2000                  # as compras que uma leitura da lista considera. A página mostra POR_PAGINA por vez
@@ -74,7 +75,7 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
                        "WHERE processo_id = ANY(%s) ORDER BY id", todas).fetchall():
         compras[l["processo_id"]]["andamentos"].append(dict(l))
     # a escolha que vale é a mais nova para a compra inteira. A de um documento só não troca o modelo da compra
-    for l in v.execute("SELECT DISTINCT ON (processo_id) processo_id, id, origem, chave_compra, objeto, orgao, usuario_id, pelo_sistema, escolhida_em FROM escolha_da_compra_parecida "
+    for l in v.execute("SELECT DISTINCT ON (processo_id) processo_id, id, origem, chave_compra, linhas_da_mesma_compra AS linhas, objeto, orgao, usuario_id, pelo_sistema, escolhida_em FROM escolha_da_compra_parecida "
                        "WHERE processo_id = ANY(%s) ORDER BY processo_id, (vale_para = 'compra') DESC, id DESC", todas).fetchall():
         compras[l["processo_id"]]["modelo"] = dict(l)
     for l in v.execute("SELECT DISTINCT ON (processo_id, campo) processo_id, id, campo, valor, usuario_id, gravado_em FROM campo_da_compra WHERE processo_id = ANY(%s) AND campo = ANY(%s) "
@@ -223,7 +224,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
         if etapas_da_compra.situar(compra)["momento"] == "numeros":
             from contato import publicacao_da_compra  # ela lê a compra por este arquivo
             compra["pregoeiro_de_antes"] = publicacao_da_compra.pregoeiro_de_antes(v, processo_id, compra["processo"]["secretaria_id"])
-    compra["inciso_i"] = _do_inciso_i(con, compra["itens"])
+    compra["inciso_i"], compra["estudo_anterior"] = _do_inciso_i(con, compra["itens"]), _estudo_anterior(con, compra)
     # o item de informática pede o parecer da Secretaria de Tecnologia (contato/passos_de_fora.py). O catálogo é público, e o papel de quem só vê a compra não o lê
     do_catalogo = [i for i in compra["itens"] if i["codigo"] is not None]
     compra["de_informatica"] = bool(do_catalogo) and con.execute(
@@ -248,6 +249,16 @@ def quem_faz(responsavel: str | None, pessoas: dict[int, dict[str, Any]], abriu:
 
 def _quem(usuario: acesso_do_piloto.Usuario) -> dict[str, Any]:
     return {"id": usuario.id, "papel": usuario.papel}
+
+
+def _estudo_anterior(con: db.Conexao, compra: dict[str, Any]) -> dict[str, Any] | None:
+    """{arquivo, pagina, quantidades}: onde o estudo apontado começa e o que ele diz da quantidade, enquanto quem aprova não respondeu. A leitura é da base de Contagem, que o papel restrito não lê."""
+    if estudo_dispensado.caminho(compra) != estudo_dispensado.APROVAR or not (chave := estudo_dispensado.chave(compra)):
+        return None
+    m = compra["modelo"]
+    l = con.execute("SELECT sequencial_documento AS arquivo, pagina_inicial AS pagina, texto FROM parte_do_documento_da_compra WHERE chave_compra = ANY(%s) AND tipo = 'estudo_tecnico' AND vigente "
+                    "AND separacao = 'segura' ORDER BY chave_compra <> %s, sequencial_documento, ordem LIMIT 1", (m["linhas"] if m["chave_compra"] == chave else [chave], chave)).fetchone()
+    return {"arquivo": l["arquivo"], "pagina": l["pagina"], "quantidades": sem_cpf(estudo_dispensado.quantidades_do_texto(l["texto"])) or ""} if l else None
 
 
 def _do_inciso_i(con: db.Conexao, itens: list[dict[str, Any]]) -> bool:
@@ -434,6 +445,7 @@ def ler_para_gravar(a: db.Conexao, processo_id: int, cadastro: dict[str, Any]) -
         raise CompraInvalida(FORA_DO_ALCANCE)
     compra["processo"].update({k: cadastro[k] for k in ("aberta_pelo_central", "aberta_por")})
     compra["aprovadores"], compra["inciso_i"] = cadastro["aprovadores"], cadastro.get("inciso_i", False)
+    compra["estudo_anterior"] = cadastro.get("estudo_anterior")
     return compra
 
 
@@ -451,6 +463,10 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
         raise CompraInvalida(SO_O_CENTRAL)
     dita = liberacoes_da_compra.conferir(por, acao, liberacao, motivo)
     cadastro = do_cadastro(con, usuario_id, processo_id)
+    if etapa == estudo_dispensado.ETAPA and acao != "enviou":
+        with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+            vista = _das_compras(v, [processo_id])[processo_id]
+        cadastro["estudo_anterior"] = _estudo_anterior(con, vista)
     aprova_o_documento = acao == "aprovou" and por in ("compras", "aprovador")
     nomes = _nomes_de_quem_enviou(con, usuario_id, processo_id, etapa) if aprova_o_documento else {}
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:

@@ -28,6 +28,9 @@ TAMANHO_DO_PORQUE = (20, 600)
 FALTA_O_PORQUE = "Escreva, em uma frase ou duas, por que esta compra não precisa de um estudo técnico."
 FALTA_O_MOTIVO = "A secretaria ainda não confirmou o motivo do pedido. Depois disso a justificativa pode ser aprovada."
 CHAVE = re.compile(r"(\d{14})-1-0*(\d+)/(\d{4})")
+_QUANTIDADES = re.compile(r"(?im)^[\W\d]*ESTIMATIVAS?\s+D[AE]S?\s+QUANTIDADES?[^\n]*$")          # o título que os estudos de Contagem usam (Decreto 832/2023, artigo 6º, IV, e o guia do anexo)
+_OUTRO_TITULO = re.compile(r"(?m)^\s*\d{1,2}\s*[.\-—–]*\s+[A-ZÀ-Ü]{4,}[A-ZÀ-Ü ,/]*$")
+CABEM_DA_QUANTIDADE = 500
 ATE_O_ESTUDO = ("pedido", "estudo-tecnico")                                           # as etapas do banco
 ATE_O_TERMO = (*ATE_O_ESTUDO, "pesquisa-de-precos", "termo-de-referencia", "conferencia")
 
@@ -114,6 +117,23 @@ def no_portal(compra: Mapping[str, Any]) -> str:
     return f"https://pncp.gov.br/app/editais/{partes[1]}/{partes[3]}/{partes[2]}" if partes else ""
 
 
+def quantidades_do_texto(texto: str) -> str:
+    """O que o estudo anterior diz da quantidade, em até CABEM_DA_QUANTIDADE letras. Vazio quando a parte não foi achada: a pessoa vê no arquivo."""
+    achou = _QUANTIDADES.search(texto or "")
+    if not achou:
+        return ""
+    resto = texto[achou.end():]
+    fim = _OUTRO_TITULO.search(resto)
+    dito = " ".join((resto[:fim.start()] if fim else resto[:4 * CABEM_DA_QUANTIDADE]).split())
+    return dito if len(dito) <= CABEM_DA_QUANTIDADE else dito[:CABEM_DA_QUANTIDADE].rsplit(" ", 1)[0].rstrip(" ,.;:") + "…"
+
+
+def conta_da_quantidade(compra: Mapping[str, Any]) -> str:
+    """A quantidade deste pedido ao lado da que está no estudo anterior. O sistema não diz se ela serve."""
+    pede, antes = forma_da_compra.itens_ditos(compra.get("itens") or []), (compra.get("estudo_anterior") or {}).get("quantidades")
+    return f"Este pedido é de {pede}. " + (f"O estudo anterior diz da quantidade: “{antes}”" if antes else "O sistema não achou a quantidade no estudo anterior, e ela está no arquivo dele.")
+
+
 def motivo_confirmado(compra: Mapping[str, Any]) -> bool:
     motivo = (compra.get("pedido") or {}).get("motivo") or {}
     return bool(str(motivo.get("motivo") or "").strip() and motivo.get("confirmado"))
@@ -123,7 +143,9 @@ def _do_de_antes(compra: Mapping[str, Any]) -> str:
     """O que a pessoa que aprova confirma. Antes do clique dela é só um texto a confirmar."""
     de_antes, m = chave(compra), compra.get("modelo") or {}
     qual = f'“{m["objeto"].strip().rstrip(".")}”, ' if m.get("chave_compra") == de_antes and m.get("objeto") else ""
-    return (f"{forma_da_compra.o_que_pede(compra)}O estudo técnico preliminar da compra {qual}publicada no portal nacional com o número {de_antes}, atende integralmente à necessidade deste pedido. "
+    motivo = str(((compra.get("pedido") or {}).get("motivo") or {}).get("motivo") or "").strip().rstrip(".")
+    return (f"O estudo técnico preliminar da compra {qual}publicada no portal nacional com o número {de_antes}, atende integralmente à necessidade deste pedido. "
+            f"{f'O motivo do pedido: {motivo}. ' if motivo else ''}{conta_da_quantidade(compra)} "
             "Quem aprova confirma isso depois de ver o estudo e a conta da quantidade (Decreto Municipal 832/2023, artigo 4º, § 1º, III).")
 
 

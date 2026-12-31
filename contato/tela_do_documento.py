@@ -19,7 +19,7 @@ import sys
 from decimal import Decimal
 from typing import Any
 
-from contato import estudo_dispensado
+from contato import estudo_dispensado, forma_da_compra
 from contato import etapas_da_compra as etapas
 from contato import nuvem
 from contato import tela_da_compra as tc
@@ -339,15 +339,26 @@ def _estudo_de_antes(compra: dict) -> str:
     return "" if not estudo_dispensado.chave(compra) else f'<a class="br-button secondary small" href="{_e(estudo_dispensado.no_portal(compra))}" target="_blank" rel="noopener noreferrer">Abrir o estudo no portal nacional</a>'
 
 
+def _o_estudo_apontado(compra: dict) -> str:
+    """Onde está o estudo anterior, e a quantidade dele ao lado da deste pedido. O sistema aponta, e quem diz se serve é a pessoa."""
+    m, dito = compra["modelo"], compra.get("estudo_anterior") or {}
+    lugar = f' O estudo começa na página {dito["pagina"]} do arquivo {dito["arquivo"]}.' if dito.get("pagina") else ""
+    qual = f'“{m["objeto"]}”, de {m["orgao"]}.' if m.get("objeto") else f"Compra {estudo_dispensado.chave(compra)}."
+    linhas = [["Este pedido", forma_da_compra.itens_ditos(compra.get("itens") or [])], ["Estudo anterior", dito.get("quantidades") or "O sistema não achou. Veja no arquivo."]]
+    return (tc.recado("info", "O sistema achou o estudo técnico de uma compra anterior.", f"{_e(qual)}{_e(lugar)}", _estudo_de_antes(compra))
+            + _quadro({"titulo": "A conta da quantidade", "cabeca": ["De onde", "Quantidade"], "linhas": linhas}))
+
+
 def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, ligado: bool, devolvendo: bool = False) -> str:
     """Antes de o documento existir: o botão de escrever para quem é a vez, ou o que falta acontecer antes."""
     s, etapa = etapas.situar(compra), etapas.ETAPA_DO_DOCUMENTO[tipo]
     oque = etapas.O_QUE_SE_ESCREVE[etapa]
     if tipo == "estudo_tecnico" and s["momento"] != "justificar" and estudo_dispensado.no_lugar_do_estudo(compra):
         pendente = s["momento"] == "justificativa"
-        titulo = "Um estudo de outra compra pode servir para esta." if pendente and estudo_dispensado.chave(compra) else "A justificativa de seguir sem estudo técnico" if pendente else estudo_dispensado.titulo(compra)
+        aponta = pendente and bool(estudo_dispensado.chave(compra))
+        titulo = "O que quem aprova confirma" if aponta else "A justificativa de seguir sem estudo técnico" if pendente else estudo_dispensado.titulo(compra)
         responde = tc.responder_a_justificativa(base, cascata, compra, rota=tc.DOCUMENTO, devolvendo=devolvendo, de=de, so_os_botoes=True, tipo=tipo) if pendente and etapas.e_a_vez_de(cascata["usuario"], compra, s) else ""
-        return (tc.recado("info", titulo, _linha_do_texto(estudo_dispensado.justificativa(compra)), _estudo_de_antes(compra)) + responde
+        return ((_o_estudo_apontado(compra) if aponta else "") + tc.recado("info", titulo, _linha_do_texto(estudo_dispensado.justificativa(compra)), "" if aponta else _estudo_de_antes(compra)) + responde
                 + f'<div class="acoes">{"" if pendente else tc.botao_de_baixar(base, compra, tipo)}{tc.botao_de_voltar(base, compra, de)}</div>')
     if s["etapa"] == etapa and etapas.quem_escreve(tipo) in etapas.faz_a_parte_de(cascata["usuario"], compra):
         if not ligado:

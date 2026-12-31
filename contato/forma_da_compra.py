@@ -140,11 +140,14 @@ def gravada(compra: Mapping[str, Any]) -> str:
     return (dita.get("escolha") or {}).get("valor") or dita.get("do_sistema") or ""
 
 
-def _itens(itens: Sequence[Mapping[str, Any]]) -> str:
+def itens_ditos(itens: Sequence[Mapping[str, Any]]) -> str:
     def quantos(valor: Any) -> str:
         inteiro, _, resto = f"{Decimal(str(valor)).normalize():f}".partition(".")
         return f"{int(inteiro):,}".replace(",", ".") + (f",{resto}" if resto else "")
-    ditos = [f'{quantos(i["quantidade"])} {i["unidade"] or "unidade"} de {i["texto"]}' for i in itens[:3]]
+    def de_que(i: Mapping[str, Any]) -> str:
+        unidade = str(i["unidade"] or "unidade")
+        return unidade + ("s" if Decimal(str(i["quantidade"])) > 1 and re.fullmatch(r"[^\W\d]{3,}[aeo]", unidade, re.IGNORECASE) else "")
+    ditos = [f'{quantos(i["quantidade"])} {de_que(i)} de {i["texto"]}' for i in itens[:3]]
     return "; ".join(ditos) + (f" e mais {len(itens) - 3} itens" if len(itens) > 4 else " e mais 1 item" if len(itens) == 4 else "")
 
 
@@ -153,7 +156,7 @@ def _motivo_do_pedido(compra: Mapping[str, Any]) -> str:
 
 
 def o_que_pede(compra: Mapping[str, Any]) -> str:
-    motivo, itens = _motivo_do_pedido(compra), _itens(compra.get("itens") or [])
+    motivo, itens = _motivo_do_pedido(compra), itens_ditos(compra.get("itens") or [])
     return (f"Esta compra pede {itens}. " if itens else "") + (f"O motivo do pedido: {motivo}. " if motivo else "")
 
 

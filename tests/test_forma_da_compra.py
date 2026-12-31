@@ -178,7 +178,7 @@ def test_o_texto_diz_por_que_com_os_dados_da_compra_e_nao_certifica_a_soma_do_an
     lida = ler(quem["saude"], compra)
     aprovada = lida["andamentos"][-1]["justificativa"]
     assert estudo_dispensado.justificativa(lida) == aprovada
-    for dado in ("2 unidade de cadeira de rodas", DO_PEDIDO.rstrip("."), PORQUE, "R$ 220,00", "artigo 4º, § 1º, I", "O sistema não tem a soma do que a unidade já gastou no ano"):
+    for dado in ("2 unidades de cadeira de rodas", DO_PEDIDO.rstrip("."), PORQUE, "R$ 220,00", "artigo 4º, § 1º, I", "O sistema não tem a soma do que a unidade já gastou no ano"):
         assert dado in aprovada
     assert "cabe no limite" not in aprovada and "Quem aprova certifica" not in aprovada
     # o texto aprovado não muda mais, nem quando o preço muda
