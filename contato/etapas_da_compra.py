@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from contato import estudo_dispensado
+
 ETAPAS: tuple[tuple[str, str], ...] = (
     ("pedido", "Pedido"), ("modelo", "Modelo"), ("estudo-tecnico", "Estudo técnico"), ("pesquisa-de-precos", "Preços"),
     ("termo-de-referencia", "Termo de referência"), ("requisicao", "Requisição"), ("edital", "Edital e minuta"), ("aprovacoes", "Parecer e autorização"),
@@ -74,8 +76,10 @@ def _ultima_resposta(compra: dict[str, Any], etapa: str) -> dict[str, Any] | Non
 
 
 def estado_do_documento(compra: dict[str, Any], tipo: str) -> str:
-    """nao, escrevendo, pronto, enviado, devolvido ou aprovado. É o que a etiqueta do documento diz em toda tela."""
+    """nao, escrevendo, pronto, enviado, devolvido, aprovado, ou de_antes no estudo que veio de uma compra anterior. É o que a etiqueta do documento diz em toda tela."""
     documento, etapa = compra["documentos"].get(tipo), ETAPA_DO_DOCUMENTO[tipo]
+    if tipo == "estudo_tecnico" and estudo_dispensado.chave(compra):
+        return "de_antes"
     atual = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
     if ORDEM[atual] > ORDEM[etapa]:
         # o edital está escrito e enviado, e só vira aprovado com o parecer e a autorização do fim
@@ -231,6 +235,11 @@ def pode_mexer_no_texto(quem: dict[str, Any], compra: dict[str, Any], tipo: str,
         return quem_escreve(tipo) in faz_a_parte_de(quem, compra)
     return (situacao["etapa"] == ETAPA_DO_DOCUMENTO[tipo] and situacao["momento"] in ("escrever", "escrevendo", "conferir", "corrigir")
             and quem_escreve(tipo) in faz_a_parte_de(quem, compra))
+
+
+def o_pedido_ainda_muda(do_banco: str | None, sem_estudo_novo: bool) -> bool:
+    na_tela = DO_BANCO.get(do_banco or "", do_banco) or ""
+    return ORDEM.get(na_tela, 0) < ORDEM["pesquisa-de-precos"] or (sem_estudo_novo and na_tela == "pesquisa-de-precos")
 
 
 def ainda_procura_precos(situacao: dict[str, Any]) -> bool:

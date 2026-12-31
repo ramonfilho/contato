@@ -11,6 +11,7 @@ import importlib.util
 from datetime import date
 from typing import Any
 
+from contato import estudo_dispensado
 from contato import etapas_da_compra as etapas
 from contato import regras_da_publicacao as regras
 from contato import regras_do_edital
@@ -82,6 +83,8 @@ def _os_documentos(base: str, compra: dict) -> str:
                      f'{icone("download")}<span>Baixar em PDF</span></a>') if pdf else ""
             linhas += linha(nome, f'Escrito {tc.quando(d["terminou_em"])}.' + (f' {d["corrigidas"]} {"parte corrigida" if d["corrigidas"] == 1 else "partes corrigidas"} à mão.' if d["corrigidas"] else ""),
                             tc.pagina_do_documento(base, compra, tipo, "publicar"), baixa)
+        elif tipo == "estudo_tecnico" and estudo_dispensado.chave(compra):
+            linhas += linha(etapas.NOMES_DOS_DOCUMENTOS[tipo][0], "Vem de uma compra anterior que pede a mesma coisa.", tc.pagina_do_documento(base, compra, tipo, "publicar"))
         if tipo == "estudo_tecnico":
             total = (compra["precos"] or {}).get("total")
             linhas += linha("Pesquisa de preços", f"Valor da compra: {visual.reais(visual.Decimal(str(total)))}." if total is not None else "Fechada pelo setor de compras.", tc.endereco(base, tc.PRECOS, p["id"], de="publicar"))

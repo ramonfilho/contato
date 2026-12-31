@@ -19,6 +19,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from contato import avisos_da_compra as avisos
+from contato import estudo_dispensado as dispensado
 from contato import etapas_da_compra as etapas
 from contato import exigencias_da_compra_inteira as da_inteira
 from contato import passos_de_fora
@@ -34,7 +35,7 @@ FUSO = timezone(timedelta(hours=-3))
 JA_ANDOU = "Esta compra já tinha andado. A página mostra como ela está agora."
 O_QUE_FOI_FEITO = {"enviou": "Enviado.", "aprovou": "Aprovado.", "devolveu": "Devolvido com o motivo."}
 ESTADOS = {"nao": ("mudo", "clock", "Ainda não começou"), "escrevendo": ("info", "refresh", "Escrevendo"), "pronto": ("aviso", "info", "Falta enviar"),
-           "enviado": ("info", "clock", "Esperando a resposta"), "devolvido": ("erro", "back", "Devolvido"), "aprovado": ("ok", "check", "Aprovado")}
+           "enviado": ("info", "clock", "Esperando a resposta"), "devolvido": ("erro", "back", "Devolvido"), "aprovado": ("ok", "check", "Aprovado"), "de_antes": ("ok", "check", "De uma compra anterior")}
 # as três liberações que vêm de fora: (quem é, o que a página da compra diz quando é a vez dela, como se fala o sim)
 AS_APROVACOES = {
     "orcamento": ("CCOAF", f"Ela é {etapas.QUEM_E_A_CCOAF}. O edital começa a ser escrito depois do sim dela.", "Há dinheiro"),
@@ -265,6 +266,9 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
     rotulos = {"responsavel": "Responsável", "prazo": "Prazo", "processo_no_sei": "Número do processo no SEI", "numero_do_edital": "Número do edital", "numero_do_processo": "Número do processo",
                "numero_do_pregao": "Número do pregão", "pregoeiro": "Pregoeiro", "dia_da_disputa": "Dia da disputa"}
     for c in compra["campos_gravados"]:
+        if c["campo"] == dispensado.CAMPO:
+            saida.append({"em": c["gravado_em"], "oque": "Estudo técnico: vem de uma compra anterior que pede a mesma coisa" if c["valor"] else "O estudo técnico passa a ser escrito", "quem": "Sistema"})
+            continue
         dia = avisos.dia(c["valor"]) if c["campo"] in ("prazo", "dia_da_disputa") else None
         valor = visual.data_br(dia) if dia else c["valor"] or "apagado"
         onde = f' da etapa {etapas.NOMES[c["etapa"]]}' if c["campo"] in ("responsavel", "prazo") else ""
@@ -433,6 +437,8 @@ def _quadro_das_etapas(base: str, cascata: dict, compra: dict, s: dict, preenche
             situacao = f'Feito {quando(compra["processo"]["criado_em"])}'
         elif slug == "modelo" and feita and compra["modelo"]:
             situacao = f'Feito {quando(compra["modelo"]["escolhida_em"])}'
+        elif slug == dispensado.ETAPA and feita and dispensado.chave(compra):
+            situacao = "Vem de uma compra anterior"
         elif feita:
             situacao = f'Feito {quando(por_etapa[slug]["feito_em"])}' if slug in por_etapa else "Feito"
         else:
@@ -475,7 +481,9 @@ def _documentos(base: str, compra: dict, s: dict) -> str:
                "edital": "Sai do termo de referência.", "minuta_do_contrato": "Sai do termo de referência, junto com o edital."}
     for tipo, etapa in etapas.ETAPA_DO_DOCUMENTO.items():
         d, estado = compra["documentos"].get(tipo), etapas.estado_do_documento(compra, tipo)
-        if d is None:
+        if estado == "de_antes":
+            detalhe = "Outra compra já pediu a mesma coisa, e o estudo dela serve para esta."
+        elif d is None:
             detalhe = de_onde[tipo]
         elif d["estado"] == "escrevendo":
             detalhe = f'{d["prontas"]} de {d["partes"]} partes prontas.' if d["partes"] else "O sistema está separando as partes."
@@ -486,7 +494,7 @@ def _documentos(base: str, compra: dict, s: dict) -> str:
                        else f'Escrito {quando(d["terminou_em"])}.')
             if d["corrigidas"]:
                 detalhe += f' {d["corrigidas"]} {"parte corrigida" if d["corrigidas"] == 1 else "partes corrigidas"} à mão.'
-        linhas += linha(etapas.NOMES_DOS_DOCUMENTOS[tipo][0], etiqueta_do_estado(estado), detalhe, pagina_do_documento(base, compra, tipo, de) if d else None)
+        linhas += linha(etapas.NOMES_DOS_DOCUMENTOS[tipo][0], etiqueta_do_estado(estado), detalhe, pagina_do_documento(base, compra, tipo, de) if d or estado == "de_antes" else None)
         if tipo == "estudo_tecnico":            # na ordem das etapas
             aberta = s["numero"] >= etapas.ORDEM["pesquisa-de-precos"] + 1
             precos = compra["precos"] if aberta else None
@@ -573,10 +581,14 @@ def linha_escolhida(compra: dict) -> str:
             f'{bloco_do_plano({"pedido": {"linha_do_plano": falta["linha"]}, "opcoes": {"plano": falta["opcoes"]}, "enviado": falta.get("enviado")})}')
 
 
+def _o_pedido_ainda_muda(compra: dict) -> bool:
+    return etapas.o_pedido_ainda_muda(compra["processo"]["etapa"], bool(dispensado.chave(compra)))
+
+
 def linha_que_falta(base: str, cascata: dict, compra: dict, s: dict) -> str:
     """A linha do plano anual de quem confirmou o pedido antes de ela chegar (27/12/2026). Ninguém espera por ela: a pessoa já pode escolher, e a que o sistema acha entra sozinha."""
     falta = compra.get("plano")
-    if not falta or s["numero"] > etapas.ORDEM["pesquisa-de-precos"]:
+    if not falta or not _o_pedido_ainda_muda(compra):
         return ""
     return (f'<section class="bloco" id="linha-do-plano" aria-labelledby="h-linha"><h2 id="h-linha">Falta confirmar a linha do plano anual</h2><form class="filtros completar" method="post" '
             f'action="{_e(base)}/completar" autocomplete="off"{" data-linha-da-compra" if falta["esperando"] and not falta.get("enviado") else ""}>{escondidos(cascata, compra, "")}{linha_escolhida(compra)}'
@@ -592,7 +604,7 @@ def _o_que_completa(base: str, cascata: dict, compra: dict, s: dict) -> str:
     falta = len(ditos) < 3 or any(not um["confirmado"] for _, um in ditos)
     linhas = "".join(f'<dt>{nome}{"" if um["confirmado"] else etiqueta("aviso", "clock", "Falta confirmar")}</dt><dd>{_e(um["texto"])}</dd>' for nome, um in ditos)
     leva = (f'<p><a class="br-button {"primary" if falta else "secondary"}" href="{endereco(base, "/completar", compra["processo"]["id"])}">{"Completar o pedido" if falta else "Mudar estes dados"}</a></p>'
-            if s["numero"] <= etapas.ORDEM["pesquisa-de-precos"] else "")
+            if _o_pedido_ainda_muda(compra) else "")
     vazio = '<p class="quieto">O sistema sugere a entrega, os tamanhos, a linha do plano e a dotação, e você confirma.</p>' if not ditos else ""
     return f'<section class="bloco" id="completa" aria-labelledby="h-completa"><h2 id="h-completa">O que completa o pedido</h2>{vazio}<dl class="o-que-completa">{linhas}</dl>{leva}{"" if falta or not leva else _perguntas_que_chegaram_depois(base, cascata, compra)}</section>'
 

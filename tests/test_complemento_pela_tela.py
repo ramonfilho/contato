@@ -134,7 +134,7 @@ def test_da_pesquisa_de_precos_em_diante_os_dados_nao_mudam_mais():
 
 
 def test_o_banco_recusa_confirmar_depois_dos_precos(con, fonte, saude, pedido, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(complemento_do_pedido, "ainda_muda", lambda _etapa: False)
+    monkeypatch.setattr(complemento_do_pedido, "ainda_muda", lambda *_: False)
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
     r = tratar(fonte, "/completar", "POST", _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "registro"}, sessao=saude)
     assert r["statusCode"] == 400 and "estes dados não mudam mais" in r["body"]

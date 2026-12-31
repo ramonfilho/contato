@@ -39,7 +39,7 @@ from typing import Any
 
 import psycopg
 
-from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, etapas_da_compra, formas_do_documento, parte_que_vale, plano_pdf, respostas_guardadas
+from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, estudo_dispensado, etapas_da_compra, formas_do_documento, parte_que_vale, plano_pdf, respostas_guardadas
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.cpf_no_texto import FOLGA, cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA
@@ -366,6 +366,8 @@ def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, o
             raise EntradaInvalida("a compra escolhida nao esta na base de Contagem")
         objeto, orgao = achadas[chave_compra]["objeto"], achadas[chave_compra]["orgao"]
     usuario = _quem_pede(con, usuario_id)
+    # a mesma coisa que o pedido, com o estudo dela separado na base: ele serve no lugar de um estudo novo. A que a pessoa preferiu a outra não tem quem diga que é a mesma coisa
+    de_antes = chave_compra if origem == CONTAGEM and (sozinho or chave_compra == sugerida) and any(ESTUDO_TECNICO in d for d in _documentos(con, linhas).values()) else ""
     try:
         cadastro = compra_em_andamento.do_cadastro(con, usuario_id, processo_id)
     except compra_em_andamento.CompraInvalida:
@@ -377,12 +379,16 @@ def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, o
             raise EscolhaFechada("a compra ja tem modelo")
         if not etapas_da_compra.pode_escolher_o_modelo(eu, compra, tipo):
             raise EscolhaFechada("o modelo deste documento nao muda mais nesta etapa da compra")
-        so_o_documento = so_o_documento or etapas_da_compra.o_estudo_ja_saiu_da_mao(compra) or etapas_da_compra.SECRETARIA not in etapas_da_compra.faz_a_parte_de(eu, compra)      # o modelo em que o estudo foi escrito continua guardado como era
+        ponto, com_o_de_antes = etapas_da_compra.situar(compra), estudo_dispensado.do_banco(a, processo_id)
+        decide_o_estudo = not so_o_documento and (ponto["etapa"] == "modelo" or bool(com_o_de_antes) and ponto["etapa"] == "pesquisa-de-precos" and ponto["momento"] in ("conferir", "corrigir"))
+        so_o_documento = so_o_documento or not decide_o_estudo and etapas_da_compra.o_estudo_ja_saiu_da_mao(compra) or etapas_da_compra.SECRETARIA not in etapas_da_compra.faz_a_parte_de(eu, compra)      # o modelo em que o estudo foi escrito continua guardado como era
         novo = a.execute(
             "INSERT INTO escolha_da_compra_parecida (processo_id, usuario_id, tipo, vale_para, origem, chave_compra, linhas_da_mesma_compra, "
             "objeto, orgao, mostradas, sugerida, texto_buscado, escolhida_em, pelo_sistema) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
             (processo_id, usuario_id, tipo, "documento" if so_o_documento else "compra", origem, chave_compra, linhas,
              cpf_mal_lido_com_bolinhas(sem_cpf(objeto) or "")[:400] or None, corta_sem_cpf(orgao or "", 200) or None, mostradas, sugerida, texto_buscado, db.agora_iso(), sozinho)).fetchone()
+        if decide_o_estudo:
+            compra_em_andamento.decidir_o_estudo(a, usuario_id, processo_id, com_o_de_antes, de_antes)
     return {"id": novo["id"], "origem": origem, "chave_compra": chave_compra}
 
 

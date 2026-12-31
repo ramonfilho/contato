@@ -22,7 +22,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from contato import acesso_do_piloto, avisos_da_compra, db, etapas_da_compra, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras
+from contato import acesso_do_piloto, avisos_da_compra, db, estudo_dispensado, etapas_da_compra, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras
 from contato.passado_das_compras import chave_da_via, mapa_dos_acentos
 from contato.porta_do_cpf import texto_sem_cpf
 from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
@@ -488,6 +488,7 @@ def _o_pedido(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, A
         itens = [dict(l) for l in v.execute("SELECT id, tipo, codigo, texto, descricao, quantidade, unidade FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (processo_id,)).fetchall()]
         gravadas = _gravadas(v, processo_id)
         etapa = v.execute("SELECT para_etapa FROM movimento_do_processo WHERE processo_id = %s AND para_etapa IS NOT NULL ORDER BY id DESC LIMIT 1", (processo_id,)).fetchone()
+        sem_estudo_novo = bool(estudo_dispensado.do_banco(v, processo_id))
         outros = [dict(l) for l in v.execute(
             "SELECT p.referencia, (SELECT string_agg(i.texto, ', ' ORDER BY i.id) FROM item_do_pedido i WHERE i.processo_id = p.id) AS itens FROM processo p "
             "WHERE p.secretaria_id = (SELECT secretaria_id FROM processo WHERE id = %s) AND p.id <> %s ORDER BY p.id DESC LIMIT 30", (processo_id, processo_id)).fetchall()]
@@ -499,7 +500,7 @@ def _o_pedido(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, A
         ([i["tipo"] for i in itens], [i["codigo"] for i in itens])).fetchall()}
     for i in itens:
         i.update({c: classes.get((i["tipo"], i["codigo"]), {}).get(c) for c in ("classe_nome", "grupo_nome")})
-    return {"secretaria": achado["slug"], "nome": achado["nome"], "prefeitura": achado["prefeitura"], "itens": itens, "gravadas": gravadas, "etapa": etapa["para_etapa"] if etapa else None, "outros_pedidos": [{**o, "itens": (o["itens"] or "")[:60]} for o in outros], "rascunho": dict(rascunho) if rascunho else None}
+    return {"secretaria": achado["slug"], "nome": achado["nome"], "prefeitura": achado["prefeitura"], "itens": itens, "gravadas": gravadas, "etapa": etapa["para_etapa"] if etapa else None, "sem_estudo_novo": sem_estudo_novo, "outros_pedidos": [{**o, "itens": (o["itens"] or "")[:60]} for o in outros], "rascunho": dict(rascunho) if rascunho else None}
 
 
 def _gravadas(v: db.Conexao, processo_id: int, todas: bool = False) -> list[dict[str, Any]]:
@@ -566,7 +567,7 @@ def _pesquisa_respondida(pesquisa: dict[str, Any], precos: dict[str, Any]) -> di
 def responder_medidas(con: db.Conexao, usuario_id: int, processo_id: int, *, precos: dict[str, Any]) -> dict[str, Any]:
     """As respostas dadas na página da compra, quando a pesquisa terminou depois de a pessoa confirmar o pedido."""
     p = _o_pedido(con, usuario_id, processo_id)
-    if not ainda_muda(p["etapa"]):
+    if not ainda_muda(p["etapa"], p["sem_estudo_novo"]):
         raise ComplementoInvalido(NAO_MUDA_MAIS)
     if dita := next((g for g in p["gravadas"] if g["assunto"] == "objeto"), None):
         with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
@@ -716,10 +717,10 @@ def _variacao_conferida(item: dict[str, Any], v: dict[str, Any]) -> dict[str, An
     return {"nome": v["nome"], "partes": partes}
 
 
-def ainda_muda(etapa: str | None) -> bool:
-    """Os dados do pedido mudam até o estudo técnico. Da pesquisa de preços em diante, os documentos já saíram com eles."""
-    na_tela = etapas_da_compra.DO_BANCO.get(etapa or "", etapa)
-    return etapas_da_compra.ORDEM.get(na_tela or "", 0) < etapas_da_compra.ORDEM["pesquisa-de-precos"]
+def ainda_muda(etapa: str | None, sem_estudo_novo: bool = False) -> bool:
+    """Os dados do pedido mudam até o estudo técnico. Da pesquisa de preços em diante, os documentos já saíram com eles. Na compra que aproveita o estudo de antes nenhum saiu ainda, e eles mudam até
+    o valor fechar."""
+    return etapas_da_compra.o_pedido_ainda_muda(etapa, sem_estudo_novo)
 
 
 def _motivo_conferido(m: dict[str, Any], outros: list[dict[str, Any]], hoje: date) -> dict[str, Any]:
@@ -778,7 +779,7 @@ def _gravar_o_conferido(a: db.Conexao, usuario_id: int, processo_id: int, novos:
 def confirmar_linha(con: db.Conexao, usuario_id: int, processo_id: int, *, plano: dict[str, Any]) -> dict[str, Any]:
     """Só a linha do plano, escolhida na página da compra por quem confirmou o resto antes de ela chegar."""
     p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
-    if not ainda_muda(p["etapa"]):
+    if not ainda_muda(p["etapa"], p["sem_estudo_novo"]):
         raise ComplementoInvalido(NAO_MUDA_MAIS)
     linha = _plano_conferido(con, plano, hoje, p["secretaria"])
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
@@ -796,7 +797,7 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
               precos: dict[str, str] | None = None, visto: int | None = None) -> dict[str, Any]:
     """Grava o que a pessoa conferiu, tudo de uma vez. `precos` são as respostas das medidas, pela chave, e só a que ela mudou é gravada: sem mudança, vale a sugestão. Com plano = {"depois": True}, a linha do plano ainda não tinha chegado, e fica sem confirmar para a página da compra."""
     p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
-    if not ainda_muda(p["etapa"]):
+    if not ainda_muda(p["etapa"], p["sem_estudo_novo"]):
         raise ComplementoInvalido(NAO_MUDA_MAIS)
     _se_outra_confirmou(p["gravadas"], usuario_id, visto)
     itens, antes = {i["id"]: i for i in p["itens"]}, {(g["assunto"], g["item_id"]): g for g in p["gravadas"]}

@@ -22,6 +22,7 @@ from contato import (
     avisos_da_compra,
     complemento_do_pedido,
     db,
+    estudo_dispensado,
     etapas_da_compra,
     liberacoes_da_compra,
     pesquisa_de_precos,
@@ -273,6 +274,16 @@ def _guardar_quem_assina(a: db.Conexao, compra: dict[str, Any], usuario_id: int,
     antes = tem["valor"] if tem else None
     if nome != antes and (antes is None or _veio_da_resposta(compra, tem, etapa)):
         _gravar_campo(a, usuario_id, numero, etapa, "responsavel", nome, agora)
+
+
+def decidir_o_estudo(a: db.Conexao, usuario_id: int, processo_id: int, era: str, chave: str) -> None:
+    """O modelo acabou de ser escolhido, e com ele se sabe se o estudo de antes serve. Se serve, a compra vai direto para os preços. Quem troca o modelo por um que não serve volta ao estudo."""
+    if chave != era:
+        _gravar_campo(a, usuario_id, processo_id, estudo_dispensado.ETAPA, estudo_dispensado.CAMPO, chave or None, db.agora_iso())
+    if chave and not era:
+        _mover_em(a, usuario_id, processo_id, "avanco", "pesquisa-de-precos", None)
+    elif era and not chave:
+        _mover_em(a, usuario_id, processo_id, "devolucao", "estudo-tecnico", estudo_dispensado.MUDOU_O_MODELO)
 
 
 def ler_para_gravar(a: db.Conexao, processo_id: int, cadastro: dict[str, Any]) -> dict[str, Any]:
