@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 
 from contato import orcamento_da_prefeitura, publicacao_da_compra, tela_da_compra
+from contato import tela_visual as visual
 from contato.compra_em_andamento import CAMPOS_DO_FIM, TAMANHO_DOS_CAMPOS
 from tests.test_compra_em_andamento import abrir, andar, banco, certo, piloto, quem  # noqa: F401
-from tests.test_requisicao_e_liberacoes import NUMEROS, ate_os_numeros, com_precos  # noqa: F401
+from tests.test_requisicao_e_liberacoes import NUMEROS, ate_a_requisicao, ate_os_numeros, com_precos  # noqa: F401
 from tests.test_tela_da_compra import site  # noqa: F401
 
 
@@ -35,3 +37,13 @@ def test_a_dotacao_vazia_nao_diz_que_foi_sugerida(site, quem, banco):  # noqa: F
     orcamento_da_prefeitura.carregar(banco)
     com_a_lei = _da_dotacao(site, abrir(quem["saude"]))
     assert "Sugerida" in com_a_lei and re.search(r'name="dotacao" type="radio" value="113\d\.[\d.]+" checked', com_a_lei)
+
+
+def test_o_documento_do_pedido_diz_o_valor_depois_que_a_pesquisa_fecha(com_precos, site, quem):  # noqa: F811
+    """Com o valor fechado em R$ 248.898,50, o papel continuava dizendo que ele sairia da pesquisa de preços."""
+    def quanto(compra):
+        return re.search(r"Quanto deve custar.*?Até quando", re.sub(r"<[^>]+>", " ", site.pagina("saude", "/documento", f"processo={compra}&tipo=pedido")), re.DOTALL)[0]
+    aberta, passou = abrir(quem["saude"]), ate_a_requisicao(quem)
+    total = visual.reais(Decimal(str(certo("compra.ler", usuario_id=quem["saude"], processo_id=passou)["precos"]["total"])))
+    assert "O valor da compra sai da pesquisa de preços." in quanto(aberta)
+    assert f"O valor estimado da compra é {total}, pela pesquisa de preços" in quanto(passou) and "sai da pesquisa" not in quanto(passou)
