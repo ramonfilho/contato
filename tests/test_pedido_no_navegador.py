@@ -1010,6 +1010,7 @@ def test_o_que_ela_escolheu_antes_de_a_pagina_voltar_com_erro_continua_dela(tela
     t.escolher_na_lista(1, 0)
     t.pg.click("button.primary[value=abrir]")
     playwright.expect(t.pg.get_by_text("quantidade maior que zero. Confira a linha 1.")).to_be_visible()
+    t.pg.wait_for_load_state()                    # a frase vem no HTML, e o teste escrevia antes de o programa da página começar a ouvir o campo
     t.escrever(1, "filtro desidratador")
     t.pg.click("h1")
     playwright.expect(t.linha(1, "[data-sugestao-do-sistema]")).to_have_text(f"Linha 1: {visual.TEXTO_MUDOU}")
