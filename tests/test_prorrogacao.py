@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import http.client
 import json
+import random
 import re
 import sys
 import types
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -148,6 +149,94 @@ def test_gravar_recusa_a_lista_fora_da_regra_sem_gravar_nada(con, conferencias):
 def test_a_fila_recusa_pedido_fora_da_regra(con, argumentos):
     with pytest.raises(ValueError):
         prorrogacao.a_conferir(con, agora=AGORA, **argumentos)
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A consulta da fila com o índice da migração 0037 (31/12/2026): as mesmas linhas de antes, sem abrir a linha de cada contrato na tabela
+
+CONSULTA_DE_ANTES = """SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.vigencia_fim, p.conferida_em, p.recusa_do_portal
+  FROM publicacao p
+  WHERE p.vigencia_fim <= %(vence_ate)s AND p.fonte = %(fonte)s AND p.etapa = 'contrato' AND p.cancelada = 0
+    AND COALESCE(p.rescindido, 0) = 0
+    AND GREATEST(p.vigencia_fim, p.fim_da_vigencia_no_contrato, p.fim_da_vigencia_nos_aditivos)
+        BETWEEN %(vencido_desde)s AND %(vence_ate)s
+    AND (p.conferida_em IS NULL OR p.conferida_em < %(conferidas_antes_de)s)
+    AND (p.fonte, p.chave_origem) IN (
+        SELECT m.fonte, m.chave_origem FROM contrato_potencial m
+        UNION SELECT c.fonte, c.chave_origem FROM publicacao c WHERE c.cnpj_orgao = ANY(CAST(%(orgaos_do_cliente)s AS text[])))"""
+OUTRO_CNPJ = "22222222000122"
+
+
+def _base_variada(con) -> None:
+    """600 publicações sorteadas com semente fixa, com todo tipo de valor que a consulta olha."""
+    sorteio = random.Random(37)
+    dia = lambda: (date(2024, 6, 1) + timedelta(days=sorteio.randrange(1400))).isoformat()  # noqa: E731
+    publicacao.gravar(con, [contrato(n, sorteio.choice([OUVIDORIA, "Merenda escolar"]), sorteio.choice(["contrato"] * 9 + ["compra"]),
+                                     vigencia_fim=sorteio.choice([dia(), dia(), dia(), None]), cancelada=int(sorteio.random() < 0.1),
+                                     cnpj_orgao=sorteio.choice([CNPJ, OUTRO_CNPJ])) for n in range(100, 500)])
+    publicacao.gravar(con, [{**contrato(n, vigencia_fim=dia()), "fonte": "outra_fonte"} for n in range(500, 700)])
+    with db.escrever(con):
+        for n in range(100, 500):
+            vezes = sorteio.choice([0, 0, 0, 1, 2])
+            recusa = f"o portal recusou {vezes} {'vez' if vezes == 1 else 'vezes'}, a última em 2026-12-{sorteio.randint(1, 9):02d}T08:00:00-03:00: HTTP 404"
+            con.execute("UPDATE publicacao SET conferida_em = %s, fim_da_vigencia_no_contrato = %s, fim_da_vigencia_nos_aditivos = %s, rescindido = %s, "
+                        "recusa_do_portal = %s WHERE chave_origem = %s",
+                        (sorteio.choice([None, f"2026-12-{sorteio.randint(1, 9):02d}T08:00:00-03:00"]), sorteio.choice([None, None, dia()]),
+                         sorteio.choice([None, None, dia()]), sorteio.choice([None, 0, 0, 1]), recusa if vezes else None, chave(n)))
+
+
+def test_a_fila_devolve_o_mesmo_que_a_consulta_de_antes(con, monkeypatch):
+    _base_variada(con)
+    pedidos = [(fonte, {"agora": agora, "limite": limite, "orgaos_do_cliente": orgaos, "conferidas_antes_de": antes})
+               for fonte in ("pncp", "outra_fonte")
+               for agora in (AGORA, "2025-06-01T10:00:00-03:00", "2027-06-01T10:00:00-03:00")   # em 2025 o fim aceito é mais antigo que o índice
+               for limite in (3, 500) for orgaos in (None, [OUTRO_CNPJ]) for antes in (None, "2026-12-05T00:00:00-03:00")]
+    agora_sim = [prorrogacao.a_conferir(con, fonte, **pedido) for fonte, pedido in pedidos]
+    monkeypatch.setattr(prorrogacao, "_A_CONFERIR", CONSULTA_DE_ANTES)
+    assert agora_sim == [prorrogacao.a_conferir(con, fonte, **pedido) for fonte, pedido in pedidos]
+    assert all(len(resposta["contratos"]) > 0 for resposta in agora_sim) and any(resposta["recusados"] for resposta in agora_sim)
+
+
+def _nos(plano: dict) -> list[dict]:
+    return [plano, *(no for filho in plano.get("Plans", []) for no in _nos(filho))]
+
+
+def test_a_fila_procura_cada_contrato_so_pelo_indice_da_0037_e_em_ordem(con):
+    """Até 31/12/2026 a consulta abria a linha de cada um dos 22 mil contratos na tabela, e a função do banco caía em 15 segundos."""
+    _base_variada(con)
+    con.execute("VACUUM ANALYZE publicacao")
+    pedidos = []
+
+    class Escuta:
+        def execute(self, consulta, valores=None):
+            pedidos.append((consulta, valores))
+            return con.execute(consulta, valores)
+
+    prorrogacao.a_conferir(Escuta(), "pncp", agora=AGORA, orgaos_do_cliente=[OUTRO_CNPJ])
+    (consulta, valores), = pedidos
+    con.execute("SET enable_seqscan = off")  # a tabela do teste é pequena, e nela o banco leria tudo de uma vez
+    con.execute("SET enable_bitmapscan = off")
+    nos = _nos(con.execute("EXPLAIN (FORMAT JSON) " + consulta, valores).fetchone()[0][0]["Plan"])
+    procura, = [no for no in nos if no.get("Alias") in ("u", "p") and no.get("Relation Name") == "publicacao"]
+    assert (procura["Node Type"], procura["Index Name"]) == ("Index Only Scan", "idx_publicacao_fila_da_prorrogacao")
+    assert "chave_origem = " in procura["Index Cond"]
+    junta = next(no for no in nos if no["Node Type"] == "Nested Loop" and any(procura in _nos(filho) for filho in no["Plans"]))
+    assert not any(no["Node Type"] in ("Hash Join", "Merge Join") for no in nos)
+    assert any("chave_origem" in str(no.get("Sort Key")) for no in _nos(junta["Plans"][0])) or junta["Plans"][0]["Node Type"] == "Unique"
+
+
+def test_a_migracao_0037_vai_volta_e_roda_de_novo_sem_mudar_nada(con):
+    existe = "SELECT COUNT(*) AS n FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'idx_publicacao_fila_da_prorrogacao'"
+    antes = fila(con)
+    volta = db.PASTA_MIGRACOES / "volta" / "0037_indice_da_fila_da_prorrogacao.sql"
+    con.execute(volta.read_text(encoding="utf-8"))
+    assert con.execute(existe).fetchone()["n"] == 0
+    assert fila(con) == antes
+    for _ in range(2):
+        con.execute("DELETE FROM schema_version WHERE versao >= 37")
+        assert db.migrar(con) == [37]
+        assert con.execute(existe).fetchone()["n"] == 1
+    assert fila(con) == antes
 
 
 # ---------------------------------------------------------------------------------------------------------
