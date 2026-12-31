@@ -131,7 +131,7 @@ def _miolo(linhas: Sequence[str]) -> tuple[str, list[dict[str, Any]]]:
         fim = n
         while fim < len(linhas) and "|" in linhas[fim]:
             fim += 1
-        if fim - n >= 2:
+        if fim - n >= 2 and not all(map(_LINHA_DE_TRACO.fullmatch, linhas[n:fim])):
             nome = f"do item {item}" if item else DO_COMECO.removeprefix("Quadro ")
             repetido = sum(q["titulo"].endswith(nome) for q in quadros)
             quadros.append(_quadro(f"Quadro {repetido + 1} {nome}" if repetido else f"Quadro {nome}", linhas[n:fim]))
@@ -285,12 +285,12 @@ _PERGUNTA = re.compile(r"\s*(\d{1,2})[.)]\s+(?:\[([^\]]+)\]\s*)?(\S.*)")
 _ONDE = re.compile(r"\s*\(Onde: [^()]*\)\s*$")
 _ESCREVE = re.compile(r"_{2,}|\b(?:outr[oa]s?|inform\w+|qual|quais|dizendo|enviar|a juntar|anexar|as duas|os dois)\b", re.IGNORECASE)
 _SO_VALOR = re.compile(rf"(?:{_VALOR.pattern}|\d[\d.]*(?:,\d+)?)", re.IGNORECASE)
-# o comentário de um valor, que explica de onde ele vem e não entra no documento
 # a opção que responde "sim" ou "não" só cabe no lugar que pergunta isso. "Fonte do recurso: sim" não diz nada
 _SIM_OU_NAO, _PEDE_SIM_OU_NAO = re.compile(r"(?:sim|n[ãa]o)\b", re.IGNORECASE), re.compile(r"(?:se|ha|uso|aprovacao|exigencia)\b")
 _MANDA = re.compile(r"(?:usar|manter|mantid[oa]|trocar)\b", re.IGNORECASE)
 # o que a versão já diz que entra: "(a) 135 caixas por mês {quantidade total = 1.620 caixas}"
 _JA_DIZ = re.compile(r"\s*\{([^{}=]+)=([^{}]+)\}")
+# o comentário de um valor, que explica de onde ele vem e não entra no documento
 _COMENTARIO = re.compile(r",\s*(?:o (?:prazo )?mais comum|como n[ao]|m[eé]dia d|segundo|edital|estudo|portal|termo|dfd|tabela)\b.*$", re.IGNORECASE)
 
 
@@ -301,7 +301,7 @@ def _separa_as_opcoes(texto: str) -> tuple[str, list[str]]:
         return pergunta, [d.strip() for d in ditas]
     marcas = []
     for m in re.finditer(r"\(([a-h])\)\s+", texto):
-        if m[1] == "abcdefgh"[len(marcas)]:
+        if m[1] == "abcdefgh"[len(marcas):len(marcas) + 1]:
             marcas.append(m)
     if len(marcas) < 2:
         if m := re.search(r"[:,]?\s*\(?\bsim ou não\)?\s*[?.]?\s*$", texto, re.IGNORECASE):
