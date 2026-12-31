@@ -38,7 +38,7 @@ from contato import (
     obra,
     troca_do_dado,
 )
-from contato.compra_em_andamento import CompraInvalida
+from contato.compra_em_andamento import PARA_QUE_FORMA, CompraInvalida
 from contato.processo_da_compra import FORA_DO_ALCANCE, _mover_em
 from contato.troca_do_dado import COLUNAS_DA_PARTE, PARTES_DE_AGORA
 
@@ -68,9 +68,8 @@ def _texto(nome: str, valor: Any, maximo: int) -> str:
 
 
 def _ultima_versao(a: db.Conexao, processo_id: int, tipo: str) -> dict[str, Any] | None:
-    linha = a.execute("SELECT id, tipo, versao, redator, usuario_id, comecou_em, terminou_em, chamado_em, voltas_sem_parte FROM documento_do_processo WHERE processo_id = %s AND tipo = %s "
-                      "ORDER BY versao DESC LIMIT 1", (processo_id, tipo)).fetchone()
-    return dict(linha) if linha else None
+    """A versão que vale agora, a mesma da página: a última da forma da compra (compra_em_andamento._das_compras)."""
+    return compra_em_andamento._das_compras(a, [processo_id]).get(processo_id, {}).get("documentos", {}).get(tipo)
 
 
 def _segundos(de: str, ate: str | None = None) -> int:
@@ -115,7 +114,7 @@ def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de
             raise CompraInvalida("este documento nao pode ser escrito agora por este usuario")
         if antes is not None and no_teto:          # a versão nova nasceria vazia e ficaria vazia até amanhã. As partes prontas são da versão de agora
             return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False, "teto": True}
-        agora, versao = db.agora_iso(), (antes["versao"] if antes else 0) + 1
+        agora, versao = db.agora_iso(), compra_em_andamento.proxima_versao(a, processo_id, tipo)
         novo = a.execute("INSERT INTO documento_do_processo (processo_id, tipo, versao, usuario_id, comecou_em, chamado_em) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
                          (processo_id, tipo, versao, usuario_id, agora, agora)).fetchone()
     return {"documento_id": novo["id"], "tipo": tipo, "versao": versao, "chamar": True}
@@ -148,9 +147,9 @@ def parados(con: db.Conexao) -> list[dict[str, Any]]:
 
 
 def _para_o_redator(a: db.Conexao, documento_id: int, trancar: bool = False) -> dict[str, Any]:
-    """O documento em que o redator grava, e se ele ainda é a última versão. `trancar` segura a linha até o fim da transação."""
+    """O documento em que o redator grava, e se ele ainda é a última versão da forma dele: o edital que estava sendo escrito quando a forma mudou acaba, e fica guardado. `trancar` segura a linha até o fim da transação."""
     linha = a.execute("SELECT id, processo_id, tipo, versao, terminou_em, vez_de, vez_ate, voltas_sem_parte, NOT EXISTS (SELECT 1 FROM documento_do_processo n WHERE n.processo_id = d.processo_id AND n.tipo = d.tipo "
-                      "AND n.versao > d.versao) AS e_a_ultima FROM documento_do_processo d WHERE id = %s" + (" FOR UPDATE OF d" if trancar else ""), (documento_id,)).fetchone()
+                      f"AND n.versao > d.versao AND {PARA_QUE_FORMA.replace('redator', 'n.redator')} = {PARA_QUE_FORMA.replace('redator', 'd.redator')}) AS e_a_ultima FROM documento_do_processo d WHERE id = %s" + (" FOR UPDATE OF d" if trancar else ""), (documento_id,)).fetchone()
     if linha is None:
         raise CompraInvalida(FORA_DO_ALCANCE)
     return dict(linha)

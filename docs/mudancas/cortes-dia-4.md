@@ -5,10 +5,16 @@ Menos passos na compra, só onde o decreto deixa. Entra depois dos pacotes 487, 
 - **O modelo é escolhido sozinho.** A tela de escolha sai do caminho, e quem quiser troca na etapa Modelo. O estudo continua olhando as compras anteriores parecidas (Decreto 832/2023, art. 7º, I).
 - **A forma da compra.** O sistema sugere pelo valor, e o servidor muda na página da compra: dispensa por valor, licitação, fornecedor único, emergência ou compra por ata. Fica gravado quem escolheu e quando.
   Trocar para licitação traz o estudo de volta, e nada do que já foi feito se apaga. Muda quem é da secretaria da compra e o setor de compras, até os números do edital serem gravados.
+  Com a compra depois do termo de referência, qualquer troca volta ao termo. A requisição é montada de novo com a forma nova, e as liberações que já tinham saído são dadas de novo, cada uma com o formulário dela na página.
+  Quem desfaz a troca antes de o termo ser aprovado não perde a resposta da CCOAF. O que a pessoa corrigiu à mão na requisição fica, e só muda o que ela diz da forma.
+  Cada forma guarda o que foi escrito para ela: o edital corrigido volta como estava quando a compra volta a ser licitação, e o texto colado para a ata ou para a dispensa também.
+- **O papel do fim sem licitação** tem o nome do que ele é, como Aviso da Dispensa e Contrato da Dispensa, na tela, no PDF e no nome do arquivo. Antes ele saía com o nome Edital.
 - **O limite da dispensa.** Obra, serviço de engenharia e manutenção de veículo usam o inciso I do art. 75 (R$ 137.634,36 em 2027). O resto usa o inciso II (R$ 68.817,19). O valor igual ao limite já é licitação. A compra
   que mistura os dois tipos usa o menor. O papel cita o inciso certo.
+  No item sem código do catálogo, só é obra o que diz o que se constrói, como a reforma da escola. Na dúvida, como em reforma de cadeiras, vale o inciso II.
 - **A compra direta sem estudo.** A justificativa é aprovada antes dos preços e do termo, na etapa do estudo, por quem aprova o estudo, num clique (Decreto 832/2023, art. 4º, § 1º, I). O texto diz por que esta compra dispensa
-  o estudo, com os dados dela. Quando o sistema não tem um dado que explique, a secretaria escreve (art. 10). Ele diz que o sistema não tem a soma do ano. Quem aprova pode devolver, e a secretaria justifica de novo ou manda
+  o estudo, com os dados dela. Quando o sistema não tem um dado que explique, a secretaria escreve (art. 10). Ele diz que o sistema não tem a soma do ano. O valor não entra nele, porque ainda pode mudar: ele é aprovado com o termo, e a
+  requisição leva só esse, com o aviso quando ele passou do limite. Quem aprova pode devolver, e a secretaria justifica de novo ou manda
   escrever o estudo. A emergência passa pela mesma aprovação, embora o § 2º, IV, não a exija.
 - **O estudo de uma compra anterior.** O sistema aponta o estudo e mostra a quantidade dele ao lado da nova. Quem afirma que ele atende por inteiro é a pessoa que aprova (art. 4º, § 1º, III).
 - **A compra por ata** passa pelo estudo, e o texto não diz mais que a ata já passou por licitação.

@@ -115,7 +115,12 @@ def _no_papel(titulo: str, colunas: list[str], linhas: list[list[Any]], primeira
 
 
 def nome_no_papel(compra: dict[str, Any], tipo: str) -> str:
-    return JUSTIFICATIVA if tipo == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra) else NO_PAPEL[tipo]
+    """Na compra sem licitação, os dois documentos do fim têm o nome do que são, como Aviso da Dispensa e Contrato da Dispensa."""
+    if tipo == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra):
+        return JUSTIFICATIVA
+    if tipo in etapas.DOCUMENTOS["edital"] and forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)):
+        return " ".join(p if p in ("da", "de", "por", "pela") else p[0].upper() + p[1:] for p in etapas.nome_do_documento(compra, tipo).split())
+    return NO_PAPEL[tipo]
 
 
 def justificativa(compra: dict[str, Any], *, prefeitura: str = "Prefeitura Municipal de Contagem", agora: dt.datetime | None = None) -> bytes:
@@ -239,7 +244,7 @@ def _monta(compra: dict[str, Any], tipo: str, partes: list[dict[str, Any]], *, p
             texto = re.sub(r"que está pronta na parte \d+, para assinar", "que vem depois desta, para assinar", texto)
         folha.volta_a_folha()
         titulo = f'{parte["ordem"]}. {parte["titulo"]}'
-        if da_capa and not n:
+        if da_capa and not n or parte.get("chave") == "fora_do_pregao":          # o nome já está na faixa do alto
             titulo = ""
         elif do_anexo := _ANEXO.fullmatch(parte["titulo"].strip()) if tipo == "edital" else None:
             # cada anexo começa numa página, com o nome dele na faixa cinza, e o item do termo de referência leva o número que o texto do edital cita

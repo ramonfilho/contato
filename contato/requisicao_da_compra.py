@@ -100,18 +100,35 @@ def _o_motivo(estudo: Sequence[Mapping[str, Any]]) -> str:
     return "\n\n".join([*cabem, resto])
 
 
+DO_ESTUDO, DO_TERMO = " A justificativa foi aprovada antes do termo de referência.", " Este motivo foi aprovado junto com o termo de referência."          # o fim de cada parágrafo que diz a forma
+
+
+def _da_forma(compra: Mapping[str, Any]) -> list[str]:
+    """Os parágrafos que dizem por que não há um estudo novo e por que não há licitação."""
+    sem_estudo = f"{estudo_dispensado.na_requisicao(compra)}{DO_ESTUDO}" if estudo_dispensado.sem_estudo_novo(compra) else ""
+    sem_licitacao = estudo_dispensado.sem_licitacao(compra)
+    return [p for p in (*sem_estudo.split("\n\n"), f"{sem_licitacao}{DO_TERMO}" if sem_licitacao else "") if p]
+
+
+def com_a_forma_de_agora(compra: Mapping[str, Any], da_pessoa: str) -> str | None:
+    """O motivo que a pessoa corrigiu, com o que ele diz da forma da compra trocado pelo de agora. O resto fica como ela escreveu. None quando a forma é a do termo aprovado antes, e nada muda."""
+    aprovados = [str(a.get("justificativa") or "") for a in compra["andamentos"] if a["etapa"] == "termo-de-referencia" and a["acao"] == "aprovou"]
+    if len(aprovados) < 2 or aprovados[-1] == aprovados[-2]:
+        return None
+    agora = _da_forma(compra)
+    velhos = {p + fim for a in compra["andamentos"] if a["etapa"] in ("estudo-tecnico", "termo-de-referencia") for p in str(a.get("justificativa") or "").split("\n\n") if p for fim in ("", DO_ESTUDO, DO_TERMO)}
+    ficam = [p for p in re.split(r"\n\s*\n", da_pessoa.strip()) if p in agora or p not in velhos]
+    return "\n\n".join([*ficam, *(p for p in agora if p not in ficam)])
+
+
 def _por_que_comprar(compra: Mapping[str, Any], estudo: Sequence[Mapping[str, Any]]) -> str:
     """Sem estudo novo, o motivo é o que a secretaria confirmou no pedido, e a justificativa aprovada na etapa do estudo vai junto. Sem licitação, vai o motivo aprovado com o termo de referência."""
-    sem_estudo, sem_licitacao = estudo_dispensado.sem_estudo_novo(compra), estudo_dispensado.sem_licitacao(compra)
-    if not sem_estudo:
+    if not estudo_dispensado.sem_estudo_novo(compra):
         dito = _o_motivo(estudo)
     else:
         motivo = (compra.get("pedido") or {}).get("motivo") or {}
         dito = (str(motivo.get("motivo") or "").strip() + ("" if motivo.get("confirmado") else " [FALTA: confirmar o motivo da compra]")).strip()
-        dito += f"\n\n{estudo_dispensado.justificativa(compra)} A justificativa foi aprovada antes do termo de referência."
-    if sem_licitacao and not (sem_estudo and not estudo_dispensado.chave(compra)):          # a justificativa da compra direta já diz por que não há licitação
-        dito += f"\n\n{sem_licitacao} Este motivo foi aprovado junto com o termo de referência."
-    return dito
+    return "\n\n".join([dito, *_da_forma(compra)])
 
 
 def _a_dotacao(compra: Mapping[str, Any], termo: Sequence[Mapping[str, Any]], estudo: Sequence[Mapping[str, Any]]) -> str:

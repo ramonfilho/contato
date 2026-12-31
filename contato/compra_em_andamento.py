@@ -57,6 +57,10 @@ CABE = {("conferir", "enviou", "secretaria"), ("corrigir", "enviou", "secretaria
 CABE_NO_EDITAL = {("conferir", "enviou", "compras"), ("corrigir", "enviou", "compras")}
 
 
+# de que forma é cada versão do edital e da minuta: vazio nas da licitação, e o nome de quem as montou nas da compra sem disputa (forma_da_compra.montado)
+PARA_QUE_FORMA = f"CASE WHEN starts_with(redator, '{forma_da_compra.MONTADO}') THEN redator ELSE '' END"
+
+
 class CompraInvalida(ValueError):
     """Pedido que a regra da compra recusa: fora do alcance, sem o motivo, ou de quem não faz aquela parte."""
 
@@ -98,9 +102,13 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
             continue
         nome = {forma_da_compra.ESCOLHIDA: "escolha", forma_da_compra.MOTIVO: "motivo", forma_da_compra.DO_SISTEMA: "do_sistema"}[l["campo"]]
         compras[l["processo_id"]]["forma"][nome] = {k: l[k] for k in ("id", "valor", "usuario_id", "gravado_em")} if nome == "escolha" else l["valor"]
-    documentos = {l["id"]: {**l, "partes": 0, "prontas": 0, "faltas": 0, "faltas_da_capa": 0, "corrigidas": 0} for l in v.execute(
-        "SELECT DISTINCT ON (processo_id, tipo) id, processo_id, tipo, versao, redator, usuario_id, comecou_em, terminou_em, chamado_em, voltas_sem_parte FROM documento_do_processo "
-        "WHERE processo_id = ANY(%s) ORDER BY processo_id, tipo, versao DESC", todas).fetchall()}
+    # a compra que muda de forma e volta encontra o edital, ou o que foi colado, como estava: vale a última versão escrita para a forma de agora, e só sem nenhuma a última de todas
+    documentos = {}
+    versoes = v.execute(f"SELECT DISTINCT ON (processo_id, tipo, {PARA_QUE_FORMA}) id, processo_id, tipo, versao, redator, usuario_id, comecou_em, terminou_em, chamado_em, voltas_sem_parte FROM documento_do_processo "
+                        f"WHERE processo_id = ANY(%s) ORDER BY processo_id, tipo, {PARA_QUE_FORMA}, versao DESC", todas).fetchall()
+    serve = lambda l: l["tipo"] not in etapas_da_compra.DOCUMENTOS["edital"] or forma_da_compra.escrito_para(l["redator"], forma_da_compra.gravada(compras[l["processo_id"]]))  # noqa: E731
+    for l in {(l["processo_id"], l["tipo"]): l for l in sorted(versoes, key=lambda l: (serve(l), l["versao"]))}.values():
+        documentos[l["id"]] = {**l, "partes": 0, "prontas": 0, "faltas": 0, "faltas_da_capa": 0, "corrigidas": 0}
     # a lista só precisa das partes do documento da etapa de agora: contar as de todos os documentos levava meio segundo com mil compras
     etapa_de = {i: etapas_da_compra.etapa_na_tela(c["processo"]["etapa"], c["modelo"] is not None) for i, c in compras.items()}
     a_contar = [i for i, d in documentos.items() if ids is not None or etapas_da_compra.ETAPA_DO_DOCUMENTO[d["tipo"]] == etapa_de[d["processo_id"]]]
@@ -114,8 +122,7 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
     for d in documentos.values():
         d["estado"] = "escrevendo" if d["terminou_em"] is None or d["prontas"] < d["partes"] else "pronto"
         compra = compras[d["processo_id"]]
-        # o que foi montado para a compra sem disputa não serve à licitação: ele fica guardado, e o edital de verdade se escreve por cima, em outra versão
-        if (d["redator"] or "").startswith(forma_da_compra.MONTADO) and not forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)):
+        if not serve(d):          # ele fica guardado, e o desta forma se escreve em outra versão
             d["estado"] = "nao"
         compra["documentos"][d["tipo"]] = d
     return compras
@@ -517,6 +524,11 @@ def _fechou_o_valor(a: db.Conexao, usuario_id: int, processo_id: int, cadastro: 
     return "avanco", etapas_da_compra.PROXIMA["pesquisa-de-precos"], None
 
 
+def proxima_versao(a: db.Conexao, processo_id: int, tipo: str) -> int:
+    """O número da versão nova. A versão que vale pode não ser a de número maior, porque cada forma da compra tem as dela."""
+    return a.execute("SELECT COALESCE(max(versao), 0) + 1 AS n FROM documento_do_processo WHERE processo_id = %s AND tipo = %s", (processo_id, tipo)).fetchone()["n"]
+
+
 def _fim_sem_disputa(a: db.Conexao, usuario_id: int, processo_id: int, cadastro: dict[str, Any]) -> None:
     """A compra sem disputa chegou ao fim: os dois documentos dela já nascem abertos, dizendo o que se cola em cada um. O sistema ainda não os escreve, e um edital de pregão seria o papel errado."""
     compra = ler_para_gravar(a, processo_id, cadastro)
@@ -528,9 +540,9 @@ def _fim_sem_disputa(a: db.Conexao, usuario_id: int, processo_id: int, cadastro:
         if antes and antes["redator"] == nome:          # a volta por outro motivo encontra o que a pessoa já colou
             continue
         novo = a.execute("INSERT INTO documento_do_processo (processo_id, tipo, versao, usuario_id, redator, comecou_em, chamado_em) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
-                         (processo_id, tipo, (antes["versao"] if antes else 0) + 1, usuario_id, nome, agora, agora)).fetchone()["id"]
+                         (processo_id, tipo, proxima_versao(a, processo_id, tipo), usuario_id, nome, agora, agora)).fetchone()["id"]
         troca_do_dado.inserir_parte(a, processo_id, novo, usuario_id, "sistema", {
-            "ordem": 1, "chave": "fora_do_pregao", "titulo": "O que falta nesta compra", "estado": "pronta", "texto": forma_da_compra.do_fim(forma, tipo == "minuta_do_contrato"), "quadros": [], "avisos": [], "exigencias": []})
+            "ordem": 1, "chave": "fora_do_pregao", "titulo": etapas_da_compra.nome_do_documento(compra, tipo), "estado": "pronta", "texto": forma_da_compra.do_fim(forma, tipo == "minuta_do_contrato"), "quadros": [], "avisos": [], "exigencias": []})
         a.execute("UPDATE documento_do_processo SET terminou_em = %s WHERE id = %s", (agora, novo))
 
 
@@ -627,7 +639,7 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
             if proxima == "requisicao":
                 from contato import requisicao_no_banco  # ela lê a compra por este arquivo
                 # o termo que voltou do edital e foi aprovado de novo já tem requisição: ela é montada de novo com o termo de agora, menos a parte que alguém corrigiu
-                requisicao_no_banco.montar_em(a, usuario_id, processo_id, cadastro, compra["documentos"].get("requisicao", {}).get("id"))
+                requisicao_no_banco.montar_em(a, usuario_id, processo_id, cadastro, compra["documentos"].get("requisicao", {}).get("id"), termo_novo=True)
         if ultima_autorizacao:
             _refazer_a_data_do_edital(a, usuario_id, processo_id, compra["documentos"].get("edital"))
         depois = etapas_da_compra.situar(ler_para_gravar(a, processo_id, cadastro))

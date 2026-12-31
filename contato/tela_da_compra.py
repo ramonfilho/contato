@@ -245,7 +245,7 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
     if m := compra["modelo"]:
         saida.append({"em": m["escolhida_em"], "oque": f'Modelo escolhido: {m["objeto"]}' if m["origem"] != "sem_modelo" else "A compra segue sem modelo", "quem": "Sistema" if m.get("pelo_sistema") else quem_fez(compra, m["usuario_id"], True)})
     for tipo, d in compra["documentos"].items():
-        nome = etapas.NOMES_DOS_DOCUMENTOS[tipo][0]
+        nome = etapas.nome_do_documento(compra, tipo) if d["estado"] != "nao" else etapas.NOMES_DOS_DOCUMENTOS[tipo][0]          # o que foi escrito para outra forma
         pela_secretaria = etapas.quem_escreve(tipo) == etapas.SECRETARIA
         versao = f' (versão {d["versao"]})' if d["versao"] > 1 else ""
         if tipo == "requisicao" and d["terminou_em"]:            # montada por regra, na hora em que o termo de referência foi aprovado
@@ -404,7 +404,7 @@ def _proximo_passo(base: str, cascata: dict, compra: dict, s: dict, minha: bool)
     etapa, momento, numero = s["etapa"], s["momento"], compra["processo"]["id"]
     setor = nome_da_vez(compra, s)
     if momento == "pronto":
-        return _caixa("O edital está pronto para publicar.", "O parecer e a autorização já saíram, e os números estão no edital. O setor de compras o põe na plataforma da disputa e no SEI.",
+        return _caixa(s["falta"], "O parecer e a autorização já saíram, e os números estão gravados. O setor de compras põe os documentos no SEI." if formas.sem_disputa(formas.gravada(compra)) else "O parecer e a autorização já saíram, e os números estão no edital. O setor de compras o põe na plataforma da disputa e no SEI.",
                       botao("Abrir o Pronto para publicar", endereco(base, PUBLICAR, numero, de="compra"), True))
     if not minha:
         frases = {"escolhendo": "O sistema escolhe a compra que serve de modelo quando ela abrir esta página.", "escrever": f'O próximo passo dela é mandar escrever {etapas.O_QUE_SE_ESCREVE.get(etapa, "")}.',
@@ -569,7 +569,7 @@ def _documentos(base: str, compra: dict, s: dict) -> str:
                        else f'Escrito {quando(d["terminou_em"])}.')
             if d["corrigidas"]:
                 detalhe += f' {d["corrigidas"]} {"parte corrigida" if d["corrigidas"] == 1 else "partes corrigidas"} à mão.'
-        linhas += linha(etapas.NOMES_DOS_DOCUMENTOS[tipo][0], etiqueta_do_estado(estado), detalhe, pagina_do_documento(base, compra, tipo, de) if d and "nao" not in (d["estado"], estado) or estado in ("de_antes", "sem_estudo") or tipo == "estudo_tecnico" and dispensado.no_lugar_do_estudo(compra) else None)
+        linhas += linha(etapas.nome_do_documento(compra, tipo), etiqueta_do_estado(estado), detalhe, pagina_do_documento(base, compra, tipo, de) if d and "nao" not in (d["estado"], estado) or estado in ("de_antes", "sem_estudo") or tipo == "estudo_tecnico" and dispensado.no_lugar_do_estudo(compra) else None)
         if tipo == "estudo_tecnico":            # na ordem das etapas
             aberta = s["numero"] >= etapas.ORDEM["pesquisa-de-precos"] + 1
             precos = compra["precos"] if aberta else None
