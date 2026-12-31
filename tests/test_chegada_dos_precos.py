@@ -101,6 +101,7 @@ def test_a_falha_vira_o_codigo_1_que_manda_o_e_mail_das_outras_cargas(nuvem, mon
     s3, _, pedir, _, _ = nuvem
     monkeypatch.setattr(job, "cliente_s3", lambda: s3)
     monkeypatch.setattr(envio, "pela_funcao", lambda funcao, perfil=None: pedir)
+    monkeypatch.setattr(job.chegada_das_compras_por_item, "rodada", lambda *_: [])      # as compras por item têm o teste delas (tests/test_consertos_do_qa.py)
     argumentos = ["--instancia", "venda", "--banco", banco_url, "--balde", s3.balde, "--funcao", "carga-mapa-compras-banco"]
     pedir.recusa = True
     assert job.main(argumentos) == 1

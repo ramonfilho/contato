@@ -100,7 +100,7 @@ def estado_do_documento(compra: dict[str, Any], tipo: str) -> str:
     if tipo == "estudo_tecnico" and estudo_dispensado.dispensavel(compra):
         return "dispensavel"
     if tipo == "estudo_tecnico" and estudo_dispensado.no_lugar_do_estudo(compra):
-        return {estudo_dispensado.APROVAR: "enviado", estudo_dispensado.JUSTIFICAR: "nao", estudo_dispensado.DEVOLVIDA: "devolvido"}.get(estudo_dispensado.caminho(compra), "de_antes" if estudo_dispensado.chave(compra) else "sem_estudo")
+        return {estudo_dispensado.APROVAR: "enviado", estudo_dispensado.JUSTIFICAR: "nao", estudo_dispensado.DEVOLVIDA: "devolvido", estudo_dispensado.SEGUIR: "nao"}.get(estudo_dispensado.caminho(compra), "de_antes" if estudo_dispensado.chave(compra) else "sem_estudo")
     if documento is not None and documento["estado"] == "nao":
         return "nao"
     atual = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
@@ -229,6 +229,8 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
     if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.APROVAR:
         return ponto("justificativa", APROVADOR if quem_aprova(compra, etapa) else COMPRAS,
                      "Falta dizer se o estudo de uma compra anterior serve." if estudo_dispensado.chave(compra) else "Falta aprovar a justificativa de seguir sem estudo técnico.", "Ler e responder")
+    if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.SEGUIR:
+        return ponto("completar", SECRETARIA, "Falta confirmar o motivo do pedido.", "Completar o pedido")
     if etapa == estudo_dispensado.ETAPA and onde != estudo_dispensado.ESCREVER:
         voltou = ultimo["motivo"] if onde == estudo_dispensado.DEVOLVIDA and ultimo else None
         return ponto("justificar", SECRETARIA, "Quem aprova pediu mudança no estudo técnico." if voltou else "Falta dizer por que esta compra não precisa de estudo técnico.", "Responder", voltou)

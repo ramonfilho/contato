@@ -270,8 +270,11 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
                 nome = "a justificativa de seguir sem um estudo novo"
             oque = {"enviou": f"Enviou {nome} {destino}", "aprovou": f"Aprovou {nome}", "devolveu": f"Devolveu {nome}"}[a["acao"]]
         saida.append({"em": a["feito_em"], "oque": oque, "quem": quem_registrou(compra, a), "motivo": a["motivo"] or ""})
+    # o que não tem nome aqui é do sistema, como a última parte aprovada do edital (publicacao_da_compra.APROVADA), e não aparece
     rotulos = {"responsavel": "Responsável", "prazo": "Prazo", "processo_no_sei": "Número do processo no SEI", "numero_do_edital": "Número do edital", "numero_do_processo": "Número do processo",
                "numero_do_pregao": "Número do pregão", "pregoeiro": "Pregoeiro", "dia_da_disputa": "Dia da disputa"}
+    if compra.get("de_obra"):
+        rotulos |= {"numero_do_pregao": "Número da concorrência ou do pregão", "pregoeiro": "Agente de contratação ou pregoeiro"}
     for c in compra["campos_gravados"]:
         if c["campo"] == dispensado.CAMPO:
             saida.append({"em": c["gravado_em"], "oque": "O sistema achou um estudo técnico de uma compra anterior" if c["valor"] else "O estudo da compra anterior saiu desta compra", "quem": "Sistema"})
@@ -286,10 +289,12 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
             saida.append({"em": c["gravado_em"], "oque": f'Forma da compra: {formas.FORMAS[c["valor"]][0].lower()}{"" if da_pessoa else ", pelo valor"}', "quem": quem_fez(compra, c["usuario_id"], True) if da_pessoa else "Sistema",
                           "motivo": (compra["forma"].get("motivo") or "") if da_pessoa else ""})
             continue
+        if c["campo"] not in rotulos:
+            continue
         dia = avisos.dia(c["valor"]) if c["campo"] in ("prazo", "dia_da_disputa") else None
         valor = visual.data_br(dia) if dia else c["valor"] or "apagado"
         onde = f' da etapa {etapas.NOMES[c["etapa"]]}' if c["campo"] in ("responsavel", "prazo") else ""
-        saida.append({"em": c["gravado_em"], "oque": f'{rotulos.get(c["campo"], c["campo"])}{onde}: {valor}', "quem": quem_fez(compra, c["usuario_id"])})
+        saida.append({"em": c["gravado_em"], "oque": f'{rotulos[c["campo"]]}{onde}: {valor}', "quem": quem_fez(compra, c["usuario_id"])})
     # na mesma hora, o que veio depois no caminho fica em cima
     return [x for _, x in sorted(enumerate(saida), key=lambda par: (par[1]["em"] or "", par[0]), reverse=True)]
 
@@ -410,6 +415,8 @@ def _proximo_passo(base: str, cascata: dict, compra: dict, s: dict, minha: bool)
         return _caixa(f"A compra está com {setor}.", frases.get(momento, s["falta"]), abre)
     if momento == "escolher":
         return _escolher_o_modelo(base, cascata, compra, s)
+    if momento == "completar":
+        return _caixa(s["falta"], "Na emergência a compra não tem estudo técnico. Com o motivo confirmado, ela segue direto para os preços.", botao(s["botao"], endereco(base, "/completar", numero), True))
     if momento == "justificar":
         return _justificar(base, cascata, compra, s)
     if etapa == "pesquisa-de-precos":
@@ -667,6 +674,10 @@ def linha_que_falta(base: str, cascata: dict, compra: dict, s: dict) -> str:
             '<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="plano">Confirmar a linha</button></div></form></section>')
 
 
+DADOS_FECHADOS = ("Estes dados fecharam quando a compra chegou à pesquisa de preços, porque os documentos já saíram com eles. Se algum estiver errado, corrija a parte que o traz nos próximos documentos, "
+                  "enquanto cada um estiver com você.")
+
+
 def _o_que_completa(base: str, cascata: dict, compra: dict, s: dict) -> str:
     """A entrega, os tamanhos, a linha do plano e a dotação, como saem nos documentos, e o caminho para confirmar ou mudar enquanto a compra não chegou aos preços."""
     pedido = compra.get("pedido") or {"variacoes": []}
@@ -676,9 +687,9 @@ def _o_que_completa(base: str, cascata: dict, compra: dict, s: dict) -> str:
     falta = len(ditos) < 3 or any(not um["confirmado"] for _, um in ditos)
     linhas = "".join(f'<dt>{nome}{"" if um["confirmado"] else etiqueta("aviso", "clock", "Falta confirmar")}</dt><dd>{_e(um["texto"])}</dd>' for nome, um in ditos)
     leva = (f'<p><a class="br-button {"primary" if falta else "secondary"}" href="{endereco(base, "/completar", compra["processo"]["id"])}">{"Completar o pedido" if falta else "Mudar estes dados"}</a></p>'
-            if s["numero"] <= etapas.ORDEM["pesquisa-de-precos"] else "")
+            if s["numero"] <= etapas.ORDEM["pesquisa-de-precos"] else f'<p class="quieto">{DADOS_FECHADOS}</p>')
     vazio = '<p class="quieto">O sistema sugere a entrega, os tamanhos, a linha do plano e a dotação, e você confirma.</p>' if not ditos else ""
-    return f'<section class="bloco" id="completa" aria-labelledby="h-completa"><h2 id="h-completa">O que completa o pedido</h2>{vazio}<dl class="o-que-completa">{linhas}</dl>{leva}{"" if falta or not leva else _perguntas_que_chegaram_depois(base, cascata, compra)}</section>'
+    return f'<section class="bloco" id="completa" aria-labelledby="h-completa"><h2 id="h-completa">O que completa o pedido</h2>{vazio}<dl class="o-que-completa">{linhas}</dl>{leva}{"" if falta or s["numero"] > etapas.ORDEM["pesquisa-de-precos"] else _perguntas_que_chegaram_depois(base, cascata, compra)}</section>'
 
 
 def _forma_da_compra(base: str, cascata: dict, compra: dict, aberto: bool, digitado: dict[str, str]) -> str:

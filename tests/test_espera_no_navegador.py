@@ -17,7 +17,7 @@ import pytest
 
 from contato import compras_para_escolher as escolher
 from contato import fornecedores_na_tela as fornecedores
-from contato import modelo_sozinho
+from contato import modelo_em_tres
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from tests.test_compras_para_escolher import TR, _de_fora, _mostradas, compras, con, processo, site, usuarios  # noqa: F401 - as fixtures da página
@@ -29,7 +29,7 @@ VARIAVEL_DO_NAVEGADOR = "CONTATO_TESTE_NAVEGADOR"      # chromium, webkit ou fir
 
 
 def pedido_cortado(erro) -> bool:
-    """O motor do Safari escreve como erro o pedido que a página da compra faz sozinha (o modelo e o que mudou) e que a pessoa corta ao sair dela. Nada se perde: a página seguinte pergunta de novo."""
+    """O motor do Safari escreve como erro o pedido que a página da compra faz sozinha (as três de modelo e o que mudou) e que a pessoa corta ao sair dela. Nada se perde: a página seguinte pergunta de novo."""
     return "/compra?processo=" in str(erro) and "due to access control checks" in str(erro)
 # Marca cada pergunta que a página faz ao servidor com um número, e guarda as que ela ainda não leu. O teste olha essa lista antes de adiantar o relógio.
 PERGUNTAS_ABERTAS = """(() => {
@@ -457,11 +457,11 @@ def test_o_aviso_da_selecionada_some_quando_ela_deixa_de_ser_a_marcada(pagina, p
     assert pagina.pg.locator(".lista-antiga").is_visible() and not aviso.is_visible()
 
 
-# ---------- o clique na etapa Modelo, na página da compra: a busca começa nele, num pedido só (24/12/2026). A escolha que o sistema faz sozinho fica parada, para a página pedir a lista
+# ---------- o clique na etapa Modelo, na página da compra: a busca começa nele, num pedido só (24/12/2026). As três da página da compra ficam por vir, para a página pedir a lista inteira
 
 @pytest.fixture
 def nos_processos(pagina, processo, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(modelo_sozinho, "escolher", lambda *_: False)
+    monkeypatch.setattr(modelo_em_tres, "pedaco", lambda *_, **__: None)
     pagina.pg.goto(f"{RAIZ}{BASE}/compra?processo={processo}")
     pagina.link, pagina.endereco = pagina.pg.locator(".etapas a", has_text="Modelo"), f"/compras-parecidas?processo={processo}&de=compra"
     pagina.da_compra = f"/compra?processo={processo}"
@@ -538,16 +538,17 @@ def test_a_tabela_dos_processos_volta_quando_a_espera_nao_serve_mais(nos_process
         nos_processos.pg.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))")
     else:
         nos_processos.passar(30)
-    assert nos_processos.link.is_visible() and nos_processos.pg.inner_text("#responder h2") == "O sistema está escolhendo a compra que serve de modelo."
+    assert nos_processos.link.is_visible() and nos_processos.pg.inner_text("#responder h2") == "Falta escolher a compra que serve de modelo."
     nos_processos.no_clique = "responde"
     nos_processos.link.click()                   # e o clique seguinte funciona como o primeiro
     playwright.expect(nos_processos.pg.locator("#lista li.compra")).to_have_count(3)
 
 
 def test_quem_volta_a_mexer_na_pagina_abre_o_caminho_antes_do_clique(nos_processos):
-    """Um pedido leve no primeiro movimento depois de 20 s, e não um por movimento."""
+    """Um pedido leve no primeiro movimento depois de 20 s, e não um por movimento. No ar o site troca o endereço do logotipo por /inicio, e o pedido ia para /iniciono-ar (31/12/2026)."""
     leves, pg = [], nos_processos.pg
-    pg.on("request", lambda r: leves.append(r.url) if r.url.endswith("/no-ar") else None)
+    pg.evaluate("document.querySelector('a.logo').href += 'inicio'")
+    pg.on("request", lambda r: leves.append(r.url) if r.url.endswith("no-ar") else None)
     pg.mouse.move(300, 300)
     assert leves == []                           # a página acabou de abrir, e o caminho está aberto
     for vez in (1, 2):

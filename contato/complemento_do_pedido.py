@@ -26,6 +26,8 @@ from contato import acesso_do_piloto, avisos_da_compra, db, etapas_da_compra, me
 from contato.passado_das_compras import chave_da_via, mapa_dos_acentos
 from contato.porta_do_cpf import texto_sem_cpf
 from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
+from contato.tipos_do_catalogo import nome_igual as _nome_igual
+from contato.tipos_do_catalogo import tipos as _tipos_do_catalogo
 
 QUANTAS_OPCOES = 3
 QUE_CITAM_O_PLANO = Path(__file__).parent / "dados" / "compras_que_citam_o_plano.json"
@@ -148,10 +150,6 @@ def sugerir_variacao(item: dict[str, Any]) -> tuple[dict[str, Any], list[Any], s
         return None
     achado = tamanhos_de_compras.sugerir(f"{item['texto']} {item['descricao'] or ''}")
     return achado and ({"nome": achado[0], "partes": dividir(item["quantidade"], achado[1]) if achado[1] else []}, [], achado[2])
-
-
-def _nome_igual(texto: str | None) -> str:
-    return re.sub(r"[^a-z0-9]", "", mapa_dos_acentos(texto or "").lower())
 
 
 def _linha(l: dict[str, Any]) -> dict[str, Any]:
@@ -445,13 +443,11 @@ def linhas_do_plano(con: db.Conexao, ano: int) -> list[dict[str, Any]]:
 
 
 def tipos_dos_assuntos(con: db.Conexao) -> dict[str, str]:
-    """{assunto do plano: "material" ou "servico"}, pelo nome da classe ou do grupo no Catálogo Federal, que é o do plano. O nome que está nos dois lados fica de fora, e vai nas duas listas."""
-    tipos: dict[str, set[str]] = defaultdict(set)
-    for l in con.execute("SELECT DISTINCT tipo, classe_nome, grupo_nome FROM item_do_catalogo_federal").fetchall():
-        for nome in (l["classe_nome"], l["grupo_nome"]):
-            tipos[_nome_igual(nome)].add(l["tipo"])
+    """{assunto do plano: "material" ou "servico"}, pelo nome da classe ou do grupo no Catálogo Federal, que é o do plano. O nome que está nos dois lados fica de fora, e vai nas duas listas.
+    Os nomes do catálogo vêm de um arquivo do pacote: lê-los na tabela custava 240 MB de disco por página."""
+    tipos = _tipos_do_catalogo()
     do_plano = [l["classe"] for l in con.execute("SELECT DISTINCT COALESCE(classe_nome, descricao) AS classe FROM item_do_plano_anual WHERE retirado_em IS NULL").fetchall()]
-    return {a: next(iter(tipos[_nome_igual(a)])) for a in do_plano if a and len(tipos.get(_nome_igual(a), ())) == 1}
+    return {a: tipo for a in do_plano if a and (tipo := tipos.get(_nome_igual(a))) in ("material", "servico")}
 
 
 def compras_antigas(con: db.Conexao, prefeitura: str, secretaria: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -579,13 +575,30 @@ def objeto_do_banco(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:
     return next((g["valor"] for g in _gravadas(v, processo_id) if g["assunto"] == "objeto"), None)
 
 
+def _dotacao_vazia(p: dict[str, Any]) -> bool:
+    return any(g["assunto"] == "dotacao" and not g["confirmado"] and not g["valor"].get("codigo") and not g["valor"].get("registro_de_precos") for g in p["gravadas"])
+
+
+def _sugestoes_que_faltaram(p: dict[str, Any], antigas: list[dict[str, Any]], todas: Any, dotacoes: list[dict[str, Any]], de_onde: str) -> list[tuple[str, dict[str, Any], list[Any], str]]:
+    """O pedido aberto antes de a lei do orçamento e as compras antigas entrarem no banco guardou a dotação e o endereço vazios. Enquanto ninguém confirma, ele recebe a sugestão que faltou."""
+    abertas = {g["assunto"]: g["valor"] for g in p["gravadas"] if not g["confirmado"]}
+    novas = []
+    if _dotacao_vazia(p) and dotacoes:
+        novas.append(("dotacao", dotacoes[0], dotacoes[1:], de_onde))
+    if "entrega" in abertas and not abertas["entrega"].get("endereco"):
+        entrega, outros, de_quem = sugerir_entrega(antigas, todas, bool(_e_servico(p["itens"])))
+        if entrega.get("endereco"):
+            novas.append(("entrega", {**entrega, **_e_servico(p["itens"])}, outros, de_quem))
+    return novas
+
+
 def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
     """O complemento do pedido. Na primeira vez calcula e grava as sugestões, sem esperar o modelo, e "perguntas" traz o que a tela ainda tem de perguntar a ele."""
     p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
     ano = ano_da_compra(hoje)
     ditos, texto = {g["assunto"] for g in p["gravadas"]}, texto_do_pedido(p["itens"])
     perguntas: dict[str, dict[str, str]] = {}
-    if not {"motivo", "entrega", "plano", "dotacao"} <= ditos or any(not g["pelo_modelo"] and not g["confirmado"] for g in p["gravadas"] if g["assunto"] in ("motivo", "plano", "dotacao")):
+    if not {"motivo", "entrega", "plano", "dotacao"} <= ditos or any(not g["pelo_modelo"] and not g["confirmado"] for g in p["gravadas"] if g["assunto"] in ("motivo", "plano", "dotacao")) or _dotacao_vazia(p):
         antigas, todas = compras_antigas(con, p["prefeitura"], p["secretaria"])
         antigas, plano = com_peso(texto, antigas, hoje), linhas_do_plano(con, ano)
         ano_da_lei = _do_ano(con, "dotacao_do_orcamento", ano)
@@ -594,6 +607,12 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
         dotacoes, de_onde = sugerir_dotacao(texto, antigas, lei, OPCOES_DA_DOTACAO, tipo_do_pedido(p["itens"]), p["secretaria"])
         perguntas = {"plano": pergunta_do_plano(p["itens"], plano, p["nome"], p["secretaria"], compras_que_citam(con), tipos_dos_assuntos(con)), "dotacao": pergunta_da_dotacao(texto_para_o_modelo(p["itens"]), dotacoes, antigas, p["nome"]),
                      "motivo": pergunta_do_motivo(p["itens"], antigas, p["nome"])}
+        aviso = f" A lei de {ano} ainda não está no sistema, e o código é o de {ano_da_lei}." if ano_da_lei and ano_da_lei != ano else ""
+        if vazias := _sugestoes_que_faltaram(p, antigas, todas, dotacoes, (de_onde or "") + aviso):
+            with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+                for nova in vazias:
+                    _gravar(a, usuario_id, processo_id, nova[0], None, *nova[1:])
+                p["gravadas"] = _gravadas(a, processo_id)
         if not ditos - {"objeto"}:                      # a pesquisa das medidas pode terminar antes de a página abrir
             with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
                 entrega, outros, de_quem = sugerir_entrega(antigas, todas, bool(_e_servico(p["itens"])))
@@ -604,7 +623,6 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
                 do_plano = sugerir_plano(p["itens"], plano, p["secretaria"], ano)
                 _gravar(a, usuario_id, processo_id, "plano", None, *do_plano)
                 _gravar(a, usuario_id, processo_id, "motivo", None, *sugerir_motivo(p["itens"], do_plano[0], hoje))
-                aviso = f" A lei de {ano} ainda não está no sistema, e o código é o de {ano_da_lei}." if ano_da_lei and ano_da_lei != ano else ""
                 _gravar(a, usuario_id, processo_id, "dotacao", None, dotacoes[0] if dotacoes else {"codigo": ""}, dotacoes[1:],
                         (de_onde or "Não há compra antiga nem lei do orçamento para esta secretaria. Escreva o código.") + aviso)
                 p["gravadas"] = _gravadas(a, processo_id)
@@ -825,7 +843,7 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
 
 
 def preparar(con: db.Conexao, *, limite: int) -> dict[str, Any]:
-    """Põe no banco o orçamento e lê o que falta das compras antigas. Chama-se depois de publicar, e de novo enquanto "faltam" for maior que zero."""
+    """Põe no banco o orçamento e lê o que falta das compras antigas. Toda publicação chama, enquanto "faltam" for maior que zero (scripts/aws/carrega_o_orcamento.py)."""
     from contato import passado_das_compras
     return {**orcamento_da_prefeitura.carregar(con), **passado_das_compras.atualizar(con, limite)}
 

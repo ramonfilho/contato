@@ -303,5 +303,5 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .passos-de-fora li,.da-compra-inteira li{margin:6px 0;overflow-wrap:anywhere}
 .passos-de-fora .norma,.da-compra-inteira .norma{color:var(--bring-muted);font-size:14.5px}
 /* as três compras que podem servir de modelo, no Complete o pedido e na página da compra. O lugar já nasce com a altura de quase todas, para o que vem abaixo não andar */
-.as-tres{min-height:330px;align-content:start}.as-tres label small{display:block;font-size:14px;color:var(--bring-muted)}
+.filtros.completar .as-tres{grid-column:1/-1;min-height:300px;align-content:start}.as-tres label small{display:block;font-size:14px;color:var(--bring-muted)}
 .aprovar .filtros.completar{border:0;padding:0;margin:0;box-shadow:none;background:none}

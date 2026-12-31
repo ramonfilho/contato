@@ -357,10 +357,10 @@ def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, l
     s, etapa = etapas.situar(compra), etapas.ETAPA_DO_DOCUMENTO[tipo]
     oque = etapas.O_QUE_SE_ESCREVE[etapa]
     if tipo == "estudo_tecnico" and s["momento"] != "justificar" and estudo_dispensado.no_lugar_do_estudo(compra):
-        pendente = s["momento"] == "justificativa"
+        pendente = not estudo_dispensado.sem_estudo_novo(compra)
         aponta = pendente and bool(estudo_dispensado.chave(compra))
         titulo = "O que quem aprova confirma" if aponta else "A justificativa de seguir sem estudo técnico" if pendente else estudo_dispensado.titulo(compra)
-        responde = tc.responder_a_justificativa(base, cascata, compra, rota=tc.DOCUMENTO, devolvendo=devolvendo, de=de, so_os_botoes=True, tipo=tipo) if pendente and etapas.e_a_vez_de(cascata["usuario"], compra, s) else ""
+        responde = tc.responder_a_justificativa(base, cascata, compra, rota=tc.DOCUMENTO, devolvendo=devolvendo, de=de, so_os_botoes=True, tipo=tipo) if s["momento"] == "justificativa" and etapas.e_a_vez_de(cascata["usuario"], compra, s) else ""
         return ((o_estudo_apontado(compra) if aponta else "") + tc.recado("info", titulo, _linha_do_texto(estudo_dispensado.justificativa(compra)).replace("\n\n", "<br><br>"), "" if aponta else _estudo_de_antes(compra)) + responde
                 + f'<div class="acoes">{"" if pendente else tc.botao_de_baixar(base, compra, tipo)}{tc.botao_de_voltar(base, compra, de)}</div>')
     if s["etapa"] == etapa and etapas.quem_escreve(tipo) in etapas.faz_a_parte_de(cascata["usuario"], compra):
@@ -379,6 +379,16 @@ def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, l
     return f'<section class="vazio">{icone("clock", "ic grande")}<h2>Este documento ainda não começou.</h2><p>{espera}</p>{tc.botao_de_voltar(base, compra, de)}</section>'
 
 
+def _quanto_custa(compra: dict, linha: dict[str, Any]) -> str:
+    """O valor da pesquisa de preços, depois que o setor de compras a fechou. Antes disso ele ainda pode mudar, e o papel só diz de onde ele vai sair."""
+    total = (compra.get("precos") or {}).get("total")
+    fechada = total is not None and etapas.situar(compra)["numero"] > etapas.ORDEM["pesquisa-de-precos"] + 1
+    da_compra = f"O valor estimado da compra é {visual.reais(Decimal(str(total)))}, pela pesquisa de preços que o setor de compras fechou." if fechada else "O valor da compra sai da pesquisa de preços."
+    do_plano = (f"O plano anual de {linha['ano']} prevê {visual.reais(Decimal(str(linha['valor'])))} para a linha {linha['numero']}, em que esta compra está. "
+                if linha.get("valor") and linha["confirmado"] else "")
+    return do_plano + da_compra
+
+
 def _do_pedido(compra: dict) -> list[dict[str, Any]]:
     """O documento de formalização da demanda, o primeiro papel do processo (Decisão 252). Traz o que pede o artigo 7 do Decreto Municipal 1.316/2024, e sai do que já está gravado.
     Ninguém escreve nem envia: ele fica pronto quando o pedido é aberto, e o que falta confirmar aparece marcado."""
@@ -386,8 +396,6 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
     pedido = {**cp.no_formato([], []), **(compra.get("pedido") or {})}
     motivo, linha = pedido["motivo"], pedido["linha_do_plano"] or {}
     falta = "" if motivo and motivo["confirmado"] else f" [FALTA: {cp.CONFIRMAR['motivo']}]"
-    valor = (f"O plano anual de {linha['ano']} prevê {visual.reais(Decimal(str(linha['valor'])))} para a linha {linha['numero']}, em que esta compra está. O valor da compra sai da pesquisa de preços."
-             if linha.get("valor") and linha["confirmado"] else "O valor da compra sai da pesquisa de preços.")
     resto = [t["texto"] for t in cp.para_o_documento({**pedido, "motivo": None})]
     p, m = compra["processo"], compra["modelo"]
     linhas = [[i["texto"], tc.quantidade_falada(i["quantidade"]), i["unidade"] or "", f'{i["codigo"]}: {i["descricao"]}' if i["codigo"] else "Sem item no Catálogo Federal"]
@@ -400,7 +408,7 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
              f'{p["secretaria"]}\n\nResponsável: {cp.texto_da_pessoa(compra["pessoas"].get(str(p["aberto_por"])))}\n\nPedido {p["referencia"]}, aberto em {quando}, por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
             {**comum, "ordem": 2, "titulo": "Por que a secretaria precisa", "texto": (motivo["motivo"] if motivo else "") + falta, "quadros": []},
             {**comum, "ordem": 3, "titulo": "O que foi pedido", "texto": "", "quadros": [{"titulo": "Itens do pedido", "cabeca": ["Item", "Quantidade", "Unidade", "Catálogo Federal"], "linhas": linhas}]},
-            {**comum, "ordem": 4, "titulo": "Quanto deve custar", "texto": valor, "quadros": []},
+            {**comum, "ordem": 4, "titulo": "Quanto deve custar", "texto": _quanto_custa(compra, linha), "quadros": []},
             {**comum, "ordem": 5, "titulo": "Até quando e com que prioridade", "texto": cp.prazo_do_motivo(motivo) + falta if motivo else falta.strip(), "quadros": []},
             {**comum, "ordem": 6, "titulo": "Ligação com outro pedido", "texto": cp.vinculo_do_motivo(motivo) + falta if motivo else falta.strip(), "quadros": []},
             {**comum, "ordem": 7, "titulo": "Entrega, plano anual e dotação", "texto": "\n\n".join(resto) or "[FALTA: completar o pedido]", "quadros": []},

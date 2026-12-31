@@ -14,6 +14,7 @@ Como se prova: tests/test_preparo_dos_precos.py, com o banco de teste e o modelo
 """
 from __future__ import annotations
 
+import re
 import secrets
 import time
 from collections.abc import Callable
@@ -34,6 +35,12 @@ def frase_sem_comparacao(depende_de: str) -> str:
     depende = depende_de.strip(" .").rstrip(",")
     de_que = f"o preço muda com o tamanho do trabalho ({depende[0].lower() + depende[1:]})" if depende else "o preço muda com o tamanho do trabalho"
     return f"Este serviço é feito para um contrato só: {de_que}. Não há preço comparável nas compras de outros órgãos."
+
+
+def do_que_depende(frase: str | None) -> str:
+    """O caminho de volta de `frase_sem_comparacao`: o que muda o tamanho do trabalho, para o pedido de preço dizer à empresa. Vazio quando a frase não traz."""
+    achado = re.search(r"o preço muda com o tamanho do trabalho \((.+)\)\. Não há", frase or "")
+    return achado[1] if achado else ""
 
 
 def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: int, processo_id: int, chave: str, chamada: Callable[[str, dict], dict] | None = None,

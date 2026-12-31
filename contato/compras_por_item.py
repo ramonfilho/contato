@@ -176,27 +176,38 @@ def _por_em(con: db.Conexao, lote: str, linhas: list[tuple[bool, int, bool, int,
     return len(ditas)
 
 
+_LOTE_NOVO = ("INSERT INTO lote_das_compras_por_item (lote, tamanho, com_texto, servicos, codigos, orgaos) VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (lote) DO UPDATE SET "
+              "tamanho = EXCLUDED.tamanho, com_texto = EXCLUDED.com_texto, servicos = EXCLUDED.servicos, codigos = EXCLUDED.codigos, orgaos = EXCLUDED.orgaos, carregado_em = now()")
+
+
+def gravar_os_itens(con: db.Conexao, chaves: Iterable[Chave]) -> dict[str, int]:
+    """Põe na busca a descrição do Catálogo dos itens que ainda não estão nela. A chegada manda os itens do mês em levas antes do mês, porque os 40 mil do primeiro não cabem nos 30 segundos da função
+    do banco (24,6 s no Mac, tudo numa gravação só, contra 0,8 s a leva de 5 mil)."""
+    with con.transaction():
+        con.execute("SELECT pg_advisory_xact_lock(hashtext('compras_por_item'))")
+        ja_tem = {(l["servico"], l["codigo"]) for l in con.execute("SELECT servico, codigo FROM compra_do_item WHERE do_catalogo").fetchall()}
+        descricoes = descricoes_do_catalogo(con, set(chaves) - ja_tem)
+        if descricoes:
+            leva = f"catalogo {con.execute('SELECT count(*) + 1 AS n FROM lote_das_compras_por_item WHERE tamanho = 0').fetchone()['n']}"
+            con.execute(_LOTE_NOVO, (leva, 0, len(descricoes), [], [], []))
+            _por_em(con, leva, [(s, c, True, 0, " ".join(d.split())[:600].lower()) for (s, c), d in sorted(descricoes.items())])
+    return {"itens_novos": len(descricoes)}
+
+
 def gravar_o_mes(con: db.Conexao, lote: str, tamanho: int, linhas: list[tuple[bool, int, int, str | None]]) -> dict[str, int]:
     """Troca o mês inteiro numa transação: quem está escolhendo um item vê o mês antigo ou o novo, nunca metade."""
     totais = [(s, c, q) for s, c, q, texto in linhas if texto is None]
     do_mes = [(s, c, False, q, texto) for s, c, q, texto in linhas if texto is not None]
-    novo = ("INSERT INTO lote_das_compras_por_item (lote, tamanho, com_texto, servicos, codigos, orgaos) VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (lote) DO UPDATE SET "
-            "tamanho = EXCLUDED.tamanho, com_texto = EXCLUDED.com_texto, servicos = EXCLUDED.servicos, codigos = EXCLUDED.codigos, orgaos = EXCLUDED.orgaos, carregado_em = now()")
     servicos, codigos, orgaos = ([t[k] for t in totais] for k in range(3))
     with con.transaction():
         con.execute("SELECT pg_advisory_xact_lock(hashtext('compras_por_item'))")
-        ja_tem = {(l["servico"], l["codigo"]) for l in con.execute("SELECT servico, codigo FROM compra_do_item WHERE do_catalogo").fetchall()}
-        descricoes = descricoes_do_catalogo(con, {(s, c) for s, c, _ in totais} - ja_tem)
-        if descricoes:
-            leva = f"catalogo {con.execute('SELECT count(*) + 1 AS n FROM lote_das_compras_por_item WHERE tamanho = 0').fetchone()['n']}"
-            con.execute(novo, (leva, 0, len(descricoes), [], [], []))
-            _por_em(con, leva, [(s, c, True, 0, " ".join(d.split())[:600].lower()) for (s, c), d in sorted(descricoes.items())])
+        novos = gravar_os_itens(con, [(s, c) for s, c, _ in totais])["itens_novos"]
         con.execute("WITH mudou AS (SELECT s, c, sum(q)::int AS q FROM (SELECT a.s, a.c, -a.q FROM lote_das_compras_por_item l, unnest(l.servicos, l.codigos, l.orgaos) AS a(s, c, q) WHERE l.lote = %s "
                     "UNION ALL SELECT * FROM unnest(%s::boolean[], %s::int[], %s::int[])) AS t(s, c, q) GROUP BY s, c HAVING sum(q) <> 0) "
                     "UPDATE compra_do_item i SET orgaos = i.orgaos + m.q FROM mudou m WHERE i.do_catalogo AND i.servico = m.s AND i.codigo = m.c", (lote, servicos, codigos, orgaos))
-        con.execute(novo, (lote, tamanho, len(do_mes), servicos, codigos, orgaos))
+        con.execute(_LOTE_NOVO, (lote, tamanho, len(do_mes), servicos, codigos, orgaos))
         ditas = _por_em(con, lote, do_mes)
-    return {"itens": len(totais), "textos": len(do_mes), "itens_novos": len(descricoes), "palavras": ditas}
+    return {"itens": len(totais), "textos": len(do_mes), "itens_novos": novos, "palavras": ditas}
 
 
 def gravar_os_nomes(con: db.Conexao) -> dict[str, int]:

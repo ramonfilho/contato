@@ -324,6 +324,10 @@ class Fonte:
         """Dispensa, licitação, fornecedor único, emergência ou ata (contato/forma_da_compra.py). Volta mudou, ou recusado com a frase da regra."""
         return self._chamar("compra.mudar_a_forma", {"usuario_id": usuario_id, "processo_id": compra_id, "forma": forma, "motivo": motivo, **({"visto": visto} if visto else {})})
 
+    def seguir_a_sugestao(self, usuario_id: int, compra_id: int) -> bool:
+        """A compra que esperava o valor, ou o motivo do pedido na emergência, segue sozinha quando ele chega (contato/compra_em_andamento.py). Verdadeiro quando ela andou."""
+        return bool(self._chamar("compra.seguir_a_sugestao", {"usuario_id": usuario_id, "processo_id": compra_id}).get("andou"))
+
     def justificar(self, usuario_id: int, compra_id: int, porque: str) -> dict:
         """Por que a compra não precisa de estudo técnico, na frase da secretaria (contato/estudo_dispensado.py). Volta feito, ou recusado com a frase da regra."""
         return self._chamar("compra.justificar", {"usuario_id": usuario_id, "processo_id": compra_id, "porque": porque})
@@ -390,7 +394,7 @@ class Fonte:
         except juiz.ErroDoJuiz as erro:
             print(para_o_log(f"[tela-do-piloto] preparo dos precos: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
             feito = {}
-        andou = not feito.get("faltam") and self._chamar("compra.seguir_a_sugestao", {"usuario_id": usuario_id, "processo_id": compra_id}).get("andou")      # o valor saiu: a justificativa da compra pequena vai sozinha para quem aprova
+        andou = not feito.get("faltam") and self.seguir_a_sugestao(usuario_id, compra_id)      # o valor saiu: a justificativa da compra pequena vai sozinha para quem aprova
         return {"prontos": feito.get("prontos", 0), "faltam": feito.get("faltam", 0), **({"andou": True} if andou else {}), **({"esperando": feito["esperando"]} if feito.get("esperando") else {})}
 
     def anexo_da_cotacao(self, usuario_id: int, compra_id: int, cotacao_id: int) -> dict | None:

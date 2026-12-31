@@ -883,6 +883,18 @@ def test_a_dispensa_vira_emergencia_e_volta_e_so_a_dispensa_pede_aprovacao(quem,
     assert "O telhado caiu" not in estudo_dispensado.justificativa(ler(quem["saude"], compra)) and responde(quem, compra)["feito"] is True
 
 
+def test_a_emergencia_sem_o_motivo_do_pedido_espera_por_ele_e_depois_segue_sozinha(quem, site):  # noqa: F811
+    """Dos preços em diante os dados do pedido fecham, e a requisição ficaria para sempre com a falta do motivo."""
+    compra = abrir(quem["saude"], forma=None)
+    escolher(quem["saude"], compra)
+    mudar(quem["saude"], compra, "emergencia", "O telhado caiu.")
+    assert onde(quem["saude"], compra) == ("estudo-tecnico", "completar") and ponto(quem["saude"], compra)["vez"] == "secretaria"
+    pagina = site.pagina("saude", "/compra", f"processo={compra}")
+    assert "Falta confirmar o motivo do pedido." in pagina and f"/completar?processo={compra}" in pagina and "Baixar" not in site.pagina("saude", "/documento", f"processo={compra}&tipo=estudo_tecnico").split("<main")[-1]
+    confirma_o_motivo(quem["saude"], compra)
+    assert certo("compra.seguir_a_sugestao", usuario_id=quem["saude"], processo_id=compra)["andou"] is True and onde(quem["saude"], compra) == ("pesquisa-de-precos", "conferir")
+
+
 def test_a_emergencia_que_vira_licitacao_passa_pelo_estudo(quem):  # noqa: F811
     compra = sem_estudo(quem, "emergencia", "O telhado caiu.")
     mudar(quem["saude"], compra, "licitacao")

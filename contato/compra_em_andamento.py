@@ -39,6 +39,9 @@ FILTROS_DA_LISTA = ("busca", "situacao", "etapa", "secretaria", "tipo", "ordem")
 TAMANHO_DOS_CAMPOS = {"responsavel": 120, "prazo": 10, "processo_no_sei": 60}
 # os que só são obrigatórios no Pronto para publicar, gravados juntos por contato/publicacao_da_compra.py
 CAMPOS_DO_FIM = {"numero_do_edital": 60, "numero_do_processo": 60, "numero_do_pregao": 60, "pregoeiro": 120, "dia_da_disputa": 10}
+# o começo do nome dos grupos de obra e de serviço de engenharia no Catálogo Federal. O de instalação diz "à exceção da construção", e o de engenharia de software não é obra
+GRUPOS_DE_OBRA = "^\\s*(tipos especiais de servi[çc]os de constru|servi[çc]os gerais de constru|servi[çc]os? de prepara[çc][ãa]o do local da constru|montagem e instala[çc][ãa]o de constru|servi[çc]os de engenharia)"
+NAO_E_OBRA, OBRA_DE_OUTRO_GRUPO = [10170, 13200, 13692], [30315]      # o catálogo pôs a recauchutagem de pneu, o móvel de madeira e a rede de computador no grupo da construção, e a reforma de quadra fora dele
 FALTA = "[FALTA:"                       # no texto de uma parte, o dado que só a prefeitura sabe: [FALTA: a dotação orçamentária]
 SO_O_CENTRAL = "so o setor de compras fecha o valor e registra as aprovacoes"
 SO_QUEM_APROVA = "só quem foi nomeado para aprovar este documento aprova ou devolve"
@@ -233,11 +236,15 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
             from contato import publicacao_da_compra  # ela lê a compra por este arquivo
             compra["pregoeiro_de_antes"] = publicacao_da_compra.pregoeiro_de_antes(v, processo_id, compra["processo"]["secretaria_slug"])
     compra["inciso_i"], compra["estudo_anterior"] = _do_inciso_i(con, compra["itens"]), _estudo_anterior(con, compra)
-    # o item de informática pede o parecer da Secretaria de Tecnologia (contato/passos_de_fora.py). O catálogo é público, e o papel de quem só vê a compra não o lê
+    # o item de informática pede o parecer da Secretaria de Tecnologia (contato/passos_de_fora.py), e a obra tem regra própria de preço e de disputa (tela_dos_precos.DA_OBRA).
+    # O catálogo é público, e o papel de quem só vê a compra não o lê
     do_catalogo = [i for i in compra["itens"] if i["codigo"] is not None]
-    compra["de_informatica"] = bool(do_catalogo) and con.execute(
-        "SELECT EXISTS (SELECT 1 FROM item_do_catalogo_federal WHERE (tipo, codigo) IN (SELECT * FROM unnest(%s::text[], %s::int[])) "
-        "AND grupo_nome ~* 'inform[áa]tica|tecnologia da informa|software') AS sim", ([i["tipo"] for i in do_catalogo], [int(i["codigo"]) for i in do_catalogo])).fetchone()["sim"]
+    grupos = con.execute(
+        "SELECT COALESCE(bool_or(grupo_nome ~* 'inform[áa]tica|tecnologia da informa|software'), false) AS de_informatica, COALESCE(bool_or(tipo = 'servico' AND "
+        "(grupo_nome ~* %s AND codigo <> ALL(%s) OR codigo = ANY(%s))), false) AS de_obra "
+        "FROM item_do_catalogo_federal WHERE (tipo, codigo) IN (SELECT * FROM unnest(%s::text[], %s::int[]))",
+        (GRUPOS_DE_OBRA, NAO_E_OBRA, OBRA_DE_OUTRO_GRUPO, [i["tipo"] for i in do_catalogo], [int(i["codigo"]) for i in do_catalogo])).fetchone() if do_catalogo else {"de_informatica": False, "de_obra": False}
+    compra["de_informatica"], compra["de_obra"] = grupos["de_informatica"], grupos["de_obra"]
     pessoas = _quem_abriu(con, {processo_id: compra})
     quem_elabora = {tipo: quem_faz(compra["campos"].get(etapa, {}).get("responsavel"), pessoas, compra["processo"]["aberto_por"]) for tipo, etapa in etapas_da_compra.ETAPA_DO_DOCUMENTO.items()}
     # o responsável que a aprovação escreveu aparece na etapa e no documento. O histórico diz o que cada pessoa fez, e ninguém escreveu esse
@@ -326,7 +333,7 @@ def decidir_o_caminho(a: db.Conexao, usuario_id: int, processo_id: int, cadastro
     novo, dita, agora = estudo_dispensado.que_caminho(compra), compra["forma"], db.agora_iso()
     if novo != estudo_dispensado.ESCREVER and not estudo_dispensado.chave(compra) and not dita.get("escolha") and dita.get("do_sistema") != (forma := forma_da_compra.da_compra(compra)["forma"]):
         _gravar_campo(a, usuario_id, processo_id, forma_da_compra.ETAPA, forma_da_compra.DO_SISTEMA, forma, agora)
-    if novo == estudo_dispensado.SEGUIR:
+    if novo == estudo_dispensado.SEGUIR and estudo_dispensado.motivo_confirmado(compra):          # sem o motivo confirmado ela espera por ele aqui, porque dos preços em diante os dados do pedido fecham
         depois = etapas_da_compra.depois_do_estudo(compra)
         _mover_em(a, usuario_id, processo_id, "avanco", depois, None)
         return True
@@ -391,7 +398,7 @@ def seguir_a_sugestao_em(a: db.Conexao, quem: dict[str, Any], processo_id: int, 
     """Só muda a compra que está para começar o estudo. O estudo que alguém já começou continua, e o que a pessoa escolheu vale mais que a sugestão."""
     compra = ler_para_gravar(a, processo_id, cadastro)
     s = etapas_da_compra.situar(compra)
-    if s["etapa"] != "estudo-tecnico" or s["momento"] != "escrever" or etapas_da_compra.SECRETARIA not in etapas_da_compra.faz_a_parte_de(quem, compra) or forma_da_compra.valor_fechado(compra):
+    if s["etapa"] != "estudo-tecnico" or s["momento"] not in ("escrever", "completar") or etapas_da_compra.SECRETARIA not in etapas_da_compra.faz_a_parte_de(quem, compra) or forma_da_compra.valor_fechado(compra):
         return False
     return decidir_o_caminho(a, quem["id"], processo_id, cadastro)
 

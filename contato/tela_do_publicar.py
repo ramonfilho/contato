@@ -46,10 +46,11 @@ def _os_campos(compra: dict, partes: list[dict[str, Any]]) -> tuple[dict[str, st
 
 def _formulario(base: str, cascata: dict, compra: dict, partes: list[dict[str, Any]], de: str, digitado: dict[str, str], aberto: bool, sugerido: date) -> str:
     campos, outros = _os_campos(compra, partes)
+    nomes = regras.nomes_dos_campos(compra)
     sugerido_antes = bool(compra.get("pregoeiro_de_antes")) and campos.get("pregoeiro") == compra["pregoeiro_de_antes"] and "pregoeiro" not in digitado
     entradas = "".join(
-        f'<div class="br-input"><label for="p-{c}">{_e(regras.CAMPOS[c][0])}</label><input id="p-{c}" name="{c}" type="text" maxlength="{120 if c == "pregoeiro" else 60}" required '
-        f'data-falta="Escreva {_e(regras.CAMPOS[c][1])}." value="{_e(digitado.get(c, valor))}" autocomplete="off"{" placeholder=" + chr(34) + "número/ano" + chr(34) if c.startswith("numero") else ""}{" aria-describedby=de-onde-o-pregoeiro" if c == "pregoeiro" and sugerido_antes else ""}>'
+        f'<div class="br-input"><label for="p-{c}">{_e(nomes[c][0])}</label><input id="p-{c}" name="{c}" type="text" maxlength="{120 if c == "pregoeiro" else 60}" required '
+        f'data-falta="Escreva {_e(nomes[c][1])}." value="{_e(digitado.get(c, valor))}" autocomplete="off"{" placeholder=" + chr(34) + "número/ano" + chr(34) if c.startswith("numero") else ""}{" aria-describedby=de-onde-o-pregoeiro" if c == "pregoeiro" and sugerido_antes else ""}>'
         + ('<p class="ajuda" id="de-onde-o-pregoeiro">O nome veio da última compra. Troque se for outra pessoa.</p>' if c == "pregoeiro" and sugerido_antes else "") + "</div>"
         for c, valor in campos.items())
     entradas += "".join(
@@ -109,7 +110,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, partes: list[dict[str, Any
         meio += "</section>"
     else:
         dia, curta = campos.get("dia_da_disputa", ""), bool(campos.get("dia_da_disputa")) and campos["dia_da_disputa"] < sugerido.isoformat()
-        numeros = "".join(f"<div><dt>{_e(regras.CAMPOS[c][0])}</dt><dd>{_e(v)}</dd></div>" for c, v in _os_campos(compra, [])[0].items() if v)
+        numeros = "".join(f"<div><dt>{_e(regras.nomes_dos_campos(compra)[c][0])}</dt><dd>{_e(v)}</dd></div>" for c, v in _os_campos(compra, [])[0].items() if v)
         disputa = f"<div><dt>Dia da disputa</dt><dd>{visual.data_br(date.fromisoformat(dia))}, às {regras_do_edital.ABERTURA}</dd></div>" if dia else ""
         refaz = ""
         if curta and central:

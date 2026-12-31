@@ -13,7 +13,7 @@ from typing import Any
 from contato import modelo_em_tres
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
-from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES, SEM_SECRETARIA
+from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES, SEM_SECRETARIA, ainda_muda
 from contato.tela_da_compra import CHAVE_DA_MEDIDA, bloco_do_preco
 from contato.tela_visual import _e
 
@@ -142,7 +142,7 @@ def bloco_da_dotacao(c: dict) -> str:
     qual, escrito = _ainda_na_lista(*_da_pessoa(c, "dotacao", sugerida), ["registro", *(d["codigo"] for d in linhas)])
     dita = lambda d: ". ".join(p[:1].upper() + p[1:] for p in (d.get("nome_da_acao"), d.get("natureza")) if p) or "Dotação"
     opcoes = "".join(_opcao("dotacao", d["codigo"], dita(d), d["codigo"] == qual, n, d["codigo"]) for n, d in enumerate(linhas))
-    return (f'<fieldset data-assunto="dotacao">{_nome_da_parte("Dotação orçamentária", c["pedido"]["dotacao"])}{_de_onde(atual)}<p class="ajuda">A CCOAF confirma depois se há dinheiro.</p>{opcoes}'
+    return (f'<fieldset data-assunto="dotacao">{_nome_da_parte("Dotação orçamentária", atual if linhas or atual.get("registro_de_precos") else None)}{_de_onde(atual)}<p class="ajuda">A CCOAF confirma depois se há dinheiro.</p>{opcoes}'
             f'{_opcao("dotacao", "outra", "Outra dotação", qual == "outra", 8)}{_campo("dotacao_outra", "Código da outra dotação", escrito, " maxlength=80")}'
             f'{_opcao("dotacao", "registro", "É registro de preços, e a dotação fica para cada contrato", qual == "registro", 9)}</fieldset>')
 
@@ -199,6 +199,15 @@ def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", a
     return tc.moldura("Complete o pedido", corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
 
 
+def pagina_fechada(*, base: str, cascata: dict, compra: dict) -> str:
+    """Depois do estudo aprovado nada daqui se grava. A página dizia isso só no fim, com o formulário inteiro já preenchido de novo pela pessoa (31/12/2026)."""
+    s, numero = tc.etapas.situar(compra), compra["processo"]["id"]
+    corpo = ('<div class="cabeca-compra"><h1>Complete o pedido</h1></div>' + tc.recado("info", "Os dados deste pedido não mudam mais.", f'A compra está na etapa {s["numero"]} de 9: {_e(s["nome"])}.')
+             + tc._o_que_completa(base, cascata, compra, s) + f'<div class="acoes"><a class="br-button primary" href="{tc.endereco(base, tc.COMPRA, numero)}">Voltar para a compra</a>'
+             f'<a class="br-button secondary" href="{tc.endereco(base, tc.DOCUMENTO, numero, tipo="pedido")}">Ver o documento do pedido</a></div>')
+    return tc.moldura("Complete o pedido", corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
+
+
 def do_formulario(campos: dict[str, str]) -> dict[str, Any]:
     """O que a pessoa enviou, no formato de complemento_do_pedido.confirmar."""
     variacoes = []
@@ -252,6 +261,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     compra = fonte.compra(usuario_id, numero) if numero is not None else None
     if compra is None:
         return tc.nao_achou(tela, base, cascata)
+    if metodo == "GET" and not ainda_muda(compra["processo"]["etapa"]):
+        return tela._resposta(200, pagina_fechada(base=base, cascata=cascata, compra=compra))
     if metodo == "POST" and campos.get("acao") == "medidas":
         preco = fonte.medidas_do_preco(usuario_id, numero)                   # 202 enquanto a pesquisa do objeto não termina: a página pergunta de novo
         return tela._resposta(200 if preco["prontas"] else 202, bloco_do_preco(preco))
@@ -265,8 +276,9 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         if compra.get("plano"):
             compra["plano"]["enviado"] = {k: campos.get(k, "") for k in ("plano", "plano_outra")}
         return tela._resposta(400, tc.pagina(base=base, cascata=cascata, compra=compra, consulta={}, erro="Nada foi gravado: " + retorno["recusado"] + "."))
-    c, erro = fonte.complemento(usuario_id, numero), ""
+    c, erro = None, ""                                                      # montar as sugestões é a parte cara, e quem confirmou não volta a esta página
     if metodo == "POST" and campos.get("acao") == "modelo":
+        c = fonte.complemento(usuario_id, numero)
         if c["perguntas"] and (respostas := tela.perguntar_ao_modelo({k: {**p, "modelo": MODELOS[k], "esforco": ESFORCOS.get(k, "medium")} for k, p in c["perguntas"].items()})):
             c = fonte.o_modelo_disse(usuario_id, numero, respostas)
         return tela._resposta(200, bloco_do_motivo(c) + bloco_do_plano(c) + bloco_da_dotacao(c))
@@ -276,20 +288,23 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         if not retorno.get("recusado"):
             return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=precos")
         erro = "Nada foi gravado: " + retorno["recusado"] + "."
-        com_as_respostas(c, enviado)
+        com_as_respostas(c := fonte.complemento(usuario_id, numero), enviado)
     elif metodo == "POST":
         enviado = do_formulario(campos)
         retorno = fonte.confirmar_complemento(usuario_id, numero, enviado)
         if not retorno.get("recusado"):
             if modelo_em_tres.cabe(cascata, compra):          # as três estavam na página, e o mesmo clique confirma a compra que serve de modelo. Sem elas, a página da compra pergunta
                 modelo_em_tres.gravar(fonte, usuario_id, numero, campos, segredo)
+            elif tc.etapas.situar(compra)["momento"] == "completar":          # a emergência só esperava por isto para seguir aos preços
+                fonte.seguir_a_sugestao(usuario_id, numero)
             feito = "guardado" if enviado["plano"].get("depois") else "completo"
             return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito={feito}")
+        c = fonte.complemento(usuario_id, numero)
         fonte.guardar_rascunho(usuario_id, numero, {k: v for k, v in para_o_rascunho({"prazo_uteis": "0", **campos}).items() if not (enviado["plano"].get("depois") and k.startswith("plano"))},
                                int(campos["chegou"]))                         # a caixa desmarcada não vem no envio, e o rascunho a guarda como desmarcada
         erro, c = "Nada foi gravado: " + retorno["recusado"] + ".", recusado(c, campos)
         c["modelo_marcado"] = campos.get(modelo_em_tres.CAMPO, "")
     if not erro:
-        c = com_o_rascunho(c)
+        c = com_o_rascunho(fonte.complemento(usuario_id, numero))
     aviso = tc.AVISOS["aberta"].format(compra["processo"]["referencia"]) if consulta.get("feito") == "aberta" and not erro else ""
     return tela._resposta(400 if erro else 200, pagina(base=base, cascata=cascata, compra=compra, c=c, erro=erro, aviso=aviso))

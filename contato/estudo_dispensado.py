@@ -3,7 +3,7 @@
 Para que serve: o Decreto Municipal 832/2023 (artigo 4º) deixa a compra seguir sem estudo novo em três casos que o sistema reconhece.
 1- A dispensa por valor e o fornecedor único (§ 1º, I), e a que tem um estudo anterior que atende integralmente à necessidade (§ 1º, III): quem aprova o estudo aprova a justificativa na própria etapa
    do estudo, antes dos preços e do termo de referência. O sistema prepara o texto, e quem afirma é a pessoa que aprova.
-2- A emergência (§ 2º, IV): o estudo é dispensável, e o decreto não pede justificativa aprovada (o § 1º, I, tira esse caso). A compra passa direto aos preços, e o texto vai na requisição.
+2- A emergência (§ 2º, IV): o estudo é dispensável, e o decreto não pede justificativa aprovada (o § 1º, I, tira esse caso). A compra passa direto aos preços, assim que o motivo do pedido está confirmado, e o texto vai na requisição.
 O estudo anterior é apontado por programa, sem IA (`mesmo_item`): só o da mesma secretaria e do mesmo item, com a quantidade antiga ao lado da nova. Se ele atende, quem diz é a pessoa que aprova.
 Entrada: a compra completa, com o modelo, a forma e o que está em campo_da_compra.
 Processamento: `que_caminho` diz se a etapa do estudo espera um estudo, a aprovação da justificativa ou uma frase da secretaria. A justificativa que só repete a norma, ou que serviria para qualquer
@@ -22,7 +22,7 @@ from contato import forma_da_compra
 
 ETAPA, CAMPO, CAMINHO, POR_QUE = "estudo-tecnico", "estudo_de_antes", "caminho_do_estudo", "porque_sem_estudo"       # onde e com que nome moram em campo_da_compra
 CAMPOS = (CAMPO, CAMINHO)
-# o caminho da etapa do estudo. APROVAR: a justificativa está com quem aprova. JUSTIFICAR: falta a frase da secretaria. DEVOLVIDA: quem aprova não aceitou. SEGUIR: a emergência, que não para nesta etapa
+# o caminho da etapa do estudo. APROVAR: a justificativa está com quem aprova. JUSTIFICAR: falta a frase da secretaria. DEVOLVIDA: quem aprova não aceitou. SEGUIR: a emergência, que só passa por esta etapa e espera nela enquanto o motivo do pedido não foi confirmado
 ESCREVER, APROVAR, JUSTIFICAR, DEVOLVIDA, SEGUIR = "escrever", "aprovar", "justificar", "devolvida", "seguir"
 TITULO = "Esta compra segue com o estudo técnico de uma compra anterior."
 SEM_NENHUM = "Esta compra segue sem estudo técnico."
