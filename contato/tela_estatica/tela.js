@@ -515,7 +515,8 @@
         if (!mudou) resposta(linha);
         linha.pedindo = null;
         correndo -= 1;
-        if (mudou) pedirItem(linha); else if (q && falta(linha) && !linha.dela && !campo(linha, 'b').value) pedirEscolha(linha);      // a linha que voltou sem ninguém ter escolhido
+        // a linha que voltou sem ninguém ter escolhido, e a que mudou de texto depois da escolha dela, com esta consulta já na rua
+        if (mudou) pedirItem(linha); else if (q && (linha.dela === 2 || falta(linha) && !linha.dela && !campo(linha, 'b').value)) pedirEscolha(linha);
         trocarPelaEscolha(linha);
         andar();
       }

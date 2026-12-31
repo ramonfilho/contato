@@ -6,7 +6,6 @@ from __future__ import annotations
 import base64
 import io
 import re
-import subprocess
 import zipfile
 
 import pytest
@@ -14,7 +13,7 @@ import pytest
 from contato import acesso_do_piloto as acesso
 from contato import complemento_do_pedido, documento_em_pdf, requisicao_da_compra
 from tests.test_compra_em_andamento import abrir, andar, banco, certo, piloto, quem  # noqa: F401
-from tests.test_dotacao_da_compra import VELHA
+from tests.test_dotacao_da_compra import VELHA, texto_do_pdf
 from tests.test_requisicao_e_liberacoes import ate_a_requisicao, com_precos, documento  # noqa: F401
 from tests.test_tela_da_compra import site  # noqa: F401
 
@@ -35,9 +34,9 @@ def baixa(site, pessoa, compra, tipo):  # noqa: F811
     return site.abre(pessoa, "/documento/baixar", f"processo={compra}&tipo={tipo}")
 
 
-def texto_do_pdf(r) -> str:
+def no_pdf(r) -> str:
     assert r["statusCode"] == 200 and r["headers"]["content-type"] == "application/pdf", r["headers"]
-    return " ".join(subprocess.run(["pdftotext", "-layout", "-", "-"], input=base64.b64decode(r["body"]), capture_output=True, check=True).stdout.decode().split())
+    return texto_do_pdf(base64.b64decode(r["body"]))
 
 
 @pytest.fixture
@@ -53,7 +52,7 @@ def test_o_dia_dito_no_complete_o_pedido_sai_na_requisicao_e_no_pdf(com_precos, 
     ate_a_requisicao(quem, termo="A vigência do contrato é de 12 meses.", compra=compra)
     assert "Prazo: 15/03/2027." in documento(quem["saude"], compra)[1]["responsavel"]["texto"]
     for tipo in ("requisicao", "pedido", "mapa_de_precos"):
-        lido = texto_do_pdf(baixa(site, "saude", compra, tipo))
+        lido = no_pdf(baixa(site, "saude", compra, tipo))
         assert not POR_PREENCHER.search(lido), (tipo, POR_PREENCHER.search(lido))
         assert tipo != "requisicao" or "Prazo: 15/03/2027" in lido
     pagina = site.pagina("saude", "/documento", f"processo={compra}&tipo=requisicao")

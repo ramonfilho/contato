@@ -4,8 +4,8 @@ O caso é o da prova no ar: a CCOAF responde que não há dinheiro, a secretaria
 from __future__ import annotations
 
 import datetime as dt
-import subprocess
 
+import pypdfium2 as pdfium
 import pytest
 
 from contato import acesso_do_piloto as acesso
@@ -50,10 +50,14 @@ def corrige(usuario, compra, chave, de, para, tipo="requisicao"):  # noqa: F811
     return volta
 
 
+def texto_do_pdf(dados: bytes) -> str:
+    """O texto do PDF numa linha só."""
+    return " ".join(" ".join(p.get_textpage().get_text_range() for p in pdfium.PdfDocument(dados)).split())
+
+
 def no_papel(usuario, compra, tipo="requisicao"):  # noqa: F811
-    """O texto do PDF, com as linhas juntas."""
     lido = {**documento(usuario, compra, tipo)[0], "compra": certo("compra.ler", usuario_id=usuario, processo_id=compra)}
-    return " ".join(subprocess.run(["pdftotext", "-layout", "-", "-"], input=documento_em_pdf.pdf(lido, tipo), capture_output=True, check=True).stdout.decode().split())
+    return texto_do_pdf(documento_em_pdf.pdf(lido, tipo))
 
 
 @pytest.mark.parametrize("chave,a_outra", [("dinheiro", "previsao"), ("previsao", "dinheiro")])
