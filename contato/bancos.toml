@@ -1046,7 +1046,7 @@ nome = "ficha_da_compra"
 para_que = "O prazo, o recebimento, o pagamento, a garantia, a amostra, a multa, as medidas e a cota de microempresa de uma compra, com a origem de cada um. Os quatro documentos leem dela."
 grava = ["sisc"]
 le = ["sisc"]
-codigo = ["contato/ficha_guardada.py", "contato/documentos_do_processo.py"]
+codigo = ["contato/ficha_guardada.py", "contato/documentos_do_processo.py", "contato/resposta_no_documento.py"]
 por_que_nova = "campo_da_compra guarda três campos curtos que a pessoa digita por etapa. A ficha é decidida pelo redator, traz a origem de cada dado e precisa do que mudou, para dizer qual documento ficou diferente."
 tabelas_conferidas = ["compras-piloto.campo_da_compra", "compras-piloto.parte_do_documento", "compras-piloto.processo"]
 

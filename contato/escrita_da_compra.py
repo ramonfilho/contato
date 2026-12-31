@@ -16,7 +16,9 @@ A OPÇÃO diz em `entra` o que vai para cada lugar, {nome: texto}, e em `pede` o
   pede todos os lugares dela. O certo é a versão dizer o que entra, entre chaves, no fim da opção: "(a) 135 por mês {quantidade total = 1.620 caixas}". O nome é o que ela escreveu no lugar.
   Sem as chaves, o conversor só preenche `entra` quando o texto da opção cabe na frase. Na dúvida ele pede, porque número errado no papel é pior que um campo a mais.
 A SUGESTÃO já está no texto. `trecho` é a frase dela, letra por letra, e `valor` é o pedaço dessa frase que o "Mudar" troca. A origem fica fora do texto, e por isso não sai no PDF.
-A RESPOSTA, que a tela grava: {id da pergunta: {opcao: número da opção ou None, valores: {nome do lugar: texto}}}.
+A RESPOSTA, que a tela grava (contato/resposta_no_documento.py): {id da pergunta: {opcao: número da opção ou None, valores: {nome do lugar: texto}}}. O lugar sem pergunta usa id_do_lugar, com
+  o mesmo formato. O "Mudar" de uma sugestão usa id_da_sugestao, e leva mais {sugestao: {trecho, valor, agora}}. com_respostas aplica os três, e também na escrita nova.
+A CONTA: o total de uma linha é a quantidade vezes o valor de um, e o da tabela é a soma. com_respostas escreve o total que estava aberto assim que os números dele existem (da_conta).
 
 QUEM GRAVA (o nascimento do documento)
   escritas = converter({"termo_de_referencia": texto}, lista, ja_feitas=[as perguntas do estudo])
@@ -26,8 +28,8 @@ QUEM GRAVA (o nascimento do documento)
 QUEM MOSTRA (a tela e o PDF)
   da_ficha(ficha, tipo) devolve as perguntas e as sugestões. em_ordem(texto, quadros) põe cada quadro depois do item dele. Documento antigo sai como hoje, com os quadros no fim.
 QUEM RESPONDE
-  preencher(parte, {nome do lugar: texto}) troca o lugar no texto e nas células, e devolve a parte nova. A conta que depende do valor é refeita por quem responde.
-  A resposta que chega no meio de uma escrita não pode se perder: ficha_guardada.com_as_correcoes ainda não leva ficha["respostas"] da ficha de antes para a nova.
+  preencher(parte, {nome do lugar: texto}) troca o lugar no texto e nas células, e devolve a parte nova.
+  A resposta que chega no meio de uma escrita não se perde: ficha_guardada.com_as_correcoes leva ficha["respostas"] da ficha de antes para a nova.
 """
 from __future__ import annotations
 
@@ -35,7 +37,8 @@ import copy
 import hashlib
 import os
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from contato.ficha_guardada import frases
@@ -211,14 +214,15 @@ class _Leitor:
         if numero and ordem not in self.citada.setdefault(int(numero), []):
             self.citada[int(numero)].append(ordem)
 
-    def texto(self, bruto: str, parte: Mapping[str, Any], linha: str = "") -> str:
-        """Um parágrafo ou uma célula. `linha` é o nome da linha do quadro, quando a coluna tem um valor em cada uma."""
+    def texto(self, bruto: str, parte: Mapping[str, Any], linha: str = "", repetidos: Collection[str] = ()) -> str:
+        """Um parágrafo ou uma célula. `linha` é o nome da linha do quadro, quando a coluna tem um valor em cada uma. `repetidos` são as marcas que a coluna repete em mais de uma linha:
+        o nome do gestor e o do fiscal são dois dados, mesmo quando a versão escreve só "nome" nos dois."""
         ordem = parte["ordem"]
 
         def lugar(m: re.Match) -> str:
             antes = bruto[:m.start()].rpartition("\n")[2]
             nome = _nome_do_lugar(m[2] or m[3] or "dado", antes, parte["titulo"])
-            if linha and _DE_CADA_LINHA.match(simples(nome)) and simples(linha) not in simples(nome):
+            if linha and (_DE_CADA_LINHA.match(simples(nome)) or m[0] in repetidos) and simples(linha) not in simples(nome):
                 nome = f"{nome}, {linha}"[:300]
             self._anota(m[1], ordem)
             if m[1]:
@@ -246,15 +250,18 @@ class _Leitor:
         quadros = []
         for q in p["quadros"]:
             # a coluna com o lugar aberto em duas linhas ou mais tem um valor em cada uma, como o preço de cada item
-            em_cada = [sum(bool(_nome_da_linha(l) and _LUGAR.search(l[c])) for l in q["linhas"]) > 1 for c in range(len(q["cabeca"]))]
-            quadros.append({**q, "linhas": [[self.texto(c, p, _nome_da_linha(l) if em_cada[k] else "") for k, c in enumerate(l)] for l in q["linhas"]]})
+            marcas = [[{m[0] for m in _LUGAR.finditer(l[c])} for l in q["linhas"] if _nome_da_linha(l)] for c in range(len(q["cabeca"]))]
+            em_cada = [sum(map(bool, da_coluna)) > 1 for da_coluna in marcas]
+            repetidos = [{m for n, dela in enumerate(da_coluna) for m in dela if any(m in outra for outra in da_coluna[n + 1:])} for da_coluna in marcas]
+            quadros.append({**q, "linhas": [[self.texto(c, p, _nome_da_linha(l) if em_cada[k] else "", repetidos[k]) for k, c in enumerate(l)] for l in q["linhas"]]})
         return {**p, "texto": "\n\n".join(self.texto(t, p) for t in p["texto"].split("\n\n")), "quadros": quadros}
 
 
 def _nome_da_linha(linha: Sequence[str]) -> str:
     if simples(linha[0]).startswith("total"):          # o total não é mais um item: o que falta nele já tem nome próprio
         return ""
-    return f"item {linha[0]}" if re.fullmatch(r"\d{1,3}", linha[0]) else linha[0]
+    # a primeira célula também pode ser um lugar aberto, e o nome dela não leva a marca
+    return f"item {linha[0]}" if re.fullmatch(r"\d{1,3}", linha[0]) else re.sub(r"[\[\]]", "", _LUGAR.sub(lambda m: m[2] or "", linha[0])).strip()
 
 
 # um valor com a unidade, e com o extenso quando ele vem. "Das 8 às 17 horas" é horário, e não prazo
@@ -432,8 +439,79 @@ def preencher(parte: Mapping[str, Any], valores: Mapping[str, str]) -> dict[str,
             "quadros": [{**q, "linhas": [[_troca(c, valores) if isinstance(c, str) else c for c in l] for l in q["linhas"]]} for q in parte.get("quadros") or []]}
 
 
-def com_respostas(escrita: Escrita, respostas: Mapping[str, Mapping[str, Any]]) -> Escrita:
-    """A escrita nova com o que as pessoas já responderam: o valor entra em todo lugar do mesmo nome, e a pergunta respondida não volta. A que ainda tem lugar aberto fica."""
+def id_do_lugar(nome: str) -> str:
+    """O id da resposta de um lugar aberto que nenhuma pergunta preenche."""
+    return "l-" + hashlib.md5(nome.encode(), usedforsecurity=False).hexdigest()[:10]
+
+
+def id_da_sugestao(s: Mapping[str, Any]) -> str:
+    """A mesma frase com o mesmo valor tem o mesmo id em toda reescrita. A sugestão que já passou por com_respostas leva o id com ela, porque a frase muda."""
+    return s.get("id") or "s-" + hashlib.md5(f"{simples(s['trecho'])}|{s['valor']}".encode(), usedforsecurity=False).hexdigest()[:10]
+
+
+_NUMERO = re.compile(r"(?:R\$ ?)?(\d{1,3}(?:\.\d{3})+|\d+)(,\d+)?(?:\s+[^\d\[]*)?")
+_QUANTIDADE, _DE_UM = re.compile(r"quantidade(?! por\b)(?! de precos).*"), re.compile(r"(?:valor|preco) (?:unitario|de um|por (?:unidade|litro|quilo|hora|metro))(?: r)?")
+_DO_TOTAL, _DO_TEMPO = re.compile(r"(?:valor )?total(?: do item| geral)?(?: r)?"), re.compile(r"\b(?:mes|meses|mensal|parcelas?|vezes|diarias?)\b")
+
+
+def numero(texto: str) -> Decimal | None:
+    """O número de uma célula, como "R$ 1.234,50" ou "48 vasos". Duas quantidades na mesma célula não são um número."""
+    m = _NUMERO.fullmatch(texto.strip())
+    return Decimal(m[1].replace(".", "") + (m[2] or "").replace(",", ".")) if m else None
+
+
+def em_reais(valor: Decimal) -> str:
+    return "R$ " + f"{valor.quantize(Decimal('0.01'), ROUND_HALF_UP):,.2f}".translate(str.maketrans(",.", ".,"))
+
+
+def _so_lugar(celula: str) -> str:
+    """O nome do lugar que é a célula inteira, ou vazio."""
+    m = FALTA.fullmatch(celula.strip())
+    return m[0][7:-1].strip() if m else ""
+
+
+def _colunas_da_conta(cabeca: Sequence[str]) -> tuple[int | None, int | None, int] | None:
+    """(a coluna da quantidade, a do valor de um, a do total). Só a tabela em que cada nome aparece uma vez e nada fala de meses, porque ali a conta é outra."""
+    nomes = [re.sub(r"[^a-z ]+", " ", simples(c)).strip() for c in cabeca]
+    nomes = [" ".join(n.split()) for n in nomes]
+    quais = [[n for n, c in enumerate(nomes) if padrao.fullmatch(c)] for padrao in (_QUANTIDADE, _DE_UM, _DO_TOTAL)]
+    if len(quais[2]) != 1 or any(_DO_TEMPO.search(c) for c in nomes if not _QUANTIDADE.fullmatch(c)):
+        return None
+    return (quais[0][0], quais[1][0], quais[2][0]) if len(quais[0]) == len(quais[1]) == 1 else (None, None, quais[2][0])
+
+
+def _do_quadro(q: Mapping[str, Any]) -> list[tuple[str, list[str], Decimal | None]]:
+    """[(o lugar do total, as células de que ele sai, o total quando elas já têm número)] de uma tabela."""
+    if not (quais := _colunas_da_conta(q["cabeca"])):
+        return []
+    quantidade, de_um, total = quais
+    itens, saem = [l for l in q["linhas"] if not simples(l[0]).startswith("total")], []
+    for l in itens if quantidade is not None and de_um is not None else ():
+        a, b = numero(l[quantidade]), numero(l[de_um])
+        saem.append((_so_lugar(l[total]), [l[quantidade], l[de_um]], a * b if a is not None and b is not None else None))
+    somas = [numero(l[total]) for l in itens]
+    saem += [(_so_lugar(l[total]), [i[total] for i in itens], sum(map(Decimal, somas)) if itens and None not in somas else None) for l in q["linhas"] if simples(l[0]).startswith("total")]
+    return [s for s in saem if s[0]]
+
+
+def da_conta(partes: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """{nome do lugar: o total} dos totais que ainda estão abertos e cujos números já existem."""
+    saem: dict[str, set[str]] = {}
+    for p in partes:
+        for q in p.get("quadros") or []:
+            for nome, _, valor in _do_quadro(q):
+                if valor is not None:
+                    saem.setdefault(nome, set()).add(em_reais(valor))
+    return {nome: next(iter(ditos)) for nome, ditos in saem.items() if len(ditos) == 1}          # duas contas diferentes para o mesmo nome: a pessoa escreve
+
+
+def esperam_a_conta(partes: Sequence[Mapping[str, Any]]) -> set[str]:
+    """Os totais abertos que o sistema calcula sozinho assim que a pessoa escrever a quantidade ou o preço deles. A página não os pede."""
+    return {nome for p in partes for q in p.get("quadros") or [] for nome, de, valor in _do_quadro(q) if valor is None and all(numero(c) is not None or _so_lugar(c) for c in de)}
+
+
+def valores_das_respostas(escrita: Escrita, respostas: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
+    """{nome do lugar: texto} de tudo o que as pessoas responderam, com o que a opção escolhida põe."""
     valores = {nome: v for r in respostas.values() for nome, v in (r.get("valores") or {}).items() if v}
     for p in escrita["perguntas"]:
         r = respostas.get(p["id"])
@@ -443,13 +521,56 @@ def com_respostas(escrita: Escrita, respostas: Mapping[str, Mapping[str, Any]]) 
             valores = {**p["opcoes"][n]["entra"], **valores}
         if len(ditos := [v for v in (r.get("valores") or {}).values() if v]) == 1 == len(p["lugares"]):
             valores.setdefault(p["lugares"][0], ditos[0])
-    partes = [preencher(p, valores) for p in escrita["partes"]]
+    return valores
+
+
+def _na_parte(parte: Mapping[str, Any], de: str, para: str) -> dict[str, Any] | None:
+    """A parte com a frase trocada uma vez, no texto ou na célula em que ela está. None quando ela não está ali."""
+    if de in (texto := parte.get("texto") or ""):
+        return {**parte, "texto": texto.replace(de, para, 1)}
+    for i, q in enumerate(parte.get("quadros") or []):
+        for j, l in enumerate(q["linhas"]):
+            for c, celula in enumerate(l):
+                if isinstance(celula, str) and de in celula:
+                    linhas = [*q["linhas"][:j], [*l[:c], celula.replace(de, para, 1), *l[c + 1:]], *q["linhas"][j + 1:]]
+                    return {**parte, "quadros": [*parte["quadros"][:i], {**q, "linhas": linhas}, *parte["quadros"][i + 1:]]}
+    return None
+
+
+def montar(escrita: Escrita, respostas: Mapping[str, Mapping[str, Any]], valores: Mapping[str, str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(as partes, as sugestões) com estes valores nos lugares abertos e com o que a pessoa mudou nas sugestões."""
+    partes, sugestoes = {p["ordem"]: dict(p) for p in escrita["partes"]}, []
+    for s in escrita["sugestoes"]:
+        trecho, valor, r = s["trecho"], s["valor"], respostas.get(id_da_sugestao(s))
+        agora = (r.get("sugestao") or {}).get("agora") if r else None
+        if agora and agora != valor and s["ordem"] in partes:
+            novo = trecho.replace(valor, agora, 1)
+            # a parte que a pessoa corrigiu pode já trazer a frase preenchida
+            nova = _na_parte(partes[s["ordem"]], trecho, novo) or _na_parte(partes[s["ordem"]], _troca(trecho, valores), _troca(novo, valores))
+            if nova:
+                partes[s["ordem"]], trecho, valor = nova, novo, agora
+        sugestoes.append({**s, "trecho": _troca(trecho, valores), "valor": _troca(valor, valores), **({"id": id_da_sugestao(s)} if r else {})})
+    return [preencher(p, valores) for p in partes.values()], sugestoes
+
+
+def com_a_conta(escrita: Escrita, respostas: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
+    """As respostas, com os totais que saem delas. O total de um item entra na soma da tabela, e por isso a conta roda até não sair nada novo."""
+    valores = valores_das_respostas(escrita, respostas)
+    while novos := {k: v for k, v in da_conta(montar(escrita, respostas, valores)[0]).items() if k not in valores}:
+        valores.update(novos)
+    return valores
+
+
+def com_respostas(escrita: Escrita, respostas: Mapping[str, Mapping[str, Any]]) -> Escrita:
+    """A escrita nova com o que as pessoas já responderam: o valor entra em todo lugar do mesmo nome, o total que dependia dele é calculado, e a pergunta respondida não volta. A que ainda
+    tem lugar aberto fica."""
+    partes, sugestoes = montar(escrita, respostas, com_a_conta(escrita, respostas))
     abertos, ficam = lugares(partes), []
     for p in escrita["perguntas"]:
         faltam = [l for l in p["lugares"] if l in abertos]
         if faltam or (not p["lugares"] and p["id"] not in respostas):
             ficam.append({**p, "lugares": faltam, "opcoes": [{**o, "entra": {k: v for k, v in o["entra"].items() if k in faltam}, "pede": [l for l in o["pede"] if l in faltam]} for o in p["opcoes"]]})
-    return {"partes": partes, "perguntas": ficam, "sugestoes": [{**s, "trecho": _troca(s["trecho"], valores), "valor": _troca(s["valor"], valores)} for s in escrita["sugestoes"]]}
+    return {"partes": partes, "perguntas": ficam, "sugestoes": sugestoes}
 
 
 def lista_das_partes(escrita: Escrita) -> list[dict[str, Any]]:

@@ -1,0 +1,244 @@
+"""O termo e o estudo da escrita nova na tela, num navegador de verdade e sem janela: as perguntas no alto, o campo no lugar que falta, a sugestão ao lado da frase e quantos cliques cada pessoa
+gasta (contato/tela_das_respostas.py, 31/12/2026).
+
+Entrada: o site de teste (tests/site_da_compra_apoio.py) e uma compra inventada, com o documento gravado pelo caminho de quem escreve. O motor é escolhido por CONTATO_TESTE_NAVEGADOR.
+A regra da conta é a de tests/test_cliques_da_compra_no_navegador.py: escrever não conta, e cada clique conta. CONTATO_CONTA_DOS_CLIQUES guarda a conta num arquivo."""
+from __future__ import annotations
+
+import html
+import json
+import os
+import re
+import time
+
+import pytest
+
+from contato import baixar_documentos
+from contato import escrita_da_compra as escrita
+from contato.escrita_da_compra import ESTUDO, TERMO
+from tests import test_compra_em_andamento as caminho
+from tests.test_cliques_da_compra_no_navegador import Quem, _gente
+from tests.test_compra_no_navegador import site  # noqa: F401 - a fixture do site
+from tests.test_documento_em_pdf import paginas
+from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
+from tests.test_resposta_no_documento import CONTA, LISTA_DA_CONTA, gravar
+
+playwright = pytest.importorskip("playwright.sync_api")
+
+
+@pytest.fixture(params=escrita.VERSOES)
+def versao(request, monkeypatch):
+    monkeypatch.setenv(escrita.VARIAVEL_DA_VERSAO, request.param)
+    return request.param
+
+
+@pytest.fixture
+def ligada(monkeypatch):
+    monkeypatch.setenv(escrita.VARIAVEL_DA_VERSAO, "sem_ia")
+
+
+def _compra(site, monkeypatch, tipo=ESTUDO):  # noqa: F811
+    certo = lambda op, **campos: site.chamar(op, campos)  # noqa: E731
+    monkeypatch.setattr(caminho, "certo", certo)
+    ids, _ = _gente(site)
+    compra = caminho.abrir(ids["saude"])
+    caminho.escolher(ids["saude"], compra)
+    caminho.com_precos(ids["saude"], compra)
+    if tipo == TERMO:
+        caminho.escrever(ids["saude"], compra, ESTUDO)
+        for quem, etapa, acao, por in (("saude", "estudo-tecnico", "enviou", "secretaria"), ("ana", "estudo-tecnico", "aprovou", "aprovador"), ("saude", "pesquisa-de-precos", "enviou", "secretaria"),
+                                       ("central", "pesquisa-de-precos", "aprovou", "compras")):
+            assert caminho.andar(ids[quem], compra, etapa, acao, por)["feito"], etapa
+    gravar(ids["saude"], compra, tipo, escrita.converter({tipo: CONTA}, LISTA_DA_CONTA)[tipo], certo=certo)
+    return ids, compra
+
+
+class Leitora(Quem):
+    def ate(self, condicao, em_s=3.0):
+        """A resposta aparece no texto em até 3 segundos, sem a página trocar."""
+        comeco = time.monotonic()
+        while not condicao():
+            assert time.monotonic() - comeco < em_s, self.pg.inner_text("#conteudo")[:3000]
+            self.pg.wait_for_timeout(30)
+        return time.monotonic() - comeco
+
+    def da_lista(self, nome):
+        self.pg.goto(self.site.raiz + "/compras")
+        self.pg.wait_for_load_state()
+        return self.clica(nome)
+
+    def responde(self, seletor, rotulo):
+        self.pg.locator(seletor).click()
+        self.cliques += 1
+        self.passos.append(rotulo)
+
+    def celula(self, parte, linha, coluna):
+        return self.pg.locator(f"#parte-{parte} tbody tr").nth(linha).locator("td").nth(coluna).inner_text().strip()
+
+
+def _id(site, ids, compra, tipo, n):  # noqa: F811
+    return site.chamar("documento.ler", {"usuario_id": ids["saude"], "processo_id": compra, "tipo": tipo})["documento"]["escrita"]["perguntas"][n]
+
+
+def _lido(site, ids, compra, tipo):  # noqa: F811
+    return site.chamar("documento.ler", {"usuario_id": ids["saude"], "processo_id": compra, "tipo": tipo})
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+@pytest.mark.parametrize("tipo", [ESTUDO, TERMO])
+def test_a_secretaria_abre_da_lista_responde_e_envia_e_quem_aprova_gasta_tres(navegador, site, monkeypatch, versao, tipo, largura):  # noqa: F811
+    defeitos: list[str] = []
+    ids, compra = _compra(site, monkeypatch, tipo)
+    quantidade, preco = (_id(site, ids, compra, tipo, n) for n in (0, 1))
+    p = Leitora(navegador, site, "saude", largura, defeitos)
+    p.da_lista("Conferir e enviar")
+    assert f"tipo={tipo}" in p.pg.url and p.pg.locator("#perguntas h2").inner_text() == "Falta responder 2 perguntas"
+    p.foto("o documento com as perguntas")
+    p.responde(f"label[for={quantidade['id']}-1]", "Responder a pergunta 1")
+    esperas = [p.ate(lambda: p.celula(2, 0, 1) == "1.200")]
+    # a pergunta sem opções: um clique no campo, e o resto se escreve com o teclado
+    um, dois = (f"#{preco['id']}_{c['id']}" for c in preco["campos"])
+    p.responde(um, "Responder a pergunta 2")
+    p.pg.keyboard.type("10,50")
+    p.pg.keyboard.press("Tab")
+    esperas.append(p.ate(lambda: p.celula(2, 0, 3) == "R$ 12.600,00"))
+    assert p.pg.evaluate("document.activeElement.id") == dois[1:]          # a resposta que chegou não tirou o cursor do campo seguinte
+    p.pg.keyboard.type("3")
+    # ela aperta Enviar com o cursor ainda no campo: a resposta entra antes, e o clique é um só
+    p.foto("o documento respondido")
+    p.clica("Enviar para aprovação", dentro="#fim", espera=r"/compra\?processo=")
+    assert p.cliques == 2 + 2, p.passos
+    lido = _lido(site, ids, compra, tipo)
+    assert lido["partes"][1]["texto"] == "2.1. O valor estimado é de R$ 12.630,00." and lido["documento"]["escrita"]["perguntas"][1]["respondida"]
+    ana = Leitora(navegador, site, "ana", largura, defeitos)
+    ana.da_lista("Abrir a compra")
+    ana.clica(f"Ler {'o estudo técnico' if tipo == ESTUDO else 'o termo de referência'}", espera="/documento")
+    assert not ana.pg.locator("#perguntas, .lugar-que-falta, [data-muda]").count() and "Sugestão: é o prazo mais comum" in ana.pg.inner_text("#parte-1")
+    ana.foto("quem aprova lê")
+    ana.clica("Aprovar", dentro="#fim", espera=r"/compra\?processo=")
+    assert ana.cliques == 3, ana.passos
+    if arquivo := os.environ.get("CONTATO_CONTA_DOS_CLIQUES"):
+        with open(arquivo, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"motor": os.environ.get("CONTATO_TESTE_NAVEGADOR", "chromium"), "versao": versao, "tipo": tipo, "largura": largura, "secretaria": p.passos, "aprovador": ana.passos, "esperas_s": [round(e, 2) for e in esperas]}, ensure_ascii=False) + "\n")
+    assert not defeitos, "\n".join(dict.fromkeys(defeitos))
+    assert not site.recusados
+
+
+def test_o_lugar_da_tabela_e_a_sugestao_mudam_no_texto_e_o_pdf_sai_igual(navegador, site, monkeypatch, ligada):  # noqa: F811
+    defeitos: list[str] = []
+    ids, compra = _compra(site, monkeypatch)
+    p = Leitora(navegador, site, "saude", 1280, defeitos)
+    p.da_lista("Conferir e enviar")
+    p.pg.get_by_label("Nome (Gestão do contrato), Gestor").fill("Pessoa de Teste")
+    p.pg.keyboard.press("Enter")
+    p.ate(lambda: _lido(site, ids, compra, ESTUDO)["partes"][2]["quadros"][0]["linhas"][0][1] == "Pessoa de Teste")
+    # o que ela escreveu continua num campo, e dá para apagar
+    campo = p.pg.locator("#parte-3 tbody tr").nth(0).locator("input").first
+    playwright.expect(campo).to_have_class(re.compile("escrito"))
+    assert campo.input_value() == "Pessoa de Teste" and p.pg.locator("#parte-3 tbody tr").nth(1).locator("input").first.input_value() == ""
+    # abrir a sugestão e sair sem mudar não grava nada
+    p.pg.get_by_role("link", name="Mudar 5 (cinco) dias úteis").click()
+    p.pg.keyboard.press("Escape")
+    playwright.expect(p.pg.get_by_role("link", name="Mudar 5 (cinco) dias úteis")).to_be_visible()
+    p.pg.get_by_role("link", name="Mudar 5 (cinco) dias úteis").click()
+    p.pg.keyboard.type("10 (dez) dias úteis")
+    p.foto("a sugestão aberta")
+    p.pg.keyboard.press("Enter")
+    p.ate(lambda: "em até 10 (dez) dias úteis" in p.pg.inner_text("#parte-1") and "tinha sugerido “5 (cinco) dias úteis”" in p.pg.inner_text("#parte-1"))
+    p.foto("depois de mudar")
+    p.pg.reload()
+    assert "em até 10 (dez) dias úteis" in p.pg.inner_text("#parte-1")
+    # o PDF diz o que a tela diz, na mesma ordem, e sem a origem da sugestão
+    da_tela = p.pg.evaluate("""() => [...document.querySelectorAll('.folha .parte')].map((parte) => { const copia = parte.cloneNode(true);
+        const campos = [...copia.querySelectorAll('input.lugar-que-falta')];
+        parte.querySelectorAll('input.lugar-que-falta').forEach((c, n) => campos[n].replaceWith(c.value || 'Falta ' + c.title));
+        copia.querySelectorAll('.sugestao,.ferramentas,.corrigir,.por-mim').forEach((e) => e.remove()); return copia.textContent; }).join(' ')""")
+    papel = " ".join(paginas(baixar_documentos._um(site.fonte, ids["saude"], site.fonte.compra(ids["saude"], compra), {"prefeitura": {"nome": "Contagem"}}, ESTUDO)))
+    junto = lambda t: re.sub(r"\s+", "", html.unescape(t))  # noqa: E731
+    assert "Falta" in da_tela and junto(da_tela) in junto(papel) and "sugest" not in papel.lower() and "Quadro do item" not in papel
+    assert not defeitos, "\n".join(dict.fromkeys(defeitos))
+
+
+def test_a_resposta_que_nao_chegou_vai_de_novo_sozinha_e_o_envio_espera_por_ela(navegador, site, monkeypatch, ligada):  # noqa: F811
+    ids, compra = _compra(site, monkeypatch)
+    p = Leitora(navegador, site, "saude", 1280, [])
+    p.da_lista("Conferir e enviar")
+    quedas = []
+
+    def cai(rota):
+        if rota.request.method == "POST" and "acao=responder" in (rota.request.post_data or "") and len(quedas) < 2:
+            quedas.append(1)
+            return rota.fulfill(status=503, body="") if len(quedas) == 1 else rota.abort()
+        return rota.continue_()
+    p.pg.route("**/documento*", cai)
+    p.pg.locator(f"label[for={_id(site, ids, compra, ESTUDO, 0)['id']}-1]").click()
+    p.clica("Enviar para aprovação", dentro="#fim", espera=r"/compra\?processo=")
+    assert len(quedas) == 2 and _lido(site, ids, compra, ESTUDO)["partes"][1]["quadros"][0]["linhas"][0][1] == "1.200"
+
+
+def test_duas_pessoas_no_mesmo_documento(navegador, site, monkeypatch, ligada):  # noqa: F811
+    ids, compra = _compra(site, monkeypatch)
+    p = Leitora(navegador, site, "saude", 1280, [])
+    p.da_lista("Conferir e enviar")
+    q = _id(site, ids, compra, ESTUDO, 0)
+    site.chamar("documento.responder", {"usuario_id": ids["saude"], "processo_id": compra, "tipo": ESTUDO, "respostas": [{"qual": q["id"], "opcao": 0, "valores": {}, "visto": ""}]})
+    p.pg.locator(f"label[for={q['id']}-1]").click()
+    p.ate(lambda: "Outra pessoa mudou este documento" in p.pg.inner_text("#perguntas"))
+    assert p.pg.locator(f"#{q['id']}-0").is_checked() and p.celula(2, 0, 1) == "40"
+    # e o envio de quem estava com a página velha não leva um texto que ela não viu
+    lugar = _lido(site, ids, compra, ESTUDO)["documento"]["escrita"]["lugares"]["cargo (Gestão do contrato), Fiscal"]
+    site.chamar("documento.responder", {"usuario_id": ids["saude"], "processo_id": compra, "tipo": ESTUDO, "respostas": [{"qual": lugar["id"], "opcao": None, "valores": {"texto": "Outro cargo"}, "visto": ""}]})
+    p.clica("Enviar para aprovação", dentro="#fim")
+    assert "Outra pessoa mudou este documento depois que você abriu a página" in p.pg.inner_text("#conteudo") and "Outro cargo" in p.pg.locator("#parte-3").inner_html()
+    p.clica("Enviar para aprovação", dentro="#fim", espera=r"/compra\?processo=")
+
+
+def test_a_resposta_que_muda_segura_o_envio_quando_a_parte_corrigida_a_mao_diz_a_de_antes(navegador, site, monkeypatch, ligada):  # noqa: F811
+    ids, compra = _compra(site, monkeypatch)
+    q = _id(site, ids, compra, ESTUDO, 0)
+    site.chamar("documento.responder", {"usuario_id": ids["saude"], "processo_id": compra, "tipo": ESTUDO, "respostas": [{"qual": q["id"], "opcao": 1, "valores": {}, "visto": ""}]})
+    primeira = _lido(site, ids, compra, ESTUDO)["partes"][0]
+    site.chamar("documento.corrigir_parte", {"usuario_id": ids["saude"], "processo_id": compra, "tipo": ESTUDO, "ordem": 1, "sobre": primeira["id"], "texto": "1.1. Compra de 1.200 vasos pequenos."})
+    p = Leitora(navegador, site, "saude", 1280, [])
+    p.da_lista("Conferir e enviar")
+    p.pg.locator(".respondidas summary").click()
+    p.pg.locator(f"label[for={q['id']}-0]").click()
+    enviar = p.pg.locator("#fim [data-envia]")
+    playwright.expect(enviar).to_be_disabled()
+    p.foto("o aviso da parte corrigida à mão")
+    p.pg.locator("#o-dado-mudou").get_by_role("button", name="Trocar as escolhidas").click()
+    playwright.expect(p.pg.locator("#parte-1")).to_contain_text("Compra de 40 vasos pequenos.")
+    playwright.expect(p.pg.locator("#fim [data-envia]")).to_be_enabled()
+
+
+def test_sem_javascript_um_botao_guarda_tudo(navegador, site, monkeypatch, ligada):  # noqa: F811
+    ids, compra = _compra(site, monkeypatch)
+    q = _id(site, ids, compra, ESTUDO, 0)
+    com = Leitora(navegador, site, "saude", 1280, [])
+    pg = navegador.new_context(java_script_enabled=False, storage_state=com.pg.context.storage_state()).new_page()
+    pg.goto(f"{site.raiz}/documento?processo={compra}&tipo={ESTUDO}&de=compras")
+    pg.check(f"#{q['id']}-1", force=True)          # sem JavaScript o motor do Safari nunca diz que a página parou de se mexer
+    pg.get_by_label("Nome (Gestão do contrato), Fiscal").fill("Outra Pessoa")
+    pg.get_by_role("button", name="Guardar o que escrevi").press("Enter")
+    pg.wait_for_url(re.compile("#perguntas"))
+    partes = _lido(site, ids, compra, ESTUDO)["partes"]
+    assert partes[1]["quadros"][0]["linhas"][0][1] == "1.200" and partes[2]["quadros"][0]["linhas"][1][1] == "Outra Pessoa"
+    pg.get_by_role("link", name="Mudar 5 (cinco) dias úteis").press("Enter")
+    pg.wait_for_url(re.compile("mudar="))
+    pg.get_by_label("O que entra no lugar de 5 (cinco) dias úteis").fill("7 dias úteis")
+    pg.get_by_role("button", name="Guardar o que escrevi").press("Enter")
+    pg.wait_for_url(re.compile("#perguntas"))
+    assert "em até 7 dias úteis" in _lido(site, ids, compra, ESTUDO)["partes"][0]["texto"]
+
+
+def test_com_a_chave_desligada_a_lista_e_a_pagina_sao_as_de_hoje(navegador, site, monkeypatch):  # noqa: F811
+    monkeypatch.setenv(escrita.VARIAVEL_DA_VERSAO, "sem_ia")
+    ids, compra = _compra(site, monkeypatch)
+    monkeypatch.delenv(escrita.VARIAVEL_DA_VERSAO)
+    p = Leitora(navegador, site, "saude", 1280, [])
+    p.da_lista("Abrir a compra")
+    p.clica("Conferir e enviar", espera="/documento")
+    pagina = p.pg.inner_html("#conteudo")
+    assert not re.search(r"perguntas|lugar-que-falta|sugestao|data-envia|respostas", pagina) and 'class="falta-dado"' in pagina and "Escrever tudo de novo" in pagina
+    r = site.fonte.responder(ids["saude"], compra, ESTUDO, [{"qual": "p-0000000000", "opcao": 0, "valores": {}, "visto": ""}])
+    assert "recusado" in r

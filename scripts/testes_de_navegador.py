@@ -16,8 +16,8 @@ FIXO = T("compra") + "::test_a_compra_inteira_pelos_botoes_da_pagina[saude-mater
 GERAIS = [T("telas_sem_corte"), "tests/test_prova_das_telas.py"]   # passam por todas as telas
 # o que é só de uma tela, e os testes que a provam
 TELAS = {
-    r"contato/(tela_da_compra|tela_do_documento|tela_dos_precos|etapas_da_compra)\.py|contato/tela_estatica/compra\.(js|css)":
-        [T("compra"), T("espera"), *GERAIS],
+    r"contato/(tela_da_compra|tela_do_documento|tela_das_respostas|tela_dos_precos|etapas_da_compra)\.py|contato/tela_estatica/compra\.(js|css)":
+        [T("compra"), T("espera"), T("perguntas"), *GERAIS],
     r"contato/(tela_compras_parecidas|compras_para_escolher|parecidas_na_busca)\.py": [T("espera"), T("compra"), *GERAIS],
     r"contato/tela_estatica/interface(-ajustes)?\.(js|css)": [T("pacote"), T("pedido"), *GERAIS],
 }
