@@ -36,6 +36,7 @@ from contato import (
     etapas_da_compra,
     ficha_guardada,
     obra,
+    resposta_no_documento,
     troca_do_dado,
 )
 from contato.compra_em_andamento import CompraInvalida
@@ -428,6 +429,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
         lidas = [dict(p) for p in v.execute(PARTES_DE_AGORA, (documento["id"],)).fetchall()]
         ficha, mudancas = troca_do_dado.ler_ficha(v, processo_id)
         linhas = troca_do_dado.cliques(v, processo_id) if ficha else []
+        da_escrita = resposta_no_documento.para_a_pagina(v, tipo, ficha, lidas) if documento["estado"] == "pronto" else None          # as perguntas e as sugestões do termo e do estudo
         trocou = troca_do_dado.feitas(compra, tipo, lidas, linhas)
         itens = troca_do_dado.para_escolher(v, compra, troca_do_dado.juntos({"id": quem_le.id, "papel": quem_le.papel}, compra, tipo), ficha, mudancas, linhas) if quem_le and documento["estado"] == "pronto" else []
         no_termo = troca_do_dado.no_termo_aprovado(v, compra, ficha, mudancas, linhas) if tipo != troca_do_dado.TERMO else []
@@ -453,7 +455,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
     segundos = _segundos(documento["chamado_em"]) if escrevendo_de_novo else _segundos(documento["comecou_em"], documento["terminou_em"])
     return {"compra": compra, "documento": {**documento, "segundos": segundos,
                                             "falhas_que_restam": restam, "parado": documento["estado"] == "escrevendo" and restam > 0 and _segundos(sinal) >= _espera(documento["voltas_sem_parte"]),
-                                            "diferente": diferente, "a_trocar": a_trocar, "o_termo_visto": troca_do_dado.visto(no_termo) if no_termo else "",
+                                            "diferente": diferente, "a_trocar": a_trocar, "escrita": da_escrita, "o_termo_visto": troca_do_dado.visto(no_termo) if no_termo else "",
                                             "o_termo_diz": [{**d, "frases": [{k: x[k] for k in ("ordem", "tabela", "antes", "valor", "depois")} for x in no_termo if x["chave"] == d["chave"]]}
                                                             for d in com_quem(ficha_guardada.por_dado(no_termo))],
                                             "trocou": [{**{k: t[k] for k in "troca quando dados".split()}, "no_termo": t.get("no_termo", False), "quem": pessoas.get(t["usuario_id"], "")}      # os três juntos: sozinho entre aspas, o último seria lido como a pasta (scripts/caminho_do_leitor.py)

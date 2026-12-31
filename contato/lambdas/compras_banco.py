@@ -274,6 +274,7 @@ from contato import (
     respostas_guardadas,
     publicacao_da_compra,
     requisicao_no_banco,
+    resposta_no_documento,
     secretaria_do_plano,
     toque,
     trava_do_leitor,
@@ -320,6 +321,7 @@ OPERACOES += ("teste.estado", "teste.marcar", "teste.apagar", "teste.do_dia", "t
 OPERACOES += ("acesso.sessao",)      # a sessão ainda vale: a página que saiu da cópia guardada do acesso pergunta antes de responder
 OPERACOES += ("registro_de_acesso.gravar", "registro_de_acesso.ler")   # quem entrou e o que fez (contato/registro_de_acesso.py, migração 0060)
 OPERACOES += ("compra.arquivo", "compra.deixar_pronta", "documento.montar")   # as liberações, o Pronto para publicar e a requisição (migração 0063)
+OPERACOES += ("documento.responder",)   # a resposta da pessoa entra no texto do termo e do estudo (contato/resposta_no_documento.py)
 OPERACOES += ("documento.ler_ficha", "documento.guardar_ficha")   # a ficha da compra, que os quatro documentos leem (migração 0059)
 OPERACOES += ("documento.pegar_a_vez", "documento.soltar_a_vez", "documento.parados")   # um redator por documento de cada vez (migração 0059), e os que ficaram sem ninguém escrevendo
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
@@ -877,6 +879,7 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "documento.trocar_dado": ({"usuario_id", "processo_id", "tipo", "visto", "escolhidas"}, set()),
     "documento.desfazer_troca": ({"usuario_id", "processo_id", "tipo", "troca"}, set()),
     "documento.devolver_o_termo": ({"usuario_id", "processo_id"}, set()),
+    "documento.responder": ({"usuario_id", "processo_id", "tipo", "respostas"}, set()),
     "precos.ler": ({"usuario_id", "processo_id"}, set()),   # a pesquisa de preços (contato/pesquisa_de_precos.py): ler pesquisa sozinho o item que falta
     "precos.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"preco_id", "texto", "empresa", "valor", "dia", "anexo", "devolve"}),
     "precos.justificar_todas": ({"usuario_id", "processo_id"}, set()),
@@ -893,7 +896,7 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "compra.arquivo": ({"usuario_id", "processo_id", "andamento_id"}, set()), "compra.deixar_pronta": ({"usuario_id", "processo_id", "campos"}, {"faltas"}),
     "documento.montar": ({"usuario_id", "documento_id"}, set()),
 }
-DE_OUTRO_ARQUIVO = {"compra.arquivo": liberacoes_da_compra, "compra.deixar_pronta": publicacao_da_compra, "documento.montar": requisicao_no_banco}
+DE_OUTRO_ARQUIVO = {"compra.arquivo": liberacoes_da_compra, "compra.deixar_pronta": publicacao_da_compra, "documento.montar": requisicao_no_banco, "documento.responder": resposta_no_documento}
 
 
 def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:

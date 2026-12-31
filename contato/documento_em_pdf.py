@@ -19,6 +19,7 @@ from contato import estudo_dispensado, forma_da_compra
 from contato import etapas_da_compra as etapas
 from contato import obra
 from contato import tabela_dos_precos
+from contato.escrita_da_compra import DO_COMECO, em_ordem
 from contato.escrita_em_pdf import CORPO, ENTRE, Escrita, Trecho
 
 FUSO = dt.timezone(dt.timedelta(hours=-3))
@@ -42,6 +43,8 @@ _DA_CAPA = re.compile(r"((?:EDITAL DE LICITA|PROCESSO LICITAT|PREG[ÃA]O ELETR|C
 _ANEXO = re.compile(r"ANEXO ([IVXLC]+)(?:, ITEM (\d+))?: (.+)", re.IGNORECASE)
 # as duas últimas linhas da previsão de recursos, que no papel viram os lugares de assinar
 _SE_ASSINA_FORA = re.compile(r"(?m)^(?:Responsável pela elaboração: .*|De acordo do ordenador de despesa: .*)assinatura no SEI\.$")
+# o quadro sem título na escrita: o nome diz só onde ele estava (contato/escrita_da_compra.py)
+_NOME_DE_LUGAR = re.compile(rf"Quadro(?: \d+)? do item [\d.]+|{DO_COMECO.replace('Quadro ', 'Quadro(?: [0-9]+)? ')}")
 _EM_BRANCO = {"nome": "", "matricula": "", "cargo": ""}
 
 
@@ -65,6 +68,12 @@ def blocos(texto: str) -> list[tuple[bool, list[str]]]:
         saida += [(False, linhas[:primeiro])] if primeiro and bloco else []
         saida += [(True, [l.removeprefix("- ") for l in linhas[primeiro:] if l.strip()])] if primeiro < len(linhas) else []
     return saida
+
+
+def pedacos(texto: str, quadros: list[dict[str, Any]]) -> list[str | dict[str, Any]]:
+    """O texto e os quadros na ordem de leitura, a mesma na tela e no papel. O quadro que a escrita nova pôs num item fica logo depois dele, sem o nome de lugar que ela deu. Os outros ficam no
+    fim, como sempre."""
+    return [x if isinstance(x, str) or not _NOME_DE_LUGAR.fullmatch(x["titulo"]) else {**x, "titulo": ""} for x in em_ordem(texto, quadros)]
 
 
 def _texto_da_parte(folha: Escrita, texto: str) -> None:
@@ -231,7 +240,6 @@ def _monta(compra: dict[str, Any], tipo: str, partes: list[dict[str, Any]], *, p
     o_dia = "Contagem, ____ de ______________________ de ________." if folha.brasao else "Data: ____/____/________"
     assinada, anexo, no_fim = False, "", assinam(compra, tipo)
     for n, parte in enumerate(partes):
-        quadros = [(q["titulo"], [_celula(c) for c in q["cabeca"]], [[_celula(c) for c in l] for l in q["linhas"]], q.get("grupos")) for q in parte["quadros"]]
         texto, com_dia, quem = (parte["texto"] or "").strip(), False, []
         if n == len(partes) - 1 or "assinatura" in parte["titulo"].lower():
             texto, com_dia, quem = _para_assinar(texto)
@@ -254,13 +262,18 @@ def _monta(compra: dict[str, Any], tipo: str, partes: list[dict[str, Any]], *, p
             folha.faixa([PREVISAO.upper(), *de_qual])
             titulo, texto = "", _SE_ASSINA_FORA.sub("", texto).strip()
             no_fim = [_campo("Responsável pela elaboração", _pessoa(compra, "requisicao")), _campo("De acordo, ordenador(a) de despesa", _EM_BRANCO)]
-        if quadros and not texto and folha.quadro_deita(*quadros[0][1:3]) != folha.folha["deitada"]:
+        saem = [x if isinstance(x, str) else (x["titulo"], [_celula(c) for c in x["cabeca"]], [[_celula(c) for c in l] for l in x["linhas"]], x.get("grupos")) for x in pedacos(texto, parte["quadros"])]
+        quadro = saem[0] if saem and not isinstance(saem[0], str) else None          # a parte que começa por uma tabela
+        if quadro and folha.quadro_deita(*quadro[1:3]) != folha.folha["deitada"]:
             folha.pagina_nova(not folha.folha["deitada"])          # o título vai para a página deitada, junto da tabela
         if titulo:
-            folha.titulo(titulo, segue=2 * CORPO * ENTRE if texto or not quadros else folha.comeco_do_quadro(*quadros[0]))
-        _texto_da_parte(folha, texto)
-        for q in quadros:
-            folha.quadro(*q)
+            folha.titulo(titulo, segue=folha.comeco_do_quadro(*quadro) if quadro else 2 * CORPO * ENTRE)
+        for x in saem:
+            if isinstance(x, str):
+                folha.volta_a_folha()
+                _texto_da_parte(folha, x)
+            else:
+                folha.quadro(*x)
         if quem:
             # a minuta ganha as duas testemunhas, e no edital assina quem o texto diz, antes dos anexos
             campos = assinam(compra, tipo) if tipo == "minuta_do_contrato" else [_campo(rotulo, _EM_BRANCO) for rotulo in quem]

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
@@ -81,7 +82,31 @@ def para_escolher(v: db.Conexao, compra: Mapping[str, Any], tipos: Sequence[str]
     for tipo in tipos if ficha and mudancas else ():
         d = compra["documentos"][tipo]["id"]
         prontas = [p for p in partes_de_agora(v, d) if p["estado"] == "pronta" and not anexo_do_termo.e_do_anexo(p["chave"])]
-        saem += [{**x, "tipo": tipo, "documento_id": d} for x in ficha_guardada.a_trocar(prontas, ficha, mudancas, certas(linhas, d))]
+        ja_certas = certas(linhas, d)
+        saem += [{**x, "tipo": tipo, "documento_id": d} for x in (*ficha_guardada.a_trocar(prontas, ficha, mudancas, ja_certas), *a_mao_com_a_resposta_velha(prontas, mudancas, ja_certas))]
+    return saem
+
+
+DA_RESPOSTA = "resposta:"          # a chave de uma resposta que mudou, com o nome do lugar dela (contato/resposta_no_documento.py)
+
+
+def a_mao_com_a_resposta_velha(partes: Sequence[Mapping[str, Any]], mudancas: Sequence[Mapping[str, Any]], ja_certas: Collection[tuple[str, int, str]] = ()) -> list[dict[str, Any]]:
+    """A resposta que mudou não troca a parte que a pessoa corrigiu à mão. Cada frase dela que ainda diz a resposta de antes sai aqui, no formato de ficha_guardada.a_trocar."""
+    agora = {m["chave"]: m for m in mudancas if m["chave"].startswith(DA_RESPOSTA)}
+    velhas = sorted({(m["chave"], m["antes"]) for m in mudancas if m["chave"] in agora and m["antes"] and m["antes"] != agora[m["chave"]]["agora"]})
+    saem = []
+    for p in partes if velhas else ():
+        if p["por"] != "pessoa":
+            continue
+        textos = [(None, "", p.get("texto") or ""), *(([i, j, c], assunto, t) for i, j, c, assunto, t in ficha_guardada._celulas(p))]
+        for chave, antes in velhas:
+            d = agora[chave]
+            for quadro, assunto, t in textos:
+                for m in re.finditer(rf"(?<!\w){re.escape(antes)}(?!\w)", t):
+                    de, ate = t.rfind("\n", 0, m.start()) + 1, (t + "\n").find("\n", m.end())
+                    if (chave, p["ordem"], t[de:ate]) not in ja_certas:
+                        saem.append({"chave": chave, "nome": d["nome"], "agora": d["agora"], "ordem": p["ordem"], "tabela": assunto, "antes": t[max(de, m.start() - 220):m.start()], "valor": m[0],
+                                     "depois": t[m.end():min(ate, m.end() + 220)], "novo": d["agora"], "certo": True, "lugar": [quadro, m.start(), m.end()], "frase": t[de:ate]})
     return saem
 
 
