@@ -32,6 +32,7 @@ PAPEIS: dict[str, tuple[str, str, str]] = {
                  "Quando couber, folha resumo, composições e cotações.", "Decreto Municipal 902/2023, artigo 11, § 1º"),
     "art": ("ART ou RRT quitada", "O registro do responsável técnico pelo projeto e pela planilha.", "Decreto Municipal 902/2023, artigo 11, § 1º, VIII"),
     "licenca": ("Licença ambiental prévia", "Só quando couber. Se não couber, a engenharia diz isso por escrito.", "Lei 14.133/2021, artigo 115, § 4º")}
+SO_A_ENGENHARIA = "na obra, o projeto e a planilha vêm da engenharia, e o sistema não escreve este documento"
 SEM_CONFERENCIA = "Informado pela secretaria, sem conferência do conteúdo."
 DO_REDATOR = ("estudo_tecnico", "termo_de_referencia", "edital", "minuta_do_contrato")          # o que o agente redator escreve nas outras compras, e não escreve em obra
 
@@ -40,7 +41,7 @@ DO_REDATOR = ("estudo_tecnico", "termo_de_referencia", "edital", "minuta_do_cont
 
 _DE_OBRA = r"(?:construcao|construir|reforma|reformar|ampliacao|ampliar|pavimentacao|pavimentar|recapeamento|recapear|asfaltamento|asfaltar|drenagem|terraplenagem|demolicao|edificacao|urbanizacao)"
 _DE_MANUTENCAO = r"(?:manutencao|conserto|consertar|reparos?|reparar|pintura|pintar|adequacao|adaptacao|recuperacao|impermeabilizacao|impermeabilizar|revitalizacao)"
-_COMECO = r"^(?:(?:obras?|servicos?|execucao|contratacao|realizacao|empresa|para|especializada|em|de|da|do|a|e)\s+)*"
+_COMECO = r"^(?:(?:obras?|servicos?|execucao|contratacao|realizacao|empresa|para|especializada|pequen[ao]|grande|nova|em|de|da|do|a|e)\s+)*"
 _JEITO = r"(?:\s+(?:pequen[ao]|geral|complet[ao]|parcial|total|preventiva|corretiva|interna|externa|e|pintura|reforma|ampliacao|manutencao))*"
 _LUGAR = (r"(?:\s+(?:predial|prediais|civil)\b|\s+(?:de|da|do|das|dos|em|na|no|nas|nos|a|o)\s+(?:(?:um|uma|nova|novo|a|o)\s+)?(?:predios?|edificios?|escolas?|creches?|cmeis?|telhados?|coberturas?|quadras?|muros?|"
           r"calcadas?|passeios?|ruas?|avenidas?|vias?|pracas?|parques?|pontes?|viadutos?|galpao|galpoes|banheiros?|fachadas?|pisos?|salas?|cozinhas?|auditorios?|ginasios?|campos?|unidades?|ubs|upas?|postos?|hospital|"
@@ -100,9 +101,8 @@ def o_sistema_escreve(compra: Mapping[str, Any], documento: str) -> bool:
 
 
 def espera_a_engenharia(compra: Mapping[str, Any]) -> bool:
-    """A compra de engenharia que ainda não tem estudo. A que começou antes desta mudança, com o estudo já escrito, segue o caminho em que estava."""
-    escrito = (compra.get("documentos") or {}).get("estudo_tecnico")
-    return e_de_engenharia(compra) and (escrito is None or escrito["estado"] == "nao")
+    """A compra de engenharia que não tem estudo enviado. A que começou antes desta mudança, com o estudo já enviado, segue o caminho em que estava."""
+    return e_de_engenharia(compra) and not any(a["etapa"] == "estudo-tecnico" and a["acao"] == "enviou" for a in compra.get("andamentos") or [])
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -208,13 +208,14 @@ def _itens(compra: Mapping[str, Any]) -> list[str]:
 
 def recado(compra: Mapping[str, Any], *, secretaria: str, quem: str) -> str:
     """O recado que pede o projeto e a planilha, pronto para copiar. Sai por regra, do que já está no pedido."""
-    p, qual = compra["processo"], tipo(compra)
-    pecas = "\n".join(f"{n}. {nome}. {vem}" for n, (nome, vem, _) in enumerate(PAPEIS.values(), 1))
+    do_pedido, qual = compra["processo"], tipo(compra)
+    alto = "O que ainda falta receber" if chegaram(compra) else "O que precisamos receber"          # o segundo recado pede só o que falta
+    pecas = "\n".join(f"{n}. {PAPEIS[p][0]}. {PAPEIS[p][1]}" for n, p in enumerate(faltam(compra) or PAPEIS, 1))
     itens = "\n".join(f"- {i}" for i in _itens(compra))
     motivo = _motivo(compra)
-    return (f'Assunto: Projeto e planilha de {p["titulo"]}\n\nPrezados,\n\nA {secretaria} vai contratar {TIPOS[qual if qual != COMUM else OBRA][1]} e pede à engenharia o projeto e a planilha.\n\n'
+    return (f'Assunto: Projeto e planilha de {do_pedido["titulo"]}\n\nPrezados,\n\nA {secretaria} vai contratar {TIPOS[qual if qual != COMUM else OBRA][1]} e pede à engenharia o projeto e a planilha.\n\n'
             f"O que foi pedido:\n{itens}\n\nOnde: {_endereco(compra) or '(escreva o endereço)'}\n" + (f"Por que: {motivo}\n" if motivo else "") +
-            f'Número do pedido: {p["referencia"]}\n\nO que precisamos receber:\n{pecas}\n\n'
+            f'Número do pedido: {do_pedido["referencia"]}\n\n{alto}:\n{pecas}\n\n'
             "Junto com os papéis, escreva o valor total da planilha, o mês da data-base, o prazo da obra e o número do processo no SEI em que eles estão.\n\n"
             f"Atenciosamente,\n{quem}\n{secretaria}\n")
 

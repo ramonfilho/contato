@@ -1,0 +1,219 @@
+"""A compra de obra: o tipo, o recado para a engenharia, os papéis que chegam e a folha (contato/obra.py e contato/tela_da_obra.py, 31/12/2026)."""
+from __future__ import annotations
+
+import base64
+import html
+import io
+import re
+import zipfile
+from decimal import Decimal
+
+import pytest
+
+from contato import etapas_da_compra, obra, tela_do_documento
+from tests.test_compra_em_andamento import ate, banco, certo, escolher, piloto, quem  # noqa: F401
+from tests.test_documento_em_pdf import paginas
+from tests.test_requisicao_e_liberacoes import com_precos  # noqa: F401
+from tests.test_tela_da_compra import site  # noqa: F401
+
+TELHADO, MANUTENCAO, LIMPEZA, MESA = 19224, 1627, 24023, 13200
+DO_CATALOGO = [(TELHADO, "TIPOS ESPECIAIS DE SERVIÇOS DE CONSTRUÇÃO", "CONSTRUCAO / MANUTENCAO / REFORMA - TELHADO"), (MANUTENCAO, "TIPOS ESPECIAIS DE SERVIÇOS DE CONSTRUÇÃO", "MANUTENCAO / REFORMA PREDIAL"),
+               (LIMPEZA, "SERVIÇOS DE LIMPEZA", "LIMPEZA PREDIAL"), (MESA, "TIPOS ESPECIAIS DE SERVIÇOS DE CONSTRUÇÃO", "CONFECCAO DE MOVEL DE MADEIRA")]
+
+
+@pytest.fixture
+def catalogo(banco):  # noqa: F811
+    for codigo, grupo, descricao in DO_CATALOGO:
+        banco.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) VALUES ('servico', %s, %s, 54, %s, 'ativo', '2026-12-20') "
+                      "ON CONFLICT DO NOTHING", (codigo, descricao, grupo))
+    return banco
+
+
+def pedir(usuario, texto, codigo=TELHADO, tipo="servico"):
+    item = {"texto": texto, "quantidade": "1", "unidade": "unidade", "tipo": tipo if codigo else None, "codigo": codigo}
+    return certo("pedido.abrir", usuario_id=usuario, secretaria="saude", itens=[item])["id"]
+
+
+def ler(usuario, compra):
+    return certo("compra.ler", usuario_id=usuario, processo_id=compra)
+
+
+def mudar(usuario, compra, tipo):
+    return certo("compra.mudar_o_tipo", usuario_id=usuario, processo_id=compra, tipo=tipo)
+
+
+def momento(usuario, compra):
+    return etapas_da_compra.situar(ler(usuario, compra))["momento"]
+
+
+def texto_do_pdf(resposta):
+    return " ".join(paginas(base64.b64decode(resposta["body"])))
+
+
+# ---------- o sistema reconhece o tipo sozinho ----------
+
+@pytest.mark.parametrize("texto, codigo, tipo", [
+    ("reforma do telhado da escola", TELHADO, obra.OBRA), ("construção de uma creche", None, obra.OBRA), ("Pavimentação da Rua Dois", None, obra.OBRA), ("obra de ampliação da escola", None, obra.OBRA),
+    ("pequena reforma do banheiro", None, obra.OBRA), ("reforma pequena no banheiro da escola", MANUTENCAO, obra.OBRA),
+    ("manutenção predial da escola", MANUTENCAO, obra.ENGENHARIA), ("manutenção predial", None, obra.ENGENHARIA), ("conserto do telhado do posto", TELHADO, obra.ENGENHARIA),
+    ("manutenção elétrica, com planilha de engenheiro", LIMPEZA, obra.ENGENHARIA), ("projeto de reforma da escola", TELHADO, obra.ENGENHARIA),
+    # a compra comum que cita obra no texto
+    ("limpeza com mão de obra", LIMPEZA, obra.COMUM), ("limpeza com mão de obra", None, obra.COMUM), ("limpeza depois da obra da escola", None, obra.COMUM), ("tinta para a reforma da escola", None, obra.COMUM),
+    ("capacete para obra", None, obra.COMUM), ("manutenção do elevador da escola", None, obra.COMUM), ("reforma de cadeiras", None, obra.COMUM), ("armário para a obra da creche", MESA, obra.COMUM),
+    ("planilha eletrônica", None, obra.COMUM), ("recuperação de obra de arte", None, obra.COMUM), ("papel sulfite", None, obra.COMUM)])
+def test_o_tipo_sai_do_item_e_do_comeco_da_frase(catalogo, quem, texto, codigo, tipo):  # noqa: F811
+    lida = ler(quem["saude"], pedir(quem["saude"], texto, codigo))
+    assert obra.tipo(lida) == tipo and lida["de_obra"] is (tipo != obra.COMUM)
+
+
+def test_o_material_nunca_e_obra():
+    assert not obra.reconhece([{"tipo": "material", "codigo": TELHADO, "texto": "reforma do telhado da escola"}], {TELHADO})
+
+
+# ---------- o que a obra recebe ----------
+
+def test_a_obra_espera_a_engenharia_e_nao_pede_modelo_nem_estudo(catalogo, quem, site, monkeypatch):  # noqa: F811
+    monkeypatch.setenv(tela_do_documento.VARIAVEL_DO_EXEMPLO, "1")
+    monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
+    compra = pedir(quem["saude"], "reforma do telhado da escola")
+    s = etapas_da_compra.situar(ler(quem["saude"], compra))
+    assert (s["momento"], s["vez"], s["falta"]) == ("engenharia", "secretaria", "Falta a engenharia mandar o projeto e a planilha.")
+    pagina = site.pagina("saude", "/compra", f"processo={compra}")
+    assert "Copiar o recado e baixar os PDFs" in pagina and "data-escolhe-o-modelo" not in pagina and "data-adianta-os-precos" not in pagina and "Os papéis chegaram?" in pagina
+    assert "Falta a engenharia mandar o projeto e a planilha." in site.pagina("saude", "/compras")
+    # nenhuma página de documento diz que o sistema não escreve, nem traz o botão de escrever, com o redator de exemplo ligado
+    for tipo in ("estudo_tecnico", "termo_de_referencia", "edital"):
+        do_documento = site.pagina("saude", "/documento", f"processo={compra}&tipo={tipo}")
+        assert "ainda não escreve" not in do_documento and 'value="escrever"' not in do_documento and "a engenharia traz o projeto e a planilha" in do_documento, tipo
+
+
+def test_nem_pelo_envio_direto_o_sistema_escreve_em_obra(catalogo, quem):  # noqa: F811
+    compra = pedir(quem["saude"], "papel sulfite", None)
+    escolher(quem["saude"], compra)
+    documento = certo("documento.comecar", usuario_id=quem["saude"], processo_id=compra, tipo="estudo_tecnico")
+    assert documento["chamar"]
+    mudar(quem["saude"], compra, obra.OBRA)          # a compra virou obra no meio da escrita
+    assert "recusado" in certo("documento.comecar", usuario_id=quem["saude"], processo_id=compra, tipo="estudo_tecnico", de_novo=True) and momento(quem["saude"], compra) == "engenharia"
+    catalogo.execute("UPDATE documento_do_processo SET chamado_em = '2026-01-01T00:00:00-03:00' WHERE id = %s", (documento["documento_id"],))
+    assert certo("documento.retomar", usuario_id=quem["saude"], processo_id=compra, tipo="estudo_tecnico")["chamar"] is False
+
+
+def test_o_recado_traz_o_pedido_e_os_papeis_da_lei(catalogo, quem, site):  # noqa: F811
+    compra = pedir(quem["saude"], "reforma do telhado da escola")
+    pagina = site.pagina("saude", "/compra", f"processo={compra}")
+    recado = html.unescape(re.search(r'id="recado-da-obra"[^>]*>(.*?)</textarea>', pagina, re.DOTALL)[1])
+    for trecho in ("reforma do telhado da escola (1 unidade)", "Projeto básico completo", "Projeto executivo", "sem ele", "Planilha orçamentária completa", "ART ou RRT", "Licença ambiental prévia", "Só quando couber",
+                   "número do processo no SEI", "Secretaria Municipal de Saúde"):
+        assert trecho in recado, trecho
+    assert "—" not in recado and ";" not in recado
+
+
+def test_os_papeis_que_chegam_entram_na_folha_e_no_documento_do_pedido(catalogo, quem, site):  # noqa: F811
+    compra = pedir(quem["saude"], "reforma do telhado da escola")
+    vazia = texto_do_pdf(site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=folha_da_obra"))
+    assert "Nenhum papel chegou ainda." in vazia and "Informado pela secretaria, sem conferência do conteúdo." in vazia and "Falta o valor da planilha" in vazia
+    campos = {"processo": str(compra), "acao": "obra", "chegou_projeto": "1", "chegou_planilha": "1", "valor_da_planilha": "195.500,00", "data_base": "outubro de 2026", "prazo_da_obra": "180 dias", "sei_da_obra": "2026.01.123"}
+    volta = site.abre("saude", "/compra", campos=campos)
+    assert volta["statusCode"] == 303 and "baixar=1" in volta["headers"]["location"]
+    folha = texto_do_pdf(site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=folha_da_obra"))
+    for trecho in ("Chegaram 2 de 5.", "R$ 195.500,00", "10/2026", "180 dias", "Processo no SEI: 2026.01.123"):
+        assert trecho in folha, trecho
+    assert "R$ 195.500,00, pela planilha da engenharia, com data-base de 10/2026" in texto_do_pdf(site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=pedido"))
+    pagina = site.pagina("saude", "/compra", f"processo={compra}&feito=obra&baixar=1")
+    assert "Faltam 3 papéis da engenharia." in pagina and "Copiar o recado do que falta" in pagina and "data-baixa-sozinho" in pagina and "Papéis da engenharia que chegaram: Projeto básico completo, Planilha" in pagina
+    recado = html.unescape(re.search(r'id="recado-da-obra"[^>]*>(.*?)</textarea>', pagina, re.DOTALL)[1])
+    assert "O que ainda falta receber:\n1. Projeto executivo" in recado and "Planilha orçamentária completa" not in recado
+    # chegou o resto: um campo só liga os cinco, e o segundo envio igual não grava outra linha
+    assert site.abre("saude", "/compra", campos={**campos, "chegou_tudo": "1"})["statusCode"] == 303
+    quantas = catalogo.execute("SELECT count(*) AS n FROM campo_da_compra WHERE processo_id = %s", (compra,)).fetchone()["n"]
+    assert site.abre("saude", "/compra", campos={**campos, "chegou_tudo": "1"})["statusCode"] == 303
+    assert catalogo.execute("SELECT count(*) AS n FROM campo_da_compra WHERE processo_id = %s", (compra,)).fetchone()["n"] == quantas
+    pagina = site.pagina("saude", "/compra", f"processo={compra}")
+    assert "Os papéis da engenharia chegaram." in pagina and "data-baixa-sozinho" not in pagina
+
+
+def test_baixar_todos_leva_o_pedido_e_a_folha_e_a_compra_comum_nao_tem_folha(catalogo, quem, site):  # noqa: F811
+    compra = pedir(quem["saude"], "reforma do telhado da escola")
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=todos")["body"]))) as z:
+        assert z.namelist() == ["1 Documento de Formalização da Demanda.pdf", "2 Folha dos Papéis da Engenharia.pdf"]
+    comum = pedir(quem["saude"], "papel sulfite", None)
+    assert site.abre("saude", "/documento/baixar", f"processo={comum}&tipo=folha_da_obra")["statusCode"] == 303
+    pagina = site.pagina("saude", "/compra", f"processo={comum}")
+    assert "Folha dos papéis" not in pagina and "Os papéis chegaram?" not in pagina and "É obra" in pagina
+
+
+@pytest.mark.parametrize("campo, escrito, frase", [("valor_da_planilha", "muito", "valor total da planilha"), ("valor_da_planilha", "0", "valor total da planilha"), ("data_base", "13/2026", "mês e o ano"),
+                                                    ("prazo_da_obra", "6", "em dias ou em meses")])
+def test_o_que_nao_da_para_ler_volta_com_o_que_a_pessoa_escreveu(catalogo, quem, site, campo, escrito, frase):  # noqa: F811
+    compra = pedir(quem["saude"], "reforma do telhado da escola")
+    volta = site.abre("saude", "/compra", campos={"processo": str(compra), "acao": "obra", "chegou_art": "1", campo: escrito})
+    assert volta["statusCode"] == 400 and frase in volta["body"] and f'value="{escrito}"' in volta["body"] and re.search(r'id="chegou_art"[^>]* checked', volta["body"])
+    assert not catalogo.execute("SELECT 1 FROM campo_da_compra WHERE processo_id = %s", (compra,)).fetchone()
+
+
+@pytest.mark.parametrize("escrito, lido", [("01/10/2026", "10/2026"), ("10-2026", "10/2026"), ("março/2026", "03/2026"), ("1/2027", "01/2027"), ("0/2026", None), ("ontem", None)])
+def test_a_data_base_e_um_mes(escrito, lido):
+    assert obra._mes(escrito) == lido
+
+
+@pytest.mark.parametrize("escrito, lido", [("180 dias", "180 dias"), ("1 mes", "1 mês"), ("12 MESES", "12 meses"), ("90 dias uteis", "90 dias úteis"), ("0 dias", None), ("logo", None)])
+def test_o_prazo_tem_dias_ou_meses(escrito, lido):
+    assert obra._tempo(escrito) == lido
+
+
+# ---------- a pessoa muda o tipo ----------
+
+def test_trocar_o_tipo_nos_dois_sentidos_e_um_clique(catalogo, quem, site):  # noqa: F811
+    compra = pedir(quem["saude"], "reforma do telhado da escola")
+    muda = lambda tipo: site.abre("saude", "/compra", campos={"processo": str(compra), "acao": "mudar_o_tipo", "tipo_da_compra": tipo})["statusCode"]  # noqa: E731
+    assert muda(obra.COMUM) == 303 and momento(quem["saude"], compra) == "escolhendo" and ler(quem["saude"], compra)["de_obra"] is False
+    pagina = site.pagina("saude", "/compra", f"processo={compra}")
+    assert "Tipo da compra: compra comum" in pagina and "Os papéis chegaram?" not in pagina
+    assert muda(obra.ENGENHARIA) == 303 and momento(quem["saude"], compra) == "engenharia"
+    assert muda(obra.OBRA) == 303 and obra.tipo(ler(quem["saude"], compra)) == obra.OBRA
+    assert mudar(quem["saude"], compra, obra.OBRA)["mudou"] is False and "recusado" in certo("compra.mudar_o_tipo", usuario_id=quem["saude"], processo_id=compra, tipo="ponte")
+
+
+def test_a_compra_comum_que_passou_do_estudo_sem_ter_um_volta_quando_vira_obra(catalogo, quem):  # noqa: F811
+    compra = pedir(quem["saude"], "papel sulfite", None)
+    escolher(quem["saude"], compra)
+    catalogo.execute("INSERT INTO movimento_do_processo (processo_id, tipo, de_etapa, para_etapa, usuario_id, feito_em) VALUES (%s, 'avanco', 'pedido', 'estudo-tecnico', %s, '2026-12-31T08:00:00-03:00'), "
+                     "(%s, 'avanco', 'estudo-tecnico', 'pesquisa-de-precos', %s, '2026-12-31T08:00:01-03:00')", (compra, quem["saude"], compra, quem["saude"]))
+    assert momento(quem["saude"], compra) == "conferir"
+    mudar(quem["saude"], compra, obra.OBRA)
+    lida = ler(quem["saude"], compra)
+    assert lida["processo"]["etapa"] == "estudo-tecnico" and etapas_da_compra.situar(lida)["momento"] == "engenharia" and "mudou para obra" in lida["movimentos"][-1]["motivo"]
+
+
+def test_a_obra_que_comecou_antes_com_o_estudo_enviado_segue_de_onde_estava(com_precos, catalogo, quem, site):  # noqa: F811
+    compra = pedir(quem["saude"], "papel sulfite", None)
+    ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    catalogo.execute("UPDATE item_do_pedido SET tipo = 'servico', codigo = %s, texto = 'reforma do telhado', descricao = 'TELHADO' WHERE processo_id = %s", (TELHADO, compra))
+    s = etapas_da_compra.situar(ler(quem["saude"], compra))
+    assert (s["etapa"], s["momento"]) == ("pesquisa-de-precos", "conferir")
+    pagina = site.pagina("saude", "/compra", f"processo={compra}")
+    assert "Conferir os preços" in pagina and "Os papéis chegaram?" in pagina          # segue o caminho dela, e já pode guardar os papéis
+    mudar(quem["saude"], compra, obra.ENGENHARIA)
+    assert etapas_da_compra.situar(ler(quem["saude"], compra))["etapa"] == "pesquisa-de-precos"
+    mudar(quem["saude"], compra, obra.COMUM)
+    mudar(quem["saude"], compra, obra.OBRA)
+    assert etapas_da_compra.situar(ler(quem["saude"], compra))["etapa"] == "pesquisa-de-precos"
+
+
+# ---------- quem pode ----------
+
+def test_quem_nao_e_da_secretaria_dona_nao_ve_nem_grava(catalogo, quem, site):  # noqa: F811
+    compra = pedir(quem["saude"], "reforma do telhado da escola")
+    assert site.abre("obras", "/compra", f"processo={compra}")["statusCode"] == 404
+    assert site.abre("obras", "/documento/baixar", f"processo={compra}&tipo=folha_da_obra")["statusCode"] == 404
+    for acao in ({"acao": "mudar_o_tipo", "tipo_da_compra": obra.COMUM}, {"acao": "obra", "chegou_tudo": "1"}):
+        assert site.abre("obras", "/compra", campos={"processo": str(compra), **acao})["statusCode"] == 404
+    assert not catalogo.execute("SELECT 1 FROM campo_da_compra WHERE processo_id = %s", (compra,)).fetchone()
+    assert certo("compra.anotar_a_obra", usuario_id=quem["central"], processo_id=compra, campos={obra.VALOR: "100000"})["mudou"]          # o setor de compras também anota
+    assert obra.valor(ler(quem["saude"], compra)) == Decimal("100000.00")
+
+
+def test_a_compra_comum_recusa_os_papeis_e_o_campo_que_nao_existe(catalogo, quem):  # noqa: F811
+    comum = pedir(quem["saude"], "papel sulfite", None)
+    assert "compra comum" in certo("compra.anotar_a_obra", usuario_id=quem["saude"], processo_id=comum, campos={obra.VALOR: "10"})["recusado"]
+    assert "recusado" in certo("compra.anotar_a_obra", usuario_id=quem["saude"], processo_id=comum, campos={obra.TIPO: obra.OBRA})

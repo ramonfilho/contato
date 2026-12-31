@@ -16,6 +16,7 @@ import re
 from typing import Any
 
 from contato import etapas_da_compra as etapas
+from contato import obra
 from contato import tabela_dos_precos
 from contato.escrita_em_pdf import CORPO, ENTRE, Escrita, Trecho
 
@@ -23,7 +24,7 @@ FUSO = dt.timezone(dt.timedelta(hours=-3))
 FALTA = re.compile(r"\[FALTA:\s*([^\]]+)\]")
 MAPA = "mapa_de_precos"
 # o nome no papel, que na prefeitura é mais comprido que o da tela
-NO_PAPEL = {"pedido": "Documento de Formalização da Demanda", "estudo_tecnico": "Estudo Técnico Preliminar", MAPA: "Mapa de Apuração de Pesquisa de Preços",
+NO_PAPEL = {"pedido": "Documento de Formalização da Demanda", obra.FOLHA: "Folha dos Papéis da Engenharia", "estudo_tecnico": "Estudo Técnico Preliminar", MAPA: "Mapa de Apuração de Pesquisa de Preços",
             "termo_de_referencia": "Termo de Referência", "requisicao": "Requisição de Compra", "edital": "Edital", "minuta_do_contrato": "Minuta do Contrato"}
 # na ordem em que a compra anda, que é a ordem do processo
 NA_ORDEM = ("pedido", "estudo_tecnico", MAPA, "termo_de_referencia", "requisicao", "edital", "minuta_do_contrato")
@@ -145,7 +146,7 @@ def _campo(rotulo: str, quem: dict[str, str] | None = None, *linhas: str) -> dic
 
 def assinam(compra: dict[str, Any], tipo: str) -> list[dict[str, Any]]:
     secretario = _campo(secretario_de(compra["processo"]["secretaria"]), _EM_BRANCO)
-    etapa = {"pedido": "pedido", MAPA: "pesquisa-de-precos"}.get(tipo) or etapas.ETAPA_DO_DOCUMENTO[tipo]
+    etapa = {"pedido": "pedido", obra.FOLHA: "pedido", MAPA: "pesquisa-de-precos"}.get(tipo) or etapas.ETAPA_DO_DOCUMENTO[tipo]
     quem = _pessoa(compra, etapa)
     if tipo == "edital":
         da_casa = any(x in compra["processo"]["secretaria"].lower() for x in FAZEM_O_PROPRIO_EDITAL)
@@ -153,11 +154,11 @@ def assinam(compra: dict[str, Any], tipo: str) -> list[dict[str, Any]]:
     if tipo == "minuta_do_contrato":
         testemunha = _campo("Testemunha", None, "Nome:", "RG:", "CPF:")
         return [_campo("Contratante", None, "Município de Contagem", secretario["rotulo"]), _campo("Contratada", None, "Nome:", "CPF:"), testemunha, testemunha]
-    rotulo = {"pedido": "Responsável pelo pedido", "estudo_tecnico": "Responsável pela elaboração", MAPA: "Responsável pela pesquisa de preços",
+    rotulo = {"pedido": "Responsável pelo pedido", obra.FOLHA: "Responsável pelo pedido", "estudo_tecnico": "Responsável pela elaboração", MAPA: "Responsável pela pesquisa de preços",
               "termo_de_referencia": "Responsável pela consolidação do termo", "requisicao": "Requisitante"}[tipo]
     if tipo == "termo_de_referencia":
         secretario = {**secretario, "aprova": ("Aprovação do termo de referência", APROVO)}
-    return [_campo(rotulo, quem)] if tipo == MAPA else [_campo(rotulo, quem), secretario]
+    return [_campo(rotulo, quem)] if tipo in (MAPA, obra.FOLHA) else [_campo(rotulo, quem), secretario]
 
 
 def _assina(folha: Escrita, o_dia: str, campos: list[dict[str, Any]], lado_a_lado: bool = False) -> None:
@@ -173,7 +174,7 @@ def _assina(folha: Escrita, o_dia: str, campos: list[dict[str, Any]], lado_a_lad
 
 def e_rascunho(compra: dict[str, Any], tipo: str) -> bool:
     """O que ainda não foi enviado, e o que voltou para corrigir. O documento do pedido já nasce pronto."""
-    if tipo == "pedido":
+    if tipo in ("pedido", obra.FOLHA):
         return False
     if tipo == MAPA:
         s = etapas.situar(compra)

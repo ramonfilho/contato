@@ -337,6 +337,19 @@
   }
   document.addEventListener('input', function (e) { var forma = e.target.closest('[data-so-se-mudar]'); if (forma) acendeSeMudou(forma); });
   window.addEventListener('pageshow', function () { todos('[data-so-se-mudar]').forEach(acendeSeMudou); });
+  // a obra: Chegou tudo liga os cinco papéis num clique, e desliga quando a pessoa tira um deles. Depois de salvar, a folha baixa sozinha, uma vez só: recarregar a página não a baixa de novo
+  document.addEventListener('change', function (e) {
+    var forma = e.target.closest('.papeis-da-obra'), tudo = forma && $('[data-todos-os-papeis]', forma);
+    if (!tudo) return;
+    if (e.target === tudo) todos('[data-um-papel]', forma).forEach(function (c) { c.checked = tudo.checked; });
+    else tudo.checked = todos('[data-um-papel]', forma).every(function (c) { return c.checked; });
+  });
+  document.addEventListener('ui:pronto', function () {
+    var folha = $('[data-baixa-sozinho]');
+    if (!folha) return;
+    history.replaceState(history.state, '', location.href.replace(/&baixar=1/, ''));
+    folha.click();
+  });
   // copiar um texto da página, e levar a empresa consultada ao lugar de anotar a resposta
   document.addEventListener('click', function (e) {
     var copia = e.target.closest('[data-copia]'), responde = e.target.closest('[data-responde]');

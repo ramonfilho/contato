@@ -34,6 +34,7 @@ from contato import (
     db,
     etapas_da_compra,
     ficha_guardada,
+    obra,
     troca_do_dado,
 )
 from contato.compra_em_andamento import CompraInvalida
@@ -99,6 +100,8 @@ def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
         antes = compra["documentos"].get(tipo)
+        if (de_novo or antes is None) and not obra.o_sistema_escreve(compra, tipo):
+            raise CompraInvalida(obra.SO_A_ENGENHARIA)
         # quem descarta no meio da escrita abre outra versão. O segundo clique dessa mesma ordem encontra a versão que acabou de nascer
         if antes is not None and (not de_novo or (antes["estado"] == "escrevendo" and _segundos(antes["comecou_em"]) < SEGUNDO_CLIQUE_S)):
             return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False}
@@ -118,11 +121,13 @@ def retomar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str) ->
     """Diz à tela para chamar o redator outra vez quando a escrita parou. Só um pedido em cada espera recebe chamar=True, por mais páginas que perguntem,
     e com ele vai quantas chamadas seguidas já não deram nenhuma parte pronta. No teto de falhas do dia ninguém chama, mesmo com a página aberta."""
     _tipo(tipo)
-    falhas = _falhas_de_hoje(con, processo_id, tipo)
+    falhas, cadastro = _falhas_de_hoje(con, processo_id, tipo), compra_em_andamento.do_cadastro(con, usuario_id, processo_id)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         documento = _ultima_versao(a, processo_id, tipo)
         if documento is None:
             raise CompraInvalida(FORA_DO_ALCANCE)
+        if not obra.o_sistema_escreve(compra_em_andamento.ler_para_gravar(a, processo_id, cadastro), tipo):          # a compra virou obra no meio da escrita
+            return {"documento_id": documento["id"], "tipo": tipo, "chamar": False}
         partes = a.execute(PARTES_DE_AGORA, (documento["id"],)).fetchall()
         escrevendo = documento["terminou_em"] is None or any(p["estado"] != "pronta" for p in partes)
         sinal = max([documento["chamado_em"], *(p["gravada_em"] for p in partes)])
