@@ -105,10 +105,33 @@ def liberacoes(compra: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return valem
 
 
+def ressalva_do_juridico(compra: dict[str, Any]) -> dict[str, Any] | None:
+    """O parecer que só pediu correções. Com elas feitas a compra não volta ao jurídico: a autoridade atesta que foram atendidas, no mesmo clique da autorização (Decreto 730/2018,
+    artigo 6º). O parecer novo toma o lugar deste, e a autoridade que devolve pede outro, porque o edital muda por um motivo que o jurídico não leu."""
+    ressalva = None
+    for a in compra["andamentos"]:
+        if a["por"] == "juridico":
+            ressalva = a if a["resposta"] == "com_correcoes" else None
+        elif a["por"] in DE_FORA and a["acao"] == "devolveu":
+            ressalva = None
+    return ressalva
+
+
+def atestado(ressalva: dict[str, Any]) -> str:
+    """O que a autoridade atesta no mesmo clique da autorização, no lugar do segundo parecer. O texto é o do Anexo I do Decreto 730/2018."""
+    qual = " ".join(x for x in (f'nº {ressalva["numero"]},' if ressalva.get("numero") else "", f'de {"/".join(reversed(ressalva["dia"].split("-")))}' if ressalva.get("dia") else "") if x)
+    return (f"Atesto que foram seguidas as recomendações do parecer jurídico {qual}".strip() + ", e que as ressalvas foram supridas no caso concreto. Fica dispensada a remessa dos autos para "
+            "reexame pela Procuradoria-Geral do Município, conforme o Decreto nº 730/2018, artigo 6º.")
+
+
 def devolvida_por_quem_libera(compra: dict[str, Any]) -> dict[str, Any] | None:
     """A resposta de fora que trouxe a compra de volta, enquanto ninguém enviou de novo. É dela que a página tira o motivo, o dia e o arquivo."""
     ultimo = next((a for a in reversed(compra["andamentos"]) if a["acao"] in ("enviou", "devolveu")), None)
     return ultimo if ultimo and ultimo["acao"] == "devolveu" and ultimo["por"] in DE_FORA else None
+
+
+def para_onde_vai_o_edital(compra: dict[str, Any]) -> str:
+    return "a autorização" if ressalva_do_juridico(compra) else "o parecer"
 
 
 def numeros_gravados(compra: dict[str, Any]) -> bool:
@@ -130,7 +153,7 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
             return ponto("pronto", COMPRAS, "O edital está pronto para publicar.", "Ver os documentos")
         return ponto("numeros", COMPRAS, "Faltam os números do edital, do processo e do pregão.", "Preencher os números")
     if etapa == "aprovacoes":
-        dadas = {a["por"] for a in _da_volta_de_agora(compra, etapa) if a["acao"] == "aprovou"}
+        dadas = {a["por"] for a in _da_volta_de_agora(compra, etapa) if a["acao"] == "aprovou"} | ({"juridico"} if ressalva_do_juridico(compra) else set())
         falta = next((q for q in DAS_APROVACOES if q not in dadas), DAS_APROVACOES[-1])
         return ponto(falta, COMPRAS, *O_QUE_FALTA_DE_FORA[falta])
     ultimo = _ultima_resposta(compra, etapa)
@@ -154,7 +177,7 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
     if voltou:
         return ponto("corrigir", dono, f"{oque[0].upper()}{oque[1:]} {'voltaram' if etapa == 'edital' else 'voltou'} para corrigir.", "Corrigir e enviar", voltou["motivo"])
     escrito = "estão escritos" if etapa == "edital" else "está escrita" if etapa == "requisicao" else "está escrito"
-    return ponto("conferir", dono, f"{oque[0].upper()}{oque[1:]} {escrito}. Falta conferir e {'mandar para o parecer' if etapa == 'edital' else 'enviar'}.", "Conferir e enviar")
+    return ponto("conferir", dono, f"{oque[0].upper()}{oque[1:]} {escrito}. Falta conferir e {f'mandar para {para_onde_vai_o_edital(compra)}' if etapa == 'edital' else 'enviar'}.", "Conferir e enviar")
 
 
 def faz_a_parte_de(quem: dict[str, Any], compra: dict[str, Any]) -> tuple[str, ...]:

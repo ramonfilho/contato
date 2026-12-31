@@ -97,11 +97,11 @@ def test_da_ccoaf_ate_pronto_para_publicar_com_uma_volta_por_correcao(com_precos
     assert volta["headers"]["location"] == f"{BASE}/compra?{onde}&feito=voltou"
     da_compra, do_edital = site.pagina("central", "/compra", onde), site.pagina("central", "/documento", f"{onde}&tipo=edital")
     assert "O jurídico pediu correções. O edital e a minuta voltaram para corrigir." in da_compra and "Motivo: Falta o índice que corrige o preço." in da_compra
-    assert "O jurídico pediu correções." in do_edital and "Número 12/2026." in do_edital and "Mandar para o parecer" in do_edital
+    assert "O jurídico pediu correções." in do_edital and "Número 12/2026." in do_edital and "Mandar para a autorização" in do_edital
     assert andar(quem["central"], compra, "edital", "enviou", "compras")["feito"] is True
-    assert liberar_pela_tela(site, compra, "juridico", "favoravel", texto_da_liberacao="Pela legalidade.")["headers"]["location"].endswith("&feito=favoravel#autoridade")
     registradas = site.pagina("central", "/liberacoes", onde)
-    assert "Há dinheiro. Número 77/2026, de " + HOJE_BR in registradas and "em nome da CCOAF" in registradas and "Ver o texto do parecer" in registradas and "Registrar a autorização" in registradas
+    assert "Há dinheiro. Número 77/2026, de " + HOJE_BR in registradas and "em nome da CCOAF" in registradas and "Com correções. Número 12/2026, de " + HOJE_BR in registradas
+    assert "Registrar a autorização" in registradas and "Atesto que foram seguidas as recomendações do parecer jurídico nº 12/2026" in registradas
     fim = liberar_pela_tela(site, compra, "autoridade", "autorizada", numero="31/2026")
     assert fim["headers"]["location"] == f"{BASE}/publicar?{onde}&feito=autorizada"
     # os números, só agora

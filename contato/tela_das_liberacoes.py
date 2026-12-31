@@ -80,6 +80,7 @@ def _formulario(base: str, cascata: dict, compra: dict, qual: str, de: str, digi
             f'<div class="dois-campos">{visual._campo_data("dia-da-liberacao", "dia", t["dia"], dia or tc.agora().date().isoformat())}'
             f'<div class="br-input"><label for="numero-da-liberacao">{_e(t["numero"])}</label><input id="numero-da-liberacao" name="numero" type="text" maxlength="60" value="{_e(digitado.get("numero", ""))}" autocomplete="off"></div></div>'
             + (_campo_do_arquivo("arquivo-da-liberacao", t["arquivo"]) if t["arquivo"] else "")
+            + (f'<p class="ajuda">{_e(etapas.atestado(ressalva))}</p>' if qual == "autoridade" and (ressalva := etapas.ressalva_do_juridico(compra)) else "")
             + f'<div class="br-textarea" data-caixa-do-texto{"" if rotulo or digitado.get("texto_da_liberacao") else " data-so-no-nao"}><label for="texto-da-liberacao">{_e(caixa)}</label>'
               f'<textarea id="texto-da-liberacao" name="texto_da_liberacao" rows="4" maxlength="60000">{_e(digitado.get("texto_da_liberacao", ""))}</textarea></div>'
               f'<div class="acoes-linha"><button class="br-button primary" type="submit">{_e(botao)}</button><span class="quieto" data-o-que-falta role="status" data-pede-agora="{pede}"></span></div></form>')
@@ -95,12 +96,12 @@ def _para_abrir(base: str, compra: dict, qual: str) -> str:
 
 def _cartao(base: str, cascata: dict, compra: dict, s: dict, qual: str, n: int, de: str, digitado: dict[str, str]) -> str:
     valem, t = etapas.liberacoes(compra), AS_TRES[qual]
-    a, da_vez = valem.get(qual), s["momento"] == qual
+    a, da_vez = valem.get(qual) or (etapas.ressalva_do_juridico(compra) if qual == "juridico" else None), s["momento"] == qual
     if a:
         marca = tc.etiqueta("ok", "check", "Registrada")
         texto = compra.get("papeis", {}).get(str(a["id"]), {}).get("texto")
         miolo = (f'<p><strong>{_e(como_foi(compra, a))}</strong></p><p class="quieto">Registrada por {_e(tc.quem_registrou(compra, a))}, {tc.quando(a["feito_em"])}.</p>'
-                 + (f'<details><summary>Ver o texto do parecer</summary><p class="texto-do-papel">{_e(texto)}</p></details>' if texto else "")
+                 + (f'<details><summary>Ver o {"atestado" if qual == "autoridade" else "texto do parecer"}</summary><p class="texto-do-papel">{_e(texto)}</p></details>' if texto else "")
                  + tc._se(link_do_arquivo(base, compra, a), '<div class="acoes-linha">', "</div>"))
     elif da_vez:
         marca = tc.etiqueta("info", "clock", "Esperando")

@@ -415,14 +415,13 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     central.pg.check("input[value=com_correcoes]")
     assert central.pg.locator("#liberar button[type=submit]").is_disabled()
     central.pg.fill("#texto-da-liberacao", "Falta dizer o índice que corrige o preço.")
-    central.confere("parecer com correcoes").clica("Registrar e voltar ao edital")
+    central.pg.set_input_files("#arquivo-da-liberacao", {"name": "parecer.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4\n%%EOF"})
+    central.espera("parecer.pdf").confere("parecer com correcoes").clica("Registrar e voltar ao edital")
     central.espera("O jurídico pediu correções.").espera("Falta dizer o índice que corrige o preço.").confere("compra que voltou").clica("Corrigir e enviar", vai="tipo=edital")
     _corrige(central.espera("O jurídico pediu correções.").confere("edital que voltou"), 2, "O preço é corrigido pelo IPCA depois de 12 meses.")
-    central.clica("Mandar para o parecer", dentro="#fim")
-    central.espera("Falta o parecer do jurídico.").clica("Registrar o parecer", vai="/liberacoes")
-    central.pg.set_input_files("#arquivo-da-liberacao", {"name": "parecer.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4\n%%EOF"})
-    central.espera("parecer.pdf").clica("Registrar o parecer favorável")
-    central.espera("Falta a autorização da autoridade.").confere("autoridade").clica("Registrar a autorização", vai="/publicar")
+    # corrigido, o edital não volta ao jurídico: a autoridade atesta as correções no clique da autorização
+    central.clica("Mandar para a autorização", dentro="#fim").espera("Falta a autorização da autoridade.").confere("autoridade").clica("Registrar a autorização", vai="/liberacoes")
+    central.espera("Atesto que foram seguidas as recomendações do parecer jurídico").confere("atestado").clica("Registrar a autorização", vai="/publicar")
 
     # só agora os números são obrigatórios, e a data da disputa já vem contada
     central.espera("Faltam só os números.").confere("numeros")

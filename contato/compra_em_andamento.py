@@ -316,6 +316,8 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
         if etapa == "edital" and (impede := troca_do_dado.o_que_impede_o_edital(a, compra)):
             raise CompraInvalida(impede)
         ultima_autorizacao = etapa == "aprovacoes" and acao == "aprovou" and por == etapas_da_compra.DAS_APROVACOES[-1]
+        if ultima_autorizacao and (ressalva := etapas_da_compra.ressalva_do_juridico(compra)):
+            dita["texto"] = "\n\n".join(x for x in (etapas_da_compra.atestado(ressalva), dita["texto"]) if x)
         if etapa == "pesquisa-de-precos" and acao != "devolveu" and (impede := pesquisa_de_precos.o_que_impede(a, processo_id, acao)):
             raise CompraInvalida(impede)
         novo = a.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, motivo, resposta, dia, numero, texto, depois_do_movimento, usuario_id, feito_em) "
