@@ -744,10 +744,15 @@ def por_chegar(situacao: dict, pesquisa: dict, confere: bool) -> frozenset[int]:
     return frozenset(i["item_id"] for i in pesquisa["itens"] if i["falta"] == "sem_pesquisa" or (confere and i["espera"]))
 
 
+def _itens_do_endereco(texto: str) -> list[int]:
+    """Os números dos itens que a página põe no endereço, separados por traço."""
+    return [n for n in map(inteiro, texto.split("-")) if n]
+
+
 def chegada(pg: Pagina, pesquisa: dict, esperam: str, so_atencao: bool) -> dict:
     """O que o compra.js põe na página aberta, sem ela abrir de novo: a linha de cada item que ele ainda esperava e já está pronto, e o que muda em volta da lista.
     Enquanto falta preço só a contagem anda. Com o último entram o aviso do alto, os botões da lista, o total, o envio e qual item abre para quem só esperou."""
-    s, quem, pedidos = etapas.situar(pg.compra), pg.cascata["usuario"], {inteiro(n) for n in esperam.split("-")}
+    s, quem, pedidos = etapas.situar(pg.compra), pg.cascata["usuario"], set(_itens_do_endereco(esperam))
     minha = s["etapa"] == "pesquisa-de-precos" and etapas.e_a_vez_de(quem, pg.compra, s)
     volta = {"conta": quantos_ja(pg, pesquisa["itens"])} if pg.procura else {
         "alto": aviso_do_alto(pg.compra, quem, s, minha, pesquisa), "barra": barra(pg, pesquisa["itens"], so_atencao), "fim": fim(pg.base, pg.cascata, pg.compra, pesquisa, s, pg.de, minha, False)}
@@ -855,7 +860,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     # a página abre na hora com o que já está pronto, e o resto chega nela. Com procura=1, que é o fim da espera e o caminho de quem está sem JavaScript, o banco pesquisa o que falta e nada mais se espera
     inteira, abre, so_atencao = para_o_processo or entrada.get("procura") == "1", inteiro(entrada.get("item")), entrada.get("atencao") == "1"
     # sem um modelo que confira, ou com a etapa já passada, não há o que mostrar antes: o preço é o que está guardado
-    mostra = [n for n in map(inteiro, consulta.get("mostra", "").split("-")) if n] if consulta.get("chegaram") == "1" and confere and not inteira and etapas.ainda_procura_precos(s) else []
+    mostra = _itens_do_endereco(consulta.get("mostra", "")) if consulta.get("chegaram") == "1" and confere and not inteira and etapas.ainda_procura_precos(s) else []
     pesquisa = fonte.precos(usuario_id, numero, so_item=None if para_o_processo else abre or 0, procura=inteira, **({"mostra": mostra} if mostra else {})) if comecou else None
     for _ in range(10):      # a planilha e a folha que vão para o processo precisam da lista inteira
         if not (para_o_processo and pesquisa and any(i["falta"] == "sem_pesquisa" for i in pesquisa["itens"])):
