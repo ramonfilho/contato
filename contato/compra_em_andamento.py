@@ -323,10 +323,10 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
         ultima_autorizacao = etapa == "aprovacoes" and acao == "aprovou" and por == etapas_da_compra.DAS_APROVACOES[-1]
         if etapa == "pesquisa-de-precos" and acao != "devolveu" and (impede := pesquisa_de_precos.o_que_impede(a, processo_id, acao)):
             raise CompraInvalida(impede)
-        novo = a.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, motivo, resposta, dia, numero, texto, depois_do_movimento, usuario_id, feito_em, conta_dos_precos) "
-                         "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        novo = a.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, motivo, resposta, dia, numero, texto, depois_do_movimento, usuario_id, feito_em) "
+                         "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
                          (processo_id, etapa, acao, por, motivo.strip() if motivo else None, dita["resposta"], dita["dia"], dita["numero"], dita["texto"], compra["ultimo_movimento"],
-                          usuario_id, agora := db.agora_iso(), pesquisa_de_precos.CONTA if (etapa, acao) == ("pesquisa-de-precos", "enviou") else None)).fetchone()
+                          usuario_id, agora := db.agora_iso())).fetchone()
         liberacoes_da_compra.guardar_arquivo(a, novo["id"], processo_id, dita["arquivo"])
         if aprova_o_documento or acao == "devolveu":
             _guardar_quem_assina(a, compra, usuario_id, etapa, nomes.get(etapas_da_compra.quem_enviou(compra, etapa) or 0), agora)
