@@ -29,6 +29,8 @@
 #      de administrador. Resposta com ok falso, ou com a visão destino dentro da leitura, deixa a publicação vermelha.
 #  10. A mesma função grava na tabela da classificação as respostas da leitura grande que vão no pacote (operação
 #      carregar_classificacao), sem regravar linha.
+#  10b. O programa scripts/aws/carrega_o_orcamento.py põe no banco do sistema de compras a lei do orçamento e o que as
+#      compras antigas dizem da entrega e da dotação (operação complemento.preparar), até não faltar nenhuma.
 #  11. O trabalho busca_dos_termos, que só começa depois deste, refaz a busca dos termos nas publicações já gravadas
 #      quando o catálogo instancias/produtos.toml mudou (operação refazer_busca_dos_termos, chamada pelo programa
 #      scripts/aws/refaz_busca_dos_termos.py). Com o catálogo igual, a primeira chamada responde que nada mudou.
@@ -554,6 +556,13 @@ jobs:
               print("::error::a carga da leitura grande não terminou com ok, e a publicação fica vermelha")
               sys.exit(1)
           PY
+
+      # A lei do orçamento e o que as compras antigas dizem da entrega, no banco do sistema de compras. Até 31/12/2026 esta carga era chamada à mão, ninguém a chamou, e a página
+      # Complete o pedido nunca sugeria a dotação nem o endereço. A primeira vez lê umas 740 compras em 15 chamadas. Com tudo no banco, uma chamada responde que nada mudou.
+      # O passo é o último que mexe em banco: a falha dele deixa a publicação vermelha com o resto já no lugar.
+      - name: lei do orçamento e compras antigas no banco do piloto de compras (o que o Complete o pedido sugere)
+        shell: bash
+        run: python3 scripts/aws/carrega_o_orcamento.py --funcao "${PREFIXO}-compras-banco"
 
       - name: o que ficou no ar
         shell: bash

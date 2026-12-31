@@ -22,6 +22,9 @@ from contato import regras_do_edital as regras
 CAMPOS = {"numero_do_edital": ("Número do edital", "o número do edital"), "numero_do_processo": ("Número do processo licitatório", "o número do processo"),
           "numero_do_pregao": ("Número do pregão eletrônico", "o número do pregão"), "processo_no_sei": ("Número do processo no SEI", "o número do processo no SEI"),
           "pregoeiro": ("Nome do pregoeiro", "o nome do pregoeiro")}
+# a obra vai por concorrência, com agente de contratação, e o serviço comum de engenharia pode ir por pregão, com pregoeiro (Lei 14.133/2021, artigos 6º, XXXVIII e XLI, 8º e 29). O sistema não escolhe
+DA_OBRA = {"numero_do_pregao": ("Número da concorrência ou do pregão eletrônico", "o número da concorrência ou do pregão"),
+           "pregoeiro": ("Nome do agente de contratação ou do pregoeiro", "o nome do agente de contratação ou do pregoeiro")}
 OBRIGATORIOS = ("numero_do_edital", "numero_do_processo", "numero_do_pregao", "processo_no_sei")
 FALTA = re.compile(r"\[FALTA:\s*([^\]]+?)\s*\]")
 PRAZO_CONTADO = "Prazo contado"
@@ -39,6 +42,10 @@ LUGARES_DA_CAPA = {campo: [re.compile(rf"(^\s*{nomes[0]}\s+n[^\d\s\[]*\s*){_NUME
                    for campo, nomes in NOMES_NA_CAPA.items()}
 LUGARES_DA_CAPA["pregoeiro"] = [re.compile(r"^\s*((?:pregoeiro\S*|agente de contrata\S+):\s*)([^\[]{1,119}?)\.?\s*$", re.IGNORECASE)]
 FIM_DO_ALTO = re.compile(r"\s*objeto\b|.*torna p[úu]blica", re.IGNORECASE)
+
+
+def nomes_dos_campos(compra: Mapping[str, Any]) -> dict[str, tuple[str, str]]:
+    return {**CAMPOS, **(DA_OBRA if compra.get("de_obra") else {})}
 
 
 def _sem_acento(texto: str) -> str:

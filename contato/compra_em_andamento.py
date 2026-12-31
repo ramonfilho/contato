@@ -37,6 +37,9 @@ FILTROS_DA_LISTA = ("busca", "situacao", "etapa", "secretaria", "tipo", "ordem")
 TAMANHO_DOS_CAMPOS = {"responsavel": 120, "prazo": 10, "processo_no_sei": 60}
 # os que só são obrigatórios no Pronto para publicar, gravados juntos por contato/publicacao_da_compra.py
 CAMPOS_DO_FIM = {"numero_do_edital": 60, "numero_do_processo": 60, "numero_do_pregao": 60, "pregoeiro": 120, "dia_da_disputa": 10}
+# o começo do nome dos grupos de obra e de serviço de engenharia no Catálogo Federal. O de instalação diz "à exceção da construção", e o de engenharia de software não é obra
+GRUPOS_DE_OBRA = "^\\s*(tipos especiais de servi[çc]os de constru|servi[çc]os gerais de constru|servi[çc]os? de prepara[çc][ãa]o do local da constru|montagem e instala[çc][ãa]o de constru|servi[çc]os de engenharia)"
+NAO_E_OBRA, OBRA_DE_OUTRO_GRUPO = [10170, 13200, 13692], [30315]      # o catálogo pôs a recauchutagem de pneu, o móvel de madeira e a rede de computador no grupo da construção, e a reforma de quadra fora dele
 FALTA = "[FALTA:"                       # no texto de uma parte, o dado que só a prefeitura sabe: [FALTA: a dotação orçamentária]
 SO_O_CENTRAL = "so o setor de compras fecha o valor e registra as aprovacoes"
 SO_QUEM_APROVA = "só quem foi nomeado para aprovar este documento aprova ou devolve"
@@ -207,11 +210,15 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
         completar(v, compra)
         compra["objeto"] = complemento_do_pedido.objeto_do_banco(v, processo_id)
         compra["preco"], compra["plano"] = complemento_do_pedido.preco_do_banco(v, processo_id), complemento_do_pedido.linha_que_falta(v, processo_id)
-    # o item de informática pede o parecer da Secretaria de Tecnologia (contato/passos_de_fora.py). O catálogo é público, e o papel de quem só vê a compra não o lê
+    # o item de informática pede o parecer da Secretaria de Tecnologia (contato/passos_de_fora.py), e a obra tem regra própria de preço e de disputa (tela_dos_precos.DA_OBRA).
+    # O catálogo é público, e o papel de quem só vê a compra não o lê
     do_catalogo = [i for i in compra["itens"] if i["codigo"] is not None]
-    compra["de_informatica"] = bool(do_catalogo) and con.execute(
-        "SELECT EXISTS (SELECT 1 FROM item_do_catalogo_federal WHERE (tipo, codigo) IN (SELECT * FROM unnest(%s::text[], %s::int[])) "
-        "AND grupo_nome ~* 'inform[áa]tica|tecnologia da informa|software') AS sim", ([i["tipo"] for i in do_catalogo], [int(i["codigo"]) for i in do_catalogo])).fetchone()["sim"]
+    grupos = con.execute(
+        "SELECT COALESCE(bool_or(grupo_nome ~* 'inform[áa]tica|tecnologia da informa|software'), false) AS de_informatica, COALESCE(bool_or(tipo = 'servico' AND "
+        "(grupo_nome ~* %s AND codigo <> ALL(%s) OR codigo = ANY(%s))), false) AS de_obra "
+        "FROM item_do_catalogo_federal WHERE (tipo, codigo) IN (SELECT * FROM unnest(%s::text[], %s::int[]))",
+        (GRUPOS_DE_OBRA, NAO_E_OBRA, OBRA_DE_OUTRO_GRUPO, [i["tipo"] for i in do_catalogo], [int(i["codigo"]) for i in do_catalogo])).fetchone() if do_catalogo else {"de_informatica": False, "de_obra": False}
+    compra["de_informatica"], compra["de_obra"] = grupos["de_informatica"], grupos["de_obra"]
     pessoas = _quem_abriu(con, {processo_id: compra})
     quem_elabora = {tipo: quem_faz(compra["campos"].get(etapa, {}).get("responsavel"), pessoas, compra["processo"]["aberto_por"]) for tipo, etapa in etapas_da_compra.ETAPA_DO_DOCUMENTO.items()}
     # o responsável que a aprovação escreveu aparece na etapa e no documento. O histórico diz o que cada pessoa fez, e ninguém escreveu esse

@@ -1,12 +1,14 @@
 """A chegada das compras por item do Catálogo Federal ao banco do sistema de compras (27/12/2026).
 
-    python -m contato.jobs.chegada_das_compras_por_item --funcao carga-mapa-compras-banco                   os três últimos meses, para a rodada de todo dia
-    python -m contato.jobs.chegada_das_compras_por_item --funcao carga-mapa-compras-banco --de 2023-07      a primeira carga
+    python -m contato.jobs.chegada_das_compras_por_item --funcao carga-mapa-compras-banco                   os três últimos meses e os que nunca entraram, desde PRIMEIRO_MES
+    python -m contato.jobs.chegada_das_compras_por_item --funcao carga-mapa-compras-banco --de 2026-01      só de um mês em diante
 
 Para que serve: a escolha do item do Novo pedido compara o que a pessoa escreveu com o que os órgãos do país já compraram (contato/compras_por_item.py), e o governo refaz o arquivo do mês todo domingo.
+Quem chama: todo dia, a chegada dos preços (contato/jobs/chegada_dos_precos.py), no fim da rodada dela. Até 31/12/2026 ninguém chamava, e o endereço do arquivo estava errado: a resposta "não existe"
+passava por mês ainda não publicado, e o programa acabava certo sem ler nada. Sem estas compras, "arroz branco tipo 1 pacote de 5 kg" virava arroz integral no Novo pedido.
 Entrada: compra_item_AAAA_MM.csv.zip, no repositório de dados abertos do governo federal.
 O que acontece: o tamanho do arquivo na origem é comparado com o que o banco guarda. O mês igual não é baixado. O que mudou é lido aqui e trocado inteiro no banco, numa transação.
-Saída: uma linha de JSON por mês trocado. A rodada para no primeiro erro com o código 1, e a seguinte continua dali, porque o mês que não entrou continua com o tamanho antigo."""
+Saída: uma linha de JSON por mês trocado, do mais novo para o mais velho. Quando o governo não tem nenhum dos meses pedidos, a rodada para com erro, porque o endereço mudou. A rodada para no primeiro erro com o código 1, e a seguinte continua dali, porque o mês que não entrou continua com o tamanho antigo."""
 from __future__ import annotations
 
 import argparse
@@ -23,10 +25,13 @@ from pathlib import Path
 from typing import Any
 
 from contato import compras_por_item as compras
+from contato import item_ja_escolhido, precos_do_portal
 from contato.catalogo_federal_nuvem import pedir_ao_piloto
 
-ORIGEM = "https://repositorio.dados.gov.br/seges/comprasgov/pncp"
+PRIMEIRO_MES = "2023-07"        # antes dele o Portal recebia poucas compras, e a medida do acerto foi feita com os meses daqui em diante
 PAUSA_S = 3
+REFEITOS = 3                    # o Portal ainda recebe compra dos meses anteriores
+ITENS_POR_LEVA = 5000           # a função do banco tem 30 s, e gravar a descrição de 5 mil itens leva menos de 1 s no Mac
 ITENS_POR_PERGUNTA = 15000      # a resposta da função do banco cabe em 6 MB
 
 
@@ -40,7 +45,7 @@ def meses(de: str, ate: str) -> list[str]:
 
 
 def _abrir(mes: str, metodo: str) -> Any:
-    pedido = urllib.request.Request(f"{ORIGEM}/compra_item_{mes.replace('-', '_')}.csv.zip", method=metodo, headers={"User-Agent": "Mozilla/5.0 (leitura de dados abertos)"})
+    pedido = urllib.request.Request(precos_do_portal._endereco(mes, f"compra_item_{mes.replace('-', '_')}.csv.zip"), method=metodo, headers={"User-Agent": "Mozilla/5.0 (leitura de dados abertos)"})
     return urllib.request.urlopen(pedido, timeout=90)
 
 
@@ -61,15 +66,22 @@ def baixar(mes: str, destino: Path) -> None:
             f.write(parte)
 
 
-def rodada(pedir: Callable[[str, dict], Any], de: str, ate: str) -> list[dict[str, Any]]:
+def rodada(pedir: Callable[[str, dict], Any], de: str | None, ate: str, parar_em: float = float("inf")) -> list[dict[str, Any]]:
+    """Sem `de`, os três últimos meses, que o governo ainda refaz, e os que nunca entraram. Assim a primeira carga acontece sozinha, e o mês que faltou por qualquer motivo volta no dia seguinte.
+    `parar_em`, no relógio de time.monotonic, é a hora de não começar outro mês: quem chama tem prazo, e a rodada seguinte continua dali."""
     def descricoes(chaves: list[compras.Chave]) -> dict[compras.Chave, str]:
         achadas = {}
         for i in range(0, len(chaves), ITENS_POR_PERGUNTA):
             achadas.update({(s, c): d for s, c, d in pedir("compras_por_item.descricoes", {"itens": chaves[i:i + ITENS_POR_PERGUNTA]})["itens"]})
         return achadas
-    tem, contas = pedir("compras_por_item.ja_lidos", {})["meses"], []
-    for mes in meses(de, ate):
+    tem, contas, achou = pedir("compras_por_item.ja_lidos", {})["meses"], [], False
+    todos = meses(de or PRIMEIRO_MES, ate)
+    vai = todos if de else [m for m in todos if m not in tem or m in todos[-REFEITOS:]]
+    for mes in reversed(vai):
+        if time.monotonic() >= parar_em:
+            break
         tamanho = tamanho_na_origem(mes)
+        achou = achou or tamanho is not None
         time.sleep(PAUSA_S)
         if tamanho is None or tem.get(mes) == tamanho:
             continue
@@ -77,20 +89,27 @@ def rodada(pedir: Callable[[str, dict], Any], de: str, ate: str) -> list[dict[st
             arquivo = Path(pasta) / "mes.zip"
             baixar(mes, arquivo)
             linhas = compras.ler_o_mes(arquivo, descricoes)
+        dos_itens = [(s, c) for s, c, _, texto in linhas if texto is None]
+        for i in range(0, len(dos_itens), ITENS_POR_LEVA):
+            pedir("compras_por_item.itens", {"itens": dos_itens[i:i + ITENS_POR_LEVA]})
         pacote = base64.b64encode(gzip.compress(json.dumps(linhas, ensure_ascii=False).encode())).decode()
         contas.append({"mes": mes, "tamanho": tamanho, **pedir("compras_por_item.gravar", {"mes": mes, "tamanho": tamanho, "linhas": pacote})})
         print(json.dumps(contas[-1]), flush=True)
         time.sleep(PAUSA_S)
+    else:
+        if not achou:
+            raise RuntimeError(f"o governo não tem nenhum arquivo de {vai[0]} a {vai[-1]}: o endereço mudou")
+    if any(c["mes"] not in tem and c["mes"] not in todos[-REFEITOS:] for c in contas):      # a base estava incompleta, e o item escolhido sem ela ficaria guardado por 180 dias
+        pedir("respostas_guardadas.esquecer", {"assunto": item_ja_escolhido.ASSUNTO})
     return contas
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="As compras por item do Catálogo Federal")
     parser.add_argument("--funcao", required=True, help="a função do banco do sistema de compras")
-    parser.add_argument("--de", help="o primeiro mês, AAAA-MM. Sem ele, os três últimos")
+    parser.add_argument("--de", help="o primeiro mês, AAAA-MM. Sem ele, os três últimos e os que nunca entraram")
     o = parser.parse_args(argv)
-    hoje = dt.date.today()
-    rodada(pedir_ao_piloto(o.funcao), o.de or (hoje.replace(day=1) - dt.timedelta(days=40)).strftime("%Y-%m"), hoje.strftime("%Y-%m"))
+    rodada(pedir_ao_piloto(o.funcao), o.de, dt.date.today().strftime("%Y-%m"))
     return 0
 
 

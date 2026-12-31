@@ -1170,13 +1170,13 @@
   } catch (erro) { /* o navegador não deixa guardar nada */ }
 
   // O caminho do site até o sistema fecha depois de uns 20 segundos sem pedido, e abrir outra vez custa 0,4 s ao pedido seguinte. Quem volta a mexer na
-  // página já o abre, com um pedido leve, antes de clicar.
-  var logo = $('a.logo'), ultimoPedido = Date.now();
-  if (logo) ['pointermove', 'pointerdown', 'keydown'].forEach(function (gesto) {
+  // página já o abre, com um pedido leve, antes de clicar. O endereço sai do da entrada, porque o site troca o do logotipo no caminho, e "/inicio" virava "/iniciono-ar", que não existe.
+  var seResponde = (document.body.getAttribute('data-entrar') || '').replace(/entrar$/, 'no-ar'), ultimoPedido = Date.now();
+  if (seResponde) ['pointermove', 'pointerdown', 'keydown'].forEach(function (gesto) {
     document.addEventListener(gesto, function () {
       if (Date.now() - ultimoPedido < 20000) return;
       ultimoPedido = Date.now();
-      fetch(logo.href + 'no-ar', { credentials: 'same-origin', cache: 'no-store' }).catch(function () {});
+      fetch(seResponde, { credentials: 'same-origin', cache: 'no-store' }).catch(function () {});
     }, { passive: true });
   });
 
@@ -1283,7 +1283,7 @@
     vezes.value = Number(vezes.value) + 1;
     partes.forEach(function (p) { p.inert = true; });
     if (botao) UI.prende(botao);
-    quandoResponder(logo.href + 'no-ar', function () {
+    quandoResponder(seResponde, function () {
       partes.forEach(function (p) { p.inert = false; });
       if (botao) UI.solta(botao);
       sozinho = true;
