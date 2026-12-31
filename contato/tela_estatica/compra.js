@@ -443,15 +443,16 @@
     })();
   }
   // a lista abre inteira na hora, e a linha de cada item recebe o preço dele quando fica pronto. A página não abre de novo: quem já está num item, ou escrevendo, continua onde estava
-  var procura = $('[data-prepara]'), adianta = $('[data-adianta-os-precos]'), lugar = procura || $('[data-completa]'), pedida = 0, proxima = 0, partes = {};
+  var procura = $('[data-prepara]'), adianta = $('[data-adianta-os-precos]'), lugar = procura || $('[data-completa]'), pedida = 0, proxima = 0, partes = {}, mostrados = {};
   function chegou(lugar) { lugar.dispatchEvent(new CustomEvent('ui:chegou', { bubbles: true })); }
-  function poeOPreco(html) {
+  function poeOPreco(html, soMostra) {
     var molde = document.createElement('template');
     molde.innerHTML = html;
     var novo = molde.content.firstElementChild, item = document.getElementById(novo.id), celulas = todos('.celula', item);
     // o provisório que ainda não se completou fica como está
     if (!item.hasAttribute('data-procurando') && (!item.hasAttribute('data-provisorio') || novo.hasAttribute('data-provisorio'))) return;
     todos('.celula', novo).forEach(function (celula, i) { celulas[i].innerHTML = celula.innerHTML; });      // a linha é a mesma: o foco e o clique que já começou nela continuam valendo
+    if (soMostra) return;      // é o que o banco achou sozinho, escrito como provisório: o item continua esperando a conferência
     item.removeAttribute('data-procurando');
     ['data-atencao', 'data-provisorio'].forEach(function (nome) { item.toggleAttribute(nome, novo.hasAttribute(nome)); });
     if (escreve(item)) return;      // ela está escrevendo dentro dele: o preço da linha troca, e o que há dentro fica até ela gravar
@@ -558,9 +559,14 @@
     requestAnimationFrame(volta);      // o que chegou ainda monta as tabelas e os campos dele, e a janela só é pintada depois disto
     return true;
   }
+  // o item sem preço nenhum mostra o que o banco já achou, enquanto o modelo confere. Cada um é pedido uma vez, na ordem da lista, e a resposta diz quais couberam nela
+  function semNada() {
+    return todos('.item-preco[data-procurando]').filter(function (i) { return $('.por-chegar', i); }).map(function (i) { return i.id.slice(5); }).filter(function (n) { return !mostrados[n]; });
+  }
   function trazOsPrecos(fim) {
     var esperam = todos('.item-preco[data-procurando], .item-preco[data-provisorio]').map(function (i) { return i.id.slice(5); }).join('-'), vez = ++pedida;
-    var url = lugar.getAttribute('data-chegaram') + '&esperam=' + esperam + (fim ? '&procura=1' : ''), conta = $('[data-muda=conta]');
+    var mostra = fim ? '' : semNada().join('-'), conta = $('[data-muda=conta]');
+    var url = lugar.getAttribute('data-chegaram') + '&esperam=' + esperam + (fim ? '&procura=1' : '') + (mostra ? '&mostra=' + mostra : '');
     clearTimeout(proxima);
     fetch(url, { credentials: 'same-origin' }).then(function (r) {
       if (r.redirected && conta) { window.UI.carrega(conta, url); return null; }      // a sessão venceu: o aviso é o de toda página
@@ -568,8 +574,13 @@
       return r.json();
     }).then(function (d) {
       if (!d || vez !== pedida) return;
-      var usa = semSairDoLugar(function () { d.itens.forEach(poeOPreco); Object.keys(d.partes).forEach(function (nome) { trocaAParte(nome, d.partes[nome]); }); });
-      if (d.faltam) proxima = setTimeout(function () { trazOsPrecos(fim); }, fim ? 0 : 2000);
+      (d.mostrados || []).forEach(function (n) { mostrados[n] = true; });
+      var usa = semSairDoLugar(function () {
+        (d.provisorios || []).forEach(function (html) { poeOPreco(html, true); });
+        d.itens.forEach(function (html) { poeOPreco(html); });
+        Object.keys(d.partes).forEach(function (nome) { trocaAParte(nome, d.partes[nome]); });
+      });
+      if (d.faltam) proxima = setTimeout(function () { trazOsPrecos(fim); }, fim || (d.mostrados && semNada().length) ? 0 : 1000);
       else if (d.abre && !usa && !$('.item-preco[open]')) document.getElementById('item-' + d.abre).open = true;      // quem só esperou vê a página como ela abre pronta, no primeiro item que falta resolver
     }).catch(function () {
       if (vez !== pedida) return;
@@ -593,7 +604,7 @@
   }
   function demora() { var conta = $('[data-muda=conta]'); if (conta) conta.textContent = conta.getAttribute('data-demora'); }
   if (procura) {
-    proxima = setTimeout(function () { trazOsPrecos(); }, 2000);
+    trazOsPrecos();
     preparaOsPrecos(procura.getAttribute('data-prepara'), function (prontos) { if (prontos) trazOsPrecos(); else demora(); }, function (tudo) {
       if (!tudo) {
         var aqui = new URL(location.href);

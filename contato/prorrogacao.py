@@ -40,19 +40,32 @@ _PADRAO_FONTE = re.compile(r"^[a-z][a-z0-9_]*$")
 _PADRAO_CNPJ = re.compile(r"^\d{14}$")
 _PADRAO_HORA = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}-03:00$")
 
-# vigencia_fim aparece sozinha na primeira condição para o banco usar o índice dela. O contrato sem data de fim nunca
-# entra na fila, porque não tem fim para conferir. As duas listas entram por união, e não por OR: medido com 612 mil contratos,
-# o OR varre todos os de fim perto (278 ms), e a união vai pelos índices (19 ms) e devolve as mesmas linhas.
+# A lista de quem pode entrar vem primeiro, e cada contrato dela é procurado pela chave, em ordem. São quatro cuidados contra a leitura de disco
+# (medido em 31/12/2026 numa cópia com 4,5 milhões de contratos: 30 mil páginas lidas do disco antes, 10 mil agora, com as mesmas linhas):
+# 1- o índice idx_publicacao_fila_da_prorrogacao (migração 0037) tem todas as colunas lidas aqui, e o banco quase não abre a linha do
+#    contrato. Coluna nova nesta consulta entra no índice também.
+# 2- o índice só tem os contratos de _NO_INDICE, e a consulta repete a condição com o mesmo texto, porque sem ela o banco não usa o índice.
+#    A condição não tira ninguém da fila quando o fim mais antigo aceito é de INDICE_DESDE em diante: o contrato que acabou antes disso só
+#    entra por uma data de fim achada na releitura ou num aditivo. No pedido com dia mais antigo ela fica fora (a_conferir).
+# 3- a lista vai em ordem de chave, e os contratos do mesmo órgão caem na mesma página do índice.
+# 4- o LIMIT 1 não corta nada, porque a chave é única. Ele obriga a procura um a um. Sem ele o banco pode escolher ler o índice inteiro.
+# O contrato sem data de fim nunca entra na fila, porque não tem fim para conferir.
+INDICE_DESDE = "2025-12-01"
+_NO_INDICE = (f"AND (u.vigencia_fim >= '{INDICE_DESDE}' OR u.fim_da_vigencia_no_contrato IS NOT NULL "
+              "OR u.fim_da_vigencia_nos_aditivos IS NOT NULL)")
 _A_CONFERIR = """SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.vigencia_fim, p.conferida_em, p.recusa_do_portal
-  FROM publicacao p
-  WHERE p.vigencia_fim <= %(vence_ate)s AND p.fonte = %(fonte)s AND p.etapa = 'contrato' AND p.cancelada = 0
-    AND COALESCE(p.rescindido, 0) = 0
-    AND GREATEST(p.vigencia_fim, p.fim_da_vigencia_no_contrato, p.fim_da_vigencia_nos_aditivos)
-        BETWEEN %(vencido_desde)s AND %(vence_ate)s
-    AND (p.conferida_em IS NULL OR p.conferida_em < %(conferidas_antes_de)s)
-    AND (p.fonte, p.chave_origem) IN (
-        SELECT m.fonte, m.chave_origem FROM contrato_potencial m
-        UNION SELECT c.fonte, c.chave_origem FROM publicacao c WHERE c.cnpj_orgao = ANY(CAST(%(orgaos_do_cliente)s AS text[])))"""
+  FROM (SELECT m.chave_origem FROM contrato_potencial m WHERE m.fonte = %(fonte)s
+        UNION SELECT c.chave_origem FROM publicacao c WHERE c.fonte = %(fonte)s AND c.cnpj_orgao = ANY(CAST(%(orgaos_do_cliente)s AS text[]))
+        ORDER BY chave_origem) k
+  CROSS JOIN LATERAL (
+    SELECT u.fonte, u.chave_origem, u.cnpj_orgao, u.vigencia_fim, u.conferida_em, u.recusa_do_portal
+    FROM publicacao u
+    WHERE u.fonte = %(fonte)s AND u.chave_origem = k.chave_origem AND u.etapa = 'contrato' AND u.cancelada = 0 {no_indice}
+      AND u.vigencia_fim <= %(vence_ate)s AND COALESCE(u.rescindido, 0) = 0
+      AND GREATEST(u.vigencia_fim, u.fim_da_vigencia_no_contrato, u.fim_da_vigencia_nos_aditivos)
+          BETWEEN %(vencido_desde)s AND %(vence_ate)s
+      AND (u.conferida_em IS NULL OR u.conferida_em < %(conferidas_antes_de)s)
+    LIMIT 1) p"""
 _ORDEM = "conferida_em NULLS FIRST, vigencia_fim DESC, chave_origem"
 # A conferência grava só as 5 colunas dela e apaga a marca da recusa. O contrato que a base não tem não casa com nenhuma linha (rowcount 0).
 _GRAVAR = """UPDATE publicacao
@@ -105,8 +118,9 @@ def a_conferir(con: db.Conexao, fonte: Any, conferidas_antes_de: Any = None, lim
         raise PedidoInvalido("conferidas_antes_de tem de ser uma hora AAAA-MM-DDTHH:MM:SS-03:00")
     vence_ate = (hoje + dt.timedelta(days=DIAS_PARA_VENCER)).isoformat()
     vencido_desde = (hoje - dt.timedelta(days=DIAS_DEPOIS_DO_VENCIMENTO)).isoformat()
+    candidatos = _A_CONFERIR.format(no_indice=_NO_INDICE if vencido_desde >= INDICE_DESDE else "")
     linhas, recusados = fila_de_releitura.fila(
-        con, _A_CONFERIR, _ORDEM, {"fonte": fonte, "vence_ate": vence_ate, "vencido_desde": vencido_desde,
+        con, candidatos, _ORDEM, {"fonte": fonte, "vence_ate": vence_ate, "vencido_desde": vencido_desde,
                                    "conferidas_antes_de": conferidas_antes_de, "orgaos_do_cliente": _orgaos(orgaos_do_cliente)}, limite, agora)
     return {"hoje": hoje.isoformat(), "vence_ate": vence_ate, "vencido_desde": vencido_desde, "recusados": recusados,
             "contratos": [{campo: linha[campo] for campo in ("fonte", "chave_origem", "cnpj_orgao", "vigencia_fim",
