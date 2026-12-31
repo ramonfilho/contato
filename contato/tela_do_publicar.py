@@ -38,7 +38,7 @@ def _do_edital(fonte: Any, usuario_id: int, numero: int) -> list[dict[str, Any]]
 def _os_campos(compra: dict, partes: list[dict[str, Any]]) -> tuple[dict[str, str], list[str]]:
     """({campo: o que já se sabe dele}, os outros dados que este edital pede pelo nome)."""
     gravados, faltam = {**compra["campos"].get("pronto", {}), "processo_no_sei": compra["campos"].get("pedido", {}).get("processo_no_sei", "")}, regras.faltas(partes)
-    da_capa, pedidos = regras.ja_digitados(partes), {regras.campo_da_falta(f) for f in faltam}
+    da_capa, pedidos = {"pregoeiro": compra.get("pregoeiro_de_antes", ""), **regras.ja_digitados(partes)}, {regras.campo_da_falta(f) for f in faltam}
     campos = {c: gravados.get(c) or da_capa.get(c, "") for c in regras.CAMPOS if c in regras.OBRIGATORIOS or c in pedidos or gravados.get(c)}
     return campos, [f for f in faltam if regras.campo_da_falta(f) is None][:MAXIMO_DE_OUTROS]
 
