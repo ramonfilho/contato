@@ -12,7 +12,7 @@ import sys
 
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 T = "tests/test_{}_no_navegador.py".format
-FIXO = T("compra") + "::test_a_compra_inteira_pelos_botoes_da_pagina[saude-1280]"
+FIXO = T("compra") + "::test_a_compra_inteira_pelos_botoes_da_pagina[saude-material-1280]"
 GERAIS = [T("telas_sem_corte"), "tests/test_prova_das_telas.py"]   # passam por todas as telas
 # o que é só de uma tela, e os testes que a provam
 TELAS = {

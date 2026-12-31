@@ -104,6 +104,90 @@ def test_a_obra_cabe_em_cinco_cliques_por_visita(navegador, site, largura):  # n
     assert defeitos == [] and site.recusados == []
 
 
+ESCRITO = {"sei_da_obra": "2026.01.123", "valor_da_planilha": "195.500,00", "data_base": "10/2026", "prazo_da_obra": "180 dias"}
+
+
+def obra_pedida(site):  # noqa: F811
+    con = site.con()
+    dona = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
+    return site.chamar("pedido.abrir", {"usuario_id": dona, "secretaria": "saude", "itens": [{"tipo": None, "codigo": None, "quantidade": "1", "texto": "reforma do telhado da escola", "unidade": "unidade"}]})["id"]
+
+
+def nas_caixas(pg):
+    return {c: pg.input_value(f"#{c}") for c in ESCRITO}
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_duas_pessoas_na_mesma_obra_e_nada_se_apaga(navegador, site, largura):  # noqa: F811
+    """O setor de compras deixa a página aberta, a secretaria grava tudo, e ele salva a página de antes. Depois os dois mudam o mesmo campo."""
+    defeitos: list[str] = []
+    endereco = f"{site.raiz}/compra?processo={obra_pedida(site)}"
+    dela, dele = Pessoa(navegador, site, "saude", largura, defeitos), Pessoa(navegador, site, "central", largura, defeitos)
+    dele.pg.goto(endereco)
+    dela.pg.goto(endereco)
+    dela.pg.locator("label[for=chegou_projeto]").click()
+    for campo, valor in ESCRITO.items():
+        dela.pg.fill(f"#{campo}", valor)
+    with dela.pg.expect_download():
+        dela.clica("Salvar e baixar a folha", vai="feito=obra")
+    dele.pg.locator("label[for=chegou_licenca]").click()
+    with dele.pg.expect_download():
+        dele.clica("Salvar e baixar a folha", vai="feito=obra_de_duas")
+    dele.espera("O que mudou nesta compra enquanto você escrevia também está aqui.").espera("Faltam 3 papéis da engenharia.")
+    assert nas_caixas(dele.pg) == ESCRITO and dele.pg.is_checked("#chegou_projeto") and dele.pg.is_checked("#chegou_licenca")
+    # o mesmo campo: quem salva por último vê os dois valores, e o que ele digitou continua na caixa
+    dela.pg.fill("#valor_da_planilha", "198.000,00")
+    with dela.pg.expect_download():
+        dela.clica("Salvar e baixar a folha", vai="feito=obra")
+    dele.pg.fill("#valor_da_planilha", "200.000,00")
+    dele.clica("Salvar e baixar a folha").espera("Outra pessoa mudou o mesmo campo enquanto você escrevia.").espera("outra pessoa gravou 198.000,00")
+    dele.confere("as duas mudaram o mesmo campo")
+    assert nas_caixas(dele.pg) == {**ESCRITO, "valor_da_planilha": "200.000,00"}
+    dela.pg.goto(endereco)
+    assert nas_caixas(dela.pg)["valor_da_planilha"] == "198.000,00"          # nada foi trocado sem ele ver
+    with dele.pg.expect_download():
+        dele.clica("Salvar e baixar a folha", vai="feito=obra")
+    dela.pg.goto(endereco)
+    assert nas_caixas(dela.pg) == {**ESCRITO, "valor_da_planilha": "200.000,00"}
+    # a página que pede para conferir responde 400, uma vez, e o navegador escreve isso no console
+    assert [d for d in defeitos if "400" not in d] == [] and [r[2] for r in site.recusados] == [400]
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+@pytest.mark.parametrize("como", ["trocar o tipo", "mudar a forma", "sair pelo link"])
+def test_sair_sem_salvar_os_papeis_pergunta_antes(navegador, site, largura, como):  # noqa: F811
+    defeitos: list[str] = []
+    p = Pessoa(navegador, site, "saude", largura, defeitos)
+    pg = p.pg
+    pg.goto(f"{site.raiz}/compra?processo={obra_pedida(site)}")
+    pg.locator("label[for=chegou_projeto]").click()
+    for campo, valor in ESCRITO.items():
+        pg.fill(f"#{campo}", valor)
+
+    def sai():
+        if como == "trocar o tipo":
+            p.clica("É serviço de engenharia")
+        elif como == "mudar a forma":
+            if not pg.locator("#campos-forma").is_visible():
+                pg.locator("[data-abre=campos-forma]").click()
+            pg.locator("label[for=forma-licitacao]").click()
+            pg.locator("#campos-forma button[type=submit]").click()
+        else:
+            pg.evaluate("() => { const a = document.createElement('a'); a.href = document.querySelector('a[href$=\"/compras\"]').href; a.textContent = 'x'; document.querySelector('#conteudo').append(a); a.click(); }")
+    sai()
+    janela = pg.locator("dialog.ui-pergunta")
+    janela.wait_for()
+    assert "O que você mudou nesta página ainda não foi salvo." in janela.inner_text()
+    janela.get_by_role("button", name="Continuar editando").click()
+    janela.wait_for(state="detached")
+    assert nas_caixas(pg) == ESCRITO and pg.is_checked("#chegou_projeto")
+    # quem quer mesmo sair aperta Descartar, e a troca que ele pediu acontece
+    sai()
+    janela.get_by_role("button", name="Descartar").click()
+    pg.wait_for_url(re.compile({"trocar o tipo": "feito=tipo", "mudar a forma": "feito=(forma|andou)", "sair pelo link": "/compras$"}[como]))
+    assert defeitos == [] and site.recusados == []
+
+
 def compra_em(site, etapa, com_estudo):  # noqa: F811
     """Uma compra comum que já está na etapa, com o estudo aprovado ou sem estudo nenhum, como a dispensa. O caminho inteiro está em tests/test_forma_da_compra.py e em tests/test_compra_no_navegador.py."""
     con = site.con()

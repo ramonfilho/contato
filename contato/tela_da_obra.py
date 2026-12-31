@@ -17,7 +17,8 @@ from contato.tela_visual import _e, icone
 
 AVISO_DA_FOLHA = ' data-aviso="Folha baixada."'          # a que baixa sozinha não avisa de novo: a página já diz que os papéis foram gravados
 MUDAR, ANOTAR = "mudar_o_tipo", "obra"          # os dois envios desta parte
-CAMPOS_DA_TELA = {"valor_da_planilha": obra.VALOR, "data_base": obra.DATA_BASE, "prazo_da_obra": obra.PRAZO, "sei_da_obra": "processo_no_sei"}
+CAMPOS_DA_TELA = {"valor_da_planilha": obra.VALOR, "data_base": obra.DATA_BASE, "prazo_da_obra": obra.PRAZO, "sei_da_obra": obra.SEI}
+OUTRA_PESSOA = "Nada foi gravado. Outra pessoa mudou o mesmo campo enquanto você escrevia. O que você escreveu está na caixa. Confira e salve de novo."
 
 
 def pode(cascata: dict, compra: dict) -> bool:
@@ -56,9 +57,15 @@ def caixa(base: str, cascata: dict, compra: dict, consulta: dict[str, str], fora
     return f'<section class="proximo da-obra" id="responder" aria-labelledby="h-prox"><div><h2 id="h-prox">{_e(titulo)}</h2><p>{_e(texto)}</p></div><div class="acoes-linha">{acoes}</section>'
 
 
-def _campo(nome: str, rotulo: str, valor: str, exemplo: str, largo: int) -> str:
+def _na_tela(campo: str, valor: str | None) -> str:
+    """O que está gravado, como a pessoa o lê na caixa."""
+    return regras_do_edital.reais(float(valor)).removeprefix("R$ ") if campo == obra.VALOR and valor else valor or ""
+
+
+def _campo(nome: str, rotulo: str, valor: str, exemplo: str, largo: int, erro: str = "") -> str:
+    do_erro = f' data-ui-erro="{_e(erro)}"' if erro else ""
     return (f'<div class="br-input"><label for="{nome}">{rotulo}</label><input id="{nome}" name="{nome}" type="text" maxlength="{largo}" value="{_e(valor)}" placeholder="{_e(exemplo)}" autocomplete="off"'
-            f'{" inputmode=decimal" if nome == "valor_da_planilha" else ""}></div>')
+            f'{" inputmode=decimal" if nome == "valor_da_planilha" else ""}{do_erro}></div>')
 
 
 def papeis(base: str, cascata: dict, compra: dict, consulta: dict[str, str]) -> str:
@@ -69,10 +76,11 @@ def papeis(base: str, cascata: dict, compra: dict, consulta: dict[str, str]) -> 
     recusado = consulta.get("acao") == ANOTAR
     if recusado:
         tem = [p for p in obra.PAPEIS if consulta.get(f"chegou_{p}") == "1"]
-    total = obra.valor(compra)
-    gravado = {"valor_da_planilha": regras_do_edital.reais(float(total)).removeprefix("R$ ") if total else "", "data_base": dita.get("data_base") or "", "prazo_da_obra": dita.get("prazo") or "",
-               "sei_da_obra": obra.no_sei(compra)}
-    v = {k: consulta.get(k, "") if recusado else x for k, x in gravado.items()}
+    v = {k: consulta.get(k, "") if recusado else _na_tela(CAMPOS_DA_TELA[k], dita.get(onde))
+         for k, onde in (("valor_da_planilha", "valor"), ("data_base", "data_base"), ("prazo_da_obra", "prazo"), ("sei_da_obra", "sei"))}
+    erros = {k: consulta.get(f"errado_{k}", "") if recusado else "" for k in v}
+    # a linha que ela tinha na tela, como na correção de uma parte do documento (contato/tela_do_documento.py). A página recusada continua com a de antes, porque o que está nas caixas é de antes
+    sobre = consulta.get("sobre", "0") if recusado else dita.get("sobre", 0)
 
     def linha(nome: str, rotulo: str, detalhe: str, sim: bool, mais: str = "") -> str:
         ajuda = f"<small>{_e(detalhe)}</small>" if detalhe else ""
@@ -80,10 +88,10 @@ def papeis(base: str, cascata: dict, compra: dict, consulta: dict[str, str]) -> 
     linhas = "".join(linha(f"chegou_{p}", nome, vem, p in tem, " data-um-papel") for p, (nome, vem, _) in obra.PAPEIS.items())
     # vazio de propósito no começo: a folha é um papel do processo, e quem diz que chegou é a pessoa
     return (f'<section class="bloco papeis-da-obra" id="obra" aria-labelledby="h-obra"><h2 id="h-obra">Os papéis chegaram?</h2>'
-            f'<form method="post" action="{_e(base)}{tc.COMPRA}">{tc.escondidos(cascata, compra, "", acao=ANOTAR)}'
+            f'<form method="post" action="{_e(base)}{tc.COMPRA}" data-ui-protege>{tc.escondidos(cascata, compra, "", acao=ANOTAR)}'
             f'<fieldset><legend>O que a engenharia mandou</legend>{linha("chegou_tudo", "Chegou tudo", "", len(tem) == len(obra.PAPEIS), " data-todos-os-papeis")}{linhas}</fieldset>'
-            f'<div class="campos-da-obra">{_campo("sei_da_obra", "Número do processo no SEI", v["sei_da_obra"], "", 60)}{_campo("valor_da_planilha", "Valor total da planilha, em reais", v["valor_da_planilha"], "195.500,00", 24)}'
-            f'{_campo("data_base", "Data-base da planilha, mês e ano", v["data_base"], "10/2026", 40)}{_campo("prazo_da_obra", "Prazo da obra", v["prazo_da_obra"], "180 dias", 40)}</div>'
+            f'<div class="campos-da-obra">{_campo("sei_da_obra", "Número do processo no SEI", v["sei_da_obra"], "", 60, erros["sei_da_obra"])}{_campo("valor_da_planilha", "Valor total da planilha, em reais", v["valor_da_planilha"], "195.500,00", 24, erros["valor_da_planilha"])}'
+            f'{_campo("data_base", "Data-base da planilha, mês e ano", v["data_base"], "10/2026", 40, erros["data_base"])}{_campo("prazo_da_obra", "Prazo da obra", v["prazo_da_obra"], "180 dias", 40, erros["prazo_da_obra"])}</div><input type="text" hidden name="sobre" value="{_e(sobre)}">'
             f'<div class="acoes-linha"><button class="br-button primary" type="submit">Salvar e baixar a folha</button></div>'
             '<p class="quieto">O sistema não confere o conteúdo dos papéis, e a folha diz isso.</p></form></section>')
 
@@ -145,5 +153,20 @@ def gravar(tela: Any, fonte: Any, usuario_id: int, numero: int, campos: dict[str
         lido = tela._valor(ditos[obra.VALOR])
         ditos[obra.VALOR] = str(lido) if lido is not None else ditos[obra.VALOR]
     ditos[obra.CHEGARAM] = [p for p in obra.PAPEIS if campos.get("chegou_tudo") == "1" or campos.get(f"chegou_{p}") == "1"]
-    r = fonte.anotar_a_obra(usuario_id, numero, ditos)
-    return "feito=obra&baixar=1#conteudo", tc.a_recusa(r["recusado"]) if "recusado" in r else ""
+    r = fonte.anotar_a_obra(usuario_id, numero, ditos, tela._inteiro(campos.get("sobre", ""), 0, 0, 10 ** 15))          # a página que não diz a linha manda 0, e nada do que já estava gravado se apaga
+    na_tela = {no_banco: nome for nome, no_banco in CAMPOS_DA_TELA.items()}
+    if "recusado" in r:          # a frase vai também para junto do campo que precisa mudar
+        if errado := next((na_tela[c] for c, frase in obra.ESCREVA.items() if frase.rstrip(".") in r["recusado"]), None):
+            campos[f"errado_{errado}"] = r["recusado"]
+        return "", tc.a_recusa(r["recusado"])
+    if r.get("gravada", True):
+        return f"feito={'obra_de_duas' if r.get('de_outra') else 'obra'}&baixar=1#conteudo", ""
+    # as duas mudaram o mesmo campo. A página volta com o que ela escreveu, o que a outra gravou nos campos em que ela não mexeu, e em cada campo que bateu o que está gravado agora
+    for campo, nome in na_tela.items():
+        if campo not in r["batem"] and campo in r["escrito"]:
+            campos[nome] = _na_tela(campo, r["escrito"][campo])
+    tem = (r["escrito"].get(obra.CHEGARAM) or "").split(",")
+    campos.update({f"chegou_{p}": "1" if p in tem else "" for p in obra.PAPEIS}, sobre=str(r["sobre"]))
+    campos.update({f"errado_{na_tela[c]}": f"Enquanto você escrevia, outra pessoa gravou {_na_tela(c, agora)}. Confira qual vale e salve." if agora
+                   else "Enquanto você escrevia, outra pessoa apagou este campo. Confira e salve." for c, agora in r["batem"].items()})
+    return "", OUTRA_PESSOA

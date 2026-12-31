@@ -94,7 +94,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
 
 def bloco_de_baixar(base: str, compra: dict) -> str:
     """O pé da lista de documentos da compra: o botão que baixa todos os prontos, e quais são."""
-    vao = ["Mapa de preços" if t == papel.MAPA else "Folha dos papéis da engenharia" if t == obra.FOLHA else "Justificativa da compra sem estudo novo" if papel.nome_no_papel(compra, t) == papel.JUSTIFICATIVA else etapas.NOMES_DOS_DOCUMENTOS[t][0] for t in prontos(compra)]
+    vao = ["Mapa de preços" if t == papel.MAPA else "Folha dos papéis da engenharia" if t == obra.FOLHA else "Justificativa da compra sem estudo novo" if papel.nome_no_papel(compra, t) == papel.JUSTIFICATIVA else etapas.nome_do_documento(compra, t) for t in prontos(compra)]
     quais = f'{", ".join(vao[:-1])} e {vao[-1]}' if len(vao) > 1 else vao[0]
     dito = f'{"Vão" if len(vao) > 1 else "Vai"} em PDF, para pôr no SEI: {quais}. O que ainda não foi enviado fica de fora.'
     return f'<div class="baixar-todos"><p>{tc._e(dito)}</p>{tc.botao_de_baixar(base, compra, TODOS, "Baixar todos os prontos", "Documentos baixados.")}</div>'

@@ -10,7 +10,7 @@ from decimal import Decimal
 
 import pytest
 
-from contato import etapas_da_compra, obra, tela_do_documento
+from contato import etapas_da_compra, obra, tela_do_documento, tela_do_piloto
 from contato import forma_da_compra as formas
 from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, escolher, escrever, piloto, quem  # noqa: F401
 from tests.test_consertos_do_qa import CONFIRMA
@@ -153,6 +153,12 @@ def test_o_que_nao_da_para_ler_volta_com_o_que_a_pessoa_escreveu(catalogo, quem,
     assert not catalogo.execute("SELECT 1 FROM campo_da_compra WHERE processo_id = %s", (compra,)).fetchone()
 
 
+@pytest.mark.parametrize("escrito, lido", [("195,500.00", "195500.00"), ("1,195,500.5", "1195500.5"), ("195.500,00", "195500.00"), ("195500", "195500"), ("195500,5", "195500.5"), ("1.195.500", "1195500"), ("195,500", "195.500"),
+                                             ("0.250", "0.250")])
+def test_o_valor_copiado_de_uma_planilha_em_ingles_nao_encolhe(escrito, lido):
+    assert tela_do_piloto._valor(escrito) == Decimal(lido)
+
+
 @pytest.mark.parametrize("escrito, lido", [("01/10/2026", "10/2026"), ("10-2026", "10/2026"), ("março/2026", "03/2026"), ("1/2027", "01/2027"), ("0/2026", None), ("ontem", None)])
 def test_a_data_base_e_um_mes(escrito, lido):
     assert obra._mes(escrito) == lido
@@ -200,6 +206,93 @@ def test_a_obra_que_comecou_antes_com_o_estudo_enviado_segue_de_onde_estava(com_
     mudar(quem["saude"], compra, obra.COMUM)
     mudar(quem["saude"], compra, obra.OBRA)
     assert etapas_da_compra.situar(ler(quem["saude"], compra))["etapa"] == "pesquisa-de-precos"
+
+
+# ---------- duas pessoas na mesma obra ----------
+
+ESCRITO = {"sei_da_obra": "2026.01.123", "valor_da_planilha": "195.500,00", "data_base": "10/2026", "prazo_da_obra": "180 dias"}
+
+
+def formulario(pagina):
+    """O que o navegador manda se a pessoa salvar a página como ela veio: os campos escritos, os escondidos e as caixas ligadas."""
+    dentro = re.search(r'<section class="bloco papeis-da-obra".*?</section>', pagina, re.DOTALL)[0]
+    campos = {}
+    for caixa in re.findall(r"<input [^>]*>", dentro):
+        nome, valor = re.search(r' name="([^"]*)"', caixa)[1], re.search(r' value="([^"]*)"', caixa)
+        if 'type="checkbox"' not in caixa or " checked" in caixa:
+            campos[nome] = html.unescape(valor[1] if valor else "")
+    del campos["token"]          # é de cada sessão, e o site de teste põe o de quem envia
+    return campos
+
+
+def na_caixa(site, pessoa, compra):  # noqa: F811
+    campos = formulario(site.pagina(pessoa, "/compra", f"processo={compra}"))
+    return {c: campos[c] for c in ESCRITO}, {p for p in obra.PAPEIS if f"chegou_{p}" in campos}
+
+
+def test_a_pagina_aberta_antes_nao_apaga_o_que_outra_pessoa_gravou(catalogo, quem, site):  # noqa: F811
+    compra = pedir(quem["saude"], "reforma do telhado da escola")
+    velha = formulario(site.pagina("central", "/compra", f"processo={compra}"))          # o setor de compras deixa a página aberta
+    dela = formulario(site.pagina("saude", "/compra", f"processo={compra}"))
+    assert site.abre("saude", "/compra", campos={**dela, **ESCRITO, "chegou_projeto": "1", "chegou_planilha": "1"})["statusCode"] == 303
+    volta = site.abre("central", "/compra", campos={**velha, "chegou_licenca": "1"})
+    assert volta["statusCode"] == 303 and "feito=obra_de_duas" in volta["headers"]["location"]
+    assert na_caixa(site, "saude", compra) == (ESCRITO, {"projeto", "planilha", "licenca"})
+    assert "O que mudou nesta compra enquanto você escrevia também está aqui." in site.pagina("central", "/compra", f"processo={compra}&feito=obra_de_duas")
+    assert "apagado" not in site.pagina("saude", "/compra", f"processo={compra}")
+    # quem está com a página em dia tira um papel e apaga um campo, e isso vale. O segundo clique igual não muda nada nem diz que outra pessoa mexeu
+    em_dia = formulario(site.pagina("saude", "/compra", f"processo={compra}"))
+    em_dia.pop("chegou_licenca")
+    for _ in range(2):
+        assert "feito=obra&" in site.abre("saude", "/compra", campos={**em_dia, "prazo_da_obra": ""})["headers"]["location"]
+    assert na_caixa(site, "central", compra) == ({**ESCRITO, "prazo_da_obra": ""}, {"projeto", "planilha"})
+
+
+def test_as_duas_mudaram_o_mesmo_campo_e_quem_salva_por_ultimo_ve_os_dois(catalogo, quem, site):  # noqa: F811
+    compra = pedir(quem["saude"], "reforma do telhado da escola")
+    velha = formulario(site.pagina("central", "/compra", f"processo={compra}"))
+    assert site.abre("saude", "/compra", campos={**velha, **ESCRITO, "chegou_projeto": "1"})["statusCode"] == 303
+    volta = site.abre("central", "/compra", campos={**velha, "valor_da_planilha": "200.000,00", "chegou_art": "1"})
+    pagina = html.unescape(volta["body"])
+    assert volta["statusCode"] == 400 and "Outra pessoa mudou o mesmo campo enquanto você escrevia." in pagina
+    assert 'data-ui-erro="Enquanto você escrevia, outra pessoa gravou 195.500,00. Confira qual vale e salve."' in pagina and pagina.count(' data-ui-erro="') == 1
+    assert na_caixa(site, "saude", compra) == (ESCRITO, {"projeto"})          # nada foi trocado ainda
+    # a página que volta tem o que ela escreveu, e os campos em que ela não mexeu já estão com o que a outra gravou
+    agora = formulario(volta["body"])
+    assert {c: agora[c] for c in ESCRITO} == {**ESCRITO, "valor_da_planilha": "200.000,00"} and "chegou_projeto" in agora and "chegou_art" in agora
+    assert site.abre("central", "/compra", campos=agora)["statusCode"] == 303
+    assert na_caixa(site, "saude", compra) == ({**ESCRITO, "valor_da_planilha": "200.000,00"}, {"projeto", "art"})
+
+
+def test_a_pagina_recusada_continua_com_a_linha_de_antes(catalogo, quem, site):  # noqa: F811
+    """Ela escreveu um prazo que o sistema não lê, e outra pessoa gravou antes de ela corrigir."""
+    compra = pedir(quem["saude"], "reforma do telhado da escola")
+    velha = formulario(site.pagina("central", "/compra", f"processo={compra}"))
+    assert site.abre("saude", "/compra", campos={**velha, **ESCRITO, "prazo_da_obra": "", "chegou_projeto": "1"})["statusCode"] == 303
+    volta = site.abre("central", "/compra", campos={**velha, "prazo_da_obra": "logo"})
+    assert volta["statusCode"] == 400 and re.search(r'name="prazo_da_obra"[^>]* data-ui-erro="Escreva o prazo', volta["body"])
+    assert site.abre("central", "/compra", campos={**formulario(volta["body"]), "prazo_da_obra": "180 dias"})["statusCode"] == 303
+    assert na_caixa(site, "saude", compra) == (ESCRITO, {"projeto"})
+
+
+def test_a_pagina_que_nao_diz_a_linha_nao_apaga_nada(catalogo, quem, site):  # noqa: F811
+    compra = pedir(quem["saude"], "reforma do telhado da escola")
+    assert site.abre("saude", "/compra", campos={"processo": str(compra), "acao": "obra", "chegou_tudo": "1", **ESCRITO})["statusCode"] == 303
+    assert site.abre("central", "/compra", campos={"processo": str(compra), "acao": "obra", **dict.fromkeys(ESCRITO, "")})["statusCode"] == 303
+    assert na_caixa(site, "saude", compra) == (ESCRITO, set(obra.PAPEIS))
+
+
+def test_o_numero_do_sei_gravado_pela_pagina_da_compra_comum_tambem_conta(catalogo, quem, site):  # noqa: F811
+    compra = pedir(quem["saude"], "reforma do telhado da escola")
+    velha = formulario(site.pagina("central", "/compra", f"processo={compra}"))
+    assert certo("compra.anotar", usuario_id=quem["saude"], processo_id=compra, etapa="pedido", campos={"processo_no_sei": "2026.09.999"})["mudaram"]
+    assert site.abre("central", "/compra", campos={**velha, "chegou_art": "1"})["statusCode"] == 303
+    assert na_caixa(site, "saude", compra)[0]["sei_da_obra"] == "2026.09.999"
+
+
+def test_o_formulario_dos_papeis_pergunta_antes_de_perder_o_que_foi_escrito(catalogo, quem, site):  # noqa: F811
+    compra = pedir(quem["saude"], "reforma do telhado da escola")
+    assert re.search(r'<section class="bloco papeis-da-obra".*?<form [^>]*data-ui-protege', site.pagina("saude", "/compra", f"processo={compra}"), re.DOTALL)
 
 
 # ---------- quem pode ----------
@@ -303,6 +396,27 @@ def test_a_requisicao_da_obra_tambem_nao_traz_o_prazo_da_entrega(com_precos, cat
     assert "em até 15 dias úteis" in diz()
     mudar(quem["saude"], compra, obra.OBRA)          # a requisição que ninguém enviou é montada de novo
     assert "15 dias" not in diz() and "O prazo vem da planilha da engenharia." in diz()
+
+
+def test_a_requisicao_da_obra_diz_o_valor_da_planilha(com_precos, catalogo, quem, site):  # noqa: F811
+    """A requisição dizia o valor da pesquisa de preços, e o documento do pedido da mesma compra dizia o da planilha."""
+    compra = abrir(quem["saude"])
+    ate(quem["saude"], quem["central"], compra, "requisicao")
+    diz = lambda: {p["chave"]: p for p in certo("documento.ler", usuario_id=quem["saude"], processo_id=compra, tipo="requisicao")["partes"]}  # noqa: E731
+    antes = diz()
+    da_pesquisa = re.search(r"R\$ [\d.,]+\d", antes["itens"]["texto"])[0]
+    assert "pesquisa de preços" in antes["itens"]["texto"] and da_pesquisa in antes["previsao"]["texto"] and len(antes["itens"]["quadros"][0]["cabeca"]) == 7
+    mudar(quem["saude"], compra, obra.OBRA)
+    assert certo("compra.anotar_a_obra", usuario_id=quem["saude"], processo_id=compra, campos={obra.VALOR: "195500"})["mudou"]
+    agora = diz()
+    assert "R$ 195.500,00" in agora["itens"]["texto"] and "Ele vem da planilha da engenharia." in agora["itens"]["texto"] and "R$ 195.500,00" in agora["previsao"]["texto"]
+    assert "a planilha orçamentária da engenharia" in agora["junto"]["texto"] and da_pesquisa not in str(agora)
+    assert all(len(l) == 5 for l in (agora["itens"]["quadros"][0]["cabeca"], *agora["itens"]["quadros"][0]["linhas"]))
+    pagina = site.pagina("saude", "/compra", f"processo={compra}")
+    assert "O valor vem da planilha da engenharia." in pagina and f"Valor da compra: {da_pesquisa}" not in pagina
+    assert "R$ 195.500,00" in site.pagina("central", "/liberacoes", f"processo={compra}")
+    mudar(quem["saude"], compra, obra.COMUM)          # a compra que volta a ser comum volta ao valor da pesquisa
+    assert da_pesquisa in diz()["itens"]["texto"] and "195.500,00" not in str(diz())
 
 
 def sem_estudo_ate(quem, banco, etapa):  # noqa: F811

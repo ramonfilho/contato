@@ -20,7 +20,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from contato import estudo_dispensado, etapas_da_compra, previsao_de_recursos, regras_do_edital
+from contato import estudo_dispensado, etapas_da_compra, obra, previsao_de_recursos, regras_do_edital
 
 NOME = "Montada pelo sistema"
 ORDEM_DOS_CAMPOS = ("requisicao", "pedido", *(e for e, _ in etapas_da_compra.ETAPAS if e not in ("requisicao", "pedido")))      # de quem é o nome e o dia que valem primeiro
@@ -100,18 +100,35 @@ def _o_motivo(estudo: Sequence[Mapping[str, Any]]) -> str:
     return "\n\n".join([*cabem, resto])
 
 
+DO_ESTUDO, DO_TERMO = " A justificativa foi aprovada antes do termo de referência.", " Este motivo foi aprovado junto com o termo de referência."          # o fim de cada parágrafo que diz a forma
+
+
+def _da_forma(compra: Mapping[str, Any]) -> list[str]:
+    """Os parágrafos que dizem por que não há um estudo novo e por que não há licitação."""
+    sem_estudo = f"{estudo_dispensado.na_requisicao(compra)}{DO_ESTUDO}" if estudo_dispensado.sem_estudo_novo(compra) else ""
+    sem_licitacao = estudo_dispensado.sem_licitacao(compra)
+    return [p for p in (*sem_estudo.split("\n\n"), f"{sem_licitacao}{DO_TERMO}" if sem_licitacao else "") if p]
+
+
+def com_a_forma_de_agora(compra: Mapping[str, Any], da_pessoa: str) -> str | None:
+    """O motivo que a pessoa corrigiu, com o que ele diz da forma da compra trocado pelo de agora. O resto fica como ela escreveu. None quando a forma é a do termo aprovado antes, e nada muda."""
+    aprovados = [str(a.get("justificativa") or "") for a in compra["andamentos"] if a["etapa"] == "termo-de-referencia" and a["acao"] == "aprovou"]
+    if len(aprovados) < 2 or aprovados[-1] == aprovados[-2]:
+        return None
+    agora = _da_forma(compra)
+    velhos = {p + fim for a in compra["andamentos"] if a["etapa"] in ("estudo-tecnico", "termo-de-referencia") for p in str(a.get("justificativa") or "").split("\n\n") if p for fim in ("", DO_ESTUDO, DO_TERMO)}
+    ficam = [p for p in re.split(r"\n\s*\n", da_pessoa.strip()) if p in agora or p not in velhos]
+    return "\n\n".join([*ficam, *(p for p in agora if p not in ficam)])
+
+
 def _por_que_comprar(compra: Mapping[str, Any], estudo: Sequence[Mapping[str, Any]]) -> str:
     """Sem estudo novo, o motivo é o que a secretaria confirmou no pedido, e a justificativa aprovada na etapa do estudo vai junto. Sem licitação, vai o motivo aprovado com o termo de referência."""
-    sem_estudo, sem_licitacao = estudo_dispensado.sem_estudo_novo(compra), estudo_dispensado.sem_licitacao(compra)
-    if not sem_estudo:
+    if not estudo_dispensado.sem_estudo_novo(compra):
         dito = _o_motivo(estudo)
     else:
         motivo = (compra.get("pedido") or {}).get("motivo") or {}
         dito = (str(motivo.get("motivo") or "").strip() + ("" if motivo.get("confirmado") else " [FALTA: confirmar o motivo da compra]")).strip()
-        dito += f"\n\n{estudo_dispensado.justificativa(compra)} A justificativa foi aprovada antes do termo de referência."
-    if sem_licitacao and not (sem_estudo and not estudo_dispensado.chave(compra)):          # a justificativa da compra direta já diz por que não há licitação
-        dito += f"\n\n{sem_licitacao} Este motivo foi aprovado junto com o termo de referência."
-    return dito
+    return "\n\n".join([dito, *_da_forma(compra)])
 
 
 def _a_dotacao(compra: Mapping[str, Any], termo: Sequence[Mapping[str, Any]], estudo: Sequence[Mapping[str, Any]]) -> str:
@@ -147,9 +164,12 @@ def partes(compra: Mapping[str, Any], estudo: Sequence[Mapping[str, Any]], termo
         if not tem:
             sem_preco.append(n)
         linhas.append([str(n), i["texto"], str(i["codigo"] or "Sem código"), _quantidade(i["quantidade"]), i["unidade"] or "", dinheiro(preco["unitario"]) if tem else "", dinheiro(preco["total"]) if tem else ""])
-    total = precos.get("total")
+    total, da_planilha = obra.total(compra), obra.valor(compra) if obra.e_de_engenharia(compra) else None
     valor = f"Valor total estimado: {regras_do_edital.reais_por_extenso(float(total)) if total is not None else '[FALTA: o valor estimado da compra, que vem da pesquisa de preços]'}."
-    if total is not None:
+    if da_planilha is not None:          # a planilha traz um valor só, e a pesquisa de preços não vale para a obra
+        valor += " Ele vem da planilha da engenharia."
+        linhas = [l[:5] for l in linhas]
+    elif total is not None:
         valor += " Ele vem da pesquisa de preços desta compra."
         if sem_preco:
             valor += f' {"O item" if len(sem_preco) == 1 else "Os itens"} {", ".join(map(str, sem_preco))} ainda {"está" if len(sem_preco) == 1 else "estão"} sem preço: [FALTA: o preço que falta].'
@@ -158,7 +178,8 @@ def partes(compra: Mapping[str, Any], estudo: Sequence[Mapping[str, Any]], termo
     pedido += [f"Processo no SEI: {sei}."] if sei else []
     pedido += [f"Linha do plano anual: {linha_do_plano}"] if linha_do_plano else []
     pedido += ["Esta compra segue a Lei 14.133/2021, do começo ao fim. A requisição é emitida no Sigma, com este texto."]
-    junto = ("Vão junto com esta requisição:\n\n- o mapa de preços, que sai da pesquisa de preços\n- o termo de referência aprovado\n- a previsão de recursos, que está pronta na parte 7, para assinar\n"
+    dos_precos = "o mapa de preços, que sai da pesquisa de preços" if da_planilha is None else "a planilha orçamentária da engenharia"
+    junto = (f"Vão junto com esta requisição:\n\n- {dos_precos}\n- o termo de referência aprovado\n- a previsão de recursos, que está pronta na parte 7, para assinar\n"
              "- o checklist da Secretaria de Administração\n\nDepois de aprovada pelo setor de compras, a requisição vai à CCOAF, preenchida por completo e assinada.")
     exigencias = {g: list(_exigencias(g)) for g in ("pedido", "dinheiro", "junto", "previsao")}
     if DE_PASSAGEM.search(_sem_acento(" ".join([p["titulo"], *(i["texto"] for i in itens)]))):
@@ -167,7 +188,7 @@ def partes(compra: Mapping[str, Any], estudo: Sequence[Mapping[str, Any]], termo
         exigencias["junto"] += _exigencias("passagens")
     dotacao = (compra.get("pedido") or {}).get("dotacao") or next(iter([*_codigos_da_dotacao(termo), *_codigos_da_dotacao(estudo)]), "")
     previsao, quadros_da_previsao = previsao_de_recursos.montar(compra, termo, dotacao, _responsavel(compra))
-    quadro = {"titulo": "Itens da requisição", "cabeca": ["Número", "Item", "Código", "Quantidade", "Unidade", "Valor unitário", "Valor total"], "linhas": linhas}
+    quadro = {"titulo": "Itens da requisição", "cabeca": ["Número", "Item", "Código", "Quantidade", "Unidade", *(["Valor unitário", "Valor total"] if da_planilha is None else [])], "linhas": linhas}
     textos = (("pedido", "O pedido", "\n\n".join(pedido), []), ("motivo", "Por que comprar", _por_que_comprar(compra, estudo), []), ("itens", "Itens, quantidades e valores", valor, [quadro]),
               ("dinheiro", "De onde sai o dinheiro", _a_dotacao(compra, termo, estudo), []), ("responsavel", "Responsável e prazo", _responsavel_e_prazo(compra), []),
               ("junto", "O que vai junto", junto, []), ("previsao", previsao_de_recursos.TITULO, previsao, quadros_da_previsao))

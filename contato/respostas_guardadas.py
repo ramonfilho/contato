@@ -108,6 +108,15 @@ def tamanho_ou_nada(v: Any) -> bool:
     return v is None or isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
 
 
+def frase_ou_nada(ate: int) -> Callable[[Any], bool]:
+    return lambda v: v is None or frase_do_modelo(ate)(v)
+
+
+def tipo_de_cada_compra(v: Any) -> bool:
+    """[[o lugar da compra na lista perguntada, o nome do tipo dela]]."""
+    return isinstance(v, list) and len(v) <= 30 and all(isinstance(x, list) and len(x) == 2 and type(x[0]) is int and x[0] > 0 and frase_do_modelo(60)(x[1]) for x in v)
+
+
 def fatos_da_compra(v: Any) -> bool:
     return isinstance(v, dict) and all(codigo(f) and r in ("sim", "talvez") for f, r in v.items())
 
@@ -142,7 +151,8 @@ class Regra:
 _JUIZ, _PRECOS, _DECISOES = "contato/juiz_da_base_de_leitura.py", "contato/juiz_dos_precos.py", "contato/classificador_das_decisoes.py"
 _DA_TELA, _RELACAO = "compras_parecidas", ("igual", "parecida", "nenhuma")
 _LEI = "contato/leis_obrigacoes.py"
-_DO_PAR = {"veredito": palavra_de("mesmo", "outra_unidade", "outro"), "cabem": tamanho_ou_nada, "porque": frase_do_modelo(400)}
+_DO_PAR = {"veredito": palavra_de("mesmo", "outra_unidade", "outro"), "cabem": tamanho_ou_nada, "por": frase_ou_nada(80), "porque": frase_do_modelo(400), "falta": frase_do_modelo(80),
+           "a_mais": frase_do_modelo(80)}
 _CHAVE_DO_PAR = "o texto e a unidade do item, a faixa da quantidade (1, 2 a 12, 13 a 999, 1.000 ou mais), e o texto e a unidade da compra comparada"
 
 _ITEM = "contato/escolha_do_item.py"
@@ -174,15 +184,19 @@ NA_PORTA: dict[str, Regra] = {
         citados=("trecho",)),
     # a pesquisa de preços (contato/pesquisa_de_precos.py): a primeira resposta vale sempre, e a mesma compra com a mesma base dá o mesmo valor
     "tipo_do_item": Regra(
-        "se o item é só desta compra, do que o tamanho depende, e até 3 nomes dele", "o texto, a unidade e a faixa da quantidade (1, 2 a 12, 13 a 999, 1.000 ou mais)",
+        "se o item é só desta compra, se o texto não diz o que se compra, do que o tamanho depende, e até 3 nomes dele", "o texto, a unidade e a faixa da quantidade (1, 2 a 12, 13 a 999, 1.000 ou mais)",
         "não vence: a mesma compra tem de dar o mesmo valor", PREFEITURA, (f"{_PRECOS}:SISTEMA_DO_ITEM", f"{_PRECOS}:_perguntar"), None,
-        {"so_deste_contrato": sim_ou_nao, "depende_de": frase_do_modelo(1000), "nomes": nomes}, "pesquisa_de_precos"),
+        {"so_deste_contrato": sim_ou_nao, "vago": sim_ou_nao, "depende_de": frase_do_modelo(1000), "nomes": nomes}, "pesquisa_de_precos"),
     "par_de_precos": Regra(
-        "o veredito, quanto cabe na embalagem e o motivo", _CHAVE_DO_PAR, "não vence: os dois textos não mudam", PREFEITURA, (f"{_PRECOS}:SISTEMA_DAS_COMPRAS", f"{_PRECOS}:_perguntar"), None,
+        "o veredito, quanto cabe na embalagem, o motivo, o que a compra não diz e o que ela diz a mais", _CHAVE_DO_PAR, "não vence: os dois textos não mudam", PREFEITURA, (f"{_PRECOS}:SISTEMA_DAS_COMPRAS", f"{_PRECOS}:_perguntar"), None,
         _DO_PAR, "pesquisa_de_precos", por_vez=100, na_pergunta=20),
     "par_de_precos_pensando": Regra(
-        "o veredito, quanto cabe na embalagem e o motivo, da segunda vez, em que o modelo pensa antes", _CHAVE_DO_PAR, "não vence: os dois textos não mudam", PREFEITURA,
+        "o mesmo da primeira leitura, agora com o modelo pensando antes", _CHAVE_DO_PAR, "não vence: os dois textos não mudam", PREFEITURA,
         (f"{_PRECOS}:SISTEMA_DAS_COMPRAS", f"{_PRECOS}:_perguntar"), None, _DO_PAR, "pesquisa_de_precos", por_vez=100, na_pergunta=20),
+    "tipos_do_item": Regra(
+        "o que o pedido não diz, e de que tipo é cada compra, quando os preços aceitos se espalham", "o texto, a unidade e a faixa da quantidade do item, e o texto e a unidade das até 30 compras, na ordem",
+        "não vence: os textos não mudam", PREFEITURA, (f"{_PRECOS}:SISTEMA_DOS_TIPOS", f"{_PRECOS}:_perguntar"), None,
+        {"nao_diz": frase_do_modelo(200), "de_cada": tipo_de_cada_compra}, "pesquisa_de_precos"),
     # o que a lei obriga na compra (contato/leis_obrigacoes.py). Quem relê a lei troca a impressão digital do artigo, e com ela a chave
     "fatos_da_compra": Regra(
         "os fatos com sim ou talvez, e o resumo da compra em três campos, sem quantidade, marca nem nome", "o texto do pedido e a instrução, com as 25 perguntas",

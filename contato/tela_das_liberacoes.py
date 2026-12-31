@@ -11,7 +11,7 @@ import re
 from typing import Any
 from urllib.parse import quote
 
-from contato import estudo_dispensado
+from contato import estudo_dispensado, obra
 from contato import etapas_da_compra as etapas
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
@@ -101,7 +101,7 @@ def _formulario(base: str, cascata: dict, compra: dict, qual: str, de: str, digi
 def _para_abrir(base: str, compra: dict, qual: str) -> str:
     """Os documentos que quem responde precisa ler, já com o caminho de volta para cá."""
     tipos = ("requisicao", "termo_de_referencia") if qual == "orcamento" else ("edital", "minuta_do_contrato", "termo_de_referencia", "estudo_tecnico")
-    links = [(etapas.NOMES_DOS_DOCUMENTOS[t][0], tc.pagina_do_documento(base, compra, t, "aprovacoes")) for t in tipos if t in compra["documentos"] or t == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra)]
+    links = [(etapas.nome_do_documento(compra, t), tc.pagina_do_documento(base, compra, t, "aprovacoes")) for t in tipos if t in compra["documentos"] or t == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra)]
     links.append(("Pesquisa de preços", tc.endereco(base, tc.PRECOS, compra["processo"]["id"], de="aprovacoes")))
     return '<div class="acoes-linha para-abrir">' + "".join(f'<a class="br-button secondary small" href="{d}">{_e(n)}</a>' for n, d in links) + "</div>"
 
@@ -149,7 +149,7 @@ def recado_de_quem_devolveu(base: str, compra: dict) -> str:
 
 def pagina(*, base: str, cascata: dict, compra: dict, de: str, digitado: dict[str, str], aviso: str = "", erro: str = "") -> str:
     p, s = compra["processo"], etapas.situar(compra)
-    total = (compra["precos"] or {}).get("total")
+    total = obra.total(compra)
     segue = ""
     if s["etapa"] == "pronto":
         segue = tc.recado("success", "As três liberações saíram.", "Falta só o que a última etapa pede." if s["momento"] == "numeros" else "O edital está pronto para publicar.",
