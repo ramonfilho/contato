@@ -30,7 +30,7 @@ from contato import tela_do_piloto as tela
 from contato.compras_leitor import hoje_em_brasilia
 from contato.precos_do_tribunal import Preco
 from tests.test_compra_em_andamento import ate, banco, certo, piloto, quem  # noqa: F401
-from tests.test_pesquisa_de_precos import carregar, preco
+from tests.test_pesquisa_de_precos import abrir, carregar, preco
 
 BASE, SEGREDO = "/compras-teste", "s" * 40
 RAIZ = Path(__file__).resolve().parents[1]
@@ -114,7 +114,7 @@ def esperando(pagina: str) -> list[str]:
 
 
 def chega(dela, compra: int, itens: list[str], **mais: object) -> dict:
-    """O que o compra.js pede de 2 em 2 segundos, com a página aberta."""
+    """O que o compra.js pede a cada segundo, com a página aberta. `mostra` são os itens que ainda estão sem preço nenhum nela."""
     r = dela.pede("GET", "/precos?" + urlencode({"processo": compra, "chegaram": 1, "esperam": "-".join(itens), **mais}))
     assert r["statusCode"] == 200, r["body"][:300]
     return json.loads(r["body"])
@@ -236,7 +236,9 @@ def test_o_pedido_de_preco_vem_pronto_com_quem_ja_vendeu_e_a_resposta_entra_na_c
     assert not re.search(r"[;\u2014]|marca", pedido, re.IGNORECASE) and re.search(r"até \d{2}/\d{2}/\d{4}\.", pedido)
     assert "Empresas que já venderam este item" in texto(muleta) and "EMPRESA 11" in texto(muleta) and "Nenhuma empresa foi consultada para este item." in texto(muleta)
     hoje = hoje_em_brasilia().strftime("%d/%m/%Y")
-    aviso_e_volta(dela.manda(compra, acao="consultou", item=numero, empresa="EMPRESA 11", cnpj="00.000.000/0000-11", dia=hoje))
+    # o CNPJ que veio errado da fonte não vai no botão, e a empresa entra na lista pelo nome
+    assert 'name="empresa" value="EMPRESA 11"' in muleta and 'value="00000000000011"' not in muleta
+    aviso_e_volta(dela.manda(compra, acao="consultou", item=numero, empresa="EMPRESA 11", cnpj="", dia=hoje))
     aviso_e_volta(dela.manda(compra, acao="consultou", item=numero, empresa="Ortopedia Betim", dia=hoje))
     muleta = item(dela.abre(compra), "muleta axilar")
     assert "Empresas consultadas (2)" in texto(muleta) and texto(muleta).count("Não respondeu") == 2 and "Consultada" in texto(muleta)
@@ -330,7 +332,7 @@ def test_a_tabela_do_processo_traz_os_oito_conteudos_do_decreto_na_tela_e_na_pla
     dito = hoje.strftime("%d/%m/%Y")
     muleta = item(dela.abre(compra, de="compras"), "muleta axilar")
     numero = re.search(r'id="item-(\d+)"', muleta)[1]
-    aviso_e_volta(dela.manda(compra, acao="consultou", item=numero, empresa="EMPRESA 11", cnpj="00000000000011", dia=dito))
+    aviso_e_volta(dela.manda(compra, acao="consultou", item=numero, empresa="EMPRESA 11", cnpj="", dia=dito))
     aviso_e_volta(dela.responde(compra, item=numero, empresa="Ortopedia Betim", valor="95,00", dia=dito))
     pagina = dela.abre(compra, tabela=1, de="compras")
     quadro = texto(re.search(r'<section class="tabela-do-processo".*?</section>', pagina, re.DOTALL)[0])
@@ -375,7 +377,11 @@ def modelo(monkeypatch):
             if c["unidade"] == "CAIXA":
                 return {"id": c["id"], "veredito": "outra_unidade", "cabem": 100, "porque": "uma unidade do item tem 1 luva, e uma da compra tem 100 luvas"}
             return {"id": c["id"], "veredito": "mesmo", "cabem": None, "porque": ""}
-        return {"respostas": [uma(c) for c in compras], "custo_usd": 0.002}
+        return {"respostas": [{"por": None, "falta": "", "a_mais": "", **uma(c)} for c in compras], "custo_usd": 0.002}
+
+    def reconferir(pedido, compras, primeira, chave, chamada=None, tempo=None, ja=None):
+        return {**primeira, "pensadas": set()}
+    monkeypatch.setattr(juiz_dos_precos, "reconferir", reconferir)
     monkeypatch.setenv(juiz_da_base_de_leitura.VARIAVEL_DO_PARAMETRO, "/teste/chave")
     monkeypatch.setattr(juiz_da_base_de_leitura, "chave_do_parametro", lambda nome: "chave-falsa")
     monkeypatch.setattr(juiz_dos_precos, "do_item", do_item)
@@ -386,7 +392,8 @@ def modelo(monkeypatch):
 @pytest.fixture
 def com_servico(banco, quem):  # noqa: F811
     carregar(banco, *(preco(n, v, descricao="MULETA AXILAR DE ALUMINIO") for n, v in ((11, 80.0), (12, 90.0), (13, 85.0))), preco(14, 40.0, descricao="MULETA INFANTIL DE ALUMINIO"),
-             *(preco(n, v, descricao="LUVA DE PROCEDIMENTO", unidade="CAIXA") for n, v in ((21, 4.0), (22, 4.5), (23, 4.56))))
+             *(preco(n, v, descricao="LUVA DE PROCEDIMENTO", unidade="CAIXA") for n, v in ((21, 4.0), (22, 4.5), (23, 4.56))),
+             *(preco(n, v, descricao="LUVA DE PROCEDIMENTO AVULSA") for n, v in ((24, 0.05), (25, 0.05), (26, 0.05))))      # a caixa de 100 só se divide quando combina com o que outros pagaram
     r = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[
         {"tipo": None, "codigo": None, "quantidade": q, "texto": t, "unidade": "unidade"} for t, q in (("muleta de aluminio", "10"), ("luva de procedimento", "1000"), ("manutenção dos elevadores", "12"))])
     return r["id"]
@@ -420,6 +427,35 @@ def test_cada_preco_aparece_quando_o_modelo_confere_e_quem_ja_mexe_num_item_cont
     # quem grava alguma coisa num item pronto volta para a mesma lista, e só o que falta continua chegando
     volta = dela.pede("GET", f"/precos?processo={compra}&feito=justificou&item={itens[2]}")["body"]
     assert esperando(volta) == itens[1:2] and re.search(rf'id="item-{itens[2]}" data-atencao open', volta) and "Justificativa gravada." in volta
+
+
+def test_enquanto_o_modelo_confere_a_linha_mostra_o_preco_do_banco_como_provisorio_e_nada_fica_guardado(compra, dela, modelo, banco, monkeypatch):  # noqa: F811
+    """O primeiro preço esperava as três perguntas ao modelo, 4,8 s com 1,5 s cada uma. O que o banco já achou entra na linha, escrito como provisório, e a conferência o troca."""
+    itens = esperando(dela.pede("GET", f"/precos?processo={compra}")["body"])
+    todos, na_base = "-".join(itens), lambda: banco.execute("SELECT count(*) AS n FROM precos_achados_do_item").fetchone()["n"]
+    d = chega(dela, compra, itens, mostra=todos)
+    assert (d["itens"], d["faltam"], d["mostrados"]) == ([], 3, [int(n) for n in itens]) and d["partes"] == {"conta": "Procurando os preços. 0 de 3 itens já estão prontos."}
+    cadeira = next(h for h in d["provisorios"] if "cadeira de rodas" in h)
+    assert re.search(r"R\$ [\d.]+,\d\d provisório", " ".join(texto(cadeira).split())) and " data-procurando" in cadeira and ">Procurando</span>" in cadeira
+    # dentro do item não há o que mexer antes da conferência, e o item sem preço no banco não aparece como sem preço antes da hora
+    assert tela_dos_precos.AINDA_PROCURA in cadeira and "<form" not in cadeira and not any("Sem preço" in h for h in d["provisorios"])
+    # nada se gravou: a leitura do banco e o envio não veem esse preço
+    assert na_base() == 0 and {i["falta"] for i in dela.fonte.precos(dela.id, compra, procura=False)["itens"]} == {"sem_pesquisa"}
+    dela.manda(compra, acao="enviou")
+    assert dela.fonte.compra(dela.id, compra)["andamentos"][-1]["acao"] != "enviou" or dela.fonte.compra(dela.id, compra)["andamentos"][-1]["etapa"] != "pesquisa-de-precos"
+    # o primeiro item não espera o último: o que não coube nesta chamada vem na seguinte
+    monkeypatch.setattr(pesquisa_de_precos, "MOSTRA_POR_VEZ_S", 0.0)
+    assert [chega(dela, compra, itens, mostra="-".join(itens[k:]))["mostrados"] for k in range(3)] == [[int(n)] for n in itens]
+    # com a conferência o preço é o dela, sem "provisório" nem "antes", e a página não conta a troca como notícia
+    assert _prepara(dela, compra)["faltam"] == 0
+    pronta = chega(dela, compra, itens, mostra=todos)
+    assert len(pronta["itens"]) == 3 and pronta["faltam"] == 0 and "provisorios" not in pronta
+    assert not any(x in texto(h) for h in (*pronta["itens"], *pronta["partes"].values()) for x in ("provisório", "Provisório", "antes R$", "se completou", "se completaram"))
+
+
+def test_sem_um_modelo_que_confira_a_pagina_nao_mostra_preco_que_nao_esta_guardado(compra, dela):
+    itens = esperando(dela.pede("GET", f"/precos?processo={compra}")["body"])
+    assert chega(dela, compra, itens, mostra="-".join(itens)) == chega(dela, compra, itens) and "mostrados" not in chega(dela, compra, itens, mostra="x-0-")
 
 
 def test_o_modelo_fora_do_ar_nao_prende_ninguem(compra, dela, modelo, monkeypatch):
@@ -887,7 +923,7 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {
   document: { querySelector: (s) => s === '[data-prepara]' ? procura : s === '[data-muda=conta]' ? conta : null, querySelectorAll: () => [], getElementById: () => null, addEventListener: nada, activeElement: null },
   window: { addEventListener: nada }, location: { search: '', href: 'https://exemplo.invalid/precos?processo=1' }, URL, history: { state: null, replaceState: (_e, _t, u) => { marcou += u.searchParams.get('procura') === '1'; } },
   scrollY: 0, innerHeight: 800, scrollBy: nada, clearTimeout: nada,
-  setTimeout: (faz, ms) => { if (ms === 2000) return; esperou += ms || 0; setImmediate(faz); },      // a de 2 segundos só pergunta o que já chegou, e aqui não conta
+  setTimeout: (faz, ms) => { if (ms === 1000 && String(faz).includes('trazOsPrecos')) return; esperou += ms || 0; setImmediate(faz); },      // a que só pergunta o que já chegou não conta aqui
   fetch: (url) => {
     let r = { itens: [], partes: {}, faltam: 1 };
     if (url === 'data-prepara') { r = respostas[chamadas]; chamadas += 1; }
@@ -910,3 +946,37 @@ setTimeout(() => console.log(JSON.stringify([chamadas, fins, esperou, marcou])),
 def test_a_espera_dos_precos_chama_de_novo_sozinha_e_sempre_termina(respostas, cai_no_fim, certo_):
     r = subprocess.run(["node", "-e", ESPERA, str(RAIZ / "contato/tela_estatica/compra.js"), json.dumps(respostas), str(cai_no_fim)], capture_output=True, text=True, timeout=20, check=False)
     assert r.stdout and json.loads(r.stdout) == certo_, r.stderr[-600:]
+
+
+def test_o_pedido_mandado_a_uma_empresa_nao_marca_a_outra_de_nome_parecido(banco, quem, dela):  # noqa: F811
+    um, outro = "11222333000181", "44555666000181"       # inventados
+    carregar(banco, preco(1, 500.0, cnpj=um)._replace(empresa="SILVA ME"), preco(2, 510.0, cnpj=outro)._replace(empresa="SILVA LTDA"))
+    compra = abrir(quem)
+    n = numero_do_item(dela.abre(compra), "cadeira de rodas")
+    aviso_e_volta(dela.manda(compra, acao="consultou", item=n, empresa="SILVA LTDA", cnpj=outro, dia=HOJE_BR))
+    cadeira = item(dela.abre(compra, item=n), "cadeira de rodas")
+    assert cadeira.count("Mandei o pedido hoje") == 1 and 'name="empresa" value="SILVA ME"' in cadeira and "Empresas consultadas (1)" in cadeira
+    aviso_e_volta(dela.manda(compra, acao="consultou", item=n, empresa="SILVA ME", cnpj=um, dia=HOJE_BR))
+    cadeira = item(dela.abre(compra, item=n), "cadeira de rodas")
+    assert "Mandei o pedido hoje" not in cadeira and "Empresas consultadas (2)" in cadeira
+
+
+def test_duas_consultadas_com_o_mesmo_nome_se_escolhem_pelo_cnpj(compra, dela):
+    n = numero_do_item(dela.abre(compra), "andador articulado")
+    for cnpj in ("11222333000181", "44555666000181"):
+        aviso_e_volta(dela.manda(compra, acao="consultou", item=n, empresa="Papelaria Central", cnpj=cnpj, dia=HOJE_BR))
+    andador = item(dela.abre(compra, item=n), "andador articulado")
+    escolhas = [e for e in re.findall(r'<option value="([^"]*)"', re.search(r'<select id="quem-.*?</select>', andador)[0]) if "Central" in e]
+    assert len(set(escolhas)) == 2 and set(re.findall(r'data-responde="([^"]*)"', andador)) == set(escolhas)       # o botão da linha escolhe a empresa certa na lista
+    aviso_e_volta(dela.responde(compra, item=n, da_lista=escolhas[1], valor="300,00", dia=HOJE_BR))
+    depois = item(dela.abre(compra, item=n), "andador articulado")
+    assert depois.count("Não respondeu") == 1 and set(re.findall(r'data-responde="([^"]*)"', depois)) == {escolhas[0]} and "1 preço que vale" in texto(depois)
+
+
+def test_o_cnpj_da_resposta_e_opcional_e_o_errado_volta_com_o_que_foi_escrito(compra, dela):
+    n = numero_do_item(dela.abre(compra), "andador articulado")
+    recusa = dela.responde(compra, item=n, da_lista="-", empresa="Silva ME", cnpj="11.222.333/0001-82", valor="300,00", dia=HOJE_BR)
+    assert recusa["statusCode"] == 400 and "Confira o CNPJ" in texto(recusa["body"]) and 'name="cnpj" type="text" value="11.222.333/0001-82"' in recusa["body"]
+    for nome, mais in (("Silva ME", {"cnpj": "11.222.333/0001-81"}), ("Silva Ltda", {"cnpj": "44555666000181"}), ("João da Silva", {"cnpj": ""})):
+        aviso_e_volta(dela.responde(compra, item=n, da_lista="-", empresa=nome, valor="300,00", dia=HOJE_BR, **mais))
+    assert "3 preços que valem" in texto(item(dela.abre(compra, item=n), "andador articulado"))
