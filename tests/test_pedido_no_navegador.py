@@ -284,7 +284,7 @@ def test_a_escolha_do_modelo_chega_depois_da_sugestao_e_a_troca_da_pessoa_fica(t
     t.soltar_as_escolhas()
     playwright.expect(t.item(1)).to_have_value("material:2")                             # na linha 1 ninguém mexeu, e a escolha do modelo entra
     playwright.expect(t.linha(1, "[data-a-vista] input:checked")).to_have_value("material:2")
-    assert t.item(2).input_value() == "material:2" and not t.linha(2, "[data-a-vista]").count()      # para "bola 4" o modelo disse material:1
+    assert t.item(2).input_value() == t.linha(2, "[data-a-vista] input:checked").input_value() == "material:2"      # para "bola 4" o modelo disse material:1
     t.linha(1, "[data-a-vista] label").nth(1).click()                                    # com a escolha na tela, a pessoa fica com a outra opção à vista
     playwright.expect(t.item(1)).to_have_value("material:1")
     playwright.expect(t.linha(1, "[data-trocou]")).to_have_text(visual.ITEM_TROCADO)
@@ -407,6 +407,35 @@ def test_quem_escolhe_na_lista_enquanto_a_procura_corre_fica_com_o_que_escolheu(
     t.pg.click("button.primary[value=abrir]")
     playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
     assert _gravados(con) == [(2, "filtro desidratador")]
+
+
+@pytest.mark.parametrize("falha", ["", "vazia"])
+def test_as_tres_ficam_a_vista_e_quem_concorda_com_a_primeira_nao_clica(tela_do_pedido, con, monkeypatch, falha):  # noqa: F811
+    """31/12/2026: as três opções em toda linha, com a mais provável já marcada, também quando o modelo não responde e fica a sugestão da busca."""
+    con.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) "
+                "SELECT tipo, n, 'BOLA FUTSAL, MATERIAL: ' || m, grupo_codigo, grupo_nome, situacao, incluido_em FROM item_do_catalogo_federal, (VALUES (21, 'COURO'), (22, 'BORRACHA')) AS v(n, m) "
+                "WHERE tipo = 'material' AND codigo = 1")
+    itens = [{"tipo": "material", "codigo": c, "descricao": d} for c, d in ((21, "BOLA FUTSAL, MATERIAL: COURO"), (22, "BOLA FUTSAL, MATERIAL: BORRACHA"), (1, CURTA))]
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "parametro")
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave")
+    monkeypatch.setattr(escolha_do_item, "escolher", lambda *_, **__: {"itens": itens, "a_vista": itens, "medida": None, "por": "escolha", "custo": 0.005})
+    t = tela_do_pedido
+    t.falha_da_escolha = falha
+    t.escrever(1, "bola futsal")
+    t.pg.click("h1")
+    opcoes, marcada = t.linha(1, "[data-a-vista] input"), t.linha(1, "[data-a-vista] input:checked")
+    if not falha:
+        playwright.expect(marcada).to_have_value("material:21")
+    playwright.expect(opcoes).to_have_count(3)
+    primeira = opcoes.nth(0).input_value()
+    assert marcada.input_value() == t.item(1).input_value() == primeira
+    celula = t.pg.locator("tr[data-linha='1'] [data-item]").bounding_box()
+    for n in range(3):
+        caixa = t.linha(1, "[data-a-vista] label").nth(n).bounding_box()
+        assert caixa["x"] >= celula["x"] - 1 and caixa["x"] + caixa["width"] <= celula["x"] + celula["width"] + 1      # cabe na coluna
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con) == [(int(primeira.partition(":")[2]), "bola futsal")]
 
 
 def test_a_opcao_a_vista_acompanha_a_lista(tela_do_pedido, con, modelo_de_mentira):  # noqa: F811

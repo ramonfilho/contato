@@ -30,7 +30,7 @@ _UNIDADES = {forma: (familia, vezes) for familia, formas in {
     "volume": {"ml": 1, "l": 1000, "lt": 1000, "lts": 1000, "litro": 1000, "litros": 1000}, "massa": {"mcg": .001, "mg": 1, "g": 1000, "gr": 1000, "kg": 1e6, "quilo": 1e6, "quilos": 1e6, "toneladas": 1e9},
     "voltagem": {"v": 1, "volt": 1, "volts": 1}, "potencia": {"w": 1, "watt": 1, "watts": 1, "kw": 1000}, "kva": {"kva": 1}, "cv": {"cv": 1, "hp": 1}, "btu": {"btu": 1, "btus": 1}, "psi": {"psi": 1},
     "por cento": {"%": 1}, "area": {"m2": 1, "m²": 1}}.items() for forma, vezes in formas.items()}
-_NUMERO = r"\d+(?:[.,]\d+)*(?:/\d+)?"
+_NUMERO = r"(?<!\d)(?<!\d[.,])\d{1,9}(?:[.,]\d{1,6}){0,3}(?:/\d{1,4})?"
 _UMA = "|".join(sorted(map(re.escape, _UNIDADES), key=len, reverse=True))
 _MEDIDA = re.compile(rf"({_NUMERO})\s*({_UMA})(?![a-z0-9])(\s*/\s*[a-z]+\d?)?")
 _LIGADOS = re.compile(rf"({_NUMERO})(\s*(?:x|a|ate|e|ou|/|-)\s*{_NUMERO}\s*({_UMA})(?![a-z0-9/]))")
@@ -47,7 +47,7 @@ FOLGA = .05      # 3/8 de polegada são 9,5 mm, e o vergalhão é o de 10
 # (só vale quando o pedido tem esta palavra, {o que é: as formas}, se basta o item dizer outra para contrariar, mesmo dizendo também a pedida)
 _GRUPOS = tuple((so_em, {nome: re.compile(rf"\b(?:{formas})\b") for nome, formas in grupo.items()}, basta) for so_em, grupo, basta in (
     ("arroz", {"branco": "branc[oa]|polido|agulhinha", "integral": "integral", "parboilizado": "parbolizado|parboilizado", "arboreo": "arboreo|arborio", "basmati": "basmati", "jasmim": "jasmim",
-               "vermelho": "vermelho", "preto": "preto|negro"}, True),
+               "vermelho": "vermelho", "preto": "preto|negro", "carnaroli": "carnaroli", "selvagem": "selvagem", "cateto": "cateto"}, True),
     ("", {"integral": "integral", "desnatado": "desnatado", "semidesnatado": "semi ?-?desnatado"}, False),
     ("acucar", {"cristal": "cristal", "refinado": "refinado", "mascavo": "mascavo", "demerara": "demerara", "confeiteiro": "confeiteiro"}, False),
     ("gasolina", {"comum": "comum", "aditivada": "aditivada"}, False),
