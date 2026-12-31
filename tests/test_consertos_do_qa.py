@@ -2,19 +2,24 @@
 from __future__ import annotations
 
 import html
+import importlib.util
 import re
 from datetime import date, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
-from contato import orcamento_da_prefeitura, preparo_dos_precos, publicacao_da_compra, regras_da_publicacao, tela_da_compra, tela_dos_precos
+from contato import complemento_do_pedido, orcamento_da_prefeitura, preparo_dos_precos, publicacao_da_compra, regras_da_publicacao, tela_da_compra, tela_dos_precos
 from contato import tela_visual as visual
 from contato.compra_em_andamento import CAMPOS_DO_FIM, TAMANHO_DOS_CAMPOS
 from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, piloto, quem  # noqa: F401
+from tests.test_compras_para_escolher import _compra
 from tests.test_requisicao_e_liberacoes import NUMEROS, ate_a_requisicao, ate_os_numeros, com_precos  # noqa: F401
 from tests.test_tela_da_compra import site  # noqa: F401
 from tests.test_tela_dos_precos import com_servico, dela, item, modelo, texto  # noqa: F401
+
+RAIZ = Path(__file__).resolve().parents[1]
 
 
 def test_o_historico_nao_mostra_o_campo_que_e_so_do_sistema(com_precos, site, quem):  # noqa: F811
@@ -125,3 +130,38 @@ def test_o_pronto_para_publicar_da_obra_usa_os_nomes_dela(com_precos, site, quem
     assert "Número da concorrência ou do pregão eletrônico" in pagina and "Nome do agente de contratação ou do pregoeiro" in pagina and "Nome do pregoeiro" not in pagina
     certo("compra.deixar_pronta", usuario_id=quem["central"], processo_id=compra, campos=NUMEROS)
     assert "Número da concorrência ou do pregão: " in site.pagina("central", "/compra", f"processo={compra}") and "Agente de contratação ou pregoeiro: " in site.pagina("central", "/compra", f"processo={compra}")
+
+
+# ---------- a lei do orçamento, que ninguém carregou no ar ----------
+
+_spec = importlib.util.spec_from_file_location("carrega_o_orcamento", RAIZ / "scripts" / "aws" / "carrega_o_orcamento.py")
+carga = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(carga)
+
+
+def test_a_publicacao_carrega_a_lei_do_orcamento_sozinha():
+    """O passo roda depois da migração do banco do piloto, com a função que tem a operação, e com um limite que ela aceita."""
+    fluxo = (RAIZ / ".github" / "workflows" / "publica.yml").read_text(encoding="utf-8")
+    passo = 'python3 scripts/aws/carrega_o_orcamento.py --funcao "${PREFIXO}-compras-banco"'
+    assert fluxo.count(passo) == 1 and fluxo.index("--function-name \"${PREFIXO}-compras-migracao\"") < fluxo.index(passo) < fluxo.index("\n  busca_dos_termos:\n")
+    assert "scripts/aws/carrega_o_orcamento.py" in complemento_do_pedido.preparar.__doc__
+
+
+def test_a_carga_vai_ate_nao_faltar_compra_antiga_e_a_segunda_vez_nao_repete(banco):  # noqa: F811
+    for n in range(5):
+        _compra(banco, 900 + n, "aquisição de papel")
+    banco.commit()
+    ditas, chama = [], lambda: {"ok": True, "resultado": certo("complemento.preparar", limite=2)}
+    assert carga.roda(chama, 10, ditas.append) == carga.PRONTO
+    assert len(ditas) == 4 and "faltam 3" in ditas[0] and "pronto: 1305 dotações gravadas e 5 compras" in ditas[-1]
+    ditas.clear()
+    assert carga.roda(chama, 10, ditas.append) == carga.PRONTO and "pronto: 0 dotações gravadas e 0 compras" in ditas[-1]
+
+
+def test_a_carga_que_cai_tenta_de_novo_e_so_falha_quando_a_lei_pode_nao_ter_entrado():
+    bom, mau = {"ok": True, "resultado": {"gravadas": 0, "lidas": 1, "faltam": 1}}, {"ok": False, "erro": "caiu"}
+    fim = {"ok": True, "resultado": {"gravadas": 0, "lidas": 1, "faltam": 0}}
+    for respostas, volta in (([mau, mau, bom, mau, fim], carga.PRONTO), ([mau] * 9, carga.FALHOU), ([bom, mau, mau, mau, fim], carga.PRONTO), ([bom] * 9, carga.PRONTO), ([None, "x", {}, fim], carga.FALHOU)):
+        fila, ditas = list(respostas), []
+        assert carga.roda(lambda fila=fila: fila.pop(0), 5, ditas.append, lambda s: None) == volta
+        assert ("::error::" in ditas[-1]) is (volta == carga.FALHOU)

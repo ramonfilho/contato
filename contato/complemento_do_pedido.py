@@ -825,7 +825,7 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
 
 
 def preparar(con: db.Conexao, *, limite: int) -> dict[str, Any]:
-    """Põe no banco o orçamento e lê o que falta das compras antigas. Chama-se depois de publicar, e de novo enquanto "faltam" for maior que zero."""
+    """Põe no banco o orçamento e lê o que falta das compras antigas. Toda publicação chama, enquanto "faltam" for maior que zero (scripts/aws/carrega_o_orcamento.py)."""
     from contato import passado_das_compras
     return {**orcamento_da_prefeitura.carregar(con), **passado_das_compras.atualizar(con, limite)}
 
