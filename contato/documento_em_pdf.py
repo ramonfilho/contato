@@ -94,7 +94,7 @@ def _por_item(colunas: list[str], linhas: list[list[str]]) -> dict[str, Any]:
         if l["Item"] != ultimo:
             ultimo = l["Item"]
             grupos[len(saida)] = (f'Item {ultimo}. {_curto(l["Nome"], 900)}', f'Item {ultimo}. {_curto(l["Nome"])}')
-        saida.append([l["Produto como foi vendido"], "\n".join(x for x in (l["Compra de origem"], l["Fonte"], l["Onde conferir"]) if x), "\n".join(x for x in (l["Empresa"], l["CNPJ"]) if x), l["Data"], l["Preço"],
+        saida.append([l["Produto como foi vendido"], "\n".join(x for x in (l["Compra de origem"], l["Fonte"]) if x), "\n".join(x for x in (l["Empresa"], l["CNPJ"]) if x), l["Data"], l["Preço"],
                       f'{l["Vale"]}. {l["Motivo"]}' if l["Motivo"] else l["Vale"]])
     return {"titulo": "", "cabeca": ["Produto como foi vendido", "Compra de origem e fonte", "Empresa e CNPJ", "Data", "Preço", "Vale para a conta"], "linhas": saida, "grupos": grupos}
 

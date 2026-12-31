@@ -57,8 +57,8 @@ def test_a_instrucao_nova_num_arquivo_que_ja_pergunta_tambem_reprova():
     assert sem_regra(perguntas("contato/juiz_da_base_de_leitura.py", juiz)) == {"contato/juiz_da_base_de_leitura.py:SISTEMA_NOVO"}
 
 
-# as que não estavam nas 25 do desenho: duas que este teste achou no código, as três da lei, a prova da chave do redator e a dos tipos, que a pesquisa de preços ganhou em 28/12/2026
-ALEM_DAS_25 = {"tipos_do_item", "escolha_do_redator", "linha_do_plano_pela_leitura", "fatos_da_compra", "obrigacoes_da_compra", "leitura_do_artigo", "prova_da_chave"}
+# as que não estavam nas 25 do desenho: duas que este teste achou no código, as três da lei e a prova da chave do redator
+ALEM_DAS_25 = {"escolha_do_redator", "linha_do_plano_pela_leitura", "fatos_da_compra", "obrigacoes_da_compra", "leitura_do_artigo", "prova_da_chave"}
 
 
 def test_as_25_do_desenho_e_as_outras_que_o_codigo_mostrou_dizem_tudo():
