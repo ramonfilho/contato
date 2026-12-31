@@ -380,6 +380,17 @@ def para_onde_leva_a_forma(compra: dict[str, Any], sem_licitacao_de_antes: str) 
     return None
 
 
+def o_que_volta_com_a_forma(compra: dict[str, Any]) -> tuple[str, str] | None:
+    """(a etapa, o motivo) do documento que já saiu da mão da secretaria e é escrito de novo com a forma nova, ou nada. Só vale com a escrita nova ligada (contato/nascimento_do_documento.py). O termo
+    volta também depois de aprovado, porque o edital é feito com ele. O estudo volta enquanto espera a aprovação, e o aprovado serve a qualquer forma."""
+    s = situar(compra)
+    termo = ORDEM[s["etapa"]] > ORDEM["termo-de-referencia"] and compra["documentos"].get("termo_de_referencia") is not None
+    etapa = "termo-de-referencia" if termo else s["etapa"]
+    if not termo and (s["momento"] != "aprovar" or etapa not in ("estudo-tecnico", "termo-de-referencia")) or not obra.o_sistema_escreve(compra, DOCUMENTOS[etapa][0]):
+        return None
+    return etapa, f"{MUDOU_A_FORMA} {forma_da_compra.FORMAS[forma_da_compra.gravada(compra)][0].lower()}. O sistema escreve {O_QUE_SE_ESCREVE[etapa]} de novo com ela, e ele é conferido e aprovado outra vez."
+
+
 def ainda_procura_precos(situacao: dict[str, Any]) -> bool:
     """O preço de cada item se procura até a secretaria enviar a pesquisa, e de novo quando ela volta para corrigir. Depois disso, abrir a página não muda o valor da compra."""
     return ORDEM[situacao["etapa"]] <= ORDEM["pesquisa-de-precos"] and situacao["momento"] != "aprovar"

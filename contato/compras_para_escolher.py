@@ -39,7 +39,7 @@ from typing import Any
 
 import psycopg
 
-from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, estudo_dispensado, etapas_da_compra, formas_do_documento, parte_que_vale, plano_pdf, respostas_guardadas
+from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, estudo_dispensado, etapas_da_compra, formas_do_documento, nascimento_do_documento, parte_que_vale, plano_pdf, respostas_guardadas
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.cpf_no_texto import FOLGA, cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA
@@ -390,7 +390,8 @@ def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, o
         if decide_o_estudo:
             compra_em_andamento.guardar_o_estudo_de_antes(a, usuario_id, processo_id, com_o_de_antes, de_antes)
             compra_em_andamento.decidir_o_caminho(a, usuario_id, processo_id, cadastro)
-    return {"id": novo["id"], "origem": origem, "chave_compra": chave_compra}
+        nasceu = nascimento_do_documento.nascer(a, usuario_id, processo_id, cadastro)
+    return nascimento_do_documento.na_resposta({"id": novo["id"], "origem": origem, "chave_compra": chave_compra}, nasceu)
 
 
 def modelo(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, com_texto: bool = True, forma: str | None = None) -> dict[str, Any]:
