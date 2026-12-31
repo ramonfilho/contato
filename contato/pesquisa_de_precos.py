@@ -2,8 +2,8 @@
 
 Entrada: o id do usuário e o do processo. Quem não vê o processo não vê nem mexe em nada, e quem diz isso é o banco.
 O que acontece:
-1- Antes de a pessoa abrir a página, contato/preparo_dos_precos.py passa por `a_preparar`, `candidatos` e `guardar`: a busca acha as compras, um modelo pequeno diz quais são o mesmo
-   item, e só elas dão o valor. O serviço feito para um contrato só fica sem preço, com o motivo, e vai direto ao pedido de preço a três empresas.
+1- Antes de a pessoa abrir a página, contato/preparo_dos_precos.py passa por `a_preparar`, `candidatos` e `guardar`: a busca acha as compras, um programa diz quais são o mesmo item, um modelo decide as que
+   ele deixou em dúvida, e só as aceitas dão o valor. O serviço feito para um contrato só fica sem preço, com o motivo, e vai direto ao pedido de preço a três empresas.
    `ler` procura sozinho, sem o modelo, o item que o preparo não alcançou (contato/busca_de_precos.py), e guarda o que achou como estava naquele dia. Ninguém aperta botão nenhum
    para isso, e a segunda abertura só lê o que ficou guardado. Esse preço é provisório: o preparo seguinte o completa, uma vez só, e a página mostra o que mudou.
    Depois disso o preço só muda quando a pessoa pede uma pesquisa nova (`pedir_de_novo`), e até ela terminar vale o de antes. O provisório que a pessoa confirmou, mexendo no item ou
@@ -145,16 +145,36 @@ def pesquisar(a: db.Conexao, usuario_id: int, processo_id: int, itens: Sequence[
 
 
 def _sozinho(v: db.Conexao, item: dict, hoje: dt.date) -> list[dict]:
-    """O que o banco acha para um item sem o modelo, com a leitura do preço já acertada. O texto do catálogo diz mais do que as compras dizem ("detergente saneante, aspecto físico líquido"), e às vezes a
+    """O que o banco acha para um item sem o modelo, com a leitura do preço já acertada. Primeiro valem as compras que o programa leu e achou claras (contato/leitura_das_compras.py), que são as mesmas que vão
+    ficar depois da conferência. Sem três delas, valem também as em dúvida que começam pelo nome do item e, por fim, a semelhança do texto. O texto do catálogo diz mais do que as compras dizem ("detergente saneante, aspecto físico líquido"), e às vezes a
     busca com ele junta coisas diferentes, que não dão valor. Aí vale a busca só com o que a pessoa escreveu."""
+    do_item = _para_o_juiz(item)
+    compras = busca_de_precos.para_conferir(v, _texto(item), hoje, (), item["texto"] or "", juiz_dos_precos.nao_tira(do_item))
+    for respostas in (juiz_dos_precos.sem_perguntar(do_item, compras), juiz_dos_precos.com_as_duvidas(do_item, compras)):
+        achados = _pela_medida(item, _escolher(v, item, [{**r, "nota": c["nota"]} for r, c in zip(respostas or (), compras, strict=bool(respostas))]))
+        if _da_valor(achados):
+            return achados
+
     def com(texto: str) -> list[dict]:
         do_item = {**_para_o_juiz(item), "texto": texto}
-        return busca_de_precos.achar(v, texto, item["unidade"] or "unidade", hoje, float(item["quantidade"]), lambda linhas: bom_senso_dos_precos.sem_modelo(do_item, linhas, _orgaos_daqui(v, linhas)),
+        return busca_de_precos.achar(v, texto, item["unidade"] or "unidade", hoje, float(item["quantidade"]), lambda linhas: bom_senso_dos_precos.sem_modelo(do_item, juiz_dos_precos.que_podem_servir(do_item, linhas), _orgaos_daqui(v, linhas)),
                                      functools.partial(bom_senso_dos_precos.falta_ver_as_antigas, do_item))
     achados = com(_texto(item))
     if item["texto"] and item["descricao"] and not _da_valor(achados) and _da_valor(so_do_pedido := com(item["texto"])):
         return so_do_pedido
     return achados
+
+
+def _pela_medida(item: dict, achados: list[dict]) -> list[dict]:
+    """Os preços com a medida que a pessoa escolhe, quando o pedido não a diz: a diária ou o mês da van, o pacote de 1 ou de 5 quilos. Sem o que escolher, eles voltam como vieram."""
+    quantidade, falta = float(item["quantidade"]), ""
+    if busca_de_precos.em_duvida(achados):
+        return achados      # cada compra já veio com as duas leituras, e a página pergunta qual vale
+    if de_cada := bom_senso_dos_precos.pelo_tamanho(_para_o_juiz(item), achados):      # a conta sabe qual pacote é qual, e o modelo não precisa ser perguntado
+        achados, falta = busca_de_precos.dar_faixas(achados, de_cada, quantidade), "o tamanho do pacote"
+    elif busca_de_precos.pergunta_a_medida(achados, quantidade):
+        achados, falta = busca_de_precos.dar_faixas(achados, {}, quantidade, por_medida=True), "por qual medida o preço é pago"
+    return [{**l, "o_pedido_nao_diz": l.get("o_pedido_nao_diz") or falta} for l in achados] if any(l.get("faixa") for l in achados) else achados
 
 
 def _da_valor(achados: Sequence[dict]) -> bool:
@@ -273,7 +293,7 @@ def _o_item(a: db.Conexao, processo_id: int, item_id: int) -> dict[str, Any]:
 
 def candidatos(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, nomes: Any = (), tipo: dict | None = None, conta: bool = True) -> dict[str, Any]:
     """As compras que o modelo vai conferir para um item, sem o preço delas. `tipo` é a resposta de juiz_dos_precos.do_item: vale a primeira já dada para este item, e os nomes saem dela.
-    `dito` e `pensado` são as respostas que o modelo já deu sobre cada compra, e ele não é perguntado de novo."""
+    `dito` é a resposta que o modelo já deu sobre cada compra, e ele não é perguntado de novo. `nomes` são os nomes que valem."""
     if tipo is not None:
         nomes = _guardar_o_tipo(con, usuario_id, processo_id, item_id, tipo)["nomes"]
     if not isinstance(nomes, (list, tuple)) or len(nomes) > 3 or not all(isinstance(n, str) and len(n) <= 80 for n in nomes):
@@ -281,13 +301,20 @@ def candidatos(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: i
     # a busca é só leitura. Dentro da gravação ela segurava a trava única do banco: os dez itens de uma compra iam em fila, e a gravação de qualquer outra pessoa esperava por eles
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         item = _o_item(v, processo_id, item_id)
-        achados = busca_de_precos.para_conferir(v, _texto(item), _hoje(), nomes)
-    lista = [{"id": l["id"], "nota": round(l["nota"], 3), "unidade": l["unidade"], "descricao": l["descricao"]} for l in achados]
+        achados = busca_de_precos.para_conferir(v, _texto(item), _hoje(), nomes, item["texto"] or "", juiz_dos_precos.nao_tira(_para_o_juiz(item), nomes))
+    ha_um_ano = _hoje() - dt.timedelta(days=365)
+    lista = [{"id": l["id"], "nota": round(l["nota"], 3), "unidade": l["unidade"], "descricao": l["descricao"], "nova": l["dia"] > ha_um_ano} for l in achados]
     para_o_juiz, prefeitura = _para_o_juiz(item), acesso_do_piloto.numero_da_prefeitura(con, usuario_id)
     for c in lista:
-        c["chaves"] = [juiz_dos_precos.chave_da_compra(para_o_juiz, c, pensando) for pensando in (False, True)]
-    ditas, pensadas = (_ja_ditas(con, assunto, [c["chaves"][n] for c in lista], prefeitura, conta) for n, assunto in enumerate(juiz_dos_precos.DO_PAR))
-    return {"candidatos": [{**c, "dito": ditas.get(c["chaves"][0]), "pensado": pensadas.get(c["chaves"][1])} for c in lista]}
+        c["chave"] = juiz_dos_precos.chave_da_compra(para_o_juiz, c)
+    ditas = _ja_ditas(con, juiz_dos_precos.DO_PAR, [c["chave"] for c in lista], prefeitura, conta)
+    lista = [{**c, "dito": ditas.get(c["chave"])} for c in lista]
+    # os preços das compras claras concordam? O modelo não vê preço, e a resposta é só sim ou não
+    respostas = juiz_dos_precos.sem_perguntar(para_o_juiz, lista, nomes, {c["id"]: c["dito"] for c in lista if c["dito"]})
+    if respostas:
+        with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+            bastam = _da_valor(_escolher(v, item, [{**r, "nota": c["nota"]} for r, c in zip(respostas, lista, strict=True)]))
+    return {"candidatos": lista, "nomes": list(nomes), "bastam": bool(respostas and bastam)}
 
 
 def pedir_de_novo(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, int]:
@@ -303,7 +330,7 @@ def pedir_de_novo(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[st
 
 
 def _para_o_juiz(item: dict) -> dict[str, Any]:
-    return {"texto": _texto(item), "unidade": item["unidade"] or "unidade", "quantidade": float(item["quantidade"])}
+    return {"texto": _texto(item), "escrito": item["texto"] or "", "unidade": item["unidade"] or "unidade", "quantidade": float(item["quantidade"])}
 
 
 def _guardar_o_tipo(con: db.Conexao, usuario_id: int, processo_id: int, item_id: int, tipo: dict) -> dict[str, Any]:
@@ -328,48 +355,43 @@ def _escolher(a: db.Conexao, item: dict, conferencia: Sequence[dict]) -> list[di
     linhas = busca_de_precos.pelos_numeros(a, [int(c["id"]) for c in conferencia])
     todas, do_item = [{**linhas[c["id"]], **c} for c in conferencia if c["id"] in linhas], _para_o_juiz(item)
     daqui = _orgaos_daqui(a, todas)
-    ref = bom_senso_dos_precos.referencia(do_item, todas, daqui)
+    # a compra que o programa leu e tirou não diz quanto custa o item: a diária do tablet alugado entrava na referência do tablet
+    ref = bom_senso_dos_precos.referencia(do_item, [l for l in todas if l.get("lido") != "sai"], daqui)
     achados = busca_de_precos.escolher_conferidos(bom_senso_dos_precos.reler(do_item, todas, ref, daqui), _hoje(), float(item["quantidade"]))
     return [{**l, "referencia": ref} for l in achados]
 
 
 def _o_que_ja_foi_dito(con: db.Conexao, usuario_id: int, processo_id: int, itens: Sequence[dict]) -> dict[int, list[dict]]:
-    """Quando o modelo caiu no meio, o que ele já disse vale mais do que a busca sozinha: {item: conferência}, só do item em que ele respondeu sobre todas as compras achadas."""
+    """{item: conferência}, só do item em que o programa e o que o modelo já respondeu bastam para o preço, com os nomes que ele já deu."""
     prefeitura = acesso_do_piloto.numero_da_prefeitura(con, usuario_id)
     chaves = {i["id"]: juiz_dos_precos.chave_do_item(_para_o_juiz(i)) for i in itens}
     tipos, saida = _ja_ditas(con, "tipo_do_item", list(chaves.values()), prefeitura, conta=False), {}
     for i in itens:
         if (tipo := tipos.get(chaves[i["id"]])) and not tipo["so_deste_contrato"]:
-            compras = candidatos(con, usuario_id, processo_id, item_id=i["id"], tipo=tipo, conta=False)["candidatos"]
-            if compras and all(c["dito"] for c in compras):
-                saida[i["id"]] = [{"id": c["id"], "nota": c["nota"], **(c["pensado"] or c["dito"])} for c in compras]
+            achado = candidatos(con, usuario_id, processo_id, item_id=i["id"], tipo=tipo, conta=False)
+            compras = achado["candidatos"]
+            if respostas := juiz_dos_precos.sem_perguntar(_para_o_juiz(i), compras, achado["nomes"], {c["id"]: c["dito"] for c in compras if c["dito"]}):
+                saida[i["id"]] = [{**r, "nota": c["nota"]} for r, c in zip(respostas, compras, strict=True)]
     return saida
 
 
-def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, conferencia: Any = (), sem_comparacao: str | None = None, final: bool = True, como_estava: str | None = None,
-            tipo: dict | None = None, so_as_respostas: bool = False, tipos: dict | None = None) -> dict[str, Any]:
-    """Grava a pesquisa de um item já conferida. `conferencia` é uma lista de {id, nota, veredito, cabem, por, porque, falta, a_mais, chave, pensada}, e `sem_comparacao` é por que o serviço feito para um contrato só não
+def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, conferencia: Any = (), sem_comparacao: str | None = None, como_estava: str | None = None,
+            tipo: dict | None = None, tipos: dict | None = None) -> dict[str, Any]:
+    """Grava a pesquisa de um item já conferida. `conferencia` é uma lista de {id, nota, veredito, cabem, por, porque, falta, a_mais, chave}, e `sem_comparacao` é por que o serviço feito para um contrato só não
     tem preço comparável. A compra que passou da etapa enquanto o modelo respondia não muda: guardou volta falso.
-    `final` falso é a primeira leitura: ficam as respostas, nada muda no preço, e o item continua na lista do preparo, que lê de novo as compras aceitas. `pronto` diz se ele saiu dela.
-    `espalhados` são as compras que o preparo ainda separa em tipos, porque os preços se espalharam. A resposta dele volta em `tipos`: {"chave", "nao_diz", "de_cada": [[lugar na lista, nome]]}.
-    Com `so_as_respostas`, o modelo caiu no meio: fica o que ele já respondeu, para não ser pago de novo, e o preço não muda."""
+    `espalhados` são as compras que o preparo ainda separa em tipos, porque os preços se espalharam. A resposta dele volta em `tipos`: {"chave", "nao_diz", "de_cada": [[lugar na lista, nome]]}."""
     if not isinstance(conferencia, (list, tuple)) or len(conferencia) > CONFERENCIA_MAXIMA:
         raise PesquisaInvalida("A conferência não chegou inteira.")
     # vale a primeira resposta que o modelo deu sobre cada compra, e o preço sai dela: a mesma compra, com a mesma base, dá sempre o mesmo valor
-    novas: tuple[dict[str, dict], dict[str, dict]] = ({}, {})       # as da primeira leitura e as da segunda, em que o modelo pensa antes
-    for c in conferencia:
-        if c.get("chave"):
-            novas[bool(c.get("pensada"))][c["chave"]] = {k: sem_cpf(c[k]) if k == "porque" else c[k] for k in DO_MODELO}
+    novas = {c["chave"]: {k: sem_cpf(c[k]) if k == "porque" else c[k] for k in DO_MODELO} for c in conferencia if c.get("chave")}
     dela = {"prefeitura": acesso_do_piloto.numero_da_prefeitura(con, usuario_id)}
-    valendo = {**respostas_guardadas.primeiras(con, "par_de_precos", novas[False], **dela), **respostas_guardadas.primeiras(con, "par_de_precos_pensando", novas[True], **dela)}
-    conferencia = [{**{k: v for k, v in c.items() if k not in ("chave", "pensada")}, **valendo.get(c.get("chave"), {})} for c in conferencia]
+    valendo = respostas_guardadas.primeiras(con, juiz_dos_precos.DO_PAR, novas, **dela)
+    conferencia = [{**{k: v for k, v in c.items() if k != "chave"}, **valendo.get(c.get("chave"), {})} for c in conferencia]
     if tipo:
         _guardar_o_tipo(con, usuario_id, processo_id, item_id, tipo)
     if tipos and (chave := tipos.get("chave")):
         tipos = {"nao_diz": sem_cpf(str(tipos["nao_diz"]))[:200], "de_cada": [[int(k), sem_cpf(str(nome))[:60]] for k, nome in tipos["de_cada"]]}
         tipos = respostas_guardadas.primeiras(con, "tipos_do_item", {chave: tipos}, **dela)[chave]
-    if so_as_respostas:
-        return {"guardou": True, "valem": None, "pronto": False}
     pergunta = _ainda_pesquisa(con, usuario_id, processo_id)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         item = _o_item(a, processo_id, item_id)
@@ -379,24 +401,15 @@ def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int,
         # duas chamadas do preparo podem andar juntas, e vale a primeira que terminou. O item que a pessoa confirmou enquanto o modelo respondia também não muda
         if not _historia(a, processo_id, [item])[item_id]["espera"]:
             return {"guardou": True, "valem": None, "pronto": True}
-        if not (final or sem_comparacao or not conferencia):
-            return {"guardou": True, "valem": None, "pronto": False}
         achados = [] if sem_comparacao else _escolher(a, item, conferencia)
-        quantidade, espalhados, sem_o_tamanho = float(item["quantidade"]), [], False
-        if busca_de_precos.em_duvida(achados):
-            pass        # cada compra já veio com as duas leituras, e a página pergunta qual vale
-        elif de_cada := bom_senso_dos_precos.pelo_tamanho(_para_o_juiz(item), achados):      # o pacote de 1 quilo e o de 5: a conta sabe qual é qual, e o modelo não precisa ser perguntado
-            achados = busca_de_precos.dar_faixas(achados, de_cada, quantidade)
-            sem_o_tamanho = any(l.get("faixa") for l in achados)
-        elif busca_de_precos.pergunta_a_medida(achados, quantidade):
-            achados = busca_de_precos.dar_faixas(achados, {}, quantidade, por_medida=True)
-        elif busca_de_precos.espalhou(achados):
+        espalhados, achados = [], _pela_medida(item, achados)
+        # os preços das compras que o programa achou claras são da mesma coisa, por mais longe que estejam um do outro
+        if not busca_de_precos.em_duvida(achados) and not any(l.get("faixa") for l in achados) and busca_de_precos.espalhou(achados) and not (busca_de_precos.sao_claras(achados) and _da_valor(achados)):
             espalhados = [l for l in achados if l["vale"] is not None and l["veredito"] != "reserva"]
             if tipos is not None:
-                achados = busca_de_precos.dar_faixas(achados, {espalhados[k - 1]["id"]: nome for k, nome in tipos["de_cada"] if 0 < k <= len(espalhados)}, quantidade)
-        if any(l.get("faixa") for l in achados):
-            falta = ((tipos or {}).get("nao_diz") or ("o tamanho do pacote" if sem_o_tamanho else "por qual medida o preço é pago")).strip(" .")
-            achados = [{**l, "o_pedido_nao_diz": l.get("o_pedido_nao_diz") or falta} for l in achados]
+                achados = busca_de_precos.dar_faixas(achados, {espalhados[k - 1]["id"]: nome for k, nome in tipos["de_cada"] if 0 < k <= len(espalhados)}, float(item["quantidade"]))
+                if any(l.get("faixa") for l in achados):
+                    achados = [{**l, "o_pedido_nao_diz": (tipos.get("nao_diz") or "de que tipo o item é").strip(" .")} for l in achados]
         if tipos is not None or not espalhados:
             _gravar(a, usuario_id, processo_id, item, achados, True, sem_cpf(sem_comparacao)[:600] if sem_comparacao else None)
             return {"guardou": True, "valem": sum(l["usa"] for l in achados), "pronto": True}

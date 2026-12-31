@@ -44,6 +44,7 @@ POR_PROCURA = 250
 MESES_DE_UMA_VEZ = 3       # a procura lê os 3 meses mais novos, e só quando não bastam lê os 9 de antes, e depois os 27
 CONFERE_NOVOS, CONFERE_ANTIGOS = 40, 20   # quantos preços do último ano, e quantos de antes, vão ao modelo pequeno
 NOTA_PARA_CONFERIR = 0.3
+MOSTRA_TIRADAS = 10
 TIRA_AS_RARAS = 4          # quantas procuras um item sem nenhum achado faz, cada uma sem a palavra mais rara da anterior
 PESO_DO_OUTRO_NOME = 0.6   # quanto vale a semelhança com um outro nome do item, perto da semelhança com o texto dele
 LONGE = 30                 # da 31ª palavra em diante a descrição fala do detalhe, e não do produto
@@ -65,7 +66,7 @@ SIGLAS = {
     "metro": "m mt metro metros mts ml", "metro quadrado": "m2 m² metroquadrado", "metro cúbico": "m3 m³ metrocubico", "serviço": "sv serv servico servicos srv",
     "mês": "mes meses mensal", "hora": "h hr hora horas", "diária": "diaria diarias dia", "frasco": "fr frasco frascos fco", "rolo": "rl rolo rolos", "galão": "gl galao galoes",
     "saco": "sc saco sacos", "resma": "rs resma resmas", "tubo": "tb tubo tubos", "comprimido": "comp cp comprimido comprimidos cpr", "ampola": "amp ampola ampolas ap",
-    "balde": "bd balde baldes", "lata": "lata latas", "fardo": "fd fardo fardos", "bloco": "bl bloco blocos", "quilômetro": "km quilometro quilometros",
+    "balde": "bd balde baldes", "lata": "lata latas", "fardo": "fd fardo fardos", "bloco": "bl bloco blocos", "quilômetro": "km quilometro quilometros kilometro kilometros",
 }
 _DA_SIGLA = {s: nome for nome, siglas in SIGLAS.items() for s in siglas.split()}
 
@@ -118,12 +119,30 @@ def meio_de_antes(valores: Sequence[float]) -> float | None:
     return None if not s else s[len(s) // 2] if len(s) % 2 else (s[len(s) // 2 - 1] + s[len(s) // 2]) / 2
 
 
+_COM_ACENTO_TROCADO = re.compile(r"Ã.")
+
+
+def _concerta(m: re.Match[str]) -> str:
+    for como in ("cp1252", "latin-1"):
+        try:
+            return m[0].encode(como).decode("utf-8")
+        except UnicodeError:
+            continue
+    return m[0]
+
+
+@functools.lru_cache(maxsize=4096)
+def direito(texto: str) -> str:
+    """O texto com o acento que a fonte trocou ("HIGIÃªNICO" é HIGIÊNICO), num espaço só."""
+    return " ".join(_COM_ACENTO_TROCADO.sub(_concerta, texto or "").split())
+
+
 _COLADO = re.compile(r"\b(de|com|para|em|por|ate|até)(\d)", re.IGNORECASE)   # "CAIXA DE10 LITROS"
 
 
 def palavras(con: Any, texto: str, maximo: int = 14) -> list[tuple[str, float]]:
     """Os radicais do texto, na ordem em que vêm, com o peso de cada um. O primeiro que diz algo é o nome do produto."""
-    texto = _COLADO.sub(r"\1 \2", texto)
+    texto = _COLADO.sub(r"\1 \2", direito(texto))
     linhas = con.execute(
         f"SELECT t.lexeme AS palavra, t.positions[1] AS lugar, COALESCE(p.vezes, 1) AS vezes FROM unnest({VETOR.format('%s')}) AS t "
         "LEFT JOIN palavra_dos_precos p ON p.palavra = t.lexeme ORDER BY 2", (texto,)).fetchall()
@@ -164,13 +183,18 @@ def _procura(con: Any, pedidas: Sequence[str], de: dt.date, ate: dt.date, ja: Se
     return achadas[:POR_PROCURA]
 
 
-_SIGLA_DA_MEDIDA = (r"(?:litros?|lts?|l|ml|kgs?|quilos?|gramas?|grs?|g|mg|cm|mm|metros?|mts?|m|polegadas?|pol|folhas?|fls?|btus?|watts?|w|lugares|passageiros|gb|tb|"
-                    r"paginas?|gavetas?|portas?|bocas?|furos?|vias?|velocidades?|canais|hp|cv|kva|volts?|v)")
-_MEDIDA = re.compile(rf"(\d+(?:[.,]\d+)?)\s*({_SIGLA_DA_MEDIDA})\b")
+SIGLA_DA_MEDIDA = (r"(?:litros?|lts?|l|ml|kgs?|quilos?|gramas?|grs?|g|mg|cm|mm|metros?|mts?|m|polegadas?|pol|folhas?|fls?|btus?|watts?|w|lugares|passageiros|gb|tb|"
+                    r"paginas?|gavetas?|portas?|bocas?|torneiras?|furos?|vias?|velocidades?|canais|hp|cv|kva|volts?|v)")
+_MEDIDA = re.compile(rf"(\d+(?:[.,]\d+)?)\s*({SIGLA_DA_MEDIDA})\b")
+# "06 (SEIS) BOCAS", "03 TRES TORNEIRAS" e "DUAS PORTAS": o número por extenso é o mesmo número. "Uma" só conta com o que se conta, porque "de uma folha" não é medida
+_EXTENSO = {"um": 1, "uma": 1, "dois": 2, "duas": 2, "tres": 3, "quatro": 4, "cinco": 5, "seis": 6, "sete": 7, "oito": 8, "nove": 9, "dez": 10, "doze": 12, "quinze": 15, "vinte": 20, "cem": 100, "cento": 100, "duzentos": 200,
+            "quinhentos": 500, "quinhentas": 500, "mil": 1000}
+_REPETE_POR_EXTENSO = re.compile(rf"(?<=\d)\s*\(?\s*(?:{'|'.join(_EXTENSO)})(?:\s+e\s+[a-z]+)?\s*\)?(?=\s*{SIGLA_DA_MEDIDA}\b)")
+_SO_POR_EXTENSO = re.compile(rf"\b(?:(um|uma)(?=\s+(?:gavetas?|portas?|bocas?|torneiras?)\b)|({'|'.join(n for n in _EXTENSO if n not in ('um', 'uma'))})(?=\s+{SIGLA_DA_MEDIDA}\b))")
 _POR_CENTO = re.compile(r"(\d{1,3}(?:[.,]\d+)?)\s*(?:%|por cento\b)")      # "proteína mínima de 21%", "álcool 70%"
 _MILHAR = re.compile(r"(?<![\d.,])[1-9]\d{0,2}(?:(?:\.\d{3})+| 000)(?!\d)")      # "12.000 BTUs", e o "12 000 BTUS" do Tribunal, que tira a pontuação: os dois são 12000
 # "250 A 300 LITROS", "200 G A 400 G" e "ENTRE 75 E 85 L". Com o traço, "300-500 ML" é faixa e "12-500 ML" é o número do modelo
-_FAIXA = re.compile(rf"(?:(?P<entre>\bentre\s+)|(?<![\d.,x/]))(?P<de>\d+(?:[.,]\d+)?)\s*(?:(?P<dela>{_SIGLA_DA_MEDIDA})\b)?\s*(?P<liga>\ba\b|\bate\b|\be\b|[-–])\s*(?P<ate>\d+(?:[.,]\d+)?)\s*(?P<sigla>{_SIGLA_DA_MEDIDA})\b")
+_FAIXA = re.compile(rf"(?:(?P<entre>\bentre\s+)|(?<![\d.,x/]))(?P<de>\d+(?:[.,]\d+)?)\s*(?:(?P<dela>{SIGLA_DA_MEDIDA})\b)?\s*(?P<liga>\ba\b|\bate\b|\be\b|[-–])\s*(?P<ate>\d+(?:[.,]\d+)?)\s*(?P<sigla>{SIGLA_DA_MEDIDA})\b")
 _CALIBRE = re.compile(r"\bn(?:[ºo°]|umero|r)?\.?\s*[ºo°]?\s*(\d{1,2}(?:[.,]\d)?)\b(?!\s*(?:mm|cm|ml|mg|kg|g|l|m|x))")     # "SONDA N 14", "BOTA Nº 39"
 _DO_EDITAL = re.compile(r"\b(?:lotes?|item|itens|grupo|cota|preg[ãa]o|processo|edital|contrato|ata|anexo|lei|decreto|portaria|resolu[çc][ãa]o|norma|nbr|rdc|catmat|catser|c[óo]d(?:igo)?)\b\W{0,3}(?:n(?:[ºo°]|r|umero)?\W{0,2})?\d+(?:[./]\d+)*\b", re.IGNORECASE)
 _PAPEL = re.compile(r"\b(?:papel |formato |tamanho |tam\.? )?a([2-6])\b")
@@ -193,6 +217,11 @@ def sem_numero_do_edital(texto: str) -> str:
     return _DO_EDITAL.sub(" ", texto)
 
 
+def em_algarismos(texto: str) -> str:
+    """ "DUAS PORTAS" vira "2 portas", e "06 (SEIS) BOCAS" vira "06 bocas". O texto vem sem acento e em minúsculas."""
+    return _SO_POR_EXTENSO.sub(lambda m: str(_EXTENSO[m[0]]), _REPETE_POR_EXTENSO.sub("", texto))
+
+
 def _no_grupo(numero: str, sigla: str) -> tuple[str, float]:
     grupo, vezes = _GRUPO.get(sigla) or _GRUPO.get(sigla.rstrip("s")) or (sigla.rstrip("s"), 1)
     return grupo, round(float(numero.replace(",", ".")) * vezes, 3)
@@ -203,6 +232,7 @@ def faixas(texto: str) -> Mapping[str, frozenset[tuple[float, float]]]:
     """As medidas escritas no texto, por grupo e na mesma unidade, do menor ao maior valor que cada uma aceita: "2 L" vira volume (2000, 2000), "250 A 300 LITROS" vira (250000, 300000), e "A3" vira papel (3, 3)."""
     achadas: dict[str, set[tuple[float, float]]] = {}
     limpo = _MILHAR.sub(lambda m: re.sub(r"[. ]", "", m[0]), sem_acento(sem_numero_do_edital(texto)))
+    limpo = em_algarismos(limpo)
 
     def da_faixa(m: re.Match[str]) -> str:
         (grupo, de), (outro, ate) = _no_grupo(m["de"], m["dela"] or m["sigla"]), _no_grupo(m["ate"], m["sigla"])
@@ -229,6 +259,22 @@ def medidas(texto: str) -> Mapping[str, frozenset[float]]:
 def sem_as_medidas(texto: str) -> str:
     """O texto sem os números com medida, para saber se ele diz mais alguma coisa. Ele vem sem acento e em minúsculas."""
     return _MEDIDA.sub(" ", _FAIXA.sub(" ", texto))
+
+
+def apaga_as_medidas(texto: str) -> str:
+    """O texto com espaços no lugar dos números com medida, do mesmo tamanho, para o lugar de cada palavra não mudar. Ele vem sem acento e em minúsculas."""
+    return _MEDIDA.sub(lambda m: " " * len(m[0]), _FAIXA.sub(lambda m: " " * len(m[0]), texto))
+
+
+_FIM_DA_SIGLA = re.compile(rf"\s+{SIGLA_DA_MEDIDA}\b")
+
+
+def medidas_escritas(texto: str) -> list[str]:
+    """As medidas como a compra as escreveu: "400 LITROS" e "250 A 300 L"."""
+    limpo = sem_acento(texto)
+    achadas = {m.start(): m.end() for numeros in (_PAPEL, _CALIBRE, _POR_CENTO, _MEDIDA, _FAIXA) for m in numeros.finditer(limpo)}
+    achadas |= {m.start(): _FIM_DA_SIGLA.match(limpo, m.end()).end() for m in _SO_POR_EXTENSO.finditer(limpo)}
+    return [texto[a:b].strip() for a, b in sorted(achadas.items())]
 
 
 def no_comeco(texto: str) -> str:
@@ -400,24 +446,31 @@ def _sem_a_mais_rara(pesos: Sequence[tuple[str, float]]) -> list[tuple[str, floa
     return [p for k, p in enumerate(pesos) if k != rara]
 
 
-def para_conferir(con: Any, texto: str, hoje: dt.date, nomes: Sequence[str] = ()) -> list[dict]:
+def para_conferir(con: Any, texto: str, hoje: dt.date, nomes: Sequence[str] = (), escrito: str = "", serve: Callable[[Mapping[str, Any]], bool] = lambda _: True) -> list[dict]:
     """Os preços que o modelo pequeno vai conferir, do mais parecido ao menos: os do último ano e, depois, os antigos. A unidade não separa ninguém aqui, porque quem converte
-    é a conferência. `nomes` são outros nomes da mesma coisa, e cada um faz a sua procura.
+    é a conferência. `nomes` são outros nomes da mesma coisa, e cada um faz a sua procura. `escrito` é o que a pessoa escreveu, quando `texto` traz também a descrição do Catálogo Federal: a compra
+    igual a um dos dois tem a mesma nota, porque no Tribunal quase ninguém escreve "detergente saneante, aspecto físico líquido". `serve` diz se o programa tira a compra (contato/leitura_das_compras.py):
+    a tirada não ocupa o lugar de quem pode servir, e as MOSTRA_TIRADAS mais parecidas vão junto, para a página mostrar o motivo. Num aluguel de freezer, 40 das 60 eram compras de freezer.
     A palavra que nenhuma compra tem junto do nome ("kit vegano"), ou que veio com erro de digitação, zerava a procura. Sem nenhum achado, a mais rara sai e a procura recomeça."""
     pesos = palavras(con, texto)
     for _ in range(TIRA_AS_RARAS):
-        saida = _parecidos(con, texto, pesos, hoje, nomes)
+        saida = _parecidos(con, texto, pesos, hoje, nomes, palavras(con, escrito) if escrito and escrito != texto else (), serve)
         if saida or len(pesos) < 3:
             break
         pesos = _sem_a_mais_rara(pesos)
     return saida
 
 
-def _parecidos(con: Any, texto: str, pesos: Sequence[tuple[str, float]], hoje: dt.date, nomes: Sequence[str]) -> list[dict]:
+def _parecidos(con: Any, texto: str, pesos: Sequence[tuple[str, float]], hoje: dt.date, nomes: Sequence[str], da_pessoa: Sequence[tuple[str, float]] = (),
+               serve: Callable[[Mapping[str, Any]], bool] = lambda _: True) -> list[dict]:
     um_ano = hoje - dt.timedelta(days=365)
     saida: list[dict] = []
     for de, ate, quantos in ((um_ano, hoje, CONFERE_NOVOS), (_de_antes(hoje), um_ano, CONFERE_ANTIGOS)):
         achados = candidatos(con, pesos, de, ate, texto)
+        if da_pessoa:
+            for id_, linha in {**achados, **candidatos(con, da_pessoa, de, ate, texto, bastam=quantos)}.items():
+                linha["nota"] = max(_semelhanca(pesos, linha, texto), _semelhanca(da_pessoa, linha, texto))
+                achados[id_] = linha
         for nome in nomes:
             for id_, linha in candidatos(con, palavras(con, nome), de, ate, texto, bastam=quantos).items():
                 # o outro nome traz quem as palavras do item não acham, e não passa na frente de quem se parece com o texto inteiro
@@ -425,7 +478,11 @@ def _parecidos(con: Any, texto: str, pesos: Sequence[tuple[str, float]], hoje: d
                 if id_ not in achados or achados[id_]["nota"] < linha["nota"]:
                     achados[id_] = linha
         ordem = _sem_repetir(sorted(achados.values(), key=lambda l: (-round(l["nota"], 2), -l["dia"].toordinal(), -l["id"])))
-        saida += [l for l in ordem if l["nota"] >= NOTA_PARA_CONFERIR][:quantos]
+        servem, tiradas = [], []
+        for l in ordem:
+            if l["nota"] >= NOTA_PARA_CONFERIR and len(servem) < quantos:
+                (servem if serve(l) else tiradas).append(l)
+        saida += servem + tiradas[:MOSTRA_TIRADAS]
     return saida
 
 
@@ -495,6 +552,11 @@ def _na_leitura(p: Mapping[str, Any], medida: str) -> dict:
     return {**p, "faixa": medida, "vale": p["leituras"][medida]["vale"], "cabem": None if cabem == 1 else cabem, "conversao": {"cabem": cabem, "conta": conta} if conta else None}
 
 
+def sao_claras(precos: Sequence[Mapping[str, Any]]) -> bool:
+    """Três das compras usadas o programa leu e achou claras: os preços longe um do outro são da mesma coisa, e não há tipo para a pessoa escolher."""
+    return sum(bool(p["usa"] and p.get("lido") == "entra" and not p.get("falta")) for p in precos) >= MINIMO
+
+
 def espalhou(precos: Sequence[Mapping[str, Any]]) -> dict[str, float] | None:
     """O menor e o maior preço do mesmo item, quando são tão diferentes que o valor do meio é incerto. None quando não são. Conta também o preço que o descarte tirou, porque é ele que denuncia dois
     produtos no mesmo texto. Com cinco preços ou mais, um só em cada ponta não basta."""
@@ -538,6 +600,8 @@ def dar_faixas(precos: Sequence[dict], de_cada: Mapping[Any, str], quantidade: f
             grupos.setdefault(nome, []).append(p)
     if not por_medida:
         grupos = _juntar_as_parecidas(grupos)
+        # a compra que ficou sozinha num tipo não faz uma escolha: quase sempre é o preço escrito errado, e a pergunta à pessoa seria sobre ele
+        grupos = {n: dela for n, dela in grupos.items() if len(dela) > 1}
         if len(grupos) < 2:
             return list(precos)
     na_unidade_dele = por_medida and (quantidade or 0) < MIL and "por unidade" in grupos

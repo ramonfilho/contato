@@ -151,7 +151,7 @@ class Regra:
 _JUIZ, _PRECOS, _DECISOES = "contato/juiz_da_base_de_leitura.py", "contato/juiz_dos_precos.py", "contato/classificador_das_decisoes.py"
 _DA_TELA, _RELACAO = "compras_parecidas", ("igual", "parecida", "nenhuma")
 _LEI = "contato/leis_obrigacoes.py"
-_DO_PAR = {"veredito": palavra_de("mesmo", "outra_unidade", "outro"), "cabem": tamanho_ou_nada, "por": frase_ou_nada(80), "porque": frase_do_modelo(400), "falta": frase_do_modelo(80),
+_DO_PAR = {"veredito": palavra_de("mesmo", "outra_unidade", "outro", "duvida"), "cabem": tamanho_ou_nada, "por": frase_ou_nada(80), "porque": frase_do_modelo(400), "falta": frase_do_modelo(80),
            "a_mais": frase_do_modelo(80)}
 _CHAVE_DO_PAR = "o texto e a unidade do item, a faixa da quantidade (1, 2 a 12, 13 a 999, 1.000 ou mais), e o texto e a unidade da compra comparada"
 

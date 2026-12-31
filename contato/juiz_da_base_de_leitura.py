@@ -211,9 +211,9 @@ def veredito(resposta: str, candidatas: list[dict[str, Any]]) -> tuple[str, dict
     return qual, achada
 
 
-def custo_em_dolar(uso: dict[str, Any]) -> float:
-    """O custo da chamada pelo uso que a Anthropic devolve, com o preço da primeira faixa do Haiku 5.5 (contato/precos_modelo.json)."""
-    faixa = json.loads(PRECOS.read_text(encoding="utf-8"))["modelos"][MODELO]["faixas"][0]
+def custo_em_dolar(uso: dict[str, Any], modelo: str = MODELO) -> float:
+    """O custo da chamada pelo uso que a Anthropic devolve, com o preço da primeira faixa do modelo (contato/precos_modelo.json)."""
+    faixa = json.loads(PRECOS.read_text(encoding="utf-8"))["modelos"][modelo]["faixas"][0]
     criado = uso.get("cache_creation") or {}
     soma = (uso.get("input_tokens", 0) * faixa["entrada"] + uso.get("cache_read_input_tokens", 0) * faixa["cache_leitura"]
             + criado.get("ephemeral_5m_input_tokens", 0) * faixa["cache_escrita_5m"]
@@ -256,7 +256,7 @@ def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: f
     """Uma chamada à Messages API, com o custo anotado. A que falhou também vira linha, sem custo. Quem atende o pedido grava (carga_mapa/rodada.py, gravar_chamadas)."""
     from carga_mapa import rodada  # só aqui: a partida da tela não paga a importação
     pedido = pedido_sem_cpf(pedido)
-    chamada = {"tarefa": TAREFAS.get(str(pedido.get("system")), "pergunta_sem_nome"), "tipo": "leitura", "modelo": MODELO, "inicio": datetime.now(FUSO).isoformat(timespec="seconds")}
+    chamada = {"tarefa": TAREFAS.get(str(pedido.get("system")), "pergunta_sem_nome"), "tipo": "leitura", "modelo": pedido.get("model") or MODELO, "inicio": datetime.now(FUSO).isoformat(timespec="seconds")}
     uso, falha = {}, {"estado": "falhou"}
     try:
         dado = _responder(chave, pedido, abre, tempo)
@@ -266,7 +266,7 @@ def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: f
         falha["erro"] = para_o_log(erro)[:300]
         raise
     finally:
-        rodada.anotar_gasto_da_chave(custo_em_dolar(uso), "escolha das compras", {**chamada, "uso": tokens(uso), **falha})
+        rodada.anotar_gasto_da_chave(custo_em_dolar(uso, chamada["modelo"]), "escolha das compras", {**chamada, "uso": tokens(uso), **falha})
 
 
 def tokens(uso: dict[str, Any]) -> dict[str, int]:
