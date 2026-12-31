@@ -28,7 +28,7 @@ def busca(con, monkeypatch):  # noqa: F811
     monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "parametro")
     monkeypatch.setattr(juiz, "chave_do_parametro", lambda _: "segredo")
     monkeypatch.setattr(juiz, "nomes_da_coisa", lambda *_: pagas.append("nomes") or {"nomes": ["poste de concreto"], "comum": "iluminação pública", "custo_usd": 0.001})
-    monkeypatch.setattr(juiz, "julgar_por_maioria", lambda *_, **__: pagas.append("escolha") or {"escolha": A, "parecida": None, "votos": [f"igual {A}"] * 3, "custo_usd": 0.001})
+    monkeypatch.setattr(juiz, "julgar_por_maioria", lambda *_: pagas.append("escolha") or {"escolha": A, "parecida": None, "votos": [f"igual {A}"] * 3, "custo_usd": 0.001})
     monkeypatch.setattr(juiz, "iguais_de_contagem", lambda *_: pagas.append("iguais") or {"iguais": [[A], [A, B], [A, D]], "parecidas": [[B, D], [D], [B]], "inteira": True, "ms": 1.0, "custo_usd": 0.001})
     monkeypatch.setattr(juiz, "relacoes", lambda _o, compras, *_, **__: pagas.append("relacao") or {
         "relacao": {c["chave"]: "igual" if c["chave"] == A else "parecida" for c in compras}, "duvida": [c["chave"] for c in compras if c["chave"] == C], "custo_usd": 0.001, "ms": 1.0})
@@ -95,13 +95,11 @@ def test_so_uma_das_duas_respostas_guardada_paga_so_a_outra(busca, monkeypatch):
     assert chaves(primeira) == chaves(segunda) == [A, B, D]
 
 
-def test_a_lista_em_partes_e_o_resto_dela_tambem_nao_pagam_de_novo(busca, monkeypatch):
-    das_iguais = juiz.iguais_de_contagem          # chega depois das relações, para elas ficarem guardadas: com uma compra na tela, a página não as espera
-    monkeypatch.setattr(juiz, "iguais_de_contagem", lambda *a, **k: time.sleep(0.5) or das_iguais(*a, **k))
+def test_a_lista_em_partes_e_o_resto_dela_tambem_nao_pagam_de_novo(busca):
     for vez in range(2):
         parte = busca.tres(em_partes=True)
         resto = busca.tres(na_tela=chaves(parte)) if parte["falta_completar"] else parte
-        assert chaves(resto) == [A] and (vez == 0 or busca.pagas == [])          # a A tem lugar só pelas perguntas da lista, e a relação das outras não entra
+        assert chaves(resto) == [A, B, D] and (vez == 0 or busca.pagas == [])
         busca.pagas.clear()
 
 
@@ -126,7 +124,7 @@ def test_a_pergunta_que_ficou_no_meio_nao_segura_o_pedido_seguinte(busca, monkey
     solta = threading.Event()
     monkeypatch.setattr(juiz, "relacoes", lambda *_, **__: solta.wait(5) and {"relacao": {}, "duvida": [], "custo_usd": 0.0, "ms": 1.0})
     monkeypatch.setattr(juiz, "nomes_da_coisa", lambda *_: solta.wait(5) and {"nomes": [], "comum": None, "custo_usd": 0.0})
-    monkeypatch.setattr(juiz, "julgar_por_maioria", lambda *_, **__: solta.wait(5) and {"escolha": None, "votos": []})
+    monkeypatch.setattr(juiz, "julgar_por_maioria", lambda *_: solta.wait(5) and {"escolha": None, "votos": []})
     monkeypatch.setattr(juiz, "iguais_de_contagem", lambda *_: solta.wait(5) and {"iguais": [], "parecidas": [], "inteira": False, "custo_usd": 0.0})
     for prazo, segundos in (("PRAZO_DA_LISTA_S", 1.5), ("PRAZO_DAS_DUAS_S", 1.9), ("TEMPO_DA_PERGUNTA_S", 0.5)):
         monkeypatch.setattr(pagina, prazo, segundos)

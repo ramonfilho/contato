@@ -10,7 +10,6 @@ Medida de 27/12/2026, pelo código da página e com o rótulo do Sonnet: 53 das 
 """
 from __future__ import annotations
 
-import functools
 import json
 import os
 import re
@@ -60,7 +59,7 @@ _OS_QUE_MAIS_REPETEM = """
 WITH q AS MATERIALIZED (SELECT DISTINCT p[1] AS palavra, balde_da_palavra(p[1]) AS balde
            FROM regexp_matches(to_tsquery('portuguese', normaliza_busca(%(radicais)s))::text, '''([^'']+)''', 'g') AS p),
      a AS MATERIALIZED (SELECT chave_compra, sequencial_documento FROM texto_do_documento_da_compra
-                        WHERE palavras @@ to_tsquery('simple', %(formas)s) AND chave_compra = ANY(%(chaves)s::text[]))
+                        WHERE palavras @@ to_tsquery('simple', %(formas)s) AND chave_compra = ANY(%(chaves)s))
 SELECT a.chave_compra, a.sequencial_documento, min(v.vezes) AS vezes
 FROM (SELECT * FROM a CROSS JOIN q OFFSET 0) a JOIN palavras_do_documento_por_balde b ON b.chave_compra = a.chave_compra AND b.sequencial_documento = a.sequencial_documento AND b.balde = a.balde
 CROSS JOIN LATERAL (SELECT array_length(u.positions, 1) AS vezes FROM unnest(b.palavras) u WHERE u.lexeme = a.palavra) v
@@ -93,23 +92,6 @@ def respostas_prontas(arquivo: Path = PRONTOS) -> dict[str, dict[str, Any]]:
         for forma in (x["palavra"], *palavra_inteira.formas_escritas(x["palavra"])):
             prontas.setdefault(juiz.chave_dos_nomes(forma), {"nomes": x["nomes"], "comum": x["comum"], "custo_usd": 0.0})
     return prontas
-
-
-@functools.lru_cache(maxsize=1)
-def _de_cada_palavra() -> dict[str, list[str]]:
-    """{palavra sem acento, no singular e no plural: os nomes dela} do arquivo do pacote, lido uma vez."""
-    de_cada: dict[str, list[str]] = {}
-    for x in linhas_prontas():
-        for forma in (x["palavra"], *palavra_inteira.formas_escritas(x["palavra"])):
-            de_cada.setdefault(palavra_inteira.sem_acento(forma), [*x["nomes"], *([x["comum"]] if x["comum"] else [])])
-    return de_cada
-
-
-def da_palavra_principal(objeto: str) -> list[str]:
-    """Os nomes já prontos da coisa pedida numa busca curta, sem perguntar ao modelo: os da primeira palavra que diz a coisa ("uniforme", em "uniforme de guarda"). Vazia quando ela não está no arquivo.
-    A lista sai já com eles (31/12/2026): perguntar os nomes do texto inteiro antes de perguntar da lista somava 0,7 s a cada busca. Quem barra a compra do outro uso da palavra é o modelo, que lê a lista."""
-    da_coisa = [p for p in map(palavra_inteira.sem_acento, palavras_do_nome(objeto)) if p not in DA_FORMA] if busca_curta(objeto) else []
-    return _de_cada_palavra().get(da_coisa[0], [])[:NOMES_NO_MAXIMO] if da_coisa else []
 
 
 def palavras_do_nome(nome: str) -> list[str]:
@@ -209,12 +191,14 @@ def _nos_trechos(texto: str, dobrado: bytes, lugares: list[list[tuple[int, int]]
     return achados
 
 
-def _os_documentos(con: db.Conexao, contam: tuple[str, ...], chaves: str, lidos: _Lidos, quantos: int) -> list[tuple[str, int]]:
-    """Os `quantos` documentos que mais repetem estas palavras, com o texto deles em `lidos`. `chaves` é a lista das compras já escrita para o Postgres, porque ela é a mesma em cada nome."""
+def _os_documentos(con: db.Conexao, contam: tuple[str, ...], chaves: list[str], lidos: _Lidos, quantos: int) -> list[tuple[str, int]]:
+    """Os `quantos` documentos que mais repetem estas palavras, com o texto deles em `lidos`."""
     formas = [palavra_inteira.formas_escritas(p) for p in contam]
-    documentos = [(l["chave_compra"], l["sequencial_documento"]) for l in con.execute(_OS_QUE_MAIS_REPETEM, {
-        "radicais": " & ".join(contam), "formas": " & ".join("(" + " | ".join(dict.fromkeys(map(palavra_inteira.sem_acento, f))) + ")" for f in formas),
-        "chaves": chaves, "vezes": VEZES_COMO_ITEM, "quantos": quantos}).fetchall()]
+    with con.transaction():
+        con.execute("SET LOCAL enable_seqscan = off")          # sem isto o Postgres troca o índice pela leitura das palavras de todos os documentos (busca_do_piloto.py, _so_pelos_indices)
+        documentos = [(l["chave_compra"], l["sequencial_documento"]) for l in con.execute(_OS_QUE_MAIS_REPETEM, {
+            "radicais": " & ".join(contam), "formas": " & ".join("(" + " | ".join(dict.fromkeys(map(palavra_inteira.sem_acento, f))) + ")" for f in formas),
+            "chaves": chaves, "vezes": VEZES_COMO_ITEM, "quantos": quantos}).fetchall()]
     faltam = [d for d in documentos if d not in lidos.textos]
     if faltam:
         lidos.textos.update({d: [] for d in faltam})
@@ -227,13 +211,7 @@ def _os_documentos(con: db.Conexao, contam: tuple[str, ...], chaves: str, lidos:
 
 def nos_itens(con: db.Conexao, nomes: Iterable[str], chaves: Iterable[str], com_trechos: bool = False) -> dict[str, tuple[str, str]]:
     """{chave da compra: (ITENS ou TRECHO, o começo do item)} das que têm um dos nomes como item de um documento e, `com_trechos`, das que têm as palavras dele juntas num pedaço com quantidade."""
-    with con.transaction():
-        con.execute("SET LOCAL enable_seqscan = off")          # sem isto o Postgres troca o índice pela leitura das palavras de todos os documentos (busca_do_piloto.py, _so_pelos_indices)
-        return _nos_itens(con, nomes, chaves, com_trechos)
-
-
-def _nos_itens(con: db.Conexao, nomes: Iterable[str], chaves: Iterable[str], com_trechos: bool) -> dict[str, tuple[str, str]]:
-    nomes, chaves, quantos = list(nomes), "{" + ",".join(f'"{k}"' for k in chaves) + "}", LIDOS_PELO_TRECHO if com_trechos else DOCUMENTOS_LIDOS
+    nomes, chaves, quantos = list(nomes), list(chaves), LIDOS_PELO_TRECHO if com_trechos else DOCUMENTOS_LIDOS
     achadas: dict[str, tuple[str, str]] = {}
     trechos: dict[str, list[str]] = {}
     lidos = _Lidos()

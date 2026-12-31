@@ -35,14 +35,6 @@ def lista(request, pagina, processo, monkeypatch):  # noqa: F811
     monkeypatch.setattr(parecidas, "TEMPO_DA_PERGUNTA_S", 0.2)      # com o 1,2 s de verdade, nenhuma pergunta caberia no prazo encurtado, e a primeira parte sairia vazia
     pagina.outras["completar"] = lambda campos: "segura"
 
-    # desde 31/12/2026 a busca curta que já tem uma compra não pede mais o resto. O pedido comprido ainda pede, quando a primeira parte tem menos de 3, e é essa resposta que o teste dá à página
-    de_verdade = parecidas.listar
-
-    def ainda_falta(*a, **mais):
-        r = de_verdade(*a, **mais)
-        return {**r, "falta_completar": True} if mais.get("em_partes") and r["compras"] else r
-    monkeypatch.setattr(parecidas, "listar", ainda_falta)
-
     def chegar():
         chegaram.set()
         pagina.entregar(pagina.presas[-1])

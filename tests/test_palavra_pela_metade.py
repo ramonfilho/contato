@@ -27,13 +27,13 @@ class IAQueMuda(Bancada):
     def __init__(self, con, monkeypatch, usuario_id):  # noqa: F811
         super().__init__(con, monkeypatch, usuario_id)
         self.fonte.guardar_respostas = lambda *_a, **_k: None
-        monkeypatch.setattr(tela, "dizer_as_relacoes", lambda _objeto, compras, **_: {"relacao": {c["chave"]: "igual" for c in compras}, "custo_usd": 0.0, "ms": 1})
+        monkeypatch.setattr(tela, "dizer_as_relacoes", lambda _objeto, compras: {"relacao": {c["chave"]: "igual" for c in compras}, "custo_usd": 0.0, "ms": 1})
 
     def _nomes(self, objeto, _chave):
         self.perguntas.append("nomes")
         return {"nomes": [objeto if objeto in INTEIRAS else self.sorte.choice(("poste", "correios", "posto de saúde"))], "comum": None, "custo_usd": 0.0}
 
-    def _escolhe(self, objeto, candidatas, perguntas=None):
+    def _escolhe(self, objeto, candidatas):
         self.perguntas.append("escolha")
         return {"escolha": (candidatas[0] if objeto in INTEIRAS else self.sorte.choice(candidatas))["chave_compra"]}
 

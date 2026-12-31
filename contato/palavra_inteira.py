@@ -133,52 +133,14 @@ def parecida(digitada: str, outra: str) -> bool:
     return b.startswith(a) or any(letras_trocadas(x, y, teto) <= teto for x in singulares(a) for y in singulares(b))
 
 
-class _Indice:
-    """As palavras de uma lista de textos: em quais textos cada uma está, e as do vocabulário que têm cada singular, com o acento e sem ele. Os mesmos 893 títulos são olhados até 15 vezes numa busca,
-    uma por nome da coisa, e montar isto a cada vez levava de 0,1 a 0,2 s dela (31/12/2026)."""
-
-    def __init__(self, textos: Iterable[list[str]]):
-        self.onde: dict[str, dict[int, None]] = {}
-        self.com: dict[str, list[str]] = {}
-        self.sem: dict[str, list[str]] = {}
-        for i, t in enumerate(textos):
-            for p in t:
-                self.onde.setdefault(p, {})[i] = None
-        for v in self.onde:
-            for um in singulares(v):
-                self.com.setdefault(um, []).append(v)
-            for um in singulares(sem_acento(v)):
-                self.sem.setdefault(um, []).append(v)
-
-
-@lru_cache(maxsize=4)
-def _na_ordem_do_alfabeto(textos: tuple[str, ...]) -> _Indice:
-    return _Indice(map(_separadas, textos))
-
-
-class _Textos:
-    """Os textos de uma busca, na ordem em que vieram, com o índice deles. O índice é montado na ordem do alfabeto, porque cada busca traz os mesmos títulos em outra ordem."""
-
-    def __init__(self, textos: Iterable[str | None]):
-        self.textos = [t or "" for t in textos]
-        self.ordem = sorted(range(len(self.textos)), key=self.textos.__getitem__)
-        self.indice = _na_ordem_do_alfabeto(tuple(self.textos[i] for i in self.ordem))
-
-    def o_que_tem(self, valem: list[dict[str, int]]) -> list[list[int]]:
-        """Para cada texto, quanto vale nele cada palavra digitada. Só se olham os textos que têm uma das que valem."""
-        saida = [[0] * len(valem) for _ in self.textos]
-        for i, palavras_que_valem in enumerate(valem):
-            for v, quanto in palavras_que_valem.items():
-                for n in self.indice.onde.get(v, ()):
-                    tem = saida[self.ordem[n]]
-                    tem[i] = max(tem[i], quanto)
-        return saida
-
-
-def _as_parecidas(digitada: str, indice: _Indice) -> dict[str, int]:
+def _as_parecidas(digitada: str, textos: list[list[str]]) -> dict[str, int]:
     """As palavras a uma ou duas letras da digitada. A que só começa com ela vale quando nenhuma está tão perto: "post" é "poste", e não "postais". Entre as que estão perto vale a que
     mais linhas têm, no singular ou no plural: "post" é "poste", que está em 13 compras de Contagem, e não "posto", que está em 6."""
-    linhas_com = {v: set(onde) for v, onde in indice.onde.items() if parecida(digitada, v)}
+    linhas_com: dict[str, set[int]] = {}
+    for i, t in enumerate(textos):
+        for v in t:
+            if parecida(digitada, v):
+                linhas_com.setdefault(v, set()).add(i)
     a = sem_acento(digitada)
     teto = 2 if len(a) >= DUAS_LETRAS_A_PARTIR_DE else 1
     perto = [v for v in linhas_com if any(letras_trocadas(a, y, teto) <= teto for y in singulares(sem_acento(v)))]
@@ -194,10 +156,32 @@ def _juntas(digitadas: list[str], do_texto: list[str]) -> bool:
     return any(all(mesma(d, t) for d, t in zip(digitadas, do_texto[i:i + n])) for i in range(len(do_texto) - n + 1))
 
 
-def _as_mesmas(digitadas: Iterable[str], indice: _Indice) -> list[dict[str, int]]:
+def _as_mesmas(digitadas: Iterable[str], vocabulario: Iterable[str]) -> list[dict[str, int]]:
     """Para cada palavra digitada, as do vocabulário que são a mesma, com o que mesma() diz do par. Vai pelo singular, sem passar por todos os pares: um pedido de 500 letras tem 60
     palavras, os títulos têm 6 mil, e par a par a busca levava o dobro do tempo."""
-    return [{**{v: 1 for um in singulares(sem_acento(p)) for v in indice.sem.get(um, ())}, **{v: 2 for um in singulares(p) for v in indice.com.get(um, ())}} for p in digitadas]
+    com, sem = {}, {}                            # do singular às palavras do vocabulário, com o acento que têm e sem acento
+    for v in vocabulario:
+        for um in singulares(v):
+            com.setdefault(um, []).append(v)
+        for um in singulares(sem_acento(v)):
+            sem.setdefault(um, []).append(v)
+    return [{**{v: 1 for um in singulares(sem_acento(p)) for v in sem.get(um, ())}, **{v: 2 for um in singulares(p) for v in com.get(um, ())}} for p in digitadas]
+
+
+def _o_que_tem(textos: list[list[str]], valem: list[dict[str, int]]) -> list[list[int]]:
+    """Para cada texto, quanto vale nele cada palavra digitada. Cada palavra do texto é olhada uma vez só, seja qual for o tamanho do que foi digitado."""
+    de_quais: dict[str, list[tuple[int, int]]] = {}
+    for i, palavras_que_valem in enumerate(valem):
+        for v, quanto in palavras_que_valem.items():
+            de_quais.setdefault(v, []).append((i, quanto))
+    saida = []
+    for t in textos:
+        tem = [0] * len(valem)
+        for p in t:
+            for i, quanto in de_quais.get(p, ()):
+                tem[i] = max(tem[i], quanto)
+        saida.append(tem)
+    return saida
 
 
 @lru_cache(maxsize=8192)
@@ -206,28 +190,29 @@ def _separadas(texto: str) -> list[str]:
     return palavras(texto)
 
 
-def _valem(procuradas: list[str], indice: _Indice, achadas: Iterable[str]) -> list[dict[str, int]]:
+def _valem(procuradas: list[str], textos: list[list[str]], achadas: Iterable[str]) -> list[dict[str, int]]:
     """Para cada palavra procurada, as dos textos que valem, e quanto: 2 a mesma, 1 a de outro acento. A parecida só entra quando nem os textos nem o outro lugar têm a inteira."""
     em_outro_lugar = {p for a in achadas for p in procuradas if mesma(p, a)}
-    return [inteiras or ({} if p in em_outro_lugar else _as_parecidas(p, indice)) for p, inteiras in zip(procuradas, _as_mesmas(procuradas, indice))]
+    return [inteiras or ({} if p in em_outro_lugar else _as_parecidas(p, textos)) for p, inteiras in zip(procuradas, _as_mesmas(procuradas, {p for t in textos for p in t}))]
 
 
 def quantas_valem(procuradas: list[str], textos: Iterable[str | None], achadas: Iterable[str] = ()) -> list[int]:
     """Quantas das palavras procuradas cada texto tem, com a letra errada perdoada como em em_ordem."""
-    olhados = _Textos(textos)
-    return [sum(map(bool, tem)) for tem in olhados.o_que_tem(_valem(procuradas, olhados.indice, achadas))]
+    separados = [_separadas(t or "") for t in textos]
+    return [sum(map(bool, tem)) for tem in _o_que_tem(separados, _valem(procuradas, separados, achadas))]
 
 
 def as_certas(digitadas: list[str], textos: Iterable[str | None], no_catalogo: Iterable[str]) -> list[set[str]]:
     """Para cada palavra digitada com erro, as dos textos que a corrigem. A palavra que os textos ou o catálogo têm inteira não tem erro e não aparece."""
-    indice = _Textos(textos).indice
-    return [certas for p, inteiras in zip(digitadas, _as_mesmas(digitadas, indice)) if not inteiras and (certas := set(_valem([p], indice, no_catalogo)[0]))]
+    separados = [_separadas(t or "") for t in textos]
+    return [certas for p, inteiras in zip(digitadas, _as_mesmas(digitadas, {p for t in separados for p in t}))
+            if not inteiras and (certas := set(_valem([p], separados, no_catalogo)[0]))]
 
 
 def quantas_inteiras(digitadas: list[str], textos: Iterable[str | None]) -> list[int]:
     """Quantas das palavras digitadas cada texto tem inteiras."""
-    olhados = _Textos(textos)
-    return [sum(map(bool, tem)) for tem in olhados.o_que_tem(_as_mesmas(digitadas, olhados.indice))]
+    separados = [palavras(t or "") for t in textos]
+    return [sum(map(bool, tem)) for tem in _o_que_tem(separados, _as_mesmas(digitadas, {p for t in separados for p in t}))]
 
 
 def em_ordem(digitado: str, linhas: Iterable[Linha], texto: Callable[[Linha], str | None] = str, *, achadas: Iterable[str] = (),
@@ -240,8 +225,8 @@ def em_ordem(digitado: str, linhas: Iterable[Linha], texto: Callable[[Linha], st
     procuradas = que_contam(digitado)
     if not procuradas:
         return todas
-    olhados = _Textos(map(texto, todas))
-    tem = olhados.o_que_tem(_valem(procuradas, olhados.indice, achadas))
+    textos = [_separadas(texto(linha) or "") for linha in todas]
+    tem = _o_que_tem(textos, _valem(procuradas, textos, achadas))
     quantas = [sum(1 for t in tem if t[i]) for i in range(len(procuradas))]
     pesos = [math.log(1 + (len(todas) + 1) / q) * (PESO_DA_PRIMEIRA if i == 0 else 1) if q else 0.0 for i, q in enumerate(quantas)]
     # a palavra que nenhuma linha tem pesa como a mais rara: sem isso, a linha só com a palavra comum pareceria resposta inteira
@@ -252,7 +237,7 @@ def em_ordem(digitado: str, linhas: Iterable[Linha], texto: Callable[[Linha], st
     for i, (linha, t, nota) in enumerate(zip(todas, tem, notas)):
         if nota > 0 and nota >= corte:
             inteira = all(t)
-            junta = inteira and _juntas(procuradas, [p for p in _separadas(olhados.textos[i]) if p not in PEQUENAS])
+            junta = inteira and _juntas(procuradas, [p for p in textos[i] if p not in PEQUENAS])
             escolhidas.append(((not inteira, not junta, -round(nota, 6), -sum(t), i), linha))
         elif fica is not None and fica(linha):
             escolhidas.append(((True, True, 1.0, 0, i), linha))

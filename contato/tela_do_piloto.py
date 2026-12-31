@@ -1722,7 +1722,7 @@ def adiantar_os_nomes(objeto: str, guarda: Any = None) -> Callable[..., dict[str
     função que diz o que já chegou, ou None, sem esperar. Com `espera`, ela aguarda as respostas. Sem o nome do parâmetro da chave no ambiente, volta None.
     A pergunta passa pela porta das respostas guardadas (contato/respostas_guardadas.py), com a `guarda` da prefeitura de quem pede: os nomes que o modelo já disse para estas palavras não se
     pagam de novo. Valem as BASTAM primeiras respostas, e são elas que ficam guardadas: a lista da primeira busca é a mesma das seguintes, em qualquer secretaria."""
-    from contato import juiz_da_base_de_leitura as juiz, nomes_da_coisa, respostas_guardadas
+    from contato import juiz_da_base_de_leitura as juiz, respostas_guardadas
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     if not parametro:
         return None
@@ -1754,18 +1754,16 @@ def adiantar_os_nomes(objeto: str, guarda: Any = None) -> Callable[..., dict[str
         if com_a_vez and not todos.done():
             guarda.soltar("nomes_da_coisa", com_a_vez)
     chegaram.prontos, chegaram.soltar = todos.done, soltar      # se já se sabe, também quando o modelo não disse nenhum
-    chegaram.da_palavra = nomes_da_coisa.da_palavra_principal(objeto)      # os que não esperam o modelo
     return chegaram
 
 
-def julgar_candidatas(objeto: str, candidatas: list[dict], perguntas: int | None = None) -> dict:
-    """O juiz da página das 3 compras: 3 respostas ao mesmo tempo, e vale a maioria (Decisão 182), com a chave do ambiente. Sem o nome do parâmetro, é como o modelo fora do ar.
-    Com `perguntas`, saem mais do que 3, e votam as 3 primeiras que chegam."""
+def julgar_candidatas(objeto: str, candidatas: list[dict]) -> dict:
+    """O juiz da página das 3 compras: 3 respostas ao mesmo tempo, e vale a maioria (Decisão 182), com a chave do ambiente. Sem o nome do parâmetro, é como o modelo fora do ar."""
     from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     if not parametro:
         raise juiz.ErroDoJuiz("sem o parametro da chave no ambiente")
-    return juiz.julgar_por_maioria(objeto, candidatas, juiz.chave_do_parametro(parametro), **({"perguntas": perguntas} if perguntas else {}))
+    return juiz.julgar_por_maioria(objeto, candidatas, juiz.chave_do_parametro(parametro))
 
 
 def perguntar_ao_modelo(perguntas: dict[str, dict[str, str]]) -> dict[str, str]:
@@ -1811,14 +1809,14 @@ def dizer_as_iguais(objeto: str, candidatas: list[dict]) -> dict:
     return juiz.iguais_de_contagem(objeto, candidatas, juiz.chave_do_parametro(parametro))
 
 
-def dizer_as_relacoes(objeto: str, compras: list[dict], perguntas: int | None = None) -> dict:
+def dizer_as_relacoes(objeto: str, compras: list[dict]) -> dict:
     """A relação de cada compra de Contagem com o pedido, para a etiqueta do cartão: {"relacao": {chave: igual, parecida ou nenhuma}, "custo_usd", "ms"}. É a pergunta que escolhe as
     3, feita com uma compra por vez (juiz.relacoes), quando a lista já está na tela. Ela sai daqui, e não da função dos outros órgãos, porque aquela tem uma cópia quente só, e a busca de fora precisa dela."""
     from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     if not parametro:
         raise juiz.ErroDoJuiz("sem o parametro da chave no ambiente")
-    return juiz.relacoes(objeto, compras, juiz.chave_do_parametro(parametro), prazo_s=juiz.TEMPO_DA_CHAMADA_S, **({"perguntas": perguntas} if perguntas else {}))
+    return juiz.relacoes(objeto, compras, juiz.chave_do_parametro(parametro), prazo_s=juiz.TEMPO_DA_CHAMADA_S)
 
 
 def listar_tres(evento: dict, fonte: Fonte) -> dict:

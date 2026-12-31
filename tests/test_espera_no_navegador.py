@@ -150,7 +150,7 @@ class Pagina:
 def pagina(navegador, site, monkeypatch, compras):  # noqa: F811
     p = Pagina(navegador, site, monkeypatch)
     # o modelo escolhe a do café com leite, quando ela está na lista: só entra a compra que tem o nome da coisa
-    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, lidas, **_: _juiz(compras["leite"] if compras["leite"] in {c["chave_compra"] for c in lidas} else None)(objeto, lidas))
+    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, lidas: _juiz(compras["leite"] if compras["leite"] in {c["chave_compra"] for c in lidas} else None)(objeto, lidas))
     yield p
     assert p.erros == []
     texto = p.pg.inner_text("body").lower()

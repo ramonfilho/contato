@@ -56,7 +56,7 @@ def con(novo_banco_url, monkeypatch):
     monkeypatch.setenv(fornecedores_na_tela.VARIAVEL_FUNCAO_DE_FORA, "funcao-de-fora")
     monkeypatch.setenv(parecidas.VARIAVEL_FUNCAO_DE_FORA, "funcao-de-fora")
     monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto: (None, {}))
-    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas, **_: {"escolha": None, "custo_usd": 0.0})
+    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: {"escolha": None, "custo_usd": 0.0})
     monkeypatch.setattr(nuvem, "disparar", lambda *a: None)
     yield conexao
     conexao.close()

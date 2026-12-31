@@ -70,7 +70,7 @@ class Bancada:
         self.perguntas.append("sentido")
         return [0.1] * vetor_de_sentido.DIMENSOES, {"custo_usd": 0.0}
 
-    def _escolhe(self, _objeto, candidatas, perguntas=None):
+    def _escolhe(self, _objeto, candidatas):
         self.perguntas += ["escolha"] * 3
         escolha, parecida = self.sorte.choice(candidatas)["chave_compra"], self.sorte.choice(candidatas)["chave_compra"]
         return self.sorte.choice(({"escolha": escolha}, {"escolha": None, "parecida": parecida}, {"escolha": None}))

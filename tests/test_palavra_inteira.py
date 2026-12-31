@@ -1,7 +1,7 @@
 """A regra da palavra inteira, que as duas buscas do sistema de compras usam (contato/palavra_inteira.py, 27/12/2026)."""
 import pytest
 
-from contato.palavra_inteira import _as_mesmas, _Indice, codigo, em_ordem, formas_escritas, mesma, parecida, quantas_inteiras, que_contam, sem_acento
+from contato.palavra_inteira import _as_mesmas, codigo, em_ordem, formas_escritas, mesma, parecida, quantas_inteiras, que_contam, sem_acento
 
 # os oito que o Ramon escreveu e os dez do Catálogo Federal em que a conta antiga, dos pedaços de três letras, dava 0,6 ou mais
 PARES = [("poste", "postal"), ("bota", "botão"), ("carta", "cartão"), ("cabo", "cabelo"), ("pena", "penal"), ("luva", "luminária"),
@@ -87,6 +87,6 @@ def test_palavra_e_numero_nao_sao_codigo(digitado):
 def test_a_conta_de_muitas_palavras_diz_o_mesmo_que_a_regra_par_a_par():
     vocabulario = ["poste", "postes", "Posto".lower(), "maca", "maçã", "macas", "maçãs", "pão", "pães", "pao", "paes", "base", "bases", "gás", "gas", "gases", "mês", "mes", "meses", "a4", "10", "cartão",
                    "cartoes", "cartões", "fuzil", "fuzis", "papel", "papéis", "papeis", "lençol", "lencois", "anel", "anéis", "luz", "luzes", "item", "itens", "s", "as"]
-    for p, iguais in zip(vocabulario, _as_mesmas(vocabulario, _Indice([vocabulario]))):
+    for p, iguais in zip(vocabulario, _as_mesmas(vocabulario, vocabulario)):
         assert iguais == {v: m for v in vocabulario if (m := mesma(p, v))}, p
     assert quantas_inteiras(["poste", "concreto", "maca"], ["Postes de concreto", "Maçãs e postes", "Posto", None]) == [2, 2, 0, 0]

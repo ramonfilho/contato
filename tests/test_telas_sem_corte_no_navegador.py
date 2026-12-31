@@ -194,7 +194,7 @@ def test_as_outras_telas_do_ar_nao_escondem_nada(navegador, con, largura, monkey
     monkeypatch.setattr(nuvem, "invocar", lambda funcao, evento, **k: {"ok": True, "resultado": respostas[evento["op"]]})
     monkeypatch.setattr(nuvem, "disparar", lambda *a: None)
     monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto: (None, {}))
-    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas, **_: {"escolha": None, "custo_usd": 0.0})
+    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: {"escolha": None, "custo_usd": 0.0})
     central = con.execute("SELECT id FROM usuario WHERE email = 'central@teste.invalid'").fetchone()["id"]
     processo = processo_da_compra.abrir(con, central, sistema="edital-com-ia", secretaria="saude", referencia="PROCESSO 0123/2026-PMC", titulo=OBJETO[:200])["id"]
     t, achados = Telas(navegador, con, "central", largura), {}

@@ -498,7 +498,6 @@ _MARCADOR_DO_OBJETO = re.compile(
 MINIMO_DEPOIS_DO_PREAMBULO = 20          # com menos caracteres que isso depois do marcador, o texto fica inteiro
 
 
-@functools.lru_cache(maxsize=16384)
 def sem_preambulo(texto: str) -> str:
     """O texto a partir do que a compra comprou. Só corta quando há marcador do objeto e o que vem antes dele é nada, a etiqueta do portal ou um
     preâmbulo (torna público, número do processo ou do edital). O texto que fala em objeto no meio da descrição fica inteiro."""
@@ -593,9 +592,12 @@ def _candidatas_do_juiz(distintas: list[dict[str, Any]], com_vetor: bool, quanta
     return _numeradas(sorted(pelas_palavras + pelo_sentido[:quantas - len(pelas_palavras)], key=_pela_nota))
 
 
-def _quem_tem_o_nome(con: db.Conexao, as_distintas: list[dict[str, Any]], objeto: str, nomes: list[str] | None, nenhuma_digitada: bool = False) -> dict[str, list[Any]]:
-    """{chave da compra: [por que ela entra, se tem o que a pessoa digitou, o item achado ou None]} das que têm um dos nomes. É a parte que lê os documentos, e não depende do sentido: ela corre
-    enquanto o vetor do pedido é calculado (preparar_candidatas)."""
+def _candidatas_pelos_nomes(con: db.Conexao, as_distintas: list[dict[str, Any]], objeto: str, nomes: list[str] | None, quantas: int | None,
+                            nenhuma_digitada: bool = False) -> list[dict[str, Any]]:
+    """As compras que têm no título ou nos itens um dos nomes da coisa (contato/nomes_da_coisa.py). O nome diz quem entra, e o sentido ordena dentro de cada jeito de entrar.
+    As que têm o nome inteiro que a pessoa digitou vêm na frente, com `digitada`, e são as mesmas com e sem os outros nomes: a tela mostra essas primeiro e completa com as outras.
+    Com `nomes` None, o modelo ainda não disse os outros, e só elas voltam. Com a lista vazia ele não disse nenhum, e vale também a que tem parte do que a pessoa digitou.
+    Com `nenhuma_digitada`, a tela já soube que nenhuma tem o que ela digitou, e os documentos não são lidos outra vez por essa palavra."""
     distintas, curto = {c["chave_compra"]: c for c in as_distintas}, _pedido_curto(objeto)
     textos = {k: sem_preambulo(c["objeto"] or "") for k, c in distintas.items()}
     da_linha = {k: c["chave_compra"] for c in distintas.values() for k in c["linhas"]}
@@ -617,16 +619,7 @@ def _quem_tem_o_nome(con: db.Conexao, as_distintas: list[dict[str, Any]], objeto
         pelos_itens(nomes)
         for k, p in {**(pelo_digitado if curto or not nomes else {}), **pelos_nomes}.items():
             porque.setdefault(k, p)
-    return {k: [p, k in digitadas, itens.get(k)] for k, p in porque.items()}
-
-
-def _candidatas_pelos_nomes(as_distintas: list[dict[str, Any]], objeto: str, quem_tem: dict[str, list[Any]], quantas: int | None) -> list[dict[str, Any]]:
-    """As compras que têm no título ou nos itens um dos nomes da coisa (_quem_tem_o_nome). O nome diz quem entra, e o sentido ordena dentro de cada jeito de entrar.
-    As que têm o nome inteiro que a pessoa digitou vêm na frente, com `digitada`, e são as mesmas com e sem os outros nomes: a tela mostra essas primeiro e completa com as outras.
-    Com `nomes` None, o modelo ainda não disse os outros, e só elas voltam. Com a lista vazia ele não disse nenhum, e vale também a que tem parte do que a pessoa digitou.
-    Com `nenhuma_digitada`, a tela já soube que nenhuma tem o que ela digitou, e os documentos não são lidos outra vez por essa palavra."""
-    distintas, curto = {c["chave_compra"]: c for c in as_distintas}, _pedido_curto(objeto)
-    achadas = sorted(({**distintas[k], "bate_por": p, "digitada": digitada, **({"item": item} if item is not None else {})} for k, (p, digitada, item) in quem_tem.items() if k in distintas),
+    achadas = sorted(({**distintas[k], "bate_por": p, "digitada": k in digitadas, **({"item": itens[k]} if k in itens else {})} for k, p in porque.items()),
                      key=lambda c: (not c["digitada"], nomes_da_coisa.ORDEM.index(c["bate_por"]), *_pela_nota(c)))
     quantas, na_frente = quantas or CANDIDATAS_DO_JUIZ, [c for c in achadas if c["digitada"]]
     # na busca curta quem corta a lista é _as_que_o_modelo_le: a que perdia o lugar aqui voltava pelas mais perto, sem o nome que tem
@@ -686,19 +679,13 @@ def _pedido_em_palavras(con: db.Conexao, objeto: str) -> tuple[frozenset[str], d
     return pedido, formas_do_pedido(con, objeto)
 
 
-def preparar_candidatas(con: db.Conexao, objeto: str, guardada: ComprasNaMemoria, *, serve: Callable[[Any], bool] | None = None, nomes: list[str] | None = None) -> dict[str, Any]:
+def preparar_candidatas(con: db.Conexao, objeto: str, guardada: ComprasNaMemoria) -> dict[str, Any]:
     """A parte da busca que não depende do vetor do pedido, para rodar enquanto ele é calculado: deixa a memória igual ao banco, já com os vetores das
-    compras, e dá a semelhança de cada uma pelas palavras. Quem chama devolve a resposta inteira em `preparo`, no candidatas_de_contagem.
-    Com `serve`, ela acha também as que têm o nome da coisa (31/12/2026): "quem_tem" vale para os mesmos `nomes`, que voltam junto, e poupa de 0,1 a 0,3 s depois do vetor."""
+    compras, e dá a semelhança de cada uma pelas palavras. Quem chama devolve a resposta inteira em `preparo`, no candidatas_de_contagem."""
     pedido, formas_do_objeto = _pedido_em_palavras(con, objeto)
     de_contagem = [c for c in guardada.atualizar(con, com_vetores=True).compras() if c["de_contagem"]]
     _dar_semelhanca(de_contagem, pedido, formas_do_objeto, peso_do_pedido(con, pedido, de_contagem)[0])
-    preparo = {"versao": guardada.versao, "palavras": {c["chave_compra"]: c["semelhanca"] for c in de_contagem if c["semelhanca"]}}
-    if serve is None:
-        return preparo
-    _dar_sentido(de_contagem, None)
-    distintas = _distintas([c for c in de_contagem if serve(c["modalidade_nome"])])
-    return {**preparo, "nomes": nomes, "quem_tem": _quem_tem_o_nome(con, distintas, objeto, nomes)}
+    return {"versao": guardada.versao, "palavras": {c["chave_compra"]: c["semelhanca"] for c in de_contagem if c["semelhanca"]}}
 
 
 def candidatas_de_contagem(con: db.Conexao, objeto: str, vetor_do_pedido: str | None = None, *, quantas: int | None = None,
@@ -725,9 +712,7 @@ def candidatas_de_contagem(con: db.Conexao, objeto: str, vetor_do_pedido: str | 
     de_contagem = [c for c in de_contagem if serve is None or serve(c["modalidade_nome"])]
     _dar_sentido(de_contagem, vetor)
     distintas = _distintas(de_contagem)
-    da_vez = preparo is not None and "quem_tem" in preparo and preparo["versao"] == guardada.versao and preparo["nomes"] == nomes and not nenhuma_digitada
-    quem_tem = preparo["quem_tem"] if da_vez else _quem_tem_o_nome(con, distintas, objeto, nomes, nenhuma_digitada)
-    juntas = _juntar_as_procuras(_candidatas_do_juiz(distintas, vetor is not None, quantas), _candidatas_pelos_nomes(distintas, objeto, quem_tem, quantas))
+    juntas = _juntar_as_procuras(_candidatas_do_juiz(distintas, vetor is not None, quantas), _candidatas_pelos_nomes(con, distintas, objeto, nomes, quantas, nenhuma_digitada))
     return _as_que_o_modelo_le(juntas, letras) if para_o_modelo and nomes_da_coisa.busca_curta(objeto) else juntas
 
 
