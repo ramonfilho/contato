@@ -94,7 +94,7 @@ _FALA_DA_COMPARACAO = re.compile(
     r"|\b(?:[ap]o|ao|pelo) (?:conferente|analista)\b|\bquem (?:\w+ )?(?:conferi|confere|analis|avali|julg)\w*|\b(?:compras?|registros?|linhas?) (?:como|com) es[ts][ae]\b|\bes[ts][ae] aqui\b")
 _ENDERECO = re.compile(r"https?:|\bwww\.|\S@\S")
 TEXTO_QUE_NAO_DESCREVE = "o texto desta compra não diz só o que foi comprado"
-DO_PAR = "par_de_precos_pensando"      # o assunto da porta única (contato/respostas_guardadas.py)
+DO_PAR = "par_de_precos"      # o assunto da porta única (contato/respostas_guardadas.py)
 SISTEMA_DO_ITEM = (
     "Você ajuda na pesquisa de preços de uma prefeitura. Vem um item que ela quer comprar, com a unidade e a quantidade. Diga se o texto do item basta para comparar o preço de uma unidade "
     "com o que outros órgãos pagaram. Responda só com estas quatro linhas, curtas:\n"
@@ -132,7 +132,7 @@ SISTEMA_DOS_TIPOS = (
     "TIPO A: o nome do tipo mais simples, em até 6 palavras, com a medida dele\nTIPO B: o do seguinte. São de 2 a 4 tipos, que uma pessoa sem conhecimento técnico sabe escolher\n"
     "Depois, uma linha por compra da lista, só com o número e a letra do tipo dela, ou o número e nada quando o texto dela não diz: 1: A")
 # as palavras com que o modelo repete o "não diz", e as que dão nome a uma medida que o programa lê: a compra que diz 460 litros não "deixa de dizer a capacidade"
-_DIZ_O_USO = re.compile(r"\b(?:de|da|do|para|p|uso|aplicac\w*)\b")
+_DA_FORMULA = re.compile(r"\w*(?:benzeno|sulfonat|sulfat|lauril|tensoativ|sodio)\w*")      # o que a coisa leva dentro não diz que ela é outra
 _SO_FALTA = re.compile(r"\b(?:ausencia|mesma coisa|sem diferenca|ignorar|ver (?:abaixo|nota)|nao (?:cita|inform\w+|diz|const\w+|mencion\w+|especific\w+)|sem (?:inform\w+|medidas?|especific\w+))\b")
 _ALUGUEL_DO_CONTRATO = re.compile(r"\b(?:imove\w*|predi\w+|salas?|salao|saloes|espacos?|terrenos?|galpa\w+|casas?|lojas?|andar\w*|estacionamento|eventos?|shows?|festas?|palcos?|estruturas?|decorac\w+|softwares?|sistemas?|mao de obra|postos?)\b")
 _VAZIAS = re.compile(r"\b(?:n[ãa]o (?:est[áa] )?(?:const\w+|inform\w+|confirm\w+|especific\w+|diz|mencion\w+|cit\w+)(?: como)?|faltam?|falta de|aus[êe]n\w+(?: de)?)\b", re.IGNORECASE)
@@ -337,7 +337,7 @@ def _da_resposta(qual: str, dito: str, porque: str, item: Mapping[str, Any], com
             return None
         razao, novas = busca.sem_acento(porque), [p for p in re.findall(r"[a-z]{3,}", trecho) if p[:5] not in pedido]
         # sem prova de que é outra coisa, a compra fica de fora da conta e a página diz que não deu para confirmar: o motivo com número é uma medida, que é do programa, e o "não é tradicional" de quem diz TRADICIONAL é falso
-        if (re.search(r"\d", porque) or _SO_FALTA.search(razao) or (re.search(r"\buso\b", razao) and not _DIZ_O_USO.search(trecho)) or not set(re.findall(r"[a-z]{3,}", razao)) - _NAO_EXPLICA or all(p in _NAO_PROVAM for p in novas)
+        if (re.search(r"\d", porque) or _SO_FALTA.search(razao) or not set(re.findall(r"[a-z]{3,}", razao)) - _NAO_EXPLICA or all(p in _NAO_PROVAM or _DA_FORMULA.fullmatch(p) for p in novas)
                 or any(f" {m} " in texto for m in re.findall(r"\bnao e (?:[oau]m?a? )?([a-z]{4,})", razao))):
             return {**saida, "veredito": DUVIDA, "cabem": None, "por": None, "porque": SEM_CONFIRMAR, "falta": "", "a_mais": ""}
         trecho, curto = _limpo(dito, 70).strip(" .,;:-"), _limpo(re.sub(r"[()]", "", porque), 60).strip(" .")

@@ -188,11 +188,8 @@ NA_PORTA: dict[str, Regra] = {
         "não vence: a mesma compra tem de dar o mesmo valor", PREFEITURA, (f"{_PRECOS}:SISTEMA_DO_ITEM", f"{_PRECOS}:_perguntar"), None,
         {"so_deste_contrato": sim_ou_nao, "vago": sim_ou_nao, "depende_de": frase_do_modelo(1000), "nomes": nomes}, "pesquisa_de_precos"),
     "par_de_precos": Regra(
-        "o veredito, quanto cabe na embalagem, o motivo, o que a compra não diz e o que ela diz a mais", _CHAVE_DO_PAR, "não vence: os dois textos não mudam", PREFEITURA, (f"{_PRECOS}:SISTEMA_DAS_COMPRAS", f"{_PRECOS}:_perguntar"), None,
+        "o que o modelo disse da compra que o programa deixou em dúvida (contato/leitura_das_compras.py): o veredito, quanto cabe na embalagem, o motivo e o que ela não diz", _CHAVE_DO_PAR, "não vence: os dois textos não mudam", PREFEITURA, (f"{_PRECOS}:SISTEMA_DAS_COMPRAS", f"{_PRECOS}:_perguntar"), None,
         _DO_PAR, "pesquisa_de_precos", por_vez=100, na_pergunta=20),
-    "par_de_precos_pensando": Regra(
-        "o que o modelo disse da compra que o programa deixou em dúvida (contato/leitura_das_compras.py): o veredito, quanto cabe na embalagem, o motivo e o que ela não diz", _CHAVE_DO_PAR, "não vence: os dois textos não mudam", PREFEITURA,
-        (f"{_PRECOS}:SISTEMA_DAS_COMPRAS", f"{_PRECOS}:_perguntar"), None, _DO_PAR, "pesquisa_de_precos", por_vez=100, na_pergunta=20),
     "tipos_do_item": Regra(
         "o que o pedido não diz, e de que tipo é cada compra, quando os preços aceitos se espalham", "o texto, a unidade e a faixa da quantidade do item, e o texto e a unidade das até 30 compras, na ordem",
         "não vence: os textos não mudam", PREFEITURA, (f"{_PRECOS}:SISTEMA_DOS_TIPOS", f"{_PRECOS}:_perguntar"), None,

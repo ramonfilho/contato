@@ -384,7 +384,7 @@ def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int,
     # vale a primeira resposta que o modelo deu sobre cada compra, e o preço sai dela: a mesma compra, com a mesma base, dá sempre o mesmo valor
     novas = {c["chave"]: {k: sem_cpf(c[k]) if k == "porque" else c[k] for k in DO_MODELO} for c in conferencia if c.get("chave")}
     dela = {"prefeitura": acesso_do_piloto.numero_da_prefeitura(con, usuario_id)}
-    valendo = respostas_guardadas.primeiras(con, juiz_dos_precos.DO_PAR, novas, **dela)
+    valendo = respostas_guardadas.primeiras(con, "par_de_precos", novas, **dela)
     conferencia = [{**{k: v for k, v in c.items() if k != "chave"}, **valendo.get(c.get("chave"), {})} for c in conferencia]
     if tipo:
         _guardar_o_tipo(con, usuario_id, processo_id, item_id, tipo)
