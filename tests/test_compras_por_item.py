@@ -130,10 +130,10 @@ def test_a_chegada_so_baixa_o_mes_que_mudou_e_pula_o_que_o_governo_nao_publicou(
     monkeypatch.setattr(chegada, "tamanho_na_origem", na_origem.get)
     monkeypatch.setattr(chegada, "baixar", lambda mes, destino: (baixados.append(mes), destino.write_bytes(arquivo(tmp_path, BIC).read_bytes())))
     pedir = lambda op, argumentos: json.loads(json.dumps(compras_banco.executar(con, op, json.loads(json.dumps(argumentos)))))
-    assert [c["mes"] for c in chegada.rodada(pedir, "2026-10", "2026-12")] == ["2026-11", "2026-12"] and chegada.rodada(pedir, "2026-10", "2026-12") == []
+    assert [c["mes"] for c in chegada.rodada(pedir, "2026-10", "2026-12")] == ["2026-12", "2026-11"] and chegada.rodada(pedir, "2026-10", "2026-12") == []
     na_origem["2026-12"] = 10
     chegada.rodada(pedir, "2026-10", "2026-12")
-    assert baixados == ["2026-11", "2026-12", "2026-12"] and compras.quantos_compraram(con, [(False, 1003)]) == {(False, 1003): 4}
+    assert baixados == ["2026-12", "2026-11", "2026-12"] and compras.quantos_compraram(con, [(False, 1003)]) == {(False, 1003): 4}
 
 
 @pytest.mark.parametrize(("texto", "ordem"), [("poste", [2, 3, 1]), ("Postes", [2, 3, 1]), ("transporte de poste até a obra", [1, 2, 3]), ("poste 9 m", [1, 2, 3]), ("helicóptero", [1, 2, 3])])
