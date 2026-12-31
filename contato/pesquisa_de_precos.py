@@ -145,21 +145,34 @@ def pesquisar(a: db.Conexao, usuario_id: int, processo_id: int, itens: Sequence[
 
 
 def _sozinho(v: db.Conexao, item: dict, hoje: dt.date) -> list[dict]:
-    """O que o banco acha para um item sem o modelo, com a leitura do preço já acertada."""
-    do_item = _para_o_juiz(item)
-    return busca_de_precos.achar(v, _texto(item), item["unidade"] or "unidade", hoje, float(item["quantidade"]), lambda linhas: bom_senso_dos_precos.sem_modelo(do_item, linhas, _orgaos_daqui(v, linhas)),
-                                 functools.partial(bom_senso_dos_precos.falta_ver_as_antigas, do_item))
+    """O que o banco acha para um item sem o modelo, com a leitura do preço já acertada. O texto do catálogo diz mais do que as compras dizem ("detergente saneante, aspecto físico líquido"), e às vezes a
+    busca com ele junta coisas diferentes, que não dão valor. Aí vale a busca só com o que a pessoa escreveu."""
+    def com(texto: str) -> list[dict]:
+        do_item = {**_para_o_juiz(item), "texto": texto}
+        return busca_de_precos.achar(v, texto, item["unidade"] or "unidade", hoje, float(item["quantidade"]), lambda linhas: bom_senso_dos_precos.sem_modelo(do_item, linhas, _orgaos_daqui(v, linhas)),
+                                     functools.partial(bom_senso_dos_precos.falta_ver_as_antigas, do_item))
+    achados = com(_texto(item))
+    if item["texto"] and item["descricao"] and not _da_valor(achados) and _da_valor(so_do_pedido := com(item["texto"])):
+        return so_do_pedido
+    return achados
 
 
-def _enquanto_confere(con: db.Conexao, usuario_id: int, itens: Sequence[dict]) -> dict[int, dict[str, Any]]:
+def _da_valor(achados: Sequence[dict]) -> bool:
+    """As compras achadas dão um preço, ou uma pergunta que a pessoa responde com um clique."""
+    return busca_de_precos.em_duvida(achados) or (any(l["usa"] for l in achados) and not bom_senso_dos_precos.a_cotar(achados))
+
+
+def _enquanto_confere(con: db.Conexao, usuario_id: int, processo_id: int, itens: Sequence[dict]) -> dict[int, dict[str, Any]]:
     """{item_id: a linha que `pesquisar` gravaria}, para a página ter um preço antes de o modelo responder. Nada se grava aqui: o envio, a tabela e a história do item não veem este preço, e a conferência é
-    que dá o valor. Para em MOSTRA_POR_VEZ_S, com pelo menos um item."""
+    que dá o valor. Para em MOSTRA_POR_VEZ_S, com pelo menos um item. O item em que o modelo já leu todas as compras uma vez mostra o preço dessa leitura."""
     comeco, achados = time.monotonic(), {}
+    ditas = _o_que_ja_foi_dito(con, usuario_id, processo_id, itens)
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         for i in itens:
             if achados and time.monotonic() - comeco >= MOSTRA_POR_VEZ_S:
                 break
-            achados[i["id"]] = {"precos": json.loads(json.dumps(_com_nomes(v, _sozinho(v, i, _hoje())), ensure_ascii=False)), "conferido": False, "sem_comparacao": None, "pesquisados_em": db.agora_iso()}
+            linhas = _escolher(v, i, ditas[i["id"]]) if i["id"] in ditas else _sozinho(v, i, _hoje())
+            achados[i["id"]] = {"precos": json.loads(json.dumps(_com_nomes(v, linhas), ensure_ascii=False)), "conferido": False, "sem_comparacao": None, "pesquisados_em": db.agora_iso()}
     return achados
 
 
@@ -369,9 +382,12 @@ def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int,
         if not (final or sem_comparacao or not conferencia):
             return {"guardou": True, "valem": None, "pronto": False}
         achados = [] if sem_comparacao else _escolher(a, item, conferencia)
-        quantidade, espalhados = float(item["quantidade"]), []
+        quantidade, espalhados, sem_o_tamanho = float(item["quantidade"]), [], False
         if busca_de_precos.em_duvida(achados):
             pass        # cada compra já veio com as duas leituras, e a página pergunta qual vale
+        elif de_cada := bom_senso_dos_precos.pelo_tamanho(_para_o_juiz(item), achados):      # o pacote de 1 quilo e o de 5: a conta sabe qual é qual, e o modelo não precisa ser perguntado
+            achados = busca_de_precos.dar_faixas(achados, de_cada, quantidade)
+            sem_o_tamanho = any(l.get("faixa") for l in achados)
         elif busca_de_precos.pergunta_a_medida(achados, quantidade):
             achados = busca_de_precos.dar_faixas(achados, {}, quantidade, por_medida=True)
         elif busca_de_precos.espalhou(achados):
@@ -379,7 +395,7 @@ def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int,
             if tipos is not None:
                 achados = busca_de_precos.dar_faixas(achados, {espalhados[k - 1]["id"]: nome for k, nome in tipos["de_cada"] if 0 < k <= len(espalhados)}, quantidade)
         if any(l.get("faixa") for l in achados):
-            falta = ((tipos or {}).get("nao_diz") or "por qual medida o preço é pago").strip(" .")
+            falta = ((tipos or {}).get("nao_diz") or ("o tamanho do pacote" if sem_o_tamanho else "por qual medida o preço é pago")).strip(" .")
             achados = [{**l, "o_pedido_nao_diz": l.get("o_pedido_nao_diz") or falta} for l in achados]
         if tipos is not None or not espalhados:
             _gravar(a, usuario_id, processo_id, item, achados, True, sem_cpf(sem_comparacao)[:600] if sem_comparacao else None)
@@ -587,7 +603,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, procura: bool = True
                 for i in (i for i in novos if i["id"] in ditas):
                     _gravar(a, usuario_id, processo_id, i, _escolher(a, i, ditas[i["id"]]))
                 pesquisar(a, usuario_id, processo_id, [i for i in novos if i["id"] not in ditas], _hoje())
-    mostrados = _enquanto_confere(con, usuario_id, [i for i in itens if i["id"] in mostra and not historia[i["id"]]["vale"]]) if mostra and not procura else {}
+    mostrados = _enquanto_confere(con, usuario_id, processo_id, [i for i in itens if i["id"] in mostra and not historia[i["id"]]["vale"]]) if mostra and not procura else {}
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         lista = _montar(v, processo_id, itens, mostra=mostrados)
     return {"itens": lista, "total": sum((i["total"] for i in lista if i["total"] is not None), Decimal("0.00")), "faltam": sum(1 for i in lista if i["falta"]),

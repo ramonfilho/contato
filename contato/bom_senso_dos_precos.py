@@ -153,12 +153,12 @@ def _compras_dela(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]], 
     """As compras da prefeitura que dizem por qual medida ela paga este item. Não servem:
     1- a de poucas unidades, quando a dúvida é entre o rolo e o metro (2 rolos de cabo a R$ 120,00 não dizem o que são as 800 unidades de agora, que saíram a R$ 3,80);
     2- a que diz outra medida no texto (o cabo de 35 mm, quando o item é de 1,5 mm)."""
-    pedidas, saida = busca.medidas(item["texto"]), []
+    pedidas, saida = busca.faixas(item["texto"]), []
     for l in linhas:
         if l["orgao_id"] not in daqui or l["nota"] < PARECIDA or l["preco"] <= 0 or l.get("veredito", "mesmo") not in ("mesmo", "outra_unidade") or trava.nome(l["unidade"]) not in trava.SEM_MEDIDA:
             continue
-        ditas = busca.medidas(l["descricao"])
-        if not (do_rolo and (l["quantidade"] or 1) < CONTADO) and not any(g in ditas and pedidas[g].isdisjoint(ditas[g]) for g in pedidas):
+        ditas = busca.faixas(l["descricao"])
+        if not (do_rolo and (l["quantidade"] or 1) < CONTADO) and not any(g in ditas and not busca.combinam(pedidas[g], ditas[g]) for g in pedidas):
             saida.append(l)
     return saida
 
@@ -290,6 +290,16 @@ def reler(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]], ref: Map
         else:
             saida.append({**l, **como_se_le(melhor, l["unidade"]), **({"porque": f"o preço é o da embalagem inteira, que tem {trava.quanto(melhor / cabe, l['unidade'])}"} if melhor != 1 else {})})
     return saida
+
+
+def pelo_tamanho(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]]) -> dict[Any, str]:
+    """{compra: "pacote de 5 quilos"}, quando o item é um pacote de uma coisa só, o pedido não diz o tamanho dele e as compras que servem são de mais de um. O açúcar em pacote saía com o de 1 e o de 5 quilos
+    na mesma conta. Vazio quando não há o que perguntar."""
+    embala = trava.embalagem(item["unidade"])
+    if embala not in trava.DE_UMA_COISA_SO or trava.quantas_vem(item) or any(trava.tamanhos(item, g) for g in ("peso", "volume")):
+        return {}
+    ditos = {l["id"]: d for l in linhas if l["vale"] is not None and l["veredito"] == "mesmo" and (d := trava.do_pacote(l))}
+    return {n: f"{'saco' if embala == 'saco' else 'pacote'} de {trava.da_medida(t, g)}" for n, (g, t) in ditos.items()} if len(set(ditos.values())) > 1 else {}
 
 
 def longe(valor: float | None, ref: Mapping[str, Mapping[str, float]]) -> str:

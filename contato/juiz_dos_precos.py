@@ -6,9 +6,13 @@ O que acontece, em duas perguntas, e uma terceira quando faltam preços:
    do tamanho do trabalho, não há preço comparável, e a compra vai direto ao pedido de preço a três empresas. São 3 respostas ao mesmo tempo, e vale a maioria.
 2- `conferir`: de cada compra, se é o mesmo item na mesma unidade, o mesmo em outra unidade (com os dois tamanhos, e a conta quem faz é este arquivo) ou outro item, com o motivo.
    O modelo responde sem pensar, em 2 a 4 segundos.
-3- `reconferir`: as compras aceitas voltam ao modelo, que desta vez pensa antes de responder, em 5 a 15 segundos. Quando sobram menos de três, as recusadas mais parecidas voltam também.
+3- `reconferir`: as compras aceitas que podem entrar na conta voltam ao modelo, que desta vez pensa antes de responder. Quando sobram menos de três, as recusadas mais parecidas voltam também.
+   O pensamento gasta uns 280 tokens por compra. Com 20 numa pergunta só, 45 de 62 respostas passaram do teto de 4.000 em 31/12/2026, a resposta cortada se perdia e a mesma pergunta era paga de novo. Por isso
+   vão poucas em cada pergunta, todas ao mesmo tempo.
 4- `tipos`: só quando os preços aceitos se espalham. O modelo diz o que o pedido não diz e de que tipo é cada compra, e a pessoa escolhe o tipo na página.
-O modelo escreve o que contraria, o que falta e quanto vem em cada uma, e quem decide é este arquivo, com a trava das unidades (contato/trava_das_unidades.py).
+A resposta cortada no teto não se repete: valem as linhas que chegaram inteiras. A compra que a segunda leitura não alcançou fica com a resposta da primeira.
+O modelo escreve o que contraria, o que falta e quanto vem em cada uma, e quem decide é este arquivo, com a trava das unidades (contato/trava_das_unidades.py). O que a conta das medidas já diz que é
+outra coisa nem vai ao modelo, e o motivo que ele escreve só vale quando os dois textos não o desmentem (`_contraria_a_toa`).
 O texto das compras vem de fora: ele vai entre etiquetas, a instrução diz que ali só há dado, e `fala_com_quem_le` tira o que não descreve a coisa comprada. O que o modelo escreve só vira motivo na
 página depois da mesma conferência (`_motivo`).
 O modelo não vê o preço de nenhuma compra: ele escolhe pelo que a coisa é, e o valor não pode puxar a escolha.
@@ -36,12 +40,14 @@ VOTOS_DO_ITEM = 3
 FAIXAS_DA_QUANTIDADE = ((1, "1"), (12, "2 a 12"), (999, "13 a 999"))      # e "1.000 ou mais"
 BLOCO = 20                  # quantas compras vão em cada pergunta. Os blocos de um item vão ao mesmo tempo
 TAMANHO_DO_ITEM, TAMANHO_DA_COMPRA = 600, 260
-MAX_TOKENS = 2500           # a resposta de 20 compras tem uns 500, e a cortada no meio não vale
-MAX_TOKENS_PENSANDO = 4000  # o pensamento conta neste teto, e com ele o item mais caro fica em até 1 centavo de dólar: 3 blocos na primeira vez e 3 na segunda
+MAX_TOKENS = 2500           # a resposta de 20 compras tem uns 1.100
+MAX_TOKENS_PENSANDO = 4000  # o pensamento conta neste teto
+BLOCO_PENSANDO = 4          # quantas compras vão em cada pergunta da segunda leitura
+PENSA_EM, PENSA_NAS_RECUSADAS = 12, 8       # a conta usa até 11 preços (busca_de_precos.PARECIDOS). As outras aceitas ficam de reserva
 MESMO, OUTRA_UNIDADE, OUTRO, RESERVA = "mesmo", "outra_unidade", "outro", "reserva"
 TIPOS_DE_UMA_VEZ = 30
-LEITURA_PRECISA_DE_S = 5.0  # a segunda leitura não começa com menos do que isto: ela volta na chamada seguinte
-REGRA_DA_LEITURA = "2"      # o que este arquivo e a trava das unidades decidem fica dentro da resposta guardada: quem muda a regra muda este número, e a compra é lida de novo
+LEITURA_PRECISA_DE_S = 5.0  # nenhuma pergunta da segunda leitura começa com menos do que isto
+REGRA_DA_LEITURA = "3"      # o que este arquivo e a trava das unidades decidem fica dentro da resposta guardada: quem muda a regra muda este número, e a compra é lida de novo
 # a medida que não faz de uma compra outro produto, a que muda só porque a embalagem é outra, e a folga entre duas medidas que valem como a mesma
 NAO_DECIDEM, EMBALAM, FOLGA_DA_MEDIDA = frozenset(("tamanho", "volt", "v")), frozenset(("volume", "peso", "folha")), 0.15
 NOME_DA_MEDIDA = {"calibre": "é o número {}", "papel": "é papel A{}", "lugar": "tem {} lugares", "potencia": "tem {} W", "canai": "tem {} canais", "por cento": "tem {}%", "via": "tem {} vias", "folha": "tem {} folhas"}
@@ -134,6 +140,8 @@ SISTEMA_DOS_TIPOS = (
     "TIPO A: o nome curto do tipo mais simples, com a medida dele\nTIPO B: o do seguinte. São de 2 a 4 tipos, que uma pessoa sem conhecimento técnico sabe escolher\n"
     "Depois, uma linha por compra da lista, só com o número e a letra do tipo dela, ou o número e nada quando o texto dela não diz: 1: A")
 _LINHA = re.compile(r"^\W*(\d+)\s*[:.)-]\W*CONTRARIA\b[\s:]*(.*?)\s*\|\s*FALTA\b[\s:]*(.*?)\s*\|\s*A MAIS\b[\s:]*(.*?)\s*\|\s*UNIDADE\b[\s:]*(.*?)\W*$", re.IGNORECASE)
+_SEM_ISTO = re.compile(r"^\W*(?:sem|nao (?:tem|possui|inclui|traz|vem com))\s+(.+)$")
+_SO_A_MEDIDA = re.compile(r"\b(?:capacidade|tamanho|medida|peso|volume|potencia|embalagem|embalagens|pacotes?|outr[oa]s?|com|de|da|do|tem|sao|e|a|o|em|cada)\b")
 _NADA = re.compile(r"^\W*(?:nada|nenhum[ao]?|n[ãa]o|-)?\W*$", re.IGNORECASE)
 _NUMERO = r"(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)"
 _TAMANHOS = re.compile(rf"item\D{{0,12}}?{_NUMERO}\s*([^,;]*?)[,;]?\s*(?:e\s+)?compra\D{{0,12}}?{_NUMERO}\s*([^,;.]*)", re.IGNORECASE)
@@ -202,11 +210,18 @@ def chave_da_compra(item: Mapping[str, Any], compra: Mapping[str, Any], pensando
                                                                                         para_o_modelo(compra["unidade"] or "")], versao=versao_da_pergunta(SISTEMA_DAS_COMPRAS, juiz.MODELO, pensando, REGRA_DA_LEITURA))
 
 
+def _o_que_chegou(dado: Mapping[str, Any]) -> str:
+    """O texto da resposta. Da que parou no teto de tokens, só as linhas inteiras: a última pode estar pela metade. Vazio quando o pensamento gastou o teto todo."""
+    if dado.get("stop_reason") != "max_tokens":
+        return juiz._texto_da_resposta(dado)
+    return "".join(b.get("text") or "" for b in dado.get("content") or () if isinstance(b, dict) and b.get("type") == "text").rpartition("\n")[0].strip()
+
+
 def _perguntar(sistema: str, texto: str, chave: str, chamada: Callable[[str, dict], dict] | None, pensar: bool = False, tempo: float | None = None) -> tuple[str, float]:
     jeito = {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}, "max_tokens": MAX_TOKENS_PENSANDO} if pensar else {"thinking": {"type": "disabled"}, "max_tokens": MAX_TOKENS}
     corpo = {"model": juiz.MODELO, "inference_geo": juiz.PAIS_DO_MODELO, **jeito, "system": sistema, "messages": [{"role": "user", "content": texto}]}
     dado = chamada(chave, corpo) if chamada else juiz.chamar(chave, corpo, tempo=tempo or juiz.TEMPO_DA_CHAMADA_S)
-    return juiz._texto_da_resposta(dado), juiz.custo_em_dolar(dado.get("usage") or {})
+    return _o_que_chegou(dado), juiz.custo_em_dolar(dado.get("usage") or {})
 
 
 def _campo(resposta: str, nome: str) -> str:
@@ -230,7 +245,8 @@ def do_item(item: Mapping[str, Any], chave: str, chamada: Callable[[str, dict], 
     if len(votos) * 2 <= VOTOS_DO_ITEM:
         raise juiz.ErroDoJuiz("o modelo nao disse que tipo de item e")
     so = [v for v, _ in votos if _campo(v, "TIPO").lower().startswith(("só", "so "))]
-    nomes = Counter(n.strip(" .").lower() for v, _ in votos for n in _campo(v, "NOMES").split(",") if 2 < len(n.strip()) <= 80)
+    # a vírgula seguida de número é do número: "agulha 40 x 1,2 mm" é um nome só
+    nomes = Counter(n.strip(" .").lower() for v, _ in votos for n in re.split(r",(?!\d)", _campo(v, "NOMES")) if 2 < len(n.strip()) <= 80)
     motivo = next((m for m in (_campo(v, "O TAMANHO DEPENDE DE") for v in so) if m and not m.lower().startswith("nada")), "")
     return {"vago": False, "so_deste_contrato": len(so) * 2 > len(votos) and float(item["quantidade"] or 1) < busca.MIL, "depende_de": motivo, "nomes": [n for n, _ in nomes.most_common(3)],
             "inteira": len(votos) == VOTOS_DO_ITEM, "custo_usd": sum(c for _, c in votos)}
@@ -262,14 +278,34 @@ def _ditos(texto: str, item: Mapping[str, Any], compra: Mapping[str, Any]) -> tu
     return do_item_, achado[2].strip(), da_compra, achado[4].strip()
 
 
+def _dita(grupo: str, medida: tuple[float, float]) -> str:
+    """A medida por extenso, para o motivo: "é de 400 litros" e "tem 3 bocas"."""
+    if grupo in trava.POR_EXTENSO:
+        return f"é de {trava.da_medida(medida[0], grupo, medida[1])}"
+    numeros = " a ".join(f"{n:g}".replace(".", ",") for n in dict.fromkeys(medida))
+    return NOME_DA_MEDIDA.get(grupo, "outra medida: {}").format(numeros)
+
+
 def _contradiz(item: Mapping[str, Any], compra: Mapping[str, Any], outro_tamanho: bool) -> str:
     """A medida que os dois textos dizem e não combina, o aluguel no lugar da compra e a compra no lugar do aluguel. O modelo pequeno às vezes lê "6 kg" num item de 8 kg e não reclama."""
-    minhas, dela = busca.medidas(item["texto"]), busca.medidas(compra["descricao"])
+    minhas, dela = busca.faixas(item["texto"]), busca.faixas(compra["descricao"])
     for grupo in minhas:
-        if grupo in dela and grupo not in NAO_DECIDEM and not (outro_tamanho and grupo in EMBALAM) and all(abs(a - b) > FOLGA_DA_MEDIDA * max(a, b) for a in minhas[grupo] for b in dela[grupo]):
-            return NOME_DA_MEDIDA.get(grupo, "outra medida: {}").format(" e ".join(f"{n:g}".replace(".", ",") for n in sorted(dela[grupo])[:2]))
+        if grupo in dela and grupo not in NAO_DECIDEM and not (outro_tamanho and grupo in EMBALAM) and not busca.combinam(minhas[grupo], dela[grupo], FOLGA_DA_MEDIDA):
+            return " e ".join(_dita(grupo, m) for m in sorted(dela[grupo])[:2])
     aluga, pede_aluguel = (bool(_ALUGA.search(busca.sem_acento(f"{texto} {unidade or ''}"))) for texto, unidade in ((compra["descricao"], compra["unidade"]), (item["texto"], item["unidade"])))
     return "" if aluga == pede_aluguel else "é aluguel, e não compra" if aluga else "é compra, e não aluguel"
+
+
+def _contraria_a_toa(contraria: str, item: Mapping[str, Any]) -> bool:
+    """O motivo que os textos desmentem. São dois: a medida que cabe na do pedido, ou que ele não diz ("260 litros", num pedido de 250 a 300), e a falta do que ele não pede ("sem dispositivo de segurança")."""
+    dito, pedido = busca.sem_acento(contraria), busca.sem_acento(item["texto"])
+    if falta := _SEM_ISTO.match(dito):
+        palavras = re.findall(r"[a-z]{4,}", falta[1])
+        return bool(palavras) and not any(re.search(rf"\b{p[:5]}", pedido) for p in palavras)
+    medidas, minhas = busca.faixas(contraria), busca.faixas(item["texto"])
+    if not medidas or re.search(r"[a-z]", _SO_A_MEDIDA.sub(" ", busca.sem_as_medidas(dito))):
+        return False
+    return all(g not in minhas or busca.combinam(minhas[g], m, FOLGA_DA_MEDIDA) for g, m in medidas.items())
 
 
 def _nao_diz(item: Mapping[str, Any], compra: Mapping[str, Any]) -> str:
@@ -301,6 +337,8 @@ def ler_resposta(resposta: str, item: Mapping[str, Any], compras: Sequence[Mappi
             continue
         contraria, falta, a_mais, unidade = ("" if _NADA.match(p) else p for p in ditas[k])
         ditos = _ditos(unidade, item, compra)
+        if contraria and _contraria_a_toa(contraria, item):
+            contraria, a_mais = "", a_mais or contraria
         contraria = contraria or _contradiz(item, compra, ditos is not None)
         veredito, cabem, por, porque = OUTRO, None, None, _motivo(contraria, 160, "o que a compra diz não combina com o item")
         if not contraria:
@@ -311,10 +349,25 @@ def ler_resposta(resposta: str, item: Mapping[str, Any], compras: Sequence[Mappi
     return saida
 
 
+def _sem_o_modelo(item: Mapping[str, Any], compra: Mapping[str, Any]) -> dict[str, Any] | None:
+    """A resposta que não depende do modelo: a conta das medidas já diz que a compra é de outra coisa, diga ele o que disser. None quando ele precisa ler."""
+    if fala_com_quem_le(compra["descricao"], compra["unidade"]):
+        porque = TEXTO_QUE_NAO_DESCREVE
+    else:
+        porque = _contradiz(item, compra, True)
+    return {"id": compra["id"], "veredito": OUTRO, "cabem": None, "por": None, "porque": porque, "falta": "", "a_mais": ""} if porque else None
+
+
 def conferir(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None) -> dict[str, Any]:
     """{"respostas": [{id, veredito, cabem, porque}], "custo_usd"}. A resposta que o modelo não deu leva `sem_resposta`, e não se guarda. O bloco que falha, e a compra que o modelo pulou, são perguntados mais uma vez. Se o bloco cair de novo,
-    `falhou` vem com as respostas dos outros, que já foram pagas. ErroDoJuiz é só quando nenhum respondeu."""
-    blocos = [compras[k:k + BLOCO] for k in range(0, len(compras), BLOCO)]
+    `falhou` vem com as respostas dos outros, que já foram pagas. ErroDoJuiz é só quando nenhum respondeu. As compras de texto e unidade iguais são uma pergunta só, e têm a mesma resposta."""
+    prontas = {c["id"]: r for c in compras if (r := _sem_o_modelo(item, c))}
+    iguais: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+    for c in compras:
+        if c["id"] not in prontas:
+            iguais.setdefault((para_o_modelo(c["descricao"]), para_o_modelo(c["unidade"] or "")), []).append(c)
+    unicas = [dela[0] for dela in iguais.values()]
+    blocos = [unicas[k:k + BLOCO] for k in range(0, len(unicas), BLOCO)]
 
     def um(bloco: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]] | None, float]:
         faltam, ditas, gasto = list(bloco), {}, 0.0
@@ -333,45 +386,54 @@ def conferir(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], chav
         return [ditas.get(c["id"]) or {"id": c["id"], "veredito": OUTRO, "cabem": None, "por": None, "porque": "a conferência não respondeu sobre esta compra", "falta": "", "a_mais": "",
                                        "sem_resposta": True} for c in bloco], gasto
     if not blocos:
-        return {"respostas": [], "custo_usd": 0.0}
+        return {"respostas": list(prontas.values()), "custo_usd": 0.0}
     with ThreadPoolExecutor(len(blocos)) as grupo:
         partes = list(grupo.map(um, blocos))
     if all(lista is None for lista, _ in partes):
         raise juiz.ErroDoJuiz("o modelo nao respondeu sobre nenhuma compra")
-    return {**({"falhou": True} if any(lista is None for lista, _ in partes) else {}), "respostas": [r for lista, _ in partes for r in lista or ()], "custo_usd": sum(c for _, c in partes)}
+    lidas = {r["id"]: r for lista, _ in partes for r in lista or ()}
+    prontas |= {c["id"]: {**lidas[dela[0]["id"]], "id": c["id"]} for dela in iguais.values() if dela[0]["id"] in lidas for c in dela}
+    return {**({"falhou": True} if any(lista is None for lista, _ in partes) else {}), "respostas": [prontas[c["id"]] for c in compras if c["id"] in prontas], "custo_usd": sum(c for _, c in partes)}
 
 
 def reconferir(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], primeira: Mapping[str, Any], chave: str, chamada: Callable[[str, dict], dict] | None = None,
                tempo: float | None = None, ja: Mapping[Any, Mapping[str, Any]] | None = None) -> dict[str, Any]:
-    """A segunda leitura, com o modelo pensando, e uma chamada por vez: primeiro as compras aceitas, as que dizem a medida na frente, porque só elas dão o valor. Quando não sobram três, também as
-    recusadas mais parecidas. A aceita que não coube no bloco vira reserva e não entra na conta. `ja` são as leituras que o modelo já deu, e que não se pagam de novo, e `tempo` é o teto das
-    duas chamadas juntas, em segundos. Mesmo formato de `conferir`, com o custo das duas leituras. `pensadas` diz de quais compras a resposta é da segunda, e `falhou` que ela não acabou."""
+    """A segunda leitura, com o modelo pensando, em perguntas de BLOCO_PENSANDO compras que vão ao mesmo tempo: primeiro as aceitas, as que dizem a medida na frente, porque só elas dão o valor. Quando não
+    sobram três, também as recusadas mais parecidas. A aceita que passa de PENSA_EM vira reserva e não entra na conta. `ja` são as leituras que o modelo já deu, e que não se pagam de novo, e `tempo` é o
+    teto da segunda leitura inteira, em segundos. Mesmo formato de `conferir`, com o custo das duas leituras. `pensadas` diz de quais compras a resposta é da segunda.
+    A pergunta que caiu, foi cortada ou não coube no tempo não se repete: a compra dela fica com a resposta da primeira leitura, que também é do modelo."""
     respostas, gasto, ja, comeco = {r["id"]: r for r in primeira["respostas"]}, primeira["custo_usd"], ja or {}, time.monotonic()
     pensadas: set[Any] = set()
-    falhou = False
 
-    def ler(bloco: Sequence[Mapping[str, Any]]) -> None:
-        nonlocal gasto, falhou
-        ditas = {c["id"]: {**ja[c["id"]], "id": c["id"]} for c in bloco if c["id"] in ja}
-        if faltam := [c for c in bloco if c["id"] not in ditas]:
-            sobra = None if tempo is None else tempo - (time.monotonic() - comeco)
-            try:
-                if sobra is not None and sobra < LEITURA_PRECISA_DE_S:
-                    raise juiz.ErroDoJuiz("nao cabe outra leitura no tempo desta chamada")
-                resposta, custo = _perguntar(SISTEMA_DAS_COMPRAS, _pergunta_das_compras(item, faltam), chave, chamada, True, sobra)
-                gasto += custo
-                ditas |= {r["id"]: r for r in ler_resposta(resposta, item, faltam) if r}
-            except juiz.ErroDoJuiz:
-                falhou = True
+    def uma(bloco: Sequence[Mapping[str, Any]]) -> tuple[dict[Any, dict[str, Any]], float]:
+        sobra = None if tempo is None else tempo - (time.monotonic() - comeco)
+        if sobra is not None and sobra < LEITURA_PRECISA_DE_S:
+            return {}, 0.0
+        try:
+            resposta, custo = _perguntar(SISTEMA_DAS_COMPRAS, _pergunta_das_compras(item, bloco), chave, chamada, True, sobra)
+        except juiz.ErroDoJuiz:
+            return {}, 0.0
+        return {r["id"]: r for r in ler_resposta(resposta, item, bloco) if r}, custo
+
+    def ler(quais: Sequence[Mapping[str, Any]]) -> None:
+        nonlocal gasto
+        ditas = {c["id"]: {**ja[c["id"]], "id": c["id"]} for c in quais if c["id"] in ja}
+        faltam = [c for c in quais if c["id"] not in ditas]
+        blocos = [faltam[k:k + BLOCO_PENSANDO] for k in range(0, len(faltam), BLOCO_PENSANDO)]
+        if blocos:
+            with ThreadPoolExecutor(len(blocos)) as grupo:
+                for lidas, custo in grupo.map(uma, blocos):
+                    ditas |= lidas
+                    gasto += custo
         pensadas.update(ditas)
         respostas.update(ditas)
     aceitas = sorted((c for c in compras if respostas[c["id"]]["veredito"] != OUTRO), key=lambda c: bool(respostas[c["id"]]["falta"]))
     if aceitas:
-        ler(aceitas[:BLOCO])
-        respostas |= {c["id"]: {**respostas[c["id"]], "veredito": RESERVA} for c in aceitas[BLOCO:]}
-    if not falhou and sum(r["veredito"] in (MESMO, OUTRA_UNIDADE) and not r["por"] for r in respostas.values()) < busca.MINIMO:
-        ler([c for c in compras if respostas[c["id"]]["veredito"] == OUTRO and c["id"] not in {a["id"] for a in aceitas}][:BLOCO])
-    return {**({"falhou": True} if falhou else {}), "pensadas": pensadas, "respostas": [respostas[c["id"]] for c in compras], "custo_usd": gasto}
+        ler(aceitas[:PENSA_EM])
+        respostas |= {c["id"]: {**respostas[c["id"]], "veredito": RESERVA} for c in aceitas[PENSA_EM:]}
+    if sum(r["veredito"] in (MESMO, OUTRA_UNIDADE) and not r["por"] for r in respostas.values()) < busca.MINIMO:
+        ler([c for c in compras if respostas[c["id"]]["veredito"] == OUTRO and c["id"] not in {a["id"] for a in aceitas} and not _sem_o_modelo(item, c)][:PENSA_NAS_RECUSADAS])
+    return {"pensadas": pensadas, "respostas": [respostas[c["id"]] for c in compras], "custo_usd": gasto}
 
 
 def chave_dos_tipos(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]]) -> str:

@@ -164,10 +164,13 @@ def _procura(con: Any, pedidas: Sequence[str], de: dt.date, ate: dt.date, ja: Se
     return achadas[:POR_PROCURA]
 
 
-_MEDIDA = re.compile(r"(\d+(?:[.,]\d+)?)\s*(litros?|lts?|l|ml|kgs?|quilos?|gramas?|grs?|g|mg|cm|mm|metros?|mts?|m|polegadas?|pol|folhas?|fls?|btus?|watts?|w|lugares|passageiros|gb|tb|"
-                     r"paginas?|gavetas?|portas?|bocas?|furos?|vias?|velocidades?|canais|hp|cv|kva|volts?|v)\b")
+_SIGLA_DA_MEDIDA = (r"(?:litros?|lts?|l|ml|kgs?|quilos?|gramas?|grs?|g|mg|cm|mm|metros?|mts?|m|polegadas?|pol|folhas?|fls?|btus?|watts?|w|lugares|passageiros|gb|tb|"
+                    r"paginas?|gavetas?|portas?|bocas?|furos?|vias?|velocidades?|canais|hp|cv|kva|volts?|v)")
+_MEDIDA = re.compile(rf"(\d+(?:[.,]\d+)?)\s*({_SIGLA_DA_MEDIDA})\b")
 _POR_CENTO = re.compile(r"(\d{1,3}(?:[.,]\d+)?)\s*(?:%|por cento\b)")      # "proteína mínima de 21%", "álcool 70%"
 _MILHAR = re.compile(r"(?<![\d.,])[1-9]\d{0,2}(?:(?:\.\d{3})+| 000)(?!\d)")      # "12.000 BTUs", e o "12 000 BTUS" do Tribunal, que tira a pontuação: os dois são 12000
+# "250 A 300 LITROS", "200 G A 400 G" e "ENTRE 75 E 85 L". Com o traço, "300-500 ML" é faixa e "12-500 ML" é o número do modelo
+_FAIXA = re.compile(rf"(?:(?P<entre>\bentre\s+)|(?<![\d.,x/]))(?P<de>\d+(?:[.,]\d+)?)\s*(?:(?P<dela>{_SIGLA_DA_MEDIDA})\b)?\s*(?P<liga>\ba\b|\bate\b|\be\b|[-–])\s*(?P<ate>\d+(?:[.,]\d+)?)\s*(?P<sigla>{_SIGLA_DA_MEDIDA})\b")
 _CALIBRE = re.compile(r"\bn(?:[ºo°]|umero|r)?\.?\s*[ºo°]?\s*(\d{1,2}(?:[.,]\d)?)\b(?!\s*(?:mm|cm|ml|mg|kg|g|l|m|x))")     # "SONDA N 14", "BOTA Nº 39"
 _DO_EDITAL = re.compile(r"\b(?:lotes?|item|itens|grupo|cota|preg[ãa]o|processo|edital|contrato|ata|anexo|lei|decreto|portaria|resolu[çc][ãa]o|norma|nbr|rdc|catmat|catser|c[óo]d(?:igo)?)\b\W{0,3}(?:n(?:[ºo°]|r|umero)?\W{0,2})?\d+(?:[./]\d+)*\b", re.IGNORECASE)
 _PAPEL = re.compile(r"\b(?:papel |formato |tamanho |tam\.? )?a([2-6])\b")
@@ -190,22 +193,53 @@ def sem_numero_do_edital(texto: str) -> str:
     return _DO_EDITAL.sub(" ", texto)
 
 
+def _no_grupo(numero: str, sigla: str) -> tuple[str, float]:
+    grupo, vezes = _GRUPO.get(sigla) or _GRUPO.get(sigla.rstrip("s")) or (sigla.rstrip("s"), 1)
+    return grupo, round(float(numero.replace(",", ".")) * vezes, 3)
+
+
+@functools.lru_cache(maxsize=4096)
+def faixas(texto: str) -> Mapping[str, frozenset[tuple[float, float]]]:
+    """As medidas escritas no texto, por grupo e na mesma unidade, do menor ao maior valor que cada uma aceita: "2 L" vira volume (2000, 2000), "250 A 300 LITROS" vira (250000, 300000), e "A3" vira papel (3, 3)."""
+    achadas: dict[str, set[tuple[float, float]]] = {}
+    limpo = _MILHAR.sub(lambda m: re.sub(r"[. ]", "", m[0]), sem_acento(sem_numero_do_edital(texto)))
+
+    def da_faixa(m: re.Match[str]) -> str:
+        (grupo, de), (outro, ate) = _no_grupo(m["de"], m["dela"] or m["sigla"]), _no_grupo(m["ate"], m["sigla"])
+        if grupo != outro or not 0 < de < ate or (m["liga"] == "e" and not m["entre"]) or (m["liga"] in "-–" and ate > 3 * de):
+            return m[0]
+        achadas.setdefault(grupo, set()).add((de, ate))
+        return " | "
+    for numero, sigla in _MEDIDA.findall(_FAIXA.sub(da_faixa, limpo)):
+        grupo, quanto = _no_grupo(numero, sigla)
+        if quanto:       # "000 ML" não é medida, e a conta por ela dividiria por zero. O "nº 0" do pincel é, e fica logo abaixo
+            achadas.setdefault(grupo, set()).add((quanto, quanto))
+    for grupo, numeros in (("calibre", _CALIBRE), ("por cento", _POR_CENTO), ("papel", _PAPEL)):
+        if ditos := numeros.findall(limpo):
+            achadas[grupo] = {(float(n.replace(",", ".")),) * 2 for n in ditos}
+    return {g: frozenset(v) for g, v in achadas.items()}
+
+
 @functools.lru_cache(maxsize=4096)
 def medidas(texto: str) -> Mapping[str, frozenset[float]]:
-    """As medidas escritas no texto, por grupo e na mesma unidade: "2 L" vira volume 2000, e "A3" vira papel 3."""
-    achadas: dict[str, set[float]] = {}
-    limpo = _MILHAR.sub(lambda m: re.sub(r"[. ]", "", m[0]), sem_acento(sem_numero_do_edital(texto)))
-    for numero, sigla in _MEDIDA.findall(limpo):
-        grupo, vezes = _GRUPO.get(sigla) or _GRUPO.get(sigla.rstrip("s")) or (sigla.rstrip("s"), 1)
-        if quanto := round(float(numero.replace(",", ".")) * vezes, 3):       # "000 ML" não é medida, e a conta por ela dividiria por zero. O "nº 0" do pincel é, e fica logo abaixo
-            achadas.setdefault(grupo, set()).add(quanto)
-    if calibre := _CALIBRE.findall(limpo):
-        achadas["calibre"] = {float(n.replace(",", ".")) for n in calibre}
-    if por_cento := _POR_CENTO.findall(limpo):
-        achadas["por cento"] = {float(n.replace(",", ".")) for n in por_cento}
-    if papel := _PAPEL.findall(limpo):
-        achadas["papel"] = {float(n) for n in papel}
-    return {g: frozenset(v) for g, v in achadas.items()}
+    """As medidas escritas no texto, por grupo e na mesma unidade: "2 L" vira volume 2000, e "A3" vira papel 3. A faixa entra com as duas pontas."""
+    return {g: frozenset(ponta for par in v for ponta in par) for g, v in faixas(texto).items()}
+
+
+def sem_as_medidas(texto: str) -> str:
+    """O texto sem os números com medida, para saber se ele diz mais alguma coisa. Ele vem sem acento e em minúsculas."""
+    return _MEDIDA.sub(" ", _FAIXA.sub(" ", texto))
+
+
+def no_comeco(texto: str) -> str:
+    """A medida com que o texto começa, com a faixa inteira ("200 g a 400 g"), ou "". O texto vem sem acento e em minúsculas."""
+    achada = _FAIXA.match(texto) or _MEDIDA.match(texto)
+    return achada[0] if achada else ""
+
+
+def combinam(umas: frozenset[tuple[float, float]], outras: frozenset[tuple[float, float]], folga: float = 0) -> bool:
+    """Alguma medida de um texto cabe em alguma do outro: 260 litros cabem em "250 a 300 litros". `folga` é quanto a maior pode passar da menor, em parte dela."""
+    return any(a[1] >= b[0] * (1 - folga) and b[1] >= a[0] * (1 - folga) for a in umas for b in outras)
 
 
 @functools.lru_cache(maxsize=4096)
@@ -217,10 +251,10 @@ def _lados(texto: str) -> tuple[int, ...]:
 
 def _e_outra_coisa(pedido: str, descricao: str) -> bool:
     """O pedido diz uma medida ou um lado, e a descrição diz outro. Quem não diz nada não perde nota."""
-    minhas, meus_lados = medidas(pedido), _lados(pedido)
-    dela = medidas(descricao) if minhas else {}
+    minhas, meus_lados = faixas(pedido), _lados(pedido)
+    dela = faixas(descricao) if minhas else {}
     # comprimento, largura e altura vêm juntos e em outra ordem, e por isso o tamanho não diz sozinho que é outro produto
-    if any(minhas[g].isdisjoint(dela[g]) for g in minhas if g in dela and g != "tamanho"):
+    if any(not combinam(minhas[g], dela[g]) for g in minhas if g in dela and g != "tamanho"):
         return True
     return any(meus_lados) and any(a and b and a != b for a, b in zip(meus_lados, _lados(descricao), strict=True))
 

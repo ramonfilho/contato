@@ -532,9 +532,10 @@
     requestAnimationFrame(volta);      // o que chegou ainda monta as tabelas e os campos dele, e a janela só é pintada depois disto
     return true;
   }
-  // o item sem preço nenhum mostra o que o banco já achou, enquanto o modelo confere. Cada um é pedido uma vez, na ordem da lista, e a resposta diz quais couberam nela
+  // o item sem preço nenhum mostra o que o banco já achou, enquanto o modelo confere, na ordem da lista, e a resposta diz quais couberam nela. O que o banco não achou sozinho é pedido de novo depois de
+  // 3 segundos: a primeira leitura do modelo já pode ter dado um preço
   function semNada() {
-    return todos('.item-preco[data-procurando]').filter(function (i) { return $('.por-chegar', i); }).map(function (i) { return i.id.slice(5); }).filter(function (n) { return !mostrados[n]; });
+    return todos('.item-preco[data-procurando]').filter(function (i) { return $('.por-chegar', i); }).map(function (i) { return i.id.slice(5); }).filter(function (n) { return !(Date.now() - mostrados[n] < 3000); });
   }
   function trazOsPrecos(fim) {
     var esperam = todos('.item-preco[data-procurando], .item-preco[data-provisorio]').map(function (i) { return i.id.slice(5); }).join('-'), vez = ++pedida;
@@ -547,7 +548,7 @@
       return r.json();
     }).then(function (d) {
       if (!d || vez !== pedida) return;
-      (d.mostrados || []).forEach(function (n) { mostrados[n] = true; });
+      (d.mostrados || []).forEach(function (n) { mostrados[n] = Date.now(); });
       var usa = semSairDoLugar(function () {
         (d.provisorios || []).forEach(function (html) { poeOPreco(html, true); });
         d.itens.forEach(function (html) { poeOPreco(html); });

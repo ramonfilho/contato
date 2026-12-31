@@ -7,6 +7,9 @@ O que acontece, nesta ordem:
 2- Só uma é medida de verdade: a conta sai quando o texto do outro lado diz, uma vez só, quanto vem nele ("galão de 5 litros"). O item que não diz a medida dele ("22.500 serviços") não ganha
    conta: a compra volta com `por`, que é a medida dela, e quem escolhe a medida é a pessoa.
 3- Nenhuma é: a caixa, o pacote e o kit só valem uma unidade quando os dois textos dizem a mesma embalagem. Senão, a conta só sai com os dois tamanhos escritos e na mesma medida.
+   O pacote que guarda uma coisa só e diz o peso ("AÇÚCAR 5KG") é uma unidade. Quando o pedido não diz o tamanho dele, quem pergunta é bom_senso_dos_precos.pelo_tamanho.
+O tamanho pode estar na descrição ou no campo da unidade ("Embalagem 400,00 G", "Fardo 64 RO"). O motivo só diz que o texto da compra não traz o tamanho quando ele não traz mesmo. Quando quem não
+diz é o pedido, ou quando o texto diz mais de um tamanho, é isso que sai escrito.
 Saída: {"cabem", "por", "nao", "porque"}. `cabem` é quantas unidades do item vêm em uma da compra, e `nao` diz que não há conta segura.
 Quem usa: contato/juiz_dos_precos.py. Como se prova: tests/test_trava_das_unidades.py.
 """
@@ -33,6 +36,15 @@ _DO_NOME = {s: nome for nome, siglas in _MAIS_NOMES.items() for s in siglas.spli
 JUNTA_VARIAS = frozenset(("caixa", "pacote", "conjunto", "fardo", "cartela", "par", "bloco", "resma", "saco"))      # a embalagem que costuma trazer mais de uma
 SEM_MEDIDA = frozenset((None, "unidade", "outro", "outros", "outra", "outras", "na", "diversos", "verba", "global"))
 MESES_DO_CONTRATO = frozenset((12, 24, 36, 48, 60))         # doze unidades de um serviço contínuo são os doze meses dele
+# a embalagem que guarda uma coisa só, vendida a peso ou a volume. Abaixo de 100 g ou 100 ml ela guarda várias: o sachê de 5 g vem em pacote de 400
+DE_UMA_COISA_SO, PESO_DE_PACOTE, FOLGA_DO_PACOTE = frozenset(("pacote", "saco", "emb", "embalagem", "pt")), 100, 0.15
+_GUARDA = (r"(?:pct|pcte|pacotes?|pac|embalage(?:m|ns)|embalad[oa]s?|emb|latas?|sacos?|sacolas?|fardos?|caixas?|cx|galao|galoes|frascos?|baldes?|potes?|garrafas?|bombonas?|unidades?|"
+           r"peso liquido|contendo|acondicionad[oa]s?)")
+_NA_EMBALAGEM = re.compile(rf"\b{_GUARDA}\b[^\d.;|]{{0,30}}(?=\d)")
+_AVULSAS = r"(?:un|und|unid|unids|unidades?|pecas?|pcs|ro|rl|rolos?|comprimidos?|capsulas?|tiras)"
+_VARIAS = re.compile(rf"\b(?:pct|pcte|pacotes?|embalage(?:m|ns)|emb|fardos?|fd|caixas?|cx|cartelas?|blocos?|kits?)\b\W{{0,3}}(?:(?:com|contendo|de|c)\b\W{{0,3}})?(\d+)(?:[.,]0+)?\s*(?:{_AVULSAS}\b|(?=$|[|)]))"
+                     rf"|\b(?:com|contendo|c/?)\s*(\d+)\s*{_AVULSAS}\b")
+POR_EXTENSO = {"volume": (("litro", 1000), ("mililitro", 1)), "peso": (("quilo", 1000), ("grama", 1)), "tamanho": (("metro", 1000), ("centímetro", 10), ("milímetro", 1)), "folha": (("folha", 1),)}
 _CONTAGEM = re.compile(r"\b(?:c/?|com|contendo|de)\s*(\d+)\b(?!\s*(?:mg|ml|cm|mm|kg|g|l|m|w|v|x)\b)|\b(\d+)\s*(?:un|und|unid|unidades|pecas|pcs|comprimidos|tiras|cores|pares)\b")
 
 
@@ -57,9 +69,36 @@ def quanto(quantas: float, unidade: str | None) -> str:
     return _por_extenso(quantas, nome(unidade))
 
 
-def _so_uma(texto: str, grupo: str) -> float | None:
-    achadas = busca.medidas(texto).get(grupo, ())
-    return next(iter(achadas)) if len(achadas) == 1 else None
+def escrito(registro: Mapping[str, Any]) -> str:
+    """Tudo o que o item ou a compra diz, com o campo da unidade, que também traz tamanho. A barra não deixa o número do fim da descrição colar na unidade."""
+    return f"{registro.get('descricao') or registro.get('texto') or ''} | {registro.get('unidade') or ''}"
+
+
+def tamanhos(registro: Mapping[str, Any], grupo: str) -> list[tuple[float, float]]:
+    """Os tamanhos escritos de uma unidade, cada um com o menor e o maior valor. O campo da unidade vale antes da descrição. Nela, com mais de um número, vale o que vem junto do nome da embalagem:
+    em "5,5 G DE GORDURA EM 100 G DO PRODUTO, EMBALAGEM CONTENDO 400 G", é 400 g."""
+    achados = busca.faixas(registro.get("unidade") or "").get(grupo) or busca.faixas(escrito(registro)).get(grupo, frozenset())
+    if len(achados) > 1:
+        limpo = busca.sem_acento(busca.sem_numero_do_edital(escrito(registro)))
+        achados = frozenset(t for m in _NA_EMBALAGEM.finditer(limpo) for t in busca.faixas(busca.no_comeco(limpo[m.end():])).get(grupo, ())) or achados
+    return sorted(achados)
+
+
+def _so_uma(registro: Mapping[str, Any], grupo: str) -> float | None:
+    ditos = tamanhos(registro, grupo)
+    return ditos[0][0] if len(ditos) == 1 and ditos[0][0] == ditos[0][1] else None
+
+
+def quantas_vem(registro: Mapping[str, Any]) -> set[int]:
+    """Quantas unidades vêm na embalagem: {64} em "FARDO CONTENDO 64 UNIDADES" e em "Fardo 64 RO". O campo da unidade vale antes da descrição."""
+    ditas = ({int(a or b) for a, b in _VARIAS.findall(busca.sem_acento(busca.sem_numero_do_edital(t or "")))} - {0} for t in (registro.get("unidade"), registro.get("descricao") or registro.get("texto")))
+    return next(ditas) or next(ditas)
+
+
+def do_pacote(registro: Mapping[str, Any]) -> tuple[str, float] | None:
+    """O peso ou o volume da embalagem que guarda uma coisa só: ("peso", 5000) em "AÇÚCAR 5KG". None quando o texto não diz, diz mais de um ou diz que vêm várias dentro."""
+    ditos = [(g, t) for g in ("peso", "volume") if (t := _so_uma(registro, g)) and t >= PESO_DE_PACOTE]
+    return ditos[0] if len(ditos) == 1 and quantas_vem(registro) <= {1} else None
 
 
 def _contagens(texto: str) -> set[int]:
@@ -85,6 +124,18 @@ def _por_extenso(quantas: float, unidade: str | None) -> str:
     return f"{numero(quantas)} {um if quantas == 1 else 'meses' if um == 'mês' else ' '.join(p + 's' for p in um.split())}"
 
 
+def da_medida(de: float, grupo: str, ate: float | None = None) -> str:
+    """ "250 litros", "400 gramas" e, com as duas pontas, "250 a 300 litros"."""
+    nomes = POR_EXTENSO.get(grupo, ((grupo, 1),))
+    unidade, vezes = next(((n, v) for n, v in nomes if de >= v), nomes[-1])
+    return _por_extenso(de / vezes, unidade) if ate in (None, de) else f"{numero(de / vezes)} a {_por_extenso(ate / vezes, unidade)}"
+
+
+def embalagem(unidade: str | None) -> str:
+    """O nome curto da unidade na frase: "embalagem 400,00 g" é embalagem."""
+    return re.split(r"\s*[\d([]", nome(unidade) or "unidade")[0].strip(" -") or "unidade"
+
+
 def _das_medidas(item: Mapping[str, Any], compra: Mapping[str, Any], do_item: str | None, da_compra: str | None) -> dict[str, Any]:
     """Ao menos uma das duas unidades é medida de verdade."""
     a, b = _FIXAS.get(do_item or ""), _FIXAS.get(da_compra or "")
@@ -93,15 +144,23 @@ def _das_medidas(item: Mapping[str, Any], compra: Mapping[str, Any], do_item: st
             return _sem_conta(f"a compra é por {da_compra}, e o pedido é por {do_item}")
         return _conta(b[1] / a[1], f"{_por_extenso(1, da_compra)} tem {_por_extenso(b[1] / a[1], do_item)}")
     grupo, tamanho = a or b or ("", 1)
+    embalado, ditos = compra if a else item, []
     if grupo == "meses":
-        if (compra if a else item).get("quantidade") in MESES_DO_CONTRATO:
+        if embalado.get("quantidade") in MESES_DO_CONTRATO:
             return _conta(1 / tamanho if a else tamanho, f"uma unidade do contrato é um mês, e {'o pedido' if a else 'a compra'} é por {do_item if a else da_compra}")
-    elif (dito := _so_uma(compra["descricao"] if a else item["texto"], grupo)) is not None:
-        quantas = _por_extenso(dito / tamanho, do_item if a else da_compra)
-        return _conta(dito / tamanho, f"uma unidade da compra tem {quantas}") if a else _conta(tamanho / dito, f"uma unidade do item tem {quantas}")
+    elif ditos := tamanhos(embalado, grupo):
+        if (varias := quantas_vem(embalado) - {1}) and nome(embalado["unidade"]) in ("caixa", "fardo", "conjunto"):
+            return _sem_conta(f"{'a compra' if a else 'o pedido'} é por {embalagem(embalado['unidade'])} com {numero(max(varias))}, e o texto não diz se o preço é o dela inteira")
+        if (dito := _so_uma(embalado, grupo)) is not None:
+            quantas = _por_extenso(dito / tamanho, do_item if a else da_compra)
+            return _conta(dito / tamanho, f"uma unidade da compra tem {quantas}") if a else _conta(tamanho / dito, f"uma unidade do item tem {quantas}")
     if b and do_item in SEM_MEDIDA:
         return _sem_conta("", por=da_compra)
-    return _sem_conta(f"a compra é por {da_compra or 'unidade'}, o pedido é por {do_item or 'unidade'}, e o texto não diz a conta entre os dois")
+    if ditos:
+        falta = f"o texto {'da compra' if a else 'do pedido'} diz mais de um tamanho: {' e '.join(da_medida(de, grupo, ate) for de, ate in ditos[:3])}"
+    else:
+        falta = "o texto não diz a conta entre os dois" if a else f"o pedido não diz quanto vem em cada {embalagem(item['unidade'])}"
+    return _sem_conta(f"a compra é por {embalagem(compra['unidade'])}, o pedido é por {embalagem(item['unidade'])}, e {falta}")
 
 
 def _dos_ditos(ditos: tuple[float, str, float, str]) -> dict[str, Any]:
@@ -109,29 +168,59 @@ def _dos_ditos(ditos: tuple[float, str, float, str]) -> dict[str, Any]:
     minha, dela = (nome((m.split() or [""])[0]) for m in (ditos[1], ditos[3]))
     x, y = _FIXAS.get(minha or ""), _FIXAS.get(dela or "")
     if bool(x) != bool(y) or (x and y and x[0] != y[0]):
-        return _sem_conta(OUTRA_EMBALAGEM)
+        return _sem_conta(f"a compra é por {dela or 'unidade'}, e o pedido é por {minha or 'unidade'}")
     cabem = ditos[2] * (y[1] if y else 1) / (ditos[0] * (x[1] if x else 1))
     return _conta(cabem, f"uma unidade do item tem {numero(ditos[0])} {ditos[1]}, e uma da compra tem {numero(ditos[2])} {ditos[3]}".strip())
 
 
-def encaixar(item: Mapping[str, Any], compra: Mapping[str, Any], ditos: tuple[float, str, float, str] | None = None, outra: bool = False) -> dict[str, Any]:
-    """`ditos` é quanto vem em uma unidade do item, em que medida, quanto vem em uma da compra, e em que medida. `outra` é quando o modelo só disse que a embalagem é outra."""
+def _uma_coisa_so(item: Mapping[str, Any], compra: Mapping[str, Any]) -> bool:
+    """Uma das duas é um pacote, e o texto da compra diz o peso dele. O pacote de açúcar do pedido e a "unidade" de açúcar de 5 kg são a mesma embalagem, e o peso que o pedido diz precisa ser o dela."""
+    unidades = {embalagem(r["unidade"]) for r in (item, compra)}
+    if not unidades & DE_UMA_COISA_SO or not unidades <= DE_UMA_COISA_SO | SEM_MEDIDA or not (dela := do_pacote(compra)) or quantas_vem(item) - {1}:
+        return False
+    pedidos = tamanhos(item, dela[0])
+    return not pedidos or busca.combinam(frozenset(pedidos), frozenset(((dela[1], dela[1]),)), FOLGA_DO_PACOTE)
+
+
+def _outra_embalagem(item: Mapping[str, Any], compra: Mapping[str, Any]) -> str:
+    """Por que não há conta entre as duas embalagens. O texto que diz o tamanho não ganha o motivo de que não diz."""
+    da_compra, do_item, vem, peso = embalagem(compra["unidade"]), embalagem(item["unidade"]), sorted(quantas_vem(compra)), do_pacote(compra)
+    embalada = da_compra in JUNTA_VARIAS | DE_UMA_COISA_SO
+    if not (vem or (embalada and peso)):
+        return OUTRA_EMBALAGEM if embalada or da_compra == do_item else f"a compra é por {da_compra}, o pedido é por {do_item}, e o texto não diz se é a mesma embalagem"
+    dito = f"com {' e com '.join(numero(n) for n in vem[:3])}" if vem else f"de {da_medida(peso[1], peso[0])}" if peso else ""
+    return f"a compra é por {da_compra} {dito}, e o pedido é por {do_item}" + ("" if quantas_vem(item) else ", sem dizer quanto quer em cada uma" if do_item in SEM_MEDIDA else f", sem dizer quanto vem em cada {do_item}")
+
+
+def encaixar(item: Mapping[str, Any], compra: Mapping[str, Any], ditos: tuple[float, str, float, str] | None = None, outra: bool = False, pelos_textos: bool = False) -> dict[str, Any]:
+    """`ditos` é quanto vem em uma unidade do item, em que medida, quanto vem em uma da compra, e em que medida. `outra` é quando o modelo só disse que a embalagem é outra. Com `pelos_textos`, a caixa que
+    diz quantas traz é dividida por elas, e quem confere depois se a unidade do pedido é a caixa é bom_senso_dos_precos."""
     do_item, da_compra = nome(item["unidade"]), nome(compra["unidade"])
     if do_item in _FIXAS or da_compra in _FIXAS:
         return _das_medidas(item, compra, do_item, da_compra)
     if do_item in CONTADAS or da_compra in CONTADAS:
         if any(u not in CONTADAS and u not in SEM_MEDIDA for u in (do_item, da_compra)):
-            return _sem_conta(OUTRA_EMBALAGEM)
+            return _sem_conta(f"a compra é por {embalagem(compra['unidade'])}, e o pedido é por {embalagem(item['unidade'])}")
         return _conta(CONTADAS.get(da_compra or "", 1) / CONTADAS.get(do_item or "", 1), f"a compra é por {da_compra or 'unidade'}, e o pedido é por {do_item or 'unidade'}")
+    minhas, dela = quantas_vem(item), quantas_vem(compra)
+    if not minhas.isdisjoint(dela) and (item.get("quantidade") or 0) < busca.MIL:       # os dois textos dizem o fardo de 64, e a unidade do pedido é ele
+        return _conta(1, "")
     if ditos:
-        return _dos_ditos(ditos)
+        conta = _dos_ditos(ditos)
+        if not conta["nao"]:
+            return conta
+        outra = True
+    if _uma_coisa_so(item, compra):
+        return _conta(1, "")
+    if pelos_textos and not minhas and len(dela) == 1 and do_item in SEM_MEDIDA and da_compra in JUNTA_VARIAS:
+        return _conta(float(next(iter(dela))), f"uma unidade da compra tem {_por_extenso(next(iter(dela)), None)}")
     varias = [u for u in (do_item, da_compra) if u in JUNTA_VARIAS]
     if varias and do_item != da_compra:
-        meu, dela = busca.sem_acento(item["texto"]), busca.sem_acento(compra["descricao"])
+        meu, seu = busca.sem_acento(item["texto"]), busca.sem_acento(compra["descricao"])
         # cada embalagem precisa estar escrita do outro lado: a resma não vale uma caixa só porque o item diz "caixa"
-        diz = all(any(re.search(rf"\b{re.escape(s)}\b", outro) for s in busca.SIGLAS.get(u, u).split()) for u, outro in ((da_compra, meu), (do_item, dela)) if u in JUNTA_VARIAS)
-        if not diz and _contagens(meu).isdisjoint(_contagens(dela)):
-            return _sem_conta(OUTRA_EMBALAGEM)
-    elif outra:
-        return _sem_conta(OUTRA_EMBALAGEM)
+        diz = all(any(re.search(rf"\b{re.escape(s)}\b", outro) for s in busca.SIGLAS.get(u, u).split()) for u, outro in ((da_compra, meu), (do_item, seu)) if u in JUNTA_VARIAS)
+        if not diz and _contagens(meu).isdisjoint(_contagens(seu)):
+            return _sem_conta(_outra_embalagem(item, compra))
+    elif outra and not (dela and not minhas and do_item == da_compra):       # o que o pedido não diz não faz da caixa com 100 outra embalagem
+        return _sem_conta(_outra_embalagem(item, compra))
     return _conta(1, "")

@@ -4,7 +4,8 @@ Entrada: o usuário, a compra, a função que chama o banco e a chave do modelo.
 O que acontece, para cada item que ainda não foi conferido e com vários ao mesmo tempo:
 1- O modelo pequeno diz se o item é um serviço feito para um contrato só. Se for, fica guardado que não há preço comparável e por quê, e a página leva ao pedido de preço a três empresas.
 2- O banco acha as compras parecidas, e o modelo diz quais são o mesmo item (contato/juiz_dos_precos.py). Só elas dão o valor, e o motivo das outras fica guardado para a página.
-3- As compras aceitas voltam ao modelo, que pensa antes de responder, e só as que passam de novo dão o valor. Quando não cabe no tempo desta chamada, o item volta na seguinte.
+3- As compras aceitas voltam ao modelo, que pensa antes de responder, e só as que passam de novo dão o valor. Quando não cabe no tempo desta chamada, o item volta na seguinte. A pergunta da segunda
+   leitura que falha não se repete: a compra dela fica com a primeira resposta, e o item termina.
 4- Os preços se espalharam: o modelo diz o que o pedido não diz e de que tipo é cada compra. A página já sai com um tipo escolhido, e a pessoa troca com um clique, se quiser.
 5- Cada resposta do modelo fica guardada assim que chega, e a chamada que cai no meio não perde as que já vieram. O preço só é gravado com a conferência inteira.
 Saída: {"prontos", "faltam", "custo_usd"}. O item que falhou ou que o prazo não alcançou fica para a chamada seguinte, e a página nunca espera por ele: sem o preparo, ela mostra o preço
@@ -29,7 +30,7 @@ LIGACOES_AO_BANCO = 4       # quantas chamadas ao banco uma compra faz ao mesmo 
 PRAZO_S = 18.0              # depois disso nenhum item novo começa. A função da tela tem 30 s
 LIMITE_S = 26.0             # a segunda leitura de um item, e a pergunta dos tipos, acabam até aqui
 TIPOS_PRECISAM_DE_S = 6.0   # a pergunta dos tipos é curta, e a função da tela tem 30 s
-PENSAR_PRECISA_DE_S = 12.0  # com menos do que isso, a segunda vez fica para a chamada seguinte
+PENSAR_PRECISA_DE_S = 9.0   # com menos do que isso, a segunda vez fica para a chamada seguinte
 
 
 NAO_DIZ_O_QUE_E = "O texto do item não diz qual é o produto ou o serviço. Com a descrição escrita no pedido, a pesquisa é refeita sozinha."
@@ -80,14 +81,15 @@ def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: i
                     for r in conferidas["respostas"]]})
 
             def separar_em_tipos(conferidas: dict[str, Any], quais: list[int], nome: str) -> tuple[bool, float]:
-                """Os preços se espalharam: o modelo diz de que tipo é cada compra, e o item só fica pronto com a resposta. Sem ela, ou sem tempo, ele volta na chamada seguinte, que só faz esta pergunta."""
+                """Os preços se espalharam: o modelo diz de que tipo é cada compra. Sem tempo, o item volta na chamada seguinte, que só faz esta pergunta. Se o modelo não responde, o item fica pronto sem os
+                tipos, com o aviso de valor incerto, e a pergunta não é paga de novo."""
                 sobra, por_id = LIMITE_S - (time.monotonic() - comeco), {c["id"]: c for c in compras}
                 if sobra < TIPOS_PRECISAM_DE_S:
                     return False, 0.0
                 try:
                     lidos = juiz_dos_precos.tipos(item, [por_id[i] for i in quais], chave, chamada, tempo=sobra)
                 except ErroDoJuiz:
-                    return False, 0.0
+                    return bool(guardar(conferidas, True, tipos={"nao_diz": "", "de_cada": []}).get("guardou")), 0.0
                 return bool(guardar(conferidas, True, tipos={"chave": nome, "nao_diz": lidos["nao_diz"], "de_cada": lidos["de_cada"]}).get("guardou")), float(lidos["custo_usd"])
             chaves, pensadas = {c["id"]: c["chaves"] for c in compras}, set()
             ditas = {c["id"]: {"id": c["id"], **c["dito"]} for c in compras if c["dito"]}
@@ -109,9 +111,6 @@ def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: i
         segunda = juiz_dos_precos.reconferir(item, compras, primeira, chave, chamada, tempo=sobra - 1, ja={c["id"]: c["pensado"] for c in compras if c["pensado"]})
         gasto += segunda["custo_usd"] - primeira["custo_usd"]
         pensadas |= segunda["pensadas"]
-        if segunda.get("falhou"):
-            guardar(segunda, caiu=True)
-            return False, gasto
         feito = guardar(segunda, final=True)
         if quais := feito.get("espalhados"):
             pronto, custo = separar_em_tipos(segunda, quais, feito["chave_dos_tipos"])
