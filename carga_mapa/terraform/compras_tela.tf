@@ -116,7 +116,7 @@ resource "aws_lambda_function" "compras_tela" {
   source_code_hash = filebase64sha256(var.pacote_tela_zip)
 
   environment {
-    variables = {
+    variables = merge(local.escrita_da_compra, {
       CONTATO_TELA_SEGREDO      = sensitive(random_password.tela_sessao.result)
       CONTATO_TELA_REPASSE      = sensitive(var.tela_segredo_do_repasse)
       CONTATO_TELA_BASE         = var.tela_caminho_base
@@ -131,7 +131,7 @@ resource "aws_lambda_function" "compras_tela" {
       CONTATO_TELA_PARAMETRO_DO_JUIZ = var.leitura_do_modelo_parametro_da_chave
       # o nome do parâmetro da chave que o redator usa, para a tela Custo de IA dizer quanto sobra do crédito
       CONTATO_TELA_PARAMETRO_DO_CREDITO = local.chave_do_redator
-    }
+    })
   }
 
   depends_on = [aws_cloudwatch_log_group.compras_tela, aws_iam_role_policy.compras_tela]
