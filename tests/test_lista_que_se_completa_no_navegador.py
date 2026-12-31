@@ -4,6 +4,7 @@ Sem o Playwright ou sem o navegador instalado, o arquivo é pulado. Com CONTATO_
 from __future__ import annotations
 
 import threading
+import time
 from urllib.parse import parse_qs
 
 import pytest
@@ -132,3 +133,26 @@ def test_sem_a_palavra_digitada_a_pagina_diz_que_procura_os_outros_nomes_e_a_lis
     lista.chegar()
     playwright.expect(pg.locator(CARTOES)).to_have_count(2)      # as duas que têm um dos nomes inteiro no título
     assert pg.get_by_text(parecidas.PROCURANDO_OUTRO_NOME).count() == 0 and pg.evaluate("() => document.documentElement.scrollWidth <= innerWidth")
+
+
+@pytest.mark.parametrize("quanto", [7, 30, "erro"])
+def test_com_a_ia_presa_a_lista_aparece_em_ate_7_segundos_sem_aviso(pagina, processo, compras, monkeypatch, quanto):  # noqa: F811
+    """Ramon, 31/12/2026: "Um aviso de tente novamente é inaceitável". Do clique até as 3 mais perto na tela, com a rede e a página juntas: 6,4 s no Mac. A folga é da máquina do GitHub, que demora para abrir a página."""
+    from contato import juiz_da_base_de_leitura as juiz
+    solta = threading.Event()
+
+    def presa(*_, **__):
+        if quanto != "erro":
+            solta.wait(quanto)
+        raise juiz.ErroDoJuiz("fora do ar")
+    for pergunta in ("julgar_candidatas", "dizer_as_iguais", "dizer_as_relacoes"):
+        monkeypatch.setattr(tela, pergunta, presa)
+    pagina.outras["relacoes"] = lambda campos: "segura"      # as etiquetas vêm depois da lista, noutro pedido, e aqui ele prenderia o navegador do teste
+    inicio = time.monotonic()
+    pagina.abrir(processo)
+    playwright.expect(pagina.pg.locator(f"{CARTOES}:visible")).to_have_count(3, timeout=9000)
+    levou = time.monotonic() - inicio
+    solta.set()
+    dito = pagina.pg.locator("#conteudo").inner_text()
+    assert levou < (5 if quanto == "erro" else parecidas.PRAZO_DA_BUSCA_S + 2) and pagina.pg.locator("#lista .recado-da-busca, #lista .br-message.danger").count() == 0
+    assert parecidas.CONTINUA_PROCURANDO not in dito and parecidas.PAROU_DE_PROCURAR not in dito and not pagina.erros
