@@ -1263,7 +1263,7 @@
           if (!novo.hasAttribute('data-completar')) { seguir(novo.hasAttribute('data-sem-fora')); return; }
           // como no pedido: as que têm outro nome da coisa entram no fim, e os outros órgãos esperam a lista inteira
           var naTela = todos('li[data-chave]', novo).map(function (li) { return li.getAttribute('data-chave'); });
-          dados.set('na_tela', naTela.join(' ')); dados.set('resto', '1');
+          dados.set('na_tela', naTela.join(' ')); dados.set('resto', '1'); dados.set('gastou', novo.getAttribute('data-completar'));
           if ($('li[data-relacao="igual"]', novo)) dados.set('tem_igual', '1');
           pedirAteVir(lugar.action, dados, function (r) { return r.text(); }).then(function (html) {
             var inteira = $('.parecidas-da-busca', new DOMParser().parseFromString(html, 'text/html'));

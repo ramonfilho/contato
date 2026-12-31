@@ -146,3 +146,17 @@ def test_o_texto_que_a_busca_nao_entende_e_dito_ja_na_primeira_parte():
 def test_o_tempo_que_o_navegador_manda(monkeypatch, passou, vale):
     monkeypatch.setattr(parecidas, "PRAZO_DA_BUSCA_S", 6.2)
     assert parecidas.quanto_passou({"passou": passou}, 1.5) == vale
+
+
+def test_a_busca_do_alto_leva_ao_segundo_pedido_o_tempo_e_o_que_ja_gastou():
+    from contato import parecidas_na_busca
+    feitos = []
+
+    class Fonte:
+        def tres_compras(self, *_, **mais):
+            feitos.append(mais)
+            return {"compras": [], "relacoes": {}, "modelo_disse": "nenhuma", "falta_completar": len(feitos) == 1, "gastou_usd": 0.0045, "perdeu_usd": 0.0035, "medida": {}}
+    assert 'data-completar="0.004500 0.003500"' in parecidas_na_busca._de_contagem(Fonte(), 1, "poste", None, em_partes=True)
+    parecidas_na_busca._de_contagem(Fonte(), 1, "poste", None, ja_passou_s=3.1, gastou="0.004500 0.003500")
+    parecidas_na_busca._de_contagem(Fonte(), 1, "poste", None, gastou="9 9")
+    assert feitos[1:] == [{"ja_passou_s": 3.1, "ja_gastou_usd": 0.0045, "ja_perdeu_usd": 0.0035}, {}]

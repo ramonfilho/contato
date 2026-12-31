@@ -755,7 +755,7 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
         if lista is None:
             perto = fila.submit(_as_mais_perto, chamar_banco, usuario_id, tipo=tipo, objeto=objeto, vetor=vetor, julgar=julgar, secretaria=secretaria, forma=forma, guarda=guarda, ate=ate, gasto=gasto)
             # a nova para sozinha no prazo, com o que o modelo já disse
-            lista = (None if nova.done() else chegou(nova, ate + 0.1)) or chegou(perto, None)
+            lista = chegou(nova, ate + 0.1) or chegou(perto, None)
         return lista if lista is not None else nova.result()
     finally:
         fila.shutdown(wait=False)
@@ -985,7 +985,7 @@ class _Pagina:
         marcada = None if de_fora and self.a_marca_e_a_sugerida else self.marcada(lista)      # a de fora só é selecionada pelo tela.js, depois de se saber se tem o documento
         selo = selar(self.segredo, {
             "u": self.usuario_id, "p": self.processo, "t": self.tipo, "x": self.texto, "o": origem, "s": lista["sugerida"], "d": so_o_documento, "m": marcada,
-            "n": len(lista["compras"]), **({"sr": [c["chave_compra"] for c in lista["compras"] if not c.get("relacao")], "g": lista.get("gastou_usd", 0.0)} if lista.get("falta_completar") else {}),
+            "n": len(lista["compras"]), **({"sr": [c["chave_compra"] for c in lista["compras"] if not c.get("relacao")], "g": lista.get("gastou_usd", 0.0), "gp": lista.get("perdeu_usd", 0.0)} if lista.get("falta_completar") else {}),
             "c": [[c["chave_compra"], c["linhas_da_mesma_compra"], *([c["objeto"][:200], c["orgao"][:80]] if de_fora else [])]
                   for c in [*lista["compras"], *lista.get("reserva", [])]]})
         # em outros órgãos o tela.js escreve as que a pessoa pôs na lista, a que a página selecionou sozinha, e se a pessoa clicou em alguma: o clique na que já está

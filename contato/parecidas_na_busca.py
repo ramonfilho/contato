@@ -29,6 +29,7 @@ PARTES = {"contagem": ("Em Contagem", parecidas.FRASES_DA_ESPERA), "fora": ("Em 
 AINDA_NAO = "As compras parecidas ainda não chegaram."
 SO_PROXIMAS = "Nenhuma é a mesma coisa nem parecida. Estas são as mais próximas."
 NENHUMA = {"contagem": "Nenhuma compra parecida em Contagem.", "fora": "Nenhuma compra parecida em outros órgãos."}
+GASTOU = re.compile(r"0\.\d{6} 0\.\d{6}")      # o que a primeira parte gastou no modelo, em dólar, que o tela.js devolve no pedido do resto: a busca inteira cabe em 1 centavo
 DA_RELACAO = {"igual": ("ok", "check", "Mesma coisa que você procura"), "parecida": ("info", "info", "Parecida com o que você procura")}
 
 
@@ -74,14 +75,16 @@ def _lista(parte: str, compras: list[dict[str, Any]], relacoes: dict[str, str], 
             + (f'<ul class="resultados">{cartoes}</ul>' if cartoes else "") + f'{no_fim}</div>')
 
 
-def _de_contagem(fonte: Any, usuario_id: int, texto: str, secretaria: str | None, em_partes: bool = False, na_tela: list[str] | None = None, tem_igual: bool = False, no_alto: str = "", ja_passou_s: float = 0.0) -> str:
+def _de_contagem(fonte: Any, usuario_id: int, texto: str, secretaria: str | None, em_partes: bool = False, na_tela: list[str] | None = None, tem_igual: bool = False, no_alto: str = "", ja_passou_s: float = 0.0,
+                 gastou: str = "") -> str:
     """Com `em_partes`, as compras com a palavra procurada voltam na hora, e o data-completar diz ao tela.js para pedir as que têm outro nome da coisa, como no pedido. Esse pedido
     traz em `na_tela` as que já estão nela. Quando nenhuma voltou ainda, a frase diz que a procura continua, e a lista do segundo pedido entra inteira no lugar."""
-    lista = fonte.tres_compras(usuario_id, DOCUMENTO, texto, secretaria, **({"em_partes": True} if em_partes else {}), **({"na_tela": na_tela} if na_tela else {}), **({"ja_passou_s": ja_passou_s} if ja_passou_s else {}))
+    lista = fonte.tres_compras(usuario_id, DOCUMENTO, texto, secretaria, **({"em_partes": True} if em_partes else {}), **({"na_tela": na_tela} if na_tela else {}), **({"ja_passou_s": ja_passou_s} if ja_passou_s else {}),
+                               **(dict(zip(("ja_gastou_usd", "ja_perdeu_usd"), map(float, gastou.split()))) if GASTOU.fullmatch(gastou) else {}))
     print(para_o_log(f"[tela-do-piloto] compras parecidas na busca: {json.dumps(lista['medida'])}"), flush=True)
     if lista.get("falta_completar"):
         frase, se_nao_vier = (parecidas.COMPLETANDO, "") if lista["compras"] else (parecidas.PROCURANDO_OUTRO_NOME, f'<p class="ainda-nao" hidden>{AINDA_NAO}</p>')
-        return _lista("contagem", lista["compras"], lista["relacoes"], False, " data-completar",
+        return _lista("contagem", lista["compras"], lista["relacoes"], False, f' data-completar="{lista.get("gastou_usd", 0.0):.6f} {lista.get("perdeu_usd", 0.0):.6f}"',
                       f'<p class="espera" role="status">{visual.icone("search")}<span>{visual._e(frase)}</span></p>{se_nao_vier}', no_alto)
     if na_tela:
         tem_igual = tem_igual or "igual" in lista["relacoes"].values()
@@ -122,7 +125,8 @@ def atender(tela: Any, campos: dict[str, str], fonte: Any, usuario_id: int, ler_
     try:
         lista = _de_fora(tela, fonte.respostas_guardadas(usuario_id), cascata["prefeitura"].get("slug", ""), limpo) if parte == "fora" else _de_contagem(
             fonte, usuario_id, limpo, sua, campos.get("pedaco") == "1" and campos.get("resto") != "1" and not na_tela, na_tela, campos.get("tem_igual") == "1",
-            parecidas.procurando_por(limpo, escrito), parecidas.quanto_passou(campos, parecidas.PRAZO_DAS_DUAS_S) if na_tela or campos.get("resto") == "1" else 0.0)
+            parecidas.procurando_por(limpo, escrito), parecidas.quanto_passou(campos, parecidas.PRAZO_DAS_DUAS_S) if na_tela or campos.get("resto") == "1" else 0.0,
+            campos.get("gastou", ""))
     except tela.FonteIndisponivel as erro:
         print(para_o_log(f"[tela-do-piloto] compras parecidas na busca: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
         lista = _lista(parte, [], {}, False) if "palavra que a busca entenda" in str(erro) else None
