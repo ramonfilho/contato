@@ -19,10 +19,14 @@ BENS, SERVICO, SERVICO_ESPECIAL, OBRA = "material", "servico", "servico_especial
 PRAZOS = {BENS: 8, SERVICO: 10, OBRA: 10, SERVICO_ESPECIAL: 25, "obra_especial": 25, "integrada": 60, "semi_integrada": 35}
 ABERTURA, FIM_DO_ACOLHIMENTO, INICIO_DO_ACOLHIMENTO = "09h30min", "09h29min", "09h00min"
 LIMITE_ATE_2026 = 80_000.0
-# O art. 48, I, da LC 123/2006 passou a usar, de 01/01/2027 em diante, o valor do art. 75, I, da Lei 14.133/2021, que um decreto federal atualiza todo fim de ano.
+# O art. 48, I, da LC 123/2006 passou a usar, de 01/01/2027 em diante, o valor do art. 75, I, da Lei 14.133/2021, que um ato federal atualiza todo fim de ano: decreto até o de 2026, e portaria do
+# Ministério da Gestão (MGI) no de 2027, porque o art. 3º do Decreto 12.807/2025 passou essa tarefa a ele.
 # Conferido no site do Planalto em 27/12/2026: art. 8º (a nova letra do art. 48, I) e art. 10, II (vale de 01/01/2027 em diante) da Lei Complementar 238/2026.
-DO_ART_75_I = {2026: (130_984.20, "Decreto nº 12.807/2025")}          # o ato de 2027 sai entre 29 e 31/12/2026: a linha dele entra aqui, com o valor e o número do ato
-CORRECAO = {2027: 0.0508}          # o IPCA-15 de 2026 (IBGE, 23/12/2026), o índice do art. 182. Vale só enquanto o ato do ano não está na linha de cima
+# Os de 2027 foram conferidos em 31/12/2026 no Diário Oficial da União do mesmo dia (edição 246, seção 1, página 290): a Portaria MGI 10.379, de 30/12/2026, traz os dois no Anexo I, e o art. 3º a faz valer em 01/01/2027.
+# {o ano: (o valor, o ato)}. O ato de cada ano entra aqui, nas duas linhas.
+DO_ART_75_I = {2026: (130_984.20, "Decreto nº 12.807/2025"), 2027: (137_634.36, "Portaria MGI nº 10.379/2026")}
+DO_ART_75_II = {2026: (65_492.11, "Decreto nº 12.807/2025"), 2027: (68_817.19, "Portaria MGI nº 10.379/2026")}          # a compra e o serviço comum
+CORRECAO: dict[int, float] = {}          # {o ano: o índice do art. 182}, para o ano que começa sem o ato dele nas linhas de cima
 COTA = 0.25
 TETO_DO_INTERVALO = 500.0          # o maior degrau dos 245 editais publicados de Contagem que dizem o valor (medido em 27/12/2026). Degrau alto encerra a disputa cedo
 IPCA = "Índice Nacional de Preços ao Consumidor Amplo (IPCA)"
@@ -141,15 +145,25 @@ def reais_por_extenso(v: float) -> str:
     return f"{reais(v)} ({' e '.join(partes) or 'zero real'})"
 
 
-def valor_do_art_75_i(ano: int) -> tuple[float, str, bool]:
-    """(o valor do art. 75, I, naquele ano, o ato que o fixou, se o ato já saiu). Sem o ato, o valor é o último corrigido pelo índice da lei."""
-    ultimo = max(a for a in DO_ART_75_I if a <= max(ano, min(DO_ART_75_I)))
-    valor, ato = DO_ART_75_I[ultimo]
+def _do_ano(tabela: Mapping[int, tuple[float, str]], ano: int) -> tuple[float, str, bool]:
+    """(o valor naquele ano, o ato que o fixou, se o ato já saiu). Sem o ato, o valor é o último corrigido pelo índice da lei."""
+    ultimo = max(a for a in tabela if a <= max(ano, min(tabela)))
+    valor, ato = tabela[ultimo]
     if ultimo >= ano:
         return valor, ato, True
     for a in range(ultimo + 1, ano + 1):
         valor *= 1 + CORRECAO.get(a, 0.0)
     return round(valor, 2), "", False
+
+
+def valor_do_art_75_i(ano: int) -> tuple[float, str, bool]:
+    """O limite da obra e do serviço de engenharia, que também é, desde 2027, o do item só para micro e pequena empresa."""
+    return _do_ano(DO_ART_75_I, ano)
+
+
+def valor_do_art_75_ii(ano: int) -> tuple[float, str, bool]:
+    """O limite da compra e do serviço comum."""
+    return _do_ano(DO_ART_75_II, ano)
 
 
 def limite_da_micro_empresa(publicacao: date) -> tuple[float, str, bool]:
@@ -158,7 +172,7 @@ def limite_da_micro_empresa(publicacao: date) -> tuple[float, str, bool]:
         return LIMITE_ATE_2026, "art. 48, inciso I, da Lei Complementar nº 123/2006", True
     valor, ato, saiu = valor_do_art_75_i(publicacao.year)
     return valor, ("art. 48, inciso I, da Lei Complementar nº 123/2006, com a redação da Lei Complementar nº 238/2026, e do art. 75, inciso I, da Lei nº 14.133/2021, "
-                   + (f"atualizado pelo {ato}" if saiu else f"atualizado para {publicacao.year} na forma do art. 182 da mesma lei")), saiu
+                   + (f"atualizado {'pela' if ato.startswith('Portaria') else 'pelo'} {ato}" if saiu else f"atualizado para {publicacao.year} na forma do art. 182 da mesma lei")), saiu
 
 
 @dataclass(frozen=True)
