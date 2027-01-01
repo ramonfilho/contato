@@ -176,7 +176,7 @@ def test_toda_porta_que_paga_deixa_o_gasto_na_metrica_e_so_na_nuvem(monkeypatch,
     assert capsys.readouterr().out == ""
     monkeypatch.setenv("AWS_EXECUTION_ENV", "AWS_Lambda_python3.13")
     chamar()
-    linhas = [json.loads(l) for l in capsys.readouterr().out.splitlines()]
+    linhas = [json.loads(l) for l in capsys.readouterr().out.splitlines() if "pergunta-a-ia" not in l]      # a linha da espera (contato/espera_da_ia.py) não é gasto
     assert [l["quem"] for l in linhas] == ["escolha das compras", "leitura dos contratos", "classificação das decisões"] and all(l[rodada.GASTO] > 0 and l["chave"] == rodada.CHAVE_DO_GASTO for l in linhas)
     assert linhas[0]["_aws"]["CloudWatchMetrics"] == [{"Namespace": "carga-mapa", "Dimensions": [["chave"]], "Metrics": [{"Name": rodada.GASTO, "Unit": "None"}]}]
 
