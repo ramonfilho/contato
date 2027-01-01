@@ -18,3 +18,4 @@
 - Toda linha com resultado, e a que não achou nada, mostra Procurar outro termo e Criar pedido com outro item, que substitui o Nenhum destes.
 - Cada número do catálogo entra uma vez só. Na linha sem número, vale o texto igual. A página recusa e diz a linha, e o servidor confere (`_linha_repetida` em `contato/tela_do_piloto.py`).
 - Abrir pedido abre no primeiro clique. Enquanto uma linha procura ou espera a escolha, o botão diz qual é e não aceita o clique. O pedido não abre mais sozinho.
+- Quem muda o texto de uma linha e vai direto a Abrir pedido não perde mais o clique no Safari. A frase do botão e os avisos da linha só mudam depois que a pessoa solta o botão do mouse (`rever` e `mostrarOQueFalta` no `tela.js`).

@@ -402,11 +402,24 @@
       var qual = valor ? chave(linha, valor) : linha.chave;
       return qual && linhas.filter(function (l) { return l !== linha && l.chave === qual && (valor || l.vez < linha.vez); })[0];
     };
+    // O botão Abrir pedido deixa de aceitar o clique, ou volta a aceitar, na hora. A frase dele e o aviso de item repetido esperam o clique acabar: o Safari perde o clique quando o texto
+    // que a pessoa aperta é trocado ou quando o botão sai do lugar.
     var rever = function () {
       linhas.forEach(function (l) {
         var i = campo(l, 'i'), tem = texto(l) && texto(l) === l.lido && !l.pedindo && i && i.value && (escolhido(l) || l.unico) ? chave(l, i.value) : '';
         if (tem !== l.chave) { l.chave = tem; l.vez = acertos += 1; }
       });
+      if (!abrir.hasAttribute('data-ui-esperando')) {      // com ele, o pedido já saiu
+        if (primeiraFalta()) abrir.setAttribute('aria-disabled', 'true'); else abrir.removeAttribute('aria-disabled');
+      }
+      depoisDoClique(mostrarOQueFalta);
+    };
+    // primeiro a linha que espera a pessoa, e depois a que o sistema ainda procura
+    var primeiraFalta = function () {
+      var faltas = linhas.map(function (l) { return [oQueFalta(l), l]; }).filter(function (f) { return f[0]; });
+      return faltas.filter(function (f) { return f[0] === 'escolha' || f[0] === 'termo'; })[0] || faltas[0];
+    };
+    var mostrarOQueFalta = function () {
       linhas.forEach(function (l) {
         var outra = dona(l) || l.recusado && dona(l, l.recusado), dito = $('[data-repetido]', l);
         var sem = (dona(l) ? campo(l, 'i').value : l.recusado) === SEM_ITEM;
@@ -419,14 +432,15 @@
         }
         if (dito.textContent !== aviso) dito.textContent = aviso;
       });
-      // primeiro a linha que espera a pessoa, e depois a que o sistema ainda procura
-      var faltas = linhas.map(function (l) { return [oQueFalta(l), l]; }).filter(function (f) { return f[0]; });
-      var falta = faltas.filter(function (f) { return f[0] === 'escolha' || f[0] === 'termo'; })[0] || faltas[0];
-      var escrito = falta ? pedido.getAttribute('data-botao-' + falta[0]).replace('{n}', falta[1].getAttribute('data-linha')) : noBotao;
-      if (abrir.hasAttribute('data-ui-esperando')) return null;      // o pedido já saiu
+      if (abrir.hasAttribute('data-ui-esperando')) return;
+      var falta = primeiraFalta(), escrito = falta ? pedido.getAttribute('data-botao-' + falta[0]).replace('{n}', falta[1].getAttribute('data-linha')) : noBotao;
       if (abrir.textContent !== escrito) abrir.textContent = escrito;
-      if (falta) abrir.setAttribute('aria-disabled', 'true'); else abrir.removeAttribute('aria-disabled');
-      return falta && falta[1];
+    };
+    // O clique chegou, e a tela já pode mudar: o botão diz o que falta. A resposta é a linha que falta, ou nada.
+    var conferir = function () {
+      rever();
+      mostrarOQueFalta();
+      return !abrir.hasAttribute('data-ui-esperando') && (primeiraFalta() || [])[1];
     };
     var andar = function () {
       while (fila.length && correndo < Number(pedido.getAttribute('data-pedido'))) consultar(fila.shift());
@@ -717,7 +731,8 @@
         var g = guardada(linha), antes = antesDe(linha);
         linha.procura = linha.recusado = '';
         linha.semResposta = false;
-        if (sugestao(linha) && antes[0] !== texto(linha)) sugestao(linha).remove();      // ela falava do texto de antes
+        var velha = antes[0] !== texto(linha) && sugestao(linha);
+        if (velha) depoisDoClique(function () { velha.remove(); });      // ela falava do texto de antes, e sai sem tirar do lugar o botão que a pessoa aperta
         // o item que ela escolheu para o texto de antes continua na linha, e o do texto novo chega como sugestão
         if (antes[3] && !g[1] && texto(linha)) {
           g = [antes[1], antes[2], 2];
@@ -852,14 +867,14 @@
     abrir.addEventListener('click', function (e) {
       linhas.forEach(cobrar);      // o valor que entrou sem aviso, como o que o navegador preenche sozinho
       linhas.forEach(function (l) { if (texto(l) !== l.lido) pedirItem(l); });
-      var falta = rever();
+      var falta = conferir();
       if (!falta) return;
       e.preventDefault();      // o botão diz qual linha falta, e ela vem para a janela
       falta.scrollIntoView({ block: 'nearest' });
       UI.fala(abrir.textContent);
     }, true);
     pedido.addEventListener('submit', function (e) {
-      if (rever()) { e.preventDefault(); return; }
+      if (conferir()) { e.preventDefault(); return; }
       linhas.forEach(function (l) {
         if (texto(l) && !escolhido(l)) marcar(l);      // o único item que a linha mostra, e ela clicou com ele à vista
         l.escolhendo = null;      // o pedido saiu como está na tela, e a resposta do modelo que ainda falta não muda mais nada

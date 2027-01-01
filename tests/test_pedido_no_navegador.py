@@ -1550,7 +1550,8 @@ def test_cada_item_entra_uma_vez_so_e_a_pagina_diz_em_qual_linha_ele_esta(tela_d
         assert t.item(2).input_value() == "" and not t.linha(2, "input:checked").count()
         t.falta(ESCOLHA(2))
         t.marcar(2, 2)                                                                   # o que não se repete entra, e o aviso sai
-        assert t.item(2).input_value() == "material:2" and not repetido.count()
+        playwright.expect(repetido).to_have_count(0)                                     # o aviso sai 30 milésimos depois de ela soltar o botão do mouse
+        assert t.item(2).input_value() == "material:2"
         t.marcar(2, 1)                                                                   # a recusa deixa a linha com o que ela tinha
         assert t.linha(2, "input:checked").input_value() == t.item(2).input_value() == "material:2"
         playwright.expect(repetido).to_have_text(visual.ITEM_REPETIDO.format(n=1))
@@ -1592,6 +1593,31 @@ def test_o_item_que_o_sistema_acha_sozinho_tambem_nao_se_repete(tela_do_pedido, 
     t.pg.click(ABRIR)
     _abriu(t)
     assert _gravados(con) == [(101, f"{_nome(1)} azul")]
+
+
+@pytest.mark.parametrize("janela", [(390, 3600), (1366, 2400)])      # a página inteira à vista: rolada até o fim, ela esconde que o botão subiu
+def test_o_aviso_que_sai_com_o_texto_novo_nao_tira_o_botao_do_clique(tela_do_pedido, modelo_sem_duvida, janela):
+    """01/01/2027: quem muda o texto e vai direto a Abrir pedido perdia o clique no motor do Safari, porque a página trocava a frase do botão e tirava o aviso da linha com ele apertado."""
+    t = tela_do_pedido
+    t.pg.set_viewport_size({"width": janela[0], "height": janela[1]})
+    t.falha_da_escolha, aviso = "vazia", t.linha(2, "[data-sugestao-do-sistema]")
+    _confirma_e_muda_o_texto(t, "bola azul", n=2)
+    playwright.expect(aviso).to_be_visible(timeout=7000)
+    t.regra = lambda q: "segura"
+    t.pg.focus("#t_2"), t.pg.keyboard.press("End"), t.pg.keyboard.type(" 9")
+    botao = t.pg.locator(ABRIR)
+    t.pg.wait_for_timeout(300)
+    c, frase = botao.bounding_box(), botao.inner_text()
+    t.pg.evaluate("document.addEventListener('click', e => { window.__clicou = !!e.target.closest('button[value=abrir]'); }, true)")
+    t.pg.mouse.move(c["x"] + c["width"] / 2, c["y"] + c["height"] / 2)
+    t.pg.mouse.down()
+    t.pg.wait_for_timeout(120)
+    agora = botao.bounding_box()
+    assert abs(agora["y"] + agora["height"] / 2 - c["y"] - c["height"] / 2) <= 1 and botao.inner_text() == frase
+    t.pg.mouse.up()
+    playwright.expect(botao).to_have_text(PROCURANDO(2))                                 # o clique chegou, a linha ainda procura, e o pedido não abre
+    playwright.expect(aviso).to_have_count(0)
+    assert t.pg.evaluate("window.__clicou") is True and not hasattr(t, "enviado")
 
 
 def test_o_servidor_recusa_o_item_repetido_e_a_pagina_volta_com_tudo(tela_do_pedido, con, cada_linha_um_item):  # noqa: F811
