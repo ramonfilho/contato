@@ -238,7 +238,7 @@ TELA = """() => Object.fromEntries([...document.querySelectorAll('[data-completa
 
 def test_a_pagina_recusada_fica_como_a_pessoa_enviou(navegador):  # noqa: F811
     """O caso da conferência de 27/12/2026: a data no passado volta a página, e a resposta que chegava depois apagava o motivo e a outra dotação."""
-    fora = "1131.10.301.0016.2110.33903000"
+    fora = "1131.10.301.0016.2110.33903000~2600"          # o código que não está na lei desta página, com a fonte que a pessoa escolheu na lista
     escrito = {"motivo": "O motivo que a pessoa escreveu.", "data": "2020-01-01", "prioridade": "alta", "vinculo": "", "endereco": "Rua da Pessoa, 77", "partes": "3", "cada_dias": "15", "prazo_dias": "9", "plano": "fora",
                "dotacao": DOTACOES[1]["codigo"], "dotacao_mais": fora}
     c = _completo(True, [])

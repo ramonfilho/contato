@@ -182,7 +182,8 @@ def test_o_pedido_aberto_antes_da_carga_recebe_a_sugestao_que_faltou(site, quem,
     orcamento_da_prefeitura.carregar(banco)
     depois = _da_dotacao(site, aberto)
     assert re.search(r'name="dotacao" type="radio" value="113\d\.[\d.]+" checked', depois) and "Procure a verba." not in depois
-    assert 'value="1131.10.301.0016.2110.33903000" checked' in _da_dotacao(site, confirmado)          # o que a pessoa confirmou não muda
+    dela = _da_dotacao(site, confirmado)          # o que a pessoa confirmou não muda, e a página pede a fonte, porque a lei tem três para este código
+    assert 'data-verba="1131.10.301.0016.2110.33903000~"' in dela and "A lei do orçamento tem 3 fontes para este código." in dela and 'value="outra" checked' in dela
     antes = banco.execute("SELECT count(*) AS n FROM complemento_do_pedido").fetchone()["n"]
     _da_dotacao(site, aberto)
     assert banco.execute("SELECT count(*) AS n FROM complemento_do_pedido").fetchone()["n"] == antes      # e abrir de novo não grava outra vez
