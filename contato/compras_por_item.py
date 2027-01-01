@@ -36,6 +36,8 @@ TEXTO_GUARDADO = 260
 K1, B, PALAVRAS_NO_TEXTO = 1.2, 0.6, 15.0       # a conta da raridade (BM25), com o tamanho médio dos textos fixo, para um lote não mudar o peso dos outros
 LINHAS_LIDAS = 400
 LOTE_DOS_NOMES = "catalogo 0"      # os nomes do dia a dia das famílias (contato/nomes_das_familias.py), uma linha por nome. As levas de descrições do Catálogo começam no 1
+LOTES_DAS_VARIEDADES = tuple(f"catalogo {n}" for n in range(9001, 9009))      # os nomes de cada variedade das famílias largas, em partes, longe da conta das levas
+PELO_NOME = 4                 # dos que o modelo lê, quantos lugares ficam para o item que tem um nome do dia a dia inteiro no pedido
 FAMILIAS_POR_TEXTO = 8
 FINALISTAS = 20
 FOLGA_DO_SERVICO = 4.5        # a nota a mais com que as compras dizem que "publicação de editais" é serviço. "cadeira", "pneu" e "elevador" ficam abaixo dela
@@ -211,18 +213,25 @@ def gravar_o_mes(con: db.Conexao, lote: str, tamanho: int, linhas: list[tuple[bo
 
 
 def gravar_os_nomes(con: db.Conexao) -> dict[str, int]:
-    """Põe no banco os nomes do dia a dia das famílias, que vêm no pacote (contato/dados/nomes_das_familias.txt). Sem nada a fazer quando o arquivo é o mesmo. Cada nome é uma linha com o nome da
-    família no texto, a ordem dela no código e, no lugar dos órgãos, o peso do nome inteiro. Quem chama é a carga semanal do Catálogo (contato/catalogo_federal_nuvem.py)."""
-    tamanho = nomes_das_familias.ARQUIVO.stat().st_size
+    """Põe no banco os nomes do dia a dia que vêm no pacote (contato/nomes_das_familias.py), um lote por chamada, para caber no tempo da função do banco. Zero quando os arquivos são os mesmos, e quem
+    chama repete até lá (os_nomes_do_pacote, em contato/jobs/chegada_das_compras_por_item.py). Cada nome de família é uma linha com o nome dela no texto, a ordem dela no código e, no lugar dos órgãos, o
+    peso do nome inteiro. Cada item de uma variedade é uma linha, com os outros nomes dela no texto."""
+    das_familias, das_variedades = (a.stat().st_size for a in (nomes_das_familias.ARQUIVO, nomes_das_familias.ARQUIVO_DAS_VARIEDADES))
     with con.transaction():
         con.execute("SELECT pg_advisory_xact_lock(hashtext('compras_por_item'))")
-        if con.execute("SELECT 1 FROM lote_das_compras_por_item WHERE lote = %s AND tamanho = %s", (LOTE_DOS_NOMES, tamanho)).fetchone():
-            return {"nomes": 0}
-        nomes = nomes_das_familias.do_arquivo()
-        con.execute("INSERT INTO lote_das_compras_por_item (lote, tamanho, com_texto, servicos, codigos, orgaos) VALUES (%s, %s, 0, '{}', '{}', '{}') "
-                    "ON CONFLICT (lote) DO UPDATE SET tamanho = EXCLUDED.tamanho, carregado_em = now()", (LOTE_DOS_NOMES, tamanho))
-        _por_em(con, LOTE_DOS_NOMES, [(servico, ordem, False, sum(pesos.values()), familia) for servico, ordem, familia, pesos in nomes], [n[3] for n in nomes])
-    return {"nomes": len(nomes)}
+        gravados = ja_lidos(con)
+        if gravados.get(LOTE_DOS_NOMES) != das_familias:
+            nomes = nomes_das_familias.do_arquivo()
+            con.execute(_LOTE_NOVO, (LOTE_DOS_NOMES, das_familias, 0, [], [], []))
+            _por_em(con, LOTE_DOS_NOMES, [(servico, ordem, False, sum(pesos.values()), familia) for servico, ordem, familia, pesos in nomes], [n[3] for n in nomes])
+            return {"nomes": len(nomes)}
+        for n, lote in enumerate(LOTES_DAS_VARIEDADES):
+            if gravados.get(lote) != das_variedades:
+                linhas = [(False, codigo, False, 0, texto) for codigo, texto in nomes_das_familias.das_variedades()[n::len(LOTES_DAS_VARIEDADES)]]
+                con.execute(_LOTE_NOVO, (lote, das_variedades, 0, [], [], []))
+                _por_em(con, lote, linhas, [dict.fromkeys(re.split(r"[ |]", linha[4]), 1) for linha in linhas])
+                return {"nomes": len(linhas)}
+    return {"nomes": 0}
 
 
 # ---------- a conta ----------
@@ -234,11 +243,11 @@ def parecidas(con: db.Conexao, texto: str) -> list[tuple[Chave, float, str, floa
     if not total:
         return []
     linhas = con.execute(
-        "WITH p AS MATERIALIZED (SELECT palavra, quantas, linhas, pesos FROM palavra_das_compras WHERE palavra = ANY(%s) AND lote <> %s), "
+        "WITH p AS MATERIALIZED (SELECT palavra, quantas, linhas, pesos FROM palavra_das_compras WHERE palavra = ANY(%s) AND lote <> ALL(%s)), "
         "r AS (SELECT palavra, ln(1 + (%s::float8 - sum(quantas) + .5) / (sum(quantas) + .5))::real AS raridade FROM p GROUP BY palavra), "
         "pontos AS (SELECT l.linha, sum(l.peso * r.raridade) AS pontos FROM r JOIN p USING (palavra), unnest(p.linhas, p.pesos) AS l(linha, peso) GROUP BY l.linha ORDER BY pontos DESC, l.linha LIMIT %s) "
         "SELECT i.servico, i.codigo, i.orgaos, i.do_catalogo, i.texto, p.pontos FROM pontos p JOIN compra_do_item i ON i.id = p.linha ORDER BY p.pontos DESC, i.id",
-        (ditas, LOTE_DOS_NOMES, total, LINHAS_LIDAS)).fetchall()
+        (ditas, [LOTE_DOS_NOMES, *LOTES_DAS_VARIEDADES], total, LINHAS_LIDAS)).fetchall()
     notas: Counter = Counter()
     fortes: Counter = Counter()
     exemplo: dict[Chave, str] = {}
@@ -290,6 +299,15 @@ def familias_dos_textos(con: db.Conexao, textos: list[str]) -> dict[tuple[bool, 
     return notas
 
 
+def itens_pelo_nome(con: db.Conexao, texto: str) -> list[tuple[Chave, list[str]]]:
+    """[(o item, as palavras do nome do dia a dia dele que está inteiro no pedido)], o nome mais comprido primeiro: "muda de três marias" tem "três marias", que é a BUGANVÍLIA. Pedaço de nome não conta."""
+    ditas = list(dict.fromkeys(palavras(texto)))
+    return [((False, l["codigo"]), l["nome"]) for l in con.execute(
+        "WITH linhas AS (SELECT DISTINCT unnest(linhas) AS id FROM palavra_das_compras WHERE palavra = ANY(%s) AND lote = ANY(%s)), "
+        "ditos AS (SELECT i.codigo, string_to_array(n.nome, ' ') AS nome FROM linhas JOIN compra_do_item i USING (id), string_to_table(i.texto, '|') AS n(nome)) "
+        "SELECT codigo, nome FROM ditos WHERE nome <@ %s::text[] ORDER BY cardinality(nome) DESC, codigo, nome LIMIT %s", (ditas, list(LOTES_DAS_VARIEDADES), ditas, POR_NOME)).fetchall()]
+
+
 def pelos_nomes(con: db.Conexao, nomes: list[str]) -> dict[Chave, tuple[float, int, int, str]]:
     """{o item: a melhor nota dele, o melhor lugar, em quantos nomes ele apareceu e o texto de uma compra}, pelas compras que usaram cada outro nome da coisa."""
     achados: dict[Chave, tuple[float, int, int, str]] = {}
@@ -302,7 +320,7 @@ def pelos_nomes(con: db.Conexao, nomes: list[str]) -> dict[Chave, tuple[float, i
 
 
 def candidatos(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> list[dict[str, Any]]:
-    """Os itens que podem servir, cada um com as contas que a nota soma ("contas")."""
+    """Os itens que podem servir, cada um com as contas que a nota soma ("contas") e os nomes do dia a dia dele que estão inteiros no pedido ("pelo_nome")."""
     achados = parecidas(con, texto)[:100]
     maior = achados[0][1] if achados else 1.0
     descricoes = descricoes_do_catalogo(con, [a[0] for a in achados])
@@ -324,7 +342,12 @@ def candidatos(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> l
     lugar_da_familia = {f: n for n, (f, _) in enumerate(familias.most_common())}
     nas_compras = {chave: (nota / maior, n, *resto) for n, (chave, nota, *resto) in enumerate(achados)}
     no_catalogo = {_chave(i): n for n, i in enumerate(do_catalogo)}
-    entram = list(dict.fromkeys([*[a[0] for a in achados[:60]], *list(no_catalogo)[:60], *dos_nomes]))
+    pelo_nome: dict[Chave, list[list[str]]] = defaultdict(list)
+    for chave, nome in itens_pelo_nome(con, texto):
+        pelo_nome[chave].append(nome)
+    descricoes |= descricoes_do_catalogo(con, [chave for chave in pelo_nome if chave not in descricoes])
+    pelo_nome = {chave: ditos for chave, ditos in pelo_nome.items() if chave in descricoes}
+    entram = list(dict.fromkeys([*[a[0] for a in achados[:60]], *list(no_catalogo)[:60], *dos_nomes, *pelo_nome]))
     compraram = quantos_compraram(con, entram)
     classes = {_chave(dict(l)): l["classe"] for l in con.execute(
         "SELECT tipo, codigo, coalesce(classe_nome, '') AS classe FROM item_do_catalogo_federal WHERE codigo = ANY(%s)", ([c for s, c in entram if (s, c) not in lidos],)).fetchall()}
@@ -348,7 +371,8 @@ def candidatos(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> l
             "familia_dita": ditas.get((chave[0], (descricao if chave[0] else descricao.partition(",")[0]).strip().upper()), 0.0),
             "mesmo_jeito": abs(pede_servico - (not chave[0])) if nomes else 0.0}
         saida.append({"tipo": "servico" if chave[0] else "material", "codigo": chave[1], "descricao": descricao, "classe": lidos[chave]["classe"] if chave in lidos else classes.get(chave, ""),
-                      "orgaos": compraram.get(chave, 0), "exemplo": (exemplo or do_nome_dito[3])[:120], "contas": contas})
+                      "orgaos": compraram.get(chave, 0), "exemplo": (exemplo or do_nome_dito[3])[:120], "contas": contas,
+                      "pelo_nome": pelo_nome.get(chave, [])})
     return saida
 
 
@@ -366,8 +390,20 @@ def _produto_antes(texto: str, itens: list[dict[str, Any]]) -> list[dict[str, An
     return [*resto[:corte], *servicos, *resto[corte:]]
 
 
+def _com_os_do_nome(ordem: list[dict[str, Any]], pelo_nome: dict[Chave, list[list[str]]]) -> list[dict[str, Any]]:
+    """Os FINALISTAS, com até PELO_NOME lugares do fim para os itens que têm um nome do dia a dia inteiro no pedido. O nome que um finalista da mesma família já diz não conta, porque a busca já chegou à
+    coisa: "caderno capa dura" não traz outro caderno. O de outra família conta: o biscoito de maizena não responde por quem pede maizena, que é o AMIDO."""
+    lidos = ordem[:FINALISTAS]
+    dizem: dict[str, list[set[str]]] = defaultdict(list)
+    for i in lidos:
+        dizem[_nome(i["tipo"] == "servico", i["descricao"])].append(set(palavras(i["descricao"])))
+    novos = {_chave(i): max((len(n) for n in pelo_nome.get(_chave(i), []) if not any(d.issuperset(n) for d in dizem[_nome(i["tipo"] == "servico", i["descricao"])])), default=0) for i in ordem[FINALISTAS:]}
+    entram = sorted((i for i in ordem[FINALISTAS:] if novos[_chave(i)]), key=lambda i: -novos[_chave(i)])[:PELO_NOME]
+    return [*lidos[:FINALISTAS - len(entram)], *entram]
+
+
 def finalistas(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> list[dict[str, Any]]:
     """Os FINALISTAS de maior nota, do mais para o menos provável. O primeiro é a sugestão que fica quando nenhum modelo responde."""
-    pesos = PESOS_COM_NOMES if nomes else PESOS
-    lista = [{**{k: v for k, v in c.items() if k != "contas"}, "nota": round(sum(pesos.get(k, 0.0) * v for k, v in c["contas"].items()), 3)} for c in candidatos(con, texto, nomes)]
-    return _produto_antes(texto, sorted(lista, key=lambda i: (-i["nota"], i["codigo"])))[:FINALISTAS]
+    pesos, todos = PESOS_COM_NOMES if nomes else PESOS, candidatos(con, texto, nomes)
+    lista = [{**{k: v for k, v in c.items() if k not in ("contas", "pelo_nome")}, "nota": round(sum(pesos.get(k, 0.0) * v for k, v in c["contas"].items()), 3)} for c in todos]
+    return _com_os_do_nome(_produto_antes(texto, sorted(lista, key=lambda i: (-i["nota"], i["codigo"]))), {_chave(c): c["pelo_nome"] for c in todos if c["pelo_nome"]})

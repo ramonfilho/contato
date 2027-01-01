@@ -1096,7 +1096,9 @@ Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
 - 27/12/2026 (escrito, ainda não publicado): no Novo pedido, um modelo escolhe o item do Catálogo Federal pelo texto da linha, em até 3 segundos, no lugar da sugestão da
   busca (`contato/escolha_do_item.py`, `acao=escolher` em `contato/tela_do_piloto.py`). Os finalistas saem das compras do país por item (migração 0067,
   `contato/compras_por_item.py`, carga em `contato/jobs/chegada_das_compras_por_item.py`), das palavras inteiras do pedido (`contato/palavra_inteira.py`,
-  `contato/encaixe_no_catalogo.py`) e da lista de famílias do Catálogo (`contato/familias_do_catalogo.txt`). Desde 31/12/2026 a linha mostra três opções, com a mais provável já
+  `contato/encaixe_no_catalogo.py`) e da lista de famílias do Catálogo (`contato/familias_do_catalogo.txt`).
+  O item que tem um nome do dia a dia inteiro no pedido ("três marias" para a BUGANVÍLIA) também entra entre os que o modelo lê (`contato/dados/nomes_das_variedades.txt`, feito por
+  `scripts/nomes_das_variedades.py` e levado ao banco pela chegada diária das compras por item). O texto de cada item põe na frente o que muda entre os do mesmo nome, para o corte não comer. Desde 31/12/2026 a linha mostra três opções, com a mais provável já
   marcada. São as três que o modelo escolheu, e a que contraria o que a pessoa escreveu perde a frente (`contato/contraria_o_pedido.py`, testes em `tests/test_contraria_o_pedido.py`). De fora delas só entra
   item com o mesmo nome de Catálogo, e a primeira do modelo nunca sai. A regra vale também para a conta do banco e para a sugestão da busca.
   Quando o pedido e o item mais provável são serviço, material não entra nas opções, e o contrário também vale, menos para o serviço de confecção. Aí a linha mostra uma ou duas. No celular, cada opção ocupa até três linhas, e o resto abre no

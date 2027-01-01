@@ -127,6 +127,7 @@ def test_a_chegada_so_baixa_o_mes_que_mudou_e_pula_o_que_o_governo_nao_publicou(
     na_origem = {"2026-10": None, "2026-11": 7, "2026-12": 9}
     baixados = []
     monkeypatch.setattr(chegada, "PAUSA_S", 0)
+    monkeypatch.setattr(chegada, "os_nomes_do_pacote", lambda pedir: 0)      # os do pacote inteiro têm teste em tests/test_consertos_do_qa.py
     monkeypatch.setattr(chegada, "tamanho_na_origem", na_origem.get)
     monkeypatch.setattr(chegada, "baixar", lambda mes, destino: (baixados.append(mes), destino.write_bytes(arquivo(tmp_path, BIC).read_bytes())))
     pedir = lambda op, argumentos: json.loads(json.dumps(compras_banco.executar(con, op, json.loads(json.dumps(argumentos)))))
