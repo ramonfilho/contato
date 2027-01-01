@@ -19,8 +19,7 @@ import pytest
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from tests.test_compra_em_andamento import PARTES
-from tests.test_compra_no_navegador import PEDIDO_CORTADO
-from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
+from tests.test_espera_no_navegador import navegador, pedido_cortado  # noqa: F401 - a fixture do navegador
 from tests.test_telas_sem_corte_no_navegador import CHAVE, con  # noqa: F401 - o banco com as pessoas, o catálogo e as compras
 
 playwright = pytest.importorskip("playwright.sync_api")
@@ -45,7 +44,7 @@ class Casa:
                 if "/static/" not in partes.path:
                     casa.pedidos.append((metodo, partes.path.removeprefix(B), campos))
                     time.sleep(casa.demora)
-                envio = metodo == "POST" and campos.get("acao") not in ("linha", "escolher", "medidas", "modelo", "rascunho")      # o que a página pergunta e guarda sozinha não é envio da pessoa
+                envio = metodo == "POST" and campos.get("acao") not in ("linha", "escolher", "medidas", "modelo", "as_tres", "rascunho")      # o que a página pergunta e guarda sozinha não é envio da pessoa
                 if envio and casa.cai:
                     casa.cai -= 1
                     r = tela.resposta_da_queda(evento, B)
@@ -77,11 +76,6 @@ class Casa:
         with self.vez:
             return self.con.execute(consulta).fetchall()
 
-    def le(self, consulta):
-        """A leitura do teste espera a vez dela. O servidor usa a mesma conexão, e no meio de um pedido ela correria com o acesso de quem está na página."""
-        with self.vez:
-            return self.con.execute(consulta).fetchall()
-
     def quantos(self, metodo, rota, **campos):
         return len([1 for m, r, c in self.pedidos if (m, r) == (metodo, rota) and all(c.get(k) == v for k, v in campos.items())])
 
@@ -98,8 +92,8 @@ class Pessoa:
     def aba(self):
         self.pg = self.ctx.new_page()
         self.pg.set_default_timeout(10_000)
-        # o motor do Chrome avisa quando a página seguinte corta a troca com movimento, e o do Safari quando ela corta um pedido no meio (tests/test_compra_no_navegador.py). Nada se perde nos dois
-        self.pg.on("pageerror", lambda e: self.erros.append(str(e)) if not any(m in str(e) for m in ("Transition was skipped", PEDIDO_CORTADO)) else None)
+        # o motor do Chrome avisa quando a página seguinte corta a troca com movimento, e nada se perde (tests/test_espera_no_navegador.py)
+        self.pg.on("pageerror", lambda e: self.erros.append(str(e)) if "Transition was skipped" not in str(e) and not pedido_cortado(e) else None)
 
     def abrir(self, rota):
         self.pg.goto(self.casa.raiz + rota)
@@ -206,7 +200,7 @@ def test_quatro_cliques_em_abrir_pedido_gravam_um_pedido_e_o_aviso_diz_o_numero_
     assert p.pg.locator(".ui-aviso").count() == 0
     p.pg.get_by_role("link", name="Deixar para depois").click()
     expect(p.pg.locator("h1")).to_contain_text("BOLA FUTSAL")
-    assert p.pg.locator("#responder a").get_attribute("href") == f"{B}/compras-parecidas?processo={gravado[0]['id']}&de=compra"
+    expect(p.pg.locator("#responder h2")).to_contain_text("Falta escolher a compra que serve de modelo.")
     p.abrir("/pedido")
     assert p.pg.input_value("#t_1") == "" and p.erros == []                                      # o rascunho do pedido aberto não volta
 
@@ -412,7 +406,7 @@ def test_quem_entra_de_novo_em_outra_aba_enquanto_a_pagina_espera_nao_perde_o_te
     velho = next(c for c in p.ctx.cookies() if c["name"] == tela.COOKIE)
     p.ctx.add_cookies([{**velho, "value": tela.abrir_sessao(SEGREDO, dono)}])
     expect(p.pg.locator("#c-sei")).to_have_value("2026.0001")
-    assert casa.quantos("POST", "/compra") == 2 and "Envio recusado" not in p.pg.inner_text("main") and p.erros == []
+    assert casa.quantos("POST", "/compra", acao="anotar") == 2 and "Envio recusado" not in p.pg.inner_text("main") and p.erros == []
     if queda == "cai":
         expect(p.pg.locator(".ui-faixa")).to_contain_text("o que você escreveu está de volta")
         assert not casa.le("SELECT 1 FROM envio_da_tela")
@@ -790,7 +784,7 @@ def test_sem_internet_o_pedido_espera_e_sai_sozinho_quando_ela_volta(casa, naveg
     assert casa.quantos("POST", "/pedido", acao="abrir") == 0 and p.pg.input_value("#t_1") == "bola futsal"
     p.pg.evaluate(VOLTOU_A_REDE)
     expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-2026-\w+ aberto\."))
-    assert casa.quantos("POST", "/pedido", acao="abrir") == 1 == len(casa.le("SELECT 1 FROM processo"))
+    assert casa.quantos("POST", "/pedido", acao="abrir") == 1 == len(_abertos(con))
 
 
 def test_sem_internet_a_faixa_diz_e_o_cadastro_sai_sozinho_da_pagina_quando_ela_volta(pessoa, casa):
