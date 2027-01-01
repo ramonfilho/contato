@@ -67,6 +67,11 @@ _SE_EXCLUEM = tuple(tuple(frozenset(lado.split()) for lado in grupo.split("|")) 
 # a palavra que, no começo da compra, diz que ela é de outra classe de coisa, quando o pedido não a diz. "Multifuncional" só separa a impressora, porque o papel multifuncional é o comum
 _OUTRA_CLASSE = re.compile(r"(?:kit|acupuntura|gengiva\w+|odontologic\w+|veterinari\w+|automotiv\w+|seminov\w+|recondicionad\w+|remanufaturad\w+|outsourcing)$")
 _SERVICO_NELA = re.compile(r"^(?:(?:prestacao|contratacao|execucao)\b[^,.;]{0,40}?\b)?(?:servicos? (?:de |tecnicos? )?)*(manutenc\w+|instalac\w+|desinstalac\w+|consert\w+|reparo\w*|reform\w+|recarga\w*|higienizac\w+|assistencia tecnica|montage\w+|calibrac\w+)\b")
+# encher de novo o extintor ou o ar-condicionado também é serviço, e o Catálogo Federal o chama só de "carga". O extintor novo diz a carga que leva depois do nome dele ("EXTINTOR, CARGA DE PÓ QUÍMICO 4 KG"), e a
+# "carga PARA grampeador" é uma peça
+_ENCHE = re.compile(r"^(?:(?:prestacao|contratacao|execucao)\b[^,.;]{0,40}?\b)?(?:servicos? (?:de |tecnicos? )?)*(?:re)?cargas?\b(?!\s*(?:para|p/))")
+# o que se compra pela carga: a "carga de gás de cozinha" é o próprio gás
+_VEM_POR_CARGA = frozenset(("gas", "oxigenio", "nitrogenio", "acetileno", "argonio", "comprimido", "agua", "fluido", "oleo"))
 _FAZ_NELA = re.compile(r"\bservicos? (?:tecnicos? )?(?:de |com )?(?:manutenc\w+|consert\w+|reparos?|recarga\w*)(?: preventiv\w+| corretiv\w+)?")
 _DE_LADO_A_LADO = re.compile(r"\b(comprimento|largura|altura)\W{0,3}(\d+(?:[.,]\d+)?)\s*(mm|cm|m)?\b")
 _DOS_DOIS = re.compile(r"\b(?:adulto (?:e|ou|/) infantil|infantil (?:e|ou|/) adulto)\b")
@@ -97,6 +102,7 @@ def _palavras(texto: str) -> tuple[tuple[str, int, int], ...]:
     return tuple((m[0], m.start(), m.end()) for m in re.finditer(r"\b[a-z]{1,2}\d{1,2}\b|[a-z]+", sem_medida) if m[0] not in LIGAM and (len(m[0]) > 2 or m[0] in ("po", "aa") or m[0][-1].isdigit()))
 
 
+@functools.lru_cache(maxsize=16384)
 def _raiz(palavra: str) -> str:
     if palavra[-1].isdigit() or len(palavra) <= 3:
         return palavra
@@ -107,6 +113,7 @@ def _raiz(palavra: str) -> str:
     return sem_s[:-1] if len(sem_s) > 4 and sem_s[-1] in "aoe" else sem_s
 
 
+@functools.lru_cache(maxsize=65536)
 def _mesma(a: str, b: str) -> bool:
     """A mesma palavra, com gênero, número ou abreviação diferente: "descartáveis" e "desc" valem "descartável"."""
     x, y = _raiz(a), _raiz(b)
@@ -376,6 +383,12 @@ def _do_rotulo(item: Mapping[str, Any], limpo: str, descricao: str) -> str:
     return ""
 
 
+def _pede_a_carga(item: Mapping[str, Any]) -> bool:
+    """O pedido é da carga, e não da coisa: ele começa por "carga" ou "recarga", diz "recarga" em algum lugar, ou é o item "Carga extintor" do Catálogo Federal. O extintor "com carga de 4 kg" é o extintor."""
+    todo, escrito = busca.sem_acento(item["texto"]).strip(), busca.sem_acento(item.get("escrito") or "").strip()
+    return "recarga" in todo or any(_ENCHE.match(t) for t in (todo, todo.removeprefix(escrito).strip()))
+
+
 def _outra_coisa(item: Mapping[str, Any], compra: Mapping[str, Any], nomes: Sequence[str]) -> str:
     """Por que o texto já diz que a compra é de outra coisa, com o trecho dela, ou ""."""
     descricao, nome = busca.direito(compra["descricao"]), _nome_do(item)
@@ -386,8 +399,11 @@ def _outra_coisa(item: Mapping[str, Any], compra: Mapping[str, Any], nomes: Sequ
         return f'a compra é de outra coisa: "{comeco_da_compra(compra)}"'
     if porque := contradiz(item, compra, True):
         return porque
-    servico = _SERVICO_NELA.match(limpo)
-    if servico and not re.search(rf"\b{servico[1][:7]}", busca.sem_acento(item["texto"])):
+    servico, todo = _SERVICO_NELA.match(limpo), busca.sem_acento(item["texto"])
+    if _ENCHE.match(limpo):
+        if not _pede_a_carga(item) and nome[0] not in _VEM_POR_CARGA:
+            return f'a compra é do serviço: "{comeco_da_compra(compra)}"'
+    elif servico and not re.search(rf"\b{servico[1][:7]}", todo):
         return f'a compra é do serviço: "{comeco_da_compra(compra)}"'
     if (feito := _FAZ_NELA.search(limpo)) and not re.search(r"\b(?:manutenc|consert|reparo|recarga)", busca.sem_acento(item["texto"])):
         return f'a compra é do serviço: "{_trecho(descricao, feito.start(), feito.end())}"'

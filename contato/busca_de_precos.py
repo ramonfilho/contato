@@ -459,15 +459,17 @@ def _sem_a_mais_rara(pesos: Sequence[tuple[str, float]]) -> list[tuple[str, floa
     return [p for k, p in enumerate(pesos) if k != rara]
 
 
-def para_conferir(con: Any, texto: str, hoje: dt.date, nomes: Sequence[str] = (), escrito: str = "", serve: Callable[[Mapping[str, Any]], bool] = lambda _: True) -> list[dict]:
+def para_conferir(con: Any, texto: str, hoje: dt.date, nomes: Sequence[str] = (), escrito: str = "", serve: Callable[[Mapping[str, Any]], bool] = lambda _: True,
+                  bastam: Callable[[list[dict]], bool] = lambda _: False) -> list[dict]:
     """Os preços que o modelo pequeno vai conferir, do mais parecido ao menos: os do último ano e, depois, os antigos. A unidade não separa ninguém aqui, porque quem converte
     é a conferência. `nomes` são outros nomes da mesma coisa, e cada um faz a sua procura. `escrito` é o que a pessoa escreveu, quando `texto` traz também a descrição do Catálogo Federal: a compra
     igual a um dos dois tem a mesma nota, porque no Tribunal quase ninguém escreve "detergente saneante, aspecto físico líquido". `serve` diz se o programa tira a compra (contato/leitura_das_compras.py):
     a tirada não ocupa o lugar de quem pode servir, e as MOSTRA_TIRADAS mais parecidas vão junto, para a página mostrar o motivo. Num aluguel de freezer, 40 das 60 eram compras de freezer.
+    `bastam` recebe as do último ano e diz se elas já dão o preço. Aí as antigas, que levam mais da metade do tempo, não se procuram.
     A palavra que nenhuma compra tem junto do nome ("kit vegano"), ou que veio com erro de digitação, zerava a procura. Sem nenhum achado, a mais rara sai e a procura recomeça."""
     pesos = palavras(con, texto)
     for _ in range(TIRA_AS_RARAS):
-        saida = _parecidos(con, texto, pesos, hoje, nomes, palavras(con, escrito) if escrito and escrito != texto else (), serve)
+        saida = _parecidos(con, texto, pesos, hoje, nomes, palavras(con, escrito) if escrito and escrito != texto else (), serve, bastam)
         if saida or len(pesos) < 3:
             break
         pesos = _sem_a_mais_rara(pesos)
@@ -475,7 +477,7 @@ def para_conferir(con: Any, texto: str, hoje: dt.date, nomes: Sequence[str] = ()
 
 
 def _parecidos(con: Any, texto: str, pesos: Sequence[tuple[str, float]], hoje: dt.date, nomes: Sequence[str], da_pessoa: Sequence[tuple[str, float]] = (),
-               serve: Callable[[Mapping[str, Any]], bool] = lambda _: True) -> list[dict]:
+               serve: Callable[[Mapping[str, Any]], bool] = lambda _: True, bastam: Callable[[list[dict]], bool] = lambda _: False) -> list[dict]:
     um_ano = hoje - dt.timedelta(days=365)
     saida: list[dict] = []
     for de, ate, quantos in ((um_ano, hoje, CONFERE_NOVOS), (_de_antes(hoje), um_ano, CONFERE_ANTIGOS)):
@@ -496,6 +498,8 @@ def _parecidos(con: Any, texto: str, pesos: Sequence[tuple[str, float]], hoje: d
             if l["nota"] >= NOTA_PARA_CONFERIR and len(servem) < quantos:
                 (servem if serve(l) else tiradas).append(l)
         saida += servem + tiradas[:MOSTRA_TIRADAS]
+        if de == um_ano and bastam(saida):
+            break
     return saida
 
 

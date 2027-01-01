@@ -14,3 +14,8 @@
 - O pedido de uma palavra só ("tablet") avisa que o preço muda com o tipo, e o do pacote sem tamanho diz de que tamanho são os preços.
 - A medida sugerida que não dá valor (o freezer por diária ia de R$ 22 a R$ 277) dá lugar à seguinte, e o preço não some depois da conferência.
 - A troca para o Sonnet 5.6 não manda mais o pedido que ele recusa, que é o de desligar o pensamento.
+- No pedido com vários itens, cada item tem a busca dele, seis ao mesmo tempo, e o preço entra na linha assim que chega. Antes de mostrar um, o sistema refazia a busca de todos.
+  Com três compras do último ano que dizem tudo, o preço que aparece antes da conferência não procura as antigas.
+- "Carga" e "recarga" no começo de uma compra são serviço, quando o pedido é da coisa: o extintor novo não sai mais com o preço de encher um usado.
+- O aviso "O pedido não diz quanto vem em cada pacote" lê também o que a pessoa escreveu, e não só a descrição do Catálogo Federal.
+- A resposta da IA que volta vazia conta como falta de resposta. O item fica com o preço provisório, e não fecha sem preço.

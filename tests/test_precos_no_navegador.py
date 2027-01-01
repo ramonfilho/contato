@@ -517,11 +517,13 @@ def test_o_primeiro_preco_aparece_em_ate_3_segundos_antes_de_o_modelo_responder(
     monkeypatch.setattr(juiz_da_base_de_leitura, "chamar", lambda *a, **k: solta.wait(30) and chamar(*a, **k))
     compra, defeitos = _compra(site, [(t, q) for t, q, _ in ITENS[:10]]), []
     dela = Pessoa(navegador, site, "saude", largura, defeitos)
-    pg, comeco = dela.pg, time.monotonic()
+    pg, comeco, buscas = dela.pg, time.monotonic(), []
+    pg.on("request", lambda r: buscas.append(r.url.split("&mostra=")[1]) if "&mostra=" in r.url else None)
     try:
         pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras", wait_until="commit")
         pg.locator("details.item-preco[data-procurando] summary", has_text="provisório").nth(9).wait_for()
         assert time.monotonic() - comeco <= 3.0 and pg.locator(".por-chegar").count() == 0
+        assert sorted(buscas) == sorted(i.removeprefix("item-") for i in pg.locator("details.item-preco").evaluate_all("l => l.map(d => d.id)"))       # um item por pedido, e cada um uma vez só
         dela.confere("dez itens, com o preço provisório")
         assert pg.get_by_role("button", name="Enviar ao setor de compras").is_disabled() and "procurando os preços" in pg.locator(".valor-da-compra").inner_text()
         pg.locator("details.item-preco summary").first.click()

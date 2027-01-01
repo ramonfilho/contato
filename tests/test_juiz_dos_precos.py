@@ -93,6 +93,13 @@ def test_a_resposta_cortada_no_teto_vale_ate_a_ultima_linha_inteira_e_nao_se_rep
     assert [x["veredito"] for x in r["respostas"]] == ["mesmo", "mesmo", "duvida"] and len(pedidos) == 1 and "falhou" not in r and r["do_modelo"] == {1, 2}
 
 
+def test_a_resposta_que_volta_vazia_e_como_se_o_modelo_nao_respondesse():
+    """O pensamento gastou o teto todo. Contada como resposta, ela fechava o item sem preço, no lugar do provisório que já estava na tela."""
+    chamada = lambda _chave, _corpo: {"stop_reason": "max_tokens", "content": [], "usage": {"input_tokens": 900, "output_tokens": 4000}}
+    r = precos.conferir(CAIXA, [compra(k, f"PAPEL MODELO {k}", "CAIXA") for k in (1, 2)], "chave", chamada)
+    assert r["falhou"] and not r["do_modelo"] and r["custo_usd"] > 0
+
+
 def test_o_modelo_que_nao_responde_nada_e_dito_e_a_pergunta_nao_se_repete():
     chamada, pedidos = falso(juiz.ErroDoJuiz("HTTP 529"))
     r = precos.conferir(CAIXA, [compra(k, f"PAPEL MODELO {k}", "CAIXA") for k in (1, 2)], "chave", chamada)

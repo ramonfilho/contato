@@ -212,3 +212,41 @@ def test_a_medida_sem_valor_nao_e_a_sugerida():
     linhas = busca.da_faixa([linha(1, "por diária", 20.0), linha(2, "por diária", 80.0), linha(3, "por diária", 270.0), linha(4, "por mês", 649.0)], "por diária")
     usados = [l for l in pesquisa_de_precos._a_que_da_valor(linhas) if l["usa"]]
     assert [l["vale"] for l in usados] == [649.0] and usados[0]["sugerida"]
+
+
+EXTINTOR = {"texto": "extintor de pó químico ABC 4 kg", "unidade": "unidade", "quantidade": 50}
+CARGA = "CARGA EXTINTOR INCÊNDIO, TIPO CARGA: PÓ QUÍMICO SECO CLASSE: ABC , CAPACIDADE CARGA: 4 KG"
+
+
+@pytest.mark.parametrize("descricao", [CARGA, "Carga Extintor Incêndio tipo carga: pó químico seco, capacidade carga: 4 Recarga de extintor de pó ABC 4 Kg", "RECARGA DE EXTINTOR PO QUIMICO ABC 4KG", "CARGAS E RECARGAS DE EXTINTORES DE INCENDIO",
+                                       "SERVIÇO DE CARGA DE EXTINTOR ABC 4 KG"])
+@pytest.mark.parametrize("pedido", ["extintor de pó químico ABC 4 kg", "extintor de incêndio com carga de pó químico ABC de 4 kg"])
+def test_a_carga_do_extintor_nao_da_o_preco_do_extintor_novo(descricao, pedido):
+    """O extintor novo de R$ 125 saiu a R$ 35 em 31/12/2026, que é o preço de encher de novo um usado."""
+    r = ler({**EXTINTOR, "texto": pedido}, descricao)
+    assert r["decide"] == "sai" and r["porque"].startswith("a compra é do serviço:")
+
+
+def test_o_extintor_que_diz_a_carga_dele_e_o_pedido_da_carga_continuam():
+    for nova in ("EXTINTOR DE INCÊNDIO COM CARGA DE PÓ QUÍMICO SECO (PQS - ABC) - 4 KG", "EXTINTOR DE INCÊNDIO TIPO ABC, CARGA DE PÓ QUÍMICO SECO (PQS), CAPACIDADE 4 KG"):
+        assert ler(EXTINTOR, nova)["decide"] != "sai"
+    do_catalogo = {"texto": "extintor abc 4 kg CARGA EXTINTOR INCÊNDIO, CAPACIDADE CARGA: 4 KG", "escrito": "extintor abc 4 kg"}
+    for pedido in ({"texto": "recarga de extintor ABC 4 kg"}, {"texto": "carga de extintor ABC 4 kg"}, {"texto": "serviço de recarga de extintores ABC 4 kg"}, do_catalogo):
+        assert ler({**EXTINTOR, **pedido}, CARGA)["decide"] != "sai" and ler({**EXTINTOR, **pedido}, "RECARGA DE EXTINTOR ABC 4 KG")["decide"] != "sai", pedido
+
+
+def test_o_gas_que_se_compra_pela_carga_e_a_peca_chamada_carga_nao_sao_servico():
+    gas = {"texto": "gás de cozinha botijão de 13 kg", "unidade": "unidade", "quantidade": 100}
+    assert ler(gas, "CARGA DE GÁS DE COZINHA BOTIJÃO 13 KG")["decide"] != "sai"
+    grampeador = {"texto": "grampeador cirúrgico", "unidade": "unidade", "quantidade": 10}
+    assert "serviço" not in ler(grampeador, "CARGA PARA GRAMPEADOR CIRURGICO 4.8 MM")["porque"]
+
+
+@pytest.mark.parametrize(("escrito", "catalogo"), [("açúcar cristal pacote de 5 kg", "AÇÚCAR, TIPO: CRISTAL , COLORAÇÃO: BRANCA"), ("arroz tipo 1 pacote de 5 kg", "ARROZ BENEFICIADO, TIPO: AGULHINHA/BRANCO , CLASSE: LONGO FINO"),
+                                                   ("cimento CP II saco de 50 kg", "CIMENTO PORTLAND, TIPO: CP II")])
+def test_o_tamanho_que_a_pessoa_escreveu_vale_mesmo_com_a_descricao_do_catalogo(escrito, catalogo):
+    """A página e a tabela do processo diziam "O pedido não diz quanto vem em cada pacote", com o peso escrito no pedido."""
+    usados = [{"descricao": f"PACOTE DE 5 KG {n}", "unidade": "PACOTE", "vale": 18.0 + n} for n in range(3)]
+    item = {"texto": escrito, "descricao": catalogo, "unidade": "saco" if "saco" in escrito else "pacote", "quantidade": 350}
+    assert pesquisa_de_precos._o_pedido_diz_pouco(item, usados, False) is None
+    assert "não diz quanto vem" in pesquisa_de_precos._o_pedido_diz_pouco({**item, "texto": escrito.split(" ")[0] + " comum"}, usados, False)["frase"]

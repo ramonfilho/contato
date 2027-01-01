@@ -147,14 +147,31 @@ def pesquisar(a: db.Conexao, usuario_id: int, processo_id: int, itens: Sequence[
     return len(itens)
 
 
-def _sozinho(v: db.Conexao, item: dict, hoje: dt.date) -> list[dict]:
+def _sozinho(v: db.Conexao, item: dict, hoje: dt.date, depressa: bool = False) -> list[dict]:
     """O que o banco acha para um item sem o modelo, com a leitura do preço já acertada. Primeiro valem as compras que o programa leu e achou claras (contato/leitura_das_compras.py), que são as mesmas que vão
     ficar depois da conferência. Sem três delas, valem também as em dúvida que começam pelo nome do item e, por fim, a semelhança do texto. O texto do catálogo diz mais do que as compras dizem ("detergente saneante, aspecto físico líquido"), e às vezes a
-    busca com ele junta coisas diferentes, que não dão valor. Aí vale a busca só com o que a pessoa escreveu."""
+    busca com ele junta coisas diferentes, que não dão valor. Aí vale a busca só com o que a pessoa escreveu.
+    `depressa` é para o preço que só aparece enquanto o modelo confere: com três compras do último ano que dizem tudo o que o pedido diz, que são as que valem primeiro, as antigas
+    não se procuram."""
     do_item = _para_o_juiz(item)
-    compras = busca_de_precos.para_conferir(v, _texto(item), hoje, (), item["texto"] or "", juiz_dos_precos.nao_tira(do_item))
+
+    def precos(respostas: Sequence[dict] | None, compras: Sequence[dict]) -> list[dict]:
+        return _pela_medida(item, _escolher(v, item, [{**r, "nota": c["nota"]} for r, c in zip(respostas or (), compras, strict=bool(respostas))]))
+
+    do_ano: list[dict] = []
+
+    def bastam(compras: list[dict]) -> bool:
+        for ler_as in (juiz_dos_precos.sem_perguntar, juiz_dos_precos.com_as_duvidas) if depressa else ():
+            achados = precos(ler_as(do_item, compras), compras)
+            if _da_valor(achados) and sum(l["usa"] and not l["falta"] for l in achados) >= busca_de_precos.MINIMO:
+                do_ano.extend(achados)
+                return True
+        return False
+    compras = busca_de_precos.para_conferir(v, _texto(item), hoje, (), item["texto"] or "", juiz_dos_precos.nao_tira(do_item), bastam)
+    if do_ano:
+        return do_ano
     for respostas in (juiz_dos_precos.sem_perguntar(do_item, compras), juiz_dos_precos.com_as_duvidas(do_item, compras)):
-        achados = _pela_medida(item, _escolher(v, item, [{**r, "nota": c["nota"]} for r, c in zip(respostas or (), compras, strict=bool(respostas))]))
+        achados = precos(respostas, compras)
         if _da_valor(achados):
             return achados
 
@@ -200,14 +217,17 @@ def _da_valor(achados: Sequence[dict]) -> bool:
 
 def _enquanto_confere(con: db.Conexao, usuario_id: int, processo_id: int, itens: Sequence[dict]) -> dict[int, dict[str, Any]]:
     """{item_id: a linha que `pesquisar` gravaria}, para a página ter um preço antes de o modelo responder. Nada se grava aqui: o envio, a tabela e a história do item não veem este preço, e a conferência é
-    que dá o valor. Para em MOSTRA_POR_VEZ_S, com pelo menos um item. O item em que o modelo já leu todas as compras uma vez mostra o preço dessa leitura."""
+    que dá o valor. Para em MOSTRA_POR_VEZ_S, com pelo menos um item, e nada se procura para o item que não cabe nesta chamada: a página pede um item por vez, com seis pedidos ao mesmo tempo (compra.js). O item a que o banco
+    sozinho não dá valor, e em que o modelo já leu todas as compras uma vez, mostra o preço dessa leitura."""
     comeco, achados = time.monotonic(), {}
-    ditas = _o_que_ja_foi_dito(con, usuario_id, processo_id, itens)
-    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
-        for i in itens:
-            if achados and time.monotonic() - comeco >= MOSTRA_POR_VEZ_S:
-                break
-            linhas = _escolher(v, i, ditas[i["id"]]) if i["id"] in ditas else _sozinho(v, i, _hoje())
+    for i in itens:
+        if achados and time.monotonic() - comeco >= MOSTRA_POR_VEZ_S:
+            break
+        with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+            linhas = _sozinho(v, i, _hoje(), depressa=True)
+        ditas = {} if _da_valor(linhas) else _o_que_ja_foi_dito(con, usuario_id, processo_id, [i])
+        with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+            linhas = _escolher(v, i, ditas[i["id"]]) if ditas else linhas
             achados[i["id"]] = {"precos": json.loads(json.dumps(_com_nomes(v, linhas), ensure_ascii=False)), "conferido": False, "sem_comparacao": None, "pesquisados_em": db.agora_iso()}
     return achados
 
@@ -544,7 +564,7 @@ def _o_pedido_diz_pouco(item: Mapping[str, Any], usados: Sequence[dict], pergunt
     if leitura_das_compras.so_o_nome(_para_o_juiz(item)):
         return {"menor": min(p["vale"] for p in usados), "maior": max(p["vale"] for p in usados),
                 "frase": f'O pedido só diz "{(item["texto"] or "").strip().lower()}", sem medida nem tipo. As compras achadas podem ser de tipos diferentes, e o preço muda com isso.'}
-    return _so_de_um_tamanho(item, usados)
+    return _so_de_um_tamanho(_para_o_juiz(item), usados)      # com o que a pessoa escreveu, e não só a descrição do Catálogo Federal, que não diz o "pacote de 5 kg"
 
 
 def _sem_comparar(motivo: str, empresa_respondeu: bool) -> str:
@@ -644,7 +664,13 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, procura: bool = True
             return None
         historia = _historia(v, processo_id, itens)
     if procura and (novos := [i for i in itens if not historia[i["id"]]["vale"]]):
-        pergunta, ditas = _ainda_pesquisa(con, usuario_id, processo_id), _o_que_ja_foi_dito(con, usuario_id, processo_id, novos)
+        pergunta, ditas, comeco, vistos = _ainda_pesquisa(con, usuario_id, processo_id), {}, time.monotonic(), 0
+        # cada item faz a busca dele, e a compra de 20 itens passava dos 30 segundos da função. O item que não cabe nesta chamada vem na seguinte
+        for vistos, i in enumerate(novos, 1):
+            ditas |= _o_que_ja_foi_dito(con, usuario_id, processo_id, [i])
+            if time.monotonic() - comeco >= PROCURA_POR_VEZ_S:
+                break
+        novos = novos[:vistos]
         with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
             if pergunta(a):
                 for i in (i for i in novos if i["id"] in ditas):

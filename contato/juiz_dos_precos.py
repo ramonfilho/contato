@@ -417,13 +417,13 @@ def conferir(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], chav
         iguais.setdefault((_palavras(c["descricao"])[:TAMANHO_DA_COMPRA], para_o_modelo(c["unidade"] or "")), []).append(c)      # a que muda só na pontuação é a mesma pergunta
     fila = [dela[0] for dela in iguais.values()]
 
-    def uma(bloco: Sequence[Mapping[str, Any]]) -> tuple[dict[Any, dict[str, Any]], float] | None:
+    def uma(bloco: Sequence[Mapping[str, Any]]) -> tuple[dict[Any, dict[str, Any]] | None, float] | None:
         sobra = None if tempo is None else tempo - (time.monotonic() - comeco)
         try:
             resposta, custo = _perguntar(SISTEMA_DAS_COMPRAS, _pergunta_das_compras(item, bloco), chave, chamada, True, sobra)
         except juiz.ErroDoJuiz:
             return None
-        return ler_resposta(resposta, item, bloco, lidas), custo
+        return ler_resposta(resposta, item, bloco, lidas) if resposta.strip() else None, custo
 
     sozinho = sum(respostas[c["id"]].get("lido") == leitura.ENTRA and _serve(respostas[c["id"]]) and not respostas[c["id"]]["falta"] and bool(c.get("nova", True)) for c in compras) >= busca.MINIMO
     for leva, quantas in enumerate(PERGUNTAS):
@@ -436,8 +436,10 @@ def conferir(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], chav
             partes = list(grupo.map(uma, blocos))
         perguntou += len(blocos)
         for lido in filter(None, partes):
-            responderam += 1
             gasto += lido[1]
+            if lido[0] is None:       # o pensamento gastou o teto todo, e a resposta veio vazia: é como se o modelo não respondesse, e o item não fecha sem preço por isso
+                continue
+            responderam += 1
             for dela in iguais.values():
                 if r := lido[0].get(dela[0]["id"]):
                     respostas |= {c["id"]: {**r, "id": c["id"]} for c in dela}

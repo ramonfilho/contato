@@ -68,12 +68,42 @@ def test_a_procura_de_um_item_vai_ao_banco_no_maximo_cinco_vezes(banco, quem, co
     assert sum(p["usa"] for p in achadas) == 3 and len(idas) <= 5
 
 
+def _tres_itens(quem):  # noqa: F811
+    itens = [{"tipo": None, "codigo": None, "quantidade": "1", "texto": f"cadeira de rodas {n}", "unidade": "unidade"} for n in range(3)]
+    return certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=itens)["id"]
+
+
 def test_a_compra_grande_nao_passa_do_prazo_e_a_chamada_seguinte_termina(quem, compra, monkeypatch):  # noqa: F811
     monkeypatch.setattr(pesquisa_de_precos, "PROCURA_POR_VEZ_S", 0.0)
-    itens = [{"tipo": None, "codigo": None, "quantidade": "1", "texto": f"cadeira de rodas {n}", "unidade": "unidade"} for n in range(3)]
-    grande = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=itens)["id"]
+    grande = _tres_itens(quem)
     faltam = [sum(i["falta"] == "sem_pesquisa" for i in certo("precos.ler", usuario_id=quem["saude"], processo_id=grande)["itens"]) for _ in range(3)]
     assert faltam == [2, 1, 0]
+
+
+def test_o_preco_que_aparece_antes_da_conferencia_so_procura_o_item_que_cabe_na_chamada(quem, compra, monkeypatch):  # noqa: F811
+    """Com o tipo dos itens já dito pelo modelo, a busca de todos era refeita antes de mostrar um: no pedido de 10 itens, 8 ficavam de 8 a 18 segundos sem preço."""
+    for n in range(3):          # os tipos dos três ficam guardados, e a compra com os três começa sem pesquisa
+        assert preparar(quem, _outra(quem, "saude", "1", f"cadeira de rodas {n}"), modelo(outro=("DOBRAVEL",)))["faltam"] == 0
+    outra, buscas, de_verdade = _tres_itens(quem), [], busca_de_precos.para_conferir
+    monkeypatch.setattr(busca_de_precos, "para_conferir", lambda *a, **k: buscas.append(a[1]) or de_verdade(*a, **k))
+    itens = [i["item_id"] for i in certo("consultadas.pesquisa", usuario_id=quem["saude"], processo_id=outra, procura=False)["itens"]]
+    for nome, procura in (("MOSTRA_POR_VEZ_S", {"procura": False, "mostra": itens}), ("PROCURA_POR_VEZ_S", {})):
+        buscas.clear()
+        monkeypatch.setattr(pesquisa_de_precos, nome, 0.0)
+        r = certo("consultadas.pesquisa", usuario_id=quem["saude"], processo_id=outra, **procura)
+        assert len(set(buscas)) == 1 and (r.get("mostrados", itens[:1]), sum(i["falta"] == "sem_pesquisa" for i in r["itens"])) == (itens[:1], 2), nome
+
+
+def test_com_tres_compras_do_ultimo_ano_o_preco_que_aparece_antes_nao_procura_as_antigas(banco, quem, compra, monkeypatch):  # noqa: F811
+    item = {"id": 1, "texto": "cadeira de rodas dobravel", "descricao": None, "quantidade": 2, "unidade": "unidade"}
+    carregar(banco, *(preco(n, 90.0, dias=500) for n in (21, 22, 23)))
+    desde, procura = [], busca_de_precos.candidatos
+    monkeypatch.setattr(busca_de_precos, "candidatos", lambda con, pesos, de, *a, **k: desde.append(de) or procura(con, pesos, de, *a, **k))
+    hoje = pesquisa_de_precos._hoje()
+    for depressa in (True, False):
+        usados = [l["preco"] for l in pesquisa_de_precos._sozinho(banco, item, hoje, depressa=depressa) if l["usa"]]
+        assert len(usados) >= 3 and 90.0 not in usados
+    assert len(desde) == 3 and len(set(desde)) == 2       # uma ida com pressa, e as duas sem ela
 
 
 def _outra(quem, usuario, quantidade="7", texto="Cadeira  de RODAS", unidade="Unidade"):  # noqa: F811
