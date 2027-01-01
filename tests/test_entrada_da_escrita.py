@@ -204,6 +204,19 @@ def test_a_norma_do_objeto_vai_como_sugestao_porque_a_tabela_casa_por_palavra(qu
     assert "Lei 11.788/2008" in regulado and "tabela das normas por objeto" in escrita["sugestoes"][0]["origem"] and "sugestão" not in escrita["partes"][0]["texto"]
 
 
+@pytest.mark.parametrize("objeto", ["Detergente neutro de 500 ml", "Soro fisiológico de 500 ml", "Transporte escolar"])
+def test_quem_escreve_nao_parte_a_exigencia_no_meio_e_o_papel_sai_sem_a_marca(quem, ligada, objeto):  # noqa: F811
+    lida = certo("compra.ler", usuario_id=quem["saude"], processo_id=abrir(quem["saude"]))
+    lida["itens"][0]["texto"] = objeto
+    regulado = entrada_da_escrita.montar(lida, tipo=TERMO, dia=date(2027, 1, 4))["lei"]["objeto_regulado"]
+    assert regulado.count("(sugestão: ") > 1
+    # a versão sem IA separa as exigências assim, e juntava só os pedaços com a palavra "licença" ou "alvará"
+    assert re.split(r", (?=[a-zà-ú]+)| e (?=(?:alvará|licença|registro|certificado|produto)\b)", regulado) == [regulado]
+    e = escrita_da_compra.converter({TERMO: f"1. REQUISITOS\n\n1.1. {regulado}.\n"}, f"1. A norma vale? {regulado} (a) sim (b) não\n")[TERMO]
+    assert escrita_da_compra.NAO_SEPARA in regulado and escrita_da_compra.NAO_SEPARA not in str(e) and "\\u2060" not in str(e)
+    assert ", art. " in e["partes"][0]["texto"] and e["partes"][0]["texto"].count("(") == e["partes"][0]["texto"].count(")") and "sugest" not in e["partes"][0]["texto"]
+
+
 @pytest.mark.parametrize("itens, codigo, servico", [
     ([("material", "Aluguel de cadeira", "unidade")], "", False), ([("servico", "Cadeira", "unidade")], "", True), ([("servico", "Limpeza", "mês"), ("material", "Sabão", "caixa")], "", False),
     ([(None, "Cadeira de rodas", "unidade")], "1131.10.301.0002.2074.33903900", True), ([(None, "Limpeza de vidro", "unidade")], "1131.10.301.0002.2074.44905200", False),

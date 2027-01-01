@@ -74,6 +74,10 @@ def test_do_pedido_ao_termo_aprovado_a_resposta_atravessa_os_documentos_e_a_troc
     lido = documento(quem["saude"], compra, TERMO)
     textos = [p["texto"] for p in lido["partes"]]
     assert "A compra é por compra por ata de registro de preços" in textos[0] and textos[1:] == ["2.1. A unidade usa 40 por mês.", DELA, "4.1. Gestor: Pessoa de Teste."] and not faltam(lido)
+    # e a resposta que veio do estudo ainda muda no termo
+    cadeiras = next(p for p in lido["documento"]["escrita"]["perguntas"] if p["texto"] == "Quantas cadeiras por mês?")
+    responde(quem, compra, cadeiras["id"], {cadeiras["campos"][0]["id"]: "55"}, opcao=1, tipo=TERMO)
+    assert documento(quem["saude"], compra, TERMO)["partes"][1]["texto"] == "2.1. A unidade usa 55 por mês."
     aviso = tela_do_documento._reescrito(lido["documento"], lido["partes"], "pronto")
     assert "escreveu este documento de novo, porque a forma da compra mudou." in aviso and "O que foi corrigido à mão continua" in aviso
     enviar_e_aprovar(quem, compra, "termo-de-referencia")

@@ -883,7 +883,7 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "documento.trocar_dado": ({"usuario_id", "processo_id", "tipo", "visto", "escolhidas"}, set()),
     "documento.desfazer_troca": ({"usuario_id", "processo_id", "tipo", "troca"}, set()),
     "documento.devolver_o_termo": ({"usuario_id", "processo_id"}, set()),
-    "documento.responder": ({"usuario_id", "processo_id", "tipo", "respostas"}, set()),
+    "documento.responder": ({"usuario_id", "processo_id", "tipo", "respostas"}, {"sobre"}),
     "precos.ler": ({"usuario_id", "processo_id"}, set()),   # a pesquisa de preços (contato/pesquisa_de_precos.py): ler pesquisa sozinho o item que falta
     "precos.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"preco_id", "texto", "empresa", "valor", "dia", "anexo", "devolve"}),
     "precos.justificar_todas": ({"usuario_id", "processo_id"}, set()),

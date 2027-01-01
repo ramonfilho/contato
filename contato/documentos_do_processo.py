@@ -469,7 +469,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
         lidas = [dict(p) for p in v.execute(PARTES_DE_AGORA, (documento["id"],)).fetchall()]
         ficha, mudancas = troca_do_dado.ler_ficha(v, processo_id)
         linhas = troca_do_dado.cliques(v, processo_id) if ficha else []
-        da_escrita = resposta_no_documento.para_a_pagina(v, tipo, ficha, lidas) if documento["estado"] == "pronto" else None          # as perguntas e as sugestões do termo e do estudo
+        da_escrita = resposta_no_documento.para_a_pagina(tipo, ficha, lidas) if documento["estado"] == "pronto" else None          # as perguntas e as sugestões do termo e do estudo
         trocou = troca_do_dado.feitas(compra, tipo, lidas, linhas)
         itens = troca_do_dado.para_escolher(v, compra, troca_do_dado.juntos({"id": quem_le.id, "papel": quem_le.papel}, compra, tipo), ficha, mudancas, linhas) if quem_le and documento["estado"] == "pronto" else []
         no_termo = troca_do_dado.no_termo_aprovado(v, compra, ficha, mudancas, linhas) if tipo != troca_do_dado.TERMO else []

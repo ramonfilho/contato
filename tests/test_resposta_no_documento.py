@@ -1,6 +1,8 @@
 """A resposta da pessoa entra no texto do termo e do estudo, sem IA, no texto e nas tabelas (contato/resposta_no_documento.py, 31/12/2026).
 
 A compra e os documentos são inventados. Cada teste grava a escrita pelo mesmo caminho de quem escreve, e responde pela função do banco, com o usuário restrito."""
+from decimal import Decimal
+
 import pytest
 
 from contato import escrita_da_compra as escrita
@@ -157,6 +159,29 @@ def test_a_conta_que_nao_fecha_volta_a_pedir_o_total(quem, ligada):  # noqa: F81
     assert ler(quem, compra)[1][2]["texto"].endswith("R$ 60,00.") and ler(quem, compra)[0]["faltam"] == 4
 
 
+def test_o_numero_com_palavra_entra_inteiro_na_conta_ou_a_pessoa_escreve_o_total(quem, ligada):  # noqa: F811
+    compra = no_estudo(quem, a_conta())
+    quantidade, preco = ler(quem, compra)[0]["perguntas"]
+    campo, um = id_do_lugar("quantidade do item 1"), id_do_lugar("preço unitário, item 1")
+    responde(quem, compra, preco["id"], {um: "10,50"})
+    for dita, total in (("3 mil", "R$ 31.500,00"), ("1,5 mil caixas", "R$ 15.750,00"), ("2 dúzias", "[FALTA: total do item, item 1]")):
+        responde(quem, compra, quantidade["id"], {campo: dita}, opcao=2)
+        e, partes, _ = ler(quem, compra)
+        assert partes[2]["quadros"][0]["linhas"][0] == ["1", dita, "R$ 10,50", total]
+    assert "total do item, item 1" in [c["nome"] for c in e["perguntas"][1]["campos"]]          # o sistema não adivinha quantos são, e pede o total
+    responde(quem, compra, quantidade["id"], opcao=0)
+    responde(quem, compra, preco["id"], {um: "2 mil"})
+    assert ler(quem, compra)[1][2]["quadros"][0]["linhas"][0][-1] == "R$ 80.000,00"
+
+
+@pytest.mark.parametrize("texto, vale", [
+    ("3 mil", 3000), ("3mil", 3000), ("R$ 2 mil", 2000), ("2 milhões de reais", 2_000_000), ("3 (três) mil caixas", 3000), ("1.620 (mil seiscentos e vinte) caixas", 1620), ("R$ 1.234,50", Decimal("1234.50")),
+    ("48 vasos", 48), ("12 meses", 12), ("10 diárias", 10), ("R$ 10,50 por caixa", Decimal("10.50")), ("2 dúzias", None), ("3 mil e quinhentos", None), ("3 e meia", None), ("50 centavos", None), ("10 %", None),
+    ("10 caixas com doze", None), ("2 centos", None), ("3 k", None), ("R$ 200 por mês", None), ("1.500 mil", None), ("10 a 20", None), ("5 a dez", None), ("mil", None), ("", None)])
+def test_o_numero_de_uma_celula(texto, vale):
+    assert escrita.numero(texto) == vale
+
+
 def test_o_lugar_sem_pergunta_e_um_campo_por_linha_e_se_apaga(quem, ligada):  # noqa: F811
     compra = no_estudo(quem, a_conta())
     lugares = ler(quem, compra)[0]["lugares"]
@@ -236,7 +261,7 @@ def test_a_reescrita_recebe_as_respostas_e_a_que_chega_no_meio_nao_se_perde(quem
     gravar(quem["saude"], compra, ESTUDO, a_conta(), de_novo=True)
     e, partes, _ = ler(quem, compra)
     assert partes[2]["quadros"][0]["linhas"][0][1] == "1.200" and "10 dias úteis" in partes[1]["texto"] and partes[3]["quadros"][0]["linhas"][1][2] == "Fiscal de teste"
-    assert [p["texto"] for p in e["perguntas"]] == ["Qual é o preço de cada vaso?"]
+    assert [(p["texto"], p["respondida"]) for p in e["perguntas"]] == [("Quantos vasos pequenos?", True), ("Qual é o preço de cada vaso?", False)]
     # a sugestão mudada ainda se muda outra vez, e a próxima escrita leva a última
     responde(quem, compra, e["sugestoes"][0]["id"], {"texto": "20 dias úteis"})
     assert "20 dias úteis" in ler(quem, compra)[1][1]["texto"]
@@ -245,6 +270,44 @@ def test_a_reescrita_recebe_as_respostas_e_a_que_chega_no_meio_nao_se_perde(quem
     # quem escreve leu a ficha antes da resposta: a do banco vale
     velha, agora = {"regras": {}, "decide": {}, "respostas": {}, "escrita": {TERMO: {"perguntas": []}}}, {"regras": {}, "decide": {}, "respostas": {"p-1": {}}, "escrita": {ESTUDO: {"perguntas": [1]}, TERMO: {"perguntas": [2]}}}
     assert ficha_guardada.com_as_correcoes(velha, agora) == {**agora, "escrita": {ESTUDO: {"perguntas": [1]}, TERMO: {"perguntas": []}}}
+
+
+def test_depois_de_o_documento_ser_escrito_de_novo_a_resposta_ainda_muda_na_tabela_e_no_total(quem, versao):  # noqa: F811
+    compra = no_estudo(quem, a_conta())
+    quantidade, preco = ler(quem, compra)[0]["perguntas"]
+    campo = id_do_lugar("quantidade do item 1")
+    fiscal = ler(quem, compra)[0]["lugares"]["nome (Gestão do contrato), Fiscal"]
+    responde(quem, compra, quantidade["id"], {campo: "4000"}, opcao=2)
+    responde(quem, compra, preco["id"], {id_do_lugar(f"preço unitário, item {n}"): "2" for n in (1, 2)})
+    responde(quem, compra, fiscal["id"], {"texto": "Pessoa de Teste"})
+    for dita, total in (("1200", "R$ 2.420,00"), ("50", "R$ 120,00")):          # a segunda escrita parte do que a primeira guardou
+        gravar(quem["saude"], compra, ESTUDO, a_conta(), de_novo=True)
+        e, partes, _ = ler(quem, compra)
+        assert e["perguntas"][0]["respondida"] and e["lugares"]["nome (Gestão do contrato), Fiscal"]["valor"] == "Pessoa de Teste" and e["faltam"] == 3
+        assert responde(quem, compra, quantidade["id"], {campo: dita}, opcao=2) == {"gravada": True}
+        tabela, texto = (ler(quem, compra)[1][2][k] for k in ("quadros", "texto"))
+        assert tabela[0]["linhas"][0][1] == dita and tabela[0]["linhas"][-1][-1] == total and texto.endswith(f"{total}.")
+    responde(quem, compra, fiscal["id"], {"texto": ""}, visto=ler(quem, compra)[0]["lugares"]["nome (Gestão do contrato), Fiscal"]["visto"])
+    assert ler(quem, compra)[1][3]["quadros"][0]["linhas"][1][1] == "[FALTA: nome (Gestão do contrato), Fiscal]"
+    # a parte que a pessoa corrige à mão depois continua dela, e a resposta que muda não a troca
+    certo("documento.corrigir_parte", usuario_id=quem["saude"], processo_id=compra, tipo=ESTUDO, ordem=2, sobre=ler(quem, compra)[1][2]["id"], texto="2.1. Escrito pela pessoa.")
+    responde(quem, compra, quantidade["id"], {campo: "60"}, opcao=2)
+    assert ler(quem, compra)[1][2]["texto"] == "2.1. Escrito pela pessoa."
+
+
+def test_a_resposta_diz_quando_o_documento_mudou_alem_dela(quem, ligada):  # noqa: F811
+    compra = no_estudo(quem, a_conta())
+    e, partes, _ = ler(quem, compra)
+    na_tela, (quantidade, preco) = max(p["id"] for p in partes.values()), e["perguntas"]
+
+    def manda(qual, valores, opcao=None, visto=""):
+        return certo("documento.responder", usuario_id=quem["saude"], processo_id=compra, tipo=ESTUDO, respostas=[{"qual": qual, "opcao": opcao, "valores": valores, "visto": visto}], sobre=na_tela)
+    assert manda(quantidade["id"], {}, 0) == {"gravada": True} == manda(quantidade["id"], {}, 0)          # a segunda é a mesma, mandada de novo porque a volta não chegou
+    assert manda(preco["id"], {id_do_lugar("preço unitário, item 1"): "2"}) == {"gravada": True, "tambem_mudou": "uma parte"}
+    gravar(quem["saude"], compra, ESTUDO, a_conta(), de_novo=True)
+    cargo = e["lugares"]["cargo (Gestão do contrato), Fiscal"]["id"]
+    assert manda(cargo, {"texto": "Fiscal de teste"}) == {"gravada": True, "tambem_mudou": "o texto todo"}
+    assert manda(cargo, {"texto": "Outro"}) == {"gravada": False, "mudou": True, "tambem_mudou": "o texto todo"}
 
 
 def test_so_quem_escreve_responde_e_so_antes_de_enviar(quem, ligada):  # noqa: F811
@@ -269,4 +332,7 @@ def test_o_total_so_sai_da_tabela_que_se_entende():
     assert total(["Item", "Quantidade", "Valor unitário", "Valor total"], ["1", "1.000", "R$ 0,055", "[FALTA: t]"]) == {"t": "R$ 55,00"}
     assert total(["Item", "Quantidade", "Valor mensal por van", "Total em 12 meses"], ["1", "2", "R$ 10,00", "[FALTA: t]"]) == {}          # faltam os 12 meses na conta
     assert total(["Item", "Quantidade", "Valor unitário", "Valor total"], ["1", "10 a 20", "R$ 1,00", "[FALTA: t]"]) == {}
+    assert total(["Item", "Quantidade", "Valor unitário", "Valor total"], ["1", "3 mil", "R$ 10,50", "[FALTA: t]"]) == {"t": "R$ 31.500,00"}
+    assert total(["Item", "Quantidade", "Valor unitário", "Valor total"], ["1", "10 por escola", "R$ 10,50", "[FALTA: t]"]) == {}
+    assert total(["Item", "Quantidade", "Valor unitário", "Valor total"], ["1", "10 caixas", "10,50 por caixa", "[FALTA: t]"]) == {"t": "R$ 105,00"}
     assert id_da_sugestao({"trecho": "A", "valor": "a"}) == id_da_sugestao({"trecho": "a", "valor": "a"}) and troca_do_dado.a_mao_com_a_resposta_velha([], []) == []

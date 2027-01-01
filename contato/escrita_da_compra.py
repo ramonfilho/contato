@@ -24,7 +24,8 @@ QUEM GRAVA (o nascimento do documento)
   escritas = converter({"termo_de_referencia": texto}, lista, ja_feitas=[as perguntas do estudo])
   escrita = com_respostas(no_limite(escritas["termo_de_referencia"], ja_na_compra=quantas o estudo fez), respostas)
   documento.partes recebe lista_das_partes(escrita). Para cada item de partes_prontas(escrita), documento.gravar_parte recebe antes {ordem, estado: "escrevendo"}, e depois o item.
-  documento.guardar_ficha recebe na_ficha(ficha, tipo, escrita). A ficha guarda as perguntas e as sugestões em ficha["escrita"][tipo], e as respostas em ficha["respostas"].
+  documento.guardar_ficha recebe na_ficha(ficha, tipo, escrita), com a escrita que com_respostas devolveu. A ficha guarda em ficha["escrita"][tipo] todas as perguntas, também as respondidas, as
+    sugestões e, em `sem`, o texto sem as respostas das partes em que elas entraram. É por ele que a pessoa muda uma resposta depois de o documento ser escrito de novo. As respostas ficam em ficha["respostas"].
 QUEM MOSTRA (a tela e o PDF)
   da_ficha(ficha, tipo) devolve as perguntas e as sugestões. em_ordem(texto, quadros) põe cada quadro depois do item dele. Documento antigo sai como hoje, com os quadros no fim.
 QUEM RESPONDE
@@ -35,9 +36,10 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import os
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -74,6 +76,8 @@ def limites() -> tuple[int, int]:
 
 # --- o que as duas versões escrevem ---------------------------------------------------------------------------------------------------------------------
 
+# A entrada o põe depois da vírgula e do "e" que não separam nada, como em "Lei 6.360/1976, art. 12" (contato/entrada_da_escrita.py). Não se vê, e sai aqui
+NAO_SEPARA = "\u2060"
 _PARTE = re.compile(r"(\d{1,3})\.\s+(\S.*?)\s*$")
 _ITEM = re.compile(r"(\d{1,3}(?:\.\d{1,3})+)\.?\s")
 _ALINEA = re.compile(r"\s*[a-z]{1,2}\)\s")
@@ -365,8 +369,8 @@ def converter(documentos: Mapping[str, str], lista: str, *, ja_feitas: Sequence[
     lidos: dict[str, tuple[_Leitor, list[dict[str, Any]]]] = {}
     for t in tipos:
         leitor = _Leitor()
-        lidos[t] = leitor, [leitor.parte(p) for p in _partes(documentos[t], t)]
-    feitas, todas, saem = {p["id"] for p in ja_feitas}, _perguntas(lista), {}
+        lidos[t] = leitor, [leitor.parte(p) for p in _partes(documentos[t].replace(NAO_SEPARA, ""), t)]
+    feitas, todas, saem = {p["id"] for p in ja_feitas}, _perguntas(lista.replace(NAO_SEPARA, "")), {}
     sem_lugar = {p["numero"] for p in todas if not any(p["numero"] in lidos[t][0].citada for t in tipos)}
     for t in tipos:
         leitor, partes = lidos[t]
@@ -449,15 +453,23 @@ def id_da_sugestao(s: Mapping[str, Any]) -> str:
     return s.get("id") or "s-" + hashlib.md5(f"{simples(s['trecho'])}|{s['valor']}".encode(), usedforsecurity=False).hexdigest()[:10]
 
 
-_NUMERO = re.compile(r"(?:R\$ ?)?(\d{1,3}(?:\.\d{3})+|\d+)(,\d+)?(?:\s+[^\d\[]*)?")
+_NUMERO = re.compile(r"(?:R\$ ?)?(\d{1,3}(?:\.\d{3})+|\d+)(,\d+)?(?: ?(mil|milh[ãa]o|milh[õo]es)\b)?((?:(?<=\w) [^\d\[]*)?)", re.IGNORECASE)
+_EXTENSO, _VEZES = re.compile(r"\([^()\d\[]*\)"), {"mil": 1_000, "milhao": 1_000_000, "milhoes": 1_000_000}
+# a palavra depois do número que muda a conta: "2 dúzias", "3 e meia", "50 centavos", "10 caixas com doze", "R$ 200 por mês". O sistema não adivinha, e a pessoa escreve o total
+_MUDA_A_CONTA = re.compile(r"\b(?:duzias?|dezenas?|centenas?|centos?|cem|milhar(?:es)?|milheiros?|grosas?|mil|mi|k|bi|milh(?:ao|oes)|bilh(?:ao|oes)|centavos?|meia|meio|metade|e|ou|ate|%|"
+                           r"dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|catorze|quatorze|quinze|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|\w+centos|"
+                           r"(?:por|ao|a cada|cada|no) (?:hora|dia|semana|quinzena|mes|bimestre|trimestre|semestre|ano)|mensal|mensais|anual|anuais)(?!\w)|%")
+_POR_ALGUEM = re.compile(r"\b(?:por|cada|ao|aos)\b")          # "10 por escola" não diz a quantidade
 _QUANTIDADE, _DE_UM = re.compile(r"quantidade(?! por\b)(?! de precos).*"), re.compile(r"(?:valor|preco) (?:unitario|de um|por (?:unidade|litro|quilo|hora|metro))(?: r)?")
 _DO_TOTAL, _DO_TEMPO = re.compile(r"(?:valor )?total(?: do item| geral)?(?: r)?"), re.compile(r"\b(?:mes|meses|mensal|parcelas?|vezes|diarias?)\b")
 
 
 def numero(texto: str) -> Decimal | None:
-    """O número de uma célula, como "R$ 1.234,50" ou "48 vasos". Duas quantidades na mesma célula não são um número."""
-    m = _NUMERO.fullmatch(texto.strip())
-    return Decimal(m[1].replace(".", "") + (m[2] or "").replace(",", ".")) if m else None
+    """O número de uma célula, como "R$ 1.234,50", "48 vasos", "3 mil" ou "20 (vinte) caixas". Duas quantidades na mesma célula não são um número, nem a que vem com uma palavra que muda a conta."""
+    m = _NUMERO.fullmatch(" ".join(_EXTENSO.sub(" ", texto).split()))
+    if not m or _MUDA_A_CONTA.search(simples(m[4])) or (m[3] and "." in m[1]):
+        return None
+    return Decimal(m[1].replace(".", "") + (m[2] or "").replace(",", ".")) * (_VEZES[simples(m[3])] if m[3] else 1)
 
 
 def em_reais(valor: Decimal) -> str:
@@ -480,17 +492,20 @@ def _colunas_da_conta(cabeca: Sequence[str]) -> tuple[int | None, int | None, in
     return (quais[0][0], quais[1][0], quais[2][0]) if len(quais[0]) == len(quais[1]) == 1 else (None, None, quais[2][0])
 
 
-def _do_quadro(q: Mapping[str, Any]) -> list[tuple[str, list[str], Decimal | None]]:
-    """[(o lugar do total, as células de que ele sai, o total quando elas já têm número)] de uma tabela."""
+def _do_quadro(q: Mapping[str, Any]) -> list[tuple[str, bool, Decimal | None]]:
+    """[(o lugar do total, se ele só espera a pessoa escrever a quantidade ou o preço, o total quando os dois já têm número)] de uma tabela."""
     if not (quais := _colunas_da_conta(q["cabeca"])):
         return []
     quantidade, de_um, total = quais
+
+    def linha(lugar: str, celulas: Sequence[str], numeros: Sequence[Decimal | None], conta: Callable[[Sequence[Any]], Any]) -> tuple[str, bool, Decimal | None]:
+        tem = bool(celulas) and None not in numeros
+        return _so_lugar(lugar), not tem and all(n is not None or bool(_so_lugar(c)) for c, n in zip(celulas, numeros, strict=True)), conta(numeros) if tem else None
     itens, saem = [l for l in q["linhas"] if not simples(l[0]).startswith("total")], []
     for l in itens if quantidade is not None and de_um is not None else ():
-        a, b = numero(l[quantidade]), numero(l[de_um])
-        saem.append((_so_lugar(l[total]), [l[quantidade], l[de_um]], a * b if a is not None and b is not None else None))
-    somas = [numero(l[total]) for l in itens]
-    saem += [(_so_lugar(l[total]), [i[total] for i in itens], sum(map(Decimal, somas)) if itens and None not in somas else None) for l in q["linhas"] if simples(l[0]).startswith("total")]
+        quantos = None if _POR_ALGUEM.search(simples(l[quantidade])) else numero(l[quantidade])
+        saem.append(linha(l[total], [l[quantidade], l[de_um]], [quantos, numero(l[de_um])], lambda n: n[0] * n[1]))
+    saem += [linha(l[total], [i[total] for i in itens], [numero(i[total]) for i in itens], sum) for l in q["linhas"] if simples(l[0]).startswith("total")]
     return [s for s in saem if s[0]]
 
 
@@ -507,7 +522,7 @@ def da_conta(partes: Sequence[Mapping[str, Any]]) -> dict[str, str]:
 
 def esperam_a_conta(partes: Sequence[Mapping[str, Any]]) -> set[str]:
     """Os totais abertos que o sistema calcula sozinho assim que a pessoa escrever a quantidade ou o preço deles. A página não os pede."""
-    return {nome for p in partes for q in p.get("quadros") or [] for nome, de, valor in _do_quadro(q) if valor is None and all(numero(c) is not None or _so_lugar(c) for c in de)}
+    return {nome for p in partes for q in p.get("quadros") or [] for nome, espera, _ in _do_quadro(q) if espera}
 
 
 def valores_das_respostas(escrita: Escrita, respostas: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
@@ -563,14 +578,29 @@ def com_a_conta(escrita: Escrita, respostas: Mapping[str, Mapping[str, Any]]) ->
 
 def com_respostas(escrita: Escrita, respostas: Mapping[str, Mapping[str, Any]]) -> Escrita:
     """A escrita nova com o que as pessoas já responderam: o valor entra em todo lugar do mesmo nome, o total que dependia dele é calculado, e a pergunta respondida não volta. A que ainda
-    tem lugar aberto fica."""
+    tem lugar aberto fica. `sem` é a escrita que entrou, sem as respostas: na_ficha a guarda, para a resposta ainda poder mudar."""
     partes, sugestoes = montar(escrita, respostas, com_a_conta(escrita, respostas))
     abertos, ficam = lugares(partes), []
     for p in escrita["perguntas"]:
         faltam = [l for l in p["lugares"] if l in abertos]
         if faltam or (not p["lugares"] and p["id"] not in respostas):
             ficam.append({**p, "lugares": faltam, "opcoes": [{**o, "entra": {k: v for k, v in o["entra"].items() if k in faltam}, "pede": [l for l in o["pede"] if l in faltam]} for o in p["opcoes"]]})
-    return {"partes": partes, "perguntas": ficam, "sugestoes": sugestoes}
+    return {"partes": partes, "perguntas": ficam, "sugestoes": sugestoes, "sem": escrita}
+
+
+def _marca_do_texto(parte: Mapping[str, Any]) -> str:
+    return hashlib.sha256(json.dumps([(parte.get("texto") or "").strip(), parte.get("quadros") or []], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:20]
+
+
+def sem_as_respostas(de: Sequence[Mapping[str, Any]], montadas: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """{ordem: {texto, quadros, montada}} das partes em que entrou alguma resposta: como a parte é sem elas, e a marca da parte montada."""
+    return {str(p["ordem"]): {"texto": p.get("texto") or "", "quadros": p.get("quadros") or [], "montada": _marca_do_texto(m)} for p, m in zip(de, montadas, strict=True) if _marca_do_texto(p) != _marca_do_texto(m)}
+
+
+def sem_resposta(parte: Mapping[str, Any], sem: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """A parte gravada, como ela é sem as respostas. Quando o texto de agora é outro (a pessoa corrigiu a parte, ou o sistema a escreveu de novo), é ele que passa a ser o texto sem respostas."""
+    dela = sem.get(str(parte["ordem"]))
+    return {**parte, "texto": dela["texto"], "quadros": dela["quadros"]} if dela and dela["montada"] == _marca_do_texto(parte) else dict(parte)
 
 
 def lista_das_partes(escrita: Escrita) -> list[dict[str, Any]]:
@@ -584,12 +614,12 @@ def partes_prontas(escrita: Escrita) -> list[dict[str, Any]]:
 
 
 def na_ficha(ficha: Mapping[str, Any] | None, tipo: str, escrita: Escrita) -> dict[str, Any]:
-    """A ficha da compra com as perguntas e as sugestões deste documento. O que ela já tinha, com as respostas e o outro documento, continua."""
-    nova = copy.deepcopy(dict(ficha or {}))
+    """A ficha da compra com as perguntas, as sugestões e o texto sem respostas deste documento. O que ela já tinha, com as respostas e o outro documento, continua."""
+    nova, de = copy.deepcopy(dict(ficha or {})), escrita.get("sem") or escrita
     nova.setdefault("regras", {})
     nova.setdefault("decide", {})
     nova.setdefault("respostas", {})
-    nova.setdefault("escrita", {})[tipo] = copy.deepcopy({k: escrita[k] for k in ("perguntas", "sugestoes")})
+    nova.setdefault("escrita", {})[tipo] = copy.deepcopy({"perguntas": de["perguntas"], "sugestoes": de["sugestoes"], "sem": sem_as_respostas(de["partes"], escrita["partes"])})
     return nova
 
 

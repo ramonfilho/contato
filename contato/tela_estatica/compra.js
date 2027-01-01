@@ -670,11 +670,17 @@
   });
 
   // ---- as respostas do termo e do estudo (contato/tela_das_respostas.py): cada uma grava no clique, ou quando a pessoa sai do campo, e a página troca só o que mudou. Uma vai de cada vez, na ordem em
-  // que a pessoa respondeu, e a que não chegou é mandada de novo sozinha. O botão de enviar espera a última
+  // que a pessoa respondeu, e a que não chegou é mandada de novo sozinha. O botão de enviar espera a última, e só manda quando o que está na tela é o que está guardado
   var respostas = document.getElementById('respostas');
   if (respostas) {
-    var fila = [], indoAgora = false, querEnviar = null, tentativas = 0, estadoDela = $('[data-estado-da-resposta]'), visto = respostas.elements.vistos;
+    var fila = [], indoAgora = false, querEnviar = null, podeEnviar = false, abreDeNovo = false, tentativas = 0, estadoDela = $('[data-estado-da-resposta]'), visto = respostas.elements.vistos;
     var dizDela = function (texto) { estadoDela.textContent = texto; estadoDela.closest('section').hidden = !texto && !$('.pergunta,.confira', estadoDela.closest('section')); };
+    // a resposta não entrou, ou o texto mudou sem a pessoa ler: o envio que esperava não sai, e ela vê por quê
+    var avisa = function (texto) {
+      var esperava = querEnviar; querEnviar = null;
+      dizDela(texto + (esperava ? ' O documento ainda não foi enviado. Confira e envie.' : ''));
+      if (esperava) { estadoDela.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    };
     var dono = function (el) { return el.closest && el.closest('[data-da-resposta]'); };
     var pedidoDela = function (quais) {
       var pede = new URLSearchParams();
@@ -700,11 +706,11 @@
       if (volta) { volta.hidden = false; volta.focus({ preventScroll: true }); if (marca && marca[0] !== null) { try { volta.setSelectionRange(marca[0], marca[1]); } catch (erro) { /* idem */ } } }
     };
     var recebe = function (d, qual) {
-      if (d.abre) { location.reload(); return; }
+      if (d.abre) { abreDeNovo = true; return; }
       visto.value = d.vistos; respostas.setAttribute('data-ultima', Math.max(d.ultima, Number(respostas.getAttribute('data-ultima')) || 0));
       d.partes.forEach(function (p) { var velha = document.getElementById('parte-' + p.ordem); if (velha && $('.corrigir', velha) && $('.corrigir', velha).hidden) { trocaPedaco(velha, p.html, qual); } });
       Object.keys(d.perguntas).forEach(function (id) { var velha = document.getElementById(id); if (velha && (id === qual || d.aviso)) { trocaPedaco(velha, d.perguntas[id], qual); } });
-      $('[data-quantas]').textContent = d.quantas; dizDela(d.aviso || '');
+      $('[data-quantas]').textContent = d.quantas; if (d.aviso) { avisa(d.aviso); } else { dizDela(''); }
       todos('[data-o-que-falta]').forEach(function (e) { e.textContent = d.falta; });
       todos('[data-envia]').forEach(function (b) { b.disabled = d.preso; b.form.elements.sobre.value = respostas.getAttribute('data-ultima'); });
       var doDado = document.getElementById('o-dado-mudou');
@@ -715,7 +721,8 @@
       if (indoAgora) { return; }
       if (!fila.length) {
         var botao = querEnviar; querEnviar = null;
-        if (botao && !botao.disabled) { botao.form.requestSubmit(botao); }
+        // com o texto escrito de novo, o envio leva a marca da página velha, e a resposta dele é a página nova com o aviso
+        if (botao && !botao.disabled) { podeEnviar = true; botao.form.requestSubmit(botao); podeEnviar = false; } else if (abreDeNovo) { location.reload(); }
         return;
       }
       var qual = fila[0], corta = new AbortController(), relogio = setTimeout(function () { corta.abort(); }, 20000), demora = setTimeout(function () { dizDela('Guardando a sua resposta. Você pode continuar.'); }, 1500);
@@ -731,7 +738,7 @@
         tentativas = 0;
         // a pessoa mexeu de novo na mesma resposta enquanto esta ia: ela já está outra vez na fila
         fila.shift();
-        if (d.partes || d.abre) { recebe(d, fila.indexOf(qual) < 0 ? qual : ''); } else { dizDela(d.aviso || ''); querEnviar = null; }
+        if (d.partes || d.abre) { recebe(d, fila.indexOf(qual) < 0 ? qual : ''); } else { avisa(d.aviso || ''); }
         manda();
       }).catch(function () {
         acabou(); tentativas += 1;
@@ -773,9 +780,15 @@
     });
     window.addEventListener('submit', function (e) {
       if (e.target === respostas) { e.preventDefault(); e.stopImmediatePropagation(); return; }
-      if (!fila.length || !e.target.querySelector('[data-envia]')) { return; }
+      if (podeEnviar || !e.target.querySelector('[data-envia]')) { return; }
+      // o campo que a pessoa vê com um texto que não foi guardado, como o que o sistema recusou, vai de novo antes do envio
+      todos('[data-da-resposta] input[type="text"],[data-da-resposta] textarea,input[data-da-resposta],textarea[data-da-resposta]').forEach(function (c) {
+        var qual = dono(c).getAttribute('data-da-resposta');
+        if (c.value !== c.defaultValue && !c.hidden && !c.closest('[data-campo][hidden]') && fila.indexOf(qual) < 0) { fila.push(qual); }
+      });
+      if (!fila.length) { return; }
       e.preventDefault(); e.stopImmediatePropagation();
-      querEnviar = e.submitter || $('[data-envia]', e.target); dizDela('Guardando a sua resposta. O envio sai em seguida.');
+      querEnviar = e.submitter || $('[data-envia]', e.target); dizDela('Guardando a sua resposta. O envio sai em seguida.'); manda();
     }, true);
     // quem sai da página no meio leva a resposta para o banco mesmo assim
     window.addEventListener('pagehide', function () {

@@ -193,6 +193,79 @@ def test_duas_pessoas_no_mesmo_documento(navegador, site, monkeypatch, ligada): 
     p.clica("Enviar para aprovação", dentro="#fim", espera=r"/compra\?processo=")
 
 
+def _espera_o_post(p):
+    """A resposta demora, como na internet da secretaria: o clique em Enviar chega antes da volta dela."""
+    def demora(rota):
+        if rota.request.method == "POST" and "acao=responder" in (rota.request.post_data or ""):
+            time.sleep(0.4)
+        rota.continue_()
+    p.pg.route("**/documento*", demora)
+
+
+def _nao_enviou(site, ids, compra):  # noqa: F811
+    return not [a for a in site.chamar("compra.ler", {"usuario_id": ids["saude"], "processo_id": compra})["andamentos"] if (a["etapa"], a["acao"]) == ("estudo-tecnico", "enviou")]
+
+
+def test_o_envio_nao_sai_quando_a_resposta_nao_entrou(navegador, site, monkeypatch, versao):  # noqa: F811
+    ids, compra = _compra(site, monkeypatch)
+    p = Leitora(navegador, site, "saude", 1280, [])
+    p.da_lista("Conferir e enviar")
+    _espera_o_post(p)
+    # outra pessoa já tinha respondido 40, e ela marca 1.200 e aperta Enviar
+    q = _id(site, ids, compra, ESTUDO, 0)
+    site.chamar("documento.responder", {"usuario_id": ids["saude"], "processo_id": compra, "tipo": ESTUDO, "respostas": [{"qual": q["id"], "opcao": 0, "valores": {}, "visto": ""}]})
+    enviar, estado = p.pg.locator("#fim [data-envia]"), p.pg.locator("[data-estado-da-resposta]")
+    p.pg.locator(f"label[for={q['id']}-1]").click()
+    enviar.click()
+    playwright.expect(estado).to_contain_text("Outra pessoa mudou este documento enquanto você respondia. A página já mostra o que vale agora. O documento ainda não foi enviado.")
+    playwright.expect(estado).to_be_in_viewport()
+    assert p.celula(2, 0, 1) == "40" and p.pg.locator(f"#{q['id']}-0").is_checked() and _nao_enviou(site, ids, compra)
+    # o sistema recusa o colchete: o texto fica no campo, e o segundo Enviar também não sai sem ele
+    campo = p.pg.get_by_label("Nome (Gestão do contrato), Gestor")
+    campo.click()
+    p.pg.keyboard.type("Fulano [substituto: Beltrano]")
+    for _ in range(2):
+        enviar.click()
+        playwright.expect(estado).to_contain_text("a resposta não pode ter colchetes. O documento ainda não foi enviado.")
+        playwright.expect(estado).to_be_in_viewport()
+        assert campo.input_value() == "Fulano [substituto: Beltrano]" and _nao_enviou(site, ids, compra)
+        p.pg.evaluate("document.querySelector('[data-estado-da-resposta]').textContent = ''")
+    campo.fill("Fulano, substituto Beltrano")
+    p.clica("Enviar para aprovação", dentro="#fim", espera=r"/compra\?processo=")
+    assert _lido(site, ids, compra, ESTUDO)["partes"][2]["quadros"][0]["linhas"][0][1] == "Fulano, substituto Beltrano" and not _nao_enviou(site, ids, compra)
+
+
+def test_o_envio_nao_leva_o_que_a_pessoa_nao_leu(navegador, site, monkeypatch, ligada):  # noqa: F811
+    ids, compra = _compra(site, monkeypatch)
+    p = Leitora(navegador, site, "saude", 1280, [])
+    p.da_lista("Conferir e enviar")
+    _espera_o_post(p)
+    fiscal = _lido(site, ids, compra, ESTUDO)["documento"]["escrita"]["lugares"]["cargo (Gestão do contrato), Fiscal"]
+    site.chamar("documento.responder", {"usuario_id": ids["saude"], "processo_id": compra, "tipo": ESTUDO, "respostas": [{"qual": fiscal["id"], "opcao": None, "valores": {"texto": "Outro cargo"}, "visto": ""}]})
+    # a resposta dela entra, mas outra parte mudou: ela vê antes de enviar
+    p.pg.locator(f"label[for={_id(site, ids, compra, ESTUDO, 0)['id']}-1]").click()
+    p.pg.locator("#fim [data-envia]").click()
+    playwright.expect(p.pg.locator("[data-estado-da-resposta]")).to_contain_text("A sua resposta está guardada. Outra pessoa também mudou este documento")
+    assert p.celula(2, 0, 1) == "1.200" and "Outro cargo" in p.pg.locator("#parte-3").inner_html() and _nao_enviou(site, ids, compra)
+    # o sistema escreve o documento de novo com a página aberta: a resposta entra no texto novo, e o envio volta com a página dele
+    novo = escrita.converter({ESTUDO: CONTA.replace("Compra de vaso de barro.", "Compra de vaso de barro, com entrega em março.")}, LISTA_DA_CONTA)[ESTUDO]
+    gravar(ids["saude"], compra, ESTUDO, novo, de_novo=True, certo=lambda op, **campos: site.chamar(op, campos))
+    p.pg.get_by_label("Cargo (Gestão do contrato), Gestor").click()
+    p.pg.keyboard.type("Chefe de teste")
+    p.clica("Enviar para aprovação", dentro="#fim")
+    playwright.expect(p.pg.locator("#conteudo")).to_contain_text("Outra pessoa mudou este documento depois que você abriu a página. Confira o texto de agora e envie.")
+    assert "com entrega em março" in p.pg.inner_text("#parte-1") and p.pg.get_by_label("Cargo (Gestão do contrato), Gestor").input_value() == "Chefe de teste" and _nao_enviou(site, ids, compra)
+    # sem envio no meio, a página abre sozinha com o texto novo
+    gravar(ids["saude"], compra, ESTUDO, escrita.converter({ESTUDO: CONTA}, LISTA_DA_CONTA)[ESTUDO], de_novo=True, certo=lambda op, **campos: site.chamar(op, campos))
+    p.pg.goto(f"{site.raiz}/documento?processo={compra}&tipo={ESTUDO}&de=compras")
+    gravar(ids["saude"], compra, ESTUDO, novo, de_novo=True, certo=lambda op, **campos: site.chamar(op, campos))
+    p.pg.locator(".respondidas summary").click()
+    p.pg.locator(f"label[for={_id(site, ids, compra, ESTUDO, 0)['id']}-0]").click()
+    playwright.expect(p.pg.locator("#parte-1")).to_contain_text("com entrega em março")
+    assert p.celula(2, 0, 1) == "40"          # depois de escrito de novo, a resposta dada ainda muda na tabela
+    p.clica("Enviar para aprovação", dentro="#fim", espera=r"/compra\?processo=")
+
+
 def test_a_resposta_que_muda_segura_o_envio_quando_a_parte_corrigida_a_mao_diz_a_de_antes(navegador, site, monkeypatch, ligada):  # noqa: F811
     ids, compra = _compra(site, monkeypatch)
     q = _id(site, ids, compra, ESTUDO, 0)

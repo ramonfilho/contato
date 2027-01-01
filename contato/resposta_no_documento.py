@@ -3,8 +3,8 @@
 Para que serve: quem pede a compra responde uma pergunta, preenche um lugar aberto ou muda uma sugestão, e o documento já sai com o valor em todo lugar que o usa.
 Entrada: o que a página do documento mandou, a ficha da compra (as perguntas, as sugestões e as respostas) e as partes gravadas.
 O que acontece: a parte se monta sempre de novo, do texto que o sistema escreveu mais todas as respostas de agora (contato/escrita_da_compra.py, com_respostas). Por isso mudar a resposta troca o
-valor certo, e o total que depende dela é calculado outra vez. ficha["escrita"][tipo]["de"] guarda, por parte, a linha do texto sem respostas e a linha montada: {ordem: [sem, montada]}. Quando a
-linha de agora é outra (a pessoa corrigiu a parte, ou o sistema a escreveu de novo), é ela que passa a ser o texto sem respostas.
+valor certo, e o total que depende dela é calculado outra vez. ficha["escrita"][tipo]["sem"] guarda o texto sem respostas de cada parte em que alguma entrou, aqui ou na escrita (na_ficha). Quando o
+texto de agora é outro (a pessoa corrigiu a parte, ou o sistema a escreveu de novo), é ele que passa a ser o texto sem respostas.
 Saída: uma linha nova em parte_do_documento por parte que mudou, e uma em ficha_da_compra, com o nome de quem respondeu. A parte continua do sistema, e a corrigida à mão continua da pessoa.
 Quem usa: contato/documentos_do_processo.py (ler) e a operação documento.responder, da página do documento. Sem a chave CONTATO_ESCRITA_DA_COMPRA, nada daqui roda.
 Como se prova: tests/test_resposta_no_documento.py e tests/test_perguntas_no_navegador.py.
@@ -48,12 +48,10 @@ def escrito(nome: str, texto: str) -> str:
     return texto
 
 
-def _escrita(v: db.Conexao, ficha: Mapping[str, Any], tipo: str, partes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def _escrita(ficha: Mapping[str, Any], tipo: str, partes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """As partes sem as respostas, as perguntas e as sugestões, no formato de contato/escrita_da_compra.py."""
-    de = ((ficha.get("escrita") or {}).get(tipo) or {}).get("de") or {}
-    sem = {p["ordem"]: de[str(p["ordem"])][0] for p in partes if str(p["ordem"]) in de and de[str(p["ordem"])][1] == p["id"]}
-    lidas = {l["id"]: dict(l) for l in v.execute(f"SELECT {troca_do_dado.COLUNAS_DA_PARTE} FROM parte_do_documento WHERE id = ANY(%s)", (list(sem.values()),)).fetchall()} if sem else {}
-    return {"partes": [lidas.get(sem.get(p["ordem"]), p) for p in partes], **escrita_da_compra.da_ficha(ficha, tipo)}
+    sem = ((ficha.get("escrita") or {}).get(tipo) or {}).get("sem") or {}
+    return {"partes": [escrita_da_compra.sem_resposta(p, sem) for p in partes], **escrita_da_compra.da_ficha(ficha, tipo)}
 
 
 def _a_resposta(x: Mapping[str, Any], escrita: Mapping[str, Any], era: Mapping[str, Any] | None) -> tuple[bool, dict[str, Any] | None]:
@@ -94,9 +92,10 @@ def _confere(respostas: Any) -> list[dict[str, Any]]:
     return respostas
 
 
-def responder(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, respostas: Any) -> dict[str, Any]:
+def responder(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, respostas: Any, sobre: int | None = None) -> dict[str, Any]:
     """Grava as respostas e monta as partes de novo, na mesma transação. `respostas` é [{qual, opcao, valores: {id do lugar, ou "texto": o que a pessoa escreveu}, visto}]. `visto` é a marca da
-    resposta que estava na tela: se outra pessoa respondeu no meio, nada se grava, e volta mudou=True. O segundo clique com o mesmo conteúdo vale como o primeiro."""
+    resposta que estava na tela: se outra pessoa respondeu no meio, nada se grava, e volta mudou=True. O segundo clique com o mesmo conteúdo vale como o primeiro.
+    `sobre` é a linha mais nova das partes que estavam na tela. `tambem_mudou` diz o que mudou além da resposta e ela ainda não leu: "uma parte", ou "o texto todo", que o sistema escreveu de novo."""
     if tipo not in escrita_da_compra.NA_ORDEM or not escrita_da_compra.versao():
         raise CompraInvalida("este documento não tem perguntas para responder")
     pedidas, usuario = _confere(respostas), acesso_do_piloto.usuario_por_id(con, usuario_id)
@@ -112,25 +111,28 @@ def responder(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, 
             return {"gravada": False, "mudou": True}
         ficha, _ = troca_do_dado.ler_ficha(a, processo_id)
         partes, eram = troca_do_dado.partes_de_agora(a, documento["id"]), ficha.get("respostas") or {}
-        escrita, novas = _escrita(a, ficha, tipo, partes), dict(eram)
+        escrita, novas = _escrita(ficha, tipo, partes), dict(eram)
+        de_novo = {"tambem_mudou": "o texto todo"} if sobre is not None and all(p["id"] > sobre for p in partes) else {}
         for x in pedidas:
             era = eram.get(x["qual"])
             esta_la, resposta = _a_resposta(x, escrita, era)
             if esta_la and resposta == era:
                 continue
             if not esta_la or x["visto"] != marca(era):
-                return {"gravada": False, "mudou": True}
+                return {"gravada": False, "mudou": True, **de_novo}
             novas = {**{k: r for k, r in novas.items() if k != x["qual"]}, **({x["qual"]: resposta} if resposta else {})}
+        # a resposta que já estava gravada pode ser a dela mesma, mandada de novo porque a volta não chegou: ali só conta o que outra pessoa mudou
+        nao_lidas = [p for p in partes if sobre is not None and p["id"] > sobre and (novas != eram or p["usuario_id"] != usuario_id)]
+        volta = {"gravada": True, **({"tambem_mudou": "uma parte"} if nao_lidas else {}), **de_novo}
         if novas == eram:
-            return {"gravada": True}
-        dela = (ficha.get("escrita") or {})[tipo]
-        de = dict(dela.get("de") or {})
-        for atual, sem, nova in zip(partes, escrita["partes"], com_respostas(escrita, novas)["partes"], strict=True):
+            return volta
+        montadas = com_respostas(escrita, novas)["partes"]
+        for atual, nova in zip(partes, montadas, strict=True):
             if (nova["texto"], nova["quadros"]) != (atual["texto"] or "", atual["quadros"]):
-                de[str(atual["ordem"])] = [sem["id"], troca_do_dado.inserir_parte(a, processo_id, documento["id"], usuario_id, atual["por"], {**atual, "texto": nova["texto"], "quadros": nova["quadros"]})]
-        ficha = {**ficha, "respostas": novas, "escrita": {**ficha["escrita"], tipo: {**dela, "de": de}}}
-        troca_do_dado.inserir_ficha(a, processo_id, documento["id"], usuario_id, "pessoa", ficha, _trocadas(escrita, eram, novas))
-    return {"gravada": True}
+                troca_do_dado.inserir_parte(a, processo_id, documento["id"], usuario_id, atual["por"], {**atual, "texto": nova["texto"], "quadros": nova["quadros"]})
+        dela = {**ficha["escrita"][tipo], "sem": escrita_da_compra.sem_as_respostas(escrita["partes"], montadas)}
+        troca_do_dado.inserir_ficha(a, processo_id, documento["id"], usuario_id, "pessoa", {**ficha, "respostas": novas, "escrita": {**ficha["escrita"], tipo: dela}}, _trocadas(escrita, eram, novas))
+    return volta
 
 
 def _trocadas(escrita: Mapping[str, Any], eram: Mapping[str, Any], novas: Mapping[str, Any]) -> list[dict[str, str]]:
@@ -143,7 +145,7 @@ def _trocadas(escrita: Mapping[str, Any], eram: Mapping[str, Any], novas: Mappin
     return [{"chave": f"{troca_do_dado.DA_RESPOSTA}{chave}", "nome": nome[:1].upper() + nome[1:], "antes": a, "agora": b} for chave, nome, a, b in saem]
 
 
-def para_a_pagina(v: db.Conexao, tipo: str, ficha: Mapping[str, Any], partes: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+def para_a_pagina(tipo: str, ficha: Mapping[str, Any], partes: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
     """O que a página mostra além do texto. None com a chave desligada, e no documento que a escrita nova não escreveu.
       perguntas  [{id, texto, opcoes: [{rotulo, pede: [id do lugar]}], campos: [{id, nome, valor}], opcao, respondida, visto}]
       avisos     [o texto de cada pergunta que não tem lugar no documento]
@@ -153,7 +155,7 @@ def para_a_pagina(v: db.Conexao, tipo: str, ficha: Mapping[str, Any], partes: Se
       faltam     quantos dados ainda estão abertos, contando as tabelas"""
     if not escrita_da_compra.versao() or not (ficha.get("escrita") or {}).get(tipo):
         return None
-    escrita, respostas = _escrita(v, ficha, tipo, partes), ficha.get("respostas") or {}
+    escrita, respostas = _escrita(ficha, tipo, partes), ficha.get("respostas") or {}
     pronta, valores = com_respostas(escrita, respostas), escrita_da_compra.com_a_conta(escrita, respostas)
     onde, abertos = escrita_da_compra.lugares(escrita["partes"]), escrita_da_compra.lugares(pronta["partes"])
     da_conta = escrita_da_compra.esperam_a_conta(escrita["partes"]) - (set(abertos) - escrita_da_compra.esperam_a_conta(pronta["partes"]))
@@ -181,5 +183,5 @@ def para_a_pagina(v: db.Conexao, tipo: str, ficha: Mapping[str, Any], partes: Se
         r = respostas.get(id_da_sugestao(s))
         if agora["trecho"] in texto_de.get(s["ordem"], ""):          # a frase que a pessoa corrigiu à mão não é mais uma sugestão
             sugestoes.append({"id": id_da_sugestao(s), **{k: agora[k] for k in ("ordem", "trecho", "valor", "origem")}, "era": r["sugestao"]["valor"] if r else "", "visto": marca(r)})
-    return {"perguntas": perguntas, "avisos": [p["texto"] for p in escrita["perguntas"] if not p["lugares"] and not p["ja_feita"]], "sugestoes": sugestoes, "lugares": livres,
+    return {"perguntas": perguntas, "avisos": [p["texto"] for p in escrita["perguntas"] if not p["lugares"] and not p["ja_feita"] and p["id"] not in respostas], "sugestoes": sugestoes, "lugares": livres,
             "partes": {str(p["ordem"]): {"texto": p["texto"], "quadros": p["quadros"]} for p in na_tela if p["ordem"] in com_campo}, "faltam": len(abertos)}

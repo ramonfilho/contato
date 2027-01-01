@@ -538,12 +538,16 @@ def _pedaco(tela: Any, fonte: Any, usuario_id: int, lido: dict, tipo: str, de: s
     return tela._resposta(200, json.dumps(dados, ensure_ascii=False), extra={"content-type": "application/json; charset=utf-8"})
 
 
-def _depois_da_resposta(tela: Any, lido: dict, tipo: str, de: str, base: str, cascata: dict, aviso: str) -> dict:
-    """O que o compra.js troca na página depois de uma resposta: as partes que mudaram, as perguntas, o que falta e o aviso da parte corrigida à mão."""
+def _depois_da_resposta(tela: Any, lido: dict, tipo: str, de: str, base: str, cascata: dict, aviso: str, r: dict) -> dict:
+    """O que o compra.js troca na página depois de uma resposta: as partes que mudaram, as perguntas, o que falta e o aviso da parte corrigida à mão. Com um aviso, o envio que esperava a resposta
+    não sai. `r` é o que a gravação respondeu. Na recusa nada mudou, e o que a pessoa escreveu continua no campo."""
     documento, compra, partes = lido["documento"], lido["compra"], lido["partes"]
     escrita = (documento or {}).get("escrita")
-    if not escrita or not etapas.pode_mexer_no_texto(cascata["usuario"], compra, tipo):          # o documento foi enviado, ou o sistema o escreve de novo: a página abre outra vez
+    # o documento foi enviado, ou o sistema o escreve ou escreveu de novo: a página abre outra vez
+    if not escrita or not etapas.pode_mexer_no_texto(cascata["usuario"], compra, tipo) or r.get("tambem_mudou") == "o texto todo":
         return tela._em_json(200, {"abre": True})
+    if "recusado" in r:
+        return tela._em_json(200, {"aviso": aviso})
     contexto = {"base": base, "cascata": cascata, "compra": compra, "tipo": tipo, "de": de, "ligado": False, "pode": True, "escrita": escrita}
     a_trocar = documento.get("a_trocar")
     onde = lambda qual: tc.endereco(base, tc.DOCUMENTO, compra["processo"]["id"], tipo=tipo, de=de, mudar=qual)  # noqa: E731
@@ -567,11 +571,11 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         acao, ordem = campos.get("acao", ""), campos.get("ordem", "")
         if acao == "responder" and tipo in escrita_da_compra.NA_ORDEM and escrita_da_compra.versao():
             dadas = respostas.do_formulario(campos)
-            r = fonte.responder(usuario_id, numero, tipo, dadas) if dadas else {"recusado": "falta a resposta"}
-            erro = tc.a_recusa(r["recusado"]) if "recusado" in r else respostas.MUDOU if r.get("mudou") else ""
+            r = fonte.responder(usuario_id, numero, tipo, dadas, sobre if "sobre" in campos else None) if dadas else {"recusado": "falta a resposta"}
+            erro = tc.a_recusa(r["recusado"]) if "recusado" in r else respostas.MUDOU if r.get("mudou") else respostas.MUDOU_TAMBEM if r.get("tambem_mudou") else ""
             if campos.get(tela.SEM_SAIR):
                 lido = fonte.documento(usuario_id, numero, tipo, sobre)
-                return tela._em_json(404, {}) if lido is None else _depois_da_resposta(tela, lido, tipo, de, base, cascata, erro)
+                return tela._em_json(404, {}) if lido is None else _depois_da_resposta(tela, lido, tipo, de, base, cascata, erro, r)
             if not erro:
                 return tela._redireciona(base, f"{aqui}#perguntas")
         elif acao == "enviou" and "sobre" in campos and (fonte.documento(usuario_id, numero, tipo, sobre) or {}).get("partes"):

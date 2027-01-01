@@ -18,6 +18,7 @@ from contato.tela_visual import _e
 
 FORMULARIO = "respostas"
 MUDOU = "Outra pessoa mudou este documento enquanto você respondia. A página já mostra o que vale agora."
+MUDOU_TAMBEM = "A sua resposta está guardada. Outra pessoa também mudou este documento, e a página já mostra o texto de agora."
 GUARDADO = "Guardado no texto."
 _CAMPO = re.compile(r"([pls]-[0-9a-f]{10})(?:_(l-[0-9a-f]{10}))?")
 # as marcas da sugestão no texto cru, antes de ele virar HTML: o começo do valor, o fim dele e o fim da frase

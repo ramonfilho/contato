@@ -68,6 +68,7 @@ DA_FORMA_A_NORMA = {
     forma_da_compra.ATA: ()}
 # O elemento da natureza da despesa que paga serviço. O 40, da informática, paga licença e serviço, e por isso não decide
 DE_SERVICO = ("33", "35", "36", "37", "39")
+_SEPARARIA = re.compile(r"(, | e )(?=[a-zà-ú])")
 _NATUREZA = re.compile(r"[34]\d{3}(\d{2})")
 _PARECE_SERVICO = re.compile(r"(?:(?:contratacao|prestacao|execucao|realizacao|empresa|servicos?|de|do|da|para|com)\s+)*(?:servicos?|manutencao|locacao|aluguel|consultoria|assessoria|auditoria|treinamento|capacitacao|"
                              r"cursos?|oficinas?|palestras?|transporte|limpeza|lavagem|consertos?|reparos?|projetos?|pareceres|parecer|exames?|monitoramento|mapeamento)\b")
@@ -219,11 +220,13 @@ def _normas(compra: Mapping[str, Any], forma: str, registro: bool, servico: bool
 
 
 def _regulado(compra: Mapping[str, Any], dia: date) -> str:
-    """A tabela acha o objeto pelas palavras do pedido e às vezes erra: "antena de 5 estágios" casa com estagiário. Por isso a exigência vai como sugestão, e não como fato."""
+    """A tabela acha o objeto pelas palavras do pedido e às vezes erra: "antena de 5 estágios" casa com estagiário. Por isso a exigência vai como sugestão, e não como fato.
+    Quem escreve separa uma exigência da outra pela vírgula, e a frase da tabela tem vírgula no meio. A marca escrita_da_compra.NAO_SEPARA a mantém inteira, e o conversor a tira."""
     dela = {**compra["processo"], **compra}
     if objeto_regulado.sem_exigencia(dela):
         return NAO_SE_APLICA
-    return ". ".join(f"{_limpo(x['exigencia'])}: {_limpo(x['medida'])}, {x['norma']} {DA_TABELA}" for x in objeto_regulado.exigencias(dela, dia)) or VAZIO
+    ditas = ". ".join(f"{_limpo(x['exigencia'])}: {_limpo(x['medida'])}, {x['norma']} {DA_TABELA}" for x in objeto_regulado.exigencias(dela, dia))
+    return _SEPARARIA.sub(rf"\1{escrita_da_compra.NAO_SEPARA}", ditas) or VAZIO
 
 
 def _estudo(compra: Mapping[str, Any], forma: str) -> str:
