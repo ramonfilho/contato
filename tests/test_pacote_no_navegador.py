@@ -276,7 +276,8 @@ def test_o_rascunho_volta_com_todas_as_linhas_e_com_o_item_que_a_pessoa_escolheu
             p.pg.click("[data-mais-uma]")
         p.escrever(n, f"bola futsal {n}" if n < 7 else "exame de " + CPF, str(n))
     p.pg.click("#i_1-campo")
-    p.pg.locator("#i_1-opcoes li", has_text=visual.NENHUM_DESTES).click()                        # a pessoa deixou a linha 1 sem item do catálogo
+    p.pg.keyboard.press("Escape")
+    p.pg.locator("tr[data-linha='1'] [data-outro-item]").click()                        # a pessoa deixou a linha 1 sem item do catálogo
     p.pg.fill("#u_2-ui", "metro cub")
     p.pg.keyboard.press("Tab")
     expect(p.pg.locator(".ui-rascunho")).to_contain_text("O rascunho foi salvo às")
@@ -930,7 +931,6 @@ def test_mudar_o_texto_e_clicar_em_abrir_pedido_nao_move_o_botao(casa, navegador
     p.abrir("/pedido")
     p.escrever(1, "bola futsal")
     expect(p.pg.locator("#i_1-campo")).to_be_visible()
-    p.pg.evaluate("document.querySelector('[data-estado]').textContent = document.querySelector('form[data-confira]').getAttribute('data-confira')")
     p.pg.locator("#t_1").focus()
     p.pg.keyboard.press("End"), p.pg.keyboard.type(" 2")
     botao = p.pg.locator("button[value=abrir]")
