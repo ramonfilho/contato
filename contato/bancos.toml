@@ -993,7 +993,7 @@ tabelas_conferidas = ["compras-piloto.movimento_do_processo"]
 [[tabela]]
 banco = "compras-piloto"
 nome = "dotacao_do_orcamento"
-para_que = "As dotações da lei do orçamento de cada ano, para o pedido sugerir de onde sai o dinheiro."
+para_que = "As dotações do orçamento de cada ano, da lei ou do projeto dela, para o pedido sugerir de onde sai o dinheiro. O ano negativo guarda a linha que saiu, e ninguém a lê."
 grava = ["sisc"]
 le = ["sisc"]
 codigo = ["contato/orcamento_da_prefeitura.py", "contato/complemento_do_pedido.py"]

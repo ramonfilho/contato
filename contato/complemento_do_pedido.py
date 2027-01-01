@@ -464,6 +464,7 @@ def compras_antigas(con: db.Conexao, prefeitura: str, secretaria: str) -> tuple[
             achada = plano_pdf.no_cadastro(a["unidade"], cadastro)
             da_unidade[a["unidade"]] = slugs.get(achada["id"]) if achada else None
         a["secretaria"] = da_unidade[a["unidade"]] or (orcamento_da_prefeitura.secretaria_da_unidade(a["dotacoes"][0]) if a["dotacoes"] else None)
+        a["dotacoes"] = orcamento_da_prefeitura.no_orcamento_de(ano_da_compra(date.fromisoformat(db.agora_iso()[:10])), a["dotacoes"])
     return [a for a in todas if a["secretaria"] == secretaria], todas
 
 
