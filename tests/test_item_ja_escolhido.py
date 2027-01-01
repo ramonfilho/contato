@@ -13,6 +13,7 @@ from contato import juiz_da_base_de_leitura as juiz
 from contato import respostas_guardadas as porta
 from contato import tela_do_piloto as tela
 from contato.lambdas import compras_banco
+from contato.mesmas_palavras import chave_da_resposta
 from contato.respostas_guardadas import EntradaInvalida
 from scripts import pensa_os_itens
 from tests.test_pedido_pelo_catalogo import con, fonte, sessao_de, tok, tratar  # noqa: F401 - as fixtures do pedido
@@ -40,11 +41,25 @@ def test_o_que_muda_a_coisa_muda_o_texto(um, outro):
 
 def test_mudou_a_instrucao_o_modelo_ou_o_esforco_a_pergunta_e_outra(monkeypatch):
     chaves = {guardado.chave("papel")}
-    for nome, valor in (("ESCOLHA", escolha_do_item.ESCOLHA + "."), ("MODELO_QUE_ESCOLHE", "outro"), ("ESFORCOS", ("low", "high"))):
+    for nome, valor in (("ESCOLHA", escolha_do_item.ESCOLHA + "."), ("MODELO_QUE_ESCOLHE", "outro"), ("ESFORCOS", ("low", "high")),
+                        ("NA_HORA", escolha_do_item.NA_HORA + "."), ("MODELO_NA_HORA", "outro")):
         with monkeypatch.context() as so_aqui:
             so_aqui.setattr(escolha_do_item, nome, valor)
             chaves.add(guardado.chave("papel"))
-    assert len(chaves) == 4
+    assert len(chaves) == 6
+
+
+def test_a_escolha_guardada_antes_da_regra_de_hoje_e_refeita(con):  # noqa: F811
+    """Em 31/12/2026 o "arroz branco tipo 1 pacote de 5 kg" ainda abria com o arroz integral guardado antes da base das compras e da regra das três opções."""
+    texto, daqui = "arroz branco tipo 1 pacote de 5 kg", _pessoa(con, "saude")["prefeitura_id"]
+    sem_a_regra = chave_da_resposta("item do pedido", escolha_do_item.ESCOLHA, escolha_do_item.MODELO_QUE_ESCOLHE, escolha_do_item.ESFORCOS, guardado.o_mesmo_texto(texto))
+    a_do_dia = chave_da_resposta("item do pedido", escolha_do_item.ESCOLHA, escolha_do_item.MODELO_QUE_ESCOLHE, escolha_do_item.ESFORCOS, "três opções sem contradição e de um tipo só, 31/12/2026",
+                                 guardado.o_mesmo_texto(texto))
+    (dita,) = guardado.resposta(texto, _da_hora(PAPEL)).values()
+    guardado.guardar(con, {sem_a_regra: dita, a_do_dia: dita}, daqui)
+    assert guardado.ler(con, [texto], daqui) == {}
+    guardado.guardar(con, guardado.resposta(texto, _da_hora(CANETA)), daqui)
+    assert guardado.ler(con, [texto], daqui)[texto]["itens"][0]["codigo"] == 1003
 
 
 def _da_hora(*itens, por="escolha", a_vista=()):

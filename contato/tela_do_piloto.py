@@ -1451,7 +1451,7 @@ def _procurar(fonte: Fonte, usuario_id: int, textos: list[str]) -> dict[str, dic
     return {t: e for parte, volta in zip(partes, voltas, strict=True) for t, e in zip(parte, volta, strict=True)}
 
 
-TRES_OPCOES_A_VISTA = "PEDIDO_TRES_OPCOES"      # ligadas pela Decisão 319 (Ramon, 27/12/2026, às 18:00: "Sim, três opções"). O valor "nao" desliga sem publicar de novo
+TRES_OPCOES_A_VISTA = "PEDIDO_TRES_OPCOES"      # ligadas pela Decisão 319 (Ramon, 27/12/2026, às 18:00: "Sim, três opções") e, desde 31/12/2026, em toda linha. O valor "nao" desliga sem publicar de novo
 
 
 def _linha_nova(fonte: Fonte, usuario_id: int, texto: str) -> dict:
@@ -1499,7 +1499,9 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, trouxe: boo
 
 
 def _a_vista(escolha: dict) -> list[dict]:
-    return [] if os.environ.get(TRES_OPCOES_A_VISTA) == "nao" else escolha.get("a_vista") or []
+    """As três opções da linha, com a mais provável na frente. Um item só não é escolha, e fica na lista."""
+    a_vista = escolha.get("a_vista") or []
+    return [] if os.environ.get(TRES_OPCOES_A_VISTA) == "nao" or len(a_vista) < 2 else a_vista
 
 
 def _medida(escolha: dict) -> dict | None:
@@ -1523,6 +1525,7 @@ def _encaixar(fonte: Fonte, usuario_id: int, linhas: list[dict]) -> None:
         elif l["procura"]:
             l["nada"] = l["procura"]
     achados.update(_procurar(fonte, usuario_id, [t for t in (l["busca"] or l["texto"] for l in linhas) if t not in achados]))
+    achados = {t: _com_as_tres(t, e) for t, e in achados.items()}
     # o item que a linha já tem pode não estar na lista de agora, porque só o modelo o achou ou porque a lista mudou: ele é achado pelo código e continua
     de_fora = {l["n"]: l["item"] for l in linhas if l["aplicada"] == (l["busca"] or l["texto"]) and re.fullmatch(r"(material|servico):\d{1,9}", l["item"])
                and l["item"] not in _opcoes(achados[l["busca"] or l["texto"]])[1]}
@@ -1537,6 +1540,15 @@ def _encaixar(fonte: Fonte, usuario_id: int, linhas: list[dict]) -> None:
         fica = l["aplicada"] in ("", texto) and l["item"] in [*chaves, *([visual.SEM_ITEM] if l["aplicada"] else [])]
         l["encaixe"] = {**achados[texto], "opcoes": opcoes, "escolhido": l["item"] if fica else (chaves[0] if chaves else visual.SEM_ITEM)}
         l["aplicada"], l["a_vista"], l["medida"] = texto, _a_vista(achados[texto]), _medida(achados[texto])      # do texto que já tem item guardado (contato/item_ja_escolhido.py)
+
+
+def _com_as_tres(texto: str, encaixe: dict) -> dict:
+    """O que a busca trouxe para um texto sem item guardado, com as três opções da mesma regra da escolha do modelo (contato/contraria_o_pedido.py). É o que fica na linha quando o modelo não responde."""
+    if not encaixe["item"] or "a_vista" in encaixe:
+        return encaixe
+    from contato import contraria_o_pedido
+    itens = contraria_o_pedido.as_tres(texto, [encaixe["item"], *encaixe["alternativas"]])
+    return {**encaixe, "item": itens[0], "alternativas": itens[1:], "a_vista": itens[:contraria_o_pedido.A_VISTA]}
 
 
 def _opcoes(encaixe: dict) -> tuple[list[dict], list[str]]:

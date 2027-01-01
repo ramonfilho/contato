@@ -8,6 +8,7 @@ Quem chama: todo dia, a chegada dos preços (contato/jobs/chegada_dos_precos.py)
 passava por mês ainda não publicado, e o programa acabava certo sem ler nada. Sem estas compras, "arroz branco tipo 1 pacote de 5 kg" virava arroz integral no Novo pedido.
 Entrada: compra_item_AAAA_MM.csv.zip, no repositório de dados abertos do governo federal.
 O que acontece: o tamanho do arquivo na origem é comparado com o que o banco guarda. O mês igual não é baixado. O que mudou é lido aqui e trocado inteiro no banco, numa transação.
+No fim entram os nomes do dia a dia que vêm no pacote (contato/nomes_das_familias.py), quando o arquivo deles mudou.
 Saída: uma linha de JSON por mês trocado, do mais novo para o mais velho. Quando o governo não tem nenhum dos meses pedidos, a rodada para com erro, porque o endereço mudou. A rodada para no primeiro erro com o código 1, e a seguinte continua dali, porque o mês que não entrou continua com o tamanho antigo."""
 from __future__ import annotations
 
@@ -66,6 +67,17 @@ def baixar(mes: str, destino: Path) -> None:
             f.write(parte)
 
 
+def os_nomes_do_pacote(pedir: Callable[[str, dict], Any]) -> int:
+    """Leva ao banco os nomes do dia a dia que vêm no pacote (compras_por_item.gravar_os_nomes), um lote por chamada, e devolve quantas linhas entraram. Zero quando o pacote não mudou."""
+    linhas = 0
+    for _ in range(len(compras.LOTES_DAS_VARIEDADES) + 2):      # as famílias, as partes das variedades e a chamada que diz que acabou
+        entraram = pedir("compras_por_item.nomes", {}).get("nomes", 0)
+        if not entraram:
+            break
+        linhas += entraram
+    return linhas
+
+
 def rodada(pedir: Callable[[str, dict], Any], de: str | None, ate: str, parar_em: float = float("inf")) -> list[dict[str, Any]]:
     """Sem `de`, os três últimos meses, que o governo ainda refaz, e os que nunca entraram. Assim a primeira carga acontece sozinha, e o mês que faltou por qualquer motivo volta no dia seguinte.
     `parar_em`, no relógio de time.monotonic, é a hora de não começar outro mês: quem chama tem prazo, e a rodada seguinte continua dali."""
@@ -99,7 +111,10 @@ def rodada(pedir: Callable[[str, dict], Any], de: str | None, ate: str, parar_em
     else:
         if not achou:
             raise RuntimeError(f"o governo não tem nenhum arquivo de {vai[0]} a {vai[-1]}: o endereço mudou")
-    if any(c["mes"] not in tem and c["mes"] not in todos[-REFEITOS:] for c in contas):      # a base estava incompleta, e o item escolhido sem ela ficaria guardado por 180 dias
+    nomes = os_nomes_do_pacote(pedir)
+    if nomes:
+        print(json.dumps({"nomes": nomes}), flush=True)
+    if nomes or any(c["mes"] not in tem and c["mes"] not in todos[-REFEITOS:] for c in contas):      # a base estava incompleta, e o item escolhido sem ela ficaria guardado por 180 dias
         pedir("respostas_guardadas.esquecer", {"assunto": item_ja_escolhido.ASSUNTO})
     return contas
 

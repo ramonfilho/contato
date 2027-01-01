@@ -243,8 +243,12 @@ def governo(monkeypatch):
     return SimpleNamespace(pedidos=pedidos, tem=tem)
 
 
-def _banco_que_guarda(meses):
+def _banco_que_guarda(meses, nomes=()):
+    faltam = list(nomes)
+
     def pedir(op, argumentos):
+        if op == "compras_por_item.nomes":
+            return {"nomes": faltam.pop(0) if faltam else 0}
         if op == "respostas_guardadas.esquecer":
             return meses.update(esquecidas=argumentos["assunto"])
         if op == "compras_por_item.gravar":
@@ -265,6 +269,17 @@ def test_os_meses_das_compras_por_item_sao_lidos_no_endereco_que_o_governo_usa(g
     governo.tem.add("2024/05")      # o mês que nunca entrou volta a ser procurado, e o que já entrou só quando o governo ainda o refaz
     assert [c["mes"] for c in chegada_das_compras_por_item.rodada(_banco_que_guarda(guardados), None, "2027-01")] == ["2024-05"]
     assert ("HEAD", "2026/10") not in governo.pedidos and ("HEAD", "2026/12") in governo.pedidos
+
+
+def test_os_nomes_do_pacote_chegam_com_as_compras_e_o_item_guardado_sem_eles_e_refeito(governo, capsys):
+    guardados = {}
+    chegada_das_compras_por_item.rodada(_banco_que_guarda(guardados), None, "2027-01")
+    del guardados["esquecidas"]
+    chegada_das_compras_por_item.rodada(_banco_que_guarda(guardados), None, "2027-01")
+    assert "esquecidas" not in guardados
+    capsys.readouterr()
+    chegada_das_compras_por_item.rodada(_banco_que_guarda(guardados, nomes=[86000, 7000, 6000]), None, "2027-01")
+    assert guardados["esquecidas"] == "item_do_pedido" and '{"nomes": 99000}' in capsys.readouterr().out
 
 
 def test_a_chegada_que_nao_acha_mes_nenhum_falha_em_vez_de_acabar_certa(governo):
@@ -300,6 +315,7 @@ def test_os_itens_do_mes_entram_em_levas_antes_dele(governo, banco, monkeypatch)
     linhas = [(False, 700000 + n, 10 * n, None) for n in range(1, 6)] + [(False, 700001, 3, "ARROZ branco pacote de 5 kg")]
     monkeypatch.setattr(chegada_das_compras_por_item.compras, "ler_o_mes", lambda arquivo, descricoes: linhas)
     monkeypatch.setattr(chegada_das_compras_por_item, "ITENS_POR_LEVA", 2)
+    monkeypatch.setattr(chegada_das_compras_por_item, "os_nomes_do_pacote", lambda pedir: 0)
     pedidos = []
     pedir = lambda op, argumentos: pedidos.append((op, len(argumentos.get("itens", [])))) or certo(op, **json.loads(json.dumps(argumentos)))
     [conta] = chegada_das_compras_por_item.rodada(pedir, None, "2026-12")

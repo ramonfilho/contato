@@ -1116,8 +1116,13 @@ Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
 - 27/12/2026 (escrito, ainda não publicado): no Novo pedido, um modelo escolhe o item do Catálogo Federal pelo texto da linha, em até 3 segundos, no lugar da sugestão da
   busca (`contato/escolha_do_item.py`, `acao=escolher` em `contato/tela_do_piloto.py`). Os finalistas saem das compras do país por item (migração 0067,
   `contato/compras_por_item.py`, carga em `contato/jobs/chegada_das_compras_por_item.py`), das palavras inteiras do pedido (`contato/palavra_inteira.py`,
-  `contato/encaixe_no_catalogo.py`) e da lista de famílias do Catálogo (`contato/familias_do_catalogo.txt`). Na dúvida, a linha mostra três opções, ou pergunta a medida que
-  falta ("Qual a voltagem?") com as que o Catálogo tem (`contato/medida_que_falta.py`, operação `pedido.medidas`, testes em `tests/test_medida_que_falta.py`). O mesmo texto não paga
+  `contato/encaixe_no_catalogo.py`) e da lista de famílias do Catálogo (`contato/familias_do_catalogo.txt`).
+  O item que tem um nome do dia a dia inteiro no pedido ("três marias" para a BUGANVÍLIA) também vai para o modelo, depois dos vinte da busca e sem tirar nenhum deles (`contato/dados/nomes_das_variedades.txt`, feito por
+  `scripts/nomes_das_variedades.py` e levado ao banco pela chegada diária das compras por item). Na descrição que não cabe na pergunta, vai para o fim, que é o que o corte come, primeiro o que o pedido não cita e os itens do mesmo nome repetem. Desde 31/12/2026 a linha mostra sempre três opções, com a mais provável já
+  marcada. São as três que o modelo escolheu, e a que contraria o que a pessoa escreveu perde a frente (`contato/contraria_o_pedido.py`, testes em `tests/test_contraria_o_pedido.py`). De fora delas só entra
+  item com o mesmo nome de Catálogo, e a primeira do modelo nunca sai. Quem acerta uma medida do pedido não sai para outro que a cala. A regra vale também para a conta do banco e para a sugestão da busca. No celular, cada opção ocupa até três linhas, e o resto abre no
+  botão Ver tudo (`contato/tela_estatica/tela.js`). Quando as três só mudam numa medida, a linha pergunta a medida que
+  falta ("Qual a voltagem?") com as que o Catálogo tem, e cada resposta leva a um item que diz o mesmo que o pedido no resto (`contato/medida_que_falta.py`, operação `pedido.medidas`, testes em `tests/test_medida_que_falta.py`). O mesmo texto não paga
   o modelo duas vezes na mesma prefeitura (`contato/item_ja_escolhido.py`), e `scripts/pensa_os_itens.py` pensa antes os textos que ela já comprou.
   A escolha da pessoa vence a do sistema: ela continua quando a resposta chega depois, quando a linha é consultada de novo, quando a pessoa volta à página e quando a
   consulta não responde (`itemDela` e `escolheu` no `tela.js`, `_encaixar` em `contato/tela_do_piloto.py`). Testes em `tests/test_escolha_do_item.py`,

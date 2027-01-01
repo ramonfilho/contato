@@ -91,35 +91,44 @@ def test_a_medida_sai_como_a_pessoa_escreve(valor, dito):
     assert medida.valor(item(1, f"COISA, VOLTAGEM: {valor}"), "VOLTAGEM") == dito
 
 
-def test_a_duvida_de_tipo_mostra_opcoes_a_de_medida_pergunta_e_a_mesma_coisa_nao_mostra_nada():
-    mostra = lambda texto, itens, certeza, medidas=None: (lambda s: ([i["codigo"] for i in s["a_vista"]], [i["codigo"] for i in (s["medida"] or {"itens": []})["itens"]]))(  # noqa: E731
-        escolha.o_que_mostrar(texto, itens, certeza, medidas))
-    postes = [item(1, "POSTE, MATERIAL: CONCRETO , ALTURA: 9 M"), item(2, "POSTE, MATERIAL: AÇO , ALTURA: 11 M")]
-    assert mostra("poste", postes, 60) == ([1, 2], []) and mostra("forno micro-ondas", [FORNO_110, FORNO_220], 60) == ([], [11, 12])
-    assert mostra("forno micro-ondas", [FORNO_110, FORNO_220], escolha.CERTEZA_MINIMA) == ([], [])      # sem dúvida, nada
-    thinner = [item(1, "DILUENTE TINTA, COMPOSIÇÃO: HIDROCARBONETOS AROMÁTICOS , COR: INCOLOR"), item(2, "DILUENTE TINTA, COMPOSIÇÃO: ETANOL, ACETONA , COR: INCOLOR")]
-    assert mostra("thinner", thinner, 60) == ([], []) and mostra("thinner", thinner, escolha.CARA_OU_COROA) == ([1, 2], [])
-    mesma = [item(1, "SABONETE, AROMA: SUAVE , COR: BRANCA"), item(2, "SABONETE, COR: BRANCA , CARACTERÍSTICAS ADICIONAIS: PERFUMADO")]
-    assert mostra("sabonete", mesma, 10) == ([], [])
+FORNO_BIVOLT = item(13, FORNO_110["descricao"].replace("110 V", "110 / 220 V"))
+
+
+def test_a_pergunta_so_toma_o_lugar_das_tres_quando_mostra_tres_medidas_com_elas_dentro():
+    tres, do_catalogo = [FORNO_110, FORNO_220, FORNO_BIVOLT], lambda rotulo, codigos: [FORNO_110, FORNO_BIVOLT, FORNO_220] if (rotulo, codigos) == ("VOLTAGEM", [11, 12, 13]) else []
+    assert escolha.pergunta_da_medida("forno micro-ondas", tres, do_catalogo) == {"rotulo": "VOLTAGEM", "itens": [FORNO_110, FORNO_BIVOLT, FORNO_220]}
 
     def falha(*_):
         raise TimeoutError
-    do_catalogo = lambda rotulo, codigos: [item(9, "X, VOLTAGEM: 1 V"), item(8, "X, VOLTAGEM: 2 V")] if (rotulo, codigos) == ("VOLTAGEM", [11, 12]) else []  # noqa: E731
-    assert mostra("forno", [FORNO_110, FORNO_220], 60, do_catalogo) == ([], [9, 8]) and mostra("forno", [FORNO_110, FORNO_220], 60, falha) == ([], [11, 12])
+    for texto, itens, medidas in (("forno 110v", tres, do_catalogo), ("forno", tres, None), ("forno", tres, falha), ("forno", tres, lambda *_: [FORNO_110, FORNO_220]),
+                                  ("forno", tres[:2], lambda *_: tres[:2]), ("forno", [*tres[:2], item(9, "ESTUFA, VOLTAGEM: 110 V")], do_catalogo)):
+        assert escolha.pergunta_da_medida(texto, itens, medidas) is None
 
 
-def test_o_banco_demorado_na_medida_nao_passa_do_prazo():
+def _tijolo(codigo, comprimento, furos):
+    return item(codigo, f"TIJOLO, MATERIAL: CERÂMICA , COMPRIMENTO: {comprimento} CM, LARGURA: 20 CM, ESPESSURA: 8 CM, QUANTIDADE FUROS: {furos} UN")
+
+
+def test_a_resposta_que_contraria_o_pedido_sai_da_pergunta():
+    """31/12/2026: em "tijolo cerâmico 8 furos", o botão "9 cm" levava a um tijolo de 6 furos."""
+    tres, de_6 = [_tijolo(1, 20, 8), _tijolo(2, 19, 8), _tijolo(3, 18, 8)], _tijolo(4, 9, 6)
+    pergunta = lambda opcoes, itens: escolha.pergunta_da_medida("tijolo cerâmico 8 furos", opcoes, lambda *_: itens)  # noqa: E731
+    assert pergunta(tres, [de_6, *tres[::-1]]) == {"rotulo": "COMPRIMENTO", "itens": tres[::-1]}
+    assert pergunta([tres[0], de_6], [de_6, tres[0]]) is None and pergunta([*tres[:2], de_6], [de_6, *tres[1::-1]]) is None      # sobra pouco para perguntar, e ficam as opções com o texto inteiro
+
+
+def test_o_banco_demorado_na_medida_nao_passa_do_prazo_e_ficam_as_tres():
     import time
     comeco = time.perf_counter()
     dado = {"content": [{"type": "text", "text": "1, 2, 40"}], "usage": {}, "stop_reason": "end_turn"}
-    saida = escolha.escolher("forno", lambda _: [{**i, "orgaos": 0, "exemplo": ""} for i in (FORNO_110, FORNO_220)], "chave", lambda *_, **__: dado, prazo_s=.4,
+    saida = escolha.escolher("forno", lambda _: [{**i, "orgaos": 0, "exemplo": ""} for i in (FORNO_110, FORNO_220, FORNO_BIVOLT)], "chave", lambda *_, **__: dado, prazo_s=.4,
                              medidas=lambda *_: time.sleep(1.5))
-    assert time.perf_counter() - comeco < 1 and [i["codigo"] for i in saida["medida"]["itens"]] == [11, 12] and saida["duvidou"] and saida["a_vista"] == []
+    assert time.perf_counter() - comeco < 1 and saida["medida"] is None and saida["duvidou"] and [i["codigo"] for i in saida["a_vista"]] == [11, 12, 13]
 
 
 @pytest.fixture
 def fornos(con):  # noqa: F811
-    for i in (FORNO_110, FORNO_220, item(13, FORNO_110["descricao"].replace("110 V", "110 / 220 V"))):
+    for i in (FORNO_110, FORNO_220, FORNO_BIVOLT):
         con.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, pdm_codigo, pdm_nome, situacao, incluido_em) "
                     "VALUES ('material', %s, %s, 73, 'COZINHA', 900, 'FORNO MICROONDAS', 'ativo', '2026-12-27')", (i["codigo"], i["descricao"]))
     return con
