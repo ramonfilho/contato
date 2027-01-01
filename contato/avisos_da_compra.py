@@ -92,12 +92,17 @@ def _a_mais_antiga_na_frente(c: dict[str, Any]) -> tuple[bool, str]:
     return dia(c["vez_desde"]) is None, c["vez_desde"] or ""
 
 
+def _voltou(s: dict[str, Any]) -> bool:
+    """Alguém devolveu para a pessoa: o documento, os preços ou a justificativa de seguir sem estudo."""
+    return s["momento"] == "corrigir" or s["momento"] == "justificar" and bool(s["motivo"])
+
+
 def da_lista(compras: list[dict[str, Any]]) -> dict[str, Any]:
     """{avisos: as que voltaram para a pessoa corrigir e as que passaram do prazo na vez dela, espera: {quantas, outras, mais_antiga}}. `compras` são todas as que ela vê, e não só as da
     página. A que está com outra pessoa nunca entra aqui, e o que vier a chamar alguém (um número no alto, um e-mail) sai desta mesma lista.
     A que já tem o aviso dela não entra na espera, e a mesma compra não é avisada duas vezes. `outras` diz que há aviso de alguma que espera por ela."""
     com_ela = [c for c in compras if c["grupo"] == "minhas"]
-    voltou = lambda c: c["situacao"]["momento"] == "corrigir"
+    voltou = lambda c: _voltou(c["situacao"])  # noqa: E731
     avisos = sorted((c for c in com_ela if voltou(c) or atraso(c["prazo"])), key=lambda c: (not voltou(c), -atraso(c["prazo"]), _a_mais_antiga_na_frente(c)))
     avisadas = {c["id"] for c in avisos}
     minhas = sorted((c for c in com_ela if c["id"] not in avisadas), key=_a_mais_antiga_na_frente)
@@ -107,7 +112,7 @@ def da_lista(compras: list[dict[str, Any]]) -> dict[str, Any]:
 def bloco(avisos: list[dict[str, Any]], espera: dict[str, Any] | None, *, abre: Any, etiqueta: Any, e: Any) -> str:
     """O HTML do alto da lista. `abre` dá o endereço da compra, `etiqueta` desenha o selo e `e` protege o texto."""
     def linha(c: dict[str, Any]) -> str:
-        s, voltou = c["situacao"], c["situacao"]["momento"] == "corrigir"
+        s, voltou = c["situacao"], _voltou(c["situacao"])
         selo = etiqueta("erro", "back", "Devolvido") if voltou else etiqueta("erro", "clock", "Passou do prazo")
         frases = [s["falta"] if voltou else "", f'Está com você{tempo(c["vez_desde"])}.', f'Motivo: {com_ponto(s["motivo"])}' if voltou and s["motivo"] else "", do_prazo(c["prazo"], s["nome"])]
         return (f'<li><div><p class="de-que">{selo} <strong>{e(c["titulo"])}</strong></p><p>{e(" ".join(f for f in frases if f))}</p></div>'
