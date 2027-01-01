@@ -3,7 +3,7 @@
 Para que serve: a IA pequena recusava compra certa por motivo falso ("o texto não diz o peso", e o texto dizia 5KG). Ramon, 31/12/2026: "se Haiku sem programa tá falhando a pesquisa de preço, adiciona o programa."
 Entrada: o item (texto, unidade e quantidade), a compra (descrição e unidade) e os outros nomes do item.
 O que acontece, nesta ordem:
-1- Sai: o texto fala com quem lê, a compra é de aluguel e o pedido não (ou o contrário), uma medida não combina, a compra diz "sem" o que o pedido pede, diz a cor, a base ou o tipo que exclui o do pedido, é o
+1- Sai: o texto fala com quem lê, a compra é de aluguel e o pedido não (ou o contrário), uma medida não combina (o tamanho, a numeração e o número de cores, LEDs, peças, portas e furos só servem iguais), a compra diz "sem" o que o pedido pede, diz a cor, a base ou o tipo que exclui o do pedido, é o
    serviço feito na coisa, não fala nela, ou não há conta segura entre as duas unidades. O motivo sai daqui, com o trecho da compra que o prova.
 2- Entra: a compra começa pelo nome do item, a unidade tem conta segura, e entre as primeiras palavras dela, que dizem o que a coisa é, não há nenhuma que o pedido não diga ("agulha GENGIVAL"). A que diz tudo o
    que o pedido diz pode ter mais detalhe depois. O que o pedido diz e ela não diz fica em `falta`, e ela só entra na conta quando faltam três das que dizem tudo.
@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NamedTuple
 
 from contato import busca_de_precos as busca
@@ -27,6 +27,10 @@ MESMO, OUTRA_UNIDADE, OUTRO, SEM_CONTA = "mesmo", "outra_unidade", "outro", "duv
 NAO_DECIDEM, EMBALAM, FOLGA_DA_MEDIDA = frozenset(("tamanho", "volt", "v")), frozenset(("volume", "peso", "folha")), 0.15
 FOLGA_DA_FAIXA = 0.02       # o pedido que já diz "250 a 300 litros" disse até onde aceita, e o de 240 litros é outro
 FOLGA_DO_APROXIMADO = 0.2
+# estas só servem quando o número é igual, e quem as compara é `_outro_numero`
+SO_IGUAIS = frozenset(("calibre", "porta", "furo", "tela"))
+IGUAL, DA_POLEGADA = 0.005, 0.06        # a meia polegada tem 12,7 mm, e a compra escreve 12 ou 13
+DA_MESMA_MEDIDA = 5         # acima de cinco vezes, os dois números são de partes diferentes da coisa: o rodo de 40 cm e o cabo de 2,5 m
 NOME_DA_MEDIDA = {"calibre": "número {}", "papel": "papel A{}", "lugar": "{} lugares", "potencia": "{} W", "canai": "{} canais", "por cento": "{}%", "via": "{} vias", "folha": "{} folhas", "boca": "{} bocas", "torneira": "{} torneiras",
                   "porta": "{} portas", "gaveta": "{} gavetas", "btu": "{} BTUs", "tela": "{} polegadas", "furo": "{} furos"}
 O_QUE_MEDE = {"por cento": "a porcentagem", "canai": "quantos canais", "potencia": "a potência", "btu": "a potência", "volume": "a capacidade", "peso": "o peso", "tela": "o tamanho da tela", "lugar": "quantos lugares", "folha": "quantas folhas",
@@ -73,11 +77,10 @@ _ENCHE = re.compile(r"^(?:(?:prestacao|contratacao|execucao)\b[^,.;]{0,40}?\b)?(
 # o que se compra pela carga: a "carga de gás de cozinha" é o próprio gás
 _VEM_POR_CARGA = frozenset(("gas", "oxigenio", "nitrogenio", "acetileno", "argonio", "comprimido", "agua", "fluido", "oleo"))
 _FAZ_NELA = re.compile(r"\bservicos? (?:tecnicos? )?(?:de |com )?(?:manutenc\w+|consert\w+|reparos?|recarga\w*)(?: preventiv\w+| corretiv\w+)?")
-_DE_LADO_A_LADO = re.compile(r"\b(comprimento|largura|altura)\W{0,3}(\d+(?:[.,]\d+)?)\s*(mm|cm|m)?\b")
+_DE_LADO_A_LADO = re.compile(r"\b(comprimento|largura|altura)\W{0,3}(\d+(?:[.,]\d+| \d(?=\s*(?:mm|cm|m)\b))?)\s*(mm|cm|m)?\b")
 _DOS_DOIS = re.compile(r"\b(?:adulto (?:e|ou|/) infantil|infantil (?:e|ou|/) adulto)\b")
 _VERDE = re.compile(r"\bbiodegrad")
 _EM_MM = {"mm": 1, "cm": 10, "m": 1000, "mts": 1000, "mt": 1000, "metros": 1000, "metro": 1000}
-_DIAMETRO = re.compile(r"\bdiametro\W{1,3}(?:(?:aproximad\w+|aprox|minimo|interno|externo|nominal|de|da|do)\W{1,3}){0,3}(\d+(?:[.,]\d+)?)\s*(mm|cm)\b")
 _DN = re.compile(r"\bdn\W{0,3}(\d{2,3})\b(?:\s*(mm)\b)?")      # o diâmetro nominal do cano e do registro: "DN 25 MM"
 _PH = re.compile(r"\bph\W{0,3}(?:entre |de )?(\d{1,2}(?:[.,]\d+)?)(?:\s*(?:a|e|ate|-)\s*(\d{1,2}(?:[.,]\d+)?))?")
 PH_NEUTRO = (5.5, 8.5)
@@ -87,8 +90,27 @@ _MATERIAL = re.compile(r"\bmaterial(?: corpo)?\W{1,3}(?:(plastic\w*|acrilic\w*|p
 _MARCA = re.compile(r"\b(?:marcas?|referencia|fazer|possuir|possui|constituid[oa]|confeccionad[oa]|fabricad[oa]|compost[oa]|acondicionad[oa]|contendo|obtid[oa]|produto|caracteristicas?|especificac\w+|descricao|que|dever\w+|deve|"
                     r"aplicacao|equivalencia)\b")
 _POR_EXTENSO = frozenset(re.findall(r"\w+", "dois duas tres quatro cinco seis sete oito nove dez doze quinze vinte cem cento mil"))
-_UM_LADO = r"\d{1,4}(?:[.,]\d{1,2}(?!\d)| \d(?=\s*mm\b))?"
-_LADOS = re.compile(rf"(?<![\d,.])({_UM_LADO})\s*(mm|cm|mts?|metros?|m)?((?:\s*x\s*{_UM_LADO}\s*(?:mm|cm|mts?|metros?|m)?(?![a-z\d]))+)")
+_FRACAO = r"(?:\d{1,2} )?\d{1,2}/\d{1,2}"       # "2 1/2 X 12"
+_UM_LADO = rf"(?:{_FRACAO}|\d{{1,4}}(?:[.,]\d{{1,2}}(?!\d)| \d(?=\s*mm\b))?)"
+_LADOS = re.compile(rf"(?<![\d,./])({_UM_LADO})\s*(mm|cm|mts?|metros?|m)?((?:\s*x\s*{_UM_LADO}\s*(?:mm|cm|mts?|metros?|m)?(?!(?!x\s*\d)[a-z\d]))+)")
+# o Tribunal tira a vírgula e a barra: "4 80 X 50" pode ser 4,80 x 50, e "25 MM X 1 2" pode ser 25 mm x 1/2. As duas leituras contam
+_SEM_A_VIRGULA = re.compile(r"(?<![\d.,/])(\d{1,2}) (\d{1,2})(?=\s*(?:x|mm|cm|mts?|metros?|m)\b)")
+_SEM_A_BARRA = re.compile(r"(?<![\d.,/])([13579]|1[135]) (2|4|8|16|32)(?![\d.,/])")
+_PEDE_AO_MENOS = re.compile(r"\b(?:minim[oa]s?|pelo menos|ao menos|superior(?:es)?|acima|a partir|maior(?:es)? que)\b[^\d,;.]{0,20}$")
+_PEDE_ATE = re.compile(r"\b(?:maxim[oa]s?|inferior(?:es)?|menor(?:es)? que|ate)\b[^\d,;.]{0,20}$")
+_PEDE_PERTO = re.compile(r"(?:\b(?:aprox\w*|cerca|em media|em torno)\b[^\d,;]{0,20}|(?:\+/?-|±)\s*)$")
+_SIGLA_DO_TAMANHO = r"(?:mm|cm|mts?|metros?|m|pol(?:egadas?)?|\")(?![a-z\d²³/])(?!\s?[23²³]\b)"
+_UM_NUMERO = rf"(?:{_FRACAO}|\d+(?:[.,]\d+)?)"
+_TAMANHO = re.compile(rf"(?<![\d.,/x])(?:({_UM_NUMERO})\s*(?:mm|cm|m|pol|\")?\s*(?:a|ate|-)\s*)?({_UM_NUMERO})\s*({_SIGLA_DO_TAMANHO})")
+# de que parte da coisa é o tamanho: o cabo de 80 cm não diz o tamanho do rodo
+_PARTE = (r"(comprimento|largura|altura|diametro|espessura|profundidade|cabo|haste|lamina|ponta|borda|aba|parafuso|tampa|base|alca|rosca|raio|furo|cordao|fio|mangueira|distancia|parede|pe|encosto|assento|"
+          r"roda|rodizio|bico|embalagem|caixa|gaveta|bolso|faixa|fita)s?")
+_DA_PARTE = re.compile(rf"(?:\b|(?<=tamanho))(?:{_PARTE}|intern)")      # o diâmetro interno não é o externo, e o "comprimento do cabo" não é o da pá
+_PARTE_ANTES, _PARTE_DEPOIS = re.compile(rf"(?:\b|(?<=tamanho)){_PARTE}\b[^\d,;|]{{0,25}}$"), re.compile(rf"\s*(?:de|na|no|da|do)\s+{_PARTE}\b")
+_DO_TODO = frozenset(("", "comprimento", "largura", "diametro", "altura"))
+# o que se conta na coisa: (como o motivo chama, como os textos escrevem)
+_SE_CONTAM = (("cores", r"cores"), ("LEDs", r"(?:(?:micro|mini|super)\s?)?(?:lampadas?\s(?:de\s)?)?leds?"), ("peças", r"pecas|pcs"), ("portas", r"portas?(?!\spara\b)"), ("furos", r"furos?"))
+_NUMERACAO = re.compile(rf"\b(?:n(?:[ºo°]|umero|r)?|tamanho|tam)\.?\s*[:ºo°]?\s*(\d{{1,2}}(?:[.,]\d)?)(?:\s*(?:a|ao|ate|-)\s*(?:n[ºo°r]?\s*)?(\d{{1,2}}))?\b(?![.,]\d|/[1-9]|\s\d{{3}}\b)(?!\s*(?:{busca.SIGLA_DA_MEDIDA}|x|cores|anos|meses)\b)")
 # o rótulo do catálogo com o número sem a unidade ("potência motor: 200"): a compra diz a medida, e o programa não sabe em quê
 _ROTULOS = {"potencia": r"potencia|\bhp\b|\bcv\b", "volume": r"capacidade|volume", "peso": r"peso|gramatura", "tamanho": r"comprimento|largura|altura|diametro|tamanho|dimens", "porta": r"portas", "boca": r"bocas", "lugar": r"lugares",
             "folha": r"folhas", "torneira": r"torneiras", "gaveta": r"gavetas"}
@@ -244,14 +266,12 @@ def _cabe(minhas: frozenset[tuple[float, float]], dela: frozenset[tuple[float, f
     return busca.combinam(minhas, dela, folga) and (folga != FOLGA_DA_FAIXA or any(de == ate for de, ate in dela) or busca.se_cruzam(minhas, dela))
 
 
-def _outro_diametro(pedido: str, descricao: str) -> str:
-    """O ventilador de 65 cm, num pedido do de 500 mm. O diâmetro só se compara quando os dois textos dizem a palavra e a unidade."""
-    meu, dela = (_DN.search(busca.sem_acento(t)) or _DIAMETRO.search(busca.sem_acento(t)) for t in (pedido, descricao))
-    if not meu or not dela:
+def _outro_dn(pedido: str, descricao: str) -> str:
+    """O registro de DN 50, num pedido do de DN 25: o diâmetro nominal do cano, que muitas vezes vem sem a unidade."""
+    meu, dela = (_DN.search(busca.sem_acento(t)) for t in (pedido, descricao))
+    if not meu or not dela or float(meu[1]) == float(dela[1]):
         return ""
-    um, outro = (float(m[1].replace(",", ".")) * _EM_MM[m[2] or "mm"] for m in (meu, dela))
-    folga = FOLGA_DO_APROXIMADO if "aprox" in meu[0] or "aprox" in dela[0] else FOLGA_DA_MEDIDA
-    return "" if abs(um - outro) <= folga * max(um, outro) + 1e-6 else f'a compra diz "{_trecho(descricao, dela.start(), dela.end())}", e o pedido é de {meu[1]} {meu[2] or "mm"}'
+    return _dois_numeros(_trecho(pedido, meu.start(), meu.end()), _trecho(descricao, dela.start(), dela.end()))
 
 
 def _outro_ph(pedido: str, descricao: str) -> str:
@@ -273,7 +293,7 @@ def contradiz(item: Mapping[str, Any], compra: Mapping[str, Any], outro_tamanho:
     """A medida que os dois textos dizem e não combina, o aluguel no lugar da compra e a compra no lugar do aluguel. Com `outro_tamanho`, o peso e o volume são da embalagem, e quem faz a conta é a trava."""
     minhas, dela = busca.faixas(item["texto"]), busca.faixas(compra["descricao"])
     for grupo in minhas:
-        if grupo in dela and grupo not in NAO_DECIDEM and not (outro_tamanho and grupo in EMBALAM) and not _cabe(minhas[grupo], dela[grupo]):
+        if grupo in dela and grupo not in NAO_DECIDEM | SO_IGUAIS and not (outro_tamanho and grupo in EMBALAM) and not _cabe(minhas[grupo], dela[grupo]):
             escrito = next((t for t in busca.medidas_escritas(compra["descricao"]) if grupo in busca.faixas(t)), "") or " e ".join(_dita(grupo, m) for m in sorted(dela[grupo])[:2])
             return f'a compra diz "{escrito}", e o pedido é de {" e ".join(_dita(grupo, m) for m in sorted(minhas[grupo])[:2])}'
     for grupo in ("volume", "peso"):       # o frasco de 500 ml e o galão de 5 litros são compras diferentes. Quando uma das unidades já é o litro ou o quilo, quem faz a conta é a trava, e a diária do aluguel não é uma delas
@@ -299,46 +319,198 @@ def nao_diz(item: Mapping[str, Any], compra: Mapping[str, Any]) -> str:
     return f"não diz {O_QUE_MEDE.get(faltam[0], 'a medida')}" if faltam and len(faltam) == len(grupos) else ""
 
 
+def _dois_numeros(meu: str, dela: str) -> str:
+    """O motivo de quem diz outro número, sempre com os dois: "pede 70 cm, e esta é de 80 cm"."""
+    return f"pede {meu.strip().lower()}, e esta é de {dela.strip()}".replace(": ", " ")
+
+
 class Lados(NamedTuple):
-    """Os lados que um texto escreve juntos ("10 CM X 30 METROS"): o pedaço dele, os algarismos de cada um e o tamanho em milímetros, quando há unidade."""
+    """Os lados que um texto escreve juntos ("10 CM X 30 METROS"): o pedaço dele, os algarismos de cada um, o número de cada um, o tamanho em milímetros, quando há unidade, e o que o pedido aceita."""
     escrito: str
-    algarismos: tuple[str, ...]
+    algarismos: tuple[frozenset[str], ...]
+    numeros: tuple[float, ...]
     milimetros: tuple[float, ...]
+    aceita: str
 
 
-def _um_lado(numero: str) -> str:
-    """Só os algarismos, porque o Tribunal tira a vírgula: "1 2" e "1,20" são 12."""
-    return re.sub(r"[.,]0+$|(?<=[.,]\d)0$", "", numero).replace(",", "").replace(".", "").replace(" ", "")
+def _um_lado(numero: str) -> frozenset[str]:
+    """Só os algarismos, porque o Tribunal tira a vírgula: "1 2" é 12, e "1,20" é 12 ou 120. A fração fica como está."""
+    return frozenset((numero,) if "/" in numero else (re.sub(r"[., ]", "", n) for n in (numero, re.sub(r"[.,]0+$|(?<=[.,]\d)0$", "", numero))))
+
+
+def _valor(numero: str) -> float:
+    """O número escrito: "1 2" é 1,2, "2 1/2" é 2,5, e "1.250" é mil duzentos e cinquenta."""
+    if re.fullmatch(r"[1-9]\d{0,2}\.\d{3}", numero):
+        return float(numero.replace(".", ""))
+    if "/" not in numero:
+        return float(re.sub(r"[, ]", ".", numero))
+    inteiro, _, fracao = numero.rpartition(" ")
+    cima, baixo = fracao.split("/")
+    return float(inteiro or 0) + (float(cima) / float(baixo) if float(baixo) else 0)
+
+
+def _o_que_aceita(antes: str) -> str:
+    """O que as palavras antes do número pedem: "ao menos" ele, "ate" ele, "perto" dele, ou ele mesmo ("")."""
+    return "ao menos" if _PEDE_AO_MENOS.search(antes) else "ate" if _PEDE_ATE.search(antes) else "perto" if _PEDE_PERTO.search(antes) else ""
+
+
+def _igual(meu: float, dela: float, aceita: str = "", folga: float = IGUAL) -> bool:
+    return abs(meu - dela) <= (FOLGA_DO_APROXIMADO if aceita == "perto" else folga) * max(meu, dela) or (aceita == "ao menos" and dela > meu) or (aceita == "ate" and dela < meu)
 
 
 @functools.lru_cache(maxsize=4096)
 def _lados(texto: str) -> tuple[Lados, ...]:
     limpo, saida = busca.sem_acento(texto), []
 
-    def junta(escrito: str, pares: Sequence[tuple[str, str]]) -> Lados:
-        fim = next((u for _, u in reversed(pares) if u), "")
-        return Lados(escrito, tuple(_um_lado(n) for n, _ in pares), tuple(float(re.sub(r"[, ]", ".", n)) * _EM_MM[u or fim] for n, u in pares) if fim else ())
-    for m in _LADOS.finditer(limpo):
-        pares = [(m[1], m[2] or ""), *re.findall(rf"x\s*({_UM_LADO})\s*(mm|cm|mts?|metros?|m)?", m[3])]
-        saida.append(junta(texto[m.start():m.end()].strip(), pares))
+    def junta(escrito: str, pares: Sequence[tuple[str, str]], antes: str = "") -> Lados:
+        fim, numeros = next((u for _, u in reversed(pares) if u), ""), tuple(_valor(n) for n, _ in pares)
+        return Lados(escrito, tuple(_um_lado(n) for n, _ in pares), numeros, tuple(v * _EM_MM[u or fim] for v, (_, u) in zip(numeros, pares, strict=True)) if fim else (), _o_que_aceita(antes))
+    for lido in dict.fromkeys((limpo, _SEM_A_VIRGULA.sub(r"\1,\2", limpo), _SEM_A_BARRA.sub(r"\1/\2", limpo))):
+        for m in _LADOS.finditer(lido):
+            pares = [(m[1], m[2] or ""), *re.findall(rf"x\s*({_UM_LADO})\s*(mm|cm|mts?|metros?|m)?", m[3])]
+            saida.append(junta(texto[m.start():m.end()].strip(), pares, lido[:m.start()]))
     # o rótulo do catálogo: "comprimento: 300, largura: 10"
     rotulos = {m[1]: m for m in _DE_LADO_A_LADO.finditer(limpo) if m[1] != "altura"}
     if not saida and len(rotulos) == 2:
         saida.append(junta(", ".join(texto[m.start():m.end()].strip() for m in rotulos.values()), [(m[2], m[3] or "") for m in rotulos.values()]))
-    return tuple(saida)
+    return tuple(dict.fromkeys(saida))
+
+
+def _com_a_espessura(texto: str) -> tuple[Lados, ...]:
+    """Os lados, e com eles o terceiro que o texto diz à parte: "188 X 78 CM, ESPESSURA DE 15 CM" é 188 x 78 x 15."""
+    lados, tambem = _lados(texto), [t for t in _tamanhos(texto) if t.parte in ("espessura", "altura", "profundidade") and t.de == t.ate and t.certo and not t.aceita]
+    if len(tambem) != 1 or not all(len(l.milimetros) == 2 for l in lados):
+        return lados
+    (um,) = tambem
+    return tuple(l._replace(escrito=f"{l.escrito}, {um.parte} {um.escrito}", algarismos=(*l.algarismos, frozenset((f"{um.de:g} mm",))), numeros=(*l.numeros, um.de), milimetros=(*l.milimetros, um.de)) for l in lados)
+
+
+def _todos_tem_par(meus: Sequence[Any], dela: Sequence[Any], iguais: Callable[[Any, Any], bool]) -> bool:
+    """Cada lado de um texto tem o seu no outro, e nenhum serve duas vezes: 2 1/2 x 12 não é 12 x 12. Quando a compra diz menos lados, basta que os que ela diz estejam no pedido."""
+    cabe_nela = len(meus) <= len(dela)
+    sobram, buscam = (list(dela), meus) if cabe_nela else (list(meus), dela)
+    for lado in buscam:
+        par = next((n for n, outro in enumerate(sobram) if (iguais(lado, outro) if cabe_nela else iguais(outro, lado))), None)
+        if par is None:
+            return False
+        sobram.pop(par)
+    return True
 
 
 def _cabe_no_lado(meu: Lados, dela: Lados) -> bool:
-    """Todo lado do pedido está na compra, nos algarismos ou, com a folga, na medida."""
-    return set(meu.algarismos) <= set(dela.algarismos) or (bool(meu.milimetros and dela.milimetros) and all(any(abs(x - y) <= FOLGA_DA_MEDIDA * max(x, y) for y in dela.milimetros) for x in meu.milimetros))
+    """Os lados são os mesmos, nos algarismos ou na medida. O texto que não diz a unidade ("70 X 210") vale na que fizer dele a mesma medida."""
+    def mede(a: float, b: float) -> bool:
+        return _igual(a, b, meu.aceita)
+    if _todos_tem_par(meu.algarismos, dela.algarismos, lambda a, b: not a.isdisjoint(b)):
+        return True
+    if meu.milimetros and dela.milimetros:
+        return _todos_tem_par(meu.milimetros, dela.milimetros, mede)
+    return any(_todos_tem_par([a * x for a in meu.milimetros or meu.numeros], [b * y for b in dela.milimetros or dela.numeros], mede)
+               for x in ((1,) if meu.milimetros else (1, 10, 1000)) for y in ((1,) if dela.milimetros else (1, 10, 1000)))
 
 
 def _outro_lado(pedido: str, descricao: str) -> str:
-    """O rolo de 300 metros, num pedido do rolo de 30: os dois textos dizem os lados, e eles não combinam."""
-    meus, seus = _lados(busca.direito(pedido)), _lados(descricao)
+    """O rolo de 300 metros, num pedido do rolo de 30: os dois textos dizem os lados, e eles não são iguais."""
+    meus, seus = _com_a_espessura(busca.direito(pedido)), _com_a_espessura(descricao)
     if not meus or not seus or any(_cabe_no_lado(a, b) for a in meus for b in seus):
         return ""
-    return f'a compra diz "{seus[0].escrito}", e o pedido é de {meus[0].escrito.lower()}'
+    return _dois_numeros(*(max((l.escrito for l in ls if l.escrito.endswith(ls[0].escrito)), key=len) for ls in (meus, seus)))       # "4 80 X 50", e não só "80 X 50"
+
+
+class Tamanho(NamedTuple):
+    """Um tamanho escrito sozinho ("40 CM"): o pedaço do texto, a parte da coisa, o menor e o maior em milímetros, se é em polegada, o que o pedido aceita, e se o número é mesmo esse ("1 20 M" pode ser 1,20)."""
+    escrito: str
+    parte: str
+    de: float
+    ate: float
+    polegada: bool
+    aceita: str
+    certo: bool
+
+
+@functools.lru_cache(maxsize=4096)
+def _tamanhos(texto: str) -> tuple[Tamanho, ...]:
+    limpo = _LADOS.sub(lambda m: " " * len(m[0]), busca.sem_acento(texto))
+    saida = []
+    for m in _TAMANHO.finditer(limpo):
+        sigla, polegada = m[3], m[3][0] in 'p"'
+        vezes, antes, depois = 25.4 if polegada else _EM_MM[sigla], limpo[:m.start()], _PARTE_DEPOIS.match(limpo, m.end())
+        de, ate = (_valor(n) * vezes for n in (m[1] or m[2], m[2]))
+        if not 0 < de <= ate or m[0] == "3m":      # a 3M é a marca
+            continue
+        parte = depois or _PARTE_ANTES.search(antes)
+        qual = " ".join(sorted({p[0] for p in _DA_PARTE.finditer(parte[0])})) if parte else ""
+        saida.append(Tamanho(texto[m.start():m.end()].strip(), qual, de, ate, polegada, _o_que_aceita(antes), not re.search(r"\d\s$", antes)))
+    return tuple(saida)
+
+
+def _outro_tamanho(pedido: str, descricao: str) -> str:
+    """O rodo de 60 cm, num pedido do de 40: a compra diz outro número para a mesma medida da mesma parte, e em lugar nenhum diz o do pedido."""
+    meus, seus = [t for t in _tamanhos(busca.direito(pedido)) if t.certo], _tamanhos(descricao)
+    if not meus or not seus:
+        return ""
+    dos_lados, soltos = [mm for l in _lados(descricao) for mm in (l.milimetros or l.numeros)], _digitos(busca.sem_acento(descricao))
+
+    def serve(meu: Tamanho, dela: Tamanho) -> bool:
+        folga = DA_POLEGADA if meu.polegada != dela.polegada else IGUAL
+        return (meu.de <= dela.ate and dela.de <= meu.ate) or _igual(meu.de, dela.de, meu.aceita, folga) or _igual(meu.ate, dela.ate, meu.aceita, folga)
+    for meu in meus:
+        numero = re.match(r"\d+", meu.escrito)
+        if any(serve(meu, d) for d in seus) or any(_igual(meu.de, mm) for mm in dos_lados) or (numero and numero[0].lstrip("0") in soltos):
+            continue
+        um_so = len(meus) == len(seus) == 1
+        da_parte = [d for d in seus if d.certo and (d.parte == meu.parte or (um_so and {d.parte, meu.parte} <= _DO_TODO)) and not any(serve(outro, d) for outro in meus if outro is not meu)
+                    and max(d.de, meu.de) <= DA_MESMA_MEDIDA * min(d.de, meu.de)]
+        if da_parte:
+            return _dois_numeros(meu.escrito, da_parte[0].escrito)
+    return ""
+
+
+@functools.lru_cache(maxsize=8192)
+def _quantos(texto: str, como: str) -> tuple[tuple[float, float, str], ...]:
+    """Quantas cores, LEDs, peças, portas ou furos o texto diz: (de, até, o que aceita). O texto vem sem acento e com os números em algarismos."""
+    achados = [(float(m[1] or m[2]), float(m[2]), _o_que_aceita(texto[:m.start()])) for m in re.finditer(rf"(?<![\d.,/])(?<!\bn )(?:(\d{{1,4}})\s*(?:a|ate|-)\s*)?(\d{{1,4}})\s*(?:{como})\b", texto)]
+    achados += [(float(m[1]), float(m[1]), "") for m in re.finditer(rf"\b(?:quantidade|numero|qtde?)\.?\s*(?:de\s)?(?:{como})\W{{1,3}}(\d{{1,4}})\b(?![.,]\d)", texto)]
+    return tuple(a for a in achados if 0 < a[0] <= a[1])
+
+
+def _outra_contagem(pedido: str, descricao: str) -> str:
+    """A guache de 6 cores, num pedido da de 12. Os dois textos dizem quantas, e nenhuma das contas é a mesma."""
+    meu, dela = (busca.em_algarismos(busca.sem_acento(busca.sem_numero_do_edital(t))) for t in (pedido, descricao))
+    for chama, como in _SE_CONTAM:
+        meus, seus = _quantos(meu, como), _quantos(dela, como)
+        if chama == "peças":        # "1 peça" é a unidade da compra
+            meus, seus = (tuple(c for c in cs if c[1] > 1) for cs in (meus, seus))
+        if meus and seus and not any((a <= d and c <= b) or _igual(a, c, aceita, 0) for a, b, aceita in meus for c, d, _ in seus):
+            minha, outra = (f"{' a '.join(dict.fromkeys(f'{n:g}' for n in par[:2]))} {chama if par[1] > 1 else chama[:-1]}" for par in (meus[0], seus[0]))
+            return f"pede {minha}, e esta é de {outra}"
+    return ""
+
+
+def _outra_numeracao(pedido: str, descricao: str) -> str:
+    """O pincel número 14, num pedido do número 20. A compra que repete a referência do pedido e traz outro número logo depois ("815 14", num pedido de "815 N 20"), ou que só diz o nome do item e um número, também diz qual é."""
+    meu, dela = (busca.sem_acento(busca.sem_numero_do_edital(t)) for t in (pedido, descricao))
+    meus, ditos = ([(_valor(m[1]), _valor(m[2] or m[1])) for m in _NUMERACAO.finditer(t)] for t in (meu, dela))
+    soltos = [_valor(n) for n in re.findall(r"(?<![\d.,])\d{1,2}(?:[.,]\d)?(?!\d)", dela)]
+    if not meus or any(de <= n <= ate for de, ate in meus for n in soltos):
+        return ""
+    if not ditos:
+        fim = rf"(\d{{1,2}})\b(?!\s*(?:{busca.SIGLA_DA_MEDIDA}|x|un\w*|cores)\b)(?![.,/]\d)"
+        depois = [re.search(rf"\b{r}\W{{1,3}}{fim}", dela) for r in re.findall(r"\b\d{3,}\b", meu)]
+        do_nome = re.match(rf"([a-z ]+?)\s{fim}\s*(?:$|[-,.;])", dela)
+        if do_nome and all(any(_mesma(p, q) for q, _, _ in _palavras(pedido)) for p, _, _ in _palavras(do_nome[1])):
+            depois.append(re.search(fim, do_nome[0]))
+        ditos = [(_valor(m[1]), _valor(m[1])) for m in depois if m]
+    if not ditos or any(a <= ate and de <= b for a, b in ditos for de, ate in meus):
+        return ""
+    return _dois_numeros(*(f"número {' a '.join(dict.fromkeys(f'{n:g}' for n in par))}" for par in (meus[0], ditos[0])))
+
+
+def _outro_numero(pedido: str, descricao: str) -> str:
+    """Os dois números, quando a compra diz outro para a mesma medida do pedido: o tamanho, as cores, os LEDs, as peças, as portas, os furos e a numeração só servem iguais. Sem o número na compra, não há recusa aqui.
+    Em 01/01/2027 a porta de 80 cm entrou no preço da de 70, e o prego 2 1/2 x 12 no do 12 x 12, pela folga de 15%."""
+    certo = busca.direito(pedido)
+    return _outro_lado(pedido, descricao) or _outro_dn(certo, descricao) or _outro_tamanho(pedido, descricao) or _outra_contagem(certo, descricao) or _outra_numeracao(certo, descricao)
 
 
 def _exclui(minhas: Sequence[str], dela: Sequence[tuple[str, int, int]]) -> tuple[str, int, int] | None:
@@ -405,7 +577,7 @@ def _do_rotulo(item: Mapping[str, Any], limpo: str, descricao: str) -> str:
             if not any(busca.combinam(minhas[grupo], frozenset(((de * vezes, ate * vezes),)), FOLGA_DA_MEDIDA) for vezes in (1, 1000)):
                 return f'a compra diz "{_trecho(descricao, m.start(), m.end())}", e o pedido é de {_dita(grupo, min(minhas[grupo]))}'
     if (1, 1) in minhas.get("porta", ()) and (duas := re.search(r"\bduplex\b", limpo)):
-        return f'a compra diz "{_trecho(descricao, duas.start(), duas.end())}", e o pedido é de 1 porta'
+        return f"pede 1 porta, e esta é de 2 portas ({_trecho(descricao, duas.start(), duas.end()).lower()})"
     return ""
 
 
@@ -438,7 +610,7 @@ def _outra_coisa(item: Mapping[str, Any], compra: Mapping[str, Any], nomes: Sequ
     no_comeco_dele = tuple(p for p, _, _ in _palavras(_ate_o_detalhe(item.get("escrito") or item["texto"])))[:TEXTO_CURTO]
     if outro := _exclui(tuple(dict.fromkeys((*nome, *no_comeco_dele))), dela):
         return f'a compra diz "{_trecho(descricao, outro[1], outro[2])}", e o pedido diz "{outro[0]}"'
-    return (_outro_lado(item["texto"], descricao) or _outro_diametro(item["texto"], descricao) or _outro_ph(" ".join(nome), descricao) or _outro_material(item["texto"], descricao)
+    return (_outro_numero(item["texto"], descricao) or _outro_ph(" ".join(nome), descricao) or _outro_material(item["texto"], descricao)
             or _do_rotulo(item, limpo, descricao))
 
 
@@ -457,7 +629,10 @@ def ler(item: Mapping[str, Any], compra: Mapping[str, Any], nomes: Sequence[str]
     estranhas = list(dict.fromkeys(p for p in uteis if not any(_mesma(p, c) for c in conhecidas)))
     faltam = [p for p in nome[1:] if not any(_mesma(p, d) for d, _, _ in dela)]
     meus_lados, seus_lados = _lados(busca.direito(item["texto"])), _lados(descricao)
-    falta = "" if meus_lados and seus_lados else nao_diz(item, compra) or ("não diz o tamanho" if meus_lados else "")
+    if meus_lados and seus_lados:
+        falta = "não diz todas as medidas" if max(len(l.numeros) for l in seus_lados) < min(len(l.numeros) for l in meus_lados) else ""
+    else:
+        falta = nao_diz(item, compra) or ("não diz o tamanho" if meus_lados else "")
     if falta == "não diz o tamanho" and (um_so := _DE_LADO_A_LADO.search(busca.sem_acento(descricao))):
         falta = "não diz a largura" if um_so[1] == "comprimento" else "não diz o comprimento"
     if trava.quantas_vem(item) - {1} and not trava.quantas_vem(compra):

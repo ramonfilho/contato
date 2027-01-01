@@ -35,18 +35,18 @@ def test_a_compra_que_diz_tudo_entra_sem_a_ia(item, descricao, unidade, cabem):
 
 @pytest.mark.parametrize(("item", "descricao", "unidade", "motivo"), [
     (GELADEIRA, "REFRIGERADOR 400 LITROS 1 PORTA", "UN", 'a compra diz "400 LITROS", e o pedido é de 250 a 300 litros'),
-    (GELADEIRA, "GELADEIRA FROSTFREE COM DUAS PORTAS 300 LITROS", "UN", 'a compra diz "DUAS PORTAS", e o pedido é de 1 porta'),
+    (GELADEIRA, "GELADEIRA FROSTFREE COM DUAS PORTAS 300 LITROS", "UN", 'pede 1 porta, e esta é de 2 portas'),
     (GELADEIRA, "Refrigerador Doméstico capacidade: 480, cor: branca", "UN", 'a compra diz "capacidade: 480", e o pedido é de 250 a 300 litros'),
     (GELADEIRA, "REFRIGERANTE LATA 250 ML", "UN", 'a compra é de outra coisa: "REFRIGERANTE LATA 250 ML"'),
     (DETERGENTE, "DETERGENTE NEUTRO GALAO DE 5 LITROS", "UN", 'a compra diz "5 LITROS", e o pedido é de 500 mililitros'),
-    (AGULHA, "AGULHA ACUPUNTURA, TAMANHO: 0,25 X 40 MM", "UN", 'a compra diz "0,25 X 40 MM", e o pedido é de 40 x 1 2mm'),
-    (AGULHA, "AGULHA HIPODERMICA 25 X 0,7 MM", "UN", 'a compra diz "25 X 0,7 MM", e o pedido é de 40 x 1 2mm'),
+    (AGULHA, "AGULHA ACUPUNTURA, TAMANHO: 0,25 X 40 MM", "UN", 'pede 40 x 1 2mm, e esta é de 0,25 X 40 MM'),
+    (AGULHA, "AGULHA HIPODERMICA 25 X 0,7 MM", "UN", 'pede 40 x 1 2mm, e esta é de 25 X 0,7 MM'),
     (VAN, "Locação de Veículos - Leves / Pesados - Sem Motorista VEÍCULO TIPO VAN", "DIA", 'a compra diz "Sem Motorista"'),
     (IMPRESSORA, "IMPRESSORA LASER COLORIDA", "UN", 'a compra diz "COLORIDA", e o pedido diz "monocromatica"'),
     (IMPRESSORA, "LOCACAO DE IMPRESSORA LASER MONOCROMATICA", "UN", "é aluguel, e não compra"),
     (IMPRESSORA, "MANUTENÇÃO PREVENTIVA DE IMPRESSORA LASER", "UN", 'a compra é do serviço: "MANUTENÇÃO PREVENTIVA DE IMPRESSORA LASER"'),
-    (PAPEL, "PAPEL HIGIENICO FOLHA DUPLA 10CM X 300 METROS FARDO COM 64 ROLOS", "FARDO", 'a compra diz "10CM X 300 METROS", e o pedido é de 10 cm x 30 metros'),
-    (PAPEL, "Papel Higiênico comprimento: 300, largura: 10, quantidade folhas: dupla", "Fardo 64 RO", 'a compra diz "comprimento: 300, largura: 10", e o pedido é de 10 cm x 30 metros')])
+    (PAPEL, "PAPEL HIGIENICO FOLHA DUPLA 10CM X 300 METROS FARDO COM 64 ROLOS", "FARDO", 'pede 10 cm x 30 metros, e esta é de 10CM X 300 METROS'),
+    (PAPEL, "Papel Higiênico comprimento: 300, largura: 10, quantidade folhas: dupla", "Fardo 64 RO", 'pede 10 cm x 30 metros, e esta é de comprimento 300, largura 10')])
 def test_a_recusa_clara_traz_o_trecho_da_compra(item, descricao, unidade, motivo):
     r = ler(item, descricao, unidade)
     assert (r["decide"], r["veredito"], r["porque"]) == ("sai", "outro", motivo)
@@ -289,3 +289,46 @@ def test_a_caneta_de_metal_nao_da_o_preco_da_de_plastico(descricao, sai):
     item = {"texto": "caneta esferográfica azul CANETA ESFEROGRÁFICA, MATERIAL: PLÁSTICO TRANSPARENTE , MATERIAL PONTA: LATÃO , COR TINTA: AZUL", "escrito": "caneta esferográfica azul", "unidade": "unidade", "quantidade": 3000.0}
     lida = leitura.ler(item, {"id": 1, "descricao": descricao, "unidade": "Unidade"})
     assert (lida["decide"] == "sai") is sai and (not sai or 'e o pedido diz "plastico"' in lida["porque"])
+
+
+DE_OUTRO_NUMERO = [
+    # os cinco de 01/01/2027, que entraram no preço
+    ("PORTA DE MADEIRA FOLHA LEVE NBR 15930 DE 700 X 2100 MM DE 35 MM A 40 MM DE ESPESSURA NUCLEO COLMEIA", "PORTA DE MADEIRA, FOLHA LEVE (NBR 15930) DE 80 X 210 CM, E= 35 MM, NÚCLEO COLMEIA", "pede 700 x 2100 mm, e esta é de 80 X 210 CM"),
+    ("PREGO DE ACO POLIDO COM CABECA 12 X 12", "PREGO COM CABEÇA, MATERIAL AÇO, ACABAMENTO SUPERFICIAL POLIDO, BITOLA 2 1/2 X 12 POL", "pede 12 x 12, e esta é de 2 1/2 X 12"),
+    ("PINCEL CHATO REF 815 N 20", "PINCEL CHATO 815 14", "pede número 20, e esta é de número 14"),
+    ("TINTA GUACHE COM 12 CORES FRASCO 15ML", "TINTA GUACHE COM 06 CORES VIVAS, COM NO MÍNIMO 15ML EM CADA FRASCO", "pede 12 cores, e esta é de 6 cores"),
+    ("CASCATA DE 500 LEDS C ESTROBO ROSA", "CASCATA BLINDADA, 400 LEDS COM ESTROBOS.", "pede 500 LEDs, e esta é de 400 LEDs"),
+    # os outros tipos da regra
+    ("rodo de plástico 70 cm", "RODO PLASTICO 80 CM", "pede 70 cm, e esta é de 80 CM"), ("jogo de chaves de fenda com 8 peças", "JOGO DE CHAVES DE FENDA COM 6 PEÇAS", "pede 8 peças, e esta é de 6 peças"),
+    ("armário alto fechado 2 portas", "ARMÁRIO ESCRITÓRIO, QUANTIDADE PORTAS: 1, TIPO ALTO", "pede 2 portas, e esta é de 1 porta"), ("perfurador de papel 2 furos", "PERFURADOR DE PAPEL 4 FUROS", "pede 2 furos, e esta é de 4 furos"),
+    ("monitor 21,5 polegadas", 'MONITOR LCD 19 POLEGADAS', "pede 21,5 polegadas, e esta é de 19 POLEGADAS"), ("bota galocha n 37", "BOTA GALOCHA FORRADA N38", "pede número 37, e esta é de número 38"),
+    ("colchão 188 x 78 cm espessura de 15 cm", "COLCHÃO 188 X 78 X 10 CM", "pede 188 x 78 cm, espessura 15 cm, e esta é de 188 X 78 X 10 CM"), ("registro de esfera DN 25", "REGISTRO DE ESFERA DN 50", "pede dn 25, e esta é de DN 50"),
+    ("bucha com parafuso 4 80 x 50 mm", "BUCHA COM PARAFUSO 8,0 X 40MM", "pede 4 80 x 50 mm, e esta é de 8,0 X 40MM"), ("colchão 188 x 78 x 15 cm", "COLCHÃO 0,78 X 1,88 M, TAMANHOALTURA 20 CM", "pede 188 x 78 x 15 cm, e esta é de 0,78 X 1,88 M, altura 20 CM"),
+    ("disco de corte diâmetro de 110 mm furo de 20 mm", "DISCO DE CORTE 230MM X 25.4MM DIÂMETRO EXTERNO 230MM", "pede 110 mm, e esta é de 230MM"), ("clips n 5", "CLIPS N 6/0 GALVANIZADO", "pede número 5, e esta é de número 6")]
+
+
+@pytest.mark.parametrize(("pedido", "descricao", "motivo"), DE_OUTRO_NUMERO)
+def test_a_compra_que_diz_outro_numero_para_a_mesma_medida_sai_com_os_dois_numeros(pedido, descricao, motivo):
+    r = ler({"texto": pedido, "unidade": "unidade", "quantidade": 10}, descricao)
+    assert (r["decide"], r["veredito"], r["porque"]) == ("sai", "outro", motivo)
+
+
+@pytest.mark.parametrize(("pedido", "descricao"), [
+    # a mesma medida noutra unidade, e o número que o Tribunal escreve sem a vírgula ou sem a barra
+    ("porta de madeira 700 x 2100 mm", "PORTA DE MADEIRA 70 X 210 CM"), ("porta de madeira 700 x 2100 mm", "PORTA DE MADEIRA 0,70 X 2,10 M"), ("porta de madeira 700 x 2100 mm", "PORTA DE MADEIRA 70 X 210"),
+    ("torneira 1/2 polegada", "TORNEIRA 13 MM"), ("bucha com parafuso 4 80 x 50 mm", "BUCHA COM PARAFUSO 4,8 X 50 MM"), ("bucha com parafuso 4 80 x 50 mm", "BUCHA COM PARAFUSO 480 X 50 MM"), ("te soldável 25 mm x 1 2", "TE SOLDAVEL 25 MM X 1/2"), ("placa de forro 1250 x 625 mm", "PLACA DE FORRO COMPRIMENTO: 1.250 MM, LARGURA: 625 MM"),
+    ("régua comprimento 30cm largura 3 5cm", "RÉGUA COMPRIMENTO: 30 CM, LARGURA 3,50 CM"), ("placa de eva 60 x 40 cm", "PLACA DE EVA 600X400X2MM"),
+    # a compra que não diz o número, ou que o diz de outra parte da coisa
+    ("rodo de plástico 40 cm", "RODO DE PLASTICO COM CABO DE 120 CM"), ("tinta guache 12 cores", "TINTA GUACHE CORES VARIADAS"), ("cascata de 500 leds", "CASCATA DE LED COM ESTROBO"), ("pincel chato ref 815 n 20", "PINCEL CHATO 815"),
+    ("colchão 188 x 78 x 15 cm", "COLCHÃO 188 X 78 CM"), ("arruela diâmetro externo 34 mm", "ARRUELA DIÂMETRO INTERNO 17 MM"), ("fita 3m 10 metros", "FITA 3M"), ("bota galocha n 42", "BOTA GALOCHA N 33 AO 42"),
+    # o que o próprio pedido aceita
+    ("cortina com no mínimo 300 leds", "CORTINA 400 LEDS"), ("cabo de aproximadamente 120 cm", "CABO 110 CM"), ("porta com espessura de 35 mm a 40 mm", "PORTA COM ESPESSURA DE 38 MM")])
+def test_o_mesmo_numero_e_o_numero_que_a_compra_nao_diz_nao_recusam(pedido, descricao):
+    r = ler({"texto": pedido, "unidade": "unidade", "quantidade": 10}, descricao)
+    assert r["decide"] != "sai", r["porque"]
+
+
+def test_a_compra_que_diz_so_dois_dos_tres_lados_fica_com_o_aviso():
+    colchao = {"texto": "colchão 188 x 78 x 15 cm", "unidade": "unidade", "quantidade": 10}
+    assert ler(colchao, "COLCHÃO 188 X 78 CM")["falta"] == "não diz todas as medidas"
+    assert ler(colchao, "COLCHÃO 188 X 78 X 15 CM")["falta"] == ""
