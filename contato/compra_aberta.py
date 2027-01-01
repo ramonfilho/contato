@@ -35,16 +35,23 @@ LIMITE_MAXIMO = 500
 CAMPOS_DA_SITUACAO = ("fonte", "chave_origem", "situacao", "cancelada")
 CAMPOS_DA_FILA = ("fonte", "chave_origem", "cnpj_orgao", "situacao", "cancelada", "encerra_em", "atualizado_em")
 
+# A consulta procura cada marca, em ordem de chave, no índice das compras em aberto (migração 0038, 31/12/2026), que só tem
+# compra não cancelada e guarda o fim do prazo. Assim o banco só abre na tabela a linha da compra que ainda está aberta.
+# Antes ele abria a linha de todas as marcas da fonte, contrato e compra, e levava de 11 a 12 segundos.
 _FILA = f"""
-SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.situacao, p.cancelada, p.encerra_em, COUNT(*) OVER () AS total,
-       p.atualizado_em, p.recusa_do_portal
-  FROM publicacao p
- WHERE p.fonte = %(fonte)s
-   AND p.etapa = 'compra'
-   AND p.cancelada = 0
-   AND NOT {SQL_MODALIDADE_FORA_DA_VENDA}
-   AND p.encerra_em > %(agora)s
-   AND (p.fonte, p.chave_origem) IN (SELECT m.fonte, m.chave_origem FROM contrato_potencial m WHERE m.fonte = %(fonte)s)
+SELECT a.fonte, a.chave_origem, a.cnpj_orgao, a.situacao, a.cancelada, a.encerra_em, COUNT(*) OVER () AS total,
+       a.atualizado_em, a.recusa_do_portal
+  FROM (SELECT DISTINCT m.chave_origem FROM contrato_potencial m WHERE m.fonte = %(fonte)s ORDER BY m.chave_origem) k
+ CROSS JOIN LATERAL (
+   SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.situacao, p.cancelada, p.encerra_em, p.atualizado_em, p.recusa_do_portal
+     FROM publicacao p
+    WHERE p.fonte = %(fonte)s
+      AND p.chave_origem = k.chave_origem
+      AND p.etapa = 'compra'
+      AND p.cancelada = 0
+      AND NOT {SQL_MODALIDADE_FORA_DA_VENDA}
+      AND p.encerra_em > %(agora)s
+    LIMIT 1) a
 """
 _ORDEM = "atualizado_em, encerra_em, chave_origem"
 

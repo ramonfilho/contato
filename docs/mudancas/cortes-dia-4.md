@@ -27,4 +27,6 @@ Menos passos na compra, só onde o decreto deixa. As migrações 0075 e 0076 sob
 - **O nome do pregoeiro** vem da última compra de quem licita, e não de quem pede (Decreto 973/2023, art. 3º, II). A tela diz de onde ele veio, e a pessoa troca.
 - **Cliques,** medidos no navegador em 390 e em 1280, do pedido até pronto para publicar, somando quem pede, quem aprova e o setor de compras: a compra pequena vai de 38 para 32, a grande de 38 para 37, a que tem um estudo
   anterior faz 34, e a que recebe correções do jurídico continua em 43.
+- **Os preços que chegam não mexem no quadro em uso.** Quando a pesquisa de preços termina, a página da compra troca os quadros dela pelos novos. O quadro que espera a lista das três compras de modelo, ou em que a
+  pessoa mexe, fica como está: a lista sumia ou nunca aparecia, e no Safari a escolha, o motivo da devolução, a justificativa e o responsável da etapa se perdiam. Os outros quadros continuam sendo atualizados.
 - **O que ficou de fora:** cada um responder na própria tela, e o atestado de quem discorda do parecer (Anexo II do Decreto 730/2018).
