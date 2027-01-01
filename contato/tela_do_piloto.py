@@ -1449,6 +1449,7 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, trouxe: boo
     inicio, nome, guarda, escolha = time.perf_counter(), item_ja_escolhido.chave(texto), fonte.respostas_guardadas(usuario_id), {}
 
     def perguntar(_: list[str]) -> dict:
+        _aquecer_para_o_item()      # enquanto o banco separa os finalistas. A conexão que a página abriu pode ter caído, ou estar noutra cópia
         chave, prazo_s = juiz.chave_do_parametro(parametro), escolha_do_item.PRAZO_S - (time.perf_counter() - inicio)
         escolha.update(escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes), chave, prazo_s=prazo_s,
                                                 medidas=lambda rotulo, codigos: fonte.medidas(texto, rotulo, codigos)))
