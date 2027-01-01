@@ -8,18 +8,21 @@ estiver errado e confirma tudo num botão. O campo recusado volta com o que ela 
 from __future__ import annotations
 
 import re
+from datetime import date
 from typing import Any
 
+from contato import db, orcamento_da_prefeitura
 from contato import etapas_da_compra as etapas
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
-from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES, SEM_SECRETARIA, ainda_muda
+from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES, SEM_SECRETARIA, ainda_muda, ano_da_compra
 from contato.tela_da_compra import CHAVE_DA_MEDIDA, bloco_do_preco
 from contato.tela_visual import _e
 
 ROTA = "/completar"
 INTERVALOS = (("7", "toda semana"), ("15", "a cada 15 dias"), ("30", "todo mês"), ("60", "a cada 2 meses"), ("90", "a cada 3 meses"), ("180", "a cada 6 meses"))
 SUGERIDA = ' <span class="br-tag sit info">Sugerida</span>'
+LEI_QUE_FALTAVA = re.compile(r" A lei de \d{4} ainda não está no sistema, e o código é o de \d{4}\.")          # o pedido de antes de o orçamento de 2027 entrar guardou esta frase
 LINHAS_LIVRES = 2                         # linhas vazias depois dos tamanhos sugeridos
 # Medido em 27/12/2026. A linha do plano, em 35 compras de 2026: a certa em primeiro em 34 e entre as 3 em 35, por 0,7 centavo de dólar e 1,5 s. A pergunta com o plano inteiro custava 4,3.
 # A dotação, em 70 compras e seis rodadas: em primeiro de 31 a 34 e entre as 3 de 44 a 47 com o modelo pequeno, por 0,06 centavo. O maior dava 34 e 45, por 0,43, e o pedido passava de 1 centavo.
@@ -32,7 +35,18 @@ def _campo(id_: str, rotulo: str, valor: Any, extra: str = "") -> str:
 
 
 def _de_onde(um: dict | None) -> str:
-    return f'<p class="ajuda" data-de-onde>{_e(um["origem"])}</p>' if um else ""
+    return f'<p class="ajuda" data-de-onde>{_e(LEI_QUE_FALTAVA.sub("", um["origem"]))}</p>{_do_orcamento(um)}' if um else ""
+
+
+def _do_orcamento(um: dict) -> str:
+    """Na parte da dotação, o que dizer do orçamento de onde o código saiu, refeito a cada abertura: o que fica gravado é o código, e a lei pode ter saído depois. A segunda frase só aparece quando a
+    pessoa escreve um código que é da lei anterior (data-de-antes, no compra.js)."""
+    if not {"codigo", "registro_de_precos"} & um.keys():
+        return ""
+    ano = ano_da_compra(date.fromisoformat(db.agora_iso()[:10]))
+    dito, saiu = orcamento_da_prefeitura.aviso_da_verba([v.get("codigo") or "" for v in um.get("verbas") or [um]], ano), " ".join(sorted(orcamento_da_prefeitura.so_de_antes(ano)[1]))
+    return (tc._se(_e(dito), '<p class="ajuda" data-do-orcamento>', "</p>")
+            + tc._se(saiu, f'<span class="ajuda" role="status" data-frase="{_e(orcamento_da_prefeitura.frase_do_antigo(ano) if saiu else "")}" data-de-antes="', '"></span>'))
 
 
 def _nome_da_parte(nome: str, um: dict | None) -> str:
