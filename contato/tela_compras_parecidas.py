@@ -70,6 +70,7 @@ import binascii
 import functools
 import hmac
 import json
+import math
 import os
 import re
 import sys
@@ -79,7 +80,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from contato import etapas_da_compra, formas_do_documento, nuvem
+from contato import espera_da_ia, etapas_da_compra, formas_do_documento, nuvem
 from contato import tela_visual as visual
 from contato.tela_visual import _e, icone
 from contato.cpf_no_texto import sem_cpf
@@ -188,7 +189,7 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
                 decisao, de_onde = do_modelo.result(timeout=max(0.0, ate - time.perf_counter()))[nome]
                 disse = "escolheu" if decisao["escolha"] else "parecida" if decisao.get("parecida") else "nenhuma"
             except juiz.ErroDoJuiz as erro:
-                disse, decisao = "falhou", {"erro": para_o_log(erro)[:200]}
+                disse, decisao = "falhou", {"erro": para_o_log(erro)[:200], "volte_em": erro.volte_em}
             except TimeoutError:
                 disse, decisao = "falhou", {"erro": "o modelo passou do prazo da pagina"}
     finally:
@@ -197,7 +198,7 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
     # o cartão pode ser o de outra publicação da mesma compra, a que tem o documento da vez
     do_cartao = {chave: c["chave_compra"] for c in candidatas for chave in c["linhas_da_mesma_compra"]}
     escolha, parecida = (do_cartao.get(decisao.get(campo)) for campo in ("escolha", "parecida"))
-    return {"compras": as_tres(candidatas, escolha or parecida), "sugerida": escolha, "modelo_disse": disse,
+    return {"compras": as_tres(candidatas, escolha or parecida), "sugerida": escolha, "modelo_disse": disse, **({"volte_em": decisao["volte_em"]} if decisao.get("volte_em") else {}),
             "medida": {"candidatas": len(candidatas), **({"resposta_guardada": True} if de_onde == respostas_guardadas.GUARDADA else {}), **({"votos": decisao["votos"]} if "votos" in decisao else {}),
                        "ms_do_vetor": medida.get("ms_do_vetor", ms(inicio, t_vetor)), "ms_do_preparo": ms(inicio, t_preparo),
                        "ms_do_banco": ms(t_vetor, t_banco), "ms_dos_cartoes": ms(t_banco, t_cartoes), "ms_do_modelo": ms(t_banco, fim),
@@ -244,6 +245,7 @@ def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, invoc
         achadas = servem(resultado["primeiras_da_busca"] if sem_o_modelo else resultado.get("recusadas_pelo_juiz") if so_proximas else resultado["compras"])
         return {"situacao": "encontradas" if achadas else "nenhuma", "compras": [_cartao_de_fora(c) for c in achadas], "so_proximas": so_proximas,
                 "reserva": [_cartao_de_fora(c) for c in servem(resultado.get("reserva"), QUANTAS_DE_RESERVA)] if achadas else [],
+                **({"volte_em": resultado["volte_em"]} if sem_o_modelo and resultado.get("volte_em") else {}),
                 "sugerida": None if so_proximas else next((c["chave"] for c in achadas if c.get("escolhida_pelo_juiz") is True), None)}
     except (nuvem.NuvemErro, KeyError, TypeError, ValueError, AttributeError) as erro:
         print(para_o_log(f"[tela-do-piloto] busca em outros orgaos: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
@@ -318,6 +320,11 @@ def abrir_selo(segredo: str, selo: str) -> dict[str, Any] | None:
 
 
 # ---------- o HTML ----------
+
+def _volte_em(lista: dict[str, Any]) -> str:
+    """A IA estava cheia, e a lista saiu sem o que ela diria: o tela.js pede de novo daqui a estes segundos, e troca a lista se a pessoa ainda não escolheu (contato/espera_da_ia.py)."""
+    return f' data-volte-em="{math.ceil(lista["volte_em"])}"' if lista.get("volte_em") else ""
+
 
 def _para_fora(texto: str, digitado: str) -> str:
     """O texto sem CPF, como ele vai ao banco e ao modelo. Quando o que foi digitado chegou cortado no tamanho máximo, some também o começo de CPF do fim."""
@@ -477,7 +484,7 @@ class _Pagina:
         aviso, titulo = "", "Compras parecidas de outros órgãos"
         if achadas["so_proximas"]:
             aviso, titulo = _aviso("Também não encontramos compras parecidas em outros órgãos.", "As compras abaixo são só as mais próximas."), "As mais próximas em outros órgãos"
-        return (f'<section id="de-fora" class="de-fora" aria-labelledby="h-fora"><div>{aviso}<h2 id="h-fora" class="h-mini">{titulo}</h2>'
+        return (f'<section id="de-fora" class="de-fora" aria-labelledby="h-fora"{_volte_em(achadas)}><div>{aviso}<h2 id="h-fora" class="h-mini">{titulo}</h2>'
                 + self.formulario_da_lista(achadas, "outro_orgao", so_o_documento)
                 + self.conferencia(_para_conferir(achadas["compras"]), _para_conferir(achadas["reserva"])) + self.seguir_sem_modelo(so_o_documento) + "</div></section>")
 
@@ -486,7 +493,8 @@ class _Pagina:
         antiga = f'<p class="lista-antiga" role="status" hidden>{_e(LISTA_ANTIGA.format(self._limpo(sem_cpf(_a_vista(self.texto)))))}</p>' if lista["compras"] else ""
         ditas = _ja_ditas(lista)
         compras = [{**c, "relacao": ditas.get(c["chave_compra"])} for c in lista["compras"]]
-        return antiga + self._avisos_e_cartoes({**lista, "compras": compras}, tem_de_fora) + self.pergunta_das_relacoes(lista, ditas)
+        sinal = f'<i{dito} data-texto="{_e(self.texto)}" hidden></i>' if (dito := _volte_em(lista)) else ""
+        return antiga + sinal + self._avisos_e_cartoes({**lista, "compras": compras}, tem_de_fora) + self.pergunta_das_relacoes(lista, ditas)
 
     def _avisos_e_cartoes(self, lista: dict[str, Any], tem_de_fora: bool) -> str:
         cartoes = self.formulario_da_lista(lista, "contagem", self.so_o_documento) if lista["compras"] else ""
@@ -804,6 +812,8 @@ def _relacoes(tela: Any, campos: dict[str, str], fonte: Any, usuario_id: int, se
         return {nomes[k]: respostas_guardadas.Resposta({"relacao": qual}) for k, qual in r["relacao"].items()}
     ditas_por_nome = respostas_guardadas.perguntar_uma_vez("relacao", list(nomes.values()), perguntar, fonte.respostas_guardadas(usuario_id))
     relacao = {k: ditas_por_nome[nome][0]["relacao"] for k, nome in nomes.items() if nome in ditas_por_nome}
+    if len(relacao) < len(nomes):
+        espera_da_ia.avisar_a_pagina(espera_da_ia.falta_para_voltar())      # a IA estava cheia: a página pede o resto sozinha
     guardadas = sum(de_onde == respostas_guardadas.GUARDADA for _, de_onde in ditas_por_nome.values())
     print(para_o_log(f"[tela-do-piloto] etiquetas de Contagem: {json.dumps({'ditas': len(relacao), 'guardadas': guardadas, **medida})}"), flush=True)
     ditas = {k: juiz.PARECIDA if qual == juiz.IGUAL and selo.get("m") == "parecida" else qual for k, qual in relacao.items()}

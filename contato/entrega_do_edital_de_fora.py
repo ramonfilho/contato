@@ -706,7 +706,7 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
     except juiz.ErroDoJuiz as erro:
         tempos["juiz"] = (relogio() - t) * 1000
         na_ordem = com_o_documento_na_frente(primeiras, documento, forma, lendo.result() if lendo else {})
-        return fecha("juiz_falhou", motivo=para_o_log(erro)[:200], primeiras_da_busca=[{**c, "escolhida_pelo_juiz": False} for c in na_ordem[:QUANTAS_DEVOLVE]])
+        return fecha("juiz_falhou", motivo=para_o_log(erro)[:200], **({"volte_em": round(erro.volte_em, 1)} if erro.volte_em else {}), primeiras_da_busca=[{**c, "escolhida_pelo_juiz": False} for c in na_ordem[:QUANTAS_DEVOLVE]])
     tempos["juiz"] = (relogio() - t) * 1000
     vistos = lendo.result() if lendo else {}
     r["juiz"] = decisao

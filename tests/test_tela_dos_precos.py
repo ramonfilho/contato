@@ -486,8 +486,8 @@ def test_o_preco_provisorio_sai_escrito_na_lista_no_item_na_tabela_e_na_planilha
     assert _prepara(dela, compra) == {"prontos": 0, "faltam": 3}
     pagina = dela.abre(compra)
     escrito, itens = texto(pagina), re.findall(r'id="item-(\d+)"[^>]* data-provisorio', pagina)
-    assert len(itens) == 3 and "2 itens estão com o preço provisório. A conferência das compras não respondeu. Quando ela voltar, o preço se completa sozinho, uma vez só, e esta página avisa." in escrito
-    assert "com 2 preços provisórios" in escrito and "Este preço é provisório: a conferência das compras não respondeu" in texto(item(pagina, "cadeira de rodas"))
+    assert len(itens) == 3 and "2 itens estão com o preço provisório. A conferência das compras ainda não terminou. Quando ela terminar, o preço se completa sozinho, uma vez só, e esta página avisa." in escrito
+    assert "com 2 preços provisórios" in escrito and "Este preço é provisório: a conferência das compras ainda não terminou" in texto(item(pagina, "cadeira de rodas"))
     assert re.search(r'data-completa="[^"]*prepara=1" data-completa-em="60000" data-chegaram="', pagina) and "data-prepara" not in pagina
     tabela = texto(dela.pede("GET", f"/precos?processo={compra}&tabela=1")["body"])
     assert "2 itens estão com o preço provisório." in tabela and "Preço provisório, porque as compras achadas ainda não foram conferidas: itens 1 (cadeira de rodas), 2 (muleta axilar)." in tabela

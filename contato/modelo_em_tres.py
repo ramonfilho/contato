@@ -16,6 +16,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from contato import espera_da_ia
 from contato import etapas_da_compra as etapas
 from contato import tela_compras_parecidas as parecidas
 from contato.porta_do_cpf import para_o_log
@@ -76,6 +77,7 @@ def pedaco(tela: Any, fonte: Any, cascata: dict[str, Any], numero: int, segredo:
         return None
     # a mesma linha da página das compras parecidas: por ela se contam o gasto, o tempo e o que a IA disse
     print(para_o_log(f"[tela-do-piloto] compras parecidas: {json.dumps({**lista['medida'], 'onde': 'as_tres', 'modelo_disse': lista['modelo_disse']})}"), flush=True)
+    espera_da_ia.avisar_a_pagina(lista.get("volte_em"))      # a IA estava cheia: a lista sai agora, e a página pede de novo para trazer a melhor já escolhida
     disse, compras = lista["modelo_disse"], lista["compras"]
     sugerida = lista["sugerida"] or (compras[0]["chave_compra"] if disse == "parecida" and compras else None)
     disse = "nenhuma" if not compras else disse

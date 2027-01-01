@@ -78,6 +78,7 @@ from contato import tela_exemplo as exemplo
 from contato import tela_visual as visual
 from contato.caracteres_dos_campos import SOMEM, VIRAM_ESPACO, expressao
 from contato import aviso_de_lentidao, envio_unico, registro_de_acesso, toque
+from contato import espera_da_ia
 from contato.porta_do_cpf import para_o_log
 
 
@@ -394,6 +395,8 @@ class Fonte:
         except juiz.ErroDoJuiz as erro:
             print(para_o_log(f"[tela-do-piloto] preparo dos precos: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
             feito = {}
+        if feito.get("faltam"):      # a IA estava cheia: a página volta quando ela disse, e não daqui a um minuto
+            espera_da_ia.avisar_a_pagina(espera_da_ia.falta_para_voltar())
         andou = not feito.get("faltam") and self.seguir_a_sugestao(usuario_id, compra_id)      # o valor saiu: a justificativa da compra pequena vai sozinha para quem aprova
         return {"prontos": feito.get("prontos", 0), "faltam": feito.get("faltam", 0), **({"andou": True} if andou else {}), **({"esperando": feito["esperando"]} if feito.get("esperando") else {})}
 
@@ -980,7 +983,7 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
     quem = usuario_da_sessao(segredo, sessao, agora)
     dentro = fonte if quem is None else fonte.na_sessao(quem, _abertura_da_sessao(sessao))
     try:
-        resposta = _tratar(evento, dentro, segredo, base, agora, plano, buscar_cotacao)
+        resposta = espera_da_ia.com_o_recado(lambda: _tratar(evento, dentro, segredo, base, agora, plano, buscar_cotacao))
         dentro.conferir_sessao()
     except EnvioJaGravado as erro:
         print(para_o_log(f"[tela-do-piloto] envio repetido, ja gravado: {erro}"), file=sys.stderr, flush=True)
@@ -1730,7 +1733,7 @@ def perguntar_ao_modelo(perguntas: dict[str, dict[str, str]]) -> dict[str, str]:
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     if not parametro:
         return {}
-    chave = juiz.chave_do_parametro(parametro)
+    chave, cheias = juiz.chave_do_parametro(parametro), []
     pais = {"inference_geo": juiz.PAIS_DO_MODELO} if hasattr(juiz, "PAIS_DO_MODELO") else {}      # o campo chega com o pacote de segurança
 
     def uma(nome: str, p: dict[str, str]) -> str:
@@ -1741,6 +1744,7 @@ def perguntar_ao_modelo(perguntas: dict[str, dict[str, str]]) -> dict[str, str]:
             dado = juiz.chamar(chave, pedido, tempo=TEMPO_DO_COMPLEMENTO_S)
             resposta, uso = juiz._texto_da_resposta(dado), dado.get("usage") or {}
         except juiz.ErroDoJuiz as erro:
+            cheias.append(erro.volte_em or 0)
             print(para_o_log(f"[tela-do-piloto] complemento sem modelo: {nome}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
             return ""
         print(para_o_log(f"[tela-do-piloto] complemento {nome}: {p['modelo']}, {uso.get('input_tokens', 0)} e {uso.get('output_tokens', 0)} tokens, "
@@ -1748,6 +1752,7 @@ def perguntar_ao_modelo(perguntas: dict[str, dict[str, str]]) -> dict[str, str]:
         return resposta
     with ThreadPoolExecutor(max_workers=max(1, len(perguntas))) as fila:
         ditas = dict(zip(perguntas, fila.map(uma, perguntas, perguntas.values()), strict=True))
+    espera_da_ia.avisar_a_pagina(max(cheias, default=0))
     return {nome: dita for nome, dita in ditas.items() if dita}
 
 

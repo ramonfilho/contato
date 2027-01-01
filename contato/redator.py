@@ -28,7 +28,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 
-from contato import exigencias_da_compra, modelo, modelo_de_documento, objeto_regulado, pesquisa_do_objeto, regras_do_edital, sobra_de_outra_compra, valor_preliminar
+from contato import espera_da_ia, exigencias_da_compra, modelo, modelo_de_documento, objeto_regulado, pesquisa_do_objeto, regras_do_edital, sobra_de_outra_compra, valor_preliminar
 from contato import redator_conferencia as conferencia
 from contato import redator_ficha as ficha_da_compra
 from contato import redator_leitura as leitura
@@ -76,11 +76,11 @@ class Parar(Exception):
 
 
 class ServicoForaDoAr(Exception):
-    """O serviço do modelo falhou de um jeito que passa sozinho. `espera` é quanto ele pediu para esperar, em segundos."""
+    """O serviço do modelo falhou de um jeito que passa sozinho. `espera` é quanto ele pediu para esperar, em segundos, `tipo` diz a recusa (429, 529 ou conexao), e `limites`, os da conta."""
 
-    def __init__(self, motivo: str, espera: float | None = None):
+    def __init__(self, motivo: str, espera: float | None = None, tipo: str = "conexao", limites: dict[str, Any] | None = None):
         super().__init__(motivo)
-        self.espera = espera
+        self.espera, self.tipo, self.limites = espera, tipo, limites or {}
 
 
 @dataclass(frozen=True)
@@ -88,6 +88,7 @@ class Resposta:
     texto: str
     uso: modelo.Uso
     segundos: float = 0.0
+    limites: dict[str, Any] = field(default_factory=dict)      # os da conta, que o serviço diz em cada resposta (contato/espera_da_ia.py)
 
 
 class Escritor(Protocol):
@@ -387,21 +388,27 @@ class Redacao:
         self.sistema_da_lei, self.sistema_da_correcao = leitura.sistema_da_lei(curtas), leitura.sistema_da_correcao(curtas)
 
     def perguntar(self, entrada: str, tarefa: str, sistema: str | None = None) -> str:
-        """Uma chamada ao modelo. O que passa sozinho (fora do ar, cheio, tempo esgotado) espera e tenta de novo, enquanto houver tempo."""
-        espera = 2.0
+        """Uma chamada ao modelo. O que passa sozinho (fora do ar, cheio, tempo esgotado) espera o que o serviço pediu e tenta de novo, enquanto houver tempo (contato/espera_da_ia.py)."""
+        conta, nome = espera_da_ia.Conta(), modelo_da(tarefa)[0]
         while True:
+            conta.tentativas += 1
             try:
                 resposta = self.escritor.escrever(sistema or self.sistema, entrada, tarefa=tarefa)
             except ServicoForaDoAr as erro:
-                pausa = min(erro.espera or espera, 30.0)
+                conta.recusas.append(erro.tipo)
+                conta.limites = erro.limites or conta.limites
+                pausa = espera_da_ia.pausa(erro.espera, len(conta.recusas))
                 with self.trava:
                     self.quedas += 1
                     self.anotar(tarefa, None, str(erro))
                 if self.resta() < pausa + 60:
+                    espera_da_ia.registrar(tarefa, nome, conta, str(erro))
                     raise
                 self.dormir(pausa)
-                espera = min(espera * 2, 30.0)
+                conta.esperou_s += pausa
                 continue
+            conta.limites = resposta.limites or conta.limites
+            espera_da_ia.registrar(tarefa, nome, conta)
             with self.trava:
                 self.chamadas += 1
                 self.anotar(tarefa, resposta, None)
