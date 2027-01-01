@@ -137,6 +137,22 @@ def test_a_resposta_que_passou_do_prazo_fica_guardada_e_o_proximo_pedido_igual_n
     assert _espera(lambda: saiu.append(capsys.readouterr().out) or '"evento": "item-atrasado"' in "".join(saiu)) and '"custo": 0.00424' in "".join(saiu)
 
 
+@pytest.mark.parametrize("demora", [0.0, 0.4])
+def test_o_servico_que_o_modelo_escolheu_fica_nas_tres_na_hora_e_na_resposta_atrasada(demora):
+    """"Caçamba de entulho" começa pelo nome de um material, e o que se compra é o serviço. Uma versão tirava da linha o que não era material (01/01/2027)."""
+    itens = [{**ITENS[0], "tipo": t, "codigo": c, "descricao": d} for c, t, d in (
+        (1, "material", "CAÇAMBA, NOME: CACAMBA"), (2, "servico", "LOCACAO CONTEINER (CONTAINER)"), (3, "material", "CACAMBA DE CAMINHAO, NOME: CACAMBA DE CAMINHAO"))]
+    atrasadas = []
+
+    def modelo(chave, corpo, tempo):
+        time.sleep(demora)
+        return {"content": [{"type": "text", "text": "1, 2, 3, 90"}], "stop_reason": "end_turn", "usage": {"input_tokens": 1000, "output_tokens": 12}}
+    na_hora = escolha_do_item.escolher("caçamba de entulho", lambda _: itens, "chave", modelo, prazo_s=0.2, atrasada=atrasadas.append)
+    assert na_hora["ia"] == ("atrasou" if demora else "respondeu") and _espera(lambda: bool(atrasadas) == bool(demora))
+    for saida in (na_hora, *atrasadas):
+        assert len(saida["a_vista"]) == 3 and "LOCACAO CONTEINER (CONTAINER)" in [i["descricao"] for i in saida["a_vista"]]
+
+
 def test_a_pergunta_atrasada_que_caiu_nao_e_feita_de_novo(monkeypatch):
     """Uma segunda pergunta igual passaria de 1 centavo de dólar."""
     vezes = []
