@@ -37,6 +37,7 @@ família larga não cabe o nome de cada coisa. Agora há uma segunda lista, `con
 As seis primeiras linhas têm 3 rodadas, com o mesmo número nas três, e nenhum pedido perdeu o certo. A regra do que entra entre os vinte foi ajustada olhando esses pedidos, e a última linha é a que ficou de
 fora do ajuste. Em outros 200 pedidos de provas antigas, com uma rodada, o certo foi de 164 para 165 com as duas mudanças: dois pedidos ganharam, e uma cama hospitalar perdeu, por causa da ordem do texto.
 A pergunta ao modelo foi de 2.385 para 2.412 pedaços de palavra na média, o que soma 0,01 centavo de dólar por pedido.
+A consulta dos nomes leva 4 milissegundos no meio e 250 no pior, em 138 medidas com o Mac ocupado, e a conta inteira do banco ficou no mesmo tempo de antes.
 
 **A escolha guardada é refeita quando a regra muda.** A chave da resposta guardada agora leva também a instrução e o modelo que respondem na hora (`contato/item_ja_escolhido.py`). O "arroz branco tipo 1
 pacote de 5 kg", que abria com o arroz integral guardado antes, é perguntado de novo na primeira vez que alguém o escreve.
