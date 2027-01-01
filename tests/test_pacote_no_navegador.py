@@ -313,7 +313,7 @@ def test_o_pedido_que_cai_no_envio_fica_guardado_sai_de_novo_sozinho_e_grava_um(
     p.pg.click("button[value=abrir]")
     expect(p.pg.locator(".espera span")).to_have_text(visual.ENVIO_GUARDADO)
     assert "de novo" not in p.pg.inner_text("body") and len(con.execute("SELECT 1 FROM processo").fetchall()) == (queda == "grava_e_cai")
-    expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-2026-\w+ aberto\."))      # ninguém clicou outra vez
+    expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-\d{4}-\w+ aberto\."))      # ninguém clicou outra vez
     envios = [c for _, _, c in casa.pedidos if c.get("acao") == "abrir"]
     assert len(_abertos(con)) == 1 and len(envios) == 2 and len({c["pagina"] for c in envios}) == 1 and envios[1]["t_1"] == "bola futsal"
     p.abrir("/pedido")                                                                             # o envio deu certo, e o formulário abre em branco e sem aviso de queda
@@ -789,7 +789,7 @@ def test_sem_internet_o_pedido_espera_e_sai_sozinho_quando_ela_volta(casa, naveg
     expect(p.pg.locator("button[value=abrir]")).to_have_text("Esperando a internet voltar")
     assert casa.quantos("POST", "/pedido", acao="abrir") == 0 and p.pg.input_value("#t_1") == "bola futsal"
     p.pg.evaluate(VOLTOU_A_REDE)
-    expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-2026-\w+ aberto\."))
+    expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-\d{4}-\w+ aberto\."))
     assert casa.quantos("POST", "/pedido", acao="abrir") == 1 == len(casa.le("SELECT 1 FROM processo"))
 
 

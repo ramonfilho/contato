@@ -22,6 +22,7 @@ from contato.tela_da_compra import CHAVE_DA_MEDIDA, bloco_do_preco
 from contato.tela_visual import _e
 
 ROTA = "/completar"
+LEI_QUE_FALTAVA = re.compile(r" A lei de \d{4} ainda não está no sistema, e o código é o de \d{4}\.")          # o pedido de antes de o orçamento de 2027 entrar guardou esta frase
 INTERVALOS = (("7", "toda semana"), ("15", "a cada 15 dias"), ("30", "todo mês"), ("60", "a cada 2 meses"), ("90", "a cada 3 meses"), ("180", "a cada 6 meses"))
 SUGERIDA = ' <span class="br-tag sit info">Sugerida</span>'
 FORA_DA_LEI = "Este código não está na lei do orçamento que o sistema tem. Confira os números e escolha a fonte do dinheiro."
@@ -37,7 +38,21 @@ def _campo(id_: str, rotulo: str, valor: Any, extra: str = "") -> str:
 
 
 def _de_onde(um: dict | None) -> str:
-    return f'<p class="ajuda" data-de-onde>{_e(um["origem"])}</p>' if um else ""
+    return f'<p class="ajuda" data-de-onde>{_e(LEI_QUE_FALTAVA.sub("", um["origem"]))}</p>{_do_orcamento(um)}' if um else ""
+
+
+def _do_orcamento(um: dict) -> str:
+    """Na parte da dotação, o que dizer do orçamento de onde o código saiu, refeito a cada abertura: o que fica gravado é o código, e a lei pode ter saído depois. A segunda frase só aparece quando a
+    pessoa escreve um código que é da lei anterior (data-de-antes, no compra.js)."""
+    if not {"codigo", "registro_de_precos"} & um.keys():
+        return ""
+    from datetime import date
+
+    from contato import complemento_do_pedido, db, orcamento_da_prefeitura
+    ano = complemento_do_pedido.ano_da_compra(date.fromisoformat(db.agora_iso()[:10]))
+    dito, saiu = orcamento_da_prefeitura.aviso_da_verba([v.get("codigo") or "" for v in um.get("verbas") or [um]], ano), " ".join(sorted(orcamento_da_prefeitura.so_de_antes(ano)[1]))
+    return (tc._se(_e(dito), '<p class="ajuda" data-do-orcamento>', "</p>")
+            + tc._se(saiu, f'<span class="ajuda" role="status" data-frase="{_e(orcamento_da_prefeitura.frase_do_antigo(ano) if saiu else "")}" data-de-antes="', '"></span>'))
 
 
 def _nome_da_parte(nome: str, um: dict | None) -> str:
