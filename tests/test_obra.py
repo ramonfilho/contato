@@ -15,6 +15,7 @@ from contato import forma_da_compra as formas
 from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, escolher, escrever, piloto, quem  # noqa: F401
 from tests.test_consertos_do_qa import CONFIRMA
 from tests.test_documento_em_pdf import paginas
+from tests.test_papel_so_sai_completo import cadastro, responde  # noqa: F401
 from tests.test_requisicao_e_liberacoes import com_precos  # noqa: F401
 from tests.test_tela_da_compra import site  # noqa: F401
 
@@ -32,7 +33,7 @@ def catalogo(banco):  # noqa: F811
 
 
 def pedir(usuario, texto, codigo=TELHADO, tipo="servico"):
-    item = {"texto": texto, "quantidade": "1", "unidade": "unidade", "tipo": tipo if codigo else None, "codigo": codigo}
+    item = {"texto": texto, "quantidade": "1", "unidade": "unidade", "tipo": tipo if codigo else None, "codigo": codigo, **({"escolha": {"por": "pessoa", "para": texto}} if codigo else {})}
     return certo("pedido.abrir", usuario_id=usuario, secretaria="saude", itens=[item])["id"]
 
 
@@ -110,8 +111,9 @@ def test_o_recado_traz_o_pedido_e_os_papeis_da_lei(catalogo, quem, site):  # noq
     assert "—" not in recado and ";" not in recado
 
 
-def test_os_papeis_que_chegam_entram_na_folha_e_no_documento_do_pedido(catalogo, quem, site):  # noqa: F811
+def test_os_papeis_que_chegam_entram_na_folha_e_no_documento_do_pedido(catalogo, quem, site, cadastro):  # noqa: F811
     compra = pedir(quem["saude"], "reforma do telhado da escola")
+    responde(catalogo, quem["saude"], compra)
     vazia = texto_do_pdf(site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=folha_da_obra"))
     assert "Nenhum papel chegou ainda." in vazia and "Informado pela secretaria, sem conferência do conteúdo." in vazia and "Falta o valor da planilha" in vazia
     campos = {"processo": str(compra), "acao": "obra", "chegou_projeto": "1", "chegou_planilha": "1", "valor_da_planilha": "195.500,00", "data_base": "outubro de 2026", "prazo_da_obra": "180 dias", "sei_da_obra": "2026.01.123"}
@@ -134,8 +136,12 @@ def test_os_papeis_que_chegam_entram_na_folha_e_no_documento_do_pedido(catalogo,
     assert "Os papéis da engenharia chegaram." in pagina and "data-baixa-sozinho" not in pagina
 
 
-def test_baixar_todos_leva_o_pedido_e_a_folha_e_a_compra_comum_nao_tem_folha(catalogo, quem, site):  # noqa: F811
+def test_baixar_todos_leva_o_pedido_e_a_folha_e_a_compra_comum_nao_tem_folha(catalogo, quem, site, cadastro):  # noqa: F811
     compra = pedir(quem["saude"], "reforma do telhado da escola")
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=todos")["body"]))) as z:
+        assert z.namelist() == ["1 Folha dos Papéis da Engenharia.pdf"]          # o documento do pedido espera o que falta, e a página diz isso
+    assert "Ainda não sai em PDF, porque falta preencher" in site.pagina("saude", "/compra", f"processo={compra}")
+    responde(catalogo, quem["saude"], compra)
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=todos")["body"]))) as z:
         assert z.namelist() == ["1 Documento de Formalização da Demanda.pdf", "2 Folha dos Papéis da Engenharia.pdf"]
     comum = pedir(quem["saude"], "papel sulfite", None)
@@ -386,7 +392,7 @@ def confirmar(usuario, compra):
     certo("complemento.confirmar", usuario_id=usuario, processo_id=compra, **{**CONFIRMA, "entrega": {**CONFIRMA["entrega"], "prazo_dias": "15", "prazo_uteis": True}})
 
 
-def test_o_papel_da_obra_diz_o_lugar_e_o_prazo_e_so_o_da_planilha(catalogo, quem, site):  # noqa: F811
+def test_o_papel_da_obra_diz_o_lugar_e_o_prazo_e_so_o_da_planilha(catalogo, quem, site, cadastro):  # noqa: F811
     """O documento do pedido dizia 15 dias úteis, e a folha que ia no mesmo arquivo dizia 180 dias."""
     compra = pedir(quem["saude"], "reforma do telhado da escola")
     confirmar(quem["saude"], compra)

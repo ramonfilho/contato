@@ -1,4 +1,4 @@
-"""O complemento do pedido: a entrega, os tamanhos, a linha do plano e a dotação (contato/complemento_do_pedido.py e contato/passado_das_compras.py). Sem banco: as regras puras."""
+"""O complemento do pedido: a entrega, os tamanhos, o plano anual e a verba (contato/complemento_do_pedido.py e contato/passado_das_compras.py). Sem banco: as regras puras."""
 from __future__ import annotations
 
 import inspect
@@ -89,64 +89,11 @@ def test_a_soma_errada_e_recusada_com_os_dois_numeros():
         c._variacao_conferida({"texto": "camiseta", "quantidade": Decimal(40)}, {"nome": "tamanho", "partes": [{"nome": "P", "quantidade": "10"}]})
 
 
-LINHAS = [{"ano": 2026, "numero": n, "classe_codigo": "1", "classe": k, "secretaria": s, "secretaria_slug": s, "valor": 10.0}
-          for n, k, s in ((207, "CAFÉ, CHÁ E CHOCOLATE", "educacao"), (208, "CAFÉ, CHÁ E CHOCOLATE", "administracao"), (15, "GRÁFICA", "obras"))]
-
-
-def test_a_linha_do_assunto_e_a_da_secretaria_que_pede():
-    assert c.assuntos_do_plano(LINHAS) == ["CAFÉ, CHÁ E CHOCOLATE", "GRÁFICA"]
-    assert [l["numero"] for l in c.linhas_do_modelo("ASSUNTOS: 1, 2, 9999", LINHAS, "educacao")] == [207, 15]
-    assert [l["numero"] for l in c.linhas_do_modelo("ASSUNTOS: 1", LINHAS, "administracao")] == [208]
-    assert c.linhas_do_modelo("ASSUNTOS: nenhum", LINHAS, "educacao") == []
-    assert c.linhas_do_modelo("não sei", LINHAS, "educacao") is None
-
-
-def test_a_linha_que_o_plano_deixou_sem_secretaria_vem_depois_da_dela_e_nunca_e_a_sugerida():
-    sem = [{**LINHAS[0], "numero": n, "classe": k, "secretaria": s, "secretaria_slug": None, "valor": 90.0} for n, k, s in ((300, "CAFÉ, CHÁ E CHOCOLATE", None), (301, "GRÁFICA", " "), (302, "GRÁFICA", "Instituto de Previdência"))]
-    assert [c.sem_dona(l) for l in sem] == [True, True, False]                   # a que traz um nome fora do cadastro tem dona
-    assert [l["numero"] for l in c.linhas_do_modelo("ASSUNTOS: 1, 2", LINHAS + sem, "educacao")] == [207, 300, 301]
-    do_modelo = lambda quem: c.arrumar_plano(c.linhas_do_modelo("ASSUNTOS: 1, 2", LINHAS + sem, quem), {"CAFÉ, CHÁ E CHOCOLATE"}, [], quem, 2026)
-    assert [(v.get("numero"), [l["numero"] for l in o]) for v, o, _ in map(do_modelo, ("educacao", "saude"))] == [(207, [300, 301]), (None, [300, 301])]
-    assert c.arrumar_plano([sem[2]], {"GRÁFICA"}, [], "saude", 2026)[1] == []
-    assert c.texto_do_assunto("plano", do_modelo("saude")[1][0]) == "A compra está na linha 300 do plano anual de contratações de 2026, Café, chá e chocolate, sem secretaria no plano."
-
-
-def _pedido(texto, tipo):
-    return [{"id": 1, "tipo": tipo, "codigo": 1, "texto": texto, "descricao": None, "quantidade": Decimal(40), "unidade": "unidade"}]
-
-
-def test_a_pergunta_do_plano_leva_so_os_assuntos_do_tipo_do_pedido():
-    linhas = LINHAS + [{**LINHAS[0], "numero": 30, "classe": "SERVIÇOS DE  LAVANDERIA", "secretaria_slug": "saude"}]
-    tipos = {"CAFÉ, CHÁ E CHOCOLATE": "material", "GRÁFICA": "servico", "SERVIÇOS DE  LAVANDERIA": "servico"}
-    material = c.pergunta_do_plano(_pedido("pó de coador", "material"), linhas, "Secretaria Municipal de Educação", "educacao", [], tipos)
-    assert "1 Café, chá e chocolate" in material["sistema"] and "avanderia" not in material["sistema"] + material["texto"]
-    assert "Ela tem linha nos assuntos 1." in material["texto"]
-    servico = c.pergunta_do_plano(_pedido("lavagem de roupa", "servico"), linhas, "Secretaria Municipal de Saúde", "saude", [], tipos)
-    assert "2 Gráfica\n3 Lavanderia" in servico["sistema"] and "Café" not in servico["sistema"]
-
-
-def test_a_compra_antiga_parecida_e_a_palavra_do_pedido_trazem_o_assunto_do_outro_tipo():
-    tipos = {"CAFÉ, CHÁ E CHOCOLATE": "material", "GRÁFICA": "servico"}
-    citadas = [{"objeto": "impressão de cartilhas coloridas", "classe": "GRÁFICA"}, {"objeto": "ração para cavalos", "classe": "CAFÉ, CHÁ E CHOCOLATE"}]
-    texto = c.pergunta_do_plano(_pedido("cartilhas coloridas", "material"), LINHAS, "Obras", "obras", citadas, tipos)["texto"]
-    assert "OUTROS ASSUNTOS QUE PODEM SERVIR\n2 Gráfica" in texto and "- impressão de cartilhas coloridas => 2" in texto
-    assert "ração" not in texto                        # sem nada em comum com o pedido, a compra antiga não vira exemplo
-
-
 def test_a_pergunta_da_dotacao_diz_o_numero_e_nao_o_codigo():
     opcoes = [{"codigo": "1123.12.361.0004.2062.339030", "acao": "2062", "nome_da_acao": "Merenda", "natureza": "material de consumo"}]
     antigas = [{"objeto": "café torrado", "dotacoes": ["1123.12.361.0004.2062.33903000.01500000", "1123.12.361.0004.9999.33903000"]}, {"objeto": "obra", "dotacoes": []}]
     texto = c.pergunta_da_dotacao("café", opcoes, antigas, "Secretaria Municipal de Educação")["texto"]
     assert "1. Merenda | material de consumo" in texto and "- café torrado => 1\n" in texto and "1123" not in texto and "obra" not in texto
-
-
-def test_a_pergunta_cabe_em_um_centavo_de_dolar():
-    """O plano de 2026 tem 207 assuntos, e o de 2027 tem 222. Com 130 do mesmo tipo e o pedido mais comprido que cabe, a pergunta e a resposta do maior modelo ficam abaixo do limite."""
-    linhas = [{**LINHAS[0], "numero": n, "classe": f"SERVIÇOS DE {'MANUTENÇÃO E REPARO DE EQUIPAMENTOS ' * 3}{n}"} for n in range(130)]
-    citadas = [{"objeto": "manutenção de elevadores " * 20, "classe": linhas[0]["classe"]}] * 30
-    p = c.pergunta_do_plano(_pedido("manutenção de elevadores " * 200, "servico"), linhas, "Secretaria Municipal de Educação", "educacao", citadas, {})
-    letras = len(p["sistema"]) + len(p["texto"])
-    assert letras / 2.9 * 2 / 1e6 + 200 * 10 / 1e6 < 0.01      # 2,9 letras por token, a menor razão medida nas 35 compras, e 200 tokens de resposta
 
 
 def test_o_modelo_recebe_o_que_a_anthropic_aceita(monkeypatch):
@@ -158,6 +105,7 @@ def test_o_modelo_recebe_o_que_a_anthropic_aceita(monkeypatch):
     monkeypatch.setattr(juiz, "chave_do_parametro", lambda _nome: "k")
     monkeypatch.setattr(juiz, "chamar", lambda _chave, pedido, tempo: pedidos.append(pedido) or {"stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "ASSUNTOS: 1"}],
                                                                                                 "usage": {"input_tokens": 3000, "output_tokens": 100}})
+    monkeypatch.setitem(tela_do_complemento.MODELOS, "outra", "claude-sonnet-5-6")
     perguntas = {k: {"sistema": "s", "texto": "t", "modelo": m} for k, m in tela_do_complemento.MODELOS.items()}
     assert tela.perguntar_ao_modelo(perguntas) == dict.fromkeys(tela_do_complemento.MODELOS, "ASSUNTOS: 1")
     assert {p["model"] for p in pedidos} == set(tela_do_complemento.MODELOS.values())
@@ -189,9 +137,9 @@ def test_o_orcamento_guardado_fecha_com_o_total_da_lei():
 
 def test_o_formulario_vira_o_que_o_banco_confere():
     lido = tela_do_complemento.do_formulario({"endereco": "Rua Dois, 225", "partes": "4", "cada_dias": "30", "prazo_dias": "10", "v7": "tamanho", "v7n0": "P", "v7q0": "10", "v7n1": "M",
-                                              "v7q1": "", "plano": "outra", "plano_outra": "207", "dotacao": "registro"})
+                                              "v7q1": "", "plano": "207", "dotacao": "registro"})
     assert lido["variacoes"] == [{"item_id": 7, "nome": "tamanho", "partes": [{"nome": "P", "quantidade": "10"}, {"nome": "M", "quantidade": ""}]}]
-    assert lido["plano"] == {"numero": "207"} and lido["dotacao"] == {"registro_de_precos": True} and lido["entrega"]["prazo_uteis"] is False
+    assert lido["plano"] == {"no_plano": True} and lido["dotacao"] == {"registro_de_precos": True} and lido["entrega"]["prazo_uteis"] is False
 
 
 PESSOAS = {1: {"nome": "Ana Prado", "papel": "secretaria", "cargo": "Agente administrativo", "matricula": "1234-5"}, 2: {"nome": "Rui Melo", "papel": "central", "cargo": None, "matricula": None}}
@@ -227,63 +175,27 @@ def test_a_dotacao_de_servico_nao_paga_material_nem_o_contrario():
     assert naturezas == [["339030"], ["339039"]]
 
 
-def test_o_modelo_ve_como_a_prefeitura_escolheu_a_linha_antes():
-    """A medida de 27/12/2026 foi feita com estas compras de exemplo. Sem elas no pacote, o sistema acertaria menos do que o medido."""
-    import json
-    compras = json.loads(c.QUE_CITAM_O_PLANO.read_text(encoding="utf-8"))["compras"]
-    assert len({x["compra"] for x in compras}) == 31 and all(x["objeto"] and x["classe"] for x in compras)
-
-
-# A linha do plano e a dotação são sugestão até alguém confirmar (27/12/2026, a segunda leitura do redator: o documento de um barco dizia que a compra estava na linha de um drone)
-DO_BARCO = [{"ano": 2027, "numero": n, "classe_codigo": "1", "classe": k, "secretaria": s, "secretaria_slug": s, "valor": v, "data": "2027-06-01"}
-            for n, k, s, v in ((491, "AERONAVES TELEGUIADAS", "meio-ambiente", 10790.0), (60, "EMBARCAÇÕES", "defesa-civil", 90000.0), (12, "OUTROS", "meio-ambiente", 500.0))]
-
-
-@pytest.mark.parametrize("ordem, servem, numero, abaixo, frase", [
-    ([0, 1], set(), None, [491], "Nenhuma linha do plano de 2027 compra a mesma coisa que o pedido."),                     # o drone não compra o barco
-    ([1, 0], {"EMBARCAÇÕES"}, None, [491], "Esta secretaria não tem linha com este assunto no plano de 2027."),            # a linha é de outra secretaria, e não aparece
-    ([1, 2], {"EMBARCAÇÕES", "OUTROS"}, None, [12], "Esta secretaria não tem linha com este assunto no plano de 2027."),   # a genérica da secretaria não toma o lugar
-    ([2, 0], {"OUTROS"}, None, [12, 491], "Esta secretaria não tem linha com este assunto no plano de 2027."),                 # a classe do que não coube em nenhuma não serve de sugestão
-    ([0, 1], {"AERONAVES TELEGUIADAS"}, 491, [], "Esta secretaria tem no plano de 2027 uma linha com o assunto do pedido."),
-])
-def test_a_primeira_linha_e_sempre_da_secretaria_e_do_assunto(ordem, servem, numero, abaixo, frase):
-    valor, outras, origem = c.arrumar_plano([DO_BARCO[n] for n in ordem], servem, [_item("embarcação elétrica")], "meio-ambiente", 2027)
-    assert (valor.get("numero"), [l["numero"] for l in outras], bool(valor.get("fora_do_plano"))) == (numero, abaixo, numero is None)
-    assert origem.startswith(frase)
-
-
-def test_a_classe_do_catalogo_poe_a_linha_da_secretaria_na_frente_e_o_plano_do_ano_passado_e_dito():
-    valor, _, origem = c.arrumar_plano([DO_BARCO[1], DO_BARCO[0]], set(), [_item("drone", classe_nome="Aeronaves teleguiadas")], "meio-ambiente", 2028)
-    assert valor["numero"] == 491 and origem.endswith("O plano de 2028 ainda não está no sistema, e o que vale aqui é o de 2027.")
-
-
-def test_o_aviso_do_plano_do_ano_passado_sai_tambem_quando_nenhuma_linha_serve():
-    linha = {"ano": 2027, "numero": 1, "classe": "EMBARCAÇÕES", "secretaria": "Saúde", "secretaria_slug": "saude", "valor": 10.0, "data": None}
-    for ano, fim in ((2028, "O plano de 2028 ainda não está no sistema, e o que vale aqui é o de 2027."), (2027, "Nenhuma linha do plano anual tem este assunto.")):
-        valor, abaixo, origem = c.sugerir_plano([_item("zircônia")], [linha], "saude", ano)
-        assert valor == {"fora_do_plano": True} and abaixo == [] and origem.endswith(fim)
-
-
-def test_o_modelo_diz_quais_assuntos_compram_a_mesma_coisa():
-    assert c.assuntos_que_servem("ASSUNTOS: 2, 1\nSERVEM: 2, 3", DO_BARCO) == {"EMBARCAÇÕES"}
-    assert c.assuntos_que_servem("ASSUNTOS: 2, 1\nSERVEM: nenhum", DO_BARCO) == c.assuntos_que_servem("ASSUNTOS: 2, 1", DO_BARCO) == set()
-
-
 def test_a_frase_diz_que_e_sugestao_ate_alguem_confirmar():
-    linha, dotacao = {"numero": 7, "ano": 2027, "classe": "EMBARCAÇÕES", "secretaria": "Defesa Civil"}, {"codigo": "1211.18.541", "nome_da_acao": "Limpeza da represa", "natureza": "equipamento"}
-    for assunto, valor in (("plano", linha), ("dotacao", dotacao), ("plano", {"fora_do_plano": True})):
-        antes, depois = (c.texto_do_assunto(assunto, valor, None, confirmado) for confirmado in (False, True))
-        assert "a secretaria ainda não confirmou" in antes.lower() and "não confirmou" not in depois and antes != depois
-        assert not re.search(r"compra está na linha|que a CCOAF confirma|confirmada pela CCOAF", antes)
-    assert c.texto_do_assunto("dotacao", dotacao).endswith("a confirmar pela CCOAF antes da reserva.")
+    dotacao = {"codigo": "1131.10.301.0016.2110.44905200", "nome_da_acao": "Limpeza da represa", "natureza": "equipamento"}
+    antes, depois = (c.texto_do_assunto("dotacao", dotacao, None, confirmado) for confirmado in (False, True))
+    assert "a secretaria ainda não confirmou" in antes.lower() and "não confirmou" not in depois and "a confirmar pela CCOAF" not in antes
+    assert depois.endswith("a confirmar pela CCOAF antes da reserva.")
+
+
+def test_o_plano_anual_e_so_o_sim_ou_o_nao_da_pessoa():
+    assert c._plano_conferido({"no_plano": True}) == c._plano_conferido({"numero": "7"}) == {"no_plano": True} and c._plano_conferido({"fora_do_plano": True}) == {"fora_do_plano": True}
+    with pytest.raises(c.ComplementoInvalido, match="diga se a compra está no plano anual"):
+        c._plano_conferido({})
+    dito = lambda valor, confirmado=True: c.texto_do_assunto("plano", valor, None, confirmado)          # noqa: E731
+    assert dito({"no_plano": True}) == dito({"ano": 2026, "numero": 7, "classe": "CAFÉ"}) == "Esta compra está no plano anual de contratações."          # a linha gravada antes de 31/12/2026 não volta ao papel
+    assert "aprovação do secretário de Planejamento (Decreto Municipal 1.316/2024, artigos 13 e 14)" in dito({"fora_do_plano": True})
+    motivo = {"assunto": "motivo", "item_id": None, "valor": c.sugerir_motivo([_item("papel")], date(2027, 1, 4))[0], "origem": "x", "confirmado": True, "usuario_id": 1, "gravado_em": "2027-01-04"}
+    no_papel = c.para_o_documento(c.no_formato([motivo], []))
+    assert no_papel[-1]["texto"] == "A secretaria ainda não disse se esta compra está no plano anual de contratações. [FALTA: dizer se a compra está no plano anual]"
 
 
 def test_o_ano_do_plano_e_o_da_assinatura():
     assert [c.ano_da_compra(d) for d in (date(2026, 9, 1), date(2026, 12, 27), date(2027, 1, 4))] == [2026, 2027, 2027]
-
-
-def test_o_pedido_sem_item_nao_derruba_a_conta():
-    assert c.pergunta_do_plano([], DO_BARCO, "Saúde", "saude", [], {})["texto"] and c.sugerir_motivo([], {}, date(2027, 1, 4))[0]["motivo"]
 
 
 def test_o_objeto_comprido_vai_ao_modelo_cortado_com_o_nome_e_a_classe():
@@ -294,4 +206,53 @@ def test_o_objeto_comprido_vai_ao_modelo_cortado_com_o_nome_e_a_classe():
     muitos = [{"texto": f"item{n} " + "descrição longa " * 90, "descricao": None, "classe_nome": f"CLASSE {n}", "quantidade": "1"} for n in range(12)]
     dito = complemento_do_pedido.texto_para_o_modelo(muitos)
     assert all(f"item{n} " in dito and f"CLASSE {n}" in dito for n in range(8)) and dito.endswith("E mais 4 itens") and len(dito) < 700
-    assert len(complemento_do_pedido.pergunta_do_motivo(muitos, [], "Saúde")["texto"]) < 1200
+
+
+# ---- o motivo diz só o que o pedido disse (31/12/2026)
+
+@pytest.mark.parametrize(("textos", "dito", "pergunta"), [
+    ([("Lacre de segurança numerado, 24 cm", 5640, "unidade")], "A secretaria precisa de lacre de segurança numerado, 24 cm (5640 unidades).", True),
+    ([("Locação de ambulância tipo A", 11, "unidade"), ("Locação de ambulância tipo A furgão com acessibilidade", 2, "unidade")],
+     "A secretaria precisa de locação de ambulância tipo A (11 unidades) e locação de ambulância tipo A furgão com acessibilidade (2 unidades).", True),
+    ([("freezer horizontal para guardar vacina", 3, "unidade")], "A secretaria precisa de freezer horizontal para guardar vacina (3 unidades).", False),
+    ([("TNT branco", 20, "rolo")], "A secretaria precisa de TNT branco (20 rolos).", True)])
+def test_o_motivo_so_diz_o_que_o_pedido_disse_e_pergunta_o_resto(textos, dito, pergunta):
+    itens = [_item(t, q, unidade=u) for t, q, u in textos]
+    valor, _, origem = c.sugerir_motivo(itens, date(2027, 1, 4))
+    assert valor["motivo"] == dito and bool(valor.get("falta_o_porque")) is pergunta and origem.startswith("O texto diz só o que está no pedido.")
+    assert (f"[FALTA: {c.O_PORQUE}]" in c.texto_do_assunto("motivo", valor)) is pergunta
+    respondido = c._motivo_conferido({**valor, "motivo": dito + " O contrato antigo acabou.", "data": "2027-03-01"}, [], date(2027, 1, 4), itens)
+    assert "falta_o_porque" not in respondido and "FALTA" not in c.texto_do_assunto("motivo", respondido)
+
+
+def test_nenhuma_pergunta_ao_modelo_fala_do_motivo_nem_do_plano():
+    assert set(tela_do_complemento.MODELOS) == {"dotacao"} and not [n for n in dir(c) if n.startswith("SISTEMA_") and n != "SISTEMA_DA_DOTACAO"]
+
+
+# ---- a primeira verba vem com três opções, todas da lei do orçamento
+
+def _da_lei(acao, nome, natureza="33903000", unidade="1131", fonte="01500000"):
+    return {"ano": 2026, "ordem": 1, "unidade": unidade, "nome_da_unidade": "Fundo", "funcional": "10.301.0016", "acao": acao, "nome_da_acao": nome, "natureza": natureza, "fonte": fonte, "valor": 1000}
+
+
+def test_a_verba_que_saiu_da_lei_nao_e_sugerida_nem_a_da_folha_de_pagamento():
+    lei = [_da_lei("2110", "Triagem auditiva"), _da_lei("2111", "Vigilância"), _da_lei("2112", "Pagamento de Pessoal Triagem"), _da_lei("2113", "Triagem", "33903600")]
+    antigas = c.com_peso("triagem auditiva", [_antiga(objeto="triagem auditiva", dotacoes=["1131.10.301.0016.2075.33903000", "1131.10.301.0016.2111.33903000"])], date(2026, 12, 31))
+    ditas, origem = c.sugerir_dotacao("triagem auditiva", antigas, lei, 9, None, "saude")
+    assert [d["acao"] for d in ditas] == ["2111", "2110"] and "208/2026" in origem
+    assert ditas[0]["codigo"] == "1131.10.301.0016.2111.33903000" and ditas[0]["fonte"] == "01500000"
+
+
+def test_a_pagina_traz_tres_opcoes_a_busca_e_as_acrescentadas():
+    tres = [c.da_lei(_da_lei(a, n)) for a, n in (("2110", "Triagem"), ("2111", "Vigilância"), ("2112", "Farmácia"))]
+    lei = [[c.verba_da_compra.escrito(d), d["nome_da_acao"], d["natureza"], d["unidade"]] for d in tres]
+    pagina = {"pedido": {"dotacao": {**tres[0], "verbas": c.verba_da_compra.lista(tres[0]), "origem": "x", "confirmado": False}}, "opcoes": {"dotacao": tres[1:]}, "lei": lei, "ano_da_lei": 2026, "ano_da_compra": 2027}
+    html = tela_do_complemento.bloco_da_dotacao(pagina)
+    assert html.count('name="dotacao" type="radio" value="1131.') == 3 and html.count(" checked") == 1 and f'value="{lei[0][0]}" checked' in html
+    assert "Acrescentar outra verba" in html and "A lei do orçamento de 2027 ainda não está no sistema, e os códigos são os de 2026." in html
+    assert tela_do_complemento.da_verba({"dotacao": lei[0][0], "dotacao_mais": ""}) == {"codigos": [lei[0][0]]}, "quem usa uma só não clica em nada"
+    duas = tela_do_complemento.bloco_da_dotacao({**pagina, "enviado": {"dotacao": lei[1][0], "dotacao_mais": f"{lei[0][0]}|{lei[1][0]}|1131.10.301.0016.2999.33903000"}})
+    assert re.findall(r'data-verba="([\d.~]+)"', duas.split("<template")[0]) == [lei[0][0], "1131.10.301.0016.2999.33903000~"] and f'value="{lei[1][0]}" checked' in duas
+    assert tela_do_complemento.da_verba({"dotacao": "registro", "dotacao_mais": lei[0][0]}) == {"registro_de_precos": True}
+    vazia = tela_do_complemento.bloco_da_dotacao({"pedido": {"dotacao": {"codigo": "", "verbas": [], "origem": "Procure."}}, "opcoes": {}, "lei": []})
+    assert 'value="outra" checked' in vazia and "Sugerida" not in vazia

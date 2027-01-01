@@ -74,14 +74,14 @@ MOTIVO = "O motivo que só a página da pessoa precisa mostrar."
 
 
 def do_complemento(banco, quem):  # noqa: F811
-    """Complete o pedido, a linha do plano que chegou depois dele e as respostas que mexem no preço."""
+    """Complete o pedido, a verba trocada depois dele e as respostas que mexem no preço."""
     saude, compra = quem["saude"], abrir(quem["saude"])
     da_pessoa = dict(usuario_id=saude, processo_id=compra)
     with acesso_do_piloto.acao_do_usuario(banco, saude) as a:
         complemento_do_pedido._gravar(a, saude, compra, "objeto", None, {"medidas": []}, [], "da pesquisa do objeto", pelo_modelo=True)
     return [("complemento.confirmar", dict(**da_pessoa, motivo={"motivo": MOTIVO, "data": "2099-12-31", "prioridade": "alta", "vinculo": ""},
-                                           entrega={"endereco": ENDERECO, "partes": "1", "prazo_dias": "15"}, variacoes=[], plano={"depois": True}, dotacao={"registro_de_precos": True})),
-            ("complemento.confirmar_linha", dict(**da_pessoa, plano={"fora_do_plano": True})),
+                                           entrega={"endereco": ENDERECO, "partes": "1", "prazo_dias": "15"}, variacoes=[], plano={"no_plano": True}, dotacao={"registro_de_precos": True})),
+            ("complemento.trocar_verba", dict(**da_pessoa, dotacao={"codigos": ["1131.10.301.0016.2110.33903000"]})),
             ("complemento.responder_medidas", dict(**da_pessoa, precos={}))]
 
 

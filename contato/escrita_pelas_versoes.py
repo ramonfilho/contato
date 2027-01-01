@@ -32,7 +32,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from contato import db, escrita_da_compra, modelo, redator
+from contato import db, escrita_da_compra, modelo, redator, verba_da_compra
 from contato.escrita_da_compra import ESTUDO, TERMO, EscritaInvalida
 from contato.redator_palavras import FALTA, simples
 
@@ -118,9 +118,15 @@ def _sugestao_mudada(pedaco: str, s: Mapping[str, Any], agora: str) -> str:
     return pedaco[:onde] + agora + re.sub(r"^([^\n(]*?)" + escrita_da_compra.SUGESTAO.pattern, r"\1", depois, count=1, flags=re.IGNORECASE)
 
 
-def estudo_de_agora(ficha: Mapping[str, Any], partes: Sequence[Mapping[str, Any]], versao: str) -> dict[str, str]:
+def _com_a_marca(parte: Mapping[str, Any], verba: Mapping[str, Any]) -> dict[str, Any]:
+    """A parte como o banco a guarda, com a marca no lugar do código da verba (contato/verba_da_compra.py)."""
+    return verba_da_compra.parte_para_guardar(parte, verba["valores"]) if verba.get("valores") else dict(parte)
+
+
+def estudo_de_agora(ficha: Mapping[str, Any], partes: Sequence[Mapping[str, Any]], versao: str, verba: Mapping[str, Any] = MappingProxyType({})) -> dict[str, str]:
     """Os arquivos que o estudo desta compra deixou, com o que as pessoas mudaram nele depois. Vazio quando ele não saiu desta versão: aí vale o texto que está no pacote.
-    O lugar que a pessoa respondeu continua aberto no texto, com o número da pergunta: é assim que o termo abre o mesmo lugar, e a resposta entra nos dois."""
+    O lugar que a pessoa respondeu continua aberto no texto, com o número da pergunta: é assim que o termo abre o mesmo lugar, e a resposta entra nos dois.
+    `partes` são as da página, com o código da verba à vista, e a ficha guarda as do banco, com a marca: a comparação é com a marca."""
     dele = (ficha.get("escrita") or {}).get(ESTUDO) or {}
     feito = dele.get("feito") or {}
     arquivos = dict(feito.get("arquivos") or {})
@@ -132,9 +138,9 @@ def estudo_de_agora(ficha: Mapping[str, Any], partes: Sequence[Mapping[str, Any]
         n = p["ordem"] - 1
         if n >= len(pedacos):
             continue
-        limpa = escrita_da_compra.sem_resposta(p, dele.get("sem") or {})
-        if (limpa["texto"] or "").strip() != escritas[n]["texto"].strip():          # alguém corrigiu a parte à mão. As tabelas dela são as de agora
-            pedacos[n] = pedacos[n].partition("\n")[0] + "\n\n" + _aberto(escrita_da_compra.por_extenso(limpa)) + "\n\n"
+        limpa = escrita_da_compra.sem_resposta(_com_a_marca(p, verba), dele.get("sem") or {})
+        if (limpa["texto"] or "").strip() != _com_a_marca(escritas[n], verba)["texto"].strip():          # alguém corrigiu a parte à mão. As tabelas dela são as de agora
+            pedacos[n] = pedacos[n].partition("\n")[0] + "\n\n" + _aberto(verba_da_compra.mostrar(escrita_da_compra.por_extenso(limpa), verba.get("um"))) + "\n\n"
     for s in dele.get("sugestoes") or []:
         agora = (((ficha.get("respostas") or {}).get(escrita_da_compra.id_da_sugestao(s)) or {}).get("sugestao") or {}).get("agora")
         if agora and agora != s["valor"] and s["ordem"] <= len(pedacos):
@@ -269,6 +275,18 @@ def _as_mesmas_sugestoes(novas: Sequence[Mapping[str, Any]], mudadas: Sequence[M
     return saem
 
 
+def _com_a_verba_no_campo(escrita: escrita_da_compra.Escrita, verba: Mapping[str, Any]) -> escrita_da_compra.Escrita:
+    """A escrita com a marca no lugar do código da verba, nas partes e no que a ficha guarda delas, porque é assim que o banco grava a parte. A frase da verba deixa de ser sugestão: ela se troca no campo."""
+    if not verba.get("valores"):
+        return escrita
+    sem = escrita["sem"]
+
+    def sugestoes(de: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        return [dict(s) for s in de if verba_da_compra.guardar(s["trecho"], verba["valores"]) == s["trecho"]]
+    return {**escrita, "partes": [_com_a_marca(p, verba) for p in escrita["partes"]], "sugestoes": sugestoes(escrita["sugestoes"]),
+            "sem": {**sem, "partes": [_com_a_marca(p, verba) for p in sem["partes"]], "sugestoes": sugestoes(sem["sugestoes"])}}
+
+
 def _o_que_ja_entrava(p: dict[str, Any], antiga: Mapping[str, Any] | None) -> dict[str, Any]:
     """A opção que a pessoa escolheu põe o mesmo texto no mesmo lugar, também quando a frase nova é outra e o conversor, sozinho, pediria para ela escrever."""
     entrava = {o["rotulo"]: o["entra"] for o in (antiga or {}).get("opcoes") or []}
@@ -287,7 +305,8 @@ def na_compra(arquivos: Mapping[str, str], tipo: str, pacote: Mapping[str, Any],
     respondidas = {k for k in pacote["respostas"] if k.startswith("p-")}
     escrita = escrita_da_compra.converter(textos, lista)[tipo]
     escrita = {**escrita, "perguntas": [{**_o_que_ja_entrava(p, antigas.get(p["id"])), "ja_feita": p["id"] in feitas} for p in escrita["perguntas"]], "sugestoes": _as_mesmas_sugestoes(escrita["sugestoes"], mudadas)}
-    return escrita_da_compra.com_respostas(escrita_da_compra.no_limite(escrita, ja_na_compra=len(feitas.union(respondidas)), respondidas=respondidas), pacote["respostas"])
+    escrita = escrita_da_compra.com_respostas(escrita_da_compra.no_limite(escrita, ja_na_compra=len(feitas.union(respondidas)), respondidas=respondidas), pacote["respostas"])
+    return _com_a_verba_no_campo(escrita, pacote.get("verba") or {})
 
 
 def _cabe(ficha: dict[str, Any]) -> dict[str, Any]:
@@ -337,7 +356,7 @@ class Redacao:
         antes: dict[str, str] = {}
         if self.tipo == TERMO and self.versao == "agente_redator" and "estudo" in str(pacote["entrada"]["documento_pedido"]):
             estudo = self.op("documento.ler", tipo=ESTUDO, **self.quem) or {}
-            antes = estudo_de_agora(ficha, estudo.get("partes") or [], self.versao) or _do_pacote(pacote)
+            antes = estudo_de_agora(ficha, estudo.get("partes") or [], self.versao, pacote["verba"]) or _do_pacote(pacote)
             if not antes:          # sem o estudo, a versão escreveria ele no lugar do termo
                 pacote["entrada"]["documento_pedido"] = "termo"
         pedido = {"versao": self.versao, "nome": versoes()[self.versao]["nome"], "tipo": NOME[self.tipo], "antes": antes, "tabelas": self.op("escrita.ler_tabelas") or {},

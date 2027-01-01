@@ -18,6 +18,8 @@ A escrita nova do termo de referência e do estudo técnico, com as quatro peça
 - **A trava do fabricante não depende do nome do lugar.** O agente redator escreve "por que precisa ser HP", e o sistema reconhece pela frase, pela pergunta ou pelo nome.
 - **O documento escrito de novo não pergunta outra vez.** O agente redator recebe o que a secretaria já respondeu, com o pedido de manter os lugares. A mesma pergunta com outras palavras é reconhecida, e a resposta
   entra. As respondidas contam nas 5 da compra, nas duas versões. A resposta que perdeu o lugar, e a sugestão que a pessoa tinha mudado, aparecem na página quando não couberem no texto novo.
+- **A verba continua num campo só (#512), também na escrita nova.** Quem escreve recebe o código, e o banco guarda a marca, na parte e no que a ficha sabe dela. Trocar a verba muda a página na hora e só pede texto
+  novo quando muda a natureza da despesa. A resposta que traz um código de verba é recusada, e a página diz que ele se troca no campo. O plano anual chega às versões como sim ou não.
 - **A data da aprovação** de seguir sem estudo entra no termo, e a versão sem IA não a pergunta mais.
 - **Três operações novas** na função do banco: `escrita.guardar_tabelas`, `escrita.ler_tabelas` e `escrita.medidas`, a conta das escritas por versão. Nenhuma migração. O pacote das funções ganhou o PyYAML.
 - **O aviso do texto novo.** Quando o sistema escreve de novo, a página diz por quê. A parte corrigida à mão que não existe mais no texto novo aparece no aviso, com o que estava nela.

@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-from contato import compra_em_andamento, db, escrita_da_compra, estudo_dispensado, etapas_da_compra, forma_da_compra, obra, troca_do_dado
+from contato import codigo_da_dotacao, compra_em_andamento, db, escrita_da_compra, estudo_dispensado, etapas_da_compra, forma_da_compra, obra, troca_do_dado, verba_da_compra
 from contato.porta_do_cpf import para_o_log
 
 TIPO_DA_ETAPA = {"estudo-tecnico": escrita_da_compra.ESTUDO, "termo-de-referencia": escrita_da_compra.TERMO}
@@ -46,7 +46,9 @@ def _marca(dado: Any) -> str:
 def feito_com(compra: Mapping[str, Any], tipo: str) -> dict[str, str]:
     """A marca de cada dado que entra no texto. No pedido só conta o que a pessoa confirmou, e os preços só contam depois de prontos."""
     vale, pedido = forma_da_compra.da_compra(compra), compra.get("pedido") or {}
-    ditos = [[k, pedido[k]["texto"]] for k in ("motivo", "entrega", "linha_do_plano", "dotacao") if (pedido.get(k) or {}).get("confirmado")]
+    ditos = [[k, pedido[k]["texto"]] for k in ("motivo", "entrega", "linha_do_plano") if (pedido.get(k) or {}).get("confirmado")]
+    if (verba := pedido.get("dotacao") or {}).get("confirmado"):          # o código mora no campo, e o texto muda com ele sozinho. Só a natureza da despesa e o registro de preços mudam o que se escreve
+        ditos.append(["dotacao", bool(verba.get("registro_de_precos")), sorted({c.natureza for c in map(codigo_da_dotacao.ler, verba_da_compra.codigos(verba)) if c})])
     ditos += [[v["item_id"], v["texto"]] for v in pedido.get("variacoes") or [] if v["confirmado"]]
     marcas = {"forma": _marca([vale["forma"], vale["motivo"]]), "pedido": _marca([ditos, [[i[k] for k in ("texto", "descricao", "quantidade", "unidade")] for i in compra["itens"]]])}
     if precos_prontos(compra):

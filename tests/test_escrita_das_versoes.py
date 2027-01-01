@@ -479,6 +479,29 @@ def test_a_versao_sem_ia_escrita_de_novo_nao_passa_das_cinco(quem, banco, na_ver
     assert len(novas | {p["texto"] for p in e["perguntas"]}) <= 5
 
 
+# ---- a verba, que mora num campo só
+
+def test_a_verba_fica_no_campo_e_a_resposta_da_mesma_parte_continua_mudando(quem, banco, na_versao):  # noqa: F811
+    """O banco guarda a marca no lugar do código. Sem a mesma marca na ficha, o sistema acharia que alguém corrigiu a parte, e a resposta não mudaria mais."""
+    com_a_verba = DO_ESTUDO.replace("por mês] por mês.", "por mês] por mês. A despesa corre pela dotação 1131.10.301.0002.2074, natureza 33903000, fonte 01500000.")
+    r = na_versao("agente_redator", com_a_verba, DO_TERMO)
+    compra, estudo = nasce(quem, banco)
+    r.escrever(quem["saude"], compra, estudo)
+    pergunta = documento(quem["saude"], compra, ESTUDO)["documento"]["escrita"]["perguntas"][0]
+    for vez, numero in enumerate(("40", "77")):
+        responde(quem, compra, pergunta["id"], {pergunta["campos"][0]["id"]: numero}, opcao=1)
+        lido = documento(quem["saude"], compra, ESTUDO)
+        assert f"A unidade usa {numero} por mês. A despesa corre pela dotação 1131.10.301.0002.2074.33903000.01500000." in lido["partes"][0]["texto"], vez
+        assert "VERBA DA COMPRA" not in json.dumps([lido["partes"], lido["documento"]["escrita"]], ensure_ascii=False) and lido["documento"]["escrita"]["faltam"] == 0
+    assert "não se escreve no texto" in responde(quem, compra, pergunta["id"], {pergunta["campos"][0]["id"]: "1131.10.302.0002.2075.33903000"}, opcao=1)["recusado"]
+    enviar_e_aprovar(quem, compra, "estudo-tecnico")
+    r.escrever(quem["central"], compra, enviar_e_aprovar(quem, compra, "pesquisa-de-precos")["escrever"])
+    lida = r.ia.pedidos[1][1].partition("O ESTUDO TÉCNICO DESTA COMPRA")[2]
+    assert "A unidade usa [ABERTO 1: cadeiras por mês] por mês. A despesa corre pela dotação 1131.10.301.0002.2074, natureza 33903000, fonte 01500000." in lida          # ninguém corrigiu a parte
+    completa(banco, quem["saude"], compra, dotacao={"codigo": "1131.10.302.0002.2075.33903000", "fonte": "01500000", "nome_da_acao": "", "natureza": "material de consumo"})
+    assert "dotação 1131.10.302.0002.2075.33903000.01500000." in documento(quem["saude"], compra, ESTUDO)["partes"][0]["texto"]
+
+
 # ---- a cópia
 
 def test_cada_arquivo_e_o_que_a_copia_deixou_e_nenhum_traz_dado_de_compra():

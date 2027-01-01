@@ -25,7 +25,7 @@ from tests.test_compra_em_andamento import (  # noqa: F401
 TERRAFORM = Path(__file__).parent.parent / "carga_mapa" / "terraform"
 MOTIVO = {"motivo": "A unidade recebe 40 pacientes por mês e tem uma cadeira só", "data": "2099-12-31", "prioridade": "alta", "vinculo": ""}
 ENTREGA = {"endereco": "Rua de Teste, 10, Centro", "partes": 2, "cada_dias": 30, "prazo_dias": 15, "prazo_uteis": True}
-DOTACAO = {"codigo": "1131.10.301.0002.2074.33903000", "fonte": "15000000", "nome_da_acao": "", "natureza": "material de consumo"}
+DOTACAO = {"codigo": "1131.10.301.0002.2074.33903000", "fonte": "01500000", "nome_da_acao": "", "natureza": "material de consumo"}
 LINHA = {"ano": 2099, "numero": 37, "classe": "CADEIRAS", "classe_codigo": "1", "secretaria": "Secretaria Municipal de Saúde", "valor": 5000.0, "data": "2099-03-01"}
 
 
@@ -88,7 +88,7 @@ def test_o_pedido_confirmado_chega_com_o_motivo_a_forma_a_fonte_de_cada_preco_e_
     assert (p["data_em_que_precisa"], p["prioridade"], p["depende_de_outro_pedido"]) == ("31/12/2099 [pedido]", "alta [pedido]", "não [pedido]")
     assert (p["endereco"], p["numero_de_entregas"], p["intervalo_entre_entregas"]) == ("Rua de Teste, 10, Centro [pedido]", "2 [pedido]", "30 dias [pedido]")
     assert p["prazo_de_entrega_ou_inicio"] == "15 dias úteis, contados da ordem de fornecimento [pedido]"
-    assert p["dotacao"] == "1131.10.301.0002.2074, natureza 33903000, fonte 15000000 [pedido]" and p["confirmado_pelo_servidor"] == "sim"
+    assert p["dotacao"] == "1131.10.301.0002.2074, natureza 33903000, fonte 01500000 [pedido]" and p["confirmado_pelo_servidor"] == "sim"
     assert e["plano_anual"] == {"linha": "2099 | item 37 | cadeiras | Secretaria Municipal de Saúde [pedido]", "valor_e_data_da_linha": "R$ 5.000,00, para 01/03/2099 [plano anual]"}
     assert e["precos"]["por_item"] == [{"numero": 1, "valor_de_um": "R$ 110,00 [pesquisa de preços]", "total": "R$ 220,00 [pesquisa de preços]", "quantos_precos": 3}]
     assert e["precos"]["total_da_compra"] == "R$ 220,00 [pesquisa de preços]" and e["precos"]["justificativa_com_menos_de_3"] == "não se aplica"
@@ -202,6 +202,16 @@ def test_a_norma_do_objeto_vai_como_sugestao_porque_a_tabela_casa_por_palavra(qu
     regulado = entrada_da_escrita.montar(lida, tipo=TERMO, dia=date(2027, 1, 4))["lei"]["objeto_regulado"]
     escrita = escrita_da_compra.converter({TERMO: f"1. REQUISITOS\n\n1.1. {regulado}.\n"}, "")[TERMO]
     assert "Lei 11.788/2008" in regulado and "tabela das normas por objeto" in escrita["sugestoes"][0]["origem"] and "sugestão" not in escrita["partes"][0]["texto"]
+
+
+@pytest.mark.parametrize("plano, dita", [({"no_plano": True}, "Está no plano anual de contratações. O número da linha é VAZIO. [pedido]"), ({"fora_do_plano": True}, "não está no plano [pedido]")])
+def test_o_sim_ou_nao_do_plano_e_as_varias_verbas_chegam_a_quem_escreve(quem, banco, ligada, plano, dita):  # noqa: F811
+    compra = abrir(quem["saude"])
+    completa(banco, quem["saude"], compra, plano=plano, dotacao={**DOTACAO, "outras": [{"codigo": "1131.10.302.0002.2075.33903000", "fonte": ""}]})
+    e = pacote(quem["saude"], compra)
+    assert e["entrada"]["plano_anual"]["linha"] == dita
+    assert e["entrada"]["pedido"]["dotacao"] == "1131.10.301.0002.2074, natureza 33903000, fonte 01500000 e 1131.10.302.0002.2075, natureza 33903000 [pedido]. A fonte do dinheiro é VAZIO"
+    assert e["verba"]["um"]["confirmado"] is True and len(e["verba"]["valores"]) == 1
 
 
 @pytest.mark.parametrize("objeto", ["Detergente neutro de 500 ml", "Soro fisiológico de 500 ml", "Transporte escolar"])

@@ -25,6 +25,8 @@ from contato.escrita_em_pdf import CORPO, ENTRE, Escrita, Trecho
 FUSO = dt.timezone(dt.timedelta(hours=-3))
 FALTA = re.compile(r"\[FALTA:\s*([^\]]+)\]")
 MAPA = "mapa_de_precos"
+SO_COMPLETO = ("pedido", "requisicao", MAPA)      # os papéis que esperam os campos que alguém ainda responde. O estudo, o termo e o edital são conferidos pelo redator
+NO_CADASTRO = "na tela Usuários"                  # o fim da falta que se responde no cadastro da pessoa, em qualquer etapa
 # o nome no papel, que na prefeitura é mais comprido que o da tela
 NO_PAPEL = {"pedido": "Documento de Formalização da Demanda", obra.FOLHA: "Folha dos Papéis da Engenharia", "estudo_tecnico": "Estudo Técnico Preliminar", MAPA: "Mapa de Apuração de Pesquisa de Preços",
             "termo_de_referencia": "Termo de Referência", "requisicao": "Requisição de Compra", "edital": "Edital", "minuta_do_contrato": "Minuta do Contrato"}
@@ -46,6 +48,39 @@ _SE_ASSINA_FORA = re.compile(r"(?m)^(?:Responsável pela elaboração: .*|De aco
 # o quadro sem título na escrita: o nome diz só onde ele estava (contato/escrita_da_compra.py)
 _NOME_DE_LUGAR = re.compile(rf"Quadro(?: \d+)? do item [\d.]+|{DO_COMECO.replace('Quadro ', 'Quadro(?: [0-9]+)? ')}")
 _EM_BRANCO = {"nome": "", "matricula": "", "cargo": ""}
+
+
+class FaltaPreencher(ValueError):
+    """O papel não sai com campo que alguém ainda pode preencher. `campos` diz o que falta, com as palavras da tela."""
+
+    def __init__(self, campos: list[str]) -> None:
+        super().__init__(f"falta preencher: {', '.join(campos)}")
+        self.campos = campos
+
+
+def por_preencher(partes: list[dict[str, Any]]) -> list[tuple[int, str]]:
+    """[(a parte, o que falta nela)], na ordem do documento e sem repetir. É a mesma marca que a tela pinta de amarelo, no texto e nas tabelas."""
+    ditos: dict[str, int] = {}
+    for p in partes:
+        for t in (p["texto"] or "", *(str(c) for q in p["quadros"] for l in q["linhas"] for c in l)):
+            for m in FALTA.finditer(t):
+                ditos.setdefault(m[1].strip(), p["ordem"])
+    return [(ordem, dito) for dito, ordem in ditos.items()]
+
+
+def ainda_se_preenche(compra: dict[str, Any], tipo: str) -> bool:
+    """Se os dados deste papel ainda mudam: os do pedido até a pesquisa de preços, e os da requisição até a aprovação. Depois disso ninguém os escreve, e o papel sai com a falta marcada,
+    porque a CCOAF precisa dele para responder (31/12/2026)."""
+    if tipo == "pedido":
+        from contato import complemento_do_pedido  # só aqui: a regra de até quando o pedido muda é dele
+        return complemento_do_pedido.ainda_muda(compra["processo"]["etapa"])
+    return tipo != "requisicao" or etapas.estado_do_documento(compra, tipo) != "aprovado"
+
+
+def o_que_segura(compra: dict[str, Any], tipo: str, partes: list[dict[str, Any]]) -> list[tuple[int, str]]:
+    """O que falta e alguém ainda pode preencher, no formato de por_preencher. Enquanto houver algum, o papel não sai."""
+    faltam = por_preencher([p for p in partes if p["titulo"] != SO_DO_SISTEMA]) if tipo in SO_COMPLETO else []
+    return faltam if not faltam or ainda_se_preenche(compra, tipo) else [f for f in faltam if f[1].endswith(NO_CADASTRO)]
 
 
 def _trechos(texto: str, negrito: bool = False) -> list[Trecho]:
@@ -235,6 +270,8 @@ def _da_capa(texto: str) -> tuple[list[str], str]:
 
 def _monta(compra: dict[str, Any], tipo: str, partes: list[dict[str, Any]], *, prefeitura: str, agora: dt.datetime | None, deitado: bool = False) -> bytes:
     p, partes = compra["processo"], [dict(x) for x in partes if tipo != "pedido" or x["titulo"] != SO_DO_SISTEMA]
+    if faltam := o_que_segura(compra, tipo, partes):
+        raise FaltaPreencher([dito for _, dito in faltam])
     no_alto = _linhas_do_alto(compra, tipo, prefeitura)
     no_sei = next((c["processo_no_sei"] for c in compra.get("campos", {}).values() if c.get("processo_no_sei")), "")
     de_qual = [p["referencia"], *([f"Processo no SEI: {no_sei}"] if no_sei else [])]

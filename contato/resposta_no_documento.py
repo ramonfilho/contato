@@ -25,9 +25,11 @@ from contato import (
     acesso_do_piloto,
     compra_em_andamento,
     db,
+    dotacao_da_compra,
     escrita_da_compra,
     etapas_da_compra,
     troca_do_dado,
+    verba_da_compra,
 )
 from contato.compra_em_andamento import CompraInvalida
 from contato.escrita_da_compra import com_respostas, id_da_sugestao, id_do_lugar
@@ -138,6 +140,8 @@ def responder(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, 
         if not documento or not etapas_da_compra.pode_mexer_no_texto({"id": usuario.id, "papel": usuario.papel}, compra, tipo):
             raise CompraInvalida("este documento não muda agora")
         ficha, _ = troca_do_dado.ler_ficha(a, processo_id)
+        if dotacao_da_compra.valores_para_guardar(a, processo_id) and any(verba_da_compra.os_codigos(v) for x in pedidas for v in x["valores"].values()):
+            raise CompraInvalida(dotacao_da_compra.NO_CAMPO)          # a página mostraria a verba do campo no lugar do que a pessoa escreveu
         if documento["estado"] != "pronto":          # o sistema está escrevendo de novo, e a página mostra a escrita
             return _guardar_para_o_fim(a, usuario_id, processo_id, documento, ficha, pedidas)
         partes, eram = troca_do_dado.partes_de_agora(a, documento["id"]), ficha.get("respostas") or {}
@@ -307,6 +311,15 @@ def diferente_do_estudo(ficha: Mapping[str, Any], partes: Sequence[Mapping[str, 
         saem.append((f"Parte {s['ordem']} do estudo", era, e))
     diz = "\n".join(t for p in partes for t in escrita_da_compra.escritos(p))
     return [{"nome": nome, "no_estudo": era, "agora": e} for nome, era, e in saem if era != e and re.search(rf"(?<!\w){re.escape(era)}(?!\w)", diz)]
+
+
+def com_a_verba(da_pagina: dict[str, Any] | None, um: Mapping[str, Any] | None, partes: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """O que para_a_pagina devolve, com o código da verba no lugar da marca. A verba que ninguém escolheu ou confirmou ainda conta como um dado que falta. `partes` são as gravadas."""
+    if da_pagina is None:
+        return None
+    marcados = [t for p in partes for t in escrita_da_compra.escritos(p) if verba_da_compra.COMECO in t]
+    falta = any(len(FALTA.findall(verba_da_compra.mostrar(t, um))) > len(FALTA.findall(t)) for t in marcados)
+    return {**da_pagina, "faltam": da_pagina["faltam"] + falta, "partes": {n: {k: x for k, x in verba_da_compra.parte_na_tela(p, um).items() if k in ("texto", "quadros")} for n, p in da_pagina["partes"].items()}}
 
 
 def _trocadas(escrita: Mapping[str, Any], eram: Mapping[str, Any], novas: Mapping[str, Any]) -> list[dict[str, str]]:

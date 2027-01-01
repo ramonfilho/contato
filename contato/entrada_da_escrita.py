@@ -13,6 +13,8 @@ Saída, o pacote:
   parecida_de_fora     a chave da compra parecida de outro órgão, ou None. O texto dela sai por edital_de_fora.texto, que só a função fora da rede do banco alcança
   texto_do_anexo       sempre vazio: o sistema ainda não recebe anexo
   texto_do_estudo      o estudo desta compra, quando se pede o termo e ele já está escrito
+  verba                {um, valores}: a verba que está no campo da compra, {valor, confirmado} ou None, e tudo o que ele já guardou. O texto gravado traz a marca no lugar do código
+                       (contato/verba_da_compra.py), e quem escreve recebe o código
   perguntas_do_estudo  as perguntas que ele fez, para `ja_feitas` do conversor
   respostas            as respostas como a tela as grava, para `com_respostas`
 Quem chama: a operação documento.entrada da função do banco, ou a função `entrada`, para quem já está nela. As duas recusam com a chave CONTATO_ESCRITA_DA_COMPRA desligada, que é como ela nasce.
@@ -28,11 +30,13 @@ from typing import Any
 
 from contato import (
     acesso_do_piloto,
+    codigo_da_dotacao,
     complemento_do_pedido,
     compra_em_andamento,
     compras_para_escolher,
     db,
     documentos_do_processo,
+    dotacao_da_compra,
     escrita_da_compra,
     estudo_dispensado,
     fabricante_no_pedido,
@@ -43,6 +47,7 @@ from contato import (
     pesquisa_de_precos,
     regras_do_edital,
     troca_do_dado,
+    verba_da_compra,
 )
 from contato.compra_em_andamento import CompraInvalida
 from contato.escrita_da_compra import ESTUDO, NA_ORDEM, TERMO
@@ -112,7 +117,8 @@ def e_servico(compra: Mapping[str, Any]) -> bool:
     sem_tipo = [i for i in compra["itens"] if not i["tipo"]]
     if not sem_tipo or any(i["tipo"] == "material" for i in compra["itens"]):
         return all(i["tipo"] == "servico" for i in compra["itens"])
-    natureza = _NATUREZA.match(str((compra["pedido"].get("dotacao") or {}).get("codigo") or "").rpartition(".")[2])
+    lidos = [codigo_da_dotacao.ler(c) for c in verba_da_compra.codigos(compra["pedido"].get("dotacao"))]
+    natureza = _NATUREZA.match(lidos[0].natureza) if lidos and lidos[0] else None
     elemento = natureza[1] if natureza else ""
     if elemento in (*complemento_do_pedido.DE_MATERIAL, *DE_SERVICO):
         return elemento in DE_SERVICO
@@ -151,13 +157,12 @@ def _tamanhos(variacoes: Sequence[Mapping[str, Any]], itens: Sequence[Mapping[st
 def _dotacao(d: Mapping[str, Any]) -> str:
     if d.get("registro_de_precos"):
         return _dito("registro de preços", d)
-    if not d.get("codigo"):
-        return VAZIO
-    conta, _, natureza = d["codigo"].rpartition(".")
-    escrita = f"{conta}, natureza {natureza}" if conta.count(".") == 4 and re.fullmatch(r"\d[\d-]+", natureza) else d["codigo"]
-    if d.get("fonte"):
-        return _dito(f"{escrita}, fonte {d['fonte']}", d)
-    return _dito(escrita, d) + ("" if "fonte" in escrita.lower() else ". A fonte do dinheiro é VAZIO")
+    ditas, sem_fonte = [], False
+    for lido in filter(None, map(codigo_da_dotacao.ler, verba_da_compra.codigos(d))):
+        conta = ".".join(x for x in (lido.unidade, lido.funcao, lido.subfuncao, lido.programa, lido.acao) if x)
+        ditas.append(conta + (f", natureza {lido.natureza}" if lido.natureza else "") + (f", fonte {lido.fonte}" if lido.fonte else ""))
+        sem_fonte = sem_fonte or not lido.fonte
+    return _dito(" e ".join(ditas), d) + (". A fonte do dinheiro é VAZIO" if sem_fonte else "") if ditas else VAZIO
 
 
 def _medidas(objeto: Mapping[str, Any] | None) -> str:
@@ -206,6 +211,8 @@ def _dos_precos(pesquisa: Mapping[str, Any] | None) -> dict[str, Any]:
 def _do_plano(linha: Mapping[str, Any]) -> dict[str, str]:
     if linha.get("fora_do_plano") and linha.get("confirmado"):
         return {"linha": f"não está no plano {PEDIDO}", "valor_e_data_da_linha": NAO_SE_APLICA}
+    if linha.get("no_plano") and linha.get("confirmado"):          # a página pergunta só se está no plano. O número da linha nem a lei nem o decreto pedem
+        return {"linha": f"Está no plano anual de contratações. O número da linha é VAZIO. {PEDIDO}", "valor_e_data_da_linha": VAZIO}
     if not linha.get("numero"):
         return {"linha": VAZIO, "valor_e_data_da_linha": VAZIO}
     partes = [str(linha["ano"]), f"item {linha['numero']}", _limpo(linha.get("classe")).lower(), _limpo(linha.get("secretaria"))]
@@ -331,9 +338,10 @@ def entrada(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str) ->
     do_estudo = compra["documentos"].get(ESTUDO) if tipo == TERMO and not estudo_dispensado.no_lugar_do_estudo(compra) else None
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         ficha, _ = troca_do_dado.ler_ficha(v, processo_id)
-        partes = [dict(p) for p in v.execute(documentos_do_processo.PARTES_DE_AGORA, (do_estudo["id"],)).fetchall()] if do_estudo and do_estudo["estado"] == "pronto" else []
+        verba = {"um": dotacao_da_compra.de_agora(v, processo_id), "valores": dotacao_da_compra.valores_para_guardar(v, processo_id)}
+        partes = [verba_da_compra.parte_na_tela(dict(p), verba["um"]) for p in v.execute(documentos_do_processo.PARTES_DE_AGORA, (do_estudo["id"],)).fetchall()] if do_estudo and do_estudo["estado"] == "pronto" else []
     documento = compra["documentos"].get(tipo)
     dia = date.fromisoformat((documento["comecou_em"] if documento else db.agora_iso())[:10])
     return {"caso": f"compra {processo_id}", "entrada": montar(compra, tipo=tipo, dia=dia, pesquisa=pesquisa, parecida=parecida, ficha=ficha), "texto_da_parecida": texto, "parecida_de_fora": de_fora,
-            "texto_do_anexo": "", "texto_do_estudo": _por_extenso(partes), "perguntas_do_estudo": escrita_da_compra.da_ficha(ficha, ESTUDO)["perguntas"] if partes else [],
+            "texto_do_anexo": "", "verba": {"um": verba["um"] and {k: verba["um"][k] for k in ("valor", "confirmado")}, "valores": verba["valores"]}, "texto_do_estudo": _por_extenso(partes), "perguntas_do_estudo": escrita_da_compra.da_ficha(ficha, ESTUDO)["perguntas"] if partes else [],
             "respostas": ficha.get("respostas") or {}}

@@ -79,8 +79,8 @@ def _no_complete_o_pedido(e, navegador, largura, compra):  # noqa: F811
     if not p.pg.input_value("#endereco"):
         p.pg.fill("#endereco", "Rua Dois, 225, Centro")
     if not p.pg.locator("[name=dotacao][value^='1']:checked").count():
-        p.pg.check("[name=dotacao][value=outra]", force=True)
-        p.pg.fill("[name=dotacao_outra]", "1131.10.301.0001.2001.33903000.1500")
+        p.pg.check("[name=dotacao][value=registro]")          # sem a lei do orçamento neste banco, não há verba sugerida
+    p.pg.check("[name=plano][value=sim]")
     return p
 
 

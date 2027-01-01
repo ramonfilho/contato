@@ -32,7 +32,7 @@ ETAPA_DO_DOCUMENTO = {tipo: etapa for etapa, tipos in DOCUMENTOS.items() for tip
 NOMES_DOS_DADOS = {"prazo": "Prazo da entrega", "local": "Local da entrega", "provisorio": "Quem faz o recebimento provisório", "definitivo": "Recebimento definitivo", "troca": "Prazo da troca do item recusado",
          "pagamento": "Prazo do pagamento", "vigencia": "Vigência do contrato", "reajuste": "Índice do reajuste", "garantia": "Garantia do produto", "amostra": "Amostra", "horario": "Horário da entrega",
          "participacao": "Participação de microempresa", "multa_atraso": "Multa por atraso", "multa_fora_da_especificacao": "Multa por entregar fora da especificação",
-         "multa_outra_obrigacao": "Multa por descumprir outra obrigação", "multa_extincao": "Multa na extinção do contrato", "dotacao": "Dotação orçamentária", "plano": "Linha do plano anual"}
+         "multa_outra_obrigacao": "Multa por descumprir outra obrigação", "multa_extincao": "Multa na extinção do contrato", "dotacao": "Dotação orçamentária", "plano": "Plano anual"}
 MEDIDA, NOME_DA_MEDIDA = "medida", "Medida do que é pedido"
 NOMES_DOS_DOCUMENTOS = {
     "pedido": ("Documento do pedido", "o documento do pedido"), "estudo_tecnico": ("Estudo técnico", "o estudo técnico"),
@@ -156,10 +156,16 @@ def liberacoes(compra: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """{orcamento, juridico, autoridade: o andamento} do sim que vale agora. A devolução do jurídico ou da autoridade derruba os dois, e a da CCOAF derruba tudo. A compra que passa de novo pela etapa
     da resposta, porque a forma mudou ou porque o termo voltou, espera outra."""
     valem: dict[str, dict[str, Any]] = {}
+    chegou = max((m["id"] for m in compra["movimentos"] if m["para_etapa"] == "requisicao"), default=0)
     for a in compra["andamentos"]:
         if a["por"] in DE_FORA:
             valem = {**valem, a["por"]: a} if a["acao"] == "aprovou" else {k: v for k, v in valem.items() if k == "orcamento" and a["por"] != "orcamento"}
     return {por: a for por, a in valem.items() if _ainda_vale(compra, a)}
+
+
+def a_ccoaf_ja_respondeu(compra: dict[str, Any]) -> bool:
+    """A compra passou da requisição com o sim da CCOAF, e está no edital ou depois dele."""
+    return ORDEM[situar(compra)["etapa"]] > ORDEM["requisicao"] and "orcamento" in liberacoes(compra)
 
 
 def ressalva_do_juridico(compra: dict[str, Any]) -> dict[str, Any] | None:
@@ -323,6 +329,13 @@ def pode_mexer_no_texto(quem: dict[str, Any], compra: dict[str, Any], tipo: str,
         return quem_escreve(tipo) in faz_a_parte_de(quem, compra)
     return (situacao["etapa"] == ETAPA_DO_DOCUMENTO[tipo] and situacao["momento"] in ("escrever", "escrevendo", "conferir", "corrigir")
             and quem_escreve(tipo) in faz_a_parte_de(quem, compra))
+
+
+def pode_trocar_a_verba(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
+    """A verba muda num campo só, enquanto a compra está com quem escreve: a secretaria até a pesquisa de preços, e depois quem pode corrigir o documento da etapa."""
+    if ORDEM[situar(compra)["etapa"]] <= ORDEM["pesquisa-de-precos"]:
+        return SECRETARIA in faz_a_parte_de(quem, compra)
+    return any(pode_mexer_no_texto(quem, compra, t) for t in ("termo_de_referencia", "requisicao", *DOCUMENTOS["edital"]))
 
 
 def pode_escrever_o_estudo(quem: dict[str, Any], compra: dict[str, Any]) -> bool:

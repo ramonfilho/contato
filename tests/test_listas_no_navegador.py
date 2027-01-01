@@ -21,6 +21,7 @@ def cheia(casa, con, navegador):  # noqa: F811
     central, saude = (con.execute("SELECT id FROM usuario WHERE email = %s", (f"{q}@teste.invalid",)).fetchone()["id"] for q in ("central", "saude"))
     for n in range(30):
         item = {"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "oxigênio medicinal" if n % 3 == 0 else "papel sulfite", "unidade": "unidade"}
+        item["escolha"] = {"por": "pessoa", "para": item["texto"]}
         assert casa.fonte.abrir_pedido(saude if n % 3 == 0 else central, "saude" if n % 3 == 0 else "educacao", [item], f"lista{n}")["aberto"]
     with db.escrever(con):                                                       # a senha é a mesma do usuário que já existe: criar 40 senhas de verdade levaria meio minuto
         for n in range(40):
