@@ -173,16 +173,17 @@ def _classes_do_pedido(itens: list[dict[str, Any]]) -> set[str]:
     return {_nome_igual(i.get(c)) for i in itens for c in ("classe_nome", "grupo_nome")} - {""}
 
 
-def arrumar_plano(linhas: list[dict[str, Any]], servem: set[str], itens: list[dict[str, Any]], secretaria: str, ano: int) -> tuple[dict[str, Any], list[Any], str]:
+def arrumar_plano(linhas: list[dict[str, Any]], servem: set[str], itens: list[dict[str, Any]], secretaria: str, ano: int, do_ano: int | None = None) -> tuple[dict[str, Any], list[Any], str]:
     """(a sugerida, as outras, de onde ela saiu). A sugerida é sempre linha da secretaria que pede e do assunto da coisa pedida: o primeiro do modelo, quando ele diz em `servem` que o assunto compra a mesma coisa, ou a
     classe do item no Catálogo Federal. Sem ela, a sugestão é a compra fora do plano, e a linha da secretaria com outro assunto fica embaixo, para a pessoa olhar, junto da que o plano deixou sem secretaria. A linha de outra secretaria nunca aparece. Em 27/12/2026 o documento de um barco dizia que a
-    compra estava na linha de um drone, e seis documentos citavam a linha de outra secretaria."""
+    compra estava na linha de um drone, e seis documentos citavam a linha de outra secretaria. `do_ano` é o ano do plano em que se procurou, para o aviso sair também quando nenhuma linha serve."""
     a_vista = [l for l in linhas if l["secretaria_slug"] == secretaria or sem_dona(l)]           # cada secretaria só vê e só grava a linha que é dela, ou a que não é de ninguém
+    do_ano = linhas[0]["ano"] if linhas else do_ano
+    aviso = "" if do_ano in (ano, None) else f" O plano de {ano} ainda não está no sistema, e o que vale aqui é o de {do_ano}."
     if not linhas:
-        return {"fora_do_plano": True}, [], "Nenhuma linha do plano anual tem este assunto."
-    classes, do_ano = _classes_do_pedido(itens), linhas[0]["ano"]
+        return {"fora_do_plano": True}, [], "Nenhuma linha do plano anual tem este assunto." + aviso
+    classes = _classes_do_pedido(itens)
     serve = lambda l: l["classe"] in servem or _nome_igual(l["classe"]) in classes
-    aviso = "" if do_ano == ano else f" O plano de {ano} ainda não está no sistema, e o que vale aqui é o de {do_ano}."
     primeira = lambda l: l is linhas[0] and l["classe"] in servem and not RESTO.search(l["classe"].strip()) or _nome_igual(l["classe"]) in classes
     if certa := next((l for l in a_vista if primeira(l) and not sem_dona(l)), None):
         return _linha(certa), [_linha(l) for l in a_vista if l is not certa][:QUANTAS_OPCOES - 1], f"Esta secretaria tem no plano de {do_ano} uma linha com o assunto do pedido." + aviso
@@ -196,7 +197,7 @@ def sugerir_plano(itens: list[dict[str, Any]], linhas: list[dict[str, Any]], sec
     notas = [(igual + (2 if _nome_igual(l["classe"]) in classes else 0) + (0.5 if l["secretaria_slug"] == secretaria else 0), igual, l)
              for l, igual in zip(linhas, semelhancas(texto_do_pedido(itens), [l["classe"] or "" for l in linhas]), strict=True)]
     melhores = [l for nota, igual, l in sorted(notas, key=lambda n: (-n[0], -(n[2]["valor"] or 0))) if igual > 0 or nota >= 2]
-    return arrumar_plano(melhores, set(), itens, secretaria, ano)
+    return arrumar_plano(melhores, set(), itens, secretaria, ano, linhas[0]["ano"] if linhas else None)
 
 
 def quantos(quantidade: Any, unidade: str | None) -> str:
@@ -423,6 +424,15 @@ def _do_ano(con: db.Conexao, tabela: str, ano: int) -> int | None:
     return ano if ano in anos else max(anos, default=None)
 
 
+def _ano_do_plano(con: db.Conexao, ano: int) -> int | None:
+    """O ano do plano que a tela usa: o da compra ou, se ele ainda não chegou, o último que chegou. O plano que traz a secretaria em metade das linhas ou menos ainda não chegou: o portal nacional publicou as 510 linhas de
+    2027 sem nenhuma, e a tela diria que toda compra está fora do plano (01/01/2027). Ele passa a valer sozinho quando a secretaria das linhas entra no banco."""
+    chegaram = [l["ano"] for l in con.execute(
+        "SELECT p.ano FROM item_do_plano_anual p LEFT JOIN secretaria_do_item_do_plano s USING (id_pca, numero_item) WHERE p.retirado_em IS NULL GROUP BY p.ano "
+        "HAVING 2 * count(*) FILTER (WHERE s.secretaria_id IS NOT NULL OR btrim(COALESCE(s.nome_lido, p.unidade_requisitante, '')) <> '') > count(*)").fetchall()]
+    return ano if ano in chegaram else max(chegaram, default=None) or _do_ano(con, "item_do_plano_anual", ano)
+
+
 @contextmanager
 def _como_carga(con: db.Conexao) -> Iterator[None]:
     """A leitura em que o usuário do ar enxerga o cadastro da prefeitura inteiro. A regra de acesso por linha esconde a prefeitura e as secretarias de quem não diz quem é, e o que se diz
@@ -440,7 +450,7 @@ def linhas_do_plano(con: db.Conexao, ano: int) -> list[dict[str, Any]]:
         return [dict(l) for l in con.execute(
             "SELECT p.ano, p.numero_item AS numero, p.classe_codigo, COALESCE(p.classe_nome, p.descricao) AS classe, COALESCE(se.nome, s.nome_lido, p.unidade_requisitante) AS secretaria, "
             "se.slug AS secretaria_slug, p.valor_total AS valor, p.data_desejada AS data FROM item_do_plano_anual p LEFT JOIN secretaria_do_item_do_plano s USING (id_pca, numero_item) "
-            "LEFT JOIN secretaria se ON se.id = s.secretaria_id WHERE p.ano = %s AND p.retirado_em IS NULL ORDER BY p.numero_item", (_do_ano(con, "item_do_plano_anual", ano),)).fetchall()]
+            "LEFT JOIN secretaria se ON se.id = s.secretaria_id WHERE p.ano = %s AND p.retirado_em IS NULL ORDER BY p.numero_item", (_ano_do_plano(con, ano),)).fetchall()]
 
 
 def tipos_dos_assuntos(con: db.Conexao) -> dict[str, str]:
@@ -682,7 +692,7 @@ def o_modelo_disse(con: db.Conexao, usuario_id: int, processo_id: int, *, respos
         if (linhas := linhas_do_modelo(respostas["plano"], plano, p["secretaria"])) is not None:
             classes = _classes_do_pedido(p["itens"])
             exatas = sorted((l for l in plano if l["secretaria_slug"] == p["secretaria"] and _nome_igual(l["classe"]) in classes and l not in linhas), key=lambda l: -(l["valor"] or 0))[:1]
-            novas.append(("plano", *arrumar_plano(linhas + exatas, assuntos_que_servem(respostas["plano"], plano), p["itens"], p["secretaria"], ano)))
+            novas.append(("plano", *arrumar_plano(linhas + exatas, assuntos_que_servem(respostas["plano"], plano), p["itens"], p["secretaria"], ano, plano[0]["ano"] if plano else None)))
     if "motivo" in abertas:
         texto, linha = motivo_do_modelo(respostas.get("motivo", ""), p["itens"]), novas[0][1] if novas else next((g["valor"] for g in p["gravadas"] if g["assunto"] == "plano"), {})
         dia, de_onde = data_da_compra(linha, hoje)
