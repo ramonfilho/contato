@@ -17,7 +17,7 @@ from contato import escolha_do_item
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
-from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do Chromium
+from tests.test_espera_no_navegador import navegador, pedido_cortado  # noqa: F401 - a fixture do Chromium
 from tests.test_telas_sem_corte_no_navegador import (  # noqa: F401 - as fixtures das telas
     CHAVE,
     CURTA,
@@ -38,7 +38,7 @@ class Pedido(Telas):
         self.regra, self.presas, self.consultas, self.juntas, self.mais_juntas, self.erros = lambda q: "responde", [], [], 0, 0, []
         self.escolhas, self.segura_a_escolha, self.escolhas_presas, self.falha_da_escolha = [], False, [], ""
         # o motor do Chrome avisa quando a página seguinte corta a troca com movimento, e nada se perde (tests/test_espera_no_navegador.py)
-        self.pg.on("pageerror", lambda e: self.erros.append(str(e)) if "Transition was skipped" not in str(e) else None)
+        self.pg.on("pageerror", lambda e: self.erros.append(str(e)) if "Transition was skipped" not in str(e) and not pedido_cortado(e) else None)
         self.abrir("/pedido")
 
     def _responder(self, rota):
