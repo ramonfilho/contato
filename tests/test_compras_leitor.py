@@ -125,22 +125,13 @@ def test_sem_tempo_o_plano_fica_pendente_e_diz_que_ficou_pela_metade(con, pedir)
 
 # ---------- a porta de entrada: o disparo simulado é o mesmo evento do relógio ----------
 
-PAGINA_SO_DE_2030 = ('<div class="ptrans_titulo_nivel_transparencia">Plano de Contratações Anual - 2030</div>'
-                     '<a href="https://exemplo.invalido/imgeditor/PCA 2030.pdf"></a>').encode()
-
-
-def prefeitura_sem_pdf_dos_anos_lidos(url):
-    """Para os testes do portal federal: a página da prefeitura só lista 2030, então a rotina do plano não grava secretaria."""
-    return 200, PAGINA_SO_DE_2030
-
-
 def chamar_porta(op, argumentos, pedir, portal=None, prazo=SEM_LIMITE):
     portal = portal or Portal()
-    return compras_leitor.rodar(op, argumentos, CLIENTE, pedir, prazo=prazo, cliente_do_plano=cliente(portal),
-                                buscar_pdf=prefeitura_sem_pdf_dos_anos_lidos, dormir=lambda s: None)
+    return compras_leitor.rodar(op, argumentos, CLIENTE, pedir, prazo=prazo, cliente_do_plano=cliente(portal), dormir=lambda s: None)
 
 
 def test_a_rotina_do_plano_le_o_ano_corrente_e_o_seguinte_e_aceita_hoje_simulado(con, pedir):
+    acesso_do_piloto.semear_cadastro(con, CADASTRO_REAL)
     r = chamar_porta("plano.rotina", {"modo": "mensal", "hoje": "2026-12-01"}, pedir)
     assert r["modo"] == "mensal" and r["anos"] == [2026, 2027] and r["completo"] and r["planos"][0]["itens_lidos"] == 580
     de_novo = chamar_porta("plano.rotina", {"modo": "anual", "hoje": "2026-12-01"}, pedir)
@@ -158,10 +149,10 @@ def test_evento_fora_da_lista_e_recusado_antes_de_ir_ao_portal(con, pedir, op, a
 
 
 def test_a_funcao_levanta_erro_em_evento_ruim_e_devolve_ok_em_evento_bom(con, pedir, monkeypatch):
+    acesso_do_piloto.semear_cadastro(con, CADASTRO_REAL)
     portal = Portal()
     monkeypatch.setattr(compras_leitor, "pedir_ao_piloto", lambda funcao, api=None: pedir)
     monkeypatch.setattr(pncp, "Cliente", lambda: cliente(portal))
-    monkeypatch.setattr(compras_leitor, "buscar_do_portal_da_prefeitura", prefeitura_sem_pdf_dos_anos_lidos)
 
     class Contexto:
         def get_remaining_time_in_millis(self):
@@ -258,242 +249,182 @@ def test_o_pacote_do_piloto_leva_o_cliente_do_portal_e_a_funcao_dos_leitores():
     assert '"pncp.py", "compra.py", "publicacao.py"' in script and '"contato/lambdas/compras_leitor.py"' in script
 
 
-# ---------- a secretaria de cada linha, lida do PDF da prefeitura (item 8 do cartão do sistema 1) ----------
+# ---------- a secretaria de cada linha, como o portal federal a traz (31/12/2026) ----------
 
-from tests.pdf_apoio import pdf_de_teste  # noqa: E402
-from tests.test_secretaria_do_plano import CADASTRO as CADASTRO_DE_TESTE, TEXTO as TEXTO_DO_PDF  # noqa: E402
+from contato import acesso_do_piloto, banco_do_piloto, plano_pdf, secretaria_do_plano  # noqa: E402
 
-PAGINA_DA_PREFEITURA = (RAIZ / "tests" / "fixtures" / "plano_pdf" / "pagina_do_plano.html").read_text(encoding="utf-8")
-NOME_DO_PDF = "PLANO DE CONTRAÇÕES ANUAL - PCA Contagem - 2026_ Atualização 11_2026(1).pdf"
-
-
-@pytest.fixture(autouse=True)
-def sem_rede_e_sem_espera(monkeypatch):
-    """Nenhum teste deste arquivo fala com a internet nem espera relógio: o leitor da prefeitura padrão falha o teste."""
-    def proibido(url, limite_s=60.0):
-        raise AssertionError(f"o teste tentou abrir a internet: {url}")
-    monkeypatch.setattr(compras_leitor, "buscar_do_portal_da_prefeitura", proibido)
-    monkeypatch.setattr(compras_leitor, "ESPERA_ENTRE_PEDIDOS_DO_PDF_S", 0.0)
+CADASTRO_REAL = json.loads((RAIZ / "contato" / "dados" / "cadastro_do_piloto_de_compras.json").read_text(encoding="utf-8"))
+ID_DE_2026, ID_DE_2027 = f"{CNPJ}-0-000001/2026", f"{CNPJ}-0-000001/2027"
 
 
-class Prefeitura:
-    """O site da prefeitura de mentira: a página gravada em 18/12/2026 e um PDF de teste (as 8 linhas do texto sintético)."""
+class PortalComOsDoisAnos(Portal):
+    """O portal de 31/12/2026: o plano de 2026 com 153 das 580 secretarias, e o de 2027, aqui com 3 linhas, sem nenhuma."""
 
-    def __init__(self, tmp_path, pagina: str = PAGINA_DA_PREFEITURA, respostas: dict | None = None) -> None:
-        self.pdf = pdf_de_teste(TEXTO_DO_PDF, tmp_path / "plano.pdf").read_bytes()
-        self.pagina = pagina
-        self.respostas = respostas or {}
-        self.urls: list[str] = []
+    def __init__(self) -> None:
+        super().__init__()
+        de_2026 = next(p for p in self.plano[2]["data"] if p["anoPca"] == 2026)
+        self.de_2027 = {**de_2026, "anoPca": 2027, "idPcaPncp": ID_DE_2027, "itens": [
+            {**de_2026["itens"][0], "numeroItem": n, "unidadeRequisitante": None, "grupoContratacaoCodigo": f"{n}-2027"} for n in (1, 2, 3)]}
+        self.plano[2] = {**self.plano[2], "data": [*self.plano[2]["data"], self.de_2027]}
+        self.conta_certo()
 
-    def __call__(self, url: str) -> tuple[int, bytes]:
-        self.urls.append(url)
-        if url in self.respostas:
-            return self.respostas[url]
-        if url == compras_leitor.PAGINA_DO_PLANO:
-            return 200, self.pagina.encode()
-        if url.endswith(".pdf"):
-            return 200, self.pdf
-        return 404, b""
+    def itens(self, ano: int) -> list[dict]:
+        return [i for pagina in self.plano.values() for p in pagina["data"] if p["anoPca"] == ano for i in p["itens"]]
 
-
-def test_a_pagina_gravada_lista_o_plano_de_2026_e_deixa_o_relatorio_de_2025_de_fora():
-    achados = compras_leitor.pdfs_publicados(PAGINA_DA_PREFEITURA)
-    assert [(a["ano"], a["nome"], a["atualizacao"]) for a in achados] == [(2026, NOME_DO_PDF, (2026, 11))]
-    assert achados[0]["endereco"].endswith("2026_%20Atualiza%C3%A7%C3%A3o%2011_2026(1).pdf")
+    def conta_certo(self) -> None:
+        total = sum(len(p["itens"]) for pagina in self.plano.values() for p in pagina["data"])
+        self.plano = {n: {**pagina, "totalRegistros": total} for n, pagina in self.plano.items()}
 
 
-def test_a_atualizacao_mais_nova_do_ano_e_o_ano_mais_novo_vencem():
-    pagina = PAGINA_DA_PREFEITURA + """
-      <div class="ptrans_titulo_nivel_transparencia sw_lato_black">Plano de Contratações Anual - 2026</div>
-      <a href="https://portal.contagem.mg.gov.br/imgeditor/PLANO DE CONTRAÇÕES ANUAL - PCA Contagem - 2026_ Atualização 12_2026.pdf"></a>
-      <div class="ptrans_titulo_nivel_transparencia sw_lato_black">Plano de Contratações Anual - 2027</div>
-      <a href="https://portal.contagem.mg.gov.br/imgeditor/PCA 2027 rascunho.pdf"></a>"""
-    achados = compras_leitor.pdfs_publicados(pagina)
-    assert [(a["ano"], a["atualizacao"]) for a in achados] == [(2027, (0, 0)), (2026, (2026, 12)), (2026, (2026, 11))]
+def secretarias(con, id_pca: str = ID_DE_2026) -> dict[int, tuple]:
+    return {l["numero_item"]: tuple(l) for l in con.execute("SELECT * FROM secretaria_do_item_do_plano WHERE id_pca = %s", (id_pca,)).fetchall()}
+
+
+def rotina(pedir, portal, hoje: str = "2026-12-31") -> dict:
+    return compras_leitor.rodar("plano.rotina", {"modo": "mensal", "hoje": hoje}, {**CLIENTE, "cnpj_do_pdf": CNPJ, "prefeitura": "contagem"}, pedir,
+                                prazo=SEM_LIMITE, cliente_do_plano=cliente(portal), dormir=lambda s: None)
 
 
 @pytest.fixture
-def plano_de_teste(con):
-    """O plano de teste de 8 itens gravado como o leitor do portal o grava, e o cadastro de teste (5 secretarias)."""
-    from contato import acesso_do_piloto
-    from tests.test_secretaria_do_plano import gravar_plano_de_teste, ID_PCA
-    acesso_do_piloto.semear_cadastro(con, CADASTRO_DE_TESTE)
-    from tests.test_secretaria_do_plano import itens_de_teste
-    gravar_plano_de_teste(con, itens_de_teste())
-    return {"id_pca": ID_PCA, "ano": 2026}
+def com_o_pdf_salvo(con, pedir):
+    """O banco do ar em 31/12/2026: as 580 linhas de 2026 com secretaria, 153 do portal e 427 do PDF lido em 18/12/2026."""
+    acesso_do_piloto.semear_cadastro(con, CADASTRO_REAL)
+    compras_leitor.ler_plano(pedir, cliente(Portal()), CLIENTE, HOJE, SEM_LIMITE, anos=[2026])
+    nomes = [s["nome"] for s in CADASTRO_REAL["secretarias"]]
+    linhas = [plano_pdf.LinhaDoPdf(0, f"{l['numero_item']}/2026", l["unidade_requisitante"] or nomes[l["numero_item"] % len(nomes)], l["descricao"], l["quantidade"],
+                                   l["valor_unitario"], l["valor_total"], l["numero_item"])
+              for l in con.execute("SELECT * FROM item_do_plano_anual WHERE id_pca = %s", (ID_DE_2026,)).fetchall()]
+    pedir("secretaria_do_plano.gravar", {"prefeitura": "contagem", "id_pca": ID_DE_2026, "linhas": secretaria_do_plano.linhas_como_dicionarios(linhas)})
+    salvas = secretarias(con)
+    assert len(salvas) == 580 and sum(1 for l in salvas.values() if "pdf" in l) == 427
+    return salvas
 
 
-CLIENTE_DE_TESTE = {**CLIENTE, "prefeitura": "teste"}
+def test_o_leitor_nao_tem_mais_como_pedir_nada_ao_portal_da_prefeitura():
+    """O robots.txt de portal.contagem.mg.gov.br proíbe /arquivos/ e /imgeditor/, as duas pastas em que os PDFs do plano estão (lido em 31/12/2026)."""
+    fonte = (RAIZ / "contato" / "compras_leitor.py").read_text(encoding="utf-8")
+    assert "portal.contagem.mg.gov.br" not in fonte and "urllib" not in fonte and not hasattr(compras_leitor, "buscar_do_portal_da_prefeitura")
 
 
-def secretarias(con):
-    return [tuple(l) for l in con.execute("SELECT * FROM secretaria_do_item_do_plano ORDER BY numero_item").fetchall()]
+def test_a_rotina_le_os_dois_anos_no_portal_nacional_e_nao_apaga_a_secretaria_que_ja_estava_salva(con, pedir, com_o_pdf_salvo):
+    portal = PortalComOsDoisAnos()
+    r = rotina(pedir, portal)
+    assert r["completo"] and r["falharam"] == [] and {u.split("/api/")[0] for u in portal.urls} == {"https://www.pncp.gov.br"}
+    de_2026, de_2027 = r["secretarias"]["planos"]
+    assert (de_2026["ano"], de_2026["itens"], de_2026["do_portal"], de_2026["no_cadastro"], de_2026["novas"], de_2026["alteradas"]) == (2026, 580, 153, 580, 0, 0)
+    assert secretarias(con) == com_o_pdf_salvo                                    # nem a hora muda
+    assert (de_2027["ano"], de_2027["itens"], de_2027["do_portal"], de_2027["sem_secretaria"], de_2027["novas"]) == (2027, 3, 0, 3, 3)
+    assert {l[2:7] for l in secretarias(con, ID_DE_2027).values()} == {(None, None, "nenhuma", "nao_casou", secretaria_do_plano.O_PORTAL_NAO_DIZ)}
+    linha = con.execute("SELECT ano, numero_item, descricao, valor_total, grupo_contratacao_codigo FROM item_do_plano_anual WHERE id_pca = %s AND numero_item = 2", (ID_DE_2027,)).fetchone()
+    assert tuple(linha) == (2027, 2, portal.de_2027["itens"][1]["descricaoItem"], portal.de_2027["itens"][1]["valorTotal"], "2-2027")
+    antes = secretarias(con), secretarias(con, ID_DE_2027)
+    de_novo = rotina(pedir, PortalComOsDoisAnos())
+    assert de_novo["resumo"] == "sem mudança" and (secretarias(con), secretarias(con, ID_DE_2027)) == antes
 
 
-def test_o_pdf_da_prefeitura_e_lido_gravado_e_a_segunda_rodada_nao_muda_linha(con, pedir, plano_de_teste, tmp_path):
-    prefeitura = Prefeitura(tmp_path)
-    r = compras_leitor.ler_secretarias(pedir, CLIENTE_DE_TESTE, [plano_de_teste], SEM_LIMITE, buscar=prefeitura, dormir=lambda s: None)
-    assert r["completo"] and r["pedidos"] == 2 and prefeitura.urls[0] == compras_leitor.PAGINA_DO_PLANO
-    pdf = r["pdfs"][0]
-    assert (pdf["arquivo"], pdf["linhas_do_pdf"], pdf["itens"], pdf["com_secretaria"], pdf["novas"]) == (NOME_DO_PDF, 8, 8, 8, 8)
-    antes = secretarias(con)
-    assert len(antes) == 8
-    de_novo = compras_leitor.ler_secretarias(pedir, CLIENTE_DE_TESTE, [plano_de_teste], SEM_LIMITE, buscar=prefeitura, dormir=lambda s: None)
-    assert (de_novo["pdfs"][0]["novas"], de_novo["pdfs"][0]["alteradas"], de_novo["pdfs"][0]["iguais"]) == (0, 0, 8)
-    assert secretarias(con) == antes
+def test_a_secretaria_que_o_portal_passa_a_trazer_entra_e_o_nome_fora_do_cadastro_nao_apaga_a_salva(con, pedir, com_o_pdf_salvo):
+    portal = PortalComOsDoisAnos()
+    sem = [i for i in portal.itens(2026) if not i["unidadeRequisitante"]][:2]
+    nome = CADASTRO_REAL["secretarias"][0]["nome"]
+    sem[0]["unidadeRequisitante"], sem[1]["unidadeRequisitante"] = nome, "Secretaria que o cadastro não tem"
+    portal.de_2027["itens"][0]["unidadeRequisitante"], portal.de_2027["itens"][1]["unidadeRequisitante"] = nome, "Secretaria que o cadastro não tem"
+    rotina(pedir, portal)
+    depois, de_2027 = secretarias(con), secretarias(con, ID_DE_2027)
+    assert depois[sem[0]["numeroItem"]][3:6] == (nome, "portal", "portal")
+    assert depois[sem[1]["numeroItem"]] == com_o_pdf_salvo[sem[1]["numeroItem"]]
+    assert de_2027[1][2] and de_2027[1][4] == "portal" and de_2027[2][2:4] == (None, "Secretaria que o cadastro não tem")
+    rotina(pedir, PortalComOsDoisAnos())                                            # o portal volta a mandar vazio
+    assert secretarias(con) == depois and secretarias(con, ID_DE_2027) == de_2027
 
 
-def test_entre_um_pedido_e_outro_a_leitura_espera_e_o_robo_se_identifica(con, pedir, plano_de_teste, tmp_path):
-    esperas = []
-    compras_leitor.ler_secretarias(pedir, CLIENTE_DE_TESTE, [plano_de_teste], SEM_LIMITE, buscar=Prefeitura(tmp_path), dormir=esperas.append)
-    assert esperas == [compras_leitor.ESPERA_ENTRE_PEDIDOS_DO_PDF_S]
-    assert compras_leitor.USER_AGENT_DO_PDF == pncp.USER_AGENT == "carga-mapa/1.0"
+def falta_um_item(portal):
+    portal.plano[2] = {**portal.plano[2], "data": [{**p, "itens": p["itens"][:-1]} for p in portal.plano[2]["data"]]}
 
 
-@pytest.mark.parametrize("pagina_resposta, erro", [
-    ((403, b""), "HTTP 403"), ((429, b""), "HTTP 429"), ((503, b""), "HTTP 503"), ((404, b""), "HTTP 404"),
-    ((200, b"<html><body>Verifique que voce e humano <div class='g-recaptcha'></div></body></html>"), "captcha"),
-    ((200, b"<html>pagina sem nenhum bloco de plano</html>"), "mudou")])
-def test_a_leitura_para_na_primeira_recusa_na_pagina_sem_tentar_de_novo(con, pedir, plano_de_teste, tmp_path, pagina_resposta, erro):
-    prefeitura = Prefeitura(tmp_path, respostas={compras_leitor.PAGINA_DO_PLANO: pagina_resposta})
-    with pytest.raises(compras_leitor.FonteRecusou, match=erro):
-        compras_leitor.ler_secretarias(pedir, CLIENTE_DE_TESTE, [plano_de_teste], SEM_LIMITE, buscar=prefeitura, dormir=lambda s: None)
-    assert prefeitura.urls == [compras_leitor.PAGINA_DO_PLANO] and secretarias(con) == []
+@pytest.mark.parametrize("quebra", [
+    lambda portal: setattr(portal, "plano", {1: portal.plano[1], 2: {}}), falta_um_item,
+    lambda portal: setattr(portal, "plano", {n: {**p, "data": [], "totalRegistros": 0} for n, p in portal.plano.items()})])
+def test_a_pagina_pela_metade_ou_vazia_nao_apaga_nada_do_plano_salvo(con, pedir, com_o_pdf_salvo, quebra):
+    itens = con.execute("SELECT * FROM item_do_plano_anual ORDER BY id_pca, numero_item").fetchall()
+    portal = PortalComOsDoisAnos()
+    quebra(portal)
+    rotina(pedir, portal)
+    assert [tuple(l) for l in con.execute("SELECT * FROM item_do_plano_anual ORDER BY id_pca, numero_item").fetchall()] == [tuple(l) for l in itens]
+    assert secretarias(con) == com_o_pdf_salvo
 
 
-@pytest.mark.parametrize("resposta, erro", [((403, b""), "HTTP 403"), ((200, b"<html>captcha</html>"), "nao um PDF")])
-def test_a_leitura_para_quando_o_endereco_do_pdf_recusa_ou_devolve_pagina_em_vez_de_pdf(con, pedir, plano_de_teste, tmp_path, resposta, erro):
-    endereco = compras_leitor.pdfs_publicados(PAGINA_DA_PREFEITURA)[0]["endereco"]
-    prefeitura = Prefeitura(tmp_path, respostas={endereco: resposta})
-    with pytest.raises(compras_leitor.FonteRecusou, match=erro):
-        compras_leitor.ler_secretarias(pedir, CLIENTE_DE_TESTE, [plano_de_teste], SEM_LIMITE, buscar=prefeitura, dormir=lambda s: None)
-    assert len(prefeitura.urls) == 2 and secretarias(con) == []
+@pytest.mark.parametrize("resposta", [(403, b""), (429, b""), (500, b""), (200, b"<html>captcha</html>")])
+def test_a_recusa_do_portal_nao_apaga_nada_do_plano_salvo(con, pedir, com_o_pdf_salvo, resposta):
+    r = rotina(pedir, PortalQueFalha(resposta, CNPJ))
+    assert r["completo"] is False and len(r["falharam"]) == 1
+    assert con.execute("SELECT count(*) FROM item_do_plano_anual WHERE retirado_em IS NULL AND ano = 2026").fetchone()[0] == 580
+    assert secretarias(con) == com_o_pdf_salvo
 
 
-PDF_DE_2027 = """<div class="ptrans_titulo_nivel_transparencia sw_lato_black">Plano de Contratações Anual - 2027</div>
-      <a href="https://portal.contagem.mg.gov.br/imgeditor/PCA 2027.pdf"></a>"""
+def test_o_plano_revisado_guarda_a_linha_que_saiu_e_diz_de_quais_linhas_a_secretaria_e_antiga(con, pedir, com_o_pdf_salvo):
+    portal = PortalComOsDoisAnos()
+    mudou, so_o_valor, saiu = [i for i in portal.itens(2026) if not i["unidadeRequisitante"]][-3:]
+    mudou["classificacaoSuperiorCodigo"], so_o_valor["valorTotal"] = "outra", 1.0
+    for pagina in portal.plano.values():
+        for p in pagina["data"]:
+            p["itens"] = [i for i in p["itens"] if i is not saiu]
+    portal.conta_certo()
+    r = rotina(pedir, portal)
+    assert [(p["alterados"], p["retirados"]) for p in r["planos"] if p["ano"] == 2026] == [(2, 1)]
+    assert con.execute("SELECT count(*) FROM item_do_plano_anual WHERE id_pca = %s", (ID_DE_2026,)).fetchone()[0] == 580      # a que saiu fica, com a data
+    assert secretarias(con) == com_o_pdf_salvo and r["secretarias"]["planos"][0]["mudaram_de_classe"] == [mudou["numeroItem"]]
 
 
-@pytest.fixture
-def rotina_dos_pdfs(monkeypatch, tmp_path):
-    """Um dia da rotina com dois planos já lidos (2026 e 2027). Devolve o resultado, os planos cuja secretaria foi gravada e os PDFs pedidos."""
-    monkeypatch.setattr(compras_leitor, "ler_plano", lambda *a, **k: {
-        "completo": True, "pendentes": [], "falharam": [], "planos": [{"id_pca": f"{CNPJ}-0-1/{ano}", "ano": ano, "cnpj": CNPJ} for ano in (2026, 2027)]})
-    marcas = BancoDasMarcas()
+def test_so_o_plano_do_municipio_ganha_secretaria_e_o_que_o_banco_recusa_nao_esconde_o_do_outro_ano():
+    pedidos = []
 
-    def dia(resposta_de_2026=None, dias: float = 1):
-        marcas.passam_os_dias(dias)
-        de_2026 = compras_leitor.pdfs_publicados(PAGINA_DA_PREFEITURA)[0]["endereco"]
-        prefeitura = Prefeitura(tmp_path, pagina=PAGINA_DA_PREFEITURA + PDF_DE_2027, respostas={de_2026: resposta_de_2026} if resposta_de_2026 else {})
-        gravados = []
-
-        def pedir(op, argumentos):
-            if op.startswith("recusas_do_portal."):
-                return marcas(op, argumentos)
-            gravados.append(argumentos["id_pca"][-4:])
-            return {}
-
-        r = compras_leitor.rodar("plano.rotina", {"modo": "mensal", "hoje": "2026-12-01"}, CLIENTE, pedir, prazo=SEM_LIMITE, buscar_pdf=prefeitura, dormir=lambda s: None)
-        return r, gravados, [2026 if u == de_2026 else 2027 for u in prefeitura.urls[1:]]
-    return dia
+    def banco(op, argumentos):
+        pedidos.append((op, argumentos))
+        if argumentos["id_pca"] == ID_DE_2026:
+            raise compras_leitor.LeitorFalhou("a funcao do banco do piloto recusou secretaria_do_plano.do_portal")
+        return {}
+    planos = [{"id_pca": ID_DE_2026, "ano": 2026, "cnpj": CNPJ}, {"id_pca": None, "ano": 2027, "cnpj": CNPJ}, {"id_pca": ID_DE_2027, "ano": 2027, "cnpj": CNPJ},
+              {"id_pca": f"{OUTRO_CNPJ}-0-1/2026", "ano": 2026, "cnpj": OUTRO_CNPJ}]
+    r = compras_leitor.anotar_secretarias(banco, {**CLIENTE, "cnpj_do_pdf": CNPJ, "prefeitura": "contagem"}, planos)
+    assert pedidos == [("secretaria_do_plano.do_portal", {"prefeitura": "contagem", "id_pca": i}) for i in (ID_DE_2026, ID_DE_2027)]
+    assert r["completo"] is False and r["pendentes"] == [ID_DE_2026] and r["falharam"][0].startswith("a secretaria do plano 2026: ")
 
 
-def test_o_pdf_de_um_ano_recusado_nos_tres_dias_da_rotina_nao_deixa_o_do_outro_sem_leitura(rotina_dos_pdfs):
-    """25/12/2026: a leitura começava sempre pelo ano mais velho, e o PDF recusado dele deixava o do ano novo sem leitura no mês inteiro."""
-    r, gravados, pedidos = rotina_dos_pdfs((403, b""))
-    assert (gravados, pedidos, r["completo"]) == ([], [2026], False) and "HTTP 403" in r["falharam"][0]
-    r, gravados, pedidos = rotina_dos_pdfs((403, b""))
-    assert (gravados, pedidos) == (["2027"], [2027, 2026]) and r["pendentes"] == [f"{CNPJ}-0-1/2026"] and "HTTP 403" in r["falharam"][0]
-    r, gravados, pedidos = rotina_dos_pdfs((403, b""))
-    assert (gravados, pedidos, r["falharam"]) == (["2027"], [2027], []) and r["pendentes"] == [f"{CNPJ}-0-1/2026"]      # descansa, sem alarme
-    r, gravados, pedidos = rotina_dos_pdfs(dias=30)
-    assert (gravados, pedidos, r["completo"]) == (["2027", "2026"], [2027, 2026], True)
+def test_a_operacao_do_plano_com_secretarias_e_recusada_com_campo_a_mais_ou_plano_que_nao_existe(con, pedir):
+    acesso_do_piloto.semear_cadastro(con, CADASTRO_REAL)
+    for argumentos in ({"modo": "mensal"}, {"cnpj": "00000000000000"}):
+        with pytest.raises(ValueError):
+            chamar_porta("plano.secretarias", argumentos, pedir)
+    for argumentos in ({"prefeitura": "contagem"}, {"prefeitura": "contagem", "id_pca": ID_DE_2026, "linhas": []}, {"prefeitura": "contagem", "id_pca": ID_DE_2026},
+                       {"prefeitura": "outra", "id_pca": ID_DE_2026}):
+        with pytest.raises(compras_banco.EventoInvalido):
+            compras_banco.executar(con, "secretaria_do_plano.do_portal", argumentos)
 
 
-def test_o_pdf_que_nao_se_le_nao_deixa_o_do_outro_ano_sem_leitura(rotina_dos_pdfs):
-    r, gravados, pedidos = rotina_dos_pdfs((200, b"%PDF-1.4 quebrado"))
-    assert (gravados, pedidos) == (["2027"], [2026, 2027]) and r["falharam"][0].startswith("o PDF do plano 2026: ") and r["completo"] is False
-
-
-def test_a_pagina_no_lugar_do_pdf_para_sempre_mas_o_outro_ano_e_lido_antes(rotina_dos_pdfs):
-    """O HTML no lugar do PDF pode ser a página de verificação, que fala do robô."""
-    assert rotina_dos_pdfs((200, b"<html>captcha</html>"))[1:] == ([], [2026])
-    for _ in range(2):
-        r, gravados, pedidos = rotina_dos_pdfs((200, b"<html>captcha</html>"))
-        assert gravados == ["2027"] and pedidos in ([2027, 2026], [2027])
-
-
-def test_plano_de_um_ano_sem_pdf_na_pagina_e_dito_sem_erro_e_sem_tempo_fica_pendente(con, pedir, plano_de_teste, tmp_path):
-    r = compras_leitor.ler_secretarias(pedir, CLIENTE_DE_TESTE, [{**plano_de_teste, "ano": 2030}], SEM_LIMITE,
-                                       buscar=Prefeitura(tmp_path), dormir=lambda s: None)
-    assert r["completo"] and r["pdfs"][0]["situacao"] == "a pagina nao tem PDF deste ano" and secretarias(con) == []
-    prefeitura = Prefeitura(tmp_path)
-    sem_tempo = compras_leitor.ler_secretarias(pedir, CLIENTE_DE_TESTE, [plano_de_teste], PrazoDe(0), buscar=prefeitura, dormir=lambda s: None)
-    assert sem_tempo["completo"] is False and sem_tempo["pendentes"] == [plano_de_teste["id_pca"]] and prefeitura.urls == []
-
-
-def test_a_operacao_do_plano_com_secretarias_aceita_hoje_e_e_recusada_com_campo_a_mais(con, pedir, tmp_path):
-    prefeitura = Prefeitura(tmp_path)
-    with pytest.raises(ValueError):
-        chamar_porta("plano.secretarias", {"modo": "mensal"}, pedir)
-    with pytest.raises(ValueError):
-        chamar_porta("plano.secretarias", {"cnpj": "00000000000000"}, pedir)
-    assert prefeitura.urls == []
-
-
-def test_a_rotina_mensal_le_o_portal_e_depois_a_secretaria_no_pdf_e_a_segunda_vez_nao_muda_nada(con, pedir, tmp_path):
-    """Ponta a ponta com o plano gravado do portal (915 itens de 2 planos). O PDF de teste tem 8 linhas e o plano de 2026 tem 580:
-    a leitura diz isso e grava as linhas sem casar com o motivo, em vez de inventar secretaria."""
-    from contato import acesso_do_piloto
-    acesso_do_piloto.semear_cadastro(con, CADASTRO_DE_TESTE)
-    prefeitura = Prefeitura(tmp_path)
-    portal = Portal()
-    evento = {"modo": "mensal", "hoje": "2026-12-01"}
-    kw = dict(prazo=SEM_LIMITE, cliente_do_plano=cliente(portal), buscar_pdf=prefeitura, dormir=lambda s: None)
-    cliente_da_prefeitura = {**CLIENTE, "prefeitura": "teste"}
-    r = compras_leitor.rodar("plano.rotina", evento, cliente_da_prefeitura, pedir, **kw)
-    assert r["modo"] == "mensal" and r["anos"] == [2026, 2027] and "secretarias" in r
-    gravado_2026 = [p for p in r["secretarias"]["pdfs"] if p["ano"] == 2026]
-    assert len(gravado_2026) == 1 and gravado_2026[0]["itens"] == 580 and gravado_2026[0]["linhas_do_pdf"] == 8
-    antes = secretarias(con)
-    de_novo = compras_leitor.rodar("plano.rotina", evento, cliente_da_prefeitura, pedir, **kw)
-    assert [(p["novas"], p["alteradas"]) for p in de_novo["secretarias"]["pdfs"]] == [(0, 0)] and secretarias(con) == antes
-
-
-def test_o_disparo_simulado_da_secretaria_e_o_mesmo_evento_do_relogio(con, pedir, tmp_path, monkeypatch):
-    from contato import acesso_do_piloto
-    acesso_do_piloto.semear_cadastro(con, CADASTRO_DE_TESTE)
-    portal = Portal()
+def test_o_disparo_a_mao_da_secretaria_le_so_o_municipio(con, pedir, monkeypatch):
+    acesso_do_piloto.semear_cadastro(con, CADASTRO_REAL)
+    portal = PortalComOsDoisAnos()
     monkeypatch.setattr(compras_leitor, "pedir_ao_piloto", lambda funcao, api=None: pedir)
     monkeypatch.setattr(pncp, "Cliente", lambda: cliente(portal))
-    monkeypatch.setattr(compras_leitor, "buscar_do_portal_da_prefeitura", Prefeitura(tmp_path))
-    monkeypatch.setattr(compras_leitor, "PREFEITURA_PADRAO", "teste")
-    resposta = lambda_leitor.handler({"op": "plano.secretarias", "hoje": "2026-12-18"})
-    assert resposta["ok"] is True and resposta["op"] == "plano.secretarias"
-    assert resposta["resultado"]["secretarias"]["pdfs"][0]["arquivo"] == NOME_DO_PDF
+    resposta = lambda_leitor.handler({"op": "plano.secretarias", "hoje": "2026-12-31"})
+    assert resposta["ok"] is True and [p["itens"] for p in resposta["resultado"]["secretarias"]["planos"]] == [580, 3]
+    assert all(f"cnpj={CNPJ}" in u for u in portal.urls)
 
 
 PDF_REAL = Path.home() / "Desktop/empregabilidade/estrategia/escritorio_2026-10/portfolio/prefeituras_2026-12-03/pca_contagem/pca_2026_atualizacao_11_2026.pdf"
 
 
 @pytest.mark.skipif(not PDF_REAL.exists(), reason="o PDF do plano anual so existe na maquina do Ramon")
-def test_com_o_pdf_real_o_cadastro_do_piloto_e_o_plano_gravado_as_580_linhas_ficam_ligadas_a_uma_secretaria(con, pedir, tmp_path):
-    from contato import acesso_do_piloto
-    cadastro = json.loads((RAIZ / "contato" / "dados" / "cadastro_do_piloto_de_compras.json").read_text(encoding="utf-8"))
-    acesso_do_piloto.semear_cadastro(con, cadastro)
-    portal = Portal()
-    compras_leitor.ler_plano(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, anos=[2026])
-    id_pca = [l[0] for l in con.execute("SELECT id_pca FROM plano_anual_de_contratacoes WHERE ano = 2026").fetchall()][0]
-    prefeitura = Prefeitura(tmp_path)
-    prefeitura.pdf = PDF_REAL.read_bytes()
-    cliente_real = {**CLIENTE, "prefeitura": "contagem"}
-    r = compras_leitor.ler_secretarias(pedir, cliente_real, [{"id_pca": id_pca, "ano": 2026}], SEM_LIMITE, buscar=prefeitura, dormir=lambda s: None)
-    g = r["pdfs"][0]
+def test_com_o_arquivo_entregue_o_cadastro_do_piloto_liga_as_580_linhas_a_uma_secretaria_e_a_rotina_as_mantem(con, pedir):
+    acesso_do_piloto.semear_cadastro(con, CADASTRO_REAL)
+    compras_leitor.ler_plano(pedir, cliente(Portal()), CLIENTE, HOJE, SEM_LIMITE, anos=[2026])
+    linhas = secretaria_do_plano.linhas_como_dicionarios(plano_pdf.ler_linhas(plano_pdf.texto_do_pdf(PDF_REAL)))
+    g = pedir("secretaria_do_plano.gravar", {"prefeitura": "contagem", "id_pca": ID_DE_2026, "linhas": linhas})
     assert (g["linhas_do_pdf"], g["itens"], g["com_secretaria"], g["no_cadastro"]) == (580, 580, 580, 580) and g["fora_do_cadastro"] == {}
     assert g["sem_casar"] == [] and g["conflitos_com_o_portal"] == []
     antes = secretarias(con)
-    de_novo = compras_leitor.ler_secretarias(pedir, cliente_real, [{"id_pca": id_pca, "ano": 2026}], SEM_LIMITE, buscar=prefeitura, dormir=lambda s: None)
-    assert de_novo["pdfs"][0]["novas"] == 0 and de_novo["pdfs"][0]["alteradas"] == 0 and secretarias(con) == antes
+    rotina(pedir, PortalComOsDoisAnos())
+    assert secretarias(con) == antes
 
 
 # ---------- a lista maior de órgãos nas rotinas do plano (19/12/2026) ----------
@@ -646,13 +577,17 @@ def test_o_plano_que_o_banco_nao_aceita_nao_esconde_os_outros_e_dois_seguidos_pa
 
 
 def test_a_funcao_levanta_o_erro_do_plano_depois_de_ler_os_outros_orgaos(con, pedir, monkeypatch):
-    """A recusa do site da prefeitura vem junto, e não apaga a lista dos órgãos que falharam no portal federal."""
+    """A falha ao anotar a secretaria vem junto, e não apaga a lista dos órgãos que falharam no portal federal."""
     portal = PortalQueFalha((404, b""), OUTRO_CNPJ)
-    monkeypatch.setattr(compras_leitor, "pedir_ao_piloto", lambda funcao, api=None: pedir)
+
+    def banco(op, argumentos):
+        if op == compras_leitor.OP_SECRETARIAS:
+            raise compras_leitor.LeitorFalhou(f"a funcao do banco do piloto recusou {op}")
+        return pedir(op, argumentos)
+    monkeypatch.setattr(compras_leitor, "pedir_ao_piloto", lambda funcao, api=None: banco)
     monkeypatch.setattr(compras_leitor, "com_orgaos_do_banco", lambda cliente_cfg, pedir: {**cliente_cfg, "cnpjs": [OUTRO_CNPJ, CNPJ]})
     monkeypatch.setattr(pncp, "Cliente", lambda: cliente(portal))
-    monkeypatch.setattr(compras_leitor, "buscar_do_portal_da_prefeitura", lambda url: (403, b""))
-    with pytest.raises(RuntimeError, match=rf"falhou em 3: {OUTRO_CNPJ}/2026: .*HTTP 404 \| {OUTRO_CNPJ}/2027: .* \| o PDF do plano na prefeitura: .*HTTP 403") as erro:
+    with pytest.raises(RuntimeError, match=rf"falhou em 3: {OUTRO_CNPJ}/2026: .*HTTP 404 \| {OUTRO_CNPJ}/2027: .* \| a secretaria do plano 2026: ") as erro:
         lambda_leitor.handler({"op": "plano.rotina", "modo": "mensal", "hoje": "2026-12-01"})
     assert contar(con, "item_do_plano_anual") == 580 and lambda_leitor._linhas(erro.value.resultado_da_rodada)[0] == 580
 
@@ -666,14 +601,6 @@ def test_a_funcao_do_banco_diz_quando_cada_orgao_foi_conferido(con, pedir):
         compras_banco.executar(con, "plano_anual.conferidos", {"ano": 2026, "sql": "x"})
 
 
-def test_o_pdf_da_prefeitura_e_pedido_uma_vez_e_so_para_o_plano_do_orgao_do_pdf(con, pedir, plano_de_teste, tmp_path):
-    prefeitura = Prefeitura(tmp_path)
-    cliente_pdf = {**CLIENTE_DE_TESTE, "cnpj_do_pdf": CNPJ}
-    planos = [{**plano_de_teste, "cnpj": CNPJ}] + [{"id_pca": f"{OUTRO_CNPJ}-1-{n}", "ano": 2026, "cnpj": OUTRO_CNPJ} for n in range(24)]
-    r = compras_leitor.ler_secretarias(pedir, cliente_pdf, planos, SEM_LIMITE, buscar=prefeitura, dormir=lambda s: None)
-    assert r["completo"] and len(r["pdfs"]) == 1 and r["pedidos"] == 2 and len(prefeitura.urls) == 2
-
-
 def test_o_cadastro_traz_o_cnpj_do_pdf_e_ele_tem_de_estar_na_lista_do_banco(pedir):
     assert compras_leitor.cliente_da_config(config.carregar("compras"))["cnpj_do_pdf"] == CNPJ
     cfg = config.carregar("compras")
@@ -682,12 +609,11 @@ def test_o_cadastro_traz_o_cnpj_do_pdf_e_ele_tem_de_estar_na_lista_do_banco(pedi
         compras_leitor.com_orgaos_do_banco(compras_leitor.cliente_da_config(cfg), pedir)
 
 
-def test_a_rodada_dos_dias_2_e_3_so_le_o_que_ficou_pendente_no_mes(con, pedir, tmp_path):
-    from contato import acesso_do_piloto
-    acesso_do_piloto.semear_cadastro(con, CADASTRO_DE_TESTE)
+def test_a_rodada_dos_dias_2_e_3_so_le_o_que_ficou_pendente_no_mes(con, pedir):
+    acesso_do_piloto.semear_cadastro(con, CADASTRO_REAL)
     portal = Portal()
-    dois = {**CLIENTE, "cnpjs": [CNPJ, OUTRO_CNPJ], "cnpj_do_pdf": OUTRO_CNPJ, "prefeitura": "teste"}
-    kw = dict(prazo=SEM_LIMITE, cliente_do_plano=cliente(portal), buscar_pdf=Prefeitura(tmp_path), dormir=lambda s: None)
+    dois = {**CLIENTE, "cnpjs": [CNPJ, OUTRO_CNPJ], "cnpj_do_pdf": OUTRO_CNPJ, "prefeitura": "contagem"}
+    kw = dict(prazo=SEM_LIMITE, cliente_do_plano=cliente(portal), dormir=lambda s: None)
     compras_leitor.rodar("plano.rotina", {"modo": "mensal", "hoje": "2026-12-01"}, dois, pedir, **kw)  # o dia 1 leu o Município
     con.execute("UPDATE plano_anual_de_contratacoes SET conferido_em = '2026-12-01T04:00:00-03:00'")
     do_dia_1 = sum(f"cnpj={CNPJ}" in u for u in portal.urls)
@@ -695,68 +621,7 @@ def test_a_rodada_dos_dias_2_e_3_so_le_o_que_ficou_pendente_no_mes(con, pedir, t
     r = compras_leitor.rodar("plano.rotina", {"modo": "mensal", "hoje": "2026-12-02"}, dois, pedir, **kw)
     assert r["ja_conferidos_no_mes"] == 1
     assert 0 < sum(f"cnpj={CNPJ}" in u for u in portal.urls) < do_dia_1  # só o plano de 2027, que ainda não existe, é procurado de novo
-    assert any(f"cnpj={OUTRO_CNPJ}" in u for u in portal.urls)  # o órgão do PDF e o sem plano seguem sendo lidos
+    assert any(f"cnpj={OUTRO_CNPJ}" in u for u in portal.urls)  # o do cnpj_do_pdf e o sem plano seguem sendo lidos
     portal.urls.clear()
     mes_novo = compras_leitor.rodar("plano.rotina", {"modo": "mensal", "hoje": "2027-01-01"}, dois, pedir, **kw)
     assert mes_novo["ja_conferidos_no_mes"] == 0 and any(f"cnpj={CNPJ}" in u for u in portal.urls)
-
-
-# ---------- o endereço do PDF com acento, espaço e % (conserto de 18/12/2026) e o domínio ----------
-
-BASE = "https://portal.contagem.mg.gov.br/imgeditor/"
-BUSCAR_DE_VERDADE = compras_leitor.buscar_do_portal_da_prefeitura  # antes de o autouse trocar pelo que proibe a internet
-
-
-@pytest.mark.parametrize("entrada, esperado", [
-    (BASE + "PLANO DE CONTRAÇÕES ANUAL - PCA 2026_ Atualização 11_2026(1).pdf",
-     BASE + "PLANO%20DE%20CONTRA%C3%87%C3%95ES%20ANUAL%20-%20PCA%202026_%20Atualiza%C3%A7%C3%A3o%2011_2026(1).pdf"),
-    (BASE + "PCA%202026%20Atualiza%C3%A7%C3%A3o.pdf", BASE + "PCA%202026%20Atualiza%C3%A7%C3%A3o.pdf"),  # nao codifica duas vezes
-    (BASE + "PCA 2026%20nova ção.pdf", BASE + "PCA%202026%20nova%20%C3%A7%C3%A3o.pdf"),  # misturado
-    (BASE + "plano.pdf?v=1&x=2", BASE + "plano.pdf?v=1&x=2")])
-def test_o_endereco_do_pdf_sai_so_com_ascii_e_sem_codificar_duas_vezes(entrada, esperado):
-    assert compras_leitor.endereco_seguro(entrada) == esperado
-    assert compras_leitor.endereco_seguro(esperado) == esperado  # idempotente
-    compras_leitor.endereco_seguro(entrada).encode("ascii")
-
-
-def test_o_urllib_de_verdade_baixa_pelo_endereco_com_acento_espaco_e_porcento(monkeypatch):
-    """Servidor local do proprio teste (127.0.0.1, sem internet): o urllib real monta e envia o pedido, o que os testes com
-    buscar falso nunca faziam. A pagina oficial de mentira e o servidor, entao o dominio confere."""
-    import http.server
-    import threading
-    caminhos: list[str] = []
-
-    class Servidor(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            caminhos.append(self.path)
-            self.send_response(200)
-            self.send_header("Content-Type", "application/pdf")
-            self.end_headers()
-            self.wfile.write(b"%PDF-1.4 teste")
-
-        def log_message(self, *a):
-            pass
-
-    servidor = http.server.HTTPServer(("127.0.0.1", 0), Servidor)
-    threading.Thread(target=servidor.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{servidor.server_port}/imgeditor/"
-    monkeypatch.setattr(compras_leitor, "PAGINA_DO_PLANO", base + "pagina/")
-    try:
-        for nome in ("PLANO DE CONTRAÇÕES - Atualização 11_2026(1).pdf", "com espaco.pdf", "ja%20codificado%C3%A7.pdf"):
-            codigo, corpo = BUSCAR_DE_VERDADE(base + nome)
-            assert (codigo, corpo) == (200, b"%PDF-1.4 teste")
-    finally:
-        servidor.shutdown()
-    assert caminhos == ["/imgeditor/PLANO%20DE%20CONTRA%C3%87%C3%95ES%20-%20Atualiza%C3%A7%C3%A3o%2011_2026(1).pdf",
-                        "/imgeditor/com%20espaco.pdf", "/imgeditor/ja%20codificado%C3%A7.pdf"]
-
-
-def test_pdf_de_outro_dominio_para_a_leitura_antes_de_baixar(con, pedir, plano_de_teste, tmp_path):
-    pagina = PAGINA_DA_PREFEITURA.replace("https://portal.contagem.mg.gov.br/imgeditor/PLANO", "https://outro.exemplo.invalido/imgeditor/PLANO")
-    prefeitura = Prefeitura(tmp_path, pagina=pagina)
-    with pytest.raises(compras_leitor.FonteRecusou, match="outro.exemplo.invalido.*dominio da pagina oficial"):
-        compras_leitor.ler_secretarias(pedir, CLIENTE_DE_TESTE, [plano_de_teste], SEM_LIMITE, buscar=prefeitura, dormir=lambda s: None)
-    assert prefeitura.urls == [compras_leitor.PAGINA_DO_PLANO]  # so a pagina foi pedida
-    compras_leitor.conferir_dominio_do_pdf("https://www.portal.contagem.mg.gov.br/imgeditor/x.pdf")
-    with pytest.raises(compras_leitor.FonteRecusou):
-        compras_leitor.conferir_dominio_do_pdf("http://portal.contagem.mg.gov.br/imgeditor/x.pdf")

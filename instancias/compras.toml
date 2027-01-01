@@ -34,8 +34,8 @@ comparar_com = "pncp"
 # ficam na rede privada e uma não alcança a outra (a função da cópia fica fora dela).
 [piloto]
 funcao_do_banco = "carga-mapa-compras-banco"
-# O CNPJ do órgão cujo PDF de plano anual está na página de transparência da prefeitura (o Município). A rotina do plano lê esse
-# PDF uma vez por ano, e só para o plano desse CNPJ. Sem esta chave vale o primeiro CNPJ de [cliente].cnpjs.
+# O CNPJ do Município, dono do plano anual que as telas usam. A rotina do plano anota a secretaria só nas linhas do plano desse CNPJ.
+# O nome da chave é do tempo em que a secretaria saía do PDF da prefeitura. Nenhum programa baixa mais esse PDF (31/12/2026).
 cnpj_do_pdf = "18715508000131"
 
 [caminhos]
