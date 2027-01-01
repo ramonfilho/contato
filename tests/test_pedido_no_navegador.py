@@ -1187,7 +1187,8 @@ def test_sem_a_escolha_do_modelo_as_opcoes_aparecem_e_nenhuma_vem_marcada(tela_d
     t.falha_da_escolha = falha
     t.escrever(1, "bola futsal")
     t.pg.click("h1")
-    playwright.expect(t.linha(1, "fieldset label")).to_have_count(2, timeout=6000)
+    playwright.expect(t.linha(1, "[data-a-vista] label")).to_have_count(2, timeout=6000)
+    playwright.expect(t.linha(1, "[data-detalhe]:visible")).to_have_count(0)              # sem o item escolhido, a pergunta do detalhe espera
     assert not t.linha(1, "fieldset input:checked").count() and t.item(1).input_value() == ""
     t.falta(ESCOLHA(1))
     assert _gravados(con) == []

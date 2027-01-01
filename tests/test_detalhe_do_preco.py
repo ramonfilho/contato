@@ -11,22 +11,31 @@ PILHA = {"nome": "PILHA", "rotulo": "TAMANHO", "diferenca": 1.2, "respostas": [[
 SACO = {"nome": "SACO PLÁSTICO LIXO", "rotulo": "CAPACIDADE", "diferenca": .68, "respostas": [["30 L", 1477, 13.5], ["100 L", 3700, 30.2]]}
 POLO = {"nome": "CAMISETA", "rotulo": "TIPO GOLA", "diferenca": .33, "respostas": [["careca", 2660, 18.7], ["polo", 900, 37.6]]}
 SWITCH = {"nome": "SWITCH", "rotulo": "QUANTIDADE PORTAS", "diferenca": 15, "respostas": [["8", 810, 147.5], ["24", 900, 1938.0]]}
+CAMISA = {"nome": "CAMISA", "rotulo": "COR", "diferenca": .5, "respostas": [["azul", 119, 23.0], ["branca", 3270, 18.4]]}
+PORTA = {"nome": "PORTA", "rotulo": "MATERIAL", "diferenca": 2.6, "respostas": [["aço inoxidável", 138, 2013.5], ["madeira", 1788, 263.9]]}
+VASSOURA = {"nome": "VASSOURA", "rotulo": "MATERIAL CABO", "diferenca": .5, "respostas": [["alumínio", 108, 14.8], ["roxa", 20, 10.0]]}
 DA_PILHA = {"tipo": "material", "codigo": 7, "descricao": "PILHA, NOME: PILHA"}
 
 
 @pytest.fixture
 def ligada(monkeypatch):
-    monkeypatch.setenv(detalhe.CHAVE, "sim")
-    monkeypatch.setattr(detalhe, "MUDA_O_PRECO", .3)
-    monkeypatch.setattr(detalhe, "_itens", lambda: {tuple(detalhe.palavras(i["nome"])): i for i in (PILHA, SACO, POLO, SWITCH)})
+    monkeypatch.setattr(detalhe, "_itens", lambda: {tuple(detalhe.palavras(i["nome"])): i for i in (PILHA, SACO, POLO, SWITCH, CAMISA, PORTA, VASSOURA)})
+    detalhe._palavras_de.cache_clear()
+    yield
+    detalhe._palavras_de.cache_clear()
 
 
-def test_sem_o_numero_ou_sem_a_chave_nada_aparece(ligada, monkeypatch):
+def test_a_pergunta_esta_ligada_a_partir_de_15_por_cento(monkeypatch):
+    monkeypatch.delenv(detalhe.CHAVE, raising=False)
+    assert detalhe.ligada() and detalhe.MUDA_O_PRECO == .15
+
+
+def test_sem_o_numero_ou_com_a_chave_em_nao_nada_aparece(ligada, monkeypatch):
     assert detalhe.pergunta("pilha", "PILHA, NOME: PILHA")
     monkeypatch.setattr(detalhe, "MUDA_O_PRECO", None)
     assert detalhe.pergunta("pilha", "PILHA, NOME: PILHA") is None
-    monkeypatch.setattr(detalhe, "MUDA_O_PRECO", .3)
-    monkeypatch.delenv(detalhe.CHAVE)
+    monkeypatch.setattr(detalhe, "MUDA_O_PRECO", .15)
+    monkeypatch.setenv(detalhe.CHAVE, "nao")
     assert detalhe.pergunta("pilha", "PILHA, NOME: PILHA") is None
 
 
@@ -49,6 +58,20 @@ def test_o_que_ja_foi_dito_nao_se_pergunta(ligada, texto, descricao):
     assert detalhe.pergunta(texto, descricao) is None
 
 
+def test_a_cor_e_o_material(ligada):
+    assert detalhe.pergunta("camisa", "CAMISA, TAMANHO: M") == {"pergunta": "Qual a cor?", "respostas": [("azul", "cor azul"), ("branca", "cor branca")]}
+    assert detalhe.pergunta("porta", "PORTA, LARGURA: 80 CM")["pergunta"] == "Qual o material?"
+    assert detalhe.pergunta("vassoura", "VASSOURA, MATERIAL: PIAÇAVA, TIPO: MADEIRA")["respostas"][0] == ("alumínio", "material do cabo alumínio")      # o material da vassoura não é o do cabo
+    assert [detalhe._frase(r) for r in ("MATERIAL CABO", "MATERIAL BASE", "COR FILTROS", "COR DA COBERTURA")] == ["Qual o material do cabo?", "Qual o material da base?", "Qual a cor dos filtros?", "Qual a cor da cobertura?"]
+
+
+@pytest.mark.parametrize("texto,descricao", [("camisa branco", "CAMISA"), ("camisas brancas", "CAMISA"), ("camisa", "CAMISA, CARACTERÍSTICAS ADICIONAIS: GOLA AZUL"),                             # a cor noutro rótulo
+                                             ("porta de inox", "PORTA"), ("porta", "PORTA, TIPO: MADEIRA"), ("porta de alumínio", "PORTA"), ("porta", "PORTA, PADRÃO MADEIRA: CEDRO")])
+def test_a_cor_ou_o_material_dito_de_outro_jeito_nao_se_pergunta(ligada, monkeypatch, texto, descricao):
+    monkeypatch.setitem(VASSOURA, "rotulo", "MATERIAL")                                    # o alumínio da resposta de outro item também conta
+    assert detalhe.pergunta(texto, descricao) is None
+
+
 def linha(**mais):
     return {"n": 1, "texto": "pilha", "aplicada": "pilha", "encaixe": {"opcoes": [DA_PILHA], "escolhido": "material:7"}, "marca": "", **mais}
 
@@ -65,8 +88,8 @@ def test_so_a_pergunta_do_item_escolhido_aparece_e_nunca_duas_na_linha(ligada):
     assert "data-detalhe" not in visual.item_da_linha(1, linha(medida={"rotulo": "VOLTAGEM", "itens": forno}))
 
 
-def test_desligada_a_linha_e_a_de_antes():
-    assert detalhe.MUDA_O_PRECO is None and not detalhe.ligada()
+def test_desligada_a_linha_e_a_de_antes(ligada, monkeypatch):
+    monkeypatch.setenv(detalhe.CHAVE, "nao")
     assert "data-detalhe" not in visual.item_da_linha(1, linha())
 
 

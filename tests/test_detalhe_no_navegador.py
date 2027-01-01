@@ -15,13 +15,14 @@ from tests.test_telas_sem_corte_no_navegador import con  # noqa: F401 - a fixtur
 
 playwright = pytest.importorskip("playwright.sync_api")
 DO_ARQUIVO = detalhe._itens
-ITENS = [(21, "PILHA, NOME: PILHA"), (22, "PILHA, MATERIAL: ALCALINA"), (23, "PILHA, TAMANHO: PALITO , MODELO: AAA"), (24, "SACO PLÁSTICO LIXO, COR: PRETA")]
+ITENS = [(21, "PILHA, NOME: PILHA"), (22, "PILHA, MATERIAL: ALCALINA"), (23, "PILHA, TAMANHO: PALITO , MODELO: AAA"), (24, "SACO PLÁSTICO LIXO, COR: PRETA"),
+         # três itens de verdade, com o código e a descrição do Catálogo
+         (455224, "SACO PLÁSTICO LIXO, COR: VERMELHA , LARGURA: 96,50 CM, ALTURA: 122 CM, CARACTERÍSTICAS ADICIONAIS: AUTOCLAVÁVEL , ESPESSURA: 70 MICRA, APLICAÇÃO: COLETA DE RESÍDUOS INFECTANTES , MATERIAL: POLIETILENO ALTA DENSIDADE"),
+         (251427, "CAMISETA, TIPO: UNISSEX , TIPO MANGA: CURTA , TIPO GOLA: CARECA , TAMANHO: MÉDIO , CARACTERÍSTICAS ADICIONAIS: IMPRESSÃO EM SILK-SCREEN 6 CORES FRENTE / 2 CORES , MATERIAL: MALHA PV"), (296444, "LIXEIRA, CAPACIDADE: 100 L")]
 
 
 @pytest.fixture(autouse=True)
 def ligada(monkeypatch, con):  # noqa: F811
-    monkeypatch.setenv(detalhe.CHAVE, "sim")
-    monkeypatch.setattr(detalhe, "MUDA_O_PRECO", .3)
     monkeypatch.setattr(detalhe, "_itens", lambda: {tuple(detalhe.palavras(i["nome"])): i for i in (PILHA, SACO)})
     con.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) "
                 "SELECT i.tipo, x.codigo, x.descricao, i.grupo_codigo, i.grupo_nome, i.situacao, i.incluido_em FROM item_do_catalogo_federal i, unnest(%s::int[], %s::text[]) x(codigo, descricao) "
@@ -98,24 +99,27 @@ def test_quem_ja_disse_no_texto_nao_ve_a_pergunta(tela_do_pedido):  # noqa: F811
 
 
 @pytest.mark.parametrize("largura", [1385, 390])
-def test_a_pergunta_com_oito_respostas_cabe_na_tela(tela_do_pedido, monkeypatch, largura):  # noqa: F811
-    """Com o arquivo de verdade: o saco de lixo tem oito capacidades."""
+@pytest.mark.parametrize("texto,codigo,pergunta,resposta", [("saco de lixo", 455224, "Qual a capacidade?", "100 L"), ("camiseta", 251427, "Qual a cor?", "azul marinho"), ("lixeira", 296444, "Qual o material?", "aço inoxidável")])
+def test_os_itens_de_verdade_perguntam_com_um_clique_e_cabem_na_tela(tela_do_pedido, monkeypatch, texto, codigo, pergunta, resposta, largura):  # noqa: F811
+    """Com o arquivo de verdade e três itens do Catálogo Federal: uma medida, uma cor e um material, cada um com oito respostas."""
     monkeypatch.setattr(detalhe, "_itens", DO_ARQUIVO)
+    detalhe._palavras_de.cache_clear()
     t = tela_do_pedido
     t.pg.set_viewport_size({"width": largura, "height": 900})
-    t.escrever(1, "saco plástico lixo")
+    t.escrever(1, texto)
     t.pg.click("h1")
     playwright.expect(t.linha(1, "[name='i_1']")).to_have_count(1)
-    _escolher(t, 1, 24)
+    _escolher(t, 1, codigo)
     playwright.expect(_a_pergunta(t)).to_contain_text(visual.DETALHE_DO_PRECO)
-    assert _a_pergunta(t).locator("legend").inner_text() == "Qual a capacidade?" and _a_pergunta(t).locator("input").count() == 8
-    caixa = _a_pergunta(t).bounding_box()
-    assert caixa["x"] >= 0 and caixa["x"] + caixa["width"] <= largura
-    assert t.pg.evaluate("document.documentElement.scrollWidth") <= largura
+    assert _a_pergunta(t).count() == 1 and _a_pergunta(t).locator("legend").inner_text() == pergunta and _a_pergunta(t).locator("input").count() == 8 and not _a_pergunta(t).locator("input:checked").count()
     fotos = os.environ.get("FOTOS_DO_DETALHE")
-    for nome in ("pergunta", "respondida") if fotos else ():
+    for nome in ("pergunta", "respondida"):
         if nome == "respondida":
-            _a_pergunta(t).get_by_text("100 L").click()
-        t.pg.evaluate("scrollTo(0, 0)")
-        t.pg.wait_for_timeout(400)
-        t.pg.screenshot(path=str(Path(fotos) / f"{nome}_{largura}.png"), full_page=True)
+            _a_pergunta(t).get_by_text(resposta, exact=True).click()                      # um clique, e mais nenhum
+            playwright.expect(t.pg.locator("#t_1")).to_have_value(f"{texto}, {pergunta.split(' ', 2)[2][:-1]} {resposta}")
+        caixa = _a_pergunta(t).bounding_box()
+        assert caixa["x"] >= 0 and caixa["x"] + caixa["width"] <= largura and t.pg.evaluate("document.documentElement.scrollWidth") <= largura
+        if fotos:
+            t.pg.evaluate("scrollTo(0, 0)")
+            t.pg.wait_for_timeout(400)
+            t.pg.screenshot(path=str(Path(fotos) / f"{texto.replace(' ', '_')}_{nome}_{largura}.png"), full_page=True)

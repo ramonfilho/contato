@@ -12,7 +12,10 @@ CATALOGO = [("PILHA", "PILHA, TAMANHO: PALITO , MODELO: AAA, VOLTAGEM: 1,5 V"), 
             ("SACO PLÁSTICO LIXO", "SACO PLÁSTICO LIXO, CAPACIDADE: 100 L, COR: PRETA, LARGURA: 75 CM, ALTURA: 105 CM"),
             ("SACO PLÁSTICO LIXO", "SACO PLÁSTICO LIXO, CAPACIDADE: 30 L, COR: AZUL, LARGURA: 59 CM, ALTURA: 62 CM"),
             ("PAPEL SULFITE", "PAPEL SULFITE, FORMATO: A4, GRAMATURA: 75 G/M2, COR: BRANCA"), ("PAPEL SULFITE", "PAPEL SULFITE, FORMATO: A3, GRAMATURA: 90 G/M2"),
-            ("PNEU", "PNEU, LARGURA: 185 MM, TIPO: RADIAL"), ("BOLA DE TÊNIS", "BOLA DE TÊNIS, TIPO: OFICIAL"), ("BOLA DE TÊNIS DE MESA", "BOLA DE TÊNIS DE MESA, PESO: 2,74 G")]
+            ("PNEU", "PNEU, LARGURA: 185 MM, TIPO: RADIAL"), ("BOLA DE TÊNIS", "BOLA DE TÊNIS, TIPO: OFICIAL"), ("BOLA DE TÊNIS DE MESA", "BOLA DE TÊNIS DE MESA, PESO: 2,74 G"),
+            ("CAMISA", "CAMISA, MATERIAL: 100% ALGODÃO, COR: BRANCA"), ("CAMISA", "CAMISA, MATERIAL: 100% POLIÉSTER, COR: BRANCO"), ("CAMISA", "CAMISA, MATERIAL: NÃO APLICÁVEL, COR: DIVERSAS"),
+            ("ESPÁTULA", "ESPÁTULA, MATERIAL: AÇO INOXIDÁVEL, MATERIAL CABO: MADEIRA"), ("ESPÁTULA", "ESPÁTULA, MATERIAL: PVC - CLORETO DE POLIVINILA, MATERIAL CABO: PLÁSTICO"),
+            ("LIVRO ATA", "LIVRO ATA, QUANTIDADE FOLHAS: 100 FL"), ("LIVRO ATA", "LIVRO ATA, QUANTIDADE FOLHAS: 50 UN"), ("CÂMARA AR", "CÂMARA AR, TAMANHO ARO: 18"), ("CÂMARA AR", "CÂMARA AR, TAMANHO ARO: 16")]
 NOMES = conta.do_catalogo(CATALOGO)
 
 
@@ -32,18 +35,36 @@ def test_o_item_citado_no_meio_do_texto_nao_conta():
 @pytest.mark.parametrize("texto", [
     "SACO PLÁSTICO LIXO, CAPACIDADE 100 L, COR PRETA,LARGURA 75 CM", "Saco Plástico Lixo capacidade: 100, largura: 75, cor: preta", "SACO PLÁSTICO LIXO, COR: PRETA , CAPACIDADE: 100 LITROS, LARGURA: 750 MM"])
 def test_o_mesmo_detalhe_escrito_de_outro_jeito_e_o_mesmo(texto):
-    assert ditos(texto) == {"CAPACIDADE": ((100000.0,), "ml", ""), "LARGURA": ((750.0,), "mm", "")}
+    assert ditos(texto) == {"CAPACIDADE": ((100000.0,), "ml", ""), "LARGURA": ((750.0,), "mm", ""), "COR": "preta"}
 
 
 def test_o_texto_livre_so_diz_a_medida_que_nao_pode_ser_de_outro_rotulo():
     assert ditos("SACO PLASTICO LIXO 100 LITROS") == {"CAPACIDADE": ((100000.0,), "ml", "")}
     assert ditos("SACO PLASTICO LIXO 75 CM") == {}                                        # largura ou altura?
     assert ditos("SACO PLASTICO LIXO 30 L OU 100 L") == {}
-    assert ditos("PAPEL SULFITE A4 BRANCO") == {"FORMATO": "a4"}
+    assert ditos("PAPEL SULFITE A4 BRANCO") == {"FORMATO": "a4", "COR": "branca"}
+    assert ditos("CAMARA AR, TAMANHO ARO: 18") == ditos("CAMARA AR ARO 18") == {"TAMANHO ARO": ((18.0,), "", "")}
 
 
-def test_cor_material_e_codigo_de_pneu_nao_sao_detalhe():
-    assert [conta.grupo(r) for r in ("COR", "MATERIAL", "APLICAÇÃO", "NÚMERO DE REFERÊNCIA QUÍMICA", "CAPACIDADE", "TAMANHO", "TIPO GOLA", "NÚMERO")] == ["", "", "", "", "medida", "tamanho", "tipo", "numero"]
+def test_a_cor_e_o_material_escritos_de_outro_jeito_sao_os_mesmos():
+    assert ditos("CAMISA, MATERIAL: 100% ALGODÃO, COR: BRANCO") == ditos("camisa branca 100% algodão") == {"MATERIAL": "100algodao", "COR": "branca"}
+    assert ditos("CAMISA, MATERIAL: 100% POLIÉSTER")["MATERIAL"] != ditos("CAMISA, MATERIAL: 100% ALGODÃO")["MATERIAL"]                # os dois são 100%
+    assert ditos("ESPATULA, MATERIAL: INOX")["MATERIAL"] == ditos("ESPÁTULA, MATERIAL: AÇO INOX")["MATERIAL"] == "acoinoxidavel" and ditos("ESPATULA, MATERIAL: PVC") == {"MATERIAL": "pvc"}
+    assert conta.por_extenso("pvc", NOMES[("espatula",)].valores["MATERIAL"]) == "PVC"
+
+
+def test_a_cor_e_o_material_que_nao_se_sabe_de_quem_sao_nao_contam():
+    assert ditos("CAMISA, MATERIAL: NÃO APLICÁVEL, COR: DIVERSAS") == {}
+    assert ditos("ESPATULA DE PLASTICO") == {}                                              # a espátula ou o cabo?
+    assert ditos("SACO PLASTICO LIXO PRETO") == {"COR": "preta"}                            # o plástico é do nome
+
+
+def test_a_folha_contada_de_tres_jeitos_e_a_mesma():
+    assert ditos("LIVRO ATA, QUANTIDADE FOLHAS: 100") == ditos("LIVRO ATA, QUANTIDADE FOLHAS: 100 UN") == ditos("LIVRO ATA, QUANTIDADE FOLHAS: 100 FL") == {"QUANTIDADE FOLHAS": ((100.0,), "", "")}
+
+
+def test_aplicacao_e_codigo_de_pneu_nao_sao_detalhe():
+    assert [conta.grupo(r) for r in ("COR", "MATERIAL CABO", "APLICAÇÃO", "NÚMERO DE REFERÊNCIA QUÍMICA", "CAPACIDADE", "TAMANHO", "TIPO GOLA", "NÚMERO")] == ["cor", "material", "", "", "medida", "tamanho", "tipo", "numero"]
     assert conta.medida("185/65 R14") is conta.medida("185 R14") is conta.medida("23/8") is None
     assert conta.medida("3/4 POL") == ((.75,), "pol", "") and conta.medida("2,74 a seguir", "g") == ((2740.0,), "mg", "")
 
@@ -110,5 +131,6 @@ def test_o_arquivo_que_vai_no_pacote_tem_so_item_detalhe_preco_e_quantidade_de_c
     itens = json.loads(ARQUIVO.read_text(encoding="utf-8"))
     assert len(itens) > 1000 and all(set(i) == {"nome", "rotulo", "unidade", "diferenca", "valor", "com", "sem", "compras_com", "compras_sem", "respostas"} for i in itens)
     for i in itens:
+        assert len({r[0] for r in i["respostas"]}) == len(i["respostas"]), i["nome"]            # a mesma resposta nunca aparece duas vezes
         assert 2 <= len(i["respostas"]) <= conta.RESPOSTAS and i["valor"] in [r[0] for r in i["respostas"]] and min(i["compras_com"], i["compras_sem"]) >= conta.COMPRAS
         assert i["diferenca"] == pytest.approx(max(i["com"] / i["sem"], i["sem"] / i["com"]) - 1, rel=.01, abs=.01)

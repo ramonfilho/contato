@@ -3,7 +3,7 @@
     python -m scripts.detalhes_do_preco --banco postgresql://127.0.0.1:5499/COPIA_DOS_PRECOS
 
 Entrada: um banco com preco_de_compra_concluida e item_do_catalogo_federal. Ele é só lido. São uns 10 milhões de linhas: use uma cópia, e nunca o banco do ar no horário de trabalho.
-Saída: contato/dados/detalhes_do_preco.json, um item por linha, e na tela quantos itens ganhariam a pergunta com diferença de 20%, 30% e 50%. Leva uns 4 minutos no Mac, com 4 processos."""
+Saída: contato/dados/detalhes_do_preco.json, um item por linha, e na tela quantos itens ganham a pergunta com a diferença de MUDA_O_PRECO, e quantos ganhariam com 20%, 30% e 50%. Leva uns 4 minutos no Mac, com 4 processos."""
 from __future__ import annotations
 
 import argparse
@@ -12,7 +12,7 @@ import functools
 import json
 import pickle
 import tempfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -21,12 +21,11 @@ import psycopg
 from contato import busca_de_precos
 from contato import conta_dos_detalhes as conta
 from contato.compras_por_item import palavras
-from contato.detalhe_do_preco import ARQUIVO
-from contato.medida_que_falta import partes
+from contato.detalhe_do_preco import ARQUIVO, MUDA_O_PRECO, ja_diz
 
 PROCESSOS = 4
 GRUPOS = 16           # os itens vão em grupos, para nenhum processo segurar todas as compras na memória
-CORTES_DA_TELA = (.2, .3, .5)
+CORTES_DA_TELA = (MUDA_O_PRECO or 0, .2, .3, .5)
 
 
 def _nomes(banco: str) -> dict:
@@ -39,7 +38,7 @@ def _perguntariam(banco: str, itens: list[dict]) -> set[str]:
     rotulos = {tuple(palavras(i["nome"])): i for i in itens}
     with psycopg.connect(banco) as con:
         linhas = con.execute("SELECT pdm_nome, descricao FROM item_do_catalogo_federal WHERE tipo = 'material' AND situacao = 'ativo' AND pdm_nome <> ''").fetchall()
-    return {i["nome"] for nome, descricao in linhas if (i := rotulos.get(tuple(palavras(nome)))) and i["rotulo"] not in partes(descricao)[1]}
+    return {i["nome"] for nome, descricao in linhas if (i := rotulos.get(tuple(palavras(nome)))) and not ja_diz(descricao, i)}
 
 
 @functools.lru_cache(maxsize=None)
@@ -112,7 +111,8 @@ def main() -> None:
     perguntam = _perguntariam(a.banco, itens)
     for corte in CORTES_DA_TELA:
         passam = [i for i in itens if i["diferenca"] >= corte]
-        print(f"a partir de {corte:.0%}: {len(passam)} itens, e {sum(i['nome'] in perguntam for i in passam)} ganhariam a pergunta")
+        ganham = Counter(conta.grupo(i["rotulo"]) for i in passam if i["nome"] in perguntam)
+        print(f"a partir de {corte:.0%}: {len(passam)} itens, e {ganham.total()} com a pergunta ({', '.join(f'{g}: {q}' for g, q in ganham.most_common())})")
 
 
 if __name__ == "__main__":

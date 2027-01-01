@@ -6,7 +6,7 @@ Quem chama: scripts/detalhes_do_preco.py, fora da hora do pedido. Quem usa o res
 Entrada: as linhas da base de preços (preco_de_compra_concluida) e as descrições do Catálogo Federal, que dizem quais rótulos cada nome tem (CAPACIDADE, TAMANHO, TIPO) e com que valores.
 O que acontece:
 1- A compra é do item quando o texto dela começa pelo nome dele no Catálogo. O nome mais comprido ganha: BOLA DE TÊNIS DE MESA, e não BOLA DE TÊNIS.
-2- Do texto saem só quatro coisas: medida, tamanho, tipo e número (grupo). Cor, material e aplicação ficam de fora.
+2- Do texto saem só seis coisas: medida, tamanho, tipo, número, cor e material (grupo). Aplicação e característica ficam de fora.
 3- O que engana sai antes da conta: a unidade de venda é uma só por item, a mais comum, e a caixa de 100 não se compara com a avulsa. A compra repetida conta uma vez. O preço antigo é corrigido pelo IPCA.
 4- Para cada valor do detalhe, o preço do meio das compras que o dizem é comparado com o das que dizem outro valor. A compra que não diz nada do detalhe fica fora dos dois lados.
 5- A diferença só vale quando aparece também nas compras pequenas e nas grandes, nas antigas e nas novas, e em cada fonte (CORTES). Assim a quantidade e o ano não passam por detalhe.
@@ -15,6 +15,7 @@ Como se prova: tests/test_conta_dos_detalhes.py."""
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import math
 import re
 from bisect import bisect_left, bisect_right
@@ -24,6 +25,7 @@ from typing import Any, NamedTuple
 
 from contato import busca_de_precos
 from contato.compras_por_item import SEM_ACENTO, palavras
+from contato.detalhe_do_preco import EM_PALAVRA, igualado
 from contato.medida_que_falta import ARTIGO, LETRAS_DE_TAMANHO, partes
 
 COMPRAS, ORGAOS = 20, 5        # o mínimo de cada lado da comparação: compras diferentes, e órgãos diferentes
@@ -35,9 +37,12 @@ RESPOSTAS = 8                  # quantos valores a pergunta mostra, os mais comp
 COMECO = 120                   # o nome do item está no começo do texto
 DE_MEDIDA = frozenset(ARTIGO) | {"dimensoes", "dimensao", "profundidade", "potencia", "corrente", "circunferencia", "area", "vazao", "amperagem", "volume"}
 DE_TAMANHO, DE_TIPO, DE_NUMERO = frozenset(["tamanho", "formato"]), frozenset(["tipo", "modelo"]), frozenset(["numero", "numeracao"])
+DE_COR, DE_MATERIAL = frozenset(["cor"]), frozenset(["material"])
+_NAO_DIZ = re.compile(r"(?:nao(?!tecid)|sem(?!i)|outr|divers|variad|sortid|adefinir|aescolh|ccor|comcor|deacord|acord|conform|cores)")      # COR: DIVERSAS e MATERIAL: NÃO APLICÁVEL não dizem qual
 _BASE = {"mm": (1, "mm"), "cm": (10, "mm"), "m": (1000, "mm"), "mt": (1000, "mm"), "mts": (1000, "mm"), "metro": (1000, "mm"), "metros": (1000, "mm"), "pol": (1, "pol"), "polegada": (1, "pol"), "polegadas": (1, "pol"), '"': (1, "pol"),
          "ml": (1, "ml"), "l": (1000, "ml"), "lt": (1000, "ml"), "lts": (1000, "ml"), "litro": (1000, "ml"), "litros": (1000, "ml"), "mg": (1, "mg"), "g": (1000, "mg"), "gr": (1000, "mg"),
          "kg": (1e6, "mg"), "v": (1, "v"), "volts": (1, "v"), "volt": (1, "v"), "vca": (1, "v"), "w": (1, "w"), "watts": (1, "w"), "kw": (1000, "w"), "btu": (1, "btu"), "btus": (1, "btu"), "btu/h": (1, "btu")}
+DE_CONTAR = frozenset(["un", "unidade", "unidades", "fl", "fls", "folha", "folhas"])      # LIVRO ATA, QUANTIDADE FOLHAS: 100, 100 UN e 100 FL são o mesmo
 _UM_NUMERO = r"\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,/]\d+)?"
 _UNIDADE = r"[a-z\"%][a-z\"/]*\d?"
 _MEDIDA = re.compile(rf"^(?:cerca(?: de)?|aproximad\w*(?: de)?|minim\w*(?: de)?|maxim\w*(?: de)?|ate|n[o.]*)?\s*((?:{_UM_NUMERO})(?:\s*(?:{_UNIDADE})?\s*(?:x|a|ate|e|-)\s*(?:{_UM_NUMERO}))*)\s*({_UNIDADE})?(?!\d)")
@@ -68,7 +73,7 @@ class Nome(NamedTuple):
     valores: dict[str, dict[str, str]]           # {rótulo: {valor sem acento e sem espaço: como o Catálogo o escreve}}, dos que são palavra
     unidades: dict[str, str]                     # {rótulo de medida: a unidade de quase todos}, para o valor escrito sem ela
     usadas: dict[str, frozenset[str]]            # {rótulo de medida: as unidades que o Catálogo usa nele}
-    sozinhos: dict[str, str]                     # {família da unidade: o único rótulo que a usa}: "15 l" só pode ser a capacidade
+    sozinhos: dict[str, str]                     # {família da unidade, "cor" ou "material": o único rótulo que a usa}: "15 l" só pode ser a capacidade, e "madeira" pode ser o material do cabo
 
 
 def _simples(texto: str) -> str:
@@ -79,10 +84,19 @@ def _colado(texto: str) -> str:
     return re.sub(r"[^a-z0-9]", "", _simples(texto))
 
 
+def _chave(rotulo: str, valor: str) -> str:
+    """O valor que é palavra, sem acento e sem espaço. Vazio para a cor ou o material que não diz qual."""
+    if grupo(rotulo) not in EM_PALAVRA:
+        return _colado(valor)
+    chave = _colado(igualado(valor))
+    return "" if _NAO_DIZ.match(chave) else chave
+
+
+@functools.lru_cache(maxsize=None)
 def grupo(rotulo: str) -> str:
-    """medida, tamanho, tipo ou número. Vazio para o rótulo que não conta, como COR e MATERIAL."""
+    """medida, tamanho, tipo, número, cor ou material. Vazio para o rótulo que não conta, como APLICAÇÃO."""
     primeira = (_simples(rotulo).split() or [""])[0]
-    for nome, quais in (("medida", DE_MEDIDA - DE_TAMANHO), ("tamanho", DE_TAMANHO), ("tipo", DE_TIPO), ("numero", DE_NUMERO)):
+    for nome, quais in (("medida", DE_MEDIDA - DE_TAMANHO), ("tamanho", DE_TAMANHO), ("tipo", DE_TIPO), ("numero", DE_NUMERO), ("cor", DE_COR), ("material", DE_MATERIAL)):
         if primeira in quais:
             return "" if "referencia" in _simples(rotulo) or "registro" in _simples(rotulo) else nome
     return ""
@@ -90,7 +104,7 @@ def grupo(rotulo: str) -> str:
 
 def _base(unidade: str) -> tuple[float, str]:
     """Quantas vezes a menor unidade da família cabe nesta. A que não é das comuns fica no singular: 25 peças, 25 peça."""
-    return _BASE.get(unidade) or (1, unidade[:-1] if len(unidade) > 3 and unidade.endswith("s") else unidade)
+    return _BASE.get(unidade) or (1, "" if unidade in DE_CONTAR else unidade[:-1] if len(unidade) > 3 and unidade.endswith("s") else unidade)
 
 
 def _numero(escrito: str) -> float | None:
@@ -141,12 +155,16 @@ def do_catalogo(itens: Iterable[tuple[str, str]]) -> dict[tuple[str, ...], Nome]
                 continue
             como[_colado(rotulo)] = rotulo
             costume = Counter(m[2] for m in medidas if m and m[2]).most_common(1)
-            if em_numero and grupo(rotulo) != "tipo":
+            if grupo(rotulo) in EM_PALAVRA:
+                if vezes[rotulo] * 20 >= len(linhas):
+                    familias[grupo(rotulo)].add(rotulo)
+            elif em_numero and grupo(rotulo) != "tipo":
                 unidades[rotulo] = costume[0][0] if costume and costume[0][1] * 2 >= sum(m is not None for m in medidas) else ""      # BOTA, TAMANHO: 40, e um item só com 40 CM
                 usadas[rotulo] = frozenset(m[2] for m in medidas if m and m[2])
                 if vezes[rotulo] * 20 >= len(linhas):
                     familias[_base(unidades[rotulo])[1]].add(rotulo)
-            valores[rotulo] = {_colado(d): d for d in sorted(ditos) if _colado(d)}
+            escritos = Counter(ditos)
+            valores[rotulo] = {k: d for d in sorted(escritos, key=lambda d: (escritos[d], d)) if (k := _chave(rotulo, d))}      # de dois jeitos de escrever o mesmo, fica o mais comum
         if como and chave not in saida:
             padrao = "|".join(r"\s*".join(map(re.escape, _simples(r).split())) for r in sorted(todos, key=len, reverse=True))
             saida[chave] = Nome(nome, re.compile(rf"(?:(?P<virgula>[,;]\s*)|(?<![a-z0-9]))(?P<rotulo>{padrao})(?P<pontos>\s*:)?(?![a-z0-9]*:)"), como, valores, unidades, usadas,
@@ -160,9 +178,9 @@ def de_quem_e(texto: str, nomes: dict[tuple[str, ...], Nome], mais_comprido: int
     return next((ditas[:n] for n in range(len(ditas), 0, -1) if ditas[:n] in nomes), None)
 
 
-def _palavra_conhecida(valor: str, conhecidos: dict[str, str]) -> str | None:
+def _palavra_conhecida(rotulo: str, valor: str, conhecidos: dict[str, str]) -> str | None:
     """O valor do Catálogo pelo qual este começa, o mais comprido. O texto de outras linhas pode vir colado no fim."""
-    colado = _colado(valor[:120])
+    colado = _chave(rotulo, valor[:120])
     return next((colado[:n] for n in range(len(colado), 0, -1) if colado[:n] in conhecidos), None)
 
 
@@ -177,7 +195,7 @@ def detalhes(texto: str, n: Nome, so_com_rotulo: bool = False) -> dict[str, Any]
         rotulo, valor = n.como_escrito.get(_colado(m["rotulo"])), limpo[m.end():proximo].strip(" ,.;:")
         if not rotulo or not valor or rotulo in saida:
             continue
-        chave = (medida(valor, n.unidades[rotulo], n.usadas[rotulo]) if rotulo in n.unidades else None) or _palavra_conhecida(valor, n.valores.get(rotulo, {}))
+        chave = (medida(valor, n.unidades[rotulo], n.usadas[rotulo]) if rotulo in n.unidades else None) or _palavra_conhecida(rotulo, valor, n.valores.get(rotulo, {}))
         if chave:
             saida[rotulo] = chave
     if achados or so_com_rotulo:
@@ -188,16 +206,21 @@ def detalhes(texto: str, n: Nome, so_com_rotulo: bool = False) -> dict[str, Any]
             if chave := medida(f"{numero} {unidade}"):
                 por_familia[chave[1]].add(chave)
         saida.update({n.sozinhos[f]: next(iter(c)) for f, c in por_familia.items() if f in n.sozinhos and len(c) == 1})
-    ditas = re.findall(r"[a-z0-9]+", limpo)
+    do_texto, da_cor, do_nome = re.findall(r"[a-z0-9]+", limpo), re.findall(r"[a-z0-9]+", igualado(texto)), _colado(igualado(n.nome))
     for rotulo, conhecidos in n.valores.items():
-        if grupo(rotulo) == "medida":
+        qual = grupo(rotulo)
+        if qual == "medida" or qual in EM_PALAVRA and n.sozinhos.get(qual) != rotulo:
             continue
+        ditas = da_cor if qual in EM_PALAVRA else do_texto
         # de uma a quatro palavras seguidas do texto. A letra sozinha só conta depois da palavra tamanho ou número
         casam = {(k, k + q) for k in range(len(ditas)) for q in range(1, 5) if "".join(ditas[k:k + q]) in conhecidos and k + q <= len(ditas)
                  and (len("".join(ditas[k:k + q])) > 1 or k and re.match(r"tam|n[o]?$|numero", ditas[k - 1]))}
         inteiros = {"".join(ditas[a:b]) for a, b in casam if not any((c, d) != (a, b) and c <= a and b <= d for c, d in casam)}
+        if qual in EM_PALAVRA:      # SACO PLÁSTICO: o plástico é do nome, e a compra não disse o material
+            inteiros = {i for i in inteiros if i not in do_nome}
         if len(inteiros) == 1:
-            saida[rotulo] = inteiros.pop()
+            valor = inteiros.pop()      # o 18 do texto livre é o mesmo 18 do texto com rótulo
+            saida[rotulo] = (medida(conhecidos[valor], n.unidades[rotulo], n.usadas[rotulo]) if rotulo in n.unidades else None) or valor
     return saida
 
 
@@ -332,6 +355,7 @@ def por_extenso(valor: Any, conhecidos: dict[str, str] | None = None) -> str:
     """O valor como a pessoa o escreve: 100 L, 20 x 30 cm, 75 g/m², 1/2 pol, AAA, A4, futebol de campo."""
     if not isinstance(valor, tuple):
         dito = re.sub(r"(?i)^tipo\s+(?=\S{3})", "", (conhecidos or {}).get(valor, valor)).strip()
+        dito = re.sub(r"(?i)^pvc\s*-\s*cloreto de polivinila", "PVC", dito)
         sigla = re.fullmatch(r"(?i)\w{1,2}|(\w)\1\1|[^\W\daeiouáéíóú]{3}|[a-z]{0,3}\d+[a-z]{0,3}", dito)
         return dito.upper() if sigla else dito.lower()
     numeros, unidade, entre = valor

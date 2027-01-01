@@ -17,18 +17,32 @@ from pathlib import Path
 from typing import Any
 
 from contato.compras_por_item import SEM_ACENTO, palavras
-from contato.medida_que_falta import ARTIGO, _escrita, partes
+from contato.medida_que_falta import ARTIGO, _escrita, _primeira, partes
 
 ARQUIVO = Path(__file__).parent / "dados" / "detalhes_do_preco.json"
-# A partir de que diferença o detalhe "muda o preço": .2 é 20%. É o único lugar deste número, e quem o decide é o dono do sistema. Enquanto é None, a pergunta não aparece, mesmo com a chave ligada
-MUDA_O_PRECO: float | None = None
-CHAVE = "PEDIDO_DETALHE_DO_PRECO"      # a pergunta só aparece com o valor "sim". Sem a variável, ela está desligada
-_MASCULINOS = frozenset(["tipo", "modelo", "formato", "numero", *(r for r, artigo in ARTIGO.items() if artigo == "o")])
+# A partir de que diferença o detalhe "muda o preço": .15 é 15%. É o único lugar deste número, e o dono do sistema o decidiu em 01/01/2027. Com None, a pergunta não aparece
+MUDA_O_PRECO: float | None = .15
+CHAVE = "PEDIDO_DETALHE_DO_PRECO"      # a pergunta está ligada. Com o valor "nao" na função da tela, ela some, sem publicar de novo
+_MASCULINOS = frozenset(["tipo", "material", "modelo", "formato", "numero", *(r for r, artigo in ARTIGO.items() if artigo == "o")])
 _ADJETIVOS = re.compile(r"(?i)^(?:intern|extern|tota|nomina|m[áa]xim|m[íi]nim|aproximad|volum[ée]tric|[úu]ti|fina|de$|do$|da$|dos$|das$|\()")
+EM_PALAVRA = frozenset(["cor", "material"])      # os detalhes em que o valor é sempre palavra: 100% ALGODÃO não é a medida 100
+_DE_DUAS_LETRAS = "branc|pret|amarel|vermelh|rox|pard|dourad|pratead|colorid|clar|escur|fosc|leitos|castanh|estampad|cromad"
+# a mesma cor e o mesmo material escritos de dois jeitos: BRANCO e BRANCA, INOX e AÇO INOXIDÁVEL, PVC - CLORETO DE POLIVINILA e PVC
+_O_MESMO = tuple((re.compile(a), b) for a, b in (
+    (rf"\b({_DE_DUAS_LETRAS})o(s?)\b", r"\1a\2"), (r"\bcyan\b", "ciano"), (r"\bpvc\W+cloreto de (?:poli)?vinila\b|\bcloreto (?:de )?polivinila\b", "pvc"), (r"\bna?[yi]lon\b|\bnaylon\b", "nailon"),
+    (r"(?:\baco )?\binox(?:idavel)?\b", "aco inoxidavel"), (r"\bmadeira (md[fp])\b", r"\1"), (r"\bpu\b", "poliuretano"), (r"\bmetalic[oa]\b", "metal"), (r"\bd[eo]\b", " ")))
+
+
+def igualado(texto: str) -> str:
+    """O texto sem acento e com um jeito só de escrever cada cor e cada material."""
+    limpo = texto.lower().translate(SEM_ACENTO)
+    for escrito, mesmo in _O_MESMO:
+        limpo = escrito.sub(mesmo, limpo)
+    return limpo
 
 
 def ligada() -> bool:
-    return MUDA_O_PRECO is not None and os.environ.get(CHAVE) == "sim"
+    return MUDA_O_PRECO is not None and os.environ.get(CHAVE) != "nao"
 
 
 @functools.lru_cache(maxsize=1)
@@ -36,10 +50,24 @@ def _itens() -> dict[tuple[str, ...], dict[str, Any]]:
     return {tuple(palavras(i["nome"])): i for i in json.loads(ARQUIVO.read_text(encoding="utf-8"))}
 
 
+@functools.lru_cache(maxsize=2)
+def _palavras_de(qual: str) -> frozenset[str]:
+    """As cores, ou os materiais, de uma palavra só que aparecem nas respostas de qualquer item."""
+    ditos = [palavras(igualado(v)) for i in _itens().values() if _primeira(i["rotulo"]) == qual for v, *_ in i["respostas"]]
+    return frozenset(d[0] for d in ditos if len(d) == 1)
+
+
 def _em_gente(rotulo: str) -> str:
-    """TIPO GOLA vira "tipo de gola", e DIMENSÕES 1 vira "dimensões"."""
+    """TIPO GOLA vira "tipo de gola", MATERIAL CABO, "material do cabo", e DIMENSÕES 1, "dimensões"."""
     primeira, *resto = [p for p in rotulo.lower().split() if not p.isdigit()]
-    return " ".join([primeira, *(["de"] if resto and not _ADJETIVOS.match(resto[0]) else []), *resto])
+    de = [] if not resto or _ADJETIVOS.match(resto[0]) else [_da_peca(resto[0]) if primeira in EM_PALAVRA else "de"]
+    return " ".join([primeira, *de, *resto])
+
+
+def _da_peca(peca: str) -> str:
+    """O material DA base, DO cabo, DOS filtros."""
+    artigo = "a" if re.search(r"(?:a|[çs]ão|base|haste|parte|superfície)s?$", peca) else "o"
+    return f"d{artigo}{'s' if peca.endswith('s') else ''}"
 
 
 def _frase(rotulo: str) -> str:
@@ -56,9 +84,25 @@ def _no_texto(rotulo: str, valor: str) -> str:
     return f"{valor} {nome.split(' de ', 1)[1]}" if nome.startswith("quantidade de ") and valor.isdigit() else f"{nome} {valor}"
 
 
+def _cita(texto: str, item: dict[str, Any]) -> bool:
+    """Se o texto cita uma cor, ou um material. "Camiseta roxa" já diz a cor, mesmo sem a roxa entre as respostas da camiseta."""
+    conhecidas = _palavras_de(_primeira(item["rotulo"])) | {p for v, *_ in item["respostas"] for p in palavras(igualado(v))}
+    return not (conhecidas - set(palavras(igualado(item["nome"])))).isdisjoint(palavras(igualado(texto)))
+
+
+def ja_diz(descricao: str, item: dict[str, Any]) -> bool:
+    """Se o item do Catálogo já diz o detalhe. A cor e o material podem estar noutro rótulo: PORTA, TIPO: ALUMÍNIO. O material do cabo não é o da peça."""
+    ditos, rotulo = partes(descricao)[1], item["rotulo"]
+    if rotulo in ditos or rotulo.lower() not in EM_PALAVRA:
+        return rotulo in ditos
+    return _cita(" ".join(f"{r} {v}" for r, v in ditos.items() if r and _primeira(r) != rotulo.lower()), item)
+
+
 def _dito(texto: str, rotulo: str, item: dict[str, Any]) -> bool:
     """Se a pessoa já disse este detalhe. Na dúvida, conta como dito, e a linha não pergunta."""
     valores = [v for v, *_ in item["respostas"]]
+    if _primeira(rotulo) in EM_PALAVRA:
+        return _cita(texto, item)
     do_valor = {p for v in valores for p in palavras(v) if not p[0].isdigit()} - set(palavras(item["nome"]))
     return not do_valor.isdisjoint(palavras(texto)) or _escrita(texto, rotulo, valores, [])
 
@@ -67,8 +111,7 @@ def pergunta(texto: str, descricao: str) -> dict[str, Any] | None:
     """{"pergunta", "respostas": [(o que a pessoa lê, o que entra no texto)]} do item escolhido, ou None."""
     if not ligada():
         return None
-    nome, ditos = partes(descricao)
-    item = _itens().get(tuple(palavras(nome)))
-    if not item or item["diferenca"] < (MUDA_O_PRECO or 0) or item["rotulo"] in ditos or _dito(texto, item["rotulo"], item):
+    item = _itens().get(tuple(palavras(partes(descricao)[0])))
+    if not item or item["diferenca"] < (MUDA_O_PRECO or 0) or ja_diz(descricao, item) or _dito(texto, item["rotulo"], item):
         return None
     return {"pergunta": _frase(item["rotulo"]), "respostas": [(v, _no_texto(item["rotulo"], v)) for v, *_ in item["respostas"]]}
