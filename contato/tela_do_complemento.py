@@ -103,7 +103,7 @@ def com_o_rascunho(c: dict) -> dict:
         v["partes"] = por_item.get(v["item_id"], v["partes"])
     com_as_respostas(c, enviado)
     c["enviado"] = {k: campos[k] for k in ("plano", "plano_outra", "dotacao", "dotacao_outra") if k in campos}
-    tocou = {"motivo": dela, "entrega": da_entrega, "variacao": por_item, "preco": enviado.get("precos"), **{n: n in campos or f"{n}_outra" in campos for n in ("plano", "dotacao")}}
+    tocou = {"motivo": dela, "data": "data" in campos, "entrega": da_entrega, "variacao": por_item, "preco": enviado.get("precos"), **{n: n in campos or f"{n}_outra" in campos for n in ("plano", "dotacao")}}
     c["mexeu"] = " ".join(nome for nome, tem in tocou.items() if tem)
     c["perguntas"] = {k: p for k, p in c["perguntas"].items() if not tocou.get(k)}
     return c

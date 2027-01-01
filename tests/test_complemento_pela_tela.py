@@ -110,6 +110,34 @@ def test_a_portaria_do_cadastro_chega_ao_papel_e_a_quem_elabora(con, fonte, saud
     assert "Portaria 12/2026" in tratar(fonte, "/usuarios", sessao=saude)["body"] or lida["pessoas"][str(quem)]["portaria"] == "Portaria 12/2026"
 
 
+@pytest.mark.parametrize("primeiro", ["motivo", "plano"])
+def test_a_data_acompanha_a_linha_do_plano_em_qualquer_ordem_de_chegada(con, fonte, saude, pedido, monkeypatch, primeiro):  # noqa: F811
+    """Com um dos dois modelos recusando por minutos, o motivo e a linha chegam em voltas diferentes da página. O papel dizia o dia da linha que o programa tinha sugerido antes."""
+    outro_dia = (HOJE + timedelta(days=70)).isoformat()
+    with db.escrever(con):
+        con.execute("UPDATE item_do_plano_anual SET data_desejada = %s WHERE numero_item = 8", (outro_dia,))
+    ditas = {"motivo": {"motivo": "A secretaria precisa de papel para imprimir receitas."}, "plano": {"plano": "ASSUNTOS: 2, 1\nSERVEM: 2"}}
+    perguntadas: list[set] = []
+    monkeypatch.setattr(tela, "perguntar_ao_modelo", lambda perguntas: perguntadas.append(set(perguntas)) or ditas[primeiro if len(perguntadas) == 1 else ({*ditas} - {primeiro}).pop()])
+    tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)
+    for _ in range(2):
+        corpo = tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "modelo"}, sessao=saude)["body"]
+    assert ({*ditas} - {primeiro}).pop() in perguntadas[1]      # o que faltou é perguntado de novo
+    campos = _campos(corpo)
+    assert campos["plano"] == "8" and tela_do_complemento._em_iso(campos["data"]) == outro_dia and "imprimir receitas" in corpo
+    assert "O sistema escreveu o motivo a partir do pedido. A data é a que o plano anual traz na linha 8." in corpo
+
+
+def test_o_dia_que_a_pessoa_nao_trocou_nao_fica_preso_no_rascunho(fonte, saude, pedido):  # noqa: F811
+    abre_de_novo = lambda: tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
+    abre_de_novo()
+    guarda = {"token": tok(saude), "processo": pedido, "acao": "rascunho", "motivo": "O motivo que ela escreveu."}
+    tratar(fonte, "/completar", "POST", guarda, sessao=saude)
+    assert 'data-mexeu="motivo"' in (corpo := abre_de_novo()) and _campos(corpo)["data"] == NA_TELA
+    tratar(fonte, "/completar", "POST", guarda | {"data": "31/12/2099"}, sessao=saude)
+    assert 'data-mexeu="motivo data"' in (corpo := abre_de_novo()) and _campos(corpo)["data"] == "31/12/2099"
+
+
 def test_o_motivo_do_modelo_com_numero_inventado_nao_entra():
     itens = [{"texto": "papel a4", "descricao": None, "quantidade": 20, "unidade": "resma"}]
     assert complemento_do_pedido.motivo_do_modelo("A secretaria precisa de papel para imprimir 5.000 receitas por mês.", itens) is None

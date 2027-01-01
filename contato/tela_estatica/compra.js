@@ -24,8 +24,9 @@
     document.addEventListener('submit', function (e) { if (!e.defaultPrevented) { para(); } }); window.addEventListener('pagehide', para);
     setTimeout(vai, 1000);
   };
-  // a IA estava cheia, e a resposta diz daqui a quanto tempo vale pedir de novo (contato/espera_da_ia.py). Em milissegundos, e zero quando ela respondeu
-  function aIaVolta(r) { return (Number(r.headers.get('x-volte-em')) || 0) * 1000; }
+  // a IA estava cheia, e a resposta diz daqui a quantos segundos vale pedir de novo (contato/espera_da_ia.py). Zero quando ela respondeu. Quem faz a espera crescer é a conta do tela.js
+  function aIaVolta(r) { return Number(r.headers.get('x-volte-em')) || 0; }
+  var contaDaIa = window.voltaDaIa || function () { return function (segundos) { return segundos * 1000; }; };
   // o que chega depois não mexe no que a pessoa está usando: a parte onde está o mouse ou o cursor, ou a primeira à vista, fica no mesmo lugar da janela
   var rato = null;
   document.addEventListener('pointermove', function (e) { rato = e.pointerType === 'mouse' ? e.target : null; }, { passive: true });
@@ -87,11 +88,11 @@
   }
   // as três compras que podem servir de modelo (contato/modelo_em_tres.py): a página as pede assim que abre, e elas entram com a melhor já escolhida. Ninguém espera por elas para usar o resto
   todos('[data-as-tres]').forEach(function (lugar) {
-    var f = lugar.closest('form'), ate = Date.now() + 60000, daVez = null;
+    var f = lugar.closest('form'), ate = Date.now() + 60000, daVez = null, conta = contaDaIa();
     var deNovo = function () { if (Date.now() < ate) { setTimeout(pede, 1000); } }, mexeuNasTres = false;
     ['change', 'click'].forEach(function (gesto) { lugar.addEventListener(gesto, function (e) { if (e.target.matches('input')) { mexeuNasTres = true; } }); });
     var pede = function () {
-      if (Date.now() >= ate) { return; }
+      if (Date.now() >= ate || lugar.entrou && mexeuNasTres) { return; }      // quem já escolheu não precisa da que a IA escolheria
       var corta = daVez = new AbortController(), dados = new URLSearchParams();
       dados.set('acao', 'as_tres'); dados.set('escolhida', lugar.getAttribute('data-escolhida') || '');
       if (lugar.hasAttribute('data-obriga')) { dados.set('obriga', '1'); }
@@ -100,7 +101,7 @@
       fetch(lugar.getAttribute('data-as-tres'), { method: 'POST', body: dados, credentials: 'same-origin', signal: corta.signal }).then(function (r) {
         if (r.status !== 200) { deNovo(); return null; }
         // a IA estava cheia: a lista entra já, e a que ela escolher entra depois, se a pessoa ainda não escolheu
-        var volta = aIaVolta(r), deAntes = lugar.entrou;
+        var volta = conta(aIaVolta(r)), deAntes = lugar.entrou;
         if (volta) { ate = Date.now() + volta + 60000; setTimeout(pede, volta); }
         return r.text().then(function (html) {
           if (deAntes && (volta || mexeuNasTres || emUso(lugar))) { return; }
@@ -182,7 +183,7 @@
     }
     // a página recusada e o rascunho voltam com o que a pessoa escreveu, e isso já é dela. O que o pacote de interface devolveu antes deste arquivo ligar também: o campo está diferente do que veio do servidor
     var mexeu = {}, dela = function (el) { var f = el.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } };
-    ((completar.getAttribute('data-mexeu') || '') + (completar.hasAttribute('data-recusada') ? ' entrega variacao preco' : '')).split(' ').forEach(function (nome) { mexeu[nome] = 1; });
+    ((completar.getAttribute('data-mexeu') || '') + (completar.hasAttribute('data-recusada') ? ' entrega variacao preco data' : '')).split(' ').forEach(function (nome) { mexeu[nome] = 1; });
     var campos = function (r) { return todos('input,select,textarea', r).filter(function (c) { return c.name && c.closest('[data-assunto]'); }); };
     var devolvidos = campos(completar).filter(diferente); devolvidos.forEach(dela);
     // o envio que caiu volta pelo pacote, que liga depois deste arquivo e avisa cada campo mexido (aoMexer). Com o rascunho na página, a frase é uma só: a do servidor, que sabe se a confirmação entrou
@@ -198,6 +199,7 @@
     var escrito = function () {
       var s = new URLSearchParams();
       campos(completar).forEach(function (c) {
+        if (c.hasAttribute('data-dia') && !mexeu.data && !diferente(c)) { return; }      // o dia que ela não trocou ainda é sugestão, e acompanha a linha do plano (data, em data-mexeu, quer dizer que é dela)
         if (mexeu[c.closest('[data-assunto]').getAttribute('data-assunto')] && (c.type !== 'radio' || c.checked)) { s.set(c.name, c.type === 'checkbox' && !c.checked ? '0' : c.value); }
       });
       return s.toString();
@@ -243,6 +245,13 @@
     document.addEventListener('visibilitychange', function () { if (document.hidden && Date.now() - ultima >= ENTRE) { guarda(); } });      // o celular pode fechar a página escondida sem avisar
 
     if (completar.hasAttribute('data-perguntar')) {
+      // o dia é o da linha do plano que está marcada. Quem escreveu o motivo e não mexeu no dia recebe o da linha que chegou, e quem já escolheu a linha fica com o dia que estava na página
+      var ESCREVEU = 'O sistema escreveu o motivo a partir do pedido. ';
+      var passaODia = function (de, para) {
+        var dia = $('input[data-dia]', para), outro = $('input[data-dia]', de), origem = $('[data-de-onde]', para), outra = $('[data-de-onde]', de);
+        dia.value = dia.defaultValue = outro.value;
+        if (origem && outra) { origem.textContent = (origem.textContent.indexOf(ESCREVEU) ? '' : ESCREVEU) + outra.textContent.replace(ESCREVEU, ''); }
+      };
       var nomes = { motivo: 'o motivo', plano: 'a linha do plano', dotacao: 'a dotação' };
       diz(mexeu.motivo ? 'O sistema ainda está comparando o pedido com o plano anual. Você já pode confirmar.'
         : 'O sistema está escrevendo o motivo e comparando o pedido com o plano anual e com as dotações. Você já pode confirmar.');
@@ -259,18 +268,20 @@
       window.addEventListener('pagehide', larga);
       var envio = new URLSearchParams(); envio.set('acao', 'modelo');
       ['token', 'processo'].forEach(function (n) { envio.set(n, completar.elements[n].value); });
-      var ainda = frase.textContent, volta = 0;
+      var ainda = frase.textContent, volta = 0, conta = contaDaIa();
       (function pergunta() { fetch(completar.action, { method: 'POST', body: envio, credentials: 'same-origin', signal: sai.signal })
-        .then(function (r) { volta = aIaVolta(r); return r.ok ? r.text() : ''; }).then(function (html) {
+        .then(function (r) { volta = conta(aIaVolta(r)); return r.ok ? r.text() : ''; }).then(function (html) {
         var caixa = document.createElement('div'); caixa.innerHTML = html;
         parado(completar, function () {
-          var trocou = [];
+          var trocou = [], daLinhaDela = mexeu.plano || usando($('[data-assunto="plano"]', completar));
           todos('[data-assunto]', caixa).forEach(function (novo) {
             var nome = novo.getAttribute('data-assunto'), velho = $('[data-assunto="' + nome + '"]', completar);
             if (velho && !mexeu[nome] && !usando(velho)) {
+              if (nome === 'motivo' && daLinhaDela) { passaODia(velho, novo); }
               // o campo do dia é o mesmo de antes com o valor novo, porque é nele que a tela.js põe as barras
               todos('input[data-dia]', novo).forEach(function (dia) { var de = document.getElementById(dia.id); de.value = dia.value; dia.replaceWith(de); });
-              velho.replaceWith(novo); trocou.push(nomes[nome]); }
+              velho.replaceWith(novo); trocou.push(nomes[nome]);
+            } else if (velho && nome === 'motivo' && !mexeu.data && !daLinhaDela && !diferente($('input[data-dia]', velho)) && !usando($('input[data-dia]', velho))) { passaODia(novo, velho); marca(); }
           });
           if (volta) { diz(ainda); setTimeout(pergunta, volta); return; }      // a IA estava cheia: o que já veio fica, e a página pede o resto sozinha
           diz(trocou.length === 3 ? 'O motivo, a linha do plano e a dotação estão prontos para você conferir.' : trocou.length ? 'Pronto para você conferir: ' + trocou.join(', ').replace(/, ([^,]*)$/, ' e $1') + '.' : '');
@@ -456,20 +467,23 @@
   // os preços: cada chamada confere os itens que cabem em 20 segundos, e a seguinte continua de onde ela parou. A chamada que cai é feita de novo, e quem espera não faz nada.
   // Com para() valendo, a chamada seguinte não sai
   var voltaDaIa = 0;      // daqui a quanto tempo a IA disse que volta. Sem isso, vale o intervalo da página
+  var contaDosPrecos = contaDaIa();
   function preparaOsPrecos(url, diz, fim, para) {
-    var prontos = 0, paradas = 0, quedas = 0;
+    var prontos = 0, paradas = 0, quedas = 0, dito = 0;
     voltaDaIa = 0;
     (function pede() {
       if (para && para()) { fim(false, prontos); return; }
       fetch(url, { credentials: 'same-origin', keepalive: true }).then(function (r) {
         if (!r.ok || r.redirected) throw new Error('sem resposta');
-        voltaDaIa = aIaVolta(r);
+        dito = aIaVolta(r);
         return r.json();
       }).then(function (d) {
         prontos += d.prontos;
+        if (d.prontos) contaDosPrecos(0);      // andou: a espera recomeça do menor
+        voltaDaIa = contaDosPrecos(dito);
         if (d.esperando && !d.prontos) { setTimeout(pede, 2000); return; }      // outra página está conferindo estes itens: esta espera, e o modelo não é pago de novo
         paradas = d.prontos ? 0 : paradas + 1;
-        if (!d.faltam || paradas > 1) { fim(!d.faltam, prontos); return; }
+        if (!d.faltam || voltaDaIa || paradas > 1) { fim(!d.faltam, prontos); return; }
         diz(prontos);
         setTimeout(pede, paradas ? 1000 : 0);      // o modelo fora do ar: mais uma chamada, e a página abre com a pesquisa do próprio banco
       }).catch(function () {
@@ -632,7 +646,7 @@
   function demora() { var conta = $('[data-muda=conta]'); if (conta) conta.textContent = conta.getAttribute('data-demora'); }
   if (procura) {
     proxima = setTimeout(function () { trazOsPrecos(); }, 2000);
-    preparaOsPrecos(procura.getAttribute('data-prepara'), function (prontos) { if (prontos) trazOsPrecos(); else demora(); }, function (tudo) {
+    preparaOsPrecos(procura.getAttribute('data-prepara') + '&vazia=1', function (prontos) { if (prontos) trazOsPrecos(); else demora(); }, function (tudo) {
       if (!tudo) {
         var aqui = new URL(location.href);
         aqui.searchParams.set('procura', '1');

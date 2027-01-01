@@ -258,7 +258,7 @@ FUSO = timezone(timedelta(hours=-3))
 # {o texto de sistema: o nome da pergunta na tela Custo de IA}. contato/juiz_dos_precos.py põe as dele. Pergunta sem nome reprova em tests/test_custo_de_tudo_no_banco.py
 TAREFAS = {SISTEMA: "escolha_da_compra", SISTEMA_COM_PARECIDA: "escolha_da_compra", SISTEMA_DE_FORA: "escolha_em_outros_orgaos", SISTEMA_DOS_NOMES: "nomes_da_coisa"}
 # as perguntas que a pessoa espera para ver a lista: a recusa quase não segura a página, que mostra o que já tem e pede de novo sozinha (contato/espera_da_ia.py). As outras esperam até o tempo delas
-ESPERA_COM_A_PESSOA_S, COM_A_PESSOA = 1.0, (SISTEMA_COM_PARECIDA, SISTEMA_DE_FORA, SISTEMA_DOS_NOMES)
+ESPERA_COM_A_PESSOA_S, COM_A_PESSOA = espera_da_ia.COM_A_PESSOA_S, (SISTEMA_COM_PARECIDA, SISTEMA_DE_FORA, SISTEMA_DOS_NOMES)
 
 
 def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: float = TEMPO_DA_CHAMADA_S) -> dict:

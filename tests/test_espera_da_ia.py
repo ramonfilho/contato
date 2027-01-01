@@ -113,6 +113,50 @@ def test_a_recusa_de_dois_minutos_desiste_sem_esperar_e_diz_quando_voltar(relogi
     assert juiz.chamar("k", PEDIDO, api, 20.0) and len(api.tempos) == 2
 
 
+def test_sem_o_tempo_pedido_as_recusas_seguidas_fecham_a_porta_cada_vez_por_mais_tempo(relogio):
+    api, fechada = Api(relogio, *[529] * 99), []
+    while len(fechada) < 6:
+        antes = len(api.tempos)
+        with pytest.raises(juiz.ErroDoJuiz) as erro, espera_da_ia.a_pessoa_espera():
+            juiz.chamar("k", PEDIDO, api, 8.0)
+        assert erro.value.volte_em >= 5      # a página nunca volta em meio segundo
+        if espera := espera_da_ia._falta(espera_da_ia._livre_em, PEDIDO["model"]):
+            fechada.append(espera)
+            saiu = len(api.tempos)
+            with pytest.raises(juiz.ErroDoJuiz):
+                juiz.chamar("k", PEDIDO, api, 4.0)      # com a porta fechada, nenhuma pergunta sai
+            assert len(api.tempos) == saiu and saiu - antes <= 2
+            relogio.agora += espera
+    assert fechada == pytest.approx([5, 10, 20, 40, 40, 40]) and len(api.tempos) == espera_da_ia.SEGUIDAS + 5
+    api.fila.clear()
+    juiz.chamar("k", PEDIDO, api, 8.0)
+    api.fila += [529] * espera_da_ia.SEGUIDAS
+    for _ in range(3):
+        with pytest.raises(juiz.ErroDoJuiz), espera_da_ia.a_pessoa_espera():
+            juiz.chamar("k", PEDIDO, api, 8.0)
+    assert espera_da_ia._falta(espera_da_ia._livre_em, PEDIDO["model"]) == pytest.approx(5)      # ele respondeu no meio, e a conta recomeçou
+
+
+def test_as_perguntas_recusadas_juntas_contam_uma_vez_so(relogio):
+    saiu = relogio.agora
+    for _ in range(20):
+        espera_da_ia._recusou("m", None, saiu)
+    assert espera_da_ia._recuo["m"] == (espera_da_ia.SEGUIDAS, 1) and espera_da_ia._falta(espera_da_ia._livre_em, "m") == 5
+
+
+def test_com_a_pessoa_esperando_a_pergunta_quase_nao_segura_e_depois_volta_ao_normal(relogio):
+    with espera_da_ia.a_pessoa_espera(), pytest.raises(juiz.ErroDoJuiz):
+        juiz.chamar("k", PEDIDO, Api(relogio, 529, 529, 529), 8.0)
+    assert sum(relogio.dormiu) <= espera_da_ia.COM_A_PESSOA_S
+    relogio.dormiu.clear()
+    assert juiz.chamar("k", PEDIDO, Api(relogio, 529, 529), 8.0) and len(relogio.dormiu) == 2
+
+
+def test_o_zero_no_cabecalho_nao_vira_uma_enxurrada(relogio):
+    juiz.chamar("k", PEDIDO, Api(relogio, 429, 429, 429, espera="0"), 20.0)
+    assert relogio.dormiu == sorted(relogio.dormiu) and relogio.dormiu[0] >= 0.5
+
+
 def test_a_conexao_que_caiu_tarde_nao_se_paga_de_novo_na_mesma_chamada(relogio, monkeypatch):
     monkeypatch.setattr(juiz, "REPETE_ATE_S", -1.0)
     api = Api(relogio, "queda")

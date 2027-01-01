@@ -682,11 +682,13 @@ def o_modelo_disse(con: db.Conexao, usuario_id: int, processo_id: int, *, respos
             classes = _classes_do_pedido(p["itens"])
             exatas = sorted((l for l in plano if l["secretaria_slug"] == p["secretaria"] and _nome_igual(l["classe"]) in classes and l not in linhas), key=lambda l: -(l["valor"] or 0))[:1]
             novas.append(("plano", *arrumar_plano(linhas + exatas, assuntos_que_servem(respostas["plano"], plano), p["itens"], p["secretaria"], ano)))
-    if "motivo" in abertas:
-        texto, linha = motivo_do_modelo(respostas.get("motivo", ""), p["itens"]), novas[0][1] if novas else next((g["valor"] for g in p["gravadas"] if g["assunto"] == "plano"), {})
+    escrito = False
+    if motivo := next((g for g in p["gravadas"] if g["assunto"] == "motivo" and not g["confirmado"]), None):      # a data acompanha a linha do plano também quando o motivo chegou antes dela
+        texto = motivo_do_modelo(respostas.get("motivo", ""), p["itens"]) if "motivo" in abertas else ""
+        linha, escrito = novas[0][1] if novas else next((g["valor"] for g in p["gravadas"] if g["assunto"] == "plano"), {}), bool(texto) or motivo["pelo_modelo"]
         dia, de_onde = data_da_compra(linha, hoje)
-        if texto or dia != abertas["motivo"]["valor"]["data"]:
-            novas.append(("motivo", {**abertas["motivo"]["valor"], "data": dia, **({"motivo": texto} if texto else {})}, [], ("O sistema escreveu o motivo a partir do pedido. " if texto else "") + de_onde))
+        if texto or dia != motivo["valor"]["data"]:
+            novas.append(("motivo", {**motivo["valor"], "data": dia, **({"motivo": texto} if texto else {})}, [], ("O sistema escreveu o motivo a partir do pedido. " if escrito else "") + de_onde))
     if "dotacao" in abertas and "dotacao" in respostas and (antes := [abertas["dotacao"]["valor"], *abertas["dotacao"]["opcoes"]]):
         ordem = [antes[n - 1] for n in numeros_da_resposta(respostas["dotacao"], "DOTACOES") if 1 <= n <= len(antes)]
         if ordem:
@@ -695,7 +697,7 @@ def o_modelo_disse(con: db.Conexao, usuario_id: int, processo_id: int, *, respos
         with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
             ja = {g["assunto"] for g in _gravadas(a, processo_id) if g["confirmado"]}            # a pessoa pode ter confirmado enquanto o modelo pensava
             for assunto, valor, opcoes, origem in (n for n in novas if n[0] not in ja):
-                _gravar(a, usuario_id, processo_id, assunto, None, valor, opcoes, origem, pelo_modelo=True)
+                _gravar(a, usuario_id, processo_id, assunto, None, valor, opcoes, origem, pelo_modelo=assunto != "motivo" or escrito)
     return ler(con, usuario_id, processo_id)
 
 

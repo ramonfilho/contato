@@ -28,6 +28,15 @@
     if (pedida) troca(); else setTimeout(trocar, 250);
   }
   window.trocaSozinha = function (faz) { troca = faz; trocar(); };
+  // A IA estava cheia (contato/espera_da_ia.py): em quantos milissegundos a página pede de novo. Nunca menos do que a API disse, e a cada recusa seguida o dobro: 5, 10, 20 e 40 segundos,
+  // com um pouco de sorteio, para as pessoas não voltarem juntas. Com zero, ela respondeu, e a conta recomeça
+  window.voltaDaIa = function () {
+    var vezes = 0;
+    return function (dito) {
+      if (!dito) { vezes = 0; return 0; }
+      return 1000 * Math.max(dito, Math.min(40, 5 * Math.pow(2, vezes++)) * (1 + Math.random() / 4));
+    };
+  };
   // a página nova já foi pedida e ainda não chegou: o que a pessoa aperta agora ainda é desta. A troca para, e volta a esperar a vez dela
   ['pointerdown', 'keydown'].forEach(function (gesto) { window.addEventListener(gesto, function () {
     if (!pedida) return;
@@ -774,7 +783,7 @@
   // A IA estava cheia (contato/espera_da_ia.py): a lista entrou sem o que ela diria, e data-volte-em diz em quantos segundos vale pedir de novo. A página pede sozinha, sem frase nenhuma,
   // até ela responder. `pedir` devolve o pedaço novo, e `trocar` o põe no lugar. Se a pessoa já escolheu uma compra, abriu uma para ler ou está com o cursor nela, a lista dela fica.
   function quandoAIaVoltar(onde, pedir, trocar) {
-    var sinal = onde && (onde.matches('[data-volte-em]') ? onde : $('[data-volte-em]', onde)), usou = false;
+    var sinal = onde && (onde.matches('[data-volte-em]') ? onde : $('[data-volte-em]', onde)), usou = false, conta = window.voltaDaIa();
     if (!sinal) return;
     onde.addEventListener('click', function (e) { if (e.target.closest('label, input, summary')) usou = true; });
     function depois(segundos) {
@@ -782,10 +791,10 @@
         if (!onde.isConnected || usou) return;      // uma busca nova já trocou a lista, ou a pessoa já escolheu nela
         pedir().then(function (novo) {
           var falta = novo && (novo.matches('[data-volte-em]') ? novo : $('[data-volte-em]', novo));
-          if (!novo || falta) { depois(falta ? Number(falta.getAttribute('data-volte-em')) : 10); return; }
+          if (!novo || falta) { depois(falta ? Number(falta.getAttribute('data-volte-em')) : 5); return; }
           if (onde.isConnected && !usou && !onde.contains(document.activeElement)) semEmpurrar(onde, function () { trocar(novo); });
-        }, function () { depois(10); });
-      }, segundos * 1000);
+        }, function () { depois(5); });
+      }, conta(segundos));
     }
     depois(Number(sinal.getAttribute('data-volte-em')));
   }
@@ -821,10 +830,11 @@
     var dados = new URLSearchParams(new FormData(form));
     form.remove();             // uma pergunta por lista
     lista.etiquetando = true;
+    var conta = window.voltaDaIa();
     (function pergunta() { fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) {
       if (!r.ok || r.redirected) throw new Error('resposta ' + r.status);
-      var volta = Number(r.headers.get('x-volte-em'));      // a IA estava cheia: as etiquetas que faltam são pedidas de novo sozinhas
-      if (volta) setTimeout(function () { if (lista.isConnected) pergunta(); }, volta * 1000);
+      var volta = conta(Number(r.headers.get('x-volte-em')));      // a IA estava cheia: as etiquetas que faltam são pedidas de novo sozinhas
+      if (volta) setTimeout(function () { if (lista.isConnected) pergunta(); }, volta);
       return r.json();
     }).then(function (ditas) {
       todos('li.compra', lista).forEach(function (c) {

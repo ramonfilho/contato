@@ -20,7 +20,7 @@ from datetime import date, timedelta
 from typing import Any
 from urllib.parse import quote, urlencode
 
-from contato import preparo_dos_precos
+from contato import espera_da_ia, preparo_dos_precos
 from contato import etapas_da_compra as etapas
 from contato import tabela_dos_precos as tabela_dos_precos_do_processo
 from contato import tela_da_compra as tc
@@ -773,7 +773,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         if not erro:
             return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito={feito}")
     if metodo == "GET" and consulta.get("prepara") == "1":
-        return tela._em_json(200, fonte.preparar_precos(usuario_id, numero))
+        with espera_da_ia.a_pessoa_espera(consulta.get("vazia") == "1"):      # a lista ainda está sem preço: o provisório aparece logo, e a página completa depois
+            return tela._em_json(200, fonte.preparar_precos(usuario_id, numero))
     if metodo == "GET" and (qual := inteiro(consulta.get("anexo"))):
         return baixar_a_proposta(tela, fonte.anexo_da_cotacao(usuario_id, numero, qual)) or tc.nao_achou(tela, base, cascata)
     compra = compra or fonte.compra(usuario_id, numero)

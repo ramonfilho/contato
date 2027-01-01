@@ -7,12 +7,14 @@ from __future__ import annotations
 import re
 import threading
 import time
+from datetime import date, timedelta
 
 import pytest
 
-from contato import espera_da_ia, tela_do_piloto
+from contato import db, espera_da_ia, tela_do_piloto
 from contato import juiz_da_base_de_leitura as juiz
 from tests.test_compra_no_navegador import site as site_da_compra  # noqa: F401
+from tests.test_complemento_pela_tela import semear_plano
 from tests.test_compras_para_escolher import _de_fora, compras, con, processo, site, usuarios  # noqa: F401
 from tests.test_espera_no_navegador import TRES, _de_fora_com, _na_tela, navegador, pagina  # noqa: F401
 from tests.test_precos_no_navegador import Pessoa, _compra, _modelo_na_porta
@@ -59,6 +61,19 @@ def test_a_lista_de_contagem_abre_na_hora_e_se_marca_sozinha_quando_a_ia_volta(p
     total = len(pagina.buscas)
     pagina.passar(60)
     assert len(pagina.buscas) == total      # respondida, a página não pergunta mais
+
+
+def test_a_cada_recusa_seguida_a_pagina_espera_mais_para_pedir_de_novo(pagina, processo, compras, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(tela_do_piloto, "julgar_candidatas", _recusa(0.6))      # o que a API diz é pouco, e quem faz crescer é a página
+    pagina.abrir(processo)
+    playwright.expect(pagina.pg.locator("#lista li.compra")).to_have_count(3)
+    ditas, esperas, desde = len(pagina.buscas), [], 0
+    while len(esperas) < 5 and desde < 60:
+        pagina.passar(1)
+        desde += 1
+        if len(pagina.buscas) > ditas:
+            ditas, desde = len(pagina.buscas), esperas.append(desde) or 0
+    assert len(esperas) == 5 and all(menos - 1 <= e <= menos * 1.25 + 2 for e, menos in zip(esperas, (5, 10, 20, 40, 40), strict=True)), esperas
 
 
 def test_o_que_a_pessoa_esta_escrevendo_nao_entra_na_pergunta_de_novo(pagina, processo, compras, monkeypatch):  # noqa: F811
@@ -139,20 +154,59 @@ def test_a_verba_troca_sozinha_quando_a_ia_volta_e_a_que_a_pessoa_marcou_fica(na
         p.pg.wait_for_timeout(100)
     p.pg.wait_for_timeout(500)
     assert "Você já pode confirmar." in frase.inner_text() and not RUIM.search(p.pg.inner_text("#conteudo"))      # a IA ainda cheia, e a pessoa livre
-    playwright.expect(frase).to_contain_text("para você conferir", timeout=12_000)
-    assert len(vezes) == 3 and all(b - a >= 2 for a, b in zip(vezes, vezes[1:]))
+    playwright.expect(frase).to_contain_text("para você conferir", timeout=20_000)
+    assert len(vezes) == 3 and vezes[1] - vezes[0] >= 5 and vezes[2] - vezes[1] >= 10
     assert (p.pg.input_value("#motivo") == "Texto da pessoa.") is mexeu
+    assert defeitos == []
+
+
+@pytest.mark.parametrize("mexeu", ["motivo", "motivo e dia", "motivo e linha", "linha"])
+def test_quem_ja_escreveu_o_motivo_fica_com_o_dia_da_linha_que_chegou_depois(navegador, site_da_compra, monkeypatch, mexeu):  # noqa: F811
+    voltou, vezes = threading.Event(), []
+
+    def perguntar(perguntas):
+        vezes.append(1)
+        if len(vezes) == 1:
+            voltou.wait(20)
+            espera_da_ia.avisar_a_pagina(2)
+            return {}
+        return {"plano": "ASSUNTOS: 2, 1\nSERVEM: 2", "motivo": "A secretaria precisa de papel para o trabalho das unidades de saúde."}
+    monkeypatch.setattr(tela_do_piloto, "perguntar_ao_modelo", perguntar)
+    e, defeitos = _espera(site_da_compra, monkeypatch), []
+    dia = (date.today() + timedelta(days=70)).isoformat()
+    con = site_da_compra.con()
+    semear_plano(con)
+    with db.escrever(con):
+        con.execute("UPDATE item_do_plano_anual SET data_desejada = %s WHERE numero_item = 8", (dia,))
+    p = Pessoa(navegador, site_da_compra, "saude", 1280, defeitos)
+    p.pg.goto(f"{site_da_compra.raiz}/completar?processo={e.pedido()}")
+    p.pg.locator("form[data-completar] [data-estado]").get_by_text("Você já pode confirmar.").wait_for()
+    antes, da_linha = p.pg.input_value("#data"), "/".join(reversed(dia.split("-")))
+    if "motivo" in mexeu:
+        p.pg.fill("#motivo", "Texto da pessoa.")
+    if "dia" in mexeu:
+        p.pg.fill("#data", "31/12/2099")
+    if "linha" in mexeu:
+        p.pg.locator("label", has_text="A compra não está no plano").click()
+    p.pg.evaluate("document.activeElement.blur()")
+    voltou.set()
+    playwright.expect(p.pg.locator("form[data-completar] [data-estado]")).not_to_contain_text("Você já pode confirmar.", timeout=12_000)
+    assert len(vezes) == 2 and p.pg.locator("input[name=plano]:checked").get_attribute("value") == ("fora" if "linha" in mexeu else "8")
+    assert p.pg.input_value("#data") == {"motivo": da_linha, "motivo e dia": "31/12/2099"}.get(mexeu, antes) and antes != da_linha      # com a linha dela, o dia da outra não entra
+    assert ("Texto da pessoa." in p.pg.input_value("#motivo")) is ("motivo" in mexeu)
+    assert ("na linha 8" in p.pg.inner_text("[data-assunto=motivo] [data-de-onde]")) is (mexeu == "motivo")
     assert defeitos == []
 
 
 @pytest.mark.parametrize("escolheu", [False, True])
 def test_as_tres_de_modelo_vem_com_a_melhor_marcada_quando_a_ia_volta(navegador, site_da_compra, monkeypatch, escolheu):  # noqa: F811
     e, defeitos = _espera(site_da_compra, monkeypatch), []
-    de_sempre, voltou, cheias = e.site.fonte.tres_compras, threading.Event(), []
+    de_sempre, voltou, cheias, depois = e.site.fonte.tres_compras, threading.Event(), [], []
 
     def tres(*a, **q):
         lista = de_sempre(*a, **q)
         if voltou.is_set():
+            depois.append(1)
             return lista
         cheias.append(1)
         return {**lista, "sugerida": None, "modelo_disse": "falhou", "volte_em": 2.0}
@@ -168,10 +222,11 @@ def test_as_tres_de_modelo_vem_com_a_melhor_marcada_quando_a_ia_volta(navegador,
         p.pg.locator("label", has_text="Seguir sem modelo").click()
     voltou.set()
     if escolheu:
-        p.pg.wait_for_timeout(5000)
+        p.pg.wait_for_timeout(14_000)
+        assert len(cheias) == 2 and not depois      # quem já escolheu não pede de novo
         assert p.pg.locator(MARCADA).get_attribute("value") == "sem_modelo" and p.pg.get_by_text("Escolha a que serve de modelo").count() == 1
     else:
-        p.pg.locator(MARCADA).wait_for(state="attached", timeout=12_000)
+        p.pg.locator(MARCADA).wait_for(state="attached", timeout=16_000)
         assert p.pg.locator(MARCADA).get_attribute("value") != "sem_modelo"
     assert defeitos == []
 
