@@ -152,7 +152,7 @@ def test_o_codigo_que_a_pessoa_ja_tinha_escolhido_fica_e_a_pagina_diz_que_ele_e_
 def _pdf(linhas, *, total=None, do_orgao=None, da_unidade=None):
     """O texto do PDF com as três tabelas que o comando confere, no formato do pdftotext."""
     soma = sum(l[-1] for l in linhas)
-    com_ponto = lambda n: f"{n:,}".replace(",", ".")  # noqa: E731
+    com_ponto = lambda n: f"{n:,}".replace(",", ".")
     quadro = "\n".join(f"{l[4]}        {l[2]}.{l[3]}   {l[5]}   {l[6]}    {com_ponto(l[7])}" for l in linhas)
     return (f"Total das Despesas          {com_ponto(total or soma)}\n\n Código          Especificação           Total\n\n    13       SECRETARIA MUNICIPAL DE SAÚDE        {com_ponto(do_orgao or soma)}\n\n Total      {com_ponto(soma)}\n"
             f"       {orcamento.QUADRO}\nÓrgão:    113 - SAÚDE\n\nUnidade:       1 - FUNDO DE SAÚDE\n{quadro}\nTotal por Fonte\nTotal:       {com_ponto(da_unidade or soma)}\n\nTotal Geral:      {com_ponto(soma)}\n")

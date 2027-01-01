@@ -388,6 +388,18 @@ def test_tudo_o_que_a_pagina_grava_passa_com_o_usuario_do_ar(con, fonte, saude, 
     assert fonte.identificar_usuario(central, quem, "Agente administrativo", "1234-5", "Portaria 12/2026") == {"mudou": True}
 
 
+def test_o_orcamento_cortado_que_nao_soma_o_total_declarado_e_recusado(con, tmp_path):  # noqa: F811
+    from contato import orcamento_da_prefeitura as orcamento
+
+    orcamento.carregar(con)
+    guardado = json.loads(orcamento.ARQUIVO.read_text(encoding="utf-8"))
+    ano = next(iter(guardado["anos"]))
+    menor = tmp_path / "menor.json"
+    menor.write_text(json.dumps({**guardado, "anos": {ano: guardado["anos"][ano][:-1]}}), encoding="utf-8")
+    with pytest.raises(orcamento.OrcamentoInvalido, match="declara lei com total"):
+        orcamento.carregar(con, menor)
+
+
 def test_a_pagina_recusada_volta_com_a_linha_e_a_dotacao_que_a_pessoa_escreveu(con, fonte, saude, pedido):  # noqa: F811
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
     enviado = _campos(corpo) | {"endereco": "Rua Dois, 225", "plano": "outra", "plano_outra": "5555", "dotacao": "outra", "dotacao_outra": "1131.10.301"}

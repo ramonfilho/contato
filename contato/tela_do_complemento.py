@@ -8,14 +8,12 @@ estiver errado e confirma tudo num botão. O campo recusado volta com o que ela 
 from __future__ import annotations
 
 import re
-from datetime import date
 from typing import Any
 
-from contato import db, orcamento_da_prefeitura
 from contato import etapas_da_compra as etapas
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
-from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES, SEM_SECRETARIA, ainda_muda, ano_da_compra
+from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES, SEM_SECRETARIA, ainda_muda
 from contato.tela_da_compra import CHAVE_DA_MEDIDA, bloco_do_preco
 from contato.tela_visual import _e
 
@@ -43,7 +41,10 @@ def _do_orcamento(um: dict) -> str:
     pessoa escreve um código que é da lei anterior (data-de-antes, no compra.js)."""
     if not {"codigo", "registro_de_precos"} & um.keys():
         return ""
-    ano = ano_da_compra(date.fromisoformat(db.agora_iso()[:10]))
+    from datetime import date
+
+    from contato import complemento_do_pedido, db, orcamento_da_prefeitura
+    ano = complemento_do_pedido.ano_da_compra(date.fromisoformat(db.agora_iso()[:10]))
     dito, saiu = orcamento_da_prefeitura.aviso_da_verba([v.get("codigo") or "" for v in um.get("verbas") or [um]], ano), " ".join(sorted(orcamento_da_prefeitura.so_de_antes(ano)[1]))
     return (tc._se(_e(dito), '<p class="ajuda" data-do-orcamento>', "</p>")
             + tc._se(saiu, f'<span class="ajuda" role="status" data-frase="{_e(orcamento_da_prefeitura.frase_do_antigo(ano) if saiu else "")}" data-de-antes="', '"></span>'))

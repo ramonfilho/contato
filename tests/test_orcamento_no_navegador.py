@@ -13,7 +13,7 @@ JS = Path(tela_do_complemento.__file__).parent / "tela_estatica" / "compra.js"
 
 
 def test_o_codigo_de_2026_e_reconhecido_enquanto_a_pessoa_escreve(navegador):  # noqa: F811
-    antigo = sorted(orcamento_da_prefeitura.so_de_antes(2027)[1])[0]
+    antigo = min(orcamento_da_prefeitura.so_de_antes(2027)[1])
     frase = orcamento_da_prefeitura.frase_do_antigo(2027)
     bloco = tela_do_complemento.bloco_da_dotacao({"itens": [], "opcoes": {}, "pedido": {"dotacao": {"codigo": "", "origem": "Escreva o código."}}, "lei": []})
     p = navegador.new_page()
