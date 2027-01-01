@@ -1,6 +1,6 @@
 ## Sem tag, 31/12/2026 (branch obra-primeira-parte)
 
-A primeira parte da compra de obra. A engenharia manda o projeto e a planilha, e o sistema prepara o que vai em volta. Este ramo junta o `cortes-dia-4` e entra depois dele. O pacote dos preços (#487) saiu daqui. Não tem
+A primeira parte da compra de obra. A engenharia manda o projeto e a planilha, e o sistema prepara o que vai em volta. Este ramo junta o `cortes-dia-4` (até 6e27af76) e entra depois dele. O pacote dos preços (#487) saiu daqui. Não tem
 migração própria: os dados cabem em `campo_da_compra`.
 
 - **O tipo.** O sistema reconhece sozinho a obra e o serviço de engenharia, pelo grupo do item no Catálogo Federal ou, no item sem código, pelo começo da frase. "Limpeza com mão de obra" e "tinta para a
@@ -32,3 +32,4 @@ migração própria: os dados cabem em `campo_da_compra`.
 - **Duas pessoas na mesma compra comum.** O responsável e o prazo de cada etapa e o número do SEI ganharam a regra dos papéis da obra: só entra o que a pessoa mudou, e o campo que as duas mudaram volta com
   os dois valores, sem gravar nada. Antes, a página aberta há mais tempo apagava o nome e o prazo. O envio recusado, como o de um dia que não existe, volta com o que a pessoa escreveu.
 - **A obra em emergência** espera a engenharia. Só a compra comum em emergência vai direto aos preços.
+- **O teste das duas pessoas.** A página nova tira o `feito=` do endereço assim que abre, e o teste às vezes olhava tarde demais e reprovava sem defeito na tela. Agora ele começa a esperar antes do clique.
