@@ -166,12 +166,13 @@ def test_o_custo_e_o_do_modelo_que_respondeu(relogio):
 # ---------- cada parte ----------
 
 def _itens(n: int = 3) -> list[dict]:
-    return [{"tipo": "material", "codigo": k, "descricao": f"ITEM {k}", "unidades": [], "compraram": 1, "compras": 1} for k in range(1, n + 1)]
+    return [{"tipo": "material", "codigo": k, "descricao": f"ITEM {k}", "unidades": [], "orgaos": 1, "lugar": k, "compraram": 1, "compras": 1} for k in range(1, n + 1)]
 
 
 def test_o_item_nao_passa_do_prazo_da_pessoa_quando_a_api_recusa(relogio):
     api = Api(relogio, ate=relogio.agora + 120)
     r = escolha_do_item.escolher("papel", lambda nomes: _itens(), "k", lambda chave, corpo, tempo: juiz.chamar(chave, corpo, api, tempo))
+    assert len(api.tempos) == 1 and api.tempos[0] <= escolha_do_item.PRAZO_S      # a pergunta saiu, e foi recusada
     assert r["por"] == "conta" and r["itens"] and relogio.dormiu == []      # a linha fica com a escolha do programa, na hora
 
 
