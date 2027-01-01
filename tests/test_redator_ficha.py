@@ -1,5 +1,6 @@
 """A ficha única da compra: o que o programa preenche com a origem, o número sem fonte que não entra, o que se pergunta à pessoa, e a frase que diz diferente dela."""
 import json
+import re
 
 import pytest
 
@@ -72,6 +73,20 @@ def test_a_frase_fixa_de_servico_nao_entra_em_compra_de_produto():
     assert f.fixa_cabe("O prazo de garantia dos serviços é aquele estabelecido na Lei nº 8.078.", "material") is None
     assert f.fixa_cabe("Informar ao gestor do contato a ordem de serviço.", "material") == "Informar ao gestor do contrato a ordem de fornecimento."
     assert f.arrumar("O estudo técnico preliminar aprovado traz a conta.") == "O estudo técnico preliminar traz a conta."
+
+
+EXTINTO = re.compile(r"(?i)\b(pis|co-? ?fins)\b|10\.833|10\.637")
+
+
+def test_o_termo_de_obra_nao_pede_o_tributo_que_acabou_em_2027():
+    obra = {**COMPRA, "secretaria": "Obras", "titulo": "Reforma da escola", "itens": [{"texto": "reforma do telhado da escola", "tipo": "servico", "quantidade": "1", "unidade": "serviço"}]}
+    for compra in (COMPRA, obra):
+        for tipo in ("estudo_tecnico", "termo_de_referencia"):
+            frases = [x for p in redator.planejar(tipo, compra) for x in [*p.frases, *p.bases]]
+            assert not [x for x in frases if EXTINTO.search(x)]
+            assert frases.count(f.TRIBUTOS_NO_PRECO) == (compra is obra and tipo == "termo_de_referencia")
+    antigas = [x["texto"] for m in redator._modelos().values() for s in m["secoes"] for x in s["frases"] if EXTINTO.search(x["texto"])]
+    assert len(antigas) == 3 and {f.fixa_cabe(x, "obra") for x in antigas} == {f.TRIBUTOS_NO_PRECO}
 
 
 def test_o_trecho_traz_a_parte_que_fala_do_assunto():

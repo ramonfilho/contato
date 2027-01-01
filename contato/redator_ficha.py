@@ -239,8 +239,19 @@ def em_linhas(ficha: Mapping[str, Any]) -> list[str]:
     return saem
 
 
+# A frase que o edital e o termo de obra da prefeitura trazem pede a média de PIS e Cofins dos 12 meses anteriores e cita o art. 10, XX, da Lei 10.833/2003 e o art. 8º, XII, da Lei 10.637/2002.
+# O art. 126, II, do ADCT (Emenda Constitucional 132/2023) extingue as duas contribuições a partir de 2027, e o art. 542, XVIII e XXI, da Lei Complementar 214/2025 revoga os dois artigos em 01/01/2027.
+# O que fica é o que o item 9.3.2.4 do Acórdão 2622/2013 do Plenário do TCU queria: o preço que já conta os créditos do regime não cumulativo. Assim a frase não cita tributo e vale em qualquer ano.
+# Conferido em 01/01/2027, no site do Planalto e no do TCU. O contato/textos_do_edital/concorrencia_obras.txt traz a mesma frase.
+TRIBUTOS_NO_PRECO = ("As licitantes tributadas pelo regime não cumulativo devem apresentar o demonstrativo dos percentuais dos tributos considerados na proposta, "
+                     "de acordo com a legislação vigente na data da proposta e com os créditos a que tiverem direito.")
+_TRIBUTO_EXTINTO = re.compile(r"\bPIS\b|\bCO-? ?FINS\b")
+
+
 def fixa_cabe(frase: str, natureza: str) -> str | None:
-    """A frase fixa da prefeitura, com o erro de digitação consertado, ou None quando ela é de outro tipo de compra."""
+    """A frase fixa da prefeitura, com o erro de digitação consertado e sem o tributo que acabou, ou None quando ela é de outro tipo de compra."""
+    if _TRIBUTO_EXTINTO.search(frase):
+        return TRIBUTOS_NO_PRECO
     frase = re.sub(r"(?i)\bgestor do contato\b", "gestor do contrato", frase)
     s = simples(frase)
     if s.strip(" .;-") in ("o prazo de validade", "a) o prazo de validade") or (natureza == "material" and "garantia dos servicos" in s) or (natureza == "servico" and "garantia dos produtos" in s):
