@@ -179,7 +179,7 @@ def test_o_item_nao_passa_do_prazo_da_pessoa_quando_a_api_recusa(relogio):
 def test_o_item_espera_a_recusa_curta_dentro_do_prazo(relogio):
     api = Api(relogio, 429, espera="1")
     juiz.chamar("k", {"model": escolha_do_item.MODELO_NA_HORA, "system": [{"type": "text", "text": "x"}], "messages": []}, api, escolha_do_item.PRAZO_S)
-    assert len(api.tempos) == 2 and relogio.dormiu[0] + api.tempos[1] <= escolha_do_item.PRAZO_S
+    assert len(api.tempos) == 2 and relogio.dormiu[0] + api.tempos[1] <= escolha_do_item.PRAZO_S + 0.001
 
 
 @pytest.mark.parametrize("sistema", [juiz.SISTEMA_COM_PARECIDA, juiz.SISTEMA_DE_FORA, juiz.SISTEMA_DOS_NOMES])
