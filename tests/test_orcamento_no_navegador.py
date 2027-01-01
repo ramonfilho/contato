@@ -17,7 +17,7 @@ def test_o_codigo_de_2026_e_reconhecido_enquanto_a_pessoa_escreve(navegador):  #
     frase = orcamento_da_prefeitura.frase_do_antigo(2027)
     bloco = tela_do_complemento.bloco_da_dotacao({"itens": [], "opcoes": {}, "pedido": {"dotacao": {"codigo": "", "origem": "Escreva o código."}}, "lei": []})
     p = navegador.new_page()
-    p.route("**/*", lambda rota: rota.fulfill(content_type="text/html; charset=utf-8", body=f"<form>{bloco}</form><script>{JS.read_text(encoding='utf-8')}</script>"))
+    p.route("**/*", lambda rota: rota.fulfill(content_type="text/html; charset=utf-8", body=f"<!doctype html><meta charset=utf-8><form>{bloco}</form><script>{JS.read_text(encoding='utf-8')}</script>"))
     p.goto("http://prova.invalid/completar")
     campo = p.locator("[name=dotacao_outra], #procura-a-verba").first
     campo.fill(antigo[:20])
