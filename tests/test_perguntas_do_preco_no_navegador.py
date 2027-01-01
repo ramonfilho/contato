@@ -9,8 +9,9 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from contato import medidas_do_preco, tela_do_complemento  # noqa: E402
+from contato import demanda_no_plano, medidas_do_preco, tela_do_complemento  # noqa: E402
 from tests import medidas_de_mentira  # noqa: E402
+from tests.test_demanda_no_plano import ESCRITAS  # noqa: E402
 from tests.test_espera_no_navegador import navegador  # noqa: E402,F401 - a fixture do navegador
 
 ESTATICA = Path(tela_do_complemento.__file__).parent / "tela_estatica"
@@ -180,6 +181,21 @@ def test_o_numero_da_demanda_responde_a_pergunta_na_hora_e_sem_ir_ao_servidor(na
     p.click("[data-completar] .acoes button")
     p.locator("h1", has_text="Seguiu").wait_for(timeout=3000)
     assert "plano=sim" in solto["enviado"] and "demanda=630%2F2026" in solto["enviado"]
+
+
+def test_a_pagina_le_o_numero_da_demanda_como_o_servidor(navegador):  # noqa: F811
+    linha = lambda d: [{"ano": int(d[-4:]), "numero": int(d[:-5]), "classe": "CLASSE", "valor": 10.0}]          # noqa: E731
+    c = _com_o_plano()
+    c["plano"]["demandas"] = {d: linha(d) for d in ("517/2027", "630/2026", "630/2027", "1541/2026")}
+    p, _ = _abre(navegador, 1280, c, "")
+    for escrito, achada in ESCRITAS:
+        p.fill("#demanda", "")
+        p.fill("#demanda", escrito)
+        p.locator("#demanda").dispatch_event("change")
+        dita = p.locator("[data-pergunta-do-plano]").inner_text()
+        assert dita == (demanda_no_plano.pergunta_da_tela(linha(achada)) if achada else "A compra está no plano anual de contratações?"), escrito
+        assert p.locator("[name=plano][value=sim]").is_checked() is bool(achada), escrito
+        assert p.locator("[data-recado-do-plano]").inner_text().startswith("Não achei a demanda") is (achada is None), escrito
 
 
 def test_o_nao_mostra_o_aviso_do_planejamento_e_o_sim_o_esconde(navegador):  # noqa: F811

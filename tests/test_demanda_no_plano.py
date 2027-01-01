@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from contato import complemento_do_pedido, db, demanda_no_plano, redator, requisicao_da_compra, tela_do_complemento
+from contato import complemento_do_pedido, db, demanda_no_plano, orcamento_da_prefeitura, redator, requisicao_da_compra, tela_do_complemento
 from contato import tela_do_piloto as tela
 from tests.test_complemento_pela_tela import HOJE, _campos, con, fonte, pedido, saude, tok, tratar  # noqa: F401 - as peças de teste de lá
 
@@ -32,6 +32,18 @@ def test_o_mapa_do_pdf_traz_os_dois_planos_e_nenhum_nome():
 @pytest.mark.parametrize("escrito,achada", [("630/2026", "630/2026"), ("DFD 0630/26", "630/2026"), (" 630 - 2026 ", "630/2026"), ("630", "630/2027"), ("nº 44", "44/2026"), ("630/2025", None), ("63", None), ("não sei", None), ("", None), (None, None)])
 def test_o_numero_se_escreve_de_qualquer_jeito_e_sem_o_ano_vale_o_da_compra(escrito, achada):
     assert demanda_no_plano.achar(escrito, {"630/2026": 1, "630/2027": 1, "44/2026": 1}, 2027) == achada
+
+
+# O que a pessoa escreve e a demanda achada, numa compra de 2027. A página lê do mesmo jeito (tests/test_perguntas_do_preco_no_navegador.py usa esta lista).
+ESCRITAS = [("517 2026", None), ("517.2026", None), ("517 de 2026", None), ("517/2026", None), ("517\\2026", None), ("517 26", None), ("517", "517/2027"), ("517 2027", "517/2027"), ("517 de 27", "517/2027"),
+            ("630 2026", "630/2026"), ("630.2026", "630/2026"), ("630 DE 2026", "630/2026"), ("630\u20132026", "630/2026"), ("630\\26", "630/2026"), ("DFD nº 630.26", "630/2026"),
+            ("1.541/2026", "1541/2026"), ("1541/2026", "1541/2026"), ("1.541", "1541/2026"), ("1.541 de 2026", "1541/2026"), ("1.541/2027", None),
+            ("630/2026 e 517/2027", None), ("630 e 517", None), ("630, 517", None), ("630/2026 517", None), ("630/202", None), ("6302026", None), ("2026/630", None), ("630 517", None)]
+
+
+@pytest.mark.parametrize("escrito,achada", ESCRITAS)
+def test_o_ano_escrito_nunca_se_perde_e_dois_numeros_nao_acham_nada(escrito, achada):
+    assert demanda_no_plano.achar(escrito, {"517/2027": 1, "630/2026": 1, "630/2027": 1, "1541/2026": 1}, 2027) == achada
 
 
 def test_so_entra_a_linha_da_secretaria_com_o_valor_do_pdf(monkeypatch):
@@ -105,6 +117,22 @@ def test_com_o_numero_o_item_vai_a_pagina_ao_papel_ao_estudo_e_a_requisicao(con,
 def test_o_numero_que_nao_e_da_secretaria_nao_vai_ao_papel(con, fonte, saude, pedido, mapa):  # noqa: F811
     assert _confirma(fonte, saude, pedido, demanda=f"15/{ANO}")["statusCode"] == 303
     assert _lida(con, fonte, pedido)["pedido"]["linha_do_plano"]["texto"] == demanda_no_plano.NO_PLANO and f"15/{ANO}" not in _no_papel(fonte, saude, pedido)
+
+
+@pytest.mark.parametrize("escrito", ["12 {outro}", "12.{outro}", "12 de {outro}"])
+def test_o_numero_com_outro_ano_nao_leva_ao_papel_o_item_deste(con, fonte, saude, pedido, mapa, escrito):  # noqa: F811
+    assert _confirma(fonte, saude, pedido, demanda=escrito.format(outro=ANO - 1))["statusCode"] == 303
+    assert _lida(con, fonte, pedido)["pedido"]["linha_do_plano"]["texto"] == demanda_no_plano.NO_PLANO
+
+
+@pytest.mark.parametrize("ao_lado", ["/2027", " - 2027", " 2027", "-2027", ".2027"])
+def test_o_ano_ao_lado_do_codigo_da_verba_nao_vira_fonte_no_papel_com_a_demanda(con, fonte, saude, pedido, mapa, ao_lado):  # noqa: F811
+    orcamento_da_prefeitura.carregar(con)
+    con.commit()
+    codigo = "1131.10.301.0016.2110.33903000"
+    _confirma(fonte, saude, pedido, demanda="12", dotacao="outra", dotacao_mais=codigo + ao_lado)
+    papel = re.sub("<[^>]+>", " ", _no_papel(fonte, saude, pedido))
+    assert not re.search(re.escape(codigo) + r"[ ./–-]*2027", papel)
 
 
 def test_a_pagina_recusada_volta_com_o_numero_e_com_o_item(fonte, saude, pedido, mapa):  # noqa: F811

@@ -4,7 +4,7 @@ Para que serve: o DFD é o papel em que a secretaria pede para a compra entrar n
 Entrada: o número que a pessoa digita, o mapa da demanda para o item (contato/dados/demandas_do_plano.json, feito por scripts/mapa_das_demandas.py a partir do PDF) e as linhas da secretaria no banco.
 O que acontece:
 1- `da_secretaria` junta o mapa às linhas que o banco tem hoje. Só entra a linha da própria secretaria e com o mesmo valor do PDF: o plano renumerado não aponta para o item errado.
-2- `achar` lê o número como a pessoa o escreve (630/2026, 630/26 ou 630). Nada disto usa modelo.
+2- `achar` lê o número como a pessoa o escreve (630/2026, 630/26, 630 de 2026, 1.541/2026 ou 630). O ano escrito nunca se perde, e dois números no campo não acham nada. Nada disto usa modelo.
 3- quem não tem o número pede ao modelo, que lê só as linhas da secretaria (`pergunta`). `do_modelo` confere a linha, o trecho e o formato. Na dúvida, devolve nada, e a pergunta fica em branco.
 Saída: o valor gravado em complemento_do_pedido (assunto plano), com o item e o trecho, e as frases da tela e dos documentos. Este arquivo não abre banco.
 Quem usa: contato/complemento_do_pedido.py e contato/tela_do_complemento.py. Como se prova: tests/test_demanda_no_plano.py.
@@ -22,7 +22,9 @@ from contato.plano_pdf import normalizar
 from contato.regras_do_edital import reais
 
 ARQUIVO = Path(__file__).parent / "dados" / "demandas_do_plano.json"
-NUMERO = re.compile(r"(?<!\d)0*(\d{1,5})(?:\s*[/-]\s*(\d{4}|\d{2}))?(?!\d)")
+# Um número só, com o ano depois de barra, traço, ponto, espaço ou "de". A página usa a mesma regra (achaADemanda, em tela_estatica/compra.js).
+NUMERO = re.compile(r"[^0-9]*0*([0-9]{1,5})(?:(?:\s*(?:[/\\.\-\u2013]|de)\s*|\s+)([0-9]{4}|[0-9]{2}))?[^0-9]*", re.I)
+MILHAR = re.compile(r"(?<![0-9])([0-9]{1,2})\.([0-9]{3})(?![0-9])")
 CAMPOS = ("ano", "numero", "classe", "valor")
 LETRAS_DO_TRECHO = 4                    # trecho menor do que isto não prova que o modelo leu a linha
 NO_PLANO = "Esta compra está no plano anual de contratações."
@@ -70,7 +72,7 @@ def da_secretaria(linhas: Iterable[Mapping[str, Any]]) -> dict[str, list[dict[st
 
 def achar(escrito: Any, demandas: Mapping[str, Any], ano: int) -> str | None:
     """A demanda que a pessoa escreveu, como ela está em `demandas`. Sem o ano, vale a do ano da compra e, depois dela, a do plano mais novo."""
-    lido = NUMERO.search(str(escrito or ""))
+    lido = NUMERO.fullmatch(MILHAR.sub(r"\1\2", str(escrito or "")))
     if lido is None:
         return None
     if lido[2]:

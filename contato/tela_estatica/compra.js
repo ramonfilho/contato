@@ -261,7 +261,8 @@
     };
     var avisaOPlano = function (f) { var fora = $('[name="plano"][value="fora"]', f); $('[data-fora-do-plano]', f).hidden = !fora.checked; };
     var achaADemanda = function (escrito, f) {
-      var lido = /(?:^|\D)0*(\d{1,5})(?:\s*[\/-]\s*(\d{4}|\d{2}))?(?!\d)/.exec(escrito), lista = JSON.parse($('[data-demandas]', f).textContent), ano = f.getAttribute('data-ano');
+      // a mesma regra de NUMERO e MILHAR, em demanda_no_plano.py: o ano escrito nunca se perde, e dois números no campo não acham nada
+      var lido = /^\D*0*(\d{1,5})(?:(?:\s*(?:[\/\\.\-\u2013]|de)\s*|\s+)(\d{4}|\d{2}))?\D*$/i.exec(escrito.replace(/(^|\D)(\d{1,2})\.(\d{3})(?!\d)/g, '$1$2$3')), lista = JSON.parse($('[data-demandas]', f).textContent), ano = f.getAttribute('data-ano');
       if (!lido) { return null; }
       if (lido[2]) { return lista[lido[1] + '/' + (lido[2].length === 4 ? lido[2] : '20' + lido[2])] || null; }
       var iguais = Object.keys(lista).filter(function (d) { return d.indexOf(lido[1] + '/') === 0; }).sort();
