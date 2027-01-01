@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from contato import etapas_da_compra as etapas
+from contato import modelo_em_tres
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES, SEM_SECRETARIA, ainda_muda
@@ -18,6 +18,7 @@ from contato.tela_da_compra import CHAVE_DA_MEDIDA, bloco_do_preco
 from contato.tela_visual import _e
 
 ROTA = "/completar"
+LEI_QUE_FALTAVA = re.compile(r" A lei de \d{4} ainda não está no sistema, e o código é o de \d{4}\.")          # o pedido de antes de o orçamento de 2027 entrar guardou esta frase
 INTERVALOS = (("7", "toda semana"), ("15", "a cada 15 dias"), ("30", "todo mês"), ("60", "a cada 2 meses"), ("90", "a cada 3 meses"), ("180", "a cada 6 meses"))
 SUGERIDA = ' <span class="br-tag sit info">Sugerida</span>'
 LINHAS_LIVRES = 2                         # linhas vazias depois dos tamanhos sugeridos
@@ -32,7 +33,21 @@ def _campo(id_: str, rotulo: str, valor: Any, extra: str = "") -> str:
 
 
 def _de_onde(um: dict | None) -> str:
-    return f'<p class="ajuda" data-de-onde>{_e(um["origem"])}</p>' if um else ""
+    return f'<p class="ajuda" data-de-onde>{_e(LEI_QUE_FALTAVA.sub("", um["origem"]))}</p>{_do_orcamento(um)}' if um else ""
+
+
+def _do_orcamento(um: dict) -> str:
+    """Na parte da dotação, o que dizer do orçamento de onde o código saiu, refeito a cada abertura: o que fica gravado é o código, e a lei pode ter saído depois. A segunda frase só aparece quando a
+    pessoa escreve um código que é da lei anterior (data-de-antes, no compra.js)."""
+    if not {"codigo", "registro_de_precos"} & um.keys():
+        return ""
+    from datetime import date
+
+    from contato import complemento_do_pedido, db, orcamento_da_prefeitura
+    ano = complemento_do_pedido.ano_da_compra(date.fromisoformat(db.agora_iso()[:10]))
+    dito, saiu = orcamento_da_prefeitura.aviso_da_verba([v.get("codigo") or "" for v in um.get("verbas") or [um]], ano), " ".join(sorted(orcamento_da_prefeitura.so_de_antes(ano)[1]))
+    return (tc._se(_e(dito), '<p class="ajuda" data-do-orcamento>', "</p>")
+            + tc._se(saiu, f'<span class="ajuda" role="status" data-frase="{_e(orcamento_da_prefeitura.frase_do_antigo(ano) if saiu else "")}" data-de-antes="', '"></span>'))
 
 
 def _nome_da_parte(nome: str, um: dict | None) -> str:
@@ -192,7 +207,8 @@ def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", a
              '<p class="sub">O sistema já preencheu o que pôde com a melhor sugestão. Confira, troque o que estiver errado e confirme.</p>'
              f'{frase}<form id="completar-{numero}" class="filtros completar" data-de-quem="{_e(de_quem)}"{recusada} method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{perguntar}{"" if c["preco"]["prontas"] else " data-medidas"}>'
              f'{tc.escondidos(cascata, compra, "")}{viu}{bloco_do_motivo(c)}{_bloco_da_entrega(c["pedido"]["entrega"], c["opcoes"].get("entrega", []))}'
-             f'{"".join(_bloco_da_variacao(v, itens[v["item_id"]]) for v in c["pedido"]["variacoes"] if v["item_id"] in itens)}{bloco_do_plano(c)}{bloco_da_dotacao(c)}{bloco_do_preco(c["preco"])}'
+             f'{"".join(_bloco_da_variacao(v, itens[v["item_id"]]) for v in c["pedido"]["variacoes"] if v["item_id"] in itens)}{bloco_do_plano(c)}{bloco_da_dotacao(c)}'
+             f'{modelo_em_tres.lugar(base, numero, escolhida=c.get("modelo_marcado", "")) if modelo_em_tres.cabe(cascata, compra) else ""}{bloco_do_preco(c["preco"])}'
              '<p class="explica" role="status" data-estado></p><div class="acoes"><button class="br-button primary" type="submit" name="acao" value="confirmar">Confirmar e seguir</button>'
              f'<a class="br-button secondary" href="{tc.endereco(base, tc.COMPRA, numero)}">Deixar para depois</a></div></form>')
     return tc.moldura("Complete o pedido", corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
@@ -251,14 +267,6 @@ def com_as_respostas(c: dict, enviado: dict[str, Any]) -> None:
         q["resposta"] = enviado.get("precos", {}).get(q["chave"], q["resposta"])
 
 
-def _depois_de_confirmar(cascata: dict, compra: dict, enviado: dict[str, Any]) -> str:
-    """Sem pergunta do preço à espera de resposta, quem confirma vai direto escolher o modelo (27/12/2026). Quem confirma antes de a pesquisa das medidas terminar também vai na hora: a pergunta
-    que ela trouxer fica na página da compra. Param nela quem tem pergunta que não estava na tela e quem voltou só para mudar um dado, com o modelo já escolhido."""
-    preco, s = compra.get("preco") or {"prontas": True, "perguntas": [], "vistas": False}, etapas.situar(compra)
-    sem_pergunta = not preco["perguntas"] or preco["vistas"] or bool(enviado.get("precos"))
-    return tc.MODELO if sem_pergunta and s["momento"] == "escolher" and etapas.e_a_vez_de(cascata["usuario"], compra, s) else tc.COMPRA
-
-
 def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, str], fonte: Any, usuario_id: int, ler_cascata: Any, segredo: str, base: str) -> dict:
     numero = tc.numero_da_compra(campos if metodo == "POST" else consulta)
     if metodo == "POST" and campos.get("acao") == "rascunho":                 # uma chamada só ao banco: a página grava sozinha enquanto a pessoa escreve
@@ -300,12 +308,17 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         enviado = do_formulario(campos)
         retorno = fonte.confirmar_complemento(usuario_id, numero, enviado)
         if not retorno.get("recusado"):
+            if modelo_em_tres.cabe(cascata, compra):          # as três estavam na página, e o mesmo clique confirma a compra que serve de modelo. Sem elas, a página da compra pergunta
+                modelo_em_tres.gravar(fonte, usuario_id, numero, campos, segredo)
+            elif tc.etapas.situar(compra)["momento"] == "completar":          # a emergência só esperava por isto para seguir aos preços
+                fonte.seguir_a_sugestao(usuario_id, numero)
             feito = "guardado" if enviado["plano"].get("depois") else "completo"
-            return tela._redireciona(base, f"{_depois_de_confirmar(cascata, compra, enviado)}?processo={numero}&feito={feito}")
+            return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito={feito}")
         c = fonte.complemento(usuario_id, numero)
         fonte.guardar_rascunho(usuario_id, numero, {k: v for k, v in para_o_rascunho({"prazo_uteis": "0", **campos}).items() if not (enviado["plano"].get("depois") and k.startswith("plano"))},
                                int(campos["chegou"]))                         # a caixa desmarcada não vem no envio, e o rascunho a guarda como desmarcada
         erro, c = "Nada foi gravado: " + retorno["recusado"] + ".", recusado(c, campos)
+        c["modelo_marcado"] = campos.get(modelo_em_tres.CAMPO, "")
     if not erro:
         c = com_o_rascunho(fonte.complemento(usuario_id, numero))
     aviso = tc.AVISOS["aberta"].format(compra["processo"]["referencia"]) if consulta.get("feito") == "aberta" and not erro else ""
