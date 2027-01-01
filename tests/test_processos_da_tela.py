@@ -85,12 +85,12 @@ def test_a_secretaria_ve_so_os_processos_dela_e_o_central_ve_todos(fonte, con):
 
 @pytest.mark.parametrize("quem", ["saude", "central"])
 def test_toda_compra_comeca_no_pedido_e_o_formulario_abrir_processo_saiu(fonte, con, quem):
-    """Decisões 259 e 291. O Início e a lista têm o botão Nova compra, com e sem compra aberta, e o envio da página de antes não abre nada."""
+    """Decisões 259 e 291. O Início e a lista têm o botão Novo pedido, com e sem compra aberta, e o envio da página de antes não abre nada."""
     s = sessao_de(fonte, quem)
     for _ in range(2):
         for rota in ("/", "/compras", "/processos"):
             corpo = tratar(fonte, rota, sessao=s)["body"]
-            assert "Abrir processo" not in corpo and '<a class="br-button primary" href="/prefeituras/compras/pedido">Nova compra</a>' in corpo
+            assert "Abrir processo" not in corpo and '<a class="br-button primary" href="/prefeituras/compras/pedido">Novo pedido</a>' in corpo
             assert re.findall(r'<form\b[^>]*action="([^"]+)"', corpo) == [f"{BASE}/busca", f"{BASE}/sair"]
             assert ("Nenhuma compra em andamento." in corpo) == (con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0)
         abrir(con, "central", "saude", "Luvas") if con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0 else None

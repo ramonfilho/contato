@@ -125,12 +125,17 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 .filtros .tabela-plano td>select{appearance:none;padding-right:34px;background:#fff var(--abre) no-repeat right 8px center;text-overflow:ellipsis}
 .filtros .tabela-plano ::placeholder{color:var(--bring-muted);opacity:1}
 .filtros .tabela-plano td>*+*{margin-top:8px}.filtros .tabela-plano td>.lista-que-abre{margin-top:0}.filtros .tabela-plano td p{margin-bottom:0}
-.filtros .tabela-plano .lista-que-abre>ul{left:auto;right:0;width:min(720px,calc(100vw - 96px))}
+.lista-que-abre[hidden]{display:none}.filtros .tabela-plano .lista-que-abre>ul{left:auto;right:0;width:min(720px,calc(100vw - 96px))}
 .outro-item summary{width:max-content;max-width:100%;color:var(--bring-primary);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .outro-item>div{display:grid;gap:8px;margin-top:8px;padding:12px;background:var(--bring-bg);border-radius:10px}.outro-item p:empty{display:none}
 .campo-e-botao{display:flex;gap:8px;align-items:center}.filtros .tabela-plano .campo-e-botao input{flex:1 1 0}
 .trocou{display:flex;gap:6px;align-items:flex-start;color:#0E5A17;font-weight:600}.trocou .ic{margin-top:4px}.trocou[hidden],.filtros .tabela-plano [data-segue-com-o-texto][hidden]{display:none}
-[data-tem-cpf]{font-weight:600}
+[data-tem-cpf],[data-repetido]{font-weight:600}
+/* as duas saídas da linha, sempre à vista: procurar outro termo e seguir com o texto dela */
+.acoes-da-linha{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}.acoes-da-linha .outro-item[open]{flex:1 1 100%}.filtros .tabela-plano .acoes-da-linha [hidden]{display:none}
+.acoes-da-linha [aria-pressed=true]{background:var(--bring-primary);color:#fff}
+/* o botão que diz o que falta não aceita o clique, e a frase dele se lê como as outras */
+.filtros .acoes [value=abrir][aria-disabled=true]:not([data-ui-esperando]){background:#E3E9ED;color:#3D4C59;cursor:not-allowed}
 .mais-linhas{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}.mais-linhas [hidden]{display:none}.mais-linhas span{color:var(--bring-muted)}
 /* na janela estreita, cada linha vira um bloco, e o item, que é o texto comprido, ocupa a largura inteira. Abaixo de 640 pontos valem as regras de toda tabela no celular */
 @media(max-width:1180px){

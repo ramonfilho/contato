@@ -46,7 +46,7 @@ def test_a_obra_cabe_em_cinco_cliques_por_visita(navegador, site, largura):  # n
     p = Conta(navegador, site, "saude", largura, defeitos)
     pg = p.pg
     # 1ª visita: pede, confirma, troca o tipo e leva o recado e os PDFs
-    p.aperta("Nova compra", vai="/pedido")
+    p.aperta("Novo pedido", vai="/pedido")
     pg.fill("#t_1", "reforma do telhado da escola")
     pg.fill("#n_1", "1")
     pg.press("#n_1", "Tab")
