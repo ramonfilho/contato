@@ -433,9 +433,20 @@ _QUEM_ASSINA = f"""SELECT a.cnpj, a.tipo AS conta_como FROM orgao a WHERE TRUE{{
   SELECT a.cnpj, prefeitura.tipo FROM orgao a
     {_PREFEITURA_DA_CIDADE}
     WHERE {_CONTA_PARA_A_PREFEITURA}{{filtro_da_prefeitura}}"""
-_MARCAS_DE_QUEM_ASSINA = """SELECT DISTINCT m.chave_origem FROM contrato_potencial m
-  JOIN publicacao p ON p.fonte = m.fonte AND p.chave_origem = m.chave_origem
-  WHERE p.cnpj_orgao = ANY(%(assinam)s) AND m.produto = ANY(%(vendidos)s)"""
+# As marcas saem em duas partes desde 31/12/2026, para o banco não abrir a publicação de cada marca do país, que levava de 7
+# a 8 segundos por página da lista dos órgãos com potencial. A chave do Portal começa com o CNPJ do órgão, e a primeira
+# parte lê só a tabela das marcas. A segunda procura cada marca num índice pequeno, o da migração 0038, que só tem as
+# publicações em que o CNPJ do órgão não está no começo da chave e repete a condição dele com o mesmo texto. Juntas, elas
+# trazem toda marca de quem assina. A procura uma a uma, em ordem de chave, fica escrita na consulta (LATERAL e LIMIT 1)
+# porque o banco não sabe que essas publicações são poucas e voltaria a abrir a linha de cada uma na tabela.
+_MARCAS_DE_QUEM_ASSINA = """SELECT m.chave_origem FROM contrato_potencial m
+    WHERE LEFT(m.chave_origem, 14) = ANY(%(assinam)s) AND m.produto = ANY(%(vendidos)s)
+  UNION
+  SELECT p.chave_origem FROM (SELECT DISTINCT m.fonte, m.chave_origem FROM contrato_potencial m
+                              WHERE m.produto = ANY(%(vendidos)s) ORDER BY m.fonte, m.chave_origem) k
+    CROSS JOIN LATERAL (SELECT u.chave_origem FROM publicacao u
+                        WHERE u.fonte = k.fonte AND u.chave_origem = k.chave_origem
+                          AND u.cnpj_orgao <> LEFT(u.chave_origem, 14) AND u.cnpj_orgao = ANY(%(assinam)s) LIMIT 1) p"""
 _DA_PAGINA = " AND {dono}.cnpj = ANY(%(cnpjs)s)"  # a condição dos órgãos da página, no formato que _cortes recebe
 # O par de cópias conta como um contrato só (15/12/2026). Das cópias ligadas que entram na evidência do mesmo órgão e
 # produto fica a de menor chave (fonte, chave_origem), e as outras saem. A linha sem cópia passa direto. A cópia que
