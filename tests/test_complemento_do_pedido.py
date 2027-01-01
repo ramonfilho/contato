@@ -257,6 +257,13 @@ def test_a_classe_do_catalogo_poe_a_linha_da_secretaria_na_frente_e_o_plano_do_a
     assert valor["numero"] == 491 and origem.endswith("O plano de 2028 ainda não está no sistema, e o que vale aqui é o de 2027.")
 
 
+def test_o_aviso_do_plano_do_ano_passado_sai_tambem_quando_nenhuma_linha_serve():
+    linha = {"ano": 2027, "numero": 1, "classe": "EMBARCAÇÕES", "secretaria": "Saúde", "secretaria_slug": "saude", "valor": 10.0, "data": None}
+    for ano, fim in ((2028, "O plano de 2028 ainda não está no sistema, e o que vale aqui é o de 2027."), (2027, "Nenhuma linha do plano anual tem este assunto.")):
+        valor, abaixo, origem = c.sugerir_plano([_item("zircônia")], [linha], "saude", ano)
+        assert valor == {"fora_do_plano": True} and abaixo == [] and origem.endswith(fim)
+
+
 def test_o_modelo_diz_quais_assuntos_compram_a_mesma_coisa():
     assert c.assuntos_que_servem("ASSUNTOS: 2, 1\nSERVEM: 2, 3", DO_BARCO) == {"EMBARCAÇÕES"}
     assert c.assuntos_que_servem("ASSUNTOS: 2, 1\nSERVEM: nenhum", DO_BARCO) == c.assuntos_que_servem("ASSUNTOS: 2, 1", DO_BARCO) == set()
