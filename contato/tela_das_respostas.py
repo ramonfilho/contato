@@ -104,7 +104,7 @@ def ficaram_fora(documento: Mapping[str, Any]) -> str:
     for x in quais:
         porque = f"“{_e(_maiuscula(x['nome']))}” já tinha outra resposta, e vale ela." if x["houve"] == "outra" else f"O texto novo não tem mais o lugar desta resposta: “{_e(x['nome'])}”."
         dela = f"tinha respondido “{_e(x['dito'])}”" if x["dito"] else "tinha apagado a resposta"
-        itens.append(f"{porque} {_e(x['quem']) or 'Você'} {dela}.")
+        itens.append(f"{porque} A resposta que estava nele era “{_e(x['dito'])}”." if x["quem"] is None else f"{porque} {_e(x['quem']) or 'Você'} {dela}.")
     return tc.recado("warning", "Uma resposta não entrou no texto novo." if len(quais) == 1 else f"{len(quais)} respostas não entraram no texto novo.", "", _lista(itens))
 
 

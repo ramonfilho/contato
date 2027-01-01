@@ -12,6 +12,12 @@ A escrita nova do termo de referência e do estudo técnico, com as quatro peça
 - **A IA que cai não chega à pessoa.** O sistema espera e pergunta de novo sozinho, a resposta que não fecha um documento conta no teto do dia, e a rodada que morre depois de pagar continua do mesmo texto.
 - **O gestor do contrato** saiu das perguntas. Ele é um campo fixo no alto da página, com o último que a secretaria usou noutra compra, e não conta como dado que falta.
 - **O motivo do fabricante** em aberto segura o envio do estudo e do termo, na página e no banco.
+- **O sistema reconhece o fabricante no pedido (01/01/2027).** `contato/fabricante_no_pedido.py` lê o texto de cada item e diz se ele escolhe um fabricante ou modelo, ou se só cita um, como em "para impressora HP"
+  ou "ou similar". A entrada leva a norma do art. 41, I, da Lei 14.133/2021, e a versão sem IA pergunta o motivo só dos itens que o indicam. Antes ela dizia que não havia fabricante. O nome que não está na lista,
+  sem a palavra "marca" nem código de modelo, ainda passa sem ser visto.
+- **A trava do fabricante não depende do nome do lugar.** O agente redator escreve "por que precisa ser HP", e o sistema reconhece pela frase, pela pergunta ou pelo nome.
+- **O documento escrito de novo não pergunta outra vez.** O agente redator recebe o que a secretaria já respondeu, com o pedido de manter os lugares. A mesma pergunta com outras palavras é reconhecida, e a resposta
+  entra. As respondidas contam nas 5 da compra, nas duas versões. A resposta que perdeu o lugar, e a sugestão que a pessoa tinha mudado, aparecem na página quando não couberem no texto novo.
 - **A data da aprovação** de seguir sem estudo entra no termo, e a versão sem IA não a pergunta mais.
 - **Três operações novas** na função do banco: `escrita.guardar_tabelas`, `escrita.ler_tabelas` e `escrita.medidas`, a conta das escritas por versão. Nenhuma migração. O pacote das funções ganhou o PyYAML.
 - **O aviso do texto novo.** Quando o sistema escreve de novo, a página diz por quê. A parte corrigida à mão que não existe mais no texto novo aparece no aviso, com o que estava nela.

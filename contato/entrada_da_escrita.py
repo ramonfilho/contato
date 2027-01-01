@@ -7,7 +7,8 @@ Entrada: a compra, por usuário e processo. Processamento: `entrada` junta o ped
 Saída, o pacote:
   caso                 "compra 12", só para o registro
   entrada              o molde: data, documento, forma, base legal, pedido, anexos, compra parecida, preços, plano, lei e o que vai além. O pedido traz `codigo_da_secretaria`, que é
-                       por onde se escolhe o formato do termo. `respostas_ja_dadas` só existe quando alguém já respondeu
+                       por onde se escolhe o formato do termo. O item que indica fabricante ou modelo traz `fabricante_ou_modelo`, e a lei pede o motivo dele. O que só cita um,
+                       como "para impressora HP", traz `cita_o_fabricante` (contato/fabricante_no_pedido.py). `respostas_ja_dadas` só existe quando alguém já respondeu
   texto_da_parecida    o termo de referência da compra parecida de Contagem. Vazio quando não há
   parecida_de_fora     a chave da compra parecida de outro órgão, ou None. O texto dela sai por edital_de_fora.texto, que só a função fora da rede do banco alcança
   texto_do_anexo       sempre vazio: o sistema ainda não recebe anexo
@@ -34,10 +35,11 @@ from contato import (
     documentos_do_processo,
     escrita_da_compra,
     estudo_dispensado,
+    fabricante_no_pedido,
     forma_da_compra,
     medidas_do_preco,
-    obra,
     objeto_regulado,
+    obra,
     pesquisa_de_precos,
     regras_do_edital,
     troca_do_dado,
@@ -73,6 +75,7 @@ _NATUREZA = re.compile(r"[34]\d{3}(\d{2})")
 _PARECE_SERVICO = re.compile(r"(?:(?:contratacao|prestacao|execucao|realizacao|empresa|servicos?|de|do|da|para|com)\s+)*(?:servicos?|manutencao|locacao|aluguel|consultoria|assessoria|auditoria|treinamento|capacitacao|"
                              r"cursos?|oficinas?|palestras?|transporte|limpeza|lavagem|consertos?|reparos?|projetos?|pareceres|parecer|exames?|monitoramento|mapeamento)\b")
 POR_TEMPO = ("hora", "diaria", "mes", "plantao", "servico")          # a unidade que só serviço tem
+DO_FABRICANTE = f"{LEI}, art. 41, I (quando se pode indicar o fabricante)"
 DO_REGISTRO = f"{LEI}, arts. 82 a 86, e Decreto municipal 846/2023, com a redação do Decreto 1.799/2025 (registro de preços)"
 
 
@@ -120,6 +123,12 @@ def _codigo(item: Mapping[str, Any]) -> dict[str, str]:
     return {"codigo_do_catalogo_federal": f"{item['codigo']}", "descricao_do_catalogo_federal": item["descricao"] or VAZIO} if item.get("codigo") else {"codigo_do_catalogo_federal": VAZIO}
 
 
+def _fabricante(texto: str, servico: bool) -> dict[str, str]:
+    """O fabricante só se escolhe no que se compra. O nome que aparece num serviço, como em "manutenção de impressora HP", é o do bem que a prefeitura já tem."""
+    achado = None if servico else fabricante_no_pedido.achar(texto)
+    return {"fabricante_ou_modelo" if achado.escolhe else "cita_o_fabricante": achado.nome} if achado else {}
+
+
 def _entrega(e: Mapping[str, Any], servico: bool) -> dict[str, str]:
     if not e:
         return dict.fromkeys(("endereco", "numero_de_entregas", "intervalo_entre_entregas", "prazo_de_entrega_ou_inicio"), VAZIO)
@@ -162,7 +171,7 @@ def _do_pedido(compra: Mapping[str, Any], servico: bool) -> dict[str, Any]:
     ditos = {"motivo": motivo, "entrega": pedido.get("entrega") or {}, "plano anual": pedido.get("linha_do_plano") or {}, "dotação": pedido.get("dotacao") or {}}
     faltam = [nome for nome, um in ditos.items() if not um.get("confirmado")]
     return {"secretaria": f"{p['secretaria']} {CADASTRO}", "codigo_da_secretaria": p["secretaria_slug"],
-            "itens": [{"numero": n, "texto": _limpo(i["texto"]), "quantidade": _numero(i["quantidade"]), "unidade": i["unidade"] or "unidade", **_codigo(i)} for n, i in enumerate(compra["itens"], start=1)],
+            "itens": [{"numero": n, "texto": _limpo(i["texto"]), "quantidade": _numero(i["quantidade"]), "unidade": i["unidade"] or "unidade", **_codigo(i), **_fabricante(_limpo(i["texto"]), servico)} for n, i in enumerate(compra["itens"], start=1)],
             "motivo": _dito(_limpo(motivo["motivo"]) + ("." if motivo.get("confirmado") else ""), motivo) if motivo.get("motivo") else VAZIO,
             "data_em_que_precisa": _dito(_dia(motivo["data"]), motivo) if motivo.get("data") else VAZIO,
             "prioridade": _dito(motivo["prioridade"], motivo) if motivo.get("prioridade") else VAZIO,
@@ -216,6 +225,7 @@ def _normas(compra: Mapping[str, Any], forma: str, registro: bool, servico: bool
         saem.append(SEM_ESTUDO.format("I"))
     return saem + [norma for vale, norma in (
         (registro or forma == forma_da_compra.ATA, DO_REGISTRO), (not servico, f"{LEI}, art. 40, § 1º (o que se soma na compra de produto)"),
+        (any("fabricante_ou_modelo" in _fabricante(_limpo(i["texto"]), servico) for i in compra["itens"]), DO_FABRICANTE),
         (compra.get("de_informatica"), "Decreto municipal 1.379/2024 (compra de informática)"), (poucos, "Decreto municipal 826/2023, art. 6º, § 6º (menos de três preços)")) if vale]
 
 

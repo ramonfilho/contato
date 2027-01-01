@@ -45,6 +45,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+from contato import fabricante_no_pedido
 from contato.ficha_guardada import frases
 from contato.redator_palavras import FALTA, simples
 
@@ -213,10 +214,42 @@ def _nome_do_lugar(dito: str, antes: str, titulo: str) -> str:
     return f"{dito} ({de_quem})"[:300]
 
 
-class _Leitor:
-    """Passa por um documento e troca as marcas da versão pelo formato do sistema, anotando o número da pergunta de cada lugar."""
+_POR_QUE, _RAZOES = r"\b(?:motivos?|justific\w+|razao|razoes|por ?que)\b", r"\b(?:padroniz|compatib|exclusiv)\w+"
+_FABRICANTE = r"\b(?:fabricantes?|marcas?|modelos?)\b"
+_MOTIVO_DO_FABRICANTE = re.compile(rf"{_POR_QUE}.*{_FABRICANTE}|{_FABRICANTE}.*{_POR_QUE}")
+# "Por que o item 1 precisa ser Zebra?": o nome próprio depois de "ser" é o do fabricante, mesmo que o sistema não o conheça
+_PRECISA_SER = re.compile(r"\b(?:item|itens|produtos?)\b.*\b(?:precisa|deve|t[eê]m (?:de|que)|t[eê]m)m?\b (?:\w+ )?ser (?:d[aeo]s? )?(?:marca |fabricante )?[A-Z]", re.DOTALL)
 
-    def __init__(self) -> None:
+
+def _pergunta_do_fabricante(texto: str) -> bool:
+    """A pergunta que pede o motivo de escolher o fabricante, com ou sem essas palavras: "Por que o item 1 precisa ser HP original?"."""
+    chao = simples(texto)
+    return re.search(_POR_QUE, chao) is not None and (_MOTIVO_DO_FABRICANTE.search(chao) is not None or _PRECISA_SER.search(texto) is not None or fabricante_no_pedido.achar(texto) is not None)
+
+
+def motivos_do_fabricante(documentos: Collection[str], perguntas: Sequence[Mapping[str, Any]]) -> set[str]:
+    """O que a versão escreveu em cada lugar que pede o motivo do fabricante. A versão com IA dá ao lugar o nome que quiser, como "por que precisa ser HP". O que ele pede está no nome, na frase logo
+    antes dele ou na pergunta dele. Sem reconhecer o lugar, o documento seria enviado com o motivo em aberto."""
+    delas = {p["numero"] for p in perguntas if _pergunta_do_fabricante(p["texto"])}
+    saem, das_perguntas = set(), {n: [] for n in delas}          # type: ignore[var-annotated]
+    for texto in documentos:
+        for m in _LUGAR.finditer(texto):
+            dito, antes = simples(m[2] or ""), simples(re.split(r"\n|(?<=[^\d])\. ", texto[max(0, m.start() - 400):m.start()])[-1])
+            pede_motivo = re.search(f"{_POR_QUE}|{_RAZOES}", dito) is not None
+            if dito and (pede_motivo or _VAGO.fullmatch(dito)) and re.search(rf"(?:{_MOTIVO_DO_FABRICANTE.pattern})[^.]{{0,80}}$" if not pede_motivo else _FABRICANTE, antes):
+                saem.add(dito)
+            if dito and m[1] and int(m[1]) in delas:
+                das_perguntas[int(m[1])].append((pede_motivo, dito))
+    for ditos in das_perguntas.values():          # a pergunta pode ter mais de um lugar: valem os que pedem motivo e, sem nenhum, todos
+        saem |= {d for pede, d in ditos if pede} or {d for _, d in ditos}
+    return saem
+
+
+class _Leitor:
+    """Passa por um documento e troca as marcas da versão pelo formato do sistema, anotando o número da pergunta de cada lugar. `do_fabricante` é o que motivos_do_fabricante achou."""
+
+    def __init__(self, do_fabricante: Collection[str] = ()) -> None:
+        self.do_fabricante = do_fabricante
         self.lugares: dict[int, dict[str, bool]] = {}          # {número da pergunta: {nome do lugar: o texto da opção cabe ali inteiro}}
         self.ditos: dict[int, dict[str, list[str]]] = {}       # {número da pergunta: {o que a versão escreveu no lugar: os nomes que ele ganhou}}
         self.citada: dict[int, list[int]] = {}                 # {número da pergunta: as partes em que ela aparece}
@@ -234,6 +267,8 @@ class _Leitor:
         def lugar(m: re.Match) -> str:
             antes = bruto[:m.start()].rpartition("\n")[2]
             nome = _nome_do_lugar(m[2] or m[3] or "dado", antes, parte["titulo"])
+            if m[2] and simples(m[2]) in self.do_fabricante and not e_do_fabricante(nome):
+                nome = f"motivo do fabricante ({nome})"[:300]
             if linha and (_DE_CADA_LINHA.match(simples(nome)) or m[0] in repetidos) and simples(linha) not in simples(nome):
                 nome = f"{nome}, {linha}"[:300]
             self._anota(m[1], ordem)
@@ -359,7 +394,8 @@ def id_da_pergunta(texto: str) -> str:
     return "p-" + hashlib.md5(simples(texto).encode(), usedforsecurity=False).hexdigest()[:10]
 
 
-def _perguntas(lista: str) -> list[dict[str, Any]]:
+def perguntas_da_lista(lista: str) -> list[dict[str, Any]]:
+    """As perguntas da lista do que conferir, cada uma com o número, o assunto e as opções como foram escritas, em `ditas`."""
     saem = []
     for linha in lista.split("\n"):
         if m := _PERGUNTA.fullmatch(linha):
@@ -375,10 +411,11 @@ def converter(documentos: Mapping[str, str], lista: str, *, ja_feitas: Sequence[
     if not tipos or set(documentos) - set(NA_ORDEM):
         raise EscritaInvalida(f"os documentos tem de ser destes: {list(NA_ORDEM)}")
     lidos: dict[str, tuple[_Leitor, list[dict[str, Any]]]] = {}
+    feitas, todas, saem = {p["id"] for p in ja_feitas}, perguntas_da_lista(lista.replace(NAO_SEPARA, "")), {}
+    do_fabricante = motivos_do_fabricante([documentos[t] for t in tipos], todas)
     for t in tipos:
-        leitor = _Leitor()
+        leitor = _Leitor(do_fabricante)
         lidos[t] = leitor, [leitor.parte(p) for p in _partes(documentos[t].replace(NAO_SEPARA, ""), t)]
-    feitas, todas, saem = {p["id"] for p in ja_feitas}, _perguntas(lista.replace(NAO_SEPARA, "")), {}
     sem_lugar = {p["numero"] for p in todas if not any(p["numero"] in lidos[t][0].citada for t in tipos)}
     for t in tipos:
         leitor, partes = lidos[t]
@@ -395,9 +432,33 @@ def converter(documentos: Mapping[str, str], lista: str, *, ja_feitas: Sequence[
     return saem
 
 
+# --- a mesma pergunta, escrita com outras palavras ------------------------------------------------------------------------------------------------------
+
+_DO_ITEM = re.compile(r"\bite(?:m|ns) (\d+(?:(?:, | e |,)\d+)*)")
+
+
+def _raizes(texto: str) -> set[str]:
+    return {p[:5] for p in re.findall(r"[a-z]{4,}|\d+", simples(texto))}
+
+
+def parecidos(um: str, outro: str, minimo: float) -> bool:
+    """As duas frases usam quase as mesmas palavras, e falam dos mesmos itens."""
+    a, b = _raizes(um), _raizes(outro)
+    juntas = a.intersection(b)
+    return len(juntas) >= 3 and len(juntas) >= minimo * len(a.union(b)) and _DO_ITEM.findall(simples(um)) == _DO_ITEM.findall(simples(outro))
+
+
+def mesma_pergunta(nova: Mapping[str, Any], velha: Mapping[str, Any]) -> bool:
+    """A versão com IA escreve a mesma pergunta com outras palavras a cada vez. É a mesma quando o texto de antes está inteiro no começo, quando um lugar dela tem o mesmo nome, quando as palavras são
+    quase todas iguais, ou quando as duas pedem o motivo do fabricante dos mesmos itens. Na dúvida ela é outra: um campo a mais é melhor que a resposta no lugar errado."""
+    das_duas = [{n for l in p["lugares"] if len(n := simples(l)) >= 8 and not _VAGO.fullmatch(n)} for p in (nova, velha)]
+    return simples(nova["texto"]).startswith(simples(velha["texto"]).rstrip("?. ")) or not das_duas[0].isdisjoint(das_duas[1]) or parecidos(nova["texto"], velha["texto"], 0.75) or (
+        all(_pergunta_do_fabricante(p["texto"]) for p in (nova, velha)) and _DO_ITEM.findall(simples(nova["texto"])) == _DO_ITEM.findall(simples(velha["texto"])))
+
+
 # --- o que o resto do sistema usa -----------------------------------------------------------------------------------------------------------------------
 
-def _escritos(parte: Mapping[str, Any]) -> list[str]:
+def escritos(parte: Mapping[str, Any]) -> list[str]:
     return [parte.get("texto") or "", *(str(c) for q in parte.get("quadros") or [] for l in q["linhas"] for c in l)]
 
 
@@ -405,7 +466,7 @@ def lugares(partes: Sequence[Mapping[str, Any]]) -> dict[str, list[int]]:
     """{nome do lugar aberto: as partes em que ele está}, na ordem do documento."""
     saem: dict[str, list[int]] = {}
     for p in partes:
-        for nome in dict.fromkeys(m[7:-1].strip() for t in _escritos(p) for m in FALTA.findall(t)):
+        for nome in dict.fromkeys(m[7:-1].strip() for t in escritos(p) for m in FALTA.findall(t)):
             saem.setdefault(nome, []).append(p["ordem"])
     return saem
 
@@ -415,7 +476,7 @@ def conferir(escrita: Escrita) -> None:
     partes, erros = escrita["partes"], []
     if not partes or [p["ordem"] for p in partes] != list(range(1, len(partes) + 1)):
         erros.append("a ordem das partes nao e 1, 2, 3")
-    por_ordem, abertos = {p["ordem"]: "\n".join(_escritos(p)) for p in partes}, lugares(partes)
+    por_ordem, abertos = {p["ordem"]: "\n".join(escritos(p)) for p in partes}, lugares(partes)
     erros += [f"a parte {n} ainda traz marca de quem escreveu" for n, t in por_ordem.items() if _SOBROU.search(t)]
     erros += [f"um quadro da parte {p['ordem']} nao fecha" for p in partes for q in p["quadros"] if any(len(l) != len(q["cabeca"]) for l in q["linhas"])]
     erros += [f"a sugestao da parte {s['ordem']} nao esta no texto" for s in escrita["sugestoes"]
@@ -436,7 +497,7 @@ def e_do_gestor(nome: str) -> bool:
 
 def e_do_fabricante(nome: str) -> bool:
     """O motivo de escolher o fabricante. Sem ele escrito, o documento não é enviado (decisão do Ramon, 31/12/2026)."""
-    return re.search(r"\bmotivo\b.*\b(?:fabricante|marca|modelo)\b", simples(nome)) is not None
+    return _MOTIVO_DO_FABRICANTE.search(simples(nome)) is not None
 
 
 def sem_o_motivo_do_fabricante(partes: Sequence[Mapping[str, Any]]) -> list[int]:
@@ -454,15 +515,16 @@ def _sem_o_gestor(p: Mapping[str, Any]) -> dict[str, Any]:
     return {**p, "lugares": fica, "opcoes": [{**o, "entra": {k: v for k, v in o["entra"].items() if k in fica}, "pede": [l for l in o["pede"] if l in fica]} for o in p["opcoes"]]}
 
 
-def no_limite(escrita: Escrita, *, ja_na_compra: int = 0, teto: tuple[int, int] | None = None) -> Escrita:
-    """Só as primeiras perguntas, até o limite do documento e o da compra. `ja_na_compra` é quantas os outros documentos dela fizeram. A que sai deixa o lugar aberto, sem pergunta.
+def no_limite(escrita: Escrita, *, ja_na_compra: int = 0, teto: tuple[int, int] | None = None, respondidas: Collection[str] = ()) -> Escrita:
+    """Só as primeiras perguntas, até o limite do documento e o da compra. `ja_na_compra` é quantas os outros documentos dela fizeram, mais as que já foram respondidas
+    em qualquer versão. `respondidas` são os ids destas, e por isso elas não contam de novo. A que sai deixa o lugar aberto, sem pergunta.
     O gestor não é pergunta: o lugar dele sai das que o pedem, e a que só pedia ele não fica."""
     por_documento, por_compra = teto or limites()
     cabem, ficam = max(0, min(por_documento, por_compra - ja_na_compra)), []
     for p in [s for p in escrita["perguntas"] if (s := _sem_o_gestor(p))["lugares"] or not p["lugares"]]:
-        if not p["ja_feita"]:
-            cabem -= 1
-        if p["ja_feita"] or cabem >= 0:
+        livre = p["ja_feita"] or p["id"] in respondidas
+        cabem -= not livre
+        if livre or cabem >= 0:
             ficam.append(p)
     return {**escrita, "perguntas": ficam}
 

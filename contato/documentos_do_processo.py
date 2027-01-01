@@ -508,7 +508,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
 
     for x in durante_a_escrita:          # de quem é a resposta dada durante a escrita. A de quem lê a página sai sem nome
         quem_deu = x.pop("usuario_id")
-        x["quem"] = "" if quem_deu == usuario_id else pessoas.get(quem_deu, "Outra pessoa")
+        x["quem"] = None if quem_deu is None else "" if quem_deu == usuario_id else pessoas.get(quem_deu, "Outra pessoa")          # None: a da versão de antes, que a ficha guarda sem o nome
 
     def com_quem(diferentes: list[dict[str, Any]]) -> list[dict[str, Any]]:          # quem mudou o dado, quando e em que documento
         saem = []

@@ -86,7 +86,7 @@ def _a_resposta(x: Mapping[str, Any], escrita: Mapping[str, Any], era: Mapping[s
 
 def _sugestoes_no_texto(escrita: Mapping[str, Any], pronta: Mapping[str, Any]) -> list[tuple[Mapping[str, Any], Mapping[str, Any]]]:
     """[(como o sistema escreveu, como está agora)]. A frase que a pessoa corrigiu à mão não é mais uma sugestão."""
-    texto_de = {p["ordem"]: "\n".join(escrita_da_compra._escritos(p)) for p in pronta["partes"]}
+    texto_de = {p["ordem"]: "\n".join(escrita_da_compra.escritos(p)) for p in pronta["partes"]}
     return [(s, agora) for s, agora in zip(escrita["sugestoes"], pronta["sugestoes"], strict=True) if agora["trecho"] in texto_de.get(s["ordem"], "")]
 
 
@@ -287,7 +287,9 @@ def das_que_esperam(ficha: Mapping[str, Any], tipo: str, documento_id: int, pron
         return {}
     fora, quais = (ficha.get("ficaram_fora") or {}).get(tipo) or {}, (ficha.get("esperam") or {}).get(tipo) or []
     if pronto:          # a que ainda espera num documento pronto é a que o fim da escrita não conseguiu pôr
-        quais = [*(fora["quais"] if fora.get("documento_id") == documento_id else []), *({**x, "houve": "saiu"} for x in quais)]
+        dele = (ficha.get("escrita") or {}).get(tipo) or {}
+        perdidas = (dele.get("sairam") or []) if (dele.get("feito") or {}).get("documento_id") == documento_id else []          # contato/escrita_pelas_versoes.py, sairam
+        quais = [*(fora["quais"] if fora.get("documento_id") == documento_id else []), *({**x, "houve": "saiu"} for x in quais), *({**x, "houve": "saiu", "usuario_id": None} for x in perdidas)]
     return {"ficaram_fora" if pronto else "esperam": [{k: x[k] for k in ("nome", "dito", "houve", "usuario_id") if k in x} for x in quais]} if quais else {}
 
 
@@ -303,7 +305,7 @@ def diferente_do_estudo(ficha: Mapping[str, Any], partes: Sequence[Mapping[str, 
     for s in escrita["sugestoes"]:
         era, e = (((r.get(id_da_sugestao(s)) or {}).get("sugestao") or {}).get("agora") or s["valor"] for r in (dele["com"], respostas))
         saem.append((f"Parte {s['ordem']} do estudo", era, e))
-    diz = "\n".join(t for p in partes for t in escrita_da_compra._escritos(p))
+    diz = "\n".join(t for p in partes for t in escrita_da_compra.escritos(p))
     return [{"nome": nome, "no_estudo": era, "agora": e} for nome, era, e in saem if era != e and re.search(rf"(?<!\w){re.escape(era)}(?!\w)", diz)]
 
 

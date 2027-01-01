@@ -4,15 +4,25 @@ A compra, as respostas da IA e as tabelas daqui são inventadas. A conta contra 
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import re
 from pathlib import Path
 
 import pytest
 
+from contato import (
+    acesso_do_piloto,
+    compra_em_andamento,
+    modelo,
+    nascimento_do_documento,
+    redator,
+    tabelas_da_escrita,
+    tela_das_respostas,
+    tela_do_documento,
+)
 from contato import escrita_da_compra as escrita
 from contato import escrita_pelas_versoes as versoes
-from contato import modelo, redator, tabelas_da_escrita, tela_do_documento
 from contato.escrita_da_compra import ESTUDO, TERMO
 from contato.lambdas import compras_banco
 from contato.lambdas import redator as na_nuvem
@@ -113,7 +123,7 @@ def nasce(quem, banco, forma="licitacao"):  # noqa: F811
 
 
 def textos(lido):
-    return "\n".join(t for p in lido["partes"] for t in escrita._escritos(p))
+    return "\n".join(t for p in lido["partes"] for t in escrita.escritos(p))
 
 
 def test_a_versao_sem_ia_escreve_os_dois_documentos_sem_chamar_modelo_nenhum(quem, banco, na_versao):  # noqa: F811
@@ -271,6 +281,202 @@ def test_a_sugestao_que_a_pessoa_mudou_no_estudo_chega_mudada_ao_termo():
     ("nome do gestor e do fiscal", False, False), ("prazo que o gestor tem para responder", False, False), ("motivo do fabricante", False, True), ("motivo do fabricante, item 2", False, True), ("motivo", False, False)])
 def test_o_lugar_do_gestor_e_o_do_fabricante(nome, gestor, fabricante):
     assert (escrita.e_do_gestor(nome), escrita.e_do_fabricante(nome)) == (gestor, fabricante)
+
+
+# ---- o fabricante
+
+def com_o_item(quem, banco, item, mais=()):  # noqa: F811
+    """A compra de uma coisa só, ou com mais itens, com os preços e o modelo."""
+    itens = [{"tipo": None, "codigo": None, "quantidade": "40", "texto": t, "unidade": "unidade"} for t in (item, *mais)]
+    compra = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=itens)["id"]
+    mudar(quem["saude"], compra, "licitacao")
+    completa(banco, quem["saude"], compra)
+    conferir_precos(quem["saude"], compra)
+    return compra, escolher(quem["saude"], compra)["escrever"]
+
+
+NAO_INDICA = "não indica fabricante nem modelo"
+
+
+@pytest.mark.parametrize("item", ["cartucho de toner HP CF258A original", "impressora térmica Zebra ZD220", "pneu 175/70 R13 marca Pirelli"])
+def test_a_versao_sem_ia_reconhece_o_fabricante_e_o_envio_espera_o_motivo(quem, banco, na_versao, item):  # noqa: F811
+    r = na_versao("sem_ia")
+    compra, estudo = com_o_item(quem, banco, item)
+    r.escrever(quem["saude"], compra, estudo)
+    lido = documento(quem["saude"], compra, ESTUDO)
+    e = lido["documento"]["escrita"]
+    assert NAO_INDICA not in textos(lido) and len(e["trava"]) == 1 and len(e["perguntas"]) + len(e["avisos"]) <= 5
+    assert "recusado" in chamar("compra.andar", usuario_id=quem["saude"], processo_id=compra, etapa="estudo-tecnico", acao="enviou", por="secretaria")["resultado"]
+    motivo = next(p for p in e["perguntas"] if "fabricante" in p["texto"])
+    responde(quem, compra, motivo["id"], {motivo["campos"][0]["id"]: "As máquinas que a unidade já tem só aceitam este."})
+    enviar_e_aprovar(quem, compra, "estudo-tecnico")
+    r.escrever(quem["central"], compra, enviar_e_aprovar(quem, compra, "pesquisa-de-precos")["escrever"])
+    lido = documento(quem["saude"], compra, TERMO)
+    assert "As máquinas que a unidade já tem só aceitam este." in textos(lido) and NAO_INDICA not in textos(lido) and lido["documento"]["escrita"]["trava"] == []
+
+
+def test_a_versao_sem_ia_so_pede_o_motivo_do_item_que_indica_e_nao_trava_o_que_so_cita(quem, banco, na_versao):  # noqa: F811
+    r = na_versao("sem_ia")
+    compra, estudo = com_o_item(quem, banco, "cartucho de toner HP CF258A original", ["mouse sem fio"])
+    r.escrever(quem["saude"], compra, estudo)
+    lido = documento(quem["saude"], compra, ESTUDO)
+    assert "O motivo de indicar o fabricante no item 1 é este:" in textos(lido) and len(lido["documento"]["escrita"]["trava"]) == 1
+    for item, frase in (("cartucho de toner compatível com HP CF258A", "A especificação cita HP CF258A como exemplo, ou para dizer com o que o produto precisa funcionar."), ("papel sulfite a4 branco", NAO_INDICA)):
+        compra, estudo = com_o_item(quem, banco, item)
+        r.escrever(quem["saude"], compra, estudo)
+        lido = documento(quem["saude"], compra, ESTUDO)
+        assert frase in textos(lido) and lido["documento"]["escrita"]["trava"] == []
+
+
+@pytest.mark.parametrize("frase,lugar,pergunta", [
+    ("Item 1, motivo do fabricante: ", "por que precisa ser HP", "Por que o item 1 precisa ser HP original? (a) compatibilidade com as máquinas (b) outro"),
+    ("A escolha da HP se justifica assim: ", "justificativa da HP", "Por que o item 1 precisa ser HP original?"),
+    ("O item 1 é da HP. ", "uso com as máquinas", "Qual é o motivo de escolher este fabricante?"),
+    ("O item 1 é da Foobar: ", "razão", "Por que o item 1 precisa ser Foobar?"),
+    ("Indica-se o fabricante HP por este motivo: ", "dado", "O preço está certo? (a) sim (b) não")])
+def test_o_lugar_do_motivo_do_fabricante_e_reconhecido_com_qualquer_nome(frase, lugar, pergunta):
+    texto = f"1. OBJETO\n\n1.1. Compra de toner.\n\n2. REQUISITOS\n\n2.1. {frase}[ABERTO 1: {lugar}].\n"
+    e = escrita.converter({TERMO: texto}, f"1. [objeto] {pergunta}\n")[TERMO]
+    assert escrita.sem_o_motivo_do_fabricante(e["partes"]) == [2] and e["perguntas"][0]["lugares"] == list(escrita.lugares(e["partes"]))
+
+
+@pytest.mark.parametrize("frase,lugar,pergunta", [
+    ("Validade: ", "prazo dado pelo fabricante", "Qual é a validade mínima? (a) 12 meses (b) outro prazo"), ("Motivo da compra: ", "motivo", "Por que a secretaria precisa disto?"),
+    ("Modelo de gestão: ", "nome do fiscal", "Quem é o fiscal?"), ("Entrega: ", "prazo", "Por que a entrega do item 1 precisa ser em 5 dias?")])
+def test_o_que_nao_e_motivo_do_fabricante_nao_trava(frase, lugar, pergunta):
+    texto = f"1. OBJETO\n\n1.1. Compra de toner.\n\n2. REQUISITOS\n\n2.1. {frase}[ABERTO 1: {lugar}].\n"
+    assert escrita.sem_o_motivo_do_fabricante(escrita.converter({TERMO: texto}, f"1. [objeto] {pergunta}\n")[TERMO]["partes"]) == []
+
+
+# ---- o documento escrito de novo, depois de respondido
+
+DE_NOVO = """<documento>
+ESTUDO TÉCNICO PRELIMINAR
+
+1. DESCRIÇÃO DA NECESSIDADE
+
+1.1. A secretaria quer cadeiras de rodas. Cada unidade gasta [ABERTO 1: cadeiras por mês] no mês. Há [ABERTO 2: salas] salas, [ABERTO 3: rampas] rampas, [ABERTO 4: leitos] leitos e [ABERTO 5: macas] macas.
+
+2. REQUISITOS DA CONTRATAÇÃO
+
+2.1. A empresa troca o produto com defeito em até 5 (cinco) dias úteis (sugestão: prazo mais comum em compras de Contagem).
+</documento>
+<conferir>
+1. [quantidade] De onde sai o número de cadeiras que a unidade gasta? (a) 50 (b) outro número
+2. [quantidade] Quantas salas?
+3. [quantidade] Quantas rampas?
+4. [quantidade] Quantos leitos?
+5. [quantidade] Quantas macas?
+</conferir>"""
+
+
+def de_novo(quem, banco, na_versao, segunda, antes=None):  # noqa: F811
+    """O estudo respondido, a forma que muda e o estudo escrito outra vez pela IA."""
+    r = na_versao("agente_redator", DO_ESTUDO, segunda)
+    compra, estudo = nasce(quem, banco)
+    r.escrever(quem["saude"], compra, estudo)
+    e = documento(quem["saude"], compra, ESTUDO)["documento"]["escrita"]
+    responde(quem, compra, e["perguntas"][0]["id"], {e["perguntas"][0]["campos"][0]["id"]: "77"}, opcao=1)
+    responde(quem, compra, e["sugestoes"][0]["id"], {"texto": "10 dias úteis"})
+    novo = mudar(quem["saude"], compra, "compra_por_ata", "Ata 1/2026")["escrever"]
+    assert r.escrever(quem["saude"], compra, novo)["situacao"] == "pronto"
+    return r, documento(quem["saude"], compra, ESTUDO)
+
+
+def test_a_ia_que_pergunta_de_novo_com_outras_palavras_recebe_a_resposta_de_antes(quem, banco, na_versao):  # noqa: F811
+    r, lido = de_novo(quem, banco, na_versao, DE_NOVO)
+    e = lido["documento"]["escrita"]
+    assert "gasta 77 no mês" in lido["partes"][0]["texto"] and "em até 10 dias úteis" in lido["partes"][1]["texto"]
+    assert [(p["texto"], p["respondida"]) for p in e["perguntas"]][0] == ("Quantas cadeiras a unidade usa por mês?", True) and len(e["perguntas"]) == 5 and "ficaram_fora" not in lido["documento"]
+    lida = r.ia.pedidos[1][1]
+    assert lida.endswith("a primeira nova leva o número 2.") and "1. Quantas cadeiras a unidade usa por mês? (a) 40 (b) outra quantidade Lugares: [ABERTO 1: cadeiras por mês]" in lida and "Restam 4 das 5" in lida
+    assert "JÁ RESPONDEU" not in r.ia.pedidos[0][1]
+
+
+def test_a_respondida_conta_nas_cinco_e_a_resposta_que_perdeu_o_lugar_aparece_na_pagina(quem, banco, na_versao):  # noqa: F811
+    outra = DE_NOVO.replace("[ABERTO 1: cadeiras por mês]", "[ABERTO 1: gasto médio]").replace("A empresa troca o produto com defeito em até 5 (cinco) dias úteis", "O conserto sai em 3 (três) dias")
+    _, lido = de_novo(quem, banco, na_versao, outra)
+    e, fora = lido["documento"]["escrita"], lido["documento"]["ficaram_fora"]
+    assert len(e["perguntas"]) == 4 and not any(p["respondida"] for p in e["perguntas"])          # a que já foi respondida é a quinta
+    assert [(x["nome"], x["dito"]) for x in fora] == [("Quantas cadeiras a unidade usa por mês?", "outra quantidade: 77"), ("a mudança de “5 (cinco) dias úteis”", "10 dias úteis")]
+    pagina = tela_das_respostas.ficaram_fora(lido["documento"])
+    assert "2 respostas não entraram no texto novo" in pagina and "A resposta que estava nele era “10 dias úteis”." in pagina and "Você" not in pagina
+
+
+def test_a_ia_que_obedece_deixa_o_lugar_e_so_devolve_as_perguntas_novas(quem, banco, na_versao):  # noqa: F811
+    obedece = re.sub(r"(?m)^1\. \[quantidade\].*\n", "", DE_NOVO)
+    _, lido = de_novo(quem, banco, na_versao, obedece)
+    assert "gasta 77 no mês" in lido["partes"][0]["texto"] and [p["respondida"] for p in lido["documento"]["escrita"]["perguntas"]] == [True, False, False, False, False]
+
+
+def test_o_termo_escrito_de_novo_mantem_o_que_foi_respondido_nele_e_no_estudo(quem, banco, na_versao):  # noqa: F811
+    outro = DO_TERMO.replace("motivo do fabricante: [ABERTO 2: motivo do fabricante]", "escolha da marca: [ABERTO 2: razão da marca]").replace("Por que a cadeira precisa ser deste fabricante?", "Qual é o motivo de indicar esta marca?")
+    r = na_versao("agente_redator", DO_ESTUDO, DO_TERMO, outro)
+    compra = termo_com_ia(quem, banco, r)
+    enviar_e_aprovar(quem, compra, "estudo-tecnico")
+    termo = enviar_e_aprovar(quem, compra, "pesquisa-de-precos")["escrever"]
+    r.escrever(quem["central"], compra, termo)
+    motivo = next(p for p in documento(quem["saude"], compra, TERMO)["documento"]["escrita"]["perguntas"] if "fabricante" in p["texto"])
+    responde(quem, compra, motivo["id"], {motivo["campos"][0]["id"]: "É a única que encaixa nas bases."}, tipo=TERMO)
+    completa(banco, quem["saude"], compra, motivo={"motivo": "As cadeiras de duas unidades quebraram.", "data": "2099-11-30", "prioridade": "alta", "vinculo": ""})
+    cadastro = compra_em_andamento.do_cadastro(banco, quem["saude"], compra)
+    with acesso_do_piloto.acao_do_usuario(banco, quem["saude"]) as a:
+        novo = nascimento_do_documento.nascer(a, quem["saude"], compra, cadastro)
+    assert novo["tipo"] == TERMO and r.escrever(quem["central"], compra, novo)["situacao"] == "pronto"
+    lido = documento(quem["saude"], compra, TERMO)
+    e = lido["documento"]["escrita"]
+    assert "A unidade usa 40 por mês." in lido["partes"][0]["texto"] and "É a única que encaixa nas bases." in lido["partes"][1]["texto"]
+    assert e["trava"] == [] and [p["respondida"] for p in e["perguntas"]] == [True, True] and "ficaram_fora" not in lido["documento"]
+    lida = r.ia.pedidos[2][1]
+    assert "O estudo já usou 2 das 5 perguntas" in lida and "2. Por que a cadeira precisa ser deste fabricante? Lugares: [ABERTO 2: motivo do fabricante]" in lida
+
+
+def test_a_opcao_escolhida_entra_tambem_quando_a_frase_nova_e_outra(quem, banco, na_versao):  # noqa: F811
+    """A opção em palavras só entra sozinha quando o lugar é a resposta inteira. Já respondida, ela entra na frase nova, e a pessoa não responde outra vez."""
+    def texto(frase):
+        return re.sub(r"A unidade usa.*por mês\.", frase, DO_ESTUDO).replace("Quantas cadeiras a unidade usa por mês? (a) 40 (b) outra quantidade", "De onde vem o número? (a) troca das quebradas (b) outra base")
+    r = na_versao("agente_redator", texto("Base: [ABERTO 1: base do número]."), texto("O número de cadeiras sai de [ABERTO 1: base do número] e da fila."))
+    compra, estudo = nasce(quem, banco)
+    r.escrever(quem["saude"], compra, estudo)
+    responde(quem, compra, documento(quem["saude"], compra, ESTUDO)["documento"]["escrita"]["perguntas"][0]["id"], opcao=0)
+    r.escrever(quem["saude"], compra, mudar(quem["saude"], compra, "compra_por_ata", "Ata 1/2026")["escrever"])
+    lido = documento(quem["saude"], compra, ESTUDO)
+    assert "O número de cadeiras sai de troca das quebradas e da fila." in lido["partes"][0]["texto"] and [p["respondida"] for p in lido["documento"]["escrita"]["perguntas"]] == [True]
+
+
+def test_a_pergunta_nova_com_o_numero_de_uma_respondida_nao_recebe_a_resposta_dela():
+    roda = importlib.util.spec_from_file_location("roda", versoes.PASTA / "roda.py")
+    modulo = importlib.util.module_from_spec(roda)
+    roda.loader.exec_module(modulo)
+    resposta = "<documento>\n1.1. [ABERTO 1: salas] salas e [ABERTO 1: cadeiras por mês] cadeiras, com [ABERTO 2: rampas].\n</documento>\n<conferir>\n1. [quantidade] Quantas salas?\n2. [quantidade] Quantas rampas?\n</conferir>"
+    feitas = "1. [quantidade] Quantas cadeiras por mês? (a) 40 (b) outra\n"
+    assert modulo.sem_numero_repetido(resposta, feitas, {1: ["cadeiras por mês"]}) == (
+        "<documento>\n1.1. [ABERTO 3: salas] salas e [ABERTO 1: cadeiras por mês] cadeiras, com [ABERTO 2: rampas].\n</documento>\n<conferir>\n3. [quantidade] Quantas salas?\n2. [quantidade] Quantas rampas?\n</conferir>")
+    for repetida in ("Quantas cadeiras por mês? (a) 40 (b) outra", "De onde saem?"):          # o mesmo texto, ou o mesmo lugar
+        assert modulo.sem_numero_repetido(f"<documento>[ABERTO 1: cadeiras por mês]</documento><conferir>\n1. {repetida}\n</conferir>", feitas, {1: ["cadeiras por mês"]}).endswith("<conferir>\n</conferir>")
+
+
+def test_a_pergunta_parecida_so_vale_como_a_mesma_quando_nao_ha_duvida():
+    def igual(a, b, lugares=((), ())):
+        return escrita.mesma_pergunta({"texto": a, "lugares": lugares[0]}, {"texto": b, "lugares": lugares[1]})
+    assert igual("Quanto já se gastou em 2027 no mesmo ramo, para o limite da dispensa?", "Quanto a Prefeitura já gastou em 2027 no mesmo ramo, para o limite da dispensa?")
+    assert igual("Qual é a base?", "De onde vem?", (["conta que resulta em 40"], ["Conta que resulta em 40"])) and igual("De onde vêm as 40? Informe também a data.", "De onde vêm as 40?")
+    assert not igual("Qual é o prazo de troca do produto?", "Qual é o prazo de entrega do produto?") and not igual("Qual é o prazo de entrega do item 1, em dias úteis?", "Qual é o prazo de entrega do item 2, em dias úteis?")
+    assert not igual("Um?", "Dois?", (["prazo"], ["prazo"]))
+
+
+def test_a_versao_sem_ia_escrita_de_novo_nao_passa_das_cinco(quem, banco, na_versao):  # noqa: F811
+    r = na_versao("sem_ia")
+    compra, estudo = nasce(quem, banco)
+    r.escrever(quem["saude"], compra, estudo)
+    e = documento(quem["saude"], compra, ESTUDO)["documento"]["escrita"]
+    for p in e["perguntas"]:
+        responde(quem, compra, p["id"], {c["id"]: "conforme o processo" for c in p["campos"]}, opcao=len(p["opcoes"]) - 1 if p["opcoes"] else None)
+    completa(banco, quem["saude"], compra, motivo={"motivo": "As cadeiras de duas unidades quebraram.", "data": "2099-11-30", "prioridade": "alta", "vinculo": ""})
+    r.escrever(quem["saude"], compra, mudar(quem["saude"], compra, "compra_por_ata", "Ata 1/2026")["escrever"])
+    depois = documento(quem["saude"], compra, ESTUDO)["documento"]["escrita"]
+    novas = {p["texto"] for p in depois["perguntas"] if not p["respondida"]} | set(depois["avisos"])
+    assert len(novas | {p["texto"] for p in e["perguntas"]}) <= 5
 
 
 # ---- a cópia
