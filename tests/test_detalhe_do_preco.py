@@ -1,4 +1,6 @@
 """A pergunta do detalhe que muda o preço, no servidor (contato/detalhe_do_preco.py), sem modelo de IA."""
+from urllib.parse import urlencode
+
 import pytest
 
 from contato import detalhe_do_preco as detalhe
@@ -80,3 +82,7 @@ def test_sem_javascript_a_resposta_nao_escolhe_o_item_por_ninguem(ligada):
     l = {"texto": "pilha", "aplicada": "pilha", "item": "material:7", "marca": ""}
     tela._por_o_detalhe("s" * 32, l, "tamanho palito")
     assert l["texto"] == "pilha, tamanho palito" and tela._quem_escolheu("s" * 32, l) == ""
+
+
+def test_a_resposta_chega_limpa_como_os_outros_campos():
+    assert tela._formulario({"body": urlencode({"d_1": "tamanho\u200b palito\ufeff"})}, 10_000) == {"d_1": "tamanho palito"}
