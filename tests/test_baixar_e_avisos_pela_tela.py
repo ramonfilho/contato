@@ -188,7 +188,8 @@ def test_a_requisicao_aprovada_nao_troca_o_nome_de_quem_assina_nem_por_envio_fei
     compra = abrir(quem["saude"])
 
     def envia(pessoa, **campos):
-        r = site.abre(pessoa, "/compra", campos={"processo": str(compra), "acao": "anotar", "etapa": "requisicao", **campos})
+        sobre = re.search(r'name="sobre" value="(\d+)"', site.pagina(pessoa, "/compra", f"processo={compra}"))[1]          # a página dela está em dia
+        r = site.abre(pessoa, "/compra", campos={"processo": str(compra), "acao": "anotar", "etapa": "requisicao", "sobre": sobre, **campos})
         return r["statusCode"], html.unescape(r["body"])
 
     def nomes():

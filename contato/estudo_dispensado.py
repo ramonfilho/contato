@@ -18,7 +18,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from contato import forma_da_compra
+from contato import forma_da_compra, obra
 
 ETAPA, CAMPO, CAMINHO, POR_QUE = "estudo-tecnico", "estudo_de_antes", "caminho_do_estudo", "porque_sem_estudo"       # onde e com que nome moram em campo_da_compra
 CAMPOS = (CAMPO, CAMINHO)
@@ -47,7 +47,9 @@ def _na_etapa(compra: Mapping[str, Any]) -> bool:
 
 
 def caminho(compra: Mapping[str, Any]) -> str:
-    """O que a etapa do estudo espera agora. Fora dela, e na compra de antes desta mudança, é ESCREVER."""
+    """O que a etapa do estudo espera agora. Fora dela, na compra de antes desta mudança e na obra, que espera a engenharia e não uma justificativa, é ESCREVER."""
+    if obra.espera_a_engenharia(compra):
+        return ESCREVER
     return str((compra.get("sem_estudo") or {}).get(CAMINHO) or ESCREVER) if _na_etapa(compra) else ESCREVER
 
 
@@ -117,6 +119,8 @@ def _por_que(compra: Mapping[str, Any], de: str = "") -> str:
 
 
 def que_caminho(compra: Mapping[str, Any]) -> str:
+    if obra.espera_a_engenharia(compra):
+        return ESCREVER
     if forma_da_compra.gravada(compra) == forma_da_compra.EMERGENCIA:
         return SEGUIR
     if chave(compra):

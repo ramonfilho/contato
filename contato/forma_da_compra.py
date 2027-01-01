@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
-from contato import regras_do_edital
+from contato import obra, regras_do_edital
 
 DISPENSA, LICITACAO, UNICO, EMERGENCIA, ATA = "dispensa_por_valor", "licitacao", "fornecedor_unico", "emergencia", "compra_por_ata"
 # forma: (o nome, o que ela é, numa linha)
@@ -24,6 +24,7 @@ FORMAS: dict[str, tuple[str, str]] = {
     UNICO: ("Fornecedor único", "Só uma empresa pode vender o que se pede."),
     EMERGENCIA: ("Emergência", "Esperar pela licitação causa prejuízo ou risco às pessoas."),
     ATA: ("Compra por ata", "O item já está numa ata de registro de preços. A compra passa pelo estudo técnico.")}
+NA_OBRA = "As empresas disputam. Na obra é concorrência. No serviço comum de engenharia, também pode ser pregão."          # Lei 14.133/2021, artigos 6º, XXXVIII e XLI, e 29
 PEDEM_MOTIVO = {UNICO: "Escreva por que só uma empresa pode vender.", EMERGENCIA: "Escreva qual é a emergência."}
 ETAPA, ESCOLHIDA, MOTIVO, DO_SISTEMA = "pedido", "forma_da_compra", "motivo_da_forma", "forma_do_sistema"       # onde e com que nome a forma mora em campo_da_compra
 CAMPOS = (ESCOLHIDA, MOTIVO, DO_SISTEMA)
@@ -117,9 +118,21 @@ def do_inciso_i(itens: Sequence[Mapping[str, Any]]) -> bool:
     return bool(itens) and all(_item_do_inciso_i(i) for i in itens)
 
 
+def formas_de(compra: Mapping[str, Any]) -> dict[str, tuple[str, str]]:
+    """As formas que a página mostra. Na obra, a licitação diz de que tipo ela é."""
+    return {**FORMAS, LICITACAO: (FORMAS[LICITACAO][0], NA_OBRA)} if obra.e_de_engenharia(compra) else FORMAS
+
+
+def _vale_o_inciso_i(compra: Mapping[str, Any]) -> bool:
+    """A pessoa que escolheu o tipo decide. Sem a escolha dela, vale o que os itens dizem."""
+    if obra.escolhido(compra) == obra.COMUM:          # a manutenção de veículo é compra comum, e continua com o limite maior
+        return bool(compra.get("inciso_i")) and not compra.get("obra_no_catalogo")
+    return bool(compra.get("inciso_i")) or obra.so_de_engenharia(compra)
+
+
 def limite(compra: Mapping[str, Any], ano: int | None = None) -> tuple[Decimal, str, str]:
     """(o valor, o ato que o fixou, o inciso do art. 75). A dispensa cabe abaixo dele."""
-    ano, inciso = ano or datetime.now(FUSO).year, "I" if compra.get("inciso_i") else "II"
+    ano, inciso = ano or datetime.now(FUSO).year, "I" if _vale_o_inciso_i(compra) else "II"
     valor, ato, _ = (regras_do_edital.valor_do_art_75_i if inciso == "I" else regras_do_edital.valor_do_art_75_ii)(ano)
     return Decimal(str(valor)), ato, inciso
 
@@ -132,9 +145,16 @@ def total_firme(precos: Mapping[str, Any] | None) -> Decimal | None:
     return Decimal(str((precos or {})["total"]))
 
 
+def valor_da_compra(compra: Mapping[str, Any]) -> Decimal | None:
+    """O valor da planilha da engenharia, na obra que já a recebeu, ou o da pesquisa de preços. A obra que ainda espera a planilha não tem valor, porque pesquisa de preços não serve para ela."""
+    if obra.e_de_engenharia(compra) and (da_planilha := obra.valor(compra)) is not None:
+        return da_planilha
+    return None if obra.espera_a_engenharia(compra) else total_firme(compra.get("precos"))
+
+
 def sugestao(compra: Mapping[str, Any], ano: int | None = None) -> tuple[str, str] | None:
     """(a forma, por quê), ou None enquanto o valor não está firme. O valor igual ao limite já não cabe na dispensa: a lei diz "valores inferiores"."""
-    if (total := total_firme(compra.get("precos"))) is None:
+    if (total := valor_da_compra(compra)) is None:
         return None
     (teto, _, inciso), reais = limite(compra, ano), regras_do_edital.reais
     de_que = " para obra, serviço de engenharia e manutenção de veículo" if inciso == "I" else ""
@@ -144,6 +164,7 @@ def sugestao(compra: Mapping[str, Any], ano: int | None = None) -> tuple[str, st
 
 
 SEM_VALOR = "O valor ainda não está pronto. Se ele ficar abaixo do limite da dispensa, o sistema muda para dispensa sozinho."
+SEM_PLANILHA = "O valor vem da planilha da engenharia. Se ele ficar abaixo de {teto}, o sistema muda para dispensa sozinho."
 
 
 def da_compra(compra: Mapping[str, Any], ano: int | None = None) -> dict[str, Any]:
@@ -158,7 +179,7 @@ def da_compra(compra: Mapping[str, Any], ano: int | None = None) -> dict[str, An
     elif dela and dela[0] == LICITACAO and seguiu == DISPENSA and not escolha and not fechou:
         aviso = "O valor passou do limite da dispensa. Quando o setor de compras fechar os preços, a compra passa pelo estudo técnico."
     return {"forma": forma, "escolha": escolha, "motivo": dita.get("motivo") or "" if escolha and forma in (*PEDEM_MOTIVO, ATA) else "", "sugestao": dela[0] if dela else LICITACAO,
-            "porque": dela[1] if dela else SEM_VALOR, "aviso": aviso}
+            "porque": dela[1] if dela else SEM_PLANILHA.format(teto=regras_do_edital.reais(float(limite(compra, ano)[0]))) if obra.e_de_engenharia(compra) else SEM_VALOR, "aviso": aviso}
 
 
 def gravada(compra: Mapping[str, Any]) -> str:
@@ -189,6 +210,8 @@ def o_que_pede(compra: Mapping[str, Any]) -> str:
 
 def _valor(compra: Mapping[str, Any]) -> str:
     precos = compra.get("precos") or {}
+    if obra.e_de_engenharia(compra) and (da_planilha := obra.valor(compra)) is not None:
+        return f"O valor é {regras_do_edital.reais(float(da_planilha))}, pela planilha da engenharia."
     if (total := total_firme(precos)) is None:
         return "O valor estimado sai da pesquisa de preços desta compra."
     quantos = [i.get("precos") or 0 for i in precos["itens"]]
@@ -202,7 +225,7 @@ def razao(compra: Mapping[str, Any], ano: int | None = None, *, com_valor: bool 
     forma, motivo = vale["forma"], str(vale["motivo"]).strip().rstrip(".")
     if forma == DISPENSA:
         teto, ato, inciso = limite(compra, ano)
-        cabe = (total := total_firme(compra.get("precos"))) is None or total < teto
+        cabe = (total := valor_da_compra(compra)) is None or total < teto
         do_valor = (f"{_valor(compra)} O limite é {regras_do_edital.reais(float(teto))}{f' ({ato})' if ato else ''}. " + ("" if cabe else "O valor não fica abaixo dele, e a forma foi escolhida pelo servidor. ")
                     if com_valor else "O valor sai da pesquisa de preços e é conferido com o limite da lei na aprovação do termo de referência. ")
         return (f"A compra é por dispensa de licitação em razão do valor (Lei 14.133/2021, artigo 75, {inciso}). {do_valor}"

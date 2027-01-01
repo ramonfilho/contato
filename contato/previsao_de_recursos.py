@@ -16,7 +16,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from contato import regras_do_edital
+from contato import obra, regras_do_edital
 
 TITULO = "Previsão de recursos, para assinar"
 CONTAGEM = ZoneInfo("America/Sao_Paulo")
@@ -62,7 +62,7 @@ def _da_dotacao(dotacao: Any) -> list[str] | None:
 
 
 def montar(compra: Mapping[str, Any], termo: Sequence[Mapping[str, Any]], dotacao: Any, responsavel: str, hoje: date | None = None) -> tuple[str, list[dict[str, Any]]]:
-    hoje, p, total = hoje or datetime.now(CONTAGEM).date(), compra["processo"], (compra["precos"] or {}).get("total")
+    hoje, p, total = hoje or datetime.now(CONTAGEM).date(), compra["processo"], obra.total(compra)
     meses = meses_do_contrato(termo)
     anos = por_ano(Decimal(str(total or 0)), meses, hoje) if meses else []
     varios = len({hoje.year, *(a for a, _, _ in anos)}) > 1
