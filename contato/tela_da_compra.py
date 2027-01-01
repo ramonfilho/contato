@@ -180,8 +180,11 @@ def do_prazo(prazo: str | None, situacao: dict) -> str:
 
 
 def nome_curto(titulo: str, cabem: int = 58) -> str:
-    """O nome da compra na faixa que acompanha a página, até a última palavra que cabe. O inteiro está na página da compra e na dica do link."""
-    return titulo if len(titulo) <= cabem else titulo[:cabem].rsplit(" ", 1)[0].rstrip(",.") + "…"
+    """O nome da compra na faixa que acompanha a página, até a última palavra que cabe, e o "e mais 1" do fim, que diz que há outros itens. O inteiro está na página da compra e na dica do link."""
+    if len(titulo) <= cabem:
+        return titulo
+    resto = m[0] if (m := re.search(r" e mais \d+$", titulo)) else ""
+    return titulo.removesuffix(resto)[:cabem - len(resto)].rsplit(" ", 1)[0].rstrip(",.") + "…" + resto
 
 
 def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:

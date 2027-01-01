@@ -231,25 +231,23 @@
     var estado = $('[data-estado]', completar), frase = document.createElement('span');
     estado.textContent = ''; estado.appendChild(frase);
     var diz = function (texto) { frase.textContent = texto; };
-    // as perguntas que mexem no preço entram no fim da página só quando esse fim está fora da janela. Com ele à vista, a frase do pé avisa, e a pessoa abre quando quiser
-    if (completar.hasAttribute('data-medidas')) {
-      var chegou = '', aviso = document.createElement('span');
-      estado.appendChild(aviso);
-      var entra = function () { estado.insertAdjacentHTML('beforebegin', chegou); chegou = ''; aviso.textContent = ''; };
-      var cabe = function () { if (chegou && estado.getBoundingClientRect().top > innerHeight) { entra(); } };
-      ['scroll', 'resize'].forEach(function (quando) { window.addEventListener(quando, cabe, { passive: true }); });
-      var avisa = function () {
-        var caixa = document.createElement('div'), abre = document.createElement('button'); caixa.innerHTML = chegou;
-        var uma = todos('input', caixa).length === 1;
-        abre.type = 'button'; abre.className = 'abre'; abre.textContent = uma ? 'Ver a pergunta' : 'Ver as perguntas';
-        abre.addEventListener('click', function () { entra(); $('[data-assunto="preco"] input', completar).focus(); });
-        aviso.textContent = uma ? ' Uma pergunta muda o preço. ' : ' Algumas perguntas mudam o preço. '; aviso.appendChild(abre);
-      };
-      perguntaAteChegar(completar, 'medidas', 3000, function (html) { chegou = html; cabe(); if (chegou) { avisa(); } });
-    }
+    // o motivo: o aviso da falta some quando o clique e a linha dizem o porquê. Ele guarda o lugar, e nada anda na página
+    var um = completar.elements, faltaPorque = $('[data-falta-o-porque]', completar), pergunta = $('label[for="uso"]', completar);
+    var oMotivo = function () {
+      var clicado = $('[name="aconteceu"]:checked', completar), outro = !!clicado && clicado.value === 'outro';
+      pergunta.textContent = pergunta.getAttribute('data-perguntas').split('|')[outro ? 1 : 0];
+      var ditas = um.uso.value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[a-z0-9]{2,}/g) || [];      // a mesma conta de diz_algo, em contato/complemento_do_pedido.py
+      var diz = ditas.some(function (p) { return p !== ditas[0]; }) && ditas.some(function (p) { return p.length > 2; });
+      if (faltaPorque) { faltaPorque.style.visibility = clicado && (diz || (!outro && faltaPorque.hasAttribute('data-so-o-clique'))) ? 'hidden' : ''; }
+    };
+    // com uma entrega só, não há de quanto em quanto tempo
+    var oIntervalo = function () { var varias = /^\s*0*([2-9]|[1-9]\d+)\s*$/.test(um.partes.value); $('[data-intervalo]', completar).hidden = !varias; um.cada_dias.disabled = !varias; };
+    completar.addEventListener('input', function () { oMotivo(); oIntervalo(); });
+    completar.addEventListener('change', function () { oMotivo(); oIntervalo(); });
+    oMotivo(); oIntervalo();
     // a página recusada e o rascunho voltam com o que a pessoa escreveu, e isso já é dela. O que o pacote de interface devolveu antes deste arquivo ligar também: o campo está diferente do que veio do servidor
     var mexeu = {}, dela = function (el) { var f = el.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } };
-    ((completar.getAttribute('data-mexeu') || '') + (completar.hasAttribute('data-recusada') ? ' entrega variacao preco' : '')).split(' ').forEach(function (nome) { mexeu[nome] = 1; });
+    ((completar.getAttribute('data-mexeu') || '') + (completar.hasAttribute('data-recusada') ? ' entrega variacao' : '')).split(' ').forEach(function (nome) { mexeu[nome] = 1; });
     var campos = function (r) { return todos('input,select,textarea', r).filter(function (c) { return c.name && c.closest('[data-assunto]'); }); };
     var devolvidos = campos(completar).filter(diferente); devolvidos.forEach(dela);
     // o envio que caiu volta pelo pacote, que liga depois deste arquivo e avisa cada campo mexido (aoMexer). Com o rascunho na página, a frase é uma só: a do servidor, que sabe se a confirmação entrou
@@ -280,7 +278,7 @@
             dela(c);
           });
         });
-        guardado = null; somar();
+        guardado = null; somar(); oMotivo(); oIntervalo();
         if (visto && copia.visto) { visto.value = copia.visto; }      // o que ela escreveu é de antes desta página, e a confirmação da colega ainda não foi vista
       }
     } catch (erro) { /* o navegador não deixa guardar nada na aba, e fica o rascunho do banco */ }

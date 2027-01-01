@@ -23,7 +23,7 @@ TIPOS = (("fralda_de_adulto", "tamanho", r"\bfraldas?\b.*\b(?:geriatric|adulto)"
          ("luva_de_borracha", "tamanho", r"\bluvas?\b[^.;]{0,40}\bborracha\b", "luva de borracha"), ("luva", "tamanho", r"\bluvas?\b", "luva"),
          ("camisa", "tamanho", r"\bcamis(?:a|as|eta|etas)\b|\bblus(?:a|as|ao)\b", "camisa e camiseta"), ("calca", "tamanho", r"\bcalcas?\b|\bbermudas?\b", "calça e bermuda"),
          ("jaleco", "tamanho", r"\bjalecos?\b", "jaleco"), ("colete", "tamanho", r"\bcoletes?\b", "colete"), ("roupa", "tamanho", rf"\b(?:{_ROUPA})\b", "roupa de trabalho"),
-         ("outra_roupa", "tamanho", r"\b(?:aventa(?:l|is)|capas? de chuva|vestuarios?|maio|maios|meiao|meioes|sandalias?|chinelos?)\b", ""),
+         ("outra_roupa", "tamanho", r"\b(?:aventa(?:l|is)|capas?(?: de)? chuva|vestuarios?|maio|maios|meiao|meioes|sandalias?|chinelos?)\b", ""),
          ("caneta_de_quadro", "cor", r"\b(?:canetas?|pince(?:l|is)|marcador(?:es)?)\b.*\bquadro\b", "caneta para quadro branco"),
          ("marca_texto", "cor", r"\bmarca(?:dor)?(?: de)?[ -]?texto\b|\bcanetas?\b.*\bfluoresc", "caneta marca texto"),
          ("pincel_atomico", "cor", r"\bpince(?:l|is) atomicos?\b|\bmarcador(?:es)? permanentes?\b", "pincel atômico"),
@@ -34,6 +34,16 @@ COR = re.compile(r"\b(pret|azu|vermelh|verde|amarel|ros|laranj|rox)(?:a|o|as|os|
 CORES = {"pret": "Preta", "azu": "Azul", "vermelh": "Vermelha", "verde": "Verde", "amarel": "Amarela", "ros": "Rosa", "laranj": "Laranja", "rox": "Roxa"}
 IGUAIS = {**dict.fromkeys(("xg", "eg", "exg", "g1"), "XG"), **dict.fromkeys(("xgg", "xxg", "egg", "g2", "g3"), "XXG")}      # cada órgão chama o extra grande de um jeito
 COMECO = 40                                   # o item diz o que é no começo: "cadeira com acabamento uniforme" não é uniforme
+# O item é a primeira coisa que ele nomeia (01/01/2027). "Bolinha tênis de mesa" é bolinha, "graxa para calçado" é graxa e "tomate de tamanho uniforme" é tomate. Antes do nome da peça só cabe a abertura
+# de um pedido, a embalagem ou o nome do conjunto. A lista saiu das 350 mil linhas do catálogo e dos itens das compras publicadas
+ANTES_DA_PECA = frozenset(("compra comprar aquisicao adquirir fornecimento registro precos futura eventual contratacao precisamos preciso confeccao confec servico servicos prestacao "
+                           "item lote par pares kit kits conjunto conjuntos jogo caixa caixas pacote pacotes unidade unidades novo nova novos novas com das dos uma uns umas "
+                           "epi epis equipamento protecao individual seguranca uniforme uniformes vestuario roupa roupas fardamento farda calcado calcados bota profissional social esportivo esportiva "
+                           "escolar completo completa componentes tipo camisa camisas camiseta camisetas calca calcas bermuda colete jaleco luva luvas latex nitrilica nitrilico caneta canetas pincel marcador").split())
+# E a peça de mesmo nome que não se veste: a luva de cano, a camisa de cilindro, a bota de Unna, o bota-fora
+OUTRA_COISA = re.compile(r"tenis (?:de )?(?:mesa|campo|praia)\b|botas?[ -](?:de )?(?:unna|fora)\b|camisas?\b.{0,12}\b(?:cilindro|compressor|motor|bloco|rolo|endoscopi\w*|lampiao|pistao)\b"
+                         r"|luvas?\b.{0,45}\b(?:eletroduto|reducao|correr|corr|sold|solda|soldavel|rosca|roscavel|engate|uniao|conexao|galvanizad[ao]|galv|zincad[ao]|emenda|bucha|esgoto|defofo|cpvc|ppr|"
+                         r"tubo|canaleta|condulete|valvula|bitola|dn|trator)\b|luvas?(?:[ ,-]+(?:de|em|pvc|simples|lr|azul|marrom|branca|mista|ep))*[ ,-]+(?:\d+(?:[.,/]\d+)* ?(?:mm\b|pol\b|x\b|\"|'')|nome: luva pvc|\d+/\d+)")
 SEM_COMPRA = "Nenhuma compra pública que serve de base diz quantos de cada {}. Escreva pela lista de quem vai usar."
 
 
@@ -43,7 +53,16 @@ def simples(texto: str) -> str:
 
 def tipo_do_item(texto: str) -> tuple[str, str, str] | None:
     """(a chave, o que varia, o nome na frase) do item que costuma ter tamanho ou cor, ou nada. O texto já vem de `simples`."""
-    return next(((chave, varia, nome) for chave, varia, jeito, nome in TIPOS if (m := re.search(jeito, texto)) and m.start() <= COMECO), None)
+    return next(((chave, varia, nome) for chave, varia, jeito, nome in TIPOS if (m := re.search(jeito, texto)) and m.start() <= COMECO and _e_a_peca(texto, m.start())), None)
+
+
+def _e_a_peca(texto: str, onde: int) -> bool:
+    """A palavra que começa em `onde` é o próprio item, e não o uso, a parte ou a qualidade de outro."""
+    return not OUTRA_COISA.match(texto, onde) and all(p in ANTES_DA_PECA for p in re.findall(r"[a-z]{3,}", texto[:onde]))
+
+
+def varia(texto: str) -> bool:
+    return tipo_do_item(simples(texto)) is not None
 
 
 def parte_do_texto(texto: str, chave: str, varia: str) -> str | None:

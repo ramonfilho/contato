@@ -14,6 +14,7 @@ from contato import (
     orcamento_da_prefeitura,
     passado_das_compras,
     tamanhos_de_compras,
+    tela_da_compra,
     tela_do_complemento,
     usuarios_na_tela,
 )
@@ -217,12 +218,108 @@ def test_o_objeto_comprido_vai_ao_modelo_cortado_com_o_nome_e_a_classe():
     ([("freezer horizontal para guardar vacina", 3, "unidade")], "A secretaria precisa de freezer horizontal para guardar vacina (3 unidades).", False),
     ([("TNT branco", 20, "rolo")], "A secretaria precisa de TNT branco (20 rolos).", True)])
 def test_o_motivo_so_diz_o_que_o_pedido_disse_e_pergunta_o_resto(textos, dito, pergunta):
+    """Sem o clique e a linha a falta aparece. O item que já diz a finalidade só espera o clique."""
     itens = [_item(t, q, unidade=u) for t, q, u in textos]
-    valor, _, origem = c.sugerir_motivo(itens, date(2027, 1, 4))
-    assert valor["motivo"] == dito and bool(valor.get("falta_o_porque")) is pergunta and origem.startswith("O texto diz só o que está no pedido.")
-    assert (f"[FALTA: {c.O_PORQUE}]" in c.texto_do_assunto("motivo", valor)) is pergunta
-    respondido = c._motivo_conferido({**valor, "motivo": dito + " O contrato antigo acabou.", "data": "2027-03-01"}, [], date(2027, 1, 4), itens)
+    valor, _, _ = c.sugerir_motivo(itens, HOJE)
+    falta = c.O_PORQUE if pergunta else "o que aconteceu para precisar agora"
+    assert valor["motivo"] == dito and valor["falta_o_porque"] == falta and f"[FALTA: {falta}]" in c.texto_do_assunto("motivo", valor)
+    assert ("falta_o_porque" in _dito(itens, aconteceu="acabou")) is pergunta
+    respondido = _dito(itens, aconteceu="acabou", uso="atendimento nos postos")
     assert "falta_o_porque" not in respondido and "FALTA" not in c.texto_do_assunto("motivo", respondido)
+
+
+# ---- o motivo é um clique e uma linha, e o programa monta a frase (01/01/2027)
+
+HOJE = date(2027, 1, 4)
+BOLINHA = [_item("Bolinha tênis de mesa", 100, unidade="unidade")]
+
+
+def _dito(itens, **mais):
+    return c._motivo_conferido({"data": "2027-03-01", **mais}, [], HOJE, itens)
+
+
+@pytest.mark.parametrize(("aconteceu", "fim"), [
+    ("acabou", ", porque o que havia acabou. O uso: aulas de educação física."), ("quebrou", ", porque o que estava em uso quebrou. O uso: aulas de educação física."),
+    ("contrato", ", porque o contrato atual vence. O uso: aulas de educação física."), ("justica", ", para cumprir uma ordem da Justiça. O uso: aulas de educação física."),
+    ("nova", ", para uma atividade nova. O uso: aulas de educação física."), ("outro", ". O motivo e o uso: aulas de educação física.")])
+def test_cada_clique_vira_a_sua_frase(aconteceu, fim):
+    valor = _dito(BOLINHA, aconteceu=aconteceu, uso=" aulas de  educação física. ")
+    assert valor["motivo"] == "A secretaria precisa de bolinha tênis de mesa (100 unidades)" + fim and "falta_o_porque" not in valor
+    assert set(c.ACONTECEU) == {"acabou", "quebrou", "contrato", "justica", "nova", "outro"}
+
+
+@pytest.mark.parametrize(("aconteceu", "uso", "falta"), [
+    ("", "", c.O_PORQUE), ("", "aulas de educação física", "o que aconteceu para precisar agora"), ("acabou", "", "para que a secretaria vai usar"), ("acabou", "ok", "para que a secretaria vai usar"),
+    ("acabou", "ok ok ok", "para que a secretaria vai usar"), ("outro", "ok", "qual é o motivo, e para que a secretaria vai usar")])
+def test_a_falta_so_some_com_o_clique_e_a_linha(aconteceu, uso, falta):
+    valor = _dito(BOLINHA, aconteceu=aconteceu, uso=uso)
+    assert valor["falta_o_porque"] == falta and " ok" not in valor["motivo"]
+    assert c.texto_do_assunto("motivo", valor).startswith(f"{valor['motivo']} [FALTA: {falta}]")
+
+
+def test_o_clique_que_nao_existe_e_a_linha_comprida_sao_recusados():
+    with pytest.raises(c.ComplementoInvalido, match="escolha o que aconteceu"):
+        _dito(BOLINHA, aconteceu="sumiu", uso="aulas de educação física")
+    with pytest.raises(c.ComplementoInvalido, match="em até 300 letras"):
+        _dito(BOLINHA, aconteceu="acabou", uso="aula " * 61)
+
+
+def test_o_pedido_de_antes_segue_com_o_texto_dele():
+    """O pedido gravado até 31/12/2026 tem o texto inteiro, a prioridade, a ligação e a falta como sim ou não."""
+    de_antes = {"motivo": "A secretaria precisa de bolinha tênis de mesa (100 unidades). O contrato antigo acabou.", "data": "2027-03-01", "prioridade": "alta", "vinculo": "P-7"}
+    dito = c.texto_do_assunto("motivo", de_antes)
+    assert dito == de_antes["motivo"] + " A contratação precisa estar pronta até 01/03/2027."
+    assert c.escrito_antes(de_antes, BOLINHA) == de_antes["motivo"] and _dito(BOLINHA, motivo=de_antes["motivo"])["motivo"] == de_antes["motivo"]
+    assert _dito(BOLINHA, motivo=de_antes["motivo"], aconteceu="quebrou", uso="aulas de educação física")["motivo"].endswith("quebrou. O uso: aulas de educação física."), "a resposta nova entra no lugar"
+    so_o_pedido = {**de_antes, "motivo": c.motivo_do_pedido(BOLINHA), "falta_o_porque": True}
+    assert f"[FALTA: {c.O_PORQUE}]" in c.texto_do_assunto("motivo", so_o_pedido) and c.escrito_antes(so_o_pedido, BOLINHA) == ""
+
+
+def test_a_prioridade_e_a_ligacao_voltam_com_uma_troca(monkeypatch):
+    valor = {**_dito(BOLINHA, aconteceu="acabou", uso="aulas de educação física"), "prioridade": "alta", "vinculo": ""}
+    pagina = {"pedido": {"motivo": {**valor, "origem": "", "confirmado": False}}, "itens": BOLINHA, "outros_pedidos": []}
+    sem, sem_papel = tela_do_complemento.bloco_do_motivo(pagina), c.texto_do_assunto("motivo", valor)
+    monkeypatch.setattr(c, "PARA_O_GOVPLAN", True)
+    com, com_papel = tela_do_complemento.bloco_do_motivo(pagina), c.texto_do_assunto("motivo", valor)
+    for nome in ('name="prioridade"', 'name="vinculo"'):
+        assert nome not in sem and nome in com
+    assert "prioridade" not in sem_papel and "A prioridade é alta." in com_papel and "não depende de outro pedido" in com_papel
+    with pytest.raises(c.ComplementoInvalido):
+        _dito(BOLINHA, aconteceu="acabou", uso="aulas de educação física")          # ligada, a prioridade volta a ser exigida
+
+
+def test_varias_entregas_pedem_o_intervalo_e_uma_so_nao():
+    entrega = {"endereco": "Rua Dois, 225", "prazo_dias": "10", "prazo_uteis": False}
+    assert c._entrega_conferida({**entrega, "partes": "1"})["cada_dias"] is None
+    with pytest.raises(c.ComplementoInvalido, match="de quanto em quanto tempo"):
+        c._entrega_conferida({**entrega, "partes": "2"})
+    assert c._entrega_conferida({**entrega, "partes": "2", "cada_dias": "30"})["cada_dias"] == 30
+    assert [tela_do_complemento.do_formulario({"prazo_uteis": v})["entrega"]["prazo_uteis"] for v in ("0", "1")] == [False, True]
+
+
+@pytest.mark.parametrize("texto", ["Bolinha tênis de mesa", "BOLINHA TENIS DE MESA OFICIAL 40 MM TRES ESTRELAS BRANCA", "raquete de tênis de mesa", "graxa para calçado", "tomate de tamanho uniforme",
+                                   "luva de correr pvc 50 mm", "bota de unna", "camisa de cilindro do motor"])
+def test_o_que_nao_e_roupa_nem_calcado_nao_se_divide(texto):
+    assert c.sugerir_variacao(_item(texto, 100)) is None
+
+
+@pytest.mark.parametrize("texto", ["camiseta de malha", "tênis escolar", "uniforme escolar camiseta", "aquisição de luva de procedimento", "bota de segurança", "kit uniforme calça"])
+def test_a_roupa_e_o_calcado_seguem_divididos(texto):
+    assert c.sugerir_variacao(_item(texto, 100))
+
+
+def test_a_divisao_errada_de_antes_some_e_a_que_a_pessoa_confirmou_fica():
+    def lidas(confirmado):
+        g = {"assunto": "variacao", "item_id": 1, "valor": {"nome": "tamanho", "partes": [{"nome": "38", "quantidade": "100"}]}, "origem": "", "confirmado": confirmado, "usuario_id": 1, "gravado_em": "2026-12-31"}
+        return c.no_formato([g], [{**BOLINHA[0], "id": 1}])["variacoes"]
+    assert lidas(False) == [] and len(lidas(True)) == 1
+
+
+def test_o_titulo_cortado_ainda_diz_que_ha_outros_itens():
+    comprido = "BOLINHA TENIS DE MESA OFICIAL 40 MM TRES ESTRELAS BRANCA PARA CAMPEONATO"
+    curto = tela_da_compra.nome_curto(comprido + " e mais 1")
+    assert curto.endswith("… e mais 1") and len(curto) <= 60 and tela_da_compra.nome_curto("papel e mais 1") == "papel e mais 1"
+    assert tela_da_compra.nome_curto(comprido).endswith("…")
 
 
 def test_nenhuma_pergunta_ao_modelo_fala_do_motivo_nem_do_plano():
