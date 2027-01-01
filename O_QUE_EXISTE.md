@@ -1100,8 +1100,8 @@ Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
   busca (`contato/escolha_do_item.py`, `acao=escolher` em `contato/tela_do_piloto.py`). Os finalistas saem das compras do país por item (migração 0067,
   `contato/compras_por_item.py`, carga em `contato/jobs/chegada_das_compras_por_item.py`), das palavras inteiras do pedido (`contato/palavra_inteira.py`,
   `contato/encaixe_no_catalogo.py`) e da lista de famílias do Catálogo (`contato/familias_do_catalogo.txt`).
-  O item que tem um nome do dia a dia inteiro no pedido ("três marias" para a BUGANVÍLIA) também entra entre os que o modelo lê (`contato/dados/nomes_das_variedades.txt`, feito por
-  `scripts/nomes_das_variedades.py` e levado ao banco pela chegada diária das compras por item). O texto de cada item põe na frente o que muda entre os do mesmo nome, para o corte não comer. Desde 31/12/2026 a linha mostra sempre três opções, com a mais provável já
+  O item que tem um nome do dia a dia inteiro no pedido ("três marias" para a BUGANVÍLIA) também vai para o modelo, depois dos vinte da busca e sem tirar nenhum deles (`contato/dados/nomes_das_variedades.txt`, feito por
+  `scripts/nomes_das_variedades.py` e levado ao banco pela chegada diária das compras por item). Na descrição que não cabe na pergunta, o que os itens do mesmo nome repetem vai para o fim, que é o que o corte come. Desde 31/12/2026 a linha mostra sempre três opções, com a mais provável já
   marcada. São as três que o modelo escolheu, e a que contraria o que a pessoa escreveu perde a frente (`contato/contraria_o_pedido.py`, testes em `tests/test_contraria_o_pedido.py`). De fora delas só entra
   item com o mesmo nome de Catálogo, e a primeira do modelo nunca sai. A regra vale também para a conta do banco e para a sugestão da busca. No celular, cada opção ocupa até três linhas, e o resto abre no
   botão Ver tudo (`contato/tela_estatica/tela.js`). Quando as três só mudam numa medida, a linha pergunta a medida que

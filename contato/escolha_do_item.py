@@ -25,7 +25,7 @@ from typing import Any
 
 from contato import contraria_o_pedido, medida_que_falta
 from contato import juiz_da_base_de_leitura as juiz
-from contato.compras_por_item import palavras
+from contato.compras_por_item import FINALISTAS, PELO_NOME, palavras
 from contato.porta_do_cpf import texto_sem_cpf
 
 MODELO = juiz.MODELO                        # o barato, que diz os nomes
@@ -36,7 +36,7 @@ PRAZO_S = 2.8                 # do pedido da tela à resposta. A régua do Ramon
 ESPERA_PELA_OUTRA_S = 1.2     # quanto se espera pela escolha que outra pessoa já pediu para o mesmo texto. Uma escolha leva 1,24 s em 90% das vezes (28/12/2026), e o resto do prazo dá para outra
 FINALISTAS_LIDOS = 12
 # da leitura na hora: quantos finalistas, quantas letras da descrição de cada um, o teto da pergunta em letras, com a instrução dentro, e o da resposta em pedaços de palavra (a mais longa teve 14)
-LIDOS_NA_HORA, LETRAS_DE_CADA, LETRAS_NA_HORA, MAX_TOKENS_NA_HORA = 20, 240, 5050, 20
+LIDOS_NA_HORA, LETRAS_DE_CADA, LETRAS_NA_HORA, MAX_TOKENS_NA_HORA = FINALISTAS + PELO_NOME, 240, 5050, 20
 CERTEZA_MINIMA = 70           # abaixo disso o modelo está em dúvida: o tipo do que ele escolheu não decide se a pessoa quer serviço ou material, e a medida que falta vira pergunta. Nos 220 pedidos já gastos, com 70 ou mais o modelo acertou 118 de 123, e abaixo disso 75 de 97 (28/12/2026)
 MAXIMO_DE_NOMES = 5
 LETRAS_DO_NOME = 60
@@ -153,13 +153,18 @@ def _enxuta(descricao: str) -> str:
 
 
 def _o_que_muda_antes(itens: list[dict[str, Any]], ate: int) -> list[str]:
-    """As descrições enxutas, cortadas em ate letras. Quando o corte pega algum item de um nome, o que é só de um item vem logo depois do nome, e o que mais da metade dos itens do mesmo nome também diz
-    vai para o fim, que é o que o corte come: as seringas de 5 ml chegavam ao modelo com o texto igual, e a agulha, que é o que muda entre elas, ficava de fora (31/12/2026). Na tela nada muda."""
+    """As descrições enxutas, cortadas em ate letras. Na que não cabe, vai para o fim, que é o que o corte come, o que mais itens do mesmo nome também dizem, uma parte por vez e só até o resto caber: as
+    seringas de 5 ml chegavam ao modelo com o texto igual, e a agulha, que é o que muda entre elas, ficava de fora (31/12/2026). O resto fica na ordem do Catálogo, e na tela nada muda."""
     partes = [[_enxuta(p) for p in re.split(r",\s*(?=[^\W\d_][^,:]*:)", i["descricao"])] for i in itens]      # a vírgula de dentro do valor ("graduada, numerada" e "2,44 m") não separa
     nomes_deles = [(i["tipo"], p[0]) for i, p in zip(itens, partes, strict=True)]
-    quantos, cortados = Counter(nomes_deles), {n for n, p in zip(nomes_deles, partes, strict=True) if len(", ".join(p)) > ate}
-    dizem = Counter((n, p) for n, dele in zip(nomes_deles, partes, strict=True) for p in set(dele[1:]))
-    return [", ".join([dele[0], *sorted(dele[1:], key=lambda p, n=n: n in cortados and 2 * dizem[n, p] > quantos[n])])[:ate] for n, dele in zip(nomes_deles, partes, strict=True)]
+    quantos, dizem = Counter(nomes_deles), Counter((n, p) for n, dele in zip(nomes_deles, partes, strict=True) for p in set(dele[1:]))
+    textos = []
+    for n, fica in zip(nomes_deles, partes, strict=True):
+        vai: list[str] = []
+        while len(", ".join(fica)) > ate and (repetidas := [(dizem[n, p], lugar) for lugar, p in enumerate(fica) if lugar and 2 * dizem[n, p] > quantos[n]]):
+            vai.insert(0, fica.pop(max(repetidas)[1]))
+        textos.append(", ".join([*fica, *vai])[:ate])
+    return textos
 
 
 def corpo_na_hora(texto: str, itens: list[dict[str, Any]]) -> dict[str, Any]:

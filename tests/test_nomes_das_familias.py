@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from contato import compras_por_item, nomes_das_familias
+from contato import compras_por_item, escolha_do_item, nomes_das_familias
 from tests.test_compras_por_item import con  # noqa: F401
 
 POUCOS = "M|FITA ADESIVA|fita adesiva|durex\nM|DENTIFRÍCIO|dentifricio|pasta dente\nM|DENTE ARTIFICIAL|dente resina|dente\nS|TRANSPORTE ESCOLAR|van escolar"
@@ -63,15 +63,26 @@ def _item(codigo, descricao, tipo="material"):
     return {"tipo": tipo, "codigo": codigo, "descricao": descricao}
 
 
-def test_o_item_do_nome_entra_entre_os_lidos_menos_quando_a_mesma_familia_ja_diz_o_nome():
-    ordem = [_item(n, f"CADERNO, TIPO: CAPA DURA {n}") for n in range(19)] + [_item(19, "BISCOITO, SABOR: MAIZENA"), _item(50, "AMIDO, ORIGEM: MILHO"), _item(51, "CADERNO, TIPO: BROCHURA")]
-    chamados = lambda **nomes: [i["codigo"] for i in compras_por_item._com_os_do_nome(ordem, {(False, int(c[1:])): n for c, n in nomes.items()})]
-    assert chamados() == list(range(20)) == chamados(i51=[["caderno", "capa", "dura"]])
-    assert chamados(i50=[["maizena"]]) == [*range(19), 50]      # o biscoito de maizena não responde por quem pede maizena
-    assert chamados(i50=[["maizena"]], i51=[["caderno", "brochurao"]]) == [*range(18), 51, 50]      # o nome mais comprido primeiro
-    muitos = [*ordem, *(_item(n, "AMIDO, ORIGEM: MILHO") for n in range(60, 70))]
-    lidos = compras_por_item._com_os_do_nome(muitos, {(False, n): [["maizena"]] for n in range(60, 70)})
-    assert len(lidos) == compras_por_item.FINALISTAS and [i["codigo"] for i in lidos[-compras_por_item.PELO_NOME - 1:]] == [15, 60, 61, 62, 63]
+def test_o_item_do_nome_entra_depois_dos_lidos_menos_quando_a_mesma_familia_ja_diz_o_nome():
+    lidos = [_item(n, f"CADERNO, TIPO: CAPA DURA {n}") for n in range(19)] + [_item(19, "BISCOITO, SABOR: MAIZENA")]
+    outros = [_item(50, "AMIDO, ORIGEM: MILHO"), _item(51, "CADERNO, TIPO: BROCHURA"), _item(52, "AMIDO, ORIGEM: MILHO")]
+    a_mais = lambda **nomes: [i["codigo"] for i in compras_por_item._com_os_do_nome(lidos, outros, {(False, int(c[1:])): n for c, n in nomes.items()})[len(lidos):]]
+    assert a_mais() == [] == a_mais(i51=[["caderno", "capa", "dura"]])
+    assert a_mais(i50=[["maizena"]]) == [50]      # o biscoito de maizena não responde por quem pede maizena
+    assert a_mais(i50=[["maizena"]], i51=[["caderno", "brochurao"]], i52=[["maizena"]]) == [51, 50]      # o nome mais comprido primeiro, e no máximo PELO_NOME
+    assert compras_por_item._com_os_do_nome(lidos, outros, {(False, 50): [["maizena"]]})[:len(lidos)] == lidos
+
+
+def test_o_nome_do_dia_a_dia_nunca_tira_da_lista_o_que_a_busca_achou(monkeypatch):
+    """Em 01/01/2027 "manga comprida protetor solar uv" perdeu a camisa do lugar 20, porque a palavra "manga" trouxe uma muda de mangueira e duas peças para os lugares do fim."""
+    da_busca = [{**_item(n, f"CAMISA, TIPO: MANGA COMPRIDA {n}"), "orgaos": 1, "contas": {"compras": 1 - n / 100}, "pelo_nome": [], "da_busca": True} for n in range(compras_por_item.FINALISTAS)]
+    do_nome = [{**_item(900 + n, "MUDA DE PLANTA, NOME POPULAR: MANGUEIRA"), "orgaos": 1, "contas": {"compras": 9.0}, "pelo_nome": [["manga"]], "da_busca": False} for n in range(6)]
+    monkeypatch.setattr(compras_por_item, "candidatos", lambda con, texto, nomes: [*do_nome, *da_busca])
+    lidos = compras_por_item.finalistas(None, "manga comprida protetor solar uv")
+    assert [i["codigo"] for i in lidos] == [*range(compras_por_item.FINALISTAS), *range(900, 900 + compras_por_item.PELO_NOME)]
+    assert set(lidos[0]) == {"tipo", "codigo", "descricao", "orgaos", "nota"}
+    pergunta = escolha_do_item.corpo_na_hora("manga comprida protetor solar uv", lidos)["messages"][0]["content"]
+    assert f"{len(lidos)}. Material. muda de planta" in pergunta and "manga comprida 19 " in pergunta      # o modelo lê os dois
 
 
 def test_o_arquivo_das_variedades_so_tem_nome_que_a_busca_acha():

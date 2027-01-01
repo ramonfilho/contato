@@ -110,8 +110,9 @@ def test_o_que_muda_entre_os_itens_do_mesmo_nome_chega_ao_modelo_mesmo_com_o_cor
     """Em 31/12/2026 dez seringas chegaram com o texto igual, porque o corte vinha antes da agulha."""
     itens = _seringas([(5, ""), (5, "25 G X 1"), (5, "22 G X 1"), (20, "")] * 5)
     lidas = _lidas(itens)
-    assert lidas[1].startswith("seringa, tipo agulha: c/ agulha 25 g x 1, material: polipropileno, capacidade: 5 ml") and "agulha 22 g x 1" in lidas[2] and lidas[3].startswith("seringa, capacidade: 20 ml, material")
-    assert lidas[0].startswith("seringa, material: polipropileno, capacidade: 5 ml, tipo bico") and "individual" not in lidas[0]      # o que se perde é o que quase todos dizem
+    assert all(a in l and "capacidade" in l for a, l in (("c/ agulha 25 g x 1", lidas[1]), ("c/ agulha 22 g x 1", lidas[2]))) and "capacidade: 20 ml" in lidas[3]
+    assert lidas[1].startswith("seringa, material: polipropileno, capacidade: 5 ml")      # só sai da ordem do Catálogo o que precisa sair para o resto caber
+    assert not any("individual" in l for l in lidas)      # o que se perde é o que quase todos dizem
     assert len(set(lidas[:4])) == 4 and itens == _seringas([(5, ""), (5, "25 G X 1"), (5, "22 G X 1"), (20, "")] * 5)      # o item que vai para a tela continua com a descrição do Catálogo
 
 

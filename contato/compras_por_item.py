@@ -37,7 +37,7 @@ K1, B, PALAVRAS_NO_TEXTO = 1.2, 0.6, 15.0       # a conta da raridade (BM25), co
 LINHAS_LIDAS = 400
 LOTE_DOS_NOMES = "catalogo 0"      # os nomes do dia a dia das famílias (contato/nomes_das_familias.py), uma linha por nome. As levas de descrições do Catálogo começam no 1
 LOTES_DAS_VARIEDADES = tuple(f"catalogo {n}" for n in range(9001, 9009))      # os nomes de cada variedade das famílias largas, em partes, longe da conta das levas
-PELO_NOME = 4                 # dos que o modelo lê, quantos lugares ficam para o item que tem um nome do dia a dia inteiro no pedido
+PELO_NOME = 2                 # quantos itens com um nome do dia a dia inteiro no pedido o modelo lê além dos finalistas
 FAMILIAS_POR_TEXTO = 8
 FINALISTAS = 20
 FOLGA_DO_SERVICO = 4.5        # a nota a mais com que as compras dizem que "publicação de editais" é serviço. "cadeira", "pneu" e "elevador" ficam abaixo dela
@@ -320,7 +320,8 @@ def pelos_nomes(con: db.Conexao, nomes: list[str]) -> dict[Chave, tuple[float, i
 
 
 def candidatos(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> list[dict[str, Any]]:
-    """Os itens que podem servir, cada um com as contas que a nota soma ("contas") e os nomes do dia a dia dele que estão inteiros no pedido ("pelo_nome")."""
+    """Os itens que podem servir, cada um com as contas que a nota soma ("contas"), os nomes do dia a dia dele que estão inteiros no pedido ("pelo_nome") e se a busca chegou a ele
+    sem o nome ("da_busca")."""
     achados = parecidas(con, texto)[:100]
     maior = achados[0][1] if achados else 1.0
     descricoes = descricoes_do_catalogo(con, [a[0] for a in achados])
@@ -347,7 +348,8 @@ def candidatos(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> l
         pelo_nome[chave].append(nome)
     descricoes |= descricoes_do_catalogo(con, [chave for chave in pelo_nome if chave not in descricoes])
     pelo_nome = {chave: ditos for chave, ditos in pelo_nome.items() if chave in descricoes}
-    entram = list(dict.fromkeys([*[a[0] for a in achados[:60]], *list(no_catalogo)[:60], *dos_nomes, *pelo_nome]))
+    da_busca = dict.fromkeys([*[a[0] for a in achados[:60]], *list(no_catalogo)[:60], *dos_nomes])
+    entram = list(da_busca | dict.fromkeys(pelo_nome))
     compraram = quantos_compraram(con, entram)
     classes = {_chave(dict(l)): l["classe"] for l in con.execute(
         "SELECT tipo, codigo, coalesce(classe_nome, '') AS classe FROM item_do_catalogo_federal WHERE codigo = ANY(%s)", ([c for s, c in entram if (s, c) not in lidos],)).fetchall()}
@@ -372,7 +374,7 @@ def candidatos(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> l
             "mesmo_jeito": abs(pede_servico - (not chave[0])) if nomes else 0.0}
         saida.append({"tipo": "servico" if chave[0] else "material", "codigo": chave[1], "descricao": descricao, "classe": lidos[chave]["classe"] if chave in lidos else classes.get(chave, ""),
                       "orgaos": compraram.get(chave, 0), "exemplo": (exemplo or do_nome_dito[3])[:120], "contas": contas,
-                      "pelo_nome": pelo_nome.get(chave, [])})
+                      "pelo_nome": pelo_nome.get(chave, []), "da_busca": chave in da_busca})
     return saida
 
 
@@ -390,20 +392,21 @@ def _produto_antes(texto: str, itens: list[dict[str, Any]]) -> list[dict[str, An
     return [*resto[:corte], *servicos, *resto[corte:]]
 
 
-def _com_os_do_nome(ordem: list[dict[str, Any]], pelo_nome: dict[Chave, list[list[str]]]) -> list[dict[str, Any]]:
-    """Os FINALISTAS, com até PELO_NOME lugares do fim para os itens que têm um nome do dia a dia inteiro no pedido. O nome que um finalista da mesma família já diz não conta, porque a busca já chegou à
-    coisa: "caderno capa dura" não traz outro caderno. O de outra família conta: o biscoito de maizena não responde por quem pede maizena, que é o AMIDO."""
-    lidos = ordem[:FINALISTAS]
+def _com_os_do_nome(lidos: list[dict[str, Any]], outros: list[dict[str, Any]], pelo_nome: dict[Chave, list[list[str]]]) -> list[dict[str, Any]]:
+    """Os lidos e, depois deles, até PELO_NOME dos outros, com um nome do dia a dia inteiro no pedido. Eles vêm a mais e não tiram ninguém: a "manga" de "manga comprida protetor solar" traz uma muda de
+    mangueira, e a camisa do lugar 20 continua lida. O nome que um dos lidos da mesma família já diz não conta, porque a busca já chegou à coisa: "caderno capa dura" não traz outro caderno. O de outra
+    família conta: o biscoito de maizena não responde por quem pede maizena, que é o AMIDO."""
     dizem: dict[str, list[set[str]]] = defaultdict(list)
     for i in lidos:
         dizem[_nome(i["tipo"] == "servico", i["descricao"])].append(set(palavras(i["descricao"])))
-    novos = {_chave(i): max((len(n) for n in pelo_nome.get(_chave(i), []) if not any(d.issuperset(n) for d in dizem[_nome(i["tipo"] == "servico", i["descricao"])])), default=0) for i in ordem[FINALISTAS:]}
-    entram = sorted((i for i in ordem[FINALISTAS:] if novos[_chave(i)]), key=lambda i: -novos[_chave(i)])[:PELO_NOME]
-    return [*lidos[:FINALISTAS - len(entram)], *entram]
+    novos = {_chave(i): max((len(n) for n in pelo_nome.get(_chave(i), []) if not any(d.issuperset(n) for d in dizem[_nome(i["tipo"] == "servico", i["descricao"])])), default=0) for i in outros}
+    return [*lidos, *sorted((i for i in outros if novos[_chave(i)]), key=lambda i: -novos[_chave(i)])[:PELO_NOME]]
 
 
 def finalistas(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> list[dict[str, Any]]:
-    """Os FINALISTAS de maior nota, do mais para o menos provável. O primeiro é a sugestão que fica quando nenhum modelo responde."""
+    """Os FINALISTAS de maior nota, do mais para o menos provável, e os que só o nome do dia a dia achou. O primeiro é a sugestão que fica quando nenhum modelo responde."""
     pesos, todos = PESOS_COM_NOMES if nomes else PESOS, candidatos(con, texto, nomes)
-    lista = [{**{k: v for k, v in c.items() if k not in ("contas", "pelo_nome")}, "nota": round(sum(pesos.get(k, 0.0) * v for k, v in c["contas"].items()), 3)} for c in todos]
-    return _com_os_do_nome(_produto_antes(texto, sorted(lista, key=lambda i: (-i["nota"], i["codigo"]))), {_chave(c): c["pelo_nome"] for c in todos if c["pelo_nome"]})
+    lista = [{**{k: v for k, v in c.items() if k not in ("contas", "pelo_nome", "da_busca")}, "nota": round(sum(pesos.get(k, 0.0) * v for k, v in c["contas"].items()), 3)} for c in todos]
+    ordem, da_busca = sorted(lista, key=lambda i: (-i["nota"], i["codigo"])), {_chave(c) for c in todos if c["da_busca"]}
+    lidos = _produto_antes(texto, [i for i in ordem if _chave(i) in da_busca])[:FINALISTAS]
+    return _com_os_do_nome(lidos, [i for i in ordem if i not in lidos], {_chave(c): c["pelo_nome"] for c in todos if c["pelo_nome"]})
