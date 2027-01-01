@@ -628,7 +628,9 @@
         var aberta = verTudo.parentNode.classList.toggle('aberta');
         verTudo.parentNode.classList.toggle('cortada', !aberta);
         verTudo.setAttribute('aria-expanded', String(aberta));
-        verTudo.firstChild.data = aberta ? 'Ver menos' : 'Ver tudo';
+        var dizia = verTudo.textContent, diz = aberta ? 'Ver menos' : 'Ver tudo';
+        verTudo.textContent = diz;
+        verTudo.setAttribute('aria-label', verTudo.getAttribute('aria-label').replace(dizia, diz));
         return;
       }
       var botao = e.target.closest('[data-procurar]');

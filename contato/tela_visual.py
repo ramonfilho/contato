@@ -377,7 +377,7 @@ def item_da_linha(n: int, linha: dict) -> str:
             marca = f'<input type="radio" name="v_{n}" value="{_e(valor)}"{" checked" if valor == e["escolhido"] else ""}>'
             radios += f'<label>{marca} {_e(dito)}</label>' if curta else (
                 f'<div class="uma-opcao" data-opcao><label>{marca} <span>{_e(dito)}</span></label>'
-                f'<button class="ver-tudo" type="button" data-ver-tudo aria-expanded="false" hidden>Ver tudo<span class="sr-only"> da opção {lugar}</span></button></div>')
+                f'<button class="ver-tudo" type="button" data-ver-tudo aria-expanded="false" aria-label="Ver tudo da opção {lugar}" hidden>Ver tudo</button></div>')
         item = (f'<fieldset class="a-vista{" medidas" if curta else ""}" data-a-vista><legend>{_e(medida_que_falta.pergunta(medida["rotulo"]) if curta else QUAL_DESTES)}</legend>'
                 f'{radios}</fieldset>{item}')
     trocou = "antes" in linha
