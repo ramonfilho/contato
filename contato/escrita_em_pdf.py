@@ -17,6 +17,7 @@ import zlib
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 PASTA = Path(__file__).with_name("papel_da_prefeitura")
 LARGA, ALTA = 595.28, 841.89                    # A4
@@ -33,6 +34,8 @@ _NUMERO, PALAVRA_LARGA = re.compile(r"(?=.*\d)[\dR$ªº%°\ue000.,:/()-]+"), 115
 _CODIGO = re.compile(r"(?i)c[óo]digo|unidade or[çc]|projeto|elemento|fonte|^ano$")          # a coluna de números que não são quantia
 # o que não se separa do número que vem depois: R$ 117.320,00, nº 14.133, art. 75, § 2º
 _JUNTO, _COLA = re.compile(r"(?<!\w)(R\$|nº|n°|arts?\.|§§?) (?=\d)"), "\ue000"
+# o endereço da internet que vira link no PDF, e o que vem colado nele e é da frase
+_ENDERECO, _FIM_DA_FRASE = re.compile(r"https://[^\W_][^\s<>\"“”]*"), ".,;:!?…'’”»"
 _INVISIVEIS = re.compile("[\x00-\x08\x0b-\x1f\x7f\u00ad\u200b-\u200d\u2060\ufeff]")
 
 
@@ -82,9 +85,26 @@ def _escrita(palavra: list[Any]) -> str:
     return "".join(bytes.fromhex(codigo).decode("utf-16-be", "replace") for codigo, *_ in palavra[0])
 
 
+def _endereco(palavra: str) -> str:
+    """O endereço pronto para o link do PDF, ou vazio. A pontuação da frase fica de fora, e a letra que o link não aceita (acento, reticências, traço de texto) vai no código que o navegador entende."""
+    achado = _ENDERECO.match(palavra)
+    if not achado:
+        return ""
+    texto = achado[0]
+    while texto[-1] in _FIM_DA_FRASE or any(texto.endswith(fecha) and texto.count(fecha) > texto.count(abre) for abre, fecha in ("()", "[]", "{}")):
+        texto = texto[:-1]
+    return quote(texto, safe="%/:?#[]@!$&'()*+,;=~") if _ENDERECO.match(texto) else ""
+
+
+def _enderecos(linhas: list[tuple[list[Any], float]]) -> list[str]:
+    """De cada linha da célula, o endereço inteiro de que ela é um pedaço, ou vazio. A coluna estreita parte o endereço em mais de uma linha, e cada pedaço sabe a palavra de onde saiu."""
+    return [_endereco(p[0][2] if len(p[0]) > 2 else _escrita(p[0])) if len(p) == 1 else "" for p, _ in linhas]
+
+
 def _parte_a_palavra(palavra: list[Any], cabe: float) -> list[list[Any]]:
     """A palavra mais larga que a linha, como um endereço da internet, continua na linha de baixo, de preferência depois de uma barra ou de um sinal que não esteja dentro de um
-    número. Nenhum pedaço acaba em hífen, porque quem copia do PDF perderia esse hífen."""
+    número. Nenhum pedaço acaba em hífen, porque quem copia do PDF perderia esse hífen. O terceiro valor de cada pedaço é a palavra inteira."""
+    inteira = _escrita(palavra)
     um_por_um = [(c, *letra.palavra(c), letra, falta) for codigo, _, letra, falta in palavra[0] for c in bytes.fromhex(codigo).decode("utf-16-be", "replace")]
     saida, de = [], 0
     while de < len(um_por_um):
@@ -99,7 +119,7 @@ def _parte_a_palavra(palavra: list[Any], cabe: float) -> list[list[Any]]:
             while barra - 1 > de and um_por_um[barra - 1][0] == "-":
                 barra -= 1
             ate = barra
-        saida.append([[x[1:] for x in um_por_um[de:ate]], sum(x[2] for x in um_por_um[de:ate])])
+        saida.append([[x[1:] for x in um_por_um[de:ate]], sum(x[2] for x in um_por_um[de:ate]), inteira])
         de = ate
     return saida
 
@@ -124,6 +144,11 @@ def _n(valor: float) -> str:
     return f"{valor:.2f}".rstrip("0").rstrip(".")
 
 
+def _entre_parenteses(texto: str) -> str:
+    """O texto como o PDF o guarda entre parênteses: a barra invertida e o parêntese de dentro levam uma barra antes."""
+    return re.sub(r"([\\()])", r"\\\1", texto)
+
+
 class Escrita:
     """Uma página é a lista das ordens de desenho dela. `y` é contado do alto da folha para baixo."""
 
@@ -140,7 +165,7 @@ class Escrita:
     def pagina_nova(self, deitada: bool | None = None) -> None:
         deitada = self.paginas[-1]["deitada"] if deitada is None else deitada
         larga, alta = (ALTA, LARGA) if deitada else (LARGA, ALTA)
-        self.paginas.append({"deitada": deitada, "larga": larga, "alta": alta, "ops": [], "papel": self.papel, "no_pe": self.no_pe})
+        self.paginas.append({"deitada": deitada, "larga": larga, "alta": alta, "ops": [], "links": [], "papel": self.papel, "no_pe": self.no_pe})
         self.y = ALTO
 
     def outro_papel(self, no_pe: str) -> None:
@@ -185,7 +210,7 @@ class Escrita:
             x += sobra if alinha == "d" else sobra / 2
         onde, letra, texto, marcas, pos = f"1 0 0 1 {_n(x)} {_n(folha['alta'] - y - altura / 2 - corpo * .32)} Tm", None, [], [], x
         entre = f"0020>{_n(-vao / k)}<" if vao else "0020"
-        for n, (pedacos, _) in enumerate(palavras):
+        for n, (pedacos, *_) in enumerate(palavras):
             if n:
                 texto.append(entre)
                 pos += espaco * k + vao
@@ -381,8 +406,12 @@ class Escrita:
                 self._retangulo(ESQUERDA, self.y, sum(largas), alta, CINZA)
             for c in range(colunas):
                 self._retangulo(x, self.y, largas[c], alta, RISCO)
+                enderecos = _enderecos(linha[c] if c < len(linha) else [])[de:ate]
                 for n, (p, l) in enumerate((linha[c] if c < len(linha) else [])[de:ate]):
                     self._linha(p, l, x + 4, self.y + folga + n * altura, corpo, altura, largas[c] - 8, lados[c])
+                    if enderecos[n]:
+                        embaixo = self.folha["alta"] - self.y - folga - (n + 1) * altura
+                        self.folha["links"].append(([x + 4, embaixo, x + 4 + l * corpo / 1000, embaixo + altura], enderecos[n]))
                 x += largas[c]
             self.y += alta
 
@@ -533,7 +562,9 @@ class Escrita:
             fundo, por_cima = self._alto_e_pe(folha, next(n for n, f in enumerate(do_papel, 1) if f is folha), len(do_papel))
             ordens = "\n".join(x for x in (fundo, *folha["ops"], "/Artifact << /Type /Pagination >> BDC", por_cima, "EMC") if x)
             corrente = novo("", ordens.encode("latin-1"))
-            filhas.append(novo(f"<< /Type /Page /Parent {folhas} 0 R /MediaBox [0 0 {_n(folha['larga'])} {_n(folha['alta'])}] /Resources {recursos} 0 R /Contents {corrente} 0 R >>"))
+            ligados = [novo(f"<< /Type /Annot /Subtype /Link /Border [0 0 0] /Rect [{' '.join(map(_n, onde))}] /A << /S /URI /URI ({_entre_parenteses(para)}) >> >>") for onde, para in folha["links"]]
+            anexos = f" /Annots [{' '.join(f'{n} 0 R' for n in ligados)}]" if ligados else ""
+            filhas.append(novo(f"<< /Type /Page /Parent {folhas} 0 R /MediaBox [0 0 {_n(folha['larga'])} {_n(folha['alta'])}] /Resources {recursos} 0 R /Contents {corrente} 0 R{anexos} >>"))
         objetos[folhas - 1] = f"<< /Type /Pages /Count {len(filhas)} /Kids [{' '.join(f'{f} 0 R' for f in filhas)}] >>".encode()
         objetos[catalogo - 1] = f"<< /Type /Catalog /Pages {folhas} 0 R /Lang (pt-BR) /ViewerPreferences << /DisplayDocTitle true >> >>".encode()
         dito = lambda t: "<feff" + t.encode("utf-16-be").hex() + ">"

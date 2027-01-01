@@ -1,0 +1,261 @@
+"""O programa que lê cada compra antes da IA (contato/leitura_das_compras.py), sem banco e sem modelo. Os textos são de compras publicadas."""
+from __future__ import annotations
+
+import pytest
+
+from contato import busca_de_precos as busca
+from contato import leitura_das_compras as leitura
+from contato import pesquisa_de_precos
+from contato import trava_das_unidades as trava
+
+ACUCAR = {"texto": "ACUCAR TIPO CRISTAL BRANCO DE ORIGEM VEGETAL CONSTITUIDO FUNDAMENTALMENTE DE SACAROSE DE CANA DE ACUCAR", "unidade": "PACOTE", "quantidade": 350}
+GELADEIRA = {"texto": "REFRIGERADOR DE 1 PORTA DE 250 A 300 LITROS", "unidade": "PEÇA", "quantidade": 10}
+DETERGENTE = {"texto": "detergente neutro 500 ml", "unidade": "unidade", "quantidade": 500}
+AGULHA = {"texto": "AGULHA 40 X 1 2MM", "unidade": "UNIDADE", "quantidade": 16950}
+VAN = {"texto": "locação de veículo tipo van com motorista", "unidade": "unidade", "quantidade": 3}
+PAPEL = {"texto": "PAPEL HIGIÃªNICO, ROLO MEDINDO 10 CM X 30 METROS, FARDO CONTENDO 64 UNIDADES, FOLHA DUPLA", "unidade": "UNIDADE", "quantidade": 180}
+IMPRESSORA = {"texto": "impressora laser monocromática", "unidade": "unidade", "quantidade": 10}
+NOMES = {id(GELADEIRA): ["geladeira 1 porta"], id(AGULHA): ["agulha hipodérmica 40 x 1,2 mm"], id(DETERGENTE): ["detergente líquido neutro"]}
+
+
+def ler(item, descricao, unidade="UNIDADE", quantidade=10):
+    return leitura.ler(item, {"id": 1, "descricao": descricao, "unidade": unidade, "quantidade": quantidade}, NOMES.get(id(item), ()))
+
+
+@pytest.mark.parametrize(("item", "descricao", "unidade", "cabem"), [
+    (ACUCAR, "AÇÚCAR CRISTAL - AÇÚCAR CRISTAL 5KG AÇÚCAR: TIPO CRISTAL, DE ORIGEM VEGETAL, BRANCO", "UNIDADE", None),        # a que a IA recusava por não dizer o peso
+    (DETERGENTE, "DETERGENTE LIQUIDO 500 ML NEUTRO", "UN", None),
+    (AGULHA, "AGULHA HIPODERMICA DESC, TAMANHO 40 X 12 CAIXA COM 100 UNID, ESTERIL COM REGISTRO NA ANVISA", "CAIXA", 100),
+    (AGULHA, "AGULHA 1,20 X 40 MM -", "UNIDADE", None),
+    (IMPRESSORA, "IMPRESSORA A LASER - IMPRESSORA LASER COM PADRÃO DE COR MONOCROMÁTICO RESOLUÇÃO 1200 X 1200 DPI", "UNIDADE", None)])
+def test_a_compra_que_diz_tudo_entra_sem_a_ia(item, descricao, unidade, cabem):
+    r = ler(item, descricao, unidade)
+    assert (r["decide"], r["cabem"], r["falta"]) == ("entra", cabem, "")
+
+
+@pytest.mark.parametrize(("item", "descricao", "unidade", "motivo"), [
+    (GELADEIRA, "REFRIGERADOR 400 LITROS 1 PORTA", "UN", 'a compra diz "400 LITROS", e o pedido é de 250 a 300 litros'),
+    (GELADEIRA, "GELADEIRA FROSTFREE COM DUAS PORTAS 300 LITROS", "UN", 'a compra diz "DUAS PORTAS", e o pedido é de 1 porta'),
+    (GELADEIRA, "Refrigerador Doméstico capacidade: 480, cor: branca", "UN", 'a compra diz "capacidade: 480", e o pedido é de 250 a 300 litros'),
+    (GELADEIRA, "REFRIGERANTE LATA 250 ML", "UN", 'a compra é de outra coisa: "REFRIGERANTE LATA 250 ML"'),
+    (DETERGENTE, "DETERGENTE NEUTRO GALAO DE 5 LITROS", "UN", 'a compra diz "5 LITROS", e o pedido é de 500 mililitros'),
+    (AGULHA, "AGULHA ACUPUNTURA, TAMANHO: 0,25 X 40 MM", "UN", 'a compra diz "ACUPUNTURA", e o pedido não'),
+    (AGULHA, "AGULHA HIPODERMICA 25 X 0,7 MM", "UN", 'a compra diz "25 X 0,7 MM", e o pedido é de 40 x 1 2mm'),
+    (VAN, "Locação de Veículos - Leves / Pesados - Sem Motorista VEÍCULO TIPO VAN", "DIA", 'a compra diz "Sem Motorista"'),
+    (IMPRESSORA, "IMPRESSORA MULTIFUNCIONAL LASER MONOCROMÁTICA", "UN", 'a compra diz "MULTIFUNCIONAL", e o pedido não'),
+    (IMPRESSORA, "IMPRESSORA LASER COLORIDA", "UN", 'a compra diz "COLORIDA", e o pedido diz "monocromatica"'),
+    (IMPRESSORA, "LOCACAO DE IMPRESSORA LASER MONOCROMATICA", "UN", "é aluguel, e não compra"),
+    (IMPRESSORA, "MANUTENÇÃO PREVENTIVA DE IMPRESSORA LASER", "UN", 'a compra é do serviço: "MANUTENÇÃO PREVENTIVA DE IMPRESSORA LASER"'),
+    (IMPRESSORA, "CILINDRO PARA IMPRESSORA LASER MONOCROMATICA", "UN", 'a compra é da peça ou do acessório: "CILINDRO PARA IMPRESSORA LASER MONOCROMATICA"'),
+    (PAPEL, "PAPEL HIGIENICO FOLHA DUPLA 10CM X 300 METROS FARDO COM 64 ROLOS", "FARDO", 'a compra diz "10CM X 300 METROS", e o pedido é de 10 cm x 30 metros'),
+    (PAPEL, "Papel Higiênico comprimento: 300, largura: 10, quantidade folhas: dupla", "Fardo 64 RO", 'a compra diz "comprimento: 300, largura: 10", e o pedido é de 10 cm x 30 metros')])
+def test_a_recusa_clara_traz_o_trecho_da_compra(item, descricao, unidade, motivo):
+    r = ler(item, descricao, unidade)
+    assert (r["decide"], r["veredito"], r["porque"]) == ("sai", "outro", motivo)
+
+
+@pytest.mark.parametrize(("item", "descricao", "unidade", "motivo"), [
+    (AGULHA, "AGULHA HIPODERMICA 40X1,2MM.", "CAIXA", "A compra é por caixa, e o texto não diz quantas unidades vêm nela."),
+    (PAPEL, "PAPEL HIGIENICO FOLHA DUPLA PACOTE COM 04 UNIDADES", "PACOTE", "A compra vem com 4, e o pedido é com 64."),
+    (VAN, "LOCAÇÃO DE VEÍCULO TIPO VAN COM MOTORISTA", "UNIDADE", "O texto da compra não diz se o preço é por dia, por mês ou pelo contrato inteiro."),
+    (DETERGENTE, "DETERGENTE NEUTRO 500 ML CAIXA COM 24 UNIDADES", "UNIDADE", "O texto diz que vêm 24, e não diz se o preço é o de uma unidade ou o de todas.")])
+def test_a_compra_do_mesmo_item_sem_conta_segura_sai_sem_ser_chamada_de_outro_item(item, descricao, unidade, motivo):
+    r = ler(item, descricao, unidade)
+    assert (r["decide"], r["veredito"], r["porque"]) == ("sai", "duvida", motivo)
+
+
+@pytest.mark.parametrize("descricao", ["REFRIGERADOR 260 LITROS UMA PORTA", "GELADEIRA DE 1 PORTA, CAPACIDADE 250 L", "GELADEIRA 01 (UMA) PORTA DE 240 A 260 LITROS"])
+def test_a_medida_que_cabe_na_faixa_do_pedido_serve(descricao):
+    assert ler(GELADEIRA, descricao)["veredito"] == "mesmo"
+
+
+def test_a_palavra_que_o_pedido_nao_diz_no_comeco_da_compra_fica_para_a_ia():
+    assert ler(DETERGENTE, "DETERGENTE ENZIMATICO NEUTRO 500 ML")["decide"] == "duvida"
+    # a que vem depois, numa compra que diz tudo, é detalhe
+    assert ler(DETERGENTE, "DETERGENTE NEUTRO 500 ML - DETERGENTE LIQUIDO NEUTRO 500 ML - DETERGENTE EMBALADO EM FRASCO, TESTADO DERMATOLOGICAMENTE")["decide"] == "entra"
+
+
+def test_a_medida_que_a_compra_nao_diz_fica_escrita_e_o_rotulo_do_catalogo_conta_como_dita():
+    ventilador = {"texto": "ventilador de coluna 160 W", "unidade": "unidade", "quantidade": 20}
+    assert ler(ventilador, "VENTILADOR DE COLUNA")["falta"] == "não diz a potência"
+    assert ler(ventilador, "Ventilador tipo: coluna, potência motor: 180")["falta"] == ""
+
+
+def test_o_aluguel_ganha_a_medida_do_tempo_e_o_pedido_sem_ela_pergunta_a_pessoa():
+    assert ler(VAN, "LOCAÇÃO DE VEÍCULO TIPO VAN COM MOTORISTA", "DIA")["por"] == "diária" == ler(VAN, "LOCAÇÃO DIÁRIA DE VEÍCULO TIPO VAN COM MOTORISTA")["por"]
+    por_mes = {**VAN, "texto": "locação mensal de veículo tipo van com motorista"}
+    assert ler(por_mes, "LOCAÇÃO DE VEÍCULO TIPO VAN COM MOTORISTA, VALOR MENSAL")["veredito"] == "mesmo"
+    assert ler(por_mes, "LOCAÇÃO DE VEÍCULO TIPO VAN COM MOTORISTA", "DIARIA")["porque"] == "A compra é por diária, e o pedido é por mês."
+
+
+def test_a_embalagem_dentro_da_outra_conta_pelo_total():
+    def vem(descricao, unidade="FARDO"):
+        return trava.quantas_vem({"descricao": descricao, "unidade": unidade})
+    assert vem("FARDO CONTENDO 16 PACOTES COM 04 UNIDADES") == {64} == vem("16 PACOTES COM 4 ROLOS DE 30 M CADA, TOTALIZANDO 64 ROLOS POR FARDO")
+    assert vem("COPO CX C/2.500.", "CAIXA") == {2500}
+    papel = {"texto": "papel sulfite A3 pacote com 500 folhas", "unidade": "PACOTE", "quantidade": 60}
+    assert ler(papel, "PAPEL SULFITE A3 CAIXA COM 05 PACOTES DE 500 FOLHAS", "CAIXA")["cabem"] == 5
+
+
+def test_o_acento_trocado_pela_fonte_e_a_marca_de_referencia_nao_atrapalham():
+    assert busca.direito("PAPEL HIGIÃªNICO") == "PAPEL HIGIêNICO"
+    copo = {"texto": "copo descartável 200 ml marca de referência Alfa ou similar", "unidade": "unidade", "quantidade": 100}
+    assert ler(copo, "COPO DESCARTAVEL 200ML")["falta"] == ""
+
+
+def test_o_pedido_do_catalogo_fica_com_o_nome_que_a_pessoa_escreveu():
+    item = {**DETERGENTE, "escrito": "detergente neutro 500 ml", "texto": "detergente neutro 500 ml DETERGENTE SANEANTE, ASPECTO FÍSICO: LÍQUIDO , TIPO: NEUTRO , DEGRADABILIDADE: BIODEGRADÁVEL"}
+    assert ler(item, "DETERGENTE NEUTRO 500 ML")["falta"] == ""
+
+
+def test_antes_da_ia_a_compra_achada_por_outra_palavra_nao_da_preco():
+    tablet = {"texto": "tablet", "unidade": "unidade", "quantidade": 10}
+    assert not leitura.pode_servir(tablet, {"id": 1, "descricao": "DOCE NÃO CONFEITADO, FORMA APRESENTAÇÃO TABLETE", "unidade": "UN", "quantidade": 10})
+    assert leitura.pode_servir(tablet, {"id": 1, "descricao": "TABLET 64 GB 4 GB RAM", "unidade": "UN", "quantidade": 10})
+
+
+@pytest.mark.parametrize(("texto", "volume"), [("250 A 300 LITROS", {(250000, 300000)}), ("ENTRE 75 E 85 L", {(75000, 85000)}), ("CX 12-500 ML", {(500, 500)}), ("100 LITROS - 2 TORNEIRAS", {(100000, 100000)})])
+def test_a_faixa_de_medidas_guarda_as_duas_pontas(texto, volume):
+    assert busca.faixas(texto)["volume"] == volume
+
+
+def test_a_faixa_que_o_pedido_diz_nao_ganha_a_folga_da_medida_solta():
+    freezer = {"texto": "freezer horizontal de 400 a 439 litros", "unidade": "unidade", "quantidade": 6}
+    assert ler(freezer, "FREEZER HORIZONTAL, MINIMO DE 513 L")["decide"] == "sai"
+    assert ler(freezer, "FREEZER HORIZONTAL 420 LITROS")["decide"] == "entra"
+    alugado = {**freezer, "texto": "locação de freezer horizontal de 400 a 439 litros", "unidade": "serviço"}
+    assert "513 L" in ler(alugado, "LOCAÇÃO DE FREEZER HORIZONTAL, MINIMO DE 513 L", "DIARIAS")["porque"]
+
+
+def test_o_diametro_o_ph_e_o_biodegradavel_contam():
+    ventilador = {"texto": "ventilador de coluna com diâmetro aproximado de 500mm potência 160W", "unidade": "unidade", "quantidade": 20}
+    assert "65 CM" in ler(ventilador, "VENTILADOR DE COLUNA, POTÊNCIA 160 W, DIÂMETRO 65 CM")["porque"]
+    assert ler(ventilador, "VENTILADOR DE COLUNA, POTÊNCIA 160 W, DIÂMETRO DE 40CM")["decide"] != "sai"
+    assert "10,5" in ler(DETERGENTE, "Detergente líquido 500 ml, ph 10,5 a 11,5")["porque"]
+    assert ler(DETERGENTE, "Detergente neutro 500 ml, ph 6,5 a 7,5")["decide"] == "entra"
+    copo = {"texto": "copo descartável biodegradável 200 ml", "unidade": "unidade", "quantidade": 100}
+    assert ler(copo, "COPO DESCARTAVEL 200ML")["falta"] == 'não diz "biodegradável"'
+
+
+def test_o_que_a_compra_diz_de_passagem_nao_a_tira():
+    geladeira = {"texto": "geladeira 1 porta de 250 a 300 litros", "unidade": "unidade", "quantidade": 10}
+    assert ler(geladeira, "GELADEIRA CAPACIDADE 262 LITROS, 1 PORTA, GAVETA 2,5 LITROS")["decide"] == "entra"
+    ventilador = {"texto": "ventilador de coluna 160 W", "unidade": "unidade", "quantidade": 20}
+    assert ler(ventilador, "VENTILADOR, TIPO COLUNA, POTÊNCIA MOTOR 1/5 HP")["decide"] != "sai"
+    copo = {"texto": "copo descartável 200 ml embalagem com 100 unidades", "unidade": "pacote", "quantidade": 100}
+    assert ler(copo, "COPO DESCARTÁVEL 200 ML", "Saco 100,00 UN")["decide"] == "entra"
+
+
+def test_a_ponta_fina_nao_e_a_media():
+    caneta = {"texto": "CANETA ESFEROGRAFICA AZUL ESCRITA MEDIA CORPO HEXAGONAL QUE ASSEGURA O CONFORTO", "unidade": "unidade", "quantidade": 1000}
+    assert ler(caneta, "CANETA ESFEROGRÁFICA, TIPO ESCRITA FINA 0.7, COR TINTA AZUL")["decide"] == "sai"
+    assert ler(caneta, "CANETA ESFEROGRÁFICA AZUL TIPO ESCRITA MÉDIA")["decide"] == "entra"
+
+
+def test_a_palavra_que_nasce_do_nome_do_item_e_outra_coisa():
+    agulha = {"texto": "agulha 40 x 1,2 mm", "unidade": "unidade", "quantidade": 16950}
+    fio = ler(agulha, "Fio De Sutura Agulhado material fio: catgut cromado, tipo agulha: agulha 1/2 círculo")
+    assert fio["decide"] == "duvida" and not fio["comeca"]
+    assert ler(agulha, "AGULHAS DESCARTÁVEIS 40 X 1,2 MM")["decide"] == "entra"
+
+
+@pytest.mark.parametrize(("pedido", "descricao"), [
+    ("tomada 2p t 10a conjunto montado para sobrepor", "TOMADA 2P+T 10A, CONJUNTO MONTADO PARA EMBUTIR"),
+    ("luva de procedimento tamanho pequeno nitrílica", "LUVA DE PROCEDIMENTO NITRILICA TAMANHO GRANDE"),
+    ("luva de procedimento nitrílica", "LUVA DE PROCEDIMENTO DE LÁTEX NATURAL"),
+    ("joelho pvc roscável 90 graus", "JOELHO PVC SOLDAVEL 90 GRAUS")])
+def test_o_lado_contrario_do_que_o_pedido_diz_sai(pedido, descricao):
+    assert ler({"texto": pedido, "unidade": "unidade", "quantidade": 10}, descricao)["decide"] == "sai"
+
+
+def test_o_pacote_de_dez_placas_nao_e_o_de_cinco():
+    placa = {"texto": "placa de eva com gliter pacote com 05 placas", "unidade": "pacote", "quantidade": 7}
+    assert ler(placa, "PLACA DE EVA COM GLITER PCT C/ 10 UN", "PACOTE")["porque"] == "A compra vem com 10, e o pedido é com 5."
+
+
+def test_o_registro_de_outro_diametro_nominal_sai():
+    registro = {"texto": "REGISTRO DE ESFERA PVC COM VOLANTE VS SOLDAVEL DN 25 MM COM CORPO DIVIDIDO", "unidade": "unidade", "quantidade": 150}
+    assert ler(registro, "REGISTRO DE ESFERA, PVC, COM VOLANTE, VS, SOLDAVEL, DN 25 MM, COM CORPO DIVIDIDO")["decide"] == "entra"
+    assert "DN 50 MM" in ler(registro, "REGISTRO DE ESFERA, PVC, COM VOLANTE, VS, SOLDAVEL, DN 50 MM, COM CORPO DIVIDIDO")["porque"]
+
+
+def test_as_faixas_que_so_se_encostam_nao_sao_a_mesma():
+    geladeira = {"texto": "geladeira 1 porta de 250 a 300 litros", "unidade": "unidade", "quantidade": 10}
+    assert ler(geladeira, "GELADEIRA 1 PORTA, CAPACIDADE 300 A 350 L")["decide"] == ler(geladeira, "GELADEIRA 1 PORTA 240 LITROS")["decide"] == "sai"
+    assert ler(geladeira, "GELADEIRA 1 PORTA, CAPACIDADE 280 A 320 L")["decide"] == ler(geladeira, "GELADEIRA 1 PORTA 300 LITROS")["decide"] == "entra"
+
+
+def test_o_que_serve_para_adulto_e_crianca_nao_e_o_de_adulto():
+    assert "INFANTIL E ADULTO" in ler({"texto": "protetor de tireoide adulto", "unidade": "unidade", "quantidade": 8}, "PROTETOR DE TIREOIDE TAMANHO INFANTIL E ADULTO")["porque"]
+
+
+def test_o_pedido_de_uma_palavra_e_o_que_diz_mais():
+    assert leitura.so_o_nome({"texto": "TABLET"}) and not leitura.so_o_nome({"texto": "tablet 64 gb"}) and not leitura.so_o_nome({"texto": "cadeira giratória"})
+
+
+def test_o_pacote_sem_tamanho_avisa_de_que_tamanho_sao_os_precos():
+    usados = [{"descricao": f"AÇÚCAR CRISTAL 5KG {n}", "unidade": "PACOTE", "vale": 18.0 + n} for n in range(3)]
+    dito = pesquisa_de_precos._so_de_um_tamanho({"texto": "açúcar cristal", "unidade": "pacote", "quantidade": 350}, usados)
+    assert dito["frase"] == "O pedido não diz quanto vem em cada pacote. Estes preços são de pacotes de 5 quilos."
+    assert pesquisa_de_precos._so_de_um_tamanho({"texto": "açúcar cristal 5 kg", "unidade": "pacote", "quantidade": 350}, usados) is None
+
+
+def test_o_pedido_de_uma_palavra_so_avisa_que_o_preco_muda_com_o_tipo():
+    usados, item = [{"descricao": "TABLET 64 GB", "unidade": "UN", "vale": 1000.0}], {"texto": "Tablet", "descricao": None, "unidade": "unidade", "quantidade": 10}
+    assert pesquisa_de_precos._o_pedido_diz_pouco(item, usados, False)["frase"].startswith('O pedido só diz "tablet", sem medida nem tipo.')
+    assert pesquisa_de_precos._o_pedido_diz_pouco(item, usados, True) is None is pesquisa_de_precos._o_pedido_diz_pouco({**item, "texto": "tablet 64 gb"}, usados, False)
+
+
+def test_a_medida_sem_valor_nao_e_a_sugerida():
+    def linha(n, faixa, vale):
+        return {"id": n, "faixa": faixa, "vale": vale, "usa": True, "antigo": False, "nota": 0.9, "veredito": "mesmo", "falta": "", "motivo": "", "sugerida": faixa == "por diária", "preco": vale, "por": faixa.removeprefix("por ")}
+    linhas = busca.da_faixa([linha(1, "por diária", 20.0), linha(2, "por diária", 80.0), linha(3, "por diária", 270.0), linha(4, "por mês", 649.0)], "por diária")
+    usados = [l for l in pesquisa_de_precos._a_que_da_valor(linhas) if l["usa"]]
+    assert [l["vale"] for l in usados] == [649.0] and usados[0]["sugerida"]
+
+
+EXTINTOR = {"texto": "extintor de pó químico ABC 4 kg", "unidade": "unidade", "quantidade": 50}
+CARGA = "CARGA EXTINTOR INCÊNDIO, TIPO CARGA: PÓ QUÍMICO SECO CLASSE: ABC , CAPACIDADE CARGA: 4 KG"
+
+
+@pytest.mark.parametrize("descricao", [CARGA, "Carga Extintor Incêndio tipo carga: pó químico seco, capacidade carga: 4 Recarga de extintor de pó ABC 4 Kg", "RECARGA DE EXTINTOR PO QUIMICO ABC 4KG", "CARGAS E RECARGAS DE EXTINTORES DE INCENDIO",
+                                       "SERVIÇO DE CARGA DE EXTINTOR ABC 4 KG"])
+@pytest.mark.parametrize("pedido", ["extintor de pó químico ABC 4 kg", "extintor de incêndio com carga de pó químico ABC de 4 kg"])
+def test_a_carga_do_extintor_nao_da_o_preco_do_extintor_novo(descricao, pedido):
+    """O extintor novo de R$ 125 saiu a R$ 35 em 31/12/2026, que é o preço de encher de novo um usado."""
+    r = ler({**EXTINTOR, "texto": pedido}, descricao)
+    assert r["decide"] == "sai" and r["porque"].startswith("a compra é do serviço:")
+
+
+def test_o_extintor_que_diz_a_carga_dele_e_o_pedido_da_carga_continuam():
+    for nova in ("EXTINTOR DE INCÊNDIO COM CARGA DE PÓ QUÍMICO SECO (PQS - ABC) - 4 KG", "EXTINTOR DE INCÊNDIO TIPO ABC, CARGA DE PÓ QUÍMICO SECO (PQS), CAPACIDADE 4 KG"):
+        assert ler(EXTINTOR, nova)["decide"] != "sai"
+    do_catalogo = {"texto": "extintor abc 4 kg CARGA EXTINTOR INCÊNDIO, CAPACIDADE CARGA: 4 KG", "escrito": "extintor abc 4 kg"}
+    for pedido in ({"texto": "recarga de extintor ABC 4 kg"}, {"texto": "carga de extintor ABC 4 kg"}, {"texto": "serviço de recarga de extintores ABC 4 kg"}, do_catalogo):
+        assert ler({**EXTINTOR, **pedido}, CARGA)["decide"] != "sai" and ler({**EXTINTOR, **pedido}, "RECARGA DE EXTINTOR ABC 4 KG")["decide"] != "sai", pedido
+
+
+def test_o_gas_que_se_compra_pela_carga_e_a_peca_chamada_carga_nao_sao_servico():
+    gas = {"texto": "gás de cozinha botijão de 13 kg", "unidade": "unidade", "quantidade": 100}
+    assert ler(gas, "CARGA DE GÁS DE COZINHA BOTIJÃO 13 KG")["decide"] != "sai"
+    grampeador = {"texto": "grampeador cirúrgico", "unidade": "unidade", "quantidade": 10}
+    assert "serviço" not in ler(grampeador, "CARGA PARA GRAMPEADOR CIRURGICO 4.8 MM")["porque"]
+
+
+@pytest.mark.parametrize(("escrito", "catalogo"), [("açúcar cristal pacote de 5 kg", "AÇÚCAR, TIPO: CRISTAL , COLORAÇÃO: BRANCA"), ("arroz tipo 1 pacote de 5 kg", "ARROZ BENEFICIADO, TIPO: AGULHINHA/BRANCO , CLASSE: LONGO FINO"),
+                                                   ("cimento CP II saco de 50 kg", "CIMENTO PORTLAND, TIPO: CP II")])
+def test_o_tamanho_que_a_pessoa_escreveu_vale_mesmo_com_a_descricao_do_catalogo(escrito, catalogo):
+    """A página e a tabela do processo diziam "O pedido não diz quanto vem em cada pacote", com o peso escrito no pedido."""
+    usados = [{"descricao": f"PACOTE DE 5 KG {n}", "unidade": "PACOTE", "vale": 18.0 + n} for n in range(3)]
+    item = {"texto": escrito, "descricao": catalogo, "unidade": "saco" if "saco" in escrito else "pacote", "quantidade": 350}
+    assert pesquisa_de_precos._o_pedido_diz_pouco(item, usados, False) is None
+    assert "não diz quanto vem" in pesquisa_de_precos._o_pedido_diz_pouco({**item, "texto": escrito.split(" ")[0] + " comum"}, usados, False)["frase"]
+
+
+@pytest.mark.parametrize("descricao, sai", [
+    ("Caneta Esferográfica material: metal, material ponta: metal, cor tinta: azul", True), ("CANETA ESFEROGRÁFICA, MATERIAL ALUMÍNIO, COR TINTA AZUL", True),
+    ("Caneta Esferográfica material: plástico, material ponta: metal, cor tinta: azul", False), ("Caneta Esferográfica material ponta: metal, cor tinta: azul", False), ("CANETA ESFEROGRÁFICA AZUL", False)])
+def test_a_caneta_de_metal_nao_da_o_preco_da_de_plastico(descricao, sai):
+    item = {"texto": "caneta esferográfica azul CANETA ESFEROGRÁFICA, MATERIAL: PLÁSTICO TRANSPARENTE , MATERIAL PONTA: LATÃO , COR TINTA: AZUL", "escrito": "caneta esferográfica azul", "unidade": "unidade", "quantidade": 3000.0}
+    lida = leitura.ler(item, {"id": 1, "descricao": descricao, "unidade": "Unidade"})
+    assert (lida["decide"] == "sai") is sai and (not sai or 'e o pedido diz "plastico"' in lida["porque"])

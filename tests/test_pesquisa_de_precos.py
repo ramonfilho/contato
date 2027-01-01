@@ -68,7 +68,7 @@ def test_o_sistema_acha_os_precos_sozinho_e_da_o_preco_do_meio(banco, quem):  # 
     item = r["itens"][0]
     motivos = {p["id"]: p["motivo"] for p in item["precos"] if not p["usa"]}
     assert {p["id"] for p in item["precos"] if p["usa"]} == {1, 2, 3} and float(item["unitario"]) == 600.0 and float(r["total"]) == 1200.0 and r["faltam"] == 0
-    assert "excessivamente elevado" in motivos[4] and "unidade é outra" in motivos[6]
+    assert "excessivamente elevado" in motivos[4] and "A compra é por caixa" in motivos[6]
     resumo = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["precos"]
     assert float(resumo["total"]) == 1200.0 and resumo["itens"][0]["precos"] == 3
     assert certo("precos.ler", usuario_id=quem["obras"], processo_id=compra) is None      # outra secretaria não vê
