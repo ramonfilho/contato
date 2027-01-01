@@ -402,7 +402,7 @@ class Redacao:
                     self.quedas += 1
                     self.anotar(tarefa, None, str(erro))
                 if self.resta() < pausa + 60:
-                    espera_da_ia.registrar(tarefa, nome, conta, str(erro))
+                    espera_da_ia.registrar(tarefa, nome, conta, falhou=True)
                     raise
                 self.dormir(pausa)
                 conta.esperou_s += pausa

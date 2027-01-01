@@ -266,9 +266,9 @@ def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: f
     from carga_mapa import rodada  # só aqui: a partida da tela não paga a importação
     pedido = pedido_sem_cpf(pedido)
     chamada = {"tarefa": TAREFAS.get(str(pedido.get("system")), "pergunta_sem_nome"), "tipo": "leitura", "modelo": pedido.get("model") or MODELO, "inicio": datetime.now(FUSO).isoformat(timespec="seconds")}
-    uso, falha, conta = {}, {"estado": "falhou"}, espera_da_ia.Conta()
+    uso, falha = {}, {"estado": "falhou"}
     try:
-        dado = _responder(chave, pedido, abre, tempo, conta)
+        dado = _responder(chave, pedido, abre, tempo)
         uso, falha = dado.get("usage") or {}, {}
         return dado
     except ErroDoJuiz as erro:
@@ -276,7 +276,6 @@ def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: f
         raise
     finally:
         rodada.anotar_gasto_da_chave(custo_em_dolar(uso, chamada["modelo"]), "escolha das compras", {**chamada, "uso": tokens(uso), **falha})
-        espera_da_ia.registrar(chamada["tarefa"], chamada["modelo"], conta, falha.get("erro", ""))
 
 
 def tokens(uso: dict[str, Any]) -> dict[str, int]:
@@ -285,15 +284,20 @@ def tokens(uso: dict[str, Any]) -> dict[str, int]:
                                                               ("cache_escritos", "cache_creation_input_tokens"))}
 
 
-def _responder(chave: str, pedido: dict[str, Any], abre: Callable, tempo: float, conta: espera_da_ia.Conta) -> dict:
+def _responder(chave: str, pedido: dict[str, Any], abre: Callable, tempo: float) -> dict:
     """A resposta, com a recusa que passa sozinha esperada dentro de `tempo` (contato/espera_da_ia.py). Quando não cabe, o erro leva `volte_em`."""
+    conta, modelo, respondeu = espera_da_ia.Conta(), str(pedido.get("model") or MODELO), False
     try:
-        return espera_da_ia.insistir(lambda segundos: _uma_vez(chave, pedido, abre, segundos, conta), modelo=str(pedido.get("model") or MODELO), tempo_s=tempo,
+        dado = espera_da_ia.insistir(lambda segundos: _uma_vez(chave, pedido, abre, segundos, conta), modelo=modelo, tempo_s=tempo,
                                      espera_s=ESPERA_COM_A_PESSOA_S if pedido.get("system") in COM_A_PESSOA else None, conta=conta)
+        respondeu = True
+        return dado
     except espera_da_ia.Cheia as cheia:
         erro = ErroDoJuiz(str(cheia))
         erro.volte_em = cheia.volte_em
         raise erro from None
+    finally:
+        espera_da_ia.registrar(TAREFAS.get(str(pedido.get("system")), "pergunta_sem_nome"), modelo, conta, falhou=not respondeu)
 
 
 def _uma_vez(chave: str, pedido: dict[str, Any], abre: Callable, tempo: float, conta: espera_da_ia.Conta) -> dict:

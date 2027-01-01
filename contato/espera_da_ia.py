@@ -148,11 +148,11 @@ def com_o_recado(atender: Callable[[], dict]) -> dict:
 
 # ---------- o registro ----------
 
-def registrar(tarefa: str, modelo: str, conta: Conta, erro: str = "") -> None:
+def registrar(tarefa: str, modelo: str, conta: Conta, falhou: bool = False) -> None:
     """Uma linha por pergunta no registro da função. Nunca o texto da pergunta. Fora da nuvem não escreve."""
     if os.environ.get("AWS_EXECUTION_ENV"):
         print(json.dumps({"evento": "pergunta-a-ia", "tarefa": tarefa, "modelo": modelo, "tentativas": conta.tentativas, "recusas": conta.recusas, "esperou_s": round(conta.esperou_s, 1),
-                          "limites": conta.limites, **({"falhou": True} if erro else {})}), flush=True)
+                          "limites": conta.limites, **({"falhou": True} if falhou else {})}), flush=True)
 
 
 def esquecer() -> None:
