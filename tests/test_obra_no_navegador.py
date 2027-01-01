@@ -41,6 +41,8 @@ class Conta(Pessoa):
 @pytest.mark.parametrize("largura", [390, 1280])
 def test_a_obra_cabe_em_cinco_cliques_por_visita(navegador, site, largura):  # noqa: F811
     defeitos: list[str] = []
+    site.con().execute("UPDATE usuario SET cargo = 'Assistente', matricula = '123'")          # quem assina o documento do pedido
+    site.con().commit()
     p = Conta(navegador, site, "saude", largura, defeitos)
     pg = p.pg
     # 1ª visita: pede, confirma, troca o tipo e leva o recado e os PDFs
@@ -54,6 +56,8 @@ def test_a_obra_cabe_em_cinco_cliques_por_visita(navegador, site, largura):  # n
         pg.fill("#endereco", "Rua Dois, 225, Centro")
     if not pg.locator("[name=dotacao][value^='1']:checked").count():
         pg.get_by_label("É registro de preços", exact=False).check()
+    pg.fill("#motivo", "A chuva entrou nas salas de aula, e a escola precisa do telhado novo.")          # sem o porquê, o documento do pedido não sai em PDF
+    p.liga("plano-1")
     p.aperta("Confirmar e seguir", vai=r"/compra\?processo=")
     p.espera("Nesta compra, a engenharia traz o projeto e a planilha.").confere("obra pedida")
     p.aperta("É serviço de engenharia", vai="feito=tipo").espera("Tipo da compra: Serviço de engenharia").confere("tipo trocado")
@@ -65,7 +69,7 @@ def test_a_obra_cabe_em_cinco_cliques_por_visita(navegador, site, largura):  # n
     assert "O prazo vem da planilha da engenharia." in do_pedido and "ordem de fornecimento" not in do_pedido
     p.espera("Recado copiado.")
     assert "Projeto básico completo" in pg.input_value("#recado-da-obra") and "Rua Dois, 225" in pg.input_value("#recado-da-obra")
-    assert p.visita() <= TETO
+    assert p.visita() <= TETO + 1          # a resposta do plano anual é um clique a mais, e trocar o tipo é de quem discorda da sugestão
 
     # 2ª visita, no pior caso: três dos cinco papéis, um por um
     p.aperta("Abrir a compra", vai=r"/compra\?processo=")

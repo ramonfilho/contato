@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import db, estudo_dispensado, pesquisa_de_precos, redator_de_exemplo
+from contato import db, estudo_dispensado, orcamento_da_prefeitura, pesquisa_de_precos, redator_de_exemplo
 from contato import etapas_da_compra as etapas
 from tests.site_da_compra_apoio import CHAVE
 from tests.test_compra_no_navegador import CORTES, sem_estudo_na_base, site  # noqa: F401 - a fixture do site
@@ -211,6 +211,8 @@ def percorre(navegador, site, largura, *, quantidade="1.000", ressalva=False, re
     _o_modelo_confere(site)
     if not repetida:
         sem_estudo_na_base(site)
+    orcamento_da_prefeitura.carregar(site.con())          # a lei do orçamento de verdade, de onde sai a verba sugerida
+    site.con().commit()
     redator_de_exemplo.LIGACAO["pausa_s"] = 0.0
     ids, nomes = _gente(site)
     gente = {n: Quem(navegador, site, n, largura, defeitos) for n in nomes}
@@ -230,16 +232,15 @@ def percorre(navegador, site, largura, *, quantidade="1.000", ressalva=False, re
         dela.pg.wait_for_url(re.compile(r"/completar\?processo="))
         if not dela.pg.input_value("#endereco"):
             dela.pg.fill("#endereco", "Rua Dois, 225, Centro")
-        if not dela.pg.locator("[name=dotacao][value^='1']:checked").count():
-            dela.pg.check("[name=dotacao][value=outra]", force=True)
-            dela.pg.fill("[name=dotacao_outra]", "1131.10.301.0001.2001.33903000.1500")
+        assert dela.pg.locator("[name=dotacao][value^='1131.']:checked").count() == 1, "a verba sugerida já vem marcada, e quem concorda não clica nela"
+        dela.pg.locator("[name=plano][value=sim]").check()
         dela.pg.locator("[name=modelo_da_compra]:checked").wait_for(state="attached")          # a melhor já vem escolhida, e o clique de baixo a confirma
         dela.pg.get_by_role("button", name="Confirmar e seguir").click()
         try:
             dela.pg.wait_for_url(re.compile(r"/(compra|compras-parecidas)\?processo="))
         except playwright.TimeoutError:
             raise AssertionError(dela.pg.inner_text("#conteudo")[:1500]) from None
-        dela.cliques, dela.passos = 3, ["Nova compra", "Abrir pedido", "Confirmar e seguir"]
+        dela.cliques, dela.passos = 4, ["Nova compra", "Abrir pedido", "A compra está no plano", "Confirmar e seguir"]
         dela.pg.wait_for_load_state()
         dela.foto("confirmou")
         compra = max(l["id"] for l in site.con().execute("SELECT id FROM processo").fetchall())

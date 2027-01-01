@@ -16,6 +16,7 @@ import re
 from collections.abc import Collection, Mapping
 from typing import Any
 
+from contato import verba_da_compra
 from contato.redator_palavras import _COM_UNIDADE, _ENDERECO, FALTA, simples
 
 _TEMPO = r"(\d{1,3})\s*(?:\([^)]{2,40}\)\s*)?(dias? uteis|dias? corridos|dias?|horas|meses|anos?)"
@@ -66,10 +67,10 @@ def do_pedido(compra: Mapping[str, Any]) -> dict[str, Any]:
     if e.get("partes"):
         entrega["entregas"] = "entrega única" if int(e["partes"]) == 1 else f"{e['partes']} partes" + (f", uma a cada {e['cada_dias']} dias" if e.get("cada_dias") else "")
     sugeridos = [(n, x["texto"], x.get("origem") or "sugestão do sistema") for n, x in
-                 (("endereço e prazo da entrega", e if entrega["endereco"] and entrega["endereco"] == e.get("endereco") else {}), ("linha do plano anual", novo.get("linha_do_plano") or {}), ("dotação orçamentária", novo.get("dotacao") or {}),
+                 (("endereço e prazo da entrega", e if entrega["endereco"] and entrega["endereco"] == e.get("endereco") else {}), 
                   *((f"{v.get('nome') or 'tamanho'} de cada peça", v) for v in novo.get("variacoes") or [])) if x.get("texto") and not x.get("confirmado")]
     return {"entrega": entrega, "plano": (novo.get("linha_do_plano") or {}).get("texto") or compra.get("linha_do_plano"),
-            "dotacao": (novo.get("dotacao") or {}).get("texto") or compra.get("dotacao"), "variacoes": [v["texto"] for v in novo.get("variacoes") or [] if v.get("texto")], "sugeridos": sugeridos}
+            "dotacao": verba_da_compra.MARCA if novo.get("dotacao") else compra.get("dotacao"), "variacoes": [v["texto"] for v in novo.get("variacoes") or [] if v.get("texto")], "sugeridos": sugeridos}
 
 
 def campos(tipo: str, compra: Mapping[str, Any], chaves: Collection[str], natureza: str) -> dict[str, str]:
@@ -82,7 +83,7 @@ def campos(tipo: str, compra: Mapping[str, Any], chaves: Collection[str], nature
         if not all(q == "1" or _sabidos(q) <= ditos for q in inteiras) and not p["variacoes"]:       # um serviço só, ou 60 coletes para 60 guardas: a conta já está no pedido
             saem["quantidades"] = "a conta das quantidades"
         if not p["plano"]:
-            saem["alinhamento_ao_plano_anual"] = "a linha do plano de contratações anual ou, se a compra não está nele, a aprovação do secretário de Planejamento"
+            saem["alinhamento_ao_plano_anual"] = "se a compra está no plano de contratações anual ou, se não está, a aprovação do secretário de Planejamento"
     else:
         if not p["dotacao"]:
             saem["orcamento"] = "a dotação orçamentária"

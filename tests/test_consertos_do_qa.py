@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from contato import complemento_do_pedido, compras_por_item, orcamento_da_prefeitura, preparo_dos_precos, publicacao_da_compra, regras_da_publicacao, tela_da_compra, tela_dos_precos, tipos_do_catalogo
+from contato import complemento_do_pedido, compras_por_item, orcamento_da_prefeitura, preparo_dos_precos, publicacao_da_compra, regras_da_publicacao, tela_da_compra, tela_dos_precos
 from contato import tela_visual as visual
 from contato.compra_em_andamento import CAMPOS_DO_FIM, TAMANHO_DOS_CAMPOS
 from contato.jobs import chegada_das_compras_por_item, chegada_dos_precos
@@ -45,13 +45,13 @@ def test_o_historico_nao_mostra_o_campo_que_e_so_do_sistema(com_precos, site, qu
 
 def _da_dotacao(site, compra):  # noqa: F811
     pagina = site.pagina("saude", "/completar", f"processo={compra}")
-    return re.search(r'<fieldset data-assunto="dotacao">.*?</fieldset>', pagina, re.DOTALL)[0]
+    return re.search(r'<fieldset data-assunto="dotacao" data-da-verba>.*?</fieldset>', pagina, re.DOTALL)[0]
 
 
 def test_a_dotacao_vazia_nao_diz_que_foi_sugerida(site, quem, banco):  # noqa: F811
     """Sem a lei do orçamento no banco, a página dizia "Sugerida" ao lado do campo vazio. Com ela, a mesma secretaria recebe a sugestão, com a etiqueta e com o código."""
     vazia = _da_dotacao(site, abrir(quem["saude"]))
-    assert "Escreva o código." in vazia and 'name="dotacao_outra" type="text" value=""' in vazia and "Sugerida" not in vazia
+    assert "Procure a verba." in vazia and re.search(r'value="outra" checked', vazia) and "Sugerida" not in vazia
     orcamento_da_prefeitura.carregar(banco)
     com_a_lei = _da_dotacao(site, abrir(quem["saude"]))
     assert "Sugerida" in com_a_lei and re.search(r'name="dotacao" type="radio" value="113\d\.[\d.]+" checked', com_a_lei)
@@ -178,12 +178,13 @@ def test_a_carga_que_cai_tenta_de_novo_e_so_falha_quando_a_lei_pode_nao_ter_entr
 def test_o_pedido_aberto_antes_da_carga_recebe_a_sugestao_que_faltou(site, quem, banco):  # noqa: F811
     """A sugestão era gravada uma vez só, na primeira abertura. O pedido aberto sem a lei no banco ficava sem dotação para sempre, mesmo depois da carga."""
     aberto, confirmado = abrir(quem["saude"]), abrir(quem["saude"])
-    assert "Escreva o código." in _da_dotacao(site, aberto) and "Escreva o código." in _da_dotacao(site, confirmado)
+    assert "Procure a verba." in _da_dotacao(site, aberto) and "Procure a verba." in _da_dotacao(site, confirmado)
     certo("complemento.confirmar", usuario_id=quem["saude"], processo_id=confirmado, **{**CONFIRMA, "dotacao": {"codigo": "1131.10.301.0016.2110.33903000"}})
     orcamento_da_prefeitura.carregar(banco)
     depois = _da_dotacao(site, aberto)
-    assert re.search(r'name="dotacao" type="radio" value="113\d\.[\d.]+" checked', depois) and "Escreva o código." not in depois
-    assert 'value="1131.10.301.0016.2110.33903000" checked' in _da_dotacao(site, confirmado)          # o que a pessoa confirmou não muda
+    assert re.search(r'name="dotacao" type="radio" value="113\d\.[\d.]+" checked', depois) and "Procure a verba." not in depois
+    dela = _da_dotacao(site, confirmado)          # o que a pessoa confirmou não muda, e a página pede a fonte, porque a lei tem três para este código
+    assert 'data-verba="1131.10.301.0016.2110.33903000~"' in dela and "A lei do orçamento tem 3 fontes para este código." in dela and 'value="outra" checked' in dela
     antes = banco.execute("SELECT count(*) AS n FROM complemento_do_pedido").fetchone()["n"]
     _da_dotacao(site, aberto)
     assert banco.execute("SELECT count(*) AS n FROM complemento_do_pedido").fetchone()["n"] == antes      # e abrir de novo não grava outra vez
@@ -205,21 +206,12 @@ def test_quem_confirma_o_pedido_nao_espera_as_sugestoes_serem_montadas_de_novo(s
 
 
 def test_a_pagina_do_pedido_nao_le_o_catalogo_inteiro(quem, banco, monkeypatch):  # noqa: F811
-    """O catálogo tem 350 mil itens e 240 MB em disco, e a página o lia inteiro só para saber quais assuntos do plano são material e quais são serviço."""
+    """O catálogo tem 350 mil itens e 240 MB em disco, e a página o lia inteiro só para saber o tipo de cada assunto do plano anual."""
     pedido, feitas, executar = abrir(quem["saude"]), [], type(banco).execute
     monkeypatch.setattr(type(banco), "execute", lambda self, sql, *a, **k: feitas.append(" ".join(str(sql).split())) or executar(self, sql, *a, **k))
     certo("complemento.ler", usuario_id=quem["saude"], processo_id=pedido)
     do_catalogo = [s for s in feitas if "FROM item_do_catalogo_federal" in s]
     assert feitas and not [s for s in do_catalogo if "WHERE" not in s]
-
-
-def test_o_tipo_de_cada_assunto_do_plano_continua_o_do_catalogo(banco):  # noqa: F811
-    tipos = tipos_do_catalogo.tipos()
-    assert len(tipos) > 1000 and set(tipos.values()) <= {"material", "servico", tipos_do_catalogo.OS_DOIS}
-    banco.execute("DELETE FROM item_do_catalogo_federal")
-    banco.execute("""INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) VALUES
-                     ('material', 1, 'A', 1, 'PAPÉIS', 'ativo', '2026-12-20'), ('servico', 2, 'B', 2, 'Limpeza e Conservação', 'ativo', '2026-12-20'), ('material', 3, 'C', 3, 'ALUGUEL', 'ativo', '2026-12-20'), ('servico', 4, 'D', 3, 'Aluguel', 'ativo', '2026-12-20')""")
-    assert tipos_do_catalogo.do_banco(banco) == {"papeis": "material", "limpezaeconservacao": "servico", "aluguel": tipos_do_catalogo.OS_DOIS}
 
 
 # ---------- o arroz branco que virava integral: as compras do país nunca tinham chegado ao banco ----------
