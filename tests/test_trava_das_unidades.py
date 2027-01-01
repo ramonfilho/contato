@@ -99,3 +99,9 @@ def test_a_caixa_de_pacotes_nao_vale_um_pacote(descricao):
     item = {"texto": "copo descartável 200 ml embalagem com 100 unidades", "unidade": "pacote", "quantidade": 100}
     conta = trava.encaixar(item, {"descricao": descricao, "unidade": "CAIXA", "quantidade": 10}, pelos_textos=True)
     assert conta["nao"] or conta["cabem"] == 25
+
+
+@pytest.mark.parametrize("unidade, vem", [("Embalagem 100.0 UN", 100), ("Embalagem 100,00 UN", 100), ("Caixa 50.0 UN", 50), ("Caixa 1.000 UN", 1000), ("Embalagem UN", None)])
+def test_a_embalagem_com_cem_luvas_nao_e_uma_luva(unidade, vem):
+    conta = trava.encaixar({"texto": "luva de procedimento", "unidade": "unidade", "quantidade": 10000.0}, {"descricao": "LUVA DE PROCEDIMENTO LATEX", "unidade": unidade}, pelos_textos=True)
+    assert conta["cabem"] == vem and conta["nao"] is False

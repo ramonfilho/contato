@@ -7,8 +7,9 @@ O que acontece, nesta ordem:
 1- `referencia`: quanto os outros órgãos e a própria prefeitura pagaram pela mesma coisa, só pelo texto e pela unidade, e só pelas compras que têm uma leitura só.
 2- `reler`: a compra por quilo que diz "saco de 20 kg" tem duas leituras, a da caixa com 100 e a do rolo de 100 metros também, e a compra de uma unidade só pode ser o contrato inteiro. Vale a leitura que combina com a referência. Quando nenhuma combina, ou
    quando não há referência e a dúvida é grande, a compra não entra na conta, com o motivo.
-   Entre o rolo e o metro, e entre a caixa e a unidade, quem decide é o que a prefeitura já pagou. Quando ela nunca comprou e as compras dos outros servem às duas, a compra sai com as duas leituras,
-   e a página dos preços pergunta à pessoa (`_do_rolo` e `_servem_as_duas`). A conta não escolhe sozinha.
+   Entre a caixa e a unidade, quem decide é o pedido: ele já diz "unidade", e o preço é o de uma. A caixa só entra na conta dividida por quantas vêm nela (`_por_unidade`).
+   Entre o rolo e o metro, decide o que a prefeitura já pagou. Quando ela nunca comprou, o valor sai com o metro, que é o mais provável (`_do_rolo`).
+   Nos dois casos a compra guarda a outra leitura, e a pessoa pode trocar na página. Nada espera por ela.
 3- `longe`: o valor do item que fica muito longe da referência não vira preço. O item fica a cotar com as empresas, com o motivo em uma frase.
 Saída: as compras relidas, e a frase do motivo ou "".
 Os limites saíram da medida na base, com as compras de Contagem: estrategia/escritorio_2026-10/dados/precos_especificacao_2026-12-27.txt, no projeto empregabilidade.
@@ -34,12 +35,13 @@ POUCAS_DE_SERVICO = 12      # no serviço contado, também a de 2 a 12, que são
 METROS_DO_ROLO = 20         # a compra que diz "rolo com 100 metros", quando o item é de CONTADO unidades ou mais e não diz rolo nem metro: a unidade dele pode ser o metro
 CUSTA_O_METRO = 0.5         # abaixo disto ninguém compra por metro, e a unidade é o rolo (a fita adesiva, o barbante, o fio dental)
 CAIXA_PEQUENA = 6           # a embalagem de menos que isto não faz a pergunta: o par de pilhas custa duas vezes a pilha, e entre duas marcas a diferença é a mesma
-METRO_APARECE = 0.25        # as compras servem às duas medidas quando as de uma são ao menos esta parte das da outra
-SEPARADAS = 0.5             # e quando o preço do meio de um grupo é o do outro vezes ao menos esta parte do que vem na caixa: na de 12, 6 vezes
+METRO_APARECE = 0.25        # há preço de um metro nas compras quando as dele são ao menos esta parte das do rolo
+SEPARADAS = 0.5             # a compra avulsa com o preço da caixa só é a caixa quando os dois grupos estão longe: o preço do meio de um é o do outro vezes ao menos esta parte do que vem nela. Na de 12, 6 vezes
 POR_METRO, POR_UNIDADE = "por metro", "por unidade"
 CONCORDA = 2.0              # mais da metade das compras usadas fica até esta distância do valor
 LONGE_DOS_OUTROS = 8.0      # com estes limites a trava barrou 8 de 125 valores certos (até 3 vezes o pago), e 12 de 38 errados, em 210 itens de Contagem com o preço pago
 LONGE_DAQUI = 10.0
+LONGE_DA_MAIORIA = 10.0     # o valor a esta distância da maioria das compras lidas nunca sai como resolvido
 _SERVICO = re.compile(r"\b(?:servic|locac|manutenc|prestac|contratac|aluguel)")
 _EMBALA = frozenset(("volume", "peso", "folha"))
 _ROLO = r"(?:rolos?|rl|bobinas?|carretel|carreteis)"
@@ -51,6 +53,7 @@ DUVIDA = "duvida"           # o veredito da compra que é do mesmo item e não t
 DO_CONTRATO = "O preço parece ser o do contrato inteiro, e não o de uma unidade."
 DA_EMBALAGEM = "O texto não diz se o preço é o de uma unidade ou o da embalagem inteira."
 DE_OUTRO_TAMANHO = "A embalagem desta compra é de outro tamanho."
+PRECO_DA_CAIXA = "O preço parece ser o da embalagem inteira, e a compra não diz quantas unidades vêm nela."
 SO_CONTRATOS = "As compras achadas têm o preço do contrato inteiro, e nenhuma diz o preço de uma unidade."
 
 
@@ -151,16 +154,16 @@ def _de_uma_leitura(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]]
     return saida
 
 
-def _compras_dela(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]], daqui: frozenset[int], do_rolo: bool) -> list[Mapping[str, Any]]:
-    """As compras da prefeitura que dizem por qual medida ela paga este item. Não servem:
-    1- a de poucas unidades, quando a dúvida é entre o rolo e o metro (2 rolos de cabo a R$ 120,00 não dizem o que são as 800 unidades de agora, que saíram a R$ 3,80);
+def _compras_dela(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]], daqui: frozenset[int]) -> list[Mapping[str, Any]]:
+    """As compras da prefeitura que dizem se ela paga este item por metro ou por rolo. Não servem:
+    1- a de poucas unidades (2 rolos de cabo a R$ 120,00 não dizem o que são as 800 unidades de agora, que saíram a R$ 3,80);
     2- a que diz outra medida no texto (o cabo de 35 mm, quando o item é de 1,5 mm)."""
     pedidas, saida = busca.faixas(item["texto"]), []
     for l in linhas:
         if l["orgao_id"] not in daqui or l["nota"] < PARECIDA or l["preco"] <= 0 or l.get("veredito", "mesmo") not in ("mesmo", "outra_unidade") or trava.nome(l["unidade"]) not in trava.SEM_MEDIDA:
             continue
         ditas = busca.faixas(l["descricao"])
-        if not (do_rolo and (l["quantidade"] or 1) < CONTADO) and not any(g in ditas and not busca.combinam(pedidas[g], ditas[g]) for g in pedidas):
+        if (l["quantidade"] or 1) >= CONTADO and not any(g in ditas and not busca.combinam(pedidas[g], ditas[g]) for g in pedidas):
             saida.append(l)
     return saida
 
@@ -169,7 +172,7 @@ def referencia(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]], daq
     """{"outros": {"valor", "quantas"}, "daqui": {...}}: o preço do meio de uma unidade do item nas compras que são a mesma coisa pelo texto. `daqui` são os órgãos da cidade da prefeitura."""
     achados: dict[str, list[float]] = {"outros": [], "daqui": []}
     if _rolo(item, linhas):         # a compra por unidade não diz se é o rolo ou o metro, e a dos outros não decide. Daqui serve o que se pagou
-        achados["daqui"] = [l["preco"] for l in _compras_dela(item, linhas, daqui, True)]
+        achados["daqui"] = [l["preco"] for l in _compras_dela(item, linhas, daqui)]
     else:
         for l, valor in _de_uma_leitura(item, linhas):
             achados["daqui" if l["orgao_id"] in daqui else "outros"].append(valor)
@@ -189,31 +192,46 @@ def _nome_da_caixa(compra: Mapping[str, Any]) -> str:
 
 
 def _caixa(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]]) -> Duas | None:
-    """O item é por unidade, e a compra da caixa de 100 foi dividida por 100. A unidade do item pode ser a caixa: na base, em 72 de 83 era. Alguma das compras precisa vir numa embalagem de verdade:
-    a licença com 16 núcleos e a locação de 3 carros também dizem quantos vêm, e ninguém compra "por embalagem" delas."""
+    """O item é por unidade, e a compra da caixa de 100 foi dividida por 100. Alguma das compras precisa vir numa embalagem de verdade: a licença com 16 núcleos e a locação de 3 carros também dizem
+    quantos vêm, e ninguém compra "por embalagem" delas. None também quando o texto do pedido já diz quantas vêm ("fardo contendo 64 unidades", "giz com 12 cores"): a unidade dele é a embalagem."""
     caixas = [l for l in linhas if l["veredito"] == "outra_unidade" and (l.get("cabem") or 1) > 1 and l["preco"] > 0 and _outras_leituras(item, l) == [1.0]]
     nomes = [_nome_da_caixa(l) for l in caixas if trava.nome(l["unidade"]) not in trava.SEM_MEDIDA]
-    if not nomes or _e_servico(item) or trava.quantas_vem(item) - {1} or any(trava.tamanhos(item, g) for g in ("peso", "volume")):       # quem pede "copo de 200 ml" ou "fardo contendo 64 unidades" já disse o que é uma unidade
+    if not nomes or _e_servico(item) or trava.quantas_vem(item) - {1}:
         return None
     grande = max(dict.fromkeys(nomes), key=nomes.count)
     iguais = [l for l in caixas if _nome_da_caixa(l) == grande]
-    if iguais[0]["cabem"] < CAIXA_PEQUENA:
+    if iguais[0]["cabem"] < CAIXA_PEQUENA or int(iguais[0]["cabem"]) in trava.contagens(busca.sem_acento(item["texto"])):
         return None
-    return Duas(POR_UNIDADE, grande, statistics.median(l["preco"] for l in iguais), float(iguais[0]["cabem"]), grande)
+    return Duas(POR_UNIDADE, grande, statistics.median(l["preco"] for l in iguais), float(iguais[0]["cabem"]), POR_UNIDADE)
 
 
-def _servem_as_duas(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]], duas: Duas) -> Duas | None:
-    """As mesmas duas medidas, com a sugerida, quando as compras por unidade não dizem qual das duas é a do item, ou None quando dizem. Contam as que o modelo aceitou e as que são a mesma coisa pelo texto.
-    As compras servem às duas quando a menor parte é ao menos METRO_APARECE da maior e os dois grupos estão mesmo separados: o pano de chão de R$ 2 a R$ 15 é um grupo só, com o preço espalhado."""
-    # a compra por caixa que não diz quantas vêm não conta como "por unidade": o preço dela é o da caixa, e não diz nada da unidade do item
-    precos = {l["id"]: v for l, v in _de_uma_leitura(item, linhas) if trava.nome(l["unidade"]) not in trava.JUNTA_VARIAS or l.get("cabem")}
-    precos |= {l["id"]: l["preco"] for l in linhas if l["veredito"] == "mesmo" and not l.get("cabem") and l["preco"] > 0 and trava.nome(l["unidade"]) in trava.SEM_MEDIDA and not _do_contrato(item, l)}
-    da_grande, da_pequena = ([v for v in precos.values() if duas.de(v) == nome] for nome in (duas.grande, POR_UNIDADE))
-    poucas, muitas = sorted((len(da_grande), len(da_pequena)))
-    separadas = poucas and statistics.median(da_grande) >= SEPARADAS * duas.cabem * statistics.median(da_pequena)
-    if len(precos) >= BASTAM and not (separadas and poucas >= METRO_APARECE * muitas):
-        return None
-    return duas._replace(sugerida=POR_UNIDADE) if len(da_pequena) > len(da_grande) else duas
+def _por_unidade(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]], duas: Duas) -> list[dict[str, Any]]:
+    """As compras do item que o pedido diz ser por unidade. A da caixa que diz quantas vêm vale dividida por elas, e guarda também o preço da caixa, para a pessoa poder trocar. A compra avulsa vale como
+    está, menos a que tem o preço da caixa sem dizer quantas vêm:
+    1- quando alguém pagou por uma só, ela fica fora, porque o programa não sabe quantas vêm nela;
+    2- quando todas as avulsas têm o preço da caixa, todos compraram a caixa (a luva), e ela se divide como as outras.
+    Com os preços avulsos num grupo só, espalhado, não há caixa escondida: o pano de chão vai de R$ 2 a R$ 15."""
+    avulsas = {l["id"]: l["preco"] for l, _ in _de_uma_leitura(item, linhas) if not l.get("cabem")}
+    avulsas |= {l["id"]: l["preco"] for l in linhas if l["veredito"] == "mesmo" and not l.get("cabem") and not l.get("por") and l["preco"] > 0 and not _do_contrato(item, l)}
+    da_caixa, de_uma = ([v for v in avulsas.values() if duas.de(v) == nome] for nome in (duas.grande, POR_UNIDADE))
+    um_grupo_so = bool(da_caixa and de_uma) and statistics.median(da_caixa) < SEPARADAS * duas.cabem * statistics.median(de_uma)
+
+    def leituras(l: Mapping[str, Any]) -> dict[str, float]:
+        if tem := l.get("cabem"):
+            return {POR_UNIDADE: tem, **({duas.grande: 1.0} if tem == duas.cabem else {})}
+        if um_grupo_so or (l["preco"] < duas.preco and duas.de(l["preco"]) != duas.grande):
+            return {POR_UNIDADE: 1.0}
+        if duas.de(l["preco"]) != duas.grande:      # uma caneta não custa mais do que três caixas delas
+            return {}
+        return {duas.grande: 1.0} if de_uma else {POR_UNIDADE: duas.cabem, duas.grande: 1.0}
+
+    def lida(l: Mapping[str, Any]) -> dict[str, Any]:
+        if l["veredito"] not in ("mesmo", "outra_unidade") or l.get("por") or l["preco"] <= 0:
+            return dict(l)
+        if not (ditas := leituras(l)):
+            return {**l, "veredito": DUVIDA, "cabem": None, "porque": PRECO_DA_CAIXA}
+        return {**l, "veredito": "mesmo", "cabem": None, "leituras": ditas, "sugerida": POR_UNIDADE, "porque": "" if POR_UNIDADE in ditas else PRECO_DA_CAIXA}
+    return [lida(l) for l in linhas]
 
 
 def _do_rolo(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]]) -> Duas | None:
@@ -223,17 +241,17 @@ def _do_rolo(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]]) -> Du
 
 
 def _leituras(duas: Duas, l: Mapping[str, Any]) -> dict[str, float]:
-    """{medida: quantas dela vêm em uma da compra}. O rolo ou a caixa de outro tamanho só serve à medida pequena, com o tamanho dele. Vazio quando o preço não combina com nenhuma."""
-    unidade, por_metro, preco = trava.nome(l["unidade"]), duas.pequena == POR_METRO, l["preco"]
+    """{medida: quantas dela vêm em uma da compra}, entre o metro e o rolo. O rolo de outro tamanho só serve ao metro, com o tamanho dele. Vazio quando o preço não combina com nenhuma."""
+    unidade, preco = trava.nome(l["unidade"]), l["preco"]
 
     def inteira(tem: float) -> dict[str, float]:
         return {duas.pequena: tem, **({duas.grande: 1.0} if tem == duas.cabem else {})}
-    if por_metro and unidade == "metro":
+    if unidade == "metro":
         return {} if duas.de(preco) == duas.grande else {POR_METRO: 1.0}
     if trava.medida_de(unidade)[0]:
         return {}
-    tem, um = _metros(l) if por_metro else l.get("cabem"), duas.preco / duas.cabem
-    if tem and (unidade == "rolo" or not por_metro):
+    tem, um = _metros(l), duas.preco / duas.cabem
+    if tem and unidade == "rolo":
         return inteira(tem)
     if tem:
         do_rolo, do_metro = _perto(preco / tem, um), _perto(preco, um)
@@ -241,19 +259,19 @@ def _leituras(duas: Duas, l: Mapping[str, Any]) -> dict[str, float]:
     qual = duas.de(preco)
     if qual == duas.grande:
         return inteira(duas.cabem)
-    return {duas.pequena: 1.0} if unidade != "rolo" and (qual or not por_metro) else {}         # a compra avulsa fica com o preço dela, também quando ele é bem diferente
+    return {POR_METRO: 1.0} if unidade != "rolo" and qual else {}
 
 
 def _da_prefeitura(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]], duas: Duas, daqui: frozenset[int]) -> str | None:
-    """A medida que a prefeitura já pagou por este item, quando todas as compras dela dizem a mesma. A que comprou dos dois jeitos (a mangueira corrugada, a R$ 119,00 e a R$ 2,30) não diz qual é o de
+    """Entre o rolo e o metro, a medida que a prefeitura já pagou por este item, quando todas as compras dela dizem a mesma. A que comprou dos dois jeitos (a mangueira corrugada, a R$ 119,00 e a R$ 2,30) não diz qual é o de
     agora, e quem responde é a pessoa."""
-    dela = {duas.de(l["preco"]) for l in _compras_dela(item, linhas, daqui, duas.pequena == POR_METRO) if not l.get("cabem")}
+    dela = {duas.de(l["preco"]) for l in _compras_dela(item, linhas, daqui) if not l.get("cabem")}
     return dela.pop() if len(dela) == 1 else None
 
 
 def _na_medida(l: Mapping[str, Any], duas: Duas, qual: str | None) -> dict[str, Any]:
     """A compra lida pela medida que a prefeitura já pagou (`qual`) ou, sem ela, com as duas leituras, para a pessoa escolher."""
-    if l["veredito"] not in ("mesmo", "outra_unidade") or l.get("por") not in (None, "", "metro" if duas.pequena == POR_METRO else None):
+    if l["veredito"] not in ("mesmo", "outra_unidade") or l.get("por") not in (None, "", "metro"):
         return dict(l)
     leituras = _leituras(duas, l)
     if not leituras or (qual and qual not in leituras):
@@ -271,18 +289,16 @@ def como_se_le(cabem: float, medida: str) -> dict[str, Any]:
 
 
 def reler(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]], ref: Mapping[str, Mapping[str, float]], daqui: frozenset[int] = frozenset()) -> list[dict[str, Any]]:
-    """As compras com a leitura certa do preço. A que não tem leitura segura sai da conta, com o motivo. A que tem duas, e só a pessoa sabe qual é, sai com as duas em `leituras`."""
+    """As compras com a leitura certa do preço. A que não tem leitura segura sai da conta, com o motivo. A que tem duas sai com as duas em `leituras`, e a mais
+    provável em `sugerida`."""
     if rolo := _do_rolo(item, linhas):
         qual = _da_prefeitura(item, linhas, rolo, daqui)
         return [_na_medida(l, rolo, qual) for l in linhas]
-    do_item, saida, caixa = _base(ref), [], _caixa(item, linhas)
-    qual = _da_prefeitura(item, linhas, caixa, daqui) if caixa else None
-    if caixa and not qual and (duas := _servem_as_duas(item, linhas, caixa)):
-        return [_na_medida(l, duas, None) for l in linhas]
-    da_caixa = do_item if not (caixa and qual) else caixa.preco if qual == caixa.grande else caixa.preco / caixa.cabem         # entre a caixa e a unidade, a compra da prefeitura decide antes das dos outros
+    if caixa := _caixa(item, linhas):
+        return _por_unidade(item, linhas, caixa)
+    base, saida = _base(ref), []
     for l in linhas:
         contrato, outras = _do_contrato(item, l), _outras_leituras(item, l)
-        base = da_caixa if outras == [1.0] else do_item
         if l["veredito"] not in ("mesmo", "outra_unidade") or l.get("por") or (contrato is None and not outras):
             saida.append(dict(l))
             continue
@@ -307,24 +323,37 @@ def pelo_tamanho(item: Mapping[str, Any], linhas: Sequence[Mapping[str, Any]]) -
     return {n: f"{'saco' if embala == 'saco' else 'pacote'} de {trava.da_medida(t, g)}" for n, (g, t) in ditos.items()} if len(set(ditos.values())) > 1 else {}
 
 
-def longe(valor: float | None, ref: Mapping[str, Mapping[str, float]]) -> str:
-    """Por que o valor não vira preço, em uma frase, ou ""."""
+def longe(valor: float | None, ref: Mapping[str, Mapping[str, float]], e_por_isso: str = ", e por isso não vira preço") -> str:
+    """Por que o valor não vira preço, em uma frase, ou "". Com `e_por_isso` vazio a frase é só o aviso da distância."""
     for quem, limite, nome in (("daqui", LONGE_DAQUI, "o que a prefeitura já pagou"), ("outros", LONGE_DOS_OUTROS, "o que outros órgãos pagaram")):
         if valor and (dela := ref.get(quem)) and _perto(valor, dela["valor"]) > math.log(limite):
             vezes = max(valor / dela["valor"], dela["valor"] / valor)
             conta = f"é {vezes:.0f} vezes {nome}" if valor > dela["valor"] else f"é {vezes:.0f} vezes menor que {nome}"
-            return f"O valor achado, {busca.reais(valor)}, {conta} ({busca.reais(dela['valor'])}), e por isso não vira preço."
+            return f"O valor achado, {busca.reais(valor)}, {conta} ({busca.reais(dela['valor'])}){e_por_isso}."
     return ""
 
 
-def a_cotar(precos: Sequence[Mapping[str, Any]], da_pessoa: bool = False) -> str:
+def discordam(valem: Sequence[float]) -> bool:
+    """A metade das compras, ou mais, fica longe do valor do meio delas."""
+    valor = busca.meio(valem) or 0.0
+    return len(valem) > 1 and 2 * sum(_perto(v, valor) <= math.log(CONCORDA) for v in valem) <= len(valem)
+
+
+def da_maioria(valor: float, lidas: Sequence[float]) -> float | None:
+    """O preço do meio das compras lidas, quando o valor está LONGE_DA_MAIORIA vezes ou mais acima ou abaixo da maioria delas. None quando não está."""
+    distantes = sum(_perto(valor, v) >= math.log(LONGE_DA_MAIORIA) - 1e-9 for v in lidas if v > 0)
+    return busca.meio(lidas) if valor > 0 and 2 * distantes > len(lidas) else None
+
+
+def a_cotar(precos: Sequence[Mapping[str, Any]], da_pessoa: bool = False, com_medida: bool = False) -> str:
     """Por que o item fica a cotar com as empresas, em uma frase, ou "". `precos` são as compras do item como ficam guardadas, com a referência em cada uma. `da_pessoa` é quando ela disse qual é o tipo
-    ou a medida: a referência mistura todos (a cadeira de rodas simples e a motorizada), e não serve para barrar a escolha dela."""
+    ou a medida: a referência mistura todos (a cadeira de rodas simples e a motorizada), e não serve para barrar a escolha dela. `com_medida` é quando o valor já é o da medida mais provável: as compras dela que não concordam dão um valor
+    incerto, com o menor e o maior, e ele não some."""
     valem = sorted(p["vale"] for p in precos if p["usa"])
     if not valem:
         return SO_CONTRATOS if any(DO_CONTRATO in (p.get("motivo") or "") for p in precos) else ""
     valor = busca.meio(valem) or 0.0
-    if len(valem) > 1 and 2 * sum(_perto(v, valor) <= math.log(CONCORDA) for v in valem) <= len(valem):
+    if discordam(valem) and not com_medida:
         return f"As compras achadas vão de {busca.reais(valem[0])} a {busca.reais(valem[-1])}, longe demais uma da outra, e por isso o valor do meio delas não vira preço."
     return "" if da_pessoa else longe(valor, next((p["referencia"] for p in precos if p.get("referencia")), {}))
 

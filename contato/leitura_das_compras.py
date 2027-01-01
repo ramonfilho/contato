@@ -81,6 +81,8 @@ _DIAMETRO = re.compile(r"\bdiametro\W{1,3}(?:(?:aproximad\w+|aprox|minimo|intern
 _DN = re.compile(r"\bdn\W{0,3}(\d{2,3})\b(?:\s*(mm)\b)?")      # o diâmetro nominal do cano e do registro: "DN 25 MM"
 _PH = re.compile(r"\bph\W{0,3}(?:entre |de )?(\d{1,2}(?:[.,]\d+)?)(?:\s*(?:a|e|ate|-)\s*(\d{1,2}(?:[.,]\d+)?))?")
 PH_NEUTRO = (5.5, 8.5)
+# do que a coisa é feita, no rótulo do catálogo ("MATERIAL: PLÁSTICO TRANSPARENTE"). O "material ponta" é de uma parte dela, e não conta
+_MATERIAL = re.compile(r"\bmaterial(?: corpo)?\W{1,3}(?:(plastic\w*|acrilic\w*|pvc|polipropileno|poliestireno|polietileno)|(metal\w*|aluminio|aco|latao|ferro)|(madeira|bambu)|(vidro))\b")
 # daqui em diante o pedido fala da marca, que a compra não precisa ter, ou do detalhe
 _MARCA = re.compile(r"\b(?:marcas?|referencia|fazer|possuir|possui|constituid[oa]|confeccionad[oa]|fabricad[oa]|compost[oa]|acondicionad[oa]|contendo|obtid[oa]|produto|caracteristicas?|especificac\w+|descricao|que|dever\w+|deve|"
                     r"aplicacao|equivalencia)\b")
@@ -261,6 +263,12 @@ def _outro_ph(pedido: str, descricao: str) -> str:
     return f'a compra diz "{_trecho(descricao, dela.start(), dela.end())}", e o pedido diz "neutro"' if menor > PH_NEUTRO[1] or maior < PH_NEUTRO[0] else ""
 
 
+def _outro_material(pedido: str, descricao: str) -> str:
+    """A caneta de metal, num pedido da de plástico: os dois textos trazem o rótulo do material, e ele é outro."""
+    meu, dela = (_MATERIAL.search(busca.sem_acento(t)) for t in (busca.direito(pedido), descricao))
+    return f'a compra diz "{_trecho(descricao, dela.start(), dela.end())}", e o pedido diz "{meu[meu.lastindex]}"' if meu and dela and meu.lastindex != dela.lastindex else ""
+
+
 def contradiz(item: Mapping[str, Any], compra: Mapping[str, Any], outro_tamanho: bool) -> str:
     """A medida que os dois textos dizem e não combina, o aluguel no lugar da compra e a compra no lugar do aluguel. Com `outro_tamanho`, o peso e o volume são da embalagem, e quem faz a conta é a trava."""
     minhas, dela = busca.faixas(item["texto"]), busca.faixas(compra["descricao"])
@@ -418,7 +426,7 @@ def _outra_coisa(item: Mapping[str, Any], compra: Mapping[str, Any], nomes: Sequ
     for n, (p, comeco, fim) in enumerate(uteis):
         if ((n < NO_COMECO and _OUTRA_CLASSE.match(p)) or (p == "multifuncional" and nome[0].startswith("impressora"))) and p[:6] not in busca.sem_acento(item["texto"]):
             return f'a compra diz "{_trecho(descricao, comeco, fim)}", e o pedido não'
-    if porque := _outro_lado(item["texto"], descricao) or _outro_diametro(item["texto"], descricao) or _outro_ph(" ".join(nome), descricao) or _do_rotulo(item, limpo, descricao):
+    if porque := _outro_lado(item["texto"], descricao) or _outro_diametro(item["texto"], descricao) or _outro_ph(" ".join(nome), descricao) or _outro_material(item["texto"], descricao) or _do_rotulo(item, limpo, descricao):
         return porque
     if achada and uteis and uteis[0][1] < achada and re.search(r"\b(?:para|p/)\s*(?:o |a |os |as |uso em )?$", limpo[:achada]):
         return f'a compra é da peça ou do acessório: "{comeco_da_compra(compra)}"'

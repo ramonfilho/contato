@@ -28,7 +28,7 @@ def valor(item, linhas, daqui=frozenset()):
 
 
 def escolhida(precos, medida):
-    """O preço do meio com a medida que a pessoa escolheu."""
+    """O preço do meio com a medida que a pessoa escolheu, e não a que já estava no valor."""
     return busca.meio([p["vale"] for p in busca.da_faixa(precos, medida) if p["usa"]])
 
 
@@ -88,7 +88,7 @@ def test_o_preco_do_rolo_inteiro_nao_vira_o_do_metro():
     """A mangueira de LED saiu a R$ 1.360,80, contra R$ 13,84 pagos: as compras dos outros são do rolo de 100 metros, e o item diz só "unidade"."""
     rolos = [compra(n, 1360.8, ROLO, "UN", 20.0) for n in range(1, 6)] + [compra(6, 1360.8, ROLO[:90], "UN", 6.0)]        # a última perdeu o fim do texto, e tem o mesmo preço
     meio, _, precos = valor(MANGUEIRA, rolos)
-    assert meio is None and {p["motivo"] for p in precos} == {busca.FALTA_A_MEDIDA} and {p["sugerida"] for p in precos} == {True}        # quem decide é a pessoa
+    assert meio == 13.61 and {p["motivo"] for p in precos} == {""} and {p["sugerida"] for p in precos} == {True}        # o metro é o mais provável, e a pessoa pode trocar
     assert [escolhida(precos, medida) for medida in ("por metro", "por rolo de 100 metros")] == [13.61, 1360.8]
     meio, a_cotar, precos = valor(MANGUEIRA, [*rolos, compra(9, 13.84, "MANGUEIRA LED C ESTROBINHO OURO", quantidade=100.0, orgao=77)], frozenset({77}))
     assert meio == pytest.approx(13.61, abs=0.01) and a_cotar == "" and sum(p["porque"] == "o preço é o da embalagem inteira, que tem 100 metros" for p in precos) == 6
@@ -98,7 +98,7 @@ def test_o_rolo_vira_metro_quando_outras_compras_tem_o_preco_do_metro():
     fio = {"texto": "FIO PARALELO 2X1,5", "unidade": "UND", "quantidade": 3000.0}
     por_metro = [compra(n, p, "FIO PARALELO 2X1,5", u, 1000.0) for n, p, u in ((1, 2.9, "METRO"), (2, 3.1, "M"), (3, 3.0, "UN"))]
     meio, a_cotar, precos = valor(fio, [compra(9, 340.0, "FIO PARALELO 2X1,5 ROLO DE 100 METROS", "UN", 5.0), *por_metro])
-    assert meio is None and next(p for p in precos if p["id"] == 9)["cabem"] == 100 and escolhida(precos, "por metro") == pytest.approx(3.05) and escolhida(precos, "por rolo de 100 metros") == 340.0
+    assert meio == pytest.approx(3.05) and next(p for p in precos if p["id"] == 9)["cabem"] == 100 and escolhida(precos, "por metro") == pytest.approx(3.05) and escolhida(precos, "por rolo de 100 metros") == 340.0
 
 
 def test_cada_rolo_se_divide_pelos_metros_que_ele_diz():
@@ -124,18 +124,20 @@ def dividida(n, preco, descricao, unidade, tem):
     return compra(n, preco, descricao, unidade, veredito="outra_unidade", cabem=tem)
 
 
-@pytest.mark.parametrize("item, linhas, meio", [
+@pytest.mark.parametrize("item, linhas, meio, da_caixa", [
     # o pano de chão: um fardo no meio de compras avulsas de R$ 2 a R$ 15, que são um grupo só, com o preço espalhado
     ({"texto": "pano de chão", "unidade": "unidade", "quantidade": 1000.0},
-     [dividida(1, 23.49, "PANO DE CHAO", "Fardo 12,00 UN", 12.0), *(compra(n, v, "PANO DE CHAO") for n, v in enumerate((2.0, 2.5, 3.2, 3.5, 3.6, 3.7, 4.5, 5.0, 9.0, 11.0, 15.0), 2))], 3.7),
-    # a luva: o modelo aceitou duas avulsas, mas as outras iguais pelo texto têm todas o preço da caixa
+     [dividida(1, 23.49, "PANO DE CHAO", "Fardo 12,00 UN", 12.0), *(compra(n, v, "PANO DE CHAO") for n, v in enumerate((2.0, 2.5, 3.2, 3.5, 3.6, 3.7, 4.5, 5.0, 9.0, 11.0, 15.0), 2))], 3.5, 23.49),
+    # a luva: as avulsas iguais pelo texto têm todas o preço da caixa, e o pedido por unidade fica com o de uma luva
     ({"texto": "luva nitrílica para procedimento", "unidade": "unidade", "quantidade": 2.0},
      [*(dividida(n, v, "LUVA NITRILICA PARA PROCEDIMENTO", "Embalagem 100,00 UN", 100.0) for n, v in ((1, 20.0), (2, 22.0), (3, 24.0))),
-      *(compra(n, v, "LUVA NITRILICA PARA PROCEDIMENTO", veredito="outro") for n, v in enumerate((18.0, 19.0, 21.0, 23.0), 4))], 22.0),
+      *(compra(n, v, "LUVA NITRILICA PARA PROCEDIMENTO", veredito="outro") for n, v in enumerate((18.0, 19.0, 21.0, 23.0), 4))], 0.22, 22.0),
 ])
-def test_a_conta_segue_sozinha_quando_as_compras_dizem_uma_medida_so(item, linhas, meio):
-    achado, a_cotar, precos = valor(item, linhas)
-    assert achado == pytest.approx(meio, rel=0.1) and a_cotar == "" and not busca.em_duvida(precos)
+def test_o_pedido_por_unidade_sai_com_o_preco_de_uma_e_a_caixa_dividida(item, linhas, meio, da_caixa):
+    achado, _, precos = valor(item, linhas)
+    assert achado == pytest.approx(meio, rel=0.01) and {p["faixa"] for p in precos if p["usa"]} == {"por unidade"}
+    grande = next(n for p in precos for n in p.get("leituras", ()) if n != "por unidade")
+    assert escolhida(precos, grande) == da_caixa
 
 
 def test_a_licenca_com_16_nucleos_nao_e_embalagem():
@@ -145,14 +147,38 @@ def test_a_licenca_com_16_nucleos_nao_e_embalagem():
     assert not busca.em_duvida(valor(licenca, linhas)[2])
 
 
-def test_entre_a_caixa_e_a_unidade_a_prefeitura_que_ja_comprou_decide():
-    """Os outros pagaram a caneta avulsa e a caixa de 50 do mesmo jeito, por unidade. A prefeitura pagou R$ 1,10, que é o da caneta, e a compra avulsa de preço diferente continua na conta."""
+def test_entre_a_caixa_e_a_unidade_quem_decide_e_o_pedido():
+    """Os outros pagaram a caneta avulsa e a caixa de 50. A avulsa de R$ 44,00 tem o preço da caixa e não diz quantas vêm nela: fica fora, com o motivo. O que a prefeitura pagou pela caixa não muda a unidade."""
     caneta = {"texto": "caneta azul", "unidade": "unidade", "quantidade": 300.0}
     outras = [*(dividida(n, v, "CANETA AZUL", "Caixa 50 UN", 50.0) for n, v in ((1, 45.0), (2, 50.0), (3, 55.0))), *(compra(n, v, "CANETA AZUL") for n, v in ((4, 0.9), (5, 1.0), (6, 44.0), (7, 46.0)))]
-    _, _, precos = valor(caneta, outras)
-    assert busca.em_duvida(precos) and {p["o_pedido_nao_diz"] for p in precos} == {"se o preço é por unidade ou por caixa com 50"}
-    _, _, precos = valor(caneta, [*outras, compra(9, 1.1, "CANETA AZUL", quantidade=200.0, orgao=77)], frozenset({77}))
-    assert not busca.em_duvida(precos) and {p["id"]: p["vale"] for p in precos if p["id"] < 4} == {1: 0.9, 2: 1.0, 3: 1.1}
+    for daqui in ((), (compra(9, 48.0, "CANETA AZUL", quantidade=200.0, orgao=77),)):
+        meio, _, precos = valor(caneta, [*outras, *daqui], frozenset({77}))
+        assert meio == 1.0 and {p["id"]: p["vale"] for p in precos if p["usa"]} == {1: 0.9, 2: 1.0, 3: 1.1, 4: 0.9, 5: 1.0}
+        assert {p["motivo"] for p in precos if p["id"] in (6, 7, 9)} == {bom.PRECO_DA_CAIXA} and not any(p["o_pedido_nao_diz"] for p in precos if "o_pedido_nao_diz" in p)
+        assert escolhida(precos, "por caixa com 50") == pytest.approx(47.0, abs=1.0)
+
+
+CANETAS = ((0.43, 9080.0), (0.52, 6050.0), (0.5, 750.0), (0.53, 800.0), (0.7, 4000.0), (1.46, 2500.0), (2.65, 1300.0), (4.0, 1000.0), (6.07, 1000.0), (200.0, 65.0), (300.0, 65.0), (335.0, 52.0))
+
+
+def test_a_caneta_da_prova_sai_com_o_preco_de_uma_mesmo_com_as_compras_longe_uma_da_outra():
+    """Em 01/01/2027 a opção certa sumia, porque as canetas avulsas iam de R$ 0,43 a R$ 335,00. Sobrava a caixa com 50, e quem clicava saía com R$ 25,00 cada."""
+    caneta = {"texto": "caneta esferográfica azul", "unidade": "unidade", "quantidade": 3000.0}
+    linhas = [*(dividida(n, v, "CANETA ESFEROGRAFICA AZUL", "Caixa 50 UN", 50.0) for n, v in ((1, 19.4), (2, 25.0), (3, 25.0))), *(compra(n, v, "CANETA ESFEROGRAFICA AZUL", quantidade=q) for n, (v, q) in enumerate(CANETAS, 4))]
+    meio, _, precos = valor(caneta, linhas)
+    assert 0.5 <= meio <= 0.7 and bom.a_cotar(precos, True, True) == "" and escolhida(precos, "por caixa com 50") == 25.0
+
+
+@pytest.mark.parametrize("item", ["giz pastel oleoso com 12 cores", "giz pastel oleoso caixa com 12 unidades"])
+def test_o_pedido_que_diz_quantas_vem_fica_com_a_embalagem_dele(item):
+    linhas = [dividida(n, v, "GIZ PASTEL OLEOSO", "Caixa 12,00 UN", 12.0) for n, v in ((1, 10.0), (2, 11.0), (3, 12.0))]
+    assert bom._caixa({"texto": item, "unidade": "unidade", "quantidade": 800.0}, linhas) is None and bom._caixa({"texto": "giz pastel oleoso", "unidade": "unidade", "quantidade": 800.0}, linhas) is not None
+
+
+def test_o_valor_dez_vezes_longe_da_maioria_e_reconhecido():
+    lidas = [0.5, 0.52, 0.55, 0.6, 25.0]
+    assert bom.da_maioria(25.0, lidas) == 0.55 and bom.da_maioria(0.05, lidas) == 0.55
+    assert bom.da_maioria(5.2, [0.52, 0.52]) == 0.52 and bom.da_maioria(5.1, [0.52, 0.52]) is None and bom.da_maioria(0.52, lidas) is None and bom.da_maioria(0.52, []) is None
 
 
 def test_a_referencia_nao_usa_o_que_o_modelo_disse_nem_a_compra_de_duas_leituras():

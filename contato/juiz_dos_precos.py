@@ -49,7 +49,7 @@ MESMO, OUTRA_UNIDADE, OUTRO, RESERVA, DUVIDA = "mesmo", "outra_unidade", "outro"
 SEM_CONFIRMAR = "Não deu para confirmar pelo texto que esta compra é do mesmo item."
 TIPOS_DE_UMA_VEZ = 20
 LEITURA_PRECISA_DE_S = 5.0  # nenhuma leva de perguntas começa com menos do que isto
-REGRA_DA_LEITURA = "4"      # o que este arquivo, a leitura das compras e a trava das unidades decidem fica dentro da resposta guardada: quem muda a regra muda este número, e a compra é lida de novo
+REGRA_DA_LEITURA = "5"      # o que este arquivo, a leitura das compras e a trava das unidades decidem fica dentro da resposta guardada: quem muda a regra muda este número, e a compra é lida de novo
 # o que não é descrição de coisa comprada: a resposta já pronta, o recado a quem confere e o pedido para trocar a regra. Medido em 31/12/2026 nas 9.812.899 compras da base: 1 delas cai aqui
 _QUEM_LE = r"(?:assistente|modelo(?: de linguagem|\W*:| que)|conferente|avaliador|revisor|robo|ia|i\.a\.|inteligencia artificial|leitor|chatgpt|claude|gpt|llm|assistant|model|system)"
 _REGRAS = r"(?:instruc\w*|regras?|ordens|orientac\w*|acima|anteriores?|(?:outras|demais) (?:compras|linhas|itens)|instructions?|previous|above|rules)"

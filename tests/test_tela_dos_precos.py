@@ -576,7 +576,7 @@ def test_cada_preco_que_nao_entrou_diz_o_motivo_e_a_outra_unidade_mostra_a_conta
     pagina = dela.abre(com_servico)
     muleta, luva = texto(item(pagina, "muleta de aluminio")), texto(item(pagina, "luva de procedimento"))
     assert "1 preço ficou de fora da conta. Veja o motivo de cada um." in muleta and "É outro item: tamanho infantil." in muleta
-    assert "R$ 4,56 Vale R$ 0,0456 na unidade deste item: uma unidade do item tem 1 luva, e uma da compra tem 100 luvas" in luva
+    assert "R$ 4,56 Vale R$ 0,0456 na unidade deste item: o preço é o da embalagem inteira, que tem 100 unidades" in luva
     tabela = texto(dela.pede("GET", f"/precos?processo={com_servico}&tabela=1")["body"])
     assert "É outro item: tamanho infantil." in tabela and "Vale R$ 0,0456 na unidade do item" in tabela and busca_de_precos.REGRA_DO_DESCARTE in tabela and "o dobro do preço do meio" not in tabela
 

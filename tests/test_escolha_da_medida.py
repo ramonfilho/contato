@@ -101,8 +101,8 @@ def test_a_tela_tem_um_botao_por_medida_que_nao_esta_no_valor(monkeypatch):
     faixas = [{"nome": n, "quantos": q, "menor": v, "maior": v, "meio": v} for n, q, v in ((SIMPLES, 4, 515.0), (MOTORIZADA, 3, 7200.0))]
     item = {"falta": None, "valem": 4, "incerto": None, "provisorio": False, "espera": False, "escolha": {"frase": "O pedido não diz o tipo.", "faixas": faixas, "escolhida": SIMPLES, "da_pessoa": False}}
     pagina = tela_dos_precos.escolha_da_medida(pg, item)
-    assert pagina.count("<button") == 1 and f"escolheu {MOTORIZADA}" in pagina and pagina.count('aria-current="true"') == 1 and "<h3>Escolha a medida</h3>" in pagina
-    assert "Escolha a medida" in tela_dos_precos.etiqueta_do_item(item) and tela_dos_precos.pede_atencao(item)
+    assert pagina.count("<button") == 1 and f"escolheu {MOTORIZADA}" in pagina and pagina.count('aria-current="true"') == 1 and "<h3>Medida usada no valor</h3>" in pagina
+    assert "Medida provável" in tela_dos_precos.etiqueta_do_item(item) and tela_dos_precos.pede_atencao(item)
     item["escolha"]["da_pessoa"] = True
     assert "Resolvido" in tela_dos_precos.etiqueta_do_item(item) and not tela_dos_precos.pede_atencao(item)
     # com uma medida só, ou para quem só acompanha, não há botão: a frase diz a que entrou

@@ -19,3 +19,10 @@
 - "Carga" e "recarga" no começo de uma compra são serviço, quando o pedido é da coisa: o extintor novo não sai mais com o preço de encher um usado.
 - O aviso "O pedido não diz quanto vem em cada pacote" lê também o que a pessoa escreveu, e não só a descrição do Catálogo Federal.
 - A resposta da IA que volta vazia conta como falta de resposta. O item fica com o preço provisório, e não fecha sem preço.
+- O pedido que diz "unidade" sai com o preço de uma unidade, sem pergunta. A compra por caixa entra dividida por quantas vêm nela, e a que tem o preço da caixa sem dizer quantas vêm fica fora, com o motivo.
+  Antes a caneta azul ficava sem preço, e a página só oferecia a caixa com 50, a R$ 25,00 cada.
+- A medida mais provável já vem no valor e não some quando as compras dela discordam: sai "Valor incerto", com o menor e o maior preço. Entre o metro e o rolo também. Nenhuma medida segura mais o envio.
+- A página só oferece outra medida quando há pelo menos duas.
+- O valor dez vezes acima ou abaixo da maioria das compras lidas nunca sai como "Resolvido". O preço por quilo num pedido por unidade também não.
+- A "Embalagem 100.0 UN" conta como 100 unidades. A caneta "material: metal" não dá mais o preço da "material: plástico".
+- A conta dos preços passa a ser a 3. A compra enviada com a conta 2 continua com o valor com que passou.

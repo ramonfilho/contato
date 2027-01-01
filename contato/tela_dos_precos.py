@@ -94,9 +94,9 @@ def pede_atencao(item: dict) -> bool:
 
 
 def medidas(item: dict) -> list[dict]:
-    """As medidas que a pessoa pode escolher, da mais barata à mais cara. Com uma só não há o que escolher, a não ser no item em que nenhuma está no valor."""
+    """As medidas que a pessoa pode escolher, da mais barata à mais cara. Com uma só não há o que escolher."""
     faixas = (item.get("escolha") or {}).get("faixas", [])
-    return faixas if len(faixas) > 1 or item.get("a_cotar") or falta_a_medida(item) else []
+    return faixas if len(faixas) > 1 else []
 
 
 def falta_a_medida(item: dict) -> bool:
@@ -105,8 +105,8 @@ def falta_a_medida(item: dict) -> bool:
 
 
 def pode_trocar_a_medida(item: dict) -> bool:
-    """O item segue com a medida sugerida, e ninguém olhou ainda."""
-    return bool(medidas(item)) and not item["escolha"]["da_pessoa"]
+    """O item segue com a medida mais provável, que o pedido não diz, e ninguém olhou ainda. Quando o pedido diz, não há o que olhar."""
+    return bool(medidas(item)) and not item["escolha"]["da_pessoa"] and not item["escolha"].get("o_pedido_diz")
 
 
 def etiqueta_do_item(item: dict) -> str:
@@ -122,10 +122,10 @@ def etiqueta_do_item(item: dict) -> str:
         return tc.etiqueta("aviso", "alert", "Falta justificar")
     if espera_completar(item):
         return tc.etiqueta("info", "clock", "Provisório")
-    if pode_trocar_a_medida(item):
-        return tc.etiqueta("info", "info", "Escolha a medida")
     if item.get("incerto"):
         return tc.etiqueta("aviso", "alert", "Valor incerto")
+    if pode_trocar_a_medida(item):
+        return tc.etiqueta("info", "info", "Medida provável")
     if item["valem"] < MINIMO:
         return tc.etiqueta("info", "info", "Com justificativa")
     return tc.etiqueta("ok", "check", "Resolvido")
@@ -350,8 +350,8 @@ def tabela_dos_precos(pg: Pagina, item: dict, precos: list[dict], nome: str) -> 
 
 
 def escolha_da_medida(pg: Pagina, item: dict) -> str:
-    """O pedido não diz a medida, e os preços achados são de medidas diferentes. O valor já sai com a da maioria das compras, e quem não mexe em nada segue com ela. Na dúvida entre o rolo e o metro, ou
-    entre a caixa e a unidade, a mais provável vem marcada, e o item só ganha valor com a resposta da pessoa."""
+    """Os preços achados são de medidas diferentes. O valor já sai com a que o pedido diz ou, quando ele não diz, com a mais provável, e quem não mexe em nada segue com ela. Só na compra enviada com a
+    conta 2 (pesquisa_de_precos.CONTA) o item podia ficar sem valor à espera da pessoa."""
     if not (escolha := item.get("escolha")):
         return ""
     escolhida, faixas, a_cotar, pendente = escolha["escolhida"], medidas(item), bool(item.get("a_cotar")), falta_a_medida(item)
@@ -370,8 +370,10 @@ def escolha_da_medida(pg: Pagina, item: dict) -> str:
         return formulario(pg, item, "escolheu", f'<button class="medida" type="submit" aria-label="Usar {_e(f["nome"])}, {dinheiro(f["meio"])}">{dentro}</button>', texto=f["nome"])
     como = (f"Qual é a deste item? {'Sem a resposta ele fica sem valor, e a etapa não segue.' if item['falta'] == 'medida' else 'Sem a resposta as compras achadas não entram no valor.'} "
             "Se não for nenhuma destas, peça o preço às empresas." if pendente else "Nenhuma está no valor. Se for uma destas, escolha." if a_cotar else "Você escolheu a marcada." if escolha["da_pessoa"]
-            else "A marcada é a mais comprada, e já está no valor. Se for ela, siga em frente.")
-    return (f'<section class="parte-do-item escolha-da-medida"><h3>Escolha a medida</h3><p>{_e(escolha["frase"])} {como}</p>'
+            else "O valor já é o de uma. Só troque se a compra for de outra forma." if escolha.get("o_pedido_diz")
+            else f"A marcada é a mais {'provável' if escolha.get('provavel') else 'comprada'}, e já está no valor. Se for ela, siga em frente.")
+    titulo = "Escolha a medida" if pendente or a_cotar else "Medida usada no valor"
+    return (f'<section class="parte-do-item escolha-da-medida"><h3>{titulo}</h3><p>{_e(escolha["frase"])} {como}</p>'
             f'<div class="medidas">{"".join(uma(f) for f in faixas)}</div></section>')
 
 
@@ -728,8 +730,7 @@ def aviso_do_alto(compra: dict, quem: dict, s: dict, minha: bool, pesquisa: dict
         return tc.recado("info", "A secretaria mandou a pesquisa de preços.", "Confira o preço de cada item. Depois feche o valor ou devolva com o motivo.")
     if faltam:
         return tc.recado("warning", f'{"Falta resolver 1 item" if faltam == 1 else f"Faltam resolver {faltam} itens"} para enviar.', "Cada item precisa de três preços ou da justificativa."
-                         + (" O serviço feito só para este contrato precisa do preço de empresas." if any(i["falta"] == "sem_preco" and i.get("sem_comparacao") for i in pesquisa["itens"]) else "")
-                         + (" O item que tem duas medidas precisa da sua escolha." if any(i["falta"] == "medida" for i in pesquisa["itens"]) else ""))
+                         + (" O serviço feito só para este contrato precisa do preço de empresas." if any(i["falta"] == "sem_preco" and i.get("sem_comparacao") for i in pesquisa["itens"]) else ""))
     return tc.recado("info", "Todos os itens têm preço.", "Confira e envie ao setor de compras.")
 
 

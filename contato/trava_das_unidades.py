@@ -44,7 +44,7 @@ _NA_EMBALAGEM = re.compile(rf"\b{_GUARDA}\b[^\d.;|]{{0,30}}(?=\d)")
 _AVULSAS = (r"(?:un|und|unid|unids|unidades?|pecas?|pcs|ro|rl|rolos?|comprimidos?|capsulas?|tiras|copos?|garrafas?|garrafinhas|frascos?|latas?|canetas?|lapis|agulhas?|seringas?|luvas?|mascaras?|envelopes|barras?|pilhas?|"
             r"lampadas?|fraldas?|sabonetes?|ampolas?|placas?|saches?|refis|bastoes|pares)")
 _QUANTOS = r"(\d{1,3}(?:\.\d{3})+|\d+)"
-_VARIAS = re.compile(rf"\b(?:pct|pcte|pacotes?|embalage(?:m|ns)|emb|fardos?|fd|caixas?|cx|cartelas?|blocos?|kits?|sacos?(?=\W{{0,3}}(?:com |contendo |de )?[\d.]+(?:,0+)?\s*un))\b\W{{0,3}}(?:(?:com|contendo|de|c)\b\W{{0,3}})?{_QUANTOS}(?:,0+)?\s*(?:{_AVULSAS}\b|unidades|(?=\W*$|\s*[|)]|[.;-]\s))"
+_VARIAS = re.compile(rf"\b(?:pct|pcte|pacotes?|embalage(?:m|ns)|emb|fardos?|fd|caixas?|cx|cartelas?|blocos?|kits?|sacos?(?=\W{{0,3}}(?:com |contendo |de )?[\d.]+(?:,0+)?\s*un))\b\W{{0,3}}(?:(?:com|contendo|de|c)\b\W{{0,3}})?{_QUANTOS}(?:[.,]0+)?\s*(?:{_AVULSAS}\b|unidades|(?=\W*$|\s*[|)]|[.;-]\s))"
                      rf"|\b(?:com|contendo|c/?)\s*{_QUANTOS}\s*(?:{_AVULSAS}\b|unidades)")
 _DENTRO_DE_OUTRA = re.compile(rf"\b0*(\d{{1,3}})\s*(?:pacotes|pcts?|embalagens|caixas|cartelas|sacos|mangas|tubos|unidades)\s*(?:com|de|c/?|contendo)\s*0*(\d{{1,3}})\s*{_AVULSAS}\b")
 _NO_TOTAL = re.compile(rf"\btotalizando\W{{1,3}}{_QUANTOS}\s*{_AVULSAS}\b")
@@ -244,9 +244,9 @@ def encaixar(item: Mapping[str, Any], compra: Mapping[str, Any], ditos: tuple[fl
         return sem_conta(f"a compra vem com {' ou com '.join(numero(n) for n in sorted(dela)[:3])}, e o pedido é com {' ou com '.join(numero(n) for n in sorted(minhas)[:3])}")
     if _uma_coisa_so(item, compra):
         return _conta(1, "")
-    if dela - {1} and not minhas and do_item in SEM_MEDIDA and da_compra not in JUNTA_VARIAS | DE_UMA_COISA_SO:
+    if dela - {1} and not minhas and do_item in SEM_MEDIDA and embalagem(compra["unidade"]) not in JUNTA_VARIAS | DE_UMA_COISA_SO:
         return sem_conta(f"o texto diz que vêm {numero(max(dela))}, e não diz se o preço é o de uma unidade ou o de todas")
-    if pelos_textos and not minhas and len(dela) == 1 and do_item in SEM_MEDIDA and da_compra in JUNTA_VARIAS:
+    if pelos_textos and not minhas and len(dela) == 1 and do_item in SEM_MEDIDA and embalagem(compra["unidade"]) in JUNTA_VARIAS | DE_UMA_COISA_SO:       # a "Embalagem 100 UN" de luvas também
         return _conta(float(next(iter(dela))), f"uma unidade da compra tem {_por_extenso(next(iter(dela)), None)}")
     varias = [u for u in (do_item, da_compra) if u in JUNTA_VARIAS]
     if varias and do_item != da_compra:

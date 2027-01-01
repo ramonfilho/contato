@@ -54,6 +54,7 @@ FOLGAS = (0.05, 0.1, 0.2, 0.3)   # quanto abaixo do mais parecido um preço aind
 SEMELHANCA_MINIMA = 0.4
 ESPALHADO_SEM_DETALHE = 2.0   # o mesmo, para o pedido que só diz o nome da coisa ("tablet"): a memória e a tela mudam o preço, e o pedido não diz nenhuma
 ESPALHADO = 3.0           # o maior preço que vale, dividido pelo menor: daqui para cima o valor do meio é incerto
+# a frase das compras em dúvida até a conta 2 (pesquisa_de_precos.CONTA), quando o item esperava a pessoa
 FALTA_A_MEDIDA = "Falta escolher a medida deste item. O preço entra na conta com a sua resposta."
 MIL = 1000                # um serviço contado aos milhares é pago por uma medida, e não pelo contrato inteiro
 COMPRA_CONTADA = 100      # daqui para cima a compra foi paga por unidade mesmo, e não pelo contrato inteiro
@@ -533,16 +534,16 @@ def escolher_conferidos(linhas: Sequence[dict], hoje: dt.date, quantidade: float
         longe = (abs(math.log10(quantas / quantidade)) if quantas else 1) if quantidade else 0
         mesmas.append(_com_a_conta({**l, "ordem": l["nota"] - PESO_DA_QUANTIDADE * longe}, hoje, um_ano))
     mesmas = _sem_repetir(sorted(mesmas, key=lambda l: (-round(l["ordem"], 2), -l["dia"].toordinal(), -l["id"])))
-    if em_duvida(mesmas):       # só a pessoa sabe a medida: nenhum preço entra na conta, e cada um sai com a leitura sugerida
-        sugerida = next(l["sugerida"] for l in mesmas if l.get("leituras"))
-        lidas = [_na_leitura(l, sugerida if sugerida in l["leituras"] else next(iter(l["leituras"]))) if l.get("leituras") else l for l in mesmas]
-        lidas = [{**l, "usa": False, "sugerida": l.get("faixa") == sugerida, "motivo": FALTA_A_MEDIDA if l.get("leituras") else "A compra não diz a medida que o pedido precisa."} for l in lidas]
-        return [*lidas, *sorted(fora, key=lambda l: (-l["nota"], -l["id"]))[:MOSTRA_OUTROS]]
-    podem = [l for l in mesmas if l["veredito"] != "reserva" and not l.get("por")]
+    sugerida = next((l["sugerida"] for l in mesmas if l.get("leituras")), None)
+    if sugerida:       # as compras têm duas leituras do preço, e o valor já sai com a mais provável. A pessoa troca se quiser (da_faixa)
+        mesmas = [{**_na_leitura(l, sugerida), "sugerida": sugerida in (l.get("leituras") or {})} for l in mesmas]
+    podem = [l for l in mesmas if l["veredito"] != "reserva" and not l.get("por") and not (sugerida and l.get("faixa") != sugerida)]
     valem = _que_entram(podem)
     dentro, ha_tres_novos = {l["id"] for l in valem}, sum(l["usa"] and not l["antigo"] for l in valem) >= MINIMO      # é o que a frase do motivo diz
 
     def motivo(l: dict) -> str:
+        if l.get("leituras") and sugerida not in l["leituras"]:
+            return l["porque"]
         if l.get("por"):
             return f"A compra é por {l['por']}, e o pedido não diz a medida."
         return "A compra tem mais de um ano, e já há três preços do último ano." if l["antigo"] and ha_tres_novos else "Já há preços bastantes do mesmo produto."
@@ -551,7 +552,7 @@ def escolher_conferidos(linhas: Sequence[dict], hoje: dt.date, quantidade: float
 
 
 def em_duvida(precos: Sequence[Mapping[str, Any]]) -> bool:
-    """As compras têm duas leituras do preço, e quem sabe qual vale é a pessoa (bom_senso_dos_precos.reler)."""
+    """As compras têm duas leituras do preço, e o valor sai com a sugerida (bom_senso_dos_precos.reler)."""
     return any(p.get("leituras") for p in precos)
 
 
@@ -565,7 +566,7 @@ def _na_leitura(p: Mapping[str, Any], medida: str) -> dict:
     if medida not in (p.get("leituras") or {}):
         return {**p, "faixa": None} if p.get("leituras") else dict(p)
     cabem = p["leituras"][medida]["cabem"]
-    conta = f"uma compra tem {cabem:g} vezes esta medida" if cabem != 1 else ""
+    conta = f"o preço é o da embalagem inteira, que tem {f'{cabem:,g}'.translate(str.maketrans(',.', '.,'))} {medida.removeprefix('por ')}s" if cabem != 1 else ""
     return {**p, "faixa": medida, "vale": p["leituras"][medida]["vale"], "cabem": None if cabem == 1 else cabem, "conversao": {"cabem": cabem, "conta": conta} if conta else None}
 
 

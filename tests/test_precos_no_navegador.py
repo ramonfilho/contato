@@ -646,8 +646,8 @@ def test_o_valor_absurdo_nao_aparece_e_a_medida_sugerida_segue_sem_clique(navega
 
 
 @pytest.mark.parametrize("largura", [390, 1280])
-def test_a_duvida_entre_o_rolo_e_o_metro_se_resolve_com_um_clique(navegador, site, largura, monkeypatch):  # noqa: F811
-    """A mangueira de LED de R$ 13 o metro, que saía pelo preço do rolo de 100 metros. O item espera a resposta, sem mandar pedir preço a empresa nenhuma, e o clique dá o valor."""
+def test_entre_o_rolo_e_o_metro_o_valor_ja_vem_e_um_clique_troca(navegador, site, largura, monkeypatch):  # noqa: F811
+    """A mangueira de LED de R$ 13 o metro, que saía pelo preço do rolo de 100 metros. O item já sai com o metro, sem segurar o envio, e o clique troca pelo rolo."""
     con = db.conectar("compras", site.url, pasta_migracoes=compras_banco.PASTA)
     carregar(con, *(preco(n, 1360.0 + n, descricao="MANGUEIRA DE LED ROLO 100M") for n in range(931, 937)), *(preco(n, 13.0 + (n - 940) / 100, descricao="MANGUEIRA DE LED", unidade="METRO") for n in range(941, 947)))
     con.close()
@@ -658,18 +658,18 @@ def test_a_duvida_entre_o_rolo_e_o_metro_se_resolve_com_um_clique(navegador, sit
     pg, expect = p.pg, playwright.expect
     pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras")
     item = _dentro(p, "Mangueira de LED")
-    expect(item.locator("summary").first).to_contain_text("Escolha a medida", timeout=20000)
+    expect(item.locator("summary").first).to_contain_text("Medida provável", timeout=20000)
+    expect(item.locator("summary").first).to_contain_text("R$ 13,")
     if not _aberto(item):
         item.locator("summary").first.click()
-    expect(item.locator("button.medida")).to_have_count(2)
-    expect(item.locator("button.medida", has_text="Mais provável")).to_contain_text("por metro")
+    expect(item.locator("button.medida")).to_have_count(1)
+    expect(item.locator(".medida.escolhida")).to_contain_text("por metro")
     expect(item).not_to_contain_text("Peça o preço a pelo menos três empresas.")
-    expect(pg.locator("main")).to_contain_text("O item que tem duas medidas precisa da sua escolha.")
-    expect(pg.locator("main")).to_contain_text("O item ainda não tem preço.")
+    expect(pg.locator("main")).to_contain_text("Todos os itens têm preço.")
+    expect(pg.get_by_role("button", name="Enviar ao setor de compras")).to_be_enabled()
     assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    item.locator("button.medida", has_text="por metro").click()
-    expect(_dentro(p, "Mangueira de LED").locator("summary").first).to_contain_text("R$ 13,", timeout=20000)
-    expect(pg.locator("main")).not_to_contain_text("O item ainda não tem preço.")
+    item.locator("button.medida", has_text="por rolo de 100 metros").click()
+    expect(_dentro(p, "Mangueira de LED").locator("summary").first).to_contain_text("R$ 1.36", timeout=20000)
     assert defeitos == []
 
 

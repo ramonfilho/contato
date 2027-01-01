@@ -250,3 +250,12 @@ def test_o_tamanho_que_a_pessoa_escreveu_vale_mesmo_com_a_descricao_do_catalogo(
     item = {"texto": escrito, "descricao": catalogo, "unidade": "saco" if "saco" in escrito else "pacote", "quantidade": 350}
     assert pesquisa_de_precos._o_pedido_diz_pouco(item, usados, False) is None
     assert "não diz quanto vem" in pesquisa_de_precos._o_pedido_diz_pouco({**item, "texto": escrito.split(" ")[0] + " comum"}, usados, False)["frase"]
+
+
+@pytest.mark.parametrize("descricao, sai", [
+    ("Caneta Esferográfica material: metal, material ponta: metal, cor tinta: azul", True), ("CANETA ESFEROGRÁFICA, MATERIAL ALUMÍNIO, COR TINTA AZUL", True),
+    ("Caneta Esferográfica material: plástico, material ponta: metal, cor tinta: azul", False), ("Caneta Esferográfica material ponta: metal, cor tinta: azul", False), ("CANETA ESFEROGRÁFICA AZUL", False)])
+def test_a_caneta_de_metal_nao_da_o_preco_da_de_plastico(descricao, sai):
+    item = {"texto": "caneta esferográfica azul CANETA ESFEROGRÁFICA, MATERIAL: PLÁSTICO TRANSPARENTE , MATERIAL PONTA: LATÃO , COR TINTA: AZUL", "escrito": "caneta esferográfica azul", "unidade": "unidade", "quantidade": 3000.0}
+    lida = leitura.ler(item, {"id": 1, "descricao": descricao, "unidade": "Unidade"})
+    assert (lida["decide"] == "sai") is sai and (not sai or 'e o pedido diz "plastico"' in lida["porque"])
