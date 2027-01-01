@@ -49,7 +49,7 @@
   };
   var usando = function (parte) { return parte.contains(document.activeElement); };
   // o campo está diferente do que veio do servidor
-  var mudou = function (c) {
+  var diferente = function (c) {
     if (c.type === 'radio' || c.type === 'checkbox') { return c.checked !== c.defaultChecked; }
     if (c.options) { return c.selectedIndex !== Math.max(0, todos('option', c).findIndex(function (o) { return o.defaultSelected; })); }
     return c.type !== 'hidden' && c.value !== c.defaultValue;
@@ -58,7 +58,7 @@
   // aberto, o texto ou a marca diferente do que veio do servidor e o botão apertado agora
   var emUso = function (quadro) {
     return usando(quadro) || quadro.matches(':active') || !!$('[data-as-tres],form.devolver:not([hidden]),form.campos-da-etapa:not([hidden])', quadro)
-      || todos('input,select,textarea', quadro).some(function (c) { return c.name && mudou(c); });
+      || todos('input,select,textarea', quadro).some(function (c) { return c.name && diferente(c); });
   };
   // a linha do plano de quem confirmou antes de ela chegar entra sozinha na página da compra, já marcada, com o aviso. A escolha que a pessoa já fez ali não muda
   var daLinha = $('form[data-linha-da-compra]');
@@ -167,7 +167,7 @@
     var mexeu = {}, dela = function (el) { var f = el.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } };
     ((completar.getAttribute('data-mexeu') || '') + (completar.hasAttribute('data-recusada') ? ' entrega variacao preco' : '')).split(' ').forEach(function (nome) { mexeu[nome] = 1; });
     var campos = function (r) { return todos('input,select,textarea', r).filter(function (c) { return c.name && c.closest('[data-assunto]'); }); };
-    var devolvidos = campos(completar).filter(mudou); devolvidos.forEach(dela);
+    var devolvidos = campos(completar).filter(diferente); devolvidos.forEach(dela);
     // o envio que caiu volta pelo pacote, que liga depois deste arquivo e avisa cada campo mexido (aoMexer). Com o rascunho na página, a frase é uma só: a do servidor, que sabe se a confirmação entrou
     document.addEventListener('ui:pronto', function () {
       var doPacote = completar.previousElementSibling;
