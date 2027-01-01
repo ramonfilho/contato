@@ -25,6 +25,7 @@ from tests.test_resposta_no_documento import responde
 
 TABELAS = {"sem_ia": {"horario": [["Saúde", "da Saúde", "entrega", "", "em dia útil", "das 7h às 15h", "Pregão de teste", [2025, 1, 2], "", "das 7h às 15h"]], "vizinho": [], "endereco_de_obras": "", "fontes": {}},
            "agente_redator": {"ultimas_compras": []}}
+CPF_INVENTADO = ".".join(("111", "444", "777")) + "-35"          # o repositório não guarda nenhum escrito inteiro, nem de mentira
 DO_ESTUDO = """<documento>
 ESTUDO TÉCNICO PRELIMINAR
 
@@ -284,7 +285,7 @@ def test_cada_arquivo_e_o_que_a_copia_deixou_e_nenhum_traz_dado_de_compra():
 
 
 def test_a_copia_para_quando_ha_dado_de_compra_e_tira_as_tabelas_do_codigo():
-    assert copia_a_escrita.o_que_nao_pode({"a.py": "# Pregão 12/2025 de teste\nx = '111.222.333-44'\n".encode()}) == ["a.py: CPF, linha 2", "a.py: número de compra, linha 1"]
+    assert copia_a_escrita.o_que_nao_pode({"a.py": f"# Pregão 12/2025 de teste\nx = '{CPF_INVENTADO}'\n".encode()}) == ["a.py: CPF, linha 2", "a.py: número de compra, linha 1"]
     codigo = "TABELA = [1, 'é', 2]\nVIZINHO = [3]\nENDERECO_DE_OBRAS = 'rua'\nz = 'ção'\n"
     assert copia_a_escrita.sem_o_horario(codigo) == "TABELA = []\nVIZINHO = []\nENDERECO_DE_OBRAS = ''\nz = 'ção'\n"
     fontes = "FONTES = {'lei, x': ('Lei', (2021, 1, 1), ''), 'outra': ('Termo', (2025, 1, 1), 'y')}\nA = S('a', 'b', 'outra', 'trecho copiado')\nB = P('a', 'b', 'c', 'outra', 'trecho', 'se')\n"
@@ -292,7 +293,7 @@ def test_a_copia_para_quando_ha_dado_de_compra_e_tira_as_tabelas_do_codigo():
 
 
 def test_as_tabelas_fora_do_formato_ou_com_cpf_sao_recusadas(quem):  # noqa: F811
-    for ruim in ({}, {**TABELAS, "sem_ia": {}}, {**TABELAS, "agente_redator": {"ultimas_compras": [{"trecho": "CPF 111.444.777-35"}]}}):
+    for ruim in ({}, {**TABELAS, "sem_ia": {}}, {**TABELAS, "agente_redator": {"ultimas_compras": [{"trecho": f"CPF {CPF_INVENTADO}"}]}}):
         assert chamar("escrita.guardar_tabelas", tabelas=ruim)["ok"] is False
     assert tabelas_da_escrita.CHAVE and certo("escrita.ler_tabelas") == {}
 
