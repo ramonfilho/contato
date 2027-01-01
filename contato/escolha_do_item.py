@@ -7,7 +7,8 @@ do Catálogo (contato/nomes_das_familias.py). O modelo maior lê vinte, com a de
 a linha assim que chega. Até 28/12/2026 havia uma segunda leitura, que nunca trocou o primeiro item nas 60 compras da prova. O dinheiro dela foi para a descrição mais comprida, que levou o acerto de
 186 para 193 nos 220 pedidos já gastos. Pensar antes de escolher foi medido de cinco jeitos e não acertou mais em nenhum.
 Saída: os itens em ordem. Os três primeiros ficam sempre à vista, com o mais provável já marcado: quem concorda não dá clique nenhum (Ramon, 31/12/2026: "Se o item certo aparece nas três escolhas
-recomendadas, beleza. Se não reprovado total"). São as três que o modelo escolheu, e a que contraria o que a pessoa escreveu perde a frente (contato/contraria_o_pedido.py). Quando as três só mudam numa medida que
+recomendadas, beleza. Se não reprovado total"). São as três que o modelo escolheu, e a que contraria o que a pessoa escreveu perde a frente (contato/contraria_o_pedido.py). Material
+não é opção de quem pede um serviço, nem o contrário, e aí a linha mostra uma ou duas. Quando as três só mudam numa medida que
 o pedido não diz, a linha pergunta a medida, com a sugestão já marcada (contato/medida_que_falta.py, 28/12/2026).
 Falha: sem resposta do modelo, as três são as primeiras coisas diferentes da conta do banco, pela mesma regra. Sem o banco, vira EscolhaIndisponivel, e a linha fica com a sugestão que já estava. Nunca há aviso.
 Tempo: até PRAZO_S, com o banco dentro. Custo: menos de 1 centavo de dólar no pior caso (tests/test_escolha_do_item.py). O CPF nunca vai na pergunta."""
@@ -271,12 +272,13 @@ def _qual(item: dict[str, Any]) -> tuple[str, int]:
 
 def pergunta_da_medida(texto: str, tres: list[dict[str, Any]], medidas: Callable[[str, list[int]], list[dict[str, Any]]] | None = None) -> dict[str, Any] | None:
     """{"rotulo", "itens"} quando as três opções são a mesma coisa em medidas que o pedido não diz: a linha mostra uma opção por medida do Catálogo, três ou mais, com as três entre elas. Senão, None, e ficam as três.
-    medidas(rótulo, códigos) traz do Catálogo um item por medida, e sem ela, ou quando ela falha, ficam as três."""
+    medidas(rótulo, códigos) traz do Catálogo um item por medida, e sem ela, ou quando ela falha, ficam as três. O botão só diz "9 cm", e por isso sai a resposta que leva a um item que não diz o mesmo que
+    o pedido no resto: em "tijolo cerâmico 8 furos", o de 9 cm tinha 6 furos (31/12/2026)."""
     rotulo = medida_que_falta.rotulo(texto, tres)
     if not rotulo or not medidas:
         return None
     with contextlib.suppress(Exception):
-        itens = medidas(rotulo, [i["codigo"] for i in tres])
+        itens = contraria_o_pedido.os_que_dizem_o_mesmo(texto, medidas(rotulo, [i["codigo"] for i in tres]))
         if len(itens) >= A_VISTA and {_qual(i) for i in tres} <= {_qual(i) for i in itens}:
             return {"rotulo": rotulo, "itens": itens}
     return None
@@ -305,7 +307,7 @@ def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]]
         medida = pergunta_da_medida(texto, ordem[:A_VISTA], no_prazo if medidas else None) if lidos and certeza < CERTEZA_MINIMA else None
     finally:
         fila.shutdown(wait=False, cancel_futures=True)
-    return {"itens": ordem[:OPCOES], "por": "escolha" if lidos else "conta", "duvidou": certeza < CERTEZA_MINIMA, "a_vista": [] if medida else ordem[:A_VISTA], "medida": medida, "custo": sum(na_hora.gastos)}
+    return {"itens": ordem[:OPCOES], "por": "escolha" if lidos else "conta", "duvidou": certeza < CERTEZA_MINIMA, "a_vista": [] if medida else contraria_o_pedido.a_vista(texto, ordem), "medida": medida, "custo": sum(na_hora.gastos)}
 
 
 def pensar_ate_o_fim(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], perguntar: Callable[[dict[str, Any]], str],
@@ -340,4 +342,4 @@ def pensar_ate_o_fim(texto: str, finalistas: Callable[[list[str]], list[dict[str
     if conferir and (servem := que_servem(perguntar(corpo_da_conferencia(texto, escolha)), escolha)):
         escolha = [servem[0], *(i for i in escolha if i is not servem[0])]
     escolha = contraria_o_pedido.as_tres(texto, escolha, "" if duvida else escolha[0]["tipo"], min(A_VISTA, len({qual(i) for l in leituras for i in l})))
-    return {"itens": escolha, "a_vista": escolha[:A_VISTA], "duvida": duvida}
+    return {"itens": escolha, "a_vista": contraria_o_pedido.a_vista(texto, escolha), "duvida": duvida}

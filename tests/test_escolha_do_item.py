@@ -61,6 +61,15 @@ def test_com_certeza_o_outro_tipo_vai_para_o_fim_das_tres():
     assert a_vista(escolher(Modelo("1, 2, 3, 95"), itens=itens)) == [11, 22, 9] and a_vista(escolher(Modelo("1, 2, 3, 40"), itens=itens)) == [11, 9, 22]
 
 
+@pytest.mark.parametrize("maior", ["1, 2, 3, 96", "1, 2, 3, 40", None])
+def test_quem_pede_um_servico_nao_ve_material_nas_opcoes(maior):
+    """31/12/2026: "manutenção de impressoras" mostrava dois kits de peças ao lado do serviço certo. Eles continuam na lista."""
+    itens = [{**ITENS[0], "tipo": t, "codigo": c, "descricao": d} for c, t, d in ((1, "servico", "SERVICOS DE MANUTENCAO DE IMPRESSORAS"), (2, "material", "CONJUNTO MANUTENÇÃO IMPRESSORA, TIPO: LEXMARK"),
+                                                                                  (3, "material", "CONJUNTO MANUTENÇÃO IMPRESSORA, TIPO: XEROX"))]
+    saida = escolher(Modelo(maior), texto="manutenção de impressoras", itens=itens)
+    assert a_vista(saida) == [1] and sorted(codigos(saida)) == [1, 2, 3]
+
+
 @pytest.mark.parametrize("maior,demora", [(None, 0.0), ("3, 95", 1.0), ("não sei", 0.0), ("99, 95", 0.0)])
 def test_sem_resposta_que_sirva_fica_o_primeiro_da_conta_dentro_do_prazo(maior, demora):
     comeco = time.perf_counter()

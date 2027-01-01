@@ -105,6 +105,18 @@ def test_a_pergunta_so_toma_o_lugar_das_tres_quando_mostra_tres_medidas_com_elas
         assert escolha.pergunta_da_medida(texto, itens, medidas) is None
 
 
+def _tijolo(codigo, comprimento, furos):
+    return item(codigo, f"TIJOLO, MATERIAL: CERÂMICA , COMPRIMENTO: {comprimento} CM, LARGURA: 20 CM, ESPESSURA: 8 CM, QUANTIDADE FUROS: {furos} UN")
+
+
+def test_a_resposta_que_contraria_o_pedido_sai_da_pergunta():
+    """31/12/2026: em "tijolo cerâmico 8 furos", o botão "9 cm" levava a um tijolo de 6 furos."""
+    tres, de_6 = [_tijolo(1, 20, 8), _tijolo(2, 19, 8), _tijolo(3, 18, 8)], _tijolo(4, 9, 6)
+    pergunta = lambda opcoes, itens: escolha.pergunta_da_medida("tijolo cerâmico 8 furos", opcoes, lambda *_: itens)  # noqa: E731
+    assert pergunta(tres, [de_6, *tres[::-1]]) == {"rotulo": "COMPRIMENTO", "itens": tres[::-1]}
+    assert pergunta([tres[0], de_6], [de_6, tres[0]]) is None and pergunta([*tres[:2], de_6], [de_6, *tres[1::-1]]) is None      # sobra pouco para perguntar, e ficam as opções com o texto inteiro
+
+
 def test_o_banco_demorado_na_medida_nao_passa_do_prazo_e_ficam_as_tres():
     import time
     comeco = time.perf_counter()

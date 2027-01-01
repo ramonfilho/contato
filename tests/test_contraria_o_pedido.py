@@ -90,6 +90,47 @@ def test_o_que_contraria_continua_na_lista():
     assert ordem("gasolina comum", gasolinas, 3) == [1, 0, 2] and ordem("gasolina comum", gasolinas[:1]) == [0] and regra.as_tres("gasolina", []) == []
 
 
+IMPRESSORAS = [("SERVICOS DE MANUTENCAO DE IMPRESSORAS, COPIADORAS", "servico"), ("CONJUNTO MANUTENÇÃO IMPRESSORA, TIPO IMPRESSORA: LEXMARK", "material"), ("CONJUNTO MANUTENÇÃO IMPRESSORA, TIPO IMPRESSORA: XEROX", "material")]
+EXTINTORES = [("MANUTENCAO EXTINTORES / MANGUEIRAS", "servico"), ("CARGA EXTINTOR INCÊNDIO, TIPO CARGA: ÁGUA", "material"), ("CARGA EXTINTOR INCÊNDIO, TIPO CARGA: PÓ", "material")]
+FORNOS = [("FORNO MICROONDAS, VOLTAGEM: 110 V", "material"), ("MANUTENCAO EM APARELHO DE MICRO - ONDAS", "servico"), ("FORNO MICROONDAS, VOLTAGEM: 220 V", "material")]
+JAQUETAS = [("JAQUETA MASCULINA, MATERIAL: HELANCA", "material"), ("CONFECCAO - BORDADO - AVIAMENTO DE ROUPA", "servico"), ("CLASSIFICACAO DE PRODUTO ( MATERIAL )", "servico")]
+
+
+@pytest.mark.parametrize("texto,itens,opcoes", [
+    ("manutenção de impressoras", IMPRESSORAS, [0]), ("recarga de extintores", EXTINTORES, [0]), ("preciso de recarga de extintores", EXTINTORES, [0]),
+    ("forno micro-ondas 32 litros", FORNOS, [0, 2]),                                                # o contrário: o conserto não é opção de quem compra o forno
+    ("jaqueta de helanca", JAQUETAS, [0, 1]),                                                       # a confecção entrega a jaqueta, e a classificação não
+    ("manutenção de impressoras", [*IMPRESSORAS[1:], IMPRESSORAS[1]], [0, 1, 2]),                   # sem nenhum serviço, as parecidas continuam
+    ("recarga de gás de cozinha", [("GÁS LIQUEFEITO, TIPO: GLP", "material"), ("FORNECIMENTO DE GAS CANALIZADO", "servico")], [0, 1]),      # o mais provável discorda do pedido
+    ("buffet de frios", [("BUFFET", "servico"), ("BUFFET, MATERIAL: MDF", "material")], [0, 1])])   # o pedido serve aos dois
+def test_material_nao_e_opcao_de_quem_pede_um_servico_nem_o_contrario(texto, itens, opcoes):
+    """31/12/2026: "manutenção de impressoras" mostrava o serviço certo e dois kits de peças."""
+    lista = [item(d, n, tipo) for n, (d, tipo) in enumerate(itens)]
+    for do_modelo in (len(lista), 0):
+        saida = regra.as_tres(texto, lista, "", do_modelo)
+        assert [i["codigo"] for i in regra.a_vista(texto, saida)] == opcoes and sorted(i["codigo"] for i in saida) == list(range(len(lista)))      # nenhum some da lista
+    assert regra.a_vista(texto, []) == []
+
+
+def test_no_lugar_do_outro_tipo_so_entra_um_do_mesmo_nome():
+    lista = [item(d, n, tipo) for n, (d, tipo) in enumerate([*FORNOS[:2], ("BATEDEIRA", "material"), ("FORNO MICROONDAS, VOLTAGEM: 220 V", "material"), ("FORNO MICROONDAS, VOLTAGEM: BIVOLT", "material")])]
+    assert [i["codigo"] for i in regra.a_vista("forno micro-ondas", regra.as_tres("forno micro-ondas", lista, "", 2))] == [0, 3, 4]
+
+
+TIJOLO = "TIJOLO, MATERIAL: CERÂMICA , COMPRIMENTO: {} CM, ESPESSURA: 8 CM"
+
+
+@pytest.mark.parametrize("texto,certos,errados", [
+    ("tijolo cerâmico 8 furos", [TIJOLO.format(18) + ", QUANTIDADE FUROS: 8 UN", TIJOLO.format(20) + ", QUANTIDADE FUROS: 8 UN"], [TIJOLO.format(9) + ", QUANTIDADE FUROS: 6 UN", TIJOLO.format(11)]),
+    ("tesoura sem ponta", ["TESOURA, COMPRIMENTO: 11 CM, CARACTERÍSTICAS ADICIONAIS: SEM PONTA", "TESOURA, COMPRIMENTO: 13 CM, CARACTERÍSTICAS ADICIONAIS: SEM PONTA"],
+     ["TESOURA, COMPRIMENTO: 20 CM, CARACTERÍSTICAS ADICIONAIS: COM PONTA", "TESOURA, COMPRIMENTO: 21 CM, CARACTERÍSTICAS ADICIONAIS: PONTA RETA", "TESOURA, COMPRIMENTO: 22 CM"]),
+    ("toalha interfolhada branca", ["TOALHA, COR: BRANCO , TIPO: INTERFOLHADO", "TOALHA, COR: BRANCA , TIPO: INTERFOLHADA"], ["TOALHA, COR: BRANCA"]),
+    ("forno 32 litros 220v", ["FORNO, CAPACIDADE: 32 L, VOLTAGEM: 220 V", "FORNO, CAPACIDADE: 32 L, VOLTAGEM: BIVOLT"], ["FORNO, CAPACIDADE: 32 L", "FORNO, CAPACIDADE: 20 L, VOLTAGEM: 220 V", "FORNO, VOLTAGEM: 220 V"])])
+def test_so_dizem_o_mesmo_que_o_pedido_os_que_dizem_tudo_o_que_a_pessoa_escreveu(texto, certos, errados):
+    assert regra.os_que_dizem_o_mesmo(texto, [item(d) for d in [*errados, *certos]]) == [item(d) for d in certos]
+    assert regra.os_que_dizem_o_mesmo(texto, []) == []
+
+
 @pytest.mark.parametrize("texto", ["1/0 pol", "10/0 cm x 5", "a" * 500, "9" * 500, "5 x " * 120, "x/ s/ c/ 1.2.3,4 ml", "(" * 300])
 def test_texto_estranho_nao_derruba_nem_demora(texto):
     import time
