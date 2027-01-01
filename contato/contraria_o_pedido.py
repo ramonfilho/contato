@@ -278,7 +278,8 @@ def pede(texto: str, itens: Collection[dict[str, Any]] = ()) -> str:
 
 
 def _tipo_das_opcoes(texto: str, itens: Collection[dict[str, Any]], primeiro: dict[str, Any]) -> str:
-    """O tipo que todas as opções da linha têm: o que o texto pede, quando o item mais provável é desse tipo. Vazio quando os dois discordam ou quando o texto serve aos dois, e aí ficam as parecidas."""
+    """O tipo que todas as opções da linha têm: o que o texto pede, quando o item mais provável é desse tipo. Vazio quando os dois discordam ou quando o texto serve aos dois, e aí ficam as parecidas.
+    primeiro é o mais provável antes de as_tres trocar a ordem: quem ficou na frente depois da troca já é do tipo pedido, e a escolha do modelo sumiria (31/12/2026)."""
     pedido = "servico" if _RECARGA.search(_COMECO.sub("", _simples(texto).strip())) else pede(texto, itens)
     return pedido if pedido == primeiro["tipo"] else ""
 
@@ -372,7 +373,7 @@ def as_tres(texto: str, itens: list[dict[str, Any]], tipo_pedido: str = "", do_m
     - Quem só erra na medida só perde o lugar para um do mesmo nome que diz a medida pedida e mostra o mesmo do pedido. O lençol de 100 cm serve à maca de 90 quando não há o de 90, e o copo de vidro de
       170 ml não toma o lugar do infantil de 200 ml.
     - O mesmo produto com outro código dá a vez. Nenhum item some da lista.
-    - Quando o pedido e o primeiro são serviço, material só vem depois deles, e o contrário também. Quem mostra as opções usa a_vista, que corta ali.
+    - Quando o pedido e o primeiro da lista recebida são serviço, material só vem depois deles, e o contrário também. Quem mostra as opções usa a_vista, que corta ali.
     tipo_pedido vem de quem já sabe se é serviço ou material. Sem ele, pede responde pelo texto."""
     tipo_pedido = tipo_pedido or pede(texto, itens)
     motivos = [motivo(texto, i, tipo_pedido) for i in itens]
@@ -402,15 +403,16 @@ def as_tres(texto: str, itens: list[dict[str, Any]], tipo_pedido: str = "", do_m
     nomes, fora = {_nome(i) for i in itens[:n]}, [y for y in range(n, len(itens)) if not motivos[y]]
     do_mesmo_nome = [y for y in fora if _nome(itens[y]) in nomes and _o_que_e(itens[y]) not in um_de_cada]
     ordem = list(dict.fromkeys([*frente, *range(n), *do_mesmo_nome]))
-    if ordem and (tipo := _tipo_das_opcoes(texto, itens, itens[ordem[0]])):
+    if ordem and (tipo := _tipo_das_opcoes(texto, itens, itens[0])):
         do_tipo = [x for x in ordem if _e_do_tipo(itens[x], tipo)]
         ordem = [*do_tipo, *(x for x in ordem if x not in do_tipo)]
     ordem = list(dict.fromkeys([*ordem, *fora]))[:A_VISTA]
     return [itens[x] for x in dict.fromkeys([*ordem, *range(len(itens))])]
 
 
-def a_vista(texto: str, na_ordem: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def a_vista(texto: str, na_ordem: list[dict[str, Any]], primeiro: dict[str, Any]) -> list[dict[str, Any]]:
     """As opções da linha, tiradas da lista que as_tres arrumou: as três primeiras, sem o material de quem pede um serviço e sem o serviço de quem pede um material, a não ser
-    o de confecção. O primeiro nunca sai."""
-    tipo = _tipo_das_opcoes(texto, na_ordem, na_ordem[0]) if na_ordem else ""
+    o de confecção. primeiro é o mais provável, o que estava na frente da lista entregue a as_tres, e ele nunca sai: em "café preto adoçado" o modelo escolhe o fornecimento de lanches, e ele fica ao
+    lado dos cafés em pó."""
+    tipo = _tipo_das_opcoes(texto, na_ordem, primeiro)
     return [i for i in na_ordem[:A_VISTA] if not tipo or _e_do_tipo(i, tipo)]

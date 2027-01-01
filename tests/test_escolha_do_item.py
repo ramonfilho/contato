@@ -70,6 +70,21 @@ def test_quem_pede_um_servico_nao_ve_material_nas_opcoes(maior):
     assert a_vista(saida) == [1] and sorted(codigos(saida)) == [1, 2, 3]
 
 
+CAFES = [{**ITENS[0], "tipo": t, "codigo": c, "descricao": d} for c, t, d in ((1, "servico", "FORNECIMENTO DE REFEICOES / LANCHES / SALGADOS / DOCES"), (2, "material", "CAFÉ, APRESENTAÇÃO: TORRADO MOÍDO"),
+                                                                              (3, "material", "CAFÉ, APRESENTAÇÃO: SOLÚVEL"), (4, "material", "CAFÉ, APRESENTAÇÃO: GRÃO"))]
+
+
+@pytest.mark.parametrize("maior", ["1, 2, 3, 96", "1, 2, 3, 40", "1, 40", None])
+def test_a_primeira_escolha_do_outro_tipo_continua_nas_opcoes(maior):
+    """31/12/2026: em "café preto adoçado" o modelo escolhia o fornecimento de lanches, e a tela mostrava três cafés em pó."""
+    assert 1 in a_vista(escolher(Modelo(maior), texto="café preto de boa qualidade adoçado", itens=CAFES))
+
+
+@pytest.mark.parametrize("leituras", [("1, 2, 3", "1, 2, 3"), ("2, 3", "1, 2, 3", "1, 2")])
+def test_sem_prazo_a_primeira_escolha_do_outro_tipo_continua_nas_opcoes(leituras):
+    assert 1 in a_vista(escolha.pensar_ate_o_fim("café preto de boa qualidade adoçado", lambda nomes: CAFES, _no_mac(*leituras)[1]))
+
+
 @pytest.mark.parametrize("maior,demora", [(None, 0.0), ("3, 95", 1.0), ("não sei", 0.0), ("99, 95", 0.0)])
 def test_sem_resposta_que_sirva_fica_o_primeiro_da_conta_dentro_do_prazo(maior, demora):
     comeco = time.perf_counter()
