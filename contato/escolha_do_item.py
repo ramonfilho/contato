@@ -10,7 +10,7 @@ Saída: os itens em ordem. Os três primeiros ficam sempre à vista, com o mais 
 recomendadas, beleza. Se não reprovado total"). São as três que o modelo escolheu, e a que contraria o que a pessoa escreveu perde a frente (contato/contraria_o_pedido.py). Material
 não é opção de quem pede um serviço, nem o contrário, e aí a linha mostra uma ou duas. Quando as três só mudam numa medida que
 o pedido não diz, a linha pergunta a medida, com a sugestão já marcada (contato/medida_que_falta.py, 28/12/2026).
-Falha: sem resposta do modelo, as três são as primeiras coisas diferentes da conta do banco, pela mesma regra. Sem o banco, vira EscolhaIndisponivel, e a linha fica com a sugestão que já estava. Nunca há aviso.
+Falha: sem resposta do modelo, as três são as primeiras coisas diferentes da conta do banco, pela mesma regra. A resposta que chega depois do prazo fica guardada para o próximo pedido igual. Sem o banco, vira EscolhaIndisponivel, e a linha fica com a sugestão que já estava. Nunca há aviso.
 Tempo: até PRAZO_S, com o banco dentro. Custo: menos de 1 centavo de dólar no pior caso (tests/test_escolha_do_item.py). O CPF nunca vai na pergunta."""
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ MODELO_QUE_ESCOLHE = "claude-sonnet-5-6"      # o que é pensado antes, no Mac
 MODELO_NA_HORA = "claude-opus-5-6"            # o maior, que responde na hora sem pensar. Nos 160 pedidos do ajuste acertou o que o médio só acertava pensando
 ESFORCOS = ("low", "medium")  # na hora, e na segunda leitura do que é pensado antes
 PRAZO_S = 2.8                 # do pedido da tela à resposta. A régua do Ramon é 3 segundos na tela
+ATRASADA_S = 10.0             # quanto a pergunta continua aberta depois que a pessoa já recebeu a escolha sem ela. A resposta já está paga, e fica guardada para o próximo pedido igual
 ESPERA_PELA_OUTRA_S = 1.2     # quanto se espera pela escolha que outra pessoa já pediu para o mesmo texto. Uma escolha leva 1,24 s em 90% das vezes (28/12/2026), e o resto do prazo dá para outra
 FINALISTAS_LIDOS = 12
 # da leitura na hora: quantos finalistas, quantas letras da descrição de cada um, o teto da pergunta em letras, com a instrução dentro, e o da resposta em pedaços de palavra (a mais longa teve 14)
@@ -190,6 +191,11 @@ def _custo(modelo: str, uso: dict[str, Any]) -> float:
                                                                        ("cache_read_input_tokens", "cache_leitura"), ("output_tokens", "saida"))) / 1e6
 
 
+def _no_pior_caso(corpo: dict[str, Any]) -> float:
+    letras = sum(len(b["text"]) for b in corpo["system"]) + len(corpo["messages"][0]["content"])
+    return _custo(corpo["model"], {"input_tokens": int(letras / LETRAS_POR_PEDACO_NA_HORA), "output_tokens": corpo["max_tokens"]})
+
+
 def _do_pedido(texto: str) -> str:
     return " ".join(texto_sem_cpf(texto).split())
 
@@ -253,16 +259,15 @@ class _NaHora:
         try:
             dado = self.chamada(self.chave, corpo, tempo=max(0.1, tempo))
         except Exception:      # a pergunta que não voltou também se paga: conta-se o pior, com a resposta inteira
-            letras = sum(len(b["text"]) for b in corpo["system"]) + len(corpo["messages"][0]["content"])
-            self.gastos.append(_custo(corpo["model"], {"input_tokens": int(letras / LETRAS_POR_PEDACO_NA_HORA), "output_tokens": corpo["max_tokens"]}))
+            self.gastos.append(_no_pior_caso(corpo))
             raise
         self.gastos.append(_custo(corpo["model"], dado.get("usage") or {}))
         return dado
 
-    def ler(self, itens: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-        """Vazio e sem certeza nenhuma quando a resposta falha ou demora."""
+    def ler(self, itens: list[dict[str, Any]], mais_s: float = 0.0) -> tuple[list[dict[str, Any]], int]:
+        """Vazio e sem certeza nenhuma quando a resposta falha ou demora mais do que o prazo e mais_s."""
         with contextlib.suppress(Exception):
-            return lido_na_hora(juiz._texto_da_resposta(self.perguntar(corpo_na_hora(self.texto, itens), self.falta())), itens[:LIDOS_NA_HORA])
+            return lido_na_hora(juiz._texto_da_resposta(self.perguntar(corpo_na_hora(self.texto, itens), self.falta() + mais_s)), itens[:LIDOS_NA_HORA])
         return [], 0
 
 
@@ -284,30 +289,44 @@ def pergunta_da_medida(texto: str, tres: list[dict[str, Any]], medidas: Callable
     return None
 
 
+def _escolhido(texto: str, itens: list[dict[str, Any]], lidos: list[dict[str, Any]], certeza: int, medidas: Callable[[str, list[int]], list[dict[str, Any]]] | None) -> dict[str, Any]:
+    """O que a linha mostra, com o que o modelo leu ou, com lidos vazio, só com a conta do banco."""
+    frente = lidos or diferentes(itens[:OPCOES], texto)
+    por_nome = {_qual(i): i for i in reversed([*frente, *itens])}
+    # com certeza, o tipo do que o modelo escolheu é o que a pessoa pede: serviço ou material
+    ordem = contraria_o_pedido.as_tres(texto, [por_nome[c] for c in dict.fromkeys(map(_qual, [*frente, *itens]))], lidos[0]["tipo"] if lidos and certeza >= CERTEZA_MINIMA else "", len(lidos))
+    medida = pergunta_da_medida(texto, ordem[:A_VISTA], medidas) if lidos and certeza < CERTEZA_MINIMA else None
+    return {"itens": ordem[:OPCOES], "por": "escolha" if lidos else "conta", "duvidou": certeza < CERTEZA_MINIMA, "a_vista": [] if medida else contraria_o_pedido.a_vista(texto, ordem), "medida": medida}
+
+
 def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], chave: str, chamada: Callable[..., dict] | None = None,
-             prazo_s: float = PRAZO_S, medidas: Callable[[str, list[int]], list[dict[str, Any]]] | None = None) -> dict[str, Any]:
+             prazo_s: float = PRAZO_S, medidas: Callable[[str, list[int]], list[dict[str, Any]]] | None = None, atrasada: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
     """{"itens": em ordem, "por": quem escolheu (escolha ou conta), "duvidou": se a escolha não é certa, "a_vista": as três opções, com a mais provável na frente, "medida": a pergunta que toma o lugar
     delas (pergunta_da_medida), "custo": em dólar}. As três são as de contraria_o_pedido.as_tres, com o modelo ou sem ele. finalistas(nomes) devolve os do banco, em ordem, e medidas(rótulo, códigos),
-    um item do Catálogo por medida."""
+    um item do Catálogo por medida. Com atrasada, a pergunta que passou do prazo continua aberta por mais ATRASADA_S, e a escolha dela chega por essa função, fora do tempo da pessoa."""
     na_hora = _NaHora(texto, chave, chamada, prazo_s)
     itens = finalistas([])
     if not itens:
         raise EscolhaIndisponivel("nenhum item para escolher")
-    fila = ThreadPoolExecutor(1)
+    fila, atrasou = ThreadPoolExecutor(1), False
+    pergunta = fila.submit(na_hora.ler, itens, ATRASADA_S if atrasada else 0.0)
+
+    def entregar_a_atrasada() -> None:
+        lidos, certeza = pergunta.result()
+        if lidos and atrasada:
+            atrasada({**_escolhido(texto, itens, lidos, certeza, medidas), "custo": sum(na_hora.gastos)})
     try:
         try:
-            lidos, certeza = fila.submit(na_hora.ler, itens).result(timeout=na_hora.falta())
+            lidos, certeza = pergunta.result(timeout=na_hora.falta())
         except TimeoutError:
-            lidos, certeza = [], 0
-        frente = lidos or diferentes(itens[:OPCOES], texto)
-        por_nome = {_qual(i): i for i in reversed([*frente, *itens])}
-        # com certeza, o tipo do que o modelo escolheu é o que a pessoa pede: serviço ou material
-        ordem = contraria_o_pedido.as_tres(texto, [por_nome[c] for c in dict.fromkeys(map(_qual, [*frente, *itens]))], lidos[0]["tipo"] if lidos and certeza >= CERTEZA_MINIMA else "", len(lidos))
+            lidos, certeza, atrasou = [], 0, True
+            if atrasada:
+                fila.submit(entregar_a_atrasada)      # na mesma fila, e por isso depois da resposta
         no_prazo = lambda rotulo, codigos: fila.submit(medidas, rotulo, codigos).result(timeout=na_hora.falta())
-        medida = pergunta_da_medida(texto, ordem[:A_VISTA], no_prazo if medidas else None) if lidos and certeza < CERTEZA_MINIMA else None
+        saida = _escolhido(texto, itens, lidos, certeza, no_prazo if medidas else None)
     finally:
-        fila.shutdown(wait=False, cancel_futures=True)
-    return {"itens": ordem[:OPCOES], "por": "escolha" if lidos else "conta", "duvidou": certeza < CERTEZA_MINIMA, "a_vista": [] if medida else contraria_o_pedido.a_vista(texto, ordem), "medida": medida, "custo": sum(na_hora.gastos)}
+        fila.shutdown(wait=False, cancel_futures=not (atrasou and atrasada))
+    return {**saida, "custo": _no_pior_caso(corpo_na_hora(texto, itens)) if atrasou else sum(na_hora.gastos)}
 
 
 def pensar_ate_o_fim(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], perguntar: Callable[[dict[str, Any]], str],

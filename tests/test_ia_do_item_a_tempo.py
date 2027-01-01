@@ -2,6 +2,7 @@
 import builtins
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from contato import compras_por_item, encaixe_no_catalogo, escolha_do_item
 from contato import juiz_da_base_de_leitura as juiz
 from contato import nuvem, tela_do_piloto as tela
 from contato.lambdas import compras_banco
-from tests.test_item_ja_escolhido import _linha
+from tests.test_item_ja_escolhido import _linha, _pessoa
 from tests.test_pedido_pelo_catalogo import con, fonte, sessao_de, tratar  # noqa: F401
 
 
@@ -99,3 +100,56 @@ def test_o_banco_lento_nao_prende_a_pessoa_e_o_texto_fica_para_pensar_depois(con
     assert _linha(tela.fonte_pela_lambda("banco"), "saude", "escolher", "papel sulfite")["statusCode"] == 204
     assert len(esperas) == 2 and 0 < min(esperas) <= max(esperas) <= escolha_do_item.PRAZO_S and nuvem.tempo_na_fila() <= escolha_do_item.PRAZO_S
     assert compras_banco.executar(con, "item_ja_escolhido.por_pensar", {"prefeitura": "contagem", "quantos": 5}) == {"textos": ["papel sulfite"]}
+
+
+ITENS = [{"tipo": "material", "codigo": c, "descricao": d, "classe": "", "orgaos": 1, "exemplo": ""} for c, d in ((1001, "PAPEL SULFITE"), (1002, "TOALHA DE PAPEL"), (1003, "CANETA ESFEROGRÁFICA"))]
+
+
+class _ModeloLento:
+    """Responde o terceiro item, com certeza, só quando é solto."""
+    def __init__(self):
+        self.solta, self.perguntas, self.tempos = threading.Event(), 0, []
+
+    def __call__(self, chave, corpo, tempo):
+        self.perguntas += 1
+        self.tempos.append(tempo)
+        if not self.solta.wait(min(tempo, 5)):
+            raise juiz.ErroDoJuiz("TimeoutError")
+        return {"content": [{"type": "text", "text": "3, 1, 2, 96"}], "stop_reason": "end_turn", "usage": {"input_tokens": 1000, "output_tokens": 12}}
+
+
+def test_a_resposta_que_passou_do_prazo_fica_guardada_e_o_proximo_pedido_igual_nao_paga(con, fonte, na_nuvem, monkeypatch, capsys):  # noqa: F811
+    modelo = _ModeloLento()
+    monkeypatch.setattr(juiz, "chamar", modelo)
+    monkeypatch.setattr(escolha_do_item, "PRAZO_S", 0.4)
+    monkeypatch.setattr(compras_por_item, "finalistas", lambda *_: ITENS)
+    saude, saiu = _pessoa(con, "saude")["id"], []
+    guardados = lambda: fonte.chamar("pedido.guardado", {"usuario_id": saude, "texto": "resma"})["guardado"]
+    comeco = time.monotonic()
+    primeira = _linha(fonte, "saude", "escolher", "resma")
+    assert time.monotonic() - comeco < 1.5 and '<option value="material:1001" selected>' in primeira["body"] and not guardados()      # a pessoa não esperou por ela
+    modelo.solta.set()
+    assert _espera(guardados) and modelo.tempos[0] > escolha_do_item.ATRASADA_S
+    assert '<option value="material:1003" selected>' in _linha(fonte, "educacao", "linha", "resma")["body"]
+    assert _linha(fonte, "educacao", "escolher", "resma")["statusCode"] == 204 and modelo.perguntas == 1
+    assert compras_banco.executar(con, "item_ja_escolhido.por_pensar", {"prefeitura": "contagem", "quantos": 5}) == {"textos": []}
+    assert _espera(lambda: saiu.append(capsys.readouterr().out) or '"evento": "item-atrasado"' in "".join(saiu)) and '"custo": 0.00424' in "".join(saiu)
+
+
+def test_a_pergunta_atrasada_que_caiu_nao_e_feita_de_novo(monkeypatch):
+    """Uma segunda pergunta igual passaria de 1 centavo de dólar."""
+    vezes, agora = [], [1000.0]
+
+    class Caiu:
+        def __enter__(self):
+            vezes.append(1)
+            agora[0] += 6
+            raise ConnectionResetError
+
+        def __exit__(self, *_):
+            return False
+    monkeypatch.setattr(nuvem, "conexao", lambda host: Caiu())
+    monkeypatch.setattr(juiz.time, "time", lambda: agora[0])
+    with pytest.raises(juiz.ErroDoJuiz, match="ConnectionResetError"):
+        juiz.chamar("segredo-x", {"model": "m"})
+    assert len(vezes) == 1

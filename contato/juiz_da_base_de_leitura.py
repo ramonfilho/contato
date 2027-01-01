@@ -221,10 +221,15 @@ def custo_em_dolar(uso: dict[str, Any]) -> float:
     return soma / 1e6 * (AUMENTO_DO_PAIS if uso.get("inference_geo") == PAIS_DO_MODELO else 1)      # a resposta diz em que país a chamada rodou
 
 
+REPETE_ATE_S = 5.0
+
+
 def _abrir(requisicao: urllib.request.Request, timeout: float) -> io.BytesIO:
     """O POST por uma conexão da reserva (contato/nuvem.py), que a tela abre enquanto a busca corre, em vez de um aperto de mão novo por pergunta. A
-    conexão guardada pode ter caído do outro lado: aí a pergunta vai de novo, uma vez, numa nova. A resposta de erro sai como no urllib."""
+    conexão guardada pode ter caído do outro lado: aí a pergunta vai de novo, uma vez, numa nova. A que caiu depois de REPETE_ATE_S
+    não se repete: a pergunta já foi lida e paga, e a pessoa já não espera por ela. A resposta de erro sai como no urllib."""
     from contato import nuvem  # só aqui: o teste passa um `abre` falso
+    inicio = time.time()      # o relógio de parede, porque a nuvem congela a cópia entre um pedido e outro
     for tentativa in (1, 2):
         try:
             with nuvem.conexao(requisicao.host) as con:
@@ -233,7 +238,7 @@ def _abrir(requisicao: urllib.request.Request, timeout: float) -> io.BytesIO:
                 resposta, dados = nuvem.resposta_inteira(con)
             break
         except (ConnectionError, ssl.SSLError):
-            if tentativa == 2:
+            if tentativa == 2 or time.time() - inicio > REPETE_ATE_S:
                 raise
     if resposta.status >= 400:
         raise urllib.error.HTTPError(requisicao.full_url, resposta.status, resposta.reason, resposta.headers, io.BytesIO(dados))

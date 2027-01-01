@@ -1451,11 +1451,16 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, trouxe: boo
     falta = lambda: escolha_do_item.PRAZO_S - (time.perf_counter() - inicio)
     nuvem.esperar_vaga_ate(time.monotonic() + falta())      # nem a fila do banco passa do prazo da pessoa
 
+    def guardar_a_atrasada(tarde: dict) -> None:
+        """A resposta que passou do prazo. A nuvem congela a cópia quando a página sai, e a resposta termina de chegar quando a cópia atende o pedido seguinte."""
+        guarda.guardar(item_ja_escolhido.ASSUNTO, item_ja_escolhido.resposta(texto, tarde))
+        print(para_o_log(json.dumps({"evento": "item-atrasado", "custo": round(tarde["custo"], 5)})))
+
     def perguntar(_: list[str]) -> dict:
         _aquecer_para_o_item()      # enquanto o banco separa os finalistas. A conexão que a página abriu pode ter caído, ou estar noutra cópia
         chave = juiz.chave_do_parametro(parametro)
         escolha.update(escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes, max(0.1, falta())), chave, prazo_s=falta(),
-                                                medidas=lambda rotulo, codigos: fonte.medidas(texto, rotulo, codigos)))
+                                                medidas=lambda rotulo, codigos: fonte.medidas(texto, rotulo, codigos), atrasada=guardar_a_atrasada))
         dita = item_ja_escolhido.resposta(texto, escolha)[nome]
         return {nome: respostas_guardadas.Resposta(dita, inteira=dita["grau"] != item_ja_escolhido.FALTA_PENSAR)}
     lidas, com_outra = guarda.ler(item_ja_escolhido.ASSUNTO, [nome], max(0.1, falta()) if guarda.espera else None)
