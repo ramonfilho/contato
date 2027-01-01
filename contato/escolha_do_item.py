@@ -191,11 +191,6 @@ def _custo(modelo: str, uso: dict[str, Any]) -> float:
                                                                        ("cache_read_input_tokens", "cache_leitura"), ("output_tokens", "saida"))) / 1e6
 
 
-def _no_pior_caso(corpo: dict[str, Any]) -> float:
-    letras = sum(len(b["text"]) for b in corpo["system"]) + len(corpo["messages"][0]["content"])
-    return _custo(corpo["model"], {"input_tokens": int(letras / LETRAS_POR_PEDACO_NA_HORA), "output_tokens": corpo["max_tokens"]})
-
-
 def _do_pedido(texto: str) -> str:
     return " ".join(texto_sem_cpf(texto).split())
 
@@ -252,6 +247,12 @@ class _NaHora:
     def __init__(self, texto: str, chave: str, chamada: Callable[..., dict] | None, prazo_s: float):
         self.texto, self.chave, self.chamada, self.ate, self.gastos = texto, chave, chamada or juiz.chamar, time.perf_counter() + prazo_s, []
 
+    @staticmethod
+    def no_pior_caso(corpo: dict[str, Any]) -> float:
+        """O custo da pergunta que não voltou a tempo, com a resposta inteira."""
+        letras = sum(len(b["text"]) for b in corpo["system"]) + len(corpo["messages"][0]["content"])
+        return _custo(corpo["model"], {"input_tokens": int(letras / LETRAS_POR_PEDACO_NA_HORA), "output_tokens": corpo["max_tokens"]})
+
     def falta(self) -> float:
         return max(0.0, self.ate - time.perf_counter())
 
@@ -259,7 +260,7 @@ class _NaHora:
         try:
             dado = self.chamada(self.chave, corpo, tempo=max(0.1, tempo))
         except Exception:      # a pergunta que não voltou também se paga: conta-se o pior, com a resposta inteira
-            self.gastos.append(_no_pior_caso(corpo))
+            self.gastos.append(self.no_pior_caso(corpo))
             raise
         self.gastos.append(_custo(corpo["model"], dado.get("usage") or {}))
         return dado
@@ -328,7 +329,7 @@ def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]]
         saida = _escolhido(texto, itens, lidos, certeza, no_prazo if medidas else None)
     finally:
         fila.shutdown(wait=False, cancel_futures=not (atrasou and atrasada))
-    return {**saida, **do_modelo, "custo": _no_pior_caso(corpo_na_hora(texto, itens)) if atrasou else sum(na_hora.gastos)}
+    return {**saida, **do_modelo, "custo": na_hora.no_pior_caso(corpo_na_hora(texto, itens)) if atrasou else sum(na_hora.gastos)}
 
 
 def pensar_ate_o_fim(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], perguntar: Callable[[dict[str, Any]], str],
