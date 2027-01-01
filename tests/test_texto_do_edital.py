@@ -7,7 +7,8 @@ import pytest
 
 from contato import redator_conferencia as conferencia
 from contato import texto_do_edital as te
-from scripts.edital import monta_textos
+from contato.redator_ficha import TRIBUTOS_NO_PRECO
+from scripts.edital import monta_textos, roteiros
 
 FAMILIAS = sorted(p.stem for p in te.PASTA.glob("*.txt"))
 
@@ -82,3 +83,10 @@ def test_o_decreto_que_nao_e_de_contagem_nao_entra():
     texto = "\n".join(x.texto for nome in FAMILIAS for s in te.familia(nome) for x in s.linhas)
     assert "18.242" not in texto, "é o decreto do registro de preços de Belo Horizonte"
     assert not re.search(r"m[ée]todos do art\. 24 do Decreto Municipal nº 847", texto), "o art. 24 manda o contrato fixar o prazo e o método"
+
+
+def test_nenhum_edital_pede_tributo_que_acabou_em_2027():
+    """O PIS e a Cofins acabaram em 01/01/2027 (Emenda Constitucional 132/2023 e Lei Complementar 214/2025, art. 542). O termo de obra traz a mesma frase."""
+    textos = [x.texto for nome in FAMILIAS for s in te.familia(nome) for x in s.linhas]
+    assert not [x for x in textos if re.search(r"(?i)\b(pis|co-? ?fins)\b|10\.833|10\.637", x)]
+    assert textos.count(TRIBUTOS_NO_PRECO) == 1 and "3|" + TRIBUTOS_NO_PRECO in roteiros.OBRAS["trocas"].values()

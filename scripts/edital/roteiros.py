@@ -5,6 +5,8 @@ Quando a prefeitura publicar um texto padrão novo, a âncora muda aqui e o arqu
 """
 from __future__ import annotations
 
+from contato.redator_ficha import TRIBUTOS_NO_PRECO
+
 PREFEITURA = "18715508000131-1-"
 RESPONSAVEIS = "2|Os responsáveis técnicos pela elaboração do Estudo Técnico Preliminar e do Termo de Referência são os servidores que assinam esses documentos."
 PRECOS = "1|Os responsáveis pela cotação e pelo mapa analítico de preços são os servidores que assinam a pesquisa de preços do processo."
@@ -110,7 +112,7 @@ OBRAS = {
                ("A", 456, 459, "recebimento", "Recebimento provisório e definitivo dos serviços", ""), ("A", 460, 461, "responsabilidade_civil", "Responsabilidade civil", ""), ("A", 462, 463, "tributos", "Tributos, obrigações trabalhistas e previdenciárias", ""),
                ("A", 464, 470, "normas_ambientais", "Normas ambientais e patrimônio artístico, histórico, cultural e paisagístico", ""), ("A", 471, 487, "disposicoes_gerais", "Disposições gerais", "")],
     "trocas": {("A", 46): ["1|O objeto da licitação é {objeto}, conforme o Projeto Básico, Anexo I deste Edital.", CRITERIO],
-               ("A", 212): "4|Comprovação, por Atestado(s) de Capacidade Técnica fornecido(s) por pessoa jurídica de direito público ou privado e registrado(s) na entidade profissional competente, de que o profissional do quadro da licitante executou os serviços de maior relevância do objeto: {servicos_relevantes}.",
+               ("A", 142): "3|" + TRIBUTOS_NO_PRECO, ("A", 212): "4|Comprovação, por Atestado(s) de Capacidade Técnica fornecido(s) por pessoa jurídica de direito público ou privado e registrado(s) na entidade profissional competente, de que o profissional do quadro da licitante executou os serviços de maior relevância do objeto: {servicos_relevantes}.",
                ("A", 213): None, ("A", 214): None, ("A", 221): "4|Comprovação da capacidade operacional da licitante, por atestado(s) fornecido(s) por pessoa jurídica de direito público ou privado, de que ela executou diretamente os serviços de maior relevância, nas quantidades mínimas: {servicos_relevantes_com_quantidade}.",
                ("A", 222): None, ("A", 223): None, ("A", 271): "1|Valor de referência total: {valor_total}, com data-base em {data_base}, conforme a planilha e os demais anexos.", ("A", 272): "1|Fonte orçamentária: {dotacao}.", ("A", 273): None,
                ("A", 311): "1|O prazo de execução dos serviços é de {prazo_de_execucao}, contado da data de emissão da primeira ordem de serviço que autorizar o início das atividades.", ("A", 312): "1|O prazo de vigência do contrato é de {vigencia}, contado da data de assinatura do contrato.",

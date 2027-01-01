@@ -162,9 +162,14 @@ def sem_dona(linha: dict[str, Any]) -> bool:
     return not linha["secretaria_slug"] and not (linha["secretaria"] or "").strip()
 
 
+def dia_da_compra(hoje: date) -> date:
+    """O dia sugerido para a contratação estar pronta: daqui a 90 dias ou, com a prefeitura fechada, o primeiro dia útil depois."""
+    return avisos_da_compra.dia_util(hoje + timedelta(days=DIAS_ATE_A_COMPRA))
+
+
 def ano_da_compra(hoje: date) -> int:
     """O ano em que a contratação fica pronta, que é o do plano e o da lei do orçamento: o pedido de dezembro se assina no ano seguinte."""
-    return (hoje + timedelta(days=DIAS_ATE_A_COMPRA)).year
+    return dia_da_compra(hoje).year
 
 
 def _classes_do_pedido(itens: list[dict[str, Any]]) -> set[str]:
@@ -213,10 +218,10 @@ def _itens_ditos(itens: list[dict[str, Any]]) -> str:
 
 def data_da_compra(linha: dict[str, Any], hoje: date) -> tuple[str, str]:
     """(o dia em que a contratação precisa estar pronta, de onde ele saiu). O plano anual diz um dia para cada linha."""
-    depois, dita = (hoje + timedelta(days=DIAS_ATE_A_COMPRA)).isoformat(), str(linha.get("data") or "")[:10]
+    depois, dita = dia_da_compra(hoje).isoformat(), str(linha.get("data") or "")[:10]
     if dita >= hoje.isoformat():
         return dita, f"A data é a que o plano anual traz na linha {linha['numero']}."
-    return depois, ("A data que o plano traz já passou, e por isso a" if dita else "A") + f" data sugerida é daqui a {DIAS_ATE_A_COMPRA} dias."
+    return depois, ("A data que o plano traz já passou, e por isso a" if dita else "A") + f" data sugerida é o primeiro dia útil daqui a {DIAS_ATE_A_COMPRA} dias."
 
 
 def sugerir_motivo(itens: list[dict[str, Any]], linha: dict[str, Any], hoje: date) -> tuple[dict[str, Any], list[Any], str]:

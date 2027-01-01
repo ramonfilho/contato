@@ -125,7 +125,30 @@ def test_a_quantidade_e_dita_no_plural():
 def test_a_data_sai_do_plano_e_a_que_passou_vira_90_dias():
     assert complemento_do_pedido.data_da_compra({"numero": 7, "data": "2027-03-10"}, date(2027, 1, 4)) == ("2027-03-10", "A data é a que o plano anual traz na linha 7.")
     dia, frase = complemento_do_pedido.data_da_compra({"numero": 7, "data": "2027-01-01"}, date(2027, 1, 4))
-    assert dia == "2027-04-04" and "já passou" in frase
+    assert dia == "2027-04-05" and "já passou" in frase and frase.endswith("o primeiro dia útil daqui a 90 dias.")          # 04/04/2027 é domingo
+
+
+@pytest.mark.parametrize("hoje, sai", [
+    (date(2027, 1, 4), date(2027, 4, 5)),             # domingo
+    (date(2027, 1, 5), date(2027, 4, 5)),             # segunda, e a sugestão fica nela
+    (date(2026, 12, 26), date(2027, 3, 29)),          # Sexta-feira da Paixão
+    (date(2027, 8, 4), date(2027, 11, 3)),            # Finados, numa terça
+    (date(2027, 10, 2), date(2028, 1, 3)),            # véspera do Ano Novo: a sugestão passa para o ano seguinte, e o plano e a lei são os dele
+])
+def test_a_data_sugerida_e_sempre_um_dia_util(hoje, sai):
+    assert complemento_do_pedido.data_da_compra({}, hoje)[0] == sai.isoformat() and complemento_do_pedido.ano_da_compra(hoje) == sai.year
+    assert complemento_do_pedido.sugerir_motivo([], {}, hoje)[0]["data"] == sai.isoformat()
+
+
+def test_a_data_que_a_pessoa_escreve_nao_anda_para_o_dia_util(con, fonte, saude, pedido, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(tela, "perguntar_ao_modelo", lambda perguntas: {})
+    domingo = HOJE + timedelta(days=30 + (6 - (HOJE + timedelta(days=30)).weekday()))
+    corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
+    campos = _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "outra", "dotacao_outra": "1131.10.301.0016.2110.33903000"}
+    assert tratar(fonte, "/completar", "POST", campos | {"data": domingo.strftime("%d/%m/%Y")}, sessao=saude)["statusCode"] == 303
+    with acesso_do_piloto.acao_do_usuario(con, con.execute("SELECT usuario_id FROM complemento_do_pedido WHERE assunto = 'motivo' AND confirmado ORDER BY id DESC LIMIT 1").fetchone()[0]) as a:
+        gravada = a.execute("SELECT valor FROM complemento_do_pedido WHERE assunto = 'motivo' AND confirmado ORDER BY id DESC LIMIT 1").fetchone()[0]
+    assert domingo.weekday() == 6 and gravada["data"] == domingo.isoformat()
 
 
 def test_da_pesquisa_de_precos_em_diante_os_dados_nao_mudam_mais():
