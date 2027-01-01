@@ -1136,6 +1136,9 @@
     }
     const alvo = (b && b.getAttribute('formtarget')) || forma.getAttribute('target');
     if (alvo && alvo !== '_self') { prende(b); setTimeout(() => solta(b), 1500); return; }
+    // o botão de outro formulário também tira a pessoa da página. O celular da Apple não faz a pergunta do navegador, e o que ela escreveu se perdia calado
+    const suja = !podeSair && sujas().find((f) => f !== forma);
+    if (suja) { e.preventDefault(); perguntaAoSair(suja, () => tentaDeNovo(forma, b)); return; }
     const regiao = post ? null : regiaoDe(forma);
     const s = segura(e);
     parte(b, forma, regiao, moldeDe(forma, regiao), () => { if (s.outro) return false; mandaForma(forma, b); return true; }, post ? destinoDe(forma, b) : pedidoDe(forma, b).url);
