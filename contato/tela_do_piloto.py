@@ -1406,6 +1406,7 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
                        # sem JavaScript, a opção à vista que a pessoa marcou vem em v_n
                        "item": guardado or campos.get(f"i_{n}", "") or campos.get(f"v_{n}", ""), "busca": busca, "procura": procura, "aplicada": (busca or texto) if guardado else escrito(f"a_{n}"),
                        "por_mostrar": bool(guardado), "marca": campos.get(f"c_{n}", "")[:len(DA_PESSOA) + 500]})
+        _por_o_detalhe(segredo, linhas[-1], campos.get(f"d_{n}", ""))
     secretaria = valores["secretaria"] if central else (cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
     if not linhas:
         erro = visual.FALTA_TUDO
@@ -1461,6 +1462,21 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
             l.update(marca="", item="")
         return conferir(estas)
     return pagina(400, "Não foi possível abrir o pedido: " + str(retorno.get("texto") or "confira os campos") + ".")
+
+
+def _por_o_detalhe(segredo: str, linha: dict, resposta: str) -> None:
+    """Sem JavaScript, a resposta da pergunta do detalhe (contato/detalhe_do_preco.py) chega em d_n e entra aqui no texto da linha. O item continua o mesmo, e quem respondeu sobre ele o confirmou.
+    Com JavaScript, o texto já vem com ela."""
+    texto, resposta = linha["texto"], resposta.strip()
+    junto = f"{texto}, {resposta}"
+    if not resposta or not texto or texto.endswith(resposta) or len(junto) > 500:
+        return
+    from contato import detalhe_do_preco  # só aqui: quem não responde não paga a importação
+    if not detalhe_do_preco.ligada():
+        return
+    if _quem_escolheu(segredo, linha):
+        linha["marca"] = DA_PESSOA + junto
+    linha.update(texto=junto, aplicada=junto if linha["aplicada"] == texto else linha["aplicada"])
 
 
 def _procurar(fonte: Fonte, usuario_id: int, textos: list[str]) -> dict[str, dict]:

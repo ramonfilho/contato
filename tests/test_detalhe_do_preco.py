@@ -1,0 +1,82 @@
+"""A pergunta do detalhe que muda o preço, no servidor (contato/detalhe_do_preco.py), sem modelo de IA."""
+import pytest
+
+from contato import detalhe_do_preco as detalhe
+from contato import tela_do_piloto as tela
+from contato import tela_visual as visual
+
+PILHA = {"nome": "PILHA", "rotulo": "TAMANHO", "diferenca": 1.2, "respostas": [["grande", 490, 7.7], ["palito", 1340, 1.9]]}
+SACO = {"nome": "SACO PLÁSTICO LIXO", "rotulo": "CAPACIDADE", "diferenca": .68, "respostas": [["30 L", 1477, 13.5], ["100 L", 3700, 30.2]]}
+POLO = {"nome": "CAMISETA", "rotulo": "TIPO GOLA", "diferenca": .33, "respostas": [["careca", 2660, 18.7], ["polo", 900, 37.6]]}
+SWITCH = {"nome": "SWITCH", "rotulo": "QUANTIDADE PORTAS", "diferenca": 15, "respostas": [["8", 810, 147.5], ["24", 900, 1938.0]]}
+DA_PILHA = {"tipo": "material", "codigo": 7, "descricao": "PILHA, NOME: PILHA"}
+
+
+@pytest.fixture
+def ligada(monkeypatch):
+    monkeypatch.setenv(detalhe.CHAVE, "sim")
+    monkeypatch.setattr(detalhe, "MUDA_O_PRECO", .3)
+    monkeypatch.setattr(detalhe, "_itens", lambda: {tuple(detalhe.palavras(i["nome"])): i for i in (PILHA, SACO, POLO, SWITCH)})
+
+
+def test_sem_o_numero_ou_sem_a_chave_nada_aparece(ligada, monkeypatch):
+    assert detalhe.pergunta("pilha", "PILHA, NOME: PILHA")
+    monkeypatch.setattr(detalhe, "MUDA_O_PRECO", None)
+    assert detalhe.pergunta("pilha", "PILHA, NOME: PILHA") is None
+    monkeypatch.setattr(detalhe, "MUDA_O_PRECO", .3)
+    monkeypatch.delenv(detalhe.CHAVE)
+    assert detalhe.pergunta("pilha", "PILHA, NOME: PILHA") is None
+
+
+def test_a_diferenca_menor_que_o_numero_nao_pergunta(ligada, monkeypatch):
+    monkeypatch.setattr(detalhe, "MUDA_O_PRECO", .5)
+    assert detalhe.pergunta("camiseta branca", "CAMISETA, COR: BRANCA") is None and detalhe.pergunta("pilha", "PILHA")
+
+
+def test_as_perguntas_e_o_que_entra_no_texto(ligada):
+    assert detalhe.pergunta("saco de lixo preto", "SACO PLÁSTICO LIXO, COR: PRETA") == {"pergunta": "Qual a capacidade?", "respostas": [("30 L", "capacidade 30 L"), ("100 L", "capacidade 100 L")]}
+    assert detalhe.pergunta("camiseta branca", "CAMISETA, COR: BRANCA") == {"pergunta": "Qual o tipo de gola?", "respostas": [("careca", "tipo de gola careca"), ("polo", "tipo de gola polo")]}
+    assert detalhe.pergunta("switch gerenciável", "SWITCH") == {"pergunta": "Qual a quantidade de portas?", "respostas": [("8", "8 portas"), ("24", "24 portas")]}
+
+
+@pytest.mark.parametrize("texto,descricao", [
+    ("saco de lixo 100 litros", "SACO PLÁSTICO LIXO, COR: PRETA"), ("saco de lixo 60l", "SACO PLÁSTICO LIXO, COR: PRETA"), ("pilha palito", "PILHA"), ("pilha, tamanho palito", "PILHA"),      # o texto já diz
+    ("camisa gola polo", "CAMISETA, COR: BRANCA"), ("pilha", "PILHA, TAMANHO: PALITO , MODELO: AAA"),                    # o item escolhido já diz
+    ("bola", "BOLA FUTEBOL, MATERIAL: COURO")])                                                                          # o item não tem detalhe medido
+def test_o_que_ja_foi_dito_nao_se_pergunta(ligada, texto, descricao):
+    assert detalhe.pergunta(texto, descricao) is None
+
+
+def linha(**mais):
+    return {"n": 1, "texto": "pilha", "aplicada": "pilha", "encaixe": {"opcoes": [DA_PILHA], "escolhido": "material:7"}, "marca": "", **mais}
+
+
+def test_a_linha_traz_a_pergunta_sem_resposta_marcada(ligada):
+    html = visual.item_da_linha(1, linha())
+    assert html.count("data-detalhe=") == 1 and "Qual o tamanho?" in html and 'value="tamanho palito"' in html and "checked" not in html and visual.DETALHE_DO_PRECO in html
+
+
+def test_so_a_pergunta_do_item_escolhido_aparece_e_nunca_duas_na_linha(ligada):
+    html = visual.item_da_linha(1, linha(encaixe={"opcoes": [DA_PILHA], "escolhido": ""}))
+    assert 'data-detalhe="material:7" hidden' in html
+    forno = [{"tipo": "material", "codigo": c, "descricao": f"FORNO, VOLTAGEM: {v}"} for c, v in ((1, "110 V"), (2, "220 V"))]
+    assert "data-detalhe" not in visual.item_da_linha(1, linha(medida={"rotulo": "VOLTAGEM", "itens": forno}))
+
+
+def test_desligada_a_linha_e_a_de_antes():
+    assert detalhe.MUDA_O_PRECO is None and not detalhe.ligada()
+    assert "data-detalhe" not in visual.item_da_linha(1, linha())
+
+
+def test_sem_javascript_a_resposta_entra_no_texto_e_o_item_fica(ligada):
+    l = {"texto": "pilha", "aplicada": "pilha", "item": "material:7", "marca": tela._selo("s" * 32, "pilha", "material:7")}
+    tela._por_o_detalhe("s" * 32, l, "tamanho palito")
+    assert (l["texto"], l["aplicada"], l["item"], tela._quem_escolheu("s" * 32, l)) == ("pilha, tamanho palito", "pilha, tamanho palito", "material:7", "pessoa")
+    tela._por_o_detalhe("s" * 32, l, "tamanho palito")                                     # com JavaScript, o texto já vem com ela
+    assert l["texto"] == "pilha, tamanho palito"
+
+
+def test_sem_javascript_a_resposta_nao_escolhe_o_item_por_ninguem(ligada):
+    l = {"texto": "pilha", "aplicada": "pilha", "item": "material:7", "marca": ""}
+    tela._por_o_detalhe("s" * 32, l, "tamanho palito")
+    assert l["texto"] == "pilha, tamanho palito" and tela._quem_escolheu("s" * 32, l) == ""

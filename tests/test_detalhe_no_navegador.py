@@ -1,0 +1,121 @@
+"""A pergunta do detalhe que muda o preço, no Novo pedido, num navegador de verdade e sem janela. Sem o Playwright ou sem o Chromium instalado, o arquivo é pulado."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+from contato import detalhe_do_preco as detalhe
+from contato import tela_visual as visual
+from tests.test_detalhe_do_preco import PILHA, SACO
+from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do Chromium
+from tests.test_pedido_no_navegador import _abriu, _gravados, tela_do_pedido  # noqa: F401 - a fixture da página
+from tests.test_telas_sem_corte_no_navegador import con  # noqa: F401 - a fixture do banco
+
+playwright = pytest.importorskip("playwright.sync_api")
+DO_ARQUIVO = detalhe._itens
+ITENS = [(21, "PILHA, NOME: PILHA"), (22, "PILHA, MATERIAL: ALCALINA"), (23, "PILHA, TAMANHO: PALITO , MODELO: AAA"), (24, "SACO PLÁSTICO LIXO, COR: PRETA")]
+
+
+@pytest.fixture(autouse=True)
+def ligada(monkeypatch, con):  # noqa: F811
+    monkeypatch.setenv(detalhe.CHAVE, "sim")
+    monkeypatch.setattr(detalhe, "MUDA_O_PRECO", .3)
+    monkeypatch.setattr(detalhe, "_itens", lambda: {tuple(detalhe.palavras(i["nome"])): i for i in (PILHA, SACO)})
+    con.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) "
+                "SELECT i.tipo, x.codigo, x.descricao, i.grupo_codigo, i.grupo_nome, i.situacao, i.incluido_em FROM item_do_catalogo_federal i, unnest(%s::int[], %s::text[]) x(codigo, descricao) "
+                "WHERE i.tipo = 'material' AND i.codigo = 1", ([c for c, _ in ITENS], [d for _, d in ITENS]))
+
+
+def _escolher(t, n, codigo):
+    """O item da linha pela lista, ou pela opção à vista quando há."""
+    a_vista = t.linha(n, f"[data-a-vista] input[value='material:{codigo}']")
+    if a_vista.count():
+        a_vista.click()
+    else:
+        t.na_tela(n).click()
+        t.pg.locator(f"#i_{n}-opcoes li").filter(has_text=f"Material {codigo} ").click()
+
+
+def _a_pergunta(t, n=1):
+    return t.linha(n, "[data-detalhe]:visible")
+
+
+def _pilha(t, codigo=21):
+    t.escrever(1, "pilha")
+    t.pg.click("h1")
+    playwright.expect(t.linha(1, "[name='i_1']")).to_have_count(1)
+    _escolher(t, 1, codigo)
+
+
+def test_a_pergunta_aparece_com_o_item_e_a_resposta_entra_no_texto(tela_do_pedido, con):  # noqa: F811
+    t = tela_do_pedido
+    _pilha(t)
+    playwright.expect(_a_pergunta(t)).to_have_count(1)
+    assert _a_pergunta(t).locator("legend").inner_text() == "Qual o tamanho?" and not t.linha(1, "[data-detalhe] input:checked").count()
+    consultas = len(t.consultas)
+    _a_pergunta(t).get_by_text("palito").click()
+    playwright.expect(t.pg.locator("#t_1")).to_have_value("pilha, tamanho palito")
+    _a_pergunta(t).get_by_text("grande").click()                                          # a resposta nova toma o lugar da outra
+    playwright.expect(t.pg.locator("#t_1")).to_have_value("pilha, tamanho grande")
+    t.pg.wait_for_timeout(300)
+    assert len(t.consultas) == consultas and t.item(1).input_value() == "material:21"     # o item fica, e nada é consultado de novo
+    t.falta()
+    t.pg.click("button[value=abrir]")
+    _abriu(t)
+    assert _gravados(con) == [(21, "pilha, tamanho grande")]
+
+
+def test_a_pessoa_segue_sem_responder(tela_do_pedido, con):  # noqa: F811
+    t = tela_do_pedido
+    _pilha(t)
+    playwright.expect(_a_pergunta(t)).to_have_count(1)
+    t.falta()
+    t.pg.click("button[value=abrir]")
+    _abriu(t)
+    assert _gravados(con) == [(21, "pilha")]
+
+
+def test_o_item_que_ja_diz_o_tamanho_nao_pergunta_e_a_resposta_sai_com_ele(tela_do_pedido):  # noqa: F811
+    t = tela_do_pedido
+    _pilha(t)
+    _a_pergunta(t).get_by_text("palito").click()
+    _escolher(t, 1, 22)                                                                   # a mesma pergunta: a resposta continua valendo
+    playwright.expect(t.pg.locator("#t_1")).to_have_value("pilha, tamanho palito")
+    _escolher(t, 1, 23)
+    playwright.expect(t.pg.locator("#t_1")).to_have_value("pilha")
+    playwright.expect(_a_pergunta(t)).to_have_count(0)
+    t.falta()
+
+
+def test_quem_ja_disse_no_texto_nao_ve_a_pergunta(tela_do_pedido):  # noqa: F811
+    t = tela_do_pedido
+    t.escrever(1, "pilha palito")
+    t.pg.click("h1")
+    playwright.expect(t.linha(1, "[name='i_1']")).to_have_count(1)
+    assert not t.linha(1, "[data-detalhe]").count()
+
+
+@pytest.mark.parametrize("largura", [1385, 390])
+def test_a_pergunta_com_oito_respostas_cabe_na_tela(tela_do_pedido, monkeypatch, largura):  # noqa: F811
+    """Com o arquivo de verdade: o saco de lixo tem oito capacidades."""
+    monkeypatch.setattr(detalhe, "_itens", DO_ARQUIVO)
+    t = tela_do_pedido
+    t.pg.set_viewport_size({"width": largura, "height": 900})
+    t.escrever(1, "saco plástico lixo")
+    t.pg.click("h1")
+    playwright.expect(t.linha(1, "[name='i_1']")).to_have_count(1)
+    _escolher(t, 1, 24)
+    playwright.expect(_a_pergunta(t)).to_contain_text(visual.DETALHE_DO_PRECO)
+    assert _a_pergunta(t).locator("legend").inner_text() == "Qual a capacidade?" and _a_pergunta(t).locator("input").count() == 8
+    caixa = _a_pergunta(t).bounding_box()
+    assert caixa["x"] >= 0 and caixa["x"] + caixa["width"] <= largura
+    assert t.pg.evaluate("document.documentElement.scrollWidth") <= largura
+    fotos = os.environ.get("FOTOS_DO_DETALHE")
+    for nome in ("pergunta", "respondida") if fotos else ():
+        if nome == "respondida":
+            _a_pergunta(t).get_by_text("100 L").click()
+        t.pg.evaluate("scrollTo(0, 0)")
+        t.pg.wait_for_timeout(400)
+        t.pg.screenshot(path=str(Path(fotos) / f"{nome}_{largura}.png"), full_page=True)
