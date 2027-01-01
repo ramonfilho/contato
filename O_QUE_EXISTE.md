@@ -1103,6 +1103,9 @@ Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
   botão Ver tudo (`contato/tela_estatica/tela.js`). Quando as três só mudam numa medida, a linha pergunta a medida que
   falta ("Qual a voltagem?") com as que o Catálogo tem, e cada resposta leva a um item que diz o mesmo que o pedido no resto (`contato/medida_que_falta.py`, operação `pedido.medidas`, testes em `tests/test_medida_que_falta.py`). O mesmo texto não paga
   o modelo duas vezes na mesma prefeitura (`contato/item_ja_escolhido.py`), e `scripts/pensa_os_itens.py` pensa antes os textos que ela já comprou.
+  Desde 01/01/2027 a conexão com o modelo se abre antes da pergunta, o toque que mantém a cópia acordada carrega os módulos da escolha, e a busca do Catálogo procura menos famílias com a pessoa
+  esperando. O banco lento acaba com o prazo de 2,8 segundos, e a resposta do modelo que chega depois dele fica guardada para o próximo pedido igual. Cada escolha deixa no registro se o modelo
+  respondeu (`ia`) e quanto demoraram o banco e ele (`ms_do_banco`, `ms_do_modelo`, `ms`), com testes em `tests/test_ia_do_item_a_tempo.py`.
   A escolha da pessoa vence a do sistema: ela continua quando a resposta chega depois, quando a linha é consultada de novo, quando a pessoa volta à página e quando a
   consulta não responde (`itemDela` e `escolheu` no `tela.js`, `_encaixar` em `contato/tela_do_piloto.py`). Testes em `tests/test_escolha_do_item.py`,
   `tests/test_item_ja_escolhido.py`, `tests/test_compras_por_item.py`, `tests/test_pedido_pelo_catalogo.py` e, nos motores do Safari e do Chrome,
