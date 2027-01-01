@@ -113,7 +113,7 @@ resource "aws_lambda_function" "compras_leitor" {
 # 1- pagamentos.ler tenta cada mês até 3 vezes, em uns 14 minutos (contato/pagamentos_do_municipio.py). Se o portal continuar fora, o relógio dela
 #    chama de novo às 7, às 9 e às 11 horas (26/12/2026). As três quedas de 24 a 26/12 passaram dos 14 minutos, e a de 24/12 acabou entre 05:46 e 06:08.
 # 2- plano.rotina repete o pedido ao portal federal que falhou por erro passageiro (carga_mapa/rodada.py), e os relógios dela rodam em 3
-#    dias seguidos. O dia seguinte lê o órgão que ficou sem plano conferido no mês, e o PDF das secretarias é lido nos 3 dias.
+#    dias seguidos. O dia seguinte lê o órgão que ficou sem plano conferido no mês, e o do Município é lido nos 3 dias.
 # 3- plano.ler e plano.secretarias não têm relógio. Quem chama à mão recebe o erro e chama de novo.
 # O alarme de erro (alerta.tf) avisa na primeira falha, e nos pagamentos quando a rodada das 11 horas também falha.
 resource "aws_lambda_function_event_invoke_config" "compras_leitor_repeticao" {

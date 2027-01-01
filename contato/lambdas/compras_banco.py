@@ -109,6 +109,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    (as linhas de DFD que contato/plano_pdf.py leu do PDF do plano anual). Casa cada item do plano com a linha do PDF, casa o nome
    com o cadastro de secretarias e grava uma linha por item em secretaria_do_item_do_plano, sem duplicar (contato/secretaria_do_plano.py).
    Devolve as contagens e a lista de nomes que o cadastro não tem.
+   secretaria_do_plano.do_portal (31/12/2026) recebe prefeitura e id_pca e anota a secretaria que o portal nacional traz em cada linha, sem apagar a que o banco já tem.
+   É a que a rotina do plano chama. A gravar fica para o arquivo que a prefeitura entregar, porque nenhum programa baixa mais o PDF.
 11- as cinco do pacote 1 e 2 da ligação do plano (migração 0009). documentos_da_compra.pendentes recebe limite (1 a 500), cnpj
    (opcional) e espera_dias (0 a 365, dias até tentar de novo uma lista que falhou, fora a que nem respondeu, que volta sem espera) e devolve as compras que ainda precisam de leitura, com os arquivos que já foram lidos. Desde 19/12/2026 só vem compra de órgão
    'incluido' na lista do cliente, e puladas_fora_da_lista conta, por situação do órgão, as que ficaram de fora sem nada escrito. Desde 23/12/2026
@@ -206,7 +208,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    os tipos de parte seguros das compras que o banco já tem.
 21- as doze da página da compra (27/12/2026, migração 0057). compra.listar e compra.ler dizem em que ponto cada compra está e de quem é a vez. compra.andar envia, aprova ou
    devolve com o motivo, e muda a etapa na mesma transação (contato/compra_em_andamento.py). compra.anotar guarda o responsável, o prazo e o número do SEI. compra.mudar_a_forma
-   grava a forma da compra que a pessoa escolheu e a leva à etapa certa, e compra.seguir_a_sugestao manda a de valor pequeno para quem aprova a justificativa. compra.justificar guarda a frase da secretaria. As documento.*
+   grava a forma da compra que a pessoa escolheu e a leva à etapa certa, e compra.seguir_a_sugestao manda a de valor pequeno para quem aprova a justificativa. compra.justificar guarda a frase da secretaria.
+   compra.mudar_o_tipo e compra.anotar_a_obra são da obra e do serviço de engenharia (contato/obra.py). As documento.*
    guardam o texto de cada documento por versão e por parte, e são também a porta do programa que escreve (contato/documentos_do_processo.py diz a ordem delas).
 22- as três do fim da compra (27/12/2026, migração 0063). compra.andar aceita também liberacao, com o que veio escrito no papel da CCOAF, do jurídico ou da autoridade, e
    compra.arquivo devolve o arquivo anexado nela (contato/liberacoes_da_compra.py). documento.montar escreve a requisição por regra, sem modelo de linguagem
@@ -287,7 +290,7 @@ INSTANCIA = "compras"
 OPERACOES = ("leis.para_ler", "leis.artigos", "leis.leitura_gravar", "leis.candidatas", "leis.gravar", "leis.estado", "leis.assunto", "leis.trecho", "catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gravar_varias", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "acesso.mudar_usuario", "acesso.nomear_aprovador", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos",
-             "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
+             "secretaria_do_plano.gravar", "secretaria_do_plano.do_portal", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.somas_dos_textos", "documentos_da_compra.citacoes", "plano_anual.contar",
              "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar", "leitura_de_imagem.saidas",
              "leitura_de_imagem.numeros_pendentes", "leitura_de_imagem.paginas_pendentes", "leitura_de_imagem.completar_numeros",
@@ -309,7 +312,7 @@ OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar", "respost
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("acesso.identificar_usuario", "complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.confirmar_linha", "complemento.preparar", "complemento.medidas", "complemento.responder_medidas", "complemento.rascunho")   # a entrega, os tamanhos, o plano e a dotação do pedido
-OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "compra.mudar_a_forma", "compra.seguir_a_sugestao", "compra.justificar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
+OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "compra.mudar_a_forma", "compra.seguir_a_sugestao", "compra.justificar", "compra.mudar_o_tipo", "compra.anotar_a_obra", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
               "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.trocar_dado", "documento.desfazer_troca", "documento.devolver_o_termo", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.candidatos", "precos.soltar", "precos.guardar", "precos.pedir_de_novo", "precos.justificar_todas",
               "consultadas.pesquisa", "consultadas.um_item", "consultadas.anotar", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
 OPERACOES += ("acesso.nomes_que_ficaram", "acesso.decidir_o_que_ficou")   # o nome de conta apagada que continua nos textos: a pessoa vê os trechos e decide
@@ -620,6 +623,15 @@ def secretaria_do_plano_gravar(con: db.Conexao, argumentos: dict) -> dict:
         raise EventoInvalido(str(erro)) from None
 
 
+def secretaria_do_plano_do_portal(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"prefeitura", "id_pca"}:
+        raise EventoInvalido("secretaria_do_plano.do_portal recebe so prefeitura e id_pca")
+    try:
+        return secretaria_do_plano.gravar_do_portal(con, prefeitura=_texto(argumentos, "prefeitura"), id_pca=_texto(argumentos, "id_pca"))
+    except secretaria_do_plano.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
 def _limite(argumentos: dict, maximo: int, padrao: int) -> int:
     limite = argumentos.get("limite", padrao)
     if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= maximo:
@@ -859,8 +871,9 @@ CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campo
 
 CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A regra de cada uma está em compra_em_andamento.py e em documentos_do_processo.py
     "compra.listar": ({"usuario_id"}, {"pagina", "por", "filtro"}), "compra.ler": ({"usuario_id", "processo_id"}, set()),
-    "compra.andar": ({"usuario_id", "processo_id", "etapa", "acao", "por"}, {"motivo", "liberacao", "visto"}), "compra.anotar": ({"usuario_id", "processo_id", "etapa", "campos"}, set()),
+    "compra.andar": ({"usuario_id", "processo_id", "etapa", "acao", "por"}, {"motivo", "liberacao", "visto"}), "compra.anotar": ({"usuario_id", "processo_id", "etapa", "campos"}, {"sobre"}),
     "compra.mudar_a_forma": ({"usuario_id", "processo_id", "forma"}, {"motivo", "visto"}), "compra.seguir_a_sugestao": ({"usuario_id", "processo_id"}, set()), "compra.justificar": ({"usuario_id", "processo_id", "porque"}, set()),   # contato/forma_da_compra.py e contato/estudo_dispensado.py
+    "compra.mudar_o_tipo": ({"usuario_id", "processo_id", "tipo"}, {"ciente"}), "compra.anotar_a_obra": ({"usuario_id", "processo_id", "campos"}, {"sobre"}),   # contato/obra.py
     "documento.comecar": ({"usuario_id", "processo_id", "tipo"}, {"de_novo", "sobre"}), "documento.retomar": ({"usuario_id", "processo_id", "tipo"}, set()),
     "documento.partes": ({"usuario_id", "documento_id", "redator", "partes"}, set()),
     "documento.gravar_parte": ({"usuario_id", "documento_id", "ordem", "estado"}, {"texto", "quadros", "avisos", "exigencias", "vez"}),
@@ -1389,6 +1402,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return conferencia_da_copia.conferir(con, listas)
     if op == "secretaria_do_plano.gravar":
         return secretaria_do_plano_gravar(con, argumentos)
+    if op == "secretaria_do_plano.do_portal":
+        return secretaria_do_plano_do_portal(con, argumentos)
     if op == "plano_anual.gravar":
         return plano_anual_gravar(con, argumentos)
     if op == "plano_anual.conferidos":

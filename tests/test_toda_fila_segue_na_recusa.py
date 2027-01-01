@@ -158,23 +158,6 @@ def plano_anual(m: Mundo):
     return [t_plano.lidos(r) for r, _ in dias], [t_plano.SEM_PLANO, t_plano.CNPJ], f"{t_plano.OUTRO_CNPJ}/2026", lista_visivel(pedir)
 
 
-def pdf_do_plano(m: Mundo):
-    marcas, lidos = BancoDasMarcas(), []
-    de_2026 = compras_leitor.pdfs_publicados(t_plano.PAGINA_DA_PREFEITURA)[0]["endereco"]
-    planos = [{"id_pca": f"{t_plano.CNPJ}-0-1/{ano}", "ano": ano, "cnpj": t_plano.CNPJ} for ano in (2026, 2027)]
-    for _ in range(3):
-        marcas.passam_os_dias()
-        gravados: list[str] = []
-        pedir = lambda op, a: marcas(op, a) if op.startswith("recusas_do_portal.") else gravados.append(a["id_pca"][-4:]) or {}  # noqa: B023, E731
-        try:
-            compras_leitor.ler_secretarias(pedir, t_plano.CLIENTE, planos, t_plano.SEM_LIMITE, dormir=lambda s: None, buscar=t_plano.Prefeitura(
-                m.pasta, pagina=t_plano.PAGINA_DA_PREFEITURA + t_plano.PDF_DE_2027, respostas={de_2026: RECUSA}))
-        except compras_leitor.FonteRecusou:
-            pass
-        lidos.append(gravados)
-    return lidos, ["2027"], "2026", marcas.filas[recusas_no_banco.PDF_DO_PLANO]
-
-
 def _tres_noites(rodada):
     """As filas que guardam a marca num dicionário: três rodadas, um dia depois da outra."""
     marcas: dict[str, str] = {}
@@ -328,7 +311,6 @@ LUGARES = {  # a fila: o arquivo dela, quantas chamadas da função comum são d
     "as compras abertas": ("carga_mapa/prorrogacao.py", 1, compras_abertas),
     "as janelas da consulta das assinaturas": ("contato/fontes/pncp_assinatura.py", 2, janelas_das_assinaturas),
     "o plano anual de cada órgão": ("contato/compras_leitor.py", 1, plano_anual),
-    "o PDF do plano de cada ano": ("contato/compras_leitor.py", 1, pdf_do_plano),
     "as edições do diário do Tribunal de Contas": ("contato/decisoes_doc_tce_mg.py", 1, edicoes_do_diario),
     "as buscas do diário do Tribunal de Contas": ("contato/decisoes_atualizacao.py", 1, buscas_do_diario),
     "as compras da noite": ("contato/documentos_da_compra_leitor.py", 1, compras_da_noite),

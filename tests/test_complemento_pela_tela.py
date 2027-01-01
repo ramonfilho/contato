@@ -9,7 +9,7 @@ from decimal import Decimal
 
 import pytest
 
-from contato import acesso_do_piloto, complemento_do_pedido, db, orcamento_da_prefeitura, tela_do_complemento
+from contato import acesso_do_piloto, banco_do_piloto, complemento_do_pedido, db, orcamento_da_prefeitura, plano_anual, plano_pdf, secretaria_do_plano, tela_do_complemento
 from contato import tela_do_piloto as tela
 from tests import medidas_de_mentira
 from tests.test_pedido_pelo_catalogo import (  # noqa: F401 - con e fonte são as peças de teste de lá
@@ -272,6 +272,37 @@ def test_a_linha_sem_secretaria_no_plano_aparece_para_todas_com_o_aviso(con, fon
         certo = _campos(corpo) | {"acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "outra", "dotacao_outra": codigo}
         assert tratar(fonte, "/completar", "POST", pede | certo | {"plano": "11"}, sessao=sessao)["statusCode"] == 303
         assert re.search(r"A compra está na linha 11 do plano anual de contratações de \d{4}, Grupo, sem secretaria no plano\.", tratar(fonte, "/compra", consulta=f"processo={numero}", sessao=sessao)["body"])
+
+
+@pytest.mark.parametrize("com_secretaria", [0, 1, 2])      # de 4 linhas
+def test_o_plano_novo_sem_secretaria_ainda_nao_chegou_e_a_tela_segue_no_anterior_com_o_aviso(con, fonte, saude, pedido, monkeypatch, com_secretaria):  # noqa: F811
+    """O caso da conferência de 31/12/2026: a rotina grava o plano do ano da compra como o portal nacional o publica, sem dizer de quem é cada linha, e a tela dizia que toda compra estava fora do plano.
+    Quando a secretaria das linhas chega num arquivo, a tela passa a usar o plano novo."""
+    ano = complemento_do_pedido.ano_da_compra(HOJE)
+    with db.escrever(con):
+        for tabela in ("plano_anual_de_contratacoes", "item_do_plano_anual"):
+            con.execute(f"UPDATE {tabela} SET ano = %s WHERE id_pca = 'p'", (ano - 1,))
+    itens = [plano_anual.linha_do_item({"numeroItem": n, "descricaoItem": classe, "classificacaoSuperiorNome": classe, "quantidadeEstimada": 1, "valorUnitario": 100 * n, "valorTotal": 100 * n,
+                                        "unidadeRequisitante": "FUNDO MUNICIPAL DE SAÚDE" if n - 20 < com_secretaria else None}) for n, classe in ((20, "GRUPO"), (21, "TECIDOS"), (22, "GRUPO"), (23, "TECIDOS"))]
+    banco_do_piloto.gravar_plano(con, plano_anual.PlanoLido("novo", "18715508000131", ano, plano_anual.cabecalho_do_plano({"idPcaPncp": "novo", "anoPca": ano}), itens))
+    feito = secretaria_do_plano.gravar_do_portal(con, prefeitura="contagem", id_pca="novo")
+    assert (feito["itens"], feito["no_cadastro"]) == (4, com_secretaria)
+    monkeypatch.setattr(tela, "perguntar_ao_modelo", lambda perguntas: {"plano": "ASSUNTOS: 1\nSERVEM: 1"})
+    pede = {"token": tok(saude), "processo": pedido}
+    corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
+    for visto in (corpo, tratar(fonte, "/completar", "POST", pede | {"acao": "modelo"}, sessao=saude)["body"]):
+        assert _campos(visto)["plano"] == "7" and "Linha 20:" not in visto
+        assert f"O plano de {ano} ainda não está no sistema, e o que vale aqui é o de {ano - 1}." in visto
+    certo = _campos(corpo) | {"acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "registro"}
+    assert tratar(fonte, "/completar", "POST", pede | certo, sessao=saude)["statusCode"] == 303
+    papel = tratar(fonte, "/documento", consulta=f"processo={pedido}&tipo=pedido", sessao=saude)["body"]
+    assert "para a linha 7" in papel and complemento_do_pedido.FORA_DO_PLANO not in html.unescape(papel)
+
+    secretaria_do_plano.gravar(con, prefeitura="contagem", id_pca="novo",
+                               linhas=[plano_pdf.LinhaDoPdf(n, f"{n}/{ano}", "FUNDO MUNICIPAL DE SAÚDE", i["descricao"], 1, i["valor_unitario"], i["valor_total"], n) for n, i in zip(range(20, 24), itens, strict=True)])
+    outro = re.search(r"processo=(\d+)", abre(fonte, saude, [("papel sulfite a4", "20")], escolhas={1: "material:1001"})["headers"]["location"]).group(1)
+    visto = tratar(fonte, "/completar", consulta=f"processo={outro}", sessao=saude)["body"]
+    assert _campos(visto)["plano"] in ("20", "22") and "ainda não está no sistema, e o que vale aqui" not in visto
 
 
 def test_quem_nao_tem_unidade_no_orcamento_escreve_a_dotacao_a_mao(con, fonte, monkeypatch):  # noqa: F811

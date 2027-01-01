@@ -20,7 +20,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from contato import estudo_dispensado, etapas_da_compra, forma_da_compra, previsao_de_recursos, regras_do_edital
+from contato import estudo_dispensado, etapas_da_compra, forma_da_compra, obra, previsao_de_recursos, regras_do_edital
 
 NOME = "Montada pelo sistema"
 ORDEM_DOS_CAMPOS = ("requisicao", "pedido", *(e for e, _ in etapas_da_compra.ETAPAS if e not in ("requisicao", "pedido")))      # de quem é o nome e o dia que valem primeiro
@@ -167,9 +167,12 @@ def partes(compra: Mapping[str, Any], estudo: Sequence[Mapping[str, Any]], termo
         if not tem:
             sem_preco.append(n)
         linhas.append([str(n), i["texto"], str(i["codigo"] or "Sem código"), _quantidade(i["quantidade"]), i["unidade"] or "", dinheiro(preco["unitario"]) if tem else "", dinheiro(preco["total"]) if tem else ""])
-    total = precos.get("total")
+    total, da_planilha = obra.total(compra), obra.valor(compra) if obra.e_de_engenharia(compra) else None
     valor = f"Valor total estimado: {regras_do_edital.reais_por_extenso(float(total)) if total is not None else '[FALTA: o valor estimado da compra, que vem da pesquisa de preços]'}."
-    if total is not None:
+    if da_planilha is not None:          # a planilha traz um valor só, e a pesquisa de preços não vale para a obra
+        valor += " Ele vem da planilha da engenharia."
+        linhas = [l[:5] for l in linhas]
+    elif total is not None:
         valor += " Ele vem da pesquisa de preços desta compra."
         if sem_preco:
             valor += f' {"O item" if len(sem_preco) == 1 else "Os itens"} {", ".join(map(str, sem_preco))} ainda {"está" if len(sem_preco) == 1 else "estão"} sem preço: [FALTA: o preço que falta].'
@@ -178,7 +181,8 @@ def partes(compra: Mapping[str, Any], estudo: Sequence[Mapping[str, Any]], termo
     pedido += [f"Processo no SEI: {sei}."] if sei else []
     pedido += [f"Linha do plano anual: {linha_do_plano}"] if linha_do_plano else []
     pedido += ["Esta compra segue a Lei 14.133/2021, do começo ao fim. A requisição é emitida no Sigma, com este texto."]
-    junto = ("Vão junto com esta requisição:\n\n- o mapa de preços, que sai da pesquisa de preços\n- o termo de referência aprovado\n- a previsão de recursos, que está pronta na parte 7, para assinar\n"
+    dos_precos = "o mapa de preços, que sai da pesquisa de preços" if da_planilha is None else "a planilha orçamentária da engenharia"
+    junto = (f"Vão junto com esta requisição:\n\n- {dos_precos}\n- o termo de referência aprovado\n- a previsão de recursos, que está pronta na parte 7, para assinar\n"
              "- o checklist da Secretaria de Administração\n\nDepois de aprovada pelo setor de compras, a requisição vai à CCOAF, preenchida por completo e assinada.")
     exigencias = {g: list(_exigencias(g)) for g in ("pedido", "dinheiro", "junto", "previsao")}
     if DE_PASSAGEM.search(_sem_acento(" ".join([p["titulo"], *(i["texto"] for i in itens)]))):
@@ -187,7 +191,7 @@ def partes(compra: Mapping[str, Any], estudo: Sequence[Mapping[str, Any]], termo
         exigencias["junto"] += _exigencias("passagens")
     dotacao = (compra.get("pedido") or {}).get("dotacao") or next(iter([*_codigos_da_dotacao(termo), *_codigos_da_dotacao(estudo)]), "")
     previsao, quadros_da_previsao = previsao_de_recursos.montar(compra, termo, dotacao, _responsavel(compra))
-    quadro = {"titulo": "Itens da requisição", "cabeca": ["Número", "Item", "Código", "Quantidade", "Unidade", "Valor unitário", "Valor total"], "linhas": linhas}
+    quadro = {"titulo": "Itens da requisição", "cabeca": ["Número", "Item", "Código", "Quantidade", "Unidade", *(["Valor unitário", "Valor total"] if da_planilha is None else [])], "linhas": linhas}
     textos = (("pedido", "O pedido", "\n\n".join(pedido), []), ("motivo", "Por que comprar", _por_que_comprar(compra, estudo), []), ("itens", "Itens, quantidades e valores", valor, [quadro]),
               ("dinheiro", "De onde sai o dinheiro", _a_dotacao(compra, termo, estudo), []), ("responsavel", "Responsável e prazo", _responsavel_e_prazo(compra), []),
               ("junto", "O que vai junto", junto, []), ("previsao", previsao_de_recursos.TITULO, previsao, quadros_da_previsao))

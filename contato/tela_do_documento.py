@@ -21,7 +21,7 @@ from typing import Any
 
 from contato import estudo_dispensado, forma_da_compra
 from contato import etapas_da_compra as etapas
-from contato import nuvem
+from contato import nuvem, obra
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.avisos_da_compra import dia as dia_gravado
@@ -104,7 +104,7 @@ def _parte(p: dict[str, Any], contexto: dict[str, Any]) -> str:
         comum = {"tipo": tipo, "ordem": n}
         ferramentas = (f'<a class="br-button secondary small" href="{abre}" data-abre="corrigir-{n}" aria-label="Corrigir a parte {n}">Corrigir</a>'
                        # o papel da compra sem licitação é colado do modelo da prefeitura, e o agente redator não sabe escrevê-lo
-                       + ("" if contexto.get("colado") else f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="parte_de_novo", sobre=p["id"], **comum)}'
+                       + ("" if contexto.get("na_obra") or contexto.get("colado") else f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="parte_de_novo", sobre=p["id"], **comum)}'
                        f'<button class="br-button small" type="submit" aria-label="Escrever de novo a parte {n}"{"" if contexto["ligado"] else " disabled"}>Escrever de novo</button></form>'))
         formulario = (f'<form class="corrigir" id="corrigir-{n}" method="post" action="{_e(base)}{tc.DOCUMENTO}" data-ui-protege{"" if aberta else " hidden"}>'
                       f'{tc.escondidos(cascata, compra, de, acao="corrigir", **comum)}<div class="br-textarea"><label for="texto-{n}">Texto da parte {n}</label>'
@@ -384,6 +384,9 @@ def _quanto_custa(compra: dict, linha: dict[str, Any]) -> str:
     total = (compra.get("precos") or {}).get("total")
     fechada = total is not None and etapas.situar(compra)["numero"] > etapas.ORDEM["pesquisa-de-precos"] + 1
     da_compra = f"O valor estimado da compra é {visual.reais(Decimal(str(total)))}, pela pesquisa de preços que o setor de compras fechou." if fechada else "O valor da compra sai da pesquisa de preços."
+    if compra.get("de_obra") and (not fechada or obra.valor(compra)):          # na obra o valor é o da planilha da engenharia
+        valor, mes = obra.valor(compra), (compra.get("obra") or {}).get("data_base")
+        da_compra = (f"O valor é {visual.reais(valor)}, pela planilha da engenharia{f', com data-base de {mes}' if mes else ''}." if valor else "O valor sai da planilha da engenharia.")
     do_plano = (f"O plano anual de {linha['ano']} prevê {visual.reais(Decimal(str(linha['valor'])))} para a linha {linha['numero']}, em que esta compra está. "
                 if linha.get("valor") and linha["confirmado"] else "")
     return do_plano + da_compra
@@ -400,7 +403,7 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
     p, m = compra["processo"], compra["modelo"]
     linhas = [[i["texto"], tc.quantidade_falada(i["quantidade"]), i["unidade"] or "", f'{i["codigo"]}: {i["descricao"]}' if i["codigo"] else "Sem item no Catálogo Federal"]
               for i in compra["itens"]]
-    modelo = "O modelo ainda não foi escolhido." if m is None else "A compra segue sem modelo." if m["origem"] == "sem_modelo" else f'{m["objeto"]}\n{m["orgao"]}'
+    modelo = "A obra não usa modelo." if etapas.situar(compra)["momento"] in (etapas.DA_ENGENHARIA, etapas.FORA_DO_SISTEMA) else "O modelo ainda não foi escolhido." if m is None else "A compra segue sem modelo." if m["origem"] == "sem_modelo" else f'{m["objeto"]}\n{m["orgao"]}'
     comum = {"estado": "pronta", "avisos": [], "exigencias": [], "por": "sistema", "quem": "", "gravada_em": p["criado_em"], "id": 0}
     aberto = dia_gravado(p["criado_em"])
     quando = f'{visual.data_br(aberto)}, às {p["criado_em"][11:16]}' if aberto else "[FALTA: a data em que o pedido foi aberto]"
@@ -417,9 +420,13 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
 
 def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta: dict[str, str], erro: str = "", digitado: str | None = None) -> str:
     compra, documento, partes = lido["compra"], lido["documento"], lido["partes"]
-    nome, ligado = etapas.nome_do_documento(compra, tipo), redator_ligado(tipo)
+    # na obra o sistema não escreve o estudo, o termo nem o edital, com o redator ligado ou não, e a página não mostra botão de escrever
+    na_obra = not obra.o_sistema_escreve(compra, tipo)
+    nome, ligado = etapas.nome_do_documento(compra, tipo), redator_ligado(tipo) and not na_obra
     s = etapas.situar(compra)
-    contexto = {"base": base, "cascata": cascata, "compra": compra, "tipo": tipo, "de": de, "ligado": ligado, "pode": False}
+    if na_obra and (s["momento"] == etapas.DA_ENGENHARIA or s["momento"] == etapas.FORA_DO_SISTEMA and s["etapa"] == etapas.ETAPA_DO_DOCUMENTO[tipo]):
+        documento, partes = None, []
+    contexto = {"base": base, "cascata": cascata, "compra": compra, "tipo": tipo, "de": de, "ligado": ligado, "na_obra": na_obra, "pode": False}
     aviso = visual.aviso_certo(_aviso_da_correcao(consulta), tira="feito") if consulta.get("feito") == "corrigiu" else visual.aviso_certo("O texto de antes voltou.", tira="feito") if consulta.get("feito") == "desfez" else visual.aviso_certo("Pronto. As frases que você escolheu já dizem o valor de agora.", tira="feito") if consulta.get("feito") == "trocou" else visual.aviso_certo("Ficou gravado que está certo assim.", tira="feito") if consulta.get("feito") == "certo" else ""
     alto, fim, barra, corpo, estado = "", "", "", "", "aprovado"
     if tipo == "pedido":
@@ -430,7 +437,9 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
         estado = etapas.estado_do_documento(compra, tipo)
         marca = tc.etiqueta_do_estado(estado)
         if documento is None or tipo == "estudo_tecnico" and estudo_dispensado.no_lugar_do_estudo(compra):          # o estudo que já existia fica guardado
-            corpo, documento, partes = _sem_documento(base, cascata, compra, tipo, de, ligado, consulta.get("devolver") == "1"), None, []
+            from contato import tela_da_obra  # ela abre os arquivos da compra
+            corpo = tela_da_obra.no_documento(base, compra, tipo, de) if na_obra else _sem_documento(base, cascata, compra, tipo, de, ligado, consulta.get("devolver") == "1")
+            documento, partes = None, []
         else:
             pode = etapas.pode_mexer_no_texto(cascata["usuario"], compra, tipo)
             contexto["pode"] = pode and documento["estado"] == "pronto"
@@ -454,7 +463,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
                 titulo, botoes, barra = _acoes(base, cascata, compra, tipo, de, consulta.get("devolver") == "1")
                 de_novo = (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="de_novo", tipo=tipo, sobre=max([p["id"] for p in partes], default=0))}<button class="br-button" type="submit"{"" if ligado else " disabled"} '
                            'data-ui-pergunta="Escrever tudo de novo?" data-texto="O sistema começa este documento do zero. O texto de agora, com as suas correções, fica guardado." data-sim="Escrever de novo">Escrever tudo de novo</button></form>'
-                           if contexto["pode"] and not contexto["colado"] else "")
+                           if contexto["pode"] and not na_obra and not contexto["colado"] else "")
                 fim = (f'<section class="fim-do-documento" id="fim">{f"<h2>{_e(titulo)}</h2>" if titulo else ""}{botoes}<div class="acoes-linha">{tc.botao_de_baixar(base, compra, tipo)}{de_novo}{tc.botao_de_voltar(base, compra, de)}</div></section>'
                        + _relatorio(partes))
     if partes:
@@ -475,7 +484,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
 def _pedaco(tela: Any, fonte: Any, usuario_id: int, lido: dict, tipo: str, de: str, base: str, cascata: dict) -> dict:
     """O que mudou desde a última pergunta. Se a escrita parou no meio, chama o redator de novo aqui mesmo."""
     documento, compra = lido["documento"], lido["compra"]
-    if documento and documento["parado"] and redator_ligado(tipo):
+    if documento and documento["parado"] and redator_ligado(tipo) and obra.o_sistema_escreve(compra, tipo):
         r = fonte.retomar_documento(usuario_id, compra["processo"]["id"], tipo)
         if r.get("chamar"):
             chamar_o_redator(fonte, usuario_id, compra["processo"]["id"], r)
