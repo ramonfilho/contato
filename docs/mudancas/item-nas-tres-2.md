@@ -13,6 +13,10 @@ ventilador de 3 pás para "6 pás".
 **Material não é opção de quem pede um serviço, nem o contrário.** Em "manutenção de impressoras" entravam dois kits de peças ao lado do serviço certo. Agora, quando o pedido e o item mais provável são
 serviço, os materiais saem das opções e continuam na lista, e a linha mostra uma ou duas. No lugar deles só entra item com o mesmo nome de Catálogo. Nada sai quando os dois discordam, quando o pedido serve
 aos dois tipos ou quando não há nenhum item do tipo pedido. O serviço de confecção continua ao lado do material, porque ele entrega a própria coisa: uma das compras da prova comprou a jaqueta assim.
+- O mais provável é a primeira escolha do modelo, ou a primeira da conta do banco, antes da troca de ordem. A primeira forma da regra olhava quem tinha ficado na frente depois da troca. Em "café preto de
+  boa qualidade adoçado", o modelo escolhia o fornecimento de lanches, e a tela mostrava três cafés em pó. Em 734 pedidos com o modelo e 504 sem ele, a primeira escolha não saiu das opções em nenhum.
+- O que a regra ainda tira: em 230 textos reais de compras do país, parte deles escolhida para provocar o erro, 4 perderam o item comprado, que a versão de antes mostrava em segundo ou terceiro. Nos 4 o
+  texto começa pelo nome de um material, o modelo escolheu um material, e o que se comprou foi um serviço.
 
 **No celular, cada opção ocupa até três linhas.** O resto do texto abre no botão Ver tudo, que não muda a escolha. O campo da lista, que repete a opção marcada, também fica em três linhas.
 
@@ -24,7 +28,7 @@ o texto inteiro. Em 335 pedidos com o modelo, a pergunta apareceu em 4.
 
 | Pedidos | Com o modelo | Sem o modelo |
 | --- | --- | --- |
-| Metade aberta do gabarito, 60 compras | 52 e 54 | 38 e 43 |
+| Metade aberta do gabarito, 60 compras | 52 e 54 | 38 e 42 |
 | 10 casos de Contagem | 8 e 10 | 5 e 8 |
 | 3 pedidos que falharam no ar | 3 e 3 | 1 e 2 |
 | 32 pedidos da conferência de 31/12/2026 | 31 e 32 | 24 e 29 |

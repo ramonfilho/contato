@@ -51,7 +51,7 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from carga_mapa import recusa_do_portal as regra
-from contato import db
+from contato import compras_que_pararam, db
 from contato import fila_da_leitura_de_imagem as fila
 from contato import qualidade_do_texto as qualidade
 from contato.codigo_html_no_texto import sem_codigo_html
@@ -138,7 +138,7 @@ _DO_ORGAO_INCLUIDO = "EXISTS (SELECT 1 FROM orgao_do_cliente o WHERE o.cnpj = c.
 # carga. A revogada, anulada ou suspensa dela não tem documento lido, e sem documento não entra na base de leitura (Decisão 167). A regra
 # olha a situação de hoje: a suspensa que voltar a valer entra sozinha. A compra de 2026 em diante segue como era.
 INICIO_DO_PILOTO = "2026-01-01"
-SITUACOES_FORA_DA_CARGA = ("Revogada", "Anulada", "Suspensa")
+SITUACOES_FORA_DA_CARGA = compras_que_pararam.SITUACOES_DO_PORTAL
 _DE_ANTES_DO_PILOTO = f"COALESCE(c.publicada_em < '{INICIO_DO_PILOTO}', FALSE)"
 _NAO_VALE = "COALESCE(c.situacao IN (" + ", ".join(f"'{s}'" for s in SITUACOES_FORA_DA_CARGA) + "), FALSE)"
 _FORA_PELA_SITUACAO = f"({_DE_ANTES_DO_PILOTO} AND {_NAO_VALE})"

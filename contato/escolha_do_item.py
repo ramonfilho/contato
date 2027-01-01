@@ -294,9 +294,10 @@ def _escolhido(texto: str, itens: list[dict[str, Any]], lidos: list[dict[str, An
     frente = lidos or diferentes(itens[:OPCOES], texto)
     por_nome = {_qual(i): i for i in reversed([*frente, *itens])}
     # com certeza, o tipo do que o modelo escolheu é o que a pessoa pede: serviço ou material
-    ordem = contraria_o_pedido.as_tres(texto, [por_nome[c] for c in dict.fromkeys(map(_qual, [*frente, *itens]))], lidos[0]["tipo"] if lidos and certeza >= CERTEZA_MINIMA else "", len(lidos))
+    candidatos = [por_nome[c] for c in dict.fromkeys(map(_qual, [*frente, *itens]))]
+    ordem = contraria_o_pedido.as_tres(texto, candidatos, lidos[0]["tipo"] if lidos and certeza >= CERTEZA_MINIMA else "", len(lidos))
     medida = pergunta_da_medida(texto, ordem[:A_VISTA], medidas) if lidos and certeza < CERTEZA_MINIMA else None
-    return {"itens": ordem[:OPCOES], "por": "escolha" if lidos else "conta", "duvidou": certeza < CERTEZA_MINIMA, "a_vista": [] if medida else contraria_o_pedido.a_vista(texto, ordem), "medida": medida}
+    return {"itens": ordem[:OPCOES], "por": "escolha" if lidos else "conta", "duvidou": certeza < CERTEZA_MINIMA, "a_vista": [] if medida else contraria_o_pedido.a_vista(texto, ordem, candidatos[0]), "medida": medida}
 
 
 def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], chave: str, chamada: Callable[..., dict] | None = None,
@@ -361,5 +362,5 @@ def pensar_ate_o_fim(texto: str, finalistas: Callable[[list[str]], list[dict[str
     escolha = [por_nome[c] for c in dict.fromkeys([*primeiros, *map(qual, todos)])][:OPCOES]
     if conferir and (servem := que_servem(perguntar(corpo_da_conferencia(texto, escolha)), escolha)):
         escolha = [servem[0], *(i for i in escolha if i is not servem[0])]
-    escolha = contraria_o_pedido.as_tres(texto, escolha, "" if duvida else escolha[0]["tipo"], min(A_VISTA, len({qual(i) for l in leituras for i in l})))
-    return {"itens": escolha, "a_vista": contraria_o_pedido.a_vista(texto, escolha), "duvida": duvida}
+    ordem = contraria_o_pedido.as_tres(texto, escolha, "" if duvida else escolha[0]["tipo"], min(A_VISTA, len({qual(i) for l in leituras for i in l})))
+    return {"itens": ordem, "a_vista": contraria_o_pedido.a_vista(texto, ordem, escolha[0]), "duvida": duvida}
