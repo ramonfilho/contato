@@ -5,6 +5,7 @@ teste. O dia do teste é 09/12/2026 às 10:00, e a compra está aberta quando o 
 """
 from __future__ import annotations
 
+import random
 from datetime import datetime, timedelta
 
 import pytest
@@ -13,7 +14,7 @@ from carga_mapa import prorrogacao as leitor
 from contato import compra_aberta, db, publicacao
 from contato.lambdas import EventoInvalido, banco
 from contato.publicacao import PedidoInvalido
-from tests.test_prorrogacao import AGORA, CNPJ, OUVIDORIA, PortalDeTeste, com_a_lista  # noqa: F401 - fixture do pytest
+from tests.test_prorrogacao import AGORA, CNPJ, OUVIDORIA, PortalDeTeste, _nos, com_a_lista  # noqa: F401 - fixture do pytest
 
 ABERTA = "2026-12-20T18:00:00-03:00"
 
@@ -235,3 +236,69 @@ def test_a_compra_de_credenciamento_e_de_concurso_nao_entra_na_fila_e_a_de_prega
     fila = compra_aberta.a_conferir(con, "pncp", agora=AGORA)
     assert {item["chave_origem"] for item in fila["compras"]} == {chave(1), chave(2), chave(9)}
     assert fila["total"] == 3
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A fila com o índice da migração 0038 (31/12/2026): as mesmas compras de antes, sem abrir a linha de cada marca na tabela
+
+FILA_DE_ANTES = f"""
+SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.situacao, p.cancelada, p.encerra_em, COUNT(*) OVER () AS total,
+       p.atualizado_em, p.recusa_do_portal
+  FROM publicacao p
+ WHERE p.fonte = %(fonte)s
+   AND p.etapa = 'compra'
+   AND p.cancelada = 0
+   AND NOT {compra_aberta.SQL_MODALIDADE_FORA_DA_VENDA}
+   AND p.encerra_em > %(agora)s
+   AND (p.fonte, p.chave_origem) IN (SELECT m.fonte, m.chave_origem FROM contrato_potencial m WHERE m.fonte = %(fonte)s)
+"""
+
+
+def _base_variada(con) -> None:
+    """600 publicações sorteadas com semente fixa, com todo tipo de valor que a fila olha."""
+    sorteio = random.Random(38)
+    linhas = []
+    for n in range(100, 700):
+        linha = compra(n, sorteio.choice([OUVIDORIA, OUVIDORIA, "Merenda escolar"]), cancelada=int(sorteio.random() < 0.1),
+                       modalidade=sorteio.choice([None, 6, 8, 12, 3]), situacao=sorteio.choice(["Divulgada no PNCP", "Suspensa", None]),
+                       encerra_em=sorteio.choice([None, f"2026-12-{sorteio.randint(1, 28):02d}T18:00:00-03:00"]))
+        linhas.append({**linha, "etapa": sorteio.choice(["compra", "compra", "contrato"]), "fonte": sorteio.choice(["pncp", "pncp", "outra_fonte"])})
+    publicacao.gravar(con, linhas[:300])
+    publicacao.gravar(con, linhas[300:])
+    with db.escrever(con):
+        for n in range(100, 700):
+            vezes = sorteio.choice([0, 0, 0, 1, 2])
+            recusa = f"o portal recusou {vezes} {'vez' if vezes == 1 else 'vezes'}, a última em 2026-12-{sorteio.randint(1, 9):02d}T08:00:00-03:00: HTTP 404"
+            con.execute("UPDATE publicacao SET atualizado_em = %s, recusa_do_portal = %s WHERE chave_origem = %s",
+                        (f"2026-12-{sorteio.randint(1, 9):02d}T08:00:00-03:00", recusa if vezes else None, chave(n)))
+
+
+def test_a_fila_devolve_o_mesmo_que_a_consulta_de_antes(con, monkeypatch):
+    _base_variada(con)
+    pedidos = [(fonte, limite, agora) for fonte in ("pncp", "outra_fonte", "sem_nada") for limite in (1, 7, 500)
+               for agora in (AGORA, "2026-11-01T10:00:00-03:00", "2026-12-20T18:00:00-03:00", "2027-06-01T10:00:00-03:00")]
+    de_agora = [compra_aberta.a_conferir(con, fonte, limite, agora=agora) for fonte, limite, agora in pedidos]
+    monkeypatch.setattr(compra_aberta, "_FILA", FILA_DE_ANTES)
+    assert de_agora == [compra_aberta.a_conferir(con, fonte, limite, agora=agora) for fonte, limite, agora in pedidos]
+    assert sum(len(fila["compras"]) for fila in de_agora) > 100 and any(fila["recusados"] for fila in de_agora)
+
+
+def test_a_fila_procura_cada_marca_no_indice_das_compras_em_aberto(con):
+    """Até 31/12/2026 a consulta abria a linha de cada marca da fonte na tabela e levava de 11 a 12 segundos dos 15 da função do banco."""
+    _base_variada(con)
+    con.execute("VACUUM ANALYZE publicacao")
+    pedidos = []
+
+    class Escuta:
+        def execute(self, consulta, valores=None):
+            pedidos.append((consulta, valores))
+            return con.execute(consulta, valores)
+
+    compra_aberta.a_conferir(Escuta(), "pncp", agora=AGORA)
+    (consulta, valores), = pedidos
+    con.execute("SET enable_seqscan = off")  # a tabela do teste é pequena, e nela o banco leria tudo de uma vez
+    con.execute("SET enable_bitmapscan = off")
+    nos = _nos(con.execute("EXPLAIN (FORMAT JSON) " + consulta, valores).fetchone()[0][0]["Plan"])
+    procura, = [no for no in nos if no.get("Relation Name") == "publicacao"]
+    assert procura["Index Name"] == "idx_publicacao_compra_em_aberto"
+    assert "chave_origem = " in procura["Index Cond"] and "encerra_em > " in procura["Index Cond"]

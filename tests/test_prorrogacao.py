@@ -234,7 +234,7 @@ def test_a_migracao_0037_vai_volta_e_roda_de_novo_sem_mudar_nada(con):
     assert fila(con) == antes
     for _ in range(2):
         con.execute("DELETE FROM schema_version WHERE versao >= 37")
-        assert db.migrar(con) == [37]
+        assert db.migrar(con) == [37, 38]
         assert con.execute(existe).fetchone()["n"] == 1
     assert fila(con) == antes
 
