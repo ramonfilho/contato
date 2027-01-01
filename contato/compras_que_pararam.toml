@@ -1,0 +1,155 @@
+# As compras de Contagem que pararam (revogadas, anuladas, canceladas ou suspensas) e que o Portal Nacional ainda mostra como "Divulgada".
+#
+# Para que serve: a compra que não foi até o fim não serve de modelo para o redator (Decisão 167, 23/12/2026). Quando o Portal Nacional diz
+# "Revogada", "Anulada" ou "Suspensa", o sistema já sabe sozinho, pela situação gravada no banco. Esta lista guarda só as que ele não diz.
+#
+# Quem lê: contato/compras_que_pararam.py. Quem confere: tests/test_compras_que_pararam.py.
+#
+# De onde veio: do levantamento de 31/12/2026, que leu a página pública de 287 publicações no Portal de Compras Públicas, onde o pregoeiro
+# registra a parada. A lista é piso: as compras feitas pela Licitar Digital não foram lidas, porque o acesso é restrito.
+#
+# COMO ELA CRESCE
+# 1- Achou uma compra parada que o Portal Nacional mostra como "Divulgada": acrescente um bloco [[compra]] no fim, com
+#      chave     o número de controle do Portal Nacional: CNPJ do órgão, -1-, seis algarismos, barra e o ano
+#      nome      a modalidade e o número, como o edital os escreve
+#      situacao  Revogada, Anulada, Cancelada ou Suspensa
+#      desde     o dia em que ela parou, no formato 2026-12-31
+#      fonte     onde isso está escrito
+# 2- A chave é de uma publicação, e não da compra inteira. A compra publicada mais de uma vez leva um bloco por publicação que parou. A publicação
+#    nova, que seguiu, fica fora daqui e continua servindo de modelo. A publicação mais velha de uma compra que depois foi revogada entra.
+# 3- Aviso de que a prefeitura pretende anular não basta. A Concorrência 033/2025 teve esse aviso em 11/03/2026 e foi homologada em 20/03/2026.
+# 4- A suspensa que voltou na mesma publicação sai daqui. Se ela voltou numa publicação nova, o bloco da velha fica.
+# 5- A mudança vale depois da publicação do código. O repositório é público: nada de nome de pessoa.
+
+[[compra]]
+chave = "18715508000131-1-000031/2024"
+nome = "Dispensa 010/2024, copo descartável"
+situacao = "Revogada"
+desde = "2024-08-08"
+fonte = "Portal de Compras Públicas, registro da revogação"
+
+[[compra]]
+chave = "18715508000131-1-000034/2024"
+nome = "Dispensa 012/2024, chaveiro para o controle do Aedes aegypti"
+situacao = "Revogada"
+desde = "2024-08-20"
+fonte = "Portal de Compras Públicas, registro da revogação"
+
+[[compra]]
+chave = "18715508000131-1-000036/2024"
+nome = "Pregão 009/2024, drones contra o Aedes aegypti"
+situacao = "Revogada"
+desde = "2024-08-07"
+fonte = "Portal de Compras Públicas, registro da revogação"
+
+[[compra]]
+chave = "18715508000131-1-000058/2024"
+nome = "Concorrência 013/2024, limpeza de vias"
+situacao = "Revogada"
+desde = "2024-09-13"
+fonte = "Portal de Compras Públicas, registro da revogação"
+
+[[compra]]
+chave = "18715508000131-1-000073/2024"
+nome = "Credenciamento 002/2024, moradia de interesse social"
+situacao = "Revogada"
+desde = "2024-09-02"
+fonte = "Portal de Compras Públicas, registro da revogação"
+
+[[compra]]
+chave = "18715508000131-1-000074/2024"
+nome = "Pregão 021/2024, óculos para os usuários do SUS"
+situacao = "Revogada"
+desde = "2025-02-18"
+fonte = "Portal de Compras Públicas, registro da revogação"
+
+[[compra]]
+chave = "18715508000131-1-000081/2024"
+nome = "Concorrência 014/2024, Praça Shalon"
+situacao = "Revogada"
+desde = "2024-09-16"
+fonte = "Portal de Compras Públicas, registro da revogação"
+
+[[compra]]
+chave = "18715508000131-1-000124/2024"
+nome = "Pregão 049/2024, material para a iluminação de Natal, primeira publicação"
+situacao = "Revogada"
+desde = "2024-11-26"
+fonte = "Portal de Compras Públicas, decisão de revogação do pregão, na terceira publicação"
+
+[[compra]]
+chave = "18715508000131-1-000154/2024"
+nome = "Pregão 049/2024, material para a iluminação de Natal, segunda publicação"
+situacao = "Revogada"
+desde = "2024-10-29"
+fonte = "Portal de Compras Públicas, documento de revogação de ofício"
+
+[[compra]]
+chave = "18715508000131-1-000179/2024"
+nome = "Pregão 049/2024, material para a iluminação de Natal, terceira publicação"
+situacao = "Revogada"
+desde = "2024-11-26"
+fonte = "Portal de Compras Públicas, decisão de revogação"
+
+[[compra]]
+chave = "18715508000131-1-000132/2024"
+nome = "Pregão 053/2024, locação para a iluminação de Natal"
+situacao = "Revogada"
+desde = "2024-11-26"
+fonte = "Portal de Compras Públicas, decisão de revogação"
+
+[[compra]]
+chave = "18715508000131-1-000259/2024"
+nome = "Pregão 059/2024, locação de veículos sem condutor"
+situacao = "Suspensa"
+desde = "2025-02-28"
+fonte = "Portal de Compras Públicas, termo de suspensão, sem retomada até 31/12/2026"
+
+[[compra]]
+chave = "18715508000131-1-000002/2025"
+nome = "Concorrência 002/2025, iluminação da estrada San Remo"
+situacao = "Suspensa"
+desde = "2025-02-06"
+fonte = "Portal de Compras Públicas, adiamento sem data nova, sem retomada até 31/12/2026"
+
+[[compra]]
+chave = "18715508000131-1-000039/2025"
+nome = "Pregão 033/2025, manutenção de equipamentos odontológicos, primeira publicação"
+situacao = "Cancelada"
+desde = "2025-06-26"
+fonte = "Portal de Compras Públicas, registro do cancelamento. A compra seguiu em publicação nova"
+
+[[compra]]
+chave = "18715508000131-1-000046/2025"
+nome = "Concorrência 017/2025, consultoria para a obra da Bacia B4"
+situacao = "Revogada"
+desde = "2025-10-15"
+fonte = "Portal de Compras Públicas, registro da revogação"
+
+[[compra]]
+chave = "18715508000131-1-000073/2025"
+nome = "Concorrência 024/2025, consultoria para a obra da Avenida Maracanã"
+situacao = "Anulada"
+desde = "2025-12-22"
+fonte = "Portal de Compras Públicas, registro da anulação"
+
+[[compra]]
+chave = "18715508000131-1-000219/2025"
+nome = "Pregão 089/2025, projetor do Cine Teatro, primeira publicação"
+situacao = "Revogada"
+desde = "2026-04-09"
+fonte = "Portal Nacional, que mostra como Revogada a segunda publicação do mesmo pregão (000038/2026). O dia é o da segunda publicação"
+
+[[compra]]
+chave = "18715508000131-1-000124/2026"
+nome = "Pregão 17/2026, drones contra o Aedes aegypti"
+situacao = "Suspensa"
+desde = "2026-08-28"
+fonte = "Portal de Compras Públicas, aviso de suspensão, sem retomada até 31/12/2026"
+
+[[compra]]
+chave = "18715508000131-1-000177/2026"
+nome = "Concorrência 020/2026, recuperação de pavimentação"
+situacao = "Revogada"
+desde = "2026-12-21"
+fonte = "Portal de Compras Públicas, registro da revogação"
