@@ -161,7 +161,7 @@ def test_a_carga_vai_ate_nao_faltar_compra_antiga_e_a_segunda_vez_nao_repete(ban
     banco.commit()
     ditas, chama = [], lambda: {"ok": True, "resultado": certo("complemento.preparar", limite=2)}
     assert carga.roda(chama, 10, ditas.append) == carga.PRONTO
-    assert len(ditas) == 4 and "faltam 3" in ditas[0] and "pronto: 1305 dotações gravadas e 5 compras" in ditas[-1]
+    assert len(ditas) == 4 and "faltam 3" in ditas[0] and f"pronto: {sum(map(len, orcamento_da_prefeitura._do_arquivo()['anos'].values()))} dotações gravadas e 5 compras" in ditas[-1]
     ditas.clear()
     assert carga.roda(chama, 10, ditas.append) == carga.PRONTO and "pronto: 0 dotações gravadas e 0 compras" in ditas[-1]
 
