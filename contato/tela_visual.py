@@ -471,10 +471,13 @@ def _campo_select(id_: str, nome: str, rotulo: str, opcoes: list[tuple[str, str]
             f'<select id="{id_}" name="{nome}"{" disabled" if travado else ""}{atributos}>{itens}</select>{extra}</div>')
 
 
-def _campo_data(id_: str, nome: str, rotulo: str, dia: str) -> str:
-    """O dia escrito como se escreve aqui, 31/12/2026. O campo de data do navegador segue a língua do computador, e num em inglês mostrava o mês antes do dia. `dia` vem em ISO."""
+def _campo_data(id_: str, nome: str, rotulo: str, dia: str, escrito: str | None = None, erro: str = "") -> str:
+    """O dia escrito como se escreve aqui, 31/12/2026. O campo de data do navegador segue a língua do computador, e num em inglês mostrava o mês antes do dia. `dia` vem em ISO.
+    `escrito` é o que a pessoa digitou, quando o envio foi recusado, e `erro` é a frase que fica junto do campo."""
+    valor = escrito if escrito is not None else data_br(dt_.date.fromisoformat(dia)) if dia else ""
+    do_erro = f' data-ui-erro="{_e(erro)}"' if erro else ""
     return (f'<div class="br-input"><label for="{id_}">{_e(rotulo)}</label><input id="{id_}" name="{nome}" type="text" inputmode="numeric" maxlength="10" placeholder="dd/mm/aaaa" '
-            f'value="{_e(data_br(dt_.date.fromisoformat(dia)) if dia else "")}" data-dia data-erro="{_e(ESCREVA_O_DIA)}"></div>')
+            f'value="{_e(valor)}" data-dia data-erro="{_e(ESCREVA_O_DIA)}"{do_erro}></div>')
 
 
 def cartoes_de_resumo(r: dict, central: bool) -> str:

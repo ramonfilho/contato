@@ -340,8 +340,17 @@ class Fonte:
         """Os números do edital, do processo, do pregão e do SEI, com a data da disputa contada de novo (contato/publicacao_da_compra.py)."""
         return self._chamar("compra.deixar_pronta", {"usuario_id": usuario_id, "processo_id": compra_id, "campos": campos, "faltas": faltas})
 
-    def anotar(self, usuario_id: int, compra_id: int, etapa: str, campos: dict) -> dict:
-        return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos})
+    def anotar(self, usuario_id: int, compra_id: int, etapa: str, campos: dict, sobre: int) -> dict:
+        """O responsável e o prazo de uma etapa, ou o número do SEI. `sobre` é a última linha que a pessoa tinha na tela."""
+        return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos, "sobre": sobre})
+
+    def mudar_o_tipo(self, usuario_id: int, compra_id: int, tipo: str, ciente: bool = False) -> dict:
+        """Obra, serviço de engenharia ou compra comum (contato/obra.py). Volta mudou, ou recusado com a frase da regra."""
+        return self._chamar("compra.mudar_o_tipo", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, **({"ciente": True} if ciente else {})})
+
+    def anotar_a_obra(self, usuario_id: int, compra_id: int, campos: dict, sobre: int) -> dict:
+        """Os papéis da engenharia que chegaram, o valor da planilha, a data-base, o prazo e o número do SEI. `sobre` é a última linha que a pessoa tinha na tela."""
+        return self._chamar("compra.anotar_a_obra", {"usuario_id": usuario_id, "processo_id": compra_id, "campos": campos, "sobre": sobre})
 
     def complemento(self, usuario_id: int, compra_id: int) -> dict:
         """A entrega, os tamanhos e a verba do pedido, já com a sugestão (contato/complemento_do_pedido.py)."""
@@ -793,6 +802,8 @@ def _valor(texto: str) -> Decimal | None:
     t = (texto or "").replace("R$", "").replace(" ", "")
     if not t:
         return None
+    if re.fullmatch(r"\d{1,3}(,\d{3})+\.\d{1,2}", t):          # 195,500.00, copiado de uma planilha em inglês: lido como o daqui, virava 195,50
+        t = t.replace(",", "")
     t = t.replace(".", "").replace(",", ".") if "," in t or re.fullmatch(r"[1-9]\d{0,2}(\.\d{3})+", t) else t
     try:
         v = Decimal(t)

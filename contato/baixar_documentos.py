@@ -17,6 +17,7 @@ from typing import Any
 from contato import documento_em_pdf as papel
 from contato import estudo_dispensado, tela_do_documento, tela_dos_precos
 from contato import etapas_da_compra as etapas
+from contato import obra
 from contato import tela_da_compra as tc
 
 TODOS = "todos"
@@ -35,7 +36,7 @@ def incompletos(compra: dict) -> list[str]:
 
 
 def prontos(compra: dict) -> list[str]:
-    """O que o botão de baixar todos leva agora, na ordem do processo."""
+    """O que o botão de baixar todos leva agora, na ordem do processo. Na obra vai também a folha do que a engenharia mandou (contato/obra.py)."""
     fora = incompletos(compra)
     return [t for t in _enviados(compra) if t not in fora]
 
@@ -47,7 +48,8 @@ def _enviados(compra: dict) -> list[str]:
         if tipo == "estudo_tecnico" and estudo_dispensado.no_lugar_do_estudo(compra):          # a justificativa sai em papel depois de aprovada
             return estudo_dispensado.sem_estudo_novo(compra)
         return tipo == "pedido" or (tipo in compra["documentos"] and not papel.e_rascunho(compra, tipo))
-    return [tipo for tipo in papel.NA_ORDEM if vai(tipo)]
+    da_obra = [obra.FOLHA] if compra.get("de_obra") else []
+    return ["pedido", *da_obra, *(tipo for tipo in papel.NA_ORDEM if tipo != "pedido" and vai(tipo))]
 
 
 def _um(fonte: Any, usuario_id: int, compra: dict, cascata: dict, tipo: str) -> bytes | None:
@@ -64,6 +66,8 @@ def _o_papel(fonte: Any, usuario_id: int, compra: dict, cascata: dict, tipo: str
         return papel.mapa(compra, tela_dos_precos.tabela_do_processo(cascata, compra, pesquisa), prefeitura=prefeitura) if pesquisa else None
     if tipo == "pedido":
         return papel.pdf({"compra": compra, "partes": tela_do_documento._do_pedido(compra)}, tipo, prefeitura=prefeitura)
+    if tipo == obra.FOLHA:          # a compra comum não tem esta folha
+        return papel.pdf({"compra": compra, "partes": obra.folha(compra)}, tipo, prefeitura=prefeitura) if compra["de_obra"] else None
     if tipo == "estudo_tecnico" and estudo_dispensado.no_lugar_do_estudo(compra):
         return papel.justificativa(compra, prefeitura=prefeitura) if estudo_dispensado.sem_estudo_novo(compra) else None
     lido = fonte.documento(usuario_id, numero, tipo)
@@ -91,13 +95,15 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         espera_a_casa = fila.submit(ler_cascata)
         compra = fonte.compra(usuario_id, numero) if numero is not None else None
         cascata = espera_a_casa.result()
-        if metodo != "GET" or compra is None or tipo not in (TODOS, *papel.NA_ORDEM):
+        if metodo != "GET" or compra is None or tipo not in (TODOS, obra.FOLHA, *papel.NA_ORDEM):
             return tc.nao_achou(tela, base, cascata)
         quais = prontos(compra) if tipo == TODOS else [tipo]
         feitos = list(fila.map(lambda t: _um(fonte, usuario_id, compra, cascata, t), quais))
     referencia = compra["processo"]["referencia"].replace("/", "-")
     if tipo == TODOS:
         return arquivo(tela, f"Documentos - {referencia}.zip", "application/zip", juntos([(papel.nome_no_papel(compra, t), d) for t, d in zip(quais, feitos, strict=True) if d]))
+    if feitos[0] is None and tipo == obra.FOLHA:
+        return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}")
     if feitos[0] is None:
         return tela._redireciona(base, f"{tc.PRECOS if tipo == papel.MAPA else tc.DOCUMENTO}?processo={numero}" + ("" if tipo == papel.MAPA else f"&tipo={tipo}" + ("#falta-no-papel" if tipo in papel.SO_COMPLETO else "")))
     rascunho = " (rascunho)" if papel.e_rascunho(compra, tipo) else ""
@@ -108,7 +114,7 @@ def bloco_de_baixar(base: str, compra: dict) -> str:
     """O pé da lista de documentos da compra: o botão que baixa todos os prontos, e quais são."""
     fora = [f'<a href="{tc.endereco(base, tc.DOCUMENTO, compra["processo"]["id"], tipo=t)}#falta-no-papel">{tc._e(etapas.nome_do_documento(compra, t))}</a>' for t in incompletos(compra)]
     falta = f'<p>Ainda não {"saem" if len(fora) > 1 else "sai"} em PDF, porque falta preencher: {" e ".join(fora)}.</p>' if fora else ""
-    vao = ["Mapa de preços" if t == papel.MAPA else "Justificativa da compra sem estudo novo" if papel.nome_no_papel(compra, t) == papel.JUSTIFICATIVA else etapas.nome_do_documento(compra, t) for t in prontos(compra)]
+    vao = ["Mapa de preços" if t == papel.MAPA else "Folha dos papéis da engenharia" if t == obra.FOLHA else "Justificativa da compra sem estudo novo" if papel.nome_no_papel(compra, t) == papel.JUSTIFICATIVA else etapas.nome_do_documento(compra, t) for t in prontos(compra)]
     if not vao:
         return f'<div class="baixar-todos">{falta}</div>'
     quais = f'{", ".join(vao[:-1])} e {vao[-1]}' if len(vao) > 1 else vao[0]

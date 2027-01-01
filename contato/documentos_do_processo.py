@@ -37,6 +37,7 @@ from contato import (
     etapas_da_compra,
     ficha_guardada,
     forma_da_compra,
+    obra,
     troca_do_dado,
     verba_da_compra,
 )
@@ -103,6 +104,8 @@ def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
         antes, quem = compra["documentos"].get(tipo), {"id": usuario.id, "papel": usuario.papel}
+        if (de_novo or antes is None) and not obra.o_sistema_escreve(compra, tipo):
+            raise CompraInvalida(obra.SO_A_ENGENHARIA)
         no_lugar_da_justificativa = tipo == "estudo_tecnico" and etapas_da_compra.pode_escrever_o_estudo(quem, compra)
         if no_lugar_da_justificativa:          # o estudo que já existia volta como estava, com o motivo de quem devolveu
             compra_em_andamento._gravar_campo(a, usuario_id, processo_id, estudo_dispensado.ETAPA, estudo_dispensado.CAMINHO, estudo_dispensado.ESCREVER, db.agora_iso())
@@ -127,11 +130,13 @@ def retomar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str) ->
     """Diz à tela para chamar o redator outra vez quando a escrita parou. Só um pedido em cada espera recebe chamar=True, por mais páginas que perguntem,
     e com ele vai quantas chamadas seguidas já não deram nenhuma parte pronta. No teto de falhas do dia ninguém chama, mesmo com a página aberta."""
     _tipo(tipo)
-    falhas = _falhas_de_hoje(con, processo_id, tipo)
+    falhas, cadastro = _falhas_de_hoje(con, processo_id, tipo), compra_em_andamento.do_cadastro(con, usuario_id, processo_id)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         documento = _ultima_versao(a, processo_id, tipo)
         if documento is None:
             raise CompraInvalida(FORA_DO_ALCANCE)
+        if not obra.o_sistema_escreve(compra_em_andamento.ler_para_gravar(a, processo_id, cadastro), tipo):          # a compra virou obra no meio da escrita
+            return {"documento_id": documento["id"], "tipo": tipo, "chamar": False}
         partes = a.execute(PARTES_DE_AGORA, (documento["id"],)).fetchall()
         escrevendo = documento["terminou_em"] is None or any(p["estado"] != "pronta" for p in partes)
         sinal = max([documento["chamado_em"], *(p["gravada_em"] for p in partes)])
@@ -409,7 +414,9 @@ def escrever_parte_de_novo(con: db.Conexao, usuario_id: int, processo_id: int, *
     usuario, cadastro = _para_a_pessoa(con, usuario_id, processo_id, tipo)
     no_teto = _falhas_de_hoje(con, processo_id, tipo) >= TETO_DE_FALHAS
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-        _, documento, atual = _a_parte(a, usuario, processo_id, tipo, ordem, cadastro)
+        compra, documento, atual = _a_parte(a, usuario, processo_id, tipo, ordem, cadastro)
+        if not obra.o_sistema_escreve(compra, tipo):
+            raise CompraInvalida(obra.SO_A_ENGENHARIA)
         if forma_da_compra.colado_pela_pessoa(documento["redator"]):
             raise CompraInvalida(SO_A_PESSOA_ESCREVE)
         if atual["estado"] != "pronta":

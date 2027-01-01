@@ -132,6 +132,7 @@ def test_toda_gravacao_da_lista_marca_o_envio(banco, quem):  # noqa: F811
     pronta, a_justificar = abrir(saude), abrir(saude, forma="dispensa_por_valor")
     ate(saude, central, pronta, "fim")
     escolher(saude, a_justificar)
+    da_obra = abrir(saude)
     feitas = dict([sem_modelo(quem)[1:], envio_da_secretaria(quem)[1:], cadastro(quem)[1:], ("precos.anotar", precos),
                    ("consultadas.anotar", {**no_item, "acao": "consultou", "empresa": "Empresa Z", "cnpj": "", "dia": precos["dia"]}),
                    ("precos.justificar_todas", dict(usuario_id=saude, processo_id=precos["processo_id"])),
@@ -147,6 +148,7 @@ def test_toda_gravacao_da_lista_marca_o_envio(banco, quem):  # noqa: F811
                    ("compra.mudar_a_forma", dict(usuario_id=saude, processo_id=abrir(saude, forma=None), forma="dispensa_por_valor")),
                    ("compra.justificar", dict(usuario_id=saude, processo_id=a_justificar, porque="É a mesma cadeira que a unidade já usa.")),
                    ("compra.deixar_pronta", dict(usuario_id=central, processo_id=pronta, campos={"numero_do_edital": "1/2027", "numero_do_processo": "2/2027", "numero_do_pregao": "3/2027", "processo_no_sei": "4"})),
+                   ("compra.mudar_o_tipo", dict(usuario_id=saude, processo_id=da_obra, tipo="obra")), ("compra.anotar_a_obra", dict(usuario_id=saude, processo_id=da_obra, campos={"prazo_da_obra": "180 dias"})),
                    *do_complemento(banco, quem), *do_termo(quem)])
     assert set(feitas) == envio_unico.GRAVACOES
     for n, (op, dados) in enumerate(feitas.items(), 1):
