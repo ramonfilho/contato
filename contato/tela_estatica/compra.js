@@ -41,6 +41,15 @@
     var de = /^(plano|dotacao)_outra$/.exec(e.target.name || '');
     if (de && e.target.value.trim()) { $('input[name="' + de[1] + '"][value="outra"]', e.target.form).checked = true; }
   });
+  // o código da lei do orçamento anterior, que saiu da lista do ano, é reconhecido enquanto a pessoa escreve. A lista vem na própria página (tela_do_complemento._do_orcamento)
+  document.addEventListener('input', function (e) {
+    var parte = e.target.closest && e.target.closest('[data-assunto="dotacao"]'), onde = parte && $('[data-de-antes]', parte);
+    if (!onde || e.target.type !== 'text') { return; }
+    var numeros = e.target.value.replace(/\D/g, '').slice(0, 23), saiu = numeros.length === 23 && onde.getAttribute('data-de-antes').split(' ').indexOf(numeros) >= 0;
+    var campo = e.target.closest('.br-input');
+    if (saiu && campo && campo.nextElementSibling !== onde) { campo.after(onde); }
+    onde.textContent = saiu ? onde.getAttribute('data-frase') : '';
+  });
   // mexer é escrever, escolher ou clicar num campo, mesmo na opção que já estava marcada, que não avisa a página. O que a pessoa mexeu, ou o campo em que ela está, nenhuma resposta do sistema troca
   var aoMexer = function (f, faz) {
     ['input', 'change', 'click'].forEach(function (quando) {
