@@ -91,6 +91,7 @@ def _levar(fonte: tela.Fonte, quem: int, compra: int, parada: str) -> int:
         for p in fonte.documento(quem, compra, tipo)["partes"]:
             if p["chave"] != "capa" and "[FALTA:" in p["texto"]:
                 fonte.corrigir_parte(quem, compra, tipo, p["ordem"], re.sub(r"\[FALTA:[^\]]+\]", "15/01/2027", p["texto"]), p["id"])
+    fonte.mudar_a_forma(quem, compra, "licitacao", "", None)      # o preço de exemplo é pequeno, e sem isto a compra seguiria como dispensa
     fonte.chamar("compras_para_escolher.escolher", {"usuario_id": quem, "processo_id": compra, "tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "papel"})
     for etapa, tipo in (("estudo-tecnico", "estudo_tecnico"), ("pesquisa-de-precos", ""), ("termo-de-referencia", "termo_de_referencia")):
         if tipo:

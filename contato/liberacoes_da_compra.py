@@ -2,6 +2,7 @@
 
 Para que serve: os documentos já foram aprovados, cada um na sua etapa, e a compra só segue com o sim de quem está fora do setor de compras. No teste é o setor de compras quem
 registra as três, em nome de cada um, com o dia e o número do papel que chegou.
+Quando o parecer pede correções, entram mais duas no lugar do segundo parecer: a conferência das correções e o atestado do ordenador de despesas (migração 0076).
 Entrada: de quem é a resposta, o que ela diz, o dia, o número, o texto e o arquivo. Processamento: `conferir` recusa o que falta e lê o tipo do arquivo pelos primeiros bytes, e não
 pelo nome. Saída: os campos que compra_em_andamento.andar grava junto com o andamento, na mesma transação, e o arquivo de volta para quem vê a compra (`arquivo`).
 As colunas e a tabela são da migração 0063.
@@ -19,6 +20,7 @@ from contato.processo_da_compra import ProcessoInvalido
 # de quem é: {a resposta: a ação que ela é no andamento da compra}. A primeira é o sim
 RESPOSTAS = {"orcamento": {"ha_dinheiro": "aprovou", "nao_ha_dinheiro": "devolveu"},
              "juridico": {"favoravel": "aprovou", "com_correcoes": "devolveu", "contrario": "devolveu"},
+             "ressalvas": {"atendidas": "aprovou", "pendentes": "devolveu"}, "ordenador": {"atestado": "aprovou", "nao_atestado": "devolveu"},
              "autoridade": {"autorizada": "aprovou", "nao_autorizada": "devolveu"}}
 CAMPOS = {"resposta", "dia", "numero", "texto", "arquivo"}
 TAMANHO_DO_NUMERO, TAMANHO_DO_TEXTO, TAMANHO_DO_NOME, TAMANHO_DO_ARQUIVO = 60, 60_000, 160, 4_000_000
@@ -64,7 +66,7 @@ def conferir(por: str, acao: str, liberacao: Any, motivo: str | None) -> dict[st
     vazia = {"resposta": None, "dia": None, "numero": None, "texto": None, "arquivo": None}
     if por not in RESPOSTAS or acao not in ("aprovou", "devolveu"):
         if liberacao is not None:
-            raise LiberacaoInvalida("só a CCOAF, o jurídico e a autoridade dão liberação")
+            raise LiberacaoInvalida("só a CCOAF, o jurídico, o ordenador de despesas e a autoridade dão liberação")
         return vazia
     if liberacao is None:
         raise LiberacaoInvalida("a resposta da CCOAF, do jurídico e da autoridade entra na página das três liberações, com o dia e o que veio no papel")
@@ -85,6 +87,8 @@ def conferir(por: str, acao: str, liberacao: Any, motivo: str | None) -> dict[st
         raise LiberacaoInvalida("escreva o número da resposta da CCOAF")
     if resposta == "favoravel" and not (texto or arquivo):
         raise LiberacaoInvalida("anexe o parecer ou cole o texto dele")
+    if resposta == "atestado" and not (texto or arquivo):
+        raise LiberacaoInvalida("anexe o atestado ou escreva o nome e o cargo de quem assinou")
     if texto and motivo and texto == motivo.strip():
         texto = None                                    # o motivo já guarda o mesmo texto
     return {"resposta": resposta, "dia": dia.isoformat(), "numero": numero, "texto": texto, "arquivo": arquivo}
