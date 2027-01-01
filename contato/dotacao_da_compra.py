@@ -75,6 +75,10 @@ def do_texto(um: Mapping[str, Any] | None, antes: str, texto: str) -> tuple[str,
     saiu_um = len(list(achar(d))) < len(list(achar(a)))
     if (juntos(d) - juntos(a) or _no_lugar_do_codigo(a, d) or perto(d) - perto(a) or parece(d, saiu_um=saiu_um) - parece(a, saiu_um=saiu_um)):
         raise DotacaoInvalida(NO_CAMPO)
+    # com duas verbas ou mais, a outra é lida e a digitada com erro não: o código que o sistema não lê é recusado do mesmo jeito (31/12/2026)
+    lidos_antes = {c.texto for c in achar(na_tela)}
+    if novos and any(not c.acao and c.texto not in lidos_antes for c in achar(d)):
+        raise DotacaoInvalida(NO_CAMPO)
     if not novos:
         # a verba saiu de um lugar do texto e um número entrou, ou alguém escreveu um código com um algarismo a menos: é a verba mexida à mão, e ela só muda no campo
         velhos, sumiu = {c.texto for c in achar(antes)}, marcado.count(verba_da_compra.COMECO) < antes.count(verba_da_compra.COMECO)

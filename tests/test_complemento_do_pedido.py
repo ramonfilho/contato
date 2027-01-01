@@ -225,8 +225,8 @@ def test_o_motivo_so_diz_o_que_o_pedido_disse_e_pergunta_o_resto(textos, dito, p
     assert "falta_o_porque" not in respondido and "FALTA" not in c.texto_do_assunto("motivo", respondido)
 
 
-def test_nenhuma_pergunta_ao_modelo_fala_do_motivo_nem_do_plano():
-    assert set(tela_do_complemento.MODELOS) == {"dotacao"} and not [n for n in dir(c) if n.startswith("SISTEMA_") and n != "SISTEMA_DA_DOTACAO"]
+def test_nenhuma_pergunta_ao_modelo_fala_do_motivo():
+    assert set(tela_do_complemento.MODELOS) == set(tela_do_complemento.ESFORCOS) == {"dotacao", "plano"} and not [n for n in dir(c) if n.startswith("SISTEMA_") and n != "SISTEMA_DA_DOTACAO"]
 
 
 # ---- a primeira verba vem com três opções, todas da lei do orçamento

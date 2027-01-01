@@ -364,6 +364,25 @@ def test_nenhum_pedaco_apagado_do_codigo_deixa_um_codigo_errado_no_texto():
             assert not re.search(r"\d", resto), (dito, resto) if not verba else (dito, verba, resto)
 
 
+@pytest.mark.parametrize("quantas", [1, 2, 3])
+def test_o_codigo_com_um_algarismo_errado_nunca_fica_no_texto(quantas):
+    """Com duas verbas, 914 de 2.774 erros de um algarismo ficavam no texto, porque a outra verba era lida e a errada passava junto (conferência do pacote 512, 31/12/2026)."""
+    verbas = ["1131.10.301.0016.2110.33903000.01600000", "1131.10.302.0017.2151.33903000.01600000", "1131.10.301.0016.2111.33903000.01600000"][:quantas]
+    um = {"valor": verba_da_compra.valor_de({"codigo": v} for v in verbas), "confirmado": True}
+    antes = f"A despesa corre pela dotação {verba_da_compra.MARCA}. O prazo é de 30 dias."
+    na_tela, recusas = verba_da_compra.mostrar(antes, um), 0
+    for alvo in verbas:
+        erros = {alvo[:n] + d + alvo[n + 1:] for n in range(len(alvo)) if alvo[n] != "." for d in "0123456789"} | {alvo[:n] + alvo[n + 1:] for n in range(len(alvo))} | {alvo[:n] + d + alvo[n:] for n in range(len(alvo) + 1) for d in "05"}
+        for errado in erros - {alvo}:
+            try:
+                texto, _ = dotacao_da_compra.do_texto(um, antes, na_tela.replace(alvo, errado))
+            except dotacao_da_compra.DotacaoInvalida:
+                recusas += 1
+                continue
+            assert not re.search(r"\d{3}", texto), errado
+    assert recusas > 100
+
+
 def test_o_numero_no_nome_da_acao_nao_segura_a_correcao():
     um = {"valor": {"codigo": VELHA, "nome_da_acao": "Manutenção do SAMU 192", "natureza": "material de consumo"}, "confirmado": True}
     na_tela = verba_da_compra.mostrar(verba_da_compra.FRASE, um)

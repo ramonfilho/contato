@@ -227,6 +227,66 @@
     window.addEventListener('pagehide', function () { guarda(true); });
     document.addEventListener('visibilitychange', function () { if (document.hidden && Date.now() - ultima >= ENTRE) { guarda(); } });      // o celular pode fechar a página escondida sem avisar
 
+    // ---- o plano anual: o número da demanda (DFD) acha o item na lista que veio na página, na hora. Quem não tem o número pede ao sistema, e segue preenchendo enquanto ele lê
+    var doPlano = function () { return $('[data-assunto="plano"]', completar); };
+    var mostraOPlano = function (f, um, recado, sim) {
+      $('[data-pergunta-do-plano] strong', f).textContent = um ? um.pergunta : $('[data-pergunta-do-plano]', f).getAttribute('data-em-branco');
+      var casa = $('[data-trecho-do-plano]', f); casa.textContent = '';
+      (um ? um.trecho : []).forEach(function (t) { var p = document.createElement('p'); p.textContent = t; casa.appendChild(p); });
+      $('[data-recado-do-plano]', f).textContent = recado;
+      todos('[name="plano"]', f).forEach(function (r) { r.checked = sim && r.value === 'sim'; });
+      completar.elements.plano_item.value = ''; avisaOPlano(f);
+    };
+    var avisaOPlano = function (f) { var fora = $('[name="plano"][value="fora"]', f); $('[data-fora-do-plano]', f).hidden = !fora.checked; };
+    var achaADemanda = function (escrito, f) {
+      var lido = /(?:^|\D)0*(\d{1,5})(?:\s*[\/-]\s*(\d{4}|\d{2}))?(?!\d)/.exec(escrito), lista = JSON.parse($('[data-demandas]', f).textContent), ano = f.getAttribute('data-ano');
+      if (!lido) { return null; }
+      if (lido[2]) { return lista[lido[1] + '/' + (lido[2].length === 4 ? lido[2] : '20' + lido[2])] || null; }
+      var iguais = Object.keys(lista).filter(function (d) { return d.indexOf(lido[1] + '/') === 0; }).sort();
+      return lista[lido[1] + '/' + ano] || lista[iguais[iguais.length - 1]] || null;
+    };
+    var procurado = null, esperaADemanda = null, procuraADemanda = function () {
+      var f = doPlano(), campo = completar.elements.demanda, escrito = campo.value.trim();
+      clearTimeout(esperaADemanda);
+      if (escrito === procurado) { return; }
+      procurado = escrito;
+      var um = escrito ? achaADemanda(escrito, f) : null;
+      mostraOPlano(f, um, escrito && !um ? 'Não achei a demanda ' + escrito + ' entre as da sua secretaria. Confira o número, ou responda à pergunta.' : '', !!um);
+    };
+    if (doPlano()) {
+      procurado = completar.elements.demanda.value.trim();
+      var naoTem = $('[data-sem-demanda]', completar); if (naoTem) { naoTem.hidden = false; }      // sem JavaScript o botão não faz nada, e fica escondido
+      completar.addEventListener('input', function (e) {
+        if (e.target.name !== 'demanda') { return; }
+        clearTimeout(esperaADemanda);
+        if (/\d\s*[\/-]\s*\d{4}$/.test(e.target.value.trim())) { procuraADemanda(); } else { esperaADemanda = setTimeout(procuraADemanda, 700); }
+      });
+      completar.addEventListener('change', function (e) { if (e.target.name === 'demanda') { procuraADemanda(); } else if (e.target.name === 'plano') { avisaOPlano(doPlano()); } });
+      completar.addEventListener('click', function (e) {
+        var botao = e.target.closest('[data-sem-demanda]');
+        if (!botao || botao.getAttribute('aria-busy')) { return; }
+        var f = doPlano(), respondeu = false, diga = $('[data-recado-do-plano]', f), larga = new AbortController(), desde = Date.now();
+        botao.setAttribute('aria-busy', 'true'); diga.textContent = 'O sistema está lendo os itens da sua secretaria no plano. Siga preenchendo, e a resposta aparece aqui.';
+        aoMexer(f, function () { respondeu = true; });      // quem respondeu ou digitou o número enquanto isso fica com o que pôs
+        completar.addEventListener('submit', function (s) { if (!s.defaultPrevented) { setTimeout(function () { larga.abort(); }, Math.max(0, desde + 300 - Date.now())); } });
+        window.addEventListener('pagehide', function () { larga.abort(); });
+        var envio = new URLSearchParams(); envio.set('acao', 'plano');
+        ['token', 'processo'].forEach(function (n) { envio.set(n, completar.elements[n].value); });
+        fetch(completar.action, { method: 'POST', body: envio, credentials: 'same-origin', signal: larga.signal }).then(function (r) { return r.ok && !r.redirected ? r.text() : ''; }).catch(function () { return ''; }).then(function (html) {
+          var caixa = document.createElement('div'); caixa.innerHTML = html;
+          var nova = $('[data-assunto="plano"]', caixa);
+          botao.removeAttribute('aria-busy');
+          if (respondeu || enviou) { if (!respondeu || !completar.elements.demanda.value.trim()) { diga.textContent = ''; } return; }
+          if (!nova) { diga.textContent = 'O sistema não conseguiu ler o plano agora. Responda à pergunta.'; return; }
+          parado(completar, function () {
+            var estava = f.contains(document.activeElement); f.replaceWith(nova); procurado = ''; if (mexeu.plano) { marca(); }
+            var de = $('[data-sem-demanda]', nova); if (de) { de.hidden = false; }
+            if (estava) { ($('[name="plano"]:checked', nova) || $('[name="plano"]', nova)).focus({ preventScroll: true }); }
+          });
+        });
+      });
+    }
+
     if (completar.hasAttribute('data-perguntar')) {
       if (!mexeu.dotacao) { diz('O sistema ainda está comparando o pedido com as verbas da secretaria. Você já pode confirmar.'); }
       // quem sai da página larga a resposta, e o servidor termina e grava a verba do mesmo jeito. O pedido novo tem 0,3 segundo para sair do navegador antes disso

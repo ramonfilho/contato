@@ -4,7 +4,8 @@ Entrada: o pedido já aberto (a secretaria e os itens), as compras antigas de Co
 Processamento: cada assunto já nasce com a melhor sugestão e com a frase que diz de onde ela saiu. Os tamanhos saem de compras reais (contato/tamanhos_de_compras.py). A entrega e a verba saem das compras antigas da mesma secretaria, e pesa
 mais a que compra coisa parecida e a mais nova.
 A verba (a dotação) é um campo só, com uma ou mais verbas da lei do orçamento. A primeira vem com três opções, que o programa separa e o modelo ordena: ele responde só com números da lista. As outras a pessoa acrescenta pela busca, sem modelo.
-O plano anual é uma pergunta só, está ou não está no plano, e quem responde é a pessoa. O motivo não passa por modelo: ele diz só o que o pedido disse, e o que falta é pergunta para a pessoa (31/12/2026).
+O plano anual é uma pergunta só, que chega respondida: a pessoa digita o número da demanda (DFD) e um programa acha o item, ou, sem o número, o modelo lê as linhas da secretaria e o programa confere
+(contato/demanda_no_plano.py). Quem confirma é a pessoa. O motivo não passa por modelo: ele diz só o que o pedido disse, e o que falta é pergunta para a pessoa (31/12/2026).
 Saída: uma linha por assunto em complemento_do_pedido (migração 0064), com o que foi sugerido e o que a pessoa confirmou. compra.ler a devolve em "pedido" (`do_banco`).
 
 As operações complemento.ler, complemento.o_modelo_disse, complemento.confirmar e complemento.trocar_verba ficam na função do banco (contato/lambdas/compras_banco.py). Quem chama o modelo é a tela.
@@ -22,7 +23,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from contato import acesso_do_piloto, avisos_da_compra, codigo_da_dotacao, db, etapas_da_compra, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras, verba_da_compra
+from contato import acesso_do_piloto, avisos_da_compra, codigo_da_dotacao, db, demanda_no_plano, etapas_da_compra, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras, verba_da_compra
 from contato.passado_das_compras import chave_da_via, mapa_dos_acentos
 from contato.porta_do_cpf import texto_sem_cpf
 from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
@@ -46,8 +47,8 @@ FORA_DO_PLANO = ("Esta compra não está no plano anual de contratações, e por
 ESPERA_DA_PESQUISA = 120                # segundos. A pesquisa das medidas leva de 12 a 18 depois de o pedido abrir, e a que não veio até aqui não segura mais a página
 NAO_MUDA_MAIS = "a compra já está na pesquisa de preços ou depois dela, e estes dados não mudam mais"
 PRIORIDADES = ("baixa", "média", "alta")      # o que o artigo 7 do Decreto Municipal 1.316/2024 aceita
+NO_PLANO = demanda_no_plano.NO_PLANO
 DIAS_ATE_A_COMPRA = 90                  # a data sugerida. A tela diz que é sugestão
-NO_PLANO = "Esta compra está no plano anual de contratações."
 SEM_RESPOSTA_DO_PLANO = "A secretaria ainda não disse se esta compra está no plano anual de contratações."
 O_PORQUE = "para que a secretaria vai usar, e o que aconteceu para precisar agora"
 MOTIVO_SO_DO_PEDIDO = "O texto diz só o que está no pedido. "
@@ -337,6 +338,31 @@ def _como_carga(con: db.Conexao) -> Iterator[None]:
         con.execute("COMMIT")
 
 
+def linhas_do_plano(con: db.Conexao, secretaria: str) -> list[dict[str, Any]]:
+    """As linhas desta secretaria nos planos que o banco tem, do mais novo ao mais velho. A de outra secretaria e a que o plano já retirou não vêm."""
+    with _como_carga(con):
+        return [dict(l) for l in con.execute(
+            "SELECT p.id_pca, p.ano, p.numero_item AS numero, COALESCE(p.classe_nome, p.descricao) AS classe, p.grupo_contratacao AS grupo, p.descricao, p.valor_total AS valor, p.data_desejada AS data "
+            "FROM item_do_plano_anual p JOIN secretaria_do_item_do_plano s USING (id_pca, numero_item) JOIN secretaria se ON se.id = s.secretaria_id "
+            "WHERE se.slug = %s AND p.retirado_em IS NULL ORDER BY p.ano DESC, p.id_pca, p.numero_item", (secretaria,)).fetchall()]
+
+
+def _linhas_para_ler(con: db.Conexao, linhas: list[dict[str, Any]], ano: int) -> list[dict[str, Any]]:
+    """As que o modelo lê: as do plano do ano da compra ou, se ele ainda não chegou ao banco, as do último."""
+    do_ano = _do_ano(con, "item_do_plano_anual", ano)
+    return [l for l in linhas if l["ano"] == do_ano]
+
+
+def _plano_da_tela(con: db.Conexao, p: dict[str, Any], ano: int) -> dict[str, Any]:
+    """O que a pergunta do plano precisa: as demandas da secretaria, para a página achar o item sem ir ao servidor, o que o modelo já disse, e a pergunta a ele, que só sai se a pessoa diz que não tem o número."""
+    if not ainda_muda(p["etapa"]):
+        return {"ano": ano, "demandas": {}, "sugerida": None, "em_duvida": False, "pergunta": None}
+    linhas, dito = linhas_do_plano(con, p["secretaria"]), next((g["valor"] for g in p["gravadas"] if g["assunto"] == "plano" and not g["confirmado"]), {})
+    lido = bool(dito.get("linhas") or dito.get("em_duvida"))
+    return {"ano": ano, "demandas": demanda_no_plano.da_secretaria(linhas), "sugerida": dito if dito.get("linhas") else None, "em_duvida": bool(dito.get("em_duvida")),
+            "pergunta": None if lido else demanda_no_plano.pergunta(p["itens"], _linhas_para_ler(con, linhas, ano), p["nome"])}
+
+
 def compras_antigas(con: db.Conexao, prefeitura: str, secretaria: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(as da secretaria, todas), com o que cada uma diz da entrega e da dotação. A secretaria sai do nome da unidade que comprou e, sem ele, da dotação escrita no edital."""
     with _como_carga(con):
@@ -512,7 +538,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
     abertas = {g["assunto"] for g in p["gravadas"] if not g["pelo_modelo"] and not g["confirmado"]}
     return {"itens": p["itens"], "secretaria": p["nome"], "outros_pedidos": p["outros_pedidos"], "pedido": no_formato(p["gravadas"], p["itens"]), "opcoes": {g["assunto"]: _opcoes_da_tela(g) for g in p["gravadas"]},
             "perguntas": {k: t for k, t in pergunta.items() if k in abertas and p["itens"]}, "preco": medidas(con, usuario_id, processo_id), "rascunho": _rascunho_da_tela(p, usuario_id),
-            "lei": [[verba_da_compra.escrito(d), d["nome_da_acao"], d["natureza"], d["unidade"]] for d in map(da_lei, lei)], "ano_da_lei": ano_da_lei, "ano_da_compra": ano,
+            "lei": [[verba_da_compra.escrito(d), d["nome_da_acao"], d["natureza"], d["unidade"]] for d in map(da_lei, lei)], "ano_da_lei": ano_da_lei, "ano_da_compra": ano, "plano": _plano_da_tela(con, p, ano),
             "visto": max((g["id"] for g in p["gravadas"]), default=0)}
 
 
@@ -555,8 +581,16 @@ def limpar_rascunhos(con: db.Conexao) -> int:
 
 
 def o_modelo_disse(con: db.Conexao, usuario_id: int, processo_id: int, *, respostas: dict[str, str]) -> dict[str, Any]:
-    """Grava a escolha do modelo no lugar da primeira sugestão da verba. O que a pessoa já confirmou não muda, e a resposta fora do formato deixa a sugestão como estava."""
+    """Grava a escolha do modelo no lugar da primeira sugestão da verba, e o item do plano que ele apontou e o programa conferiu. O que a pessoa já confirmou não muda, e a resposta fora do formato
+    deixa a sugestão como estava."""
     p = _o_pedido(con, usuario_id, processo_id)
+    if respostas.get("plano") and not any(g["assunto"] == "plano" and g["confirmado"] for g in p["gravadas"]) and ainda_muda(p["etapa"]):
+        ano = ano_da_compra(date.fromisoformat(db.agora_iso()[:10]))
+        linha = demanda_no_plano.do_modelo(respostas["plano"], _linhas_para_ler(con, linhas_do_plano(con, p["secretaria"]), ano))
+        with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+            if not any(g["assunto"] == "plano" and g["confirmado"] for g in _gravadas(a, processo_id)):
+                _gravar(a, usuario_id, processo_id, "plano", None, demanda_no_plano.valor_de([linha]) if linha else {"em_duvida": True}, [],
+                        demanda_no_plano.PELO_MODELO if linha else demanda_no_plano.EM_DUVIDA, pelo_modelo=True)
     aberta = next((g for g in p["gravadas"] if g["assunto"] == "dotacao" and not g["confirmado"] and not g["pelo_modelo"]), None)
     antes = [aberta["valor"], *aberta["opcoes"]] if aberta else []
     if ordem := [antes[n - 1] for n in numeros_da_resposta(respostas.get("dotacao", ""), "DOTACOES") if 1 <= n <= len(antes)]:
@@ -626,11 +660,18 @@ def _motivo_conferido(m: dict[str, Any], outros: list[dict[str, Any]], hoje: dat
     return {"motivo": motivo, "data": dia, "prioridade": m["prioridade"], "vinculo": vinculo, **_sem_porque(motivo, itens)}
 
 
-def _plano_conferido(plano: dict[str, Any]) -> dict[str, Any]:
-    """Só o sim ou o não da pessoa. A página aberta antes de 31/12/2026 ainda manda o número da linha, e quem escolheu uma linha disse que a compra está no plano."""
+def _plano_conferido(plano: dict[str, Any], linhas: list[dict[str, Any]] | None = None, ano: int = 0) -> dict[str, Any]:
+    """O sim ou o não da pessoa. O sim leva o item da demanda que ela digitou ou, sem número, o que o modelo apontou e a página mostrou ("item": "2026/458"), sempre entre as `linhas` da secretaria.
+    O número que não está entre elas não vai a papel nenhum: fica só o sim. A página aberta antes de 31/12/2026 ainda manda o número da linha, e quem escolheu uma linha disse que a compra está no plano."""
     if plano.get("fora_do_plano"):
         return {"fora_do_plano": True}
     if plano.get("no_plano") or str(plano.get("numero") or "").strip():
+        if escrita := str(plano.get("demanda") or "").strip():
+            demandas = demanda_no_plano.da_secretaria(linhas or [])
+            achada = demanda_no_plano.achar(escrita, demandas, ano)
+            return demanda_no_plano.valor_de(demandas[achada], achada) if achada else {"no_plano": True}
+        if do_modelo := [l for l in linhas or [] if f"{l['ano']}/{l['numero']}" == plano.get("item")]:
+            return demanda_no_plano.valor_de(do_modelo[:1])
         return {"no_plano": True}
     raise ComplementoInvalido("diga se a compra está no plano anual de contratações")
 
@@ -715,7 +756,7 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
             raise ComplementoInvalido("o item não é deste pedido")
         novos.append(("variacao", v["item_id"], _variacao_conferida(itens[v["item_id"]], v)))
     if not plano.get("depois"):                          # a página aberta antes de 31/12/2026, que ainda esperava a linha do plano
-        novos.append(("plano", None, _plano_conferido(plano)))
+        novos.append(("plano", None, _plano_conferido(plano, linhas_do_plano(con, p["secretaria"]), ano_da_compra(hoje))))
     novos.append(("dotacao", None, _dotacao_conferida(con, usuario_id, processo_id, dotacao, p["secretaria"])))
     if precos and (pesquisa := antes.get(("objeto", None))):
         novos.append(("objeto", None, _pesquisa_respondida(pesquisa["valor"], precos)))        # quem seguiu com as perguntas na tela já as viu, e a página da compra não pergunta de novo
@@ -780,7 +821,7 @@ def texto_do_assunto(assunto: str, valor: dict[str, Any], item: dict[str, Any] |
         return f"{(item or {}).get('texto', 'O item')}: {', '.join(partes[:-1])}{' e ' if len(partes) > 1 else ''}{partes[-1]}." if partes else (
             "" if confirmado else f"{(item or {}).get('texto', 'O item')}: a quantidade por {valor['nome']} ainda não foi escrita.")
     if assunto == "plano":
-        return SEM_RESPOSTA_DO_PLANO if not confirmado else FORA_DO_PLANO if valor.get("fora_do_plano") else NO_PLANO
+        return SEM_RESPOSTA_DO_PLANO if not confirmado else FORA_DO_PLANO if valor.get("fora_do_plano") else demanda_no_plano.frase(valor)
     return verba_da_compra.frase(valor, confirmado)
 
 

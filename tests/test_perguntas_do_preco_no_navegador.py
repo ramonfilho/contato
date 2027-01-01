@@ -49,11 +49,13 @@ def _abre(navegador, largura, c, medidas, modelo="", espera=False, aviso=""):  #
     def responde(rota):
         r, arquivo = rota.request, ESTATICA / rota.request.url.split("?")[0].rsplit("/", 1)[-1]
         if r.method == "POST":
-            quer = next(q for q in ("medidas", "modelo", "confirmar") if f"acao={q}" in r.post_data)
+            quer = next(q for q in ("medidas", "modelo", "confirmar", "plano", "rascunho") if f"acao={q}" in r.post_data)
             solto["pedidos"].append("cedo demais" if quer == "medidas" and not solto["sim"] else quer)
             if quer == "confirmar":
                 solto["enviado"] = r.post_data
                 return rota.fulfill(status=200, content_type="text/html; charset=utf-8", body="<h1>Seguiu</h1>")
+            if quer == "rascunho":
+                return rota.fulfill(status=200, body="")
             if quer == "medidas":
                 return rota.fulfill(status=200, content_type="text/html; charset=utf-8", body=medidas) if solto["sim"] else rota.fulfill(status=202, body="")
             if espera:
@@ -148,6 +150,77 @@ def test_quem_confirma_segue_na_hora_mesmo_quando_o_modelo_nao_responde(navegado
     p.click("[data-completar] .acoes button")
     p.locator("h1", has_text="Seguiu").wait_for(timeout=3000)
     assert solto["pedidos"].count("confirmar") == 1 and f"dotacao={DOTACOES[0]['codigo']}" in solto["enviado"] and "dotacao_mais=&" in solto["enviado"]
+
+
+def _com_o_plano(**mais) -> dict:
+    """A secretaria com três demandas: a 630 de 2026 e a de 2027, e a 9, de dois itens."""
+    c = _completo(True, [])
+    c["pedido"]["linha_do_plano"] = {"texto": "", "origem": "", "confirmado": False}
+    linha = lambda ano, numero, classe, valor: {"ano": ano, "numero": numero, "classe": classe, "valor": valor}          # noqa: E731
+    c["plano"] = {"ano": 2027, "demandas": {"630/2026": [linha(2026, 458, "CARIMBOS E MOLDES", 2500.0)], "630/2027": [linha(2027, 12, "TECIDOS", 900.0)], "9/2026": [linha(2026, 7, "CAFÉ", 100.0), linha(2026, 8, "CHÁ", 50.0)]},
+                  "sugerida": None, "em_duvida": False, "pergunta": {"sistema": "s", "texto": "t"}, **mais}
+    return c
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_o_numero_da_demanda_responde_a_pergunta_na_hora_e_sem_ir_ao_servidor(navegador, largura):  # noqa: F811
+    p, solto = _abre(navegador, largura, _com_o_plano(), "")
+    pergunta, trecho, sim = p.locator("[data-pergunta-do-plano]"), p.locator("[data-trecho-do-plano]"), p.locator("[name=plano][value=sim]")
+    for escrito, dita, texto in (("630/2026", "Está no plano anual de 2026, no item 458?", "“CARIMBOS E MOLDES”. Valor previsto: R$ 2.500,00."), ("DFD 0630/26", "de 2026, no item 458?", "CARIMBOS"),
+                                 ("630", "de 2027, no item 12?", "TECIDOS"), ("9", "de 2026, nos itens 7 e 8?", "“CHÁ”. Valor previsto: R$ 50,00.")):
+        p.fill("#demanda", "")
+        p.locator("#demanda").press_sequentially(escrito)
+        pergunta.filter(has_text=dita).wait_for(timeout=2000)
+        assert texto in trecho.inner_text() and sim.is_checked()
+    p.fill("#demanda", "777/2026")
+    p.locator("[data-recado-do-plano]", has_text="Não achei a demanda 777/2026 entre as da sua secretaria").wait_for(timeout=2000)
+    assert pergunta.inner_text() == "A compra está no plano anual de contratações?" and not trecho.inner_text() and not sim.is_checked()
+    p.fill("#demanda", "630/2026")
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth") and "plano" not in solto["pedidos"]
+    p.click("[data-completar] .acoes button")
+    p.locator("h1", has_text="Seguiu").wait_for(timeout=3000)
+    assert "plano=sim" in solto["enviado"] and "demanda=630%2F2026" in solto["enviado"]
+
+
+def test_o_nao_mostra_o_aviso_do_planejamento_e_o_sim_o_esconde(navegador):  # noqa: F811
+    p, _ = _abre(navegador, 1280, _com_o_plano(), "")
+    aviso, resposta = p.locator("[data-fora-do-plano]"), p.locator("[data-assunto=plano] label")
+    assert not aviso.is_visible()
+    resposta.filter(has_text=re.compile("^Não$")).click()
+    assert aviso.is_visible() and "aprovação do secretário de Planejamento" in aviso.inner_text()
+    resposta.filter(has_text=re.compile("^Sim$")).click()
+    assert not aviso.is_visible()
+
+
+@pytest.mark.parametrize("certa", [True, False])
+def test_sem_o_numero_a_pessoa_segue_preenchendo_e_a_resposta_entra_depois(navegador, certa):  # noqa: F811
+    achada = {"no_plano": True, "linhas": [{"ano": 2026, "numero": 458, "classe": "CARIMBOS E MOLDES", "valor": 2500.0}]}
+    depois = tela_do_complemento.bloco_do_plano(_com_o_plano(pergunta=None, **({"sugerida": achada} if certa else {"em_duvida": True})))
+    p, solto = _abre(navegador, 1280, _com_o_plano(), "", modelo=depois, espera=True)
+    assert "plano" not in solto["pedidos"]
+    p.click("[data-sem-demanda]")
+    p.locator("[data-recado-do-plano]", has_text="Siga preenchendo").wait_for(timeout=2000)
+    p.fill("#motivo", "A secretaria precisa disto porque o contrato acabou.")
+    p.wait_for_timeout(200)
+    solto["rota"].fulfill(status=200, content_type="text/html; charset=utf-8", body=depois)
+    p.locator("[data-recado-do-plano]", has_text="achou este" if certa else "não teve certeza").wait_for(timeout=3000)
+    assert p.input_value("#motivo").endswith("o contrato acabou.") and solto["pedidos"].count("plano") == 1
+    assert p.locator("[name=plano]:checked").count() == (1 if certa else 0) and ("CARIMBOS" in p.locator("[data-assunto=plano]").inner_text()) is certa
+    if certa:
+        p.click("[data-completar] .acoes button")
+        p.locator("h1", has_text="Seguiu").wait_for(timeout=3000)
+        assert "plano=sim" in solto["enviado"] and "plano_item=2026%2F458" in solto["enviado"]
+
+
+def test_quem_digita_o_numero_enquanto_o_sistema_le_fica_com_o_numero(navegador):  # noqa: F811
+    depois = tela_do_complemento.bloco_do_plano(_com_o_plano(pergunta=None, em_duvida=True))
+    p, solto = _abre(navegador, 1280, _com_o_plano(), "", modelo=depois, espera=True)
+    p.click("[data-sem-demanda]")
+    p.fill("#demanda", "630/2026")
+    p.wait_for_timeout(200)
+    solto["rota"].fulfill(status=200, content_type="text/html; charset=utf-8", body=depois)
+    p.wait_for_timeout(400)
+    assert p.input_value("#demanda") == "630/2026" and p.locator("[name=plano][value=sim]").is_checked() and "item 458" in p.locator("[data-pergunta-do-plano]").inner_text()
 
 
 def test_a_pergunta_do_plano_sem_resposta_segura_o_envio_e_diz_o_que_falta(navegador):  # noqa: F811

@@ -1,7 +1,8 @@
 """Complete o pedido: o motivo, a entrega, os tamanhos, o plano anual e a verba, numa página só, que abre logo depois de Abrir pedido (27/12/2026).
 
 Entrada: o que complemento_do_pedido.ler devolve, com cada campo já preenchido pela melhor sugestão. Processamento: a página abre na hora, e o compra.js pede ao modelo, sem
-travar a pessoa, a ordem das três opções da verba (acao=modelo), que voltam no lugar das primeiras. O motivo vem só com o que o pedido disse, e a página pergunta o resto. O plano anual é uma pergunta de sim ou não.
+travar a pessoa, a ordem das três opções da verba (acao=modelo), que voltam no lugar das primeiras. O motivo vem só com o que o pedido disse, e a página pergunta o resto.
+O plano anual (Decisão 390): a pessoa digita o número da demanda (DFD), e a página acha o item na lista da secretaria, sem modelo e sem ir ao servidor. Quem não tem o número pede ao modelo (acao=plano), e segue preenchendo enquanto ele lê.
 A verba é um campo só (31/12/2026): a primeira tem três opções, e as outras a pessoa acha na lista da lei do orçamento, que vem na página e se filtra ali mesmo. Depois do estudo aprovado, só a verba
 ainda muda, na mesma rota com so=verba, e todos os documentos leem dali.
 Saída: a pessoa confere, troca o que estiver errado e confirma tudo num botão. O campo recusado volta com o que ela digitou e com a frase do que falta.
@@ -9,9 +10,12 @@ Saída: a pessoa confere, troca o que estiver errado e confirma tudo num botão.
 from __future__ import annotations
 
 import json
+import os
 import re
+from pathlib import Path
 from typing import Any
 
+from contato import demanda_no_plano
 from contato import etapas_da_compra as etapas
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
@@ -24,8 +28,16 @@ ROTA = "/completar"
 INTERVALOS = (("7", "toda semana"), ("15", "a cada 15 dias"), ("30", "todo mês"), ("60", "a cada 2 meses"), ("90", "a cada 3 meses"), ("180", "a cada 6 meses"))
 SUGERIDA = ' <span class="br-tag sit info">Sugerida</span>'
 LINHAS_LIVRES = 2                         # linhas vazias depois dos tamanhos sugeridos
-# A dotação, em 70 compras e seis rodadas: em primeiro de 31 a 34 e entre as 3 de 44 a 47 com o modelo pequeno, por 0,06 centavo. O maior dava 34 e 45, por 0,43, e o pedido passava de 1 centavo.
-MODELOS = {"dotacao": "claude-haiku-5-5"}
+# O modelo de cada pergunta se troca na configuração da função, sem mexer no código. O nome tem de estar em contato/precos_modelo.json. A verba passou ao Sonnet 5.6 em 31/12/2026 (Decisão 384).
+def modelo_de(variavel: str, padrao: str = "claude-sonnet-5-6") -> str:
+    """O modelo que a configuração pede. O nome que não está na tabela de preços não vale, porque a resposta dele quebraria a conta do custo."""
+    pedido = os.environ.get(variavel, "")
+    return pedido if pedido in json.loads((Path(__file__).parent / "precos_modelo.json").read_text(encoding="utf-8"))["modelos"] else padrao
+
+
+MODELOS = {"dotacao": modelo_de("COMPLEMENTO_MODELO_DA_VERBA"), "plano": modelo_de("COMPLEMENTO_MODELO_DO_PLANO")}
+ESFORCOS = {"dotacao": "medium", "plano": "low"}          # os das medidas
+SEM_O_MODELO = "O sistema não conseguiu ler o plano agora. Responda à pergunta."
 PERGUNTA_DO_MOTIVO = ('<p class="ajuda" data-falta-o-porque><strong>Para que a secretaria vai usar, e o que aconteceu para precisar agora?</strong> Pode ser algo que quebrou, um contrato que acabou ou uma ordem da '
                       'Justiça. Escreva no fim do texto. Sem isso, o documento do pedido mostra a falta e não sai em PDF.</p>')
 
@@ -68,11 +80,12 @@ def _em_iso(dia: str) -> str:
     return f"{escrito[3]}-{escrito[2]:0>2}-{escrito[1]:0>2}" if escrito else dia
 
 
-DA_PAGINA = re.compile(r"motivo|data|prioridade|vinculo|endereco|partes|cada_dias|prazo_dias|prazo_uteis|plano|dotacao(_mais|_outra)?|v\d{1,9}([nq]\d{1,2})?|medida_" + CHAVE_DA_MEDIDA)
+DA_PAGINA = re.compile(r"motivo|data|prioridade|vinculo|endereco|partes|cada_dias|prazo_dias|prazo_uteis|plano(_item)?|demanda|dotacao(_mais|_outra)?|v\d{1,9}([nq]\d{1,2})?|medida_" + CHAVE_DA_MEDIDA)
 
 
 DA_VERBA = ("dotacao", "dotacao_mais", "dotacao_outra")          # a opção marcada, as acrescentadas, e o código escrito na página de antes de 31/12/2026
-NOMES_DO_ENVIO = ("plano", *DA_VERBA)
+DO_PLANO = ("plano", "demanda", "plano_item")
+NOMES_DO_ENVIO = (*DO_PLANO, *DA_VERBA)
 
 
 def para_o_rascunho(campos: dict[str, str]) -> dict[str, str]:
@@ -96,7 +109,7 @@ def com_o_rascunho(c: dict) -> dict:
         v["partes"] = por_item.get(v["item_id"], v["partes"])
     com_as_respostas(c, enviado)
     c["enviado"] = {k: campos[k] for k in NOMES_DO_ENVIO if k in campos}
-    tocou = {"motivo": dela, "entrega": da_entrega, "variacao": por_item, "preco": enviado.get("precos"), "plano": "plano" in campos, "dotacao": any(k in campos for k in DA_VERBA)}
+    tocou = {"motivo": dela, "entrega": da_entrega, "variacao": por_item, "preco": enviado.get("precos"), "plano": any(k in campos for k in DO_PLANO), "dotacao": any(k in campos for k in DA_VERBA)}
     c["mexeu"] = " ".join(nome for nome, tem in tocou.items() if tem)
     c["perguntas"] = {k: p for k, p in c["perguntas"].items() if not tocou.get(k)}
     return c
@@ -121,13 +134,44 @@ def bloco_do_motivo(c: dict) -> str:
 
 
 def bloco_do_plano(c: dict) -> str:
-    """Só o sim ou o não. Ninguém procura a linha: nenhuma norma pede o número dela, e a pessoa sabe se a compra foi prevista."""
-    dito = c["pedido"].get("linha_do_plano") or {}
-    marcada = (c.get("enviado") or {}).get("plano") or ("" if not dito.get("confirmado") else "fora" if dito.get("fora_do_plano") else "sim")
+    """A pergunta que chega respondida. Com o número da demanda ou com o item que o modelo apontou e o programa conferiu, ela diz o item, mostra o texto do plano e o valor, e o sim já vem marcado: a
+    pessoa confirma com o botão da página. Sem certeza, a pergunta vem em branco, e nenhum item provável aparece."""
+    dito, plano, enviado = c["pedido"].get("linha_do_plano") or {}, c.get("plano") or {}, c.get("enviado") or {}
+    demandas, sugerida = plano.get("demandas") or {}, plano.get("sugerida") or {}
+    if any(k in enviado for k in DO_PLANO):
+        escrita, marcada = enviado.get("demanda", ""), enviado.get("plano", "")
+        achada = demanda_no_plano.achar(escrita, demandas, plano.get("ano") or 0)
+        do_item = next((v["linhas"] for v in (sugerida, dito) if v.get("linhas") and _item(v["linhas"]) == enviado.get("plano_item")), [])
+        linhas = demandas[achada] if achada else [] if escrita.strip() else do_item
+        marcada = marcada or ("sim" if achada else "")
+    elif dito.get("confirmado"):
+        escrita, linhas, marcada = dito.get("demanda") or "", dito.get("linhas") or [], "fora" if dito.get("fora_do_plano") else "sim"
+    else:
+        escrita, linhas, marcada = "", sugerida.get("linhas") or [], "sim" if sugerida.get("linhas") else ""
     marcada = marcada if marcada in ("", "fora") else "sim"          # o rascunho de antes de 31/12/2026 guardava o número da linha, e quem escolheu uma linha disse que a compra está no plano
-    return ('<fieldset data-assunto="plano"><legend>A compra está no plano anual de contratações?</legend>'
+    pelo_modelo = bool(linhas) and not escrita.strip()
+    recado = (plano.get("recado") or (demanda_no_plano.EM_DUVIDA if plano.get("em_duvida") and not marcada and not escrita.strip() else "")
+              or (demanda_no_plano.PELO_MODELO if pelo_modelo and linhas == sugerida.get("linhas") else "") or (_nao_achei(escrita) if escrita.strip() and not linhas else ""))
+    na_tela = {d: {"pergunta": demanda_no_plano.pergunta_da_tela(ls), "trecho": demanda_no_plano.trecho(ls)} for d, ls in demandas.items()}
+    return (f'<fieldset data-assunto="plano" data-ano="{_e(plano.get("ano") or "")}">{_nome_da_parte("Plano anual de contratações", {"confirmado": False} if pelo_modelo and not dito.get("confirmado") else None)}'
+            + _campo("demanda", "Número da demanda (DFD) no plano, como 630/2026", escrita, ' maxlength="20" autocomplete="off"')
+            + ('<button class="br-button secondary small" type="button" data-sem-demanda hidden>Não tenho o número</button>' if plano.get("pergunta") else "")
+            + f'<p class="ajuda" role="status" data-recado-do-plano>{_e(recado)}</p><div role="radiogroup" aria-labelledby="pergunta-do-plano">'
+            f'<p id="pergunta-do-plano" data-pergunta-do-plano data-em-branco="{_e(demanda_no_plano.pergunta_da_tela([]))}"><strong>{_e(demanda_no_plano.pergunta_da_tela(linhas))}</strong></p>'
+            f'<div data-trecho-do-plano>{"".join(f"<p>{_e(t)}</p>" for t in demanda_no_plano.trecho(linhas))}</div>'
             + _opcao("plano", "sim", "Sim", marcada == "sim", 1, exige="Diga se a compra está no plano anual.") + _opcao("plano", "fora", "Não", marcada == "fora", 2)
-            + '<p class="ajuda">Fora do plano, a compra precisa da aprovação do secretário de Planejamento (Decreto 1.316/2024, artigo 14).</p></fieldset>')
+            + f'</div><p class="ajuda" role="status" data-fora-do-plano{"" if marcada == "fora" else " hidden"}>Fora do plano, a compra precisa da aprovação do secretário de Planejamento (Decreto 1.316/2024, artigo 14).</p>'
+            f'<input type="text" hidden name="plano_item" value="{_e(_item(linhas) if pelo_modelo else "")}">'
+            f'<script type="application/json" data-demandas>{json.dumps(na_tela, ensure_ascii=False).replace("<", chr(92) + "u003c")}</script></fieldset>')
+
+
+def _item(linhas: list[dict]) -> str:
+    """O item do plano como o formulário o devolve, 2026/458. A demanda de dois itens volta pelo número dela."""
+    return f'{linhas[0]["ano"]}/{linhas[0]["numero"]}' if len(linhas) == 1 else ""
+
+
+def _nao_achei(escrita: str) -> str:
+    return f"Não achei a demanda {escrita.strip()} entre as da sua secretaria. Confira o número, ou responda à pergunta."
 
 
 def _codigos_enviados(campos: dict[str, str]) -> list[str]:
@@ -263,12 +307,13 @@ def do_formulario(campos: dict[str, str]) -> dict[str, Any]:
             partes = [{"nome": campos.get(f"{nome}n{k}", ""), "quantidade": campos.get(f"{nome}q{k}", "")} for k in range(MAXIMO_DE_TAMANHOS)]
             variacoes.append({"item_id": int(achado.group(1)), "nome": valor, "partes": [p for p in partes if p["nome"] or p["quantidade"]]})
     plano = campos.get("plano", "")
+    do_plano = {nome: dito for nome, campo in (("demanda", "demanda"), ("item", "plano_item")) if (dito := campos.get(campo, "").strip()[:40])}
     precos = {nome[7:]: valor for nome, valor in campos.items() if nome.startswith("medida_") and re.fullmatch(CHAVE_DA_MEDIDA, nome[7:])}
     visto = {"visto": int(campos["visto"])} if re.fullmatch(r"\d{1,12}", campos.get("visto", "")) else {}
     return {**({"precos": precos} if precos else {}), **visto, "motivo": {**{k: campos.get(k, "") for k in ("motivo", "prioridade", "vinculo")}, "data": _em_iso(campos.get("data", ""))}, "entrega": {"endereco": campos.get("endereco", ""), "partes": campos.get("partes", ""), "cada_dias": campos.get("cada_dias", ""), "prazo_dias": campos.get("prazo_dias", ""),
                         "prazo_uteis": campos.get("prazo_uteis") == "1"}, "variacoes": variacoes,
             # a página aberta antes de 31/12/2026 manda o número da linha do plano, e quem escolheu uma linha disse que a compra está no plano
-            "plano": {"fora_do_plano": True} if plano == "fora" else {"no_plano": True} if plano else {}, "dotacao": da_verba(campos)}
+            "plano": {"fora_do_plano": True} if plano == "fora" else {"no_plano": True, **do_plano} if plano else {}, "dotacao": da_verba(campos)}
 
 
 def da_verba(campos: dict[str, str]) -> dict[str, Any]:
@@ -351,9 +396,17 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     c, erro = None, ""                                                      # montar as sugestões é a parte cara, e quem confirmou não volta a esta página
     if metodo == "POST" and campos.get("acao") == "modelo":
         c = fonte.complemento(usuario_id, numero)
-        if c["perguntas"] and (respostas := tela.perguntar_ao_modelo({k: {**p, "modelo": MODELOS[k], "esforco": "medium"} for k, p in c["perguntas"].items()})):
+        if c["perguntas"] and (respostas := tela.perguntar_ao_modelo({k: {**p, "modelo": MODELOS[k], "esforco": ESFORCOS[k]} for k, p in c["perguntas"].items()})):
             c = fonte.o_modelo_disse(usuario_id, numero, respostas)
         return tela._resposta(200, bloco_da_dotacao(c))
+    if metodo == "POST" and campos.get("acao") == "plano":                    # a pessoa disse que não tem o número da demanda. O que o modelo já respondeu fica gravado, e ele não é perguntado de novo
+        c = fonte.complemento(usuario_id, numero)
+        if c["plano"]["pergunta"]:
+            respostas = tela.perguntar_ao_modelo({"plano": {**c["plano"]["pergunta"], "modelo": MODELOS["plano"], "esforco": ESFORCOS["plano"]}})
+            c = fonte.o_modelo_disse(usuario_id, numero, respostas) if respostas else c
+            if not respostas:
+                c["plano"]["recado"] = SEM_O_MODELO
+        return tela._resposta(200, bloco_do_plano(c))
     if metodo == "POST" and campos.get("acao") == "precos":                   # as perguntas que chegaram depois, respondidas na página da compra
         enviado = do_formulario(campos)
         retorno = fonte.responder_medidas(usuario_id, numero, enviado.get("precos", {}))
