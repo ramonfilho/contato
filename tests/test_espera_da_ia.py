@@ -113,6 +113,14 @@ def test_a_recusa_de_dois_minutos_desiste_sem_esperar_e_diz_quando_voltar(relogi
     assert juiz.chamar("k", PEDIDO, api, 20.0) and len(api.tempos) == 2
 
 
+def test_a_conexao_que_caiu_tarde_nao_se_paga_de_novo_na_mesma_chamada(relogio, monkeypatch):
+    monkeypatch.setattr(juiz, "REPETE_ATE_S", -1.0)
+    api = Api(relogio, "queda")
+    with pytest.raises(juiz.ErroDoJuiz, match="ConnectionResetError") as erro:
+        juiz.chamar("k", PEDIDO, api, 20.0)
+    assert len(api.tempos) == 1 and erro.value.volte_em      # a página, se ainda precisa, pede outra vez
+
+
 def test_as_pessoas_recusadas_juntas_nao_voltam_juntas():
     esperas = {espera_da_ia.pausa(20.0, 1) for _ in range(50)}
     assert len(esperas) == 50 and min(esperas) >= 20 and max(esperas) <= 25

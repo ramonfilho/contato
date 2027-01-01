@@ -38,11 +38,12 @@ _pagina = threading.local()
 
 
 class Passageira(Exception):
-    """Uma recusa ou uma queda que passa sozinha. `pedida` é o retry-after, em segundos, e None quando ele não veio."""
+    """Uma recusa ou uma queda que passa sozinha. `pedida` é o retry-after, em segundos, e None quando ele não veio. `repete` é falso quando
+    a pergunta já foi lida e paga: quem chamou desiste, e só a página pede outra vez."""
 
-    def __init__(self, motivo: str, tipo: str, pedida: float | None = None):
+    def __init__(self, motivo: str, tipo: str, pedida: float | None = None, repete: bool = True):
         super().__init__(motivo)
-        self.tipo, self.pedida = tipo, pedida
+        self.tipo, self.pedida, self.repete = tipo, pedida, repete
 
 
 class Cheia(Exception):
@@ -104,6 +105,7 @@ def insistir(perguntar: Callable[[float], Any], *, modelo: str, tempo_s: float, 
     """A resposta de `perguntar(segundos que ela tem)`, com as recusas que passam sozinhas esperadas aqui. `tempo_s` é o tempo da parte inteira, e `espera_s`, quanto dele pode ser espera
     (sem ele, todo). `perguntar` levanta Passageira no que passa sozinho, e qualquer outro erro sobe como veio."""
     conta, fim, motivo = conta or Conta(), time.monotonic() + tempo_s, "a API pediu para esperar"
+    repete = True
     while True:
         fechada = _falta(_livre_em, modelo)
         if fechada:
@@ -114,10 +116,10 @@ def insistir(perguntar: Callable[[float], Any], *, modelo: str, tempo_s: float, 
                 return perguntar(tempo_s if conta.tentativas == 1 and not conta.esperou_s else max(0.1, fim - time.monotonic()))
             except Passageira as recusa:
                 conta.recusas.append(recusa.tipo)
-                motivo, quanto = str(recusa), pausa(recusa.pedida, len(conta.recusas))
+                motivo, quanto, repete = str(recusa), pausa(recusa.pedida, len(conta.recusas)), recusa.repete
                 if recusa.pedida:
                     _livre_em[modelo] = max(_livre_em.get(modelo, 0.0), time.time() + recusa.pedida)
-        if conta.esperou_s + quanto > (tempo_s if espera_s is None else espera_s) or time.monotonic() + quanto + RESPONDE_EM_S > fim:
+        if not repete or conta.esperou_s + quanto > (tempo_s if espera_s is None else espera_s) or time.monotonic() + quanto + RESPONDE_EM_S > fim:
             _volta_em[modelo] = time.time() + quanto
             raise Cheia(f"{motivo} (tentativas: {conta.tentativas}, esperou {conta.esperou_s:.1f} s)", quanto)
         time.sleep(quanto)

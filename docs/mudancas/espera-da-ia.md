@@ -4,7 +4,8 @@ Cada parte com IA espera o tempo que a API da Anthropic pede e tenta de novo soz
 
 - **Um lugar só responde à recusa**, `contato/espera_da_ia.py`. Ele espera o que o cabeçalho `retry-after` pede, soma uma diferença sorteada entre as pessoas e para no prazo da parte. Sem o cabeçalho, a espera vai de 0,5 a 8 segundos. O teto de gasto do mês também chega como 429 e não se repete, porque não passa esperando. As regras são as da documentação oficial, lida em 01/01/2027.
 - **Enquanto corre a espera pedida, a mesma cópia não pergunta de novo ao mesmo modelo.** As segundas tentativas sem espera, das etiquetas e dos preços, deixam de piorar o excesso.
-- **Item:** a pergunta só espera o que cabe nos 2,8 segundos dela. Senão, a linha segue na hora com a escolha do programa.
+- **Item:** a pergunta só espera o que cabe nos 2,8 segundos dela. Senão, a linha segue na hora com a escolha do programa. Com o pacote 521, a espera continua atrás da pessoa por até 10 segundos, e a resposta fica guardada para o próximo pedido igual.
+- **A conexão que cai depois de 5 segundos** não se repete na mesma chamada, porque a pergunta já foi paga. É o mesmo limite do pacote 521.
 - **Verba, plano, motivo, as três de modelo, compras parecidas e preços:** a resposta da tela diz em `x-volte-em` (ou em `data-volte-em`, na lista) daqui a quantos segundos a IA volta. A página pede de novo sozinha e troca o que faltava. O que a pessoa escolheu ou escreveu fica. A nuvem congela a cópia quando a página sai, e por isso quem continua tentando é a página.
 - **Documentos:** o redator já esperava e tentava de novo por até 15 minutos. Agora ele respeita a espera inteira que a API pede, e não só 30 segundos dela.
 - **O registro diz o nível da conta.** Cada pergunta deixa uma linha `pergunta-a-ia` no registro da função, com as tentativas, as recusas, os segundos esperados e, de cada limite por minuto, o total e o que resta.

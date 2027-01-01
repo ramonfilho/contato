@@ -300,12 +300,16 @@ def _insistir(chave: str, pedido: dict[str, Any], abre: Callable, tempo: float) 
         espera_da_ia.registrar(TAREFAS.get(str(pedido.get("system")), "pergunta_sem_nome"), modelo, conta, falhou=not respondeu)
 
 
+REPETE_ATE_S = 5.0      # a conexão que caiu depois disto não se repete na mesma chamada: a pergunta já foi lida e paga
+
+
 def _responder(chave: str, pedido: dict[str, Any], abre: Callable, tempo: float, conta: espera_da_ia.Conta) -> dict:
     """O erro traz o status e o texto da Anthropic, nunca o cabeçalho com a chave."""
     if not chave:
         raise ErroDoJuiz("a chave veio vazia do parametro")
     requisicao = urllib.request.Request(URL, data=json.dumps(pedido, ensure_ascii=False).encode("utf-8"), method="POST",
                                         headers={"x-api-key": chave, "anthropic-version": VERSAO_DA_API, "content-type": "application/json"})
+    inicio = time.monotonic()
     try:
         with abre(requisicao, timeout=tempo) as resposta:
             dado = json.loads(resposta.read())
@@ -324,7 +328,7 @@ def _responder(chave: str, pedido: dict[str, Any], abre: Callable, tempo: float,
     except (OSError, http.client.HTTPException) as erro:
         if isinstance(erro, TimeoutError) or isinstance(getattr(erro, "reason", None), TimeoutError):      # a parte já gastou o tempo que tinha
             raise ErroDoJuiz(type(erro).__name__) from None
-        raise espera_da_ia.Passageira(type(erro).__name__, "conexao") from None
+        raise espera_da_ia.Passageira(type(erro).__name__, "conexao", repete=time.monotonic() - inicio <= REPETE_ATE_S) from None
     except Exception as erro:  # noqa: BLE001 - rede, tempo esgotado ou resposta que não é JSON
         raise ErroDoJuiz(f"{type(erro).__name__}"[:300]) from None
     if not isinstance(dado, dict):
