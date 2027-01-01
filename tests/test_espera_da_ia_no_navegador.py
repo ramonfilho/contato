@@ -147,15 +147,16 @@ def test_a_verba_troca_sozinha_quando_a_ia_volta_e_a_que_a_pessoa_marcou_fica(na
 
 @pytest.mark.parametrize("escolheu", [False, True])
 def test_as_tres_de_modelo_vem_com_a_melhor_marcada_quando_a_ia_volta(navegador, site_da_compra, monkeypatch, escolheu):  # noqa: F811
-    de_sempre, voltou, cheias = tela_do_piloto.julgar_candidatas, threading.Event(), []
-
-    def julgar(*a):
-        if not voltou.is_set():
-            cheias.append(1)
-            raise _cheia(2)
-        return de_sempre(*a)
-    monkeypatch.setattr(tela_do_piloto, "julgar_candidatas", julgar)
     e, defeitos = _espera(site_da_compra, monkeypatch), []
+    de_sempre, voltou, cheias = e.site.fonte.tres_compras, threading.Event(), []
+
+    def tres(*a, **q):
+        lista = de_sempre(*a, **q)
+        if voltou.is_set():
+            return lista
+        cheias.append(1)
+        return {**lista, "sugerida": None, "modelo_disse": "falhou", "volte_em": 2.0}
+    e.site.fonte.tres_compras = tres
     compra = e.pedido()
     p = Pessoa(navegador, site_da_compra, "saude", 1280, defeitos)
     p.pg.goto(f"{site_da_compra.raiz}/completar?processo={compra}")
