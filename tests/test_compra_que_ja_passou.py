@@ -5,7 +5,6 @@ Aqui a compra de antes é a que tem o envio sem `conta_dos_precos`. A prova com 
 from __future__ import annotations
 
 import base64
-import datetime as dt
 import io
 import json
 import re
@@ -26,7 +25,7 @@ UMA, OUTRA = "11222333000181", "11444777000161"      # números de exemplo, que 
 
 
 def cotar(eu, compra, item, empresa, valor, cnpj=None):
-    certo("precos.anotar", usuario_id=eu, processo_id=compra, item_id=item, acao="cotou", empresa=empresa, valor=str(valor), dia=dt.date.today().isoformat(), anexo=ANEXO, **({"cnpj": cnpj} if cnpj else {}))
+    certo("precos.anotar", usuario_id=eu, processo_id=compra, item_id=item, acao="cotou", empresa=empresa, valor=str(valor), dia=pesquisa_de_precos._hoje().isoformat(), anexo=ANEXO, **({"cnpj": cnpj} if cnpj else {}))
 
 
 def ler(eu, compra):

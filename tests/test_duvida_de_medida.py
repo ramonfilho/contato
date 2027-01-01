@@ -3,12 +3,11 @@ A página pergunta, com a resposta mais provável marcada, e enquanto ninguém r
 from __future__ import annotations
 
 import base64
-import datetime as dt
 from types import SimpleNamespace
 
 import pytest
 
-from contato import busca_de_precos, tabela_dos_precos
+from contato import busca_de_precos, pesquisa_de_precos, tabela_dos_precos
 from contato import tela_dos_precos as tela
 from tests.test_compra_em_andamento import andar, ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import carregar, preco
@@ -177,7 +176,7 @@ def test_tres_empresas_dao_o_valor_sem_a_medida(led):
     eu, compra = led
     item = o_item(eu, compra)
     for n, v in enumerate(("14.00", "15.00", "16.00")):
-        certo("precos.anotar", usuario_id=eu, processo_id=compra, item_id=item["item_id"], acao="cotou", empresa=f"Loja {n} do Vale", valor=v, dia=dt.date.today().isoformat(), anexo=ANEXO)
+        certo("precos.anotar", usuario_id=eu, processo_id=compra, item_id=item["item_id"], acao="cotou", empresa=f"Loja {n} do Vale", valor=v, dia=pesquisa_de_precos._hoje().isoformat(), anexo=ANEXO)
     item = o_item(eu, compra)
     assert str(item["unitario"]) == "15.00" and item["falta"] is None and item["valem"] == 3 and item["escolha"]["pendente"] is True
     lida, r = certo("compra.ler", usuario_id=eu, processo_id=compra), certo("precos.ler", usuario_id=eu, processo_id=compra)
