@@ -7,7 +7,8 @@ item certo ficava em segundo ou terceiro sem aparecer. Vale também para a suges
 ventilador de 3 pás para "6 pás".
 - De fora das três só entra item com o mesmo nome de Catálogo, quando as três contrariam o pedido, e só se ele mostra tudo o que a outra mostra do pedido. A primeira do modelo nunca sai das três.
 - A medida só tira a frente de um item quando outro do mesmo nome diz a medida pedida e mostra o mesmo do pedido. O lençol de 100 cm serve à maca de 90 cm quando não há o de 90. Item que não diz medida não
-  passa na frente de um que diz.
+  passa na frente de um que diz. Quem acerta uma medida do pedido também não sai para outro que cala essa medida: a solda de prata de 45% fica, mesmo com outro diâmetro.
+- O Catálogo escreve a porcentagem como "45 PER", e a regra lê essa forma como 45%. "Com ou sem cremalheira" serve dos dois jeitos, e não tira item nenhum.
 - Sem o modelo, as três são as primeiras coisas diferentes da conta do banco, como já era, e a mesma regra arruma a ordem.
 
 **No celular, cada opção ocupa até três linhas.** O resto do texto abre no botão Ver tudo, que não muda a escolha. O campo da lista, que repete a opção marcada, também fica em três linhas.
@@ -30,9 +31,9 @@ o texto inteiro. Em 335 pedidos com o modelo, a pergunta apareceu em 4.
   sem o modelo mudou uma vez, porque a primeira forma tirava o certo em 6.
 - Fora dos 305 foram mais 1.071 telas com o modelo, e parte delas repete o pedido com outra resposta. Em 758 delas o certo está escrito, e nenhum saiu. A primeira escolha do modelo também não saiu em nenhuma.
   Entre elas estão 230 textos reais de compras do país, escolhidos em parte para provocar o erro (91 antes e 115 agora), e 180 sorteados (43 e 52).
-- Sem o modelo, em 1.300 textos reais de compras do país, o certo ficou na tela em 1.009 antes e em 1.034 agora, e 4 perderam o item comprado. Em "solda prata 45%, 1/8"" e "balão volumétrico âmbar 2 ml",
-  entrou no lugar dele um do mesmo nome que não contraria a medida. Em "empunhadura com ou sem cremalheira" e "poste de concreto 9,0 m", outra empunhadura e outros postes tomaram o lugar de um serviço, que
-  no poste era o de manutenção de software.
+- Sem o modelo, em 2.200 textos reais de compras do país, o certo ficou na tela em 1.741 antes e em 1.782 agora, e 7 perderam o item comprado. Em nenhum dos 7 o comprado é o que o texto pede. Três são do
+  mesmo material com outra medida: o texto pede 2 ml, 125 ml e 12 mm, e o comprado tem 100 ml, 250 ml e 24 mm. Quatro são materiais comprados com código de serviço, como o poste de concreto comprado como
+  manutenção de software.
 - Em outros 40 pedidos comuns, escritos por quem conferiu, o certo ficou na tela em 38 antes e em 39 agora, com o modelo e sem ele.
 - A outra metade do gabarito, de 60 compras, está fechada e não foi aberta. O número dela não foi medido.
 - Nenhuma pergunta nova ao modelo: o custo por pedido continua o mesmo. A regra leva 5 milissegundos no meio e 16 no pior, em 399 pedidos.
