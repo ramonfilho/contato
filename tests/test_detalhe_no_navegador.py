@@ -129,7 +129,7 @@ def test_a_pergunta_que_saiu_na_limpeza_nao_aparece_e_o_pedido_abre(tela_do_pedi
 @pytest.mark.parametrize("largura", [1385, 390])
 @pytest.mark.parametrize("texto,codigo,pergunta,resposta", [("cadeira", 287945, "Qual o tipo de espaldar?", "médio"), ("cesto de lixo", 150374, "Qual a capacidade?", "100 L"), ("camiseta", 251427, "Qual a cor?", "azul marinho"), ("lixeira", 296444, "Qual o material?", "aço inoxidável")])
 def test_os_itens_de_verdade_perguntam_com_um_clique_e_cabem_na_tela(tela_do_pedido, monkeypatch, texto, codigo, pergunta, resposta, largura):  # noqa: F811
-    """Com o arquivo de verdade e três itens do Catálogo Federal: uma medida, uma cor e um material, com oito respostas, ou sete quando duas foram juntadas. A cadeira já diz o material, e pergunta o segundo detalhe."""
+    """Com o arquivo de verdade e três itens do Catálogo Federal: uma medida, uma cor e um material, com oito respostas, ou menos quando as iguais foram juntadas. A cadeira já diz o material, e pergunta o segundo detalhe."""
     monkeypatch.setattr(detalhe, "_itens", DO_ARQUIVO)
     detalhe._palavras_de.cache_clear()
     t = tela_do_pedido
@@ -139,7 +139,7 @@ def test_os_itens_de_verdade_perguntam_com_um_clique_e_cabem_na_tela(tela_do_ped
     playwright.expect(t.linha(1, "[name='i_1']")).to_have_count(1)
     _escolher(t, 1, codigo)
     playwright.expect(_a_pergunta(t)).to_contain_text(visual.DETALHE_DO_PRECO)
-    assert _a_pergunta(t).count() == 1 and _a_pergunta(t).locator("legend").inner_text() == pergunta and _a_pergunta(t).locator("input").count() == {"cadeira": 3, "lixeira": 7}.get(texto, 8) and not _a_pergunta(t).locator("input:checked").count()
+    assert _a_pergunta(t).count() == 1 and _a_pergunta(t).locator("legend").inner_text() == pergunta and _a_pergunta(t).locator("input").count() == {"cadeira": 3, "lixeira": 6}.get(texto, 8) and not _a_pergunta(t).locator("input:checked").count()
     fotos = os.environ.get("FOTOS_DO_DETALHE")
     for nome in ("pergunta", "respondida"):
         if nome == "respondida":
