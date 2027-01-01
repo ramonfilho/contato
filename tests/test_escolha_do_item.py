@@ -116,6 +116,14 @@ def test_o_que_muda_entre_os_itens_do_mesmo_nome_chega_ao_modelo_mesmo_com_o_cor
     assert len(set(lidas[:4])) == 4 and itens == _seringas([(5, ""), (5, "25 G X 1"), (5, "22 G X 1"), (20, "")] * 5)      # o item que vai para a tela continua com a descrição do Catálogo
 
 
+def test_o_que_o_pedido_cita_e_o_ultimo_a_sair_do_texto():
+    """Em 01/01/2027 a cama elétrica com fowler perdeu a certa: a parte que quase todas dizem ia para o fim, mesmo quando era a que o pedido citava."""
+    itens = [{**ITENS[0], "codigo": n, "descricao": "CAMA, MODELO: ELÉTRICA , " + "".join(f"ROTULO {r}: {'x' * 30}{n if r == 5 else ''} , " for r in range(7)) + "POSIÇÃO: FOWLER"} for n in range(20)]
+    pergunta = lambda texto: escolha.corpo_na_hora(texto, itens)["messages"][0]["content"].splitlines()[3]
+    assert "modelo: elétrica" in pergunta("cama fowler elétrica") and "posição: fowler" in pergunta("cama fowler elétrica") and "rotulo 5" in pergunta("cama fowler elétrica")
+    assert "posição: fowler" not in pergunta("cama de hospital")
+
+
 def test_o_texto_que_cabe_inteiro_e_o_nome_de_um_item_so_ficam_na_ordem_do_catalogo():
     assert _lidas(_seringas([(5, ""), (20, "22 G")], meio="")) == [f"seringa, material: polipropileno, capacidade: {ml} ml, tipo bico: bico central luer lock ou slip, {a}esterilidade: estéril, descartável, "
                                                                  "apresentação: embalagem individual {0}" for ml, a in ((5, ""), (20, "tipo agulha: c/ agulha 22 g, "))]

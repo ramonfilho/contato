@@ -152,17 +152,20 @@ def _enxuta(descricao: str) -> str:
     return " ".join(re.sub(r"\bquantidade ", "qtd ", re.sub(r"\baplicação: ", "uso: ", limpa)).split())
 
 
-def _o_que_muda_antes(itens: list[dict[str, Any]], ate: int) -> list[str]:
-    """As descrições enxutas, cortadas em ate letras. Na que não cabe, vai para o fim, que é o que o corte come, o que mais itens do mesmo nome também dizem, uma parte por vez e só até o resto caber: as
-    seringas de 5 ml chegavam ao modelo com o texto igual, e a agulha, que é o que muda entre elas, ficava de fora (31/12/2026). O resto fica na ordem do Catálogo, e na tela nada muda."""
+def _o_que_muda_antes(texto: str, itens: list[dict[str, Any]], ate: int) -> list[str]:
+    """As descrições enxutas, cortadas em ate letras. Na que não cabe, vai para o fim, que é o que o corte come, uma parte por vez e só até o resto caber: primeiro a que o pedido não cita, e entre elas a que
+    mais itens do mesmo nome também dizem. As seringas de 5 ml chegavam ao modelo com o texto igual, e a agulha, que o pedido citava, ficava de fora (31/12/2026). O resto fica na ordem do Catálogo, e na
+    tela nada muda."""
     partes = [[_enxuta(p) for p in re.split(r",\s*(?=[^\W\d_][^,:]*:)", i["descricao"])] for i in itens]      # a vírgula de dentro do valor ("graduada, numerada" e "2,44 m") não separa
     nomes_deles = [(i["tipo"], p[0]) for i, p in zip(itens, partes, strict=True)]
-    quantos, dizem = Counter(nomes_deles), Counter((n, p) for n, dele in zip(nomes_deles, partes, strict=True) for p in set(dele[1:]))
+    dizem = Counter((n, p) for n, dele in zip(nomes_deles, partes, strict=True) for p in set(dele[1:]))
+    do_pedido = set(palavras(texto))
+    citadas = {p for dele in partes for p in dele if not do_pedido.isdisjoint(palavras(p.partition(":")[2]))}
     textos = []
     for n, fica in zip(nomes_deles, partes, strict=True):
         vai: list[str] = []
-        while len(", ".join(fica)) > ate and (repetidas := [(dizem[n, p], lugar) for lugar, p in enumerate(fica) if lugar and 2 * dizem[n, p] > quantos[n]]):
-            vai.insert(0, fica.pop(max(repetidas)[1]))
+        while len(", ".join(fica)) > ate and len(fica) > 1:
+            vai.insert(0, fica.pop(max(range(1, len(fica)), key=lambda lugar, n=n, fica=fica: (fica[lugar] not in citadas, dizem[n, fica[lugar]], lugar))))
         textos.append(", ".join([*fica, *vai])[:ate])
     return textos
 
@@ -171,7 +174,7 @@ def corpo_na_hora(texto: str, itens: list[dict[str, Any]]) -> dict[str, Any]:
     """A pergunta que se responde sem pensar: os finalistas numerados, em minúscula, com quantos órgãos compraram cada um."""
     itens, pergunta, ate = itens[:LIDOS_NA_HORA], "", LETRAS_DE_CADA
     while not pergunta or (len(NA_HORA + PENSA_O_MINIMO + pergunta) > LETRAS_NA_HORA and ate > 60):      # descrições compridas demais perdem o fim, todas igual
-        linhas = [f"{n}. {'Serviço' if i['tipo'] == 'servico' else 'Material'}. {d} {{{i['orgaos']}}}" for n, (i, d) in enumerate(zip(itens, _o_que_muda_antes(itens, ate), strict=True), 1)]
+        linhas = [f"{n}. {'Serviço' if i['tipo'] == 'servico' else 'Material'}. {d} {{{i['orgaos']}}}" for n, (i, d) in enumerate(zip(itens, _o_que_muda_antes(texto, itens, ate), strict=True), 1)]
         pergunta, ate = f"Pedido: {_do_pedido(texto)}\n\nFinalistas:\n" + "\n".join(linhas), ate - 10
     # sem cache: a instrução tem menos de 512 pedaços de palavra, o mínimo da API para guardar, e a linha custa o mesmo na primeira vez e na décima
     return {"model": MODELO_NA_HORA, "max_tokens": MAX_TOKENS_NA_HORA, "system": [{"type": "text", "text": NA_HORA + PENSA_O_MINIMO}], "output_config": {"effort": ESFORCOS[0]},
