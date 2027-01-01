@@ -8,9 +8,9 @@ O que acontece:
 1- A compra é do item quando o texto dela começa pelo nome dele no Catálogo. O nome mais comprido ganha: BOLA DE TÊNIS DE MESA, e não BOLA DE TÊNIS.
 2- Do texto saem só seis coisas: medida, tamanho, tipo, número, cor e material (grupo). Aplicação e característica ficam de fora.
 3- O que engana sai antes da conta: a unidade de venda é uma só por item, a mais comum, e a caixa de 100 não se compara com a avulsa. A compra repetida conta uma vez. O preço antigo é corrigido pelo IPCA.
-4- Para cada valor do detalhe, o preço do meio das compras que o dizem é comparado com o das que dizem outro valor. A compra que não diz nada do detalhe fica fora dos dois lados.
+4- A mesma medida em duas unidades, 6 pol e 15 cm, é um valor só (juntas). Para cada valor do detalhe, o preço do meio das compras que o dizem é comparado com o das que dizem outro valor. A compra que não diz nada do detalhe fica fora dos dois lados.
 5- A diferença só vale quando aparece também nas compras pequenas e nas grandes, nas antigas e nas novas, e em cada fonte (CORTES). Assim a quantidade e o ano não passam por detalhe.
-Saída: por item, o detalhe de maior diferença, com os valores, quantas compras cada um tem e os preços do meio. Nenhum nome de órgão nem de empresa.
+Saída: por item, os dois detalhes que mais separam o preço, com os valores, quantas compras cada um tem e os preços do meio. Nenhum nome de órgão nem de empresa.
 Como se prova: tests/test_conta_dos_detalhes.py."""
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from typing import Any, NamedTuple
 from contato import busca_de_precos
 from contato.compras_por_item import SEM_ACENTO, palavras
 from contato.detalhe_do_preco import EM_PALAVRA, igualado
-from contato.medida_que_falta import ARTIGO, LETRAS_DE_TAMANHO, partes
+from contato.medida_que_falta import ARTIGO, LETRAS_DE_TAMANHO, QUASE_IGUAL, partes
 
 COMPRAS, ORGAOS = 20, 5        # o mínimo de cada lado da comparação: compras diferentes, e órgãos diferentes
 NO_CORTE = 5                   # o mínimo de cada lado dentro de cada metade dos CORTES. Com menos, aquela metade não diz nada
@@ -43,6 +43,14 @@ _BASE = {"mm": (1, "mm"), "cm": (10, "mm"), "m": (1000, "mm"), "mt": (1000, "mm"
          "ml": (1, "ml"), "l": (1000, "ml"), "lt": (1000, "ml"), "lts": (1000, "ml"), "litro": (1000, "ml"), "litros": (1000, "ml"), "mg": (1, "mg"), "g": (1000, "mg"), "gr": (1000, "mg"),
          "kg": (1e6, "mg"), "v": (1, "v"), "volts": (1, "v"), "volt": (1, "v"), "vca": (1, "v"), "w": (1, "w"), "watts": (1, "w"), "kw": (1000, "w"), "btu": (1, "btu"), "btus": (1, "btu"), "btu/h": (1, "btu")}
 DE_CONTAR = frozenset(["un", "unidade", "unidades", "fl", "fls", "folha", "folhas"])      # LIVRO ATA, QUANTIDADE FOLHAS: 100, 100 UN e 100 FL são o mesmo
+# a mesma medida em duas unidades: {unidade: as outras em que ela se escreve, e quantas vezes}. CV e HP são a potência do motor, e 2% é 20 mg/ml
+_EM_COMUM: dict[str, tuple[tuple[str, float], ...]] = {
+    "pol": (("mm", 25.4),), "micra": (("mm", .001),), "micron": (("mm", .001),), "watt": (("w", 1),), "cv": (("w", 735.5),), "hp": (("w", 745.7),), "kv": (("v", 1000),), "kva": (("va", 1000),),
+    "ah": (("mah", 1000),), "a": (("ma", 1000),), "tb": (("mb", 1e6),), "gb": (("mb", 1000),), "mcg": (("mg", .001),), "mcg/ml": (("mg/ml", .001),), "mcg/g": (("mg/g", .001),), "%": (("mg/ml", 10), ("mg/g", 10)),
+    "cm3": (("ml", 1),), "cc": (("ml", 1),), "m3": (("ml", 1e6),), "l/min": (("l/h", 60),)}
+_FISICAS = frozenset(u for _, u in _BASE.values()) | frozenset(_EM_COMUM)      # 2 RODÍZIOS e 300 KG/H não emprestam a unidade ao número sozinho
+# o que as compras separam e não faz sentido perguntar: a cor do forno de micro-ondas vem com o modelo (01/01/2027)
+FORA = {"FORNO MICROONDAS": frozenset(["COR"])}
 _UM_NUMERO = r"\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,/]\d+)?"
 _UNIDADE = r"[a-z\"%][a-z\"/]*\d?"
 _MEDIDA = re.compile(rf"^(?:cerca(?: de)?|aproximad\w*(?: de)?|minim\w*(?: de)?|maxim\w*(?: de)?|ate|n[o.]*)?\s*((?:{_UM_NUMERO})(?:\s*(?:{_UNIDADE})?\s*(?:x|a|ate|e|-)\s*(?:{_UM_NUMERO}))*)\s*({_UNIDADE})?(?!\d)")
@@ -296,44 +304,95 @@ def _nao_e_acaso(com: list[Compra], sem: list[Compra]) -> bool:
     return abs(lugar - len(a) * (len(a) + len(b) + 1) / 2) >= ACASO * math.sqrt(len(a) * len(b) * (len(a) + len(b) + 1) / 12)
 
 
-def do_item(compras: list[Compra]) -> dict[str, Any] | None:
-    """O detalhe que mais separa o preço entre as compras de um item, ou None.
+def _tamanho(valor: Any) -> dict[str, tuple[float, ...]]:
+    """{unidade: os números nela}: 6 pol são 152,4 mm. Vazio para o que não é medida e para o número sem unidade."""
+    if not isinstance(valor, tuple) or not valor[1]:
+        return {}
+    return {valor[1]: valor[0]} | {comum: tuple(n * vezes for n in valor[0]) for comum, vezes in _EM_COMUM.get(valor[1], ())}
+
+
+def _mesma(a: Any, b: Any) -> float | None:
+    """Quanto as duas diferem, quando são a mesma medida em unidades diferentes: 6 pol e 15 cm. None quando não são."""
+    if not isinstance(a, tuple) or not isinstance(b, tuple) or a[1] == b[1] or a[2] != b[2] or len(a[0]) != len(b[0]):
+        return None
+    de_a, de_b = _tamanho(a), _tamanho(b)
+    for unidade in sorted(de_a.keys() & de_b.keys()):
+        longe = max(abs(m - n) / (max(m, n) or 1) for m, n in zip(de_a[unidade], de_b[unidade], strict=True))
+        if longe <= QUASE_IGUAL:
+            return longe
+    return None
+
+
+def _escrito(valor: Any) -> tuple[float, ...]:
+    """Os números como a pessoa os escreve: 15, e não 150, em 15 cm."""
+    return tuple(round(n / _escala(valor)[0], 3) for n in valor[0])
+
+
+def _outro_preco(a: list[Compra], b: list[Compra]) -> bool:
+    return _basta(a) and _basta(b) and _nao_e_acaso(a, b)
+
+
+def juntas(dizem: dict[Any, list[Compra]], de_medida: bool) -> dict[Any, list[Compra]]:
+    """Os valores que são a mesma medida ficam num só, o que mais compras dizem. O número sem unidade entra no que a tem, quando só um tem o mesmo número: 6 é 6 pol, se não há 6 mm.
+    Os dois não se juntam quando os preços são outros (_outro_preco): no cano, 25 mm é a bitola de 3/4, e não a de 1 pol."""
+    saida: dict[Any, list[Compra]] = {}
+    for valor in sorted(dizem, key=lambda v: (-len(dizem[v]), str(v))):
+        perto = [(longe, str(v), v) for v in saida if (longe := _mesma(valor, v)) is not None and not _outro_preco(dizem[valor], saida[v])]
+        fica = min(perto)[2] if perto else valor
+        saida[fica] = [*saida.get(fica, []), *dizem[valor]]
+    for valor in [v for v in saida if de_medida and isinstance(v, tuple) and not v[1]]:
+        com_unidade = [v for v in saida if isinstance(v, tuple) and v[1] in _FISICAS and v[2] == valor[2] and len(saida[v]) >= COMPRAS and _escrito(v) == valor[0]]
+        if len(com_unidade) == 1 and not _outro_preco(saida[valor], saida[com_unidade[0]]):
+            saida[com_unidade[0]] = [*saida[com_unidade[0]], *saida.pop(valor)]
+    return saida
+
+
+def do_item(compras: list[Compra], fora: frozenset[str] = frozenset()) -> dict[str, Any] | None:
+    """Os dois detalhes que mais separam o preço entre as compras de um item, ou None. `fora` são os rótulos que não se perguntam neste item (FORA).
     Quanto um valor separa é a diferença dele vezes quantas compras o dizem: a seringa de 200 ml custa 190 vezes a comum e é 1 compra em 100, e sem o peso ela decidiria a conta. O detalhe que mais
     separa é o de maior soma, e a diferença dele é a do valor que mais pesa nela.
-    Saída: {"rotulo", "unidade", "diferenca", "valor", "com", "sem" (os preços do meio), "compras_com", "compras_sem", "respostas": [(valor, compras, preço do meio)]}."""
+    Saída: {"rotulo", "unidade", "diferenca", "valor", "com", "sem" (os preços do meio), "compras_com", "compras_sem", "respostas": [(valor, compras, preço do meio)], "segundo": o mesmo do segundo, ou None}."""
     vendas = Counter(c.unidade for c in compras)
     if not vendas:
         return None
     unidade = min(vendas, key=lambda u: (-vendas[u], u))
-    daqui, melhor, mais = [c for c in compras if c.unidade == unidade], None, 0.0
-    for rotulo in sorted({r for c in daqui for r in c.detalhes}):
+    daqui, achados = [c for c in compras if c.unidade == unidade], []
+    for rotulo in sorted({r for c in daqui for r in c.detalhes} - fora):
         dizem: dict[Any, list[Compra]] = defaultdict(list)
         for c in daqui:
             if rotulo in c.detalhes:
                 dizem[c.detalhes[rotulo]].append(c)
-        bastam = {v: cs for v, cs in dizem.items() if _basta(cs)}
-        ficam = sorted(bastam, key=lambda v: (-len(bastam[v]), str(v)))[:RESPOSTAS]
-        if len(ficam) < 2 or sum(len(bastam[v]) for v in ficam) < COBREM * sum(map(len, dizem.values())):
-            continue
-        pesos = {}
-        for valor in ficam:
-            com, sem = bastam[valor], [c for v, cs in dizem.items() if v != valor for c in cs]
-            if _nao_e_acaso(com, sem) and _aguenta(com, sem):
-                pesos[valor] = len(com) * abs(math.log(_vezes(com, sem)))
-        if sum(pesos.values()) <= mais:
-            continue
-        mais, valor = sum(pesos.values()), max(pesos, key=lambda v: (pesos[v], str(v)))
+        peso, detalhe = _do_detalhe(juntas(dizem, grupo(rotulo) == "medida"))
+        if detalhe:
+            achados.append((peso, {"rotulo": rotulo, "unidade": unidade, **detalhe}))
+    achados.sort(key=lambda a: -a[0])      # no empate, fica a ordem do alfabeto
+    return {**achados[0][1], "segundo": achados[1][1] if len(achados) > 1 else None} if achados else None
+
+
+def _do_detalhe(dizem: dict[Any, list[Compra]]) -> tuple[float, dict[str, Any] | None]:
+    """Quanto um detalhe separa o preço, e a conta dele."""
+    bastam = {v: cs for v, cs in dizem.items() if _basta(cs)}
+    ficam = sorted(bastam, key=lambda v: (-len(bastam[v]), str(v)))[:RESPOSTAS]
+    if len(ficam) < 2 or sum(len(bastam[v]) for v in ficam) < COBREM * sum(map(len, dizem.values())):
+        return 0.0, None
+    pesos = {}
+    for valor in ficam:
         com, sem = bastam[valor], [c for v, cs in dizem.items() if v != valor for c in cs]
-        vezes = _vezes(com, sem)
-        melhor = {"rotulo": rotulo, "unidade": unidade, "diferenca": round(max(vezes, 1 / vezes) - 1, 3), "valor": valor, "com": _meio(com), "sem": _meio(sem),
-                  "compras_com": len(com), "compras_sem": len(sem), "respostas": [(v, len(bastam[v]), _meio(bastam[v])) for v in sorted(ficam, key=_ordem)]}
-    return melhor
+        if _nao_e_acaso(com, sem) and _aguenta(com, sem):
+            pesos[valor] = len(com) * abs(math.log(_vezes(com, sem)))
+    if sum(pesos.values()) <= 0:
+        return 0.0, None
+    valor = max(pesos, key=lambda v: (pesos[v], str(v)))
+    com, sem = bastam[valor], [c for v, cs in dizem.items() if v != valor for c in cs]
+    vezes = _vezes(com, sem)
+    return sum(pesos.values()), {"diferenca": round(max(vezes, 1 / vezes) - 1, 3), "valor": valor, "com": _meio(com), "sem": _meio(sem),
+                                 "compras_com": len(com), "compras_sem": len(sem), "respostas": [(v, len(bastam[v]), _meio(bastam[v])) for v in sorted(ficam, key=_ordem)]}
 
 
 def _ordem(valor: Any) -> tuple:
-    """Da menor para a maior medida, e o tamanho em letra do PP ao EG."""
+    """Da menor para a maior medida, também entre pol e cm, e o tamanho em letra do PP ao EG."""
     if isinstance(valor, tuple):
-        return 0, valor[0], valor[1]
+        return 0, _tamanho(valor).get("mm", valor[0]), valor[1]
     return (1, (LETRAS_DE_TAMANHO.index(valor),), valor) if valor in LETRAS_DE_TAMANHO else (2, (), valor)
 
 
@@ -351,6 +410,12 @@ def _em_polegada(numero: float) -> str:
     return " ".join(p for p in (f"{inteiro:g}" if inteiro else "", _FRACOES[resto]) if p) if resto in _FRACOES else _com_virgula(numero)
 
 
+def _escala(valor: Any) -> tuple[float, str]:
+    """Quantas vezes a menor unidade cabe na que a pessoa escreve, e qual é ela: 150 mm são 15 cm."""
+    numeros, unidade, _ = valor
+    return next(((d, u) for d, u in _MAIORES.get(unidade, ()) if min(numeros) >= d), (1, _EM_GENTE.get(unidade, unidade)))
+
+
 def por_extenso(valor: Any, conhecidos: dict[str, str] | None = None) -> str:
     """O valor como a pessoa o escreve: 100 L, 20 x 30 cm, 75 g/m², 1/2 pol, AAA, A4, futebol de campo."""
     if not isinstance(valor, tuple):
@@ -359,7 +424,7 @@ def por_extenso(valor: Any, conhecidos: dict[str, str] | None = None) -> str:
         sigla = re.fullmatch(r"(?i)\w{1,2}|(\w)\1\1|[^\W\daeiouáéíóú]{3}|[a-z]{0,3}\d+[a-z]{0,3}", dito)
         return dito.upper() if sigla else dito.lower()
     numeros, unidade, entre = valor
-    divide, escrita = next(((d, u) for d, u in _MAIORES.get(unidade, ()) if min(numeros) >= d), (1, _EM_GENTE.get(unidade, unidade)))
+    divide, escrita = _escala(valor)
     if escrita.isalpha() and len(escrita) > 3 and max(numeros) > 1:
         escrita += "s"
     return f"{f' {entre} '.join(_em_polegada(n) if unidade == 'pol' else _com_virgula(n / divide) for n in numeros)} {escrita}".strip()

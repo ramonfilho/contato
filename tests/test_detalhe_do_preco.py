@@ -65,6 +65,23 @@ def test_a_cor_e_o_material(ligada):
     assert [detalhe._frase(r) for r in ("MATERIAL CABO", "MATERIAL BASE", "COR FILTROS", "COR DA COBERTURA")] == ["Qual o material do cabo?", "Qual o material da base?", "Qual a cor dos filtros?", "Qual a cor da cobertura?"]
 
 
+def test_quando_o_item_ja_diz_o_primeiro_detalhe_a_pergunta_e_a_do_segundo(ligada, monkeypatch):
+    monkeypatch.setitem(PORTA, "segundo", {"rotulo": "LARGURA", "diferenca": .15, "respostas": [["70 cm", 90, 200.0], ["80 cm", 80, 240.0]]})
+    assert detalhe.pergunta("porta", "PORTA, TIPO: LISA")["pergunta"] == "Qual o material?"
+    assert detalhe.pergunta("porta", "PORTA, MATERIAL: MADEIRA") == {"pergunta": "Qual a largura?", "respostas": [("70 cm", "largura 70 cm"), ("80 cm", "largura 80 cm")]}
+    assert detalhe.pergunta("porta 80 cm", "PORTA, MATERIAL: MADEIRA") is detalhe.pergunta("porta", "PORTA, MATERIAL: MADEIRA, LARGURA: 80 CM") is None
+    PORTA["segundo"]["diferenca"] = .149                                                   # o segundo também tem de chegar a 15%
+    assert detalhe.pergunta("porta", "PORTA, MATERIAL: MADEIRA") is None
+
+
+@pytest.mark.parametrize("nome,rotulo,descricao,diz", [
+    ("CONEXÃO", "BITOLA", "CONEXÃO, BITOLA I: 22 MM", True), ("FITA", "COMPRIMENTO NOMINAL", "FITA, COMPRIMENTO: 20 M", True), ("SENSOR ELETRÔNICO", "TIPO", "SENSOR ELETRÔNICO, TIPO SENSOR: UMIDADE", True),
+    ("QUADRO", "LARGURA", "QUADRO, DIMENSÕES: 60 X 90 CM", True), ("QUADRO", "DIMENSÕES", "QUADRO, LARGURA: 60 CM, ALTURA: 90 CM", True),
+    ("CILINDRO IMPRESSORA", "TIPO IMPRESSORA", "CILINDRO IMPRESSORA, TIPO CILINDRO: ORIGINAL", False), ("CAMISETA", "TIPO", "CAMISETA, TIPO MANGA: CURTA", False), ("PÁ", "COMPRIMENTO", "PÁ, COMPRIMENTO CABO: 1 M", False), ("QUADRO", "LARGURA", "QUADRO, TAMANHO: GRANDE", False)])
+def test_o_detalhe_dito_com_outro_rotulo(nome, rotulo, descricao, diz):
+    assert detalhe.ja_diz(descricao, {"nome": nome, "rotulo": rotulo, "respostas": []}) is diz
+
+
 @pytest.mark.parametrize("texto,descricao", [("camisa branco", "CAMISA"), ("camisas brancas", "CAMISA"), ("camisa", "CAMISA, CARACTERÍSTICAS ADICIONAIS: GOLA AZUL"),                             # a cor noutro rótulo
                                              ("porta de inox", "PORTA"), ("porta", "PORTA, TIPO: MADEIRA"), ("porta de alumínio", "PORTA"), ("porta", "PORTA, PADRÃO MADEIRA: CEDRO")])
 def test_a_cor_ou_o_material_dito_de_outro_jeito_nao_se_pergunta(ligada, monkeypatch, texto, descricao):

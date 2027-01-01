@@ -6,7 +6,7 @@ import random
 import pytest
 
 from contato import conta_dos_detalhes as conta
-from contato.detalhe_do_preco import ARQUIVO
+from contato.detalhe_do_preco import ARQUIVO, dois
 
 CATALOGO = [("PILHA", "PILHA, TAMANHO: PALITO , MODELO: AAA, VOLTAGEM: 1,5 V"), ("PILHA", "PILHA, TAMANHO: GRANDE , MODELO: D, VOLTAGEM: 1,5 V"),
             ("SACO PLÁSTICO LIXO", "SACO PLÁSTICO LIXO, CAPACIDADE: 100 L, COR: PRETA, LARGURA: 75 CM, ALTURA: 105 CM"),
@@ -88,6 +88,37 @@ def test_o_detalhe_com_os_dois_precos_do_meio_e_quantas_compras():
     assert achado["diferenca"] == pytest.approx(3, abs=.1) and {achado["com"], achado["sem"]} == {2.12, 8.48}      # a compra que não diz o tamanho fica fora dos dois lados
 
 
+def test_o_segundo_detalhe_vem_junto_e_o_que_nao_se_pergunta_sai():
+    compras = [c._replace(detalhes={**c.detalhes, "COR": "azul" if k % 3 else "preta"}, preco=c.preco * (1 if k % 3 else 1.6)) for k, c in
+               enumerate([*(compra(2, "palito", k) for k in range(90)), *(compra(8, "grande", k) for k in range(90))])]
+    achado = conta.do_item(compras)
+    assert (achado["rotulo"], achado["segundo"]["rotulo"]) == ("TAMANHO", "COR") and achado["segundo"]["diferenca"] >= .15
+    assert conta.do_item(compras, frozenset(["TAMANHO"]))["rotulo"] == "COR" and conta.do_item(compras, frozenset(["COR"]))["segundo"] is None
+
+
+def polegadas(n):
+    return (n,), "pol", ""
+
+
+def milimetros(n):
+    return (n,), "mm", ""
+
+
+def test_a_mesma_medida_em_duas_unidades_e_uma_resposta_so():
+    """6 pol são 15,24 cm. Fica a que mais compras dizem."""
+    alicate = {polegadas(6.0): [compra(20, "", k) for k in range(60)], milimetros(150.0): [compra(20, "", k) for k in range(40)], milimetros(180.0): [compra(30, "", k) for k in range(30)],
+               ((6.0,), "", ""): [compra(20, "", k) for k in range(25)]}
+    assert {v: len(c) for v, c in conta.juntas(alicate, True).items()} == {polegadas(6.0): 125, milimetros(180.0): 30}
+    alicate[milimetros(150.0)] *= 2
+    assert {v: len(c) for v, c in conta.juntas(alicate, True).items()} == {milimetros(150.0): 140, milimetros(180.0): 30, ((6.0,), "", ""): 25}
+    assert len(conta.juntas({milimetros(150.0): [compra(20, "", 1)], milimetros(152.0): [compra(20, "", 2)]}, True)) == 2                # na mesma unidade, são duas medidas
+
+
+def test_a_bitola_do_cano_de_outro_preco_nao_se_junta():
+    cano = {polegadas(1.0): [compra(18, "", k) for k in range(60)], milimetros(25.0): [compra(1, "", k) for k in range(90)]}
+    assert len(conta.juntas(cano, True)) == 2
+
+
 def test_a_caixa_nao_se_compara_com_a_unidade():
     assert conta.do_item([*(compra(2, "palito", k) for k in range(60)), *(compra(200, "grande", k, unidade="100 un") for k in range(40))]) is None
 
@@ -129,8 +160,9 @@ def test_o_valor_sai_como_a_pessoa_escreve(valor, dito):
 
 def test_o_arquivo_que_vai_no_pacote_tem_so_item_detalhe_preco_e_quantidade_de_compras():
     itens = json.loads(ARQUIVO.read_text(encoding="utf-8"))
-    assert len(itens) > 1000 and all(set(i) == {"nome", "rotulo", "unidade", "diferenca", "valor", "com", "sem", "compras_com", "compras_sem", "respostas"} for i in itens)
-    for i in itens:
+    assert len(itens) > 1000 and all(set(i) == {"nome", "rotulo", "unidade", "diferenca", "valor", "com", "sem", "compras_com", "compras_sem", "respostas", "segundo"} for i in itens)
+    assert all(i["rotulo"] != "COR" for i in itens if i["nome"] == "FORNO MICROONDAS")                # a cor do micro-ondas não se pergunta
+    for i in [d for i in itens for d in dois(i)]:
         assert len({r[0] for r in i["respostas"]}) == len(i["respostas"]), i["nome"]            # a mesma resposta nunca aparece duas vezes
         assert 2 <= len(i["respostas"]) <= conta.RESPOSTAS and i["valor"] in [r[0] for r in i["respostas"]] and min(i["compras_com"], i["compras_sem"]) >= conta.COMPRAS
         assert i["diferenca"] == pytest.approx(max(i["com"] / i["sem"], i["sem"] / i["com"]) - 1, rel=.01, abs=.01)

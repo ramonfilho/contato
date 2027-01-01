@@ -3,7 +3,7 @@
     python -m scripts.detalhes_do_preco --banco postgresql://127.0.0.1:5499/COPIA_DOS_PRECOS
 
 Entrada: um banco com preco_de_compra_concluida e item_do_catalogo_federal. Ele é só lido. São uns 10 milhões de linhas: use uma cópia, e nunca o banco do ar no horário de trabalho.
-Saída: contato/dados/detalhes_do_preco.json, um item por linha, e na tela quantos itens ganham a pergunta com a diferença de MUDA_O_PRECO, e quantos ganhariam com 20%, 30% e 50%. Leva uns 4 minutos no Mac, com 4 processos."""
+Saída: contato/dados/detalhes_do_preco.json, um item por linha, e na tela quantos itens ganham a pergunta. Leva uns 4 minutos no Mac, com 4 processos."""
 from __future__ import annotations
 
 import argparse
@@ -21,11 +21,10 @@ import psycopg
 from contato import busca_de_precos
 from contato import conta_dos_detalhes as conta
 from contato.compras_por_item import palavras
-from contato.detalhe_do_preco import ARQUIVO, MUDA_O_PRECO, ja_diz
+from contato.detalhe_do_preco import ARQUIVO, MUDA_O_PRECO, que_falta
 
 PROCESSOS = 4
 GRUPOS = 16           # os itens vão em grupos, para nenhum processo segurar todas as compras na memória
-CORTES_DA_TELA = (MUDA_O_PRECO or 0, .2, .3, .5)
 
 
 def _nomes(banco: str) -> dict:
@@ -33,12 +32,16 @@ def _nomes(banco: str) -> dict:
         return conta.do_catalogo(con.execute("SELECT pdm_nome, descricao FROM item_do_catalogo_federal WHERE tipo = 'material' AND situacao = 'ativo' AND pdm_nome <> ''").fetchall())
 
 
-def _perguntariam(banco: str, itens: list[dict]) -> set[str]:
-    """Os nomes com ao menos um item ativo que não diz o detalhe na descrição. Nos outros, como SERINGA, todo item do Catálogo já o diz, e a pergunta nunca aparece."""
+def _perguntariam(banco: str, itens: list[dict]) -> dict[str, set[str]]:
+    """{nome: os rótulos que se perguntam}, dos nomes com ao menos um item ativo que não diz o detalhe na descrição. Nos outros, todo item do Catálogo já o diz, e a pergunta nunca aparece."""
     rotulos = {tuple(palavras(i["nome"])): i for i in itens}
     with psycopg.connect(banco) as con:
         linhas = con.execute("SELECT pdm_nome, descricao FROM item_do_catalogo_federal WHERE tipo = 'material' AND situacao = 'ativo' AND pdm_nome <> ''").fetchall()
-    return {i["nome"] for nome, descricao in linhas if (i := rotulos.get(tuple(palavras(nome)))) and not ja_diz(descricao, i)}
+    saida = defaultdict(set)
+    for nome, descricao in linhas:
+        if (i := rotulos.get(tuple(palavras(nome)))) and (falta := que_falta(descricao, i)):
+            saida[i["nome"]].add(falta["rotulo"])
+    return dict(saida)
 
 
 @functools.lru_cache(maxsize=None)
@@ -68,6 +71,13 @@ def ler(banco: str, de: int, ate: int, hoje: dt.date, pasta: str) -> tuple[int, 
     return lidas, ficam
 
 
+def _em_gente(detalhe: dict, nome: conta.Nome) -> dict:
+    """O detalhe com os valores como a pessoa os escreve."""
+    def dito(valor: object) -> str:
+        return conta.por_extenso(valor, nome.valores.get(detalhe["rotulo"]))
+    return {**detalhe, "valor": dito(detalhe["valor"]), "respostas": [[dito(v), q, p] for v, q, p in detalhe["respostas"]]}
+
+
 def contar(banco: str, grupo: int, pasta: str) -> tuple[int, list[dict]]:
     """(quantos itens têm compras que bastam, o detalhe de cada um que tem)."""
     nomes, por_item = _nomes(banco), defaultdict(list)
@@ -79,10 +89,10 @@ def contar(banco: str, grupo: int, pasta: str) -> tuple[int, list[dict]]:
     for chave, linhas in por_item.items():
         compras = conta.sem_repetidas(linhas)
         bastam += len(compras) >= 2 * conta.COMPRAS
-        if achado := conta.do_item(compras):
-            conhecidos = nomes[chave].valores.get(achado["rotulo"])
-            dito = functools.partial(conta.por_extenso, conhecidos=conhecidos)
-            saida.append({"nome": nomes[chave].nome.strip('" '), **achado, "valor": dito(achado["valor"]), "respostas": [[dito(v), q, p] for v, q, p in achado["respostas"]]})
+        nome = nomes[chave].nome.strip('" ')
+        if achado := conta.do_item(compras, conta.FORA.get(nome, frozenset())):
+            segundo = achado.pop("segundo")
+            saida.append({"nome": nome, **_em_gente(achado, nomes[chave]), "segundo": segundo and _em_gente(segundo, nomes[chave])})
     return bastam, saida
 
 
@@ -108,11 +118,10 @@ def main() -> None:
     itens.sort(key=lambda i: i["nome"])
     a.saida.write_text("[\n" + ",\n".join(json.dumps(i, ensure_ascii=False) for i in itens) + "\n]\n", encoding="utf-8")
     print(f"{sum(b for b, _ in partes_lidas)} itens com compras que bastam, {len(itens)} com um detalhe que separa o preço")
-    perguntam = _perguntariam(a.banco, itens)
-    for corte in CORTES_DA_TELA:
-        passam = [i for i in itens if i["diferenca"] >= corte]
-        ganham = Counter(conta.grupo(i["rotulo"]) for i in passam if i["nome"] in perguntam)
-        print(f"a partir de {corte:.0%}: {len(passam)} itens, e {ganham.total()} com a pergunta ({', '.join(f'{g}: {q}' for g, q in ganham.most_common())})")
+    perguntam, primeiro, corte = _perguntariam(a.banco, itens), {i["nome"]: i["rotulo"] for i in itens}, MUDA_O_PRECO or 0
+    ganham = Counter(g for rotulos in perguntam.values() for g in {conta.grupo(r) for r in rotulos})
+    print(f"a partir de {corte:.0%}: {sum(i['diferenca'] >= corte for i in itens)} itens com o detalhe, e {len(perguntam)} com a pergunta, {sum(primeiro[n] not in r for n, r in perguntam.items())} só pelo segundo detalhe")
+    print("o que se pergunta, e o item que pergunta um detalhe ou o outro, conforme o código, conta nos dois:", ", ".join(f"{g}: {q}" for g, q in ganham.most_common()))
 
 
 if __name__ == "__main__":
