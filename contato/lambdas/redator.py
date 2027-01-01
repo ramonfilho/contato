@@ -38,8 +38,9 @@ import anthropic
 import httpx2
 
 from carga_mapa import rodada
-from contato import db, edital, espera_da_ia, ficha_guardada, gasto_da_chave, modelo, nuvem, redator, regras_do_edital
+from contato import db, edital, ficha_guardada, gasto_da_chave, modelo, nuvem, redator, regras_do_edital
 from contato.porta_do_cpf import para_o_log, texto_sem_cpf
+from contato import espera_da_ia
 
 FUNCAO_BANCO, PARAMETRO_DA_CHAVE = "CONTATO_REDATOR_FUNCAO_BANCO", "CONTATO_REDATOR_PARAMETRO_DA_CHAVE"
 FUNCAO_DE_FORA, LIGADO = "CONTATO_REDATOR_FUNCAO_EDITAL_DE_FORA", "CONTATO_REDATOR_LIGADO"

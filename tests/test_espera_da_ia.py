@@ -12,7 +12,7 @@ import urllib.error
 import pytest
 
 from carga_mapa import rodada
-from contato import escolha_do_item, espera_da_ia, redator, tela_do_piloto
+from contato import edital, escolha_do_item, espera_da_ia, redator, tela_do_piloto
 from contato import juiz_da_base_de_leitura as juiz
 from contato import modelo
 
@@ -248,6 +248,12 @@ def test_o_documento_espera_dois_minutos_de_recusa_e_segue(relogio, monkeypatch,
     assert all(45 <= d <= 50 for d in relogio.dormiu)      # o que o serviço pediu, inteiro, e nunca menos
     linha = registro(capsys)[0]
     assert linha["tentativas"] == escritor.vezes and set(linha["recusas"]) == {"429"} and linha["esperou_s"] >= 120 and linha["limites"] == {"requests": [4000, 0]}
+
+
+def test_o_edital_espera_do_mesmo_jeito(relogio):
+    escritor = _Escritor(relogio, relogio.agora + 120)
+    assert edital.RedacaoDoEdital.perguntar(_redacao(escritor, relogio, 840), "entrada", "edital_le", "s") == "texto"
+    assert escritor.vezes == 4 and all(45 <= d <= 50 for d in relogio.dormiu)
 
 
 def test_o_documento_para_quando_a_espera_nao_cabe_no_tempo_da_funcao(relogio):

@@ -407,22 +407,13 @@ class RedacaoDoEdital:
     # --- a rodada ----------------------------------------------------------------------------------------------------------------------------------------
     def perguntar(self, entrada: str, tarefa: str, sistema: str) -> str:
         """Uma chamada ao modelo. O que passa sozinho espera e tenta de novo, enquanto houver tempo."""
-        espera = 2.0
-        while True:
-            try:
-                r = self.escritor.escrever(sistema, entrada, tarefa=tarefa)
-            except redator.ServicoForaDoAr as erro:
-                self.quedas += 1
-                self.anotar(tarefa, None, str(erro))
-                pausa = min(erro.espera or espera, 30.0)
-                if self.resta() < pausa + 60:
-                    raise
-                self.dormir(pausa)
-                espera *= 2
-                continue
-            self.chamadas += 1
-            self.anotar(tarefa, r, None)
-            return r.texto
+        def caiu(erro: redator.ServicoForaDoAr) -> None:
+            self.quedas += 1
+            self.anotar(tarefa, None, str(erro))
+        r = redator.escrever_com_espera(self.escritor, sistema, entrada, tarefa, resta=self.resta, dormir=self.dormir, caiu=caiu)
+        self.chamadas += 1
+        self.anotar(tarefa, r, None)
+        return r.texto
 
     def escrever(self, ja_prontas: Mapping[int, Mapping[str, Any]] | None = None) -> dict[str, Any]:
         """Escreve toda parte que não está pronta e devolve o resumo. `ja_prontas` é o que o banco tem, por ordem."""
