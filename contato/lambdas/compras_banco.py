@@ -109,6 +109,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    (as linhas de DFD que contato/plano_pdf.py leu do PDF do plano anual). Casa cada item do plano com a linha do PDF, casa o nome
    com o cadastro de secretarias e grava uma linha por item em secretaria_do_item_do_plano, sem duplicar (contato/secretaria_do_plano.py).
    Devolve as contagens e a lista de nomes que o cadastro não tem.
+   secretaria_do_plano.do_portal (31/12/2026) recebe prefeitura e id_pca e anota a secretaria que o portal nacional traz em cada linha, sem apagar a que o banco já tem.
+   É a que a rotina do plano chama. A gravar fica para o arquivo que a prefeitura entregar, porque nenhum programa baixa mais o PDF.
 11- as cinco do pacote 1 e 2 da ligação do plano (migração 0009). documentos_da_compra.pendentes recebe limite (1 a 500), cnpj
    (opcional) e espera_dias (0 a 365, dias até tentar de novo uma lista que falhou, fora a que nem respondeu, que volta sem espera) e devolve as compras que ainda precisam de leitura, com os arquivos que já foram lidos. Desde 19/12/2026 só vem compra de órgão
    'incluido' na lista do cliente, e puladas_fora_da_lista conta, por situação do órgão, as que ficaram de fora sem nada escrito. Desde 23/12/2026
@@ -288,7 +290,7 @@ INSTANCIA = "compras"
 OPERACOES = ("leis.para_ler", "leis.artigos", "leis.leitura_gravar", "leis.candidatas", "leis.gravar", "leis.estado", "leis.assunto", "leis.trecho", "catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gravar_varias", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "acesso.mudar_usuario", "acesso.nomear_aprovador", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos",
-             "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
+             "secretaria_do_plano.gravar", "secretaria_do_plano.do_portal", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.somas_dos_textos", "documentos_da_compra.citacoes", "plano_anual.contar",
              "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar", "leitura_de_imagem.saidas",
              "leitura_de_imagem.numeros_pendentes", "leitura_de_imagem.paginas_pendentes", "leitura_de_imagem.completar_numeros",
@@ -617,6 +619,15 @@ def secretaria_do_plano_gravar(con: db.Conexao, argumentos: dict) -> dict:
     try:
         return secretaria_do_plano.gravar(con, prefeitura=_texto(argumentos, "prefeitura"), id_pca=_texto(argumentos, "id_pca"),
                                           linhas=secretaria_do_plano.linhas_de_dicionarios(argumentos["linhas"]))
+    except secretaria_do_plano.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
+def secretaria_do_plano_do_portal(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"prefeitura", "id_pca"}:
+        raise EventoInvalido("secretaria_do_plano.do_portal recebe so prefeitura e id_pca")
+    try:
+        return secretaria_do_plano.gravar_do_portal(con, prefeitura=_texto(argumentos, "prefeitura"), id_pca=_texto(argumentos, "id_pca"))
     except secretaria_do_plano.EntradaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
 
@@ -1391,6 +1402,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return conferencia_da_copia.conferir(con, listas)
     if op == "secretaria_do_plano.gravar":
         return secretaria_do_plano_gravar(con, argumentos)
+    if op == "secretaria_do_plano.do_portal":
+        return secretaria_do_plano_do_portal(con, argumentos)
     if op == "plano_anual.gravar":
         return plano_anual_gravar(con, argumentos)
     if op == "plano_anual.conferidos":
