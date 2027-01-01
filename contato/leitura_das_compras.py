@@ -4,10 +4,10 @@ Para que serve: a IA pequena recusava compra certa por motivo falso ("o texto n�
 Entrada: o item (texto, unidade e quantidade), a compra (descrição e unidade) e os outros nomes do item.
 O que acontece, nesta ordem:
 1- Sai: o texto fala com quem lê, a compra é de aluguel e o pedido não (ou o contrário), uma medida não combina, a compra diz "sem" o que o pedido pede, diz a cor, a base ou o tipo que exclui o do pedido, é o
-   serviço feito na coisa, é a peça para ela, não fala nela, ou não há conta segura entre as duas unidades. O motivo sai daqui, com o trecho da compra que o prova.
+   serviço feito na coisa, não fala nela, ou não há conta segura entre as duas unidades. O motivo sai daqui, com o trecho da compra que o prova.
 2- Entra: a compra começa pelo nome do item, a unidade tem conta segura, e entre as primeiras palavras dela, que dizem o que a coisa é, não há nenhuma que o pedido não diga ("agulha GENGIVAL"). A que diz tudo o
    que o pedido diz pode ter mais detalhe depois. O que o pedido diz e ela não diz fica em `falta`, e ela só entra na conta quando faltam três das que dizem tudo.
-3- Dúvida: todo o resto. É só isso que vai à IA, com o que o programa já leu (`o_que_leu`), e ela não contraria o que foi lido aqui.
+3- Dúvida: todo o resto, e também a que traz uma palavra que costuma dizer que é outra coisa e que sozinha não prova ("kit", "para", "com"). Ela vem com o trecho em `suspeita`. É só isso que vai à IA, com o que o programa já leu (`o_que_leu`), e ela não contraria o que foi lido aqui.
 Saída: {"decide": "entra", "sai" ou "duvida", veredito, cabem, por, porque, falta, a_mais}, no formato das respostas de contato/juiz_dos_precos.py.
 Quem usa: contato/juiz_dos_precos.py e contato/pesquisa_de_precos.py. Como se prova: tests/test_leitura_das_compras.py.
 """
@@ -355,16 +355,34 @@ def _exclui(minhas: Sequence[str], dela: Sequence[tuple[str, int, int]]) -> tupl
 
 
 def _sem_o_que_pede(pedido: str, nome: Sequence[str], descricao: str) -> str:
-    """O trecho em que a compra diz "sem motorista", num pedido com motorista, ou "com gás", num pedido sem gás."""
+    """O trecho em que a compra diz "sem motorista", num pedido com motorista."""
     meu, limpo = busca.sem_acento(pedido), busca.sem_acento(descricao)
     for m in re.finditer(r"\bsem\s+([a-z]{3,})", limpo):
         palavra = next((p for p in nome if _mesma(p, m[1])), None)
         if palavra and not re.search(rf"\bsem\s+{palavra}", meu) and not re.search(rf"\bcom\s+{m[1]}", limpo):
             return _trecho(descricao, m.start(), m.end())
-    for m in re.finditer(r"\bsem\s+([a-z]{3,})", meu):
+    return ""
+
+
+def _so_pela_palavra(item: Mapping[str, Any], compra: Mapping[str, Any], nomes: Sequence[str]) -> str:
+    """O trecho com a palavra que costuma dizer que a compra é outra coisa, e que sozinha não prova: "kit", "adulto e infantil", a coisa "para" o item, ou o "com" de um pedido "sem". A IA lê a compra inteira e decide.
+    Recusar só por ela deu motivo falso: "com ponta arredondada" é a tesoura sem ponta, "guache 12 cores - kit 1" é a caixa de guache, e "linha lisa para pedreiro" é a linha de pedreiro."""
+    descricao, nome, pedido = busca.direito(compra["descricao"]), _nome_do(item), busca.sem_acento(item["texto"])
+    dela, limpo = _palavras(descricao), busca.sem_acento(descricao)
+    for m in re.finditer(r"\bsem\s+([a-z]{3,})", pedido):
         com = re.search(rf"\bcom\s+{m[1]}\b", limpo)
         if com and not re.search(rf"\bsem\s+{m[1]}", limpo):
             return _trecho(descricao, com.start(), com.end())
+    if (dos_dois := _DOS_DOIS.search(limpo)) and re.search(r"\b(?:adulto|infantil)", pedido) and not _DOS_DOIS.search(pedido):
+        return _trecho(descricao, dos_dois.start(), dos_dois.end())
+    uteis = [d for d in dela if d[0] not in COMUNS]
+    for n, (p, comeco, fim) in enumerate(uteis):
+        if ((n < NO_COMECO and _OUTRA_CLASSE.match(p)) or (p == "multifuncional" and nome[0].startswith("impressora"))) and p[:6] not in pedido:
+            return _trecho(descricao, comeco, fim)
+    chamam = [n for n in (*nome[:1], *map(_primeira, nomes)) if n]
+    achada = next((c for p, c, _ in dela if any(_e_o_nome(p, n) for n in chamam)), None)
+    if achada and uteis and uteis[0][1] < achada and re.search(r"\b(?:para|p/)\s*(?:o |a |os |as |uso em )?$", limpo[:achada]):
+        return comeco_da_compra(compra)
     return ""
 
 
@@ -418,19 +436,10 @@ def _outra_coisa(item: Mapping[str, Any], compra: Mapping[str, Any], nomes: Sequ
     if sem := _sem_o_que_pede(item["texto"], nome, descricao):
         return f'a compra diz "{sem}"'
     no_comeco_dele = tuple(p for p, _, _ in _palavras(_ate_o_detalhe(item.get("escrito") or item["texto"])))[:TEXTO_CURTO]
-    if (dos_dois := _DOS_DOIS.search(limpo)) and re.search(r"\b(?:adulto|infantil)", busca.sem_acento(item["texto"])) and not _DOS_DOIS.search(busca.sem_acento(item["texto"])):
-        return f'a compra diz "{_trecho(descricao, dos_dois.start(), dos_dois.end())}", e o pedido é de um só'
     if outro := _exclui(tuple(dict.fromkeys((*nome, *no_comeco_dele))), dela):
         return f'a compra diz "{_trecho(descricao, outro[1], outro[2])}", e o pedido diz "{outro[0]}"'
-    uteis = [d for d in dela if d[0] not in COMUNS]
-    for n, (p, comeco, fim) in enumerate(uteis):
-        if ((n < NO_COMECO and _OUTRA_CLASSE.match(p)) or (p == "multifuncional" and nome[0].startswith("impressora"))) and p[:6] not in busca.sem_acento(item["texto"]):
-            return f'a compra diz "{_trecho(descricao, comeco, fim)}", e o pedido não'
-    if porque := _outro_lado(item["texto"], descricao) or _outro_diametro(item["texto"], descricao) or _outro_ph(" ".join(nome), descricao) or _outro_material(item["texto"], descricao) or _do_rotulo(item, limpo, descricao):
-        return porque
-    if achada and uteis and uteis[0][1] < achada and re.search(r"\b(?:para|p/)\s*(?:o |a |os |as |uso em )?$", limpo[:achada]):
-        return f'a compra é da peça ou do acessório: "{comeco_da_compra(compra)}"'
-    return ""
+    return (_outro_lado(item["texto"], descricao) or _outro_diametro(item["texto"], descricao) or _outro_ph(" ".join(nome), descricao) or _outro_material(item["texto"], descricao)
+            or _do_rotulo(item, limpo, descricao))
 
 
 def ler(item: Mapping[str, Any], compra: Mapping[str, Any], nomes: Sequence[str] = ()) -> dict[str, Any]:
@@ -461,19 +470,20 @@ def ler(item: Mapping[str, Any], compra: Mapping[str, Any], nomes: Sequence[str]
     if soltos:
         falta = falta or f"não diz {min(soltos, key=len)}"
     comeca = bool(uteis) and any(_e_o_nome(uteis[0], n) for n in chamam)
-    claro = not soltos and comeca and not (no_comeco if not falta else estranhas)
-    return {"comeca": any(_e_o_nome(p, n) for p in uteis[:DO_NOME] for n in chamam)} | _resposta(ENTRA if claro else DUVIDA, compra, conta["porque"], OUTRA_UNIDADE if conta["cabem"] else MESMO, conta["cabem"], conta["por"], falta, ", ".join(estranhas[:4]))
+    suspeita = _so_pela_palavra(item, compra, nomes)
+    claro = not soltos and comeca and not suspeita and not (no_comeco if not falta else estranhas)
+    return {"comeca": any(_e_o_nome(p, n) for p in uteis[:DO_NOME] for n in chamam), "suspeita": suspeita} | _resposta(ENTRA if claro else DUVIDA, compra, conta["porque"], OUTRA_UNIDADE if conta["cabem"] else MESMO, conta["cabem"], conta["por"], falta, ", ".join(estranhas[:4]))
 
 
 FALTA_QUANTAS_VEM = "não diz quantas unidades vêm na embalagem"
 
 
 def pode_servir(item: Mapping[str, Any], compra: Mapping[str, Any]) -> bool:
-    """Para o preço que aparece antes da IA, sem os outros nomes do item: a compra que o programa não tira, que diz o nome do item nas duas primeiras palavras e que não esconde quantas vêm nela.
+    """Para o preço que aparece antes da IA, sem os outros nomes do item: a compra que o programa não tira, sem uma palavra que pode fazer dela outra coisa, que diz o nome do item nas duas primeiras palavras e que não esconde quantas vêm nela.
     O doce em "tablete" é achado pela mesma palavra do tablet, e o preço dele não diz nada."""
     lida = ler(item, compra)
     comeco = [p for p, _, _ in _palavras(busca.direito(compra["descricao"])) if p not in COMUNS][:2]
-    return lida["decide"] != SAI and lida["falta"] != FALTA_QUANTAS_VEM and any(_e_o_nome(p, _nome_do(item)[0]) for p in comeco)
+    return lida["decide"] != SAI and not lida.get("suspeita") and lida["falta"] != FALTA_QUANTAS_VEM and any(_e_o_nome(p, _nome_do(item)[0]) for p in comeco)
 
 
 def o_que_leu(compra: Mapping[str, Any]) -> str:

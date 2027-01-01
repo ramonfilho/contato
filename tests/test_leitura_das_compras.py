@@ -4,8 +4,8 @@ from __future__ import annotations
 import pytest
 
 from contato import busca_de_precos as busca
+from contato import juiz_dos_precos, pesquisa_de_precos
 from contato import leitura_das_compras as leitura
-from contato import pesquisa_de_precos
 from contato import trava_das_unidades as trava
 
 ACUCAR = {"texto": "ACUCAR TIPO CRISTAL BRANCO DE ORIGEM VEGETAL CONSTITUIDO FUNDAMENTALMENTE DE SACAROSE DE CANA DE ACUCAR", "unidade": "PACOTE", "quantidade": 350}
@@ -39,14 +39,12 @@ def test_a_compra_que_diz_tudo_entra_sem_a_ia(item, descricao, unidade, cabem):
     (GELADEIRA, "Refrigerador Doméstico capacidade: 480, cor: branca", "UN", 'a compra diz "capacidade: 480", e o pedido é de 250 a 300 litros'),
     (GELADEIRA, "REFRIGERANTE LATA 250 ML", "UN", 'a compra é de outra coisa: "REFRIGERANTE LATA 250 ML"'),
     (DETERGENTE, "DETERGENTE NEUTRO GALAO DE 5 LITROS", "UN", 'a compra diz "5 LITROS", e o pedido é de 500 mililitros'),
-    (AGULHA, "AGULHA ACUPUNTURA, TAMANHO: 0,25 X 40 MM", "UN", 'a compra diz "ACUPUNTURA", e o pedido não'),
+    (AGULHA, "AGULHA ACUPUNTURA, TAMANHO: 0,25 X 40 MM", "UN", 'a compra diz "0,25 X 40 MM", e o pedido é de 40 x 1 2mm'),
     (AGULHA, "AGULHA HIPODERMICA 25 X 0,7 MM", "UN", 'a compra diz "25 X 0,7 MM", e o pedido é de 40 x 1 2mm'),
     (VAN, "Locação de Veículos - Leves / Pesados - Sem Motorista VEÍCULO TIPO VAN", "DIA", 'a compra diz "Sem Motorista"'),
-    (IMPRESSORA, "IMPRESSORA MULTIFUNCIONAL LASER MONOCROMÁTICA", "UN", 'a compra diz "MULTIFUNCIONAL", e o pedido não'),
     (IMPRESSORA, "IMPRESSORA LASER COLORIDA", "UN", 'a compra diz "COLORIDA", e o pedido diz "monocromatica"'),
     (IMPRESSORA, "LOCACAO DE IMPRESSORA LASER MONOCROMATICA", "UN", "é aluguel, e não compra"),
     (IMPRESSORA, "MANUTENÇÃO PREVENTIVA DE IMPRESSORA LASER", "UN", 'a compra é do serviço: "MANUTENÇÃO PREVENTIVA DE IMPRESSORA LASER"'),
-    (IMPRESSORA, "CILINDRO PARA IMPRESSORA LASER MONOCROMATICA", "UN", 'a compra é da peça ou do acessório: "CILINDRO PARA IMPRESSORA LASER MONOCROMATICA"'),
     (PAPEL, "PAPEL HIGIENICO FOLHA DUPLA 10CM X 300 METROS FARDO COM 64 ROLOS", "FARDO", 'a compra diz "10CM X 300 METROS", e o pedido é de 10 cm x 30 metros'),
     (PAPEL, "Papel Higiênico comprimento: 300, largura: 10, quantidade folhas: dupla", "Fardo 64 RO", 'a compra diz "comprimento: 300, largura: 10", e o pedido é de 10 cm x 30 metros')])
 def test_a_recusa_clara_traz_o_trecho_da_compra(item, descricao, unidade, motivo):
@@ -185,8 +183,40 @@ def test_as_faixas_que_so_se_encostam_nao_sao_a_mesma():
     assert ler(geladeira, "GELADEIRA 1 PORTA, CAPACIDADE 280 A 320 L")["decide"] == ler(geladeira, "GELADEIRA 1 PORTA 300 LITROS")["decide"] == "entra"
 
 
-def test_o_que_serve_para_adulto_e_crianca_nao_e_o_de_adulto():
-    assert "INFANTIL E ADULTO" in ler({"texto": "protetor de tireoide adulto", "unidade": "unidade", "quantidade": 8}, "PROTETOR DE TIREOIDE TAMANHO INFANTIL E ADULTO")["porque"]
+SUSPEITAS = [
+    ("tesoura escolar sem ponta 5 polegadas", "TESOURA ESCOLAR COM PONTA ARREDONDADA 5 POLEGADAS", "COM PONTA"), ("gravação de spot de áudio sem efeitos", "GRAVAÇÃO DE SPOT DE ÁUDIO COM EFEITOS", "COM EFEITOS"),
+    ("tinta guache caixa com 12 cores", "TINTA GUACHE 12 CORES - KIT 1", "KIT"), ("linha de pedreiro lisa 100 metros", "LINHA LISA PARA PEDREIRO 100 METROS", "LINHA LISA PARA PEDREIRO 100 METROS"),
+    ("protetor de tireoide adulto", "PROTETOR DE TIREOIDE TAMANHO INFANTIL E ADULTO", "INFANTIL E ADULTO"), ("impressora laser monocromática", "IMPRESSORA MULTIFUNCIONAL LASER MONOCROMÁTICA", "MULTIFUNCIONAL"),
+    ("impressora laser monocromática", "CILINDRO PARA IMPRESSORA LASER MONOCROMATICA", "CILINDRO PARA IMPRESSORA LASER MONOCROMATICA"), ("agulha 13 x 4,5 mm", "AGULHA GENGIVAL 13 X 4,5 MM", "GENGIVAL")]
+
+
+@pytest.mark.parametrize(("pedido", "descricao", "trecho"), SUSPEITAS)
+def test_a_palavra_sozinha_nao_recusa_e_a_ia_le_a_compra(pedido, descricao, trecho):
+    """Em 01/01/2027 o programa recusava a tesoura, a linha e a guache certas com motivo falso, e a IA nem via a compra. A dúvida não dá o preço que aparece antes da IA nem ocupa o lugar de outra na busca."""
+    item, compra = {"texto": pedido, "unidade": "unidade", "quantidade": 10}, {"id": 1, "descricao": descricao, "unidade": "UNIDADE", "quantidade": 10}
+    lida = leitura.ler(item, compra)
+    assert (lida["decide"], lida["suspeita"]) == ("duvida", trecho)
+    assert not leitura.pode_servir(item, compra) and not juiz_dos_precos.nao_tira(item)(compra)
+
+
+def test_a_ia_decide_a_suspeita_e_sem_resposta_ela_fica_fora_da_conta():
+    def decidiu(pedido, descricao, resposta):
+        item, compra = {"texto": pedido, "unidade": "unidade", "quantidade": 10}, {"id": 1, "descricao": descricao, "unidade": "UNIDADE"}
+        dado = {"stop_reason": "end_turn", "content": [{"type": "text", "text": resposta}], "usage": {"input_tokens": 1, "output_tokens": 1}}
+        (r,) = juiz_dos_precos.conferir(item, [compra], "chave", lambda _chave, _corpo: dado)["respostas"]
+        return r["veredito"], r["porque"]
+    tesoura, cilindro = SUSPEITAS[0][:2], SUSPEITAS[6][:2]
+    assert decidiu(*tesoura, "1: ENTRA") == ("mesmo", "")
+    assert decidiu(*cilindro, "1: SAI | CILINDRO PARA IMPRESSORA | peça da impressora") == ("outro", 'a compra diz "CILINDRO PARA IMPRESSORA" (peça da impressora)')
+    assert decidiu(*tesoura, "não sei") == ("duvida", juiz_dos_precos.SEM_CONFIRMAR)
+
+
+def test_a_embalagem_que_so_a_ia_le_nao_para_o_preco_que_aparece_antes():
+    luva = {"texto": "LUVA DE LIMPEZA EM LATEX P AMARELA", "unidade": "unidade", "quantidade": 1000}
+    compra = {"id": 1, "descricao": "LUVA DE LÁTEX AMARELA PARA LIMPEZA TAMANHO P, EMBALAGEM COM 01 PAR", "unidade": "PAR", "quantidade": 10}
+    lida = leitura.ler(luva, compra)
+    assert (lida["decide"], lida["veredito"]) == ("duvida", "duvida") and "suspeita" not in lida
+    assert leitura.pode_servir(luva, compra) and juiz_dos_precos.nao_tira(luva)(compra)
 
 
 def test_o_pedido_de_uma_palavra_e_o_que_diz_mais():
