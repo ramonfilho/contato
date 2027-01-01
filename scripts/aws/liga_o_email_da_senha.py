@@ -7,9 +7,10 @@ Quem roda: o Ramon, com o perfil ramon-admin, logo antes da publicação do lote
     python3 scripts/aws/liga_o_email_da_senha.py --aplicar   faz de verdade. Rodar de novo não repete o que já está feito
     python3 scripts/aws/liga_o_email_da_senha.py --volta     desfaz só o que este comando fez
 O que acontece: 1) cria o remetente no serviço de e-mail da AWS (SES). 2) Põe seis registros novos no bring-data.com, que fica na Cloudflare, com o mesmo token que o projeto já usa
-(a linha "token: " do arquivo do Ramon). Registro que já existe com outro valor não é trocado, e o comando para. 3) Põe no teto dos serviços só o envio por esse remetente, igual ao
-arquivo infra/github/tetos/servicos.json.tftpl. Se o teto do ar não for o do código, ele para sem mexer. 4) Espera a AWS confirmar o domínio e manda uma mensagem à caixa de teste dela.
-CUIDADO: a publicação não pode mudar teto. Entre este comando e a publicação deste pacote não sai outro lote, senão a publicação para com acesso negado (infra/github/README.md).
+(a linha "token: " do arquivo do Ramon). Registro que já existe com outro valor não é trocado, e o comando para. 3) Espera a AWS confirmar o domínio. 4) Manda uma mensagem à caixa de
+teste dela. 5) Só então põe no teto dos serviços o envio por esse remetente, igual ao arquivo infra/github/tetos/servicos.json.tftpl. Se o teto do ar não for o do código, ele para sem
+mexer. Parou antes do passo 5, o teto é o de antes e as outras publicações seguem. Rodar de novo continua dali.
+CUIDADO: a publicação não pode mudar teto. Entre o fim deste comando (o passo 5) e a publicação deste pacote não sai outro lote, senão a publicação para com acesso negado (infra/github/README.md).
 Como se prova: tests/test_liga_o_email_da_senha.py."""
 from __future__ import annotations
 
@@ -33,6 +34,7 @@ ZONA = "1d50a8cbb77c6e9ea425fd2dd5c0572b"                                      #
 ARQUIVO_DO_TOKEN = Path.home() / ".config/emprego_doc/credenciais/cloudflare.md"
 CAIXA_DE_TESTE = "success@simulator.amazonses.com"                             # aceita tudo e não chega a ninguém
 ESPERA_SEGUNDOS, DE_QUANTO_EM_QUANTO = 900, 15
+TETO_DIFERENTE = "O teto dos serviços que está na AWS não é o do código deste pacote, e eu não mexi nele. Avise a sessão, que compara os dois."
 
 
 class Parei(RuntimeError):
@@ -156,9 +158,8 @@ def _troca_o_teto(chama: Any, versoes: list[dict[str, Any]], novo: dict[str, Any
 
 def ligar(chama: Any, nuvem: Any, diz: Any = print, dorme: Any = time.sleep) -> None:
     com, sem = teto_do_codigo(), {**teto_do_codigo(), "Statement": [s for s in teto_do_codigo()["Statement"] if s["Sid"] != SID]}
-    versoes, no_ar = _teto_do_ar(chama)
-    if no_ar not in (com, sem):       # antes de mexer em qualquer coisa
-        raise Parei("O teto dos serviços que está na AWS não é o do código deste pacote. Nada foi mudado. Avise a sessão, que compara os dois.")
+    if _teto_do_ar(chama)[1] not in (com, sem):       # antes de mexer em qualquer coisa
+        raise Parei(TETO_DIFERENTE)
     try:
         remetente = chama("sesv2", "get-email-identity", "--email-identity", DOMINIO)
         diz(f"1. O remetente {REMETENTE} já estava criado.")
@@ -177,21 +178,24 @@ def ligar(chama: Any, nuvem: Any, diz: Any = print, dorme: Any = time.sleep) -> 
     for quero in criar:
         nuvem("POST", "", quero)
     diz(f"2. Pus {len(criar)} registros no bring-data.com, na Cloudflare. {6 - len(criar)} já estavam lá.")
-    if no_ar == sem:
-        _troca_o_teto(chama, versoes, com)
-    diz(f"3. {'Dei' if no_ar == sem else 'Já estava dada'} a permissão para o sistema de compras mandar e-mail, e só por este remetente. Ela passa a valer com a publicação.")
     for vez in range(ESPERA_SEGUNDOS // DE_QUANTO_EM_QUANTO):
         if chama("sesv2", "get-email-identity", "--email-identity", DOMINIO).get("VerifiedForSendingStatus"):
             break
         if vez == 0:
-            diz("4. Esperando a AWS confirmar o domínio. Costuma levar poucos minutos, e o comando espera até 15.")
+            diz("3. Esperando a AWS confirmar o domínio. Costuma levar poucos minutos, e o comando espera até 15.")
         dorme(DE_QUANTO_EM_QUANTO)
     else:
-        raise Parei("A AWS ainda não confirmou o domínio. O que foi feito fica feito. Rode este mesmo comando daqui a uma hora, e ele só confere.")
+        raise Parei("A AWS ainda não confirmou o domínio. O teto não mudou, e as outras publicações seguem normais. Rode este mesmo comando daqui a uma hora, e ele continua daqui.")
     parte = lambda t: {"Data": t, "Charset": "UTF-8"}  # noqa: E731
     chama("sesv2", "send-email", "--from-email-address", REMETENTE, "--destination", json.dumps({"ToAddresses": [CAIXA_DE_TESTE]}),
           "--content", json.dumps({"Simple": {"Subject": parte("Prova do remetente"), "Body": {"Text": parte("Mensagem de prova, para a caixa de teste da AWS.")}}}))
-    diz("5. A AWS confirmou o domínio e aceitou uma mensagem de prova, que foi para a caixa de teste dela e não chega a ninguém.")
+    diz("4. A AWS confirmou o domínio e aceitou uma mensagem de prova, que foi para a caixa de teste dela e não chega a ninguém.")
+    versoes, no_ar = _teto_do_ar(chama)       # de novo, porque a espera pode ter levado minutos
+    if no_ar not in (com, sem):
+        raise Parei(TETO_DIFERENTE)
+    if no_ar == sem:       # por último: daqui até a publicação deste pacote, as outras param
+        _troca_o_teto(chama, versoes, com)
+    diz(f"5. {'Dei' if no_ar == sem else 'Já estava dada'} a permissão para o sistema de compras mandar e-mail, e só por este remetente. Ela passa a valer com a publicação.")
     diz("Pronto. Avise a sessão: a próxima publicação tem de ser a do pacote da senha esquecida, e nenhuma outra sai antes dela.")
 
 
@@ -199,7 +203,7 @@ def voltar(chama: Any, nuvem: Any, diz: Any = print) -> None:
     com, sem = teto_do_codigo(), {**teto_do_codigo(), "Statement": [s for s in teto_do_codigo()["Statement"] if s["Sid"] != SID]}
     versoes, no_ar = _teto_do_ar(chama)
     if no_ar not in (com, sem):
-        raise Parei("O teto dos serviços que está na AWS não é o do código deste pacote. Nada foi mudado. Avise a sessão, que compara os dois.")
+        raise Parei(TETO_DIFERENTE)
     if no_ar == com:
         _troca_o_teto(chama, versoes, sem)
     diz("1. O sistema não pode mais mandar e-mail. A página da senha esquecida continua no ar e diz a quem pedir ajuda.")

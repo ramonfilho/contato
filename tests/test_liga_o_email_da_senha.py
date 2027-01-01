@@ -59,6 +59,113 @@ def test_registro_de_outro_dono_e_teto_diferente_param_sem_trocar(nuvem):
     assert _mudancas(outro) == []
 
 
+def _que_cai(n, qual, depois):
+    """A mesma nuvem, que cai no pedido de número `qual`: antes de ele valer, ou depois de ele valer e antes de a resposta chegar."""
+    conta = []
+
+    def cai(chama):
+        def com_queda(*p, **k):
+            conta.append(p)
+            if len(conta) == qual and not depois:
+                raise liga.Parei("caiu")
+            try:
+                return chama(*p, **k)
+            finally:
+                if len(conta) == qual:       # também quando a resposta que se perdeu era "não existe"
+                    raise liga.Parei("caiu")
+        return com_queda
+    return cai(n.aws), cai(n.cloudflare)
+
+
+def _mudo(_t):
+    return None
+
+
+def _quantos(faz, n):
+    antes = len(n.pedidos)
+    faz(n.aws, n.cloudflare)
+    return len(n.pedidos) - antes
+
+
+def _ligar(a, c):
+    liga.ligar(a, c, _mudo, lambda _s: None)
+
+
+def _voltar(a, c):
+    liga.voltar(a, c, _mudo)
+
+
+def _nova():
+    n = liga.DeMentira()
+    n.registros.append(dict(DO_SITE))
+    return n
+
+
+def _confere_ligado(n):
+    assert len(n.registros) == 7 and list(n.remetentes) == [liga.DOMINIO] and n.versoes[-1][1] == liga.teto_do_codigo()
+    assert n.remetentes[liga.DOMINIO]["MailFromAttributes"] == {"MailFromDomain": liga.VOLTA_DO_ERRO}
+
+
+def _confere_desligado(n, teto):
+    assert n.registros == [DO_SITE] and n.remetentes == {} and n.versoes[-1][1] == teto
+
+
+@pytest.mark.parametrize("depois", [False, True], ids=["antes_de_valer", "sem_a_resposta"])
+def test_a_parada_em_cada_ponto_continua_dali_e_o_volta_desfaz(depois):
+    """O teto é a última mudança: a parada em qualquer pedido antes dele deixa as outras publicações livres."""
+    passos = _quantos(_ligar, _nova())
+    trocas = 0
+    for qual in range(1, passos + 1):
+        for segue in (_ligar, _voltar):
+            n = _nova()
+            teto = n.versoes[-1][1]
+            with pytest.raises(liga.Parei, match="caiu"):
+                _ligar(*_que_cai(n, qual, depois))
+            if n.versoes[-1][1] != teto:
+                trocas += 1
+                assert qual == passos and ("sesv2", "send-email") in n.pedidos
+            segue(n.aws, n.cloudflare)
+            _confere_ligado(n) if segue is _ligar else _confere_desligado(n, teto)
+    assert passos > 10 and trocas == (2 if depois else 0)
+
+
+@pytest.mark.parametrize("depois", [False, True], ids=["antes_de_valer", "sem_a_resposta"])
+def test_o_volta_que_para_no_meio_termina_na_segunda_vez(depois):
+    n = _nova()
+    _ligar(n.aws, n.cloudflare)
+    for qual in range(1, _quantos(_voltar, n) + 1):
+        n = _nova()
+        teto = n.versoes[-1][1]
+        _ligar(n.aws, n.cloudflare)
+        with pytest.raises(liga.Parei, match="caiu"):
+            _voltar(*_que_cai(n, qual, depois))
+        _voltar(n.aws, n.cloudflare)
+        _confere_desligado(n, teto)
+
+
+def test_sem_a_confirmacao_no_prazo_o_teto_nao_e_tocado_e_rodar_de_novo_continua(nuvem, monkeypatch):
+    teto, esperas = nuvem.versoes[-1][1], []
+    confirma = nuvem.aws
+
+    def nao_confirma(*p):
+        r = confirma(*p)
+        return {**r, "VerifiedForSendingStatus": False} if p[1] == "get-email-identity" else r
+    for _ in range(2):
+        with pytest.raises(liga.Parei, match="O teto não mudou"):
+            liga.ligar(nao_confirma, nuvem.cloudflare, _mudo, esperas.append)
+        assert len(nuvem.registros) == 7 and nuvem.versoes == [("v1", teto)] and ("sesv2", "send-email") not in nuvem.pedidos
+    assert sum(esperas) == 2 * liga.ESPERA_SEGUNDOS
+    assert "Pus 0 registros" in _liga(nuvem)
+    _confere_ligado(nuvem)
+
+
+def test_o_teto_que_mudou_durante_a_espera_nao_e_trocado(nuvem):
+    outro = {"Version": "2012-10-17", "Statement": []}
+    with pytest.raises(liga.Parei, match="não é o do código"):
+        liga.ligar(nuvem.aws, nuvem.cloudflare, _mudo, lambda _s: nuvem.versoes.append(("v2", outro)))
+    assert nuvem.versoes[-1] == ("v2", outro) and len(nuvem.versoes) == 2
+
+
 def test_com_cinco_versoes_do_teto_sai_a_mais_velha_que_nao_vale(nuvem):
     nuvem.versoes = [(f"v{n}", nuvem.versoes[0][1]) for n in (8, 9, 10, 11, 12)]
     _liga(nuvem)
