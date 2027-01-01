@@ -108,13 +108,26 @@ def test_material_nao_e_opcao_de_quem_pede_um_servico_nem_o_contrario(texto, ite
     lista = [item(d, n, tipo) for n, (d, tipo) in enumerate(itens)]
     for do_modelo in (len(lista), 0):
         saida = regra.as_tres(texto, lista, "", do_modelo)
-        assert [i["codigo"] for i in regra.a_vista(texto, saida)] == opcoes and sorted(i["codigo"] for i in saida) == list(range(len(lista)))      # nenhum some da lista
-    assert regra.a_vista(texto, []) == []
+        assert [i["codigo"] for i in regra.a_vista(texto, saida, lista[0])] == opcoes and sorted(i["codigo"] for i in saida) == list(range(len(lista)))      # nenhum some da lista
+
+
+LANCHE, FANTASIA = ("FORNECIMENTO DE REFEICOES / LANCHES / SALGADOS / DOCES", "servico"), ("FANTASIA, MATERIAL: TECIDO", "material")
+CAFES = [("CAFÉ, APRESENTAÇÃO: TORRADO MOÍDO", "material"), ("CAFÉ, APRESENTAÇÃO: SOLÚVEL", "material"), ("CAFÉ, APRESENTAÇÃO: GRÃO", "material")]
+
+
+@pytest.mark.parametrize("texto,itens,do_modelo,opcoes", [
+    ("café preto de boa qualidade adoçado", [LANCHE, *CAFES], 3, [1, 2, 0]),                        # o texto começa pelo nome de um material, e quem entrega o café pronto é um serviço
+    ("confecção de fantasias para o carnaval", [FANTASIA, ("LOCACAO DE ROUPA", "servico")], 2, [1, 0])])      # o texto começa por uma ação, e o que se compra é a fantasia pronta
+def test_a_primeira_do_modelo_nunca_sai_das_opcoes_nem_quando_e_do_outro_tipo(texto, itens, do_modelo, opcoes):
+    """31/12/2026: as_tres trocava a ordem, e o tipo era lido de quem tinha ficado na frente. O fornecimento de lanches sumia, e a tela mostrava três cafés em pó."""
+    lista = [item(d, n, tipo) for n, (d, tipo) in enumerate(itens)]
+    vistas = [i["codigo"] for i in regra.a_vista(texto, regra.as_tres(texto, lista, "", do_modelo), lista[0])]
+    assert vistas == opcoes
 
 
 def test_no_lugar_do_outro_tipo_so_entra_um_do_mesmo_nome():
     lista = [item(d, n, tipo) for n, (d, tipo) in enumerate([*FORNOS[:2], ("BATEDEIRA", "material"), ("FORNO MICROONDAS, VOLTAGEM: 220 V", "material"), ("FORNO MICROONDAS, VOLTAGEM: BIVOLT", "material")])]
-    assert [i["codigo"] for i in regra.a_vista("forno micro-ondas", regra.as_tres("forno micro-ondas", lista, "", 2))] == [0, 3, 4]
+    assert [i["codigo"] for i in regra.a_vista("forno micro-ondas", regra.as_tres("forno micro-ondas", lista, "", 2), lista[0])] == [0, 3, 4]
 
 
 TIJOLO = "TIJOLO, MATERIAL: CERÂMICA , COMPRIMENTO: {} CM, ESPESSURA: 8 CM"
