@@ -90,46 +90,6 @@ def test_o_que_contraria_continua_na_lista():
     assert ordem("gasolina comum", gasolinas, 3) == [1, 0, 2] and ordem("gasolina comum", gasolinas[:1]) == [0] and regra.as_tres("gasolina", []) == []
 
 
-IMPRESSORAS = [("SERVICOS DE MANUTENCAO DE IMPRESSORAS, COPIADORAS", "servico"), ("CONJUNTO MANUTENÇÃO IMPRESSORA, TIPO IMPRESSORA: LEXMARK", "material"), ("CONJUNTO MANUTENÇÃO IMPRESSORA, TIPO IMPRESSORA: XEROX", "material")]
-EXTINTORES = [("MANUTENCAO EXTINTORES / MANGUEIRAS", "servico"), ("CARGA EXTINTOR INCÊNDIO, TIPO CARGA: ÁGUA", "material"), ("CARGA EXTINTOR INCÊNDIO, TIPO CARGA: PÓ", "material")]
-FORNOS = [("FORNO MICROONDAS, VOLTAGEM: 110 V", "material"), ("MANUTENCAO EM APARELHO DE MICRO - ONDAS", "servico"), ("FORNO MICROONDAS, VOLTAGEM: 220 V", "material")]
-JAQUETAS = [("JAQUETA MASCULINA, MATERIAL: HELANCA", "material"), ("CONFECCAO - BORDADO - AVIAMENTO DE ROUPA", "servico"), ("CLASSIFICACAO DE PRODUTO ( MATERIAL )", "servico")]
-
-
-@pytest.mark.parametrize("texto,itens,opcoes", [
-    ("manutenção de impressoras", IMPRESSORAS, [0]), ("recarga de extintores", EXTINTORES, [0]), ("preciso de recarga de extintores", EXTINTORES, [0]),
-    ("forno micro-ondas 32 litros", FORNOS, [0, 2]),                                                # o contrário: o conserto não é opção de quem compra o forno
-    ("jaqueta de helanca", JAQUETAS, [0, 1]),                                                       # a confecção entrega a jaqueta, e a classificação não
-    ("manutenção de impressoras", [*IMPRESSORAS[1:], IMPRESSORAS[1]], [0, 1, 2]),                   # sem nenhum serviço, as parecidas continuam
-    ("recarga de gás de cozinha", [("GÁS LIQUEFEITO, TIPO: GLP", "material"), ("FORNECIMENTO DE GAS CANALIZADO", "servico")], [0, 1]),      # o mais provável discorda do pedido
-    ("buffet de frios", [("BUFFET", "servico"), ("BUFFET, MATERIAL: MDF", "material")], [0, 1])])   # o pedido serve aos dois
-def test_material_nao_e_opcao_de_quem_pede_um_servico_nem_o_contrario(texto, itens, opcoes):
-    """31/12/2026: "manutenção de impressoras" mostrava o serviço certo e dois kits de peças."""
-    lista = [item(d, n, tipo) for n, (d, tipo) in enumerate(itens)]
-    for do_modelo in (len(lista), 0):
-        saida = regra.as_tres(texto, lista, "", do_modelo)
-        assert [i["codigo"] for i in regra.a_vista(texto, saida, lista[0])] == opcoes and sorted(i["codigo"] for i in saida) == list(range(len(lista)))      # nenhum some da lista
-
-
-LANCHE, FANTASIA = ("FORNECIMENTO DE REFEICOES / LANCHES / SALGADOS / DOCES", "servico"), ("FANTASIA, MATERIAL: TECIDO", "material")
-CAFES = [("CAFÉ, APRESENTAÇÃO: TORRADO MOÍDO", "material"), ("CAFÉ, APRESENTAÇÃO: SOLÚVEL", "material"), ("CAFÉ, APRESENTAÇÃO: GRÃO", "material")]
-
-
-@pytest.mark.parametrize("texto,itens,do_modelo,opcoes", [
-    ("café preto de boa qualidade adoçado", [LANCHE, *CAFES], 3, [1, 2, 0]),                        # o texto começa pelo nome de um material, e quem entrega o café pronto é um serviço
-    ("confecção de fantasias para o carnaval", [FANTASIA, ("LOCACAO DE ROUPA", "servico")], 2, [1, 0])])      # o texto começa por uma ação, e o que se compra é a fantasia pronta
-def test_a_primeira_do_modelo_nunca_sai_das_opcoes_nem_quando_e_do_outro_tipo(texto, itens, do_modelo, opcoes):
-    """31/12/2026: as_tres trocava a ordem, e o tipo era lido de quem tinha ficado na frente. O fornecimento de lanches sumia, e a tela mostrava três cafés em pó."""
-    lista = [item(d, n, tipo) for n, (d, tipo) in enumerate(itens)]
-    vistas = [i["codigo"] for i in regra.a_vista(texto, regra.as_tres(texto, lista, "", do_modelo), lista[0])]
-    assert vistas == opcoes
-
-
-def test_no_lugar_do_outro_tipo_so_entra_um_do_mesmo_nome():
-    lista = [item(d, n, tipo) for n, (d, tipo) in enumerate([*FORNOS[:2], ("BATEDEIRA", "material"), ("FORNO MICROONDAS, VOLTAGEM: 220 V", "material"), ("FORNO MICROONDAS, VOLTAGEM: BIVOLT", "material")])]
-    assert [i["codigo"] for i in regra.a_vista("forno micro-ondas", regra.as_tres("forno micro-ondas", lista, "", 2), lista[0])] == [0, 3, 4]
-
-
 TIJOLO = "TIJOLO, MATERIAL: CERÂMICA , COMPRIMENTO: {} CM, ESPESSURA: 8 CM"
 
 

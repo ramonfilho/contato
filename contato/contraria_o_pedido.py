@@ -5,9 +5,9 @@ O que consome: o texto do pedido e os itens já em ordem, os que o modelo escolh
 Quem usa: a escolha ao vivo, a escolha guardada (contato/item_ja_escolhido.py) e a sugestão da busca (contato/tela_do_piloto.py). Como se prova: tests/test_contraria_o_pedido.py.
 
 Processamento: motivo compara o que os dois lados dizem da mesma coisa: serviço ou material, voltagem, quantidade de partes, código, tamanho, palavras que se excluem, material, cor, com ou sem e, por
-último, medida. O que só um lado diz nunca é contradição: o item que cala fica. as_tres troca a ordem só entre as opções, e de fora só traz item com o mesmo nome de Catálogo de uma delas. a_vista tira das
-opções o material de quem pede um serviço, e o contrário. os_que_dizem_o_mesmo serve à pergunta da medida, em que o botão só mostra "9 cm".
-Saída: a frase curta do motivo, ou vazio, a lista inteira na ordem nova e as opções da linha, de uma a três. Nenhum item some da lista.
+último, medida. O que só um lado diz nunca é contradição: o item que cala fica. as_tres troca a ordem só entre as opções, e de fora só traz item com o mesmo nome de Catálogo de uma delas. os_que_dizem_o_mesmo
+serve à pergunta da medida, em que o botão só mostra "9 cm".
+Saída: a frase curta do motivo, ou vazio, e a lista inteira na ordem nova. Nenhum item some.
 Falha: não há. Texto que não se entende não contraria."""
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from typing import Any
 from contato.compras_por_item import SEM_ACENTO, medidas, palavras
 
 A_VISTA = 3
-REGRA = "três opções sem contradição e de um tipo só, com o que muda na frente do texto lido, 31/12/2026"      # vai na chave da resposta guardada: mudou a regra, a escolha de antes não serve (contato/item_ja_escolhido.py)
+REGRA = "três opções sem contradição, com o que muda na frente do texto lido, 01/01/2027"      # vai na chave da resposta guardada: mudou a regra, a escolha de antes não serve (contato/item_ja_escolhido.py)
 _NADA = float("inf")
 OUTRA_MEDIDA = "outra medida"
 
@@ -89,8 +89,6 @@ _FINALIDADE = re.compile(r"\s(?:para|pra|pro|pros|pras|p/)\s")
 
 _ACAO = re.compile(r"\b(?:servicos?|prestacao|contratacao|manutencao|manut|conserto|consertar|reparo|reforma|reformar|instalacao|instalar|locacao|aluguel|alugar|limpeza|higienizacao|lavagem|dedetizacao|pintura de|"
                    r"transporte|frete|confeccao|impressao|divulgacao|publicacao|hospedagem|curso|treinamento|oficina de|consultoria|assessoria|diarias?|horas? de|seguro|exames?|recauchutagem|vulcanizar)\b")
-_RECARGA = re.compile(r"^recarga\b")      # fica fora de _ACAO: "recarga de extintores" é serviço, e "recarga de gás de cozinha" é a compra do gás. Aqui quem decide é o item mais provável
-_MANDA_FAZER = re.compile(r"\bconfeccao\b")      # o serviço que entrega a própria coisa: a jaqueta de uniforme se compra pronta ou por confecção, e quem pede a jaqueta vê as duas
 _COMECO = re.compile(r"^(?:(?:eu )?(?:preciso|precisamos|quero|queremos|necessito|solicito)(?: de| da| do)? |(?:um|uma|a|o|os|as) )*")
 
 
@@ -277,17 +275,6 @@ def pede(texto: str, itens: Collection[dict[str, Any]] = ()) -> str:
     return "material" if com_ela == {"material"} else ""
 
 
-def _tipo_das_opcoes(texto: str, itens: Collection[dict[str, Any]], primeiro: dict[str, Any]) -> str:
-    """O tipo que todas as opções da linha têm: o que o texto pede, quando o item mais provável é desse tipo. Vazio quando os dois discordam ou quando o texto serve aos dois, e aí ficam as parecidas.
-    primeiro é o mais provável antes de as_tres trocar a ordem: quem ficou na frente depois da troca já é do tipo pedido, e a escolha do modelo sumiria (31/12/2026)."""
-    pedido = "servico" if _RECARGA.search(_COMECO.sub("", _simples(texto).strip())) else pede(texto, itens)
-    return pedido if pedido == primeiro["tipo"] else ""
-
-
-def _e_do_tipo(item: dict[str, Any], tipo: str) -> bool:
-    return item["tipo"] == tipo or (tipo == "material" and bool(_MANDA_FAZER.search(_simples(item["descricao"]))))
-
-
 def _sem_volts(dito: str) -> str:
     return re.sub(r"\b[\d/ ]+ ?(?:v|volts?)\b", " ", dito)
 
@@ -373,7 +360,6 @@ def as_tres(texto: str, itens: list[dict[str, Any]], tipo_pedido: str = "", do_m
     - Quem só erra na medida só perde o lugar para um do mesmo nome que diz a medida pedida e mostra o mesmo do pedido. O lençol de 100 cm serve à maca de 90 quando não há o de 90, e o copo de vidro de
       170 ml não toma o lugar do infantil de 200 ml.
     - O mesmo produto com outro código dá a vez. Nenhum item some da lista.
-    - Quando o pedido e o primeiro da lista recebida são serviço, material só vem depois deles, e o contrário também. Quem mostra as opções usa a_vista, que corta ali.
     tipo_pedido vem de quem já sabe se é serviço ou material. Sem ele, pede responde pelo texto."""
     tipo_pedido = tipo_pedido or pede(texto, itens)
     motivos = [motivo(texto, i, tipo_pedido) for i in itens]
@@ -402,17 +388,5 @@ def as_tres(texto: str, itens: list[dict[str, Any]], tipo_pedido: str = "", do_m
         frente.insert(min(lugar, A_VISTA - 1), 0)
     nomes, fora = {_nome(i) for i in itens[:n]}, [y for y in range(n, len(itens)) if not motivos[y]]
     do_mesmo_nome = [y for y in fora if _nome(itens[y]) in nomes and _o_que_e(itens[y]) not in um_de_cada]
-    ordem = list(dict.fromkeys([*frente, *range(n), *do_mesmo_nome]))
-    if ordem and (tipo := _tipo_das_opcoes(texto, itens, itens[0])):
-        do_tipo = [x for x in ordem if _e_do_tipo(itens[x], tipo)]
-        ordem = [*do_tipo, *(x for x in ordem if x not in do_tipo)]
-    ordem = list(dict.fromkeys([*ordem, *fora]))[:A_VISTA]
+    ordem = list(dict.fromkeys([*frente, *range(n), *do_mesmo_nome, *fora]))[:A_VISTA]
     return [itens[x] for x in dict.fromkeys([*ordem, *range(len(itens))])]
-
-
-def a_vista(texto: str, na_ordem: list[dict[str, Any]], primeiro: dict[str, Any]) -> list[dict[str, Any]]:
-    """As opções da linha, tiradas da lista que as_tres arrumou: as três primeiras, sem o material de quem pede um serviço e sem o serviço de quem pede um material, a não ser
-    o de confecção. primeiro é o mais provável, o que estava na frente da lista entregue a as_tres, e ele nunca sai: em "café preto adoçado" o modelo escolhe o fornecimento de lanches, e ele fica ao
-    lado dos cafés em pó."""
-    tipo = _tipo_das_opcoes(texto, na_ordem, primeiro)
-    return [i for i in na_ordem[:A_VISTA] if not tipo or _e_do_tipo(i, tipo)]
