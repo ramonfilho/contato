@@ -77,7 +77,7 @@ def test_o_nome_do_dia_a_dia_nunca_tira_da_lista_o_que_a_busca_achou(monkeypatch
     """Em 01/01/2027 "manga comprida protetor solar uv" perdeu a camisa do lugar 20, porque a palavra "manga" trouxe uma muda de mangueira e duas peças para os lugares do fim."""
     da_busca = [{**_item(n, f"CAMISA, TIPO: MANGA COMPRIDA {n}"), "orgaos": 1, "contas": {"compras": 1 - n / 100}, "pelo_nome": [], "da_busca": True} for n in range(compras_por_item.FINALISTAS)]
     do_nome = [{**_item(900 + n, "MUDA DE PLANTA, NOME POPULAR: MANGUEIRA"), "orgaos": 1, "contas": {"compras": 9.0}, "pelo_nome": [["manga"]], "da_busca": False} for n in range(6)]
-    monkeypatch.setattr(compras_por_item, "candidatos", lambda con, texto, nomes: [*do_nome, *da_busca])
+    monkeypatch.setattr(compras_por_item, "candidatos", lambda *_: [*do_nome, *da_busca])
     lidos = compras_por_item.finalistas(None, "manga comprida protetor solar uv")
     assert [i["codigo"] for i in lidos] == [*range(compras_por_item.FINALISTAS), *range(900, 900 + compras_por_item.PELO_NOME)]
     assert set(lidos[0]) == {"tipo", "codigo", "descricao", "orgaos", "nota"}
