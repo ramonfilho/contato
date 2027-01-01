@@ -107,12 +107,10 @@ def tabelas_da_sem_ia(pasta: Path) -> dict[str, Any]:
                             "'endereco_de_obras': h.ENDERECO_DE_OBRAS, 'fontes': {k: [v[0], list(v[1]), ''] for k, v in l.FONTES.items() if not k.startswith('lei')}}, ensure_ascii=False))")
 
 
-def _base(pasta: Path) -> tuple[Path, Path]:
-    """(a pasta com a lei, os formatos e as versões, a pasta desta versão dentro dela). É por esse caminho que o programa acha os arquivos dele."""
+def _base(pasta: Path) -> tuple[Path, str]:
+    """(a pasta com a lei, os formatos e as versões, o nome por que esta versão procura os arquivos dela em versoes/). A congelada tem o nome da versão com _congelada no fim."""
     dentro = pasta / "o_que_ela_le"
-    if dentro.is_dir():
-        return dentro, next(p for p in sorted((dentro / "versoes").iterdir()) if p.is_symlink() and p.resolve() == pasta)
-    return pasta.parents[1], pasta
+    return dentro if dentro.is_dir() else pasta.parents[1], pasta.name.removesuffix("_congelada")
 
 
 def ler_sem_ia(pasta: Path) -> dict[str, bytes]:
@@ -125,10 +123,10 @@ def ler_sem_ia(pasta: Path) -> dict[str, bytes]:
 
 def ler_agente(pasta: Path) -> dict[str, bytes]:
     """Os arquivos do agente redator, nos mesmos lugares em que ele os procura: a pasta de cima com a lei e os formatos, e versoes/ com ele e com a primeira versão, de onde ele usa funções."""
-    base, dela = _base(pasta)
+    base, nome_dela = _base(pasta)
     primeira = base / "versoes" / "agente_redator"
-    achados = o_que_importa(dela / "escreve.py", [dela, base / "versoes", primeira, base / "confere"])
-    saem = {str(a.relative_to(base)): a.read_bytes() for a in achados if a.name != "separa_entrada.py"}
+    achados = o_que_importa(pasta / "escreve.py", [pasta, base / "versoes", primeira, base / "confere"])
+    saem = {f"versoes/{nome_dela}/{a.name}" if a.parent == pasta else str(a.relative_to(base)): a.read_bytes() for a in achados if a.name != "separa_entrada.py"}
     textos = "\n".join(a.read_text(encoding="utf-8") for a in achados)
     for nome in ("especificacao.txt", LEI):
         saem[nome] = (base / nome).read_bytes()
@@ -136,9 +134,9 @@ def ler_agente(pasta: Path) -> dict[str, bytes]:
     for arquivo in sorted((base / FORMATOS).glob("*.txt")):
         if f"'{arquivo.name}'" in textos:
             saem[f"{FORMATOS}/{arquivo.name}"] = DE_QUE_COMPRA.sub("", arquivo.read_text(encoding="utf-8")).encode()
-    for arquivo in sorted((*dela.glob("*.txt"), *dela.glob("*.json"))):          # só o que o código dela abre pelo nome
+    for arquivo in sorted((*pasta.glob("*.txt"), *pasta.glob("*.json"))):          # só o que o código dela abre pelo nome
         if f"'{arquivo.name}'" in textos and arquivo.name != FORA_DO_PACOTE:
-            saem[str(dela.relative_to(base) / arquivo.name)] = arquivo.read_bytes()
+            saem[f"versoes/{nome_dela}/{arquivo.name}"] = arquivo.read_bytes()
     return saem
 
 
@@ -167,9 +165,8 @@ def copiar(sem_ia: Path, agente: Path, destino: Path, tabelas: Path) -> dict[str
     prontos["agente_redator"]["prazos_mais_comuns.json"] = (json.dumps(prazos_mais_comuns(agente), ensure_ascii=False, indent=1) + "\n").encode()
     if ruins := [f"{v}/{x}" for v, arquivos in prontos.items() for x in o_que_nao_pode(arquivos)]:
         raise SystemExit("nada foi copiado. O repositorio e publico, e isto nao pode entrar:\n" + "\n".join(ruins))
-    _, dela = _base(agente)
-    versoes = {v: {"pasta": pasta.name, "nome": nome, "sha256_da_pasta": _da_pasta(pasta), "arquivos": {n: sha(d) for n, d in sorted(prontos[v].items())}}
-               for v, pasta, nome in (("sem_ia", sem_ia, sem_ia.name), ("agente_redator", agente, dela.name))}
+    versoes = {v: {"pasta": pasta.name, "nome": nome.removesuffix("_congelada"), "sha256_da_pasta": _da_pasta(pasta), "arquivos": {n: sha(d) for n, d in sorted(prontos[v].items())}}
+               for v, pasta, nome in (("sem_ia", sem_ia, sem_ia.name), ("agente_redator", agente, agente.name))}
     with tempfile.TemporaryDirectory(dir=destino) as montagem:
         for v, arquivos in prontos.items():
             for nome, dados in arquivos.items():
@@ -178,7 +175,7 @@ def copiar(sem_ia: Path, agente: Path, destino: Path, tabelas: Path) -> dict[str
             shutil.rmtree(destino / v, ignore_errors=True)
             os.replace(Path(montagem) / v, destino / v)
     (destino / "versoes.json").write_text(json.dumps(versoes, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    ultimas = dela / FORA_DO_PACOTE
+    ultimas = agente / FORA_DO_PACOTE
     tabelas.write_text(json.dumps({"sem_ia": tabelas_da_sem_ia(sem_ia), "agente_redator": {"ultimas_compras": [{k: x[k] for k in x if k != "prova"} for x in json.loads(ultimas.read_text(encoding="utf-8"))]}},
                                   ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return versoes
