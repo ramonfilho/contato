@@ -111,7 +111,8 @@ def test_a_requisicao_nasce_pronta_quando_o_termo_e_aprovado(com_precos, quem): 
     assert partes["motivo"]["texto"].startswith("O estoque de cadeiras acabou.\n\nSem elas, o paciente não sai do leito.")
     assert "Valor total estimado: R$ 21,00 (vinte e um reais)" in partes["itens"]["texto"]
     assert partes["itens"]["quadros"][0]["linhas"] == [["1", "cadeira de rodas", "Sem código", "2", "unidade", "R$ 10,50", "R$ 21,00"]]
-    assert "1131.10.301.0016.2110.33903000.0101" in partes["dinheiro"]["texto"] and "a confirmar pela CCOAF" in partes["dinheiro"]["texto"]
+    # 0101, que o termo diz, não está na lista oficial de fontes: a verba entra sem ela (contato/fonte_do_dinheiro.py)
+    assert "1131.10.301.0016.2110.33903000, a confirmar" in partes["dinheiro"]["texto"] and "0101" not in partes["dinheiro"]["texto"] and "a confirmar pela CCOAF" in partes["dinheiro"]["texto"]
     assert partes["responsavel"]["texto"] == "Responsável: Sara Saúde.\n\nPrazo: [FALTA: o prazo da compra]."
 
 
