@@ -1,6 +1,6 @@
 """A previsão de recursos orçamentários, que acompanha a requisição até a CCOAF (decreto municipal 361/2021, artigos 1º, IV, e 2º), nos formulários dos anexos III e IV dele (27/12/2026).
 
-Entrada: a compra completa (compra_em_andamento.completar), as partes do termo de referência aprovado, a dotação que a requisição achou, o responsável e o dia de hoje.
+Entrada: a compra completa (compra_em_andamento.completar), as partes do termo de referência aprovado, a marca da verba (contato/verba_da_compra.py), o responsável e o dia de hoje.
 Processamento, por regra e sem modelo de linguagem: 1- o prazo do contrato sai do termo de referência. 2- a despesa que acaba no mesmo ano usa o anexo III, e a que passa de 31 de dezembro usa o
 anexo IV, como manda o informativo do próprio decreto. 3- no anexo IV, o valor se divide por igual entre os meses do contrato, e cada ano recebe os meses dele, com a conta escrita.
 Saída: (o texto, os quadros) da parte da requisição que a pessoa imprime ou copia para o SEI e assina. O dado que a compra não tem sai marcado.
@@ -16,14 +16,13 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from contato import obra, regras_do_edital
+from contato import codigo_da_dotacao, fonte_do_dinheiro, obra, regras_do_edital
 
 TITULO = "Previsão de recursos, para assinar"
 CONTAGEM = ZoneInfo("America/Sao_Paulo")
 VIGENCIA = re.compile(r"(?:vig[eê]ncia|prazo\s+(?:do|de\s+vig[eê]ncia\s+do)\s+contrato)[^.\n]{0,160}?\b(\d{1,3})\s*(?:\([^)]{1,40}\)\s*)?(dias|m[eê]s(?:es)?|anos?)\b", re.IGNORECASE)
-NATUREZA = re.compile(r"[34]\.\d\.\d{2}\.\d{2}(?:\.\d{2})?|[34]\d{5}(?:\d{2})?")
 MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro")
-DOTACAO_EM_BRANCO = "Dotação orçamentária: [FALTA: a dotação orçamentária]."
+QUADRO_DA_DOTACAO = "Dotação orçamentária"
 DA_LEI = "nos termos do art. 6º, XXIII, j, e XXV, f, do art. 11, parágrafo único, e do art. 18 da Lei 14.133/2021, e da Lei Complementar 101/2000"
 
 
@@ -46,22 +45,20 @@ def por_ano(total: Decimal, meses: int, hoje: date) -> list[tuple[int, int, Deci
     return [*saida[:-1], (ano, n, total - sum((v for _, _, v in saida[:-1]), Decimal(0)))]
 
 
-def _da_dotacao(dotacao: Any) -> list[str] | None:
-    """As quatro colunas do formulário: a unidade, o projeto ou atividade, o elemento e a fonte. A dotação do pedido já vem separada. A do termo, e a que a pessoa digitou no Complete o
-    pedido, é um código só."""
-    if isinstance(dotacao, Mapping) and not any(dotacao.get(k) for k in ("unidade", "acao", "natureza", "fonte")):
-        dotacao = dotacao.get("codigo") or ""
-    if isinstance(dotacao, Mapping):
-        acao = " ".join(str(dotacao[k]) for k in ("acao", "nome_da_acao") if dotacao.get(k))
-        return [str(dotacao.get("unidade") or ""), acao, str(dotacao.get("natureza") or ""), str(dotacao.get("fonte") or "")]
-    achada = NATUREZA.search(str(dotacao))
-    if achada is None:
-        return None
-    antes, depois = [x for x in str(dotacao)[:achada.start()].split(".") if x], re.search(r"\d[\d.]*", str(dotacao)[achada.end():])
-    return [antes[0] if antes else "", antes[-1] if len(antes) > 1 else "", achada.group(0), depois.group(0) if depois else ""]
+def _colunas(verba: Mapping[str, Any]) -> list[str]:
+    """As quatro colunas do formulário: a unidade, o projeto ou atividade, o elemento e a fonte. A verba escolhida na lei do orçamento traz os nomes, e da outra saem os números do código.
+    A fonte que não está na lista oficial não sai (contato/fonte_do_dinheiro.py)."""
+    lido = codigo_da_dotacao.ler(str(verba.get("codigo") or "")) or codigo_da_dotacao.Codigo("", 0)
+    acao = " ".join(str(verba[k]) for k in ("acao", "nome_da_acao") if verba.get(k))
+    return [str(verba.get("unidade") or lido.unidade), acao or lido.acao, str(verba.get("natureza") or lido.natureza), fonte_do_dinheiro.oficial(verba.get("fonte")) or lido.fonte]
 
 
-def montar(compra: Mapping[str, Any], termo: Sequence[Mapping[str, Any]], dotacao: Any, responsavel: str, hoje: date | None = None) -> tuple[str, list[dict[str, Any]]]:
+def quadro_da_dotacao(verbas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """A tabela da dotação, numa lista, com uma linha para cada verba da compra (contato/verba_da_compra.py). Vazia no registro de preços e quando ninguém escolheu a verba."""
+    return [{"titulo": QUADRO_DA_DOTACAO, "cabeca": ["Unidade orçamentária", "Projeto ou atividade", "Elemento da despesa", "Fonte"], "linhas": [_colunas(v) for v in verbas]}] if verbas else []
+
+
+def montar(compra: Mapping[str, Any], termo: Sequence[Mapping[str, Any]], verba: str, responsavel: str, hoje: date | None = None) -> tuple[str, list[dict[str, Any]]]:
     hoje, p, total = hoje or datetime.now(CONTAGEM).date(), compra["processo"], obra.total(compra)
     meses = meses_do_contrato(termo)
     anos = por_ano(Decimal(str(total or 0)), meses, hoje) if meses else []
@@ -72,14 +69,9 @@ def montar(compra: Mapping[str, Any], termo: Sequence[Mapping[str, Any]], dotaca
               f'Valor estimado da despesa: {regras_do_edital.reais_por_extenso(float(total)) if total is not None else "[FALTA: o valor estimado da compra]"}.']
     if meses is None:
         cabeca.append("Prazo do contrato: [FALTA: o prazo do contrato, que diz se a despesa passa deste ano]. Enquanto ele falta, o formulário é o da despesa de um ano só.")
-    so_no_contrato = isinstance(dotacao, Mapping) and dotacao.get("registro_de_precos")
-    colunas = None if so_no_contrato or not dotacao else _da_dotacao(dotacao)
-    codigo = dotacao.get("codigo") if isinstance(dotacao, Mapping) else dotacao
-    da_dotacao = ("Dotação orçamentária: a compra é por registro de preços, e a dotação fica para o contrato (decreto 846/2023, artigo 18)." if so_no_contrato
-                  else f"Dotação orçamentária: {codigo}." if codigo else DOTACAO_EM_BRANCO)
     este_ano = "" if varios else ", que será realizada por inteiro neste exercício financeiro, sem impacto nos exercícios seguintes"
-    corpo = [f'Declaro, {DA_LEI}, que há recursos orçamentários e financeiros para a despesa estimada na solicitação de compras {p["referencia"]}{este_ano}.', da_dotacao]
-    quadros = [{"titulo": "Dotação orçamentária", "cabeca": ["Unidade orçamentária", "Projeto ou atividade", "Elemento da despesa", "Fonte"], "linhas": [colunas]}] if colunas else []
+    corpo = [f'Declaro, {DA_LEI}, que há recursos orçamentários e financeiros para a despesa estimada na solicitação de compras {p["referencia"]}{este_ano}.', f"Dotação orçamentária: {verba}."]
+    quadros: list[dict[str, Any]] = []
     if varios:
         ditos = " e ".join(f'{n} {"mês" if n == 1 else "meses"} em {ano}' for ano, n, _ in anos)
         inicio = hoje.year * 12 + hoje.month

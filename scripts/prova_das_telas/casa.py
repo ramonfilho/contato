@@ -123,7 +123,7 @@ def _levar(fonte: tela.Fonte, quem: int, compra: int, parada: str) -> int:
 
 
 def _do_complemento(con: db.Conexao) -> None:
-    """O que a página Complete o pedido lê: o plano anual, o orçamento e as compras antigas que dizem onde entregar, em quanto tempo e com que dotação."""
+    """O que a página Complete o pedido lê: o orçamento e as compras antigas que dizem onde entregar, em quanto tempo e com que dotação."""
     for tipo, codigo, descricao, classe in (("material", 901, "CAMISETA, MATERIAL: MALHA FRIA, TIPO MANGA: CURTA, COR: BRANCA", "VESTUÁRIO E UNIFORMES"),
                                             ("servico", 902, "MANUTENÇÃO E INSTALAÇÃO DE AR CONDICIONADO", "MANUTENÇÃO DE EQUIPAMENTOS")):
         con.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, classe_codigo, classe_nome, situacao, incluido_em) "
@@ -173,10 +173,10 @@ def _semear(con: db.Conexao) -> dict[str, int]:
     for n, (texto, secretaria) in enumerate((("papel sulfite a4", "educacao"), ("oxigênio medicinal", "saude"), ("arroz tipo 1", "educacao"), ("cadeira giratória com braço", "saude")) * 7):
         achado = fonte.encaixar(central, [texto])[0]
         item = achado["item"] or achado["alternativas"][0]
-        numeros.append(fonte.abrir_pedido(central, secretaria, [{"tipo": item["tipo"], "codigo": item["codigo"], "quantidade": str(n + 2), "texto": texto, "unidade": "unidade"}], f"prova{n}")["id"])
+        numeros.append(fonte.abrir_pedido(central, secretaria, [{"tipo": item["tipo"], "codigo": item["codigo"], "quantidade": str(n + 2), "texto": texto, "unidade": "unidade", "escolha": {"por": "pessoa", "para": texto}}], f"prova{n}")["id"])
     # para a página Complete o pedido: um material que tem tamanho e um serviço, os dois da saúde
-    itens = {"uniforme": {"tipo": "material", "codigo": 901, "quantidade": "40", "texto": "camiseta de malha para uniforme", "unidade": "unidade"},
-             "servico": {"tipo": "servico", "codigo": 902, "quantidade": "12", "texto": "manutenção de ar condicionado", "unidade": "mês"}}
+    itens = {"uniforme": {"tipo": "material", "codigo": 901, "quantidade": "40", "texto": "camiseta de malha para uniforme", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "camiseta de malha para uniforme"}},
+             "servico": {"tipo": "servico", "codigo": 902, "quantidade": "12", "texto": "manutenção de ar condicionado", "unidade": "mês", "escolha": {"por": "pessoa", "para": "manutenção de ar condicionado"}}}
     da_saude = {nome: fonte.abrir_pedido(central, "saude", [item], f"prova-{nome}")["id"] for nome, item in itens.items()}
     quem = con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]
     for nome, pesquisa in (("servico", medidas_de_mentira.PESQUISA), ("uniforme", medidas_de_mentira.SIMPLES)):      # o serviço mostra as três perguntas do preço, e a compra simples nenhuma
@@ -253,14 +253,9 @@ class Casa:
         os.environ[parecidas.VARIAVEL_FUNCAO_DE_FORA] = os.environ[fornecedores_na_tela.VARIAVEL_FUNCAO_DE_FORA] = "inventada"
         nuvem.invocar, nuvem.disparar = _invocar, lambda *a, **k: None
         # o modelo leva um segundo para responder, como na nuvem, e a página não fica parada esperando
-        # os assuntos do plano inventado, em ordem: 1 alimentos, 2 manutenção, 3 escritório, 4 vestuário
         def modelo(perguntas):
             time.sleep(1)
-            servico = any("manutenção" in p["texto"].lower().split("o pedido")[-1] for p in perguntas.values())
-            tudo = {"plano": "ASSUNTOS: 2, 4" if servico else "ASSUNTOS: 4, 2", "dotacao": "DOTACOES: 1, 2, 3",
-                    "motivo": "A secretaria precisa de manutenção para os aparelhos das unidades de saúde. Sem ela, as salas de atendimento ficam sem climatização." if servico else
-                              "A secretaria precisa de camisetas para identificar quem atende nas unidades. Sem elas, a pessoa atendida não sabe quem é da equipe."}
-            return {k: tudo[k] for k in perguntas}
+            return dict.fromkeys(perguntas, "DOTACOES: 1, 2, 3")
         tela.perguntar_ao_modelo = modelo
         tela.julgar_candidatas = lambda objeto, candidatas: {"escolha": candidatas[0]["chave_compra"], "votos": {}, "custo_usd": 0.0}
         # o texto de exemplo sai na mesma hora do clique. A pesquisa de preços é a de verdade, numa base com preços inventados

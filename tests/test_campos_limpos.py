@@ -85,6 +85,8 @@ def _formularios(corpo):
             campos[nome] = html.unescape(texto) or "papel sulfite"
         for marca, opcoes in re.findall(r"<select\b([^>]*)>(.*?)</select>", dentro, re.S):
             valores = [html.unescape(v) for v in re.findall(r'<option value="([^"]*)"', opcoes)]
+            if "name" not in _atributos(marca):          # a fonte do dinheiro só preenche o campo da verba, e o navegador não a envia
+                continue
             campos[_atributos(marca)["name"]] = next((v for v in valores if v), "")
         a = _atributos(abre)
         botoes = [_atributos(b) for b in re.findall(r"<button\b([^>]*)>", dentro)]
@@ -203,7 +205,9 @@ def _todos(con, monkeypatch):
         visitas.append(Visita(con, monkeypatch, email))
         if email.startswith("saude"):
             # a caixa de corrigir só existe no documento pronto de quem o escreve
-            visitas[-1].andar(f"{BASE}/documento?processo={_com_um_estudo_escrito(con)}&tipo=estudo_tecnico&de=compra")
+            compra = _com_um_estudo_escrito(con)
+            visitas[-1].andar(f"{BASE}/documento?processo={compra}&tipo=estudo_tecnico&de=compra")
+            visitas[-1].andar(f"{BASE}/completar?processo={compra}&so=verba")          # a página do campo único, que só aparece num link quando a compra já passou dos preços
         else:
             _com_um_nome_para_conferir(con)
             for parada, compra in _nas_ultimas_etapas(con, monkeypatch, con.execute("SELECT id FROM usuario WHERE email = %s", (email,)).fetchone()["id"]):

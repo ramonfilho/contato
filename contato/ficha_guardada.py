@@ -66,8 +66,8 @@ _QUEM = re.compile(r"(?:pel[oa]s?|por)\s+((?:um[a]?\s+)?(?:gestor|fiscal|comiss|
 _SEM_AMOSTRA = re.compile(r"\b(?:nao|dispens\w+|sem|nenhuma|desnecessari\w+)\b[^.;]{0,60}\bamostras?\b|\bamostras?\b[^.;]{0,60}\b(?:nao|dispensad\w+|desnecessari\w+)\b")
 _COM_AMOSTRA = re.compile(r"\b(?:exig\w+|apresent\w+|entreg\w+|envi\w+|solicit\w+|pede\w*|deve\w*)\b[^.;]{0,80}\bamostras?\b|\bamostras?\b[^.;]{0,80}\b(?:exigid\w+|apresentad\w+|entreg\w+|enviad\w+|obrigatori\w+|avaliad\w+|aprova\w+)")
 _PRAZO_CLARO = re.compile(r"(?:prazo (?:de|da|do|para a?|maximo de|maximo para a?)\s*(?:entrega|execucao|fornecimento)|entreg\w+[^.;]{0,60}?(?:em ate|no prazo|prazo de))")
-_DO_CAMPO = {"prazo": r"\bprazo\b[^\]]*(?:entrega|execucao)", "local": r"\bendereco\b|\blocal d", "dotacao": r"\bdotacao", "plano": r"\bplano\b"}
-_TEXTO_DO_CAMPO = {"prazo": "Prazo da entrega: {}.", "local": "Local: {}.", "dotacao": "Dotação orçamentária: {}.", "plano": "Linha do plano anual: {}."}
+_DO_CAMPO = {"prazo": r"\bprazo\b[^\]]*(?:entrega|execucao)", "local": r"\bendereco\b|\blocal d", "plano": r"\bplano\b"}
+_TEXTO_DO_CAMPO = {"prazo": "Prazo da entrega: {}.", "local": "Local: {}.", "plano": "Plano anual: {}."}
 
 
 @dataclass(frozen=True)
@@ -168,13 +168,13 @@ def valores(ficha: Mapping[str, Any]) -> dict[str, str]:
     saem, regras, decide = {}, ficha.get("regras") or {}, ficha.get("decide") or {}
     for k, r in regras.items():
         t = r.get("texto") or ""
-        if k == "amostra" or k not in NOMES or (k == "prazo" and "ainda não informou" in t):
+        if k in ("amostra", "dotacao") or k not in NOMES or (k == "prazo" and "ainda não informou" in t):
             continue
         if k == "provisorio":
             saem[k] = _quem(t) or t
         elif k == "prazo":
             saem[k] = re.sub(r"^Prazo d[ao] \w+:\s*", "", t).rstrip(".")
-        elif k in ("local", "dotacao", "plano"):
+        elif k in ("local", "plano"):
             saem[k] = t.partition(": ")[2].rstrip(".")
         elif k == "definitivo":
             saem[k] = f"{r.get('valor') or ''}, {_quem(t)}".strip(", ")
@@ -481,7 +481,7 @@ def _lugares(texto: str, titulo: str, ficha: Mapping[str, Any], mudancas: Sequen
                     and any(simples(_quem("pelo " + v.split(", ")[-1])) == simples(_quem(f)) for v in antigos[k]):
                 achou(k, m.start(), m.end(), _por_quem(agora[k].split(", ")[-1]), not all(re.search(_DO_TEMPO[x], chao) for x in ("provisorio", "definitivo")))
     chao = _chao(texto)
-    for k in ("local", "dotacao", "plano"):
+    for k in ("local", "plano"):
         for v in antigos.get(k, ()):
             for m in re.finditer(r"\s+".join(re.escape(x) for x in _chao(v).split()), chao) if len(v) >= 8 else ():          # valor curto demais é palavra comum
                 f = next(f for i, f in _frases(texto) if i + len(f) > m.start())
@@ -601,7 +601,7 @@ def na_compra(compra: Mapping[str, Any], ficha: Mapping[str, Any] | None) -> dic
         saem["entrega"] = entrega
         if pedido:
             saem["pedido"] = {**pedido, "entrega": nova}
-    for k, campo in (("dotacao", "dotacao"), ("plano", "linha_do_plano")):
+    for k, campo in (("plano", "linha_do_plano"),):          # a verba não é dado da ficha: ela mora num campo só (contato/verba_da_compra.py)
         if v := ditos_por_ela.get(k):
             saem[campo] = v
             if (saem.get("pedido") or {}).get(campo):

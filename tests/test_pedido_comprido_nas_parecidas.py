@@ -91,3 +91,14 @@ def test_o_texto_mais_comprido_da_caixa_cabe_no_envio(banco, quem, site, lidos):
     r = site.abre("saude", "/compras-parecidas", campos={"processo": str(abrir(quem["saude"], ["caneta azul"])), "tipo": "estudo_tecnico", "acao": "buscar", "texto": texto, "lista": "x" * 6000})
     assert r["statusCode"] == 200 and texto in html.unescape(r["body"]) and lidos[0] == texto
     assert compras_para_escolher.TAMANHO_DO_TEXTO[1] == pagina.TAMANHO_DO_TEXTO, "a página e a função do banco leem o mesmo tanto"
+
+
+def test_o_calculo_do_sentido_le_so_o_comeco_do_pedido_comprido(monkeypatch):
+    """O cálculo cresce com o texto, e um pedido de 1.844 letras passava dos 3 segundos no ar (28/12/2026). O corte é numa palavra inteira, e o pedido curto vai como veio."""
+    from contato import vetor_de_sentido
+    lidos = []
+    monkeypatch.setattr(vetor_de_sentido, "calcular_um", lambda texto, _invocar=None: (lidos.append(texto), ([0.1] * vetor_de_sentido.DIMENSOES, {"custo_usd": 0.0}))[1])
+    comprido = "postes de concreto para a iluminação das praças " * 40
+    for pedido in ("postes  de concreto", comprido, comprido + " e das escolas"):
+        assert tela.vetor_do_pedido(pedido)[0]
+    assert lidos[0] == "postes de concreto" and lidos[1] == lidos[2] and 250 < len(lidos[1]) <= tela.LETRAS_NO_SENTIDO and comprido.startswith(lidos[1] + " ")

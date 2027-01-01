@@ -28,7 +28,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 
-from contato import exigencias_da_compra, modelo, modelo_de_documento, objeto_regulado, pesquisa_do_objeto, regras_do_edital, sobra_de_outra_compra, valor_preliminar
+from contato import exigencias_da_compra, modelo, modelo_de_documento, objeto_regulado, pesquisa_do_objeto, regras_do_edital, sobra_de_outra_compra, valor_preliminar, verba_da_compra
 from contato import redator_conferencia as conferencia
 from contato import redator_ficha as ficha_da_compra
 from contato import redator_leitura as leitura
@@ -242,9 +242,11 @@ def fatos_da_compra(compra: Mapping[str, Any], estudo: str | None = None) -> lis
             linhas.append(f"{nome}: {str(entrega[campo]).rstrip('.')}.")
     linhas += [f"Divisão das quantidades: {str(v).rstrip('.')}." for v in pedido["variacoes"]] + valor_preliminar.contas(compra)
     if l := pedido["plano"]:
-        linhas.append(f"Linha do plano de contratações anual{SUGESTAO}: {(l if isinstance(l, str) else ', '.join(f'{k} {v}' for k, v in l.items() if v)).rstrip('.')}.")
+        linhas.append(f"Plano de contratações anual: {(l if isinstance(l, str) else ', '.join(f'{k} {v}' for k, v in l.items() if v)).rstrip('.')}.")
     if pedido["dotacao"]:
-        linhas.append(f"Dotação orçamentária{SUGESTAO}: {str(pedido['dotacao']).rstrip('.')}.")
+        linhas.append(f"Dotação orçamentária: onde o texto disser o código dela, escreva {verba_da_compra.MARCA}, assim mesmo, com os colchetes e uma vez só. O sistema põe ali o código que a pessoa escolheu. "
+                      "Não escreva a unidade, a ação, a natureza da despesa nem a fonte." if pedido["dotacao"] == verba_da_compra.MARCA
+                      else f"Dotação orçamentária{SUGESTAO}: {str(pedido['dotacao']).rstrip('.')}.")
     r = compra.get("responsavel") or {}
     if r.get("nome"):
         linhas.append(f"Quem elabora: {r['nome']}, {r.get('cargo') or 'cargo a preencher'}, matrícula {r.get('matricula') or 'a preencher'}.")
