@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from contato import escolha_do_item
+from contato import compras_por_item, encaixe_no_catalogo, escolha_do_item
 from contato import juiz_da_base_de_leitura as juiz
 from contato import nuvem, tela_do_piloto as tela
 from tests.test_item_ja_escolhido import _linha
@@ -71,3 +71,13 @@ def test_o_prazo_conta_desde_que_o_pedido_chega(con, fonte, na_nuvem, monkeypatc
     monkeypatch.setattr(builtins, "__import__", demorado)
     monkeypatch.setattr(escolha_do_item, "escolher", lambda texto, finalistas, chave, prazo_s, **_: prazos.append(prazo_s) or {"itens": finalistas([]), "por": "escolha", "custo": 0.0, "a_vista": []})
     assert _linha(fonte, "saude", "escolher", "papel sulfite")["statusCode"] == 200 and prazos[0] <= escolha_do_item.PRAZO_S - 0.3
+
+
+def test_com_a_pessoa_esperando_a_busca_do_catalogo_procura_menos_materiais_e_todos_os_servicos(con, monkeypatch):  # noqa: F811
+    """O programa que pensa antes, sem prazo, diz os nomes da coisa e continua com todas as famílias."""
+    procuradas, busca = [], encaixe_no_catalogo.para_o_modelo
+    ditas = {(False, "ADESIVO"): .9, (False, "PELÍCULA"): .8, (True, "PINTURA"): .7, (False, "IMPRESSO"): .6, (True, "PLOTAGEM"): .5}
+    monkeypatch.setattr(compras_por_item, "familias_dos_textos", lambda *_: ditas)
+    monkeypatch.setattr(encaixe_no_catalogo, "para_o_modelo", lambda con_, texto, nomes: procuradas.append(nomes) or busca(con_, texto, nomes))
+    assert compras_por_item.finalistas(con, "caneta azul") and compras_por_item.finalistas(con, "caneta azul", ["caneta esferográfica"])
+    assert procuradas == [["ADESIVO", "PELÍCULA", "serviço pintura", "serviço plotagem"], ["ADESIVO", "PELÍCULA", "serviço pintura", "IMPRESSO", "serviço plotagem"]]
