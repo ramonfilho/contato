@@ -28,11 +28,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 
-from contato import espera_da_ia, exigencias_da_compra, modelo, modelo_de_documento, objeto_regulado, pesquisa_do_objeto, regras_do_edital, sobra_de_outra_compra, valor_preliminar
+from contato import exigencias_da_compra, modelo, modelo_de_documento, objeto_regulado, pesquisa_do_objeto, regras_do_edital, sobra_de_outra_compra, valor_preliminar
 from contato import redator_conferencia as conferencia
 from contato import redator_ficha as ficha_da_compra
 from contato import redator_leitura as leitura
 from contato import redator_trechos as trechos
+from contato import espera_da_ia
 from contato.redator_palavras import FALTA
 
 MODELO = modelo.OPUS                  # a escolha gravada no registro (entrada 1103)
