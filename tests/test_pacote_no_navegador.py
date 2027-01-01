@@ -313,7 +313,7 @@ def test_o_pedido_que_cai_no_envio_fica_guardado_sai_de_novo_sozinho_e_grava_um(
     p.pg.click("button[value=abrir]")
     expect(p.pg.locator(".espera span")).to_have_text(visual.ENVIO_GUARDADO)
     assert "de novo" not in p.pg.inner_text("body") and len(con.execute("SELECT 1 FROM processo").fetchall()) == (queda == "grava_e_cai")
-    expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-2026-\w+ aberto\."))      # ninguém clicou outra vez
+    expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-\d{4}-\w+ aberto\."))      # ninguém clicou outra vez
     envios = [c for _, _, c in casa.pedidos if c.get("acao") == "abrir"]
     assert len(_abertos(con)) == 1 and len(envios) == 2 and len({c["pagina"] for c in envios}) == 1 and envios[1]["t_1"] == "bola futsal"
     p.abrir("/pedido")                                                                             # o envio deu certo, e o formulário abre em branco e sem aviso de queda
@@ -358,7 +358,7 @@ def test_a_troca_da_propria_senha_que_cai_no_envio_guarda_as_tres_e_vale_uma_vez
 def test_o_campo_da_compra_que_cai_no_envio_grava_sozinho(casa, navegador, con, queda):  # noqa: F811
     p = Pessoa(casa, navegador)
     dono = casa.fonte.entrar("central@teste.invalid", CHAVE)["usuario"]["id"]
-    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
+    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
     p.abrir(f"/compra?processo={compra}")
     p.pg.fill("#c-sei", "2026.0001")
     setattr(casa, queda, 1)
@@ -403,7 +403,7 @@ def test_o_envio_que_cai_sempre_para_depois_de_tres_e_o_texto_volta_no_formulari
 def test_quem_entra_de_novo_em_outra_aba_enquanto_a_pagina_espera_nao_perde_o_texto(casa, navegador, con, queda):  # noqa: F811
     p = Pessoa(casa, navegador)
     dono = casa.fonte.entrar("central@teste.invalid", CHAVE)["usuario"]["id"]
-    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
+    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
     p.abrir(f"/compra?processo={compra}")
     p.pg.fill("#c-sei", "2026.0001")
     setattr(casa, queda, 1)
@@ -451,12 +451,12 @@ def test_complete_o_pedido_que_cai_no_envio_volta_uma_vez_com_o_texto_mais_novo(
     """O rascunho do banco tem o texto de antes, e o envio que caiu leva o mais novo. Volta um só, o mais novo, e os dois somem quando o envio é aceito."""
     p, antes, novo = Pessoa(casa, navegador, "saude"), "O motivo de antes, que foi para o rascunho.", "O motivo mais novo, que saiu no envio."
     dono = casa.fonte.entrar("saude@teste.invalid", CHAVE)["usuario"]["id"]
-    compra = casa.fonte.abrir_pedido(dono, "saude", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
+    compra = casa.fonte.abrir_pedido(dono, "saude", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
     p.abrir(f"/completar?processo={compra}")
     p.pg.fill("[name=endereco]", "Rua das Compras, 100, Centro")
     # à vista ou recolhida. Achar e marcar vão num passo só: em dois, a resposta do modelo trocava o campo no meio, e o teste marcava o que já tinha saído da página
-    p.pg.evaluate("""() => { const r = document.querySelector('[name=dotacao][value=registro]'); r.checked = true;
-                             ['input', 'change'].forEach(q => r.dispatchEvent(new Event(q, { bubbles: true }))); }""")
+    p.pg.evaluate("""() => { ['[name=dotacao][value=registro]', '[name=plano][value=sim]'].forEach(qual => { const r = document.querySelector(qual); r.checked = true;
+                             ['input', 'change'].forEach(q => r.dispatchEvent(new Event(q, { bubbles: true }))); }); }""")
     with p.pg.expect_response(lambda r: "acao=rascunho" in (r.request.post_data or ""), timeout=20_000):
         p.pg.fill("#motivo", antes)
     p.pg.fill("#motivo", novo)
@@ -487,9 +487,9 @@ def test_complete_o_pedido_que_cai_no_envio_volta_uma_vez_com_o_texto_mais_novo(
 
 
 # escrever e clicar vão num passo só: em dois, numa máquina lenta, o rascunho saía antes do clique, e com a sessão vencida era ele que levava a pessoa à entrada
-ESCREVE_E_CONFIRMA = """([motivo, clica]) => { const forma = document.querySelector('[data-completar]'), registro = forma.querySelector('[name=dotacao][value=registro]');
+ESCREVE_E_CONFIRMA = """([motivo, clica]) => { const forma = document.querySelector('[data-completar]'), registro = forma.querySelector('[name=dotacao][value=registro]'), plano = forma.querySelector('[name=plano][value=sim]');
   const mexe = (c) => ['input', 'change'].forEach(q => c.dispatchEvent(new Event(q, { bubbles: true })));
-  registro.checked = true; mexe(registro);
+  registro.checked = plano.checked = true; mexe(registro); mexe(plano);
   Object.entries({ endereco: 'Rua das Compras, 100, Centro', motivo }).forEach(([nome, texto]) => { forma.elements[nome].value = texto; mexe(forma.elements[nome]); });
   if (clica) forma.querySelector('button[value=confirmar]').click(); }"""
 # a cópia que a aba guarda vale 60 segundos. Aqui ela envelhece na hora, e o teste não espera
@@ -512,7 +512,7 @@ def test_o_texto_que_volta_nao_troca_sem_aviso_o_que_a_colega_confirmou(casa, na
     dela, da_colega = "O motivo que a secretaria escreveu.", "O motivo que a central confirmou."
     p, colega = Pessoa(casa, navegador, "saude"), Pessoa(casa, navegador, "central")
     dono = casa.fonte.entrar("saude@teste.invalid", CHAVE)["usuario"]["id"]
-    compra = casa.fonte.abrir_pedido(dono, "saude", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
+    compra = casa.fonte.abrir_pedido(dono, "saude", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
     pagina, feito, motivos = f"/completar?processo={compra}", re.compile("feito="), "SELECT valor FROM complemento_do_pedido WHERE assunto = 'motivo' AND confirmado ORDER BY id"
     confirmados = lambda: [(json.loads(v) if isinstance(v, str) else v)["motivo"] for (v,) in casa.le(motivos)]
     confirma = p.pg.get_by_role("button", name="Confirmar e seguir")
@@ -574,7 +574,7 @@ def test_a_correcao_que_volta_nao_troca_sem_aviso_a_da_colega(casa, navegador, c
     dela, da_colega, certo = "O texto que a secretaria escreveu nesta parte.", "A correção que a colega gravou nesta parte.", lambda op, **campos: casa.fonte._chamar(op, campos)
     p = Pessoa(casa, navegador, "saude")
     dono = casa.fonte.entrar("saude@teste.invalid", CHAVE)["usuario"]["id"]
-    compra = casa.fonte.abrir_pedido(dono, "saude", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
+    compra = casa.fonte.abrir_pedido(dono, "saude", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
     certo("compras_para_escolher.escolher", usuario_id=dono, processo_id=compra, tipo="estudo_tecnico", origem="sem_modelo", mostradas=[], texto_buscado="bola")
     documento = certo("documento.comecar", usuario_id=dono, processo_id=compra, tipo="estudo_tecnico")["documento_id"]
     certo("documento.partes", usuario_id=dono, documento_id=documento, redator="Redator de teste", partes=PARTES)
@@ -615,7 +615,7 @@ def test_o_clique_com_a_sessao_velha_devolve_o_texto_so_a_quem_o_escreveu(casa, 
     """A sessão foi trocada em outra aba com a página aberta. O envio leva 403, nada é gravado, e o que a pessoa escreveu volta no formulário."""
     p = Pessoa(casa, navegador)
     dono = casa.fonte.entrar("central@teste.invalid", CHAVE)["usuario"]["id"]
-    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
+    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
     p.abrir(f"/compra?processo={compra}")
     p.pg.fill("#c-sei", "2026.0001")
     espera = p.pg
@@ -644,7 +644,7 @@ def test_o_reenvio_com_a_sessao_acabada_leva_a_entrada_e_devolve_o_texto(casa, n
     """A sessão acabou enquanto o sistema estava fora do ar. O reenvio leva à entrada, a pessoa entra, e o que ela escreveu está no formulário."""
     p = Pessoa(casa, navegador)
     dono = casa.fonte.entrar("central@teste.invalid", CHAVE)["usuario"]["id"]
-    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
+    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
     p.abrir(f"/compra?processo={compra}")
     p.pg.fill("#c-sei", "2026.0001")
     casa.cai = 1
@@ -789,7 +789,7 @@ def test_sem_internet_o_pedido_espera_e_sai_sozinho_quando_ela_volta(casa, naveg
     expect(p.pg.locator("button[value=abrir]")).to_have_text("Esperando a internet voltar")
     assert casa.quantos("POST", "/pedido", acao="abrir") == 0 and p.pg.input_value("#t_1") == "bola futsal"
     p.pg.evaluate(VOLTOU_A_REDE)
-    expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-2026-\w+ aberto\."))
+    expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-\d{4}-\w+ aberto\."))
     assert casa.quantos("POST", "/pedido", acao="abrir") == 1 == len(casa.le("SELECT 1 FROM processo"))
 
 
@@ -975,7 +975,7 @@ def test_os_comportamentos_valem_na_pagina_da_compra(casa, navegador, largura): 
     """O botão que responde na hora, o envio único, o aviso do que foi gravado, a queda que devolve o texto e a volta para a lista, na página que é a casa da compra."""
     p = Pessoa(casa, navegador, viewport={"width": largura, "height": 800})
     pg, dono = p.pg, casa.fonte.entrar("central@teste.invalid", CHAVE)["usuario"]["id"]
-    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
+    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
     p.abrir("/compras")
     pg.locator(f"a[href*='processo={compra}']").first.click()
     pg.wait_for_url("**/compra?*")

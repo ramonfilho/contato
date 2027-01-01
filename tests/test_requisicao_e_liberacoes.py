@@ -20,6 +20,7 @@ from contato import (
     regras_da_publicacao,
     regras_do_edital,
     requisicao_da_compra,
+    verba_da_compra,
 )
 from tests.test_compra_em_andamento import SENHA, abrir, andar, ate, banco, certo, chamar, escolher, escrever, ponto, quem  # noqa: F401
 from tests.test_compras_piloto import piloto  # noqa: F401
@@ -43,7 +44,7 @@ def documento(usuario, compra, tipo="requisicao"):
     return lido, {p["chave"]: p for p in lido["partes"]}
 
 
-def ate_a_requisicao(quem, termo="A despesa corre pela dotação 1.12.1.12.361.0014.2092.33903000.0101 do orçamento.", compra=None):  # noqa: F811
+def ate_a_requisicao(quem, termo="A despesa corre pela dotação 1.13.1.10.301.0016.2110.33903000.0101 do orçamento.", compra=None):  # noqa: F811
     compra = compra or abrir(quem["saude"])
     escolher(quem["saude"], compra)
     for etapa, tipo, texto in (("estudo-tecnico", "estudo_tecnico", "O estoque de cadeiras acabou.\n\nSem elas, o paciente não sai do leito."), ("pesquisa-de-precos", None, ""),
@@ -110,7 +111,8 @@ def test_a_requisicao_nasce_pronta_quando_o_termo_e_aprovado(com_precos, quem): 
     assert partes["motivo"]["texto"].startswith("O estoque de cadeiras acabou.\n\nSem elas, o paciente não sai do leito.")
     assert "Valor total estimado: R$ 21,00 (vinte e um reais)" in partes["itens"]["texto"]
     assert partes["itens"]["quadros"][0]["linhas"] == [["1", "cadeira de rodas", "Sem código", "2", "unidade", "R$ 10,50", "R$ 21,00"]]
-    assert "- 1.12.1.12.361.0014.2092.33903000.0101" in partes["dinheiro"]["texto"] and "termo de referência" in partes["dinheiro"]["texto"]
+    # 0101, que o termo diz, não está na lista oficial de fontes: a verba entra sem ela (contato/fonte_do_dinheiro.py)
+    assert "1131.10.301.0016.2110.33903000, a confirmar" in partes["dinheiro"]["texto"] and "0101" not in partes["dinheiro"]["texto"] and "a confirmar pela CCOAF" in partes["dinheiro"]["texto"]
     assert partes["responsavel"]["texto"] == "Responsável: Sara Saúde.\n\nPrazo: [FALTA: o prazo da compra]."
 
 
@@ -420,34 +422,33 @@ def test_o_prazo_do_contrato_sai_do_termo(no_termo, meses):
 def test_a_previsao_usa_o_formulario_do_ano_so_ou_o_de_mais_de_um_ano():
     termo = lambda t: [{"texto": f"{t} A despesa corre pela dotação 1113.10.302.0039.2054.33903000 - fonte 1500000."}]  # noqa: E731
     compra, hoje = _para_a_previsao(), date(2027, 1, 4)
-    texto, quadros = previsao_de_recursos.montar(compra, termo(""), "1113.10.302.0039.2054.33903000 - fonte 1500000", "Sara Saúde", hoje)
-    assert "anexo III do decreto" in texto and "[FALTA: o prazo do contrato" in texto and quadros == [
-        {"titulo": "Dotação orçamentária", "cabeca": ["Unidade orçamentária", "Projeto ou atividade", "Elemento da despesa", "Fonte"], "linhas": [["1113", "2054", "33903000", "1500000"]]}]
+    texto, quadros = previsao_de_recursos.montar(compra, termo(""), verba_da_compra.MARCA, "Sara Saúde", hoje)
+    assert "anexo III do decreto" in texto and "[FALTA: o prazo do contrato" in texto and quadros == [] and f"Dotação orçamentária: {verba_da_compra.MARCA}." in texto
     # três meses a partir de fevereiro acabam no mesmo ano
-    texto, quadros = previsao_de_recursos.montar(compra, termo("A vigência é de 3 meses."), "1113.10.302.0039.2054.33903000 - fonte 1500000", "Sara Saúde", hoje)
-    assert "anexo III do decreto" in texto and "FALTA" not in texto and len(quadros) == 1 and "sem impacto nos exercícios seguintes" in texto and "R$ 1.200,00 (mil e duzentos reais)" in texto
+    texto, quadros = previsao_de_recursos.montar(compra, termo("A vigência é de 3 meses."), verba_da_compra.MARCA, "Sara Saúde", hoje)
+    assert "anexo III do decreto" in texto and "FALTA" not in texto and quadros == [] and "sem impacto nos exercícios seguintes" in texto and "R$ 1.200,00 (mil e duzentos reais)" in texto
     # doze meses passam de 31 de dezembro: o valor se divide pelos meses, e a soma dos anos é o total
-    texto, quadros = previsao_de_recursos.montar(compra, termo("A vigência é de 12 meses."), "1113.10.302.0039.2054.33903000 - fonte 1500000", "Sara Saúde", hoje)
+    texto, quadros = previsao_de_recursos.montar(compra, termo("A vigência é de 12 meses."), verba_da_compra.MARCA, "Sara Saúde", hoje)
     assert "anexo IV do decreto" in texto and "começa em fevereiro de 2027" in texto and "São 11 meses em 2027 e 1 mês em 2028" in texto and "artigos 16 e 17 da Lei Complementar 101/2000" in texto
-    assert quadros[1]["linhas"] == [["Exercício corrente", "2027", "R$ 1.100,00"], ["1º exercício seguinte", "2028", "R$ 100,00"]]
+    assert quadros[0]["linhas"] == [["Exercício corrente", "2027", "R$ 1.100,00"], ["1º exercício seguinte", "2028", "R$ 100,00"]]
     # em dezembro, o contrato só começa no ano seguinte
     assert "anexo IV do decreto" in previsao_de_recursos.montar(compra, termo("A vigência é de 3 meses."), "", "Sara Saúde", date(2026, 12, 27))[0]
     assert sum(v for _, _, v in previsao_de_recursos.por_ano(Decimal("100.01"), 25, hoje)) == Decimal("100.01")
 
 
 def test_a_dotacao_do_pedido_entra_na_previsao_e_o_que_ninguem_confirmou_sai_marcado():
-    dotacao = {"codigo": "1113.2054.33903000.1500", "unidade": "1113 Fundo de Saúde", "acao": "2054", "nome_da_acao": "Atenção básica", "natureza": "33903000", "fonte": "1500", "ano": 2027,
-               "texto": "Dotação 1113.2054.33903000.1500.", "origem": "Lei do orçamento", "confirmado": False}
+    valor = {"codigo": "1131.10.301.0016.2054.33903000", "unidade": "Fundo de Saúde", "acao": "2054", "nome_da_acao": "Atenção básica", "natureza": "material de consumo", "fonte": "1500", "ano": 2027}
     entrega = {"texto": "A entrega será de uma vez.", "origem": "Pedido", "confirmado": True, "por": 3}
-    partes = {p["chave"]: p for p in requisicao_da_compra.partes(_para_a_previsao(dotacao=dotacao, entrega=entrega), [], [{"texto": "A vigência é de 12 meses."}])}
-    assert partes["previsao"]["quadros"][0]["linhas"] == [["1113 Fundo de Saúde", "2054 Atenção básica", "33903000", "1500"]]
-    assert "Dotação 1113.2054.33903000.1500. [FALTA: confirmar a dotação]" in partes["dinheiro"]["texto"] and "Lei do orçamento" not in partes["dinheiro"]["texto"]
+    guardadas = requisicao_da_compra.partes(_para_a_previsao(dotacao={**valor, "texto": "x", "confirmado": False}, entrega=entrega), [], [{"texto": "A vigência é de 12 meses."}])
+    assert "2054" not in str(guardadas), "a requisição guarda a marca, e nunca o código"
+    partes = {p["chave"]: verba_da_compra.parte_na_tela(p, {"valor": valor, "confirmado": False}) for p in guardadas}
+    assert partes["previsao"]["quadros"][0]["linhas"] == [["Fundo de Saúde", "2054 Atenção básica", "material de consumo", "1500"]]
+    assert "A dotação sugerida pelo sistema para a despesa é a 1131.10.301.0016.2054.33903000.1500 (Atenção básica, material de consumo). A secretaria ainda não confirmou. [FALTA: confirmar a dotação]" in partes["dinheiro"]["texto"]
     assert partes["responsavel"]["texto"].endswith("Entrega: A entrega será de uma vez.")
     prontas = list(partes.values())
     assert "PREVISÃO" not in requisicao_da_compra.texto_corrido(prontas) and requisicao_da_compra.previsao_corrida(prontas).startswith("PREVISÃO DE RECURSOS ORÇAMENTÁRIOS\n\nFormulário do anexo IV")
-    so_no_contrato = {"registro_de_precos": True, "texto": "A dotação fica para o contrato.", "confirmado": True}
-    previsao = requisicao_da_compra.partes(_para_a_previsao(dotacao=so_no_contrato), [], [{"texto": "A vigência é de 12 meses."}])[-1]
-    assert "a dotação fica para o contrato (decreto 846/2023, artigo 18)" in previsao["texto"] and "FALTA" not in previsao["texto"] and len(previsao["quadros"]) == 1
+    previsao = verba_da_compra.parte_na_tela(guardadas[-1], {"valor": {"registro_de_precos": True}, "confirmado": True})
+    assert "Dotação orçamentária: a ser indicada na formalização de cada contrato (Decreto Municipal 846/2023, artigo 18)." in previsao["texto"] and "FALTA" not in previsao["texto"] and len(previsao["quadros"]) == 1
 
 
 def test_o_nome_que_a_aprovacao_gravou_nao_vira_o_responsavel_da_requisicao(quem):

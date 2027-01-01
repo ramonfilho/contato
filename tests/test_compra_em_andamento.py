@@ -89,14 +89,14 @@ def papel(resposta):
     return {"resposta": resposta, "dia": db.agora_iso()[:10], "numero": "1/2026", "texto": "O texto da resposta."}
 
 
-def ate(usuario_da_secretaria, central, compra, parada):
-    """Leva a compra até a etapa `parada`, pelo caminho inteiro."""
+def ate(usuario_da_secretaria, central, compra, parada, termo="Texto da parte."):
+    """Leva a compra até a etapa `parada`, pelo caminho inteiro. `termo` é o texto do termo de referência, de onde a requisição tira o prazo do contrato."""
     escolher(usuario_da_secretaria, compra)
     for etapa, tipos in (("estudo-tecnico", ["estudo_tecnico"]), ("pesquisa-de-precos", []), ("termo-de-referencia", ["termo_de_referencia"]), ("requisicao", ["requisicao"])):
         if etapa == parada:
             return
         for tipo in tipos:
-            escrever(usuario_da_secretaria, compra, tipo)
+            escrever(usuario_da_secretaria, compra, tipo, termo if tipo == "termo_de_referencia" else "Texto da parte.")
         if etapa == "pesquisa-de-precos":
             com_precos(usuario_da_secretaria, compra)
         assert andar(usuario_da_secretaria, compra, etapa, "enviou", "secretaria")["feito"] is True

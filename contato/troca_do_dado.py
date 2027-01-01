@@ -22,7 +22,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from contato import anexo_do_termo, db, etapas_da_compra, ficha_guardada
+from contato import anexo_do_termo, db, etapas_da_compra, ficha_guardada, verba_da_compra
 
 COLUNAS_DA_PARTE = "id, ordem, chave, titulo, estado, texto, quadros, avisos, exigencias, por, usuario_id, gravada_em"
 # a parte de agora é a linha mais nova de cada ordem
@@ -144,7 +144,8 @@ def desfazer(a: db.Conexao, processo_id: int, documentos: Collection[int], usuar
 # --- o termo aprovado, que é o Anexo I do edital ------------------------------------------------------------------------------------------------------
 
 def mudou_depois_da_aprovacao(compra: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    """As mudanças da ficha de quando o termo já estava aprovado. A hora vai até o segundo, e a do mesmo segundo conta: entre corrigir e aprovar há um envio e outra pessoa."""
+    """As mudanças da ficha de quando o termo já estava aprovado. A hora vai até o segundo, e a do mesmo segundo conta: entre corrigir e aprovar há um envio e outra pessoa.
+    A verba não é um dado da ficha: quem diz se ela mudou é contato/dotacao_da_compra.py."""
     aprovado = next((x["feito_em"] for x in reversed(compra["andamentos"]) if x["etapa"] == DO_TERMO and x["acao"] == "aprovou"), None)
     return [m for m in mudancas if aprovado and m["quando"] >= aprovado]
 
@@ -163,10 +164,24 @@ def o_termo_diz_outra_coisa(v: db.Conexao, compra: Mapping[str, Any], ficha: Map
     return ficha_guardada.por_dado(no_termo_aprovado(v, compra, ficha, mudancas, cliques(v, compra["processo"]["id"])))
 
 
-def motivo_de_devolver(diferente: Sequence[Mapping[str, Any]]) -> str:
+def a_verba_do_termo(v: db.Conexao, compra: Mapping[str, Any]) -> dict[str, Any] | None:
+    """O que mudou na verba da compra depois de o termo ser aprovado, ou nada."""
+    from contato import dotacao_da_compra  # só aqui: ele lê o complemento do pedido, e o resto deste arquivo não precisa dele
+    termo = compra["documentos"].get(TERMO)
+    return dotacao_da_compra.no_termo_aprovado(v, compra, partes_de_agora(v, termo["id"])) if termo else None
+
+
+def motivo_de_devolver(diferente: Sequence[Mapping[str, Any]], verba: Mapping[str, Any] | None = None) -> str:
     """O motivo sai pronto, porque o sistema sabe o que mudou."""
-    ditos = [f"{d['nome']}: o termo diz “{d['aqui']}”, e agora vale “{d['agora']}”." for d in diferente]
+    ditos = [f"Dotação orçamentária: o termo foi aprovado com {verba['antes'] or 'a verba em branco'}, e agora vale {verba['agora']}. O texto já diz a nova. Confira e envie de novo."] if verba else []
+    ditos += [f"{d['nome']}: o termo diz “{d['aqui']}”, e agora vale “{d['agora']}”." for d in diferente]
     return ("O termo aprovado precisa dizer o mesmo que o resto da compra. " + " ".join(ditos))[:2000]
+
+
+def _sem_a_verba(parte: Mapping[str, Any]) -> tuple[str, str, Any]:
+    """O que se compara de uma parte. O termo escrito antes de a marca existir ainda traz o código no texto, e a cópia dele no edital já não traz."""
+    nova = verba_da_compra.parte_para_guardar(parte, [])
+    return parte["titulo"], nova["texto"] or "", nova["quadros"]
 
 
 def _anexo_velho(a: db.Conexao, compra: Mapping[str, Any]) -> list[tuple[dict[str, Any] | None, dict[str, Any]]]:
@@ -174,12 +189,14 @@ def _anexo_velho(a: db.Conexao, compra: Mapping[str, Any]) -> list[tuple[dict[st
     edital, termo = compra["documentos"].get("edital"), compra["documentos"].get(TERMO)
     tem = {p["chave"]: p for p in partes_de_agora(a, edital["id"]) if anexo_do_termo.e_do_anexo(p["chave"])} if edital and termo else {}
     certas = {chave: {"titulo": titulo, "texto": texto, "quadros": quadros} for chave, titulo, texto, quadros in anexo_do_termo.partes(partes_de_agora(a, termo["id"]))} if tem else {}
-    errado = [(tem.get(k), certa) for k, certa in certas.items() if k not in tem or (tem[k]["titulo"], tem[k]["texto"] or "", tem[k]["quadros"]) != (certa["titulo"], certa["texto"], certa["quadros"])]
+    errado = [(tem.get(k), certa) for k, certa in certas.items() if k not in tem or _sem_a_verba(tem[k]) != _sem_a_verba(certa)]
     return errado + [(None, tem[k]) for k in tem if k not in certas]
 
 
 def o_que_impede_o_edital(a: db.Conexao, compra: Mapping[str, Any]) -> str | None:
     """Por que o edital ainda não segue: um dado mudou depois da aprovação do termo, ou o Anexo I não é o termo aprovado."""
+    if a_verba_do_termo(a, compra):
+        return "o termo foi aprovado com outra dotação. Devolva o termo à secretaria, que confere e envia de novo"
     ficha, mudancas = ler_ficha(a, compra["processo"]["id"])
     if diferente := o_termo_diz_outra_coisa(a, compra, ficha, mudancas):
         return f"o termo aprovado ainda diz de outro jeito: {', '.join(d['nome'].lower() for d in diferente)}. Devolva o termo, ou diga na página do edital que está certo assim"
@@ -200,4 +217,5 @@ def o_termo_foi_aprovado(a: db.Conexao, usuario_id: int, compra: Mapping[str, An
     requisicao = compra["documentos"].get("requisicao")
     if volta["de_etapa"] != "edital" or not requisicao or ficha_guardada.diferencas(partes_de_agora(a, requisicao["id"]), ficha, mudancas, certas(cliques(a, processo_id), requisicao["id"])):
         return None
-    return "edital"
+    from contato import dotacao_da_compra  # só aqui: ele lê o complemento do pedido, e o resto deste arquivo não precisa dele
+    return None if dotacao_da_compra.depois_do_sim(a, compra) else "edital"

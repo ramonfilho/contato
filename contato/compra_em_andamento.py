@@ -27,6 +27,7 @@ from contato import (
     pesquisa_de_precos,
     regras_do_edital,
     troca_do_dado,
+    verba_da_compra,
 )
 from contato.processo_da_compra import FORA_DO_ALCANCE, TAMANHO_DO_MOTIVO, _mover_em
 
@@ -86,14 +87,31 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
     for l in v.execute(
             "SELECT documento_id, count(*) AS partes, count(*) FILTER (WHERE estado = 'pronta') AS prontas, "
             "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s), 0) AS faltas, "
-            "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s) FILTER (WHERE chave = %s), 0) AS faltas_da_capa, count(*) FILTER (WHERE por = 'pessoa') AS corrigidas, max(id) AS ultima "
+            "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s) FILTER (WHERE chave = %s), 0) AS faltas_da_capa, count(*) FILTER (WHERE por = 'pessoa') AS corrigidas, max(id) AS ultima, "
+            "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s), 0) AS marcas, COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s), 0) AS frases "
             "FROM (SELECT DISTINCT ON (documento_id, ordem) id, documento_id, chave, estado, texto, por FROM parte_do_documento WHERE documento_id = ANY(%s) "
-            "ORDER BY documento_id, ordem, id DESC) p GROUP BY documento_id", (FALTA, len(FALTA), FALTA, len(FALTA), etapas_da_compra.CAPA_DO_EDITAL, a_contar)).fetchall():
-        documentos[l["documento_id"]].update({k: int(l[k]) for k in ("partes", "prontas", "faltas", "faltas_da_capa", "corrigidas", "ultima")})
+            "ORDER BY documento_id, ordem, id DESC) p GROUP BY documento_id", (FALTA, len(FALTA), FALTA, len(FALTA), etapas_da_compra.CAPA_DO_EDITAL, verba_da_compra.COMECO, len(verba_da_compra.COMECO), verba_da_compra.FRASE,
+                                                                                      len(verba_da_compra.FRASE), a_contar)).fetchall():
+        documentos[l["documento_id"]].update({k: int(l[k]) for k in ("partes", "prontas", "faltas", "faltas_da_capa", "corrigidas", "ultima", "marcas", "frases")})
+    _contar_a_verba_que_falta(v, documentos)
     for d in documentos.values():
         d["estado"] = "escrevendo" if d["terminou_em"] is None or d["prontas"] < d["partes"] else "pronto"
         compras[d["processo_id"]]["documentos"][d["tipo"]] = d
     return compras
+
+
+def _contar_a_verba_que_falta(v: db.Conexao, documentos: dict[int, dict[str, Any]]) -> None:
+    """O documento guarda uma marca no lugar da verba da compra. Enquanto ninguém a escolheu ou confirmou, a marca aparece como um dado que falta, e conta junto dos outros."""
+    com_a_marca = [d for d in documentos.values() if d.get("marcas")]
+    campo = {l["processo_id"]: l for l in v.execute(
+        "SELECT DISTINCT ON (processo_id) processo_id, valor, confirmado FROM complemento_do_pedido WHERE processo_id = ANY(%s) AND assunto = 'dotacao' ORDER BY processo_id, id DESC",
+        ([d["processo_id"] for d in com_a_marca],)).fetchall()} if com_a_marca else {}
+    for d in com_a_marca:
+        um = campo.get(d["processo_id"])
+        tem = bool(um and (um["valor"].get("registro_de_precos") or verba_da_compra.lista(um["valor"])))
+        d["faltas"] += d["marcas"] if not tem else 0 if um["confirmado"] else d["frases"]
+    for d in documentos.values():
+        d.pop("marcas", None), d.pop("frases", None)
 
 
 def _quem_abriu(con: db.Conexao, compras: dict[int, dict[str, Any]]) -> dict[int, dict[str, Any]]:
@@ -103,8 +121,8 @@ def _quem_abriu(con: db.Conexao, compras: dict[int, dict[str, Any]]) -> dict[int
         ids |= {x["usuario_id"] for x in (*c["movimentos"], *c["andamentos"], *c["documentos"].values(), *c.get("campos_gravados", ()), *c.get("quem_completou", ()), *([c["modelo"]] if c["modelo"] else []))}
     # o responsável é um nome escrito na etapa: quando ele é de alguém que entra no sistema, o cargo e a matrícula vêm junto
     nomes = sorted({x["valor"].strip().lower() for c in compras.values() for x in c.get("campos_gravados", ()) if x["campo"] == "responsavel" and x["valor"]})
-    pessoas = {l["id"]: {k: l[k] for k in ("nome", "papel", "cargo", "matricula", "portaria")} for l in con.execute(
-        "SELECT id, nome, papel, cargo, matricula, portaria FROM usuario WHERE id = ANY(%(ids)s) OR lower(nome) = ANY(%(nomes)s) AND prefeitura_id IN (SELECT prefeitura_id FROM usuario WHERE id = ANY(%(ids)s))",
+    pessoas = {l["id"]: {**{k: l[k] for k in ("nome", "papel", "cargo", "matricula", "portaria")}, **({"apagada": True} if l["apagada"] else {})} for l in con.execute(
+        "SELECT id, nome, papel, cargo, matricula, portaria, apagada_em IS NOT NULL AS apagada FROM usuario WHERE id = ANY(%(ids)s) OR lower(nome) = ANY(%(nomes)s) AND prefeitura_id IN (SELECT prefeitura_id FROM usuario WHERE id = ANY(%(ids)s))",
         {"ids": [i for i in ids if i is not None], "nomes": nomes}).fetchall()}
     nomeados = aprovadores(con, [c["processo"]["secretaria_id"] for c in compras.values()])
     for c in compras.values():
@@ -196,7 +214,7 @@ def completar(v: db.Conexao, compra: dict[str, Any]) -> dict[str, Any]:
     compra["nome_pela_aprovacao"] = [l["etapa"] for l in compra["campos_gravados"] if l["campo"] == "responsavel" and _veio_da_resposta(compra, l, l["etapa"])]
     compra["precos"] = pesquisa_de_precos.resumo(v, *um)
     compra["papeis"] = liberacoes_da_compra.papeis(v, *um)
-    compra["pedido"] = complemento_do_pedido.do_banco(v, *um, compra["itens"])      # a entrega, a linha do plano e a dotação do Complete o pedido, que a requisição leva
+    compra["pedido"] = complemento_do_pedido.do_banco(v, *um, compra["itens"])      # a entrega, o plano anual e a verba do Complete o pedido, que a requisição leva
     return compra
 
 
@@ -208,7 +226,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
             return None
         completar(v, compra)
         compra["objeto"] = complemento_do_pedido.objeto_do_banco(v, processo_id)
-        compra["preco"], compra["plano"] = complemento_do_pedido.preco_do_banco(v, processo_id), complemento_do_pedido.linha_que_falta(v, processo_id)
+        compra["preco"] = complemento_do_pedido.preco_do_banco(v, processo_id)
     # o item de informática pede o parecer da Secretaria de Tecnologia (contato/passos_de_fora.py), e a obra tem regra própria de preço e de disputa (tela_dos_precos.DA_OBRA).
     # O catálogo é público, e o papel de quem só vê a compra não o lê
     do_catalogo = [i for i in compra["itens"] if i["codigo"] is not None]
@@ -337,13 +355,33 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
             proxima = (troca_do_dado.o_termo_foi_aprovado(a, usuario_id, compra) if etapa == troca_do_dado.DO_TERMO else None) or etapas_da_compra.PROXIMA[etapa]
             _mover_em(a, usuario_id, processo_id, "avanco", etapas_da_compra.PARA_O_BANCO.get(proxima, proxima), None)
             if proxima == "requisicao":
-                from contato import requisicao_no_banco  # ela lê a compra por este arquivo
+                from contato import dotacao_da_compra, requisicao_no_banco  # eles leem a compra por este arquivo
                 # o termo que voltou do edital e foi aprovado de novo já tem requisição: ela é montada de novo com o termo de agora, menos a parte que alguém corrigiu
-                requisicao_no_banco.montar_em(a, usuario_id, processo_id, cadastro, compra["documentos"].get("requisicao", {}).get("id"))
+                pronta = compra["documentos"].get("requisicao")
+                mudou = dotacao_da_compra.depois_do_sim(a, compra) if pronta else None
+                requisicao_no_banco.montar_em(a, usuario_id, processo_id, cadastro, pronta["id"] if pronta else None)
+                if mudou:
+                    _requisicao_para_corrigir(a, usuario_id, processo_id, compra, por, dotacao_da_compra.motivo_da_volta(mudou))
         if ultima_autorizacao:
             _refazer_a_data_do_edital(a, usuario_id, processo_id, compra["documentos"].get("edital"))
         depois = etapas_da_compra.situar(ler_para_gravar(a, processo_id, cadastro))
     return {"feito": True, "situacao": depois}
+
+
+def voltar_a_requisicao(a: db.Conexao, usuario_id: int, processo_id: int, cadastro: dict[str, Any], motivo: str) -> None:
+    """A verba mudou depois do sim da CCOAF: a compra volta para a requisição, já montada com a dotação de agora. A secretaria lê o motivo, confere e envia de novo."""
+    from contato import requisicao_no_banco
+    compra = ler_para_gravar(a, processo_id, cadastro)
+    _mover_em(a, usuario_id, processo_id, "devolucao", "requisicao", motivo)
+    requisicao_no_banco.montar_em(a, usuario_id, processo_id, cadastro, compra["documentos"]["requisicao"]["id"])
+    _requisicao_para_corrigir(a, usuario_id, processo_id, compra, "compras", motivo)
+
+
+def _requisicao_para_corrigir(a: db.Conexao, usuario_id: int, processo_id: int, compra: dict[str, Any], por: str, motivo: str) -> None:
+    """O motivo de a requisição ter voltado, na etapa em que a compra já está. O nome que a aprovação de antes escreveu sai, como em toda devolução."""
+    a.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, motivo, depois_do_movimento, usuario_id, feito_em) "
+              "SELECT %s, 'requisicao', 'devolveu', %s, %s, max(id), %s, %s FROM movimento_do_processo WHERE processo_id = %s", (processo_id, por, motivo, usuario_id, agora := db.agora_iso(), processo_id))
+    _guardar_quem_assina(a, compra, usuario_id, "requisicao", None, agora)
 
 
 def _refazer_a_data_do_edital(a: db.Conexao, usuario_id: int, processo_id: int, documento: dict[str, Any] | None) -> None:

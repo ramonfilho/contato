@@ -10,6 +10,7 @@ O saldo de cada dotação não é público: quem confirma se há dinheiro é a C
 """
 from __future__ import annotations
 
+import functools
 import json
 import re
 import sys
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from contato import db
+from contato.codigo_da_dotacao import NATUREZAS
 
 ARQUIVO = Path(__file__).parent / "dados" / "dotacoes_de_contagem.json"
 CAMPOS = ("unidade", "nome_da_unidade", "funcional", "acao", "nome_da_acao", "natureza", "fonte", "valor")
@@ -32,8 +34,6 @@ SECRETARIA_DO_ORGAO = {"102": "gabinete-da-prefeita", "103": "governo-e-particip
                        "125": "tecnologia-da-informacao", "126": "parques-e-pracas-de-contagem", "127": "geral", "128": "licitacao-e-contratos", "129": "habitacao",
                        "130": "servicos-urbanos", "131": "trabalho-e-geracao-de-renda", "132": "mulher-e-da-juventude"}
 SECRETARIA_DA_UNIDADE = {"1072": "iprevicon", "1073": "iprevicon", "1074": "iprevicon", "1122": "fundacao-de-ensino-de-contagem"}
-NATUREZAS = {"339030": "material de consumo", "339032": "material para distribuição gratuita", "339039": "serviços de empresa", "339040": "serviços de tecnologia",
-             "449052": "equipamento e material permanente", "449051": "obra", "339036": "serviços de pessoa física", "339033": "passagens"}
 FORA_DO_NOME = re.compile(r"Aplicação Programada|Resu\. Ação|EM R\$|^\s*[\d.]+\s*$|TOTAL|Página|PREFEITURA MUNICIPAL", re.IGNORECASE)
 
 
@@ -86,6 +86,14 @@ def nome_em_portugues(nome: str) -> str:
 def codigo(dotacao: dict[str, Any]) -> str:
     """Como a dotação se escreve no edital: 1121.10.122.0001.2093.33903900, fonte 01500000."""
     return f"{dotacao['unidade']}.{dotacao['funcional']}.{dotacao['acao']}.{dotacao['natureza']}"
+
+
+@functools.cache
+def do_arquivo(ano: int) -> tuple[str, ...]:
+    """Os códigos inteiros da lei do ano, ou da última que o arquivo tem. É para a transação aberta em nome da pessoa, que não lê a tabela da lei: a publicação põe na tabela este mesmo arquivo."""
+    guardado = json.loads(ARQUIVO.read_text(encoding="utf-8"))
+    linhas = guardado["anos"].get(str(ano)) or guardado["anos"][max(guardado["anos"])]
+    return tuple(f"{codigo(d)}.{d['fonte']}" for d in (dict(zip(guardado["campos"], l, strict=True)) for l in linhas))
 
 
 def carregar(con: db.Conexao, arquivo: Path = ARQUIVO) -> dict[str, int]:

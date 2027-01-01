@@ -2,20 +2,22 @@
 
 Para que serve: a requisição nasce na mesma transação em que o termo de referência é aprovado, em nome de quem aprovou, e o botão de escrever de novo passa pelo mesmo caminho.
 Entrada: a compra, o estudo técnico e o termo de referência, lidos na transação. Processamento: contato/requisicao_da_compra.py escreve as partes, e aqui entra só a que mudou. A parte
-que a pessoa corrigiu não é trocada. Saída: o documento do tipo requisicao, pronto, pelas mesmas tabelas do redator (contato/documentos_do_processo.py).
+que a pessoa corrigiu continua como ela escreveu. A verba não fica no texto: ele guarda uma marca, e o código da compra entra na hora de mostrar (contato/verba_da_compra.py). Saída: o documento do tipo requisicao, pronto, pelas mesmas tabelas do redator (contato/documentos_do_processo.py).
 """
 from __future__ import annotations
 
 from typing import Any
 
-from contato import acesso_do_piloto, compra_em_andamento, db, documentos_do_processo, troca_do_dado
+from contato import acesso_do_piloto, complemento_do_pedido, compra_em_andamento, db, documentos_do_processo, troca_do_dado
 from contato.compra_em_andamento import CompraInvalida
 from contato.requisicao_da_compra import NOME, partes
 
 
 def montar_em(a: db.Conexao, usuario_id: int, processo_id: int, cadastro: dict[str, Any], documento_id: int | None = None) -> int:
     """Grava a requisição dentro da transação de quem chama. Sem `documento_id`, ela abre a primeira versão. Volta o número do documento."""
-    compra = compra_em_andamento.completar(a, compra_em_andamento.ler_para_gravar(a, processo_id, cadastro))
+    compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
+    complemento_do_pedido.dos_documentos_para_o_campo(a, usuario_id, processo_id, compra["processo"]["secretaria_slug"], [])
+    compra = compra_em_andamento.completar(a, compra)
     lidas = {t: [dict(p) for p in a.execute(documentos_do_processo.PARTES_DE_AGORA, (compra["documentos"][t]["id"],)).fetchall()] if t in compra["documentos"] else []
              for t in ("estudo_tecnico", "termo_de_referencia")}
     novas, agora = partes(compra, lidas["estudo_tecnico"], lidas["termo_de_referencia"]), db.agora_iso()

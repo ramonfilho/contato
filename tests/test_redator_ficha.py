@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from contato import redator
+from contato import redator, verba_da_compra
 from contato import redator_ficha as f
 from contato import redator_trechos as t
 
@@ -34,14 +34,15 @@ def test_so_se_pergunta_o_que_a_prefeitura_sabe_e_uma_vez_em_cada_documento():
     assert set(f.campos("estudo_tecnico", COMPRA, estudo, "material")) == {"quantidades", "alinhamento_ao_plano_anual"}
     assert f.campos("termo_de_referencia", COMPRA, termo, "material") == {"orcamento": "a dotação orçamentária", "execucao": "o endereço da entrega"}
     novo = {**COMPRA, "pedido": {"entrega": {"texto": "A entrega será neste endereço: Rua Um, 10.", "endereco": "Rua Um, 10", "partes": 4, "cada_dias": 30, "prazo_dias": 10, "prazo_uteis": True, "origem": "a última compra", "confirmado": True},
-                                 "dotacao": {"texto": "A despesa corre pela dotação 1.2.3.", "origem": "a dotação da última compra", "confirmado": False}, "linha_do_plano": {"texto": "Linha 7 do plano de 2026.", "confirmado": True}, "variacoes": []}}
+                                 "dotacao": {"texto": "A despesa corre pela dotação 1.2.3.", "origem": "a dotação da última compra", "confirmado": False}, "linha_do_plano": {"texto": "Esta compra está no plano.", "confirmado": True}, "variacoes": []}}
     assert f.campos("termo_de_referencia", novo, termo, "material") == {} and set(f.campos("estudo_tecnico", novo, estudo, "material")) == {"quantidades"}
     linhas = f.regras(novo, "material", PRAXE, {})
     assert linhas["local"]["texto"] == "Local: Almoxarifado, Rua Um, 10." and "4 partes, uma a cada 30 dias" in linhas["entregas"]["texto"] and "10 dias úteis" in linhas["prazo"]["texto"]
     por_confirmar = {**novo, "pedido": {**novo["pedido"], "entrega": {**novo["pedido"]["entrega"], "confirmado": False}}}         # o endereço da última compra pode ser de outro lugar
     assert f.campos("termo_de_referencia", por_confirmar, termo, "material") == {"execucao": "o endereço da entrega"}
     de = f.origens({"regras": linhas, "decide": {}}, novo)
-    assert ("A despesa corre pela dotação 1.2.3.", "dotação orçamentária", "a dotação da última compra") in de and any(v == "5 dias úteis" and "termos de referência" in o for v, _, o in de)
+    assert f.do_pedido(novo)["dotacao"] == verba_da_compra.MARCA and "1.2.3" not in str(de), "o redator nunca vê o código da verba"
+    assert any(v == "5 dias úteis" and "termos de referência" in o for v, _, o in de)
 
 
 def test_a_quantidade_que_o_motivo_ja_explica_nao_se_pergunta():

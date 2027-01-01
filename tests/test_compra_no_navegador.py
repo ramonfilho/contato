@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import threading
 import time
 from decimal import Decimal
 from pathlib import Path
@@ -19,12 +18,11 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from contato import complemento_do_pedido, db, regras_do_edital, tela_da_compra, tela_do_piloto
+from contato import db, orcamento_da_prefeitura, regras_do_edital, tela_da_compra, verba_da_compra
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
 from tests import medidas_de_mentira
 from tests.site_da_compra_apoio import CHAVE, Site, cadastrar
-from tests.test_complemento_pela_tela import semear_plano
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_pedido_pelo_catalogo import semear_catalogo
 
@@ -172,6 +170,7 @@ def _abre_o_pedido(p, central, servico=False):
         p.pg.fill("#endereco", "Rua Dois, 225, Centro")
     if not p.pg.locator("[name=dotacao][value^='1']:checked").count():
         p.pg.get_by_label("É registro de preços", exact=False).check()
+    p.pg.locator("[name=plano][value=sim]").check()
 
 
 def _abre_a_compra(p, central, site, servico=False):
@@ -189,48 +188,77 @@ def _abre_a_compra(p, central, site, servico=False):
     p.espera("O próximo passo é escolher o modelo.").confere("compra aberta")
 
 
-@pytest.mark.parametrize("largura", [390, 1280, 1800])
-@pytest.mark.parametrize("responde", [True, False])
-def test_a_linha_do_plano_que_chega_depois_entra_sozinha_na_pagina_da_compra(navegador, site, monkeypatch, responde, largura):  # noqa: F811
-    """Quem confirma segue em menos de 3 segundos com o modelo ainda pensando. Na página da compra a linha entra sozinha, com o aviso, ou a página diz o que falta e deixa escolher ali."""
-    semear_plano(site.con())
-    solta, defeitos = threading.Event(), []
-    monkeypatch.setattr(tela_do_piloto, "perguntar_ao_modelo", lambda perguntas: {"plano": "ASSUNTOS: 2, 1\nSERVEM: 2"} if solta.wait(40) and responde else {})
-    monkeypatch.setattr(complemento_do_pedido, "ESPERA_DO_PLANO", 40 if responde else 5)
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_a_verba_escrita_no_texto_leva_ao_campo_e_todos_os_documentos_mudam(navegador, site, largura):  # noqa: F811
+    """Quem escreve o código no documento cai no campo da verba com ele já marcado. Um clique guarda, e o documento inteiro diz a nova."""
+    con, faz = site.con(), lambda op, **dados: site.chamar(op, dados)          # noqa: E731
+    orcamento_da_prefeitura.carregar(con)
+    velha, nova = [orcamento_da_prefeitura.codigo(dict(l)) + "." + l["fonte"] for l in con.execute("SELECT * FROM dotacao_do_orcamento WHERE unidade = '1131' AND natureza = '33903000' ORDER BY ordem LIMIT 2").fetchall()]
+    da_pessoa = {"usuario_id": con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]}
+    compra = faz("pedido.abrir", **da_pessoa, secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])["id"]
+    assert faz("complemento.trocar_verba", **da_pessoa, processo_id=compra, dotacao={"codigos": [velha]})["feito"]
+    faz("compras_para_escolher.escolher", **da_pessoa, processo_id=compra, tipo="estudo_tecnico", origem="sem_modelo", mostradas=[], texto_buscado="cadeira de rodas")
+    escrito = faz("documento.comecar", **da_pessoa, processo_id=compra, tipo="estudo_tecnico")["documento_id"]
+    faz("documento.partes", **da_pessoa, documento_id=escrito, redator="Redator de teste", partes=[{"ordem": n, "chave": f"p{n}", "titulo": t} for n, t in ((1, "A despesa"), (2, "O orçamento"))])
+    for n in (1, 2):
+        faz("documento.gravar_parte", **da_pessoa, documento_id=escrito, ordem=n, estado="pronta", texto=f"A despesa corre pela dotação {velha}, do orçamento do município.")
+    faz("documento.terminar", **da_pessoa, documento_id=escrito)
+    defeitos = []
     p = Pessoa(navegador, site, "saude", largura, defeitos)
-    p.pg.goto(site.raiz + "/compras")
+    p.pg.goto(f"{site.raiz}/documento?processo={compra}&tipo=estudo_tecnico&corrigir=1")
+    caixa = p.pg.locator("#texto-1")
+    assert velha in caixa.input_value()
+    caixa.fill(caixa.input_value().replace(velha, nova))
+    p.pg.locator("#corrigir-1").get_by_role("button", name="Salvar").click()
+    p.pg.wait_for_url(re.compile("so=verba"))
+    p.pg.get_by_text("Seu texto foi gravado.").first.wait_for()
+    assert p.pg.locator(f'[data-lista-das-verbas] [data-verba="{nova}"]').is_visible()
+    p.confere("o campo da verba")
+    p.clica("Guardar a verba", vai=r"/documento\?processo=")
+    p.pg.get_by_text("Verba guardada. Todos os documentos já saem com ela.").first.wait_for()
+    texto = p.pg.inner_text("article.texto")
+    assert texto.count(nova) == 2 and velha not in texto
+    p.confere("o documento com a verba nova")
+    assert [d for d in defeitos if not re.search(r": TH\b|: THEAD\b", d)] == []
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_o_ano_escrito_na_busca_nao_vira_fonte_e_a_pessoa_escolhe_na_lista(navegador, site, largura):  # noqa: F811
+    """O código da lei com o ano do lado mostra as linhas que a lei tem para ele. O que não está na lei, e a outra fonte do mesmo código, pedem a fonte na lista oficial (31/12/2026)."""
+    con, defeitos, codigo = site.con(), [], "1131.10.301.0016.2110.33903000"
+    orcamento_da_prefeitura.carregar(con)
+    con.commit()
+    p = Pessoa(navegador, site, "saude", largura, defeitos)
     _abre_o_pedido(p, False)
-    numero, clicou = parse_qs(urlsplit(p.pg.url).query)["processo"][0], time.monotonic()
-    p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=")
-    assert time.monotonic() - clicou < 3
-    p.pg.get_by_text("Falta só confirmar a linha do plano anual").first.wait_for()
-    p.pg.wait_for_load_state("networkidle")                  # a lista de compras termina de chegar. Cortada pelo endereço novo, ela vira erro no Safari
-    p.pg.goto(f"{site.raiz}/compra?processo={numero}")
-    falta, marcada = p.pg.locator("#linha-do-plano"), lambda: p.pg.locator("#linha-do-plano [name=plano]:checked").get_attribute("value")
-    falta.get_by_text("ainda está comparando").wait_for()
-    assert marcada() == "7"
-    p.confere("falta a linha do plano")
-    p.pg.locator("#etapa-estudo-tecnico [data-abre]").hover()                 # quem está com o mouse num botão mais abaixo não perde o lugar
-    onde = lambda: round(p.pg.locator("#etapa-estudo-tecnico").bounding_box()["y"])
-    antes = onde()
-    if responde:
-        solta.set()
-        falta.get_by_text("O sistema preencheu a linha do plano. Confira e confirme.").wait_for()
-        p.pg.get_by_text("O sistema preencheu a linha do plano anual.").first.wait_for()
-        assert marcada() == "8" and onde() == antes
-        p.confere("a linha do plano chegou")
-    else:
-        falta.get_by_text("Escolha você a linha.").wait_for()
-        assert marcada() == "7" and onde() == antes
-        falta.locator("[name=plano_outra]").fill("99")
-        p.clica("Confirmar a linha").espera("esta linha não está no plano anual").confere("a linha errada")
-        falta.locator("[name=plano_outra]").fill("8")
-    p.clica("Confirmar a linha")
-    p.pg.get_by_text("Linha do plano anual confirmada.").first.wait_for()
-    assert not falta.count() and "A compra está na linha 8 do plano anual" in p.pg.inner_text("#completa")
-    solta.set()
-    # a linha errada responde 400, que o navegador anota como erro. No celular, o nome das colunas de "O que foi pedido" fica escondido de propósito
-    assert [d for d in defeitos if "status of 400" not in d and not re.search(r": TH\b|: THEAD\b", d)] == []
+    mais, achadas = p.pg.locator("[name=dotacao_mais]"), p.pg.locator("[data-achadas] [data-verba]")
+
+    def procura(texto):
+        if not p.pg.locator("#procura-a-verba").is_visible():
+            p.pg.get_by_role("button", name="Acrescentar outra verba").click()
+        p.pg.fill("#procura-a-verba", texto)
+        return [x.split("~")[0] + ("~" if "~" in x else "") for x in achadas.evaluate_all("l => l.map(x => x.dataset.verba)")]
+    p.pg.locator("[name=dotacao][value=outra]").check()
+    da_lei = [f"{codigo}.{f}" for f in ("01500702", "21600000", "21621000")]
+    for escrita in (codigo, f"{codigo}/2027", f"{codigo} - 2027", f"{codigo} 2027", f"{codigo} 31/12/2026", "1.13.1 10.301.0016.2110 339030 / 2027"):
+        assert procura(escrita) == [*da_lei, f"{codigo}~"], escrita
+    achadas.nth(1).get_by_role("button").click()          # a fonte da lei é um clique, e nada mais é perguntado
+    assert mais.input_value() == da_lei[1] and not p.pg.locator("[data-lista-das-verbas] [data-fonte]").count()
+    # a outra fonte do mesmo código, com o número inteiro que ela escreveu já marcado
+    procura(f"{codigo}.22600000")
+    achadas.last.get_by_role("button").click()
+    fontes = p.pg.locator("[data-lista-das-verbas] [data-fonte]")
+    assert fontes.first.input_value() == "22600000" and mais.input_value() == f"{da_lei[1]}|{codigo}~22600000"
+    fora = "1131.10.301.0016.2999.33903000"
+    assert procura(f"{fora}/2027") == [f"{fora}/2027~"] and "não está na lei do orçamento" in p.pg.inner_text("[data-achadas]")
+    achadas.first.get_by_role("button").click()
+    assert fontes.last.input_value() == "" and "Este código não está na lei" in p.pg.inner_text("[data-lista-das-verbas]")
+    p.confere("a fonte na lista")
+    fontes.last.select_option("1600")
+    assert mais.input_value().endswith("~1600")
+    p.clica("Confirmar e seguir", vai="^(?!.*completar)")
+    valor = con.execute("SELECT valor FROM complemento_do_pedido WHERE assunto = 'dotacao' AND confirmado ORDER BY id DESC LIMIT 1").fetchone()["valor"]
+    assert verba_da_compra.codigos(valor) == [da_lei[1], f"{codigo}.22600000", f"{fora}.1600"]
+    assert not defeitos, "\n".join(defeitos)
 
 
 def _escolhe_a_secretaria(p):
@@ -340,12 +368,12 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
 
     # o estudo técnico: escreve, corrige, escreve uma parte de novo, envia, volta com o motivo e é aprovado
     _escreve(dela, "Escrever o estudo técnico")
-    _corrige(dela, 4, "A despesa corre por conta da dotação 10.302.0001.")
+    _corrige(dela, 4, "A despesa corre por conta do orçamento da saúde.")          # o código da verba não se escreve aqui: ele tem o campo dele
     with dela.pg.expect_navigation(url=re.compile("#parte-2$")):         # a página de antes também diz "Escrito em", e o Enviar clicado nela se perdia quando a nova chegava
         dela.pg.click("#parte-2 .ferramentas button")
     dela.pg.locator("[data-escrita]").wait_for(state="detached", timeout=30_000)
     dela.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
-    if "dotação 10.302.0001" not in dela.pg.inner_text("#parte-4"):
+    if "orçamento da saúde" not in dela.pg.inner_text("#parte-4"):
         defeitos.append("escrever a parte 2 de novo apagou a correção da parte 4")
     _envia(dela)
     dela.espera("A compra está com Ana Lima." if aprova is not central else "espera a sua resposta").confere("estudo enviado")

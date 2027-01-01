@@ -32,9 +32,11 @@ from contato import (
     anexo_do_termo,
     compra_em_andamento,
     db,
+    dotacao_da_compra,
     etapas_da_compra,
     ficha_guardada,
     troca_do_dado,
+    verba_da_compra,
 )
 from contato.compra_em_andamento import CompraInvalida
 from contato.processo_da_compra import FORA_DO_ALCANCE, _mover_em
@@ -240,9 +242,10 @@ def gravar_parte(con: db.Conexao, usuario_id: int, documento_id: int, *, ordem: 
             return {"gravada": False, "parar": False}
         if estado == "pronta" and not (texto or atual["texto"] or "").strip() and not (quadros or atual["quadros"]):
             raise CompraInvalida("a parte pronta precisa do texto ou de um quadro")
-        troca_do_dado.inserir_parte(a, documento["processo_id"], documento_id, usuario_id, "sistema", {
-            **atual, "estado": estado, "texto": atual["texto"] if texto is None else texto.strip(), "quadros": atual["quadros"] if quadros is None else quadros,
-            "avisos": atual["avisos"] if avisos is None else avisos, "exigencias": atual["exigencias"] if exigencias is None else exigencias})
+        nova = {**atual, "estado": estado, "texto": atual["texto"] if texto is None else texto.strip(), "quadros": atual["quadros"] if quadros is None else quadros,
+                "avisos": atual["avisos"] if avisos is None else avisos, "exigencias": atual["exigencias"] if exigencias is None else exigencias}
+        nova = dotacao_da_compra.para_guardar(a, documento["processo_id"], nova)          # o texto guarda a marca, e não o código que o redator leu no começo
+        troca_do_dado.inserir_parte(a, documento["processo_id"], documento_id, usuario_id, "sistema", nova)
         if estado == "pronta" and documento["voltas_sem_parte"]:
             a.execute("UPDATE documento_do_processo SET voltas_sem_parte = 0 WHERE id = %s", (documento_id,))
     return {"gravada": True, "parar": False}
@@ -291,15 +294,20 @@ def _mudou(a: db.Conexao, documento_id: int, atual: dict[str, Any], sobre: int) 
 
 def corrigir_parte(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, ordem: int, texto: str, sobre: int) -> dict[str, Any]:
     """A correção da pessoa. `sobre` é a linha que ela tinha na tela: se outra pessoa gravou no meio, nada é trocado, e volta o texto de agora para ela juntar os dois. O dado que ela
-    corrigiu não muda mais nada sozinho, e `trocou` diz se a página tem o que perguntar: uma frase ou uma célula que ainda diz o valor de antes (contato/troca_do_dado.py)."""
+    corrigiu não muda mais nada sozinho, e a verba não se escreve no texto: `verba` traz os códigos que ela escreveu nele, para a página levar ao campo (contato/dotacao_da_compra.py). `trocou` diz se a página tem o que perguntar: uma frase ou uma célula que ainda diz o valor de antes (contato/troca_do_dado.py)."""
     texto = _texto("texto", texto, TAMANHO_DO_TEXTO)
     usuario, cadastro = _para_a_pessoa(con, usuario_id, processo_id, tipo)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra, documento, atual = _a_parte(a, usuario, processo_id, tipo, ordem, cadastro)
-        if (atual["texto"] or "") == texto:                 # o segundo clique, ou quem abriu a caixa e não mudou nada
+        um = dotacao_da_compra.de_agora(a, processo_id)
+        if verba_da_compra.mostrar(atual["texto"] or "", um) == texto:                 # o segundo clique, ou quem abriu a caixa e não mudou nada
             return {"gravada": True, "id": atual["id"]}
         if atual["estado"] != "pronta" or _mudou(a, documento["id"], atual, sobre):
-            return {"gravada": False, "id": atual["id"], "texto": atual["texto"] or "", "escrevendo": atual["estado"] != "pronta"}
+            return {"gravada": False, "id": atual["id"], "texto": verba_da_compra.mostrar(atual["texto"] or "", um), "escrevendo": atual["estado"] != "pronta"}
+        try:
+            texto, verba = dotacao_da_compra.do_texto(um, atual["texto"] or "", texto)
+        except dotacao_da_compra.DotacaoInvalida as erro:
+            return {"gravada": False, "recusado": str(erro), "na_verba": True}
         novo = troca_do_dado.inserir_parte(a, processo_id, documento["id"], usuario_id, "pessoa", {**atual, "texto": texto})
         guardada, mudancas = troca_do_dado.ler_ficha(a, processo_id)
         ficha, mudou = ficha_guardada.correcao(guardada, atual, texto, NOME_DO_DOCUMENTO[tipo], ficha_guardada.velhos(mudancas, guardada)) if guardada else ({}, [])
@@ -307,7 +315,7 @@ def corrigir_parte(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: 
             troca_do_dado.inserir_ficha(a, processo_id, documento["id"], usuario_id, "pessoa", ficha, mudou)
         mostra = bool(mudou and troca_do_dado.para_escolher(a, compra, troca_do_dado.juntos({"id": usuario.id, "papel": usuario.papel}, compra, tipo), ficha,
                                                             troca_do_dado.ler_ficha(a, processo_id)[1], troca_do_dado.cliques(a, processo_id)))
-    return {"gravada": True, "id": novo, "mudou_na_ficha": mudou, "trocou": mostra}
+    return {"gravada": True, "id": novo, "mudou_na_ficha": mudou, "trocou": mostra, "verba": verba}
 
 
 def trocar_dado(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, visto: str, escolhidas: list[int]) -> dict[str, Any]:
@@ -324,6 +332,8 @@ def trocar_dado(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str
             raise CompraInvalida("este documento nao pode ser corrigido agora por este usuario")
         (ficha, mudancas), linhas = troca_do_dado.ler_ficha(a, processo_id), troca_do_dado.cliques(a, processo_id)
         do_termo = troca_do_dado.no_termo_aprovado(a, compra, ficha, mudancas, linhas) if confere_o_termo and not escolhidas else []
+        if confere_o_termo and not escolhidas and tipo not in tipos and troca_do_dado.a_verba_do_termo(a, compra):
+            raise CompraInvalida("o termo foi aprovado com outra dotação. Devolva o termo à secretaria, que confere e envia de novo")
         itens = do_termo if do_termo and troca_do_dado.visto(do_termo) == visto else troca_do_dado.para_escolher(a, compra, tipos if tipo in tipos else [], ficha, mudancas, linhas)
         if not itens or troca_do_dado.visto(itens) != visto:
             return {"feito": any(t.get("visto") == visto for l in linhas if l["usuario_id"] == usuario_id and not l["desfeito"] for t in l["trocas"])}
@@ -352,10 +362,11 @@ def devolver_o_termo(con: db.Conexao, usuario_id: int, processo_id: int) -> dict
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
         ficha, mudancas = troca_do_dado.ler_ficha(a, processo_id)
+        verba = troca_do_dado.a_verba_do_termo(a, compra)
         por, diferente = etapas_da_compra.quem_devolve_o_termo({"id": usuario.id, "papel": usuario.papel}, compra), troca_do_dado.o_termo_diz_outra_coisa(a, compra, ficha, mudancas)
-        if not por or not diferente:
+        if not por or not (diferente or verba):
             return {"feito": False}
-        motivo = troca_do_dado.motivo_de_devolver(diferente)
+        motivo = troca_do_dado.motivo_de_devolver(diferente, verba)
         _mover_em(a, usuario_id, processo_id, "devolucao", troca_do_dado.DO_TERMO, motivo)
         volta = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)["ultimo_movimento"]
         a.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, motivo, depois_do_movimento, usuario_id, feito_em) VALUES (%s, %s, 'devolveu', %s, %s, %s, %s, %s)",
@@ -415,6 +426,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
     quem_le = acesso_do_piloto.usuario_por_id(con, usuario_id)          # antes da visão dele, que não lê a tabela de usuários
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         lidas = [dict(p) for p in v.execute(PARTES_DE_AGORA, (documento["id"],)).fetchall()]
+        um, verba = dotacao_da_compra.de_agora(v, processo_id), troca_do_dado.a_verba_do_termo(v, compra)
         ficha, mudancas = troca_do_dado.ler_ficha(v, processo_id)
         linhas = troca_do_dado.cliques(v, processo_id) if ficha else []
         trocou = troca_do_dado.feitas(compra, tipo, lidas, linhas)
@@ -422,7 +434,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
         no_termo = troca_do_dado.no_termo_aprovado(v, compra, ficha, mudancas, linhas) if tipo != troca_do_dado.TERMO else []
         if tipo != troca_do_dado.TERMO and compra["documentos"].get(troca_do_dado.TERMO) and etapas_da_compra.estado_do_documento(compra, troca_do_dado.TERMO) == "aprovado":
             trocou += [{**t, "no_termo": True} for t in troca_do_dado.feitas(compra, troca_do_dado.TERMO, [], linhas)]          # o que já foi dito que está certo no termo aprovado
-    pessoas = {l["id"]: l["nome"] for l in con.execute("SELECT id, nome FROM usuario WHERE id = ANY(%s)", ([x["usuario_id"] for x in [*lidas, *mudancas, *trocou]],)).fetchall()}
+    pessoas = {l["id"]: l["nome"] for l in con.execute("SELECT id, nome FROM usuario WHERE id = ANY(%s)", ([x["usuario_id"] for x in [*lidas, *mudancas, *trocou, *([verba["linha"]] if verba else [])]],)).fetchall()}
 
     def com_quem(diferentes: list[dict[str, Any]]) -> list[dict[str, Any]]:          # quem mudou o dado, quando e em que documento
         saem = []
@@ -433,7 +445,8 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
     # o que este documento ainda diz do jeito antigo. O aprovado não muda sozinho: a página mostra. O Anexo I do edital é o termo aprovado, e aparece pelo termo
     prontas = [p for p in lidas if p["estado"] == "pronta" and not anexo_do_termo.e_do_anexo(p["chave"])]
     diferente = com_quem(ficha_guardada.diferencas(prontas, ficha, mudancas, troca_do_dado.certas(linhas, documento["id"])))
-    a_trocar = {"visto": troca_do_dado.visto(itens), "frases": [{**{k: v for k, v in x.items() if k not in ("frase", "lugar", "documento_id")}, "n": n, "muda": x["lugar"] is not None}
+    com_a_verba = lambda x: {k: verba_da_compra.mostrar(t, um) if isinstance(t, str) else t for k, t in x.items()}          # noqa: E731  # as frases mostradas à parte também trocam a marca pelo código
+    a_trocar = {"visto": troca_do_dado.visto(itens), "frases": [{**{k: v for k, v in com_a_verba(x).items() if k not in ("frase", "lugar", "documento_id")}, "n": n, "muda": x["lugar"] is not None}
                                                                 for n, x in enumerate(com_quem(itens))]} if itens else None
     sinal = max([documento["chamado_em"], *(p["gravada_em"] for p in lidas)])
     restam = max(0, TETO_DE_FALHAS - _falhas_de_hoje(con, processo_id, tipo)) if documento["estado"] == "escrevendo" else TETO_DE_FALHAS
@@ -443,8 +456,10 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
     return {"compra": compra, "documento": {**documento, "segundos": segundos,
                                             "falhas_que_restam": restam, "parado": documento["estado"] == "escrevendo" and restam > 0 and _segundos(sinal) >= _espera(documento["voltas_sem_parte"]),
                                             "diferente": diferente, "a_trocar": a_trocar, "o_termo_visto": troca_do_dado.visto(no_termo) if no_termo else "",
-                                            "o_termo_diz": [{**d, "frases": [{k: x[k] for k in ("ordem", "tabela", "antes", "valor", "depois")} for x in no_termo if x["chave"] == d["chave"]]}
+                                            "o_termo_diz": [{**d, "frases": [com_a_verba({k: x[k] for k in ("ordem", "tabela", "antes", "valor", "depois")}) for x in no_termo if x["chave"] == d["chave"]]}
                                                             for d in com_quem(ficha_guardada.por_dado(no_termo))],
+                                            # a verba que mudou depois da aprovação do termo: o texto dele já diz a nova, e falta aprovar de novo
+                                            "a_verba_do_termo": {"antes": verba["antes"], "agora": verba["agora"], "quem": pessoas.get(verba["linha"]["usuario_id"], ""), "quando": verba["linha"]["gravado_em"]} if verba else None,
                                             "trocou": [{**{k: t[k] for k in "troca quando dados".split()}, "no_termo": t.get("no_termo", False), "quem": pessoas.get(t["usuario_id"], "")}      # os três juntos: sozinho entre aspas, o último seria lido como a pasta (scripts/caminho_do_leitor.py)
                                                        for t in trocou]},
-            "partes": [{**{k: v for k, v in p.items() if k != "usuario_id"}, "quem": pessoas.get(p["usuario_id"], "")} for p in lidas if p["id"] > depois_de]}
+            "partes": [{**{k: v for k, v in p.items() if k != "usuario_id"}, "quem": pessoas.get(p["usuario_id"], "")} for p in (verba_da_compra.parte_na_tela(p, um) for p in lidas if p["id"] > depois_de)]}

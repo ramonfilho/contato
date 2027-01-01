@@ -36,10 +36,91 @@
     var acerta = function () { window.scrollBy({ top: onde() - antes, behavior: 'instant' }); };
     muda(); acerta(); requestAnimationFrame(acerta);      // o interface.js veste os campos novos logo depois, e eles ainda mudam uns pontos
   };
-  // quem escreve o número da outra linha, ou o código da outra dotação, já escolheu a opção "outra". Sem isto, o que ela escreveu se perdia calado, e valia a sugestão
-  document.addEventListener('input', function (e) {
-    var de = /^(plano|dotacao)_outra$/.exec(e.target.name || '');
-    if (de && e.target.value.trim()) { $('input[name="' + de[1] + '"][value="outra"]', e.target.form).checked = true; }
+  // ---- a verba da compra: a primeira é uma das opções, e as outras vêm da lista da lei do orçamento, que já está na página. A busca corre aqui mesmo, sem pedir nada ao servidor. O modelo troca este
+  // campo quando responde, e por isso nada aqui se prende a um elemento. Cada mudança avisa o formulário, que guarda o rascunho
+  var daVerba = function (el) { return el.closest && el.closest('[data-da-verba]'); };
+  var semAcento = function (t) { return String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); };
+  var leiDoOrcamento = null;
+  var aLei = function () {
+    var onde = $('[data-lei-do-orcamento]');
+    if (!leiDoOrcamento) { leiDoOrcamento = (onde ? JSON.parse(onde.textContent) : []).map(function (l) { return { codigo: l[0], nome: l[1] + '. ' + l[2].charAt(0).toUpperCase() + l[2].slice(1), busca: semAcento(l.join(' ')), numeros: l[0].replace(/\D/g, '') }; }); }
+    return leiDoOrcamento;
+  };
+  var escolhidasDaVerba = function (f) { return f.elements_mais.value ? f.elements_mais.value.split('|') : []; };
+  var campoDaVerba = function (el) { var f = daVerba(el); f.elements_mais = $('[name="dotacao_mais"]', f); return f; };
+  // a fonte do dinheiro sai da lista oficial, e nunca do que está escrito ao lado do código. Na resposta ela vem depois do sinal ~ (contato/fonte_do_dinheiro.py)
+  var marcaAFonte = function (li, fonte) {
+    var s = $('[data-fonte]', li), tem = function (x) { return Array.prototype.some.call(s.options, function (o) { return x && o.value === x; }); };
+    if (fonte && !tem(fonte) && fonte.length === 8 && tem(fonte.slice(1, 5))) { s.add(new Option(fonte, fonte)); }
+    s.value = tem(fonte) ? fonte : ''; li.setAttribute('data-verba', li.getAttribute('data-verba').split('~')[0] + '~' + s.value);
+  };
+  var linhaDaVerba = function (f, v, botao) {
+    var li = $('[data-molde-da-verba]', f).content.firstElementChild.cloneNode(true), b = $('button', li);
+    li.setAttribute('data-verba', v.codigo); $('[data-nome]', li).textContent = v.nome; $('[data-codigo]', li).textContent = v.codigo.split('~')[0];
+    if (!v.pergunta || botao) { $('[data-da-fonte]', li).remove(); } else { marcaAFonte(li, v.codigo.split('~')[1]); if (v.naLei) { $('[data-aviso-da-fonte]', li).textContent = 'Use quando o dinheiro é de outra fonte, como o que sobrou de anos anteriores.'; } }
+    if (botao) { b.textContent = botao; b.removeAttribute('data-tira-a-verba'); b.setAttribute('data-poe-a-verba', ''); }
+    b.setAttribute('aria-label', (botao || 'Tirar') + ' a verba ' + v.codigo);
+    return li;
+  };
+  var mudouAVerba = function (f, lista) { f.elements_mais.value = lista.join('|'); f.elements_mais.dispatchEvent(new Event('input', { bubbles: true })); };
+  var procuraDaVerba = function (f) {
+    var campo = $('#procura-a-verba', f), achadas = $('[data-achadas]', f), dito = campo.value.trim(), numeros = dito.replace(/\D/g, ''), diz = function (t) { var li = document.createElement('li'); li.className = 'dita'; li.textContent = t; achadas.appendChild(li); };
+    achadas.textContent = '';
+    if (dito.length < 2) { return; }
+    var marcada = $('[name="dotacao"]:checked', f), ja = escolhidasDaVerba(f).concat(marcada ? [marcada.value] : []), porCodigo = numeros.length > 2 && !/[a-z]{3}/i.test(dito), palavras = semAcento(dito).split(/\s+/);
+    var todas = aLei().filter(function (v) { return ja.indexOf(v.codigo) < 0 && (porCodigo ? v.numeros.indexOf(numeros) >= 0 : palavras.every(function (p) { return v.busca.indexOf(p) >= 0; })); });
+    // o código inteiro, com a fonte que a lei não tem, o ano ou outra coisa escrita depois dele: valem as linhas que a lei tem para ele
+    var inteiro = porCodigo && numeros.length > 23, doCodigo = [];
+    if (inteiro) { [25, 23].forEach(function (n) { if (!doCodigo.length) { doCodigo = aLei().filter(function (v) { return v.numeros.indexOf(numeros.slice(0, n)) === 0; }); } }); }
+    if (!todas.length) { todas = doCodigo.filter(function (v) { return ja.indexOf(v.codigo) < 0; }); }
+    todas.slice(0, 8).forEach(function (v) { achadas.appendChild(linhaDaVerba(f, v, 'Usar')); });
+    if (todas.length > 8) { diz('Há mais ' + (todas.length - 8) + '. Escreva mais uma palavra ou mais números.'); }
+    // a lei não traz o crédito aberto depois dela, e a do ano novo pode não ter chegado: o código inteiro ainda pode ser usado
+    var sem = dito.replace(/[|~]/g, ' ');
+    if (doCodigo.length) { sem = doCodigo[0].codigo.split('.').slice(0, -1).join('.'); achadas.appendChild(linhaDaVerba(f, { codigo: sem + '~' + numeros.slice(25), nome: 'Outra fonte. ' + doCodigo[0].nome, naLei: true }, 'Usar')); }
+    else if (!todas.length && porCodigo && numeros.length >= 18 && !ja.some(function (c) { return c.split('~')[0] === sem; })) {
+      diz('Este código não está na lei do orçamento que o sistema tem. Confira os números antes de usar.');
+      achadas.appendChild(linhaDaVerba(f, { codigo: sem + '~' + numeros.slice(25), nome: 'Fora da lista' }, 'Usar'));
+    }
+    else if (!todas.length) { diz(ja.some(function (c) { return porCodigo && c.replace(/\D/g, '').indexOf(numeros) >= 0; }) ? 'Esta verba já está na compra.' : 'Nenhuma verba desta secretaria tem isso. Tente outra palavra, como o nome do serviço.'); }
+  };
+  var abreABusca = function (f, abre) {
+    $('[data-busca-da-verba]', f).hidden = !abre; $('[data-procura-a-verba]', f).hidden = abre;
+    if (abre) { setTimeout(function () { $('#procura-a-verba', f).focus(); }, 0); }      // no Safari, o clique na opção ainda leva o cursor para ela depois deste aviso
+  };
+  document.addEventListener('input', function (e) { if (e.target.id === 'procura-a-verba') { procuraDaVerba(campoDaVerba(e.target)); } });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' || e.target.id !== 'procura-a-verba') { return; }
+    e.preventDefault();          // Enter na busca não envia o pedido. Com um resultado só, ele é escolhido
+    var achados = todos('[data-poe-a-verba]', daVerba(e.target)), daLei = achados.filter(function (b) { return b.closest('[data-verba]').getAttribute('data-verba').indexOf('~') < 0; }), unico = daLei.length ? daLei : achados;
+    if (unico.length === 1) { unico[0].click(); }
+  });
+  document.addEventListener('change', function (e) {
+    if (e.target.matches('[data-lista-das-verbas] [data-fonte]')) {
+      var linha = e.target.closest('[data-verba]'), campo = campoDaVerba(linha); marcaAFonte(linha, e.target.value);
+      mudouAVerba(campo, todos('[data-lista-das-verbas] [data-verba]', campo).map(function (li) { return li.getAttribute('data-verba'); })); return;
+    }
+    if (e.target.name !== 'dotacao' || !daVerba(e.target)) { return; }
+    var f = campoDaVerba(e.target), v = e.target.value;
+    $('[data-mais-verbas]', f).hidden = v === 'registro';
+    mudouAVerba(f, escolhidasDaVerba(f).filter(function (c) { return c !== v; })); todos('[data-lista-das-verbas] [data-verba="' + v + '"]', f).forEach(function (li) { li.remove(); });
+    if (v === 'outra' && !escolhidasDaVerba(f).length) { abreABusca(f, true); }
+  });
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-procura-a-verba],[data-poe-a-verba],[data-tira-a-verba]');
+    if (!b) { return; }
+    var f = campoDaVerba(b), li = b.closest('[data-verba]'), codigo = li && li.getAttribute('data-verba');
+    if (b.hasAttribute('data-procura-a-verba')) { abreABusca(f, true); return; }
+    if (b.hasAttribute('data-poe-a-verba')) {
+      var pergunta = codigo.indexOf('~') >= 0, naLei = pergunta && aLei().some(function (v) { return v.codigo.indexOf(codigo.split('~')[0] + '.') === 0; });
+      var posta = linhaDaVerba(f, { codigo: codigo, nome: $('[data-nome]', li).textContent, pergunta: pergunta, naLei: naLei }); $('[data-lista-das-verbas]', f).appendChild(posta); codigo = posta.getAttribute('data-verba');
+      $('#procura-a-verba', f).value = ''; $('[data-achadas]', f).textContent = '';
+      mudouAVerba(f, escolhidasDaVerba(f).concat([codigo])); abreABusca(f, false); ($('[data-fonte]', posta) || $('[data-procura-a-verba]', f)).focus();
+      return;
+    }
+    li.remove(); mudouAVerba(f, escolhidasDaVerba(f).filter(function (c) { return c !== codigo; })); $('[data-procura-a-verba]', f).focus();
+    var marcada = $('[name="dotacao"]:checked', f);
+    if (marcada && marcada.value === 'outra' && !escolhidasDaVerba(f).length) { abreABusca(f, true); }
   });
   // mexer é escrever, escolher ou clicar num campo, mesmo na opção que já estava marcada, que não avisa a página. O que a pessoa mexeu, ou o campo em que ela está, nenhuma resposta do sistema troca
   var aoMexer = function (f, faz) {
@@ -48,20 +129,6 @@
     });
   };
   var usando = function (parte) { return parte.contains(document.activeElement); };
-  // a linha do plano de quem confirmou antes de ela chegar entra sozinha na página da compra, já marcada, com o aviso. A escolha que a pessoa já fez ali não muda
-  var daLinha = $('form[data-linha-da-compra]');
-  if (daLinha) {
-    var tocou = false;
-    aoMexer(daLinha, function () { tocou = true; });
-    perguntaAteChegar(daLinha, 'linha', 2000, function (html) {
-      var caixa = document.createElement('div'), dita = $('[data-estado]', daLinha); caixa.innerHTML = html;
-      var nova = $('[data-assunto]', caixa), como = $('[data-estado]', caixa);
-      tocou = tocou || usando($('[data-assunto]', daLinha));
-      if (tocou || !nova) { dita.textContent = tocou ? 'Confirme a linha que você escolheu.' : 'Escolha você a linha do plano.'; return; }
-      parado(daLinha, function () { $('[data-assunto]', daLinha).replaceWith(nova); dita.replaceWith(como); });
-      if (como.getAttribute('data-estado') === 'chegou' && window.UI) { UI.aviso('O sistema preencheu a linha do plano anual.', { link: ['Conferir', '#linha-do-plano'] }); }
-    });
-  }
   // quem confirmou o pedido antes de elas chegarem encontra as perguntas na página da compra, embaixo do que completa o pedido. A frase troca no mesmo lugar, e a página só muda no clique
   var depois = $('form[data-medidas-da-compra]');
   if (depois) {
@@ -79,7 +146,7 @@
   var lugarDoAviso = $('[data-lugar-do-aviso]');
   if (lugarDoAviso) { document.addEventListener('DOMContentLoaded', function () { var casa = $('.ui-avisos'); if (casa) { lugarDoAviso.appendChild(casa); } }); }
 
-  // ---- complete o pedido: a soma dos tamanhos ao vivo, e a linha do plano e a dotação que o modelo escolhe sem travar a página
+  // ---- complete o pedido: a soma dos tamanhos ao vivo, e a verba que o modelo escolhe sem travar a página
   var completar = $('form[data-completar]');
   if (completar) {
     var valor = function (t) { return parseFloat(String(t).replace(/\./g, '').replace(',', '.')) || 0; };
@@ -182,18 +249,70 @@
     window.addEventListener('pagehide', function () { guarda(true); });
     document.addEventListener('visibilitychange', function () { if (document.hidden && Date.now() - ultima >= ENTRE) { guarda(); } });      // o celular pode fechar a página escondida sem avisar
 
+    // ---- o plano anual: o número da demanda (DFD) acha o item na lista que veio na página, na hora. Quem não tem o número pede ao sistema, e segue preenchendo enquanto ele lê
+    var doPlano = function () { return $('[data-assunto="plano"]', completar); };
+    var mostraOPlano = function (f, um, recado, sim) {
+      $('[data-pergunta-do-plano] strong', f).textContent = um ? um.pergunta : $('[data-pergunta-do-plano]', f).getAttribute('data-em-branco');
+      var casa = $('[data-trecho-do-plano]', f); casa.textContent = '';
+      (um ? um.trecho : []).forEach(function (t) { var p = document.createElement('p'); p.textContent = t; casa.appendChild(p); });
+      $('[data-recado-do-plano]', f).textContent = recado;
+      todos('[name="plano"]', f).forEach(function (r) { r.checked = sim && r.value === 'sim'; });
+      completar.elements.plano_item.value = ''; avisaOPlano(f);
+    };
+    var avisaOPlano = function (f) { var fora = $('[name="plano"][value="fora"]', f); $('[data-fora-do-plano]', f).hidden = !fora.checked; };
+    var achaADemanda = function (escrito, f) {
+      // a mesma regra de NUMERO e MILHAR, em demanda_no_plano.py: o ano escrito nunca se perde, e dois números no campo não acham nada
+      var lido = /^\D*0*(\d{1,5})(?:(?:\s*(?:[\/\\.\-\u2013]|de)\s*|\s+)(\d{4}|\d{2}))?\D*$/i.exec(escrito.replace(/(^|\D)(\d{1,2})\.(\d{3})(?!\d)/g, '$1$2$3')), lista = JSON.parse($('[data-demandas]', f).textContent), ano = f.getAttribute('data-ano');
+      if (!lido) { return null; }
+      if (lido[2]) { return lista[lido[1] + '/' + (lido[2].length === 4 ? lido[2] : '20' + lido[2])] || null; }
+      var iguais = Object.keys(lista).filter(function (d) { return d.indexOf(lido[1] + '/') === 0; }).sort();
+      return lista[lido[1] + '/' + ano] || lista[iguais[iguais.length - 1]] || null;
+    };
+    var procurado = null, esperaADemanda = null, procuraADemanda = function () {
+      var f = doPlano(), campo = completar.elements.demanda, escrito = campo.value.trim();
+      clearTimeout(esperaADemanda);
+      if (escrito === procurado) { return; }
+      procurado = escrito;
+      var um = escrito ? achaADemanda(escrito, f) : null;
+      mostraOPlano(f, um, escrito && !um ? 'Não achei a demanda ' + escrito + ' entre as da sua secretaria. Confira o número, ou responda à pergunta.' : '', !!um);
+    };
+    if (doPlano()) {
+      procurado = completar.elements.demanda.value.trim();
+      var naoTem = $('[data-sem-demanda]', completar); if (naoTem) { naoTem.hidden = false; }      // sem JavaScript o botão não faz nada, e fica escondido
+      completar.addEventListener('input', function (e) {
+        if (e.target.name !== 'demanda') { return; }
+        clearTimeout(esperaADemanda);
+        if (/\d\s*[\/-]\s*\d{4}$/.test(e.target.value.trim())) { procuraADemanda(); } else { esperaADemanda = setTimeout(procuraADemanda, 700); }
+      });
+      completar.addEventListener('change', function (e) { if (e.target.name === 'demanda') { procuraADemanda(); } else if (e.target.name === 'plano') { avisaOPlano(doPlano()); } });
+      completar.addEventListener('click', function (e) {
+        var botao = e.target.closest('[data-sem-demanda]');
+        if (!botao || botao.getAttribute('aria-busy')) { return; }
+        var f = doPlano(), respondeu = false, diga = $('[data-recado-do-plano]', f), larga = new AbortController(), desde = Date.now();
+        botao.setAttribute('aria-busy', 'true'); diga.textContent = 'O sistema está lendo os itens da sua secretaria no plano. Siga preenchendo, e a resposta aparece aqui.';
+        aoMexer(f, function () { respondeu = true; });      // quem respondeu ou digitou o número enquanto isso fica com o que pôs
+        completar.addEventListener('submit', function (s) { if (!s.defaultPrevented) { setTimeout(function () { larga.abort(); }, Math.max(0, desde + 300 - Date.now())); } });
+        window.addEventListener('pagehide', function () { larga.abort(); });
+        var envio = new URLSearchParams(); envio.set('acao', 'plano');
+        ['token', 'processo'].forEach(function (n) { envio.set(n, completar.elements[n].value); });
+        fetch(completar.action, { method: 'POST', body: envio, credentials: 'same-origin', signal: larga.signal }).then(function (r) { return r.ok && !r.redirected ? r.text() : ''; }).catch(function () { return ''; }).then(function (html) {
+          var caixa = document.createElement('div'); caixa.innerHTML = html;
+          var nova = $('[data-assunto="plano"]', caixa);
+          botao.removeAttribute('aria-busy');
+          if (respondeu || enviou) { if (!respondeu || !completar.elements.demanda.value.trim()) { diga.textContent = ''; } return; }
+          if (!nova) { diga.textContent = 'O sistema não conseguiu ler o plano agora. Responda à pergunta.'; return; }
+          parado(completar, function () {
+            var estava = f.contains(document.activeElement); f.replaceWith(nova); procurado = ''; if (mexeu.plano) { marca(); }
+            var de = $('[data-sem-demanda]', nova); if (de) { de.hidden = false; }
+            if (estava) { ($('[name="plano"]:checked', nova) || $('[name="plano"]', nova)).focus({ preventScroll: true }); }
+          });
+        });
+      });
+    }
+
     if (completar.hasAttribute('data-perguntar')) {
-      var nomes = { motivo: 'o motivo', plano: 'a linha do plano', dotacao: 'a dotação' };
-      diz(mexeu.motivo ? 'O sistema ainda está comparando o pedido com o plano anual. Você já pode confirmar.'
-        : 'O sistema está escrevendo o motivo e comparando o pedido com o plano anual e com as dotações. Você já pode confirmar.');
-      // quem confirma antes da resposta segue na hora. A linha do plano, que ainda não chegou, fica sem confirmar, e entra sozinha na página da compra
-      var lendo = /plano/.test(completar.getAttribute('data-perguntar'));
-      completar.addEventListener('submit', function () {
-        var fica = $('[name="plano_depois"]', completar);
-        if (fica) { fica.remove(); }
-        if (lendo && !mexeu.plano) { completar.insertAdjacentHTML('beforeend', '<input type="hidden" name="plano_depois" value="1">'); }
-      }, true);
-      // quem sai da página larga a resposta, e o servidor termina e grava a linha do mesmo jeito. O pedido novo tem 0,3 segundo para sair do navegador antes disso
+      if (!mexeu.dotacao) { diz('O sistema ainda está comparando o pedido com as verbas da secretaria. Você já pode confirmar.'); }
+      // quem sai da página larga a resposta, e o servidor termina e grava a verba do mesmo jeito. O pedido novo tem 0,3 segundo para sair do navegador antes disso
       var sai = new AbortController(), desde = Date.now(), larga = function () { sai.abort(); };
       completar.addEventListener('submit', function (e) { if (!e.defaultPrevented) { setTimeout(larga, Math.max(0, desde + 300 - Date.now())); } });
       window.addEventListener('pagehide', larga);
@@ -203,17 +322,11 @@
         .then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
         var caixa = document.createElement('div'); caixa.innerHTML = html;
         parado(completar, function () {
-          var trocou = [];
-          todos('[data-assunto]', caixa).forEach(function (novo) {
-            var nome = novo.getAttribute('data-assunto'), velho = $('[data-assunto="' + nome + '"]', completar);
-            if (velho && !mexeu[nome] && !usando(velho)) {
-              // o campo do dia é o mesmo de antes com o valor novo, porque é nele que a tela.js põe as barras
-              todos('input[data-dia]', novo).forEach(function (dia) { var de = document.getElementById(dia.id); de.value = dia.value; dia.replaceWith(de); });
-              velho.replaceWith(novo); trocou.push(nomes[nome]); }
-          });
-          diz(trocou.length === 3 ? 'O motivo, a linha do plano e a dotação estão prontos para você conferir.' : trocou.length ? 'Pronto para você conferir: ' + trocou.join(', ').replace(/, ([^,]*)$/, ' e $1') + '.' : '');
+          var nova = $('[data-assunto="dotacao"]', caixa), velha = $('[data-assunto="dotacao"]', completar), troca = nova && velha && !mexeu.dotacao && !usando(velha);
+          if (troca) { velha.replaceWith(nova); }
+          diz(troca ? 'A verba está pronta para você conferir.' : '');
         });
-      }).catch(function () { diz(''); }).then(function () { lendo = false; });
+      }).catch(function () { diz(''); });
     }
   }
 
