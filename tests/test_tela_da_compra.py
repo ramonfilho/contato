@@ -44,8 +44,8 @@ def test_a_pagina_mostra_as_9_etapas_com_quem_esta_a_vez_e_o_proximo_passo(site,
     compra = abrir(quem["saude"])
     dela, central = site.pagina("saude", "/compra", f"processo={compra}"), site.pagina("central", "/compra", f"processo={compra}")
     assert [nome for _, nome in etapas_da_compra.ETAPAS if f"<span>{nome}</span>" not in dela] == []
-    assert "Etapa 2 de 9:" in dela and "Está com você." in dela and "Escolher o modelo" in dela and "cadeira de rodas" in dela
-    assert "A compra está com a secretaria." in central and "Escolher o modelo" not in central
+    assert "Etapa 2 de 9:" in dela and "Está com você." in dela and "Falta escolher a compra que serve de modelo." in dela and "cadeira de rodas" in dela
+    assert "A compra está com a secretaria." in central and "data-escolhe-o-modelo" not in central
     # preencher é de quem vê a compra, e a etapa que já acabou não tem mais o botão
     assert dela.count(">Preencher</a>") == 8 and 'id="campos-pedido"' not in dela
     assert site.abre("obras", "/compra", f"processo={compra}")["statusCode"] == 404 and site.abre("saude", "/compra", "processo=999")["statusCode"] == 404

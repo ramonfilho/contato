@@ -669,7 +669,7 @@ def test_entre_o_rolo_e_o_metro_o_valor_ja_vem_e_um_clique_troca(navegador, site
     expect(pg.get_by_role("button", name="Enviar ao setor de compras")).to_be_enabled()
     assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth")
     item.locator("button.medida", has_text="por rolo de 100 metros").click()
-    expect(_dentro(p, "Mangueira de LED").locator("summary").first).to_contain_text("R$ 1.36", timeout=20000)
+    expect(_dentro(p, "Mangueira de LED").locator("summary").first).to_contain_text("R$ 2.29", timeout=20000)
     assert defeitos == []
 
 

@@ -16,6 +16,7 @@ from dataclasses import replace
 from datetime import date
 from typing import Any
 
+from contato import forma_da_compra
 from contato import regras_do_edital as regras
 
 # o campo: (o rótulo na tela, como se fala dele)
@@ -26,6 +27,13 @@ CAMPOS = {"numero_do_edital": ("Número do edital", "o número do edital"), "num
 DA_OBRA = {"numero_do_pregao": ("Número da concorrência ou do pregão eletrônico", "o número da concorrência ou do pregão"),
            "pregoeiro": ("Nome do agente de contratação ou do pregoeiro", "o nome do agente de contratação ou do pregoeiro")}
 OBRIGATORIOS = ("numero_do_edital", "numero_do_processo", "numero_do_pregao", "processo_no_sei")
+SEM_DISPUTA = ("numero_do_processo", "processo_no_sei")          # a compra sem licitação não tem edital, pregão nem dia da disputa
+
+
+def obrigatorios(compra: Mapping[str, Any]) -> tuple[str, ...]:
+    return SEM_DISPUTA if forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)) else OBRIGATORIOS
+
+
 FALTA = re.compile(r"\[FALTA:\s*([^\]]+?)\s*\]")
 PRAZO_CONTADO = "Prazo contado"
 _NUMERO = r"(?!\d{1,2}/\d{1,2}/\d{2,4})((?:[a-z]{1,5}[ .-]?)?\d+(?:(?:\s?/\s?|[.-])\w+)*)"          # 15/2027, PE 15/2027 e 26.0.000001234-5. A data ("ABERTURA: 28/01/2027") não é número

@@ -721,7 +721,7 @@ def resumo(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:
     if not any(i["pesquisado_em"] for i in lista):
         return None
     return {"total": sum((i["total"] for i in lista if i["total"] is not None), Decimal("0.00")),
-            "itens": [{"item_id": i["item_id"], "unitario": i["unitario"], "total": i["total"], "precos": i["valem"], "falta": i["falta"],
+            "itens": [{"item_id": i["item_id"], "unitario": i["unitario"], "total": i["total"], "precos": i["valem"], "falta": i["falta"], "provisorio": i["espera"], "em": i["pesquisado_em"],
                        "justificativa": i["justificativa"] or (i["justificativa_do_sistema"] if i["valem"] >= busca_de_precos.MINIMO else "")} for i in lista]}
 
 
