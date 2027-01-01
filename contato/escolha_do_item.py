@@ -18,6 +18,7 @@ import contextlib
 import json
 import re
 import time
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -152,11 +153,21 @@ def _enxuta(descricao: str) -> str:
     return " ".join(re.sub(r"\bquantidade ", "qtd ", re.sub(r"\baplicação: ", "uso: ", limpa)).split())
 
 
+def _o_que_muda_antes(itens: list[dict[str, Any]], ate: int) -> list[str]:
+    """As descrições enxutas, cortadas em ate letras. Quando o corte pega algum item de um nome, o que é só de um item vem logo depois do nome, e o que mais da metade dos itens do mesmo nome também diz
+    vai para o fim, que é o que o corte come: as seringas de 5 ml chegavam ao modelo com o texto igual, e a agulha, que é o que muda entre elas, ficava de fora (31/12/2026). Na tela nada muda."""
+    partes = [[_enxuta(p) for p in re.split(r",\s*(?=[^\W\d_][^,:]*:)", i["descricao"])] for i in itens]      # a vírgula de dentro do valor ("graduada, numerada" e "2,44 m") não separa
+    nomes_deles = [(i["tipo"], p[0]) for i, p in zip(itens, partes, strict=True)]
+    quantos, cortados = Counter(nomes_deles), {n for n, p in zip(nomes_deles, partes, strict=True) if len(", ".join(p)) > ate}
+    dizem = Counter((n, p) for n, dele in zip(nomes_deles, partes, strict=True) for p in set(dele[1:]))
+    return [", ".join([dele[0], *sorted(dele[1:], key=lambda p, n=n: n in cortados and 2 * dizem[n, p] > quantos[n])])[:ate] for n, dele in zip(nomes_deles, partes, strict=True)]
+
+
 def corpo_na_hora(texto: str, itens: list[dict[str, Any]]) -> dict[str, Any]:
     """A pergunta que se responde sem pensar: os finalistas numerados, em minúscula, com quantos órgãos compraram cada um."""
-    pergunta, ate = "", LETRAS_DE_CADA
+    itens, pergunta, ate = itens[:LIDOS_NA_HORA], "", LETRAS_DE_CADA
     while not pergunta or (len(NA_HORA + PENSA_O_MINIMO + pergunta) > LETRAS_NA_HORA and ate > 60):      # descrições compridas demais perdem o fim, todas igual
-        linhas = [f"{n}. {'Serviço' if i['tipo'] == 'servico' else 'Material'}. {_enxuta(i['descricao'])[:ate]} {{{i['orgaos']}}}" for n, i in enumerate(itens[:LIDOS_NA_HORA], 1)]
+        linhas = [f"{n}. {'Serviço' if i['tipo'] == 'servico' else 'Material'}. {d} {{{i['orgaos']}}}" for n, (i, d) in enumerate(zip(itens, _o_que_muda_antes(itens, ate), strict=True), 1)]
         pergunta, ate = f"Pedido: {_do_pedido(texto)}\n\nFinalistas:\n" + "\n".join(linhas), ate - 10
     # sem cache: a instrução tem menos de 512 pedaços de palavra, o mínimo da API para guardar, e a linha custa o mesmo na primeira vez e na décima
     return {"model": MODELO_NA_HORA, "max_tokens": MAX_TOKENS_NA_HORA, "system": [{"type": "text", "text": NA_HORA + PENSA_O_MINIMO}], "output_config": {"effort": ESFORCOS[0]},

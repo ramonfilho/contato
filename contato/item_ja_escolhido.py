@@ -5,7 +5,7 @@ O que consome: a porta única (contato/respostas_guardadas.py, assunto item_do_p
 Quem usa: o Novo pedido, que já mostra o item guardado na primeira consulta da linha (pedido.encaixar), a escolha ao vivo (contato/escolha_do_item.py), que guarda o que pensou, e o
 programa que pensa antes (scripts/pensa_os_itens.py). Como se prova: tests/test_item_ja_escolhido.py.
 
-Entrada: o texto da linha. Processamento: o_mesmo_texto junta as escritas que dizem a mesma coisa, e a chave é o resumo dele com a instrução, o modelo, o esforço e a regra das três opções. Mudou um deles, a pergunta é
+Entrada: o texto da linha. Processamento: o_mesmo_texto junta as escritas que dizem a mesma coisa, e a chave é o resumo dele com as instruções, os modelos, o esforço e a regra das três opções. Mudou um deles, a pergunta é
 outra. Os finalistas ficam fora da chave, porque a contagem deles muda toda noite. Na tabela, a chave leva também o número da prefeitura no banco (o cadastro não tem o CNPJ dela), e quem o põe é a
 função do banco, pelo cadastro de quem pede: duas prefeituras no mesmo banco nunca dividem a resposta de um texto digitado. Saída: os itens em ordem e os que ficam à vista, se o primeiro ainda está ativo no Catálogo.
 Só se guarda a resposta de quem terminou de pensar: em 27/12/2026 a inteira acertou 47 de 50, e a cortada, 4 de 10. A cortada deixa só o texto, sem CPF, na lista do que falta pensar.
@@ -68,7 +68,8 @@ def o_mesmo_texto(texto: str) -> str:
 
 
 def chave(texto: str) -> str:
-    return chave_da_resposta("item do pedido", escolha_do_item.ESCOLHA, escolha_do_item.MODELO_QUE_ESCOLHE, escolha_do_item.ESFORCOS, contraria_o_pedido.REGRA, o_mesmo_texto(texto))
+    return chave_da_resposta("item do pedido", escolha_do_item.ESCOLHA, escolha_do_item.MODELO_QUE_ESCOLHE, escolha_do_item.ESFORCOS,
+                             escolha_do_item.NA_HORA, escolha_do_item.MODELO_NA_HORA, contraria_o_pedido.REGRA, o_mesmo_texto(texto))
 
 
 def _nome(item: dict[str, Any]) -> str:

@@ -106,6 +106,31 @@ def test_a_descricao_vai_sem_os_rotulos_que_nao_dizem_nada():
     assert escolha._enxuta("BOLSA , APLICAÇÃO: RESGATE , QUANTIDADE BOLSOS: 4 UN, CARACTERÍSTICAS ADICIONAIS: ALÇA ") == "bolsa, uso: resgate, qtd bolsos: 4 un, alça"
 
 
+def _seringas(agulhas, meio="TIPO VEDAÇÃO: ÊMBOLO DE BORRACHA , ADICIONAL: GRADUADA, NUMERADA , "):
+    return [{**ITENS[0], "codigo": n, "descricao": f"SERINGA, MATERIAL: POLIPROPILENO , CAPACIDADE: {ml} ML, TIPO BICO: BICO CENTRAL LUER LOCK OU SLIP , {meio}" + (f"TIPO AGULHA: C/ AGULHA {a} , " if a else "")
+             + "ESTERILIDADE: ESTÉRIL, DESCARTÁVEL , APRESENTAÇÃO: EMBALAGEM INDIVIDUAL"} for n, (ml, a) in enumerate(agulhas, 1)]
+
+
+def _lidas(itens):
+    return [l.partition(". Material. ")[2] for l in escolha.corpo_na_hora("seringa 5 ml com agulha", itens)["messages"][0]["content"].splitlines()[3:]]
+
+
+def test_o_que_muda_entre_os_itens_do_mesmo_nome_chega_ao_modelo_mesmo_com_o_corte():
+    """Em 31/12/2026 dez seringas chegaram com o texto igual, porque o corte vinha antes da agulha."""
+    itens = _seringas([(5, ""), (5, "25 G X 1"), (5, "22 G X 1"), (20, "")] * 5)
+    lidas = _lidas(itens)
+    assert lidas[1].startswith("seringa, tipo agulha: c/ agulha 25 g x 1, material: polipropileno, capacidade: 5 ml") and "agulha 22 g x 1" in lidas[2] and lidas[3].startswith("seringa, capacidade: 20 ml, material")
+    assert lidas[0].startswith("seringa, material: polipropileno, capacidade: 5 ml, tipo bico") and "individual" not in lidas[0]      # o que se perde é o que quase todos dizem
+    assert len(set(lidas[:4])) == 4 and itens == _seringas([(5, ""), (5, "25 G X 1"), (5, "22 G X 1"), (20, "")] * 5)      # o item que vai para a tela continua com a descrição do Catálogo
+
+
+def test_o_texto_que_cabe_inteiro_e_o_nome_de_um_item_so_ficam_na_ordem_do_catalogo():
+    assert _lidas(_seringas([(5, ""), (20, "22 G")], meio="")) == [f"seringa, material: polipropileno, capacidade: {ml} ml, tipo bico: bico central luer lock ou slip, {a}esterilidade: estéril, descartável, "
+                                                                 "apresentação: embalagem individual {0}" for ml, a in ((5, ""), (20, "tipo agulha: c/ agulha 22 g, "))]
+    so_um = {**ITENS[0], "descricao": "MESA, " + ", ".join(f"ROTULO {n}: {'x' * 20}" for n in range(20))}
+    assert _lidas([so_um, *ITENS])[0].startswith("mesa, rotulo 0: xxxxxxxxxxxxxxxxxxxx, rotulo 1:")
+
+
 def test_a_pergunta_leva_as_compras_e_nunca_o_cpf():
     modelo = Modelo()
     escolher(modelo, texto="durex para o servidor 111.444.777" + "-35")

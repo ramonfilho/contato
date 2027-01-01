@@ -20,7 +20,7 @@ from typing import Any
 from contato.compras_por_item import SEM_ACENTO, medidas, palavras
 
 A_VISTA = 3
-REGRA = "três opções sem contradição e de um tipo só, 31/12/2026"      # vai na chave da resposta guardada: mudou a regra, a escolha de antes não serve (contato/item_ja_escolhido.py)
+REGRA = "três opções sem contradição e de um tipo só, com o que muda na frente do texto lido, 31/12/2026"      # vai na chave da resposta guardada: mudou a regra, a escolha de antes não serve (contato/item_ja_escolhido.py)
 _NADA = float("inf")
 OUTRA_MEDIDA = "outra medida"
 
