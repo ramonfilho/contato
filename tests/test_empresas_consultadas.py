@@ -1,15 +1,17 @@
 """As empresas consultadas de cada item (contato/empresas_consultadas.py): quem respondeu, quem não respondeu, o que não se grava, e quem não vê."""
 from __future__ import annotations
 
+import base64
 import datetime as dt
 
 import psycopg
 import pytest
 
-from contato import acesso_do_piloto, db, pesquisa_de_precos
+from contato import acesso_do_piloto, db, pesquisa_de_precos, tabela_dos_precos
 from contato.compras_leitor import hoje_em_brasilia
 from tests import test_compra_em_andamento as caminho
 from tests.test_compra_em_andamento import andar, ate, banco, certo, chamar, piloto, quem  # noqa: F401
+from tests.test_pesquisa_de_precos import abrir, carregar, preco
 
 HOJE = hoje_em_brasilia().isoformat()
 
@@ -118,3 +120,97 @@ def test_a_empresa_com_o_nome_escrito_de_outro_jeito_aparece_como_quem_respondeu
     anota(quem, compra, empresa="Papelaria Silva Souza", dia=HOJE)
     certo("precos.anotar", usuario_id=quem["saude"], processo_id=compra, item_id=o_item(quem, compra)["item_id"], acao="cotou", empresa=escrito, valor="500", dia=HOJE)
     assert [(e["empresa"], e["respondeu_em"]) for e in o_item(quem, compra)["consultadas"]] == [("PAPELARIA SILVA LTDA", HOJE), ("Papelaria Silva Souza", None)]
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Duas empresas de nome parecido (28/12/2026). Com o CNPJ das duas, é ele que diz se são a mesma. Os CNPJs são inventados.
+A, FILIAL_DE_A, B = "11222333000181", "11222333000262", "44555666000181"
+
+
+def respondeu(quem, compra, nome, valor="500", dias=0, **mais):  # noqa: F811
+    item, dia = o_item(quem, compra)["item_id"], hoje_em_brasilia() - dt.timedelta(days=dias)
+    return certo("precos.anotar", usuario_id=quem["saude"], processo_id=compra, item_id=item, acao="cotou", empresa=nome, valor=valor, dia=dia.isoformat(), **mais)
+
+
+def test_duas_empresas_de_cnpj_diferente_com_o_nome_parecido_contam_as_duas(banco, quem):  # noqa: F811
+    carregar(banco, preco(1, 500.0, cnpj=A)._replace(empresa="SILVA ME"), preco(2, 510.0, cnpj=B)._replace(empresa="SILVA LTDA"))
+    compra = abrir(quem)
+    for nome, cnpj in (("SILVA ME", A), ("SILVA LTDA", B)):
+        assert anota(quem, compra, empresa=nome, cnpj=cnpj, dia=HOJE) == {"feito": True}
+    respondeu(quem, compra, "SILVA LTDA", "1000", 2)
+    assert [(e["cnpj"], bool(e["respondeu_em"])) for e in o_item(quem, compra)["consultadas"]] == [(A, False), (B, True)]      # a SILVA ME continua na relação de quem não respondeu
+    respondeu(quem, compra, "SILVA ME", "900", 5)
+    item = o_item(quem, compra)
+    assert item["valem"] == 4 and all(c["usa"] for c in item["cotacoes"]) and float(item["unitario"]) == 705.0 and item["falta"] is None
+    assert {c["cnpj"] for c in item["cotacoes"]} == {A, B}
+    respondeu(quem, compra, "SILVA ME", "800")      # a que respondeu de novo continua contando uma vez, com a mais nova
+    assert sorted(float(c["preco"]) for c in o_item(quem, compra)["cotacoes"] if c["usa"]) == [800.0, 1000.0]
+
+
+def test_a_tabela_do_processo_so_diz_que_ja_vendeu_de_quem_vendeu():
+    item = {"quem_vendeu": [{"empresa": "SILVA ME", "cnpj": A}]}
+    diz = [tabela_dos_precos._escolha(item, {"empresa": nome, "cnpj": cnpj}).startswith("Já vendeu") for nome, cnpj in (("SILVA LTDA", B), ("Silva", None), ("OUTRO NOME", FILIAL_DE_A))]
+    assert diz == [False, True, True]
+
+
+def test_o_cnpj_escrito_na_resposta_separa_as_empresas_e_e_opcional(quem, compra):  # noqa: F811
+    for nome, mais in (("Silva ME", {"cnpj": "11.222.333/0001-81"}), ("Silva Ltda", {"cnpj": B}), ("João da Silva", {}), ("Pedro Souza", {"cnpj": " "})):
+        assert "recusado" not in respondeu(quem, compra, nome, **mais)
+    item = o_item(quem, compra)
+    assert [(c["empresa"], c["cnpj"], c["usa"]) for c in item["cotacoes"]] == [("Silva ME", A, True), ("Silva Ltda", B, True), ("João da Silva", None, True), ("Pedro Souza", None, True)]
+    assert [(e["empresa"], e["cnpj"]) for e in item["consultadas"]] == [("Silva ME", A), ("Silva Ltda", B), ("João da Silva", None), ("Pedro Souza", None)]
+
+
+@pytest.mark.parametrize("cnpj", ["11.222.333/0001-82", "00000000000000", "123", "1122233300018", "12.ABC.345/01DE-36"])
+def test_o_cnpj_que_nao_fecha_volta_como_frase_e_nao_grava(quem, compra, cnpj):  # noqa: F811
+    assert "Confira o CNPJ" in respondeu(quem, compra, "Silva ME", cnpj=cnpj)["recusado"]
+    assert o_item(quem, compra)["cotacoes"] == []
+
+
+def test_o_cnpj_com_letra_fecha_a_conta_dos_dois_ultimos_numeros(quem, compra):  # noqa: F811
+    respondeu(quem, compra, "Silva ME", cnpj="12.abc.345/01de-35")
+    assert o_item(quem, compra)["cotacoes"][0]["cnpj"] == "12ABC34501DE35"
+
+
+def test_a_mesma_resposta_mandada_de_novo_com_o_cnpj_guarda_o_cnpj(quem, compra):  # noqa: F811
+    anexo = {"nome": "proposta.pdf", "base64": base64.b64encode(b"%PDF-1.4 proposta").decode()}
+    for mais in ({}, {}, {"cnpj": A}, {"cnpj": A}):
+        respondeu(quem, compra, "Silva ME", anexo=anexo, **mais)
+    assert [(c["cnpj"], c["usa"]) for c in o_item(quem, compra)["cotacoes"]] == [(None, False), (A, True)]
+
+
+def test_a_resposta_sem_cnpj_escrito_leva_o_da_lista_so_quando_ele_e_um(quem, compra):  # noqa: F811
+    def cnpjs():
+        return [c["cnpj"] for c in o_item(quem, compra)["cotacoes"]]
+    anota(quem, compra, empresa="Casa A", cnpj=A, dia=HOJE)
+    respondeu(quem, compra, "Casa A")
+    assert cnpjs() == [A]
+    anota(quem, compra, acao="desfez", consulta_id=o_item(quem, compra)["consultadas"][0]["id"])       # tirada da lista, o CNPJ sai com ela
+    assert cnpjs() == [None]
+    for cnpj in (A, B):
+        anota(quem, compra, empresa="Casa A", cnpj=cnpj, dia=HOJE)
+    assert cnpjs() == [None]                         # duas com o mesmo nome: ninguém sabe de qual é
+
+
+def test_o_banco_guarda_o_cnpj_da_resposta_e_recusa_o_que_foge_do_formato(quem, compra, banco):  # noqa: F811
+    """Direto na tabela, com o usuário compras_acesso e sem o programa na frente."""
+    item = o_item(quem, compra)["item_id"]
+
+    def grava(cnpj):
+        with acesso_do_piloto.acao_do_usuario(banco, quem["saude"]) as a:
+            assert a.execute("SELECT current_user AS u").fetchone()["u"] == "compras_acesso"
+            a.execute("INSERT INTO acao_na_pesquisa_de_precos (processo_id, item_id, acao, empresa, valor, dia, cnpj, usuario_id, feita_em) VALUES (%s, %s, 'cotou', 'Empresa B', 500, %s, %s, %s, %s)",
+                      (compra, item, HOJE, cnpj, quem["saude"], db.agora_iso()))
+    for errado in ("11.222.333/0001-81", "123", "1122233300018A"):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            grava(errado)
+    grava(A)
+    grava(None)
+    assert [c["cnpj"] for c in o_item(quem, compra)["cotacoes"]] == [A, None]
+
+
+@pytest.mark.parametrize("cnpj", ["11.222.333/0001-82", "00000000000000", "12.ABC.345/01DE-36"])
+def test_o_cnpj_que_nao_fecha_nao_entra_na_lista_das_consultadas(quem, compra, cnpj):  # noqa: F811
+    """A lista conferia só o formato, e um número trocado virava outra empresa na conta. Vale a mesma conferência da resposta."""
+    assert "Confira o CNPJ: os números dele não fecham" in anota(quem, compra, empresa="Silva ME", cnpj=cnpj, dia=HOJE)["recusado"]
+    assert o_item(quem, compra)["consultadas"] == []
