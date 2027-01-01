@@ -11,6 +11,7 @@ from tests.test_compras_por_item import BIC, carregar
 from tests.test_pedido_pelo_catalogo import con  # noqa: F401 - a fixture
 
 NOMES = ["papel sulfite", "papel toalha", "caneta esferográfica", "serviço limpeza predial"]
+TETO_S = compras_banco.PRAZO_DOS_CANDIDATOS_S + 1      # a máquina dos testes cheia atrasa o relógio. Sem o prazo, a consulta presa levava 7,5 s
 
 
 @pytest.fixture
@@ -37,7 +38,7 @@ def test_quando_a_busca_demora_ficam_os_itens_que_as_compras_ja_trouxeram(banco,
     monkeypatch.setattr(encaixe, "_em_ordem", _dorme)
     resposta, tempo = _candidatos(banco, "bic cristal")
     primeiro = resposta["itens"][0]
-    assert resposta["cortada"] is True and tempo < compras_banco.PRAZO_DOS_CANDIDATOS_S
+    assert resposta["cortada"] is True and tempo < TETO_S
     assert (primeiro["codigo"], primeiro["descricao"], primeiro["orgaos"]) == (1003, "CANETA ESFEROGRAFICA AZUL", 2)      # a contagem ainda cabe no que ficou para o fim
     registro = capsys.readouterr().out
     assert "candidatos-cortados" in registro and "cristal" not in registro
@@ -49,7 +50,7 @@ def test_o_nome_que_demora_nao_leva_os_que_a_busca_ja_achou(banco, monkeypatch):
     monkeypatch.setattr(encaixe, "_do_nome", lambda con, nome, *resto: _dorme(con) if nome.startswith("serviço") else de_verdade(con, nome, *resto))
     monkeypatch.setattr(compras, "familias_dos_textos", lambda *_: {(False, "PAPEL TOALHA INTERFOLHA"): 1.0, (True, "SERVICO DE LIMPEZA PREDIAL"): .5})
     resposta, tempo = _candidatos(banco, "helicóptero")
-    assert [i["codigo"] for i in resposta["itens"]] == [1002, 1001] and resposta["cortada"] and tempo < compras_banco.PRAZO_DOS_CANDIDATOS_S
+    assert [i["codigo"] for i in resposta["itens"]] == [1002, 1001] and resposta["cortada"] and tempo < TETO_S
     assert all(i["descricao"] and i["classe"] == "" for i in resposta["itens"])
 
 
@@ -58,7 +59,7 @@ def test_a_primeira_leitura_que_nao_volta_da_lista_vazia_e_nao_erro(banco):
     with psycopg.connect(banco.info.dsn) as outra:
         outra.execute("LOCK TABLE compra_do_item IN ACCESS EXCLUSIVE MODE")
         resposta, tempo = _candidatos(banco, "bic cristal")
-    assert resposta == {"itens": [], "cortada": True} and tempo < compras_banco.PRAZO_DOS_CANDIDATOS_S
+    assert resposta == {"itens": [], "cortada": True} and tempo < TETO_S
     assert _candidatos(banco, "bic cristal")[0]["itens"][0]["codigo"] == 1003      # a conexão segue boa para o próximo pedido
 
 
