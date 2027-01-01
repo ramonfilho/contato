@@ -489,18 +489,21 @@ def test_a_tela_abre_em_ate_3_segundos_completa_sozinha_e_duas_paginas_pagam_uma
         assert time.monotonic() - comeco <= 3.0 and pg.locator("details.item-preco").count() == quantos
     pg = paginas[0]
     linha = pg.locator("details.item-preco summary").nth(4)
-    linha.scroll_into_view_if_needed()
-    pg.wait_for_timeout(300)
-    caixa = linha.bounding_box()
-    ponto = [caixa["x"] + caixa["width"] / 2, caixa["y"] + caixa["height"] / 2]
-    pg.mouse.move(*ponto)
+    for _ in range(10):         # os preços chegam enquanto ela leva o mouse, e a linha pode descer antes de ele parar nela
+        linha.scroll_into_view_if_needed()
+        pg.wait_for_timeout(300)
+        caixa = linha.bounding_box()
+        ponto = [caixa["x"] + caixa["width"] / 2, caixa["y"] + caixa["height"] / 2]
+        pg.mouse.move(*ponto)
+        if pg.evaluate("([x, y]) => !!(document.elementFromPoint(x, y) || document.body).closest('.item-preco')", ponto):
+            break
     pg.evaluate(CADA_QUADRO, ponto)
     for uma in paginas:
         uma.locator("[data-prepara]:not(:has([data-procurando]))").wait_for(timeout=90_000)
         uma.locator(".valor-da-compra", has_text="R$").wait_for()
     pg.wait_for_timeout(300)
     vistos = pg.evaluate("() => vistos")
-    assert len({v[0] for v in vistos}) == 1 and vistos[0][0] and max(v[1] for v in vistos) - min(v[1] for v in vistos) <= 1, {(v[0], round(v[1])) for v in vistos}
+    assert len({v[0] for v in vistos}) == 1 and vistos[0][0] and max(v[1] for v in vistos) - min(v[1] for v in vistos) <= 1, list(dict.fromkeys((v[0], v[1] and round(v[1])) for v in vistos))
     vezes = collections.Counter(dele["perguntas"])
     assert {n for p, n in vezes.items() if "Compras:" in p} == {1} and {n for p, n in vezes.items() if "Compras:" not in p} == {juiz_dos_precos.VOTOS_DO_ITEM}
     assert len({_total_da(uma) for uma in paginas}) == 1 and defeitos == [], "\n".join(defeitos)
@@ -582,12 +585,12 @@ def test_o_provisorio_se_completa_na_pagina_aberta_e_a_pesquisa_nova_mostra_o_qu
     mudou.get_by_text("O preço provisório se completou em").wait_for()
     dela.confere("os preços completos")
     # a pesquisa nova: entra na base uma bola mais cara, e só a pedido o preço muda
-    antes = futsal.locator(".celula").nth(2).inner_text()
+    antes = futsal.locator(".celula").nth(2).inner_text().split("\n")[0]       # sem a nota do preço provisório, que muda quando a pesquisa nova termina
     con = db.conectar("compras", site.url, pasta_migracoes=compras_banco.PASTA)
     carregar(con, preco(9001, 124.0, descricao="BOLA DE FUTSAL OFICIAL"), preco(9002, 124.5, descricao="BOLA DE FUTSAL OFICIAL"))
     con.close()
     pg.reload()
-    assert futsal.locator(".celula").nth(2).inner_text() == antes and pg.locator("[data-procurando]").count() == 0
+    assert futsal.locator(".celula").nth(2).inner_text().split("\n")[0] == antes and pg.locator("[data-procurando]").count() == 0
     pg.get_by_role("button", name="Pesquisar os preços de novo").click()
     pg.get_by_text("A pesquisa nova terminou em").wait_for(timeout=30_000)
     assert f"antes {antes}" in futsal.locator("summary").first.inner_text() and "O valor da compra foi de R$" in pg.locator(".noticia-dos-precos").inner_text()

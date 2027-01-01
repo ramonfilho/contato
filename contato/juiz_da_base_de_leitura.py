@@ -212,8 +212,9 @@ def veredito(resposta: str, candidatas: list[dict[str, Any]]) -> tuple[str, dict
 
 
 def custo_em_dolar(uso: dict[str, Any], modelo: str = MODELO) -> float:
-    """O custo da chamada pelo uso que a Anthropic devolve, com o preço da primeira faixa do modelo (contato/precos_modelo.json)."""
-    faixa = json.loads(PRECOS.read_text(encoding="utf-8"))["modelos"][modelo]["faixas"][0]
+    """O custo da chamada pelo uso que a Anthropic devolve, com o preço da primeira faixa do modelo (contato/precos_modelo.json). O modelo que não está na tabela conta como o de leitura."""
+    modelos = json.loads(PRECOS.read_text(encoding="utf-8"))["modelos"]
+    faixa = (modelos.get(modelo) or modelos[MODELO])["faixas"][0]
     criado = uso.get("cache_creation") or {}
     soma = (uso.get("input_tokens", 0) * faixa["entrada"] + uso.get("cache_read_input_tokens", 0) * faixa["cache_leitura"]
             + criado.get("ephemeral_5m_input_tokens", 0) * faixa["cache_escrita_5m"]
