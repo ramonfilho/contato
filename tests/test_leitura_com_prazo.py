@@ -1,6 +1,7 @@
 """A busca do item no banco lê menos, responde o mesmo e tem prazo (contato/leitura_com_prazo.py, contato/encaixe_no_catalogo.py e contato/compras_por_item.py)."""
 import time
 
+import psycopg
 import pytest
 
 from contato import compras_por_item as compras
@@ -52,10 +53,13 @@ def test_o_nome_que_demora_nao_leva_os_que_a_busca_ja_achou(banco, monkeypatch):
     assert all(i["descricao"] and i["classe"] == "" for i in resposta["itens"])
 
 
-def test_a_primeira_leitura_que_nao_volta_da_lista_vazia_e_nao_erro(banco, monkeypatch):
-    monkeypatch.setattr(compras, "parecidas", _dorme)
-    resposta, tempo = _candidatos(banco, "bic cristal")
+def test_a_primeira_leitura_que_nao_volta_da_lista_vazia_e_nao_erro(banco):
+    """A tabela das compras presa por outra conexão, e não uma função trocada: é o Postgres que cancela a consulta."""
+    with psycopg.connect(banco.info.dsn) as outra:
+        outra.execute("LOCK TABLE compra_do_item IN ACCESS EXCLUSIVE MODE")
+        resposta, tempo = _candidatos(banco, "bic cristal")
     assert resposta == {"itens": [], "cortada": True} and tempo < compras_banco.PRAZO_DOS_CANDIDATOS_S
+    assert _candidatos(banco, "bic cristal")[0]["itens"][0]["codigo"] == 1003      # a conexão segue boa para o próximo pedido
 
 
 def _semear_repetidos(con):  # noqa: F811
@@ -83,7 +87,7 @@ def test_as_buscas_dos_nomes_nao_trazem_descricao_e_ela_e_lida_uma_vez_por_item(
     class Espia:
         def execute(self, sql, parametros=None):
             linhas = banco.execute(sql, parametros).fetchall()
-            lidas.extend((l["tipo"], l["codigo"]) for l in linhas if "descricao" in l.keys() and l["descricao"])
+            lidas.extend((l["tipo"], l["codigo"]) for l in linhas if "descricao" in l.keys() and l["descricao"])      # noqa: SIM118 - a linha do banco anda pelos valores
             return banco.execute(sql, parametros)
     _semear_repetidos(banco)
     itens = encaixe.para_o_modelo(Espia(), "helicóptero", ["papel kraft", "papel crepom", "papel vegetal"])

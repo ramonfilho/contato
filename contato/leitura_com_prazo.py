@@ -7,6 +7,7 @@ Saída: o mesmo que a conexão devolve. `cortou` diz se alguma consulta ficou de
 Quem usa: contato/lambdas/compras_banco.py, na operação pedido.candidatos. Quem pensa os itens antes, no Mac, passa a conexão crua e não tem prazo."""
 from __future__ import annotations
 
+import functools
 import math
 import time
 from collections.abc import Callable
@@ -61,3 +62,13 @@ def se_der(ler: Callable[[], T], senao: T) -> T:
         return ler()
     except TempoAcabou:
         return senao
+
+
+def vazio_sem_tempo(vazio: Callable[[], T]) -> Callable[[Callable[..., T]], Callable[..., T]]:
+    """A função de leitura que devolve vazio() quando o tempo acaba."""
+    def com(ler: Callable[..., T]) -> Callable[..., T]:
+        @functools.wraps(ler)
+        def na_hora(*args: Any, **nomes: Any) -> T:
+            return se_der(lambda: ler(*args, **nomes), vazio())
+        return na_hora
+    return com

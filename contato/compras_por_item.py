@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from contato import db, encaixe_no_catalogo, nomes_das_familias
-from contato.leitura_com_prazo import se_der
+from contato.leitura_com_prazo import se_der, vazio_sem_tempo
 
 Chave = tuple[bool, int]            # (é serviço, código)
 SEM_ACENTO = str.maketrans("áàâãäéèêëíìîïóòôõöúùûüçñ", "aaaaaeeeeiiiiooooouuuucn")
@@ -132,9 +132,12 @@ def ler_o_mes(arquivo: Path, descricoes: Callable[[list[Chave]], dict[Chave, str
             *((*chave, len(orgaos), texto) for (chave, texto), orgaos in escritos.items())]
 
 
+@vazio_sem_tempo(dict)
 def descricoes_do_catalogo(con: db.Conexao, chaves: Iterable[Chave]) -> dict[Chave, str]:
     """A descrição de cada item ativo do Catálogo. O item desativado não vai para a tela, e as compras dele não entram."""
     chaves = list(chaves)
+    if not chaves:
+        return {}
     return {(l["servico"], l["codigo"]): l["descricao"] for l in con.execute(
         "SELECT a.servico, a.codigo, c.descricao FROM unnest(%s::boolean[], %s::int[]) AS p(servico, codigo) JOIN item_ativo_do_catalogo a USING (servico, codigo) "
         "JOIN item_do_catalogo_federal c ON c.codigo = a.codigo AND c.tipo = CASE WHEN a.servico THEN 'servico' ELSE 'material' END",
@@ -228,6 +231,7 @@ def gravar_os_nomes(con: db.Conexao) -> dict[str, int]:
 
 # ---------- a conta ----------
 
+@vazio_sem_tempo(list)
 def parecidas(con: db.Conexao, texto: str) -> list[tuple[Chave, float, str, float, float]]:
     """[(o item, a nota, o texto da compra mais parecida, quanto ela se parece e quanto a descrição do Catálogo se parece, de 0 a 1)], do mais para o menos provável, pelas compras que usaram as palavras do pedido. A palavra rara vale mais."""
     ditas = list(dict.fromkeys(palavras(texto)))
@@ -261,6 +265,7 @@ def parecidas(con: db.Conexao, texto: str) -> list[tuple[Chave, float, str, floa
     return [(chave, nota, exemplo.get(chave, ""), de_perto.get((chave, False), 0.0), de_perto.get((chave, True), 0.0)) for chave, nota in notas.most_common()]
 
 
+@vazio_sem_tempo(dict)
 def quantos_compraram(con: db.Conexao, chaves: Iterable[Chave]) -> dict[Chave, int]:
     """Quantos órgãos compraram cada item, somados mês a mês. O órgão que comprou em dois meses conta duas vezes, e é assim que o item comum fica na frente do raro."""
     return {(l["servico"], l["codigo"]): l["n"] for l in con.execute(
@@ -275,6 +280,7 @@ def _chave(item: dict[str, Any]) -> Chave:
     return item["tipo"] == "servico", item["codigo"]
 
 
+@vazio_sem_tempo(dict)
 def familias_dos_textos(con: db.Conexao, textos: list[str]) -> dict[tuple[bool, str], float]:
     """{a família do Catálogo: de 0 a 1 o quanto um dos nomes do dia a dia dela está num dos textos}. O primeiro texto é o pedido, e os outros são os nomes que o modelo barato disse. O nome inteiro
     no texto vale mais do que um pedaço dele: em "pasta de dente infantil", "pasta de dente" está inteiro e "dente de resina" está pela metade."""
@@ -304,19 +310,19 @@ def pelos_nomes(con: db.Conexao, nomes: list[str]) -> dict[Chave, tuple[float, i
 
 def candidatos(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> list[dict[str, Any]]:
     """Os itens que podem servir, cada um com as contas que a nota soma ("contas")."""
-    achados = se_der(lambda: parecidas(con, texto)[:100], [])
+    achados = parecidas(con, texto)[:100]
     maior = achados[0][1] if achados else 1.0
-    descricoes = se_der(lambda: descricoes_do_catalogo(con, [a[0] for a in achados]), {})
+    descricoes = descricoes_do_catalogo(con, [a[0] for a in achados])
     achados = [a for a in achados if a[0] in descricoes]
     familias: Counter = Counter()
     for chave, nota, *_ in achados:
         familias[_nome(chave[0], descricoes[chave])] += nota / maior
-    ditas = se_der(lambda: familias_dos_textos(con, [texto, *(nomes or [])]), {})
+    ditas = familias_dos_textos(con, [texto, *(nomes or [])])
     primeiras = [_nome(*f) for f, _ in sorted(ditas.items(), key=lambda x: -x[1])[:FAMILIAS_DITAS]]
     do_catalogo = encaixe_no_catalogo.para_o_modelo(con, texto, [f[:80] for f in dict.fromkeys([*primeiras, *(f for f, _ in familias.most_common(7))])])
-    dos_nomes = se_der(lambda: pelos_nomes(con, nomes or []), {})
+    dos_nomes = pelos_nomes(con, nomes or [])
     faltam = [chave for chave in dos_nomes if chave not in descricoes]
-    descricoes |= se_der(lambda: descricoes_do_catalogo(con, faltam), {}) if faltam else {}
+    descricoes |= descricoes_do_catalogo(con, faltam)
     dos_nomes = {chave: x for chave, x in dos_nomes.items() if chave in descricoes}
     pede_servico = sum(n.lower().startswith("serviço") for n in nomes) / len(nomes) if nomes else 0.5
     lidos = {_chave(i): i for i in do_catalogo}
@@ -326,7 +332,7 @@ def candidatos(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> l
     nas_compras = {chave: (nota / maior, n, *resto) for n, (chave, nota, *resto) in enumerate(achados)}
     no_catalogo = {_chave(i): n for n, i in enumerate(do_catalogo)}
     entram = list(dict.fromkeys([*[a[0] for a in achados[:60]], *list(no_catalogo)[:60], *dos_nomes]))
-    compraram = se_der(lambda: quantos_compraram(con, entram), {})
+    compraram = quantos_compraram(con, entram)
     classes = {_chave(dict(l)): l["classe"] for l in se_der(lambda: con.execute(
         "SELECT tipo, codigo, coalesce(classe_nome, '') AS classe FROM item_do_catalogo_federal WHERE codigo = ANY(%s)", ([c for s, c in entram if (s, c) not in lidos],)).fetchall(), [])}
     do_pedido, numeros = set(palavras(texto)), medidas(texto)
