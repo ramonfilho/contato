@@ -31,7 +31,7 @@ _UNIDADES = {forma: (familia, vezes) for familia, formas in {
                     "pol": 25.4, "polegada": 25.4, "polegadas": 25.4, '"': 25.4, "”": 25.4, "''": 25.4},
     "volume": {"ml": 1, "l": 1000, "lt": 1000, "lts": 1000, "litro": 1000, "litros": 1000}, "massa": {"mcg": .001, "mg": 1, "g": 1000, "gr": 1000, "kg": 1e6, "quilo": 1e6, "quilos": 1e6, "toneladas": 1e9},
     "voltagem": {"v": 1, "volt": 1, "volts": 1}, "potencia": {"w": 1, "watt": 1, "watts": 1, "kw": 1000}, "kva": {"kva": 1}, "cv": {"cv": 1, "hp": 1}, "btu": {"btu": 1, "btus": 1}, "psi": {"psi": 1},
-    "por cento": {"%": 1}, "area": {"m2": 1, "m²": 1}}.items() for forma, vezes in formas.items()}
+    "por cento": {"%": 1, "per": 1, "por cento": 1}, "area": {"m2": 1, "m²": 1}}.items() for forma, vezes in formas.items()}
 _NUMERO = r"(?<!\d)(?<!\d[.,])\d{1,9}(?:[.,]\d{1,6}){0,3}(?:/\d{1,4})?"
 _UMA = "|".join(sorted(map(re.escape, _UNIDADES), key=len, reverse=True))
 _MEDIDA = re.compile(rf"({_NUMERO})\s*({_UMA})(?![a-z0-9])(\s*/\s*[a-z]+\d?)?")
@@ -80,6 +80,7 @@ _POR_EXTENSO = {p: str(n) for n, p in enumerate(("dois", "tres", "quatro", "cinc
 _PEQUENO = re.compile(r"\b(?:nasal|oftalmic[oa]|colirio|otologic[oa]|gotas)\b")      # ninguém compra colírio de meio litro
 _VOLUME_DE_FRASCO_GRANDE = 200
 _COM_OU_SEM = re.compile(r"\b(com|sem|nao|isent[oa] de|livre de) ([a-z]{3,})")
+_TANTO_FAZ = re.compile(r"\b(?:com|sem) ?(?:e ?/ ?ou|ou|e|/) ?(?:com|sem) ")      # "com ou sem cremalheira" serve dos dois jeitos
 _CODIGO = re.compile(r"(?<![a-z0-9])([a-z]{1,3})-?(\d{1,4})(?![a-z0-9])")
 _NAO_E_CODIGO = frozenset(["n", "no", "x", "de", "da", "do", "com", "por", "ate", "c", "min", "max", "nr", "nbr", "art", "un", *(u for u in _UNIDADES if u.isalpha())])
 _ROTULO_E_NUMERO = re.compile(r"\b(aro|calibre|octanagem|iad)\b[^\d,]{0,12}(\d+(?:[.,]\d+)?)")
@@ -95,6 +96,7 @@ _COMECO = re.compile(r"^(?:(?:eu )?(?:preciso|precisamos|quero|queremos|necessit
 def _simples(texto: str) -> str:
     dito = f" {' '.join(texto.lower().translate(SEM_ACENTO).split())} "
     dito = re.sub(r"\bc/ ?", "com ", re.sub(r"\bs/ ?", "sem ", dito))
+    dito = _TANTO_FAZ.sub("", dito)
     dito = re.sub(r"\b(" + "|".join(_POR_EXTENSO) + r")\b(?= [a-z])", lambda m: _POR_EXTENSO[m[1]], dito)
     return re.sub(r"(\d) \([a-z ]+\)", r"\1", dito)      # 8 (oito) cadeiras
 
@@ -323,6 +325,12 @@ def _diz_a_medida(texto: str, item: dict[str, Any]) -> bool:
     return not ditas.isdisjoint(dele)
 
 
+def _medidas_certas(texto: str, item: dict[str, Any]) -> set[tuple[str, float, float, str]]:
+    """As medidas do pedido que o item diz iguais."""
+    dele = _medidas(_sem_volts(_simples(item["descricao"])))
+    return {p for p in _medidas(_sem_volts(_simples(texto))) if any(i[0] == p[0] and _cabe(p, i) for i in dele)}
+
+
 def _mostra(texto: str, item: dict[str, Any]) -> set[str]:
     """As palavras do pedido que o item mostra, sem os números. Polido mostra o branco do arroz."""
     pedido, do_item, dele = _simples(texto), _simples(item["descricao"]), set(palavras(item["descricao"]))
@@ -337,11 +345,11 @@ def _sem_genero(palavra: str) -> str:
 def _diz_do_pedido(texto: str, item: dict[str, Any]) -> set[tuple[str, Any]]:
     """O que o item diz do que a pessoa escreveu: as palavras, o com e o sem, as quantidades, as medidas e a voltagem. Interfolhado e interfolhada são a mesma palavra."""
     pedido, do_item = _simples(texto), _simples(item["descricao"])
-    dele, partes, medidas_dele = set(map(_sem_genero, palavras(item["descricao"]))), _partes(do_item), _medidas(_sem_volts(do_item))
+    dele, partes = set(map(_sem_genero, palavras(item["descricao"]))), _partes(do_item)
     ditos: set[tuple[str, Any]] = {("palavra", _sem_genero(p)) for p in [*_mostra(texto, item), *(p for p in palavras(texto) if p[0].isalpha() and _sem_genero(p) in dele)]}
     ditos |= {(como, p) for como, palavra in set(_COM_OU_SEM.findall(pedido)).intersection(_COM_OU_SEM.findall(do_item)) for p in palavras(palavra)}
     ditos |= {("quantidade", nome) for nome, numeros in _partes(pedido).items() if not numeros.isdisjoint(partes.get(nome, ()))}
-    ditos |= {("medida", p) for p in _medidas(_sem_volts(pedido)) if any(i[0] == p[0] and _cabe(p, i) for i in medidas_dele)}
+    ditos |= {("medida", p) for p in _medidas_certas(texto, item)}
     volts = _ligadas_em(pedido)
     return ditos | ({("voltagem", "")} if volts and volts <= _ligadas_em(do_item) else set())
 
@@ -357,8 +365,8 @@ def as_tres(texto: str, itens: list[dict[str, Any]], tipo_pedido: str = "", do_m
     """Os itens na ordem em que a linha os mostra. Os três primeiros são as opções à vista, e do_modelo diz quantos do começo da lista o modelo escolheu (zero é a conta do banco, e valem os três do começo).
     - O item que contraria o pedido perde a frente para outro das opções que não contraria nada. O primeiro da lista nunca sai das três.
     - De fora das opções só entra item com o mesmo nome de Catálogo de um que contraria. Com a escolha do modelo, só quando as três contrariam, e só se ele mostra tudo o que a outra mostra do pedido.
-    - Quem só erra na medida só perde o lugar para um do mesmo nome que diz a medida pedida e mostra o mesmo do pedido. O lençol de 100 cm serve à maca de 90 quando não há o de 90, e o copo de vidro de
-      170 ml não toma o lugar do infantil de 200 ml.
+    - Quem só erra na medida só perde o lugar para um do mesmo nome que diz a medida pedida, as outras medidas que ele acerta e o mesmo do pedido. O lençol de 100 cm serve à maca de 90 quando não há o
+      de 90, o copo de vidro de 170 ml não toma o lugar do infantil de 200 ml, e a solda de prata de 45% não sai para outra que acerta o diâmetro e cala os 45%.
     - O mesmo produto com outro código dá a vez. Nenhum item some da lista.
     tipo_pedido vem de quem já sabe se é serviço ou material. Sem ele, pede responde pelo texto."""
     tipo_pedido = tipo_pedido or pede(texto, itens)
@@ -370,7 +378,7 @@ def as_tres(texto: str, itens: list[dict[str, Any]], tipo_pedido: str = "", do_m
         if motivos[y] or _nome(itens[y]) != _nome(itens[x]):
             return False
         so_a_medida = motivos[x] == OUTRA_MEDIDA
-        if so_a_medida and not _diz_a_medida(texto, itens[y]):
+        if so_a_medida and not (_diz_a_medida(texto, itens[y]) and _medidas_certas(texto, itens[x]) <= _medidas_certas(texto, itens[y])):
             return False
         return not (so_a_medida or (do_modelo and y >= n)) or _mostra(texto, itens[x]) <= _mostra(texto, itens[y])
 

@@ -25,7 +25,8 @@ def item(descricao, codigo=1, tipo="material"):
     ("mesa com oito cadeiras", "MESA, CARACTERÍSTICAS ADICIONAIS: 6 CADEIRAS", "MESA, CARACTERÍSTICAS ADICIONAIS: 8 (oito) cadeiras"), ("papel higiênico folha dupla", "PAPEL HIGIÊNICO, QUANTIDADE FOLHAS: SIMPLES", "PAPEL HIGIÊNICO, QUANTIDADE FOLHAS: DUPLA"),
     ("caixa d'água de polietileno 20.000 litros", "CAIXA D'ÁGUA, MATERIAL: FIBRA VIDRO E RESINA , CAPACIDADE: 20.000 L", "CAIXA D'ÁGUA, MATERIAL: PLÁSTICO , CAPACIDADE: 20.000 L"),
     ("seringa 200ml até 300 PSI", "SERINGA, APLICAÇÃO: ATÉ 1200 PSI , CAPACIDADE: CERCA 200 ML", "SERINGA, APLICAÇÃO: ATÉ 300 PSI , CAPACIDADE: CERCA 200 ML"),
-    ("camisa azul de algodão", "CAMISA, MATERIAL: ALGODÃO , COR: BRANCA", "CAMISA, MATERIAL: ALGODÃO , COR: BRANCA/AZUL")])
+    ("camisa azul de algodão", "CAMISA, MATERIAL: ALGODÃO , COR: BRANCA", "CAMISA, MATERIAL: ALGODÃO , COR: BRANCA/AZUL"),
+    ("solda prata 45%", "SOLDA PRATA, PERCENTAGEM PRATA: 25 PER", "SOLDA PRATA, PERCENTAGEM PRATA: 45 PER"), ("álcool 70 por cento", "ÁLCOOL ETÍLICO, CONCENTRAÇÃO: 46 %", "ÁLCOOL ETÍLICO, CONCENTRAÇÃO: 70 PER")])
 def test_o_que_contraria_o_pedido_tem_motivo_e_o_que_serve_nao_tem(texto, contraria, serve):
     assert regra.motivo(texto, item(contraria)) and not regra.motivo(texto, item(serve))
 
@@ -35,7 +36,9 @@ def test_o_que_contraria_o_pedido_tem_motivo_e_o_que_serve_nao_tem(texto, contra
     ("placa em pvc 200x200mm", "PLACA IDENTIFICAÇÃO, ESPESSURA: 2 MM"), ("alça de ferro pra carregar galão de plástico", "ALÇA, MATERIAL: AÇO GALVANIZADO"),
     ("repelente concentração até 25%", "REPELENTE, CONCENTRAÇÃO: ATÉ 25%"), ("gasolina octanagem mínima 87", "GASOLINA, ÍNDICE DE OCTANAGEM: IAD 87 MIN"),
     ("caixa d'água altura máxima 2,85 m", "CAIXA D'ÁGUA, DIÂMETRO: 3 M"), ("ar condicionado 18000 btus", "APARELHO AR CONDICIONADO, CAPACIDADE: 18.000 BTU/H, TENSÃO: 220 V"),
-    ("gerador mínimo 180 kVA", "GERADOR, POTÊNCIA: 200 KVA"), ("café gourmet pacote de 500g", "CAFÉ, TIPO: GOURMET , EMPACOTAMENTO: VÁCUO"), ("", "CANETA")])
+    ("gerador mínimo 180 kVA", "GERADOR, POTÊNCIA: 200 KVA"), ("café gourmet pacote de 500g", "CAFÉ, TIPO: GOURMET , EMPACOTAMENTO: VÁCUO"), ("", "CANETA"),
+    *((f"empunhadura {dos_dois} cremalheira", f"EMPUNHADURA, ADICIONAL: {lado} CREMALHEIRA") for dos_dois in ("com ou sem", "sem ou com", "c/ ou s/", "com e sem", "com/sem", "com e/ou sem") for lado in ("COM", "SEM")),
+    ("empunhadura com cremalheira", "EMPUNHADURA, ADICIONAL: C/ OU S/ CREMALHEIRA"), ("empunhadura sem cremalheira", "EMPUNHADURA, ADICIONAL: COM OU SEM CREMALHEIRA")])
 def test_o_item_que_so_cala_ou_diz_a_mesma_coisa_de_outro_jeito_nao_contraria(texto, descricao):
     assert regra.motivo(texto, item(descricao)) == ""
 
@@ -83,6 +86,15 @@ def test_a_medida_so_tira_a_frente_quando_um_do_mesmo_nome_diz_a_pedida():
     assert ordem("copo de 200 ml", copos, 3) == [2, 0, 1]      # o que não diz medida nenhuma não passa na frente do de 300
     assert ordem("copo de 200 ml", copos[:2], 2) == [0, 1] and ordem("copo de 200 ml", [INFANTIL.replace("200", "300"), DE_VIDRO.replace("170", "200")]) == [1, 0]
     assert ordem("copo infantil de 200 ml", [INFANTIL.replace("200", "300"), DE_VIDRO.replace("170", "200")]) == [0, 1]
+
+
+def test_quem_acerta_uma_medida_nao_sai_para_quem_a_cala_e_acerta_so_a_outra():
+    """A solda de 45% que a pessoa comprou saía quando o modelo não respondia, e nenhuma das três dizia 45%."""
+    pedido = 'solda prata 45%, 1/8", vareta com 46cm'
+    de_45, calada = "SOLDA PRATA, FORMATO: VARETA , PERCENTAGEM PRATA: 45 PER, DIÂMETRO VARETA: 1/16 POL", "SOLDA PRATA, FORMATO: VARETA , CARACTERÍSTICAS ADICIONAIS: DIMENSÕES 3MM X 450CM"
+    lista = ["VARETA SOLDA, COMPRIMENTO: 46 CM", de_45, "ELETRODO SOLDA, DIÂMETRO: 1/8 POL", calada]
+    assert ordem(pedido, lista)[:3] == [0, 1, 2]
+    assert ordem(pedido, [*lista, "SOLDA PRATA, FORMATO: VARETA , PERCENTAGEM PRATA: 45 PER, DIÂMETRO VARETA: 1/8 POL"])[:3] == [0, 4, 2]      # a que acerta as duas toma o lugar
 
 
 def test_o_que_contraria_continua_na_lista():
