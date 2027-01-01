@@ -86,7 +86,7 @@ _ALINEA = re.compile(r"\s*[a-z]{1,2}\)\s")
 _LINHA_DE_TRACO = re.compile(r"[\s|:-]+")
 # [ABERTO 3: x] e [ABERTO: x] são da versão com IA. [PREENCHER, pergunta 3: x], [ESCOLHER, pergunta 3: x] e [R$ 1,00 ou R$ 2,00] são da versão sem IA
 _LUGAR = re.compile(r"\[(?:(?:ABERTO|PREENCHER|ESCOLHER)(?:,?\s*(?:pergunta\s+)?(\d{1,2}))?\s*(?::\s*([^\]\n]+))?|(R\$ [^\]\n]+ ou R\$ [^\]\n]+))\]")
-_SUGESTAO = re.compile(r"\s*\(sugest[ãa]o\b[:,]?\s*(?:tirada\s+d[aeo]s?\s+)?((?:[^()]|\([^()]*\))+)\)", re.IGNORECASE)
+SUGESTAO = re.compile(r"\s*\(sugest[ãa]o\b[:,]?\s*(?:tirada\s+d[aeo]s?\s+)?((?:[^()]|\([^()]*\))+)\)", re.IGNORECASE)
 # a frase que manda conferir na lista: no sistema a lista tem outro lugar, e o número dela não diz nada no documento
 _REFERENCIA = re.compile(r"\s*\(pergunta (\d{1,2})\)|\s*\b(?:Conferir na|O certo sai da) pergunta (\d{1,2})\.|,? na pergunta (\d{1,2})\b", re.IGNORECASE)
 _SOBROU = re.compile(r"\[(?:ABERTO|PREENCHER|ESCOLHER)\b|\(sugest[ãa]o\b", re.IGNORECASE)
@@ -164,15 +164,21 @@ def _em_maiusculas(titulo: str) -> bool:
     return bool(letras) and sum(c.isupper() for c in letras) > 0.7 * len(letras)
 
 
+def em_pedacos(texto: str) -> tuple[str, list[str]]:
+    """(o que vem antes da primeira parte, o texto de cada parte com o título dela), letra por letra."""
+    pedacos = [""]
+    for linha in re.findall(r"[^\n]*\n|[^\n]+\Z", texto.replace("\r", "")):
+        m = _PARTE.match(linha.rstrip("\n"))
+        if m and int(m[1]) == len(pedacos) and _em_maiusculas(m[2]):          # a lista numerada no meio do texto não abre parte
+            pedacos.append("")
+        pedacos[-1] += linha
+    return pedacos[0], pedacos[1:]
+
+
 def _partes(texto: str, tipo: str) -> list[dict[str, Any]]:
-    abertura: list[str] = []
-    achadas: list[tuple[str, list[str]]] = []
-    for linha in texto.replace("\r", "").split("\n"):
-        m = _PARTE.match(linha)
-        if m and int(m[1]) == len(achadas) + 1 and _em_maiusculas(m[2]):          # a lista numerada no meio do texto não abre parte
-            achadas.append((m[2], []))
-        else:
-            (achadas[-1][1] if achadas else abertura).append(linha)
+    alto, pedacos = em_pedacos(texto)
+    abertura = alto.split("\n")
+    achadas = [(_PARTE.match(titulo)[2], linhas) for titulo, *linhas in (p.split("\n") for p in pedacos)]          # type: ignore[index]
     if not achadas:
         raise EscritaInvalida("o documento nao tem nenhuma parte numerada")
     # o nome do documento e o da prefeitura já saem no cabeçalho do papel. O resto da abertura fica no alto da primeira parte
@@ -244,7 +250,7 @@ class _Leitor:
             return ""
         lido = _REFERENCIA.sub(referencia, _LUGAR.sub(lugar, bruto))
         limpo, onde, marcas = "", 0, []
-        for m in _SUGESTAO.finditer(lido):
+        for m in SUGESTAO.finditer(lido):
             limpo += lido[onde:m.start()]
             onde = m.end()
             marcas.append((len(limpo), " ".join(m[1].split())))
@@ -423,11 +429,37 @@ def conferir(escrita: Escrita) -> None:
         raise EscritaInvalida("; ".join(erros[:5]))
 
 
+def e_do_gestor(nome: str) -> bool:
+    """O lugar do gestor do contrato. Ele é campo fixo da tela, e não conta como pergunta nem como dado que falta (decisão do Ramon, 31/12/2026)."""
+    return re.search(r"\bgestora?\b", simples(nome)) is not None and re.search(r"\b(?:nome|cargo|matricula|quem)\b|^(?:o )?gestora?(?: do contrato)?$", simples(nome)) is not None and "fiscal" not in simples(nome)
+
+
+def e_do_fabricante(nome: str) -> bool:
+    """O motivo de escolher o fabricante. Sem ele escrito, o documento não é enviado (decisão do Ramon, 31/12/2026)."""
+    return re.search(r"\bmotivo\b.*\b(?:fabricante|marca|modelo)\b", simples(nome)) is not None
+
+
+def sem_o_motivo_do_fabricante(partes: Sequence[Mapping[str, Any]]) -> list[int]:
+    """As partes em que o motivo do fabricante ainda está aberto. Cada item tem o lugar dele, e um só aberto já conta."""
+    return sorted({n for nome, ordens in lugares(partes).items() if e_do_fabricante(nome) for n in ordens})
+
+
+def falta_o_motivo(partes: Sequence[int]) -> str:
+    onde = f"na parte {partes[0]}" if len(partes) == 1 else "nas partes " + ", ".join(map(str, partes[:-1])) + f" e {partes[-1]}"
+    return f"falta escrever {onde} o motivo de escolher o fabricante. Ele vale para cada item que indica um, e o documento segue quando estiver escrito"
+
+
+def _sem_o_gestor(p: Mapping[str, Any]) -> dict[str, Any]:
+    fica = [l for l in p["lugares"] if not e_do_gestor(l)]
+    return {**p, "lugares": fica, "opcoes": [{**o, "entra": {k: v for k, v in o["entra"].items() if k in fica}, "pede": [l for l in o["pede"] if l in fica]} for o in p["opcoes"]]}
+
+
 def no_limite(escrita: Escrita, *, ja_na_compra: int = 0, teto: tuple[int, int] | None = None) -> Escrita:
-    """Só as primeiras perguntas, até o limite do documento e o da compra. `ja_na_compra` é quantas os outros documentos dela fizeram. A que sai deixa o lugar aberto, sem pergunta."""
+    """Só as primeiras perguntas, até o limite do documento e o da compra. `ja_na_compra` é quantas os outros documentos dela fizeram. A que sai deixa o lugar aberto, sem pergunta.
+    O gestor não é pergunta: o lugar dele sai das que o pedem, e a que só pedia ele não fica."""
     por_documento, por_compra = teto or limites()
     cabem, ficam = max(0, min(por_documento, por_compra - ja_na_compra)), []
-    for p in escrita["perguntas"]:
+    for p in [s for p in escrita["perguntas"] if (s := _sem_o_gestor(p))["lugares"] or not p["lugares"]]:
         if not p["ja_feita"]:
             cabem -= 1
         if p["ja_feita"] or cabem >= 0:
@@ -672,6 +704,11 @@ def da_ficha(ficha: Mapping[str, Any] | None, tipo: str) -> dict[str, Any]:
     """{perguntas, sugestoes} do documento. Vazias no documento que a escrita nova não escreveu."""
     dele = ((ficha or {}).get("escrita") or {}).get(tipo) or {}
     return {"perguntas": dele.get("perguntas") or [], "sugestoes": dele.get("sugestoes") or []}
+
+
+def por_extenso(parte: Mapping[str, Any]) -> str:
+    """O texto da parte, sem o título, com cada tabela no lugar dela."""
+    return "\n\n".join(x if isinstance(x, str) else "\n".join(" | ".join(map(str, l)) for l in (x["cabeca"], *x["linhas"])) for x in em_ordem(parte.get("texto") or "", parte.get("quadros") or []))
 
 
 def em_ordem(texto: str, quadros: Sequence[Mapping[str, Any]]) -> list[str | Mapping[str, Any]]:

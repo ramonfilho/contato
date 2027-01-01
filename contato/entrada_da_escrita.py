@@ -290,12 +290,7 @@ def montar(compra: Mapping[str, Any], *, tipo: str, dia: date, pesquisa: Mapping
 
 def _por_extenso(partes: Sequence[Mapping[str, Any]]) -> str:
     """O documento escrito, em texto corrido, com cada tabela no lugar dela."""
-    saem = []
-    for p in partes:
-        saem.append(f"{p['ordem']}. {p['titulo']}")
-        for x in escrita_da_compra.em_ordem(p["texto"] or "", p["quadros"] or []):
-            saem.append(x if isinstance(x, str) else "\n".join(" | ".join(map(str, l)) for l in (x["cabeca"], *x["linhas"])))
-    return "\n\n".join(saem)
+    return "\n\n".join(x for p in partes for x in (f"{p['ordem']}. {p['titulo']}", escrita_da_compra.por_extenso(p)) if x)
 
 
 def _a_parecida(con: db.Conexao, usuario_id: int, processo_id: int) -> tuple[dict[str, Any] | None, str, str | None]:

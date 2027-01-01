@@ -254,6 +254,33 @@ def por_as_que_esperam(a: db.Conexao, usuario_id: int, processo_id: int, documen
     _gravar(a, usuario_id, processo_id, documento_id, tipo, ficha, sem_elas, partes, escrita, novas)
 
 
+ULTIMAS_COMPRAS = 30          # até onde se procura o gestor da secretaria
+
+
+def por_o_gestor(a: db.Conexao, usuario_id: int, processo_id: int, documento_id: int, tipo: str) -> None:
+    """O gestor do contrato é campo fixo da página. No fim da escrita o sistema o preenche com o último que a secretaria usou noutra compra, e a pessoa muda se quiser. Sem compra anterior, o
+    campo fica vazio, e isso não é pergunta nem dado que falta."""
+    ficha, _ = troca_do_dado.ler_ficha(a, processo_id)
+    partes, eram = troca_do_dado.partes_de_agora(a, documento_id), ficha.get("respostas") or {}
+    escrita = _escrita(ficha, tipo, partes)
+    abertos = [n for n in escrita_da_compra.lugares(escrita["partes"]) if escrita_da_compra.e_do_gestor(n) and id_do_lugar(n) not in eram]
+    if not abertos or not (ultimo := _ultimo_gestor(a, processo_id, eram)):
+        return
+    _gravar(a, usuario_id, processo_id, documento_id, tipo, ficha, ficha, partes, escrita, {**eram, **{id_do_lugar(n): {"opcao": None, "valores": {n: ultimo}} for n in abertos}})
+
+
+def _ultimo_gestor(a: db.Conexao, processo_id: int, desta: Mapping[str, Any]) -> str:
+    """O nome que está nesta compra ou, sem ele, o da última compra da mesma secretaria."""
+    dela = a.execute("SELECT ficha -> 'respostas' AS r FROM (SELECT DISTINCT ON (f.processo_id) f.id, f.ficha FROM ficha_da_compra f JOIN processo p ON p.id = f.processo_id WHERE p.id <> %s "
+                     "AND p.secretaria_id = (SELECT secretaria_id FROM processo WHERE id = %s) ORDER BY f.processo_id DESC, f.id DESC LIMIT %s) f ORDER BY f.id DESC", (processo_id, processo_id, ULTIMAS_COMPRAS)).fetchall()
+    for respostas in (desta, *(l["r"] or {} for l in dela)):
+        for r in respostas.values():
+            for nome, dito in (r.get("valores") or {}).items():
+                if dito and escrita_da_compra.e_do_gestor(nome):
+                    return dito
+    return ""
+
+
 def das_que_esperam(ficha: Mapping[str, Any], tipo: str, documento_id: int, pronto: bool) -> dict[str, list[dict[str, Any]]]:
     """O que a página diz das respostas dadas durante a escrita: {"esperam": [{nome, dito, usuario_id}]} enquanto ela roda, e {"ficaram_fora": [{nome, dito, houve, usuario_id}]} depois."""
     if not escrita_da_compra.versao():
@@ -297,6 +324,8 @@ def para_a_pagina(tipo: str, ficha: Mapping[str, Any], partes: Sequence[Mapping[
       sugestoes  [{id, ordem, trecho, valor, origem, era, visto}]    `era` é o que o sistema tinha sugerido, quando a pessoa mudou
       lugares    {nome: {id, ordem, valor, visto}}    os lugares sem pergunta, que a pessoa preenche no próprio texto. `ordem` é a primeira parte em que ele está
       partes     {ordem: {texto, quadros}}    as partes com o lugar que a pessoa preencheu ainda marcado, para a tela mostrar o campo com o que ela escreveu
+      gestor     {nome do lugar: o campo fixo do gestor do contrato, como os de `lugares`}    ele não conta em `faltam`
+      trava      as partes em que o motivo do fabricante ainda não está escrito. Com uma, o documento não é enviado
       faltam     quantos dados ainda estão abertos, contando as tabelas"""
     if not escrita_da_compra.versao() or not (ficha.get("escrita") or {}).get(tipo):
         return None
@@ -320,6 +349,7 @@ def para_a_pagina(tipo: str, ficha: Mapping[str, Any], partes: Sequence[Mapping[
         r = respostas.get(id_do_lugar(nome))
         if nome not in de_pergunta and (r or (nome in abertos and nome not in da_conta)):
             livres[nome] = {"id": id_do_lugar(nome), "ordem": onde[nome][0], "valor": r["valores"][nome] if r else "", "visto": marca(r)}
+    gestor = {nome: livres.pop(nome) for nome in list(livres) if escrita_da_compra.e_do_gestor(nome)}          # ele tem lugar fixo no alto, e no texto só se lê
     escritos = {nome for nome, x in livres.items() if x["valor"]}
     na_tela, _ = escrita_da_compra.montar(escrita, respostas, {k: x for k, x in valores.items() if k not in escritos})
     com_campo = {n for nome in escritos for n in onde[nome]}
@@ -328,4 +358,5 @@ def para_a_pagina(tipo: str, ficha: Mapping[str, Any], partes: Sequence[Mapping[
         r = respostas.get(id_da_sugestao(s))
         sugestoes.append({"id": id_da_sugestao(s), **{k: agora[k] for k in ("ordem", "trecho", "valor", "origem")}, "era": r["sugestao"]["valor"] if r else "", "visto": marca(r)})
     return {"perguntas": perguntas, "avisos": [p["texto"] for p in escrita["perguntas"] if not p["lugares"] and not p["ja_feita"] and p["id"] not in respostas], "sugestoes": sugestoes, "lugares": livres,
-            "partes": {str(p["ordem"]): {"texto": p["texto"], "quadros": p["quadros"]} for p in na_tela if p["ordem"] in com_campo}, "faltam": len(abertos)}
+            "gestor": gestor, "trava": escrita_da_compra.sem_o_motivo_do_fabricante(pronta["partes"]),
+            "partes": {str(p["ordem"]): {"texto": p["texto"], "quadros": p["quadros"]} for p in na_tela if p["ordem"] in com_campo}, "faltam": sum(not escrita_da_compra.e_do_gestor(n) for n in abertos)}

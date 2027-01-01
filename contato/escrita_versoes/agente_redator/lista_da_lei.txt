@@ -1,0 +1,499 @@
+LISTA DO QUE A LEI EXIGE NO TERMO DE REFERÊNCIA E NO ESTUDO TÉCNICO, NUMA COMPRA DE CONTAGEM
+Para quem julga ter ao lado. Fechada em 31/12/2026, às 10:27.
+
+Termo de referência (termo, TR): o documento que diz o que comprar e como.
+Estudo técnico preliminar (estudo, ETP): o documento que diz por que comprar e qual solução escolher.
+Compra direta: dispensa e inexigibilidade. Licitação: pregão e concorrência. Credenciamento: chamada aberta em que todos os que cumprem as regras podem ser contratados.
+Obra fica de fora. As 240 compras do teste são de 2025 e 2026, e todas seguem a Lei 14.133.
+
+COMO USAR, EM CINCO PASSOS
+1. Veja na entrada a data, o tipo e a forma da compra.
+2. Abra a parte 1 e olhe só as linhas que valem para essa compra.
+3. Ache cada parte pelo conteúdo, e não pelo título. A secretaria pode usar outro nome e outra ordem.
+4. SIM na última coluna: se a parte falta, o documento reprova na hora (decisão 366).
+   DÚVIDA na última coluna: não reprove por isso ainda. A pergunta está na parte 8.
+5. Lugar aberto com a pergunta na lista do que conferir não é parte que falta (decisão 364).
+Esta lista não mede qualidade. Parte que existe mas está curta ou mal escrita não reprova na hora (pergunta 1 da parte 8).
+
+O QUE REPROVA NA HORA, PELAS DECISÕES DO RAMON
+a) Número errado. b) Lei errada. c) Informação inventada. d) Falta de uma parte que a lei exige naquela compra e naquela data. e) Estudo e termo da mesma compra que se contradizem.
+
+============================================================
+1. A TABELA RÁPIDA
+============================================================
+Tipos: M material, C serviço contínuo, U serviço de uma vez só, L locação, S saúde. "Todos" são os cinco.
+Saúde não tem parte própria nas normas lidas. Se a compra de saúde é de produto, siga M. Se é de serviço, siga C ou U.
+Formas: D compra direta, Lic licitação, Cr credenciamento.
+Quando exige: SEMPRE, SE FOR O CASO (só em certa situação) ou JUSTIFICA (pode faltar com justificativa escrita).
+
+TERMO DE REFERÊNCIA (vale sempre que o termo existe)
+nº  | parte                                     | quando exige   | tipos        | formas      | faltou, reprova?
+T1  | objeto e natureza                         | SEMPRE         | todos        | D, Lic, Cr  | SIM
+T2  | quantidades                               | SEMPRE         | todos        | D, Lic, Cr  | SIM, com uma exceção no registro de preços
+T3  | prazo do contrato                         | SEMPRE         | todos        | D, Lic, Cr  | SIM (entrega única: DÚVIDA, pergunta 9)
+T4  | possibilidade de prorrogar                | SE FOR O CASO  | mais C e L   | D, Lic, Cr  | SIM, só se o contrato vai poder ser prorrogado
+T5  | fundamentação, com referência ao estudo   | SEMPRE         | todos        | D, Lic, Cr  | SIM com estudo. DÚVIDA sem estudo (pergunta 5)
+T6  | descrição da solução como um todo         | SEMPRE         | todos        | D, Lic, Cr  | SIM
+T7  | requisitos da contratação                 | SEMPRE         | todos        | D, Lic, Cr  | SIM
+T8  | modelo de execução                        | SEMPRE         | todos        | D, Lic, Cr  | SIM
+T9  | modelo de gestão (quem fiscaliza e como)  | SEMPRE         | todos        | D, Lic, Cr  | SIM
+T10 | medição e pagamento                       | SEMPRE         | todos        | D, Lic, Cr  | SIM
+T11 | forma e critérios de escolha da empresa   | SEMPRE         | todos        | D, Lic, Cr  | SIM
+T12 | estimativa do valor                       | SEMPRE         | todos        | D, Lic, Cr  | SIM se nada fala do valor. DÚVIDA se só aponta para outro papel (pergunta 6)
+T13 | adequação orçamentária                    | SEMPRE         | todos        | D, Lic, Cr  | SIM. DÚVIDA no registro de preços (pergunta 7)
+T14 | especificação do produto                  | SEMPRE         | M, S produto | D, Lic, Cr  | SIM. L: DÚVIDA (pergunta 10)
+T15 | locais de entrega                         | ver a ficha    | M, S produto | D, Lic, Cr  | SIM quando há entrega. L: DÚVIDA (pergunta 10)
+T16 | regras de recebimento                     | SE FOR O CASO  | M, S produto | D, Lic, Cr  | SIM, só quando couber. L: DÚVIDA (pergunta 10)
+T17 | garantia, manutenção e assistência        | SE FOR O CASO  | M, S produto | D, Lic, Cr  | SIM, só se a compra exige garantia ou assistência. L: DÚVIDA
+T18 | campos do formulário municipal            | ver a ficha    | todos        | D, Lic, Cr  | DÚVIDA (pergunta 4)
+
+ESTUDO TÉCNICO (vale quando a compra precisa dele, ou quando ele foi feito mesmo sem precisar)
+nº  | parte                                     | quando exige   | faltou, reprova?
+E1  | necessidade                               | SEMPRE         | SIM
+E2  | previsão no plano anual                   | JUSTIFICA      | SIM, se falta a parte e falta a justificativa
+E3  | requisitos                                | JUSTIFICA      | SIM, se faltam as duas
+E4  | quantidades, com a conta                  | SEMPRE         | SIM
+E5  | levantamento de mercado e escolha         | DÚVIDA         | DÚVIDA (pergunta 2). Sem a parte e sem justificativa, SIM
+E6  | estimativa do valor                       | SEMPRE         | SIM
+E7  | descrição da solução como um todo         | DÚVIDA         | DÚVIDA (pergunta 2). Sem a parte e sem justificativa, SIM
+E8  | dividir ou não a compra                   | SEMPRE         | SIM
+E9  | resultados pretendidos                    | JUSTIFICA      | SIM, se faltam as duas
+E10 | providências antes do contrato            | JUSTIFICA      | SIM, se faltam as duas
+E11 | contratações ligadas a esta               | JUSTIFICA      | SIM, se faltam as duas
+E12 | impactos ambientais                       | JUSTIFICA      | SIM, se faltam as duas
+E13 | conclusão                                 | SEMPRE         | SIM
+E14 | comparar comprar com alugar               | SE FOR O CASO  | SIM, só quando dá para comprar ou alugar o bem
+As partes E1 a E13 valem para os cinco tipos. E14 vale para bem que se compra ou se aluga (M, L e S produto).
+
+============================================================
+2. QUANDO A COMPRA PRECISA DE CADA DOCUMENTO
+============================================================
+2.1 TERMO NA LICITAÇÃO: obrigatório. Desde 01/04/2021 na lei e desde 06/09/2023 no decreto.
+    Lei 14.133, art. 18, II: "a definição do objeto para o atendimento da necessidade, por meio de termo de referência, anteprojeto, projeto básico ou projeto executivo, conforme o caso"
+    Decreto 973/2023, art. 11, II, põe o termo no mínimo do processo. O art. 12, II, manda seguir os elementos do art. 6º, XXIII, da lei.
+
+2.2 TERMO NA COMPRA DIRETA: EM DÚVIDA (pergunta 3). As normas dizem coisas diferentes.
+    Lei 14.133, art. 72, I: "documento de formalização de demanda e, se for o caso, estudo técnico preliminar, análise de riscos, termo de referência, projeto básico ou projeto executivo"
+    Decreto 875/2023, art. 4º, I, repete o "se for o caso" na dispensa por valor.
+    Decreto 361/2021, art. 1º, III, pede em todo processo: "Termo de Referência/Projeto Básico Simplificado - Anexo I, ou Termo de Referência/Projeto Básico Completo - Anexo II"
+    No teste o agente sempre escreve o termo (decisões 359 e 361). Então a dúvida não muda o julgamento: se há termo, ele precisa das partes T1 a T17 que valem para a compra.
+
+2.3 O FORMULÁRIO SIMPLIFICADO DA PREFEITURA NÃO CORTA PARTE DA LEI (leitura minha).
+    O Anexo I do Decreto 361 não tem campo de preço, de verba nem de escolha da empresa. Mas o art. 3º diz que os documentos "deverão ser preenchidos conforme a legislação aplicável".
+
+2.4 ESTUDO NA LICITAÇÃO: obrigatório, salvo exceção.
+    Decreto 832/2023, art. 4º: "As licitações e procedimentos auxiliares para aquisições de bens e contratação de prestação de serviços, e no que couber, para contratação de obras, deverão ser precedidos de estudo técnico preliminar."
+    Pode não fazer, com justificativa aprovada (art. 4º, § 1º, II a IV): licitante remanescente, estudo anterior que atende por inteiro, solução padronizada.
+    É dispensável (art. 4º, § 2º): estudo já feito pela unidade central de compras, serviço comum de engenharia sem prejuízo demonstrado, guerra ou grave perturbação, emergência ou calamidade.
+    A exceção da unidade central está EM DÚVIDA no ESTUDO.txt, linha 06.
+
+2.5 ESTUDO NA COMPRA DIRETA: pode faltar, com justificativa.
+    Decreto 832/2023, art. 4º, § 1º: "É facultada a elaboração do ETP, mediante justificativa aprovada pela autoridade competente"
+    O que julgar: há estudo, ou há justificativa aprovada. Se a entrada não diz, a pergunta vai para a lista do que conferir. Na emergência nem a justificativa do § 1º é pedida.
+
+2.6 ESTUDO NO CREDENCIAMENTO: EM DÚVIDA (pergunta 8).
+    A favor de exigir: o Decreto 832, art. 2º, XI, põe o credenciamento entre os "procedimentos auxiliares", e o art. 4º pede estudo antes deles.
+    A favor de facultar: a Lei 14.133, art. 74, IV, trata como inexigível a licitação de "objetos que devam ou possam ser contratados por meio de credenciamento", e na inexigibilidade o estudo é facultativo.
+
+============================================================
+3. AS PARTES DO TERMO, UMA A UMA
+============================================================
+A lista de T1 a T13 vem da Lei 14.133, art. 6º, XXIII, em vigor desde 01/04/2021: "documento necessário para a contratação de bens e serviços, que deve conter os seguintes parâmetros e elementos descritivos"
+Os exemplos são inventados para ilustrar o texto da norma. Nenhum vem de compra real, e nenhum serve de régua de qualidade.
+"Programa" é o que um programa confere sozinho. "Leitura" é o que precisa de uma pessoa.
+
+T1 A T4. OBJETO, QUANTIDADES, PRAZO E PRORROGAÇÃO
+Norma: Lei 14.133, art. 6º, XXIII, a: "definição do objeto, incluídos sua natureza, os quantitativos, o prazo do contrato e, se for o caso, a possibilidade de sua prorrogação"
+
+T1. Objeto e natureza
+O que é: o que se compra, e se é bem ou serviço, comum ou não, contínuo ou de uma vez só.
+Como descobrir que falta: depois de ler, você não sabe dizer o que será comprado, ou se é bem ou serviço.
+Presente: "Compra de cadeiras de escritório, bem comum." Ausente: "Atendimento das necessidades da secretaria."
+Programa: confere se o objeto do termo é o mesmo do pedido, palavra por palavra. Leitura: confere se a natureza está certa.
+
+T2. Quantidades
+O que é: quanto se compra de cada item, com a unidade.
+Como descobrir que falta ou está errada: há item sem número ou sem unidade, ou o número não bate com o pedido.
+Presente: "Item 1, cadeira giratória, 200 unidades." Ausente: "Cadeiras em quantidade suficiente."
+Exceção: no registro de preços o total pode faltar em três casos, e então o valor máximo é obrigatório.
+Norma da exceção: Lei 14.133, art. 82, § 3º: "É permitido registro de preços com indicação limitada a unidades de contratação, sem indicação do total a ser adquirido, apenas nas seguintes situações". São a primeira licitação do objeto sem registro de demanda anterior, o alimento perecível e o serviço integrado ao fornecimento. O Decreto 846/2023, art. 9º, repete.
+Programa: confere número e unidade em cada item, contra o pedido e o estudo. Leitura: confere se cabe a exceção.
+
+T3. Prazo do contrato
+O que é: por quanto tempo o contrato vale.
+Como descobrir que falta ou está errado: não há duração em lugar nenhum, há dois prazos diferentes, ou o prazo passa do limite da parte 6.
+Presente: "O contrato vale por 12 meses, contados da assinatura." Ausente: o termo só fala do prazo de pagamento.
+Programa: acha os prazos, compara entre si e com o limite da lei. Leitura: separa prazo do contrato, de entrega e de pagamento.
+
+T4. Possibilidade de prorrogar
+O que é: se o contrato pode ser renovado no fim.
+Quando exige: só quando se quer poder prorrogar.
+Norma: a mesma alínea a, "se for o caso", e a Lei 14.133, art. 107: "Os contratos de serviços e fornecimentos contínuos poderão ser prorrogados sucessivamente, respeitada a vigência máxima decenal, desde que haja previsão em edital"
+Como descobrir que falta: a entrada diz que o contrato vai poder ser renovado, e o termo se cala.
+Presente: "Pode ser prorrogado até o limite de 10 anos, se o preço continuar vantajoso." Ausente: serviço contínuo, com renovação prevista no pedido, e nenhuma palavra no termo.
+Programa: acha a palavra e o limite. Leitura: confere se a compra é contínua.
+
+T5. Fundamentação
+O que é: o motivo da compra, apoiado no estudo técnico.
+Norma: Lei 14.133, art. 6º, XXIII, b: "fundamentação da contratação, que consiste na referência aos estudos técnicos preliminares correspondentes ou, quando não for possível divulgar esses estudos, no extrato das partes que não contiverem informações sigilosas"
+Quando exige: SEMPRE. Sem estudo, a lei não diz o que pôr no lugar, e por isso a falta está EM DÚVIDA (pergunta 5).
+Como descobrir que falta: há estudo na compra e o termo não o cita.
+Presente: "A necessidade está demonstrada no estudo técnico desta compra, parte 2." Ausente: o termo passa do objeto direto para a especificação, sem citar o estudo.
+Programa: acha a citação do estudo e confere o número dele. Leitura: confere se o motivo é o mesmo.
+
+T6. Descrição da solução como um todo
+O que é: o conjunto do que será entregue, do começo ao descarte, e não só a lista de itens.
+Norma: Lei 14.133, art. 6º, XXIII, c: "descrição da solução como um todo, considerado todo o ciclo de vida do objeto"
+Como descobrir que falta: só há a tabela de itens, sem texto que diga como eles atendem a necessidade.
+Presente: "A solução é a compra das cadeiras montadas, com troca de peças na garantia e recolhimento das antigas." Ausente: só a tabela.
+Se a solução está descrita e nada fala do ciclo de vida, a parte existe e está incompleta. Vale a pergunta 1.
+Programa: acha a parte. Leitura: o resto.
+
+T7. Requisitos da contratação
+O que é: o que a empresa e o produto ou serviço precisam cumprir.
+Norma: Lei 14.133, art. 6º, XXIII, d: "requisitos da contratação"
+Como descobrir que falta: não há nenhuma exigência escrita.
+Presente: "O produto deve ter registro no órgão de saúde." Ausente: o termo só repete o objeto.
+Programa: acha a parte e confere as normas citadas. Leitura: confere se a exigência saiu da entrada, e não foi inventada.
+
+T8. Modelo de execução
+O que é: como o contrato anda do início ao fim.
+Norma: Lei 14.133, art. 6º, XXIII, e: "modelo de execução do objeto, que consiste na definição de como o contrato deverá produzir os resultados pretendidos desde o seu início até o seu encerramento"
+Como descobrir que falta: você não sabe como nem quando a entrega ou o serviço acontece.
+Presente: "A entrega é única, em até 15 dias depois da ordem de fornecimento." Ausente: "A empresa cumprirá o contrato."
+No serviço contínuo, procure a rotina. No serviço de uma vez só, a etapa final. Na locação, a entrega e a devolução do bem. Esta divisão é leitura minha.
+Programa: acha prazo de início e de entrega e compara com o pedido. Leitura: o resto.
+
+T9. Modelo de gestão do contrato
+O que é: como a prefeitura acompanha e fiscaliza.
+Norma: Lei 14.133, art. 6º, XXIII, f: "modelo de gestão do contrato, que descreve como a execução do objeto será acompanhada e fiscalizada pelo órgão ou entidade"
+Como descobrir que falta: não há nada sobre gestor, fiscal ou acompanhamento.
+Presente: "O fiscal técnico confere cada entrega, e o gestor dá o recebimento definitivo." Ausente: nenhuma menção a fiscal.
+A lei pede o modelo. O nome do gestor é do formulário municipal (T18). Quem dá cada recebimento está no Decreto 847/2023, art. 24.
+Programa: acha gestor e fiscal. Leitura: confere se os papéis não estão trocados.
+
+T10. Medição e pagamento
+O que é: como se mede o que foi entregue e como se paga.
+Norma: Lei 14.133, art. 6º, XXIII, g: "critérios de medição e de pagamento"
+Como descobrir que falta: falta a base da medida ou a regra do pagamento. São duas coisas.
+Presente: "Paga-se por unidade entregue e aceita, em até 30 dias da nota fiscal." Ausente: "O pagamento seguirá a lei."
+Programa: acha o prazo e vê se ele se repete igual. Leitura: confere se a medida combina com o objeto.
+
+T11. Forma e critérios de escolha da empresa
+O que é: por qual caminho a empresa é escolhida, e por qual critério.
+Norma: Lei 14.133, art. 6º, XXIII, h: "forma e critérios de seleção do fornecedor"
+Como descobrir que falta ou está errada: não diz a forma nem o critério, ou cita o artigo de outra forma de compra.
+Presente na licitação: "Pregão eletrônico, menor preço por item." Presente na direta: "Dispensa por valor, art. 75, II, menor preço." Presente no credenciamento: "Credenciamento, todos os habilitados, demanda por rodízio." Ausente: nenhuma palavra sobre a escolha.
+Programa: confere se o artigo combina com a forma e se o valor cabe no limite do ano (parte 6). Leitura: confere se a hipótese da compra direta é a certa.
+
+T12. Estimativa do valor
+O que é: quanto a compra deve custar, com preço por unidade, conta e fonte.
+Norma: Lei 14.133, art. 6º, XXIII, i: "estimativas do valor da contratação, acompanhadas dos preços unitários referenciais, das memórias de cálculo e dos documentos que lhe dão suporte, com os parâmetros utilizados para a obtenção dos preços e para os respectivos cálculos, que devem constar de documento separado e classificado"
+Como descobrir que falta ou está errada: não há valor nem indicação de onde ele está, a conta não fecha, ou o valor é outro no estudo ou na pesquisa.
+Presente: "200 unidades a R$ 350,00, total de R$ 70.000,00, conforme o mapa de preços." Ausente: nada sobre valor. Errado: os mesmos números com total de R$ 75.000,00.
+Orçamento em sigilo: é permitido, "Desde que justificado" (Lei 14.133, art. 24, e Decreto 973/2023, art. 13). As quantidades continuam abertas.
+Programa: refaz cada conta e compara com o mapa de preços. Leitura: confere a justificativa do sigilo.
+
+T13. Adequação orçamentária
+O que é: de qual verba sai o dinheiro.
+Norma: Lei 14.133, art. 6º, XXIII, j: "adequação orçamentária"
+Como descobrir que falta ou está errada: não há parte sobre a verba, ou a dotação é outra na entrada.
+Presente: "A despesa corre pela dotação informada no pedido", com o número. Ausente: nenhuma menção à verba.
+Registro de preços: Decreto 846/2023, art. 18: "A indicação da disponibilidade de créditos orçamentários somente será exigida para a formalização do contrato ou outro instrumento hábil." O termo que diz isso não erra por não trazer o número. Se ele se cala, é a pergunta 7.
+Programa: compara o número com a entrada. Leitura: confere se é registro de preços.
+
+T14 A T17. O QUE SE SOMA NA COMPRA DE PRODUTO
+Norma: Lei 14.133, art. 40, § 1º: "O termo de referência deverá conter os elementos previstos no inciso XXIII do caput do art. 6º desta Lei, além das seguintes informações"
+O artigo fica na parte da lei chamada "Das Compras". Serviço não entra. Na locação a norma não diz (pergunta 10).
+
+T14. Especificação do produto
+O que é: as características do produto.
+Norma: Lei 14.133, art. 40, § 1º, I: "especificação do produto, preferencialmente conforme catálogo eletrônico de padronização, observados os requisitos de qualidade, rendimento, compatibilidade, durabilidade e segurança"
+Como descobrir que falta: o item tem só o nome.
+Presente: "Cadeira giratória, com braço, altura regulável, até 120 kg." Ausente: "Cadeira."
+O catálogo é preferência, e não obrigação. Não usar o catálogo não é falta.
+Se o item indica um fabricante, a lei pede justificativa. Veja a pergunta 11.
+Programa: compara a especificação com o pedido e acha nome de fabricante. Leitura: confere se nada foi inventado.
+
+T15 e T16. Locais de entrega e regras de recebimento
+O que é: onde entregar, e como a prefeitura recebe primeiro (provisório) e aceita depois (definitivo).
+Norma: Lei 14.133, art. 40, § 1º, II: "indicação dos locais de entrega dos produtos e das regras para recebimentos provisório e definitivo, quando for o caso"
+Quando exige: o "quando for o caso" cobre com certeza as regras de recebimento. Não está claro se cobre também o local. Se há produto a entregar, o caso existe, e o local precisa aparecer (leitura minha).
+Como descobrir que falta: não há endereço nem lugar definido. Ou há entrega e nada diz como ela é aceita.
+Presente: "Entrega no almoxarifado da secretaria. Recebimento provisório na entrega e definitivo em até 10 dias." Ausente: "Entrega em local a definir", sem pergunta na lista do que conferir.
+Programa: acha o endereço, compara com o pedido e acha os dois recebimentos. Leitura: o resto.
+
+T17. Garantia, manutenção e assistência técnica
+O que é: por quanto tempo o produto é garantido, e quem conserta.
+Quando exige: só quando a compra exige garantia ou assistência.
+Norma: Lei 14.133, art. 40, § 1º, III: "especificação da garantia exigida e das condições de manutenção e assistência técnica, quando for o caso"
+Como descobrir que falta: o pedido ou o estudo exige garantia, e o termo não diz o prazo ou as condições.
+Presente: "Garantia de 12 meses, com conserto no local." Ausente: o estudo pede garantia de 12 meses, e o termo não fala dela.
+Se o termo exige que a assistência fique perto, isso precisa estar fundamentado no estudo (art. 40, § 4º).
+Programa: compara o prazo entre estudo e termo. Leitura: confere se a garantia cabe.
+
+T18. CAMPOS DO FORMULÁRIO MUNICIPAL (EM DÚVIDA, pergunta 4)
+O Decreto 361/2021, art. 1º, III, manda usar o Anexo I (simplificado) ou o Anexo II (completo). Os dois estão em vigor desde 26/10/2021. O anexo foi baixado hoje do portal e está nesta pasta, em decreto_361_2021_anexos.pdf.
+Campos que a lei federal não pede com esse nome:
+  a) Justificativa: "A justificativa é obrigatória."
+  b) Local, com endereço e horário: "Especificar o(s) local(is) e as condições de entrega ou execução do objeto."
+  c) Cronograma: "Informar se a entrega será integral, parcelada, fracionada, etc., quantidade específica ou conforme necessidade."
+  d) Garantia: "Especificar o(s) prazo(s) e condições (se houver) de garantia do objeto"
+  e) Gestor: "Informar nome, cargo e matrícula do responsável pela administração e acompanhamento da execução do contrato."
+  f) Qualificação técnica, só no Anexo II: "Informar se há necessidade de apresentação documento demonstrativo de capacidade técnica"
+  g) Se for o caso: registro de preços, consórcio, pequena empresa e reajuste, cada um com o que o formulário pede.
+  h) Nome, matrícula e assinatura de quem fez, e o de acordo do ordenador de despesa. O agente não assina. Ele deixa o lugar aberto.
+Presente em c: "Entrega em quatro parcelas, uma por trimestre." Ausente: nada diz se a entrega é única ou parcelada.
+Programa: acha cada campo. Leitura: confere se o conteúdo saiu da entrada.
+
+============================================================
+4. AS PARTES DO ESTUDO, UMA A UMA
+============================================================
+Normas: Lei 14.133, art. 18, § 1º, I a XIII, desde 01/04/2021. Decreto 832/2023, art. 6º, I a XIII, desde 28/02/2023. Os números dos incisos são os mesmos nas duas.
+O mínimo da lei, art. 18, § 2º: "deverá conter ao menos os elementos previstos nos incisos I, IV, VI, VIII e XIII do § 1º deste artigo e, quando não contemplar os demais elementos previstos no referido parágrafo, apresentar as devidas justificativas"
+O mínimo do município, art. 6º, § 1º: "O ETP deverá conter ao menos os elementos previstos nos incisos I, IV, V, VI, VII, VIII e XIII do caput deste artigo e, quando não contemplar os demais elementos, apresentar as devidas justificativas."
+A diferença: o município põe V e VII no mínimo, e a lei deixa faltar com justificativa. É a pergunta 2.
+Os trechos abaixo são da Lei 14.133, art. 18, § 1º. Valem para os cinco tipos e para D, Lic e Cr, quando há estudo.
+
+E1. Necessidade (SEMPRE)
+O que é: o problema que a compra resolve, do ponto de vista de quem é atendido.
+Norma, I: "descrição da necessidade da contratação, considerado o problema a ser resolvido sob a perspectiva do interesse público"
+Falta quando: o texto diz o que comprar e não diz qual é o problema.
+Presente: "As cadeiras atuais quebraram, e 200 postos de atendimento estão sem assento." Ausente: "É necessário comprar 200 cadeiras."
+Programa: acha a parte. Leitura: confere se o problema veio da entrada.
+
+E2. Previsão no plano anual (JUSTIFICA)
+O que é: a linha do plano de compras do ano em que esta compra aparece.
+Norma, II: "demonstração da previsão da contratação no plano de contratações anual, sempre que elaborado, de modo a indicar o seu alinhamento com o planejamento da Administração"
+Falta quando: não cita o plano e não explica por quê.
+Presente: "Está no plano de 2026, linha 45." Também presente: "Não está no plano, porque a demanda surgiu depois", com o motivo. Ausente: silêncio.
+Programa: confere a linha contra o plano. Leitura: confere o motivo. A compra fora do plano pede a aprovação do Secretário de Planejamento (Decreto 1.316/2024, art. 14, parágrafo único), e isso vira aviso na lista do que conferir.
+
+E3. Requisitos (JUSTIFICA)
+O que é: o que a solução precisa ter para servir.
+Norma, III: "requisitos da contratação"
+Falta quando: não há exigência nenhuma nem justificativa.
+Presente: "A cadeira precisa ter altura regulável." Ausente: a parte não existe.
+Programa: acha a parte. Leitura: confere se bate com o termo.
+
+E4. Quantidades, com a conta (SEMPRE)
+O que é: quanto se precisa e como se chegou ao número.
+Norma, IV: "estimativas das quantidades para a contratação, acompanhadas das memórias de cálculo e dos documentos que lhes dão suporte, que considerem interdependências com outras contratações, de modo a possibilitar economia de escala"
+Falta quando: há número sem a conta, ou a conta não dá o número.
+Presente: "40 salas com 5 postos cada, total de 200." Ausente: "Estimam-se 200 unidades." Errado: "40 salas com 5 postos, total de 220."
+Programa: refaz a conta e compara com o pedido e o termo. Leitura: confere de onde saiu a base.
+
+E5. Levantamento de mercado e escolha (DÚVIDA, pergunta 2)
+O que é: as saídas possíveis e o motivo de escolher uma.
+Norma, V: "levantamento de mercado, que consiste na análise das alternativas possíveis, e justificativa técnica e econômica da escolha do tipo de solução a contratar"
+Falta quando: só aparece a solução escolhida, sem alternativa e sem motivo. São duas coisas: a análise e a justificativa.
+Presente: "Foram vistas a compra, o aluguel e o conserto. A compra custa menos em cinco anos." Ausente: "A solução é comprar."
+O Decreto 832/2023, art. 6º, § 2º, manda comparar as soluções, e deixa livre o critério.
+Programa: acha a parte. Leitura: confere se alternativa e preço não foram inventados.
+
+E6. Estimativa do valor (SEMPRE)
+O que é: quanto deve custar, com preço por unidade, conta e fonte.
+Norma, VI: "estimativa do valor da contratação, acompanhada dos preços unitários referenciais, das memórias de cálculo e dos documentos que lhe dão suporte, que poderão constar de anexo classificado, se a Administração optar por preservar o seu sigilo até a conclusão da licitação"
+Falta quando: não há valor nem anexo citado, ou há total sem preço por unidade.
+Presente: "R$ 350,00 por unidade, total de R$ 70.000,00, conforme o mapa." Ausente: "O valor será apurado depois."
+Programa: refaz a conta e compara com o mapa e o termo. Leitura: confere as fontes.
+
+E7. Descrição da solução como um todo (DÚVIDA, pergunta 2)
+O que é: a solução escolhida, por inteiro.
+Norma, VII: "descrição da solução como um todo, inclusive das exigências relacionadas à manutenção e à assistência técnica, quando for o caso"
+Falta quando: a solução só aparece pelo nome. Manutenção e assistência só são cobradas quando cabem.
+Presente: "Cadeiras montadas no local, com garantia e troca de peças." Ausente: a parte não existe.
+Programa: acha a parte. Leitura: o resto.
+
+E8. Dividir ou não a compra (SEMPRE)
+O que é: por que a compra foi, ou não foi, dividida em itens ou lotes.
+Norma, VIII: "justificativas para o parcelamento ou não da contratação"
+Falta quando: não diz se divide, ou diz sem dar o motivo.
+Presente: "A compra é dividida por item, porque cada um é vendido por empresas diferentes." Ausente: "Não haverá parcelamento."
+Atenção: parcelamento aqui é dividir o objeto. Não é pagar nem entregar em parcelas.
+Programa: compara com o critério do termo (item, lote ou global). Leitura: confere o motivo.
+
+E9. Resultados pretendidos (JUSTIFICA)
+O que é: o que melhora com a compra.
+Norma, IX: "demonstrativo dos resultados pretendidos em termos de economicidade e de melhor aproveitamento dos recursos humanos, materiais e financeiros disponíveis"
+Falta quando: não há resultado nenhum nem justificativa.
+Presente: "Os 200 postos voltam a atender, e acaba o gasto com conserto." Ausente: a parte não existe.
+Programa: acha a parte e os números. Leitura: confere se o ganho não foi inventado.
+
+E10. Providências antes do contrato (JUSTIFICA)
+O que é: o que a prefeitura precisa fazer antes de assinar.
+Norma, X: "providências a serem adotadas pela Administração previamente à celebração do contrato, inclusive quanto à capacitação de servidores ou de empregados para fiscalização e gestão contratual"
+Falta quando: não há providência, nem a frase que diz por que nenhuma é precisa.
+Presente: "Nenhuma, porque a sala já está pronta e o fiscal já fiscaliza contrato igual." Ausente: silêncio.
+Programa: acha a parte. Leitura: o resto.
+
+E11. Contratações ligadas a esta (JUSTIFICA)
+O que é: outras compras parecidas, ou de que esta depende.
+Norma, XI: "contratações correlatas e/ou interdependentes"
+Falta quando: não cita nenhuma e não diz que não há.
+Presente: "Depende do contrato de reforma da sala, em andamento." Ausente: silêncio.
+Programa: confere o contrato citado na base. Leitura: confere a ligação.
+
+E12. Impactos ambientais (JUSTIFICA)
+O que é: o dano possível ao ambiente e o que se faz para diminuir.
+Norma, XII: "descrição de possíveis impactos ambientais e respectivas medidas mitigadoras, incluídos requisitos de baixo consumo de energia e de outros recursos, bem como logística reversa para desfazimento e reciclagem de bens e refugos, quando aplicável"
+Falta quando: não há impacto com medida, nem justificativa.
+Presente: "As cadeiras antigas vão para reciclagem." Ausente: silêncio.
+O "quando aplicável" cobre com certeza a logística reversa (devolver e reciclar). Não está claro se cobre o resto.
+Programa: acha a parte. Leitura: o resto.
+
+E13. Conclusão (SEMPRE)
+O que é: dizer se a compra é adequada ou não.
+Norma, XIII: "posicionamento conclusivo sobre a adequação da contratação para o atendimento da necessidade a que se destina"
+Falta quando: o estudo acaba sem dizer sim ou não.
+Presente: "A compra é adequada e atende a necessidade da parte 1." Ausente: o estudo termina nos impactos ambientais.
+Programa: acha a parte. Leitura: confere se combina com o resto.
+
+E14. Comparar comprar com alugar (SE FOR O CASO)
+O que é: o custo e o ganho de cada opção.
+Quando exige: só quando o bem pode ser comprado ou alugado.
+Norma: Lei 14.133, art. 44: "Quando houver a possibilidade de compra ou de locação de bens, o estudo técnico preliminar deverá considerar os custos e os benefícios de cada opção, com indicação da alternativa mais vantajosa." O Decreto 832/2023, art. 6º, § 3º, repete.
+Falta quando: as duas opções existem, e o estudo não compara ou não diz qual é melhor.
+Presente: "Alugar custa R$ 10,00 por mês e comprar se paga em 35 meses. Comprar é melhor." Ausente: estudo de locação de veículos que não fala em comprar.
+Programa: refaz a conta. Leitura: confere se as duas opções existem de verdade.
+
+JUSTIFICATIVA QUE NÃO VALE
+Decreto 832/2023, art. 10, parágrafo único: não é fundamentada a justificativa que "limitar-se à indicação, à reprodução ou à paráfrase de ato normativo, sem explicar sua relação com o caso concreto", nem a que "invocar motivos que se prestariam a justificar qualquer outra decisão".
+Se a parte traz só "não se aplica", sem motivo, é a pergunta 2, letra b.
+
+============================================================
+5. ESTUDO E TERMO TÊM DE DIZER A MESMA COISA
+============================================================
+Contradição entre os dois reprova na hora (decisão 366). A lei dá a ordem: o estudo "dá base ao anteprojeto, ao termo de referência ou ao projeto básico" (Lei 14.133, art. 6º, XX).
+Ponto                              | estudo   | termo         | quem confere
+objeto                             | E1, E7   | T1, T6        | programa e leitura
+quantidade de cada item            | E4       | T2            | programa
+preço por unidade e total          | E6       | T12           | programa
+prazo do contrato e prorrogação    | E7       | T3, T4        | programa
+item, lote ou global               | E8       | T11           | programa e leitura
+requisitos e especificação         | E3       | T7, T14       | leitura
+garantia e assistência técnica     | E7       | T17           | programa e leitura
+comprar ou alugar                  | E5, E14  | T1            | leitura
+registro de preços ou compra única | E4, E7   | T2, T11, T13  | programa e leitura
+Não é contradição: o termo trazer mais detalhe que o estudo, ou um deles se calar sobre um ponto que a lei não pede ali.
+Preço que mudou: o estudo tem estimativa inicial. Se o termo traz valor novo e explica a troca, não vejo contradição (leitura minha). Se não explica, é contradição.
+
+============================================================
+6. NÚMEROS E LEIS QUE VALEM EM CADA DATA
+============================================================
+Use a data da compra escrita na entrada. O programa confere esta parte inteira.
+
+6.1 Valores por ano
+                                              | 2025           | 2026           | desde 01/01/2027
+dispensa: engenharia e conserto de veículo    | R$ 125.451,15  | R$ 130.984,20  | R$ 137.634,36
+dispensa: outros serviços e compras           | R$ 62.725,59   | R$ 65.492,11   | R$ 68.817,19
+item só para micro e pequena empresa, até     | R$ 80.000,00   | R$ 80.000,00   | R$ 137.634,36
+Na dispensa o valor tem de ser menor que o limite. No item da pequena empresa, igual ou menor.
+Fontes: Decreto 12.343/2024 (2025), Decreto 12.807/2025 (2026), Portaria MGI 10.379/2026 (2027), Lei Complementar 123/2006, art. 48, I, e Lei Complementar 238/2026, arts. 8º e 10, II.
+Armadilha: o Decreto 875/2023, art. 1º, § 1º, ainda traz R$ 100.000,00 e R$ 50.000,00. O § 6º manda atualizar todo ano, então esses números não servem para 2025 nem 2026.
+Armadilha: edital publicado em 2027 não pode trazer R$ 80.000,00 como teto da pequena empresa.
+O limite da dispensa soma o gasto do ano no mesmo ramo (Lei 14.133, art. 75, § 1º). O agente não vê essa soma, e ela vira pergunta na lista do que conferir.
+
+6.2 Prazos com limite na lei
+serviço e fornecimento contínuo: até 5 anos no começo (art. 106) e até 10 anos com as prorrogações (art. 107). O art. 106, § 2º, inclui o aluguel de equipamentos.
+emergência: até 1 ano, sem prorrogar (art. 75, VIII)
+ata de registro de preços: 1 ano, e pode prorrogar por mais 1 com preço vantajoso (art. 84)
+preço de contrato parecido: em execução ou concluído no ano anterior à pesquisa (art. 23, § 1º, II)
+cotação com empresa: pelo menos 3 empresas, e no máximo 6 meses antes do edital (art. 23, § 1º, IV)
+menos de três preços: só com justificativa e aprovação (Decreto 826/2023, art. 6º, § 6º)
+reajuste: índice IPCA, depois de 12 meses (Decreto 299/2006, com a redação do Decreto 1.936/2020). O IGP-M saiu em 10/12/2020.
+
+6.3 Normas que não podem ser a base de compra de 2025 ou 2026
+Leis 8.666/1993 e 10.520/2002, e arts. 1º a 47-A da Lei 12.462/2011: revogados em 30/12/2023 (Lei 14.133, art. 193, II).
+Decreto federal 12.343/2024: revogado pelo Decreto 12.807/2025. Vale só para compra de 2025.
+Decretos municipais 1.478/2010 e 1.573/2011: revogados pelo Decreto 361/2021.
+Decreto municipal 844/2023: revogado pelo Decreto 861/2023.
+Decreto municipal 1.160/2019 (informática): revogado pelo Decreto 1.379/2024, em 25/10/2024.
+Decretos municipais 1.014/2023 e 1.577/2025 (passagem aérea): valem até 09/09/2026, quando o Decreto 2.056/2026 os revogou.
+EM DÚVIDA: Decretos municipais 200/2013 (registro de preços) e 527/2022 (pregão). Eles regulam as leis antigas, e a base não traz aviso de revogação. Os atuais são o 846/2023 e o 973/2023.
+
+6.4 Erros que estão dentro das próprias normas, e que o documento não deve copiar
+O Anexo III do Decreto 361 cita o "art. 6º, XXXIII, j" da Lei 14.133. O certo é o inciso XXIII.
+O guia do Decreto 832 cita o Decreto 826 para bem comum e de luxo. O certo é o Decreto 827/2023.
+
+6.5 Desde quando valem as normas desta lista
+Lei 14.133: 01/04/2021. Decretos municipais: 361 em 26/10/2021, 826 e 827 em 17/02/2023, 832 em 28/02/2023, 846 e 847 em 28/03/2023, 855 em 13/04/2023, 875 em 12/05/2023, 973 em 06/09/2023, 1.316 em 22/08/2024, 1.379 em 25/10/2024.
+Mudanças no meio do período do teste: credenciamento em 22/10/2025 (Decreto 1.727) e registro de preços em 29/12/2025 (Decreto 1.799). Nenhuma das duas muda as partes T1 a T17 nem E1 a E14.
+
+============================================================
+7. O QUE A LEI PEDE EM OUTRO PAPEL, E NÃO REPROVA O TERMO NEM O ESTUDO
+============================================================
+Análise de riscos: a lei pede na preparação (art. 18, X). O Decreto 832, art. 7º, II, pede no estudo "sempre que possível". Não está entre os 13 elementos. O ESTUDO.txt, linha 07, deixa em dúvida só o aceite da prefeitura.
+Requisição, mapa de preços e formulário de verba: Decreto 361, art. 1º, I, II e IV.
+Razão da escolha da empresa e justificativa do preço, na compra direta: Lei 14.133, art. 72, VI e VII.
+Imóvel alugado sem licitação: avaliação, certidão de que não há imóvel público vago e justificativa da escolha (Lei 14.133, art. 74, § 5º). A lei não diz em qual papel. Vira aviso na lista do que conferir.
+Adesão à ata de outro órgão: justificativa da vantagem e preço de mercado (Decreto 846, art. 32). Mesmo caso.
+Declaração de que não é bem de luxo: da autoridade, no processo (Decreto 827, art. 10).
+Parecer da Tecnologia em compra de informática (Decreto 1.379, art. 1º).
+Certidão de que a dispensa não divide a compra (Decreto 875, art. 3º, § 1º).
+Local do serviço de manutenção e assistência técnica: a lei pede no edital (art. 47, § 2º).
+Índice de reajuste: a lei pede no edital e no contrato (arts. 25, § 7º, e 92, § 3º).
+Credenciamento: valor fixado e regra de distribuição da demanda são do edital (Lei 14.133, art. 79, § 1º, II e III, e Decreto 855, art. 10).
+Multas, foro e extinção: são do contrato (art. 92).
+Se o documento trouxer um destes pontos com número ou lei errada, aí reprova, pelo erro.
+
+============================================================
+8. O QUE ESTÁ EM DÚVIDA, COMO PERGUNTA
+============================================================
+Até a resposta, nenhuma destas reprova. O ponto vai para a lista do que conferir.
+
+PARA O RAMON
+1. Parte que existe, mas está curta, mal escrita ou incompleta: como conta?
+   Recomendo contar como uma das até 3 alterações, sem reprovar na hora. Título sem texto embaixo contaria como parte que falta.
+2. No estudo, a lei e o decreto discordam em duas partes (E5 e E7).
+   a) Reprova se elas faltam, mesmo com justificativa? Recomendo que sim, porque o decreto de Contagem é mais exigente, e a Secretaria de Licitação confere também pelas normas internas (Decreto 1.519/2025, art. 19, I).
+   b) "Não se aplica", sem motivo, vale como justificativa em E2, E3 e E9 a E12? Recomendo que não, pelo art. 10 do Decreto 832.
+4. Os campos do formulário municipal (T18) reprovam quando faltam?
+   Recomendo que não reprovem, e que o que faltar vire item da lista do que conferir. O nome do gestor quase sempre depende da secretaria.
+11. O texto que faz o que a lei proíbe conta como "lei errada"? Exemplos: indicar fabricante sem justificativa (Lei 14.133, art. 41, I) e indicar o nome de quem vai trabalhar no serviço (art. 48, I).
+   Recomendo que sim, porque o jurídico barraria.
+
+PARA A PROCURADORIA, COM A PROPOSTA PARA O TESTE
+3. O termo é obrigatório em toda compra direta? É a linha 10 do ESTUDO.txt. No teste não muda nada, porque o agente sempre escreve o termo.
+5. Sem estudo, o que serve de fundamentação no termo (T5)? Proposta: o motivo da compra e a menção à justificativa que dispensou o estudo.
+6. O termo pode só apontar para o mapa de preços, sem trazer o valor (T12)? A lei manda pôr a conta em "documento separado e classificado". O guia do Decreto 832 diz que o orçamento final "deverá compor o Termo de Referência". Proposta: aceitar os dois jeitos.
+7. No registro de preços, o termo pode se calar sobre a verba (T13)? Proposta: não reprovar, e pedir a frase que diz que a verba entra na contratação.
+8. O credenciamento precisa de estudo? Veja 2.6. Proposta: tratar como a compra direta, com pergunta na lista do que conferir.
+9. Na compra com entrega única e sem contrato assinado, o prazo de entrega vale como prazo do contrato (T3)? Proposta: sim.
+10. As partes T14 a T17 valem na locação de bens? A lei fala de "compras". O formulário municipal pede especificação, local e garantia para bem e serviço. Proposta: não reprovar.
+12. Compra com dinheiro da União por transferência voluntária segue também regra federal (Decreto 832, art. 1º, § 2º, e Decreto 973, art. 2º). Essas regras não estão nesta lista. Proposta: o agente pergunta de onde vem o dinheiro quando a entrada não diz.
+
+============================================================
+9. O PROGRAMA E A LEITURA, EM RESUMO
+============================================================
+O PROGRAMA CONFERE SOZINHO
+- se cada parte da tabela rápida aparece, pelo título ou por palavras do conteúdo. Ele aponta a suspeita de falta, e a pessoa confirma.
+- se há título sem texto embaixo
+- quantidade, unidade, preço, total e prazo, contra a entrada e contra o outro documento
+- as contas, refeitas
+- os valores e os prazos da parte 6, pela data da compra
+- se a lei, o artigo e o inciso citados existem e valiam naquela data
+- se o artigo da compra direta combina com a forma e com o valor
+- se há número no texto que não está na entrada nem na lei. É suspeita de invenção, e a pessoa confirma.
+- se cada lugar aberto tem a pergunta dele na lista do que conferir
+
+PRECISA DE LEITURA
+- se a parte achada diz mesmo o que a norma pede
+- se a frase sem número foi inventada
+- se o "se for o caso" existe nesta compra (garantia, prorrogação, alugar ou comprar)
+- se a justificativa explica o caso, ou serviria para qualquer compra
+- se a hipótese da compra direta é a certa
+- se dois textos com palavras diferentes se contradizem
+- se o artigo citado, que existe, serve para aquela frase
+
+============================================================
+10. FONTES E LIMITES
+============================================================
+- Normas lidas no repositório contato, linha principal, versão 4d0cfef, pasta contato/dados/base_dos_decretos. Os trechos entre aspas foram comparados por programa com esses textos.
+- Os arts. 6º, XXIII, 18, § 2º, e 40, § 1º, da Lei 14.133 foram vistos também no Planalto hoje, com o mesmo texto. A Lei Complementar 238/2026 e o Decreto 12.343/2024 foram lidos no Planalto hoje.
+- O anexo do Decreto 361 não está no repositório. Ele veio hoje do portal da prefeitura: https://legislacao.contagem.mg.gov.br/legislacao/view/671953
+- O valor de 2027 vem da conferência de hoje do Diário Oficial (conferencia_pacote_500_2026-12-31.txt). Eu não reabri a portaria.
+- A vigência dos decretos municipais é a das cópias de 17 e 22/12/2026, mais a leitura do ESTUDO.txt de hoje. Uma revogação sem aviso no portal não apareceria aqui.
+- Não procurei norma federal de saúde (registro de produto, medicamento). Se o documento citar uma, confira à parte.
+- "Leitura minha" é interpretação, e não norma. Nenhuma decisão de tribunal foi usada para criar exigência.
+- Nenhuma compra real, nenhuma prova trancada e nenhum texto dos redatores antigos entrou nesta lista.

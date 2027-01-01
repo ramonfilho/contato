@@ -33,6 +33,7 @@ from contato.tela_visual import _e, icone
 
 VARIAVEL_DO_REDATOR = "CONTATO_TELA_FUNCAO_REDATOR"
 VARIAVEL_DO_EXEMPLO = "CONTATO_TELA_REDATOR_DE_EXEMPLO"
+VARIAVEL_DA_ESCRITA = "CONTATO_TELA_FUNCAO_DA_ESCRITA"      # a mesma função do redator. Ela existe sozinha porque a versão sem IA funciona com o redator desligado, que é pago
 # {documento: módulo} do que é montado por regra, sem modelo de linguagem, na mesma hora em que a pessoa aperta o botão: o módulo tem escrever(evento, chamar), com a mesma
 # ordem de gravações do redator, e volta com o documento pronto
 MONTADOS_POR_REGRA: dict[str, str] = {"requisicao": "contato.requisicao_da_compra"}
@@ -50,7 +51,11 @@ def exemplo_ligado() -> bool:
 
 
 def redator_ligado(tipo: str = "") -> bool:
-    return tipo in MONTADOS_POR_REGRA or bool(os.environ.get(VARIAVEL_DO_REDATOR)) or exemplo_ligado()
+    return tipo in MONTADOS_POR_REGRA or bool(_funcao_que_escreve(tipo)) or exemplo_ligado()
+
+
+def _funcao_que_escreve(tipo: str) -> str:
+    return (os.environ.get(VARIAVEL_DA_ESCRITA) if _da_escrita_nova(tipo) else "") or os.environ.get(VARIAVEL_DO_REDATOR) or ""
 
 
 def chamar_o_redator(fonte: Any, usuario_id: int, compra_id: int, pedido: dict[str, Any]) -> None:
@@ -65,7 +70,7 @@ def chamar_o_redator(fonte: Any, usuario_id: int, compra_id: int, pedido: dict[s
         return
     for tentativa in (1, 2):
         try:
-            return nuvem.disparar(os.environ[VARIAVEL_DO_REDATOR], {**evento, **({"voltas": pedido["voltas"]} if pedido.get("voltas") else {})})
+            return nuvem.disparar(_funcao_que_escreve(pedido["tipo"]), {**evento, **({"voltas": pedido["voltas"]} if pedido.get("voltas") else {})})
         except nuvem.NuvemErro as erro:
             print(para_o_log(f"[tela-do-piloto] redator, tentativa {tentativa}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
     return None
@@ -306,9 +311,14 @@ def _o_que_falta(faltas: int) -> str:
     return f'{"Falta 1 dado" if faltas == 1 else f"Faltam {faltas} dados"}. Dá para enviar assim, e quem recebe vê o que falta.' if faltas else "Depois de enviar, o texto não muda até a resposta chegar."
 
 
-def _acoes(base: str, cascata: dict, compra: dict, tipo: str, de: str, devolvendo: bool, sobre: int | None = None, espera_o_aviso: bool = False) -> tuple[str, str, str]:
+def _o_que_segura(a_trocar: Any, trava: list[int]) -> str:
+    """Por que o documento da escrita nova ainda não pode ser enviado, ou vazio."""
+    return ANTES_DE_ENVIAR if a_trocar else f"Antes de enviar, {escrita_da_compra.falta_o_motivo(trava)}." if trava else ""
+
+
+def _acoes(base: str, cascata: dict, compra: dict, tipo: str, de: str, devolvendo: bool, sobre: int | None = None, segura: str = "") -> tuple[str, str, str]:
     """(o título do fim do documento, os botões do fim, os mesmos botões na barra). Vazio quando a pessoa não tem o que fazer aqui. `sobre` é a linha mais nova que estava na tela de quem
-    envia um documento da escrita nova, e `espera_o_aviso` diz que uma frase corrigida à mão ainda traz a resposta de antes."""
+    envia um documento da escrita nova, e `segura` diz por que ele ainda não pode ir (_o_que_segura)."""
     s, etapa = etapas.situar(compra), etapas.ETAPA_DO_DOCUMENTO[tipo]
     minha, numero = etapas.e_a_vez_de(cascata["usuario"], compra, s), compra["processo"]["id"]
     abre = tc.endereco(base, tc.DOCUMENTO, numero, tipo=tipo, de=de, devolver=1) + "#fim"
@@ -325,11 +335,11 @@ def _acoes(base: str, cascata: dict, compra: dict, tipo: str, de: str, devolvend
         dito = f"Mandar para {etapas.para_onde_vai_o_edital(compra)}" if do_edital else "Enviar para aprovação" if nomeados else "Enviar ao setor de compras"
         quem_responde = f' Quem aprova é {tc.nome_da_vez(compra, {**s, "vez": etapas.APROVADOR})}.' if nomeados else ""
         volta_o_termo = do_edital and bool((compra["documentos"].get(tipo) or {}).get("o_termo_diz"))
-        preso = do_edital and (faltas > 0 or volta_o_termo) or espera_o_aviso
+        preso = do_edital and (faltas > 0 or volta_o_termo) or bool(segura)
         envio = lambda classe: (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="enviou", por=etapas.quem_escreve(tipo), etapa=etapa, tipo=tipo, sobre=sobre)}'
                                 f'<button class="br-button primary{classe}" type="submit"{" disabled" if preso else ""}{" data-envia" if sobre is not None else ""}>{dito}</button></form>')
         texto = ("Antes de seguir, o termo de referência precisa dizer o mesmo que o edital. O aviso no alto da página mostra o que ficou diferente e devolve o termo." if volta_o_termo
-                 else f"<span data-o-que-falta>{ANTES_DE_ENVIAR if espera_o_aviso else _o_que_falta(faltas)}</span>" if sobre is not None
+                 else f"<span data-o-que-falta>{segura or _o_que_falta(faltas)}</span>" if sobre is not None
                  else f"O edital só segue para {etapas.para_onde_vai_o_edital(compra)} com estes dados preenchidos. Os números da capa ficam para o fim." if preso
                  else _o_que_falta(faltas))
         return f"Pronto? Mande para {etapas.para_onde_vai_o_edital(compra)}." if do_edital else "Pronto? Envie para aprovação.", f'<p>{texto}{_e(quem_responde)}</p><div class="acoes-linha">{envio("")}</div>', envio(" small")
@@ -365,6 +375,10 @@ NO_TETO = ("O serviço que escreve voltou 6 vezes sem uma resposta que sirva, e 
 DE_NOVO_SO_AMANHA = "O sistema já fez hoje todas as tentativas que podia neste documento. Nada mudou, e as partes prontas continuam aqui. Amanhã ele pode ser escrito de novo."
 
 
+# medido no Mac em 31/12/2026: 84 segundos no meio e 117 no pior, em 129 documentos
+SO_NO_FIM = "O texto aparece inteiro, em perto de 2 minutos."
+
+
 def _andamento(documento: dict, partes: list[dict[str, Any]], base: str, cascata: dict, compra: dict, tipo: str, de: str, pode: bool) -> str:
     """O painel da escrita. O compra.js conta os segundos e pergunta o que mudou."""
     prontas, todas = sum(p["estado"] == "pronta" for p in partes), len(partes)
@@ -374,7 +388,7 @@ def _andamento(documento: dict, partes: list[dict[str, Any]], base: str, cascata
                  'data-ui-pergunta="Descartar e escrever de novo?" data-texto="O sistema começa este documento do zero. O texto de agora fica guardado." data-sim="Escrever de novo">Descartar e escrever de novo</button></form>'
                  if pode and documento["terminou_em"] is None else "")
     return (f'<section class="escrevendo-agora" data-escrita="{pergunta}" data-segundos="{documento["segundos"]}" data-ultima="{max([p["id"] for p in partes], default=0)}" aria-label="A escrita do documento">'
-            f'<div class="linha"><p role="status"><strong data-sem-teto{sem}>O sistema está escrevendo.</strong><strong data-teto{com}>A escrita continua amanhã.</strong> <span data-conta>{f"{prontas} de {todas} partes prontas." if todas else "Separando as partes."}</span></p>'
+            f'<div class="linha"><p role="status"><strong data-sem-teto{sem}>O sistema está escrevendo.</strong><strong data-teto{com}>A escrita continua amanhã.</strong> <span data-conta>{f"{prontas} de {todas} partes prontas." if todas else SO_NO_FIM if _da_escrita_nova(tipo) and escrita_da_compra.versao() == "agente_redator" else "Separando as partes."}</span></p>'
             f'<span class="relogio" data-relogio>{documento["segundos"] // 60}:{documento["segundos"] % 60:02d}</span>{descartar}</div>'
             f'<progress max="{max(1, todas)}" value="{prontas}" aria-label="Partes prontas"></progress><p class="quieto" data-demora{"" if documento["voltas_sem_parte"] and not sem else " hidden"}>Está demorando mais do que o normal. O documento sai sozinho quando terminar, e você pode fechar esta página.</p>'
             f'<p class="quieto" data-teto{com}>{NO_TETO}</p><p class="quieto" data-sem-teto{sem}>A escrita continua mesmo se você fechar esta página ou se a internet cair.</p></section>')
@@ -507,7 +521,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
                         + (tc.recado("info", "Por que esta compra segue sem licitação", f"{_linha_do_texto(sem_licitacao)} Quem aprova o termo de referência aprova também este motivo.") if sem_licitacao else "") + (_para_o_sigma(partes) if tipo == "requisicao" else "")
                         + (f'<div id="o-dado-mudou">{do_dado}</div>' if do_dado or escrita else "") + (respostas.bloco(base, cascata, compra, tipo, de, escrita, max(p["id"] for p in partes)) if escrita and contexto["pode"] else ""))
                 compra["documentos"][tipo] = {**(compra["documentos"].get(tipo) or {}), "o_termo_diz": documento.get("o_termo_diz"), **({"faltas": documento["faltas"]} if escrita else {})}
-                titulo, botoes, barra = _acoes(base, cascata, compra, tipo, de, consulta.get("devolver") == "1", *((max(p["id"] for p in partes), bool(documento.get("a_trocar"))) if escrita else ()))
+                titulo, botoes, barra = _acoes(base, cascata, compra, tipo, de, consulta.get("devolver") == "1", *((max(p["id"] for p in partes), _o_que_segura(documento.get("a_trocar"), escrita["trava"])) if escrita else ()))
                 de_novo = (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="de_novo", tipo=tipo, sobre=max([p["id"] for p in partes], default=0))}<button class="br-button" type="submit"{"" if ligado else " disabled"} '
                            'data-ui-pergunta="Escrever tudo de novo?" data-texto="O sistema começa este documento do zero. O texto de agora, com as suas correções, fica guardado." data-sim="Escrever de novo">Escrever tudo de novo</button></form>'
                            if contexto["pode"] and not na_obra and not contexto["colado"] and not escrita else "")
@@ -560,12 +574,12 @@ def _depois_da_resposta(tela: Any, lido: dict, tipo: str, de: str, base: str, ca
     if "recusado" in r:
         return tela._em_json(200, {"aviso": aviso})
     contexto = {"base": base, "cascata": cascata, "compra": compra, "tipo": tipo, "de": de, "ligado": False, "pode": True, "escrita": escrita}
-    a_trocar = documento.get("a_trocar")
+    segura = _o_que_segura(documento.get("a_trocar"), escrita["trava"])
     onde = lambda qual: tc.endereco(base, tc.DOCUMENTO, compra["processo"]["id"], tipo=tipo, de=de, mudar=qual)  # noqa: E731
     return tela._em_json(200, {
         "aviso": aviso, "vistos": respostas.vistos(escrita), "quantas": respostas.quantas_faltam(escrita), "perguntas": {p["id"]: respostas._pergunta(p) for p in escrita["perguntas"]},
         "partes": [{"ordem": p["ordem"], "html": respostas.com_o_endereco(_parte(p, contexto), onde)} for p in partes], "ultima": max((p["id"] for p in partes), default=0),
-        "falta": ANTES_DE_ENVIAR if a_trocar else _o_que_falta(escrita["faltam"]), "preso": bool(a_trocar), "do_dado": respostas.diferente_do_estudo(documento) + _as_frases_a_trocar(documento, contexto)})
+        "falta": segura or _o_que_falta(escrita["faltam"]), "preso": bool(segura), "do_dado": respostas.diferente_do_estudo(documento) + _as_frases_a_trocar(documento, contexto)})
 
 
 def _mudou_desde_que_ela_abriu(lido: dict) -> str:

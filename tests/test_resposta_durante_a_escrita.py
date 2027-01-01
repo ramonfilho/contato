@@ -12,7 +12,7 @@ from tests.test_forma_da_compra import mudar
 from tests.test_nascimento_do_documento import corrigir, documento, enviar_e_aprovar, no_estudo, uma_ligada  # noqa: F401
 from tests.test_resposta_no_documento import CONTA, LISTA_DA_CONTA
 
-CAMPO, GESTOR = id_do_lugar("quantidade do item 1"), id_do_lugar("nome (Gestão do contrato), Gestor")
+CAMPO, SUPLENTE = id_do_lugar("quantidade do item 1"), id_do_lugar("nome (Gestão do contrato), Suplente")
 PRECOS = {id_do_lugar(f"preço unitário, item {n}"): "2" for n in (1, 2)}
 
 
@@ -80,11 +80,11 @@ def test_a_resposta_dada_durante_a_escrita_entra_no_fim(escrito, quando):
     def responde():
         for dita in ("400", "4000"):          # ela muda de ideia, e vale a última
             assert manda(usuario, compra, quantidade["id"], {CAMPO: dita}, 2) == {"gravada": False, "espera": True}
-        assert manda(usuario, compra, GESTOR, {"texto": "Pessoa de Teste"}) == {"gravada": False, "espera": True}
+        assert manda(usuario, compra, SUPLENTE, {"texto": "Pessoa de Teste"}) == {"gravada": False, "espera": True}
         vistas.append(documento(usuario, compra, ESTUDO)["documento"])
     lido = reescreve(usuario, compra, **{quando: responde})
     assert vistas[0]["estado"] == "escrevendo"
-    assert vistas[0]["esperam"] == [{"nome": "Quantos vasos pequenos?", "dito": "outra quantidade: 4000", "quem": ""}, {"nome": "nome (Gestão do contrato), Gestor", "dito": "Pessoa de Teste", "quem": ""}]
+    assert vistas[0]["esperam"] == [{"nome": "Quantos vasos pequenos?", "dito": "outra quantidade: 4000", "quem": ""}, {"nome": "nome (Gestão do contrato), Suplente", "dito": "Pessoa de Teste", "quem": ""}]
     html = tela_das_respostas.guardadas(vistas[0])
     assert "As respostas estão guardadas." in html and "outra quantidade: 4000" in html and "<button" not in html
     assert coluna(usuario, compra)[0] == "4000" and lido["partes"][2]["quadros"][0]["linhas"][0][1] == "Pessoa de Teste"
@@ -169,7 +169,7 @@ def test_o_termo_avisa_em_uma_frase_que_ficou_diferente_do_estudo_aprovado(escri
     enviar_e_aprovar(quem, compra, "estudo-tecnico")
     escrever(quem["central"], compra, enviar_e_aprovar(quem, compra, "pesquisa-de-precos")["escrever"])
     assert coluna(usuario, compra, tipo=TERMO)[0] == "4000" and "diferente_do_estudo" not in documento(usuario, compra, TERMO)["documento"]
-    muda(usuario, compra, GESTOR, {"texto": "Pessoa de Teste"}, tipo=TERMO)          # o que o estudo deixou aberto não é diferença
+    muda(usuario, compra, SUPLENTE, {"texto": "Pessoa de Teste"}, tipo=TERMO)          # o que o estudo deixou aberto não é diferença
     assert "diferente_do_estudo" not in documento(usuario, compra, TERMO)["documento"]
     muda(usuario, compra, quantidade["id"], {CAMPO: "50"}, 2, TERMO)
     d = documento(usuario, compra, TERMO)["documento"]

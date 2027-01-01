@@ -1,0 +1,125 @@
+FORMATO PRINCIPAL DA SAÚDE, COM 15 PARTES
+Gravado em 31/12/2026 às 11:24.
+
+Quem usa: a Secretaria de Saúde, em 96 dos 124 termos dela que dão para ler.
+Em quais compras: 54 de saúde, 19 de serviço contínuo, 11 de material, 6 de locação e 6 de serviço de uma vez só. Vai de janeiro de 2025 a dezembro de 2026.
+Prova da ordem: o programa achou as 15 partes em 83 dos 96 termos, 14 partes em 6, 13 partes em 6 e 9 partes em 1.
+O título da parte 5 às vezes sai com o número 16, por erro de numeração do original. A ordem continua a mesma.
+
+ESTRUTURA, NA ORDEM, COM O QUE MUDA DE UMA COMPRA PARA OUTRA
+1. OBJETO. Muda: o que se compra, a tabela dos itens com o código do Sigma (o sistema de materiais da prefeitura), a unidade e a quantidade.
+2. DA JUSTIFICATIVA DA NECESSIDADE DA CONTRATAÇÃO E DESCRIÇÃO DA SOLUÇÃO. Muda quase inteira: o motivo, os números do atendimento, a conta das quantidades, a forma da compra e o motivo do registro de preços ou da compra direta.
+3. REQUISITOS DA CONTRATAÇÃO. Muda: atestado, registro na Anvisa, validade, garantia, embalagem, licença e exigência própria do serviço.
+4. FORMA E CRITÉRIOS DE SELEÇÃO DO FORNECEDOR. Muda: a modalidade, o critério (menor preço por item ou por lote), a validade da proposta e o pedido de amostra. A lista do que a proposta traz se repete.
+5. EXECUÇÃO DO OBJETO. Muda: prazo e local de entrega, horário, parcelas, validade mínima na entrega e prazo para trocar o que veio errado.
+6. GESTOR E FISCAL DA CONTRATAÇÃO. Muda: quem é o gestor, quem é o fiscal e a matrícula. As regras da fiscalização se repetem.
+7. DAS CONDIÇÕES GERAIS. Tem subpartes: 7.1 DO PRAZO DE VIGÊNCIA (75 de 96), 7.2 DAS CONDIÇÕES DE PAGAMENTO (68), DAS VEDAÇÕES (67) e DO REAJUSTE (39). Muda: a vigência, a prorrogação, a garantia do contrato, o consórcio e a subcontratação.
+8. OBRIGAÇÕES ESPECÍFICAS DAS PARTES. Tem 8.1 OBRIGAÇÕES DO CONTRATANTE e 8.2 OBRIGAÇÕES DA CONTRATADA. Quase tudo se repete. No serviço entram obrigações próprias.
+9. DAS SANÇÕES ADMINISTRATIVAS. Quase nada muda.
+10. ESTIMATIVA DO VALOR DA CONTRATAÇÃO. Muda: o valor e de onde ele saiu.
+11. ADEQUAÇÃO ORÇAMENTÁRIA. Muda: a dotação, a fonte do recurso e o valor de cada uma.
+12. RESPONSÁVEL PELA ELABORAÇÃO. Muda: nome, matrícula, cargo e data.
+13. DE ACORDO DA SUPERINTENDÊNCIA. Muda: qual superintendência.
+14. CIENTE DA SUBSECRETARIA. Muda: qual subsecretaria.
+15. APROVAÇÃO DO ORDENADOR DA DESPESA. Muda pouco: é a assinatura do secretário.
+Variação vista em 4 termos: a parte PRAZOS E CONDIÇÕES DE GARANTIA entra no lugar das condições gerais. Em 2 deles há também a parte JUSTIFICATIVA DA DISPENSA DO ETP, antes dos requisitos.
+
+COMO LER O TEXTO QUE SE REPETE
+- O número na frente diz em quantos termos a frase aparece, entre os 96 deste formato.
+- Entraram as frases que aparecem em metade dos termos ou mais. É só o corte da lista, e não uma regra de qualidade.
+- O texto é literal, com os erros do original. [muda] mostra o pedaço que varia de um termo para outro.
+- Cada frase foi procurada de novo no texto dos termos por programa, e todas foram achadas.
+
+TEXTO QUE SE REPETE (literal)
+
+4. SELEÇÃO DO FORNECEDOR
+(64 de 96) "A proposta comercial deverá conter minimamente as seguintes informações:"
+(66 de 96) "Valor unitário dos itens e valor total para todo o período, incluídos as despesas tais como: impostos, fretes, seguros, encargos sociais e fiscais e quaisquer outras que incidirem sobre o fornecimento;"
+(68 de 96) "Todos os preços ofertados deverão ser apresentados em moeda corrente nacional."
+(67 de 96) "Caso a proposta e os documentos que acompanham sejam assinados por mandatário, deverão ser [muda] também a procuração e cópia da carteira de identidade do mandatário subscritor."
+(55 de 96) "O instrumento de procuração deverá ser apresentado em instrumento público (lavrado em cartório) ou instrumento particular, com firma reconhecida em cartório ou por meio de assinatura digital por pessoa física ou jurídica em meio eletrônico, mediante certificado digital emitido em âmbito da infraestrutura de chaves públicas [muda] (ICP- Brasil)."
+(52 de 96) "Os fornecedores deverão enviar, via sistema eletrônico, juntamente com a proposta comercial, ficha técnica e/ou portfólio e/ou folder e/ou prospecto que identifique o produto ofertado e todas as suas características tais como: modelo, tipo, fabricante e procedência, além de outras informações pertinentes as demandadas neste termo de referência, sob pena de não aceitação da proposta."
+(58 de 96) "A exigência dos documentos supracitados é meio legal de garantir que o produto ofertado pelo fornecedor atende integralmente o descritivo especificado pela [muda]"
+(64 de 96) "Serão desclassificadas de acordo com o artigo 59 da Lei Federal n° 14.1333/2021, as propostas que:"
+(63 de 96) "Não obedecerem às especificações técnicas pormenorizadas no instrumento convocatório;"
+(66 de 96) "Apresentarem preços inexequíveis ou permanecerem acima do orçamento estimado para a contratação;"
+(67 de 96) "Não tiverem sua exequibilidade demonstrada, quando exigido pela Administração."
+(62 de 96) "Apresentarem desconformidade com quaisquer outras exigências do instrumento convocatório, desde que insanável."
+
+6. GESTOR E FISCAL
+(62 de 96) "O contrato advindo da contratação oriunda deste Termo de Referência deverá ser executado fielmente pelas partes, de acordo com as cláusulas avençadas e deverão corresponder às especificações contidas no Edital de Licitação, bem como no Termo de Referência e no estudo técnico preliminar, e, cada parte responderá pelas consequências de sua inexecução total ou parcial, conforme artigo 115 da Lei Federal nº 14.133/2021."
+(79 de 96) "A execução do contrato deverá ser acompanhada e fiscalizada pelo gestor e fiscal do contrato, devendo a atuação do gestor e do fiscal do contrato estar pautada no Decreto Municipal n° 847, datado de 28 de março de 2023, que dispõe sobre as regras e diretrizes para a atuação do agente de contratação, da equipe de apoio, da comissão de contratação e dos gestores e fiscais de contratos, no âmbito da Administração Pública Municipal Direta e Indireta, com base no § 3º do art. 8º da Lei Federal nº 14.133, de 1º de abril de 2021, em especial nos artigos 20 a 23 do Decreto Municipal n° 847/2023."
+(76 de 96) "Em caso de eventual irregularidade, inexecução ou desconformidade na execução do contrato, o fiscal do contrato dará ciência ao contratado, por escrito, para adoção das providências necessárias para sanar as falhas apontadas, determinando prazo para a correção."
+(81 de 96) "O fiscal do contrato anotará em registro próprio todas as ocorrências relacionadas à execução do contrato, determinando o que for necessário para a regularização das faltas ou dos defeitos observados, de acordo com o § 1º, art. 117 da Lei Federal nº 14.133/2021."
+(78 de 96) "[muda] ao gestor do contrato os controles administrativos/financeiros necessários ao pleno cumprimento do contrato."
+(78 de 96) "O fiscal do contrato informará a seus superiores e ao gestor do contrato, em tempo hábil para a adoção das medidas convenientes, a situação que demandar decisão ou providência que ultrapasse sua competência, conforme § [muda] 117 da Lei Federal nº 14.133/ 2021."
+(82 de 96) "A fiscalização de que trata esta cláusula não exclui, nem reduz a responsabilidade do contratado por quaisquer irregularidades, inexecuções ou desconformidades havidas na execução do objeto, aí incluídas imperfeições de natureza técnica ou aquelas provenientes de vício redibitório, como tal definido pela lei civil."
+(77 de 96) "O contratante reserva-se ao direito de rejeitar, no todo ou em parte, o objeto da contratação, caso o mesmo afaste-se das especificações deste termo de referência, do instrumento convocatório e de seus anexos, e da proposta comercial do contratado."
+(77 de 96) "Constatada a ocorrência de descumprimento total ou parcial do contrato, deverão ser observadas as disposições dos artigos 155 a 163 da Lei Federal nº 14.133/2021, a fim de apurar a responsabilidade do contratado e eventualmente aplicar sanções."
+(66 de 96) "As comunicações entre o órgão ou entidade e o contratado devem ser realizadas por escrito sempre que o ato exigir tal formalidade, admitindo-se o uso de mensagem eletrônica para esse fim."
+
+7. CONDIÇÕES GERAIS
+(81 de 96) "O pagamento será efetuado, em até 30 (trinta) dias corridos, após a apresentação dos documentos fiscais devidos, condicionado a conferência e atesto por servidores responsáveis, através de pagamento em carteira, ou seja, crédito em conta bancária, a ser indicada pela contratada no documento fiscal."
+(85 de 96) "A nota fiscal será analisada e conferida, caso haja alguma pendência ou irregularidade como cobrança indevida, a nota fiscal será contestada e será solicitado a contratada o saneamento da pendência ou irregularidade."
+(83 de 96) "Nesta hipótese, o prazo para pagamento iniciar-se-á após a regularização da situação, não acarretando qualquer ônus para o contratante."
+(79 de 96) "Após resolução da irregularidade ou pendência, a contratada deverá gerar sem ônus para a contratante, nota fiscal corrigida, isenta de vícios originais, em meio físico."
+(80 de 96) "Deverá constar na nota fiscal o número do contrato administrativo, o nome e número do banco e o número da agência e da conta corrente da contratada."
+(82 de 96) "A contratada deverá destacar na nota fiscal retenções tributárias, conforme legislação pertinente, e a contratante, quando a legislação assim exigir, efetuará o recolhimento de tributos, contribuições sociais e fiscais."
+(77 de 96) "Para efeito de recebimento da nota fiscal, a contratada deverá apresentar certidão negativa de débito dos órgãos competentes, relativas ao INSS, FGTS e TRABALHISTA."
+(77 de 96) "Não haverá em nenhuma hipótese, pagamento antecipado."
+(83 de 96) "No caso de eventual atraso de pagamento, desde que o contratado não tenha concorrido, de alguma forma, para tanto, incidirá correção monetária segundo o índice oficial utilizado pelo Município de Contagem/MG, a qual ocorrerá entre a data do adimplemento das obrigações e a do efetivo pagamento."
+(59 de 96) "São expressamente vedadas à contratada:"
+(84 de 96) "A contratação de servidor pertencente ao quadro de pessoal do contratante, durante a vigência do Contrato Administrativo;"
+(80 de 96) "A subcontratação total ou parcial do objeto a que se refere este termo de referência;"
+(82 de 96) "A veiculação de publicidade acerca do objeto deste Termo de Referência, salvo se houver prévia autorização do contratante."
+
+8. OBRIGAÇÕES
+(64 de 96) "[muda] 8.1.2 Efetuar o pagamento dos [muda] fornecidos, após conferência, aceitação e aprovação da nota fiscal pelo Fiscal e pelo Gestor do Contrato, nas condições estabelecidas neste Termo de Referência e no Contrato Administrativo."
+(69 de 96) "Exercer a fiscalização do contrato à luz do disposto no § 3º do artigo 8º da Lei Federal nº 14.133, de 1º de abril de 2021 e artigos 20 a 23 do Decreto Municipal n° 847/2023."
+(72 de 96) "Exigir da contratada a execução do objeto deste Termo de Referência nas idênticas condições assumidas quando da celebração do contrato administrativo."
+(64 de 96) "Impedir que terceiros estranhos ao contrato executem o objeto deste Termo de Referência."
+(75 de 96) "Notificar a contratada, por escrito, da ocorrência de imperfeições, falhas ou irregularidades constatadas na execução do objeto deste Termo de Referência, fixando prazo para correção, sob pena de serem-lhe aplicadas as sanções legais e contratualmente previstas."
+(67 de 96) "Permitir o acesso de empregados e preposto da contratada ao local de entrega do objeto deste Termo de Referência, desde que devidamente uniformizados e identificados."
+(74 de 96) "Prestar informações e esclarecimentos, quando solicitado pela contratada."
+(70 de 96) "Rejeitar, no todo ou em parte, o objeto deste Termo de Referência, entregue em desacordo com as condições contratuais, exigindo imediatas providências corretivas."
+(78 de 96) "Solicitar, acompanhar e fiscalizar a execução do objeto deste Termo de Referência."
+(71 de 96) "OBRIGAÇÕES DA CONTRATADA 8.2.1 Constituem obrigações da contratada, além das resultantes da aplicação da Lei Federal nº 14.133/2021, as constantes neste de Termo de Referência, no Edital de Licitação, na proposta comercial e demais normas pertinentes."
+(74 de 96) "Arcar com todos os custos e encargos fiscais e comerciais que incidam ou venham a incidir, direta e indiretamente, sobre o objeto deste Termo de Referência."
+(67 de 96) "Assumir inteira responsabilidade técnica e administrativa sobre o objeto deste Termo de Referência, não podendo transferir a terceiros a responsabilidade por problemas de execução do objeto."
+(74 de 96) "Atender, prontamente, quaisquer solicitações e exigências do contratante, inerentes à execução do objeto deste Termo de Referência."
+(73 de 96) "Comparecer, sempre que convocado, no prazo de 48h (quarenta e oito horas), para tratar de assuntos relativos à execução do objeto deste Termo de Referência."
+(74 de 96) "Comunicar, por escrito, toda e qualquer irregularidade, danos, prejuízos, ocorrência ou circunstância que dificulte ou prejudique a execução do objeto deste Termo de Referência ou comprometa a integridade do patrimônio do contratante, a fim de possibilitar a adoção das medidas cabíveis, prestando os esclarecimentos necessários."
+(69 de 96) "Cumprir o disposto no artigo 7º, inciso XXXIII, da Constituição da República Federativa do Brasil de 1988, ou seja, é proibido o trabalho noturno, perigoso ou insalubre a [muda] de 18 (dezoito) anos e de qualquer trabalho a [muda] de 16 (dezesseis) anos, salvo na condição de aprendiz, a partir de 14 (quatorze) anos."
+(70 de 96) "Emitir nota fiscal dos produtos do objeto deste Termo de Referência efetivamente entregues, na forma prevista na legislação vigente, nas condições e valores pactuados, apresentando-a ao contratante para conferência, “atesto” e programação de pagamento, e pagar, nos respectivos vencimentos, os tributos devidos."
+(68 de 96) "Exigir que seus empregados e preposto, durante o período de permanência nas dependências do contratante, estejam uniformizados e identificados."
+(75 de 96) "Eximir o contratante de eventuais responsabilidades, solidária ou subsidiária, que porventura venha a ser-lhe imputada pelas obrigações ou encargos trabalhistas devidos pela contratada."
+(68 de 96) "Fornecer o objeto deste Termo de Referência com excelência, presteza e eficiência, conforme estabelecido neste Termo, e de acordo com as normas e especificações legais, com os recursos necessários ao perfeito cumprimento das cláusulas contratuais."
+(70 de 96) "Fornecer, quando solicitado e no prazo máximo de 05 (cinco) dias úteis, informações e documentos pertinentes à execução do objeto deste Termo de Referência, facultando a fiscalização e a realização de auditorias, desde que agendadas, e o acesso à fiscalização do contratante."
+(74 de 96) "Fornecer, quando solicitado e no prazo máximo de 05 (cinco) dias úteis, os documentos que comprovem o correto e tempestivo pagamento de todos os encargos previdenciários, trabalhistas, fiscais e comerciais decorrentes da execução do objeto deste Termo de Referência."
+(70 de 96) "Garantir a continuidade de execução do objeto deste Termo de Referência nas mesmas condições contratuais no caso de cisão, fusão ou incorporação da contratada."
+(66 de 96) "Instruir seus empregados e preposto a tratar os representantes do contratante com cordialidade, urbanidade e respeito."
+(68 de 96) "Manter, durante a execução do objeto deste Termo de Referência, todas as condições de habilitação e qualificação exigidas neste Termo de Referência, observando os princípios da proporcionalidade e da razoabilidade."
+(74 de 96) "Manter o sigilo, sob pena de responsabilidade civil, penal e administrativa, sob todo e qualquer assunto de interesse do contratante ou de terceiros, de que tomar conhecimento em razão da execução do objeto deste Termo de Referência, devendo orientar e cientificar seus empregados e preposto nesse sentido."
+(70 de 96) "Não veicular, em nenhuma hipótese, publicidade ou qualquer outra informação acerca da execução do objeto deste Termo de Referência."
+(69 de 96) "Publicar, na forma da lei, as demonstrações financeiras e manter os registros contábeis de todas as operações em conformidade com os princípios fundamentais de contabilidade e as normas técnicas brasileiras de contabilidade aprovadas pelo Conselho Federal de Contabilidade."
+(61 de 96) "Reparar, corrigir ou substituir, às suas expensas, no todo ou em parte, no local de entrega e dentro prazo máximo de até 05 (cinco) dias úteis, o produto do objeto em que se [muda] vícios, defeitos ou incorreções, ou cuja descrição não atenda às constantes neste Termo de Referência, sem que caiba qualquer acréscimo no preço contratado e sem prejuízo da aplicação de sanções previstas na legislação vigente."
+(70 de 96) "Responsabilizar-se pelos danos causados diretamente ao contratante ou a terceiros, decorrentes de culpa ou dolo, quando da execução do objeto deste Termo de Referência, procedendo imediatamente a indenizações cabíveis e assumindo inteiramente o ônus decorrente."
+(68 de 96) "Responsabilizar-se por seus empregados e preposto durante a execução do objeto deste Termo de Referência, às suas expensas, em caso de doença, mal súbito, acidente de trabalho ou quaisquer outros acontecimentos desta natureza, garantindo-lhes tudo quanto às leis trabalhistas e previdenciárias lhes assegurem, assumindo ainda as responsabilidades civil e penal, bem como as demais sanções legais decorrentes do descumprimento dessas responsabilidades."
+(72 de 96) "Responsabilizar-se por todos os encargos de eventual demanda trabalhista, civil ou penal, relacionada à execução do objeto deste Termo de Referência, originariamente ou vinculada por prevenção, conexão ou continência."
+(72 de 96) "Ressarcir o contratante pelos desembolsos decorrentes de determinações judiciais ou administrativas, para satisfação de obrigações originalmente imputáveis à contratada, inclusive reclamações trabalhistas propostas por empregados ou preposto."
+(71 de 96) "Solicitar anuência do contratante em caso de alteração no procedimento de execução do objeto deste Termo de Referência."
+(70 de 96) "Zelar para que, durante a execução do objeto deste Termo de Referência, não haja qualquer distinção por motivo de crença, e, em qualquer caso, discriminação fundada em etnia, sexo, cor, trabalho ou convicções políticas."
+(48 de 96) "Zelar e garantir a boa qualidade do insumo, em consonância com os parâmetros de qualidade fixados e exigidos pelas normas técnicas pertinentes, expedidas pelo Poder Público e seguir critérios vigentes de sustentabilidade ambiental."
+
+9. SANÇÕES
+(83 de 96) "O contratado que cometer qualquer das infrações previstas no artigo 155 da Lei Federal nº 14.133/2021, ficará sujeita, sem prejuízo da responsabilidade civil e criminal, às sanções dispostas no seu artigo 156, sendo observado ainda, quando couber, o disposto nos artigos 157 a 163 da mesma Lei."
+(81 de 96) "A aplicação das penalidades previstas nos incisos III e IV do caput do art. 156 da Lei Federal nº 14.133, de 2021 realizar-se-á em processo administrativo incidental ao processo de contratação ou no processo de execução contratual que assegurará o contraditório e a ampla defesa ao contratado."
+(84 de 96) "A autoridade competente, na aplicação das sanções, levará em consideração a natureza e a gravidade da conduta do infrator, as peculiaridades do caso concreto, as circunstâncias agravantes ou atenuantes, bem como o dano causado à Administração, observado o princípio da proporcionalidade."
+(85 de 96) "A aplicação de sanções administrativas não reduz nem isenta a obrigação do Contratado de indenizar integralmente eventuais danos causados a Administração ou a terceiros, que poderão ser apurados no mesmo processo administrativo sancionatório, com amparo na Lei Federal nº 14.133/2021."
+
+CUIDADO AO USAR ESTE FORMATO
+1. O texto fixo traz um número de lei errado: "14.1333/2021", em 52 dos 96 termos. O certo é 14.133/2021. Copiar esse trecho reprova o documento na hora (366).
+2. 13 dos 96 termos citam a Lei 8.666, que não vale mais. Não verifiquei em que contexto cada um cita.
+3. Só 3 dos 96 falam em ciclo de vida, que a Lei 14.133 pede na descrição da solução (art. 6º, XXIII, c). Não há título próprio para isso.
+4. Trecho copiado de outra compra aparece no original. No Pregão 87, de material para cirurgia, a parte da garantia fala em consultoria de tecnologia da informação.
+5. O prazo de pagamento, a multa e os prazos do texto fixo são os dos termos publicados. A norma da data da compra continua mandando.

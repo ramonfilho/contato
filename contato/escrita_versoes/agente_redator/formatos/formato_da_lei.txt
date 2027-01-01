@@ -1,0 +1,111 @@
+FORMATO DA LEI, PARA AS SECRETARIAS SEM FORMATO PRÓPRIO
+Gravado em 31/12/2026 às 11:24.
+
+Base: as partes do termo de referência na Lei 14.133, art. 6º, XXIII, letras a a j.
+Quem usa: 71 dos 240 termos. O programa achou as dez partes em 44 deles, e em 41 na mesma ordem da lei. Achou nove partes em 17, oito em 7 e sete em 3.
+Em 51 dos 71 o cabeçalho é da Secretaria de Licitação e Contratos. O cabeçalho pode ser do edital, e não prova quem escreveu o termo.
+Em quais compras: 34 de material, 17 de serviço contínuo, 13 de serviço de uma vez só, 4 fora dos seis tipos, 2 de locação e 1 de saúde.
+
+ESTRUTURA, NA ORDEM, COM O QUE MUDA DE UMA COMPRA PARA OUTRA
+As dez partes da lei, com o título mais usado e o número de termos em que ele, ou um parecido, aparece:
+1. CONDIÇÕES GERAIS DA CONTRATAÇÃO (letra a, o objeto). Muda: o objeto, a tabela de itens com quantidade e preço, a natureza, a vigência, a prorrogação e a linha do plano anual.
+2. FUNDAMENTAÇÃO E DESCRIÇÃO DA NECESSIDADE DA CONTRATAÇÃO (letra b). Muda inteira: o motivo e a referência ao estudo técnico. Em 12 termos o título é de justificativa.
+3. DESCRIÇÃO DA SOLUÇÃO COMO UM TODO CONSIDERADO O CICLO DE VIDA DO OBJETO (letra c, 62 de 71). Muda inteira.
+4. REQUISITOS DA CONTRATAÇÃO (letra d, 69 de 71). As subpartes se repetem: sustentabilidade, fabricante ou modelo, amostra, carta de solidariedade, subcontratação e garantia. Muda: a resposta e o motivo de cada uma.
+5. MODELO DE EXECUÇÃO DO OBJETO (letra e, 67 de 71). Muda: prazo, local, horário, etapas e garantia do produto.
+6. MODELO DE GESTÃO DO CONTRATO (letra f, 57 de 71, e em outros 13 como gestão e fiscalização). Muda: gestor e fiscal. As tarefas de cada um se repetem.
+7. CRITÉRIOS DE MEDIÇÃO E DE PAGAMENTO (letra g, 68 de 71). As subpartes se repetem: recebimento, liquidação, prazo, forma, antecipação e cessão de crédito. Muda: os prazos e a medição do serviço.
+8. FORMA E CRITÉRIOS DE SELEÇÃO DO FORNECEDOR E FORMA DE FORNECIMENTO (letra h, 68 de 71). As subpartes se repetem: critério, forma de fornecimento e habilitação jurídica, fiscal, econômica e técnica. Muda: o tipo de disputa, o critério e a exigência técnica.
+9. ESTIMATIVAS DO VALOR DA CONTRATAÇÃO (letra i, 63 de 71). Muda: o valor e a origem dos preços.
+10. ADEQUAÇÃO ORÇAMENTÁRIA (letra j, 55 de 71, e em outros 15 como dotação orçamentária). Muda: a dotação e a fonte.
+
+Partes que vêm depois, e que variam de uma secretaria para outra:
+INFRAÇÕES E SANÇÕES ADMINISTRATIVAS (70 de 71), OBRIGAÇÕES DAS PARTES (34, e em outros termos separadas por parte), ACESSO À INFORMAÇÃO (28), GERENCIAMENTO DA ATA DE REGISTRO DE PREÇOS (18, só no registro de preços), DO REAJUSTE (15), GARANTIA, MANUTENÇÃO E ASSISTÊNCIA TÉCNICA (15), DAS ALTERAÇÕES (11), DA EXTINÇÃO CONTRATUAL (9) e participação de pequena empresa e consórcio (6).
+
+COMO LER O TEXTO QUE SE REPETE
+- O número na frente diz em quantos termos a frase aparece, entre os 71 deste formato.
+- Entraram as frases que aparecem em metade dos termos ou mais. É só o corte da lista, e não uma regra de qualidade.
+- O texto é literal, com os erros do original. [muda] mostra o pedaço que varia de um termo para outro.
+- Cada frase foi procurada de novo no texto dos termos por programa, e todas foram achadas.
+
+TEXTO QUE SE REPETE (literal)
+
+6. GESTÃO
+(46 de 71) "O contrato deverá ser executado fielmente pelas partes, de acordo com as cláusulas avençadas e as normas da Lei nº 14.133, de [muda] e cada parte responderá pelas consequências de sua inexecução total ou parcial."
+(37 de 71) "O órgão ou entidade poderá convocar representante da empresa para adoção de providências que devam ser cumpridas de imediato."
+(44 de 71) "Prestar apoio técnico e operacional ao gestor do contrato com informações pertinentes às suas competências;"
+(42 de 71) "Anotar no histórico de gerenciamento do contrato todas as ocorrências relacionadas à execução do contrato, com a descrição do que for necessário para a regularização das faltas ou dos defeitos observados;"
+(42 de 71) "Emitir notificações para a correção de rotinas ou de qualquer inexatidão ou irregularidade constatada, com a definição de prazo para a correção;"
+(50 de 71) "Informar ao gestor do contato, em tempo hábil, a situação que demandar decisão ou adoção de medidas que ultrapassem a sua competência, para que adote as medidas necessárias e saneadoras, se for o caso;"
+(48 de 71) "fiscalizar a execução do contrato para que sejam cumpridas as condições estabelecidas, de modo a assegurar os melhores resultados para a administração, com a conferência das notas fiscais e das documentações exigidas para o pagamento e, após o ateste, que certifica o recebimento provisório, encaminhar ao gestor de contrato para ratificação;"
+(36 de 71) "comunicar ao gestor do contrato, em tempo hábil, o término do contrato sob sua responsabilidade, com vistas à renovação tempestiva ou à prorrogação contratual;"
+(46 de 71) "participar da atualização do relatório de riscos durante a fase de gestão do contrato, em conjunto com o fiscal administrativo e com o setorial, conforme o disposto no inciso VII do caput do art. [muda]"
+(43 de 71) "auxiliar o gestor do contrato com as informações necessárias, na elaboração do documento comprobatório da avaliação realizada na fiscalização do cumprimento de obrigações assumidas pelo contratado, conforme o disposto no inciso VIII do caput do art. 20;"
+(38 de 71) "Realizar o recebimento provisório do objeto do contrato referido no art. 24, mediante termo detalhado que comprove o cumprimento das exigências de caráter [muda]"
+(42 de 71) "Participar da atualização do relatório de riscos durante a fase de gestão do contrato, em conjunto com o fiscal técnico e com o setorial, conforme o disposto no inciso VII do caput do art. [muda]"
+(45 de 71) "coordenar as atividades relacionadas à fiscalização técnica, administrativa e setorial, de que tratam os incisos II, III e IV do caput do art. 19 do Decreto [muda] nº [muda]"
+(38 de 71) "acompanhar os registros realizados pelos fiscais do contrato das ocorrências relacionadas à execução do contrato e as medidas adotadas, e informar à autoridade superior àquelas que ultrapassarem a sua competência;"
+(54 de 71) "acompanhar a manutenção das condições de habilitação do contratado, para fins de empenho de despesa e de pagamento, e anotar os problemas que obstem o fluxo normal da liquidação e do pagamento da despesa no relatório de riscos eventuais;"
+(53 de 71) "coordenar a rotina de acompanhamento e de fiscalização do contrato, cujo histórico de gerenciamento deverá conter todos os registros formais da execução, a exemplo da ordem de serviço, do registro de ocorrências, das alterações e das prorrogações contratuais, e elaborar relatório com vistas à verificação da necessidade de adequações do contrato para fins de atendimento da finalidade da Administração;"
+(48 de 71) "coordenar os atos preparatórios à instrução processual e ao envio da documentação pertinente ao setor de contratos para a formalização dos procedimentos de que trata o inciso I do caput do art. 19 do Decreto [muda] nº [muda]"
+(53 de 71) "elaborar o relatório final de que trata a alínea [muda] do inciso VI do § 3º do art. 174 da Lei Federal nº 14.133, de 2021, com as informações obtidas durante a execução do contrato;"
+(48 de 71) "coordenar a atualização contínua do relatório de riscos durante a gestão do contrato, com apoio dos fiscais técnico, administrativo e setorial;"
+(53 de 71) "emitir documento comprobatório da avaliação realizada pelos fiscais técnico, administrativo e setorial quanto ao cumprimento de obrigações assumidas pelo contratado, com menção ao seu desempenho na execução contratual, baseado em indicadores objetivamente definidos e aferidos, e a eventuais penalidades aplicadas, a constarem do cadastro de atesto de cumprimento de obrigações conforme disposto em regulamento;"
+(46 de 71) "[muda] tomar providências para a formalização de processo administrativo de responsabilização para fins de aplicação de sanções, a ser conduzido pela comissão de que trata o art. 158 da Lei Federal nº 14.133, de 2021, ou pelo agente ou pelo setor competente para tal, conforme o caso."
+(43 de 71) "As comunicações entre o órgão ou entidade e a contratada devem ser realizadas por escrito sempre que o ato exigir tal formalidade, admitindo-se o uso de mensagem eletrônica para esse fim."
+
+7. MEDIÇÃO E PAGAMENTO
+(39 de 71) "O recebimento provisório ou definitivo não excluirá a responsabilidade civil pela solidez e pela segurança dos [muda] nem a responsabilidade ético-profissional pela perfeita execução do contrato."
+(42 de 71) "Para fins de liquidação, o setor competente deverá verificar se a nota fiscal ou instrumento de cobrança equivalente apresentado expressa os elementos necessários e essenciais do documento, tais como:"
+(46 de 71) "eventual destaque do valor de retenções tributárias [muda]"
+(46 de 71) "Havendo erro na apresentação da nota fiscal ou instrumento de cobrança equivalente, ou circunstância que impeça a liquidação da despesa, esta ficará sobrestada até que o contratado providencie as medidas saneadoras, reiniciando-se o prazo após a comprovação da regularização da situação, sem ônus ao [muda]"
+(36 de 71) "Não havendo regularização ou sendo a defesa considerada improcedente, o contratante deverá comunicar aos órgãos responsáveis pela fiscalização da regularidade fiscal quanto à inadimplência do contratado, bem como quanto à existência de pagamento a ser efetuado, para que sejam acionados os meios pertinentes e necessários para garantir o recebimento de seus créditos."
+(46 de 71) "O pagamento será realizado por meio de ordem bancária, para crédito em banco, agência e conta corrente indicados pelo contratado."
+(49 de 71) "Será considerada data do pagamento o dia em que constar como emitida a ordem bancária para pagamento."
+(46 de 71) "Quando do pagamento, será efetuada a retenção tributária prevista na legislação aplicável."
+(42 de 71) "Independentemente do percentual de tributo inserido na planilha, quando houver, serão retidos na fonte, quando da realização do pagamento, os percentuais estabelecidos na legislação vigente."
+(44 de 71) "O contratado regularmente optante pelo Simples Nacional, nos termos da Lei Complementar nº 123, de 2006, não sofrerá a retenção tributária quanto aos impostos e contribuições abrangidos por aquele regime. No entanto, o pagamento ficará condicionado à apresentação de comprovação, por meio de documento oficial, de que faz jus ao tratamento tributário favorecido previsto na referida Lei Complementar."
+
+8. SELEÇÃO DO FORNECEDOR
+(51 de 71) "Os documentos apresentados deverão estar acompanhados de todas as alterações ou da consolidação respectiva."
+(50 de 71) "Habilitação fiscal, social e trabalhista"
+(46 de 71) "Prova de inscrição no Cadastro Nacional de Pessoas Jurídicas ou no Cadastro de Pessoas Físicas, conforme o caso;"
+(60 de 71) "Prova de regularidade fiscal perante a Fazenda Nacional, mediante apresentação de certidão expedida conjuntamente pela Secretaria da Receita Federal do Brasil (RFB) e pela Procuradoria-Geral da Fazenda Nacional (PGFN), referente a todos os créditos tributários federais e à Dívida Ativa da União (DAU) por elas administrados, inclusive aqueles relativos à Seguridade Social, nos termos da Portaria Conjunta nº 1.751, de 02 de outubro de 2014, do Secretário da Receita Federal do Brasil e da Procuradora-Geral da Fazenda Nacional."
+(51 de 71) "Prova de regularidade com o Fundo de Garantia do Tempo de Serviço (FGTS);"
+(56 de 71) "Prova de inexistência de débitos inadimplidos perante a Justiça do Trabalho, mediante a apresentação de certidão negativa ou positiva com efeito de negativa, nos termos do Título VII-A da Consolidação das Leis do Trabalho, aprovada pelo Decreto-Lei nº 5.452, de 1º de maio de 1943;"
+(47 de 71) "Prova de inscrição no cadastro de contribuintes [muda] relativo ao domicílio ou sede do fornecedor, pertinente ao seu ramo de atividade e compatível com o objeto contratual;"
+(36 de 71) "Prova de regularidade com a Fazenda Estadual [muda] do domicílio ou sede do fornecedor, relativa à atividade em cujo exercício contrata ou concorre;"
+(54 de 71) "Caso o fornecedor seja considerado isento dos tributos [muda] relacionados ao objeto contratual, deverá comprovar tal condição mediante a apresentação de declaração da Fazenda respectiva do seu domicílio ou sede, ou outra equivalente, na forma da [muda]"
+(49 de 71) "O fornecedor enquadrado como microempreendedor individual que pretenda auferir os benefícios do tratamento diferenciado previstos na Lei Complementar n. 123, de 2006, estará dispensado da prova de inscrição nos cadastros de contribuintes estadual e municipal."
+(42 de 71) "Empresário individual: inscrição no Registro Público de Empresas Mercantis, a cargo da Junta Comercial da respectiva sede;"
+(37 de 71) "Sociedade simples: inscrição do ato constitutivo no Registro Civil de Pessoas Jurídicas do local de sua sede, acompanhada de documento comprobatório de seus administradores;"
+(44 de 71) "Filial, sucursal ou agência de sociedade simples ou empresária: inscrição do ato constitutivo da filial, sucursal ou agência da sociedade simples ou empresária, respectivamente, no Registro Civil das Pessoas Jurídicas ou no Registro Público de Empresas Mercantis onde opera, com averbação no Registro onde tem sede a [muda]"
+
+INFRAÇÕES E SANÇÕES
+(42 de 71) "[muda] causa à inexecução parcial do contrato;"
+(56 de 71) "[muda] causa à inexecução parcial do contrato que cause grave dano à Administração, ao funcionamento dos serviços públicos ou ao interesse coletivo;"
+(41 de 71) "[muda] causa à inexecução total do contrato;"
+(45 de 71) "[muda] de entregar a documentação exigida para o certame;"
+(42 de 71) "[muda] manter a proposta, salvo em decorrência de fato superveniente devidamente justificado;"
+(44 de 71) "[muda] celebrar o contrato ou não entregar a documentação exigida para a contratação, quando convocado dentro do prazo de validade de sua proposta;"
+(41 de 71) "[muda] o retardamento da execução ou da entrega do objeto da licitação sem motivo justificado;"
+(40 de 71) "[muda] a licitação ou praticar ato fraudulento na execução do contrato;"
+(55 de 71) "[muda] de modo inidôneo ou cometer fraude de qualquer natureza;"
+(49 de 71) "[muda] ato lesivo previsto no art. 5º da Lei [muda] nº 12.846, de 1º de agosto de 2013.”"
+(36 de 71) "[muda] de inidoneidade para licitar ou contratar."
+(54 de 71) "Na aplicação das sanções serão considerados:"
+(55 de 71) "[muda] natureza e a gravidade da infração cometida;"
+(55 de 71) "[muda] peculiaridades do caso concreto;"
+(56 de 71) "[muda] circunstâncias agravantes ou atenuantes;"
+(40 de 71) "[muda] danos que dela provierem para a Administração Pública;"
+(56 de 71) "[muda] implantação ou o aperfeiçoamento de programa de integridade, conforme normas e orientações dos órgãos de controle."
+(46 de 71) "Se a multa aplicada e as indenizações cabíveis forem superiores ao valor de pagamento eventualmente devido pela Administração ao contratado, além da perda desse valor, a diferença será descontada da garantia prestada ou será cobrada judicialmente."
+(55 de 71) "[muda] a natureza e a gravidade da infração cometida;"
+(55 de 71) "[muda] as peculiaridades do caso concreto;"
+(56 de 71) "[muda] as circunstâncias agravantes ou atenuantes;"
+(56 de 71) "[muda] a implantação ou o aperfeiçoamento de programa de integridade, conforme normas e orientações dos órgãos de controle."
+
+CUIDADO AO USAR ESTE FORMATO
+1. 4 dos 71 termos trazem o número de lei errado "14.1333", e 4 citam a Lei 8.666, que não vale mais.
+2. Só 43 dos 71 citam o estudo técnico, e a letra b da lei pede essa referência. Na compra direta o estudo pode faltar com justificativa aprovada.
+3. A lei fala em documento separado para os preços e as contas da estimativa (letra i). O detalhe fica com a lista do que a lei exige.

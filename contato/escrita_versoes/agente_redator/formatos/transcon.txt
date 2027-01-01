@@ -1,0 +1,174 @@
+FORMATO DA TRANSCON (AUTARQUIA DE TRÂNSITO E TRANSPORTE)
+Gravado em 31/12/2026 às 11:24.
+
+Quem usa: a TransCon, em 12 dos 17 termos dela que dão para ler.
+Em quais compras: 7 dispensas, 2 inexigibilidades, 2 pregões e 1 concorrência, de fevereiro de 2025 a dezembro de 2026.
+Os outros 5 da TransCon não formam um segundo formato. São 3 credenciamentos, 1 concorrência de publicidade e 1 pregão de programa de computador, cada um com uma estrutura.
+
+ESTRUTURA, NA ORDEM, COM O QUE MUDA DE UMA COMPRA PARA OUTRA
+1. OBJETO. Muda: o que se compra, a tabela dos itens e a descrição do serviço.
+2. DA CONTRATAÇÃO (11 de 12). Muda: a vigência, a prorrogação, o reajuste e a divisão em lotes.
+3. JUSTIFICATIVA DA CONTRATAÇÃO E DESCRIÇÃO DA SOLUÇÃO (11 de 12). Muda: o motivo, a conta das quantidades, o motivo de não fazer o estudo e o artigo da compra direta.
+4. REQUISITOS DA CONTRATAÇÃO. As subpartes se repetem: consórcio, subcontratação, sustentabilidade, fabricante ou modelo, carta de solidariedade, garantia da contratação e garantia do objeto. Muda: o sim ou o não de cada uma e o motivo.
+5. FORMA E CRITÉRIOS DE SELEÇÃO DO FORNECEDOR. Tem forma de seleção, aceitação da proposta e amostra. Muda: o tipo de disputa e o critério.
+6. DA QUALIFICAÇÃO TÉCNICO-OPERACIONAL E TÉCNICO-PROFISSIONAL (9 de 12) e DA HABILITAÇÃO ECONÔMICO-FINANCEIRA (6 a 8 de 12). Muda: o que se exige. Uma das duas pode faltar.
+7. EXECUÇÃO DO OBJETO. Tem prazo, local e horário, e condições de recebimento. Muda: o prazo, a parcela e as regras do serviço.
+8. GESTÃO E FISCALIZAÇÃO DA CONTRATAÇÃO. Muda: quem é o gestor e quem é o fiscal.
+9. CONDIÇÕES GERAIS (10 de 12). Trata da nota fiscal e do pagamento. Quase tudo se repete.
+10. OBRIGAÇÕES ESPECÍFICAS DAS PARTES (11 de 12). Tem 10.1 Do Contratante e 10.2 Do Contratado. Quase tudo se repete.
+11. SANÇÕES ADMINISTRATIVAS. Quase nada muda.
+12. ESTIMATIVA DO VALOR DA CONTRATAÇÃO. Muda: o valor total, a tabela de preços e a forma da pesquisa.
+13. ADEQUAÇÃO ORÇAMENTÁRIA (11 de 12, em 1 com o nome de dotação). Muda: a dotação.
+14. DAS VEDAÇÕES (10 de 12). Quase nada muda.
+O número da parte muda quando a 6 vira duas ou quando entra uma parte própria do serviço. A ordem continua a mesma.
+
+COMO LER O TEXTO QUE SE REPETE
+- O número na frente diz em quantos termos a frase aparece, entre os 12 deste formato.
+- Entraram as frases que aparecem em 6 em cada 10 dos termos ou mais. É só o corte da lista, e não uma regra de qualidade.
+- O texto é literal, com os erros do original. [muda] mostra o pedaço que varia de um termo para outro.
+- Cada frase foi procurada de novo no texto dos termos por programa, e todas foram achadas.
+
+TEXTO QUE SE REPETE (literal)
+
+2. DA CONTRATAÇÃO E 3. JUSTIFICATIVA
+(8 de 12) "Encerrado o procedimento de contratação, o licitante declarado vencedor, será convocado para firmar o termo de contrato, aceitar ou retirar o instrumento equivalente, no prazo de 05 (cinco) dias úteis, de acordo com o art. 90 da Lei nº 14.133, de 2021."
+(9 de 12) "Do agrupamento de itens em lotes:"
+(10 de 12) "JUSTIFICATIVA DA CONTRATAÇÃO E DESCRIÇÃO DA SOLUÇÃO"
+
+4. REQUISITOS
+(8 de 12) "Não será admitida a subcontratação parcial ou total do objeto contratual."
+(9 de 12) "Da indicação de marcas ou modelos:"
+(8 de 12) "Não serão exigidas marcas ou modelos específicos para a contratação."
+(8 de 12) "Da exigência de carta de solidariedade:"
+(9 de 12) "Não será exigida a apresentação de carta de solidariedade na presente contratação."
+(9 de 12) "[muda] 4.3.1. Os critérios de sustentabilidade da contratação devem ser atendidos preferencialmente de acordo com os seguintes requisitos:"
+
+5. SELEÇÃO DO FORNECEDOR
+(11 de 12) "Da forma de seleção e critério de julgamento da proposta:"
+(11 de 12) "Dos critérios da aceitabilidade da proposta"
+(12 de 12) "A proposta comercial deverá ser inserida no sistema eletrônico, em campo próprio e conter minimamente as seguintes informações:"
+(12 de 12) "Descrição completa e detalhada do objeto e dos seus itens individualizados;"
+(11 de 12) "Valor unitário dos itens e valor total para todo o período, incluídos as despesas tais como: impostos, fretes, seguros, encargos sociais e fiscais e quaisquer outras que incidirem sobre a prestação do serviço;"
+(11 de 12) "Validade da proposta de 60 (sessenta) dias contados da data de abertura da sessão pública estabelecida no preâmbulo do instrumento convocatório;"
+(11 de 12) "Todos os preços ofertados deverão ser apresentados em moeda corrente nacional, em algarismos com duas casas decimais (ou mais casas decimais, mediante justificativa) após a vírgula;"
+(10 de 12) "Caso a proposta e os documentos que a acompanham sejam assinados por mandatário, deverão ser encaminhados, também a procuração e cópia da carteira de identidade do mandatário subscritor;"
+(10 de 12) "O instrumento de procuração, deverá ser apresentado em instrumento público (lavrado em Cartório) ou instrumento particular, com firma reconhecida em Cartório ou por meio de assinatura digital por pessoa física ou jurídica em meio eletrônico, mediante certificado digital emitido em âmbito da Infraestrutura de Chaves Públicas Brasileira (ICP- Brasil)."
+(10 de 12) "Serão desclassificadas, de acordo com o art. 59 da Lei nº 14.133, de 2021, as propostas que: [muda]"
+(11 de 12) "Não obedecerem às especificações técnicas pormenorizadas no instrumento convocatório;"
+(10 de 12) "Apresentarem preços inexequíveis ou permanecerem acima do orçamento estimado para a contratação;"
+(11 de 12) "Não tiverem sua exequibilidade demonstrada, quando exigido pela Administração;"
+(11 de 12) "Apresentarem desconformidade com quaisquer outras exigências do instrumento convocatório, desde que insanável."
+(8 de 12) "A proposta deverá ser apresentada, conforme modelo a seguir:"
+(9 de 12) "Não será exigida a apresentação de amostras nessa contratação."
+
+7. EXECUÇÃO DO OBJETO
+(10 de 12) "O prazo para recebimento definitivo poderá ser excepcionalmente prorrogado, de forma justificada, por igual período, quando houver necessidade de diligências para a aferição do atendimento das exigências contratuais."
+(10 de 12) "No caso de controvérsia sobre a execução do objeto, quanto à dimensão, qualidade e quantidade, deverá ser observado o teor do art. 143 da [muda] 14.133, de 2021, [muda] ao fornecedor para emissão de Nota Fiscal no que diz respeito à parcela incontroversa da execução do objeto, para efeito de liquidação e pagamento."
+(9 de 12) "O prazo para a solução, pelo Contratado, de inconsistências na execução do objeto ou de saneamento da nota fiscal ou de instrumento de cobrança equivalente, verificadas pela Administração durante a análise prévia à liquidação de despesa, não será computado para os fins do recebimento definitivo."
+
+8. GESTÃO E FISCALIZAÇÃO
+(11 de 12) "contrato deverá ser executado fielmente pelas partes, de acordo com as cláusulas avençadas e as normas desta Lei, e cada parte responderá pelas consequências de sua inexecução total ou parcial, conforme art. 115 da Lei nº 14.133, de 2021."
+(11 de 12) "A execução do contrato deverá ser acompanhada e fiscalizada por 1 (um) ou mais gestores e fiscais do contrato, representantes da Administração especialmente designados conforme requisitos estabelecidos no art. 7º da Lei nº 14.133, de 2021, ou pelos respectivos substitutos, conforme art. 117 da Lei nº 14.133, de 2021."
+(11 de 12) "Em caso de eventual irregularidade, inexecução ou desconformidade na execução do contrato, o fiscal do contrato dará ciência ao Contratado, por escrito, para adoção das providências necessárias para sanar as falhas apontadas, determinando prazo para a correção."
+(11 de 12) "fiscal do contrato anotará em registro próprio todas as ocorrências relacionadas à execução do contrato, determinando o que for necessário para a regularização das faltas ou dos defeitos observados, de acordo com o [muda] 1º, art. 117 da Lei nº 14.133, de 2021."
+(10 de 12) "Caberão ao gestor os controles administrativos/financeiros necessários ao pleno cumprimento do contrato."
+(11 de 12) "O fiscal do contrato informará a seus superiores e ao gestor do contrato, em tempo hábil para a adoção das medidas convenientes, a situação que demandar decisão ou providência que ultrapasse sua competência, conforme 8 2º, art. 117 da [muda] 14.133, de 2021."
+(11 de 12) "fiscalização de que trata esta cláusula não exclui, nem reduz a responsabilidade do Contratado por quaisquer irregularidades, inexecuções ou desconformidades havidas na execução do objeto, aí incluídas imperfeições de natureza técnica ou aquelas provenientes de vício redibitório, como tal definido pela lei civil."
+(11 de 12) "Contratante reserva-se ao direito de rejeitar, no todo ou em parte, o objeto da contratação, caso o mesmo afaste-se das especificações deste termo de referência, do instrumento convocatório e de seus anexos, e da proposta comercial do Contratado."
+(11 de 12) "Constatada a ocorrência de descumprimento total ou parcial do contrato, deverão ser observadas as disposições dos art. 155 a 163 da Lei nº 14.133, de 2021, a fim de apurar a responsabilidade do Contratado e eventualmente aplicar sanções."
+(11 de 12) "As comunicações entre o órgão ou entidade e o Contratado devem ser realizadas por escrito sempre que o ato exigir tal formalidade, admitindo-se o uso de mensagem eletrônica para esse fim."
+
+9. CONDIÇÕES GERAIS
+(8 de 12) "[muda] liquidação será efetuada no prazo de até 30 (trinta) dias corridos contados da data da entrega definitiva do [muda] e respectivo aceite do Contratante."
+(10 de 12) "Para fins de liquidação, o setor competente deverá verificar se a nota fiscal ou instrumento de cobrança equivalente apresentado expressa os elementos necessários e essenciais do documento, tais como:"
+(10 de 12) "Os dados do contrato e do órgão Contratante;"
+(10 de 12) "O período respectivo de execução do contrato;"
+(11 de 12) "Havendo erro na apresentação da nota fiscal ou instrumento de cobrança equivalente, ou circunstância que impeça a liquidação da despesa, esta ficará sobrestada até que o Contratado providencie as medidas saneadoras, reiniciando-se o prazo após a comprovação da regularização da situação, sem ônus ao Contratante;"
+(11 de 12) "[muda] fiscal ou o instrumento de cobrança equivalente deverá ser acompanhado da comprovação da regularidade fiscal disposta no art. 68 da Lei nº 14.133, de 2021."
+(10 de 12) "O pagamento será efetuado através do sistema da TransCon, por meio de ordem bancária emitida por processamento eletrônico, a crédito do beneficiário em um dos bancos que o fornecedor indicar, no prazo de até 30 (trinta) dias corridos, contados a partir da data final do período de adimplemento a que se referir, com base nos documentos fiscais devidamente conferidos e aprovados pelo Contratante."
+(11 de 12) "No caso de atraso pelo Contratante, por culpa exclusiva da Administração, os valores devidos ao Contratado serão atualizados monetariamente entre o termo final do prazo de pagamento até a data de sua efetiva realização, de acordo com a variação do Sistema Especial de Liquidação e Custódia — SELIC."
+(9 de 12) "Quando do pagamento, será efetuada a retenção tributária prevista na legislação aplicável. [muda]"
+(11 de 12) "Independentemente do percentual de tributo inserido pelo Contratado na planilha de custo, quando houver, serão retidos na fonte, quando da realização do pagamento, os percentuais estabelecidos na legislação vigente."
+(11 de 12) "O Contratado regularmente optante pelo Simples Nacional, nos termos da Lei Complementar nº 123, de 2006, não sofrerá a retenção tributária quanto aos impostos e contribuições abrangidos por aquele regime. No entanto, o pagamento ficará condicionado à apresentação de comprovação, por meio de documento oficial, de que faz jus ao tratamento tributário favorecido previsto na referida Lei Complementar."
+
+10. OBRIGAÇÕES
+(10 de 12) "Exigir o cumprimento de todas as obrigações assumidas pela Contratada, de acordo com o contrato e seus anexos."
+(10 de 12) "Notificar o Contratado, por escrito, sobre vícios, defeitos ou incorreções verificadas no objeto fornecido, para que seja por ele substituído, reparado ou corrigido, no total ou em parte, às suas expensas."
+(10 de 12) "Acompanhar e fiscalizar a execução do contrato, e atestar nas notas fiscais/faturas o efetivo fornecimento do objeto [muda] Termo de Referência."
+(11 de 12) "Rejeitar, no todo ou em parte os [muda] entregues, quando em desacordo com as especificações constantes na nota de empenho, no Termo de Referência e/ou na proposta comercial do Contratado."
+(11 de 12) "Comunicar o Contratado para emissão de Nota Fiscal pertinente à parcela incontroversa da execução do objeto, para efeito de liquidação e pagamento, quando houver controvérsia parcial sobre a execução do objeto, quanto à dimensão, qualidade e quantidade, conforme o art. 143 da Lei nº 14.133, de 2021."
+(9 de 12) "Solicitar o reparo, a correção, a remoção ou a substituição dos materiais em que se verificarem vícios, defeitos ou incorreções."
+(11 de 12) "Efetuar o pagamento ao Contratado do valor correspondente ao fornecimento do objeto, no prazo, forma e condições estabelecidos no presente instrumento."
+(12 de 12) "Prestar as informações e os esclarecimentos que venham a ser solicitados pelo Contratado."
+(10 de 12) "Aplicar ao Contratado as sanções legais e regulamentares."
+(11 de 12) "Exigir o cumprimento dos recolhimentos tributários, trabalhistas e previdenciários por meio dos documentos pertinentes."
+(11 de 12) "A Administração não responderá por quaisquer compromissos assumidos pela Contratada com terceiros, ainda que vinculados à execução [muda] Termo de Contrato, bem [muda] por qualquer dano causado a terceiros em decorrência de ato da Contratada, de seus empregados, prepostos ou subordinados."
+(12 de 12) "Contratado deve cumprir todas as obrigações constantes deste instrumento e seus anexos, nas quantidades, prazos e condições pactuadas, assumindo exclusivamente seus os riscos e as despesas decorrentes da boa e perfeita execução do objeto, observando, ainda, as obrigações a seguir dispostas:"
+(10 de 12) "Indicar preposto para representá-la durante toda a execução do contrato; [muda]"
+(10 de 12) "Efetuar a entrega do objeto em perfeitas condições, conforme especificações, prazo e local constantes [muda] Termo de Referência, acompanhado da respectiva nota fiscal, na qual constarão as indicações referentes a: marca, fabricante, modelo, procedência e prazo de garantia ou validade;"
+(9 de 12) "Responsabilizar-se pelos vícios e danos decorrentes do objeto, de acordo com o Código de Defesa do Consumidor, Lei nº 8.078, de 1990;"
+(12 de 12) "Comunicar ao Contratante, no prazo máximo de 24 (vinte e quatro) horas que antecede a data da [muda] os motivos que impossibilitem o cumprimento do prazo previsto, com a devida comprovação;"
+(11 de 12) "Atender às determinações regulares emitidas pelo fiscal ou gestor do contrato ou autoridade superior, conforme Inciso [muda] art. 137 da Lei n.º 14.133, de 2021, e prestar todo esclarecimento ou informação por eles solicitados;"
+(9 de 12) "Substituir, reparar ou corrigir, às suas expensas, no prazo fixado neste Termo de Referência, o objeto com avarias ou defeitos;"
+(11 de 12) "Responsabilizar-se pelos vícios e danos decorrentes da execução do objeto, bem como, por todo e qualquer dano causado à Administração ou terceiros, não reduzindo essa responsabilidade a fiscalização ou o acompanhamento da execução contratual pelo Contratante, que ficará autorizado a descontar dos pagamentos devidos ou da garantia, caso exigida, o valor correspondente aos danos sofridos;"
+(11 de 12) "Emitir faturas no valor pactuado, apresentando-as ao Contratante para ateste e pagamento;"
+(8 de 12) "Responsabilizar-se pela garantia dos produtos entregues e dos materiais empregados nos itens solicitados, dentro dos padrões adequados de qualidade, segurança, durabilidade e desempenho, conforme previsto na legislação em vigor e na forma exigida [muda] termo de referência;"
+(12 de 12) "Manter, durante toda a execução do objeto, em compatibilidade com as obrigações assumidas, todas as condições de habilitação e qualificação exigidas na contratação;"
+(11 de 12) "Responsabilizar-se pelo cumprimento de todas as obrigações trabalhistas, previdenciárias, fiscais, comerciais e as demais previstas em legislação específica, cuja inadimplência não transfere a responsabilidade ao Contratante e não onerará o objeto do contrato;"
+(10 de 12) "Comunicar ao Fiscal do contrato, no prazo de 24 (vinte e quatro) horas, qualquer ocorrência anormal ou acidente que se verifique no local da execução do objeto contratual;"
+(12 de 12) "Paralisar, por determinação do Contratante, qualquer atividade que não esteja sendo executada de acordo com a boa técnica ou que coloque em risco a segurança de pessoas ou bens de terceiros;"
+(12 de 12) "Cumprir, durante todo o período de execução do contrato, a reserva de cargos prevista em lei para pessoa com deficiência, para reabilitado da Previdência Social ou para aprendiz, bem como as reservas de cargos previstas em outras normas específicas, conforme art. 116 da Lei nº 14.133, de 2021;"
+(11 de 12) "Comprovar a reserva de cargos a que se refere a cláusula acima, quando solicitado pelo fiscal do contrato, com a indicação dos empregados que preencheram as referidas vagas, conforme parágrafo único, art. 116 da Lei nº 14.133, de 2021;"
+(12 de 12) "Guardar sigilo sobre todas as informações obtidas em decorrência do cumprimento do [muda]"
+(11 de 12) "Arcar com o ônus decorrente de eventual equívoco no dimensionamento quantitativos de sua proposta, inclusive quanto aos custos variáveis decorrentes de [muda] futuros e incertos, devendo complementá-los, caso o previsto inicialmente em sua proposta não seja satisfatório para o atendimento do objeto da contratação, exceto quando ocorrer algum dos eventos arrolados no inciso Il, alínea d, art. 124 da Lei nº 14.133, de 2021."
+(11 de 12) "Cumprir, além dos postulados legais vigentes de âmbito federal, estadual ou municipal, as normas de segurança do Contratante;"
+(9 de 12) "Alocar os empregados necessários, com habilitação e conhecimento adequados, ao perfeito cumprimento das cláusulas deste contrato, fornecendo os materiais, equipamentos, ferramentas e utensílios demandados, cuja quantidade, qualidade e tecnologia deverão atender às recomendações de boa técnica e a legislação de regência;"
+(10 de 12) "Conduzir os trabalhos com estrita observância às normas da legislação pertinente, cumprindo as determinações dos Poderes Públicos, mantendo sempre limpo o local de execução do objeto e nas melhores condições de segurança, higiene e disciplina;"
+(10 de 12) "Submeter previamente, por escrito, ao Contratante, para análise e aprovação, quaisquer mudanças nos métodos executivos que fujam às especificações do memorial descritivo ou instrumento congênere;"
+(12 de 12) "Não permitir a utilização de qualquer trabalho do menor de dezesseis anos, exceto na condição de aprendiz para os maiores de quatorze anos, nem permitir a utilização do trabalho do menor de dezoito anos em trabalho noturno, perigoso ou insalubre."
+(8 de 12) "Receber o objeto no prazo e condições estabelecidas no Termo de Referência;"
+
+11. SANÇÕES
+(11 de 12) "O Contratado que cometer qualquer das infrações, previstas na Lei nº 14.133, de 2021, ficará sujeita, sem prejuízo da responsabilidade civil e criminal, às sanções dispostas no seu art. 156, sendo observados ainda, quando couber, o disposto nos arts. 157 a 163 da mesma Lei."
+(11 de 12) "Comete infração administrativa o fornecedor que cometer quaisquer das infrações previstas no art. 155 da Lei nº 14.133, de 2021, quais sejam:"
+(12 de 12) "dar causa à inexecução parcial do contrato;"
+(12 de 12) "dar causa à inexecução parcial do contrato que cause grave dano à Administração, ao funcionamento dos serviços públicos ou ao interesse coletivo;"
+(12 de 12) "dar causa à inexecução total do contrato;"
+(11 de 12) "deixar de entregar a documentação exigida para o certame;"
+(11 de 12) "não manter a proposta, salvo em decorrência de fato superveniente devidamente justificado;"
+(11 de 12) "não celebrar o contrato ou não entregar a documentação exigida para a contratação, quando convocado dentro do prazo de validade de sua proposta;"
+(10 de 12) "ensejar o retardamento da execução ou da entrega do objeto da [muda] sem motivo justificado;"
+(11 de 12) "apresentar declaração ou documentação falsa exigida para o certame ou prestar declaração falsa durante a dispensa eletrônica ou a execução do contrato;"
+(12 de 12) "comportar-se de modo inidôneo ou cometer fraude de qualquer natureza;"
+(10 de 12) "Considera-se comportamento inidôneo, entre outros, a declaração falsa quanto às condições de participação, quanto ao enquadramento como ME/EPP ou o conluio entre os fornecedores, em qualquer momento da dispensa, mesmo após o encerramento da fase de lances."
+(11 de 12) "praticar atos ilícitos com vistas a frustrar os objetivos deste certame."
+(11 de 12) "praticar ato lesivo previsto no art. 5º da Lei nº 12.846, de 1º de agosto de 2013."
+(10 de 12) "O fornecedor que cometer qualquer das infrações discriminadas nos subitens anteriores ficará sujeito, sem prejuízo da responsabilidade civil e criminal, às seguintes sanções:"
+(8 de 12) "c) Impedimento de licitar e contratar no âmbito da Administração Pública direta e indireta do ente federativo que tiver aplicado a sanção, pelo prazo máximo de 3 (três) anos, nos casos dos subitens [muda] a [muda] Termo de Referência, quando não se justificar a imposição de penalidade mais grave;"
+(10 de 12) "d) Declaração de inidoneidade para licitar ou contratar, que impedirá o responsável de licitar ou contratar no âmbito da Administração Pública direta e indireta de todos os entes federativos, pelo prazo mínimo de 3 (três) anos e máximo de 6 (seis) anos, nos casos dos subitens [muda] a [muda] bem como nos demais casos que justifiquem a imposição da penalidade mais grave;"
+(8 de 12) "Na aplicação das sanções serão considerados:"
+(11 de 12) "a natureza e a gravidade da infração cometida;"
+(10 de 12) "as peculiaridades do caso concreto;"
+(10 de 12) "as circunstâncias agravantes ou atenuantes;"
+(10 de 12) "os danos que dela provierem para a Administração Pública;"
+(9 de 12) "a implantação ou o aperfeiçoamento de programa de integridade, conforme normas e orientações dos órgãos de controle."
+(10 de 12) "[muda] multa aplicada e as indenizações cabíveis forem superiores ao valor de pagamento eventualmente devido pela Administração ao contratado, além da perda desse valor, a diferença será cobrada judicialmente."
+(10 de 12) "A penalidade de multa pode ser aplicada cumulativamente com as demais sanções."
+(11 de 12) "Se, durante o processo de aplicação de penalidade, houver indícios de prática de infração administrativa tipificada pela Lei nº 12.846, de 1º de agosto de 2013, como ato lesivo à administração pública nacional ou estrangeira, cópias do processo administrativo necessárias à apuração da responsabilidade da empresa deverão ser remetidas à autoridade competente, com despacho fundamentado, para ciência e decisão sobre a eventual instauração de investigação preliminar ou Processo Administrativo de Responsabilização — PAR."
+(10 de 12) "A apuração e o julgamento das demais infrações administrativas não consideradas como ato lesivo à Administração Pública nacional ou estrangeira nos termos da Lei nº 12.846, de 1º de agosto de 2013, seguirão seu rito normal na unidade administrativa."
+(11 de 12) "O processamento do PAR não interfere no seguimento regular dos processos administrativos específicos para apuração da ocorrência de danos e prejuízos à Administração Pública Federal resultantes de ato lesivo cometido por pessoa jurídica, com ou sem a participação de agente público."
+(9 de 12) "A aplicação de qualquer das penalidades previstas realizar-se-á em processo administrativo que assegurará o contraditório e a ampla defesa ao fornecedor/adjudicatário, observando-se o procedimento previsto na Lei nº 14.133, de 2021, e subsidiariamente na Lei nº 9.784, de 1999."
+(8 de 12) "A aplicação das sanções previstas neste Termo de Referência, em hipótese alguma, [muda] a obrigação de reparação integral do dano causado à Administração Pública."
+(8 de 12) "b) Multa de 10% (dez por cento) sobre o valor estimado do(s) item(s) prejudicado(s) pela conduta do fornecedor, por qualquer das infrações dos subitens [muda]"
+
+14. VEDAÇÕES
+(9 de 12) "Caucionar ou utilizar o Termo de Contrato para qualquer operação financeira;"
+(8 de 12) "Promover por qualquer meio a cessão de direitos creditórios decorrentes desta contratação, sem prévia anuência da Contratante;"
+(8 de 12) "Interromper a execução contratual sob alegação de inadimplemento por parte do CONTRATANTE, salvo nos casos previstos em lei."
+(10 de 12) "A cessão de crédito, de qualquer natureza, a ser feita, dependerá de comprovação da regularidade fiscal e trabalhista da cessionária, bem como da certificação de que a cessionária não se encontra impedida de licitar e contratar com o Poder Público, conforme a legislação em vigor."
+(10 de 12) "O crédito a ser pago à cessionária é exatamente aquele que seria destinado a cedente (contratada) pela execução do objeto contratual, com o desconto de eventuais multas, glosas e prejuízos causados à Administração, sem prejuízo da utilização de institutos tais como os da conta vinculada e do pagamento direto previstos na legislação, caso aplicáveis."
+
+CUIDADO AO USAR ESTE FORMATO
+1. Quase todos os textos da TransCon são de papel escaneado, lido por reconhecimento de imagem. Uma letra pode estar trocada no texto literal.
+2. Só 3 dos 12 falam em ciclo de vida do objeto, que a Lei 14.133 pede na descrição da solução (art. 6º, XXIII, c).
+3. O valor-limite da dispensa vem escrito em alguns termos e muda a cada ano. Vale o da data da compra.

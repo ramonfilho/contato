@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import unicodedata
 from collections import Counter
+from collections.abc import Mapping
 from datetime import date
 from typing import Any
 
@@ -114,10 +115,12 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
         documentos[l["id"]] = {**l, "partes": 0, "prontas": 0, "faltas": 0, "faltas_da_capa": 0, "corrigidas": 0}
     # a lista só precisa das partes do documento da etapa de agora: contar as de todos os documentos levava meio segundo com mil compras
     etapa_de = {i: etapas_da_compra.etapa_na_tela(c["processo"]["etapa"], c["modelo"] is not None) for i, c in compras.items()}
+    # o gestor do contrato é campo fixo da página, e na escrita nova ele não conta como dado que falta (escrita_da_compra.e_do_gestor)
+    conta = r"regexp_replace(texto, '\[FALTA:[^]\n]*\mgestora?\M[^]\n]*\]', '', 'gi')" if escrita_da_compra.versao() else "texto"
     a_contar = [i for i, d in documentos.items() if ids is not None or etapas_da_compra.ETAPA_DO_DOCUMENTO[d["tipo"]] == etapa_de[d["processo_id"]]]
     for l in v.execute(
             "SELECT documento_id, count(*) AS partes, count(*) FILTER (WHERE estado = 'pronta') AS prontas, "
-            "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s), 0) AS faltas, "
+            f"COALESCE(sum((length({conta}) - length(replace({conta}, %s, ''))) / %s), 0) AS faltas, "
             "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s) FILTER (WHERE chave = %s), 0) AS faltas_da_capa, count(*) FILTER (WHERE por = 'pessoa') AS corrigidas, max(id) AS ultima "
             "FROM (SELECT DISTINCT ON (documento_id, ordem) id, documento_id, chave, estado, texto, por FROM parte_do_documento WHERE documento_id = ANY(%s) "
             "ORDER BY documento_id, ordem, id DESC) p GROUP BY documento_id", (FALTA, len(FALTA), FALTA, len(FALTA), etapas_da_compra.CAPA_DO_EDITAL, a_contar)).fetchall():
@@ -644,6 +647,8 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
         # um dado mudou, e o texto novo ainda não tinha nascido: o que diz o dado de antes não segue
         if acao == "enviou" and (novo := nascimento_do_documento.nascer_ja(a, usuario_id, processo_id, cadastro)):
             return {"feito": False, "situacao": etapas_da_compra.situar(ler_para_gravar(a, processo_id, cadastro)), "escrever": novo}
+        if acao == "enviou" and (falta := _sem_o_motivo_do_fabricante(a, compra, etapa)):
+            raise CompraInvalida(falta)
         da_justificativa, aprova_o_termo = ponto["momento"] == "justificativa", acao == "aprovou" and etapa == troca_do_dado.DO_TERMO
         if da_justificativa:
             completar(a, compra)
@@ -699,6 +704,14 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
         novo = nascimento_do_documento.nascer(a, usuario_id, processo_id, cadastro)
         depois = etapas_da_compra.situar(ler_para_gravar(a, processo_id, cadastro))
     return nascimento_do_documento.na_resposta({"feito": True, "situacao": depois}, novo)
+
+
+def _sem_o_motivo_do_fabricante(a: db.Conexao, compra: Mapping[str, Any], etapa: str) -> str:
+    """Por que o estudo ou o termo ainda não pode ser enviado, ou vazio. O fabricante escolhido precisa do motivo escrito em todos os itens dele (decisão do Ramon, 31/12/2026)."""
+    tipo = nascimento_do_documento.TIPO_DA_ETAPA.get(etapa)
+    documento = compra["documentos"].get(tipo) if tipo and escrita_da_compra.versao() else None
+    partes = escrita_da_compra.sem_o_motivo_do_fabricante(troca_do_dado.partes_de_agora(a, documento["id"])) if documento else []
+    return escrita_da_compra.falta_o_motivo(partes) if partes else ""
 
 
 def _refazer_a_data_do_edital(a: db.Conexao, usuario_id: int, processo_id: int, documento: dict[str, Any] | None) -> None:

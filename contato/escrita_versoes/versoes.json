@@ -1,0 +1,63 @@
+{
+ "sem_ia": {
+  "pasta": "sem_ia_4",
+  "nome": "sem_ia_4",
+  "sha256_da_pasta": "2c89c06e58d6dbbfc678d493f80f7c1fe0c790e35cd3df3e4af28456796f1a46",
+  "arquivos": {
+   "blocos.py": "f67831d9434b2e710084b46f9df8907236013c4f9e653456e84bdaa93da13c18",
+   "compra.py": "7995dda1c299c8abd58bc38cfcf5f5da7f3fe07341c502f80df2587d323accfc",
+   "contas_da_quantidade.py": "b445a083ea25ba8da39b31f9e6a58815ed931b6baf957c8b00adff12825b4169",
+   "corrige_lei.py": "eaaa774ed4c1acf522c44f716be4b7d829d9e776a75ad490f62a6ec91979e66f",
+   "documento.py": "ba119b894de24e438b7cd9869d30a019d104ca54b26e81aabdba3c5aacb776b7",
+   "entrega.py": "9b34da9343af6b2791ac1bb98801720d0ef5c5d9a8162adfb378e57a0586478f",
+   "escreve.py": "0714fac9557e15abf8f58e230599e3c648b6f2604dbdefd97dd18488882482e5",
+   "estudo.py": "48854ed0ac5e17ef34c6f745518a7d82f87f929ebd0ae0a13e397cb8f40ff7b5",
+   "frase_da_solucao.py": "0f69efea976f68df6098e372b25245ba0d85a91b01c49124432231a9b33e5918",
+   "horario.py": "4dced0c7907cc1a26a20eee3b3e3432b8b60059a0973e2c360ae84cae724890d",
+   "leitura.py": "844a445e0371d6e374ab41e104a483aae7aace164e0053fc242bf5aa9c735cdf",
+   "lista_da_lei.txt": "69d9da69fe47446dc6710c86a2b646db6e47b6d90fe0fc856aa8b658c4493285",
+   "lista_por_objeto.py": "46e124700a1076cc33484769598d26d48183d2fa1f203ffeabb30d0647025389",
+   "mudancas.py": "f6d6f19eafe821af66e17e5c0820c481d543bd77f8ed986c3860f27f5b4cd683",
+   "numeros.py": "0e70830d410c54a4ac50494d46b8700f664b68ab59855cb03d9e04a30605a7eb",
+   "objeto.py": "dbbefaafadff2e27827c3df706f33bbf39fce2bdc4faea72d913c4d7b20c62aa",
+   "perguntas.py": "88fd6aa8bca9e4a7983412983a32988bcf979dcc1ade7d5cc71a9d04e6537f5b",
+   "termo.py": "d8e4acf1398a0a70c5d92fc531c934ddba5443ee3a8fef4254031c4ab069adb3",
+   "textos_fixos.py": "a1903fc78aaf628157a009cd0831cae193eb2c81249c50ccd91b33ddc0ffd392",
+   "usos.py": "d8e095e254d35fb8664ab2264acb67fff434ec8e956c2147a6c967a32fe6dffa"
+  }
+ },
+ "agente_redator": {
+  "pasta": "agente_redator_5_congelada",
+  "nome": "agente_redator_5",
+  "sha256_da_pasta": "588d2f0757635c54e32efd3603b20d18f17b2fdf8f49acc90dbafa244f0bcab0",
+  "arquivos": {
+   "confere/leis.py": "a9377d536dcd756fa0f855e1ad88b3beaf2322e87f21fb184751bb8875261f67",
+   "confere/regua.py": "92c407ad0bba38a9be8ba47a0b54850b8a18148a70b2f7c6261f51fe3794b707",
+   "confere/texto.py": "0a1fddf98de630f32c636f7e079ff08becc1f9a91d5b1abcf813132014f7bf57",
+   "especificacao.txt": "63a29e73ea0f4dad29990f3fa558aa3471120b7c3a3e6ccb167d1f1087564ba4",
+   "formatos/formato_da_lei.txt": "19677958e2637858b88a6f12c811bde64994306e4b7955530d86249f43ed5282",
+   "formatos/obras_licitacao.txt": "3e4b08924a26ac4933fe80149189ec779753611346a8420c7f97349bbff4d322",
+   "formatos/saude_principal_15_partes.txt": "31d32fc61ece836f2a1910e8cebd58a71485a40dc906f59c6f89548edfa29e64",
+   "formatos/transcon.txt": "34f5254a789f2934242e9bfd3d1565e22083036ec8eef319956dcc6e35f7845e",
+   "lista_da_lei.txt": "69d9da69fe47446dc6710c86a2b646db6e47b6d90fe0fc856aa8b658c4493285",
+   "prazos_mais_comuns.json": "c67a049ed49dc808d1d23534349733c5b6cc6170fc7c09b51ed464af419cb3e8",
+   "versoes/agente_redator/como_entregar.txt": "20e63e1b521397e69afdb697a1cf81322a2c23ebb4504d7845c3b359f23f795b",
+   "versoes/agente_redator/corrige_lei.py": "5952eb7f43794475302611a68f7f7b07f12031bed613b7aa4440592b6d589159",
+   "versoes/agente_redator/lista_curta.py": "8ab39fc2e08b6a32665b20d940762a068970e62d7b5af1a70926aaafe8143c10",
+   "versoes/agente_redator/redige.py": "a4abe3cf4e3c00dcac037c55cbb464fb190024fea0b72f7bcb68d74fba060d89",
+   "versoes/agente_redator/usos.py": "7bafdfc4b8a13b0e1b50224a1f39b4a2684e30fb761691f703d3ff4d19250058",
+   "versoes/agente_redator_5/afirmacao.py": "90a0a1e4ab9876f980491bc235389ca16fcadb025fae0893604cd1dd9fdd42ce",
+   "versoes/agente_redator_5/barreira.py": "f2e232c26206a1820e139ec45d7979ce51588554de688d87377d199a849e7135",
+   "versoes/agente_redator_5/como_entregar.txt": "0d997c4526fb7826fc91ab4384d4060e9f6cfcc7bf24a65453316108d9e040fd",
+   "versoes/agente_redator_5/consumo.py": "5278e1b0e0e20166ab93f07e7e21674ec4536028075917cd40e3b8bcb3917411",
+   "versoes/agente_redator_5/escreve.py": "3566934acfded7197c97fe9bdc7b67940d97ec554ec3236c646346e0ab439df0",
+   "versoes/agente_redator_5/lista_386.py": "28c54a6350bdb0ff849ba995afc1210e288e1697409680241f034855dde0a92b",
+   "versoes/agente_redator_5/motivo.py": "e500063924ac8ed8a60eb6d6923abea03d833cd776b3812c9d97ca5eb3f132ec",
+   "versoes/agente_redator_5/origem.py": "ab25b3ac0364ccdfab9bb236fa70d75c4ced20b5a84e3da4dc05b7770dc49f31",
+   "versoes/agente_redator_5/perguntas.py": "f0eefb618f310d2290103ef33e8454e505b0f3a9d465d00cd84effee619e7ea0",
+   "versoes/agente_redator_5/quatro_regras.py": "5cb1139c9ac03435d6880292dd9dee366920bc3159b6d208f9413bc057ba1a46",
+   "versoes/agente_redator_5/textos.py": "fb9eeb9b99e3f01579a44e28f4baa416cd1991c250515a91df06cee6d983f099",
+   "versoes/agente_redator_5/ultima_compra.py": "bb74646b6a93eab20b1689fce46ca75bea8e9c6f8cf8ff406c7778d18a3b115b"
+  }
+ }
+}

@@ -3,7 +3,17 @@
 A escrita nova do termo de referência e do estudo técnico, com as quatro peças num ramo só (`ligacao-contrato`, `ligacao-entrada`, `ligacao-nascimento` e `ligacao-tela`, cada uma com a nota dela). A base é o
 `obra-primeira-parte`, e este ramo entra depois dele. Não tem migração. A chave `CONTATO_ESCRITA_DA_COMPRA` nasce desligada, e com ela desligada as páginas e as respostas do sistema são as de antes.
 
-- **O programa que escreve ainda não está aqui.** Há duas versões dele, e a escolha é do Ramon. Ligar a chave antes disso faz o documento nascer sozinho, com o texto do programa de hoje e sem as perguntas.
+- **O programa que escreve está aqui, desligado (01/01/2027).** São as duas versões, em `contato/escrita_versoes/`: a só com código (sem_ia_4) e o agente redator (agente_redator_5_congelada). A chave
+  `CONTATO_ESCRITA_DA_COMPRA` tem os três valores, desligada, sem_ia e agente_redator, e a escolha é do Ramon. Quem escreve é a função do redator, que já existe. A versão sem IA não chama o modelo e funciona com
+  `redator_ligado` desligado. Por isso a tela ganhou a variável `CONTATO_TELA_FUNCAO_DA_ESCRITA`.
+- **A cópia de uma versão mais nova** é `python -m scripts.copia_a_escrita --sem-ia PASTA --agente-redator PASTA --tabelas ARQUIVO`. O `versoes.json` guarda o sha256 de cada arquivo, e o teste reprova a
+  mudança feita à mão. Os dados tirados de compras publicadas não entram no repositório. Eles vão para ARQUIVO.
+- **Antes de ligar a chave**, mande ARQUIVO ao banco pela operação `escrita.guardar_tabelas`, com o campo `tabelas`. Sem isso o horário da entrega vira pergunta, e algumas sugestões não aparecem.
+- **A IA que cai não chega à pessoa.** O sistema espera e pergunta de novo sozinho, a resposta que não fecha um documento conta no teto do dia, e a rodada que morre depois de pagar continua do mesmo texto.
+- **O gestor do contrato** saiu das perguntas. Ele é um campo fixo no alto da página, com o último que a secretaria usou noutra compra, e não conta como dado que falta.
+- **O motivo do fabricante** em aberto segura o envio do estudo e do termo, na página e no banco.
+- **A data da aprovação** de seguir sem estudo entra no termo, e a versão sem IA não a pergunta mais.
+- **Três operações novas** na função do banco: `escrita.guardar_tabelas`, `escrita.ler_tabelas` e `escrita.medidas`, a conta das escritas por versão. Nenhuma migração. O pacote das funções ganhou o PyYAML.
 - **O aviso do texto novo.** Quando o sistema escreve de novo, a página diz por quê. A parte corrigida à mão que não existe mais no texto novo aparece no aviso, com o que estava nela.
 - **Confirmar não é mudar.** Quem só confirma a forma que o sistema já tinha sugerido não faz o termo aprovado voltar.
 - **O número da versão** do documento segue a conta do ramo da obra, em que cada forma da compra tem as versões dela.

@@ -28,9 +28,9 @@ TEXTO = """1. OBJETO
 
 3.1. O prazo é de 30 dias.
 """
-DO_TERMO = "\n4. GESTÃO DO CONTRATO\n\n4.1. Gestor: [ABERTO 2: nome do gestor].\n"
+DO_TERMO = "\n4. GESTÃO DO CONTRATO\n\n4.1. Fiscal: [ABERTO 2: nome do fiscal].\n"
 LISTA = "1. Quantas cadeiras por mês? (a) 40 {cadeiras por mês = 40} (b) outra quantidade\n"
-LISTA_DO_TERMO = LISTA + "2. Quem é o gestor do contrato?\n"
+LISTA_DO_TERMO = LISTA + "2. Quem é o fiscal do contrato?\n"
 
 
 def escrever(usuario, compra, novo):
@@ -64,16 +64,16 @@ def test_do_pedido_ao_termo_aprovado_a_resposta_atravessa_os_documentos_e_a_troc
     escrever(quem["central"], compra, termo)
     lido = documento(quem["saude"], compra, TERMO)
     # o que foi respondido no estudo já está no termo, e só a pergunta nova aparece
-    assert lido["partes"][1]["texto"] == "2.1. A unidade usa 40 por mês." and faltam(lido) == ["Quem é o gestor do contrato?"]
-    gestor = lido["documento"]["escrita"]["perguntas"][-1]
-    responde(quem, compra, gestor["id"], {gestor["campos"][0]["id"]: "Pessoa de Teste"}, tipo=TERMO)
+    assert lido["partes"][1]["texto"] == "2.1. A unidade usa 40 por mês." and faltam(lido) == ["Quem é o fiscal do contrato?"]
+    fiscal = lido["documento"]["escrita"]["perguntas"][-1]
+    responde(quem, compra, fiscal["id"], {fiscal["campos"][0]["id"]: "Pessoa de Teste"}, tipo=TERMO)
     corrigir(quem["saude"], compra, TERMO, 3)
     # a forma muda, e o texto acompanha: a resposta e a parte corrigida à mão continuam, e nada é perguntado de novo
     novo = mudar(quem["saude"], compra, "compra_por_ata", "Ata 12/2026")["escrever"]
     escrever(quem["saude"], compra, novo)
     lido = documento(quem["saude"], compra, TERMO)
     textos = [p["texto"] for p in lido["partes"]]
-    assert "A compra é por compra por ata de registro de preços" in textos[0] and textos[1:] == ["2.1. A unidade usa 40 por mês.", DELA, "4.1. Gestor: Pessoa de Teste."] and not faltam(lido)
+    assert "A compra é por compra por ata de registro de preços" in textos[0] and textos[1:] == ["2.1. A unidade usa 40 por mês.", DELA, "4.1. Fiscal: Pessoa de Teste."] and not faltam(lido)
     # e a resposta que veio do estudo ainda muda no termo
     cadeiras = next(p for p in lido["documento"]["escrita"]["perguntas"] if p["texto"] == "Quantas cadeiras por mês?")
     responde(quem, compra, cadeiras["id"], {cadeiras["campos"][0]["id"]: "55"}, opcao=1, tipo=TERMO)

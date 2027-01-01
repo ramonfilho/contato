@@ -30,7 +30,7 @@ Total | | | [ABERTO 2: valor total estimado]
 3. GESTÃO DO CONTRATO
 
 Função | Nome | Cargo
-Gestor | [ABERTO: nome] | [ABERTO: cargo]
+Suplente | [ABERTO: nome] | [ABERTO: cargo]
 Fiscal | [ABERTO: nome] | [ABERTO: cargo]
 """
 LISTA_DA_CONTA = """1. Quantos vasos pequenos? (a) 40 (b) 1.200 {quantidade do item 1 = 1.200} (c) outra quantidade
@@ -112,7 +112,7 @@ def test_cada_pergunta_e_cada_lugar_se_responde_ate_nao_faltar_nada(quem, versao
             assert responde(quem, compra, livre["id"], {"texto": "Escrito pela pessoa"}) == {"gravada": True}
         else:
             break
-    assert e["faltam"] == 0 and escrita.lugares(list(partes.values())) == {}
+    assert e["faltam"] == 0 and all(escrita.e_do_gestor(n) for n in escrita.lugares(list(partes.values())))          # ele é campo fixo, e vazio não falta
     assert all(p["por"] == "sistema" for p in partes.values())
 
 
@@ -187,16 +187,16 @@ def test_o_numero_de_uma_celula(texto, vale):
 def test_o_lugar_sem_pergunta_e_um_campo_por_linha_e_se_apaga(quem, ligada):  # noqa: F811
     compra = no_estudo(quem, a_conta())
     lugares = ler(quem, compra)[0]["lugares"]
-    gestor, fiscal = "nome (Gestão do contrato), Gestor", "nome (Gestão do contrato), Fiscal"
-    assert {gestor, fiscal} <= set(lugares) and len(lugares) == 4
-    responde(quem, compra, lugares[gestor]["id"], {"texto": "Pessoa de Teste"})
+    suplente, fiscal = "nome (Gestão do contrato), Suplente", "nome (Gestão do contrato), Fiscal"
+    assert {suplente, fiscal} <= set(lugares) and len(lugares) == 4
+    responde(quem, compra, lugares[suplente]["id"], {"texto": "Pessoa de Teste"})
     e, partes, _ = ler(quem, compra)
     assert [l[1] for l in partes[3]["quadros"][0]["linhas"]] == ["Pessoa de Teste", f"[FALTA: {fiscal}]"]
     # a tela continua com o campo, com o que ela escreveu, e o papel sai com o texto
-    assert e["lugares"][gestor]["valor"] == "Pessoa de Teste" and e["partes"]["3"]["quadros"][0]["linhas"][0][1] == f"[FALTA: {gestor}]"
-    responde(quem, compra, lugares[gestor]["id"], {"texto": " "}, visto=e["lugares"][gestor]["visto"])
+    assert e["lugares"][suplente]["valor"] == "Pessoa de Teste" and e["partes"]["3"]["quadros"][0]["linhas"][0][1] == f"[FALTA: {suplente}]"
+    responde(quem, compra, lugares[suplente]["id"], {"texto": " "}, visto=e["lugares"][suplente]["visto"])
     e, partes, _ = ler(quem, compra)
-    assert partes[3]["quadros"][0]["linhas"][0][1] == f"[FALTA: {gestor}]" and e["partes"] == {}
+    assert partes[3]["quadros"][0]["linhas"][0][1] == f"[FALTA: {suplente}]" and e["partes"] == {}
 
 
 def test_mudar_a_sugestao_troca_so_aquele_valor_e_a_origem_fica_fora_do_texto(quem, ligada):  # noqa: F811

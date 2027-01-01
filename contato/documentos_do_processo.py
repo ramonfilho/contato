@@ -317,6 +317,7 @@ def terminar(con: db.Conexao, usuario_id: int, documento_id: int) -> dict[str, A
             try:
                 with db.escrever(a):          # a falha aqui não desfaz o fim da escrita, e a página mostra o que a pessoa tinha respondido
                     resposta_no_documento.por_as_que_esperam(a, usuario_id, documento["processo_id"], documento_id, documento["tipo"])
+                    resposta_no_documento.por_o_gestor(a, usuario_id, documento["processo_id"], documento_id, documento["tipo"])
             except Exception as erro:  # noqa: BLE001
                 print(para_o_log(f"[resposta-no-documento] compra {documento['processo_id']}: {type(erro).__name__}"), file=sys.stderr, flush=True)
     return {"terminou": True, "parar": False}

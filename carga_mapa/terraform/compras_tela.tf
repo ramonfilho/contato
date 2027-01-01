@@ -127,6 +127,8 @@ resource "aws_lambda_function" "compras_tela" {
       # a função que escreve os documentos da compra (compras_redator.tf, que também dá à tela a permissão de chamá-la). Desligada, o nome sai vazio, e a
       # página do documento deixa o botão de escrever apagado e diz por quê
       CONTATO_TELA_FUNCAO_REDATOR = var.redator_ligado ? local.nome_compras_redator : ""
+      # a mesma função, para o estudo técnico e o termo de referência da escrita nova. A versão sem IA não chama o modelo, e por isso não depende de redator_ligado
+      CONTATO_TELA_FUNCAO_DA_ESCRITA = var.escrita_da_compra == "sem_ia" || (var.escrita_da_compra == "agente_redator" && var.redator_ligado) ? local.nome_compras_redator : ""
       # o nome do parâmetro da chave do juiz, nunca o valor (contato/juiz_da_base_de_leitura.py, VARIAVEL_DO_PARAMETRO)
       CONTATO_TELA_PARAMETRO_DO_JUIZ = var.leitura_do_modelo_parametro_da_chave
       # o nome do parâmetro da chave que o redator usa, para a tela Custo de IA dizer quanto sobra do crédito

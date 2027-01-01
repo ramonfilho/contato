@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
+from html import unescape
 from typing import Any
 
 from contato import escrita_da_compra
@@ -44,6 +45,13 @@ def _pergunta(p: Mapping[str, Any]) -> str:
             f'<p class="guardado"{"" if p["respondida"] else " hidden"}>{GUARDADO}</p></fieldset>')
 
 
+def _do_gestor(escrita: Mapping[str, Any]) -> str:
+    """O campo fixo do gestor do contrato, que já vem com o último da secretaria. Não é pergunta, e vazio não segura nada."""
+    dele = escrita.get("gestor", {})
+    return "".join(f'<div class="br-input campo-fixo"><label for="{x["id"]}">Gestor do contrato{"" if len(dele) == 1 else ": " + _e(nome)}</label><input id="{x["id"]}" name="{x["id"]}" data-da-resposta="{x["id"]}" form="{FORMULARIO}" type="text" maxlength="4000" '
+                   f'autocomplete="off" value="{_e(x["valor"])}" placeholder="{"Nome, cargo e matrícula" if len(dele) == 1 else ""}"></div>' for nome, x in dele.items())
+
+
 def quantas_faltam(escrita: Mapping[str, Any]) -> str:
     """O título do bloco, que o compra.js troca a cada resposta."""
     n = sum(not p["respondida"] for p in escrita["perguntas"])
@@ -52,7 +60,7 @@ def quantas_faltam(escrita: Mapping[str, Any]) -> str:
 
 def vistos(escrita: Mapping[str, Any]) -> str:
     """A marca de cada resposta que está na tela. A que ninguém deu ainda não precisa ir."""
-    return ",".join(f'{x["id"]}:{x["visto"]}' for x in (*escrita["perguntas"], *escrita["sugestoes"], *escrita["lugares"].values()) if x["visto"])
+    return ",".join(f'{x["id"]}:{x["visto"]}' for x in (*escrita["perguntas"], *escrita["sugestoes"], *escrita["lugares"].values(), *escrita.get("gestor", {}).values()) if x["visto"])
 
 
 def bloco(base: str, cascata: dict, compra: dict, tipo: str, de: str, escrita: Mapping[str, Any], ultima: int) -> str:
@@ -63,10 +71,11 @@ def bloco(base: str, cascata: dict, compra: dict, tipo: str, de: str, escrita: M
     confira = f'<div class="confira"><h3>Confira também</h3><ul>{"".join(f"<li>{_e(a)}</li>" for a in escrita["avisos"])}</ul></div>' if escrita["avisos"] else ""
     formulario = (f'<form id="{FORMULARIO}" data-ultima="{ultima}" method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="responder", tipo=tipo)}<input type="hidden" name="vistos" value="{vistos(escrita)}">'
                   f'{"".join(map(_pergunta, faltam))}{mudar}<noscript><button class="br-button primary" type="submit">Guardar o que escrevi</button></noscript></form>')
-    vazio = not (escrita["perguntas"] or confira)          # o formulário continua na página, porque os campos do texto são dele
+    gestor = _do_gestor(escrita)
+    vazio = not (escrita["perguntas"] or confira or gestor)          # o formulário continua na página, porque os campos do texto são dele
     dica = "A resposta entra no texto na hora." if faltam else ""
     return (f'<section class="bloco perguntas" id="perguntas" aria-labelledby="h-perguntas"{" hidden" if vazio else ""}><h2 id="h-perguntas" data-quantas>{quantas_faltam(escrita)}</h2>'
-            f'<p class="quieto" role="status" data-estado-da-resposta>{dica}</p>{formulario}{confira}</section>')
+            f'<p class="quieto" role="status" data-estado-da-resposta>{dica}</p>{formulario}{gestor}{confira}</section>')
 
 
 def sairam(quais: list[Mapping[str, str]]) -> str:
@@ -135,6 +144,8 @@ class Texto:
 
     def _lugar(self, escapado: str, curto: bool) -> str:
         nome = next((n for n in self.lugares if _e(n) == escapado), None)
+        if nome is None and escrita_da_compra.e_do_gestor(unescape(escapado)):
+            return '<span class="quieto">(o gestor do contrato)</span>'
         if nome is None:
             return f'<mark class="falta-dado">Falta {escapado}</mark>'
         x = self.lugares.pop(nome)

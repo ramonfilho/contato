@@ -214,6 +214,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    (contato/requisicao_no_banco.py). compra.deixar_pronta grava os números do edital, do processo e do pregão e refaz a data da disputa (contato/publicacao_da_compra.py).
 23- documento.entrada (31/12/2026) recebe usuario_id, processo_id e tipo e devolve o que quem escreve o estudo e o termo recebe, igual para as duas versões do programa que escreve
    (contato/entrada_da_escrita.py). Só lê, e recusa com a chave CONTATO_ESCRITA_DA_COMPRA desligada.
+25- as três de contato/tabelas_da_escrita.py (01/01/2027). escrita.guardar_tabelas recebe tabelas, o arquivo que scripts/copia_a_escrita.py grava fora do repositório, e troca as de antes.
+   escrita.ler_tabelas não recebe campo e devolve as mesmas, ou vazio. escrita.medidas recebe usuario_id e, se quiser, desde e ate (AAAA-MM-DD), só lê, e devolve por versão e por documento quantas
+   escritas houve, o tempo, os tokens e o custo, sem dizer de que compra.
 """
 from __future__ import annotations
 
@@ -280,6 +283,7 @@ from contato import (
     resposta_no_documento,
     secretaria_do_plano,
     toque,
+    tabelas_da_escrita,
     trava_do_leitor,
     vetor_de_sentido,
 )
@@ -327,6 +331,7 @@ OPERACOES += ("compra.arquivo", "compra.deixar_pronta", "documento.montar")   # 
 OPERACOES += ("documento.responder",)   # a resposta da pessoa entra no texto do termo e do estudo (contato/resposta_no_documento.py)
 OPERACOES += ("documento.ler_ficha", "documento.guardar_ficha")   # a ficha da compra, que os quatro documentos leem (migração 0059)
 OPERACOES += ("documento.entrada",)   # o que quem escreve o estudo e o termo recebe (contato/entrada_da_escrita.py). Recusa com a escrita nova desligada, e só lê
+OPERACOES += ("escrita.guardar_tabelas", "escrita.ler_tabelas", "escrita.medidas")   # os dados que as versões consultam, e o tempo, os tokens e o custo de cada escrita (contato/tabelas_da_escrita.py)
 OPERACOES += ("documento.pegar_a_vez", "documento.soltar_a_vez", "documento.parados")   # um redator por documento de cada vez (migração 0059), e os que ficaram sem ninguém escrevendo
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
 TOQUE = {"op": "toque"}
@@ -356,6 +361,23 @@ def catalogo(con: db.Conexao) -> dict:
 def _sem_argumentos(op: str, argumentos: dict) -> None:
     if argumentos:
         raise EventoInvalido(f"a operacao {op} nao aceita {sorted(argumentos)}")
+
+
+def escrita_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
+    """Os dados que as versões do programa que escreve consultam, e a conta das escritas (contato/tabelas_da_escrita.py)."""
+    if op == "escrita.guardar_tabelas":
+        if set(argumentos) != {"tabelas"}:
+            raise EventoInvalido("escrita.guardar_tabelas recebe so o campo tabelas")
+        try:
+            return tabelas_da_escrita.guardar(con, argumentos["tabelas"])
+        except tabelas_da_escrita.TabelaInvalida as erro:
+            raise EventoInvalido(str(erro)) from None
+    if op == "escrita.ler_tabelas":
+        _sem_argumentos(op, argumentos)
+        return tabelas_da_escrita.ler(con)
+    if not {"usuario_id"} <= set(argumentos) <= {"usuario_id", "desde", "ate"} or not all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(argumentos.get(k, "2027-01-01"))) for k in ("desde", "ate")):
+        raise EventoInvalido("escrita.medidas recebe usuario_id e, se quiser, desde e ate, no formato AAAA-MM-DD")
+    return tabelas_da_escrita.medidas(con, _inteiro(argumentos, "usuario_id", 1), **{k: argumentos[k] for k in ("desde", "ate") if k in argumentos})
 
 
 def prova_gravar(con: db.Conexao, argumentos: dict) -> dict:
@@ -1170,6 +1192,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"linhas"}:
             raise EventoInvalido("chamadas_de_ia.gravar_varias recebe so o campo linhas")
         return chamadas_de_ia.gravar_varias(con, argumentos["linhas"])
+    if op.startswith("escrita."):
+        return escrita_executar(con, op, argumentos)
     if op == "chamadas_de_ia.gasto_hoje":
         _sem_argumentos(op, argumentos)
         return chamadas_de_ia.gasto_hoje(con)

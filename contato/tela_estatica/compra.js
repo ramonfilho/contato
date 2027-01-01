@@ -690,7 +690,7 @@
   var respostas = document.getElementById('respostas');
   if (respostas) {
     var fila = [], indoAgora = false, querEnviar = null, podeEnviar = false, abreDeNovo = false, tentativas = 0, estadoDela = $('[data-estado-da-resposta]'), visto = respostas.elements.vistos;
-    var dizDela = function (texto) { estadoDela.textContent = texto; estadoDela.closest('section').hidden = !texto && !$('.pergunta,.confira', estadoDela.closest('section')); };
+    var dizDela = function (texto) { estadoDela.textContent = texto; estadoDela.closest('section').hidden = !texto && !$('.pergunta,.confira,.campo-fixo', estadoDela.closest('section')); };
     // a resposta não entrou, ou o texto mudou sem a pessoa ler: o envio que esperava não sai, e ela vê por quê
     var avisa = function (texto) {
       var esperava = querEnviar; querEnviar = null;
@@ -733,7 +733,7 @@
       todos('[data-envia]').forEach(function (b) { b.disabled = d.preso; b.form.elements.sobre.value = respostas.getAttribute('data-ultima'); });
       var doDado = document.getElementById('o-dado-mudou');
       if (doDado) { doDado.innerHTML = d.do_dado; }
-      if (d.preso && querEnviar) { querEnviar = null; doDado.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+      if (d.preso && querEnviar) { querEnviar = null; (d.do_dado ? doDado : estadoDela.closest('section')).scrollIntoView({ block: 'center', behavior: 'smooth' }); }
     };
     var manda = function () {
       if (indoAgora) { return; }

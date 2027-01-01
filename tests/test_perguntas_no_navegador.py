@@ -130,7 +130,7 @@ def test_o_lugar_da_tabela_e_a_sugestao_mudam_no_texto_e_o_pdf_sai_igual(navegad
     ids, compra = _compra(site, monkeypatch)
     p = Leitora(navegador, site, "saude", 1280, defeitos)
     p.da_lista("Conferir e enviar")
-    p.pg.get_by_label("Nome (Gestão do contrato), Gestor").fill("Pessoa de Teste")
+    p.pg.get_by_label("Nome (Gestão do contrato), Suplente").fill("Pessoa de Teste")
     p.pg.keyboard.press("Enter")
     p.ate(lambda: _lido(site, ids, compra, ESTUDO)["partes"][2]["quadros"][0]["linhas"][0][1] == "Pessoa de Teste")
     # o que ela escreveu continua num campo, e dá para apagar
@@ -222,7 +222,7 @@ def test_o_envio_nao_sai_quando_a_resposta_nao_entrou(navegador, site, monkeypat
     playwright.expect(estado).to_be_in_viewport()
     assert p.celula(2, 0, 1) == "40" and p.pg.locator(f"#{q['id']}-0").is_checked() and _nao_enviou(site, ids, compra)
     # o sistema recusa o colchete: o texto fica no campo, e o segundo Enviar também não sai sem ele
-    campo = p.pg.get_by_label("Nome (Gestão do contrato), Gestor")
+    campo = p.pg.get_by_label("Nome (Gestão do contrato), Suplente")
     campo.click()
     p.pg.keyboard.type("Fulano [substituto: Beltrano]")
     for _ in range(2):
@@ -251,11 +251,11 @@ def test_o_envio_nao_leva_o_que_a_pessoa_nao_leu(navegador, site, monkeypatch, l
     # o sistema escreve o documento de novo com a página aberta: a resposta entra no texto novo, e o envio volta com a página dele
     novo = escrita.converter({ESTUDO: CONTA.replace("Compra de vaso de barro.", "Compra de vaso de barro, com entrega em março.")}, LISTA_DA_CONTA)[ESTUDO]
     gravar(ids["saude"], compra, ESTUDO, novo, de_novo=True, certo=lambda op, **campos: site.chamar(op, campos))
-    p.pg.get_by_label("Cargo (Gestão do contrato), Gestor").click()
+    p.pg.get_by_label("Cargo (Gestão do contrato), Suplente").click()
     p.pg.keyboard.type("Chefe de teste")
     p.clica("Enviar para aprovação", dentro="#fim")
     playwright.expect(p.pg.locator("#conteudo")).to_contain_text("Outra pessoa mudou este documento depois que você abriu a página. Confira o texto de agora e envie.")
-    assert "com entrega em março" in p.pg.inner_text("#parte-1") and p.pg.get_by_label("Cargo (Gestão do contrato), Gestor").input_value() == "Chefe de teste" and _nao_enviou(site, ids, compra)
+    assert "com entrega em março" in p.pg.inner_text("#parte-1") and p.pg.get_by_label("Cargo (Gestão do contrato), Suplente").input_value() == "Chefe de teste" and _nao_enviou(site, ids, compra)
     # sem envio no meio, a página abre sozinha com o texto novo
     gravar(ids["saude"], compra, ESTUDO, escrita.converter({ESTUDO: CONTA}, LISTA_DA_CONTA)[ESTUDO], de_novo=True, certo=lambda op, **campos: site.chamar(op, campos))
     p.pg.goto(f"{site.raiz}/documento?processo={compra}&tipo={ESTUDO}&de=compras")
@@ -429,6 +429,38 @@ def test_a_pagina_do_estudo_abre_sozinha_quando_os_precos_acabam(navegador, site
     nascimento.conferir_precos(ids["saude"], compra)
     playwright.expect(p.pg.locator("[data-escrita]")).to_be_visible(timeout=15000)
     assert not p.pg.locator("[data-espera-o-texto]").count()
+
+
+DO_FABRICANTE = """1. OBJETO
+
+1.1. Compra de vaso de barro. Item 1, motivo do fabricante: [ABERTO 1: motivo do fabricante].
+
+2. MODELO DE GESTÃO DO CONTRATO
+
+2.1. Gestor do contrato: [ABERTO: nome, cargo e matrícula do gestor, campo fixo].
+"""
+
+
+def test_o_envio_espera_o_motivo_do_fabricante_e_o_gestor_e_um_campo_fixo(navegador, site, monkeypatch, versao):  # noqa: F811
+    defeitos: list[str] = []
+    ids, compra = _compra(site, monkeypatch, TERMO)
+    gravar(ids["saude"], compra, TERMO, escrita.converter({TERMO: DO_FABRICANTE}, "1. [objeto] Por que o vaso precisa ser deste fabricante?")[TERMO], certo=lambda op, **campos: site.chamar(op, campos), de_novo=True)
+    p = Leitora(navegador, site, "saude", 390, defeitos)
+    p.da_lista("Conferir e enviar")
+    envia = p.pg.locator("#fim [data-envia]")
+    assert envia.is_disabled() and "falta escrever na parte 1 o motivo de escolher o fabricante" in p.pg.inner_text("#fim")
+    # o gestor não é pergunta nem dado que falta, e o campo dele está sempre no mesmo lugar
+    assert p.pg.locator("#perguntas h2").inner_text() == "Falta responder 1 pergunta" and p.pg.locator("#parte-2 .falta-dado, #parte-2 .miolo input").count() == 0
+    p.pg.get_by_label("Gestor do contrato").fill("Pessoa de Teste, gerente")
+    p.pg.keyboard.press("Tab")
+    p.ate(lambda: "Gestor do contrato: Pessoa de Teste, gerente." in p.pg.inner_text("#parte-2"))
+    assert envia.is_disabled() and p.pg.get_by_label("Gestor do contrato").input_value() == "Pessoa de Teste, gerente"
+    p.pg.get_by_label("Motivo do fabricante").fill("É o único que encaixa no suporte que já existe")
+    p.pg.keyboard.press("Tab")
+    p.ate(lambda: not envia.is_disabled())
+    assert "Depois de enviar, o texto não muda" in p.pg.inner_text("#fim")
+    p.clica("Enviar para aprovação", dentro="#fim", espera=r"/compra\?processo=")
+    assert not defeitos
 
 
 def test_sem_javascript_um_botao_guarda_tudo(navegador, site, monkeypatch, ligada):  # noqa: F811
