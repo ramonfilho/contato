@@ -4,11 +4,13 @@ O portal federal é um dicionário de respostas montado aqui, e a função do ba
 sobre o Postgres de teste. Nenhum teste abre a internet nem espera relógio. Os documentos são escritos à mão, sem nome de pessoa."""
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 import socket
 import urllib.error
 import urllib.request
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -1067,6 +1069,10 @@ def test_a_falha_do_banco_nao_esconde_a_recusa(con, pedir, tres_compras, noite, 
     assert r["recusa"] and pedidos == [endereco_da_lista(1), url_arquivo(CNPJ, 2026, 1, 1)][:1 + no_arquivo]
 
 
+# a carga das compras antigas para de 1 a 4 de janeiro, e o teste que a exercita não pode depender do dia em que roda
+FORA_DA_PAUSA = dt.datetime(2026, 12, 30, 0, 31, tzinfo=ZoneInfo("America/Sao_Paulo"))
+
+
 def test_a_compra_da_carga_recusada_uma_vez_ainda_falta_e_a_da_lista_nao_segura_a_carga(con, pedir, noite):
     compra(con, 1)
     with db.escrever(con):
@@ -1077,10 +1083,25 @@ def test_a_compra_da_carga_recusada_uma_vez_ainda_falta_e_a_da_lista_nao_segura_
     def falta() -> int:
         return pedir("documentos_da_compra.pendentes", {})["da_carga"]
 
-    noite(portal)
+    noite(portal, agora=FORA_DA_PAUSA)
     passam_os_dias(con)
     assert falta() == 1                              # a noite seguinte ainda tem o teto da carga
-    noite(portal)
+    noite(portal, agora=FORA_DA_PAUSA)
     assert falta() == 0 and len(na_lista(pedir)) == 1
     passam_os_dias(con, 7)
     assert falta() == 1
+
+
+@pytest.mark.parametrize("dia", [1, 2, 3, 4])
+def test_de_1_a_4_de_janeiro_a_compra_da_carga_nao_e_pedida_ao_portal_e_no_dia_5_ela_volta(con, pedir, noite, dia):
+    """A pausa da carga (contato/leitor_da_noite.py, DIAS_SEM_CARGA), com o banco de verdade: a compra antiga continua contada como falta, e nada é pedido dela."""
+    compra(con, 1)
+    with db.escrever(con):
+        con.execute("UPDATE compra_publicada_do_orgao SET publicada_em = '2025-03-01T10:00:00' WHERE chave_origem = %s", (chave(1),))
+    portal = PortalDeDocumentos()
+    portal.lista(1, codigo=500)
+    r, pedidos = noite(portal, agora=FORA_DA_PAUSA.replace(year=2027, month=1, day=dia))
+    assert r["carga"]["pausada"] is True and pedidos == [] and na_lista(pedir) == []
+    assert pedir("documentos_da_compra.pendentes", {})["da_carga"] == 1
+    r, pedidos = noite(portal, agora=FORA_DA_PAUSA.replace(year=2027, month=1, day=5))
+    assert r["carga"]["pausada"] is False and pedidos == [endereco_da_lista(1)]
