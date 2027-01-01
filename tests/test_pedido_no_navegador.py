@@ -849,6 +849,7 @@ def test_cada_atributo_da_pagina_tem_um_uso_so_no_tela_js():
     assert {a for a in procuras if procuras.count(a) > 1} == {
         "data-procurar",     # o botão Procurar da linha, no clique e na espera dele
         "data-a-vista",      # as opções à vista, no clique em uma delas e na marca que acompanha a lista
+        "data-detalhe",      # a pergunta do detalhe que muda o preço: a do item escolhido aparece, e a resposta clicada entra no texto
         "data-outro-item",   # o botão Criar pedido com outro item, que aparece com este arquivo e mostra se está apertado
         "data-em-lista",     # a lista que abre, na secretaria e no item da linha, que chega depois
         "data-frases",       # as frases da espera, na busca de outros órgãos e na das compras
