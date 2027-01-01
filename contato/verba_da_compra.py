@@ -70,6 +70,12 @@ def com_a_fonte(codigo: str, lei: Iterable[str], escolhida: str | None = None) -
     return sem, fonte_do_dinheiro.oficial(escolhida) or fonte_do_dinheiro.escolher(lido.fonte if escolhida is None else "", lei), lei
 
 
+def a_conferir(codigo: str, da_lei: Iterable[str]) -> str:
+    """O número de oito algarismos escrito ao lado do código, quando a lei não o traz para ele. A página o mostra na lista das fontes, sem o marcar."""
+    lido = codigo_da_dotacao.ler(codigo)
+    return fonte_do_dinheiro.fora_da_lei(lido.fonte, list(da_lei)) if lido else ""
+
+
 def inteiro(sem: str, fonte: str) -> str:
     return escrito({"codigo": sem, "fonte": fonte})
 

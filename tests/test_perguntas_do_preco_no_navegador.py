@@ -40,6 +40,10 @@ def _completo(prontas: bool, perguntas: list, extra: str = "") -> dict:
                 "variacoes": [], "linha_do_plano": {"no_plano": True, "confirmado": True}, "dotacao": {**DOTACOES[0], "verbas": DOTACOES[:1], "origem": "A mesma das compras antigas." + extra}}}
 
 
+AS_TRES = "<legend>Compra que serve de modelo</legend>" + "".join(
+    f'<div class="br-radio"><input id="modelo-{n}" type="radio" name="modelo_da_compra" value="{n}"{" checked" if n == 1 else ""}><label for="modelo-{n}"><strong>Aquisição de limpeza predial {n}</strong><small>Saúde. {n}/2026.</small></label></div>' for n in (1, 2, 3, 4))
+
+
 def _abre(navegador, largura, c, medidas, modelo="", espera=False, aviso=""):  # noqa: F811
     """A página, com a casa de mentira que responde às duas perguntas tardias. `espera` segura a resposta até o teste soltar."""
     p = navegador.new_page(viewport={"width": largura, "height": 844 if largura < 700 else 800}, reduced_motion="reduce")
@@ -49,6 +53,8 @@ def _abre(navegador, largura, c, medidas, modelo="", espera=False, aviso=""):  #
     def responde(rota):
         r, arquivo = rota.request, ESTATICA / rota.request.url.split("?")[0].rsplit("/", 1)[-1]
         if r.method == "POST":
+            if "acao=as_tres" in r.post_data:          # as três compras de modelo chegam por outro pedido, e também não mexem no que a pessoa usa
+                return rota.fulfill(status=200, content_type="text/html; charset=utf-8", body=AS_TRES)
             quer = next(q for q in ("medidas", "modelo", "confirmar") if f"acao={q}" in r.post_data)
             solto["pedidos"].append("cedo demais" if quer == "medidas" and not solto["sim"] else quer)
             if quer == "confirmar":

@@ -11,7 +11,7 @@
     var ate = Date.now() + 60000, daVez = null, vai = function () {
       if (Date.now() >= ate) { return; }
       var pede = new URLSearchParams(), corta = daVez = new AbortController(); pede.set('acao', acao);
-      ['token', 'processo'].forEach(function (n) { pede.set(n, f.elements[n].value); });
+      ['token', 'processo'].forEach(function (n) { if (f.elements[n]) { pede.set(n, f.elements[n].value); } });
       var deNovo = function () { if (Date.now() < ate) { setTimeout(vai, cada); } else { chegaram(''); } };
       setTimeout(function () { corta.abort(); }, 10000);
       fetch(f.action, { method: 'POST', body: pede, credentials: 'same-origin', signal: corta.signal }).then(function (r) {
@@ -49,15 +49,23 @@
   var escolhidasDaVerba = function (f) { return f.elements_mais.value ? f.elements_mais.value.split('|') : []; };
   var campoDaVerba = function (el) { var f = daVerba(el); f.elements_mais = $('[name="dotacao_mais"]', f); return f; };
   // a fonte do dinheiro sai da lista oficial, e nunca do que está escrito ao lado do código. Na resposta ela vem depois do sinal ~ (contato/fonte_do_dinheiro.py)
+  var temAFonte = function (s, x) { return Array.prototype.some.call(s.options, function (o) { return x && o.value === x; }); };
   var marcaAFonte = function (li, fonte) {
-    var s = $('[data-fonte]', li), tem = function (x) { return Array.prototype.some.call(s.options, function (o) { return x && o.value === x; }); };
-    if (fonte && !tem(fonte) && fonte.length === 8 && tem(fonte.slice(1, 5))) { s.add(new Option(fonte, fonte)); }
-    s.value = tem(fonte) ? fonte : ''; li.setAttribute('data-verba', li.getAttribute('data-verba').split('~')[0] + '~' + s.value);
+    var s = $('[data-fonte]', li); s.value = temAFonte(s, fonte) ? fonte : ''; li.setAttribute('data-verba', li.getAttribute('data-verba').split('~')[0] + '~' + s.value);
+  };
+  // o número escrito ao lado do código só vem marcado quando a lei o traz para aquele código. O outro de oito algarismos pode ser fonte ou processo: entra no alto da lista, e a pessoa o escolhe
+  var poeAEscrita = function (li, codigo, escrita) {
+    var s = $('[data-fonte]', li), daLei = aLei().filter(function (v) { return v.codigo.indexOf(codigo + '.') === 0; }).map(function (v) { return v.codigo.split('.').pop(); });
+    var iguais = daLei.filter(function (f) { return f === escrita || f.slice(1, 5) === escrita; }), marca = iguais.length === 1 ? iguais[0] : '', nova = marca || escrita;
+    if (nova.length === 8 && !temAFonte(s, nova) && temAFonte(s, nova.slice(1, 5))) {
+      var grupo = document.createElement('optgroup'); grupo.label = 'A que você escreveu'; grupo.appendChild(new Option(nova, nova)); s.options[0].after(grupo);
+    }
+    marcaAFonte(li, marca);
   };
   var linhaDaVerba = function (f, v, botao) {
     var li = $('[data-molde-da-verba]', f).content.firstElementChild.cloneNode(true), b = $('button', li);
     li.setAttribute('data-verba', v.codigo); $('[data-nome]', li).textContent = v.nome; $('[data-codigo]', li).textContent = v.codigo.split('~')[0];
-    if (!v.pergunta || botao) { $('[data-da-fonte]', li).remove(); } else { marcaAFonte(li, v.codigo.split('~')[1]); if (v.naLei) { $('[data-aviso-da-fonte]', li).textContent = 'Use quando o dinheiro é de outra fonte, como o que sobrou de anos anteriores.'; } }
+    if (!v.pergunta || botao) { $('[data-da-fonte]', li).remove(); } else { poeAEscrita(li, v.codigo.split('~')[0], v.codigo.split('~')[1]); if (v.naLei) { $('[data-aviso-da-fonte]', li).textContent = 'Use quando o dinheiro é de outra fonte, como o que sobrou de anos anteriores.'; } }
     if (botao) { b.textContent = botao; b.removeAttribute('data-tira-a-verba'); b.setAttribute('data-poe-a-verba', ''); }
     b.setAttribute('aria-label', (botao || 'Tirar') + ' a verba ' + v.codigo);
     return li;
@@ -138,6 +146,54 @@
     });
   };
   var usando = function (parte) { return parte.contains(document.activeElement); };
+  // o campo está diferente do que veio do servidor
+  var diferente = function (c) {
+    if (c.type === 'radio' || c.type === 'checkbox') { return c.checked !== c.defaultChecked; }
+    if (c.options) { return c.selectedIndex !== Math.max(0, todos('option', c).findIndex(function (o) { return o.defaultSelected; })); }
+    return c.type !== 'hidden' && c.value !== c.defaultValue;
+  };
+  // o quadro que nenhuma resposta do sistema troca: espera a lista das três, ou a pessoa mexe nele. O cursor sozinho não diz isso, porque no Safari o botão e a opção clicados não ficam com ele. Por isso contam também o formulário
+  // aberto, o texto ou a marca diferente do que veio do servidor e o botão apertado agora
+  var emUso = function (quadro) {
+    return usando(quadro) || quadro.matches(':active') || !!$('[data-as-tres],form.devolver:not([hidden]),form.campos-da-etapa:not([hidden])', quadro)
+      || todos('input,select,textarea', quadro).some(function (c) { return c.name && diferente(c); });
+  };
+  // as três compras que podem servir de modelo (contato/modelo_em_tres.py): a página as pede assim que abre, e elas entram com a melhor já escolhida. Ninguém espera por elas para usar o resto
+  todos('[data-as-tres]').forEach(function (lugar) {
+    var f = lugar.closest('form'), ate = Date.now() + 60000, daVez = null;
+    var deNovo = function () { if (Date.now() < ate) { setTimeout(pede, 1000); } };
+    var pede = function () {
+      if (Date.now() >= ate) { return; }
+      var corta = daVez = new AbortController(), dados = new URLSearchParams();
+      dados.set('acao', 'as_tres'); dados.set('escolhida', lugar.getAttribute('data-escolhida') || '');
+      if (lugar.hasAttribute('data-obriga')) { dados.set('obriga', '1'); }
+      ['token', 'processo'].forEach(function (n) { dados.set(n, f.elements[n].value); });
+      setTimeout(function () { corta.abort(); }, 10000);
+      fetch(lugar.getAttribute('data-as-tres'), { method: 'POST', body: dados, credentials: 'same-origin', signal: corta.signal }).then(function (r) {
+        if (r.status !== 200) { deNovo(); return null; }
+        return r.text().then(function (html) {
+          parado(f, function () { if (html) { lugar.innerHTML = html; } else { lugar.remove(); } });
+          var segue = $('[data-com-as-tres]', f);
+          if (segue && html) { segue.hidden = false; } else if (segue) { location.reload(); }      // outra pessoa já escolheu
+        });
+      }).catch(deNovo);
+    };
+    var para = function () { ate = 0; if (daVez) { daVez.abort(); } };      // cortada pela troca de página, a busca virava erro no Safari
+    document.addEventListener('submit', function (e) { if (!e.defaultPrevented) { para(); } }); window.addEventListener('pagehide', para);
+    pede();
+  });
+  // quando o sistema anda com a compra sozinho, só o que mudou é trocado, e o quadro em uso fica como está
+  function trocaOQueMudou() {
+    var corta = new AbortController();      // quem sai da página encerra a busca. Cortada pela troca de página, ela virava erro no Safari
+    window.addEventListener('pagehide', function () { corta.abort(); });
+    fetch(location.pathname + location.search, { credentials: 'same-origin', signal: corta.signal }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
+      var nova = new DOMParser().parseFromString(html, 'text/html');
+      ['nav.etapas', '.fita', '.cabeca-compra', '#responder', '#forma', '[aria-labelledby="h-etapas"]', '[aria-labelledby="h-docs"]', '[aria-labelledby="h-itens"]', '[aria-labelledby="h-hist"]'].forEach(function (onde) {
+        var velha = $(onde), outra = nova.querySelector(onde);
+        if (velha && outra && !emUso(velha)) { velha.replaceWith(document.importNode(outra, true)); }
+      });
+    }).catch(function () {});
+  }
   // quem confirmou o pedido antes de elas chegarem encontra as perguntas na página da compra, embaixo do que completa o pedido. A frase troca no mesmo lugar, e a página só muda no clique
   var depois = $('form[data-medidas-da-compra]');
   if (depois) {
@@ -195,12 +251,7 @@
     var mexeu = {}, dela = function (el) { var f = el.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } };
     ((completar.getAttribute('data-mexeu') || '') + (completar.hasAttribute('data-recusada') ? ' entrega variacao preco' : '')).split(' ').forEach(function (nome) { mexeu[nome] = 1; });
     var campos = function (r) { return todos('input,select,textarea', r).filter(function (c) { return c.name && c.closest('[data-assunto]'); }); };
-    var mudou = function (c) {
-      if (c.type === 'radio' || c.type === 'checkbox') { return c.checked !== c.defaultChecked; }
-      if (c.options) { return c.selectedIndex !== Math.max(0, todos('option', c).findIndex(function (o) { return o.defaultSelected; })); }
-      return c.type !== 'hidden' && c.value !== c.defaultValue;
-    };
-    var devolvidos = campos(completar).filter(mudou); devolvidos.forEach(dela);
+    var devolvidos = campos(completar).filter(diferente); devolvidos.forEach(dela);
     // o envio que caiu volta pelo pacote, que liga depois deste arquivo e avisa cada campo mexido (aoMexer). Com o rascunho na página, a frase é uma só: a do servidor, que sabe se a confirmação entrou
     document.addEventListener('ui:pronto', function () {
       var doPacote = completar.previousElementSibling;
@@ -643,7 +694,7 @@
     // a compra aberta já deixa os preços prontos, sem espera nem aviso. Depois de prontos, esta aba não pergunta de novo
     var endereco = adianta.getAttribute('data-adianta-os-precos'), jaFoi = false;
     try { jaFoi = sessionStorage.getItem(endereco) === 'prontos'; } catch (e) { jaFoi = false; }
-    if (!jaFoi) preparaOsPrecos(endereco, function () {}, function (tudo) { try { if (tudo) sessionStorage.setItem(endereco, 'prontos'); } catch (e) { return; } });
+    if (!jaFoi) preparaOsPrecos(endereco, function () {}, function (tudo) { if (tudo) trocaOQueMudou(); try { if (tudo) sessionStorage.setItem(endereco, 'prontos'); } catch (e) { return; } });
   }
 
   // ---- o registro de uma liberação: o botão diz o que vai ser gravado, e fica apagado, com o motivo ao lado, enquanto falta o que aquela resposta precisa

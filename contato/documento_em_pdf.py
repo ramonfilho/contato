@@ -15,6 +15,7 @@ import datetime as dt
 import re
 from typing import Any
 
+from contato import estudo_dispensado, forma_da_compra
 from contato import etapas_da_compra as etapas
 from contato import tabela_dos_precos
 from contato.escrita_em_pdf import CORPO, ENTRE, Escrita, Trecho
@@ -34,6 +35,9 @@ FAZEM_O_PROPRIO_EDITAL = ("saude", "saúde", "obras")
 SO_DO_SISTEMA = "Modelo dos documentos"         # a parte do pedido que a tela mostra e que não é assunto do processo
 PREVISAO = "Previsão de Recursos Orçamentários"         # o formulário do decreto 361/2021, que vem na última parte da requisição e se assina à parte
 APROVO = "Aprovo o termo de referência e a realização do processo licitatório."
+APROVO_SEM_DISPUTA = "Aprovo o termo de referência e a justificativa desta contratação sem licitação."
+JUSTIFICATIVA = "Justificativa da Compra sem Estudo Técnico Novo"       # sai no lugar do estudo, quando a compra segue sem escrever um (contato/estudo_dispensado.py)
+APROVO_A_JUSTIFICATIVA = "Aprovo a justificativa, e a compra segue sem um estudo técnico novo."
 # as linhas do alto da capa do edital, que na prefeitura ficam na faixa cinza
 _DA_CAPA = re.compile(r"((?:EDITAL DE LICITA|PROCESSO LICITAT|PREG[ÃA]O ELETR|CONCORR[ÊE]NCIA ELETR)\S+)\s+(?:N[º°]|N[ÚU]MERO)\s+(\S.*?)\.?", re.IGNORECASE)
 _ANEXO = re.compile(r"ANEXO ([IVXLC]+)(?:, ITEM (\d+))?: (.+)", re.IGNORECASE)
@@ -144,6 +148,22 @@ def _no_papel(titulo: str, colunas: list[str], linhas: list[list[Any]], primeira
     return {"titulo": titulo, "cabeca": [colunas[n] for n in com_algo], "linhas": [[l[n] for n in com_algo] for l in escritas]}
 
 
+def nome_no_papel(compra: dict[str, Any], tipo: str) -> str:
+    """Na compra sem licitação, os dois documentos do fim têm o nome do que são, como Aviso da Dispensa e Contrato da Dispensa."""
+    if tipo == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra):
+        return JUSTIFICATIVA
+    if tipo in etapas.DOCUMENTOS["edital"] and forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)):
+        return " ".join(p if p in ("da", "de", "por", "pela") else p[0].upper() + p[1:] for p in etapas.nome_do_documento(compra, tipo).split())
+    return NO_PAPEL[tipo]
+
+
+def justificativa(compra: dict[str, Any], *, prefeitura: str = "Prefeitura Municipal de Contagem", agora: dt.datetime | None = None) -> bytes:
+    """O papel que fica no lugar do estudo, com o texto que foi aprovado na etapa dele. Na emergência ninguém o aprova."""
+    no_portal = estudo_dispensado.no_portal(compra)
+    texto = estudo_dispensado.justificativa(compra) + (f"\n\nO estudo aproveitado está em {no_portal}." if no_portal else "")
+    return _monta(compra, "estudo_tecnico", [{"ordem": 1, "titulo": "Por que não há um estudo técnico novo", "texto": texto, "quadros": []}], prefeitura=prefeitura, agora=agora)
+
+
 def nome_da_secretaria(nome: str) -> str:
     return nome if re.match(r"(secretaria|funda|autarquia|gabinete|controladoria|procuradoria|guarda|instituto|transcon|companhia)", nome, re.IGNORECASE) else f"Secretaria Municipal de {nome}"
 
@@ -166,7 +186,7 @@ def _pessoa(compra: dict[str, Any], etapa: str) -> dict[str, str]:
     cadastro depois não troca o nome no documento aprovado. O cargo e a matrícula vêm do cadastro."""
     pessoas = compra.get("pessoas", {})
     nome = compra.get("campos", {}).get(etapa, {}).get("responsavel", "")
-    enviou = compra["processo"].get("aberto_por") if etapa == "pedido" else etapas.quem_enviou(compra, etapa)
+    enviou = compra["processo"].get("aberto_por") if etapa == "pedido" or etapa == estudo_dispensado.ETAPA and estudo_dispensado.sem_estudo_novo(compra) else etapas.quem_enviou(compra, etapa)
     achada = next((p for p in pessoas.values() if p["nome"] == nome), None) if nome else pessoas.get(str(enviou))
     return {"nome": nome or (achada or {}).get("nome", ""), "matricula": (achada or {}).get("matricula") or "", "cargo": (achada or {}).get("cargo") or ""}
 
@@ -190,8 +210,12 @@ def assinam(compra: dict[str, Any], tipo: str) -> list[dict[str, Any]]:
         return [_campo("Contratante", None, "Município de Contagem", secretario["rotulo"]), _campo("Contratada", None, "Nome:", "CPF:"), testemunha, testemunha]
     rotulo = {"pedido": "Responsável pelo pedido", "estudo_tecnico": "Responsável pela elaboração", MAPA: "Responsável pela pesquisa de preços",
               "termo_de_referencia": "Responsável pela consolidação do termo", "requisicao": "Requisitante"}[tipo]
+    if tipo == "estudo_tecnico" and estudo_dispensado.dispensavel(compra):          # na emergência o decreto não pede aprovação
+        return [_campo("Responsável pelo pedido", quem)]
+    if tipo == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra):
+        secretario = {**secretario, "aprova": ("Aprovação da justificativa", APROVO_A_JUSTIFICATIVA)}
     if tipo == "termo_de_referencia":
-        secretario = {**secretario, "aprova": ("Aprovação do termo de referência", APROVO)}
+        secretario = {**secretario, "aprova": ("Aprovação do termo de referência", APROVO_SEM_DISPUTA if forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)) else APROVO)}
     return [_campo(rotulo, quem)] if tipo == MAPA else [_campo(rotulo, quem), secretario]
 
 
@@ -242,11 +266,11 @@ def _monta(compra: dict[str, Any], tipo: str, partes: list[dict[str, Any]], *, p
     no_sei = next((c["processo_no_sei"] for c in compra.get("campos", {}).values() if c.get("processo_no_sei")), "")
     de_qual = [p["referencia"], *([f"Processo no SEI: {no_sei}"] if no_sei else [])]
     folha = Escrita(linhas_do_alto=no_alto, rascunho=e_rascunho(compra, tipo), deitado=deitado, brasao="contagem" in prefeitura.lower(), carimbo=DA_LICITACAO[1] in no_alto,
-                    no_pe=f"{NO_PAPEL[tipo]}. {de_qual[-1]}")
+                    no_pe=f"{nome_no_papel(compra, tipo)}. {de_qual[-1]}")
     da_capa = []
     if tipo == "edital" and partes and "capa" in partes[0]["titulo"].lower():
         da_capa, partes[0]["texto"] = _da_capa(partes[0]["texto"] or "")
-    folha.faixa([_trechos(l, True) for l in da_capa] or [NO_PAPEL[tipo].upper(), *de_qual])
+    folha.faixa([_trechos(l, True) for l in da_capa] or [nome_no_papel(compra, tipo).upper(), *de_qual])
     o_dia = "Contagem, ____ de ______________________ de ________." if folha.brasao else "Data: ____/____/________"
     assinada, anexo, no_fim = False, "", assinam(compra, tipo)
     for n, parte in enumerate(partes):
@@ -258,7 +282,7 @@ def _monta(compra: dict[str, Any], tipo: str, partes: list[dict[str, Any]], *, p
             texto = re.sub(r"que está pronta na parte \d+, para assinar", "que vem depois desta, para assinar", texto)
         folha.volta_a_folha()
         titulo = f'{parte["ordem"]}. {parte["titulo"]}'
-        if da_capa and not n:
+        if da_capa and not n or parte.get("chave") == "fora_do_pregao":          # o nome já está na faixa do alto
             titulo = ""
         elif do_anexo := _ANEXO.fullmatch(parte["titulo"].strip()) if tipo == "edital" else None:
             # cada anexo começa numa página, com o nome dele na faixa cinza, e o item do termo de referência leva o número que o texto do edital cita
@@ -287,7 +311,7 @@ def _monta(compra: dict[str, Any], tipo: str, partes: list[dict[str, Any]], *, p
             assinada = True
     if not assinada:
         _assina(folha, o_dia, no_fim, folha.papel > 0)
-    return folha.bytes(f'{NO_PAPEL[tipo]} - {p["referencia"]}', prefeitura, agora or dt.datetime.now(FUSO))
+    return folha.bytes(f'{nome_no_papel(compra, tipo)} - {p["referencia"]}', prefeitura, agora or dt.datetime.now(FUSO))
 
 
 def pdf(lido: dict[str, Any], tipo: str, *, prefeitura: str = "Prefeitura Municipal de Contagem", agora: dt.datetime | None = None) -> bytes:

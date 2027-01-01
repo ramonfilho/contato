@@ -239,6 +239,7 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
     # o pedido e a escolha do modelo
     destino = saude.aperta("/pedido", "", "Abrir pedido", t_1="cadeira de rodas", n_1="2", u_1="", a_1="cadeira de rodas", i_1="nenhum", c_1="pessoa:cadeira de rodas")
     compra = int(re.search(r"processo=(\d+)", destino)[1])
+    saude.aperta("/compra", f"processo={compra}", "Salvar", 'id="campos-forma"', forma="licitacao")          # o valor é pequeno, e o percurso é o do edital
     saude.aperta("/compras-parecidas", f"processo={compra}", "Escrever sem modelo")
 
     # 1- o estudo técnico: dois cliques ao mesmo tempo, o modelo falha três vezes, e a função morre no meio sem avisar. Ninguém aperta mais nada
@@ -391,6 +392,7 @@ def test_do_pedido_completo_ao_pronto_para_publicar_com_o_redator_da_nuvem(casa,
     onde = f"processo={compra}"
     saude.aperta("/completar", onde, "Confirmar e seguir", **{**_campos(saude.ve("/completar", onde)), "endereco": "Rua Dois, 225, Centro", "plano": "sim", "dotacao": "outra",
                                                               "dotacao_outra": "1131.10.301.0016.2110.33903000"})
+    saude.aperta("/compra", onde, "Salvar", 'id="campos-forma"', forma="licitacao")
     saude.aperta("/compras-parecidas", onde, "Escrever sem modelo")
 
     def escreve(pessoa, tipo, botao, *tipos):

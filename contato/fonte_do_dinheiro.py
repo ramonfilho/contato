@@ -6,7 +6,8 @@ Entrada: um número, e as fontes que a lei do orçamento traz para o código da 
 O que acontece:
 1- `oficial` diz se o número é uma fonte: o da tabela do Tesouro Nacional, com o 1 (dinheiro do ano), o 2 (de anos anteriores) ou o 9 (condicionado) na frente, sozinho (2600) ou com o grupo e o detalhe
    que Contagem põe em volta (22600000). Toda fonte da lei de 2026 passa. O ano, o telefone, o CEP e a matrícula não passam;
-2- `escolher` diz a fonte que já vem marcada: a da lei que é igual à escrita, a inteira de oito algarismos que a lei ainda não tem, ou a da lei quando só há uma. Fora disso, nenhuma, e a pessoa escolhe;
+2- `escolher` diz a fonte que já vem marcada: a da lei que é igual à escrita, ou a da lei quando só há uma. O número de oito algarismos que a lei não traz para o código, como 22600000, pode ser fonte e pode
+   ser um processo ou um CEP: a página o mostra na lista, e quem o escolhe é a pessoa (01/01/2027);
 3- `da_lei` diz as fontes que a lei traz para um código, e `LISTA` é o que a pessoa escolhe quando a lei não basta.
 Por que a lista não é só a da lei: a lei não traz o dinheiro que sobrou de anos anteriores nem o crédito aberto depois. Nas 720 compras publicadas de
 Contagem lidas em 31/12/2026, 329 dizem a fonte, e a lei recusaria 27 das 51 fontes oficiais que elas usam. Com a tabela do Tesouro, nenhuma delas é recusada.
@@ -160,7 +161,13 @@ def escolher(escrita: object, lei: Sequence[str]) -> str:
     irmas = [f for f in lei if _do_tesouro(f) == n]
     if len(irmas) == 1:
         return irmas[0]
-    return n if len(n) == 8 else lei[0] if len(lei) == 1 else ""
+    return lei[0] if len(lei) == 1 and not fora_da_lei(n, lei) else ""          # com um número que pode ser outra fonte ao lado, a da lei não entra calada no lugar dele
+
+
+def fora_da_lei(escrita: object, lei: Sequence[str]) -> str:
+    """O número inteiro, de oito algarismos, que pode ser fonte e que a lei não traz para o código. Ele aparece na lista, e nunca já escolhido."""
+    n = oficial(escrita)
+    return n if len(n) == 8 and n not in lei else ""
 
 
 def separar(resposta: str) -> tuple[str, str | None]:

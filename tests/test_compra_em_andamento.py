@@ -44,10 +44,13 @@ def quem(banco):
     return {nome: certo("acesso.entrar", email=f"{nome}@x.example", chave=SENHA)["usuario"]["id"] for nome in ("central", "saude", "obras")}
 
 
-def abrir(usuario, secretaria="saude"):
+def abrir(usuario, secretaria="saude", forma="licitacao"):
+    """A compra de teste é de valor pequeno, e sem a forma escolhida ela seguiria como dispensa. Com forma=None vale a sugestão do sistema (tests/test_forma_da_compra.py)."""
     r = certo("pedido.abrir", usuario_id=usuario, secretaria=secretaria, itens=[
         {"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])
     assert r["aberto"] is True, r
+    if forma:
+        assert certo("compra.mudar_a_forma", usuario_id=usuario, processo_id=r["id"], forma=forma)["mudou"] is True
     return r["id"]
 
 
@@ -374,8 +377,8 @@ def test_a_limpeza_de_teste_leva_junto_o_que_pende_da_compra(banco, quem, monkey
     ate(prova, prova, compra, "aprovacoes")
     certo("compra.anotar", usuario_id=prova, processo_id=compra, etapa="aprovacoes", campos={"responsavel": "Prova"})
     r = certo("dado_de_teste.apagar")
-    # os campos são o que ela anotou e o nome de quem assina, que cada uma das quatro aprovações escreveu
-    assert r["processo"] == 1 and r["documento_do_processo"] == 5 and r["andamento_da_compra"] > 5 and r["campo_da_compra"] == 5
+    # os campos são a forma da compra, o que ela anotou e o nome de quem assina, que cada uma das quatro aprovações escreveu
+    assert r["processo"] == 1 and r["documento_do_processo"] == 5 and r["andamento_da_compra"] > 5 and r["campo_da_compra"] == 6
     assert banco.execute("SELECT count(*) AS n FROM parte_do_documento").fetchone()["n"] == 0
     assert certo("compra.ler", usuario_id=quem["saude"], processo_id=de_verdade)["processo"]["id"] == de_verdade
 
@@ -440,7 +443,7 @@ def test_a_aprovacao_escreve_o_responsavel_que_ficou_em_branco_com_o_nome_de_que
     compra = abrir(quem["saude"])
     lida = lambda: certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)  # noqa: E731
     anotar = lambda etapa, **campos: certo("compra.anotar", usuario_id=quem["saude"], processo_id=compra, etapa=etapa, campos=campos)  # noqa: E731
-    linhas = lambda: banco.execute("SELECT count(*) AS n FROM campo_da_compra WHERE processo_id = %s", (compra,)).fetchone()["n"]  # noqa: E731
+    linhas = lambda: banco.execute("SELECT count(*) AS n FROM campo_da_compra WHERE processo_id = %s AND campo = 'responsavel'", (compra,)).fetchone()["n"]  # noqa: E731
     escolher(quem["saude"], compra)
     escrever(quem["saude"], compra, "estudo_tecnico")
     andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")
@@ -448,7 +451,7 @@ def test_a_aprovacao_escreve_o_responsavel_que_ficou_em_branco_com_o_nome_de_que
     andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")
     assert lida()["campos"] == {} and linhas() == 0
     assert [andar(ana, compra, "estudo-tecnico", "aprovou", "aprovador")["feito"] for _ in range(2)] == [True, False]
-    assert lida()["campos"] == {"estudo-tecnico": {"responsavel": "Sara Saúde"}} and lida()["campos_gravados"] == [] and linhas() == 1
+    assert lida()["campos"] == {"estudo-tecnico": {"responsavel": "Sara Saúde"}} and [c for c in lida()["campos_gravados"] if c["campo"] == "responsavel"] == [] and linhas() == 1
     # o nome que uma pessoa escreveu é o que sai no documento, e nem a aprovação nem a devolução mexem nele
     com_precos(quem["saude"], compra)
     anotar("pesquisa-de-precos", responsavel="Bia")
@@ -456,7 +459,7 @@ def test_a_aprovacao_escreve_o_responsavel_que_ficou_em_branco_com_o_nome_de_que
     andar(quem["central"], compra, "pesquisa-de-precos", "devolveu", "compras", motivo="Falta um preço.")
     andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
     andar(quem["central"], compra, "pesquisa-de-precos", "aprovou", "compras")
-    assert lida()["campos"]["pesquisa-de-precos"] == {"responsavel": "Bia"} and [c["valor"] for c in lida()["campos_gravados"]] == ["Bia"] and linhas() == 2
+    assert lida()["campos"]["pesquisa-de-precos"] == {"responsavel": "Bia"} and [c["valor"] for c in lida()["campos_gravados"] if c["campo"] == "responsavel"] == ["Bia"] and linhas() == 2
     # a conta apagada leva junto o nome que a aprovação escreveu (migração 0060)
     banco.execute("SELECT apagar_conta(%s, %s)", (quem["saude"], db.agora_iso()))
     assert certo("compra.ler", usuario_id=quem["central"], processo_id=compra)["campos"]["estudo-tecnico"]["responsavel"].startswith("Servidor, ")

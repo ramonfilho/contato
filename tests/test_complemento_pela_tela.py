@@ -78,8 +78,11 @@ def test_do_pedido_aberto_ao_documento_da_demanda_em_dois_cliques(con, fonte, sa
     assert set(ditas) == {"dotacao"} and set(ditas["dotacao"]) == {"sistema", "texto", "modelo", "esforco"} and trocado.count("<fieldset") == 1
     assert f'value="{segunda}" checked' in trocado and f'value="{primeira}"' in trocado
     # todo pedido do começo do ano passa por isto, e o aviso sumia quando o modelo respondia
-    falta = f"A lei do orçamento de {complemento_do_pedido.ano_da_compra(HOJE)} ainda não está no sistema"
-    assert (falta in corpo) == (falta in trocado) == (complemento_do_pedido.ano_da_compra(HOJE) != 2026)
+    ano = complemento_do_pedido.ano_da_compra(HOJE)
+    falta, do_projeto = f"A lei do orçamento de {ano} ainda não está no sistema", "O código está no projeto da lei do orçamento"
+    o_que_ha = json.loads(orcamento_da_prefeitura.ARQUIVO.read_text())
+    assert (falta in corpo) == (falta in trocado) == (str(ano) not in o_que_ha["anos"]), "com o orçamento do ano no sistema, ninguém diz que ele falta"
+    assert (do_projeto in corpo) == (do_projeto in trocado) == (o_que_ha["situacao"][max(a for a in o_que_ha["anos"] if int(a) <= ano)]["situacao"] == "projeto")
 
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
     assert "data-perguntar" not in corpo
@@ -178,29 +181,20 @@ def test_a_compra_simples_nao_mostra_pergunta_e_a_pesquisa_que_chega_antes_nao_a
     assert (chegou["statusCode"], chegou["body"]) == (200, "")
 
 
-def test_sem_pergunta_do_preco_quem_confirma_vai_direto_escolher_o_modelo(con, fonte, saude, pedido):  # noqa: F811
-    """O clique a menos de 27/12/2026: a parada na página da compra só fica para quem tem pergunta do preço que não estava na tela. A pesquisa que não terminou não segura ninguém."""
-    quem = con.execute("SELECT id FROM usuario WHERE email LIKE 'saude@%'").fetchone()["id"]
-
+def test_quem_confirma_volta_a_compra_e_a_pergunta_do_preco_que_chega_depois_espera_la(con, fonte, saude, pedido):  # noqa: F811
+    """A tela de escolha do modelo saiu do caminho em 31/12/2026: quem confirma vai sempre para a compra, com o modelo que estava escolhido no Complete o pedido (contato/modelo_em_tres.py)."""
     def confirma(**mais):
         corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
         campos = _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "registro"} | mais
         r = tratar(fonte, "/completar", "POST", campos, sessao=saude)
         assert r["statusCode"] == 303, re.findall(r'message-title">([^<]*)', r["body"])
         return r["headers"]["location"].split("/")[-1]
-    assert confirma() == f"compras-parecidas?processo={pedido}&feito=completo"                      # a pesquisa das medidas ainda não terminou, e ninguém espera por ela
-    da_compra = lambda: tratar(fonte, "/compra", consulta=f"processo={pedido}", sessao=saude)["body"]
-    assert "data-medidas-da-compra" in da_compra() and "Guardar as respostas" not in da_compra()
+    assert confirma() == f"compra?processo={pedido}&feito=completo"                      # a pesquisa das medidas ainda não terminou, e ninguém espera por ela
+    da_compra = lambda: tratar(fonte, "/compra", consulta=f"processo={pedido}&feito=completo", sessao=saude)["body"]
+    assert "data-medidas-da-compra" in da_compra() and "Guardar as respostas" not in da_compra() and "completo. Os documentos já saem com estes dados." in da_compra()
     _pesquisou(con, pedido, medidas_de_mentira.PESQUISA)
     assert "Guardar as respostas" in da_compra()                         # a pergunta que ela trouxe espera na página da compra
-    assert confirma() == f"compra?processo={pedido}&feito=completo"      # elas chegaram, e não estavam na tela
-    assert confirma(medida_i1_visitas_por_mes="2 visitas") == f"compras-parecidas?processo={pedido}&feito=completo"      # respondidas na própria página
-    _pesquisou(con, pedido, medidas_de_mentira.SIMPLES)
-    assert confirma() == f"compras-parecidas?processo={pedido}&feito=completo"                      # a compra simples não tem nenhuma
-    modelo = lambda mais: tratar(fonte, "/compras-parecidas", consulta=f"processo={pedido}{mais}", sessao=saude)["body"]
-    assert "completo. Os documentos já saem com estes dados." in modelo("&feito=completo") and "completo. Os documentos" not in modelo("")
-    fonte.gravar_escolha(quem, int(pedido), {"tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "papel", "so_o_documento": False})
-    assert confirma() == f"compra?processo={pedido}&feito=completo"                                 # o modelo já está escolhido, e ele só mudou um dado
+    assert confirma(medida_i1_visitas_por_mes="2 visitas") == f"compra?processo={pedido}&feito=completo" and "Guardar as respostas" not in da_compra()
 
 
 def test_cada_secretaria_so_ve_e_so_grava_a_verba_dela(con, fonte, saude, pedido, monkeypatch, usuario_do_ar):  # noqa: F811

@@ -18,12 +18,13 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from contato import db, orcamento_da_prefeitura, regras_do_edital, tela_da_compra, verba_da_compra
+from contato import db, fonte_do_dinheiro, orcamento_da_prefeitura, regras_do_edital, tela_da_compra, verba_da_compra
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
 from tests import medidas_de_mentira
 from tests.site_da_compra_apoio import CHAVE, Site, cadastrar
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
+from tests.test_fonte_do_dinheiro import PARECIDOS, SO_NUMEROS
 from tests.test_pedido_pelo_catalogo import semear_catalogo
 
 playwright = pytest.importorskip("playwright.sync_api")
@@ -171,21 +172,32 @@ def _abre_o_pedido(p, central, servico=False):
     if not p.pg.locator("[name=dotacao][value^='1']:checked").count():
         p.pg.get_by_label("É registro de preços", exact=False).check()
     p.pg.locator("[name=plano][value=sim]").check()
+    p.pg.locator("[name=modelo_da_compra]:checked").wait_for(state="attached")          # as três compras de modelo chegam sozinhas, com a melhor já escolhida (contato/modelo_em_tres.py)
+    p.confere("as tres de modelo")
+
+
+def sem_estudo_na_base(site):  # noqa: F811
+    """A compra antiga com o estudo serviria no lugar de um estudo novo (tests/test_estudo_da_compra_repetida.py), e aqui a etapa do estudo é percorrida."""
+    site.con().execute("DELETE FROM parte_do_documento_da_compra WHERE tipo = 'estudo_tecnico'")
+    site.con().commit()
 
 
 def _abre_a_compra(p, central, site, servico=False):
+    sem_estudo_na_base(site)
     _abre_o_pedido(p, central, servico)
-    if central:      # a compra simples, sem pergunta do preço: o clique leva direto à escolha do modelo
+    compra = int(re.search(r"processo=(\d+)", p.pg.url)[1])          # o valor é pequeno, e a licitação é que passa por todas as etapas
+    site.chamar("compra.mudar_a_forma", {"usuario_id": site.con().execute("SELECT aberto_por FROM processo WHERE id = %s", (compra,)).fetchone()["aberto_por"], "processo_id": compra, "forma": "licitacao"})
+    if central:      # a compra simples, sem pergunta do preço
         quem = site.con().execute("SELECT id FROM usuario ORDER BY id LIMIT 1").fetchone()["id"]
         site.con().execute("INSERT INTO complemento_do_pedido (processo_id, assunto, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em) VALUES (%s, 'objeto', %s, '[]', 'O pedido já diz tudo.', "
                          "true, false, %s, %s)", (parse_qs(urlsplit(p.pg.url).query)["processo"][0], json.dumps(medidas_de_mentira.SIMPLES), quem, db.agora_iso()))
         site.con().commit()
-        p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=")
-        p.pg.get_by_text("completo. Os documentos já saem com estes dados.").first.wait_for()      # o aviso de certo sai do corpo da página
-        return
-    # a pesquisa do que muda o preço ainda não terminou, e ninguém espera por ela: o clique também leva direto à escolha do modelo
-    p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=").volta_para("Voltar para a compra", r"/compra\?processo=")
-    p.espera("O próximo passo é escolher o modelo.").confere("compra aberta")
+    # a pesquisa do que muda o preço pode não ter terminado, e ninguém espera por ela. O mesmo clique confirma a compra que serve de modelo (31/12/2026)
+    p.clica("Confirmar e seguir", vai=r"/compra\?processo=")
+    p.pg.get_by_text("completo. Os documentos já saem com estes dados.").first.wait_for()      # o aviso de certo sai do corpo da página
+    p.espera("O próximo passo é o estudo técnico.").confere("compra aberta")
+    assert "Ainda não foi escolhido" not in p.pg.inner_text("#conteudo")
+    assert "Etapa 3 de 9" in p.pg.inner_text(".fita") and p.pg.locator(".historico-da-compra li", has_text="Modelo escolhido").count()
 
 
 @pytest.mark.parametrize("largura", [390, 1280])
@@ -243,11 +255,26 @@ def test_o_ano_escrito_na_busca_nao_vira_fonte_e_a_pessoa_escolhe_na_lista(naveg
         assert procura(escrita) == [*da_lei, f"{codigo}~"], escrita
     achadas.nth(1).get_by_role("button").click()          # a fonte da lei é um clique, e nada mais é perguntado
     assert mais.input_value() == da_lei[1] and not p.pg.locator("[data-lista-das-verbas] [data-fonte]").count()
-    # a outra fonte do mesmo código, com o número inteiro que ela escreveu já marcado
+    # o número parecido com fonte, como o do processo e o CEP, aparece na lista e nunca já escolhido (01/01/2027)
+    fontes = p.pg.locator("[data-lista-das-verbas] [data-fonte]")
+    for n, escrito in zip(SO_NUMEROS, PARECIDOS, strict=True):
+        for do_codigo in (codigo, "1131.10.301.0016.2999.33903000"):
+            procura(f"{do_codigo} - {escrito}")
+            achadas.last.get_by_role("button").click()
+            assert fontes.last.input_value() == "" and mais.input_value().endswith("~") and n not in mais.input_value().split("~")[-1], (do_codigo, escrito)
+            assert fontes.last.locator(f"option[value='{n}']").count() == bool(fonte_do_dinheiro.oficial(n)), (do_codigo, escrito)
+            p.pg.locator("[data-lista-das-verbas] [data-tira-a-verba]").last.click()
+    assert mais.input_value() == da_lei[1]
+    procura(f"{codigo} 1600")          # a da lei, escrita com quatro algarismos, vem marcada
+    achadas.last.get_by_role("button").click()
+    assert fontes.last.input_value() == da_lei[1].split(".")[-1]
+    p.pg.locator("[data-lista-das-verbas] [data-tira-a-verba]").last.click()
+    # a outra fonte do mesmo código: o número inteiro que ela escreveu está no alto da lista, e ela o escolhe
     procura(f"{codigo}.22600000")
     achadas.last.get_by_role("button").click()
-    fontes = p.pg.locator("[data-lista-das-verbas] [data-fonte]")
-    assert fontes.first.input_value() == "22600000" and mais.input_value() == f"{da_lei[1]}|{codigo}~22600000"
+    assert fontes.first.input_value() == "" and fontes.first.locator("optgroup").first.get_attribute("label") == "A que você escreveu"
+    fontes.first.select_option("22600000")
+    assert mais.input_value() == f"{da_lei[1]}|{codigo}~22600000"
     fora = "1131.10.301.0016.2999.33903000"
     assert procura(f"{fora}/2027") == [f"{fora}/2027~"] and "não está na lei do orçamento" in p.pg.inner_text("[data-achadas]")
     achadas.first.get_by_role("button").click()
@@ -267,18 +294,23 @@ def _escolhe_a_secretaria(p):
     p.pg.get_by_role("option", name=re.compile("Saúde")).first.click()
 
 
+def _troca_o_modelo(p):
+    """Quem quer outra compra de modelo a troca na etapa Modelo."""
+    p.clica("Modelo", dentro=".etapas", exato=False)
+    p.pg.wait_for_url(re.compile("/compras-parecidas"))
+    p.confere("o modelo escolhido").clica("Trocar")
+
+
 def _o_servico_segue_sem_modelo(p):
-    """As compras de Contagem no banco de teste são de papel, e nenhuma serve de modelo para a limpeza predial. A pessoa segue sem modelo."""
-    if "/compras-parecidas" not in p.pg.url:          # quem confirma o pedido sem pergunta do preço já cai na escolha do modelo
-        p.clica("Escolher o modelo", vai="/compras-parecidas")
+    """As compras de Contagem no banco de teste são de papel, e o juiz de teste fica sempre com a primeira. A pessoa troca, e segue sem modelo na limpeza predial."""
+    _troca_o_modelo(p)
     p.pg.get_by_role("button", name="Escrever sem modelo").first.wait_for()
     p.confere("modelo do serviço").clica("Escrever sem modelo", vai=r"/compra\?processo=")
     p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")
 
 
 def _segue_sem_modelo(p):
-    p.clica("Escolher o modelo")
-    p.pg.wait_for_url(re.compile("/compras-parecidas"))
+    _troca_o_modelo(p)
     # escrever sem modelo vem depois das compras que existem, e no computador está na janela sem a pessoa rolar a página. No celular as compras sozinhas já passam da janela
     p.pg.locator(".compras-parecidas .compra").first.wait_for()
     sem_modelo = p.pg.get_by_role("button", name="Escrever sem modelo").first.bounding_box()
@@ -286,13 +318,14 @@ def _segue_sem_modelo(p):
     ordem = p.pg.eval_on_selector_all(".compras-parecidas .compra, .rodape-da-escolha", "l => l.map(e => e.className)")
     assert len(ordem) >= 2 and "rodape-da-escolha" in ordem[-1] and not any("rodape-da-escolha" in o for o in ordem[:-1]), ordem
     p.confere("modelo").volta_para("Voltar para a compra", r"/compra\?processo=")
-    p.clica("Modelo", dentro=".etapas", exato=False)
+    _troca_o_modelo(p)
     p.clica("Escrever sem modelo")
     p.pg.wait_for_url(re.compile(r"/compra\?processo="))
     p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")
 
 
 def _escolhe_a_parecida(p):
+    _troca_o_modelo(p)
     p.pg.locator(".compras-parecidas .compra").first.wait_for()
     p.confere("compras parecidas").clica("Continuar com esta", vai=r"/compra\?processo=")
     p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")
@@ -443,14 +476,16 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     central.pg.check("input[value=com_correcoes]")
     assert central.pg.locator("#liberar button[type=submit]").is_disabled()
     central.pg.fill("#texto-da-liberacao", "Falta dizer o índice que corrige o preço.")
-    central.confere("parecer com correcoes").clica("Registrar e voltar ao edital")
+    central.pg.set_input_files("#arquivo-da-liberacao", {"name": "parecer.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4\n%%EOF"})
+    central.espera("parecer.pdf").confere("parecer com correcoes").clica("Registrar e voltar ao edital")
     central.espera("O jurídico pediu correções.").espera("Falta dizer o índice que corrige o preço.").confere("compra que voltou").clica("Corrigir e enviar", vai="tipo=edital")
     _corrige(central.espera("O jurídico pediu correções.").confere("edital que voltou"), 2, "O preço é corrigido pelo IPCA depois de 12 meses.")
-    central.clica("Mandar para o parecer", dentro="#fim")
-    central.espera("Falta o parecer do jurídico.").clica("Registrar o parecer", vai="/liberacoes")
-    central.pg.set_input_files("#arquivo-da-liberacao", {"name": "parecer.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4\n%%EOF"})
-    central.espera("parecer.pdf").clica("Registrar o parecer favorável")
-    central.espera("Falta a autorização da autoridade.").confere("autoridade").clica("Registrar a autorização", vai="/publicar")
+    # corrigido, o edital não volta ao jurídico: o setor de compras confere, o ordenador de despesas atesta, e depois a autoridade autoriza
+    central.clica("Mandar para a conferência das correções", dentro="#fim").espera("Falta conferir se as correções atendem ao parecer.").confere("conferencia").clica("Conferir as correções", vai="/liberacoes")
+    central.confere("conferir as correcoes").clica("Registrar que atendem", vai="feito=atendidas").espera("Atesto que foram seguidas as recomendações jurídicas")
+    assert central.pg.locator("#liberar button[type=submit]").is_disabled()          # quem atesta é o ordenador, e o registro diz quem assinou
+    central.pg.fill("#texto-da-liberacao", "Secretária da pasta")
+    central.confere("atestado").clica("Registrar o atestado", vai="feito=atestado").clica("Registrar a autorização", vai="/publicar")
 
     # só agora os números são obrigatórios, e a data da disputa já vem contada
     central.espera("Faltam só os números.").confere("numeros")

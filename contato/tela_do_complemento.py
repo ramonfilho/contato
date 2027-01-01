@@ -13,10 +13,9 @@ import re
 from typing import Any
 
 from contato import etapas_da_compra as etapas
-from contato import fonte_do_dinheiro
+from contato import fonte_do_dinheiro, modelo_em_tres, verba_da_compra
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
-from contato import verba_da_compra
 from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES, QUANTAS_OPCOES, ainda_muda
 from contato.tela_da_compra import CHAVE_DA_MEDIDA, bloco_do_preco
 from contato.tela_visual import _e
@@ -160,21 +159,23 @@ def _nome_da_verba(v: dict) -> str:
 
 def _verba_na_tela(entrada: str, conhecidas: dict[str, dict], lei: dict[str, dict]) -> dict:
     """A verba que a pessoa escolheu, procurou ou escreveu num texto, como a linha a mostra. A que está inteira na lei do orçamento não pergunta nada. Na outra a fonte é escolhida na lista:
-    o número escrito ao lado do código nunca é a fonte, e no máximo deixa marcada a que é igual a ele (contato/fonte_do_dinheiro.py)."""
+    o número escrito ao lado do código só vem marcado quando a lei o traz para aquele código. O outro, que pode ser fonte, aparece na lista sem marca (contato/fonte_do_dinheiro.py)."""
     escrita, escolhida = fonte_do_dinheiro.separar(entrada)
     sem, fonte, da_lei = verba_da_compra.com_a_fonte(escrita, lei, escolhida)
+    outra = verba_da_compra.a_conferir(escrita, da_lei) if escolhida is None else ""
+    fonte = da_lei[0] if outra and len(da_lei) == 1 else fonte          # a única da lei fica marcada à vista, com o número escrito ao lado dela na lista
     codigo = verba_da_compra.inteiro(sem, fonte)
-    if not lei or not codigo or codigo in lei:
+    if not codigo or not outra and (not lei or codigo in lei):
         return {**conhecidas.get(codigo, {}), "codigo": codigo or escrita}
     nomes = next((v for c, v in lei.items() if c.startswith(f"{sem}.")), conhecidas.get(codigo, {}))
-    return {**nomes, "codigo": codigo, "sem": sem, "fonte": fonte, "fontes": da_lei, "pergunta": True}
+    return {**nomes, "codigo": codigo, "sem": sem, "fonte": fonte, "fontes": da_lei, "escrita": outra, "pergunta": True}
 
 
 def _lista_das_fontes(v: dict) -> str:
-    """As fontes oficiais, com as que a lei traz para o código no alto. A que já estava marcada e não é de nenhuma das duas listas, como 22600000, também aparece."""
+    """As fontes oficiais, com as que a lei traz para o código no alto. A que já estava marcada e não é de nenhuma das duas listas, como 22600000, e o número que a pessoa escreveu também aparecem."""
     opcao = lambda f, nome: f'<option value="{f}"{" selected" if f == v.get("fonte") else ""}>{_e(f"{f} {nome}".strip()[:110])}</option>'          # noqa: E731
     da_lei, todas = v.get("fontes") or [], {f for uma in fonte_do_dinheiro.LISTA.values() for f, _ in uma}
-    escrita = [f for f in [v.get("fonte")] if f and f not in da_lei and f not in todas]
+    escrita = [f for f in dict.fromkeys((v.get("fonte"), v.get("escrita"))) if f and f not in da_lei and f not in todas]
     grupos = [("Na lei do orçamento, para este código", [(f, fonte_do_dinheiro.nome(f)) for f in da_lei]), ("A que você escreveu", [(f, fonte_do_dinheiro.nome(f)) for f in escrita]), *fonte_do_dinheiro.LISTA.items()]
     return '<option value="">Escolha a fonte</option>' + "".join(f'<optgroup label="{_e(nome)}">{"".join(opcao(f, n) for f, n in uma)}</optgroup>' for nome, uma in grupos if uma)
 
@@ -182,6 +183,8 @@ def _lista_das_fontes(v: dict) -> str:
 def _aviso_da_fonte(v: dict) -> str:
     if not v.get("fontes"):
         return FORA_DA_LEI
+    if v.get("escrita"):
+        return f"O número {v['escrita']} não está na lei do orçamento para este código. " + ("A fonte marcada é a da lei." if v["fonte"] else "Escolha a fonte na lista.")
     return "" if v["fonte"] in v["fontes"] else "Esta fonte não está na lei do orçamento para este código. Confira antes de guardar." if v["fonte"] else f"A lei do orçamento tem {len(v['fontes'])} fontes para este código."
 
 
@@ -282,7 +285,8 @@ def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", a
              '<p class="sub">O sistema já preencheu o que pôde com a melhor sugestão. Confira, troque o que estiver errado e confirme.</p>'
              f'{frase}<form id="completar-{numero}" class="filtros completar" data-de-quem="{_e(de_quem)}"{recusada} method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{perguntar}{"" if c["preco"]["prontas"] else " data-medidas"}>'
              f'{tc.escondidos(cascata, compra, "")}{viu}{bloco_do_motivo(c)}{_bloco_da_entrega(c["pedido"]["entrega"], c["opcoes"].get("entrega", []))}'
-             f'{"".join(_bloco_da_variacao(v, itens[v["item_id"]]) for v in c["pedido"]["variacoes"] if v["item_id"] in itens)}{bloco_do_plano(c)}{bloco_da_dotacao(c)}{lista_da_lei(c)}{bloco_do_preco(c["preco"])}'
+             f'{"".join(_bloco_da_variacao(v, itens[v["item_id"]]) for v in c["pedido"]["variacoes"] if v["item_id"] in itens)}{bloco_do_plano(c)}{bloco_da_dotacao(c)}{lista_da_lei(c)}'
+             f'{modelo_em_tres.lugar(base, numero, escolhida=c.get("modelo_marcado", "")) if modelo_em_tres.cabe(cascata, compra) else ""}{bloco_do_preco(c["preco"])}'
              '<p class="explica" role="status" data-estado></p><div class="acoes"><button class="br-button primary" type="submit" name="acao" value="confirmar">Confirmar e seguir</button>'
              f'<a class="br-button secondary" href="{tc.endereco(base, tc.COMPRA, numero)}">Deixar para depois</a></div></form>')
     return tc.moldura("Complete o pedido", corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
@@ -356,14 +360,6 @@ def com_as_respostas(c: dict, enviado: dict[str, Any]) -> None:
         q["resposta"] = enviado.get("precos", {}).get(q["chave"], q["resposta"])
 
 
-def _depois_de_confirmar(cascata: dict, compra: dict, enviado: dict[str, Any]) -> str:
-    """Sem pergunta do preço à espera de resposta, quem confirma vai direto escolher o modelo (27/12/2026). Quem confirma antes de a pesquisa das medidas terminar também vai na hora: a pergunta
-    que ela trouxer fica na página da compra. Param nela quem tem pergunta que não estava na tela e quem voltou só para mudar um dado, com o modelo já escolhido."""
-    preco, s = compra.get("preco") or {"prontas": True, "perguntas": [], "vistas": False}, etapas.situar(compra)
-    sem_pergunta = not preco["perguntas"] or preco["vistas"] or bool(enviado.get("precos"))
-    return tc.MODELO if sem_pergunta and s["momento"] == "escolher" and etapas.e_a_vez_de(cascata["usuario"], compra, s) else tc.COMPRA
-
-
 def _a_verba(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, str], fonte: Any, usuario_id: int, cascata: dict, compra: dict, base: str) -> dict:
     """A página do campo único. `procura` traz o código que a pessoa escreveu no texto de um documento, já marcado. A fonte entra sozinha quando a lei só tem uma para ele, e nos outros casos a pessoa escolhe."""
     numero, entrada, erro = compra["processo"]["id"], campos if metodo == "POST" else consulta, ""
@@ -419,11 +415,16 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         enviado = do_formulario(campos)
         retorno = fonte.confirmar_complemento(usuario_id, numero, enviado)
         if not retorno.get("recusado"):
-            return tela._redireciona(base, f"{_depois_de_confirmar(cascata, compra, enviado)}?processo={numero}&feito=completo")
+            if modelo_em_tres.cabe(cascata, compra):          # as três estavam na página, e o mesmo clique confirma a compra que serve de modelo. Sem elas, a página da compra pergunta
+                modelo_em_tres.gravar(fonte, usuario_id, numero, campos, segredo)
+            elif tc.etapas.situar(compra)["momento"] == "completar":          # a emergência só esperava por isto para seguir aos preços
+                fonte.seguir_a_sugestao(usuario_id, numero)
+            return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=completo")
         c = fonte.complemento(usuario_id, numero)
         fonte.guardar_rascunho(usuario_id, numero, para_o_rascunho({"prazo_uteis": "0", **campos}),
                                int(campos["chegou"]))                         # a caixa desmarcada não vem no envio, e o rascunho a guarda como desmarcada
         erro, c = "Nada foi gravado: " + retorno["recusado"] + ".", recusado(c, campos)
+        c["modelo_marcado"] = campos.get(modelo_em_tres.CAMPO, "")
     if not erro:
         c = com_o_rascunho(fonte.complemento(usuario_id, numero))
     aviso = tc.AVISOS["aberta"].format(compra["processo"]["referencia"]) if consulta.get("feito") == "aberta" and not erro else ""

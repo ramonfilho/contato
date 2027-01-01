@@ -96,11 +96,14 @@ def test_da_ccoaf_ate_pronto_para_publicar_com_uma_volta_por_correcao(com_precos
     assert volta["headers"]["location"] == f"{BASE}/compra?{onde}&feito=voltou"
     da_compra, do_edital = site.pagina("central", "/compra", onde), site.pagina("central", "/documento", f"{onde}&tipo=edital")
     assert "O jurídico pediu correções. O edital e a minuta voltaram para corrigir." in da_compra and "Motivo: Falta o índice que corrige o preço." in da_compra
-    assert "O jurídico pediu correções." in do_edital and "Número 12/2026." in do_edital and "Mandar para o parecer" in do_edital
+    assert "O jurídico pediu correções." in do_edital and "Número 12/2026." in do_edital and "Mandar para a conferência das correções" in do_edital
     assert andar(quem["central"], compra, "edital", "enviou", "compras")["feito"] is True
-    assert liberar_pela_tela(site, compra, "juridico", "favoravel", texto_da_liberacao="Pela legalidade.")["headers"]["location"].endswith("&feito=favoravel#autoridade")
     registradas = site.pagina("central", "/liberacoes", onde)
-    assert "Há dinheiro. Número 77/2026, de " + HOJE_BR in registradas and "em nome da CCOAF" in registradas and "Ver o texto do parecer" in registradas and "Registrar a autorização" in registradas
+    assert "Há dinheiro. Número 77/2026, de " + HOJE_BR in registradas and "em nome da CCOAF" in registradas and "Com correções. Número 12/2026, de " + HOJE_BR in registradas
+    assert "Registrar que atendem" in registradas and "Registrar a autorização" not in registradas and "no lugar de um segundo parecer" in registradas
+    assert liberar_pela_tela(site, compra, "ressalvas", "atendidas")["headers"]["location"].endswith("&feito=atendidas#ordenador")
+    assert "nome e o cargo de quem assinou" in html.unescape(liberar_pela_tela(site, compra, "ordenador", "atestado")["body"])
+    assert liberar_pela_tela(site, compra, "ordenador", "atestado", texto_da_liberacao="Secretária da pasta")["headers"]["location"].endswith("&feito=atestado#autoridade")
     fim = liberar_pela_tela(site, compra, "autoridade", "autorizada", numero="31/2026")
     assert fim["headers"]["location"] == f"{BASE}/publicar?{onde}&feito=autorizada"
     # os números, só agora
@@ -118,7 +121,7 @@ def test_da_ccoaf_ate_pronto_para_publicar_com_uma_volta_por_correcao(com_precos
     # o histórico diz quem fez cada passo e em nome de quem
     historico = site.pagina("saude", "/compra", onde)
     for dito in ("Registrou que a CCOAF disse que há dinheiro, número 77/2026, de ", "Carla Central, do setor de compras, em nome da CCOAF", "Registrou que o jurídico pediu correções",
-                 "em nome do jurídico", "em nome da autoridade", "Sara Saúde, da secretaria (Secretaria Municipal de Saúde)", "Gravou os números do edital"):
+                 "em nome do jurídico", "Registrou que as correções atendem ao parecer", "em nome do ordenador de despesas", "em nome da autoridade", "Sara Saúde, da secretaria (Secretaria Municipal de Saúde)", "Gravou os números do edital"):
         assert dito in historico, dito
 
 

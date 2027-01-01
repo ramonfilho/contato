@@ -205,17 +205,16 @@ def o_que_impede_o_edital(a: db.Conexao, compra: Mapping[str, Any]) -> str | Non
 
 def o_termo_foi_aprovado(a: db.Conexao, usuario_id: int, compra: Mapping[str, Any]) -> str | None:
     """O termo que tinha voltado do edital foi aprovado de novo: o Anexo I passa a ser o texto de agora. O que o edital e a minuta ainda dizem de outro jeito aparece na página do edital.
-    Volta a etapa seguinte quando ela não é a de sempre: o edital, se a requisição não fala de nada do que mudou."""
+    Volta a etapa seguinte quando ela não é a de sempre: o edital, se a requisição não fala de nada do que mudou, nem da forma da compra."""
     processo_id = compra["processo"]["id"]
     for p, certa in _anexo_velho(a, compra):
         if p:
             inserir_parte(a, processo_id, compra["documentos"]["edital"]["id"], usuario_id, "sistema", {**p, **certa})
-    volta = compra["movimentos"][-1] if compra["movimentos"] else {}
-    if volta.get("tipo") != "devolucao" or volta.get("para_etapa") != DO_TERMO:
+    if not etapas_da_compra.a_requisicao_ainda_serve(compra):
         return None
     ficha, mudancas = ler_ficha(a, processo_id)
     requisicao = compra["documentos"].get("requisicao")
-    if volta["de_etapa"] != "edital" or not requisicao or ficha_guardada.diferencas(partes_de_agora(a, requisicao["id"]), ficha, mudancas, certas(cliques(a, processo_id), requisicao["id"])):
+    if not requisicao or ficha_guardada.diferencas(partes_de_agora(a, requisicao["id"]), ficha, mudancas, certas(cliques(a, processo_id), requisicao["id"])):
         return None
     from contato import dotacao_da_compra  # só aqui: ele lê o complemento do pedido, e o resto deste arquivo não precisa dele
     return None if dotacao_da_compra.depois_do_sim(a, compra) else "edital"

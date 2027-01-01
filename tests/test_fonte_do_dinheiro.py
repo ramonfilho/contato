@@ -11,7 +11,14 @@ import re
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import complemento_do_pedido, db, dotacao_da_compra, leitura_do_termo, orcamento_da_prefeitura, verba_da_compra
+from contato import (
+    complemento_do_pedido,
+    db,
+    dotacao_da_compra,
+    leitura_do_termo,
+    orcamento_da_prefeitura,
+    verba_da_compra,
+)
 from tests.test_compra_em_andamento import abrir, banco, certo, piloto, quem  # noqa: F401
 from tests.test_dotacao_da_compra import confirma, documento, guardado, os_papeis
 from tests.test_requisicao_e_liberacoes import ate_a_requisicao, com_precos  # noqa: F401
@@ -192,7 +199,7 @@ def test_a_pessoa_escolhe_na_lista_e_o_numero_escrito_so_deixa_a_opcao_marcada(q
     fora = abre(FORA)
     assert "Este código não está na lei do orçamento que o sistema tem." in fora and marcadas(fora) == []
     sobra = abre(f"{VARIAS}.22600000")          # o dinheiro que sobrou do ano anterior, como nas compras publicadas
-    assert marcadas(sobra) == ["22600000"] and "não está na lei do orçamento para este código" in sobra
+    assert marcadas(sobra) == [] and '<option value="22600000">' in sobra and "O número 22600000 não está na lei do orçamento para este código. Escolha a fonte na lista." in sobra
     for dita, fica in ((f"{FORA}~2600", f"{FORA}.2600"), (f"{VARIAS}~22600000", f"{VARIAS}.22600000"), (f"{VARIAS}/2027~01600000", f"{VARIAS}.01600000"), (f"{VARIAS}.01600000~", VARIAS), (f"{FORA}~", FORA)):
         assert guarda(site, compra, {"dotacao": "outra", "dotacao_mais": dita})["statusCode"] == 303 and verbas(quem, compra) == [fica]
         campos = do_formulario(site.pagina("saude", "/completar", f"processo={compra}&so=verba"))
@@ -204,6 +211,50 @@ def test_a_pessoa_escolhe_na_lista_e_o_numero_escrito_so_deixa_a_opcao_marcada(q
     assert recusa["statusCode"] == 400 and "não está na lista oficial" in recusa["body"] and verbas(quem, compra) == [f"{VARIAS}.22600000"]
 
 
+# números de oito algarismos que não são fonte de VARIAS nem de UMA. Quase todos passam pela tabela do Tesouro, que só olha quatro algarismos deles (conferência de 01/01/2027)
+PARECIDOS = (
+    "0150/2026", "0160/2026", "0162/2026", "0170/2026", "0154/2025", "0266/2026", "0275/2027", "1150/2026", "1171/2026", "2150/2026", "3170/2025", "0189/2026",          # o processo
+    "31/12/2026", "01.01.2027", "20261231", "15-02-2026", "2027-01-04",          # a data
+    "3250-0123", "3260-0180", "3160-0456", "2160-0100", "3275-1234", "3950-1234", "3262-1010", "3391-5600", "02660123", "32500123",          # o telefone
+    "32600-180", "32604-115", "32660-020", "31710-400", "32621-030", "32631-210", "32700-050", "32752-160", "32013-650", "32600180")          # o CEP
+SO_NUMEROS = [re.sub(r"\D", "", x) for x in PARECIDOS]
+
+
+def test_so_a_fonte_que_a_lei_traz_para_o_codigo_vem_escolhida():
+    from contato import fonte_do_dinheiro as f
+    assert len(set(SO_NUMEROS)) >= 30 and all(len(n) == 8 for n in SO_NUMEROS) and sum(bool(f.oficial(n)) for n in SO_NUMEROS) >= 25, "a prova é com o número que a tabela aceita"
+    lei = [f"{c}.{x}" for c, fontes in LEI.items() for x in fontes]
+    for codigo, fontes in LEI.items():
+        da_lei = f.da_lei(codigo, lei)
+        assert set(da_lei) == fontes and all(f.escolher(x, da_lei) == x for x in fontes), codigo
+        for n in SO_NUMEROS:
+            assert f.escolher(n, da_lei) in ("", *fontes), (codigo, n)
+    for n in SO_NUMEROS:
+        assert f.escolher(n, sorted(LEI[VARIAS])) == "" == f.escolher(n, []), n
+
+
+def test_o_numero_parecido_aparece_na_lista_e_nunca_ja_escolhido(quem, real, banco, site):  # noqa: F811
+    """Pela página que abre com o código escrito num texto, e pelo envio direto. Quem guarda sem escolher não põe o número no papel."""
+    from contato import fonte_do_dinheiro as f
+    compra = na_requisicao(banco, quem, f"{VARIAS}.01500702")
+    vistos = 0
+    for n in SO_NUMEROS:
+        for codigo in (VARIAS, UMA, FORA):
+            corpo = site.pagina("saude", "/completar", f"processo={compra}&so=verba&procura={codigo}.{n}").split("<template", 1)[0]
+            marcadas, unica = re.findall(r'<option value="(\d*)" selected', corpo), next(iter(LEI[UMA]))
+            assert n not in marcadas and do_formulario(corpo)["dotacao_mais"] in (f"{codigo}~", codigo, *([f"{UMA}~{unica}", f"{UMA}.{unica}"] if codigo == UMA else [])), (n, codigo)
+            if f.oficial(n):
+                vistos += 1
+                assert f'<option value="{n}">' in corpo and (codigo == FORA or f"O número {n} não está na lei" in corpo), (n, codigo)
+        for codigo in (VARIAS, FORA):
+            if guarda(site, compra, {"dotacao": "outra", "dotacao_mais": f"{codigo} - {n}"})["statusCode"] == 303:
+                assert verbas(quem, compra) == [codigo], n
+    assert vistos >= 75
+    guarda(site, compra, {"dotacao": "outra", "dotacao_mais": f"{VARIAS} - {SO_NUMEROS[0]}"})
+    assert confere_as_fontes(banco, site, compra, "o número parecido") == [""]
+    assert guarda(site, compra, {"dotacao": "outra", "dotacao_mais": f"{VARIAS}~{SO_NUMEROS[0]}"})["statusCode"] == 303, "escolhido na lista, vale"
+
+
 def test_a_lista_oficial():
     from contato import fonte_do_dinheiro as f
     da_lei = set().union(*LEI.values())
@@ -211,7 +262,7 @@ def test_a_lista_oficial():
     assert [f.oficial(x) for x in ("1500", "1.500.000", "22600000", "2600", 1500, "", None)] == ["1500", "01500000", "22600000", "2600", "1500", "", ""]
     assert not [n for n in range(2000, 2100) if f.oficial(n)] and not [n for n in ("33915600", "01345938", "01561088", "32013650", "31122026", "150", "15000", "21000000", "2260000000") if f.oficial(n)]
     assert f.da_lei("1131.10.301.0016.2110.33903025", [f"{VARIAS}.01600000", f"{UMA}.01500000"]) == ["01600000"]
-    assert [f.escolher(x, ["01600000"]) for x in ("2027", "1600", "2600", "22600000", "")] == ["01600000", "01600000", "01600000", "22600000", "01600000"]
+    assert [f.escolher(x, ["01600000"]) for x in ("2027", "1600", "2600", "22600000", "")] == ["01600000", "01600000", "01600000", "", "01600000"]
     assert [f.escolher(x, ["01500000", "21600000"]) for x in ("2027", "1600", "2600", "")] == ["", "21600000", "", ""] and f.escolher("1500", []) == ""
 
 
