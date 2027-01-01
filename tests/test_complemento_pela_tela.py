@@ -419,7 +419,7 @@ def test_tudo_o_que_a_pagina_grava_passa_com_o_usuario_do_ar(con, fonte, saude, 
     assert fonte.identificar_usuario(central, quem, "Agente administrativo", "1234-5", "Portaria 12/2026") == {"mudou": True}
 
 
-def test_o_orcamento_menor_do_que_o_do_banco_e_recusado(con, tmp_path):  # noqa: F811
+def test_o_orcamento_cortado_que_nao_soma_o_total_declarado_e_recusado(con, tmp_path):  # noqa: F811
     from contato import orcamento_da_prefeitura as orcamento
 
     orcamento.carregar(con)
@@ -427,7 +427,7 @@ def test_o_orcamento_menor_do_que_o_do_banco_e_recusado(con, tmp_path):  # noqa:
     ano = next(iter(guardado["anos"]))
     menor = tmp_path / "menor.json"
     menor.write_text(json.dumps({**guardado, "anos": {ano: guardado["anos"][ano][:-1]}}), encoding="utf-8")
-    with pytest.raises(orcamento.OrcamentoInvalido, match="quem tira linha"):
+    with pytest.raises(orcamento.OrcamentoInvalido, match="declara lei com total"):
         orcamento.carregar(con, menor)
 
 
