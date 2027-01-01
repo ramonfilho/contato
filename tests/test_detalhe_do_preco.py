@@ -20,9 +20,11 @@ DA_PILHA = {"tipo": "material", "codigo": 7, "descricao": "PILHA, NOME: PILHA"}
 @pytest.fixture
 def ligada(monkeypatch):
     monkeypatch.setattr(detalhe, "_itens", lambda: {tuple(detalhe.palavras(i["nome"])): i for i in (PILHA, SACO, POLO, SWITCH, CAMISA, PORTA, VASSOURA)})
-    detalhe._palavras_de.cache_clear()
+    for guardado in (detalhe._palavras_de, detalhe._respostas):
+        guardado.cache_clear()
     yield
-    detalhe._palavras_de.cache_clear()
+    for guardado in (detalhe._palavras_de, detalhe._respostas):
+        guardado.cache_clear()
 
 
 def test_a_pergunta_esta_ligada_a_partir_de_15_por_cento(monkeypatch):
@@ -116,6 +118,13 @@ def test_sem_javascript_a_resposta_entra_no_texto_e_o_item_fica(ligada):
     assert (l["texto"], l["aplicada"], l["item"], tela._quem_escolheu("s" * 32, l)) == ("pilha, tamanho palito", "pilha, tamanho palito", "material:7", "pessoa")
     tela._por_o_detalhe("s" * 32, l, "tamanho palito")                                     # com JavaScript, o texto já vem com ela
     assert l["texto"] == "pilha, tamanho palito"
+
+
+@pytest.mark.parametrize("resposta", ["RESPOSTA QUE NAO EXISTE", "tamanho gigante", "palito"])
+def test_a_resposta_fora_da_lista_e_recusada(ligada, resposta):
+    l = {"texto": "pilha", "aplicada": "pilha", "item": "material:7", "marca": tela._selo("s" * 32, "pilha", "material:7")}
+    assert tela._por_o_detalhe("s" * 32, l, resposta) is False and l["texto"] == "pilha"
+    assert tela._por_o_detalhe("s" * 32, l, "") is tela._por_o_detalhe("s" * 32, l, "tamanho palito") is True
 
 
 def test_sem_javascript_a_resposta_nao_escolhe_o_item_por_ninguem(ligada):

@@ -25,16 +25,17 @@ ARQUIVO = Path(__file__).parent / "dados" / "detalhes_do_preco.json"
 MUDA_O_PRECO: float | None = .15
 CHAVE = "PEDIDO_DETALHE_DO_PRECO"      # a pergunta está ligada. Com o valor "nao" na função da tela, ela some, sem publicar de novo
 _MASCULINOS = frozenset(["tipo", "material", "modelo", "formato", "numero", *(r for r, artigo in ARTIGO.items() if artigo == "o")])
-_ADJETIVOS = re.compile(r"(?i)^(?:intern|extern|tota|nomina|m[áa]xim|m[íi]nim|aproximad|volum[ée]tric|[úu]ti|fina|de$|do$|da$|dos$|das$|\()")
+_ADJETIVOS = re.compile(r"(?i)^(?:intern|extern|tota|nomina|m[áa]xim|m[íi]nim|aproximad|volum[ée]tric|[úu]ti|fina|maior|menor|ac$|dc$|de$|do$|da$|dos$|das$|\()")
 _LADOS, _DE_UMA_VEZ = frozenset(["largura", "altura", "comprimento", "profundidade"]), frozenset(["dimensoes", "dimensao", "tamanho", "formato"])
 _POR = re.compile(r"(?i)\d\s*(?:mm|cm|m|pol)?\s*x\s*\d")
 _SOBRAM = frozenset(["i", "ii", "iii", "nominal", "total", "aproximado", "aproximada", "de", "do", "da"])
 EM_PALAVRA = frozenset(["cor", "material"])      # os detalhes em que o valor é sempre palavra: 100% ALGODÃO não é a medida 100
+_DA_PECA = EM_PALAVRA | {"largura", "altura", "comprimento", "diametro", "diâmetro", "espessura", "profundidade", "peso"}      # a largura DO tampo, e o tipo DE gola
 _DE_DUAS_LETRAS = "branc|pret|amarel|vermelh|rox|pard|dourad|pratead|colorid|clar|escur|fosc|leitos|castanh|estampad|cromad"
 # a mesma cor e o mesmo material escritos de dois jeitos: BRANCO e BRANCA, INOX e AÇO INOXIDÁVEL, PVC - CLORETO DE POLIVINILA e PVC
 _O_MESMO = tuple((re.compile(a), b) for a, b in (
-    (rf"\b({_DE_DUAS_LETRAS})o(s?)\b", r"\1a\2"), (r"\bcyan\b", "ciano"), (r"\bpvc\W+cloreto de (?:poli)?vinila\b|\bcloreto (?:de )?polivinila\b", "pvc"), (r"\bna?[yi]lon\b|\bnaylon\b", "nailon"),
-    (r"(?:\baco )?\binox(?:idavel)?\b", "aco inoxidavel"), (r"\bmadeira (md[fp])\b", r"\1"), (r"\bpu\b", "poliuretano"), (r"\bmetalic[oa]\b", "metal"), (r"\bd[eo]\b", " ")))
+    (rf"\b({_DE_DUAS_LETRAS})o(s?)\b", r"\1a\2"), (r"\bcyan\b", "ciano"), (r"\byellow\b", "amarela"), (r"\bblack\b", "preta"), (r"\bmulticolor(?:id[oa])?\b|\bcolorid[oa]\b|\btricolor\b", "colorida"), (r"\bpvc\W+cloreto de (?:poli)?vinila\b|\bcloreto (?:de )?polivinila\b", "pvc"), (r"\bna?[yi]lon\b|\bnaylon\b", "nailon"),
+    (r"(?:\baco )?\binox(?:idavel)?\b", "aco inoxidavel"), (r"\bmadeira (md[fp])\b", r"\1"), (r"\bpu\b", "poliuretano"), (r"\bacrilonitrila\W+butadieno\W+estireno\b(?:\W+abs\b\W*)?", "abs"), (r"\bmetalic[oa]\b", "metal"), (r"\bd[eo]\b", " ")))
 
 
 def igualado(texto: str) -> str:
@@ -69,13 +70,13 @@ def _palavras_de(qual: str) -> frozenset[str]:
 def _em_gente(rotulo: str) -> str:
     """TIPO GOLA vira "tipo de gola", MATERIAL CABO, "material do cabo", e DIMENSÕES 1, "dimensões"."""
     primeira, *resto = [p for p in rotulo.lower().split() if not p.isdigit()]
-    de = [] if not resto or _ADJETIVOS.match(resto[0]) else [_da_peca(resto[0]) if primeira in EM_PALAVRA else "de"]
+    de = [] if not resto or _ADJETIVOS.match(resto[0]) else [_da_peca(resto[0]) if primeira in _DA_PECA else "de"]
     return " ".join([primeira, *de, *resto])
 
 
 def _da_peca(peca: str) -> str:
     """O material DA base, DO cabo, DOS filtros."""
-    artigo = "a" if re.search(r"(?:a|[çs]ão|base|haste|parte|superfície)s?$", peca) else "o"
+    artigo = "a" if re.search(r"(?:a|[çs]ão|base|haste|parte|superfície|sede)s?$", peca) else "o"
     return f"d{artigo}{'s' if peca.endswith('s') else ''}"
 
 
@@ -128,6 +129,16 @@ def que_falta(descricao: str, item: dict[str, Any]) -> dict[str, Any] | None:
         if not ja_diz(descricao, detalhe):
             return detalhe
     return None
+
+
+@functools.lru_cache(maxsize=1)
+def _respostas() -> frozenset[str]:
+    return frozenset(_no_texto(d["rotulo"], v) for i in _itens().values() for d in dois(i) for v, *_ in d["respostas"])
+
+
+def na_lista(resposta: str) -> bool:
+    """Se o que o formulário mandou em d_n é uma resposta de alguma pergunta. O servidor recusa o resto (contato/tela_do_piloto.py)."""
+    return resposta in _respostas()
 
 
 def _dito(texto: str, rotulo: str, item: dict[str, Any]) -> bool:

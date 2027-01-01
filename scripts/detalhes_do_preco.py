@@ -27,18 +27,28 @@ PROCESSOS = 4
 GRUPOS = 16           # os itens vão em grupos, para nenhum processo segurar todas as compras na memória
 
 
-def _nomes(banco: str) -> dict:
+def _descricoes(banco: str) -> list:
     with psycopg.connect(banco) as con:
-        return conta.do_catalogo(con.execute("SELECT pdm_nome, descricao FROM item_do_catalogo_federal WHERE tipo = 'material' AND situacao = 'ativo' AND pdm_nome <> ''").fetchall())
+        return con.execute("SELECT pdm_nome, descricao FROM item_do_catalogo_federal WHERE tipo = 'material' AND situacao = 'ativo' AND pdm_nome <> ''").fetchall()
+
+
+def _nomes(banco: str) -> dict:
+    return conta.do_catalogo(_descricoes(banco))
+
+
+@functools.lru_cache(maxsize=1)
+def _catalogo(banco: str) -> tuple[dict, dict]:
+    """Os nomes e quantos itens dizem cada valor. Cada processo lê uma vez."""
+    linhas = _descricoes(banco)
+    nomes = conta.do_catalogo(linhas)
+    return nomes, conta.no_catalogo(linhas, nomes)
 
 
 def _perguntariam(banco: str, itens: list[dict]) -> dict[str, set[str]]:
     """{nome: os rótulos que se perguntam}, dos nomes com ao menos um item ativo que não diz o detalhe na descrição. Nos outros, todo item do Catálogo já o diz, e a pergunta nunca aparece."""
     rotulos = {tuple(palavras(i["nome"])): i for i in itens}
-    with psycopg.connect(banco) as con:
-        linhas = con.execute("SELECT pdm_nome, descricao FROM item_do_catalogo_federal WHERE tipo = 'material' AND situacao = 'ativo' AND pdm_nome <> ''").fetchall()
     saida = defaultdict(set)
-    for nome, descricao in linhas:
+    for nome, descricao in _descricoes(banco):
         if (i := rotulos.get(tuple(palavras(nome)))) and (falta := que_falta(descricao, i)):
             saida[i["nome"]].add(falta["rotulo"])
     return dict(saida)
@@ -80,7 +90,7 @@ def _em_gente(detalhe: dict, nome: conta.Nome) -> dict:
 
 def contar(banco: str, grupo: int, pasta: str) -> tuple[int, list[dict]]:
     """(quantos itens têm compras que bastam, o detalhe de cada um que tem)."""
-    nomes, por_item = _nomes(banco), defaultdict(list)
+    (nomes, itens), por_item = _catalogo(banco), defaultdict(list)
     for arquivo in sorted(Path(pasta).glob(f"{grupo}_*.pkl")):
         with arquivo.open("rb") as f:
             for chave, texto, compra in pickle.load(f):
@@ -90,7 +100,7 @@ def contar(banco: str, grupo: int, pasta: str) -> tuple[int, list[dict]]:
         compras = conta.sem_repetidas(linhas)
         bastam += len(compras) >= 2 * conta.COMPRAS
         nome = nomes[chave].nome.strip('" ')
-        if achado := conta.do_item(compras, conta.FORA.get(nome, frozenset())):
+        if achado := conta.do_item(compras, conta.FORA.get(nome, frozenset()), nomes[chave], itens.get(chave, {})):
             segundo = achado.pop("segundo")
             saida.append({"nome": nome, **_em_gente(achado, nomes[chave]), "segundo": segundo and _em_gente(segundo, nomes[chave])})
     return bastam, saida

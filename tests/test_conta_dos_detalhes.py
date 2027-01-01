@@ -110,13 +110,74 @@ def test_a_mesma_medida_em_duas_unidades_e_uma_resposta_so():
                ((6.0,), "", ""): [compra(20, "", k) for k in range(25)]}
     assert {v: len(c) for v, c in conta.juntas(alicate, True).items()} == {polegadas(6.0): 125, milimetros(180.0): 30}
     alicate[milimetros(150.0)] *= 2
-    assert {v: len(c) for v, c in conta.juntas(alicate, True).items()} == {milimetros(150.0): 140, milimetros(180.0): 30, ((6.0,), "", ""): 25}
-    assert len(conta.juntas({milimetros(150.0): [compra(20, "", 1)], milimetros(152.0): [compra(20, "", 2)]}, True)) == 2                # na mesma unidade, são duas medidas
+    assert {v: len(c) for v, c in conta.juntas(alicate, True).items()} == {milimetros(150.0): 140, milimetros(180.0): 30}              # 6 o quê? O 6 pol não está mais na lista
+    assert list(conta.juntas({milimetros(2100.0): [compra(20, "", 1)], milimetros(2128.0): [compra(20, "", 2)], milimetros(2200.0): [compra(20, "", 3)]}, True)) == [milimetros(2100.0), milimetros(2200.0)]
+
+
+def test_o_numero_em_milimetros_sem_a_unidade_e_a_mesma_medida():
+    """160 é 16 cm no alicate de corte, 297 é 29,7 cm no papel e 1.260 é 1,26 m no móvel."""
+    for mm in (160.0, 297.0, 1260.0):
+        assert {v: len(c) for v, c in conta.juntas({milimetros(mm): [compra(20, "", k) for k in range(30)], ((mm,), "", ""): [compra(90, "", k) for k in range(25)]}, True).items()} == {milimetros(mm): 55}
+    assert set(conta.juntas({((v,), "", ""): [compra(20, "", 1)] for v in (4.0, 8.0, 24.0)}, True)) == {((v,), "", "") for v in (4.0, 8.0, 24.0)}              # as portas do switch nunca têm unidade
+
+
+@pytest.mark.parametrize("dito,serve", [
+    ("a definir", False), ("variado", False), ("diversos", False), ("diverso mm", False), ("20 a/", False), ("polímeros sintéticos, solventes alifáticos e adi -", False), ("c/ cabo de", False), ("recarregável com tinta tr", False), ("resolução full hd", True),
+    ("70% algodão, 08% poliamida, 10% poliester, 02% po-", False), ("comando e supervisão de uma unidade auxiliar de te", False), ("carta/ofício/a4/a5/a6/b5/fotográfico", False), ("dc: 200u/60", False),
+    ("300/500 v", True), ("> ou = 750 v", True), ("sem gola", True), ("não gerenciável", True), ("2,5 frenchs", True), ("c/ 3 rolos", True), ("aço e plástico", True), ("tipo a", True), ("velocidade variável", True)])
+def test_a_resposta_que_nao_diz_nada_ou_vem_cortada_nao_serve(dito, serve):
+    assert (conta.diz_algo(dito) and conta.inteira(dito)) is serve
+
+
+def test_a_resposta_de_um_produto_so_nao_e_detalhe():
+    """O preço do "5 modos de iluminação" é o daquela lanterna, e não o do tipo de foco."""
+    catalogo = [("PILHA", f"PILHA, TAMANHO: {t}, VOLTAGEM: {v} V") for t, v in (("PALITO", 1), ("PALITO", 2), ("GRANDE", 1), ("GRANDE", 2), ("GIGANTE", 9))]
+    nomes = conta.do_catalogo(catalogo)
+    n, itens = nomes[("pilha",)], conta.no_catalogo(catalogo, nomes)[("pilha",)]
+    compras = [*(compra(2, "palito", k) for k in range(60)), *(compra(8, "grande", k) for k in range(40)), *(compra(90, "gigante", k) for k in range(40))]
+    assert [r[0] for r in conta.do_item(compras)["respostas"]] == ["gigante", "grande", "palito"]
+    assert [r[0] for r in conta.do_item(compras, n=n, itens=itens)["respostas"]] == ["grande", "palito"]
+    assert conta.do_item([c for c in compras if c.detalhes["TAMANHO"] != "grande"], n=n, itens=itens) is None                  # sobrou uma resposta só
+
+
+@pytest.mark.parametrize("um,outro,mesma", [
+    ("giratória", "giratório", True), ("de sobrepor", "sobrepor", True), ("bivolt v", "110/220 v", True), ("diesel", "óleo diesel", True), ("c/ tampa", "com tampa", True), ("com tampa", "sem tampa", False),
+    ("magenta", "ciano", False), ("yellow", "amarela", True), ("220/380 v", "127/220 v", False), ("gravável", "regravável", False), ("abs", "acrilonitrila-butadieno-estireno (abs)", True)])
+def test_a_mesma_resposta_escrita_de_dois_jeitos(um, outro, mesma):
+    assert (conta._o_que_e(um) == conta._o_que_e(outro)) is mesma
+
+
+def test_a_quantidade_com_e_sem_o_nome_da_coisa_e_a_mesma():
+    rodas = {((2.0,), "", ""): [compra(20, "", 1)] * 2, ((2.0,), "rodizio", ""): [compra(20, "", 2)], ((4.0,), "", ""): [compra(20, "", 3)]}
+    assert {v[0][0]: len(c) for v, c in conta._por_palavra(rodas, {}, "QUANTIDADE RODAS").items()} == {2.0: 3, 4.0: 1}
+
+
+def test_o_que_nao_faz_sentido_perguntar():
+    catalogo = [("FORNO", "FORNO, VOLTAGEM: 110 V, COR: BRANCA, MATERIAL: AÇO"), ("PEÇA MOTOSERRA", "PEÇA MOTOSERRA, TIPO: PINO, MATERIAL: AÇO, COMPRIMENTO: 3 CM"), ("CAMISETA", "CAMISETA, COR: BRANCA"),
+                ("LÂMPADA LED", "LÂMPADA LED, POTÊNCIA: 9 W, COR: BRANCA"), ("PASTA", "PASTA, MATERIAL: COURO")]
+    nomes = conta.do_catalogo(catalogo)
+    assert [conta._nao_se_pergunta(nomes[k]) for k in (("forno",), ("peca", "motoserra"), ("camiseta",), ("lampada", "led"), ("pasta",))] == [{"COR"}, {"MATERIAL", "COMPRIMENTO"}, set(), set(), set()]
+
+
+def test_o_erro_de_unidade_sai():
+    """A mesa de 740 m de altura é a de 740 mm, e ninguém sabe qual delas a compra queria."""
+    mesa = {milimetros(v): [compra(20, "", k) for k in range(30)] for v in (720.0, 800.0, 740000.0, 6.0)}
+    assert list(conta._sem_o_absurdo(mesa, "ALTURA")) == [milimetros(720.0), milimetros(800.0)]
+    cabo = {milimetros(v): [compra(20, "", k) for k in range(30)] for v in (1000.0, 5000.0, 50000.0)}
+    assert conta._sem_o_absurdo(cabo, "COMPRIMENTO") == cabo
+
+
+def test_o_comprimento_quase_igual_so_conta_quando_o_maior_custa_mais():
+    def de(precos):
+        return conta.do_item([compra(p, "", k)._replace(detalhes={"LARGURA": milimetros(mm)}) for mm, p in precos.items() for k in range(40)])
+    assert de({180.0: 10, 190.0: 13, 220.0: 15, 250.0: 9}) is None                                                     # o mouse pad
+    assert de({300.0: 10, 310.0: 13, 330.0: 19}) is None                                                                # o livro ata
+    assert de({180.0: 10, 190.0: 13, 220.0: 15, 250.0: 19})["rotulo"] == "LARGURA" and de({180.0: 10, 190.0: 13, 220.0: 15, 400.0: 9})
 
 
 def test_a_bitola_do_cano_de_outro_preco_nao_se_junta():
     cano = {polegadas(1.0): [compra(18, "", k) for k in range(60)], milimetros(25.0): [compra(1, "", k) for k in range(90)]}
-    assert len(conta.juntas(cano, True)) == 2
+    assert len(conta.juntas(cano, True, cano=True)) == 2 and len(conta.juntas(cano, True)) == 1                           # o disco de 7 pol é o de 18 cm, com o preço que for
 
 
 def test_a_caixa_nao_se_compara_com_a_unidade():
@@ -160,9 +221,10 @@ def test_o_valor_sai_como_a_pessoa_escreve(valor, dito):
 
 def test_o_arquivo_que_vai_no_pacote_tem_so_item_detalhe_preco_e_quantidade_de_compras():
     itens = json.loads(ARQUIVO.read_text(encoding="utf-8"))
-    assert len(itens) > 1000 and all(set(i) == {"nome", "rotulo", "unidade", "diferenca", "valor", "com", "sem", "compras_com", "compras_sem", "respostas", "segundo"} for i in itens)
+    assert len(itens) > 500 and all(set(i) == {"nome", "rotulo", "unidade", "diferenca", "valor", "com", "sem", "compras_com", "compras_sem", "respostas", "segundo"} for i in itens)
     assert all(i["rotulo"] != "COR" for i in itens if i["nome"] == "FORNO MICROONDAS")                # a cor do micro-ondas não se pergunta
     for i in [d for i in itens for d in dois(i)]:
         assert len({r[0] for r in i["respostas"]}) == len(i["respostas"]), i["nome"]            # a mesma resposta nunca aparece duas vezes
+        assert all(conta.diz_algo(r[0]) and conta.inteira(r[0]) for r in i["respostas"]), i["nome"]
         assert 2 <= len(i["respostas"]) <= conta.RESPOSTAS and i["valor"] in [r[0] for r in i["respostas"]] and min(i["compras_com"], i["compras_sem"]) >= conta.COMPRAS
         assert i["diferenca"] == pytest.approx(max(i["com"] / i["sem"], i["sem"] / i["com"]) - 1, rel=.01, abs=.01)

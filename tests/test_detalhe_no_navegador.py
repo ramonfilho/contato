@@ -68,6 +68,18 @@ def test_a_pergunta_aparece_com_o_item_e_a_resposta_entra_no_texto(tela_do_pedid
     assert _gravados(con) == [(21, "pilha, tamanho grande")]
 
 
+def test_a_resposta_que_nao_esta_na_lista_nao_abre_o_pedido(tela_do_pedido, con):  # noqa: F811
+    """A conferência de 01/01/2027 trocou o valor da resposta na página, e o servidor gravou o que veio."""
+    t = tela_do_pedido
+    _pilha(t)
+    playwright.expect(_a_pergunta(t)).to_have_count(1)
+    t.pg.evaluate("() => { const r = document.querySelector('[data-detalhe] input'); r.type = 'hidden'; r.value = 'RESPOSTA QUE NAO EXISTE'; }")
+    t.falta()
+    t.pg.click("button[value=abrir]")
+    playwright.expect(t.pg.get_by_text("Escolha de novo a resposta da linha 1, ou siga sem responder.").first).to_be_visible()
+    assert _gravados(con) == [] and "RESPOSTA" not in t.pg.locator("#t_1").input_value()
+
+
 def test_a_pessoa_segue_sem_responder(tela_do_pedido, con):  # noqa: F811
     t = tela_do_pedido
     _pilha(t)
