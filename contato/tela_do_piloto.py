@@ -1339,6 +1339,7 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     central = cascata["usuario"]["papel"] == "central"
     token = cascata["token"]
     if metodo == "GET":
+        _aquecer_para_o_item()
         return _resposta(200, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=[], valores={}))
     campos = _formulario(evento, TAMANHO_MAXIMO_DO_CORPO + visual.LINHAS_DO_PEDIDO * TAMANHO_DA_LINHA_DO_PEDIDO)
     if not _token_confere(campos, segredo, sessao):
@@ -1661,15 +1662,21 @@ def vetor_do_pedido(objeto: str, invocar_modelo: Callable[[str, dict], dict] | N
         return None, {"erro": f"{type(erro).__name__}: {para_o_log(erro)[:200]}", **levou()}
 
 
-def _aquecer_o_modelo() -> None:
+def _aquecer_o_modelo(quantas: int | None = None) -> None:
     """Lê a chave e abre as conexões do modelo que escolhe enquanto o vetor e o banco trabalham. É só adiantamento: se falhar, a pergunta faz isso na hora dela."""
     from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     if parametro and nuvem.na_lambda():
         try:
-            juiz.aquecer(parametro)
+            juiz.aquecer(parametro, *([quantas] if quantas else []))
         except (juiz.ErroDoJuiz, OSError) as erro:
             print(para_o_log(f"[tela-do-piloto] aquecer o modelo: {type(erro).__name__}"), file=sys.stderr, flush=True)
+
+
+def _aquecer_para_o_item() -> None:
+    """Abre ao lado a conexão da escolha do item (contato/escolha_do_item.py), que faz uma pergunta só. Ninguém espera por ela."""
+    if nuvem.na_lambda():
+        threading.Thread(target=_aquecer_o_modelo, args=(1,), daemon=True).start()
 
 
 def adiantar_a_busca(objeto: str) -> Future:

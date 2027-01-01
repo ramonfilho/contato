@@ -240,11 +240,11 @@ def _abrir(requisicao: urllib.request.Request, timeout: float) -> io.BytesIO:
     return io.BytesIO(dados)
 
 
-def aquecer(parametro: str) -> None:
-    """Lê a chave e abre as conexões das VOTOS perguntas antes de elas saírem."""
+def aquecer(parametro: str, quantas: int = VOTOS) -> None:
+    """Lê a chave e abre as conexões das perguntas antes de elas saírem: VOTOS nas compras parecidas, e uma na escolha do item."""
     from contato import nuvem
     chave_do_parametro(parametro, vale_por_s=QUEM_AQUECE_RELE_S)
-    nuvem.abrir_antes(HOST, VOTOS)
+    nuvem.abrir_antes(HOST, quantas)
 
 
 FUSO = timezone(timedelta(hours=-3))
