@@ -170,9 +170,14 @@ def _aviso_da_fonte(v: dict) -> str:
     return "" if v["fonte"] in v["fontes"] else "Esta fonte não está na lei do orçamento para este código. Confira antes de guardar." if v["fonte"] else f"A lei do orçamento tem {len(v['fontes'])} fontes para este código."
 
 
+def _resposta(v: dict) -> str:
+    """O que a página manda por esta verba: o código e, na que pergunta, a fonte escolhida depois do sinal."""
+    return v["sem"] + fonte_do_dinheiro.ESCOLHIDA + v["fonte"] if v.get("pergunta") else v["codigo"]
+
+
 def _na_lista(v: dict) -> str:
     """Uma verba que a pessoa acrescentou, com o clique que a tira. O compra.js monta a mesma linha a partir do molde."""
-    entrada, a_vista = (f'{v["sem"]}{fonte_do_dinheiro.ESCOLHIDA}{v["fonte"]}', v["sem"]) if v.get("pergunta") else (v["codigo"], v["codigo"])
+    entrada, a_vista = _resposta(v), v["sem"] if v.get("pergunta") else v["codigo"]
     fonte = (f'<span class="da-fonte" data-da-fonte><span class="ajuda" data-aviso-da-fonte>{_e(_aviso_da_fonte(v))}</span><label class="br-select-nativo">Fonte do dinheiro'
              f'<select data-fonte>{_lista_das_fontes(v)}</select></label></span>') if v.get("pergunta") else ""
     return (f'<li data-verba="{_e(entrada)}"><span><span data-nome>{_e(_nome_da_verba(v))}</span><span class="codigo" data-codigo>{_e(a_vista)}</span>{fonte}</span>'
@@ -204,7 +209,7 @@ def bloco_da_dotacao(c: dict) -> str:
             + "".join(_opcao("dotacao", d["codigo"], _nome_da_verba(d), d["codigo"] == marcada, n, d["codigo"]) for n, d in enumerate(opcoes))
             + _opcao("dotacao", "outra", "Nenhuma destas. Procurar na lei do orçamento" if opcoes else "Procurar na lei do orçamento", marcada == "outra", 8)
             + _opcao("dotacao", "registro", "É registro de preços, e a dotação fica para cada contrato", marcada == "registro", 9)
-            + f'<div class="mais-verbas" data-mais-verbas{" hidden" if marcada == "registro" else ""}><input type="text" hidden name="dotacao_mais" value="{_e("|".join(f'{v["sem"]}{fonte_do_dinheiro.ESCOLHIDA}{v["fonte"]}' if v.get("pergunta") else v["codigo"] for v in mais))}">'
+            + f'<div class="mais-verbas" data-mais-verbas{" hidden" if marcada == "registro" else ""}><input type="text" hidden name="dotacao_mais" value="{_e("|".join(map(_resposta, mais)))}">'
             f'<ul class="verbas" data-lista-das-verbas aria-label="Outras verbas desta compra">{"".join(map(_na_lista, mais))}</ul>'
             f'<button class="br-button secondary small" type="button" data-procura-a-verba{" hidden" if marcada == "outra" and not mais else ""}>Acrescentar outra verba</button>'
             f'<div data-busca-da-verba{"" if marcada == "outra" and not mais else " hidden"}><div class="br-input"><label for="procura-a-verba">Procure por palavra ou por código</label>'
