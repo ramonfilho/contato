@@ -139,18 +139,18 @@ def test_a_resposta_que_passou_do_prazo_fica_guardada_e_o_proximo_pedido_igual_n
 
 def test_a_pergunta_atrasada_que_caiu_nao_e_feita_de_novo(monkeypatch):
     """Uma segunda pergunta igual passaria de 1 centavo de dólar."""
-    vezes, agora = [], [1000.0]
+    vezes = []
 
     class Caiu:
         def __enter__(self):
             vezes.append(1)
-            agora[0] += 6
+            time.sleep(0.1)
             raise ConnectionResetError
 
         def __exit__(self, *_):
             return False
     monkeypatch.setattr(nuvem, "conexao", lambda host: Caiu())
-    monkeypatch.setattr(juiz.time, "time", lambda: agora[0])
+    monkeypatch.setattr(juiz, "REPETE_ATE_S", 0.05)
     with pytest.raises(juiz.ErroDoJuiz, match="ConnectionResetError"):
         juiz.chamar("segredo-x", {"model": "m"})
     assert len(vezes) == 1
