@@ -32,3 +32,4 @@ migração própria: os dados cabem em `campo_da_compra`.
 - **Duas pessoas na mesma compra comum.** O responsável e o prazo de cada etapa e o número do SEI ganharam a regra dos papéis da obra: só entra o que a pessoa mudou, e o campo que as duas mudaram volta com
   os dois valores, sem gravar nada. Antes, a página aberta há mais tempo apagava o nome e o prazo. O envio recusado, como o de um dia que não existe, volta com o que a pessoa escreveu.
 - **A obra em emergência** espera a engenharia. Só a compra comum em emergência vai direto aos preços.
+- **O teste das duas pessoas.** A página nova tira o `feito=` do endereço assim que abre, e o teste às vezes olhava tarde demais e reprovava sem defeito na tela. Agora ele começa a esperar antes do clique.

@@ -473,45 +473,43 @@ def test_duas_pessoas_na_mesma_etapa_e_nada_se_apaga(navegador, site, largura): 
     numero = site.chamar("pedido.abrir", {"usuario_id": dona, "secretaria": "saude", "itens": [{"tipo": None, "codigo": None, "quantidade": "10", "texto": "cadeira de escritório", "unidade": "unidade"}]})["id"]
     endereco = f"{site.raiz}/compra?processo={numero}"
 
-    def escreve(p, nome=None, prazo=None):
+    def escreve(p, nome=None, prazo=None, vai=""):
         if not p.pg.locator("#campos-edital").is_visible():
             p.pg.click("#etapa-edital [data-abre]")
         if nome is not None:
             p.pg.fill("#resp-edital", nome)
         if prazo is not None:
             p.pg.fill("#prazo-edital", prazo)
-        p.pg.click("#campos-edital button[type=submit]")
+        if not vai:
+            p.pg.click("#campos-edital button[type=submit]")
+            return
+        with p.pg.expect_navigation(url=re.compile(vai)):      # a espera começa antes do clique: a página nova tira o feito= do endereço assim que abre, e quem olha depois já não o vê
+            p.pg.click("#campos-edital button[type=submit]")
 
     def nas_caixas(p):
         return p.pg.input_value("#resp-edital"), p.pg.input_value("#prazo-edital")
     for p in (dele, dela):
         p.pg.goto(endereco)
-    escreve(dela, "Otto", "30/12/2027")
-    dela.pg.wait_for_url(re.compile("feito=anotou#"))
-    escreve(dele)
-    dele.pg.wait_for_url(re.compile("feito=anotou_de_duas"))
+    escreve(dela, "Otto", "30/12/2027", vai="feito=anotou#")
+    escreve(dele, vai="feito=anotou_de_duas")
     assert nas_caixas(dele) == ("Otto", "30/12/2027")
     # o mesmo campo: ele vê os dois valores, e o que ele escreveu continua na caixa
-    escreve(dela, prazo="10/01/2028")
-    dela.pg.wait_for_url(re.compile("feito=anotou#"))
+    escreve(dela, prazo="10/01/2028", vai="feito=anotou#")
     escreve(dele, prazo="20/01/2028")
     dele.espera("Outra pessoa mudou o mesmo campo enquanto você escrevia.").espera("outra pessoa gravou 10/01/2028").confere("as duas mudaram o prazo")
     assert nas_caixas(dele) == ("Otto", "20/01/2028")
-    escreve(dele)
-    dele.pg.wait_for_url(re.compile("feito=anotou#"))
+    escreve(dele, vai="feito=anotou#")
     # ele escreve um nome, desiste e sai. A secretaria troca o nome, e o voltar do navegador mostra o nome de agora
     dele.pg.goto(endereco)
     dele.pg.click("#etapa-edital [data-abre]")
     dele.pg.fill("#prazo-edital", "25/01/2028")
     dele.pg.goto(f"{site.raiz}/compras")
     dela.pg.goto(endereco)
-    escreve(dela, "Olga", "30/01/2028")
-    dela.pg.wait_for_url(re.compile("feito=anotou#"))
+    escreve(dela, "Olga", "30/01/2028", vai="feito=anotou#")
     dele.pg.go_back()
     dele.pg.wait_for_url(re.compile(r"/compra\?processo="))
     dele.pg.wait_for_load_state()
-    escreve(dele)
-    dele.pg.wait_for_url(re.compile("feito=anotou"))
+    escreve(dele, vai="feito=anotou")
     dela.pg.goto(endereco)
     assert nas_caixas(dela) == ("Olga", "30/01/2028")
     assert [d for d in defeitos if "400" not in d] == [] and [r[2] for r in site.recusados] == [400]
