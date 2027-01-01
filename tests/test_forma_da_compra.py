@@ -139,6 +139,7 @@ def test_a_reforma_acima_do_inciso_ii_e_abaixo_do_i_segue_como_dispensa_com_o_in
     valor(LIMITE + 1)
     r = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "1", "texto": "Reforma da unidade de saúde", "unidade": "serviço"}])["id"]
     comum = abrir(quem["saude"], forma=None)
+    certo("compra.anotar_a_obra", usuario_id=quem["saude"], processo_id=r, campos={"valor_da_planilha": str(LIMITE + 1)})          # na obra, o valor é o da planilha da engenharia
     da_reforma, da_comum = (forma_da_compra.da_compra(ler(quem["saude"], c)) for c in (r, comum))
     assert (da_reforma["forma"], da_comum["forma"]) == ("dispensa_por_valor", "licitacao") and "obra, serviço de engenharia e manutenção de veículo" in da_reforma["porque"]
     assert "artigo 75, I)" in forma_da_compra.razao(ler(quem["saude"], r)) and "R$ 137.634,36" in forma_da_compra.razao(ler(quem["saude"], r), 2027)

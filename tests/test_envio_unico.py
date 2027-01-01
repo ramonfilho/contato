@@ -74,14 +74,14 @@ MOTIVO = "O motivo que só a página da pessoa precisa mostrar."
 
 
 def do_complemento(banco, quem):  # noqa: F811
-    """Complete o pedido, a linha do plano que chegou depois dele e as respostas que mexem no preço."""
+    """Complete o pedido, a verba trocada depois dele e as respostas que mexem no preço."""
     saude, compra = quem["saude"], abrir(quem["saude"])
     da_pessoa = dict(usuario_id=saude, processo_id=compra)
     with acesso_do_piloto.acao_do_usuario(banco, saude) as a:
         complemento_do_pedido._gravar(a, saude, compra, "objeto", None, {"medidas": []}, [], "da pesquisa do objeto", pelo_modelo=True)
     return [("complemento.confirmar", dict(**da_pessoa, motivo={"motivo": MOTIVO, "data": "2099-12-31", "prioridade": "alta", "vinculo": ""},
-                                           entrega={"endereco": ENDERECO, "partes": "1", "prazo_dias": "15"}, variacoes=[], plano={"depois": True}, dotacao={"registro_de_precos": True})),
-            ("complemento.confirmar_linha", dict(**da_pessoa, plano={"fora_do_plano": True})),
+                                           entrega={"endereco": ENDERECO, "partes": "1", "prazo_dias": "15"}, variacoes=[], plano={"no_plano": True}, dotacao={"registro_de_precos": True})),
+            ("complemento.trocar_verba", dict(**da_pessoa, dotacao={"codigos": ["1131.10.301.0016.2110.33903000"]})),
             ("complemento.responder_medidas", dict(**da_pessoa, precos={}))]
 
 
@@ -132,6 +132,7 @@ def test_toda_gravacao_da_lista_marca_o_envio(banco, quem):  # noqa: F811
     pronta, a_justificar = abrir(saude), abrir(saude, forma="dispensa_por_valor")
     ate(saude, central, pronta, "fim")
     escolher(saude, a_justificar)
+    da_obra = abrir(saude)
     feitas = dict([sem_modelo(quem)[1:], envio_da_secretaria(quem)[1:], cadastro(quem)[1:], ("precos.anotar", precos),
                    ("consultadas.anotar", {**no_item, "acao": "consultou", "empresa": "Empresa Z", "cnpj": "", "dia": precos["dia"]}),
                    ("precos.justificar_todas", dict(usuario_id=saude, processo_id=precos["processo_id"])),
@@ -147,6 +148,7 @@ def test_toda_gravacao_da_lista_marca_o_envio(banco, quem):  # noqa: F811
                    ("compra.mudar_a_forma", dict(usuario_id=saude, processo_id=abrir(saude, forma=None), forma="dispensa_por_valor")),
                    ("compra.justificar", dict(usuario_id=saude, processo_id=a_justificar, porque="É a mesma cadeira que a unidade já usa.")),
                    ("compra.deixar_pronta", dict(usuario_id=central, processo_id=pronta, campos={"numero_do_edital": "1/2027", "numero_do_processo": "2/2027", "numero_do_pregao": "3/2027", "processo_no_sei": "4"})),
+                   ("compra.mudar_o_tipo", dict(usuario_id=saude, processo_id=da_obra, tipo="obra")), ("compra.anotar_a_obra", dict(usuario_id=saude, processo_id=da_obra, campos={"prazo_da_obra": "180 dias"})),
                    *do_complemento(banco, quem), *do_termo(quem)])
     assert set(feitas) == envio_unico.GRAVACOES
     for n, (op, dados) in enumerate(feitas.items(), 1):

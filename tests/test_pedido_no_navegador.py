@@ -2,7 +2,7 @@
 
 Entrada: a tela sobre o banco de teste e o Chromium do Playwright. Nada sai para a rede: cada pedido do navegador é respondido aqui, pela própria tela.
 O que acontece: o teste segura ou derruba a consulta de uma linha, e lê o que a página mostra e o que ficou gravado.
-Saída: a linha lenta não segura as outras, no máximo CONSULTAS_JUNTAS_DO_PEDIDO saem juntas, e nenhum pedido abre com item que a pessoa não viu.
+Saída: a linha lenta não segura as outras, no máximo CONSULTAS_JUNTAS_DO_PEDIDO saem juntas, e nenhum pedido abre com item que ninguém escolheu para o texto da linha.
 Sem o Playwright ou sem o Chromium instalado (é o caso da CI), o arquivo é pulado."""
 from __future__ import annotations
 
@@ -140,7 +140,8 @@ def test_saem_no_maximo_duas_consultas_ao_mesmo_tempo(tela_do_pedido):
     assert t.mais_juntas == 2
 
 
-def test_abrir_antes_de_a_ultima_linha_responder_espera_mostra_o_item_e_nao_grava(tela_do_pedido, con):  # noqa: F811
+def test_abrir_antes_de_a_ultima_linha_responder_espera_por_ela_e_abre_sozinho(tela_do_pedido, con):  # noqa: F811
+    """Sem o modelo ligado, quem escolhe o item é a busca, e o pedido abre quando ela chega (28/12/2026)."""
     t = tela_do_pedido
     t.escrever(1, "bola futsal")
     t.regra = lambda q: "segura"
@@ -149,15 +150,11 @@ def test_abrir_antes_de_a_ultima_linha_responder_espera_mostra_o_item_e_nao_grav
     t.pg.click("button.primary[value=abrir]")                                                  # o clique tira o foco do campo, e a consulta acabou de sair
     estado = t.pg.locator("[data-estado]")
     playwright.expect(estado).to_have_text(visual.ESPERA_DO_PEDIDO)
-    t.soltar()
-    playwright.expect(t.item(2)).to_have_value("material:2")
-    playwright.expect(estado).to_have_text(visual.CONFIRA_O_PEDIDO)
     abrir = t.pg.locator("button.primary[value=abrir]")
-    assert abrir.inner_text() == visual.PROCURANDO_O_ITEM and abrir.get_attribute("aria-disabled") == "true"      # a espera aparece no próprio botão
-    abrir.click(force=True)                                                         # o clique repetido, com o item recém-chegado, não conta
+    assert abrir.inner_text() == visual.ESCOLHENDO_O_ITEM and abrir.get_attribute("aria-disabled") == "true"      # a espera aparece no próprio botão
+    abrir.click(force=True)                                                         # o clique repetido não conta
     assert _gravados(con) == []
-    t.pg.wait_for_timeout(1100)
-    t.pg.click("button.primary[value=abrir]")
+    t.soltar()
     playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
     assert _gravados(con) == [(1, "bola futsal"), (2, "filtro desidratador")]
 
@@ -333,13 +330,14 @@ def test_a_escolha_dela_vence_quando_a_linha_e_consultada_de_novo(tela_do_pedido
         t.pg.click("h1")
         playwright.expect(t.pg.locator("[name=a_1]")).to_have_value(texto)
         playwright.expect(t.item(1)).to_have_value(valor)
-    perguntas = len(t.escolhas)
+    perguntas = t.escolhas.count("bola 4")
     for volta in (lambda: t.abrir("/pedido"), t.pg.reload):                              # ela sai, volta à página, e recarrega
         volta()
         playwright.expect(t.item(1)).to_have_value("material:3")
         playwright.expect(t.na_tela(2)).to_be_visible()
         assert t.pg.input_value("#t_1") == "bola 4"
-    assert len(t.escolhas) == perguntas                                                  # a linha que já tem item não paga o modelo de novo
+    assert t.escolhas.count("bola 4") == perguntas                                       # a linha com o item que ela escolheu não paga o modelo de novo
+    t.pg.wait_for_timeout(1100)                                                          # as opções da linha 2 acabaram de chegar, e o clique em cima delas não conta
     t.pg.click("button.primary[value=abrir]")
     playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
     assert _gravados(con)[0] == (3, "bola 4")
@@ -909,6 +907,35 @@ def test_o_item_que_ela_escolheu_so_troca_com_o_clique_dela(tela_do_pedido, con,
     playwright.expect(sugestao).to_have_count(0)
 
 
+@pytest.mark.parametrize("consulta", ["responde", "segura", "cai"])
+@pytest.mark.parametrize("ja_marcou", [True, False])
+def test_o_item_marcado_logo_depois_de_mudar_o_texto_e_o_que_fica(tela_do_pedido, con, modelo_de_mentira, ja_marcou, consulta):  # noqa: F811
+    """O clique na opção é também o que tira o foco do texto: a consulta sai com o item de antes, e a resposta dela passava por cima do que a pessoa acabou de marcar (31/12/2026)."""
+    t = tela_do_pedido
+    t.escrever(1, "bola 4")
+    t.pg.click("h1")
+    playwright.expect(t.linha(1, "[data-a-vista] input:checked")).to_have_value("material:1")
+    if ja_marcou:
+        t.linha(1, "[data-a-vista] input[value='material:2']").click()
+        t.linha(1, "[data-a-vista] input[value='material:1']").click()
+    t.regra = lambda q: consulta
+    t.pg.fill("#t_1", "bola 4 azul")
+    t.linha(1, "[data-a-vista] input[value='material:2']").click()
+    if consulta == "segura":
+        t.pg.wait_for_timeout(300)
+        t.regra = lambda q: "responde"
+        t.soltar()
+    if consulta == "cai":          # as três tentativas falham, e o servidor mostra o item dela antes de gravar
+        t.pg.wait_for_function("() => document.querySelector('[name=g_1]')", timeout=8000)
+        assert t.pg.locator("[name=g_1]").input_value() == "material:2"
+        return
+    t.pg.wait_for_timeout(900)
+    playwright.expect(t.item(1)).to_have_value("material:2")
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con) == [(2, "bola 4 azul")]
+
+
 def _confirma_e_muda_o_texto(t, novo, n=1, antes="bola a"):
     """Ela fica com o item que a busca sugeriu (material:1), com um clique na lista, e depois muda o texto da linha."""
     t.escrever(n, antes)
@@ -1014,3 +1041,187 @@ def test_o_que_ela_escolheu_antes_de_a_pagina_voltar_com_erro_continua_dela(tela
     t.pg.click("h1")
     playwright.expect(t.linha(1, "[data-sugestao-do-sistema]")).to_have_text(f"Linha 1: {visual.TEXTO_MUDOU}")
     assert t.item(1).input_value() == "material:1"
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+# O toque que vem antes de a escolha terminar (28/12/2026). Na prova no ar, em 2 de 3 textos novos o pedido abriu com a sugestão da busca: a cadeira de banho virou cadeira de locomoção.
+# Aqui a busca sugere a bola (material:1) para "bola futsal", e o modelo escolhe o filtro (material:2).
+
+ABRIR = "button.primary[value=abrir]"
+
+
+@pytest.fixture
+def modelo_sem_duvida(monkeypatch):
+    """Escolhe com certeza: o filtro (material:2) para todo texto, e a bola (material:1) para o que tem 4. Sem dúvida, não há opções à vista."""
+    itens = [{"tipo": "material", "codigo": 1, "descricao": CURTA}, {"tipo": "material", "codigo": 2, "descricao": "BOLA FUTSAL " + LONGA}]
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "parametro")
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave")
+    monkeypatch.setattr(escolha_do_item, "escolher", lambda texto, *_, **__: {"itens": itens if "4" in texto else itens[::-1], "a_vista": [], "por": "escolha", "custo": 0.005})
+
+
+def _abriu(t):
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+
+
+GESTOS = {
+    "clique": lambda pg: pg.click(ABRIR),
+    "enter": lambda pg: (pg.focus(ABRIR), pg.keyboard.press("Enter")),
+    "enter segurado": lambda pg: (pg.focus(ABRIR), [pg.keyboard.down("Enter") for _ in range(6)], pg.keyboard.up("Enter")),
+    "dois cliques": lambda pg: pg.dblclick(ABRIR),
+    "quatro cliques": lambda pg: [pg.locator(ABRIR).click(force=True) for _ in range(4)],
+}
+
+
+@pytest.mark.parametrize("gesto", GESTOS)
+def test_o_toque_antes_da_escolha_espera_por_ela_e_abre_sozinho_com_o_item_certo(tela_do_pedido, con, modelo_sem_duvida, gesto):  # noqa: F811
+    t = tela_do_pedido
+    t.segura_a_escolha = True
+    t.escrever(1, "bola futsal")
+    playwright.expect(t.item(1)).to_have_value("material:1")      # a sugestão da busca já está na linha
+    GESTOS[gesto](t.pg)
+    t.pg.wait_for_timeout(600)
+    assert _gravados(con) == [], "abriu com a sugestão, antes de a escolha chegar"
+    t.soltar_as_escolhas()
+    _abriu(t)
+    assert _gravados(con) == [(2, "bola futsal")]
+
+
+@pytest.mark.parametrize("antes,depois,certo", [("bola 4", "bola futsal", 2), ("bola futsal", "bola 4", 1)])
+def test_o_texto_trocado_depois_da_escolha_espera_a_escolha_do_texto_novo(tela_do_pedido, con, modelo_sem_duvida, antes, depois, certo):  # noqa: F811
+    t = tela_do_pedido
+    t.escrever(1, antes)
+    playwright.expect(t.item(1)).to_have_value(f"material:{3 - certo}")
+    t.segura_a_escolha = True
+    t.pg.fill("#t_1", depois)
+    t.pg.click(ABRIR)
+    t.pg.wait_for_timeout(600)
+    assert _gravados(con) == []
+    t.soltar_as_escolhas()
+    _abriu(t)
+    assert _gravados(con) == [(certo, depois)]
+
+
+@pytest.mark.parametrize("confirma", ["a primeira", "a segunda"])
+def test_sem_a_escolha_em_3_segundos_a_pagina_mostra_as_opcoes_e_ela_confirma(tela_do_pedido, con, modelo_sem_duvida, confirma):  # noqa: F811
+    t = tela_do_pedido
+    t.segura_a_escolha = True
+    t.escrever(1, "bola futsal")
+    playwright.expect(t.item(1)).to_have_value("material:1")
+    t.pg.click(ABRIR)
+    opcoes = t.linha(1, "fieldset label")
+    playwright.expect(opcoes).to_have_count(2, timeout=3600)
+    playwright.expect(t.linha(1, "fieldset input").first).to_be_checked()                 # a mais provável vem na frente, já marcada
+    playwright.expect(t.pg.locator("[data-estado]")).to_have_text(visual.CONFIRA_O_PEDIDO)
+    t.pg.locator(ABRIR).click(force=True)                                                # o clique repetido, com as opções recém-chegadas, não confirma nada
+    assert _gravados(con) == []
+    t.pg.wait_for_timeout(1100)
+    if confirma == "a segunda":
+        opcoes.nth(1).click()
+    t.pg.click(ABRIR)
+    _abriu(t)
+    assert _gravados(con) == [(1 if confirma == "a primeira" else 2, "bola futsal")]
+
+
+@pytest.mark.parametrize("falha", ["vazia", "cai"])
+def test_quando_o_modelo_falha_as_opcoes_aparecem_e_o_toque_apressado_nao_abre(tela_do_pedido, con, modelo_sem_duvida, falha):  # noqa: F811
+    t = tela_do_pedido
+    t.falha_da_escolha = falha
+    t.escrever(1, "bola futsal")
+    t.pg.click(ABRIR)
+    playwright.expect(t.linha(1, "fieldset label")).to_have_count(2)
+    assert _gravados(con) == []
+    t.pg.wait_for_timeout(1100)
+    t.pg.click(ABRIR)
+    _abriu(t)
+    assert _gravados(con) == [(1, "bola futsal")]
+
+
+def test_com_a_internet_lenta_o_pedido_espera_a_busca_e_a_escolha(tela_do_pedido, con, modelo_sem_duvida):  # noqa: F811
+    """A busca demora mais que o prazo da escolha. Sem nada para mostrar, a página continua dizendo que procura, e o item do modelo entra quando chega."""
+    t = tela_do_pedido
+    t.regra, t.segura_a_escolha = lambda q: "segura", True
+    t.escrever(1, "bola futsal")
+    t.pg.click(ABRIR)
+    t.pg.wait_for_timeout(3400)
+    assert _gravados(con) == [] and t.pg.locator(ABRIR).get_attribute("aria-disabled") == "true"
+    t.soltar()
+    t.soltar_as_escolhas()
+    playwright.expect(t.item(1)).to_have_value("material:2")
+    t.pg.wait_for_timeout(1100)
+    if not t.pg.locator("text=vai para").count():
+        t.pg.click(ABRIR)
+    _abriu(t)
+    assert _gravados(con) == [(2, "bola futsal")]
+
+
+def test_em_duas_abas_cada_pedido_leva_o_item_do_texto_dele(tela_do_pedido, con, modelo_sem_duvida):  # noqa: F811
+    t = tela_do_pedido
+    t.segura_a_escolha = True
+    outra = t.pg.context.new_page()
+    outra.route("**/*", t._responder)
+    outra.goto(t.pg.url)
+    for pg, texto in ((t.pg, "bola futsal"), (outra, "bola 4")):
+        pg.fill("#t_1", texto)
+        pg.fill("#n_1", "2")
+        pg.click(ABRIR)
+    t.pg.wait_for_timeout(500)
+    assert _gravados(con) == []
+    t.soltar_as_escolhas()
+    for pg in (t.pg, outra):
+        playwright.expect(pg.locator("text=vai para")).to_be_visible()
+    assert sorted(_gravados(con)) == [(1, "bola 4"), (2, "bola futsal")]
+
+
+def test_a_pagina_recarregada_com_a_sugestao_na_linha_pergunta_de_novo_ao_modelo(tela_do_pedido, con, modelo_sem_duvida):  # noqa: F811
+    """O rascunho guardava a sugestão da busca como se fosse o item da linha, e a página recarregada abria o pedido com ela."""
+    t = tela_do_pedido
+    t.segura_a_escolha = True
+    t.escrever(1, "bola futsal")
+    playwright.expect(t.item(1)).to_have_value("material:1")
+    t.pg.wait_for_timeout(700)      # o rascunho se guarda
+    t.escolhas_presas.clear()
+    t.pg.reload()
+    playwright.expect(t.item(1)).to_have_value("material:1")
+    t.pg.click(ABRIR)
+    t.pg.wait_for_timeout(400)
+    assert _gravados(con) == []
+    t.soltar_as_escolhas()
+    _abriu(t)
+    assert _gravados(con) == [(2, "bola futsal")]
+
+
+def test_a_pergunta_que_chega_depois_do_toque_fica_na_tela_e_ela_confirma(tela_do_pedido, con, modelo_de_mentira):  # noqa: F811
+    """O modelo escolheu com dúvida: as opções ficam à vista (Decisão 319), e o pedido não abre por cima da pergunta que a pessoa não viu."""
+    t = tela_do_pedido
+    t.segura_a_escolha = True
+    t.escrever(1, "bola futsal")
+    t.pg.click(ABRIR)
+    t.soltar_as_escolhas()
+    playwright.expect(t.linha(1, "[data-a-vista] input:checked")).to_have_value("material:2")
+    playwright.expect(t.pg.locator("[data-estado]")).to_have_text(visual.CONFIRA_O_PEDIDO)
+    assert _gravados(con) == []
+    t.pg.wait_for_timeout(1100)
+    t.pg.click(ABRIR)
+    _abriu(t)
+    assert _gravados(con) == [(2, "bola futsal")]
+
+
+def test_o_item_que_ela_escolheu_e_o_texto_mudado_esperam_a_sugestao_e_ela_confirma(tela_do_pedido, con, modelo_sem_duvida):  # noqa: F811
+    """O item é dela, e foi escolhido para o texto de antes (Decisões 328 e 331). O pedido espera a escolha do texto novo e mostra a sugestão antes de abrir."""
+    t = tela_do_pedido
+    t.escrever(1, "bola 4")
+    playwright.expect(t.item(1)).to_have_value("material:1")
+    t.escolher_na_lista(1, 0)                                                            # ela confirma na lista o item que já estava
+    t.segura_a_escolha = True
+    t.pg.fill("#t_1", "bola futsal")
+    t.pg.click(ABRIR)
+    t.pg.wait_for_timeout(400)
+    assert _gravados(con) == []
+    t.soltar_as_escolhas()
+    playwright.expect(t.linha(1, "[data-sugestao-do-sistema=\"material:2\"]")).to_be_visible()
+    playwright.expect(t.pg.locator("[data-estado]")).to_have_text(visual.CONFIRA_O_PEDIDO)
+    assert _gravados(con) == []
+    t.pg.wait_for_timeout(1100)
+    t.pg.click(ABRIR)                                                                    # ela viu a sugestão e ficou com o dela
+    _abriu(t)
+    assert _gravados(con) == [(1, "bola futsal")]

@@ -9,7 +9,7 @@ import pytest
 from carga_mapa import pncp
 from contato import compras_leitor, trava_do_leitor
 from contato.lambdas import EventoInvalido, compras_banco, compras_leitor as lambda_leitor
-from test_compras_leitor import CNPJ, Portal, cliente, con, pedir, prefeitura_sem_pdf_dos_anos_lidos  # noqa: F401 - fixtures
+from test_compras_leitor import CNPJ, Portal, cliente, con, pedir  # noqa: F401 - fixtures
 
 
 def test_a_trava_so_tem_uma_dona_ate_soltar_e_vence_sozinha(con):
@@ -32,7 +32,6 @@ def test_a_operacao_da_trava_recusa_pedido_fora_do_formato(con, argumentos):
 def _prepara(monkeypatch, pedir, portal):
     monkeypatch.setattr(compras_leitor, "pedir_ao_piloto", lambda funcao, api=None: pedir)
     monkeypatch.setattr(pncp, "Cliente", lambda: cliente(portal))
-    monkeypatch.setattr(compras_leitor, "buscar_do_portal_da_prefeitura", prefeitura_sem_pdf_dos_anos_lidos)
 
 
 def test_segunda_rodada_com_a_primeira_viva_e_recusada_sem_ler_nada_e_a_trava_solta_no_fim(con, pedir, monkeypatch):

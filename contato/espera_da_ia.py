@@ -13,7 +13,7 @@ Processamento (https://platform.claude.com/docs/en/api/errors e /rate-limits, li
 5- Se a espera não cabe no tempo da parte, quem chamou recebe Cheia, com os segundos que faltam. A nuvem congela a cópia quando a página sai, e por isso quem continua tentando é a página:
    ela lê os segundos no cabeçalho CABECALHO e pede de novo sozinha. Recusada outra vez, ela espera o dobro, de 5 até 40 segundos (voltaDaIa, no tela.js), e nunca menos do que a API pediu.
 Saída: a resposta, e em Conta o que aconteceu: tentativas, recusas, segundos esperados e os limites da conta que a API disse. `registrar` escreve isso no registro da função.
-Quem usa: contato/juiz_da_base_de_leitura.py (item, verba, plano, motivo, compras parecidas e preços) e contato/redator.py com contato/lambdas/redator.py (documentos).
+Quem usa: contato/juiz_da_base_de_leitura.py (item, verba, compras parecidas e preços) e contato/redator.py com contato/lambdas/redator.py (documentos).
 Como se prova: tests/test_espera_da_ia.py."""
 from __future__ import annotations
 

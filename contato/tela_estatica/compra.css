@@ -95,6 +95,14 @@
 .mudar-a-forma .br-radio{margin:0;display:flex;gap:10px;align-items:flex-start;min-width:0}.mudar-a-forma .br-radio label{flex:1;min-width:0;overflow-wrap:anywhere}
 .mudar-a-forma .br-radio input{flex:none;width:20px;height:20px;margin:2px 0 0;accent-color:var(--interactive)}
 .mudar-a-forma:has(#forma-dispensa_por_valor:checked,#forma-licitacao:checked) .motivo-da-forma{display:none}
+/* a obra: o tipo, o recado para a engenharia e os papéis que chegaram (contato/tela_da_obra.py) */
+.tipo-da-compra{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between;margin:0 0 16px}.tipo-da-compra p{margin:0}.tipo-da-compra form{margin:0}
+.da-obra .copiou{color:#fff}.da-obra .ver-o-recado{flex:1 1 100%;min-width:0;color:#fff}.da-obra summary{cursor:pointer;min-height:24px}
+.da-obra pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;background:#fff;color:var(--bring-ink);border-radius:12px;padding:14px 16px;margin:10px 0 0}
+.bloco.papeis-da-obra{margin-bottom:16px}.papeis-da-obra .quieto{margin:10px 0 0}.papeis-da-obra fieldset{border:0;margin:0 0 16px;padding:0;display:grid;gap:12px}.papeis-da-obra legend{font-weight:600;margin-bottom:8px}
+.papeis-da-obra .br-checkbox{margin:0;display:flex;gap:10px;align-items:flex-start;min-width:0}.papeis-da-obra .br-checkbox label{flex:1;min-width:0;overflow-wrap:anywhere}
+.papeis-da-obra .br-checkbox small{display:block;font-weight:400}.papeis-da-obra .br-checkbox input{flex:none;width:20px;height:20px;margin:2px 0 0;accent-color:var(--interactive)}
+.campos-da-obra{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px 18px;align-items:end;margin-bottom:16px}
 
 /* a página do documento */
 .escrevendo-agora{background:#fff;border:2px solid var(--bring-primary);border-radius:16px;padding:16px 20px;display:grid;gap:10px;margin:14px 0}
@@ -268,6 +276,20 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 @media(max-width:760px){.filtros.completar #motivo{min-height:216px}.filtros.completar #endereco{min-height:120px}}
 .filtros.completar .enderecos:not([hidden]){display:grid;gap:6px;justify-items:start}
 .filtros.completar .enderecos .br-button{height:auto;min-height:36px;padding:6px 14px;text-align:left;white-space:normal;font-size:14.5px;overflow-wrap:anywhere}
+/* a verba da compra: as acrescentadas e as achadas na busca, cada uma com um botão só */
+.filtros.completar .mais-verbas:not([hidden]){display:grid;gap:8px;justify-items:start}
+.filtros.completar .mais-verbas>div{width:100%}
+.filtros.completar .verbas{list-style:none;margin:0;padding:0;width:100%;display:grid;gap:6px}
+.filtros.completar .verbas li{display:flex;gap:12px;align-items:center;justify-content:space-between;margin:0;padding:8px 12px;border:1px solid var(--bring-soft);border-radius:8px;overflow-wrap:anywhere}
+.filtros.completar .verbas li.dita{border:0;padding:4px 0}
+.filtros.completar .verbas li>span{min-width:0}
+.filtros.completar .verbas .codigo{white-space:normal;font-size:12.5px}
+.filtros.completar .verbas .da-fonte,.filtros.completar .verbas .da-fonte .ajuda{display:block}
+.filtros.completar .verbas .da-fonte label{display:block;margin-top:6px;font-size:14px;font-weight:600}
+.filtros.completar .verbas .da-fonte select{display:block;width:100%;min-height:44px;margin-top:4px}
+.filtros.completar .verbas .br-button{flex:none;min-height:44px;padding:0 10px}
+@media(max-width:760px){.filtros.completar .codigo{white-space:normal}}
+.troca-a-verba{white-space:nowrap}
 .filtros.completar table{width:100%;max-width:420px;border-collapse:collapse;table-layout:fixed}
 .filtros.completar th{text-align:left;font-size:14.5px;padding:4px 8px 4px 0}
 .filtros.completar td{padding:3px 8px 3px 0}

@@ -23,6 +23,7 @@ from contato import edital_conferencia as confere
 from contato import ficha_guardada, leitura_do_termo, modelo, redator
 from contato import regras_do_edital as regras
 from contato import texto_do_edital as te
+from contato import verba_da_compra
 from contato.redator_palavras import FALTA, simples
 
 EDITAL, MINUTA = "edital", "minuta_do_contrato"
@@ -244,7 +245,7 @@ class RedacaoDoEdital:
                 "preco_da_proposta": "menor valor global, com os valores unitários e totais dos itens" if f["global"] else f"menor valor unitário e total do {alvo}",
                 "valor_total": regras.reais_por_extenso(float(precos["total"])) if precos.get("total") else "", "intervalo": regras.intervalo_entre_lances(self.itens if any(i["total"] for i in self.itens) or not f["global"] else [{"total": precos.get("total")}], "global" if f["global"] else "item"),
                 "data_base": regras.por_extenso(date.fromisoformat(str(base)[:10])) if re.match(r"\d{4}-\d\d-\d\d", str(base)) else str(base), "indice": regras.IPCA,
-                "indice_de_obra": indice.group(1).strip() if indice else "", "dotacao": str(self.compra.get("dotacao") or v.get("dotacao") or ""), "vigencia": v.get("vigencia") or "",
+                "indice_de_obra": indice.group(1).strip() if indice else "", "dotacao": verba_da_compra.MARCA if self.compra.get("pedido") else str(self.compra.get("dotacao") or v.get("dotacao") or ""), "vigencia": v.get("vigencia") or "",
                 "prazo_de_execucao": v.get("prazo_de_entrega") or "", "capacidade_instalada": v.get("capacidade_instalada") or "", "gestor": self._diz("gestor", "texto") or str(entrega.get("gestor") or "") or designa, "fiscal": self._diz("fiscal", "texto") or str(entrega.get("fiscal") or "") or designa,
                 "garantia": self._diz("garantia_da_contratacao", "texto") or "até 5% do valor inicial do contrato, no percentual do Termo de Referência", "amostra": self._diz("amostra") or "no prazo e no lugar que o Termo de Referência marca",
                 "pagamento": self._diz("pagamento") or "30 (trinta) dias, contados da apresentação da nota fiscal", "regime_de_execucao": self._diz("regime"),

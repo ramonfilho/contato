@@ -330,8 +330,8 @@ PEDIDO_COM_CPF = ("Este pedido tem um CPF. Tire o número antes de continuar.", 
 LINHA_COM_CPF = "Esta linha tem um CPF."
 ESPERA_DA_LINHA = "Procurando o item no catálogo."
 LINHA_SEM_RESPOSTA = "O catálogo não respondeu em 3 tentativas. O seu texto está guardado, e o item aparece quando você clicar em Abrir pedido."
-ESPERA_DO_PEDIDO = "Estamos terminando de achar os itens. Nada foi gravado ainda."
-PROCURANDO_O_ITEM = "Procurando o item"      # no botão Abrir pedido, enquanto uma linha espera o item
+ESPERA_DO_PEDIDO = "O sistema está escolhendo o item. O pedido abre assim que a escolha terminar."
+ESCOLHENDO_O_ITEM = "Escolhendo o item"      # no botão Abrir pedido, enquanto uma linha espera o item
 CONFIRA_O_PEDIDO = "Confira o item que acabou de aparecer e clique em Abrir pedido."
 TEXTO_MUDOU = "Confira o item desta linha, porque o texto mudou depois da sua escolha."      # o modelo não respondeu para o texto novo, e o item dela ficou (28/12/2026)
 VARIAS_SECRETARIAS, NENHUMA_SECRETARIA = "Mais de uma secretaria tem esse nome. Escolha uma na lista.", "Nenhuma secretaria tem esse nome."
@@ -348,12 +348,22 @@ def tem_cpf(texto: str) -> bool:
 QUAL_DESTES = "Qual destes é o que você precisa?"
 
 
+def _opcoes_da_linha(n: int, itens: list[tuple[dict, str]], escolhido: str, pergunta: str, classe: str = "") -> str:
+    """Os itens à vista na linha, cada um com um botão de marcar, e o escolhido já marcado."""
+    radios = ""
+    for o, dito in itens:
+        valor = f'{o["tipo"]}:{o["codigo"]}'
+        radios += f'<label><input type="radio" name="v_{n}" value="{_e(valor)}"{" checked" if valor == escolhido else ""}> {_e(dito)}</label>'
+    return f'<fieldset class="a-vista{classe}" data-a-vista><legend>{_e(pergunta)}</legend>{radios}</fieldset>'
+
+
 def item_da_linha(n: int, linha: dict) -> str:
     """O que vai na coluna do item: a lista com o item encaixado e as alternativas, o caminho para procurar outro e, em a_n, o texto que gerou a lista. Quando o catálogo não tem o
-    que a linha pede, o aviso de que o pedido segue com o texto dela. Antes da consulta, só o item que a pessoa já tinha escolhido, para a consulta o manter."""
+    que a linha pede, o aviso de que o pedido segue com o texto dela. Antes da consulta, só o item que a pessoa já tinha escolhido, para a consulta o manter. Em c_n vai quem escolheu o
+    item. Quando ninguém escolheu ainda, as opções vão guardadas num molde, que o tela.js põe à vista se a escolha do modelo não chega (28/12/2026)."""
     e, cpf = linha.get("encaixe"), f'<p class="ajuda" data-tem-cpf>{_e(LINHA_COM_CPF)}</p>' if tem_cpf(linha.get("texto", "")) else ""
     if e is None:
-        return f'<input type="hidden" name="i_{n}" value="{_e(linha.get("item", ""))}">{cpf}'
+        return f'<input type="hidden" name="i_{n}" value="{_e(linha.get("item", ""))}"><input type="hidden" name="c_{n}" value="{_e(linha.get("marca", ""))}">{cpf}'
     escondido = lambda sim: "" if sim else " hidden"  # noqa: E731
     sem_item, nada = e["escolhido"] == SEM_ITEM, linha.get("nada", "")
     if e["opcoes"]:
@@ -371,13 +381,11 @@ def item_da_linha(n: int, linha: dict) -> str:
     # falta informação no pedido: até três itens diferentes ficam à vista, ou uma pergunta curta com as medidas do catálogo, com o mais provável já escolhido
     a_vista = [(o, o["descricao"]) for o in linha.get("a_vista") or []] or [(o, medida_que_falta.valor(o, medida["rotulo"])) for o in (medida or {}).get("itens", [])]
     if a_vista:
-        radios = ""
-        for o, dito in a_vista:
-            valor = f'{o["tipo"]}:{o["codigo"]}'
-            radios += f'<label><input type="radio" name="v_{n}" value="{_e(valor)}"{" checked" if valor == e["escolhido"] else ""}> {_e(dito)}</label>'
         curta = not linha.get("a_vista")
-        item = (f'<fieldset class="a-vista{" medidas" if curta else ""}" data-a-vista><legend>{_e(medida_que_falta.pergunta(medida["rotulo"]) if curta else QUAL_DESTES)}</legend>'
-                f'{radios}</fieldset>{item}')
+        item = _opcoes_da_linha(n, a_vista, e["escolhido"], medida_que_falta.pergunta(medida["rotulo"]) if curta else QUAL_DESTES, " medidas" if curta else "") + item
+    elif len(por_confirmar := linha.get("por_confirmar") or []) > 1:
+        opcoes = _opcoes_da_linha(n, [(o, o["descricao"]) for o in por_confirmar], e["escolhido"], QUAL_DESTES)
+        item = (opcoes if linha.get("mostra") else f"<template data-por-confirmar>{opcoes}</template>") + item
     trocou = "antes" in linha
     confirmacao = (f'<p class="trocou" role="status" data-trocou{escondido(trocou)}>{icone("check", "ic mini")}'
                    f'<span>{_e(MESMO_ITEM if trocou and linha["antes"] == e["escolhido"] else ITEM_TROCADO)}</span></p>' if e["opcoes"] else "")
@@ -385,7 +393,8 @@ def item_da_linha(n: int, linha: dict) -> str:
              f'<label for="p_{n}">{_e(COMO_PROCURAR)}</label><div class="campo-e-botao"><input id="p_{n}" name="p_{n}" type="text" maxlength="500" value="{_e(nada)}" data-procurado="{_e(nada)}">'
              '<button class="br-button secondary small" type="submit" name="acao" value="encaixar" data-procurar>Procurar</button></div>'
              f'<p role="status" data-recado>{_e(TROCA_SEM_ITEM.format(nada)) if nada else ""}</p></div></details>')
-    return f'{item}{confirmacao}{cpf}{outro}<input type="hidden" name="a_{n}" value="{_e(linha.get("aplicada", ""))}">'
+    return (f'{item}{confirmacao}{cpf}{outro}<input type="hidden" name="a_{n}" value="{_e(linha.get("aplicada", ""))}">'
+            f'<input type="hidden" name="c_{n}" value="{_e(linha.get("marca", ""))}">')
 
 
 def _linha_do_pedido(n: int | str, linha: dict) -> str:
@@ -430,7 +439,7 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
     # sem JavaScript, o Enter aciona o primeiro botão do formulário: ele procura os itens, e nunca abre o pedido
     form = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Pedido" autocomplete="off" data-ui-primeiro-campo data-ui-rascunho="pedido" data-ui-numero="pagina" data-pedido="{CONSULTAS_JUNTAS_DO_PEDIDO}" data-teto="{LINHAS_DO_PEDIDO}" '
             f'data-espera="{_e(ESPERA_DA_LINHA)}" data-sem-resposta="{_e(LINHA_SEM_RESPOSTA)}" data-sugere="Para este texto, o sistema sugere" data-sugere-trocar="Trocar por este item" data-texto-mudou="{_e(TEXTO_MUDOU)}" data-troca-sem-resposta="{_e(TROCA_SEM_RESPOSTA)}" '
-            f'data-terminando="{_e(ESPERA_DO_PEDIDO)}" data-no-botao="{_e(PROCURANDO_O_ITEM)}" data-confira="{_e(CONFIRA_O_PEDIDO)}" data-trocado="{_e(ITEM_TROCADO)}" data-falta-n="{_e(FALTA_A_QUANTIDADE)}" data-falta-t="{_e(FALTA_O_TEXTO)}" data-falta-tudo="{_e(FALTA_TUDO)}">'
+            f'data-terminando="{_e(ESPERA_DO_PEDIDO)}" data-no-botao="{_e(ESCOLHENDO_O_ITEM)}" data-confira="{_e(CONFIRA_O_PEDIDO)}" data-trocado="{_e(ITEM_TROCADO)}" data-falta-n="{_e(FALTA_A_QUANTIDADE)}" data-falta-t="{_e(FALTA_O_TEXTO)}" data-falta-tudo="{_e(FALTA_TUDO)}">'
             '<button type="submit" name="acao" value="encaixar" hidden formnovalidate>Encontrar no catálogo</button>'
             f'<input type="hidden" name="token" value="{_e(token)}"><noscript><input type="hidden" name="pagina" value="{secrets.token_hex(8)}"></noscript><input type="hidden" name="linhas" value="{quantas}">'
             f'{secretaria}<p class="explica">{_e(legenda)}</p>'
@@ -462,10 +471,13 @@ def _campo_select(id_: str, nome: str, rotulo: str, opcoes: list[tuple[str, str]
             f'<select id="{id_}" name="{nome}"{" disabled" if travado else ""}{atributos}>{itens}</select>{extra}</div>')
 
 
-def _campo_data(id_: str, nome: str, rotulo: str, dia: str) -> str:
-    """O dia escrito como se escreve aqui, 31/12/2026. O campo de data do navegador segue a língua do computador, e num em inglês mostrava o mês antes do dia. `dia` vem em ISO."""
+def _campo_data(id_: str, nome: str, rotulo: str, dia: str, escrito: str | None = None, erro: str = "") -> str:
+    """O dia escrito como se escreve aqui, 31/12/2026. O campo de data do navegador segue a língua do computador, e num em inglês mostrava o mês antes do dia. `dia` vem em ISO.
+    `escrito` é o que a pessoa digitou, quando o envio foi recusado, e `erro` é a frase que fica junto do campo."""
+    valor = escrito if escrito is not None else data_br(dt_.date.fromisoformat(dia)) if dia else ""
+    do_erro = f' data-ui-erro="{_e(erro)}"' if erro else ""
     return (f'<div class="br-input"><label for="{id_}">{_e(rotulo)}</label><input id="{id_}" name="{nome}" type="text" inputmode="numeric" maxlength="10" placeholder="dd/mm/aaaa" '
-            f'value="{_e(data_br(dt_.date.fromisoformat(dia)) if dia else "")}" data-dia data-erro="{_e(ESCREVA_O_DIA)}"></div>')
+            f'value="{_e(valor)}" data-dia data-erro="{_e(ESCREVA_O_DIA)}"{do_erro}></div>')
 
 
 def cartoes_de_resumo(r: dict, central: bool) -> str:

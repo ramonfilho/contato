@@ -19,6 +19,9 @@ from tests.test_compra_em_andamento import SENHA, abrir, acesso, andar, ate, ban
 from tests.test_documento_em_pdf import DaTela, NO_PAPEL_OS_PRECOS, do_documento, paginas, sem_os_precos
 from tests.test_registro_das_acoes_da_compra import _frases
 from tests.test_tela_da_compra import com_o_exemplo, site  # noqa: F401
+from tests.test_papel_so_sai_completo import cadastro, responde  # noqa: F401
+
+COM_PRAZO = "A vigência do contrato é de 12 meses."          # sem o prazo do contrato, a previsão de recursos tem um campo por preencher, e a requisição não sai em PDF
 
 
 @pytest.fixture(autouse=True)
@@ -45,9 +48,10 @@ def texto_da_pagina(site, compra: int, tipo: str) -> tuple[list[str], list[list[
     return "".join(leitor.texto).split(), [re.findall(r"<th[^>]*>(.*?)</th>", t) for t in re.findall(r"<thead>(.*?)</thead>", html, re.DOTALL)]
 
 
-def test_todos_os_documentos_da_compra_baixam_com_o_texto_da_pagina_de_cada_um(site, quem):  # noqa: F811
+def test_todos_os_documentos_da_compra_baixam_com_o_texto_da_pagina_de_cada_um(site, banco, quem, cadastro):  # noqa: F811
     compra = abrir(quem["saude"])
-    ate(quem["saude"], quem["central"], compra, "aprovacoes")
+    responde(banco, quem["saude"], compra)
+    ate(quem["saude"], quem["central"], compra, "aprovacoes", termo=COM_PRAZO)
     pagina = site.pagina("saude", "/compra", f"processo={compra}")
     assert "Baixar todos os prontos" in pagina and "Documento do pedido, Estudo técnico, Mapa de preços, Termo de referência, Requisição, Edital e Minuta do contrato" in pagina
     r = site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=todos")
@@ -134,16 +138,18 @@ def test_tres_compras_com_prazos_diferentes_avisam_uma_vez_cada_no_primeiro_dia_
 
 
 @pytest.mark.parametrize("data", ["", "amanhã", "2027-01-04"], ids=["vazia", "texto", "sem a hora"])
-def test_a_compra_com_a_data_errada_no_banco_abre_em_todas_as_paginas_dela(site, quem, banco, data):  # noqa: F811
+def test_a_compra_com_a_data_errada_no_banco_abre_em_todas_as_paginas_dela(site, quem, banco, cadastro, data):  # noqa: F811
     """A coluna da data aceita qualquer texto. A compra que ficar assim aparece sem o tempo, e não derruba a lista de quem a vê (28/12/2026)."""
     compra, outra = abrir(quem["saude"]), abrir(quem["saude"])
+    responde(banco, quem["saude"], compra)
     banco.execute("UPDATE processo SET criado_em = %s WHERE id = %s", (data, compra))
     lista, sem_data = site.pagina("saude", "/compras"), data != "2027-01-04"
     assert lista.count("Está com você. ") == sem_data and lista.count("Está com você desde hoje. ") >= 1 and f"processo={outra}" in lista
     assert ("Aberta em data não registrada por " in site.pagina("saude", "/compra", f"processo={compra}")) == sem_data
     assert ("a data em que o pedido foi aberto" in site.pagina("saude", "/documento", f"processo={compra}&tipo=pedido")) == sem_data
     assert site.abre("saude", "/completar", f"processo={compra}")["statusCode"] == 200
-    assert site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=pedido")["statusCode"] == 200
+    # sem a data, o papel não sai, e a página do pedido diz o que falta
+    assert site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=pedido")["statusCode"] == (303 if sem_data else 200)
 
 
 @pytest.mark.parametrize(("de_quem_e_a_vez", "etapa", "chamada", "esta_com", "falta"), [
@@ -184,17 +190,19 @@ def test_o_prazo_que_passou_chama_so_quem_esta_com_a_vez(site, quem, banco, monk
             assert f"Está com {esta_com} há 15 dias. {falta}" in pagina and f"Está com {esta_com} há 15 dias. {falta}" in lista, pessoa
 
 
-def test_a_requisicao_aprovada_nao_troca_o_nome_de_quem_assina_nem_por_envio_feito_a_mao(site, quem):  # noqa: F811
+def test_a_requisicao_aprovada_nao_troca_o_nome_de_quem_assina_nem_por_envio_feito_a_mao(site, banco, quem):  # noqa: F811
     compra = abrir(quem["saude"])
+    responde(banco, quem["saude"], compra)
 
     def envia(pessoa, **campos):
-        r = site.abre(pessoa, "/compra", campos={"processo": str(compra), "acao": "anotar", "etapa": "requisicao", **campos})
+        sobre = re.search(r'name="sobre" value="(\d+)"', site.pagina(pessoa, "/compra", f"processo={compra}"))[1]          # a página dela está em dia
+        r = site.abre(pessoa, "/compra", campos={"processo": str(compra), "acao": "anotar", "etapa": "requisicao", "sobre": sobre, **campos})
         return r["statusCode"], html.unescape(r["body"])
 
     def nomes():
         baixado = base64.b64decode(site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=requisicao")["body"])
         return re.findall(r"Nome: (.*?) Matrícula", " ".join(" ".join(paginas(baixado, inteira=True)).split()))
-    ate(quem["saude"], quem["central"], compra, "requisicao")
+    ate(quem["saude"], quem["central"], compra, "requisicao", termo=COM_PRAZO)
     escrever(quem["saude"], compra, "requisicao")
     assert envia("saude", responsavel="Ana da Saúde")[0] == 303
     andar(quem["saude"], compra, "requisicao", "enviou", "secretaria")
@@ -221,6 +229,7 @@ def test_o_nome_que_saiu_no_documento_aprovado_nao_muda_quando_o_cadastro_muda(s
     acesso.criar_usuario(banco, prefeitura="contagem", email="ana@x.example", nome="Ana Lima", papel="secretaria", secretaria="saude", senha_clara=SENHA)
     ana = certo("acesso.entrar", email="ana@x.example", chave=SENHA)["usuario"]["id"]
     compra = abrir(quem["saude"])
+    responde(banco, quem["saude"], compra)
 
     def assina(tipo):
         baixado = base64.b64decode(site.abre("saude", "/documento/baixar", f"processo={compra}&tipo={tipo}")["body"])
@@ -228,7 +237,7 @@ def test_o_nome_que_saiu_no_documento_aprovado_nao_muda_quando_o_cadastro_muda(s
 
     def muda_o_cadastro(pessoa, nome):
         banco.execute("UPDATE usuario SET nome = %s WHERE id = %s", (nome, pessoa))
-    ate(quem["saude"], quem["central"], compra, "requisicao")
+    ate(quem["saude"], quem["central"], compra, "requisicao", termo=COM_PRAZO)
     escrever(quem["saude"], compra, "requisicao")
     andar(quem["saude"], compra, "requisicao", "enviou", "secretaria")
     muda_o_cadastro(quem["saude"], "Sara Souza")          # enviada, e ainda não aprovada: o nome é o do cadastro de hoje

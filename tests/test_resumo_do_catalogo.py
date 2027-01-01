@@ -95,7 +95,7 @@ def test_entre_o_codigo_novo_e_a_migracao_o_item_aparece_e_o_pedido_diz_que_o_si
     quem = acesso.autenticar(conexao, "saude@teste.invalid", CHAVES["saude"]).id
     executar = lambda op, **a: compras_banco.executar(conexao, op, a)  # noqa: E731
     assert executar("pedido.encaixar", textos=["caneta azul"])["encaixes"][0]["item"]["codigo"] == 1003
-    item = {"tipo": "material", "codigo": 1003, "quantidade": 1, "texto": "caneta", "unidade": "caixa"}
+    item = {"tipo": "material", "codigo": 1003, "quantidade": 1, "texto": "caneta", "unidade": "caixa", "escolha": {"por": "pessoa", "para": "caneta"}}
     r = executar("pedido.abrir", usuario_id=quem, secretaria="saude", itens=[item], pagina="a1")
     assert r["aberto"] is False and "sendo atualizado, e nada foi gravado" in r["texto"]
     assert conexao.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0 and not conexao.in_transaction
