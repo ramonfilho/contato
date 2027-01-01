@@ -38,6 +38,6 @@
     {"slug": "governo-e-participacao-popular", "nome": "Secretaria Municipal de Governo e Participação Popular", "administracao": "direta", "apelidos": ["Secretaria Municipal de Governo"]},
     {"slug": "planejamento-orcamento-e-gestao", "nome": "Secretaria Municipal de Planejamento, Orçamento e Gestão", "administracao": "direta", "apelidos": ["SECRETARIA MUNICIPAL DE PLANEJAMENTO, ORÇAMENTO E"]},
     {"slug": "chefia-de-gabinete", "nome": "Chefia de Gabinete", "administracao": "direta"},
-    {"slug": "iprevicon", "nome": "Instituto de Previdência dos Servidores Públicos do Município de Contagem - IPREVICON", "administracao": "indireta", "apelidos": ["INSTITUTO DE PREVIDENCIA SERV PUBLICOS IPREVICON"]}
+    {"slug": "iprevicon", "nome": "Instituto de Previdência dos Servidores Públicos do Município de Contagem - IPREVICON", "administracao": "indireta", "apelidos": ["INSTITUTO DE PREVIDENCIA SERV PUBLICOS IPREVICON", "Instituto de Previdência dos Servidores Públicos"]}
   ]
 }

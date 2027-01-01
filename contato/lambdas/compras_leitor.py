@@ -3,7 +3,7 @@
 Entrada: um evento {"op": ..., ...}. O relógio da nuvem manda {"op": "pagamentos.ler"} todo dia, {"op": "plano.rotina", "modo":
 "mensal"} nos dias 1 a 3 de cada mês e {"op": "plano.rotina", "modo": "anual"} de 2 a 4 de janeiro. O disparo simulado é o mesmo evento
 mandado à mão (`aws lambda invoke`), e ele aceita "hoje" (AAAA-MM-DD) para simular outro dia. A rotina do plano (`plano.rotina`)
-lê, depois do portal federal, o PDF do plano no site da prefeitura e grava a secretaria de cada linha. A mesma leitura sozinha é
+lê o portal federal e anota a secretaria que ele traz em cada linha, sem baixar nada do portal da prefeitura. A mesma leitura só do Município é
 {"op": "plano.secretarias", "hoje": "AAAA-MM-DD"}. As compras vêm da cópia das 23:50 (contato/compras_da_copia.py), e os arquivos
 delas são lidos pelo leitor único das 00:30 (contato/leitor_da_noite.py), e não por esta função.
 O que acontece: esta função não tem rede privada, banco nem segredo. Pede ao banco do piloto a lista de órgãos do cliente (tabela
@@ -16,7 +16,7 @@ Desde 26/12/2026 o relógio dos pagamentos chama às 5, 7, 9 e 11 horas, com "te
 única rodada do dia. A rodada com tenta_ate que vem depois de uma completa no mesmo dia não pede nada ao portal (a pergunta vai ao registro de rodada da captação). A
 que não leu tudo fecha a linha dela como falha, sem erro na função, e a próxima lê de novo. O alarme toca quando a das 11 horas falha, e na hora quando um mês
 entra na lista dos recusados ou vem com linha errada. Sem tenta_ate, que é o disparo à mão, ela sempre lê, e a falha sempre levanta erro.
-Desde 25/12/2026 a leitura do plano anual que falha num órgão ou num PDF levanta o erro no fim, depois de gravar o que leu, e o erro diz quais falharam.
+Desde 25/12/2026 a leitura do plano anual que falha num órgão levanta o erro no fim, depois de gravar o que leu, e o erro diz quais falharam.
 Saída: {"ok": true, "op": ..., "resultado": {..., "completo": true|false, "pendentes": [...]}}. Quando falha, levanta o erro (a
 invocação fica marcada como falha no CloudWatch), com o motivo sem segredo.
 """
@@ -75,6 +75,15 @@ def _linhas(resposta: dict) -> tuple[int | None, int | None]:
     return None, None
 
 
+def _reler_as_telas(pedir) -> None:
+    """A carga tira da memória do banco as tabelas das telas, e a primeira página da manhã esperava o disco. A leitura já está gravada: a falha aqui só vira linha no registro."""
+    try:
+        relidas = pedir("telas.reler", {})
+        print(para_o_log(f"[compras-leitor] telas relidas: {relidas['relidas']} partes, {relidas['mb']} MB"), file=sys.stderr, flush=True)
+    except Exception as erro:  # noqa: BLE001
+        print(para_o_log(f"[compras-leitor] telas nao relidas: {type(erro).__name__}"), file=sys.stderr, flush=True)
+
+
 @rodada.registrada(_programa, _linhas, registro_na_captacao)
 def handler(evento: object, contexto: object = None) -> dict:
     op = evento.get("op") if isinstance(evento, dict) else None
@@ -101,6 +110,7 @@ def handler(evento: object, contexto: object = None) -> dict:
                 resultado = compras_leitor.rodar(op, argumentos, cliente, pedir, prazo=prazo)
             except ValueError as erro:
                 raise EventoInvalido(str(erro)) from None
+            _reler_as_telas(pedir)
         finally:
             try:
                 pedir("trava_do_leitor.soltar", {"nome": NOME_DA_TRAVA, "dono": dono})

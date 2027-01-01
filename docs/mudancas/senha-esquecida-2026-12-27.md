@@ -7,4 +7,5 @@
 - **Defeito achado com o usuário do ar.** O pedido lia o nome da prefeitura numa tabela que o usuário `compras_app` só enxerga quando a transação diz qual é. Ninguém com cadastro receberia o código. Os testes deste pacote agora abrem o banco com esse usuário.
 - **Antes de entrar na linha principal.** Entrar já publica, então o Ramon roda antes `python3 scripts/aws/liga_o_email_da_senha.py --aplicar` (infra/github/README.md, última seção). O comando roda de qualquer pasta. Sem ele a publicação para com acesso negado.
 - **Banco.** Migração 0068, tabela `codigo_da_senha`. As linhas saem depois de um dia, pela rotina do dia.
+- **Antes de publicar (01/01/2027).** A linha principal do dia entrou no pacote. A página confere os 6 números antes de enviar e guarda a senha já escrita, as duas páginas têm a ligação do Aviso de privacidade, e o Registro de acesso diz "Esqueci a senha". O teste no navegador prova que a troca fecha a sessão aberta em outro computador.
 - **Desfazer.** `--volta` no mesmo comando tira a permissão, os registros e o remetente. O desfazer da tabela está no começo da 0068.

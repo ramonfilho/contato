@@ -101,6 +101,15 @@ def test_quem_nao_entrou_e_o_pedaco_da_pagina_nao_deixam_linha(con):
     assert registro.do_pedido(**base, consulta={}, resposta={"statusCode": 200, "headers": {"content-type": "application/json; charset=utf-8"}}) is None
 
 
+@pytest.mark.parametrize("acao, codigo, o_que", [("modelo", 200, None), ("medidas", 202, None), ("linha", 202, None), ("modelo", 503, "falhou"),
+                                                 ("confirmar", 303, "mudou"), ("confirmar", 400, "recusado")])
+def test_no_complete_o_pedido_so_o_que_a_pessoa_faz_deixa_linha(acao, codigo, o_que):
+    """A página aberta pergunta sozinha, de 3 em 3 segundos, o que ainda não chegou. Cada pergunta virava "Abriu: Complete o pedido"."""
+    linha = registro.do_pedido(metodo="POST", rota="/completar", campos={"processo": "7", "acao": acao}, consulta={}, dito=None, usuario_id=1, endereco="", quando=time.time(),
+                               resposta={"statusCode": codigo, "headers": {}})
+    assert (linha and (linha["o_que"], linha["pagina"], linha["processo_id"])) == (o_que and (o_que, "completar", 7))
+
+
 @pytest.mark.parametrize("campos, resposta, esperado", [
     ({"acao": "aprovou", "tipo": "edital", "processo": "7"}, {"statusCode": 303, "headers": {}}, ("aprovou", "edital", 7)),
     ({"acao": "devolveu", "etapa": "estudo-tecnico", "processo": "7"}, {"statusCode": 303, "headers": {}}, ("devolveu", "estudo-tecnico", 7)),
@@ -215,8 +224,8 @@ def test_o_endereco_inventado_nao_entra_em_nenhuma_resposta(con, metodo):
 def test_toda_pagina_do_sistema_tem_nome_no_registro():
     """Página sem nome aqui viraria "Endereço que não existe" quando falha. A lista das rotas sai do próprio código da tela."""
     fonte = inspect.getsource(tela._tratar)
-    rotas = {r for r in re.findall(r'"(/[a-z][a-z-]*)"', fonte)} | set(tela.PAGINAS_DA_COMPRA) - {"/no-ar", "/renovar"}
-    sem_nome = {r for r in rotas - {"/no-ar", "/renovar"} if registro.ENDERECOS.get(r, r[1:]) not in registro.PAGINAS}
+    rotas = {r for r in re.findall(r'"(/[a-z][a-z-]*)"', fonte)} | set(tela.PAGINAS_DA_COMPRA)
+    sem_nome = {r for r in rotas - set(tela.SEM_REGISTRO) if registro.ENDERECOS.get(r, r[1:]) not in registro.PAGINAS}
     assert len(rotas) > 10 and sem_nome == set()
 
 

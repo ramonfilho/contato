@@ -420,10 +420,10 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido("situacao_do_orgao.consultar recebe so os campos " + ", ".join(_FILTROS_DA_SITUACAO))
         return situacao.consultar(con, **argumentos)
     if op == "prorrogacoes.a_conferir":
-        if not {"fonte"} <= set(argumentos) <= {"fonte", "conferidas_antes_de", "limite"}:
-            raise EventoInvalido("prorrogacoes.a_conferir recebe o campo fonte, e conferidas_antes_de e limite opcionais")
+        if not {"fonte"} <= set(argumentos) <= {"fonte", "conferidas_antes_de", "limite", "orgaos_do_cliente"}:
+            raise EventoInvalido("prorrogacoes.a_conferir recebe o campo fonte, e conferidas_antes_de, limite e orgaos_do_cliente opcionais")
         return prorrogacao.a_conferir(con, argumentos["fonte"], argumentos.get("conferidas_antes_de"),
-                                      argumentos.get("limite"))
+                                      argumentos.get("limite"), argumentos.get("orgaos_do_cliente"))
     if op == "prorrogacoes.gravar":
         if set(argumentos) != {"conferencias"}:
             raise EventoInvalido("prorrogacoes.gravar recebe so o campo conferencias")

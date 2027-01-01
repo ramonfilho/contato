@@ -46,3 +46,6 @@ perfis/
 *.tfvars
 crash.log
 .terraform.tfstate.lock.info
+
+# o resultado de cada pedaço da suíte (scripts/pedacos_da_suite.py), que só vale na rodada em que nasceu
+/pedaco_da_suite.json

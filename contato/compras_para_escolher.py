@@ -26,22 +26,25 @@ As três regras da Decisão 141, na conta de `_vigente`:
   (vale_para = documento), e a compra escolhida continua valendo para os outros.
 - Na etapa do edital, a escolhida de uma forma que não serve para a da compra nova conta como sem o documento (Decisão 143).
 - A compra sem o documento pode ser escolhida. O aviso é da tela, e `modelo` diz tem_o_documento falso.
+A escolhida que foi revogada, anulada ou suspensa depois, e não tem publicação nova, conta como não escolhida (Decisão 167).
 """
 from __future__ import annotations
 
 import functools
 import json
 import re
+import sys
 import unicodedata
 from difflib import SequenceMatcher
 from typing import Any
 
-from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, etapas_da_compra, formas_do_documento, parte_que_vale, plano_pdf, respostas_guardadas
+import psycopg
+
+from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, compras_que_pararam, db, estudo_dispensado, etapas_da_compra, formas_do_documento, parte_que_vale, plano_pdf, respostas_guardadas
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.cpf_no_texto import FOLGA, cpf_mal_lido_com_bolinhas, sem_cpf
-from contato.mesmas_palavras import chave_da_resposta, para_o_modelo
 from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA
-from contato.porta_do_cpf import corta_sem_cpf
+from contato.porta_do_cpf import corta_sem_cpf, para_o_log
 
 TIPOS = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL)
 CONTAGEM, OUTRO_ORGAO, SEM_MODELO = "contagem", "outro_orgao", "sem_modelo"
@@ -105,8 +108,18 @@ def _vigente(v: db.Conexao, processo_id: int, tipo: str) -> dict[str, Any] | Non
     return {**linha, "objeto": sem_cpf(linha["objeto"])} if linha else None
 
 
+def _sem_as_que_pararam(con: db.Conexao, linhas: list[str]) -> list[str]:
+    """As publicações da compra que ainda servem de modelo, na mesma ordem."""
+    pararam = {l["chave_origem"] for l in con.execute(
+        f"SELECT c.chave_origem FROM compra_publicada_do_orgao c WHERE c.chave_origem = ANY(%s) AND {compras_que_pararam.nao_vale('c')}", (linhas,)).fetchall()}
+    return [k for k in linhas if k not in pararam]
+
+
 def _estado(con: db.Conexao, vigente: dict[str, Any] | None, tipo: str, forma: str | None = None) -> dict[str, Any]:
     """O que vale para o documento: escolhida, sem_modelo ou perguntar (com o motivo)."""
+    if vigente is not None and vigente["origem"] == CONTAGEM:
+        vivas = _sem_as_que_pararam(con, vigente["linhas_da_mesma_compra"])
+        vigente = {**vigente, "linhas_da_mesma_compra": vivas} if vivas else None
     if vigente is None:
         return {"situacao": "perguntar", "motivo": "sem_escolha", "escolha": None, "tem_o_documento": False}
     if vigente["origem"] == SEM_MODELO:
@@ -163,6 +176,12 @@ def mesma_compra(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return len(anos) < 2 and _mesmo_objeto(_objeto_corrido(a["objeto"]), _objeto_corrido(b["objeto"]))
 
 
+def _linhas_que_cabem(itens: list[str]) -> int:
+    """Quantas linhas do pedido cabem inteiras no texto que a procura lê. A página avisa quando são menos do que o pedido tem. A linha que não cabe fica toda de fora: meia linha
+    mudaria a procura sem a pessoa saber, e podia terminar no meio de um CPF."""
+    return next((n for n in range(len(itens), 0, -1) if len("; ".join(itens[:n])) <= TAMANHO_DO_TEXTO[1]), 0)
+
+
 def pedido(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str | None = None, forma: str | None = None) -> dict[str, Any]:
     """O pedido do processo, com a regra de acesso por linha: o processo de outra secretaria responde como o que não existe."""
     if tipo is not None:
@@ -173,11 +192,12 @@ def pedido(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str | No
                       "WHERE p.id = %s", (processo_id,)).fetchone()
         if p is None:
             return {"achou": False}
-        itens = [l["texto"] for l in v.execute("SELECT texto FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (processo_id,)).fetchall()]
+        itens = [" ".join(l["texto"].split()) for l in v.execute("SELECT texto FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (processo_id,)).fetchall()]
         da_vez = tipo or _tipo_da_etapa(p["passo"])
         vigente = _vigente(v, processo_id, da_vez)
+    lidas = _linhas_que_cabem(itens)
     return {"achou": True, "processo": {k: p[k] for k in ("id", "referencia", "titulo", "etapa_nome", "secretaria")}, "tipo": da_vez,
-            "texto": ("; ".join(itens) or p["titulo"])[:TAMANHO_DO_TEXTO[1]], "estado": _estado(con, vigente, da_vez, forma)}
+            "texto": ("; ".join(itens[:lidas]) or p["titulo"])[:TAMANHO_DO_TEXTO[1]], "linhas": len(itens), "linhas_lidas": lidas, "estado": _estado(con, vigente, da_vez, forma)}
 
 
 def _cadastro_de_secretarias(con: db.Conexao, prefeitura_id: int) -> list[dict[str, Any]]:
@@ -186,8 +206,8 @@ def _cadastro_de_secretarias(con: db.Conexao, prefeitura_id: int) -> list[dict[s
     con.execute("BEGIN READ ONLY")
     try:
         con.execute("SELECT set_config('app.papel', 'carga', true)")
-        return [{"slug": l["slug"], "nome": l["nome"], "apelidos": json.loads(l["apelidos"] or "[]")}
-                for l in con.execute("SELECT slug, nome, apelidos FROM secretaria WHERE prefeitura_id = %s", (prefeitura_id,)).fetchall()]
+        return [{"id": l["id"], "slug": l["slug"], "nome": l["nome"], "apelidos": json.loads(l["apelidos"] or "[]")}
+                for l in con.execute("SELECT id, slug, nome, apelidos FROM secretaria WHERE prefeitura_id = %s", (prefeitura_id,)).fetchall()]
     finally:
         con.execute("ROLLBACK")
 
@@ -241,8 +261,14 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
     if pergunta is not None:
         if not isinstance(pergunta, str) or not respostas_guardadas.CHAVE.fullmatch(pergunta):
             raise EntradaInvalida("pergunta tem de ser o resumo da pergunta que a tela faz ao modelo")
-        chave = chave_da_resposta("escolha", pergunta, para_o_modelo(objeto), [[c["chave_compra"], c["objeto"]] for c in lista])
-        resposta = {"chave_da_resposta": chave, "resposta_guardada": respostas_guardadas.ler(con, [chave]).get(chave)}
+        chave = respostas_guardadas.chave_da_pergunta("compra_parecida", objeto, [[c["chave_compra"], c["objeto"]] for c in lista], versao=pergunta)
+        prontas, com_outra = {}, []
+        try:
+            with con.transaction():      # a falha daqui desfaz só isto, e a lista sai: sem a resposta guardada, a tela pergunta ao modelo
+                prontas, com_outra = respostas_guardadas.ler_ou_pegar_a_vez(con, "compra_parecida", [chave], prefeitura=usuario.prefeitura_id)
+        except psycopg.Error as erro:
+            print(para_o_log(f"[compras-para-escolher] resposta guardada: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+        resposta = {"chave_da_resposta": chave, "resposta_guardada": prontas.get(chave), "com_outra_pessoa": bool(com_outra)}
     return {"tipo": tipo, "objeto": objeto, "candidatas": _com_o_cartao(con, usuario.prefeitura_id, lista, tipo, secretaria) if com_o_cartao else lista, **resposta}
 
 
@@ -308,8 +334,8 @@ def mostradas(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, 
         vista = v.execute("SELECT mostradas, sugerida FROM escolha_da_compra_parecida WHERE id = %s", (vigente["id"],)).fetchone()
     # as linhas do mesmo órgão com documento lido, porque a escolha guarda uma chave por compra mostrada, e a republicação é outra linha
     base = {l["chave_origem"]: dict(l) for l in con.execute(
-        "SELECT chave_origem, cnpj_orgao, objeto, processo, numero_da_compra, ano_da_compra, modalidade_nome, registro_preco FROM compra_publicada_do_orgao "
-        "WHERE cnpj_orgao IN (SELECT cnpj_orgao FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)) "
+        "SELECT chave_origem, cnpj_orgao, objeto, processo, numero_da_compra, ano_da_compra, modalidade_nome, registro_preco FROM compra_publicada_do_orgao c "
+        f"WHERE NOT {compras_que_pararam.nao_vale('c')} AND cnpj_orgao IN (SELECT cnpj_orgao FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)) "
         "AND chave_origem IN (SELECT chave_compra FROM parte_do_documento_da_compra WHERE vigente) ORDER BY chave_origem", (vista["mostradas"],)).fetchall()}
     if not all(k in base and formas_do_documento.serve(tipo, forma, base[k]["modalidade_nome"]) for k in vista["mostradas"]):
         return vazia
@@ -324,10 +350,22 @@ def mostradas(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, 
     return {"tipo": tipo, "compras": compras, "sugerida": sugerida}
 
 
+def _tem_o_estudo_do_mesmo_item(con: db.Conexao, prefeitura_id: int, linhas: dict[str, dict[str, Any]], cadastro: dict[str, Any]) -> bool:
+    """Uma das publicações desta compra é da secretaria que pede, traz todos os itens do pedido no objeto e tem o estudo separado na base. É só programa: a compra de outra secretaria, ou de outra
+    coisa, nunca é oferecida no lugar do estudo, diga a IA o que disser."""
+    servem = [k for k, l in linhas.items() if estudo_dispensado.mesmo_item(cadastro["itens"], l["objeto"])]
+    if not servem:
+        return False
+    secretarias = _cadastro_de_secretarias(con, prefeitura_id)
+    dela = [k for k in servem if (dona := plano_pdf.no_cadastro(linhas[k]["unidade"], secretarias)) and dona["id"] == cadastro["secretaria_id"]]
+    return bool(dela) and any(ESTUDO_TECNICO in d for d in _documentos(con, dela).values())
+
+
 def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, origem: str, mostradas: Any, texto_buscado: str,
              chave_compra: str | None = None, linhas: Any = None, objeto: str | None = None, orgao: str | None = None,
              sugerida: str | None = None, so_o_documento: bool = False) -> dict[str, Any]:
-    """Grava a escolha em nome do usuário. A compra de Contagem tem de estar na base, e a escolhida tem de ser uma das mostradas."""
+    """Grava a escolha em nome do usuário. A compra de Contagem tem de estar na base, e a escolhida tem de ser uma das mostradas. O estudo dela só é apontado a quem aprova quando o
+    programa, sem IA, vê que ela é da mesma secretaria e do mesmo item (contato/estudo_dispensado.py)."""
     _tipo(tipo)
     texto_buscado = _texto("texto_buscado", texto_buscado, 1, TAMANHO_DO_TEXTO[1])
     if origem not in (CONTAGEM, OUTRO_ORGAO, SEM_MODELO):
@@ -345,7 +383,7 @@ def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, o
         raise EntradaInvalida("linhas tem de ser a lista das chaves da compra escolhida")
     if origem == CONTAGEM:
         achadas = {l["chave_origem"]: l for l in con.execute(
-            "SELECT chave_origem, objeto, orgao FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)", (linhas,)).fetchall()}
+            "SELECT chave_origem, objeto, orgao, unidade FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)", (linhas,)).fetchall()}
         if set(achadas) != set(linhas):
             raise EntradaInvalida("a compra escolhida nao esta na base de Contagem")
         objeto, orgao = achadas[chave_compra]["objeto"], achadas[chave_compra]["orgao"]
@@ -354,17 +392,23 @@ def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, o
         cadastro = compra_em_andamento.do_cadastro(con, usuario_id, processo_id)
     except compra_em_andamento.CompraInvalida:
         raise EntradaInvalida("processo fora do alcance do usuario") from None
+    de_antes = chave_compra if origem == CONTAGEM and _tem_o_estudo_do_mesmo_item(con, usuario.prefeitura_id, achadas, cadastro) else ""
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
         eu = {"id": usuario.id, "papel": usuario.papel}
         if not etapas_da_compra.pode_escolher_o_modelo(eu, compra, tipo):
             raise EscolhaFechada("o modelo deste documento nao muda mais nesta etapa da compra")
-        so_o_documento = so_o_documento or etapas_da_compra.o_estudo_ja_saiu_da_mao(compra) or etapas_da_compra.SECRETARIA not in etapas_da_compra.faz_a_parte_de(eu, compra)      # o modelo em que o estudo foi escrito continua guardado como era
+        ponto, com_o_de_antes = etapas_da_compra.situar(compra), estudo_dispensado.chave(compra)
+        decide_o_estudo = not so_o_documento and (ponto["etapa"] == "modelo" or ponto["etapa"] == estudo_dispensado.ETAPA and (ponto["momento"] == "escrever" or estudo_dispensado.caminho(compra) in (estudo_dispensado.APROVAR, estudo_dispensado.JUSTIFICAR)))
+        so_o_documento = so_o_documento or not decide_o_estudo and etapas_da_compra.o_estudo_ja_saiu_da_mao(compra) or etapas_da_compra.SECRETARIA not in etapas_da_compra.faz_a_parte_de(eu, compra)      # o modelo em que o estudo foi escrito continua guardado como era
         novo = a.execute(
             "INSERT INTO escolha_da_compra_parecida (processo_id, usuario_id, tipo, vale_para, origem, chave_compra, linhas_da_mesma_compra, "
             "objeto, orgao, mostradas, sugerida, texto_buscado, escolhida_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
             (processo_id, usuario_id, tipo, "documento" if so_o_documento else "compra", origem, chave_compra, linhas,
              cpf_mal_lido_com_bolinhas(sem_cpf(objeto) or "")[:400] or None, corta_sem_cpf(orgao or "", 200) or None, mostradas, sugerida, texto_buscado, db.agora_iso())).fetchone()
+        if decide_o_estudo:
+            compra_em_andamento.guardar_o_estudo_de_antes(a, usuario_id, processo_id, com_o_de_antes, de_antes)
+            compra_em_andamento.decidir_o_caminho(a, usuario_id, processo_id, cadastro)
     return {"id": novo["id"], "origem": origem, "chave_compra": chave_compra}
 
 
@@ -384,12 +428,13 @@ def modelo(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, com
     estado = _estado(con, vigente, tipo, forma)
     partes: list[dict[str, Any]] = []
     if estado["situacao"] == "escolhida" and vigente["origem"] == CONTAGEM and estado["tem_o_documento"]:
+        linhas = estado["escolha"]["linhas_da_mesma_compra"]
         # a republicação repete o documento: vale a primeira linha da compra que o tem, na ordem da busca
         todas = [dict(l) for l in con.execute(
             "SELECT chave_compra, sequencial_documento, ordem, titulo, pagina_inicial, pagina_final, CASE WHEN %s THEN texto END AS texto "
             "FROM parte_do_documento_da_compra WHERE chave_compra = ANY(%s) AND tipo = %s AND vigente AND separacao = %s "
             "ORDER BY array_position(%s::text[], chave_compra), sequencial_documento, ordem",
-            (com_texto, vigente["linhas_da_mesma_compra"], tipo, SEGURA, vigente["linhas_da_mesma_compra"])).fetchall()]
+            (com_texto, linhas, tipo, SEGURA, linhas)).fetchall()]
         valem = parte_que_vale.as_que_valem(con, todas[0]["chave_compra"])
         partes = [{**p, "vale": (p["sequencial_documento"], p["ordem"]) in valem} for p in todas if p["chave_compra"] == todas[0]["chave_compra"]]
     return {"tipo": tipo, **estado, "partes": partes}

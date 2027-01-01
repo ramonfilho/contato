@@ -156,6 +156,10 @@ def rotina(pedir: Pedir | None = None, abrir_url: Callable = None, restante_s: C
         if not funcao:
             raise CargaFalhou(f"a configuracao da instancia {instancia} nao tem [piloto].funcao_do_banco")
         pedir = pedir_ao_piloto(funcao)
+        try:      # os nomes do dia a dia das famílias vêm no pacote, e o banco só grava quando o arquivo mudou (contato/compras_por_item.py). A falha não segura o Catálogo
+            fonte.registrar(f"nomes das familias: {pedir('compras_por_item.nomes', {})}")
+        except Exception as erro:  # noqa: BLE001
+            fonte.registrar(f"nomes das familias: {type(erro).__name__}")
     if abrir_url is None:
         import urllib.request
         abrir_url = urllib.request.urlopen

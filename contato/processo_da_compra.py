@@ -43,6 +43,7 @@ COLUNAS_DA_COMPRA = ("chave_origem", "unidade", "ano_da_compra", "numero_da_comp
 # até o edital ficar pronto, a compra só anda pela página dela (compra_em_andamento.andar), que confere quem responde por cada etapa. Os movimentos soltos valem daqui em diante
 PRIMEIRA_ETAPA_FORA_DA_PAGINA = "publicacao-e-disputa"
 ANDA_PELA_PAGINA = "ate o edital ficar pronto, a compra so anda pela pagina dela (compra.andar)"
+FALTAM_OS_NUMEROS = "faltam os numeros do edital, que se gravam no Pronto para publicar (compra.deixar_pronta)"
 SISTEMA_DO_PEDIDO = "edital-com-ia"  # o produto de redação e tramitação (passos 2 a 10 do fluxo): o pedido é o primeiro passo dele
 MAXIMO_DE_ITENS_DO_PEDIDO = 50
 QUANTIDADE_MAXIMA = Decimal(10) ** 9
@@ -50,6 +51,14 @@ QUANTIDADE_MAXIMA = Decimal(10) ** 9
 
 class ProcessoInvalido(ValueError):
     """Pedido que a regra do processo recusa: etapa fora da ordem, devolução sem motivo, processo fora do alcance."""
+
+
+class ItemPorConferir(ProcessoInvalido):
+    """O item de alguma linha não foi escolhido para o texto dela. `linhas` são os lugares dessas linhas no pedido, a partir de 0."""
+
+    def __init__(self, linhas: list[int]) -> None:
+        super().__init__("o item de alguma linha ainda nao foi escolhido para o texto dela")
+        self.linhas = linhas
 
 
 def _campo(nome: str, valor: Any, maximo: int) -> str:
@@ -150,6 +159,10 @@ def _so_depois_do_edital(a: db.Conexao, processo_id: int, para_etapa: str | None
     limite = passos[PRIMEIRA_ETAPA_FORA_DA_PAGINA]
     if atual is not None and (atual["passo"] < limite or passos.get(para_etapa or "", limite) < limite):
         raise ProcessoInvalido(ANDA_PELA_PAGINA)
+    # quem grava a linha dos números é contato/publicacao_da_compra.py. O processo que nunca passou pelas páginas da compra não tem andamento nenhum, e a conta volta vazia
+    if atual is not None and atual["passo"] == limite and a.execute("SELECT bool_or(etapa = %s AND acao = 'aprovou') AS numeros FROM andamento_da_compra WHERE processo_id = %s",
+                                                                    (PRIMEIRA_ETAPA_FORA_DA_PAGINA, processo_id)).fetchone()["numeros"] is False:
+        raise ProcessoInvalido(FALTAM_OS_NUMEROS)
 
 
 def avancar(con: db.Conexao, usuario_id: int, processo_id: int, para_etapa: str) -> dict[str, Any]:
@@ -198,8 +211,8 @@ def _itens_do_pedido(itens: Any) -> list[tuple[str | None, int | None, Decimal, 
         raise ProcessoInvalido(f"o pedido leva de 1 a {MAXIMO_DE_ITENS_DO_PEDIDO} itens")
     saida: list[tuple[str | None, int | None, Decimal, str, str | None]] = []
     for item in itens:
-        if not isinstance(item, dict) or set(item) - {"unidade"} != {"tipo", "codigo", "quantidade", "texto"}:
-            raise ProcessoInvalido("cada item do pedido leva tipo, codigo, quantidade, o texto escrito e a unidade")
+        if not isinstance(item, dict) or set(item) - {"unidade", "escolha"} != {"tipo", "codigo", "quantidade", "texto"}:
+            raise ProcessoInvalido("cada item do pedido leva tipo, codigo, quantidade, o texto escrito, a unidade e quem o escolheu")
         texto = item["texto"]
         if not isinstance(texto, str) or not 1 <= len(texto.strip()) <= TAMANHO_DO_TEXTO_DO_PEDIDO:
             raise ProcessoInvalido(f"o texto do item tem de ter de 1 a {TAMANHO_DO_TEXTO_DO_PEDIDO} caracteres")
@@ -219,6 +232,35 @@ def _itens_do_pedido(itens: Any) -> list[tuple[str | None, int | None, Decimal, 
     return saida
 
 
+QUEM_ESCOLHE = ("sistema", "pessoa")
+
+
+def _por_conferir(con: db.Conexao, usuario_id: int, itens: list[dict[str, Any]]) -> list[int]:
+    """As linhas com item que ninguém escolheu para o texto delas (28/12/2026: a sugestão da busca entrou no pedido antes de a escolha do modelo chegar, e a cadeira de banho virou cadeira de
+    locomoção). Cada item diz em `escolha` quem o escolheu ("sistema" ou "pessoa") e para qual texto. A pessoa pode ficar com o que quiser. O do sistema tem de ser o primeiro da resposta
+    guardada daquele texto, quando ela já está guardada: a guarda não faz a página esperar, e pode chegar depois do pedido."""
+    from contato import item_ja_escolhido, respostas_guardadas  # só aqui: quem não abre pedido não paga a importação
+    faltam, do_sistema = [], {}
+    for n, item in enumerate(itens):
+        if item["codigo"] is None:
+            continue
+        quem, texto = item.get("escolha"), item["texto"].strip()
+        if not isinstance(quem, dict) or set(quem) != {"por", "para"} or quem["por"] not in QUEM_ESCOLHE or not isinstance(quem["para"], str) or quem["para"].strip() != texto:
+            faltam.append(n)
+        elif quem["por"] == "sistema":
+            do_sistema[n] = texto
+    pessoa = acesso_do_piloto.usuario_por_id(con, usuario_id) if do_sistema else None
+    textos, guardadas = list(dict.fromkeys(do_sistema.values())), {}
+    for i in range(0, len(textos) if pessoa else 0, respostas_guardadas.MAXIMO_POR_VEZ):
+        guardadas.update(item_ja_escolhido.ler(con, textos[i:i + respostas_guardadas.MAXIMO_POR_VEZ], pessoa.prefeitura_id))
+    outro = [n for n, texto in do_sistema.items() if texto in guardadas and _qual(guardadas[texto]["itens"][0]) != _qual(itens[n])]
+    return sorted([*faltam, *outro])
+
+
+def _qual(item: dict[str, Any]) -> tuple[str, int]:
+    return item["tipo"], item["codigo"]
+
+
 def _titulo_do_pedido(linhas: list[tuple[str | None, int | None, str | None, Decimal, str, str | None]]) -> str:
     """Com a descrição do catálogo ou, no item que ele não tem, com o texto da secretaria, sem o CPF que ela possa ter escrito."""
     _, _, descricao, quantidade, texto_dela, _ = linhas[0]
@@ -234,7 +276,7 @@ def abrir_pedido(con: db.Conexao, usuario_id: int, *, secretaria: str, itens: An
     guarda cada item com a quantidade, tudo numa transação só em nome do usuário. A secretaria abre o dela e o setor central abre por
     qualquer uma, pela mesma regra de processo.abrir (a do outro responde igual ao que não existe). Cada item traz o texto livre da
     secretaria, a quantidade, a unidade e o item do catálogo em que o texto foi encaixado (contato/encaixe_no_catalogo.py). Só entra item ativo no
-    catálogo federal, ou nenhum, quando ele não tem o que ela pediu. A referência é gerada (PED, o ano e seis caracteres), porque o servidor não a digita.
+    catálogo federal, ou nenhum, quando ele não tem o que ela pediu, e só o que foi escolhido para aquele texto (_por_conferir). A referência é gerada (PED, o ano e seis caracteres), porque o servidor não a digita.
     `pagina` é o número da página aberta no navegador. O segundo clique dela com o mesmo pedido devolve o processo que o primeiro gravou: os seis
     caracteres saem da página e do pedido, e a trava de db.escrever faz o segundo esperar o primeiro. Outra página, ou outro pedido, abre outro."""
     conferidos = _itens_do_pedido(itens)
@@ -253,6 +295,8 @@ def abrir_pedido(con: db.Conexao, usuario_id: int, *, secretaria: str, itens: An
         if achado["situacao"] != "ativo" or achado["fora_do_arquivo_em"] is not None:
             raise ProcessoInvalido(f"o item {codigo} ({tipo}) nao esta ativo no catalogo")
         linhas.append((tipo, codigo, achado["descricao"], quantidade, texto, unidade))
+    if por_conferir := _por_conferir(con, usuario_id, itens):
+        raise ItemPorConferir(por_conferir)
     conteudo = [(tipo, codigo, texto, quantidade, unidade) for tipo, codigo, _, quantidade, texto, unidade in linhas]
     assinatura = hashlib.sha256(repr((usuario_id, pagina, conteudo)).encode()).hexdigest() if pagina else secrets.token_hex(3)
     referencia = f"PED-{db.agora_iso()[:4]}-{assinatura[:6].upper()}"

@@ -193,7 +193,7 @@ def test_a_sessao_velha_nao_grava_pela_copia_guardada_de_outro_conteiner(equipe)
 
 def test_a_sessao_do_mesmo_segundo_da_troca_cai_e_a_que_entra_nele_vale(equipe, monkeypatch):
     agora = int(time.time()) + 0.2
-    for programa in (acesso, tela):      # o relógio parado é só o dos dois programas em teste
+    for programa in (acesso, tela, compras_banco):      # o relógio parado é o dos três programas que dizem a hora na entrada
         monkeypatch.setattr(programa, "time", TempoDoModulo(time=lambda: agora))
     velha = tela.abrir_sessao(SEGREDO, _id(equipe, "colega.central"), agora)
     assert _muda(equipe, "central", "colega.central", **{"senha": NOVA}) == {"mudou": True}

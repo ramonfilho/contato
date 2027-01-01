@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+from pathlib import Path
 
 import pytest
 
@@ -12,7 +13,7 @@ from contato.lambdas import compras_banco
 from contato.precos_do_tribunal import Preco
 from tests.test_compra_em_andamento import andar, ate, banco, certo, piloto, quem  # noqa: F401
 
-HOJE = dt.date.today()
+HOJE = dt.datetime.now(dt.timezone(dt.timedelta(hours=-3))).date()      # o dia de Brasília, que é o do programa: das 21:00 à meia-noite a máquina do GitHub já está no dia seguinte
 
 
 def preco(n, valor, dias=30, descricao="CADEIRA DE RODAS DOBRAVEL EM ACO", unidade="UNIDADE", cidade="Betim", cnpj=None):
@@ -186,3 +187,9 @@ def test_o_indice_da_base_e_o_que_a_procura_usa(banco):  # noqa: F811
 def test_o_numero_do_lote_nao_vira_o_nome_do_produto_e_a_palavra_colada_se_separa(banco):  # noqa: F811
     assert busca.palavras(banco, "2 1 CONDICIONADOR DE AR 12000 BTUS")[0][0] == "condicion"
     assert "10" in [p for p, _ in busca.palavras(banco, "CAIXA ORGANIZADORA DE10 LITROS")]
+
+
+def test_o_dia_de_hoje_dos_testes_de_precos_e_o_do_programa():
+    """A máquina do GitHub anda três horas na frente: das 21 horas à meia-noite o dia dela já é amanhã, e o programa recusa a data que ainda não chegou."""
+    pasta = Path(__file__).parent
+    assert [p.name for p in (*pasta.glob("test_*preco*.py"), pasta / "test_empresas_consultadas.py") if "date.today" + "()" in p.read_text(encoding="utf-8")] == []

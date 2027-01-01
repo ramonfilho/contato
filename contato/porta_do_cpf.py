@@ -27,6 +27,8 @@ CAMPOS_FORA = {
     "compras_para_escolher.pedido": {"texto": "o pedido que o servidor digitou, na caixa em que ele o edita",
                                      "texto_buscado": "o mesmo pedido, como ele o deixou na escolha anterior"},
     "pedido.encaixar": {"texto": "a linha do pedido que ele acabou de digitar", "descricao": "o catálogo federal, sem dado de pessoa"},
+    "pedido.candidatos": {"descricao": "o catálogo federal, sem dado de pessoa"},
+    "pedido.medidas": {"descricao": "o catálogo federal, sem dado de pessoa"},
     "catalogo.buscar": {"descricao": "o catálogo federal, sem dado de pessoa"},
     "busca.buscar": {"termo": "o que ele digitou na busca"},
 }
@@ -44,7 +46,7 @@ _DOCUMENTO = {"titulo": (120,), "motivo": (300,)}
 CORTES_GUARDADOS: dict[str, dict[str, tuple[int, ...]]] = {
     "base_de_leitura.buscar": {"titulo_do_documento": (120,), "titulo_da_parte": (160, 300), "objeto": (2000,), "orgao": (200,), "unidade": (200,)},
     # o pedido guardado perde o espaço do fim na gravação: o corte que cai num espaço deixa 499
-    "compras_para_escolher.modelo": {**_PARTE, "texto_buscado": (499, 500)}, "partes_do_documento_da_compra.buscar": _PARTE,
+    "compras_para_escolher.modelo": {**_PARTE, "texto_buscado": (499, 500, 1998, 1999, 2000)}, "partes_do_documento_da_compra.buscar": _PARTE,
     "documentos_da_compra.citacoes": {"linha": (400,)}, "leitura.pagina": {**_DOCUMENTO, "lista_motivo": (300,), "linha": (400,), "objeto": (2000,), "orgao": (200,), "unidade": (200,)},
     "leitura_de_imagem.pendentes": _DOCUMENTO, "leitura_de_imagem.saidas": {**_DOCUMENTO, "motivo_da_saida": (300,)},
 }
@@ -55,6 +57,16 @@ _DOCUMENTO_DE_PESSOA = re.compile(r"\d{11}")
 
 def texto_sem_cpf(texto: str) -> str:
     return texto if not _ALGARISMO.search(texto) or _E_CODIGO.fullmatch(texto) else cpf_mal_lido_com_bolinhas(texto)
+
+
+def pedido_sem_cpf(pedido: Any) -> Any:
+    """O pedido que vai a um modelo, com texto_sem_cpf em todo texto dele, em qualquer nível. Quem manda pela rede passa por aqui na última linha antes de mandar, mesmo
+    com o texto já limpo antes (tests/test_o_modelo_nunca_ve_cpf.py cobra isso de todo arquivo que fala com um modelo)."""
+    if isinstance(pedido, str):
+        return texto_sem_cpf(pedido)
+    if isinstance(pedido, Mapping):
+        return {campo: pedido_sem_cpf(valor) for campo, valor in pedido.items()}
+    return [pedido_sem_cpf(valor) for valor in pedido] if isinstance(pedido, (list, tuple)) else pedido
 
 
 def ponta_do_corte(texto: str) -> str:

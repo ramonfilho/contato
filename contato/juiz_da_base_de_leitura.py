@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import ssl
 import time
@@ -38,11 +39,13 @@ import urllib.request
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from contato.mesmas_palavras import ACENTOS, chave_da_resposta, para_o_modelo
-from contato.porta_do_cpf import corta_sem_cpf, para_o_log, texto_sem_cpf
+from contato.mesmas_palavras import para_o_modelo
+from contato.porta_do_cpf import corta_sem_cpf, para_o_log, pedido_sem_cpf, texto_sem_cpf
+from contato.respostas_guardadas import chave_da_pergunta, versao_da_pergunta
 
 
 
@@ -102,14 +105,16 @@ SISTEMA_COM_PARECIDA = (
     "serviço com outro tema, para outro público ou em outro lugar. "
     "Diferente: só a área ou o público é o mesmo, ou nem isso.")
 # muda junto com o modelo ou a pergunta, e entra no nome da resposta guardada (contato/respostas_guardadas.py)
-RESUMO_DA_PERGUNTA = chave_da_resposta(MODELO, SISTEMA_COM_PARECIDA, ACENTOS.read_text(encoding="utf-8"))
+RESUMO_DA_PERGUNTA = versao_da_pergunta(SISTEMA_COM_PARECIDA, MODELO, VOTOS)
 MAX_TOKENS_COM_PARECIDA = 600    # as cinco linhas têm uns 190 tokens, e 1 em 153 passou de 300 na medida de 23/12/2026
 PRECOS = Path(__file__).resolve().parent / "precos_modelo.json"
 PAIS_DO_MODELO = "us"            # o texto do pedido é processado só nos Estados Unidos. Sem este campo, o serviço usa qualquer país em que ele tem máquina
 AUMENTO_DO_PAIS = 1.1            # o preço da chamada presa a um país, contra o da tabela
 NUMERO = re.compile(r"\b(\d{1,2})\b")
 
-_chave: dict[str, str] = {}     # a chave lida uma vez por container, só na memória, nunca em saída
+_chave: dict[str, str] = {}     # a chave que esta cópia da função leu, só na memória, nunca em saída
+_lida_em: dict[str, float] = {}
+VALE_POR_S, QUEM_AQUECE_RELE_S = 600, 200       # trocar o valor no cofre basta: em 10 minutos toda cópia já usa o novo, e quem relê é o toque, e não a pessoa
 
 
 class ErroDoJuiz(RuntimeError):
@@ -238,12 +243,40 @@ def _abrir(requisicao: urllib.request.Request, timeout: float) -> io.BytesIO:
 def aquecer(parametro: str) -> None:
     """Lê a chave e abre as conexões das VOTOS perguntas antes de elas saírem."""
     from contato import nuvem
-    chave_do_parametro(parametro)
+    chave_do_parametro(parametro, vale_por_s=QUEM_AQUECE_RELE_S)
     nuvem.abrir_antes(HOST, VOTOS)
 
 
+FUSO = timezone(timedelta(hours=-3))
+# {o texto de sistema: o nome da pergunta na tela Custo de IA}. contato/juiz_dos_precos.py põe as dele. Pergunta sem nome reprova em tests/test_custo_de_tudo_no_banco.py
+TAREFAS = {SISTEMA: "escolha_da_compra", SISTEMA_COM_PARECIDA: "escolha_da_compra", SISTEMA_DE_FORA: "escolha_em_outros_orgaos", SISTEMA_DOS_NOMES: "nomes_da_coisa"}
+
+
 def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: float = TEMPO_DA_CHAMADA_S) -> dict:
-    """Uma chamada à Messages API. O erro traz o status e o texto da Anthropic, nunca o cabeçalho com a chave."""
+    """Uma chamada à Messages API, com o custo anotado. A que falhou também vira linha, sem custo. Quem atende o pedido grava (carga_mapa/rodada.py, gravar_chamadas)."""
+    from carga_mapa import rodada  # só aqui: a partida da tela não paga a importação
+    pedido = pedido_sem_cpf(pedido)
+    chamada = {"tarefa": TAREFAS.get(str(pedido.get("system")), "pergunta_sem_nome"), "tipo": "leitura", "modelo": MODELO, "inicio": datetime.now(FUSO).isoformat(timespec="seconds")}
+    uso, falha = {}, {"estado": "falhou"}
+    try:
+        dado = _responder(chave, pedido, abre, tempo)
+        uso, falha = dado.get("usage") or {}, {}
+        return dado
+    except ErroDoJuiz as erro:
+        falha["erro"] = para_o_log(erro)[:300]
+        raise
+    finally:
+        rodada.anotar_gasto_da_chave(custo_em_dolar(uso), "escolha das compras", {**chamada, "uso": tokens(uso), **falha})
+
+
+def tokens(uso: dict[str, Any]) -> dict[str, int]:
+    """Os tokens da resposta com os nomes da tabela do custo (contato/registro.py, CAMPOS_USO)."""
+    return {nome: int(uso.get(campo) or 0) for nome, campo in (("entrada", "input_tokens"), ("saida", "output_tokens"), ("cache_lidos", "cache_read_input_tokens"),
+                                                              ("cache_escritos", "cache_creation_input_tokens"))}
+
+
+def _responder(chave: str, pedido: dict[str, Any], abre: Callable, tempo: float) -> dict:
+    """O erro traz o status e o texto da Anthropic, nunca o cabeçalho com a chave."""
     if not chave:
         raise ErroDoJuiz("a chave veio vazia do parametro")
     requisicao = urllib.request.Request(URL, data=json.dumps(pedido, ensure_ascii=False).encode("utf-8"), method="POST",
@@ -256,6 +289,7 @@ def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: f
             dito = (json.loads(erro.read()) or {}).get("error") or {}
         except Exception:  # noqa: BLE001 - o corpo do erro pode não ser JSON
             dito = {}
+        _a_chave_nao_paga(erro.code, dito)
         raise ErroDoJuiz(para_o_log(f"HTTP {erro.code} {dito.get('type', '')}: {dito.get('message', '')}")[:300].replace(chave, "[oculto]")) from None
     except Exception as erro:  # noqa: BLE001 - rede, tempo esgotado ou resposta que não é JSON
         raise ErroDoJuiz(f"{type(erro).__name__}"[:300]) from None
@@ -264,16 +298,31 @@ def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: f
     return dado
 
 
-def chave_do_parametro(nome: str, ler: Callable[..., str] | None = None) -> str:
-    """A chave da Anthropic, lida do SSM uma vez por container e guardada só na memória."""
-    if nome not in _chave:
+def _a_chave_nao_paga(status: int, dito: dict[str, Any]) -> None:
+    """Sem crédito, ou com a chave recusada: a próxima pergunta relê o cofre, porque a chave nova pode já estar lá, e o redator manda o e-mail (contato/gasto_da_chave.py)."""
+    from contato import gasto_da_chave, nuvem
+    motivo, redator = gasto_da_chave.motivo_da_chave(status, dito), os.environ.get("CONTATO_TELA_FUNCAO_REDATOR", "")
+    if motivo:
+        _lida_em.update(dict.fromkeys(_lida_em, float("-inf")))
+    if motivo and redator:
+        try:
+            nuvem.disparar(redator, {"op": "redator.sem_credito", "motivo": motivo})
+        except nuvem.NuvemErro:       # o redator percebe sozinho no próximo documento
+            pass
+
+
+def chave_do_parametro(nome: str, ler: Callable[..., str] | None = None, vale_por_s: float = VALE_POR_S) -> str:
+    """A chave da Anthropic, lida do SSM e guardada só na memória, por até `vale_por_s`. Se a releitura falha, vale a que já estava."""
+    if nome not in _chave or time.monotonic() - _lida_em.setdefault(nome, time.monotonic()) > vale_por_s:
         if ler is None:
             from contato import nuvem  # só aqui: o teste passa um leitor falso
             ler = nuvem.ler_parametro
         try:
             _chave[nome] = ler(nome, decifrar=True)
         except Exception as erro:  # noqa: BLE001 - a mensagem do leitor já vem sem o valor
-            raise ErroDoJuiz(f"chave nao lida: {para_o_log(erro)[:200]}") from None
+            if nome not in _chave:
+                raise ErroDoJuiz(f"chave nao lida: {para_o_log(erro)[:200]}") from None
+        _lida_em[nome] = time.monotonic()
     return _chave[nome]
 
 
@@ -395,6 +444,12 @@ def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str
             "custo_usd": _custo_de_todos(votos)}
 
 
+def inteira(decisao: dict[str, Any]) -> bool:
+    """Se a escolha de julgar_por_maioria pode ser guardada: as VOTOS respostas chegaram, ou duas dizem o mesmo. Com menos do que isso ela serve à página da vez, e só."""
+    votos = decisao.get("votos")
+    return votos is None or len(votos) == VOTOS or bool(votos) and Counter(votos).most_common(1)[0][1] * 2 > VOTOS
+
+
 # A relação de cada compra de Contagem da tela com o pedido, para a etiqueta do cartão (26/12/2026), perguntada depois que os cartões saíram. É a mesma pergunta que escolhe as 3
 # (SISTEMA_COM_PARECIDA), com uma compra por vez. Com duas na mesma pergunta a resposta seguia o lugar da compra na lista e acertava 39 de 62. Com uma acerta de 57 a 59, e o texto
 # cortado abaixo acerta o mesmo que o inteiro. O começo do termo de referência na pergunta não ajudou.
@@ -404,7 +459,7 @@ RESPOSTAS_DA_RELACAO, TENTATIVAS_DA_RELACAO = 2, 3
 
 def chave_da_relacao(objeto: str, da_compra: str) -> str:
     """O nome da resposta guardada desta relação: as palavras do pedido e o texto da compra que o modelo lê."""
-    return chave_da_resposta("relacao", RESUMO_DA_PERGUNTA, corta_sem_cpf(para_o_modelo(objeto), LETRAS_DO_PEDIDO_NA_RELACAO), corta_sem_cpf(da_compra, LETRAS_DA_COMPRA_NA_RELACAO))
+    return chave_da_pergunta("relacao", corta_sem_cpf(para_o_modelo(objeto), LETRAS_DO_PEDIDO_NA_RELACAO), corta_sem_cpf(da_compra, LETRAS_DA_COMPRA_NA_RELACAO), versao=RESUMO_DA_PERGUNTA)
 
 
 def _relacao_de_uma(objeto: str, compra: dict[str, Any], chave: str, chamada: Callable[[str, dict], dict] | None, ate: float) -> tuple[str | None, float]:

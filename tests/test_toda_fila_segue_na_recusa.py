@@ -19,7 +19,7 @@ import pytest
 from carga_mapa import armazem as arm
 from carga_mapa import evento, laco, pncp, recusa_do_portal as regra
 from carga_mapa import leitor_lento as lento
-from contato import compras_leitor, db, decisoes_atualizacao, decisoes_doc_tce_mg, documentos_da_compra_leitor, leitor_da_noite, recusas_no_banco
+from contato import compras_leitor, db, decisoes_atualizacao, decisoes_doc_tce_mg, documentos_da_compra_leitor, leis_conferencia, leis_fontes, leitor_da_noite, recusas_no_banco
 from contato.lambdas import compras_banco
 from tests import (
     test_carga_mapa as t_laco,
@@ -158,23 +158,6 @@ def plano_anual(m: Mundo):
     return [t_plano.lidos(r) for r, _ in dias], [t_plano.SEM_PLANO, t_plano.CNPJ], f"{t_plano.OUTRO_CNPJ}/2026", lista_visivel(pedir)
 
 
-def pdf_do_plano(m: Mundo):
-    marcas, lidos = BancoDasMarcas(), []
-    de_2026 = compras_leitor.pdfs_publicados(t_plano.PAGINA_DA_PREFEITURA)[0]["endereco"]
-    planos = [{"id_pca": f"{t_plano.CNPJ}-0-1/{ano}", "ano": ano, "cnpj": t_plano.CNPJ} for ano in (2026, 2027)]
-    for _ in range(3):
-        marcas.passam_os_dias()
-        gravados: list[str] = []
-        pedir = lambda op, a: marcas(op, a) if op.startswith("recusas_do_portal.") else gravados.append(a["id_pca"][-4:]) or {}  # noqa: B023, E731
-        try:
-            compras_leitor.ler_secretarias(pedir, t_plano.CLIENTE, planos, t_plano.SEM_LIMITE, dormir=lambda s: None, buscar=t_plano.Prefeitura(
-                m.pasta, pagina=t_plano.PAGINA_DA_PREFEITURA + t_plano.PDF_DE_2027, respostas={de_2026: RECUSA}))
-        except compras_leitor.FonteRecusou:
-            pass
-        lidos.append(gravados)
-    return lidos, ["2027"], "2026", marcas.filas[recusas_no_banco.PDF_DO_PLANO]
-
-
 def _tres_noites(rodada):
     """As filas que guardam a marca num dicionário: três rodadas, um dia depois da outra."""
     marcas: dict[str, str] = {}
@@ -293,6 +276,23 @@ def normas_federais(m: Mundo):
     return lidos, [norma(nome) for nome in outras], primeira, marcas
 
 
+def leis_por_paragrafo(m: Mundo):
+    con, pedir = m.compras()
+    normas = [leis_fontes.Norma("resolucao_anvisa", n, 2020, portal="anvisa") for n in (5, 6, 7)]
+
+    def abre(endereco: str) -> tuple[int, str, bytes]:
+        if endereco.endswith("/robots.txt"):
+            return 404, endereco, b""
+        numero = int(re.search(r"numeroAto=0*(\d+)", endereco).group(1))
+        return (403, endereco, b"") if numero == 5 else (200, endereco, f"<p>RDC Nº {numero}, de 2020</p><p>Art. 1º Vale.</p>".encode())
+    lidos = []
+    for n in range(3):
+        passam_os_dias(con)
+        leitor = leis_fontes.Leitor(abre=abre, dorme=lambda s: None)
+        lidos.append(leis_conferencia.conferir(pedir, dt.date(2027, 1, 4 + n), leitor=leitor, normas=normas)["entraram"])
+    return lidos, ["RDC 6/2020", "RDC 7/2020"], "resolucao-anvisa-5-2020", lista_visivel(pedir)
+
+
 def pagamentos_do_municipio(m: Mundo):
     con, pedir = m.compras()
     lidos = []
@@ -311,7 +311,6 @@ LUGARES = {  # a fila: o arquivo dela, quantas chamadas da função comum são d
     "as compras abertas": ("carga_mapa/prorrogacao.py", 1, compras_abertas),
     "as janelas da consulta das assinaturas": ("contato/fontes/pncp_assinatura.py", 2, janelas_das_assinaturas),
     "o plano anual de cada órgão": ("contato/compras_leitor.py", 1, plano_anual),
-    "o PDF do plano de cada ano": ("contato/compras_leitor.py", 1, pdf_do_plano),
     "as edições do diário do Tribunal de Contas": ("contato/decisoes_doc_tce_mg.py", 1, edicoes_do_diario),
     "as buscas do diário do Tribunal de Contas": ("contato/decisoes_atualizacao.py", 1, buscas_do_diario),
     "as compras da noite": ("contato/documentos_da_compra_leitor.py", 1, compras_da_noite),
@@ -321,6 +320,7 @@ LUGARES = {  # a fila: o arquivo dela, quantas chamadas da função comum são d
     "as normas de Contagem": ("contato/normas_atualizacao.py", 1, normas_de_contagem),
     "a lista pública das normas": ("contato/normas_atualizacao.py", 0, lista_publica_das_normas),  # a mesma chamada das normas de Contagem
     "as normas federais": ("contato/normas_atualizacao.py", 1, normas_federais),
+    "as leis por parágrafo": ("contato/leis_conferencia.py", 2, leis_por_paragrafo),                 # a norma e o portal que não entregou nenhuma página
     "os meses dos pagamentos": ("contato/pagamentos_do_municipio.py", 1, pagamentos_do_municipio),
 }
 

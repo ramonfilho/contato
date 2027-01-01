@@ -6,12 +6,34 @@
   var todos = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   // O clique que tira a pessoa de um campo ainda não acabou quando a página fica sabendo da saída. O que muda a altura da página espera o botão do mouse soltar, senão o botão
   // que ela está apertando foge do clique. No motor do Safari, o clique que começa num lugar e acaba em outro não chega.
-  var apertado = false, depois = [];
+  var apertado = false, depois = [], relogio = 0;
   var depoisDoClique = function (faz) { if (apertado) depois.push(faz); else faz(); };
-  window.addEventListener('pointerdown', function (e) { apertado = e.button === 0; }, true);      // o botão direito abre o menu do computador, e o soltar dele pode não chegar aqui
+  window.addEventListener('pointerdown', function (e) { apertado = e.button === 0; if (apertado) clearTimeout(relogio); }, true);      // o botão direito abre o menu do computador, e o soltar dele pode não chegar aqui
   ['pointerup', 'pointercancel', 'keydown', 'blur'].forEach(function (gesto) { window.addEventListener(gesto, function (e) {
     if (gesto === 'blur' && e.target !== window) return;
-    setTimeout(function () { apertado = false; depois.splice(0).forEach(function (faz) { faz(); }); }, 30);
+    clearTimeout(relogio);      // o relógio de um clique não solta nada no meio do clique seguinte
+    relogio = setTimeout(function () { apertado = false; depois.splice(0).forEach(function (faz) { faz(); }); }, 30);
+  }, true); });
+
+  // A página que se troca sozinha (o fim da escrita e o sistema que voltou) não passa na frente da pessoa: a troca cancelava o link ou o envio em que ela tinha acabado de
+  // clicar. Enquanto ela aperta alguma coisa, espera a página do clique dela, responde a uma pergunta, usa o menu do celular ou escreve num campo, a troca fica para depois.
+  var troca = null, pedida = false;
+  function ocupada() {
+    var campo = document.activeElement;
+    return apertado || !!$('.ui-barra-do-topo, [data-ui-esperando], dialog[open], .menu-aberto, .da-compra .carregando')
+      || (!!campo && campo.matches('textarea, input[type=search], input[type=text]') && !!campo.value);
+  }
+  function trocar() {
+    pedida = !ocupada();
+    if (pedida) troca(); else setTimeout(trocar, 250);
+  }
+  window.trocaSozinha = function (faz) { troca = faz; trocar(); };
+  // a página nova já foi pedida e ainda não chegou: o que a pessoa aperta agora ainda é desta. A troca para, e volta a esperar a vez dela
+  ['pointerdown', 'keydown'].forEach(function (gesto) { window.addEventListener(gesto, function () {
+    if (!pedida) return;
+    pedida = false;
+    window.stop();
+    setTimeout(trocar, 250);
   }, true); });
 
   // Números do resumo contam até o valor (a ideia do Count Up do site). Com movimento reduzido o número já vem pronto.
@@ -47,7 +69,7 @@
 
   // O pacote de interface (interface.js) cuida do que toda tela tem: a espera do botão, o clique repetido, a frase embaixo do campo errado e os avisos. Sem ele, estas chamadas não fazem nada.
   var nada = function () {};
-  var UI = window.UI || { prende: nada, solta: nada, aviso: nada, erroNo: nada, tiraErro: nada };
+  var UI = window.UI || { prende: nada, solta: nada, aviso: nada, erroNo: nada, tiraErro: nada, fala: nada };
 
   // A regra de cada campo com data-erro (a frase da recusa): o e-mail (data-email, a regra do servidor), a senha repetida (data-igual-a), a secretaria do perfil Secretaria
   // (data-exigida-por) e o dia (data-dia). O e-mail que já está na lista de usuários da página também para (data-email-repetido). Aqui a frase só entra na validade do campo, a cada
@@ -56,7 +78,9 @@
     var p = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(texto), d = p && new Date(p[3], p[2] - 1, p[1]);
     return !!d && d.getDate() === Number(p[1]) && d.getMonth() === p[2] - 1;
   }
-  todos('form').forEach(function (form) {
+  // lidos antes de o pacote de interface dividir a lista em páginas: o e-mail que está na página 3 também conta
+  var emails = todos('[data-email-cadastrado]').map(function (u) { return u.textContent; });
+  function ligaAsRegras(form) {
     var campos = todos('[data-erro], [minlength]', form);
     if (!campos.length) return;
     var erro = function (c) {
@@ -68,7 +92,7 @@
       if (c.hasAttribute('data-dia')) certo = diaQueExiste(valor);
       if (c.hasAttribute('data-email')) {
         certo = new RegExp(c.getAttribute('data-email')).test(valor.toLowerCase());
-        if (todos('[data-email-cadastrado]').some(function (u) { return u.textContent === valor.toLowerCase(); })) return c.getAttribute('data-email-repetido');
+        if (emails.indexOf(valor.toLowerCase()) >= 0) return c.getAttribute('data-email-repetido');
       }
       return certo ? '' : c.getAttribute('data-erro');
     };
@@ -82,18 +106,22 @@
       conferir();
     }, true);
     conferir();
-  });
+  }
+  todos('form').forEach(ligaAsRegras);
   // quem sai da senha pelo Tab passa pelo botão Mostrar, e a frase do erro sai quando a pessoa deixa o botão
   document.addEventListener('focusout', function (e) {
     var senha = e.target.uiDaSenha;
     if (senha && e.relatedTarget !== senha) depoisDoClique(function () { if (senha.value && !senha.validity.valid) UI.erroNo(senha, senha.validationMessage); });
   });
   // as barras do dia entram sozinhas, e quem as escreve não fica com duas
-  todos('input[data-dia]').forEach(function (c) { c.addEventListener('input', function (e) {
+  function ligaODia(c) { c.addEventListener('input', function (e) {
     if ((e.inputType || '').indexOf('delete') === 0) return;
     c.value = c.value.replace(/\/{2,}/g, '/');
     if (/^(\d{2}|\d{1,2}\/\d{2})$/.test(c.value)) c.value += '/';
-  }, true); });
+  }, true); }
+  todos('input[data-dia]').forEach(ligaODia);
+  // o pedaço da página que chega depois, como os preços de dentro de um item, ganha as mesmas regras
+  document.addEventListener('ui:chegou', function (e) { todos('form', e.target).forEach(ligaAsRegras); todos('input[data-dia]', e.target).forEach(ligaODia); });
 
   // A lista que abre, no lugar de <select data-em-lista>: o item do catálogo, que não cabe numa linha, e a secretaria, que a pessoa acha digitando (data-digita, a frase do campo
   // vazio). O <select> continua no formulário, escondido, e é o valor dele que vai no envio. Sem este arquivo, é ele que aparece.
@@ -131,9 +159,12 @@
     select.insertAdjacentElement('afterend', caixa);
 
     function escolhida() { return itens[opcoes.indexOf(select.options[select.selectedIndex])]; }
+    // o que já está à vista fora da lista (data-ja-a-vista) não se repete nela, e sem nada de dentro dela escolhido o campo mostra a frase de data-vazio
+    function naLista(item) { return !opcoes[itens.indexOf(item)].hasAttribute('data-ja-a-vista'); }
     // o que o campo mostra: o nome inteiro da escolhida, ou o que a pessoa está digitando
     function mostrar(digitando) {
-      var e = escolhida(), texto = e ? e.textContent : '';
+      var e = escolhida(), texto = e && naLista(e) ? e.textContent : select.getAttribute('data-vazio') || '';
+      caixa.hidden = !itens.some(naLista);
       if (!digita) campo.textContent = texto; else if (!digitando) campo.value = texto;
       itens.forEach(function (i) { i.setAttribute('aria-selected', i === e ? 'true' : 'false'); });
       cobrar();
@@ -153,7 +184,7 @@
       if (rolar) item.scrollIntoView({ block: 'nearest' });
     }
     function abrir(quais) {
-      vistas = quais;
+      vistas = quais.filter(naLista);
       itens.forEach(function (i) { i.hidden = vistas.indexOf(i) < 0; });
       lista.hidden = !vistas.length;
       campo.setAttribute('aria-expanded', lista.hidden ? 'false' : 'true');
@@ -164,14 +195,21 @@
     function fechar() { lista.hidden = true; campo.setAttribute('aria-expanded', 'false'); marcar(null); }
     function gravar(item) {
       var valor = item ? opcoes[itens.indexOf(item)].value : '';
-      if (select.value === valor) return;
+      if (select.value === valor) return false;
       select.value = valor;
       nossa = true;
       select.dispatchEvent(new Event('change', { bubbles: true }));
       nossa = false;
+      return true;
     }
+    select.uiMostra = mostrar;
     select.addEventListener('change', function () { if (!nossa) mostrar(); });      // o rascunho que voltou escolhe pelo select
-    function escolher(item) { gravar(item); mostrar(); recado.textContent = ''; fechar(); }
+    function escolher(item) {
+      if (!gravar(item)) select.dispatchEvent(new Event('confirmou', { bubbles: true }));      // quem clica no item que já estava também escolheu
+      mostrar();
+      recado.textContent = '';
+      fechar();
+    }
     function achadas() {
       var pedacos = palavras(campo.value).filter(function (p) { return LIGACOES.indexOf(p) < 0; });
       return itens.filter(function (i) { return pedacos.every(function (p) { return palavras(i.textContent).some(function (w) { return casa(p, w); }); }); });
@@ -216,6 +254,22 @@
   }
   todos('.campo-select select[data-em-lista]').forEach(emLista);
 
+  // Quem muda uma linha da lista (bloquear, trocar a senha) volta para ela como estava: a busca, os filtros, a ordem e a página ficam no endereço, e o do envio vem sem eles.
+  todos('table[data-ui-tabela][id]').forEach(function (tabela) {
+    var chave = 'lista:' + location.pathname + '#' + tabela.id, meus = function () {
+      return Array.from(new URLSearchParams(location.search)).filter(function (p) { return p[0].indexOf(tabela.id + '-') === 0; });
+    }, guardados = [];
+    try { guardados = JSON.parse(sessionStorage.getItem(chave)) || []; sessionStorage.removeItem(chave); } catch (e) { /* o navegador não deixa guardar */ }
+    if (guardados.length && !meus().length) {
+      var aqui = new URL(location.href);
+      guardados.forEach(function (p) { aqui.searchParams.set(p[0], p[1]); });
+      history.replaceState(history.state, '', aqui.href);
+    }
+    document.addEventListener('submit', function (e) {
+      if (e.target.closest('#' + tabela.id)) try { sessionStorage.setItem(chave, JSON.stringify(meus())); } catch (x) { /* o navegador não deixa guardar */ }
+    }, true);
+  });
+
   // O nome comprido que não cabe no campo de uma linha, como o de uma secretaria no celular, aparece inteiro embaixo dele. Quem ouve a tela já ouve o campo.
   // O lugar do maior nome da lista já fica guardado: se a página crescesse na saída do campo, o botão de baixo fugiria do mouse no meio do clique (27/12/2026).
   document.addEventListener('ui:pronto', function () {
@@ -253,15 +307,23 @@
   });
 
   // Pedido: quem sai do campo do texto dispara a consulta só daquela linha. Saem até `data-pedido` consultas ao mesmo tempo, e a linha lenta não segura a seguinte. A que falha é
-  // refeita 2 vezes. Se não volta, o Abrir pedido procura o item no servidor, que o mostra antes de gravar. Abrir pedido com linha sem resposta espera a linha e não envia nada: a
-  // pessoa confere o item e clica de novo. A troca do item só acontece quando ela pede, no botão Procurar, no Enter ou na lista, e o texto do pedido não muda.
+  // refeita 2 vezes. Se não volta, a linha diz isso, e a pessoa procura outro termo ou segue com o texto dela. A troca do item só acontece quando ela pede, no botão Procurar, no Enter,
+  // na lista ou no Criar pedido com outro item, e o texto do pedido não muda.
+  // O pedido nunca abre com a sugestão da busca (28/12/2026), e das opções à vista nenhuma vem escolhida (01/01/2027). Enquanto uma linha procura o item ou espera a escolha da pessoa, o
+  // botão Abrir pedido diz qual é e não aceita o clique. Quando não falta nada, ele abre no primeiro. Cada item entra uma vez só no pedido.
   var pedido = $('form[data-pedido]');
   if (pedido) {
-    var fila = [], correndo = 0, voltando = 0, querAbrir = false, abrir = $('button[value="abrir"]', pedido), esperada = null, estado = $('[data-estado]', pedido), linhas = [];
+    var fila = [], correndo = 0, acertos = 0, abrir = $('button[value="abrir"]', pedido), noBotao = abrir.textContent, linhas = [], SEM_ITEM = 'nenhum';
     var campo = function (linha, letra) { return $('[name="' + letra + '_' + linha.getAttribute('data-linha') + '"]', linha); };
     var texto = function (linha) { return limpo(campo(linha, 't').value); };
     var doItem = function (linha) { return $('[data-item]', linha); };
     var daTroca = function (linha) { return $('[data-procurado]', linha); };      // o campo de Procurar outro, que só existe depois da primeira resposta
+    var doTexto = function (linha) { return campo(linha, 'b').value || texto(linha); };      // de onde sai a lista da linha: o nome que trocou o item, ou o texto
+    // o item que a linha já tem, guardado ou na lista que está na tela. O da lista de um texto velho não segue para o texto novo
+    var itemDela = function (linha) {
+      var gerou = campo(linha, 'a');
+      return linha.item || (gerou && gerou.value === doTexto(linha) ? campo(linha, 'i').value : '');
+    };
     // o que a consulta da linha pede: o texto dela, o nome que já trocou o item e o que a pessoa acabou de mandar procurar
     var pergunta = function (linha) { return texto(linha) && new URLSearchParams({ t: texto(linha), b: campo(linha, 'b').value, p: linha.procura || '' }).toString(); };
     var frase = function (linha, atributo) {      // a frase leva o número da linha para quem ouve a tela
@@ -279,37 +341,212 @@
       c.style.height = 'auto';
       c.style.height = c.scrollHeight + c.offsetHeight - c.clientHeight + 'px';
     };
+    // Quem escolheu o item da linha vai em c_n: o selo do sistema, que o servidor escreve junto com a escolha dele, ou a marca dela, que leva o texto. Vazio, ninguém escolheu ainda.
+    var escolhido = function (linha) {
+      var c = campo(linha, 'c'), dela = 'pessoa:';
+      if (!c || !c.value || !campo(linha, 'i').value) return false;
+      return c.value.indexOf(dela) ? campo(linha, 'a').value === texto(linha) : c.value === dela + texto(linha);
+    };
+    var marcar = function (linha) {
+      campo(linha, 'c').value = 'pessoa:' + texto(linha);
+      linha.unico = false;
+    };
+    // O número da linha está no nome dos campos dela, nas ligações entre eles e no que diz quem ouve a tela. Quando uma linha de cima é eliminada, ele muda em tudo isso, e a resposta que
+    // saiu com o número de antes também passa para o de agora.
+    var numerar = function (linha, n) {
+      linha.setAttribute('data-linha', n);
+      todos('*', linha).forEach(function (e) {
+        ['id', 'name', 'for', 'aria-labelledby', 'aria-controls', 'aria-activedescendant'].forEach(function (a) {
+          var era = e.getAttribute(a), fica = era && era.replace(/(^| )([a-z])_\d+/g, '$1$2_' + n);
+          if (fica !== era) e.setAttribute(a, fica);
+        });
+        if (e.matches('.sr-only, .ui-erro span')) e.textContent = e.textContent.replace(/(linha )\d+/i, '$1' + n);
+      });
+    };
+    var pensando = function (linha) { return linha.pensa === texto(linha); };      // a escolha do modelo para este texto ainda não chegou
+    // As opções da busca ficam à vista quando a escolha do modelo não chega, e nenhuma vem escolhida. Quando é uma só (linha.unico), ela vale como escolha da pessoa no Abrir pedido.
+    var mostrarOpcoes = function (linha) {
+      var molde = $('template[data-por-confirmar]', doItem(linha)), lista = campo(linha, 'i');
+      if (molde) {
+        molde.replaceWith(molde.content.cloneNode(true));
+        numerar(linha, linha.getAttribute('data-linha'));
+        todos('[data-a-vista] input', doItem(linha)).forEach(function (r) {
+          Array.prototype.forEach.call(lista.options, function (o) { if (o.value === r.value) o.setAttribute('data-ja-a-vista', ''); });
+        });
+        lista.value = linha.valor = '';
+        refletir(linha);
+      }
+      linha.unico = !$('[data-a-vista]', doItem(linha));
+    };
+    // A linha mostra o item que ela tem: a marca nas opções à vista, o nome no campo da lista ou o botão do outro item apertado. O escolhido aparece uma vez só.
+    var refletir = function (linha) {
+      var lugar = doItem(linha), lista = campo(linha, 'i'), segue = $('[data-segue-com-o-texto]', lugar), outro = $('[data-outro-item]', lugar);
+      todos('[data-a-vista] input', lugar).forEach(function (r) { r.checked = r.value === lista.value; });
+      if (lista.uiMostra) lista.uiMostra();
+      if (segue) segue.hidden = lista.value !== SEM_ITEM;
+      outro.setAttribute('aria-pressed', lista.value === SEM_ITEM ? 'true' : 'false');
+    };
+    // O que falta na linha para o pedido abrir: "texto" (ela escreveu, e a procura ainda não saiu), "procura", "termo" (o nome escrito em Procurar outro termo), "escolha" ou nada.
+    var oQueFalta = function (linha) {
+      if (!texto(linha)) return '';
+      if (texto(linha) !== linha.lido) return 'texto';
+      if (linha.procura || linha.pedindo) return 'procura';
+      if (!escolhido(linha) && pensando(linha) && !$('[data-a-vista]', doItem(linha))) return 'procura';
+      if (porProcurar(linha)) return 'termo';
+      return (escolhido(linha) || linha.unico) && !dona(linha) ? '' : 'escolha';
+    };
+    // O que a linha põe no pedido, para não entrar duas vezes: o número do catálogo ou, sem número, o texto dela.
+    var chave = function (linha, valor) { return valor === SEM_ITEM ? 'texto:' + texto(linha).toLowerCase() : valor; };
+    // A linha que já tem o item desta, ou o que a pessoa quer pôr nela. Quem o teve primeiro fica com ele.
+    var dona = function (linha, valor) {
+      var qual = valor ? chave(linha, valor) : linha.chave;
+      return qual && linhas.filter(function (l) { return l !== linha && l.chave === qual && (valor || l.vez < linha.vez); })[0];
+    };
+    // O botão Abrir pedido deixa de aceitar o clique, ou volta a aceitar, na hora. A frase dele e o aviso de item repetido esperam o clique acabar: o Safari perde o clique quando o texto
+    // que a pessoa aperta é trocado ou quando o botão sai do lugar.
+    var rever = function () {
+      linhas.forEach(function (l) {
+        var i = campo(l, 'i'), tem = texto(l) && texto(l) === l.lido && !l.pedindo && i && i.value && (escolhido(l) || l.unico) ? chave(l, i.value) : '';
+        if (tem !== l.chave) { l.chave = tem; l.vez = acertos += 1; }
+      });
+      if (!abrir.hasAttribute('data-ui-esperando')) {      // com ele, o pedido já saiu
+        if (primeiraFalta()) abrir.setAttribute('aria-disabled', 'true'); else abrir.removeAttribute('aria-disabled');
+      }
+      depoisDoClique(mostrarOQueFalta);
+    };
+    // primeiro a linha que espera a pessoa, e depois a que o sistema ainda procura
+    var primeiraFalta = function () {
+      var faltas = linhas.map(function (l) { return [oQueFalta(l), l]; }).filter(function (f) { return f[0]; });
+      return faltas.filter(function (f) { return f[0] === 'escolha' || f[0] === 'termo'; })[0] || faltas[0];
+    };
+    var mostrarOQueFalta = function () {
+      linhas.forEach(function (l) {
+        var outra = dona(l) || l.recusado && dona(l, l.recusado), dito = $('[data-repetido]', l);
+        var sem = (dona(l) ? campo(l, 'i').value : l.recusado) === SEM_ITEM;
+        var aviso = outra ? pedido.getAttribute(sem ? 'data-texto-repetido' : 'data-item-repetido').replace('{n}', outra.getAttribute('data-linha')) : '';
+        if (!aviso) { if (dito) dito.remove(); return; }
+        if (!dito) {
+          dito = document.createElement('p');
+          dito.setAttribute('data-repetido', '');
+          doItem(l).insertBefore(dito, $('.acoes-da-linha', l));
+        }
+        if (dito.textContent !== aviso) dito.textContent = aviso;
+      });
+      if (abrir.hasAttribute('data-ui-esperando')) return;
+      var falta = primeiraFalta(), escrito = falta ? pedido.getAttribute('data-botao-' + falta[0]).replace('{n}', falta[1].getAttribute('data-linha')) : noBotao;
+      if (abrir.textContent !== escrito) abrir.textContent = escrito;
+    };
+    // O clique chegou, e a tela já pode mudar: o botão diz o que falta. A resposta é a linha que falta, ou nada.
+    var conferir = function () {
+      rever();
+      mostrarOQueFalta();
+      return !abrir.hasAttribute('data-ui-esperando') && (primeiraFalta() || [])[1];
+    };
     var andar = function () {
       while (fila.length && correndo < Number(pedido.getAttribute('data-pedido'))) consultar(fila.shift());
-      if (querAbrir && !fila.length && !correndo && !voltando) {
-        querAbrir = false;
-        setTimeout(function () { UI.solta(abrir); }, 1000);      // o clique ou o Enter repetido não abre com o item que acabou de aparecer
-        if (esperada) esperada.scrollIntoView({ block: 'nearest' });
-        esperada = null;
-        estado.textContent = pedido.getAttribute('data-confira');
-      }
+      rever();
     };
     // O que o servidor manda serve também sem este arquivo. Aqui a lista vira a que abre, e o campo da troca sai do envio, porque quem o lê é a página.
     var arrumar = function (linha) {
       todos('select[data-em-lista]', doItem(linha)).forEach(emLista);
-      if (daTroca(linha)) daTroca(linha).removeAttribute('name');
+      if (!daTroca(linha)) return;
+      daTroca(linha).removeAttribute('name');
+      $('[data-outro-item]', linha).hidden = false;
+      refletir(linha);
     };
-    // O rascunho guarda também o item escolhido e o nome que o trocou (e_n, que não vai no envio). Texto com cara de CPF não fica guardado no computador.
+    // De quem é o item da linha (linha.dela). 0: do sistema. 1: ela o escolheu para este texto. 2: ela o escolheu e depois mudou o texto, e a linha espera ela conferir.
+    // O rascunho guarda também o item, o nome que o trocou e de quem ele é (e_n, que não vai no envio). Texto com cara de CPF não fica guardado no computador.
     var guardar = function (linha) {
-      var c = campo(linha, 'e'), item = campo(linha, 'i');
-      c.value = texto(linha) ? JSON.stringify([texto(linha), campo(linha, 'b').value, item ? item.value : '']) : '';
+      var c = campo(linha, 'e'), item = campo(linha, 'i'), tem = [campo(linha, 'b').value, item && (linha.dela || escolhido(linha)) ? item.value : '', linha.dela];
+      if (linha.dela === 1 && item) linha.escolhidos.set(texto(linha), tem);
+      c.value = texto(linha) ? JSON.stringify([texto(linha)].concat(tem)) : '';
       c.dispatchEvent(new Event('input', { bubbles: true }));
     };
-    var guardada = function (linha) {      // [nome que trocou, item], se o que está guardado é deste texto
-      var g = campo(linha, 'e').value && JSON.parse(campo(linha, 'e').value);
-      return g && g[0] === texto(linha) ? g.slice(1) : ['', ''];
+    var antesDe = function (linha) { return JSON.parse(campo(linha, 'e').value || '[]'); };      // [texto, nome que trocou, item, de quem ele é]
+    var guardada = function (linha) {      // o mesmo, sem o texto: o que está guardado, se é deste texto, ou o que ela escolheu para ele antes de o mudar
+      var g = antesDe(linha);
+      return g.length && g[0] === texto(linha) ? g.slice(1) : linha.escolhidos.get(texto(linha)) || ['', '', 0];
+    };
+    var sugestao = function (linha) { return $('[data-sugestao-do-sistema]', linha); };
+    // Ela escolheu um item, mesmo que seja o que já estava. A última escolha é a que vale: a procura que ainda corre, a que não voltou e o nome que ficou escrito não a trocam mais.
+    var escolheu = function (linha) {
+      var c = daTroca(linha);
+      linha.mexeu = true;
+      linha.dela = 1;
+      linha.item = linha.pedindo ? campo(linha, 'i').value : '';      // com a consulta do texto novo na rua, a lista sai da tela, e é daqui que o item dela volta
+      linha.semResposta = false;
+      c.removeAttribute('name');
+      c.setAttribute('data-procurado', limpo(c.value));
+      if (linha.procura) UI.solta($('[data-procurar]', linha));
+      linha.procura = '';
+      recado(linha, '');
+      marcar(linha);
+      guardar(linha);
+      var s = sugestao(linha), qual = s && s.getAttribute('data-sugestao-do-sistema');
+      if (s && (!qual || qual === campo(linha, 'i').value)) s.remove();
+      rever();
+    };
+    // Ela quer este item na linha. Se ele já está em outra, a linha fica como estava e diz em qual.
+    var trocarPor = function (linha, valor) {
+      var lista = campo(linha, 'i'), lugar = doItem(linha), antes = linha.valor || '', trocou = $('[data-trocou]', lugar), recusa = dona(linha, valor);
+      linha.recusado = recusa ? valor : '';
+      lista.value = recusa ? antes : valor;
+      refletir(linha);
+      if (recusa) { rever(); return; }
+      linha.valor = valor;
+      if (trocou) {
+        trocou.hidden = valor === SEM_ITEM || !antes || antes === valor;
+        $('span', trocou).textContent = pedido.getAttribute('data-trocado');
+      }
+      campo(linha, 'a').value = doTexto(linha);
+      escolheu(linha);
+    };
+    // A resposta que chega depois de ela ter escolhido não troca nada: vira uma sugestão embaixo do item, e só o clique dela troca, nesta compra (Decisões 328 e 331).
+    // Quando o texto mudou depois da escolha e o modelo não deu resposta, no lugar da sugestão a linha diz isso e pede para ela conferir o item (28/12/2026).
+    var sugerir = function (linha, html) {
+      var caixa = document.createElement('div'), velha = sugestao(linha);
+      caixa.innerHTML = html;
+      var novo = $('[name^="i_"]', caixa), primeira = $('[data-a-vista] input', caixa), valor = novo ? novo.value || primeira && primeira.value || '' : '', achou = valor.indexOf(':') > 0;
+      if (velha) velha.remove();
+      if (achou && valor === campo(linha, 'i').value && linha.dela === 2) marcar(linha);      // para o texto novo o sistema escolheu o mesmo item que já era dela
+      if (novo && novo.value && novo.value === campo(linha, 'i').value && !linha.dela) campo(linha, 'c').value = $('[name^="c_"]', caixa).value;      // o sistema escolheu o que já estava na linha
+      if (achou ? valor === campo(linha, 'i').value : linha.dela !== 2) return;
+      caixa.innerHTML = frase(linha, achou ? 'data-sugere' : 'data-texto-mudou');
+      var p = caixa.firstElementChild;
+      var botao = function (dito, faz) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'br-button secondary small';
+        b.textContent = pedido.getAttribute(dito);
+        b.addEventListener('click', faz);
+        p.append(' ', b);
+      };
+      p.setAttribute('data-sugestao-do-sistema', achou ? valor : '');
+      if (achou) {
+        p.append(' ' + Array.prototype.filter.call(novo.options, function (o) { return o.value === valor; })[0].text + '.');
+        botao('data-sugere-trocar', function () {
+          if (dona(linha, valor)) { trocarPor(linha, valor); return; }
+          porItem(linha, html);
+          trocarPor(linha, valor);
+        });
+      }
+      // o item é o que ela escolheu para o texto de antes, e o pedido espera ela dizer se ele fica
+      if (!escolhido(linha)) botao('data-ficar', function () { p.remove(); trocarPor(linha, campo(linha, 'i').value); });
+      doItem(linha).insertBefore(p, $('.acoes-da-linha', linha));
     };
     var porItem = function (linha, html) {
-      var lugar = doItem(linha), noItem = lugar.contains(document.activeElement);
+      var lugar = doItem(linha), noItem = lugar.contains(document.activeElement), dita = sugestao(linha);
       lugar.innerHTML = html;
+      numerar(linha, linha.getAttribute('data-linha'));
       arrumar(linha);
-      var gerou = campo(linha, 'a').value;
+      var gerou = campo(linha, 'a').value, achada = linha.procura && gerou === linha.procura;
       campo(linha, 'b').value = gerou === texto(linha) ? '' : gerou;
+      linha.valor = campo(linha, 'i').value;
+      linha.recusado = '';
+      linha.unico = false;
+      if (achada) linha.dela = linha.valor ? 1 : 0;      // a troca que ela pediu foi achada, ou trouxe opções para ela escolher
+      if (linha.dela === 1) marcar(linha);
+      if (dita && linha.dela === 2) lugar.insertBefore(dita, $('.acoes-da-linha', lugar));      // a procura que não acha nada não leva embora o que a linha dizia do texto novo
       linha.item = linha.procura = '';
       linha.semResposta = false;
       segurar(lugar, '');
@@ -319,34 +556,93 @@
       guardar(linha);
     };
     var semResposta = function (linha) {
-      if (linha.procura) {      // a troca que não voltou vai no envio, e o servidor a mostra antes de gravar
-        daTroca(linha).name = 'p_' + linha.getAttribute('data-linha');
+      if (linha.procura) {      // a troca não voltou, e a linha fica com o item de antes
+        daTroca(linha).setAttribute('data-procurado', linha.procura);
+        linha.semResposta = linha.procura;
         recado(linha, pedido.getAttribute('data-troca-sem-resposta'));
         UI.solta($('[data-procurar]', linha));
         linha.procura = '';
-      } else doItem(linha).innerHTML = frase(linha, 'data-sem-resposta');
-      linha.semResposta = true;
+      } else {
+        doItem(linha).innerHTML = semCatalogo.innerHTML.split('{n}').join(linha.getAttribute('data-linha'));
+        daTroca(linha).value = doTexto(linha);      // procurar o mesmo texto de novo é um clique
+        daTroca(linha).setAttribute('data-procurado', doTexto(linha));
+        campo(linha, 'i').value = linha.valor = linha.item || '';      // o item que ela já tinha escolhido para este texto continua, e a linha diz qual é
+        campo(linha, 'a').value = doTexto(linha);
+        if (linha.item && linha.dela === 1) marcar(linha);
+        var continua = $('[data-item-continua]', doItem(linha)), item = linha.item ? linha.item.split(':') : [];
+        continua.hidden = !item[1];
+        continua.textContent = pedido.getAttribute('data-item-continua').replace('{item}', (item[0] === 'servico' ? 'Serviço ' : 'Material ') + item[1]);
+        arrumar(linha);
+        linha.semResposta = true;
+      }
+    };
+    // A escolha do modelo sai junto com a consulta da linha e chega em seguida. Ela troca a sugestão se a pessoa ainda não mexeu no item: nem escolheu outro, nem está com o foco nele, nem
+    // procurou por outro nome. Se ela já mexeu, a escolha do modelo entra como sugestão, com um clique. Se ela falha ou demora, fica a que já está, sem aviso, a não ser que o texto tenha
+    // mudado depois da escolha dela. `linha.escolha` é null enquanto não há resposta, e vazia quando o modelo não deu nenhuma.
+    var trocarPelaEscolha = function (linha) {
+      if (linha.escolha === null || linha.pedindo) return;
+      depoisDoClique(function () {
+        var html = linha.escolha;
+        if (html === null || linha.pedindo || linha.escolhendo !== texto(linha)) return;
+        var dela = linha.mexeu || porProcurar(linha) || campo(linha, 'b').value || doItem(linha).contains(document.activeElement);
+        if (dela && !campo(linha, 'i')) return;      // o catálogo não deu resposta, e o item dela ainda não voltou à tela
+        linha.escolha = null;
+        linha.pensa = '';
+        if (dela) sugerir(linha, html); else if (html) porItem(linha, html);
+        if (!escolhido(linha) && !linha.dela && !linha.semResposta && !sugestao(linha)) mostrarOpcoes(linha);      // a escolha do modelo não veio
+        andar();
+      });
+    };
+    // A escolha vai para a linha assim que chega, se a pessoa ainda não mexeu nela.
+    var pedirEscolha = function (linha) {
+      var q = texto(linha);
+      if (linha.escolhendo === q) return;
+      linha.escolhendo = linha.pensa = q;
+      linha.escolha = null;
+      linha.mexeu = !!linha.dela;
+      var controle = new AbortController();
+      setTimeout(function () { controle.abort(); }, 4000);
+      fetch(pedido.action, { method: 'POST', credentials: 'same-origin', signal: controle.signal,
+        body: new URLSearchParams({ t: q, token: $('[name="token"]', pedido).value, acao: 'escolher', n: linha.getAttribute('data-linha'), trouxe: linha.dela === 2 ? '1' : '' }) }).then(function (r) {
+        return r.status === 200 && !r.redirected ? r.text() : '';
+      }).catch(function () { return ''; }).then(function (html) {
+        if (linha.escolhendo !== q) return;
+        linha.escolha = html;
+        trocarPelaEscolha(linha);
+      });
     };
     var consultar = function (linha) {
-      var q = pergunta(linha), controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 8000);
+      var q = pergunta(linha), levou = itemDela(linha), controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 8000);
       correndo += 1;
-      // o texto que mudou no meio da consulta pede outra
+      linha.controle = controle;
+      // o texto que mudou no meio da consulta pede outra, e o item que ela escolheu nesse meio-tempo também: a resposta saiu com o item de antes, e passaria por cima da escolha dela
       function acabar(resposta) {
-        var mudou = pergunta(linha) !== q;
         clearTimeout(corte);
+        if (linha.fora) {      // a linha foi eliminada, e a resposta dela não serve para mais nada
+          correndo -= 1;
+          andar();
+          return;
+        }
+        var mudou = pergunta(linha) !== q || !!linha.item && linha.item !== levou;
         if (!mudou) resposta(linha);
         linha.pedindo = null;
         correndo -= 1;
-        if (mudou) pedirItem(linha);
+        // a linha que voltou sem ninguém ter escolhido, e a que mudou de texto depois da escolha dela, com esta consulta já na rua
+        var semDono = !linha.semResposta && !escolhido(linha) && !linha.dela && !$('[data-a-vista]', doItem(linha));
+        if (mudou) pedirItem(linha); else if (q && (linha.dela === 2 || semDono && !campo(linha, 'b').value)) pedirEscolha(linha);
+        if (!mudou && q && semDono && !pensando(linha)) mostrarOpcoes(linha);      // o modelo já respondeu a este texto, e não há outra escolha a esperar
+        trocarPelaEscolha(linha);
         andar();
       }
       if (!q) { acabar(function () {}); return; }
       if (linha.pedindo !== q) { linha.pedindo = q; linha.tentativas = 0; }
+      if (linha.dela === 2 || !itemDela(linha) && !linha.procura && !campo(linha, 'b').value) pedirEscolha(linha);
       var dados = new URLSearchParams(q);
       dados.append('token', $('[name="token"]', pedido).value);
       dados.append('acao', 'linha');
       dados.append('n', linha.getAttribute('data-linha'));
-      dados.append('item', linha.item || (campo(linha, 'i') || {}).value || '');
+      dados.append('item', itemDela(linha));
+      dados.append('a', doTexto(linha));
       fetch(pedido.action, { method: 'POST', body: dados, credentials: 'same-origin', signal: controle.signal }).then(function (r) {
         if (!r.ok || r.redirected) throw new Error('resposta ' + r.status);      // a sessão que venceu leva à página de entrada
         return r.text();
@@ -354,17 +650,21 @@
         depoisDoClique(function () { acabar(function () { porItem(linha, html); }); });
       }).catch(function () {
         linha.tentativas += 1;
-        if (linha.tentativas >= 3 || pergunta(linha) !== q) { acabar(semResposta); return; }
+        if (linha.fora || linha.tentativas >= 3 || pergunta(linha) !== q) { acabar(semResposta); return; }
         clearTimeout(corte);
         correndo -= 1;      // enquanto espera para refazer, a vaga é de outra linha
-        voltando += 1;
-        setTimeout(function () { voltando -= 1; fila.push(linha); andar(); }, 1000);
+        setTimeout(function () { if (!linha.fora) fila.push(linha); andar(); }, 1000);
         andar();
       });
     };
     var pedirItem = function (linha) {
       var q = pergunta(linha), lugar = doItem(linha), gerou = campo(linha, 'a'), corria = linha.pedindo;
-      if (!linha.procura && gerou && !corria && gerou.value === (campo(linha, 'b').value || texto(linha))) return;       // o item na tela já é o deste texto
+      linha.lido = texto(linha);
+      if (!linha.procura && gerou && !corria && gerou.value === doTexto(linha)) {       // o item na tela já é o deste texto, ou o do nome que ela procurou
+        if (linha.dela === 2) { guardar(linha); pedirEscolha(linha); }      // e o texto mudou depois da escolha: só falta o que o modelo diz dele
+        rever();
+        return;
+      }
       if (q && !corria) { linha.pedindo = q; linha.tentativas = 0; }
       // A linha não encolhe na espera: o botão não foge do clique que tirou o foco do campo. A altura da célula de tabela já é a mínima. No celular a
       // célula é um bloco, e com altura fixa a frase ficaria por cima do campo seguinte.
@@ -374,6 +674,7 @@
         lugar.innerHTML = q ? frase(linha, 'data-espera') : '';
         if (!q) avisarDoCpf();
       });
+      rever();
       if (corria || !q) return;      // a consulta que corre pede de novo ao acabar
       fila.push(linha);
       andar();
@@ -381,20 +682,35 @@
     var procurarOutro = function (linha) {
       linha.procura = limpo(daTroca(linha).value);
       if (!linha.procura) { daTroca(linha).focus(); return; }
+      if (linha.semResposta === true && linha.procura === doTexto(linha)) { tentarDeNovo(linha); return; }
+      linha.mexeu = true;
+      linha.semResposta = false;
       recado(linha, pedido.getAttribute('data-espera'));
       UI.prende($('[data-procurar]', linha));
       pedirItem(linha);
     };
-    // o nome que está escrito em Procurar outro, com o painel aberto, e ninguém mandou procurar
+    // a linha que ficou sem resposta é consultada outra vez, com o que ela já tinha
+    var tentarDeNovo = function (linha) {
+      linha.procura = '';
+      linha.semResposta = false;
+      linha.item = campo(linha, 'i').value;
+      linha.escolhendo = null;
+      doItem(linha).innerHTML = '';
+      pedirItem(linha);
+    };
+    // o nome que está escrito em Procurar outro termo, com o painel aberto, e ninguém mandou procurar
     var porProcurar = function (linha) {
       var c = daTroca(linha);
-      return c && !c.name && !linha.procura && c.closest('details').open && limpo(c.value) && limpo(c.value) !== c.getAttribute('data-procurado');
+      return c && !linha.procura && c.closest('details').open && limpo(c.value) && limpo(c.value) !== c.getAttribute('data-procurado');
     };
     var cpf = $('[data-aviso-do-cpf]');
     var avisarDoCpf = function () { cpf.hidden = !$('[data-tem-cpf]', pedido); };
     var ligar = function (linha) {
       var t = campo(linha, 't'), e = document.createElement('input');
       linhas.push(linha);
+      linha.escolhidos = new Map();
+      linha.escolha = null;
+      linha.dela = campo(linha, 'b').value ? 1 : 0;
       e.type = 'text';
       e.name = 'e_' + linha.getAttribute('data-linha');
       e.hidden = e.disabled = true;
@@ -404,16 +720,34 @@
         crescer(linha);
         [t, e].forEach(function (c) { c.toggleAttribute('data-ui-nao-guarda', /\d{3}\.?\d{3}\.?\d{3}-?\d{2}/.test(t.value)); });
       });
+      // o pacote de interface devolveu o que estava guardado: na página que voltou com erro, o texto já está no campo, e só isto diz de quem é o item
+      e.addEventListener('change', function () {
+        var antes = antesDe(linha);
+        if (!antes.length || antes[0] !== texto(linha)) return;
+        linha.dela = antes[3] || 0;
+        if (linha.dela === 2) pedirEscolha(linha);
+      });
       t.addEventListener('change', function () {
-        var g = guardada(linha), dito = estado.textContent;
-        depoisDoClique(function () { if (estado.textContent === dito) estado.textContent = ''; });      // o recado fica em cima do Abrir pedido
-        linha.procura = '';
-        campo(linha, 'b').value = g[0];      // o texto novo não fica com o item da troca do texto velho
+        var g = guardada(linha), antes = antesDe(linha);
+        linha.procura = linha.recusado = '';
+        linha.semResposta = false;
+        var velha = antes[0] !== texto(linha) && sugestao(linha);
+        if (velha) depoisDoClique(function () { velha.remove(); });      // ela falava do texto de antes, e sai sem tirar do lugar o botão que a pessoa aperta
+        // o item que ela escolheu para o texto de antes continua na linha, e o do texto novo chega como sugestão
+        if (antes[3] && !g[1] && texto(linha)) {
+          g = [antes[1], antes[2], 2];
+          linha.escolhendo = null;
+        }
+        linha.dela = g[2] || 0;
+        campo(linha, 'b').value = g[0];
         linha.item = g[1];
+        if (!texto(linha)) { guardar(linha); linha.escolhendo = null; }      // a linha que ela deixou em branco não tem mais item nenhum
         pedirItem(linha);
       });
       var guardado = campo(linha, 'i');      // a página que voltou com erro: o item que a pessoa já tinha escolhido
-      linha.item = guardado ? guardado.value : '';
+      linha.item = linha.valor = guardado ? guardado.value : '';
+      linha.lido = linha.chave = '';
+      linha.vez = 0;
       arrumar(linha);
       cobrar(linha);
       if (texto(linha)) pedirItem(linha);
@@ -423,16 +757,58 @@
     window.addEventListener('resize', medir);
     if (document.fonts) document.fonts.ready.then(medir);
     window.addEventListener('online', function () {
-      linhas.forEach(function (l) { if (l.semResposta) { l.semResposta = false; if (daTroca(l)) procurarOutro(l); else pedirItem(l); } });
+      linhas.forEach(function (l) { if (l.semResposta === true) tentarDeNovo(l); else if (l.semResposta) procurarOutro(l); });
     });
-    var maisUma = $('[data-mais-uma]', pedido), linhaNova = $('template[data-molde]', pedido);
+    var semCatalogo = $('template[data-sem-resposta]', pedido), maisUma = $('[data-mais-uma]', pedido), linhaNova = $('template[data-molde]', pedido);
+    var contar = function () {
+      $('[name="linhas"]', pedido).value = linhas.length;
+      maisUma.hidden = linhas.length >= Number(pedido.getAttribute('data-teto'));
+    };
     var acrescentar = function () {
       var n = linhas.length + 1;
       linhaNova.insertAdjacentHTML('beforebegin', linhaNova.innerHTML.split('{n}').join(n));
       ligar(linhaNova.previousElementSibling);
-      $('[name="linhas"]', pedido).value = n;
-      maisUma.hidden = n >= Number(pedido.getAttribute('data-teto'));
+      contar();
     };
+    // A linha sai da página, e as de baixo sobem com o que têm. Sem ela, não sobra campo para o envio nem para o rascunho, e a consulta dela que ainda corre é largada.
+    var eliminar = function (linha) {
+      var vaga = linhas.indexOf(linha);
+      if (linhas.length === 1) acrescentar();      // a página precisa de uma linha para escrever, e a nova nasce vazia
+      linha.fora = true;
+      linha.escolhendo = null;
+      if (linha.controle) linha.controle.abort();
+      fila = fila.filter(function (l) { return l !== linha; });
+      ['t', 'n'].forEach(function (letra) { UI.tiraErro(campo(linha, letra)); });
+      linhas.splice(vaga, 1);
+      linha.remove();
+      linhas.forEach(function (l, k) { numerar(l, k + 1); });
+      todos('.ui-resumo li:not(.ui-corrigido) a', pedido).forEach(function (a) {      // a caixa do alto, com o que falta em cada linha
+        a.textContent = a.textContent.replace(/(linha )(\d+)/, function (tudo, antes, n) { return antes + (n > vaga + 1 ? n - 1 : n); });
+      });
+      todos('main .br-message .message-title').forEach(function (titulo) {      // o aviso do servidor, no alto da página, que pode citar mais de uma linha
+        var vazio = false;
+        titulo.textContent = titulo.textContent.replace(/(as linhas|linha) (\d+(?:(?:, | e )\d+)*)/g, function (tudo, antes, quais) {
+          var ficam = quais.match(/\d+/g).map(Number).filter(function (n) { return n !== vaga + 1; }).map(function (n) { return n > vaga + 1 ? n - 1 : n; });
+          vazio = vazio || !ficam.length;
+          return (ficam.length > 1 ? 'as linhas ' + ficam.slice(0, -1).join(', ') + ' e ' : antes === 'as linhas' ? 'a linha ' : 'linha ') + ficam[ficam.length - 1];
+        });
+        if (vazio) titulo.closest('.br-message').remove();      // ele falava só da linha que saiu
+      });
+      contar();
+      linhas.forEach(cobrar);
+      avisarDoCpf();
+      pedido.dispatchEvent(new Event('input', { bubbles: true }));      // o rascunho é guardado de novo, sem ela
+      if ($('.ui-sentada', pedido)) window.dispatchEvent(new Event('resize'));      // a frase que fica por cima da página acompanha o campo que subiu
+      UI.fala(pedido.getAttribute('data-eliminada').replace('{n}', vaga + 1));
+      andar();      // o pedido não espera mais por esta linha
+    };
+    pedido.addEventListener('click', function (e) {
+      var botao = e.target.closest('[data-eliminar]');
+      if (!botao || e.detail > 1) return;      // o segundo clique de um clique duplo cai no botão da linha que subiu
+      var vaga = linhas.indexOf(botao.closest('tr'));
+      eliminar(linhas[vaga]);
+      if (!e.detail) campo(linhas[Math.min(vaga, linhas.length - 1)], 't').focus();      // pelo teclado, a pessoa segue na linha que ficou no lugar dela
+    });
     if (maisUma) maisUma.addEventListener('click', function (e) {
       e.preventDefault();
       acrescentar();
@@ -447,21 +823,19 @@
     pedido.addEventListener('click', function (e) {
       var resumo = e.target.closest('summary');
       if (resumo) requestAnimationFrame(function () { if (resumo.parentNode.open) $('input', resumo.parentNode).focus(); });      // o campo da troca já abre pronto para escrever
+      var outro = e.target.closest('[data-outro-item]');
+      if (outro) trocarPor(outro.closest('tr'), SEM_ITEM);
       var botao = e.target.closest('[data-procurar]');
       if (!botao) return;
       e.preventDefault();
       botao.focus();      // o Safari não põe o foco no botão clicado
       procurarOutro(botao.closest('tr'));
     });
-    // a escolha na lista também é troca, e a última opção segue sem item do catálogo
-    pedido.addEventListener('change', function (e) {
-      if (!e.target.matches('[name^="i_"]')) return;
-      var lugar = e.target.closest('td'), semItem = e.target.value.indexOf(':') < 0, trocou = $('[data-trocou]', lugar);
-      $('[data-segue-com-o-texto]', lugar).hidden = !semItem;
-      trocou.hidden = semItem;
-      $('span', trocou).textContent = pedido.getAttribute('data-trocado');
-      guardar(e.target.closest('tr'));
-    });
+    // a escolha numa das opções à vista ou na lista. "confirmou" é o clique no item que já estava
+    ['change', 'confirmou'].forEach(function (gesto) { pedido.addEventListener(gesto, function (e) {
+      if (e.target.matches('[data-a-vista] input, [name^="i_"]')) trocarPor(e.target.closest('tr'), e.target.value);
+    }); });
+    pedido.addEventListener('toggle', rever, true);      // o nome escrito em Procurar outro termo só conta com o painel aberto
     // Enter procura, no campo da troca. Nos outros passa ao campo seguinte, e nunca abre o pedido sem a pessoa clicar.
     pedido.addEventListener('keydown', function (e) {
       if (e.key !== 'Enter' || e.defaultPrevented || e.isComposing || !e.target.matches('input, select, textarea')) return;
@@ -474,6 +848,7 @@
     // Quem lê o número é o servidor. Aqui só passa o que tem algarismo diferente de zero e não tem letra.
     function cobrar(linha) {
       var quantas = limpo(campo(linha, 'n').value), n = linha.getAttribute('data-linha');
+      $('[data-eliminar]', linha).hidden = !texto(linha) && !quantas;
       var falta = !texto(linha) ? (quantas ? 't' : '') : /^[\d., ]*[1-9][\d., ]*$/.test(quantas) ? '' : 'n';
       ['t', 'n'].forEach(function (letra) {
         campo(linha, letra).setCustomValidity(letra === falta ? pedido.getAttribute('data-falta-' + letra).replace('{n}', n) : '');
@@ -487,17 +862,25 @@
       var linha = e.target.closest('tr[data-linha]');
       if (linha) cobrar(linha);
       if (linha !== linhas[0]) cobrar(linhas[0]);
+      rever();
     }); });
-    abrir.addEventListener('click', function () { linhas.forEach(cobrar); }, true);      // o valor que entrou sem aviso, como o que o navegador preenche sozinho
+    abrir.addEventListener('click', function (e) {
+      linhas.forEach(cobrar);      // o valor que entrou sem aviso, como o que o navegador preenche sozinho
+      linhas.forEach(function (l) { if (texto(l) !== l.lido) pedirItem(l); });
+      var falta = conferir();
+      if (!falta) return;
+      e.preventDefault();      // o botão diz qual linha falta, e ela vem para a janela
+      falta.scrollIntoView({ block: 'nearest' });
+      UI.fala(abrir.textContent);
+    }, true);
     pedido.addEventListener('submit', function (e) {
-      linhas.filter(porProcurar).forEach(procurarOutro);
-      if (!fila.length && !correndo && !voltando) return;
-      e.preventDefault();
-      querAbrir = true;
-      esperada = esperada || linhas.filter(function (l) { return l.pedindo; })[0];
-      estado.textContent = pedido.getAttribute('data-terminando');
-      UI.prende(abrir, pedido.getAttribute('data-no-botao'));
+      if (conferir()) { e.preventDefault(); return; }
+      linhas.forEach(function (l) {
+        if (texto(l) && !escolhido(l)) marcar(l);      // o único item que a linha mostra, e ela clicou com ele à vista
+        l.escolhendo = null;      // o pedido saiu como está na tela, e a resposta do modelo que ainda falta não muda mais nada
+      });
     });
+    rever();
   }
 
   // Quem sai do sistema não deixa rascunho neste computador, nem o que foi escrito no último instante.
@@ -535,11 +918,30 @@
     return function () { relogios.forEach(clearTimeout); clearInterval(cada); conta.remove(); };
   }
 
+  // O pedaço que cai é pedido de novo sozinho, a cada 2 segundos, enquanto não passam 18 segundos do começo. `pedir` recebe o sinal que corta a espera em `ate` milissegundos.
+  function insistir(pedir, ate) {
+    var inicio = Date.now(), controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, ate);
+    function vez() {
+      return pedir(controle.signal).catch(function (erro) {
+        if (controle.signal.aborted || Date.now() - inicio >= 18000) throw erro;
+        return new Promise(function (segue) { setTimeout(segue, 2000); }).then(vez);
+      });
+    }
+    return vez().then(function (html) { clearTimeout(corte); return html; }, function (erro) { clearTimeout(corte); throw erro; });
+  }
+  // Esgotadas as tentativas, a frase diz no próprio lugar o que houve e o que ficou guardado (data-falhou). O resto da página segue igual, e nada é pedido à pessoa.
+  function dizerNoLugar(lugar, antesDe) {
+    var frase = $('.recado-da-busca', lugar) || lugar.insertBefore(document.createElement('p'), antesDe);
+    frase.className = 'recado-da-busca';
+    frase.setAttribute('role', 'status');
+    frase.textContent = lugar.getAttribute('data-falhou');
+  }
+
   // Compras parecidas de outros órgãos: a página já está na tela, e a busca de fora entra no lugar da mensagem de espera quando responde. Enquanto ela corre, o
   // lugar dos cartões fica guardado, e por isso nada do que está na página anda quando eles entram.
   // Devolve a promessa de que a resposta já entrou, ou não veio.
   function procurarDeFora(form) {
-    var lugar = $('.lugar-dos-cartoes', form), espera = $('.espera', lugar), botao = $('button[type="submit"]', form), aviso = $('.br-message', form);
+    var lugar = $('.lugar-dos-cartoes', form), espera = $('.espera', lugar), botao = $('button[type="submit"]', form), aviso = $('.br-message, .recado-da-busca', form);
     if (aviso) aviso.remove();
     var parar = contarFrases($('span', espera), espera);
     function esperando(sim) {
@@ -550,12 +952,16 @@
     esperando(true);
     var dados = new URLSearchParams(new FormData(form));
     dados.append('pedaco', '1');
-    return fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) {
-      if (!r.ok) throw new Error('resposta ' + r.status);
-      return r.text();
-    }).then(function (html) {
-      var novo = new DOMParser().parseFromString(html, 'text/html').getElementById('de-fora');
-      if (!novo) throw new Error('sem o pedaco');
+    return insistir(function (sinal) {
+      return fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin', signal: sinal }).then(function (r) {
+        if (!r.ok) throw new Error('resposta ' + r.status);
+        return r.text();
+      }).then(function (html) {
+        var novo = new DOMParser().parseFromString(html, 'text/html').getElementById('de-fora');
+        if (!novo || novo.matches('form')) throw new Error('sem as compras');      // o formulário de volta quer dizer que a busca caiu no servidor
+        return novo;
+      });
+    }, 40000).then(function (novo) {
       parar();
       if (!form.isConnected) return;      // uma busca nova já trocou a lista
       semEmpurrar(form, function () {
@@ -567,7 +973,7 @@
       conferirDocumentos(novo);
     }).catch(function () {
       parar();
-      semEmpurrar(form, function () { esperando(false); });
+      semEmpurrar(form, function () { esperando(false); dizerNoLugar(form, botao); });
     });
   }
   // Muda `pedaco` sem tirar do lugar o que está abaixo dele e debaixo do mouse ou do foco: se a altura mudou, a página rola a diferença. Só é preciso quando a busca
@@ -747,7 +1153,7 @@
   ligarDeFora($('#de-fora'), pedirRelacoes);
 
   // Compras parecidas de Contagem: a página abre com a frase de espera, e a lista entra no lugar quando a busca responde. As frases e os
-  // segundos de cada uma vêm da página (FRASES_DA_ESPERA). Nada aqui diz que a busca falhou.
+  // segundos de cada uma vêm da página (FRASES_DA_ESPERA). Enquanto o sistema insiste, nada aqui diz que a busca falhou.
   var espera = $('#carregando'), pararFrases = null;
   function esperando(sim, ja) {
     var lista = $('#lista'), frase = $('.espera span', espera);
@@ -782,7 +1188,7 @@
       var lista = $('#lista'), recado = $('.recado-da-busca', lista) || lista.insertBefore(document.createElement('p'), lista.firstChild);
       recado.className = 'recado-da-busca';
       recado.setAttribute('role', 'status');
-      recado.textContent = espera.getAttribute(qual);
+      recado.textContent = espera.getAttribute(qual) + (qual === 'data-parou' && $('li.compra', lista) ? ' ' + espera.getAttribute('data-segue') : '');
       return recado;
     }
     function mostrar(pagina) {
@@ -790,7 +1196,7 @@
       if (calada) {
         depoisDoClique(function () {
           if (encerrarBusca) return;      // a pessoa já mandou procurar outra vez
-          if (!pagina || pedido() !== este) { dizer('data-parou'); return; }
+          if (!pagina || pedido() !== este) { dizer(pagina ? 'data-mudou' : 'data-parou'); return; }
           if (!$('#lista input[name="escolha"]:checked, #lista details[open]')) {
             pronto(pagina);
             UI.aviso(espera.getAttribute('data-chegou'));
@@ -926,64 +1332,127 @@
   } catch (erro) { /* o navegador não deixa guardar nada */ }
 
   // O caminho do site até o sistema fecha depois de uns 20 segundos sem pedido, e abrir outra vez custa 0,4 s ao pedido seguinte. Quem volta a mexer na
-  // página já o abre, com um pedido leve, antes de clicar.
-  var logo = $('a.logo'), ultimoPedido = Date.now();
-  if (logo) ['pointermove', 'pointerdown', 'keydown'].forEach(function (gesto) {
+  // página já o abre, com um pedido leve, antes de clicar. O endereço sai do da entrada, porque o site troca o do logotipo no caminho, e "/inicio" virava "/iniciono-ar", que não existe.
+  var seResponde = (document.body.getAttribute('data-entrar') || '').replace(/entrar$/, 'no-ar'), ultimoPedido = Date.now();
+  if (seResponde) ['pointermove', 'pointerdown', 'keydown'].forEach(function (gesto) {
     document.addEventListener(gesto, function () {
       if (Date.now() - ultimoPedido < 20000) return;
       ultimoPedido = Date.now();
-      fetch(logo.href + 'no-ar', { credentials: 'same-origin', cache: 'no-store' }).catch(function () {});
+      fetch(seResponde, { credentials: 'same-origin', cache: 'no-store' }).catch(function () {});
     }, { passive: true });
   });
 
   // Fornecedores: ao abrir uma empresa, os contratos dela em outros órgãos são buscados uma vez e entram abaixo dos da prefeitura. O pedido que
-  // cai é refeito a cada 2 s, por até 20 s. Se nada volta, fica o botão, que leva à página da empresa.
+  // cai é refeito a cada 2 s, por até 20 s. Se nada volta, a frase diz isso ali mesmo, com o botão que leva à página da empresa, e a busca recomeça sozinha quando a empresa é aberta outra vez.
   function buscarOutros(lugar) {
-    var espera = $('.espera', lugar), botao = $('a', lugar), inicio = Date.now();
-    var controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 20000);
+    var espera = $('.espera', lugar), botao = $('a', lugar), dito = $('.recado-da-busca', lugar);
+    if (dito) dito.remove();
     function esperar(sim) { espera.hidden = !sim; botao.hidden = sim; lugar.setAttribute('aria-busy', sim ? 'true' : 'false'); }
     esperar(true);
-    (function pedir() {
-      fetch(lugar.getAttribute('data-outros') + '&pedaco=1', { credentials: 'same-origin', signal: controle.signal }).then(function (r) {
+    return insistir(function (sinal) {
+      return fetch(lugar.getAttribute('data-outros') + '&pedaco=1', { credentials: 'same-origin', signal: sinal }).then(function (r) {
         if (!r.ok) throw new Error('resposta ' + r.status);
         return r.text();
       }).then(function (html) {
         var novo = $('.outros-orgaos', new DOMParser().parseFromString(html, 'text/html'));
         if (!novo) throw new Error('sem o pedaco');
-        clearTimeout(corte);
-        lugar.replaceWith(novo);
-      }).catch(function () {
-        if (!controle.signal.aborted && Date.now() - inicio < 18000) { setTimeout(pedir, 2000); return; }
-        clearTimeout(corte);
-        esperar(false);
+        return novo;
       });
-    })();
+    }, 20000).then(function (novo) { lugar.replaceWith(novo); }, function () {
+      esperar(false);
+      dizerNoLugar(lugar, botao);
+      throw new Error('os contratos de outros órgãos não chegaram');
+    });
   }
   todos('[data-outros]').forEach(function (lugar) {
     var empresa = lugar.closest('details'), pedido = false;
-    empresa.addEventListener('toggle', function () { if (empresa.open && !pedido) { pedido = true; buscarOutros(lugar); } });
+    empresa.addEventListener('toggle', function () { if (empresa.open && !pedido) { pedido = true; buscarOutros(lugar).catch(function () { pedido = false; }); } });
   });
 
-  // O envio que caiu fica marcado, e o pacote de interface devolve o que a pessoa escreveu quando ela voltar ao formulário.
-  if ($('[data-volta]')) try {
-    var caido = JSON.parse(sessionStorage.getItem('ui:envio'));
-    if (caido) sessionStorage.setItem('ui:envio', JSON.stringify(Object.assign(caido, { caiu: true })));
-  } catch (erro) { /* o navegador não deixa guardar nada */ }
-
-  // O sistema caiu: a página pergunta sozinha e abre o destino quando ele volta. Depois de 1 minuto, a frase diz que está fora do ar.
-  todos('[data-volta]').forEach(function (bloco) {
-    var inicio = Date.now(), frase = $('.espera span', bloco);
-    setTimeout(function () { frase.textContent = bloco.getAttribute('data-fora'); }, 60000);
+  // Pergunta sozinha se o sistema já responde, de 3 em 3 segundos no primeiro minuto e de 10 em 10 depois. Quando ele responde, `segue` roda uma vez.
+  function quandoResponder(endereco, segue) {
+    var inicio = Date.now();
     function outraVez() { setTimeout(perguntar, Date.now() - inicio < 60000 ? 3000 : 10000); }
     function perguntar() {
       var controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 30000);
-      fetch(bloco.getAttribute('data-verifica'), { credentials: 'same-origin', cache: 'no-store', signal: controle.signal }).then(function (r) {
+      fetch(endereco, { credentials: 'same-origin', cache: 'no-store', signal: controle.signal }).then(function (r) { return r.status < 500; }, function () { return false; }).then(function (responde) {
         clearTimeout(corte);
-        if (r.status >= 500) outraVez(); else location.replace(bloco.getAttribute('data-volta'));
-      }).catch(function () { clearTimeout(corte); outraVez(); });
+        if (responde) segue(); else outraVez();
+      });
     }
     outraVez();
+  }
+
+  // O pacote de interface guarda o que a pessoa escreveu antes de cada envio. `caiu` faz o formulário voltar preenchido quando ela o abre outra vez, e por isso quem sai da
+  // página que está esperando também acha o texto lá.
+  function marcarOEnvio(como) {
+    try {
+      var envio = JSON.parse(sessionStorage.getItem('ui:envio'));
+      if (envio) sessionStorage.setItem('ui:envio', JSON.stringify(Object.assign(envio, como)));
+    } catch (erro) { /* o navegador não deixa guardar nada */ }
+  }
+  // O clique dado com a sessão velha leva 403, e nada é gravado. `entrou` devolve o texto no formulário, como na volta da entrada, por quantas páginas a pessoa passar antes dele.
+  // Só quem escreveu recebe: o pacote joga o envio fora quando a pessoa é outra.
+  if ($('[data-envio-recusado]')) marcarOEnvio({ entrou: true });
+
+  // O envio que não foi confirmado nem depois das 3 vezes abre a página que mostra o que ficou gravado. Quando o formulário não está nela (o pedido novo abre a lista das compras),
+  // a pessoa lê o que aconteceu e onde está o que ela escreveu. O pacote liga depois deste arquivo: se o formulário está na página, ele já o devolveu preenchido, com a frase dele, e o
+  // envio não está mais guardado.
+  document.addEventListener('ui:pronto', function () { try {
+    var semResposta = !$('[data-volta]') && JSON.parse(sessionStorage.getItem('ui:envio'));
+    if (semResposta && semResposta.semResposta) {
+      var nova = $("#conteudo a[href$='/pedido']");
+      marcarOEnvio({ semResposta: false });
+      UI.aviso('O sistema não confirmou o seu envio. Veja nesta página se ele foi gravado. Se não foi, o que você escreveu está guardado, e volta quando você abrir '
+        + (nova ? nova.textContent.trim() : 'o formulário') + '.', { tipo: 'atencao' });
+    }
+  } catch (erro) { /* o navegador não deixa guardar nada */ } });
+
+  // O sistema caiu: a página espera e abre o destino quando ele volta. A que guarda um envio (#reenvio) manda de novo o que a pessoa escreveu, com o mesmo número, e o
+  // banco grava uma vez só. Depois de 1 minuto, a frase diz que o sistema está fora do ar.
+  todos('[data-volta]').forEach(function (bloco) {
+    var frase = $('.espera span', bloco), guardado = $('#reenvio', bloco), destino = bloco.getAttribute('data-volta');
+    var demora = setTimeout(function () { frase.textContent = bloco.getAttribute('data-fora'); }, 60000);
+    marcarOEnvio(bloco.hasAttribute('data-sem-confirmacao') ? { caiu: true, semResposta: true } : { caiu: true });
+    quandoResponder(bloco.getAttribute('data-verifica'), function () {
+      if (!guardado) { window.trocaSozinha(function () { location.replace(destino); }); return; }      // a troca não passa na frente do clique da pessoa
+      clearTimeout(demora);
+      frase.textContent = guardado.getAttribute('data-enviando');
+      marcarOEnvio({ passou: false });       // continua marcado como caído: só a página do acerto apaga o envio guardado, e qualquer outra resposta devolve o texto ao formulário
+      HTMLFormElement.prototype.submit.call(guardado);
+    });
+    window.addEventListener('pageshow', function (e) { if (e.persisted) location.replace(destino); });      // quem chega aqui pelo Voltar não manda outra vez
   });
+
+  // O formulário que envia sem sair da página (data-ui-envia: os que levam senha ou arquivo) espera do mesmo jeito, com tudo o que a pessoa escreveu ainda nele, e sai de novo
+  // sozinho. Enquanto espera, nada muda nele, porque o banco reconhece o envio repetido pelo conteúdo. O campo reenvio diz ao servidor quantas vezes a página já mandou sozinha.
+  var quemEnviou = null, sozinho = false;
+  document.addEventListener('submit', function (e) {
+    quemEnviou = e.submitter;
+    var vezes = $('[name=reenvio]', e.target);
+    if (vezes && !sozinho) vezes.remove();
+  }, true);
+  new MutationObserver(function () {
+    var faixa = $('[data-ui-do-envio]'), forma = faixa && !faixa.esperando && faixa.closest('[data-sai-sozinho]');
+    if (!forma || faixa.textContent.indexOf(forma.getAttribute('data-sai-sozinho')) < 0) return;
+    faixa.esperando = true;
+    var botao = quemEnviou && quemEnviou.form === forma ? quemEnviou : null, vezes = $('[name=reenvio]', forma), partes = Array.prototype.filter.call(forma.children, function (p) { return p !== faixa; });
+    if (!vezes) {
+      vezes = forma.appendChild(document.createElement('input'));
+      vezes.type = 'hidden';
+      vezes.name = 'reenvio';
+    }
+    vezes.value = Number(vezes.value) + 1;
+    partes.forEach(function (p) { p.inert = true; });
+    if (botao) UI.prende(botao);
+    quandoResponder(seResponde, function () {
+      partes.forEach(function (p) { p.inert = false; });
+      if (botao) UI.solta(botao);
+      sozinho = true;
+      forma.requestSubmit(botao);
+      sozinho = false;
+    });
+  }).observe(document.body, { childList: true, subtree: true });
 
   // Menu lateral como gaveta no celular.
   var botao = $('.menu-botao'), veu = $('.veu');

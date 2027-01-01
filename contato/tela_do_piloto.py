@@ -60,6 +60,7 @@ import os
 import re
 import secrets
 import sys
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -69,12 +70,16 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlencode
 
-from contato import nuvem  # chamadas_de_ia e cotacao_dolar entram dentro das funções do custo: arrastam o psycopg, que a partida a frio paga
+from contato import (
+    nuvem,  # chamadas_de_ia e cotacao_dolar entram dentro das funções do custo: arrastam o psycopg, que a partida a frio paga
+    toque,
+)
 from contato import tela_exemplo as exemplo
 from contato import tela_visual as visual
 from contato.caracteres_dos_campos import SOMEM, VIRAM_ESPACO, expressao
-from contato import aviso_de_lentidao, registro_de_acesso, toque
+from contato import aviso_de_lentidao, envio_unico, registro_de_acesso, toque
 from contato.porta_do_cpf import para_o_log
+
 
 def __getattr__(nome: str) -> Any:
     """`tela.chamadas_de_ia` e `tela.cotacao_dolar` continuam existindo para quem os lê (os testes), mas só são importados na primeira
@@ -87,23 +92,30 @@ def __getattr__(nome: str) -> Any:
 VARIAVEL_SEGREDO = "CONTATO_TELA_SEGREDO"
 VARIAVEL_BASE = "CONTATO_TELA_BASE"
 VARIAVEL_FUNCAO = "CONTATO_TELA_FUNCAO_BANCO"
+VARIAVEL_DO_CREDITO = "CONTATO_TELA_PARAMETRO_DO_CREDITO"      # o nome do parâmetro da chave que o redator usa: o crédito fica ao lado dele (contato/gasto_da_chave.py)
 VARIAVEL_REPASSE = "CONTATO_TELA_REPASSE"
 CABECALHO_DO_REPASSE = "x-repasse-bring"
 BASE_PADRAO = "/prefeituras/compras"
 COOKIE = "sessao_compras"
 VALIDADE_SEGUNDOS = 8 * 3600
 TAMANHO_MAXIMO_DO_CORPO = 4096
-TAMANHO_DA_LISTA_DAS_COMPRAS = 8192      # a lista assinada das compras de outros órgãos volta no formulário com até 15 delas. A maior de 400 listas teve 4.177 (25/12/2026)
+# a lista assinada das compras de outros órgãos volta no formulário com até 15 delas (a maior de 400 listas teve 4.177, em 25/12/2026), e o texto da procura
+# vai junto: 2.000 letras, que com acento ocupam 6 cada uma no envio
+TAMANHO_DA_LISTA_DAS_COMPRAS = 16384
 # quatro textos de até 500 letras por linha do pedido, e uma letra com acento ocupa 6 no envio
-TAMANHO_DA_LINHA_DO_PEDIDO = 4 * 500 * 6 + 200
+TAMANHO_DA_LINHA_DO_PEDIDO = 5 * 500 * 6 + 200
 # A limpeza de todo campo que a pessoa escreve, num lugar só: _campos a aplica na entrada, e nenhuma tela limpa campo por conta própria. O caractere que
 # não aparece some, e o que vale por espaço (controle, quebra de linha, U+00A0, U+FEFF) vira um espaço só, fora das pontas. A lista dos dois está em
 # contato/caracteres_dos_campos.py, e a página usa a mesma, porque a página e o servidor comparam o texto do pedido.
 INVISIVEIS, ESPACOS = expressao(SOMEM), expressao(VIRAM_ESPACO, "+")
 CAMPOS_CRUS = frozenset({"senha", "senha2", "senha_atual"})      # a senha é conferida letra por letra: limpar mudaria a senha de quem a criou com esse caractere
+TEMPO_DO_COMPLEMENTO_S, TOKENS_DO_COMPLEMENTO = 20.0, 1500      # o pensamento conta nos tokens da resposta, que mede de 100 a 900. quanto o modelo tem para ordenar as opções da verba. A página já está aberta, e a pessoa não espera por ele
 # o texto de uma parte de documento tem parágrafos e listas: cada linha dele é limpa como os outros campos, e a quebra de linha fica
-CAMPOS_COM_LINHAS = frozenset({"texto_da_parte"})
-TEXTOS_POR_CONSULTA = 10                 # o que pedido.encaixar aceita por chamada
+CAMPOS_COM_LINHAS = frozenset({"texto_da_parte", "texto_da_liberacao"})
+ROTA_COM_ARQUIVO, ARQUIVO_MAXIMO = ("/precos", "/liberacoes"), 4_000_000      # bytes. A AWS recusa envio de mais de 6 MB, e o arquivo vai ao banco em base64, um terço maior
+TEXTO_NO_ENVIO_COM_ARQUIVO = 200_000     # bytes de um campo de texto que vai junto do arquivo, como o parecer colado
+TEXTOS_POR_CONSULTA = 5                  # pedido.encaixar aceita até 10. Cinco por vez, em chamadas ao mesmo tempo, porque em fila vinte linhas compridas passavam de 4 s (27/12/2026)
+CONSULTAS_AO_MESMO_TEMPO = 4
 PADRAO_SLUG = re.compile(r"^[a-z][a-z0-9-]{1,59}$")
 CABECALHOS = {
     "content-type": "text/html; charset=utf-8",
@@ -133,6 +145,17 @@ class SemAcesso(FonteIndisponivel):
     """Quem pede não pode mais usar o sistema: o acesso foi bloqueado, ou a senha foi trocada depois de esta sessão abrir. A tela fecha a sessão e leva à entrada."""
 
 
+class SemVaga(FonteIndisponivel):
+    """O prazo acabou com todas as cópias da função do banco, ou todas as conexões, ocupadas. A operação não rodou, e nada foi gravado."""
+
+
+class EnvioJaGravado(Exception):
+    """O banco já tinha gravado este envio, e a resposta da primeira vez se perdeu. A tela mostra o que ficou gravado."""
+
+
+FUNCAO_ANTIGA = "' fora de ["                       # o que a função do banco responde pela operação que ela ainda não tem
+BANCO_CHEIO = "too many connections"               # a função não achou vaga no banco: a operação não rodou, e a página espera e pede de novo
+PRAZO_DA_FILA_S = 22.0                             # quanto a página inteira espera vaga, somando as chamadas. A função da tela tem 30 s
 FORMATO_RECUSADO = "EventoInvalido"      # a função do banco recusou os campos do pedido antes de rodar
 FORA_DO_CADASTRO = "usuario fora do cadastro"      # o que a função do banco responde por quem não existe ou está bloqueado (acesso_do_piloto.usuario_por_id)
 
@@ -146,11 +169,53 @@ class Fonte:
 
     def __init__(self, chamar: Callable[[str, dict], Any], guardar_cascata_segundos: float = 0, relogio: Callable[[], float] = time.monotonic,
                  disparar: Callable[[str, dict], None] | None = None):
-        self._chamar = chamar
+        self._chamar = self._com_o_numero(chamar)
+        self.envio: str | None = None      # o número do envio da pessoa que esta cópia está atendendo
         self._disparar = disparar          # manda gravar sem esperar. Sem ele nada fica guardado, e é assim que a bancada mede o modelo
         self._guardar = guardar_cascata_segundos
         self._relogio = relogio
         self._cascatas: dict[int, tuple[float, dict]] = {}
+        self._adiantada: tuple[str, str, Any] | None = None      # a lista que veio junto com os acessos, até a página a pedir
+
+    def _com_o_numero(self, chamar: Callable[..., Any]) -> Callable[..., Any]:
+        """Cada gravação leva o número do envio da pessoa, e o banco grava o mesmo envio uma vez só (contato/envio_unico.py)."""
+        def com(op: str, argumentos: dict, **mais: Any) -> Any:
+            if self.envio is None or op not in envio_unico.GRAVACOES:
+                return chamar(op, argumentos, **mais)
+            resposta = chamar(op, {**argumentos, "envio": self.envio}, **mais)
+            if isinstance(resposta, dict) and resposta.get("repetido") is True:
+                raise EnvioJaGravado(op)
+            return resposta
+        return com
+
+    def comecar(self, envio: str | None) -> None:
+        """No começo de cada pedido: a lista e o número de uma pessoa nunca chegam a outra."""
+        self._adiantada, self.envio = None, envio
+
+    def _pedir(self, op: str, argumentos: dict) -> Any:
+        """A resposta que já veio junto com os acessos, uma vez só, ou a chamada."""
+        adiantada, self._adiantada = self._adiantada, None
+        if adiantada is not None and adiantada[:2] == (op, json.dumps(argumentos, sort_keys=True)):
+            return adiantada[2]
+        return self._chamar(op, argumentos)
+
+    def adiantar(self, usuario_id: int, op: str, argumentos: dict) -> None:
+        """Sem os acessos da pessoa guardados nesta cópia, eles e a lista da página vêm numa chamada só (27/12/2026, Decisão 306). Eram duas, e a dos
+        acessos levou 112 das 142 recusas da medida. A página continua conferindo a sessão nos acessos antes de usar a lista."""
+        guardada = self._cascatas.get(usuario_id)
+        if not self._guardar or (guardada is not None and guardada[0] > self._relogio()):
+            return
+        try:
+            juntas = self._chamar("acesso.cascata_e_pagina", {"usuario_id": usuario_id, "lista": op, "argumentos": argumentos})
+        except SemAcesso:
+            raise
+        except FonteIndisponivel as erro:
+            if "acesso.cascata_e_pagina" in str(erro) and FUNCAO_ANTIGA in str(erro):     # nos segundos da publicação
+                return
+            raise
+        self._cascatas[usuario_id] = (self._relogio() + self._guardar, juntas["cascata"])
+        if "pagina" in juntas:                              # a lista recusada fica para a página pedir e tratar como sempre
+            self._adiantada = (op, json.dumps(argumentos, sort_keys=True), juntas["pagina"])
 
     _pediu = _da_copia = False         # neste pedido: o banco já conferiu a sessão, e o acesso saiu da cópia guardada
 
@@ -235,6 +300,10 @@ class Fonte:
         """A pessoa troca a senha dela. Volta a hora desde a qual as sessões valem, ou o motivo da recusa."""
         return self._chamar("acesso.trocar_a_propria_senha", {"usuario_id": usuario_id, "atual": atual, "nova": nova})
 
+    def identificar_usuario(self, usuario_id: int, alvo_id: int, cargo: str, matricula: str, portaria: str = "") -> dict:
+        """O cargo, a matrícula e a portaria de nomeação da pessoa, que saem nos documentos da compra. O banco decide se quem pede alcança o alvo."""
+        return self._chamar("acesso.identificar_usuario", {"usuario_id": usuario_id, "alvo_id": alvo_id, "cargo": cargo, "matricula": matricula, "portaria": portaria})
+
     def pedir_codigo(self, email: str, endereco: str | None, assinatura: str) -> dict:
         """Quem esqueceu a senha pede o código. O banco diz a quem mandar, e a tela nunca mostra se havia alguém."""
         return self._chamar("senha.pedir", {"email": email, "endereco": endereco, "assinatura": assinatura})
@@ -246,26 +315,130 @@ class Fonte:
         """O que a pessoa aprova: o estudo técnico, o termo de referência, os dois ou nada. O banco decide se quem pede alcança o alvo."""
         return self._chamar("acesso.nomear_aprovador", {"usuario_id": usuario_id, "alvo_id": alvo_id, "tipos": tipos, **({"secretaria": secretaria} if secretaria else {})})
 
-    def compras(self, usuario_id: int, pagina: int = 1) -> dict:
+    def compras(self, usuario_id: int, pagina: int = 1, por: int = visual.POR_PAGINA, filtro: dict | None = None) -> dict:
         """As compras que o usuário vê, com o ponto de cada uma (contato/compra_em_andamento.py). A regra de acesso do banco separa a secretaria do setor central."""
-        return self._chamar("compra.listar", {"usuario_id": usuario_id, "pagina": pagina})
+        return self._pedir("compra.listar", {"usuario_id": usuario_id, "pagina": pagina, "por": por, "filtro": filtro or {}})
 
     def compra(self, usuario_id: int, compra_id: int) -> dict | None:
         return self._chamar("compra.ler", {"usuario_id": usuario_id, "processo_id": compra_id})
 
-    def andar(self, usuario_id: int, compra_id: int, etapa: str, acao: str, por: str, motivo: str | None = None) -> dict:
-        """Envia, aprova ou devolve. Volta feito, ou recusado com a frase da regra."""
-        return self._chamar("compra.andar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "acao": acao, "por": por, **({"motivo": motivo} if motivo else {})})
+    def andar(self, usuario_id: int, compra_id: int, etapa: str, acao: str, por: str, motivo: str | None = None, liberacao: dict | None = None, visto: str | None = None) -> dict:
+        """Envia, aprova ou devolve. Volta feito, ou recusado com a frase da regra. `liberacao` é o que veio no papel da CCOAF, do jurídico ou da autoridade."""
+        return self._chamar("compra.andar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "acao": acao, "por": por, **({"motivo": motivo} if motivo else {}),
+                                             **({"liberacao": liberacao} if liberacao else {}), **({"visto": visto} if visto else {})})
 
-    def anotar(self, usuario_id: int, compra_id: int, etapa: str, campos: dict) -> dict:
-        return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos})
+    def mudar_a_forma(self, usuario_id: int, compra_id: int, forma: str, motivo: str, visto: str | None) -> dict:
+        """Dispensa, licitação, fornecedor único, emergência ou ata (contato/forma_da_compra.py). Volta mudou, ou recusado com a frase da regra."""
+        return self._chamar("compra.mudar_a_forma", {"usuario_id": usuario_id, "processo_id": compra_id, "forma": forma, "motivo": motivo, **({"visto": visto} if visto else {})})
+
+    def seguir_a_sugestao(self, usuario_id: int, compra_id: int) -> bool:
+        """A compra que esperava o valor, ou o motivo do pedido na emergência, segue sozinha quando ele chega (contato/compra_em_andamento.py). Verdadeiro quando ela andou."""
+        return bool(self._chamar("compra.seguir_a_sugestao", {"usuario_id": usuario_id, "processo_id": compra_id}).get("andou"))
+
+    def justificar(self, usuario_id: int, compra_id: int, porque: str) -> dict:
+        """Por que a compra não precisa de estudo técnico, na frase da secretaria (contato/estudo_dispensado.py). Volta feito, ou recusado com a frase da regra."""
+        return self._chamar("compra.justificar", {"usuario_id": usuario_id, "processo_id": compra_id, "porque": porque})
+
+    def arquivo_da_liberacao(self, usuario_id: int, compra_id: int, andamento_id: int) -> dict | None:
+        """O arquivo que veio com a resposta, como o PDF do parecer: {nome, tipo, base64}."""
+        return self._chamar("compra.arquivo", {"usuario_id": usuario_id, "processo_id": compra_id, "andamento_id": andamento_id})
+
+    def deixar_pronta(self, usuario_id: int, compra_id: int, campos: dict, faltas: dict) -> dict:
+        """Os números do edital, do processo, do pregão e do SEI, com a data da disputa contada de novo (contato/publicacao_da_compra.py)."""
+        return self._chamar("compra.deixar_pronta", {"usuario_id": usuario_id, "processo_id": compra_id, "campos": campos, "faltas": faltas})
+
+    def anotar(self, usuario_id: int, compra_id: int, etapa: str, campos: dict, sobre: int) -> dict:
+        """O responsável e o prazo de uma etapa, ou o número do SEI. `sobre` é a última linha que a pessoa tinha na tela."""
+        return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos, "sobre": sobre})
+
+    def mudar_o_tipo(self, usuario_id: int, compra_id: int, tipo: str, ciente: bool = False) -> dict:
+        """Obra, serviço de engenharia ou compra comum (contato/obra.py). Volta mudou, ou recusado com a frase da regra."""
+        return self._chamar("compra.mudar_o_tipo", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, **({"ciente": True} if ciente else {})})
+
+    def anotar_a_obra(self, usuario_id: int, compra_id: int, campos: dict, sobre: int) -> dict:
+        """Os papéis da engenharia que chegaram, o valor da planilha, a data-base, o prazo e o número do SEI. `sobre` é a última linha que a pessoa tinha na tela."""
+        return self._chamar("compra.anotar_a_obra", {"usuario_id": usuario_id, "processo_id": compra_id, "campos": campos, "sobre": sobre})
+
+    def complemento(self, usuario_id: int, compra_id: int) -> dict:
+        """A entrega, os tamanhos e a verba do pedido, já com a sugestão (contato/complemento_do_pedido.py)."""
+        return self._chamar("complemento.ler", {"usuario_id": usuario_id, "processo_id": compra_id})
+
+    def o_modelo_disse(self, usuario_id: int, compra_id: int, respostas: dict[str, str]) -> dict:
+        return self._chamar("complemento.o_modelo_disse", {"usuario_id": usuario_id, "processo_id": compra_id, "respostas": respostas})
+
+    def medidas_do_preco(self, usuario_id: int, compra_id: int) -> dict:
+        return self._chamar("complemento.medidas", {"usuario_id": usuario_id, "processo_id": compra_id})
+
+    def responder_medidas(self, usuario_id: int, compra_id: int, precos: dict[str, str]) -> dict:
+        return self._chamar("complemento.responder_medidas", {"usuario_id": usuario_id, "processo_id": compra_id, "precos": precos})
+
+    def trocar_verba(self, usuario_id: int, compra_id: int, dotacao: dict, visto: int | None = None) -> dict:
+        """As verbas da compra, em qualquer etapa em que ela está com quem escreve. `voltou` traz o motivo quando a compra foi para a requisição."""
+        return self._chamar("complemento.trocar_verba", {"usuario_id": usuario_id, "processo_id": compra_id, "dotacao": dotacao, **({} if visto is None else {"visto": visto})})
+
+    def guardar_rascunho(self, usuario_id: int, compra_id: int, campos: dict[str, str], chegou: int) -> dict:
+        """O que a pessoa escreveu em Complete o pedido e ainda não confirmou. Só ela o vê."""
+        try:
+            return self._chamar("complemento.rascunho", {"usuario_id": usuario_id, "processo_id": compra_id, "campos": campos, "chegou": chegou})
+        except FonteIndisponivel as erro:
+            if "complemento.rascunho" in str(erro) and FUNCAO_ANTIGA in str(erro):       # nos segundos da publicação: a página abre com o que a pessoa enviou, e tenta guardar de novo
+                return {"recusado": "o sistema está sendo atualizado, e o rascunho ainda não foi guardado"}
+            raise
+
+    def confirmar_complemento(self, usuario_id: int, compra_id: int, enviado: dict) -> dict:
+        return self._chamar("complemento.confirmar", {"usuario_id": usuario_id, "processo_id": compra_id, **enviado})
+
+    def precos(self, usuario_id: int, compra_id: int, so_item: int | None = None, procura: bool = True) -> dict | None:
+        """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py), com as empresas consultadas. O item que ninguém pesquisou é pesquisado nesta chamada, e com
+        `procura` falso ele volta como está, sem esperar. Com `so_item`, só ele vem com os preços dentro, e com 0 é o primeiro que falta resolver."""
+        return self._chamar("consultadas.pesquisa", {"usuario_id": usuario_id, "processo_id": compra_id, **({} if procura else {"procura": False}), **({} if so_item is None else {"so_item": so_item})})
+
+    def precos_do_item(self, usuario_id: int, compra_id: int, item_id: int) -> dict | None:
+        """O item que a pessoa abriu, com os preços, as respostas e as empresas consultadas."""
+        return self._chamar("consultadas.um_item", {"usuario_id": usuario_id, "processo_id": compra_id, "item_id": item_id})
+
+    def confere_os_precos(self) -> bool:
+        """Se há um modelo para conferir os preços achados. Sem a chave dele no ambiente, a página fica com a pesquisa que o banco faz sozinho."""
+        return bool(_parametro_do_juiz())
+
+    def preparar_precos(self, usuario_id: int, compra_id: int) -> dict:
+        """Confere os itens que faltam (contato/preparo_dos_precos.py). Volta {prontos, faltam}. O modelo fora do ar não segura a página: ela abre com a pesquisa que o banco faz sozinho."""
+        from contato import juiz_da_base_de_leitura as juiz, preparo_dos_precos
+        parametro = _parametro_do_juiz()
+        try:
+            feito = preparo_dos_precos.preparar(self._chamar, usuario_id, compra_id, juiz.chave_do_parametro(parametro)) if parametro else {}
+        except juiz.ErroDoJuiz as erro:
+            print(para_o_log(f"[tela-do-piloto] preparo dos precos: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+            feito = {}
+        andou = not feito.get("faltam") and self.seguir_a_sugestao(usuario_id, compra_id)      # o valor saiu: a justificativa da compra pequena vai sozinha para quem aprova
+        return {"prontos": feito.get("prontos", 0), "faltam": feito.get("faltam", 0), **({"andou": True} if andou else {}), **({"esperando": feito["esperando"]} if feito.get("esperando") else {})}
+
+    def anexo_da_cotacao(self, usuario_id: int, compra_id: int, cotacao_id: int) -> dict | None:
+        """O arquivo que a empresa mandou com o preço: {nome, tipo, base64}."""
+        return self._chamar("precos.anexo", {"usuario_id": usuario_id, "processo_id": compra_id, "acao_id": cotacao_id})
+
+    def anotar_consulta(self, usuario_id: int, compra_id: int, item_id: int, acao: str, **mais: Any) -> dict:
+        """Anota a empresa que recebeu o pedido de preço, ou desfaz a anotação (contato/empresas_consultadas.py)."""
+        return self._chamar("consultadas.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "item_id": item_id, "acao": acao, **mais})
+
+    def anotar_preco(self, usuario_id: int, compra_id: int, item_id: int, acao: str, **mais: Any) -> dict:
+        """Tira ou põe um preço, justifica, anota ou desfaz a resposta de uma empresa. O banco refaz a conta."""
+        return self._chamar("precos.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "item_id": item_id, "acao": acao, "devolve": False, **mais})
+
+    def pesquisar_de_novo(self, usuario_id: int, compra_id: int) -> dict:
+        """Anota o pedido de pesquisa nova em cada item: {pedidos}. O preço de antes vale até o preparo terminar."""
+        return self._chamar("precos.pedir_de_novo", {"usuario_id": usuario_id, "processo_id": compra_id})
+
+    def justificar_todas(self, usuario_id: int, compra_id: int) -> dict:
+        """Grava as justificativas que o sistema já escreveu, todas numa chamada só: {feitas}."""
+        return self._chamar("precos.justificar_todas", {"usuario_id": usuario_id, "processo_id": compra_id})
 
     def documento(self, usuario_id: int, compra_id: int, tipo: str, depois_de: int = 0) -> dict | None:
         """A compra e o documento por partes (contato/documentos_do_processo.py). Com `depois_de`, só o que mudou."""
         return self._chamar("documento.ler", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "depois_de": depois_de})
 
-    def comecar_documento(self, usuario_id: int, compra_id: int, tipo: str, de_novo: bool = False) -> dict:
-        return self._chamar("documento.comecar", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "de_novo": de_novo})
+    def comecar_documento(self, usuario_id: int, compra_id: int, tipo: str, de_novo: bool = False, sobre: int | None = None) -> dict:
+        return self._chamar("documento.comecar", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "de_novo": de_novo, **({} if sobre is None else {"sobre": sobre})})
 
     def retomar_documento(self, usuario_id: int, compra_id: int, tipo: str) -> dict:
         return self._chamar("documento.retomar", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo})
@@ -273,12 +446,37 @@ class Fonte:
     def corrigir_parte(self, usuario_id: int, compra_id: int, tipo: str, ordem: int, texto: str, sobre: int) -> dict:
         return self._chamar("documento.corrigir_parte", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "ordem": ordem, "texto": texto, "sobre": sobre})
 
-    def parte_de_novo(self, usuario_id: int, compra_id: int, tipo: str, ordem: int) -> dict:
-        return self._chamar("documento.escrever_parte_de_novo", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "ordem": ordem})
+    def trocar_dado(self, usuario_id: int, compra_id: int, tipo: str, visto: str, escolhidas: list[int]) -> dict:
+        return self._chamar("documento.trocar_dado", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "visto": visto, "escolhidas": escolhidas})
 
-    def encaixar(self, textos: list[str]) -> list[dict]:
+    def desfazer_troca(self, usuario_id: int, compra_id: int, tipo: str, troca: int) -> dict:
+        return self._chamar("documento.desfazer_troca", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "troca": troca})
+
+    def devolver_o_termo(self, usuario_id: int, compra_id: int) -> dict:
+        return self._chamar("documento.devolver_o_termo", {"usuario_id": usuario_id, "processo_id": compra_id})
+
+    def parte_de_novo(self, usuario_id: int, compra_id: int, tipo: str, ordem: int, sobre: int) -> dict:
+        return self._chamar("documento.escrever_parte_de_novo", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "ordem": ordem, "sobre": sobre})
+
+    def encaixar(self, usuario_id: int, textos: list[str]) -> list[dict]:
         """O item do catálogo federal em que cada texto livre se encaixa (pedido.encaixar), com as alternativas. Item vazio: nada encaixou."""
-        return self._chamar("pedido.encaixar", {"textos": textos})["encaixes"]
+        return self._chamar("pedido.encaixar", {"usuario_id": usuario_id, "textos": textos})["encaixes"]
+
+    def candidatos(self, texto: str, nomes: list[str]) -> list[dict]:
+        """Os itens do catálogo que o modelo lê para escolher o da linha (pedido.candidatos)."""
+        return self._chamar("pedido.candidatos", {"texto": texto, "nomes": nomes})["itens"]
+
+    def medidas(self, texto: str, rotulo: str, codigos: list[int]) -> list[dict]:
+        """Um item do catálogo por medida, para a pergunta da medida que falta no pedido (pedido.medidas)."""
+        return self._chamar("pedido.medidas", {"texto": texto, "rotulo": rotulo, "codigos": codigos})["itens"]
+
+    def anotar_o_que_falta_pensar(self, usuario_id: int, respostas: dict[str, dict]) -> None:
+        """O texto em que o modelo não terminou de pensar vai para a lista do programa do Mac, sem a página esperar. A escolha inteira a porta única já guardou."""
+        if self._disparar is not None:
+            try:
+                self._disparar("item_ja_escolhido.guardar", {"usuario_id": usuario_id, "respostas": respostas})
+            except (FonteIndisponivel, nuvem.NuvemErro) as erro:
+                print(para_o_log(f"[tela-do-piloto] anotar o item que falta pensar: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
 
     def abrir_pedido(self, usuario_id: int, secretaria: str, itens: list[dict], pagina: str = "") -> dict:
         """Abre o pedido pelo catálogo. Volta aberto=True com o id e a referência, ou aberto=False com o texto da regra que recusou.
@@ -291,33 +489,26 @@ class Fonte:
                                                              **({"tipo": tipo} if tipo else {}), **({"forma": forma} if forma else {})})
 
     def tres_compras(self, usuario_id: int, tipo: str, objeto: str, secretaria: str | None = None, forma: str | None = None,
-                     so_palavras: bool = False, adiantada: Any = None) -> dict:
+                     so_palavras: bool = False, adiantada: Any = None, prazo_s: float | None = None) -> dict:
         """As 3 compras parecidas de Contagem, com a escolhida pelo modelo na frente (contato/tela_compras_parecidas.py). `so_palavras` pula o
         vetor de sentido e dá menos tempo ao modelo: é o pedido que a página faz aos 12 s de espera, e que tem de voltar antes dos 20 s. `adiantada` é o
-        que adiantar_a_busca devolveu para este mesmo objeto."""
+        que adiantar_a_busca devolveu para este mesmo objeto. `prazo_s` é o tempo da busca inteira nas três que saem na página da compra (contato/modelo_em_tres.py): o vetor e o
+        modelo que passam dele ficam de fora, e a lista sai com o que chegou."""
         from contato import tela_compras_parecidas
         if so_palavras:
             return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=None, secretaria=secretaria,
-                                                 forma=forma, prazo_s=tela_compras_parecidas.PRAZO_SO_PALAVRAS_S, guardar=self.guardar_respostas)
+                                                 forma=forma, prazo_s=tela_compras_parecidas.PRAZO_SO_PALAVRAS_S, guarda=self.respostas_guardadas(usuario_id))
         adiantada = adiantada or adiantar_a_busca(objeto)
+        if prazo_s is not None:
+            return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=lambda _: _o_vetor_no_prazo(adiantada),
+                                                 secretaria=secretaria, forma=forma, prazo_s=prazo_s, guarda=self.respostas_guardadas(usuario_id))
         return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=lambda _: adiantada.result(),
-                                             secretaria=secretaria, forma=forma, guardar=self.guardar_respostas)
+                                             secretaria=secretaria, forma=forma, guarda=self.respostas_guardadas(usuario_id))
 
-    def respostas_guardadas(self, chaves: list[str]) -> dict[str, dict]:
-        """O que o modelo já respondeu a estas mesmas perguntas. Se o banco não diz, a tela pergunta ao modelo, como na primeira vez."""
-        try:
-            return self._chamar("respostas_guardadas.ler", {"chaves": chaves})["respostas"]
-        except FonteIndisponivel as erro:
-            print(para_o_log(f"[tela-do-piloto] respostas guardadas: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
-            return {}
-
-    def guardar_respostas(self, respostas: dict[str, dict]) -> None:
-        """Guarda para as próximas vezes, sem a página esperar. A falha só custa perguntar de novo."""
-        if respostas and self._disparar is not None:
-            try:
-                self._disparar("respostas_guardadas.guardar", {"respostas": respostas})
-            except (FonteIndisponivel, nuvem.NuvemErro) as erro:
-                print(para_o_log(f"[tela-do-piloto] guardar as respostas: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+    def respostas_guardadas(self, usuario_id: int) -> Any:
+        """A porta das respostas que o modelo já deu à prefeitura desta pessoa (contato/respostas_guardadas.py). Guardar não faz a página esperar: sem quem dispare, nada se guarda."""
+        from contato.respostas_guardadas import PelaFuncaoDoBanco
+        return PelaFuncaoDoBanco(self._chamar, usuario_id, self._disparar or (lambda *_: None), espera=self._disparar is not None)
 
     def registrar(self, linha: dict) -> None:
         """Manda gravar uma linha do registro de acesso, sem a página esperar. A falha não derruba a página de ninguém: ela aparece no log, e a nuvem repete sozinha
@@ -353,7 +544,11 @@ class Fonte:
 
     def busca(self, usuario_id: int, q: str, tipo: str = "", pagina: int = 1) -> dict:
         """O que bate com o texto, já limitado pelo banco ao que esse usuário pode ver. Com `tipo`, a página pedida dele."""
-        return self._chamar("busca.buscar", {"usuario_id": usuario_id, "q": q, **({"tipo": tipo, "pagina": pagina} if tipo else {})})
+        return self._pedir("busca.buscar", self.pedido_da_busca(usuario_id, q, tipo, pagina))
+
+    @staticmethod
+    def pedido_da_busca(usuario_id: int, q: str, tipo: str = "", pagina: int = 1) -> dict:
+        return {"usuario_id": usuario_id, "q": q, **({"tipo": tipo, "pagina": pagina} if tipo else {})}
 
     def custo(self, filtros: dict) -> dict:
         """O relatório de custo de IA (chamadas_de_ia.relatorio) com os filtros que têm valor."""
@@ -361,7 +556,11 @@ class Fonte:
 
     def fornecedores(self, usuario_id: int, p: dict) -> dict:
         """As empresas que já venderam, com os contratos de cada uma, iguais para todo usuário logado (fornecedores.listar da função do banco)."""
-        return self._chamar("fornecedores.listar", {"usuario_id": usuario_id, "q": p["q"], "ordem": p["ordem"], "pagina": p["pagina"]})
+        return self._pedir("fornecedores.listar", self.pedido_dos_fornecedores(usuario_id, p))
+
+    @staticmethod
+    def pedido_dos_fornecedores(usuario_id: int, p: dict) -> dict:
+        return {"usuario_id": usuario_id, "q": p["q"], "ordem": p["ordem"], "pagina": p["pagina"]}
 
     def empresa(self, usuario_id: int, cnpj: str) -> dict:
         """O nome da empresa da aba e os órgãos que ficam fora do pedido à captação (fornecedores.empresa da função do banco)."""
@@ -377,18 +576,29 @@ class Fonte:
 
 def fonte_pela_lambda(funcao: str, api: Any = None, guardar_cascata_segundos: float = CASCATA_SEGUNDOS) -> Fonte:
     def chamar(op: str, argumentos: dict, leitura_s: float | None = None) -> Any:
-        try:
-            dados = nuvem.invocar(funcao, {"op": op, **argumentos}, api=api, **({"leitura_s": leitura_s} if leitura_s is not None else {}))
-        except nuvem.NuvemErro as erro:
-            raise FonteIndisponivel(str(erro)) from None
+        fim = time.monotonic() + nuvem.tempo_na_fila()
+        while True:
+            try:
+                dados = nuvem.invocar(funcao, {"op": op, **argumentos}, api=api, **({"leitura_s": leitura_s} if leitura_s is not None else {}))
+            except nuvem.NuvemErro as erro:
+                raise (SemVaga if isinstance(erro, nuvem.FuncaoCheia) else FonteIndisponivel)(str(erro)) from None
+            if not (isinstance(dados, dict) and BANCO_CHEIO in str(dados.get("erro", "")) and time.monotonic() < fim):
+                break
+            time.sleep(nuvem.pausa_na_fila(0))
         if not isinstance(dados, dict) or dados.get("ok") is not True:
             motivo = dados.get("erro") if isinstance(dados, dict) else dados
-            raise (SemAcesso if FORA_DO_CADASTRO in str(motivo) else FonteIndisponivel)(f"{op} recusado: {para_o_log(motivo)[:200]}")
+            raise (SemAcesso if FORA_DO_CADASTRO in str(motivo) else SemVaga if BANCO_CHEIO in str(motivo) else FonteIndisponivel)(f"{op} recusado: {para_o_log(motivo)[:200]}")
         return dados.get("resultado")
     return Fonte(chamar, guardar_cascata_segundos, disparar=lambda op, argumentos: nuvem.disparar(funcao, {"op": op, **argumentos}, api=api))
 
 
 _FONTES: dict[str, Fonte] = {}
+
+
+def _parametro_do_juiz() -> str:
+    """O nome do parâmetro com a chave do modelo pequeno, o mesmo das compras parecidas. Vazio quer dizer que este ambiente não tem modelo."""
+    from contato import juiz_da_base_de_leitura as juiz
+    return os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
 
 
 def _fonte_do_container(funcao: str) -> Fonte:
@@ -400,13 +610,17 @@ def _fonte_do_container(funcao: str) -> Fonte:
 
 def fonte_direta(con: Any) -> Fonte:
     """A mesma fonte, chamando a operação no banco de uma conexão aberta (para teste e para o ensaio local)."""
+    from contato.acesso_do_piloto import AcessoNegado
     from contato.lambdas import compras_banco  # as operações acesso.* moram na função do banco do piloto
 
-    from contato.acesso_do_piloto import AcessoNegado
+    # No ar cada chamada tem a conexão dela. Aqui a conexão é uma só, e duas operações juntas misturariam as transações: a resposta do modelo é guardada enquanto os cartões são lidos.
+    # Quem já está numa operação pode chamar outra: com a trava comum ela esperaria por si mesma para sempre (28/12/2026)
+    uma_por_vez = threading.RLock()
 
     def chamar(op: str, argumentos: dict, leitura_s: float | None = None) -> Any:
         try:
-            return compras_banco.executar(con, op, argumentos)
+            with uma_por_vez:
+                return compras_banco.executar(con, op, argumentos)
         except AcessoNegado as erro:
             raise (SemAcesso if FORA_DO_CADASTRO in str(erro) else FonteIndisponivel)(str(erro)) from None
     return Fonte(chamar, disparar=lambda op, argumentos: chamar(op, argumentos) and None)
@@ -473,6 +687,8 @@ def _para_entrar(evento: dict, base: str, sessao: str | None) -> dict:
     rota = "/" + str(evento.get("rawPath") or "/").removeprefix(base).strip("/")
     consulta = "&".join(c for c in str(evento.get("rawQueryString") or "").split("&") if c and c != "lista=1")
     volta = _pagina_de_volta(f"{base}{rota}{'?' + consulta if consulta else ''}", base) if http.upper() == "GET" and rota != "/" else ""
+    if http.upper() == "POST" and (rota == "/compras-parecidas" or rota in PAGINAS_DA_COMPRA) and "processo=" in (dela := _para_onde_volta(evento, base)[0]):
+        volta = _pagina_de_volta(dela, base)      # o envio não se refaz, e a pessoa volta à página da mesma compra
     pares = {**({"motivo": "tempo"} if sessao else {}), **({"volta": volta} if volta else {})}
     return _redireciona(base, "/entrar" + ("?" + urlencode(pares) if pares else ""), [_cookie("", base, 0)] if sessao else None)
 
@@ -489,6 +705,11 @@ def _resposta(codigo: int, corpo: str, cookies: list[str] | None = None, extra: 
     if cookies:
         r["cookies"] = cookies
     return r
+
+
+def _em_json(codigo: int, dados: dict) -> dict:
+    """A resposta que o programa da página lê. No envio sem trocar de página, `aviso` é a frase do que faltou, e `ir`, o endereço que a página abre depois de gravar."""
+    return _resposta(codigo, json.dumps(dados, ensure_ascii=False), extra={"content-type": "application/json; charset=utf-8"})
 
 
 def _redireciona(base: str, destino: str, cookies: list[str] | None = None) -> dict:
@@ -517,13 +738,55 @@ def _campos(bruto: str) -> dict[str, str]:
     return {k: v[0] if k in CAMPOS_CRUS else limpo_com_linhas(v[0]) if k in CAMPOS_COM_LINHAS else limpo(v[0]) for k, v in parse_qs(bruto, keep_blank_values=True).items() if v}
 
 
+def _formulario_com_arquivo(evento: dict) -> dict[str, str]:
+    """O envio que leva um arquivo, como a proposta da empresa em /precos. Os campos saem limpos como nos outros formulários. O arquivo sai em <campo>_nome e <campo>_base64, e o que
+    passa do tamanho sai só com o nome e com <campo>_grande, para a página dizer o que houve."""
+    corpo = base64.b64decode(evento.get("body") or "") if evento.get("isBase64Encoded") else str(evento.get("body") or "").encode("utf-8", errors="replace")
+    limite = re.search(r'boundary="?([^";,\s]{1,70})"?', _cabecalho(evento, "content-type"), re.IGNORECASE)
+    campos: dict[str, str] = {}
+    for parte in (b"\r\n" + corpo).split(b"\r\n--" + limite[1].encode())[1:-1] if limite else ():
+        cabecalho, _, dados = parte.partition(b"\r\n\r\n")
+        nome = re.search(rb';\s*name="([^"]{1,60})"', cabecalho)
+        if nome is None:
+            continue
+        campo, arquivo = nome[1].decode("ascii", errors="ignore"), re.search(rb';\s*filename="([^"]*)"', cabecalho)
+        if arquivo is None:
+            texto = dados[:TEXTO_NO_ENVIO_COM_ARQUIVO if campo in CAMPOS_COM_LINHAS else TAMANHO_MAXIMO_DO_CORPO].decode("utf-8", errors="replace")
+            campos.setdefault(campo, texto if campo in CAMPOS_CRUS else limpo_com_linhas(texto) if campo in CAMPOS_COM_LINHAS else limpo(texto))
+        elif arquivo[1] and dados:
+            campos[f"{campo}_nome"] = limpo(arquivo[1].decode("utf-8", errors="replace").replace("\\", "/").rsplit("/", 1)[-1])[-160:]
+            campos[f"{campo}_grande" if len(dados) > ARQUIVO_MAXIMO else f"{campo}_base64"] = "1" if len(dados) > ARQUIVO_MAXIMO else base64.b64encode(dados).decode("ascii")
+    return campos
+
+
 def _formulario(evento: dict, maximo: int = TAMANHO_MAXIMO_DO_CORPO) -> dict[str, str]:
+    if _cabecalho(evento, "content-type").lower().startswith("multipart/form-data"):
+        return _formulario_com_arquivo(evento) if str(evento.get("rawPath") or "").rstrip("/").endswith(ROTA_COM_ARQUIVO) else {}
+    corpo = _corpo(evento)
+    return {} if len(corpo) > maximo else _campos(corpo)
+
+
+def _corpo(evento: dict) -> str:
     corpo = evento.get("body") or ""
-    if evento.get("isBase64Encoded"):
-        corpo = base64.b64decode(corpo).decode("utf-8", errors="replace")
-    if len(corpo) > maximo:
-        return {}
-    return _campos(corpo)
+    return base64.b64decode(corpo).decode("utf-8", errors="replace") if evento.get("isBase64Encoded") else str(corpo)
+
+
+NUMERO_NO_CORPO = re.compile(r'(?:(?:^|&)ui_envio=|name="ui_envio"\r\n\r\n)(' + envio_unico.NUMERO.pattern + r')(?=&|\r\n|$)')
+
+
+def _metodo(evento: dict) -> str:
+    return (evento.get("requestContext", {}).get("http", {}).get("method") or evento.get("httpMethod") or "GET").upper()
+
+
+def _numero_do_envio(evento: dict) -> str | None:
+    """O número que o pacote de interface põe em cada envio. O mesmo conteúdo, mandado de novo, leva o mesmo número."""
+    achado = NUMERO_NO_CORPO.search(_corpo(evento)) if _metodo(evento) == "POST" else None
+    return achado[1] if achado else None
+
+
+def _sem_sair(evento: dict) -> bool:
+    """O envio veio do programa da página, que não troca de página (data-ui-envia) e lê a resposta em JSON."""
+    return _metodo(evento) == "POST" and _cabecalho(evento, "x-requested-with") == "interface"
 
 
 def _consulta(evento: dict) -> dict[str, str]:
@@ -533,12 +796,21 @@ def _consulta(evento: dict) -> dict[str, str]:
     return {k: v for k, v in _campos(str(bruto)[:600]).items() if v}
 
 
+def _por_pagina(evento: dict, consulta: dict[str, str]) -> int:
+    """Quantos itens a pessoa quer por página. A escolha vem no endereço e fica no computador dela (o interface.js guarda em ui_por_pagina), e vale nas outras listas."""
+    guardado = next((c.partition("=")[2] for c in evento.get("cookies") or [] if c.startswith("ui_por_pagina=")), "")
+    pedido = consulta.get("por_pagina") or guardado
+    return int(pedido) if pedido in map(str, visual.ESCOLHAS_POR_PAGINA) else visual.POR_PAGINA
+
+
 def _valor(texto: str) -> Decimal | None:
     """O número que a pessoa digita, em reais ou em quantidade, lido como se escreve aqui: em 1.234,56, 1.000 e 1.234.567 o ponto separa o milhar, e em 1234.56, 1.5 e 0.250
     separa a parte menor que um. Todo campo de número das telas passa por aqui. Vazio ou inválido vira None (o filtro some, a tela não quebra)."""
     t = (texto or "").replace("R$", "").replace(" ", "")
     if not t:
         return None
+    if re.fullmatch(r"\d{1,3}(,\d{3})+\.\d{1,2}", t):          # 195,500.00, copiado de uma planilha em inglês: lido como o daqui, virava 195,50
+        t = t.replace(",", "")
     t = t.replace(".", "").replace(",", ".") if "," in t or re.fullmatch(r"[1-9]\d{0,2}(\.\d{3})+", t) else t
     try:
         v = Decimal(t)
@@ -622,9 +894,9 @@ def linhas_do_custo(relatorio: dict, cotacoes: dict[str, dict]) -> tuple[list[di
 
     em_reais = cotacao_dolar.reais_das_linhas(relatorio["por_linha_dia"], cotacoes)
     linhas = [{"passo": l["passo"], "documento": l["documento"], "tipo": l["tipo"], "modelo": l["modelo"], "chamadas": int(l["chamadas"]),
-               "falharam": int(l["falharam"]), "usd": _quatro_casas(l["custo_usd"]),
+               "falharam": int(l["falharam"]), "sem_pagar": int(l.get("sem_pagar", 0)), "usd": _quatro_casas(l["custo_usd"]),
                "brl": _quatro_casas(em_reais.get((l["passo"], l["documento"], l["tipo"], l["modelo"]), Decimal(0)))} for l in relatorio["por_linha"]]
-    total = {"chamadas": sum(l["chamadas"] for l in linhas), "falharam": sum(l["falharam"] for l in linhas),
+    total = {"chamadas": sum(l["chamadas"] for l in linhas), "falharam": sum(l["falharam"] for l in linhas), "sem_pagar": sum(l["sem_pagar"] for l in linhas),
              "usd": sum((l["usd"] for l in linhas), Decimal(0)), "brl": sum((l["brl"] for l in linhas), Decimal(0))}
     por_tipo = []
     for t in sorted({l["tipo"] for l in linhas}, key=lambda t: chamadas_de_ia.TIPOS.index(t)):
@@ -634,16 +906,40 @@ def linhas_do_custo(relatorio: dict, cotacoes: dict[str, dict]) -> tuple[list[di
     return linhas, total, por_tipo
 
 
+def custo_por_dia(relatorio: dict, cotacoes: dict[str, dict]) -> list[dict]:
+    """O gasto de cada dia, do mais novo para o mais antigo: {"dia", "usd", "brl", "tipos": {tipo: dólares}}."""
+    dias: dict[str, dict] = {}
+    for l in relatorio["por_linha_dia"]:
+        d, usd = dias.setdefault(l["dia"], {"dia": l["dia"], "usd": Decimal(0), "tipos": {}}), Decimal(str(l["custo_usd"]))
+        d["usd"] += usd
+        d["tipos"][l["tipo"]] = d["tipos"].get(l["tipo"], Decimal(0)) + usd
+    return [{**d, "brl": d["usd"] * cotacoes[d["dia"]]["venda"]} for d in sorted(dias.values(), key=lambda d: d["dia"], reverse=True)]
+
+
+def credito_da_chave() -> dict[str, Any] | None:
+    """Quanto já foi gasto do crédito da conta da IA e quanto sobra, pela mesma soma que manda os e-mails (contato/gasto_da_chave.py). None quando a nuvem não respondeu ou
+    a página roda fora dela, e aí a tela diz que não conseguiu ler."""
+    parametro = os.environ.get(VARIAVEL_DO_CREDITO, "")
+    if not parametro:
+        return None
+    from contato import gasto_da_chave  # só aqui: o resto da tela não paga a importação
+    try:
+        return gasto_da_chave.situacao(nuvem.LeituraLeve, parametro, datetime.now(FUSO_DO_BRASIL))
+    except Exception as erro:  # noqa: BLE001 - a página do custo abre mesmo sem o crédito
+        print(para_o_log(f"[tela-do-piloto] sobra do credito sem leitura: {type(erro).__name__}"), file=sys.stderr, flush=True)
+        return None
+
+
 def cotacoes_do_relatorio(fonte: Fonte, relatorio: dict, buscar: Any = None, hoje: date | None = None) -> dict[str, dict]:
-    """A PTAX de cada dia com chamada no relatório. Busca no Banco Central só o dia que ainda não está gravado, e grava o que achou."""
+    """A PTAX de cada dia com chamada no relatório. Busca no Banco Central, num pedido só, os dias que ainda não estão gravados, e grava o que achou."""
     from contato import cotacao_dolar
 
     dias = [l["dia"] for l in relatorio["por_linha_dia"]]
     if not dias:
         return {}
-    gravadas = fonte.cotacoes_gravadas()
+    gravadas = relatorio["cotacoes"] if "cotacoes" in relatorio else fonte.cotacoes_gravadas()
     cotacoes, novas = cotacao_dolar.cotacoes_dos_dias(dias, gravadas, hoje or datetime.now(FUSO_DO_BRASIL).date(),
-                                                      buscar or cotacao_dolar.buscar_ptax)
+                                                      buscar or cotacao_dolar.buscar_periodo)
     try:
         fonte.gravar_cotacoes(novas)
     except FonteIndisponivel:
@@ -654,11 +950,11 @@ def cotacoes_do_relatorio(fonte: Fonte, relatorio: dict, buscar: Any = None, hoj
 def exportar_custo(linhas: list[dict], total: dict) -> str:
     saida = io.StringIO()
     escritor = csv.writer(saida, delimiter=";", lineterminator="\r\n")
-    escritor.writerow(["Passo", "Documento", "Tipo", "Modelo", "Chamadas", "Custo (US$)", "Custo (R$)"])
+    escritor.writerow(["Passo", "Documento", "Tipo", "Modelo", "Chamadas", "Sem pagar", "Custo (US$)", "Custo (R$)"])
     for l in linhas:
-        escritor.writerow([_csv_seguro(l["passo"]), _csv_seguro(l["documento"]), visual.rotulo_do_tipo(l["tipo"]), _csv_seguro(l["modelo"]),
-                           l["chamadas"], f"{l['usd']:.4f}".replace(".", ","), f"{l['brl']:.4f}".replace(".", ",")])
-    escritor.writerow(["Total", "", "", "", total["chamadas"], f"{total['usd']:.4f}".replace(".", ","), f"{total['brl']:.4f}".replace(".", ",")])
+        escritor.writerow([_csv_seguro(l["passo"]), _csv_seguro(l["documento"]), visual.rotulo_do_tipo(l["tipo"]), _csv_seguro(visual.rotulo_do_modelo(l["modelo"])),
+                           l["chamadas"], l["sem_pagar"], f"{l['usd']:.4f}".replace(".", ","), f"{l['brl']:.4f}".replace(".", ",")])
+    escritor.writerow(["Total", "", "", "", total["chamadas"], total["sem_pagar"], f"{total['usd']:.4f}".replace(".", ","), f"{total['brl']:.4f}".replace(".", ",")])
     return "\ufeff" + saida.getvalue()
 
 
@@ -698,6 +994,7 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
            buscar_cotacao: Any = None) -> dict:
     """Por aqui passa todo pedido, e cada um deixa uma linha no registro de acesso (contato/registro_de_acesso.py), já com a resposta pronta. O módulo da página que quer
     dizer melhor o que houve põe na resposta a chave "registro", com o_que e detalhe em nome fixo, e ela sai daqui antes de a resposta voltar."""
+    fonte.comecar(_numero_do_envio(evento))
     comecou = time.time() if agora is None else agora
     sessao = _cookie_do_pedido(evento)
     quem = usuario_da_sessao(segredo, sessao, agora)
@@ -705,6 +1002,9 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
     try:
         resposta = _tratar(evento, dentro, segredo, base, agora, plano, buscar_cotacao)
         dentro.conferir_sessao()
+    except EnvioJaGravado as erro:
+        print(para_o_log(f"[tela-do-piloto] envio repetido, ja gravado: {erro}"), file=sys.stderr, flush=True)
+        resposta = _redireciona(base, _para_onde_volta(evento, base)[0].removeprefix(base))
     except SemAcesso as erro:
         print(para_o_log(f"[tela-do-piloto] sessao fechada: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
         resposta = {**_redireciona(base, "/entrar", [_cookie("", base, 0)]), "registro": {"o_que": "recusado", "detalhe": "acesso-fechado"}}
@@ -713,10 +1013,14 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
         raise
     _registrar(evento, fonte, segredo, base, agora, comecou, resposta)
     resposta.pop("registro", None)
-    return resposta
+    destino = resposta["headers"].get("location", "") if resposta["statusCode"] == 303 and _sem_sair(evento) else ""
+    if not destino or destino.startswith(f"{base}/entrar"):       # a sessão que acabou leva à entrada como sempre, e o pacote de interface a reconhece
+        return resposta
+    # quem enviou sem sair da página (data-ui-envia) recebe o endereço, e ela mesma o abre
+    return {**_em_json(200, {"ir": destino}), **({"cookies": resposta["cookies"]} if "cookies" in resposta else {})}
 
 
-SEM_REGISTRO = ("/static/", "/no-ar", "/renovar")       # as peças da página, a espera do sistema voltar e a sessão que se renova sozinha
+SEM_REGISTRO = ("/static/", "/no-ar", "/renovar", "/arquivo-que-nao-veio")       # as peças da página, a espera do sistema voltar, a sessão que se renova sozinha e o aviso do arquivo que não chegou
 
 
 def _registrar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | None, comecou: float, resposta: dict) -> None:
@@ -737,8 +1041,7 @@ def _registrar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float
 
 
 def _metodo_e_rota(evento: dict, base: str) -> tuple[str, str]:
-    metodo = (evento.get("requestContext", {}).get("http", {}).get("method") or evento.get("httpMethod") or "GET").upper()
-    return metodo, "/" + str(evento.get("rawPath") or "/").removeprefix(base).strip("/")
+    return _metodo(evento), "/" + str(evento.get("rawPath") or "/").removeprefix(base).strip("/")
 
 
 def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | None, plano: Any, buscar_cotacao: Any) -> dict:
@@ -772,6 +1075,10 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
                 "registro": {"detalhe": porque, "conta": retorno.get("conta")}}
     if rota == "/renovar" and metodo == "POST":
         return _renovar(evento, fonte, usuario_id, sessao, base, segredo, agora)
+    if rota == "/arquivo-que-nao-veio" and metodo == "POST":    # a página pediu o arquivo 3 vezes e ele não chegou: a linha no registro vira o e-mail à equipe, com o limite por pessoa
+        if aceito := usuario_id is not None and _envio_do_proprio_site(evento):
+            aviso_de_lentidao.anotar_arquivo("/" + _formulario(evento).get("pagina", "").removeprefix(base).strip("/"), _assinar(segredo, f"aviso:{usuario_id}")[:12])
+        return _resposta(200 if aceito else 403, "{}", extra={"content-type": "application/json; charset=utf-8"})
     if rota == "/privacidade" and metodo == "GET":       # abre sem login: quem vai entrar precisa poder ler antes
         from contato import tela_da_privacidade  # só aqui: o resto da tela não paga a importação
         return _resposta(200, tela_da_privacidade.pagina(base), extra={"cache-control": "public, max-age=300"})
@@ -785,7 +1092,7 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
         # O botão Sair leva o token da sessão, como os outros formulários: um site de fora não derruba a sessão de ninguém. Sem cookie não há
         # sessão para derrubar, e o pedido só leva ao login.
         if sessao and not _token_confere(_formulario(evento), segredo, sessao):
-            return _envio_recusado(base, _cascata(fonte, usuario_id, segredo, sessao) if usuario_id is not None else None)
+            return _envio_recusado(evento, base, _cascata(fonte, usuario_id, segredo, sessao) if usuario_id is not None else None, marca="")
         if usuario_id is not None:
             fonte.esquecer_cascata(usuario_id)
         return _redireciona(base, "/entrar", [_cookie("", base, 0)])
@@ -807,8 +1114,9 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
         return _resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", base))
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
-    cascata = _cascata(fonte, usuario_id, segredo, sessao)
     consulta = _consulta(evento)
+    _adiantar_a_lista(rota, fonte, usuario_id, consulta)
+    cascata = _cascata(fonte, usuario_id, segredo, sessao)
     central = cascata["usuario"]["papel"] == "central"
 
     def nao_achou(texto: str = "O endereço não leva a nenhuma página.") -> dict:
@@ -838,8 +1146,10 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
         if not (central and cascata["usuario"].get("ve_custo") is True) or len(partes) > 2 or (len(partes) == 2 and partes[1] != "exportar"):
             return nao_achou()  # quem não tem a permissão ve_custo (só a Bring Data) recebe o mesmo 404 de página que não existe
         p = parametros_do_custo(consulta)
-        relatorio = fonte.custo({"desde": p["de"], "ate": p["ate"], "passo": p["passo"], "tipo": p["tipo"], "modelo": p["modelo"]})
-        cotacoes = cotacoes_do_relatorio(fonte, relatorio, buscar_cotacao)
+        with ThreadPoolExecutor(1) as ao_lado:       # o crédito vem da métrica da conta, enquanto o banco soma
+            credito = ao_lado.submit(credito_da_chave) if len(partes) == 1 else None
+            relatorio = fonte.custo({"desde": p["de"], "ate": p["ate"], "passo": p["passo"], "tipo": p["tipo"], "modelo": p["modelo"]})
+            cotacoes = cotacoes_do_relatorio(fonte, relatorio, buscar_cotacao)
         linhas, total, por_tipo = linhas_do_custo(relatorio, cotacoes)
         if len(partes) == 2:
             return _resposta(200, exportar_custo(linhas, total), extra={"content-type": "text/csv; charset=utf-8",
@@ -850,7 +1160,8 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
         filtrado = any(p[k] for k in ("de", "ate", "passo", "tipo", "modelo"))
         return _resposta(200, visual.pagina_custo_ia(
             base=base, cascata=cascata, p=p, opcoes=relatorio["opcoes"], linhas=linhas, pagina_itens=linhas[inicio:inicio + exemplo.POR_PAGINA],
-            total=total, por_tipo=por_tipo, cotacoes=cotacoes, sem_registro=not linhas and not filtrado))
+            total=total, por_tipo=por_tipo, cotacoes=cotacoes, sem_registro=not linhas and not filtrado,
+            por_dia=custo_por_dia(relatorio, cotacoes), credito=credito.result()))
     if partes[0] != "plano-anual" or "plano-anual" not in visual.SISTEMAS_NA_NAVEGACAO or not any(s["slug"] == "plano-anual" for s in cascata["sistemas"]):
         return nao_achou("O endereço não leva a nenhum sistema.")
     try:
@@ -895,6 +1206,18 @@ def _token_confere(campos: dict[str, str], segredo: str, sessao: str | None) -> 
     return bool(sessao) and hmac.compare_digest(campos.get("token", "").encode(), token_do_formulario(segredo, sessao).encode())
 
 
+def _adiantar_a_lista(rota: str, fonte: Fonte, usuario_id: int, consulta: dict[str, str]) -> None:
+    """As duas páginas que toda pessoa abre e que têm uma lista só. O pedido tem de ser igual ao que a página faz depois: o diferente custa uma chamada a mais."""
+    if rota == "/busca":
+        from contato import busca_na_tela
+        p = busca_na_tela.parametros(consulta)
+        if len(p["q"]) >= 2:
+            fonte.adiantar(usuario_id, "busca.buscar", fonte.pedido_da_busca(usuario_id, **p))
+    elif rota == "/fornecedores" and not consulta.get("empresa"):
+        from contato import fornecedores_na_tela
+        fonte.adiantar(usuario_id, "fornecedores.listar", fonte.pedido_dos_fornecedores(usuario_id, fornecedores_na_tela.parametros(consulta)))
+
+
 def _cascata(fonte: Fonte, usuario_id: int, segredo: str, sessao: str | None) -> dict:
     """A cascata do usuário com o token do formulário desta sessão, que a casca de toda página põe no botão Sair. É uma cópia: a cascata
     guardada na Fonte vale para todas as sessões do usuário, e o token é de uma sessão só. A sessão aberta antes da última troca de senha não vale mais."""
@@ -920,9 +1243,19 @@ def _renovar(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
     return _resposta(200, json.dumps({"segundos": VALIDADE_SEGUNDOS}), [_cookie(nova, base, VALIDADE_SEGUNDOS)], json_)
 
 
-def _envio_recusado(base: str, cascata: dict | None) -> dict:
-    return _resposta(403, visual.pagina_de_erro("Envio recusado", "O formulário veio sem a confirmação da sua sessão, e nada foi gravado.",
-                                                base, cascata))
+SEM_CONFIRMACAO = "O formulário veio sem a confirmação da sua sessão, e nada foi gravado."
+# o envio que a página mandou sozinha: a primeira vez pode ter sido gravada, e a tela não diz o que não sabe
+SEM_SABER = "A sua sessão mudou durante o envio, e o sistema ainda está conferindo se ele foi gravado. Abra a página outra vez para ver. O que você escreveu continua na tela."
+
+
+def _envio_recusado(evento: dict, base: str, cascata: dict | None, marca: str = " data-envio-recusado") -> dict:
+    """O token do formulário é de uma sessão que já não vale. O envio que a página mandou sozinha (REENVIO) volta para a página de onde saiu, e ela devolve o que a pessoa escreveu.
+    Ele não diz que nada foi gravado, porque a primeira vez pode ter sido. No formulário que não sai da página (data-ui-envia) o texto continua nele.
+    No clique da pessoa, a marca diz ao tela.js para guardar o texto até ela abrir o formulário outra vez. O botão Sair não leva texto, e vai sem ela."""
+    if not _sem_sair(evento) and _formulario(evento, MAIOR_ENVIO_GUARDADO).get(REENVIO):
+        volta = "/pedido" if _metodo_e_rota(evento, base)[1] == "/pedido" else _para_onde_volta(evento, base)[0].removeprefix(base)
+        return {**_redireciona(base, volta), "registro": {"o_que": "recusado"}}
+    return _resposta(403, visual.pagina_de_erro("Envio recusado", SEM_CONFIRMACAO, base, cascata, marca))
 
 
 def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str, segredo: str) -> dict:
@@ -935,11 +1268,13 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
     from contato import usuarios_na_tela  # só aqui: o resto da tela não paga a importação
     cascata = _cascata(fonte, usuario_id, segredo, sessao)
     central = cascata["usuario"]["papel"] == "central"
-    nao_ha = lambda: _resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", base, cascata))  # noqa: E731
+    nao_ha = lambda: _resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", base, cascata))
     if not central and cascata["usuario"].get("cria_acessos") is not True:
         return nao_ha()
 
     def pagina(codigo: int = 200, **mais: Any) -> dict:
+        if codigo != 200 and _sem_sair(evento):      # o formulário com senha não sai da página: a frase entra no campo, e o que a pessoa escreveu continua lá
+            return _em_json(codigo, {"erros": {mais["campo_errado"]: mais["erro"]}} if mais.get("campo_errado") else {"aviso": mais["erro"]})
         lista = fonte.usuarios(usuario_id)
         if lista.get("listou") is False:            # o poder foi tirado agora há pouco, e a cascata guardada ainda não sabe
             fonte.esquecer_cascata(usuario_id)
@@ -957,7 +1292,7 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
         return pagina(feito=consulta.get("feito", ""), quem=_inteiro(consulta.get("quem", ""), 0, 0, 10 ** 9))
     campos = _formulario(evento)
     if not _token_confere(campos, segredo, sessao):
-        return _envio_recusado(base, cascata)
+        return _envio_recusado(evento, base, cascata)
     if campos.get("acao") == "nome" and central:
         alvo, quantos = campos.get("alvo", ""), campos.get("quantos", "")
         if campos.get("decisao") not in ("tirar", "deixar") or not re.fullmatch(r"[1-9]\d{0,8}", alvo) or not re.fullmatch(r"\d{1,6}", quantos):
@@ -987,6 +1322,8 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
             retorno = {**retorno, "mudou": retorno.get("nomeou"), "texto": None}
             if retorno.get("motivo") == "invalido":
                 return pagina(400, erro=usuarios_na_tela.FALTA_A_SECRETARIA_DE_QUEM_APROVA)
+        elif muda == "identifica":
+            retorno = fonte.identificar_usuario(usuario_id, int(alvo), *(campos.get(c, "")[:200] for c in ("cargo", "matricula", "portaria")))
         else:
             retorno = fonte.mudar_usuario(usuario_id, int(alvo), {"senha": campos["senha"]} if muda == "senha" else usuarios_na_tela.MUDANCAS[muda])
         if retorno.get("mudou") is not True:
@@ -994,10 +1331,10 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
                           erro="Dado fora da regra: " + str(retorno.get("texto")) + "." if retorno.get("texto") else usuarios_na_tela.FORA_DO_ALCANCE)
         fonte.esquecer_cascata(int(alvo))
         return {**_redireciona(base, f"/usuarios?feito={muda}&quem={int(alvo)}"), "registro": {"detalhe": f"{muda}-{int(alvo)}"}}
-    valores = {k: campos.get(k, "")[:200] for k in ("nome", "email", "papel", "secretaria", *(campo for campo, _, _ in usuarios_na_tela.APROVA))}
+    valores = {k: campos.get(k, "")[:200] for k in ("nome", "email", "papel", "secretaria", "cargo", "matricula", "portaria", *(campo for campo, _, _ in usuarios_na_tela.APROVA))}
     if not central:
         valores.update(papel="secretaria", secretaria=cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
-    de_novo = lambda codigo, texto, campo="": pagina(codigo, valores=valores, erro=texto, campo_errado=campo)  # noqa: E731
+    de_novo = lambda codigo, texto, campo="": pagina(codigo, valores=valores, erro=texto, campo_errado=campo)
     if not campos.get("senha") or campos.get("senha") != campos.get("senha2"):
         return de_novo(400, visual.SENHAS_DIFERENTES, "senha2")
     if valores["papel"] not in usuarios_na_tela.PERFIS:
@@ -1011,6 +1348,8 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
                                                "secretaria": valores["secretaria"] if valores["papel"] != "central" else "", "senha": campos["senha"],
                                                **({"cria_acessos": True} if com_o_poder else {})})
     if retorno.get("criado") is True:
+        if any(valores[c].strip() for c in ("cargo", "matricula", "portaria")):
+            fonte.identificar_usuario(usuario_id, int(retorno["id"]), valores["cargo"][:120], valores["matricula"][:30], valores["portaria"][:120])
         if aprova:                          # criar o acesso e dizer o que a pessoa aprova são um formulário só
             fonte.nomear_aprovador(usuario_id, int(retorno["id"]), aprova, valores["secretaria"])
         fonte.esquecer_cascata(usuario_id)  # quem grava usuário não deixa cascata guardada para trás (a lista de processos nunca é guardada)
@@ -1028,10 +1367,15 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     que precisa, a quantidade e a unidade, o sistema encaixa cada texto num item do catálogo e MOSTRA o item (código e descrição), e só então ela abre o
     pedido, que vira processo na etapa do pedido. A linha que o catálogo não atende segue com o texto dela (visual.SEM_ITEM). A secretaria abre só na dela (vem do acesso, nunca do
     formulário), e o setor central abre em nome da secretaria que escolher. Quem vê o quê é o banco (regra de acesso por linha).
-    acao=linha: o tela.js pede o item de uma linha só (24/12/2026), e volta o pedaço da coluna do item. Com p, é a troca pedida em Procurar outro.
+    acao=linha: o tela.js pede o item de uma linha só (24/12/2026), e volta o pedaço da coluna do item. Com p, é a troca pedida em Procurar outro. Com item e a, a linha já tinha
+    esse item, que saiu do texto a: ele continua, mesmo que a busca não o traga, a não ser que o texto seja outro.
+    acao=escolher: o tela.js pede ao modelo o item da mesma linha (27/12/2026). Sem resposta dele, volta 204, e a linha fica com a sugestão que já estava, sem aviso.
     acao=encaixar e acao=mais: os itens de todas as linhas, e uma linha a mais, para quem está sem JavaScript.
     acao=abrir: grava. Se alguma linha chega sem resposta, com o item de um texto que já mudou ou com uma troca por procurar, nada é gravado: a página volta com o item dela.
-    Os campos de cada linha n: t_n o texto, n_n a quantidade, u_n a unidade, i_n o item, b_n o nome que trocou o item, a_n o texto que gerou a lista na tela e p_n a troca digitada."""
+    O pedido só abre com item escolhido para o texto da linha (28/12/2026). A sugestão da busca, que aparece antes da escolha do modelo, volta para a pessoa conferir (_quem_escolheu).
+    Os campos de cada linha n: t_n o texto, n_n a quantidade, u_n a unidade, i_n o item, c_n quem o escolheu, b_n o nome que trocou o item, a_n o texto que gerou a lista na tela, p_n a troca digitada
+    e g_n o item que ela já tinha escolhido e a página não conseguiu mostrar, porque a consulta da linha não voltou (só a página aberta antes de 01/01/2027 o manda).
+    Cada número do catálogo entra uma vez só no pedido (_linha_repetida)."""
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
     cascata = _cascata(fonte, usuario_id, segredo, sessao)
@@ -1041,15 +1385,23 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         return _resposta(200, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=[], valores={}))
     campos = _formulario(evento, TAMANHO_MAXIMO_DO_CORPO + visual.LINHAS_DO_PEDIDO * TAMANHO_DA_LINHA_DO_PEDIDO)
     if not _token_confere(campos, segredo, sessao):
-        return _envio_recusado(base, cascata)
-    escrito = lambda nome: campos.get(nome, "")[:500]  # noqa: E731
+        return _envio_recusado(evento, base, cascata)
+    escrito = lambda nome: campos.get(nome, "")[:500]
     acao = campos.get("acao")
     if acao == "linha":
         n, texto, busca = campos.get("n", ""), escrito("t"), escrito("b")
         if not re.fullmatch(r"[1-9]\d{0,2}", n) or int(n) > visual.LINHAS_DO_PEDIDO or not texto:
             return _resposta(400, "")
-        linha = {"texto": texto, "busca": busca, "procura": escrito("p"), "item": campos.get("item", ""), "aplicada": busca or texto}
-        _encaixar(fonte, [linha])
+        linha = {"n": int(n), "texto": texto, "busca": busca, "procura": escrito("p"), "item": campos.get("item", ""), "aplicada": escrito("a")}
+        _encaixar(fonte, usuario_id, [linha], segredo)
+        return _resposta(200, visual.item_da_linha(int(n), linha))
+    if acao == "escolher":      # contato/escolha_do_item.py
+        n, texto = campos.get("n", ""), escrito("t")
+        if not re.fullmatch(r"[1-9]\d{0,2}", n) or int(n) > visual.LINHAS_DO_PEDIDO or not texto:
+            return _resposta(400, "")
+        linha = _escolher_pelo_modelo(fonte, usuario_id, texto, segredo, trouxe=campos.get("trouxe") == "1")
+        if not linha:
+            return _resposta(204, "")
         return _resposta(200, visual.item_da_linha(int(n), linha))
     valores = {"secretaria": campos.get("secretaria", "") if central else "",
                "linhas": min(_inteiro(campos.get("linhas", ""), 0) + (acao == "mais"), visual.LINHAS_DO_PEDIDO)}
@@ -1058,13 +1410,15 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         texto, quantidade_digitada, busca, procura = (escrito(f"{letra}_{n}") for letra in "tnbp")
         if not (texto or quantidade_digitada or busca or procura):
             continue
-        quantidade, unidade = _valor(quantidade_digitada), campos.get(f"u_{n}", "")
+        quantidade, unidade, guardado = _valor(quantidade_digitada), campos.get(f"u_{n}", ""), campos.get(f"g_{n}", "")
         if not texto or quantidade is None or quantidade <= 0:
             erro = erro or f"Cada linha precisa do texto do que você quer e de uma quantidade maior que zero. Confira a linha {n}."
         elif unidade and unidade not in visual.UNIDADES_DO_PEDIDO:
             erro = erro or "Escolha na lista a unidade de cada linha."
         linhas.append({"n": n, "texto": texto, "quantidade_digitada": quantidade_digitada, "quantidade": quantidade, "unidade": unidade,
-                       "item": campos.get(f"i_{n}", ""), "busca": busca, "procura": procura, "aplicada": escrito(f"a_{n}")})
+                       # sem JavaScript, a opção à vista que a pessoa marcou vem em v_n
+                       "item": guardado or campos.get(f"i_{n}", "") or campos.get(f"v_{n}", ""), "busca": busca, "procura": procura, "aplicada": (busca or texto) if guardado else escrito(f"a_{n}"),
+                       "por_mostrar": bool(guardado), "marca": campos.get(f"c_{n}", "")[:len(DA_PESSOA) + 500]})
     secretaria = valores["secretaria"] if central else (cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
     if not linhas:
         erro = visual.FALTA_TUDO
@@ -1074,79 +1428,234 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     def pagina(codigo: int, erro: str = "", aviso: str = "") -> dict:
         return _resposta(codigo, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores, erro=erro, aviso=aviso))
 
+    def mostrar(quais: list[dict]) -> None:
+        """A página inteira mostra o item de cada linha. O único item da linha vale como escolha dela no clique seguinte em Abrir pedido. Das opções, nenhuma volta escolhida por ela."""
+        for l in quais:
+            l["mostra"] = True
+            if not l["por_mostrar"] and not l["marca"]:      # a sugestão que ninguém escolheu
+                l["item"] = ""
+        _encaixar(fonte, usuario_id, quais, segredo)
+        for l in quais:
+            l.update(mostra=not l["marca"], marca=l["marca"] or DA_PESSOA + l["texto"])
+
     if acao == "mais":
-        _encaixar(fonte, [l for l in linhas if l["texto"]])
+        mostrar([l for l in linhas if l["texto"]])
         return pagina(200)
     if erro:
         return pagina(400, erro)
     if acao != "abrir":
-        _encaixar(fonte, linhas)
+        mostrar(linhas)
         return pagina(200)
-    # a_n é o texto que gerou a lista da linha. A linha sem item (visual.SEM_ITEM) também tem de ter sido mostrada assim
-    a_conferir = [l for l in linhas if l["procura"] or ((l["busca"] or l["aplicada"]) and (l["busca"] or l["texto"]) != l["aplicada"])
-                  or not re.fullmatch(rf"(material|servico):\d{{1,10}}|{visual.SEM_ITEM}", l["item"])]
-    if a_conferir:
-        _encaixar(fonte, linhas)
-        quais = [str(l["n"]) for l in a_conferir]
+
+    def conferir(estas: list[dict]) -> dict:
+        mostrar(linhas)
+        quais = [str(l["n"]) for l in estas]
         return pagina(200, aviso=f"Confira {'a linha ' + quais[0] if len(quais) == 1 else 'as linhas ' + ', '.join(quais[:-1]) + ' e ' + quais[-1]} e clique em "
                                  "Abrir pedido. Nada foi gravado ainda.")
+    # a_n é o texto que gerou a lista da linha. A linha sem item (visual.SEM_ITEM) também tem de ter sido mostrada assim
+    a_conferir = [l for l in linhas if l["procura"] or l["por_mostrar"] or ((l["busca"] or l["aplicada"]) and (l["busca"] or l["texto"]) != l["aplicada"])
+                  or not re.fullmatch(rf"(material|servico):\d{{1,10}}|{visual.SEM_ITEM}", l["item"]) or not _quem_escolheu(segredo, l)]
+    if a_conferir:
+        return conferir(a_conferir)
+    if repetida := _linha_repetida(linhas):
+        mostrar(linhas)
+        return pagina(400, "{} da linha {} já está na linha {}. Cada item entra uma vez só no pedido.".format(*repetida))
     itens = []
     for l in linhas:
         tipo, _, codigo = l["item"].partition(":")
         itens.append({"tipo": tipo if codigo else None, "codigo": int(codigo) if codigo else None, "quantidade": str(l["quantidade"]), "texto": l["texto"],
-                      "unidade": l["unidade"] or None})
+                      "unidade": l["unidade"] or None, "escolha": {"por": _quem_escolheu(segredo, l), "para": l["texto"]}})
     retorno = fonte.abrir_pedido(usuario_id, secretaria, itens, campos.get("pagina", "")[:64])
     if retorno.get("aberto") is True:
-        return _redireciona(base, f"/compra?processo={_inteiro(str(retorno.get('id') or ''), 0, 0, 10 ** 9)}&feito=aberta")
+        return _redireciona(base, f"/completar?processo={_inteiro(str(retorno.get('id') or ''), 0, 0, 10 ** 9)}&feito=aberta")
+    if retorno.get("conferir"):      # a resposta guardada deste texto tem outro item na frente
+        estas = [linhas[n] for n in retorno["conferir"]]
+        for l in estas:
+            l.update(marca="", item="")
+        return conferir(estas)
     return pagina(400, "Não foi possível abrir o pedido: " + str(retorno.get("texto") or "confira os campos") + ".")
 
 
-def _procurar(fonte: Fonte, textos: list[str]) -> dict[str, dict]:
+def _procurar(fonte: Fonte, usuario_id: int, textos: list[str]) -> dict[str, dict]:
     """{texto: o encaixe dele no catálogo}, sem repetir texto."""
-    achados: dict[str, dict] = {}
     unicos = list(dict.fromkeys(textos))
-    for i in range(0, len(unicos), TEXTOS_POR_CONSULTA):
-        parte = unicos[i:i + TEXTOS_POR_CONSULTA]
-        achados.update(zip(parte, fonte.encaixar(parte), strict=True))
-    return achados
+    partes = [unicos[i:i + TEXTOS_POR_CONSULTA] for i in range(0, len(unicos), TEXTOS_POR_CONSULTA)]
+    if len(partes) < 2:
+        voltas = [fonte.encaixar(usuario_id, parte) for parte in partes]
+    else:
+        with ThreadPoolExecutor(CONSULTAS_AO_MESMO_TEMPO) as fila:      # a primeira que falha sobe, como quando iam em fila
+            voltas = list(fila.map(lambda parte: fonte.encaixar(usuario_id, parte), partes))
+    return {t: e for parte, volta in zip(partes, voltas, strict=True) for t, e in zip(parte, volta, strict=True)}
 
 
-def _encaixar(fonte: Fonte, linhas: list[dict]) -> None:
+def _linha_repetida(linhas: list[dict]) -> tuple[str, int, int] | None:
+    """(o que se repete, a linha, a linha em que ele já está). Cada número do Catálogo Federal entra uma vez só no pedido, e na linha sem número vale o texto igual (Ramon, 01/01/2027)."""
+    onde: dict[str, int] = {}
+    for l in linhas:
+        sem_numero = l["item"] == visual.SEM_ITEM
+        chave = " ".join(l["texto"].split()).casefold() if sem_numero else "{}:{}".format(l["item"].partition(":")[0], int(l["item"].partition(":")[2]))
+        if chave in onde:
+            return "O texto" if sem_numero else "O item", l["n"], onde[chave]
+        onde[chave] = l["n"]
+    return None
+
+
+DO_SISTEMA, DA_PESSOA = "sistema:", "pessoa:"      # o começo de c_n, que diz quem escolheu o item da linha. Vazio, ninguém escolheu: é a sugestão da busca
+
+
+def _selo(segredo: str, texto: str, item: str) -> str:
+    """O sistema escolheu este item para este texto: pelo modelo, pela resposta guardada dele ou pelo código que a pessoa digitou. Só o servidor o escreve, e ele não serve a outro texto nem a outro item."""
+    return DO_SISTEMA + _assinar(segredo, f"item do pedido\n{texto}\n{item}")[:32]
+
+
+def _quem_escolheu(segredo: str, linha: dict) -> str:
+    """"sistema", "pessoa" ou "": quem escolheu o item desta linha para o texto que está nela agora. A marca da pessoa leva o texto, e não vale quando ele muda."""
+    quem, dois_pontos, para = linha["marca"].partition(":")
+    if quem + dois_pontos == DA_PESSOA and para.strip() == linha["texto"].strip():
+        return "pessoa"
+    return "sistema" if hmac.compare_digest(linha["marca"].encode(), _selo(segredo, linha["texto"], linha["item"]).encode()) else ""
+
+
+TRES_OPCOES_A_VISTA = "PEDIDO_TRES_OPCOES"      # ligadas pela Decisão 319 (Ramon, 27/12/2026, às 18:00: "Sim, três opções"). O valor "nao" desliga sem publicar de novo
+
+
+def _linha_nova(fonte: Fonte, usuario_id: int, texto: str, segredo: str) -> dict:
+    """A linha como este texto a abriria num pedido novo, com o item guardado ou o da busca selecionado."""
+    linha = {"n": 0, "texto": texto, "busca": "", "procura": "", "item": "", "aplicada": ""}
+    _encaixar(fonte, usuario_id, [linha], segredo)
+    return linha
+
+
+def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, segredo: str, trouxe: bool = False) -> dict | None:
+    """A linha com o item que o modelo escolheu selecionado, os outros dele e depois os da busca, sem repetir. None quando falta a chave, o modelo ou o banco:
+    a pessoa segue com a sugestão da busca, que já está na tela. O mesmo texto nunca paga duas vezes, porque a pergunta passa pela porta única (contato/respostas_guardadas.py): o que já tem item guardado veio com ele na
+    consulta da linha, e aqui também é None.
+    `trouxe` diz que a linha ficou com o item que a pessoa escolheu para outro texto. A consulta manteve esse item, e o que já se sabe do texto novo sai por aqui, para virar sugestão."""
+    from contato import escolha_do_item, item_ja_escolhido, respostas_guardadas
+    from contato import juiz_da_base_de_leitura as juiz
+    parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
+    if not parametro:
+        return None
+    if texto.strip().isdigit():      # só dígitos é o código do item, e a busca já o acha
+        return _linha_nova(fonte, usuario_id, texto, segredo) if trouxe else None
+    inicio, nome, guarda, escolha = time.perf_counter(), item_ja_escolhido.chave(texto), fonte.respostas_guardadas(usuario_id), {}
+
+    def perguntar(_: list[str]) -> dict:
+        chave, prazo_s = juiz.chave_do_parametro(parametro), escolha_do_item.PRAZO_S - (time.perf_counter() - inicio)
+        escolha.update(escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes), chave, prazo_s=prazo_s,
+                                                medidas=lambda rotulo, codigos: fonte.medidas(texto, rotulo, codigos)))
+        dita = item_ja_escolhido.resposta(texto, escolha)[nome]
+        return {nome: respostas_guardadas.Resposta(dita, inteira=dita["grau"] != item_ja_escolhido.FALTA_PENSAR)}
+    lidas, com_outra = guarda.ler(item_ja_escolhido.ASSUNTO, [nome])
+    try:
+        respostas_guardadas.perguntar_uma_vez("item_do_pedido", [nome], perguntar, guarda, lidas, com_outra, espera_s=escolha_do_item.ESPERA_PELA_OUTRA_S)
+        if not escolha:      # já guardada, e a consulta da linha veio com ela. A que outra pessoa pediu agora e chegou na espera ainda não está na página
+            print(para_o_log(json.dumps({"evento": "item-escolhido", "por": "guardado", "custo": 0})))
+            return _linha_nova(fonte, usuario_id, texto, segredo) if trouxe or nome not in lidas else None
+    except (escolha_do_item.EscolhaIndisponivel, juiz.ErroDoJuiz, FonteIndisponivel) as erro:
+        print(para_o_log(json.dumps({"evento": "item-sem-modelo", "motivo": type(erro).__name__})))      # nunca o texto do pedido
+        return None
+    print(para_o_log(json.dumps({"evento": "item-escolhido", "por": escolha["por"], "custo": round(escolha["custo"], 5)})))
+    if escolha["por"] != "escolha":      # o modelo não terminou de pensar, e só o texto fica na lista do que falta
+        fonte.anotar_o_que_falta_pensar(usuario_id, item_ja_escolhido.resposta(texto, escolha))
+    primeiro, opcoes = f"{escolha['itens'][0]['tipo']}:{escolha['itens'][0]['codigo']}", _com_as_medidas(escolha["itens"], _medida(escolha))
+    do_modelo = escolha["por"] == "escolha"      # sem a resposta dele, o primeiro é o da conta do banco, e quem decide é a pessoa
+    na_duvida = bool(_a_vista(escolha) or _medida(escolha))      # com opções à vista, nenhuma vem escolhida
+    return {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": opcoes, "escolhido": "" if na_duvida else primeiro}, "a_vista": _a_vista(escolha), "medida": _medida(escolha),
+            "marca": _selo(segredo, texto, primeiro) if do_modelo and not na_duvida else "", "por_confirmar": [] if do_modelo else _por_confirmar(opcoes, texto)}
+
+
+def _por_confirmar(opcoes: list[dict], texto: str) -> list[dict]:
+    """As opções que ficam à vista quando a escolha do modelo não chega: até três coisas diferentes, com a mais provável na frente."""
+    from contato import escolha_do_item  # só aqui: a linha que já tem item escolhido não paga a importação
+    return [] if os.environ.get(TRES_OPCOES_A_VISTA) == "nao" else escolha_do_item.diferentes(opcoes, texto) or opcoes[:escolha_do_item.A_VISTA]
+
+
+def _modelo_ligado() -> bool:
+    """Sem o modelo ligado neste lugar, quem escolhe o item é a busca, e não há outra escolha a esperar."""
+    from contato import juiz_da_base_de_leitura as juiz
+    return bool(os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, ""))
+
+
+def _a_vista(escolha: dict) -> list[dict]:
+    return [] if os.environ.get(TRES_OPCOES_A_VISTA) == "nao" else escolha.get("a_vista") or []
+
+
+def _medida(escolha: dict) -> dict | None:
+    """A pergunta da medida que falta (contato/medida_que_falta.py). A chave que desliga as opções à vista também a desliga."""
+    return None if os.environ.get(TRES_OPCOES_A_VISTA) == "nao" else escolha.get("medida")
+
+
+def _com_as_medidas(opcoes: list[dict], medida: dict | None) -> list[dict]:
+    """A lista da linha com os itens da pergunta no fim, porque é dela que o pedido sai."""
+    ja = {(o["tipo"], o["codigo"]) for o in opcoes}
+    return [*opcoes, *(i for i in (medida or {}).get("itens", []) if (i["tipo"], i["codigo"]) not in ja)]
+
+
+def _encaixar(fonte: Fonte, usuario_id: int, linhas: list[dict], segredo: str) -> None:
     """Põe em cada linha o item em que o texto dela se encaixa, ou o do nome que ela digitou em Procurar outro, com as alternativas. O item que ela já tinha
-    escolhido continua, se está na lista e a lista saiu do mesmo texto, e a escolha de seguir sem item também. A troca que não acha nada deixa o item como estava, e a linha diz isso."""
-    achados = _procurar(fonte, [l["procura"] or l["busca"] or l["texto"] for l in linhas])
+    escolhido continua, se está na lista e a lista saiu do mesmo texto, e a escolha de seguir sem item também. A troca que não acha nada deixa o item como estava, e a linha diz isso.
+    A linha leva o selo do sistema quando o item é o que ele escolheu para o texto dela. Sem selo, ele é só a sugestão da busca, e a linha leva também as opções para a pessoa confirmar."""
+    achados = _procurar(fonte, usuario_id, [l["procura"] or l["busca"] or l["texto"] for l in linhas])
     for l in linhas:
         if l["procura"] and _opcoes(achados[l["procura"]])[0]:
             l["busca"], l["procura"], l["antes"] = l["procura"], "", l["item"]
         elif l["procura"]:
             l["nada"] = l["procura"]
-    achados.update(_procurar(fonte, [t for t in (l["busca"] or l["texto"] for l in linhas) if t not in achados]))
+    achados.update(_procurar(fonte, usuario_id, [t for t in (l["busca"] or l["texto"] for l in linhas) if t not in achados]))
+    # o item que a linha já tem pode não estar na lista de agora, porque só o modelo o achou ou porque a lista mudou: ele é achado pelo código e continua
+    de_fora = {l["n"]: l["item"] for l in linhas if l["aplicada"] == (l["busca"] or l["texto"]) and re.fullmatch(r"(material|servico):\d{1,9}", l["item"])
+               and l["item"] not in _opcoes(achados[l["busca"] or l["texto"]])[1]}
+    pelo_codigo = _procurar(fonte, usuario_id, [i.partition(":")[2] for i in de_fora.values()]) if de_fora else {}
     for l in linhas:
         texto = l["busca"] or l["texto"]
         opcoes, chaves = _opcoes(achados[texto])
+        guardado = de_fora.get(l["n"], "")
+        for o, chave in zip(*_opcoes(pelo_codigo[guardado.partition(":")[2]])) if guardado else ():
+            if chave == guardado:
+                opcoes, chaves = [o, *opcoes], [chave, *chaves]
         fica = l["aplicada"] in ("", texto) and l["item"] in [*chaves, *([visual.SEM_ITEM] if l["aplicada"] else [])]
-        l["encaixe"] = {**achados[texto], "opcoes": opcoes, "escolhido": l["item"] if fica else (chaves[0] if chaves else visual.SEM_ITEM)}
-        l["aplicada"] = texto
+        l["aplicada"], l["a_vista"], l["medida"] = texto, _a_vista(achados[texto]), _medida(achados[texto])      # do texto que já tem item guardado (contato/item_ja_escolhido.py)
+        na_duvida = bool(l["a_vista"] or l["medida"])      # com opções à vista, nenhuma vem escolhida: só fica o item que a pessoa já tinha
+        l["item"] = l["item"] if fica else "" if na_duvida else chaves[0] if chaves else visual.SEM_ITEM
+        l["encaixe"] = {**achados[texto], "opcoes": opcoes, "escolhido": l["item"]}
+        guardada = "a_vista" in achados[texto]      # só a resposta guardada do modelo diz o que fica à vista
+        do_sistema = not na_duvida and not l["busca"] and l["item"] == (chaves[0] if chaves else visual.SEM_ITEM) and (
+            guardada or l["item"].endswith(f":{texto.strip().lstrip('0')}") or not _modelo_ligado())
+        l["marca"] = _selo(segredo, l["texto"], l["item"]) if do_sistema else l.get("marca", "")
+        if not _quem_escolheu(segredo, l):
+            l["marca"], l["por_confirmar"] = "", [] if l["busca"] else _por_confirmar(opcoes, texto)
+            if l.get("mostra") and not fica and len(l["por_confirmar"]) > 1:
+                l["item"] = l["encaixe"]["escolhido"] = ""
 
 
 def _opcoes(encaixe: dict) -> tuple[list[dict], list[str]]:
     """Os itens que a linha do pedido oferece (o encaixado e as alternativas) e a chave de cada um, no formato do campo i_n (tipo:código)."""
-    opcoes = ([encaixe["item"]] if encaixe["item"] else []) + encaixe["alternativas"]
+    opcoes = _com_as_medidas(([encaixe["item"]] if encaixe["item"] else []) + encaixe["alternativas"], _medida(encaixe))
     return opcoes, [f"{o['tipo']}:{o['codigo']}" for o in opcoes]
 
 
 def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, segredo: str) -> dict:
-    """A página inicial: as compras que a pessoa vê, com as que esperam por ela na frente. Toda compra começa no botão Nova compra (Decisões 259 e 291)."""
+    """A página inicial: as compras que a pessoa vê, com as que esperam por ela na frente. Toda compra começa no botão Novo pedido (Decisões 259 e 291)."""
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
     from contato import tela_da_compra  # só aqui: o resto da tela não paga a importação
-    return _resposta(200, tela_da_compra.pagina_das_compras(base=base, cascata=_cascata(fonte, usuario_id, segredo, sessao),
-                                                            lista=fonte.compras(usuario_id, _inteiro(_consulta(evento).get("pagina", ""), 1))))
+    consulta = _consulta(evento)
+    p = {k: consulta.get(k, "")[:80] for k in tela_da_compra.FILTROS}
+    pedida = {"pagina": _inteiro(consulta.get("pagina", ""), 1), "por": _por_pagina(evento, consulta), "filtro": {k: v for k, v in p.items() if v}}
+    fonte.adiantar(usuario_id, "compra.listar", {"usuario_id": usuario_id, **pedida})
+    cascata = _cascata(fonte, usuario_id, segredo, sessao)
+    lista = fonte.compras(usuario_id, **pedida)
+    return _resposta(200, tela_da_compra.pagina_das_compras(base=base, cascata=cascata, lista=lista, p=p))
 
 
+SEM_SAIR = "sem_sair"        # o campo que diz à página que o envio veio do programa dela, que não troca de página (data-ui-envia)
 # rota: (o módulo, o tamanho máximo do envio)
 PAGINAS_DA_COMPRA = {"/compra": ("tela_da_compra", 16_384), "/documento": ("tela_do_documento", 400_000), "/precos": ("tela_dos_precos", 16_384),
-                     "/acessos": ("tela_dos_acessos", 4_096), "/dados-do-teste": ("tela_dos_dados_do_teste", 65_536), "/minha-senha": ("tela_da_minha_senha", 4_096)}
+                     "/documento/baixar": ("baixar_documentos", 1_024),
+                     "/liberacoes": ("tela_das_liberacoes", 400_000), "/publicar": ("tela_do_publicar", 65_536),
+                     "/acessos": ("tela_dos_acessos", 4_096), "/dados-do-teste": ("tela_dos_dados_do_teste", 65_536), "/minha-senha": ("tela_da_minha_senha", 4_096),
+                     "/completar": ("tela_do_complemento", 65_536)}
 
 
 TAMANHO_DO_MAIOR_ENVIO = max(TAMANHO_MAXIMO_DO_CORPO + TAMANHO_DA_LISTA_DAS_COMPRAS, *(tamanho for _, tamanho in PAGINAS_DA_COMPRA.values()))
@@ -1154,13 +1663,18 @@ TAMANHO_DO_MAIOR_ENVIO = max(TAMANHO_MAXIMO_DO_CORPO + TAMANHO_DA_LISTA_DAS_COMP
 
 def _da_compra(rota: str, evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str, segredo: str) -> dict:
     """As páginas de uma compra: a dela, a de cada documento e a dos preços. Todas atendem com a mesma assinatura."""
+    sem_sair = _sem_sair(evento)
     if usuario_id is None:
-        return _para_entrar(evento, base, sessao)
+        return _em_json(401, {}) if sem_sair else _para_entrar(evento, base, sessao)
     modulo, tamanho = PAGINAS_DA_COMPRA[rota]
     pagina = importlib.import_module(f"contato.{modulo}")
     campos = _formulario(evento, tamanho) if metodo == "POST" else {}
     if metodo == "POST" and not _token_confere(campos, segredo, sessao):
-        return _envio_recusado(base, _cascata(fonte, usuario_id, segredo, sessao))
+        return _em_json(403, {"aviso": SEM_SABER if campos.get(REENVIO) else SEM_CONFIRMACAO}) if sem_sair else _envio_recusado(evento, base, _cascata(fonte, usuario_id, segredo, sessao))
+    if sem_sair:
+        campos[SEM_SAIR] = "1"
+    if rota == "/completar" and metodo == "POST":      # a hora da porta da nuvem põe em ordem as gravações do rascunho, e a que ficou na fila não passa por cima da mais nova
+        campos["chegou"] = str((evento.get("requestContext") or {}).get("timeEpoch") or int(time.time() * 1000))
     return pagina.atender(sys.modules[__name__], metodo, _consulta(evento), campos, fonte, usuario_id, lambda: _cascata(fonte, usuario_id, segredo, sessao), segredo, base)
 
 
@@ -1194,10 +1708,10 @@ def _compras_parecidas(evento: dict, fonte: Fonte, usuario_id: int | None, sessa
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
     from contato import tela_compras_parecidas  # só aqui: o resto da tela não paga a importação
-    ler_cascata = lambda: _cascata(fonte, usuario_id, segredo, sessao)  # noqa: E731
+    ler_cascata = lambda: _cascata(fonte, usuario_id, segredo, sessao)
     campos = _formulario(evento, TAMANHO_MAXIMO_DO_CORPO + TAMANHO_DA_LISTA_DAS_COMPRAS) if metodo == "POST" else {}
     if metodo == "POST" and not _token_confere(campos, segredo, sessao):
-        return _envio_recusado(base, ler_cascata())
+        return _envio_recusado(evento, base, ler_cascata())
     return tela_compras_parecidas.atender(sys.modules[__name__], metodo, _consulta(evento), campos, fonte, usuario_id, ler_cascata, segredo, base)
 
 
@@ -1206,7 +1720,8 @@ TOQUE = {"toque": "compras"}      # o endereço da função põe sempre requestC
 
 def _aprontar_a_copia() -> dict:
     """O que a primeira pessoa pagaria nesta cópia: os módulos que só entram quando a página pede e a chave do modelo que escolhe."""
-    from contato import fornecedores_na_tela, juiz_da_base_de_leitura as juiz, tela_compras_parecidas, vetor_de_sentido  # noqa: F401
+    from contato import fornecedores_na_tela, tela_compras_parecidas, vetor_de_sentido  # noqa: F401
+    from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     try:
         if parametro:
@@ -1234,15 +1749,26 @@ def operacao_direta(evento: object) -> str | None:
     return evento["op"]
 
 
+LETRAS_NO_SENTIDO = 300                  # quantas letras do pedido entram no cálculo do sentido
+
+
+def _para_o_sentido(objeto: str) -> str:
+    """O começo do pedido, até uma palavra inteira. Em 28/12/2026 o cálculo de um pedido de 1.844 letras levava 2,1 s no ar, e a busca passava de 4,5. O texto inteiro também acha menos: em 60 pedidos
+    de 1.900 letras tirados dos documentos, a compra certa ficou entre as 3 primeiras em 28, e com 300 letras em 36. As palavras e o modelo que escolhe continuam lendo o pedido inteiro."""
+    texto = " ".join(objeto.split())
+    return texto if len(texto) <= LETRAS_NO_SENTIDO else texto[:LETRAS_NO_SENTIDO + 1].rsplit(" ", 1)[0][:LETRAS_NO_SENTIDO]
+
+
 def vetor_do_pedido(objeto: str, invocar_modelo: Callable[[str, dict], dict] | None = None,
                     relogio: Callable[[], float] = time.monotonic) -> tuple[str | None, dict[str, Any]]:
     """O vetor de sentido do pedido em base64, com o que a chamada gastou, ou None com o erro (a busca sai então só pelas palavras)."""
     global _sentido_parado_ate
     from contato import vetor_de_sentido
+    objeto = _para_o_sentido(objeto)
     if relogio() < _sentido_parado_ate:
         return None, {"erro": f"LimiteDoModelo: vetor em pausa depois de um HTTP 429 (mais {round(_sentido_parado_ate - relogio())} s)"}
     inicio = time.perf_counter()
-    levou = lambda: {"ms_do_vetor": round((time.perf_counter() - inicio) * 1000, 1)}  # noqa: E731
+    levou = lambda: {"ms_do_vetor": round((time.perf_counter() - inicio) * 1000, 1)}
     try:
         vetor, gasto = vetor_de_sentido.calcular_um(objeto, invocar_modelo)
         return vetor_de_sentido.para_base64(vetor), {**gasto, **levou()}
@@ -1250,6 +1776,15 @@ def vetor_do_pedido(objeto: str, invocar_modelo: Callable[[str, dict], dict] | N
         if isinstance(erro, nuvem.LimiteDoModelo):
             _sentido_parado_ate = relogio() + PAUSA_DO_SENTIDO_DEPOIS_DO_LIMITE_S
         return None, {"erro": f"{type(erro).__name__}: {para_o_log(erro)[:200]}", **levou()}
+
+
+def _o_vetor_no_prazo(adiantada: Future) -> tuple[str | None, dict[str, Any]]:
+    """O vetor que chegou até PRAZO_DO_VETOR_S, ou nenhum: a busca sai então só pelas palavras."""
+    from contato import modelo_em_tres
+    try:
+        return adiantada.result(timeout=modelo_em_tres.PRAZO_DO_VETOR_S)
+    except TimeoutError:
+        return None, {"erro": "o vetor passou do prazo da pagina"}
 
 
 def _aquecer_o_modelo() -> None:
@@ -1300,6 +1835,40 @@ def julgar_candidatas(objeto: str, candidatas: list[dict]) -> dict:
     return juiz.julgar_por_maioria(objeto, candidatas, juiz.chave_do_parametro(parametro))
 
 
+def perguntar_ao_modelo(perguntas: dict[str, dict[str, str]]) -> dict[str, str]:
+    """{nome: a resposta} de cada pergunta ({"sistema", "texto", "modelo"}), feitas ao mesmo tempo. Sem a chave, ou com o modelo fora do ar, a que falhou fica de fora, e a tela segue com
+    a sugestão que já tinha. O pensamento fica como o modelo quer, com o esforço que a pergunta diz, ou o médio: o Sonnet 5.6 recusa (400) o pedido que o desliga, e a medida foi feita assim."""
+    from contato import juiz_da_base_de_leitura as juiz
+    parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
+    if not parametro:
+        return {}
+    chave = juiz.chave_do_parametro(parametro)
+    pais = {"inference_geo": juiz.PAIS_DO_MODELO} if hasattr(juiz, "PAIS_DO_MODELO") else {}      # o campo chega com o pacote de segurança
+
+    def uma(nome: str, p: dict[str, str]) -> str:
+        pedido = {"model": p["modelo"], "max_tokens": TOKENS_DO_COMPLEMENTO, "system": p["sistema"], "output_config": {"effort": p.get("esforco", "medium")}, **pais,
+                  "messages": [{"role": "user", "content": p["texto"]}]}
+        inicio = time.monotonic()
+        try:
+            dado = juiz.chamar(chave, pedido, tempo=TEMPO_DO_COMPLEMENTO_S)
+            resposta, uso = juiz._texto_da_resposta(dado), dado.get("usage") or {}
+        except juiz.ErroDoJuiz as erro:
+            print(para_o_log(f"[tela-do-piloto] complemento sem modelo: {nome}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+            return ""
+        print(para_o_log(f"[tela-do-piloto] complemento {nome}: {p['modelo']}, {uso.get('input_tokens', 0)} e {uso.get('output_tokens', 0)} tokens, "
+                         f"US$ {custo_da_resposta(p['modelo'], uso):.5f}, {time.monotonic() - inicio:.1f} s"), file=sys.stderr, flush=True)
+        return resposta
+    with ThreadPoolExecutor(max_workers=max(1, len(perguntas))) as fila:
+        ditas = dict(zip(perguntas, fila.map(uma, perguntas, perguntas.values()), strict=True))
+    return {nome: dita for nome, dita in ditas.items() if dita}
+
+
+def custo_da_resposta(modelo: str, uso: dict) -> float:
+    """O custo em dólar de uma resposta, pela tabela contato/precos_modelo.json, na primeira faixa de preço do modelo."""
+    preco = json.loads((Path(__file__).parent / "precos_modelo.json").read_text(encoding="utf-8"))["modelos"][modelo]["faixas"][0]
+    return (uso.get("input_tokens", 0) * preco["entrada"] + uso.get("output_tokens", 0) * preco["saida"]) / 1e6
+
+
 def dizer_as_relacoes(objeto: str, compras: list[dict]) -> dict:
     """A relação de cada compra de Contagem com o pedido, para a etiqueta do cartão: {"relacao": {chave: igual, parecida ou nenhuma}, "custo_usd", "ms"}. É a pergunta que escolhe as
     3, feita com uma compra por vez (juiz.relacoes), quando a lista já está na tela. Ela sai daqui, e não da função dos outros órgãos, porque aquela tem uma cópia quente só, e a busca de fora precisa dela."""
@@ -1339,7 +1908,8 @@ def buscar_com_sentido(evento: dict, funcao: str, invocar_banco: Callable[[str, 
     busca pelas palavras (a mesma primeira compra parecida, ou nenhuma), a resposta fica como veio. Quando é outra, a tela chama o banco
     de novo com escolha_do_juiz, e a resposta passa a ser essa. Se o juiz falhar (chave, erro, tempo, recusa), a resposta é a das palavras
     e "juiz" diz o erro. Em "juiz" vão as candidatas, a escolha, a frase do modelo, os tokens, o custo e o tempo."""
-    from contato import juiz_da_base_de_leitura as juiz, vetor_de_sentido  # só aqui: o resto da tela nunca paga a importação
+    from contato import juiz_da_base_de_leitura as juiz  # só aqui: o resto da tela nunca paga a importação
+    from contato import vetor_de_sentido
     inicio = time.perf_counter()
     argumentos = {k: v for k, v in evento.items() if k not in ("op", "juiz")}
     parametro = parametro_do_juiz if parametro_do_juiz is not None else os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
@@ -1420,23 +1990,50 @@ def _com_juiz(resposta: dict, argumentos: dict, funcao: str, banco: Callable[[st
 VOLTA_DO_ENVIO = {"/pedido": "/compras", "/entrar": "/entrar", "/sair": "/entrar"}    # os outros envios voltam para a própria página
 
 
-def _para_onde_volta(evento: dict, base: str) -> tuple[str, str | None, bool]:
-    """(o endereço que a página abre quando o sistema voltar, o que ela pergunta enquanto espera, se o que caiu era um envio). A leitura volta
-    para o mesmo endereço. O envio nunca é refeito: ele leva à página que mostra o que ficou gravado. A página de entrada abre sem banco, e
-    por isso quem estava entrando ou saindo pergunta por /no-ar."""
-    metodo = (evento.get("requestContext", {}).get("http", {}).get("method") or evento.get("httpMethod") or "GET").upper()
+REENVIO, REENVIOS = "reenvio", 3      # quantas vezes a página manda sozinha o envio que caiu com vaga no banco. Sem vaga ela espera o tempo que for: nada rodou
+MAIOR_ENVIO_GUARDADO = 1_000_000      # caracteres. O maior formulário das telas tem 400 mil, e a resposta da função da tela tem teto de 6 MB
+
+
+def _para_mandar_de_novo(evento: dict, rota: str, cheio: bool) -> list[tuple[str, str]] | None:
+    """Os campos do envio que caiu, para a página os guardar e mandar de novo. Nada, quando ela não pode mandar: sem o número o banco não reconhece o envio repetido, e a
+    senha e o arquivo não voltam em página nenhuma. Os formulários com senha e com arquivo não saem da página (data-ui-envia), e lá o que a pessoa escreveu continua."""
+    if _cabecalho(evento, "content-type").lower().startswith("multipart/"):
+        return None
+    campos = _formulario(evento, MAIOR_ENVIO_GUARDADO)
+    vezes = _inteiro(campos.get(REENVIO, ""), 0) + (not cheio)
+    if not campos.get("pagina" if rota == "/pedido" else "ui_envio") or any(nome.startswith("senha") for nome in campos) or vezes > REENVIOS:
+        return None
+    return [par for par in campos.items() if par[0] != REENVIO] + [(REENVIO, str(vezes))]
+
+
+def resposta_da_queda(evento: dict, base: str, cheio: bool = False) -> dict:
+    """O que a pessoa recebe quando o banco não respondeu. A leitura volta sozinha. O envio fica guardado na página, e ela o manda de novo sozinha."""
+    if _sem_sair(evento):
+        ainda = cheio or _inteiro(_formulario(evento).get(REENVIO, ""), 0) < REENVIOS
+        return _em_json(503, {"aviso": visual.SAI_SOZINHO if ainda else visual.NAO_CONFIRMOU})
+    return _resposta(503, visual.pagina_que_volta(base, *_para_onde_volta(evento, base, cheio)))
+
+
+def _para_onde_volta(evento: dict, base: str, cheio: bool = False) -> tuple[str, str | None, dict | None]:
+    """(o endereço que a página abre quando o sistema voltar, o que ela pergunta enquanto espera, o envio que caiu). A leitura volta para o mesmo endereço. O envio sai de
+    novo com os mesmos campos e o mesmo número. Quando a página não pode mandar de novo, ela abre o que ficou gravado. A página de entrada abre sem banco, e por isso
+    quem estava entrando ou saindo pergunta por /no-ar."""
+    metodo = _metodo(evento)
     rota = "/" + re.sub(r"[^!-~]", "", str(evento.get("rawPath") or "/")).removeprefix(base).strip("/")
     if metodo == "GET":
         consulta = re.sub(r"[^!-~]", "", str(evento.get("rawQueryString") or ""))      # vai a um cabeçalho: só caractere visível
         # a página que volta pergunta por este endereço de 3 em 3 segundos, e com lista=1 cada pergunta seria uma busca inteira
         consulta = "&".join(campo for campo in consulta.split("&") if campo != "lista=1")
-        return f"{base}{rota}{'?' + consulta if consulta else ''}", None, False
+        return f"{base}{rota}{'?' + consulta if consulta else ''}", None, None
     destino = VOLTA_DO_ENVIO.get(rota, rota)
     if rota == "/compras-parecidas" or rota in PAGINAS_DA_COMPRA:
         campos = _formulario(evento, PAGINAS_DA_COMPRA.get(rota, ("", TAMANHO_MAXIMO_DO_CORPO))[1])
         guardados = {k: campos[k] for k in ("processo", "tipo", "forma", "de") if re.fullmatch(r"[a-z0-9_]{1,40}", campos.get(k, ""))}
         destino += "?" + urlencode(guardados) if guardados else ""
-    return base + destino, f"{base}/no-ar" if destino == "/entrar" else None, rota not in ("/entrar", "/sair")
+    if rota in ("/entrar", "/sair"):
+        return base + destino, f"{base}/no-ar", None
+    guardados = _para_mandar_de_novo(evento, rota, cheio)
+    return base + destino, f"{base}/no-ar" if guardados else None, {"para": base + rota, "campos": guardados}
 
 
 def _anotar_a_lenta(evento: object, base: str, segundos: float) -> None:
@@ -1444,8 +2041,8 @@ def _anotar_a_lenta(evento: object, base: str, segundos: float) -> None:
     if segundos <= aviso_de_lentidao.LIMITE_S or not isinstance(evento, dict):
         return
     try:
-        # o que a página busca sozinha, com o resto já aberto: os contratos em outros órgãos, a escrita que anda e o preparo dos preços
-        por_tras = {"pedaco", "prepara"}.intersection(_consulta(evento))
+        # o que a página busca sozinha, com o resto já aberto: os contratos em outros órgãos, a escrita que anda, o preparo dos preços e os que chegaram
+        por_tras = {"pedaco", "prepara", "chegaram"}.intersection(_consulta(evento))
         acao = "outros_orgaos" if por_tras else _formulario(evento).get("acao", "")
     except Exception:  # noqa: BLE001 - o pedido que não se lê não esconde a demora
         acao = ""
@@ -1453,6 +2050,28 @@ def _anotar_a_lenta(evento: object, base: str, segundos: float) -> None:
 
 
 def handler(evento: object, contexto: object = None) -> dict:
+    """O pedido e, no fim dele, o custo do que ele perguntou ao modelo, numa ida só ao banco e sem esperar a gravação."""
+    try:
+        return _atender(evento)
+    finally:
+        rodada, funcao = sys.modules.get("carga_mapa.rodada"), os.environ.get(VARIAVEL_FUNCAO, "")       # sem o módulo na memória, nada foi perguntado
+        if rodada is not None and funcao:
+            rodada.gravar_chamadas(lambda chamadas: nuvem.disparar(funcao, chamadas), *de_quem_e_o_custo(evento))
+
+
+PASSO_DO_CUSTO = {"/pedido": "novo_pedido", "/precos": "pesquisa_de_precos"}       # a pergunta que nasce em outra página é da escolha das compras parecidas
+
+
+def de_quem_e_o_custo(evento: object) -> tuple[str, str | None]:
+    """(a parte do sistema que perguntou, a compra), pelo endereço da página. É o que a tela Custo de IA mostra em Passo e em Documento."""
+    dado = evento if isinstance(evento, dict) else {}
+    compra = re.search(r"(?:^|&)processo=(\d{1,12})(?:&|$)", str(dado.get("rawQueryString") or ""))
+    rota = str(dado.get("rawPath") or "").removeprefix(os.environ.get(VARIAVEL_BASE, BASE_PADRAO)).rstrip("/")
+    return PASSO_DO_CUSTO.get(rota, "compras_parecidas"), f"Compra {compra[1]}" if compra else None
+
+
+def _atender(evento: object) -> dict:
+    nuvem.esperar_vaga_ate(None)        # o prazo da página anterior desta cópia não vale para este pedido
     if toque.e_toque(evento, TOQUE):  # nada de cookie, de repasse, de banco ou de gravação. O que segura (contato/copias_do_sentido.py) também apronta a cópia
         return toque.segurar(evento, _aprontar_a_copia) if "segura_ms" in evento else {"toque": "ok"}
     op = operacao_direta(evento)
@@ -1474,10 +2093,11 @@ def handler(evento: object, contexto: object = None) -> dict:
         print("[tela-do-piloto] pedido sem o cabecalho do repasse", file=sys.stderr, flush=True)
         return {"statusCode": 403, "headers": {"content-type": "text/plain; charset=utf-8", "cache-control": "no-store"}, "body": "Acesso negado."}
     inicio = time.monotonic()
+    nuvem.esperar_vaga_ate(inicio + PRAZO_DA_FILA_S)
     try:
         return tratar(evento if isinstance(evento, dict) else {}, _fonte_do_container(funcao), segredo, base)
     except FonteIndisponivel as erro:
         print(para_o_log(f"[tela-do-piloto] {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
-        return _resposta(503, visual.pagina_que_volta(base, *_para_onde_volta(evento, base)))
+        return resposta_da_queda(evento, base, isinstance(erro, SemVaga))
     finally:                                     # a página de espera também conta: quem esperou por ela foi a pessoa
         _anotar_a_lenta(evento, base, time.monotonic() - inicio)

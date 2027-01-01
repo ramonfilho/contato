@@ -132,11 +132,12 @@ def test_o_alarme_de_memoria_do_banco_toca_abaixo_de_65_mb_por_5_minutos():
     # Em 24/12/2026 (Decisão 231) entraram os 2 da conferência diária dos programas agendados (confere_agendados.tf), o de erro e o de não ter
     # rodado. No mesmo dia entraram os 5 do banco do piloto de compras (banco_compras_alarmes.tf) e o do crédito de disco da captação: 41 alarmes, 31
     # acima da faixa gratuita, cerca de US$ 3,10 por mês.
-    assert len(achados) == 24 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
+    # Em 27/12/2026 entrou o do redator (compras_redator.tf): 42 alarmes, 32 acima da faixa gratuita, cerca de US$ 3,20 por mês.
+    assert len(achados) == 25 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
     funcoes = re.search(r"funcoes_com_alarme_de_erro = \{(.+?)\n  \}", (TERRAFORM / "alerta.tf").read_text(encoding="utf-8"),
                         re.DOTALL).group(1)
     nao_rodou = (TERRAFORM / "programa_que_nao_rodou.tf").read_text(encoding="utf-8")
-    assert len(achados) - 3 + funcoes.count("funcao = ") + nao_rodou.count(", ligado = ") == 41
+    assert len(achados) - 3 + funcoes.count("funcao = ") + nao_rodou.count(", ligado = ") == 42
 
 
 def test_todo_relogio_chama_programa_que_tem_alarme():

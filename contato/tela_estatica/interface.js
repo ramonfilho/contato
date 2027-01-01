@@ -28,7 +28,12 @@
     pedacoFalhou: '{oque} ainda não chegou. O sistema continua tentando sozinho.',
     pedacoRecusado: 'O sistema não encontrou esta parte: {oque}.',
     pedaco: 'Esta parte',
-    arquivoFalhou: 'O arquivo não veio: {oque}. Tente de novo daqui a pouco.',
+    arquivoDemora: 'O arquivo ainda não chegou: {oque}. O sistema está pedindo de novo sozinho.',
+    arquivoParado: 'O arquivo pedido em “{oque}” não chegou em {n} tentativas.',
+    arquivoParadoAvisado: 'O arquivo pedido em “{oque}” não chegou em {n} tentativas, e a equipe já foi avisada.',
+    arquivoSemAcesso: 'Você não tem acesso a este arquivo: {oque}.',
+    arquivoRecusado: 'O sistema não encontrou este arquivo: {oque}. Ele pode ter mudado depois que você abriu esta página.',
+    equipeAvisada: 'A equipe já foi avisada.',
     segundos: '{n} segundos',
     naoGravou: 'O sistema não confirmou o envio. O que você escreveu continua na tela.',
     insistindo: 'O sistema ainda não respondeu. O envio continua sozinho, sem repetir o registro.',
@@ -574,12 +579,23 @@
 
   const ICONE_DO_TIPO = { certo: 'certo', erro: 'erro', atencao: 'atencao', info: 'info' };
   let casaDosAvisos = null;
+  // Fechado pelo teclado, o aviso devolve o cursor ao lugar em que a pessoa estava antes de entrar nele, ou ao conteúdo da página. Sem isso o Tab seguinte recomeçava no alto, a 27 paradas dali.
+  function fechaAviso(el) {
+    const dentro = el.contains(document.activeElement), volta = el.uiDeOnde;
+    el.remove();
+    const alvo = volta && volta.isConnected && volta.getClientRects().length ? volta : $('main');
+    if (!dentro || !alvo) return;
+    if (alvo !== volta && !alvo.hasAttribute('tabindex')) alvo.setAttribute('tabindex', '-1');
+    alvo.focus({ preventScroll: alvo !== volta });
+  }
+  const guardaDeOnde = (el) => el.addEventListener('focusin', (e) => { if (e.relatedTarget && !el.contains(e.relatedTarget)) el.uiDeOnde = e.relatedTarget; });
   function avisoQueSome(filhos, tempo) {
     if (!casaDosAvisos) { casaDosAvisos = cria('div', { class: 'ui-avisos' }); }
     if (!casaDosAvisos.isConnected) document.body.append(casaDosAvisos);
     const caixa = cria('div', { class: 'ui-aviso', 'data-tipo': 'certo' }, icone('certo'), cria('div', { class: 'ui-aviso-texto' }, ...filhos));
     let resta = tempo || tempos.aviso, desde = Date.now(), t = null;
-    const some = () => { clearTimeout(t); caixa.remove(); };
+    const some = () => { clearTimeout(t); fechaAviso(caixa); };
+    guardaDeOnde(caixa);
     const anda = () => { desde = Date.now(); clearTimeout(t); t = setTimeout(some, resta); };
     const para = () => { clearTimeout(t); resta = Math.max(1500, resta - (Date.now() - desde)); };
     caixa.append(cria('button', { type: 'button', class: 'ui-fecha', 'aria-label': textos.fechar, click: some }, icone('x')));
@@ -624,7 +640,8 @@
     el.classList.add('ui-faixa');
     if (!el.hasAttribute('role')) el.setAttribute('role', tipo === 'erro' ? 'alert' : 'status');
     const corpo = cria('div', { class: 'ui-aviso-texto' }, ...Array.from(el.childNodes));
-    el.append(icone(ICONE_DO_TIPO[tipo] || 'info'), corpo, cria('button', { type: 'button', class: 'ui-fecha', 'aria-label': textos.fechar, click: () => el.remove() }, icone('x')));
+    el.append(icone(ICONE_DO_TIPO[tipo] || 'info'), corpo, cria('button', { type: 'button', class: 'ui-fecha', 'aria-label': textos.fechar, click: () => fechaAviso(el) }, icone('x')));
+    guardaDeOnde(el);
   }
 
   // ------------------------------------------------------------------------------------------------ formulários: erro no campo e resumo (14, 15)
@@ -688,7 +705,24 @@
       alvo.setAttribute('data-ui-invalido', '');
     }
     e.p.lastChild.textContent = texto;
+    e.p.classList.remove('ui-sentada');
+    e.p.removeAttribute('style');
   }
+  // A frase de quem só saiu do campo fica logo embaixo dele, por cima do que houver ali, e não ocupa lugar: nada da página se mexe, e o botão que a pessoa vai clicar continua
+  // onde estava (28/12/2026). Ela nunca cobre o campo, porque a frase comprida quebra em 3 linhas e escondia o que a pessoa escreveu. Quando a pessoa entra em outro campo,
+  // ela ganha a linha dela.
+  // Quando a pessoa envia o formulário, ela passa a ocupar a linha dela, embaixo do campo.
+  function senta(campo) {
+    const e = comErro.get(donoDoErro(campo)), alvo = visivelDe(campo);
+    if (!e || /checkbox|radio/.test(campo.type)) return;
+    const p = e.p;
+    p.classList.add('ui-sentada');
+    const c = alvo.getBoundingClientRect(), base = p.offsetParent || document.documentElement, b = base.getBoundingClientRect();
+    p.style.maxWidth = c.width - 16 + 'px';
+    p.style.left = c.left + 8 - b.left - base.clientLeft + base.scrollLeft + 'px';
+    p.style.top = c.bottom + 2 - b.top - base.clientTop + base.scrollTop + 'px';
+  }
+  window.addEventListener('resize', () => $$('.ui-sentada').forEach((p) => { const c = $('[aria-describedby~="' + p.id + '"]'); if (c) senta(c.uiSelect || c); }));
   function tiraErro(campo) {
     campo = donoDoErro(campo);
     const e = comErro.get(campo);
@@ -738,9 +772,10 @@
     return erros;
   }
   const mexidos = new WeakSet();
-  let comMouse = false, depoisDoMouse = [];
-  window.addEventListener('pointerdown', () => { comMouse = true; }, true);
-  const mouseSolto = () => { setTimeout(() => { comMouse = false; const f = depoisDoMouse; depoisDoMouse = []; f.forEach((x) => x()); }, 30); };
+  let comMouse = false, depoisDoMouse = [], relogioDoMouse = 0;
+  // o apertar cancela o relógio do clique de antes, que soltava a frase entre o apertar e o soltar deste clique
+  window.addEventListener('pointerdown', () => { comMouse = true; clearTimeout(relogioDoMouse); }, true);
+  const mouseSolto = () => { clearTimeout(relogioDoMouse); relogioDoMouse = setTimeout(() => { comMouse = false; const f = depoisDoMouse; depoisDoMouse = []; f.forEach((x) => x()); }, 30); };
   window.addEventListener('pointerup', mouseSolto, true);
   window.addEventListener('pointercancel', mouseSolto, true);
 
@@ -756,10 +791,19 @@
       // o campo vazio só é cobrado de quem escreveu nele ou passou por ele para ir a outro campo do mesmo formulário
       if (vazio && !mexidos.has(c) && !(para && para.form === forma && para.matches('input,select,textarea'))) return;
       const m = motivo(c);
-      if (m) erroNo(c, m); else if (!doServidor.has(c)) tiraErro(c);
+      const linha = comErro.get(donoDoErro(c)), ocupa = linha && !linha.p.classList.contains('ui-sentada');
+      if (m) { erroNo(c, m); if (!ocupa) senta(c); } else if (!doServidor.has(c)) tiraErro(c);
     };
     // quem saiu do campo clicando em outra coisa recebe a frase depois do clique, para o botão não fugir do mouse
     if (comMouse) depoisDoMouse.push(agora); else agora();
+  });
+  // Quem entra num campo, ou muda um, está preenchendo. A frase que estava por cima do que há embaixo ganha a linha dela, e o nome do campo seguinte volta a aparecer.
+  // A mudança também conta porque no Safari o clique numa caixa de marcar não dá o foco.
+  const acomoda = (forma) => $$('.ui-sentada', forma).forEach((p) => { p.classList.remove('ui-sentada'); p.removeAttribute('style'); });
+  document.addEventListener('focusin', (e) => {
+    const forma = e.target.form;
+    if (!forma || !e.target.matches('input,select,textarea')) return;
+    if (comMouse) depoisDoMouse.push(() => acomoda(forma)); else acomoda(forma);
   });
   const aoMudar = (e) => {
     const c = e.target;
@@ -767,6 +811,7 @@
     mexidos.add(c);
     const dono = donoDoErro(c);
     if (comErro.has(dono) && (doServidor.has(dono) || !motivo(dono))) tiraErro(dono);
+    if (c.form) acomoda(c.form);
   };
   document.addEventListener('input', aoMudar);
   document.addEventListener('change', aoMudar);
@@ -1091,6 +1136,9 @@
     }
     const alvo = (b && b.getAttribute('formtarget')) || forma.getAttribute('target');
     if (alvo && alvo !== '_self') { prende(b); setTimeout(() => solta(b), 1500); return; }
+    // o botão de outro formulário também tira a pessoa da página. O celular da Apple não faz a pergunta do navegador, e o que ela escreveu se perdia calado
+    const suja = !podeSair && sujas().find((f) => f !== forma);
+    if (suja) { e.preventDefault(); perguntaAoSair(suja, () => tentaDeNovo(forma, b)); return; }
     const regiao = post ? null : regiaoDe(forma);
     const s = segura(e);
     parte(b, forma, regiao, moldeDe(forma, regiao), () => { if (s.outro) return false; mandaForma(forma, b); return true; }, post ? destinoDe(forma, b) : pedidoDe(forma, b).url);
@@ -1212,18 +1260,36 @@
       setTimeout(() => { a.remove(); URL.revokeObjectURL(u); }, 10000);
     });
   }
+  // O arquivo que não vem é pedido de novo sozinho, com o botão esperando. Na terceira falta a página para, avisa a equipe uma vez (o endereço vem em data-ui-falha, no
+  // body), diz o que houve e solta o botão. A frase só diz que a equipe foi avisada depois de o servidor confirmar. O acesso negado não é defeito, e a equipe não recebe nada.
   function baixa(el, p) {
-    if (el && el.uiFalhou) { el.uiFalhou.remove(); el.uiFalhou = null; }
-    return espera(el, busca(p.url, p.opcoes, 300000).then((r) => {
-      if (sessaoVenceu(r)) return null;
-      if (!r.ok) throw new Error('resposta ' + r.status);
-      return guardaArquivo(r, p.url);
-    }).catch(() => {       // o aviso fica junto do botão, onde a pessoa está olhando
-      const menu = el && el.closest('.ui-menu-caixa'), perto = menu ? menu.closest('.ui-rola') || menu.closest('table') || menu : el && (el.closest('p') || el);
-      const f = faixa(frase(textos.arquivoFalhou, { oque: nomeDoBotao(el) || 'arquivo' }), 'erro', perto);
+    const oque = nomeDoBotao(el) || 'arquivo', menu = el && el.closest('.ui-menu-caixa'), perto = menu ? menu.closest('.ui-rola') || menu.closest('table') || menu : el && (el.closest('p') || el);
+    let falhas = 0;
+    const tira = () => { if (el && el.uiFalhou) { el.uiFalhou.remove(); el.uiFalhou = null; } };
+    const diz = (modelo, tipo) => {       // o aviso fica junto do botão, onde a pessoa está olhando
+      tira();
+      const f = faixa(frase(modelo, { oque, n: falhas }), tipo, perto);
       if (el) el.uiFalhou = f;
       f.scrollIntoView({ block: 'nearest' });
-    }));
+    };
+    const avisa = () => {
+      const para = document.body.getAttribute('data-ui-falha');
+      return para ? busca(para, { method: 'POST', body: new URLSearchParams({ pagina: location.pathname }) }, 10000).then((r) => r.ok && !r.redirected, () => false) : Promise.resolve(false);
+    };
+    const tenta = () => busca(p.url, p.opcoes, 300000).then((r) => {
+      if (sessaoVenceu(r)) { tira(); return null; }
+      if (r.status === 403) { diz(textos.arquivoSemAcesso, 'erro'); return null; }
+      if (!r.ok) { const e = new Error('resposta ' + r.status); e.fim = r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429; throw e; }
+      return guardaArquivo(r, p.url).then(tira);
+    }).catch((erro) => {
+      falhas += 1;
+      if (erro.fim) return avisa().then((foi) => diz(textos.arquivoRecusado + (foi ? ' ' + textos.equipeAvisada : ''), 'erro'));
+      if (falhas === 3) return avisa().then((foi) => diz(foi ? textos.arquivoParadoAvisado : textos.arquivoParado, 'erro'));
+      if (falhas === 1) diz(textos.arquivoDemora, 'atencao');
+      return dormir(1000 * falhas).then(tenta);
+    });
+    tira();
+    return espera(el, tenta());
   }
 
   // Envia sem trocar de página. O servidor responde em JSON: { aviso, link: [texto, endereco], ir, erros: { campo: frase } }, ou em HTML para data-ui-alvo.
@@ -2129,16 +2195,19 @@
     forma.uiInicial = forma.uiInicial || valoresDe(forma);
     if (!forma.noValidate && !forma.hasAttribute('data-ui-nativo')) { forma.noValidate = true; nossos.add(forma); }
     const erros = Array.from(forma.elements).filter((c) => c.hasAttribute && c.hasAttribute('data-ui-erro')).map((c) => [c, c.getAttribute('data-ui-erro')]);
-    if (erros.length) setTimeout(() => { erros.forEach(([c]) => doServidor.add(donoDoErro(c))); mostraErros(forma, erros); }, 0);
+    if (erros.length) quandoPronta(() => { erros.forEach(([c]) => doServidor.add(donoDoErro(c))); mostraErros(forma, erros); });
   }
   function ligaRotulo(input) { input.id = input.id || novoId('campo'); input.before(cria('label', { for: input.id, class: 'ui-rotulo', texto: input.getAttribute('data-ui-rotulo') })); }
+  // O cursor entra no instante em que o pacote acaba de ligar a página. O setTimeout chegava depois do que a pessoa já escrevia num computador ocupado, e a primeira letra se perdia ("entral@").
+  // O formulário que chega com a página pronta espera só as peças dele ficarem ligadas, antes de qualquer tecla. O que volta com erro do servidor já tem o cursor no campo do erro.
+  function quandoPronta(faz) { if (paginaPronta) queueMicrotask(faz); else document.addEventListener('ui:pronto', faz, { once: true }); }
   function ligaPrimeiroCampo(forma) {
-    setTimeout(() => {
-      const a = document.activeElement;
-      if ((a && a !== document.body && a !== document.documentElement) || location.hash || !window.matchMedia('(pointer: fine)').matches) return;
-      const c = camposDe(forma).map(visivelDe).find((x) => x.getClientRects().length && !x.value);
+    quandoPronta(() => {
+      const a = document.activeElement, campos = camposDe(forma);
+      if ((a && a !== document.body && a !== document.documentElement) || location.hash || campos.some((c) => c.hasAttribute('data-ui-erro')) || !window.matchMedia('(pointer: fine)').matches) return;
+      const c = campos.map(visivelDe).find((x) => x.getClientRects().length && !x.value && !x.readOnly && !x.matches(':disabled'));
       if (c) c.focus();
-    }, 0);
+    });
   }
   function ligaDepende(b) {
     const alvos = $$(b.getAttribute('data-ui-depende'));

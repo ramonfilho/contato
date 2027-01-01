@@ -8,7 +8,7 @@ Quem chama: o fluxo das fontes fechadas (carga_mapa/fluxos/carga_tce_mg.yaml.tft
 Entrada: o pacote mais novo do Tribunal de Contas que o Mac já manda ao S3 (bruto/tce_mg/dt=AAAA-MM-DD/), os três últimos meses do Portal, no repositório de dados abertos do governo, e a
 memória do que já foi mandado (bruto/precos_de_compras/memoria.db, no mesmo balde).
 O que acontece: o pacote do Tribunal que já entrou inteiro e o arquivo do Portal com o mesmo tamanho não são lidos de novo, e por isso quase todo dia a rodada acaba em segundos. O que é novo
-vai em lotes à função do banco. A memória volta ao S3 também quando algo falha no meio, e a rodada seguinte continua dali. Sem memória nenhuma, os dois últimos anos vão de novo, e a gravação
+vai em lotes à função do banco. No fim, o mesmo repositório traz as compras por item do Catálogo Federal (contato/jobs/chegada_das_compras_por_item.py), com que o Novo pedido escolhe o item. A memória volta ao S3 também quando algo falha no meio, e a rodada seguinte continua dali. Sem memória nenhuma, os dois últimos anos vão de novo, e a gravação
 pela chave não repete nada.
 Saída: uma linha de JSON com os lidos, os novos e os lotes de cada fonte. A falha de uma fonte não para a outra, e no fim qualquer falha termina com o código 1, que vira e-mail pela regra
 tarefa_parou_com_erro (carga_mapa/terraform/alerta.tf), a mesma das outras cargas. A rodada que não aconteceu sai no e-mail da conferência diária (contato/agendados.py).
@@ -19,17 +19,19 @@ import argparse
 import json
 import os
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from contato import envio_dos_precos as envio
 from contato import fonte_fechada, precos_do_portal
-from contato.jobs import base
+from contato.jobs import base, chegada_das_compras_por_item
 from contato.jobs.carga_fonte_fechada import cliente_s3, hoje
 
 NOME = "chegada_dos_precos"
 MEMORIA = "bruto/precos_de_compras/memoria.db"
+PRAZO_DOS_ITENS_S = 1800        # depois dele nenhum outro mês das compras por item começa. O teto do comando é de 1 hora, e o que faltar entra na rodada seguinte
 
 
 def _traz_a_memoria(s3: Any, balde: str, aqui: Path) -> envio.Memoria:
@@ -85,6 +87,16 @@ def rodada(s3: Any, balde: str, pedir: Callable[[str, dict], Any]) -> dict[str, 
     return contas
 
 
+def das_compras_por_item(pedir: Callable[[str, dict], Any]) -> dict[str, Any]:
+    """Os meses das compras por item que mudaram ou que nunca entraram, com a mesma conta das outras fontes. Um lote aqui é um mês."""
+    try:
+        meses = chegada_das_compras_por_item.rodada(pedir, None, hoje().strftime("%Y-%m"), time.monotonic() + PRAZO_DOS_ITENS_S)
+    except Exception as erro:  # noqa: BLE001  (os preços já entraram, e a falha sai no fim com o código 1)
+        return {"lidos": 0, "novos": 0, "lotes": 0, "parou": f"{type(erro).__name__}: {erro}"[:300], "mudou": False}
+    textos = sum(m["textos"] for m in meses)
+    return {"lidos": textos, "novos": textos, "lotes": len(meses), "parou": None, "mudou": bool(meses)}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--balde", default=os.environ.get("CARGA_BALDE", ""), help="o balde dos downloads (o padrao e a variavel CARGA_BALDE)")
@@ -94,7 +106,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("falta o balde: --balde ou a variavel CARGA_BALDE")
 
     def corpo(cfg: Any, _con: Any) -> int:
-        contas = rodada(cliente_s3(), pedido.balde, envio.pela_funcao(pedido.funcao))
+        pedir = envio.pela_funcao(pedido.funcao)
+        contas = rodada(cliente_s3(), pedido.balde, pedir)
+        contas["compras por item"] = das_compras_por_item(pedir)
         print(f"[{NOME}] {cfg.instancia}: {json.dumps(contas, ensure_ascii=False, sort_keys=True)}", flush=True)
         if falhas := [f"{nome} ({conta['parou']})" for nome, conta in contas.items() if conta["parou"]]:
             raise RuntimeError("a chegada dos preços falhou em " + ", ".join(falhas))

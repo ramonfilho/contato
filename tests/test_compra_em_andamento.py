@@ -1,6 +1,8 @@
 """A compra em andamento e os documentos escritos por partes (migração 0057), pela função do banco, com o usuário restrito, como na nuvem."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 import pytest
 
 from contato import acesso_do_piloto as acesso
@@ -42,10 +44,13 @@ def quem(banco):
     return {nome: certo("acesso.entrar", email=f"{nome}@x.example", chave=SENHA)["usuario"]["id"] for nome in ("central", "saude", "obras")}
 
 
-def abrir(usuario, secretaria="saude"):
+def abrir(usuario, secretaria="saude", forma="licitacao"):
+    """A compra de teste é de valor pequeno, e sem a forma escolhida ela seguiria como dispensa. Com forma=None vale a sugestão do sistema (tests/test_forma_da_compra.py)."""
     r = certo("pedido.abrir", usuario_id=usuario, secretaria=secretaria, itens=[
         {"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])
     assert r["aberto"] is True, r
+    if forma:
+        assert certo("compra.mudar_a_forma", usuario_id=usuario, processo_id=r["id"], forma=forma)["mudou"] is True
     return r["id"]
 
 
@@ -63,6 +68,8 @@ def escolher(usuario, compra):
 def escrever(usuario, compra, tipo, texto="Texto da parte."):
     """O que o redator faz, na ordem do contrato."""
     d = certo("documento.comecar", usuario_id=usuario, processo_id=compra, tipo=tipo)
+    if tipo == "requisicao" and not d["chamar"]:                # ela já nasceu montada por regra, quando o termo foi aprovado
+        return d["documento_id"]
     assert d["chamar"] is True, d
     certo("documento.partes", usuario_id=usuario, documento_id=d["documento_id"], redator="Redator de teste", partes=PARTES)
     for p in PARTES:
@@ -80,20 +87,25 @@ def andar(usuario, compra, etapa, acao, por, **motivo):
     return certo("compra.andar", usuario_id=usuario, processo_id=compra, etapa=etapa, acao=acao, por=por, **motivo)
 
 
-def ate(usuario_da_secretaria, central, compra, parada):
-    """Leva a compra até a etapa `parada`, pelo caminho inteiro."""
+def papel(resposta):
+    """O que vem no papel de quem está fora do setor de compras. Sem ele, nenhuma liberação entra."""
+    return {"resposta": resposta, "dia": db.agora_iso()[:10], "numero": "1/2026", "texto": "O texto da resposta."}
+
+
+def ate(usuario_da_secretaria, central, compra, parada, termo="Texto da parte."):
+    """Leva a compra até a etapa `parada`, pelo caminho inteiro. `termo` é o texto do termo de referência, de onde a requisição tira o prazo do contrato."""
     escolher(usuario_da_secretaria, compra)
     for etapa, tipos in (("estudo-tecnico", ["estudo_tecnico"]), ("pesquisa-de-precos", []), ("termo-de-referencia", ["termo_de_referencia"]), ("requisicao", ["requisicao"])):
         if etapa == parada:
             return
         for tipo in tipos:
-            escrever(usuario_da_secretaria, compra, tipo)
+            escrever(usuario_da_secretaria, compra, tipo, termo if tipo == "termo_de_referencia" else "Texto da parte.")
         if etapa == "pesquisa-de-precos":
             com_precos(usuario_da_secretaria, compra)
         assert andar(usuario_da_secretaria, compra, etapa, "enviou", "secretaria")["feito"] is True
         assert andar(central, compra, etapa, "aprovou", "compras")["feito"] is True
     assert ponto(central, compra)["momento"] == "orcamento"
-    assert andar(central, compra, "requisicao", "aprovou", "orcamento")["feito"] is True
+    assert andar(central, compra, "requisicao", "aprovou", "orcamento", liberacao=papel("ha_dinheiro"))["feito"] is True
     if parada == "edital":
         return
     for tipo in ("edital", "minuta_do_contrato"):
@@ -101,8 +113,8 @@ def ate(usuario_da_secretaria, central, compra, parada):
     assert andar(central, compra, "edital", "enviou", "compras")["feito"] is True
     if parada == "aprovacoes":
         return
-    for por in ("juridico", "autoridade"):
-        assert andar(central, compra, "aprovacoes", "aprovou", por)["feito"] is True
+    for por, resposta in (("juridico", "favoravel"), ("autoridade", "autorizada")):
+        assert andar(central, compra, "aprovacoes", "aprovou", por, liberacao=papel(resposta))["feito"] is True
 
 
 def test_a_compra_vai_do_pedido_ate_o_edital_pronto_nos_dois_perfis(quem):
@@ -110,7 +122,9 @@ def test_a_compra_vai_do_pedido_ate_o_edital_pronto_nos_dois_perfis(quem):
     assert [ponto(quem["saude"], compra)[k] for k in ("etapa", "numero", "vez", "momento")] == ["modelo", 2, "secretaria", "escolher"]
     ate(quem["saude"], quem["central"], compra, "fim")
     agora = ponto(quem["central"], compra)
-    assert (agora["etapa"], agora["numero"], agora["momento"]) == ("pronto", 9, "pronto")
+    assert (agora["etapa"], agora["numero"], agora["momento"]) == ("pronto", 9, "numeros")                # só agora os números são obrigatórios
+    assert certo("compra.deixar_pronta", usuario_id=quem["central"], processo_id=compra, campos={
+        "numero_do_edital": "1/2027", "numero_do_processo": "2/2027", "numero_do_pregao": "3/2027", "processo_no_sei": "4"})["situacao"]["momento"] == "pronto"
     lida = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
     assert [m["para_etapa"] for m in lida["movimentos"]] == ["pesquisa-de-precos", "termo-de-referencia", "requisicao", "edital", "aprovacoes", "publicacao-e-disputa"]
     assert [(a["acao"], a["por"], lida["pessoas"][str(a["usuario_id"])]["nome"]) for a in lida["andamentos"]][:3] == [
@@ -144,7 +158,7 @@ def test_o_setor_de_compras_faz_as_duas_partes_na_compra_que_ele_abriu(quem):
     lida = certo("compra.ler", usuario_id=quem["central"], processo_id=compra)
     assert etapas_da_compra.situar(lida)["etapa"] == "pronto" and lida["processo"]["aberta_pelo_central"] is True
     primeiro = lida["andamentos"][0]
-    assert primeiro["por"] == "secretaria" and lida["pessoas"][str(primeiro["usuario_id"])] == {"nome": "Carla Central", "papel": "central"}
+    assert primeiro["por"] == "secretaria" and lida["pessoas"][str(primeiro["usuario_id"])] == {"nome": "Carla Central", "papel": "central", "cargo": None, "matricula": None, "portaria": None}
 
 
 def test_devolver_traz_a_vez_de_volta_com_o_motivo_e_o_reenvio_segue(quem):
@@ -180,9 +194,9 @@ def test_o_segundo_clique_nao_anda_duas_vezes(quem):
 def test_o_juridico_devolve_o_edital_e_as_duas_aprovacoes_sao_dadas_de_novo(quem):
     compra = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], compra, "aprovacoes")
-    assert andar(quem["central"], compra, "aprovacoes", "aprovou", "autoridade")["feito"] is False      # o jurídico vem antes
-    assert andar(quem["central"], compra, "aprovacoes", "aprovou", "juridico")["feito"] is True
-    assert andar(quem["central"], compra, "aprovacoes", "devolveu", "autoridade", motivo="A data da sessão caiu num feriado.")["feito"] is True
+    assert andar(quem["central"], compra, "aprovacoes", "aprovou", "autoridade", liberacao=papel("autorizada"))["feito"] is False      # o jurídico vem antes
+    assert andar(quem["central"], compra, "aprovacoes", "aprovou", "juridico", liberacao=papel("favoravel"))["feito"] is True
+    assert andar(quem["central"], compra, "aprovacoes", "devolveu", "autoridade", motivo="A data da sessão caiu num feriado.", liberacao=papel("nao_autorizada"))["feito"] is True
     volta = ponto(quem["central"], compra)
     assert (volta["etapa"], volta["momento"], volta["motivo"]) == ("edital", "corrigir", "A data da sessão caiu num feriado.")
     assert andar(quem["central"], compra, "edital", "enviou", "compras")["feito"] is True
@@ -195,7 +209,7 @@ def test_o_orcamento_devolve_e_a_requisicao_volta_para_a_secretaria(quem):
     escrever(quem["saude"], compra, "requisicao")
     andar(quem["saude"], compra, "requisicao", "enviou", "secretaria")
     andar(quem["central"], compra, "requisicao", "aprovou", "compras")
-    assert andar(quem["central"], compra, "requisicao", "devolveu", "orcamento", motivo="Não há dotação.")["feito"] is True
+    assert andar(quem["central"], compra, "requisicao", "devolveu", "orcamento", motivo="Não há dotação.", liberacao=papel("nao_ha_dinheiro"))["feito"] is True
     lida = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
     assert etapas_da_compra.situar(lida)["momento"] == "corrigir" and etapas_da_compra.estado_do_documento(lida, "requisicao") == "devolvido"
 
@@ -238,7 +252,13 @@ def test_a_escrita_aparece_por_partes_e_a_correcao_da_pessoa_fica(quem):
     assert (parte["texto"], parte["por"], parte["quem"], parte["quadros"][0]["linhas"], parte["avisos"]) == (
         "Primeira, corrigida.", "pessoa", "Sara Saúde", [["Cadeira"]], [{"trecho": "prazo", "porque": "a lei pede"}])
     # escrever de novo só aquela parte: o documento volta a escrever, e a versão continua a mesma
-    assert certo("documento.escrever_parte_de_novo", **corrige)["chamar"] is True
+    # a página velha de outra pessoa ainda mostra o texto de antes da correção: nada é escrito de novo, e a correção fica
+    velha = certo("documento.escrever_parte_de_novo", **{**corrige, "usuario_id": quem["saude"]}, sobre=sobre)
+    assert (velha["chamar"], velha["mudou"]) == (False, True)
+    assert certo("documento.comecar", usuario_id=quem["saude"], processo_id=compra, tipo="estudo_tecnico", de_novo=True, sobre=sobre)["mudou"] is True
+    agora = certo("documento.ler", usuario_id=quem["saude"], processo_id=compra, tipo="estudo_tecnico")
+    assert agora["partes"][0]["texto"] == "Primeira, corrigida." and agora["documento"]["versao"] == 1
+    assert certo("documento.escrever_parte_de_novo", **corrige, sobre=agora["partes"][0]["id"])["chamar"] is True
     assert "recusado" not in andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria") and ponto(quem["saude"], compra)["momento"] == "escrevendo"
     assert certo("documento.gravar_parte", **numero, ordem=1, estado="pronta", texto="Do redator, de novo.")["gravada"] is True
     assert ponto(quem["saude"], compra)["momento"] == "conferir"
@@ -281,17 +301,73 @@ def test_o_responsavel_o_prazo_e_o_numero_do_sei_ficam_guardados(quem):
         assert "recusado" in anotar("estudo-tecnico", **ruim)
 
 
+def test_documento_aprovado_e_etapa_que_acabou_nao_trocam_o_responsavel_nem_por_envio_direto(quem):
+    compra = abrir(quem["saude"])
+    anotar = lambda pessoa, etapa, **campos: certo("compra.anotar", usuario_id=quem[pessoa], processo_id=compra, etapa=etapa, campos=campos)  # noqa: E731
+    ate(quem["saude"], quem["central"], compra, "requisicao")
+    escrever(quem["saude"], compra, "requisicao")
+    andar(quem["saude"], compra, "requisicao", "enviou", "secretaria")
+    assert anotar("saude", "requisicao", responsavel="Ana")["mudaram"] == ["responsavel"]                 # enviada, e ainda não aprovada
+    andar(quem["central"], compra, "requisicao", "aprovou", "compras")
+    for pessoa in ("saude", "central"):
+        for nome in ("Outro", ""):
+            assert anotar(pessoa, "requisicao", responsavel=nome) == {"recusado": "a requisição já foi aprovada, e o nome de quem assina não muda mais"}
+    assert "recusado" in anotar("central", "requisicao", responsavel="Outro", prazo="2027-01-20")          # um campo recusado, e nenhum dos dois grava
+    assert anotar("saude", "requisicao", responsavel="Ana", prazo="2027-01-20") == {"mudaram": ["prazo"]}   # o mesmo nome não é mudança
+    # sem dinheiro, a requisição volta para corrigir, deixa de estar aprovada e aceita outro nome
+    andar(quem["central"], compra, "requisicao", "devolveu", "orcamento", motivo="Não há dinheiro neste ano.", liberacao=papel("nao_ha_dinheiro"))
+    assert anotar("saude", "requisicao", responsavel="Bia")["mudaram"] == ["responsavel"]
+    andar(quem["saude"], compra, "requisicao", "enviou", "secretaria")
+    andar(quem["central"], compra, "requisicao", "aprovou", "compras")
+    andar(quem["central"], compra, "requisicao", "aprovou", "orcamento", liberacao=papel("ha_dinheiro"))
+    for etapa in ("pedido", "modelo", "estudo-tecnico", "pesquisa-de-precos", "termo-de-referencia", "requisicao"):
+        for campos in ({"responsavel": "Outro"}, {"prazo": "2027-02-01"}):
+            assert "já acabou" in anotar("central", etapa, **campos)["recusado"], (etapa, campos)
+    assert anotar("saude", "pedido", processo_no_sei="2026.1")["mudaram"] == ["processo_no_sei"]           # o número do SEI chega depois, e não é da etapa
+    assert anotar("central", "edital", responsavel="Carla")["mudaram"] == ["responsavel"]
+    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["campos"]["requisicao"] == {"responsavel": "Bia", "prazo": "2027-01-20"}
+
+
 def test_a_lista_diz_de_quem_e_a_vez(quem):
     da_saude, das_obras = abrir(quem["saude"]), abrir(quem["central"], "obras")
     minhas = lambda quem_: {c["id"]: c["grupo"] == "minhas" for c in certo("compra.listar", usuario_id=quem_)["compras"]}  # noqa: E731
     assert minhas(quem["saude"]) == {da_saude: True}
     assert minhas(quem["obras"]) == {das_obras: True}
     assert minhas(quem["central"]) == {da_saude: False, das_obras: True}        # a que ele abriu em nome da secretaria também é dele
-    assert certo("compra.listar", usuario_id=quem["central"], pagina=9) | {"compras": None} == {"compras": None, "pagina": 1, "por": 20, "total": 2, "quantas": {"minhas": 1, "outras": 1, "prontas": 0}}
+    assert certo("compra.listar", usuario_id=quem["central"], pagina=9) | {"compras": None, "espera": None} == {
+        "compras": None, "avisos": [], "espera": None, "pagina": 1, "por": 25, "total": 2, "todas": 2, "quantas": {"minhas": 1, "outras": 1, "prontas": 0},
+        "opcoes": {"situacao": {"minhas": 1, "outras": 1}, "etapa": {"modelo": 2}, "secretaria": {"saude": 1, "obras": 1}, "tipo": {}}}
     escolher(quem["saude"], da_saude)
     escrever(quem["saude"], da_saude, "estudo_tecnico")
     andar(quem["saude"], da_saude, "estudo-tecnico", "enviou", "secretaria")
     assert minhas(quem["central"])[da_saude] is True and minhas(quem["saude"])[da_saude] is False
+
+
+def test_a_lista_filtra_conta_ordena_e_divide_em_paginas(quem):
+    for n in range(4):
+        abrir(quem["central"], "saude" if n else "obras")
+    escolher(quem["saude"], abrir(quem["saude"]))
+    lista = lambda **pedido: certo("compra.listar", usuario_id=quem["central"], **pedido)  # noqa: E731
+    tudo = lista()
+    assert (tudo["total"], tudo["todas"], tudo["opcoes"]["secretaria"]) == (5, 5, {"saude": 4, "obras": 1})
+    for campo, opcoes in tudo["opcoes"].items():                                 # o número ao lado da opção é o que a pessoa vê quando a escolhe
+        for valor, quantos in opcoes.items():
+            assert lista(filtro={campo: valor})["total"] == quantos, (campo, valor)
+    r = lista(filtro={"secretaria": "obras", "etapa": "modelo"})
+    assert r["total"] == 1 and r["todas"] == 5 and r["opcoes"]["secretaria"]["saude"] == 3      # a conta de um filtro respeita os outros
+    assert r["compras"][0]["secretaria_slug"] == "obras"
+    referencia = r["compras"][0]["referencia"]
+    assert [c["referencia"] for c in lista(filtro={"busca": referencia.lower()})["compras"]] == [referencia]
+    assert lista(filtro={"busca": "SAÚDE cadeira"})["total"] == lista(filtro={"busca": "saude CADEIRA"})["total"] == 4
+    nada = lista(filtro={"busca": "nada disso"})
+    assert nada | {"opcoes": 0} == {"compras": [], "pagina": 1, "por": 25, "total": 0, "todas": 5, "quantas": {"minhas": 0, "outras": 0, "prontas": 0}, "opcoes": 0,
+                                    "avisos": tudo["avisos"], "espera": tudo["espera"]} and tudo["espera"]["quantas"] == tudo["quantas"]["minhas"] > 0      # o filtro não esconde o que espera pela pessoa
+    paginas = [lista(por=2, pagina=n) for n in (1, 2, 3)]
+    assert [len(p["compras"]) for p in paginas] == [2, 2, 1] and len({c["id"] for p in paginas for c in p["compras"]}) == 5
+    assert [c["id"] for p in paginas for c in p["compras"]] == [c["id"] for c in tudo["compras"]]
+    grupo = lambda r, g: [c["id"] for c in r["compras"] if c["grupo"] == g]  # noqa: E731
+    assert grupo(lista(filtro={"ordem": "antigas"}), "minhas") == grupo(tudo, "minhas")[::-1]
+    assert not chamar("compra.listar", usuario_id=quem["central"], filtro={"outro": "x"})["ok"] and not chamar("compra.listar", usuario_id=quem["central"], filtro={"busca": 1})["ok"]
 
 
 def test_a_limpeza_de_teste_leva_junto_o_que_pende_da_compra(banco, quem, monkeypatch):
@@ -299,9 +375,10 @@ def test_a_limpeza_de_teste_leva_junto_o_que_pende_da_compra(banco, quem, monkey
     prova = certo("acesso.entrar", email="prova@teste.invalid", chave=SENHA)["usuario"]["id"]
     compra, de_verdade = abrir(prova), abrir(quem["saude"])
     ate(prova, prova, compra, "aprovacoes")
-    certo("compra.anotar", usuario_id=prova, processo_id=compra, etapa="edital", campos={"responsavel": "Prova"})
+    certo("compra.anotar", usuario_id=prova, processo_id=compra, etapa="aprovacoes", campos={"responsavel": "Prova"})
     r = certo("dado_de_teste.apagar")
-    assert r["processo"] == 1 and r["documento_do_processo"] == 5 and r["andamento_da_compra"] > 5 and r["campo_da_compra"] == 1
+    # os campos são a forma da compra, o que ela anotou e o nome de quem assina, que cada uma das quatro aprovações escreveu
+    assert r["processo"] == 1 and r["documento_do_processo"] == 5 and r["andamento_da_compra"] > 5 and r["campo_da_compra"] == 6
     assert banco.execute("SELECT count(*) AS n FROM parte_do_documento").fetchone()["n"] == 0
     assert certo("compra.ler", usuario_id=quem["saude"], processo_id=de_verdade)["processo"]["id"] == de_verdade
 
@@ -358,6 +435,36 @@ def test_quem_foi_nomeado_aprova_e_o_setor_de_compras_so_aprova_quando_nao_ha_ni
     assert ponto(quem["central"], compra)["vez"] == "compras" and andar(quem["central"], compra, "termo-de-referencia", "aprovou", "compras")["feito"] is True
 
 
+def test_a_aprovacao_escreve_o_responsavel_que_ficou_em_branco_com_o_nome_de_quem_enviou(banco, quem):
+    """Ana foi nomeada para aprovar e não lê o cadastro de ninguém: o nome escrito é o de quem enviou, e não o dela."""
+    acesso.criar_usuario(banco, prefeitura="contagem", email="ana@x.example", nome="Ana Lima", papel="secretaria", secretaria="saude", senha_clara=SENHA)
+    ana = certo("acesso.entrar", email="ana@x.example", chave=SENHA)["usuario"]["id"]
+    nomear(quem["central"], ana, "estudo_tecnico")
+    compra = abrir(quem["saude"])
+    lida = lambda: certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)  # noqa: E731
+    anotar = lambda etapa, **campos: certo("compra.anotar", usuario_id=quem["saude"], processo_id=compra, etapa=etapa, campos=campos)  # noqa: E731
+    linhas = lambda: banco.execute("SELECT count(*) AS n FROM campo_da_compra WHERE processo_id = %s AND campo = 'responsavel'", (compra,)).fetchone()["n"]  # noqa: E731
+    escolher(quem["saude"], compra)
+    escrever(quem["saude"], compra, "estudo_tecnico")
+    andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")
+    andar(ana, compra, "estudo-tecnico", "devolveu", "aprovador", motivo="Falta o prazo.")
+    andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")
+    assert lida()["campos"] == {} and linhas() == 0
+    assert [andar(ana, compra, "estudo-tecnico", "aprovou", "aprovador")["feito"] for _ in range(2)] == [True, False]
+    assert lida()["campos"] == {"estudo-tecnico": {"responsavel": "Sara Saúde"}} and [c for c in lida()["campos_gravados"] if c["campo"] == "responsavel"] == [] and linhas() == 1
+    # o nome que uma pessoa escreveu é o que sai no documento, e nem a aprovação nem a devolução mexem nele
+    com_precos(quem["saude"], compra)
+    anotar("pesquisa-de-precos", responsavel="Bia")
+    andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
+    andar(quem["central"], compra, "pesquisa-de-precos", "devolveu", "compras", motivo="Falta um preço.")
+    andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
+    andar(quem["central"], compra, "pesquisa-de-precos", "aprovou", "compras")
+    assert lida()["campos"]["pesquisa-de-precos"] == {"responsavel": "Bia"} and [c["valor"] for c in lida()["campos_gravados"] if c["campo"] == "responsavel"] == ["Bia"] and linhas() == 2
+    # a conta apagada leva junto o nome que a aprovação escreveu (migração 0060)
+    banco.execute("SELECT apagar_conta(%s, %s)", (quem["saude"], db.agora_iso()))
+    assert certo("compra.ler", usuario_id=quem["central"], processo_id=compra)["campos"]["estudo-tecnico"]["responsavel"].startswith("Servidor, ")
+
+
 def test_quem_nomeia_e_quem_cuida_dos_usuarios(banco, quem):
     acesso.criar_usuario(banco, prefeitura="contagem", email="chefe@x.example", nome="Chefe da Saúde", papel="secretaria", secretaria="saude", senha_clara=SENHA)
     chefe = certo("acesso.entrar", email="chefe@x.example", chave=SENHA)["usuario"]["id"]
@@ -386,6 +493,7 @@ def test_antes_do_edital_pronto_nenhum_movimento_solto_pula_etapa(quem):
     # depois do edital pronto, o movimento vale daí em diante, e não traz a compra de volta para dentro das etapas da página
     pronta = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], pronta, "fim")
+    certo("compra.deixar_pronta", usuario_id=quem["central"], processo_id=pronta, campos={"numero_do_edital": "1/2027", "numero_do_processo": "2/2027", "numero_do_pregao": "3/2027", "processo_no_sei": "4"})
     assert certo("processo.avancar", usuario_id=quem["central"], processo_id=pronta, para_etapa="vencedor")["etapa"] == "vencedor"
     assert "so anda pela pagina dela" in chamar("processo.devolver", usuario_id=quem["central"], processo_id=pronta, para_etapa="edital", motivo="x")["erro"]
 
@@ -423,3 +531,26 @@ def test_o_setor_de_compras_so_escolhe_o_modelo_do_que_ele_mesmo_escreve(quem):
     sua = abrir(quem["central"])
     escolher(quem["central"], sua)
     assert "recusado" not in certo("compras_para_escolher.escolher", usuario_id=quem["central"], processo_id=sua, tipo="termo_de_referencia", origem="sem_modelo", mostradas=[], texto_buscado="cadeira")
+
+
+def test_a_falha_que_se_repete_espera_cada_vez_mais_e_a_parte_pronta_zera_a_conta(quem, banco):
+    compra = abrir(quem["saude"])
+    escolher(quem["saude"], compra)
+    pedido = {"usuario_id": quem["saude"], "processo_id": compra, "tipo": "estudo_tecnico"}
+    dele = {"usuario_id": quem["saude"], "documento_id": certo("documento.comecar", **pedido)["documento_id"]}
+    certo("documento.partes", **dele, redator="O redator", partes=[{"ordem": 1, "chave": "a", "titulo": "A"}, {"ordem": 2, "chave": "b", "titulo": "B"}])
+
+    def ha(segundos):              # o último sinal de vida foi há tantos segundos
+        hora = (datetime.fromisoformat(db.agora_iso()) - timedelta(seconds=segundos)).isoformat()
+        banco.execute("UPDATE documento_do_processo SET chamado_em = %s", (hora,))
+        banco.execute("UPDATE parte_do_documento SET gravada_em = %s", (hora,))
+        lido = certo("documento.ler", **pedido)["documento"]
+        r = certo("documento.retomar", **pedido)
+        assert lido["parado"] is r["chamar"]
+        return r.get("voltas") if r["chamar"] else None
+    for volta, espera in enumerate((120, 240, 480, 960, 960, 960), start=1):
+        assert (ha(espera - 10), ha(espera + 10)) == (None, volta)
+    certo("documento.gravar_parte", **dele, ordem=1, estado="escrevendo")
+    assert certo("documento.ler", **pedido)["documento"]["voltas_sem_parte"] == 6          # começar uma parte não é avanço
+    certo("documento.gravar_parte", **dele, ordem=1, estado="pronta", texto="Pronta.")
+    assert certo("documento.ler", **pedido)["documento"]["voltas_sem_parte"] == 0 and ha(130) == 1

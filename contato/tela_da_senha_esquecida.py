@@ -25,6 +25,7 @@ QUEM_AJUDA = "peça para trocar a senha a quem cuida dos acessos na sua secretar
 EMAIL_NAO_SAIU = f"O e-mail com o código não saiu, e a sua senha continua a mesma. Para entrar agora, {QUEM_AJUDA}."
 MUITOS_PEDIDOS = f"Foram muitos pedidos de código em pouco tempo, e nenhum e-mail novo saiu. Use o código do e-mail mais novo ou {QUEM_AJUDA}."
 SEIS_NUMEROS = "O código tem 6 números. Confira no e-mail."
+SEIS_NUMEROS_NO_CAMPO = "[^0-9]*([0-9][^0-9]*){6}"      # a página confere antes de enviar, e aceita o espaço e o traço de quem copia, como o servidor
 CODIGO_ERRADO = "Este código não vale. Confira o número no e-mail mais novo ou peça outro código."
 MUITOS_ERROS = "O código foi digitado errado cinco vezes e não vale mais. Peça outro código."
 ASSUNTO = "Seu código para trocar a senha do sistema de compras"
@@ -42,7 +43,7 @@ def _cartao(titulo: str, base: str, erro: str, no_campo: bool, corpo: str) -> st
     faixa = visual.faixa_de_erro(erro, no_campo) if erro else ""
     return (visual.cabecalho_da_pagina(titulo, base) + '<body class="entrada">\n<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>\n<main id="conteudo" class="cartao-entrada">\n'
             f'<img class="logo-entrada" src="{visual.estatico(base, "logo-azul-escura-bring.svg")}" alt="Bring" width="133" height="44">\n<h1>{titulo}</h1>\n{faixa}\n{corpo}\n'
-            f'<p class="esqueci"><a href="{_e(base)}/entrar">Voltar para a entrada</a></p>\n</main>\n</body>\n</html>\n')
+            f'<p class="esqueci"><a href="{_e(base)}/entrar">Voltar para a entrada</a></p>\n<a class="ligacao-da-privacidade" href="{_e(base)}/privacidade">Aviso de privacidade</a>\n</main>\n</body>\n</html>\n')
 
 
 def _campo_do_email(email: str, erro: str) -> str:
@@ -68,7 +69,7 @@ def pagina_do_codigo(base: str, email: str = "", erro: str = "", campo: str = ""
     return _cartao("Crie a senha nova", base, erro, bool(campo),
                    f'{aviso}\n<form method="post" action="{_e(base)}{ROTA_DO_CODIGO}" autocomplete="off">\n{_campo_do_email(email, no_campo("email"))}'
                    '<div class="br-input"><label for="codigo">Código de 6 números</label><input id="codigo" name="codigo" type="text" inputmode="numeric" autocomplete="one-time-code" '
-                   f'maxlength="12" data-errado="{_e(SEIS_NUMEROS)}"{no_campo("codigo")} required></div>\n{duas_senhas("n", "Senha nova", no_campo("senha2"), no_campo("senha"))}\n'
+                   f'maxlength="12" pattern="{SEIS_NUMEROS_NO_CAMPO}" data-errado="{_e(SEIS_NUMEROS)}"{no_campo("codigo")} required></div>\n{duas_senhas("n", "Senha nova", no_campo("senha2"), no_campo("senha"))}\n'
                    '<button class="br-button primary block" type="submit">Trocar a senha</button>\n</form>\n'
                    f'<p>O código não chegou? Olhe o lixo eletrônico{outro} ou {QUEM_AJUDA}.</p>')
 

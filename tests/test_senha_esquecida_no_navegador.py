@@ -37,7 +37,7 @@ def site(equipe, caixa):  # noqa: F811
     assert s.pedidos == []
 
 
-@pytest.fixture(params=[390, 1280])
+@pytest.fixture(params=[390, 1385])
 def pg(request, navegador, site):  # noqa: F811
     pagina = navegador.new_context(locale="pt-BR", viewport={"width": request.param, "height": 844}, reduced_motion="reduce", extra_http_headers={"x-visitante-bring": "200.1.2.3"}).new_page()
     pagina.set_default_timeout(10_000)
@@ -95,6 +95,25 @@ def test_do_esqueci_a_senha_ate_dentro_do_sistema(pg, site, caixa):  # noqa: F81
     assert visual.SENHA_TROCADA in pg.locator("body").inner_text()       # o aviso fica fora do conteúdo, no lugar dos avisos do sistema
     _entra(pg, site, "comum@teste.invalid", NOVA)
     assert not pg.url.endswith("/entrar") and pg.locator("form[action$='/sair']").count() and _olha(pg, "6_dentro")
+
+
+def test_o_codigo_incompleto_e_dito_na_pagina_e_a_troca_fecha_o_outro_computador(pg, site, navegador, caixa):  # noqa: F811
+    outro = navegador.new_context(locale="pt-BR", extra_http_headers={"x-visitante-bring": "200.1.2.4"}).new_page()
+    _entra(outro, site, "comum@teste.invalid", CHAVE)
+    assert outro.locator("form[action$='/sair']").count()
+    _pede(pg, site, "comum@teste.invalid")
+    certo = _codigo(caixa)
+    pg.fill("#codigo", certo[:2])
+    pg.fill("input[name=senha]", NOVA)
+    pg.fill("input[name=senha2]", NOVA)
+    pg.click("form button[type=submit]")
+    pg.wait_for_selector(f"text={paginas.SEIS_NUMEROS}")
+    assert pg.input_value("input[name=senha]") == NOVA       # nada foi enviado, e a senha escrita continua no campo
+    _olha(pg, "10_codigo_incompleto")
+    _troca(pg, f"{certo[:3]} {certo[3:]}")                   # o espaço de quem copia não atrapalha
+    assert pg.url.endswith("/entrar?feito=senha") or visual.SENHA_TROCADA in pg.locator("body").inner_text()
+    outro.goto(f"{site.raiz}/compras")
+    assert "/entrar" in outro.url
 
 
 def test_codigo_vencido_e_email_sem_cadastro(pg, site, equipe, caixa):  # noqa: F811

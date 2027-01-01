@@ -28,7 +28,7 @@ from contato import db
 
 ESPERA_S = 6.0                # a página espera a lista por até 20 s, e a função do banco tem 30 s
 PAUSA_INICIAL_S, PAUSA_MAXIMA_S = 0.05, 0.4
-PODEM_FICAR = 5
+PODEM_FICAR = 15              # o limite de cópias da função (compras_funcoes.tf): cada cópia fica com a dela, e a página não paga 13 ms do banco para abrir outra (Decisão 306)
 PARADA_NO_MAXIMO_S = 390
 OCIOSA_NO_BANCO_S = 420
 CONFERE_DEPOIS_DE_S = 30

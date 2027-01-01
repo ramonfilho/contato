@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html
 import re
+import threading
 import unicodedata
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
@@ -25,10 +26,12 @@ from contato.lambdas import compras_banco
 from tests.test_compras_para_escolher import DE_FORA, _compra
 from tests.test_fornecedores_do_piloto import ALFA, SAUDE, _contrato, _de_fora
 from tests.test_pedido_pelo_catalogo import BASE, SEGREDO, semear_catalogo
+from tests.test_troca_do_dado import FICHA
 
 CHAVE = "chave-de-teste-0001"
 PASTA = Path(tela.__file__).parent
 FONTES = [*sorted(PASTA.glob("tela_*.py")), PASTA / "fornecedores_na_tela.py"]
+DAS_LINHAS = ("papel sulfite", "papel toalha", "caneta esferográfica", "limpeza predial")      # um item do catálogo de teste para cada linha do pedido, que não aceita item repetido
 
 
 def SUJO(valor):  # noqa: N802 - o valor com marca no começo, no meio e no fim
@@ -80,9 +83,12 @@ def _formularios(corpo):
             # tests/test_pedido_pelo_catalogo.py
             campos[a["name"]] = a.get("value") or ("" if "data-procurado" in a else exemplo)
         for nome, texto in re.findall(r'<textarea\b[^>]*\bname="([^"]+)"[^>]*>(.*?)</textarea>', dentro, re.S):
-            campos[nome] = html.unescape(texto) or "papel sulfite"
+            linha = re.fullmatch(r"t_(\d+)", nome)
+            campos[nome] = html.unescape(texto) or ([*DAS_LINHAS, *(f"peça {n}" for n in range(5, 51))][int(linha[1]) - 1] if linha else "papel sulfite")
         for marca, opcoes in re.findall(r"<select\b([^>]*)>(.*?)</select>", dentro, re.S):
             valores = [html.unescape(v) for v in re.findall(r'<option value="([^"]*)"', opcoes)]
+            if "name" not in _atributos(marca):          # a fonte do dinheiro só preenche o campo da verba, e o navegador não a envia
+                continue
             campos[_atributos(marca)["name"]] = next((v for v in valores if v), "")
         a = _atributos(abre)
         botoes = [_atributos(b) for b in re.findall(r"<button\b([^>]*)>", dentro)]
@@ -95,12 +101,14 @@ class Visita:
 
     def __init__(self, con, monkeypatch, email=None):
         self.chamadas, self.vistos = [], {}
+        vez = threading.Lock()              # a página que lê duas coisas juntas tem uma ligação para cada uma na nuvem, e aqui as duas dividem a mesma
 
         def chamar(op, argumentos, leitura_s=None):
             self.chamadas.append((op, argumentos))
             if op == "acesso.mudar_usuario":
                 return {"mudou": True}      # bloquear ou trocar a senha de verdade poria para fora a próxima pessoa do percurso
-            return compras_banco.executar(con, op, argumentos)
+            with vez:
+                return compras_banco.executar(con, op, argumentos)
 
         def invocar(funcao, evento, **k):
             self.chamadas.append((funcao, evento))
@@ -115,7 +123,7 @@ class Visita:
         partes, corpo = urlsplit(endereco), urlencode(campos or {})
         self.chamadas.clear()
         return tela.tratar({"rawPath": partes.path, "rawQueryString": corpo if metodo == "GET" and campos is not None else partes.query,
-                            "body": corpo if metodo == "POST" else "", "requestContext": {"http": {"method": metodo}}, "cookies": self.cookies},
+                            "body": corpo if metodo == "POST" else "", "requestContext": {"http": {"method": metodo}, "timeEpoch": 1_798_000_000_000}, "cookies": self.cookies},
                            self.fonte, SEGREDO, BASE)
 
     def andar(self, inicio):
@@ -154,8 +162,15 @@ def _com_um_estudo_escrito(con):
     dela = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
     compra = chamar("pedido.abrir", {"usuario_id": dela, "secretaria": "saude", "itens": [{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}]})["id"]
     chamar("compras_para_escolher.escolher", {"usuario_id": dela, "processo_id": compra, "tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "cadeira de rodas"})
-    documento = chamar("documento.comecar", {"usuario_id": dela, "processo_id": compra, "tipo": "estudo_tecnico"})
+    do_estudo = {"usuario_id": dela, "processo_id": compra, "tipo": "estudo_tecnico"}
+    documento = chamar("documento.comecar", do_estudo)
+    chamar("documento.guardar_ficha", {"usuario_id": dela, "documento_id": documento["documento_id"], "ficha": FICHA})
     redator_de_exemplo.escrever({"usuario_id": dela, "processo_id": compra, **documento}, chamar)
+    # a caixa das frases só existe quando um dado foi corrigido numa parte e outra parte ainda diz o valor de antes
+    for ordem, dias in ((1, 15), (2, 15), (1, 20)):
+        sobre = next(p["id"] for p in chamar("documento.ler", do_estudo)["partes"] if p["ordem"] == ordem)
+        r = chamar("documento.corrigir_parte", {**do_estudo, "ordem": ordem, "texto": f"A entrega será feita em até {dias} dias.", "sobre": sobre})
+    assert r["trocou"] is True, r
     return compra
 
 
@@ -167,6 +182,24 @@ def _com_um_nome_para_conferir(con):
                 "WHERE email = 'saude@teste.invalid' ON CONFLICT DO NOTHING")
 
 
+def _nas_ultimas_etapas(con, monkeypatch, quem):
+    """Duas compras do setor de compras: uma à espera do parecer e outra à espera dos números, para as páginas mostrarem os formulários do fim. Ninguém foi nomeado para aprovar nesta secretaria."""
+    import importlib.util
+
+    from contato import pesquisa_de_precos, redator_de_exemplo
+    espec = importlib.util.spec_from_file_location("casa_da_prova", Path(tela.__file__).resolve().parents[1] / "scripts" / "prova_das_telas" / "casa.py")
+    casa = importlib.util.module_from_spec(espec)
+    espec.loader.exec_module(casa)
+    monkeypatch.setattr(pesquisa_de_precos, "pesquisar", redator_de_exemplo.precos_de_exemplo)
+    capa, *resto = redator_de_exemplo.PARTES["edital"]                                 # um dado além dos números, para a página dos números pedir também o que não tem nome certo
+    monkeypatch.setitem(redator_de_exemplo.PARTES, "edital", [(capa[0], capa[1] + "\nLOCAL: [FALTA: o local da sessão]"), *resto])
+    fonte = tela.Fonte.__new__(tela.Fonte)
+    fonte._chamar = fonte.chamar = lambda op, argumentos: compras_banco.executar(con, op, argumentos)
+    for parada in ("parecer", "numeros"):
+        compra = fonte.chamar("pedido.abrir", {"usuario_id": quem, "secretaria": "educacao", "itens": [{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}]})["id"]
+        yield parada, casa._levar(fonte, quem, compra, parada)
+
+
 def _todos(con, monkeypatch):
     visitas = [Visita(con, monkeypatch)]
     visitas[0].andar(f"{BASE}/entrar?volta={BASE}/pedido")                              # quem perdeu a sessão entra e volta para a página em que estava
@@ -174,9 +207,13 @@ def _todos(con, monkeypatch):
         visitas.append(Visita(con, monkeypatch, email))
         if email.startswith("saude"):
             # a caixa de corrigir só existe no documento pronto de quem o escreve
-            visitas[-1].andar(f"{BASE}/documento?processo={_com_um_estudo_escrito(con)}&tipo=estudo_tecnico&de=compra")
+            compra = _com_um_estudo_escrito(con)
+            visitas[-1].andar(f"{BASE}/documento?processo={compra}&tipo=estudo_tecnico&de=compra")
+            visitas[-1].andar(f"{BASE}/completar?processo={compra}&so=verba")          # a página do campo único, que só aparece num link quando a compra já passou dos preços
         else:
             _com_um_nome_para_conferir(con)
+            for parada, compra in _nas_ultimas_etapas(con, monkeypatch, con.execute("SELECT id FROM usuario WHERE email = %s", (email,)).fetchone()["id"]):
+                visitas[-1].andar(f"{BASE}/{'liberacoes' if parada == 'parecer' else 'publicar'}?processo={compra}")
         visitas[-1].andar(f"{BASE}/")
         for tipo in parecidas.TIPOS:                                                   # a etapa de cada documento, que o processo de teste ainda não alcançou
             visitas[-1].andar(f"{BASE}/compras-parecidas?processo=1&tipo={tipo}&trocar=1")
@@ -214,7 +251,8 @@ def test_nenhum_campo_escrito_no_codigo_das_telas_ficou_fora_do_percurso(con, mo
         texto = arquivo.read_text(encoding="utf-8")
         no_codigo |= {re.sub(r"\{n\}$", "n", nome) for nome in re.findall(r'<(?:input|textarea|select|button)\b[^>]*?\bname="([^"]+)"', texto)}
         no_codigo |= set(re.findall(r'_campo_select\("[^"]+", "([^"]+)"', texto))
-    assert no_codigo - achados - {"{nome}", "{k}", "{_e(k)}"} - {"volta"} == set()    # os três são moldes, e os nomes que eles recebem estão no percurso
+    assert no_codigo - achados - {"{nome}", "{k}", "{_e(k)}", "{c}", "{id_}", "v{v["} - {"volta", "v_n"} == set()    # os seis são moldes, e os nomes que eles recebem estão no percurso
+    # v_n são as opções à vista da linha do pedido: elas só movem a lista do item no navegador, e o servidor não as lê
     # volta é a página em que a pessoa estava quando a sessão acabou. Ninguém a escreve, e quem a confere é tests/test_pacote_de_interface.py
 
 

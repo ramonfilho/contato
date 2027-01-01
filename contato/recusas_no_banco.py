@@ -22,9 +22,9 @@ from contato import db
 from contato.porta_do_cpf import para_o_log
 
 DOCUMENTOS, IMAGEM, DIARIO = "documentos_da_compra", "leitura_de_imagem", "diario_do_tce_mg"
-NORMAS, NORMAS_FEDERAIS = "normas_de_contagem", "normas_da_camara"
-PAGAMENTOS, PLANO, PDF_DO_PLANO = "pagamentos_do_municipio", "plano_anual", "pdf_do_plano"
-FILAS = (DOCUMENTOS, IMAGEM, DIARIO, NORMAS, NORMAS_FEDERAIS, PAGAMENTOS, PLANO, PDF_DO_PLANO)
+NORMAS, NORMAS_FEDERAIS, LEIS = "normas_de_contagem", "normas_da_camara", "leis_por_paragrafo"
+PAGAMENTOS, PLANO = "pagamentos_do_municipio", "plano_anual"
+FILAS = (DOCUMENTOS, IMAGEM, DIARIO, NORMAS, NORMAS_FEDERAIS, LEIS, PAGAMENTOS, PLANO)
 OP_LER, OP_GUARDAR = "recusas_do_portal.ler", "recusas_do_portal.guardar"
 MAXIMO_DO_ITEM = 200
 MAXIMO_DA_MARCA = 400

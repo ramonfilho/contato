@@ -1,17 +1,33 @@
-"""A numeração das migrações do piloto de compras (20/12/2026): a 0031 é a do modelo de documento, já aplicada no banco do ar, e a 0032 é a do
-cadastro de usuários pela tela. A sequência vai de 1 a 68 sem salto nem repetição (a 0033 é a da lista de órgãos e a 0034 é a das palavras do objeto guardadas na compra a 0035 a dos itens do pedido, a 0036 a das secretarias e dos fundos de Contagem a 0037 a que apaga só dado de teste, a 0038 a dos vetores de sentido das compras a 0039 a da causa dada pelo modelo nas decisões dos
-tribunais a 0040 a da esfera e dos tipos das normas a 0041 a do catálogo das normas a 0042 a das versões e das citadas das normas a 0043 a dos rótulos do modelo forte a 0044 a da compra parecida que o servidor escolheu a 0045 a dos rótulos das decisões de texto completado a 0046 a da conferência dos números da página escaneada a 0047 a que apaga só decisão de teste a 0048 a do código repetido no pedido a 0049 a do resumo do catálogo a 0050 a do índice das palavras sem fila e a 0051 a de quem abriu o processo), e um banco que já está na versão 31 só recebe da 0032 à 0051."""
+"""A numeração das migrações do piloto de compras (20/12/2026): de 1 à última, sem salto nem repetição, e nenhuma que já está na main muda.
+
+Desde 27/12/2026 o pacote que traz uma migração nova não mexe neste teste: ele usa o número seguinte ao último da main, e a conta se faz sozinha. O banco do ar não lê de novo a
+migração que já aplicou. Por isso a que já entrou não se edita, e o que faltar nela vai numa nova."""
 import shutil
 
 from contato import db
 from contato.lambdas import compras_banco
 from tests import migracoes_reservadas
+from tests.test_o_que_existe import BASE, RAIZ, _git
+
+JA_ENTRARAM = 68   # as dez últimas entraram juntas em 27/12/2026, antes dos pacotes que as usam. É um piso: não precisa subir a cada migração
 
 
-def test_a_sequencia_vai_de_1_a_68_sem_salto_nem_repeticao():
-    numeros = [int(arquivo.name[:4]) for arquivo in compras_banco.PASTA.glob("*.sql")] + migracoes_reservadas.faltam()  # a reservada entra com a PR dela
-    assert sorted(numeros) == list(range(1, 69))
-    assert [n for n, _nome, _arquivo in db.listar_migracoes(compras_banco.PASTA)] == list(range(1, 69))
+def _numeros() -> list[int]:
+    return sorted([int(arquivo.name[:4]) for arquivo in compras_banco.PASTA.glob("*.sql")] + migracoes_reservadas.faltam())  # a reservada entra com a PR dela
+
+
+def test_a_sequencia_vai_de_1_a_ultima_sem_salto_nem_repeticao():
+    numeros = _numeros()
+    assert numeros == list(range(1, len(numeros) + 1)) and len(numeros) >= JA_ENTRARAM
+    assert [n for n, _nome, _arquivo in db.listar_migracoes(compras_banco.PASTA)] == numeros
+
+
+def test_a_migracao_que_ja_esta_na_main_nao_muda():
+    saida = _git(RAIZ, "merge-base", BASE, "HEAD")
+    if saida is None:
+        return   # a cópia veio sem a main (a prova das telas baixa um commit só), e a suíte confere
+    mudadas = _git(RAIZ, "diff", "--name-status", "--no-renames", "--diff-filter=MD", saida.strip(), "--", str(compras_banco.PASTA))
+    assert not mudadas, f"o banco do ar já aplicou estas migrações e não as lê de novo. Deixe-as como na main e ponha a mudança numa nova, com o número seguinte:\n{mudadas}"
 
 
 def test_a_0031_e_a_do_modelo_e_a_0032_e_a_dos_usuarios():
@@ -22,8 +38,8 @@ def test_a_0031_e_a_do_modelo_e_a_0032_e_a_dos_usuarios():
     assert nomes[34] == "0034_palavras_do_objeto_guardadas_na_compra.sql"
 
 
-def test_banco_na_versao_31_so_recebe_da_0032_a_0068(novo_banco_url, tmp_path):
-    """O banco do ar está na 31 (a do modelo). A pasta de 1 a 31 leva um banco novo até lá, e a pasta de 1 a 68 aplica só da 0032 à 0068."""
+def test_banco_na_versao_31_so_recebe_da_0032_em_diante(novo_banco_url, tmp_path):
+    """A pasta de 1 a 31 leva um banco novo até a 31, e a pasta inteira aplica só da 0032 em diante."""
     ate_31 = tmp_path / "ate_31"
     ate_31.mkdir()
     for arquivo in compras_banco.PASTA.glob("*.sql"):
@@ -32,8 +48,7 @@ def test_banco_na_versao_31_so_recebe_da_0032_a_0068(novo_banco_url, tmp_path):
     con = db.conectar("compras", novo_banco_url(), pasta_migracoes=ate_31)
     try:
         assert db.versao_atual(con) == 31
-        aplicadas = db.migrar(con, compras_banco.PASTA)
-        assert aplicadas == [32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68] and db.versao_atual(con) == 68
+        assert db.migrar(con, compras_banco.PASTA) == _numeros()[31:] and db.versao_atual(con) == len(_numeros())
         assert db.migrar(con, compras_banco.PASTA) == []
     finally:
         con.close()

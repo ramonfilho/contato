@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS codigo_da_senha (
   pedido_em TIMESTAMPTZ NOT NULL,
   vence_em TIMESTAMPTZ NOT NULL,
   erros SMALLINT NOT NULL DEFAULT 0 CHECK (erros BETWEEN 0 AND 5),        -- no quinto o código não vale mais
+  saiu BOOLEAN NOT NULL DEFAULT TRUE,                                     -- falso quando o serviço de e-mail recusou
   usado_em TIMESTAMPTZ,
   CHECK (vence_em > pedido_em)
 );

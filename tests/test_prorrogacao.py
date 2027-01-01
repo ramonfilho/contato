@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import http.client
 import json
+import random
 import re
 import sys
 import types
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,7 @@ from carga_mapa import prorrogacao as leitor
 from carga_mapa import recusa_do_portal
 from contato import db, fila_de_releitura, marca, prorrogacao, publicacao
 from contato.lambdas import banco
-from tests.test_lambdas import na_banco, url_dona  # noqa: F401 - fixtures do pytest
+from tests.test_lambdas import na_banco, na_banco_restrita, url_dona, url_restrita  # noqa: F401 - fixtures do pytest
 from tests.test_marca import termos
 
 AGORA = "2026-12-09T10:00:00-03:00"
@@ -83,6 +84,15 @@ def test_a_fila_tem_so_o_contrato_marcado_perto_do_fim_ou_vencido(con):
     assert prorrogacao.a_conferir(con, "outra_fonte", agora=AGORA)["contratos"] == []
 
 
+def test_o_contrato_do_orgao_do_cliente_entra_na_fila_sem_marca_de_produto(con):
+    """Até 28/12/2026 só o contrato marcado com produto era relido, e a aba de fornecedores do cliente mostrava a data de fim de antes do aditivo."""
+    do_cliente = {"orgaos_do_cliente": [CNPJ]}
+    assert fila(con, **do_cliente) == [chave(1), chave(2), chave(4)]            # o 4 é a merenda. O longe do fim, o cancelado, o sem data e a compra continuam fora
+    assert fila(con, orgaos_do_cliente=["22222222000122"]) == fila(con, orgaos_do_cliente=[]) == fila(con) == [chave(1), chave(2)]
+    prorrogacao.gravar(con, [conferida(4, fim_da_vigencia_nos_aditivos="2027-12-31", aditivos=3)], agora=AGORA)
+    assert fila(con, conferidas_antes_de="2026-12-09T12:00:00-03:00", **do_cliente) == [chave(1), chave(2)]      # prorrogado para longe, sai até chegar perto do fim de novo
+
+
 def test_o_contrato_conferido_sai_da_fila_ate_a_hora_pedida_e_o_prorrogado_sai_de_vez(con):
     assert prorrogacao.gravar(con, [conferida(1, fim_da_vigencia_no_contrato="2027-02-01")], agora=AGORA) == {
         "gravadas": 1, "sem_publicacao": 0}
@@ -134,10 +144,99 @@ def test_gravar_recusa_a_lista_fora_da_regra_sem_gravar_nada(con, conferencias):
 
 @pytest.mark.parametrize("argumentos", [
     {"fonte": "PNCP"}, {"fonte": "pncp", "limite": 0}, {"fonte": "pncp", "conferidas_antes_de": "2026-12-09"},
+    {"fonte": "pncp", "orgaos_do_cliente": CNPJ}, {"fonte": "pncp", "orgaos_do_cliente": ["11.111.111/0001-11"]}, {"fonte": "pncp", "orgaos_do_cliente": [None]},
 ])
 def test_a_fila_recusa_pedido_fora_da_regra(con, argumentos):
     with pytest.raises(ValueError):
         prorrogacao.a_conferir(con, agora=AGORA, **argumentos)
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A consulta da fila com o índice da migração 0037 (31/12/2026): as mesmas linhas de antes, sem abrir a linha de cada contrato na tabela
+
+CONSULTA_DE_ANTES = """SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.vigencia_fim, p.conferida_em, p.recusa_do_portal
+  FROM publicacao p
+  WHERE p.vigencia_fim <= %(vence_ate)s AND p.fonte = %(fonte)s AND p.etapa = 'contrato' AND p.cancelada = 0
+    AND COALESCE(p.rescindido, 0) = 0
+    AND GREATEST(p.vigencia_fim, p.fim_da_vigencia_no_contrato, p.fim_da_vigencia_nos_aditivos)
+        BETWEEN %(vencido_desde)s AND %(vence_ate)s
+    AND (p.conferida_em IS NULL OR p.conferida_em < %(conferidas_antes_de)s)
+    AND (p.fonte, p.chave_origem) IN (
+        SELECT m.fonte, m.chave_origem FROM contrato_potencial m
+        UNION SELECT c.fonte, c.chave_origem FROM publicacao c WHERE c.cnpj_orgao = ANY(CAST(%(orgaos_do_cliente)s AS text[])))"""
+OUTRO_CNPJ = "22222222000122"
+
+
+def _base_variada(con) -> None:
+    """600 publicações sorteadas com semente fixa, com todo tipo de valor que a consulta olha."""
+    sorteio = random.Random(37)
+    dia = lambda: (date(2024, 6, 1) + timedelta(days=sorteio.randrange(1400))).isoformat()  # noqa: E731
+    publicacao.gravar(con, [contrato(n, sorteio.choice([OUVIDORIA, "Merenda escolar"]), sorteio.choice(["contrato"] * 9 + ["compra"]),
+                                     vigencia_fim=sorteio.choice([dia(), dia(), dia(), None]), cancelada=int(sorteio.random() < 0.1),
+                                     cnpj_orgao=sorteio.choice([CNPJ, OUTRO_CNPJ])) for n in range(100, 500)])
+    publicacao.gravar(con, [{**contrato(n, vigencia_fim=dia()), "fonte": "outra_fonte"} for n in range(500, 700)])
+    with db.escrever(con):
+        for n in range(100, 500):
+            vezes = sorteio.choice([0, 0, 0, 1, 2])
+            recusa = f"o portal recusou {vezes} {'vez' if vezes == 1 else 'vezes'}, a última em 2026-12-{sorteio.randint(1, 9):02d}T08:00:00-03:00: HTTP 404"
+            con.execute("UPDATE publicacao SET conferida_em = %s, fim_da_vigencia_no_contrato = %s, fim_da_vigencia_nos_aditivos = %s, rescindido = %s, "
+                        "recusa_do_portal = %s WHERE chave_origem = %s",
+                        (sorteio.choice([None, f"2026-12-{sorteio.randint(1, 9):02d}T08:00:00-03:00"]), sorteio.choice([None, None, dia()]),
+                         sorteio.choice([None, None, dia()]), sorteio.choice([None, 0, 0, 1]), recusa if vezes else None, chave(n)))
+
+
+def test_a_fila_devolve_o_mesmo_que_a_consulta_de_antes(con, monkeypatch):
+    _base_variada(con)
+    pedidos = [(fonte, {"agora": agora, "limite": limite, "orgaos_do_cliente": orgaos, "conferidas_antes_de": antes})
+               for fonte in ("pncp", "outra_fonte")
+               for agora in (AGORA, "2025-06-01T10:00:00-03:00", "2027-06-01T10:00:00-03:00")   # em 2025 o fim aceito é mais antigo que o índice
+               for limite in (3, 500) for orgaos in (None, [OUTRO_CNPJ]) for antes in (None, "2026-12-05T00:00:00-03:00")]
+    agora_sim = [prorrogacao.a_conferir(con, fonte, **pedido) for fonte, pedido in pedidos]
+    monkeypatch.setattr(prorrogacao, "_A_CONFERIR", CONSULTA_DE_ANTES)
+    assert agora_sim == [prorrogacao.a_conferir(con, fonte, **pedido) for fonte, pedido in pedidos]
+    assert all(len(resposta["contratos"]) > 0 for resposta in agora_sim) and any(resposta["recusados"] for resposta in agora_sim)
+
+
+def _nos(plano: dict) -> list[dict]:
+    return [plano, *(no for filho in plano.get("Plans", []) for no in _nos(filho))]
+
+
+def test_a_fila_procura_cada_contrato_so_pelo_indice_da_0037_e_em_ordem(con):
+    """Até 31/12/2026 a consulta abria a linha de cada um dos 22 mil contratos na tabela, e a função do banco caía em 15 segundos."""
+    _base_variada(con)
+    con.execute("VACUUM ANALYZE publicacao")
+    pedidos = []
+
+    class Escuta:
+        def execute(self, consulta, valores=None):
+            pedidos.append((consulta, valores))
+            return con.execute(consulta, valores)
+
+    prorrogacao.a_conferir(Escuta(), "pncp", agora=AGORA, orgaos_do_cliente=[OUTRO_CNPJ])
+    (consulta, valores), = pedidos
+    con.execute("SET enable_seqscan = off")  # a tabela do teste é pequena, e nela o banco leria tudo de uma vez
+    con.execute("SET enable_bitmapscan = off")
+    nos = _nos(con.execute("EXPLAIN (FORMAT JSON) " + consulta, valores).fetchone()[0][0]["Plan"])
+    procura, = [no for no in nos if no.get("Alias") in ("u", "p") and no.get("Relation Name") == "publicacao"]
+    assert (procura["Node Type"], procura["Index Name"]) == ("Index Only Scan", "idx_publicacao_fila_da_prorrogacao")
+    assert "chave_origem = " in procura["Index Cond"]
+    junta = next(no for no in nos if no["Node Type"] == "Nested Loop" and any(procura in _nos(filho) for filho in no["Plans"]))
+    assert not any(no["Node Type"] in ("Hash Join", "Merge Join") for no in nos)
+    assert any("chave_origem" in str(no.get("Sort Key")) for no in _nos(junta["Plans"][0])) or junta["Plans"][0]["Node Type"] == "Unique"
+
+
+def test_a_migracao_0037_vai_volta_e_roda_de_novo_sem_mudar_nada(con):
+    existe = "SELECT COUNT(*) AS n FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'idx_publicacao_fila_da_prorrogacao'"
+    antes = fila(con)
+    volta = db.PASTA_MIGRACOES / "volta" / "0037_indice_da_fila_da_prorrogacao.sql"
+    con.execute(volta.read_text(encoding="utf-8"))
+    assert con.execute(existe).fetchone()["n"] == 0
+    assert fila(con) == antes
+    for _ in range(2):
+        con.execute("DELETE FROM schema_version WHERE versao >= 37")
+        assert db.migrar(con) == [37, 38]
+        assert con.execute(existe).fetchone()["n"] == 1
+    assert fila(con) == antes
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -335,9 +434,33 @@ def test_a_lambda_banco_devolve_a_fila_e_grava_a_conferencia(na_banco, com_a_lis
     assert gravada["ok"] is True and gravada["resultado"] == {"gravadas": 1, "sem_publicacao": 0}
     assert banco.handler({"op": "prorrogacoes.a_conferir", "fonte": "pncp"}, None)["resultado"]["contratos"] == []
     assert banco.handler({"op": "prorrogacoes.a_conferir"}, None)["ok"] is False
+    dono = db.conectar("venda", na_banco)
+    publicacao.gravar(dono, [contrato(4, "Aquisição de merenda escolar", vigencia_fim="2026-10-01")])
+    dono.close()
+    do_cliente = banco.handler({"op": "prorrogacoes.a_conferir", "fonte": "pncp", "orgaos_do_cliente": [CNPJ]}, None)
+    assert [item["chave_origem"] for item in do_cliente["resultado"]["contratos"]] == [chave(4)]
+    assert banco.handler({"op": "prorrogacoes.a_conferir", "fonte": "pncp", "orgaos_do_cliente": "11111111000111"}, None)["ok"] is False
     assert banco.handler({"op": "prorrogacoes.a_conferir", "fonte": "pncp", "etapa": "contrato"}, None)["ok"] is False
     assert banco.handler({"op": "prorrogacoes.gravar", "conferencias": [{"fonte": "pncp"}]}, None)["ok"] is False
     assert banco.handler({"op": "prorrogacoes.gravar"}, None)["ok"] is False
+
+
+def test_a_fila_do_cliente_e_a_gravacao_passam_com_o_usuario_do_ar(url_dona, na_banco_restrita, com_a_lista, monkeypatch):
+    """O usuário da função não é o dono do banco: a consulta nova só pode pedir o que ele já lê, e a gravação, o que ele já muda."""
+    from psycopg.conninfo import conninfo_to_dict
+    monkeypatch.setattr(db, "agora_iso", lambda: AGORA)
+    dono = db.conectar("venda", url_dona)
+    publicacao.gravar(dono, [contrato(2, vigencia_fim="2026-10-01"), contrato(4, "Aquisição de merenda escolar", vigencia_fim="2026-10-01")])
+    quem = conninfo_to_dict(na_banco_restrita)["user"]
+    dono.execute(f'GRANT SELECT ON publicacao, contrato_potencial TO "{quem}"')
+    dono.execute(f'GRANT UPDATE ON publicacao TO "{quem}"')
+    dono.commit()
+    dono.close()
+    pedido = {"op": "prorrogacoes.a_conferir", "fonte": "pncp"}
+    assert [c["chave_origem"] for c in banco.handler(pedido, None)["resultado"]["contratos"]] == [chave(2)]
+    assert [c["chave_origem"] for c in banco.handler({**pedido, "orgaos_do_cliente": [CNPJ]}, None)["resultado"]["contratos"]] == [chave(2), chave(4)]
+    assert banco._conexao.execute("SELECT current_user AS u").fetchone()["u"] == quem != conninfo_to_dict(url_dona).get("user")
+    assert banco.handler({"op": "prorrogacoes.gravar", "conferencias": [conferida(4, fim_da_vigencia_nos_aditivos="2027-12-31", aditivos=3)]}, None)["ok"]
 
 
 def test_a_rodada_para_no_teto_de_pedidos_e_diz_qual_contrato_tinha_termo():
@@ -374,6 +497,12 @@ def test_o_teto_de_pedidos_vem_da_variavel_da_funcao_e_o_valor_errado_cai_no_pad
     assert leitor.teto_do_ambiente() == esperado
 
 
+@pytest.mark.parametrize("valor, esperado", [(None, []), ("", []), ("11111111000111", ["11111111000111"]), ("11111111000111, 22222222000122,", ["11111111000111", "22222222000122"])])
+def test_os_orgaos_do_cliente_vem_da_variavel_da_funcao(monkeypatch, valor, esperado):
+    monkeypatch.delenv("CARGA_ORGAOS_DO_CLIENTE", raising=False) if valor is None else monkeypatch.setenv("CARGA_ORGAOS_DO_CLIENTE", valor)
+    assert leitor.orgaos_do_cliente() == esperado
+
+
 def test_a_entrada_da_funcao_pede_a_fila_do_tamanho_do_teto_e_escreve_o_resumo_no_log(monkeypatch, capsys):
     pedidos: list[dict] = []
 
@@ -389,7 +518,9 @@ def test_a_entrada_da_funcao_pede_a_fila_do_tamanho_do_teto_e_escreve_o_resumo_n
     monkeypatch.setattr(leitor.publicacao, "BancoLambda", BancoDeTeste)
     monkeypatch.setenv("CARGA_FUNCAO_BANCO", "banco-de-teste")
     monkeypatch.setenv("CARGA_PEDIDOS_PRORROGACAO", "40")
+    monkeypatch.setenv("CARGA_ORGAOS_DO_CLIENTE", "11111111000111,22222222000122")
     resumo = leitor.handler({}, None)
+    assert pedidos[1]["orgaos_do_cliente"] == ["11111111000111", "22222222000122"]
     # as duas filas vazias, nada a gravar: primeiro as compras abertas, depois a prorrogação
     assert [pedido["op"] for pedido in pedidos] == ["compras_abertas.a_conferir", "prorrogacoes.a_conferir"]
     assert pedidos[1]["limite"] == 20 and resumo["na_fila"] == 0  # 40 pedidos são 20 contratos

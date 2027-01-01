@@ -114,6 +114,27 @@ def test_a_falha_no_comeco_da_crise_nao_perde_o_email_dela(falha):
     assert len(nuvem.emails) == 1 and "entre 10:05 e 10:15" in nuvem.emails[0][1]
 
 
+def _arquivo(segundo, quem, tela="Pesquisa de preços"):
+    return DEZ_E_CINCO + segundo, f'{aviso.ARQUIVO} {{"tela": "{tela}", "quem": "{quem}"}}'
+
+
+def test_cada_pessoa_gera_ate_tres_avisos_de_arquivo_por_hora_e_o_resto_fica_so_no_registro():
+    """Uma pessoa pede um arquivo que falha a cada 5 minutos, das 10:05 às 11:15. Só os 3 primeiros de cada hora do relógio viram e-mail, e o de outra pessoa sai sempre."""
+    nuvem = Nuvem(*(_arquivo(60 + 300 * n, "a1") for n in range(14)), _arquivo(61 + 300 * 8, "b2", "Custo de IA"))
+    for n in range(15):
+        nuvem.toque(TOQUE + 300 * n)
+    assert [c.split(" de ")[0].removeprefix("Entre ") + (", a outra" if "Custo de IA" in c else "") for _, c in nuvem.emails] == [
+        "10:05 e 10:10", "10:10 e 10:15", "10:15 e 10:20", "10:45 e 10:50, a outra", "11:00 e 11:05", "11:05 e 11:10", "11:10 e 11:15"]
+    assert "Custo de IA (1)" in nuvem.emails[3][1] and "Pesquisa de preços" not in nuvem.emails[3][1]
+
+
+def test_a_leva_de_avisos_da_mesma_pessoa_conta_so_ate_o_limite_e_o_email_diz_isso():
+    nuvem = Nuvem(*(_arquivo(n, "a1") for n in range(1, 9)), _arquivo(20, "b2"))
+    nuvem.toque(TOQUE)
+    [(assunto, corpo)] = nuvem.emails
+    assert assunto == aviso.ASSUNTO_ARQUIVO and "Pesquisa de preços (4)" in corpo and "até 3 avisos por hora" in corpo and "continua pedindo" not in corpo
+
+
 def test_a_publicacao_no_meio_da_lentidao_nao_repete_o_email():
     nuvem = Nuvem(*[(DEZ_E_CINCO + 10 * n, BUSCA) for n in range(60)])
     for quando in (TOQUE, TOQUE + 5, TOQUE + 40, TOQUE + 95, TOQUE + 300):          # o relógio, e a publicação que chama a mesma operação
@@ -213,7 +234,8 @@ def test_a_nuvem_que_nao_responde_segura_o_toque_por_segundos_e_nao_por_minutos(
 @pytest.mark.parametrize("rota, acao, segundos, tela_anotada", [
     ("/", "", 2.71, "Início"), ("/busca", "", 2.71, "Busca geral"), ("/busca", "", 2.7, None), ("/compras-parecidas", "buscar", 5.0, "Compras parecidas"),
     ("/compras-parecidas", "de_fora", 9.0, None), ("/compras-parecidas", "conferir", 9.0, None), ("/fornecedores", "outros_orgaos", 9.0, None),
-    ("/no-ar", "", 9.0, None), ("/static/tela.js", "", 9.0, None), ("/nova/Maria da Silva", "", 9.0, "Outra página")])
+    ("/completar", "modelo", 9.0, None), ("/completar", "medidas", 9.0, None), ("/completar", "linha", 9.0, None), ("/completar", "confirmar", 9.0, "Complete o pedido"),
+    ("/pedido", "linha", 9.0, "Novo pedido"), ("/no-ar", "", 9.0, None), ("/static/tela.js", "", 9.0, None), ("/nova/Maria da Silva", "", 9.0, "Outra página")])
 def test_so_conta_o_pedido_em_que_a_pessoa_espera(rota, acao, segundos, tela_anotada, capsys):
     aviso.anotar(rota, acao, segundos)
     dito = capsys.readouterr().out
@@ -225,7 +247,7 @@ def test_todo_endereco_que_a_tela_atende_tem_nome_no_aviso():
     fonte = Path(tela.__file__).read_text(encoding="utf-8")
     enderecos = {r for trecho in re.findall(r"rota (?:==|in) (\(?\"/[^)\n:]*)", fonte) for r in re.findall(r'"(/[a-z-]*)"', trecho)} | set(getattr(tela, "PAGINAS_DA_COMPRA", {}))
     assert {"/", "/entrar", "/busca", "/pedido"} <= enderecos
-    sem_nome = {r for r in enderecos if r not in aviso.TELAS and not r.startswith(aviso.SEM_PAGINA)} - {"/sair", "/esqueci-a-senha"}
+    sem_nome = {r for r in enderecos if r not in aviso.TELAS and not r.startswith(aviso.SEM_PAGINA)} - {"/sair"}
     assert not sem_nome, f"sem nome no aviso de lentidão, e saem como {aviso.OUTRA}: {sorted(sem_nome)}"
 
 
@@ -249,7 +271,7 @@ def test_a_tela_anota_a_pagina_lenta_sem_o_texto_da_pessoa(cai, monkeypatch, cap
     assert r["statusCode"] == (503 if cai else 200) and BUSCA in dito and "segredo" not in dito
 
 
-@pytest.mark.parametrize("consulta, anota", [("processo=7", True), ("processo=7&pedaco=1&depois_de=3", False), ("processo=7&prepara=1", False)])
+@pytest.mark.parametrize("consulta, anota", [("processo=7", True), ("processo=7&pedaco=1&depois_de=3", False), ("processo=7&prepara=1", False), ("processo=7&chegaram=1&esperam=2-3", False)])
 def test_o_que_a_pagina_busca_sozinha_nao_conta(consulta, anota, capsys):
     tela._anotar_a_lenta({"rawPath": f"{tela.BASE_PADRAO}/precos", "rawQueryString": consulta, "requestContext": {"http": {"method": "GET"}}}, tela.BASE_PADRAO, 9.0)
     assert ("Pesquisa de preços" in capsys.readouterr().out) is anota

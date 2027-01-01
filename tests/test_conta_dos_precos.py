@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import datetime as dt
 
-from contato import acesso_do_piloto, busca_de_precos as busca, pesquisa_de_precos, preparo_dos_precos, precos_do_tribunal
+import psycopg
+import pytest
+
+from contato import acesso_do_piloto, busca_de_precos as busca, db, pesquisa_de_precos, preparo_dos_precos, precos_do_tribunal, tabela_dos_precos
 from contato import juiz_da_base_de_leitura as juiz
 from tests.test_compra_em_andamento import andar, ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import abrir, carregar, preco
@@ -155,4 +158,85 @@ def test_a_justificativa_nao_chama_de_compra_publica_a_resposta_da_empresa(banco
     item = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]
     r = certo("precos.anotar", usuario_id=quem["saude"], processo_id=compra, item_id=item["item_id"], acao="cotou", empresa="Casa do Hospital", valor="900.00", dia=HOJE.isoformat())["itens"][0]
     assert "não achou preço do mesmo produto" in r["justificativa_do_sistema"] and "1 empresa respondeu ao pedido de preço da prefeitura." in r["justificativa_do_sistema"]
-    assert "achou só 1 preço do mesmo produto na mesma unidade. O valor" in pesquisa_de_precos._explica(1, 0) and "achou só 1 preço" in pesquisa_de_precos._explica(2, 0, 1)
+    um = [{"fonte": pesquisa_de_precos.TRIBUNAL, "uf": "MG", "antigo": False}]
+    assert "achou só 1 preço do mesmo produto na mesma unidade, do Tribunal de Contas de Minas Gerais. O valor" in pesquisa_de_precos._explica(um)
+    assert "achou só 1 preço" in pesquisa_de_precos._explica(um, 1) and "1 empresa respondeu" in pesquisa_de_precos._explica(um, 1)
+
+
+def do_portal(n, valor, cidade="Campinas", uf="SP", **mais):
+    """Uma compra do Portal Nacional de Contratações Públicas, que traz o país inteiro."""
+    return preco(n, valor, cidade=cidade, **mais)._replace(fonte="portal", chave=f"46137410000180-1-{n:06d}/2026-1", uf=uf)
+
+
+DO_TRIBUNAL, DO_PORTAL = "do Tribunal de Contas de Minas Gerais", "do Portal Nacional de Contratações Públicas"
+
+
+@pytest.mark.parametrize(("achados", "diz"), [
+    ([preco(1, 500.0), preco(2, 510.0)], f"achou só 2 preços do mesmo produto na mesma unidade, os 2 {DO_TRIBUNAL}."),
+    ([do_portal(1, 500.0)], f"achou só 1 preço do mesmo produto na mesma unidade, {DO_PORTAL} (SP)."),
+    ([do_portal(1, 500.0), do_portal(2, 510.0, "Curitiba", "PR")], f"achou só 2 preços do mesmo produto na mesma unidade, os 2 {DO_PORTAL} (PR e SP)."),
+    ([preco(1, 500.0), do_portal(2, 510.0)], f"achou só 2 preços do mesmo produto na mesma unidade, 1 {DO_TRIBUNAL} e 1 {DO_PORTAL} (SP)."),
+    ([preco(1, 500.0, dias=500), preco(2, 510.0), preco(3, 505.0)], f"Entraram na conta 3 preços de compras públicas, os 3 {DO_TRIBUNAL}."),
+    ([do_portal(1, 500.0, dias=500), do_portal(2, 510.0), do_portal(3, 505.0)], f"Entraram na conta 3 preços de compras públicas, os 3 {DO_PORTAL} (SP)."),
+    ([preco(1, 500.0), do_portal(2, 510.0, dias=500), do_portal(3, 505.0, "Curitiba", "PR", dias=480)],
+     f"Entraram na conta 3 preços de compras públicas, 1 {DO_TRIBUNAL} e 2 {DO_PORTAL} (PR e SP)."),
+], ids=["só do Tribunal", "um só de São Paulo", "dois de fora", "misturados", "antigos do Tribunal", "antigos de fora", "antigos misturados"])
+def test_a_justificativa_cita_a_fonte_de_cada_preco_usado(banco, quem, achados, diz):  # noqa: F811
+    """A frase dizia "compras públicas de Minas Gerais" com preço de Campinas. Ela vai igual para a tela, para a planilha, para o texto de colar e para os documentos."""
+    carregar(banco, *achados)
+    compra = abrir(quem)
+    pesquisa = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)
+    item = pesquisa["itens"][0]
+    escrita = item["justificativa_do_sistema"]
+    assert diz in escrita and ("Minas" in escrita) == any(p.fonte == "tribunal" for p in achados)
+    assert {p["fonte"] for p in item["precos"]} == {"Tribunal de Contas de Minas" if p.fonte == "tribunal" else "Portal Nacional" for p in achados}
+    if item["falta"] == "justificativa":
+        certo("precos.anotar", usuario_id=quem["saude"], processo_id=compra, item_id=item["item_id"], acao="justificou", texto=escrita)
+    aberta = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
+    assert aberta["precos"]["itens"][0]["justificativa"] == escrita          # é daqui que os documentos leem
+    pesquisa["itens"][0]["consultadas"] = []
+    quadros = {q[0]: q for q in tabela_dos_precos.documento(aberta, pesquisa, "Ana", "Prefeitura de Contagem")["quadros"]}
+    assert [l[-1] for l in quadros["Justificativas"][3]] == [escrita]        # e daqui a planilha e o texto de colar
+    assert "provisorio" not in item and not any("rovisório" in f for f in quadros["Objeto e valor estimado"][1])      # a pesquisa sem a marca do provisório abre, e sem o aviso
+
+
+def direto_no_banco(banco, quem, de, compra, item):  # noqa: F811
+    """O que o banco aceita desta pessoa, sem o programa na frente."""
+    aceitas, agora = set(), db.agora_iso()
+    for nome, comando, valores in (
+            ("acao", "INSERT INTO acao_na_pesquisa_de_precos (processo_id, item_id, acao, texto, usuario_id, feita_em) VALUES (%s, %s, 'justificou', 'x', %s, %s)", ()),
+            ("consulta", "INSERT INTO consulta_a_empresa (processo_id, item_id, acao, empresa, dia, usuario_id, feita_em) VALUES (%s, %s, 'consultou', 'Empresa B', %s, %s, %s)", (HOJE,)),
+            ("achado", "INSERT INTO precos_achados_do_item (processo_id, item_id, item_como_estava, precos, usuario_id, pesquisados_em) VALUES (%s, %s, 'x', '[]', %s, %s)", ())):
+        try:
+            with acesso_do_piloto.acao_do_usuario(banco, quem[de]) as a:
+                a.execute(comando, (compra, item, *valores, quem[de], agora))
+            aceitas.add(nome)
+        except psycopg.errors.CheckViolation as erro:
+            assert "Os preços desta compra não mudam agora" in str(erro)
+    return aceitas
+
+
+def test_o_banco_recusa_sozinho_quem_esta_fora_da_vez_e_o_valor_enviado_ou_fechado(banco, quem):  # noqa: F811
+    carregar(banco, *(preco(n, 500.0 + n) for n in range(1, 4)))
+    compra, etapa, tudo = abrir(quem), "pesquisa-de-precos", {"acao", "consulta", "achado"}
+    item = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]["item_id"]
+    certo("precos.anotar", usuario_id=quem["saude"], processo_id=compra, item_id=item, acao="cotou", empresa="Casa do Hospital", valor="900.00", dia=HOJE.isoformat())
+    assert direto_no_banco(banco, quem, "saude", compra, item) == tudo and direto_no_banco(banco, quem, "central", compra, item) == {"achado"}       # a procura do sistema roda para quem abre
+    assert andar(quem["saude"], compra, etapa, "enviou", "secretaria")["feito"] is True
+    assert direto_no_banco(banco, quem, "saude", compra, item) == set() == direto_no_banco(banco, quem, "central", compra, item)
+    with pytest.raises(psycopg.errors.CheckViolation), acesso_do_piloto.acao_do_usuario(banco, quem["saude"]) as a:
+        a.execute("INSERT INTO anexo_da_cotacao (acao_id, processo_id, nome, tipo, arquivo) SELECT id, processo_id, 'p.pdf', 'application/pdf', '%%PDF'::bytea "
+                  "FROM acao_na_pesquisa_de_precos WHERE processo_id = %s AND acao = 'cotou'", (compra,))
+    assert andar(quem["central"], compra, etapa, "devolveu", "compras", motivo="Confira.")["feito"] is True
+    assert direto_no_banco(banco, quem, "saude", compra, item) == tudo
+    assert andar(quem["saude"], compra, etapa, "enviou", "secretaria")["feito"] is True and andar(quem["central"], compra, etapa, "aprovou", "compras")["feito"] is True
+    assert direto_no_banco(banco, quem, "saude", compra, item) == set() == direto_no_banco(banco, quem, "central", compra, item)
+
+
+def test_o_banco_deixa_o_setor_de_compras_mexer_na_compra_que_ele_abriu_e_so_na_etapa_dos_precos(banco, quem):  # noqa: F811
+    compra = certo("pedido.abrir", usuario_id=quem["central"], secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])["id"]
+    item = banco.execute("SELECT id FROM item_do_pedido WHERE processo_id = %s", (compra,)).fetchone()["id"]
+    banco.commit()
+    assert direto_no_banco(banco, quem, "central", compra, item) == {"achado"}
+    ate(quem["central"], quem["central"], compra, "pesquisa-de-precos")
+    assert direto_no_banco(banco, quem, "central", compra, item) == {"acao", "consulta", "achado"}
