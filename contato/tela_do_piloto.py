@@ -1361,7 +1361,8 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     acao=abrir: grava. Se alguma linha chega sem resposta, com o item de um texto que já mudou ou com uma troca por procurar, nada é gravado: a página volta com o item dela.
     O pedido só abre com item escolhido para o texto da linha (28/12/2026). A sugestão da busca, que aparece antes da escolha do modelo, volta para a pessoa conferir (_quem_escolheu).
     Os campos de cada linha n: t_n o texto, n_n a quantidade, u_n a unidade, i_n o item, c_n quem o escolheu, b_n o nome que trocou o item, a_n o texto que gerou a lista na tela, p_n a troca digitada
-    e g_n o item que ela já tinha escolhido e a página não conseguiu mostrar, porque a consulta da linha não voltou."""
+    e g_n o item que ela já tinha escolhido e a página não conseguiu mostrar, porque a consulta da linha não voltou (só a página aberta antes de 01/01/2027 o manda).
+    Cada número do catálogo entra uma vez só no pedido (_linha_repetida)."""
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
     cascata = _cascata(fonte, usuario_id, segredo, sessao)
@@ -1402,7 +1403,8 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         elif unidade and unidade not in visual.UNIDADES_DO_PEDIDO:
             erro = erro or "Escolha na lista a unidade de cada linha."
         linhas.append({"n": n, "texto": texto, "quantidade_digitada": quantidade_digitada, "quantidade": quantidade, "unidade": unidade,
-                       "item": guardado or campos.get(f"i_{n}", ""), "busca": busca, "procura": procura, "aplicada": (busca or texto) if guardado else escrito(f"a_{n}"),
+                       # sem JavaScript, a opção à vista que a pessoa marcou vem em v_n
+                       "item": guardado or campos.get(f"i_{n}", "") or campos.get(f"v_{n}", ""), "busca": busca, "procura": procura, "aplicada": (busca or texto) if guardado else escrito(f"a_{n}"),
                        "por_mostrar": bool(guardado), "marca": campos.get(f"c_{n}", "")[:len(DA_PESSOA) + 500]})
     secretaria = valores["secretaria"] if central else (cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
     if not linhas:
@@ -1414,7 +1416,11 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         return _resposta(codigo, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores, erro=erro, aviso=aviso))
 
     def mostrar(quais: list[dict]) -> None:
-        """A página inteira mostra o item de cada linha, e o clique seguinte dela em Abrir pedido vale como a escolha dela."""
+        """A página inteira mostra o item de cada linha. O único item da linha vale como escolha dela no clique seguinte em Abrir pedido. Das opções, nenhuma volta escolhida por ela."""
+        for l in quais:
+            l["mostra"] = True
+            if not l["por_mostrar"] and not l["marca"]:      # a sugestão que ninguém escolheu
+                l["item"] = ""
         _encaixar(fonte, usuario_id, quais, segredo)
         for l in quais:
             l.update(mostra=not l["marca"], marca=l["marca"] or DA_PESSOA + l["texto"])
@@ -1438,6 +1444,9 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
                   or not re.fullmatch(rf"(material|servico):\d{{1,10}}|{visual.SEM_ITEM}", l["item"]) or not _quem_escolheu(segredo, l)]
     if a_conferir:
         return conferir(a_conferir)
+    if repetida := _linha_repetida(linhas):
+        mostrar(linhas)
+        return pagina(400, "{} da linha {} já está na linha {}. Cada item entra uma vez só no pedido.".format(*repetida))
     itens = []
     for l in linhas:
         tipo, _, codigo = l["item"].partition(":")
@@ -1464,6 +1473,18 @@ def _procurar(fonte: Fonte, usuario_id: int, textos: list[str]) -> dict[str, dic
         with ThreadPoolExecutor(CONSULTAS_AO_MESMO_TEMPO) as fila:      # a primeira que falha sobe, como quando iam em fila
             voltas = list(fila.map(lambda parte: fonte.encaixar(usuario_id, parte), partes))
     return {t: e for parte, volta in zip(partes, voltas, strict=True) for t, e in zip(parte, volta, strict=True)}
+
+
+def _linha_repetida(linhas: list[dict]) -> tuple[str, int, int] | None:
+    """(o que se repete, a linha, a linha em que ele já está). Cada número do Catálogo Federal entra uma vez só no pedido, e na linha sem número vale o texto igual (Ramon, 01/01/2027)."""
+    onde: dict[str, int] = {}
+    for l in linhas:
+        sem_numero = l["item"] == visual.SEM_ITEM
+        chave = " ".join(l["texto"].split()).casefold() if sem_numero else "{}:{}".format(l["item"].partition(":")[0], int(l["item"].partition(":")[2]))
+        if chave in onde:
+            return "O texto" if sem_numero else "O item", l["n"], onde[chave]
+        onde[chave] = l["n"]
+    return None
 
 
 DO_SISTEMA, DA_PESSOA = "sistema:", "pessoa:"      # o começo de c_n, que diz quem escolheu o item da linha. Vazio, ninguém escolheu: é a sugestão da busca
@@ -1526,8 +1547,9 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, segredo: st
         fonte.anotar_o_que_falta_pensar(usuario_id, item_ja_escolhido.resposta(texto, escolha))
     primeiro, opcoes = f"{escolha['itens'][0]['tipo']}:{escolha['itens'][0]['codigo']}", _com_as_medidas(escolha["itens"], _medida(escolha))
     do_modelo = escolha["por"] == "escolha"      # sem a resposta dele, o primeiro é o da conta do banco, e quem decide é a pessoa
-    return {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": opcoes, "escolhido": primeiro}, "a_vista": _a_vista(escolha), "medida": _medida(escolha),
-            "marca": _selo(segredo, texto, primeiro) if do_modelo else "", "por_confirmar": [] if do_modelo else _por_confirmar(opcoes, texto)}
+    na_duvida = bool(_a_vista(escolha) or _medida(escolha))      # com opções à vista, nenhuma vem escolhida
+    return {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": opcoes, "escolhido": "" if na_duvida else primeiro}, "a_vista": _a_vista(escolha), "medida": _medida(escolha),
+            "marca": _selo(segredo, texto, primeiro) if do_modelo and not na_duvida else "", "por_confirmar": [] if do_modelo else _por_confirmar(opcoes, texto)}
 
 
 def _por_confirmar(opcoes: list[dict], texto: str) -> list[dict]:
@@ -1580,15 +1602,18 @@ def _encaixar(fonte: Fonte, usuario_id: int, linhas: list[dict], segredo: str) -
             if chave == guardado:
                 opcoes, chaves = [o, *opcoes], [chave, *chaves]
         fica = l["aplicada"] in ("", texto) and l["item"] in [*chaves, *([visual.SEM_ITEM] if l["aplicada"] else [])]
-        l["encaixe"] = {**achados[texto], "opcoes": opcoes, "escolhido": l["item"] if fica else (chaves[0] if chaves else visual.SEM_ITEM)}
         l["aplicada"], l["a_vista"], l["medida"] = texto, _a_vista(achados[texto]), _medida(achados[texto])      # do texto que já tem item guardado (contato/item_ja_escolhido.py)
-        l["item"] = l["encaixe"]["escolhido"]
+        na_duvida = bool(l["a_vista"] or l["medida"])      # com opções à vista, nenhuma vem escolhida: só fica o item que a pessoa já tinha
+        l["item"] = l["item"] if fica else "" if na_duvida else chaves[0] if chaves else visual.SEM_ITEM
+        l["encaixe"] = {**achados[texto], "opcoes": opcoes, "escolhido": l["item"]}
         guardada = "a_vista" in achados[texto]      # só a resposta guardada do modelo diz o que fica à vista
-        do_sistema = not l["busca"] and l["item"] == (chaves[0] if chaves else visual.SEM_ITEM) and (
+        do_sistema = not na_duvida and not l["busca"] and l["item"] == (chaves[0] if chaves else visual.SEM_ITEM) and (
             guardada or l["item"].endswith(f":{texto.strip().lstrip('0')}") or not _modelo_ligado())
         l["marca"] = _selo(segredo, l["texto"], l["item"]) if do_sistema else l.get("marca", "")
         if not _quem_escolheu(segredo, l):
             l["marca"], l["por_confirmar"] = "", [] if l["busca"] else _por_confirmar(opcoes, texto)
+            if l.get("mostra") and not fica and len(l["por_confirmar"]) > 1:
+                l["item"] = l["encaixe"]["escolhido"] = ""
 
 
 def _opcoes(encaixe: dict) -> tuple[list[dict], list[str]]:
@@ -1598,7 +1623,7 @@ def _opcoes(encaixe: dict) -> tuple[list[dict], list[str]]:
 
 
 def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, segredo: str) -> dict:
-    """A página inicial: as compras que a pessoa vê, com as que esperam por ela na frente. Toda compra começa no botão Nova compra (Decisões 259 e 291)."""
+    """A página inicial: as compras que a pessoa vê, com as que esperam por ela na frente. Toda compra começa no botão Novo pedido (Decisões 259 e 291)."""
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
     from contato import tela_da_compra  # só aqui: o resto da tela não paga a importação

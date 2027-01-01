@@ -223,7 +223,7 @@ def percorre(navegador, site, largura, *, quantidade="1.000", ressalva=False, re
         dela = gente["saude"]
         dela.pg.goto(site.raiz + "/compras")
         dela.antes = dela.pg.url
-        dela.pg.get_by_role("link", name="Nova compra").first.click()
+        dela.pg.get_by_role("link", name="Novo pedido").first.click()
         dela.pg.fill("#t_1", "papel sulfite a4" if repetida else "papel sulfite a4 branco")          # o estudo anterior só é apontado para o mesmo item
         dela.pg.fill("#n_1", quantidade)
         dela.pg.press("#n_1", "Tab")
@@ -240,7 +240,7 @@ def percorre(navegador, site, largura, *, quantidade="1.000", ressalva=False, re
             dela.pg.wait_for_url(re.compile(r"/(compra|compras-parecidas)\?processo="))
         except playwright.TimeoutError:
             raise AssertionError(dela.pg.inner_text("#conteudo")[:1500]) from None
-        dela.cliques, dela.passos = 4, ["Nova compra", "Abrir pedido", "A compra está no plano", "Confirmar e seguir"]
+        dela.cliques, dela.passos = 4, ["Novo pedido", "Abrir pedido", "A compra está no plano", "Confirmar e seguir"]
         dela.pg.wait_for_load_state()
         dela.foto("confirmou")
         compra = max(l["id"] for l in site.con().execute("SELECT id FROM processo").fetchall())

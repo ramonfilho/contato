@@ -104,11 +104,11 @@ def test_a_escolha_do_modelo_chega_pronta_para_a_linha_e_a_falha_nao_diz_nada(co
     assert (saida["statusCode"], saida["body"]) == (204, "")
 
 
-def test_o_pedido_em_duvida_mostra_tres_opcoes_com_a_mais_provavel_escolhida(con, fonte, tmp_path, monkeypatch):  # noqa: F811
+def test_o_pedido_em_duvida_mostra_tres_opcoes_e_nenhuma_vem_escolhida(con, fonte, tmp_path, monkeypatch):  # noqa: F811
     carregar(con, tmp_path, BIC)
     itens = [{"tipo": "material", "codigo": c, "descricao": f"COISA {c}"} for c in (1, 2, 3, 4)]
     corpo = _na_tela(fonte, monkeypatch, lambda *_, **__: {"itens": itens, "por": "pensando", "custo": 0.0, "a_vista": itens[:3]})["body"]
-    assert re.findall(r'type="radio" name="v_1" value="material:(\d+)"( checked)?', corpo) == [("1", " checked"), ("2", ""), ("3", "")] and visual.QUAL_DESTES in corpo
+    assert re.findall(r'type="radio" name="v_1" value="material:(\d+)"( checked)?', corpo) == [("1", ""), ("2", ""), ("3", "")] and visual.QUAL_DESTES in corpo
     monkeypatch.setenv(tela.TRES_OPCOES_A_VISTA, "nao")
     assert "data-a-vista" not in _na_tela(fonte, monkeypatch, lambda *_, **__: {"itens": itens, "por": "pensando", "custo": 0.0, "a_vista": itens[:3]})["body"]
 

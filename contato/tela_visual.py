@@ -185,6 +185,16 @@ def com_rotulos(corpo: str) -> str:
     return re.sub(r"<table>.*?</table>", tabela_, corpo, flags=re.S)
 
 
+def faixa_das_etapas(feitas: int, atual: int, destinos: dict[int, str]) -> str:
+    """As 9 etapas no alto do Novo pedido e de toda página da compra aberta: quantas já foram feitas, a de agora e o endereço das que abrem. Sem endereço, a etapa não tem clique."""
+    itens = ""
+    for n, (_, nome) in enumerate(etapas_da_compra.ETAPAS, 1):
+        classe, corrente = "feita" if n <= feitas else "agora" if n == atual else "depois", ' aria-current="step"' if n == atual else ""
+        dentro = f'<i>{icone("check") if n <= feitas else n}</i><span>{_e(nome)}</span>'
+        itens += f'<li class="{classe}"{corrente}>' + (f'<a href="{destinos[n]}">{dentro}</a>' if n in destinos else f"<span>{dentro}</span>") + "</li>"
+    return f'<nav class="etapas" aria-label="Etapas da compra"><ol>{itens}</ol></nav>'
+
+
 def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo: str = "", migalhas: list | None = None,
                      busca: str = "", exemplo: bool = False) -> str:
     u, c = cascata["usuario"], cascata
@@ -317,27 +327,31 @@ UNIDADES_DO_PEDIDO = ("unidade", "ampola", "bisnaga", "bloco", "caixa", "cápsul
                       "mês", "metro", "metro cúbico", "metro quadrado", "pacote", "par", "peça", "quilo", "quilômetro", "rolo", "saco", "serviço", "tubo")
 SEM_ITEM = "nenhum"                      # o que o campo i_n leva quando a linha segue sem item do catálogo (Decisão 69)
 NAO_ACHAMOS = "Não achamos este item no Catálogo Federal. O pedido segue com o texto que você escreveu."
-NENHUM_DESTES = "Nenhum destes. Seguir com o texto que eu escrevi"
+OUTRO_ITEM = "Criar pedido com outro item"      # a linha segue com o texto da pessoa, sem número do catálogo. Fica sempre à vista (Ramon, 01/01/2027, às 14:36)
+VER_OUTROS, ESCOLHA_NA_LISTA = "Ver outros itens", "Escolha o item"
 SEGUE_COM_O_TEXTO = "O pedido segue com o texto que você escreveu, sem item do Catálogo Federal."
-PROCURAR_OUTRO, PROCURAR_DE_NOVO = "Não é este item? Procurar outro", "Procurar com outro nome"
-COMO_PROCURAR = "Escreva outro nome para procurar na lista oficial do governo. O texto do seu pedido não muda."
+PROCURAR_OUTRO = "Procurar outro termo"
+COMO_PROCURAR = "Escreva outro termo para procurar na lista oficial do governo. O texto do seu pedido não muda."
 ITEM_TROCADO = "Item trocado. O texto do seu pedido não mudou."
 MESMO_ITEM = "A procura trouxe este mesmo item. Veja os outros na lista."
 TROCA_SEM_ITEM = "Não achamos “{}” na lista oficial do governo. O item de antes continua."
 # depois de três tentativas sozinho, o sistema diz ali mesmo o que houve e o que ficou guardado, sem pedir nada à pessoa (27/12/2026)
-TROCA_SEM_RESPOSTA = "O catálogo não respondeu em 3 tentativas. A troca segue junto com o pedido, e aparece quando você clicar em Abrir pedido."
+TROCA_SEM_RESPOSTA = "O catálogo não respondeu em 3 tentativas. O item de antes continua."
 PEDIDO_COM_CPF = ("Este pedido tem um CPF. Tire o número antes de continuar.", "Você pode seguir mesmo assim.")      # Decisão 264
 LINHA_COM_CPF = "Esta linha tem um CPF."
 ESPERA_DA_LINHA = "Procurando o item no catálogo."
-LINHA_SEM_RESPOSTA = "O catálogo não respondeu em 3 tentativas. O seu texto está guardado, e o item aparece quando você clicar em Abrir pedido."
-ESPERA_DO_PEDIDO = "O sistema está escolhendo o item. O pedido abre assim que a escolha terminar."
-ESCOLHENDO_O_ITEM = "Escolhendo o item"      # no botão Abrir pedido, enquanto uma linha espera o item
-CONFIRA_O_PEDIDO = "Confira o item que acabou de aparecer e clique em Abrir pedido."
+LINHA_SEM_RESPOSTA = "O catálogo não respondeu em 3 tentativas. O seu texto está guardado."
+ITEM_CONTINUA = "O item que você escolheu continua nesta linha: {item}."      # a consulta não respondeu, e a descrição dele não está na página
+# no lugar de Abrir pedido, enquanto falta alguma coisa numa linha. O botão não aceita o clique, e abre no primeiro quando não falta nada (Ramon, 01/01/2027, às 14:36)
+NO_BOTAO = {"texto": "Falta procurar a linha {n}", "procura": "Procurando o item da linha {n}", "escolha": "Escolha o item da linha {n}", "termo": "Falta procurar o termo da linha {n}"}
+ITEM_REPETIDO = "Este item já está na linha {n}. Cada item do Catálogo Federal entra uma vez só no pedido."
+TEXTO_REPETIDO = "Este texto já está na linha {n}. Cada item entra uma vez só no pedido."
 TEXTO_MUDOU = "Confira o item desta linha, porque o texto mudou depois da sua escolha."      # o modelo não respondeu para o texto novo, e o item dela ficou (28/12/2026)
 VARIAS_SECRETARIAS, NENHUMA_SECRETARIA = "Mais de uma secretaria tem esse nome. Escolha uma na lista.", "Nenhuma secretaria tem esse nome."
 FALTA_ESCOLHER_A_SECRETARIA = "Escolha na lista a secretaria que pede."
 FALTA_A_QUANTIDADE, FALTA_O_TEXTO = "Escreva na linha {n} um número maior que zero.", "Escreva na linha {n} o que você precisa."
 FALTA_TUDO = "Escreva o que você precisa e a quantidade em pelo menos uma linha."
+LINHA_ELIMINADA = "A linha {n} foi eliminada."      # só para quem ouve a tela
 
 
 def tem_cpf(texto: str) -> bool:
@@ -357,44 +371,63 @@ def _opcoes_da_linha(n: int, itens: list[tuple[dict, str]], escolhido: str, perg
     return f'<fieldset class="a-vista{classe}" data-a-vista><legend>{_e(pergunta)}</legend>{radios}</fieldset>'
 
 
+def _acoes_da_linha(n: int | str, nada: str = "", abertas: bool = False) -> str:
+    """O que a pessoa pode fazer em toda linha com resultado, e também quando nada foi achado: procurar outro termo, ou seguir com o texto dela, sem número do catálogo."""
+    return (f'<div class="acoes-da-linha"><details class="outro-item"{" open" if nada or abertas else ""}><summary>{_e(PROCURAR_OUTRO)}</summary><div>'
+            f'<label for="p_{n}">{_e(COMO_PROCURAR)}</label><div class="campo-e-botao"><input id="p_{n}" name="p_{n}" type="text" maxlength="500" value="{_e(nada)}" data-procurado="{_e(nada)}">'
+            '<button class="br-button secondary small" type="submit" name="acao" value="encaixar" data-procurar>Procurar</button></div>'
+            f'<p role="status" data-recado>{_e(TROCA_SEM_ITEM.format(nada)) if nada else ""}</p></div></details>'
+            f'<button class="br-button secondary small" type="button" data-outro-item aria-pressed="false" hidden>{_e(OUTRO_ITEM)}</button></div>')
+
+
 def item_da_linha(n: int, linha: dict) -> str:
-    """O que vai na coluna do item: a lista com o item encaixado e as alternativas, o caminho para procurar outro e, em a_n, o texto que gerou a lista. Quando o catálogo não tem o
-    que a linha pede, o aviso de que o pedido segue com o texto dela. Antes da consulta, só o item que a pessoa já tinha escolhido, para a consulta o manter. Em c_n vai quem escolheu o
-    item. Quando ninguém escolheu ainda, as opções vão guardadas num molde, que o tela.js põe à vista se a escolha do modelo não chega (28/12/2026)."""
+    """O que vai na coluna do item: as opções à vista, quando há dúvida, a lista com os outros itens, as duas saídas (_acoes_da_linha) e, em a_n, o texto que gerou a lista. Com mais de uma
+    opção à vista, nenhuma vem escolhida, e i_n fica vazio até a pessoa escolher. O que está à vista não se repete na lista (data-ja-a-vista, que o tela.js lê). Antes da consulta, só o
+    item que a pessoa já tinha escolhido, para a consulta o manter. Em c_n vai quem escolheu o item. Enquanto a escolha do modelo não chega, as opções da busca vão guardadas num molde,
+    que o tela.js põe à vista se ela não chega (28/12/2026)."""
     e, cpf = linha.get("encaixe"), f'<p class="ajuda" data-tem-cpf>{_e(LINHA_COM_CPF)}</p>' if tem_cpf(linha.get("texto", "")) else ""
     if e is None:
         return f'<input type="hidden" name="i_{n}" value="{_e(linha.get("item", ""))}"><input type="hidden" name="c_{n}" value="{_e(linha.get("marca", ""))}">{cpf}'
     escondido = lambda sim: "" if sim else " hidden"  # noqa: E731
     sem_item, nada = e["escolhido"] == SEM_ITEM, linha.get("nada", "")
+    if medida := linha.get("medida"):
+        from contato import medida_que_falta  # só aqui: a página que não pergunta medida não paga a importação
+    # falta informação no pedido: até três itens diferentes ficam à vista, ou uma pergunta curta com as medidas do catálogo
+    a_vista = [(o, o["descricao"]) for o in linha.get("a_vista") or []] or [(o, medida_que_falta.valor(o, medida["rotulo"])) for o in (medida or {}).get("itens", [])]
+    escolha = ""
+    if a_vista:
+        curta = not linha.get("a_vista")
+        escolha = _opcoes_da_linha(n, a_vista, e["escolhido"], medida_que_falta.pergunta(medida["rotulo"]) if curta else QUAL_DESTES, " medidas" if curta else "")
+    elif len(por_confirmar := linha.get("por_confirmar") or []) > 1:
+        escolha = _opcoes_da_linha(n, [(o, o["descricao"]) for o in por_confirmar], e["escolhido"] if linha.get("mostra") else "", QUAL_DESTES)
+        if linha.get("mostra"):
+            a_vista = [(o, "") for o in por_confirmar]
+        else:
+            escolha = f"<template data-por-confirmar>{escolha}</template>"
     if e["opcoes"]:
-        opcoes = ""
+        ja_a_vista, opcoes = {(o["tipo"], o["codigo"]) for o, _ in a_vista}, ""
         for o in e["opcoes"]:
             valor, rotulo = f'{o["tipo"]}:{o["codigo"]}', "Material" if o["tipo"] == "material" else "Serviço"
-            opcoes += f'<option value="{_e(valor)}"{" selected" if valor == e["escolhido"] else ""}>{rotulo} {o["codigo"]} - {_e(o["descricao"])}</option>'
-        item = (f'<label class="sr-only" for="i_{n}">Item do catálogo da linha {n}</label><select id="i_{n}" name="i_{n}" data-em-lista>{opcoes}'
-                f'<option value="{SEM_ITEM}"{" selected" if sem_item else ""}>{_e(NENHUM_DESTES)}</option></select>'
+            opcoes += (f'<option value="{_e(valor)}"{" selected" if valor == e["escolhido"] else ""}{" data-ja-a-vista" if (o["tipo"], o["codigo"]) in ja_a_vista else ""}>'
+                       f'{rotulo} {o["codigo"]} - {_e(o["descricao"])}</option>')
+        # a primeira e a última opção só aparecem sem JavaScript: com ele, a pessoa usa as opções à vista e o botão do outro item
+        item = (f'<label class="sr-only" for="i_{n}">Item do catálogo da linha {n}</label><select id="i_{n}" name="i_{n}" data-em-lista data-vazio="{_e(VER_OUTROS)}">'
+                f'<option value=""{"" if e["escolhido"] else " selected"}>{_e(ESCOLHA_NA_LISTA)}</option>{opcoes}'
+                f'<option value="{SEM_ITEM}"{" selected" if sem_item else ""} data-ja-a-vista>{_e(OUTRO_ITEM)}</option></select>'
                 f'<p class="ajuda" data-segue-com-o-texto{escondido(sem_item)}>{_e(SEGUE_COM_O_TEXTO)}</p>')
     else:
         item = f'<p class="ajuda">{_e(NAO_ACHAMOS)}</p><input type="hidden" name="i_{n}" value="{SEM_ITEM}">'
-    if medida := linha.get("medida"):
-        from contato import medida_que_falta  # só aqui: a página que não pergunta medida não paga a importação
-    # falta informação no pedido: até três itens diferentes ficam à vista, ou uma pergunta curta com as medidas do catálogo, com o mais provável já escolhido
-    a_vista = [(o, o["descricao"]) for o in linha.get("a_vista") or []] or [(o, medida_que_falta.valor(o, medida["rotulo"])) for o in (medida or {}).get("itens", [])]
-    if a_vista:
-        curta = not linha.get("a_vista")
-        item = _opcoes_da_linha(n, a_vista, e["escolhido"], medida_que_falta.pergunta(medida["rotulo"]) if curta else QUAL_DESTES, " medidas" if curta else "") + item
-    elif len(por_confirmar := linha.get("por_confirmar") or []) > 1:
-        opcoes = _opcoes_da_linha(n, [(o, o["descricao"]) for o in por_confirmar], e["escolhido"], QUAL_DESTES)
-        item = (opcoes if linha.get("mostra") else f"<template data-por-confirmar>{opcoes}</template>") + item
-    trocou = "antes" in linha
+    trocou = "antes" in linha and e["escolhido"]
     confirmacao = (f'<p class="trocou" role="status" data-trocou{escondido(trocou)}>{icone("check", "ic mini")}'
                    f'<span>{_e(MESMO_ITEM if trocou and linha["antes"] == e["escolhido"] else ITEM_TROCADO)}</span></p>' if e["opcoes"] else "")
-    outro = (f'<details class="outro-item"{" open" if nada else ""}><summary>{_e(PROCURAR_OUTRO if e["opcoes"] else PROCURAR_DE_NOVO)}</summary><div>'
-             f'<label for="p_{n}">{_e(COMO_PROCURAR)}</label><div class="campo-e-botao"><input id="p_{n}" name="p_{n}" type="text" maxlength="500" value="{_e(nada)}" data-procurado="{_e(nada)}">'
-             '<button class="br-button secondary small" type="submit" name="acao" value="encaixar" data-procurar>Procurar</button></div>'
-             f'<p role="status" data-recado>{_e(TROCA_SEM_ITEM.format(nada)) if nada else ""}</p></div></details>')
-    return (f'{item}{confirmacao}{cpf}{outro}<input type="hidden" name="a_{n}" value="{_e(linha.get("aplicada", ""))}">'
+    return (f'{escolha}{item}{confirmacao}{cpf}{_acoes_da_linha(n, nada)}<input type="hidden" name="a_{n}" value="{_e(linha.get("aplicada", ""))}">'
             f'<input type="hidden" name="c_{n}" value="{_e(linha.get("marca", ""))}">')
+
+
+def _linha_sem_resposta() -> str:
+    """O molde da linha que o catálogo não respondeu: as mesmas duas saídas, com o campo da procura aberto. O tela.js põe o número."""
+    return ('<template data-sem-resposta><p class="ajuda"><span class="sr-only">Linha {n}: </span>' + _e(LINHA_SEM_RESPOSTA) + '</p><p class="ajuda" data-item-continua hidden></p>'
+            + _acoes_da_linha("{n}", abertas=True) + '<input type="hidden" name="i_{n}" value=""><input type="hidden" name="a_{n}" value=""><input type="hidden" name="c_{n}" value=""></template>')
 
 
 def _linha_do_pedido(n: int | str, linha: dict) -> str:
@@ -407,7 +440,9 @@ def _linha_do_pedido(n: int | str, linha: dict) -> str:
             f'<td><label class="sr-only" for="n_{n}">Quantidade, linha {n}</label>'
             f'<input id="n_{n}" name="n_{n}" type="text" inputmode="decimal" size="8" value="{_e(linha.get("quantidade_digitada", ""))}"></td>'
             f'<td><label class="sr-only" for="u_{n}">Unidade, linha {n}</label><select id="u_{n}" name="u_{n}">{unidades}</select></td>'
-            f'<td data-item aria-live="polite">{item_da_linha(n, linha) if linha else ""}</td></tr>')
+            f'<td data-item aria-live="polite">{item_da_linha(n, linha) if linha else ""}</td>'
+            # quem mostra o botão é o tela.js, só na linha em que há algo escrito
+            f'<td data-th=""><button type="button" class="br-button secondary small" data-eliminar hidden>Eliminar<span class="sr-only"> a linha {n}</span></button></td></tr>')
 
 
 def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores: dict, erro: str = "", aviso: str = "") -> str:
@@ -423,10 +458,12 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
     por_n = {l["n"]: l for l in linhas}
     quantas = max(LINHAS_QUE_ABREM, valores.get("linhas", 0), *por_n)
     corpos = "".join(_linha_do_pedido(n, por_n.get(n, {})) for n in range(1, quantas + 1))
-    molde = f'<template data-molde>{_linha_do_pedido("{n}", {})}</template>' if quantas < LINHAS_DO_PEDIDO else ""
-    mais = ('<button class="br-button secondary small" type="submit" name="acao" value="mais" formnovalidate data-mais-uma>Mais uma linha</button>' if molde else "")
+    # no teto de linhas o molde vem do mesmo jeito, e o botão vem escondido: quem elimina uma linha pode pôr outra
+    molde = f'<template data-molde>{_linha_do_pedido("{n}", {})}</template>'
+    mais = (f'<button class="br-button secondary small" type="submit" name="acao" value="mais" formnovalidate data-mais-uma{"" if quantas < LINHAS_DO_PEDIDO else " hidden"}>'
+            'Mais uma linha</button>')
     cabeca = ('<th scope="col">O que você precisa (escreva do seu jeito)</th><th scope="col">Quantidade</th>'
-              '<th scope="col">Unidade</th><th scope="col">Item do Catálogo Federal</th>')
+              '<th scope="col">Unidade</th><th scope="col">Item do Catálogo Federal</th><th scope="col"><span class="sr-only">Eliminar</span></th>')
     legenda = ("Escreva o que você precisa, a quantidade e a unidade. O sistema procura o item no Catálogo Federal, a lista oficial do governo, e mostra o que achou na mesma linha, para "
                "você conferir.")
     secretaria = ""
@@ -435,21 +472,23 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
                                    + [(s["slug"], s["nome"]) for s in cascata["secretarias"]], valores.get("secretaria", ""),
                                    atributos=f' required data-em-lista data-digita="Digite o nome ou escolha na lista" data-varias="{_e(VARIAS_SECRETARIAS)}" '
                                              f'data-nenhuma="{_e(NENHUMA_SECRETARIA)}" data-falta="{_e(FALTA_ESCOLHER_A_SECRETARIA)}"')
+    no_botao = " ".join(f'data-botao-{k}="{_e(v)}"' for k, v in NO_BOTAO.items())
     # o número da página (pagina) é o do pacote de interface: o mesmo pedido enviado de novo, depois de uma queda, leva o mesmo número, e o banco devolve o processo já gravado
     # sem JavaScript, o Enter aciona o primeiro botão do formulário: ele procura os itens, e nunca abre o pedido
     form = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Pedido" autocomplete="off" data-ui-primeiro-campo data-ui-rascunho="pedido" data-ui-numero="pagina" data-pedido="{CONSULTAS_JUNTAS_DO_PEDIDO}" data-teto="{LINHAS_DO_PEDIDO}" '
-            f'data-espera="{_e(ESPERA_DA_LINHA)}" data-sem-resposta="{_e(LINHA_SEM_RESPOSTA)}" data-sugere="Para este texto, o sistema sugere" data-sugere-trocar="Trocar por este item" data-texto-mudou="{_e(TEXTO_MUDOU)}" data-troca-sem-resposta="{_e(TROCA_SEM_RESPOSTA)}" '
-            f'data-terminando="{_e(ESPERA_DO_PEDIDO)}" data-no-botao="{_e(ESCOLHENDO_O_ITEM)}" data-confira="{_e(CONFIRA_O_PEDIDO)}" data-trocado="{_e(ITEM_TROCADO)}" data-falta-n="{_e(FALTA_A_QUANTIDADE)}" data-falta-t="{_e(FALTA_O_TEXTO)}" data-falta-tudo="{_e(FALTA_TUDO)}">'
+            f'data-espera="{_e(ESPERA_DA_LINHA)}" data-item-continua="{_e(ITEM_CONTINUA)}" data-sugere="Para este texto, o sistema sugere" data-sugere-trocar="Trocar por este item" data-ficar="Ficar com o item da linha" data-texto-mudou="{_e(TEXTO_MUDOU)}" data-troca-sem-resposta="{_e(TROCA_SEM_RESPOSTA)}" '
+            f'data-item-repetido="{_e(ITEM_REPETIDO)}" data-texto-repetido="{_e(TEXTO_REPETIDO)}" {no_botao} data-trocado="{_e(ITEM_TROCADO)}" data-falta-n="{_e(FALTA_A_QUANTIDADE)}" data-falta-t="{_e(FALTA_O_TEXTO)}" data-falta-tudo="{_e(FALTA_TUDO)}" data-eliminada="{_e(LINHA_ELIMINADA)}">'
             '<button type="submit" name="acao" value="encaixar" hidden formnovalidate>Encontrar no catálogo</button>'
             f'<input type="hidden" name="token" value="{_e(token)}"><noscript><input type="hidden" name="pagina" value="{secrets.token_hex(8)}"></noscript><input type="hidden" name="linhas" value="{quantas}">'
             f'{secretaria}<p class="explica">{_e(legenda)}</p>'
             '<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Linhas do pedido">'
-            f'<table><thead><tr>{cabeca}</tr></thead><tbody>{corpos}{molde}</tbody></table></div></div>'
+            f'<table><thead><tr>{cabeca}</tr></thead><tbody>{corpos}{molde}</tbody></table></div></div>{_linha_sem_resposta()}'
             f'<div class="mais-linhas">{mais}<span>Cabem até {LINHAS_DO_PEDIDO} itens num pedido.</span></div>'
-            '<p class="explica" role="status" data-estado></p>'
             '<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="abrir">Abrir pedido</button>'
             '<noscript><button class="br-button secondary" type="submit" name="acao" value="encaixar" formnovalidate>Encontrar no catálogo</button></noscript></div></form>')
-    corpo = ('<div class="titulo-pagina"><h1>Novo pedido</h1></div>\n'
+    # as 9 etapas, como nas páginas da compra aberta. O pedido é a primeira, e nenhuma tem para onde ir antes de ele abrir
+    corpo = (f'{faixa_das_etapas(0, 1, {})}<div class="fita parada"><span class="em-que"><b>Etapa 1 de {len(etapas_da_compra.ETAPAS)}:</b> {_e(etapas_da_compra.ETAPAS[0][1])}</span></div>'
+             '<div class="titulo-pagina"><h1>Novo pedido</h1></div>\n'
              '<p class="sub">O pedido aberto aparece em Compras.</p>\n'
              f'{aviso}{cpf}\n<section class="area-tabela" aria-label="Pedido">{form}</section>')
     return pagina_com_casca("Novo pedido", corpo, base=base, cascata=cascata, ativo="pedido",

@@ -153,15 +153,15 @@ def test_a_pergunta_fica_guardada_com_o_item(fornos):
             guardado.guardar(fornos, {chave: {**certa, "medida": errada}}, daqui)
 
 
-def test_a_linha_pergunta_a_medida_com_a_sugestao_marcada_e_a_lista_tem_todas(fornos, fonte, monkeypatch):  # noqa: F811
+def test_a_linha_pergunta_a_medida_sem_marcar_nenhuma_e_a_lista_tem_todas(fornos, fonte, monkeypatch):  # noqa: F811
     monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "/x")
     monkeypatch.setattr(juiz, "chave_do_parametro", lambda _: "chave")
     monkeypatch.setattr(escolha, "escolher", lambda *_, **__: _escolha())
     sessao = sessao_de(fonte, "saude")
     escolher = lambda: envia(fonte, sessao, tratar(fonte, "/pedido", sessao=sessao), "escolher", n="1", t="forno")["body"]  # noqa: E731
     corpo = escolher()
-    assert re.findall(r'type="radio" name="v_1" value="material:(\d+)"( checked)?> ([^<]+)', corpo) == [("11", " checked", "110 V"), ("12", "", "220 V")]
-    assert "<legend>Qual a voltagem?</legend>" in corpo and '<option value="material:12">' in corpo and '<option value="material:11" selected>' in corpo
+    assert re.findall(r'type="radio" name="v_1" value="material:(\d+)"( checked)?> ([^<]+)', corpo) == [("11", "", "110 V"), ("12", "", "220 V")]
+    assert "<legend>Qual a voltagem?</legend>" in corpo and all(f'<option value="material:{c}" data-ja-a-vista>' in corpo for c in (11, 12)) and '<option value="" selected>' in corpo
     monkeypatch.setenv(tela.TRES_OPCOES_A_VISTA, "nao")
     fornos.execute("DELETE FROM resposta_guardada_do_modelo")
     corpo = escolher()

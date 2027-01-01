@@ -31,6 +31,7 @@ from tests.test_troca_do_dado import FICHA
 CHAVE = "chave-de-teste-0001"
 PASTA = Path(tela.__file__).parent
 FONTES = [*sorted(PASTA.glob("tela_*.py")), PASTA / "fornecedores_na_tela.py"]
+DAS_LINHAS = ("papel sulfite", "papel toalha", "caneta esferográfica", "limpeza predial")      # um item do catálogo de teste para cada linha do pedido, que não aceita item repetido
 
 
 def SUJO(valor):  # noqa: N802 - o valor com marca no começo, no meio e no fim
@@ -82,7 +83,8 @@ def _formularios(corpo):
             # tests/test_pedido_pelo_catalogo.py
             campos[a["name"]] = a.get("value") or ("" if "data-procurado" in a else exemplo)
         for nome, texto in re.findall(r'<textarea\b[^>]*\bname="([^"]+)"[^>]*>(.*?)</textarea>', dentro, re.S):
-            campos[nome] = html.unescape(texto) or "papel sulfite"
+            linha = re.fullmatch(r"t_(\d+)", nome)
+            campos[nome] = html.unescape(texto) or ([*DAS_LINHAS, *(f"peça {n}" for n in range(5, 51))][int(linha[1]) - 1] if linha else "papel sulfite")
         for marca, opcoes in re.findall(r"<select\b([^>]*)>(.*?)</select>", dentro, re.S):
             valores = [html.unescape(v) for v in re.findall(r'<option value="([^"]*)"', opcoes)]
             if "name" not in _atributos(marca):          # a fonte do dinheiro só preenche o campo da verba, e o navegador não a envia

@@ -21,6 +21,7 @@
 .etapas .agora{font-weight:700}
 .etapas .depois{color:var(--bring-muted)}
 .fita{position:sticky;top:var(--alto-fixo);z-index:14;display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px;padding:9px 18px;margin-bottom:22px;background:var(--bring-soft);border-radius:0 0 16px 16px;font-size:15px;line-height:1.4}
+.fita.parada{position:static}
 .fita .nome{font-weight:700;color:var(--bring-ink);max-width:36ch;overflow-wrap:anywhere}
 .fita .com-quem{flex:1 1 300px;min-width:0}
 

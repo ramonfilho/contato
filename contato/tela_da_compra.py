@@ -187,16 +187,12 @@ def nome_curto(titulo: str, cabem: int = 58) -> str:
 def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:
     """As 9 etapas no alto de toda página da compra, com a frase de quem está com a vez. A etapa que já passou, e a de agora, abrem a página delas."""
     s = etapas.situar(compra)
-    itens = []
-    for n, (slug, nome) in enumerate(etapas.ETAPAS, 1):
-        feita = n < s["numero"] or s["momento"] == "pronto"
-        dentro = f'<i>{icone("check") if feita else n}</i><span>{_e(nome)}</span>'
-        classe, atual = "feita" if feita else "agora" if n == s["numero"] else "depois", ' aria-current="step"' if n == s["numero"] else ""
-        itens.append(f'<li class="{classe}"{atual}>' + (f'<a href="{pagina_da_etapa(base, compra, slug, aqui)}">{dentro}</a>' if n <= s["numero"] and not (slug == "modelo" and s["momento"] == etapas.DA_ENGENHARIA) else f"<span>{dentro}</span>") + "</li>")
+    destinos = {n: pagina_da_etapa(base, compra, slug, aqui) for n, (slug, _) in enumerate(etapas.ETAPAS, 1)
+                if n <= s["numero"] and not (slug == "modelo" and s["momento"] == etapas.DA_ENGENHARIA)}
     quem = com_quem(compra, pessoa, s)
     falta = "Falta conferir este pedido." if aqui == "completar" and s["etapa"] == "modelo" else s["falta"]
     passou = do_prazo(compra["campos"].get(s["etapa"], {}).get("prazo"), s) if quem and etapas.e_a_vez_de(pessoa, compra, s) else ""      # o prazo que passou só chama quem está com a vez
-    return (f'<nav class="etapas" aria-label="Etapas da compra"><ol>{"".join(itens)}</ol></nav>'
+    return (visual.faixa_das_etapas(len(etapas.ETAPAS) if s["momento"] == "pronto" else s["numero"] - 1, s["numero"], destinos) +
             f'<div class="fita"><a class="nome" title="{_e(compra["processo"]["titulo"])}" href="{endereco(base, COMPRA, compra["processo"]["id"])}">{_e(nome_curto(compra["processo"]["titulo"]))}</a>'
             f'<span class="em-que"><b>Etapa {s["numero"]} de 9:</b> {_e(s["nome"])}</span><span class="com-quem">{_e(f"{quem}. " if quem else "")}{_e(falta)}{passou}</span></div>')
 
@@ -375,13 +371,13 @@ def pagina_das_compras(*, base: str, cascata: dict, lista: dict, p: dict[str, st
         if linhas:
             blocos += (f'<section class="grupo-compras" aria-labelledby="g-{grupo}"><h2 id="g-{grupo}">{nome} ({visual.numero_br(lista["quantas"][grupo])})</h2>'
                        f'<ul>{"".join(_linha_da_compra(c, base, central) for c in linhas)}</ul></section>')
-    nova = f'<a class="br-button primary" href="{_e(base)}/pedido">Nova compra</a>'
+    nova = f'<a class="br-button primary" href="{_e(base)}/pedido">Novo pedido</a>'
     if not blocos and lista["todas"]:
         uma = lista["todas"] == 1
         blocos = visual.estado_vazio("Nenhuma compra com estes filtros.", f"Tire um filtro, ou limpe todos para ver {'a compra' if uma else 'as ' + visual.numero_br(lista['todas']) + ' compras'} de novo.",
                                      f'<a class="br-button primary" href="{_e(base)}{LISTA}">Limpar filtros</a>')
     elif not blocos:
-        blocos = visual.estado_vazio("Nenhuma compra em andamento.", "Toda compra começa no botão Nova compra.", nova)
+        blocos = visual.estado_vazio("Nenhuma compra em andamento.", "Toda compra começa no botão Novo pedido.", nova)
     paginas = visual.rodape_da_lista(lista["total"], lista["pagina"], lista["por"],
                                      lambda n: f"{base}{LISTA}?" + urlencode({**{k: v for k, v in p.items() if v}, "pagina": n}), "Páginas de compras")
     alto = avisos.bloco(lista.get("avisos", []), lista.get("espera"), abre=lambda n: endereco(base, COMPRA, n, de="compras"), etiqueta=etiqueta, e=_e) if lista["pagina"] == 1 else ""

@@ -122,12 +122,13 @@ def test_o_texto_ja_pensado_vem_na_primeira_consulta_e_nenhuma_secretaria_paga_d
     monkeypatch.setattr(escolha_do_item, "escolher", lambda texto, *_, **__: pagas.append(texto) or _da_hora(CANETA, PAPEL, LIMPEZA, a_vista=[CANETA, PAPEL]))
     assert '<option value="material:1001" selected>' in _linha(fonte, "saude", "linha", "papel sulfite")["body"]      # ninguém escolheu ainda: é a sugestão da busca
     volta = _linha(fonte, "saude", "escolher", "papel sulfite")
-    assert volta["statusCode"] == 200 and '<option value="material:1003" selected>' in volta["body"] and pagas == ["papel sulfite"]
+    nenhuma = '<option value="" selected>'                                               # com opções à vista, quem escolhe é a pessoa (Ramon, 01/01/2027)
+    assert volta["statusCode"] == 200 and nenhuma in volta["body"] and volta["body"].index('value="material:1003"') < volta["body"].index('value="material:1001"') and pagas == ["papel sulfite"]
     for escrita in ("papel sulfite", "PAPÉIS  SULFITES"):
         pagina = _linha(fonte, "educacao", "linha", escrita)["body"]
-        assert '<option value="material:1003" selected>' in pagina and "data-a-vista" in pagina and _linha(fonte, "educacao", "escolher", escrita)["statusCode"] == 204
+        assert nenhuma in pagina and 'name="v_1" value="material:1003"' in pagina and _linha(fonte, "educacao", "escolher", escrita)["statusCode"] == 204
     # a linha que ficou com o item escolhido para outro texto recebe o guardado, e o do código, para virar sugestão. A que não acha nada volta sem item
-    for escrita, item in (("PAPÉIS  SULFITES", 'value="material:1003" selected'), ("1003", 'value="material:1003" selected'), ("999999", 'name="i_1" value="nenhum"')):
+    for escrita, item in (("PAPÉIS  SULFITES", 'name="v_1" value="material:1003"'), ("1003", 'value="material:1003" selected'), ("999999", 'name="i_1" value="nenhum"')):
         trouxe = _linha(fonte, "educacao", "escolher", escrita, trouxe="1")
         assert trouxe["statusCode"] == 200 and item in trouxe["body"] and pagas == ["papel sulfite"], escrita
     assert _linha(fonte, "educacao", "escolher", "1003")["statusCode"] == 204

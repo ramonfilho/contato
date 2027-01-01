@@ -153,7 +153,7 @@ def _cadastra_quem_aprova(navegador, site, central, largura, defeitos):  # noqa:
 
 
 def _abre_o_pedido(p, central, servico=False):
-    p.confere("lista vazia").clica("Nova compra")
+    p.confere("lista vazia").clica("Novo pedido")
     p.pg.wait_for_url(re.compile("/pedido"))
     if central:
         p.pg.select_option("select[name=secretaria]", "saude") if p.pg.locator("select[name=secretaria]").is_visible() else _escolhe_a_secretaria(p)
