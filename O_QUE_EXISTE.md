@@ -1111,6 +1111,7 @@ Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
   - A obra lê a regra de preço dela e não pede só o pregoeiro, o pedido de preço à empresa diz o endereço e o que muda o preço, o documento do pedido diz o valor da compra, e quem volta ao
     Complete o pedido depois do estudo aprovado lê que os dados não mudam mais.
   - O histórico não mostra campo interno, a dotação vazia não diz "Sugerida", e o pedido que mantém o site acordado vai para o endereço certo.
+- 31/12/2026 (escrito, ainda não publicado): o orçamento de cada ano, a lei ou o projeto dela, lado a lado em `contato/dados/dotacoes_de_contagem.json`. A compra de 2027 usa o projeto de 2027, com o aviso na tela (`aviso_da_verba`), até a lei sair. O comando que lê o PDF, confere a soma e mostra o que mudou está no começo de `contato/orcamento_da_prefeitura.py`. Testes em `tests/test_orcamento_do_ano.py` e `tests/test_orcamento_no_navegador.py`.
 - 27/12/2026 (escrito, ainda não publicado): no Novo pedido, um modelo escolhe o item do Catálogo Federal pelo texto da linha, em até 3 segundos, no lugar da sugestão da
   busca (`contato/escolha_do_item.py`, `acao=escolher` em `contato/tela_do_piloto.py`). Os finalistas saem das compras do país por item (migração 0067,
   `contato/compras_por_item.py`, carga em `contato/jobs/chegada_das_compras_por_item.py`), das palavras inteiras do pedido (`contato/palavra_inteira.py`,
