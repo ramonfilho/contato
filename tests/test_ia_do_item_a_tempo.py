@@ -1,13 +1,20 @@
 """A escolha do item do pedido pelo modelo responde dentro dos 3 segundos (01/01/2027): o que vem antes da pergunta fica pronto, o banco tem limite, e a resposta atrasada fica guardada."""
+import builtins
+import subprocess
+import sys
 import time
+from pathlib import Path
 
 import pytest
 
+from contato import escolha_do_item
 from contato import juiz_da_base_de_leitura as juiz
 from contato import nuvem, tela_do_piloto as tela
 from tests.test_item_ja_escolhido import _linha
 from tests.test_pedido_pelo_catalogo import con, fonte, sessao_de, tratar  # noqa: F401
 
+
+RAIZ = Path(__file__).resolve().parent.parent
 
 
 @pytest.fixture
@@ -43,3 +50,24 @@ def test_a_conexao_se_abre_enquanto_o_banco_separa_os_finalistas(con, fonte, na_
     monkeypatch.setattr(escolha_do_item, "escolher", escolher)
     assert _linha(fonte, "saude", "escolher", "papel sulfite")["statusCode"] == 200
     assert abertas_antes_da_pergunta == [[(juiz.HOST, 1)]]
+
+
+def test_o_toque_deixa_os_modulos_da_escolha_prontos():
+    """Na primeira escolha de cada cópia da função, carregar estes módulos levava de 0,6 a 0,7 s dos 3 segundos da pessoa."""
+    novo = subprocess.run([sys.executable, "-c", "import sys; from contato import tela_do_piloto as t; t.handler({'toque': 'compras', 'segura_ms': 1}); antes = set(sys.modules); "
+                           "from contato import escolha_do_item, item_ja_escolhido, respostas_guardadas; from carga_mapa import rodada; print(sorted(set(sys.modules) - antes))"],
+                          capture_output=True, text=True, cwd=RAIZ, check=True)
+    assert novo.stdout.strip() == "[]"
+
+
+def test_o_prazo_conta_desde_que_o_pedido_chega(con, fonte, na_nuvem, monkeypatch):  # noqa: F811
+    """Na cópia que ainda não carregou os módulos, o tempo deles também é da pessoa."""
+    prazos, importar = [], builtins.__import__
+
+    def demorado(nome, globais=None, locais=None, de=(), nivel=0):
+        if "item_ja_escolhido" in (de or ()) and globais and globais.get("__name__") == tela.__name__:
+            time.sleep(0.3)
+        return importar(nome, globais, locais, de, nivel)
+    monkeypatch.setattr(builtins, "__import__", demorado)
+    monkeypatch.setattr(escolha_do_item, "escolher", lambda texto, finalistas, chave, prazo_s, **_: prazos.append(prazo_s) or {"itens": finalistas([]), "por": "escolha", "custo": 0.0, "a_vista": []})
+    assert _linha(fonte, "saude", "escolher", "papel sulfite")["statusCode"] == 200 and prazos[0] <= escolha_do_item.PRAZO_S - 0.3

@@ -1439,6 +1439,7 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, trouxe: boo
     a pessoa segue com a sugestão da busca, que já está na tela. O mesmo texto nunca paga duas vezes, porque a pergunta passa pela porta única (contato/respostas_guardadas.py): o que já tem item guardado veio com ele na
     consulta da linha, e aqui também é None.
     `trouxe` diz que a linha ficou com o item que a pessoa escolheu para outro texto. A consulta manteve esse item, e o que já se sabe do texto novo sai por aqui, para virar sugestão."""
+    inicio = time.perf_counter()      # antes dos módulos: na cópia que ainda não os tem, o tempo deles também é da pessoa
     from contato import escolha_do_item, item_ja_escolhido, respostas_guardadas
     from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
@@ -1446,7 +1447,7 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, trouxe: boo
         return None
     if texto.strip().isdigit():      # só dígitos é o código do item, e a busca já o acha
         return _linha_nova(fonte, usuario_id, texto) if trouxe else None
-    inicio, nome, guarda, escolha = time.perf_counter(), item_ja_escolhido.chave(texto), fonte.respostas_guardadas(usuario_id), {}
+    nome, guarda, escolha = item_ja_escolhido.chave(texto), fonte.respostas_guardadas(usuario_id), {}
 
     def perguntar(_: list[str]) -> dict:
         _aquecer_para_o_item()      # enquanto o banco separa os finalistas. A conexão que a página abriu pode ter caído, ou estar noutra cópia
@@ -1616,7 +1617,8 @@ TOQUE = {"toque": "compras"}      # o endereço da função põe sempre requestC
 
 def _aprontar_a_copia() -> dict:
     """O que a primeira pessoa pagaria nesta cópia: os módulos que só entram quando a página pede e a chave do modelo que escolhe."""
-    from contato import fornecedores_na_tela, tela_compras_parecidas, vetor_de_sentido  # noqa: F401
+    from carga_mapa import rodada  # noqa: F401
+    from contato import escolha_do_item, fornecedores_na_tela, item_ja_escolhido, respostas_guardadas, tela_compras_parecidas, vetor_de_sentido  # noqa: F401
     from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     try:
