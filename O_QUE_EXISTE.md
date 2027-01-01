@@ -1113,6 +1113,9 @@ Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
     Complete o pedido depois do estudo aprovado lê que os dados não mudam mais.
   - O histórico não mostra campo interno, a dotação vazia não diz "Sugerida", e o pedido que mantém o site acordado vai para o endereço certo.
 - 31/12/2026 (escrito, ainda não publicado): o orçamento de cada ano, a lei ou o projeto dela, lado a lado em `contato/dados/dotacoes_de_contagem.json`. A compra de 2027 usa o projeto de 2027, com o aviso na tela (`aviso_da_verba`), até a lei sair. O comando que lê o PDF, confere a soma e mostra o que mudou está no começo de `contato/orcamento_da_prefeitura.py`. Testes em `tests/test_orcamento_do_ano.py` e `tests/test_orcamento_no_navegador.py`.
+- 01/01/2027 (escrito, ainda não publicado): a busca dos itens que o modelo lê no Novo pedido (operação `pedido.candidatos`) tem prazo de 2 segundos no banco (`contato/leitura_com_prazo.py`). Ao
+  estourar, ela devolve os itens que já chegaram, com `cortada` na resposta. A consulta das famílias (`contato/encaixe_no_catalogo.py`) lê menos e responde o mesmo. Testes em
+  `tests/test_leitura_com_prazo.py`.
 - 27/12/2026 (escrito, ainda não publicado): no Novo pedido, um modelo escolhe o item do Catálogo Federal pelo texto da linha, em até 3 segundos, no lugar da sugestão da
   busca (`contato/escolha_do_item.py`, `acao=escolher` em `contato/tela_do_piloto.py`). Os finalistas saem das compras do país por item (migração 0067,
   `contato/compras_por_item.py`, carga em `contato/jobs/chegada_das_compras_por_item.py`), das palavras inteiras do pedido (`contato/palavra_inteira.py`,
