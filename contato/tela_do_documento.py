@@ -159,6 +159,10 @@ def _relatorio(partes: list[dict[str, Any]]) -> str:
 # ---------------------------------------------------------------------------------------------------------
 # O aviso do alto e as ações: os dois seguem a etapa em que a compra está agora.
 
+def _da_escrita_nova(tipo: str) -> bool:
+    return bool(escrita_da_compra.versao()) and tipo in escrita_da_compra.NA_ORDEM
+
+
 def _faltas(compra: dict, etapa: str) -> int:
     """Os dados que ainda faltam. Os números da capa do edital não entram: eles só são obrigatórios no Pronto para publicar."""
     return sum(d["faltas"] - d.get("faltas_da_capa", 0) for t in etapas.DOCUMENTOS[etapa] if (d := compra["documentos"].get(t)))
@@ -408,7 +412,9 @@ def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, l
                     f'<a class="br-button primary" href="{pedido}">Conferir o pedido</a></section><div class="acoes">{tc.botao_de_voltar(base, compra, de)}</div>')
         m = compra["modelo"]
         segue = "o pedido e as exigências da lei, porque esta compra segue sem modelo" if m and m["origem"] == "sem_modelo" else "o pedido e a compra escolhida como modelo"
-        return (f'<section class="proximo"><div><h2>O sistema escreve {oque} sozinho.</h2><p>Ele usa {segue}. Você vê cada parte aparecer, e corrige o que quiser.</p></div>'
+        # o estudo nasce quando os preços acabam. A página pergunta até lá, e abre de novo com ele
+        espera = f' data-espera-o-texto="{tc.endereco(base, tc.DOCUMENTO, compra["processo"]["id"], tipo=tipo, de=de, pedaco=1)}"' if _da_escrita_nova(tipo) else ""
+        return (f'<section class="proximo"{espera}><div><h2>O sistema escreve {oque} sozinho.</h2><p>Ele usa {segue}. Você vê cada parte aparecer, e corrige o que quiser.</p></div>'
                 f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="escrever", tipo=tipo)}'
                 f'<button class="br-button primary" type="submit">Escrever {oque}</button></form></section>'
                 f'<div class="acoes">{tc.botao_de_voltar(base, compra, de)}</div>')
@@ -491,13 +497,13 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
             elif consulta.get("corrigir", "").isdigit():
                 contexto["editando"] = int(consulta["corrigir"])
             if documento["estado"] == "escrevendo":
-                alto = _andamento(documento, partes, base, cascata, compra, tipo, de, pode)
+                alto = _andamento(documento, partes, base, cascata, compra, tipo, de, pode) + (f'<div data-guardadas>{respostas.guardadas(documento) if pode else ""}</div>' if _da_escrita_nova(tipo) else "")
             else:
                 desfaz = {**documento, "trocou": [t for t in documento.get("trocou") or [] if (contexto["pode"] if not t.get("no_termo") else etapas.quem_devolve_o_termo(cascata["usuario"], compra))]}
-                do_dado = (_o_termo_precisa_voltar(documento, base, cascata, compra, tipo, de) + _o_que_o_sistema_trocou(desfaz, base, cascata, compra, tipo, de)
+                do_dado = (respostas.diferente_do_estudo(documento) + _o_termo_precisa_voltar(documento, base, cascata, compra, tipo, de) + _o_que_o_sistema_trocou(desfaz, base, cascata, compra, tipo, de)
                            + (_as_frases_a_trocar(documento, contexto) if contexto["pode"] else _o_que_ficou_diferente(documento, estado)))
                 sem_licitacao = estudo_dispensado.sem_licitacao(compra) if tipo == "termo_de_referencia" else ""
-                alto = (_aviso_do_documento(base, compra, tipo, documento, estado, contexto["pode"]) + (_reescrito(documento, partes, estado) if contexto["pode"] else "")
+                alto = (_aviso_do_documento(base, compra, tipo, documento, estado, contexto["pode"]) + (_reescrito(documento, partes, estado) + respostas.ficaram_fora(documento) if contexto["pode"] else "")
                         + (tc.recado("info", "Por que esta compra segue sem licitação", f"{_linha_do_texto(sem_licitacao)} Quem aprova o termo de referência aprova também este motivo.") if sem_licitacao else "") + (_para_o_sigma(partes) if tipo == "requisicao" else "")
                         + (f'<div id="o-dado-mudou">{do_dado}</div>' if do_dado or escrita else "") + (respostas.bloco(base, cascata, compra, tipo, de, escrita, max(p["id"] for p in partes)) if escrita and contexto["pode"] else ""))
                 compra["documentos"][tipo] = {**(compra["documentos"].get(tipo) or {}), "o_termo_diz": documento.get("o_termo_diz"), **({"faltas": documento["faltas"]} if escrita else {})}
@@ -535,6 +541,9 @@ def _pedaco(tela: Any, fonte: Any, usuario_id: int, lido: dict, tipo: str, de: s
     dados = {"terminou": documento is None or documento["estado"] == "pronto", "segundos": documento["segundos"] if documento else 0, "prontas": documento["prontas"] if documento else 0,
              "todas": documento["partes"] if documento else 0, "demora": bool(documento and documento["voltas_sem_parte"]), "teto": bool(documento and not documento.get("falhas_que_restam", 1)), "ultima": max([p["id"] for p in lido["partes"]], default=0),
              "partes": [{"ordem": p["ordem"], "html": _parte(p, contexto)} for p in lido["partes"]]}
+    if _da_escrita_nova(tipo):
+        pode = etapas.pode_mexer_no_texto(cascata["usuario"], compra, tipo)
+        dados |= {"existe": documento is not None, "guardadas": respostas.guardadas(documento) if documento and pode else ""}
     return tela._resposta(200, json.dumps(dados, ensure_ascii=False), extra={"content-type": "application/json; charset=utf-8"})
 
 
@@ -544,7 +553,9 @@ def _depois_da_resposta(tela: Any, lido: dict, tipo: str, de: str, base: str, ca
     documento, compra, partes = lido["documento"], lido["compra"], lido["partes"]
     escrita = (documento or {}).get("escrita")
     # o documento foi enviado, ou o sistema o escreve ou escreveu de novo: a página abre outra vez
-    if not escrita or not etapas.pode_mexer_no_texto(cascata["usuario"], compra, tipo) or r.get("tambem_mudou") == "o texto todo":
+    if "recusado" in r and (documento or {}).get("estado") == "escrevendo" and etapas.pode_mexer_no_texto(cascata["usuario"], compra, tipo):
+        return tela._em_json(200, {"aviso": aviso})          # a resposta nem chegou a ser guardada, e o texto dela continua no campo
+    if r.get("espera") or not escrita or not etapas.pode_mexer_no_texto(cascata["usuario"], compra, tipo) or r.get("tambem_mudou") == "o texto todo":
         return tela._em_json(200, {"abre": True})
     if "recusado" in r:
         return tela._em_json(200, {"aviso": aviso})
@@ -554,7 +565,14 @@ def _depois_da_resposta(tela: Any, lido: dict, tipo: str, de: str, base: str, ca
     return tela._em_json(200, {
         "aviso": aviso, "vistos": respostas.vistos(escrita), "quantas": respostas.quantas_faltam(escrita), "perguntas": {p["id"]: respostas._pergunta(p) for p in escrita["perguntas"]},
         "partes": [{"ordem": p["ordem"], "html": respostas.com_o_endereco(_parte(p, contexto), onde)} for p in partes], "ultima": max((p["id"] for p in partes), default=0),
-        "falta": ANTES_DE_ENVIAR if a_trocar else _o_que_falta(escrita["faltam"]), "preso": bool(a_trocar), "do_dado": _as_frases_a_trocar(documento, contexto)})
+        "falta": ANTES_DE_ENVIAR if a_trocar else _o_que_falta(escrita["faltam"]), "preso": bool(a_trocar), "do_dado": respostas.diferente_do_estudo(documento) + _as_frases_a_trocar(documento, contexto)})
+
+
+def _mudou_desde_que_ela_abriu(lido: dict) -> str:
+    """Por que o envio não leva um texto que a pessoa não leu. `lido` traz só as partes gravadas depois da página dela."""
+    if (lido.get("documento") or {}).get("estado") == "escrevendo":
+        return respostas.ESCREVENDO
+    return "Outra pessoa mudou este documento depois que você abriu a página. Confira o texto de agora e envie." if lido.get("partes") else ""
 
 
 def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, str], fonte: Any, usuario_id: int, ler_cascata: Any, segredo: str, base: str) -> dict:
@@ -572,14 +590,14 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         if acao == "responder" and tipo in escrita_da_compra.NA_ORDEM and escrita_da_compra.versao():
             dadas = respostas.do_formulario(campos)
             r = fonte.responder(usuario_id, numero, tipo, dadas, sobre if "sobre" in campos else None) if dadas else {"recusado": "falta a resposta"}
-            erro = tc.a_recusa(r["recusado"]) if "recusado" in r else respostas.MUDOU if r.get("mudou") else respostas.MUDOU_TAMBEM if r.get("tambem_mudou") else ""
+            erro = tc.a_recusa(r["recusado"]) if "recusado" in r else respostas.sairam(r["sairam"]) if r.get("sairam") else respostas.MUDOU if r.get("mudou") else respostas.MUDOU_TAMBEM if r.get("tambem_mudou") else ""
             if campos.get(tela.SEM_SAIR):
                 lido = fonte.documento(usuario_id, numero, tipo, sobre)
                 return tela._em_json(404, {}) if lido is None else _depois_da_resposta(tela, lido, tipo, de, base, cascata, erro, r)
             if not erro:
                 return tela._redireciona(base, f"{aqui}#perguntas")
-        elif acao == "enviou" and "sobre" in campos and (fonte.documento(usuario_id, numero, tipo, sobre) or {}).get("partes"):
-            erro = "Outra pessoa mudou este documento depois que você abriu a página. Confira o texto de agora e envie."
+        elif acao == "enviou" and "sobre" in campos and (mudou := _mudou_desde_que_ela_abriu(fonte.documento(usuario_id, numero, tipo, sobre) or {})):
+            erro = mudou
         elif acao in tc.O_QUE_FOI_FEITO:
             feito, erro = tc.responder(tela, fonte, usuario_id, numero, campos)
             if not erro:
@@ -606,7 +624,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                 # o nome do dado viaja pela chave dele, e a medida do quadro de requisitos, que tem nome livre, vai como "medida"
                 dados = ",".join(dict.fromkeys(m["chave"] if m["chave"] in etapas.NOMES_DOS_DADOS else etapas.MEDIDA for m in r.get("mudou_na_ficha") or []))
                 return tela._redireciona(base, f"{aqui}&feito=corrigiu{'&dados=' + dados if dados else ''}#{'o-dado-mudou' if r.get('trocou') else f'parte-{ordem}'}")
-            erro = (f'Nada foi gravado: {r["recusado"]}.' if "recusado" in r else "Outra pessoa mudou esta parte enquanto você escrevia. O seu texto está na caixa. Confira e salve de novo.")
+            erro = (f'Nada foi gravado: {r["recusado"]}.' if "recusado" in r else "Você mudou esta parte depois de abrir esta caixa. O seu texto está na caixa. Confira e salve de novo." if r.get("dela") else "Outra pessoa mudou esta parte enquanto você escrevia. O seu texto está na caixa. Confira e salve de novo.")
             print(para_o_log(f"[tela-do-piloto] correcao recusada: {para_o_log(erro)[:160]}"), file=sys.stderr, flush=True)
         elif acao in ("trocar_dado", "esta_certo"):
             escolhidas = sorted(int(k[6:]) for k in campos if re.fullmatch(r"frase_\d{1,4}", k)) if acao == "trocar_dado" else []

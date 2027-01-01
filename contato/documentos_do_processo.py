@@ -25,6 +25,7 @@ As tabelas são da migração 0057, e a ficha é da 0059, com a mesma regra de a
 """
 from __future__ import annotations
 
+import sys
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -44,6 +45,7 @@ from contato import (
     troca_do_dado,
 )
 from contato.compra_em_andamento import PARA_QUE_FORMA, CompraInvalida
+from contato.porta_do_cpf import para_o_log
 from contato.processo_da_compra import FORA_DO_ALCANCE, _mover_em
 from contato.troca_do_dado import COLUNAS_DA_PARTE, PARTES_DE_AGORA
 
@@ -259,7 +261,8 @@ def _quadros(valor: Any) -> list[dict[str, Any]]:
 
 def gravar_parte(con: db.Conexao, usuario_id: int, documento_id: int, *, ordem: int, estado: str, texto: str | None = None, quadros: Any = None, avisos: Any = None,
                  exigencias: Any = None, vez: str | None = None) -> dict[str, Any]:
-    """O que o redator grava de uma parte. Campo que ele não manda continua como estava. A parte que a pessoa corrigiu não é trocada. Com `vez`, só grava quem tem a vez, e
+    """O que o redator grava de uma parte. Campo que ele não manda continua como estava. O texto que a pessoa corrigiu não é trocado, e na escrita nova
+    só as tabelas dessa parte acompanham o sistema. Com `vez`, só grava quem tem a vez, e
     essa rodada pode completar a parte pronta que o sistema escreveu (o relatório das exigências sai no fim), menos no documento já enviado ou aprovado. A parte que voltou
     para a espera só recomeça por "escrevendo"."""
     if estado not in ESTADOS[1:]:
@@ -278,6 +281,11 @@ def gravar_parte(con: db.Conexao, usuario_id: int, documento_id: int, *, ordem: 
             raise CompraInvalida("a parte nao esta na lista deste documento")
         if vez is not None and documento["vez_de"] != vez:
             return {"gravada": False, "parar": True}
+        # a caixa de corrigir só muda o texto: a tabela da parte corrigida é a que o sistema acabou de escrever, e não a da versão de antes, que pode trazer outro número
+        if (atual["por"] == "pessoa" and estado == "pronta" and quadros is not None and quadros != atual["quadros"] and escrita_da_compra.versao() and documento["tipo"] in escrita_da_compra.NA_ORDEM
+                and documento["terminou_em"] is None and (vez is None or documento["vez_de"] == vez)):
+            troca_do_dado.inserir_parte(a, documento["processo_id"], documento_id, usuario_id, "pessoa", {**atual, "quadros": quadros})
+            return {"gravada": True, "parar": False}
         if atual["por"] == "pessoa" or (atual["estado"] == "pronta" and vez is None) or (vez is not None and atual["estado"] == "fila" and estado != "escrevendo"):
             return {"gravada": False, "parar": False}
         # no documento enviado ou aprovado só entra a parte que alguém mandou escrever de novo, e essa não está pronta. Quem aprova não importa aqui, só a etapa em que a compra está
@@ -305,6 +313,12 @@ def terminar(con: db.Conexao, usuario_id: int, documento_id: int) -> dict[str, A
             raise CompraInvalida(f"ainda ha parte sem terminar: {faltam[:10]}")
         if documento["terminou_em"] is None:
             a.execute("UPDATE documento_do_processo SET terminou_em = %s WHERE id = %s", (db.agora_iso(), documento_id))
+        if escrita_da_compra.versao() and documento["tipo"] in escrita_da_compra.NA_ORDEM:
+            try:
+                with db.escrever(a):          # a falha aqui não desfaz o fim da escrita, e a página mostra o que a pessoa tinha respondido
+                    resposta_no_documento.por_as_que_esperam(a, usuario_id, documento["processo_id"], documento_id, documento["tipo"])
+            except Exception as erro:  # noqa: BLE001
+                print(para_o_log(f"[resposta-no-documento] compra {documento['processo_id']}: {type(erro).__name__}"), file=sys.stderr, flush=True)
     return {"terminou": True, "parar": False}
 
 
@@ -327,12 +341,19 @@ def _a_parte(a: db.Conexao, usuario: acesso_do_piloto.Usuario, processo_id: int,
     return compra, documento, dict(atual)
 
 
-def _mudou(a: db.Conexao, documento_id: int, atual: dict[str, Any], sobre: int) -> bool:
-    """A parte de agora não é a que a pessoa tinha na tela. O relatório das exigências troca a linha sem trocar o texto, e isso não conta."""
+def _mudou(a: db.Conexao, documento_id: int, atual: dict[str, Any], sobre: int, so_o_texto: bool = False) -> bool:
+    """A parte de agora não é a que a pessoa tinha na tela. O relatório das exigências troca a linha sem trocar o texto, e isso não conta. Com `so_o_texto`, a tabela também não conta: na escrita nova
+    ela muda pelos campos dela, e a caixa de corrigir só grava o texto."""
     if atual["id"] == sobre:
         return False
     vista = a.execute("SELECT texto, quadros FROM parte_do_documento WHERE id = %s AND documento_id = %s AND ordem = %s", (sobre, documento_id, atual["ordem"])).fetchone()
-    return vista is None or (vista["texto"], vista["quadros"]) != (atual["texto"], atual["quadros"])
+    return vista is None or vista["texto"] != atual["texto"] or (not so_o_texto and vista["quadros"] != atual["quadros"])
+
+
+def _foi_ela_mesma(a: db.Conexao, documento_id: int, usuario_id: int, ordem: int, sobre: int) -> bool:
+    """Tudo o que mudou nesta parte, depois da linha que estava na tela, foi a própria pessoa que mudou."""
+    depois = a.execute("SELECT DISTINCT usuario_id FROM parte_do_documento WHERE documento_id = %s AND ordem = %s AND id > %s", (documento_id, ordem, sobre)).fetchall()
+    return [l["usuario_id"] for l in depois] == [usuario_id] and a.execute("SELECT 1 FROM parte_do_documento WHERE id = %s AND documento_id = %s AND ordem = %s", (sobre, documento_id, ordem)).fetchone() is not None
 
 
 def corrigir_parte(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, ordem: int, texto: str, sobre: int) -> dict[str, Any]:
@@ -344,8 +365,10 @@ def corrigir_parte(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: 
         compra, documento, atual = _a_parte(a, usuario, processo_id, tipo, ordem, cadastro)
         if (atual["texto"] or "") == texto:                 # o segundo clique, ou quem abriu a caixa e não mudou nada
             return {"gravada": True, "id": atual["id"]}
-        if atual["estado"] != "pronta" or _mudou(a, documento["id"], atual, sobre):
-            return {"gravada": False, "id": atual["id"], "texto": atual["texto"] or "", "escrevendo": atual["estado"] != "pronta"}
+        da_escrita_nova = bool(escrita_da_compra.versao()) and tipo in escrita_da_compra.NA_ORDEM
+        if atual["estado"] != "pronta" or _mudou(a, documento["id"], atual, sobre, so_o_texto=da_escrita_nova):
+            dela = {"dela": True} if da_escrita_nova and atual["estado"] == "pronta" and _foi_ela_mesma(a, documento["id"], usuario_id, ordem, sobre) else {}
+            return {"gravada": False, "id": atual["id"], "texto": atual["texto"] or "", "escrevendo": atual["estado"] != "pronta", **dela}
         novo = troca_do_dado.inserir_parte(a, processo_id, documento["id"], usuario_id, "pessoa", {**atual, "texto": texto})
         guardada, mudancas = troca_do_dado.ler_ficha(a, processo_id)
         ficha, mudou = ficha_guardada.correcao(guardada, atual, texto, NOME_DO_DOCUMENTO[tipo], ficha_guardada.velhos(mudancas, guardada)) if guardada else ({}, [])
@@ -473,10 +496,18 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
         trocou = troca_do_dado.feitas(compra, tipo, lidas, linhas)
         itens = troca_do_dado.para_escolher(v, compra, troca_do_dado.juntos({"id": quem_le.id, "papel": quem_le.papel}, compra, tipo), ficha, mudancas, linhas) if quem_le and documento["estado"] == "pronto" else []
         no_termo = troca_do_dado.no_termo_aprovado(v, compra, ficha, mudancas, linhas) if tipo != troca_do_dado.TERMO else []
-        documento = {**documento, **_como_nasceu(v, documento, lidas, ficha)}
+        documento = {**documento, **_como_nasceu(v, documento, lidas, ficha), **resposta_no_documento.das_que_esperam(ficha, tipo, documento["id"], documento["estado"] == "pronto")}
+        if tipo == troca_do_dado.TERMO and da_escrita and etapas_da_compra.estado_do_documento(compra, escrita_da_compra.ESTUDO) == "aprovado" and (estudo := compra["documentos"].get(escrita_da_compra.ESTUDO)):
+            if diferente := resposta_no_documento.diferente_do_estudo(ficha, troca_do_dado.partes_de_agora(v, estudo["id"])):
+                documento["diferente_do_estudo"] = diferente
         if tipo != troca_do_dado.TERMO and compra["documentos"].get(troca_do_dado.TERMO) and etapas_da_compra.estado_do_documento(compra, troca_do_dado.TERMO) == "aprovado":
             trocou += [{**t, "no_termo": True} for t in troca_do_dado.feitas(compra, troca_do_dado.TERMO, [], linhas)]          # o que já foi dito que está certo no termo aprovado
-    pessoas = {l["id"]: l["nome"] for l in con.execute("SELECT id, nome FROM usuario WHERE id = ANY(%s)", ([x["usuario_id"] for x in [*lidas, *mudancas, *trocou]],)).fetchall()}
+    durante_a_escrita = documento.get("esperam") or documento.get("ficaram_fora") or []
+    pessoas = {l["id"]: l["nome"] for l in con.execute("SELECT id, nome FROM usuario WHERE id = ANY(%s)", ([x["usuario_id"] for x in [*lidas, *mudancas, *trocou, *durante_a_escrita]],)).fetchall()}
+
+    for x in durante_a_escrita:          # de quem é a resposta dada durante a escrita. A de quem lê a página sai sem nome
+        quem_deu = x.pop("usuario_id")
+        x["quem"] = "" if quem_deu == usuario_id else pessoas.get(quem_deu, "Outra pessoa")
 
     def com_quem(diferentes: list[dict[str, Any]]) -> list[dict[str, Any]]:          # quem mudou o dado, quando e em que documento
         saem = []
@@ -507,12 +538,18 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
 def _como_nasceu(v: db.Conexao, documento: dict[str, Any], lidas: list[dict[str, Any]], ficha: dict[str, Any]) -> dict[str, Any]:
     """{"reescrito": {porque, fora}} da versão que o sistema abriu porque um dado mudou, para a página avisar. `fora` são as partes corrigidas à mão que a versão nova não tem mais: [{titulo,
     texto}]. A parte herdada volta a dizer quem a corrigiu e quando, e não quem estava na página na hora em que a versão abriu."""
+    if escrita_da_compra.versao() and any(p["por"] == "pessoa" for p in lidas):          # a resposta que muda a tabela grava outra linha, e quem corrigiu o texto continua sendo quem o corrigiu
+        primeiras = {(l["ordem"], l["texto"]): l for l in v.execute("SELECT DISTINCT ON (ordem, texto) ordem, texto, usuario_id, gravada_em FROM parte_do_documento WHERE documento_id = %s AND por = 'pessoa' "
+                                                                  "ORDER BY ordem, texto, id", (documento["id"],)).fetchall()}
+        for p in lidas:
+            if p["por"] == "pessoa":
+                p.update({k: primeiras[p["ordem"], p["texto"]][k] for k in ("usuario_id", "gravada_em")})
     nasceu = nascimento_do_documento.da_ficha(ficha, documento["tipo"], documento["id"]) if escrita_da_compra.versao() else {}
     if not nasceu.get("porque"):
         return {}
     fora = _da_pessoa(v, documento, ficha)
     for p in lidas:
-        if p["por"] == "pessoa" and (dela := next((x for x in fora if (x["chave"], x["texto"], x["quadros"]) == (p["chave"], p["texto"], p["quadros"])), None)):
+        if p["por"] == "pessoa" and (dela := next((x for x in fora if (x["chave"], x["texto"]) == (p["chave"], p["texto"])), None)):
             p.update(usuario_id=dela["usuario_id"], gravada_em=dela["gravada_em"])
     tem = {p["chave"] for p in lidas}
     return {"reescrito": {"porque": nasceu["porque"], "fora": [{"titulo": x["titulo"], "texto": x["texto"]} for x in fora if lidas and x["chave"] not in tem]}}

@@ -1,6 +1,7 @@
 """A resposta da pessoa entra no texto do termo e do estudo, sem IA, no texto e nas tabelas (contato/resposta_no_documento.py, 31/12/2026).
 
 A compra e os documentos são inventados. Cada teste grava a escrita pelo mesmo caminho de quem escreve, e responde pela função do banco, com o usuário restrito."""
+import copy
 from decimal import Decimal
 
 import pytest
@@ -127,7 +128,7 @@ def test_a_resposta_entra_no_texto_e_na_tabela_e_a_conta_sai_sozinha(quem, ligad
     um, dois = (id_do_lugar(f"preço unitário, item {n}") for n in (1, 2))
     responde(quem, compra, preco["id"], {um: "10,5"})
     _, partes, _ = ler(quem, compra)
-    assert partes[2]["quadros"][0]["linhas"][0] == ["1", "1.200", "R$ 10,5", "R$ 12.600,00"] and "[FALTA: valor total estimado]" in partes[2]["texto"]
+    assert partes[2]["quadros"][0]["linhas"][0] == ["1", "1.200", "R$ 10,50", "R$ 12.600,00"] and "[FALTA: valor total estimado]" in partes[2]["texto"]
     responde(quem, compra, preco["id"], {um: "10,50", dois: "3"})
     e, partes, _ = ler(quem, compra)
     assert partes[2]["quadros"][0]["linhas"] == [["1", "1.200", "R$ 10,50", "R$ 12.600,00"], ["2", "10", "R$ 3,00", "R$ 30,00"], ["Total", "", "", "R$ 12.630,00"]]
@@ -164,11 +165,12 @@ def test_o_numero_com_palavra_entra_inteiro_na_conta_ou_a_pessoa_escreve_o_total
     quantidade, preco = ler(quem, compra)[0]["perguntas"]
     campo, um = id_do_lugar("quantidade do item 1"), id_do_lugar("preço unitário, item 1")
     responde(quem, compra, preco["id"], {um: "10,50"})
-    for dita, total in (("3 mil", "R$ 31.500,00"), ("1,5 mil caixas", "R$ 15.750,00"), ("2 dúzias", "[FALTA: total do item, item 1]")):
+    for dita, total in (("3 mil", "R$ 31.500,00"), ("1,5 mil caixas", "R$ 15.750,00"), ("2 dúzias", "[FALTA: total do item, item 1]"), ("1,200", "[FALTA: total do item, item 1]"), ("0,250", "R$ 2,63")):
         responde(quem, compra, quantidade["id"], {campo: dita}, opcao=2)
         e, partes, _ = ler(quem, compra)
         assert partes[2]["quadros"][0]["linhas"][0] == ["1", dita, "R$ 10,50", total]
-    assert "total do item, item 1" in [c["nome"] for c in e["perguntas"][1]["campos"]]          # o sistema não adivinha quantos são, e pede o total
+        pede = "total do item, item 1" in [c["nome"] for c in e["perguntas"][1]["campos"]]
+        assert pede is ("FALTA" in total)          # o sistema não adivinha quantos são, e pede o total
     responde(quem, compra, quantidade["id"], opcao=0)
     responde(quem, compra, preco["id"], {um: "2 mil"})
     assert ler(quem, compra)[1][2]["quadros"][0]["linhas"][0][-1] == "R$ 80.000,00"
@@ -234,7 +236,7 @@ def test_a_parte_corrigida_a_mao_nao_e_trocada_e_a_pagina_mostra_a_frase(quem, l
     assert e["sugestoes"] == [] and d["a_trocar"] is None
     sem_a_marca = {"qual": s["id"], "opcao": None, "valores": {"texto": "15 dias úteis"}, "visto": ""}
     r = chamar("documento.responder", usuario_id=quem["saude"], processo_id=compra, tipo=ESTUDO, respostas=[sem_a_marca])["resultado"]
-    assert r == {"gravada": False, "mudou": True}          # a frase saiu da tela, e a marca dela também
+    assert r == {"gravada": False, "mudou": True, "sairam": [{"nome": "a sugestão “5 (cinco) dias úteis”", "dito": "15 dias úteis"}]}          # a frase saiu do texto, e a página mostra o que ela escreveu
 
 
 def test_a_resposta_que_muda_mostra_a_frase_velha_da_parte_corrigida_a_mao(quem, ligada):  # noqa: F811
@@ -336,3 +338,36 @@ def test_o_total_so_sai_da_tabela_que_se_entende():
     assert total(["Item", "Quantidade", "Valor unitário", "Valor total"], ["1", "10 por escola", "R$ 10,50", "[FALTA: t]"]) == {}
     assert total(["Item", "Quantidade", "Valor unitário", "Valor total"], ["1", "10 caixas", "10,50 por caixa", "[FALTA: t]"]) == {"t": "R$ 105,00"}
     assert id_da_sugestao({"trecho": "A", "valor": "a"}) == id_da_sugestao({"trecho": "a", "valor": "a"}) and troca_do_dado.a_mao_com_a_resposta_velha([], []) == []
+
+
+def corrige(quem, compra, ordem, texto, tipo=ESTUDO):  # noqa: F811
+    return certo("documento.corrigir_parte", usuario_id=quem["saude"], processo_id=compra, tipo=tipo, ordem=ordem, sobre=ler(quem, compra, tipo)[1][ordem]["id"], texto=texto)
+
+
+def test_o_numero_da_tabela_ainda_muda_depois_que_a_pessoa_corrige_a_frase_da_mesma_parte(quem, versao):  # noqa: F811
+    compra = no_estudo(quem, a_conta())
+    quantidade, preco = ler(quem, compra)[0]["perguntas"]
+    campo = id_do_lugar("quantidade do item 1")
+    responde(quem, compra, quantidade["id"], {campo: "4000"}, opcao=2)
+    responde(quem, compra, preco["id"], {id_do_lugar(f"preço unitário, item {n}"): "2" for n in (1, 2)})
+    assert corrige(quem, compra, 2, "2.1. A conta foi feita pela secretaria.")["gravada"]
+    for dita, total in (("40", "R$ 100,00"), ("50", "R$ 120,00")):
+        e, partes, _ = ler(quem, compra)
+        assert [p["respondida"] for p in e["perguntas"]] == [True, True]
+        assert responde(quem, compra, quantidade["id"], {campo: dita}, opcao=2) == {"gravada": True}
+        _, partes, _ = ler(quem, compra)
+        assert partes[2]["quadros"][0]["linhas"][0][1] == dita and partes[2]["quadros"][0]["linhas"][-1][-1] == total
+        assert partes[2]["texto"] == "2.1. A conta foi feita pela secretaria." and partes[2]["por"] == "pessoa"
+
+
+def test_a_celula_trocada_por_outro_caminho_fica_e_as_outras_continuam_com_o_campo():
+    e = a_conta()
+    pronta = escrita.com_respostas(e, {e["perguntas"][0]["id"]: {"opcao": 1, "valores": {}}})
+    sem = escrita.sem_as_respostas(e["partes"], pronta["partes"])
+    assert [escrita.sem_resposta(p, sem) for p in pronta["partes"]] == e["partes"]
+    parte = copy.deepcopy(pronta["partes"][1])
+    parte["quadros"][0]["linhas"][1][1] = "12"
+    volta = escrita.sem_resposta(parte, sem)["quadros"][0]["linhas"]
+    assert volta[0][1] == "[FALTA: quantidade do item 1]" and volta[1][1] == "12"
+    parte["quadros"][0]["linhas"].pop()          # outra tabela: nada do que estava guardado serve para ela
+    assert escrita.sem_resposta(parte, sem)["quadros"] == parte["quadros"]

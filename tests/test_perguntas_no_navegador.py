@@ -17,6 +17,7 @@ from contato import baixar_documentos
 from contato import escrita_da_compra as escrita
 from contato.escrita_da_compra import ESTUDO, TERMO
 from tests import test_compra_em_andamento as caminho
+from tests import test_nascimento_do_documento as nascimento
 from tests.test_cliques_da_compra_no_navegador import Quem, _gente
 from tests.test_compra_no_navegador import site  # noqa: F401 - a fixture do site
 from tests.test_documento_em_pdf import paginas
@@ -282,6 +283,152 @@ def test_a_resposta_que_muda_segura_o_envio_quando_a_parte_corrigida_a_mao_diz_a
     p.pg.locator("#o-dado-mudou").get_by_role("button", name="Trocar as escolhidas").click()
     playwright.expect(p.pg.locator("#parte-1")).to_contain_text("Compra de 40 vasos pequenos.")
     playwright.expect(p.pg.locator("#fim [data-envia]")).to_be_enabled()
+
+
+def _comeca_de_novo(site, ids, compra, texto=CONTA, lista=LISTA_DA_CONTA, tipo=ESTUDO):  # noqa: F811
+    """O sistema abre outra versão e fica escrevendo. Volta quem a termina."""
+    comum = {"usuario_id": ids["saude"], "documento_id": site.chamar("documento.comecar", {"usuario_id": ids["saude"], "processo_id": compra, "tipo": tipo, "de_novo": True})["documento_id"]}
+    ficha = site.chamar("documento.ler_ficha", {"usuario_id": ids["saude"], "processo_id": compra})["ficha"]
+    e = escrita.com_respostas(escrita.converter({tipo: texto}, lista)[tipo], ficha["respostas"])
+    site.chamar("documento.partes", {**comum, "redator": "Versão de teste", "partes": escrita.lista_das_partes(e)})
+
+    def termina():
+        for p in escrita.partes_prontas(e):
+            site.chamar("documento.gravar_parte", {**comum, "ordem": p["ordem"], "estado": "escrevendo"})
+            site.chamar("documento.gravar_parte", {**comum, **p})
+        site.chamar("documento.guardar_ficha", {**comum, "ficha": escrita.na_ficha(ficha, tipo, e)})
+        assert site.chamar("documento.terminar", comum)["terminou"] is True
+    return termina
+
+
+def test_o_numero_da_tabela_muda_depois_de_a_pessoa_corrigir_a_frase(navegador, site, monkeypatch, versao):  # noqa: F811
+    defeitos: list[str] = []
+    ids, compra = _compra(site, monkeypatch)
+    q, preco = (_id(site, ids, compra, ESTUDO, n) for n in (0, 1))
+    campo = f"#{q['id']}_{q['campos'][0]['id']}"
+    p = Leitora(navegador, site, "saude", 390, defeitos)
+    p.da_lista("Conferir e enviar")
+    for c in preco["campos"]:
+        p.pg.locator(f"#{preco['id']}_{c['id']}").fill("2")
+        p.pg.keyboard.press("Enter")
+    p.pg.locator(f"label[for={q['id']}-2]").click()
+    p.pg.locator(campo).fill("4000")
+    p.pg.keyboard.press("Enter")
+    p.ate(lambda: p.celula(2, 2, 3) == "R$ 8.020,00")
+    p.pg.get_by_role("link", name="Corrigir a parte 2").click()
+    p.pg.locator("#texto-2").fill("2.1. A conta foi feita pela secretaria.")
+    p.pg.locator("#corrigir-2").get_by_role("button", name="Salvar").click()
+    p.pg.wait_for_url(re.compile("feito=corrigiu"))
+    p.pg.locator(".respondidas summary").click()
+    p.pg.locator(campo).fill("40")
+    p.pg.keyboard.press("Enter")
+    p.ate(lambda: p.celula(2, 0, 1) == "40" and p.celula(2, 2, 3) == "R$ 100,00")
+    assert "2.1. A conta foi feita pela secretaria." in p.pg.inner_text("#parte-2")
+    p.foto("o número mudado depois de corrigir a frase")
+    p.clica("Enviar para aprovação", dentro="#fim", espera=r"/compra\?processo=")
+    assert _lido(site, ids, compra, ESTUDO)["partes"][1]["quadros"][0]["linhas"][0][1] == "40"
+    assert not defeitos, "\n".join(dict.fromkeys(defeitos))
+
+
+def test_a_resposta_dada_durante_a_escrita_aparece_guardada_e_entra_sozinha(navegador, site, monkeypatch, versao):  # noqa: F811
+    defeitos: list[str] = []
+    ids, compra = _compra(site, monkeypatch)
+    q = _id(site, ids, compra, ESTUDO, 0)
+    p = Leitora(navegador, site, "saude", 1280, defeitos)
+    p.da_lista("Conferir e enviar")
+    termina = _comeca_de_novo(site, ids, compra)
+    p.pg.locator(f"label[for={q['id']}-2]").click()
+    p.pg.locator(f"#{q['id']}_{q['campos'][0]['id']}").fill("4000")
+    p.pg.keyboard.press("Enter")
+    guardadas = p.pg.locator("[data-guardadas]")
+    playwright.expect(guardadas).to_contain_text("outra quantidade: 4000")
+    playwright.expect(guardadas).to_contain_text("O sistema põe no texto novo assim que terminar de escrever.")
+    assert not guardadas.locator("button,a").count()
+    p.foto("a resposta guardada durante a escrita")
+    termina()
+    p.ate(lambda: p.pg.locator("[data-escrita]").count() == 0 and p.pg.locator("#parte-2 tbody tr").count() and p.celula(2, 0, 1) == "4000", 12)
+    assert not p.pg.locator("[data-guardadas]").count() and _nao_enviou(site, ids, compra)
+    assert not defeitos, "\n".join(dict.fromkeys(defeitos))
+
+
+def test_o_envio_durante_a_escrita_espera_e_a_pergunta_que_saiu_mostra_o_que_ela_escreveu(navegador, site, monkeypatch, ligada):  # noqa: F811
+    ids, compra = _compra(site, monkeypatch)
+    q = _id(site, ids, compra, ESTUDO, 0)
+    p = Leitora(navegador, site, "saude", 1280, [])
+    p.da_lista("Conferir e enviar")
+    termina = _comeca_de_novo(site, ids, compra, CONTA.replace("[ABERTO 1: quantidade do item 1]", "12"), LISTA_DA_CONTA.replace("1. Quantos vasos pequenos?", "1. Quantos vasos ao todo?"))
+    _espera_o_post(p)
+    p.pg.locator(f"label[for={q['id']}-1]").click()
+    p.clica("Enviar para aprovação", dentro="#fim")
+    playwright.expect(p.pg.locator("#conteudo")).to_contain_text("O documento ainda não foi enviado, porque o sistema está escrevendo o texto de novo.")
+    playwright.expect(p.pg.locator("[data-guardadas]")).to_contain_text("1.200")
+    termina()
+    playwright.expect(p.pg.locator("#conteudo")).to_contain_text("Uma resposta não entrou no texto novo.", timeout=12000)
+    assert "“Quantos vasos pequenos?”. Você tinha respondido “1.200”." in p.pg.inner_text("#conteudo") and p.celula(2, 0, 1) == "12"
+    p.foto("a resposta que ficou de fora")
+    p.clica("Enviar para aprovação", dentro="#fim", espera=r"/compra\?processo=")
+    assert not _nao_enviou(site, ids, compra)
+
+
+def test_o_lugar_que_sumiu_com_a_pagina_aberta_nao_prende_o_envio(navegador, site, monkeypatch, ligada):  # noqa: F811
+    ids, compra = _compra(site, monkeypatch)
+    p = Leitora(navegador, site, "saude", 1280, [])
+    p.da_lista("Conferir e enviar")
+    # outra aba corrige as frases do texto e a pergunta do preço continua, porque está na tabela. A sugestão da parte 1 sai
+    (s,) = _lido(site, ids, compra, ESTUDO)["documento"]["escrita"]["sugestoes"]
+    primeira = _lido(site, ids, compra, ESTUDO)["partes"][0]
+    site.chamar("documento.corrigir_parte", {"usuario_id": ids["saude"], "processo_id": compra, "tipo": ESTUDO, "ordem": 1, "sobre": primeira["id"], "texto": "1.1. Compra de vaso de barro."})
+    p.pg.get_by_role("link", name="Mudar 5 (cinco) dias úteis").click()
+    p.pg.locator(f"#{s['id']}").fill("15 dias úteis")
+    p.pg.keyboard.press("Enter")
+    estado = p.pg.locator("[data-estado-da-resposta]")
+    playwright.expect(estado).to_contain_text("O texto não tem mais o lugar desta resposta, e ela não entrou: “a sugestão “5 (cinco) dias úteis””. Você tinha respondido “15 dias úteis”.")
+    assert p.pg.inner_text("#parte-1").endswith("1.1. Compra de vaso de barro.")
+    p.clica("Enviar para aprovação", dentro="#fim", espera=r"/compra\?processo=")
+    assert not _nao_enviou(site, ids, compra)
+
+
+def test_o_termo_diz_na_hora_que_ficou_diferente_do_estudo(navegador, site, monkeypatch, ligada):  # noqa: F811
+    certo = lambda op, **campos: site.chamar(op, campos)  # noqa: E731
+    monkeypatch.setattr(caminho, "certo", certo)
+    ids, _ = _gente(site)
+    compra = caminho.abrir(ids["saude"])
+    caminho.escolher(ids["saude"], compra)
+    caminho.com_precos(ids["saude"], compra)
+    gravar(ids["saude"], compra, ESTUDO, escrita.converter({ESTUDO: CONTA}, LISTA_DA_CONTA)[ESTUDO], certo=certo)
+    q = _id(site, ids, compra, ESTUDO, 0)
+    site.chamar("documento.responder", {"usuario_id": ids["saude"], "processo_id": compra, "tipo": ESTUDO, "respostas": [{"qual": q["id"], "opcao": 1, "valores": {}, "visto": ""}]})
+    for quem, etapa, acao, por in (("saude", "estudo-tecnico", "enviou", "secretaria"), ("ana", "estudo-tecnico", "aprovou", "aprovador"), ("saude", "pesquisa-de-precos", "enviou", "secretaria"),
+                                   ("central", "pesquisa-de-precos", "aprovou", "compras")):
+        assert caminho.andar(ids[quem], compra, etapa, acao, por)["feito"], etapa
+    gravar(ids["saude"], compra, TERMO, escrita.converter({TERMO: CONTA}, LISTA_DA_CONTA)[TERMO], certo=certo)
+    p = Leitora(navegador, site, "saude", 390, [])
+    p.da_lista("Conferir e enviar")
+    frase = "O termo ficou diferente do estudo técnico aprovado: Quantidade do item 1 é “1.200” no estudo e “40” no termo."
+    assert "diferente do estudo" not in p.pg.inner_text("#conteudo")
+    p.pg.locator(".respondidas summary").click()
+    p.pg.locator(f"label[for={q['id']}-0]").click()
+    playwright.expect(p.pg.locator("#o-dado-mudou")).to_contain_text(frase)
+    p.foto("o termo diferente do estudo")
+    p.clica("Enviar para aprovação", dentro="#fim", espera=r"/compra\?processo=")          # nenhum clique a mais
+    ana = Leitora(navegador, site, "ana", 1280, [])
+    ana.da_lista("Abrir a compra")
+    ana.clica("Ler o termo de referência", espera="/documento")
+    assert frase in ana.pg.inner_text("#conteudo")
+
+
+def test_a_pagina_do_estudo_abre_sozinha_quando_os_precos_acabam(navegador, site, monkeypatch, ligada):  # noqa: F811
+    for modulo in (caminho, nascimento):
+        monkeypatch.setattr(modulo, "certo", lambda op, **campos: site.chamar(op, campos))
+    ids, _ = _gente(site)
+    compra = caminho.abrir(ids["saude"])
+    caminho.escolher(ids["saude"], compra)
+    p = Leitora(navegador, site, "saude", 1280, [])
+    p.pg.goto(f"{site.raiz}/documento?processo={compra}&tipo={ESTUDO}&de=compras")
+    assert p.pg.locator("[data-espera-o-texto]").count() == 1
+    nascimento.conferir_precos(ids["saude"], compra)
+    playwright.expect(p.pg.locator("[data-escrita]")).to_be_visible(timeout=15000)
+    assert not p.pg.locator("[data-espera-o-texto]").count()
 
 
 def test_sem_javascript_um_botao_guarda_tudo(navegador, site, monkeypatch, ligada):  # noqa: F811

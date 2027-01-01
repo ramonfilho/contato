@@ -261,8 +261,8 @@ def _respondidas(ficha: Mapping[str, Any]) -> list[dict[str, str]]:
     saem: list[dict[str, str]] = []
     for numero, r in (ficha.get("respostas") or {}).items():
         saem += [{"dado": nome, "resposta": texto} for nome, texto in (r.get("valores") or {}).items() if texto]
-        q, n = perguntas.get(numero), r.get("opcao")
-        if not r.get("valores") and q and isinstance(n, int) and 0 <= n < len(q["opcoes"]):
+        q = perguntas.get(numero)
+        if not r.get("valores") and q and (n := escrita_da_compra.opcao_da_resposta(q, r)) is not None:
             saem.append({"dado": q["texto"], "resposta": q["opcoes"][n]["rotulo"]})
     return saem
 

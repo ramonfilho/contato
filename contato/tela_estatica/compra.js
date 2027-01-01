@@ -717,6 +717,8 @@
       visto.value = d.vistos; respostas.setAttribute('data-ultima', Math.max(d.ultima, Number(respostas.getAttribute('data-ultima')) || 0));
       d.partes.forEach(function (p) { var velha = document.getElementById('parte-' + p.ordem); if (velha && $('.corrigir', velha) && $('.corrigir', velha).hidden) { trocaPedaco(velha, p.html, qual); } });
       Object.keys(d.perguntas).forEach(function (id) { var velha = document.getElementById(id); if (velha && (id === qual || d.aviso)) { trocaPedaco(velha, d.perguntas[id], qual); } });
+      // a pergunta que não existe mais sai da página, e o recado traz o que a pessoa tinha escrito nela
+      todos('.pergunta', respostas).forEach(function (velha) { if (!d.perguntas[velha.id]) { velha.remove(); } });
       $('[data-quantas]').textContent = d.quantas; if (d.aviso) { avisa(d.aviso); } else { dizDela(''); }
       todos('[data-o-que-falta]').forEach(function (e) { e.textContent = d.falta; });
       todos('[data-envia]').forEach(function (b) { b.disabled = d.preso; b.form.elements.sobre.value = respostas.getAttribute('data-ultima'); });
@@ -805,13 +807,26 @@
     });
   }
 
+  // ---- o estudo que ainda espera os preços: a página pergunta, e abre de novo sozinha quando ele começa a ser escrito
+  var nasce = $('[data-espera-o-texto]');
+  if (nasce) {
+    var vePronto = function () {
+      if (document.hidden) { setTimeout(vePronto, 5000); return; }
+      fetch(nasce.getAttribute('data-espera-o-texto'), { credentials: 'same-origin', headers: { accept: 'application/json' } }).then(function (r) {
+        if (!r.ok || r.redirected) { throw new Error(r.status); }
+        return r.json();
+      }).then(function (d) { if (d.existe) { trocaSozinha(function () { location.reload(); }); } else { setTimeout(vePronto, 5000); } }).catch(function () { setTimeout(vePronto, 15000); });
+    };
+    setTimeout(vePronto, 3000);
+  }
+
   // ---- a escrita: o relógio anda sozinho, e a página pergunta o que mudou de 2 em 2 segundos
   var painel = $('[data-escrita]');
   if (!painel) return;
   var segundos = Number(painel.getAttribute('data-segundos')) || 0, desde = Date.now() - segundos * 1000, ultima = Number(painel.getAttribute('data-ultima')) || 0;
   var relogio = $('[data-relogio]', painel), conta = $('[data-conta]', painel), progresso = $('progress', painel), demorando = $('[data-demora]', painel), falhas = 0;
   // Depois de 60 segundos sem parte nova a página diz que está demorando, mesmo que o servidor ainda não tenha percebido ou nem responda. Sem parte pronta, conta do começo da escrita.
-  var prontas = progresso.value, parteEm = prontas ? Date.now() : desde, noServidor = !!demorando && !demorando.hidden, noTeto = !!painel.querySelector('[data-teto]:not([hidden])');
+  var prontas = progresso.value, parteEm = prontas ? Date.now() : desde, noServidor = !!demorando && !demorando.hidden, noTeto = !!painel.querySelector('[data-teto]:not([hidden])'), naTela = null;
   function confereDemora() { if (demorando) demorando.hidden = noTeto || !(noServidor || Date.now() - parteEm > 60000); }
   function anda() {
     var s = Math.max(0, Math.floor((Date.now() - desde) / 1000));
@@ -839,6 +854,8 @@
       conta.textContent = d.todas ? d.prontas + ' de ' + d.todas + ' partes prontas.' : 'Separando as partes.';
       if (d.prontas !== prontas) { prontas = d.prontas; parteEm = Date.now(); }
       noServidor = d.demora;
+      var guardadas = $('[data-guardadas]');          // a resposta que saiu junto com a página chega depois dela
+      if (guardadas && d.guardadas !== undefined && d.guardadas !== naTela) { guardadas.innerHTML = naTela = d.guardadas; }
       noTeto = d.teto;
       confereDemora();
       painel.querySelectorAll('[data-teto]').forEach(function (e) { e.hidden = !d.teto; });

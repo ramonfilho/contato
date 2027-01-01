@@ -7,7 +7,7 @@ Saída: {documento_id, tipo, porque} do documento que falta escrever, que a oper
 duas versões dele, porque aqui só se abre o documento. O texto chega pelas operações documento.*, como sempre.
 - O estudo nasce quando há modelo e preços prontos, o que vier por último. O termo nasce quando a compra entra na etapa dele. Em obra o sistema não escreve nenhum dos dois.
 - A ficha da compra guarda, em ficha["nascimento"][tipo], com que dados o texto foi pedido. Dado igual não abre outra versão, e por isso o segundo clique, ou a segunda pessoa, não escreve de novo.
-- A parte que uma pessoa corrigiu vai para a versão nova como ela a deixou (`da_pessoa`, contato/documentos_do_processo.py). Só o "Escrever tudo de novo", que é ordem dela, começa do zero.
+- O texto que uma pessoa corrigiu vai para a versão nova como ela o deixou (`da_pessoa`, contato/documentos_do_processo.py). As tabelas da parte são do sistema, e vêm da escrita nova. Só o "Escrever tudo de novo", que é ordem dela, começa do zero.
 - A falha aqui não desfaz o que a pessoa fez: a compra anda, e o documento nasce quando a página dele abrir.
 Nasce desligado, pela chave de contato/escrita_da_compra.py. Desligado, `nascer` volta vazio sem ler o banco. Como se prova: tests/test_nascimento_do_documento.py.
 """
@@ -73,8 +73,8 @@ def _corrigidas(a: db.Conexao, antes: Mapping[str, Any], nasceu: Mapping[str, An
     vindas = list(nasceu.get("da_pessoa") or [])
     if not antes["partes"]:          # a versão de antes nem chegou a ter partes
         return vindas
-    igual = {(p["chave"], p["texto"], json.dumps(p["quadros"], sort_keys=True)): p["id"] for p in linhas(a, vindas)}
-    return [igual.get((p["chave"], p["texto"], json.dumps(p["quadros"], sort_keys=True)), p["id"]) for p in troca_do_dado.partes_de_agora(a, antes["id"]) if p["por"] == "pessoa"]
+    igual = {(p["chave"], p["texto"]): p["id"] for p in linhas(a, vindas)}
+    return [igual.get((p["chave"], p["texto"]), p["id"]) for p in troca_do_dado.partes_de_agora(a, antes["id"]) if p["por"] == "pessoa"]
 
 
 def anotar(a: db.Conexao, usuario_id: int, compra: Mapping[str, Any], tipo: str, documento_id: int, *, porque: str = "", da_pessoa: list[int] | None = None) -> None:

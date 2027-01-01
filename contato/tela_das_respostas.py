@@ -12,6 +12,7 @@ import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from contato import escrita_da_compra
 from contato import tela_da_compra as tc
 from contato.documento_em_pdf import FALTA
 from contato.tela_visual import _e
@@ -20,6 +21,7 @@ FORMULARIO = "respostas"
 MUDOU = "Outra pessoa mudou este documento enquanto você respondia. A página já mostra o que vale agora."
 MUDOU_TAMBEM = "A sua resposta está guardada. Outra pessoa também mudou este documento, e a página já mostra o texto de agora."
 GUARDADO = "Guardado no texto."
+ESCREVENDO = "O documento ainda não foi enviado, porque o sistema está escrevendo o texto de novo. O que você respondeu está guardado. Envie quando o texto novo aparecer."
 _CAMPO = re.compile(r"([pls]-[0-9a-f]{10})(?:_(l-[0-9a-f]{10}))?")
 # as marcas da sugestão no texto cru, antes de ele virar HTML: o começo do valor, o fim dele e o fim da frase
 _ABRE, _FECHA, _FIM = "\ue000", "\ue001", "\ue002"
@@ -34,7 +36,7 @@ def _pergunta(p: Mapping[str, Any]) -> str:
     """Uma pergunta: as opções, os campos que a opção escolhida pede e o estado dela."""
     qual, escolhida = p["id"], p["opcao"]
     pedidos = set(p["opcoes"][escolhida]["pede"]) if escolhida is not None and escolhida < len(p["opcoes"]) else set() if p["opcoes"] else {c["id"] for c in p["campos"]}
-    opcoes = "".join(f'<div class="br-radio"><input id="{qual}-{n}" type="radio" name="{qual}" value="{n}" form="{FORMULARIO}" data-pede="{" ".join(o["pede"])}"{" checked" if n == escolhida else ""}>'
+    opcoes = "".join(f'<div class="br-radio"><input id="{qual}-{n}" type="radio" name="{qual}" value="{n}-{escrita_da_compra.marca_da_opcao(o["rotulo"])}" form="{FORMULARIO}" data-pede="{" ".join(o["pede"])}"{" checked" if n == escolhida else ""}>'
                      f'<label for="{qual}-{n}">{_e(_maiuscula(o["rotulo"]))}</label></div>' for n, o in enumerate(p["opcoes"]))
     campos = "".join(f'<div class="br-input" data-campo="{c["id"]}"{"" if c["id"] in pedidos else " hidden"}><label for="{qual}_{c["id"]}">{_e(_maiuscula(c["nome"]))}</label>'
                      f'<input id="{qual}_{c["id"]}" name="{qual}_{c["id"]}" form="{FORMULARIO}" type="text" maxlength="4000" autocomplete="off" value="{_e(c["valor"])}"></div>' for c in p["campos"])
@@ -65,6 +67,45 @@ def bloco(base: str, cascata: dict, compra: dict, tipo: str, de: str, escrita: M
     dica = "A resposta entra no texto na hora." if faltam else ""
     return (f'<section class="bloco perguntas" id="perguntas" aria-labelledby="h-perguntas"{" hidden" if vazio else ""}><h2 id="h-perguntas" data-quantas>{quantas_faltam(escrita)}</h2>'
             f'<p class="quieto" role="status" data-estado-da-resposta>{dica}</p>{formulario}{confira}</section>')
+
+
+def sairam(quais: list[Mapping[str, str]]) -> str:
+    """O recado, sem HTML, de quem respondeu o que já não está no texto. Ele traz o que a pessoa escreveu."""
+    return " ".join(f"O texto não tem mais o lugar desta resposta, e ela não entrou: “{x['nome']}”." + (f" Você tinha respondido “{x['dito']}”." if x["dito"] else "") for x in quais)
+
+
+def _lista(itens: list[str]) -> str:
+    return f'<ul class="relatorio">{"".join(f"<li>{i}</li>" for i in itens)}</ul>'
+
+
+def guardadas(documento: Mapping[str, Any]) -> str:
+    """Enquanto o sistema escreve: o que já foi respondido e entra no fim. Ninguém precisa fazer nada."""
+    if not (quais := documento.get("esperam")):
+        return ""
+    itens = [f"<strong>{_e(_maiuscula(x['nome']))}</strong> {_e(x['dito']) or 'A resposta foi apagada.'}" + (f" ({_e(x['quem'])})" if x["quem"] else "") for x in quais]
+    titulo = "A sua resposta está guardada." if len(quais) == 1 and not quais[0]["quem"] else "As respostas estão guardadas."
+    return tc.recado("info", titulo, "O sistema põe no texto novo assim que terminar de escrever.", _lista(itens))
+
+
+def ficaram_fora(documento: Mapping[str, Any]) -> str:
+    """Depois da escrita: a resposta que não tem mais lugar no texto novo, com o que a pessoa tinha escrito."""
+    if not (quais := documento.get("ficaram_fora")):
+        return ""
+    itens = []
+    for x in quais:
+        porque = f"“{_e(_maiuscula(x['nome']))}” já tinha outra resposta, e vale ela." if x["houve"] == "outra" else f"O texto novo não tem mais o lugar desta resposta: “{_e(x['nome'])}”."
+        dela = f"tinha respondido “{_e(x['dito'])}”" if x["dito"] else "tinha apagado a resposta"
+        itens.append(f"{porque} {_e(x['quem']) or 'Você'} {dela}.")
+    return tc.recado("warning", "Uma resposta não entrou no texto novo." if len(quais) == 1 else f"{len(quais)} respostas não entraram no texto novo.", "", _lista(itens))
+
+
+def diferente_do_estudo(documento: Mapping[str, Any]) -> str:
+    """Uma frase: o que a pessoa respondeu no termo não é mais o que o estudo aprovado diz."""
+    if not (quais := documento.get("diferente_do_estudo")):
+        return ""
+    ditos = [f"{x['nome']} é “{x['no_estudo']}” no estudo e " + (f"“{x['agora']}” no termo" if x["agora"] else "falta no termo") for x in quais[:3]]
+    mais = len(quais) - 3
+    return tc.recado("warning", "O termo ficou diferente do estudo técnico aprovado: " + ", ".join(ditos) + (f", e mais {mais}" if mais > 0 else "") + ".")
 
 
 class Texto:
@@ -123,7 +164,8 @@ def do_formulario(campos: Mapping[str, str]) -> list[dict[str, Any]]:
         if m[2]:
             r["valores"][m[2]] = valor
         elif m[1].startswith("p-"):
-            r["opcao"] = int(valor) if re.fullmatch(r"\d{1,2}", valor) else None
+            if escolhida := re.fullmatch(r"(\d{1,2})(?:-([0-9a-f]{8}))?", valor):          # o número da opção e a marca do texto que a pessoa leu
+                r.update(opcao=int(escolhida[1]), **({"lida": escolhida[2]} if escolhida[2] else {}))
         else:
             r["valores"]["texto"] = valor
     return list(saem.values())

@@ -16,16 +16,18 @@ A OPÇÃO diz em `entra` o que vai para cada lugar, {nome: texto}, e em `pede` o
   pede todos os lugares dela. O certo é a versão dizer o que entra, entre chaves, no fim da opção: "(a) 135 por mês {quantidade total = 1.620 caixas}". O nome é o que ela escreveu no lugar.
   Sem as chaves, o conversor só preenche `entra` quando o texto da opção cabe na frase. Na dúvida ele pede, porque número errado no papel é pior que um campo a mais.
 A SUGESTÃO já está no texto. `trecho` é a frase dela, letra por letra, e `valor` é o pedaço dessa frase que o "Mudar" troca. A origem fica fora do texto, e por isso não sai no PDF.
-A RESPOSTA, que a tela grava (contato/resposta_no_documento.py): {id da pergunta: {opcao: número da opção ou None, valores: {nome do lugar: texto}}}. O lugar sem pergunta usa id_do_lugar, com
-  o mesmo formato. O "Mudar" de uma sugestão usa id_da_sugestao, e leva mais {sugestao: {trecho, valor, agora}}. com_respostas aplica os três, e também na escrita nova.
+A RESPOSTA, que a tela grava (contato/resposta_no_documento.py): {id da pergunta: {opcao: número da opção ou None, rotulo: o texto dela, valores: {nome do lugar: texto}}}. Vale o rótulo,
+  porque a mesma pergunta pode ser escrita de novo com as opções noutra ordem (opcao_da). O lugar sem pergunta usa id_do_lugar, com o mesmo formato. O "Mudar" de uma sugestão usa id_da_sugestao, e leva mais {sugestao: {trecho, valor, agora}}. com_respostas aplica os três, e também na escrita nova.
 A CONTA: o total de uma linha é a quantidade vezes o valor de um, e o da tabela é a soma. com_respostas escreve o total que estava aberto assim que os números dele existem (da_conta).
 
 QUEM GRAVA (o nascimento do documento)
   escritas = converter({"termo_de_referencia": texto}, lista, ja_feitas=[as perguntas do estudo])
   escrita = com_respostas(no_limite(escritas["termo_de_referencia"], ja_na_compra=quantas o estudo fez), respostas)
   documento.partes recebe lista_das_partes(escrita). Para cada item de partes_prontas(escrita), documento.gravar_parte recebe antes {ordem, estado: "escrevendo"}, e depois o item.
+    Vale também para a parte que a pessoa corrigiu: o texto dela não muda, e as tabelas passam a ser as da escrita nova.
   documento.guardar_ficha recebe na_ficha(ficha, tipo, escrita), com a escrita que com_respostas devolveu. A ficha guarda em ficha["escrita"][tipo] todas as perguntas, também as respondidas, as
-    sugestões e, em `sem`, o texto sem as respostas das partes em que elas entraram. É por ele que a pessoa muda uma resposta depois de o documento ser escrito de novo. As respostas ficam em ficha["respostas"].
+    sugestões e, em `sem`, como as partes eram antes de as respostas entrarem, o texto de um lado e cada célula das tabelas do outro. É por ele que a pessoa muda uma resposta depois de o documento
+    ser escrito de novo, ou de ela corrigir a frase da mesma parte. Em `com` ficam as respostas que entraram no texto. As de agora, da compra inteira, ficam em ficha["respostas"].
 QUEM MOSTRA (a tela e o PDF)
   da_ficha(ficha, tipo) devolve as perguntas e as sugestões. em_ordem(texto, quadros) põe cada quadro depois do item dele. Documento antigo sai como hoje, com os quadros no fim.
 QUEM RESPONDE
@@ -453,12 +455,30 @@ def id_da_sugestao(s: Mapping[str, Any]) -> str:
     return s.get("id") or "s-" + hashlib.md5(f"{simples(s['trecho'])}|{s['valor']}".encode(), usedforsecurity=False).hexdigest()[:10]
 
 
+def marca_da_opcao(rotulo: str) -> str:
+    return hashlib.md5(simples(rotulo).encode(), usedforsecurity=False).hexdigest()[:8]
+
+
+def opcao_da(pergunta: Mapping[str, Any], n: Any, lida: str = "") -> int | None:
+    """O número que a opção escolhida tem na pergunta de agora. `lida` é a marca do texto que a pessoa leu: escrita de novo, a pergunta pode trazer as opções noutra ordem, e o número sozinho poria
+    outro valor no papel. None quando ela não escolheu nenhuma, ou quando a que ela leu saiu."""
+    marcas = [marca_da_opcao(o["rotulo"]) for o in pergunta["opcoes"]]
+    if not isinstance(n, int):
+        return None
+    return n if 0 <= n < len(marcas) and lida in ("", marcas[n]) else marcas.index(lida) if lida in marcas else None
+
+
+def opcao_da_resposta(pergunta: Mapping[str, Any], r: Mapping[str, Any]) -> int | None:
+    return opcao_da(pergunta, r.get("opcao"), marca_da_opcao(r["rotulo"]) if r.get("rotulo") else "")
+
+
 _NUMERO = re.compile(r"(?:R\$ ?)?(\d{1,3}(?:\.\d{3})+|\d+)(,\d+)?(?: ?(mil|milh[ãa]o|milh[õo]es)\b)?((?:(?<=\w) [^\d\[]*)?)", re.IGNORECASE)
 _EXTENSO, _VEZES = re.compile(r"\([^()\d\[]*\)"), {"mil": 1_000, "milhao": 1_000_000, "milhoes": 1_000_000}
 # a palavra depois do número que muda a conta: "2 dúzias", "3 e meia", "50 centavos", "10 caixas com doze", "R$ 200 por mês". O sistema não adivinha, e a pessoa escreve o total
 _MUDA_A_CONTA = re.compile(r"\b(?:duzias?|dezenas?|centenas?|centos?|cem|milhar(?:es)?|milheiros?|grosas?|mil|mi|k|bi|milh(?:ao|oes)|bilh(?:ao|oes)|centavos?|meia|meio|metade|e|ou|ate|%|"
                            r"dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|catorze|quatorze|quinze|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|\w+centos|"
                            r"(?:por|ao|a cada|cada|no) (?:hora|dia|semana|quinzena|mes|bimestre|trimestre|semestre|ano)|mensal|mensais|anual|anuais)(?!\w)|%")
+_MILHAR_OU_DECIMAL = re.compile(r"(?:^|\s)[1-9]\d{0,2},\d{3}(?!\d)")          # "1,200" é mil e duzentos ou 1 vírgula 2. Na quantidade, a página pede o total
 _POR_ALGUEM = re.compile(r"\b(?:por|cada|ao|aos)\b")          # "10 por escola" não diz a quantidade
 _QUANTIDADE, _DE_UM = re.compile(r"quantidade(?! por\b)(?! de precos).*"), re.compile(r"(?:valor|preco) (?:unitario|de um|por (?:unidade|litro|quilo|hora|metro))(?: r)?")
 _DO_TOTAL, _DO_TEMPO = re.compile(r"(?:valor )?total(?: do item| geral)?(?: r)?"), re.compile(r"\b(?:mes|meses|mensal|parcelas?|vezes|diarias?)\b")
@@ -503,7 +523,7 @@ def _do_quadro(q: Mapping[str, Any]) -> list[tuple[str, bool, Decimal | None]]:
         return _so_lugar(lugar), not tem and all(n is not None or bool(_so_lugar(c)) for c, n in zip(celulas, numeros, strict=True)), conta(numeros) if tem else None
     itens, saem = [l for l in q["linhas"] if not simples(l[0]).startswith("total")], []
     for l in itens if quantidade is not None and de_um is not None else ():
-        quantos = None if _POR_ALGUEM.search(simples(l[quantidade])) else numero(l[quantidade])
+        quantos = None if _POR_ALGUEM.search(simples(l[quantidade])) or _MILHAR_OU_DECIMAL.search(l[quantidade]) else numero(l[quantidade])
         saem.append(linha(l[total], [l[quantidade], l[de_um]], [quantos, numero(l[de_um])], lambda n: n[0] * n[1]))
     saem += [linha(l[total], [i[total] for i in itens], [numero(i[total]) for i in itens], sum) for l in q["linhas"] if simples(l[0]).startswith("total")]
     return [s for s in saem if s[0]]
@@ -532,7 +552,7 @@ def valores_das_respostas(escrita: Escrita, respostas: Mapping[str, Mapping[str,
         r = respostas.get(p["id"])
         if not r:
             continue
-        if isinstance(n := r.get("opcao"), int) and 0 <= n < len(p["opcoes"]):          # o outro documento pode dar outro nome ao lugar da mesma pergunta
+        if (n := opcao_da_resposta(p, r)) is not None:          # o outro documento pode dar outro nome ao lugar da mesma pergunta
             valores = {**p["opcoes"][n]["entra"], **valores}
         if len(ditos := [v for v in (r.get("valores") or {}).values() if v]) == 1 == len(p["lugares"]):
             valores.setdefault(p["lugares"][0], ditos[0])
@@ -578,29 +598,54 @@ def com_a_conta(escrita: Escrita, respostas: Mapping[str, Mapping[str, Any]]) ->
 
 def com_respostas(escrita: Escrita, respostas: Mapping[str, Mapping[str, Any]]) -> Escrita:
     """A escrita nova com o que as pessoas já responderam: o valor entra em todo lugar do mesmo nome, o total que dependia dele é calculado, e a pergunta respondida não volta. A que ainda
-    tem lugar aberto fica. `sem` é a escrita que entrou, sem as respostas: na_ficha a guarda, para a resposta ainda poder mudar."""
+    tem lugar aberto fica. `sem` é a escrita que entrou, sem as respostas, e `com` são elas: na_ficha guarda os dois, para a resposta ainda poder mudar."""
     partes, sugestoes = montar(escrita, respostas, com_a_conta(escrita, respostas))
     abertos, ficam = lugares(partes), []
     for p in escrita["perguntas"]:
         faltam = [l for l in p["lugares"] if l in abertos]
         if faltam or (not p["lugares"] and p["id"] not in respostas):
             ficam.append({**p, "lugares": faltam, "opcoes": [{**o, "entra": {k: v for k, v in o["entra"].items() if k in faltam}, "pede": [l for l in o["pede"] if l in faltam]} for o in p["opcoes"]]})
-    return {"partes": partes, "perguntas": ficam, "sugestoes": sugestoes, "sem": escrita}
+    return {"partes": partes, "perguntas": ficam, "sugestoes": sugestoes, "sem": escrita, "com": respostas}
 
 
-def _marca_do_texto(parte: Mapping[str, Any]) -> str:
-    return hashlib.sha256(json.dumps([(parte.get("texto") or "").strip(), parte.get("quadros") or []], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:20]
+def _marca(dado: Any) -> str:
+    return hashlib.sha256(json.dumps(dado, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:20]
+
+
+def _molde(quadros: Sequence[Mapping[str, Any]]) -> str:
+    """A marca das tabelas sem o que está nas linhas: o título, a cabeça e quantas linhas são."""
+    return _marca([[q["titulo"], q["cabeca"], len(q["linhas"])] for q in quadros])
 
 
 def sem_as_respostas(de: Sequence[Mapping[str, Any]], montadas: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
-    """{ordem: {texto, quadros, montada}} das partes em que entrou alguma resposta: como a parte é sem elas, e a marca da parte montada."""
-    return {str(p["ordem"]): {"texto": p.get("texto") or "", "quadros": p.get("quadros") or [], "montada": _marca_do_texto(m)} for p, m in zip(de, montadas, strict=True) if _marca_do_texto(p) != _marca_do_texto(m)}
+    """{ordem: {texto, montado, molde, celulas}} das partes em que entrou alguma resposta. O texto e as tabelas são guardados em separado, porque a pessoa corrige o texto à mão e a tabela só muda pelo
+    campo dela: `texto` é o de antes das respostas e `montado` a marca do que ficou com elas, e `celulas` é {"tabela.linha.coluna": [como era, como ficou]}."""
+    saem: dict[str, dict[str, Any]] = {}
+    for p, m in zip(de, montadas, strict=True):
+        dela: dict[str, Any] = {}
+        if (era := (p.get("texto") or "").strip()) != (ficou := (m.get("texto") or "").strip()):
+            dela = {"texto": era, "montado": _marca(ficou)}
+        celulas = {f"{i}.{j}.{c}": [antes, agora] for i, (q, n) in enumerate(zip(p.get("quadros") or [], m.get("quadros") or [], strict=True))
+                   for j, (l, k) in enumerate(zip(q["linhas"], n["linhas"], strict=True)) for c, (antes, agora) in enumerate(zip(l, k, strict=True)) if antes != agora}
+        if celulas:
+            dela |= {"molde": _molde(p["quadros"]), "celulas": celulas}
+        if dela:
+            saem[str(p["ordem"])] = dela
+    return saem
 
 
 def sem_resposta(parte: Mapping[str, Any], sem: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
-    """A parte gravada, como ela é sem as respostas. Quando o texto de agora é outro (a pessoa corrigiu a parte, ou o sistema a escreveu de novo), é ele que passa a ser o texto sem respostas."""
-    dela = sem.get(str(parte["ordem"]))
-    return {**parte, "texto": dela["texto"], "quadros": dela["quadros"]} if dela and dela["montada"] == _marca_do_texto(parte) else dict(parte)
+    """A parte gravada, como ela é sem as respostas. O texto que a pessoa corrigiu passa a ser o texto sem respostas, e as tabelas da mesma parte continuam com o campo de cada lugar. A célula que
+    alguém trocou por outro caminho fica como está, e só ela."""
+    dela, parte = sem.get(str(parte["ordem"])) or {}, dict(parte)
+    if "montado" in dela and dela["montado"] == _marca((parte.get("texto") or "").strip()):
+        parte["texto"] = dela["texto"]
+    if dela.get("celulas") and dela["molde"] == _molde(quadros := parte.get("quadros") or []):
+        def era(onde: str, celula: Any) -> Any:
+            antes, ficou = dela["celulas"].get(onde) or (celula, celula)
+            return antes if ficou == celula else celula
+        parte["quadros"] = [{**q, "linhas": [[era(f"{i}.{j}.{c}", celula) for c, celula in enumerate(l)] for j, l in enumerate(q["linhas"])]} for i, q in enumerate(quadros)]
+    return parte
 
 
 def lista_das_partes(escrita: Escrita) -> list[dict[str, Any]]:
@@ -619,7 +664,7 @@ def na_ficha(ficha: Mapping[str, Any] | None, tipo: str, escrita: Escrita) -> di
     nova.setdefault("regras", {})
     nova.setdefault("decide", {})
     nova.setdefault("respostas", {})
-    nova.setdefault("escrita", {})[tipo] = copy.deepcopy({"perguntas": de["perguntas"], "sugestoes": de["sugestoes"], "sem": sem_as_respostas(de["partes"], escrita["partes"])})
+    nova.setdefault("escrita", {})[tipo] = copy.deepcopy({"perguntas": de["perguntas"], "sugestoes": de["sugestoes"], "sem": sem_as_respostas(de["partes"], escrita["partes"]), "com": escrita.get("com") or {}})
     return nova
 
 
