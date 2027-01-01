@@ -10,6 +10,7 @@ import pytest
 from contato import compras_por_item, encaixe_no_catalogo, escolha_do_item
 from contato import juiz_da_base_de_leitura as juiz
 from contato import nuvem, tela_do_piloto as tela
+from contato.lambdas import compras_banco
 from tests.test_item_ja_escolhido import _linha
 from tests.test_pedido_pelo_catalogo import con, fonte, sessao_de, tratar  # noqa: F401
 
@@ -81,3 +82,20 @@ def test_com_a_pessoa_esperando_a_busca_do_catalogo_procura_menos_materiais_e_to
     monkeypatch.setattr(encaixe_no_catalogo, "para_o_modelo", lambda con_, texto, nomes: procuradas.append(nomes) or busca(con_, texto, nomes))
     assert compras_por_item.finalistas(con, "caneta azul") and compras_por_item.finalistas(con, "caneta azul", ["caneta esferográfica"])
     assert procuradas == [["ADESIVO", "PELÍCULA", "serviço pintura", "serviço plotagem"], ["ADESIVO", "PELÍCULA", "serviço pintura", "IMPRESSO", "serviço plotagem"]]
+
+
+def test_o_banco_lento_nao_prende_a_pessoa_e_o_texto_fica_para_pensar_depois(con, fonte, na_nuvem, monkeypatch):  # noqa: F811
+    """No ar houve espera de 5,8 s, porque a busca dos finalistas não tinha limite nenhum (31/12/2026)."""
+    esperas, chamar = [], tela.Fonte.chamar
+
+    def invocar(funcao, evento, leitura_s=nuvem.TEMPO_LEITURA_S, **_):
+        if evento["op"] in ("respostas_guardadas.ler", "pedido.candidatos"):
+            esperas.append(leitura_s)
+        if evento["op"] == "pedido.candidatos":
+            raise nuvem.NuvemErro("invocacao falhou: TimeoutError")
+        return {"ok": True, "resultado": chamar(fonte, evento["op"], {k: v for k, v in evento.items() if k != "op"})}
+    monkeypatch.setattr(nuvem, "invocar", invocar)
+    monkeypatch.setattr(nuvem, "disparar", lambda funcao, evento, **_: invocar(funcao, evento))
+    assert _linha(tela.fonte_pela_lambda("banco"), "saude", "escolher", "papel sulfite")["statusCode"] == 204
+    assert len(esperas) == 2 and 0 < min(esperas) <= max(esperas) <= escolha_do_item.PRAZO_S and nuvem.tempo_na_fila() <= escolha_do_item.PRAZO_S
+    assert compras_banco.executar(con, "item_ja_escolhido.por_pensar", {"prefeitura": "contagem", "quantos": 5}) == {"textos": ["papel sulfite"]}

@@ -433,9 +433,9 @@ class Fonte:
         """O item do catálogo federal em que cada texto livre se encaixa (pedido.encaixar), com as alternativas. Item vazio: nada encaixou."""
         return self._chamar("pedido.encaixar", {"usuario_id": usuario_id, "textos": textos})["encaixes"]
 
-    def candidatos(self, texto: str, nomes: list[str]) -> list[dict]:
-        """Os itens do catálogo que o modelo lê para escolher o da linha (pedido.candidatos)."""
-        return self._chamar("pedido.candidatos", {"texto": texto, "nomes": nomes})["itens"]
+    def candidatos(self, texto: str, nomes: list[str], leitura_s: float) -> list[dict]:
+        """Os itens do catálogo que o modelo lê para escolher o da linha (pedido.candidatos). O banco que passa de leitura_s vira FonteIndisponivel."""
+        return self._chamar("pedido.candidatos", {"texto": texto, "nomes": nomes}, leitura_s=leitura_s)["itens"]
 
     def medidas(self, texto: str, rotulo: str, codigos: list[int]) -> list[dict]:
         """Um item do catálogo por medida, para a pergunta da medida que falta no pedido (pedido.medidas)."""
@@ -1448,15 +1448,17 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, trouxe: boo
     if texto.strip().isdigit():      # só dígitos é o código do item, e a busca já o acha
         return _linha_nova(fonte, usuario_id, texto) if trouxe else None
     nome, guarda, escolha = item_ja_escolhido.chave(texto), fonte.respostas_guardadas(usuario_id), {}
+    falta = lambda: escolha_do_item.PRAZO_S - (time.perf_counter() - inicio)
+    nuvem.esperar_vaga_ate(time.monotonic() + falta())      # nem a fila do banco passa do prazo da pessoa
 
     def perguntar(_: list[str]) -> dict:
         _aquecer_para_o_item()      # enquanto o banco separa os finalistas. A conexão que a página abriu pode ter caído, ou estar noutra cópia
-        chave, prazo_s = juiz.chave_do_parametro(parametro), escolha_do_item.PRAZO_S - (time.perf_counter() - inicio)
-        escolha.update(escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes), chave, prazo_s=prazo_s,
+        chave = juiz.chave_do_parametro(parametro)
+        escolha.update(escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes, max(0.1, falta())), chave, prazo_s=falta(),
                                                 medidas=lambda rotulo, codigos: fonte.medidas(texto, rotulo, codigos)))
         dita = item_ja_escolhido.resposta(texto, escolha)[nome]
         return {nome: respostas_guardadas.Resposta(dita, inteira=dita["grau"] != item_ja_escolhido.FALTA_PENSAR)}
-    lidas, com_outra = guarda.ler(item_ja_escolhido.ASSUNTO, [nome])
+    lidas, com_outra = guarda.ler(item_ja_escolhido.ASSUNTO, [nome], max(0.1, falta()) if guarda.espera else None)
     try:
         respostas_guardadas.perguntar_uma_vez("item_do_pedido", [nome], perguntar, guarda, lidas, com_outra, espera_s=escolha_do_item.ESPERA_PELA_OUTRA_S)
         if not escolha:      # já guardada, e a consulta da linha veio com ela. A que outra pessoa pediu agora e chegou na espera ainda não está na página
@@ -1464,6 +1466,8 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, trouxe: boo
             return _linha_nova(fonte, usuario_id, texto) if trouxe or nome not in lidas else None
     except (escolha_do_item.EscolhaIndisponivel, juiz.ErroDoJuiz, FonteIndisponivel) as erro:
         print(para_o_log(json.dumps({"evento": "item-sem-modelo", "motivo": type(erro).__name__})))      # nunca o texto do pedido
+        if isinstance(erro, FonteIndisponivel):      # o banco não respondeu no prazo: a linha fica com a sugestão da busca, e o programa do Mac pensa o texto depois
+            fonte.anotar_o_que_falta_pensar(usuario_id, item_ja_escolhido.resposta(texto, {"por": "conta"}))
         return None
     print(para_o_log(json.dumps({"evento": "item-escolhido", "por": escolha["por"], "custo": round(escolha["custo"], 5)})))
     if escolha["por"] != "escolha":      # o modelo não terminou de pensar, e só o texto fica na lista do que falta
