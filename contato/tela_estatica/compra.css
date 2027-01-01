@@ -271,6 +271,9 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .filtros.completar .verbas li.dita{border:0;padding:4px 0}
 .filtros.completar .verbas li>span{min-width:0}
 .filtros.completar .verbas .codigo{white-space:normal;font-size:12.5px}
+.filtros.completar .verbas .da-fonte,.filtros.completar .verbas .da-fonte .ajuda{display:block}
+.filtros.completar .verbas .da-fonte label{display:block;margin-top:6px;font-size:14px;font-weight:600}
+.filtros.completar .verbas .da-fonte select{display:block;width:100%;min-height:44px;margin-top:4px}
 .filtros.completar .verbas .br-button{flex:none;min-height:44px;padding:0 10px}
 @media(max-width:760px){.filtros.completar .codigo{white-space:normal}}
 .troca-a-verba{white-space:nowrap}

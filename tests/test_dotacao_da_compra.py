@@ -403,7 +403,7 @@ def test_guardar_a_verba_volta_ao_documento_de_onde_a_pessoa_veio(quem, compra, 
     campo = site.pagina("saude", "/completar", f"processo={compra}&so=verba")
     assert f'value="{VELHA}{FONTE}" checked' in campo and campo.count("data-tira-a-verba") == 3          # as duas acrescentadas e o molde
     errada = envia(dotacao="outra", dotacao_mais="1121.12.361.0014.2092.33903000")
-    assert errada["statusCode"] == 400 and "outra secretaria" in errada["body"] and 'data-verba="1121.12.361.0014.2092.33903000"' in errada["body"]
+    assert errada["statusCode"] == 400 and "outra secretaria" in errada["body"] and 'data-verba="1121.12.361.0014.2092.33903000~"' in errada["body"]
 
 
 # ---- o que o sistema escreve, e a compra de antes

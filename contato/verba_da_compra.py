@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from typing import Any
 
-from contato import codigo_da_dotacao, previsao_de_recursos
+from contato import codigo_da_dotacao, fonte_do_dinheiro, previsao_de_recursos
 
 COMECO = "[VERBA DA COMPRA"                       # o começo das duas marcas, que contato/compra_em_andamento.py conta
 MARCA, FRASE = f"{COMECO}]", f"{COMECO}: a frase inteira]"
@@ -30,12 +31,12 @@ _SEGUIDAS = re.compile(rf"{_M}(?:{_NOMES})?(?:(?:[\s,;]|\be\b|\n-)+{_M}(?:{_NOME
 
 
 def escrito(verba: Mapping[str, Any]) -> str:
-    """O código como ele sai no papel, com a fonte: na lei, a mesma ação e a mesma natureza podem ter até dez fontes. Vazio quando não é um código de Contagem que se leia inteiro."""
+    """O código como ele sai no papel, com a fonte da lista oficial. O ano que uma compra antiga gravou no lugar dela não sai. Ela entra porque, na lei, a mesma ação e a mesma natureza podem ter até dez. Vazio quando não é um código de Contagem que se leia inteiro."""
     codigo = str(verba.get("codigo") or "")
     lido = codigo_da_dotacao.ler(codigo)
     if lido is None or lido.outro or not lido.acao or codigo_da_dotacao.tem_sobra(codigo):
         return ""
-    fonte = re.sub(r"\D", "", str(verba.get("fonte") or ""))
+    fonte = fonte_do_dinheiro.oficial(verba.get("fonte"))
     return lido.escrito if lido.fonte or not fonte else f"{lido.escrito}{'.' if lido.natureza else ' - Fonte '}{fonte}"
 
 
@@ -44,7 +45,8 @@ def lista(valor: Mapping[str, Any] | None) -> list[dict[str, Any]]:
     valor, saem = valor or {}, {}
     for v in () if valor.get("registro_de_precos") else (valor, *(valor.get("outras") or ())):
         if codigo := escrito(v):
-            saem.setdefault(codigo, {"codigo": codigo, **{k: v.get(k) for k in CAMPOS}})
+            lido = codigo_da_dotacao.ler(codigo)
+            saem.setdefault(codigo, {"codigo": codigo, **{k: v.get(k) for k in CAMPOS}, "fonte": lido.fonte if lido else ""})
     return list(saem.values())
 
 
@@ -56,6 +58,20 @@ def valor_de(verbas: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
 
 def codigos(valor: Mapping[str, Any] | None) -> list[str]:
     return [v["codigo"] for v in lista(valor)]
+
+
+def com_a_fonte(codigo: str, lei: Iterable[str], escolhida: str | None = None) -> tuple[str, str, list[str]]:
+    """(o código sem a fonte, a fonte, as que a lei traz para ele). É por aqui que toda fonte entra no campo, venha da busca, do texto de um documento ou de uma compra antiga.
+    `escolhida` é a que a pessoa marcou na lista, vazia quando ela não marcou nenhuma. Quando a página não perguntou, vale a regra de contato/fonte_do_dinheiro.py, e a fonte pode ficar vazia. O código que o sistema não lê volta como veio."""
+    lido = codigo_da_dotacao.ler(codigo)
+    if lido is None or not (sem := escrito({"codigo": replace(lido, fonte="").escrito})):
+        return codigo, "", []
+    lei = fonte_do_dinheiro.da_lei(sem, lei)
+    return sem, fonte_do_dinheiro.oficial(escolhida) or fonte_do_dinheiro.escolher(lido.fonte if escolhida is None else "", lei), lei
+
+
+def inteiro(sem: str, fonte: str) -> str:
+    return escrito({"codigo": sem, "fonte": fonte})
 
 
 def juntas(ditos: list[str]) -> str:

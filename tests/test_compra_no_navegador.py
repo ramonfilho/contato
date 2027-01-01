@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from contato import db, orcamento_da_prefeitura, regras_do_edital, tela_da_compra
+from contato import db, orcamento_da_prefeitura, regras_do_edital, tela_da_compra, verba_da_compra
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
 from tests import medidas_de_mentira
@@ -220,6 +220,45 @@ def test_a_verba_escrita_no_texto_leva_ao_campo_e_todos_os_documentos_mudam(nave
     assert texto.count(nova) == 2 and velha not in texto
     p.confere("o documento com a verba nova")
     assert [d for d in defeitos if not re.search(r": TH\b|: THEAD\b", d)] == []
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_o_ano_escrito_na_busca_nao_vira_fonte_e_a_pessoa_escolhe_na_lista(navegador, site, largura):  # noqa: F811
+    """O código da lei com o ano do lado mostra as linhas que a lei tem para ele. O que não está na lei, e a outra fonte do mesmo código, pedem a fonte na lista oficial (31/12/2026)."""
+    con, defeitos, codigo = site.con(), [], "1131.10.301.0016.2110.33903000"
+    orcamento_da_prefeitura.carregar(con)
+    con.commit()
+    p = Pessoa(navegador, site, "saude", largura, defeitos)
+    _abre_o_pedido(p, False)
+    mais, achadas = p.pg.locator("[name=dotacao_mais]"), p.pg.locator("[data-achadas] [data-verba]")
+
+    def procura(texto):
+        if not p.pg.locator("#procura-a-verba").is_visible():
+            p.pg.get_by_role("button", name="Acrescentar outra verba").click()
+        p.pg.fill("#procura-a-verba", texto)
+        return [x.split("~")[0] + ("~" if "~" in x else "") for x in achadas.evaluate_all("l => l.map(x => x.dataset.verba)")]
+    p.pg.locator("[name=dotacao][value=outra]").check()
+    da_lei = [f"{codigo}.{f}" for f in ("01500702", "21600000", "21621000")]
+    for escrita in (codigo, f"{codigo}/2027", f"{codigo} - 2027", f"{codigo} 2027", f"{codigo} 31/12/2026", "1.13.1 10.301.0016.2110 339030 / 2027"):
+        assert procura(escrita) == [*da_lei, f"{codigo}~"], escrita
+    achadas.nth(1).get_by_role("button").click()          # a fonte da lei é um clique, e nada mais é perguntado
+    assert mais.input_value() == da_lei[1] and not p.pg.locator("[data-lista-das-verbas] [data-fonte]").count()
+    # a outra fonte do mesmo código, com o número inteiro que ela escreveu já marcado
+    procura(f"{codigo}.22600000")
+    achadas.last.get_by_role("button").click()
+    fontes = p.pg.locator("[data-lista-das-verbas] [data-fonte]")
+    assert fontes.first.input_value() == "22600000" and mais.input_value() == f"{da_lei[1]}|{codigo}~22600000"
+    fora = "1131.10.301.0016.2999.33903000"
+    assert procura(f"{fora}/2027") == [f"{fora}/2027~"] and "não está na lei do orçamento" in p.pg.inner_text("[data-achadas]")
+    achadas.first.get_by_role("button").click()
+    assert fontes.last.input_value() == "" and "Este código não está na lei" in p.pg.inner_text("[data-lista-das-verbas]")
+    p.confere("a fonte na lista")
+    fontes.last.select_option("1600")
+    assert mais.input_value().endswith("~1600")
+    p.clica("Confirmar e seguir", vai="^(?!.*completar)")
+    valor = con.execute("SELECT valor FROM complemento_do_pedido WHERE assunto = 'dotacao' AND confirmado ORDER BY id DESC LIMIT 1").fetchone()["valor"]
+    assert verba_da_compra.codigos(valor) == [da_lei[1], f"{codigo}.22600000", f"{fora}.1600"]
+    assert not defeitos, "\n".join(defeitos)
 
 
 def _escolhe_a_secretaria(p):

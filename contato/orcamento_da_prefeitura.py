@@ -10,6 +10,7 @@ O saldo de cada dotação não é público: quem confirma se há dinheiro é a C
 """
 from __future__ import annotations
 
+import functools
 import json
 import re
 import sys
@@ -85,6 +86,14 @@ def nome_em_portugues(nome: str) -> str:
 def codigo(dotacao: dict[str, Any]) -> str:
     """Como a dotação se escreve no edital: 1121.10.122.0001.2093.33903900, fonte 01500000."""
     return f"{dotacao['unidade']}.{dotacao['funcional']}.{dotacao['acao']}.{dotacao['natureza']}"
+
+
+@functools.cache
+def do_arquivo(ano: int) -> tuple[str, ...]:
+    """Os códigos inteiros da lei do ano, ou da última que o arquivo tem. É para a transação aberta em nome da pessoa, que não lê a tabela da lei: a publicação põe na tabela este mesmo arquivo."""
+    guardado = json.loads(ARQUIVO.read_text(encoding="utf-8"))
+    linhas = guardado["anos"].get(str(ano)) or guardado["anos"][max(guardado["anos"])]
+    return tuple(f"{codigo(d)}.{d['fonte']}" for d in (dict(zip(guardado["campos"], l, strict=True)) for l in linhas))
 
 
 def carregar(con: db.Conexao, arquivo: Path = ARQUIVO) -> dict[str, int]:

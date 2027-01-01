@@ -5,6 +5,7 @@ de uma planilha. Quem comparava a escrita deixava duas verbas no mesmo papel. Aq
 Entrada: um texto. O que acontece: `achar` separa os pedaços do código (unidade, função, subfunção, programa, ação, natureza e fonte) e os põe na forma da lei do orçamento: 1.13.1 vira 1131, o programa
 16 vira 0016, e a natureza 339030 vira 33903000. `iguais` compara os pedaços. O código sem a unidade é o mesmo do que a tem, porque na lei do orçamento cada ação é de uma unidade só. `mesma` aceita também o
 que só um dos dois diz, como o subelemento.
+O número ao lado do código só é a fonte quando está na lista oficial (contato/fonte_do_dinheiro.py). O ano em 33903000/2027 não está, e fica em `ao_lado`, que ninguém grava nem imprime (31/12/2026).
 O número que sobra fora do código lido não é ignorado: `tem_sobra`, `juntos`, `perto` e `parece` o acham, e quem grava recusa e diz o que escrever.
 Saída: os códigos com os pedaços, e `escrito`, que é a forma única em que o sistema os grava: 1131.10.301.0016.2110.33903000.01500000. Quem usa: contato/verba_da_compra.py,
 contato/dotacao_da_compra.py, contato/complemento_do_pedido.py, contato/previsao_de_recursos.py e contato/leitura_do_termo.py. Como se prova: tests/test_dotacao_da_compra.py.
@@ -15,6 +16,8 @@ import re
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
+
+from contato import fonte_do_dinheiro
 
 _S = r"[\s.,:;()\-–—/|_]{0,40}"          # o que separa dois pedaços: ponto, espaço, hífen, barra, a coluna ou a linha da planilha, ou nada
 _ROTULO = (r"(?:[óo]rg[ãa]o|unidade|or[çc]ament[áa]ri[ao]|(?:sub-?)?fun[çc][ãa]o|programa|trabalho|funcional|program[áa]tic[ao]|projeto|atividade|a[çc][ãa]o|naturezas?|elementos?|despesas?|c[óo]d(?:igo)?"
@@ -28,7 +31,7 @@ _NATUREZA = r"(?:(?:3[.,\s]?[1-3]|4[.,\s]?[4-6])[.,\s]?(?:[2-7]\d|80|9[0-6])|999
 _COM_NATUREZA = rf"(?:{_J}(?P<n>{_NATUREZA})(?:(?!\d)|(?=\d{{8}}(?!\d))))"
 _MEDIDA = r"(?!\w|[^\S\n]?(?:v|w|a|va|kva|kw|volts?|watts?|amperes?)\b)"
 _FONTE = (rf"(?:{_J}(?:fontes?|recursos?|fr|dr|f)(?![^\W\d_])(?:\s+de\s+recursos?)?{_S}(?P<f>\d[^\S\n]\d{{3}}(?!\d)|\d[\d.]*\d){_MEDIDA}"          # - Fonte 1500
-          rf"|{_S}(?P<g>\d[12]\d{{6}})(?![\d]|[.,/]\d)"          # 01600000, em qualquer coluna
+          rf"|{_S}(?P<g>\d[12]\d{{6}})(?![\d]|[.,]\d)"          # 01600000, em qualquer coluna, e também em 01600000/2027
           r"%s)")
 _FONTE_CURTA = (r"|(?:[.\-–—/|]|[^\S\n]{0,3}[.\-–—/|][^\S\n]{0,3}(?!\d{3,5}[^\S\n]*(?:%|dias|meses|anos|horas)))(?P<h>\d{3,10}(?:\.\d{3,4})*)(?![\d]|[.,/]\d)"          # .1500
                 r"|[^\S\n](?P<i>\d{4}(?:\d{4})?)(?=[^\S\n]*(?:[.,;)\n]\D|[.,;)]?$))")          # 33903000 1500, no fim da frase
@@ -101,6 +104,7 @@ class Codigo:
     natureza: str = ""
     fonte: str = ""
     outro: str = ""
+    ao_lado: str = ""          # o número que estava no lugar da fonte e não é fonte nenhuma: o ano, o telefone, a ficha
 
     @property
     def fim(self) -> int:
@@ -108,7 +112,7 @@ class Codigo:
 
     @property
     def pedacos(self) -> tuple[str, ...]:
-        return (*(getattr(self, k) for k in PEDACOS[:-1]), _so_a_fonte(self.fonte), self.outro)
+        return (*(getattr(self, k) for k in PEDACOS[:-1]), _so_a_fonte(self.fonte or self.ao_lado), self.outro)
 
     @property
     def escrito(self) -> str:
@@ -149,7 +153,10 @@ def _com_os_pedacos(texto: str, m: re.Match[str]) -> Codigo:
     fim = m.end()
     if texto.count("(", m.start(), fim) > texto.count(")", m.start(), fim) and texto.startswith(")", fim):          # (Fonte 1500) sai inteiro
         fim += 1
-    return Codigo(texto[m.start():fim], m.start(), do("u")[-4:], do("fu"), do("s"), do("p").zfill(4) if do("p") else "", do("a"), do("n").ljust(8, "0") if do("n") else "", do("f", "g", "h", "i", "f2", "g2"))
+    numero = do("f", "g", "h", "i", "f2", "g2")
+    fonte = fonte_do_dinheiro.oficial(numero)
+    return Codigo(texto[m.start():fim], m.start(), do("u")[-4:], do("fu"), do("s"), do("p").zfill(4) if do("p") else "", do("a"), do("n").ljust(8, "0") if do("n") else "", fonte,
+                  ao_lado="" if fonte else numero)
 
 
 def _apagar(padrao: re.Pattern[str], texto: str, por: str) -> str:
@@ -203,7 +210,7 @@ def codigos(texto: str) -> list[str]:
             saem.append(c)
         elif not saem[ja].unidade:          # o mesmo código escrito também com a unidade
             saem[ja] = c
-    return [c.escrito for c in saem]
+    return list(dict.fromkeys(c.escrito for c in saem))
 
 
 def _sem_os_codigos(texto: str) -> str:

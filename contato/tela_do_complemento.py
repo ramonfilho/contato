@@ -13,6 +13,7 @@ import re
 from typing import Any
 
 from contato import etapas_da_compra as etapas
+from contato import fonte_do_dinheiro
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato import verba_da_compra
@@ -23,6 +24,7 @@ from contato.tela_visual import _e
 ROTA = "/completar"
 INTERVALOS = (("7", "toda semana"), ("15", "a cada 15 dias"), ("30", "todo mês"), ("60", "a cada 2 meses"), ("90", "a cada 3 meses"), ("180", "a cada 6 meses"))
 SUGERIDA = ' <span class="br-tag sit info">Sugerida</span>'
+FORA_DA_LEI = "Este código não está na lei do orçamento que o sistema tem. Confira os números e escolha a fonte do dinheiro."
 LINHAS_LIVRES = 2                         # linhas vazias depois dos tamanhos sugeridos
 # A dotação, em 70 compras e seis rodadas: em primeiro de 31 a 34 e entre as 3 de 44 a 47 com o modelo pequeno, por 0,06 centavo. O maior dava 34 e 45, por 0,43, e o pedido passava de 1 centavo.
 MODELOS = {"dotacao": "claude-haiku-5-5"}
@@ -141,9 +143,39 @@ def _nome_da_verba(v: dict) -> str:
     return ". ".join(p[:1].upper() + p[1:] for p in (str(v.get("nome_da_acao") or ""), str(v.get("natureza") or "")) if p) or "Dotação"
 
 
+def _verba_na_tela(entrada: str, conhecidas: dict[str, dict], lei: dict[str, dict]) -> dict:
+    """A verba que a pessoa escolheu, procurou ou escreveu num texto, como a linha a mostra. A que está inteira na lei do orçamento não pergunta nada. Na outra a fonte é escolhida na lista:
+    o número escrito ao lado do código nunca é a fonte, e no máximo deixa marcada a que é igual a ele (contato/fonte_do_dinheiro.py)."""
+    escrita, escolhida = fonte_do_dinheiro.separar(entrada)
+    sem, fonte, da_lei = verba_da_compra.com_a_fonte(escrita, lei, escolhida)
+    codigo = verba_da_compra.inteiro(sem, fonte)
+    if not lei or not codigo or codigo in lei:
+        return {**conhecidas.get(codigo, {}), "codigo": codigo or escrita}
+    nomes = next((v for c, v in lei.items() if c.startswith(f"{sem}.")), conhecidas.get(codigo, {}))
+    return {**nomes, "codigo": codigo, "sem": sem, "fonte": fonte, "fontes": da_lei, "pergunta": True}
+
+
+def _lista_das_fontes(v: dict) -> str:
+    """As fontes oficiais, com as que a lei traz para o código no alto. A que já estava marcada e não é de nenhuma das duas listas, como 22600000, também aparece."""
+    opcao = lambda f, nome: f'<option value="{f}"{" selected" if f == v.get("fonte") else ""}>{_e(f"{f} {nome}".strip()[:110])}</option>'          # noqa: E731
+    da_lei, todas = v.get("fontes") or [], {f for uma in fonte_do_dinheiro.LISTA.values() for f, _ in uma}
+    escrita = [f for f in [v.get("fonte")] if f and f not in da_lei and f not in todas]
+    grupos = [("Na lei do orçamento, para este código", [(f, fonte_do_dinheiro.nome(f)) for f in da_lei]), ("A que você escreveu", [(f, fonte_do_dinheiro.nome(f)) for f in escrita]), *fonte_do_dinheiro.LISTA.items()]
+    return '<option value="">Escolha a fonte</option>' + "".join(f'<optgroup label="{_e(nome)}">{"".join(opcao(f, n) for f, n in uma)}</optgroup>' for nome, uma in grupos if uma)
+
+
+def _aviso_da_fonte(v: dict) -> str:
+    if not v.get("fontes"):
+        return FORA_DA_LEI
+    return "" if v["fonte"] in v["fontes"] else "Esta fonte não está na lei do orçamento para este código. Confira antes de guardar." if v["fonte"] else f"A lei do orçamento tem {len(v['fontes'])} fontes para este código."
+
+
 def _na_lista(v: dict) -> str:
     """Uma verba que a pessoa acrescentou, com o clique que a tira. O compra.js monta a mesma linha a partir do molde."""
-    return (f'<li data-verba="{_e(v["codigo"])}"><span><span data-nome>{_e(_nome_da_verba(v))}</span><span class="codigo" data-codigo>{_e(v["codigo"])}</span></span>'
+    entrada, a_vista = (f'{v["sem"]}{fonte_do_dinheiro.ESCOLHIDA}{v["fonte"]}', v["sem"]) if v.get("pergunta") else (v["codigo"], v["codigo"])
+    fonte = (f'<span class="da-fonte" data-da-fonte><span class="ajuda" data-aviso-da-fonte>{_e(_aviso_da_fonte(v))}</span><label class="br-select-nativo">Fonte do dinheiro'
+             f'<select data-fonte>{_lista_das_fontes(v)}</select></label></span>') if v.get("pergunta") else ""
+    return (f'<li data-verba="{_e(entrada)}"><span><span data-nome>{_e(_nome_da_verba(v))}</span><span class="codigo" data-codigo>{_e(a_vista)}</span>{fonte}</span>'
             f'<button class="br-button small" type="button" data-tira-a-verba aria-label="Tirar a verba {_e(v["codigo"])}">Tirar</button></li>')
 
 
@@ -152,29 +184,32 @@ def bloco_da_dotacao(c: dict) -> str:
     atual = c["pedido"].get("dotacao") or {}
     da_lei = {l[0]: {"codigo": l[0], "nome_da_acao": l[1], "natureza": l[2]} for l in c.get("lei") or []}
     gravadas = atual.get("verbas") or []
-    opcoes = list({verba_da_compra.escrito(d): {**d, "codigo": verba_da_compra.escrito(d)} for d in (*gravadas[:1], *c["opcoes"].get("dotacao", [])) if verba_da_compra.escrito(d)}.values())[:QUANTAS_OPCOES]
+    conhecidas = {**da_lei, **{v["codigo"]: v for v in gravadas}}
+    ja = [v for v in (_verba_na_tela(v["codigo"] if not v.get("fonte") or v["codigo"] in da_lei else f'{v["codigo"]}{fonte_do_dinheiro.ESCOLHIDA}{v["fonte"]}', conhecidas, da_lei) for v in gravadas[:1]) if not v.get("pergunta") or v["fonte"]]
+    opcoes = list({verba_da_compra.escrito(d): {**d, "codigo": verba_da_compra.escrito(d)} for d in (*ja, *c["opcoes"].get("dotacao", [])) if verba_da_compra.escrito(d)}.values())[:QUANTAS_OPCOES]
     da_lista = [d["codigo"] for d in opcoes]
     enviado = c.get("enviado") or {}
     if any(k in enviado for k in DA_VERBA):
         ditas, registro = _codigos_enviados(enviado), enviado.get("dotacao") == "registro"
     else:
-        ditas, registro = [v["codigo"] for v in gravadas], bool(atual.get("registro_de_precos"))
-    conhecidas = {**da_lei, **{d["codigo"]: d for d in (*gravadas, *opcoes)}}
+        ditas, registro = [f'{v["codigo"]}{fonte_do_dinheiro.ESCOLHIDA}{v["fonte"]}' if v.get("fonte") and v["codigo"] not in da_lei else v["codigo"] for v in gravadas], bool(atual.get("registro_de_precos"))
+    conhecidas.update({d["codigo"]: d for d in opcoes})
+    vistas = [_verba_na_tela(d, conhecidas, da_lei) for d in ditas]
     # a primeira fica marcada entre as opções, e o resto vai para a lista de baixo
-    marcada = "registro" if registro else next((d for d in ditas if d in da_lista), "outra" if ditas or not opcoes or enviado.get("dotacao") == "outra" else "")
-    mais = [conhecidas.get(d, {"codigo": d}) for d in ditas if d != marcada]
+    marcada = "registro" if registro else next((v["codigo"] for v in vistas if v["codigo"] in da_lista), "outra" if ditas or not opcoes or enviado.get("dotacao") == "outra" else "")
+    mais = list({v["codigo"]: v for v in vistas if v["codigo"] != marcada}.values())
     falta_a_lei = f' <span data-ano-da-lei>A lei do orçamento de {c["ano_da_compra"]} ainda não está no sistema, e os códigos são os de {c["ano_da_lei"]}.</span>' if c.get("ano_da_lei") and c["ano_da_lei"] != c["ano_da_compra"] else ""
     titulo = _nome_da_parte("Verba da compra (dotação orçamentária)", atual if opcoes or registro else None)
     return (f'<fieldset data-assunto="dotacao" data-da-verba>{titulo}{_de_onde(atual if atual.get("origem") else None)}<p class="ajuda">A CCOAF confirma depois se há dinheiro.{falta_a_lei}</p>'
             + "".join(_opcao("dotacao", d["codigo"], _nome_da_verba(d), d["codigo"] == marcada, n, d["codigo"]) for n, d in enumerate(opcoes))
             + _opcao("dotacao", "outra", "Nenhuma destas. Procurar na lei do orçamento" if opcoes else "Procurar na lei do orçamento", marcada == "outra", 8)
             + _opcao("dotacao", "registro", "É registro de preços, e a dotação fica para cada contrato", marcada == "registro", 9)
-            + f'<div class="mais-verbas" data-mais-verbas{" hidden" if marcada == "registro" else ""}><input type="text" hidden name="dotacao_mais" value="{_e("|".join(v["codigo"] for v in mais))}">'
+            + f'<div class="mais-verbas" data-mais-verbas{" hidden" if marcada == "registro" else ""}><input type="text" hidden name="dotacao_mais" value="{_e("|".join(f'{v["sem"]}{fonte_do_dinheiro.ESCOLHIDA}{v["fonte"]}' if v.get("pergunta") else v["codigo"] for v in mais))}">'
             f'<ul class="verbas" data-lista-das-verbas aria-label="Outras verbas desta compra">{"".join(map(_na_lista, mais))}</ul>'
             f'<button class="br-button secondary small" type="button" data-procura-a-verba{" hidden" if marcada == "outra" and not mais else ""}>Acrescentar outra verba</button>'
             f'<div data-busca-da-verba{"" if marcada == "outra" and not mais else " hidden"}><div class="br-input"><label for="procura-a-verba">Procure por palavra ou por código</label>'
             f'<input id="procura-a-verba" type="text" autocomplete="off" value="{_e(c.get("procura") or "")}"></div><ul class="verbas" data-achadas role="status"></ul></div>'
-            f'<template data-molde-da-verba>{_na_lista({"codigo": ""})}</template></div></fieldset>')
+            f'<template data-molde-da-verba>{_na_lista({"codigo": "", "sem": "", "fonte": "", "pergunta": True})}</template></div></fieldset>')
 
 
 def lista_da_lei(c: dict) -> str:
@@ -310,7 +345,7 @@ def _depois_de_confirmar(cascata: dict, compra: dict, enviado: dict[str, Any]) -
 
 
 def _a_verba(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, str], fonte: Any, usuario_id: int, cascata: dict, compra: dict, base: str) -> dict:
-    """A página do campo único. `procura` traz o código que a pessoa escreveu no texto de um documento, já marcado quando está na lei do orçamento."""
+    """A página do campo único. `procura` traz o código que a pessoa escreveu no texto de um documento, já marcado. A fonte entra sozinha quando a lei só tem uma para ele, e nos outros casos a pessoa escolhe."""
     numero, entrada, erro = compra["processo"]["id"], campos if metodo == "POST" else consulta, ""
     de = entrada.get("de", "") if entrada.get("de") in etapas.NOMES_DOS_DOCUMENTOS else ""
     if not etapas.pode_trocar_a_verba(cascata["usuario"], compra):
@@ -326,8 +361,7 @@ def _a_verba(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str,
     if erro:
         c["enviado"] = {k: campos.get(k, "") for k in DA_VERBA}
     elif escritos := re.findall(r"[^|]+", consulta.get("procura", ""))[:12]:
-        inteiros = [next((l[0] for l in c["lei"] if l[0] == x or l[0].startswith(f"{x}.")), x) for x in escritos]
-        c["enviado"] = {"dotacao": "outra", "dotacao_mais": "|".join(inteiros)}
+        c["enviado"] = {"dotacao": "outra", "dotacao_mais": "|".join(escritos)}
         aviso = "O código que você escreveu nele está marcado aqui embaixo. Guarde a verba, e ela muda em todos os documentos."
     return tela._resposta(400 if erro else 200, pagina_da_verba(base=base, cascata=cascata, compra=compra, c=c, de=de, erro=erro, aviso=aviso))
 

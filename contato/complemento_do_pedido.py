@@ -16,13 +16,13 @@ import math
 import re
 import time
 from collections import Counter, defaultdict
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from contato import acesso_do_piloto, avisos_da_compra, codigo_da_dotacao, db, etapas_da_compra, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras, verba_da_compra
+from contato import acesso_do_piloto, avisos_da_compra, codigo_da_dotacao, db, etapas_da_compra, fonte_do_dinheiro, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras, verba_da_compra
 from contato.passado_das_compras import chave_da_via, mapa_dos_acentos
 from contato.porta_do_cpf import texto_sem_cpf
 from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
@@ -325,6 +325,11 @@ def _a_lei(con: db.Conexao, secretaria: str) -> tuple[list[dict[str, Any]], int 
     return [l for l in todas if not orcamento_da_prefeitura.tem_unidade(secretaria) or orcamento_da_prefeitura.secretaria_da_unidade(l["unidade"]) == secretaria], da_lei_de, ano
 
 
+def _codigos_da_lei(con: db.Conexao, secretaria: str) -> dict[str, dict[str, Any]]:
+    """Cada verba da secretaria na lei, pela forma única do código, com a fonte."""
+    return {verba_da_compra.escrito(v): v for v in map(da_lei, _a_lei(con, secretaria)[0])}
+
+
 @contextmanager
 def _como_carga(con: db.Conexao) -> Iterator[None]:
     """A leitura em que o usuário do ar enxerga o cadastro da prefeitura inteiro. A regra de acesso por linha esconde a prefeitura e as secretarias de quem não diz quem é, e o que se diz
@@ -440,7 +445,7 @@ def objeto_do_banco(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:
     return next((g["valor"] for g in _gravadas(v, processo_id) if g["assunto"] == "objeto"), None)
 
 
-def dos_documentos_para_o_campo(a: db.Conexao, usuario_id: int, processo_id: int, secretaria: str, opcoes: list[dict[str, Any]]) -> bool:
+def dos_documentos_para_o_campo(a: db.Conexao, usuario_id: int, processo_id: int, secretaria: str, opcoes: list[dict[str, Any]], lei: Iterable[str] | None = None) -> bool:
     """A compra aberta antes de o campo existir: o código que os documentos dela dizem passa para o campo, já confirmado, porque alguém o enviou assim.
     Quando o campo existe e ficou em branco, o código entra como sugestão, e a pessoa confirma. Falso quando nenhum código se lê,
     ou quando o campo já tem alguma coisa."""
@@ -449,7 +454,9 @@ def dos_documentos_para_o_campo(a: db.Conexao, usuario_id: int, processo_id: int
         return False
     textos = [l["texto"] or "" for l in a.execute("SELECT DISTINCT ON (documento_id, ordem) texto FROM parte_do_documento WHERE processo_id = %s ORDER BY documento_id, ordem, id DESC", (processo_id,)).fetchall()]
     ditos = [c.escrito for t in textos for c in verba_da_compra.os_codigos(t) if not c.unidade or not orcamento_da_prefeitura.tem_unidade(secretaria) or orcamento_da_prefeitura.secretaria_da_unidade(c.unidade) == secretaria]
-    if ditos:
+    if ditos:          # a fonte passa pela mesma regra do campo: o ano escrito ao lado do código não entra
+        lei = orcamento_da_prefeitura.do_arquivo(ano_da_compra(date.fromisoformat(db.agora_iso()[:10]))) if lei is None else list(lei)
+        ditos = [verba_da_compra.inteiro(*verba_da_compra.com_a_fonte(c, lei)[:2]) or c for c in ditos]
         _gravar(a, usuario_id, processo_id, "dotacao", None, verba_da_compra.valor_de({"codigo": c} for c in list(dict.fromkeys(ditos))[:MAXIMO_DE_VERBAS]), opcoes[:QUANTAS_OPCOES - 1], ESTAVA_NOS_DOCUMENTOS,
                 pelo_modelo=True, confirmado=not gravadas)
     return bool(ditos)
@@ -503,7 +510,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
                         if dela := sugerir_variacao(i):
                             _gravar(a, usuario_id, processo_id, "variacao", i["id"], *dela)
                     _gravar(a, usuario_id, processo_id, "motivo", None, *sugerir_motivo(p["itens"], hoje))
-                if not dos_documentos_para_o_campo(a, usuario_id, processo_id, p["secretaria"], dotacoes):
+                if not dos_documentos_para_o_campo(a, usuario_id, processo_id, p["secretaria"], dotacoes, [verba_da_compra.escrito(da_lei(l)) for l in lei]):
                     _gravar(a, usuario_id, processo_id, "dotacao", None, dotacoes[0] if dotacoes else {"codigo": ""}, dotacoes[1:],
                             de_onde or "Não há compra antiga nem lei do orçamento para esta secretaria. Procure a verba.")
                 p["gravadas"] = _gravadas(a, processo_id)
@@ -637,7 +644,8 @@ def _plano_conferido(plano: dict[str, Any]) -> dict[str, Any]:
 
 def _dotacao_conferida(con: db.Conexao, usuario_id: int, processo_id: int, dotacao: Mapping[str, Any], secretaria: str) -> dict[str, Any]:
     """O valor que o campo guarda: uma ou mais verbas, na ordem da pessoa, cada uma uma vez. Vale a que a página mostrou ou a que está na lei do orçamento. A lei não traz o crédito aberto depois
-    dela, e por isso o código inteiro que a pessoa procurou e que não está na lista também vale, se for da secretaria dela."""
+    dela, e por isso o código inteiro que a pessoa procurou e que não está na lista também vale, se for da secretaria dela. A fonte é a da lei ou a que ela escolheu na lista oficial
+    (contato/fonte_do_dinheiro.py), e nunca o número escrito ao lado do código. Sem fonte escolhida, a verba é gravada sem ela."""
     if dotacao.get("registro_de_precos"):
         return {"registro_de_precos": True}
     pedidas = dotacao["codigos"] if isinstance(dotacao.get("codigos"), list) else [dotacao.get("codigo") or ""]
@@ -646,18 +654,24 @@ def _dotacao_conferida(con: db.Conexao, usuario_id: int, processo_id: int, dotac
         raise ComplementoInvalido("escolha a verba da compra, ou marque que é registro de preços")
     if len(pedidas) > MAXIMO_DE_VERBAS:
         raise ComplementoInvalido(f"a compra vai até {MAXIMO_DE_VERBAS} verbas")
-    lei = {verba_da_compra.escrito(v): v for v in map(da_lei, _a_lei(con, secretaria)[0])}
+    lei = _codigos_da_lei(con, secretaria)
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:           # a resposta do modelo pode ter chegado ao banco sem chegar à tela, e a pessoa confirma o que ela viu
         da_tela = {verba_da_compra.escrito(d): {k: x for k, x in d.items() if k != "outras"} for g in _gravadas(v, processo_id, todas=True) if g["assunto"] == "dotacao"
                    for d in (*g["opcoes"], *(g["valor"].get("outras") or ()), g["valor"])}
     saem = {}
     for pedida in pedidas:
-        codigo = pedida if pedida in lei else verba_da_compra.escrito({"codigo": _codigo_conferido(pedida, secretaria)})
-        com_a_fonte = [c for c in lei if c.startswith(f"{codigo}.")]          # sem a fonte, vale a da lei quando só há uma
-        codigo = com_a_fonte[0] if codigo not in lei and len(com_a_fonte) == 1 else codigo
+        escrita, escolhida = fonte_do_dinheiro.separar(pedida)
+        if escolhida and not fonte_do_dinheiro.oficial(escolhida):
+            raise ComplementoInvalido(fonte_do_dinheiro.FORA_DA_LISTA)
+        codigo = escrita if escrita in lei else verba_da_compra.escrito({"codigo": _codigo_conferido(escrita, secretaria)})
         lido = codigo_da_dotacao.ler(codigo)
         if lido is None or not lido.natureza or not lido.unidade:
             raise ComplementoInvalido(f"o código da verba está pela metade. {codigo_da_dotacao.ESCREVA}")
+        if escolhida is not None or codigo not in lei and not (lido.fonte and codigo in da_tela):          # a que já estava gravada com a fonte fica como está
+            sem, fonte, _ = verba_da_compra.com_a_fonte(codigo, lei, escolhida)
+            codigo = verba_da_compra.inteiro(sem, fonte)
+            da_linha = next((v for c, v in lei.items() if c.startswith(f"{sem}.")), None)          # o dinheiro de outra fonte é da mesma ação, e leva os nomes dela
+            da_tela.setdefault(codigo, {**da_linha, "codigo": codigo, "fonte": fonte} if da_linha else {})
         saem[codigo] = next((v for v in (da_tela.get(codigo), lei.get(codigo)) if v and v.get("nome_da_acao")), {"codigo": codigo})
     return verba_da_compra.valor_de(saem.values())
 

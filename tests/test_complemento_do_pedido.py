@@ -252,7 +252,7 @@ def test_a_pagina_traz_tres_opcoes_a_busca_e_as_acrescentadas():
     assert "Acrescentar outra verba" in html and "A lei do orçamento de 2027 ainda não está no sistema, e os códigos são os de 2026." in html
     assert tela_do_complemento.da_verba({"dotacao": lei[0][0], "dotacao_mais": ""}) == {"codigos": [lei[0][0]]}, "quem usa uma só não clica em nada"
     duas = tela_do_complemento.bloco_da_dotacao({**pagina, "enviado": {"dotacao": lei[1][0], "dotacao_mais": f"{lei[0][0]}|{lei[1][0]}|1131.10.301.0016.2999.33903000"}})
-    assert re.findall(r'data-verba="([\d.]+)"', duas) == [lei[0][0], "1131.10.301.0016.2999.33903000"] and f'value="{lei[1][0]}" checked' in duas
+    assert re.findall(r'data-verba="([\d.~]+)"', duas.split("<template")[0]) == [lei[0][0], "1131.10.301.0016.2999.33903000~"] and f'value="{lei[1][0]}" checked' in duas
     assert tela_do_complemento.da_verba({"dotacao": "registro", "dotacao_mais": lei[0][0]}) == {"registro_de_precos": True}
     vazia = tela_do_complemento.bloco_da_dotacao({"pedido": {"dotacao": {"codigo": "", "verbas": [], "origem": "Procure."}}, "opcoes": {}, "lei": []})
     assert 'value="outra" checked' in vazia and "Sugerida" not in vazia
