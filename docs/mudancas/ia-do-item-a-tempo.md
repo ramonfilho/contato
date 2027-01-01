@@ -9,7 +9,12 @@ O modelo que escolhe o item do Novo pedido responde mais vezes dentro dos 3 segu
 - **A resposta atrasada não se perde.** Ela fica guardada para o próximo pedido igual. A nuvem congela a cópia quando a página sai, e a resposta termina de chegar quando a cópia atende o pedido seguinte. Nos registros, isso aconteceu em até 13 segundos em 19 das 22 faltas. Se a cópia for desligada antes, a resposta se perde, e o texto continua na lista do que falta pensar.
 - **O registro diz para onde foi o tempo.** Cada escolha deixa se o modelo respondeu, atrasou ou falhou, e quanto demoraram o banco, ele e o pedido inteiro.
 
-Medidas:
+Medidas, feitas no Mac com a ponta das três opções do item já junta:
 
-- Acerto com o modelo, em 3 rodadas de 345 pedidos já usados: nenhum perdeu o item certo entre as opções, e um ganhou. Nos 132 das conferências são 125, como antes. Sem o modelo, são 109 contra 110.
-- Falta do modelo, em 600 sorteios dos tempos do ar com o código de verdade: de 22,8% para 9,3%, com o banco em 0,6 do tempo, que foi a queda no Mac. Com o banco em 0,75, 12,7%. Nenhum pedido passou de 3 segundos, contra 75 antes. São estimativas até a prova no ar.
+- Acerto com o modelo, em 3 rodadas: 38 de 40 nos pedidos da conferência, como antes, e 124, 125 e 125 de 132 nos das provas anteriores, contra 125, 125 e 125.
+- Sem o modelo, 38 de 40, como antes, e 107 de 132, contra 109. Saem o T28 e o N30, porque o banco procura menos famílias.
+- Em 570 textos reais de compras do país, o item comprado fica nas três em 155 com o modelo, igual a antes (7 saem e 7 entram), e em 226 sem ele, contra 222.
+- O serviço certo de quem começa pelo nome de um material: em 29 rodadas de 6 pedidos, ele aparece em 152 de 174, contra 172 de 174. "Caçamba de entulho" aparece sempre. "Cama elástica para festa" e
+  "marmita para plantão" variam de uma resposta do modelo para outra.
+- Falta do modelo, estimativa de 600 sorteios dos tempos do ar por linha, com a queda do banco medida pedido a pedido: 32,2% na primeira escolha da cópia, contra 43,5%, e 14,0% nas demais, contra 17,7%.
+  No total, 18,8% contra 24,5%, com 27 primeiras para 75 demais. Passam de 3 segundos 57 de 1.200, contra 320. Se o banco do ar não cair, a falta fica como está.
