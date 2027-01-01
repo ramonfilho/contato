@@ -5,6 +5,7 @@ Nenhuma página diz que houve erro nem pede para tentar de novo. Sem o Playwrigh
 from __future__ import annotations
 
 import re
+import threading
 import time
 
 import pytest
@@ -146,10 +147,10 @@ def test_a_verba_troca_sozinha_quando_a_ia_volta_e_a_que_a_pessoa_marcou_fica(na
 
 @pytest.mark.parametrize("escolheu", [False, True])
 def test_as_tres_de_modelo_vem_com_a_melhor_marcada_quando_a_ia_volta(navegador, site_da_compra, monkeypatch, escolheu):  # noqa: F811
-    de_sempre, cheias = tela_do_piloto.julgar_candidatas, []
+    de_sempre, voltou, cheias = tela_do_piloto.julgar_candidatas, threading.Event(), []
 
     def julgar(*a):
-        if len(cheias) < 2:
+        if not voltou.is_set():
             cheias.append(1)
             raise _cheia(2)
         return de_sempre(*a)
@@ -160,13 +161,17 @@ def test_as_tres_de_modelo_vem_com_a_melhor_marcada_quando_a_ia_volta(navegador,
     p.pg.goto(f"{site_da_compra.raiz}/completar?processo={compra}")
     p.pg.get_by_text("Escolha a que serve de modelo para os documentos.").wait_for()
     assert p.pg.locator(MARCADA).count() == 0 and not RUIM.search(p.pg.inner_text("#conteudo"))
+    while len(cheias) < 2:      # a página pediu de novo sozinha, e a IA ainda estava cheia
+        p.pg.wait_for_timeout(100)
     if escolheu:
         p.pg.locator("label", has_text="Seguir sem modelo").click()
-        p.pg.wait_for_timeout(7000)
+    voltou.set()
+    if escolheu:
+        p.pg.wait_for_timeout(5000)
         assert p.pg.locator(MARCADA).get_attribute("value") == "sem_modelo" and p.pg.get_by_text("Escolha a que serve de modelo").count() == 1
     else:
         p.pg.locator(MARCADA).wait_for(state="attached", timeout=12_000)
-        assert len(cheias) == 2 and p.pg.locator(MARCADA).get_attribute("value") != "sem_modelo"
+        assert p.pg.locator(MARCADA).get_attribute("value") != "sem_modelo"
     assert defeitos == []
 
 

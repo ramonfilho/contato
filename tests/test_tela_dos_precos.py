@@ -892,7 +892,7 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {
     let r = { itens: [], partes: {}, faltam: 1 };
     if (url === 'data-prepara') { r = respostas[chamadas]; chamadas += 1; }
     else if (url.includes('procura=1')) { fins += 1; r = caiNoFim-- > 0 ? 'cai' : { itens: [], partes: {}, faltam: 0 }; }
-    return Promise.resolve({ ok: r !== 'cai', redirected: false, json: () => Promise.resolve(r) });
+    return Promise.resolve({ ok: r !== 'cai', redirected: false, headers: { get: () => null }, json: () => Promise.resolve(r) });
   },
 });
 setTimeout(() => console.log(JSON.stringify([chamadas, fins, esperou, marcou])), 150);

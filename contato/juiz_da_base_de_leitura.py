@@ -268,7 +268,7 @@ def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: f
     chamada = {"tarefa": TAREFAS.get(str(pedido.get("system")), "pergunta_sem_nome"), "tipo": "leitura", "modelo": pedido.get("model") or MODELO, "inicio": datetime.now(FUSO).isoformat(timespec="seconds")}
     uso, falha = {}, {"estado": "falhou"}
     try:
-        dado = _responder(chave, pedido, abre, tempo)
+        dado = _insistir(chave, pedido, abre, tempo)
         uso, falha = dado.get("usage") or {}, {}
         return dado
     except ErroDoJuiz as erro:
@@ -284,11 +284,11 @@ def tokens(uso: dict[str, Any]) -> dict[str, int]:
                                                               ("cache_escritos", "cache_creation_input_tokens"))}
 
 
-def _responder(chave: str, pedido: dict[str, Any], abre: Callable, tempo: float) -> dict:
+def _insistir(chave: str, pedido: dict[str, Any], abre: Callable, tempo: float) -> dict:
     """A resposta, com a recusa que passa sozinha esperada dentro de `tempo` (contato/espera_da_ia.py). Quando não cabe, o erro leva `volte_em`."""
     conta, modelo, respondeu = espera_da_ia.Conta(), str(pedido.get("model") or MODELO), False
     try:
-        dado = espera_da_ia.insistir(lambda segundos: _uma_vez(chave, pedido, abre, segundos, conta), modelo=modelo, tempo_s=tempo,
+        dado = espera_da_ia.insistir(lambda segundos: _responder(chave, pedido, abre, segundos, conta), modelo=modelo, tempo_s=tempo,
                                      espera_s=ESPERA_COM_A_PESSOA_S if pedido.get("system") in COM_A_PESSOA else None, conta=conta)
         respondeu = True
         return dado
@@ -300,7 +300,7 @@ def _responder(chave: str, pedido: dict[str, Any], abre: Callable, tempo: float)
         espera_da_ia.registrar(TAREFAS.get(str(pedido.get("system")), "pergunta_sem_nome"), modelo, conta, falhou=not respondeu)
 
 
-def _uma_vez(chave: str, pedido: dict[str, Any], abre: Callable, tempo: float, conta: espera_da_ia.Conta) -> dict:
+def _responder(chave: str, pedido: dict[str, Any], abre: Callable, tempo: float, conta: espera_da_ia.Conta) -> dict:
     """O erro traz o status e o texto da Anthropic, nunca o cabeçalho com a chave."""
     if not chave:
         raise ErroDoJuiz("a chave veio vazia do parametro")

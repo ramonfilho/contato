@@ -786,6 +786,7 @@ def test_cada_atributo_da_pagina_tem_um_uso_so_no_tela_js():
         "data-lista",        # o formulário da lista que ainda não veio, na página aberta e na resposta
         "data-conferir",     # a pergunta pelo documento das compras de fora, na página que abre e no pedaço que chega depois
         "data-documento",    # a etiqueta do documento, na lista inteira e em cada cartão
+        "data-volte-em",     # em quantos segundos a IA volta, no pedaço inteiro ou na marca dentro da lista (contato/espera_da_ia.py)
         "data-relacoes",     # a pergunta pela etiqueta das compras de Contagem, em quem a faz e em quem espera por ela para escolher a frase
         "data-dia",          # o campo do dia, que ganha as barras sozinho: na página aberta e no pedaço que chega depois
         "data-quando",       # qual das frases empilhadas aparece, na etiqueta do cartão e no alto da lista de fora
