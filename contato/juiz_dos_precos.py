@@ -36,7 +36,7 @@ from contato.respostas_guardadas import chave_da_pergunta, versao_da_pergunta
 
 VOTOS_DO_ITEM = 3
 FAIXAS_DA_QUANTIDADE = ((1, "1"), (12, "2 a 12"), (999, "13 a 999"))      # e "1.000 ou mais"
-MODELO_PADRAO = "claude-haiku-5-5"
+MODELO_PADRAO = "claude-sonnet-5-6"      # a medida contra o Haiku 5.5 está em docs/mudancas/precos_com_sonnet.md
 MODELO = os.environ.get("CONTATO_PRECOS_MODELO") or MODELO_PADRAO
 BASTAM_CLARAS = 6           # com tantas compras claras do último ano que dizem tudo, as em dúvida não mudam o valor, e o modelo não é perguntado
 DO_COMECO = 10              # a compra que diz tudo o que o pedido diz só é outra coisa pelo que está nas primeiras palavras. Daí para a frente é detalhe, e a recusa por ele fica sem confirmar

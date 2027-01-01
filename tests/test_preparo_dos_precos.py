@@ -53,7 +53,7 @@ def preparar(quem, compra, chamada):  # noqa: F811
 
 def test_so_o_mesmo_item_da_o_valor_e_o_outro_fica_com_o_motivo(quem, compra):  # noqa: F811
     r = preparar(quem, compra, modelo(outro=("INFANTIL",)))
-    assert (r["prontos"], r["faltam"]) == (1, 0) and 0 < r["custo_usd"] < 0.01
+    assert (r["prontos"], r["faltam"]) == (1, 0) and 0 < r["custo_usd"] < 0.03
     (item,) = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"]
     por_preco = {p["preco"]: p for p in item["precos"]}
     assert item["conferido"] is True and item["sem_comparacao"] is None and item["valem"] == 4

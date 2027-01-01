@@ -1,6 +1,10 @@
 """A conferência dos preços pelo modelo pequeno (contato/juiz_dos_precos.py), sem rede: a chamada é sempre um falso."""
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+
 import pytest
 
 from contato import juiz_da_base_de_leitura as juiz
@@ -79,7 +83,7 @@ def test_as_compras_vao_em_blocos_e_cada_resposta_fica_na_compra_certa():
     assert len(pedidos) == 4 and [x["id"] for x in r["respostas"]] == list(range(100, 145)) and len(r["do_modelo"]) == 20
     assert [x["id"] for x in r["respostas"] if x["veredito"] == "mesmo"] == [102, 107, 112, 117]
     # a que ninguém leu não faz falta, e não se guarda como resposta
-    assert {x["veredito"] for x in r["respostas"][20:]} == {"reserva"} and 0 < r["custo_usd"] < 0.01
+    assert {x["veredito"] for x in r["respostas"][20:]} == {"reserva"} and 0 < r["custo_usd"] < 0.02
 
 
 def test_a_resposta_cortada_no_teto_vale_ate_a_ultima_linha_inteira_e_nao_se_repete():
@@ -236,12 +240,19 @@ def test_o_que_o_modelo_escreve_so_vira_motivo_na_pagina_quando_fala_da_compra()
 def test_o_modelo_da_leitura_e_um_valor_de_configuracao(monkeypatch):
     chamada, pedidos = falso("1: ENTRA")
     caro = precos.conferir(CAIXA, [compra(1, "PAPEL MODELO", "CAIXA")], "chave", chamada)["custo_usd"]
-    monkeypatch.setattr(precos, "MODELO", "claude-sonnet-5-6")
+    monkeypatch.setattr(precos, "MODELO", "claude-haiku-5-5")
     outra = precos.chave_da_compra(CAIXA, compra(1, "PAPEL"))
-    mais_caro = precos.conferir(CAIXA, [compra(1, "PAPEL MODELO", "CAIXA")], "chave", chamada)["custo_usd"]
-    assert [p["model"] for p in pedidos] == ["claude-haiku-5-5", "claude-sonnet-5-6"] and mais_caro > caro
+    mais_barato = precos.conferir(CAIXA, [compra(1, "PAPEL MODELO", "CAIXA")], "chave", chamada)["custo_usd"]
+    assert [p["model"] for p in pedidos] == ["claude-sonnet-5-6", "claude-haiku-5-5"] and mais_barato < caro
     monkeypatch.undo()
     assert outra != precos.chave_da_compra(CAIXA, compra(1, "PAPEL"))      # a resposta de um modelo não responde pela do outro
+
+
+def test_sem_a_variavel_quem_le_e_o_sonnet_e_ela_volta_para_o_haiku():
+    def qual(**mais):
+        limpo = {k: v for k, v in os.environ.items() if k != "CONTATO_PRECOS_MODELO"}
+        return subprocess.run([sys.executable, "-c", "from contato import juiz_dos_precos as j; print(j.MODELO)"], env={**limpo, **mais}, capture_output=True, text=True, check=True).stdout.strip()
+    assert qual() == "claude-sonnet-5-6" and qual(CONTATO_PRECOS_MODELO="claude-haiku-5-5") == "claude-haiku-5-5"
 
 
 @pytest.mark.parametrize(("dito", "fica"), [("faltam dimensões e capacidade exata", ""), ("tripla ação não consta", "não diz tripla ação")])
