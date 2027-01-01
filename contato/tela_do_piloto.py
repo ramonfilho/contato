@@ -1451,15 +1451,28 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, trouxe: boo
     falta = lambda: escolha_do_item.PRAZO_S - (time.perf_counter() - inicio)
     nuvem.esperar_vaga_ate(time.monotonic() + falta())      # nem a fila do banco passa do prazo da pessoa
 
+    tempos: dict[str, int] = {}
+
+    def do_banco(nomes: list[str]) -> list[dict]:
+        comeco = time.perf_counter()
+        try:
+            return fonte.candidatos(texto, nomes, max(0.1, falta()))
+        finally:
+            tempos["ms_do_banco"] = round(1000 * (time.perf_counter() - comeco))
+
+    def anotar(evento: str, **dados: Any) -> None:
+        """Uma linha no registro por escolha: se o modelo respondeu, e quanto demoraram o banco, o modelo e o pedido inteiro. Nunca o texto do pedido."""
+        print(para_o_log(json.dumps({"evento": evento, **dados, **tempos, "ms": round(1000 * (time.perf_counter() - inicio))})))
+
     def guardar_a_atrasada(tarde: dict) -> None:
         """A resposta que passou do prazo. A nuvem congela a cópia quando a página sai, e a resposta termina de chegar quando a cópia atende o pedido seguinte."""
         guarda.guardar(item_ja_escolhido.ASSUNTO, item_ja_escolhido.resposta(texto, tarde))
-        print(para_o_log(json.dumps({"evento": "item-atrasado", "custo": round(tarde["custo"], 5)})))
+        anotar("item-atrasado", custo=round(tarde["custo"], 5))
 
     def perguntar(_: list[str]) -> dict:
         _aquecer_para_o_item()      # enquanto o banco separa os finalistas. A conexão que a página abriu pode ter caído, ou estar noutra cópia
         chave = juiz.chave_do_parametro(parametro)
-        escolha.update(escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes, max(0.1, falta())), chave, prazo_s=falta(),
+        escolha.update(escolha_do_item.escolher(texto, do_banco, chave, prazo_s=falta(),
                                                 medidas=lambda rotulo, codigos: fonte.medidas(texto, rotulo, codigos), atrasada=guardar_a_atrasada))
         dita = item_ja_escolhido.resposta(texto, escolha)[nome]
         return {nome: respostas_guardadas.Resposta(dita, inteira=dita["grau"] != item_ja_escolhido.FALTA_PENSAR)}
@@ -1467,14 +1480,14 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, trouxe: boo
     try:
         respostas_guardadas.perguntar_uma_vez("item_do_pedido", [nome], perguntar, guarda, lidas, com_outra, espera_s=escolha_do_item.ESPERA_PELA_OUTRA_S)
         if not escolha:      # já guardada, e a consulta da linha veio com ela. A que outra pessoa pediu agora e chegou na espera ainda não está na página
-            print(para_o_log(json.dumps({"evento": "item-escolhido", "por": "guardado", "custo": 0})))
+            anotar("item-escolhido", por="guardado", custo=0)
             return _linha_nova(fonte, usuario_id, texto) if trouxe or nome not in lidas else None
     except (escolha_do_item.EscolhaIndisponivel, juiz.ErroDoJuiz, FonteIndisponivel) as erro:
-        print(para_o_log(json.dumps({"evento": "item-sem-modelo", "motivo": type(erro).__name__})))      # nunca o texto do pedido
+        anotar("item-sem-modelo", motivo=type(erro).__name__)
         if isinstance(erro, FonteIndisponivel):      # o banco não respondeu no prazo: a linha fica com a sugestão da busca, e o programa do Mac pensa o texto depois
             fonte.anotar_o_que_falta_pensar(usuario_id, item_ja_escolhido.resposta(texto, {"por": "conta"}))
         return None
-    print(para_o_log(json.dumps({"evento": "item-escolhido", "por": escolha["por"], "custo": round(escolha["custo"], 5)})))
+    anotar("item-escolhido", por=escolha["por"], custo=round(escolha["custo"], 5), ia=escolha.get("ia"), ms_do_modelo=escolha.get("ms_do_modelo"))
     if escolha["por"] != "escolha":      # o modelo não terminou de pensar, e só o texto fica na lista do que falta
         fonte.anotar_o_que_falta_pensar(usuario_id, item_ja_escolhido.resposta(texto, escolha))
     primeiro = escolha["itens"][0]

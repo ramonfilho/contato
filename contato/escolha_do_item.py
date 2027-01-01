@@ -302,14 +302,14 @@ def _escolhido(texto: str, itens: list[dict[str, Any]], lidos: list[dict[str, An
 def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], chave: str, chamada: Callable[..., dict] | None = None,
              prazo_s: float = PRAZO_S, medidas: Callable[[str, list[int]], list[dict[str, Any]]] | None = None, atrasada: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
     """{"itens": em ordem, "por": quem escolheu (escolha ou conta), "duvidou": se a escolha não é certa, "a_vista": as três opções, com a mais provável na frente, "medida": a pergunta que toma o lugar
-    delas (pergunta_da_medida), "custo": em dólar}. As três são as de contraria_o_pedido.as_tres, com o modelo ou sem ele. finalistas(nomes) devolve os do banco, em ordem, e medidas(rótulo, códigos),
+    delas (pergunta_da_medida), "ia": se o modelo respondeu, atrasou ou falhou, "ms_do_modelo": quanto se esperou por ele, "custo": em dólar}. As três são as de contraria_o_pedido.as_tres, com o modelo ou sem ele. finalistas(nomes) devolve os do banco, em ordem, e medidas(rótulo, códigos),
     um item do Catálogo por medida. Com atrasada, a pergunta que passou do prazo continua aberta por mais ATRASADA_S, e a escolha dela chega por essa função, fora do tempo da pessoa."""
     na_hora = _NaHora(texto, chave, chamada, prazo_s)
     itens = finalistas([])
     if not itens:
         raise EscolhaIndisponivel("nenhum item para escolher")
     fila, atrasou = ThreadPoolExecutor(1), False
-    pergunta = fila.submit(na_hora.ler, itens, ATRASADA_S if atrasada else 0.0)
+    comeco, pergunta = time.perf_counter(), fila.submit(na_hora.ler, itens, ATRASADA_S if atrasada else 0.0)
 
     def entregar_a_atrasada() -> None:
         lidos, certeza = pergunta.result()
@@ -322,11 +322,12 @@ def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]]
             lidos, certeza, atrasou = [], 0, True
             if atrasada:
                 fila.submit(entregar_a_atrasada)      # na mesma fila, e por isso depois da resposta
+        do_modelo = {"ia": "atrasou" if atrasou else "respondeu" if lidos else "falhou", "ms_do_modelo": round(1000 * (time.perf_counter() - comeco))}
         no_prazo = lambda rotulo, codigos: fila.submit(medidas, rotulo, codigos).result(timeout=na_hora.falta())
         saida = _escolhido(texto, itens, lidos, certeza, no_prazo if medidas else None)
     finally:
         fila.shutdown(wait=False, cancel_futures=not (atrasou and atrasada))
-    return {**saida, "custo": _no_pior_caso(corpo_na_hora(texto, itens)) if atrasou else sum(na_hora.gastos)}
+    return {**saida, **do_modelo, "custo": _no_pior_caso(corpo_na_hora(texto, itens)) if atrasou else sum(na_hora.gastos)}
 
 
 def pensar_ate_o_fim(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], perguntar: Callable[[dict[str, Any]], str],

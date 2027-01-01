@@ -1,5 +1,6 @@
 """A escolha do item do pedido pelo modelo responde dentro dos 3 segundos (01/01/2027): o que vem antes da pergunta fica pronto, o banco tem limite, e a resposta atrasada fica guardada."""
 import builtins
+import json
 import subprocess
 import sys
 import threading
@@ -153,3 +154,27 @@ def test_a_pergunta_atrasada_que_caiu_nao_e_feita_de_novo(monkeypatch):
     with pytest.raises(juiz.ErroDoJuiz, match="ConnectionResetError"):
         juiz.chamar("segredo-x", {"model": "m"})
     assert len(vezes) == 1
+
+
+def test_o_registro_diz_se_o_modelo_respondeu_e_quanto_demoraram_o_banco_e_ele(con, fonte, na_nuvem, monkeypatch, capsys):  # noqa: F811
+    modelo = _ModeloLento()
+    monkeypatch.setattr(juiz, "chamar", modelo)
+    monkeypatch.setattr(escolha_do_item, "PRAZO_S", 0.5)
+    monkeypatch.setattr(compras_por_item, "finalistas", lambda *_: time.sleep(0.1) or ITENS)
+
+    def eventos(texto):
+        capsys.readouterr()
+        _linha(fonte, "saude", "escolher", texto)
+        escrito = capsys.readouterr().out
+        assert texto not in escrito
+        return [json.loads(l) for l in escrito.splitlines() if '"evento"' in l and "item-atrasado" not in l]      # a atrasada chega no meio do pedido seguinte
+    (demorou,) = eventos("resma azul")
+    modelo.solta.set()
+    (respondeu,) = eventos("resma verde")
+    (ja_guardado,) = eventos("resma verde")
+    assert (demorou["por"], demorou["ia"]) == ("conta", "atrasou") and (respondeu["por"], respondeu["ia"]) == ("escolha", "respondeu") and ja_guardado["por"] == "guardado"
+    for e in (demorou, respondeu):
+        assert 100 <= e["ms_do_banco"] <= e["ms"] and 0 <= e["ms_do_modelo"] <= e["ms"]
+    assert demorou["ms_do_modelo"] > respondeu["ms_do_modelo"]
+    monkeypatch.setattr(juiz, "chamar", lambda *_, **__: 1 / 0)
+    assert eventos("resma rosa")[0]["ia"] == "falhou"
