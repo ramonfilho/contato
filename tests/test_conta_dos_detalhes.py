@@ -6,7 +6,7 @@ import random
 import pytest
 
 from contato import conta_dos_detalhes as conta
-from contato.detalhe_do_preco import ARQUIVO, dois
+from contato.detalhe_do_preco import ARQUIVO, MUDA_O_PRECO, dois
 
 CATALOGO = [("PILHA", "PILHA, TAMANHO: PALITO , MODELO: AAA, VOLTAGEM: 1,5 V"), ("PILHA", "PILHA, TAMANHO: GRANDE , MODELO: D, VOLTAGEM: 1,5 V"),
             ("SACO PLÁSTICO LIXO", "SACO PLÁSTICO LIXO, CAPACIDADE: 100 L, COR: PRETA, LARGURA: 75 CM, ALTURA: 105 CM"),
@@ -219,9 +219,51 @@ def test_o_valor_sai_como_a_pessoa_escreve(valor, dito):
     assert conta.por_extenso(valor) == dito
 
 
+def _dos_disjuntores():
+    """Bipolar e bifásico são o mesmo disjuntor, e o preço dos dois juntos é outro."""
+    return [*(compra(10, "bipolar", k) for k in range(40)), *(compra(20, "bifasico", k) for k in range(60)), *(compra(60, "tripolar", k) for k in range(50)), *(compra(5, "raro", k) for k in range(8))]
+
+
+def test_as_respostas_iguais_sao_juntadas_e_a_conta_e_refeita():
+    antes, depois = conta.do_item(_dos_disjuntores()), conta.do_item(_dos_disjuntores(), regras={"TAMANHO": {"juntas": [["bifasico", "bipolar"]]}})
+    assert [(v, q) for v, q, _ in antes["respostas"]] == [("bifasico", 60), ("bipolar", 40), ("tripolar", 50)]
+    assert [(v, q) for v, q, _ in depois["respostas"]] == [("bifasico", 100), ("tripolar", 50)] and depois["tambem"] == ["bipolar"] and "sai" not in depois      # fica a que mais compras dizem
+    assert antes["respostas"][0][2] > depois["respostas"][0][2] > antes["respostas"][1][2]
+
+
+def test_juntar_nao_traz_resposta_que_ninguem_leu():
+    """Com nove valores, a pergunta mostra oito. Juntar dois deles não abre lugar para o nono."""
+    compras = [compra(4 + 6 * v, f"v{v}", k) for v in range(9) for k in range(60 - v)]
+    mostradas = {r[0] for r in conta.do_item(compras)["respostas"]}
+    assert mostradas == {f"v{v}" for v in range(8)}
+    assert {r[0] for r in conta.do_item(compras, regras={"TAMANHO": {"juntas": [["V0", "V1"]]}})["respostas"]} == mostradas - {"v1"}
+
+
+def test_a_pergunta_que_sai_fica_no_arquivo_sem_ser_perguntada():
+    compras = [*(compra(2, "palito", k) for k in range(60)), *(compra(8, "aaa", k) for k in range(40))]
+    inteiro = conta.do_item(compras)
+    assert conta.do_item(compras, regras={"TAMANHO": {"sai": "o motivo"}}) == {**inteiro, "sai": True}
+    assert conta.do_item(compras, regras={"TAMANHO": {"juntas": [["palito", "AAA"]]}}) == {**inteiro, "sai": True}              # sobrou uma resposta só
+    assert conta.do_item(compras, regras={"COR": {"sai": "o motivo"}}) == inteiro
+
+
+def test_a_limpeza_das_duas_leituras_esta_no_arquivo_que_vai_no_pacote():
+    """Cada linha da lista vale no arquivo, e o arquivo não tem limpeza fora da lista."""
+    regras = json.loads(conta.LIMPEZA.read_text(encoding="utf-8"))
+    do_arquivo = {(i["nome"], d["rotulo"]): d for i in json.loads(ARQUIVO.read_text(encoding="utf-8")) for d in dois(i)}
+    assert len(regras) == len({(r["nome"], r["rotulo"]) for r in regras}) > 500 and all(set(r) in ({"nome", "rotulo", "sai"}, {"nome", "rotulo", "juntas"}) for r in regras)
+    assert {(r["nome"], r["rotulo"]) for r in regras if "sai" in r} == {chave for chave, d in do_arquivo.items() if d.get("sai")}
+    assert {(r["nome"], r["rotulo"]) for r in regras if "juntas" in r} == {chave for chave, d in do_arquivo.items() if "tambem" in d}
+    for r in (r for r in regras if "juntas" in r):
+        d = do_arquivo[r["nome"], r["rotulo"]]
+        mostradas = [v for v, *_ in d["respostas"]]
+        assert all(len([v for v in iguais if v in mostradas]) == 1 for iguais in r["juntas"]) and set(d["tambem"]) == {v for iguais in r["juntas"] for v in iguais} - set(mostradas), r
+        assert d["diferenca"] >= MUDA_O_PRECO and len(mostradas) > 1, r
+
+
 def test_o_arquivo_que_vai_no_pacote_tem_so_item_detalhe_preco_e_quantidade_de_compras():
     itens = json.loads(ARQUIVO.read_text(encoding="utf-8"))
-    assert len(itens) > 500 and all(set(i) == {"nome", "rotulo", "unidade", "diferenca", "valor", "com", "sem", "compras_com", "compras_sem", "respostas", "segundo"} for i in itens)
+    assert len(itens) > 500 and all(set(i) - {"sai", "tambem"} == {"nome", "rotulo", "unidade", "diferenca", "valor", "com", "sem", "compras_com", "compras_sem", "respostas", "segundo"} for i in itens)
     assert all(i["rotulo"] != "COR" for i in itens if i["nome"] == "FORNO MICROONDAS")                # a cor do micro-ondas não se pergunta
     for i in [d for i in itens for d in dois(i)]:
         assert len({r[0] for r in i["respostas"]}) == len(i["respostas"]), i["nome"]            # a mesma resposta nunca aparece duas vezes

@@ -3,6 +3,7 @@
     python -m scripts.detalhes_do_preco --banco postgresql://127.0.0.1:5499/COPIA_DOS_PRECOS
 
 Entrada: um banco com preco_de_compra_concluida e item_do_catalogo_federal. Ele é só lido. São uns 10 milhões de linhas: use uma cópia, e nunca o banco do ar no horário de trabalho.
+Entra também contato/dados/limpeza_das_perguntas.json: as perguntas que saem e as respostas que são a mesma.
 Saída: contato/dados/detalhes_do_preco.json, um item por linha, e na tela quantos itens ganham a pergunta. Leva uns 4 minutos no Mac, com 4 processos."""
 from __future__ import annotations
 
@@ -85,7 +86,7 @@ def _em_gente(detalhe: dict, nome: conta.Nome) -> dict:
     """O detalhe com os valores como a pessoa os escreve."""
     def dito(valor: object) -> str:
         return conta.por_extenso(valor, nome.valores.get(detalhe["rotulo"]))
-    return {**detalhe, "valor": dito(detalhe["valor"]), "respostas": [[dito(v), q, p] for v, q, p in detalhe["respostas"]]}
+    return {**detalhe, "valor": dito(detalhe["valor"]), "respostas": [[dito(v), q, p] for v, q, p in detalhe["respostas"]], **({"tambem": [dito(v) for v in detalhe["tambem"]]} if "tambem" in detalhe else {})}
 
 
 def contar(banco: str, grupo: int, pasta: str) -> tuple[int, list[dict]]:
@@ -100,7 +101,7 @@ def contar(banco: str, grupo: int, pasta: str) -> tuple[int, list[dict]]:
         compras = conta.sem_repetidas(linhas)
         bastam += len(compras) >= 2 * conta.COMPRAS
         nome = nomes[chave].nome.strip('" ')
-        if achado := conta.do_item(compras, conta.FORA.get(nome, frozenset()), nomes[chave], itens.get(chave, {})):
+        if achado := conta.do_item(compras, conta.FORA.get(nome, frozenset()), nomes[chave], itens.get(chave, {}), conta.limpeza().get(nome)):
             segundo = achado.pop("segundo")
             saida.append({"nome": nome, **_em_gente(achado, nomes[chave]), "segundo": segundo and _em_gente(segundo, nomes[chave])})
     return bastam, saida

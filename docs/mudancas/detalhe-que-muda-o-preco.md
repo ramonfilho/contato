@@ -6,13 +6,16 @@
   meio de quem diz um valor com o de quem diz outro. O resultado fica em `contato/dados/detalhes_do_preco.json`, sem nome de órgão nem de empresa.
 - O que engana sai antes: só se compara a mesma unidade de venda, a compra repetida conta uma vez, o preço antigo é corrigido pelo IPCA, e a diferença tem de aparecer também nas compras pequenas e nas
   grandes, nas antigas e nas novas, e em cada fonte. Com os detalhes sorteados entre as compras, em três sorteios, 2, 2 e 0 itens
-  passam de 15%, contra 1.035 com os de verdade. Destes, 844 ganham a pergunta, 58 deles só pelo segundo detalhe. Em 56 ela pode ser a da cor, e em 186, a do material.
+  passam de 15%, contra 1.035 com os de verdade. Destes, 844 ganhavam a pergunta antes da limpeza, e 588 ganham depois dela, 83 deles só pelo segundo detalhe. Em 36 ela pode ser a da cor, e em 90, a do material.
 - Só serve de resposta o valor que ao menos dois itens do Catálogo dizem. Com um só, a diferença é a daquele produto, e não a do detalhe (fertilizante natural, lanterna, acessório de segurança).
 - Sai a resposta que não diz nada (a definir, diversos), a cortada no meio (20 a/) e a que é a ficha de um produto (carta/ofício/a4). Se sobra uma só, não há pergunta.
 - Não se pergunta a cor do aparelho elétrico, que vem com o modelo, nem o material do nome que é de muitas coisas, como ACESSÓRIO e PEÇA, nem o comprimento entre tamanhos quase iguais.
 - O servidor recusa a resposta que não está na lista das perguntas, e o pedido não abre (`na_lista`).
 - Quando o item escolhido já diz o primeiro detalhe, a pergunta é a do segundo, se ele também chega a 15%. Continua uma só por linha.
 - A mesma medida em duas unidades é uma resposta só, a que mais compras dizem: 15 cm entra em 6 pol no alicate (`juntas`). 160 sem unidade é 16 cm. As duas não se juntam quando os preços são outros, como 25 mm e 1 pol no cano.
+- As 1.155 perguntas foram lidas duas vezes, uma leitura sem ver a outra, e a lista foi limpa (`contato/dados/limpeza_das_perguntas.json`). Ficam 696 perguntas, em 588 itens. Saem 459: 297 com resposta errada ou que não se aplicam,
+  104 com dúvida nas duas leituras, 44 com respostas iguais apontadas por uma leitura só, e 14 que, com as respostas iguais juntadas, não mostram mais uma diferença de 15%. Em outras 59 as respostas iguais foram juntadas (110 V e 127 V, G e grande), e o preço foi refeito.
+- A limpeza vale para todos os códigos do item. Onde a primeira pergunta saiu, a segunda não toma o lugar dela: a pessoa segue sem pergunta. Quem escreve a resposta que foi juntada já disse o detalhe ("tambem", no arquivo).
 - Dois casos ficam de fora pelo nome (`FORA`): a cor do forno de micro-ondas e o modelo do cateter de hemodinâmica.
 - A linha do pedido pergunta, por exemplo, "Qual a capacidade?", com até oito respostas para clicar e nenhuma marcada. Quem não responde segue. A resposta entra no fim do texto da linha, e o item fica
   (`contato/detalhe_do_preco.py`, `_detalhe_da_linha` em `contato/tela_visual.py`, `responder` no `tela.js`). Sem JavaScript, ela entra no envio (`_por_o_detalhe` em `contato/tela_do_piloto.py`).

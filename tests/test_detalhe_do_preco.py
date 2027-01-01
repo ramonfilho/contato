@@ -91,6 +91,23 @@ def test_a_cor_ou_o_material_dito_de_outro_jeito_nao_se_pergunta(ligada, monkeyp
     assert detalhe.pergunta(texto, descricao) is None
 
 
+def test_a_pergunta_que_saiu_na_limpeza_nao_aparece_e_a_segunda_nao_toma_o_lugar(ligada, monkeypatch):
+    monkeypatch.setitem(PORTA, "segundo", {"rotulo": "LARGURA", "diferenca": .15, "respostas": [["70 cm", 90, 200.0], ["80 cm", 80, 240.0]]})
+    monkeypatch.setitem(PORTA, "sai", True)
+    assert detalhe.pergunta("porta", "PORTA, TIPO: LISA") is None and not detalhe.na_lista("material madeira")
+    assert detalhe.pergunta("porta", "PORTA, MATERIAL: MADEIRA")["pergunta"] == "Qual a largura?"                       # o item que já diz o primeiro continua com a do segundo
+    assert detalhe.pergunta("porta de madeira", "PORTA, TIPO: LISA") is detalhe.pergunta("vassoura", "VASSOURA, MATERIAL CABO: MADEIRA") is None
+    monkeypatch.setitem(PORTA["segundo"], "sai", True)
+    detalhe._respostas.cache_clear()
+    assert detalhe.pergunta("porta", "PORTA, MATERIAL: MADEIRA") is None and not detalhe.na_lista("largura 70 cm")
+
+
+def test_quem_ja_escreveu_a_resposta_juntada_ja_disse_o_detalhe(ligada, monkeypatch):
+    monkeypatch.setitem(POLO, "tambem", ["redonda"])
+    assert detalhe.pergunta("camiseta gola redonda", "CAMISETA, COR: BRANCA") is None and detalhe.pergunta("camiseta", "CAMISETA, COR: BRANCA")
+    assert detalhe.na_lista("tipo de gola careca") and not detalhe.na_lista("tipo de gola redonda")
+
+
 def linha(**mais):
     return {"n": 1, "texto": "pilha", "aplicada": "pilha", "encaixe": {"opcoes": [DA_PILHA], "escolhido": "material:7"}, "marca": "", **mais}
 

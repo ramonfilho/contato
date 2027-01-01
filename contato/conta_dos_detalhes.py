@@ -10,12 +10,14 @@ O que acontece:
 3- O que engana sai antes da conta: a unidade de venda é uma só por item, a mais comum, e a caixa de 100 não se compara com a avulsa. A compra repetida conta uma vez. O preço antigo é corrigido pelo IPCA.
 4- A mesma medida em duas unidades, 6 pol e 15 cm, é um valor só (juntas). Para cada valor do detalhe, o preço do meio das compras que o dizem é comparado com o das que dizem outro valor. A compra que não diz nada do detalhe fica fora dos dois lados.
 5- A diferença só vale quando aparece também nas compras pequenas e nas grandes, nas antigas e nas novas, e em cada fonte (CORTES). Assim a quantidade e o ano não passam por detalhe.
+6- Por último entra a limpeza (LIMPEZA): a pergunta que saiu na leitura fica com "sai", e as respostas iguais são juntadas antes de refazer a conta.
 Saída: por item, os dois detalhes que mais separam o preço, com os valores, quantas compras cada um tem e os preços do meio. Nenhum nome de órgão nem de empresa.
 Como se prova: tests/test_conta_dos_detalhes.py."""
 from __future__ import annotations
 
 import datetime as dt
 import functools
+import json
 import math
 import re
 from bisect import bisect_left, bisect_right
@@ -25,7 +27,7 @@ from typing import Any, NamedTuple
 
 from contato import busca_de_precos
 from contato.compras_por_item import SEM_ACENTO, palavras
-from contato.detalhe_do_preco import EM_PALAVRA, igualado
+from contato.detalhe_do_preco import ARQUIVO, EM_PALAVRA, MUDA_O_PRECO, igualado
 from contato.medida_que_falta import ARTIGO, LETRAS_DE_TAMANHO, partes
 
 COMPRAS, ORGAOS = 20, 5        # o mínimo de cada lado da comparação: compras diferentes, e órgãos diferentes
@@ -60,6 +62,8 @@ _FISICAS = frozenset(u for _, u in _BASE.values()) | frozenset(_EM_COMUM)      #
 # o que as compras separam e não faz sentido perguntar: a cor do forno de micro-ondas vem com o modelo (01/01/2027)
 # e o modelo do cateter de hemodinâmica mistura o nome de um balão com o furo de outro
 FORA = {"FORNO MICROONDAS": frozenset(["COR"]), "CATETER P/ HEMODINÂMICA": frozenset(["MODELO"])}
+# as perguntas que duas leituras, feitas uma sem ver a outra, mandaram tirar, e as respostas que as duas disseram ser a mesma (01/01/2027). Vale para todos os códigos do item
+LIMPEZA = ARQUIVO.with_name("limpeza_das_perguntas.json")
 _UM_NUMERO = r"\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,/]\d+)?"
 _UNIDADE = r"[a-z\"%][a-z\"/]*\d?"
 _MEDIDA = re.compile(rf"^(?:cerca(?: de)?|aproximad\w*(?: de)?|minim\w*(?: de)?|maxim\w*(?: de)?|ate|n[o.]*)?\s*((?:{_UM_NUMERO})(?:\s*(?:{_UNIDADE})?\s*(?:x|a|ate|e|-)\s*(?:{_UM_NUMERO}))*)\s*({_UNIDADE})?(?!\d)")
@@ -469,9 +473,39 @@ def _tamanho_separa(respostas: list[tuple[Any, int, float]]) -> bool:
     return sum((a[0] < b[0]) == (a[1] < b[1]) for a, b in pares) >= SOBEM * len(pares)
 
 
-def do_item(compras: list[Compra], fora: frozenset[str] = frozenset(), n: Nome | None = None, itens: dict[str, Counter] | None = None) -> dict[str, Any] | None:
+@functools.lru_cache(maxsize=1)
+def limpeza() -> dict[str, dict[str, dict[str, Any]]]:
+    """{nome: {rótulo: {"sai": o motivo} ou {"juntas": [[as respostas que são a mesma]]}}}, de LIMPEZA."""
+    saida: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
+    for regra in json.loads(LIMPEZA.read_text(encoding="utf-8")):
+        saida[regra["nome"]][regra["rotulo"]] = regra
+    return dict(saida)
+
+
+def limpo(detalhe: dict[str, Any], dizem: dict[Any, list[Compra]], todas: int, regra: dict[str, Any], conhecidos: dict[str, str] | None = None) -> dict[str, Any]:
+    """O detalhe depois da limpeza. Com "sai", ele fica no arquivo com os números que tinha, para o segundo detalhe não tomar o lugar dele, e a página não o pergunta.
+    Com "juntas", as respostas iguais ficam na que mais compras dizem, e a conta é refeita só com as respostas que já apareciam. As que sumiram vão em "tambem": quem já as escreveu já disse o detalhe.
+    Se a diferença some, fica abaixo de MUDA_O_PRECO, ou sobra uma resposta só, ele também sai."""
+    if "sai" in regra:
+        return {**detalhe, "sai": True}
+    mostradas = {por_extenso(v, conhecidos): v for v, *_ in detalhe["respostas"]}
+    juntadas, sumiram = dict(dizem), set()
+    for iguais in regra["juntas"]:
+        valores = [mostradas[dito] for dito in iguais if dito in mostradas]
+        if len(valores) < 2:
+            continue
+        fica = min(valores, key=lambda v: (-len(dizem[v]), str(v)))
+        juntadas[fica] = [c for v in valores for c in juntadas.pop(v)]
+        sumiram.update(v for v in valores if v != fica)
+    _, refeito = _do_detalhe(juntadas, todas, [v for v in mostradas.values() if v not in sumiram])
+    if not refeito or refeito["diferenca"] < (MUDA_O_PRECO or 0):
+        return {**detalhe, "sai": True}
+    return {**detalhe, **refeito, "tambem": [v for v in mostradas.values() if v in sumiram]} if sumiram else detalhe
+
+
+def do_item(compras: list[Compra], fora: frozenset[str] = frozenset(), n: Nome | None = None, itens: dict[str, Counter] | None = None, regras: dict[str, dict[str, Any]] | None = None) -> dict[str, Any] | None:
     """Os dois detalhes que mais separam o preço entre as compras de um item, ou None. `fora` são os rótulos que não se perguntam neste item (FORA), e `itens`, quantos itens do Catálogo
-    dizem cada valor (no_catalogo).
+    dizem cada valor (no_catalogo). `regras` é a limpeza deste item (limpeza), que vem depois de escolhidos os dois: ela não põe outro detalhe no lugar do que sai.
     Quanto um valor separa é a diferença dele vezes quantas compras o dizem: a seringa de 200 ml custa 190 vezes a comum e é 1 compra em 100, e sem o peso ela decidiria a conta. O detalhe que mais
     separa é o de maior soma, e a diferença dele é a do valor que mais pesa nela.
     Saída: {"rotulo", "unidade", "diferenca", "valor", "com", "sem" (os preços do meio), "compras_com", "compras_sem", "respostas": [(valor, compras, preço do meio)], "segundo": o mesmo do segundo, ou None}."""
@@ -479,22 +513,24 @@ def do_item(compras: list[Compra], fora: frozenset[str] = frozenset(), n: Nome |
     if not vendas:
         return None
     unidade = min(vendas, key=lambda u: (-vendas[u], u))
-    daqui, achados = [c for c in compras if c.unidade == unidade], []
+    daqui, achados, lidos = [c for c in compras if c.unidade == unidade], [], {}
     for rotulo in sorted({r for c in daqui for r in c.detalhes} - fora - (_nao_se_pergunta(n) if n else set())):
         dizem: dict[Any, list[Compra]] = defaultdict(list)
         for c in daqui:
             if rotulo in c.detalhes:
                 dizem[c.detalhes[rotulo]].append(c)
-        peso, detalhe = _do_detalhe(*_respostas(dizem, n, rotulo, (itens or {}).get(rotulo, Counter())))
+        lidos[rotulo] = _respostas(dizem, n, rotulo, (itens or {}).get(rotulo, Counter()))
+        peso, detalhe = _do_detalhe(*lidos[rotulo])
         if detalhe:
             achados.append((peso, {"rotulo": rotulo, "unidade": unidade, **detalhe}))
     achados.sort(key=lambda a: -a[0])      # no empate, fica a ordem do alfabeto
-    return {**achados[0][1], "segundo": achados[1][1] if len(achados) > 1 else None} if achados else None
+    dois = [limpo(d, *lidos[r], regras[r], n.valores.get(r) if n else None) if regras and (r := d["rotulo"]) in regras else d for _, d in achados[:2]]
+    return {**dois[0], "segundo": dois[1] if len(dois) > 1 else None} if dois else None
 
 
-def _do_detalhe(dizem: dict[Any, list[Compra]], todas: int) -> tuple[float, dict[str, Any] | None]:
-    """Quanto um detalhe separa o preço, e a conta dele. `todas` são as compras que dizem o detalhe, também com um valor que não serve de resposta."""
-    bastam = {v: cs for v, cs in dizem.items() if _basta(cs)}
+def _do_detalhe(dizem: dict[Any, list[Compra]], todas: int, so: list[Any] | None = None) -> tuple[float, dict[str, Any] | None]:
+    """Quanto um detalhe separa o preço, e a conta dele. `todas` são as compras que dizem o detalhe, também com um valor que não serve de resposta. Com `so`, só estes valores podem ser resposta."""
+    bastam = {v: cs for v, cs in dizem.items() if _basta(cs) and (so is None or v in so)}
     ficam = sorted(bastam, key=lambda v: (-len(bastam[v]), str(v)))[:RESPOSTAS]
     if len(ficam) < 2 or sum(len(bastam[v]) for v in ficam) < COBREM * todas:
         return 0.0, None

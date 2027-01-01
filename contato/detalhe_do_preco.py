@@ -60,10 +60,15 @@ def dois(item: dict[str, Any]) -> list[dict[str, Any]]:
     return [item, *([{"nome": item["nome"], **item["segundo"]}] if item.get("segundo") else [])]
 
 
+def _valores(detalhe: dict[str, Any]) -> list[str]:
+    """As respostas e as que foram juntadas a elas: quem escreveu "bipolar" já disse o detalhe, mesmo que a página só mostre "bifásico"."""
+    return [*(v for v, *_ in detalhe["respostas"]), *detalhe.get("tambem", [])]
+
+
 @functools.lru_cache(maxsize=2)
 def _palavras_de(qual: str) -> frozenset[str]:
     """As cores, ou os materiais, de uma palavra só que aparecem nas respostas de qualquer item."""
-    ditos = [palavras(igualado(v)) for i in _itens().values() for d in dois(i) if _primeira(d["rotulo"]) == qual for v, *_ in d["respostas"]]
+    ditos = [palavras(igualado(v)) for i in _itens().values() for d in dois(i) if _primeira(d["rotulo"]) == qual for v in _valores(d)]
     return frozenset(d[0] for d in ditos if len(d) == 1)
 
 
@@ -102,7 +107,7 @@ def _nu(rotulo: str, do_nome: frozenset[str] = frozenset()) -> tuple[str, ...]:
 
 def _cita(texto: str, item: dict[str, Any]) -> bool:
     """Se o texto cita uma cor, ou um material. "Camiseta roxa" já diz a cor, mesmo sem a roxa entre as respostas da camiseta."""
-    conhecidas = _palavras_de(_primeira(item["rotulo"])) | {p for v, *_ in item["respostas"] for p in palavras(igualado(v))}
+    conhecidas = _palavras_de(_primeira(item["rotulo"])) | {p for v in _valores(item) for p in palavras(igualado(v))}
     return not (conhecidas - set(palavras(igualado(item["nome"])))).isdisjoint(palavras(igualado(texto)))
 
 
@@ -122,18 +127,19 @@ def ja_diz(descricao: str, item: dict[str, Any]) -> bool:
 
 
 def que_falta(descricao: str, item: dict[str, Any]) -> dict[str, Any] | None:
-    """O detalhe que se pergunta do item do Catálogo: o primeiro, ou o segundo, quando a descrição já diz o primeiro. Os dois têm de chegar a MUDA_O_PRECO."""
+    """O detalhe que se pergunta do item do Catálogo: o primeiro, ou o segundo, quando a descrição já diz o primeiro. Os dois têm de chegar a MUDA_O_PRECO.
+    O que saiu na limpeza (contato/dados/limpeza_das_perguntas.json) não se pergunta, e o segundo não toma o lugar dele: a linha segue sem pergunta."""
     for detalhe in dois(item):
         if detalhe["diferenca"] < (MUDA_O_PRECO or 0):
             return None
         if not ja_diz(descricao, detalhe):
-            return detalhe
+            return None if detalhe.get("sai") else detalhe
     return None
 
 
 @functools.lru_cache(maxsize=1)
 def _respostas() -> frozenset[str]:
-    return frozenset(_no_texto(d["rotulo"], v) for i in _itens().values() for d in dois(i) for v, *_ in d["respostas"])
+    return frozenset(_no_texto(d["rotulo"], v) for i in _itens().values() for d in dois(i) if not d.get("sai") for v, *_ in d["respostas"])
 
 
 def na_lista(resposta: str) -> bool:
@@ -143,7 +149,7 @@ def na_lista(resposta: str) -> bool:
 
 def _dito(texto: str, rotulo: str, item: dict[str, Any]) -> bool:
     """Se a pessoa já disse este detalhe. Na dúvida, conta como dito, e a linha não pergunta."""
-    valores = [v for v, *_ in item["respostas"]]
+    valores = _valores(item)
     if _primeira(rotulo) in EM_PALAVRA:
         return _cita(texto, item)
     do_valor = {p for v in valores for p in palavras(v) if not p[0].isdigit()} - set(palavras(item["nome"]))

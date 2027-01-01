@@ -18,7 +18,7 @@ DO_ARQUIVO = detalhe._itens
 ITENS = [(21, "PILHA, NOME: PILHA"), (22, "PILHA, MATERIAL: ALCALINA"), (23, "PILHA, TAMANHO: PALITO , MODELO: AAA"), (24, "SACO PLÁSTICO LIXO, COR: PRETA"),
          # três itens de verdade, com o código e a descrição do Catálogo
          (455224, "SACO PLÁSTICO LIXO, COR: VERMELHA , LARGURA: 96,50 CM, ALTURA: 122 CM, CARACTERÍSTICAS ADICIONAIS: AUTOCLAVÁVEL , ESPESSURA: 70 MICRA, APLICAÇÃO: COLETA DE RESÍDUOS INFECTANTES , MATERIAL: POLIETILENO ALTA DENSIDADE"),
-         (251427, "CAMISETA, TIPO: UNISSEX , TIPO MANGA: CURTA , TIPO GOLA: CARECA , TAMANHO: MÉDIO , CARACTERÍSTICAS ADICIONAIS: IMPRESSÃO EM SILK-SCREEN 6 CORES FRENTE / 2 CORES , MATERIAL: MALHA PV"), (296444, "LIXEIRA, CAPACIDADE: 100 L"), (287945, "CADEIRA, MATERIAL: PLÁSTICO , COR: BRANCA , CARACTERÍSTICAS ADICIONAIS: EMPILHAVÉL , TIPO: SEM BRAÇO")]
+         (251427, "CAMISETA, TIPO: UNISSEX , TIPO MANGA: CURTA , TIPO GOLA: CARECA , TAMANHO: MÉDIO , CARACTERÍSTICAS ADICIONAIS: IMPRESSÃO EM SILK-SCREEN 6 CORES FRENTE / 2 CORES , MATERIAL: MALHA PV"), (296444, "LIXEIRA, CAPACIDADE: 100 L"), (150374, "CESTO LIXO, NOME: CESTO LIXO"), (287945, "CADEIRA, MATERIAL: PLÁSTICO , COR: BRANCA , CARACTERÍSTICAS ADICIONAIS: EMPILHAVÉL , TIPO: SEM BRAÇO")]
 
 
 @pytest.fixture(autouse=True)
@@ -110,10 +110,26 @@ def test_quem_ja_disse_no_texto_nao_ve_a_pergunta(tela_do_pedido):  # noqa: F811
     assert not t.linha(1, "[data-detalhe]").count()
 
 
+def test_a_pergunta_que_saiu_na_limpeza_nao_aparece_e_o_pedido_abre(tela_do_pedido, con, monkeypatch):  # noqa: F811
+    """Com o arquivo de verdade: a capacidade do saco de lixo saiu na leitura das perguntas, e a pessoa segue sem ela."""
+    monkeypatch.setattr(detalhe, "_itens", DO_ARQUIVO)
+    detalhe._palavras_de.cache_clear()
+    t = tela_do_pedido
+    t.escrever(1, "saco de lixo")
+    t.pg.click("h1")
+    playwright.expect(t.linha(1, "[name='i_1']")).to_have_count(1)
+    _escolher(t, 1, 455224)
+    assert not _a_pergunta(t).count()
+    t.falta()
+    t.pg.click("button[value=abrir]")
+    _abriu(t)
+    assert _gravados(con) == [(455224, "saco de lixo")]
+
+
 @pytest.mark.parametrize("largura", [1385, 390])
-@pytest.mark.parametrize("texto,codigo,pergunta,resposta", [("cadeira", 287945, "Qual o tipo de espaldar?", "médio"), ("saco de lixo", 455224, "Qual a capacidade?", "100 L"), ("camiseta", 251427, "Qual a cor?", "azul marinho"), ("lixeira", 296444, "Qual o material?", "aço inoxidável")])
+@pytest.mark.parametrize("texto,codigo,pergunta,resposta", [("cadeira", 287945, "Qual o tipo de espaldar?", "médio"), ("cesto de lixo", 150374, "Qual a capacidade?", "100 L"), ("camiseta", 251427, "Qual a cor?", "azul marinho"), ("lixeira", 296444, "Qual o material?", "aço inoxidável")])
 def test_os_itens_de_verdade_perguntam_com_um_clique_e_cabem_na_tela(tela_do_pedido, monkeypatch, texto, codigo, pergunta, resposta, largura):  # noqa: F811
-    """Com o arquivo de verdade e três itens do Catálogo Federal: uma medida, uma cor e um material, cada um com oito respostas. A cadeira já diz o material, e pergunta o segundo detalhe."""
+    """Com o arquivo de verdade e três itens do Catálogo Federal: uma medida, uma cor e um material, com oito respostas, ou sete quando duas foram juntadas. A cadeira já diz o material, e pergunta o segundo detalhe."""
     monkeypatch.setattr(detalhe, "_itens", DO_ARQUIVO)
     detalhe._palavras_de.cache_clear()
     t = tela_do_pedido
@@ -123,7 +139,7 @@ def test_os_itens_de_verdade_perguntam_com_um_clique_e_cabem_na_tela(tela_do_ped
     playwright.expect(t.linha(1, "[name='i_1']")).to_have_count(1)
     _escolher(t, 1, codigo)
     playwright.expect(_a_pergunta(t)).to_contain_text(visual.DETALHE_DO_PRECO)
-    assert _a_pergunta(t).count() == 1 and _a_pergunta(t).locator("legend").inner_text() == pergunta and _a_pergunta(t).locator("input").count() == (3 if texto == "cadeira" else 8) and not _a_pergunta(t).locator("input:checked").count()
+    assert _a_pergunta(t).count() == 1 and _a_pergunta(t).locator("legend").inner_text() == pergunta and _a_pergunta(t).locator("input").count() == {"cadeira": 3, "lixeira": 7}.get(texto, 8) and not _a_pergunta(t).locator("input:checked").count()
     fotos = os.environ.get("FOTOS_DO_DETALHE")
     for nome in ("pergunta", "respondida"):
         if nome == "respondida":
