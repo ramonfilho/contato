@@ -56,8 +56,7 @@ def test_a_obra_cabe_em_cinco_cliques_por_visita(navegador, site, largura):  # n
         pg.fill("#endereco", "Rua Dois, 225, Centro")
     if not pg.locator("[name=dotacao][value^='1']:checked").count():
         pg.get_by_label("É registro de preços", exact=False).check()
-    pg.fill("#uso", "A chuva entrou nas salas de aula, e a escola precisa do telhado novo.")          # sem o porquê, o documento do pedido não sai em PDF
-    p.liga("aconteceu-2")
+    p.liga("aconteceu-2")          # sem o que aconteceu, o documento do pedido não sai em PDF
     p.liga("plano-1")
     p.aperta("Confirmar e seguir", vai=r"/compra\?processo=")
     p.espera("Nesta compra, a engenharia traz o projeto e a planilha.").confere("obra pedida")

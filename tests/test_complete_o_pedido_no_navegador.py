@@ -15,6 +15,11 @@ ITENS = (("BOLINHA TENIS DE MESA OFICIAL 40 MM TRES ESTRELAS BRANCA PARA CAMPEON
 FALTA = "() => { const a = document.querySelector('[data-falta-o-porque]'); return !!a && a.checkVisibility({ visibilityProperty: true }); }"
 SOBRA = "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"
 VAO = "() => { const b = s => document.querySelector(s).getBoundingClientRect(); return b('main h1').top - b('.fita').bottom; }"
+SOBRE_O_AVISO = """() => { const a = document.querySelector('.ui-aviso').getBoundingClientRect();
+  return [...document.querySelectorAll('main :is(h1,.sub,.fita,input,textarea)')].map(e => [e, e.getBoundingClientRect()])
+    .filter(([, r]) => r.width && r.top < a.bottom && r.bottom > a.top && r.left < a.right && r.right > a.left).map(([e]) => e.className || e.tagName); }"""
+VAZIOS = """() => { const f = document.querySelector('[data-completar]'), d = f.getBoundingClientRect(), b = [...f.querySelectorAll(':scope>fieldset')].map(e => [e.dataset.assunto, e.getBoundingClientRect()]);
+  return b.filter(([, r]) => d.right - r.right > 60 && !b.some(([, o]) => o.left > r.right && Math.abs(o.top - r.top) < 20)).map(([n]) => n); }"""
 
 
 @pytest.fixture(params=[1385, 390])
@@ -43,24 +48,36 @@ def _liga(p, nome, valor):
     assert campo.is_checked()
 
 
-def test_o_aviso_do_porque_so_some_com_o_clique_e_a_linha(na_pagina):
+def test_o_clique_escreve_a_frase_cala_o_aviso_e_a_pessoa_pode_mudar(na_pagina):
     p = na_pagina
-    falta = lambda: p.pg.evaluate(FALTA)          # noqa: E731
-    onde = "() => document.querySelector('#uso').getBoundingClientRect().top + scrollY"
+    falta, texto = lambda: p.pg.evaluate(FALTA), p.pg.locator("#motivo")          # noqa: E731
+    onde = "() => document.querySelector('#aconteceu-1').getBoundingClientRect().top + scrollY"
     p.pg.wait_for_function("() => !document.getAnimations().some(a => a.playState === 'running' && a.effect.target.tagName === 'MAIN')")          # a página entra com um movimento curto
     altura = p.pg.evaluate(onde)
-    assert falta() and p.pg.locator("[name=aconteceu]").count() == 6 and not p.pg.locator("[name=aconteceu]:checked").count()
+    assert falta() and p.pg.locator("[name=aconteceu]").count() == 6 and not p.pg.locator("[name=aconteceu]:checked").count() and not texto.is_visible() and not p.pg.locator("#outro").is_visible()
     _liga(p, "aconteceu", "acabou")
-    assert falta()
-    p.pg.fill("#uso", "ok")
-    assert falta(), "uma palavra solta não diz para que serve"
-    p.pg.fill("#uso", "aulas de educação física")
-    assert not falta()
-    assert p.pg.evaluate(onde) == pytest.approx(altura, abs=0.5), "nada anda na página quando o aviso some"
-    p.pg.fill("#uso", "")
-    assert falta()
+    assert not falta() and texto.is_visible() and re.fullmatch(r"A Secretaria Municipal de Saúde precisa repor 100 unidades de bolinha .* e 40 unidades de camiseta de malha, porque o estoque acabou\.", texto.input_value())
+    assert p.pg.evaluate(onde) == pytest.approx(altura, abs=0.5), "nada anda debaixo do clique quando o aviso some"
+    assert p.pg.evaluate("() => { const t = document.querySelector('#motivo'); return t.scrollHeight - t.clientHeight; }") <= 1, "a frase aparece inteira, e o motivo fica no fim dela"
+    _liga(p, "aconteceu", "quebrou")
+    assert texto.input_value().endswith("porque o que estava em uso quebrou.") and not p.pg.locator("[data-frase-pronta]").is_visible()
+    texto.fill("As bolinhas da escola de esportes racharam.")
+    _liga(p, "aconteceu", "nova")
+    assert texto.input_value() == "As bolinhas da escola de esportes racharam.", "o que ela escreveu não se troca sozinho"
+    p.pg.locator("[data-frase-pronta]").click()
+    assert texto.input_value().endswith("para uma atividade nova.")
+
+
+def test_so_outro_motivo_pede_uma_linha(na_pagina):
+    p = na_pagina
     _liga(p, "aconteceu", "outro")
-    assert p.pg.locator("label[for=uso]").inner_text() == "Qual é o motivo, e para que a secretaria vai usar?"
+    assert p.pg.evaluate(FALTA) and p.pg.locator("#outro").is_visible() and not p.pg.locator("#motivo").is_visible()
+    p.pg.fill("#outro", "ok")
+    assert p.pg.evaluate(FALTA), "uma palavra solta não diz o motivo"
+    p.pg.fill("#outro", "torneio das escolas em maio")
+    assert not p.pg.evaluate(FALTA)
+    _liga(p, "aconteceu", "contrato")
+    assert not p.pg.evaluate(FALTA) and not p.pg.locator("#outro").is_visible() and p.pg.input_value("#motivo").endswith("porque o contrato atual vence.")
 
 
 def test_o_intervalo_so_aparece_com_duas_entregas_ou_mais(na_pagina):
@@ -87,19 +104,19 @@ def test_a_faixa_do_alto_diz_que_ha_outro_item_e_nada_passa_da_tela(na_pagina):
     p = na_pagina
     nome = p.pg.locator(".fita .nome").inner_text()
     assert "BOLINHA" in nome and nome.endswith("… e mais 1")
-    assert p.pg.evaluate(SOBRA) <= 0
-    fecha = p.pg.locator(".lugar-do-aviso .ui-aviso button")
-    if fecha.count():
-        fecha.first.click()
-        p.pg.locator(".lugar-do-aviso .ui-aviso").wait_for(state="detached")
-    assert 0 <= p.pg.evaluate(VAO) <= 60, "fechado o aviso, não sobra vão entre as 9 etapas e o título"
+    assert p.pg.evaluate(SOBRA) <= 0 and p.pg.evaluate(VAZIOS) == [], "nenhuma caixa fica sozinha na linha com um vazio do lado"
+    aviso = p.pg.locator(".lugar-do-aviso .ui-aviso")
+    assert aviso.is_visible() and p.pg.evaluate(SOBRE_O_AVISO) == []
+    assert 0 <= p.pg.evaluate(VAO) <= (30 if p.largura > 760 else 90), "com o aviso aberto, o título já vem logo depois das 9 etapas"
+    aviso.locator("button").click()
+    aviso.wait_for(state="detached")
+    assert 0 <= p.pg.evaluate(VAO) <= 30
 
 
 def test_o_que_ela_confirmou_vai_ao_documento_e_volta_igual(na_pagina):
     p = na_pagina
     endereco = p.pg.url.split("&")[0]
     _liga(p, "aconteceu", "contrato")
-    p.pg.fill("#uso", "aulas de educação física")
     p.pg.fill("#endereco", "Rua Dois, 225, Centro")
     p.pg.fill("#partes", "3")
     p.pg.select_option("#cada_dias", "30")
@@ -112,7 +129,7 @@ def test_o_que_ela_confirmou_vai_ao_documento_e_volta_igual(na_pagina):
     p.pg.wait_for_url(re.compile(r"/compra\?processo="))
     p.pg.goto(endereco.replace("/completar", "/documento") + "&tipo=pedido")
     papel = p.pg.inner_text("#conteudo")
-    assert "porque o contrato atual vence. O uso: aulas de educação física." in papel and "10 dias úteis" in papel and "prioridade" not in papel.lower()
+    assert "40 unidades de camiseta de malha, porque o contrato atual vence." in papel and "FALTA: o que aconteceu" not in papel and "10 dias úteis" in papel and "prioridade" not in papel.lower()
     p.pg.goto(endereco)
-    assert p.pg.locator("[name=aconteceu][value=contrato]").is_checked() and p.pg.input_value("#uso") == "aulas de educação física"
+    assert p.pg.locator("[name=aconteceu][value=contrato]").is_checked() and p.pg.input_value("#motivo").endswith("porque o contrato atual vence.")
     assert (p.pg.input_value("#partes"), p.pg.input_value("#cada_dias"), p.pg.input_value("#prazo_uteis")) == ("3", "30", "1") and not p.pg.evaluate(FALTA)

@@ -1,7 +1,7 @@
 """Complete o pedido: o motivo, a entrega, os tamanhos, o plano anual e a verba, numa página só, que abre logo depois de Abrir pedido (27/12/2026).
 
 Entrada: o que complemento_do_pedido.ler devolve, com cada campo já preenchido pela melhor sugestão. Processamento: a página abre na hora, e o compra.js pede ao modelo, sem
-travar a pessoa, a ordem das três opções da verba (acao=modelo), que voltam no lugar das primeiras. O motivo é um clique no que aconteceu e uma linha para o uso, e o programa monta a frase dos documentos (01/01/2027). O plano anual é uma pergunta de sim ou não.
+travar a pessoa, a ordem das três opções da verba (acao=modelo), que voltam no lugar das primeiras. O motivo é um clique no que aconteceu, e o programa escreve a frase dos documentos, que a pessoa pode mudar (01/01/2027). O plano anual é uma pergunta de sim ou não.
 A verba é um campo só (31/12/2026): a primeira tem três opções, e as outras a pessoa acha na lista da lei do orçamento, que vem na página e se filtra ali mesmo. Depois do estudo aprovado, só a verba
 ainda muda, na mesma rota com so=verba, e todos os documentos leem dali.
 Saída: a pessoa confere, troca o que estiver errado e confirma tudo num botão. O campo recusado volta com o que ela digitou e com a frase do que falta.
@@ -18,19 +18,17 @@ from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.complemento_do_pedido import (
     ACONTECEU,
-    LETRAS_DO_USO,
+    LETRAS_DO_MOTIVO,
+    LETRAS_DO_OUTRO,
     MAXIMO_DE_TAMANHOS,
     NOMES_DA_VARIACAO,
-    PARA_FAZER,
     PRIORIDADES,
     QUANTAS_OPCOES,
     ainda_muda,
-    escrito_antes,
-    falta_do_porque,
-    falta_no_texto,
-    motivo_do_pedido,
+    falta_do_motivo,
+    frases_prontas,
+    motivo_da_pessoa,
 )
-from contato.tela_da_compra import CHAVE_DA_MEDIDA, bloco_do_preco
 from contato.tela_visual import _e
 
 ROTA = "/completar"
@@ -41,7 +39,7 @@ FORA_DA_LEI = "Este código não está na lei do orçamento que o sistema tem. C
 LINHAS_LIVRES = 2                         # linhas vazias depois dos tamanhos sugeridos
 # A dotação, em 70 compras e seis rodadas: em primeiro de 31 a 34 e entre as 3 de 44 a 47 com o modelo pequeno, por 0,06 centavo. O maior dava 34 e 45, por 0,43, e o pedido passava de 1 centavo.
 MODELOS = {"dotacao": "claude-haiku-5-5"}
-PERGUNTAS_DO_USO = ("Para que a secretaria vai usar?", "Qual é o motivo, e para que a secretaria vai usar?")          # a segunda é a de Outro motivo
+CHAVE_DA_MEDIDA = r"[a-z0-9_]{1,80}"          # a resposta das perguntas do preço, que só chega da página aberta antes de 01/01/2027
 
 
 def _campo(id_: str, rotulo: str, valor: Any, extra: str = "") -> str:
@@ -96,7 +94,7 @@ def _em_iso(dia: str) -> str:
     return f"{escrito[3]}-{escrito[2]:0>2}-{escrito[1]:0>2}" if escrito else dia
 
 
-DO_MOTIVO = ("motivo", "aconteceu", "uso", "data", "prioridade", "vinculo")
+DO_MOTIVO = ("motivo", "aconteceu", "outro", "data", "prioridade", "vinculo")
 DA_PAGINA = re.compile("|".join(DO_MOTIVO) + r"|endereco|partes|cada_dias|prazo_dias|prazo_uteis|plano|dotacao(_mais|_outra)?|v\d{1,9}([nq]\d{1,2})?")
 
 
@@ -139,33 +137,32 @@ def _frase_do_rascunho(c: dict) -> str:
 
 
 def com_o_motivo_dela(c: dict, dela: dict[str, Any]) -> None:
-    """O motivo com o que a pessoa enviou ou deixou no rascunho. O texto inteiro da página de antes de 01/01/2027 segue à parte, em `de_antes`."""
-    gravado = c["pedido"]["motivo"] or {}
-    inteiro = escrito_antes({"motivo": dela.get("motivo")}, c["itens"]) or escrito_antes(gravado, c["itens"])
-    c["pedido"]["motivo"] = {"data": "", "origem": "", **gravado, **{k: v for k, v in dela.items() if k != "motivo"}, "de_antes": inteiro}
+    """O motivo com o que a pessoa enviou ou deixou no rascunho, por cima do que está gravado."""
+    c["pedido"]["motivo"] = {"data": "", "origem": "", **(c["pedido"]["motivo"] or {}), **dela}
 
 
 def bloco_do_motivo(c: dict) -> str:
-    """O que o documento de formalização da demanda pede além do pedido: o motivo e a data. A prioridade e a ligação com outro pedido só aparecem com PARA_O_GOVPLAN ligado."""
+    """O que o documento de formalização da demanda pede além do pedido: o motivo e a data. O clique escreve a frase, e ela aparece pronta para quem quiser mudar. O pedido de antes de 01/01/2027 já abre com o texto dele.
+    A prioridade e a ligação com outro pedido só aparecem com PARA_O_GOVPLAN ligado."""
     m = c["pedido"]["motivo"] or {"data": "", "origem": ""}
-    aconteceu, uso = m.get("aconteceu") if m.get("aconteceu") in ACONTECEU else "", m.get("uso") or ""
-    de_antes = m["de_antes"] if "de_antes" in m else escrito_antes(m, c["itens"])
-    falta = falta_no_texto(de_antes, c["itens"]) if de_antes and not aconteceu and not uso else falta_do_porque(c["itens"], aconteceu, uso)
-    so_o_clique = " data-so-o-clique" if PARA_FAZER.search(motivo_do_pedido(c["itens"])) else ""
-    aviso = (f'<p class="ajuda" data-falta-o-porque{so_o_clique}><strong>Falta dizer {_e(falta)}.</strong> Sem isso, o documento do pedido mostra a falta e não sai em PDF.'
-             f'{" Uma palavra só não basta." if uso and "usar" in falta else ""}</p>') if falta else ""
-    gravado = (f'<div class="de-antes"><p class="ajuda"><strong>O motivo que já está escrito:</strong> {_e(de_antes)}</p><p class="ajuda">Ele continua valendo. Se você responder abaixo, a resposta nova entra no lugar dele.</p>'
-               f'<input name="motivo" type="text" value="{_e(de_antes)}" hidden></div>') if de_antes else ""
+    aconteceu, outro, frases = m.get("aconteceu") if m.get("aconteceu") in ACONTECEU else "", m.get("outro") or "", frases_prontas(c["secretaria"], c["itens"])
+    texto = motivo_da_pessoa(m, c["secretaria"], c["itens"])
+    falta = falta_do_motivo(c["secretaria"], c["itens"], aconteceu, outro, texto)
+    aviso = f'<p class="ajuda" data-falta-o-porque><strong>Falta dizer {_e(falta)}.</strong> Sem isso, o documento do pedido mostra a falta e não sai em PDF.</p>' if falta else ""
     cliques = "".join(_opcao("aconteceu", v, nome, v == aconteceu, n) for n, (v, (nome, _)) in enumerate(ACONTECEU.items(), 1))
     do_govplan = ""
     if complemento_do_pedido.PARA_O_GOVPLAN:
         outros = [("", "Não depende"), *((o["referencia"], f'{o["referencia"]}: {o["itens"]}') for o in c.get("outros_pedidos", []))]
         do_govplan = (_escolha("prioridade", "Prioridade", [(p, p.capitalize()) for p in PRIORIDADES], m.get("prioridade") or PRIORIDADES[1])
                       + _escolha("vinculo", "Esta compra depende de outro pedido", outros, m.get("vinculo") or ""))
-    return (f'<fieldset data-assunto="motivo"><legend>Por que e para quando</legend>{_de_onde(m)}{aviso}{gravado}'
-            f'<div class="o-que-aconteceu" role="radiogroup" aria-labelledby="o-que-aconteceu"><p id="o-que-aconteceu">O que aconteceu para a secretaria precisar desta compra?</p>{cliques}</div>'
-            f'<div class="br-input"><label for="uso" data-perguntas="{_e("|".join(PERGUNTAS_DO_USO))}">{_e(PERGUNTAS_DO_USO[aconteceu == "outro"])}</label>'
-            f'<input id="uso" name="uso" type="text" value="{_e(uso)}" maxlength="{LETRAS_DO_USO}"></div>{_campo_do_dia(m["data"])}{do_govplan}</fieldset>')
+    some = lambda sim: "" if sim else " hidden"          # noqa: E731
+    return (f'<fieldset data-assunto="motivo"><legend>Por que e para quando</legend>{_de_onde(m)}'
+            f'<div class="o-que-aconteceu" role="radiogroup" aria-labelledby="o-que-aconteceu" data-frases="{_e(json.dumps(frases, ensure_ascii=False))}"><p id="o-que-aconteceu">O que aconteceu para a secretaria precisar desta compra?</p>{cliques}</div>'
+            f'<div class="br-textarea" data-a-frase{some(aconteceu in frases or (texto and not aconteceu))}><label for="motivo">A frase que vai para os documentos</label>'
+            f'<textarea id="motivo" name="motivo" rows="3" maxlength="{LETRAS_DO_MOTIVO}" aria-describedby="motivo-ajuda">{_e(texto or frases.get(aconteceu, ""))}</textarea>'
+            '<p class="ajuda" id="motivo-ajuda">Se quiser, mude o texto. <button class="abre" type="button" data-frase-pronta hidden>Usar a frase pronta</button></p></div>'
+            f'<div class="br-input" data-o-outro{some(aconteceu == "outro")}><label for="outro">Qual é o motivo?</label><input id="outro" name="outro" type="text" value="{_e(outro)}" maxlength="{LETRAS_DO_OUTRO}"></div>{aviso}'
+            f'{_campo_do_dia(m["data"])}{do_govplan}</fieldset>')
 
 
 def bloco_do_plano(c: dict) -> str:
@@ -423,15 +420,14 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if metodo == "GET" and not ainda_muda(compra["processo"]["etapa"]):
         return tela._resposta(200, pagina_fechada(base=base, cascata=cascata, compra=compra))
     if metodo == "POST" and campos.get("acao") == "medidas":
-        preco = fonte.medidas_do_preco(usuario_id, numero)                   # 202 enquanto a pesquisa do objeto não termina: a página pergunta de novo
-        return tela._resposta(200 if preco["prontas"] else 202, bloco_do_preco(preco))
+        return tela._resposta(200, "")          # a página aberta antes de 01/01/2027 ainda procura as perguntas do preço, e a resposta vazia encerra a procura
     c, erro = None, ""                                                      # montar as sugestões é a parte cara, e quem confirmou não volta a esta página
     if metodo == "POST" and campos.get("acao") == "modelo":
         c = fonte.complemento(usuario_id, numero)
         if c["perguntas"] and (respostas := tela.perguntar_ao_modelo({k: {**p, "modelo": MODELOS[k], "esforco": "medium"} for k, p in c["perguntas"].items()})):
             c = fonte.o_modelo_disse(usuario_id, numero, respostas)
         return tela._resposta(200, bloco_da_dotacao(c))
-    if metodo == "POST" and campos.get("acao") == "precos":                   # as perguntas que chegaram depois, respondidas na página da compra
+    if metodo == "POST" and campos.get("acao") == "precos":                   # as perguntas do preço, da página da compra aberta antes de 01/01/2027
         enviado = do_formulario(campos)
         retorno = fonte.responder_medidas(usuario_id, numero, enviado.get("precos", {}))
         if not retorno.get("recusado"):

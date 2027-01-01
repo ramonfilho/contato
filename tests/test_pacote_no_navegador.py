@@ -450,42 +450,43 @@ def test_complete_o_pedido_que_cai_no_envio_volta_uma_vez_com_o_texto_mais_novo(
     p.abrir(f"/completar?processo={compra}")
     p.pg.fill("[name=endereco]", "Rua das Compras, 100, Centro")
     # à vista ou recolhida. Achar e marcar vão num passo só: em dois, a resposta do modelo trocava o campo no meio, e o teste marcava o que já tinha saído da página
-    p.pg.evaluate("""() => { ['[name=dotacao][value=registro]', '[name=plano][value=sim]'].forEach(qual => { const r = document.querySelector(qual); r.checked = true;
+    p.pg.evaluate("""() => { ['[name=dotacao][value=registro]', '[name=plano][value=sim]', '[name=aconteceu][value=acabou]'].forEach(qual => { const r = document.querySelector(qual); r.checked = true;
                              ['input', 'change'].forEach(q => r.dispatchEvent(new Event(q, { bubbles: true }))); }); }""")
     with p.pg.expect_response(lambda r: "acao=rascunho" in (r.request.post_data or ""), timeout=20_000):
-        p.pg.fill("#uso", antes)
-    p.pg.fill("#uso", novo)
+        p.pg.fill("#motivo", antes)
+    p.pg.fill("#motivo", novo)
     setattr(casa, "cai" if queda == "cai sempre" else queda, 4 if queda == "cai sempre" else 1)
     p.pg.get_by_role("button", name="Confirmar e seguir").click()
     expect(p.pg.locator(".espera span")).to_have_text(visual.ENVIO_GUARDADO)
     envios = lambda: [c for m, r, c in casa.pedidos if (m, r) == ("POST", "/completar") and "ui_envio" in c]
     motivos = "SELECT valor FROM complemento_do_pedido WHERE assunto = 'motivo' AND confirmado"
-    confirmados = lambda: [(json.loads(v) if isinstance(v, str) else v)["uso"] for (v,) in casa.le(motivos)]
+    confirmados = lambda: [(json.loads(v) if isinstance(v, str) else v)["motivo"] for (v,) in casa.le(motivos)]
     if queda == "cai sempre":
         p.pg.wait_for_function("() => document.querySelector('#conteudo') && !document.querySelector('[data-volta]')", timeout=40_000)      # depois da quarta vez ela abre a página
         assert len(envios()) == 4 and not casa.le(motivos)
         if "/completar" not in p.pg.url:
             p.abrir(f"/completar?processo={compra}")
-        expect(p.pg.locator("#uso")).to_have_value(novo)
+        expect(p.pg.locator("#motivo")).to_have_value(novo)
         ditas = p.pg.locator(".ui-faixa:visible, [data-rascunho]:visible").all_inner_texts()
         assert len(ditas) == 1 and "ainda não foi confirmado" in ditas[0], ditas            # uma frase só, a do servidor
         p.abrir("/compras")                                                                        # ela sai sem mexer em nada
         p.abrir(f"/completar?processo={compra}")
-        expect(p.pg.locator("#uso")).to_have_value(novo)
+        expect(p.pg.locator("#motivo")).to_have_value(novo)
         p.pg.get_by_role("button", name="Confirmar e seguir").click()
     p.pg.wait_for_url(re.compile("feito="), timeout=20_000)
     assert len({c["ui_envio"] for c in envios()[:2]}) == 1 and confirmados() == [novo]
     assert p.pg.evaluate(GUARDADOS_NA_ABA) == [] and novo not in str(casa.le("SELECT resposta::text FROM envio_da_tela"))
     p.abrir(f"/completar?processo={compra}")
-    expect(p.pg.locator("#uso")).to_have_value(novo)
+    expect(p.pg.locator("#motivo")).to_have_value(novo)
     assert p.pg.locator(".ui-faixa:visible, [data-rascunho]:visible").count() == 0 and p.erros == []
 
 
 # escrever e clicar vão num passo só: em dois, numa máquina lenta, o rascunho saía antes do clique, e com a sessão vencida era ele que levava a pessoa à entrada
-ESCREVE_E_CONFIRMA = """([uso, clica]) => { const forma = document.querySelector('[data-completar]'), registro = forma.querySelector('[name=dotacao][value=registro]'), plano = forma.querySelector('[name=plano][value=sim]');
+ESCREVE_E_CONFIRMA = """([motivo, clica]) => { const forma = document.querySelector('[data-completar]'), registro = forma.querySelector('[name=dotacao][value=registro]'), plano = forma.querySelector('[name=plano][value=sim]');
   const mexe = (c) => ['input', 'change'].forEach(q => c.dispatchEvent(new Event(q, { bubbles: true })));
-  registro.checked = plano.checked = true; mexe(registro); mexe(plano);
-  Object.entries({ endereco: 'Rua das Compras, 100, Centro', uso }).forEach(([nome, texto]) => { forma.elements[nome].value = texto; mexe(forma.elements[nome]); });
+  const acabou = forma.querySelector('[name=aconteceu][value=acabou]');          // o clique escreve a frase, e o texto dela entra no lugar
+  registro.checked = plano.checked = acabou.checked = true; mexe(registro); mexe(plano); mexe(acabou);
+  Object.entries({ endereco: 'Rua das Compras, 100, Centro', motivo }).forEach(([nome, texto]) => { forma.elements[nome].value = texto; mexe(forma.elements[nome]); });
   if (clica) forma.querySelector('button[value=confirmar]').click(); }"""
 # a cópia que a aba guarda vale 60 segundos. Aqui ela envelhece na hora, e o teste não espera
 ENVELHECE_A_COPIA = """() => Object.keys(sessionStorage).filter(k => k.startsWith('completar:')).forEach(k => {
@@ -509,7 +510,7 @@ def test_o_texto_que_volta_nao_troca_sem_aviso_o_que_a_colega_confirmou(casa, na
     dono = casa.fonte.entrar("saude@teste.invalid", CHAVE)["usuario"]["id"]
     compra = casa.fonte.abrir_pedido(dono, "saude", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
     pagina, feito, motivos = f"/completar?processo={compra}", re.compile("feito="), "SELECT valor FROM complemento_do_pedido WHERE assunto = 'motivo' AND confirmado ORDER BY id"
-    confirmados = lambda: [(json.loads(v) if isinstance(v, str) else v)["uso"] for (v,) in casa.le(motivos)]
+    confirmados = lambda: [(json.loads(v) if isinstance(v, str) else v)["motivo"] for (v,) in casa.le(motivos)]
     confirma = p.pg.get_by_role("button", name="Confirmar e seguir")
     p.abrir(pagina)
     if volta == SEM_ESCREVER:      # ela já confirmou uma vez, e a página que ela abre de novo vem toda preenchida
@@ -518,7 +519,8 @@ def test_o_texto_que_volta_nao_troca_sem_aviso_o_que_a_colega_confirmou(casa, na
         p.abrir(pagina)
     elif volta == COM_RASCUNHO:
         with p.pg.expect_response(lambda r: "acao=rascunho" in (r.request.post_data or ""), timeout=20_000):
-            p.pg.fill("#uso", "O motivo de antes, que foi para o rascunho.")
+            p.pg.locator("label[for=aconteceu-1]").click()
+            p.pg.fill("#motivo", "O motivo de antes, que foi para o rascunho.")
     colega.abrir(pagina)
     colega.pg.evaluate(ESCREVE_E_CONFIRMA, [da_colega, True])
     colega.pg.wait_for_url(feito, timeout=20_000)
@@ -550,14 +552,14 @@ def test_o_texto_que_volta_nao_troca_sem_aviso_o_que_a_colega_confirmou(casa, na
         casa.cai = 0
     if "/completar" not in p.pg.url or volta == OUTRA_ABA:
         p.abrir(pagina)
-    expect(p.pg.locator("#uso")).to_have_value(dela)
+    expect(p.pg.locator("#motivo")).to_have_value(dela)
     assert p.pg.locator("[name=visto]:visible").count() == 0
     if volta == COM_RASCUNHO:
         expect(p.pg.locator("[data-rascunho]")).to_contain_text("Outra pessoa confirmou este pedido, e confirmar agora troca o que ela gravou.")
     else:
         confirma.click()
         expect(p.pg.locator(".br-message.danger")).to_contain_text("Nada foi gravado: outra pessoa confirmou este pedido depois que você abriu a página. O que você escreveu está abaixo", timeout=20_000)
-        expect(p.pg.locator("#uso")).to_have_value(dela)
+        expect(p.pg.locator("#motivo")).to_have_value(dela)
     assert confirmados() == antes
     confirma.click()      # avisada uma vez, ela decide
     p.pg.wait_for_url(feito, timeout=20_000)

@@ -6,24 +6,6 @@
   var todos = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var trocaSozinha = window.trocaSozinha || function (troca) { troca(); };      // do tela.js: a troca que ninguém pediu espera o clique da pessoa
 
-  // ---- as perguntas que mexem no preço chegam de 12 a 18 segundos depois de o pedido abrir. A página pergunta a cada 3, por até 1 minuto, e depois para. Ninguém espera por elas
-  var perguntaAteChegar = function (f, acao, cada, chegaram) {
-    var ate = Date.now() + 60000, daVez = null, vai = function () {
-      if (Date.now() >= ate) { return; }
-      var pede = new URLSearchParams(), corta = daVez = new AbortController(); pede.set('acao', acao);
-      ['token', 'processo'].forEach(function (n) { if (f.elements[n]) { pede.set(n, f.elements[n].value); } });
-      var deNovo = function () { if (Date.now() < ate) { setTimeout(vai, cada); } else { chegaram(''); } };
-      setTimeout(function () { corta.abort(); }, 10000);
-      fetch(f.action, { method: 'POST', body: pede, credentials: 'same-origin', signal: corta.signal }).then(function (r) {
-        if (r.status === 202) { deNovo(); return null; }
-        return (r.ok ? r.text() : Promise.resolve('')).then(chegaram);
-      }).catch(deNovo);
-    };
-    // quem envia ou sai da página encerra a procura. Cortada pela troca de página, ela virava erro no Safari
-    var para = function () { ate = 0; if (daVez) { daVez.abort(); } };
-    document.addEventListener('submit', function (e) { if (!e.defaultPrevented) { para(); } }); window.addEventListener('pagehide', para);
-    setTimeout(vai, 1000);
-  };
   // o que chega depois não mexe no que a pessoa está usando: a parte onde está o mouse ou o cursor, ou a primeira à vista, fica no mesmo lugar da janela
   var rato = null;
   document.addEventListener('pointermove', function (e) { rato = e.pointerType === 'mouse' ? e.target : null; }, { passive: true });
@@ -194,19 +176,6 @@
       });
     }).catch(function () {});
   }
-  // quem confirmou o pedido antes de elas chegarem encontra as perguntas na página da compra, embaixo do que completa o pedido. A frase troca no mesmo lugar, e a página só muda no clique
-  var depois = $('form[data-medidas-da-compra]');
-  if (depois) {
-    perguntaAteChegar(depois, 'medidas', 3000, function (html) {
-      var frase = $('[data-estado]', depois), abre = document.createElement('button');
-      frase.textContent = html ? 'Falta responder o que muda o preço. ' : '';
-      if (!html) { return; }
-      abre.type = 'button'; abre.className = 'abre'; abre.textContent = 'Ver as perguntas';
-      abre.addEventListener('click', function () { frase.insertAdjacentHTML('beforebegin', html); frase.outerHTML = '<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="precos">Guardar as respostas</button></div>'; $('input[type="text"]', depois).focus(); });
-      frase.appendChild(abre);
-    });
-  }
-
   // o aviso de pedido aberto sai do canto da janela, onde cobria um campo, e fica no lugar dele, no alto da página
   var lugarDoAviso = $('[data-lugar-do-aviso]');
   if (lugarDoAviso) { document.addEventListener('DOMContentLoaded', function () { var casa = $('.ui-avisos'); if (casa) { lugarDoAviso.appendChild(casa); } }); }
@@ -231,20 +200,27 @@
     var estado = $('[data-estado]', completar), frase = document.createElement('span');
     estado.textContent = ''; estado.appendChild(frase);
     var diz = function (texto) { frase.textContent = texto; };
-    // o motivo: o aviso da falta some quando o clique e a linha dizem o porquê. Ele guarda o lugar, e nada anda na página
-    var um = completar.elements, faltaPorque = $('[data-falta-o-porque]', completar), pergunta = $('label[for="uso"]', completar);
+    // o motivo: o clique escreve a frase, que entra no lugar do aviso da falta. Nada anda em cima do clique. O texto que a pessoa mudou não se troca sozinho: o botão Usar a frase pronta troca
+    var um = completar.elements, faltaPorque = $('[data-falta-o-porque]', completar), aFrase = $('[data-a-frase]', completar), oOutro = $('[data-o-outro]', completar), pronta = $('[data-frase-pronta]', completar);
+    var frases = JSON.parse($('[data-frases]', completar).getAttribute('data-frases')), junto = function (t) { return t.trim().replace(/\s+/g, ' '); };
+    var clicado = function () { var c = $('[name="aconteceu"]:checked', completar); return c ? c.value : ''; };
+    var doPrograma = function () { var dito = junto(um.motivo.value); return !dito || Object.keys(frases).some(function (k) { return junto(frases[k]) === dito; }); };
     var oMotivo = function () {
-      var clicado = $('[name="aconteceu"]:checked', completar), outro = !!clicado && clicado.value === 'outro';
-      pergunta.textContent = pergunta.getAttribute('data-perguntas').split('|')[outro ? 1 : 0];
-      var ditas = um.uso.value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[a-z0-9]{2,}/g) || [];      // a mesma conta de diz_algo, em contato/complemento_do_pedido.py
+      var qual = clicado(), outro = qual === 'outro';
+      aFrase.hidden = outro || (!qual && !um.motivo.value.trim()); oOutro.hidden = !outro; pronta.hidden = !frases[qual] || junto(um.motivo.value) === junto(frases[qual]);
+      var ditas = um.outro.value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[a-z0-9]{2,}/g) || [];      // a mesma conta de diz_algo, em contato/complemento_do_pedido.py
       var diz = ditas.some(function (p) { return p !== ditas[0]; }) && ditas.some(function (p) { return p.length > 2; });
-      if (faltaPorque) { faltaPorque.style.visibility = clicado && (diz || (!outro && faltaPorque.hasAttribute('data-so-o-clique'))) ? 'hidden' : ''; }
+      if (faltaPorque) { faltaPorque.hidden = !!qual && (!outro || diz); }
+      if (!aFrase.hidden) { um.motivo.style.height = 'auto'; um.motivo.style.height = um.motivo.scrollHeight + 2 + 'px'; }      // a frase inteira à vista: o motivo fica no fim dela
     };
+    completar.addEventListener('change', function (e) { if (e.target.name === 'aconteceu' && frases[e.target.value] && doPrograma()) { um.motivo.value = frases[e.target.value]; } });
+    pronta.addEventListener('click', function () { um.motivo.value = frases[clicado()]; um.motivo.dispatchEvent(new Event('input', { bubbles: true })); um.motivo.focus(); });
     // com uma entrega só, não há de quanto em quanto tempo
     var oIntervalo = function () { var varias = /^\s*0*([2-9]|[1-9]\d+)\s*$/.test(um.partes.value); $('[data-intervalo]', completar).hidden = !varias; um.cada_dias.disabled = !varias; };
     completar.addEventListener('input', function () { oMotivo(); oIntervalo(); });
     completar.addEventListener('change', function () { oMotivo(); oIntervalo(); });
     oMotivo(); oIntervalo();
+    window.addEventListener('resize', oMotivo, { passive: true }); if (document.fonts) { document.fonts.ready.then(oMotivo); }
     // a página recusada e o rascunho voltam com o que a pessoa escreveu, e isso já é dela. O que o pacote de interface devolveu antes deste arquivo ligar também: o campo está diferente do que veio do servidor
     var mexeu = {}, dela = function (el) { var f = el.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } };
     ((completar.getAttribute('data-mexeu') || '') + (completar.hasAttribute('data-recusada') ? ' entrega variacao' : '')).split(' ').forEach(function (nome) { mexeu[nome] = 1; });
