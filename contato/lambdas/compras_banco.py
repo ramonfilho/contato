@@ -876,15 +876,15 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "documento.desfazer_troca": ({"usuario_id", "processo_id", "tipo", "troca"}, set()),
     "documento.devolver_o_termo": ({"usuario_id", "processo_id"}, set()),
     "precos.ler": ({"usuario_id", "processo_id"}, set()),   # a pesquisa de preços (contato/pesquisa_de_precos.py): ler pesquisa sozinho o item que falta
-    "precos.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"preco_id", "texto", "empresa", "valor", "dia", "anexo", "devolve"}),
+    "precos.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"preco_id", "texto", "empresa", "cnpj", "valor", "dia", "anexo", "devolve"}),
     "precos.justificar_todas": ({"usuario_id", "processo_id"}, set()),
     "precos.anexo": ({"usuario_id", "processo_id", "acao_id"}, set()),
     "precos.a_preparar": ({"usuario_id", "processo_id"}, {"quem"}),   # as três do preparo (contato/preparo_dos_precos.py): o que falta conferir, as compras achadas e o resultado
     "precos.candidatos": ({"usuario_id", "processo_id", "item_id"}, {"nomes", "tipo"}),
     "precos.soltar": ({"quem", "chaves"}, set()),   # a página que terminou, ou falhou, deixa a outra perguntar ao modelo
-    "precos.guardar": ({"usuario_id", "processo_id", "item_id"}, {"conferencia", "sem_comparacao", "final", "como_estava", "tipo", "so_as_respostas"}),
+    "precos.guardar": ({"usuario_id", "processo_id", "item_id"}, {"conferencia", "sem_comparacao", "como_estava", "tipo", "tipos"}),
     "precos.pedir_de_novo": ({"usuario_id", "processo_id"}, set()),   # a pessoa pediu uma pesquisa nova: só assim o preço conferido muda
-    "consultadas.pesquisa": ({"usuario_id", "processo_id"}, {"so_item", "procura"}),   # o precos.ler com as empresas consultadas em cada item (contato/empresas_consultadas.py)
+    "consultadas.pesquisa": ({"usuario_id", "processo_id"}, {"so_item", "procura", "mostra"}),   # o precos.ler com as empresas consultadas em cada item (contato/empresas_consultadas.py)
     "consultadas.um_item": ({"usuario_id", "processo_id", "item_id"}, set()),   # o item que a pessoa abriu, sem ler os preços dos outros
     "consultadas.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"empresa", "cnpj", "dia", "consulta_id"}),
     # as liberações que vêm de fora, a requisição montada por regra e o fim da compra (migração 0063)

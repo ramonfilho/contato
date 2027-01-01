@@ -21,8 +21,8 @@ def test_a_chave_do_preco_leva_o_item_a_compra_e_a_faixa_da_quantidade():
     assert chave == juiz_dos_precos.chave_da_compra({**ITEM, "texto": "papel  sulfite a4", "unidade": "Caixa", "quantidade": 12}, {**COMPRA, "descricao": "Papel sulfite A4  75 g"})
     outras = [juiz_dos_precos.chave_da_compra({**ITEM, **muda}, COMPRA) for muda in ({"texto": "Papel sulfite A3"}, {"unidade": "resma"}, {"quantidade": 13})]
     outras += [juiz_dos_precos.chave_da_compra(ITEM, {**COMPRA, **muda}) for muda in ({"descricao": "PAPEL SULFITE A4 90 G"}, {"unidade": "PCT"})]
-    outras += [juiz_dos_precos.chave_da_compra(ITEM, COMPRA, True), juiz_dos_precos.chave_do_item(ITEM)]
-    assert len({chave, *outras}) == 8
+    outras += [juiz_dos_precos.chave_do_item(ITEM)]
+    assert len({chave, *outras}) == 7
 
 
 def test_a_primeira_resposta_do_preco_vale_sempre_e_so_na_prefeitura_dela(con):  # noqa: F811
