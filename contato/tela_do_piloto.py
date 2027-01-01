@@ -1562,7 +1562,7 @@ def _com_as_tres(texto: str, encaixe: dict) -> dict:
         return encaixe
     from contato import contraria_o_pedido
     itens = contraria_o_pedido.as_tres(texto, [encaixe["item"], *encaixe["alternativas"]])
-    return {**encaixe, "item": itens[0], "alternativas": itens[1:], "a_vista": contraria_o_pedido.a_vista(texto, itens, encaixe["item"])}
+    return {**encaixe, "item": itens[0], "alternativas": itens[1:], "a_vista": itens[:contraria_o_pedido.A_VISTA]}
 
 
 def _opcoes(encaixe: dict) -> tuple[list[dict], list[str]]:
