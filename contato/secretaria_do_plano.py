@@ -1,5 +1,8 @@
 """A gravação da secretaria de cada linha do plano anual no banco do piloto (passo 12 do sistema 1), 18/12/2026.
 
+Desde 31/12/2026 a rotina usa gravar_do_portal, que só anota a secretaria que o portal nacional traz e não apaga a que o banco já tem. gravar, descrita
+abaixo, fica para o arquivo que a prefeitura entregar: nenhum programa baixa mais o PDF, porque o robots.txt do portal dela proíbe a pasta.
+
 Entrada: uma conexão no banco do piloto com a migração 0008 aplicada, o slug da prefeitura do cadastro, o idPcaPncp do plano
 e as linhas de DFD que contato/plano_pdf.py leu do PDF (nome da unidade, descrição, quantidade, valores e o Nº PNCP do bloco).
 O que acontece:
@@ -66,16 +69,61 @@ def cadastro_da_prefeitura(con: db.Conexao, prefeitura: str) -> list[dict]:
                                  (linha["id"],)).fetchall()]
 
 
+O_PORTAL_NAO_DIZ = "o portal nacional nao diz a secretaria desta linha"
+
+
+def _itens_do_plano(con: db.Conexao, id_pca: str) -> list[dict]:
+    itens = [dict(i) for i in con.execute(
+        "SELECT numero_item, descricao, quantidade, valor_unitario, valor_total, unidade_requisitante "
+        "FROM item_do_plano_anual WHERE id_pca = %s AND retirado_em IS NULL ORDER BY numero_item", (id_pca,)).fetchall()]
+    if not itens:
+        raise EntradaInvalida(f"o plano {id_pca!r} nao tem itens no banco: o leitor do portal tem de gravar o plano antes")
+    return itens
+
+
+def gravar_do_portal(con: db.Conexao, *, prefeitura: str, id_pca: str, agora: str | None = None) -> dict:
+    """Anota a secretaria que o portal nacional traz em cada linha viva do plano. A linha que ele manda sem secretaria ganha o motivo quando o banco nada sabia dela,
+    e fica como está quando já sabia. O nome que o cadastro não tem também não apaga uma secretaria já ligada.
+    `mudaram_de_classe` são as linhas cuja secretaria veio do PDF e que o órgão revisou depois, com outra classe: a secretaria delas é a da linha antiga, e uma pessoa confere."""
+    agora = agora or db.agora_iso()
+    with db.escrever(con):
+        cadastro = cadastro_da_prefeitura(con, prefeitura)
+        itens = _itens_do_plano(con, id_pca)
+        novas = alteradas = 0
+        for item in itens:
+            nome = (item["unidade_requisitante"] or "").strip() or None
+            sec = plano_pdf.no_cadastro(nome, cadastro)
+            motivo = O_PORTAL_NAO_DIZ if nome is None else "o nome lido nao esta no cadastro de secretarias" if sec is None else None
+            linha = con.execute(
+                "INSERT INTO secretaria_do_item_do_plano AS t (id_pca, numero_item, secretaria_id, nome_lido, origem, como, motivo, calculada_em) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id_pca, numero_item) DO UPDATE SET "
+                "secretaria_id = EXCLUDED.secretaria_id, nome_lido = EXCLUDED.nome_lido, origem = EXCLUDED.origem, "
+                "como = EXCLUDED.como, motivo = EXCLUDED.motivo, calculada_em = EXCLUDED.calculada_em "
+                "WHERE (t.secretaria_id, t.nome_lido, t.origem, t.como, t.motivo) IS DISTINCT FROM "
+                "(EXCLUDED.secretaria_id, EXCLUDED.nome_lido, EXCLUDED.origem, EXCLUDED.como, EXCLUDED.motivo) "
+                "AND (EXCLUDED.secretaria_id IS NOT NULL OR (EXCLUDED.nome_lido IS NOT NULL AND t.secretaria_id IS NULL)) "
+                "RETURNING (xmax = 0) AS nova",
+                (id_pca, item["numero_item"], None if sec is None else sec["id"], nome, "portal" if nome else "nenhuma",
+                 "portal" if nome else "nao_casou", motivo, agora)).fetchone()
+            if linha is not None:
+                novas += bool(linha["nova"])
+                alteradas += not linha["nova"]
+        com = con.execute("SELECT count(*) AS n FROM secretaria_do_item_do_plano s JOIN item_do_plano_anual i USING (id_pca, numero_item) "
+                          "WHERE id_pca = %s AND i.retirado_em IS NULL AND s.secretaria_id IS NOT NULL", (id_pca,)).fetchone()["n"]
+        mudaram = [l["numero_item"] for l in con.execute(
+            "SELECT DISTINCT numero_item FROM secretaria_do_item_do_plano s JOIN mudanca_do_plano_anual m USING (id_pca, numero_item) "
+            "WHERE id_pca = %s AND s.origem = 'pdf' AND m.tipo = 'alterado' AND m.registrada_em > s.calculada_em "
+            "AND (m.antes::json ->> 'classe_codigo') IS DISTINCT FROM (m.depois::json ->> 'classe_codigo') ORDER BY numero_item", (id_pca,)).fetchall()]
+    return {"id_pca": id_pca, "itens": len(itens), "do_portal": sum(1 for i in itens if (i["unidade_requisitante"] or "").strip()), "no_cadastro": com,
+            "sem_secretaria": len(itens) - com, "novas": novas, "alteradas": alteradas, "iguais": len(itens) - novas - alteradas, "mudaram_de_classe": mudaram}
+
+
 def gravar(con: db.Conexao, *, prefeitura: str, id_pca: str, linhas: Sequence[plano_pdf.LinhaDoPdf],
            agora: str | None = None) -> dict:
     agora = agora or db.agora_iso()
     with db.escrever(con):
         cadastro = cadastro_da_prefeitura(con, prefeitura)
-        itens = [dict(i) for i in con.execute(
-            "SELECT numero_item, descricao, quantidade, valor_unitario, valor_total, unidade_requisitante "
-            "FROM item_do_plano_anual WHERE id_pca = %s AND retirado_em IS NULL ORDER BY numero_item", (id_pca,)).fetchall()]
-        if not itens:
-            raise EntradaInvalida(f"o plano {id_pca!r} nao tem itens no banco: o leitor do portal tem de gravar o plano antes")
+        itens = _itens_do_plano(con, id_pca)
         resultado = plano_pdf.casar(itens, list(linhas))
         novas = alteradas = 0
         for c in resultado.casamentos:

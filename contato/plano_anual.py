@@ -11,9 +11,13 @@ O que acontece:
    diferentes têm de ser tantos quantos o totalRegistros do portal. Diferença recusa a leitura (LeituraIncompleta), e nada
    é gravado. Antes a conta era a soma das páginas, e um item repetido escondia um pulado, que o banco marcava como
    retirado do plano. A janela que vem vazia é pedida de novo antes de valer como "sem plano".
+   O grupoContratacaoCodigo (28-2027) é o "Identificador da Futura Contratação", e NÃO é o número da demanda (DFD, 28/2027): em 31/12/2026 os dois eram
+   diferentes em todas as 1.090 linhas de 2026 e 2027, e 156 dos 208 códigos de 2027 são também o número de outra demanda. O portal não traz a demanda.
 3- cada item vira uma linha com os campos de COLUNAS_ITEM. A unidade requisitante (a secretaria que pediu) vem do
    portal e pode vir vazia: em 18/12/2026, 427 dos 580 itens do plano de 2026 de Contagem vieram sem ela. Quem precisa da
    secretaria desses itens é o passo 12 (secretaria de cada linha), que o leitor não faz.
+4- procurar_demanda não vai à rede: recebe o número da demanda que a pessoa escreveu, o ano da compra e as demandas conhecidas, e diz se ela é do ano da
+   compra ou de outro ano.
 Saída: a lista de PlanoLido (um por idPcaPncp), com o cabeçalho, as linhas e o total de itens que o portal informou.
 Sem plano publicado, a lista vem vazia, e isso não é erro.
 
@@ -24,7 +28,10 @@ cada chamada de IA (passo 3) e não está aqui: o leitor devolve a lista vazia e
 from __future__ import annotations
 
 import datetime as dt
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 from carga_mapa import pncp
 
@@ -162,3 +169,32 @@ def ler_plano(cliente: pncp.Cliente, cnpj: str, ano: int, hoje: dt.date) -> list
 def anos_da_rotina(hoje: dt.date) -> list[int]:
     """Os anos que a rotina confere: o ano corrente (mudança do plano) e o seguinte (o plano novo, quando sair)."""
     return [hoje.year, hoje.year + 1]
+
+
+# ---------- o número da demanda que a pessoa escreve ----------
+
+NUMERO_ESCRITO = re.compile(r"\d+(?:\s*[/-]\s*\d+)*")
+
+
+def ler_demanda(escrito: object, ano_da_compra: int) -> tuple[int, int] | None:
+    """(o número, o ano) da demanda escrita por uma pessoa: 630/2026, 630-2026, 630/26 ou 630. Sem o ano, vale o da compra. O ano pela metade (630/202) não é lido."""
+    achado = NUMERO_ESCRITO.search(re.sub(r"(?<=\d)\.(?=\d{3}(?!\d))", "", str(escrito or "")))
+    numero, *resto = re.split(r"\s*[/-]\s*", achado[0]) if achado else [""]
+    if not 1 <= len(numero.lstrip("0")) <= 5 or len(resto) > 1 or resto and len(resto[0]) not in (2, 4):
+        return None
+    return int(numero), ano_da_compra if not resto else int(resto[0]) + (2000 if len(resto[0]) == 2 else 0)
+
+
+def procurar_demanda(escrito: object, demandas: Mapping[str, Sequence[Mapping[str, Any]]], ano_da_compra: int) -> dict[str, Any]:
+    """A demanda que a pessoa escreveu, procurada em `demandas`, que é {"630/2026": [{"ano", "numero", "classe", "valor"}, ...]}, o formato de
+    contato/demanda_no_plano.py (da_secretaria).
+
+    situacao: "achada" (é do ano da compra e está em `demandas`), "nao_achada" (é do ano da compra e não está), "de_outro_ano" (a pessoa escreveu outro ano, esteja
+    ela em `demandas` ou não) ou "sem_numero" (não deu para ler um número). `demanda` e `ano` são os da que a pessoa escreveu, e `linhas` são as dela, nunca as de
+    outra: o número sem ano que só existe no plano de outro ano volta como nao_achada."""
+    lida = ler_demanda(escrito, ano_da_compra)
+    if lida is None:
+        return {"situacao": "sem_numero", "demanda": None, "ano": None, "linhas": []}
+    demanda = f"{lida[0]}/{lida[1]}"
+    linhas = list(demandas.get(demanda) or [])
+    return {"situacao": "de_outro_ano" if lida[1] != ano_da_compra else "achada" if linhas else "nao_achada", "demanda": demanda, "ano": lida[1], "linhas": linhas}
