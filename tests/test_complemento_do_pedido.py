@@ -58,6 +58,53 @@ def test_o_item_que_nao_varia_nao_e_dividido(texto):
     assert c.sugerir_variacao(_item(texto, 10)) is None
 
 
+@pytest.mark.parametrize("texto", ["Bolinha tênis de mesa", "BOLINHA TENIS DE MESA OFICIAL 40 MM TRES ESTRELAS BRANCA", "raquete de tênis de mesa", "mesa de tênis de mesa", "graxa para calçado",
+                                   "tomate de tamanho uniforme", "luva de correr pvc 50 mm", "luva de conexão de PVC soldável, 25 mm", "luva de redução de ferro galvanizado",
+                                   "luva de eletroduto de PVC, 3/4", "luva de eletroduto de engate rápido", "bota de unna", "camisa de cilindro do motor", "camisa de compressor",
+                                   "SAIA DE PÁRA-CHOQUE, APLICAÇÃO: TOYOTA HILUX", "BOINA POLIMENTO, MATERIAL: ESPUMA", "SAPATILHA, MATERIAL: AÇO GALVANIZADO", "meia cana de gesso", "meia pérola 6 mm",
+                                   "FARDAMENTO / ACESSÓRIO, TIPO: TARJETA , MATERIAL: TECIDO", "CAMISA EQUIPAMENTO GRÁFICO, MATERIAL: MOLETON", "boné de brim", "touca descartável",
+                                   "COLETE IMOBILIZAÇÃO, MODELO: RESGATE TIPO KED"])
+def test_o_que_nao_e_roupa_nem_calcado_nao_se_divide(texto):
+    assert c.sugerir_variacao(_item(texto, 100)) is None and not tamanhos_de_compras.varia(texto)
+
+
+@pytest.mark.parametrize("texto", ["camiseta de malha", "tênis escolar", "uniforme escolar camiseta", "aquisição de luva de procedimento", "bota de segurança", "kit uniforme calça",
+                                   "GUARDA-PÓ, NOME: GUARDA - PÓ", "pijama cirúrgico", "toga de cetim preta", "beca infantil", "meia social", "MEIA VESTUÁRIO MASCULINO, MATERIAL: 100% POLIAMIDA , COR: PRETA",
+                                   "saia executiva", "paletó masculino", "camisola hospitalar", "cueca infantil", "chuteira society", "meia cano longo"])
+def test_a_roupa_e_o_calcado_seguem_divididos(texto):
+    assert c.sugerir_variacao(_item(texto, 100))[0]["nome"] == "tamanho" and tamanhos_de_compras.varia(texto)
+
+
+@pytest.mark.parametrize("texto", ["JALECO, MATERIAL: OXFORD , TAMANHO: MÉDIO", "luva de procedimento tamanho grande", "camiseta tam. extra grande", "FRALDA DESCARTÁVEL, TAMANHO: RN ATÉ 3,5 KG", "LUVA, TAMANHO: ÚNICO",
+                                   "VESTIMENTA HOSPITALAR, TAMANHO: ADULTO MÉDIO (M)", "LUVA CIRÚRGICA, TAMANHO: Nº 7,50", "TÊNIS, TAMANHO: 37/38", "ROUPÃO BANHO, TAMANHO: MÉDIO LONGO", "CAMISETA, TAMANHO: 12 ANO", "luva térmica com punho longo, tamanho 8", "LUVA INFANTIL, TAMANHO: NÃO APLICÁVEL",
+                                   "AVENTAL, TAMANHO: 70 CM X 70 CM", "AVENTAL, MATERIAL: LONA , COMPRIMENTO: 100 CM, LARGURA: 70 CM"])
+def test_o_tamanho_escrito_por_extenso_e_lido(texto):
+    """A tela oferecia P, M e G ao item que já dizia "tamanho: médio". Era quase todo o erro da medida de 01/01/2027."""
+    assert c.sugerir_variacao(_item(texto, 100)) is None
+
+
+@pytest.mark.parametrize("texto", ["CALÇA MASCULINA, TAMANHO: 38 A 58", "CAMISA UNIFORME, TAMANHO: P AO GG", "camiseta tamanho P, M e G", "camiseta nos tamanhos P, M, G e GG", "BOTA, TAMANHO: 34 A 45", "COLETE, TAMANHO: VARIADO",
+                                   "BOINA, MATERIAL: LÃ , TAMANHO: 46 A 60", "CALÇA, TAMANHO: X E XG", "camisa com bolso bordado no tamanho 10 cm x 8 cm", "luva de látex, tamanho pequeno e médio"])
+def test_quem_lista_varios_tamanhos_segue_dividido(texto):
+    assert c.sugerir_variacao(_item(texto, 100))
+
+
+@pytest.mark.parametrize("texto", ["CAMISA SOCIAL, TAMANHO: SOB MEDIDA", "blazer feminino sob medida"])
+def test_a_peca_sob_medida_nao_se_divide(texto):
+    """Em 106 compras publicadas de roupa e calçado sob medida, 7 listam quantas peças de cada tamanho."""
+    assert c.sugerir_variacao(_item(texto, 100)) is None
+
+
+@pytest.mark.parametrize("texto", ["TINTA PINCEL ATÔMICO, NOME: TINTA PINCEL ATÔMICO", "tinta para pincel atômico", "refil de tinta para pincel de quadro branco"])
+def test_a_tinta_do_pincel_varia_na_cor(texto):
+    valor, _, _ = c.sugerir_variacao(_item(texto, 100))
+    assert valor["nome"] == "cor" and {"Azul", "Preta", "Vermelha"} <= {p["nome"] for p in valor["partes"]}
+
+
+def test_a_cor_da_tinta_ja_dita_nao_se_divide():
+    assert c.sugerir_variacao(_item("PINCEL ATÔMICO, TIPO PONTA: FELTRO , COR TINTA: PRATA")) is None and c.sugerir_variacao(_item("tinta azul para pincel atômico")) is None
+
+
 def test_a_cor_do_uniforme_nao_esconde_o_tamanho():
     assert c.sugerir_variacao(_item("camiseta malha branca"))[0]["nome"] == "tamanho"
 
