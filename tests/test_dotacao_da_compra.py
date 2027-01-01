@@ -122,7 +122,7 @@ def envia_e_aprova(quem, compra, etapa="requisicao"):  # noqa: F811
 
 
 def troca(usuario, compra, *codigos, **mais):  # noqa: F811
-    return certo("complemento.trocar_verba", usuario_id=usuario, processo_id=compra, dotacao=mais or {"codigos": [c if c.count(".") > 5 else c + FONTE for c in codigos]})
+    return certo("complemento.trocar_verba", usuario_id=usuario, processo_id=compra, dotacao=mais or {"codigos": [c if c.count(".") > 5 or "~" in c else c + FONTE for c in codigos]})
 
 
 def corrige(usuario, compra, chave, faz, tipo="requisicao"):  # noqa: F811
