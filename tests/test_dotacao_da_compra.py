@@ -300,7 +300,7 @@ def test_a_verba_que_nao_serve_e_recusada_e_nada_muda(quem, compra, dotacao, diz
 
 def test_a_verba_que_nao_esta_na_lei_ainda_vale_e_a_da_lei_ganha_os_nomes(quem, compra):  # noqa: F811
     """O crédito aberto depois da lei não está na lista, e ele não pode parar a compra."""
-    troca(quem["saude"], compra, "1131.10.301.0016.2999.33903000.01500000", NOVA)
+    troca(quem["saude"], compra, "1131.10.301.0016.2999.33903000~01500000", NOVA)          # a fonte do código que não está na lei é a que a pessoa escolhe na lista
     fora, da_lei = lida(quem, compra)["pedido"]["dotacao"]["verbas"]
     assert (fora["codigo"], fora["nome_da_acao"]) == ("1131.10.301.0016.2999.33903000.01500000", None) and da_lei["nome_da_acao"] == "Consultas Especializadas"
     [tabela] = [q["linhas"] for q in documento(quem["saude"], compra)[1]["previsao"]["quadros"] if q["titulo"] == "Dotação orçamentária"]
