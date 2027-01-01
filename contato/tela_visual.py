@@ -371,11 +371,13 @@ def item_da_linha(n: int, linha: dict) -> str:
     # falta informação no pedido: até três itens diferentes ficam à vista, ou uma pergunta curta com as medidas do catálogo, com o mais provável já escolhido
     a_vista = [(o, o["descricao"]) for o in linha.get("a_vista") or []] or [(o, medida_que_falta.valor(o, medida["rotulo"])) for o in (medida or {}).get("itens", [])]
     if a_vista:
-        radios = ""
-        for o, dito in a_vista:
+        radios, curta = "", not linha.get("a_vista")
+        for lugar, (o, dito) in enumerate(a_vista, 1):
             valor = f'{o["tipo"]}:{o["codigo"]}'
-            radios += f'<label><input type="radio" name="v_{n}" value="{_e(valor)}"{" checked" if valor == e["escolhido"] else ""}> {_e(dito)}</label>'
-        curta = not linha.get("a_vista")
+            marca = f'<input type="radio" name="v_{n}" value="{_e(valor)}"{" checked" if valor == e["escolhido"] else ""}>'
+            radios += f'<label>{marca} {_e(dito)}</label>' if curta else (
+                f'<div class="uma-opcao" data-opcao><label>{marca} <span>{_e(dito)}</span></label>'
+                f'<button class="ver-tudo" type="button" data-ver-tudo aria-expanded="false" hidden>Ver tudo<span class="sr-only"> da opção {lugar}</span></button></div>')
         item = (f'<fieldset class="a-vista{" medidas" if curta else ""}" data-a-vista><legend>{_e(medida_que_falta.pergunta(medida["rotulo"]) if curta else QUAL_DESTES)}</legend>'
                 f'{radios}</fieldset>{item}')
     trocou = "antes" in linha

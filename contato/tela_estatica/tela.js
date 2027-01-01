@@ -349,6 +349,17 @@
     var arrumar = function (linha) {
       todos('select[data-em-lista]', doItem(linha)).forEach(emLista);
       if (daTroca(linha)) daTroca(linha).removeAttribute('name');
+      cortar(linha);
+    };
+    // No celular, cada opção à vista ocupa até três linhas (tela.css), e o botão Ver tudo só aparece na que foi cortada
+    var cortar = function (linha) {
+      todos('[data-opcao]:not(.aberta)', linha).forEach(function (o) {
+        var dito = $('label span', o);
+        o.classList.add('cortada');
+        var cabe = dito.scrollHeight <= dito.clientHeight + 1;
+        o.classList.toggle('cortada', !cabe);
+        $('[data-ver-tudo]', o).hidden = cabe;
+      });
     };
     // De quem é o item da linha (linha.dela). 0: do sistema. 1: ela o escolheu para este texto. 2: ela o escolheu e depois mudou o texto, e a linha espera ela conferir.
     // O rascunho guarda também o item, o nome que o trocou e de quem ele é (e_n, que não vai no envio). Texto com cara de CPF não fica guardado no computador.
@@ -584,7 +595,7 @@
       if (texto(linha)) pedirItem(linha);
     };
     todos('tr[data-linha]', pedido).forEach(ligar);
-    var medir = function () { linhas.forEach(crescer); };
+    var medir = function () { linhas.forEach(function (l) { crescer(l); cortar(l); }); };
     window.addEventListener('resize', medir);
     if (document.fonts) document.fonts.ready.then(medir);
     window.addEventListener('online', function () {
@@ -612,6 +623,14 @@
     pedido.addEventListener('click', function (e) {
       var resumo = e.target.closest('summary');
       if (resumo) requestAnimationFrame(function () { if (resumo.parentNode.open) $('input', resumo.parentNode).focus(); });      // o campo da troca já abre pronto para escrever
+      var verTudo = e.target.closest('[data-ver-tudo]');
+      if (verTudo) {      // mostra o resto do item, e não muda a escolha
+        var aberta = verTudo.parentNode.classList.toggle('aberta');
+        verTudo.parentNode.classList.toggle('cortada', !aberta);
+        verTudo.setAttribute('aria-expanded', String(aberta));
+        verTudo.firstChild.data = aberta ? 'Ver menos' : 'Ver tudo';
+        return;
+      }
       var botao = e.target.closest('[data-procurar]');
       if (!botao) return;
       e.preventDefault();

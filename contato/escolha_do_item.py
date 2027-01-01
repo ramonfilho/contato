@@ -6,10 +6,10 @@ Processamento: o banco separa os finalistas sem modelo nenhum, pelo que os órg�
 do Catálogo (contato/nomes_das_familias.py). O modelo maior lê vinte, com a descrição quase inteira, e responde na hora, sem pensar: os três melhores e a certeza dele no primeiro. A escolha vai para
 a linha assim que chega. Até 28/12/2026 havia uma segunda leitura, que nunca trocou o primeiro item nas 60 compras da prova. O dinheiro dela foi para a descrição mais comprida, que levou o acerto de
 186 para 193 nos 220 pedidos já gastos. Pensar antes de escolher foi medido de cinco jeitos e não acertou mais em nenhum.
-Saída: os itens em ordem. O primeiro vai para a linha, e os outros são as opções que a pessoa vê se quiser trocar. As três só ficam à vista na dúvida ("O SERVIDOR N TEM QUE FICAR LENDO NEM
-ESCOLHENDO NADA.", Ramon, 27/12/2026): a certeza do modelo ficou abaixo de CERTEZA_MINIMA ou ele não respondeu a tempo, e os itens são coisas diferentes para quem compra. Quando
-eles só mudam numa medida que o pedido não diz, a linha pergunta a medida, com a sugestão já marcada (contato/medida_que_falta.py, 28/12/2026).
-Falha: sem resposta dos modelos, fica o primeiro da conta do banco. Sem o banco, vira EscolhaIndisponivel, e a linha fica com a sugestão que já estava. Nunca há aviso.
+Saída: os itens em ordem. Os três primeiros ficam sempre à vista, com o mais provável já marcado: quem concorda não dá clique nenhum (Ramon, 31/12/2026: "Se o item certo aparece nas três escolhas
+recomendadas, beleza. Se não reprovado total"). São as três que o modelo escolheu, e a que contraria o que a pessoa escreveu perde a frente (contato/contraria_o_pedido.py). Quando as três só mudam numa medida que
+o pedido não diz, a linha pergunta a medida, com a sugestão já marcada (contato/medida_que_falta.py, 28/12/2026).
+Falha: sem resposta do modelo, as três são as primeiras coisas diferentes da conta do banco, pela mesma regra. Sem o banco, vira EscolhaIndisponivel, e a linha fica com a sugestão que já estava. Nunca há aviso.
 Tempo: até PRAZO_S, com o banco dentro. Custo: menos de 1 centavo de dólar no pior caso (tests/test_escolha_do_item.py). O CPF nunca vai na pergunta."""
 from __future__ import annotations
 
@@ -22,8 +22,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from contato import contraria_o_pedido, medida_que_falta
 from contato import juiz_da_base_de_leitura as juiz
-from contato import medida_que_falta
 from contato.compras_por_item import palavras
 from contato.porta_do_cpf import texto_sem_cpf
 
@@ -36,12 +36,11 @@ ESPERA_PELA_OUTRA_S = 1.2     # quanto se espera pela escolha que outra pessoa j
 FINALISTAS_LIDOS = 12
 # da leitura na hora: quantos finalistas, quantas letras da descrição de cada um, o teto da pergunta em letras, com a instrução dentro, e o da resposta em pedaços de palavra (a mais longa teve 14)
 LIDOS_NA_HORA, LETRAS_DE_CADA, LETRAS_NA_HORA, MAX_TOKENS_NA_HORA = 20, 240, 5050, 20
-CARA_OU_COROA = 50            # até aqui o modelo diz que tanto pode ser um item como outro, e qualquer característica diferente conta
-CERTEZA_MINIMA = 70           # abaixo disso as opções ficam à vista. Nos 220 pedidos já gastos, com 70 ou mais o modelo acertou 118 de 123, e abaixo disso 75 de 97 (28/12/2026)
+CERTEZA_MINIMA = 70           # abaixo disso o modelo está em dúvida: o tipo do que ele escolheu não decide se a pessoa quer serviço ou material, e a medida que falta vira pergunta. Nos 220 pedidos já gastos, com 70 ou mais o modelo acertou 118 de 123, e abaixo disso 75 de 97 (28/12/2026)
 MAXIMO_DE_NOMES = 5
 LETRAS_DO_NOME = 60
 OPCOES = 10
-A_VISTA = 3
+A_VISTA = contraria_o_pedido.A_VISTA
 MUDAM_A_COISA = ("TIPO", "MATERIAL")      # no item de mesmo nome: poste de concreto ou de aço. A medida vira pergunta (contato/medida_que_falta.py), e cor e acabamento vão no texto da compra
 MODELO_QUE_CONFERE = "claude-opus-5-6"    # a conferência de comprador, desligada: um modelo escolhe e outro confere
 ESFORCO_DA_CONFERENCIA = "high"
@@ -215,10 +214,9 @@ def _ditas(texto: str) -> set[str]:
     return {p for p in palavras(texto) if not p[0].isdigit() and p not in UNIDADES}
 
 
-def _outra_coisa(a: dict[str, Any], b: dict[str, Any], texto: str, cara_ou_coroa: bool = False) -> bool:
+def _outra_coisa(a: dict[str, Any], b: dict[str, Any], texto: str) -> bool:
     """Se trocar um item pelo outro muda o que chega na prefeitura. Material e serviço são coisas diferentes, e nomes diferentes também. O nome que cabe no outro, ou que divide com ele metade das
-    palavras, é a mesma coisa com outro código. Com o nome igual, só muda quando o tipo ou o material é outro e o pedido não diz qual: poste de concreto ou de aço, azeitona verde ou preta.
-    cara_ou_coroa conta também as outras características que os dois têm e que dizem coisas diferentes: thinner de etanol ou de hidrocarboneto, cadeira de encosto alto ou baixo."""
+    palavras, é a mesma coisa com outro código. Com o nome igual, só muda quando o tipo ou o material é outro e o pedido não diz qual: poste de concreto ou de aço, azeitona verde ou preta."""
     if a["tipo"] != b["tipo"]:
         return True
     x, y = (_ditas(i["descricao"].split(",")[0] if i["tipo"] == "material" else i["descricao"]) for i in (a, b))
@@ -228,20 +226,17 @@ def _outra_coisa(a: dict[str, Any], b: dict[str, Any], texto: str, cara_ou_coroa
         x, y = (_ditas("".join(re.findall(rf",\s*{rotulo}:([^,]*)", i["descricao"])[:1])) for i in (a, b))
         if x - y and y - x and not (x ^ y) & _ditas(texto) and (rotulo == "TIPO" or not x & y):      # aço forjado e aço forjado temperado são o mesmo material
             return True
-    if cara_ou_coroa:
-        x, y = ({r: _ditas(v) for r, v in medida_que_falta.partes(i["descricao"])[1].items()} for i in (a, b))
-        return any(x[r] - y[r] and y[r] - x[r] for r in x if r in y)
     return False
 
 
-def diferentes(itens: list[dict[str, Any]], texto: str = "", cara_ou_coroa: bool = False) -> list[dict[str, Any]]:
+def diferentes(itens: list[dict[str, Any]], texto: str = "") -> list[dict[str, Any]]:
     """Os primeiros da lista que são coisas diferentes para quem compra: poste de concreto, de aço e de madeira, e não três tamanhos do mesmo (Decisão 319, 27/12/2026) nem o mesmo item com outro
-    código. Vazio quando não há pelo menos dois assim: a linha fica com um item só, como sempre."""
+    código. É a ordem da conta do banco, que não sabe qual das coisas a pessoa quer."""
     ditos: list[dict[str, Any]] = []
     for item in itens:
-        if all(_outra_coisa(item, outro, texto, cara_ou_coroa) for outro in ditos):
+        if all(_outra_coisa(item, outro, texto) for outro in ditos):
             ditos.append(item)
-    return ditos[:A_VISTA] if len(ditos) > 1 else []
+    return ditos[:A_VISTA]
 
 
 class _NaHora:
@@ -274,27 +269,24 @@ def _qual(item: dict[str, Any]) -> tuple[str, int]:
     return item["tipo"], item["codigo"]
 
 
-def o_que_mostrar(texto: str, lidos: list[dict[str, Any]], certeza: int, medidas: Callable[[str, list[int]], list[dict[str, Any]]] | None = None) -> dict[str, Any]:
-    """{"a_vista": até três itens diferentes, "medida": {"rotulo", "itens"} ou None} do que o modelo respondeu. Sem dúvida, nada. O tipo ou o material que falta mostra as opções, a medida que falta
-    vira pergunta, e a mesma coisa com outro código não aparece, a não ser que a certeza seja de cara ou coroa. medidas(rótulo, códigos) traz do Catálogo um item por medida, e sem ela, ou quando ela
-    falha, ficam as medidas dos itens lidos."""
-    if certeza >= CERTEZA_MINIMA or not lidos:
-        return {"a_vista": [], "medida": None}
-    if a_vista := diferentes(lidos, texto):
-        return {"a_vista": a_vista, "medida": None}
-    if rotulo := medida_que_falta.rotulo(texto, lidos):
-        itens: list[dict[str, Any]] = []
-        with contextlib.suppress(Exception):
-            itens = medidas(rotulo, [i["codigo"] for i in lidos]) if medidas else []
-        if itens := itens or medida_que_falta.uma_de_cada(texto, rotulo, lidos, []):
-            return {"a_vista": [], "medida": {"rotulo": rotulo, "itens": itens}}
-    return {"a_vista": diferentes(lidos, texto, cara_ou_coroa=True) if certeza <= CARA_OU_COROA else [], "medida": None}
+def pergunta_da_medida(texto: str, tres: list[dict[str, Any]], medidas: Callable[[str, list[int]], list[dict[str, Any]]] | None = None) -> dict[str, Any] | None:
+    """{"rotulo", "itens"} quando as três opções são a mesma coisa em medidas que o pedido não diz: a linha mostra uma opção por medida do Catálogo, três ou mais, com as três entre elas. Senão, None, e ficam as três.
+    medidas(rótulo, códigos) traz do Catálogo um item por medida, e sem ela, ou quando ela falha, ficam as três."""
+    rotulo = medida_que_falta.rotulo(texto, tres)
+    if not rotulo or not medidas:
+        return None
+    with contextlib.suppress(Exception):
+        itens = medidas(rotulo, [i["codigo"] for i in tres])
+        if len(itens) >= A_VISTA and {_qual(i) for i in tres} <= {_qual(i) for i in itens}:
+            return {"rotulo": rotulo, "itens": itens}
+    return None
 
 
 def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], chave: str, chamada: Callable[..., dict] | None = None,
              prazo_s: float = PRAZO_S, medidas: Callable[[str, list[int]], list[dict[str, Any]]] | None = None) -> dict[str, Any]:
-    """{"itens": em ordem, "por": quem escolheu o primeiro (escolha ou conta), "duvidou": se a escolha não é certa, "a_vista" e "medida": o que a linha mostra na dúvida (o_que_mostrar), "custo": em
-    dólar}. finalistas(nomes) devolve os do banco, em ordem, e medidas(rótulo, códigos), um item do Catálogo por medida."""
+    """{"itens": em ordem, "por": quem escolheu (escolha ou conta), "duvidou": se a escolha não é certa, "a_vista": as três opções, com a mais provável na frente, "medida": a pergunta que toma o lugar
+    delas (pergunta_da_medida), "custo": em dólar}. As três são as de contraria_o_pedido.as_tres, com o modelo ou sem ele. finalistas(nomes) devolve os do banco, em ordem, e medidas(rótulo, códigos),
+    um item do Catálogo por medida."""
     na_hora = _NaHora(texto, chave, chamada, prazo_s)
     itens = finalistas([])
     if not itens:
@@ -305,20 +297,20 @@ def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]]
             lidos, certeza = fila.submit(na_hora.ler, itens).result(timeout=na_hora.falta())
         except TimeoutError:
             lidos, certeza = [], 0
+        frente = lidos or diferentes(itens[:OPCOES], texto)
+        por_nome = {_qual(i): i for i in reversed([*frente, *itens])}
+        # com certeza, o tipo do que o modelo escolheu é o que a pessoa pede: serviço ou material
+        ordem = contraria_o_pedido.as_tres(texto, [por_nome[c] for c in dict.fromkeys(map(_qual, [*frente, *itens]))], lidos[0]["tipo"] if lidos and certeza >= CERTEZA_MINIMA else "", len(lidos))
         no_prazo = lambda rotulo, codigos: fila.submit(medidas, rotulo, codigos).result(timeout=na_hora.falta())
-        mostra = o_que_mostrar(texto, lidos, certeza, no_prazo if medidas else None)
+        medida = pergunta_da_medida(texto, ordem[:A_VISTA], no_prazo if medidas else None) if lidos and certeza < CERTEZA_MINIMA else None
     finally:
         fila.shutdown(wait=False, cancel_futures=True)
-    ordem = {_qual(i): i for i in reversed([*lidos, *itens])}
-    escolha = [ordem[c] for c in dict.fromkeys(map(_qual, [*lidos, *itens]))][:OPCOES]
-    if not lidos:      # o modelo não respondeu, e as opções saem da conta do banco
-        mostra["a_vista"] = diferentes(escolha, texto)
-    return {"itens": escolha, "por": "escolha" if lidos else "conta", "duvidou": certeza < CERTEZA_MINIMA, **mostra, "custo": sum(na_hora.gastos)}
+    return {"itens": ordem[:OPCOES], "por": "escolha" if lidos else "conta", "duvidou": certeza < CERTEZA_MINIMA, "a_vista": [] if medida else ordem[:A_VISTA], "medida": medida, "custo": sum(na_hora.gastos)}
 
 
 def pensar_ate_o_fim(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], perguntar: Callable[[dict[str, Any]], str],
                      conferir: bool = False) -> dict[str, Any]:
-    """A escolha sem prazo, que fica guardada e serve a todos (scripts/pensa_os_itens.py). {"itens": em ordem, "a_vista": até três quando as leituras disseram coisas diferentes, "duvida": se elas
+    """A escolha sem prazo, que fica guardada e serve a todos (scripts/pensa_os_itens.py). {"itens": em ordem, "a_vista": as três opções, pela mesma regra da escolha na hora, "duvida": se as leituras
     discordaram}. São duas leituras: a da tela, e outra que também lê os itens achados pelos nomes e pensa com mais esforço. Quando elas discordam, uma terceira desempata, menos quando a segunda
     escolheu um item que só ela leu: a terceira lê a mesma lista da primeira, e votaria sempre contra ele. Aí vale a segunda. Nos 100 pedidos do ajuste isso levou o acerto do primeiro de 82 para 85.
     conferir liga a conferência de comprador: outro modelo relê as opções e a primeira que serve sem mexer vai para a frente. Está desligada, à espera do Ramon dizer o que conta como certo."""
@@ -345,8 +337,7 @@ def pensar_ate_o_fim(texto: str, finalistas: Callable[[list[str]], list[dict[str
     todos = [i for l in reversed(leituras[:2]) for i in l] + [i for l in leituras[2:] for i in l] + com_nomes[:6] + itens
     por_nome = {qual(i): i for i in reversed(todos)}
     escolha = [por_nome[c] for c in dict.fromkeys([*primeiros, *map(qual, todos)])][:OPCOES]
-    ditos = [por_nome[c] for c in dict.fromkeys([*primeiros, *votos])]
     if conferir and (servem := que_servem(perguntar(corpo_da_conferencia(texto, escolha)), escolha)):
         escolha = [servem[0], *(i for i in escolha if i is not servem[0])]
-        ditos = [servem[0], *(i for i in ditos if i is not servem[0])]
-    return {"itens": escolha, "a_vista": diferentes(ditos, texto) if duvida else [], "duvida": duvida}
+    escolha = contraria_o_pedido.as_tres(texto, escolha, "" if duvida else escolha[0]["tipo"], min(A_VISTA, len({qual(i) for l in leituras for i in l})))
+    return {"itens": escolha, "a_vista": escolha[:A_VISTA], "duvida": duvida}
