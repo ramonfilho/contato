@@ -32,11 +32,13 @@ from contato import (
     anexo_do_termo,
     compra_em_andamento,
     db,
+    estudo_dispensado,
     etapas_da_compra,
     ficha_guardada,
+    forma_da_compra,
     troca_do_dado,
 )
-from contato.compra_em_andamento import CompraInvalida
+from contato.compra_em_andamento import PARA_QUE_FORMA, CompraInvalida
 from contato.processo_da_compra import FORA_DO_ALCANCE, _mover_em
 from contato.troca_do_dado import COLUNAS_DA_PARTE, PARTES_DE_AGORA
 
@@ -50,6 +52,7 @@ SEGUNDO_CLIQUE_S = 10
 # a parte como ela era quando a linha de número X foi gravada
 PARTES_ATE = PARTES_DE_AGORA.replace("documento_id = %s", "documento_id = %s AND id <= %s")
 NOME_DO_DOCUMENTO = {"estudo_tecnico": "estudo técnico", "termo_de_referencia": "termo de referência", "requisicao": "documento da requisição", "edital": "edital", "minuta_do_contrato": "contrato"}
+SO_A_PESSOA_ESCREVE = "o sistema ainda nao escreve este documento. O texto e o do modelo da prefeitura, que a pessoa cola"
 TETO_DE_FALHAS = 6                       # por documento e por dia, com todas as versões dele (_falhas_de_hoje). As partes prontas ficam guardadas, e no dia seguinte a escrita continua
 
 
@@ -66,9 +69,8 @@ def _texto(nome: str, valor: Any, maximo: int) -> str:
 
 
 def _ultima_versao(a: db.Conexao, processo_id: int, tipo: str) -> dict[str, Any] | None:
-    linha = a.execute("SELECT id, tipo, versao, redator, usuario_id, comecou_em, terminou_em, chamado_em, voltas_sem_parte FROM documento_do_processo WHERE processo_id = %s AND tipo = %s "
-                      "ORDER BY versao DESC LIMIT 1", (processo_id, tipo)).fetchone()
-    return dict(linha) if linha else None
+    """A versão que vale agora, a mesma da página: a última da forma da compra (compra_em_andamento._das_compras)."""
+    return compra_em_andamento._das_compras(a, [processo_id]).get(processo_id, {}).get("documentos", {}).get(tipo)
 
 
 def _segundos(de: str, ate: str | None = None) -> int:
@@ -98,17 +100,22 @@ def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de
     no_teto = de_novo and _falhas_de_hoje(con, processo_id, tipo) >= TETO_DE_FALHAS
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
-        antes = compra["documentos"].get(tipo)
+        antes, quem = compra["documentos"].get(tipo), {"id": usuario.id, "papel": usuario.papel}
+        no_lugar_da_justificativa = tipo == "estudo_tecnico" and etapas_da_compra.pode_escrever_o_estudo(quem, compra)
+        if no_lugar_da_justificativa:          # o estudo que já existia volta como estava, com o motivo de quem devolveu
+            compra_em_andamento._gravar_campo(a, usuario_id, processo_id, estudo_dispensado.ETAPA, estudo_dispensado.CAMINHO, estudo_dispensado.ESCREVER, db.agora_iso())
         # quem descarta no meio da escrita abre outra versão. O segundo clique dessa mesma ordem encontra a versão que acabou de nascer
-        if antes is not None and (not de_novo or (antes["estado"] == "escrevendo" and _segundos(antes["comecou_em"]) < SEGUNDO_CLIQUE_S)):
+        if antes is not None and antes["estado"] != "nao" and (not de_novo or (antes["estado"] == "escrevendo" and _segundos(antes["comecou_em"]) < SEGUNDO_CLIQUE_S)):
             return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False}
         if antes is not None and sobre is not None and a.execute("SELECT 1 FROM parte_do_documento WHERE documento_id = %s AND id > %s AND por = 'pessoa' LIMIT 1", (antes["id"], sobre)).fetchone():
             return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False, "mudou": True}
-        if not etapas_da_compra.pode_mexer_no_texto({"id": usuario.id, "papel": usuario.papel}, compra, tipo):
+        if not no_lugar_da_justificativa and not etapas_da_compra.pode_mexer_no_texto(quem, compra, tipo):
             raise CompraInvalida("este documento nao pode ser escrito agora por este usuario")
+        if tipo in etapas_da_compra.DOCUMENTOS["edital"] and forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)):
+            raise CompraInvalida(SO_A_PESSOA_ESCREVE)
         if antes is not None and no_teto:          # a versão nova nasceria vazia e ficaria vazia até amanhã. As partes prontas são da versão de agora
             return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False, "teto": True}
-        agora, versao = db.agora_iso(), (antes["versao"] if antes else 0) + 1
+        agora, versao = db.agora_iso(), compra_em_andamento.proxima_versao(a, processo_id, tipo)
         novo = a.execute("INSERT INTO documento_do_processo (processo_id, tipo, versao, usuario_id, comecou_em, chamado_em) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
                          (processo_id, tipo, versao, usuario_id, agora, agora)).fetchone()
     return {"documento_id": novo["id"], "tipo": tipo, "versao": versao, "chamar": True}
@@ -139,9 +146,9 @@ def parados(con: db.Conexao) -> list[dict[str, Any]]:
 
 
 def _para_o_redator(a: db.Conexao, documento_id: int, trancar: bool = False) -> dict[str, Any]:
-    """O documento em que o redator grava, e se ele ainda é a última versão. `trancar` segura a linha até o fim da transação."""
+    """O documento em que o redator grava, e se ele ainda é a última versão da forma dele: o edital que estava sendo escrito quando a forma mudou acaba, e fica guardado. `trancar` segura a linha até o fim da transação."""
     linha = a.execute("SELECT id, processo_id, tipo, versao, terminou_em, vez_de, vez_ate, voltas_sem_parte, NOT EXISTS (SELECT 1 FROM documento_do_processo n WHERE n.processo_id = d.processo_id AND n.tipo = d.tipo "
-                      "AND n.versao > d.versao) AS e_a_ultima FROM documento_do_processo d WHERE id = %s" + (" FOR UPDATE OF d" if trancar else ""), (documento_id,)).fetchone()
+                      f"AND n.versao > d.versao AND {PARA_QUE_FORMA.replace('redator', 'n.redator')} = {PARA_QUE_FORMA.replace('redator', 'd.redator')}) AS e_a_ultima FROM documento_do_processo d WHERE id = %s" + (" FOR UPDATE OF d" if trancar else ""), (documento_id,)).fetchone()
     if linha is None:
         raise CompraInvalida(FORA_DO_ALCANCE)
     return dict(linha)
@@ -392,6 +399,8 @@ def escrever_parte_de_novo(con: db.Conexao, usuario_id: int, processo_id: int, *
     no_teto = _falhas_de_hoje(con, processo_id, tipo) >= TETO_DE_FALHAS
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         _, documento, atual = _a_parte(a, usuario, processo_id, tipo, ordem, cadastro)
+        if forma_da_compra.colado_pela_pessoa(documento["redator"]):
+            raise CompraInvalida(SO_A_PESSOA_ESCREVE)
         if atual["estado"] != "pronta":
             return {"documento_id": documento["id"], "tipo": tipo, "chamar": False}
         if _mudou(a, documento["id"], atual, sobre):
@@ -410,7 +419,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
     if compra is None:
         return None
     documento = compra["documentos"].get(tipo)
-    if documento is None:
+    if documento is None or documento["estado"] == "nao":          # o que foi montado para a compra sem disputa fica guardado, e não é o edital da licitação
         return {"compra": compra, "documento": None, "partes": []}
     quem_le = acesso_do_piloto.usuario_por_id(con, usuario_id)          # antes da visão dele, que não lê a tabela de usuários
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
