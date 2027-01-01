@@ -307,7 +307,7 @@ def do_formulario(campos: dict[str, str]) -> dict[str, Any]:
             partes = [{"nome": campos.get(f"{nome}n{k}", ""), "quantidade": campos.get(f"{nome}q{k}", "")} for k in range(MAXIMO_DE_TAMANHOS)]
             variacoes.append({"item_id": int(achado.group(1)), "nome": valor, "partes": [p for p in partes if p["nome"] or p["quantidade"]]})
     plano = campos.get("plano", "")
-    do_plano = {nome: dito for nome, campo in (("demanda", "demanda"), ("item", "plano_item")) if (dito := campos.get(campo, "").strip()[:40])}
+    do_plano = {nome: dito for nome, campo in (("demanda", "demanda"), ("item", "plano_item")) if (dito := campos.get(campo, "")[:40])}
     precos = {nome[7:]: valor for nome, valor in campos.items() if nome.startswith("medida_") and re.fullmatch(CHAVE_DA_MEDIDA, nome[7:])}
     visto = {"visto": int(campos["visto"])} if re.fullmatch(r"\d{1,12}", campos.get("visto", "")) else {}
     return {**({"precos": precos} if precos else {}), **visto, "motivo": {**{k: campos.get(k, "") for k in ("motivo", "prioridade", "vinculo")}, "data": _em_iso(campos.get("data", ""))}, "entrega": {"endereco": campos.get("endereco", ""), "partes": campos.get("partes", ""), "cada_dias": campos.get("cada_dias", ""), "prazo_dias": campos.get("prazo_dias", ""),
