@@ -14,7 +14,6 @@ O saldo de cada dotação não é público: quem confirma se há dinheiro é a C
 """
 from __future__ import annotations
 
-import argparse
 import functools
 import json
 import re
@@ -103,6 +102,28 @@ def codigo(dotacao: dict[str, Any]) -> str:
     return f"{dotacao['unidade']}.{dotacao['funcional']}.{dotacao['acao']}.{dotacao['natureza']}"
 
 
+def carregar(con: db.Conexao, arquivo: Path = ARQUIVO) -> dict[str, int]:
+    """Põe na tabela as dotações do arquivo, por ano. O ano que está igual no banco, linha por linha, não é gravado de novo, e o que mudou troca de uma vez.
+    O usuário do ar lê, insere e atualiza, e não apaga nada. Por isso a linha que saiu do orçamento vai para o ano negativo (2027 vira -2027), que nenhuma compra lê, e a lei pode ter menos linhas
+    do que o projeto. O arquivo vazio, ou que não soma o que declara, é recusado inteiro, antes da primeira gravação."""
+    mudadas, troca = 0, ", ".join(f"{c} = EXCLUDED.{c}" for c in CAMPOS)
+    for ano, linhas in _do_arquivo(arquivo)["anos"].items():
+        with db.escrever(con):
+            ja = {l["ordem"]: [l[c] for c in CAMPOS] for l in con.execute(f"SELECT ordem, {', '.join(CAMPOS)} FROM dotacao_do_orcamento WHERE ano = %s", (int(ano),)).fetchall()}
+            for ordem, linha in enumerate(linhas, 1):
+                if ja.get(ordem) != linha:
+                    con.execute(f"INSERT INTO dotacao_do_orcamento (ano, ordem, {', '.join(CAMPOS)}) VALUES (%s, %s, {', '.join(['%s'] * len(CAMPOS))}) ON CONFLICT (ano, ordem) DO UPDATE SET {troca}", (int(ano), ordem, *linha))
+                    mudadas += 1
+            if len(ja) > len(linhas):
+                fora = con.execute("SELECT COALESCE(max(ordem), 0) AS n FROM dotacao_do_orcamento WHERE ano = %s", (-int(ano),)).fetchone()["n"]
+                con.execute("UPDATE dotacao_do_orcamento SET ano = -ano, ordem = ordem + %s WHERE ano = %s AND ordem > %s", (fora, int(ano), len(linhas)))
+                mudadas += len(ja) - len(linhas)
+    return {"gravadas": mudadas}
+
+
+# ---------------------------------------------------------------------------------------------------------
+# O que o arquivo diz de cada ano, e o que a tela diz do código.
+
 @functools.cache
 def _do_arquivo(arquivo: Path = ARQUIVO) -> dict[str, Any]:
     """O arquivo inteiro, conferido: cada ano tem linhas, diz se é a lei ou o projeto, e a soma é o total que ele declara."""
@@ -171,25 +192,6 @@ def aviso_da_verba(codigos: list[str], ano: int) -> str:
     if _do_arquivo()["situacao"][vale]["situacao"] == "projeto" and any(n in _codigos(vale) for _, n in lidos):
         frases.append(f"O código está {_onde(vale)}, e a lei publicada pode mudar.")
     return " ".join(frases)
-
-
-def carregar(con: db.Conexao, arquivo: Path = ARQUIVO) -> dict[str, int]:
-    """Põe na tabela as dotações do arquivo, por ano. O ano que está igual no banco, linha por linha, não é gravado de novo, e o que mudou troca de uma vez.
-    O usuário do ar lê, insere e atualiza, e não apaga nada. Por isso a linha que saiu do orçamento vai para o ano negativo (2027 vira -2027), que nenhuma compra lê, e a lei pode ter menos linhas
-    do que o projeto. O arquivo vazio, ou que não soma o que declara, é recusado inteiro, antes da primeira gravação."""
-    mudadas, troca = 0, ", ".join(f"{c} = EXCLUDED.{c}" for c in CAMPOS)
-    for ano, linhas in _do_arquivo(arquivo)["anos"].items():
-        with db.escrever(con):
-            ja = {l["ordem"]: [l[c] for c in CAMPOS] for l in con.execute(f"SELECT ordem, {', '.join(CAMPOS)} FROM dotacao_do_orcamento WHERE ano = %s", (int(ano),)).fetchall()}
-            for ordem, linha in enumerate(linhas, 1):
-                if ja.get(ordem) != linha:
-                    con.execute(f"INSERT INTO dotacao_do_orcamento (ano, ordem, {', '.join(CAMPOS)}) VALUES (%s, %s, {', '.join(['%s'] * len(CAMPOS))}) ON CONFLICT (ano, ordem) DO UPDATE SET {troca}", (int(ano), ordem, *linha))
-                    mudadas += 1
-            if len(ja) > len(linhas):
-                fora = con.execute("SELECT COALESCE(max(ordem), 0) AS n FROM dotacao_do_orcamento WHERE ano = %s", (-int(ano),)).fetchone()["n"]
-                con.execute("UPDATE dotacao_do_orcamento SET ano = -ano, ordem = ordem + %s WHERE ano = %s AND ordem > %s", (fora, int(ano), len(linhas)))
-                mudadas += len(ja) - len(linhas)
-    return {"gravadas": mudadas}
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -271,6 +273,7 @@ def gravar_do_texto(ano: str, texto: str, *, situacao: str, data: str, origem: s
 
 
 def main(argumentos: list[str], arquivo: Path = ARQUIVO) -> int:
+    import argparse
     le = argparse.ArgumentParser(prog="python -m contato.orcamento_da_prefeitura", description="Lê o PDF do orçamento, grava o arquivo e mostra o que mudou.")
     le.add_argument("ano", type=int)
     le.add_argument("pdf", type=Path)

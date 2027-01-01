@@ -18,9 +18,9 @@ from contato.tela_da_compra import CHAVE_DA_MEDIDA, bloco_do_preco
 from contato.tela_visual import _e
 
 ROTA = "/completar"
+LEI_QUE_FALTAVA = re.compile(r" A lei de \d{4} ainda não está no sistema, e o código é o de \d{4}\.")          # o pedido de antes de o orçamento de 2027 entrar guardou esta frase
 INTERVALOS = (("7", "toda semana"), ("15", "a cada 15 dias"), ("30", "todo mês"), ("60", "a cada 2 meses"), ("90", "a cada 3 meses"), ("180", "a cada 6 meses"))
 SUGERIDA = ' <span class="br-tag sit info">Sugerida</span>'
-LEI_QUE_FALTAVA = re.compile(r" A lei de \d{4} ainda não está no sistema, e o código é o de \d{4}\.")          # o pedido de antes de o orçamento de 2027 entrar guardou esta frase
 LINHAS_LIVRES = 2                         # linhas vazias depois dos tamanhos sugeridos
 # Medido em 27/12/2026. A linha do plano, em 35 compras de 2026: a certa em primeiro em 34 e entre as 3 em 35, por 0,7 centavo de dólar e 1,5 s. A pergunta com o plano inteiro custava 4,3.
 # A dotação, em 70 compras e seis rodadas: em primeiro de 31 a 34 e entre as 3 de 44 a 47 com o modelo pequeno, por 0,06 centavo. O maior dava 34 e 45, por 0,43, e o pedido passava de 1 centavo.
