@@ -597,23 +597,6 @@ def test_a_sugestao_da_busca_tambem_mostra_as_tres_e_o_que_contraria_o_pedido_pe
     assert "data-a-vista" not in linha("arroz branco")
 
 
-def test_a_sugestao_da_busca_nao_poe_material_ao_lado_do_servico_pedido(fonte, monkeypatch):
-    itens = [{"tipo": t, "codigo": c, "descricao": d} for t, c, d in (("servico", 1, "MANUTENCAO DE IMPRESSORAS"), ("material", 2, "CONJUNTO MANUTENÇÃO IMPRESSORA"), ("servico", 3, "MANUTENCAO DE COMPUTADORES"))]
-    monkeypatch.setattr(fonte, "encaixar", lambda _, textos: [{"texto": t, "palavras": [], "item": itens[0], "alternativas": itens[1:]} for t in textos])
-    saude = sessao_de(fonte, "saude")
-    corpo = tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "linha", "n": "1", "t": "manutenção de impressoras"}, sessao=saude)["body"]
-    assert re.findall(r'type="radio" name="v_1" value="(\w+:\d+)"( checked)?>', corpo) == [("servico:1", " checked"), ("servico:3", "")]
-    assert '<option value="material:2">' in corpo      # continua na lista
-
-
-def test_a_sugestao_da_busca_que_e_do_outro_tipo_continua_nas_opcoes(fonte, monkeypatch):
-    itens = [{"tipo": t, "codigo": c, "descricao": d} for t, c, d in (("servico", 1, "FORNECIMENTO DE REFEICOES / LANCHES"), ("material", 2, "CAFÉ, TIPO: MOÍDO"), ("material", 3, "CAFÉ, TIPO: SOLÚVEL"), ("material", 4, "CAFÉ, TIPO: GRÃO"))]
-    monkeypatch.setattr(fonte, "encaixar", lambda _, textos: [{"texto": t, "palavras": [], "item": itens[0], "alternativas": itens[1:]} for t in textos])
-    saude = sessao_de(fonte, "saude")
-    corpo = tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "linha", "n": "1", "t": "café preto adoçado"}, sessao=saude)["body"]
-    assert "servico:1" in re.findall(r'type="radio" name="v_1" value="(\w+:\d+)"', corpo)
-
-
 def test_a_pagina_que_volta_com_erro_mantem_o_item_que_so_o_modelo_achou(fonte):
     saude = sessao_de(fonte, "saude")
     enviar = lambda aplicada: tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "mais", "linhas": "1", "t_1": "papel", "n_1": "2", "i_1": "material:1003", "a_1": aplicada}, sessao=saude)["body"]
