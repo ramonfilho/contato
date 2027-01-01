@@ -146,6 +146,8 @@ def _do_pedido(texto: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
     todas, dizem = (tuple(dict.fromkeys(p for p, _, _ in _palavras(t) if p not in _POR_EXTENSO)) for t in (certo, certo[:detalhe.start()] if detalhe else certo))
     # a cor e a base que o pedido diz contam no nome dele, e nas compras elas são detalhe
     uteis = tuple(p for p in dizem[:TEXTO_CURTO] if p not in COMUNS or any(p in lado for grupo in _SE_EXCLUEM for lado in grupo)) or todas[:1]
+    if all(p in COMUNS for p in uteis):       # o "balde plástico preto" é um balde, e não só um "preto"
+        uteis = tuple(dict.fromkeys((*todas[:1], *uteis)))
     return (uteis if len(todas) <= TEXTO_CURTO else uteis[:DO_NOME]), todas
 
 
@@ -179,6 +181,11 @@ def _como_o_pedido(item: Mapping[str, Any], palavra: str) -> str:
     """A palavra do jeito que o pedido a escreve, com o acento, porque a pessoa lê o motivo."""
     certo = busca.direito(item["texto"])
     return next((certo[c:f].lower() if len(palavra) > 3 or palavra.isalpha() else certo[c:f] for p, c, f in _palavras(certo) if p == palavra), palavra)
+
+
+def _comeca_igual(nome: str, dela: Sequence[tuple[str, int, int]]) -> bool:
+    """A primeira palavra da compra é esta, mesmo que seja uma das COMUNS: o "BALDE DE PLÁSTICO", num pedido de balde, perdia o próprio nome, e o "entra" do modelo não valia."""
+    return bool(nome and dela) and _e_o_nome(dela[0][0], nome)
 
 
 def _primeira(texto: str) -> str:
@@ -462,7 +469,8 @@ def ler(item: Mapping[str, Any], compra: Mapping[str, Any], nomes: Sequence[str]
         falta = falta or f"não diz {min(soltos, key=len)}"
     comeca = bool(uteis) and any(_e_o_nome(uteis[0], n) for n in chamam)
     claro = not soltos and comeca and not (no_comeco if not falta else estranhas)
-    return {"comeca": any(_e_o_nome(p, n) for p in uteis[:DO_NOME] for n in chamam)} | _resposta(ENTRA if claro else DUVIDA, compra, conta["porque"], OUTRA_UNIDADE if conta["cabem"] else MESMO, conta["cabem"], conta["por"], falta, ", ".join(estranhas[:4]))
+    do_pedido = next((p for p, _, _ in _palavras(busca.direito(item.get("escrito") or item["texto"]))), "")
+    return {"comeca": _comeca_igual(do_pedido, dela) or any(_e_o_nome(p, n) for p in uteis[:DO_NOME] for n in chamam)} | _resposta(ENTRA if claro else DUVIDA, compra, conta["porque"], OUTRA_UNIDADE if conta["cabem"] else MESMO, conta["cabem"], conta["por"], falta, ", ".join(estranhas[:4]))
 
 
 FALTA_QUANTAS_VEM = "não diz quantas unidades vêm na embalagem"
@@ -472,8 +480,9 @@ def pode_servir(item: Mapping[str, Any], compra: Mapping[str, Any]) -> bool:
     """Para o preço que aparece antes da IA, sem os outros nomes do item: a compra que o programa não tira, que diz o nome do item nas duas primeiras palavras e que não esconde quantas vêm nela.
     O doce em "tablete" é achado pela mesma palavra do tablet, e o preço dele não diz nada."""
     lida = ler(item, compra)
-    comeco = [p for p, _, _ in _palavras(busca.direito(compra["descricao"])) if p not in COMUNS][:2]
-    return lida["decide"] != SAI and lida["falta"] != FALTA_QUANTAS_VEM and any(_e_o_nome(p, _nome_do(item)[0]) for p in comeco)
+    dela, nome = _palavras(busca.direito(compra["descricao"])), _nome_do(item)[0]
+    comeco = [p for p, _, _ in dela if p not in COMUNS][:2]
+    return lida["decide"] != SAI and lida["falta"] != FALTA_QUANTAS_VEM and (_comeca_igual(nome, dela) or any(_e_o_nome(p, nome) for p in comeco))
 
 
 def o_que_leu(compra: Mapping[str, Any]) -> str:

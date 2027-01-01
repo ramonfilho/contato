@@ -412,16 +412,19 @@ def _o_que_ja_foi_dito(con: db.Conexao, usuario_id: int, processo_id: int, itens
 
 
 def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, conferencia: Any = (), sem_comparacao: str | None = None, como_estava: str | None = None,
-            tipo: dict | None = None, tipos: dict | None = None) -> dict[str, Any]:
+            tipo: dict | None = None, tipos: dict | None = None, so_respostas: bool = False) -> dict[str, Any]:
     """Grava a pesquisa de um item já conferida. `conferencia` é uma lista de {id, nota, veredito, cabem, por, porque, falta, a_mais, chave}, e `sem_comparacao` é por que o serviço feito para um contrato só não
     tem preço comparável. A compra que passou da etapa enquanto o modelo respondia não muda: guardou volta falso.
-    `espalhados` são as compras que o preparo ainda separa em tipos, porque os preços se espalharam. A resposta dele volta em `tipos`: {"chave", "nao_diz", "de_cada": [[lugar na lista, nome]]}."""
+    `espalhados` são as compras que o preparo ainda separa em tipos, porque os preços se espalharam. A resposta dele volta em `tipos`: {"chave", "nao_diz", "de_cada": [[lugar na lista, nome]]}.
+    `so_respostas` guarda o que o modelo já leu e não fecha o item, porque o tempo acabou antes do resto."""
     if not isinstance(conferencia, (list, tuple)) or len(conferencia) > CONFERENCIA_MAXIMA:
         raise PesquisaInvalida("A conferência não chegou inteira.")
     # vale a primeira resposta que o modelo deu sobre cada compra, e o preço sai dela: a mesma compra, com a mesma base, dá sempre o mesmo valor
     novas = {c["chave"]: {k: sem_cpf(c[k]) if k == "porque" else c[k] for k in DO_MODELO} for c in conferencia if c.get("chave")}
     dela = {"prefeitura": acesso_do_piloto.numero_da_prefeitura(con, usuario_id)}
     valendo = respostas_guardadas.primeiras(con, "par_de_precos", novas, **dela)
+    if so_respostas:
+        return {"guardou": False}
     conferencia = [{**{k: v for k, v in c.items() if k != "chave"}, **valendo.get(c.get("chave"), {})} for c in conferencia]
     if tipo:
         _guardar_o_tipo(con, usuario_id, processo_id, item_id, tipo)

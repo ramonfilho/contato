@@ -108,8 +108,30 @@ def test_o_modelo_que_nao_responde_nada_e_dito_e_a_pergunta_nao_se_repete():
 
 def test_sem_tempo_nenhuma_pergunta_sai():
     chamada, pedidos = falso("1: ENTRA")
-    precos.conferir(CAIXA, [compra(1, "PAPEL MODELO", "CAIXA")], "chave", chamada, tempo=1)
+    r = precos.conferir(CAIXA, [compra(1, "PAPEL MODELO", "CAIXA")], "chave", chamada, tempo=1)
+    # ninguém leu nada, e o item não fecha por isso: ele volta na chamada seguinte
+    assert not pedidos and r["falhou"] and not r["do_modelo"]
+
+
+def test_sem_tempo_o_item_fecha_so_com_tres_compras_que_dizem_tudo_ou_sem_duvida_por_ler(o_programa_decide):  # noqa: F811
+    claras, em_duvida = [compra(k, "CADEIRA DE RODAS DOBRAVEL", "UN") for k in range(3)], compra(99, "CADEIRA DE RODAS DOBRAVEL HOSPITALAR")
+    chamada, pedidos = falso("1: ENTRA")
+    for lista, falhou in (([*claras, em_duvida], False), ([*claras[:2], em_duvida], True), (claras[:2], False)):
+        assert precos.conferir(CADEIRA, lista, "chave", chamada, tempo=1).get("falhou", False) is falhou
     assert not pedidos
+
+
+@pytest.mark.parametrize(("texto", "descricao"), [
+    ("balde plástico 20 litros", "BALDE DE PLASTICO DE 20 LITROS COM ALCA"), ("balde plástico preto 12 litros", "BALDE PLASTICO 12 LITROS COM ALCA DE METAL COR PRETA"), ("bombona plástica 50 litros", "BOMBONA PLASTICA 50 LITROS COM ALCAS"),
+    ("motor elétrico 2 cv", "MOTOR ELETRICO 2 CV MONOFASICO"), ("frasco plástico 500 ml", "FRASCO PLASTICO 500 ML ALMOTOLIA"), ("garrafa plástica 500 ml", "GARRAFA PLASTICA 500 ML SQUEEZE")])
+def test_o_entra_do_modelo_vale_no_item_cujo_nome_e_uma_palavra_comum(o_programa_decide, texto, descricao):  # noqa: F811
+    """O nome do balde está entre as palavras comuns, e a compra dele perdia o próprio nome. O item terminava "Sem preço", com vinte compras iguais na lista."""
+    item = {"texto": texto, "escrito": texto, "unidade": "unidade", "quantidade": 100}
+    (r,) = ler("1: ENTRA", item, [compra(1, descricao)])
+    assert r["veredito"] == "mesmo"
+    assert precos.que_podem_servir(item, [compra(1, descricao)])        # e dá o preço que aparece antes da conferência
+    (r,) = ler("1: ENTRA", item, [compra(1, f"SUPORTE INDUSTRIAL CROMADO ARTICULADO GIRATORIO COM {texto.split()[0].upper()}")])
+    assert r is None or r["veredito"] == "duvida"
 
 
 def test_com_compras_claras_do_ultimo_ano_o_modelo_nao_e_perguntado(o_programa_decide):  # noqa: F811

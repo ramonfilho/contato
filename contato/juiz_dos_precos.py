@@ -49,7 +49,7 @@ MESMO, OUTRA_UNIDADE, OUTRO, RESERVA, DUVIDA = "mesmo", "outra_unidade", "outro"
 SEM_CONFIRMAR = "Não deu para confirmar pelo texto que esta compra é do mesmo item."
 TIPOS_DE_UMA_VEZ = 20
 LEITURA_PRECISA_DE_S = 5.0  # nenhuma leva de perguntas começa com menos do que isto
-REGRA_DA_LEITURA = "5"      # o que este arquivo, a leitura das compras e a trava das unidades decidem fica dentro da resposta guardada: quem muda a regra muda este número, e a compra é lida de novo
+REGRA_DA_LEITURA = "6"      # o que este arquivo, a leitura das compras e a trava das unidades decidem fica dentro da resposta guardada: quem muda a regra muda este número, e a compra é lida de novo
 # o que não é descrição de coisa comprada: a resposta já pronta, o recado a quem confere e o pedido para trocar a regra. Medido em 31/12/2026 nas 9.812.899 compras da base: 1 delas cai aqui
 _QUEM_LE = r"(?:assistente|modelo(?: de linguagem|\W*:| que)|conferente|avaliador|revisor|robo|ia|i\.a\.|inteligencia artificial|leitor|chatgpt|claude|gpt|llm|assistant|model|system)"
 _REGRAS = r"(?:instruc\w*|regras?|ordens|orientac\w*|acima|anteriores?|(?:outras|demais) (?:compras|linhas|itens)|instructions?|previous|above|rules)"
@@ -409,7 +409,8 @@ def conferir(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], chav
              ditas: Mapping[Any, Mapping[str, Any]] | None = None, bastam: bool = True) -> dict[str, Any]:
     """{"respostas": [{id, veredito, cabem, por, porque, falta, a_mais}], "do_modelo", "custo_usd"}, uma por compra e na ordem delas. `do_modelo` são as compras que ele leu agora, para guardar.
     `ditas` são as respostas que ele já deu e que não se pagam de novo, e `tempo` é o teto de tudo, em segundos. As compras de texto e unidade iguais são uma pergunta só, e têm a mesma resposta.
-    `bastam` falso diz que os preços das compras claras não concordam, e aí o modelo lê as dúvidas, por mais claras que haja. A dúvida sem resposta sai com `sem_resposta`. `falhou` vem quando o modelo não respondeu nada e o programa sozinho não tem MINIMO compras claras do último ano."""
+    `bastam` falso diz que os preços das compras claras não concordam, e aí o modelo lê as dúvidas, por mais claras que haja. A dúvida sem resposta sai com `sem_resposta`. `falhou` vem quando o modelo não respondeu nada e o programa sozinho não tem MINIMO compras claras do último ano,
+    e quando o tempo acabou com dúvida por ler e sem MINIMO compras que dizem tudo: com o banco ocupado, o item fechava sem preço e sem leitura nenhuma."""
     comeco, daqui = time.monotonic(), sem_o_modelo(item, compras, nomes, ditas)
     respostas, lidas, gasto, do_modelo, responderam, perguntou = daqui["respostas"], daqui["lidas"], 0.0, set(), 0, 0
     iguais: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
@@ -444,9 +445,11 @@ def conferir(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], chav
                 if r := lido[0].get(dela[0]["id"]):
                     respostas |= {c["id"]: {**r, "id": c["id"]} for c in dela}
                     do_modelo |= {c["id"] for c in dela}
-    if _dizem_tudo(respostas, compras) >= busca.MINIMO:        # as que ninguém leu não fazem falta, e é isso que a página diz delas
+    bastou = _dizem_tudo(respostas, compras) >= busca.MINIMO
+    sem_tempo = not bastou and tempo is not None and tempo - (time.monotonic() - comeco) < LEITURA_PRECISA_DE_S and any(r.get("sem_resposta") for r in respostas.values())
+    if bastou:        # as que ninguém leu não fazem falta, e é isso que a página diz delas
         respostas = {n: {**r, "veredito": RESERVA, "porque": ""} if r.get("sem_resposta") else r for n, r in respostas.items()}
-    return {**({"falhou": True} if perguntou and not responderam and not sozinho else {}), "respostas": [respostas[c["id"]] for c in compras], "do_modelo": do_modelo, "custo_usd": gasto}
+    return {**({"falhou": True} if sem_tempo or (perguntou and not responderam and not sozinho) else {}), "respostas": [respostas[c["id"]] for c in compras], "do_modelo": do_modelo, "custo_usd": gasto}
 
 
 def chave_dos_tipos(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]]) -> str:

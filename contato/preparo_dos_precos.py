@@ -6,6 +6,7 @@ O que acontece, para cada item que ainda não foi conferido e com vários ao mes
 2- O banco acha as compras parecidas. Um programa diz quais são o mesmo item e quais não são, e o modelo decide só as que ele deixou em dúvida (contato/juiz_dos_precos.py). Só as aceitas dão o valor, e o
    motivo das outras fica guardado para a página.
 3- A pergunta que falha ou é cortada não se repete: vale o que já veio, e a dúvida sem resposta fica fora da conta. Com três compras claras, o item termina mesmo com o modelo fora do ar.
+   Com o banco ocupado, a lista de compras pode chegar tarde demais para o modelo ler. Aí o item não fecha: ele volta na chamada seguinte, e o preço provisório continua na tela.
 4- Os preços se espalharam: o modelo diz o que o pedido não diz e de que tipo é cada compra. A página já sai com um tipo escolhido, e a pessoa troca com um clique, se quiser.
 5- Cada resposta do modelo fica guardada, e não se paga de novo. O preço só é gravado com a conferência inteira.
 Saída: {"prontos", "faltam", "custo_usd"}. O item que falhou ou que o prazo não alcançou fica para a chamada seguinte, e a página nunca espera por ele: sem o preparo, ela mostra o preço
@@ -84,14 +85,16 @@ def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: i
         notas, chaves = {c["id"]: c["nota"] for c in compras}, {c["id"]: c["chave"] for c in compras}
         conferidas = juiz_dos_precos.conferir(item, compras, chave, chamada, achado["nomes"], sobra - 1, {c["id"]: c["dito"] for c in compras if c["dito"]}, achado["bastam"])
         gasto += conferidas["custo_usd"]
-        if conferidas.get("falhou"):      # o modelo não respondeu nada, e o programa sozinho não tem três compras: o item volta na chamada seguinte
-            return False, gasto
 
         def guardar(**mais: Any) -> dict[str, Any]:
             # só o que o modelo respondeu agora vai com o nome da resposta, e por isso se guarda. O que o programa decide ele decide de novo
             return no_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], **mais, "conferencia": [
                 {**{k: r.get(k) for k in ("id", "veredito", "cabem", "por", "porque", "falta", "a_mais", "lido")}, "nota": notas[r["id"]], "chave": chaves[r["id"]] if r["id"] in conferidas["do_modelo"] else None}
                 for r in conferidas["respostas"]]})
+        if conferidas.get("falhou"):      # o modelo não respondeu nada, ou o tempo acabou antes de ele ler o que faltava: o item volta na chamada seguinte, e o que ele já leu não se paga de novo
+            if conferidas["do_modelo"]:
+                guardar(so_respostas=True)
+            return False, gasto
         feito = guardar()
         if not (quais := feito.get("espalhados")):
             return bool(feito.get("guardou")), gasto

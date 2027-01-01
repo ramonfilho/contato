@@ -26,3 +26,7 @@
 - O valor dez vezes acima ou abaixo da maioria das compras lidas nunca sai como "Resolvido". O preço por quilo num pedido por unidade também não.
 - A "Embalagem 100.0 UN" conta como 100 unidades. A caneta "material: metal" não dá mais o preço da "material: plástico".
 - A conta dos preços passa a ser a 3. A compra enviada com a conta 2 continua com o valor com que passou.
+- O item cujo nome é uma palavra comum, como balde, bombona, motor, frasco e garrafa, aceita o "entra" da IA e dá o preço que aparece antes dela. O programa tirava da compra o próprio nome do item, e a página
+  dizia "Não deu para confirmar pelo texto que esta compra é do mesmo item" em compras iguais ao pedido.
+- Com o banco ocupado, a lista de compras pode chegar tarde demais para a IA ler. O item não fecha mais sem leitura: ele volta sozinho na chamada seguinte, e o preço provisório continua na tela. O que a IA já leu
+  fica guardado e não se paga de novo (`precos.guardar` com `so_respostas`).

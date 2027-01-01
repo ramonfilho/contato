@@ -8,7 +8,7 @@ import threading
 import time
 import pytest
 
-from contato import acesso_do_piloto, busca_de_precos, leitura_das_compras, pesquisa_de_precos, preparo_dos_precos
+from contato import acesso_do_piloto, busca_de_precos, juiz_dos_precos, leitura_das_compras, pesquisa_de_precos, preparo_dos_precos
 from contato import trava_das_unidades as trava
 from contato import juiz_da_base_de_leitura as juiz
 from tests.test_compra_em_andamento import andar, banco, certo, piloto, quem  # noqa: F401
@@ -122,6 +122,41 @@ def test_sem_tempo_para_ler_as_duvidas_o_item_nao_espera_e_a_pagina_ja_mostra_o_
     r = preparo_dos_precos.preparar(no_banco, quem["saude"], compra, "chave", modelo(), prazo_s=-1)
     (item,) = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"]
     assert (r["prontos"], r["faltam"]) == (0, 1) and item["conferido"] is False and item["valem"] >= 3 and item["incerto"] is None
+
+
+def test_com_o_banco_ocupado_o_item_nao_fecha_sem_leitura_e_o_preco_continua_na_tela(quem, compra, monkeypatch):  # noqa: F811
+    """A lista de compras chegou tarde, e nenhuma pergunta coube no tempo. Em 01/01/2027 o item fechava assim mesmo: o preço sumia da tela, e o envio prendia."""
+    vezes, limite = [], preparo_dos_precos.LIMITE_S
+    monkeypatch.setattr(preparo_dos_precos, "LIMITE_S", 4.0)
+    r = preparar(quem, compra, modelo(vezes=vezes))
+    (item,) = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"]
+    assert (r["prontos"], r["faltam"]) == (0, 1) and not vezes and item["conferido"] is False and item["unitario"] is not None and item["valem"] >= 3 and item["falta"] is None
+    monkeypatch.setattr(preparo_dos_precos, "LIMITE_S", limite)
+    assert preparar(quem, compra, modelo(outro=("INFANTIL",), vezes=vezes))["prontos"] == 1 and len(vezes) == 1
+    (item,) = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"]
+    assert item["conferido"] is True and item["valem"] == 4
+
+
+def test_o_tempo_que_acaba_no_meio_guarda_o_que_o_modelo_ja_leu(quem, compra, monkeypatch):  # noqa: F811
+    """A chamada seguinte só pergunta o que faltava, e a mesma compra não se paga duas vezes."""
+    lidas, precisa = [], juiz_dos_precos.LEITURA_PRECISA_DE_S
+    monkeypatch.setattr(juiz_dos_precos, "BLOCO", 1)
+    monkeypatch.setattr(juiz_dos_precos, "PERGUNTAS", (2, 20))
+    responde = modelo()
+
+    def anota(chave, corpo):
+        texto = corpo["messages"][0]["content"]
+        if "Compras:" in texto:
+            lidas.append(texto.split("Compras:\n")[1].split("\n</compras>")[0])
+            monkeypatch.setattr(juiz_dos_precos, "LEITURA_PRECISA_DE_S", 1000.0)      # o relógio não deixa sair a segunda leva
+        return responde(chave, corpo)
+    assert preparar(quem, compra, anota)["prontos"] == 0 and len(lidas) == 2
+    assert certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]["conferido"] is False
+    monkeypatch.setattr(juiz_dos_precos, "LEITURA_PRECISA_DE_S", precisa)
+    antes = list(lidas)
+    assert preparar(quem, compra, anota)["prontos"] == 1 and len(lidas) > 2 and set(antes).isdisjoint(lidas[2:])
+    (item,) = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"]
+    assert item["conferido"] is True and item["valem"] >= 3
 
 
 def test_com_tres_compras_claras_o_item_termina_mesmo_com_o_modelo_fora_do_ar(banco, quem, o_programa_decide):  # noqa: F811
