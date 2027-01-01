@@ -347,12 +347,27 @@
       campo(linha, 'c').value = 'pessoa:' + texto(linha);
       linha.vista = 0;
     };
+    // O número da linha está no nome dos campos dela, nas ligações entre eles e no que diz quem ouve a tela. Quando uma linha de cima é eliminada, ele muda em tudo isso, e a resposta que
+    // saiu com o número de antes também passa para o de agora.
+    var numerar = function (linha, n) {
+      linha.setAttribute('data-linha', n);
+      todos('*', linha).forEach(function (e) {
+        ['id', 'name', 'for', 'aria-labelledby', 'aria-controls', 'aria-activedescendant'].forEach(function (a) {
+          var era = e.getAttribute(a), fica = era && era.replace(/(^| )([a-z])_\d+/g, '$1$2_' + n);
+          if (fica !== era) e.setAttribute(a, fica);
+        });
+        if (e.matches('.sr-only, .ui-erro span')) e.textContent = e.textContent.replace(/(linha )\d+/i, '$1' + n);
+      });
+    };
     var pensando = function (linha) { return linha.pensa === texto(linha); };      // a escolha do modelo para este texto ainda não chegou
     // a linha que ainda não pode ir: ninguém escolheu o item dela, ou o que chegou depois do clique ela não viu. A que ficou sem resposta do catálogo vai, e o servidor a mostra antes de gravar
     var falta = function (linha) { return texto(linha) && !linha.semResposta && (!escolhido(linha) || linha.porVer); };
     var mostrarOpcoes = function (linha) {
       var molde = $('template[data-por-confirmar]', doItem(linha));
-      if (molde) molde.replaceWith(molde.content.cloneNode(true));
+      if (molde) {
+        molde.replaceWith(molde.content.cloneNode(true));
+        numerar(linha, linha.getAttribute('data-linha'));
+      }
       linha.vista = linha.vista || Date.now();
     };
     var andar = function () {
@@ -437,6 +452,7 @@
     var porItem = function (linha, html) {
       var lugar = doItem(linha), noItem = lugar.contains(document.activeElement), dita = sugestao(linha);
       lugar.innerHTML = html;
+      numerar(linha, linha.getAttribute('data-linha'));
       arrumar(linha);
       var gerou = campo(linha, 'a').value, achada = linha.procura && gerou === linha.procura;
       campo(linha, 'b').value = gerou === texto(linha) ? '' : gerou;
@@ -508,10 +524,16 @@
     var consultar = function (linha) {
       var q = pergunta(linha), levou = itemDela(linha), controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 8000);
       correndo += 1;
+      linha.controle = controle;
       // o texto que mudou no meio da consulta pede outra, e o item que ela escolheu nesse meio-tempo também: a resposta saiu com o item de antes, e passaria por cima da escolha dela
       function acabar(resposta) {
-        var mudou = pergunta(linha) !== q || !!linha.item && linha.item !== levou;
         clearTimeout(corte);
+        if (linha.fora) {      // a linha foi eliminada, e a resposta dela não serve para mais nada
+          correndo -= 1;
+          andar();
+          return;
+        }
+        var mudou = pergunta(linha) !== q || !!linha.item && linha.item !== levou;
         if (!mudou) resposta(linha);
         linha.pedindo = null;
         correndo -= 1;
@@ -536,11 +558,11 @@
         depoisDoClique(function () { acabar(function () { porItem(linha, html); }); });
       }).catch(function () {
         linha.tentativas += 1;
-        if (linha.tentativas >= 3 || pergunta(linha) !== q) { acabar(semResposta); return; }
+        if (linha.fora || linha.tentativas >= 3 || pergunta(linha) !== q) { acabar(semResposta); return; }
         clearTimeout(corte);
         correndo -= 1;      // enquanto espera para refazer, a vaga é de outra linha
         voltando += 1;
-        setTimeout(function () { voltando -= 1; fila.push(linha); andar(); }, 1000);
+        setTimeout(function () { voltando -= 1; if (!linha.fora) fila.push(linha); andar(); }, 1000);
         andar();
       });
     };
@@ -630,13 +652,46 @@
       linhas.forEach(function (l) { if (l.semResposta) { l.semResposta = false; if (daTroca(l)) procurarOutro(l); else pedirItem(l); } });
     });
     var maisUma = $('[data-mais-uma]', pedido), linhaNova = $('template[data-molde]', pedido);
+    var contar = function () {
+      $('[name="linhas"]', pedido).value = linhas.length;
+      maisUma.hidden = linhas.length >= Number(pedido.getAttribute('data-teto'));
+    };
     var acrescentar = function () {
       var n = linhas.length + 1;
       linhaNova.insertAdjacentHTML('beforebegin', linhaNova.innerHTML.split('{n}').join(n));
       ligar(linhaNova.previousElementSibling);
-      $('[name="linhas"]', pedido).value = n;
-      maisUma.hidden = n >= Number(pedido.getAttribute('data-teto'));
+      contar();
     };
+    // A linha sai da página, e as de baixo sobem com o que têm. Sem ela, não sobra campo para o envio nem para o rascunho, e a consulta dela que ainda corre é largada.
+    var eliminar = function (linha) {
+      var vaga = linhas.indexOf(linha);
+      if (linhas.length === 1) acrescentar();      // a página precisa de uma linha para escrever, e a nova nasce vazia
+      linha.fora = true;
+      linha.escolhendo = null;
+      if (linha.controle) linha.controle.abort();
+      fila = fila.filter(function (l) { return l !== linha; });
+      ['t', 'n'].forEach(function (letra) { UI.tiraErro(campo(linha, letra)); });
+      linhas.splice(vaga, 1);
+      linha.remove();
+      linhas.forEach(function (l, k) { numerar(l, k + 1); });
+      todos('.ui-resumo li:not(.ui-corrigido) a', pedido).forEach(function (a) {      // a caixa do alto, com o que falta em cada linha
+        a.textContent = a.textContent.replace(/(linha )(\d+)/, function (tudo, antes, n) { return antes + (n > vaga + 1 ? n - 1 : n); });
+      });
+      contar();
+      linhas.forEach(cobrar);
+      avisarDoCpf();
+      pedido.dispatchEvent(new Event('input', { bubbles: true }));      // o rascunho é guardado de novo, sem ela
+      if ($('.ui-sentada', pedido)) window.dispatchEvent(new Event('resize'));      // a frase que fica por cima da página acompanha o campo que subiu
+      UI.fala(pedido.getAttribute('data-eliminada').replace('{n}', vaga + 1));
+      andar();      // quem já clicou em Abrir pedido não espera mais por esta linha
+    };
+    pedido.addEventListener('click', function (e) {
+      var botao = e.target.closest('[data-eliminar]');
+      if (!botao || e.detail > 1) return;      // o segundo clique de um clique duplo cai no botão da linha que subiu
+      var vaga = linhas.indexOf(botao.closest('tr'));
+      eliminar(linhas[vaga]);
+      if (!e.detail) campo(linhas[Math.min(vaga, linhas.length - 1)], 't').focus();      // pelo teclado, a pessoa segue na linha que ficou no lugar dela
+    });
     if (maisUma) maisUma.addEventListener('click', function (e) {
       e.preventDefault();
       acrescentar();
@@ -686,6 +741,7 @@
     // Quem lê o número é o servidor. Aqui só passa o que tem algarismo diferente de zero e não tem letra.
     function cobrar(linha) {
       var quantas = limpo(campo(linha, 'n').value), n = linha.getAttribute('data-linha');
+      $('[data-eliminar]', linha).hidden = !texto(linha) && !quantas;
       var falta = !texto(linha) ? (quantas ? 't' : '') : /^[\d., ]*[1-9][\d., ]*$/.test(quantas) ? '' : 'n';
       ['t', 'n'].forEach(function (letra) {
         campo(linha, letra).setCustomValidity(letra === falta ? pedido.getAttribute('data-falta-' + letra).replace('{n}', n) : '');

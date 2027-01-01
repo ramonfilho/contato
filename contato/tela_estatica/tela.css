@@ -120,7 +120,7 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 .filtros .tabela-plano .responsive{max-height:none;overflow:visible}.filtros .tabela-plano tbody tr{animation:none}.filtros .tabela-plano tbody tr:hover{background:none}
 .filtros .tabela-plano th{white-space:normal;top:64px;padding:12px 10px}.filtros .tabela-plano td{vertical-align:top;padding:12px 10px;overflow-wrap:anywhere}
 .filtros .tabela-plano th:first-child{width:25%;border-radius:9px 0 0 0}.filtros .tabela-plano th:nth-child(2){width:136px}.filtros .tabela-plano th:nth-child(3){width:198px}
-.filtros .tabela-plano th:nth-child(4){border-radius:0 9px 0 0}
+.filtros .tabela-plano th:last-child{width:140px;border-radius:0 9px 0 0}.filtros .tabela-plano .br-button[data-eliminar]{margin-top:4px}.filtros .tabela-plano [data-eliminar][hidden]{display:none}
 .filtros .tabela-plano :is(input,textarea,td>select){display:block;width:100%;min-width:0;min-height:40px;margin:0;padding:7px 10px;border:1px solid var(--border-color-alternative,#888);border-radius:8px;background:#fff;color:var(--bring-ink);font:inherit;resize:none;overflow:hidden}
 .filtros .tabela-plano td>select{appearance:none;padding-right:34px;background:#fff var(--abre) no-repeat right 8px center;text-overflow:ellipsis}
 .filtros .tabela-plano ::placeholder{color:var(--bring-muted);opacity:1}
@@ -139,6 +139,8 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
   .filtros .tabela-plano tr[data-linha]{display:grid;grid-template-columns:1fr 136px 198px;padding:4px 0;border-top:1px solid var(--bring-soft)}
   .filtros .tabela-plano td{display:block;min-width:0;border:0;padding:8px 10px}.filtros .tabela-plano td[data-item]{grid-column:1/-1}.filtros .tabela-plano td[data-item]:empty{display:none}
   .filtros .tabela-plano td[data-th]::before{content:attr(data-th);display:block;margin-bottom:4px;font-size:1rem;font-weight:600;color:var(--bring-muted)}
+  .filtros .tabela-plano td:has(>[data-eliminar]){grid-column:1/-1}.filtros .tabela-plano td[data-th=""]::before{content:none}.filtros .tabela-plano td:has(>[data-eliminar][hidden]){display:none}
+  .filtros .tabela-plano .br-button[data-eliminar]{min-height:44px;margin-top:0}
 }
 @media(max-width:640px){.filtros .tabela-plano tr[data-linha]{grid-template-columns:1fr}.campo-e-botao{flex-wrap:wrap}.filtros .tabela-plano .campo-e-botao input{flex:1 1 100%}}
 

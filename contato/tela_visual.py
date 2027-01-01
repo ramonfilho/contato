@@ -338,6 +338,7 @@ VARIAS_SECRETARIAS, NENHUMA_SECRETARIA = "Mais de uma secretaria tem esse nome. 
 FALTA_ESCOLHER_A_SECRETARIA = "Escolha na lista a secretaria que pede."
 FALTA_A_QUANTIDADE, FALTA_O_TEXTO = "Escreva na linha {n} um número maior que zero.", "Escreva na linha {n} o que você precisa."
 FALTA_TUDO = "Escreva o que você precisa e a quantidade em pelo menos uma linha."
+LINHA_ELIMINADA = "A linha {n} foi eliminada."      # só para quem ouve a tela
 
 
 def tem_cpf(texto: str) -> bool:
@@ -407,7 +408,9 @@ def _linha_do_pedido(n: int | str, linha: dict) -> str:
             f'<td><label class="sr-only" for="n_{n}">Quantidade, linha {n}</label>'
             f'<input id="n_{n}" name="n_{n}" type="text" inputmode="decimal" size="8" value="{_e(linha.get("quantidade_digitada", ""))}"></td>'
             f'<td><label class="sr-only" for="u_{n}">Unidade, linha {n}</label><select id="u_{n}" name="u_{n}">{unidades}</select></td>'
-            f'<td data-item aria-live="polite">{item_da_linha(n, linha) if linha else ""}</td></tr>')
+            f'<td data-item aria-live="polite">{item_da_linha(n, linha) if linha else ""}</td>'
+            # quem mostra o botão é o tela.js, só na linha em que há algo escrito
+            f'<td data-th=""><button type="button" class="br-button secondary small" data-eliminar hidden>Eliminar<span class="sr-only"> a linha {n}</span></button></td></tr>')
 
 
 def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores: dict, erro: str = "", aviso: str = "") -> str:
@@ -423,10 +426,12 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
     por_n = {l["n"]: l for l in linhas}
     quantas = max(LINHAS_QUE_ABREM, valores.get("linhas", 0), *por_n)
     corpos = "".join(_linha_do_pedido(n, por_n.get(n, {})) for n in range(1, quantas + 1))
-    molde = f'<template data-molde>{_linha_do_pedido("{n}", {})}</template>' if quantas < LINHAS_DO_PEDIDO else ""
-    mais = ('<button class="br-button secondary small" type="submit" name="acao" value="mais" formnovalidate data-mais-uma>Mais uma linha</button>' if molde else "")
+    # no teto de linhas o molde vem do mesmo jeito, e o botão vem escondido: quem elimina uma linha pode pôr outra
+    molde = f'<template data-molde>{_linha_do_pedido("{n}", {})}</template>'
+    mais = (f'<button class="br-button secondary small" type="submit" name="acao" value="mais" formnovalidate data-mais-uma{"" if quantas < LINHAS_DO_PEDIDO else " hidden"}>'
+            'Mais uma linha</button>')
     cabeca = ('<th scope="col">O que você precisa (escreva do seu jeito)</th><th scope="col">Quantidade</th>'
-              '<th scope="col">Unidade</th><th scope="col">Item do Catálogo Federal</th>')
+              '<th scope="col">Unidade</th><th scope="col">Item do Catálogo Federal</th><th scope="col"><span class="sr-only">Eliminar</span></th>')
     legenda = ("Escreva o que você precisa, a quantidade e a unidade. O sistema procura o item no Catálogo Federal, a lista oficial do governo, e mostra o que achou na mesma linha, para "
                "você conferir.")
     secretaria = ""
@@ -439,7 +444,7 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
     # sem JavaScript, o Enter aciona o primeiro botão do formulário: ele procura os itens, e nunca abre o pedido
     form = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Pedido" autocomplete="off" data-ui-primeiro-campo data-ui-rascunho="pedido" data-ui-numero="pagina" data-pedido="{CONSULTAS_JUNTAS_DO_PEDIDO}" data-teto="{LINHAS_DO_PEDIDO}" '
             f'data-espera="{_e(ESPERA_DA_LINHA)}" data-sem-resposta="{_e(LINHA_SEM_RESPOSTA)}" data-sugere="Para este texto, o sistema sugere" data-sugere-trocar="Trocar por este item" data-texto-mudou="{_e(TEXTO_MUDOU)}" data-troca-sem-resposta="{_e(TROCA_SEM_RESPOSTA)}" '
-            f'data-terminando="{_e(ESPERA_DO_PEDIDO)}" data-no-botao="{_e(ESCOLHENDO_O_ITEM)}" data-confira="{_e(CONFIRA_O_PEDIDO)}" data-trocado="{_e(ITEM_TROCADO)}" data-falta-n="{_e(FALTA_A_QUANTIDADE)}" data-falta-t="{_e(FALTA_O_TEXTO)}" data-falta-tudo="{_e(FALTA_TUDO)}">'
+            f'data-terminando="{_e(ESPERA_DO_PEDIDO)}" data-no-botao="{_e(ESCOLHENDO_O_ITEM)}" data-confira="{_e(CONFIRA_O_PEDIDO)}" data-trocado="{_e(ITEM_TROCADO)}" data-falta-n="{_e(FALTA_A_QUANTIDADE)}" data-falta-t="{_e(FALTA_O_TEXTO)}" data-falta-tudo="{_e(FALTA_TUDO)}" data-eliminada="{_e(LINHA_ELIMINADA)}">'
             '<button type="submit" name="acao" value="encaixar" hidden formnovalidate>Encontrar no catálogo</button>'
             f'<input type="hidden" name="token" value="{_e(token)}"><noscript><input type="hidden" name="pagina" value="{secrets.token_hex(8)}"></noscript><input type="hidden" name="linhas" value="{quantas}">'
             f'{secretaria}<p class="explica">{_e(legenda)}</p>'

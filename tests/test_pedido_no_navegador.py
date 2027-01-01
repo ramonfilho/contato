@@ -21,6 +21,7 @@ from tests.test_espera_no_navegador import navegador, pedido_cortado  # noqa: F4
 from tests.test_telas_sem_corte_no_navegador import (  # noqa: F401 - as fixtures das telas
     CHAVE,
     CURTA,
+    LETRAS_E_CAMPOS,
     LONGA,
     Telas,
     con,
@@ -1224,3 +1225,209 @@ def test_o_item_que_ela_escolheu_e_o_texto_mudado_esperam_a_sugestao_e_ela_confi
     t.pg.click(ABRIR)                                                                    # ela viu a sugestão e ficou com o dela
     _abriu(t)
     assert _gravados(con) == [(1, "bola futsal")]
+
+
+# ---------------------------------------------------------------------------------------------------------
+# O botão Eliminar de cada linha (01/01/2027).
+
+PEDIDO_DE_QUATRO = {1: ("bola futsal", "2", "caixa"), 2: ("filtro desidratador", "3", "pacote"), 3: ("bola 4", "4", "litro"), 4: ("bola de futsal azul", "5", "metro")}
+
+
+def _eliminar(t, n):
+    t.pg.get_by_role("button", name=f"Eliminar a linha {n}", exact=True).click()
+
+
+def _escreve_as_quatro(t):
+    for n, (texto, quantidade, unidade) in PEDIDO_DE_QUATRO.items():
+        t.escrever(n, texto, quantidade)
+        t.pg.select_option(f"#u_{n}", unidade)
+    t.pg.click("h1")
+    for n in PEDIDO_DE_QUATRO:
+        playwright.expect(t.na_tela(n)).to_be_visible()
+
+
+def _na_pagina(t):
+    """O que cada linha leva no envio, na ordem da tela, sem o número da linha no nome do campo."""
+    return t.pg.evaluate("""() => [...document.querySelectorAll('tr[data-linha]')].map(tr => Object.fromEntries(
+        [...new FormData(tr.closest('form'))].filter(([nome]) => tr.querySelector(`[name="${nome}"]`)).map(([nome, valor]) => [nome.replace(/_\\d+$/, ''), valor])))""")
+
+
+def _numeros_certos(t):
+    """Cada campo, rótulo e ligação da linha leva o número dela, e nenhum id se repete."""
+    assert t.pg.evaluate("""() => { const erros = [], ids = [...document.querySelectorAll('[id]')].map(e => e.id);
+        if (new Set(ids).size !== ids.length) erros.push('id repetido');
+        document.querySelectorAll('tr[data-linha]').forEach((tr, k) => { if (tr.dataset.linha !== String(k + 1)) erros.push('linha ' + tr.dataset.linha);
+          tr.querySelectorAll('*').forEach(e => { for (const a of e.attributes) if (!['value', 'class', 'data-procurado'].includes(a.name)) for (const m of a.value.matchAll(/(?:^| )[a-z]_(\\d+)/g)) if (m[1] !== String(k + 1)) erros.push(a.name + '=' + a.value);
+            if (e.matches('.sr-only')) { const n = /linha (\\d+)/i.exec(e.textContent); if (n && n[1] !== String(k + 1)) erros.push(e.textContent); }
+            if (e.matches('label[for]') && !document.getElementById(e.htmlFor)) erros.push('rótulo solto: ' + e.htmlFor); }); });
+        return erros; }""") == []
+
+
+@pytest.mark.parametrize("qual", [1, 2, 4], ids=["a primeira", "a do meio", "a última"])
+def test_eliminar_tira_so_aquela_linha_e_o_pedido_abre_com_as_outras(tela_do_pedido, con, qual):  # noqa: F811
+    t = tela_do_pedido
+    _escreve_as_quatro(t)
+    t.escolher_na_lista(3, 1)                                                            # o item que a pessoa escolheu acompanha a linha dela
+    antes, consultas = _na_pagina(t), len(t.consultas)
+    assert len(antes) == visual.LINHAS_QUE_ABREM and antes[2]["c"].startswith("pessoa:")
+    _eliminar(t, qual)
+    del antes[qual - 1]
+    assert _na_pagina(t) == antes and t.pg.input_value("[name=linhas]") == "4"
+    _numeros_certos(t)
+    for n in range(1, 5):
+        t.linha(n, "textarea").focus()                                                   # a linha que subiu não é consultada de novo
+    assert len(t.consultas) == consultas
+    t.escolher_na_lista(1, 1)                                                            # e a lista dela continua a abrir e a escolher
+    t.escolher_na_lista(1, 0)
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    ficam = [PEDIDO_DE_QUATRO[n] for n in PEDIDO_DE_QUATRO if n != qual]
+    gravados = con.execute("SELECT texto, quantidade, unidade FROM item_do_pedido ORDER BY id").fetchall()
+    assert [(l["texto"], str(int(l["quantidade"])), l["unidade"]) for l in gravados] == ficam
+    assert PEDIDO_DE_QUATRO[qual][0] not in t.enviado.values()
+
+
+def test_a_unica_linha_fica_vazia_e_a_linha_vazia_nao_tem_botao(tela_do_pedido, con):  # noqa: F811
+    t = tela_do_pedido
+    botoes = t.pg.get_by_role("button", name="Eliminar")
+    assert botoes.count() == 0
+    t.pg.fill("#n_2", "7")                                                               # a linha só com a quantidade também se elimina
+    assert botoes.count() == 1
+    t.pg.fill("#n_2", "")
+    assert botoes.count() == 0
+    for sobram in (4, 3, 2, 1, 1):                                                       # a página nunca fica sem uma linha para escrever
+        t.escrever(1, "bola futsal")
+        t.pg.select_option("#u_1", "caixa")
+        playwright.expect(t.na_tela(1)).to_be_visible()
+        assert botoes.count() == 1
+        _eliminar(t, 1)
+        assert t.pg.locator("tr[data-linha]").count() == sobram and botoes.count() == 0
+    assert _na_pagina(t) == [{"t": "", "b": "", "n": "", "u": visual.UNIDADES_DO_PEDIDO[0]}] and t.linha(1, "[data-item]").inner_text() == ""
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.linha(1, ".ui-erro")).to_have_text(visual.FALTA_TUDO)
+    t.escrever(1, "filtro desidratador")
+    t.pg.click("[data-mais-uma]")
+    t.escrever(2, "bola 4")
+    _numeros_certos(t)
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con) == [(2, "filtro desidratador"), (1, "bola 4")]
+
+
+def test_eliminar_enquanto_carrega_nada_volta_e_a_resposta_das_outras_cai_na_linha_certa(tela_do_pedido, con, modelo_de_mentira):  # noqa: F811
+    t = tela_do_pedido
+    t.segura_a_escolha = True
+    t.regra = lambda q: "segura"
+    t.escrever(1, "bola futsal")
+    t.escrever(2, "bola 4")
+    t.escrever(3, "filtro desidratador")                                                 # esta espera a vaga das duas de cima
+    t.pg.click("h1")
+    playwright.expect(t.linha(3, "[data-item]")).to_have_text(f"Linha 3: {visual.ESPERA_DA_LINHA}")
+    assert t.consultas == ["bola futsal", "bola 4"]
+    _eliminar(t, 1)
+    playwright.expect(t.linha(2, "[data-item]")).to_have_text(f"Linha 2: {visual.ESPERA_DA_LINHA}")
+    t.pg.wait_for_timeout(200)
+    assert t.consultas == ["bola futsal", "bola 4", "filtro desidratador"]               # a vaga da eliminada passou para a que esperava
+    while t.presas:
+        t.soltar()                                                                       # a resposta da eliminada chega tarde, e as outras saíram com o número de antes
+    playwright.expect(t.item(1)).to_have_value("material:1")
+    playwright.expect(t.item(2)).to_have_value("material:2")
+    t.soltar_as_escolhas()                                                               # e a escolha do modelo para as três também
+    for n in (1, 2):
+        playwright.expect(t.linha(n, "[data-a-vista]")).to_be_visible()
+    t.pg.wait_for_timeout(200)
+    assert [l["t"] for l in _na_pagina(t)] == ["bola 4", "filtro desidratador", "", ""] and t.linha(3, "[data-item]").inner_text() == ""
+    _numeros_certos(t)
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con) == [(1, "bola 4"), (2, "filtro desidratador")]
+
+
+@pytest.mark.parametrize("como", ["segura", "cai"])
+def test_quem_ja_clicou_em_abrir_nao_espera_pela_linha_eliminada(tela_do_pedido, con, como):  # noqa: F811
+    t = tela_do_pedido
+    t.regra = lambda q: como if "4" in q else "responde"
+    t.escrever(1, "bola futsal")
+    t.escrever(2, "bola 4")
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("[data-estado]")).to_have_text(visual.ESPERA_DO_PEDIDO)
+    _eliminar(t, 2)
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible(timeout=2500)
+    assert _gravados(con) == [(1, "bola futsal")]
+
+
+def test_a_linha_eliminada_nao_volta_no_rascunho(tela_do_pedido):
+    t = tela_do_pedido
+    _escreve_as_quatro(t)
+    t.pg.wait_for_timeout(700)      # o rascunho se guarda com as quatro
+    guardado = lambda: t.pg.evaluate("JSON.stringify([{...localStorage}, {...sessionStorage}])")  # noqa: E731
+    assert "filtro desidratador" in guardado()
+    _eliminar(t, 2)
+    t.pg.wait_for_timeout(700)
+    assert "filtro desidratador" not in guardado() and "bola de futsal azul" in guardado()
+    _eliminar(t, 1)
+    t.pg.reload()                   # sem esperar o rascunho se guardar: ele se guarda na saída da página
+    for n, texto in enumerate(("bola 4", "bola de futsal azul", "", "", ""), 1):
+        playwright.expect(t.pg.locator(f"#t_{n}")).to_have_value(texto)
+    assert t.pg.input_value("#u_1") == "litro" and t.pg.input_value("#n_2") == "5"
+    assert "bola futsal" not in guardado()
+
+
+def test_eliminar_pelo_teclado_e_o_clique_duplo_tira_uma_so(tela_do_pedido):
+    t = tela_do_pedido
+    _escreve_as_quatro(t)
+    botao = t.linha(2, "[data-eliminar]")
+    botao.focus()
+    t.pg.keyboard.press("Enter")
+    assert t.pg.evaluate("document.activeElement.id") == "t_2" and t.pg.input_value("#t_2") == "bola 4"
+    assert [l["t"] for l in _na_pagina(t)] == ["bola futsal", "bola 4", "bola de futsal azul", ""]
+    playwright.expect(t.pg.locator(".ui-ouvinte[aria-live=polite]")).to_have_text(visual.LINHA_ELIMINADA.format(n=2))
+    t.linha(3, "[data-eliminar]").focus()
+    t.pg.keyboard.press("Space")
+    assert [l["t"] for l in _na_pagina(t)] == ["bola futsal", "bola 4", ""]
+    t.linha(1, "[data-eliminar]").dblclick()
+    assert [l["t"] for l in _na_pagina(t)] == ["bola 4", ""]
+
+
+def test_o_que_falta_nas_outras_linhas_acompanha_o_numero_novo(tela_do_pedido):
+    t = tela_do_pedido
+    for n in (1, 2, 3):
+        t.pg.fill(f"#t_{n}", f"bola {n}")
+    t.pg.click("button.primary[value=abrir]")
+    resumo = t.pg.locator(".ui-resumo li")
+    assert resumo.all_inner_texts() == [visual.FALTA_A_QUANTIDADE.format(n=n) for n in (1, 2, 3)]
+    _eliminar(t, 2)
+    assert t.linha(2, ".ui-erro").inner_text() == visual.FALTA_A_QUANTIDADE.format(n=2) and t.pg.input_value("#t_2") == "bola 3"
+    assert resumo.nth(2).inner_text() == visual.FALTA_A_QUANTIDADE.format(n=2) and "corrigido" in resumo.nth(1).inner_text().lower()
+
+
+def test_no_teto_de_linhas_quem_elimina_uma_pode_por_outra(tela_do_pedido):
+    """A página que volta do servidor com 50 linhas traz o molde, e o botão Mais uma linha aparece quando sobra lugar."""
+    t = tela_do_pedido
+    for _ in range(visual.LINHAS_DO_PEDIDO - visual.LINHAS_QUE_ABREM):
+        t.pg.click("[data-mais-uma]")
+    t.pg.fill("#t_1", "bola futsal")
+    t.pg.evaluate("() => { const f = document.querySelector('form[data-pedido]'); HTMLFormElement.prototype.submit.call(f); }")      # sem a quantidade e sem a conferência da página
+    playwright.expect(t.pg.locator(".br-message.danger")).to_be_visible()
+    assert t.pg.locator("tr[data-linha]").count() == 50
+    mais = t.pg.get_by_role("button", name="Mais uma linha")
+    assert mais.count() == 0
+    _eliminar(t, 1)
+    assert mais.count() == 1 and t.pg.locator("tr[data-linha]").count() == 49
+    mais.click()
+    assert mais.count() == 0 and t.pg.evaluate("document.activeElement.id") == "t_50"
+
+
+@pytest.mark.parametrize("largura", [1385, 1180, 768, 390, 320])
+def test_o_botao_de_eliminar_cabe_na_tela(tela_do_pedido, largura):
+    t = tela_do_pedido
+    t.pg.set_viewport_size({"width": largura, "height": 844})
+    _escreve_as_quatro(t)
+    assert t.cortes() == [] and t.pg.evaluate(LETRAS_E_CAMPOS) == [] and t.pg.evaluate("document.documentElement.scrollWidth") <= largura
+    for n in PEDIDO_DE_QUATRO:
+        linha, botao = t.linha(n).bounding_box(), t.linha(n, "[data-eliminar]").bounding_box()
+        assert linha["x"] <= botao["x"] and botao["x"] + botao["width"] <= linha["x"] + linha["width"] and botao["y"] + botao["height"] <= linha["y"] + linha["height"]
+        assert botao["height"] >= (44 if largura <= 1180 else 32)
+    vazia = t.linha(5).bounding_box()
+    _eliminar(t, 1)
+    assert t.cortes() == [] and t.linha(4).bounding_box()["height"] == vazia["height"]

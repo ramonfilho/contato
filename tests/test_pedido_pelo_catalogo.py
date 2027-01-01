@@ -337,7 +337,7 @@ def test_mais_uma_linha_sem_javascript_e_o_teto_de_50(fonte):
     pagina = envia(fonte, saude, pagina, "mais", t_1="papel", n_1="")                    # sem a quantidade, a linha nova não vira recusa
     assert pagina["statusCode"] == 200 and linhas(pagina["body"]) == 6 and "br-message danger" not in pagina["body"] and escolhido(pagina) == "material:1002"
     pagina = envia(fonte, saude, pagina, "mais", linhas="49")
-    assert linhas(pagina["body"]) == 50 and "data-mais-uma" not in pagina["body"] and "<template data-molde>" not in pagina["body"]
+    assert linhas(pagina["body"]) == 50 and "data-mais-uma hidden" in pagina["body"]      # o botão vem escondido, e o tela.js o mostra quando a pessoa elimina uma linha
     assert linhas(envia(fonte, saude, pagina, "mais", linhas="999")["body"]) == 50 and campos_de(pagina["body"])["t_1"] == "papel"
 
 
