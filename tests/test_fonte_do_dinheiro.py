@@ -1,10 +1,10 @@
 """A fonte do dinheiro sai da lista oficial, e nunca do que está escrito ao lado do código da verba (contato/fonte_do_dinheiro.py, 31/12/2026).
 
 O caso: "1131.10.301.0016.2110.33903000/2027" punha 2027 na coluna Fonte do papel que se assina. O código em texto livre já tinha sido reprovado cinco vezes, cada vez com outra escrita. Por isso a prova é
-da regra: toda entrada por onde uma verba chega à compra recebe a lista inteira de escritas, com a lei do orçamento de verdade, e o teste lê o PDF. Quem achar outra escrita a põe em DEPOIS."""
+da regra: toda entrada por onde uma verba chega à compra recebe a lista inteira de escritas, com a lei do orçamento de verdade, e o teste lê o PDF. Quem achar outra escrita a põe em DEPOIS.
+O texto dos documentos fica em tests/test_fonte_no_texto_dos_documentos.py, para os dois correrem ao mesmo tempo."""
 from __future__ import annotations
 
-import html
 import json
 import re
 
@@ -12,8 +12,8 @@ import pytest
 
 from contato import acesso_do_piloto as acesso
 from contato import complemento_do_pedido, db, dotacao_da_compra, leitura_do_termo, orcamento_da_prefeitura, verba_da_compra
-from tests.test_compra_em_andamento import abrir, andar, banco, certo, escolher, escrever, piloto, quem  # noqa: F401
-from tests.test_dotacao_da_compra import confirma, documento, envia_e_aprova, guardado, no_edital, os_papeis
+from tests.test_compra_em_andamento import abrir, banco, certo, piloto, quem  # noqa: F401
+from tests.test_dotacao_da_compra import confirma, documento, guardado, os_papeis
 from tests.test_requisicao_e_liberacoes import ate_a_requisicao, com_precos  # noqa: F401
 from tests.test_tela_da_compra import site  # noqa: F401
 
@@ -127,65 +127,6 @@ def test_no_complete_o_pedido_a_mesma_regra(banco, quem, real, site):  # noqa: F
         confere_as_fontes(banco, site, compra, x)
     assert gravou >= 20
     assert confere_as_fontes(banco, site, ate_a_requisicao(quem, termo="A vigência é de 12 meses.", compra=compra), "a compra inteira")
-
-
-# ---- o texto dos documentos
-
-def corrige_e_guarda(banco, site, quem, compra, tipo, chave, x, pessoa="saude", guardar=True):  # noqa: F811
-    """A pessoa troca o código por ele mesmo com outra coisa do lado, salva, e guarda a verba como a página a traz."""
-    partes = documento(quem[pessoa], compra, tipo)[1]
-    p = partes[chave] if chave else next(q for q in partes.values() if VARIAS in (q["texto"] or ""))
-    novo = re.sub(rf"{re.escape(VARIAS)}(?:\.\d{{8}})?", lambda _m: VARIAS + x, p["texto"])
-    assert novo != p["texto"]
-    r = site.abre(pessoa, "/documento", campos={"processo": str(compra), "tipo": tipo, "de": "compra", "acao": "corrigir", "ordem": str(p["ordem"]), "sobre": str(p["id"]), "texto_da_parte": novo})
-    onde = r["headers"].get("location", "")
-    if r["statusCode"] == 400:
-        assert html.escape(x.strip()) in html.unescape(r["body"]) or x.strip() in html.unescape(r["body"]), "o que ela escreveu volta na caixa"
-    elif "so=verba" in onde:
-        corpo = site.pagina(pessoa, "/completar", onde.split("?", 1)[1])
-        campos = do_formulario(corpo)
-        for dita in filter(None, [*campos["dotacao_mais"].split("|"), campos["dotacao"] if campos["dotacao"] != "outra" else ""]):
-            codigo, _, fonte = dita.partition("~") if "~" in dita else (dita[:30], "", dita[31:])
-            assert fonte == "" or fonte in LEI[codigo], (x, dita)
-        if guardar:
-            assert guarda(site, compra, campos, pessoa)["statusCode"] == 303, (x, campos)
-    confere_as_fontes(banco, site, compra, (tipo, chave, x))
-
-
-@pytest.mark.parametrize("chave", ["dinheiro", "previsao"])
-def test_no_texto_da_requisicao(banco, quem, real, site, chave):  # noqa: F811
-    compra = na_requisicao(banco, quem, f"{VARIAS}.01500702")
-    for x in DEPOIS:
-        corrige_e_guarda(banco, site, quem, compra, "requisicao", chave, x)
-        guarda(site, compra, {"dotacao": "outra", "dotacao_mais": f"{VARIAS}.01500702"})
-
-
-def test_no_texto_do_termo(banco, quem, real, site):  # noqa: F811
-    compra = abrir(quem["saude"])
-    with acesso.acao_do_usuario(banco, quem["saude"]) as a:
-        confirma(a, quem["saude"], compra, {"codigo": f"{VARIAS}.01500702"})
-    escolher(quem["saude"], compra)
-    escrever(quem["saude"], compra, "estudo_tecnico", "O estoque acabou.")
-    envia_e_aprova(quem, compra, "estudo-tecnico")
-    certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)
-    envia_e_aprova(quem, compra, "pesquisa-de-precos")
-    escrever(quem["saude"], compra, "termo_de_referencia", f"A despesa corre pela dotação {VARIAS}. A vigência é de 12 meses.")
-    for x in DEPOIS:
-        corrige_e_guarda(banco, site, quem, compra, "termo_de_referencia", None, x)
-        guarda(site, compra, {"dotacao": "outra", "dotacao_mais": f"{VARIAS}.01500702"})
-    envia_e_aprova(quem, compra, "termo-de-referencia")
-    assert confere_as_fontes(banco, site, compra, "a requisição que nasce deste termo") == ["01500702"]
-
-
-@pytest.mark.parametrize("tipo,chave", [("edital", "disputa"), ("minuta_do_contrato", "clausulas")])
-def test_no_texto_do_edital_e_da_minuta(banco, quem, real, site, tipo, chave):  # noqa: F811
-    """A verba guardada aqui devolve a compra à requisição, e por isso só a última escrita é guardada."""
-    compra = na_requisicao(banco, quem, f"{VARIAS}.01500702")
-    no_edital(quem, compra, corpo=f"A despesa corre pela dotação {VARIAS}.")
-    for x in DEPOIS:
-        corrige_e_guarda(banco, site, quem, compra, tipo, chave, x, "central", guardar=False)
-    corrige_e_guarda(banco, site, quem, compra, tipo, chave, f" e {OUTRA}", "central")
-    assert len(confere_as_fontes(banco, site, compra, "depois de guardar")) == 2
 
 
 # ---- o que já estava gravado, e o que o sistema lê sozinho

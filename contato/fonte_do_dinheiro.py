@@ -11,7 +11,7 @@ O que acontece:
 Por que a lista não é só a da lei: a lei não traz o dinheiro que sobrou de anos anteriores nem o crédito aberto depois. Nas 720 compras publicadas de
 Contagem lidas em 31/12/2026, 329 dizem a fonte, e a lei recusaria 27 das 51 fontes oficiais que elas usam. Com a tabela do Tesouro, nenhuma delas é recusada.
 Saída: a fonte, ou nada. Este arquivo não abre banco. Quem usa: contato/codigo_da_dotacao.py, que lê todo código do sistema, contato/verba_da_compra.py, contato/previsao_de_recursos.py,
-contato/complemento_do_pedido.py e contato/tela_do_complemento.py. Como se prova: tests/test_fonte_do_dinheiro.py.
+contato/complemento_do_pedido.py e contato/tela_do_complemento.py. Como se prova: tests/test_fonte_do_dinheiro.py e tests/test_fonte_no_texto_dos_documentos.py.
 Para o ano seguinte: baixar a planilha "Fonte ou Destinação de Recursos" em https://www.gov.br/tesouronacional/pt-br/contabilidade-e-custos/federacao/fonte-ou-destinacao-de-recursos e trocar DO_TESOURO.
 """
 from __future__ import annotations
