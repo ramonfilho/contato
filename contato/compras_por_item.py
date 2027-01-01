@@ -41,6 +41,7 @@ FINALISTAS = 20
 FOLGA_DO_SERVICO = 4.5        # a nota a mais com que as compras dizem que "publicação de editais" é serviço. "cadeira", "pneu" e "elevador" ficam abaixo dela
 SERVICOS_ENTRE_OS_LIDOS = 4
 FAMILIAS_DITAS = 5            # as famílias que um nome do dia a dia achou e que entram na busca do Catálogo
+MATERIAIS_NA_HORA = 2         # quantas famílias de material a busca do Catálogo procura com a pessoa esperando. As de serviço entram todas: sem elas, "envelopamento de viatura" perdia o serviço certo (01/01/2027)
 POR_NOME = 40                 # os itens que cada outro nome da coisa traz, pelas compras que o usaram
 PESOS = {"compraram": 2.32, "compras": 0.89, "familia": 1.02, "familia_dita": 1.7, "lugar_nas_compras": 0.82,
          "lugar_no_catalogo": 2.81, "medidas": 0.73, "na_compra": 1.92, "na_descricao": 1.49, "outra_medida": -0.93, "palavras_do_pedido": 2.27, "servico": -0.33, "tamanho": -0.49}
@@ -312,7 +313,11 @@ def candidatos(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> l
         familias[_nome(chave[0], descricoes[chave])] += nota / maior
     ditas = familias_dos_textos(con, [texto, *(nomes or [])])
     primeiras = [_nome(*f) for f, _ in sorted(ditas.items(), key=lambda x: -x[1])[:FAMILIAS_DITAS]]
-    do_catalogo = encaixe_no_catalogo.para_o_modelo(con, texto, [f[:80] for f in dict.fromkeys([*primeiras, *(f for f, _ in familias.most_common(7))])])
+    procuradas = list(dict.fromkeys([*primeiras, *(f for f, _ in familias.most_common(7))]))
+    if not nomes:      # sem os nomes do modelo, há uma pessoa esperando (contato/escolha_do_item.py), e esta busca era três quartos do tempo do banco
+        materiais = [f for f in procuradas if not f.startswith("serviço ")]
+        procuradas = [f for f in procuradas if f not in materiais[MATERIAIS_NA_HORA:]]
+    do_catalogo = encaixe_no_catalogo.para_o_modelo(con, texto, [f[:80] for f in procuradas])
     dos_nomes = pelos_nomes(con, nomes or [])
     faltam = [chave for chave in dos_nomes if chave not in descricoes]
     descricoes |= descricoes_do_catalogo(con, faltam)

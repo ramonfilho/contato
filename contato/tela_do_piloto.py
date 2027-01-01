@@ -455,9 +455,9 @@ class Fonte:
         """O item do catálogo federal em que cada texto livre se encaixa (pedido.encaixar), com as alternativas. Item vazio: nada encaixou."""
         return self._chamar("pedido.encaixar", {"usuario_id": usuario_id, "textos": textos})["encaixes"]
 
-    def candidatos(self, texto: str, nomes: list[str]) -> list[dict]:
-        """Os itens do catálogo que o modelo lê para escolher o da linha (pedido.candidatos)."""
-        return self._chamar("pedido.candidatos", {"texto": texto, "nomes": nomes})["itens"]
+    def candidatos(self, texto: str, nomes: list[str], leitura_s: float) -> list[dict]:
+        """Os itens do catálogo que o modelo lê para escolher o da linha (pedido.candidatos). O banco que passa de leitura_s vira FonteIndisponivel."""
+        return self._chamar("pedido.candidatos", {"texto": texto, "nomes": nomes}, leitura_s=leitura_s)["itens"]
 
     def medidas(self, texto: str, rotulo: str, codigos: list[int]) -> list[dict]:
         """Um item do catálogo por medida, para a pergunta da medida que falta no pedido (pedido.medidas)."""
@@ -1367,6 +1367,7 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     central = cascata["usuario"]["papel"] == "central"
     token = cascata["token"]
     if metodo == "GET":
+        _aquecer_para_o_item()
         return _resposta(200, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=[], valores={}))
     campos = _formulario(evento, TAMANHO_MAXIMO_DO_CORPO + visual.LINHAS_DO_PEDIDO * TAMANHO_DA_LINHA_DO_PEDIDO)
     if not _token_confere(campos, segredo, sessao):
@@ -1451,7 +1452,7 @@ def _procurar(fonte: Fonte, usuario_id: int, textos: list[str]) -> dict[str, dic
     return {t: e for parte, volta in zip(partes, voltas, strict=True) for t, e in zip(parte, volta, strict=True)}
 
 
-TRES_OPCOES_A_VISTA = "PEDIDO_TRES_OPCOES"      # ligadas pela Decisão 319 (Ramon, 27/12/2026, às 18:00: "Sim, três opções"). O valor "nao" desliga sem publicar de novo
+TRES_OPCOES_A_VISTA = "PEDIDO_TRES_OPCOES"      # ligadas pela Decisão 319 (Ramon, 27/12/2026, às 18:00: "Sim, três opções") e, desde 31/12/2026, em toda linha. O valor "nao" desliga sem publicar de novo
 
 
 def _linha_nova(fonte: Fonte, usuario_id: int, texto: str) -> dict:
@@ -1466,6 +1467,7 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, trouxe: boo
     a pessoa segue com a sugestão da busca, que já está na tela. O mesmo texto nunca paga duas vezes, porque a pergunta passa pela porta única (contato/respostas_guardadas.py): o que já tem item guardado veio com ele na
     consulta da linha, e aqui também é None.
     `trouxe` diz que a linha ficou com o item que a pessoa escolheu para outro texto. A consulta manteve esse item, e o que já se sabe do texto novo sai por aqui, para virar sugestão."""
+    inicio = time.perf_counter()      # antes dos módulos: na cópia que ainda não os tem, o tempo deles também é da pessoa
     from contato import escolha_do_item, item_ja_escolhido, respostas_guardadas
     from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
@@ -1473,24 +1475,47 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, trouxe: boo
         return None
     if texto.strip().isdigit():      # só dígitos é o código do item, e a busca já o acha
         return _linha_nova(fonte, usuario_id, texto) if trouxe else None
-    inicio, nome, guarda, escolha = time.perf_counter(), item_ja_escolhido.chave(texto), fonte.respostas_guardadas(usuario_id), {}
+    nome, guarda, escolha = item_ja_escolhido.chave(texto), fonte.respostas_guardadas(usuario_id), {}
+    falta = lambda: escolha_do_item.PRAZO_S - (time.perf_counter() - inicio)
+    nuvem.esperar_vaga_ate(time.monotonic() + falta())      # nem a fila do banco passa do prazo da pessoa
+
+    tempos: dict[str, int] = {}
+
+    def do_banco(nomes: list[str]) -> list[dict]:
+        comeco = time.perf_counter()
+        try:
+            return fonte.candidatos(texto, nomes, max(0.1, falta()))
+        finally:
+            tempos["ms_do_banco"] = round(1000 * (time.perf_counter() - comeco))
+
+    def anotar(evento: str, **dados: Any) -> None:
+        """Uma linha no registro por escolha: se o modelo respondeu, e quanto demoraram o banco, o modelo e o pedido inteiro. Nunca o texto do pedido."""
+        print(para_o_log(json.dumps({"evento": evento, **dados, **tempos, "ms": round(1000 * (time.perf_counter() - inicio))})))
+
+    def guardar_a_atrasada(tarde: dict) -> None:
+        """A resposta que passou do prazo. A nuvem congela a cópia quando a página sai, e a resposta termina de chegar quando a cópia atende o pedido seguinte."""
+        guarda.guardar(item_ja_escolhido.ASSUNTO, item_ja_escolhido.resposta(texto, tarde))
+        anotar("item-atrasado", custo=round(tarde["custo"], 5))
 
     def perguntar(_: list[str]) -> dict:
-        chave, prazo_s = juiz.chave_do_parametro(parametro), escolha_do_item.PRAZO_S - (time.perf_counter() - inicio)
-        escolha.update(escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes), chave, prazo_s=prazo_s,
-                                                medidas=lambda rotulo, codigos: fonte.medidas(texto, rotulo, codigos)))
+        _aquecer_para_o_item()      # enquanto o banco separa os finalistas. A conexão que a página abriu pode ter caído, ou estar noutra cópia
+        chave = juiz.chave_do_parametro(parametro)
+        escolha.update(escolha_do_item.escolher(texto, do_banco, chave, prazo_s=falta(),
+                                                medidas=lambda rotulo, codigos: fonte.medidas(texto, rotulo, codigos), atrasada=guardar_a_atrasada))
         dita = item_ja_escolhido.resposta(texto, escolha)[nome]
         return {nome: respostas_guardadas.Resposta(dita, inteira=dita["grau"] != item_ja_escolhido.FALTA_PENSAR)}
-    lidas, com_outra = guarda.ler(item_ja_escolhido.ASSUNTO, [nome])
+    lidas, com_outra = guarda.ler(item_ja_escolhido.ASSUNTO, [nome], max(0.1, falta()) if guarda.espera else None)
     try:
         respostas_guardadas.perguntar_uma_vez("item_do_pedido", [nome], perguntar, guarda, lidas, com_outra, espera_s=escolha_do_item.ESPERA_PELA_OUTRA_S)
         if not escolha:      # já guardada, e a consulta da linha veio com ela. A que outra pessoa pediu agora e chegou na espera ainda não está na página
-            print(para_o_log(json.dumps({"evento": "item-escolhido", "por": "guardado", "custo": 0})))
+            anotar("item-escolhido", por="guardado", custo=0)
             return _linha_nova(fonte, usuario_id, texto) if trouxe or nome not in lidas else None
     except (escolha_do_item.EscolhaIndisponivel, juiz.ErroDoJuiz, FonteIndisponivel) as erro:
-        print(para_o_log(json.dumps({"evento": "item-sem-modelo", "motivo": type(erro).__name__})))      # nunca o texto do pedido
+        anotar("item-sem-modelo", motivo=type(erro).__name__)
+        if isinstance(erro, FonteIndisponivel):      # o banco não respondeu no prazo: a linha fica com a sugestão da busca, e o programa do Mac pensa o texto depois
+            fonte.anotar_o_que_falta_pensar(usuario_id, item_ja_escolhido.resposta(texto, {"por": "conta"}))
         return None
-    print(para_o_log(json.dumps({"evento": "item-escolhido", "por": escolha["por"], "custo": round(escolha["custo"], 5)})))
+    anotar("item-escolhido", por=escolha["por"], custo=round(escolha["custo"], 5), ia=escolha.get("ia"), ms_do_modelo=escolha.get("ms_do_modelo"))
     if escolha["por"] != "escolha":      # o modelo não terminou de pensar, e só o texto fica na lista do que falta
         fonte.anotar_o_que_falta_pensar(usuario_id, item_ja_escolhido.resposta(texto, escolha))
     primeiro = escolha["itens"][0]
@@ -1499,7 +1524,9 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, trouxe: boo
 
 
 def _a_vista(escolha: dict) -> list[dict]:
-    return [] if os.environ.get(TRES_OPCOES_A_VISTA) == "nao" else escolha.get("a_vista") or []
+    """As três opções da linha, com a mais provável na frente. Um item só não é escolha, e fica na lista."""
+    a_vista = escolha.get("a_vista") or []
+    return [] if os.environ.get(TRES_OPCOES_A_VISTA) == "nao" or len(a_vista) < 2 else a_vista
 
 
 def _medida(escolha: dict) -> dict | None:
@@ -1523,6 +1550,7 @@ def _encaixar(fonte: Fonte, usuario_id: int, linhas: list[dict]) -> None:
         elif l["procura"]:
             l["nada"] = l["procura"]
     achados.update(_procurar(fonte, usuario_id, [t for t in (l["busca"] or l["texto"] for l in linhas) if t not in achados]))
+    achados = {t: _com_as_tres(t, e) for t, e in achados.items()}
     # o item que a linha já tem pode não estar na lista de agora, porque só o modelo o achou ou porque a lista mudou: ele é achado pelo código e continua
     de_fora = {l["n"]: l["item"] for l in linhas if l["aplicada"] == (l["busca"] or l["texto"]) and re.fullmatch(r"(material|servico):\d{1,9}", l["item"])
                and l["item"] not in _opcoes(achados[l["busca"] or l["texto"]])[1]}
@@ -1537,6 +1565,15 @@ def _encaixar(fonte: Fonte, usuario_id: int, linhas: list[dict]) -> None:
         fica = l["aplicada"] in ("", texto) and l["item"] in [*chaves, *([visual.SEM_ITEM] if l["aplicada"] else [])]
         l["encaixe"] = {**achados[texto], "opcoes": opcoes, "escolhido": l["item"] if fica else (chaves[0] if chaves else visual.SEM_ITEM)}
         l["aplicada"], l["a_vista"], l["medida"] = texto, _a_vista(achados[texto]), _medida(achados[texto])      # do texto que já tem item guardado (contato/item_ja_escolhido.py)
+
+
+def _com_as_tres(texto: str, encaixe: dict) -> dict:
+    """O que a busca trouxe para um texto sem item guardado, com as três opções da mesma regra da escolha do modelo (contato/contraria_o_pedido.py). É o que fica na linha quando o modelo não responde."""
+    if not encaixe["item"] or "a_vista" in encaixe:
+        return encaixe
+    from contato import contraria_o_pedido
+    itens = contraria_o_pedido.as_tres(texto, [encaixe["item"], *encaixe["alternativas"]])
+    return {**encaixe, "item": itens[0], "alternativas": itens[1:], "a_vista": itens[:contraria_o_pedido.A_VISTA]}
 
 
 def _opcoes(encaixe: dict) -> tuple[list[dict], list[str]]:
@@ -1630,7 +1667,8 @@ TOQUE = {"toque": "compras"}      # o endereço da função põe sempre requestC
 
 def _aprontar_a_copia() -> dict:
     """O que a primeira pessoa pagaria nesta cópia: os módulos que só entram quando a página pede e a chave do modelo que escolhe."""
-    from contato import fornecedores_na_tela, tela_compras_parecidas, vetor_de_sentido  # noqa: F401
+    from carga_mapa import rodada  # noqa: F401
+    from contato import escolha_do_item, fornecedores_na_tela, item_ja_escolhido, respostas_guardadas, tela_compras_parecidas, vetor_de_sentido  # noqa: F401
     from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     try:
@@ -1686,15 +1724,21 @@ def _o_vetor_no_prazo(adiantada: Future) -> tuple[str | None, dict[str, Any]]:
         return None, {"erro": "o vetor passou do prazo da pagina"}
 
 
-def _aquecer_o_modelo() -> None:
+def _aquecer_o_modelo(quantas: int | None = None) -> None:
     """Lê a chave e abre as conexões do modelo que escolhe enquanto o vetor e o banco trabalham. É só adiantamento: se falhar, a pergunta faz isso na hora dela."""
     from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     if parametro and nuvem.na_lambda():
         try:
-            juiz.aquecer(parametro)
+            juiz.aquecer(parametro, *([quantas] if quantas else []))
         except (juiz.ErroDoJuiz, OSError) as erro:
             print(para_o_log(f"[tela-do-piloto] aquecer o modelo: {type(erro).__name__}"), file=sys.stderr, flush=True)
+
+
+def _aquecer_para_o_item() -> None:
+    """Abre ao lado a conexão da escolha do item (contato/escolha_do_item.py), que faz uma pergunta só. Ninguém espera por ela."""
+    if nuvem.na_lambda():
+        threading.Thread(target=_aquecer_o_modelo, args=(1,), daemon=True).start()
 
 
 def adiantar_a_busca(objeto: str) -> Future:
