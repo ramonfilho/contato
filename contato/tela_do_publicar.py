@@ -11,6 +11,7 @@ import importlib.util
 from datetime import date
 from typing import Any
 
+from contato import estudo_dispensado
 from contato import etapas_da_compra as etapas
 from contato import regras_da_publicacao as regras
 from contato import regras_do_edital
@@ -38,27 +39,30 @@ def _do_edital(fonte: Any, usuario_id: int, numero: int) -> list[dict[str, Any]]
 def _os_campos(compra: dict, partes: list[dict[str, Any]]) -> tuple[dict[str, str], list[str]]:
     """({campo: o que já se sabe dele}, os outros dados que este edital pede pelo nome)."""
     gravados, faltam = {**compra["campos"].get("pronto", {}), "processo_no_sei": compra["campos"].get("pedido", {}).get("processo_no_sei", "")}, regras.faltas(partes)
-    da_capa, pedidos = regras.ja_digitados(partes), {regras.campo_da_falta(f) for f in faltam}
-    campos = {c: gravados.get(c) or da_capa.get(c, "") for c in regras.CAMPOS if c in regras.OBRIGATORIOS or c in pedidos or gravados.get(c)}
+    da_capa, pedidos = {"pregoeiro": compra.get("pregoeiro_de_antes", ""), **regras.ja_digitados(partes)}, {regras.campo_da_falta(f) for f in faltam}
+    campos = {c: gravados.get(c) or da_capa.get(c, "") for c in regras.CAMPOS if c in regras.obrigatorios(compra) or c in pedidos or gravados.get(c)}
     return campos, [f for f in faltam if regras.campo_da_falta(f) is None][:MAXIMO_DE_OUTROS]
 
 
 def _formulario(base: str, cascata: dict, compra: dict, partes: list[dict[str, Any]], de: str, digitado: dict[str, str], aberto: bool, sugerido: date) -> str:
     campos, outros = _os_campos(compra, partes)
     nomes = regras.nomes_dos_campos(compra)
+    sugerido_antes = bool(compra.get("pregoeiro_de_antes")) and campos.get("pregoeiro") == compra["pregoeiro_de_antes"] and "pregoeiro" not in digitado
     entradas = "".join(
         f'<div class="br-input"><label for="p-{c}">{_e(nomes[c][0])}</label><input id="p-{c}" name="{c}" type="text" maxlength="{120 if c == "pregoeiro" else 60}" required '
-        f'data-falta="Escreva {_e(nomes[c][1])}." value="{_e(digitado.get(c, valor))}" autocomplete="off"{" placeholder=" + chr(34) + "número/ano" + chr(34) if c.startswith("numero") else ""}></div>'
+        f'data-falta="Escreva {_e(nomes[c][1])}." value="{_e(digitado.get(c, valor))}" autocomplete="off"{" placeholder=" + chr(34) + "número/ano" + chr(34) if c.startswith("numero") else ""}{" aria-describedby=de-onde-o-pregoeiro" if c == "pregoeiro" and sugerido_antes else ""}>'
+        + ('<p class="ajuda" id="de-onde-o-pregoeiro">O nome veio da última compra. Troque se for outra pessoa.</p>' if c == "pregoeiro" and sugerido_antes else "") + "</div>"
         for c, valor in campos.items())
     entradas += "".join(
         f'<div class="br-input"><label for="p-outro-{n}">{_e(nome[0].upper() + nome[1:])}</label><input type="hidden" name="nome_{n}" value="{_e(nome)}"><input id="p-outro-{n}" name="outro_{n}" type="text" maxlength="300" '
         f'required data-falta="Preencha {_e(nome)}." value="{_e(digitado.get(f"outro_{n}", ""))}" autocomplete="off"></div>' for n, nome in enumerate(outros, 1))
     escolhido = digitado.get("dia_da_disputa") or compra["campos"].get("pronto", {}).get("dia_da_disputa", "")
     dia = escolhido if escolhido > sugerido.isoformat() else sugerido.isoformat()
+    o_dia, ajuda = (visual._campo_data("p-dia_da_disputa", "dia_da_disputa", "Dia da disputa", dia), f'<p class="ajuda">{_da_data(compra, partes, sugerido)} Troque só se precisar.</p>') if (
+        regras.obrigatorios(compra) == regras.OBRIGATORIOS) else ("", "")          # a compra sem licitação não tem dia de disputa
     cancelar = '<button class="br-button secondary" type="button" data-fecha="numeros">Cancelar</button>' if etapas.numeros_gravados(compra) else ""
     return (f'<form class="numeros" id="numeros" method="post" action="{_e(base)}{tc.PUBLICAR}" data-acende data-ui-protege{"" if aberto else " hidden"}>{tc.escondidos(cascata, compra, de, sugerido=sugerido.isoformat())}'
-            f'<div class="dois-campos">{entradas}{visual._campo_data("p-dia_da_disputa", "dia_da_disputa", "Dia da disputa", dia)}</div>'
-            f'<p class="ajuda">{_da_data(compra, partes, sugerido)} Troque só se precisar.</p>'
+            f'<div class="dois-campos">{entradas}{o_dia}</div>{ajuda}'
             f'<div class="acoes-linha"><button class="br-button primary" type="submit">Gravar e deixar pronto para publicar</button>{cancelar}<span class="quieto" data-o-que-falta role="status"></span></div></form>')
 
 
@@ -78,11 +82,13 @@ def _os_documentos(base: str, compra: dict) -> str:
     linhas += linha("Documento do pedido", f'Aberto {tc.quando(p["criado_em"])}.', tc.pagina_do_documento(base, compra, "pedido", "publicar"))
     for tipo in etapas.ETAPA_DO_DOCUMENTO:
         if d := compra["documentos"].get(tipo):
-            nome = etapas.NOMES_DOS_DOCUMENTOS[tipo][0]
+            nome = etapas.nome_do_documento(compra, tipo)
             baixa = (f'<a class="br-button secondary small" href="{tc.endereco(base, "/documento/baixar", p["id"], tipo=tipo)}" data-ui-baixa data-aviso="Arquivo baixado." aria-label="Baixar em PDF: {_e(nome)}">'
                      f'{icone("download")}<span>Baixar em PDF</span></a>') if pdf else ""
             linhas += linha(nome, f'Escrito {tc.quando(d["terminou_em"])}.' + (f' {d["corrigidas"]} {"parte corrigida" if d["corrigidas"] == 1 else "partes corrigidas"} à mão.' if d["corrigidas"] else ""),
                             tc.pagina_do_documento(base, compra, tipo, "publicar"), baixa)
+        elif tipo == "estudo_tecnico" and estudo_dispensado.sem_estudo_novo(compra):
+            linhas += linha(etapas.nome_do_documento(compra, tipo), "Vem de uma compra anterior que pede a mesma coisa." if estudo_dispensado.chave(compra) else "A compra segue sem ele, com a justificativa aprovada.", tc.pagina_do_documento(base, compra, tipo, "publicar"))
         if tipo == "estudo_tecnico":
             total = (compra["precos"] or {}).get("total")
             linhas += linha("Pesquisa de preços", f"Valor da compra: {visual.reais(visual.Decimal(str(total)))}." if total is not None else "Fechada pelo setor de compras.", tc.endereco(base, tc.PRECOS, p["id"], de="publicar"))
