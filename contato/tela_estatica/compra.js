@@ -48,6 +48,18 @@
     });
   };
   var usando = function (parte) { return parte.contains(document.activeElement); };
+  // o campo está diferente do que veio do servidor
+  var diferente = function (c) {
+    if (c.type === 'radio' || c.type === 'checkbox') { return c.checked !== c.defaultChecked; }
+    if (c.options) { return c.selectedIndex !== Math.max(0, todos('option', c).findIndex(function (o) { return o.defaultSelected; })); }
+    return c.type !== 'hidden' && c.value !== c.defaultValue;
+  };
+  // o quadro que nenhuma resposta do sistema troca: espera a lista das três, ou a pessoa mexe nele. O cursor sozinho não diz isso, porque no Safari o botão e a opção clicados não ficam com ele. Por isso contam também o formulário
+  // aberto, o texto ou a marca diferente do que veio do servidor e o botão apertado agora
+  var emUso = function (quadro) {
+    return usando(quadro) || quadro.matches(':active') || !!$('[data-as-tres],form.devolver:not([hidden]),form.campos-da-etapa:not([hidden])', quadro)
+      || todos('input,select,textarea', quadro).some(function (c) { return c.name && diferente(c); });
+  };
   // a linha do plano de quem confirmou antes de ela chegar entra sozinha na página da compra, já marcada, com o aviso. A escolha que a pessoa já fez ali não muda
   var daLinha = $('form[data-linha-da-compra]');
   if (daLinha) {
@@ -86,15 +98,15 @@
     document.addEventListener('submit', function (e) { if (!e.defaultPrevented) { para(); } }); window.addEventListener('pagehide', para);
     pede();
   });
-  // quando o sistema anda com a compra sozinho, só o que mudou é trocado, e a parte em que ela está escrevendo fica como está
+  // quando o sistema anda com a compra sozinho, só o que mudou é trocado, e o quadro em uso fica como está
   function trocaOQueMudou() {
     var corta = new AbortController();      // quem sai da página encerra a busca. Cortada pela troca de página, ela virava erro no Safari
     window.addEventListener('pagehide', function () { corta.abort(); });
     fetch(location.pathname + location.search, { credentials: 'same-origin', signal: corta.signal }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
       var nova = new DOMParser().parseFromString(html, 'text/html');
       ['nav.etapas', '.fita', '.cabeca-compra', '#responder', '#forma', '[aria-labelledby="h-etapas"]', '[aria-labelledby="h-docs"]', '[aria-labelledby="h-itens"]', '[aria-labelledby="h-hist"]'].forEach(function (onde) {
-        var velha = $(onde), outra = nova.querySelector(onde), aberta = velha && $('form.campos-da-etapa:not([hidden])', velha);
-        if (velha && outra && !usando(velha) && !(onde === '#forma' && aberta)) { velha.replaceWith(document.importNode(outra, true)); }
+        var velha = $(onde), outra = nova.querySelector(onde);
+        if (velha && outra && !emUso(velha)) { velha.replaceWith(document.importNode(outra, true)); }
       });
     }).catch(function () {});
   }
@@ -155,12 +167,7 @@
     var mexeu = {}, dela = function (el) { var f = el.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } };
     ((completar.getAttribute('data-mexeu') || '') + (completar.hasAttribute('data-recusada') ? ' entrega variacao preco' : '')).split(' ').forEach(function (nome) { mexeu[nome] = 1; });
     var campos = function (r) { return todos('input,select,textarea', r).filter(function (c) { return c.name && c.closest('[data-assunto]'); }); };
-    var mudou = function (c) {
-      if (c.type === 'radio' || c.type === 'checkbox') { return c.checked !== c.defaultChecked; }
-      if (c.options) { return c.selectedIndex !== Math.max(0, todos('option', c).findIndex(function (o) { return o.defaultSelected; })); }
-      return c.type !== 'hidden' && c.value !== c.defaultValue;
-    };
-    var devolvidos = campos(completar).filter(mudou); devolvidos.forEach(dela);
+    var devolvidos = campos(completar).filter(diferente); devolvidos.forEach(dela);
     // o envio que caiu volta pelo pacote, que liga depois deste arquivo e avisa cada campo mexido (aoMexer). Com o rascunho na página, a frase é uma só: a do servidor, que sabe se a confirmação entrou
     document.addEventListener('ui:pronto', function () {
       var doPacote = completar.previousElementSibling;

@@ -1,6 +1,6 @@
 ## Sem tag, 31/12/2026 (branch obra-primeira-parte)
 
-A primeira parte da compra de obra. A engenharia manda o projeto e a planilha, e o sistema prepara o que vai em volta. Este ramo junta o `cortes-dia-4` e entra depois dele. O pacote dos preços (#487) saiu daqui. Não tem
+A primeira parte da compra de obra. A engenharia manda o projeto e a planilha, e o sistema prepara o que vai em volta. Este ramo junta o `cortes-dia-4` (até 6e27af76) e entra depois dele. O pacote dos preços (#487) saiu daqui. Não tem
 migração própria: os dados cabem em `campo_da_compra`.
 
 - **O tipo.** O sistema reconhece sozinho a obra e o serviço de engenharia, pelo grupo do item no Catálogo Federal ou, no item sem código, pelo começo da frase. "Limpeza com mão de obra" e "tinta para a
