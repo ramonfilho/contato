@@ -48,9 +48,16 @@
   };
   var escolhidasDaVerba = function (f) { return f.elements_mais.value ? f.elements_mais.value.split('|') : []; };
   var campoDaVerba = function (el) { var f = daVerba(el); f.elements_mais = $('[name="dotacao_mais"]', f); return f; };
+  // a fonte do dinheiro sai da lista oficial, e nunca do que está escrito ao lado do código. Na resposta ela vem depois do sinal ~ (contato/fonte_do_dinheiro.py)
+  var marcaAFonte = function (li, fonte) {
+    var s = $('[data-fonte]', li), tem = function (x) { return Array.prototype.some.call(s.options, function (o) { return x && o.value === x; }); };
+    if (fonte && !tem(fonte) && fonte.length === 8 && tem(fonte.slice(1, 5))) { s.add(new Option(fonte, fonte)); }
+    s.value = tem(fonte) ? fonte : ''; li.setAttribute('data-verba', li.getAttribute('data-verba').split('~')[0] + '~' + s.value);
+  };
   var linhaDaVerba = function (f, v, botao) {
     var li = $('[data-molde-da-verba]', f).content.firstElementChild.cloneNode(true), b = $('button', li);
-    li.setAttribute('data-verba', v.codigo); $('[data-nome]', li).textContent = v.nome; $('[data-codigo]', li).textContent = v.codigo;
+    li.setAttribute('data-verba', v.codigo); $('[data-nome]', li).textContent = v.nome; $('[data-codigo]', li).textContent = v.codigo.split('~')[0];
+    if (!v.pergunta || botao) { $('[data-da-fonte]', li).remove(); } else { marcaAFonte(li, v.codigo.split('~')[1]); if (v.naLei) { $('[data-aviso-da-fonte]', li).textContent = 'Use quando o dinheiro é de outra fonte, como o que sobrou de anos anteriores.'; } }
     if (botao) { b.textContent = botao; b.removeAttribute('data-tira-a-verba'); b.setAttribute('data-poe-a-verba', ''); }
     b.setAttribute('aria-label', (botao || 'Tirar') + ' a verba ' + v.codigo);
     return li;
@@ -62,10 +69,19 @@
     if (dito.length < 2) { return; }
     var marcada = $('[name="dotacao"]:checked', f), ja = escolhidasDaVerba(f).concat(marcada ? [marcada.value] : []), porCodigo = numeros.length > 2 && !/[a-z]{3}/i.test(dito), palavras = semAcento(dito).split(/\s+/);
     var todas = aLei().filter(function (v) { return ja.indexOf(v.codigo) < 0 && (porCodigo ? v.numeros.indexOf(numeros) >= 0 : palavras.every(function (p) { return v.busca.indexOf(p) >= 0; })); });
+    // o código inteiro, com a fonte que a lei não tem, o ano ou outra coisa escrita depois dele: valem as linhas que a lei tem para ele
+    var inteiro = porCodigo && numeros.length > 23, doCodigo = [];
+    if (inteiro) { [25, 23].forEach(function (n) { if (!doCodigo.length) { doCodigo = aLei().filter(function (v) { return v.numeros.indexOf(numeros.slice(0, n)) === 0; }); } }); }
+    if (!todas.length) { todas = doCodigo.filter(function (v) { return ja.indexOf(v.codigo) < 0; }); }
     todas.slice(0, 8).forEach(function (v) { achadas.appendChild(linhaDaVerba(f, v, 'Usar')); });
     if (todas.length > 8) { diz('Há mais ' + (todas.length - 8) + '. Escreva mais uma palavra ou mais números.'); }
     // a lei não traz o crédito aberto depois dela, e a do ano novo pode não ter chegado: o código inteiro ainda pode ser usado
-    if (!todas.length && porCodigo && numeros.length >= 18 && ja.indexOf(dito) < 0) { diz('Este código não está na lei do orçamento que o sistema tem. Confira os números antes de usar.'); achadas.appendChild(linhaDaVerba(f, { codigo: dito, nome: 'Fora da lista' }, 'Usar')); }
+    var sem = dito.replace(/[|~]/g, ' ');
+    if (doCodigo.length) { sem = doCodigo[0].codigo.split('.').slice(0, -1).join('.'); achadas.appendChild(linhaDaVerba(f, { codigo: sem + '~' + numeros.slice(25), nome: 'Outra fonte. ' + doCodigo[0].nome, naLei: true }, 'Usar')); }
+    else if (!todas.length && porCodigo && numeros.length >= 18 && !ja.some(function (c) { return c.split('~')[0] === sem; })) {
+      diz('Este código não está na lei do orçamento que o sistema tem. Confira os números antes de usar.');
+      achadas.appendChild(linhaDaVerba(f, { codigo: sem + '~' + numeros.slice(25), nome: 'Fora da lista' }, 'Usar'));
+    }
     else if (!todas.length) { diz(ja.some(function (c) { return porCodigo && c.replace(/\D/g, '').indexOf(numeros) >= 0; }) ? 'Esta verba já está na compra.' : 'Nenhuma verba desta secretaria tem isso. Tente outra palavra, como o nome do serviço.'); }
   };
   var abreABusca = function (f, abre) {
@@ -76,9 +92,14 @@
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Enter' || e.target.id !== 'procura-a-verba') { return; }
     e.preventDefault();          // Enter na busca não envia o pedido. Com um resultado só, ele é escolhido
-    var unico = todos('[data-poe-a-verba]', daVerba(e.target)); if (unico.length === 1) { unico[0].click(); }
+    var achados = todos('[data-poe-a-verba]', daVerba(e.target)), daLei = achados.filter(function (b) { return b.closest('[data-verba]').getAttribute('data-verba').indexOf('~') < 0; }), unico = daLei.length ? daLei : achados;
+    if (unico.length === 1) { unico[0].click(); }
   });
   document.addEventListener('change', function (e) {
+    if (e.target.matches('[data-lista-das-verbas] [data-fonte]')) {
+      var linha = e.target.closest('[data-verba]'), campo = campoDaVerba(linha); marcaAFonte(linha, e.target.value);
+      mudouAVerba(campo, todos('[data-lista-das-verbas] [data-verba]', campo).map(function (li) { return li.getAttribute('data-verba'); })); return;
+    }
     if (e.target.name !== 'dotacao' || !daVerba(e.target)) { return; }
     var f = campoDaVerba(e.target), v = e.target.value;
     $('[data-mais-verbas]', f).hidden = v === 'registro';
@@ -91,9 +112,10 @@
     var f = campoDaVerba(b), li = b.closest('[data-verba]'), codigo = li && li.getAttribute('data-verba');
     if (b.hasAttribute('data-procura-a-verba')) { abreABusca(f, true); return; }
     if (b.hasAttribute('data-poe-a-verba')) {
-      $('[data-lista-das-verbas]', f).appendChild(linhaDaVerba(f, { codigo: codigo, nome: $('[data-nome]', li).textContent }));
+      var pergunta = codigo.indexOf('~') >= 0, naLei = pergunta && aLei().some(function (v) { return v.codigo.indexOf(codigo.split('~')[0] + '.') === 0; });
+      var posta = linhaDaVerba(f, { codigo: codigo, nome: $('[data-nome]', li).textContent, pergunta: pergunta, naLei: naLei }); $('[data-lista-das-verbas]', f).appendChild(posta); codigo = posta.getAttribute('data-verba');
       $('#procura-a-verba', f).value = ''; $('[data-achadas]', f).textContent = '';
-      mudouAVerba(f, escolhidasDaVerba(f).concat([codigo])); abreABusca(f, false); $('[data-procura-a-verba]', f).focus();
+      mudouAVerba(f, escolhidasDaVerba(f).concat([codigo])); abreABusca(f, false); ($('[data-fonte]', posta) || $('[data-procura-a-verba]', f)).focus();
       return;
     }
     li.remove(); mudouAVerba(f, escolhidasDaVerba(f).filter(function (c) { return c !== codigo; })); $('[data-procura-a-verba]', f).focus();

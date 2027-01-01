@@ -67,6 +67,8 @@ def do_texto(um: Mapping[str, Any] | None, antes: str, texto: str) -> tuple[str,
     na_tela, marcado = verba_da_compra.mostrar(antes, um), verba_da_compra.marcar(texto, [um["valor"]] if um else [])
     ja_tinha = [] if um else [c.texto for c in verba_da_compra.os_codigos(antes)]          # a compra antiga, em que o código ainda mora no texto
     novos = [c.escrito for c in verba_da_compra.os_codigos(marcado) if c.texto not in ja_tinha]
+    if any(c.ao_lado for c in verba_da_compra.os_codigos(marcado) if c.texto not in ja_tinha):          # o ano, o telefone ou a ficha ao lado do código: gravar o apagaria do texto dela
+        raise DotacaoInvalida(NO_CAMPO)
     # os nomes da ação e da despesa que o sistema escreve depois do código podem ter número, e ele não é da verba
     nomes = [str(n) for v in verba_da_compra.lista(um["valor"] if um else None) for n in (v.get("nome_da_acao"), v.get("natureza")) if n]
     a, d = na_tela, texto

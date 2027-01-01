@@ -85,6 +85,8 @@ def _formularios(corpo):
             campos[nome] = html.unescape(texto) or "papel sulfite"
         for marca, opcoes in re.findall(r"<select\b([^>]*)>(.*?)</select>", dentro, re.S):
             valores = [html.unescape(v) for v in re.findall(r'<option value="([^"]*)"', opcoes)]
+            if "name" not in _atributos(marca):          # a fonte do dinheiro só preenche o campo da verba, e o navegador não a envia
+                continue
             campos[_atributos(marca)["name"]] = next((v for v in valores if v), "")
         a = _atributos(abre)
         botoes = [_atributos(b) for b in re.findall(r"<button\b([^>]*)>", dentro)]

@@ -16,7 +16,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from contato import codigo_da_dotacao, regras_do_edital
+from contato import codigo_da_dotacao, fonte_do_dinheiro, regras_do_edital
 
 TITULO = "Previsão de recursos, para assinar"
 CONTAGEM = ZoneInfo("America/Sao_Paulo")
@@ -46,10 +46,11 @@ def por_ano(total: Decimal, meses: int, hoje: date) -> list[tuple[int, int, Deci
 
 
 def _colunas(verba: Mapping[str, Any]) -> list[str]:
-    """As quatro colunas do formulário: a unidade, o projeto ou atividade, o elemento e a fonte. A verba escolhida na lei do orçamento traz os nomes, e da outra saem os números do código."""
+    """As quatro colunas do formulário: a unidade, o projeto ou atividade, o elemento e a fonte. A verba escolhida na lei do orçamento traz os nomes, e da outra saem os números do código.
+    A fonte que não está na lista oficial não sai (contato/fonte_do_dinheiro.py)."""
     lido = codigo_da_dotacao.ler(str(verba.get("codigo") or "")) or codigo_da_dotacao.Codigo("", 0)
     acao = " ".join(str(verba[k]) for k in ("acao", "nome_da_acao") if verba.get(k))
-    return [str(verba.get("unidade") or lido.unidade), acao or lido.acao, str(verba.get("natureza") or lido.natureza), str(verba.get("fonte") or lido.fonte)]
+    return [str(verba.get("unidade") or lido.unidade), acao or lido.acao, str(verba.get("natureza") or lido.natureza), fonte_do_dinheiro.oficial(verba.get("fonte")) or lido.fonte]
 
 
 def quadro_da_dotacao(verbas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
