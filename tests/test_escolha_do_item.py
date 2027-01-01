@@ -32,24 +32,60 @@ def codigos(saida):
     return [i["codigo"] for i in saida["itens"]]
 
 
-def test_vale_a_escolha_do_modelo_numa_pergunta_so_e_sem_duvida_nada_fica_a_vista():
-    modelo = Modelo()
+def a_vista(saida):
+    return [i["codigo"] for i in saida["a_vista"]]
+
+
+@pytest.mark.parametrize("maior,duvidou", [("2, 3, 1, 95", False), ("2, 3, 1, 70", False), ("2, 3, 1, 69", True)])
+def test_vale_a_escolha_do_modelo_numa_pergunta_so_e_as_tres_ficam_sempre_a_vista(maior, duvidou):
+    """Ramon, 31/12/2026: "Se o item certo aparece nas três escolhas recomendadas, beleza. Se não reprovado total"."""
+    modelo = Modelo(maior)
     saida = escolher(modelo)
-    assert (codigos(saida), saida["por"], saida["duvidou"], saida["a_vista"], len(modelo.corpos)) == ([22, 33, 11, 44], "escolha", False, [], 1)
+    assert (codigos(saida), saida["por"], saida["duvidou"], a_vista(saida), len(modelo.corpos)) == ([22, 33, 11, 44], "escolha", duvidou, [22, 33, 11], 1)
 
 
-@pytest.mark.parametrize("maior,a_vista", [("2, 3, 1, 69", [22, 33]), ("2, 3, 1, 70", []), ("2, 1, 30", [])])
-def test_a_certeza_baixa_mostra_as_opcoes_quando_elas_sao_coisas_diferentes(maior, a_vista):
-    saida = escolher(Modelo(maior))      # o 11 é a mesma fita com outra largura
-    assert [i["codigo"] for i in saida["a_vista"]] == a_vista and codigos(saida)[0] == 22
+VENTILADORES = [{**ITENS[0], "codigo": c, "descricao": d} for c, d in ((1, "VENTILADOR, TIPO: COLUNA, TIPO HÉLICE: 03 PÁS, DIÂMETRO: 40 CM"), (2, "VENTILADOR, TIPO: COLUNA, DIÂMETRO: 45 CM"),
+                                                                    (3, "VENTILADOR, TIPO: COLUNA, DIÂMETRO: 40 CM"), (4, "VENTILADOR, TIPO: COLUNA, COR: PRETA"), (5, "VENTILADOR, TIPO: COLUNA"))]
+
+
+@pytest.mark.parametrize("maior,por,tres", [("1, 2, 3, 95", "escolha", [3, 1, 2]), (None, "conta", [3, 4, 1])])
+def test_o_que_contraria_o_pedido_perde_a_frente_e_as_tres_do_modelo_ficam(maior, por, tres):
+    """O de 6 pás não existe: o de 40 cm que não diz as pás vai para a frente do de 3 pás. Com o modelo, nenhum item de fora entra."""
+    saida = escolher(Modelo(maior), texto="ventilador de coluna 6 pás 40 cm", itens=VENTILADORES)
+    assert (a_vista(saida), saida["por"]) == (tres, por) and sorted(codigos(saida)) == [1, 2, 3, 4, 5]
+
+
+def test_com_certeza_o_outro_tipo_vai_para_o_fim_das_tres():
+    servico = {**ITENS[0], "tipo": "servico", "codigo": 9, "descricao": "LOCAÇÃO DE EQUIPAMENTO"}
+    itens = [ITENS[0], servico, *ITENS[1:]]
+    assert a_vista(escolher(Modelo("1, 2, 3, 95"), itens=itens)) == [11, 22, 9] and a_vista(escolher(Modelo("1, 2, 3, 40"), itens=itens)) == [11, 9, 22]
 
 
 @pytest.mark.parametrize("maior,demora", [(None, 0.0), ("3, 95", 1.0), ("não sei", 0.0), ("99, 95", 0.0)])
 def test_sem_resposta_que_sirva_fica_o_primeiro_da_conta_dentro_do_prazo(maior, demora):
     comeco = time.perf_counter()
     saida = escolher(Modelo(maior, demora), prazo_s=0.3)
-    assert (codigos(saida), saida["por"]) == ([11, 22, 33, 44], "conta") and time.perf_counter() - comeco < 0.6
+    assert (codigos(saida), a_vista(saida), saida["por"]) == ([11, 33, 44, 22], [11, 33, 44], "conta") and time.perf_counter() - comeco < 0.6
     assert demora or 0 < saida["custo"] < 0.01      # a pergunta que não voltou também se paga
+
+
+def test_sem_o_modelo_as_tres_sao_coisas_diferentes_e_tres_tamanhos_do_mesmo_nao_gastam_as_opcoes():
+    itens = [{"tipo": "material", "codigo": n, "descricao": d} for n, d in enumerate([
+        "POSTE, MATERIAL: CONCRETO, ALTURA: 9 M", "POSTE, MATERIAL: CONCRETO, ALTURA: 11 M", "POSTE, MATERIAL: AÇO, ALTURA: 9 M", "POSTE, MATERIAL: AÇO, ALTURA: 7 M", "POSTE, MATERIAL: MADEIRA"])]
+    assert [i["codigo"] for i in escolha.diferentes(itens, "poste de 9 metros")] == [0, 2, 4] and len(escolha.diferentes(itens[:2])) == 1
+    assert len(escolha.diferentes(itens, "poste de concreto de 9 metros")) == 1      # o pedido já diz qual
+
+
+@pytest.mark.parametrize("um,outro,tipos,sao_diferentes", [
+    ("LEGUME EM CONSERVA, TIPO: AZEITONA VERDE", "LEGUME EM CONSERVA, TIPO: AZEITONA PRETA", "mm", True),
+    ("MARRETA, MATERIAL: AÇO FORJADO E TEMPERADO", "MARRETA, MATERIAL: AÇO FORJADO SAE 1045", "mm", False),
+    ("LUMINÁRIA, TIPO: PÚBLICA", "LUMINÁRIA ILUMINAÇÃO PÚBLICA, LÂMPADA: LED", "mm", False),
+    ("LICENCIAMENTO DE DIREITOS PERMANENTES DE USO PARA SERVIDOR", "LICENCIAMENTO DE DIREITOS PERMANENTES DE USO PARA ESTAÇÃO", "ss", False),
+    ("INSTALACAO / MANUTENCAO - CERCA / ALAMBRADO", "OBRAS CIVIS PUBLICAS ( CONSTRUCAO )", "ss", True),
+    ("PELICULA FILTRO SOLAR", "INSTALACAO DE PELICULA FILTRO SOLAR", "ms", True)])
+def test_so_e_outra_coisa_o_que_muda_o_que_chega_na_prefeitura(um, outro, tipos, sao_diferentes):
+    itens = [{"tipo": {"m": "material", "s": "servico"}[t], "codigo": n, "descricao": d} for n, (t, d) in enumerate(zip(tipos, (um, outro), strict=True))]
+    assert escolha.diferentes(itens, "um pedido qualquer") == (itens if sao_diferentes else itens[:1])
 
 
 def test_sem_item_nenhum_a_linha_nao_muda():
@@ -84,25 +120,6 @@ def test_a_escolha_mais_cara_possivel_custa_menos_de_um_centavo():
     assert total < 0.01, total      # a régua do Ramon de 27/12/2026: "Uma consulta de servidor não pode custar mais do que 1 centavo de dólar para ser feito com qualidade."
 
 
-def test_as_tres_a_vista_mudam_a_compra_e_tres_tamanhos_do_mesmo_nao_aparecem():
-    itens = [{"tipo": "material", "codigo": n, "descricao": d} for n, d in enumerate([
-        "POSTE, MATERIAL: CONCRETO, ALTURA: 9 M", "POSTE, MATERIAL: CONCRETO, ALTURA: 11 M", "POSTE, MATERIAL: AÇO, ALTURA: 9 M", "POSTE, MATERIAL: AÇO, ALTURA: 7 M", "POSTE, MATERIAL: MADEIRA"])]
-    assert [i["codigo"] for i in escolha.diferentes(itens, "poste de 9 metros")] == [0, 2, 4] and escolha.diferentes(itens[:2]) == []
-    assert escolha.diferentes(itens, "poste de concreto de 9 metros") == []      # o pedido já diz qual
-
-
-@pytest.mark.parametrize("um,outro,tipos,sao_diferentes", [
-    ("LEGUME EM CONSERVA, TIPO: AZEITONA VERDE", "LEGUME EM CONSERVA, TIPO: AZEITONA PRETA", "mm", True),
-    ("MARRETA, MATERIAL: AÇO FORJADO E TEMPERADO", "MARRETA, MATERIAL: AÇO FORJADO SAE 1045", "mm", False),
-    ("LUMINÁRIA, TIPO: PÚBLICA", "LUMINÁRIA ILUMINAÇÃO PÚBLICA, LÂMPADA: LED", "mm", False),
-    ("LICENCIAMENTO DE DIREITOS PERMANENTES DE USO PARA SERVIDOR", "LICENCIAMENTO DE DIREITOS PERMANENTES DE USO PARA ESTAÇÃO", "ss", False),
-    ("INSTALACAO / MANUTENCAO - CERCA / ALAMBRADO", "OBRAS CIVIS PUBLICAS ( CONSTRUCAO )", "ss", True),
-    ("PELICULA FILTRO SOLAR", "INSTALACAO DE PELICULA FILTRO SOLAR", "ms", True)])
-def test_so_e_opcao_o_que_muda_o_que_chega_na_prefeitura(um, outro, tipos, sao_diferentes):
-    itens = [{"tipo": {"m": "material", "s": "servico"}[t], "codigo": n, "descricao": d} for n, (t, d) in enumerate(zip(tipos, (um, outro), strict=True))]
-    assert escolha.diferentes(itens, "um pedido qualquer") == (itens if sao_diferentes else [])
-
-
 def _no_mac(primeira, segunda, terceira=""):
     """Responde às leituras sem prazo na ordem em que elas saem, e guarda as perguntas."""
     fila, corpos = iter(["fita empacotamento", primeira, segunda, terceira]), []
@@ -112,7 +129,7 @@ def _no_mac(primeira, segunda, terceira=""):
 def test_sem_prazo_duas_leituras_iguais_nao_tem_duvida_e_a_segunda_le_os_itens_dos_nomes():
     corpos, perguntar = _no_mac("22, 11", "22, 55")
     saida = escolha.pensar_ate_o_fim("durex", lambda nomes: [NOVO, *ITENS] if nomes else ITENS, perguntar)
-    assert (codigos(saida)[:3], saida["a_vista"], saida["duvida"]) == ([22, 55, 11], [], False)
+    assert (codigos(saida)[:3], a_vista(saida), saida["duvida"]) == ([22, 55, 11], [22, 55, 11], False)
     assert [(c.get("output_config") or {}).get("effort") for c in corpos] == [None, "low", "medium"] and {c["max_tokens"] for c in corpos[1:]} == {escolha.MAX_TOKENS_SEM_PRAZO}
     assert "55." not in corpos[1]["messages"][0]["content"] and "55." in corpos[2]["messages"][0]["content"]
 
@@ -121,12 +138,12 @@ def test_sem_prazo_vale_a_segunda_leitura_quando_ela_escolhe_o_item_que_so_ela_l
     """A terceira lê a mesma lista da primeira. Ela votava sempre contra o item que só os nomes trouxeram, como o livro de ponto e a consultoria contábil dos 100 pedidos."""
     corpos, perguntar = _no_mac("33", "55", "33")
     saida = escolha.pensar_ate_o_fim("durex", lambda nomes: [NOVO, *ITENS] if nomes else ITENS, perguntar)
-    assert (codigos(saida)[:2], saida["duvida"], len(corpos)) == ([55, 33], True, 3) and [i["codigo"] for i in saida["a_vista"]] == [55, 33]
+    assert (codigos(saida)[:2], saida["duvida"], len(corpos)) == ([55, 33], True, 3) and a_vista(saida)[:2] == [55, 33]
 
 
-def test_sem_prazo_as_leituras_que_discordam_so_no_tamanho_nao_perguntam_nada():
+def test_sem_prazo_a_terceira_leitura_desempata_e_as_tres_ficam_a_vista():
     saida = escolha.pensar_ate_o_fim("durex", lambda nomes: ITENS, _no_mac("11", "22", "22")[1])
-    assert (codigos(saida)[:2], saida["duvida"], saida["a_vista"]) == ([22, 11], True, [])
+    assert (codigos(saida)[:2], saida["duvida"], a_vista(saida)[:2]) == ([22, 11], True, [22, 11])
 
 
 def test_a_conferencia_de_comprador_nasce_desligada_e_ligada_poe_na_frente_a_primeira_que_serve():
@@ -142,6 +159,6 @@ def test_a_conferencia_de_comprador_nasce_desligada_e_ligada_poe_na_frente_a_pri
 
 def test_sem_prazo_as_leituras_que_discordam_mostram_as_tres_e_a_terceira_desempata():
     saida = escolha.pensar_ate_o_fim("durex", lambda nomes: [NOVO, *ITENS] if nomes else ITENS, _no_mac("33", "44", "33, 11")[1])
-    assert codigos(saida)[:2] == [33, 44] and saida["duvida"] and [i["codigo"] for i in saida["a_vista"]][:2] == [33, 44]
+    assert codigos(saida)[:2] == [33, 44] and saida["duvida"] and a_vista(saida)[:2] == [33, 44]
     with pytest.raises(escolha.EscolhaIndisponivel):
         escolha.pensar_ate_o_fim("durex", lambda nomes: [], _no_mac("1", "1")[1])
