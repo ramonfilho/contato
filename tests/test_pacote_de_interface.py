@@ -261,11 +261,11 @@ def test_o_pedido_aberto_diz_o_numero_e_leva_a_ele_so_para_quem_o_ve(fonte):
     destino = _pede(fonte, central, secretaria="educacao")["headers"]["location"]
     numero = int(re.fullmatch(BASE + r"/completar\?processo=(\d+)&feito=aberta", destino)[1])       # antes da compra, os dados que completam o pedido
     aberta = abrir(fonte, "/completar", central, f"processo={numero}&feito=aberta")["body"]
-    assert "Complete o pedido" in aberta and f'data-ui-aviso="certo" role="status" data-tira="feito"><span>Pedido {re.search(r"PED-[0-9]{4}-[0-9A-F]{6}", aberta)[0]} aberto.' in aberta
+    assert "<h1>Documento do pedido</h1>" in aberta and "Atenção, preencha as partes abaixo para completar o pedido." in aberta and "data-ui-aviso" not in aberta          # o aviso de pedido pronto saiu (Ramon, 02/01/2027)
     corpo = abrir(fonte, "/compra", central, f"processo={numero}&feito=aberta")["body"]
     referencia = re.search(r"PED-\d{4}-[0-9A-F]{6}", corpo)[0]
     assert f'data-ui-aviso="certo" role="status" data-tira="feito"><span>Pedido {referencia} aberto.</span>' in corpo
-    assert f'href="{BASE}/compras-parecidas?processo={numero}&amp;de=compra"' in corpo            # o próximo passo é escolher o modelo
+    assert f'href="{BASE}/completar?processo={numero}">Continuar</a>' in corpo            # o próximo passo é completar o pedido, que é a etapa 1
     assert _pede(fonte, central, secretaria="educacao")["headers"]["location"] == destino       # o mesmo envio, com o mesmo número, devolve o mesmo pedido
     for quem, consulta, codigo in ((saude, f"processo={numero}&feito=aberta", 404), (central, "processo=999999&feito=aberta", 404), (central, "processo=abc&feito=aberta", 404),
                                    (central, f"processo={numero}", 200), (central, f"processo={numero}&feito=outra", 200)):
