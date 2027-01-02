@@ -120,27 +120,23 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 .filtros .tabela-plano .responsive{max-height:none;overflow:visible}.filtros .tabela-plano tbody tr{animation:none}.filtros .tabela-plano tbody tr:hover{background:none}
 .filtros .tabela-plano th{white-space:normal;top:64px;padding:12px 10px}.filtros .tabela-plano td{vertical-align:top;padding:12px 10px;overflow-wrap:anywhere}
 .filtros .tabela-plano th:first-child{width:25%;border-radius:9px 0 0 0}.filtros .tabela-plano th:nth-child(2){width:136px}.filtros .tabela-plano th:nth-child(3){width:198px}
-.filtros .tabela-plano [data-eliminar][hidden]{display:none}
+.filtros .tabela-plano th:last-child{width:140px;border-radius:0 9px 0 0}.filtros .tabela-plano .br-button[data-eliminar]{margin-top:4px}.filtros .tabela-plano [data-eliminar][hidden]{display:none}
 .filtros .tabela-plano :is(input,textarea,td>select){display:block;width:100%;min-width:0;min-height:40px;margin:0;padding:7px 10px;border:1px solid var(--border-color-alternative,#888);border-radius:8px;background:#fff;color:var(--bring-ink);font:inherit;resize:none;overflow:hidden}
 .filtros .tabela-plano td>select{appearance:none;padding-right:34px;background:#fff var(--abre) no-repeat right 8px center;text-overflow:ellipsis}
 .filtros .tabela-plano ::placeholder{color:var(--bring-muted);opacity:1}
 .filtros .tabela-plano td>*+*{margin-top:8px}.filtros .tabela-plano td>.lista-que-abre{margin-top:0}.filtros .tabela-plano td p{margin-bottom:0}
 .lista-que-abre[hidden]{display:none}.filtros .tabela-plano .lista-que-abre>ul{left:auto;right:0;width:min(720px,calc(100vw - 96px))}
-.outro-item summary{list-style:none;cursor:pointer}.outro-item summary::-webkit-details-marker{display:none}
+/* Procurar outro termo é um botão com borda, da altura do vizinho (Decisão 422) */
+.outro-item summary{display:inline-flex;align-items:center;vertical-align:top;width:max-content;list-style:none;cursor:pointer}.outro-item summary::-webkit-details-marker{display:none}
 .outro-item>div{display:grid;gap:8px;margin-top:8px;padding:12px;background:var(--bring-bg);border-radius:10px}.outro-item p:empty{display:none}
 .campo-e-botao{display:flex;gap:8px;align-items:center}.filtros .tabela-plano .campo-e-botao input{flex:1 1 0}
 .trocou{display:flex;gap:6px;align-items:flex-start;color:#0E5A17;font-weight:600}.trocou .ic{margin-top:4px}.trocou[hidden],[data-segue-sozinho][hidden]{display:none}
 [data-tem-cpf],[data-repetido]{font-weight:600}
 /* as duas saídas da linha, sempre à vista: procurar outro termo e seguir com o texto dela */
-.acoes-da-linha{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}.filtros .tabela-plano .acoes-da-linha [hidden]{display:none}
-/* Ver outros itens, Procurar outro termo, Continuar sem este item e Eliminar: o mesmo tamanho, um embaixo do outro (Decisão 422). Com um item escolhido, a lista mostra o nome dele e fica larga */
-.filtros .tabela-plano :is(.acoes-da-linha>.br-button:not([hidden]),.outro-item summary,[data-eliminar]:not([hidden]),.nada-escolhido>button){display:flex;align-items:center;justify-content:center;width:280px;max-width:100%;height:auto;min-height:44px;margin:0;padding-block:3px;white-space:normal}
-.filtros .tabela-plano .nada-escolhido>button{justify-content:flex-start;border-color:var(--bring-primary)}
-@media(min-width:1181px){
-  .filtros .tabela-plano th:last-child{width:0;padding:0}.filtros .tabela-plano th:nth-child(4){border-radius:0 9px 0 0}.filtros .tabela-plano tr[data-linha]{position:relative}
-  .filtros .tabela-plano td:has(>[data-eliminar]){padding:0}.filtros .tabela-plano [data-eliminar]{position:absolute;bottom:12px;left:calc(25% + 136px + 198px + 10px)}
-  .filtros .tabela-plano tr:has([data-eliminar]:not([hidden])) td[data-item]{padding-bottom:64px}
-}
+.acoes-da-linha{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}.acoes-da-linha .outro-item[open]{flex:1 1 100%}.filtros .tabela-plano .acoes-da-linha [hidden]{display:none}
+.filtros .acoes-da-linha>.br-button,.filtros .outro-item>summary{max-width:100%;height:auto;min-height:36px;padding-block:3px;white-space:normal}
+/* a borda tem 12 pontos a mais do que o texto tinha, e eles saem dos espaços, para a linha do pedido não crescer no computador */
+@media(min-width:1181px){.filtros .tabela-plano td>.acoes-da-linha{row-gap:5px;margin-top:5px;margin-bottom:-6px}}
 /* o botão que diz o que falta não aceita o clique, e a frase dele se lê como as outras */
 .filtros .acoes [value=abrir][aria-disabled=true]:not([data-ui-esperando]){background:#E3E9ED;color:#3D4C59;cursor:not-allowed}
 .mais-linhas{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}.mais-linhas [hidden]{display:none}.mais-linhas span{color:var(--bring-muted)}
@@ -151,7 +147,8 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
   .filtros .tabela-plano tr[data-linha]{display:grid;grid-template-columns:1fr 136px 198px;padding:4px 0;border-top:1px solid var(--bring-soft)}
   .filtros .tabela-plano td{display:block;min-width:0;border:0;padding:8px 10px}.filtros .tabela-plano td[data-item]{grid-column:1/-1}.filtros .tabela-plano td[data-item]:empty{display:none}
   .filtros .tabela-plano td[data-th]::before{content:attr(data-th);display:block;margin-bottom:4px;font-size:1rem;font-weight:600;color:var(--bring-muted)}
-  .filtros .tabela-plano td:has(>[data-eliminar]){grid-column:1/-1;padding-top:0}.filtros .tabela-plano td[data-th=""]::before{content:none}.filtros .tabela-plano td:has(>[data-eliminar][hidden]){display:none}
+  .filtros .tabela-plano td:has(>[data-eliminar]){grid-column:1/-1}.filtros .tabela-plano td[data-th=""]::before{content:none}.filtros .tabela-plano td:has(>[data-eliminar][hidden]){display:none}
+  .filtros .tabela-plano .br-button[data-eliminar]{min-height:44px;margin-top:0}
 }
 @media(max-width:640px){.filtros .tabela-plano tr[data-linha]{grid-template-columns:1fr}.campo-e-botao{flex-wrap:wrap}.filtros .tabela-plano .campo-e-botao input{flex:1 1 100%}}
 
