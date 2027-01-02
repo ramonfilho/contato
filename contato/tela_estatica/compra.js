@@ -284,7 +284,7 @@
         return tem !== null ? !tem : conta ? !conta(c) : false;
       });
     };
-    // a pergunta do Avançar e a frase Atenção só citam o que se preenche nesta página. data-tem é o que aqui só se lê, como a verba do edital em diante
+    // a pergunta do Avançar, a frase Atenção e o botão Completar o pedido só tratam do que se preenche nesta página. data-tem é o que aqui só se lê, como a verba do edital em diante
     var porPreencher = function () { return vazios().filter(function (c) { return c.getAttribute('data-tem') === null; }); };
     // com campo vazio não há botão de baixar no alto: o lugar dele é do Completar o pedido. Quando o servidor já diz que falta campo, só este vem, e fica
     var completa = $('.cabeca-compra a[href$="#primeiro-vazio"]'), baixar = $('.cabeca-compra a[data-ui-baixa]');
@@ -355,7 +355,7 @@
       // o botão Completar o pedido, da lista Compras, chega no primeiro campo vazio
       // sem nenhum vazio na tela, o que falta é avançar com o que está escrito, e o cursor vai para esse botão
       var leva = function () {
-        if (vazios().length) { vaiAoPrimeiro(vazios()); return; }
+        if (porPreencher().length) { vaiAoPrimeiro(porPreencher()); return; }
         var avanca = $('button[name="acao"][value="confirmar"]', completar); avanca.scrollIntoView({ block: 'center' }); avanca.focus({ preventScroll: true });
       };
       if (location.hash === '#primeiro-vazio') { setTimeout(leva, 50); }
