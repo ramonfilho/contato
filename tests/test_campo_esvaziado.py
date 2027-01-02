@@ -84,3 +84,13 @@ def test_dos_precos_em_diante_a_verba_esvaziada_segue_vazia(com_precos, lei, ban
     ate_a_requisicao(quem, termo="A vigência é de 12 meses.", compra=n)
     for _ in range(2):
         assert _marcada(site.pagina("saude", "/completar", f"processo={n}")) == ["outra"]
+
+
+def test_a_pagina_abre_e_grava_quando_a_verba_foi_gravada_antes_da_entrega(com_precos, lei, banco, quem, site):  # noqa: F811
+    from tests.test_compra_em_andamento import abrir
+    n = abrir(quem["saude"])
+    assert certo("complemento.trocar_verba", usuario_id=quem["saude"], processo_id=n, dotacao={"codigos": [VELHA + FONTE]})["feito"] is True
+    corpo = site.pagina("saude", "/completar", f"processo={n}")
+    assert 'name="endereco"' in corpo and _marcada(corpo) == [VELHA + FONTE]
+    r = site.abre("saude", "/completar", campos={"processo": str(n), "acao": "confirmar", "seguir": "0", "endereco": "Rua Dois, 225", "motivo": "", "data": "", "dotacao": VELHA + FONTE})
+    assert r["statusCode"] == 400 and "Rua Dois, 225" in html.unescape(r["body"]), "o que ela escreveu volta ao campo"
