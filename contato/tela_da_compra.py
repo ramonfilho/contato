@@ -260,7 +260,7 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
     p = compra["processo"]
     saida = [{"em": p["criado_em"], "oque": "Pedido aberto", "quem": quem_fez(compra, p["aberto_por"], True)}]
     if m := compra["modelo"]:
-        saida.append({"em": m["escolhida_em"], "oque": f'Modelo escolhido: {m["objeto"]}' if m["origem"] != "sem_modelo" else "A compra segue sem modelo", "quem": quem_fez(compra, m["usuario_id"], True)})
+        saida.append({"em": m["escolhida_em"], "oque": f'Modelo escolhido: {titulo_do_modelo(m["objeto"])}' if m["origem"] != "sem_modelo" else "A compra segue sem modelo", "quem": quem_fez(compra, m["usuario_id"], True)})
     for tipo, d in compra["documentos"].items():
         nome = etapas.nome_do_documento(compra, tipo) if d["estado"] != "nao" else etapas.NOMES_DOS_DOCUMENTOS[tipo][0]          # o que foi escrito para outra forma
         pela_secretaria = etapas.quem_escreve(tipo) == etapas.SECRETARIA
@@ -837,8 +837,8 @@ def _confirma_antes(cascata: dict, compra: dict, s: dict) -> bool:
 
 
 def estudo_por_confirmar(cascata: dict, compra: dict) -> bool:
-    """O estudo ainda não começou, e a forma e o tipo se confirmam na página da compra antes dele."""
-    return _confirma_antes(cascata, compra, etapas.situar(compra))
+    """O estudo ainda não começou, e a forma e o tipo se confirmam na página da compra antes dele. Depois de a pessoa dizer a forma, a página do estudo abre, mesmo sem o estudo começado."""
+    return not (compra.get("forma") or {}).get("escolha") and _confirma_antes(cascata, compra, etapas.situar(compra))
 
 
 def _confirmar_e_escrever(base: str, cascata: dict, compra: dict, digitado: dict[str, str]) -> str:
