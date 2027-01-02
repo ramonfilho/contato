@@ -520,6 +520,26 @@ tabelas_conferidas = ["compras-piloto.leitura_de_documentos_da_compra", "compras
 
 [[tabela]]
 banco = "compras-piloto"
+nome = "intencao_de_registro_de_precos"
+para_que = "A cópia das intenções de registro de preços do país que estão no prazo, com os itens de cada uma, para a página do estudo dizer quem está comprando o mesmo item."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/intencoes_de_registro.py"]
+por_que_nova = "Nenhuma tabela guarda compra de outro órgão que ainda vai abrir. As de compra guardam a publicada, com número de controle do portal nacional, que a intenção não tem."
+tabelas_conferidas = ["compras-piloto.compra_publicada_do_orgao", "compras-piloto.compra_de_orgao_fora_da_lista", "compras-piloto.compra_do_item", "compras-piloto.preco_de_compra_concluida", "compras-piloto.identidade_do_banco_e_ponto_de_parada_de_cada_fonte"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "consulta_as_intencoes"
+para_que = "O que cada compra achou na cópia das intenções de registro de preços, e se a secretaria entra com o outro órgão ou não. O estudo técnico leva as duas coisas."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/intencoes_de_registro.py"]
+por_que_nova = "campo_da_compra guarda até 200 letras por campo, e aqui fica a lista do que foi visto, que some da cópia depois do prazo. andamento_da_compra só aceita enviar, aprovar e devolver."
+tabelas_conferidas = ["compras-piloto.campo_da_compra", "compras-piloto.andamento_da_compra", "compras-piloto.escolha_da_compra_parecida", "compras-piloto.complemento_do_pedido"]
+
+[[tabela]]
+banco = "compras-piloto"
 nome = "registro_de_acesso"
 para_que = "Guarda por 6 meses quem entrou no sistema de compras, quando, de que endereço e o que abriu, mudou, baixou e aprovou. Não guarda senha nem texto digitado."
 grava = ["sisc"]
