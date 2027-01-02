@@ -188,38 +188,42 @@ def test_o_voltar_do_navegador_nao_apaga_os_papeis_que_outra_pessoa_marcou(naveg
     assert defeitos == [] and site.recusados == []
 
 
+VOLTOU = "O que você escreveu está de volta, e ainda não foi gravado."
+
+
+def sai_pelo_link(pg):
+    """O caminho para a lista das compras, sem tirar o cursor do campo."""
+    with pg.expect_navigation(url=re.compile("/compras$")):
+        pg.evaluate("() => { const a = document.createElement('a'); a.href = document.querySelector('a[href$=\"/compras\"]').href; a.textContent = 'x'; document.querySelector('#conteudo').append(a); a.click(); }")
+
+
 @pytest.mark.parametrize("largura", [390, 1280])
 @pytest.mark.parametrize("como", ["trocar o tipo", "mudar a forma", "sair pelo link"])
-def test_sair_sem_salvar_os_papeis_pergunta_antes(navegador, site, largura, como):  # noqa: F811
+def test_sair_sem_salvar_os_papeis_devolve_o_que_ela_escreveu(navegador, site, largura, como):  # noqa: F811
+    """A pergunta "Sair sem salvar?" saiu em 02/01/2027, porque a tela guarda o que a pessoa escreveu e devolve quando ela volta (decisão do chat)."""
     defeitos: list[str] = []
-    p = Pessoa(navegador, site, "saude", largura, defeitos)
+    p, compra = Pessoa(navegador, site, "saude", largura, defeitos), obra_pedida(site)
     pg = p.pg
-    pg.goto(f"{site.raiz}/compra?processo={obra_pedida(site)}")
+    pg.goto(f"{site.raiz}/compra?processo={compra}")
     pg.locator("label[for=chegou_projeto]").click()
     for campo, valor in ESCRITO.items():
         pg.fill(f"#{campo}", valor)
-
-    def sai():
-        if como == "trocar o tipo":
+    if como == "trocar o tipo":
+        with pg.expect_navigation(url=re.compile("feito=tipo")):
             p.clica("É serviço de engenharia")
-        elif como == "mudar a forma":
-            if not pg.locator("#campos-forma").is_visible():
-                pg.locator("[data-abre=campos-forma]").click()
-            pg.locator("label[for=forma-licitacao]").click()
+    elif como == "mudar a forma":
+        pg.locator("[data-abre=campos-forma]").click()
+        pg.locator("label[for=forma-licitacao]").click()
+        with pg.expect_navigation(url=re.compile("feito=(forma|andou)")):
             pg.locator("#campos-forma button[type=submit]").click()
-        else:
-            pg.evaluate("() => { const a = document.createElement('a'); a.href = document.querySelector('a[href$=\"/compras\"]').href; a.textContent = 'x'; document.querySelector('#conteudo').append(a); a.click(); }")
-    sai()
-    janela = pg.locator("dialog.ui-pergunta")
-    janela.wait_for()
-    assert "O que você mudou nesta página ainda não foi salvo." in janela.inner_text()
-    janela.get_by_role("button", name="Continuar editando").click()
-    janela.wait_for(state="detached")
-    assert nas_caixas(pg) == ESCRITO and pg.is_checked("#chegou_projeto")
-    # quem quer mesmo sair aperta Descartar, e a troca que ele pediu acontece
-    sai()
-    janela.get_by_role("button", name="Descartar").click()
-    pg.wait_for_url(re.compile({"trocar o tipo": "feito=tipo", "mudar a forma": "feito=(forma|andou)", "sair pelo link": "/compras$"}[como]))
+    else:
+        sai_pelo_link(pg)
+    pg.goto(f"{site.raiz}/compra?processo={compra}")
+    pg.locator("#obra", has_text=VOLTOU).wait_for()
+    assert nas_caixas(pg) == ESCRITO and pg.is_checked("#chegou_projeto") and pg.locator("[data-um-papel]:checked").count() == 1
+    quem = site.con().execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
+    gravado = site.chamar("compra.ler", {"usuario_id": quem, "processo_id": compra})["obra"]
+    assert not any(gravado.get(c) for c in ("valor", "data_base", "prazo", "chegaram")), "o aviso diz a verdade: nada foi gravado ainda"
     assert defeitos == [] and site.recusados == []
 
 
@@ -230,7 +234,7 @@ def compra_em(site, etapa, com_estudo):  # noqa: F811
     compra = site.chamar("pedido.abrir", {"usuario_id": dona, "secretaria": "saude", "itens": [{"tipo": None, "codigo": None, "quantidade": "1", "texto": "papel sulfite a4", "unidade": "resma"}]})["id"]
     site.chamar("compras_para_escolher.escolher", {"usuario_id": dona, "processo_id": compra, "tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "papel"})
     antes = "pedido"
-    for n, para in enumerate(("estudo-tecnico", "pesquisa-de-precos", "termo-de-referencia", "requisicao", "edital")):
+    for n, para in enumerate(("estudo-tecnico", "pesquisa-de-precos", "termo-de-referencia", "requisicao", "edital", "aprovacoes", "publicacao-e-disputa")):
         quando = f"2026-12-31T08:00:0{n}-03:00"
         movimento = con.execute("INSERT INTO movimento_do_processo (processo_id, tipo, de_etapa, para_etapa, usuario_id, feito_em) VALUES (%s, 'avanco', %s, %s, %s, %s) RETURNING id", (compra, antes, para, dona, quando)).fetchone()["id"]
         if para == "estudo-tecnico" and com_estudo:
@@ -238,6 +242,50 @@ def compra_em(site, etapa, com_estudo):  # noqa: F811
         antes = para
         if para == etapa:
             return compra
+
+
+def com_o_estudo_escrito(site):  # noqa: F811
+    compra = compra_em(site, "estudo-tecnico", False)
+    dona = {"usuario_id": site.con().execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]}
+    escrito = site.chamar("documento.comecar", {**dona, "processo_id": compra, "tipo": "estudo_tecnico"})["documento_id"]
+    site.chamar("documento.partes", {**dona, "documento_id": escrito, "redator": "Redator de teste", "partes": [{"ordem": 1, "chave": "p1", "titulo": "A necessidade"}]})
+    site.chamar("documento.gravar_parte", {**dona, "documento_id": escrito, "ordem": 1, "estado": "pronta", "texto": "As unidades precisam de papel."})
+    site.chamar("documento.terminar", {**dona, "documento_id": escrito})
+    return compra
+
+
+# a tela: quem escreve nela, a compra que chega até ela, o endereço, o formulário e o que a pessoa escreve
+OUTRAS = {
+    "correcao": ("saude", com_o_estudo_escrito, "/documento?processo={}&tipo=estudo_tecnico", "#corrigir-1", {"#texto-1": "As unidades precisam de papel para 12 meses."}),
+    "liberacoes": ("central", lambda s: compra_em(s, "aprovacoes", True), "/liberacoes?processo={}", "#liberar", {"#numero-da-liberacao": "12/2026", "#texto-da-liberacao": "Falta dizer o índice que corrige o preço."}),
+    "numeros": ("central", lambda s: compra_em(s, "publicacao-e-disputa", True), "/publicar?processo={}", "#numeros", {"#p-numero_do_processo": "201/2027", "#p-processo_no_sei": "26.0.000001234-5"})}
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+@pytest.mark.parametrize("onde", OUTRAS)
+def test_sair_sem_salvar_a_correcao_as_liberacoes_e_os_numeros_devolve_o_que_ela_escreveu(navegador, site, largura, onde):  # noqa: F811
+    """A mesma prova dos papéis da obra, nos outros três formulários de que a pergunta "Sair sem salvar?" saiu. O texto volta só para quem o escreveu."""
+    quem, prepara, pagina, formulario, escrito = OUTRAS[onde]
+    defeitos: list[str] = []
+    endereco = site.raiz + pagina.format(prepara(site))
+    pg = Pessoa(navegador, site, quem, largura, defeitos).pg
+    pg.goto(endereco)
+    if onde == "correcao":
+        pg.click("#parte-1 [data-abre]")
+    elif onde == "liberacoes":
+        pg.check("input[value=com_correcoes]")
+    for campo, valor in escrito.items():
+        assert pg.input_value(campo) != valor
+        pg.fill(campo, valor)
+    sai_pelo_link(pg)
+    pg.goto(endereco)
+    pg.locator(formulario, has_text=VOLTOU).wait_for()
+    assert {campo: pg.input_value(campo) for campo in escrito} == escrito and all(pg.locator(campo).is_visible() for campo in escrito)
+    assert onde != "liberacoes" or pg.is_checked("input[value=com_correcoes]")
+    outra = Pessoa(navegador, site, "central" if quem == "saude" else "saude", largura, defeitos).pg
+    outra.goto(endereco)
+    assert outra.get_by_text(VOLTOU).count() == 0 and not any(valor in outra.content() for valor in escrito.values())
+    assert defeitos == [] and site.recusados == []
 
 
 @pytest.mark.parametrize("largura", [390, 1280])
