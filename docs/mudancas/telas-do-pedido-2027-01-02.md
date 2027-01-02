@@ -12,3 +12,11 @@
 - O cargo e a matrícula de quem é de outro setor só vão para o cadastro quando quem escreve é do setor de compras. Nos outros casos valem só para esta compra.
 - Quando nenhum nome é achado, Cadastrar uma pessoa fica à vista embaixo do aviso, para quem pode cadastrar (`data-ui-sempre`, em `contato/tela_estatica/interface.js`). Sair do campo não a escolhe.
 - Muda uma consulta, sem migração. Tela e função do banco sobem juntas.
+
+**O campo que a pessoa esvaziou continua vazio nas etapas seguintes.**
+
+- O caso é o da compra 755: a pessoa tirava a verba, seguia sem ela, e a sugestão do sistema voltava marcada. Quem segue sem a verba gravava a sugestão junto, e a leitura seguinte a punha de volta.
+- A sugestão só entra em campo em que ninguém mexeu (`_ela_deixou_vazio`, em `contato/complemento_do_pedido.py`). Vale para a verba e para o endereço, também quando a IA responde depois e quando o item do pedido muda.
+- Nenhuma destas fica marcada, a verba que saiu vem primeiro entre as opções, e a palavra Sugestão sai do título.
+- As compras que já gravaram a sugestão junto também se leem vazias (`_verba_esvaziada`).
+- O Histórico diz quem tirou a verba ou o endereço, o que era, e que ficou sem preencher, mesmo quando o que saiu era a sugestão (`trocas`, em `contato/endereco_e_motivo.py`). Sem migração.

@@ -307,11 +307,11 @@ def bloco_da_dotacao(c: dict, faltam: list[str] | None = None) -> str:
     conhecidas.update({d["codigo"]: d for d in opcoes})
     vistas = [_verba_na_tela(d, conhecidas, da_lei) for d in ditas]
     # a primeira fica marcada entre as opções, e o resto vai para a lista de baixo
-    marcada = "registro" if registro else next((v["codigo"] for v in vistas if v["codigo"] in da_lista), "outra" if ditas or not opcoes or enviado.get("dotacao") == "outra" else da_lista[0] if c.get("sem_ia") else "")
+    marcada = "registro" if registro else next((v["codigo"] for v in vistas if v["codigo"] in da_lista), "outra" if ditas or not opcoes or enviado.get("dotacao") == "outra" or atual.get("seguiu") else da_lista[0] if c.get("sem_ia") else "")
     mais = list({v["codigo"]: v for v in vistas if v["codigo"] != marcada}.values())
     falta_a_lei = f'<p class="ajuda" data-ano-da-lei>A lei do orçamento de {c["ano_da_compra"]} ainda não está no sistema, e os códigos são os de {c["ano_da_lei"]}.</p>' if c.get("ano_da_lei") and c["ano_da_lei"] != c["ano_da_compra"] else ""
-    titulo = _nome_da_parte("Verba da compra (dotação orçamentária)", atual if opcoes or registro else None)
-    return (f'<fieldset data-assunto="dotacao" data-da-verba>{titulo}{_de_onde(atual if atual.get("origem") else None)}{falta_a_lei}'
+    titulo = _nome_da_parte("Verba da compra (dotação orçamentária)", atual if (opcoes or registro) and not atual.get("seguiu") else None)
+    return (f'<fieldset data-assunto="dotacao" data-da-verba>{titulo}{_de_onde(atual if atual.get("origem") and not atual.get("seguiu") else None)}{falta_a_lei}'
             f'<div class="obrigatorio{" sem-preencher" if "verba" in (faltam or []) else ""}" data-obrigatorio="verba" data-nome="{falta_no_pedido.NOMES["verba"]}">' + "".join(_opcao("dotacao", d["codigo"], _nome_da_verba(d), d["codigo"] == marcada, n, d["codigo"]) for n, d in enumerate(opcoes))
             + _opcao("dotacao", "outra", "Nenhuma destas. Procurar na lei do orçamento" if opcoes else "Procurar na lei do orçamento", marcada == "outra", 8)
             # a opção saiu da tela (Ramon, 02/01/2027, Decisão 415). Só a compra que já a tinha marcada continua a mostrá-la, para não perder a resposta
