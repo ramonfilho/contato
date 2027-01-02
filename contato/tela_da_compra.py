@@ -751,15 +751,56 @@ def _o_que_foi_pedido(base: str, compra: dict, s: dict) -> str:
             f'<th scope="col">Unidade</th><th scope="col">Catálogo Federal</th>{COLUNA_DO_VALOR if precos else ""}</tr></thead><tbody>{linhas}</tbody></table></div></div></section>')
 
 
-_COMECO_DO_OBJETO = re.compile(r"^\W*(?:(?:registro de preços?|contratação(?: de (?:empresa|pessoa jurídica)(?: especializada)?)?|(?:futuras?|eventua(?:l|is)|possíve(?:l|is))(?: e/?(?:ou)? (?:futuras?|eventua(?:l|is)))?|aquisiç(?:ão|ões)|compra"
-                               r"|fornecimento|prestação|execução|visando|objetivando|para|de|do|da|dos|das|a|à|o|e)[\s,]+)+", re.IGNORECASE)
+# ---- o nome curto da compra que serve de modelo. O nome publicado começa pelo portal, pela modalidade e por "contratação de empresa para", e termina pelo porquê. Aqui fica só o que foi comprado (02/01/2027)
+_ANTES_DO_NOME = re.compile(r"""^[\W_]*(?:
+      \[[^\]]*\] | \d[ºª]?\s*chamada\b | processo\s+n\b.{0,120}?\bobjeto\b | constitui\s+(?:o\s+)?objeto\s+d[a-z]+\s+(?:contrato\s+de\s+gestão|[a-z]+) | torna-se\s+público\b(?:\s+que)?
+    | (?:meio\s+de\s+)?processo\s+de\s+(?:inexigibii?lidade|dispensa)(?:\s+de\s+licitaç[ãa]o)? | (?:sob\s+a|na)\s+forma\s+de\s+adesão | credenciamento\b(?=\s+para\s+(?:a\s+)?contratação) | prestadora\b
+    | (?:objeto|trata-se|o?\s*presente\s+(?:dispensa(?:\s+emergencial)?(?:\s+de\s+licitação)?|termo|contrato|processo|licitação|inexigibilidade|contratação)(?:\s+(?:tem|visa)\b(?:,[^,]*,)?)?)\b(?:\s+(?:tem\s+)?(?:por|como)\s+(?:objeto|objetivo|finalidade))?
+    | (?:ades[ãa]o\s+)?(?:(?:à|a|á|de)s?\s+)?(?:atas?|arp)\s+de\s+registro\b.{0,420}?(?=\blicenças?\b|\bobjeto\b|\baquisi|\bcontrata|\bfornecimento|\bpresta[çc]|\bloca[çc])
+    | (?:dispensa|inexigibilidade|concorr[êe]ncia|preg[ãa]o|chamamento|credenciamento)(?:\s+(?:eletr[ôo]nic[ao]|presencial|p[úu]blic[ao]|emergencial|de\s+licitaç[ãa]o|por\s+valor))*\s*(?:n[º°o.]*\s*)?\d+\s*[/-]\s*\d{2,4}
+    | por\s+(?:meio\s+de\s+)?(?:dispensa|inexigibilidade|adesão)(?:\s+eletr[ôo]nica)?(?:\s+de\s+licitaç[ãa]o)?(?:\s+em\s+razão\s+do\s+valor)?\b | via\s+(?:dispensa|inexigibilidade)(?:\s+de\s+licitaç[ãa]o)?\b
+    | (?:sistema\s+de\s+)?registros?\s+de\s+preços? | processo\s+(?:licitatório|administrativo|de\s+contratação)\b
+    | (?:futur[ao]s?|eventua(?:l|is)|possíve(?:l|is)|parcelad[ao]s?|fracionad[ao]s?|emergencia(?:l|is)|direta|imediat[ao]|exclusiv[ao]|sob\s+demanda|de\s+forma\s+(?:contínua|parcelada|eventual))\b
+    | (?:re)?contratação(?:\s+(?:emergencial|direta))?\b | aquisiç(?:ão|ões)\b | compras?\b(?!\s+de\s+ve[íi]culos) | fornecimento\b | prestação\b | execução\b | realização\b | escolha\s+da\s+proposta\s+mais\s+vantajosa\b | seleção\b(?=\s+d[ea]\s+(?:empresa|proposta|melhor))
+    | (?:empresas?|pessoas?\s+(?:jurídicas?|físicas?)|firmas?|instituição|entidade)\b(?:\s+(?:especializad[ao]s?|habilitad[ao]s?|qualificad[ao]s?|(?:do|no)\s+ramo|autorizad[ao]s?))?(?:\s+(?:em|n[ao]s?|para|de|com)\b)?
+    | especializad[ao]s?\b(?=\s+(?:em|n[ao]s?|para|de)\b) | serviços?(?=\s+(?:de\s+(?:empresa|pessoa|engenharia\s+para|natureza)|continuad|comu[mn]|técnicos?\b(?:\s+(?:especializad|profissiona)[a-zãõéíç]*)?\s+(?:de|para|em)\b|especializad))
+    | (?:técnic[ao]s?|comu[mn]s?|continuad[ao]s?|contínu[ao]s?|especializad[ao]s?|profissiona(?:l|is)|essenciais)(?=\s+(?:de|para|em|e|d[ao]s?)\b) | natureza\s+(?:continuada|contínua)
+    | visando | objetivando | tendo | destinad[ao]s?\s+à | referente\s+à?s? | bens?\s+(?:de\s+consumo|comuns?)(?=\s*[-–—:,]) | gêneros?\s+alimentícios?(?=\s*[-–—:]) | quantitativos?\s+de
+    | \d[\d.,]*\s*(?:\([^)]*\))? (?:\s*(?:unidades?|un|itens|kits?(?=\s+de)|pacotes?|caixas?|sacos?|frascos?|litros?|quilos?|kg)\b(?:\s+d[eo]\b)?)?(?=\s) | \([^)]*\)
+    | para | de | do | da | dos | das | a | à | ao | aos | as | às | os? | e/?(?:ou)? | em | na | nas | no | nos | por | com | um | uma | tem | visa | como
+    )(?=[\W_]|$)""", re.IGNORECASE | re.VERBOSE)
+_DEPOIS_DO_NOME = re.compile(r"""\s*(?:[,;:.]\s*|[-–—]\s+|\(\s*)?\b(?:
+      (?:com\s+(?:vistas?|objetivo|finalidade|a\s+finalidade|o\s+objetivo)|a\s+fim|afim|no\s+intuito|em\s+(?:atendimento|conformidade|caráter|regime)|de\s+acordo|conforme|segundo|nos\s+termos|visando|objetivando|destinad[ao]s?|destinando-se
+        |para\s+(?:o\s+)?(?:atend|suprir|compor|uso|utilização|fins|ser(?:em)?\b|cumpri|as?\s+(?:secretaria|unidade|rede|demanda|necessidade|manutenção\s+das\s+atividades)|os?\s+(?:município|fundo|centro|bpm|batalhão)|complementar|garantir|abrigar|reposi|todas|todos|diversas|distribui|doação|a?\s*implanta)
+        |(?:[àa]s?|aos?)\s+(?:demandas?|necessidades?|atendimento)|(?:incluindo|incluso|inclusive|compreendendo|contemplando|contendo|originári|oriund|pertencent|solicitad|requisitad|especificad|descrit|constantes?|relacionad)
+        |(?:por|pelo)\s+(?:um\s+)?(?:período|prazo|meio|dispensa|intermédio|demanda)|sob\s+(?:demanda|a\s+forma|regime|o\s+regime|responsabilidade)|sem\s+(?:dedicação|condutor)|com\s+(?:fornecimento|recursos|entrega|dedicação|capacidade|execução|especificaç)
+        |n[oa]s?\s+(?:município|munic[íi]pio|âmbito|secretaria|sede|dependências|quantidades?)|d[oa]\s+(?:município|secretaria|prefeitura|rede\s+(?:sus|municipal))|situad[ao]|localizad[ao]|que\s+|quando\s+|realizad[ao]|lote\s+\d|bem\s+como|utilizad[ao]s?|exigênci|especificaç|especificaco|condições
+        |para\s+(?:a\s+)?(?:prestação|realização|fornecimento|execução|aplicação)|visto\s+que|proveniente|decorrente|a\s+ser(?:em)?\b))""", re.IGNORECASE | re.VERBOSE)
+_SIGLA = re.compile(r"^(?:[^aeiouáéíóúâêôãõà]{2,5}|sus|ti|epi'?s?|epis?|led|gnss|samu|upa|ubs|aee|caps|cemei|ce?mig|btus?|gps|iptu|apae|pvc|mdf|usb|cnh|cpap|glp|uti|agerh|esri|sebrae|inep|daa?e|vmware|pcd|rpm|bpm|abm|epc)$", re.IGNORECASE)
+
+
+def _em_minusculas(nome: str) -> str:
+    """O nome publicado todo em maiúsculas fica como se escreve uma frase, e a sigla continua sigla."""
+    letras = [c for c in nome if c.isalpha()]
+    if not letras or sum(c.isupper() for c in letras) < 0.6 * len(letras):
+        return nome
+    return re.sub(r"[^\W\d_]+(?:'s)?", lambda m: m[0] if _SIGLA.match(m[0]) and m[0].isupper() else m[0].lower(), nome)
 
 
 def titulo_do_modelo(objeto: str) -> str:
-    """O que a compra antiga comprou, em poucas palavras. O começo dos editais, como "Registro de Preços para futura e eventual aquisição de", sai, porque parecia a forma desta compra (02/01/2027)."""
-    resto = _COMECO_DO_OBJETO.sub("", objeto).strip() or objeto
-    resto = resto[0].upper() + resto[1:]
-    return resto if len(resto) <= 70 else resto[:70].rsplit(",", 1)[0] if "," in resto[20:70] else nome_curto(resto, 70)
+    """O que a compra antiga comprou, em poucas palavras: sai o nome do portal, a modalidade, "Registro de Preços para futura aquisição de" e "contratação de empresa para", no começo, e o porquê, no fim."""
+    inteiro = re.sub(r"\((?:s|a|as|os|es)\)", "", " ".join(html.unescape(str(objeto or "")).split()), flags=re.IGNORECASE)
+    resto = inteiro
+    while (m := _ANTES_DO_NOME.match(resto)) and m.end() < len(resto):
+        resto = resto[m.end():]
+    resto = re.sub(r"^[\W_]+", "", resto) or re.sub(r"^\s*\[[^\]]*\]\s*-?\s*", "", inteiro)
+    fim = next((m.start() for m in _DEPOIS_DO_NOME.finditer(resto) if m.start() >= 8), len(resto))
+    resto = re.sub(r"\s*\([^)]{0,80}\)", "", resto[:fim]).rstrip(" ,;:.-–—(/") or resto
+    resto = _em_minusculas(resto)
+    resto = resto[:1].upper() + resto[1:]
+    if len(resto) <= 70:
+        return resto
+    return resto[:70].rsplit(",", 1)[0] if "," in resto[20:70] else re.sub(r"(?:\s+(?:de|do|da|dos|das|e|em|no|na|para|com|a|o|à|ao|por))+…$", "…", nome_curto(resto, 70))
 
 
 def _compra_modelo(base: str, cascata: dict, compra: dict, s: dict) -> str:

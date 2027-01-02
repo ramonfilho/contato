@@ -19,3 +19,4 @@
 - O valor da compra voltou para a página dela, no alto, ao lado de O que foi pedido, dos preços em diante. Ele tinha saído com o painel dos documentos (`_o_que_foi_pedido` em `contato/tela_da_compra.py`).
 - A forma, o tipo e o motivo que a pessoa escolheu e não confirmou ficam guardados no navegador dela e voltam ao abrir de novo, como no Novo pedido (`data-ui-rascunho` e `_rascunho_da_forma` em `contato/tela_da_compra.py`).
 - O que falta fica cinza e sem símbolo em toda página da compra: saiu o amarelo de aviso de `compra.css` e `tela.css`. O vermelho do campo vazio continua.
+- O nome curto da compra que serve de modelo diz o que foi comprado, sem o portal, a modalidade nem "contratação de empresa para" (`titulo_do_modelo` em `contato/tela_da_compra.py`).
