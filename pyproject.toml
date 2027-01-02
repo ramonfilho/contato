@@ -30,6 +30,10 @@ markers = [
     "em_serie: o resultado depende do servidor Postgres inteiro, e a CI roda o teste depois da rodada em paralelo",
 ]
 
+# as duas versões do programa que escreve rodam noutro processo, e a conta das linhas não as vê (tests/test_escrita_das_versoes.py as prova pelo texto que sai)
+[tool.coverage.run]
+omit = ["contato/escrita_versoes/*"]
+
 [tool.ruff]
 line-length = 120
 target-version = "py311"

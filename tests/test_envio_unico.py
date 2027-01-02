@@ -119,7 +119,15 @@ def do_termo(quem):  # noqa: F811
             ("documento.devolver_o_termo", dict(usuario_id=central, processo_id=devolver["processo_id"]))]
 
 
-def test_toda_gravacao_da_lista_marca_o_envio(banco, quem):  # noqa: F811
+def da_resposta(quem, monkeypatch):  # noqa: F811
+    """A primeira pergunta de um estudo da escrita nova (contato/resposta_no_documento.py)."""
+    from contato import escrita_da_compra
+    from tests.test_resposta_no_documento import a_conta, no_estudo
+    monkeypatch.setenv(escrita_da_compra.VARIAVEL_DA_VERSAO, "sem_ia")
+    return ("documento.responder", dict(usuario_id=quem["saude"], processo_id=no_estudo(quem, a_conta()), tipo="estudo_tecnico", respostas=[{"qual": a_conta()["perguntas"][0]["id"], "opcao": 1, "valores": {}, "visto": ""}]))
+
+
+def test_toda_gravacao_da_lista_marca_o_envio(banco, quem, monkeypatch):  # noqa: F811
     """A marca nasce em acao_do_usuario. A gravação que entrasse na lista sem passar por lá gravaria duas vezes sem ninguém notar."""
     saude, central = quem["saude"], quem["central"]
     escrita = abrir(saude)
@@ -149,7 +157,7 @@ def test_toda_gravacao_da_lista_marca_o_envio(banco, quem):  # noqa: F811
                    ("compra.justificar", dict(usuario_id=saude, processo_id=a_justificar, porque="É a mesma cadeira que a unidade já usa.")),
                    ("compra.deixar_pronta", dict(usuario_id=central, processo_id=pronta, campos={"numero_do_edital": "1/2027", "numero_do_processo": "2/2027", "numero_do_pregao": "3/2027", "processo_no_sei": "4"})),
                    ("compra.mudar_o_tipo", dict(usuario_id=saude, processo_id=da_obra, tipo="obra")), ("compra.anotar_a_obra", dict(usuario_id=saude, processo_id=da_obra, campos={"prazo_da_obra": "180 dias"})),
-                   *do_complemento(banco, quem), *do_termo(quem)])
+                   *do_complemento(banco, quem), *do_termo(quem), da_resposta(quem, monkeypatch)])
     assert set(feitas) == envio_unico.GRAVACOES
     for n, (op, dados) in enumerate(feitas.items(), 1):
         feita = certo(op, **dados, envio=NUMERO)

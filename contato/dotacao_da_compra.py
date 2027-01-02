@@ -43,11 +43,16 @@ def de_agora(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:
     return next(iter(historia(v, processo_id)), None)
 
 
-def para_guardar(a: db.Conexao, processo_id: int, parte: Mapping[str, Any]) -> dict[str, Any]:
-    """A parte que o sistema grava, sem código nenhum. Com o campo ainda em branco, o código do texto fica: é dele que o campo tira a sugestão."""
+def valores_para_guardar(a: db.Conexao, processo_id: int) -> list[dict[str, Any]]:
+    """O que o campo já guardou, para trocar cada código pela marca. Vazio com o campo ainda em branco: o código do texto fica, porque é dele que o campo tira a sugestão."""
     dela = historia(a, processo_id)
-    em_branco = not dela or not dela[0]["confirmado"] and not _dita(dela[0]["valor"])
-    return dict(parte) if em_branco else verba_da_compra.parte_para_guardar(parte, [g["valor"] for g in dela])
+    return [] if not dela or not dela[0]["confirmado"] and not _dita(dela[0]["valor"]) else [g["valor"] for g in dela]
+
+
+def para_guardar(a: db.Conexao, processo_id: int, parte: Mapping[str, Any]) -> dict[str, Any]:
+    """A parte que o sistema grava, sem código nenhum, quando o campo da verba já tem o que dizer."""
+    valores = valores_para_guardar(a, processo_id)
+    return verba_da_compra.parte_para_guardar(parte, valores) if valores else dict(parte)
 
 
 # --- a correção que a pessoa faz no texto -------------------------------------------------------------------------------------------------------------

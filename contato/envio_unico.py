@@ -21,7 +21,7 @@ from typing import Any
 GRAVACOES = frozenset({
     "acesso.apagar_conta", "acesso.criar_usuario", "acesso.identificar_usuario", "acesso.mudar_usuario", "acesso.nomear_aprovador", "complemento.confirmar", "complemento.trocar_verba",
     "complemento.responder_medidas", "compra.andar", "compra.anotar", "compra.anotar_a_obra", "compra.deixar_pronta", "compra.justificar", "compra.mudar_a_forma", "compra.mudar_o_tipo", "compras_para_escolher.escolher", "consultadas.anotar", "documento.comecar", "documento.corrigir_parte",
-    "documento.desfazer_troca", "documento.devolver_o_termo", "documento.escrever_parte_de_novo", "documento.trocar_dado", "precos.anotar", "precos.justificar_todas", "precos.pedir_de_novo"})
+    "documento.desfazer_troca", "documento.devolver_o_termo", "documento.escrever_parte_de_novo", "documento.responder", "documento.trocar_dado", "precos.anotar", "precos.justificar_todas", "precos.pedir_de_novo"})
 NUMERO = re.compile(r"[A-Za-z0-9-]{16,64}")
 ESPERA_DA_PRIMEIRA_S = 1.0      # a primeira vez acabou de gravar, e a resposta dela entra em seguida
 
@@ -65,7 +65,7 @@ def uma_vez(con: Any, numero: str, op: str, argumentos: dict, gravar: Callable[[
     # o redator já foi chamado na primeira vez, e o envio repetido não o chama outra. A escrita que parou é retomada pela página do documento (documentos_do_processo.retomar)
     guardada = {**resposta, "chamar": False} if isinstance(resposta, dict) and resposta.get("chamar") else resposta
     if isinstance(guardada, dict):      # complemento.confirmar devolve o pedido inteiro, com o endereço e o motivo. A tela não lê isso, e o que a pessoa escreveu não fica guardado aqui
-        guardada = {k: v for k, v in guardada.items() if k != "pedido"}
+        guardada = {k: v for k, v in guardada.items() if k not in ("pedido", "escrever")}          # o documento que nasceu já foi mandado escrever na primeira vez
     with contextlib.suppress(psycopg.Error):       # a gravação já está feita, e a falha aqui não vira erro para a pessoa
         con.execute("UPDATE envio_da_tela SET resposta = %s WHERE chave = %s", (Jsonb(guardada, dumps=lambda r: json.dumps(r, ensure_ascii=False, default=str)), qual))
     return resposta

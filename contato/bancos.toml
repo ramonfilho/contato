@@ -320,10 +320,10 @@ antes_do_mapa = true
 [[tabela]]
 banco = "compras-piloto"
 nome = "identidade_do_banco_e_ponto_de_parada_de_cada_fonte"
-para_que = "A instância dona do banco, e a hora da última cópia boa dos contratos, que a aba de fornecedores mostra."
+para_que = "A instância dona do banco, a hora da última cópia boa dos contratos, que a aba de fornecedores mostra, e os dados de compras publicadas que o programa que escreve o estudo e o termo consulta."
 grava = ["sisc"]
 le = ["sisc"]
-codigo = ["contato/db.py", "contato/compras_contratos.py"]
+codigo = ["contato/db.py", "contato/compras_contratos.py", "contato/tabelas_da_escrita.py"]
 por_que_nova = "Cada banco guarda a ficha dele. É a mesma tabela nos dois bancos, com dados separados."
 antes_do_mapa = true
 
@@ -1056,7 +1056,7 @@ nome = "ficha_da_compra"
 para_que = "O prazo, o recebimento, o pagamento, a garantia, a amostra, a multa, as medidas e a cota de microempresa de uma compra, com a origem de cada um. Os quatro documentos leem dela."
 grava = ["sisc"]
 le = ["sisc"]
-codigo = ["contato/ficha_guardada.py", "contato/documentos_do_processo.py"]
+codigo = ["contato/ficha_guardada.py", "contato/documentos_do_processo.py", "contato/resposta_no_documento.py"]
 por_que_nova = "campo_da_compra guarda três campos curtos que a pessoa digita por etapa. A ficha é decidida pelo redator, traz a origem de cada dado e precisa do que mudou, para dizer qual documento ficou diferente."
 tabelas_conferidas = ["compras-piloto.campo_da_compra", "compras-piloto.parte_do_documento", "compras-piloto.processo"]
 

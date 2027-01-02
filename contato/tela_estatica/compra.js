@@ -745,13 +745,157 @@
     olha();
   });
 
+  // ---- as respostas do termo e do estudo (contato/tela_das_respostas.py): cada uma grava no clique, ou quando a pessoa sai do campo, e a página troca só o que mudou. Uma vai de cada vez, na ordem em
+  // que a pessoa respondeu, e a que não chegou é mandada de novo sozinha. O botão de enviar espera a última, e só manda quando o que está na tela é o que está guardado
+  var respostas = document.getElementById('respostas');
+  if (respostas) {
+    var fila = [], indoAgora = false, querEnviar = null, podeEnviar = false, abreDeNovo = false, tentativas = 0, estadoDela = $('[data-estado-da-resposta]'), visto = respostas.elements.vistos;
+    var dizDela = function (texto) { estadoDela.textContent = texto; estadoDela.closest('section').hidden = !texto && !$('.pergunta,.confira,.campo-fixo', estadoDela.closest('section')); };
+    // a resposta não entrou, ou o texto mudou sem a pessoa ler: o envio que esperava não sai, e ela vê por quê
+    var avisa = function (texto) {
+      var esperava = querEnviar; querEnviar = null;
+      dizDela(texto + (esperava ? ' O documento ainda não foi enviado. Confira e envie.' : ''));
+      if (esperava) { estadoDela.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    };
+    var dono = function (el) { return el.closest && el.closest('[data-da-resposta]'); };
+    var pedidoDela = function (quais) {
+      var pede = new URLSearchParams();
+      ['token', 'processo', 'de', 'tipo', 'acao', 'vistos'].forEach(function (n) { if (respostas.elements[n]) { pede.set(n, respostas.elements[n].value); } });
+      pede.set('sobre', respostas.getAttribute('data-ultima') || '0');
+      quais.forEach(function (qual) {
+        todos('[data-da-resposta="' + qual + '"]').forEach(function (el) {
+          (el.matches('fieldset') ? todos('input,textarea', el) : [el]).forEach(function (c) { if (c.type !== 'radio' || c.checked) { pede.set(c.name, c.value); } });
+        });
+      });
+      return pede;
+    };
+    // o pedaço novo entra sem tirar o cursor nem o que a pessoa está escrevendo em outro campo dele
+    var trocaPedaco = function (velho, html, acabou) {
+      var molde = document.createElement('template'), ativo = document.activeElement, dentro = velho.contains(ativo) && ativo.id, marca = null, escritos = {};
+      try { marca = dentro && [ativo.selectionStart, ativo.selectionEnd]; } catch (erro) { /* o campo de escolha não tem cursor */ }
+      todos('input[type="text"],textarea', velho).forEach(function (c) { if (c.value !== c.defaultValue && !(acabou && dono(c).getAttribute('data-da-resposta') === acabou && c.id !== dentro)) { escritos[c.id] = c; } });
+      molde.innerHTML = html;
+      var novo = molde.content.firstElementChild;
+      Object.keys(escritos).forEach(function (id) { var c = molde.content.getElementById(id); if (c) { c.value = escritos[id].value; c.hidden = escritos[id].hidden; } });
+      velho.replaceWith(novo);
+      var volta = dentro && document.getElementById(dentro);
+      if (volta) { volta.hidden = false; volta.focus({ preventScroll: true }); if (marca && marca[0] !== null) { try { volta.setSelectionRange(marca[0], marca[1]); } catch (erro) { /* idem */ } } }
+    };
+    var recebe = function (d, qual) {
+      if (d.abre) { abreDeNovo = true; return; }
+      visto.value = d.vistos; respostas.setAttribute('data-ultima', Math.max(d.ultima, Number(respostas.getAttribute('data-ultima')) || 0));
+      d.partes.forEach(function (p) { var velha = document.getElementById('parte-' + p.ordem); if (velha && $('.corrigir', velha) && $('.corrigir', velha).hidden) { trocaPedaco(velha, p.html, qual); } });
+      Object.keys(d.perguntas).forEach(function (id) { var velha = document.getElementById(id); if (velha && (id === qual || d.aviso)) { trocaPedaco(velha, d.perguntas[id], qual); } });
+      // a pergunta que não existe mais sai da página, e o recado traz o que a pessoa tinha escrito nela
+      todos('.pergunta', respostas).forEach(function (velha) { if (!d.perguntas[velha.id]) { velha.remove(); } });
+      $('[data-quantas]').textContent = d.quantas; if (d.aviso) { avisa(d.aviso); } else { dizDela(''); }
+      todos('[data-o-que-falta]').forEach(function (e) { e.textContent = d.falta; });
+      todos('[data-envia]').forEach(function (b) { b.disabled = d.preso; b.form.elements.sobre.value = respostas.getAttribute('data-ultima'); });
+      var doDado = document.getElementById('o-dado-mudou');
+      if (doDado) { doDado.innerHTML = d.do_dado; }
+      if (d.preso && querEnviar) { querEnviar = null; (d.do_dado ? doDado : estadoDela.closest('section')).scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    };
+    var manda = function () {
+      if (indoAgora) { return; }
+      if (!fila.length) {
+        var botao = querEnviar; querEnviar = null;
+        // com o texto escrito de novo, o envio leva a marca da página velha, e a resposta dele é a página nova com o aviso
+        if (botao && !botao.disabled) { podeEnviar = true; botao.form.requestSubmit(botao); podeEnviar = false; } else if (abreDeNovo) { location.reload(); }
+        return;
+      }
+      var qual = fila[0], corta = new AbortController(), relogio = setTimeout(function () { corta.abort(); }, 20000), demora = setTimeout(function () { dizDela('Guardando a sua resposta. Você pode continuar.'); }, 1500);
+      var acabou = function () { clearTimeout(relogio); clearTimeout(demora); indoAgora = false; };
+      indoAgora = true;
+      fetch(respostas.action, { method: 'POST', body: pedidoDela([qual]), credentials: 'same-origin', signal: corta.signal, headers: { 'x-requested-with': 'interface' } }).then(function (r) {
+        if (r.status === 401 && window.UI) { window.UI.carrega(document.createElement('div'), respostas.action); return null; }      // a sessão acabou: o aviso é o de toda página
+        if (!r.ok && r.status !== 403) { throw new Error(r.status); }
+        return r.json();
+      }).then(function (d) {
+        acabou();
+        if (!d) { return; }
+        tentativas = 0;
+        // a pessoa mexeu de novo na mesma resposta enquanto esta ia: ela já está outra vez na fila
+        fila.shift();
+        if (d.partes || d.abre) { recebe(d, fila.indexOf(qual) < 0 ? qual : ''); } else { avisa(d.aviso || ''); }
+        manda();
+      }).catch(function () {
+        acabou(); tentativas += 1;
+        dizDela('O sistema está guardando a sua resposta. Você pode continuar.');
+        setTimeout(manda, Math.min(15000, 1000 * tentativas));
+      });
+    };
+    var guardaResposta = function (el) {
+      var d = dono(el), qual = d && d.getAttribute('data-da-resposta');
+      if (!qual) { return; }
+      if (fila.indexOf(qual, indoAgora ? 1 : 0) < 0) { fila.push(qual); }
+      manda();
+    };
+    document.addEventListener('change', function (e) {
+      var d = dono(e.target);
+      if (!d) { return; }
+      if (e.target.type === 'radio') {
+        var pede = e.target.getAttribute('data-pede').split(' ');
+        todos('[data-campo]', d).forEach(function (c) { c.hidden = pede.indexOf(c.getAttribute('data-campo')) < 0; });
+        var primeiro = todos('[data-campo]:not([hidden]) input', d).filter(function (c) { return !c.value; })[0];
+        if (primeiro) { primeiro.focus(); }
+      }
+      guardaResposta(e.target);
+    });
+    document.addEventListener('keydown', function (e) {
+      if (!dono(e.target) || e.target.type === 'radio') { return; }
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.target.blur(); }
+      if (e.key === 'Escape') { e.target.value = e.target.defaultValue; e.target.blur(); }
+    });
+    // o "Mudar" da sugestão abre o campo no lugar dele, e quem sai sem mudar nada o fecha
+    document.addEventListener('click', function (e) {
+      var muda = e.target.closest('[data-muda]'), campo = muda && document.getElementById(muda.getAttribute('data-muda'));
+      if (!campo || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) { return; }
+      e.preventDefault(); muda.hidden = true; campo.hidden = false; campo.focus(); campo.select();
+    });
+    document.addEventListener('focusout', function (e) {
+      var muda = e.target.id && $('[data-muda="' + e.target.id + '"]');
+      if (muda && e.target.value === e.target.defaultValue) { muda.hidden = false; e.target.hidden = true; }
+    });
+    window.addEventListener('submit', function (e) {
+      if (e.target === respostas) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+      if (podeEnviar || !e.target.querySelector('[data-envia]')) { return; }
+      // o campo que a pessoa vê com um texto que não foi guardado, como o que o sistema recusou, vai de novo antes do envio
+      todos('[data-da-resposta] input[type="text"],[data-da-resposta] textarea,input[data-da-resposta],textarea[data-da-resposta]').forEach(function (c) {
+        var qual = dono(c).getAttribute('data-da-resposta');
+        if (c.value !== c.defaultValue && !c.hidden && !c.closest('[data-campo][hidden]') && fila.indexOf(qual) < 0) { fila.push(qual); }
+      });
+      if (!fila.length) { return; }
+      e.preventDefault(); e.stopImmediatePropagation();
+      querEnviar = e.submitter || $('[data-envia]', e.target); dizDela('Guardando a sua resposta. O envio sai em seguida.'); manda();
+    }, true);
+    // quem sai da página no meio leva a resposta para o banco mesmo assim
+    window.addEventListener('pagehide', function () {
+      var ativo = dono(document.activeElement);
+      if (ativo && document.activeElement.type !== 'radio' && document.activeElement.value !== document.activeElement.defaultValue) { fila.push(ativo.getAttribute('data-da-resposta')); }
+      if (fila.length) { fetch(respostas.action, { method: 'POST', body: pedidoDela(fila), credentials: 'same-origin', keepalive: true, headers: { 'x-requested-with': 'interface' } }).catch(function () {}); }
+    });
+  }
+
+  // ---- o estudo que ainda espera os preços: a página pergunta, e abre de novo sozinha quando ele começa a ser escrito
+  var nasce = $('[data-espera-o-texto]');
+  if (nasce) {
+    var vePronto = function () {
+      if (document.hidden) { setTimeout(vePronto, 5000); return; }
+      fetch(nasce.getAttribute('data-espera-o-texto'), { credentials: 'same-origin', headers: { accept: 'application/json' } }).then(function (r) {
+        if (!r.ok || r.redirected) { throw new Error(r.status); }
+        return r.json();
+      }).then(function (d) { if (d.existe) { trocaSozinha(function () { location.reload(); }); } else { setTimeout(vePronto, 5000); } }).catch(function () { setTimeout(vePronto, 15000); });
+    };
+    setTimeout(vePronto, 3000);
+  }
+
   // ---- a escrita: o relógio anda sozinho, e a página pergunta o que mudou de 2 em 2 segundos
   var painel = $('[data-escrita]');
   if (!painel) return;
   var segundos = Number(painel.getAttribute('data-segundos')) || 0, desde = Date.now() - segundos * 1000, ultima = Number(painel.getAttribute('data-ultima')) || 0;
   var relogio = $('[data-relogio]', painel), conta = $('[data-conta]', painel), progresso = $('progress', painel), demorando = $('[data-demora]', painel), falhas = 0;
   // Depois de 60 segundos sem parte nova a página diz que está demorando, mesmo que o servidor ainda não tenha percebido ou nem responda. Sem parte pronta, conta do começo da escrita.
-  var prontas = progresso.value, parteEm = prontas ? Date.now() : desde, noServidor = !!demorando && !demorando.hidden, noTeto = !!painel.querySelector('[data-teto]:not([hidden])');
+  var prontas = progresso.value, parteEm = prontas ? Date.now() : desde, noServidor = !!demorando && !demorando.hidden, noTeto = !!painel.querySelector('[data-teto]:not([hidden])'), naTela = null;
   function confereDemora() { if (demorando) demorando.hidden = noTeto || !(noServidor || Date.now() - parteEm > 60000); }
   function anda() {
     var s = Math.max(0, Math.floor((Date.now() - desde) / 1000));
@@ -779,6 +923,8 @@
       conta.textContent = d.todas ? d.prontas + ' de ' + d.todas + ' partes prontas.' : 'Separando as partes.';
       if (d.prontas !== prontas) { prontas = d.prontas; parteEm = Date.now(); }
       noServidor = d.demora;
+      var guardadas = $('[data-guardadas]');          // a resposta que saiu junto com a página chega depois dela
+      if (guardadas && d.guardadas !== undefined && d.guardadas !== naTela) { guardadas.innerHTML = naTela = d.guardadas; }
       noTeto = d.teto;
       confereDemora();
       painel.querySelectorAll('[data-teto]').forEach(function (e) { e.hidden = !d.teto; });

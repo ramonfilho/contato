@@ -31,3 +31,5 @@ charset-normalizer==3.5.3
 cryptography==51.0.1
 cffi==2.1.1
 pycparser==3.12
+# o agente redator monta o pedido da IA em YAML (contato/escrita_versoes), com a versão em que ele foi medido
+PyYAML==6.0.3

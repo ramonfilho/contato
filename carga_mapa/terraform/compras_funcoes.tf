@@ -152,10 +152,10 @@ resource "aws_lambda_function" "compras_banco" {
   }
 
   environment {
-    variables = {
+    variables = merge(local.escrita_da_compra, {
       CONTATO_INSTANCIA         = "compras"
       CONTATO_COMPRAS_BANCO_URL = local.compras_url_do_app
-    }
+    })
   }
 
   depends_on = [aws_cloudwatch_log_group.compras_banco, aws_iam_role_policy.compras_funcoes]

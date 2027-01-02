@@ -133,7 +133,7 @@ resource "aws_lambda_function" "compras_tela" {
   source_code_hash = filebase64sha256(var.pacote_tela_zip)
 
   environment {
-    variables = {
+    variables = merge(local.escrita_da_compra, {
       CONTATO_TELA_SEGREDO      = sensitive(random_password.tela_sessao.result)
       CONTATO_TELA_REPASSE      = sensitive(var.tela_segredo_do_repasse)
       CONTATO_TELA_BASE         = var.tela_caminho_base
@@ -144,13 +144,15 @@ resource "aws_lambda_function" "compras_tela" {
       # a função que escreve os documentos da compra (compras_redator.tf, que também dá à tela a permissão de chamá-la). Desligada, o nome sai vazio, e a
       # página do documento deixa o botão de escrever apagado e diz por quê
       CONTATO_TELA_FUNCAO_REDATOR = var.redator_ligado ? local.nome_compras_redator : ""
+      # a mesma função, para o estudo técnico e o termo de referência da escrita nova. A versão sem IA não chama o modelo, e por isso não depende de redator_ligado
+      CONTATO_TELA_FUNCAO_DA_ESCRITA = var.escrita_da_compra == "sem_ia" || (var.escrita_da_compra == "agente_redator" && var.redator_ligado) ? local.nome_compras_redator : ""
       # o nome do parâmetro da chave do juiz, nunca o valor (contato/juiz_da_base_de_leitura.py, VARIAVEL_DO_PARAMETRO)
       CONTATO_TELA_PARAMETRO_DO_JUIZ = var.leitura_do_modelo_parametro_da_chave
       # quem manda o código da senha esquecida (contato/envio_de_email.py). Sem ele a tela não manda nada e diz a quem pedir ajuda
       CONTATO_TELA_REMETENTE = local.remetente_da_tela
       # o nome do parâmetro da chave que o redator usa, para a tela Custo de IA dizer quanto sobra do crédito
       CONTATO_TELA_PARAMETRO_DO_CREDITO = local.chave_do_redator
-    }
+    })
   }
 
   depends_on = [aws_cloudwatch_log_group.compras_tela, aws_iam_role_policy.compras_tela]

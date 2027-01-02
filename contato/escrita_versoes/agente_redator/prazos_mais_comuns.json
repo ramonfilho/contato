@@ -1,0 +1,70 @@
+{
+ "produto": {
+  "quantas": 9,
+  "prazos": {
+   "vigência do contrato ou da ata": {
+    "12 meses": 8
+   },
+   "pagamento, depois da nota fiscal": {
+    "30 dias corridos": 6,
+    "10 dias úteis": 3
+   },
+   "entrega ou início, depois da ordem": {
+    "5 dias úteis": 5,
+    "20 dias corridos": 1,
+    "10 dias corridos": 1,
+    "10 dias úteis": 1
+   },
+   "troca do que veio errado": {
+    "5 dias úteis": 4,
+    "10 dias corridos": 2,
+    "10 dias úteis": 1,
+    "5 dias corridos": 1,
+    "24 horas": 1
+   },
+   "recebimento definitivo": {
+    "5 dias úteis": 4,
+    "10 dias úteis": 2,
+    "15 dias úteis": 1,
+    "7 dias úteis": 1
+   },
+   "garantia do produto": {
+    "12 meses": 3
+   }
+  }
+ },
+ "servico": {
+  "quantas": 15,
+  "prazos": {
+   "vigência do contrato ou da ata": {
+    "12 meses": 6,
+    "3 meses": 1,
+    "60 meses": 1,
+    "24 meses": 1
+   },
+   "pagamento, depois da nota fiscal": {
+    "30 dias corridos": 6,
+    "25 dias corridos": 1,
+    "20 dias corridos": 1,
+    "5 dias úteis": 1
+   },
+   "entrega ou início, depois da ordem": {
+    "60 dias corridos": 2,
+    "10 dias úteis": 1,
+    "15 dias úteis": 1
+   },
+   "troca do que veio errado": {
+    "24 horas": 2,
+    "5 dias úteis": 1,
+    "15 dias úteis": 1,
+    "4 horas": 1,
+    "6 horas": 1
+   },
+   "recebimento definitivo": {
+    "7 dias úteis": 2,
+    "20 dias úteis": 1
+   },
+   "garantia do produto": {}
+  }
+ }
+}

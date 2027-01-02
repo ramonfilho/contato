@@ -165,6 +165,10 @@ if instancia == "tela":
         # o redator dos documentos (compras_redator.tf) roda deste mesmo pacote
         "contato/lambdas/redator.py", "contato/redator_instrucoes/regras.md", "contato/redator_instrucoes/estudo_tecnico.md",
         "contato/redator_instrucoes/termo_de_referencia.md", "contato/precos_modelo.json", "anthropic/__init__.py", "psycopg/__init__.py",
+        # as duas versões da escrita nova (contato/escrita_pelas_versoes.py), com a lei que elas leem
+        "contato/escrita_versoes/roda.py", "contato/escrita_versoes/versoes.json", "contato/escrita_versoes/sem_ia/escreve.py", "contato/escrita_versoes/sem_ia/lista_da_lei.txt",
+        "contato/escrita_versoes/agente_redator/especificacao.txt", "contato/escrita_versoes/agente_redator/prazos_mais_comuns.json", "contato/escrita_versoes/agente_redator/versoes/agente_redator/redige.py",
+        "contato/dados/base_dos_decretos/leis_federais/lei_14133_2021.md", "yaml/__init__.py",
     ]
 if instancia == "edital":
     obrigatorios = ["contato/entrega_do_edital_de_fora.py", "contato/formas_que_servem.json", "contato/juiz_da_base_de_leitura.py",

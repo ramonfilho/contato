@@ -683,6 +683,15 @@ def com_as_correcoes(nova: Mapping[str, Any], antiga: Mapping[str, Any] | None) 
     saem = copy.deepcopy(dict(nova))
     if not antiga:
         return saem
+    # a resposta da pessoa (contato/resposta_no_documento.py) pode ter chegado depois de quem escreve ler a ficha: vale a do banco. O outro documento da compra continua com as perguntas dele
+    if "respostas" in antiga:
+        saem["respostas"] = copy.deepcopy(antiga["respostas"])
+    for k in ("esperam", "ficaram_fora"):          # o que a pessoa respondeu durante a escrita também é só do banco
+        saem.pop(k, None)
+        if k in antiga:
+            saem[k] = copy.deepcopy(antiga[k])
+    if outras := {k: v for k, v in (antiga.get("escrita") or {}).items() if k not in (saem.get("escrita") or {})}:
+        saem["escrita"] = {**copy.deepcopy(outras), **(saem.get("escrita") or {})}
     mudou_no_pedido = {k for k, t in (saem.get("do_pedido") or {}).items() if t != (antiga.get("do_pedido") or {}).get(k)}
     for k, r in (antiga.get("regras") or {}).items():
         if str(r.get("origem") or "").startswith(CORRIGIDO) and k not in mudou_no_pedido:

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import unicodedata
 from collections import Counter
+from collections.abc import Mapping
 from datetime import date
 from typing import Any
 
@@ -22,10 +23,12 @@ from contato import (
     avisos_da_compra,
     complemento_do_pedido,
     db,
+    escrita_da_compra,
     estudo_dispensado,
     etapas_da_compra,
     forma_da_compra,
     liberacoes_da_compra,
+    nascimento_do_documento,
     obra,
     pesquisa_de_precos,
     regras_do_edital,
@@ -113,10 +116,12 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
         documentos[l["id"]] = {**l, "partes": 0, "prontas": 0, "faltas": 0, "faltas_da_capa": 0, "corrigidas": 0}
     # a lista só precisa das partes do documento da etapa de agora: contar as de todos os documentos levava meio segundo com mil compras
     etapa_de = {i: etapas_da_compra.etapa_na_tela(c["processo"]["etapa"], c["modelo"] is not None) for i, c in compras.items()}
+    # o gestor do contrato é campo fixo da página, e na escrita nova ele não conta como dado que falta (escrita_da_compra.e_do_gestor)
+    conta = r"regexp_replace(texto, '\[FALTA:[^]\n]*\mgestora?\M[^]\n]*\]', '', 'gi')" if escrita_da_compra.versao() else "texto"
     a_contar = [i for i, d in documentos.items() if ids is not None or etapas_da_compra.ETAPA_DO_DOCUMENTO[d["tipo"]] == etapa_de[d["processo_id"]]]
     for l in v.execute(
             "SELECT documento_id, count(*) AS partes, count(*) FILTER (WHERE estado = 'pronta') AS prontas, "
-            "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s), 0) AS faltas, "
+            f"COALESCE(sum((length({conta}) - length(replace({conta}, %s, ''))) / %s), 0) AS faltas, "
             "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s) FILTER (WHERE chave = %s), 0) AS faltas_da_capa, count(*) FILTER (WHERE por = 'pessoa') AS corrigidas, max(id) AS ultima, "
             "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s), 0) AS marcas, COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s), 0) AS frases "
             "FROM (SELECT DISTINCT ON (documento_id, ordem) id, documento_id, chave, estado, texto, por FROM parte_do_documento WHERE documento_id = ANY(%s) "
@@ -474,8 +479,9 @@ def _na_obra(con: db.Conexao, usuario_id: int, processo_id: int, o_que_muda: Any
                     _mover_em(a, usuario_id, processo_id, *vai)
                 decidir_o_caminho(a, usuario_id, processo_id, cadastro)          # a que deixou de ser obra volta a esperar o estudo ou a justificativa, pela forma dela
             _requisicao_em_dia(a, usuario_id, processo_id, cadastro)
+        novo = nascimento_do_documento.nascer(a, usuario_id, processo_id, cadastro)
         depois = etapas_da_compra.situar(ler_para_gravar(a, processo_id, cadastro))
-    return {"mudou": bool(mudaram), "situacao": depois}
+    return nascimento_do_documento.na_resposta({"mudou": bool(mudaram), "situacao": depois}, novo)
 
 
 def mudar_a_forma(con: db.Conexao, usuario_id: int, processo_id: int, *, forma: str, motivo: str | None = None, visto: str | None = None) -> dict[str, Any]:
@@ -496,7 +502,7 @@ def mudar_a_forma(con: db.Conexao, usuario_id: int, processo_id: int, *, forma: 
         compra = completar(a, ler_para_gravar(a, processo_id, cadastro))
         if not etapas_da_compra.pode_mudar_a_forma(_quem(usuario), compra):
             raise CompraInvalida("A forma desta compra não muda mais aqui: ou os números do edital já foram gravados, ou o seu perfil só responde.")
-        dita, dizia = compra["forma"], forma_da_compra.razao(compra)
+        dita, dizia, valia = compra["forma"], forma_da_compra.razao(compra), forma_da_compra.da_compra(compra)
         if (dita.get("escolha") or {}).get("valor") == forma and (dita.get("motivo") or "") == limpo or visto is not None and visto != forma_da_compra.vista(compra):
             return {"mudou": False, "situacao": etapas_da_compra.situar(compra)}
         agora = db.agora_iso()
@@ -504,13 +510,33 @@ def mudar_a_forma(con: db.Conexao, usuario_id: int, processo_id: int, *, forma: 
         if (dita.get("motivo") or "") != limpo:
             _gravar_campo(a, usuario_id, processo_id, forma_da_compra.ETAPA, forma_da_compra.MOTIVO, limpo or None, agora)
         compra = completar(a, ler_para_gravar(a, processo_id, cadastro))
-        if vai := etapas_da_compra.para_onde_leva_a_forma(compra, dizia):
+        vai = etapas_da_compra.para_onde_leva_a_forma(compra, dizia)
+        ao_estudo = vai is not None and vai[1] == estudo_dispensado.ETAPA
+        outra = any(valia[k] != forma_da_compra.da_compra(compra)[k] for k in ("forma", "motivo"))          # quem só confirma a forma sugerida não faz o texto voltar
+        reescreve = bool(escrita_da_compra.versao()) and outra and not ao_estudo and _volta_para_reescrever(a, usuario, compra)
+        if vai and not reescreve:
             _mover_em(a, usuario_id, processo_id, *vai)
         decidir_o_caminho(a, usuario_id, processo_id, cadastro)
         _fim_sem_disputa(a, usuario_id, processo_id, cadastro)
         _requisicao_em_dia(a, usuario_id, processo_id, cadastro)
+        novo = nascimento_do_documento.nascer(a, usuario_id, processo_id, cadastro, a_forma_mudou=True)
         depois = etapas_da_compra.situar(ler_para_gravar(a, processo_id, cadastro))
-    return {"mudou": True, "situacao": depois}
+    return nascimento_do_documento.na_resposta({"mudou": True, "situacao": depois}, novo)
+
+
+def _volta_para_reescrever(a: db.Conexao, usuario: acesso_do_piloto.Usuario, compra: dict[str, Any]) -> bool:
+    """O documento enviado, ou o termo aprovado, volta à secretaria com o motivo, porque o texto dele é de outra forma. Quem o escreve de novo é nascimento_do_documento.nascer, logo em seguida."""
+    volta, processo_id = etapas_da_compra.o_que_volta_com_a_forma(compra), compra["processo"]["id"]
+    if volta is None or volta[0] == estudo_dispensado.ETAPA and estudo_dispensado.que_caminho(compra) != estudo_dispensado.ESCREVER:          # a compra que passa a seguir sem estudo não o escreve
+        return False
+    etapa, motivo = volta
+    ultimo = compra["ultimo_movimento"]
+    if etapas_da_compra.etapa_na_tela(compra["processo"]["etapa"], True) != etapa:
+        _mover_em(a, usuario.id, processo_id, "devolucao", etapa, motivo)
+        ultimo = a.execute("SELECT max(id) AS ultimo FROM movimento_do_processo WHERE processo_id = %s", (processo_id,)).fetchone()["ultimo"]
+    a.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, motivo, depois_do_movimento, usuario_id, feito_em) VALUES (%s, %s, 'devolveu', %s, %s, %s, %s, %s)",
+              (processo_id, etapa, etapas_da_compra.COMPRAS if usuario.papel == "central" else etapas_da_compra.SECRETARIA, motivo, ultimo, usuario.id, db.agora_iso()))
+    return True
 
 
 def seguir_a_sugestao(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, bool]:
@@ -520,7 +546,8 @@ def seguir_a_sugestao(con: db.Conexao, usuario_id: int, processo_id: int) -> dic
     if usuario is None:
         return {"andou": False}
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-        return {"andou": seguir_a_sugestao_em(a, _quem(usuario), processo_id, cadastro)}
+        andou = seguir_a_sugestao_em(a, _quem(usuario), processo_id, cadastro)
+        return nascimento_do_documento.na_resposta({"andou": andou}, nascimento_do_documento.nascer(a, usuario_id, processo_id, cadastro))
 
 
 def seguir_a_sugestao_em(a: db.Conexao, quem: dict[str, Any], processo_id: int, cadastro: dict[str, Any]) -> bool:
@@ -635,6 +662,11 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
             raise CompraInvalida(SO_QUEM_APROVA)
         if ponto["etapa"] != etapa or (ponto["momento"], acao, por) not in (CABE_NO_EDITAL if etapa == "edital" else CABE):
             return {"feito": False, "situacao": ponto}
+        # um dado mudou, e o texto novo ainda não tinha nascido: o que diz o dado de antes não segue
+        if acao == "enviou" and (novo := nascimento_do_documento.nascer_ja(a, usuario_id, processo_id, cadastro)):
+            return {"feito": False, "situacao": etapas_da_compra.situar(ler_para_gravar(a, processo_id, cadastro)), "escrever": novo}
+        if acao == "enviou" and (falta := _sem_o_motivo_do_fabricante(a, compra, etapa)):
+            raise CompraInvalida(falta)
         da_justificativa, aprova_o_termo = ponto["momento"] == "justificativa", acao == "aprovou" and etapa == troca_do_dado.DO_TERMO
         if da_justificativa:
             completar(a, compra)
@@ -691,8 +723,17 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
                     _requisicao_para_corrigir(a, usuario_id, processo_id, compra, por, dotacao_da_compra.motivo_da_volta(mudou))
         if ultima_autorizacao:
             _refazer_a_data_do_edital(a, usuario_id, processo_id, compra["documentos"].get("edital"))
+        novo = nascimento_do_documento.nascer(a, usuario_id, processo_id, cadastro)
         depois = etapas_da_compra.situar(ler_para_gravar(a, processo_id, cadastro))
-    return {"feito": True, "situacao": depois}
+    return nascimento_do_documento.na_resposta({"feito": True, "situacao": depois}, novo)
+
+
+def _sem_o_motivo_do_fabricante(a: db.Conexao, compra: Mapping[str, Any], etapa: str) -> str:
+    """Por que o estudo ou o termo ainda não pode ser enviado, ou vazio. O fabricante escolhido precisa do motivo escrito em todos os itens dele (decisão do Ramon, 31/12/2026)."""
+    tipo = nascimento_do_documento.TIPO_DA_ETAPA.get(etapa)
+    documento = compra["documentos"].get(tipo) if tipo and escrita_da_compra.versao() else None
+    partes = escrita_da_compra.sem_o_motivo_do_fabricante(troca_do_dado.partes_de_agora(a, documento["id"])) if documento else []
+    return escrita_da_compra.falta_o_motivo(partes) if partes else ""
 
 
 def voltar_a_requisicao(a: db.Conexao, usuario_id: int, processo_id: int, cadastro: dict[str, Any], motivo: str) -> None:

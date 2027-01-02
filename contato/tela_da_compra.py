@@ -330,16 +330,26 @@ def com_quem_na_lista(c: dict) -> str:
     return "Está com você" if c["grupo"] == "minhas" else f"Está com {outro}"
 
 
+def _documento_da_vez(s: dict) -> str:
+    """O estudo ou o termo que a secretaria abre direto da lista, com a escrita nova ligada. Quem aprova passa pela página da compra, e as outras etapas também."""
+    if s["etapa"] not in ("estudo-tecnico", "termo-de-referencia") or s["momento"] not in ("escrever", "escrevendo", "conferir", "corrigir"):
+        return ""
+    from contato import escrita_da_compra  # só aqui: a lista não paga a importação quando não há o que abrir
+    return etapas.DOCUMENTOS[s["etapa"]][0] if escrita_da_compra.versao() else ""
+
+
 def _linha_da_compra(c: dict, base: str, central: bool) -> str:
     s = c["situacao"]
     mini = "".join(f'<i class="{"feita" if n < s["numero"] or s["momento"] == "pronto" else "agora" if n == s["numero"] else ""}"></i>' for n in range(1, 10))
     esta = f'{_e(com_quem_na_lista(c))}{avisos.tempo(c["vez_desde"])}' if c["grupo"] != "prontas" else f'Pronta desde {quando(c["desde"])}' if avisos.dia(c["desde"]) else "Pronta"
     minha = c["grupo"] == "minhas"
+    direto = _documento_da_vez(s) if minha else ""
+    abre = endereco(base, DOCUMENTO, c["id"], tipo=direto, de="compras") if direto else endereco(base, COMPRA, c["id"], de="compras")
     passou = ' <strong class="passou">Passou do prazo.</strong>' if minha and avisos.atraso(c["prazo"]) else ""      # o dia e a etapa já estão no aviso do alto, e a frase inteira não se repete
     return (f'<li class="linha-compra{" minha" if minha else ""}"><div class="nome"><strong>{_e(c["titulo"])}</strong><span>{_e(c["referencia"])}{" · " + _e(c["secretaria"]) if central else ""}</span></div>'
             f'<div class="onde"><span class="mini-etapas" aria-hidden="true">{mini}</span><span>Etapa {s["numero"]} de 9: <b>{_e(s["nome"])}</b></span></div>'
             f'<p class="falta">{esta}. {_e(s["falta"])}{passou}</p>'
-            f'<a class="br-button {"primary" if minha else "secondary"} small" href="{endereco(base, COMPRA, c["id"], de="compras")}">Abrir a compra</a></li>')
+            f'<a class="br-button {"primary" if minha else "secondary"} small" href="{abre}">{_e(s["botao"]) if direto else "Abrir a compra"}</a></li>')
 
 
 FILTROS = ("busca", "situacao", "etapa", "secretaria", "tipo", "ordem")       # os de compra_em_andamento.FILTROS_DA_LISTA, com o mesmo nome no endereço

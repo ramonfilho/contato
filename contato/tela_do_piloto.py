@@ -178,8 +178,15 @@ class Fonte:
         self._adiantada: tuple[str, str, Any] | None = None      # a lista que veio junto com os acessos, até a página a pedir
 
     def _com_o_numero(self, chamar: Callable[..., Any]) -> Callable[..., Any]:
-        """Cada gravação leva o número do envio da pessoa, e o banco grava o mesmo envio uma vez só (contato/envio_unico.py)."""
+        """Cada gravação leva o número do envio da pessoa, e o banco grava o mesmo envio uma vez só (contato/envio_unico.py). A gravação que fez nascer um documento volta com ele em
+        "escrever", e quem escreve é chamado aqui, seja qual for a página (contato/nascimento_do_documento.py)."""
         def com(op: str, argumentos: dict, **mais: Any) -> Any:
+            resposta = uma(op, argumentos, **mais)
+            if isinstance(resposta, dict) and resposta.get("escrever"):
+                self._mandar_escrever(argumentos, resposta["escrever"])
+            return resposta
+
+        def uma(op: str, argumentos: dict, **mais: Any) -> Any:
             if self.envio is None or op not in envio_unico.GRAVACOES:
                 return chamar(op, argumentos, **mais)
             resposta = chamar(op, {**argumentos, "envio": self.envio}, **mais)
@@ -187,6 +194,15 @@ class Fonte:
                 raise EnvioJaGravado(op)
             return resposta
         return com
+
+    def _mandar_escrever(self, argumentos: dict, novo: dict) -> None:
+        """Se a chamada não sai, o documento fica à espera, e a página dele chama de novo sozinha. O que a pessoa gravou já está no banco, e por isso nada daqui vira erro para ela."""
+        from contato import tela_do_documento
+        try:
+            if tela_do_documento.redator_ligado(novo["tipo"]):
+                tela_do_documento.chamar_o_redator(self, argumentos["usuario_id"], argumentos["processo_id"], novo)
+        except Exception as erro:  # noqa: BLE001
+            print(para_o_log(f"[tela-do-piloto] o documento que nasceu espera a pagina dele: {type(erro).__name__}"), file=sys.stderr, flush=True)
 
     def comecar(self, envio: str | None) -> None:
         """No começo de cada pedido: a lista e o número de uma pessoa nunca chegam a outra."""
@@ -434,8 +450,29 @@ class Fonte:
         return self._chamar("precos.justificar_todas", {"usuario_id": usuario_id, "processo_id": compra_id})
 
     def documento(self, usuario_id: int, compra_id: int, tipo: str, depois_de: int = 0) -> dict | None:
-        """A compra e o documento por partes (contato/documentos_do_processo.py). Com `depois_de`, só o que mudou."""
-        return self._chamar("documento.ler", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "depois_de": depois_de})
+        """A compra e o documento por partes (contato/documentos_do_processo.py). Com `depois_de`, só o que mudou. Com a escrita nova ligada, o estudo ou o termo que não nasceu na hora nasce
+        aqui, quando a página dele abre. Quem decide se ele cabe é o banco."""
+        def ler() -> dict | None:
+            return self._chamar("documento.ler", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "depois_de": depois_de})
+        lido = ler()
+        return ler() if lido and lido["documento"] is None and self._nasceu_na_pagina(usuario_id, compra_id, tipo, lido["compra"]) else lido
+
+    def _nasceu_na_pagina(self, usuario_id: int, compra_id: int, tipo: str, compra: dict) -> bool:
+        from contato import escrita_da_compra, etapas_da_compra
+        if not escrita_da_compra.versao() or tipo not in escrita_da_compra.NA_ORDEM:
+            return False
+        s = etapas_da_compra.situar(compra)
+        if (s["etapa"], s["momento"]) != (etapas_da_compra.ETAPA_DO_DOCUMENTO[tipo], "escrever"):
+            return False
+        try:
+            novo = self.retomar_documento(usuario_id, compra_id, tipo)
+        except SemAcesso:
+            raise
+        except FonteIndisponivel:          # a página abre como está, e a próxima vez tenta de novo
+            return False
+        if novo.get("chamar"):
+            self._mandar_escrever({"usuario_id": usuario_id, "processo_id": compra_id}, novo)
+        return bool(novo.get("chamar"))
 
     def comecar_documento(self, usuario_id: int, compra_id: int, tipo: str, de_novo: bool = False, sobre: int | None = None) -> dict:
         return self._chamar("documento.comecar", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "de_novo": de_novo, **({} if sobre is None else {"sobre": sobre})})
@@ -445,6 +482,10 @@ class Fonte:
 
     def corrigir_parte(self, usuario_id: int, compra_id: int, tipo: str, ordem: int, texto: str, sobre: int) -> dict:
         return self._chamar("documento.corrigir_parte", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "ordem": ordem, "texto": texto, "sobre": sobre})
+
+    def responder(self, usuario_id: int, compra_id: int, tipo: str, respostas: list[dict], sobre: int | None = None) -> dict:
+        """As respostas da pessoa entram no texto do termo ou do estudo (contato/resposta_no_documento.py)."""
+        return self._chamar("documento.responder", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "respostas": respostas, **({} if sobre is None else {"sobre": sobre})})
 
     def trocar_dado(self, usuario_id: int, compra_id: int, tipo: str, visto: str, escolhidas: list[int]) -> dict:
         return self._chamar("documento.trocar_dado", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "visto": visto, "escolhidas": escolhidas})

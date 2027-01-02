@@ -37,7 +37,8 @@ from contato.redator_palavras import FALTA
 
 MODELO = modelo.OPUS                  # a escolha gravada no registro (entrada 1103)
 ESFORCO = "medium"
-DAS_TAREFAS: dict[str, tuple[str, str]] = {"redacao_pesquisa": (modelo.HAIKU, "low"), "redacao_escreve_leve": (MODELO, "low"), "redacao_le": (modelo.HAIKU, "low"), "redacao_corrige": (MODELO, "low"), "redacao_completa": (MODELO, "low")}      # as outras tarefas usam MODELO e ESFORCO
+DA_ESCRITA = "escrita_da_compra"      # o documento inteiro num pedido só, pelo agente redator (contato/escrita_pelas_versoes.py), com o modelo em que ele foi medido
+DAS_TAREFAS: dict[str, tuple[str, str]] = {DA_ESCRITA: ("claude-sonnet-5-6", "medium"), "redacao_pesquisa": (modelo.HAIKU, "low"), "redacao_escreve_leve": (MODELO, "low"), "redacao_le": (modelo.HAIKU, "low"), "redacao_corrige": (MODELO, "low"), "redacao_completa": (MODELO, "low")}      # as outras tarefas usam MODELO e ESFORCO
 INSTRUCOES = Path(__file__).with_name("redator_instrucoes")
 NOMES = {"estudo_tecnico": ("estudo técnico preliminar", "Redator do estudo técnico", "estudo_tecnico_preliminar"),
          "termo_de_referencia": ("termo de referência", "Redator do termo de referência", "termo_de_referencia")}

@@ -1,0 +1,205 @@
+FORMATO DE OBRAS E SERVIÇOS URBANOS PARA LICITAÇÃO DE SERVIÇO
+Gravado em 31/12/2026 às 11:24.
+
+Quem usa: a Secretaria de Obras e Serviços Urbanos, em 10 dos 17 termos dela que dão para ler e não são obra.
+Em quais compras: 8 concorrências, 1 pregão e 1 dispensa. São serviços de engenharia, consultoria, auditoria e limpeza urbana.
+A conta é só das compras que não são obra. As 46 de obra ficaram de fora (362).
+
+ESTRUTURA, NA ORDEM, COM O QUE MUDA DE UMA COMPRA PARA OUTRA
+1. OBJETO. Muda: o serviço, em um parágrafo.
+2. JUSTIFICATIVA DA NECESSIDADE DA CONTRATAÇÃO. Muda inteira: o motivo e a história do serviço.
+3. REQUISITOS DA CONTRATAÇÃO. Junta modalidade, critério de julgamento, modo de disputa, regime de execução, parcelamento, valor de referência, formação do orçamento, prazos, índices financeiros e condição de participação. Muda: o valor, os prazos, a data dos preços e o motivo de cada escolha.
+4. DOCUMENTOS DE HABILITAÇÃO. Muda: os serviços que o atestado precisa mostrar e os índices.
+5. PROPOSTA DE PREÇOS. Nas 4 concorrências de técnica e preço entram antes PROPOSTA TÉCNICA e a avaliação das propostas. Muda: as planilhas pedidas e os pontos.
+6. MEDIÇÕES E PAGAMENTOS. Quase tudo se repete.
+7. REAJUSTAMENTO. Muda: o índice e a data-base.
+8. OBRIGAÇÕES DA CONTRATADA. Boa parte se repete. Muda conforme o serviço.
+9. OBRIGAÇÕES DO CONTRATANTE. Quase tudo se repete.
+10. GARANTIA À EXECUÇÃO. Quase tudo se repete.
+11. ALTERAÇÕES DO CONTRATO, 12. SUBCONTRATAÇÃO, 13. PENALIDADES e 14. RECEBIMENTO PROVISÓRIO E DEFINITIVO DOS SERVIÇOS. Quase tudo se repete.
+15. NORMAS AMBIENTAIS E PATRIMÔNIO ARTÍSTICO, HISTÓRICO, CULTURAL E PAISAGÍSTICO (9 de 10). Quase tudo se repete.
+16. DOCUMENTOS TÉCNICOS. Muda: a lista dos anexos e quem assina.
+O reajustamento pode vir depois da garantia, e as partes de técnica e preço empurram a numeração.
+
+COMO LER O TEXTO QUE SE REPETE
+- O número na frente diz em quantos termos a frase aparece, entre os 10 deste formato.
+- Entraram as frases que aparecem em 6 em cada 10 dos termos ou mais. É só o corte da lista, e não uma regra de qualidade.
+- O texto é literal, com os erros do original. [muda] mostra o pedaço que varia de um termo para outro.
+- Cada frase foi procurada de novo no texto dos termos por programa, e todas foram achadas.
+
+TEXTO QUE SE REPETE (literal)
+
+REQUISITOS
+(7 de 10) "Para a presente contratação, nos termos da legislação vigente, devem ser consideradas as seguintes condições:"
+(7 de 10) "Rua M. Margherita Fontanaresa, 432, 4º andar, Bairro Eldorado – Contagem/MG. CEP: 32.315-180."
+(7 de 10) "Deverá ser adotado o regime de execução de empreitada por preço unitário, devido a impossibilidade de definição prévia, de forma precisa e imutável, de todos os serviços e quantitativos a serem executados na pretensa contratação. Os serviços podem sofrer modificações e, consequentemente, alterações nos quantitativos inicialmente discriminados, para mais ou menos. O pagamento será efetuado de acordo com a medição mensal dos serviços efetivamente executados."
+(7 de 10) "Os serviços serão custeados com recursos provenientes de dotação orçamentária [muda]"
+(10 de 10) "Prazos de Execução e Vigência do Contrato"
+(9 de 10) "O direito de participar de licitação é garantido a todos os interessados que preencham os requisitos legais e editalícios, o que se materializa com a formulação de proposta de contratação com a administração, sendo que a fase procedimental de avaliação das condições de licitar [muda] se com a habilitação."
+(9 de 10) "A qualificação econômico-financeira dos interessados em formular uma proposta de contratação com a Administração Pública está prevista na Lei de Licitações, consiste na comprovação pelo licitante, que este possui capacidade financeira satisfatória para executar o objeto a ser contratado."
+(9 de 10) "[muda] A análise tem o cunho contábil, se restringindo particularmente aos seguintes índices:"
+(9 de 10) "Em 2005, Jurisprudência do TCU (Acórdão nº 779/2005 – Plenário), entendeu excessivo o Índice de 2,0 para Liquidez Corrente, indicando como [muda] os valores médios verificados no ramo de atuação empresarial de obras rodoviárias como sendo de 1,2 a 1, 5 (TCU, 2005)."
+(9 de 10) "No Relatório do Tribunal de Contas de Minas Gerais que julgou o Recurso Ordinário [muda] já admitido como correta a adoção, por parte da Administração Pública, de Índices de Liquidez Corrente entre 1,0 e 1,5 e de Índice de Endividamento de 0,75 para avaliação da real situação financeira das empresas (TCEMG,2011)."
+(9 de 10) "Recomenda-se ainda o Tribunal de Contas do Estado de Minas Gerais (TCEMG) que deve ser observado, especialmente, os dispositivos constantes da lei, evitando-se exigências de comprovação de habilitação econômico-financeira, a partir da inserção de índices comprometedores do princípio da competitividade, devendo guardar relação de razoabilidade e proporcionalidade com o objeto a ser atingido, visando não ferir a previsão da legislação específica de licitação, bem como o art. 37 da CF/1988."
+(9 de 10) "Em 2016 o TCU sumulou: Súmula nº 289, a exigência de índices contábeis de capacidade financeira, a exemplo dos de liquidez deve estar justificada no processo de licitação, conter parâmetros atualizados de mercado e atender às características do objeto licitado, sendo vedado o uso de índices cuja fórmula inclua rentabilidade ou lucratividade."
+(9 de 10) "[muda] O posicionamento técnico desta Secretaria é no sentido de serem aplicados entendimentos dos Tribunais de Contas (MG e União) nas licitações de suas responsabilidades visando à capacidade financeira satisfatória dos licitantes para executar o objeto a ser contratado sem prejudicar a competitividade do certame."
+(8 de 10) "As recomendações dos órgãos de controle quanto aos índices financeiros são:"
+(8 de 10) "TCU: Índice de Liquidez Corrente entre 1,2 e 1,5 Assim, entende-se que devem ser adotados os seguintes índices:"
+(8 de 10) "Índice de Endividamento < 0,75 No caso das licitantes organizadas em CONSÓRCIO, nos termos do art. 15, § 1º da Lei 14.133/2021, propomos o acréscimo de 10% sobre o valor exigido para a habilitação econômico-financeira das empresas consorciadas."
+(8 de 10) "A adoção de tal percentual fundamenta-se em três pilares básicos:"
+(8 de 10) "A garantia de solvência financeira do consórcio, vez que o acréscimo de 10% visa assegurar que ele possua capacidade financeira suficiente para a execução do contrato, considerando que a soma das capacidades individuais pode não refletir adequadamente a situação financeira conjunta."
+(7 de 10) "Busca-se mitigar o risco de inadimplência ou de execução inadequada do contrato, protegendo o interesse público e a qualidade dos serviços prestados."
+(7 de 10) "Além disso, a fixação do mínimo legal promove a competitividade equilibrada, porquanto o acréscimo proporcional permite que empresas de menor porte participem de licitações sem comprometer a competitividade, equilibrando as condições entre grandes e pequenas empresas."
+(8 de 10) "Atendimento ao princípio da eficiência: A medida contribui para a eficiência na administração pública, ao garantir que os consórcios tenham condições financeiras adequadas para cumprir suas obrigações contratuais."
+(6 de 10) "A garantia da proposta da licitante vencedora será liberada após prestação da garantia de execução exigida para assinatura do contrato."
+
+DOCUMENTOS DE HABILITAÇÃO
+(10 de 10) "Documentação relativa à Regularidade Fiscal e Trabalhista, constantes no [muda]"
+(6 de 10) "Documentação relativa à habilitação Jurídica, discriminados no Edital;"
+(9 de 10) "Documentação relativa à Qualificação Técnica:"
+(7 de 10) "Certidão de registro regular no Conselho Profissional competente, CREA ou CAU, da licitante e dos responsáveis técnicos detentores dos atestados."
+(9 de 10) "Declaração de disponibilidade de equipe técnica, máquinas e equipamentos necessários e suficiente para a execução dos trabalhos."
+(9 de 10) "Termo de compromisso de manter na condução dos serviços, os profissionais cujos atestados venham a atender à exigência de capacidade técnico-profissional. Será observado, na execução do contrato, quanto à possibilidade de substituição destes profissionais."
+(9 de 10) "Declaração de Ciência da Licitante, através do seu Representante Legal de que tem pleno conhecimento do trabalho a ser realizado, das especificações e do grau de complexidade dos serviços."
+(8 de 10) "Comprovação através de Atestado (s) de Capacidade Técnica – ACT fornecidos por pessoas jurídicas de direito público ou privado devidamente registrado (s) na entidade profissional competente, de que o profissional comprovadamente integrante do quadro da LICITANTE, executou, na qualidade de responsável técnico, serviços pertinentes e compatíveis em características com o objeto da licitação, comprovando a execução [muda] de [muda]"
+(6 de 10) "A comprovação de que o (s) responsável (eis) técnico (s) indicado (s) pertence (m) ao quadro da empresa se fará através de um dos documentos a seguir relacionados:"
+(8 de 10) "a) Contrato de trabalho e CTPS (Carteira de Trabalho e Previdência Social);"
+(8 de 10) "b) Cópia do Livro de Registro de Empregados ou da Ficha da Registro de Empregados;"
+(8 de 10) "c) Contrato de prestação de serviços autônomos em plena vigência;"
+(8 de 10) "d) Declaração de futura contratação assinada pela licitante e pelo responsável técnico indicado pela empresa;"
+(8 de 10) "e) Em se tratando de sócio, esta comprovação deverá ser feita pelo Contrato Social em vigor, devidamente registrado no órgão competente."
+(7 de 10) "Comprovação da capacidade operacional da licitante através de atestado (s) fornecido (s) por pessoa jurídica de direito público ou privado comprovando que a LICITANTE (pessoa jurídica) executou diretamente serviços pertinentes e compatíveis em características com o objeto da licitação, comprovando a execução [muda] de serviço:"
+(8 de 10) "Não serão aceitos atestados e/ou certidões de responsabilidade ou capacidade técnica emitidos pelo próprio Licitante."
+(8 de 10) "Quando a certidão e/ou atestado não for emitida pelo CONTRATANTE principal [muda] (órgão ou ente público), deverá ser juntada à documentação pelo menos um dos seguintes documentos:"
+(8 de 10) "a) Declaração formal do CONTRATANTE principal confirmando que o Licitante tenha participado da execução do serviço objeto do contrato;"
+(8 de 10) "b) Autorização da subcontratação pelo CONTRATANTE principal, em que conste o nome do Licitante subcontratado para o qual se está emitindo o atestado ou"
+(8 de 10) "c) Contrato firmado entre contratado principal e o licitante subcontratado, devidamente registrado no respectivo Conselho."
+(9 de 10) "Documentação relativa à Qualificação Econômico-financeira:"
+(9 de 10) "Além do Balanço Patrimonial e Demonstrações Contábeis dos 2 (dois) últimos exercícios sociais, já exigíveis, para garantir a boa situação da empresa licitante, deve ser exigido atendimento aos seguintes índices contábeis: [muda]"
+(9 de 10) "[muda] ● Índice de Endividamento (IE), que mostrará a relação entre Capital de Terceiros (Passivo Circulante e Passivo Não Circulante) e os bens e direitos da empresa (Ativo Total), cujo índice deverá ser menor ou igual 0,75, obtido pela fórmula:"
+(9 de 10) "IE = Passivo Circulante + Passivo NÃO Circulante Ativo Total Observações:"
+(7 de 10) "a) No cálculo dos índices exigidos, utilizar-se-á os resultados expressos no balanço (demonstrações contábeis) do último exercício social exigível;"
+(7 de 10) "b) O Índice contábil será calculado sempre com uma casa decimal, utilizando-se o arredondamento matemático a partir da segunda casa decimal;"
+(9 de 10) "c) As memórias de cálculo do índice devem ser anexadas pelo licitante à documentação pertinente à qualificação econômico-financeira."
+(6 de 10) "d) Em caso de empresas organizadas em consórcio, os cálculos serão realizados admitindo-se o somatório dos valores de cada consorciado."
+(8 de 10) "e) Em caso de participação de empresas em consórcio, será exigido o acréscimo de 10% (dez por cento) sobre o valor exigido de licitante individual para a habilitação econômico-financeira."
+(9 de 10) "f) O acréscimo previsto da alínea “e” não se aplica aos consórcios compostos, em sua totalidade, de microempresas e pequenas empresas, assim definidas em lei."
+(7 de 10) "Certidão Negativa de Falência ou Certidão de Recuperação Judicial da sede da pessoa jurídica, conforme Lei [muda] 11.101/2005, expedida pelo cartório distribuidor (Fórum) há menos de 60 (sessenta) dias da data designada no preâmbulo deste Edital para o recebimento da documentação e das propostas."
+(7 de 10) "Declaração de inexistência de fato impeditivo à sua habilitação, estando ciente da obrigatoriedade de declarar ocorrências posteriores;"
+(9 de 10) "Declaração emitida pela empresa de que não possui em seu quadro de pessoal, empregados menores de 18 (dezoito) anos em trabalho noturno, perigoso ou insalubre e menor de 16 (dezesseis) anos em qualquer trabalho, salvo na condição de aprendiz a partir de 14 (quatorze) anos, nos termos do inciso XXXIII, do art. 7º da Constituição [muda]"
+(6 de 10) "Observação [muda] As exigências constantes do subitem 4.3.5 e 4.3.7. não implicam em restrição ao caráter competitivo e são absolutamente compatíveis com a complexidade do serviço a ser executado."
+
+PROPOSTA DE PREÇOS
+(6 de 10) "Observação: Deverá ser utilizada a função ARRED do sistema Microsoft Excel (ou similar), limitada em duas casas decimais, para evitar divergências de arredondamento."
+(7 de 10) "[muda] 2622/2013 do Plenário do TCU. Com exceção das receitas decorrentes da execução por administração, empreitada ou subempreitada de [muda] de construção civil que não estão sujeitas ao regime de incidência não cumulativa do PIS e COFINS, conforme disposição expressa do Art. 10, inciso XX da Lei 10.833/2003, bem como do Art. 8º, inciso XII da Lei 10.637/2002."
+(8 de 10) "Declaração de que sua proposta econômica compreende a integralidade dos custos para atendimento dos direitos trabalhistas assegurados na Constituição Federal, nas leis trabalhistas, nas normas infralegais, nas convenções coletivas de trabalho e nos termos de ajustamento de conduta vigentes na data de entrega das propostas, nos termos do §2º do art. 63 da Lei Federal n. 14.133/2021."
+(8 de 10) "A Proposta de Preço deverá ser legível, elaborada em processador de texto sem emendas ou rasuras, em uma única via, em papel timbrado da empresa (ou do consórcio) onde conste o CNPJ ou carimbo padronizado do CNPJ da proponente, datada, assinada pelo representante legal da licitante (no caso de consórcio, da empresa [muda]"
+(7 de 10) "Os preços unitários propostos, por item de serviços, deverão incluir, materiais, equipamentos, aparelhos, [muda] transporte, cumprimento de exigências dos órgãos de meio ambiente, seguros em geral, mão de obra, encargos de legislação social, trabalhista, previdenciária, infortúnio de trabalho, administração, lucro e quaisquer outras despesas incidentes sobre o contrato."
+(9 de 10) "A apresentação da proposta de preços na licitação implica na aceitação tácita de todas as condições estabelecidas e será considerada como evidência de que a proponente examinou completamente o termo de [muda] as especificações e demais documentos, que os comparou entre si, que obteve as informações necessárias e satisfatórias sobre qualquer ponto duvidoso antes de preparar a sua proposta de preços, e que os documentos da licitação lhe permitiram preparar uma proposta de preços completa e satisfatória."
+(8 de 10) "As Propostas Comerciais terão validade de 90 (noventa) dias, a contar da data de abertura das propostas."
+(9 de 10) "Caso esse prazo não esteja expressamente indicado nas Propostas Comerciais, será considerado como aceito para efeito de julgamento."
+(9 de 10) "Decorridos 90 (noventa) dias da data do recebimento das propostas, sem convocação para a contratação, os licitantes se eximem dos compromissos [muda] nos termos do § 3º, art. 90 da Lei Federal 14.133/2021."
+(9 de 10) "A prorrogação da validade das propostas sujeita-se ao consentimento do licitante."
+(7 de 10) "Planilha de Orçamento, conforme modelo, devendo os preços estarem grafados em reais, com duas casas após a vírgula;"
+
+GARANTIA À EXECUÇÃO
+(8 de 10) "A Contratada deve apresentar, em uma das modalidades previstas no §1º, art. 96 da Lei 14.133/2021, garantia à execução de 5% (cinco por cento) do valor contratado, cuja vigência da apólice deverá ser 180 (cento e oitenta) dias superior ao prazo previsto no Termo Contratual e deverá acompanhar as modificações do contrato, sempre que ocorrer prorrogação de prazo de contrato, nos termos da IN. SEMOBS N. 001/2024."
+(6 de 10) "A garantia à execução será acrescida do valor correspondente a garantia adicional prevista no [muda] 5º, do art. 59 da Lei 14.133/2021, quando for o caso."
+(6 de 10) "A garantia adicional deverá ser apresentada em uma das modalidades previstas no §1º, art. 96 da Lei 14.133/2021."
+(7 de 10) "Caso a Contratada opte pela apresentação de garantia na modalidade fiança bancária, somente serão aceitas as emitidas por bancos ou instituições [muda] devidamente autorizadas a funcionar no País pelo Banco Central do Brasil, nos termos do inciso III do art. 96 da Lei Federal 14.133/2021."
+
+MEDIÇÕES E PAGAMENTOS
+(7 de 10) "Os serviços serão medidos mensalmente conforme as quantidades efetivamente executadas, sua aprovação e de acordo com os preços unitários propostos pela CONTRATADA, observando-se o previsto no cronograma físico-financeiro."
+(8 de 10) "Os serviços executados serão medidos do primeiro ao último dia de cada mês, sendo possível, excepcionalmente, apurar-se período inferior a 30 (trinta) dias, desde que, no primeiro ou último mês do contrato, e, ainda em casos de suspensão temporária dos serviços."
+(9 de 10) "Serviços/materiais não aceitos pela SUPERVISÃO não serão objeto de medição."
+(10 de 10) "Em nenhuma hipótese poderá haver medições de serviços sem a cobertura de contrato."
+(10 de 10) "As medições serão pagas em prazo não superior a 30 (trinta) dias, contados da data final do período do adimplemento de cada parcela."
+(9 de 10) "Ocorrendo inadimplência do Município de Contagem no cumprimento da obrigação, os valores expressos nas medições serão corrigidos monetariamente até o efetivo pagamento, processando-se o cálculo “pro rata die”, ou seja, considerando o cálculo do valor diário da variação do IPCA – Índice Nacional de Preços ao Consumidor Amplo – Instituto Brasileiro de Geografia e Estatística – IBGE ou por outro índice oficial que vier a substituí-lo."
+(10 de 10) "O pagamento somente será liberado mediante a apresentação, pela CONTRATADA, dos documentos abaixo discriminados:"
+(9 de 10) "Declaração de Débitos e Créditos Tributários Federais Previdenciários – [muda]"
+(9 de 10) "Certidões negativas atualizadas (União, FGTS. Trabalhista, Estadual e Municipal);"
+(10 de 10) "Guia e comprovante de recolhimento da GPS, de acordo com a competência da medição;"
+(9 de 10) "Guia e comprovante de recolhimento do FGTS, de acordo com a competência da medição;"
+(10 de 10) "Conectividade Social, de acordo com a competência da medição;"
+(10 de 10) "FGTS Digital, de acordo com a competência da medição;"
+(9 de 10) "Folha Analítica, de acordo com a competência da medição;"
+(9 de 10) "Relação Nominal de Funcionários, documento elaborado pela empresa com o nome e função de cada funcionário, de acordo com a FGTS Digital, carimbado com o CNPJ da empresa e assinado pelo responsável pela empresa."
+(9 de 10) "Nenhum pagamento será efetuado à CONTRATADA, antes de paga ou relevada à multa que lhe tenha sido aplicada."
+(8 de 10) "A CONTRATADA, no caso de empresa organizada em CONSÓRCIO, em conformidade com os termos de constituição e registro do respectivo consórcio, poderá optar por faturamento em uma das seguintes modalidades:"
+(7 de 10) "Em nome e CNPJ do próprio consórcio, [muda] Em nome e CNPJ de cada uma das participantes na proporção de sua participação, [muda] Em nome e CNPJ da líder do consórcio."
+
+REAJUSTAMENTO
+(6 de 10) "O primeiro reajustamento apenas poderá ocorrer após o decurso do prazo de 12 (doze) meses contados da data-base do orçamento – [muda]"
+(9 de 10) "Os reajustes subsequentes somente poderão incidir depois de decorridos novos 12 (doze) meses da data em que a anterior correção produziu seus efeitos."
+(9 de 10) "A empresa interessada deverá requerer, formal e justificadamente, o reajustamento dos preços contratados, sob pena de preclusão do direito ao reajuste, conforme Orientação Normativa n. 004/2017 – PGM, de 21/03/2017, especialmente em seu artigo 7º."
+
+OBRIGAÇÕES DA CONTRATADA
+(8 de 10) "Cumprir, dentro do prazo contratual, as obrigações assumidas."
+(8 de 10) "Reparar, corrigir, remover, reconstruir ou substituir, imediatamente, às suas expensas, no total ou em parte, os serviços em que se verificarem vícios, defeitos ou incorreções resultantes da execução ou de materiais empregados, independentemente das penalidades aplicáveis ou cabíveis."
+(6 de 10) "Permitir e facilitar à fiscalização ou supervisão do Município de Contagem a inspeção dos serviços em qualquer dia e horário, devendo prestar todos os esclarecimentos solicitados."
+(7 de 10) "Participar à fiscalização ou à supervisão do Município de Contagem a ocorrência de qualquer fato ou condição que possa atrasar ou impedir a conclusão dos serviços, no todo ou em parte, de acordo com o cronograma, indicando as medidas para corrigir tal situação."
+(7 de 10) "Executar, conforme a melhor técnica, os serviços contratados, obedecendo rigorosamente às Normas da ABNT, bem como as instruções, especificações e os detalhes fornecidos ou editados pela Administração."
+(7 de 10) "Obrigar-se e responsabilizar-se integralmente quanto à ocorrência de quaisquer casos de danos a terceiros e seus aspectos legais (cível, trabalhista, tributário etc.) em decorrência do contrato."
+(7 de 10) "Só será aceita a substituição do responsável técnico por outro profissional que atenda aos requisitos de qualificação técnica profissional constantes do Edital."
+(7 de 10) "Manter a frente dos trabalhos a equipe técnica indicada em sua proposta ou a que venha a ser aprovada pela Administração, sempre liderada por [muda] qualificado com capacidade e poderes bastantes para representá-la perante a Fiscalização e resolver problemas referentes aos serviços em execução."
+(7 de 10) "Providenciar, junto aos órgãos competentes, por sua conta exclusiva, o pagamento de taxas e emolumentos, incumbindo-se de aprovação das licenças necessárias à sua execução."
+(7 de 10) "A empresa contratada deverá apresentar à [muda] no prazo máximo de 10 (dez) dias após a ordem de serviço específica para o início [muda] os seguintes documentos:"
+(7 de 10) "Anotações de Responsabilidade Técnica - ART, no CREA-MG e/ou Registro de Responsabilidade Técnica - [muda] no [muda]"
+(6 de 10) "Visto junto ao CREA-MG e/ou CAU-MG, para as empresas que possuírem CNPJ de outros Estados da Federação;"
+(6 de 10) "Cronograma físico detalhado e o cronograma de desembolso financeiro detalhado, para análise e aprovação da SUPERVISÃO;"
+(7 de 10) "Cumprir o disposto no art. 7º, inciso XXXIII, da Constituição da República Federativa do Brasil de 1988, de acordo com o previsto no art. 68, inciso VI, da Lei Federal N. 14.133/2021, ou seja, é proibido o trabalho noturno, perigoso ou insalubre aos menores de 18 (dezoito) anos e de qualquer trabalho aos menores de 16 (dezesseis) anos, salvo na condição de aprendiz, a partir de 14 (quatorze) anos de idade."
+(9 de 10) "Cumprir o disposto no art. 429 e seguintes da Consolidação das Leis do Trabalho – CLT, quanto ao atendimento à cota de aprendiz."
+
+OBRIGAÇÕES DO CONTRATANTE
+(9 de 10) "Acompanhar e fiscalizar a execução contratual, recebendo seu objeto, conforme especificações constantes no edital."
+(10 de 10) "O gestor do contrato ficará responsável pela fiscalização da execução do contrato, que, terá, dentre outras, as seguintes atribuições:"
+(8 de 10) "Manter atualizada lista dos empregados;"
+(10 de 10) "Analisar mensalmente todos os pagamentos e recolhimentos de tributos;"
+(9 de 10) "Fiscalizar a utilização do Equipamento de Proteção Individual - EPI;"
+(9 de 10) "Fiscalizar a jornada de trabalho;"
+(9 de 10) "Registrar todas as ocorrências relacionadas com a execução do contrato, determinando o que for necessário à regularização das faltas ou defeitos observados;"
+(10 de 10) "O responsável pela fiscalização da execução do contrato deverá elaborar relatórios mensais sobre a comprovação de regularidade das obrigações trabalhistas e fiscais, ficando o pagamento condicionado a regularidade do contrato;"
+(9 de 10) "O responsável pela fiscalização da execução do contrato deverá reportar ao órgão competente eventual descumprimento de qualquer obrigação, sob pena de falta funcional grave;"
+(10 de 10) "As decisões e providências que ultrapassarem a competência do responsável pela fiscalização deverão ser solicitadas a seus superiores em tempo hábil para a adoção das medidas convenientes;"
+(9 de 10) "O gestor de cada contrato administrativo deverá manter arquivo digitalizado com comprovante de pagamento de cada empregado terceirizado, além dos comprovantes de depósito do FGTS e do recolhimento do INSS;"
+(8 de 10) "Verificado qualquer inadimplemento, deverá o gestor promover a retenção de valores e a execução da garantia prestada pela CONTRATADA;"
+(10 de 10) "No caso de se constatar o inadimplemento, deverá ser providenciada pelo gestor do contrato a lista de todos os empregados terceirizados com o envio para a Procuradoria-Geral do Município para a propositura de Ação de Consignação em Pagamento na Justiça do Trabalho;"
+(10 de 10) "No caso de propositura de Ação de Consignação em Pagamento prevista no parágrafo anterior, a Procuradoria-Geral do Município chamará à lide a União, em relação aos depósitos de FGTS e o recolhimento do INSS;"
+(9 de 10) "Caberá ao gestor do contrato instaurar o procedimento administrativo para apuração e eventual aplicação de penalidades à CONTRATADA que descumprir suas obrigações contratuais."
+(8 de 10) "Avaliar solicitação de reequilíbrio econômico – financeiro, quando solicitados pela CONTRATADA, nos termos da Instrução Normativa nº 001, de 15 junho de 2021, publicada no Diário Oficial de Contagem, edição 5090, de 17 de junho de 2021, bem como sua alteração por meio Instrução Normativa nº 002, de 01 de setembro de 2021, publicada no Diário Oficial de Contagem, edição 5145, de 03 de setembro de 2021."
+(8 de 10) "[muda] irá designar através de ato, o gestor do contrato, que se responsabilizará pela fiscalização e acompanhamento da execução do mesmo na forma do estabelecido no DECRETO MUNICIPAL N. 847/2023, de 28 de março de 2023."
+
+ALTERAÇÕES DO CONTRATO
+(9 de 10) "O contrato firmado pelo Município de Contagem poderá ser alterado na ocorrência de quaisquer das condições previstas nos termos do artigo 124 da Lei 14.133/2021, e, da mesma forma, no caso de prorrogação de prazo de execução avençado, conforme art. 6º, inciso [muda] da mesma Lei, desde que justificadamente."
+
+SUBCONTRATAÇÃO
+(8 de 10) "Não será admitida a subcontratação, salvo prévio e expresso consentimento da SEMOBS e que não constitua o escopo principal do objeto, restrita ao percentual máximo de 30% (trinta por cento) do contrato, devendo a empresa indicada pela CONTRATADA, antes do início da realização dos serviços, apresentar documentação que comprove sua habilitação jurídica, regularidade fiscal e a qualificação técnica necessária, nos termos previstos no Edital."
+(9 de 10) "É vedada a subcontratação dos serviços considerados para efeito de atestação da capacidade técnico-operacional e técnico-profissional."
+(8 de 10) "A subcontratação não exclui as responsabilidades assumidas pela CONTRATADA no contrato firmado com o Município de Contagem."
+
+PENALIDADES
+(8 de 10) "O atraso injustificado na execução do contrato sujeita o Contratado às seguintes multas de mora:"
+(7 de 10) "Multa de 0,34% (zero vírgula trinta e quatro por cento) ao dia, sobre o valor da parcela de serviços em atraso injustificado, até o 30º (trigésimo) dia;"
+(8 de 10) "Multa de 0,50% (zero vírgula cinquenta por cento) ao dia, sobre o valor da parcela de serviços em atraso superior a 30 dias ou pela inexecução total ou parcial do contrato."
+(8 de 10) "As multas referidas no subitem anterior não impedem a aplicação concomitante de outras sanções previstas na Lei n.14.133/2021, tais como:"
+(9 de 10) "Impedimento de licitar e contratar com a Administração Pública Direta e Indireta do Município de Contagem por prazo não superior a 3 (anos);"
+(9 de 10) "Declaração de inidoneidade para licitar ou contratar com a Administração Pública Direta e Indireta do Município de Contagem, pelo prazo mínimo de 3 (três) anos e máximo de 6 (seis) anos);"
+(9 de 10) "Extinção unilateral do Contrato Administrativo."
+(8 de 10) "O valor da multa aplicada deverá ser recolhido na Secretaria Municipal da Fazenda, no prazo de 48 (quarenta e oito) horas, contados da respectiva notificação."
+(9 de 10) "As penalidades não têm caráter compensatório e são independentes entre si, podendo ser aplicadas em conjunto ou separadamente, após a análise do caso [muda] e não eximem a CONTRATADA da plena execução do objeto Contratado."
+
+RECEBIMENTO
+(10 de 10) "Após a formalização do término dos serviços pela CONTRATADA e a constatação da SUPERVISÃO de que os serviços foram concluídos, mediante prévia vistoria, o objeto do contrato será recebido pela SEMOBS, nos termos do art. 140, Lei n. 14.133/2021."
+(9 de 10) "O recebimento definitivo dar-se-á após o decurso de prazo necessário à adequação do objeto aos termos contratuais e em conformidade com a com a legislação vigente."
+
+NORMAS AMBIENTAIS
+(9 de 10) "A CONTRATADA deverá cumprir os procedimentos de proteção ambiental e observar as normas relativas ao patrimônio artístico e histórico, responsabilizando-se pelos danos causados ao meio ambiente e aos bens tombados, nos termos da legislação pertinente, independentemente do detalhamento e/ou da especificação do projeto."
+(8 de 10) "A CONTRATADA responderá pelos crimes ambientais que praticar nos termos da legislação vigente."
+(7 de 10) "A CONTRATADA deverá observar, sempre que houver, os procedimentos estabelecidos nos estudos apresentados para o licenciamento, bem como as condicionantes estabelecidas pelo órgão ambiental competente."
+(8 de 10) "Os prejuízos causados por embargos pelo órgão ou entidade de controle ambiental e/ou do patrimônio artístico e histórico, devido a danos decorrentes da execução dos serviços, serão de responsabilidade da CONTRATADA, bem como os autos de infração lavrados que gerarem pagamentos de multas."
+(6 de 10) "As licenças existentes para a [muda] não dispensam nem substituem a obtenção pela CONTRATADA, de certidões, ou outras licenças, de qualquer natureza, exigidas pela legislação federal, estadual ou municipal no decorrer do contrato."
+
+CUIDADO AO USAR ESTE FORMATO
+1. Não há título próprio para descrição da solução, modelo de execução, modelo de gestão, estimativa do valor nem adequação orçamentária. O valor está dentro da parte 3 e a gestão dentro das obrigações do contratante. Quem confere precisa procurar a parte da lei dentro do texto.
+2. Só 2 dos 10 falam em ciclo de vida do objeto (Lei 14.133, art. 6º, XXIII, c) e 4 dos 10 citam o estudo técnico.
+3. As multas (0,34% e 0,50% ao dia) e os prazos do texto fixo são os dos termos publicados.

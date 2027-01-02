@@ -17,7 +17,9 @@ O que acontece:
    ficam no banco, e o documento continua da parte em que parou quando a chave nova entrar;
 8- a mesma falha se repete: a página espera cada vez mais para chamar de novo (documentos_do_processo.retomar), e na terceira chamada sem nenhuma parte nova sai um e-mail para a
    equipe, um por documento e por dia. A página nunca pede nada à pessoa.
-9- a chamada que gasta e volta vazia ou com erro conta para o teto do dia, 6 por documento. No teto a escrita para, a equipe recebe um e-mail, e a página diz que continua amanhã.
+9- com a escrita nova ligada (CONTATO_ESCRITA_DA_COMPRA), o estudo e o termo são escritos por contato/escrita_pelas_versoes.py, com a mesma vez, as mesmas etapas e o mesmo registro. A versão só
+   com código não chama o modelo, não lê a chave e roda mesmo com CONTATO_REDATOR_LIGADO desligado;
+10- a chamada que gasta e volta vazia ou com erro conta para o teto do dia, 6 por documento. No teto a escrita para, a equipe recebe um e-mail, e a página diz que continua amanhã.
 Saída: {"ok": true, "situacao": pronto, continua, teto_do_dia, outra_rodada_escreve, ninguem_espera, sem_credito ou desligado}. Quem chama não lê: a tela lê o banco.
 Quem usa: a página do documento. Como se prova: tests/test_redator_na_nuvem.py, com um modelo de mentira que falha, demora e corta no meio.
 A chave do modelo vem de um parâmetro cifrado do cofre, cujo nome está no ambiente. Ela não entra em log, em erro nem em resposta.
@@ -38,7 +40,7 @@ import anthropic
 import httpx2
 
 from carga_mapa import rodada
-from contato import db, edital, ficha_guardada, gasto_da_chave, modelo, nuvem, redator, regras_do_edital
+from contato import db, edital, escrita_da_compra, escrita_pelas_versoes, ficha_guardada, gasto_da_chave, modelo, nuvem, redator, regras_do_edital
 from contato.porta_do_cpf import para_o_log, texto_sem_cpf
 
 FUNCAO_BANCO, PARAMETRO_DA_CHAVE = "CONTATO_REDATOR_FUNCAO_BANCO", "CONTATO_REDATOR_PARAMETRO_DA_CHAVE"
@@ -57,7 +59,7 @@ VOLTAS_ATE_O_AVISO = 3          # a página já chamou três vezes seguidas e ne
 VAZIAS_SEGUIDAS = 3             # a mesma pergunta, quando o modelo termina sem dizer nada
 NOMES = {**{tipo: nomes[:2] for tipo, nomes in redator.NOMES.items()}, **edital.NOMES}        # o edital e a minuta são montados por regra, e o modelo só lê o termo (contato/edital.py)
 TENTATIVAS_DO_BANCO = 6
-TIPOS = {**{t: "redacao" for t in ("redacao_decide", "redacao_escreve", "redacao_escreve_leve", "redacao_corrige", "redacao_completa")}, "redacao_le": "conferencia", "edital_le": "conferencia"}
+TIPOS = {**{t: "redacao" for t in ("redacao_decide", "redacao_escreve", "redacao_escreve_leve", "redacao_corrige", "redacao_completa", redator.DA_ESCRITA)}, "redacao_le": "conferencia", "edital_le": "conferencia"}
 
 
 class SemTempo(Exception):
@@ -181,7 +183,7 @@ class EscritorDaChavePaga:
         limite, comecou, inicio = min(TEMPO_DA_CHAMADA_S, sobra - SILENCIO_S - PARA_FECHAR_S), time.monotonic(), db.agora_iso()
         sistema, entrada = texto_sem_cpf(sistema), texto_sem_cpf(entrada)          # o que vem do banco já chega limpo. Aqui a regra vale para tudo o que sai para o modelo
         fluxo, (nome, esforco) = None, redator.modelo_da(tarefa)
-        pensa = {"thinking": {"type": "disabled"}} if tarefa in redator.SEM_PENSAR else {"thinking": {"type": "adaptive"}} if nome == redator.MODELO else {}         # quem só lê fica com o padrão do modelo dele
+        pensa = {"thinking": {"type": "disabled"}} if tarefa in redator.SEM_PENSAR else {"thinking": {"type": "adaptive"}} if nome == redator.MODELO or tarefa == redator.DA_ESCRITA else {}         # quem só lê fica com o padrão do modelo dele
         try:
             with cliente.messages.stream(
                     model=nome, inference_geo=PAIS_DO_MODELO, max_tokens=MAXIMO_DE_SAIDA, output_config={"effort": esforco}, **pensa,
@@ -208,6 +210,10 @@ class EscritorDaChavePaga:
             raise DocumentoParou(f"{tarefa}: o modelo parou por {mensagem.stop_reason}")
         self._registrar(tarefa, inicio, uso, None if texto.strip() else "resposta vazia")
         return redator.Resposta(texto, uso, time.monotonic() - comecou)
+
+    def nao_serviu(self, tarefa: str, motivo: str) -> None:
+        """A resposta veio inteira e foi paga, mas não fecha um documento. A linha dela já está no registro. Esta, de um token, é a que conta no teto do dia (documentos_do_processo._falhas_de_hoje)."""
+        self._registrar(tarefa, db.agora_iso(), modelo.Uso(entrada=1), f"o texto nao serviu: {motivo}")
 
     def _registrar(self, tarefa: str, inicio: str, uso: modelo.Uso, erro: str | None) -> None:
         nome = redator.modelo_da(tarefa)[0]
@@ -291,7 +297,12 @@ def _texto_do_modelo(banco: Banco, quem: Mapping[str, Any], tipo: str) -> str:
         return ""
     if m.get("partes"):
         return "\n\n".join(p["texto"] for p in m["partes"] if p.get("vale") and p.get("texto"))
-    funcao, chave = os.environ.get(FUNCAO_DE_FORA, ""), m.get("chave")
+    return _de_outro_orgao(banco, m.get("chave"), tipo)
+
+
+def _de_outro_orgao(banco: Banco, chave: str | None, tipo: str) -> str:
+    """O documento da compra de outro órgão, que só a função fora da rede do banco alcança."""
+    funcao = os.environ.get(FUNCAO_DE_FORA, "")
     if not funcao or not chave:
         return ""
     try:
@@ -369,8 +380,12 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
             nome = NOMES[tipo][0]
             registro = _Registro(banco, passo=tipo, documento=f"{nome[0].upper()}{nome[1:]} da compra {quem['processo_id']}, versão {documento['versao']}")
             comecadas = {p["ordem"] for p in lido["partes"] if p["estado"] == "pronta"}
-            escritor = EscritorDaChavePaga(cliente, registro, resta, documento.get("falhas_que_restam", 6))
-            if tipo in edital.NOMES:
+            da_escrita_nova = tipo in escrita_da_compra.NA_ORDEM and bool(escrita_da_compra.versao())
+            escritor = None if so_com_codigo(tipo) else EscritorDaChavePaga(cliente, registro, resta, documento.get("falhas_que_restam", 6))
+            if da_escrita_nova:
+                redacao = escrita_pelas_versoes.Redacao(tipo, op=banco.op, quem=quem, documento_id=documento_id, vez=vez.quem, nome=NOMES[tipo][1], escritor=escritor, resta=resta, dormir=dormir,
+                                                        de_outro_orgao=lambda chave: _de_outro_orgao(banco, chave, escrita_da_compra.TERMO))
+            elif tipo in edital.NOMES:
                 redacao = edital.RedacaoDoEdital(tipo, compra, escritor, gravar, termo=gravadas("termo_de_referencia"), antigo=_texto_do_modelo(banco, quem, edital.EDITAL),
                                                  outro=gravadas(next(t for t in edital.NOMES if t != tipo)), guardada=ficha, mudancas=mudancas, hoje=_dia(documento), resta=resta, dormir=dormir)
             else:
@@ -387,7 +402,7 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
                 redacao = redator.Redacao(tipo, compra, escritor, gravar, antigo=_texto_do_modelo(banco, quem, tipo), estudo=estudo or None, ficha=ficha,
                                           guardar_ficha=lambda nova: guardar({**nova, "regras": de_hoje, "do_pedido": ficha_guardada.do_pedido(de_hoje)}),
                                           ano=_dia(documento).year, resta=resta, dormir=dormir)
-            if not lido["partes"]:
+            if not lido["partes"] and not da_escrita_nova:          # a escrita nova só sabe as partes quando o texto está pronto
                 banco.op("documento.partes", redator=NOMES[tipo][1], partes=[{"ordem": p.ordem, "chave": p.chave, "titulo": p.titulo} for p in redacao.partes], **dele)
             resumo = redacao.escrever({p["ordem"]: p for p in lido["partes"]})
             # aqui a recusa é esperada: alguém mandou escrever uma parte de novo no meio da rodada, e a passada seguinte escreve só ela
@@ -401,11 +416,11 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
         return {"situacao": "sem_credito", "motivo": str(motivo)}
     except TetoDoDia:
         return {"situacao": "teto_do_dia", "etapa": etapa}
-    except (SemTempo, RespostaVazia, redator.ServicoForaDoAr) as motivo:
+    except (SemTempo, RespostaVazia, redator.ServicoForaDoAr, escrita_pelas_versoes.NaoServiu) as motivo:
         if escritor and escritor.restam <= 0:
             return {"situacao": "teto_do_dia", "etapa": etapa}
         # quem percebe primeiro que o tempo acabou é a chamada nova, e não a que falhou: o que diz se o serviço está caído é a última resposta dele
-        caido = (escritor.caido if escritor else "") or ("" if isinstance(motivo, SemTempo) else str(motivo))
+        caido = (escritor.caido if escritor else "") or ("" if isinstance(motivo, (SemTempo, escrita_pelas_versoes.NaoServiu)) else str(motivo))
         continua = seguinte(caido or str(motivo))
         if caido:
             raise DocumentoParou(f"o serviço do modelo ficou fora do ar na etapa {etapa} do documento {documento_id} ({caido})"
@@ -422,6 +437,11 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
                 pass
 
 
+def so_com_codigo(tipo: Any) -> bool:
+    """Este documento sai da versão sem IA: nenhuma chamada ao modelo, nem paga nem de graça."""
+    return tipo in escrita_da_compra.NA_ORDEM and escrita_da_compra.versao() == "sem_ia"
+
+
 def _cliente(chave: str | None = None) -> anthropic.Anthropic:
     """O endereço é fixo, para a chave só viajar para o oficial. Quem tenta de novo é o redator, que conta a queda e sabe quanto tempo resta."""
     return anthropic.Anthropic(api_key=chave or nuvem.ler_parametro(os.environ[PARAMETRO_DA_CHAVE], decifrar=True), base_url=modelo.URL_API, max_retries=0,
@@ -435,7 +455,8 @@ def _pronto(banco: Banco, chamar: bool) -> dict[str, Any]:
     if ligado:
         banco.op("ping")
     if ligado and chamar:
-        for nome in dict.fromkeys((redator.MODELO, *(redator.modelo_da(t)[0] for t in TIPOS))):
+        usadas = [t for t in TIPOS if t != redator.DA_ESCRITA or escrita_da_compra.versao() == "agente_redator"]
+        for nome in dict.fromkeys((redator.MODELO, *(redator.modelo_da(t)[0] for t in usadas))):
             try:
                 uso = _cliente(lida["Value"]).messages.create(model=nome, inference_geo=PAIS_DO_MODELO, max_tokens=16, messages=[{"role": "user", "content": "Responda: ok"}]).usage
             except anthropic.APIError as erro:
@@ -458,7 +479,8 @@ def handler(evento: Any, contexto: Any = None) -> dict[str, Any]:
     banco = Banco(os.environ[FUNCAO_BANCO])
     if op == "redator.pronto":
         return {"ok": True, "op": op, **_pronto(banco, evento.get("chamar") is True)}
-    if os.environ.get(LIGADO) != "1":
+    sem_modelo = op == "redator.escrever" and so_com_codigo(evento.get("tipo"))
+    if os.environ.get(LIGADO) != "1" and not sem_modelo:
         return {"ok": True, "op": op, "situacao": "desligado"}
     if op == "redator.continuar":
         parados = banco.op("documento.parados")
@@ -480,7 +502,7 @@ def handler(evento: Any, contexto: Any = None) -> dict[str, Any]:
             r["avisou"] = _aviso(gasto_da_chave.avisar_documento_parado, evento["documento_id"], evento["processo_id"], 0)
         return {"ok": True, "op": op, **r}
     finally:
-        if os.environ.get(TOPICO_DO_ALERTA):
+        if os.environ.get(TOPICO_DO_ALERTA) and not sem_modelo:
             try:
                 anotar(gasto_da_chave=_aviso(gasto_da_chave.conferir))
             except gasto_da_chave.AvisoNaoSaiu:

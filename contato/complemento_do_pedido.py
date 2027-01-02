@@ -44,6 +44,7 @@ SEM_PESO = frozenset(["para", "com", "dos", "das", "uma", "por", "que", "sem", "
 FORA_DO_PLANO = ("Esta compra não está no plano anual de contratações, e por isso precisa antes da aprovação do secretário de Planejamento (Decreto Municipal 1.316/2024, "
                  "artigos 13 e 14).")
 ESPERA_DA_PESQUISA = 120                # segundos. A pesquisa das medidas leva de 12 a 18 depois de o pedido abrir, e a que não veio até aqui não segura mais a página
+COM_QUEM_APROVA = "o estudo técnico está com quem aprova, e o pedido não muda enquanto isso. Se ele voltar para corrigir, o pedido volta a mudar"
 NAO_MUDA_MAIS = "a compra já está na pesquisa de preços ou depois dela, e estes dados não mudam mais"
 PRIORIDADES = ("baixa", "média", "alta")      # o que o artigo 7 do Decreto Municipal 1.316/2024 aceita
 DIAS_ATE_A_COMPRA = 90                  # a data sugerida. A tela diz que é sugestão
@@ -734,12 +735,16 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
     novos.append(("dotacao", None, _dotacao_conferida(con, usuario_id, processo_id, dotacao, p["secretaria"])))
     if precos and (pesquisa := antes.get(("objeto", None))):
         novos.append(("objeto", None, _pesquisa_respondida(pesquisa["valor"], precos)))        # quem seguiu com as perguntas na tela já as viu, e a página da compra não pergunta de novo
+    from contato import nascimento_do_documento as nascimento  # ele lê o pedido por este arquivo
+    cadastro = nascimento.cadastro_do_pedido(con, usuario_id, processo_id)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        if nascimento.com_quem_aprova(a, processo_id, cadastro):
+            raise ComplementoInvalido(COM_QUEM_APROVA)
         _se_outra_confirmou(_gravadas(a, processo_id), usuario_id, visto)          # de novo com a trava: a colega pode ter confirmado neste instante
         _gravar_o_conferido(a, usuario_id, processo_id, novos)
         if _ha_rascunho(a):
             _guardar_rascunho(a, usuario_id, processo_id, {}, int(time.time() * 1000))      # o rascunho some na mesma transação, e o que ainda estiver a caminho chega tarde
-        return {"feito": True, "pedido": no_formato(_gravadas(a, processo_id), p["itens"])}
+        return nascimento.na_resposta({"feito": True, "pedido": no_formato(_gravadas(a, processo_id), p["itens"])}, nascimento.nascer(a, usuario_id, processo_id, cadastro))
 
 
 def preparar(con: db.Conexao, *, limite: int) -> dict[str, Any]:

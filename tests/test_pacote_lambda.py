@@ -79,7 +79,7 @@ def test_o_zip_leva_o_pacote_as_dependencias_e_so_o_toml_da_venda(tmp_path):
 
 
 def test_o_zip_da_tela_leva_a_tela_e_os_arquivos_estaticos_e_nenhum_toml(tmp_path):
-    pip, _ = pip_falso(tmp_path)
+    pip, _ = pip_falso(tmp_path, pacotes=("psycopg", "anthropic", "boto3", "pdfminer", "yaml"))
     saida = tmp_path / "dist"
     r = montar(tmp_path, pip, "tela", str(saida))
     assert r.returncode == 0, r.stderr
@@ -90,7 +90,7 @@ def test_o_zip_da_tela_leva_a_tela_e_os_arquivos_estaticos_e_nenhum_toml(tmp_pat
         nomes = set(z.namelist())
     for nome in ("contato/tela_do_piloto.py", "contato/tela_visual.py", "contato/tela_exemplo.py", "contato/nuvem.py",
                  "contato/tela_estatica/tela.css", "contato/tela_estatica/tela.js", "contato/tela_estatica/sora-400-latin.woff2",
-                 "boto3/__init__.py"):
+                 "boto3/__init__.py", "contato/escrita_versoes/roda.py", "contato/escrita_versoes/agente_redator/versoes/agente_redator_5/escreve.py", "contato/escrita_versoes/sem_ia/escreve.py"):
         assert nome in nomes
     assert not any(n.startswith("instancias/") for n in nomes)
 
