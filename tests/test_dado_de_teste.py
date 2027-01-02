@@ -9,7 +9,7 @@ import psycopg
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import db, documentos_da_compra
+from contato import dado_de_teste, db, documentos_da_compra
 from contato.lambdas import compras_banco, compras_migracao
 from tests.test_compras_piloto import _ao_app, _url_do_app, piloto  # noqa: F401
 from tests.test_pedido_pelo_catalogo import semear_catalogo
@@ -304,3 +304,63 @@ def test_tabela_nova_que_aponta_para_processo_ja_nasce_na_limpeza(banco):
     assert f"{p_real['referencia']} (anexo_novo)" in chamar("dado_de_teste.apagar")["erro"]
     con.execute("UPDATE anexo_novo SET quem = %s WHERE processo_id = %s", (real, p_real["id"]))
     assert certo("dado_de_teste.apagar")["anexo_novo"] == 1 and con.execute("SELECT processo_id FROM anexo_novo").fetchone()[0] == p_real["id"]
+
+
+def _com_os_exemplos(con):
+    """A conta dos exemplos com seis compras, mexidas por ela em todas as tabelas, e outras duas contas de teste com uma compra cada uma."""
+    acesso.criar_usuario(con, prefeitura="contagem", email=dado_de_teste.DOS_EXEMPLOS, nome="Conta de exemplo", papel="central", senha_clara=SENHA)
+    dela, uma, outra = (entrar(e) for e in (dado_de_teste.DOS_EXEMPLOS, "central@teste.invalid", "saude@teste.invalid"))
+    seis = [pedir(con, dela, f"papel {n}")["id"] for n in range(6)]
+    for t in ("movimento_do_processo", "compra_publicada_do_processo", "escolha_da_compra_parecida"):
+        mexer(dela, seis[0], t)
+    return dela, uma, outra, seis, pedir(con, uma)["id"], pedir(con, outra)["id"]
+
+
+def _das(con, processos):
+    return {t: sorted(repr(tuple(l)) for l in con.execute(f"SELECT * FROM {t} WHERE {'id' if t == 'processo' else 'processo_id'} = ANY(%s)", (processos,)).fetchall()) for t in ("processo", *PENDEM)}
+
+
+def test_a_limpeza_geral_deixa_a_conta_dos_exemplos_e_as_seis_compras_e_apaga_o_resto(banco):
+    con, _, _ = banco
+    dela, uma, outra, seis, _, _ = _com_os_exemplos(con)
+    antes = _das(con, seis)
+    apagou = certo("dado_de_teste.apagar")
+    assert (apagou["processo"], apagou["usuario"], apagou["compra_publicada_do_orgao"]) == (2, 2, 1) and _das(con, seis) == antes
+    assert sorted(l[0] for l in con.execute("SELECT id FROM usuario WHERE email LIKE '%@teste.invalid'").fetchall()) == [dela] and entrar(dado_de_teste.DOS_EXEMPLOS) == dela
+    assert certo("dado_de_teste.apagar")["usuario"] == 0
+
+
+def test_cada_prova_apaga_so_as_contas_dela(banco):
+    con, _, _ = banco
+    dela, uma, outra, seis, da_uma, da_outra = _com_os_exemplos(con)
+    real = pedir(con, entrar("saude@prefeitura.example"))["id"]
+    antes = _das(con, [*seis, da_outra, real])
+    assert (lambda a: (a["processo"], a["usuario"], a["compra_publicada_do_orgao"]))(certo("dado_de_teste.apagar", contas=[uma])) == (1, 1, 0)
+    assert _das(con, [*seis, da_outra, real]) == antes and not con.execute("SELECT 1 FROM processo WHERE id = %s", (da_uma,)).fetchone()
+    for contas in ([entrar("saude@prefeitura.example")], [outra, entrar("central@prefeitura.example")], [999999], [dela], [dela, outra], [], ["1"], [True]):
+        assert chamar("dado_de_teste.apagar", contas=contas)["ok"] is False, contas
+    assert _das(con, [*seis, da_outra, real]) == antes
+    saiu = certo("dado_de_teste.apagar", contas=[dela], palavra="a frase do Ramon")
+    assert (saiu["processo"], saiu["usuario"]) == (6, 1) and _das(con, seis)["processo"] == []
+
+
+def test_outra_conta_de_teste_que_mexeu_num_exemplo_para_a_limpeza_inteira(banco):
+    con, _, _ = banco
+    dela, uma, _, seis, _, _ = _com_os_exemplos(con)
+    mexer(uma, seis[1], "escolha_da_compra_parecida")
+    antes = tudo(con)
+    r = chamar("dado_de_teste.apagar")
+    assert r["ok"] is False and "nada foi apagado" in str(r) and tudo(con) == antes
+
+
+def test_sem_a_0079_a_limpeza_geral_recusa_enquanto_os_exemplos_existirem(banco):
+    """O código sobe antes da migração, e nesse meio tempo a função de antes levaria as seis."""
+    con, _, _ = banco
+    with db.escrever(con):
+        con.execute("DROP FUNCTION apagar_contas_de_teste(INTEGER[], BOOLEAN)")
+    _com_os_exemplos(con)
+    antes = tudo(con)
+    for campos in ({}, {"contas": [entrar("central@teste.invalid")]}):
+        r = chamar("dado_de_teste.apagar", **campos)
+        assert r["ok"] is False and "0079" in str(r)
+    assert tudo(con) == antes
