@@ -12,39 +12,63 @@ Saída: as linhas novas em complemento_do_pedido. Quem usa: contato/lambdas/comp
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import date
 from typing import Any
 
-from contato import acesso_do_piloto, complemento_do_pedido, db, etapas_da_compra, ficha_guardada, redator_ficha, troca_do_dado
+from contato import acesso_do_piloto, complemento_do_pedido, db, etapas_da_compra, falta_no_pedido, ficha_guardada, redator_ficha, troca_do_dado
 from contato.complemento_do_pedido import ComplementoInvalido
 
 CAMPOS = {"entrega": "endereco", "motivo": "motivo"}          # o assunto do complemento, e o pedaço dele que muda aqui
 NAO_PODE = "a compra já está pronta para publicar, e o endereço e o motivo não mudam mais"
 
 
-def trocar_endereco(con: db.Conexao, usuario_id: int, processo_id: int, *, endereco: str, motivo: dict[str, Any], visto: int | None = None) -> dict[str, Any]:
-    """Grava o endereço e o motivo que a pessoa escreveu. `mudou` diz se algum dos dois é outro."""
+def trocar_endereco(con: db.Conexao, usuario_id: int, processo_id: int, *, endereco: str, motivo: dict[str, Any], visto: int | None = None, entrega: dict[str, Any] | None = None,
+                    plano: dict[str, Any] | None = None, seguir: bool = True) -> dict[str, Any]:
+    """Grava o endereço e o motivo que a pessoa escreveu. `mudou` diz se algum dos dois é outro. O que nunca foi preenchido, como a entrega inteira e a resposta do plano anual, também entra aqui, para o pedido
+    não ficar incompleto para sempre. Campo obrigatório vazio volta em `faltam`, e nada é gravado, até a pessoa seguir sem preencher."""
     from contato import compra_em_andamento  # ele lê este arquivo
+    cp = complemento_do_pedido
     usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
     if usuario is None:
         raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
-    p, cadastro = complemento_do_pedido._o_pedido(con, usuario_id, processo_id), compra_em_andamento.do_cadastro(con, usuario_id, processo_id)
-    antes, novos = {g["assunto"]: g["valor"] for g in p["gravadas"]}, []
-    if "entrega" in antes:          # a compra de antes de 27/12/2026 pode não ter um dos dois, e o que falta nela não se inventa aqui
-        novos.append(("entrega", None, {**antes["entrega"], "endereco": complemento_do_pedido.endereco_conferido(endereco)}))
-    if "motivo" in antes:
+    p, cadastro, hoje = cp._o_pedido(con, usuario_id, processo_id), compra_em_andamento.do_cadastro(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
+    gravadas = {g["assunto"]: g for g in p["gravadas"]}
+    antes, ditos = {a: g["valor"] for a, g in gravadas.items()}, {"motivo": motivo, "entrega": {**(entrega or {}), "endereco": endereco}, "plano": plano or {}}
+    faltava = {a: falta_no_pedido.falta_no_assunto(a, antes.get(a), bool(gravadas.get(a, {}).get("confirmado"))) for a in falta_no_pedido.DO_ASSUNTO}
+    abertos = [a for a, veio in (("motivo", "data" in motivo), ("entrega", entrega is not None), ("plano", plano is not None)) if veio and faltava[a]]          # o que a página mostrou inteiro
+    vazios = cp._vazios(p, motivo, ditos["entrega"], ditos["plano"], {"registro_de_precos": not faltava["dotacao"]})
+    faltam = [c for a, campos in falta_no_pedido.DO_ASSUNTO.items() for c in campos if c in vazios and (a in abertos or a == "dotacao" or c in ("motivo", "endereco") and a in antes)]
+    sem_responsavel = falta_no_pedido.falta_no_responsavel(p["responsavel"])
+    if not seguir and (faltam or sem_responsavel):
+        return {"feito": False, "faltam": [*(["responsavel"] if sem_responsavel else []), *faltam]}
+    novos, pela_metade = [], []
+    for a in abertos:
+        if any(c in faltam for c in falta_no_pedido.DO_ASSUNTO[a]):
+            pela_metade.append((a, {**cp._pela_metade(a, motivo, ditos["entrega"], p, hoje, antes.get(a, {})), falta_no_pedido.SEGUIU: True}))
+        elif a == "motivo":
+            novos.append((a, None, {**cp._do_govplan(gravadas.get(a)), **cp._motivo_conferido(motivo, p["outros_pedidos"], hoje, p["itens"], p["nome"])}))
+        elif a == "entrega":
+            novos.append((a, None, {**cp._entrega_conferida(ditos[a]), **cp._e_servico(p["itens"])}))
+        else:
+            novos.append((a, None, cp._plano_conferido(plano, cp.linhas_do_plano(con, p["secretaria"]), cp.ano_da_compra(hoje))))
+    if "entrega" in antes and "entrega" not in abertos and (endereco.strip() or "endereco" not in faltam):
+        novos.append(("entrega", None, {**antes["entrega"], "endereco": cp.endereco_conferido(endereco)}))
+    if "motivo" in antes and "motivo" not in abertos and "motivo" not in faltam:
         dela, igual = antes["motivo"], lambda k: " ".join(str(motivo.get(k) or "").split()) == " ".join(str(antes["motivo"].get(k) or "").split())
         ficam = {k: v for k, v in dela.items() if k in ("data", "prioridade", "vinculo")}
         # quem só troca o endereço não muda o motivo, nem quando a frase gravada é de uma versão antiga da página
-        novos.append(("motivo", None, dela if all(map(igual, ("motivo", "aconteceu", "outro"))) else {**ficam, **complemento_do_pedido.frase_conferida(motivo, p["itens"], p["nome"])}))
+        novos.append(("motivo", None, dela if all(map(igual, ("motivo", "aconteceu", "outro"))) else {**ficam, **cp.frase_conferida(motivo, p["itens"], p["nome"])}))
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
         if not etapas_da_compra.pode_mudar_o_endereco({"id": usuario.id, "papel": usuario.papel}, compra):
             raise ComplementoInvalido(NAO_PODE)
-        complemento_do_pedido._se_outra_confirmou([g for g in complemento_do_pedido._gravadas(a, processo_id) if g["assunto"] in CAMPOS], usuario_id, visto)
-        complemento_do_pedido._gravar_o_conferido(a, usuario_id, processo_id, novos)
-        mudou = [assunto for assunto, _, valor in novos if valor[CAMPOS[assunto]] != antes[assunto].get(CAMPOS[assunto])]
+        cp._se_outra_confirmou([g for g in cp._gravadas(a, processo_id) if g["assunto"] in ("entrega", "motivo", "plano")], usuario_id, visto)
+        cp._gravar_o_conferido(a, usuario_id, processo_id, novos)
+        for assunto, valor in pela_metade:
+            cp._gravar(a, usuario_id, processo_id, assunto, None, valor, [], "Escrito por quem fez o pedido.")
+        mudou = [assunto for assunto, _, valor in novos if assunto in CAMPOS and valor[CAMPOS[assunto]] != antes.get(assunto, {}).get(CAMPOS[assunto])]
         if "entrega" in mudou:
-            _na_ficha(a, usuario_id, processo_id, novos[0][2])
+            _na_ficha(a, usuario_id, processo_id, next(valor for assunto, _, valor in novos if assunto == "entrega"))
     return {"feito": True, "mudou": mudou}
 
 

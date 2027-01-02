@@ -108,6 +108,8 @@ class Visita:
             self.chamadas.append((op, argumentos))
             if op == "acesso.mudar_usuario":
                 return {"mudou": True}      # bloquear ou trocar a senha de verdade poria para fora a próxima pessoa do percurso
+            if op == "compra.cancelar":
+                return {"feito": True}       # cancelar de verdade fecharia a compra para o resto do percurso
             with vez:
                 return compras_banco.executar(con, op, argumentos)
 

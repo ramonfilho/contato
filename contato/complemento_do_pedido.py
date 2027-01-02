@@ -22,7 +22,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from contato import acesso_do_piloto, avisos_da_compra, codigo_da_dotacao, db, demanda_no_plano, etapas_da_compra, fonte_do_dinheiro, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras, verba_da_compra
+from contato import acesso_do_piloto, avisos_da_compra, codigo_da_dotacao, db, demanda_no_plano, etapas_da_compra, falta_no_pedido, fonte_do_dinheiro, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras, troca_do_item, verba_da_compra
 from contato.passado_das_compras import chave_da_via, mapa_dos_acentos
 from contato.porta_do_cpf import texto_sem_cpf
 from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
@@ -465,21 +465,25 @@ def _o_pedido(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, A
             "SELECT p.referencia, (SELECT string_agg(i.texto, ', ' ORDER BY i.id) FROM item_do_pedido i WHERE i.processo_id = p.id) AS itens FROM processo p "
             "WHERE p.secretaria_id = (SELECT secretaria_id FROM processo WHERE id = %s) AND p.id <> %s ORDER BY p.id DESC LIMIT 30", (processo_id, processo_id)).fetchall()]
         rascunho = v.execute("SELECT campos, gravado_em FROM rascunho_do_complemento WHERE processo_id = %s AND usuario_id = %s AND campos <> '{}'", (processo_id, usuario_id)).fetchone() if _ha_rascunho(v) else None
+        trocas = troca_do_item.ler_trocas(v, [processo_id]).get(processo_id)
+    if rascunho and trocas:          # o motivo, a entrega e a verba não são do item, e ficam como ela os escreveu. Os tamanhos do item que mudou e o plano saem do campo e aparecem ao lado
+        rascunho = sem_o_item_de_antes(dict(rascunho), trocas)
     if achado is None:
         raise ComplementoInvalido(FORA_DO_ALCANCE)
+    responde = con.execute("SELECT u.nome, u.cargo, u.matricula, u.apagada_em IS NOT NULL AS apagada FROM processo p JOIN usuario u ON u.id = p.aberto_por WHERE p.id = %s", (processo_id,)).fetchone()
     classes = {(l["tipo"], l["codigo"]): dict(l) for l in con.execute(
         "SELECT tipo, codigo, classe_nome, grupo_nome FROM item_do_catalogo_federal WHERE (tipo, codigo) IN (SELECT * FROM unnest(%s::text[], %s::int[]))",
         ([i["tipo"] for i in itens], [i["codigo"] for i in itens])).fetchall()}
     for i in itens:
         i.update({c: classes.get((i["tipo"], i["codigo"]), {}).get(c) for c in ("classe_nome", "grupo_nome")})
-    return {"secretaria": achado["slug"], "nome": achado["nome"], "prefeitura": achado["prefeitura"], "itens": itens, "gravadas": gravadas, "etapa": etapa["para_etapa"] if etapa else None, "outros_pedidos": [{**o, "itens": (o["itens"] or "")[:60]} for o in outros], "rascunho": dict(rascunho) if rascunho else None}
+    return {"secretaria": achado["slug"], "nome": achado["nome"], "prefeitura": achado["prefeitura"], "itens": itens, "gravadas": gravadas, "responsavel": dict(responde) if responde else {}, "etapa": etapa["para_etapa"] if etapa else None, "outros_pedidos": [{**o, "itens": (o["itens"] or "")[:60]} for o in outros], "rascunho": dict(rascunho) if rascunho else None}
 
 
 def _gravadas(v: db.Conexao, processo_id: int, todas: bool = False) -> list[dict[str, Any]]:
     """O que vale hoje em cada assunto. Com `todas`, vem também o que já valeu, da mais nova para a mais velha."""
     return [dict(l) for l in v.execute(
         "SELECT " + ("" if todas else "DISTINCT ON (assunto, item_id) ") + "id, assunto, item_id, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em FROM complemento_do_pedido "
-        "WHERE processo_id = %s ORDER BY assunto, item_id, id DESC", (processo_id,)).fetchall()]
+        "WHERE processo_id = %s AND id > %s ORDER BY assunto, item_id, id DESC", (processo_id, troca_do_item.corte(v, processo_id, "complemento"))).fetchall()]
 
 
 def _gravar(a: db.Conexao, usuario_id: int, processo_id: int, assunto: str, item_id: int | None, valor: dict[str, Any], opcoes: list[Any], origem: str, *, pelo_modelo: bool = False,
@@ -547,7 +551,7 @@ def dos_documentos_para_o_campo(a: db.Conexao, usuario_id: int, processo_id: int
     gravadas = [g for g in _gravadas(a, processo_id) if g["assunto"] == "dotacao"]
     if any(g["confirmado"] or g["valor"].get("registro_de_precos") or verba_da_compra.lista(g["valor"]) for g in gravadas):
         return False
-    textos = [l["texto"] or "" for l in a.execute("SELECT DISTINCT ON (documento_id, ordem) texto FROM parte_do_documento WHERE processo_id = %s ORDER BY documento_id, ordem, id DESC", (processo_id,)).fetchall()]
+    textos = [l["texto"] or "" for l in a.execute("SELECT DISTINCT ON (documento_id, ordem) texto FROM parte_do_documento WHERE processo_id = %s AND documento_id > %s ORDER BY documento_id, ordem, id DESC", (processo_id, troca_do_item.corte(a, processo_id, "documento"))).fetchall()]
     ditos = [c.escrito for t in textos for c in verba_da_compra.os_codigos(t) if not c.unidade or not orcamento_da_prefeitura.tem_unidade(secretaria) or orcamento_da_prefeitura.secretaria_da_unidade(c.unidade) == secretaria]
     if ditos:          # a fonte passa pela mesma regra do campo: o ano escrito ao lado do código não entra
         lei = orcamento_da_prefeitura.do_arquivo(ano_da_compra(date.fromisoformat(db.agora_iso()[:10]))) if lei is None else list(lei)
@@ -608,12 +612,15 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, demanda: str | No
                 if not dos_documentos_para_o_campo(a, usuario_id, processo_id, p["secretaria"], dotacoes, [verba_da_compra.escrito(da_lei(l)) for l in lei]):
                     _gravar(a, usuario_id, processo_id, "dotacao", None, dotacoes[0] if dotacoes else {"codigo": ""}, dotacoes[1:],
                             de_onde or "Não há compra antiga nem lei do orçamento para esta secretaria. Procure a verba.")
+                troca_do_item.devolver_o_escrito(a, usuario_id, processo_id, _gravadas(a, processo_id), _e_servico(p["itens"]), _gravar)
                 p["gravadas"] = _gravadas(a, processo_id)
         elif sem_ler:                                   # o código antigo que ninguém consegue ler: o campo aparece vazio, com as opções, e a pessoa escolhe
             p["gravadas"] = [{**g, "opcoes": dotacoes} if g is da_verba else g for g in p["gravadas"]]
     abertas = {g["assunto"] for g in p["gravadas"] if not g["pelo_modelo"] and not g["confirmado"]}
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        era_do_item = troca_do_item.o_que_era_do_item(v, processo_id, p["rascunho"])
     return {"itens": p["itens"], "secretaria": p["nome"], "outros_pedidos": p["outros_pedidos"], "pedido": no_formato(p["gravadas"], p["itens"]), "opcoes": {g["assunto"]: _opcoes_da_tela(g) for g in p["gravadas"]},
-            "perguntas": {k: t for k, t in pergunta.items() if k in abertas and p["itens"]}, "rascunho": _rascunho_da_tela(p, usuario_id),
+            "perguntas": {k: t for k, t in pergunta.items() if k in abertas and p["itens"]}, "rascunho": _rascunho_da_tela(p, usuario_id), "do_item_de_antes": era_do_item,
             "lei": [[verba_da_compra.escrito(d), d["nome_da_acao"], d["natureza"], d["unidade"]] for d in map(da_lei, lei)], "ano_da_lei": ano_da_lei, "ano_da_compra": ano, "plano": _plano_da_tela(con, p, ano, demanda),
             "visto": max((g["id"] for g in p["gravadas"]), default=0)}
 
@@ -623,6 +630,30 @@ def _rascunho_da_tela(p: dict[str, Any], usuario_id: int) -> dict[str, Any] | No
     A hora não entra na conta: quem abriu a página antes da colega pode começar a escrever só depois de ela confirmar."""
     r, de_outra = p["rascunho"], {g["assunto"] for g in p["gravadas"] if g["confirmado"] and g["usuario_id"] != usuario_id}
     return r and {**r, "de_outra": sorted("preco" if assunto == "objeto" else assunto for assunto in de_outra)}      # "preco" é o nome desta parte na tela
+
+
+DO_ITEM_DE_ANTES = "do_item_de_antes"          # dentro do rascunho: o que ela tinha escrito para o item que mudou, guardado junto do que escreve depois
+
+
+def sem_o_item_de_antes(rascunho: dict[str, Any], trocas: list[dict[str, Any]]) -> dict[str, Any]:
+    """O rascunho depois de uma troca do item. O motivo, a entrega e a verba ficam nos campos como ela os escreveu. `do_item` traz os tamanhos do item que mudou e a resposta do plano, para a página mostrar
+    ao lado, e `mudou` diz que o item é outro desde que ela escreveu."""
+    campos, mudou = dict(rascunho["campos"]), {}
+    do_item = json.loads(campos.pop(DO_ITEM_DE_ANTES, "[]"))
+    for m in (m for t in trocas if rascunho["gravado_em"] <= t["feita_em"] for m in t["mudou"]):
+        mudou.setdefault(m["item_id"], m["antes"]["texto"])
+    for item_id, texto in mudou.items():
+        dela = [(campos.pop(f"v{item_id}n{k}", "").strip(), campos.pop(f"v{item_id}q{k}", "").strip()) for k in range(100)]
+        nome = campos.pop(f"v{item_id}", "") or "tamanhos"
+        if ditas := ", ".join(f"{n or 'sem nome'}: {q or 'sem quantidade'}" for n, q in dela if n or q):
+            do_item.append({"nome": f"{nome[:1].upper()}{nome[1:]} de {texto}, ainda sem confirmar", "texto": ditas})
+    if mudou and (plano := campos.pop("plano", "")):
+        do_item.append({"nome": "Plano anual, ainda sem confirmar", "texto": "A compra não está no plano." if plano == "fora" else "A compra está no plano."})
+    return {**rascunho, "campos": campos, "do_item": do_item, "mudou": bool(mudou)}
+
+
+def tem_rascunho(a: db.Conexao, usuario_id: int, processo_id: int) -> bool:
+    return _ha_rascunho(a) and a.execute("SELECT 1 FROM rascunho_do_complemento WHERE processo_id = %s AND usuario_id = %s AND campos <> '{}'", (processo_id, usuario_id)).fetchone() is not None
 
 
 def _ha_rascunho(v: db.Conexao) -> bool:
@@ -645,7 +676,11 @@ def rascunho(con: db.Conexao, usuario_id: int, processo_id: int, *, campos: dict
             raise ComplementoInvalido(FORA_DO_ALCANCE)
         if not _ha_rascunho(a):
             raise ComplementoInvalido("o sistema está sendo atualizado, e o rascunho ainda não foi guardado")      # a página recebe 404 e tenta de novo em 10 segundos
-        _guardar_rascunho(a, usuario_id, processo_id, {k: texto_sem_cpf(v)[:2000] for k, v in campos.items()}, chegou)
+        dela, trocas = {k: texto_sem_cpf(v)[:2000] for k, v in campos.items()}, troca_do_item.ler_trocas(a, [processo_id]).get(processo_id)
+        antes = a.execute("SELECT campos, gravado_em FROM rascunho_do_complemento WHERE processo_id = %s AND usuario_id = %s", (processo_id, usuario_id)).fetchone() if trocas else None
+        if antes and (do_item := sem_o_item_de_antes(dict(antes), trocas)["do_item"]):
+            dela[DO_ITEM_DE_ANTES] = json.dumps(do_item, ensure_ascii=False)
+        _guardar_rascunho(a, usuario_id, processo_id, dela, chegou)
     return {"feito": True}
 
 
@@ -688,7 +723,7 @@ def _inteiro_de(valor: Any, nome: str, maximo: int) -> int:
 
 
 def endereco_conferido(escrito: Any) -> str:
-    endereco = " ".join(str(escrito or "").split())
+    endereco = texto_sem_cpf(" ".join(str(escrito or "").split()))
     if not 8 <= len(endereco) <= 300:
         raise ComplementoInvalido("escreva o endereço da entrega, com a rua e o número")
     return endereco
@@ -732,7 +767,7 @@ def ainda_muda(etapa: str | None) -> bool:
 
 def frase_conferida(m: dict[str, Any], itens: list[dict[str, Any]], quem: str) -> dict[str, Any]:
     """O clique vira a frase, e a que a pessoa mudou vale como ela deixou. O clique trocado sem JavaScript chega com a frase do clique anterior, e vale a do novo."""
-    escrito, outro = (" ".join(str(m.get(c) or "").split()) for c in ("motivo", "outro"))
+    escrito, outro = (texto_sem_cpf(" ".join(str(m.get(c) or "").split())) for c in ("motivo", "outro"))
     aconteceu = str(m.get("aconteceu") or "")
     if aconteceu and aconteceu not in ACONTECEU:
         raise ComplementoInvalido("escolha o que aconteceu para a secretaria precisar desta compra")
@@ -859,29 +894,65 @@ def _se_outra_confirmou(gravadas: list[dict[str, Any]], usuario_id: int, visto: 
         raise ComplementoInvalido("outra pessoa confirmou este pedido depois que você abriu a página. O que você escreveu está abaixo, e confirmar de novo troca o que ela gravou")
 
 
+def _vazios(p: dict[str, Any], motivo: dict[str, Any], entrega: dict[str, Any], plano: dict[str, Any], dotacao: dict[str, Any]) -> list[str]:
+    """Os campos obrigatórios que o envio trouxe em branco. O que veio escrito errado não entra aqui: a conferência de cada um recusa e diz por quê."""
+    m = {k: " ".join(str(motivo.get(k) or "").split()) for k in ("motivo", "aconteceu", "outro", "data")}
+    sem_motivo = falta_do_motivo(p["nome"], p["itens"], m["aconteceu"], m["outro"], motivo_da_pessoa(m, p["nome"], p["itens"]))
+    cheio = {"motivo": not sem_motivo, "data": m["data"], "endereco": str(entrega.get("endereco") or "").strip(), "entrega": str(entrega.get("partes") or "").strip() and str(entrega.get("prazo_dias") or "").strip(),
+             "plano": any(plano.get(k) for k in ("fora_do_plano", "no_plano", "item", "numero", "depois")), "verba": dotacao.get("registro_de_precos") or dotacao.get("codigo") or any(str(c).strip() for c in dotacao.get("codigos") or [])}
+    return [c for c, sim in cheio.items() if not sim]
+
+
+def _pela_metade(assunto: str, motivo: dict[str, Any], entrega: dict[str, Any], p: dict[str, Any], hoje: date, antes: dict[str, Any]) -> dict[str, Any]:
+    """O assunto que ela deixou incompleto, com o que já tinha escrito nele. O que está escrito passa pela mesma conferência."""
+    if assunto == "motivo":
+        dia = str(motivo.get("data") or "")[:10]
+        return {**_do_govplan({"valor": antes}), **frase_conferida(motivo, p["itens"], p["nome"]), "data": _motivo_conferido(motivo, p["outros_pedidos"], hoje, p["itens"], p["nome"])["data"] if dia else ""}
+    if assunto == "entrega":
+        tem = {k: str(entrega.get(k) or "").strip() for k in ("endereco", "partes", "prazo_dias")}
+        conferida = _entrega_conferida({**entrega, "endereco": tem["endereco"] or "sem endereço", "partes": tem["partes"] or 1, "prazo_dias": tem["prazo_dias"] or 1})
+        return {**conferida, **{k: "" if k == "endereco" else None for k, v in tem.items() if not v}, **_e_servico(p["itens"])}
+    return {} if assunto == "plano" else dict(antes)
+
+
 def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dict[str, Any], entrega: dict[str, Any], variacoes: list[dict[str, Any]], plano: dict[str, Any], dotacao: dict[str, Any],
-              precos: dict[str, str] | None = None, visto: int | None = None) -> dict[str, Any]:
-    """Grava o que a pessoa conferiu, tudo de uma vez. `precos` são as respostas das medidas, pela chave, e só a que ela mudou é gravada: sem mudança, vale a sugestão. `dotacao` traz {"codigos": [...]} ou {"registro_de_precos": True}."""
+              precos: dict[str, str] | None = None, visto: int | None = None, seguir: bool = True) -> dict[str, Any]:
+    """Grava o que a pessoa conferiu, tudo de uma vez. `precos` são as respostas das medidas, pela chave, e só a que ela mudou é gravada: sem mudança, vale a sugestão. `dotacao` traz {"codigos": [...]} ou {"registro_de_precos": True}.
+    Com campo obrigatório vazio nada é gravado, e volta {"faltam": [...]}, até a pessoa dizer que segue sem preencher (`seguir`). Aí o que ela preencheu fica confirmado, e o assunto incompleto fica como ela o deixou."""
     p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
     if not ainda_muda(p["etapa"]):
         raise ComplementoInvalido(NAO_MUDA_MAIS)
     _se_outra_confirmou(p["gravadas"], usuario_id, visto)
+    faltam, sem_responsavel = _vazios(p, motivo, entrega, plano, dotacao), falta_no_pedido.falta_no_responsavel(p["responsavel"])
+    if not seguir and (faltam or sem_responsavel):
+        return {"feito": False, "faltam": [*(["responsavel"] if sem_responsavel else []), *faltam]}
+    incompletos = [a for a, campos in falta_no_pedido.DO_ASSUNTO.items() if any(c in faltam for c in campos)]
     itens, antes = {i["id"]: i for i in p["itens"]}, {(g["assunto"], g["item_id"]): g for g in p["gravadas"]}
-    novos: list[tuple[str, int | None, dict[str, Any]]] = [("motivo", None, {**_do_govplan(antes.get(("motivo", None))), **_motivo_conferido(motivo, p["outros_pedidos"], hoje, p["itens"], p["nome"])}), ("entrega", None, {**_entrega_conferida(entrega), **_e_servico(p["itens"])})]
+    novos: list[tuple[str, int | None, dict[str, Any]]] = []
+    if "motivo" not in incompletos:
+        novos.append(("motivo", None, {**_do_govplan(antes.get(("motivo", None))), **_motivo_conferido(motivo, p["outros_pedidos"], hoje, p["itens"], p["nome"])}))
+    if "entrega" not in incompletos:
+        novos.append(("entrega", None, {**_entrega_conferida(entrega), **_e_servico(p["itens"])}))
     for v in variacoes:
         if v.get("item_id") not in itens:
             raise ComplementoInvalido("o item não é deste pedido")
         novos.append(("variacao", v["item_id"], _variacao_conferida(itens[v["item_id"]], v)))
-    if not plano.get("depois"):                          # a página aberta antes de 31/12/2026, que ainda esperava a linha do plano
+    if not plano.get("depois") and "plano" not in incompletos:                          # a página aberta antes de 31/12/2026, que ainda esperava a linha do plano
         novos.append(("plano", None, _plano_conferido(plano, linhas_do_plano(con, p["secretaria"]), ano_da_compra(hoje))))
-    novos.append(("dotacao", None, _dotacao_conferida(con, usuario_id, processo_id, dotacao, p["secretaria"])))
+    if "dotacao" not in incompletos:
+        novos.append(("dotacao", None, _dotacao_conferida(con, usuario_id, processo_id, dotacao, p["secretaria"])))
     if precos and (pesquisa := antes.get(("objeto", None))):
         novos.append(("objeto", None, _pesquisa_respondida(pesquisa["valor"], precos)))        # quem seguiu com as perguntas na tela já as viu, e a página da compra não pergunta de novo
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         _se_outra_confirmou(_gravadas(a, processo_id), usuario_id, visto)          # de novo com a trava: a colega pode ter confirmado neste instante
         _gravar_o_conferido(a, usuario_id, processo_id, novos)
+        for assunto in incompletos:
+            dela = antes.get((assunto, None))
+            _gravar(a, usuario_id, processo_id, assunto, None, {**_pela_metade(assunto, motivo, entrega, p, hoje, dela["valor"] if dela else {}), falta_no_pedido.SEGUIU: True}, dela["opcoes"] if dela else [],
+                    dela["origem"] if dela else "Escrito por quem fez o pedido.", pelo_modelo=bool(dela and dela["pelo_modelo"]))
         if _ha_rascunho(a):
-            _guardar_rascunho(a, usuario_id, processo_id, {}, int(time.time() * 1000))      # o rascunho some na mesma transação, e o que ainda estiver a caminho chega tarde
+            # o número da demanda sem o sim nem o não volta com ela
+            _guardar_rascunho(a, usuario_id, processo_id, {"demanda": texto_sem_cpf(str(plano["demanda"]))[:40]} if "plano" in incompletos and plano.get("demanda") else {}, int(time.time() * 1000))      # o rascunho some na mesma transação, e o que ainda estiver a caminho chega tarde
         return {"feito": True, "pedido": no_formato(_gravadas(a, processo_id), p["itens"])}
 
 
@@ -904,6 +975,8 @@ def falta_no_motivo(valor: dict[str, Any]) -> str:
 
 
 def prazo_do_motivo(valor: dict[str, Any]) -> str:
+    if not valor.get("data"):
+        return "[FALTA: o dia em que a contratação precisa estar pronta]"
     return f"A contratação precisa estar pronta até {date.fromisoformat(valor['data']).strftime('%d/%m/%Y')}." + (f" A prioridade é {valor.get('prioridade') or PRIORIDADES[1]}." if PARA_O_GOVPLAN else "")
 
 
@@ -928,6 +1001,8 @@ def texto_do_assunto(assunto: str, valor: dict[str, Any], item: dict[str, Any] |
     """A frase pronta para o documento."""
     if assunto == "motivo":
         return " ".join((valor["motivo"] + falta_no_motivo(valor), prazo_do_motivo(valor), vinculo_do_motivo(valor))).strip()
+    if assunto == "entrega" and not (valor.get("partes") and valor.get("prazo_dias")):
+        return f"O endereço é {valor.get('endereco') or '[FALTA: o endereço]'}. [FALTA: o número de entregas e o prazo]"
     if assunto == "entrega" and valor.get("servico"):
         etapas = f"em {valor['partes']} etapas, uma a cada {valor['cada_dias']} dias, e cada etapa começa" if valor["partes"] > 1 else "de uma vez só, e começa"
         return (f"O serviço será feito neste endereço: {valor['endereco'] or '[FALTA: o endereço do serviço]'}, {etapas} em até "
@@ -950,8 +1025,23 @@ def _dividido_por_engano(g: dict[str, Any], item: dict[str, Any] | None) -> bool
     return bool(item) and g["assunto"] == "variacao" and not g["confirmado"] and not tamanhos_de_compras.varia(f"{item['texto']} {item.get('descricao') or ''}")
 
 
+def _pela_regra_dos_textos(g: dict[str, Any]) -> dict[str, Any]:
+    """Os textos que a pessoa escreve passam pela mesma regra do resto do sistema (contato/porta_do_cpf.py)."""
+    return {**g, "valor": {c: texto_sem_cpf(v) if c in ("endereco", "motivo", "outro") and isinstance(v, str) else v for c, v in g["valor"].items()}}
+
+
+def _com_o_dia_util(g: dict[str, Any]) -> dict[str, Any]:
+    """A data que o sistema sugeriu e ninguém confirmou, gravada antes de 01/01/2027, pode cair no fim de semana. Ela passa para o primeiro dia útil. A que a pessoa escreveu não muda."""
+    dia = avisos_da_compra.dia(g["valor"].get("data")) if g["assunto"] == "motivo" and not g["confirmado"] and not g["valor"].get(falta_no_pedido.SEGUIU) else None
+    if dia is None:
+        return g
+    hoje = date.fromisoformat(db.agora_iso()[:10])
+    return {**g, "valor": {**g["valor"], "data": (dia_da_compra(hoje) if dia < hoje else avisos_da_compra.dia_util(dia)).isoformat()}}
+
+
 def no_formato(gravadas: list[dict[str, Any]], itens: list[dict[str, Any]]) -> dict[str, Any]:
     por_id = {i["id"]: i for i in itens}
+    gravadas = [_com_o_dia_util(_pela_regra_dos_textos(g)) for g in gravadas]
     gravadas = [g for g in gravadas if g["assunto"] != "objeto" and not _dividido_por_engano(g, por_id.get(g["item_id"]))]        # a pesquisa das medidas sai em compra["objeto"]
     saida: dict[str, Any] = {"motivo": None, "entrega": None, "variacoes": [], "linha_do_plano": None, "dotacao": None}
     for g in gravadas:

@@ -102,7 +102,7 @@ def da_emergencia(compra: Mapping[str, Any]) -> tuple[str, str]:
 
 def _por_que(compra: Mapping[str, Any], de: str = "") -> str:
     """Por que esta compra dispensa o estudo, com os dados dela. Vazio quando o sistema não tem um dado que explique, e aí quem explica é a secretaria."""
-    forma, dela = de or forma_da_compra.da_compra(compra)["forma"], porque_da_pessoa(compra)
+    forma, dela = de or forma_da_compra.da_compra(compra)["forma"], "" if compra.get("porque_de_antes") else porque_da_pessoa(compra)          # a de antes da troca do item espera ser conferida
     if forma == forma_da_compra.UNICO:
         fatos = ["O estudo serve para comparar soluções, e aqui não há outra para comparar."]
     elif forma == forma_da_compra.EMERGENCIA:
@@ -129,7 +129,7 @@ def que_caminho(compra: Mapping[str, Any]) -> str:
         return APROVAR
     if not forma_da_compra.pula_o_estudo(forma_da_compra.da_compra(compra)["forma"]):
         return ESCREVER
-    return APROVAR if _por_que(compra) else JUSTIFICAR
+    return APROVAR if _por_que(compra) and not compra.get("porque_de_antes") else JUSTIFICAR          # a frase de antes da troca do item volta para a pessoa conferir
 
 
 def titulo(compra: Mapping[str, Any]) -> str:

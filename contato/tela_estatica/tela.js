@@ -364,8 +364,30 @@
       });
     };
     var pensando = function (linha) { return linha.pensa === texto(linha); };      // a escolha do modelo para este texto ainda não chegou
-    // As opções da busca ficam à vista quando a escolha do modelo não chega, e nenhuma vem escolhida. Quando é uma só (linha.unico), ela vale como escolha da pessoa no Abrir pedido.
-    var mostrarOpcoes = function (linha) {
+    // Sem a resposta da IA (Decisão 1409): o aviso fica na linha com o item do programa marcado, que vale como escolha da pessoa no Abrir pedido. Os segundos passam, e no fim o botão
+    // do aviso aceita o clique. O aviso sai quando ela escolhe um item ou quando a IA responde.
+    var avisar = function (linha) {
+      var aviso = $('.sem-ia', doItem(linha)), b = aviso && $('button', aviso), ate = b && Date.now() + 1000 * b.getAttribute('data-tenta-de-novo'), relogio;
+      if (!aviso) return;
+      var conta = function () {
+        var falta = Math.ceil((ate - Date.now()) / 1000);
+        b.disabled = falta > 0;
+        $('[data-em-quanto]', aviso).textContent = falta > 120 ? 'em ' + Math.ceil(falta / 60) + ' minutos' : falta > 0 ? 'em ' + falta + (falta > 1 ? ' segundos' : ' segundo') : 'agora';
+        if (falta <= 0 || !aviso.isConnected) clearInterval(relogio);
+      };
+      relogio = setInterval(conta, 1000);
+      conta();
+      linha.unico = 'programa';
+      b.addEventListener('click', function () {
+        clearInterval(relogio);
+        UI.prende(b);
+        linha.escolhendo = null;
+        pedirEscolha(linha, true);
+      });
+    };
+    // As opções da busca ficam à vista quando a escolha do modelo não chega. Nenhuma vem escolhida, a não ser com o aviso da IA sem resposta (`falha`), que marca a primeira.
+    // Quando é uma só (linha.unico), ela vale como escolha da pessoa no Abrir pedido.
+    var mostrarOpcoes = function (linha, falha) {
       var molde = $('template[data-por-confirmar]', doItem(linha)), lista = campo(linha, 'i');
       if (molde) {
         molde.replaceWith(molde.content.cloneNode(true));
@@ -373,10 +395,16 @@
         todos('[data-a-vista] input', doItem(linha)).forEach(function (r) {
           Array.prototype.forEach.call(lista.options, function (o) { if (o.value === r.value) o.setAttribute('data-ja-a-vista', ''); });
         });
-        lista.value = linha.valor = '';
+        lista.value = linha.valor = falha ? $('[data-a-vista] input', doItem(linha)).value : '';
         refletir(linha);
       }
       linha.unico = !$('[data-a-vista]', doItem(linha));
+      if (!falha || !lista.options) return;      // sem item do catálogo na linha, não há o que a IA escolher
+      var velho = $('.sem-ia', doItem(linha));
+      if (velho) velho.remove();
+      doItem(linha).prepend($('[data-molde-sem-ia="' + falha + '"]', pedido).content.cloneNode(true));
+      campo(linha, 'f').value = falha;
+      avisar(linha);
     };
     // A linha mostra o item que ela tem: a marca nas opções à vista, o nome no campo da lista ou a frase de que ela segue com o texto. O escolhido aparece uma vez só.
     // A frase e o Voltar atrás só vêm depois que a pessoa escolhe. Antes o botão da linha sem item no catálogo já nascia apertado, e o clique nele não mudava nada na tela (02/01/2027).
@@ -400,10 +428,11 @@
     };
     // O que a linha põe no pedido, para não entrar duas vezes: o número do catálogo ou, sem número, o texto dela.
     var chave = function (linha, valor) { return valor === SEM_ITEM ? 'texto:' + texto(linha).toLowerCase() : valor; };
-    // A linha que já tem o item desta, ou o que a pessoa quer pôr nela. Quem o teve primeiro fica com ele.
+    // A linha que já tem o item desta, ou o que a pessoa quer pôr nela. Quem o teve primeiro fica com ele, mas o que só o programa marcou, sem a IA, dá lugar ao que ela escolheu.
     var dona = function (linha, valor) {
       var qual = valor ? chave(linha, valor) : linha.chave;
-      return qual && linhas.filter(function (l) { return l !== linha && l.chave === qual && (valor || l.vez < linha.vez); })[0];
+      var cede = function (l) { return l.unico === 'programa'; };
+      return qual && linhas.filter(function (l) { return l !== linha && l.chave === qual && (valor ? !cede(l) : cede(l) === cede(linha) ? l.vez < linha.vez : cede(linha)); })[0];
     };
     // O botão Abrir pedido deixa de aceitar o clique, ou volta a aceitar, na hora. A frase dele e o aviso de item repetido esperam o clique acabar: o Safari perde o clique quando o texto
     // que a pessoa aperta é trocado ou quando o botão sai do lugar.
@@ -485,6 +514,8 @@
       recado(linha, '');
       marcar(linha);
       guardar(linha);
+      var aviso = $('.sem-ia', doItem(linha));
+      if (aviso) depoisDoClique(function () { aviso.remove(); });      // ela decidiu, e a linha não muda de altura no meio do clique
       var s = sugestao(linha), qual = s && s.getAttribute('data-sugestao-do-sistema');
       if (s && (!qual || qual === campo(linha, 'i').value)) s.remove();
       rever();
@@ -576,6 +607,7 @@
       if (noItem) ($('details[open] input', lugar) || $('.lista-que-abre > button', lugar) || $('summary', lugar)).focus();
       avisarDoCpf();
       guardar(linha);
+      avisar(linha);
     };
     var semResposta = function (linha) {
       if (linha.procura) {      // a troca não voltou, e a linha fica com o item de antes
@@ -599,36 +631,42 @@
       }
     };
     // A escolha do modelo sai junto com a consulta da linha e chega em seguida. Ela troca a sugestão se a pessoa ainda não mexeu no item: nem escolheu outro, nem está com o foco nele, nem
-    // procurou por outro nome. Se ela já mexeu, a escolha do modelo entra como sugestão, com um clique. Se ela falha ou demora, fica a que já está, sem aviso, a não ser que o texto tenha
-    // mudado depois da escolha dela. `linha.escolha` é null enquanto não há resposta, e vazia quando o modelo não deu nenhuma.
+    // procurou por outro nome. Se ela já mexeu, a escolha do modelo entra como sugestão, com um clique. Se ela falha ou demora, a linha avisa e marca o primeiro item da busca, a não ser que o
+    // item já seja dela. `linha.escolha` é null enquanto não há resposta, e vazia quando o modelo não deu nenhuma. `linha.falha` diz se a pergunta caiu ou passou do tempo.
     var trocarPelaEscolha = function (linha) {
       if (linha.escolha === null || linha.pedindo) return;
       depoisDoClique(function () {
         var html = linha.escolha;
         if (html === null || linha.pedindo || linha.escolhendo !== texto(linha)) return;
-        var dela = linha.mexeu || porProcurar(linha) || campo(linha, 'b').value || doItem(linha).contains(document.activeElement);
+        var dela = linha.mexeu || porProcurar(linha) || campo(linha, 'b').value || !linha.deNovo && doItem(linha).contains(document.activeElement);      // quem pediu outra resposta à IA está com o foco no botão
         if (dela && !campo(linha, 'i')) return;      // o catálogo não deu resposta, e o item dela ainda não voltou à tela
         linha.escolha = null;
         linha.pensa = '';
+        var aviso = dela && $('.sem-ia', doItem(linha));
+        if (aviso) aviso.remove();
         if (dela) sugerir(linha, html); else if (html) porItem(linha, html);
-        if (!escolhido(linha) && !linha.dela && !linha.semResposta && !sugestao(linha)) mostrarOpcoes(linha);      // a escolha do modelo não veio
+        if (!escolhido(linha) && !linha.dela && !linha.semResposta && !sugestao(linha) && !(html && linha.unico)) mostrarOpcoes(linha, linha.falha);      // a escolha do modelo não veio
         andar();
       });
     };
     // A escolha vai para a linha assim que chega, se a pessoa ainda não mexeu nela.
-    var pedirEscolha = function (linha) {
+    var pedirEscolha = function (linha, deNovo) {
       var q = texto(linha);
       if (linha.escolhendo === q) return;
       linha.escolhendo = linha.pensa = q;
       linha.escolha = null;
       linha.mexeu = !!linha.dela;
-      var controle = new AbortController();
-      setTimeout(function () { controle.abort(); }, 4000);
+      linha.deNovo = deNovo;
+      linha.falha = '';
+      var controle = new AbortController(), falha = '';
+      setTimeout(function () { controle.abort(); }, 1000 * pedido.getAttribute('data-corte-da-ia'));
       fetch(pedido.action, { method: 'POST', credentials: 'same-origin', signal: controle.signal,
-        body: new URLSearchParams({ t: q, token: $('[name="token"]', pedido).value, acao: 'escolher', n: linha.getAttribute('data-linha'), trouxe: linha.dela === 2 ? '1' : '' }) }).then(function (r) {
+        body: new URLSearchParams({ t: q, token: $('[name="token"]', pedido).value, acao: 'escolher', n: linha.getAttribute('data-linha'), trouxe: linha.dela === 2 || deNovo ? '1' : '' }) }).then(function (r) {
+        if (!r.ok || deNovo && r.status !== 200) falha = 'erro';
         return r.status === 200 && !r.redirected ? r.text() : '';
-      }).catch(function () { return ''; }).then(function (html) {
+      }).catch(function () { falha = controle.signal.aborted ? 'sem_resposta' : 'erro'; return ''; }).then(function (html) {
         if (linha.escolhendo !== q) return;
+        linha.falha = falha;
         linha.escolha = html;
         trocarPelaEscolha(linha);
       });
@@ -652,7 +690,7 @@
         // a linha que voltou sem ninguém ter escolhido, e a que mudou de texto depois da escolha dela, com esta consulta já na rua
         var semDono = !linha.semResposta && !escolhido(linha) && !linha.dela && !$('[data-a-vista]', doItem(linha));
         if (mudou) pedirItem(linha); else if (q && (linha.dela === 2 || semDono && !campo(linha, 'b').value)) pedirEscolha(linha);
-        if (!mudou && q && semDono && !pensando(linha)) mostrarOpcoes(linha);      // o modelo já respondeu a este texto, e não há outra escolha a esperar
+        if (!mudou && q && semDono && !pensando(linha)) mostrarOpcoes(linha, linha.falha);      // o modelo já respondeu a este texto, e não há outra escolha a esperar
         trocarPelaEscolha(linha);
         andar();
       }
@@ -858,6 +896,11 @@
     ['change', 'confirmou'].forEach(function (gesto) { pedido.addEventListener(gesto, function (e) {
       if (e.target.matches('[data-a-vista] input, [name^="i_"]')) trocarPor(e.target.closest('tr'), e.target.value);
     }); });
+    // o clique na opção que o programa já tinha marcado, sem a IA, também é a escolha dela, e nele não há troca para a linha perceber
+    pedido.addEventListener('click', function (e) {
+      var l = e.target.type === 'radio' && e.target.closest('tr');
+      if (l && l.unico && e.target.value === campo(l, 'i').value) trocarPor(l, e.target.value);
+    });
     pedido.addEventListener('toggle', rever, true);      // o nome escrito em Procurar outro termo só conta com o painel aberto
     // Enter procura, no campo da troca. Nos outros passa ao campo seguinte, e nunca abre o pedido sem a pessoa clicar.
     pedido.addEventListener('keydown', function (e) {
@@ -871,7 +914,8 @@
     // Quem lê o número é o servidor. Aqui só passa o que tem algarismo diferente de zero e não tem letra.
     function cobrar(linha) {
       var quantas = limpo(campo(linha, 'n').value), n = linha.getAttribute('data-linha');
-      $('[data-eliminar]', linha).hidden = !texto(linha) && !quantas;
+      var sai = $('[data-eliminar]', linha);      // na troca do item de um pedido aberto, nenhuma linha sai
+      if (sai) sai.hidden = !texto(linha) && !quantas;
       var falta = !texto(linha) ? (quantas ? 't' : '') : /^[\d., ]*[1-9][\d., ]*$/.test(quantas) ? '' : 'n';
       ['t', 'n'].forEach(function (letra) {
         campo(linha, letra).setCustomValidity(letra === falta ? pedido.getAttribute('data-falta-' + letra).replace('{n}', n) : '');
