@@ -748,7 +748,7 @@ def test_a_sessao_que_acabou_leva_a_entrada_e_devolve_a_pagina_com_o_texto(casa,
     p.pg.click("nav.lateral a[href$='/compras/compras']")
     expect(p.pg.locator(".ui-faixa")).to_contain_text("O seu tempo de acesso acabou.")
     p.entrar("saude")
-    assert p.pg.url.endswith("/compras/compras")
+    expect(p.pg.locator("h1")).to_have_text("Compras")
     p.abrir("/pedido")
     expect(p.pg.locator("#t_1")).to_have_value("bola futsal")
 

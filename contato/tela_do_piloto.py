@@ -225,7 +225,7 @@ class Fonte:
         outra = copy.copy(self)
 
         def chamar(op: str, argumentos: dict, **mais: Any) -> Any:
-            if op in ("acesso.entrar", "ping"):
+            if op in ("acesso.entrar", "ping") or op.startswith("senha."):      # quem esqueceu a senha não depende da sessão velha do navegador
                 return self._chamar(op, argumentos, **mais)
             outra._pediu = True
             try:
@@ -303,6 +303,13 @@ class Fonte:
     def identificar_usuario(self, usuario_id: int, alvo_id: int, cargo: str, matricula: str, portaria: str = "") -> dict:
         """O cargo, a matrícula e a portaria de nomeação da pessoa, que saem nos documentos da compra. O banco decide se quem pede alcança o alvo."""
         return self._chamar("acesso.identificar_usuario", {"usuario_id": usuario_id, "alvo_id": alvo_id, "cargo": cargo, "matricula": matricula, "portaria": portaria})
+
+    def pedir_codigo(self, email: str, endereco: str | None, assinatura: str) -> dict:
+        """Quem esqueceu a senha pede o código. O banco diz a quem mandar, e a tela nunca mostra se havia alguém."""
+        return self._chamar("senha.pedir", {"email": email, "endereco": endereco, "assinatura": assinatura})
+
+    def trocar_com_codigo(self, email: str, assinatura: str, nova: str) -> dict:
+        return self._chamar("senha.trocar", {"email": email, "assinatura": assinatura, "nova": nova})
 
     def nomear_aprovador(self, usuario_id: int, alvo_id: int, tipos: list[str], secretaria: str = "") -> dict:
         """O que a pessoa aprova: o estudo técnico, o termo de referência, os dois ou nada. O banco decide se quem pede alcança o alvo."""
@@ -997,6 +1004,8 @@ class _Plano:
         return exemplo.itens_de_exemplo(secretarias)
 
 
+# A mesma frase e o mesmo código para a senha errada, a conta que espera os 15 minutos e o e-mail sem cadastro: a resposta não conta quem tem cadastro (27/12/2026).
+NAO_ENTROU = "E-mail ou senha incorretos. Depois de cinco senhas erradas seguidas, a entrada fica fechada por 15 minutos, mesmo para a senha certa."
 ACESSO_BLOQUEADO = "O seu acesso está bloqueado. Fale com quem cuida dos acessos da sua secretaria."
 
 
@@ -1038,6 +1047,8 @@ def _registrar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float
     if rota.startswith(SEM_REGISTRO):
         return
     quem = usuario_da_sessao(segredo, _cookie_do_pedido(evento), agora)
+    if rota.startswith("/esqueci-a-senha"):       # a conta é a do e-mail digitado, e nunca a de quem deixou o sistema aberto neste navegador
+        quem = None
     if rota == "/entrar":       # quem entrou é a sessão que acabou de abrir, e nunca a que já estava no navegador
         abertas = [c.partition("=")[2].partition(";")[0] for c in resposta.get("cookies", []) if c.startswith(COOKIE + "=")]
         quem = usuario_da_sessao(segredo, abertas[0], agora) if abertas else None
@@ -1067,7 +1078,8 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
         if metodo == "GET":
             # sem dado de ninguém: o navegador reaproveita. A página de volta fica no endereço, e quem a lê é o pacote de interface
             pedida = _consulta(evento)
-            return _resposta(200, visual.pagina_de_entrada(base, volta=_pagina_de_volta(pedida.get("volta", ""), base), caiu=pedida.get("motivo") == "tempo"), extra={"cache-control": "public, max-age=300"})
+            return _resposta(200, visual.pagina_de_entrada(base, volta=_pagina_de_volta(pedida.get("volta", ""), base), caiu=pedida.get("motivo") == "tempo",
+                                                           senha_trocada=pedida.get("feito") == "senha"), extra={"cache-control": "public, max-age=300"})
         if metodo != "POST":
             return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Use o formulário de entrada.", base))
         if not _envio_do_proprio_site(evento):
@@ -1078,8 +1090,8 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
         if retorno.get("entrou") is True:
             abre = max(agora or time.time(), retorno.get("sessoes_valem_desde", 0))
             return _redireciona(base, _depois_de_entrar(volta, caiu, base), [_cookie(abrir_sessao(segredo, retorno["usuario"]["id"], abre), base, VALIDADE_SEGUNDOS)])
-        codigo, aviso, porque = {"bloqueada": (429, "Acesso bloqueado por 15 minutos.", "senha-errada-cinco-vezes"), "acesso_bloqueado": (403, ACESSO_BLOQUEADO, "acesso-bloqueado")}.get(
-            retorno.get("motivo"), (401, "E-mail ou senha incorretos.", "senha-ou-email-errado"))
+        codigo, aviso, porque = {"bloqueada": (401, NAO_ENTROU, "senha-errada-cinco-vezes"), "acesso_bloqueado": (403, ACESSO_BLOQUEADO, "acesso-bloqueado")}.get(
+            retorno.get("motivo"), (401, NAO_ENTROU, "senha-ou-email-errado"))
         return {**_resposta(codigo, visual.pagina_de_entrada(base, aviso, campos.get("email", "")[:200], volta, caiu)),
                 "registro": {"detalhe": porque, "conta": retorno.get("conta")}}
     if rota == "/renovar" and metodo == "POST":
@@ -1091,8 +1103,10 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
     if rota == "/privacidade" and metodo == "GET":       # abre sem login: quem vai entrar precisa poder ler antes
         from contato import tela_da_privacidade  # só aqui: o resto da tela não paga a importação
         return _resposta(200, tela_da_privacidade.pagina(base), extra={"cache-control": "public, max-age=300"})
-    if rota == "/esqueci-a-senha" and metodo == "GET":       # a página de antes de 27/12/2026: a frase dela agora está na própria entrada
-        return _redireciona(base, "/entrar")
+    if rota in ("/esqueci-a-senha", "/esqueci-a-senha/codigo"):
+        from contato import tela_da_senha_esquecida  # só aqui: o resto da tela não paga a importação
+        return tela_da_senha_esquecida.atender(sys.modules[__name__], evento, metodo, rota, fonte, segredo, base,
+                                               registro_de_acesso.endereco_valido(_cabecalho(evento, registro_de_acesso.CABECALHO_DO_VISITANTE)))
     if rota == "/sair":
         if metodo != "POST":
             return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Use o botão Sair.", base))
