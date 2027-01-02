@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from datetime import date
 from typing import Any
 
-from contato import acesso_do_piloto, complemento_do_pedido, db, etapas_da_compra, falta_no_pedido, ficha_guardada, redator_ficha, responsavel_do_pedido, troca_do_dado
+from contato import acesso_do_piloto, complemento_do_pedido, db, etapas_da_compra, falta_no_pedido, ficha_guardada, redator_ficha, responsavel_do_pedido, troca_do_dado, verba_da_compra
 from contato.complemento_do_pedido import ComplementoInvalido
 
 CAMPOS = {"entrega": "endereco", "motivo": "motivo"}          # o assunto do complemento, e o pedaço dele que muda aqui
@@ -113,10 +113,11 @@ def trocas(v: db.Conexao, processo_id: int) -> list[dict[str, Any]]:
     from contato import dotacao_da_compra  # ele lê o complemento
     dito = {"entrega": lambda x: x.get("endereco"), "motivo": lambda x: "" if x.get("falta_o_porque") else x.get("motivo"), "dotacao": dotacao_da_compra._dita}
     respondidas = [g for g in reversed(complemento_do_pedido._gravadas(v, processo_id, todas=True)) if g["assunto"] in dito and (g["confirmado"] or g["valor"].get(falta_no_pedido.SEGUIU))]
-    saem, valia = [], {}
+    escrito = {**dito, "dotacao": verba_da_compra.com_o_nome}          # a troca se conta pelo código, e a verba aparece com o nome junto
+    saem, valia, era = [], {}, {}
     for g in respondidas:
         assunto, agora = g["assunto"], dito[g["assunto"]](g["valor"]) or ""
         if assunto in valia and agora != valia[assunto]:
-            saem.append({"o_que": O_QUE_MUDOU[assunto], "antes": valia[assunto], "depois": agora, "usuario_id": g["usuario_id"], "gravado_em": g["gravado_em"]})
-        valia[assunto] = agora
+            saem.append({"o_que": O_QUE_MUDOU[assunto], "antes": era[assunto], "depois": escrito[assunto](g["valor"]) or "", "usuario_id": g["usuario_id"], "gravado_em": g["gravado_em"]})
+        valia[assunto], era[assunto] = agora, escrito[assunto](g["valor"]) or ""
     return sorted(saem, key=lambda x: x["gravado_em"])

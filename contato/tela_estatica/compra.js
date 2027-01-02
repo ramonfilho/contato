@@ -532,7 +532,9 @@
     molde.innerHTML = d.etapa + d.falta + d.no_alto;
     var nova = molde.content.firstElementChild, muda = $('form:not([hidden]) [data-ui-erro], .muda a', nova), aviso = molde.content.children[2];
     $('.falta', linha).replaceWith(nova.nextElementSibling);
-    if (noAlto && aviso) noAlto.replaceWith(aviso); else if (noAlto) noAlto.remove();
+    var espera = aviso && aviso.matches('.espera') ? aviso : null;      // o aviso acabou, e a compra ainda espera pela pessoa
+    if (noAlto && aviso && !espera) noAlto.replaceWith(aviso); else if (noAlto) noAlto.remove();
+    if (noAlto && espera && !$('.espera', bloco)) $('h2', bloco).after(espera);
     if (bloco && !$('li, .espera', bloco)) { var nada = document.createElement('p'); nada.textContent = bloco.getAttribute('data-nada'); todos('ul, details', bloco).forEach(function (x) { x.remove(); }); bloco.appendChild(nada); }
     etapa.replaceWith(nova);
     if (muda) muda.focus({ preventScroll: true });

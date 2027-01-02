@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+import re
 
 import pytest
 
@@ -142,5 +143,5 @@ def test_o_historico_diz_quem_trocou_o_endereco_o_motivo_e_a_verba_o_que_era_e_o
     for onde in ("&painel=historico", ""):          # o painel da lista e o fim da página
         pagina = html.unescape(site.pagina("central", "/compra", f"processo={compra}{onde}"))
         assert f"Era “Rua A, 10”. Ficou “{NOVO}”." in pagina and "Era “A unidade nova precisa.”. Ficou “O prédio antigo fechou e a equipe mudou.”." in pagina, onde
-        assert "Mudou a verba" in pagina and "Ficou “registro de preços”." in pagina and "Rua de Outra" not in pagina
+        assert "Mudou a verba" in pagina and "Ficou “registro de preços”." in pagina and re.search(r"Mudou a verba.*?Era “[A-ZÀ-Ú][^“”]*, \d[\d.]+", pagina, re.S) and "Rua de Outra" not in pagina
     assert site.abre("obras", "/compra", f"processo={compra}&painel=historico")["statusCode"] == 404
