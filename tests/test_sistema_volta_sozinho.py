@@ -165,5 +165,7 @@ def test_nenhuma_tela_pede_para_tentar_de_novo():
     achados = []
     for arquivo in [*sorted(pasta.glob("tela_*.py")), pasta / "tela_estatica" / "tela.js"]:
         texto = re.sub(r'""".*?"""', "", arquivo.read_text(encoding="utf-8"), flags=re.S)
+        # o aviso da recusa da IA diz quando e como tentar de novo, por decisão do Ramon (01/01/2027, às 18:14:57, entrada 1409 do registro). Só ele fica de fora
+        texto = re.sub(r"^def aviso_sem_ia\(.*?(?=^def )", "", texto, flags=re.S | re.M) if arquivo.name == "tela_do_complemento.py" else texto
         achados += [(arquivo.name, linha.strip()[:120]) for linha in texto.splitlines() if PEDE.search(re.sub(r"(#|//) .*$", "", linha))]
     assert achados == []

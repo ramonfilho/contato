@@ -180,8 +180,11 @@ def do_prazo(prazo: str | None, situacao: dict) -> str:
 
 
 def nome_curto(titulo: str, cabem: int = 58) -> str:
-    """O nome da compra na faixa que acompanha a página, até a última palavra que cabe. O inteiro está na página da compra e na dica do link."""
-    return titulo if len(titulo) <= cabem else titulo[:cabem].rsplit(" ", 1)[0].rstrip(",.") + "…"
+    """O nome da compra na faixa que acompanha a página, até a última palavra que cabe, e o "e mais 1" do fim, que diz que há outros itens. O inteiro está na página da compra e na dica do link."""
+    if len(titulo) <= cabem:
+        return titulo
+    resto = m[0] if (m := re.search(r" e mais \d+$", titulo)) else ""
+    return titulo.removesuffix(resto)[:cabem - len(resto)].rsplit(" ", 1)[0].rstrip(",.") + "…" + resto
 
 
 def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:
@@ -647,35 +650,26 @@ def _o_que_foi_pedido(base: str, compra: dict, s: dict) -> str:
             f'<p class="modelo-da-compra"><strong>Modelo:</strong> {_e(modelo)}</p></section>')
 
 
-CHAVE_DA_MEDIDA = r"[a-z0-9_]{1,80}"
-
-
-def bloco_do_preco(preco: dict) -> str:
-    """De 0 a 3 perguntas sobre a medida que forma o preço, já respondidas com o que é mais comum (Decisão 318). A compra simples não mostra nada."""
-    def uma(q: dict) -> str:
-        nome, porque = f'medida_{q["chave"]}', " ".join(p for p in (q["por_que"], f'De onde veio: {q["origem"].rstrip(".")}.' if q["origem"] else "") if p)
-        return (f'<div class="br-input"><label for="{nome}">{_e(q["pergunta"])}</label><input id="{nome}" name="{nome}" type="text" maxlength="200" value="{_e(q["resposta"] or q["sugestao"])}" '
-                f'aria-describedby="{nome}-ajuda"><p class="ajuda" id="{nome}-ajuda">{_e(porque)}</p></div>')
-    ditas = [q for q in preco["perguntas"] if re.fullmatch(CHAVE_DA_MEDIDA, q["chave"])]
-    if not ditas:
-        return ""
-    return ('<fieldset data-assunto="preco"><legend>O que muda o preço</legend><p class="ajuda">Se você não mudar nada, vale o que já está escrito.'
-            f'{"" if all(q["resposta"] or q["sugestao"] for q in ditas) else " O que ficar vazio sai no documento como falta."}</p>'
-            f'{"".join(uma(q) for q in ditas)}</fieldset>')
-
-
-def _perguntas_que_chegaram_depois(base: str, cascata: dict, compra: dict) -> str:
-    """As perguntas do preço de quem confirmou o pedido antes de elas chegarem, ou a espera por elas, que acaba sozinha e não muda a altura da página."""
-    preco = compra.get("preco") or {"prontas": True, "perguntas": [], "vistas": False}
-    if preco["vistas"] or (preco["prontas"] and not preco["perguntas"]):
-        return ""
-    dentro = (f'{bloco_do_preco(preco)}<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="precos">Guardar as respostas</button></div>' if preco["perguntas"]
-              else '<p class="explica" role="status" data-estado>O sistema está vendo se alguma medida muda o preço.</p>')
-    return f'<form class="filtros completar" method="post" action="{_e(base)}/completar" autocomplete="off"{"" if preco["perguntas"] else " data-medidas-da-compra"}>{escondidos(cascata, compra, "")}{dentro}</form>'
-
-
 DADOS_FECHADOS = ("Estes dados fecharam quando a compra chegou à pesquisa de preços, porque os documentos já saíram com eles. Se algum estiver errado, corrija a parte que o traz nos próximos documentos, "
                   "enquanto cada um estiver com você. A verba muda aqui, em Trocar a verba.")
+
+
+def _juntos(ditos: list[str]) -> str:
+    return " e ".join(x for x in (", ".join(ditos[:-1]), *ditos[-1:]) if x)
+
+
+def o_que_nao_muda_sozinho(compra: dict) -> str:
+    """O aviso da página que troca o endereço e o motivo: o nome de cada documento aprovado, e o dos que esperam a aprovação. Nenhum deles muda com a troca."""
+    por_estado = {estado: [etapas.nome_do_documento(compra, t) for t, d in compra["documentos"].items() if d and t in etapas.ETAPA_DO_DOCUMENTO and etapas.estado_do_documento(compra, t) == estado] for estado in ("aprovado", "enviado")}
+    ditos = [f"{comeco}: {_e(_juntos(nomes))}." for comeco, nomes in (("Já aprovado" if len(por_estado["aprovado"]) == 1 else "Já aprovados", por_estado["aprovado"]), ("Com quem aprova", por_estado["enviado"])) if nomes]
+    return recado("warning", "Documento aprovado não muda sozinho.", " ".join(ditos) + " O texto continua com o endereço e o motivo de quando foi enviado, até voltar para correção.") if ditos else ""
+
+
+def _dos_de_antes(compra: dict, assunto: str) -> str:
+    """Debaixo do endereço ou do motivo que mudou: cada documento que foi enviado quando o dado era outro, e o que valia."""
+    o_que = {"entrega": "o endereço", "motivo": "o motivo"}[assunto]
+    return "".join(f'<p class="nao-mudou"><strong>{_e(etapas.nome_do_documento(compra, d["tipo"]))}:</strong> {"já foi aprovado" if d["estado"] == "aprovado" else "está com quem aprova"} e não mudou sozinho. '
+                   f'Ele foi enviado quando {o_que} era “{_e(d["antes"])}”.</p>' for d in (compra.get("de_antes") or {}).get(assunto, ()))
 
 
 def _o_que_completa(base: str, cascata: dict, compra: dict, s: dict) -> str:
@@ -689,11 +683,13 @@ def _o_que_completa(base: str, cascata: dict, compra: dict, s: dict) -> str:
     # a verba é um campo só: enquanto a compra está com quem escreve, ela muda aqui, em qualquer etapa
     troca = (f'<a class="troca-a-verba" href="{endereco(base, "/completar", compra["processo"]["id"], so="verba")}">Trocar a verba</a>'
              if s["numero"] > etapas.ORDEM["pesquisa-de-precos"] and etapas.pode_trocar_a_verba(cascata["usuario"], compra) else "")
-    linhas = "".join(f'<dt>{nome}{"" if um["confirmado"] else etiqueta("aviso", "clock", "Falta confirmar")}</dt><dd>{com_a_falta(um["texto"])}{_se(troca if um is pedido.get("dotacao") else "", " ", "")}</dd>' for nome, um in ditos)
+    linhas = "".join(f'<dt>{nome}{"" if um["confirmado"] else etiqueta("aviso", "clock", "Falta confirmar")}</dt><dd>{com_a_falta(um["texto"])}{_se(troca if um is pedido.get("dotacao") else "", " ", "")}{_dos_de_antes(compra, "motivo") if um is pedido.get("motivo") else _dos_de_antes(compra, "entrega") if um is pedido.get("entrega") else ""}</dd>' for nome, um in ditos)
+    muda_os_dois = bool(pedido.get("motivo") or pedido.get("entrega")) and etapas.pode_mudar_o_endereco(cascata["usuario"], compra)
     leva = (f'<p><a class="br-button {"primary" if falta else "secondary"}" href="{endereco(base, "/completar", compra["processo"]["id"])}">{"Completar o pedido" if falta else "Mudar estes dados"}</a></p>'
-            if s["numero"] <= etapas.ORDEM["pesquisa-de-precos"] else f'<p class="quieto">{DADOS_FECHADOS}</p>')
+            if s["numero"] <= etapas.ORDEM["pesquisa-de-precos"] else f'<p class="quieto">{DADOS_FECHADOS}{" O endereço e o motivo mudam até a compra ficar pronta para publicar." if muda_os_dois else ""}</p>'
+            + (f'<p><a class="br-button secondary" href="{endereco(base, "/completar", compra["processo"]["id"])}">Mudar o endereço ou o motivo</a></p>' if muda_os_dois else ""))
     vazio = '<p class="quieto">O sistema sugere a entrega, os tamanhos e a verba, e você confirma.</p>' if not ditos else ""
-    return f'<section class="bloco" id="completa" aria-labelledby="h-completa"><h2 id="h-completa">O que completa o pedido</h2>{vazio}<dl class="o-que-completa">{linhas}</dl>{leva}{"" if falta or s["numero"] > etapas.ORDEM["pesquisa-de-precos"] or s["momento"] == etapas.DA_ENGENHARIA else _perguntas_que_chegaram_depois(base, cascata, compra)}</section>'
+    return f'<section class="bloco" id="completa" aria-labelledby="h-completa"><h2 id="h-completa">O que completa o pedido</h2>{vazio}<dl class="o-que-completa">{linhas}</dl>{leva}</section>'
 
 
 def _forma_da_compra(base: str, cascata: dict, compra: dict, aberto: bool, digitado: dict[str, str]) -> str:
@@ -778,6 +774,7 @@ def MOLDE_DO_MODELO() -> str:
 
 
 AVISOS = {"aberta": "Pedido {} aberto.", "precos": "Respostas do pedido {} guardadas. Os documentos já saem com elas.", "completo": "Pedido {} completo. Os documentos já saem com estes dados.",
+          "endereco": "Endereço e motivo guardados. Documento já aprovado não muda sozinho, e o nome de cada um está em O que completa o pedido.",
           "verba": "Verba guardada. Todos os documentos já saem com ela.",
           "modelo": "Modelo escolhido.", "enviou": "Enviado.", "aprovou": "Aprovado.", "devolveu": "Devolvido, com o motivo.", "anotou": "Gravado.",
           "anotou_de_duas": "Gravado. O que mudou nesta compra enquanto você escrevia também está aqui.",

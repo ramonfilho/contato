@@ -14,6 +14,7 @@ from contato import (
     orcamento_da_prefeitura,
     passado_das_compras,
     tamanhos_de_compras,
+    tela_da_compra,
     tela_do_complemento,
     usuarios_na_tela,
 )
@@ -56,6 +57,53 @@ def _item(texto, quantidade=40, **mais):
 @pytest.mark.parametrize("texto", ["luva tamanho M", "papel sulfite A4", "bota nº 42", "caneta esferográfica azul", "papel de parede com acabamento bem liso e textura uniforme"])
 def test_o_item_que_nao_varia_nao_e_dividido(texto):
     assert c.sugerir_variacao(_item(texto, 10)) is None
+
+
+@pytest.mark.parametrize("texto", ["Bolinha tênis de mesa", "BOLINHA TENIS DE MESA OFICIAL 40 MM TRES ESTRELAS BRANCA", "raquete de tênis de mesa", "mesa de tênis de mesa", "graxa para calçado",
+                                   "tomate de tamanho uniforme", "luva de correr pvc 50 mm", "luva de conexão de PVC soldável, 25 mm", "luva de redução de ferro galvanizado",
+                                   "luva de eletroduto de PVC, 3/4", "luva de eletroduto de engate rápido", "bota de unna", "camisa de cilindro do motor", "camisa de compressor",
+                                   "SAIA DE PÁRA-CHOQUE, APLICAÇÃO: TOYOTA HILUX", "BOINA POLIMENTO, MATERIAL: ESPUMA", "SAPATILHA, MATERIAL: AÇO GALVANIZADO", "meia cana de gesso", "meia pérola 6 mm",
+                                   "FARDAMENTO / ACESSÓRIO, TIPO: TARJETA , MATERIAL: TECIDO", "CAMISA EQUIPAMENTO GRÁFICO, MATERIAL: MOLETON", "boné de brim", "touca descartável",
+                                   "COLETE IMOBILIZAÇÃO, MODELO: RESGATE TIPO KED"])
+def test_o_que_nao_e_roupa_nem_calcado_nao_se_divide(texto):
+    assert c.sugerir_variacao(_item(texto, 100)) is None and not tamanhos_de_compras.varia(texto)
+
+
+@pytest.mark.parametrize("texto", ["camiseta de malha", "tênis escolar", "uniforme escolar camiseta", "aquisição de luva de procedimento", "bota de segurança", "kit uniforme calça",
+                                   "GUARDA-PÓ, NOME: GUARDA - PÓ", "pijama cirúrgico", "toga de cetim preta", "beca infantil", "meia social", "MEIA VESTUÁRIO MASCULINO, MATERIAL: 100% POLIAMIDA , COR: PRETA",
+                                   "saia executiva", "paletó masculino", "camisola hospitalar", "cueca infantil", "chuteira society", "meia cano longo"])
+def test_a_roupa_e_o_calcado_seguem_divididos(texto):
+    assert c.sugerir_variacao(_item(texto, 100))[0]["nome"] == "tamanho" and tamanhos_de_compras.varia(texto)
+
+
+@pytest.mark.parametrize("texto", ["JALECO, MATERIAL: OXFORD , TAMANHO: MÉDIO", "luva de procedimento tamanho grande", "camiseta tam. extra grande", "FRALDA DESCARTÁVEL, TAMANHO: RN ATÉ 3,5 KG", "LUVA, TAMANHO: ÚNICO",
+                                   "VESTIMENTA HOSPITALAR, TAMANHO: ADULTO MÉDIO (M)", "LUVA CIRÚRGICA, TAMANHO: Nº 7,50", "TÊNIS, TAMANHO: 37/38", "ROUPÃO BANHO, TAMANHO: MÉDIO LONGO", "CAMISETA, TAMANHO: 12 ANO", "luva térmica com punho longo, tamanho 8", "LUVA INFANTIL, TAMANHO: NÃO APLICÁVEL",
+                                   "AVENTAL, TAMANHO: 70 CM X 70 CM", "AVENTAL, MATERIAL: LONA , COMPRIMENTO: 100 CM, LARGURA: 70 CM"])
+def test_o_tamanho_escrito_por_extenso_e_lido(texto):
+    """A tela oferecia P, M e G ao item que já dizia "tamanho: médio". Era quase todo o erro da medida de 01/01/2027."""
+    assert c.sugerir_variacao(_item(texto, 100)) is None
+
+
+@pytest.mark.parametrize("texto", ["CALÇA MASCULINA, TAMANHO: 38 A 58", "CAMISA UNIFORME, TAMANHO: P AO GG", "camiseta tamanho P, M e G", "camiseta nos tamanhos P, M, G e GG", "BOTA, TAMANHO: 34 A 45", "COLETE, TAMANHO: VARIADO",
+                                   "BOINA, MATERIAL: LÃ , TAMANHO: 46 A 60", "CALÇA, TAMANHO: X E XG", "camisa com bolso bordado no tamanho 10 cm x 8 cm", "luva de látex, tamanho pequeno e médio"])
+def test_quem_lista_varios_tamanhos_segue_dividido(texto):
+    assert c.sugerir_variacao(_item(texto, 100))
+
+
+@pytest.mark.parametrize("texto", ["CAMISA SOCIAL, TAMANHO: SOB MEDIDA", "blazer feminino sob medida"])
+def test_a_peca_sob_medida_nao_se_divide(texto):
+    """Em 106 compras publicadas de roupa e calçado sob medida, 7 listam quantas peças de cada tamanho."""
+    assert c.sugerir_variacao(_item(texto, 100)) is None
+
+
+@pytest.mark.parametrize("texto", ["TINTA PINCEL ATÔMICO, NOME: TINTA PINCEL ATÔMICO", "tinta para pincel atômico", "refil de tinta para pincel de quadro branco"])
+def test_a_tinta_do_pincel_varia_na_cor(texto):
+    valor, _, _ = c.sugerir_variacao(_item(texto, 100))
+    assert valor["nome"] == "cor" and {"Azul", "Preta", "Vermelha"} <= {p["nome"] for p in valor["partes"]}
+
+
+def test_a_cor_da_tinta_ja_dita_nao_se_divide():
+    assert c.sugerir_variacao(_item("PINCEL ATÔMICO, TIPO PONTA: FELTRO , COR TINTA: PRATA")) is None and c.sugerir_variacao(_item("tinta azul para pincel atômico")) is None
 
 
 def test_a_cor_do_uniforme_nao_esconde_o_tamanho():
@@ -107,10 +155,34 @@ def test_o_modelo_recebe_o_que_a_anthropic_aceita(monkeypatch):
                                                                                                 "usage": {"input_tokens": 3000, "output_tokens": 100}})
     monkeypatch.setitem(tela_do_complemento.MODELOS, "outra", "claude-sonnet-5-6")
     perguntas = {k: {"sistema": "s", "texto": "t", "modelo": m} for k, m in tela_do_complemento.MODELOS.items()}
-    assert tela.perguntar_ao_modelo(perguntas) == dict.fromkeys(tela_do_complemento.MODELOS, "ASSUNTOS: 1")
-    assert {p["model"] for p in pedidos} == set(tela_do_complemento.MODELOS.values())
+    assert tela.perguntar_ao_modelo(perguntas, falhas := {}) == dict.fromkeys(tela_do_complemento.MODELOS, "ASSUNTOS: 1")
+    assert falhas == {} and {p["model"] for p in pedidos} == set(tela_do_complemento.MODELOS.values())
     assert all("thinking" not in p and "temperature" not in p and p["max_tokens"] >= 1000 for p in pedidos)
     assert tela.custo_da_resposta("claude-sonnet-5-6", {"input_tokens": 3000, "output_tokens": 100}) == pytest.approx(0.007)
+
+
+@pytest.mark.parametrize(("erro", "motivo", "detalhe"), [
+    ("HTTP 429 rate_limit_error: x", "muitas pessoas usaram o sistema no mesmo minuto", " (HTTP 429)"), ("TimeoutError", "a IA passou de 20 segundos sem responder", ""),
+    ("HTTP 529 overloaded_error: x", "o serviço de IA está fora do ar", " (HTTP 529)"), ("HTTP 400 invalid_request_error: credit balance", "o serviço de IA está fora do ar", " (HTTP 400)"),
+    ("sem a chave: x", "o serviço de IA está fora do ar", " (sem a chave)"), ("ConnectionError", "o serviço de IA está fora do ar", " (a chamada falhou)"),
+    ("", "o serviço de IA está fora do ar", " (a resposta veio sem a ordem das verbas)")])
+def test_o_porque_da_falha_da_ia_sai_em_palavras_de_quem_le(erro, motivo, detalhe):
+    from contato import tela_do_piloto
+    assert tela_do_complemento.porque_da_falha(erro) == (motivo, motivo + detalhe) and tela_do_piloto.TEMPO_DO_COMPLEMENTO_S == 20, "o aviso diz 20 segundos"
+
+
+def test_a_falha_da_chamada_chega_a_tela_com_o_tempo_que_a_ia_pediu(monkeypatch):
+    from contato import juiz_da_base_de_leitura as juiz
+    from contato import tela_do_piloto as tela
+    monkeypatch.delenv(juiz.VARIAVEL_DO_PARAMETRO, raising=False)
+    assert tela.perguntar_ao_modelo({"dotacao": {}}, falhas := {}) == {} and falhas["dotacao"]["erro"].startswith("sem a chave")
+    erro = juiz.ErroDoJuiz("HTTP 429 rate_limit_error: x")
+    erro.espera_s = 45
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "/x")
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda _nome: "k")
+    monkeypatch.setattr(juiz, "chamar", lambda *_a, **_k: (_ for _ in ()).throw(erro))
+    assert tela.perguntar_ao_modelo({"dotacao": {"sistema": "s", "texto": "t", "modelo": "claude-sonnet-5-6"}}, falhas := {}) == {}
+    assert falhas == {"dotacao": {"erro": "HTTP 429 rate_limit_error: x", "espera_s": 45}}
 
 
 def test_o_nome_da_acao_perde_a_maiuscula_das_palavras_curtas():
@@ -189,7 +261,7 @@ def test_o_plano_anual_e_so_o_sim_ou_o_nao_da_pessoa():
     dito = lambda valor, confirmado=True: c.texto_do_assunto("plano", valor, None, confirmado)          # noqa: E731
     assert dito({"no_plano": True}) == dito({"ano": 2026, "numero": 7, "classe": "CAFÉ"}) == "Esta compra está no plano anual de contratações."          # a linha gravada antes de 31/12/2026 não volta ao papel
     assert "aprovação do secretário de Planejamento (Decreto Municipal 1.316/2024, artigos 13 e 14)" in dito({"fora_do_plano": True})
-    motivo = {"assunto": "motivo", "item_id": None, "valor": c.sugerir_motivo([_item("papel")], date(2027, 1, 4))[0], "origem": "x", "confirmado": True, "usuario_id": 1, "gravado_em": "2027-01-04"}
+    motivo = {"assunto": "motivo", "item_id": None, "valor": c.sugerir_motivo("Secretaria Municipal de Saúde", [_item("papel")], date(2027, 1, 4))[0], "origem": "x", "confirmado": True, "usuario_id": 1, "gravado_em": "2027-01-04"}
     no_papel = c.para_o_documento(c.no_formato([motivo], []))
     assert no_papel[-1]["texto"] == "A secretaria ainda não disse se esta compra está no plano anual de contratações. [FALTA: dizer se a compra está no plano anual]"
 
@@ -208,21 +280,116 @@ def test_o_objeto_comprido_vai_ao_modelo_cortado_com_o_nome_e_a_classe():
     assert all(f"item{n} " in dito and f"CLASSE {n}" in dito for n in range(8)) and dito.endswith("E mais 4 itens") and len(dito) < 700
 
 
-# ---- o motivo diz só o que o pedido disse (31/12/2026)
+# ---- o motivo é um clique, e o programa escreve a frase com o que o sistema já sabe (01/01/2027)
 
-@pytest.mark.parametrize(("textos", "dito", "pergunta"), [
-    ([("Lacre de segurança numerado, 24 cm", 5640, "unidade")], "A secretaria precisa de lacre de segurança numerado, 24 cm (5640 unidades).", True),
-    ([("Locação de ambulância tipo A", 11, "unidade"), ("Locação de ambulância tipo A furgão com acessibilidade", 2, "unidade")],
-     "A secretaria precisa de locação de ambulância tipo A (11 unidades) e locação de ambulância tipo A furgão com acessibilidade (2 unidades).", True),
-    ([("freezer horizontal para guardar vacina", 3, "unidade")], "A secretaria precisa de freezer horizontal para guardar vacina (3 unidades).", False),
-    ([("TNT branco", 20, "rolo")], "A secretaria precisa de TNT branco (20 rolos).", True)])
-def test_o_motivo_so_diz_o_que_o_pedido_disse_e_pergunta_o_resto(textos, dito, pergunta):
-    itens = [_item(t, q, unidade=u) for t, q, u in textos]
-    valor, _, origem = c.sugerir_motivo(itens, date(2027, 1, 4))
-    assert valor["motivo"] == dito and bool(valor.get("falta_o_porque")) is pergunta and origem.startswith("O texto diz só o que está no pedido.")
-    assert (f"[FALTA: {c.O_PORQUE}]" in c.texto_do_assunto("motivo", valor)) is pergunta
-    respondido = c._motivo_conferido({**valor, "motivo": dito + " O contrato antigo acabou.", "data": "2027-03-01"}, [], date(2027, 1, 4), itens)
-    assert "falta_o_porque" not in respondido and "FALTA" not in c.texto_do_assunto("motivo", respondido)
+HOJE, ESPORTES = date(2027, 1, 4), "Secretaria Municipal de Esporte, Lazer e Juventude"
+BOLINHA = [_item("Bolinha de tênis de mesa", 100, unidade="unidade")]
+AMBULANCIAS = [_item("Locação de ambulância tipo A", 11, unidade="unidade", tipo="servico"), _item("Locação de ambulância tipo A furgão com acessibilidade", 2, unidade="unidade", tipo="servico")]
+
+
+def _dito(itens, **mais):
+    return c._motivo_conferido({"data": "2027-03-01", **mais}, [], HOJE, itens, ESPORTES)
+
+
+@pytest.mark.parametrize(("aconteceu", "frase"), [
+    ("acabou", "precisa repor 100 unidades de bolinha de tênis de mesa, porque o estoque acabou."), ("quebrou", "precisa de 100 unidades de bolinha de tênis de mesa, porque o que estava em uso quebrou."),
+    ("contrato", "precisa de 100 unidades de bolinha de tênis de mesa, porque o contrato atual vence."), ("justica", "precisa de 100 unidades de bolinha de tênis de mesa para cumprir uma ordem da Justiça."),
+    ("nova", "precisa de 100 unidades de bolinha de tênis de mesa para uma atividade nova.")])
+def test_o_clique_sozinho_escreve_a_frase_e_cala_o_aviso(aconteceu, frase):
+    valor = _dito(BOLINHA, aconteceu=aconteceu)
+    assert valor["motivo"] == f"A {ESPORTES} {frase}" and "falta_o_porque" not in valor and "FALTA" not in c.texto_do_assunto("motivo", valor)
+    assert valor["motivo"] == c.frases_prontas(ESPORTES, BOLINHA)[aconteceu] and set(c.ACONTECEU) == {"acabou", "quebrou", "contrato", "justica", "nova", "outro"}
+
+
+def test_a_frase_so_diz_o_que_o_pedido_disse():
+    """Em 31/12/2026 o modelo escreveu uma ambulância onde o pedido tinha duas. Serviço não fica em estoque, e a sigla não vira minúscula."""
+    assert c.frase_do_motivo("Chefia de Gabinete", AMBULANCIAS, "acabou") == ("A Chefia de Gabinete precisa de 11 unidades de locação de ambulância tipo A e 2 unidades de locação de ambulância tipo A furgão com "
+                                                                              "acessibilidade, porque o serviço que havia acabou.")
+    dito = lambda *itens: c.frase_do_motivo("Gabinete do Prefeito", [_item(t, q, unidade=u) for t, q, u in itens], "nova")          # noqa: E731
+    assert dito(("TNT branco", 20, "rolo")) == "O Gabinete do Prefeito precisa de 20 rolos de TNT branco para uma atividade nova."
+    assert "1 unidade de bolinha tenis de mesa oficial" in dito(("BOLINHA TENIS DE MESA OFICIAL", 1, "unidade")), "o catálogo escreve em maiúsculas, e a frase não"
+    assert dito(*[("lápis", 2, "caixa")] * 5).endswith("2 caixas de lápis e mais 1 item para uma atividade nova.") and " e mais 2 itens" in dito(*[("lápis", 2, "caixa")] * 6)
+
+
+def test_sem_o_clique_a_falta_aparece():
+    valor, _, _ = c.sugerir_motivo(ESPORTES, BOLINHA, HOJE)
+    assert valor["motivo"] == f"A {ESPORTES} precisa de 100 unidades de bolinha de tênis de mesa." and valor["falta_o_porque"] == c.O_PORQUE
+    assert f"[FALTA: {c.O_PORQUE}]" in c.texto_do_assunto("motivo", valor) and _dito(BOLINHA)["falta_o_porque"] == _dito(BOLINHA, motivo=valor["motivo"])["falta_o_porque"] == c.O_PORQUE
+
+
+@pytest.mark.parametrize("linha", ["", "ok", "ok ok ok"])
+def test_so_outro_motivo_pede_uma_linha(linha):
+    valor = _dito(BOLINHA, aconteceu="outro", outro=linha)
+    assert valor["falta_o_porque"] == "qual é o motivo" and "ok" not in valor["motivo"] and "[FALTA: qual é o motivo]" in c.texto_do_assunto("motivo", valor)
+    certo = _dito(BOLINHA, aconteceu="outro", outro=" torneio das  escolas em maio. ")
+    assert certo["motivo"].endswith("de mesa. O motivo: torneio das escolas em maio.") and "falta_o_porque" not in certo
+
+
+def test_a_frase_que_a_pessoa_mudou_vale_como_ela_deixou():
+    dela, prontas = "A escola de esportes ficou sem bolinhas depois do torneio.", c.frases_prontas(ESPORTES, BOLINHA)
+    assert _dito(BOLINHA, aconteceu="acabou", motivo=dela)["motivo"] == dela
+    assert _dito(BOLINHA, aconteceu="quebrou", motivo=prontas["acabou"])["motivo"] == prontas["quebrou"], "sem JavaScript, o clique trocado chega com a frase do anterior"
+    assert _dito(BOLINHA, aconteceu="quebrou", motivo="")["motivo"] == prontas["quebrou"]
+    with pytest.raises(c.ComplementoInvalido, match="numa frase"):
+        _dito(BOLINHA, aconteceu="acabou", motivo="ok")
+    with pytest.raises(c.ComplementoInvalido, match="escolha o que aconteceu"):
+        _dito(BOLINHA, aconteceu="sumiu")
+    for campo, teto in (("outro", "300"), ("motivo", "1.000")):
+        with pytest.raises(c.ComplementoInvalido, match=f"até {teto} letras"):
+            _dito(BOLINHA, aconteceu="outro", **{campo: "aula " * 250})
+
+
+def _na_pagina(itens, valor):
+    return {"pedido": {"motivo": {"origem": "", "confirmado": False, **valor}}, "itens": itens, "outros_pedidos": [], "secretaria": ESPORTES}
+
+
+def test_o_pedido_de_antes_segue_com_o_texto_dele():
+    """O pedido gravado até 31/12/2026 tem o texto inteiro, a prioridade, a ligação e a falta como sim ou não."""
+    so_o_pedido = "A secretaria precisa de bolinha de tênis de mesa (100 unidades)."
+    de_antes = {"motivo": so_o_pedido + " O contrato antigo acabou.", "data": "2027-03-01", "prioridade": "alta", "vinculo": "P-7"}
+    assert c.texto_do_assunto("motivo", de_antes) == de_antes["motivo"] + " A contratação precisa estar pronta até 01/03/2027."
+    bloco = tela_do_complemento.bloco_do_motivo(_na_pagina(BOLINHA, de_antes))
+    assert f">{de_antes['motivo']}</textarea>" in bloco and "data-a-frase>" in bloco and "data-falta-o-porque" not in bloco
+    assert _dito(BOLINHA, motivo=de_antes["motivo"])["motivo"] == de_antes["motivo"] and "falta_o_porque" not in _dito(BOLINHA, motivo=de_antes["motivo"])
+    sem_motivo = {**de_antes, "motivo": so_o_pedido, "falta_o_porque": True}
+    bloco = tela_do_complemento.bloco_do_motivo(_na_pagina(BOLINHA, sem_motivo))
+    assert f"[FALTA: {c.O_PORQUE}]" in c.texto_do_assunto("motivo", sem_motivo) and "data-falta-o-porque" in bloco and "data-a-frase hidden" in bloco and "></textarea>" in bloco
+
+
+def test_a_prioridade_e_a_ligacao_voltam_com_uma_troca(monkeypatch):
+    valor = {**_dito(BOLINHA, aconteceu="acabou"), "prioridade": "alta", "vinculo": ""}
+    pagina = _na_pagina(BOLINHA, valor)
+    sem, sem_papel = tela_do_complemento.bloco_do_motivo(pagina), c.texto_do_assunto("motivo", valor)
+    monkeypatch.setattr(c, "PARA_O_GOVPLAN", True)
+    com, com_papel = tela_do_complemento.bloco_do_motivo(pagina), c.texto_do_assunto("motivo", valor)
+    for nome in ('name="prioridade"', 'name="vinculo"'):
+        assert nome not in sem and nome in com
+    assert "prioridade" not in sem_papel and "A prioridade é alta." in com_papel and "não depende de outro pedido" in com_papel
+    with pytest.raises(c.ComplementoInvalido):
+        _dito(BOLINHA, aconteceu="acabou")          # ligada, a prioridade volta a ser exigida
+
+
+def test_varias_entregas_pedem_o_intervalo_e_uma_so_nao():
+    entrega = {"endereco": "Rua Dois, 225", "prazo_dias": "10", "prazo_uteis": False}
+    assert c._entrega_conferida({**entrega, "partes": "1"})["cada_dias"] is None
+    with pytest.raises(c.ComplementoInvalido, match="de quanto em quanto tempo"):
+        c._entrega_conferida({**entrega, "partes": "2"})
+    assert c._entrega_conferida({**entrega, "partes": "2", "cada_dias": "30"})["cada_dias"] == 30
+    assert [tela_do_complemento.do_formulario({"prazo_uteis": v})["entrega"]["prazo_uteis"] for v in ("0", "1")] == [False, True]
+
+
+def test_a_divisao_errada_de_antes_some_e_a_que_a_pessoa_confirmou_fica():
+    def lidas(confirmado):
+        g = {"assunto": "variacao", "item_id": 1, "valor": {"nome": "tamanho", "partes": [{"nome": "38", "quantidade": "100"}]}, "origem": "", "confirmado": confirmado, "usuario_id": 1, "gravado_em": "2026-12-31"}
+        return c.no_formato([g], [{**BOLINHA[0], "id": 1}])["variacoes"]
+    assert lidas(False) == [] and len(lidas(True)) == 1
+
+
+def test_o_titulo_cortado_ainda_diz_que_ha_outros_itens():
+    comprido = "BOLINHA TENIS DE MESA OFICIAL 40 MM TRES ESTRELAS BRANCA PARA CAMPEONATO"
+    curto = tela_da_compra.nome_curto(comprido + " e mais 1")
+    assert curto.endswith("… e mais 1") and len(curto) <= 60 and tela_da_compra.nome_curto("papel e mais 1") == "papel e mais 1"
+    assert tela_da_compra.nome_curto(comprido).endswith("…")
 
 
 def test_nenhuma_pergunta_ao_modelo_fala_do_motivo_nem_do_plano():
