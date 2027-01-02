@@ -5,6 +5,7 @@ O que acontece: cada teste confere quando o e-mail sai, o que ele diz, o que a t
 Saída: o aviso que se repete, que cala a primeira lentidão, que se perde numa falha, que leva o texto da busca ao registro ou que segura o toque das cópias reprova."""
 import contextlib
 import io
+import json
 import re
 import sys
 import time
@@ -302,3 +303,77 @@ def test_a_nuvem_deixa_ler_os_tres_registros_e_mandar_no_topico_que_ja_existe():
     assert f"{aviso.ESPERA} " in fonte                # a frase que ele procura é a que a função do banco escreve
     copias = {f.nome for f in copias_do_sentido.FUNCOES.values()}
     assert {r.removeprefix("/aws/lambda/") for r in aviso.REGISTROS} <= copias and aviso.MEU_REGISTRO.endswith("-compras-copia")
+
+
+def _da_ia(segundo, passo="novo_pedido", tarefa="pergunta_sem_nome", estado=aviso.FALHOU, chega=1, **mais):
+    """A linha como contato/chamadas_de_ia.py a escreve: ela chega ao registro um pouco depois da hora da chamada."""
+    hora = datetime.fromtimestamp(DEZ_E_CINCO + segundo, aviso.BRASILIA).isoformat(timespec="seconds")
+    return DEZ_E_CINCO + segundo + chega, f"{aviso.DA_IA} {json.dumps({'passo': passo, 'tarefa': tarefa, 'hora': hora, 'estado': estado, **mais})}"
+
+
+def _toques(nuvem, quantos, comeco=0):
+    for n in range(comeco, comeco + quantos):
+        nuvem.toque(TOQUE + 300 * n)
+
+
+@pytest.mark.parametrize("segundos, emails", [
+    ([10, 200], 0),                       # 2 falhas em 5 minutos
+    ([10, 100, 200], 1),                  # 3 falhas em 5 minutos
+    ([10, 610, 1190], 0),                 # 3 espalhadas em 20 minutos
+    ([10, 160, 311], 0),                  # 3 em 5 minutos e 1 segundo
+    ([200, 290, 310], 1),                 # 3 em 5 minutos, divididas entre dois toques
+    ([10, 20, 30, 400, 800, 1200], 1),    # a que continua não manda outro
+    ([10, 20, 30, 1900, 1910, 1920], 2),  # a que volta depois de 30 minutos
+])
+def test_a_ia_avisa_com_3_falhas_em_5_minutos(segundos, emails):
+    nuvem = Nuvem(*[_da_ia(s) for s in segundos])
+    _toques(nuvem, 8)
+    assert [assunto for assunto, _ in nuvem.emails] == [aviso.ASSUNTO_IA] * emails
+
+
+def test_o_email_da_ia_diz_a_parte_quantas_falhas_desde_quando_e_o_que_a_pessoa_ve():
+    nuvem = Nuvem(_da_ia(10), _da_ia(70), _da_ia(80, "compras_parecidas", "escolha_da_compra"), _da_ia(130))
+    r = nuvem.toque(TOQUE)
+    [(assunto, corpo)] = nuvem.emails
+    assert assunto == "IA do sistema de compras de Contagem parou de responder" and assunto.isascii() and len(assunto) <= 100
+    assert "falhou 4 vezes desde as 10:05 de 04/01/2027" in corpo
+    assert "Item do Novo pedido: 3 falhas, desde as 10:05. Enquanto isso, a linha mostra os itens que o programa comum achou" in corpo
+    assert "Compras parecidas: 1 falha, desde as 10:06. Enquanto isso," in corpo
+    assert (r["falhas_da_ia"], r["mandou_a_ia"], r["lentas"], r["mandou"]) == (4, True, 0, False)
+
+
+def test_a_parte_que_falha_o_dia_todo_nao_esconde_a_outra_que_parou_depois():
+    o_item = [_da_ia(60 * n) for n in range(60)]
+    os_precos = [_da_ia(2400 + n, "pesquisa_de_precos", "mesmo_item_do_preco") for n in range(30)]
+    nuvem = Nuvem(*o_item, *os_precos)
+    _toques(nuvem, 13)
+    assert len(nuvem.emails) == 2 and "Pesquisa de preços" not in nuvem.emails[0][1] and "Pesquisa de preços: 30 falhas, desde as 10:45" in nuvem.emails[1][1]
+
+
+def test_a_ia_parada_nao_cala_a_lentidao_nem_a_lentidao_a_ia_e_o_envio_que_cai_nao_perde_o_email():
+    nuvem = Nuvem((DEZ_E_CINCO + 1, BUSCA), _da_ia(301), _da_ia(302), _da_ia(303), (DEZ_E_CINCO + 2400, BUSCA))
+    nuvem.toque(TOQUE)
+    assert set(nuvem.toque(TOQUE + 300, cai_o_envio=True)) == {"erro"}
+    _toques(nuvem, 8, 2)
+    assert [assunto for assunto, _ in nuvem.emails] == [aviso.ASSUNTO_LENTO, aviso.ASSUNTO_IA, aviso.ASSUNTO_LENTO]
+
+
+def test_os_dois_no_mesmo_toque_saem_num_email_so():
+    nuvem = Nuvem((DEZ_E_CINCO + 1, BUSCA), _da_ia(1), _da_ia(2), _da_ia(3))
+    nuvem.toque(TOQUE)
+    [(assunto, corpo)] = nuvem.emails
+    assert assunto == aviso.ASSUNTO_IA and "falhou 3 vezes" in corpo and "ficou lento entre" in corpo
+
+
+def test_a_consulta_acima_do_teto_de_custo_avisa_uma_vez():
+    nuvem = Nuvem(*[_da_ia(60 * n, "compras_de_outros_orgaos", "escolha_em_outros_orgaos", aviso.PASSOU_DO_CUSTO, usd=0.0123) for n in range(20)])
+    _toques(nuvem, 5)
+    [(assunto, corpo)] = nuvem.emails
+    assert assunto == aviso.ASSUNTO_CUSTO and assunto.isascii()
+    assert "5 consultas passaram de 1 centavo de dólar" in corpo and "1,2 centavos" in corpo and "Compras parecidas de outros órgãos (5)" in corpo
+
+
+def test_toda_parte_com_nome_diz_o_que_a_pessoa_ve_sem_a_ia():
+    from contato import juiz_da_base_de_leitura as juiz, juiz_dos_precos  # noqa: F401 - o segundo põe as perguntas dele no primeiro
+    assert set(juiz.TAREFAS.values()) <= set(aviso.PELA_PERGUNTA)          # pergunta nova: ponha o nome dela em aviso_de_lentidao.PELA_PERGUNTA
+    assert {*aviso.PELA_PERGUNTA.values(), *aviso.PELO_PASSO.values()} == set(aviso.SEM_A_IA)
