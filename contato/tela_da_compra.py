@@ -837,8 +837,9 @@ def _confirma_antes(cascata: dict, compra: dict, s: dict) -> bool:
 
 
 def estudo_por_confirmar(cascata: dict, compra: dict) -> bool:
-    """O estudo ainda não começou, e a forma e o tipo se confirmam na página da compra antes dele. Depois de a pessoa dizer a forma, a página do estudo abre, mesmo sem o estudo começado."""
-    return not (compra.get("forma") or {}).get("escolha") and _confirma_antes(cascata, compra, etapas.situar(compra))
+    """O estudo ainda não começou, e a forma e o tipo se confirmam na página da compra antes dele. Depois de a pessoa dizer a forma, a página do estudo abre, mesmo sem o estudo começado.
+    A dispensa que voltou porque o total passou do limite espera a confirmação de novo."""
+    return (not (compra.get("forma") or {}).get("escolha") or _voltou_pelo_limite(compra)) and _confirma_antes(cascata, compra, etapas.situar(compra))
 
 
 def _voltou_pelo_limite(compra: dict) -> bool:
@@ -858,7 +859,7 @@ def _confirmar_de_novo(base: str, cascata: dict, compra: dict, digitado: dict[st
     de_onde = f'Escolhida por {quem_fez(compra, escolha["usuario_id"], True)}, {quando(escolha["gravado_em"])}. Os preços e o que já foi escrito continuam guardados.'
     return (f'<section class="aprovar confirma-antes" id="responder" aria-labelledby="h-prox"><h2 id="h-prox">O valor passou do limite da dispensa. Confirme ou troque a forma da compra</h2>{valores}'
             f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off">{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
-            f'<div>{_escolha("forma_da_compra", "Forma da compra", [(f, f"{nome}. {dica}") for f, (nome, dica) in formas.formas_de(compra).items()], digitado.get("forma_da_compra") or escolha["valor"], "Escolha a forma da compra", "Escolha a forma da compra.")}'
+            f'<div>{_escolha("forma_da_compra", "Forma da compra", [(f, nome if f == formas.DISPENSA else f"{nome}. {dica}") for f, (nome, dica) in formas.formas_de(compra).items()], digitado.get("forma_da_compra") or escolha["valor"], "Escolha a forma da compra", "Escolha a forma da compra.")}'
             f'<p class="quieto">{_e(de_onde)}</p></div>{_motivo_da_forma(digitado.get("motivo_da_forma", vale["motivo"]))}'
             '<div class="acoes"><button class="br-button primary" type="submit">Confirmar e continuar</button></div></form></section>')
 

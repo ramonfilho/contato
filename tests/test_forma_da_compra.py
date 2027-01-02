@@ -608,6 +608,7 @@ def test_a_pagina_mostra_o_total_o_limite_e_a_lista(quem, site, valor):  # noqa:
     total, teto = (regras_do_edital.reais(float(x)) for x in (LIMITE + 1000, LIMITE))
     assert "Confirme ou troque a forma da compra" in pagina and f"<strong>{total}</strong>" in pagina and f"<strong>{teto}</strong>" in pagina and '<option value="dispensa_por_valor" selected>' in pagina
     assert "confirme</h2>" not in pagina and '<select id="tipo_da_compra"' not in pagina and "Falta confirmar ou trocar a forma" in site.pagina("central", "/compra", f"processo={compra}")
+    assert site.abre("saude", "/documento", f"processo={compra}&tipo=estudo_tecnico")["statusCode"] == 303          # a etapa 3 da barra leva ao quadro
     envia = lambda **c: site.abre("saude", "/compra", campos={"processo": str(compra), "acao": "confirmar_e_escrever", "visto": forma_da_compra.vista(ler(quem["saude"], compra)), **c})  # noqa: E731
     r = envia(forma_da_compra="emergencia", motivo_da_forma="")
     assert r["statusCode"] == 400 and '<option value="emergencia" selected>' in r["body"] and "Confirme ou troque" in r["body"]
