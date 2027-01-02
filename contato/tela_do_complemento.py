@@ -33,7 +33,7 @@ from contato.complemento_do_pedido import (
 from contato.tela_visual import _e
 
 ROTA = "/completar"
-FRASES_DE_ANTES = re.compile(r" A lei de \d{4} ainda não está no sistema, e o código é o de \d{4}\.|^O texto diz só o que está no pedido\. ")          # o pedido de antes de 01/01/2027 guardou estas frases
+FRASES_DE_ANTES = re.compile(r"^A ação da lei do orçamento fala do mesmo assunto do pedido\.| A lei de \d{4} ainda não está no sistema, e o código é o de \d{4}\.|^O texto diz só o que está no pedido\. ")          # estão gravadas na origem da sugestão e não aparecem: a primeira desde 02/01/2027 (Decisão 416), e as outras desde 01/01/2027
 INTERVALOS = (("7", "toda semana"), ("15", "a cada 15 dias"), ("30", "todo mês"), ("60", "a cada 2 meses"), ("90", "a cada 3 meses"), ("180", "a cada 6 meses"))
 SUGERIDA = ' <span class="br-tag sit info">Sugestão</span>'
 FORA_DA_LEI = "Este código não está na lei do orçamento que o sistema tem. Confira os números e escolha a fonte do dinheiro."
@@ -48,7 +48,7 @@ def _campo(id_: str, rotulo: str, valor: Any, extra: str = "") -> str:
 
 
 def _de_onde(um: dict | None) -> str:
-    return f'<p class="ajuda" data-de-onde>{_e(FRASES_DE_ANTES.sub("", um["origem"]).split(SEM_IA)[0])}</p>{_do_orcamento(um)}' if um else ""
+    return tc._se(_e(FRASES_DE_ANTES.sub("", um["origem"]).split(SEM_IA)[0].strip()), '<p class="ajuda" data-de-onde>', "</p>") + _do_orcamento(um) if um else ""
 
 
 def _do_orcamento(um: dict) -> str:
@@ -299,12 +299,13 @@ def bloco_da_dotacao(c: dict, faltam: list[str] | None = None) -> str:
     # a primeira fica marcada entre as opções, e o resto vai para a lista de baixo
     marcada = "registro" if registro else next((v["codigo"] for v in vistas if v["codigo"] in da_lista), "outra" if ditas or not opcoes or enviado.get("dotacao") == "outra" else da_lista[0] if c.get("sem_ia") else "")
     mais = list({v["codigo"]: v for v in vistas if v["codigo"] != marcada}.values())
-    falta_a_lei = f' <span data-ano-da-lei>A lei do orçamento de {c["ano_da_compra"]} ainda não está no sistema, e os códigos são os de {c["ano_da_lei"]}.</span>' if c.get("ano_da_lei") and c["ano_da_lei"] != c["ano_da_compra"] else ""
+    falta_a_lei = f'<p class="ajuda" data-ano-da-lei>A lei do orçamento de {c["ano_da_compra"]} ainda não está no sistema, e os códigos são os de {c["ano_da_lei"]}.</p>' if c.get("ano_da_lei") and c["ano_da_lei"] != c["ano_da_compra"] else ""
     titulo = _nome_da_parte("Verba da compra (dotação orçamentária)", atual if opcoes or registro else None)
-    return (f'<fieldset data-assunto="dotacao" data-da-verba>{titulo}{_de_onde(atual if atual.get("origem") else None)}<p class="ajuda">A CCOAF confirma depois se há dinheiro.{falta_a_lei}</p>'
+    return (f'<fieldset data-assunto="dotacao" data-da-verba>{titulo}{_de_onde(atual if atual.get("origem") else None)}{falta_a_lei}'
             f'<div class="obrigatorio{" sem-preencher" if "verba" in (faltam or []) else ""}" data-obrigatorio="verba" data-nome="{falta_no_pedido.NOMES["verba"]}">' + "".join(_opcao("dotacao", d["codigo"], _nome_da_verba(d), d["codigo"] == marcada, n, d["codigo"]) for n, d in enumerate(opcoes))
             + _opcao("dotacao", "outra", "Nenhuma destas. Procurar na lei do orçamento" if opcoes else "Procurar na lei do orçamento", marcada == "outra", 8)
-            + _opcao("dotacao", "registro", "É registro de preços, e a dotação fica para cada contrato", marcada == "registro", 9)
+            # a opção saiu da tela (Ramon, 02/01/2027, Decisão 415). Só a compra que já a tinha marcada continua a mostrá-la, para não perder a resposta
+            + (_opcao("dotacao", "registro", "É registro de preços, e a dotação fica para cada contrato", marcada == "registro", 9) if registro or atual.get("registro_de_precos") else "")
             + f'<div class="mais-verbas" data-mais-verbas{" hidden" if marcada == "registro" else ""}><input type="text" hidden name="dotacao_mais" value="{_e("|".join(map(_resposta, mais)))}">'
             f'<ul class="verbas" data-lista-das-verbas aria-label="Outras verbas desta compra">{"".join(map(_na_lista, mais))}</ul>'
             f'<button class="br-button secondary small" type="button" data-procura-a-verba{" hidden" if marcada == "outra" and not mais else ""}>Acrescentar outra verba</button>'
@@ -336,7 +337,7 @@ def _bloco_da_entrega(e: dict, opcoes: list[str], faltam: list[str] | None = Non
               f'<div class="br-select-nativo" data-intervalo{" hidden" if uma else ""}><label for="cada_dias">De quanto em quanto tempo</label><select id="cada_dias" name="cada_dias"{" disabled" if uma else ""}>{intervalos}</select></div>'
               f'<div class="br-input o-prazo"><label for="prazo_dias">{nomes[3]}</label><div><input id="prazo_dias" name="prazo_dias" type="text" value="{_e("" if e["prazo_dias"] is None else e["prazo_dias"])}" inputmode="numeric" size="4">'
               f'<select id="prazo_uteis" name="prazo_uteis" aria-label="O prazo conta em dias ou em dias úteis">{contados}</select></div></div>')
-    return (f'<fieldset data-assunto="entrega">{_nome_da_parte(nomes[0], e if sugestao else None)}{_campo_obrigatorio("endereco", _campo_do_endereco(nomes[1], e, opcoes) + (_de_onde(e) if sugestao else ""), "endereco" in faltam)}'
+    return (f'<fieldset data-assunto="entrega">{_nome_da_parte(nomes[0], e if sugestao else None)}{_campo_obrigatorio("endereco", _campo_do_endereco(nomes[1], e, opcoes), "endereco" in faltam)}'
             f'{_campo_obrigatorio("entrega", quando, "entrega" in faltam)}</fieldset>')
 
 
