@@ -95,6 +95,7 @@
 .lista-etapas .passou{color:#8A1500;font-weight:600}
 .lista-etapas .muda{text-align:right}.lista-etapas .muda .br-button{white-space:nowrap}
 .lista-etapas .campos-da-etapa{grid-column:2/-1;grid-template-columns:minmax(0,1fr) 190px auto;align-items:end;background:var(--bring-bg);border-radius:12px;padding:14px 16px}
+.lista-etapas .campos-da-etapa>.br-message{grid-column:1/-1}@media(min-width:761px){.lista-etapas .campos-da-etapa:has(>.br-message){align-items:start}.lista-etapas .campos-da-etapa>.br-message~.acoes-linha{margin-top:25px}}
 #sei .campos-da-etapa,#sei p+p{margin-top:12px}
 #forma{margin-bottom:16px}#forma>p{margin:0 0 6px}#forma>p .br-button{margin-left:10px}.mudar-a-forma{margin-top:12px;background:var(--bring-bg);border-radius:12px;padding:14px 16px}
 .mudar-a-forma fieldset{border:0;margin:0;padding:0;display:grid;gap:8px}.mudar-a-forma legend{font-weight:600;margin-bottom:6px}
@@ -387,6 +388,8 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .falta-aqui{display:none}
 .do-pedido [data-assunto=quem-pede]{min-width:0}.do-pedido [data-assunto=quem-pede] .campo-select{min-width:0;overflow-x:clip;padding-inline:5px;margin-inline:-5px}.do-pedido [data-assunto=quem-pede] .campo-select select{width:100%;min-width:0;max-width:100%;text-overflow:ellipsis}.do-pedido [data-assunto=quem-pede] .obrigatorio{grid-template-columns:minmax(0,1fr)}
 .sem-preencher{padding:10px 12px;border:2px solid #C4230C;border-radius:10px;background:#FFF6F4}
+/* o quadro vermelho cresce para fora: o campo não anda debaixo do clique quando ele some */
+.obrigatorio.sem-preencher{margin:-12px -14px 0}
 .filtros.completar>.as-tres.sem-preencher{border:2px solid #C4230C}
 /* o campo apagado que voltou com o que estava gravado (compra.js): o contorno fica até a pessoa mexer nele */
 .obrigatorio:has(:is([data-voltou-de],[data-voltou-a-frase]):not([hidden])){padding:10px 12px;border:2px solid #16426B;border-radius:10px;background:#EAF2F8}
