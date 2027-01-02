@@ -334,7 +334,7 @@ def _escolhe_a_parecida(p):
 
 def _escreve(p, botao):
     """Manda escrever e confere que o tempo dito é o que passou no relógio."""
-    p.clica(botao)
+    p.clica("Continuar")
     p.pg.wait_for_url(re.compile("/documento"))
     p.confere("antes de escrever")
     antes = time.monotonic()
@@ -364,8 +364,11 @@ def _envia(p):
 
 def _abre_da_lista(p):
     p.pg.goto(p.site.raiz + "/compras")
-    p.confere("lista").clica("Abrir a compra")
-    p.pg.wait_for_url(re.compile(r"/compra\?processo="))
+    p.confere("lista").pg.locator(".linha-compra a.br-button").first.click()          # Continuar já abre a etapa, e o nome da compra, no alto dela, leva à página da compra
+    p.pg.wait_for_url(re.compile(r"processo="))
+    if "/compra?" not in p.pg.url:
+        p.pg.locator(".fita a.nome").click()
+        p.pg.wait_for_url(re.compile(r"/compra\?processo="))
     return p.confere("compra")
 
 
@@ -421,7 +424,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     aprova.pg.fill("#motivo", "Falta dizer para quantos meses é a compra.")
     aprova.confere("devolvendo").clica("Devolver à secretaria")
     aprova.pg.wait_for_url(re.compile(r"/compra\?processo="))
-    _abre_da_lista(dela).espera("Falta dizer para quantos meses é a compra.").clica("Corrigir e enviar", vai="/documento")
+    _abre_da_lista(dela).espera("Falta dizer para quantos meses é a compra.").clica("Continuar", vai="/documento")
     dela.confere("estudo devolvido")
     _corrige(dela, 1, "A compra atende a 12 meses de uso.")
     _envia(dela)
@@ -430,7 +433,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
 
     # os preços
     # o preço de cada item chega na página aberta, e o total vem com o último. As duas páginas mostram o valor que o banco calculou
-    valor = _valor_da_compra(_abre_da_lista(dela).clica("Conferir os preços", vai="/precos").espera("Valor da compra: R$"))
+    valor = _valor_da_compra(_abre_da_lista(dela).clica("Continuar", vai="/precos").espera("Valor da compra: R$"))
     dela.espera(valor)
     dela.confere("precos").clica("Enviar ao setor de compras")
     dela.pg.wait_for_url(re.compile(r"/compra\?processo="))
@@ -444,14 +447,14 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     _envia(dela)
     for nome, quem in (("Ler o termo de referência", aprova), ("Ler a requisição", central)):
         if nome == "Ler a requisição":
-            _abre_da_lista(dela).clica("Conferir e enviar", vai="tipo=requisicao")
+            _abre_da_lista(dela).clica("Continuar", vai="tipo=requisicao")
             _envia(dela.espera("Copie este texto e cole lá.").confere("requisicao").clica("Copiar o texto").espera("Texto copiado.").clica("Copiar a previsão de recursos").espera("Previsão copiada."))
         _abre_da_lista(quem).clica(nome, vai="/documento")
         quem.confere(nome).clica("Aprovar", dentro="#fim")
         quem.pg.wait_for_url(re.compile(r"/compra\?processo="))
 
     # há dinheiro: o botão só acende com o número da resposta
-    central.espera("Falta a CCOAF dizer se há dinheiro para a compra.").confere("ccoaf").clica("Registrar a resposta da CCOAF", vai="/liberacoes")
+    central.espera("Falta a CCOAF dizer se há dinheiro para a compra.").confere("ccoaf").clica("Continuar", vai="/liberacoes")
     assert central.pg.locator("#liberar button[type=submit]").is_disabled()
     central.pg.fill("#numero-da-liberacao", "77/2026")
     central.confere("liberacoes com a ccoaf").clica("Registrar que há dinheiro")
@@ -464,7 +467,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     central.clica("Minuta do contrato", dentro=".abas-do-edital", vai="tipo=minuta_do_contrato")
     central.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
     central.confere("minuta").clica("Mandar para o parecer", dentro="#fim")
-    central.espera("Falta o parecer do jurídico.").confere("juridico").clica("Registrar o parecer", vai="/liberacoes")
+    central.espera("Falta o parecer do jurídico.").confere("juridico").clica("Continuar", vai="/liberacoes")
 
     # das liberações a pessoa abre cada documento, e o Voltar traz de volta para elas
     for n in range(central.pg.locator(".para-abrir a").count()):
@@ -478,10 +481,10 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     central.pg.fill("#texto-da-liberacao", "Falta dizer o índice que corrige o preço.")
     central.pg.set_input_files("#arquivo-da-liberacao", {"name": "parecer.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4\n%%EOF"})
     central.espera("parecer.pdf").confere("parecer com correcoes").clica("Registrar e voltar ao edital")
-    central.espera("O jurídico pediu correções.").espera("Falta dizer o índice que corrige o preço.").confere("compra que voltou").clica("Corrigir e enviar", vai="tipo=edital")
+    central.espera("O jurídico pediu correções.").espera("Falta dizer o índice que corrige o preço.").confere("compra que voltou").clica("Continuar", vai="tipo=edital")
     _corrige(central.espera("O jurídico pediu correções.").confere("edital que voltou"), 2, "O preço é corrigido pelo IPCA depois de 12 meses.")
     # corrigido, o edital não volta ao jurídico: o setor de compras confere, o ordenador de despesas atesta, e depois a autoridade autoriza
-    central.clica("Mandar para a conferência das correções", dentro="#fim").espera("Falta conferir se as correções atendem ao parecer.").confere("conferencia").clica("Conferir as correções", vai="/liberacoes")
+    central.clica("Mandar para a conferência das correções", dentro="#fim").espera("Falta conferir se as correções atendem ao parecer.").confere("conferencia").clica("Continuar", vai="/liberacoes")
     central.confere("conferir as correcoes").clica("Registrar que atendem", vai="feito=atendidas").espera("Atesto que foram seguidas as recomendações jurídicas")
     assert central.pg.locator("#liberar button[type=submit]").is_disabled()          # quem atesta é o ordenador, e o registro diz quem assinou
     central.pg.fill("#texto-da-liberacao", "Secretária da pasta")

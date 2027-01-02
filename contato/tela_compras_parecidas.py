@@ -79,7 +79,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from contato import etapas_da_compra, formas_do_documento, nuvem
+from contato import etapas_da_compra, formas_do_documento, nuvem, onde_parou
 from contato import tela_visual as visual
 from contato.tela_visual import _e, icone
 from contato.cpf_no_texto import sem_cpf
@@ -551,7 +551,7 @@ class _Pagina:
         compra = self.ler_compra()
         return tela_da_compra.moldura(
             "Compras parecidas",
-            f'<div class="titulo-pagina"><h1>Compras parecidas</h1></div>\n<p class="sub">{_e(proc["referencia"])}: {_e(proc["titulo"])}</p>\n'
+            f'<div class="titulo-pagina"><h1>Compras parecidas</h1></div>\n<p class="sub">{_e(proc["referencia"])}: {_e(onde_parou.nome(compra) if compra else proc["titulo"])}</p>\n'
             f'<p class="sub">Documento da vez: {_e(self.documento)}</p>\n{_aviso(erro, "", "danger") if erro else ""}\n{procurar}\n{CARREGANDO}\n{self.na_lista(corpo, com_sem_modelo)}\n'
             # depois das compras que já existem, e sempre à vista: a barra fica no pé da janela enquanto a lista rola
             f'<div class="acoes rodape-da-escolha">{COMO_SEM_MODELO if com_sem_modelo else ""}{sem}{tela_da_compra.botao_de_voltar(self.base, compra, self.de)}</div>',

@@ -544,6 +544,8 @@ def test_o_preparo_dos_precos_avisa_a_pagina_de_que_a_compra_andou(quem, site, v
     escolher(quem["saude"], compra)
     valor(100)
     assert '"andou": true' in site.abre("saude", "/precos", f"processo={compra}&prepara=1")["body"].replace('"andou":true', '"andou": true')
+    assert f'/completar?processo={compra}">Continuar</a>' in site.pagina("saude", "/compra", f"processo={compra}"), "sem o Complete o pedido confirmado, é nele que a pessoa continua"
+    confirma_o_motivo(quem["saude"], compra)
     pagina = site.pagina("saude", "/compra", f"processo={compra}")
     assert "Por que esta compra não precisa de um estudo técnico?" in pagina and "Mandar para aprovação" in pagina and "Escrever o estudo técnico" in pagina and "Completar o pedido" in pagina
     r = site.abre("saude", "/compra", campos={"processo": str(compra), "acao": "justificar", "porque": "não"})
