@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import collections
 import functools
+import hashlib
 import json
 import os
 import re
@@ -224,41 +225,118 @@ def soma(resultado: Mapping, *campos: str) -> int:
 ESPACO_DO_GASTO, GASTO, CHAVE_DO_GASTO = "carga-mapa", "GastoNaChaveUSD", "anthropic"
 
 
-CHAMADAS_POR_IDA = 100             # cada linha tem uns 400 caracteres, e o pedido sem espera aceita 256 KB
+CHAMADAS_POR_IDA, BYTES_POR_IDA = 100, 200_000       # o pedido sem espera aceita 256 KB. A linha tem uns 400 caracteres, e com o rastro até algumas dezenas de milhares
+LETRAS_DO_RASTRO = 40_000          # de cada texto. O maior de hoje, a lista das compras de outros órgãos, tem perto de 25 mil
+TEXTOS_NA_ESPERA = 500             # daí em diante a linha espera sem os textos, para não encher a memória de quem nunca grava
 _chamadas: collections.deque[dict] = collections.deque(maxlen=5000)       # o que já foi pago e ainda não foi ao banco. O teto é para o programa que roda no Mac e nunca grava
 _trava_das_chamadas = threading.Lock()
+
+
+def _o_texto(conteudo: Any) -> str:
+    """O texto de um campo da Messages API, que vem solto ou em blocos."""
+    if isinstance(conteudo, str):
+        return conteudo
+    return "\n".join(b["text"] for b in conteudo or [] if isinstance(b, Mapping) and isinstance(b.get("text"), str))
+
+
+def _resumo(texto: str) -> str:
+    return hashlib.sha256(texto.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _cortado(texto: str) -> str:
+    return texto if len(texto) <= LETRAS_DO_RASTRO else f"{texto[:LETRAS_DO_RASTRO]}\n[cortado: eram {len(texto)} letras]"
+
+
+_de_quem: tuple[str, str | None] | None = None      # (a parte do sistema, a compra) do pedido que esta cópia da função atende agora
+_do_rastro = threading.local()     # o que a chamada deste fio já disse. anotar_gasto_da_chave o junta à linha dela, no mesmo fio, e limpa
+
+
+def atende_agora(passo: str = "", documento: str | None = None) -> None:
+    """Quem atende o pedido diz de quem ele é antes de perguntar, e chama sem nada no fim. A pergunta que termina depois da página é gravada com o pedido seguinte, e sem isto levaria o nome e a compra dele."""
+    global _de_quem
+    _de_quem = (passo, documento) if passo else None
+
+
+def rastro_do_que_recebeu(pedido: Mapping[str, Any]) -> None:
+    """O que a IA recebeu, para quem confere depois (02/01/2027, passo 3 dos nove passos). Quem chama o modelo passa aqui, logo antes, o corpo que vai para a rede, já sem CPF.
+    Fica o modelo pedido, a versão da instrução (o resumo do texto dela, que está no código), o resumo do que foi perguntado e a pergunta com a lista, letra por letra.
+    Nunca levanta: sem o rastro, a chamada e a linha do custo seguem iguais."""
+    _do_rastro.agora, _do_rastro.de_quem = {}, _de_quem
+    try:
+        recebeu = "\n\n".join(_o_texto(m.get("content")) for m in pedido.get("messages") or [])
+        _do_rastro.agora = {"modelo": str(pedido.get("model") or ""), "instrucao": _resumo(_o_texto(pedido.get("system"))), "pergunta": _resumo(recebeu), "recebeu": _cortado(recebeu)}
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def rastro_do_que_respondeu(dado: Mapping[str, Any]) -> None:
+    """A resposta, logo depois que ela chega. A chamada que falhou não passa aqui, e fica sem ela. Também nunca levanta."""
+    try:
+        if _do_rastro.agora:
+            _do_rastro.agora["respondeu"] = _cortado(_o_texto(dado.get("content")))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _sem_textos(linha: dict) -> dict:
+    return {**linha, "rastro": {k: v for k, v in linha["rastro"].items() if k in ("instrucao", "pergunta")}} if linha.get("rastro") else linha
+
+
+def _em_idas(linhas: list[dict]) -> list[list[dict]]:
+    """As linhas em grupos que cabem num pedido. As respostas à mesma pergunta levam o texto dela uma vez só, na primeira: as outras levam o resumo."""
+    idas, peso, ja = [], 0, set()
+    for linha in linhas:
+        do_rastro = linha.get("rastro") or {}
+        if do_rastro.get("recebeu") and do_rastro["pergunta"] in ja:
+            linha = {**linha, "rastro": {k: v for k, v in do_rastro.items() if k != "recebeu"}}
+        ja.add(do_rastro.get("pergunta"))
+        bytes_dela = len(json.dumps(linha))
+        if bytes_dela > BYTES_POR_IDA:
+            linha = _sem_textos(linha)
+            bytes_dela = len(json.dumps(linha))
+        if not idas or len(idas[-1]) >= CHAMADAS_POR_IDA or peso + bytes_dela > BYTES_POR_IDA:
+            idas.append([])
+            peso = 0
+        idas[-1].append(linha)
+        peso += bytes_dela
+    return idas
 
 
 def anotar_gasto_da_chave(usd: float, quem: str, chamada: Mapping[str, Any] | None) -> None:
     """O ponto único por onde passa toda chamada paga na chave da Anthropic (tests/test_toda_chamada_paga_e_anotada.py). Está aqui porque este arquivo entra em todos os pacotes
     e na imagem dos leitores. Faz duas coisas:
     1- uma linha no registro da função, que a própria AWS transforma em métrica (Embedded Metric Format). Quem soma e avisa do crédito é contato/gasto_da_chave.py. Fora da nuvem não escreve;
-    2- a linha da tabela chamada_de_ia, que a tela Custo de IA lê. `chamada` traz tarefa, tipo, modelo, uso (os tokens) e inicio, e na que falhou também estado e erro. Ela espera
-    aqui, e quem atendeu o pedido chama gravar_chamadas no fim. É None só em quem guarda o custo em outro banco, com o motivo escrito no teste."""
+    2- a linha da tabela chamada_de_ia, que a tela Custo de IA lê. `chamada` traz tarefa, tipo, modelo, uso (os tokens) e inicio, e na que falhou também estado e erro. O que a IA recebeu e respondeu entra
+    junto, e o modelo da linha é o que foi pedido à rede, e não o nome que quem chama escreve. Ela espera aqui, e quem atendeu o pedido chama gravar_chamadas no fim. É None só em quem guarda o custo em outro banco, com o motivo escrito no teste."""
     if usd > 0 and os.environ.get("AWS_EXECUTION_ENV"):
         print(json.dumps({"_aws": {"Timestamp": int(time.time() * 1000), "CloudWatchMetrics": [{"Namespace": ESPACO_DO_GASTO, "Dimensions": [["chave"]],
                                                                                                 "Metrics": [{"Name": GASTO, "Unit": "None"}]}]},
                           "chave": CHAVE_DO_GASTO, GASTO: usd, "quem": quem}), flush=True)
     if chamada is not None:
         linha = {"custo": float(usd), "lote": False, "itens": 0 if chamada.get("estado") == "falhou" else 1, "novo_run_id": uuid.uuid4().hex, **chamada}
+        if do_rastro := getattr(_do_rastro, "agora", None):
+            _do_rastro.agora = {}
+            if _do_rastro.de_quem:
+                linha = {**linha, "passo": _do_rastro.de_quem[0], "documento": _do_rastro.de_quem[1]}
+            linha = {**linha, "modelo": do_rastro.get("modelo") or linha["modelo"], "rastro": {k: v for k, v in do_rastro.items() if k != "modelo"}}
         with _trava_das_chamadas:
-            _chamadas.append(linha)
+            _chamadas.append(linha if len(_chamadas) < TEXTOS_NA_ESPERA else _sem_textos(linha))
 
 
 def gravar_chamadas(enviar: Callable[[dict], Any], passo: str, documento: str | None = None) -> int:
-    """Manda ao banco, numa ida só, o que anotar_gasto_da_chave juntou. `enviar` recebe o pedido da operação chamadas_de_ia.gravar_varias, e `passo` é a parte do sistema que pediu.
+    """Manda ao banco, numa ida só quando cabe, o que anotar_gasto_da_chave juntou. `enviar` recebe o pedido da operação chamadas_de_ia.gravar_varias, e `passo` é a parte do sistema que pediu.
     O número de cada linha nasce na anotação, e por isso mandar de novo não soma duas vezes. A falha nunca derruba quem pediu: as linhas voltam para a espera e vão no próximo pedido."""
     with _trava_das_chamadas:
         linhas = [{"passo": passo, "documento": documento, **l} for l in _chamadas]
         _chamadas.clear()
-    foram = 0
-    for i in range(0, len(linhas), CHAMADAS_POR_IDA):
+    foram, idas = 0, _em_idas(linhas)
+    for i, ida in enumerate(idas):
         try:
-            enviar({"op": "chamadas_de_ia.gravar_varias", "linhas": linhas[i:i + CHAMADAS_POR_IDA]})
+            enviar({"op": "chamadas_de_ia.gravar_varias", "linhas": ida})
         except Exception as erro:  # noqa: BLE001 - o texto pago não se perde porque a linha do custo não entrou
             with _trava_das_chamadas:
-                _chamadas.extendleft(reversed(linhas[i:]))
-            print(json.dumps({"custo_sem_registro": len(linhas) - i, "passo": passo, "motivo": type(erro).__name__}), flush=True)
+                _chamadas.extendleft(reversed([l for resto in idas[i:] for l in resto]))
+            print(json.dumps({"custo_sem_registro": len(linhas) - foram, "passo": passo, "motivo": type(erro).__name__}), flush=True)
             break
-        foram += len(linhas[i:i + CHAMADAS_POR_IDA])
+        foram += len(ida)
     return foram
