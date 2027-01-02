@@ -504,17 +504,16 @@ def _os_que_ainda_mudam(base: str, cascata: dict, compra: dict, c: dict, faltam:
 def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", faltam: list[str] | None = None, editou: str = "", cancelando: bool = False) -> str:
     """A página do pedido, a etapa 1: tudo o que o documento do pedido leva, com os campos abertos. Ela aparece quando o pedido abre e quando a pessoa clica na etapa 1, em qualquer ponto da compra."""
     from contato import tela_da_troca  # ela abre a moldura da compra
-    faltam, ditos, muda_tudo = faltam or [], falta_no_pedido.falta(compra), ainda_muda(compra["processo"]["etapa"])
+    faltam, muda_tudo = faltam or [], ainda_muda(compra["processo"]["etapa"])
     numero, perguntar = compra["processo"]["id"], tc._se(" ".join(c["perguntas"]) if muda_tudo else "", ' data-perguntar="', '"') + tc._se(c.get("mexeu", ""), ' data-mexeu="', '"')
     recusada, de_quem = tc._se("sim" if c.get("recusada") else "", ' data-recusada="', '"'), cascata["usuario"].get("id") or ""
     frase, visto = _frase_do_rascunho(c), c.get("visto")
     # a última linha gravada que ela viu volta junto do que ela escreveu. O pacote de interface não guarda campo do tipo hidden, e por isso este é de texto, escondido.
     # Quando a frase do alto já avisou da colega, vale o número novo, e o aviso é um só
     viu = "" if visto is None else f'<input type="{"hidden" if "Outra pessoa" in frase else "text"}" hidden name="visto" value="{_e(visto)}">'
-    ainda_se_preenchem = [d for d in ditos if d != "verba" or muda_tudo or etapas.pode_trocar_a_verba(cascata["usuario"], compra)]          # a verba que só se lê aqui não pede nada a ela
     anda = "Avançar para a próxima etapa" if etapas.situar(compra)["numero"] == 1 else tc.CONTINUAR_A_COMPRA
     os_campos = (_os_campos if muda_tudo else _os_que_ainda_mudam)(base, cascata, compra, c, faltam)
-    corpo = (f'{visual.faixa_de_erro(erro) if erro else ""}{_o_alto(base, compra)}{editou}<p class="atencao" data-atencao{"" if ainda_se_preenchem else " hidden"}>{ATENCAO}</p>'
+    corpo = (f'{visual.faixa_de_erro(erro) if erro else ""}{_o_alto(base, compra, cascata)}{editou}<p class="atencao" data-atencao{"" if tc.se_preenchem_no_pedido(cascata, compra) else " hidden"}>{ATENCAO}</p>'
              f'{frase}{_do_item_de_antes(c, tela_da_troca.por_que_de_novo(compra))}{tela_da_troca.corrigido_antes(compra)}<form id="completar-{numero}" class="filtros completar do-pedido" data-de-quem="{_e(de_quem)}"{recusada} method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{perguntar}{"" if muda_tudo else " data-sem-rascunho" + tc.guarda("endereco-e-motivo", visto or 0)}>'
              f'{tc.escondidos(cascata, compra, "")}{viu}{_pergunta_do_que_falta(faltam)}{bloco_de_quem_pede(cascata, base, compra, c, "responsavel" in faltam)}{os_campos}{bloco_do_modelo(base, cascata, compra, c.get("modelo_marcado", ""))}'
              f'<p class="explica" role="status" data-estado></p>{f"<template data-molde-sem-ia>{aviso_sem_ia()}</template>" if muda_tudo and c["perguntas"] and _ha_o_que_ordenar(c) else ""}'
@@ -522,14 +521,14 @@ def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", f
     return tc.moldura(TITULO, corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
 
 
-def _o_alto(base: str, compra: dict, muda: bool = True) -> str:
-    """O nome da página e o botão de baixar. Com campo vazio não há botão de baixar: o lugar dele é do caminho até o primeiro vazio, e quem só lê a página vê o que falta (Ramon, 02/01/2027).
+def _o_alto(base: str, compra: dict, cascata: dict | None = None) -> str:
+    """O nome da página e o botão de baixar. Com campo vazio não há botão de baixar: o lugar dele é do caminho até o primeiro vazio, e quem não tem o que preencher aqui vê o que falta (Ramon, 02/01/2027). Sem `cascata`, a página é só de leitura.
     O campo esvaziado com a página aberta troca um pelo outro na hora (contato/tela_estatica/compra.js)."""
     from contato import baixar_documentos  # ele abre este arquivo
     if falta := baixar_documentos.falta_no_papel_do_pedido(compra):
-        papel = tc.completar_o_pedido(base, compra) if muda else f'<p class="quieto">O PDF ainda não sai. Falta preencher: {_e(", ".join(falta))}.</p>'
+        papel = tc.completar_o_pedido(base, compra) if cascata and baixar_documentos.tem_o_que_completar(cascata, compra) else f'<p class="quieto">O PDF ainda não sai. Falta preencher: {_e(", ".join(falta))}.</p>'
     else:
-        papel = tc.botao_de_baixar(base, compra, "pedido", pequeno=True) + (tc.completar_o_pedido(base, compra, " hidden") if muda else "")
+        papel = tc.botao_de_baixar(base, compra, "pedido", pequeno=True) + (tc.completar_o_pedido(base, compra, " hidden") if cascata else "")
     return (f'<div class="cabeca-compra"><h1>{TITULO}</h1>{papel}</div><p class="sub">{_e(compra["processo"]["referencia"])}, aberto {_e(tc.quando(compra["processo"]["criado_em"]))}</p>')
 
 
@@ -582,7 +581,7 @@ def pagina_fechada(*, base: str, cascata: dict, compra: dict) -> str:
     """Com a compra pronta para publicar, ou para quem não muda o pedido, a página é só de leitura, com as partes que o papel leva."""
     from contato.tela_do_documento import _do_pedido, _quadro, em_paragrafos  # ele abre este arquivo
     partes = "".join(f'<fieldset class="so-para-ler"><legend>{_e(p["titulo"])}</legend>{em_paragrafos(p["texto"])}{"".join(map(_quadro, p["quadros"]))}</fieldset>' for p in _do_pedido(compra))
-    corpo = (_o_alto(base, compra, False) + tc.recado("info", "Os dados deste pedido não mudam mais.") + f'<div class="filtros completar do-pedido">{partes}</div>'
+    corpo = (_o_alto(base, compra) + tc.recado("info", "Os dados deste pedido não mudam mais.") + f'<div class="filtros completar do-pedido">{partes}</div>'
              f'<div class="acoes"><a class="br-button primary" href="{tc.endereco(base, tc.COMPRA, compra["processo"]["id"])}">Voltar para a compra</a></div>{tc._historico(compra)}')
     return tc.moldura(TITULO, corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
 

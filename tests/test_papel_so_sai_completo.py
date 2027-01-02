@@ -127,6 +127,19 @@ def test_a_pergunta_so_cita_a_verba_vazia_onde_ela_se_preenche(banco, quem, cada
     assert envia("Rua B, 20").get("faltam") == (["verba"] if cita else None)
 
 
+def test_o_completar_o_pedido_some_quando_so_falta_a_verba_de_outra_pessoa(banco, quem, site, cadastro):  # noqa: F811
+    compra = abrir(quem["saude"])
+    responde(banco, quem["saude"], compra)
+    with acesso.acao_do_usuario(banco, quem["saude"]) as a:
+        complemento_do_pedido._gravar(a, quem["saude"], compra, "dotacao", None, {"seguiu": True}, [], "Escrito por quem fez o pedido.", confirmado=False)
+    ate(quem["saude"], quem["central"], compra, "edital")
+    onde = [("/completar", f"processo={compra}"), ("/compras", f"processo={compra}&painel=etapas"), ("/compras", f"processo={compra}&painel=documentos")]
+    assert all("#primeiro-vazio" not in site.pagina("saude", *o) for o in onde)
+    assert "Falta preencher: Verba." in site.pagina("saude", *onde[0])
+    assert json.loads(baixa(site, "saude", compra, "pedido&na_tela=1")["body"])["link"][0] == "Ver o pedido"
+    assert all("#primeiro-vazio" in site.pagina("central", *o) for o in onde[:2])          # no edital, quem escolhe é o setor de compras
+
+
 def _com_camisetas(quem):  # noqa: F811
     """Um pedido de 40 camisetas, com o que a pessoa enviou na página dele."""
     compra = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "40", "texto": "camiseta de malha", "unidade": "unidade"}])["id"]

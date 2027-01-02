@@ -194,6 +194,14 @@ def botao_de_voltar(base: str, compra: dict, de: str) -> str:
     return f'<a class="br-button" href="{destino}" data-de-volta>{icone("back")}<span>{_e(texto)}</span></a>'
 
 
+def se_preenchem_no_pedido(cascata: dict, compra: dict) -> list[str]:
+    """Os campos vazios que esta pessoa preenche na página do pedido. A verba, do termo em diante, só se escolhe com quem escreve o documento, e para as outras pessoas ela só se lê."""
+    quem = cascata["usuario"]
+    if not etapas.pode_mudar_o_endereco(quem, compra):
+        return []
+    return [c for c in falta_no_pedido.falta(compra) if c != "verba" or etapas.ORDEM[etapas.situar(compra)["etapa"]] < etapas.ORDEM["pesquisa-de-precos"] or etapas.pode_trocar_a_verba(quem, compra)]
+
+
 def completar_o_pedido(base: str, compra: dict, mais: str = "") -> str:
     """O caminho para o primeiro campo vazio da página do pedido, igual na lista Compras, na página da compra e no lugar do botão de baixar."""
     return f'<a class="br-button secondary small" href="{pagina_do_pedido(base, compra)}#primeiro-vazio"{mais}>Completar o pedido</a>'
@@ -505,7 +513,7 @@ def continuar_a_compra(base: str, cascata: dict, compra: dict) -> str:
 def painel_da_compra(base: str, cascata: dict, compra: dict, nome: str, preenchendo: str = "", digitado: dict[str, str] | None = None) -> str:
     """O que um dos três botões abre embaixo da compra, na própria lista."""
     numero, s = compra["processo"]["id"], etapas.situar(compra)
-    dentro = (_quadro_das_etapas(base, cascata, compra, s, preenchendo, digitado or {}) if nome == "etapas" else _lista_do_historico(compra) if nome == "historico" else _documentos(base, compra, s))
+    dentro = (_quadro_das_etapas(base, cascata, compra, s, preenchendo, digitado or {}) if nome == "etapas" else _lista_do_historico(compra) if nome == "historico" else _documentos(base, cascata, compra, s))
     return (f'<div class="painel da-compra" id="painel-{nome}-{numero}" role="region" aria-label="{PAINEIS[nome]} de {_e(onde_parou.nome(compra))}">{dentro}'
             f'<p class="fecha-o-painel"><a class="br-button small" href="{_e(base)}{LISTA}#compra-{numero}" data-fecha-o-painel>Fechar</a></p></div>')
 
@@ -702,7 +710,7 @@ def _as_etapas(base: str, cascata: dict, compra: dict, s: dict, preenchendo: str
         tem, quais = bool(prazo or not fixo and campos.get("responsavel")), "o prazo" if fixo else "o responsável e o prazo"
         muda = (f'<a class="br-button secondary small" href="{endereco_do_painel(base, numero, "etapas", slug)}" data-abre="campos-{desta}" aria-label="{"Mudar" if tem else "Preencher"} {quais} de {_e(nome)}">'
                 f'{"Mudar" if tem else "Preencher"}</a>') if not feita and not compra.get("cancelada") else ""
-        if slug == "pedido" and feita and not verde and etapas.pode_mudar_o_endereco(cascata["usuario"], compra):
+        if slug == "pedido" and feita and not verde and se_preenchem_no_pedido(cascata, compra):
             muda = completar_o_pedido(base, compra)
         formulario = (f'<form class="campos-da-etapa" id="campos-{desta}" method="post" action="{endereco(base, COMPRA, numero, preencher=slug)}" autocomplete="off" {visual.FICA_NA_PAGINA}{"" if aberto else " hidden"}>'
                       f'{escondidos(cascata, compra, "", acao="anotar", etapa=slug)}{visual.faixa_de_erro(erro) if aberto and erro else ""}'
@@ -721,7 +729,7 @@ def _quadro_das_etapas(base: str, cascata: dict, compra: dict, s: dict, preenche
     return f'<ol class="lista-etapas">{"".join(_as_etapas(base, cascata, compra, s, preenchendo, digitado).values())}</ol><datalist id="nomes-{compra["processo"]["id"]}">{opcoes}</datalist>'
 
 
-def _documentos(base: str, compra: dict, s: dict) -> str:
+def _documentos(base: str, cascata: dict, compra: dict, s: dict) -> str:
     de, numero, linhas = "documentos", compra["processo"]["id"], ""
 
     def linha(nome: str, estado: str, detalhe: str, destino: str | None) -> str:
@@ -764,7 +772,7 @@ def _documentos(base: str, compra: dict, s: dict) -> str:
             linhas += linha("Pesquisa de preços", etiqueta("ok", "check", "Fechada") if fechada else etiqueta("info", "clock", "Aberta") if aberta else etiqueta_do_estado("nao"), valor,
                             endereco(base, PRECOS, numero, de=de) if aberta else None)
     from contato import baixar_documentos  # aqui dentro, porque ele abre este arquivo
-    return f'<ul class="documentos-da-compra">{linhas}</ul>{baixar_documentos.bloco_de_baixar(base, compra, de)}'
+    return f'<ul class="documentos-da-compra">{linhas}</ul>{baixar_documentos.bloco_de_baixar(base, compra, de, cascata)}'
 
 
 def numero_do_sei(base: str, cascata: dict, compra: dict, de: str, digitado: dict[str, str]) -> str:

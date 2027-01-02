@@ -117,12 +117,17 @@ def juntos(pdfs: list[tuple[str, bytes]]) -> bytes:
     return saida.getvalue()
 
 
-def _nao_saiu(tela: Any, base: str, compra: dict, tipo: str, falta: list[str], na_tela: bool) -> dict:
+def tem_o_que_completar(cascata: dict | None, compra: dict) -> bool:
+    """Se o caminho Completar o pedido leva a algum lugar. Com só a verba vazia, e ela com outra pessoa, não leva. Sem campo vazio nenhum, o que falta é avançar na página do pedido."""
+    return cascata is None or not falta_no_pedido.falta(compra) or bool(tc.se_preenchem_no_pedido(cascata, compra))
+
+
+def _nao_saiu(tela: Any, base: str, cascata: dict, compra: dict, tipo: str, falta: list[str], na_tela: bool) -> dict:
     """O que falta e onde se resolve. O clique no botão recebe a frase, e quem abriu o endereço vai para a página."""
     numero = compra["processo"]["id"]
     texto, destino, aviso = "Ver a compra", f"{tc.COMPRA}?processo={numero}", SEM_NENHUM
     if tipo == "pedido":
-        texto, destino = "Completar o pedido", f"/completar?processo={numero}#primeiro-vazio"
+        texto, destino = ("Completar o pedido", f"/completar?processo={numero}#primeiro-vazio") if tem_o_que_completar(cascata, compra) else ("Ver o pedido", f"/completar?processo={numero}")
     elif tipo == papel.MAPA:
         texto, destino, aviso = "Ver os preços", f"{tc.PRECOS}?processo={numero}", SEM_MAPA
     elif tipo not in (TODOS, obra.FOLHA):
@@ -145,7 +150,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         feitos = list(fila.map(lambda t: _um(fonte, usuario_id, compra, cascata, t), quais))
     referencia, na_tela, saiu = compra["processo"]["referencia"].replace("/", "-"), consulta.get("na_tela") == "1", any(isinstance(f, bytes) for f in feitos)
     if not saiu and (na_tela or tipo not in (TODOS, papel.MAPA)):
-        return _nao_saiu(tela, base, compra, tipo, feitos[0] if tipo != TODOS else [], na_tela)
+        return _nao_saiu(tela, base, cascata, compra, tipo, feitos[0] if tipo != TODOS else [], na_tela)
     if not saiu:          # o que ainda não existe não sai por endereço nenhum
         return tela._resposta(404, visual.pagina_de_erro("Ainda não há o que baixar", SEM_NENHUM if tipo == TODOS else SEM_MAPA, base, cascata))
     if tipo == TODOS:
@@ -154,14 +159,15 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     return arquivo(tela, f"{papel.nome_no_papel(compra, tipo)} - {referencia}{rascunho}.pdf", "application/pdf", feitos[0])
 
 
-def bloco_de_baixar(base: str, compra: dict, de: str = "") -> str:
+def bloco_de_baixar(base: str, compra: dict, de: str = "", cascata: dict | None = None) -> str:
     """O pé da lista de documentos da compra: o botão que baixa todos os prontos, e quais são."""
-    onde = lambda t: f"{tc.pagina_do_documento(base, compra, t, de)}#{'primeiro-vazio' if t == 'pedido' else 'falta-no-papel'}"  # noqa: E731
+    completa = tem_o_que_completar(cascata, compra)
+    onde = lambda t: f"{tc.pagina_do_documento(base, compra, t, de)}{'#falta-no-papel' if t != 'pedido' else '#primeiro-vazio' if completa else ''}"  # noqa: E731
     fora = [f'<a href="{onde(t)}">{tc._e(etapas.nome_do_documento(compra, t))}</a>' for t in incompletos(compra)]
     falta = f'<p>Ainda não {"saem" if len(fora) > 1 else "sai"} em PDF, porque falta preencher: {" e ".join(fora)}.</p>' if fora else ""
     vao = ["Mapa de preços" if t == papel.MAPA else "Folha dos papéis da engenharia" if t == obra.FOLHA else "Justificativa da compra sem estudo novo" if papel.nome_no_papel(compra, t) == papel.JUSTIFICATIVA else etapas.nome_do_documento(compra, t) for t in prontos(compra)]
     if not vao:
-        return f'<div class="baixar-todos">{falta}{tc.completar_o_pedido(base, compra) if "pedido" in incompletos(compra) else ""}</div>'
+        return f'<div class="baixar-todos">{falta}{tc.completar_o_pedido(base, compra) if completa and "pedido" in incompletos(compra) else ""}</div>'
     quais = f'{", ".join(vao[:-1])} e {vao[-1]}' if len(vao) > 1 else vao[0]
     dito = f'{"Vão" if len(vao) > 1 else "Vai"} em PDF, para pôr no SEI: {quais}. O que ainda não foi enviado fica de fora.'
     return f'<div class="baixar-todos"><p>{tc._e(dito)}</p>{falta}{tc.botao_de_baixar(base, compra, TODOS, "Baixar todos os prontos", "Documentos baixados.")}</div>'
