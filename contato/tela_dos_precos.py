@@ -30,6 +30,7 @@ from contato.fornecedores_na_tela import _cnpj as cnpj_escrito
 from contato.pesquisa_de_precos import chave_da_empresa
 from contato.tela_visual import _e, icone
 
+SE_ESCREVE = ("tirou", "justificou", "consultou", "cotou")          # os formulários em que a pessoa escreve: o que ela não gravou fica guardado (tc.guarda)
 MINIMO = 3          # preços que o decreto 826/2023 pede (art. 6º). Com menos, o item pede a justificativa
 PROCURANDO = "Estamos procurando os preços desta compra."
 DEMORANDO = "A pesquisa está demorando mais do que o comum. Os preços aparecem na lista sozinhos."
@@ -251,7 +252,8 @@ def dia_br(iso: str) -> str:
 
 def formulario(pg: Pagina, item: dict, acao: str, dentro: str, classe: str = "", extra: str = "", **campos: Any) -> str:
     """Um envio que muda este item. Ele volta para o mesmo item, e leva a página de onde a pessoa veio."""
-    return (f'<form method="post" action="{_e(pg.base)}{tc.PRECOS}"{classe and f" class={classe}"}{extra}>'
+    escreve = tc.guarda(f'{acao}-{item["item_id"]}{"-" + str(campos["preco_id"]) if campos.get("preco_id") else ""}', tc.da_vez(pg.compra)) if acao in SE_ESCREVE and not campos.get("empresa") else ""          # com a empresa já dita, é só um botão
+    return (f'<form method="post" action="{_e(pg.base)}{tc.PRECOS}"{classe and f" class={classe}"}{extra}{escreve}>'
             f'{tc.escondidos(pg.cascata, pg.compra, pg.de, acao=acao, item=item["item_id"], **campos)}{dentro}</form>')
 
 
@@ -786,7 +788,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         achado = fonte.precos_do_item(usuario_id, numero, dentro) if comecou else None
         marcar_os_provisorios([achado] if achado else [], confere)
         pg = Pagina(base, cascata, compra, de, etapas.pode_mexer_nos_precos(cascata["usuario"], compra), {}, dentro)
-        return tela._resposta(200, dentro_do_item(pg, achado)) if achado else tc.nao_achou(tela, base, cascata)
+        return tela._resposta(200, tc.com_o_guardado(compra, dentro_do_item(pg, achado))) if achado else tc.nao_achou(tela, base, cascata)
     para_o_processo = metodo == "GET" and "1" in (consulta.get("planilha"), consulta.get("tabela"))
     # a página abre na hora com o que já está pronto, e o resto chega nela. Com procura=1, que é o fim da espera e o caminho de quem está sem JavaScript, o banco pesquisa o que falta e nada mais se espera
     inteira, abre, so_atencao = para_o_processo or entrada.get("procura") == "1", inteiro(entrada.get("item")), entrada.get("atencao") == "1"

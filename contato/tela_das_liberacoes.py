@@ -88,7 +88,7 @@ def _formulario(base: str, cascata: dict, compra: dict, qual: str, de: str, digi
     # sem JavaScript a caixa de texto fica à vista, com o rótulo de quem não disse sim
     caixa = rotulo or next(r[4] for r in reversed(t["respostas"]) if r[4])
     dia = digitado.get("dia", "")
-    return (f'<form class="liberar" id="liberar" method="post" action="{_e(base)}{tc.LIBERACOES}" enctype="multipart/form-data" data-liberar data-ui-protege>{tc.escondidos(cascata, compra, de, por=qual)}'
+    return (f'<form class="liberar" id="liberar" method="post" action="{_e(base)}{tc.LIBERACOES}" enctype="multipart/form-data" data-liberar{tc.guarda(f"liberacao-{qual}", tc.da_vez(compra))}>{tc.escondidos(cascata, compra, de, por=qual)}'
             f'<fieldset class="opcoes"><legend>{_e(t["pergunta"])}</legend>{opcoes}</fieldset>'
             f'<div class="dois-campos">{visual._campo_data("dia-da-liberacao", "dia", t["dia"], dia or tc.agora().date().isoformat())}'
             f'<div class="br-input"><label for="numero-da-liberacao">{_e(t["numero"])}</label><input id="numero-da-liberacao" name="numero" type="text" maxlength="60" value="{_e(digitado.get("numero", ""))}" autocomplete="off"></div></div>'

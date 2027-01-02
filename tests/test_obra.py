@@ -315,7 +315,7 @@ def test_o_numero_do_sei_gravado_pela_pagina_da_compra_comum_tambem_conta(catalo
 
 def test_o_formulario_dos_papeis_pergunta_antes_de_perder_o_que_foi_escrito(catalogo, quem, site):  # noqa: F811
     compra = pedir(quem["saude"], "reforma do telhado da escola")
-    assert re.search(r'<section class="bloco papeis-da-obra".*?<form [^>]*data-ui-protege', site.pagina("saude", "/compra", f"processo={compra}"), re.DOTALL)
+    assert re.search(r'<section class="bloco papeis-da-obra".*?<form [^>]*data-guarda="papeis-da-obra', site.pagina("saude", "/compra", f"processo={compra}"), re.DOTALL)
 
 
 # ---------- quem pode ----------

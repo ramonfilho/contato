@@ -464,7 +464,7 @@ def _o_pedido(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, A
         outros = [dict(l) for l in v.execute(
             "SELECT p.referencia, (SELECT string_agg(i.texto, ', ' ORDER BY i.id) FROM item_do_pedido i WHERE i.processo_id = p.id) AS itens FROM processo p "
             "WHERE p.secretaria_id = (SELECT secretaria_id FROM processo WHERE id = %s) AND p.id <> %s ORDER BY p.id DESC LIMIT 30", (processo_id, processo_id)).fetchall()]
-        rascunho = v.execute("SELECT campos, gravado_em FROM rascunho_do_complemento WHERE processo_id = %s AND usuario_id = %s AND campos <> '{}'", (processo_id, usuario_id)).fetchone() if _ha_rascunho(v) else None
+        rascunho = v.execute(f"SELECT {SO_DO_PEDIDO} AS campos, gravado_em FROM rascunho_do_complemento WHERE processo_id = %s AND usuario_id = %s AND {SO_DO_PEDIDO} <> '{{}}'", (processo_id, usuario_id)).fetchone() if _ha_rascunho(v) else None
         trocas, de_quem_pede = troca_do_item.ler_trocas(v, [processo_id]).get(processo_id), responsavel_do_pedido.campos_gravados(v, processo_id)
     if rascunho and trocas:          # o motivo, a entrega e a verba não são do item, e ficam como ela os escreveu. Os tamanhos do item que mudou e o plano saem do campo e aparecem ao lado
         rascunho = sem_o_item_de_antes(dict(rascunho), trocas, itens, achado["nome"] if achado else "")
@@ -632,6 +632,10 @@ def _rascunho_da_tela(p: dict[str, Any], usuario_id: int) -> dict[str, Any] | No
     return r and {**r, "de_outra": sorted("preco" if assunto == "objeto" else assunto for assunto in de_outra)}      # "preco" é o nome desta parte na tela
 
 
+TELAS = "telas"          # dentro do mesmo rascunho: o que ela escreveu nas outras páginas da compra, por formulário (guardar_tela)
+SO_DO_PEDIDO = f"(campos - '{TELAS}')"
+CABE_NO_RASCUNHO = 95_000          # letras. O banco recusa o rascunho acima de 100.000 (migração 0072)
+NOME_DA_TELA = re.compile(r"[\w-]{1,80}\|[\w.:-]{0,80}", re.ASCII)
 DO_ITEM_DE_ANTES = "do_item_de_antes"          # dentro do rascunho: o que ela tinha escrito para o item que mudou, guardado junto do que escreve depois
 
 
@@ -656,7 +660,7 @@ def sem_o_item_de_antes(rascunho: dict[str, Any], trocas: list[dict[str, Any]], 
 
 
 def tem_rascunho(a: db.Conexao, usuario_id: int, processo_id: int) -> bool:
-    return _ha_rascunho(a) and a.execute("SELECT 1 FROM rascunho_do_complemento WHERE processo_id = %s AND usuario_id = %s AND campos <> '{}'", (processo_id, usuario_id)).fetchone() is not None
+    return _ha_rascunho(a) and a.execute(f"SELECT 1 FROM rascunho_do_complemento WHERE processo_id = %s AND usuario_id = %s AND {SO_DO_PEDIDO} <> '{{}}'", (processo_id, usuario_id)).fetchone() is not None
 
 
 def _ha_rascunho(v: db.Conexao) -> bool:
@@ -666,12 +670,49 @@ def _ha_rascunho(v: db.Conexao) -> bool:
 
 def _guardar_rascunho(a: db.Conexao, usuario_id: int, processo_id: int, campos: dict[str, str], chegou: int) -> None:
     a.execute("INSERT INTO rascunho_do_complemento AS r (processo_id, usuario_id, campos, chegou, gravado_em) VALUES (%s, %s, %s, %s, %s) ON CONFLICT (processo_id, usuario_id) DO UPDATE "
-              "SET campos = EXCLUDED.campos, chegou = EXCLUDED.chegou, gravado_em = EXCLUDED.gravado_em WHERE r.chegou <= EXCLUDED.chegou",
+              f"SET campos = EXCLUDED.campos || jsonb_strip_nulls(jsonb_build_object('{TELAS}', r.campos->'{TELAS}')), chegou = EXCLUDED.chegou, gravado_em = EXCLUDED.gravado_em WHERE r.chegou <= EXCLUDED.chegou",
               (processo_id, usuario_id, json.dumps(campos, ensure_ascii=False), chegou, db.agora_iso()))
 
 
-def rascunho(con: db.Conexao, usuario_id: int, processo_id: int, *, campos: dict[str, str], chegou: int) -> dict[str, Any]:
-    """Guarda o que a pessoa escreveu e ainda não confirmou, no lugar do rascunho anterior dela. A gravação atrasada, que chegou à porta antes da última ou antes de ela confirmar, não muda nada."""
+def telas_guardadas(v: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, dict[str, Any]]:
+    """{formulário: {"versao", "campos": [[nome, valor]]}} do que esta pessoa escreveu nas páginas da compra e ainda não gravou."""
+    l = v.execute(f"SELECT campos->'{TELAS}' AS telas FROM rascunho_do_complemento WHERE processo_id = %s AND usuario_id = %s", (processo_id, usuario_id)).fetchone() if _ha_rascunho(v) else None
+    return {nome: {"versao": t["versao"], "campos": t["campos"]} for nome, t in ((l and l["telas"]) or {}).items() if t["campos"]}
+
+
+def _guardar_tela(a: db.Conexao, usuario_id: int, processo_id: int, tela: str, campos: list[list[str]], chegou: int) -> None:
+    (nome, versao), um = tela.split("|", 1), (processo_id, usuario_id)
+    a.execute("INSERT INTO rascunho_do_complemento (processo_id, usuario_id, campos, chegou, gravado_em) VALUES (%s, %s, '{}', 0, %s) ON CONFLICT (processo_id, usuario_id) DO NOTHING", (*um, db.agora_iso()))
+    l = a.execute("SELECT campos, gravado_em FROM rascunho_do_complemento WHERE processo_id = %s AND usuario_id = %s FOR UPDATE", um).fetchone()
+    telas = dict(l["campos"].get(TELAS) or {})
+    if telas.get(nome, {}).get("chegou", 0) > chegou:          # a gravação atrasada não passa por cima da mais nova, nem volta depois do envio aceito
+        return
+    telas = {n: t for n, t in telas.items() if n != nome and (t["campos"] or t["chegou"] > chegou - 86_400_000)}
+    dela = {nome: {"versao": versao, "chegou": chegou, "campos": [[n, texto_sem_cpf(t)] for n, t in campos]}}
+    junto = lambda: json.dumps({**l["campos"], TELAS: {**telas, **dela}}, ensure_ascii=False)  # noqa: E731
+    while len(junto()) > CABE_NO_RASCUNHO and telas:          # o mais antigo sai para o de agora caber
+        telas.pop(min(telas, key=lambda n: telas[n]["chegou"]))
+    if len(junto()) > CABE_NO_RASCUNHO:
+        raise ComplementoInvalido("o texto é maior do que o rascunho guarda")
+    # a hora é a do rascunho do pedido, quando há um: é por ela que se sabe se ele é de antes de uma troca do item
+    quando = l["gravado_em"] if set(l["campos"]) - {TELAS} else db.agora_iso()
+    a.execute("UPDATE rascunho_do_complemento SET campos = %s, gravado_em = %s WHERE processo_id = %s AND usuario_id = %s", (junto(), quando, *um))
+
+
+def rascunho(con: db.Conexao, usuario_id: int, processo_id: int, *, campos: Any, chegou: int, tela: str | None = None) -> dict[str, Any]:
+    """Guarda o que a pessoa escreveu e ainda não confirmou, no lugar do rascunho anterior dela. A gravação atrasada, que chegou à porta antes da última ou antes de ela confirmar, não muda nada.
+    Com `tela` ("formulário|versão"), `campos` são os pares [nome, valor] daquele formulário de outra página da compra, e a lista vazia o apaga. Os outros ficam como estão."""
+    if tela is not None:
+        if not isinstance(tela, str) or not NOME_DA_TELA.fullmatch(tela) or type(chegou) is not int or not isinstance(campos, list) or len(campos) > 80 or not all(
+                isinstance(c, list) and len(c) == 2 and all(isinstance(x, str) for x in c) and len(c[0]) <= 60 for c in campos):
+            raise ComplementoInvalido("o rascunho de uma página traz o nome do formulário e os pares de campo e texto")
+        with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+            if a.execute("SELECT 1 FROM processo WHERE id = %s", (processo_id,)).fetchone() is None:
+                raise ComplementoInvalido(FORA_DO_ALCANCE)
+            if not _ha_rascunho(a):
+                raise ComplementoInvalido("o sistema está sendo atualizado, e o rascunho ainda não foi guardado")
+            _guardar_tela(a, usuario_id, processo_id, tela, campos, chegou)
+        return {"feito": True}
     if not isinstance(campos, dict) or not all(isinstance(v, str) for v in campos.values()) or not isinstance(chegou, int):
         raise ComplementoInvalido("o rascunho traz só os textos dos campos e a hora em que chegou")
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
@@ -680,7 +721,7 @@ def rascunho(con: db.Conexao, usuario_id: int, processo_id: int, *, campos: dict
         if not _ha_rascunho(a):
             raise ComplementoInvalido("o sistema está sendo atualizado, e o rascunho ainda não foi guardado")      # a página recebe 404 e tenta de novo em 10 segundos
         dela, trocas = {k: texto_sem_cpf(v)[:2000] for k, v in campos.items()}, troca_do_item.ler_trocas(a, [processo_id]).get(processo_id)
-        antes = a.execute("SELECT campos, gravado_em FROM rascunho_do_complemento WHERE processo_id = %s AND usuario_id = %s", (processo_id, usuario_id)).fetchone() if trocas else None
+        antes = a.execute(f"SELECT {SO_DO_PEDIDO} AS campos, gravado_em FROM rascunho_do_complemento WHERE processo_id = %s AND usuario_id = %s", (processo_id, usuario_id)).fetchone() if trocas else None
         if antes and (do_item := sem_o_item_de_antes(dict(antes), trocas)["do_item"]):
             dela[DO_ITEM_DE_ANTES] = json.dumps(do_item, ensure_ascii=False)
         _guardar_rascunho(a, usuario_id, processo_id, dela, chegou)

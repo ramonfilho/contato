@@ -110,7 +110,7 @@ def _parte(p: dict[str, Any], contexto: dict[str, Any]) -> str:
         # a verba não se corrige no texto: o caminho do campo dela fica à vista na parte que a diz
         troca = tc.endereco(base, "/completar", compra["processo"]["id"], so="verba", de=tipo) if (p.get("diz_a_verba") or aberta and contexto.get("na_verba")) and etapas.pode_trocar_a_verba(cascata["usuario"], compra) else ""
         ferramentas = tc._se(troca, '<a class="br-button secondary small" href="', '">Trocar a verba</a>') + ferramentas
-        formulario = (f'<form class="corrigir" id="corrigir-{n}" method="post" action="{_e(base)}{tc.DOCUMENTO}" data-ui-protege{"" if aberta else " hidden"}>'
+        formulario = (f'<form class="corrigir" id="corrigir-{n}" method="post" action="{_e(base)}{tc.DOCUMENTO}"{tc.guarda(f"parte-{tipo}-{n}", p["id"])}{"" if aberta else " hidden"}>'
                       f'{tc.escondidos(cascata, compra, de, acao="corrigir", **comum)}<div class="br-textarea"><label for="texto-{n}">Texto da parte {n}</label>'
                       f'<textarea id="texto-{n}" name="texto_da_parte" rows="{linhas}" maxlength="60000" required data-falta="Escreva o texto desta parte.">{_e(escrito)}</textarea></div>'
                       # a linha que ela tinha na tela volta junto do texto dela, e o pacote de interface não guarda campo do tipo hidden. Fica depois da caixa, que recebe o cursor por ser o primeiro campo

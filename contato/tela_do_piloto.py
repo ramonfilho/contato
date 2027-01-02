@@ -113,7 +113,7 @@ INVISIVEIS, ESPACOS = expressao(SOMEM), expressao(VIRAM_ESPACO, "+")
 CAMPOS_CRUS = frozenset({"senha", "senha2", "senha_atual"})      # a senha é conferida letra por letra: limpar mudaria a senha de quem a criou com esse caractere
 TEMPO_DO_COMPLEMENTO_S, TOKENS_DO_COMPLEMENTO = 20.0, 1500      # o pensamento conta nos tokens da resposta, que mede de 100 a 900. quanto o modelo tem para ordenar as opções da verba. A página já está aberta, e a pessoa não espera por ele
 # o texto de uma parte de documento tem parágrafos e listas: cada linha dele é limpa como os outros campos, e a quebra de linha fica
-CAMPOS_COM_LINHAS = frozenset({"texto_da_parte", "texto_da_liberacao"})
+CAMPOS_COM_LINHAS = frozenset({"texto_da_parte", "texto_da_liberacao", "escrito"})
 ROTA_COM_ARQUIVO, ARQUIVO_MAXIMO = ("/precos", "/liberacoes"), 4_000_000      # bytes. A AWS recusa envio de mais de 6 MB, e o arquivo vai ao banco em base64, um terço maior
 TEXTO_NO_ENVIO_COM_ARQUIVO = 200_000     # bytes de um campo de texto que vai junto do arquivo, como o parecer colado
 TEXTOS_POR_CONSULTA = 5                  # pedido.encaixar aceita até 10. Cinco por vez, em chamadas ao mesmo tempo, porque em fila vinte linhas compridas passavam de 4 s (27/12/2026)
@@ -395,6 +395,14 @@ class Fonte:
             if "complemento.rascunho" in str(erro) and FUNCAO_ANTIGA in str(erro):       # nos segundos da publicação: a página abre com o que a pessoa enviou, e tenta guardar de novo
                 return {"recusado": "o sistema está sendo atualizado, e o rascunho ainda não foi guardado"}
             raise
+
+    def guardar_tela(self, usuario_id: int, compra_id: int, tela: str, campos: list, chegou: int) -> dict:
+        """O que a pessoa escreveu num formulário de qualquer página da compra e ainda não gravou. A lista vazia apaga."""
+        try:
+            return self._chamar("complemento.rascunho", {"usuario_id": usuario_id, "processo_id": compra_id, "tela": tela, "campos": campos, "chegou": chegou})
+        except FonteIndisponivel as erro:
+            print(para_o_log(f"[tela-do-piloto] o rascunho da página não foi guardado: {type(erro).__name__}"), file=sys.stderr, flush=True)
+            return {"recusado": "o rascunho ainda não foi guardado"}
 
     def confirmar_complemento(self, usuario_id: int, compra_id: int, enviado: dict) -> dict:
         return self._chamar("complemento.confirmar", {"usuario_id": usuario_id, "processo_id": compra_id, **enviado})
@@ -1757,9 +1765,10 @@ def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
     return _resposta(200, tela_da_compra.pagina_das_compras(base=base, cascata=cascata, lista=lista, p=p, alto=pedida.get("alto", 0), aberta=aberta, consulta=consulta))
 
 
+GUARDADA = "tela_guardada"        # o formulário de onde o envio saiu, para o rascunho dele sair do banco (compra.js)
 SEM_SAIR = "sem_sair"        # o campo que diz à página que o envio veio do programa dela, que não troca de página (data-ui-envia)
 # rota: (o módulo, o tamanho máximo do envio)
-PAGINAS_DA_COMPRA = {"/compra": ("tela_da_compra", 16_384), "/documento": ("tela_do_documento", 400_000), "/precos": ("tela_dos_precos", 16_384),
+PAGINAS_DA_COMPRA = {"/compra": ("tela_da_compra", 400_000), "/documento": ("tela_do_documento", 400_000), "/precos": ("tela_dos_precos", 16_384),
                      "/documento/baixar": ("baixar_documentos", 1_024),
                      "/liberacoes": ("tela_das_liberacoes", 400_000), "/publicar": ("tela_do_publicar", 65_536),
                      "/acessos": ("tela_dos_acessos", 4_096), "/dados-do-teste": ("tela_dos_dados_do_teste", 65_536), "/minha-senha": ("tela_da_minha_senha", 4_096),
@@ -1781,9 +1790,14 @@ def _da_compra(rota: str, evento: dict, fonte: Fonte, usuario_id: int | None, se
         return _em_json(403, {"aviso": SEM_SABER if campos.get(REENVIO) else SEM_CONFIRMACAO}) if sem_sair else _envio_recusado(evento, base, _cascata(fonte, usuario_id, segredo, sessao))
     if sem_sair:
         campos[SEM_SAIR] = "1"
-    if rota == "/completar" and metodo == "POST":      # a hora da porta da nuvem põe em ordem as gravações do rascunho, e a que ficou na fila não passa por cima da mais nova
+    guardada = campos.pop(GUARDADA, "")
+    if rota in ("/completar", "/compra") and metodo == "POST":      # a hora da porta da nuvem põe em ordem as gravações do rascunho, e a que ficou na fila não passa por cima da mais nova
         campos["chegou"] = str((evento.get("requestContext") or {}).get("timeEpoch") or int(time.time() * 1000))
-    return pagina.atender(sys.modules[__name__], metodo, _consulta(evento), campos, fonte, usuario_id, lambda: _cascata(fonte, usuario_id, segredo, sessao), segredo, base)
+    resposta = pagina.atender(sys.modules[__name__], metodo, _consulta(evento), campos, fonte, usuario_id, lambda: _cascata(fonte, usuario_id, segredo, sessao), segredo, base)
+    # o envio aceito leva embora o que estava guardado daquele formulário. O recusado, e o que não mudou nada, deixam como está
+    if guardada and campos.get("processo", "").isdigit() and (resposta["statusCode"] == 303 and "feito=andou" not in resposta["headers"].get("location", "") or sem_sair and resposta["statusCode"] == 200):
+        fonte.guardar_tela(usuario_id, int(campos["processo"]), guardada, [], int(time.time() * 1000))
+    return resposta
 
 
 def _cabecalho(evento: dict, nome: str) -> str:
