@@ -4,10 +4,10 @@ Entrada: o pedido já aberto (a secretaria e os itens), as compras antigas de Co
 Processamento: cada assunto já nasce com a melhor sugestão e com a frase que diz de onde ela saiu. Os tamanhos saem de compras reais (contato/tamanhos_de_compras.py). A entrega e a verba saem das compras antigas da mesma secretaria, e pesa
 mais a que compra coisa parecida e a mais nova.
 A verba (a dotação) é um campo só, com uma ou mais verbas da lei do orçamento. A primeira vem com três opções, que o programa separa e o modelo ordena: ele responde só com números da lista. As outras a pessoa acrescenta pela busca, sem modelo.
-O plano anual é uma pergunta só, está ou não está no plano, e quem responde é a pessoa. O motivo não passa por modelo: ele diz só o que o pedido disse, e o que falta é pergunta para a pessoa (31/12/2026).
+O plano anual é uma pergunta só, que chega com o item: o programa o acha pelo número da demanda ou mostra os lugares possíveis (contato/demanda_no_plano.py), e quem responde é a pessoa. O motivo não passa por modelo: a pessoa clica no que aconteceu, e o programa escreve a frase com o que o sistema já sabe. Ela pode mudar a frase (01/01/2027).
 Saída: uma linha por assunto em complemento_do_pedido (migração 0064), com o que foi sugerido e o que a pessoa confirmou. compra.ler a devolve em "pedido" (`do_banco`).
 
-As operações complemento.ler, complemento.o_modelo_disse, complemento.confirmar e complemento.trocar_verba ficam na função do banco (contato/lambdas/compras_banco.py). Quem chama o modelo é a tela.
+As operações complemento.ler, complemento.o_modelo_disse, complemento.confirmar, complemento.trocar_verba e complemento.trocar_endereco ficam na função do banco (contato/lambdas/compras_banco.py). Quem chama o modelo é a tela.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from contato import acesso_do_piloto, avisos_da_compra, codigo_da_dotacao, db, etapas_da_compra, fonte_do_dinheiro, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras, verba_da_compra
+from contato import acesso_do_piloto, avisos_da_compra, codigo_da_dotacao, db, demanda_no_plano, etapas_da_compra, fonte_do_dinheiro, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras, verba_da_compra
 from contato.passado_das_compras import chave_da_via, mapa_dos_acentos
 from contato.porta_do_cpf import texto_sem_cpf
 from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
@@ -44,15 +44,23 @@ SEM_PESO = frozenset(["para", "com", "dos", "das", "uma", "por", "que", "sem", "
 FORA_DO_PLANO = ("Esta compra não está no plano anual de contratações, e por isso precisa antes da aprovação do secretário de Planejamento (Decreto Municipal 1.316/2024, "
                  "artigos 13 e 14).")
 ESPERA_DA_PESQUISA = 120                # segundos. A pesquisa das medidas leva de 12 a 18 depois de o pedido abrir, e a que não veio até aqui não segura mais a página
-NAO_MUDA_MAIS = "a compra já está na pesquisa de preços ou depois dela, e estes dados não mudam mais"
-PRIORIDADES = ("baixa", "média", "alta")      # o que o artigo 7 do Decreto Municipal 1.316/2024 aceita
+NAO_MUDA_MAIS = "a compra já está na pesquisa de preços ou depois dela, e agora só mudam o endereço e o motivo"
+# A prioridade e a ligação com outro pedido saíram da página e do papel (Ramon, 01/01/2027). O artigo 7 do Decreto 1.316/2024 pede as duas no papel que a prefeitura preenche no GovPlan. Se ela quiser os dados
+# prontos para lá, True põe de volta os dois campos, as duas frases e a exigência. O que o pedido antigo já tinha continua gravado
+PARA_O_GOVPLAN = False
+PRIORIDADES = ("baixa", "média", "alta")
 DIAS_ATE_A_COMPRA = 90                  # a data sugerida. A tela diz que é sugestão
-NO_PLANO = "Esta compra está no plano anual de contratações."
+NO_PLANO = demanda_no_plano.NO_PLANO
 SEM_RESPOSTA_DO_PLANO = "A secretaria ainda não disse se esta compra está no plano anual de contratações."
-O_PORQUE = "para que a secretaria vai usar, e o que aconteceu para precisar agora"
-MOTIVO_SO_DO_PEDIDO = "O texto diz só o que está no pedido. "
+O_PORQUE = "o que aconteceu para precisar agora"
+# O que aconteceu, num clique (Ramon, 01/01/2027: "Escrever a linha é a função nossa."): o nome na tela e a frase dos documentos, com quem pede e os itens. Nenhuma diz o que o sistema não sabe
+ACONTECEU = {"acabou": ("Acabou", "{} precisa repor {}, porque o estoque acabou."), "quebrou": ("Quebrou", "{} precisa de {}, porque o que estava em uso quebrou."),
+             "contrato": ("O contrato vence", "{} precisa de {}, porque o contrato atual vence."), "justica": ("Ordem da Justiça", "{} precisa de {} para cumprir uma ordem da Justiça."),
+             "nova": ("Atividade nova", "{} precisa de {} para uma atividade nova."), "outro": ("Outro motivo", "{} precisa de {}.")}
+ACABOU_O_SERVICO = "{} precisa de {}, porque o serviço que havia acabou."          # serviço não fica em estoque
+LETRAS_DO_MOTIVO, LETRAS_DO_OUTRO = 1000, 300
 ESTAVA_NOS_DOCUMENTOS = "O código estava escrito nos documentos desta compra."
-CONFIRMAR = {"motivo": "confirmar o motivo, a data e a prioridade", "entrega": "confirmar a entrega", "variacao": "confirmar os tamanhos", "plano": "dizer se a compra está no plano anual", "dotacao": "confirmar a dotação"}
+CONFIRMAR = {"motivo": "confirmar o motivo e a data", "entrega": "confirmar a entrega", "variacao": "confirmar os tamanhos", "plano": "dizer se a compra está no plano anual", "dotacao": "confirmar a dotação"}
 NO_CONTRATO = {"motivo": "motivo", "entrega": "entrega", "plano": "linha_do_plano", "dotacao": "dotacao"}
 
 
@@ -152,9 +160,14 @@ def sugerir_variacao(item: dict[str, Any]) -> tuple[dict[str, Any], list[Any], s
     return achado and ({"nome": achado[0], "partes": dividir(item["quantidade"], achado[1]) if achado[1] else []}, [], achado[2])
 
 
+def dia_da_compra(hoje: date) -> date:
+    """O dia sugerido para a contratação estar pronta: daqui a 90 dias ou, com a prefeitura fechada, o primeiro dia útil depois."""
+    return avisos_da_compra.dia_util(hoje + timedelta(days=DIAS_ATE_A_COMPRA))
+
+
 def ano_da_compra(hoje: date) -> int:
     """O ano em que a contratação fica pronta, que é o do plano e o da lei do orçamento: o pedido de dezembro se assina no ano seguinte."""
-    return (hoje + timedelta(days=DIAS_ATE_A_COMPRA)).year
+    return dia_da_compra(hoje).year
 
 
 def quantos(quantidade: Any, unidade: str | None) -> str:
@@ -165,27 +178,76 @@ def quantos(quantidade: Any, unidade: str | None) -> str:
     return f"{_numero_br(format(n.normalize(), 'f'))} {unidade}"
 
 
-def _itens_ditos(itens: list[dict[str, Any]]) -> str:
-    nome = lambda t: t[:1].lower() + t[1:] if t[1:2].islower() else t          # noqa: E731  # no meio da frase, e a sigla fica como está
-    ditos = [f"{nome(_corta(' '.join(i['texto'].split()), LETRAS_DO_NOME))} ({quantos(i['quantidade'], i.get('unidade'))})" for i in itens[:4]] or ["o que o pedido vai dizer"]
-    return ", ".join(ditos[:-1]) + (" e " if len(ditos) > 1 else "") + ditos[-1] + (f" e mais {len(itens) - 4} itens" if len(itens) > 4 else "")
+def _nome_na_frase(texto: str) -> str:
+    """O nome do item no meio da frase. O que o catálogo escreve inteiro em maiúsculas vai em minúsculas, e a sigla sozinha, como TNT, fica como está."""
+    texto = _corta(" ".join(texto.split()), LETRAS_DO_NOME)
+    return texto.lower() if " " in texto and texto.isupper() else texto[:1].lower() + texto[1:] if texto[1:2].islower() else texto
 
 
-def motivo_do_pedido(itens: list[dict[str, Any]]) -> str:
-    """Só o que o pedido disse. O uso e o que aconteceu ninguém sabe além da pessoa: em 31/12/2026 o modelo escreveu "o programa de cuidado", que não existe, e uma ambulância onde o pedido tinha duas."""
-    return f"A secretaria precisa de {_itens_ditos(itens)}."
+def _em_lista(ditos: list[str], itens: list[dict[str, Any]]) -> str:
+    ditos = ditos or ["o que o pedido vai dizer"]
+    if len(itens) > 4:
+        return ", ".join(ditos) + f" e mais {len(itens) - 4} ite{'m' if len(itens) == 5 else 'ns'}"
+    return ", ".join(ditos[:-1]) + (" e " if len(ditos) > 1 else "") + ditos[-1]
 
 
-def _sem_porque(motivo: str, itens: list[dict[str, Any]]) -> dict[str, Any]:
-    """{"falta_o_porque": True} enquanto o motivo é só o nome da coisa. O item que já diz a finalidade com um verbo, como "freezer para guardar vacina", não tem esta falta."""
-    so_letras = lambda t: re.sub(r"[^a-z0-9]+", " ", mapa_dos_acentos(t).lower()).strip()          # noqa: E731
-    return {"falta_o_porque": True} if so_letras(motivo) == so_letras(motivo_do_pedido(itens)) and not PARA_FAZER.search(motivo) else {}
+def frase_do_motivo(quem: str, itens: list[dict[str, Any]], aconteceu: str = "", outro: str = "") -> str:
+    """A frase que vai para os documentos, só com quem pede, os itens, as quantidades e o clique. Em 31/12/2026 o modelo escreveu "o programa de cuidado", que não existe, e uma ambulância onde o pedido tinha duas."""
+    quem = ("O " if re.match(r"(?:gabinete|instituto|fundo|departamento)\b", quem, re.IGNORECASE) else "A ") + quem
+    frase = ACABOU_O_SERVICO if aconteceu == "acabou" and any(i.get("tipo") == "servico" for i in itens) else ACONTECEU[aconteceu or "outro"][1]
+    frase = frase.format(quem, _em_lista([f"{quantos(i['quantidade'], i.get('unidade'))} de {_nome_na_frase(i['texto'])}" for i in itens[:4]], itens))
+    return frase + (f" O motivo: {outro.rstrip(' .')}." if aconteceu == "outro" and diz_algo(outro) else "")
 
 
-def sugerir_motivo(itens: list[dict[str, Any]], hoje: date) -> tuple[dict[str, Any], list[Any], str]:
-    """O que o documento de formalização da demanda pede e o pedido ainda não disse: o motivo, a data, a prioridade e a ligação com outro pedido (Decreto 1.316/2024, artigo 7, I, V, VI e VII)."""
-    motivo, dia = motivo_do_pedido(itens), (hoje + timedelta(days=DIAS_ATE_A_COMPRA)).isoformat()
-    return {"motivo": motivo, "data": dia, "prioridade": "média", "vinculo": "", **_sem_porque(motivo, itens)}, [], f"{MOTIVO_SO_DO_PEDIDO}A data sugerida é daqui a {DIAS_ATE_A_COMPRA} dias."
+def frases_prontas(quem: str, itens: list[dict[str, Any]]) -> dict[str, str]:
+    """A frase de cada clique. Em Outro motivo quem diz é a pessoa."""
+    return {a: frase_do_motivo(quem, itens, a) for a in ACONTECEU if a != "outro"}
+
+
+def diz_algo(escrito: str) -> bool:
+    """Duas palavras diferentes ou mais, e uma delas com três letras ao menos. "ok" não diz nada."""
+    ditas = set(re.findall(r"[a-z0-9]{2,}", mapa_dos_acentos(escrito).lower()))
+    return len(ditas) > 1 and any(len(p) > 2 for p in ditas)
+
+
+def _so_letras(texto: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", mapa_dos_acentos(texto).lower()).strip()
+
+
+def _so_repete_o_pedido(quem: str, itens: list[dict[str, Any]]) -> tuple[str, str]:
+    """A frase sem motivo nenhum: a de hoje e a que o sistema gravava até 31/12/2026."""
+    nome = lambda t: t[:1].lower() + t[1:] if t[1:2].islower() else t          # noqa: E731
+    de_antes = [f"{nome(_corta(' '.join(i['texto'].split()), LETRAS_DO_NOME))} ({quantos(i['quantidade'], i.get('unidade'))})" for i in itens[:4]]
+    ultimo = f" e mais {len(itens) - 4} itens" if len(itens) > 4 else ""
+    return _so_letras(frase_do_motivo(quem, itens)), _so_letras(f"A secretaria precisa de {', '.join(de_antes[:-1]) + (' e ' if len(de_antes) > 1 else '') + ''.join(de_antes[-1:])}{ultimo}.")
+
+
+def motivo_da_pessoa(motivo: dict[str, Any], quem: str, itens: list[dict[str, Any]]) -> str:
+    """O motivo, se foi a pessoa que escreveu ou mudou, ou nada, se ele é uma das frases do programa."""
+    texto = " ".join(str(motivo.get("motivo") or "").split())
+    do_programa = {*map(_so_letras, frases_prontas(quem, itens).values()), *_so_repete_o_pedido(quem, itens), _so_letras(frase_do_motivo(quem, itens, "outro", str(motivo.get("outro") or "")))}
+    return "" if _so_letras(texto) in do_programa else texto
+
+
+def falta_do_motivo(quem: str, itens: list[dict[str, Any]], aconteceu: str, outro: str, texto: str) -> str:
+    """O que a pessoa ainda não disse, ou nada. O clique basta, e só Outro motivo pede uma linha. Sem clique vale o texto inteiro, como na página de antes de 01/01/2027, se ele diz mais do que o pedido."""
+    if aconteceu:
+        return "qual é o motivo" if aconteceu == "outro" and not diz_algo(outro) else ""
+    dito = _so_letras(texto)
+    for repetido in _so_repete_o_pedido(quem, itens):
+        dito = dito.removeprefix(repetido)
+    return "" if diz_algo(dito) or (texto and PARA_FAZER.search(texto)) else O_PORQUE
+
+
+def _dito_do_motivo(quem: str, itens: list[dict[str, Any]], aconteceu: str = "", outro: str = "", texto: str = "") -> dict[str, Any]:
+    falta = falta_do_motivo(quem, itens, aconteceu, outro, texto)
+    return {"motivo": (texto if aconteceu != "outro" else "") or frase_do_motivo(quem, itens, aconteceu, outro), "aconteceu": aconteceu, "outro": outro if aconteceu == "outro" else "", **({"falta_o_porque": falta} if falta else {})}
+
+
+def sugerir_motivo(quem: str, itens: list[dict[str, Any]], hoje: date) -> tuple[dict[str, Any], list[Any], str]:
+    """O que o documento de formalização da demanda pede e o pedido ainda não disse: o motivo e a data."""
+    dia = dia_da_compra(hoje).isoformat()
+    return {**_dito_do_motivo(quem, itens), "data": dia, **({"prioridade": PRIORIDADES[1], "vinculo": ""} if PARA_O_GOVPLAN else {})}, [], f"A data sugerida é o primeiro dia útil daqui a {DIAS_ATE_A_COMPRA} dias."
 
 
 def texto_do_pedido(itens: list[dict[str, Any]]) -> str:
@@ -342,6 +404,38 @@ def _como_carga(con: db.Conexao) -> Iterator[None]:
         con.execute("COMMIT")
 
 
+def linhas_do_plano(con: db.Conexao, secretaria: str) -> list[dict[str, Any]]:
+    """As linhas desta secretaria nos planos que o banco tem, do mais novo ao mais velho. A de outra secretaria e a que o plano já retirou não vêm."""
+    with _como_carga(con):
+        return [dict(l) for l in con.execute(
+            "SELECT p.id_pca, p.ano, p.numero_item AS numero, COALESCE(p.classe_nome, p.descricao) AS classe, p.valor_total AS valor "
+            "FROM item_do_plano_anual p JOIN secretaria_do_item_do_plano s USING (id_pca, numero_item) JOIN secretaria se ON se.id = s.secretaria_id "
+            "WHERE se.slug = %s AND p.retirado_em IS NULL ORDER BY p.ano DESC, p.id_pca, p.numero_item", (secretaria,)).fetchall()]
+
+
+def _plano_da_tela(con: db.Conexao, p: dict[str, Any], ano: int, demanda: str | None) -> dict[str, Any]:
+    """O que o programa achou no plano: a demanda escrita, as `linhas` dela quando ela é certa, e os lugares possíveis quando não é. `demanda` é a que a pessoa acabou de digitar. Sem ela, vale a do rascunho
+    e, depois, a gravada."""
+    if not ainda_muda(p["etapa"]):
+        return {}
+    gravado = next((g["valor"] for g in p["gravadas"] if g["assunto"] == "plano" and g["confirmado"]), {})
+    do_rascunho = ((p["rascunho"] or {}).get("campos") or {}).get("demanda")
+    escrita = next((d for d in (demanda, do_rascunho, gravado.get("demanda")) if d is not None), "")[:40].strip()
+    linhas, do_ano = linhas_do_plano(con, p["secretaria"]), _do_ano(con, "item_do_plano_anual", ano)
+    achada = _a_demanda(escrita, linhas, ano)
+    certa = achada["situacao"] == "achada"
+    dela = [] if certa else achada["linhas"]          # a demanda de outro ano existe, e é só um lugar possível
+    possiveis = [] if certa else [*dela, *(demanda_no_plano.possiveis(p["itens"], [l for l in linhas if l["ano"] == do_ano], semelhancas) if not dela else [])]
+    return {"ano": ano, "ano_do_plano": do_ano, "escrita": escrita, "situacao": achada["situacao"], "demanda": achada["demanda"], "ano_da_demanda": achada["ano"],
+            "linhas": achada["linhas"] if certa else [], "dela": bool(dela), "possiveis": possiveis}
+
+
+def _a_demanda(escrita: str, linhas: list[dict[str, Any]], ano: int) -> dict[str, Any]:
+    """A demanda escrita, procurada entre as da secretaria. Sem nada escrito, a situação vem vazia."""
+    from contato import plano_anual  # só aqui: ele traz o leitor do portal, que o pacote da tela não leva
+    return plano_anual.procurar_demanda(escrita, demanda_no_plano.da_secretaria(linhas), ano) if escrita else {"situacao": "", "demanda": None, "ano": None, "linhas": []}
+
+
 def compras_antigas(con: db.Conexao, prefeitura: str, secretaria: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(as da secretaria, todas), com o que cada uma diz da entrega e da dotação. A secretaria sai do nome da unidade que comprou e, sem ele, da dotação escrita no edital."""
     with _como_carga(con):
@@ -418,7 +512,7 @@ def _opcoes_da_tela(g: dict[str, Any]) -> list[Any]:
 
 
 def medidas(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
-    """Só as perguntas do preço, que a página busca a cada 3 segundos enquanto a pesquisa do objeto não termina."""
+    """Só as perguntas do preço. As páginas não as mostram mais desde 01/01/2027, e quem ainda pede é a página aberta antes disso."""
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         return preco_do_banco(v, processo_id)
 
@@ -431,7 +525,7 @@ def _pesquisa_respondida(pesquisa: dict[str, Any], precos: dict[str, Any]) -> di
 
 
 def responder_medidas(con: db.Conexao, usuario_id: int, processo_id: int, *, precos: dict[str, Any]) -> dict[str, Any]:
-    """As respostas dadas na página da compra, quando a pesquisa terminou depois de a pessoa confirmar o pedido."""
+    """As respostas da página da compra aberta antes de 01/01/2027, que ainda tinha as perguntas."""
     p = _o_pedido(con, usuario_id, processo_id)
     if not ainda_muda(p["etapa"]):
         raise ComplementoInvalido(NAO_MUDA_MAIS)
@@ -483,7 +577,7 @@ def _sugestoes_que_faltaram(p: dict[str, Any], antigas: list[dict[str, Any]], to
     return novas
 
 
-def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
+def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, demanda: str | None = None) -> dict[str, Any]:
     """O complemento do pedido. Na primeira vez calcula e grava as sugestões, sem esperar o modelo, e "perguntas" traz o que a tela ainda tem de perguntar a ele.
     "lei" são as verbas da secretaria na lei do orçamento, que a página filtra sozinha quando a pessoa procura outra, sem pedir nada ao servidor."""
     p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
@@ -510,7 +604,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
                     for i in p["itens"]:
                         if dela := sugerir_variacao(i):
                             _gravar(a, usuario_id, processo_id, "variacao", i["id"], *dela)
-                    _gravar(a, usuario_id, processo_id, "motivo", None, *sugerir_motivo(p["itens"], hoje))
+                    _gravar(a, usuario_id, processo_id, "motivo", None, *sugerir_motivo(p["nome"], p["itens"], hoje))
                 if not dos_documentos_para_o_campo(a, usuario_id, processo_id, p["secretaria"], dotacoes, [verba_da_compra.escrito(da_lei(l)) for l in lei]):
                     _gravar(a, usuario_id, processo_id, "dotacao", None, dotacoes[0] if dotacoes else {"codigo": ""}, dotacoes[1:],
                             de_onde or "Não há compra antiga nem lei do orçamento para esta secretaria. Procure a verba.")
@@ -519,8 +613,8 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
             p["gravadas"] = [{**g, "opcoes": dotacoes} if g is da_verba else g for g in p["gravadas"]]
     abertas = {g["assunto"] for g in p["gravadas"] if not g["pelo_modelo"] and not g["confirmado"]}
     return {"itens": p["itens"], "secretaria": p["nome"], "outros_pedidos": p["outros_pedidos"], "pedido": no_formato(p["gravadas"], p["itens"]), "opcoes": {g["assunto"]: _opcoes_da_tela(g) for g in p["gravadas"]},
-            "perguntas": {k: t for k, t in pergunta.items() if k in abertas and p["itens"]}, "preco": medidas(con, usuario_id, processo_id), "rascunho": _rascunho_da_tela(p, usuario_id),
-            "lei": [[verba_da_compra.escrito(d), d["nome_da_acao"], d["natureza"], d["unidade"]] for d in map(da_lei, lei)], "ano_da_lei": ano_da_lei, "ano_da_compra": ano,
+            "perguntas": {k: t for k, t in pergunta.items() if k in abertas and p["itens"]}, "rascunho": _rascunho_da_tela(p, usuario_id),
+            "lei": [[verba_da_compra.escrito(d), d["nome_da_acao"], d["natureza"], d["unidade"]] for d in map(da_lei, lei)], "ano_da_lei": ano_da_lei, "ano_da_compra": ano, "plano": _plano_da_tela(con, p, ano, demanda),
             "visto": max((g["id"] for g in p["gravadas"]), default=0)}
 
 
@@ -562,8 +656,12 @@ def limpar_rascunhos(con: db.Conexao) -> int:
     return con.execute("SELECT limpar_rascunho_do_complemento() AS n").fetchone()["n"]
 
 
-def o_modelo_disse(con: db.Conexao, usuario_id: int, processo_id: int, *, respostas: dict[str, str]) -> dict[str, Any]:
-    """Grava a escolha do modelo no lugar da primeira sugestão da verba. O que a pessoa já confirmou não muda, e a resposta fora do formato deixa a sugestão como estava."""
+SEM_IA = " A IA não ordenou as verbas em "          # a marca do motivo da falha, no fim da origem da sugestão
+
+
+def o_modelo_disse(con: db.Conexao, usuario_id: int, processo_id: int, *, respostas: dict[str, str], falha: str = "") -> dict[str, Any]:
+    """Grava a escolha do modelo no lugar da primeira sugestão da verba. O que a pessoa já confirmou não muda, e a resposta fora do formato deixa a sugestão como estava.
+    Sem resposta, `falha` diz por quê, e o motivo fica gravado junto da sugestão do programa (Ramon, 01/01/2027, entrada 1409 do registro de decisões)."""
     p = _o_pedido(con, usuario_id, processo_id)
     aberta = next((g for g in p["gravadas"] if g["assunto"] == "dotacao" and not g["confirmado"] and not g["pelo_modelo"]), None)
     antes = [aberta["valor"], *aberta["opcoes"]] if aberta else []
@@ -572,6 +670,14 @@ def o_modelo_disse(con: db.Conexao, usuario_id: int, processo_id: int, *, respos
         with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
             if not any(g["assunto"] == "dotacao" and g["confirmado"] for g in _gravadas(a, processo_id)):            # a pessoa pode ter confirmado enquanto o modelo pensava
                 _gravar(a, usuario_id, processo_id, "dotacao", None, ordem[0], outras[:QUANTAS_OPCOES - 1], origem_da_dotacao(ordem[0]), pelo_modelo=True)
+    elif aberta and " ".join(str(falha).split()):
+        da_sugestao, _, ja_dito = aberta["origem"].partition(SEM_IA)
+        motivo = " ".join(str(falha).split())[:160]
+        if not ja_dito.endswith(f": {motivo}."):          # a mesma falha de novo não vira outra linha
+            agora = db.agora_iso()
+            with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+                if not any(g["assunto"] == "dotacao" and (g["confirmado"] or g["pelo_modelo"]) for g in _gravadas(a, processo_id)):
+                    _gravar(a, usuario_id, processo_id, "dotacao", None, aberta["valor"], aberta["opcoes"], f"{da_sugestao[:250]}{SEM_IA}{agora[8:10]}/{agora[5:7]}/{agora[:4]}, às {agora[11:16]}: {motivo}.")
     return ler(con, usuario_id, processo_id)
 
 
@@ -581,11 +687,18 @@ def _inteiro_de(valor: Any, nome: str, maximo: int) -> int:
     return int(str(valor))
 
 
-def _entrega_conferida(e: dict[str, Any]) -> dict[str, Any]:
-    endereco = " ".join(str(e.get("endereco") or "").split())
+def endereco_conferido(escrito: Any) -> str:
+    endereco = " ".join(str(escrito or "").split())
     if not 8 <= len(endereco) <= 300:
         raise ComplementoInvalido("escreva o endereço da entrega, com a rua e o número")
+    return endereco
+
+
+def _entrega_conferida(e: dict[str, Any]) -> dict[str, Any]:
+    endereco = endereco_conferido(e.get("endereco"))
     partes = _inteiro_de(e.get("partes"), "o número de entregas", MAXIMO_DE_PARTES_DA_ENTREGA)
+    if partes > 1 and not e.get("cada_dias"):          # com uma entrega só a pergunta não aparece. Sem JavaScript ela aparece agora, na página que volta
+        raise ComplementoInvalido("diga de quanto em quanto tempo será cada uma")
     return {"endereco": endereco, "partes": partes, "cada_dias": _inteiro_de(e.get("cada_dias"), "o intervalo entre as entregas", 365) if partes > 1 else None,
             "prazo_dias": _inteiro_de(e.get("prazo_dias"), "o prazo da entrega", 365), "prazo_uteis": bool(e.get("prazo_uteis"))}
 
@@ -617,29 +730,59 @@ def ainda_muda(etapa: str | None) -> bool:
     return etapas_da_compra.ORDEM.get(na_tela or "", 0) < etapas_da_compra.ORDEM["pesquisa-de-precos"]
 
 
-def _motivo_conferido(m: dict[str, Any], outros: list[dict[str, Any]], hoje: date, itens: list[dict[str, Any]]) -> dict[str, Any]:
-    motivo, dia, vinculo = " ".join(str(m.get("motivo") or "").split()), str(m.get("data") or "")[:10], str(m.get("vinculo") or "").strip()
-    if not 10 <= len(motivo) <= 1000:
-        raise ComplementoInvalido("escreva por que a secretaria precisa desta compra, em até 1.000 letras")
+def frase_conferida(m: dict[str, Any], itens: list[dict[str, Any]], quem: str) -> dict[str, Any]:
+    """O clique vira a frase, e a que a pessoa mudou vale como ela deixou. O clique trocado sem JavaScript chega com a frase do clique anterior, e vale a do novo."""
+    escrito, outro = (" ".join(str(m.get(c) or "").split()) for c in ("motivo", "outro"))
+    aconteceu = str(m.get("aconteceu") or "")
+    if aconteceu and aconteceu not in ACONTECEU:
+        raise ComplementoInvalido("escolha o que aconteceu para a secretaria precisar desta compra")
+    if len(outro) > LETRAS_DO_OUTRO or len(escrito) > LETRAS_DO_MOTIVO:
+        raise ComplementoInvalido(f"escreva o motivo em até {LETRAS_DO_OUTRO if len(outro) > LETRAS_DO_OUTRO else '1.000'} letras")
+    texto = motivo_da_pessoa({"motivo": escrito, "outro": outro}, quem, itens)
+    if texto and aconteceu not in ("", "outro") and not diz_algo(texto):
+        raise ComplementoInvalido("escreva o motivo numa frase, ou apague o que escreveu para usar a frase pronta")
+    return _dito_do_motivo(quem, itens, aconteceu, outro, texto)
+
+
+def _motivo_conferido(m: dict[str, Any], outros: list[dict[str, Any]], hoje: date, itens: list[dict[str, Any]], quem: str) -> dict[str, Any]:
+    dito, dia, vinculo = frase_conferida(m, itens, quem), str(m.get("data") or "")[:10], str(m.get("vinculo") or "").strip()
     try:
         cedo = date.fromisoformat(dia) < hoje
     except ValueError:
         raise ComplementoInvalido("escreva o dia em que a contratação precisa estar pronta") from None
     if cedo:
         raise ComplementoInvalido("o dia em que a contratação precisa estar pronta já passou. Escolha outro")
-    if m.get("prioridade") not in PRIORIDADES:
+    if PARA_O_GOVPLAN and m.get("prioridade") not in PRIORIDADES:
         raise ComplementoInvalido("a prioridade é baixa, média ou alta")
-    if vinculo and vinculo not in {o["referencia"] for o in outros}:
+    if PARA_O_GOVPLAN and vinculo and vinculo not in {o["referencia"] for o in outros}:
         raise ComplementoInvalido("o outro pedido não é desta secretaria")
-    return {"motivo": motivo, "data": dia, "prioridade": m["prioridade"], "vinculo": vinculo, **_sem_porque(motivo, itens)}
+    return {**dito, "data": dia,
+            **({"prioridade": m["prioridade"], "vinculo": vinculo} if PARA_O_GOVPLAN else {})}
 
 
-def _plano_conferido(plano: dict[str, Any]) -> dict[str, Any]:
-    """Só o sim ou o não da pessoa. A página aberta antes de 31/12/2026 ainda manda o número da linha, e quem escolheu uma linha disse que a compra está no plano."""
+def _do_govplan(gravado: dict[str, Any] | None) -> dict[str, Any]:
+    """A prioridade e a ligação que o pedido já tinha seguem gravadas quando a pessoa confirma de novo, mesmo fora da página."""
+    return {c: gravado["valor"][c] for c in ("prioridade", "vinculo") if gravado and c in gravado["valor"]}
+
+
+def _plano_conferido(plano: dict[str, Any], linhas: list[dict[str, Any]] | None = None, ano: int = 0) -> dict[str, Any]:
+    """O sim ou o não da pessoa. O sim leva o item da demanda que ela digitou, ou o lugar possível que ela escolheu ("item": "2027/106"), sempre entre as `linhas` da secretaria. O número que não está entre elas
+    não vai a papel nenhum, e fica só o sim. A página aberta antes de 31/12/2026 ainda manda o número da linha, e quem escolheu uma linha disse que a compra está no plano."""
     if plano.get("fora_do_plano"):
         return {"fora_do_plano": True}
+    linhas = linhas or []
+    achada = _a_demanda(" ".join(str(plano.get("demanda") or "").split())[:40], linhas, ano)
+    certa = achada["linhas"] if achada["situacao"] == "achada" else []
+    if item := str(plano.get("item") or ""):
+        escolhida = [l for l in linhas if demanda_no_plano.qual(l) == item]
+        if not escolhida:
+            raise ComplementoInvalido("o item escolhido não está no plano anual da sua secretaria. Responda de novo")
+        if certa and item not in map(demanda_no_plano.qual, certa):
+            raise ComplementoInvalido(f"a demanda {achada['demanda']} é de outro item do plano. Confira o número da demanda ou apague-o")
+        do_item = achada["demanda"] if item in map(demanda_no_plano.qual, achada["linhas"]) else None
+        return demanda_no_plano.valor_de(achada["linhas"] if do_item else escolhida[:1], do_item)
     if plano.get("no_plano") or str(plano.get("numero") or "").strip():
-        return {"no_plano": True}
+        return demanda_no_plano.valor_de(certa, achada["demanda"])
     raise ComplementoInvalido("diga se a compra está no plano anual de contratações")
 
 
@@ -724,13 +867,13 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
         raise ComplementoInvalido(NAO_MUDA_MAIS)
     _se_outra_confirmou(p["gravadas"], usuario_id, visto)
     itens, antes = {i["id"]: i for i in p["itens"]}, {(g["assunto"], g["item_id"]): g for g in p["gravadas"]}
-    novos: list[tuple[str, int | None, dict[str, Any]]] = [("motivo", None, _motivo_conferido(motivo, p["outros_pedidos"], hoje, p["itens"])), ("entrega", None, {**_entrega_conferida(entrega), **_e_servico(p["itens"])})]
+    novos: list[tuple[str, int | None, dict[str, Any]]] = [("motivo", None, {**_do_govplan(antes.get(("motivo", None))), **_motivo_conferido(motivo, p["outros_pedidos"], hoje, p["itens"], p["nome"])}), ("entrega", None, {**_entrega_conferida(entrega), **_e_servico(p["itens"])})]
     for v in variacoes:
         if v.get("item_id") not in itens:
             raise ComplementoInvalido("o item não é deste pedido")
         novos.append(("variacao", v["item_id"], _variacao_conferida(itens[v["item_id"]], v)))
     if not plano.get("depois"):                          # a página aberta antes de 31/12/2026, que ainda esperava a linha do plano
-        novos.append(("plano", None, _plano_conferido(plano)))
+        novos.append(("plano", None, _plano_conferido(plano, linhas_do_plano(con, p["secretaria"]), ano_da_compra(hoje))))
     novos.append(("dotacao", None, _dotacao_conferida(con, usuario_id, processo_id, dotacao, p["secretaria"])))
     if precos and (pesquisa := antes.get(("objeto", None))):
         novos.append(("objeto", None, _pesquisa_respondida(pesquisa["valor"], precos)))        # quem seguiu com as perguntas na tela já as viu, e a página da compra não pergunta de novo
@@ -756,14 +899,17 @@ def _numero_br(texto: Any) -> str:
 
 
 def falta_no_motivo(valor: dict[str, Any]) -> str:
-    return f" [FALTA: {O_PORQUE}]" if valor.get("falta_o_porque") else ""
+    falta = valor.get("falta_o_porque")          # antes de 01/01/2027 ficava gravado só que faltava
+    return f" [FALTA: {O_PORQUE if falta is True else falta}]" if falta else ""
 
 
 def prazo_do_motivo(valor: dict[str, Any]) -> str:
-    return f"A contratação precisa estar pronta até {date.fromisoformat(valor['data']).strftime('%d/%m/%Y')}. A prioridade é {valor['prioridade']}."
+    return f"A contratação precisa estar pronta até {date.fromisoformat(valor['data']).strftime('%d/%m/%Y')}." + (f" A prioridade é {valor.get('prioridade') or PRIORIDADES[1]}." if PARA_O_GOVPLAN else "")
 
 
 def vinculo_do_motivo(valor: dict[str, Any]) -> str:
+    if not PARA_O_GOVPLAN:
+        return ""
     return f"Esta compra depende do pedido {valor['vinculo']}." if valor.get("vinculo") else "Esta compra não depende de outro pedido."
 
 
@@ -781,7 +927,7 @@ def texto_da_pessoa(p: dict[str, Any] | None) -> str:
 def texto_do_assunto(assunto: str, valor: dict[str, Any], item: dict[str, Any] | None = None, confirmado: bool = True) -> str:
     """A frase pronta para o documento."""
     if assunto == "motivo":
-        return " ".join((valor["motivo"] + falta_no_motivo(valor), prazo_do_motivo(valor), vinculo_do_motivo(valor)))
+        return " ".join((valor["motivo"] + falta_no_motivo(valor), prazo_do_motivo(valor), vinculo_do_motivo(valor))).strip()
     if assunto == "entrega" and valor.get("servico"):
         etapas = f"em {valor['partes']} etapas, uma a cada {valor['cada_dias']} dias, e cada etapa começa" if valor["partes"] > 1 else "de uma vez só, e começa"
         return (f"O serviço será feito neste endereço: {valor['endereco'] or '[FALTA: o endereço do serviço]'}, {etapas} em até "
@@ -795,12 +941,18 @@ def texto_do_assunto(assunto: str, valor: dict[str, Any], item: dict[str, Any] |
         return f"{(item or {}).get('texto', 'O item')}: {', '.join(partes[:-1])}{' e ' if len(partes) > 1 else ''}{partes[-1]}." if partes else (
             "" if confirmado else f"{(item or {}).get('texto', 'O item')}: a quantidade por {valor['nome']} ainda não foi escrita.")
     if assunto == "plano":
-        return SEM_RESPOSTA_DO_PLANO if not confirmado else FORA_DO_PLANO if valor.get("fora_do_plano") else NO_PLANO
+        return SEM_RESPOSTA_DO_PLANO if not confirmado else FORA_DO_PLANO if valor.get("fora_do_plano") else demanda_no_plano.frase(valor)
     return verba_da_compra.frase(valor, confirmado)
 
 
+def _dividido_por_engano(g: dict[str, Any], item: dict[str, Any] | None) -> bool:
+    """A divisão que ninguém confirmou, num item que não varia. Até 01/01/2027 a bolinha de tênis de mesa saía dividida em números de calçado, e a sugestão ficou gravada."""
+    return bool(item) and g["assunto"] == "variacao" and not g["confirmado"] and not tamanhos_de_compras.varia(f"{item['texto']} {item.get('descricao') or ''}")
+
+
 def no_formato(gravadas: list[dict[str, Any]], itens: list[dict[str, Any]]) -> dict[str, Any]:
-    por_id, gravadas = {i["id"]: i for i in itens}, [g for g in gravadas if g["assunto"] != "objeto"]        # a pesquisa das medidas sai em compra["objeto"]
+    por_id = {i["id"]: i for i in itens}
+    gravadas = [g for g in gravadas if g["assunto"] != "objeto" and not _dividido_por_engano(g, por_id.get(g["item_id"]))]        # a pesquisa das medidas sai em compra["objeto"]
     saida: dict[str, Any] = {"motivo": None, "entrega": None, "variacoes": [], "linha_do_plano": None, "dotacao": None}
     for g in gravadas:
         um = {**g["valor"], "texto": texto_do_assunto(g["assunto"], g["valor"], por_id.get(g["item_id"]), g["confirmado"]), "origem": g["origem"], "confirmado": g["confirmado"], "por": g["usuario_id"],

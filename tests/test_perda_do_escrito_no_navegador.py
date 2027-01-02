@@ -22,6 +22,7 @@ def completando(navegador, site):  # noqa: F811
     p = Pessoa(navegador, site, "saude", 1280, defeitos)
     _abre_o_pedido(p, central=False)
     p.pagina_dela = p.pg.url.split("&")[0]
+    p.pg.locator("label[for=aconteceu-1]").click()          # o clique traz a frase pronta, e ela escreve por cima
     return p
 
 
