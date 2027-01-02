@@ -700,7 +700,7 @@ def test_com_mais_de_uma_secretaria_a_pessoa_escolhe_e_sem_nenhuma_o_pedido_nao_
     assert (erro.inner_text(), campo.input_value()) == (visual.VARIAS_SECRETARIAS, "desenvolvimento")
     pg.fill("#t_1", "bola futsal"), pg.fill("#n_1", "2")
     playwright.expect(pg.locator("#i_1-campo")).to_be_visible()
-    pg.click("button.primary[value=abrir]")
+    pg.click("button.primary[value=abrir]", force=True)                                  # sem a secretaria o botão fica apagado, e o clique da pessoa leva ao campo dela
     assert campo.evaluate("c => [c.validationMessage, c === document.activeElement]") == [visual.VARIAS_SECRETARIAS, True] and _gravados(con) == []
     campo.fill("prefeitura de betim")
     assert recado.inner_text() == visual.NENHUMA_SECRETARIA and pg.locator("#pd-secretaria-opcoes").is_hidden()
@@ -886,7 +886,8 @@ def test_no_celular_a_frase_da_linha_nao_cobre_o_campo_seguinte(tela_do_pedido, 
     t.regra = lambda q: "cai"
     t.pg.fill("#t_1", "bola 4")
     t.pg.press("#t_1", "Tab")
-    assert t.pg.evaluate(botao) == antes and t.pg.evaluate(sobra) <= 0
+    # o tela.js segura a altura da linha em pontos inteiros, e com a borda do Procurar outro termo (Decisão 422) ela tem fração. O que não pode é andar 1 ponto
+    assert abs(t.pg.evaluate(botao) - antes) < 1 and t.pg.evaluate(sobra) <= 0
     playwright.expect(t.pg.locator("tr[data-linha='1'] [data-item]")).to_contain_text(f"Linha 1: {visual.LINHA_SEM_RESPOSTA}", timeout=8000)
     assert t.pg.evaluate(sobra) <= 0
 
@@ -931,7 +932,7 @@ def test_a_secretaria_em_branco_aparece_embaixo_da_barra_do_alto(navegador, con,
         t.pg.fill(f"#t_{n}", f"zzzqqq {n}"), t.pg.fill(f"#n_{n}", "2")
         playwright.expect(t.pg.locator(f"tr[data-linha='{n}'] [data-outro-item]")).to_be_visible()
     t.pg.evaluate("scrollTo(0, document.body.scrollHeight)")
-    t.pg.click("button.primary[value=abrir]")
+    t.pg.click("button.primary[value=abrir]", force=True)      # sem a secretaria o botão fica apagado, e o clique da pessoa leva ao campo dela
     campo = t.pg.locator("#pd-secretaria-campo")
     playwright.expect(campo).to_be_focused()
     assert campo.evaluate("c => c.validationMessage") == visual.FALTA_ESCOLHER_A_SECRETARIA and campo.evaluate(A_VISTA)
