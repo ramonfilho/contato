@@ -16,13 +16,14 @@ from __future__ import annotations
 
 import datetime as dt
 import functools
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from psycopg.types.json import Jsonb
 
 from contato import acesso_do_piloto, config, db, etapas_da_compra
-from contato.frases_das_intencoes import ENTRAR, NAO
+from contato.frases_das_intencoes import ENTRAR, NAO, o_prazo_terminou, venceu
 
 CHAVE_DA_COPIA = "intencoes_de_registro_copiadas_em"
 A_COPIA_JA_RODOU = 8          # as duas primeiras chamadas do dia são às 5 e às 7 horas (contato/lambdas/compras_leitor.py)
@@ -166,6 +167,24 @@ def ler(con: db.Conexao, n: dict[str, Any] | None, agora: dt.datetime | None = N
 
 # ---------- a resposta ----------
 
+def dia_do_estudo(compra: Mapping[str, Any]) -> dt.date:
+    """O dia em que o quadro do estudo confere o prazo: hoje, enquanto o estudo está com a secretaria, e o dia do envio depois dele, porque o que alguém lê para aprovar não muda."""
+    s = etapas_da_compra.situar(compra)
+    envios = [a["feito_em"] for a in compra["andamentos"] if (a["etapa"], a["acao"]) == ("estudo-tecnico", "enviou")]
+    if not envios or (s["etapa"], s["vez"]) == ("estudo-tecnico", etapas_da_compra.SECRETARIA):
+        return _agora().date()
+    return dt.datetime.fromisoformat(envios[-1]).astimezone(db.FUSO).date()
+
+
+def _por_que_nao_entra(con: db.Conexao, visto: Mapping[str, Any], qual: str) -> str:
+    """O prazo que terminou com a página aberta é dito com a data. A intenção que o governo tirou da lista antes do prazo fica com a outra frase."""
+    a = next((a for a in visto["achadas"] if a["qual"] == qual), None)
+    if a is None and (m := re.fullmatch(r"(\d{6})-(\d{4})-(\d{1,9})", qual)):
+        linha = con.execute("SELECT fim_em FROM intencao_de_registro_de_precos WHERE unidade = %s AND ano = %s AND sequencial = %s", (m[1], int(m[2]), int(m[3]))).fetchone()
+        a = {"fim_em": linha["fim_em"].isoformat()} if linha else None
+    return o_prazo_terminou(a) if a and venceu(a, _agora().date()) else FORA_DO_PRAZO
+
+
 def responder(con: db.Conexao, usuario_id: int, processo_id: int, *, resposta: str | None = None, qual: str | None = None) -> dict[str, Any]:
     """Guarda o que a compra viu e a resposta. Sem ninguém comprando o item, guarda só a consulta. A resposta é uma só para todas, e em Entrar ela diz em qual."""
     from contato import compra_em_andamento  # ela lê este arquivo
@@ -177,10 +196,12 @@ def responder(con: db.Conexao, usuario_id: int, processo_id: int, *, resposta: s
     visto = compra["intencoes"]
     if visto is None or visto["copiada_em"] is None or visto["achadas"] and resposta is None:          # sem a tabela, sem nenhuma cópia ainda, ou com a pergunta por responder, não há o que guardar
         return {"feito": False}
-    if resposta and not visto["achadas"] or qual and not any(a["qual"] == qual and a["fim_em"] >= _agora().date().isoformat() for a in visto["achadas"]):
-        raise compra_em_andamento.CompraInvalida(FORA_DO_PRAZO)
     if visto["gravada"] and (visto["resposta"], visto["qual"]) == (resposta, qual):
         return {"feito": True}
+    if qual and not any(a["qual"] == qual and not venceu(a, _agora().date()) for a in visto["achadas"]):
+        raise compra_em_andamento.CompraInvalida(_por_que_nao_entra(con, visto, qual))
+    if resposta and not visto["achadas"]:
+        raise compra_em_andamento.CompraInvalida(FORA_DO_PRAZO)
     cadastro = compra_em_andamento.do_cadastro(con, usuario_id, processo_id)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         if not etapas_da_compra.pode_responder_as_intencoes({"id": usuario.id, "papel": usuario.papel}, compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)):
