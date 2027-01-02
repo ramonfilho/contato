@@ -9,3 +9,5 @@
 - Saiu o aviso "O valor passou do limite" do quadro Forma da compra.
 - Nenhuma tabela, coluna ou migração nova.
 - Testes: `tests/test_forma_da_compra.py`, com o de que outra secretaria não vê nem responde a compra que voltou.
+- Na etapa 7 da compra sem disputa, a tela diz o nome do documento dela, como "O aviso da dispensa", no lugar de "O edital" (`o_edital` em `contato/etapas_da_compra.py`).
+- Na requisição da compra sem estudo, o motivo do pedido sai uma vez só (`sem_o_motivo` em `contato/estudo_dispensado.py`). O texto aprovado não muda.

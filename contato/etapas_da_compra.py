@@ -47,6 +47,11 @@ def _do_fim_sem_disputa(compra: dict[str, Any]) -> tuple[str, str] | None:
     return forma_da_compra.O_QUE_FECHA.get(forma_da_compra.gravada(compra))
 
 
+def o_edital(compra: dict[str, Any]) -> str:
+    """O edital, ou o que fica no lugar dele na compra sem disputa, com o artigo: "o aviso da dispensa"."""
+    return (_do_fim_sem_disputa(compra) or ("o edital",))[0]
+
+
 def nome_do_documento(compra: dict[str, Any], tipo: str) -> str:
     """O nome do documento nesta compra. Sem licitação não há edital: o lugar dele é do aviso da dispensa, da justificativa da inexigibilidade ou do pedido pela ata."""
     if tipo in DOCUMENTOS["edital"] and (dois := _do_fim_sem_disputa(compra)):

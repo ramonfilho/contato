@@ -112,7 +112,7 @@ def com_a_forma_de_agora(compra: Mapping[str, Any], da_pessoa: str) -> str | Non
     if len(aprovados) < 2 or aprovados[-1] == aprovados[-2]:
         return None
     agora = _da_forma(compra)
-    velhos = {p + fim for a in compra["andamentos"] if a["etapa"] in ("estudo-tecnico", "termo-de-referencia") for p in str(a.get("justificativa") or "").split("\n\n") if p for fim in ("", DO_ESTUDO, DO_TERMO)}
+    velhos = {p + fim for a in compra["andamentos"] if a["etapa"] in ("estudo-tecnico", "termo-de-referencia") for dita in [str(a.get("justificativa") or "")] for p in (*dita.split("\n\n"), *map(str.strip, estudo_dispensado.sem_o_motivo(compra, dita).split("\n\n"))) if p for fim in ("", DO_ESTUDO, DO_TERMO)}
     velhos |= set(estudo_dispensado.da_emergencia(compra))          # o texto da emergência não fica em nenhuma aprovação, porque ninguém o aprova
     ficam = [p for p in re.split(r"\n\s*\n", da_pessoa.strip()) if p in agora or p not in velhos]
     return "\n\n".join([*ficam, *(p for p in agora if p not in ficam)])

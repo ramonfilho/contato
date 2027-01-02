@@ -1075,3 +1075,12 @@ def test_a_dotacao_da_compra_sem_licitacao_nao_fala_em_edital(quem):  # noqa: F8
     dispensa_ate(quem, compra, "requisicao")
     textos = " ".join(p["texto"] or "" for p in documento(quem["saude"], compra)[1].values())
     assert "confirma a dotação antes de a compra seguir" in textos and "edital" not in textos
+
+
+def test_na_dispensa_o_motivo_sai_uma_vez_e_a_etapa_7_nao_fala_em_edital(quem, site):  # noqa: F811
+    compra = sem_estudo(quem)
+    dispensa_ate(quem, compra, "edital")
+    texto = documento(quem["saude"], compra)[1]["motivo"]["texto"]
+    assert texto.count(DO_PEDIDO.rstrip(".")) == 1 and "Esta compra pede" in texto and "O motivo do pedido" not in texto
+    pagina = site.pagina("central", "/documento", f"processo={compra}&tipo=edital")
+    assert "O aviso da dispensa só segue para o parecer com estes dados preenchidos." in pagina and "O edital só segue" not in pagina

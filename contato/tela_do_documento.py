@@ -256,8 +256,8 @@ def _o_termo_precisa_voltar(documento: dict, base: str, cascata: dict, compra: d
         linhas.insert(0, f'<b>Dotação orçamentária</b>: o termo foi aprovado com {_e(verba["antes"] or "a verba em branco")}, e agora vale {_e(verba["agora"])}, trocada por {_e(verba["quem"])}, {tc.quando(verba["quando"])}. '
                          "O texto dele já diz a nova, e falta aprovar de novo.")
     if etapas.quem_devolve_o_termo(cascata["usuario"], compra):
-        linhas.append(("O Anexo I do edital é o termo aprovado, e ele não muda sozinho. Devolvido, o termo chega à secretaria com estas frases, e ela escolhe as que mudam. " if diz else "")
-                      + ("A secretaria só confere e envia, sem escrever nada." if verba and not diz else "" if verba else "Se o termo está certo, o edital segue com ele como está."))
+        linhas.append((f'{"O termo aprovado não muda sozinho" if forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)) else "O Anexo I do edital é o termo aprovado, e ele não muda sozinho"}. Devolvido, o termo chega à secretaria com estas frases, e ela escolhe as que mudam. ' if diz else "")
+                      + ("A secretaria só confere e envia, sem escrever nada." if verba and not diz else "" if verba else f"Se o termo está certo, {etapas.o_edital(compra)} segue com ele como está."))
         certo = ('<button class="br-button secondary small" type="submit" name="acao" value="esta_certo" aria-label="Está certo assim, no termo de referência">Está certo assim</button>'
                  if not verba else "")
         volta = (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, tipo=tipo, visto=documento.get("o_termo_visto") or "")}'
@@ -297,8 +297,9 @@ def _acoes(base: str, cascata: dict, compra: dict, tipo: str, de: str, devolvend
         preso = do_edital and (faltas > 0 or volta_o_termo)
         envio = lambda classe: (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="enviou", por=etapas.quem_escreve(tipo), etapa=etapa, tipo=tipo)}'
                                 f'<button class="br-button primary{classe}" type="submit"{" disabled" if preso else ""}>{dito}</button></form>')
-        texto = ("Antes de seguir, o termo de referência precisa dizer o mesmo que o edital. O aviso no alto da página mostra o que ficou diferente e devolve o termo." if volta_o_termo
-                 else f"O edital só segue para {etapas.para_onde_vai_o_edital(compra)} com estes dados preenchidos. Os números da capa ficam para o fim." if preso
+        do_fim = etapas.o_edital(compra)
+        texto = (f"Antes de seguir, o termo de referência precisa dizer o mesmo que {do_fim}. O aviso no alto da página mostra o que ficou diferente e devolve o termo." if volta_o_termo
+                 else f"{do_fim[0].upper()}{do_fim[1:]} só segue para {etapas.para_onde_vai_o_edital(compra)} com estes dados preenchidos.{' Os números da capa ficam para o fim.' if do_fim == 'o edital' else ''}" if preso
                  else f'{"Falta 1 dado" if faltas == 1 else f"Faltam {faltas} dados"}. Dá para enviar assim, e quem recebe vê o que falta.{" O PDF da requisição só sai com tudo preenchido. Depois da aprovação o texto não muda mais, e ele sai com a falta marcada." if tipo == "requisicao" else ""}' if faltas else "Depois de enviar, o texto não muda até a resposta chegar.")
         return f"Pronto? Mande para {etapas.para_onde_vai_o_edital(compra)}." if do_edital else "Pronto? Envie para aprovação.", f'<p>{texto}{_e(quem_responde)}</p><div class="acoes-linha">{envio("")}</div>', envio(" small")
     return "", "", ""
