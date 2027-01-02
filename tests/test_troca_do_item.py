@@ -56,9 +56,9 @@ def test_antes_do_estudo_o_item_o_nome_e_o_modelo_mudam_e_o_que_ela_escreveu_vol
     assert [(i["texto"], float(i["quantidade"])) for i in c["itens"]] == [("maca hospitalar", 3)] and c["processo"]["titulo"] == "Pedido de 3 x maca hospitalar"
     assert c["modelo"] is None and ponto(eu, compra)["momento"] == "pedido"
     assert c["trocas"][0]["refaz"] == ["modelo", "complemento"] and c["trocas"][0]["mudou"][0]["antes"]["texto"] == "cadeira de rodas"
-    # o motivo citava a cadeira: ele sai da sugestão e aparece na origem. A entrega dela volta, e nada fica confirmado sozinho
+    # o motivo citava a cadeira, e fica no campo como ela o escreveu. A entrega dela volta, e nada fica confirmado sozinho
     p = certo("complemento.ler", usuario_id=eu, processo_id=compra)["pedido"]
-    assert "cadeira" not in p["motivo"]["motivo"] and "A cadeira de rodas atende o posto novo" in p["motivo"]["origem"] and p["motivo"]["data"] == "2030-01-10"
+    assert p["motivo"]["motivo"] == "A cadeira de rodas atende o posto novo do bairro." and p["motivo"]["data"] == "2030-01-10"
     assert p["entrega"]["endereco"] == "Rua A, 10" and not p["entrega"]["confirmado"] and not p["motivo"]["confirmado"] and not p["dotacao"]["confirmado"]
     completar(eu, compra, "A maca atende o posto novo do bairro.")                            # e confirma de novo, para o item novo
     assert ler(eu, compra)["pedido"]["motivo"]["motivo"].startswith("A maca")
@@ -92,10 +92,11 @@ def test_o_que_ela_digitou_e_nao_confirmou_continua_na_pagina_depois_da_troca(qu
     for vez in range(2):
         pagina = site.pagina("saude", "/completar", f"processo={compra}")
         assert ">A cadeira de rodas do posto quebrou ontem.</textarea>" in pagina and ">Rua Nova, 45</textarea>" in pagina
-        assert "O item deste pedido mudou depois que você escreveu." in pagina and "Tamanho de cadeira de rodas, ainda sem confirmar:</strong> Grande: 2" in pagina and "A compra não está no plano." in pagina
+        assert "data-confira-o-motivo" in pagina and "Tamanho de cadeira de rodas, ainda sem confirmar:</strong> Grande: 2" in pagina and "A compra não está no plano." in pagina
         rascunhar(eu, compra, motivo="A cadeira de rodas do posto quebrou ontem.", endereco="Rua Nova, 45")          # a página grava sozinha por cima, e o texto de antes continua
     completar(eu, compra, "A maca atende o posto.")
-    assert "O item deste pedido mudou" not in site.pagina("saude", "/completar", f"processo={compra}")
+    depois = site.pagina("saude", "/completar", f"processo={compra}")
+    assert "data-item-novo" not in depois and "data-confira-o-motivo" not in depois
 
 
 def test_o_texto_confirmado_do_item_de_antes_aparece_inteiro_e_sobrevive_a_outra_troca(quem, site):  # noqa: F811
@@ -103,7 +104,8 @@ def test_o_texto_confirmado_do_item_de_antes_aparece_inteiro_e_sobrevive_a_outra
     longo = "A cadeira de rodas atende o posto novo. " + "Cada palavra conta. " * 40 + "Fim do motivo."
     completar(eu, compra, longo)
     trocar(eu, compra, texto="maca hospitalar")
-    assert f"<strong>Motivo:</strong> {longo}</li>" in site.pagina("saude", "/completar", f"processo={compra}")
+    pagina = site.pagina("saude", "/completar", f"processo={compra}")
+    assert f">{longo}</textarea>" in pagina and "data-confira-o-motivo" in pagina and "responda de novo ao plano anual" in pagina and "<strong>Motivo:</strong>" not in pagina
     completar(eu, compra, "O posto abre em março.")
     for texto in ("cama", "berço"):          # o motivo que não cita o item volta, é confirmado como está, e volta outra vez
         trocar(eu, compra, texto=texto, visto=ler(eu, compra)["trocas"][-1]["id"])
@@ -385,3 +387,76 @@ def test_depois_de_editar_o_continuar_volta_a_pagina_do_pedido(quem):  # noqa: F
     assert onde_parou.falta_completar(c, s) and "/completar?processo=" in tela_da_compra.continua_em("", compra, s, onde_parou.falta_completar(c, s))
     completar(eu, compra, "A maca atende o posto novo.")
     assert not onde_parou.falta_completar(ler(eu, compra), ponto(eu, compra))
+
+
+def _com_duas_linhas(eu):
+    """Um pedido de cadeira e maca, com o modelo escolhido e tudo preenchido."""
+    compra = abrir(eu)
+    certo("compra.trocar_item", usuario_id=eu, processo_id=compra, itens=[{**LINHA, "item_id": ler(eu, compra)["itens"][0]["id"]}, {**LINHA, "texto": "maca hospitalar", "quantidade": "3"}], visto=0)
+    completar(eu, compra, "O posto novo precisa de 2 cadeira de rodas e de maca hospitalar.")
+    escolher(eu, compra)
+    return compra
+
+
+def _editar(eu, compra, itens):
+    c = ler(eu, compra)
+    return certo("compra.trocar_item", usuario_id=eu, processo_id=compra, itens=itens(c["itens"]), visto=c["trocas"][-1]["id"])
+
+
+def _linha(i, **muda):
+    return {**LINHA, "item_id": i["id"], "texto": i["texto"], "quantidade": str(float(i["quantidade"])), **muda}
+
+
+def test_mudar_a_quantidade_e_tirar_uma_linha_deixam_o_resto_como_estava(quem, site):  # noqa: F811
+    """Ramon, lista de 02/01/2027, item 151: "mude uma quantidade e tire uma linha. O resto deve ficar igual." """
+    eu = quem["saude"]
+    compra = _com_duas_linhas(eu)
+    antes = ler(eu, compra)
+    assert _editar(eu, compra, lambda i: [_linha(i[1], quantidade="5")]) == {"trocou": 2}
+    c = ler(eu, compra)
+    assert [(i["texto"], float(i["quantidade"])) for i in c["itens"]] == [("maca hospitalar", 5)]
+    assert c["modelo"]["id"] == antes["modelo"]["id"] and c["trocas"][-1]["refaz"] == [] and c["falta_no_pedido"] == antes["falta_no_pedido"] == []
+    for nome in ("motivo", "entrega", "linha_do_plano", "dotacao"):
+        assert c["pedido"][nome] == antes["pedido"][nome], nome
+    assert ponto(eu, compra)["etapa"] == "estudo-tecnico"
+    pagina = site.pagina("saude", "/completar", f"processo={compra}&feito=trocou")
+    assert pagina.count("data-confira-o-motivo") == 1 and "data-item-novo" not in pagina and "para o item de antes" not in pagina and "br-message warning" not in pagina
+
+
+def test_a_frase_pronta_do_motivo_sai_com_a_quantidade_nova_e_continua_confirmada(quem):  # noqa: F811
+    eu, compra = quem["saude"], abrir(quem["saude"])
+    certo("complemento.ler", usuario_id=eu, processo_id=compra)
+    r = certo("complemento.confirmar", usuario_id=eu, processo_id=compra, motivo={"motivo": "", "aconteceu": "acabou", "data": "2030-01-10"}, entrega={"endereco": "Rua A, 10", "partes": "1", "prazo_dias": "15", "prazo_uteis": False},
+              variacoes=[], plano={"no_plano": True}, dotacao={"registro_de_precos": True})
+    assert "recusado" not in r, r
+    trocar(eu, compra, texto="cadeira de rodas", quantidade="7")
+    m = ler(eu, compra)["pedido"]["motivo"]
+    assert "7 unidades de cadeira de rodas" in m["motivo"] and m["confirmado"] and m["aconteceu"] == "acabou" and m["data"] == "2030-01-10"
+
+
+def test_os_tamanhos_escritos_ficam_e_esperam_conferencia_quando_o_total_muda(quem):  # noqa: F811
+    eu, compra = quem["saude"], abrir(quem["saude"])
+    trocar(eu, compra, texto="camiseta de malha")          # a cadeira não se divide em tamanhos
+    item = ler(eu, compra)["itens"][0]["id"]
+    certo("complemento.ler", usuario_id=eu, processo_id=compra)
+    r = certo("complemento.confirmar", usuario_id=eu, processo_id=compra, motivo={"motivo": "O posto abre em março.", "data": "2030-01-10"}, entrega={"endereco": "Rua A, 10", "partes": "1", "prazo_dias": "15", "prazo_uteis": False},
+              variacoes=[{"item_id": item, "nome": "tamanho", "partes": [{"nome": "G", "quantidade": "2"}]}], plano={"no_plano": True}, dotacao={"registro_de_precos": True})
+    assert "recusado" not in r, r
+    trocar(eu, compra, texto="camiseta de malha", quantidade="7", visto=ler(eu, compra)["trocas"][-1]["id"])
+    [v] = ler(eu, compra)["pedido"]["variacoes"]
+    assert v["partes"][0]["nome"] == "G" and not v["confirmado"]
+
+
+@pytest.mark.parametrize("misto", [False, True], ids=["item novo", "item novo, quantidade e linha a menos"])
+def test_o_item_novo_pergunta_de_novo_o_modelo_e_o_plano_e_diz_por_que(quem, site, misto):  # noqa: F811
+    eu = quem["saude"]
+    compra = _com_duas_linhas(eu)
+    nova = {**LINHA, "texto": "cama", "quantidade": "1"}
+    _editar(eu, compra, lambda i: [_linha(i[1], quantidade="5"), nova] if misto else [*map(_linha, i), nova])
+    c = ler(eu, compra)
+    assert c["modelo"] is None and "plano" in c["falta_no_pedido"]
+    pagina = site.pagina("saude", "/completar", f"processo={compra}")
+    assert "Um item deste pedido é novo ou foi trocado por outro. Por isso, responda de novo ao plano anual e escolha de novo a compra que serve de modelo." in pagina
+    assert ">O posto novo precisa de 2 cadeira de rodas e de maca hospitalar.</textarea>" in pagina and "Rua A, 10" in pagina and ("data-confira-o-motivo" in pagina) == misto
+    _editar(eu, compra, lambda i: [_linha(x, quantidade="9") for x in i])          # o ajuste depois do item novo não responde por ela
+    assert ler(eu, compra)["modelo"] is None and "data-item-novo" in site.pagina("saude", "/completar", f"processo={compra}")
