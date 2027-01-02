@@ -397,10 +397,12 @@ def bloco_do_modelo(base: str, cascata: dict, compra: dict, marcado: str) -> str
     m, numero = compra["modelo"], compra["processo"]["id"]
     if modelo_em_tres.cabe(cascata, compra) and not compra.get("de_obra"):
         return modelo_em_tres.lugar(base, numero, escolhida=marcado)
+    if modelo_em_tres.ainda_sem(cascata, compra):
+        return modelo_em_tres.lugar(base, numero, escolhida=marcado or modelo_em_tres.SEM)
     if m is None:
         dito = "A obra não usa modelo." if compra.get("de_obra") else "Quem escolhe é a secretaria que fez o pedido."
     else:
-        dito = "A compra segue sem modelo." if m["origem"] == "sem_modelo" else f'{m["objeto"]}, {m["orgao"]}'
+        dito = modelo_em_tres.por_que_sem(cascata["usuario"]["id"], compra) if m["origem"] == modelo_em_tres.SEM else f'{m["objeto"]}, {m["orgao"]}'
     troca = f'<p><a href="{tc.endereco(base, tc.MODELO, numero, de="compra")}">Trocar o modelo</a></p>' if m is not None and etapas.pode_escolher_o_modelo(cascata["usuario"], compra, "estudo_tecnico") else ""
     return f'<fieldset class="so-para-ler" data-assunto="modelo-da-compra"><legend>Compra que serve de modelo</legend><p>{_e(dito)}</p>{troca}</fieldset>'
 
@@ -644,7 +646,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         retorno = fonte.confirmar_complemento(usuario_id, numero, {**enviado, "seguir": campos.get("acao") == "seguir" or campos.get("seguir") == "1"})
         faltam = retorno.get("faltam") or []
         if not retorno.get("recusado") and not faltam:
-            if modelo_em_tres.cabe(cascata, compra):          # as três estavam na página, e o mesmo clique confirma a compra que serve de modelo. Sem elas, a página da compra pergunta
+            if modelo_em_tres.cabe(cascata, compra) or modelo_em_tres.ainda_sem(cascata, compra) and campos.get(modelo_em_tres.CAMPO) != modelo_em_tres.SEM:          # as três estavam na página, e o mesmo clique confirma a compra que serve de modelo. Sem elas, a página da compra pergunta
                 modelo_em_tres.gravar(fonte, usuario_id, numero, campos, segredo)
             elif tc.etapas.situar(compra)["momento"] == "completar":          # a emergência só esperava por isto para seguir aos preços
                 fonte.seguir_a_sugestao(usuario_id, numero)
