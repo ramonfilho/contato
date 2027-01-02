@@ -3,12 +3,14 @@
 Para que serve: "Tem que ter a opção de trocar item depois que o pedido abre. Isso fica aberto até a aprovação do Estudo Técnico." (Ramon). Depois dela, a pessoa cancela o pedido e faz outro.
 Entrada: o pedido aberto e as linhas dele como a pessoa as deixou, com o texto, a quantidade, a unidade e o item do Catálogo Federal.
 Processamento: a linha que mudou é trocada no mesmo lugar, e a tabela troca_do_item (migração 0077) guarda o que era, o que ficou e o corte: a última linha, nas outras tabelas, que era do item de antes.
-O que dependia dele é feito de novo: o modelo, o estudo técnico, a ficha da compra, o envio que esperava aprovação, e o motivo, os tamanhos, o plano anual e a verba. Os preços já se refazem sozinhos, porque
+Quando só muda a quantidade ou a unidade, ou uma linha sai (`so_ajusta`), o modelo e o que a pessoa preencheu na página do pedido ficam como estavam. Quando entra item novo, ou um item é trocado por outro, o modelo e
+o plano anual são perguntados de novo, e o resto volta escrito para ela confirmar. Nos dois casos o estudo técnico, a ficha da compra e o envio que esperava aprovação são refeitos. Os preços já se refazem sozinhos, porque
 cada pesquisa guarda o item como ele estava (contato/pesquisa_de_precos.py). Nada é apagado: quem lê só conta o que veio depois do corte. O que a pessoa tinha escrito volta como sugestão (`devolver_o_escrito`).
 Saída: {"trocou": quantas linhas}. O pedido cancelado fica no campo `cancelado` de campo_da_compra."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 from typing import Any
@@ -28,6 +30,30 @@ def passou_do_estudo(compra: Mapping[str, Any]) -> bool:
     """O estudo técnico já foi aprovado, ou a compra que segue sem ele já saiu da etapa dele: com a justificativa aceita ou, na emergência, quando passa aos preços (Decisão 413, 01/01/2027).
     Não reabre, mesmo que a compra volte depois."""
     return compra["processo"]["etapa"] not in estudo_dispensado.ATE_O_ESTUDO or any(m["para_etapa"] not in estudo_dispensado.ATE_O_ESTUDO for m in compra["movimentos"])
+
+
+def outro_item(m: Mapping[str, Any]) -> bool:
+    """A linha entrou, saiu ou passou a ser de outra coisa. A que só mudou a quantidade ou a unidade continua a mesma."""
+    return not m["antes"] or not m["depois"] or any(m["antes"][c] != m["depois"][c] for c in ("tipo", "codigo", "texto"))
+
+
+def so_ajusta(t: Mapping[str, Any]) -> bool:
+    """A edição só mexeu em quantidade e unidade, ou tirou linha. O que a pessoa preencheu continua valendo (02/01/2027)."""
+    return all(m["antes"] and (not m["depois"] or not outro_item(m)) for m in t["mudou"])
+
+
+def motivo_por_conferir(trocas: Sequence[Mapping[str, Any]], itens: Iterable[Mapping[str, Any]], motivo: Mapping[str, Any], texto: str) -> bool:
+    """O motivo que a pessoa escreveu cita um item que saiu, ou a quantidade de antes. O texto fica como está, e a página pede para conferir."""
+    de_agora, dito = {str(i["texto"]).casefold()[:60] for i in itens}, str(texto or "").casefold()
+    for t in trocas or ():
+        if motivo.get("confirmado") and str(motivo.get("em") or "") > t["feita_em"]:          # ela já confirmou depois desta edição
+            continue
+        for m in (m for m in t["mudou"] if m["antes"]):
+            nome, era = m["antes"]["texto"].casefold()[:60], m["antes"]["quantidade"].replace(".", ",")
+            outra_conta = m["depois"] and m["antes"]["quantidade"] != m["depois"]["quantidade"] and re.search(rf"(?<![\d,.]){re.escape(era)}(?![\d,.]*\d)", dito)
+            if nome in dito and (nome not in de_agora or outra_conta):
+                return True
+    return False
 
 
 def no_banco(v: Any) -> bool:
@@ -129,26 +155,50 @@ def trocar_item(con: Any, usuario_id: int, processo_id: int, *, itens: Any, vist
         for d in novas:
             posta = a.execute("INSERT INTO item_do_pedido (processo_id, tipo, codigo, descricao, texto, quantidade, unidade) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id", (processo_id, *(d[c] for c in CAMPOS))).fetchone()
             mudou.append({"item_id": posta["id"], "antes": None, "depois": d})
-        agora, ponto = db.agora_iso(), etapas_da_compra.situar(compra)
-        refaz = [nome for nome, havia in (("modelo", compra["modelo"] is not None), ("estudo", "estudo_tecnico" in compra["documentos"]),
+        agora, ponto, ajusta = db.agora_iso(), etapas_da_compra.situar(compra), so_ajusta({"mudou": mudou})
+        refaz = [nome for nome, havia in (("modelo", compra["modelo"] is not None and not ajusta), ("estudo", "estudo_tecnico" in compra["documentos"]),
                                           ("aprovacao", ponto["etapa"] == estudo_dispensado.ETAPA and ponto["momento"] in ("aprovar", "justificativa")),
-                                          ("complemento", a.execute("SELECT 1 FROM complemento_do_pedido WHERE processo_id = %s AND confirmado LIMIT 1", (processo_id,)).fetchone() is not None)) if havia]
+                                          ("complemento", not ajusta and a.execute("SELECT 1 FROM complemento_do_pedido WHERE processo_id = %s AND confirmado LIMIT 1", (processo_id,)).fetchone() is not None)) if havia]
         do_estudo = a.execute("SELECT valor FROM campo_da_compra WHERE processo_id = %s AND campo = %s ORDER BY id DESC LIMIT 1", (processo_id, estudo_dispensado.POR_QUE)).fetchone()
         if do_estudo and do_estudo["valor"]:          # a frase dela fica, e espera ser conferida (estudo_dispensado.que_caminho)
             refaz.append("justificativa")
-        if "complemento" not in refaz and complemento_do_pedido.tem_rascunho(a, usuario_id, processo_id):
+        if not ajusta and "complemento" not in refaz and complemento_do_pedido.tem_rascunho(a, usuario_id, processo_id):
             refaz.append("rascunho")
         cortes = {nome: a.execute(f"SELECT COALESCE(max(id), 0) AS n FROM {tabela} WHERE processo_id = %s", (processo_id,)).fetchone()["n"] for nome, tabela in TABELAS.items()}
+        if ajusta:          # o modelo e o que ela preencheu continuam valendo: o corte deles fica onde estava
+            cortes.update({nome: int(compra["trocas"][-1]["corte"][nome]) if compra["trocas"] else 0 for nome in ("modelo", "complemento")})
         titulo = processo_da_compra._titulo_do_pedido([(l["tipo"], l["codigo"], l["descricao"], Decimal(l["quantidade"]), l["texto"], l["unidade"]) for l in [*(depois[n] for n in antes if n in depois), *novas]])
         a.execute("INSERT INTO troca_do_item (processo_id, mudou, refaz, corte, titulo, usuario_id, feita_em) VALUES (%s, %s, %s, %s, %s, %s, %s)",
                   (processo_id, Jsonb(mudou), Jsonb(refaz), Jsonb(cortes), titulo, usuario_id, agora))
         for etapa, campo, tem in ((forma_da_compra.ETAPA, forma_da_compra.DO_SISTEMA, compra["forma"].get("do_sistema")), (estudo_dispensado.ETAPA, estudo_dispensado.CAMINHO, compra["sem_estudo"].get(estudo_dispensado.CAMINHO)),
-                                  (estudo_dispensado.ETAPA, estudo_dispensado.CAMPO, estudo_dispensado.chave(compra))):
+                                  (estudo_dispensado.ETAPA, estudo_dispensado.CAMPO, not ajusta and estudo_dispensado.chave(compra))):
             if tem:          # o que o sistema concluiu do item de antes e mora em campo_da_compra. O que a pessoa escreveu fica
                 compra_em_andamento._gravar_campo(a, usuario_id, processo_id, etapa, campo, None, agora)
         if compra["processo"]["etapa"] != "pedido":
             processo_da_compra._mover_em(a, usuario_id, processo_id, "devolucao", "pedido", "O item do pedido foi trocado.")
+        if ajusta:
+            _acertar_as_quantidades(a, usuario_id, processo_id, mudou, antes)
+    if ajusta and compra["modelo"] is not None:          # quem diz o caminho do estudo é a escolha do modelo, que aqui não se repete
+        cadastro = compra_em_andamento.do_cadastro(con, usuario_id, processo_id)
+        with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+            compra_em_andamento.decidir_o_caminho(a, usuario_id, processo_id, cadastro)
     return {"trocou": len(mudou)}
+
+
+def _acertar_as_quantidades(a: Any, usuario_id: int, processo_id: int, mudou: Sequence[Mapping[str, Any]], antes: Mapping[int, Mapping[str, Any]]) -> None:
+    """Depois de um ajuste, só o que repete a quantidade muda. A frase pronta do motivo sai com os números de agora, e a divisão em tamanhos que já não fecha com o total espera ser conferida, com o que ela escreveu."""
+    from contato import complemento_do_pedido as complemento
+    quem = a.execute("SELECT s.nome FROM processo p JOIN secretaria s ON s.id = p.secretaria_id WHERE p.id = %s", (processo_id,)).fetchone()["nome"]
+    itens = [dict(l) for l in a.execute("SELECT id, tipo, codigo, texto, descricao, quantidade, unidade FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (processo_id,)).fetchall()]
+    outra_conta = {m["item_id"] for m in mudou if m["depois"] and m["antes"]["quantidade"] != m["depois"]["quantidade"]}
+    for g in complemento._gravadas(a, processo_id):
+        v = g["valor"]
+        if g["assunto"] == "motivo" and not complemento.motivo_da_pessoa(v, quem, list(antes.values())):
+            novo = {**{k: x for k, x in v.items() if k != "falta_o_porque"}, **complemento._dito_do_motivo(quem, itens, v.get("aconteceu") or "", v.get("outro") or "")}
+            if novo != v:
+                complemento._gravar(a, usuario_id, processo_id, "motivo", None, novo, g["opcoes"], g["origem"], pelo_modelo=g["pelo_modelo"], confirmado=g["confirmado"])
+        elif g["assunto"] == "variacao" and g["confirmado"] and g["item_id"] in outra_conta and v.get("partes"):
+            complemento._gravar(a, usuario_id, processo_id, "variacao", g["item_id"], v, g["opcoes"], DE_ANTES)
 
 
 def itens_de_antes(itens: Iterable[Mapping[str, Any]], trocas: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -164,7 +214,7 @@ def itens_de_antes(itens: Iterable[Mapping[str, Any]], trocas: Iterable[Mapping[
 
 def devolver_o_escrito(a: Any, usuario_id: int, processo_id: int, gravadas: Sequence[Mapping[str, Any]], e_servico: Mapping[str, bool], gravar: Any, itens: Sequence[Mapping[str, Any]], quem: str) -> None:
     """Depois da troca o pedido ganha sugestões novas, e por cima delas volta, para a pessoa confirmar de novo, o que ela já tinha confirmado e ainda serve: a entrega, a verba, os tamanhos da linha que não
-    mudou e o motivo que ela escreveu. A frase do programa sai de novo com os itens de agora, e o motivo dela que cita o item de antes aparece só na origem."""
+    mudou e o motivo que ela escreveu, mesmo o que cita o item de antes. A frase do programa sai de novo com os itens de agora."""
     from contato import complemento_do_pedido as complemento
     trocas = ler_trocas(a, [processo_id]).get(processo_id)
     if not trocas:
@@ -179,31 +229,30 @@ def devolver_o_escrito(a: Any, usuario_id: int, processo_id: int, gravadas: Sequ
                 continue
             if not complemento.motivo_da_pessoa(valor, quem, itens_de_antes(itens, [t for t in trocas if t["corte"]["complemento"] >= g["id"]])):
                 valor = {**{k: x for k, x in valor.items() if k != "falta_o_porque"}, **complemento._dito_do_motivo(quem, list(itens), valor.get("aconteceu") or "", valor.get("outro") or "")}
-            elif _cita(mudou, valor.get("motivo")):
-                origem = f'Antes da troca do item, o motivo era: “{valor["motivo"][:400]}”'
-                valor = {**nova["valor"], **{k: valor[k] for k in ("data", "prioridade", "vinculo") if k in valor}}
         elif g["assunto"] == "entrega":
             valor = {**{k: x for k, x in valor.items() if k != "servico"}, **e_servico}
         elif g["assunto"] == "dotacao":
             opcoes = [o for o in ([nova["valor"], *nova["opcoes"]] if nova else []) if o.get("codigo") and o != valor]
-        elif g["assunto"] != "variacao" or g["item_id"] in {m["item_id"] for m in mudou}:          # o plano anual é do item, e a pessoa responde de novo
+        elif g["assunto"] != "variacao" or g["item_id"] in {m["item_id"] for m in mudou if outro_item(m)}:          # o plano anual é do item, e a pessoa responde de novo
             continue
         gravar(a, usuario_id, processo_id, g["assunto"], g["item_id"], json.loads(json.dumps(valor)), opcoes, origem, pelo_modelo=g["assunto"] == "dotacao")
 
 
 def o_que_era_do_item(v: Any, processo_id: int, rascunho: Mapping[str, Any] | None, itens: Sequence[Mapping[str, Any]], quem: str) -> list[dict[str, str]]:
-    """O que a pessoa escreveu para o item de antes e não volta nos campos: o motivo que o cita, os tamanhos do item que mudou e a resposta do plano anual, confirmados ou só no rascunho.
+    """O que a pessoa escreveu para o item de antes e não volta nos campos: os tamanhos do item que mudou e a resposta do plano anual, confirmados ou só no rascunho. O motivo só entra aqui se não está no campo.
     A página mostra o texto inteiro, para ela aproveitar o que servir, até confirmar de novo."""
     from contato import complemento_do_pedido as complemento
     trocas, do_rascunho = ler_trocas(v, [processo_id]).get(processo_id), list((rascunho or {}).get("do_item", ()))
     if not trocas or v.execute("SELECT 1 FROM complemento_do_pedido WHERE processo_id = %s AND id > %s AND assunto = 'motivo' AND confirmado LIMIT 1", (processo_id, trocas[-1]["corte"]["complemento"])).fetchone():
         return do_rascunho
+    no_campo = v.execute("SELECT valor->>'motivo' AS motivo FROM complemento_do_pedido WHERE processo_id = %s AND id > %s AND assunto = 'motivo' ORDER BY id DESC LIMIT 1",
+                         (processo_id, trocas[-1]["corte"]["complemento"])).fetchone()
     saida = []
     for g in v.execute("SELECT DISTINCT ON (assunto, item_id) id, assunto, item_id, valor, origem FROM complemento_do_pedido WHERE processo_id = %s AND confirmado AND id <= %s AND assunto IN ('motivo', 'variacao', 'plano') "
                        "ORDER BY assunto, item_id, id DESC", (processo_id, trocas[-1]["corte"]["complemento"])).fetchall():
         mudou = [m for t in trocas if t["corte"]["complemento"] >= g["id"] for m in t["mudou"]]
-        era = next((m["antes"] for m in mudou if m["item_id"] == g["item_id"]), None)
-        if g["assunto"] == "motivo" and g["origem"] in (DA_PESSOA, DE_ANTES) and _cita(mudou, g["valor"].get("motivo")) and complemento.motivo_da_pessoa(
+        era = next((m["antes"] for m in mudou if m["item_id"] == g["item_id"] and outro_item(m)), None)
+        if g["assunto"] == "motivo" and (no_campo is None or no_campo["motivo"] != g["valor"].get("motivo")) and g["origem"] in (DA_PESSOA, DE_ANTES) and _cita(mudou, g["valor"].get("motivo")) and complemento.motivo_da_pessoa(
                 g["valor"], quem, itens_de_antes(itens, [t for t in trocas if t["corte"]["complemento"] >= g["id"]])):
             saida.append({"nome": "Motivo", "texto": g["valor"]["motivo"]})
         elif g["assunto"] == "variacao" and era:

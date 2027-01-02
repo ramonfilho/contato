@@ -638,20 +638,21 @@ DO_ITEM_DE_ANTES = "do_item_de_antes"          # dentro do rascunho: o que ela t
 def sem_o_item_de_antes(rascunho: dict[str, Any], trocas: list[dict[str, Any]], itens: list[dict[str, Any]] | None = None, quem: str = "") -> dict[str, Any]:
     """O rascunho depois de uma troca do item. O motivo, a entrega e a verba ficam nos campos como ela os escreveu. `do_item` traz os tamanhos do item que mudou e a resposta do plano, para a página mostrar
     ao lado, e `mudou` diz que o item é outro desde que ela escreveu."""
-    campos, mudou = dict(rascunho["campos"]), {}
+    campos, mudou, desde = dict(rascunho["campos"]), {}, [t for t in trocas if rascunho["gravado_em"] <= t["feita_em"]]
+    outro = any(not troca_do_item.so_ajusta(t) for t in desde)          # só a quantidade, ou uma linha a menos, não tira nada do campo
     do_item = json.loads(campos.pop(DO_ITEM_DE_ANTES, "[]"))
-    for m in (m for t in trocas if rascunho["gravado_em"] <= t["feita_em"] for m in t["mudou"]):
+    for m in (m for t in desde for m in t["mudou"] if troca_do_item.outro_item(m)):
         mudou.setdefault(m["item_id"], m["antes"]["texto"] if m["antes"] else "")
-    if mudou and itens is not None and campos.get("motivo") and not motivo_da_pessoa(campos, quem, troca_do_item.itens_de_antes(itens, [t for t in trocas if rascunho["gravado_em"] <= t["feita_em"]])):
+    if desde and itens is not None and campos.get("motivo") and not motivo_da_pessoa(campos, quem, troca_do_item.itens_de_antes(itens, desde)):
         campos["motivo"] = ""          # a frase do programa sai de novo, com os itens e as quantidades de agora
     for item_id, texto in mudou.items():
         dela = [(campos.pop(f"v{item_id}n{k}", "").strip(), campos.pop(f"v{item_id}q{k}", "").strip()) for k in range(100)]
         nome = campos.pop(f"v{item_id}", "") or "tamanhos"
-        if ditas := ", ".join(f"{n or 'sem nome'}: {q or 'sem quantidade'}" for n, q in dela if n or q):
+        if outro and (ditas := ", ".join(f"{n or 'sem nome'}: {q or 'sem quantidade'}" for n, q in dela if n or q)):
             do_item.append({"nome": f"{nome[:1].upper()}{nome[1:]} de {texto}, ainda sem confirmar", "texto": ditas})
-    if mudou and (plano := campos.pop("plano", "")):
+    if outro and (plano := campos.pop("plano", "")):
         do_item.append({"nome": "Plano anual, ainda sem confirmar", "texto": "A compra não está no plano." if plano == "fora" else "A compra está no plano."})
-    return {**rascunho, "campos": campos, "do_item": do_item, "mudou": bool(mudou)}
+    return {**rascunho, "campos": campos, "do_item": do_item, "mudou": outro}
 
 
 def tem_rascunho(a: db.Conexao, usuario_id: int, processo_id: int) -> bool:
@@ -1047,7 +1048,7 @@ def _com_o_dia_util(g: dict[str, Any]) -> dict[str, Any]:
 def no_formato(gravadas: list[dict[str, Any]], itens: list[dict[str, Any]]) -> dict[str, Any]:
     por_id = {i["id"]: i for i in itens}
     gravadas = [_com_o_dia_util(_pela_regra_dos_textos(g)) for g in gravadas]
-    gravadas = [g for g in gravadas if g["assunto"] != "objeto" and not _dividido_por_engano(g, por_id.get(g["item_id"]))]        # a pesquisa das medidas sai em compra["objeto"]
+    gravadas = [g for g in gravadas if g["assunto"] != "objeto" and not (g["assunto"] == "variacao" and por_id and g["item_id"] not in por_id) and not _dividido_por_engano(g, por_id.get(g["item_id"]))]        # a pesquisa das medidas sai em compra["objeto"]
     saida: dict[str, Any] = {"motivo": None, "entrega": None, "variacoes": [], "linha_do_plano": None, "dotacao": None}
     for g in gravadas:
         um = {**g["valor"], "texto": texto_do_assunto(g["assunto"], g["valor"], por_id.get(g["item_id"]), g["confirmado"]), "origem": g["origem"], "confirmado": g["confirmado"], "por": g["usuario_id"],

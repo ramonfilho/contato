@@ -15,9 +15,10 @@ from contato.tela_visual import _e
 pode = troca_do_item.pode_trocar
 EDITAR = "Editar pedido"
 LEGENDA = "Mude o item, a quantidade ou a unidade, elimine uma linha ou ponha mais uma. A linha em que você não mexe fica como está."
-REFAZ = {"modelo": "O modelo sai, e você escolhe outro.", "estudo": "O estudo técnico que estava escrito sai da compra, com as correções feitas nele, e o sistema escreve outro.",
+AO_TROCAR = "Mudar a quantidade ou a unidade, ou eliminar uma linha, não muda o resto do pedido. Com um item novo, ou trocado por outro, você responde de novo ao plano anual e escolhe de novo o modelo."
+REFAZ = {"modelo": "O modelo saiu, e você escolhe outro.", "estudo": "O estudo técnico que estava escrito sai da compra, com as correções feitas nele, e o sistema escreve outro.",
          "aprovacao": "O envio que esperava aprovação foi retirado.",
-         "complemento": "O motivo, a entrega, os tamanhos, o plano anual e a verba esperam a sua confirmação de novo. O que você escreveu continua lá.",
+         "complemento": "O plano anual é perguntado de novo. O que você escreveu continua lá.",
          "rascunho": "O que você escreveu na página do pedido continua lá, para você conferir.",
          "justificativa": "A frase que você escreveu para seguir sem o estudo técnico continua guardada. Confira se ela ainda vale para o pedido de agora."}
 
@@ -44,9 +45,9 @@ def dados(base: str, compra: dict, visto: str | None = None) -> dict[str, Any]:
     d = compra["documentos"].get("estudo_tecnico")
     avisos = ["O estudo técnico que já está escrito sai da compra, com as correções feitas nele, e o sistema escreve outro para o item novo." if d and d["prontas"] else
               "O estudo técnico que o sistema está escrevendo para, e ele escreve outro para o item novo." if d else "",
-              "O envio que espera aprovação é retirado." if tc.etapas.situar(compra)["momento"] in ("aprovar", "justificativa") else "", "O modelo é escolhido de novo." if compra["modelo"] else "",
-              "O motivo, a entrega, o plano anual e a verba esperam a sua confirmação de novo, e o que você escreveu neles continua lá." if compra.get("pedido_andou") else "",
+              "O envio que espera aprovação é retirado." if tc.etapas.situar(compra)["momento"] in ("aprovar", "justificativa") else "",
               "A frase que você escreveu para seguir sem o estudo técnico fica, e você confere se ela ainda vale." if estudo_dispensado.porque_da_pessoa(compra) else ""]
+    do_resto = f'<p class="ajuda">{AO_TROCAR}</p>' if compra["modelo"] or compra.get("pedido_andou") else ""
     leva = f' <a href="{tc.pagina_do_documento(base, compra, "estudo_tecnico", "compra")}">Ver o estudo técnico de agora</a>' if d and d["prontas"] else ""
 
     def pagina(dentro: str, cascata: dict) -> str:
@@ -55,7 +56,7 @@ def dados(base: str, compra: dict, visto: str | None = None) -> dict[str, Any]:
     return {"rascunho": f"troca-{numero}-{_ultima(compra)}", "legenda": LEGENDA, "pagina": pagina,
             "campos": f'<input type="hidden" name="troca" value="{numero}"><input type="hidden" name="visto" value="{_e(visto)}">',
             "voltar": f'<a class="br-button secondary" href="{tc.endereco(base, "/completar", numero)}">Voltar sem mudar</a>',
-            "aviso": tc.recado("warning", "Se você mudar o pedido, o que dependia dele é refeito.", _e(" ".join(a for a in avisos if a)) + leva) if any(avisos) else ""}
+            "aviso": do_resto + (tc.recado("warning", "Se você mudar o pedido, o que dependia dele é refeito.", _e(" ".join(a for a in avisos if a)) + leva) if any(avisos) else "")}
 
 
 def botao_de_trocar(base: str, cascata: dict, compra: dict) -> str:
@@ -105,8 +106,19 @@ def o_que_mudou(compra: dict) -> str:
     if not compra.get("trocas"):
         return ""
     t = compra["trocas"][-1]
-    itens = "".join(f"<li>{_e(_a_mudanca(m))}</li>" for m in t["mudou"]) + "".join(f"<li>{_e(REFAZ[r])}</li>" for r in t["refaz"])
+    itens = "".join(f"<li>{_e(_a_mudanca(m))}</li>" for m in t["mudou"]) + "".join(f"<li>{_e(REFAZ[r])}</li>" for r in t["refaz"] if r not in ("modelo", "complemento", "rascunho"))          # estes três saem em por_que_de_novo
     return tc.recado("info", "O pedido foi mudado. Veja o que mudou.", f"<ul>{itens}</ul>")
+
+
+def por_que_de_novo(compra: dict) -> str:
+    """Uma frase, enquanto a pessoa não responde de novo ao que era do item de antes."""
+    refez = {r for t in compra.get("trocas") or () if not troca_do_item.so_ajusta(t) for r in t["refaz"]}
+    if not refez or troca_do_item.passou_do_estudo(compra):
+        return ""
+    do_plano = ("complemento" in refez or "rascunho" in refez) and "plano" in (compra.get("falta_no_pedido") or ())
+    do_modelo = "modelo" in refez and compra["modelo"] is None and not compra.get("de_obra")
+    faltam = ["responda de novo ao plano anual"] * do_plano + ["escolha de novo a compra que serve de modelo"] * do_modelo
+    return f'<p class="explica" data-item-novo>Um item deste pedido é novo ou foi trocado por outro. Por isso, {" e ".join(faltam)}.</p>' if faltam else ""
 
 
 def historico(compra: dict) -> list[dict[str, str]]:
