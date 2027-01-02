@@ -1,0 +1,59 @@
+"""O que é obrigatório na página do pedido e o que ainda falta nela (02/01/2027).
+
+Para que serve: a página do pedido, as 9 etapas do alto e o PDF perguntam aqui, e por isso dizem a mesma coisa. A etapa 1 só fica verde sem nada faltando, e a compra só sai dela quando a pessoa avança.
+Entrada: as linhas de complemento_do_pedido de cada compra e quem responde pelo pedido. Saída: compra["falta_no_pedido"], a lista dos campos que faltam, e compra["pedido_andou"], se alguém já avançou.
+Quem usa: contato/compra_em_andamento.py, contato/etapas_da_compra.py e contato/tela_do_complemento.py."""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+# o campo e o nome dele na pergunta "Campos X e Y não preenchidos", na ordem da página
+NOMES = {"responsavel": "Quem pede", "motivo": "Por que a secretaria precisa", "data": "Data", "endereco": "Endereço da entrega", "entrega": "Entrega", "plano": "Plano anual", "verba": "Verba"}
+DO_ASSUNTO = {"motivo": ("motivo", "data"), "entrega": ("endereco", "entrega"), "plano": ("plano",), "dotacao": ("verba",)}
+SEGUIU = "seguiu"          # no valor do assunto que a pessoa deixou sem preencher e seguiu mesmo assim
+
+
+def falta_no_assunto(assunto: str, valor: Mapping[str, Any] | None, confirmado: bool) -> list[str]:
+    """Os campos do assunto que ninguém preencheu. A sugestão do sistema só conta depois que a pessoa avança com ela."""
+    campos, v = DO_ASSUNTO[assunto], valor or {}
+    if not confirmado and not v.get(SEGUIU):
+        return list(campos)
+    cheio = {"motivo": not v.get("falta_o_porque"), "data": bool(v.get("data")), "endereco": bool(v.get("endereco")), "entrega": bool(v.get("partes") and v.get("prazo_dias")), "plano": confirmado, "verba": confirmado}
+    return [c for c in campos if not cheio[c]]
+
+
+def responsavel(compra: Mapping[str, Any]) -> dict[str, Any]:
+    """Quem responde pelo pedido: hoje é quem o abriu."""
+    return (compra.get("pessoas") or {}).get(str(compra["processo"]["aberto_por"])) or {}
+
+
+def falta_no_responsavel(pessoa: Mapping[str, Any]) -> bool:
+    return not all(pessoa.get(c) for c in ("nome", "cargo", "matricula"))
+
+
+def falta(compra: Mapping[str, Any]) -> list[str]:
+    """Tudo o que falta, com o responsável, na ordem da página. Vale na compra inteira, como compra_em_andamento.ler a devolve."""
+    return (["responsavel"] if falta_no_responsavel(responsavel(compra)) else []) + list(compra.get("falta_no_pedido") or [])
+
+
+def juntos(campos: list[str]) -> str:
+    nomes = [NOMES[c] for c in campos]
+    return " e ".join(x for x in (", ".join(nomes[:-1]), *nomes[-1:]) if x)
+
+
+def pergunta(campos: list[str]) -> str:
+    return f"Campos {juntos(campos)} não preenchidos, deseja seguir sem preencher?" if len(campos) > 1 else f"Campo {juntos(campos)} não preenchido, deseja seguir sem preencher?"
+
+
+def anotar(v: Any, compras: dict[int, dict[str, Any]]) -> None:
+    """Põe em cada compra o que falta no pedido e se alguém já avançou. A compra sem item não nasceu no Novo pedido, e não espera por esta página."""
+    ditos: dict[int, dict[str, Any]] = {}
+    for l in v.execute("SELECT DISTINCT ON (processo_id, assunto) processo_id, assunto, valor, confirmado, bool_or(confirmado OR valor->>'seguiu' IS NOT NULL) OVER (PARTITION BY processo_id, assunto) AS andou "
+                       "FROM complemento_do_pedido WHERE processo_id = ANY(%s) AND assunto = ANY(%s) ORDER BY processo_id, assunto, id DESC", (list(compras), list(DO_ASSUNTO))).fetchall():
+        ditos.setdefault(l["processo_id"], {})[l["assunto"]] = dict(l)
+    com_item = {l["processo_id"] for l in v.execute("SELECT DISTINCT processo_id FROM item_do_pedido WHERE processo_id = ANY(%s)", (list(compras),)).fetchall()}
+    for numero, compra in compras.items():
+        dela = ditos.get(numero, {})
+        compra["falta_no_pedido"] = [c for a in DO_ASSUNTO for c in falta_no_assunto(a, dela.get(a, {}).get("valor"), bool(dela.get(a, {}).get("confirmado")))]
+        compra["pedido_andou"] = numero not in com_item or all(dela.get(a, {}).get("andou") for a in DO_ASSUNTO)

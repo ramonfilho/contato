@@ -62,6 +62,7 @@ QUEM_APROVA = {"orcamento": ("CCOAF", "da CCOAF"), "juridico": ("Jurídico", "do
 DA_ENGENHARIA = "engenharia"          # o momento da compra de obra que espera o projeto e a planilha (contato/obra.py)
 FORA_DO_SISTEMA = "fora_do_sistema"          # o momento da obra que já tem estudo e chegou a um documento que o sistema não escreve nela
 DA_RESSALVA = ("ressalvas", "ordenador")          # as duas que entram no lugar do segundo parecer, na ordem: a conferência das correções e o atestado do ordenador de despesas
+NO_PEDIDO = "pedido"          # o momento de quem ainda está na página do pedido, a etapa 1
 DE_FORA = tuple(QUEM_APROVA)          # as três liberações que vêm de fora do setor de compras, na ordem em que saem
 QUEM_E_A_CCOAF = "o grupo da Secretaria de Planejamento que libera o dinheiro"
 O_QUE_FALTA_DE_FORA = {"orcamento": ("Falta a CCOAF dizer se há dinheiro para a compra.", "Registrar a resposta da CCOAF"),
@@ -229,6 +230,9 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
     def ponto(momento: str, vez: str | None, falta: str, botao: str, motivo: str | None = None) -> dict[str, Any]:
         return {"etapa": etapa, "numero": ORDEM[etapa] + 1, "nome": NOMES[etapa], "momento": momento, "vez": vez, "falta": falta, "botao": botao, "motivo": motivo}
 
+    if compra.get("pedido_andou") is False and compra["modelo"] is None and compra["processo"]["etapa"] == "pedido" and not obra.chegaram(compra):          # contato/falta_no_pedido.py
+        etapa = "pedido"
+        return ponto(NO_PEDIDO, SECRETARIA, "Falta completar o pedido.", "Completar o pedido")
     if etapa in ("modelo", "estudo-tecnico") and obra.espera_a_engenharia(compra):          # a obra não escolhe modelo nem escreve estudo: ela espera o projeto e a planilha
         etapa = "estudo-tecnico"
         return ponto(DA_ENGENHARIA, SECRETARIA, obra.frase_da_vez(compra), "Abrir a compra")

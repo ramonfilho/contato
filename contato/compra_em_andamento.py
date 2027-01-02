@@ -24,6 +24,7 @@ from contato import (
     db,
     estudo_dispensado,
     etapas_da_compra,
+    falta_no_pedido,
     forma_da_compra,
     liberacoes_da_compra,
     obra,
@@ -123,6 +124,7 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
             "ORDER BY documento_id, ordem, id DESC) p GROUP BY documento_id", (FALTA, len(FALTA), FALTA, len(FALTA), etapas_da_compra.CAPA_DO_EDITAL, verba_da_compra.COMECO, len(verba_da_compra.COMECO), verba_da_compra.FRASE,
                                                                                       len(verba_da_compra.FRASE), a_contar)).fetchall():
         documentos[l["documento_id"]].update({k: int(l[k]) for k in ("partes", "prontas", "faltas", "faltas_da_capa", "corrigidas", "ultima", "marcas", "frases")})
+    falta_no_pedido.anotar(v, compras)
     _contar_a_verba_que_falta(v, documentos)
     for d in documentos.values():
         d["estado"] = "escrevendo" if d["terminou_em"] is None or d["prontas"] < d["partes"] else "pronto"

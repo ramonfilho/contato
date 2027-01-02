@@ -399,7 +399,7 @@ def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, o
         if not etapas_da_compra.pode_escolher_o_modelo(eu, compra, tipo):
             raise EscolhaFechada("o modelo deste documento nao muda mais nesta etapa da compra")
         ponto, com_o_de_antes = etapas_da_compra.situar(compra), estudo_dispensado.chave(compra)
-        decide_o_estudo = not so_o_documento and (ponto["etapa"] == "modelo" or ponto["etapa"] == estudo_dispensado.ETAPA and (ponto["momento"] == "escrever" or estudo_dispensado.caminho(compra) in (estudo_dispensado.APROVAR, estudo_dispensado.JUSTIFICAR)))
+        decide_o_estudo = not so_o_documento and (ponto["etapa"] in ("pedido", "modelo") or ponto["etapa"] == estudo_dispensado.ETAPA and (ponto["momento"] == "escrever" or estudo_dispensado.caminho(compra) in (estudo_dispensado.APROVAR, estudo_dispensado.JUSTIFICAR)))
         so_o_documento = so_o_documento or not decide_o_estudo and etapas_da_compra.o_estudo_ja_saiu_da_mao(compra) or etapas_da_compra.SECRETARIA not in etapas_da_compra.faz_a_parte_de(eu, compra)      # o modelo em que o estudo foi escrito continua guardado como era
         novo = a.execute(
             "INSERT INTO escolha_da_compra_parecida (processo_id, usuario_id, tipo, vale_para, origem, chave_compra, linhas_da_mesma_compra, "

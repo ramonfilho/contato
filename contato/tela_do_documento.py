@@ -540,6 +540,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     de = de if de in tc.VOLTAS and de != tipo else "compra"
     if numero is None or tipo not in etapas.NOMES_DOS_DOCUMENTOS:
         return tc.nao_achou(tela, base, cascata)
+    if tipo == "pedido" and metodo == "GET":          # o documento do pedido e o Complete o pedido são a mesma página
+        return tela._redireciona(base, f"/completar?processo={numero}")
     aqui = f"{tc.DOCUMENTO}?processo={numero}&tipo={tipo}&de={de}"
     sobre = tela._inteiro(campos.get("sobre", ""), 0, 0, 10 ** 9)          # a linha que a pessoa tinha na tela. Página aberta antes de o campo existir manda 0, e nada é trocado
     erro, digitado, extra = "", None, {}

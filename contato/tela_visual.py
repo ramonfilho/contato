@@ -186,12 +186,14 @@ def com_rotulos(corpo: str) -> str:
     return re.sub(r"<table>.*?</table>", tabela_, corpo, flags=re.S)
 
 
-def faixa_das_etapas(feitas: int, atual: int, destinos: dict[int, str]) -> str:
-    """As 9 etapas no alto do Novo pedido e de toda página da compra aberta: quantas já foram feitas, a de agora e o endereço das que abrem. Sem endereço, a etapa não tem clique."""
+def faixa_das_etapas(feitas: int, atual: int, destinos: dict[int, str], pendentes: tuple[int, ...] = ()) -> str:
+    """As 9 etapas no alto do Novo pedido e de toda página da compra aberta: quantas já foram feitas, a de agora e o endereço das que abrem. Sem endereço, a etapa não tem clique. As
+    `pendentes` ficaram para trás com campo sem preencher, e não ficam verdes."""
     itens = ""
     for n, (_, nome) in enumerate(etapas_da_compra.ETAPAS, 1):
-        classe, corrente = "feita" if n <= feitas else "agora" if n == atual else "depois", ' aria-current="step"' if n == atual else ""
-        dentro = f'<i>{icone("check") if n <= feitas else n}</i><span>{_e(nome)}</span>'
+        verde = n <= feitas and n not in pendentes
+        classe, corrente = "feita" if verde else "agora" if n == atual else "depois", ' aria-current="step"' if n == atual else ""
+        dentro = f'<i>{icone("check") if verde else n}</i><span>{_e(nome)}</span>'
         itens += f'<li class="{classe}"{corrente}>' + (f'<a href="{destinos[n]}">{dentro}</a>' if n in destinos else f"<span>{dentro}</span>") + "</li>"
     return f'<nav class="etapas" aria-label="Etapas da compra"><ol>{itens}</ol></nav>'
 

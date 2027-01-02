@@ -201,16 +201,13 @@
     estado.textContent = ''; estado.appendChild(frase);
     var diz = function (texto) { frase.textContent = texto; };
     // o motivo: o clique escreve a frase, que entra no lugar do aviso da falta. Nada anda em cima do clique. O texto que a pessoa mudou não se troca sozinho: o botão Usar a frase pronta troca
-    var um = completar.elements, faltaPorque = $('[data-falta-o-porque]', completar), aFrase = $('[data-a-frase]', completar), oOutro = $('[data-o-outro]', completar), pronta = $('[data-frase-pronta]', completar);
+    var um = completar.elements, aFrase = $('[data-a-frase]', completar), oOutro = $('[data-o-outro]', completar), pronta = $('[data-frase-pronta]', completar);
     var frases = JSON.parse($('[data-frases]', completar).getAttribute('data-frases')), junto = function (t) { return t.trim().replace(/\s+/g, ' '); };
     var medido = '', clicado = function () { var c = $('[name="aconteceu"]:checked', completar); return c ? c.value : ''; };
     var doPrograma = function () { var dito = junto(um.motivo.value); return !dito || Object.keys(frases).some(function (k) { return junto(frases[k]) === dito; }); };
     var oMotivo = function () {
       var qual = clicado(), outro = qual === 'outro';
       aFrase.hidden = outro || (!qual && !um.motivo.value.trim()); oOutro.hidden = !outro; pronta.hidden = !frases[qual] || junto(um.motivo.value) === junto(frases[qual]);
-      var ditas = um.outro.value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[a-z0-9]{2,}/g) || [];      // a mesma conta de diz_algo, em contato/complemento_do_pedido.py
-      var diz = ditas.some(function (p) { return p !== ditas[0]; }) && ditas.some(function (p) { return p.length > 2; });
-      if (faltaPorque) { faltaPorque.hidden = !!qual && (!outro || diz); }
       // a frase inteira à vista: o motivo fica no fim dela. Só mede de novo quando o texto ou a largura muda: medir encolhe a página por um instante, e o Safari perdia o clique no botão do fim
       var medida = aFrase.hidden ? '' : um.motivo.clientWidth + ' ' + um.motivo.value;
       if (medida && medida !== medido) { um.motivo.style.height = 'auto'; um.motivo.style.height = um.motivo.scrollHeight + 2 + 'px'; }
@@ -218,6 +215,54 @@
     };
     completar.addEventListener('change', function (e) { if (e.target.name === 'aconteceu' && frases[e.target.value] && doPrograma()) { um.motivo.value = frases[e.target.value]; } });
     pronta.addEventListener('click', function () { um.motivo.value = frases[clicado()]; um.motivo.dispatchEvent(new Event('input', { bubbles: true })); um.motivo.focus(); });
+    // os campos obrigatórios: a frase do alto some com tudo preenchido, e quem avança com campo vazio é perguntado antes. O servidor confere de novo (contato/falta_no_pedido.py)
+    var dizAlgo = function (texto) {      // a mesma conta de diz_algo, em contato/complemento_do_pedido.py
+      var ditas = texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[a-z0-9]{2,}/g) || [];
+      return ditas.some(function (p) { return p !== ditas[0]; }) && ditas.some(function (p) { return p.length > 2; });
+    };
+    var temTexto = function (nome) { return !um[nome] || !!um[nome].value.trim(); };
+    var cheio = {
+      motivo: function () { var qual = clicado(); return qual ? qual !== 'outro' || dizAlgo(um.outro.value) : dizAlgo(um.motivo.value); },
+      data: function () { return temTexto('data'); }, endereco: function () { return temTexto('endereco'); }, entrega: function () { return temTexto('partes') && temTexto('prazo_dias'); },
+      plano: function () { return !!$('[name="plano"]:checked', completar); },
+      verba: function () { var c = $('[name="dotacao"]:checked', completar); return !!c && c.value !== 'outra' || !!um.dotacao_mais && !!um.dotacao_mais.value; }
+    };
+    var vazios = function () {
+      return todos('[data-obrigatorio]', completar).filter(function (c) {
+        var tem = c.getAttribute('data-tem'), conta = cheio[c.getAttribute('data-obrigatorio')];
+        return tem !== null ? !tem : conta ? !conta() : false;
+      });
+    };
+    var atencao = $('[data-atencao]'), osVazios = function () {
+      var faltam = vazios();
+      if (atencao) { atencao.hidden = !faltam.length; }
+      todos('[data-obrigatorio].sem-preencher', completar).forEach(function (c) { if (faltam.indexOf(c) < 0) { c.classList.remove('sem-preencher'); } });
+    };
+    var vaiAoPrimeiro = function (faltam) {
+      faltam.forEach(function (c) { c.classList.add('sem-preencher'); });
+      var primeiro = todos('input,textarea,select,a', faltam[0]).filter(function (c) { return c.offsetParent && !c.disabled; })[0];
+      faltam[0].scrollIntoView({ block: 'center' }); if (primeiro) { primeiro.focus({ preventScroll: true }); }
+    };
+    if (completar.classList.contains('do-pedido')) {
+      completar.noValidate = true;
+      completar.addEventListener('input', osVazios); completar.addEventListener('change', osVazios);
+      completar.addEventListener('click', function (e) {
+        setTimeout(osVazios, 0);
+        if (e.target.closest('[data-nao-preencher]')) { e.preventDefault(); $('[data-pergunta-do-que-falta]', completar).remove(); vaiAoPrimeiro(vazios()); }
+      });
+      window.addEventListener('submit', function (e) {
+        var b = e.submitter, faltam = e.target === completar && !(b && b.value === 'seguir') && !um.seguir ? vazios() : [];
+        if (!faltam.length || !window.UI) { return; }
+        e.preventDefault(); e.stopImmediatePropagation();
+        var nomes = faltam.map(function (c) { return c.getAttribute('data-nome'); }), ultimo = nomes.pop(), varios = nomes.length > 0;
+        window.UI.pergunta({ titulo: (varios ? 'Campos ' + nomes.join(', ') + ' e ' : 'Campo ') + ultimo + (varios ? ' não preenchidos' : ' não preenchido') + ', deseja seguir sem preencher?', sim: 'Sim, seguir', nao: 'Não, preencher' }).then(function (r) {
+          if (r !== 'sim') { setTimeout(function () { vaiAoPrimeiro(vazios()); }, 50); return; }
+          var segue = document.createElement('input'); segue.type = 'hidden'; segue.name = 'seguir'; segue.value = '1'; completar.appendChild(segue);
+          completar.requestSubmit(b || undefined);
+        });
+      }, true);
+      osVazios();
+    }
     // o plano anual: o programa procura a demanda quando a pessoa para de digitar, e a resposta entra no lugar da pergunta, sem tirar o cursor do campo
     var procura = null, procurada = um.demanda ? junto(um.demanda.value) : '', aDemanda = function () {
       var escrita = junto(um.demanda.value), casa = $('[data-resposta-do-plano]', completar), dita = $('[name="plano"]:checked', completar);
@@ -232,7 +277,7 @@
           if (!nova) { procurada = null; $('[data-recado-do-plano]', casa).textContent = 'Não deu para procurar agora. Responda à pergunta.'; return; }
           // a resposta que ela deu enquanto o programa procurava vale mais
           if (agora && (!dita || agora.value !== dita.value)) { var mesma = todos('[name="plano"]', nova).filter(function (r) { return r.value === agora.value; })[0]; if (mesma) { mesma.checked = true; } }
-          casa.replaceWith(nova); if (mexeu.plano) { marca(); }
+          casa.replaceWith(nova); if (completar.classList.contains('do-pedido')) { osVazios(); } if (mexeu.plano) { marca(); }
         });
       });
     };
@@ -331,7 +376,7 @@
         diz(''); estado.hidden = true; estado.insertAdjacentElement('afterend', aviso);
       };
       var pergunta = function (deNovo) {
-        if (deNovo || !mexeu.dotacao) { diz('O sistema ' + (deNovo ? 'está comparando de novo' : 'ainda está comparando') + ' o pedido com as verbas da secretaria. Você já pode confirmar.'); }
+        if (deNovo || !mexeu.dotacao) { diz('O sistema ' + (deNovo ? 'está comparando de novo' : 'ainda está comparando') + ' o pedido com as verbas da secretaria. Você já pode avançar.'); }
         var envio = new URLSearchParams(); envio.set('acao', 'modelo'); desde = Date.now();
         ['token', 'processo'].forEach(function (n) { envio.set(n, completar.elements[n].value); });
         fetch(completar.action, { method: 'POST', body: envio, credentials: 'same-origin', signal: sai.signal })
@@ -339,7 +384,7 @@
           var caixa = document.createElement('div'); caixa.innerHTML = html;
           parado(completar, function () {
             var nova = $('[data-assunto="dotacao"]', caixa), velha = $('[data-assunto="dotacao"]', completar), falhou = $('[data-sem-ia]', caixa), troca = nova && velha && !mexeu.dotacao && !usando(velha);
-            if (troca) { velha.replaceWith(nova); }
+            if (troca) { velha.replaceWith(nova); osVazios(); }
             if (falhou || !nova) { semIa(falhou); return; }
             diz(troca ? 'A verba está pronta para você conferir.' : deNovo ? 'A IA respondeu, e a verba que você escolheu ficou como estava.' : '');
           });
