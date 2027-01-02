@@ -1012,7 +1012,7 @@
   // manda junto (data-guardado) e cada campo volta. O envio aceito apaga o que estava guardado (tela_do_piloto.py, _da_compra), e Cancelar também
   var casaDoGuardado = $('[data-guarda-em]');
   if (casaDoGuardado) {
-    var ENVIOU = 'ui:enviou', mexidas = [], recusou = null;
+    var ENVIOU = 'ui:enviou', mexidas = [], recusou = null, quemEscreve = document.body.getAttribute('data-ui-usuario');
     var deEscrever = function (f) {
       return Array.prototype.filter.call(f.elements, function (c) { return c.name && c.matches('input,select,textarea') && !c.hidden && !/^(hidden|password|file|submit|button|reset)$/.test(c.type) && !c.hasAttribute('data-ui-nao-guarda'); });
     };
@@ -1060,7 +1060,7 @@
     var ligaGuarda = function (f) {
       if (f.ligada) { return; }
       f.ligada = true; f.veioAssim = emTexto(f); f.noBanco = f.veioAssim;
-      var guardado = f.getAttribute('data-guardado'), nome = document.createElement('input'), voltou = recusou && recusou.de === f.getAttribute('data-guarda');
+      var guardado = f.getAttribute('data-guardado'), nome = document.createElement('input'), voltou = recusou && recusou.quem === quemEscreve && recusou.compra === f.elements.processo.value && recusou.de === f.getAttribute('data-guarda');
       f.removeAttribute('data-guardado');
       nome.type = 'hidden'; nome.name = 'tela_guardada'; nome.value = f.getAttribute('data-guarda'); f.appendChild(nome);
       if (voltou) { guardado = recusou.escrito; recusou = null; f.veioAssim = ''; }      // o envio que voltou recusado traz o texto mais novo, e ele vai para o banco
@@ -1091,7 +1091,7 @@
       setTimeout(function () {
         if (e.defaultPrevented) { return; }      // o que não troca de página avisa quando gravou (ui:gravado)
         f.foiEnviado = true;
-        try { sessionStorage.setItem(ENVIOU, JSON.stringify({ de: f.getAttribute('data-guarda'), escrito: emTexto(f) })); } catch (erro) { /* o navegador não deixa guardar nada na aba */ }
+        try { sessionStorage.setItem(ENVIOU, JSON.stringify({ quem: quemEscreve, compra: f.elements.processo.value, de: f.getAttribute('data-guarda'), escrito: emTexto(f) })); } catch (erro) { /* o navegador não deixa guardar nada na aba */ }
       }, 0);
     });
     document.addEventListener('ui:gravado', function (e) { if (e.target.ligada) { e.target.foiEnviado = true; } });
