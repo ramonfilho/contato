@@ -133,9 +133,10 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 13.1- recusas_do_portal (25/12/2026, migração 0053, contato/recusas_no_banco.py): a marca do item que o portal recusou, nas filas dos leitores. recusas_do_portal.ler recebe
    fila e devolve a marca de cada item dela. recusas_do_portal.guardar recebe fila, item e marca (nula quando o portal entregou o item), e repetir dá no mesmo.
    recusas_do_portal.lista não recebe campo e devolve a lista visível: os itens de todas as filas recusados duas vezes ou mais, cada um com a marca (quantas vezes, quando e por quê).
-13.2- intencoes (02/01/2027, migração 0081, contato/intencoes_de_registro.py): a cópia das intenções de registro de preços. intencoes.estado não recebe campo e diz a hora da última cópia inteira e as que
-   esperam os itens. intencoes.conferir recebe lista, a das intenções no prazo, e devolve as que falta ler. intencoes.gravar recebe unidade, ano, sequencial e itens, e repetir dá no mesmo.
-   intencoes.responder é da página: recebe usuario_id, processo_id e, se quiser, resposta (entrar ou nao) e qual, e guarda a consulta da compra em nome da pessoa.
+13.2- intencoes (02/01/2027, migração 0081, contato/intencoes_de_registro.py): a cópia das intenções de registro de preços. intencoes.estado não recebe campo e diz a hora da última cópia inteira.
+   intencoes.conferir recebe lista, a das intenções no prazo, fora_do_formato, as linhas que não deu para ler, e hoje, e devolve as que falta ler no dia. intencoes.gravar recebe unidade, ano, sequencial,
+   itens e hoje. Com itens vazio ela marca que a leitura falhou e deixa os de antes. Repetir dá no mesmo. intencoes.responder é da página: recebe usuario_id, processo_id e, se quiser, resposta (entrar
+   ou nao), qual e lista_vista, a marca da lista que a pessoa tinha na tela, e guarda a consulta da compra em nome da pessoa.
 14- trava_do_leitor.pegar (nome, dono, segundos) e trava_do_leitor.soltar (nome, dono): a trava que deixa a função dos leitores rodar uma
    rodada por vez (contato/trava_do_leitor.py, tabela da migração 0011). Pegar devolve {pegou, dono}, e a trava vence sozinha em `segundos`.
 12- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
@@ -691,7 +692,7 @@ def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:
 
 def intencoes_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
     """A cópia das intenções de registro de preços (contato/copia_das_intencoes.py lê o governo, e contato/intencoes_de_registro.py grava)."""
-    campos = {"intencoes.estado": set(), "intencoes.conferir": {"lista"}, "intencoes.gravar": {"unidade", "ano", "sequencial", "itens"}}[op]
+    campos = {"intencoes.estado": set(), "intencoes.conferir": {"lista", "fora_do_formato", "hoje"}, "intencoes.gravar": {"unidade", "ano", "sequencial", "itens", "hoje"}}[op]
     if set(argumentos) != campos:
         raise EventoInvalido(f"{op} recebe so {', '.join(sorted(campos)) or 'o nome da operacao'}")
     try:
@@ -932,7 +933,7 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     # as liberações que vêm de fora, a requisição montada por regra e o fim da compra (migração 0063)
     "compra.arquivo": ({"usuario_id", "processo_id", "andamento_id"}, set()), "compra.deixar_pronta": ({"usuario_id", "processo_id", "campos"}, {"faltas"}),
     "documento.montar": ({"usuario_id", "documento_id"}, set()),
-    "intencoes.responder": ({"usuario_id", "processo_id"}, {"resposta", "qual"}),   # a secretaria entra com o outro órgão ou não (contato/intencoes_de_registro.py)
+    "intencoes.responder": ({"usuario_id", "processo_id"}, {"resposta", "qual", "lista_vista"}),   # a secretaria entra com o outro órgão ou não (contato/intencoes_de_registro.py)
     "compra.trocar_item": ({"usuario_id", "processo_id", "itens"}, {"visto"}), "compra.cancelar": ({"usuario_id", "processo_id"}, set()), "compra.texto_certo": ({"usuario_id", "processo_id", "qual", "troca"}, set()),   # migração 0077
 }
 DE_OUTRO_ARQUIVO = {"compra.arquivo": liberacoes_da_compra, "compra.deixar_pronta": publicacao_da_compra, "documento.montar": requisicao_no_banco, "compra.trocar_item": troca_do_item, "compra.cancelar": troca_do_item, "compra.texto_certo": troca_do_item,

@@ -333,8 +333,8 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
                "numero_do_pregao": "Número do pregão", "pregoeiro": "Pregoeiro", "dia_da_disputa": "Dia da disputa", f"{falta_no_pedido.QUEM_PEDE}_nome": "Quem pede"}
     if compra.get("de_obra"):
         rotulos |= {"numero_do_pregao": "Número da concorrência ou do pregão", "pregoeiro": "Agente de contratação ou pregoeiro"}
-    from contato import tela_da_troca  # ela abre este arquivo
-    saida += tela_da_troca.historico(compra)
+    from contato import tela_da_troca, tela_das_intencoes  # elas abrem este arquivo
+    saida += tela_da_troca.historico(compra) + tela_das_intencoes.historico(compra)
     dito = lambda valor: f"“{valor}”" if valor else "sem preencher"  # noqa: E731
     saida += [{"em": x["gravado_em"], "oque": f'Mudou {x["o_que"]}', "quem": quem_fez(compra, x["usuario_id"], True), "motivo": f'Era {dito(x["antes"])}. Ficou {dito(x["depois"])}.'}
               for x in compra.get("trocas_do_pedido", ())]
@@ -599,6 +599,7 @@ def _escolher_o_modelo(base: str, cascata: dict, compra: dict, s: dict, escolhid
 
 def _justificar(base: str, cascata: dict, compra: dict, s: dict) -> str:
     """A secretaria diz por que a compra não precisa de estudo, ou manda escrever um. Na licitação e na compra por ata só cabe o estudo."""
+    from contato import tela_das_intencoes  # ela abre este arquivo
     escrever = botao("Escrever o estudo técnico", pagina_do_documento(base, compra, "estudo_tecnico", "compra"), not (direta := formas.pula_o_estudo(formas.gravada(compra))))
     motivo = f'<p>Motivo: {_e(s["motivo"])}</p>' if s["motivo"] else ""
     confira = ""
@@ -609,7 +610,7 @@ def _justificar(base: str, cascata: dict, compra: dict, s: dict) -> str:
     return (f'<section class="aprovar" id="responder" aria-labelledby="h-prox"><h2 id="h-prox">{_e(s["falta"])}</h2>{motivo}'
             f'<form method="post" action="{_e(base)}{COMPRA}"{guarda("justificar", da_vez(compra))}>{escondidos(cascata, compra, "", acao="justificar")}<div class="br-textarea"><label for="porque">Por que esta compra não precisa de um estudo técnico?</label>'
             f'<textarea id="porque" name="porque" rows="3" maxlength="{dispensado.TAMANHO_DO_PORQUE[1]}" required data-falta="{dispensado.FALTA_O_PORQUE}">{_e(dispensado.porque_da_pessoa(compra))}</textarea>{confira}</div>'
-            f'<div class="acoes-linha"><button class="br-button primary" type="submit">Mandar para aprovação</button>{escrever}</div></form></section>')
+            f'<div class="acoes-linha"><button class="br-button primary" type="submit"{tela_das_intencoes.pergunta_do_envio(compra)}>Mandar para aprovação</button>{escrever}</div></form></section>')
 
 
 QUEM_DECIDE = "O sistema só achou o estudo da mesma secretaria e do mesmo item. Quem decide se ele atende por inteiro a este pedido é você, que aprova o estudo."

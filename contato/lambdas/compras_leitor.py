@@ -38,7 +38,8 @@ from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
 INSTANCIA = "compras"
 NOME_DA_TRAVA = "leitor"
 PAGAMENTOS_DO_DIA = "carga-mapa-compras-leitor pagamentos.ler"
-TETO_DAS_INTENCOES_S = 300.0      # num dia comum ela leva uns 2 minutos. O resto do tempo é dos pagamentos
+# a cópia leva uns 12 minutos. Às 5 horas ela tem 5 minutos, e o resto é dos pagamentos. Às 7, com os pagamentos já lidos, ela tem o tempo da função menos a folga da última intenção, e acaba
+TETO_DAS_INTENCOES_S, FOLGA_DAS_INTENCOES_S = 300.0, 240.0
 
 
 def _programa(evento: object) -> str | None:
@@ -67,12 +68,12 @@ def _pagamentos_ja_lidos_hoje() -> str | None:
         return None
 
 
-def _intencoes_do_dia(pedir, vale_s: float) -> str | None:
+def _intencoes_do_dia(pedir, vale_s: float, so_ela: bool) -> str | None:
     """A cópia das intenções de registro de preços, na carona do relógio dos pagamentos. Volta o motivo quando ela não acabou, e os pagamentos são lidos do mesmo jeito."""
     try:
-        r = copia_das_intencoes.do_dia(copia_das_intencoes.Portal(), pedir, _agora().date(), compras_leitor.Prazo(min(TETO_DAS_INTENCOES_S, vale_s / 2)))
+        r = copia_das_intencoes.do_dia(copia_das_intencoes.Portal(), pedir, _agora().date(), compras_leitor.Prazo(vale_s - FOLGA_DAS_INTENCOES_S if so_ela else min(TETO_DAS_INTENCOES_S, vale_s / 2)))
         motivo = f"faltam {len(r['pendentes'])}: {' | '.join(r['pendentes'][:3])}" if r and not r["completo"] else None
-        dito = "nada a copiar" if r is None else motivo or f"{r['lidas']} lidas, {r['na_lista']} no prazo" + (f", sem leitura: {' | '.join(r['ilegiveis'][:3])}" if r["ilegiveis"] else "")
+        dito = "nada a copiar" if r is None else motivo or f"{r['lidas']} lidas, {r['na_lista']} no prazo" + (f", sem leitura: {' | '.join(r['sem_leitura'][:3])}" if r["sem_leitura"] else "")
         print(para_o_log(f"[compras-leitor] intencoes de registro de precos: {dito}"), file=sys.stderr, flush=True)
         return motivo
     except Exception as erro:  # noqa: BLE001 - a falha vira o motivo, e a chamada seguinte do relógio tenta de novo
@@ -119,8 +120,9 @@ def handler(evento: object, contexto: object = None) -> dict:
         vale_s = restante() / 1000 if callable(restante) else compras_leitor.TEMPO_PADRAO_S
         prazo = compras_leitor.Prazo(vale_s)
         pedir = compras_leitor.pedir_ao_piloto(cliente["funcao_do_banco"])
-        faltou = _intencoes_do_dia(pedir, vale_s) if tenta_ate is not None else None
-        if tenta_ate is not None and (quando := _pagamentos_ja_lidos_hoje()):
+        quando = _pagamentos_ja_lidos_hoje() if tenta_ate is not None else None
+        faltou = _intencoes_do_dia(pedir, vale_s, bool(quando)) if tenta_ate is not None else None
+        if quando:
             _avisar_das_intencoes(faltou, tenta_ate)
             return ok(op, {"meses": [], "linhas_lidas": 0, "ja_lidos_hoje_em": quando, "completo": True, "pendentes": []})
         dono = str(getattr(contexto, "aws_request_id", None) or f"local-{os.getpid()}-{time.time_ns()}")

@@ -303,8 +303,9 @@ def _acoes(base: str, cascata: dict, compra: dict, tipo: str, de: str, devolvend
         quem_responde = f' Quem aprova é {tc.nome_da_vez(compra, {**s, "vez": etapas.APROVADOR})}.' if nomeados else ""
         volta_o_termo = do_edital and bool((compra["documentos"].get(tipo) or {}).get("o_termo_diz"))
         preso = do_edital and (faltas > 0 or volta_o_termo)
+        pergunta = tela_das_intencoes.pergunta_do_envio(compra) if tipo == "estudo_tecnico" else ""
         envio = lambda classe: (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="enviou", por=etapas.quem_escreve(tipo), etapa=etapa, tipo=tipo)}'
-                                f'<button class="br-button primary{classe}" type="submit"{" disabled" if preso else ""}>{dito}</button></form>')
+                                f'<button class="br-button primary{classe}" type="submit"{" disabled" if preso else ""}{pergunta}>{dito}</button></form>')
         do_fim = etapas.o_edital(compra)
         texto = (f"Antes de seguir, o termo de referência precisa dizer o mesmo que {do_fim}. O aviso no alto da página mostra o que ficou diferente e devolve o termo." if volta_o_termo
                  else f"{do_fim[0].upper()}{do_fim[1:]} só segue para {etapas.para_onde_vai_o_edital(compra)} com estes dados preenchidos.{' Os números da capa ficam para o fim.' if do_fim == 'o edital' else ''}" if preso
@@ -611,7 +612,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                 return tela._redireciona(base, f"{aqui}&feito=desfez#o-dado-mudou")
             erro = "Estas partes já mudaram depois da troca, e nada foi desfeito. O texto de agora está aqui."
         elif acao == tela_das_intencoes.ACAO and tipo == "estudo_tecnico":
-            r = fonte.responder_as_intencoes(usuario_id, numero, *tela_das_intencoes.separar(campos.get(tela_das_intencoes.CAMPO, "")))
+            r = fonte.responder_as_intencoes(usuario_id, numero, *tela_das_intencoes.separar(campos.get(tela_das_intencoes.CAMPO, "")), campos.get(tela_das_intencoes.LISTA_VISTA, ""))
             if r.get("feito"):
                 return tela._redireciona(base, f"{aqui}#intencoes")
             erro = tc.a_recusa(r["recusado"]) if "recusado" in r else "Nada foi gravado. A página mostra como a compra está."

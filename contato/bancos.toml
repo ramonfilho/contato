@@ -521,7 +521,7 @@ tabelas_conferidas = ["compras-piloto.leitura_de_documentos_da_compra", "compras
 [[tabela]]
 banco = "compras-piloto"
 nome = "intencao_de_registro_de_precos"
-para_que = "A cópia das intenções de registro de preços do país que estão no prazo, com os itens de cada uma, para a página do estudo dizer quem está comprando o mesmo item."
+para_que = "A cópia das intenções de registro de preços do país que estão no prazo, com os itens de cada uma e o dia em que chegaram inteiros, para a página do estudo dizer quem está comprando o mesmo item."
 grava = ["sisc"]
 le = ["sisc"]
 codigo = ["contato/intencoes_de_registro.py"]
@@ -531,7 +531,7 @@ tabelas_conferidas = ["compras-piloto.compra_publicada_do_orgao", "compras-pilot
 [[tabela]]
 banco = "compras-piloto"
 nome = "consulta_as_intencoes"
-para_que = "O que cada compra achou na cópia das intenções de registro de preços, e se a secretaria entra com o outro órgão ou não. O estudo técnico leva as duas coisas."
+para_que = "O que cada compra achou na cópia das intenções de registro de preços, quantas estavam sem leitura, e se a secretaria entra com o outro órgão ou não. O estudo técnico leva as duas coisas."
 grava = ["sisc"]
 le = ["sisc"]
 codigo = ["contato/intencoes_de_registro.py"]

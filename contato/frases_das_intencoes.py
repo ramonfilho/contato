@@ -7,6 +7,8 @@ Como se prova: tests/test_intencoes_de_registro.py.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import json
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any
@@ -23,7 +25,7 @@ def dia(iso: str) -> str:
     return dt.date.fromisoformat(iso[:10]).strftime("%d/%m/%Y")
 
 
-def _numero(valor: Any) -> str:
+def numero(valor: Any) -> str:
     inteiro, _, resto = f"{Decimal(str(valor)).normalize():f}".partition(".")
     return f"{int(inteiro):,}".replace(",", ".") + (f",{resto}" if resto else "")
 
@@ -37,7 +39,7 @@ def _em_lista(partes: Sequence[str]) -> str:
 
 
 def _quanto(i: Mapping[str, Any]) -> str:
-    unidade, quanto = str(i.get("unidade") or "unidade").strip().lower(), _numero(i["quantidade"])
+    unidade, quanto = str(i.get("unidade") or "unidade").strip().lower(), numero(i["quantidade"])
     return f'{quanto} {"unidade" if quanto == "1" else "unidades"}' if unidade == "unidade" else f"{quanto} (a unidade é {unidade})"
 
 
@@ -67,15 +69,29 @@ def quando_consultou(n: Mapping[str, Any]) -> str:
     return f"Consulta feita em {em}." if n["em_dia"] else f"A consulta mais nova não funcionou. Esta é a de {em}, a última que deu certo."
 
 
+def sem_procura(n: Mapping[str, Any]) -> str:
+    """O item fora do Catálogo Federal não tem código para procurar, e isso se diz na página e nos documentos."""
+    um = len(n["sem_codigo"]) == 1
+    return f'{"O item" if um else "Os itens"} {_em_lista(n["sem_codigo"])} {"não tem" if um else "não têm"} código no Catálogo Federal, e por isso {"ficou" if um else "ficaram"} sem procura.' if n["sem_codigo"] else ""
+
+
+def sem_leitura(n: Mapping[str, Any]) -> str:
+    """Quantas intenções no prazo o sistema não conseguiu ler. Uma delas pode ter o item."""
+    q, outras = n["sem_leitura"], "Outra" if n["achadas"] else "Uma"
+    return "" if not q else f"{outras} compra de outro órgão ficou sem leitura, e pode ter este item." if q == 1 else f'{"Outras " if n["achadas"] else ""}{numero(q)} compras de outros órgãos ficaram sem leitura, e podem ter este item.'
+
+
+def _sem_achar(n: Mapping[str, Any], esta: str) -> str:
+    """Não achar só é não haver ninguém quando todas foram lidas."""
+    deste = "dos itens com código" if n["sem_codigo"] else "deste item" if len(n["codigos"]) == 1 else "destes itens"
+    return f"O sistema não achou compra de outro órgão {deste} entre as que conseguiu ler. {sem_leitura(n)}" if n["sem_leitura"] else f"Nenhum outro órgão {esta} abrindo registro de preços {deste} no Compras.gov.br."
+
+
 def ninguem(n: Mapping[str, Any]) -> str:
-    """A frase de quando não há ninguém. O item fora do Catálogo Federal não tem código para procurar, e isso se diz."""
+    """A frase de quando a procura não achou ninguém."""
     if n["copiada_em"] is None:
         return quando_consultou(n)
-    sem = f'{"O item" if len(n["sem_codigo"]) == 1 else "Os itens"} {_em_lista(n["sem_codigo"])} {"não tem" if len(n["sem_codigo"]) == 1 else "não têm"} código no Catálogo Federal, e por isso o sistema não consegue procurar.' if n["sem_codigo"] else ""
-    if not n["codigos"]:
-        return sem
-    deste = "deste item" if len(n["codigos"]) == 1 and not sem else "destes itens" if not sem else "dos itens com código"
-    return f"Nenhum outro órgão está abrindo registro de preços {deste} no Compras.gov.br. {quando_consultou(n)}" + (f" {sem}" if sem else "")
+    return " ".join(x for x in ((_sem_achar(n, "está"), quando_consultou(n)) if n["codigos"] else ()) + (sem_procura(n),) if x)
 
 
 def a_escolhida(n: Mapping[str, Any]) -> Mapping[str, Any] | None:
@@ -84,6 +100,21 @@ def a_escolhida(n: Mapping[str, Any]) -> Mapping[str, Any] | None:
 
 def venceu(a: Mapping[str, Any], hoje: dt.date) -> bool:
     return dt.date.fromisoformat(a["fim_em"]) < hoje
+
+
+def pode_entrar(a: Mapping[str, Any], n: Mapping[str, Any], hoje: dt.date) -> bool:
+    """A que está no prazo, e a que venceu depois de a secretaria responder que entrava nela."""
+    return not venceu(a, hoje) or a["qual"] == (n["antes"] or {}).get("qual")
+
+
+def vista(n: Mapping[str, Any]) -> str:
+    """A marca da lista que a pessoa tem na tela: quem compra, o prazo, as quantidades e os lugares."""
+    return hashlib.sha256(json.dumps([[a["qual"], a["fim_em"], [[i["codigo"], float(i["quantidade"]), i["lugares"]] for i in a["itens"]]] for a in n["achadas"]], sort_keys=True).encode()).hexdigest()[:20]
+
+
+def de_quando(a: Mapping[str, Any]) -> str:
+    """A intenção que a última cópia não conseguiu ler aparece com os itens da última leitura boa."""
+    return f' O sistema não conseguiu ler esta compra de novo. Os itens são de {dia(a["lida_em"])}.' if a.get("lida_em") else ""
 
 
 def o_prazo_terminou(a: Mapping[str, Any]) -> str:
@@ -96,29 +127,50 @@ def como_entrar(a: Mapping[str, Any]) -> str:
             "o motivo e o nome do fiscal da ata (Decreto 846/2023, artigo 8º). O sistema não envia nada sozinho.")
 
 
-def a_decisao(n: Mapping[str, Any]) -> str:
-    fica = a_escolhida(n)
-    return f'Entrar na intenção {fica["numero"]}, de {fica["orgao"]}' if fica else "Não entrar"
+def a_decisao(dita: Mapping[str, Any]) -> str:
+    """De uma resposta: {resposta, orgao, numero}."""
+    return f'Entrar na intenção {dita["numero"]}, de {dita["orgao"]}' if dita["resposta"] == ENTRAR else "Não entrar"
 
 
 def _quem_havia(a: Mapping[str, Any], hoje: dt.date | None = None) -> str:
     prazo = o_prazo_terminou(a) if hoje and venceu(a, hoje) else f'Aceita pedido para entrar até {dia(a["fim_em"])}.'
-    return f"{o_que_compra(a)}. {onde_entrega(a)}. {prazo}"
+    return f"{o_que_compra(a)}. {onde_entrega(a)}. {prazo}{de_quando(a)}"
+
+
+def _resultado(n: Mapping[str, Any]) -> str:
+    return _sem_achar(n, "estava") if n["codigos"] else "Os itens desta compra não têm código no Catálogo Federal para procurar."
+
+
+def _a_copia(n: Mapping[str, Any]) -> str:
+    return dia(n["copiada_em"]) + ("" if n["em_dia"] else ", a última que deu certo. A mais nova tinha falhado")
+
+
+def _decisao_dita(n: Mapping[str, Any]) -> str:
+    """A resposta, e o que falta fazer fora daqui. Sem resposta, isso também se diz, com a última que foi dada a uma lista que mudou."""
+    if not n["resposta"]:
+        antes = n["antes"]
+        return "A secretaria ainda não respondeu se entra." + (f' A lista mudou depois da resposta de {dia(antes["gravada_em"])}, que era: {a_decisao(antes)}.' if antes else "")
+    fica = a_escolhida(n)
+    return f"{a_decisao({**n, **(fica or {})})}." + (f" O pedido para entrar ainda é feito pela secretaria, no {ONDE_SE_ENTRA}." if fica else "")
 
 
 def quadro(n: Mapping[str, Any] | None, hoje: dt.date | None = None) -> dict[str, Any] | None:
-    """O que o estudo técnico leva: a data da consulta, quem estava comprando e a resposta. Nada enquanto nenhuma consulta foi gravada. `hoje` é o dia em que o prazo se confere."""
-    if not n or not n["gravada"]:
+    """O que o estudo técnico leva: as datas, quem estava comprando e a resposta. Nada enquanto não há cópia. `hoje` é o dia em que o prazo se confere."""
+    if not n or not n["copiada_em"]:
         return None
-    linhas = [["Data da consulta", f'{dia(n["copiada_em"])}, nos dados abertos do Compras.gov.br, pelo código do item no Catálogo Federal']]
+    linhas = [["Data da cópia dos dados", f"{_a_copia(n)}. Vem dos dados abertos do Compras.gov.br, e a procura é pelo código do item no Catálogo Federal."]]
+    if n["gravada"]:
+        linhas.append(["Data da resposta" if n["resposta"] else "Data da consulta", f'{dia(n["gravada_em"])}.'])
     if not n["achadas"]:
-        linhas.append(["Resultado", "Nenhum outro órgão estava abrindo registro de preços dos itens desta compra." if n["codigos"] else "Os itens desta compra não têm código no Catálogo Federal para procurar."])
+        linhas.append(["Resultado", _resultado(n)])
     for a in n["achadas"]:
         linhas.append([f'{a["orgao"]}, intenção {a["numero"]}', _quem_havia(a, hoje)])
+    if n["achadas"] and n["sem_leitura"]:
+        linhas.append(["Sem leitura", sem_leitura(n)])
     if n["sem_codigo"] and n["codigos"]:
-        linhas.append(["Sem código para procurar", _em_lista(n["sem_codigo"])])
-    if n["resposta"]:
-        linhas.append(["Decisão da secretaria", f'{a_decisao(n)}, em {dia(n["gravada_em"])}.'])
+        linhas.append(["Sem código para procurar", sem_procura(n)])
+    if n["achadas"]:
+        linhas.append(["Decisão da secretaria", _decisao_dita(n)])
     return {"titulo": f"{TITULO_DO_QUADRO} ({NORMA})", "cabeca": ["O que foi visto", "Registro"], "linhas": linhas}
 
 
@@ -132,11 +184,10 @@ def no_estudo(partes: list[dict[str, Any]], n: Mapping[str, Any] | None, hoje: d
 
 
 def na_justificativa(n: Mapping[str, Any] | None) -> str:
-    """O mesmo registro, num parágrafo, para a compra que segue sem estudo técnico. Vazio enquanto nenhuma consulta foi gravada, e também na que espera a resposta."""
+    """O mesmo registro, num parágrafo, para a compra que segue sem estudo técnico. Vazio enquanto nenhuma consulta foi gravada."""
     if not n or not n["gravada"]:
         return ""
-    consulta = f'A secretaria consultou as intenções de registro de preços em {dia(n["copiada_em"])}, nos dados abertos do Compras.gov.br ({NORMA}).'
-    if not n["achadas"]:
-        return f'{consulta} {"Nenhum outro órgão estava abrindo registro de preços dos itens desta compra." if n["codigos"] else "Os itens desta compra não têm código no Catálogo Federal para procurar."}'
-    havia = " ".join(f'{a["orgao"]}, intenção {a["numero"]}: {_quem_havia(a)}' for a in n["achadas"])
-    return f'{consulta} {havia} Decisão da secretaria: {a_decisao(n).lower() if n["resposta"] == NAO else a_decisao(n)}, em {dia(n["gravada_em"])}.'
+    havia = [f'{a["orgao"]}, intenção {a["numero"]}: {_quem_havia(a)}' for a in n["achadas"]] + [sem_leitura(n)] if n["achadas"] else [_resultado(n)]
+    decisao = f'Decisão da secretaria{", em " + dia(n["gravada_em"]) if n["resposta"] else ""}: {_decisao_dita(n)}' if n["achadas"] else ""
+    return " ".join(x for x in (f'A secretaria consultou as intenções de registro de preços em {dia(n["gravada_em"])} ({NORMA}). Os dados são os abertos do Compras.gov.br, na cópia de {_a_copia(n)}.',
+                                *havia, sem_procura(n) if n["codigos"] else "", decisao) if x)

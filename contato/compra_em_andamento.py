@@ -178,7 +178,7 @@ def _quem_abriu(con: db.Conexao, compras: dict[int, dict[str, Any]]) -> dict[int
     """Os nomes de quem mexeu, lidos depois da visão do usuário: o papel que a regra de acesso usa não lê o cadastro. Só entram os números que ela deixou passar."""
     ids = {c["processo"]["aberto_por"] for c in compras.values()}
     for c in compras.values():
-        ids |= {x["usuario_id"] for x in (*c["movimentos"], *c["andamentos"], *c["documentos"].values(), *c.get("campos_gravados", ()), *c.get("trocas_do_pedido", ()), *c["trocas"], *(x for x in (c["modelo"], c["cancelada"], c.get("intencoes")) if x))}
+        ids |= {x["usuario_id"] for x in (*c["movimentos"], *c["andamentos"], *c["documentos"].values(), *c.get("campos_gravados", ()), *c.get("trocas_do_pedido", ()), *c["trocas"], *(x for x in (c["modelo"], c["cancelada"]) if x), *(c.get("intencoes") or {}).get("respostas", ()))}
         ids |= {int(x["valor"]) for x in c.get("campos_gravados", ()) if x["campo"] == falta_no_pedido.QUEM_PEDE and (x["valor"] or "").isdigit()}          # quem pede, escolhido na página do pedido
     # o responsável é um nome escrito na etapa: quando ele é de alguém que entra no sistema, o cargo e a matrícula vêm junto
     nomes = sorted({x["valor"].strip().lower() for c in compras.values() for x in c.get("campos_gravados", ()) if x["campo"] == "responsavel" and x["valor"]})
@@ -332,9 +332,9 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
         "FROM item_do_catalogo_federal WHERE (tipo, codigo) IN (SELECT * FROM unnest(%s::text[], %s::int[]))",
         ([i["tipo"] for i in do_catalogo], [int(i["codigo"]) for i in do_catalogo])).fetchone() if do_catalogo else {"de_informatica": False}
     compra["de_informatica"] = grupos["de_informatica"]
-    compra["intencoes"] = intencoes_de_registro.ler(con, compra["intencoes"])          # quem mais está comprando o mesmo item, e a resposta da secretaria
     _reconhece_a_obra(con, {processo_id: compra})
     _barra_a_dispensa(con, compra)
+    compra["intencoes"] = intencoes_de_registro.ler(con, compra)          # quem mais está comprando o mesmo item, e a resposta da secretaria. Vem depois da obra, porque depende de com quem a compra está
     compra["pedido"]["entrega"] = obra.entrega(compra)          # em completar ainda não se sabia o que o catálogo diz do item
     pessoas = _quem_abriu(con, {processo_id: compra})
     quem_elabora = {tipo: quem_faz(compra["campos"].get(etapa, {}).get("responsavel"), pessoas, compra["processo"]["aberto_por"]) for tipo, etapa in etapas_da_compra.ETAPA_DO_DOCUMENTO.items()}
@@ -608,7 +608,7 @@ def justificar(con: db.Conexao, usuario_id: int, processo_id: int, *, porque: st
     usuario, cadastro = acesso_do_piloto.usuario_por_id(con, usuario_id), do_cadastro(con, usuario_id, processo_id)
     if usuario is None:
         raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
-    consulta = intencoes_de_registro.sem_ninguem(con, usuario_id, processo_id)
+    consulta = intencoes_de_registro.por_guardar(con, usuario_id, processo_id)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra = ler_para_gravar(a, processo_id, cadastro)
         if etapas_da_compra.SECRETARIA not in etapas_da_compra.faz_a_parte_de(_quem(usuario), compra):
@@ -717,7 +717,7 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
         raise CompraInvalida(SO_O_CENTRAL)
     dita = liberacoes_da_compra.conferir(por, acao, liberacao, motivo)
     cadastro = do_cadastro(con, usuario_id, processo_id)
-    consulta = intencoes_de_registro.sem_ninguem(con, usuario_id, processo_id) if (etapa, acao) == (estudo_dispensado.ETAPA, "enviou") else None
+    consulta = intencoes_de_registro.por_guardar(con, usuario_id, processo_id) if (etapa, acao) == (estudo_dispensado.ETAPA, "enviou") else None
     if etapa == estudo_dispensado.ETAPA and acao != "enviou":
         with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
             vista = _das_compras(v, [processo_id])[processo_id]
