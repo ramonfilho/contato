@@ -352,7 +352,7 @@ ESPERA_DA_LINHA = "Procurando o item no catálogo."
 LINHA_SEM_RESPOSTA = "O catálogo não respondeu em 3 tentativas. O seu texto está guardado."
 ITEM_CONTINUA = "O item que você escolheu continua nesta linha: {item}."      # a consulta não respondeu, e a descrição dele não está na página
 # no lugar de Abrir pedido, enquanto falta alguma coisa numa linha. O botão não aceita o clique, e abre no primeiro quando não falta nada (Ramon, 01/01/2027, às 14:36)
-NO_BOTAO = {"texto": "Falta procurar a linha {n}", "procura": "Procurando o item da linha {n}", "escolha": "Escolha o item da linha {n}", "termo": "Falta procurar o termo da linha {n}"}
+NO_BOTAO = {"secretaria": "Escolha a secretaria", "texto": "Falta procurar a linha {n}", "procura": "Procurando o item da linha {n}", "escolha": "Escolha o item da linha {n}", "termo": "Falta procurar o termo da linha {n}"}
 ITEM_REPETIDO = "Este item já está na linha {n}. Cada item do Catálogo Federal entra uma vez só no pedido."
 TEXTO_REPETIDO = "Este texto já está na linha {n}. Cada item entra uma vez só no pedido."
 TEXTO_MUDOU = "Confira o item desta linha, porque o texto mudou depois da sua escolha."      # o modelo não respondeu para o texto novo, e o item dela ficou (28/12/2026)
