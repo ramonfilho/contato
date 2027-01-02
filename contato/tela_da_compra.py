@@ -376,7 +376,7 @@ def _falta_na_linha(c: dict) -> str:
     if c["grupo"] == "canceladas":
         return f'<p class="falta">Cancelado {quando(c["desde"])}.</p>'
     passou = ' <strong class="passou">Passou do prazo.</strong>' if c["grupo"] == "minhas" and avisos.atraso(c["prazo"]) else ""      # o dia e a etapa já estão no aviso do alto, e a frase inteira não se repete
-    return f'<p class="falta">{esta}. {_e(onde_parou.CONFERIR if c.get("completar") else c["situacao"]["falta"])}{passou}</p>'
+    return f'<p class="falta">{esta}. {_e(c["situacao"]["falta"])}{passou}</p>'
 
 
 def _linha_da_compra(c: dict, base: str, central: bool, aberto: tuple[str, str] = ("", "")) -> str:
