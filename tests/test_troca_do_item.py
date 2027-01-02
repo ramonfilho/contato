@@ -2,10 +2,11 @@
 import base64
 import re
 import time
+from unittest import mock
 
 import pytest
 
-from contato import db, estudo_dispensado, forma_da_compra, verba_da_compra
+from contato import db, estudo_dispensado, forma_da_compra, pesquisa_de_precos, verba_da_compra
 from tests.test_compra_em_andamento import (  # noqa: F401
     PARTES,
     abrir,
@@ -20,7 +21,7 @@ from tests.test_compra_em_andamento import (  # noqa: F401
     ponto,
     quem,
 )
-from tests.test_forma_da_compra import PORQUE, _banco_do_teste, confirma_o_motivo, mudar  # noqa: F401
+from tests.test_forma_da_compra import PORQUE, _banco_do_teste, confirma_o_motivo, mudar, precos  # noqa: F401
 from tests.test_papel_so_sai_completo import cadastro  # noqa: F401
 from tests.test_tela_da_compra import site  # noqa: F401
 
@@ -210,7 +211,8 @@ def test_sem_estudo_a_troca_vale_ate_a_justificativa_ser_aceita(quem, site):  # 
     assert certo("compra.justificar", usuario_id=eu, processo_id=compra, porque=PORQUE)["feito"] is True
     assert ponto(eu, compra)["momento"] == "justificativa" and "data-confira-o-texto" not in site.pagina("saude", "/compra", f"processo={compra}")
     outra = na_justificativa(eu)
-    r = andar(quem["central"], outra, "estudo-tecnico", "aprovou", "compras", visto=estudo_dispensado.vista(ler(quem["central"], outra)))
+    with mock.patch.object(pesquisa_de_precos, "resumo", lambda *_: precos(220)):          # sem o valor ninguém aprova a dispensa
+        r = andar(quem["central"], outra, "estudo-tecnico", "aprovou", "compras", visto=estudo_dispensado.vista(ler(quem["central"], outra)))
     assert r["feito"] is True
     assert "não muda mais" in trocar(eu, outra, texto="maca hospitalar")["recusado"]
 

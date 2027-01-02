@@ -196,6 +196,11 @@ def por_que_nao_escolhe(compra: Mapping[str, Any]) -> str:
     return por_que_nao_cabe(compra) or (ESPERA_O_VALOR if espera_o_valor(compra) else "")
 
 
+def por_que_nao_aprova(compra: Mapping[str, Any]) -> str:
+    """Por que a justificativa da dispensa por valor ainda não pode ser aprovada: sem o total, ninguém sabe se ela cabe no limite (Ramon, 02/01/2027, às 10:44). Vazio nas outras formas."""
+    return ESPERA_PARA_APROVAR if gravada(compra) == DISPENSA and espera_o_valor(compra) else ""
+
+
 def acima_do_limite(compra: Mapping[str, Any], ano: int | None = None) -> tuple[Decimal, Decimal] | None:
     """(o total, o limite) quando a dispensa por valor não cabe. Basta a soma dos itens com preço firme já passar: o que falta só aumenta o total. O item sem base só entra depois que o setor de compras fecha
     os preços, porque até lá um preço só não decide a forma (sem_base)."""
@@ -226,6 +231,7 @@ def barrada(compra: Mapping[str, Any], ano: int | None = None) -> bool:
 SEM_VALOR = "O valor da compra ainda não está pronto, e por isso o sistema não sugere a forma."
 SEM_PRECO = "O sistema não achou preço para todos os itens, e por isso não sugere a forma."
 ESPERA_O_VALOR = "O valor da compra ainda não está pronto. A dispensa por valor só pode ser escolhida quando ele sair."
+ESPERA_PARA_APROVAR = "O valor da compra ainda não está pronto. A dispensa por valor só pode ser aprovada quando ele sair."
 SEM_PLANILHA = "O valor vem da planilha da engenharia. Se ele ficar abaixo de {teto}, o sistema muda para dispensa sozinho."
 
 

@@ -575,9 +575,14 @@ def responder_a_justificativa(base: str, cascata: dict, compra: dict, *, rota: s
     abre = endereco(base, rota, numero, devolver=1, **{k: v for k, v in campos.items() if k == "tipo"}) + "#responder"
     sim = "Confirmar que serve e aprovar" if dispensado.chave(compra) else "Aprovar"
     responde = botoes_de_responder(base, cascata, compra, rota=rota, de=de, por=s["vez"], sim=sim, abre_devolver=abre, **campos)
+    impede = formas.por_que_nao_aprova(compra) if dispensado.motivo_confirmado(compra) else ""
     if not dispensado.motivo_confirmado(compra):
         responde = f'<p class="quieto">{dispensado.FALTA_O_MOTIVO}</p><a class="br-button secondary" href="{abre}" data-abre="devolver">Devolver com o motivo</a>'
+    elif impede:          # o botão acende sozinho quando o valor sai (trocaOQueMudou, no compra.js)
+        responde = (f'<button class="br-button primary" type="button" disabled aria-describedby="por-que-nao-aprova">{icone("check")}<span>{sim}</span></button>'
+                    f'<a class="br-button secondary" href="{abre}" data-abre="devolver">Devolver com o motivo</a>')
     texto = "" if so_os_botoes else "".join(f"<p>{_e(p)}</p>" for p in dispensado.justificativa(compra).split("\n\n"))
+    texto += f'<p id="por-que-nao-aprova"><strong>{impede}</strong></p>' if impede else ""
     return (f'<section class="aprovar" id="responder" aria-labelledby="h-resp"><h2 id="h-resp">{"A sua resposta" if so_os_botoes else titulo}</h2>{antes}{texto}<div class="acoes-linha">{responde}</div>'
             + formulario_de_devolver(base, cascata, compra, rota=rota, de=de, por=s["vez"], aberto=devolvendo, para_quem="à secretaria", **campos) + "</section>")
 

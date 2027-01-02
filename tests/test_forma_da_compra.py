@@ -1,6 +1,7 @@
 """A forma da compra (contato/forma_da_compra.py): o sistema sugere pelo valor, o servidor muda em qualquer etapa, e a compra segue pelas etapas que a forma pede (migração 0075)."""
 import html
 from decimal import Decimal
+from unittest import mock
 
 import pytest
 
@@ -81,7 +82,8 @@ def sem_estudo(quem, forma="dispensa_por_valor", motivo=None, porque=True):  # n
     if onde(quem["saude"], compra)[1] == "justificar":
         assert certo("compra.justificar", usuario_id=quem["saude"], processo_id=compra, porque=PORQUE)["feito"] is True
     if forma != "emergencia":          # na emergência não há o que aprovar, e ela já está nos preços
-        assert responde(quem, compra)["feito"] is True
+        with mock.patch.object(pesquisa_de_precos, "resumo", lambda *_: precos(220)):          # sem o valor ninguém aprova a dispensa
+            assert responde(quem, compra)["feito"] is True
     assert onde(quem["saude"], compra) == ("pesquisa-de-precos", "conferir")
     return compra
 
@@ -652,6 +654,23 @@ def test_a_justificativa_da_dispensa_nao_e_aprovada_com_o_total_acima_do_limite(
     assert onde(quem["central"], compra) == ("estudo-tecnico", "justificativa")
     valor(LIMITE)
     assert responde(quem, compra, visto=estudo_dispensado.vista(lida))["feito"] is False and onde(quem["central"], compra) == PARADA
+
+
+def test_sem_o_valor_a_justificativa_da_dispensa_nao_e_aprovada_e_o_botao_fica_apagado(quem, valor, site):  # noqa: F811
+    compra = abrir(quem["saude"], forma=None)
+    confirma_o_motivo(quem["saude"], compra)
+    mudar(quem["saude"], compra, "dispensa_por_valor")
+    escolher(quem["saude"], compra)
+    certo("compra.justificar", usuario_id=quem["saude"], processo_id=compra, porque=PORQUE)
+    for como in ({"falta": "sem_pesquisa"}, {"provisorio": True}):
+        valor(None if "falta" in como else 100, **como)
+        for rota, consulta in (("/compra", f"processo={compra}"), ("/documento", f"processo={compra}&tipo=estudo_tecnico")):
+            pagina = site.pagina("central", rota, consulta)
+            assert forma_da_compra.ESPERA_PARA_APROVAR in pagina and 'value="aprovou"' not in pagina and "Devolver com o motivo" in pagina
+        assert responde(quem, compra)["recusado"] == forma_da_compra.ESPERA_PARA_APROVAR and onde(quem["central"], compra) == ("estudo-tecnico", "justificativa")
+    valor(100)
+    pagina = site.pagina("central", "/compra", f"processo={compra}")
+    assert forma_da_compra.ESPERA_PARA_APROVAR not in pagina and 'value="aprovou"' in pagina and responde(quem, compra)["feito"] is True
 
 
 def test_a_que_ja_tinha_o_estudo_aprovado_troca_de_forma_sem_perder_o_estudo(quem, valor):  # noqa: F811

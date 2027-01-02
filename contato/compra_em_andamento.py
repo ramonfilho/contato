@@ -739,6 +739,8 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
                 return {"feito": False, "situacao": ponto}
             if acao == "aprovou" and not estudo_dispensado.motivo_confirmado(compra):
                 raise CompraInvalida(estudo_dispensado.FALTA_O_MOTIVO)
+            if acao == "aprovou" and (impede := forma_da_compra.por_que_nao_aprova(compra)):
+                raise CompraInvalida(impede)
             dita["texto"] = estudo_dispensado.justificativa(compra)
         elif visto is not None and visto != forma_da_compra.vista(compra):
             return {"feito": False, "situacao": ponto}
