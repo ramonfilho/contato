@@ -31,7 +31,7 @@ def passou_do_estudo(compra: Mapping[str, Any]) -> bool:
 
 
 def no_banco(v: Any) -> bool:
-    """As migrações 0077 e 0078 já estão neste banco. Antes delas, o Editar pedido e o cancelamento não aparecem em tela nenhuma."""
+    """As migrações 0077 e 0078 já estão neste banco. Antes delas, o Editar pedido não aparece em tela nenhuma."""
     return v.execute("SELECT to_regclass('troca_do_item') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('item_do_pedido') AND attname = 'saiu_em' AND NOT attisdropped) AS tem").fetchone()["tem"]
 
 
@@ -40,8 +40,8 @@ def pode_trocar(quem: Mapping[str, Any], compra: dict[str, Any]) -> bool:
 
 
 def pode_cancelar(quem: Mapping[str, Any], compra: dict[str, Any]) -> bool:
-    """Só a conta que abriu o pedido ("414: quem abriu.", Ramon, 01/01/2027), até o Pronto para publicar. As duas regras moram só aqui."""
-    return bool(compra.get("edita_o_pedido")) and not compra.get("cancelada") and ainda_cancela(compra) and quem["id"] == compra["processo"]["aberto_por"]
+    """Só a conta que abriu o pedido ("414: quem abriu.", Ramon, 01/01/2027), até o Pronto para publicar. As duas regras moram só aqui. Não depende da migração 0077: ele grava só em campo_da_compra."""
+    return not compra.get("cancelada") and ainda_cancela(compra) and quem["id"] == compra["processo"]["aberto_por"]
 
 
 def ainda_cancela(compra: dict[str, Any]) -> bool:
