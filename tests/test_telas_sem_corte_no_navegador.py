@@ -12,6 +12,7 @@ import json
 from urllib.parse import urlencode, urlsplit
 
 import pytest
+import re
 
 from contato import acesso_do_piloto as acesso
 from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, processo_da_compra
@@ -107,6 +108,12 @@ class Telas:
 
     def abrir(self, rota):
         self.pg.goto(f"{RAIZ}{BASE}{rota}")
+
+    def continua_o_pedido(self):
+        """O Novo pedido abre sempre vazio, e o que ficou pela metade volta pelo Continuar da lista Compras (02/01/2027)."""
+        self.abrir("/compras")
+        self.pg.locator("[data-pela-metade]").get_by_role("link", name=re.compile("Continuar o pedido")).first.click()
+        self.pg.wait_for_url(re.compile(r"/pedido(\?|$)"))
 
     def cortes(self):
         return self.pg.evaluate(CORTES)

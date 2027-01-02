@@ -257,7 +257,7 @@ def com_o_estudo_escrito(site):  # noqa: F811
 # a tela: quem escreve nela, a compra que chega até ela, o endereço, o formulário e o que a pessoa escreve
 OUTRAS = {
     "correcao": ("saude", com_o_estudo_escrito, "/documento?processo={}&tipo=estudo_tecnico", "#corrigir-1", {"#texto-1": "As unidades precisam de papel para 12 meses."}),
-    "liberacoes": ("central", lambda s: compra_em(s, "aprovacoes", True), "/liberacoes?processo={}", "#liberar", {"#numero-da-liberacao": "12/2026", "#texto-da-liberacao": "Falta dizer o índice que corrige o preço."}),
+    "liberacoes": ("central", lambda s: compra_em(s, "aprovacoes", True), "/liberacoes?processo={}", "#liberar", {"#numero-da-liberacao": "77/2026", "#texto-da-liberacao": "Falta dizer o índice que corrige o preço."}),
     "numeros": ("central", lambda s: compra_em(s, "publicacao-e-disputa", True), "/publicar?processo={}", "#numeros", {"#p-numero_do_processo": "201/2027", "#p-processo_no_sei": "26.0.000001234-5"})}
 
 

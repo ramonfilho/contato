@@ -98,6 +98,12 @@ class Pessoa:
         # o motor do Chrome avisa quando a página seguinte corta a troca com movimento, e nada se perde (tests/test_espera_no_navegador.py)
         self.pg.on("pageerror", lambda e: self.erros.append(str(e)) if "Transition was skipped" not in str(e) and not pedido_cortado(e) else None)
 
+    def continua_o_pedido(self):
+        """O Novo pedido abre sempre vazio, e o que ficou pela metade volta pelo Continuar da lista Compras (02/01/2027)."""
+        self.abrir("/compras")
+        self.pg.locator("[data-pela-metade]").get_by_role("link", name=re.compile("Continuar o pedido")).first.click()
+        self.pg.wait_for_url(re.compile(r"/pedido(\?|$)"))
+
     def abrir(self, rota):
         self.pg.goto(self.casa.raiz + rota)
 
@@ -291,14 +297,15 @@ def test_o_rascunho_volta_com_todas_as_linhas_e_com_o_item_que_a_pessoa_escolheu
     guardado = p.pg.evaluate("JSON.stringify(localStorage)")
     assert "bola futsal 6" in guardado and CPF not in guardado                       # o CPF não fica guardado no computador
     p.pg.close(), p.aba()
-    p.abrir("/pedido")
+    p.continua_o_pedido()
     expect(p.pg.locator(".ui-rascunho")).to_contain_text("Recuperamos o rascunho de")
     assert [p.pg.input_value(f"#t_{n}") for n in range(1, 8)] == [*(f"bola futsal {n}" for n in range(1, 7)), ""] and p.pg.input_value("#n_7") == "7"
     expect(p.pg.locator("select#i_6")).to_have_count(1)
     assert (p.pg.input_value("#i_1"), p.pg.input_value("#i_2"), p.pg.input_value("#u_2")) == (visual.SEM_ITEM, p.pg.input_value("#i_6"), "metro cúbico") and p.erros == []
-    p.pg.click("text=Sair")                                                                       # quem sai não deixa nada para a próxima pessoa
+    p.pg.click("text=Sair")                                                                       # o pedido pela metade espera por ela, e some quando outra pessoa entra
     expect(p.pg.locator(".ui-faixa")).to_contain_text("Você saiu do sistema.")
-    assert "bola futsal" not in p.pg.evaluate("JSON.stringify(localStorage) + JSON.stringify(sessionStorage)")
+    p.entrar("central")
+    p.pg.wait_for_function("() => document.querySelector('form[data-ui-sair]') && !(JSON.stringify(localStorage) + JSON.stringify(sessionStorage)).includes('bola futsal')")
 
 
 @pytest.mark.parametrize("largura", [1385, 390])
@@ -321,8 +328,10 @@ def test_o_pedido_aberto_limpa_o_novo_pedido_e_o_que_ainda_nao_abriu_volta(casa,
     p.escrever(1, "foguete", "3")
     p.pg.click("h1")
     p.pg.wait_for_timeout(900)
-    p.abrir("/compras")
     p.abrir("/pedido")
+    p.pg.wait_for_timeout(800)
+    assert set(textos()) == {""}, "o Novo pedido abre vazio, também com um pedido pela metade"
+    p.continua_o_pedido()
     expect(p.pg.locator("#t_1")).to_have_value("foguete")
     assert p.pg.input_value("#n_1") == "3" and p.erros == []
 
@@ -461,7 +470,7 @@ def test_quem_sai_da_pagina_que_guarda_o_envio_acha_o_texto_no_formulario(casa, 
     casa.cai = 1
     p.pg.click("button[value=abrir]")
     expect(p.pg.locator(".espera span")).to_have_text(visual.ENVIO_GUARDADO)
-    p.abrir("/pedido")
+    p.continua_o_pedido()
     expect(p.pg.locator("#i_1-campo")).to_be_visible()
     assert (p.pg.input_value("#t_1"), p.pg.input_value("#n_1")) == ("bola futsal", "7") and not con.execute("SELECT 1 FROM processo").fetchall()
 
@@ -478,7 +487,7 @@ def test_o_envio_que_cai_sempre_para_depois_de_tres_e_o_texto_volta_no_formulari
     assert casa.quantos("POST", "/pedido", acao="abrir") == 4 and not con.execute("SELECT 1 FROM processo").fetchall()
     expect(p.pg.locator(".ui-faixa")).to_contain_text("está guardado, e volta quando você abrir Novo pedido")      # o que aconteceu, e onde está o texto
     casa.cai = 0
-    p.pg.click("#conteudo a[href$='/pedido']")
+    p.continua_o_pedido()
     expect(p.pg.locator("#i_1-campo")).to_be_visible()
     assert (p.pg.input_value("#t_1"), p.pg.input_value("#n_1")) == ("bola futsal", "7")
 
@@ -688,7 +697,7 @@ def test_a_correcao_que_volta_nao_troca_sem_aviso_a_da_colega(casa, navegador, c
     salva.click()
     p.pg.wait_for_url(re.compile("/entrar"), timeout=20_000)
     p.entrar("saude")
-    expect(p.pg.locator(".grupo-compras h2").first).to_have_text("Sua última compra")
+    expect(p.pg.locator(".grupo-compras:not([hidden]) h2").first).to_have_text("Sua última compra")
     p.abrir(f"/documento?processo={compra}&tipo=estudo_tecnico")
     expect(caixa).to_have_value(dela)
     if not caixa.is_visible():
@@ -847,7 +856,7 @@ def test_a_sessao_que_acabou_leva_a_entrada_e_devolve_a_pagina_com_o_texto(casa,
     expect(p.pg.locator(".ui-faixa")).to_contain_text("O seu tempo de acesso acabou.")
     p.entrar("saude")
     expect(p.pg.locator("h1")).to_have_text("Compras")
-    p.abrir("/pedido")
+    p.continua_o_pedido()
     expect(p.pg.locator("#t_1")).to_have_value("bola futsal")
 
 

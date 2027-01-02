@@ -79,7 +79,7 @@ def test_a_leitura_da_funcao_de_antes_nao_muda_nada():
 def test_a_ultima_compra_de_quem_le_fica_no_alto_mesmo_com_outra_pessoa(con, fonte, pedido):  # noqa: F811
     saude, central = sessao_de(fonte, "saude"), sessao_de(fonte, "central")
     assert abre(fonte, saude, [("caneta", "1")], escolhas={1: "material:1002"})["statusCode"] == 303
-    titulos = lambda sessao, consulta="": re.findall(r"<h2 id=\"g-[a-z]+\">([^<]+)</h2>", tratar(fonte, "/compras", consulta=consulta, sessao=sessao)["body"])  # noqa: E731
+    titulos = lambda sessao, consulta="": re.findall(r"<section [^>]*(?<! hidden)><h2 id=\"g-[a-z]+\">([^<]+)</h2>", tratar(fonte, "/compras", consulta=consulta, sessao=sessao)["body"])  # noqa: E731
     lista = tratar(fonte, "/compras", sessao=saude)["body"]
     lista = lista[lista.index('<section class="grupo-compras"'):]          # antes dela vem o quadro Avisos, que também diz o nome de uma compra
     assert titulos(saude) == ["Sua última compra", "Esperam você (1)"] and lista.index("Caneta") < lista.index("papel sulfite") and lista.count('<li class="linha-compra') == 2

@@ -51,7 +51,7 @@ def test_abrir_sair_entrar_e_continuar_no_complete_o_pedido(casa, navegador, que
     pg.wait_for_url(re.compile("/entrar"))
     p.entrar(quem)
     expect(pg.locator("h1")).to_have_text("Compras")
-    expect(pg.locator(".grupo-compras h2").first).to_have_text("Sua última compra")
+    expect(pg.locator(".grupo-compras:not([hidden]) h2").first).to_have_text("Sua última compra")
     continuar().click()
     pg.wait_for_url(re.compile(rf"/completar\?processo={numero}$"))
     expect(pg.locator("textarea[name=motivo]")).to_have_value(motivo)
@@ -126,7 +126,7 @@ def test_a_sessao_que_cai_no_meio_de_uma_compra_volta_a_lista_com_ela_no_alto(ca
     expect(pg.locator(".ui-faixa")).to_contain_text("O seu tempo de acesso acabou.")
     p.entrar()
     expect(pg.locator("h1")).to_have_text("Compras")
-    expect(pg.locator(".grupo-compras h2").first).to_have_text("Sua última compra")
+    expect(pg.locator(".grupo-compras:not([hidden]) h2").first).to_have_text("Sua última compra")
     expect(pg.locator(".linha-compra").first).to_contain_text("bola")
     assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth")
     if como == "o tempo acabou":

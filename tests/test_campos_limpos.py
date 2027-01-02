@@ -282,6 +282,11 @@ def _sem_numero(campo):
     return re.sub(r"\d+$", "n", campo) if "_" in campo else campo
 
 
+def _sem_o_documento_novo(chamadas, valores):
+    """Escrever de novo cria um documento a cada envio, e o número dele é do banco. Quando o número vem de um campo do formulário, ele fica na comparação."""
+    return repr(chamadas) if "documento_id" in valores else re.sub(r"('documento_id': )\d+", r"\1o novo", repr(chamadas))
+
+
 def test_a_marca_invisivel_em_qualquer_campo_de_qualquer_formulario_nao_muda_o_que_vai_ao_banco(con, monkeypatch):
     percorridos, com_chamada, operacoes = set(), set(), set()
     for v in _todos(con, monkeypatch):
@@ -291,9 +296,9 @@ def test_a_marca_invisivel_em_qualquer_campo_de_qualquer_formulario_nao_muda_o_q
                 continue
             for _ in range(2):      # o primeiro envio pode mudar o que a página lê (a escolha gravada), e a comparação é entre dois envios no mesmo estado
                 v.pedir(metodo, acao, valores)
-            limpas = repr(v.chamadas)
+            limpas = _sem_o_documento_novo(v.chamadas, valores)
             v.pedir(metodo, acao, {k: x if k in tela.CAMPOS_CRUS or not x else SUJO(x) for k, x in valores.items()})
-            assert repr(v.chamadas) == limpas, (metodo, acao, valores.get("acao"))
+            assert _sem_o_documento_novo(v.chamadas, valores) == limpas, (metodo, acao, valores.get("acao"))
             operacoes |= {op for op, _ in v.chamadas}
             if v.chamadas:
                 com_chamada.add(urlsplit(acao).path)

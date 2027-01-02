@@ -390,7 +390,7 @@ def test_a_escolha_dela_vence_quando_a_linha_e_consultada_de_novo(tela_do_pedido
         playwright.expect(t.pg.locator("[name=a_1]")).to_have_value(texto)
         playwright.expect(t.item(1)).to_have_value(valor)
     perguntas = t.escolhas.count("bola 4")
-    for volta in (lambda: t.abrir("/pedido"), t.pg.reload):                              # ela sai, volta à página, e recarrega
+    for volta in (t.continua_o_pedido, t.pg.reload):                                       # ela sai, volta ao pedido pela lista, e recarrega
         volta()
         playwright.expect(t.item(1)).to_have_value("material:3")
         playwright.expect(t.item(2)).to_have_value("material:1")
@@ -409,8 +409,8 @@ def test_a_pagina_que_volta_com_erro_e_a_linha_sem_resposta_mostram_a_escolha_de
     playwright.expect(t.pg.get_by_text("quantidade maior que zero. Confira a linha 1.")).to_be_visible()
     playwright.expect(t.item(1)).to_have_value("material:3")
     t.pg.fill("#n_1", "2")
-    t.regra = lambda q: "cai"                                                            # ela volta à página e a consulta da linha não responde
-    t.abrir("/pedido")
+    t.regra = lambda q: "cai"                                                            # ela volta ao pedido e a consulta da linha não responde
+    t.continua_o_pedido()
     playwright.expect(t.linha(1, "[data-item]")).to_contain_text(f"Linha 1: {visual.LINHA_SEM_RESPOSTA}", timeout=8000)
     playwright.expect(t.linha(1, "[data-item-continua]")).to_have_text(visual.ITEM_CONTINUA.format(item="Material 3"))      # o item dela não se perde, e o pedido não espera por ela de novo
     t.falta()
@@ -1877,7 +1877,7 @@ def test_a_escolha_de_continuar_fica_quando_a_pagina_abre_de_novo_e_ainda_volta_
         _aceita(t, n)
     playwright.expect(t.pg.locator(".ui-rascunho")).to_contain_text("O rascunho foi salvo às")
     t.pg.wait_for_timeout(900)
-    t.abrir("/pedido")
+    t.continua_o_pedido()
     playwright.expect(t.linha(1, "[data-segue-com-o-texto]")).to_be_visible()
     playwright.expect(t.linha(2, "[data-segue-com-o-texto]")).to_be_visible()
     _aceita(t, 1), _aceita(t, 2)
