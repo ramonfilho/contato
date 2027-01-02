@@ -81,3 +81,19 @@ def test_a_ultima_compra_de_quem_le_fica_no_alto_mesmo_com_outra_pessoa(con, fon
     assert titulos(saude) == ["Sua última compra", "Esperam você (1)"] and lista.index("Caneta") < lista.index("papel sulfite") and lista.count('<li class="linha-compra') == 2
     assert titulos(saude, "situacao=minhas") == ["Esperam você (2)"], "com filtro, a lista é a que a pessoa pediu"
     assert titulos(central) == ["Estão com outras pessoas (2)"], "quem não abriu nenhuma não tem última compra"
+
+
+@pytest.mark.parametrize(("nome", "textos", "na_faixa"), [
+    ("Papel sulfite A4, resma com 500 folhas (exemplo) (6000 resmas) e 8000 Caneta esferográfica azul (exemplo)", ("Papel sulfite A4, resma com 500 folhas (exemplo)", "Caneta esferográfica azul (exemplo)"),
+     "Papel sulfite A4, resma com 500 folhas (exemplo)… e mais 1"),          # a compra 742: o texto do primeiro item termina bem no limite, e a unidade dele vem depois
+    ("100 BOLINHA TENIS DE MESA OFICIAL 40 MM TRES ESTRELAS BRANCA e 40 camiseta", ("BOLINHA TENIS DE MESA OFICIAL 40 MM TRES ESTRELAS BRANCA", "camiseta"), "100 BOLINHA TENIS DE MESA OFICIAL 40 MM TRES… e mais 1"),
+    ("Papel sulfite A4 branco para impressora (500 resmas) e 8000 caneta azul", ("Papel sulfite A4 branco para impressora", "caneta azul"), "Papel sulfite A4 branco para impressora (500… e mais 1"),
+    ("Papel sulfite A4 para impressora (500 resmas) e 8000 canetas-tinteiro azuis", ("Papel sulfite A4 para impressora", "canetas-tinteiro azuis"), "Papel sulfite A4 para impressora (500 resmas) e mais 1"),
+    ("40 camiseta de malha e papel sulfite A4 branco gramatura 75 (500 resmas)", ("camiseta de malha", "papel sulfite A4 branco gramatura 75"), "40 camiseta de malha e papel sulfite A4 branco gramatura…"),
+    ("100 BOLINHA TENIS DE MESA OFICIAL 40 MM TRES ESTRELAS BRANCA, 40 camiseta e mais 1", ("BOLINHA TENIS DE MESA OFICIAL 40 MM TRES ESTRELAS BRANCA", "camiseta", "caneta"), "100 BOLINHA TENIS DE MESA OFICIAL 40 MM TRES… e mais 2"),
+    ("Papel sulfite A4 e caneta", ("Papel sulfite A4", "caneta"), "Papel sulfite A4 e caneta"),
+])
+def test_a_faixa_do_alto_nunca_esconde_que_ha_outro_item(nome, textos, na_faixa):
+    from contato.tela_da_compra import nome_curto
+    curto = nome_curto(nome, itens=[{"texto": t} for t in textos])
+    assert curto == na_faixa and len(curto) <= 58
