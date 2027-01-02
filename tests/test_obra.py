@@ -142,14 +142,15 @@ def test_baixar_todos_leva_o_pedido_e_a_folha_e_a_compra_comum_nao_tem_folha(cat
     compra = pedir(quem["saude"], "reforma do telhado da escola")
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=todos")["body"]))) as z:
         assert z.namelist() == ["1 Folha dos Papéis da Engenharia.pdf"]          # o documento do pedido espera o que falta, e a página diz isso
-    assert "Ainda não sai em PDF, porque falta preencher" in site.pagina("saude", "/compra", f"processo={compra}")
+    assert "Ainda não sai em PDF, porque falta preencher" in site.painel("saude", compra, "documentos")
     responde(catalogo, quem["saude"], compra)
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=todos")["body"]))) as z:
         assert z.namelist() == ["1 Documento de Formalização da Demanda.pdf", "2 Folha dos Papéis da Engenharia.pdf"]
     comum = pedir(quem["saude"], "papel sulfite", None)
     assert site.abre("saude", "/documento/baixar", f"processo={comum}&tipo=folha_da_obra")["statusCode"] == 303
     pagina = site.pagina("saude", "/compra", f"processo={comum}")
-    assert "Folha dos papéis" not in pagina and "Os papéis chegaram?" not in pagina and "É obra" in pagina
+    assert "Folha dos papéis" in site.painel("saude", compra, "documentos") and "Folha dos papéis" not in site.painel("saude", comum, "documentos")
+    assert "Os papéis chegaram?" not in pagina and "É obra" in pagina
 
 
 @pytest.mark.parametrize("campo, escrito, frase", [("valor_da_planilha", "muito", "valor total da planilha"), ("valor_da_planilha", "0", "valor total da planilha"), ("data_base", "13/2026", "mês e o ano"),
@@ -435,7 +436,7 @@ def test_a_requisicao_da_obra_diz_o_valor_da_planilha(com_precos, catalogo, quem
     assert "R$ 195.500,00" in agora["itens"]["texto"] and "Ele vem da planilha da engenharia." in agora["itens"]["texto"] and "R$ 195.500,00" in agora["previsao"]["texto"]
     assert "a planilha orçamentária da engenharia" in agora["junto"]["texto"] and da_pesquisa not in str(agora)
     assert all(len(l) == 5 for l in (agora["itens"]["quadros"][0]["cabeca"], *agora["itens"]["quadros"][0]["linhas"]))
-    pagina = site.pagina("saude", "/compra", f"processo={compra}")
+    pagina = site.painel("saude", compra, "documentos")
     assert "O valor vem da planilha da engenharia." in pagina and f"Valor da compra: {da_pesquisa}" not in pagina
     assert "R$ 195.500,00" in site.pagina("central", "/liberacoes", f"processo={compra}")
     mudar(quem["saude"], compra, obra.COMUM)          # a compra que volta a ser comum volta ao valor da pesquisa

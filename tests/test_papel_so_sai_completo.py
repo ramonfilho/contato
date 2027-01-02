@@ -71,10 +71,10 @@ def test_sem_a_resposta_a_pagina_avisa_e_o_papel_nao_sai(com_precos, banco, quem
         assert tipo != "requisicao" or "Corrija a parte de cada um" in aviso and "O PDF da requisição só sai com tudo preenchido" in pagina
         assert falta in aviso and "Preencher antes do PDF" in pagina and "Baixar em PDF" not in pagina, tipo
     # o botão de baixar todos deixa os dois de fora, e diz quais são
-    assert "Ainda não sai em PDF, porque falta preencher:" in site.pagina("saude", "/compra", f"processo={compra}")
+    assert "Ainda não sai em PDF, porque falta preencher:" in site.painel("saude", compra, "documentos")
     assert andar(quem["saude"], compra, "requisicao", "enviou", "secretaria")["feito"] is True
     assert "O setor de compras devolve com o motivo, a secretaria preenche" in site.pagina("saude", "/documento", f"processo={compra}&tipo=requisicao")
-    assert "Ainda não saem em PDF, porque falta preencher:" in site.pagina("saude", "/compra", f"processo={compra}")
+    assert "Ainda não saem em PDF, porque falta preencher:" in site.painel("saude", compra, "documentos")
     dentro = zipfile.ZipFile(io.BytesIO(base64.b64decode(baixa(site, "saude", compra, "todos")["body"]))).namelist()
     assert dentro and not [n for n in dentro if "Requisição" in n or "demanda" in n.lower()]
 

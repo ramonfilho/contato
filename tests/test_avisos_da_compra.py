@@ -49,7 +49,7 @@ def test_o_alto_da_lista_avisa_o_devolvido_o_que_passou_do_prazo_e_a_mais_antiga
     assert "Compra 5" not in texto and "Compra 6" not in texto            # o prazo que vence hoje ainda não passou, e a compra pronta não tem mais prazo
     assert texto.index("Compra 3") < texto.index("Compra 4")
     # a que está com outra pessoa também passou do prazo, e quem só acompanha lê com quem ela está e desde quando, sem alarme
-    assert "Compra 7" not in texto and sem_marcas(html).count("Passou do prazo") == 2 and "Está com a secretaria há 6 dias. Falta conferir os preços e enviar. Abrir" in sem_marcas(html)
+    assert "Compra 7" not in texto and sem_marcas(html).count("Passou do prazo") == 2 and "Está com a secretaria há 6 dias. Falta conferir os preços e enviar. Ver a compra" in sem_marcas(html)
     assert "Está com você há 9 dias." in sem_marcas(html) and "Está com você desde hoje." in sem_marcas(html)
 
 
@@ -107,7 +107,7 @@ def test_a_lista_abre_com_a_compra_sem_data_e_nao_inventa_tempo_nem_prazo(data):
     """28/12/2026: uma compra sem data derrubava a página inteira. Ela fica na lista sem o tempo, e as outras continuam com o delas."""
     dela, volta, pronta, de_fora = (linha(n, grupo, 0, momento=momento) | {"vez_desde": data, "desde": data, "prazo": data}
                                     for n, grupo, momento in ((1, "minhas", "conferir"), (2, "minhas", "corrigir"), (3, "prontas", "pronto"), (4, "outras", "conferir")))
-    texto = sem_marcas(pagina([dela, volta, pronta, de_fora]))
+    texto = sem_marcas(pagina([dela, volta, pronta, de_fora])).replace("Etapas, responsável e prazo", "")          # o nome do botão
     assert not re.search(r"há \d|desde|prazo", texto.split("Filtrar as compras")[0]) and "Passou do prazo" not in texto
     assert texto.count("Está com você.") == 3 and "Está com a secretaria. Falta conferir" in texto and "Pronta. Falta" in texto      # a devolvida também está no aviso do alto
     com_data = sem_marcas(pagina([dela, volta, linha(5, "minhas", 9), linha(6, "minhas", 3, prazo_ha=2)]))
