@@ -15,7 +15,7 @@ import datetime as dt
 import re
 from typing import Any
 
-from contato import estudo_dispensado, forma_da_compra
+from contato import estudo_dispensado, falta_no_pedido, forma_da_compra
 from contato import etapas_da_compra as etapas
 from contato import obra
 from contato import tabela_dos_precos
@@ -187,6 +187,9 @@ def _pessoa(compra: dict[str, Any], etapa: str) -> dict[str, str]:
     """Quem responde pela etapa: o responsável escrito nela ou, sem ele, quem enviou por último. A aprovação escreve o que faltava (compra_em_andamento.andar), e por isso mudar o
     cadastro depois não troca o nome no documento aprovado. O cargo e a matrícula vêm do cadastro."""
     pessoas = compra.get("pessoas", {})
+    if etapa == "pedido" and compra.get("campos", {}).get(etapa, {}).get(falta_no_pedido.QUEM_PEDE):
+        escolhida = falta_no_pedido.responsavel(compra)
+        return {c: escolhida.get(c) or "" for c in _EM_BRANCO}
     nome = compra.get("campos", {}).get(etapa, {}).get("responsavel", "")
     enviou = compra["processo"].get("aberto_por") if etapa == "pedido" or etapa == estudo_dispensado.ETAPA and estudo_dispensado.sem_estudo_novo(compra) else etapas.quem_enviou(compra, etapa)
     achada = next((p for p in pessoas.values() if p["nome"] == nome), None) if nome else pessoas.get(str(enviou))

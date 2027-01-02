@@ -221,7 +221,28 @@
       return ditas.some(function (p) { return p !== ditas[0]; }) && ditas.some(function (p) { return p.length > 2; });
     };
     var temTexto = function (nome) { return !um[nome] || !!um[nome].value.trim(); };
+    // quem pede: a escolha mostra só os campos que faltam dela, e o que foi escrito para uma pessoa não passa para outra
+    var oDeQuem = '', escritoDe = {}, deQuem = function () { return todos('[data-de-quem-pede] input', completar); };
+    var faltamDele = function () { var o = um.quem_pede && um.quem_pede.selectedOptions[0]; return ((o && o.getAttribute('data-faltam')) || '').split(' ').filter(Boolean); };
+    var quemPede = function () {
+      if (!um.quem_pede) { return; }
+      var faltam = faltamDele(), vale = $('[data-vale-para]', completar), papel = $('[data-no-papel-de]', completar);
+      todos('[data-de-quem-pede]', completar).forEach(function (d) { d.hidden = faltam.indexOf(d.getAttribute('data-de-quem-pede')) < 0; });
+      vale.hidden = !faltam.length; vale.textContent = vale.getAttribute(um.quem_pede.value === 'fora' ? 'data-fora' : 'data-do-cadastro');
+      papel.hidden = !papel.textContent || papel.getAttribute('data-no-papel-de') !== um.quem_pede.value;
+      oDeQuem = um.quem_pede.value;
+    };
+    if (um.quem_pede) {
+      oDeQuem = um.quem_pede.value;
+      um.quem_pede.addEventListener('change', function () {
+        if (um.quem_pede.value === oDeQuem) { return; }
+        escritoDe[oDeQuem] = deQuem().map(function (i) { return i.value; });
+        var volta = escritoDe[um.quem_pede.value] || []; deQuem().forEach(function (i, n) { i.value = volta[n] || ''; });
+        quemPede();
+      });
+    }
     var cheio = {
+      responsavel: function () { return !um.quem_pede || !!um.quem_pede.value && faltamDele().every(function (c) { return !!um['quem_pede_' + c].value.trim(); }); },
       motivo: function () { var qual = clicado(); return qual ? qual !== 'outro' || dizAlgo(um.outro.value) : dizAlgo(um.motivo.value); },
       data: function () { return temTexto('data'); }, endereco: function () { return temTexto('endereco'); }, entrega: function () { return temTexto('partes') && temTexto('prazo_dias'); },
       plano: function () { return !!$('[name="plano"]:checked', completar); },
@@ -289,7 +310,7 @@
     var oIntervalo = function () { if (!um.partes) { return; } var varias = /^\s*0*([2-9]|[1-9]\d+)\s*$/.test(um.partes.value); $('[data-intervalo]', completar).hidden = !varias; um.cada_dias.disabled = !varias; };
     completar.addEventListener('input', function () { oMotivo(); oIntervalo(); });
     completar.addEventListener('change', function () { oMotivo(); oIntervalo(); });
-    oMotivo(); oIntervalo();
+    oMotivo(); oIntervalo(); quemPede();
     window.addEventListener('resize', oMotivo, { passive: true }); if (document.fonts) { document.fonts.ready.then(function () { medido = ''; oMotivo(); }); }
     // a página recusada e o rascunho voltam com o que a pessoa escreveu, e isso já é dela. O que o pacote de interface devolveu antes deste arquivo ligar também: o campo está diferente do que veio do servidor
     var mexeu = {}, dela = function (el) { var f = el.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } };
@@ -328,7 +349,7 @@
             dela(c);
           });
         });
-        guardado = null; somar(); oMotivo(); oIntervalo();
+        guardado = null; somar(); oMotivo(); oIntervalo(); quemPede();
         if (visto && copia.visto) { visto.value = copia.visto; }      // o que ela escreveu é de antes desta página, e a confirmação da colega ainda não foi vista
       }
     } catch (erro) { /* o navegador não deixa guardar nada na aba, e fica o rascunho do banco */ }

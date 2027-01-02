@@ -11,6 +11,7 @@ from typing import Any
 # o campo e o nome dele na pergunta "Campos X e Y não preenchidos", na ordem da página
 NOMES = {"responsavel": "Quem pede", "motivo": "Por que a secretaria precisa", "data": "Data", "endereco": "Endereço da entrega", "entrega": "Entrega", "plano": "Plano anual", "verba": "Verba"}
 DO_ASSUNTO = {"motivo": ("motivo", "data"), "entrega": ("endereco", "entrega"), "plano": ("plano",), "dotacao": ("verba",)}
+QUEM_PEDE, QUEM_PEDE_FORA = "quem_pede", "fora"          # o campo da etapa pedido com a escolha, e o valor dela quando a pessoa não tem cadastro (contato/responsavel_do_pedido.py)
 SEGUIU = "seguiu"          # no valor do assunto que a pessoa deixou sem preencher e seguiu mesmo assim
 
 
@@ -24,13 +25,27 @@ def falta_no_assunto(assunto: str, valor: Mapping[str, Any] | None, confirmado: 
 
 
 def responsavel(compra: Mapping[str, Any]) -> dict[str, Any]:
-    """Quem responde pelo pedido: hoje é quem o abriu."""
-    return (compra.get("pessoas") or {}).get(str(compra["processo"]["aberto_por"])) or {}
+    """Quem responde pelo pedido: a pessoa escolhida na página ou, sem escolha, quem o abriu."""
+    return quem_responde((compra.get("campos") or {}).get("pedido") or {}, compra.get("pessoas") or {}, compra["processo"]["aberto_por"])
+
+
+def quem_responde(campos: Mapping[str, Any], pessoas: Mapping[str, Mapping[str, Any]], aberto_por: int | None) -> dict[str, Any]:
+    """{id, nome, cargo, matricula, portaria}. O cadastro vale mais do que o escrito na compra, que só completa o que falta nele. `cadastrada` falso é o responsável escrito à mão.
+    `do_setor` é a compra que o setor de compras abriu e em que ninguém disse ainda quem pede: ele não é da secretaria, e o campo continua por preencher."""
+    escolhida = campos.get(QUEM_PEDE)
+    escritos = {c: campos.get(f"{QUEM_PEDE}_{c}") for c in ("nome", "cargo", "matricula")}
+    if escolhida == QUEM_PEDE_FORA:
+        return {**escritos, "cadastrada": False}
+    if escolhida:
+        p = pessoas.get(escolhida) or {}
+        return {**p, "id": int(escolhida), **({} if p.get("apagada") else {c: p.get(c) or escritos[c] for c in escritos})}
+    p = pessoas.get(str(aberto_por)) or {}
+    return {**p, "id": aberto_por, **({"do_setor": True} if p.get("papel") == "central" else {})} if p else {}
 
 
 def falta_no_responsavel(pessoa: Mapping[str, Any]) -> bool:
     """A conta apagada não volta à tela Usuários, e o cargo dela não segura ninguém."""
-    return not all(pessoa.get(c) for c in (("nome",) if pessoa.get("apagada") else ("nome", "cargo", "matricula")))
+    return bool(pessoa.get("do_setor")) or not all(pessoa.get(c) for c in (("nome",) if pessoa.get("apagada") else ("nome", "cargo", "matricula")))
 
 
 def falta(compra: Mapping[str, Any]) -> list[str]:
