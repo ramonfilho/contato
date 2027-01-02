@@ -794,7 +794,7 @@ def _o_que_completa(base: str, cascata: dict, compra: dict, s: dict) -> str:
     # a verba é um campo só: enquanto a compra está com quem escreve, ela muda aqui, em qualquer etapa
     troca = (f'<a class="troca-a-verba" href="{endereco(base, "/completar", compra["processo"]["id"], so="verba")}">Trocar a verba</a>'
              if s["numero"] > etapas.ORDEM["pesquisa-de-precos"] and etapas.pode_trocar_a_verba(cascata["usuario"], compra) else "")
-    linhas = "".join(f'<dt>{nome}{"" if um["confirmado"] else etiqueta("aviso", "clock", "Falta confirmar")}</dt><dd>{com_a_falta(um["texto"])}{_se(troca if um is pedido.get("dotacao") else "", " ", "")}{_dos_de_antes(compra, "motivo") if um is pedido.get("motivo") else _dos_de_antes(compra, "entrega") if um is pedido.get("entrega") else ""}</dd>' for nome, um in ditos)
+    linhas = "".join(f'<dt>{nome}{"" if um["confirmado"] else etiqueta("mudo", "", "Falta confirmar")}</dt><dd>{com_a_falta(um["texto"])}{_se(troca if um is pedido.get("dotacao") else "", " ", "")}{_dos_de_antes(compra, "motivo") if um is pedido.get("motivo") else _dos_de_antes(compra, "entrega") if um is pedido.get("entrega") else ""}</dd>' for nome, um in ditos)
     muda_os_dois = etapas.pode_mudar_o_endereco(cascata["usuario"], compra)
     leva = (f'<p><a class="br-button {"primary" if falta else "secondary"}" href="{endereco(base, "/completar", compra["processo"]["id"])}">{"Completar o pedido" if falta else "Mudar estes dados"}</a></p>'
             if s["numero"] <= etapas.ORDEM["pesquisa-de-precos"] else f'<p class="quieto">{DADOS_FECHADOS}{" O endereço e o motivo mudam até a compra ficar pronta para publicar." if muda_os_dois else ""}</p>'
