@@ -344,7 +344,7 @@ def test_o_valor_que_passa_do_limite_no_fechamento_traz_o_estudo_e_depois_vai_di
     com_precos(quem["saude"], compra)
     valor(LIMITE)
     vale = forma_da_compra.da_compra(ler(quem["saude"], compra))
-    assert vale["forma"] == vale["sugestao"] == "licitacao" and "passou do limite" in vale["aviso"]
+    assert vale["forma"] == vale["sugestao"] == "licitacao"
     andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
     andar(quem["central"], compra, "pesquisa-de-precos", "aprovou", "compras")
     lida = ler(quem["saude"], compra)
@@ -485,16 +485,135 @@ def test_depois_dos_numeros_gravados_a_forma_nao_muda(quem):  # noqa: F811
     assert "não muda mais" in mudar(quem["central"], compra, "dispensa_por_valor")["recusado"]
 
 
-def test_a_escolha_da_pessoa_fica_quando_o_valor_passa_do_limite_com_o_aviso(quem, valor):  # noqa: F811
+# ---- a dispensa que passou do limite volta para a pessoa (Decisão 418)
+
+def fecha_os_precos(quem, compra):  # noqa: F811
+    andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
+    andar(quem["central"], compra, "pesquisa-de-precos", "aprovou", "compras")
+
+
+def que_passou(quem, valor, total=LIMITE):  # noqa: F811
+    """A dispensa escolhida com o valor ainda por saber, e a pesquisa fechada depois com este total."""
+    compra = sem_estudo(quem)
+    com_precos(quem["saude"], compra)
+    valor(total)
+    fecha_os_precos(quem, compra)
+    return compra
+
+
+def test_a_dispensa_abaixo_do_limite_segue_para_o_termo(quem, valor):  # noqa: F811
+    assert onde(quem["saude"], que_passou(quem, valor, LIMITE - 1)) == ("termo-de-referencia", "escrever")
+
+
+def test_a_dispensa_que_passou_do_limite_volta_e_a_pessoa_confirma_uma_vez_para_cada_total(quem, valor):  # noqa: F811
+    compra = que_passou(quem, valor)
+    lida, s = ler(quem["saude"], compra), ponto(quem["saude"], compra)
+    assert (s["etapa"], s["momento"], s["vez"]) == ("estudo-tecnico", "escrever", "secretaria") and "passou do limite da dispensa" in s["falta"] and regras_do_edital.reais(float(LIMITE)) in s["motivo"]
+    aprovada = next(a for a in lida["andamentos"] if a["etapa"] == "estudo-tecnico" and a["acao"] == "aprovou")
+    assert mudar(quem["saude"], compra, "dispensa_por_valor", visto="de outra hora")["mudou"] is False and onde(quem["saude"], compra)[0] == "estudo-tecnico"
+    assert mudar(quem["saude"], compra, "dispensa_por_valor", visto=forma_da_compra.vista(lida))["mudou"] is True
+    depois = ler(quem["saude"], compra)
+    # o valor fechado e a justificativa aprovada valem, e ninguém aprova nem envia de novo
+    assert onde(quem["saude"], compra) == ("termo-de-referencia", "escrever") and depois["andamentos"] == lida["andamentos"] and aprovada in depois["andamentos"]
+    assert "O valor não fica abaixo dele" in estudo_dispensado.sem_licitacao(depois)
+    assert mudar(quem["saude"], compra, "dispensa_por_valor")["mudou"] is False
+    assert not forma_da_compra.falta_confirmar_a_dispensa(depois)
+    valor(LIMITE + 1)
+    assert forma_da_compra.falta_confirmar_a_dispensa(ler(quem["saude"], compra))
+
+
+def test_o_mesmo_total_fechado_outra_vez_nao_faz_a_compra_voltar(quem, valor):  # noqa: F811
+    compra = que_passou(quem, valor)
+    valor(LIMITE, em="2999-01-01T00:00:00-03:00")          # o preço mexeu depois de fechado: a compra passa de novo pelos preços
+    mudar(quem["saude"], compra, "dispensa_por_valor")
+    assert onde(quem["saude"], compra) == ("pesquisa-de-precos", "conferir")
+    fecha_os_precos(quem, compra)
+    assert onde(quem["saude"], compra) == ("termo-de-referencia", "escrever")
+
+
+def test_quem_ja_escolheu_a_dispensa_vendo_o_total_acima_do_limite_nao_e_perguntado_de_novo(quem, valor):  # noqa: F811
     compra = sem_estudo(quem)
     com_precos(quem["saude"], compra)
     valor(LIMITE)
-    vale = forma_da_compra.da_compra(ler(quem["saude"], compra))
-    assert (vale["forma"], vale["sugestao"]) == ("dispensa_por_valor", "licitacao") and "passou do limite" in vale["aviso"]
-    andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
-    andar(quem["central"], compra, "pesquisa-de-precos", "aprovou", "compras")
+    assert mudar(quem["saude"], compra, "dispensa_por_valor")["mudou"] is True
+    fecha_os_precos(quem, compra)
     assert onde(quem["saude"], compra) == ("termo-de-referencia", "escrever")
-    assert "O valor não fica abaixo dele" in estudo_dispensado.sem_licitacao(ler(quem["saude"], compra))
+
+
+@pytest.mark.parametrize("forma,motivo,vai", [("licitacao", None, ("estudo-tecnico", "escrever")), ("compra_por_ata", ATA, ("estudo-tecnico", "escrever")),
+                                              ("fornecedor_unico", MOTIVO, ("estudo-tecnico", "justificativa")), ("emergencia", "A chuva derrubou o telhado.", ("termo-de-referencia", "escrever"))])
+def test_a_dispensa_que_passou_do_limite_troca_de_forma(quem, valor, forma, motivo, vai):  # noqa: F811
+    compra = que_passou(quem, valor)
+    assert mudar(quem["saude"], compra, forma, motivo)["mudou"] is True and onde(quem["saude"], compra) == vai
+    lida = ler(quem["saude"], compra)
+    assert ponto(quem["saude"], compra)["motivo"] is None and lida["precos"]["total"] == LIMITE and not lida["forma"].get("confirmado")
+    if forma == "licitacao":
+        escrever(quem["saude"], compra, "estudo_tecnico")
+        andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")
+        andar(quem["central"], compra, "estudo-tecnico", "aprovou", "compras")
+        assert onde(quem["saude"], compra) == ("termo-de-referencia", "escrever")          # os preços já fechados valem
+
+
+@pytest.mark.parametrize("forma", ["dispensa_por_valor", "licitacao"])
+def test_a_que_ja_tinha_o_estudo_aprovado_volta_sem_perder_o_estudo(quem, valor, forma):  # noqa: F811
+    compra = abrir(quem["saude"])
+    ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    mudar(quem["saude"], compra, "dispensa_por_valor")
+    com_precos(quem["saude"], compra)
+    valor(LIMITE)
+    fecha_os_precos(quem, compra)
+    lida = ler(quem["saude"], compra)
+    assert onde(quem["saude"], compra) == ("estudo-tecnico", "escrever") and not estudo_dispensado.no_lugar_do_estudo(lida)
+    assert mudar(quem["saude"], compra, forma)["mudou"] is True and onde(quem["saude"], compra) == ("termo-de-referencia", "escrever")
+    depois = ler(quem["saude"], compra)
+    assert depois["documentos"]["estudo_tecnico"]["id"] == lida["documentos"]["estudo_tecnico"]["id"] and etapas_da_compra.estado_do_documento(depois, "estudo_tecnico") == "aprovado"
+
+
+def test_o_tipo_que_aumenta_o_limite_tambem_resolve_a_volta(quem, valor):  # noqa: F811
+    compra = abrir(quem["saude"])
+    ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    mudar(quem["saude"], compra, "dispensa_por_valor")
+    com_precos(quem["saude"], compra)
+    valor(LIMITE)
+    fecha_os_precos(quem, compra)
+    assert onde(quem["saude"], compra) == ("estudo-tecnico", "escrever")
+    certo("compra.mudar_o_tipo", usuario_id=quem["saude"], processo_id=compra, tipo="servico_de_engenharia", ciente=True)
+    assert onde(quem["saude"], compra)[0] == "termo-de-referencia"
+
+
+@pytest.mark.parametrize("forma", ["emergencia", "fornecedor_unico"])
+def test_a_compra_direta_sem_limite_de_valor_nao_volta(quem, valor, forma):  # noqa: F811
+    compra = sem_estudo(quem, forma, DIRETAS[forma])
+    com_precos(quem["saude"], compra)
+    valor(LIMITE * 10)
+    fecha_os_precos(quem, compra)
+    assert onde(quem["saude"], compra) == ("termo-de-referencia", "escrever")
+
+
+def test_outra_secretaria_nao_ve_nem_responde_a_compra_que_voltou(quem, site, valor):  # noqa: F811
+    compra = que_passou(quem, valor)
+    antes = ler(quem["saude"], compra)
+    de_fora, que_nao_existe = (mudar(quem["obras"], n, "dispensa_por_valor")["recusado"] for n in (compra, 99999))
+    envia = {"processo": str(compra), "acao": "confirmar_e_escrever", "forma_da_compra": "licitacao", "visto": forma_da_compra.vista(antes)}
+    assert de_fora == que_nao_existe and certo("compra.ler", usuario_id=quem["obras"], processo_id=compra) is None
+    for r in (site.abre("obras", "/compra", f"processo={compra}"), site.abre("obras", "/compra", campos=envia)):
+        assert r["statusCode"] in (303, 404) and regras_do_edital.reais(float(LIMITE)) not in r["body"]
+    depois = ler(quem["saude"], compra)
+    assert depois["forma"] == antes["forma"] and depois["movimentos"] == antes["movimentos"] and onde(quem["saude"], compra) == ("estudo-tecnico", "escrever")
+
+
+def test_a_pagina_mostra_o_total_o_limite_e_a_lista(quem, site, valor):  # noqa: F811
+    compra = que_passou(quem, valor, LIMITE + 1000)
+    pagina = site.pagina("saude", "/compra", f"processo={compra}")
+    total, teto = (regras_do_edital.reais(float(x)) for x in (LIMITE + 1000, LIMITE))
+    assert "Confirme ou troque a forma da compra" in pagina and f"<strong>{total}</strong>" in pagina and f"<strong>{teto}</strong>" in pagina and '<option value="dispensa_por_valor" selected>' in pagina
+    assert "confirme</h2>" not in pagina and '<select id="tipo_da_compra"' not in pagina and "Falta confirmar ou trocar a forma" in site.pagina("central", "/compra", f"processo={compra}")
+    envia = lambda **c: site.abre("saude", "/compra", campos={"processo": str(compra), "acao": "confirmar_e_escrever", "visto": forma_da_compra.vista(ler(quem["saude"], compra)), **c})  # noqa: E731
+    r = envia(forma_da_compra="emergencia", motivo_da_forma="")
+    assert r["statusCode"] == 400 and '<option value="emergencia" selected>' in r["body"] and "Confirme ou troque" in r["body"]
+    assert envia(forma_da_compra="dispensa_por_valor")["statusCode"] == 303 and onde(quem["saude"], compra) == ("termo-de-referencia", "escrever")
+    pagina = site.pagina("saude", "/compra", f"processo={compra}")
+    assert "Confirme ou troque a forma da compra" not in pagina and "O valor passou do limite" not in pagina and f"O sistema sugere licitação. O valor estimado é {total}" in pagina
 
 
 def test_o_termo_nao_e_aprovado_com_um_motivo_que_quem_aprova_nao_leu(quem):  # noqa: F811
@@ -516,7 +635,7 @@ def test_a_compra_de_antes_que_ja_passou_dos_precos_continua_como_licitacao(quem
     banco.execute("DELETE FROM campo_da_compra WHERE processo_id = %s", (compra,))
     lida = ler(quem["saude"], compra)
     vale = forma_da_compra.da_compra(lida)
-    assert (vale["forma"], vale["sugestao"], vale["aviso"]) == ("licitacao", "dispensa_por_valor", "") and estudo_dispensado.justificativa(lida) == estudo_dispensado.sem_licitacao(lida) == ""
+    assert (vale["forma"], vale["sugestao"]) == ("licitacao", "dispensa_por_valor") and estudo_dispensado.justificativa(lida) == estudo_dispensado.sem_licitacao(lida) == ""
     escrever(quem["saude"], compra, "termo_de_referencia")
     andar(quem["saude"], compra, "termo-de-referencia", "enviou", "secretaria")
     assert andar(quem["central"], compra, "termo-de-referencia", "aprovou", "compras")["feito"] is True and etapas_da_compra.estado_do_documento(ler(quem["saude"], compra), "estudo_tecnico") == "aprovado"
@@ -743,6 +862,8 @@ def test_a_requisicao_tem_um_valor_so_e_diz_quando_ele_passou_do_limite(quem, mo
             certo("precos.anotar", usuario_id=quem["saude"], processo_id=compra, item_id=itens[0]["item_id"], acao="cotou", empresa=empresa, valor=preco, dia=db.agora_iso()[:10])
         andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
         andar(quem["central"], compra, "pesquisa-de-precos", "aprovou", "compras")
+        if passou:
+            assert onde(quem["saude"], compra) == ("estudo-tecnico", "escrever") and mudar(quem["saude"], compra, "dispensa_por_valor")["mudou"] is True
         escrever(quem["saude"], compra, "termo_de_referencia")
         anda_ate(quem, compra, "requisicao")
         partes = documento(quem["saude"], compra)[1]

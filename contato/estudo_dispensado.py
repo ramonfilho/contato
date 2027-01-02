@@ -22,8 +22,9 @@ from contato import forma_da_compra, obra
 
 ETAPA, CAMPO, CAMINHO, POR_QUE = "estudo-tecnico", "estudo_de_antes", "caminho_do_estudo", "porque_sem_estudo"       # onde e com que nome moram em campo_da_compra
 CAMPOS = (CAMPO, CAMINHO)
-# o caminho da etapa do estudo. APROVAR: a justificativa está com quem aprova. JUSTIFICAR: falta a frase da secretaria. DEVOLVIDA: quem aprova não aceitou. SEGUIR: a emergência, que só passa por esta etapa e espera nela enquanto o motivo do pedido não foi confirmado
-ESCREVER, APROVAR, JUSTIFICAR, DEVOLVIDA, SEGUIR = "escrever", "aprovar", "justificar", "devolvida", "seguir"
+# o caminho da etapa do estudo. APROVAR: a justificativa está com quem aprova. JUSTIFICAR: falta a frase da secretaria. DEVOLVIDA: quem aprova não aceitou. SEGUIR: a emergência, que só passa por esta etapa e espera nela enquanto o motivo do pedido não foi confirmado.
+# CONFIRMAR: o total passou do limite da dispensa, e a compra voltou para a pessoa confirmar ou trocar a forma (Decisão 418)
+ESCREVER, APROVAR, JUSTIFICAR, DEVOLVIDA, SEGUIR, CONFIRMAR = "escrever", "aprovar", "justificar", "devolvida", "seguir", "confirmar"
 TITULO = "Esta compra segue com o estudo técnico de uma compra anterior."
 SEM_NENHUM = "Esta compra segue sem estudo técnico."
 TAMANHO_DO_PORQUE = (20, 600)
@@ -83,7 +84,7 @@ def sem_estudo_novo(compra: Mapping[str, Any]) -> bool:
 
 def no_lugar_do_estudo(compra: Mapping[str, Any]) -> bool:
     """A página do estudo mostra a justificativa. O estudo que alguém já tinha escrito fica guardado, e volta se a compra passar a precisar dele."""
-    return sem_estudo_novo(compra) or caminho(compra) != ESCREVER
+    return sem_estudo_novo(compra) or caminho(compra) not in (ESCREVER, *([CONFIRMAR] if aprovado(compra) else []))
 
 
 def _codigos(compra: Mapping[str, Any]) -> list[str]:

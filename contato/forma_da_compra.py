@@ -3,7 +3,7 @@
 Para que serve: o sistema sugere a forma e diz por quê, e o servidor muda na página da compra quando quiser. A forma decide se a compra passa pelo estudo técnico e que documento fecha a compra.
 Entrada: a compra como compra_em_andamento.py a lê, com o que está em campo_da_compra (a forma que a pessoa escolheu, o motivo dela, e a que o sistema seguiu) e o resumo da pesquisa de preços.
 Processamento: `sugestao` compara o valor da pesquisa com o limite do art. 75 da Lei 14.133, que é o do inciso I na obra, no serviço de engenharia e na manutenção de veículo (`do_inciso_i`), e o do inciso II no resto. `da_compra` junta a escolha e a sugestão. `razao` escreve por que não há licitação, com os dados desta compra. Por que não há estudo está em contato/estudo_dispensado.py.
-Saída: {forma, escolha, motivo, sugestao, porque, aviso} para a tela, e o texto de por que não há licitação para o termo, a requisição e o PDF. Quem grava e move a compra é contato/compra_em_andamento.py.
+Saída: {forma, escolha, motivo, sugestao, porque, tem_base} para a tela, e o texto de por que não há licitação para o termo, a requisição e o PDF. Quem grava e move a compra é contato/compra_em_andamento.py.
 Este arquivo não abre banco, porque a tela, que não tem acesso a ele, também o usa. Como se prova: tests/test_forma_da_compra.py."""
 from __future__ import annotations
 
@@ -26,8 +26,8 @@ FORMAS: dict[str, tuple[str, str]] = {
     ATA: ("Compra por ata", "O item já está numa ata de registro de preços. A compra passa pelo estudo técnico.")}
 NA_OBRA = "As empresas disputam. Na obra é concorrência. No serviço comum de engenharia, também pode ser pregão."          # Lei 14.133/2021, artigos 6º, XXXVIII e XLI, e 29
 PEDEM_MOTIVO = {UNICO: "Escreva por que só uma empresa pode vender.", EMERGENCIA: "Escreva qual é a emergência."}
-ETAPA, ESCOLHIDA, MOTIVO, DO_SISTEMA = "pedido", "forma_da_compra", "motivo_da_forma", "forma_do_sistema"       # onde e com que nome a forma mora em campo_da_compra
-CAMPOS = (ESCOLHIDA, MOTIVO, DO_SISTEMA)
+ETAPA, ESCOLHIDA, MOTIVO, DO_SISTEMA, CONFIRMADO = "pedido", "forma_da_compra", "motivo_da_forma", "forma_do_sistema", "total_da_dispensa"       # onde e com que nome a forma mora em campo_da_compra
+CAMPOS = (ESCOLHIDA, MOTIVO, DO_SISTEMA, CONFIRMADO)          # CONFIRMADO é o total acima do limite com que a pessoa confirmou a dispensa
 TAMANHO_DO_MOTIVO = 600
 PRECOS_QUE_BASTAM = 3        # com menos que isto, o item fora do Catálogo Federal não define a forma da compra
 PRECO_PRESTA = (None, "justificativa")        # o item com um ou dois preços já tem valor, e só falta a justificativa
@@ -173,6 +173,18 @@ def sugestao(compra: Mapping[str, Any], ano: int | None = None) -> tuple[str, st
     return LICITACAO, f"O valor estimado é {reais(float(total))}, e a dispensa só vai até menos de {reais(float(teto))}{de_que}."
 
 
+def acima_do_limite(compra: Mapping[str, Any], ano: int | None = None) -> tuple[Decimal, Decimal] | None:
+    """(o total, o limite) quando a dispensa por valor já não cabe. O item sem base conta aqui: ele não define a forma, mas quem decide é a pessoa, e ela precisa ver que o total passou."""
+    total, teto = valor_da_compra(compra), limite(compra, ano)[0]
+    return (total, teto) if total is not None and total >= teto else None
+
+
+def falta_confirmar_a_dispensa(compra: Mapping[str, Any], ano: int | None = None) -> bool:
+    """A pessoa escolheu a dispensa por valor, o total passou do limite, e ela ainda não a confirmou com este total (Decisão 418). A emergência e as outras formas não têm esse limite."""
+    dita, passou = compra.get("forma") or {}, acima_do_limite(compra, ano)
+    return bool(passou) and (dita.get("escolha") or {}).get("valor") == DISPENSA and dita.get("confirmado") != f"{passou[0]:.2f}"
+
+
 SEM_VALOR = "O valor da compra ainda não está pronto, e por isso o sistema não sugere a forma."
 SEM_PLANILHA = "O valor vem da planilha da engenharia. Se ele ficar abaixo de {teto}, o sistema muda para dispensa sozinho."
 
@@ -193,13 +205,8 @@ def da_compra(compra: Mapping[str, Any], ano: int | None = None) -> dict[str, An
     dita, dela = compra.get("forma") or {}, sugestao(compra, ano)
     escolha, seguiu, fechou = dita.get("escolha"), dita.get("do_sistema"), valor_fechado(compra)
     forma = escolha["valor"] if escolha else (seguiu or LICITACAO) if fechou or dela is None else dela[0]
-    aviso = ""
-    if dela and dela[0] == LICITACAO and forma == DISPENSA:
-        aviso = f"O valor passou do limite. {dela[1]} A sugestão do sistema é licitação."
-    elif dela and dela[0] == LICITACAO and seguiu == DISPENSA and not escolha and not fechou:
-        aviso = "O valor passou do limite da dispensa. Quando o setor de compras fechar os preços, a compra passa pelo estudo técnico."
     return {"forma": forma, "escolha": escolha, "motivo": dita.get("motivo") or "" if escolha and forma in (*PEDEM_MOTIVO, ATA) else "", "sugestao": dela[0] if dela else LICITACAO,
-            "porque": dela[1] if dela else SEM_PLANILHA.format(teto=regras_do_edital.reais(float(limite(compra, ano)[0]))) if obra.e_de_engenharia(compra) else por_que_sem_base(compra) or SEM_VALOR, "aviso": aviso, "tem_base": dela is not None}
+            "porque": dela[1] if dela else SEM_PLANILHA.format(teto=regras_do_edital.reais(float(limite(compra, ano)[0]))) if obra.e_de_engenharia(compra) else por_que_sem_base(compra) or SEM_VALOR, "tem_base": dela is not None}
 
 
 def gravada(compra: Mapping[str, Any]) -> str:

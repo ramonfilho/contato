@@ -116,7 +116,7 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
         if l["campo"] in estudo_dispensado.CAMPOS:
             compras[l["processo_id"]]["sem_estudo"][l["campo"]] = l["valor"]
             continue
-        nome = {forma_da_compra.ESCOLHIDA: "escolha", forma_da_compra.MOTIVO: "motivo", forma_da_compra.DO_SISTEMA: "do_sistema"}[l["campo"]]
+        nome = {forma_da_compra.ESCOLHIDA: "escolha", forma_da_compra.MOTIVO: "motivo", forma_da_compra.DO_SISTEMA: "do_sistema", forma_da_compra.CONFIRMADO: "confirmado"}[l["campo"]]
         compras[l["processo_id"]]["forma"][nome] = {k: l[k] for k in ("id", "valor", "usuario_id", "gravado_em")} if nome == "escolha" else l["valor"]
     # a compra que muda de forma e volta encontra o edital, ou o que foi colado, como estava: vale a última versão escrita para a forma de agora, e só sem nenhuma a última de todas
     documentos = {}
@@ -395,6 +395,8 @@ def decidir_o_caminho(a: db.Conexao, usuario_id: int, processo_id: int, cadastro
     compra = completar(a, ler_para_gravar(a, processo_id, cadastro))
     if compra["modelo"] is None or compra["processo"]["etapa"] not in estudo_dispensado.ATE_O_ESTUDO:
         return False
+    if estudo_dispensado.caminho(compra) == estudo_dispensado.CONFIRMAR:          # só a pessoa a tira daqui, ou o tipo novo da compra, quando com o limite dele o total volta a caber
+        return not forma_da_compra.acima_do_limite(compra) and _segue_com_a_forma(a, usuario_id, processo_id, compra, forma_da_compra.razao(compra))
     novo, agora = estudo_dispensado.que_caminho(compra), db.agora_iso()
     if novo == estudo_dispensado.SEGUIR and estudo_dispensado.motivo_confirmado(compra):          # sem o motivo confirmado ela espera por ele aqui, porque dos preços em diante os dados do pedido fecham
         depois = etapas_da_compra.depois_do_estudo(compra)
@@ -404,6 +406,17 @@ def decidir_o_caminho(a: db.Conexao, usuario_id: int, processo_id: int, cadastro
         return False
     _gravar_campo(a, usuario_id, processo_id, estudo_dispensado.ETAPA, estudo_dispensado.CAMINHO, novo, agora)
     return novo != estudo_dispensado.ESCREVER
+
+
+def _segue_com_a_forma(a: db.Conexao, usuario_id: int, processo_id: int, compra: dict[str, Any], dizia: str) -> bool:
+    """A pessoa respondeu à compra que voltou porque o total passou do limite da dispensa. Ela vai para onde estaria sem a volta, com os preços fechados e a justificativa já aprovada, e só fica no estudo
+    quando a forma nova pede um estudo ou outra justificativa. Volta verdadeiro quando a compra andou."""
+    destino = etapas_da_compra.depois_do_estudo(compra)
+    _gravar_campo(a, usuario_id, processo_id, estudo_dispensado.ETAPA, estudo_dispensado.CAMINHO, estudo_dispensado.que_caminho(compra), db.agora_iso())
+    if etapas_da_compra.para_onde_leva_a_forma({**compra, "processo": {**compra["processo"], "etapa": destino}}, dizia):
+        return False
+    _mover_em(a, usuario_id, processo_id, "avanco", destino, None)
+    return True
 
 
 def guardar_o_estudo_de_antes(a: db.Conexao, usuario_id: int, processo_id: int, era: str, chave: str) -> None:
@@ -515,16 +528,25 @@ def mudar_a_forma(con: db.Conexao, usuario_id: int, processo_id: int, *, forma: 
         if not etapas_da_compra.pode_mudar_a_forma(_quem(usuario), compra):
             raise CompraInvalida("A forma desta compra não muda mais aqui: ou os números do edital já foram gravados, ou o seu perfil só responde.")
         dita, dizia = compra["forma"], forma_da_compra.razao(compra)
-        if (dita.get("escolha") or {}).get("valor") == forma and (dita.get("motivo") or "") == limpo or visto is not None and visto != forma_da_compra.vista(compra):
+        confirma = estudo_dispensado.caminho(compra) == estudo_dispensado.CONFIRMAR
+        # o total que a pessoa tinha na tela quando ficou com a dispensa. Com item sem base, a página só o mostra na volta
+        passou = forma_da_compra.acima_do_limite(compra) if forma == forma_da_compra.DISPENSA and (confirma or not forma_da_compra.sem_base(compra)) else None
+        total = f"{passou[0]:.2f}" if passou else None
+        if (dita.get("escolha") or {}).get("valor") == forma and (dita.get("motivo") or "") == limpo and dita.get("confirmado") == total and not confirma or visto is not None and visto != forma_da_compra.vista(compra):
             return {"mudou": False, "situacao": etapas_da_compra.situar(compra)}
         agora = db.agora_iso()
         _gravar_campo(a, usuario_id, processo_id, forma_da_compra.ETAPA, forma_da_compra.ESCOLHIDA, forma, agora)
         if (dita.get("motivo") or "") != limpo:
             _gravar_campo(a, usuario_id, processo_id, forma_da_compra.ETAPA, forma_da_compra.MOTIVO, limpo or None, agora)
+        if dita.get("confirmado") != total:
+            _gravar_campo(a, usuario_id, processo_id, forma_da_compra.ETAPA, forma_da_compra.CONFIRMADO, total, agora)
         compra = completar(a, ler_para_gravar(a, processo_id, cadastro))
-        if vai := etapas_da_compra.para_onde_leva_a_forma(compra, dizia):
-            _mover_em(a, usuario_id, processo_id, *vai)
-        decidir_o_caminho(a, usuario_id, processo_id, cadastro)
+        if confirma:
+            _segue_com_a_forma(a, usuario_id, processo_id, compra, dizia)
+        else:
+            if vai := etapas_da_compra.para_onde_leva_a_forma(compra, dizia):
+                _mover_em(a, usuario_id, processo_id, *vai)
+            decidir_o_caminho(a, usuario_id, processo_id, cadastro)
         _fim_sem_disputa(a, usuario_id, processo_id, cadastro)
         _requisicao_em_dia(a, usuario_id, processo_id, cadastro)
         depois = etapas_da_compra.situar(ler_para_gravar(a, processo_id, cadastro))
@@ -576,8 +598,13 @@ def justificar(con: db.Conexao, usuario_id: int, processo_id: int, *, porque: st
 
 
 def _fechou_o_valor(a: db.Conexao, usuario_id: int, processo_id: int, cadastro: dict[str, Any]) -> tuple[str, str, str | None]:
-    """O setor de compras fechou os preços: a forma que ninguém escolheu fica gravada pelo valor. A licitação sem estudo passa por ele agora, e depois vai direto ao termo, com o valor já fechado."""
+    """O setor de compras fechou os preços: a forma que ninguém escolheu fica gravada pelo valor. A licitação sem estudo passa por ele agora, e depois vai direto ao termo, com o valor já fechado.
+    A dispensa por valor que passou do limite volta para a pessoa confirmar ou trocar a forma, uma vez para cada total (Decisão 418)."""
     compra = completar(a, ler_para_gravar(a, processo_id, cadastro))
+    if forma_da_compra.falta_confirmar_a_dispensa(compra):
+        _gravar_campo(a, usuario_id, processo_id, estudo_dispensado.ETAPA, estudo_dispensado.CAMINHO, estudo_dispensado.CONFIRMAR, db.agora_iso())
+        total, teto = (regras_do_edital.reais(float(x)) for x in forma_da_compra.acima_do_limite(compra))
+        return "devolucao", "estudo-tecnico", f"O total dos preços é {total}, e a dispensa por valor só vai até menos de {teto}."
     dita, dela = compra["forma"], forma_da_compra.sugestao(compra)
     if dela and not dita.get("escolha") and dita.get("do_sistema") != dela[0]:
         _gravar_campo(a, usuario_id, processo_id, forma_da_compra.ETAPA, forma_da_compra.DO_SISTEMA, dela[0], db.agora_iso())
