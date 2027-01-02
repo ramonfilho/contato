@@ -5,6 +5,8 @@ import re
 
 import pytest
 
+from tests import test_compra_em_andamento as em_andamento
+from tests.site_da_compra_apoio import CHAVE
 from tests.test_cliques_da_compra_no_navegador import Quem
 from tests.test_compra_no_navegador import CORTES, site  # noqa: F401 - a fixture do site
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
@@ -13,7 +15,7 @@ playwright = pytest.importorskip("playwright.sync_api")
 ABRIR = "button.primary[value=abrir]"
 
 
-@pytest.mark.parametrize("largura", [1280, 390])
+@pytest.mark.parametrize("largura", [1385, 390])
 def test_a_secretaria_troca_o_item_confere_o_que_mudou_e_cancela(navegador, site, largura):  # noqa: F811
     defeitos: list[str] = []
     eu = Quem(navegador, site, "saude", largura, defeitos)
@@ -59,3 +61,44 @@ def test_a_secretaria_troca_o_item_confere_o_que_mudou_e_cancela(navegador, site
     pg.goto(site.raiz + "/compras")
     expect(pg.locator("#g-canceladas")).to_have_text("Cancelados (1)")
     assert defeitos == [] and pg.evaluate(CORTES) == []
+
+
+@pytest.mark.parametrize("largura", [1385, 390])
+def test_com_o_estudo_escrito_ela_troca_e_depois_de_aprovado_so_quem_abriu_cancela(navegador, site, largura, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(em_andamento, "chamar", lambda op, **campos: {"ok": True, "resultado": site.chamar(op, campos)})
+    saude, central = (em_andamento.certo("acesso.entrar", email=f"{nome}@teste.invalid", chave=CHAVE)["usuario"]["id"] for nome in ("saude", "central"))
+    numero, defeitos, expect = em_andamento.abrir(saude), [], playwright.expect
+    em_andamento.escolher(saude, numero)
+    em_andamento.escrever(saude, numero, "estudo_tecnico")
+    ela, outra = (Quem(navegador, site, nome, largura, defeitos).pg for nome in ("saude", "central"))
+    compra = f"{site.raiz}/compra?processo={numero}"
+
+    ela.goto(compra)
+    ela.get_by_role("link", name="Trocar item").click()
+    expect(ela.locator("#conteudo")).to_contain_text("O estudo técnico que já está escrito sai da compra")
+    assert ela.evaluate(CORTES) == []
+    ela.fill("#t_1", "zzz maca especial")
+    ela.click("h1")
+    expect(ela.locator(ABRIR)).to_have_text("Trocar o item")
+    expect(ela.locator(ABRIR)).not_to_have_attribute("aria-disabled", "true")
+    ela.click(ABRIR)
+    ela.wait_for_url(re.compile(r"/compra\?.*feito=trocou"))
+    expect(ela.locator("#conteudo")).to_contain_text("O estudo técnico que estava escrito sai da compra")
+    assert ela.evaluate(CORTES) == []
+
+    em_andamento.ate(saude, central, numero, "pesquisa-de-precos")          # o estudo do item novo é escrito e aprovado
+    for pg in (ela, outra):
+        pg.goto(compra)
+        assert not pg.get_by_role("link", name="Trocar item").count() and pg.evaluate(CORTES) == []
+    expect(ela.locator("#conteudo")).to_contain_text("O estudo técnico já foi aprovado, e o item não muda mais. Para comprar outro item, cancele este pedido e faça outro.")
+    assert not outra.get_by_role("link", name="Cancelar o pedido").count() and not outra.locator("#cancelar").count()
+    ela.goto(f"{site.raiz}/pedido?troca={numero}")          # o endereço guardado de antes volta para a compra
+    ela.wait_for_url(re.compile(r"/compra\?processo="))
+    ela.get_by_role("link", name="Cancelar o pedido").click()
+    ela.get_by_role("button", name="Cancelar este pedido").click()
+    ela.wait_for_url(re.compile(r"feito=cancelou"))
+    outra.goto(compra)
+    for pg in (ela, outra):
+        expect(pg.locator("#conteudo")).to_contain_text("Este pedido foi cancelado.")
+        assert pg.evaluate(CORTES) == []
+    assert defeitos == []

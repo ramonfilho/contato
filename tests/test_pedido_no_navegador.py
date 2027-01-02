@@ -140,6 +140,13 @@ def cada_linha_um_item(con):  # noqa: F811
 PROCURANDO, ESCOLHA, TERMO = (lambda n, q=q: visual.NO_BOTAO[q].format(n=n) for q in ("procura", "escolha", "termo"))
 
 
+def _cabe_nas_duas_larguras(t):
+    """O aviso inteiro, sem corte, no celular e no computador."""
+    for largura in (390, 1385):
+        t.pg.set_viewport_size({"width": largura, "height": 844})
+        assert t.cortes() == [], largura
+
+
 def _gravados(con):  # noqa: F811
     return [(l["codigo"], l["texto"]) for l in con.execute("SELECT codigo, texto FROM item_do_pedido ORDER BY id").fetchall()]
 
@@ -1215,6 +1222,7 @@ def test_sem_resposta_da_ia_a_linha_avisa_e_o_primeiro_item_vem_marcado(tela_do_
     playwright.expect(aviso).to_contain_text(re.compile(r"O programa escolheu o item que já está selecionado\. Confira se é ele e siga, ou tente de novo em (30|2\d) segundos\."))
     assert aviso.locator("button").inner_text() == "Tentar de novo" and aviso.locator("button").is_disabled()
     assert t.linha(1, "fieldset input:checked").input_value() == t.item(1).input_value() == "material:1"
+    _cabe_nas_duas_larguras(t)
     t.falta()
     if muda:
         t.marcar(1, 1)                                                                   # o clique no que já estava marcado também é a escolha dela
@@ -1243,6 +1251,7 @@ def test_o_tentar_de_novo_espera_o_tempo_e_traz_a_escolha_da_ia(tela_do_pedido, 
     t.escrever(1, "bola futsal")
     t.pg.click("h1")
     playwright.expect(aviso).to_contain_text("muitas pessoas usaram o sistema no mesmo minuto" if cheia else "o serviço de IA está fora do ar", timeout=7000)
+    _cabe_nas_duas_larguras(t)
     botao = aviso.locator("button")
     playwright.expect(aviso).to_contain_text("tente de novo agora.", timeout=5000)
     playwright.expect(botao).to_be_enabled()
