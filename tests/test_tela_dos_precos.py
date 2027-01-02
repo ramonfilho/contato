@@ -142,7 +142,7 @@ def test_a_lista_mostra_o_preco_o_total_quantos_valem_e_o_que_falta(compra, dela
     assert all(t in texto(cadeira) for t in ("R$ 605,00", "R$ 1.210,00", "Resolvido")) and 'data-rotulo="Preços que valem">4<' in cadeira
     assert all(t in texto(muleta) for t in ("R$ 85,00", "R$ 850,00", "Falta justificar")) and 'data-rotulo="Preços que valem">2<' in muleta
     assert "Sem preço" in texto(andador) and 'data-rotulo="Preços que valem">0<' in andador
-    assert "Faltam resolver 2 itens para enviar." in texto(pagina) and "Valor da compra: R$ 2.060,00" in texto(pagina)
+    assert "Faltam resolver 2 itens para enviar." in texto(pagina) and "Valor da compra: R$ 2.060,00 (falta o preço de 1 item)" in texto(pagina)
     assert " open>" in muleta and " open>" not in cadeira.split("<summary>")[0] + andador.split("<summary>")[0]       # o primeiro que falta já vem aberto
 
 

@@ -154,7 +154,9 @@ def _relatorio(partes: list[dict[str, Any]]) -> str:
 # O aviso do alto e as ações: os dois seguem a etapa em que a compra está agora.
 
 def _faltas(compra: dict, etapa: str) -> int:
-    """Os dados que ainda faltam. Os números da capa do edital não entram: eles só são obrigatórios no Pronto para publicar."""
+    """Os dados que ainda faltam. Os números da capa do edital não entram: eles só são obrigatórios no Pronto para publicar. Na requisição a conta é a da lista do aviso (_o_que_falta_no_papel), que não repete o dado pedido em duas partes."""
+    if etapa == "requisicao" and "por_preencher" in compra:
+        return len(compra["por_preencher"])
     return sum(d["faltas"] - d.get("faltas_da_capa", 0) for t in etapas.DOCUMENTOS[etapa] if (d := compra["documentos"].get(t)))
 
 
@@ -168,7 +170,7 @@ def _aviso_do_documento(contexto_base: str, compra: dict, tipo: str, documento: 
     onde = f'A compra está na etapa {situacao["numero"]} de 9: {situacao["nome"]}.'
     if estado == "aprovado":
         if etapa == "edital":
-            return tc.recado("success", "O parecer e a autorização já saíram.", situacao["falta"] if situacao["momento"] == "pronto" else "Faltam só os números, no Pronto para publicar.",
+            return tc.recado("success", "O parecer e a autorização já saíram.", situacao["falta"] if situacao["momento"] == "pronto" else "Preencha o que falta, no Pronto para publicar.",
                              "" if situacao["momento"] == "pronto" or not etapas.e_a_vez_de(pessoa, compra, situacao) else tc.botao("Preencher os números", tc.endereco(contexto_base, tc.PUBLICAR, compra["processo"]["id"], de=tipo)))
         return tc.recado("success", f'Aprovado por {tc.quem_fez(compra, ultima["usuario_id"])}, {tc.quando(ultima["feito_em"])}.' if ultima else "Aprovado.", _e(onde))
     if estado == "enviado":
@@ -180,7 +182,7 @@ def _aviso_do_documento(contexto_base: str, compra: dict, tipo: str, documento: 
         return tela_das_liberacoes.recado_de_quem_devolveu(contexto_base, compra) or tc.recado("danger", "Este documento foi devolvido para corrigir.", f'Motivo: {_e(situacao["motivo"] or "")}')
     if tipo == "requisicao" and situacao["numero"] <= etapas.ORDEM[etapa] and not etapas.a_requisicao_ainda_serve(compra):          # o texto ainda pode dizer a forma ou o valor de antes
         return tc.recado("warning", "Esta requisição é de antes de a compra voltar.", "O sistema a refaz quando o termo de referência for aprovado de novo.")
-    faltas, da_capa = documento["faltas"] - documento.get("faltas_da_capa", 0), documento.get("faltas_da_capa", 0)
+    faltas, da_capa = _faltas(compra, etapa) if tipo == "requisicao" else documento["faltas"] - documento.get("faltas_da_capa", 0), documento.get("faltas_da_capa", 0)
     falta = (("Faltam só os números da capa, que o Pronto para publicar pede no fim." if da_capa else "Não falta nenhum dado.") if not faltas else f'{"Falta 1 dado" if faltas == 1 else f"Faltam {faltas} dados"} que só a prefeitura sabe. {"Ele está marcado" if faltas == 1 else "Eles estão marcados"} no texto.')
     segue = " Confira, corrija o que quiser e envie." if pode else ""
     return tc.recado("warning" if faltas else "success", f'Escrito em {tc.tempo_falado(documento["segundos"])}.', falta + segue, '<a class="br-button secondary small" href="#" data-primeira-falta>Ir para o dado que falta</a>' if faltas else "")

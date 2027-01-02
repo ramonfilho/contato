@@ -491,7 +491,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     central.confere("atestado").clica("Registrar o atestado", vai="feito=atestado").clica("Registrar a autorização", vai="/publicar")
 
     # só agora os números são obrigatórios, e a data da disputa já vem contada
-    central.espera("Faltam só os números.").confere("numeros")
+    central.espera("Faltam os números").confere("numeros")
     # o prazo é o do art. 18 do Decreto Municipal 973/2023, e o do serviço é maior que o do material
     assert central.pg.input_value("[name=dia_da_disputa]") == f'{regras_do_edital.calendario(tela_da_compra.agora().date(), "servico" if servico else "material").disputa:%d/%m/%Y}'
     assert central.pg.locator("#numeros button[type=submit]").is_disabled()
