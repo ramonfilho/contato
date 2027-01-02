@@ -91,7 +91,7 @@
 .lista-etapas em{color:var(--bring-muted);font-style:normal}
 .lista-etapas .depois .sit{color:var(--bring-muted)}
 .lista-etapas .passou{color:#8A1500;font-weight:600}
-.lista-etapas .muda{text-align:right}
+.lista-etapas .muda{text-align:right}.lista-etapas .muda .br-button{max-width:100%;white-space:normal}
 .lista-etapas .campos-da-etapa{grid-column:2/-1;grid-template-columns:minmax(0,1fr) 190px auto;align-items:end;background:var(--bring-bg);border-radius:12px;padding:14px 16px}
 #sei .campos-da-etapa,#sei p+p{margin-top:12px}
 #forma{margin-bottom:16px}#forma>p{margin:0 0 6px}#forma>p .br-button{margin-left:10px}.mudar-a-forma{margin-top:12px;background:var(--bring-bg);border-radius:12px;padding:14px 16px}
