@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import re
 import zipfile
 
@@ -77,6 +78,31 @@ def test_sem_a_resposta_a_pagina_avisa_e_o_papel_nao_sai(com_precos, banco, quem
     assert "Ainda não saem em PDF, porque falta preencher:" in site.pagina("saude", "/compra", f"processo={compra}")
     dentro = zipfile.ZipFile(io.BytesIO(base64.b64decode(baixa(site, "saude", compra, "todos")["body"]))).namelist()
     assert dentro and not [n for n in dentro if "Requisição" in n or "demanda" in n.lower()]
+
+
+def test_o_clique_no_botao_recebe_o_que_falta_e_nunca_uma_pagina(banco, quem, site, cadastro):  # noqa: F811
+    """O clique pede com na_tela=1. Em 02/01/2027 ele recebia a página do pedido, salvava completar.html e dizia PDF baixado."""
+    compra = abrir(quem["saude"])
+    recusa = baixa(site, "saude", compra, "pedido&na_tela=1")
+    dito = json.loads(recusa["body"])
+    assert recusa["statusCode"] == 409 and "Falta preencher: Por que a secretaria precisa" in dito["aviso"] and dito["link"][0] == "Completar o pedido" and dito["link"][1].endswith("#primeiro-vazio")
+    assert "modelo" not in dito["aviso"].lower()
+    for tipo in ("mapa_de_precos", "todos", "termo_de_referencia", "requisicao"):
+        r = baixa(site, "saude", compra, f"{tipo}&na_tela=1")
+        assert r["statusCode"] == 409 and json.loads(r["body"])["aviso"], tipo
+    pagina = site.pagina("saude", "/completar", f"processo={compra}")
+    assert "#primeiro-vazio" in pagina and "Baixar em PDF" not in pagina
+    responde(banco, quem["saude"], compra)
+    pagina = site.pagina("saude", "/completar", f"processo={compra}")
+    assert "Baixar em PDF" in pagina and 'data-ui-baixa="pdf"' in pagina
+    assert not POR_PREENCHER.search(no_pdf(baixa(site, "saude", compra, "pedido&na_tela=1")))
+
+
+@pytest.mark.parametrize("etapa,segura", [("estudo-tecnico", True), ("pesquisa-de-precos", False), ("edital", False)])
+def test_os_tamanhos_por_confirmar_so_seguram_o_pdf_enquanto_a_pagina_os_pergunta(etapa, segura):
+    compra = {"processo": {"referencia": "P-1", "etapa": etapa, "aberto_por": 1}, "pessoas": {"1": {"nome": "Ana", "cargo": "Gerente", "matricula": "1"}}, "campos": {}, "falta_no_pedido": []}
+    partes = [{"ordem": 6, "titulo": "Entrega", "texto": f"P: 20. [FALTA: {complemento_do_pedido.CONFIRMAR['variacao']}]", "quadros": []}]
+    assert bool(documento_em_pdf.o_que_segura(compra, "pedido", partes)) is segura
 
 
 @pytest.mark.parametrize("dias,motivo,sai", [

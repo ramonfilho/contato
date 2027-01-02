@@ -78,6 +78,11 @@ def o_que_segura(compra: dict[str, Any], tipo: str, partes: list[dict[str, Any]]
     faltam = por_preencher([p for p in partes if p["titulo"] != SO_DO_SISTEMA]) if tipo in SO_COMPLETO else []
     if tipo == "pedido":          # o cargo de uma conta apagada ninguém preenche, e ele sai marcado
         faltam = [f for f in faltam if not re.fullmatch(r"(?:o cargo|a matrícula|o cargo e a matrícula)", f[1])]
+        from contato import complemento_do_pedido as cp  # só aqui: ele lê as etapas e o orçamento
+        if not cp.ainda_muda(compra["processo"].get("etapa")):          # dos preços em diante a página não pergunta mais os tamanhos, e eles saem marcados
+            faltam = [f for f in faltam if f[1] != cp.CONFIRMAR["variacao"]]
+        if not faltam and ainda_se_preenche(compra, tipo):          # o campo vazio que não deixa marca no papel, como quem pede na compra que o setor abriu
+            faltam = [(1, falta_no_pedido.NOMES[c]) for c in falta_no_pedido.falta(compra)]
     return faltam if not faltam or ainda_se_preenche(compra, tipo) else [f for f in faltam if f[1].endswith(NO_CADASTRO)]
 
 

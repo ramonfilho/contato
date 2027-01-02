@@ -82,7 +82,7 @@ def _os_documentos(base: str, compra: dict) -> str:
     for tipo in etapas.ETAPA_DO_DOCUMENTO:
         if d := compra["documentos"].get(tipo):
             nome = etapas.nome_do_documento(compra, tipo)
-            baixa = (f'<a class="br-button secondary small" href="{tc.endereco(base, "/documento/baixar", p["id"], tipo=tipo)}" data-ui-baixa data-aviso="Arquivo baixado." aria-label="Baixar em PDF: {_e(nome)}">'
+            baixa = (f'<a class="br-button secondary small" href="{tc.endereco(base, "/documento/baixar", p["id"], tipo=tipo)}" data-ui-baixa="pdf" data-aviso="Arquivo baixado." aria-label="Baixar em PDF: {_e(nome)}">'
                      f'{icone("download")}<span>Baixar em PDF</span></a>') if pdf else ""
             linhas += linha(nome, f'Escrito {tc.quando(d["terminou_em"])}.' + (f' {d["corrigidas"]} {"parte corrigida" if d["corrigidas"] == 1 else "partes corrigidas"} à mão.' if d["corrigidas"] else ""),
                             tc.pagina_do_documento(base, compra, tipo, "publicar"), baixa)

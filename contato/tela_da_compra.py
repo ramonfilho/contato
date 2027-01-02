@@ -165,10 +165,15 @@ def botao_de_voltar(base: str, compra: dict, de: str) -> str:
     return f'<a class="br-button" href="{destino}" data-de-volta>{icone("back")}<span>{_e(texto)}</span></a>'
 
 
+def completar_o_pedido(base: str, compra: dict, mais: str = "") -> str:
+    """O caminho para o primeiro campo vazio da página do pedido, igual na lista Compras, na página da compra e no lugar do botão de baixar."""
+    return f'<a class="br-button secondary small" href="{pagina_do_pedido(base, compra)}#primeiro-vazio"{mais}>Completar o pedido</a>'
+
+
 def botao_de_baixar(base: str, compra: dict, tipo: str, texto: str = "Baixar em PDF", aviso: str = "PDF baixado.", pequeno: bool = False) -> str:
     if compra.get("por_preencher"):          # quem diz é a página do documento (tela_do_documento.pagina): o papel espera o que alguém ainda pode preencher, e o aviso dela mostra o que é
         return f'<a class="br-button secondary{" small" if pequeno else ""}" href="#falta-no-papel">{icone("info")}<span>Preencher antes do PDF</span></a>'
-    return (f'<a class="br-button secondary{" small" if pequeno else ""}" href="{endereco(base, BAIXAR, compra["processo"]["id"], tipo=tipo)}" data-ui-baixa data-aviso="{_e(aviso)}">'
+    return (f'<a class="br-button secondary{" small" if pequeno else ""}" href="{endereco(base, BAIXAR, compra["processo"]["id"], tipo=tipo)}" data-ui-baixa="{"zip" if tipo == "todos" else "pdf"}" data-aviso="{_e(aviso)}">'
             f'{icone("download")}<span>{_e(texto)}</span></a>')
 
 
@@ -661,7 +666,7 @@ def _as_etapas(base: str, cascata: dict, compra: dict, s: dict, preenchendo: str
         muda = (f'<a class="br-button secondary small" href="{endereco_do_painel(base, numero, "etapas", slug)}" data-abre="campos-{desta}" aria-label="{"Mudar" if tem else "Preencher"} {quais} de {_e(nome)}">'
                 f'{"Mudar" if tem else "Preencher"}</a>') if not feita and not compra.get("cancelada") else ""
         if slug == "pedido" and feita and not verde and etapas.pode_mudar_o_endereco(cascata["usuario"], compra):
-            muda = f'<a class="br-button secondary small" href="{endereco(base, "/completar", numero)}#primeiro-vazio">Completar o pedido</a>'
+            muda = completar_o_pedido(base, compra)
         formulario = (f'<form class="campos-da-etapa" id="campos-{desta}" method="post" action="{endereco(base, COMPRA, numero, preencher=slug)}" autocomplete="off" {visual.FICA_NA_PAGINA}{"" if aberto else " hidden"}>'
                       f'{escondidos(cascata, compra, "", acao="anotar", etapa=slug)}{visual.faixa_de_erro(erro) if aberto and erro else ""}'
                       + ("" if fixo else f'<div class="br-input"><label for="resp-{desta}">Responsável</label><input id="resp-{desta}" name="responsavel" type="text" maxlength="120" list="nomes-{numero}" value="{_e(dela.get("responsavel", campos.get("responsavel", "")))}" autocomplete="off"{_erro_do_campo(dela, "responsavel")}></div>') +

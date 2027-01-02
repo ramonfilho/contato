@@ -283,9 +283,12 @@
         return tem !== null ? !tem : conta ? !conta() : false;
       });
     };
+    // com campo vazio não há botão de baixar no alto: o lugar dele é do Completar o pedido. Quando o servidor já diz que falta campo, só este vem, e fica
+    var completa = $('.cabeca-compra a[href$="#primeiro-vazio"]'), baixar = $('.cabeca-compra a[data-ui-baixa]');
     var atencao = $('[data-atencao]'), osVazios = function () {
       var faltam = vazios();
       if (atencao) { atencao.hidden = !faltam.length; }
+      if (baixar && completa) { baixar.hidden = !!faltam.length; completa.hidden = !faltam.length; }
       if (asTres && !semModelo()) { asTres.classList.remove('sem-preencher'); }
       todos('[data-obrigatorio].sem-preencher', completar).forEach(function (c) { if (faltam.indexOf(c) < 0) { c.classList.remove('sem-preencher'); } });
     };
@@ -335,7 +338,15 @@
       }, true);
       osVazios();
       // o botão Completar o pedido, da lista Compras, chega no primeiro campo vazio
-      if (location.hash === '#primeiro-vazio' && vazios().length) { setTimeout(function () { vaiAoPrimeiro(vazios()); }, 50); }
+      // sem nenhum vazio na tela, o que falta é avançar com o que está escrito, e o cursor vai para esse botão
+      var leva = function () {
+        if (vazios().length) { vaiAoPrimeiro(vazios()); return; }
+        var avanca = $('button[name="acao"][value="confirmar"]', completar); avanca.scrollIntoView({ block: 'center' }); avanca.focus({ preventScroll: true });
+      };
+      if (location.hash === '#primeiro-vazio') { setTimeout(leva, 50); }
+      document.addEventListener('click', function (e) {
+        if (e.target.closest('a[href$="#primeiro-vazio"]') && !e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); e.stopImmediatePropagation(); leva(); }
+      }, true);
     }
     // o plano anual: o programa procura a demanda quando a pessoa para de digitar, e a resposta entra no lugar da pergunta, sem tirar o cursor do campo
     var procura = null, procurada = um.demanda ? junto(um.demanda.value) : '', aDemanda = function () {

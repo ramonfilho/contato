@@ -29,13 +29,13 @@ def _botao_do_recado(base: str, cascata: dict, compra: dict, texto: str) -> str:
     recado = obra.recado(compra, secretaria=nome_da_secretaria(compra["processo"]["secretaria"]), quem=cascata["usuario"]["nome"])
     destino = tc.endereco(base, tc.BAIXAR, compra["processo"]["id"], tipo=baixar_documentos.TODOS)
     return (f'<textarea class="sr-only" id="recado-da-obra" readonly tabindex="-1" aria-hidden="true">{_e(recado)}</textarea>'
-            f'<a class="br-button primary" href="{destino}" data-ui-baixa data-copia="recado-da-obra" data-copiado="Recado copiado. Cole na mensagem para a engenharia.">{icone("copiar")}<span>{_e(texto)}</span></a>'
+            f'<a class="br-button primary" href="{destino}" data-ui-baixa="zip" data-copia="recado-da-obra" data-copiado="Recado copiado. Cole na mensagem para a engenharia.">{icone("copiar")}<span>{_e(texto)}</span></a>'
             f'<span class="copiou" role="status"></span></div><details class="ver-o-recado"><summary>Ver o recado</summary><pre>{_e(recado)}</pre></details>')
 
 
 def botao_da_folha(base: str, compra: dict, forte: bool = False, sozinha: bool = False) -> str:
     destino = tc.endereco(base, tc.BAIXAR, compra["processo"]["id"], tipo=obra.FOLHA)
-    return (f'<a class="br-button {"primary" if forte else "secondary"}" href="{destino}" data-ui-baixa{" data-baixa-sozinho" if sozinha else AVISO_DA_FOLHA}>'
+    return (f'<a class="br-button {"primary" if forte else "secondary"}" href="{destino}" data-ui-baixa="pdf"{" data-baixa-sozinho" if sozinha else AVISO_DA_FOLHA}>'
             f'{icone("download")}<span>Baixar a folha</span></a>')
 
 
