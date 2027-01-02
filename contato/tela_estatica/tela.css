@@ -130,7 +130,7 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 /* Procurar outro termo é um botão com borda, da altura do vizinho (Decisão 422) */
 .outro-item summary{display:inline-flex;align-items:center;vertical-align:top;width:max-content;list-style:none;cursor:pointer}.outro-item summary::-webkit-details-marker{display:none}
 .outro-item>div{display:grid;gap:8px;margin-top:8px;padding:12px;background:var(--bring-bg);border-radius:10px}.outro-item p:empty{display:none}
-.campo-e-botao{display:flex;gap:8px;align-items:center}.filtros .tabela-plano .campo-e-botao input{flex:1 1 0}
+.campo-e-botao{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.filtros .tabela-plano .campo-e-botao input{flex:1 1 10rem}
 .trocou{display:flex;gap:6px;align-items:flex-start;color:#0E5A17;font-weight:600}.trocou .ic{margin-top:4px}.trocou[hidden],[data-segue-sozinho][hidden]{display:none}
 [data-tem-cpf],[data-repetido]{font-weight:600}
 /* as duas saídas da linha, sempre à vista: procurar outro termo e seguir com o texto dela */
@@ -239,7 +239,8 @@ body.entrada{min-height:100vh;display:grid;place-items:center;background:var(--b
 .esqueci{text-align:center;font-size:.875rem}
 
 /* ---------- Telas médias e celular ---------- */
-@media(max-width:1100px){.busca-geral input{width:110px}}
+/* no motor do Safari o campo de busca guarda o lugar do x, e a dica inteira pede 132 pontos */
+@media(max-width:1100px){.busca-geral input{width:132px}.topo .usuario .nome{max-width:132px}}
 @media(max-width:960px){
   .menu-botao{display:inline-flex;order:-1}
   .topo{padding:0 12px;gap:8px}
@@ -430,3 +431,5 @@ form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(2
 .sem-ia{margin:0 0 10px;min-width:220px}.sem-ia .content{display:grid;gap:4px;justify-items:start}.a-vista{border:0;margin:0 0 8px;padding:0;display:grid;gap:6px}.a-vista legend{padding:0;font-weight:600}.a-vista label{display:flex;gap:8px;align-items:flex-start;font-weight:400}.filtros .tabela-plano .a-vista input{width:20px;height:20px;min-height:0;margin:2px 0 0;padding:0;flex:none}.a-vista.medidas{display:flex;flex-wrap:wrap;gap:4px 18px}.medidas label{align-items:center;min-height:32px;white-space:nowrap;cursor:pointer}.filtros .tabela-plano .medidas input{margin:0}
 /* as 8 colunas do custo de IA cabem na janela de 1024 com o menu aberto */
 @media(min-width:768px) and (max-width:1100px){.tabela-do-custo :is(th,td){padding-inline:8px}.tabela-do-custo th{white-space:normal}}
+/* a frase de baixo do título não encosta no quadro do pedido */
+.sub~.area-tabela[aria-label="Pedido"]{margin-top:12px}
