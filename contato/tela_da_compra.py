@@ -469,11 +469,12 @@ def painel_da_compra(base: str, cascata: dict, compra: dict, nome: str, preenche
 
 
 def o_que_mudou_na_lista(base: str, cascata: dict, compra: dict, etapa: str, digitado: dict[str, str] | None = None, erro: str = "") -> dict[str, str]:
-    """O que o compra.js troca na lista depois de gravar, sem ler as outras compras: a etapa, a frase da compra e o aviso dela no alto, que some quando não há mais o que avisar."""
+    """O que o compra.js troca na lista depois de gravar, sem ler as outras compras: a etapa, a frase da compra e o aviso dela no alto. Sem nada a avisar, a compra que ainda espera pela pessoa
+    volta para a frase da espera."""
     c = _na_lista(cascata, compra)
-    do_alto = avisos.da_lista([c])["avisos"]
+    do_alto, ajuda = avisos.da_lista([c]), _dos_avisos(base)
     return {"etapa": _as_etapas(base, cascata, compra, etapas.situar(compra), etapa if erro else "", digitado or {}, erro)[etapa], "falta": _falta_na_linha(c),
-            "no_alto": avisos.linha(do_alto[0], **_dos_avisos(base)) if do_alto else ""}
+            "no_alto": avisos.linha(do_alto["avisos"][0], **ajuda) if do_alto["avisos"] else avisos.da_espera(do_alto["espera"], abre=ajuda["abre"], e=ajuda["e"]) if do_alto["espera"] else ""}
 
 
 # ---------------------------------------------------------------------------------------------------------

@@ -14,3 +14,5 @@
 - Falta preencher, Falta enviar e Falta papel ficam em cinza e sem símbolo.
 - O quadro Avisos e a busca aparecem sempre, com qualquer número de compras. Sem nada a avisar, o quadro diz "Nenhum aviso agora.".
 - O histórico diz quem trocou o endereço da entrega, o motivo ou a verba, quando, o que era e o que ficou (`trocas` em `contato/endereco_e_motivo.py`). Cada troca já era uma linha de `complemento_do_pedido`, e por isso aparecem também as de antes de hoje. Sem gravação nova e sem migração.
+- O quadro Avisos diz quantas compras esperam pela pessoa, qual é a mais antiga e o botão "Continuar a compra", também quando ela chegou hoje (`da_espera` em `contato/avisos_da_compra.py`). "Nenhum aviso agora." só aparece quando nada espera. Há um espaço entre o quadro e a busca.
+- No histórico, a troca da verba traz o nome junto do código, como na página do pedido (`com_o_nome` em `contato/verba_da_compra.py`). O código digitado sem os nomes da lei leva o nome do tipo de gasto.

@@ -206,7 +206,7 @@ def _codigos_enviados(campos: dict[str, str]) -> list[str]:
 
 
 def _nome_da_verba(v: dict) -> str:
-    return ". ".join(p[:1].upper() + p[1:] for p in (str(v.get("nome_da_acao") or ""), str(v.get("natureza") or "")) if p) or "Dotação"
+    return verba_da_compra.nome(v) or "Dotação"
 
 
 def _verba_na_tela(entrada: str, conhecidas: dict[str, dict], lei: dict[str, dict]) -> dict:
