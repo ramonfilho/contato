@@ -135,7 +135,7 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
             "ORDER BY documento_id, ordem, id DESC) p GROUP BY documento_id", (FALTA, len(FALTA), FALTA, len(FALTA), etapas_da_compra.CAPA_DO_EDITAL, verba_da_compra.COMECO, len(verba_da_compra.COMECO), verba_da_compra.FRASE,
                                                                                       len(verba_da_compra.FRASE), a_contar)).fetchall():
         documentos[l["documento_id"]].update({k: int(l[k]) for k in ("partes", "prontas", "faltas", "faltas_da_capa", "corrigidas", "ultima", "marcas", "frases")})
-    _contar_a_verba_que_falta(v, documentos)
+    _contar_a_verba_que_falta(v, documentos, trocas)
     for d in documentos.values():
         d["estado"] = "escrevendo" if d["terminou_em"] is None or d["prontas"] < d["partes"] else "pronto"
         compra = compras[d["processo_id"]]
@@ -145,12 +145,12 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
     return compras
 
 
-def _contar_a_verba_que_falta(v: db.Conexao, documentos: dict[int, dict[str, Any]]) -> None:
+def _contar_a_verba_que_falta(v: db.Conexao, documentos: dict[int, dict[str, Any]], trocas: dict[int, list[dict[str, Any]]]) -> None:
     """O documento guarda uma marca no lugar da verba da compra. Enquanto ninguém a escolheu ou confirmou, a marca aparece como um dado que falta, e conta junto dos outros."""
     com_a_marca = [d for d in documentos.values() if d.get("marcas")]
     campo = {l["processo_id"]: l for l in v.execute(
-        "SELECT DISTINCT ON (processo_id) processo_id, valor, confirmado FROM complemento_do_pedido WHERE processo_id = ANY(%s) AND assunto = 'dotacao' ORDER BY processo_id, id DESC",
-        ([d["processo_id"] for d in com_a_marca],)).fetchall()} if com_a_marca else {}
+        f"SELECT DISTINCT ON (processo_id) processo_id, valor, confirmado FROM complemento_do_pedido WHERE processo_id = ANY(%s) AND assunto = 'dotacao' AND {troca_do_item.SO_DEPOIS_DA_TROCA} ORDER BY processo_id, id DESC",
+        ([d["processo_id"] for d in com_a_marca], *troca_do_item.do_corte(trocas, "complemento"))).fetchall()} if com_a_marca else {}
     for d in com_a_marca:
         um = campo.get(d["processo_id"])
         tem = bool(um and (um["valor"].get("registro_de_precos") or verba_da_compra.lista(um["valor"])))

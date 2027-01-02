@@ -3,8 +3,9 @@ import re
 
 import pytest
 
-from contato import db, estudo_dispensado
+from contato import db, estudo_dispensado, verba_da_compra
 from tests.test_compra_em_andamento import (  # noqa: F401
+    PARTES,
     abrir,
     andar,
     ate,
@@ -60,6 +61,18 @@ def test_antes_do_estudo_o_item_o_nome_e_o_modelo_mudam_e_o_que_ela_escreveu_vol
     assert p["entrega"]["endereco"] == "Rua A, 10" and not p["entrega"]["confirmado"] and not p["motivo"]["confirmado"] and not p["dotacao"]["confirmado"]
     completar(eu, compra, "A maca atende o posto novo do bairro.")                            # e confirma de novo, para o item novo
     assert ler(eu, compra)["pedido"]["motivo"]["motivo"].startswith("A maca")
+
+
+def test_a_verba_confirmada_para_o_item_de_antes_conta_como_falta_no_documento_novo(quem):  # noqa: F811
+    eu, compra = quem["saude"], abrir(quem["saude"])
+    completar(eu, compra)
+    escolher(eu, compra)
+    escrever(eu, compra, "estudo_tecnico", f"O custo sai da {verba_da_compra.COMECO}].")
+    assert ler(eu, compra)["documentos"]["estudo_tecnico"]["faltas"] == 0
+    trocar(eu, compra, texto="maca hospitalar")
+    escolher(eu, compra)
+    escrever(eu, compra, "estudo_tecnico", f"O custo sai da {verba_da_compra.COMECO}].")          # ninguém abriu o Complete o pedido depois da troca
+    assert ler(eu, compra)["documentos"]["estudo_tecnico"]["faltas"] == len(PARTES)
 
 
 def test_o_motivo_que_nao_cita_o_item_volta_inteiro(quem):  # noqa: F811
