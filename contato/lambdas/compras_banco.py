@@ -874,7 +874,7 @@ CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campo
 
 
 CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A regra de cada uma está em compra_em_andamento.py e em documentos_do_processo.py
-    "compra.listar": ({"usuario_id"}, {"pagina", "por", "filtro"}), "compra.ler": ({"usuario_id", "processo_id"}, set()),
+    "compra.listar": ({"usuario_id"}, {"pagina", "por", "filtro", "alto"}), "compra.ler": ({"usuario_id", "processo_id"}, set()),
     "compra.andar": ({"usuario_id", "processo_id", "etapa", "acao", "por"}, {"motivo", "liberacao", "visto"}), "compra.anotar": ({"usuario_id", "processo_id", "etapa", "campos"}, {"sobre"}),
     "compra.mudar_a_forma": ({"usuario_id", "processo_id", "forma"}, {"motivo", "visto"}), "compra.seguir_a_sugestao": ({"usuario_id", "processo_id"}, set()), "compra.justificar": ({"usuario_id", "processo_id", "porque"}, set()),   # contato/forma_da_compra.py e contato/estudo_dispensado.py
     "compra.mudar_o_tipo": ({"usuario_id", "processo_id", "tipo"}, {"ciente"}), "compra.anotar_a_obra": ({"usuario_id", "processo_id", "campos"}, {"sobre"}),   # contato/obra.py
@@ -922,7 +922,7 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     de_quem_e_qual = ("usuario_id", "processo_id", "documento_id", "andamento_id")
     numeros = [_inteiro(argumentos, campo, 1) for campo in de_quem_e_qual if campo in obrigatorios]
     resto = {k: v for k, v in argumentos.items() if k not in de_quem_e_qual}
-    for campo in ("ordem", "sobre", "depois_de", "pagina", "limite", "item_id", "acao_id", "consulta_id", "so_item", *(("por",) if op == "compra.listar" else ())):      # em compra.andar, `por` é o papel de quem age
+    for campo in ("ordem", "sobre", "depois_de", "pagina", "limite", "item_id", "acao_id", "consulta_id", "so_item", *(("por", "alto") if op == "compra.listar" else ())):      # em compra.andar, `por` é o papel de quem age
         if campo in resto:
             resto[campo] = _inteiro(resto, campo, 0)
     if "filtro" in resto and not (isinstance(resto["filtro"], dict) and set(resto["filtro"]) <= set(compra_em_andamento.FILTROS_DA_LISTA)

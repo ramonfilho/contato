@@ -29,6 +29,7 @@ PEDEM_MOTIVO = {UNICO: "Escreva por que só uma empresa pode vender.", EMERGENCI
 ETAPA, ESCOLHIDA, MOTIVO, DO_SISTEMA = "pedido", "forma_da_compra", "motivo_da_forma", "forma_do_sistema"       # onde e com que nome a forma mora em campo_da_compra
 CAMPOS = (ESCOLHIDA, MOTIVO, DO_SISTEMA)
 TAMANHO_DO_MOTIVO = 600
+PRECOS_QUE_BASTAM = 3        # com menos que isto, o item fora do Catálogo Federal não define a forma da compra
 PRECO_PRESTA = (None, "justificativa")        # o item com um ou dois preços já tem valor, e só falta a justificativa
 MONTADO = "Montado pelo sistema, sem disputa"       # o nome de quem escreveu, nos dois documentos do fim da compra que não tem edital
 FUSO = timezone(timedelta(hours=-3))
@@ -152,9 +153,18 @@ def valor_da_compra(compra: Mapping[str, Any]) -> Decimal | None:
     return None if obra.espera_a_engenharia(compra) else total_firme(compra.get("precos"))
 
 
+def sem_base(compra: Mapping[str, Any]) -> list[tuple[str, int]]:
+    """[(o item, quantos preços ele tem)] dos itens fora do Catálogo Federal com menos de três preços. O valor deles não define a forma da compra: um preço só já fez um carro elétrico valer como o item
+    pedido e a compra virar licitação (Ramon, 02/01/2027: "isso, não decide"). Na obra com a planilha da engenharia o valor não vem destes preços."""
+    if obra.e_de_engenharia(compra) and obra.valor(compra) is not None:
+        return []
+    precos = {i.get("item_id"): i.get("precos") or 0 for i in (compra.get("precos") or {}).get("itens") or []}
+    return [(str(i.get("texto") or ""), precos[i["id"]]) for i in compra.get("itens") or [] if not i.get("codigo") and i.get("id") in precos and precos[i["id"]] < PRECOS_QUE_BASTAM]
+
+
 def sugestao(compra: Mapping[str, Any], ano: int | None = None) -> tuple[str, str] | None:
-    """(a forma, por quê), ou None enquanto o valor não está firme. O valor igual ao limite já não cabe na dispensa: a lei diz "valores inferiores"."""
-    if (total := valor_da_compra(compra)) is None:
+    """(a forma, por quê), ou None enquanto o valor não está firme ou algum item não tem base. O valor igual ao limite já não cabe na dispensa: a lei diz "valores inferiores"."""
+    if (total := valor_da_compra(compra)) is None or sem_base(compra):
         return None
     (teto, _, inciso), reais = limite(compra, ano), regras_do_edital.reais
     de_que = " para obra, serviço de engenharia e manutenção de veículo" if inciso == "I" else ""
@@ -163,8 +173,18 @@ def sugestao(compra: Mapping[str, Any], ano: int | None = None) -> tuple[str, st
     return LICITACAO, f"O valor estimado é {reais(float(total))}, e a dispensa só vai até menos de {reais(float(teto))}{de_que}."
 
 
-SEM_VALOR = "O valor ainda não está pronto. Se ele ficar abaixo do limite da dispensa, o sistema muda para dispensa sozinho."
+SEM_VALOR = "O valor da compra ainda não está pronto, e por isso o sistema não sugere a forma."
 SEM_PLANILHA = "O valor vem da planilha da engenharia. Se ele ficar abaixo de {teto}, o sistema muda para dispensa sozinho."
+
+
+def por_que_sem_base(compra: Mapping[str, Any]) -> str:
+    """Por que o sistema não sugere a forma, com o nome do item. Vazio quando todo item tem base."""
+    if not (fracos := sem_base(compra)):
+        return ""
+    (texto, n), resto = fracos[0], len(fracos) - 1
+    tem = "não tem preço nenhum" if not n else f'tem só {n} {"preço" if n == 1 else "preços"}'
+    mais = f" O mesmo acontece com mais {resto} {'item' if resto == 1 else 'itens'}." if resto else ""
+    return f"O sistema não sugere a forma, porque o item “{texto}” está fora do Catálogo Federal e {tem}. Para sugerir, ele precisa de pelo menos {PRECOS_QUE_BASTAM}.{mais}"
 
 
 def da_compra(compra: Mapping[str, Any], ano: int | None = None) -> dict[str, Any]:
@@ -179,7 +199,7 @@ def da_compra(compra: Mapping[str, Any], ano: int | None = None) -> dict[str, An
     elif dela and dela[0] == LICITACAO and seguiu == DISPENSA and not escolha and not fechou:
         aviso = "O valor passou do limite da dispensa. Quando o setor de compras fechar os preços, a compra passa pelo estudo técnico."
     return {"forma": forma, "escolha": escolha, "motivo": dita.get("motivo") or "" if escolha and forma in (*PEDEM_MOTIVO, ATA) else "", "sugestao": dela[0] if dela else LICITACAO,
-            "porque": dela[1] if dela else SEM_PLANILHA.format(teto=regras_do_edital.reais(float(limite(compra, ano)[0]))) if obra.e_de_engenharia(compra) else SEM_VALOR, "aviso": aviso}
+            "porque": dela[1] if dela else SEM_PLANILHA.format(teto=regras_do_edital.reais(float(limite(compra, ano)[0]))) if obra.e_de_engenharia(compra) else por_que_sem_base(compra) or SEM_VALOR, "aviso": aviso, "tem_base": dela is not None}
 
 
 def gravada(compra: Mapping[str, Any]) -> str:

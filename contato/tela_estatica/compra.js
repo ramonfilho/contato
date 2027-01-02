@@ -170,7 +170,7 @@
     window.addEventListener('pagehide', function () { corta.abort(); });
     fetch(location.pathname + location.search, { credentials: 'same-origin', signal: corta.signal }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
       var nova = new DOMParser().parseFromString(html, 'text/html');
-      ['nav.etapas', '.fita', '.cabeca-compra', '#responder', '#forma', '[aria-labelledby="h-etapas"]', '[aria-labelledby="h-docs"]', '[aria-labelledby="h-itens"]', '[aria-labelledby="h-hist"]'].forEach(function (onde) {
+      ['nav.etapas', '.fita', '.cabeca-compra', '#responder', '#forma', '[aria-labelledby="h-itens"]', '[aria-labelledby="h-hist"]'].forEach(function (onde) {
         var velha = $(onde), outra = nova.querySelector(onde);
         if (velha && outra && !emUso(velha)) { velha.replaceWith(document.importNode(outra, true)); }
       });
@@ -381,6 +381,56 @@
       if (falta) { falta.scrollIntoView({ block: 'center', behavior: 'smooth' }); falta.tabIndex = -1; falta.focus({ preventScroll: true }); }
     }
   });
+
+  // ---- a lista das compras: cada botão abre o painel dele embaixo da compra, sem sair da lista, e o que há nele só é pedido no clique. O endereço acompanha, e por isso recarregar ou voltar de um
+  // documento traz a lista com o painel aberto
+  function daLinha(linha) { return linha.id.replace('compra-', ''); }
+  function noEndereco(linha, nome) {
+    var aqui = new URL(location.href);
+    ['processo', 'painel', 'preencher', 'feito'].forEach(function (c) { aqui.searchParams.delete(c); });
+    if (nome) { aqui.searchParams.set('processo', daLinha(linha)); aqui.searchParams.set('painel', nome); }
+    aqui.hash = '';
+    history.replaceState(history.state, '', aqui.href.replace(/#$/, ''));
+  }
+  function abreOPainel(linha, nome) {      // sem nome, fecha
+    var id = 'painel-' + nome + '-' + daLinha(linha), aberto = document.getElementById(id), botao = $('[data-painel="' + nome + '"]', linha);
+    todos('.painel', linha).forEach(function (p) { p.hidden = p.id !== id; });
+    todos('[data-painel]', linha).forEach(function (b) { b.setAttribute('aria-expanded', String(b.getAttribute('data-painel') === nome)); });
+    noEndereco(linha, nome);
+    if (!nome || aberto && escreve(aberto)) return;      // o que ela escreveu e ainda não salvou continua lá
+    if (aberto) aberto.remove();
+    aberto = document.createElement('div');
+    aberto.id = id; aberto.className = 'painel da-compra';
+    aberto.setAttribute('role', 'region');
+    aberto.setAttribute('aria-label', botao.textContent + ' de ' + $('.nome strong', linha).textContent);
+    linha.appendChild(aberto);
+    window.UI.carrega(aberto, botao.href.split('#')[0].replace('/compras?', '/compra?'));
+  }
+  document.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    var botao = e.target.closest('[data-painel]'), fecha = e.target.closest('[data-fecha-o-painel]'), linha = (botao || fecha) && (botao || fecha).closest('.linha-compra');
+    if (!linha) return;
+    e.preventDefault();
+    if (fecha) botao = $('[data-painel][aria-expanded=true]', linha);
+    abreOPainel(linha, fecha || botao.getAttribute('aria-expanded') === 'true' ? '' : botao.getAttribute('data-painel'));
+    if (fecha) { botao.focus({ preventScroll: true }); linha.scrollIntoView({ block: 'nearest' }); }
+  });
+  // gravou o responsável ou o prazo: só aquela etapa, a frase da compra e o aviso dela no alto são trocados
+  document.addEventListener('ui:gravado', function (e) {
+    var d = e.detail, etapa = e.target.closest('.lista-etapas li'), linha = e.target.closest('.linha-compra');
+    if (!d || !d.etapa || !etapa) return;
+    var molde = document.createElement('template'), noAlto = document.getElementById('aviso-' + daLinha(linha)), bloco = noAlto && noAlto.closest('.avisos-de-prazo');
+    molde.innerHTML = d.etapa + d.falta + d.no_alto;
+    var nova = molde.content.firstElementChild, muda = $('form:not([hidden]) [data-ui-erro], .muda a', nova), aviso = molde.content.children[2];
+    $('.falta', linha).replaceWith(nova.nextElementSibling);
+    if (noAlto && aviso) noAlto.replaceWith(aviso); else if (noAlto) noAlto.remove();
+    if (bloco && !$('li, .espera', bloco)) bloco.remove();
+    etapa.replaceWith(nova);
+    if (muda) muda.focus({ preventScroll: true });
+  });
+  // o endereço antigo que apontava, na página da compra, para um quadro que agora fica na lista
+  var saiuDaqui = { '#h-etapas': 'etapas', '#h-docs': 'documentos' }[location.hash] || (/^#etapa-/.test(location.hash) ? 'etapas' : '');
+  if (saiuDaqui && /\/compra$/.test(location.pathname)) location.replace(location.pathname + 's?processo=' + new URLSearchParams(location.search).get('processo') + '&painel=' + saiuDaqui);
 
   // ---- voltar: a página de onde a pessoa veio abre na mesma altura. O pacote de interface guarda um lugar por endereço, e só vale o da mesma compra e do mesmo documento
   todos('a[data-de-volta]').forEach(function (a) {

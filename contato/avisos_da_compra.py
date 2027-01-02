@@ -109,14 +109,18 @@ def da_lista(compras: list[dict[str, Any]]) -> dict[str, Any]:
     return {"avisos": avisos, "espera": {"quantas": len(minhas), "outras": bool(avisadas), "mais_antiga": minhas[0]} if minhas else None}
 
 
+def linha(c: dict[str, Any], *, abre: Any, etiqueta: Any, e: Any) -> str:
+    """O aviso de uma compra. Tem id porque o painel da lista o troca quando a pessoa muda o prazo (compra.js)."""
+    s, voltou = c["situacao"], _voltou(c["situacao"])
+    selo = etiqueta("erro", "back", "Devolvido") if voltou else etiqueta("erro", "clock", "Passou do prazo")
+    frases = [s["falta"] if voltou else "", f'Está com você{tempo(c["vez_desde"])}.', f'Motivo: {com_ponto(s["motivo"])}' if voltou and s["motivo"] else "", do_prazo(c["prazo"], s["nome"])]
+    return (f'<li id="aviso-{c["id"]}"><div><p class="de-que">{selo} <strong>{e(c["titulo"])}</strong></p><p>{e(" ".join(f for f in frases if f))}</p></div>'
+            f'<a class="br-button secondary small" href="{abre(c["id"])}" aria-label="Abrir a compra {e(c["titulo"])}">Abrir</a></li>')
+
+
 def bloco(avisos: list[dict[str, Any]], espera: dict[str, Any] | None, *, abre: Any, etiqueta: Any, e: Any) -> str:
     """O HTML do alto da lista. `abre` dá o endereço da compra, `etiqueta` desenha o selo e `e` protege o texto."""
-    def linha(c: dict[str, Any]) -> str:
-        s, voltou = c["situacao"], _voltou(c["situacao"])
-        selo = etiqueta("erro", "back", "Devolvido") if voltou else etiqueta("erro", "clock", "Passou do prazo")
-        frases = [s["falta"] if voltou else "", f'Está com você{tempo(c["vez_desde"])}.', f'Motivo: {com_ponto(s["motivo"])}' if voltou and s["motivo"] else "", do_prazo(c["prazo"], s["nome"])]
-        return (f'<li><div><p class="de-que">{selo} <strong>{e(c["titulo"])}</strong></p><p>{e(" ".join(f for f in frases if f))}</p></div>'
-                f'<a class="br-button secondary small" href="{abre(c["id"])}" aria-label="Abrir a compra {e(c["titulo"])}">Abrir</a></li>')
+    um_aviso = lambda c: linha(c, abre=abre, etiqueta=etiqueta, e=e)  # noqa: E731
     antiga = ""
     if espera and (n := dias(espera["mais_antiga"]["vez_desde"])):
         uma, varias = ("Outra", "Outras ") if espera["outras"] else ("Uma", "")
@@ -124,6 +128,6 @@ def bloco(avisos: list[dict[str, Any]], espera: dict[str, Any] | None, *, abre: 
         antiga = f'<p class="espera">{e(quantas)} {ha(n)}.</p>'
     if not avisos and not antiga:
         return ""
-    resto = f'<details><summary>Mais {len(avisos) - CABEM}</summary><ul>{"".join(map(linha, avisos[CABEM:]))}</ul></details>' if len(avisos) > CABEM else ""
-    lista = f'<ul>{"".join(map(linha, avisos[:CABEM]))}</ul>{resto}' if avisos else ""
+    resto = f'<details><summary>Mais {len(avisos) - CABEM}</summary><ul>{"".join(map(um_aviso, avisos[CABEM:]))}</ul></details>' if len(avisos) > CABEM else ""
+    lista = f'<ul>{"".join(map(um_aviso, avisos[:CABEM]))}</ul>{resto}' if avisos else ""
     return f'<section class="bloco avisos-de-prazo" aria-labelledby="h-avisos"><h2 id="h-avisos">Avisos</h2>{antiga}{lista}</section>'

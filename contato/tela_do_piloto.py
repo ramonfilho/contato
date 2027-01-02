@@ -21,8 +21,9 @@ Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /plano-anual/exportar  a tabela filtrada em planilha (CSV)
   GET  /busca?q=          a busca geral (plano anual, compras, contratos e documentos), só no que o usuário pode ver (busca.buscar da função do banco), com ?tipo e ?pagina
   GET  /pedido            o pedido em texto livre: a secretaria escreve o que precisa e a quantidade, o sistema encaixa cada linha no item do catálogo e mostra (POST com acao=linha), e ela abre (POST, 303 para /processos?aberto=1)
-  GET  /compras           as compras que o usuário vê, com a etapa e de quem é a vez. É também a página inicial (/) e o endereço antigo (/processos). Toda compra começa em /pedido
-  GET  /compra?processo=<n>  a página da compra: as 9 etapas, o próximo passo, os documentos, o histórico e os itens (contato/tela_da_compra.py). POST envia, aprova, devolve e anota
+  GET  /compras           as compras que o usuário vê, com a etapa e de quem é a vez. É também a página inicial (/) e o endereço antigo (/processos). Toda compra começa em /pedido.
+                          Com ?processo=<n>&painel=etapas, historico ou documentos, a lista abre com esse painel aberto naquela compra
+  GET  /compra?processo=<n>  a página da compra: as 9 etapas, o próximo passo, o histórico e os itens (contato/tela_da_compra.py). Com &painel=, só o painel, para a lista. POST envia, aprova, devolve e anota
   GET  /documento?processo=<n>&tipo=<t>  um documento por partes (contato/tela_do_documento.py). POST manda escrever, corrige, envia, aprova e devolve
   GET  /precos?processo=<n>  a pesquisa de preços da compra (contato/tela_dos_precos.py)
   GET  /compras-parecidas?processo=<n>  as 3 compras parecidas de Contagem para escolher o modelo do documento, ou a escolha já feita (com &lista=1, que o tela.js põe no
@@ -68,7 +69,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlencode
+from urllib.parse import parse_qs, parse_qsl, unquote, urlencode, urlsplit
 
 from contato import (
     nuvem,  # chamadas_de_ia e cotacao_dolar entram dentro das funções do custo: arrastam o psycopg, que a partida a frio paga
@@ -315,9 +316,15 @@ class Fonte:
         """O que a pessoa aprova: o estudo técnico, o termo de referência, os dois ou nada. O banco decide se quem pede alcança o alvo."""
         return self._chamar("acesso.nomear_aprovador", {"usuario_id": usuario_id, "alvo_id": alvo_id, "tipos": tipos, **({"secretaria": secretaria} if secretaria else {})})
 
-    def compras(self, usuario_id: int, pagina: int = 1, por: int = visual.POR_PAGINA, filtro: dict | None = None) -> dict:
+    def compras(self, usuario_id: int, pagina: int = 1, por: int = visual.POR_PAGINA, filtro: dict | None = None, alto: int = 0) -> dict:
         """As compras que o usuário vê, com o ponto de cada uma (contato/compra_em_andamento.py). A regra de acesso do banco separa a secretaria do setor central."""
-        return self._pedir("compra.listar", {"usuario_id": usuario_id, "pagina": pagina, "por": por, "filtro": filtro or {}})
+        pedido = {"usuario_id": usuario_id, "pagina": pagina, "por": por, "filtro": filtro or {}}
+        try:
+            return self._pedir("compra.listar", {**pedido, **({"alto": alto} if alto else {})})
+        except FonteIndisponivel as erro:
+            if not alto or "compra.listar recebe" not in str(erro):
+                raise
+            return self._pedir("compra.listar", pedido)      # nos segundos da publicação, a função do banco de antes não conhece `alto`
 
     def compra(self, usuario_id: int, compra_id: int) -> dict | None:
         return self._chamar("compra.ler", {"usuario_id": usuario_id, "processo_id": compra_id})
@@ -411,8 +418,7 @@ class Fonte:
         except juiz.ErroDoJuiz as erro:
             print(para_o_log(f"[tela-do-piloto] preparo dos precos: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
             feito = {}
-        andou = not feito.get("faltam") and self.seguir_a_sugestao(usuario_id, compra_id)      # o valor saiu: a justificativa da compra pequena vai sozinha para quem aprova
-        return {"prontos": feito.get("prontos", 0), "faltam": feito.get("faltam", 0), **({"andou": True} if andou else {}), **({"esperando": feito["esperando"]} if feito.get("esperando") else {})}
+        return {"prontos": feito.get("prontos", 0), "faltam": feito.get("faltam", 0), **({"esperando": feito["esperando"]} if feito.get("esperando") else {})}
 
     def anexo_da_cotacao(self, usuario_id: int, compra_id: int, cotacao_id: int) -> dict | None:
         """O arquivo que a empresa mandou com o preço: {nome, tipo, base64}."""
@@ -680,6 +686,19 @@ def _pagina_de_volta(pedida: str, base: str) -> str:
         return ""
     primeira = re.split(r"[/?#]", pedida.removeprefix(f"{base}/"))[0]
     return "" if primeira in ("entrar", "sair", "renovar", "esqueci-a-senha", "static", "no-ar") else pedida
+
+
+LINK_DA_COMPRA = {"/compra", "/completar", "/compras-parecidas", "/documento", "/precos", "/liberacoes", "/publicar"}      # as páginas de uma compra que se abrem por um link
+
+
+def _depois_de_entrar(volta: str, caiu: bool, base: str) -> str:
+    """Onde a pessoa cai depois de entrar: em Compras, com a última compra dela no alto (Decisão 417). Quem abriu o link de uma compra cai nela. Com `caiu`, a sessão acabou no meio
+    do trabalho, e a compra em que a pessoa estava é a que vai ao alto. `volta` já passou por _pagina_de_volta, e a compra de outra secretaria é negada pela página dela."""
+    dela = urlsplit(volta.removeprefix(base))
+    numero = dict(parse_qsl(dela.query)).get("processo", "")
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", numero):
+        return "/"
+    return f"/compras?alto={numero}" if caiu or dela.path not in LINK_DA_COMPRA else f"{dela.path}?{dela.query}"
 
 
 def _para_entrar(evento: dict, base: str, sessao: str | None) -> dict:
@@ -1059,20 +1078,22 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
     if rota == "/entrar":
         if metodo == "GET":
             # sem dado de ninguém: o navegador reaproveita. A página de volta fica no endereço, e quem a lê é o pacote de interface
-            return _resposta(200, visual.pagina_de_entrada(base, volta=_pagina_de_volta(_consulta(evento).get("volta", ""), base), senha_trocada=_consulta(evento).get("feito") == "senha"), extra={"cache-control": "public, max-age=300"})
+            pedida = _consulta(evento)
+            return _resposta(200, visual.pagina_de_entrada(base, volta=_pagina_de_volta(pedida.get("volta", ""), base), caiu=pedida.get("motivo") == "tempo",
+                                                           senha_trocada=pedida.get("feito") == "senha"), extra={"cache-control": "public, max-age=300"})
         if metodo != "POST":
             return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Use o formulário de entrada.", base))
         if not _envio_do_proprio_site(evento):
             return _resposta(403, visual.pagina_de_erro("Envio recusado", "Entre pelo formulário desta página.", base))
         campos = _formulario(evento)
+        volta, caiu = _pagina_de_volta(campos.get("volta", ""), base), campos.get("caiu") == "1"
         retorno = fonte.entrar(campos.get("email", ""), campos.get("senha", ""))
         if retorno.get("entrou") is True:
-            volta = _pagina_de_volta(campos.get("volta", ""), base)
             abre = max(agora or time.time(), retorno.get("sessoes_valem_desde", 0))
-            return _redireciona(base, volta.removeprefix(base) or "/", [_cookie(abrir_sessao(segredo, retorno["usuario"]["id"], abre), base, VALIDADE_SEGUNDOS)])
+            return _redireciona(base, _depois_de_entrar(volta, caiu, base), [_cookie(abrir_sessao(segredo, retorno["usuario"]["id"], abre), base, VALIDADE_SEGUNDOS)])
         codigo, aviso, porque = {"bloqueada": (401, NAO_ENTROU, "senha-errada-cinco-vezes"), "acesso_bloqueado": (403, ACESSO_BLOQUEADO, "acesso-bloqueado")}.get(
             retorno.get("motivo"), (401, NAO_ENTROU, "senha-ou-email-errado"))
-        return {**_resposta(codigo, visual.pagina_de_entrada(base, aviso, campos.get("email", "")[:200], _pagina_de_volta(campos.get("volta", ""), base))),
+        return {**_resposta(codigo, visual.pagina_de_entrada(base, aviso, campos.get("email", "")[:200], volta, caiu)),
                 "registro": {"detalhe": porque, "conta": retorno.get("conta")}}
     if rota == "/renovar" and metodo == "POST":
         return _renovar(evento, fonte, usuario_id, sessao, base, segredo, agora)
@@ -1644,10 +1665,16 @@ def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
     consulta = _consulta(evento)
     p = {k: consulta.get(k, "")[:80] for k in tela_da_compra.FILTROS}
     pedida = {"pagina": _inteiro(consulta.get("pagina", ""), 1), "por": _por_pagina(evento, consulta), "filtro": {k: v for k, v in p.items() if v}}
+    if (alto := tela_da_compra.numero_da_compra({"processo": consulta.get("alto", "")})) is not None:      # a compra em que a pessoa estava quando a sessão acabou
+        pedida["alto"] = alto
     fonte.adiantar(usuario_id, "compra.listar", {"usuario_id": usuario_id, **pedida})
     cascata = _cascata(fonte, usuario_id, segredo, sessao)
-    lista = fonte.compras(usuario_id, **pedida)
-    return _resposta(200, tela_da_compra.pagina_das_compras(base=base, cascata=cascata, lista=lista, p=p))
+    lista, aberta = fonte.compras(usuario_id, **pedida), None
+    if consulta.get("painel") in tela_da_compra.PAINEIS:          # só o endereço de um painel lê uma compra inteira
+        aberta = fonte.compra(usuario_id, n) if (n := tela_da_compra.numero_da_compra(consulta)) is not None else None
+        if aberta is None:
+            return tela_da_compra.nao_achou(sys.modules[__name__], base, cascata)
+    return _resposta(200, tela_da_compra.pagina_das_compras(base=base, cascata=cascata, lista=lista, p=p, alto=pedida.get("alto", 0), aberta=aberta, consulta=consulta))
 
 
 SEM_SAIR = "sem_sair"        # o campo que diz à página que o envio veio do programa dela, que não troca de página (data-ui-envia)
@@ -2037,6 +2064,8 @@ def _para_onde_volta(evento: dict, base: str, cheio: bool = False) -> tuple[str,
         guardados = {k: campos[k] for k in ("processo", "tipo", "forma", "de") if re.fullmatch(r"[a-z0-9_]{1,40}", campos.get(k, ""))}
         destino += "?" + urlencode(guardados) if guardados else ""
     if rota in ("/entrar", "/sair"):
+        if rota == "/entrar" and (volta := _pagina_de_volta(_formulario(evento).get("volta", ""), base)):      # quem entra pelo link de uma compra não o perde na espera
+            destino += "?" + urlencode({"volta": volta})
         return base + destino, f"{base}/no-ar", None
     guardados = _para_mandar_de_novo(evento, rota, cheio)
     return base + destino, f"{base}/no-ar" if guardados else None, {"para": base + rota, "campos": guardados}
