@@ -671,7 +671,9 @@ def fim(base: str, cascata: dict, compra: dict, pesquisa: dict | None, s: dict, 
         devolver = tc.formulario_de_devolver(base, cascata, compra, rota=tc.PRECOS, de=de, por=etapas.COMPRAS, aberto=devolvendo, para_quem="à secretaria")
     quantos_provisorios = 0 if procura or not pesquisa else sum(map(preco_provisorio, pesquisa["itens"]))
     provisorios = f' <small class="nota-do-preco">com {quantos(quantos_provisorios, "preço provisório", "preços provisórios")}</small>' if quantos_provisorios else ""
-    total = f'<p class="valor-da-compra">Valor da compra: <strong>{"procurando os preços" if procura else dinheiro(pesquisa["total"])}</strong>{provisorios}</p>' if pesquisa else ""
+    sem_preco = 0 if procura or not pesquisa else sum(i["total"] is None for i in pesquisa["itens"])          # a soma ignora estes itens
+    falta_preco = f' <small class="nota-do-preco">(falta o preço de {quantos(sem_preco, "item", "itens")})</small>' if sem_preco else ""
+    total = f'<p class="valor-da-compra">Valor da compra: <strong>{"procurando os preços" if procura else dinheiro(pesquisa["total"])}</strong>{falta_preco}{provisorios}</p>' if pesquisa else ""
     mapa = tc.botao_de_baixar(base, compra, MAPA) if pesquisa and not procura else ""  # com preço ainda chegando, o mapa sairia pela metade
     return f'<section class="fim-do-documento" id="fim">{total}<div class="acoes-linha">{botoes}{mapa}{tc.botao_de_voltar(base, compra, de)}</div>{devolver}</section>'
 

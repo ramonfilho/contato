@@ -436,7 +436,7 @@ def test_do_pedido_completo_ao_pronto_para_publicar_com_o_redator_da_nuvem(casa,
 
     # só agora os números são obrigatórios. Eles entram na capa e nos lugares marcados, e o dia da disputa é contado de hoje
     pagina = central.ve("/publicar", onde)
-    assert "Faltam só os números." in pagina
+    assert "Faltam os números" in pagina
     numeros = {"numero_do_edital": "15/2027", "numero_do_processo": "201/2027", "numero_do_pregao": "9/2027", "processo_no_sei": "26.0.000001234-5", "pregoeiro": "Célia Prado"}
     r = central._pede("POST", "/publicar", campos={"token": tela.token_do_formulario(SEGREDO, central.sessao), "processo": str(compra), "sugerido": re.search(r'name="sugerido" value="([^"]+)"', pagina)[1], **numeros})
     assert r["statusCode"] == 303, re.sub(r"<[^>]+>", " ", r["body"])[:600]

@@ -56,6 +56,14 @@ def nomes_dos_campos(compra: Mapping[str, Any]) -> dict[str, tuple[str, str]]:
     return {**CAMPOS, **(DA_OBRA if compra.get("de_obra") else {})}
 
 
+def o_que_falta(compra: Mapping[str, Any], com_pregoeiro: bool = True, com_outros: bool = False) -> str:
+    """A frase do que a última etapa pede. O pregoeiro só entra se a página tem o campo dele, e os outros são os dados que só este edital pede."""
+    if forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)):
+        return "Faltam só os números."
+    nomes = ["os números", *([nomes_dos_campos(compra)["pregoeiro"][1]] if com_pregoeiro else []), *(["os outros dados do edital"] if com_outros else []), "o dia da disputa"]
+    return f"Faltam {', '.join(nomes[:-1])} e {nomes[-1]}."
+
+
 def _sem_acento(texto: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", texto.lower()) if unicodedata.category(c) != "Mn")
 
