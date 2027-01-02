@@ -134,9 +134,11 @@ def test_o_item_de_fora_da_secretaria_e_o_de_outra_demanda_sao_recusados(con, fo
                     "SELECT id_pca, 99, cnpj_orgao, ano, 'EDUCAÇÃO', 'GRUPO', 'GRUPO', 5, data_desejada, lido_em FROM item_do_plano_anual WHERE numero_item = 7")
         con.execute("INSERT INTO secretaria_do_item_do_plano (id_pca, numero_item, secretaria_id, nome_lido, origem, como, calculada_em) "
                     "SELECT id_pca, 99, (SELECT id FROM secretaria WHERE slug = 'educacao'), 'EDUCAÇÃO', 'portal', 'portal', calculada_em FROM secretaria_do_item_do_plano WHERE numero_item = 7")
-    for campos, diz in (({"plano": f"{ANO}/99"}, "não está no plano anual da sua secretaria"), ({"plano": f"{ANO}/8", "demanda": "12"}, "é de outro item do plano")):
-        r = _confirma(fonte, saude, pedido, acao="seguir", **campos)
+    for campos, diz in (({"plano": f"{ANO}/99"}, "não está no plano anual da sua secretaria"), ({"plano": f"{ANO}/8", "demanda": "12", "acao": "confirmar", "seguir": ""}, "é de outro item do plano")):
+        r = _confirma(fonte, saude, pedido, **{"acao": "seguir"} | campos)
         assert r["statusCode"] == 400 and diz in html.unescape(r["body"])
+    assert _confirma(fonte, saude, pedido, acao="seguir", plano=f"{ANO}/8", demanda="12")["statusCode"] == 303          # quem segue não fica presa, e o plano continua por responder
+    assert con.execute("SELECT confirmado FROM complemento_do_pedido WHERE processo_id = %s AND assunto = 'plano' ORDER BY id DESC LIMIT 1", (pedido,)).fetchone()["confirmado"] is False
 
 
 def test_o_nao_continua_nao_mesmo_com_a_demanda_escrita(fonte, saude, pedido, mapa):  # noqa: F811

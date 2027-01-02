@@ -221,8 +221,12 @@ def _acertar_as_quantidades(a: Any, usuario_id: int, processo_id: int, mudou: Se
             novo = {**{k: x for k, x in v.items() if k != "falta_o_porque"}, **complemento._dito_do_motivo(quem, itens, v.get("aconteceu") or "", v.get("outro") or "")}
             if novo != v:
                 complemento._gravar(a, usuario_id, processo_id, "motivo", None, novo, g["opcoes"], g["origem"], pelo_modelo=g["pelo_modelo"], confirmado=g["confirmado"])
-        elif g["assunto"] == "variacao" and g["confirmado"] and g["item_id"] in outra_conta and v.get("partes"):
-            complemento._gravar(a, usuario_id, processo_id, "variacao", g["item_id"], v, g["opcoes"], DE_ANTES)
+        elif g["assunto"] == "variacao" and g["item_id"] in outra_conta and v.get("partes"):
+            item = next(i for i in itens if i["id"] == g["item_id"])
+            if complemento.e_a_sugestao(item, v):          # a sugestão se refaz para a quantidade nova, e a pessoa confirma com um clique
+                complemento._gravar(a, usuario_id, processo_id, "variacao", g["item_id"], *(complemento.sugerir_variacao(item) or ({"nome": v["nome"], "partes": []}, [], g["origem"])))
+            elif g["confirmado"]:          # os números são dela: ficam como estão, e a página pede que ela acerte a soma
+                complemento._gravar(a, usuario_id, processo_id, "variacao", g["item_id"], v, g["opcoes"], DE_ANTES)
 
 
 def itens_de_antes(itens: Iterable[Mapping[str, Any]], trocas: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:

@@ -663,7 +663,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         return _a_verba(tela, metodo, consulta, campos, fonte, usuario_id, cascata, compra, base)
     if compra.get("cancelada"):
         return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}")
-    if not ainda_muda(compra["processo"]["etapa"]) and (metodo == "GET" or campos.get("acao") in ("endereco", "confirmar", "seguir")):
+    if not ainda_muda(compra["processo"]["etapa"]) and (metodo == "GET" or campos.get("acao", "") in ("", "endereco", "confirmar", "seguir")):          # o envio sem o nome do botão é o do Continuar a compra
         return _depois_dos_precos(tela, campos if metodo == "POST" else {}, fonte, usuario_id, cascata, compra, base, cadastrada=consulta.get(tela_de_quem_pede.CADASTRADA, ""))
     if metodo == "POST" and campos.get("acao") == "medidas":
         return tela._resposta(200, "")          # a página aberta antes de 01/01/2027 ainda procura as perguntas do preço, e a resposta vazia encerra a procura
