@@ -35,3 +35,7 @@
 
 - No celular, o código da verba não quebrava a linha e empurrava a página da compra pronta para fora da janela. Agora ele quebra (`compra.css`).
 - Com a verba gravada antes da entrega, a página do pedido caía com erro. Agora ela abre com a entrega em branco (`_a_entrega`, em `contato/tela_do_complemento.py`). O sistema não sugere o endereço nesse caso.
+
+**O "e mais 1" da faixa do alto conta também quando a quantidade do primeiro item ocupa o resto da linha.**
+
+- Na compra 742 o texto do primeiro item terminava no limite, e a quantidade dele escondia o segundo sem aviso. Agora a faixa só dispensa o "e mais 1" quando alguma palavra do segundo item aparece (`nome_curto`, em `contato/tela_da_compra.py`).
