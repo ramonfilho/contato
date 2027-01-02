@@ -27,6 +27,7 @@ from contato import (
     forma_da_compra,
     liberacoes_da_compra,
     obra,
+    onde_parou,
     pesquisa_de_precos,
     regras_do_edital,
     troca_do_dado,
@@ -75,6 +76,7 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
         "ORDER BY p.criado_em DESC, p.id DESC LIMIT %s", (*valores, LIMITE_DA_LISTA)).fetchall()}
     if not compras:
         return compras
+    onde_parou.anotar(v, compras)
     todas = (list(compras),)
     for l in v.execute("SELECT id, processo_id, tipo, de_etapa, para_etapa, motivo, usuario_id, feito_em FROM movimento_do_processo WHERE processo_id = ANY(%s) ORDER BY id",
                        todas).fetchall():
@@ -217,14 +219,15 @@ def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1, por: int = POR_
     for c in compras.values():
         situacao = etapas_da_compra.situar(c)
         grupo = "prontas" if situacao["momento"] == "pronto" else "minhas" if etapas_da_compra.e_a_vez_de(_quem(usuario), c, situacao) else "outras"
-        todas.append({**{k: c["processo"][k] for k in ("id", "referencia", "titulo", "criado_em", "secretaria", "secretaria_slug")}, "situacao": situacao, "desde": _mudou_em(c),
+        todas.append({**{k: c["processo"][k] for k in ("id", "referencia", "criado_em", "secretaria", "secretaria_slug")}, "titulo": onde_parou.nome(c), "no_catalogo": c["processo"]["titulo"],
+                      "completar": onde_parou.falta_completar(c, situacao), "situacao": situacao, "desde": _mudou_em(c),
                       "vez_desde": avisos_da_compra.vez_desde(c), "prazo": prazos.get((c["processo"]["id"], situacao["etapa"])),
                       "aprovadores": [a["nome"] for a in etapas_da_compra.quem_aprova(c, situacao["etapa"])] if situacao["vez"] == etapas_da_compra.APROVADOR else [],
                       "grupo": grupo, "tipos": tipos.get(c["processo"]["id"], [])})
     dos_avisos = avisos_da_compra.da_lista(todas)       # de todas as que a pessoa vê: o filtro escolhe o que a lista mostra, e o prazo que passou continua avisado
     vale = {"situacao": lambda c: [c["grupo"]], "etapa": lambda c: [c["situacao"]["etapa"]], "secretaria": lambda c: [c["secretaria_slug"]], "tipo": lambda c: c["tipos"]}
     palavras = _sem_acento(filtro.get("busca", "")).split()
-    achadas = [c for c in todas if all(p in _sem_acento(f"{c['titulo']} {c['referencia']} {c['secretaria']}") for p in palavras)]
+    achadas = [c for c in todas if all(p in _sem_acento(f"{c['titulo']} {c['no_catalogo']} {c['referencia']} {c['secretaria']}") for p in palavras)]
 
     def passa(c: dict[str, Any], menos: str = "") -> bool:
         return all(k == menos or not filtro.get(k) or filtro[k] in valores(c) for k, valores in vale.items())

@@ -166,7 +166,7 @@ def test_a_secretaria_escreve_em_texto_livre_ve_o_item_encaixado_confirma_e_abre
     assert [(i["tipo"], i["codigo"], i["texto"], float(i["quantidade"])) for i in itens] == [
         ("material", 1001, "preciso de papel sulfite a4 branco", 20.0), ("material", 1002, "papel toalha", 3.5)]
     lista = tratar(fonte, "/processos", sessao=saude)["body"]
-    assert proc["referencia"] in lista and "Pedido de 20 x PAPEL" in lista
+    assert proc["referencia"] in lista and "20 preciso de papel sulfite a4 branco e 3,5 papel toalha" in lista
     quem = acesso.autenticar(con, "saude@teste.invalid", CHAVES["saude"]).id
     assert [i["texto"] for i in processo_da_compra.itens_do_pedido(con, quem, proc["id"])] == ["preciso de papel sulfite a4 branco", "papel toalha"]
 
@@ -233,7 +233,7 @@ def test_o_que_o_catalogo_nao_tem_avisa_e_o_pedido_segue_com_o_texto_dela(fonte,
     assert envia(fonte, saude, passo2, "abrir")["statusCode"] == 303
     assert gravados(con) == [(None, None, "zzzzqq xxwwyy", 3, "caixa"), ("material", 1002, "papel", 1, "unidade")]
     processo = con.execute("SELECT id, titulo FROM processo").fetchone()
-    assert processo["titulo"] == "Pedido de 3 x zzzzqq xxwwyy e mais 1" and processo["titulo"] in tratar(fonte, "/processos", sessao=saude)["body"]
+    assert processo["titulo"] == "Pedido de 3 x zzzzqq xxwwyy e mais 1" and "Zzzzqq xxwwyy (3 caixas) e papel" in tratar(fonte, "/processos", sessao=saude)["body"]
     [sem, _] = processo_da_compra.itens_do_pedido(con, quem, processo["id"])
     assert (sem["tipo"], sem["codigo"], sem["descricao"], sem["texto"], sem["unidade"]) == (None, None, None, "zzzzqq xxwwyy", "caixa")
     assert compras_para_escolher.pedido(con, quem, processo["id"])["texto"] == "zzzzqq xxwwyy; papel"
@@ -347,10 +347,10 @@ def test_a_secretaria_so_abre_e_so_ve_o_pedido_da_propria_secretaria_e_o_central
     esc = {1: "material:1001", 2: "material:1002"}
     assert abre(fonte, saude, LINHAS, esc, secretaria="educacao")["statusCode"] == 303   # o campo de secretaria forjado é ignorado
     assert con.execute("SELECT s.slug FROM processo p JOIN secretaria s ON s.id = p.secretaria_id").fetchone()["slug"] == "saude"
-    assert "PAPEL SULFITE" not in tratar(fonte, "/processos", sessao=educacao)["body"]
-    assert "Pedido de 20 x PAPEL" in tratar(fonte, "/processos", sessao=central)["body"]
+    assert "papel sulfite" not in tratar(fonte, "/processos", sessao=educacao)["body"]
+    assert "20 preciso de papel sulfite a4 branco" in tratar(fonte, "/processos", sessao=central)["body"]
     assert abre(fonte, central, LINHAS[:1], {1: "material:1001"}, secretaria="educacao")["statusCode"] == 303   # o central abre por outra secretaria
-    assert "Pedido de 20 x PAPEL" in tratar(fonte, "/processos", sessao=educacao)["body"]
+    assert "20 preciso de papel sulfite a4 branco" in tratar(fonte, "/processos", sessao=educacao)["body"]
     assert abre(fonte, central, LINHAS[:1], {1: "material:1001"})["statusCode"] == 400   # o central sem secretaria
     assert con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 2
 
@@ -412,7 +412,7 @@ def test_quem_le_os_itens_ve_as_duas_linhas(fonte, con):
     itens = processo_da_compra.itens_do_pedido(con, quem, processo)
     assert [(i["codigo"], i["texto"], float(i["quantidade"])) for i in itens] == [(1001, "papel para a recepção", 2.0), (1002, "papel da impressora", 5.0)]
     assert compras_para_escolher.pedido(con, quem, processo)["texto"] == "papel para a recepção; papel da impressora"
-    assert "e mais 1" in tratar(fonte, "/processos", sessao=saude)["body"]
+    assert "2 papel para a recepção e 5 papel da impressora" in tratar(fonte, "/processos", sessao=saude)["body"]
     con.execute("UPDATE processo SET referencia = 'TESTE-1'")
     assert con.execute("SELECT apagar_dado_de_teste() AS n").fetchone()["n"]["item_do_pedido"] == 2
 
