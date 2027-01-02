@@ -161,3 +161,17 @@ def test_seguir_sem_modelo_antes_de_a_lista_chegar_deixa_o_pedido_completo(con, 
     for tela_ in (painel, consultar(site.fonte, "/compra", f"processo={processo}", site.sessao)["body"], consultar(site.fonte, "/completar", f"processo={processo}", site.sessao)["body"]):
         assert FRASE not in tela_ and "Falta preencher" not in tela_
     assert documento_em_pdf.o_que_segura(compra, "pedido", _do_pedido(compra)) == []          # o papel sai
+
+
+def test_na_pagina_da_compra_sem_modelo_as_tres_ficam_a_vista_e_o_botao_troca(con, compras, site, processo, pede, usuarios):  # noqa: F811
+    """Ramon, 02/01/2027: na etapa 3, o quadro dizia só "Nenhuma", mesmo para a escolha gravada antes de a página nova existir."""
+    site.juiz(compras["cafe"])
+    site.fonte.gravar_escolha(usuarios["saude"], processo, {"tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "café"})
+    quadro = consultar(site.fonte, "/compra", f"processo={processo}", site.sessao)["body"].split('id="modelo-da-compra"')[1].split("</section>")[0]
+    assert "data-as-tres" in quadro and "Usar a compra marcada como modelo" in quadro and 'value="escolher_o_modelo"' in quadro
+    html = pede(escolhida="sem_modelo")["body"]
+    assert "porque você escolheu seguir assim" in html and len(_opcoes(html)) == 4
+    assert pede("escolher_o_modelo", lista_do_modelo=_selo(html), modelo_da_compra=compras["cafe"])["statusCode"] == 303
+    assert [l["origem"] for l in _gravadas(con)] == ["sem_modelo", "contagem"]
+    depois = consultar(site.fonte, "/compra", f"processo={processo}", site.sessao)["body"].split('id="modelo-da-compra"')[1].split("</section>")[0]
+    assert "data-as-tres" not in depois and "É uma compra antiga" in depois
