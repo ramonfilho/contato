@@ -13,6 +13,7 @@ from typing import Any
 from contato import feriados_de_contagem
 
 FUSO = timezone(timedelta(hours=-3))
+NADA = "Nenhum aviso agora."
 CABEM = 5                       # os avisos à vista. Os outros ficam no botão fechado
 
 
@@ -126,8 +127,7 @@ def bloco(avisos: list[dict[str, Any]], espera: dict[str, Any] | None, *, abre: 
         uma, varias = ("Outra", "Outras ") if espera["outras"] else ("Uma", "")
         quantas = f"{uma} compra espera por você" if espera["quantas"] == 1 else f'{varias}{espera["quantas"]} compras esperam por você. A mais antiga é {espera["mais_antiga"]["titulo"]}, que está com você'
         antiga = f'<p class="espera">{e(quantas)} {ha(n)}.</p>'
-    if not avisos and not antiga:
-        return ""
+    nada = "" if avisos or antiga else f"<p>{NADA}</p>"
     resto = f'<details><summary>Mais {len(avisos) - CABEM}</summary><ul>{"".join(map(um_aviso, avisos[CABEM:]))}</ul></details>' if len(avisos) > CABEM else ""
     lista = f'<ul>{"".join(map(um_aviso, avisos[:CABEM]))}</ul>{resto}' if avisos else ""
-    return f'<section class="bloco avisos-de-prazo" aria-labelledby="h-avisos"><h2 id="h-avisos">Avisos</h2>{antiga}{lista}</section>'
+    return f'<section class="bloco avisos-de-prazo" data-nada="{NADA}" aria-labelledby="h-avisos"><h2 id="h-avisos">Avisos</h2>{nada}{antiga}{lista}</section>'

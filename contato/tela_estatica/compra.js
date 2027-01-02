@@ -528,7 +528,7 @@
     var nova = molde.content.firstElementChild, muda = $('form:not([hidden]) [data-ui-erro], .muda a', nova), aviso = molde.content.children[2];
     $('.falta', linha).replaceWith(nova.nextElementSibling);
     if (noAlto && aviso) noAlto.replaceWith(aviso); else if (noAlto) noAlto.remove();
-    if (bloco && !$('li, .espera', bloco)) bloco.remove();
+    if (bloco && !$('li, .espera', bloco)) { var nada = document.createElement('p'); nada.textContent = bloco.getAttribute('data-nada'); todos('ul, details', bloco).forEach(function (x) { x.remove(); }); bloco.appendChild(nada); }
     etapa.replaceWith(nova);
     if (muda) muda.focus({ preventScroll: true });
   });

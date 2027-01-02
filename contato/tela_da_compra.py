@@ -293,6 +293,9 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
         rotulos |= {"numero_do_pregao": "Número da concorrência ou do pregão", "pregoeiro": "Agente de contratação ou pregoeiro"}
     from contato import tela_da_troca  # ela abre este arquivo
     saida += tela_da_troca.historico(compra)
+    dito = lambda valor: f"“{valor}”" if valor else "sem preencher"  # noqa: E731
+    saida += [{"em": x["gravado_em"], "oque": f'Mudou {x["o_que"]}', "quem": quem_fez(compra, x["usuario_id"], True), "motivo": f'Era {dito(x["antes"])}. Ficou {dito(x["depois"])}.'}
+              for x in compra.get("trocas_do_pedido", ())]
     for c in compra["campos_gravados"]:
         if c["campo"] == formas.DO_SISTEMA and not c["valor"]:          # saiu com a troca do item, que já está no histórico
             continue
@@ -401,7 +404,6 @@ def _linha_da_compra(c: dict, base: str, central: bool, token: str, aberto: tupl
 
 
 FILTROS = ("busca", "situacao", "etapa", "secretaria", "tipo", "ordem")       # os de compra_em_andamento.FILTROS_DA_LISTA, com o mesmo nome no endereço
-FILTRA_A_PARTIR_DE = 6                     # com menos compras do que isso, todas estão à vista, e os filtros só empurrariam a lista para baixo
 ORDENS = [("", "Mudou por último"), ("antigas", "Parada há mais tempo"), ("nome", "Nome, de A a Z"), ("etapa", "Etapa mais adiantada")]
 
 
@@ -423,8 +425,7 @@ def pagina_das_compras(*, base: str, cascata: dict, lista: dict, p: dict[str, st
     (`consulta`), e a que não está nesta página da lista aparece antes das outras."""
     central, p = cascata["usuario"]["papel"] == "central", p or {}
     nomes = {"minhas": "Esperam você", "outras": "Estão com outras pessoas", "prontas": "Prontas para publicar", **({"canceladas": "Cancelados"} if "canceladas" in lista["opcoes"]["situacao"] else {})}
-    ligados = any(v for k, v in p.items() if k != "ordem")
-    filtros = _filtros(base, cascata, lista, p, nomes) if lista["todas"] >= FILTRA_A_PARTIR_DE or (ligados and lista["todas"]) else ""
+    filtros = _filtros(base, cascata, lista, p, nomes)          # a busca e os avisos aparecem sempre, com poucas compras também (Ramon, 02/01/2027)
     consulta = consulta or {}
     aberto = (consulta["painel"], painel_da_compra(base, cascata, aberta, consulta["painel"], consulta.get("preencher", ""), digitado)) if aberta else ("", "")
     uma = lambda c: _linha_da_compra(c, base, central, cascata["token"], aberto if aberta and c["id"] == aberta["processo"]["id"] else ("", ""))  # noqa: E731
@@ -444,7 +445,7 @@ def pagina_das_compras(*, base: str, cascata: dict, lista: dict, p: dict[str, st
         blocos = visual.estado_vazio("Nenhuma compra em andamento.", "Toda compra começa no botão Novo pedido.", nova)
     paginas = visual.rodape_da_lista(lista["total"], lista["pagina"], lista["por"],
                                      lambda n: f"{base}{LISTA}?" + urlencode({**{k: v for k, v in p.items() if v}, **({"alto": alto} if alto else {}), "pagina": n}), "Páginas de compras")
-    os_avisos = avisos.bloco(lista.get("avisos", []), lista.get("espera"), **_dos_avisos(base)) if lista["pagina"] == 1 else ""
+    os_avisos = avisos.bloco(lista.get("avisos", []), lista.get("espera"), **_dos_avisos(base))
     feito = AVISOS.get(consulta.get("feito", ""), "")
     corpo = (f'{visual.aviso_certo(feito, tira="feito") if aberta and feito else visual.aviso_certo("Pedido cancelado.", tira="feito") if consulta.get("feito") == "cancelou" else ""}{visual.faixa_de_erro(erro) if erro else ""}'
              f'<div class="titulo-pagina"><h1>Compras</h1>{nova}</div><p class="sub">Todas as compras em andamento.</p>{os_avisos}{filtros}{blocos}{paginas}')
