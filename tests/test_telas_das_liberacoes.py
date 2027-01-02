@@ -56,9 +56,10 @@ def test_a_pagina_diz_o_que_entra_ali_e_so_a_da_vez_tem_formulario(com_precos, s
 def test_o_que_a_pessoa_confirma_no_complete_o_pedido_sai_na_requisicao(com_precos, site, banco, quem, dotacao, dito, colunas):  # noqa: F811
     """O pedido entrega para a requisição, duas etapas depois: o endereço e o prazo da entrega, o plano anual e a dotação, sem ninguém escrever de novo."""
     compra = abrir(quem["saude"])
+    banco.execute("UPDATE usuario SET cargo = 'Assistente', matricula = '123' WHERE id = %s", (quem["saude"],))          # sem eles a página pergunta antes de seguir
     aberta = site.abre("saude", "/completar", f"processo={compra}")["body"]
-    feito = site.abre("saude", "/completar", campos={**_campos(aberta), "processo": str(compra), "acao": "confirmar", "endereco": "Rua Dois, 225, Centro", "plano": "sim", **dotacao})
-    assert feito["statusCode"] == 303, re.findall(r'class="br-message danger".*?</div>', html.unescape(feito["body"]), re.S)
+    feito = site.abre("saude", "/completar", campos={**_campos(aberta), "processo": str(compra), "acao": "confirmar", "aconteceu": "contrato", "endereco": "Rua Dois, 225, Centro", "plano": "sim", **dotacao})
+    assert feito["statusCode"] == 303, re.findall(r'class="br-message danger".*?</div>|data-pergunta-do-que-falta.*?</p>', html.unescape(feito["body"]), re.S)
     ate_a_requisicao(quem, termo="A vigência do contrato é de 12 meses.", compra=compra)
     lido = certo("documento.ler", usuario_id=quem["saude"], processo_id=compra, tipo="requisicao")
     partes = {p["chave"]: p for p in lido["partes"]}
