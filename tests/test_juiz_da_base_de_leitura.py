@@ -280,7 +280,8 @@ def test_de_fora_decidem_as_tres_primeiras_que_chegam(votos, iguais, parecidas, 
 
 def test_a_resposta_cortada_nao_derruba_as_outras(monkeypatch):
     """No ar, em 23/12/2026, uma resposta cortada em 123 fez a página perder a escolha do modelo."""
-    monkeypatch.setattr(juiz, "as_completed", lambda tarefas, timeout=None: tarefas)
+    # a cortada chega primeiro, seja qual for a das cinco que a pegou: as que bastam acabam a espera, e a cortada que chegasse depois delas não seria lida
+    monkeypatch.setattr(juiz, "as_completed", lambda tarefas, timeout=None: sorted(tarefas, key=lambda t: t.exception() is None))
     fila = iter([_resposta_do_modelo("Parágrafo sem fim", parada="max_tokens"), *[_resposta_do_modelo(_fora("1"))] * 4])
     r = juiz.julgar_todas_as_iguais("café", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: next(fila))
     assert r["iguais"] == [1] and "max_tokens" in r["falhas"]

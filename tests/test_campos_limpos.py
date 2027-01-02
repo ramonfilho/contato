@@ -11,6 +11,7 @@ import html
 import re
 import threading
 import unicodedata
+from itertools import groupby
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -97,21 +98,29 @@ def _formularios(corpo):
 
 
 class Visita:
-    """Uma pessoa andando pelas telas. `chamadas` guarda o que cada pedido mandou ao banco e às outras funções."""
+    """Uma pessoa andando pelas telas. `chamadas` guarda o que cada pedido mandou ao banco e às outras funções, e `ao_mesmo_tempo` diz quais delas saíram de uma fila de
+    chamadas juntas, que chegam em qualquer ordem."""
 
     def __init__(self, con, monkeypatch, email=None):
-        self.chamadas, self.vistos = [], {}
+        self.chamadas, self.ao_mesmo_tempo, self.vistos = [], [], {}
         vez = threading.Lock()              # a página que lê duas coisas juntas tem uma ligação para cada uma na nuvem, e aqui as duas dividem a mesma
 
+        anotar = threading.Lock()
+
+        def anota(op, argumentos):
+            with anotar:
+                self.chamadas.append((op, argumentos))
+                self.ao_mesmo_tempo.append(threading.get_ident() != self.quem_pediu)
+
         def chamar(op, argumentos, leitura_s=None):
-            self.chamadas.append((op, argumentos))
+            anota(op, argumentos)
             if op == "acesso.mudar_usuario":
                 return {"mudou": True}      # bloquear ou trocar a senha de verdade poria para fora a próxima pessoa do percurso
             with vez:
                 return compras_banco.executar(con, op, argumentos)
 
         def invocar(funcao, evento, **k):
-            self.chamadas.append((funcao, evento))
+            anota(funcao, evento)
             return DE_FORA if evento["op"] == parecidas.OP_DE_FORA else {"ok": True, "resultado": _de_fora()}
         monkeypatch.setattr(nuvem, "invocar", invocar)
         self.fonte, self.cookies = tela.Fonte(chamar), []
@@ -122,9 +131,16 @@ class Visita:
     def pedir(self, metodo, endereco, campos=None):
         partes, corpo = urlsplit(endereco), urlencode(campos or {})
         self.chamadas.clear()
+        self.ao_mesmo_tempo.clear()
+        self.quem_pediu = threading.get_ident()
         return tela.tratar({"rawPath": partes.path, "rawQueryString": corpo if metodo == "GET" and campos is not None else partes.query,
                             "body": corpo if metodo == "POST" else "", "requestContext": {"http": {"method": metodo}, "timeEpoch": 1_798_000_000_000}, "cookies": self.cookies},
                            self.fonte, SEGREDO, BASE)
+
+    def mandou(self):
+        """As chamadas do último pedido, na ordem em que saíram. Só as vizinhas que saíram juntas ficam em ordem alfabética, porque a ordem delas é a sorte de cada rodada."""
+        grupos = groupby(zip(self.ao_mesmo_tempo, map(repr, self.chamadas), strict=True), key=lambda c: c[0])
+        return [c for juntas, grupo in grupos for c in (sorted(grupo) if juntas else grupo)]
 
     def andar(self, inicio):
         fila, abertos = [("GET", inicio, None)], set()
@@ -233,9 +249,9 @@ def test_a_marca_invisivel_em_qualquer_campo_de_qualquer_formulario_nao_muda_o_q
                 continue
             for _ in range(2):      # o primeiro envio pode mudar o que a página lê (a escolha gravada), e a comparação é entre dois envios no mesmo estado
                 v.pedir(metodo, acao, valores)
-            limpas = repr(v.chamadas)
+            limpas = v.mandou()
             v.pedir(metodo, acao, {k: x if k in tela.CAMPOS_CRUS or not x else SUJO(x) for k, x in valores.items()})
-            assert repr(v.chamadas) == limpas, (metodo, acao, valores.get("acao"))
+            assert v.mandou() == limpas, (metodo, acao, valores.get("acao"))
             operacoes |= {op for op, _ in v.chamadas}
             if v.chamadas:
                 com_chamada.add(urlsplit(acao).path)

@@ -2,6 +2,7 @@
 Os usuários e as senhas são fictícios."""
 import base64
 import re
+import time
 from urllib.parse import urlencode
 
 import pytest
@@ -11,6 +12,7 @@ from contato import db
 from contato import tela_do_piloto as tela
 from contato import tela_exemplo as exemplo
 from contato.lambdas import compras_banco
+from tests.vizinhos import TempoDoModulo
 
 BASE = "/prefeituras/compras"
 SEGREDO = "x" * 40
@@ -105,7 +107,7 @@ def test_login_enviado_por_um_site_de_fora_e_recusado_sem_cookie(fonte):
         assert r["statusCode"] == 303 and r["cookies"], cabecalhos
 
 
-def test_central_ve_todas_as_secretarias_e_a_secretaria_ve_so_a_dela_no_painel(fonte):
+def test_central_ve_todas_as_secretarias_e_a_secretaria_ve_so_a_dela_no_painel(fonte, monkeypatch):
     _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
     _, saude = entrar(fonte, "saude@teste.invalid", CHAVE_SAUDE)
     do_central = tratar(fonte, "/plano-anual", sessao=central)["body"]
@@ -119,8 +121,11 @@ def test_central_ve_todas_as_secretarias_e_a_secretaria_ve_so_a_dela_no_painel(f
     assert "Educação" not in r["body"] and "160</p>" in r["body"]
     # o item de outra secretaria dá o mesmo 404 do item que não existe, no detalhe, na busca e na exportação
     do_educacao = next(i for i in exemplo.itens_de_exemplo(CASCATA_TODAS) if i.secretaria_slug == "educacao")
-    r404 = tratar(fonte, f"/plano-anual/{do_educacao.id}", sessao=saude)
-    inexistente = tratar(fonte, "/plano-anual/99999", sessao=saude)
+    with monkeypatch.context() as parado:      # a página diz quantos segundos faltam da sessão: as duas abrem no mesmo instante, e a comparação continua letra por letra
+        instante = time.time()
+        parado.setattr(tela, "time", TempoDoModulo(time=lambda: instante))
+        r404 = tratar(fonte, f"/plano-anual/{do_educacao.id}", sessao=saude)
+        inexistente = tratar(fonte, "/plano-anual/99999", sessao=saude)
     assert r404["statusCode"] == inexistente["statusCode"] == 404 and r404["body"] == inexistente["body"]
     assert "Educação" not in consultar(fonte, "/busca", "q=" + do_educacao.objeto.split(",")[0].replace(" ", "+"), saude)["body"]
     assert "Educação" not in tratar(fonte, "/plano-anual/exportar", sessao=saude)["body"]
