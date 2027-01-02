@@ -40,7 +40,7 @@ from typing import Any
 
 import psycopg
 
-from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, compras_que_pararam, db, estudo_dispensado, etapas_da_compra, formas_do_documento, parte_que_vale, plano_pdf, respostas_guardadas
+from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, compras_que_pararam, db, estudo_dispensado, etapas_da_compra, formas_do_documento, parte_que_vale, plano_pdf, respostas_guardadas, troca_do_item
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.cpf_no_texto import FOLGA, cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA
@@ -104,7 +104,7 @@ def _vigente(v: db.Conexao, processo_id: int, tipo: str) -> dict[str, Any] | Non
     """A escolha que responde por este documento: a mais nova entre as da compra inteira e as que valem só para ele."""
     linha = v.execute(
         "SELECT id, tipo, vale_para, origem, chave_compra, linhas_da_mesma_compra, objeto, orgao, texto_buscado, escolhida_em FROM escolha_da_compra_parecida "
-        "WHERE processo_id = %s AND (vale_para = 'compra' OR tipo = %s) ORDER BY id DESC LIMIT 1", (processo_id, tipo)).fetchone()
+        "WHERE processo_id = %s AND id > %s AND (vale_para = 'compra' OR tipo = %s) ORDER BY id DESC LIMIT 1", (processo_id, troca_do_item.corte(v, processo_id, "modelo"), tipo)).fetchone()
     return {**linha, "objeto": sem_cpf(linha["objeto"])} if linha else None
 
 

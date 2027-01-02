@@ -22,7 +22,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from contato import anexo_do_termo, db, etapas_da_compra, ficha_guardada, verba_da_compra
+from contato import anexo_do_termo, db, etapas_da_compra, ficha_guardada, troca_do_item, verba_da_compra
 
 COLUNAS_DA_PARTE = "id, ordem, chave, titulo, estado, texto, quadros, avisos, exigencias, por, usuario_id, gravada_em"
 # a parte de agora é a linha mais nova de cada ordem
@@ -43,9 +43,9 @@ def inserir_parte(a: db.Conexao, processo_id: int, documento_id: int, usuario_id
 
 def ler_ficha(a: db.Conexao, processo_id: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """(a ficha de agora, tudo o que já mudou nela, do mais antigo para o mais novo). Vazia quando nenhum documento a decidiu ainda."""
-    ultima = a.execute("SELECT ficha FROM ficha_da_compra WHERE processo_id = %s ORDER BY id DESC LIMIT 1", (processo_id,)).fetchone()
+    ultima = a.execute("SELECT ficha FROM ficha_da_compra WHERE processo_id = %s AND documento_id > %s ORDER BY id DESC LIMIT 1", (processo_id, do_item := troca_do_item.corte(a, processo_id, "documento"))).fetchone()
     linhas = a.execute("SELECT f.mudou, f.por, f.usuario_id, f.gravada_em, d.tipo FROM ficha_da_compra f JOIN documento_do_processo d ON d.id = f.documento_id "
-                       "WHERE f.processo_id = %s AND f.mudou <> '[]' ORDER BY f.id", (processo_id,)).fetchall() if ultima else []
+                       "WHERE f.processo_id = %s AND f.documento_id > %s AND f.mudou <> '[]' ORDER BY f.id", (processo_id, do_item)).fetchall() if ultima else []
     return (dict(ultima["ficha"]) if ultima else {}), [{**m, "por": l["por"], "usuario_id": l["usuario_id"], "quando": l["gravada_em"], "onde": l["tipo"]} for l in linhas for m in l["mudou"]]
 
 
@@ -65,7 +65,7 @@ def juntos(quem: Mapping[str, Any], compra: Mapping[str, Any], tipo: str) -> lis
 
 def cliques(v: db.Conexao, processo_id: int) -> list[dict[str, Any]]:
     """Cada troca, cada "está certo assim" e cada desfazer da compra, do mais antigo para o mais novo. O que foi desfeito sai com desfeito=True."""
-    linhas = [dict(l) for l in v.execute("SELECT id, trocas, usuario_id, gravada_em FROM ficha_da_compra WHERE processo_id = %s AND trocas <> '[]' ORDER BY id", (processo_id,)).fetchall()]
+    linhas = [dict(l) for l in v.execute("SELECT id, trocas, usuario_id, gravada_em FROM ficha_da_compra WHERE processo_id = %s AND documento_id > %s AND trocas <> '[]' ORDER BY id", (processo_id, troca_do_item.corte(v, processo_id, "documento"))).fetchall()]
     fora = {t["desfez"] for l in linhas for t in l["trocas"] if "desfez" in t}
     return [{**l, "desfeito": l["id"] in fora} for l in linhas]
 

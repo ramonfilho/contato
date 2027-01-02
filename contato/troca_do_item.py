@@ -1,4 +1,4 @@
-"""A troca do item depois que o pedido abre, até a aprovação do estudo técnico, e o cancelamento do pedido depois dela (Decisão 1410, 01/01/2027).
+"""A troca do item depois que o pedido abre, até a aprovação do estudo técnico, e o cancelamento do pedido (Decisões 1410, 413 e 414, 01/01/2027).
 
 Para que serve: "Tem que ter a opção de trocar item depois que o pedido abre. Isso fica aberto até a aprovação do Estudo Técnico." (Ramon). Depois dela, a pessoa cancela o pedido e faz outro.
 Entrada: o pedido aberto e as linhas dele como a pessoa as deixou, com o texto, a quantidade, a unidade e o item do Catálogo Federal.
@@ -17,6 +17,7 @@ from contato import estudo_dispensado, etapas_da_compra, forma_da_compra
 
 CANCELADO = "cancelado"                              # o campo de campo_da_compra, na etapa pedido
 JA_CANCELADO = "Este pedido foi cancelado, e nada muda mais nele"
+SO_QUEM_ABRIU = "Só quem abriu o pedido pode cancelar"
 DA_PESSOA = "Escrito por quem fez o pedido."         # a origem do que ela escreveu ou mudou (complemento_do_pedido._gravar_o_conferido)
 DE_ANTES = "Estava no pedido antes da troca do item. Confira."
 CAMPOS = ("tipo", "codigo", "descricao", "texto", "quantidade", "unidade")
@@ -24,7 +25,8 @@ TABELAS = {"complemento": "complemento_do_pedido", "modelo": "escolha_da_compra_
 
 
 def passou_do_estudo(compra: Mapping[str, Any]) -> bool:
-    """O estudo técnico já foi aprovado, ou a compra que segue sem ele já saiu da etapa dele. Não reabre, mesmo que a compra volte depois."""
+    """O estudo técnico já foi aprovado, ou a compra que segue sem ele já saiu da etapa dele: com a justificativa aceita ou, na emergência, quando passa aos preços (Decisão 413, 01/01/2027).
+    Não reabre, mesmo que a compra volte depois."""
     return compra["processo"]["etapa"] not in estudo_dispensado.ATE_O_ESTUDO or any(m["para_etapa"] not in estudo_dispensado.ATE_O_ESTUDO for m in compra["movimentos"])
 
 
@@ -33,14 +35,17 @@ def pode_trocar(quem: Mapping[str, Any], compra: dict[str, Any]) -> bool:
 
 
 def pode_cancelar(quem: Mapping[str, Any], compra: dict[str, Any]) -> bool:
-    """Quem faz a parte da secretaria, depois do estudo aprovado e antes do Pronto para publicar."""
-    return (not compra.get("cancelada") and passou_do_estudo(compra) and etapas_da_compra.situar(compra)["etapa"] != "pronto"
-            and etapas_da_compra.SECRETARIA in etapas_da_compra.faz_a_parte_de(dict(quem), compra))
+    """Só a conta que abriu o pedido ("414: quem abriu.", Ramon, 01/01/2027), até o Pronto para publicar. As duas regras moram só aqui."""
+    return not compra.get("cancelada") and ainda_cancela(compra) and quem["id"] == compra["processo"]["aberto_por"]
+
+
+def ainda_cancela(compra: dict[str, Any]) -> bool:
+    return etapas_da_compra.etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None) != "pronto"
 
 
 def ler_trocas(v: Any, processos: Iterable[int]) -> dict[int, list[dict[str, Any]]]:
     """{compra: as trocas dela, da mais velha para a mais nova}. Nos minutos da publicação o código novo encontra o banco sem a migração 0077, e nenhuma compra tem troca."""
-    if not v.execute("SELECT to_regclass('troca_do_item') IS NOT NULL").fetchone()[0]:
+    if not v.execute("SELECT to_regclass('troca_do_item') IS NOT NULL AS tem").fetchone()["tem"]:
         return {}
     saida: dict[int, list[dict[str, Any]]] = {}
     for l in v.execute("SELECT id, processo_id, mudou, refaz, corte, usuario_id, feita_em FROM troca_do_item WHERE processo_id = ANY(%s) ORDER BY id", (list(processos),)).fetchall():
@@ -48,10 +53,36 @@ def ler_trocas(v: Any, processos: Iterable[int]) -> dict[int, list[dict[str, Any
     return saida
 
 
+# o que se põe no WHERE de quem lê uma das TABELAS, com `do_corte` nos dois valores dela
+SO_DEPOIS_DA_TROCA = "NOT EXISTS (SELECT 1 FROM unnest(%s::int[], %s::int[]) AS corte (compra, ate) WHERE compra = processo_id AND id <= ate)"
+
+
+def do_corte(trocas: Mapping[int, Sequence[Mapping[str, Any]]], qual: str) -> tuple[list[int], list[int]]:
+    return list(trocas), [int(t[-1]["corte"][qual]) for t in trocas.values()]
+
+
 def corte(v: Any, processo_id: int, qual: str) -> int:
     """A última linha daquela tabela que era do item de antes, ou zero no pedido sem troca."""
     trocas = ler_trocas(v, [processo_id]).get(processo_id)
     return int(trocas[-1]["corte"][qual]) if trocas else 0
+
+
+def parou(a: Any, processo_id: int, documento_id: int) -> bool:
+    """O documento é do item de antes da troca, ou o pedido foi cancelado: o redator não escreve mais nele."""
+    return documento_id <= corte(a, processo_id, "documento") or cancelado(a, processo_id)
+
+
+def recusar_o_cancelado(con: Any, usuario_id: int, processo_id: int) -> None:
+    """Antes de cada gravação da tela (contato/lambdas/compras_banco.py). A compra que a pessoa não vê segue, e a própria operação a recusa."""
+    from contato import acesso_do_piloto, compra_em_andamento
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        ja = cancelado(v, processo_id)
+    if ja:
+        raise compra_em_andamento.CompraInvalida(JA_CANCELADO)
+
+
+def cancelado(v: Any, processo_id: int) -> bool:
+    return v.execute("SELECT 1 FROM campo_da_compra WHERE processo_id = %s AND etapa = 'pedido' AND campo = %s LIMIT 1", (processo_id, CANCELADO)).fetchone() is not None
 
 
 def _lado(linha: Mapping[str, Any]) -> dict[str, Any]:
@@ -139,6 +170,6 @@ def cancelar(con: Any, usuario_id: int, processo_id: int) -> dict[str, Any]:
         if compra.get("cancelada"):
             return {"feito": False}
         if not pode_cancelar({"id": usuario.id, "papel": usuario.papel}, compra):
-            raise compra_em_andamento.CompraInvalida(compra_em_andamento.SO_QUEM_FAZ if passou_do_estudo(compra) else "Até a aprovação do estudo técnico o item pode ser trocado, e o pedido não precisa ser cancelado")
+            raise compra_em_andamento.CompraInvalida(SO_QUEM_ABRIU if ainda_cancela(compra) else "A compra já está pronta para publicar, e o pedido não pode mais ser cancelado")
         compra_em_andamento._gravar_campo(a, usuario_id, processo_id, "pedido", CANCELADO, "sim", db.agora_iso())
     return {"feito": True}
