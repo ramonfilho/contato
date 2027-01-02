@@ -3,8 +3,8 @@
 Para que serve: o papel do pedido sai com o nome, o cargo e a matrícula de quem responde por ele, e não sempre com os de quem abriu a compra.
 Entrada: a pessoa cadastrada na secretaria que pede, ou o nome, o cargo e a matrícula de quem não tem cadastro, escritos na página.
 O que acontece:
-1- `da_tela` traz as pessoas da secretaria que pede, só com o nome e o cargo, e diz se quem abriu a página pode cadastrar gente nela;
-2- `conferir` confere tudo de novo no servidor. A pessoa de outra secretaria, a bloqueada e a que não existe são recusadas com a mesma frase;
+1- `da_tela` traz as pessoas da secretaria que pede e quem abriu o pedido, mesmo sendo de outro setor (Ramon, 02/01/2027), só com o nome e o cargo, e diz se quem abriu a página pode cadastrar gente nela;
+2- `conferir` confere tudo de novo no servidor. A pessoa de outra secretaria que não abriu o pedido, a bloqueada e a que não existe são recusadas com a mesma frase;
 3- `gravar` guarda a escolha em campo_da_compra, na etapa pedido, com quem escolheu e quando. O cargo e a matrícula que faltavam vão para o cadastro quando quem escreve cuida daquele usuário, e nos outros casos
    valem só para esta compra. O responsável não cadastrado vale sempre só para ela.
 Saída: os campos quem_pede (o número da pessoa, ou "fora"), quem_pede_nome, quem_pede_cargo e quem_pede_matricula. O nome do campo termina em "nome" de propósito: a saída dos dados do teste (migração 0060) acha
@@ -27,11 +27,11 @@ NOMES = {"nome": "o nome", "cargo": "o cargo", "matricula": "a matrícula"}
 NAO_E_DAQUI = "esta pessoa não está cadastrada na secretaria que pede. Escolha outra na lista, ou siga com um responsável não cadastrado"
 
 
-def pessoas_da_secretaria(con: db.Conexao, secretaria_id: int) -> list[dict[str, Any]]:
-    """Quem entra no sistema pela secretaria, em ordem de nome, e o que falta no cadastro de cada um. O e-mail e a matrícula não saem daqui."""
-    return [{"id": l["id"], "nome": l["nome"], "cargo": l["cargo"] or "", "faltam": [c for c in ("cargo", "matricula") if l[f"sem_{c}"]]} for l in con.execute(
-        "SELECT id, nome, cargo, cargo IS NULL AS sem_cargo, matricula IS NULL AS sem_matricula FROM usuario WHERE papel = 'secretaria' AND secretaria_id = %s AND apagada_em IS NULL "
-        "AND acesso_bloqueado_em IS NULL ORDER BY lower(nome), id", (secretaria_id,)).fetchall()]
+def quem_pode_pedir(con: db.Conexao, secretaria_id: int, aberto_por: int | None) -> list[dict[str, Any]]:
+    """Quem entra no sistema pela secretaria e quem abriu este pedido, de qualquer setor, em ordem de nome, e o que falta no cadastro de cada um. O e-mail e a matrícula não saem daqui."""
+    return [{"id": l["id"], "nome": l["nome"], "cargo": l["cargo"] or "", "faltam": [c for c in ("cargo", "matricula") if l[f"sem_{c}"]], "de_fora": l["de_fora"]} for l in con.execute(
+        "SELECT id, nome, cargo, cargo IS NULL AS sem_cargo, matricula IS NULL AS sem_matricula, NOT (papel = 'secretaria' AND secretaria_id = %s) AS de_fora FROM usuario WHERE (papel = 'secretaria' AND secretaria_id = %s OR id = %s) AND apagada_em IS NULL "
+        "AND acesso_bloqueado_em IS NULL ORDER BY lower(nome), id", (secretaria_id, secretaria_id, aberto_por)).fetchall()]
 
 
 def _cadastra_nela(usuario: acesso_do_piloto.Usuario, secretaria_id: int) -> bool:
@@ -39,9 +39,9 @@ def _cadastra_nela(usuario: acesso_do_piloto.Usuario, secretaria_id: int) -> boo
     return usuario.papel == "central" or usuario.cria_acessos and usuario.secretaria_id == secretaria_id
 
 
-def da_tela(con: db.Conexao, usuario_id: int, secretaria_id: int) -> dict[str, Any]:
+def da_tela(con: db.Conexao, usuario_id: int, secretaria_id: int, aberto_por: int | None) -> dict[str, Any]:
     usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
-    return {"pessoas": pessoas_da_secretaria(con, secretaria_id), "pode_cadastrar": usuario is not None and _cadastra_nela(usuario, secretaria_id)}
+    return {"pessoas": quem_pode_pedir(con, secretaria_id, aberto_por), "pode_cadastrar": usuario is not None and _cadastra_nela(usuario, secretaria_id)}
 
 
 def campos_gravados(v: db.Conexao, processo_id: int) -> dict[str, str | None]:
@@ -57,7 +57,7 @@ def de_agora(con: db.Conexao, campos: Mapping[str, str | None], aberto_por: int)
     return falta_no_pedido.quem_responde(campos, pessoas, aberto_por)
 
 
-def conferir(con: db.Conexao, usuario_id: int, secretaria_id: int, agora: Mapping[str, Any], enviado: Any) -> dict[str, Any]:
+def conferir(con: db.Conexao, usuario_id: int, secretaria_id: int, aberto_por: int | None, agora: Mapping[str, Any], enviado: Any) -> dict[str, Any]:
     """{"falta": bool, "campos": o que gravar, "no_cadastro": o que completa o cadastro}. `agora` é o responsável de hoje: a página pode mandar o mesmo de volta, mesmo que ele já não entre no sistema."""
     if not isinstance(enviado, Mapping) or set(enviado) - {"quem", *TAMANHOS} or not all(isinstance(x, str) for x in enviado.values()):
         raise ProcessoInvalido("o responsável vem com quem ele é, o nome, o cargo e a matrícula")
@@ -70,14 +70,14 @@ def conferir(con: db.Conexao, usuario_id: int, secretaria_id: int, agora: Mappin
         return {"falta": True, "campos": {}, "no_cadastro": None}
     if quem == QUEM_PEDE_FORA:
         return {"falta": not all(ditos.values()), "campos": _para_gravar(QUEM_PEDE_FORA, ditos), "no_cadastro": None}
-    dela = next((p for p in pessoas_da_secretaria(con, secretaria_id) if str(p["id"]) == quem), None)
+    dela = next((p for p in quem_pode_pedir(con, secretaria_id, aberto_por) if str(p["id"]) == quem), None)
     if dela is None:
         if quem != str(agora.get("id")) or agora.get("do_setor"):
             raise ProcessoInvalido(NAO_E_DAQUI)
         return {"falta": falta_no_pedido.falta_no_responsavel(agora), "campos": {}, "no_cadastro": None}
     completa = {c: ditos[c] for c in dela["faltam"] if ditos[c]}
     usuario, no_cadastro = acesso_do_piloto.usuario_por_id(con, usuario_id), None
-    if completa and usuario is not None and _cadastra_nela(usuario, secretaria_id) and not any("•" in x for x in completa.values()):
+    if completa and usuario is not None and (usuario.papel == "central" if dela["de_fora"] else _cadastra_nela(usuario, secretaria_id)) and not any("•" in x for x in completa.values()):
         no_cadastro = {"id": dela["id"], **completa}
     return {"falta": len(completa) < len(dela["faltam"]), "campos": _para_gravar(quem, {"nome": dela["nome"], **({} if no_cadastro else completa)}), "no_cadastro": no_cadastro}
 
