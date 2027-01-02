@@ -30,7 +30,7 @@ DESFAZ = (Path(__file__).resolve().parents[1] / "scripts" / "desfaz_o_banco_ate_
 
 def test_o_banco_fica_igual_ao_da_0076_e_sobe_de_novo(novo_banco_url, tmp_path):
     pastas = {}
-    for teto in (76, 77):
+    for teto in (76, 78):
         pastas[teto] = tmp_path / str(teto)
         pastas[teto].mkdir()
         for arquivo in compras_banco.PASTA.glob("*.sql"):
@@ -39,13 +39,13 @@ def test_o_banco_fica_igual_ao_da_0076_e_sobe_de_novo(novo_banco_url, tmp_path):
     con = db.conectar("compras", novo_banco_url(), pasta_migracoes=pastas[76])
     try:
         antes = _retrato(con)
-        with pytest.raises(psycopg.errors.RaiseException, match="nao esta na 0077"):
+        with pytest.raises(psycopg.errors.RaiseException, match="nao esta na 0078"):
             con.execute(DESFAZ)
-        assert db.migrar(con, pastas[77]) == [77]
+        assert db.migrar(con, pastas[78]) == [77, 78]
         depois = _retrato(con)
         con.execute(DESFAZ)
         assert db.versao_atual(con) == 76 and _retrato(con) == antes
-        assert db.migrar(con, pastas[77]) == [77] and _retrato(con) == depois
+        assert db.migrar(con, pastas[78]) == [77, 78] and _retrato(con) == depois
     finally:
         con.execute("DO $c$ BEGIN EXECUTE format('DROP SCHEMA IF EXISTS %I CASCADE', current_schema() || '_copia_da_0077'); END $c$")
         con.close()
@@ -69,7 +69,7 @@ def test_o_estudo_e_os_dados_do_item_de_antes_nao_reaparecem_e_os_textos_ficam_n
     novo = escrever(eu, seguiu, "estudo_tecnico", "O estudo da maca.")
     cancelar(eu, cancelada)
     igual = ler(eu, intacta)
-    banco.execute("DELETE FROM schema_version WHERE versao > 77")          # a migração que vier depois não muda esta prova
+    banco.execute("DELETE FROM schema_version WHERE versao > 78")          # a migração que vier depois não muda esta prova
     try:
         banco.execute(DESFAZ)
         for compra in (parada, sem_estudo):          # quem lê agora não acha troca nenhuma, como o código de antes

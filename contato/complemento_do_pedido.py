@@ -467,7 +467,7 @@ def _o_pedido(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, A
         rascunho = v.execute("SELECT campos, gravado_em FROM rascunho_do_complemento WHERE processo_id = %s AND usuario_id = %s AND campos <> '{}'", (processo_id, usuario_id)).fetchone() if _ha_rascunho(v) else None
         trocas = troca_do_item.ler_trocas(v, [processo_id]).get(processo_id)
     if rascunho and trocas:          # o motivo, a entrega e a verba não são do item, e ficam como ela os escreveu. Os tamanhos do item que mudou e o plano saem do campo e aparecem ao lado
-        rascunho = sem_o_item_de_antes(dict(rascunho), trocas)
+        rascunho = sem_o_item_de_antes(dict(rascunho), trocas, itens, achado["nome"] if achado else "")
     if achado is None:
         raise ComplementoInvalido(FORA_DO_ALCANCE)
     responde = con.execute("SELECT u.nome, u.cargo, u.matricula, u.apagada_em IS NOT NULL AS apagada FROM processo p JOIN usuario u ON u.id = p.aberto_por WHERE p.id = %s", (processo_id,)).fetchone()
@@ -612,13 +612,13 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, demanda: str | No
                 if not dos_documentos_para_o_campo(a, usuario_id, processo_id, p["secretaria"], dotacoes, [verba_da_compra.escrito(da_lei(l)) for l in lei]):
                     _gravar(a, usuario_id, processo_id, "dotacao", None, dotacoes[0] if dotacoes else {"codigo": ""}, dotacoes[1:],
                             de_onde or "Não há compra antiga nem lei do orçamento para esta secretaria. Procure a verba.")
-                troca_do_item.devolver_o_escrito(a, usuario_id, processo_id, _gravadas(a, processo_id), _e_servico(p["itens"]), _gravar)
+                troca_do_item.devolver_o_escrito(a, usuario_id, processo_id, _gravadas(a, processo_id), _e_servico(p["itens"]), _gravar, p["itens"], p["nome"])
                 p["gravadas"] = _gravadas(a, processo_id)
         elif sem_ler:                                   # o código antigo que ninguém consegue ler: o campo aparece vazio, com as opções, e a pessoa escolhe
             p["gravadas"] = [{**g, "opcoes": dotacoes} if g is da_verba else g for g in p["gravadas"]]
     abertas = {g["assunto"] for g in p["gravadas"] if not g["pelo_modelo"] and not g["confirmado"]}
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
-        era_do_item = troca_do_item.o_que_era_do_item(v, processo_id, p["rascunho"])
+        era_do_item = troca_do_item.o_que_era_do_item(v, processo_id, p["rascunho"], p["itens"], p["nome"])
     return {"itens": p["itens"], "secretaria": p["nome"], "outros_pedidos": p["outros_pedidos"], "pedido": no_formato(p["gravadas"], p["itens"]), "opcoes": {g["assunto"]: _opcoes_da_tela(g) for g in p["gravadas"]},
             "perguntas": {k: t for k, t in pergunta.items() if k in abertas and p["itens"]}, "rascunho": _rascunho_da_tela(p, usuario_id), "do_item_de_antes": era_do_item,
             "lei": [[verba_da_compra.escrito(d), d["nome_da_acao"], d["natureza"], d["unidade"]] for d in map(da_lei, lei)], "ano_da_lei": ano_da_lei, "ano_da_compra": ano, "plano": _plano_da_tela(con, p, ano, demanda),
@@ -635,13 +635,15 @@ def _rascunho_da_tela(p: dict[str, Any], usuario_id: int) -> dict[str, Any] | No
 DO_ITEM_DE_ANTES = "do_item_de_antes"          # dentro do rascunho: o que ela tinha escrito para o item que mudou, guardado junto do que escreve depois
 
 
-def sem_o_item_de_antes(rascunho: dict[str, Any], trocas: list[dict[str, Any]]) -> dict[str, Any]:
+def sem_o_item_de_antes(rascunho: dict[str, Any], trocas: list[dict[str, Any]], itens: list[dict[str, Any]] | None = None, quem: str = "") -> dict[str, Any]:
     """O rascunho depois de uma troca do item. O motivo, a entrega e a verba ficam nos campos como ela os escreveu. `do_item` traz os tamanhos do item que mudou e a resposta do plano, para a página mostrar
     ao lado, e `mudou` diz que o item é outro desde que ela escreveu."""
     campos, mudou = dict(rascunho["campos"]), {}
     do_item = json.loads(campos.pop(DO_ITEM_DE_ANTES, "[]"))
     for m in (m for t in trocas if rascunho["gravado_em"] <= t["feita_em"] for m in t["mudou"]):
-        mudou.setdefault(m["item_id"], m["antes"]["texto"])
+        mudou.setdefault(m["item_id"], m["antes"]["texto"] if m["antes"] else "")
+    if mudou and itens is not None and campos.get("motivo") and not motivo_da_pessoa(campos, quem, troca_do_item.itens_de_antes(itens, [t for t in trocas if rascunho["gravado_em"] <= t["feita_em"]])):
+        campos["motivo"] = ""          # a frase do programa sai de novo, com os itens e as quantidades de agora
     for item_id, texto in mudou.items():
         dela = [(campos.pop(f"v{item_id}n{k}", "").strip(), campos.pop(f"v{item_id}q{k}", "").strip()) for k in range(100)]
         nome = campos.pop(f"v{item_id}", "") or "tamanhos"

@@ -6,3 +6,4 @@
 - **O modelo é o último campo.** Quem escolhe ali pula a página da etapa 2.
 - **Editar pedido** abre os itens e as quantidades, na página da troca do item.
 - O PDF continua com todas as partes, e só sai completo.
+- O botão Editar pedido volta aos itens: muda item, quantidade e unidade, tira linha e põe linha. Migração 0078: coluna `item_do_pedido.saiu_em`. A linha tirada não é apagada.

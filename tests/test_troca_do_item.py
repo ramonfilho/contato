@@ -188,7 +188,7 @@ def na_justificativa(eu):
 
 
 def limite(site, compra):
-    return re.search(r"A troca vale ([^.<]+)\.", site.pagina("saude", "/pedido", f"troca={compra}"))[1]
+    return re.search(r"O pedido muda ([^.<]+)\.", site.pagina("saude", "/pedido", f"troca={compra}"))[1]
 
 
 def test_sem_estudo_a_troca_vale_ate_a_justificativa_ser_aceita(quem, site):  # noqa: F811
@@ -327,3 +327,22 @@ def test_o_usuario_do_banco_so_troca_o_item_pela_linha_da_troca(quem, banco):  #
     with pytest.raises(psycopg.errors.InsufficientPrivilege), acesso_do_piloto.acao_do_usuario(banco, quem["obras"]) as a:
         a.execute("INSERT INTO troca_do_item (processo_id, mudou, refaz, corte, titulo, usuario_id, feita_em) VALUES (%s, %s, '[]', '{}', 'x', %s, %s)",
                   (compra, '[{"item_id": %d, "depois": {"texto": "x", "quantidade": "1"}}]' % item, quem["obras"], db.agora_iso()))
+
+
+def test_editar_o_pedido_poe_e_tira_linha(quem, banco):  # noqa: F811
+    """O Editar pedido: uma linha nova, outra quantidade e uma linha a menos. A que saiu some das telas e continua no banco."""
+    eu, compra = quem["saude"], abrir(quem["saude"])
+    completar(eu, compra)
+    velha = ler(eu, compra)["itens"][0]["id"]
+    edita = lambda itens, visto=0: certo("compra.trocar_item", usuario_id=eu, processo_id=compra, itens=itens, visto=visto)          # noqa: E731
+    assert edita([{**LINHA, "item_id": velha}, {**LINHA, "texto": "maca hospitalar", "quantidade": "3"}]) == {"trocou": 1}
+    c = ler(eu, compra)
+    assert [(i["texto"], float(i["quantidade"])) for i in c["itens"]] == [("cadeira de rodas", 2), ("maca hospitalar", 3)] and c["trocas"][-1]["mudou"][0]["antes"] is None
+    assert edita([{**LINHA, "item_id": c["itens"][1]["id"], "texto": "maca hospitalar", "quantidade": "4"}], c["trocas"][-1]["id"]) == {"trocou": 2}
+    c = ler(eu, compra)
+    assert [(i["texto"], float(i["quantidade"])) for i in c["itens"]] == [("maca hospitalar", 4)] and c["processo"]["titulo"] == "Pedido de 4 x maca hospitalar"
+    assert banco.execute("SELECT saiu_em IS NOT NULL AS saiu FROM item_do_pedido WHERE id = %s", (velha,)).fetchone()["saiu"]
+    assert "recusado" in certo("compra.trocar_item", usuario_id=eu, processo_id=compra, itens=[{**LINHA, "item_id": velha}], visto=c["trocas"][-1]["id"])
+    assert "recusado" in certo("compra.trocar_item", usuario_id=eu, processo_id=compra, itens=[], visto=c["trocas"][-1]["id"])
+    p = certo("complemento.ler", usuario_id=eu, processo_id=compra)["pedido"]
+    assert p["entrega"]["endereco"] == "Rua A, 10" and not p["motivo"]["confirmado"]

@@ -13,18 +13,18 @@ from contato import tela_visual as visual
 from contato.tela_visual import _e
 
 pode = troca_do_item.pode_trocar
-FALTA_UMA_LINHA = "A troca não tira linha do pedido. Escreva o item, a quantidade e a unidade em todas."
-LEGENDA = ("Escreva outro texto na linha que você quer trocar, ou escolha outro item do Catálogo Federal. A quantidade e a unidade também mudam aqui. A linha em que você não mexe fica como está.")
+EDITAR = "Editar pedido"
+LEGENDA = "Mude o item, a quantidade ou a unidade, elimine uma linha ou ponha mais uma. A linha em que você não mexe fica como está."
 REFAZ = {"modelo": "O modelo sai, e você escolhe outro.", "estudo": "O estudo técnico que estava escrito sai da compra, com as correções feitas nele, e o sistema escreve outro.",
          "aprovacao": "O envio que esperava aprovação foi retirado.",
          "complemento": "O motivo, a entrega, os tamanhos, o plano anual e a verba esperam a sua confirmação de novo. O que você escreveu continua lá.",
-         "rascunho": "O que você escreveu no Complete o pedido e não confirmou continua lá, para você conferir.",
-         "justificativa": "A frase que você escreveu para seguir sem o estudo técnico continua guardada. Confira se ela ainda vale para o item novo."}
+         "rascunho": "O que você escreveu na página do pedido continua lá, para você conferir.",
+         "justificativa": "A frase que você escreveu para seguir sem o estudo técnico continua guardada. Confira se ela ainda vale para o pedido de agora."}
 
 
 def linhas(compra: dict, da_pessoa: str) -> list[dict]:
     """As linhas do pedido como estão gravadas, com o item de cada uma já escolhido."""
-    return [{"n": n, "texto": i["texto"], "quantidade_digitada": tc.quantidade_falada(i["quantidade"]), "unidade": i["unidade"] or "", "busca": "", "procura": "", "aplicada": i["texto"],
+    return [{"n": n, "item_id": i["id"], "texto": i["texto"], "quantidade_digitada": tc.quantidade_falada(i["quantidade"]), "unidade": i["unidade"] or "", "busca": "", "procura": "", "aplicada": i["texto"],
              "item": f'{i["tipo"]}:{i["codigo"]}' if i["codigo"] else visual.SEM_ITEM, "marca": da_pessoa + i["texto"]} for n, i in enumerate(compra["itens"], 1)]
 
 
@@ -45,21 +45,21 @@ def dados(base: str, compra: dict, visto: str | None = None) -> dict[str, Any]:
     avisos = ["O estudo técnico que já está escrito sai da compra, com as correções feitas nele, e o sistema escreve outro para o item novo." if d and d["prontas"] else
               "O estudo técnico que o sistema está escrevendo para, e ele escreve outro para o item novo." if d else "",
               "O envio que espera aprovação é retirado." if tc.etapas.situar(compra)["momento"] in ("aprovar", "justificativa") else "", "O modelo é escolhido de novo." if compra["modelo"] else "",
-              "Os dados do Complete o pedido esperam a sua confirmação de novo, e o que você escreveu neles continua lá.",
-              "A frase que você escreveu para seguir sem o estudo técnico fica, e você confere se ela vale para o item novo." if estudo_dispensado.porque_da_pessoa(compra) else ""]
+              "O motivo, a entrega, o plano anual e a verba esperam a sua confirmação de novo, e o que você escreveu neles continua lá." if compra.get("pedido_andou") else "",
+              "A frase que você escreveu para seguir sem o estudo técnico fica, e você confere se ela ainda vale." if estudo_dispensado.porque_da_pessoa(compra) else ""]
     leva = f' <a href="{tc.pagina_do_documento(base, compra, "estudo_tecnico", "compra")}">Ver o estudo técnico de agora</a>' if d and d["prontas"] else ""
 
     def pagina(dentro: str, cascata: dict) -> str:
-        corpo = f'<div class="titulo-pagina"><h1>{visual.TROCAR} do pedido</h1></div><p class="sub">{_e(compra["processo"]["referencia"])}. A troca vale {ate_quando(compra)}.</p>\n{dentro}'
-        return tc.moldura(f"{visual.TROCAR} do pedido", corpo, base=base, cascata=cascata, compra=compra, aqui="troca")
-    return {"quantas": len(compra["itens"]), "rascunho": f"troca-{numero}-{_ultima(compra)}", "legenda": LEGENDA, "pagina": pagina,
+        corpo = f'<div class="titulo-pagina"><h1>{EDITAR}</h1></div><p class="sub">{_e(compra["processo"]["referencia"])}. O pedido muda {ate_quando(compra)}.</p>\n{dentro}'
+        return tc.moldura(EDITAR, corpo, base=base, cascata=cascata, compra=compra, aqui="troca")
+    return {"rascunho": f"troca-{numero}-{_ultima(compra)}", "legenda": LEGENDA, "pagina": pagina,
             "campos": f'<input type="hidden" name="troca" value="{numero}"><input type="hidden" name="visto" value="{_e(visto)}">',
-            "voltar": f'<a class="br-button secondary" href="{tc.endereco(base, tc.COMPRA, numero)}">Voltar sem trocar</a>',
-            "aviso": tc.recado("warning", "Se você trocar o item, o que dependia dele é refeito.", _e(" ".join(a for a in avisos if a)) + leva)}
+            "voltar": f'<a class="br-button secondary" href="{tc.endereco(base, "/completar", numero)}">Voltar sem mudar</a>',
+            "aviso": tc.recado("warning", "Se você mudar o pedido, o que dependia dele é refeito.", _e(" ".join(a for a in avisos if a)) + leva) if any(avisos) else ""}
 
 
 def botao_de_trocar(base: str, cascata: dict, compra: dict) -> str:
-    return f'<a class="br-button secondary small" href="{_e(base)}/pedido?troca={compra["processo"]["id"]}">Trocar item</a>' if pode(cascata["usuario"], compra) else ""
+    return f'<a class="br-button secondary small" href="{_e(base)}/pedido?troca={compra["processo"]["id"]}">{EDITAR}</a>' if pode(cascata["usuario"], compra) else ""
 
 
 def trocar_ou_cancelar(base: str, cascata: dict, compra: dict, aberto: bool) -> str:
@@ -92,18 +92,24 @@ def _dito(lado: dict) -> str:
     return f'{tc.quantidade_falada(lado["quantidade"])} {unidade} de {lado["texto"]}' + (f' (item {lado["codigo"]}: {lado["descricao"]})' if lado["codigo"] else "")
 
 
+def _a_mudanca(m: dict) -> str:
+    if not m["antes"]:
+        return f"Entrou {_dito(m['depois'])}."
+    return f"Era {_dito(m['antes'])}. Agora é {_dito(m['depois'])}." if m["depois"] else f"Saiu {_dito(m['antes'])}."
+
+
 def o_que_mudou(compra: dict) -> str:
     """Logo depois da troca: o que era, o que ficou e o que é refeito."""
     if not compra.get("trocas"):
         return ""
     t = compra["trocas"][-1]
-    itens = "".join(f"<li>Era {_e(_dito(m['antes']))}. Agora é {_e(_dito(m['depois']))}.</li>" for m in t["mudou"]) + "".join(f"<li>{_e(REFAZ[r])}</li>" for r in t["refaz"])
-    return tc.recado("info", "O pedido foi trocado. Veja o que mudou.", f"<ul>{itens}</ul>")
+    itens = "".join(f"<li>{_e(_a_mudanca(m))}</li>" for m in t["mudou"]) + "".join(f"<li>{_e(REFAZ[r])}</li>" for r in t["refaz"])
+    return tc.recado("info", "O pedido foi mudado. Veja o que mudou.", f"<ul>{itens}</ul>")
 
 
 def historico(compra: dict) -> list[dict[str, str]]:
-    saida = [{"em": t["feita_em"], "oque": "Trocou o item do pedido", "quem": tc.quem_fez(compra, t["usuario_id"], True),
-              "motivo": " ".join([*(f"Era {_dito(m['antes'])}. Agora é {_dito(m['depois'])}." for m in t["mudou"]), *(REFAZ[r] for r in t["refaz"] if r not in ("complemento", "rascunho", "justificativa"))])} for t in compra.get("trocas", ())]
+    saida = [{"em": t["feita_em"], "oque": "Editou o pedido", "quem": tc.quem_fez(compra, t["usuario_id"], True),
+              "motivo": " ".join([*map(_a_mudanca, t["mudou"]), *(REFAZ[r] for r in t["refaz"] if r not in ("complemento", "rascunho", "justificativa"))])} for t in compra.get("trocas", ())]
     if c := compra.get("cancelada"):
         saida.append({"em": c["gravado_em"], "oque": "Cancelou o pedido", "quem": tc.quem_fez(compra, c["usuario_id"])})
     return saida
