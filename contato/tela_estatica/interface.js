@@ -962,7 +962,9 @@
       return;
     }
     const certo = $('[data-ui-aviso="certo"]'), erro = temErroNaPagina();
-    if ((certo && !erro || abriu && r.forma === 'pedido') && !voltou) { daAba.tira(ENVIO); tiraRascunho(r.guardado); return; }
+    // o pedido editado confirma do mesmo jeito. O nome dele fica no endereço, com a lista do que mudou, e por isso só vale na chegada do envio
+    const editou = ['trocou', 'sem_troca'].includes(parametro('feito')) && r.forma.startsWith('troca-' + parametro('processo') + '-') && redirecionou();
+    if ((certo && !erro || abriu && r.forma === 'pedido' || editou) && !voltou) { daAba.tira(ENVIO); daAba.tira('ui:meu-rascunho:' + r.forma); tiraRascunho(r.guardado); return; }
     if (!forma || (r.compra !== undefined && r.compra !== compraDaForma(forma))) {
       // Só o aviso de acerto apaga o rascunho. Uma página de erro, ou a página anterior aberta pelo Voltar, não confirma nada, e o envio continua guardado.
       // Sem rascunho e sem aviso, a resposta que levou a outro endereço é o acerto comum dos sistemas, e o envio está resolvido.

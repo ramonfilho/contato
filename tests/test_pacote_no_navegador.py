@@ -18,6 +18,7 @@ import pytest
 
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
+from contato import troca_do_item
 from tests.test_compra_em_andamento import PARTES
 from tests.test_espera_no_navegador import navegador, pedido_cortado  # noqa: F401 - a fixture do navegador
 from tests.test_telas_sem_corte_no_navegador import CHAVE, con  # noqa: F401 - o banco com as pessoas, o catálogo e as compras
@@ -319,6 +320,49 @@ def test_o_pedido_aberto_limpa_o_novo_pedido_e_o_que_ainda_nao_abriu_volta(casa,
     p.abrir("/pedido")
     expect(p.pg.locator("#t_1")).to_have_value("foguete")
     assert p.pg.input_value("#n_1") == "3" and p.erros == []
+
+
+@pytest.mark.parametrize("largura", [1385, 390])
+def test_o_pedido_editado_e_salvo_nao_deixa_rascunho_para_nenhum_outro(casa, navegador, con, largura):  # noqa: F811
+    if not troca_do_item.no_banco(con):
+        pytest.skip("a edição do pedido depende das migrações 0077 e 0078")
+    p = Pessoa(casa, navegador, "saude", viewport={"width": largura, "height": 900})
+    textos = lambda: [c.input_value() for c in p.pg.locator("textarea[name^=t_]").all() if c.input_value()]  # noqa: E731
+    guardado = lambda: p.pg.evaluate("[...Object.entries(localStorage), ...Object.entries(sessionStorage)].filter(([k]) => /rascunho|ui:envio/.test(k)).map(([k, v]) => k + ' ' + v)")  # noqa: E731
+    numeros = []
+    for texto in ("starship", "foguete"):
+        p.abrir("/pedido")
+        p.escrever(1, texto, "7")
+        p.pg.click("h1")
+        expect(p.pg.locator("tr[data-linha='1'] [data-outro-item]")).to_be_visible()
+        p.pg.click("button[value=abrir]")
+        p.pg.wait_for_url(re.compile("/completar"))
+        numeros.append(re.search(r"processo=(\d+)", p.pg.url)[1])
+    for k, novo in enumerate(("capsula dragon", "")):                                     # a segunda vez salva só a quantidade
+        p.abrir(f"/pedido?troca={numeros[0]}")
+        expect(p.pg.locator("#t_1")).to_have_value("starship" if k == 0 else "capsula dragon")
+        if novo:
+            p.escrever(1, novo, "8")
+        else:
+            p.pg.fill("#n_1", "9")
+        p.pg.click("h1")
+        expect(p.pg.locator("tr[data-linha='1'] [data-outro-item]")).to_be_visible()
+        p.pg.wait_for_timeout(900)
+        assert guardado(), "a edição que ainda não foi salva fica guardada"
+        p.pg.click("button[value=abrir]")
+        p.pg.wait_for_url(re.compile("/completar"))
+        p.pg.wait_for_timeout(300)
+        assert guardado() == []
+        p.abrir("/pedido")
+        p.pg.wait_for_timeout(500)
+        assert textos() == []
+        p.abrir(f"/pedido?troca={numeros[1]}")
+        p.pg.wait_for_timeout(500)
+        assert textos() == ["foguete"] and p.pg.input_value("#n_1") == "7"
+        p.abrir(f"/pedido?troca={numeros[0]}")
+        p.pg.wait_for_timeout(500)
+        assert textos() == ["capsula dragon"] and p.pg.input_value("#n_1") == ("8" if k == 0 else "9")
+    assert p.erros == []
 
 
 QUEDAS = pytest.mark.parametrize("queda", ["cai", "grava_e_cai"], ids=["caiu antes de gravar", "gravou e a resposta se perdeu"])
