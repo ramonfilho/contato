@@ -261,6 +261,7 @@ from contato import (
     item_ja_escolhido,
     leis_guardadas,
     leis_obrigacoes,
+    leitura_com_prazo,
     leitura_do_piloto,
     liberacoes_da_compra,
     medida_que_falta,
@@ -330,6 +331,8 @@ TOQUE = {"op": "toque"}
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
 LIMITE_MAXIMO_DA_PROVA = 20
+PRAZO_DOS_CANDIDATOS_S = 2.0          # a tela espera 2,8 s pelo item, com o modelo dentro. No ar, antes do prazo, esta leitura já levou 5,66 s
+PARA_FECHAR_OS_CANDIDATOS_S = 0.5     # do prazo, o que fica para a descrição e as contagens do que a busca já achou
 
 # nome da rotina: função que recebe a conexão e devolve um dicionário. Uma PR por rotina acrescenta a dela aqui.
 ROTINAS: dict[str, Callable[[db.Conexao], dict]] = {}
@@ -1537,8 +1540,11 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
                 nomes) > encaixe_no_catalogo.NOMES_POR_PEDIDO or not all(isinstance(n, str) and 1 <= len(n.strip()) <= 80 for n in nomes):
             raise EventoInvalido("pedido.candidatos recebe so texto (1 a 500 caracteres) e nomes (ate 8, de 1 a 80 caracteres)")
         with leitura_do_piloto.transacao_so_leitura(con):
-            con.execute("SET LOCAL statement_timeout = 7500")
-            return {"itens": compras_por_item.finalistas(con, texto.strip(), [n.strip() for n in nomes])}
+            leitura = leitura_com_prazo.ComPrazo(con, PRAZO_DOS_CANDIDATOS_S, PARA_FECHAR_OS_CANDIDATOS_S)
+            itens = compras_por_item.finalistas(leitura, texto.strip(), [n.strip() for n in nomes])
+        if leitura.cortou:      # a lista é a do que já tinha chegado. Nunca o texto do pedido no registro
+            print(para_o_log(json.dumps({"evento": "candidatos-cortados", "itens": len(itens)})), flush=True)
+        return {"itens": itens, **({"cortada": True} if leitura.cortou else {})}
     if op == "pedido.medidas":      # um item do Catálogo por medida, quando o pedido não diz a voltagem ou o tamanho (contato/medida_que_falta.py)
         texto, rotulo, codigos = argumentos.get("texto"), argumentos.get("rotulo"), argumentos.get("codigos")
         if set(argumentos) != {"texto", "rotulo", "codigos"} or not isinstance(texto, str) or not 1 <= len(texto.strip()) <= 500 or not isinstance(rotulo, str) or not 1 <= len(
