@@ -23,6 +23,7 @@ TOQUE = DEZ_E_CINCO + 300 + aviso.FOLGA_S          # o que lê das 10:05 às 10:
 BUSCA = '[pagina-lenta] {"tela": "Busca geral", "s": 6.83}'
 PEDIDO = '[pagina-lenta] {"tela": "Novo pedido", "s": 3.1}'
 ESPERA = "[conexao] o teto estava cheio: esperou 4.07 s"
+RECUSA = "[envio-de-email] nao saiu: MessageRejected"
 
 
 class Nuvem:
@@ -141,6 +142,41 @@ def test_a_publicacao_no_meio_da_lentidao_nao_repete_o_email():
     assert len(nuvem.emails) == 1
 
 
+def test_o_codigo_da_senha_que_o_servico_de_email_recusou_vira_email_para_a_equipe():
+    nuvem = Nuvem((DEZ_E_CINCO + 1, RECUSA), (DEZ_E_CINCO + 9, RECUSA), (DEZ_E_CINCO + 20, "[envio-de-email] nao saiu: ConnectTimeoutError"))
+    r = nuvem.toque(TOQUE)
+    assert (r["recusas"], r["mandou_a_recusa"], r["lentas"], r["mandou"]) == (3, True, 0, False)
+    [(assunto, corpo)] = nuvem.emails
+    assert assunto == "Sistema de compras de Contagem sem mandar e-mail de senha esquecida"
+    assert "recusou 3 e-mails com o código da senha esquecida entre 10:05 e 10:10 de 04/01/2027" in corpo and "MessageRejected (2), ConnectTimeoutError (1)." in corpo
+
+
+@pytest.mark.parametrize("minutos, emails", [([0], 1), ([0, 5, 10, 15, 20, 25, 30, 35, 40], 1), ([0, 45], 2)], ids=["uma", "sem parar", "outra depois de 45 minutos"])
+def test_a_recusa_que_continua_nao_manda_outro_email(minutos, emails):
+    nuvem = Nuvem(*[(DEZ_E_CINCO + 60 * m + 1, RECUSA) for m in minutos])
+    for n in range(10):
+        nuvem.toque(TOQUE + 300 * n)
+    assert len(nuvem.emails) == emails
+
+
+def test_a_lentidao_nao_cala_a_recusa_nem_a_recusa_a_lentidao():
+    for primeira, segunda in ((BUSCA, RECUSA), (RECUSA, BUSCA)):
+        nuvem = Nuvem((DEZ_E_CINCO + 1, primeira), (DEZ_E_CINCO + 301, primeira), (DEZ_E_CINCO + 302, segunda))
+        nuvem.toque(TOQUE)
+        nuvem.toque(TOQUE + 300)
+        assert {assunto for assunto, _ in nuvem.emails} == {aviso.ASSUNTO_LENTO, aviso.ASSUNTO_RECUSA} and len(nuvem.emails) == 2
+
+
+def test_a_recusa_e_a_lentidao_no_mesmo_toque_vao_num_email_so_e_o_envio_que_falha_nao_perde_nenhuma():
+    nuvem = Nuvem((DEZ_E_CINCO + 1, BUSCA), (DEZ_E_CINCO + 2, RECUSA))
+    nuvem.toque(TOQUE - 300)
+    assert "erro" in nuvem.toque(TOQUE, cai_o_envio=True) and nuvem.emails == []
+    nuvem.toque(TOQUE + 300)
+    nuvem.toque(TOQUE + 600)
+    [(assunto, corpo)] = nuvem.emails
+    assert assunto == aviso.ASSUNTO_RECUSA and "recusou 1 e-mail com o código" in corpo and "1 página passou de 3 segundos" in corpo
+
+
 def test_o_erro_vai_ao_registro_e_nao_sobe():
     nuvem = Nuvem((DEZ_E_CINCO, BUSCA))
     assert nuvem.toque(TOQUE, cai_a_leitura=True) == {"erro": "RuntimeError: ThrottlingException"}
@@ -152,6 +188,8 @@ def test_o_email_segue_a_escrita_do_ramon_e_o_assunto_cabe_no_sns():
         assunto, corpo = aviso.email(linhas, DEZ_E_CINCO, DEZ_E_CINCO + 300)
         assert assunto.isascii() and len(assunto) < 100 and "\n" not in assunto
         assert not re.search("[;\u2013\u2014]", corpo)
+    assunto, corpo = aviso.email_da_recusa([RECUSA], DEZ_E_CINCO, DEZ_E_CINCO + 300)
+    assert assunto.isascii() and len(assunto) < 100 and not re.search("[;\u2013\u2014]", corpo)
 
 
 @pytest.fixture
@@ -209,7 +247,7 @@ def test_todo_endereco_que_a_tela_atende_tem_nome_no_aviso():
     fonte = Path(tela.__file__).read_text(encoding="utf-8")
     enderecos = {r for trecho in re.findall(r"rota (?:==|in) (\(?\"/[^)\n:]*)", fonte) for r in re.findall(r'"(/[a-z-]*)"', trecho)} | set(getattr(tela, "PAGINAS_DA_COMPRA", {}))
     assert {"/", "/entrar", "/busca", "/pedido"} <= enderecos
-    sem_nome = {r for r in enderecos if r not in aviso.TELAS and not r.startswith(aviso.SEM_PAGINA)} - {"/sair", "/esqueci-a-senha"}
+    sem_nome = {r for r in enderecos if r not in aviso.TELAS and not r.startswith(aviso.SEM_PAGINA)} - {"/sair"}
     assert not sem_nome, f"sem nome no aviso de lentidão, e saem como {aviso.OUTRA}: {sorted(sem_nome)}"
 
 

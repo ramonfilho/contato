@@ -27,9 +27,9 @@ ENTRADA, SAIDA, OUTRA = "entrada", "saida", "outra"
 PAGINAS = {"compras": "Lista de compras", "compra": "Página da compra", "documento": "Documento da compra", "precos": "Pesquisa de preços", "novo-pedido": "Novo pedido", "completar": "Complete o pedido",
            "liberacoes": "As três liberações", "publicar": "Pronto para publicar",
            "compras-parecidas": "Compras parecidas", "busca": "Busca", "fornecedores": "Fornecedores", "plano-anual": "Plano anual", "usuarios": "Usuários",
-           "acessos": "Registro de acesso", "dados-do-teste": "Dados do teste", "custo-de-ia": "Custo de IA", "minha-senha": "Minha senha", "privacidade": "Aviso de privacidade", ENTRADA: "Entrada", SAIDA: "Botão Sair",
+           "acessos": "Registro de acesso", "dados-do-teste": "Dados do teste", "custo-de-ia": "Custo de IA", "minha-senha": "Minha senha", "privacidade": "Aviso de privacidade", "esqueci-a-senha": "Esqueci a senha", ENTRADA: "Entrada", SAIDA: "Botão Sair",
            OUTRA: "Endereço que não existe"}
-ENDERECOS = {"/": "compras", "/processos": "compras", "/pedido": "novo-pedido", "/custo-ia": "custo-de-ia", "/documento/baixar": "documento", "/entrar": ENTRADA, "/esqueci-a-senha": ENTRADA, "/sair": SAIDA}
+ENDERECOS = {"/": "compras", "/processos": "compras", "/pedido": "novo-pedido", "/custo-ia": "custo-de-ia", "/documento/baixar": "documento", "/entrar": ENTRADA, "/sair": SAIDA}
 # o que pode vir do pedido como detalhe: o documento e a etapa da compra, sempre com o nome fixo do sistema
 DETALHES = {**{e.replace("_", "-"): n for e, n in etapas_da_compra.NOMES.items()},
             **{d.replace("_", "-"): n[0] for d, n in etapas_da_compra.NOMES_DOS_DOCUMENTOS.items()},
@@ -105,8 +105,8 @@ def do_pedido(*, metodo: str, rota: str, consulta: Mapping[str, str], campos: Ma
     busca sozinha. `dito` é o que o módulo da página quis dizer melhor (o_que e detalhe) e, na tentativa de entrar que não deu certo, de que conta ela é (conta).
     A linha passa pela fila da nuvem, e por isso o e-mail que a pessoa digitou não vai nela."""
     dito, codigo, cabecalhos = dito or {}, resposta["statusCode"], resposta.get("headers", {})
-    tentou_entrar = rota == "/entrar" and metodo == "POST"
-    if not tentou_entrar and (usuario_id is None or rota == "/entrar"):
+    tentou_entrar = (rota == "/entrar" or rota.startswith("/esqueci-a-senha")) and metodo == "POST"
+    if not tentou_entrar and (usuario_id is None or rota == "/entrar" or rota.startswith("/esqueci-a-senha")):
         return None
     sozinha = campos.get("acao") in aviso_de_lentidao.SOZINHA.get(rota, ())
     if codigo < 400 and not dito and (sozinha or "1" in (consulta.get("pedaco"), campos.get("pedaco")) or str(cabecalhos.get("content-type", "")).startswith("application/json")):

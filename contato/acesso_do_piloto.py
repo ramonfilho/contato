@@ -527,9 +527,9 @@ def numero_da_prefeitura(con: db.Conexao, usuario_id: int) -> int:
 
 def autenticar(con: db.Conexao, email: str, senha_digitada: str, agora: dt.datetime | None = None) -> Usuario:
     """O usuário do par e-mail e senha. Erra de três jeitos, todos com a mesma recusa: e-mail que não existe, senha errada e
-    conta bloqueada (esta com ContaBloqueada, que a tela mostra como espera). Cinco senhas erradas seguidas bloqueiam a conta
-    por 15 minutos, e o bloqueio vale mesmo para a senha certa. O e-mail que não existe gasta o mesmo tempo de uma senha
-    errada, para a resposta não dizer se ele está cadastrado."""
+    conta bloqueada (esta com ContaBloqueada, só para o registro de acesso). Cinco senhas erradas seguidas bloqueiam a conta
+    por 15 minutos, e o bloqueio vale mesmo para a senha certa. O e-mail que não existe e a conta bloqueada gastam o mesmo
+    tempo de uma senha errada, e a tela responde igual aos três: nada diz se o e-mail está cadastrado."""
     agora = agora or _agora()
     chave = email.strip().lower() if isinstance(email, str) else ""
     texto = senha_digitada if isinstance(senha_digitada, str) else ""
@@ -540,8 +540,9 @@ def autenticar(con: db.Conexao, email: str, senha_digitada: str, agora: dt.datet
         if linha is None:
             senha_confere(texto, _HASH_FALSO)
             raise AcessoNegado("e-mail ou senha incorretos")
+        certa = senha_confere(texto, linha["senha_hash"])       # antes da espera, para a conta bloqueada não responder mais depressa
         _espera_acabou(linha, agora)
-        if senha_confere(texto, linha["senha_hash"]):
+        if certa:
             if linha["acesso_bloqueado_em"] is not None:
                 raise AcessoFechado("acesso bloqueado por quem cuida dos usuarios")
             con.execute("UPDATE usuario SET erros_seguidos = 0, bloqueado_ate = NULL WHERE id = %s", (linha["id"],))

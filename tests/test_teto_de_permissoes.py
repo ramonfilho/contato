@@ -105,7 +105,8 @@ def test_o_teto_dos_agentes_nao_tira_nada_do_que_o_perfil_ja_faz():
 
 def test_o_teto_dos_servicos_nao_tira_nada_do_que_os_papeis_da_carga_ja_fazem():
     padroes = liberadas(teto("servicos"))
-    fora = sorted(acao for acao in acoes_do_terraform(*sorted(CARGA.glob("*.tf"))) if not cabe(acao, padroes))
+    condicoes = {"ses:FromAddress"}       # chave de condição, e não ação: diz de qual remetente a tela pode mandar
+    fora = sorted(acao for acao in acoes_do_terraform(*sorted(CARGA.glob("*.tf"))) if not cabe(acao, padroes) and acao not in condicoes)
     assert fora == []
 
 
