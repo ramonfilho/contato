@@ -72,7 +72,7 @@ def _intencoes_do_dia(pedir, vale_s: float) -> str | None:
     try:
         r = copia_das_intencoes.do_dia(copia_das_intencoes.Portal(), pedir, _agora().date(), compras_leitor.Prazo(min(TETO_DAS_INTENCOES_S, vale_s / 2)))
         motivo = f"faltam {len(r['pendentes'])}: {' | '.join(r['pendentes'][:3])}" if r and not r["completo"] else None
-        dito = "nada a copiar" if r is None else motivo or f"{r['lidas']} lidas, {r['na_lista']} no prazo"
+        dito = "nada a copiar" if r is None else motivo or f"{r['lidas']} lidas, {r['na_lista']} no prazo" + (f", sem leitura: {' | '.join(r['ilegiveis'][:3])}" if r["ilegiveis"] else "")
         print(para_o_log(f"[compras-leitor] intencoes de registro de precos: {dito}"), file=sys.stderr, flush=True)
         return motivo
     except Exception as erro:  # noqa: BLE001 - a falha vira o motivo, e a chamada seguinte do relógio tenta de novo

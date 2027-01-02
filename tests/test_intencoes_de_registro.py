@@ -110,6 +110,17 @@ def test_a_copia_que_falhou_no_meio_continua_depois_e_a_data_nao_anda(no_dia):
     assert {q for _, q in governo.pedidos} == {"--", "925040-2026-32"}          # só a que faltava
 
 
+def test_a_intencao_que_o_governo_nao_devolve_nao_segura_a_data_das_outras(no_dia):
+    r = copiar(no_dia, Governo(quebra={(copia_das_intencoes.ITENS, "925040-2026-32"): (404, b"")}))
+    assert r["completo"] and r["ilegiveis"][0].startswith("925040-2026-32") and intencoes_de_registro.estado(no_dia)["copiada_em"]
+
+
+def test_quando_a_api_muda_de_formato_a_data_nao_anda(no_dia, monkeypatch):
+    monkeypatch.setitem(GRAVADO, "itens", {k: [{"outro": 1}] for k in GRAVADO["itens"]})
+    r = copiar(no_dia)
+    assert not r["completo"] and len(r["ilegiveis"]) == 3 and intencoes_de_registro.estado(no_dia)["copiada_em"] is None
+
+
 @pytest.mark.parametrize("quebra, erro", [((429, b""), copia_das_intencoes.GovernoRecusou), ((200, b"{cortado"), copia_das_intencoes.GovernoFora), (TimeoutError(), copia_das_intencoes.GovernoFora),
                                           ((200, b'{"resultado": [], "totalRegistros": 192, "totalPaginas": 1}'), copia_das_intencoes.GovernoFora)])
 def test_a_lista_que_nao_veio_inteira_nao_apaga_a_copia_de_antes(copiada, quebra, erro):
@@ -236,7 +247,9 @@ def test_sem_ninguem_o_envio_guarda_a_consulta_e_a_pagina_nao_pergunta(copiada, 
     escrever(saude, compra, "estudo_tecnico")
     pagina = site.pagina("saude", "/documento", f"processo={compra}&tipo=estudo_tecnico")
     assert "Nenhum outro órgão está abrindo registro de preços deste item" in pagina and "responder_as_intencoes" not in pagina
-    andar(saude, compra, "estudo-tecnico", "enviou", "secretaria")
+    for _ in range(2):          # o envio repetido pela página grava uma vez, e a consulta vai na mesma transação dele
+        assert andar(saude, compra, "estudo-tecnico", "enviou", "secretaria", envio="0123456789abcdef0123")["feito"] is True
+    assert [copiada.execute(f"SELECT count(*) AS n FROM {t} WHERE processo_id = %s", (compra,)).fetchone()["n"] for t in ("andamento_da_compra", "consulta_as_intencoes")] == [1, 1]
     assert estudo(saude, compra)[0]["linhas"][-1] == ["Resultado", "Nenhum outro órgão estava abrindo registro de preços dos itens desta compra."]
 
 

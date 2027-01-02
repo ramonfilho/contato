@@ -8,7 +8,7 @@ O que acontece:
 1- lê a lista das abertas com fim de hoje em diante, e o banco diz quais ainda estão sem os itens: as novas e as que mudaram. Nos dias comuns são umas 24, duas chamadas cada uma;
 2- lê os itens e os lugares dessas, uma de cada vez, com pausa, e grava cada uma na hora. O que não couber no tempo fica para a chamada seguinte, que continua de onde esta parou;
 3- a recusa do governo (401, 403 ou 429) para a cópia na hora. Duas falhas seguidas também.
-Saída: {completo, pendentes, na_lista, lidas}. A hora da cópia só anda quando nenhuma falta (contato/intencoes_de_registro.py).
+Saída: {completo, pendentes, na_lista, lidas, ilegiveis}. A hora da cópia só anda quando nenhuma falta (contato/intencoes_de_registro.py).
 Como se prova: tests/test_intencoes_de_registro.py, com respostas de verdade do governo, gravadas em 02/01/2027.
 """
 from __future__ import annotations
@@ -45,6 +45,10 @@ class GovernoFora(RuntimeError):
     """O governo não respondeu, respondeu com erro ou mandou uma lista que não fecha."""
 
 
+class IntencaoIlegivel(GovernoFora):
+    """O governo responde, mas não devolve esta intenção, ou a devolve fora do formato. Ela fica sem itens, com o motivo no registro, e não segura a data das outras."""
+
+
 class GovernoRecusou(GovernoFora):
     """O governo disse para parar. Nada mais é pedido nesta rodada."""
 
@@ -78,7 +82,7 @@ class Portal:
             if codigo in RECUSAS:
                 raise GovernoRecusou(f"{rota}: {motivo}")
             if codigo < 500:
-                break
+                raise IntencaoIlegivel(f"{rota}: {motivo}")
         raise GovernoFora(f"{rota}: {motivo}")
 
     def tudo(self, rota: str, campos: dict[str, Any]) -> list[dict[str, Any]]:
@@ -115,7 +119,7 @@ def ler_e_gravar(portal: Portal, pedir: Pedir, hoje: dt.date, prazo: Any) -> dic
     """Uma rodada da cópia. A lista que não pôde ser lida sobe como erro, e a intenção que falhou entra em pendentes, com o motivo."""
     lista = portal.tudo(LISTA, {"situacao": "Aberta", "dataConclusaoEstimadaDe": hoje.isoformat(), "dataConclusaoEstimadaAte": (hoje + ATE_QUANDO).isoformat()})
     visto = pedir("intencoes.conferir", {"lista": [_da_lista(x) for x in lista]})
-    pendentes, lidas, seguidas = [], 0, 0
+    pendentes, ilegiveis, lidas, seguidas = [], [], 0, 0
     for n, falta in enumerate(visto["faltam"]):
         nome = f'{falta["unidade"]}-{falta["ano"]}-{falta["sequencial"]}'
         if seguidas == 2 or not prazo.cabe(MARGEM_S):
@@ -123,15 +127,22 @@ def ler_e_gravar(portal: Portal, pedir: Pedir, hoje: dt.date, prazo: Any) -> dic
             break
         qual = {"uasgGerenciadora": falta["unidade"], "anoIrp": falta["ano"], "sequencialIrp": falta["sequencial"]}
         try:
-            pedir("intencoes.gravar", {**falta, "itens": montar(portal.tudo(ITENS, qual), portal.tudo(LUGARES, qual))})
+            try:
+                itens = montar(portal.tudo(ITENS, qual), portal.tudo(LUGARES, qual))
+            except (IntencaoIlegivel, KeyError, TypeError, ValueError) as erro:
+                if len(ilegiveis) == 3:          # muitas assim é a API que mudou de formato, e não a intenção
+                    raise GovernoFora(f"mais de 3 fora do formato: {erro}") from None
+                itens = []
+                ilegiveis.append(f"{nome}: {para_o_log(erro)[:120]}")
+            pedir("intencoes.gravar", {**falta, "itens": itens})
         except GovernoRecusou:
             raise
-        except (GovernoFora, KeyError, TypeError, ValueError) as erro:
+        except GovernoFora as erro:
             pendentes.append(f"{nome}: {para_o_log(erro)[:120]}")
             seguidas += 1
             continue
         lidas, seguidas = lidas + 1, 0
-    return {"completo": not pendentes, "pendentes": pendentes, "na_lista": visto["na_lista"], "sairam": visto["sairam"], "lidas": lidas}
+    return {"completo": not pendentes, "pendentes": pendentes, "na_lista": visto["na_lista"], "sairam": visto["sairam"], "lidas": lidas, "ilegiveis": ilegiveis}
 
 
 def do_dia(portal: Portal, pedir: Pedir, hoje: dt.date, prazo: Any) -> dict[str, Any] | None:

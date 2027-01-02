@@ -49,7 +49,7 @@ def _copiada_em(con: db.Conexao) -> str | None:
     return linha["valor"] if linha else None
 
 
-_FALTAM = "SELECT unidade, ano, sequencial FROM intencao_de_registro_de_precos WHERE vale AND itens IS NULL ORDER BY fim_em DESC, unidade, ano, sequencial"
+_FALTAM = "SELECT unidade, ano, sequencial FROM intencao_de_registro_de_precos WHERE vale AND itens IS NULL ORDER BY random()"          # no sorteio, a que o governo recusa ou não devolve não trava as de trás toda vez
 
 
 def estado(con: db.Conexao) -> dict[str, Any]:
@@ -183,15 +183,19 @@ def responder(con: db.Conexao, usuario_id: int, processo_id: int, *, resposta: s
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         if not etapas_da_compra.pode_responder_as_intencoes({"id": usuario.id, "papel": usuario.papel}, compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)):
             raise compra_em_andamento.CompraInvalida(NAO_MUDA_MAIS)
-        a.execute("INSERT INTO consulta_as_intencoes (processo_id, codigos, copiada_em, achadas, resposta, qual, usuario_id, gravada_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-                  (processo_id, visto["codigos"], visto["copiada_em"], Jsonb(visto["achadas"]), resposta, qual, usuario_id, _agora().isoformat(timespec="seconds")))
+        guardar(a, usuario_id, processo_id, visto, resposta, qual)
     return {"feito": True}
 
 
-def antes_de_enviar(con: db.Conexao, usuario_id: int, processo_id: int) -> None:
-    """O estudo, ou a justificativa de seguir sem ele, vai para quem aprova: a consulta que não achou ninguém fica guardada, com a data dela. Não segura o envio."""
+def sem_ninguem(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | None:
+    """A consulta que não achou ninguém e ainda não foi guardada. Só lê: o estudo, ou a justificativa de seguir sem ele, que vai para quem aprova a guarda na mesma transação do envio, porque a marca do
+    envio repetido (contato/envio_unico.py) vale para a primeira transação da operação."""
     from contato import compra_em_andamento  # ela lê este arquivo
-    try:
-        responder(con, usuario_id, processo_id)
-    except compra_em_andamento.CompraInvalida:          # a compra não está nesse ponto, ou a pessoa não a vê: quem recusa é o envio, com a frase dele
-        pass
+    visto = (compra_em_andamento.ler(con, usuario_id, processo_id) or {}).get("intencoes")
+    return visto if visto and visto["copiada_em"] and not visto["gravada"] and not visto["achadas"] else None
+
+
+def guardar(a: db.Conexao, usuario_id: int, processo_id: int, visto: Mapping[str, Any] | None, resposta: str | None = None, qual: str | None = None) -> None:
+    if visto is not None:
+        a.execute("INSERT INTO consulta_as_intencoes (processo_id, codigos, copiada_em, achadas, resposta, qual, usuario_id, gravada_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                  (processo_id, visto["codigos"], visto["copiada_em"], Jsonb(visto["achadas"]), resposta, qual, usuario_id, _agora().isoformat(timespec="seconds")))

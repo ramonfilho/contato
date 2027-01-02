@@ -606,7 +606,7 @@ def justificar(con: db.Conexao, usuario_id: int, processo_id: int, *, porque: st
     usuario, cadastro = acesso_do_piloto.usuario_por_id(con, usuario_id), do_cadastro(con, usuario_id, processo_id)
     if usuario is None:
         raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
-    intencoes_de_registro.antes_de_enviar(con, usuario_id, processo_id)
+    consulta = intencoes_de_registro.sem_ninguem(con, usuario_id, processo_id)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra = ler_para_gravar(a, processo_id, cadastro)
         if etapas_da_compra.SECRETARIA not in etapas_da_compra.faz_a_parte_de(_quem(usuario), compra):
@@ -615,6 +615,7 @@ def justificar(con: db.Conexao, usuario_id: int, processo_id: int, *, porque: st
             return {"feito": False, "situacao": etapas_da_compra.situar(compra)}
         if not forma_da_compra.pula_o_estudo(forma_da_compra.gravada(compra)):
             raise CompraInvalida("Esta compra precisa de um estudo técnico. Mande escrever o estudo.")
+        intencoes_de_registro.guardar(a, usuario_id, processo_id, consulta)
         _gravar_campo(a, usuario_id, processo_id, estudo_dispensado.ETAPA, estudo_dispensado.POR_QUE, texto, agora := db.agora_iso())
         _gravar_campo(a, usuario_id, processo_id, estudo_dispensado.ETAPA, estudo_dispensado.CAMINHO, estudo_dispensado.APROVAR, agora)
         depois = etapas_da_compra.situar(ler_para_gravar(a, processo_id, cadastro))
@@ -714,8 +715,7 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
         raise CompraInvalida(SO_O_CENTRAL)
     dita = liberacoes_da_compra.conferir(por, acao, liberacao, motivo)
     cadastro = do_cadastro(con, usuario_id, processo_id)
-    if (etapa, acao) == (estudo_dispensado.ETAPA, "enviou"):
-        intencoes_de_registro.antes_de_enviar(con, usuario_id, processo_id)
+    consulta = intencoes_de_registro.sem_ninguem(con, usuario_id, processo_id) if (etapa, acao) == (estudo_dispensado.ETAPA, "enviou") else None
     if etapa == estudo_dispensado.ETAPA and acao != "enviou":
         with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
             vista = _das_compras(v, [processo_id])[processo_id]
@@ -758,6 +758,7 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
             dita["texto"] = "\n\n".join(x for x in (etapas_da_compra.atestado(compra, etapas_da_compra.ressalva_do_juridico(compra) or {}), dita["texto"] and f'Assinado por {dita["texto"]}.') if x)
         if etapa == "pesquisa-de-precos" and acao != "devolveu" and (impede := pesquisa_de_precos.o_que_impede(a, processo_id, acao)):
             raise CompraInvalida(impede)
+        intencoes_de_registro.guardar(a, usuario_id, processo_id, consulta)
         novo = a.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, motivo, resposta, dia, numero, texto, depois_do_movimento, usuario_id, feito_em) "
                          "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
                          (processo_id, etapa, acao, por, motivo.strip() if motivo else None, dita["resposta"], dita["dia"], dita["numero"], dita["texto"], compra["ultimo_movimento"],
