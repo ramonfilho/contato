@@ -166,5 +166,5 @@ def test_a_tela_mostra_o_estudo_e_a_conta_a_quem_aprova(quem, site, antigas, com
     r = site.abre("central", "/documento", campos={"processo": str(compra), "tipo": "estudo_tecnico", "acao": "aprovou", "por": "compras", "etapa": "estudo-tecnico", "visto": estudo_dispensado.vista(ler(quem["central"], compra))})
     assert "feito=aprovou" in r["headers"]["location"]
     da_compra = site.pagina("saude", "/compra", f"processo={compra}")
-    assert "De uma compra anterior" in da_compra and "Conferir os preços" in da_compra and "O sistema achou um estudo técnico de uma compra anterior" in da_compra
+    assert "De uma compra anterior" in da_compra and ">Continuar</a>" in da_compra and "O sistema achou um estudo técnico de uma compra anterior" in da_compra
     assert estudo_dispensado.TITULO in site.pagina("saude", "/documento", f"processo={compra}&tipo=estudo_tecnico")

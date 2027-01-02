@@ -253,11 +253,19 @@ fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padd
 html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 @media(max-width:760px){html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:172px}}
 /* complete o pedido: um cartão por assunto, com a origem da sugestão embaixo do título */
-.filtros.completar{grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));align-items:stretch}
+.filtros.completar{grid-template-columns:repeat(auto-fit,minmax(max(min(100%,440px),calc(50% - 16px)),1fr));align-items:stretch}
+/* duas colunas no máximo. A verba que sobraria sozinha na linha ocupa a linha inteira */
+.filtros.completar>[data-assunto=dotacao]:nth-of-type(odd){grid-column:1/-1}
 /* as caixas da mesma linha têm a mesma altura: sem isto ficava um vão acima do quadro dos tamanhos */
 .filtros.completar>fieldset{align-content:start}
 .lugar-do-aviso:not(:empty){min-height:60px;margin-bottom:12px}
+/* fechado o aviso, o lugar dele fecha junto: ele deixava um vão entre as 9 etapas e o título */
+.lugar-do-aviso:has(.ui-avisos):not(:has(.ui-aviso)){min-height:0;margin-bottom:0}
 .lugar-do-aviso .ui-avisos{position:static;width:auto;max-width:40rem}
+/* em Complete o pedido o aviso fica ao lado do título, e não entre ele e a barra das 9 etapas. No celular ele fica em cima, mais baixo */
+.lugar-do-aviso:has(~[data-completar]){min-height:0;margin-bottom:8px}.lugar-do-aviso:has(~[data-completar]) .ui-aviso{padding:6px 12px;align-items:center;box-shadow:none}
+@media(max-width:760px){.lugar-do-aviso:has(~[data-completar]){margin-top:-10px}}
+@media(min-width:761px){.lugar-do-aviso:has(~[data-completar]){float:right;margin:-10px 0 0 16px}.lugar-do-aviso:has(~[data-completar])~.sub{display:flow-root}}
 .filtros.completar>fieldset{border:1px solid var(--bring-soft);border-radius:12px;padding:12px 16px 16px;margin:0;min-width:0;display:grid;gap:10px}
 .filtros.completar legend{font-weight:600;padding:0 6px}
 .filtros.completar>.explica,.filtros.completar>.acoes{grid-column:1/-1;margin:0}
@@ -266,15 +274,18 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 /* a linha do plano que falta confirmar: um quadro só, da largura da página */
 .da-compra #linha-do-plano{margin-bottom:16px;scroll-margin-top:140px}
 #linha-do-plano .filtros{border:0;padding:0;margin:0;background:none}#linha-do-plano fieldset{grid-column:1/-1}
-.completar:is([data-perguntar],[data-medidas],[data-medidas-da-compra])>[data-estado]{min-height:3em}
-@media(max-width:760px){.completar:is([data-perguntar],[data-medidas])>[data-estado]{min-height:7.5em}}
+.completar[data-perguntar]>[data-estado]{min-height:3em}.completar>[data-sem-ia]{grid-column:1/-1}.completar>[data-sem-ia] .br-message{margin:0}
+@media(max-width:760px){.completar[data-perguntar]>[data-estado]{min-height:7.5em}}
 .completar .abre{border:0;background:none;padding:4px 0;font:inherit;color:var(--interactive);text-decoration:underline;cursor:pointer}
 .filtros.completar :is(.br-radio,.br-checkbox){margin:0;display:flex;gap:10px;align-items:flex-start;min-width:0}
 .filtros.completar :is(.br-radio,.br-checkbox) label{flex:1;min-width:0;overflow-wrap:anywhere}
 .filtros.completar :is(.br-radio,.br-checkbox) input{flex:none;width:20px;height:20px;margin:2px 0 0;accent-color:var(--interactive)}
 .filtros.completar .br-select-nativo label{font-size:14px;font-weight:600}
+.o-que-aconteceu{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 16px}
+.o-que-aconteceu>p{grid-column:1/-1;margin:0;font-size:14px;font-weight:600}
+.do-plano{display:grid;gap:10px}.do-plano>p{margin:0}.do-plano .citacao{padding:8px 12px;border-left:3px solid var(--bring-soft)}.o-que-completa .nao-mudou{margin:6px 0 0;padding:8px 12px;border-left:3px solid #c98a00;overflow-wrap:anywhere}.o-prazo>div{display:flex;gap:10px}.o-prazo>div>input{flex:1 1 90px;min-width:0}.filtros.completar .o-prazo input{height:auto}.filtros.completar .o-prazo select{flex:1 1 150px;width:auto;appearance:none;padding-right:34px;background:#fff var(--abre) no-repeat right 8px center}
 .filtros.completar .codigo{display:block;font-size:13px;color:#46566a;white-space:nowrap}
-@media(max-width:760px){.filtros.completar #motivo{min-height:216px}.filtros.completar #endereco{min-height:120px}}
+@media(max-width:760px){.filtros.completar #endereco{min-height:120px}}
 .filtros.completar .enderecos:not([hidden]){display:grid;gap:6px;justify-items:start}
 .filtros.completar .enderecos .br-button{height:auto;min-height:36px;padding:6px 14px;text-align:left;white-space:normal;font-size:14.5px;overflow-wrap:anywhere}
 /* a verba da compra: as acrescentadas e as achadas na busca, cada uma com um botão só */
@@ -328,3 +339,16 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 /* as três compras que podem servir de modelo, no Complete o pedido e na página da compra. O lugar já nasce com a altura de quase todas, para o que vem abaixo não andar */
 .filtros.completar .as-tres{grid-column:1/-1;min-height:300px;align-content:start}.as-tres label small{display:block;font-size:14px;color:var(--bring-muted)}
 .aprovar .filtros.completar{border:0;padding:0;margin:0;box-shadow:none;background:none}
+
+/* a página do pedido (contato/tela_do_complemento.py): a frase do alto é um texto, sem cor de aviso. O campo que a pessoa deixou vazio fica vermelho só depois que ela escolhe preencher */
+.da-compra .atencao{margin:0 0 16px;font-weight:600}
+.do-pedido>.so-para-ler{grid-column:1/-1}.do-pedido .so-para-ler table{max-width:none;table-layout:auto}.do-pedido .so-para-ler p{margin:0}
+.do-pedido .obrigatorio{display:grid;gap:10px;min-width:0}.do-pedido .obrigatorio>p{margin:0}
+.do-pedido .falta-aqui{display:none}
+.do-pedido [data-assunto=quem-pede]{min-width:0}.do-pedido [data-assunto=quem-pede] .campo-select{min-width:0;overflow-x:clip;padding-inline:5px;margin-inline:-5px}.do-pedido [data-assunto=quem-pede] .campo-select select{width:100%;min-width:0;max-width:100%;text-overflow:ellipsis}.do-pedido [data-assunto=quem-pede] .obrigatorio{grid-template-columns:minmax(0,1fr)}
+.do-pedido .sem-preencher{padding:10px 12px;border:2px solid #C4230C;border-radius:10px;background:#FFF6F4}
+.do-pedido .sem-preencher>.falta-aqui{display:block;color:#A81C07;font-weight:600}
+.do-pedido .sem-preencher :is(input[type=text],textarea,select){border-color:#C4230C}
+.do-pedido .pergunta-do-que-falta{grid-column:1/-1;padding:16px;border:2px solid #C4230C;border-radius:12px}
+.do-pedido>.pe-do-pedido{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+@media(max-width:760px){.do-pedido>.pe-do-pedido{flex-direction:column-reverse}.do-pedido>.pe-do-pedido .br-button{width:100%}.do-pedido .so-para-ler thead{display:none}.do-pedido .so-para-ler :is(tr,td){display:block;text-align:left}.do-pedido .so-para-ler tr+tr{margin-top:12px}.do-pedido .so-para-ler td:first-child{font-weight:600}.do-pedido .so-para-ler td[data-coluna]::before{content:attr(data-coluna) ": ";color:var(--bring-muted)}}

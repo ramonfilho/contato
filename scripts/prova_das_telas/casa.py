@@ -253,7 +253,7 @@ class Casa:
         os.environ[parecidas.VARIAVEL_FUNCAO_DE_FORA] = os.environ[fornecedores_na_tela.VARIAVEL_FUNCAO_DE_FORA] = "inventada"
         nuvem.invocar, nuvem.disparar = _invocar, lambda *a, **k: None
         # o modelo leva um segundo para responder, como na nuvem, e a página não fica parada esperando
-        def modelo(perguntas):
+        def modelo(perguntas, falhas):
             time.sleep(1)
             return dict.fromkeys(perguntas, "DOTACOES: 1, 2, 3")
         tela.perguntar_ao_modelo = modelo

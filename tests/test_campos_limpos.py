@@ -24,6 +24,7 @@ from contato import tela_visual as visual
 from contato.caracteres_dos_campos import SOMEM, VIRAM_ESPACO
 from contato.lambdas import compras_banco
 from tests.test_compras_para_escolher import DE_FORA, _compra
+from tests.test_consertos_do_qa import CONFIRMA
 from tests.test_fornecedores_do_piloto import ALFA, SAUDE, _contrato, _de_fora
 from tests.test_pedido_pelo_catalogo import BASE, SEGREDO, semear_catalogo
 from tests.test_troca_do_dado import FICHA
@@ -107,6 +108,8 @@ class Visita:
             self.chamadas.append((op, argumentos))
             if op == "acesso.mudar_usuario":
                 return {"mudou": True}      # bloquear ou trocar a senha de verdade poria para fora a próxima pessoa do percurso
+            if op == "compra.cancelar":
+                return {"feito": True}       # cancelar de verdade fecharia a compra para o resto do percurso
             with vez:
                 return compras_banco.executar(con, op, argumentos)
 
@@ -174,6 +177,17 @@ def _com_um_estudo_escrito(con):
     return compra
 
 
+def _com_a_justificativa_por_escrever(con):
+    """Com o Complete o pedido confirmado e o modelo escolhido, a compra de valor pequeno pergunta na página dela por que não precisa de estudo."""
+    chamar = lambda op, argumentos: compras_banco.executar(con, op, argumentos)  # noqa: E731
+    dela = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
+    compra = chamar("pedido.abrir", {"usuario_id": dela, "secretaria": "saude", "itens": [{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}]})["id"]
+    chamar("compras_para_escolher.escolher", {"usuario_id": dela, "processo_id": compra, "tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "cadeira de rodas"})
+    chamar("complemento.confirmar", {"usuario_id": dela, "processo_id": compra, **CONFIRMA})
+    chamar("compra.mudar_a_forma", {"usuario_id": dela, "processo_id": compra, "forma": "dispensa_por_valor"})
+    return compra
+
+
 def _com_um_nome_para_conferir(con):
     """O teste acabou há 31 dias, o aviso saiu há 8, e o nome de uma palavra só de uma conta está num texto: é quando a página Dados do teste mostra a lista de nomes."""
     con.execute("UPDATE usuario SET nome = 'Rosa' WHERE email = 'saude@teste.invalid'")
@@ -209,6 +223,7 @@ def _todos(con, monkeypatch):
             # a caixa de corrigir só existe no documento pronto de quem o escreve
             compra = _com_um_estudo_escrito(con)
             visitas[-1].andar(f"{BASE}/documento?processo={compra}&tipo=estudo_tecnico&de=compra")
+            visitas[-1].andar(f"{BASE}/compra?processo={_com_a_justificativa_por_escrever(con)}")
             visitas[-1].andar(f"{BASE}/completar?processo={compra}&so=verba")          # a página do campo único, que só aparece num link quando a compra já passou dos preços
         else:
             _com_um_nome_para_conferir(con)

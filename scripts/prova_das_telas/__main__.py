@@ -316,7 +316,7 @@ class Prova:
             for n, rotulo, desligado in para_clicar:
                 if desligado:                           # o botão desligado diz isso na própria aparência
                     continue
-                if suja:
+                if suja or not pg.locator(f"[data-prova='{n}']").is_visible():      # a opção clicada antes pode ter escondido este, como a verba de registro de preços esconde o Acrescentar outra verba
                     pg = self.abre(tela)
                     pg.evaluate(MARCA, tela["onde"])
                 # quem só recebe o cursor não muda a tela, e ela não precisa abrir de novo. A busca é exceção: o Esc daqui de baixo apaga o que está escrito nela

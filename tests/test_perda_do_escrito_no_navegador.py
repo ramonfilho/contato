@@ -22,6 +22,7 @@ def completando(navegador, site):  # noqa: F811
     p = Pessoa(navegador, site, "saude", 1280, defeitos)
     _abre_o_pedido(p, central=False)
     p.pagina_dela = p.pg.url.split("&")[0]
+    p.pg.locator("label[for=aconteceu-1]").click()          # o clique traz a frase pronta, e ela escreve por cima
     return p
 
 
@@ -30,6 +31,7 @@ def _entra_de_novo(p):
     p.pg.fill("input[name=email]", "saude@teste.invalid")
     p.pg.fill("input[type=password]", CHAVE)
     p.pg.keyboard.press("Enter")
+    p.pg.locator(".linha-compra").first.get_by_role("link", name="Continuar").click()      # ela cai em Compras, com essa compra no alto (Decisão 417)
     p.pg.wait_for_url(re.compile(r"/completar\?processo="))
 
 
@@ -72,7 +74,7 @@ def test_o_rascunho_abre_em_outro_aparelho_so_para_ela(completando, navegador, s
 
 
 def test_quem_confirma_com_a_sessao_vencida_volta_a_compra_com_o_texto(completando):
-    """Antes a volta da entrada dava em Página não encontrada, porque o endereço do envio não tinha o número da compra."""
+    """O endereço do envio não tem o número da compra, e mesmo assim ela vai ao alto de Compras."""
     p = completando
     p.pg.fill("#motivo", TEXTO)
     p.ctx.clear_cookies()

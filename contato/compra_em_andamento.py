@@ -24,17 +24,21 @@ from contato import (
     db,
     estudo_dispensado,
     etapas_da_compra,
+    falta_no_pedido,
     forma_da_compra,
     liberacoes_da_compra,
     obra,
+    onde_parou,
     pesquisa_de_precos,
     regras_do_edital,
     troca_do_dado,
+    troca_do_item,
     verba_da_compra,
 )
 from contato.cpf_no_texto import sem_cpf
 from contato.processo_da_compra import FORA_DO_ALCANCE, TAMANHO_DO_MOTIVO, _mover_em
 
+GRUPOS = ("minhas", "outras", "prontas", "canceladas")          # os da lista, na ordem dela
 LIMITE_DA_LISTA = 2000                  # as compras que uma leitura da lista considera. A página mostra POR_PAGINA por vez
 POR_PAGINA, MAIS_POR_PAGINA = 25, 100
 FILTROS_DA_LISTA = ("busca", "situacao", "etapa", "secretaria", "tipo", "ordem")       # o que a pessoa pode pedir na lista. O que ela não escolheu vem vazio
@@ -75,7 +79,12 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
         "ORDER BY p.criado_em DESC, p.id DESC LIMIT %s", (*valores, LIMITE_DA_LISTA)).fetchall()}
     if not compras:
         return compras
+    onde_parou.anotar(v, compras)
     todas = (list(compras),)
+    trocas = troca_do_item.ler_trocas(v, compras)          # o modelo, os documentos e os envios do item de antes ficam guardados, e não contam mais
+    edita = troca_do_item.no_banco(v)
+    for i, compra in compras.items():
+        compra["trocas"], compra["cancelada"], compra["edita_o_pedido"] = trocas.get(i, []), None, edita
     for l in v.execute("SELECT id, processo_id, tipo, de_etapa, para_etapa, motivo, usuario_id, feito_em FROM movimento_do_processo WHERE processo_id = ANY(%s) ORDER BY id",
                        todas).fetchall():
         compra = compras[l["processo_id"]]
@@ -84,9 +93,11 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
     for l in v.execute("SELECT id, processo_id, etapa, acao, por, motivo, resposta, dia, numero, CASE WHEN etapa IN ('estudo-tecnico', 'termo-de-referencia') THEN texto END AS justificativa, depois_do_movimento, usuario_id, feito_em FROM andamento_da_compra "
                        "WHERE processo_id = ANY(%s) ORDER BY id", todas).fetchall():
         compras[l["processo_id"]]["andamentos"].append(dict(l))
+        if (t := trocas.get(l["processo_id"])) and l["id"] <= t[-1]["corte"]["andamento"]:          # não é da volta de agora, mesmo sem a compra ter mudado de etapa
+            compras[l["processo_id"]]["andamentos"][-1]["depois_do_movimento"] = -1
     # a escolha que vale é a mais nova para a compra inteira. A de um documento só não troca o modelo da compra
     for l in v.execute("SELECT DISTINCT ON (processo_id) processo_id, id, origem, chave_compra, linhas_da_mesma_compra AS linhas, objeto, orgao, usuario_id, escolhida_em FROM escolha_da_compra_parecida "
-                       "WHERE processo_id = ANY(%s) ORDER BY processo_id, (vale_para = 'compra') DESC, id DESC", todas).fetchall():
+                       f"WHERE processo_id = ANY(%s) AND {troca_do_item.SO_DEPOIS_DA_TROCA} ORDER BY processo_id, (vale_para = 'compra') DESC, id DESC", (*todas, *troca_do_item.do_corte(trocas, "modelo"))).fetchall():
         compras[l["processo_id"]]["modelo"] = dict(l)
     da_obra = {obra.TIPO: "escolha", obra.VALOR: "valor", obra.DATA_BASE: "data_base", obra.PRAZO: "prazo", obra.CHEGARAM: "chegaram", obra.SEI: "sei"}
     for l in v.execute("SELECT DISTINCT ON (processo_id, campo) processo_id, id, campo, valor, usuario_id, gravado_em FROM campo_da_compra WHERE processo_id = ANY(%s) AND etapa = %s AND campo = ANY(%s) "
@@ -98,7 +109,10 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
     for l in v.execute("SELECT processo_id, tipo, codigo, texto FROM item_do_pedido WHERE processo_id = ANY(%s) AND tipo IS DISTINCT FROM 'material' ORDER BY id", todas).fetchall():
         compras[l["processo_id"]]["de_servico"].append({k: l[k] for k in ("tipo", "codigo", "texto")})
     for l in v.execute("SELECT DISTINCT ON (processo_id, campo) processo_id, id, campo, valor, usuario_id, gravado_em FROM campo_da_compra WHERE processo_id = ANY(%s) AND campo = ANY(%s) "
-                       "ORDER BY processo_id, campo, id DESC", (*todas, [*forma_da_compra.CAMPOS, *estudo_dispensado.CAMPOS])).fetchall():
+                       "ORDER BY processo_id, campo, id DESC", (*todas, [*forma_da_compra.CAMPOS, *estudo_dispensado.CAMPOS, troca_do_item.CANCELADO])).fetchall():
+        if l["campo"] == troca_do_item.CANCELADO:
+            compras[l["processo_id"]]["cancelada"] = {k: l[k] for k in ("usuario_id", "gravado_em")}
+            continue
         if l["campo"] in estudo_dispensado.CAMPOS:
             compras[l["processo_id"]]["sem_estudo"][l["campo"]] = l["valor"]
             continue
@@ -107,7 +121,7 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
     # a compra que muda de forma e volta encontra o edital, ou o que foi colado, como estava: vale a última versão escrita para a forma de agora, e só sem nenhuma a última de todas
     documentos = {}
     versoes = v.execute(f"SELECT DISTINCT ON (processo_id, tipo, {PARA_QUE_FORMA}) id, processo_id, tipo, versao, redator, usuario_id, comecou_em, terminou_em, chamado_em, voltas_sem_parte FROM documento_do_processo "
-                        f"WHERE processo_id = ANY(%s) ORDER BY processo_id, tipo, {PARA_QUE_FORMA}, versao DESC", todas).fetchall()
+                        f"WHERE processo_id = ANY(%s) AND {troca_do_item.SO_DEPOIS_DA_TROCA} ORDER BY processo_id, tipo, {PARA_QUE_FORMA}, versao DESC", (*todas, *troca_do_item.do_corte(trocas, "documento"))).fetchall()
     serve = lambda l: l["tipo"] not in etapas_da_compra.DOCUMENTOS["edital"] or forma_da_compra.escrito_para(l["redator"], forma_da_compra.gravada(compras[l["processo_id"]]))  # noqa: E731
     for l in {(l["processo_id"], l["tipo"]): l for l in sorted(versoes, key=lambda l: (serve(l), l["versao"]))}.values():
         documentos[l["id"]] = {**l, "partes": 0, "prontas": 0, "faltas": 0, "faltas_da_capa": 0, "corrigidas": 0}
@@ -123,7 +137,8 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
             "ORDER BY documento_id, ordem, id DESC) p GROUP BY documento_id", (FALTA, len(FALTA), FALTA, len(FALTA), etapas_da_compra.CAPA_DO_EDITAL, verba_da_compra.COMECO, len(verba_da_compra.COMECO), verba_da_compra.FRASE,
                                                                                       len(verba_da_compra.FRASE), a_contar)).fetchall():
         documentos[l["documento_id"]].update({k: int(l[k]) for k in ("partes", "prontas", "faltas", "faltas_da_capa", "corrigidas", "ultima", "marcas", "frases")})
-    _contar_a_verba_que_falta(v, documentos)
+    falta_no_pedido.anotar(v, compras, trocas)
+    _contar_a_verba_que_falta(v, documentos, trocas)
     for d in documentos.values():
         d["estado"] = "escrevendo" if d["terminou_em"] is None or d["prontas"] < d["partes"] else "pronto"
         compra = compras[d["processo_id"]]
@@ -133,12 +148,12 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
     return compras
 
 
-def _contar_a_verba_que_falta(v: db.Conexao, documentos: dict[int, dict[str, Any]]) -> None:
+def _contar_a_verba_que_falta(v: db.Conexao, documentos: dict[int, dict[str, Any]], trocas: dict[int, list[dict[str, Any]]]) -> None:
     """O documento guarda uma marca no lugar da verba da compra. Enquanto ninguém a escolheu ou confirmou, a marca aparece como um dado que falta, e conta junto dos outros."""
     com_a_marca = [d for d in documentos.values() if d.get("marcas")]
     campo = {l["processo_id"]: l for l in v.execute(
-        "SELECT DISTINCT ON (processo_id) processo_id, valor, confirmado FROM complemento_do_pedido WHERE processo_id = ANY(%s) AND assunto = 'dotacao' ORDER BY processo_id, id DESC",
-        ([d["processo_id"] for d in com_a_marca],)).fetchall()} if com_a_marca else {}
+        f"SELECT DISTINCT ON (processo_id) processo_id, valor, confirmado FROM complemento_do_pedido WHERE processo_id = ANY(%s) AND assunto = 'dotacao' AND {troca_do_item.SO_DEPOIS_DA_TROCA} ORDER BY processo_id, id DESC",
+        ([d["processo_id"] for d in com_a_marca], *troca_do_item.do_corte(trocas, "complemento"))).fetchall()} if com_a_marca else {}
     for d in com_a_marca:
         um = campo.get(d["processo_id"])
         tem = bool(um and (um["valor"].get("registro_de_precos") or verba_da_compra.lista(um["valor"])))
@@ -162,7 +177,8 @@ def _quem_abriu(con: db.Conexao, compras: dict[int, dict[str, Any]]) -> dict[int
     """Os nomes de quem mexeu, lidos depois da visão do usuário: o papel que a regra de acesso usa não lê o cadastro. Só entram os números que ela deixou passar."""
     ids = {c["processo"]["aberto_por"] for c in compras.values()}
     for c in compras.values():
-        ids |= {x["usuario_id"] for x in (*c["movimentos"], *c["andamentos"], *c["documentos"].values(), *c.get("campos_gravados", ()), *c.get("quem_completou", ()), *([c["modelo"]] if c["modelo"] else []))}
+        ids |= {x["usuario_id"] for x in (*c["movimentos"], *c["andamentos"], *c["documentos"].values(), *c.get("campos_gravados", ()), *c.get("quem_completou", ()), *c["trocas"], *(x for x in (c["modelo"], c["cancelada"]) if x))}
+        ids |= {int(x["valor"]) for x in c.get("campos_gravados", ()) if x["campo"] == falta_no_pedido.QUEM_PEDE and (x["valor"] or "").isdigit()}          # quem pede, escolhido na página do pedido
     # o responsável é um nome escrito na etapa: quando ele é de alguém que entra no sistema, o cargo e a matrícula vêm junto
     nomes = sorted({x["valor"].strip().lower() for c in compras.values() for x in c.get("campos_gravados", ()) if x["campo"] == "responsavel" and x["valor"]})
     pessoas = {l["id"]: {**{k: l[k] for k in ("nome", "papel", "cargo", "matricula", "portaria")}, **({"apagada": True} if l["apagada"] else {})} for l in con.execute(
@@ -187,19 +203,21 @@ def aprovadores(con: db.Conexao, secretarias: list[int]) -> dict[int, dict[str, 
 def _mudou_em(compra: dict[str, Any]) -> str:
     """A hora do último acontecimento, para a lista dizer desde quando a compra está com quem está."""
     return max([compra["processo"]["criado_em"], *(m["feito_em"] for m in compra["movimentos"]), *(a["feito_em"] for a in compra["andamentos"]),
-                *(d["terminou_em"] or d["comecou_em"] for d in compra["documentos"].values()), *([compra["modelo"]["escolhida_em"]] if compra["modelo"] else [])])
+                *(d["terminou_em"] or d["comecou_em"] for d in compra["documentos"].values()), *([compra["modelo"]["escolhida_em"]] if compra["modelo"] else []),
+                *(t["feita_em"] for t in compra["trocas"]), *([compra["cancelada"]["gravado_em"]] if compra["cancelada"] else [])])
 
 
 def _sem_acento(texto: str) -> str:
     return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode().lower()
 
 
-def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1, por: int = POR_PAGINA, filtro: dict[str, str] | None = None) -> dict[str, Any]:
+def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1, por: int = POR_PAGINA, filtro: dict[str, str] | None = None, alto: int = 0) -> dict[str, Any]:
     """As compras que o usuário vê, com o ponto de cada uma: primeiro as que esperam por ele, depois as que estão com outro setor, e no fim as prontas para publicar.
     Dentro de cada grupo, a que mudou por último vem na frente, ou a ordem que a pessoa pediu.
 
     `filtro` traz os campos de FILTROS_DA_LISTA. A busca acha cada palavra no nome, no número e na secretaria, sem ligar para acento nem maiúscula. `opcoes` diz, em cada
-    filtro, quantas compras a pessoa verá se escolher aquela opção, com os outros filtros como estão, e `todas` é o total sem filtro nenhum."""
+    filtro, quantas compras a pessoa verá se escolher aquela opção, com os outros filtros como estão, e `todas` é o total sem filtro nenhum.
+    Sem filtro, a primeira é a compra `alto`, em que a pessoa estava quando a sessão acabou. Sem ela, ou se a pessoa não a vê, é a última que a pessoa abriu."""
     filtro = {k: v for k, v in (filtro or {}).items() if v}
     por = min(max(1, por), MAIS_POR_PAGINA)
     usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
@@ -216,15 +234,16 @@ def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1, por: int = POR_
     todas = []
     for c in compras.values():
         situacao = etapas_da_compra.situar(c)
-        grupo = "prontas" if situacao["momento"] == "pronto" else "minhas" if etapas_da_compra.e_a_vez_de(_quem(usuario), c, situacao) else "outras"
-        todas.append({**{k: c["processo"][k] for k in ("id", "referencia", "titulo", "criado_em", "secretaria", "secretaria_slug")}, "situacao": situacao, "desde": _mudou_em(c),
+        grupo = "canceladas" if c["cancelada"] else "prontas" if situacao["momento"] == "pronto" else "minhas" if etapas_da_compra.e_a_vez_de(_quem(usuario), c, situacao) else "outras"
+        todas.append({**{k: c["processo"][k] for k in ("id", "referencia", "criado_em", "secretaria", "secretaria_slug")}, "titulo": onde_parou.nome(c), "no_catalogo": c["processo"]["titulo"],
+                      "completar": onde_parou.falta_completar(c, situacao), "situacao": situacao, "desde": _mudou_em(c),
                       "vez_desde": avisos_da_compra.vez_desde(c), "prazo": prazos.get((c["processo"]["id"], situacao["etapa"])),
                       "aprovadores": [a["nome"] for a in etapas_da_compra.quem_aprova(c, situacao["etapa"])] if situacao["vez"] == etapas_da_compra.APROVADOR else [],
-                      "grupo": grupo, "tipos": tipos.get(c["processo"]["id"], [])})
+                      "grupo": grupo, "de_quem_le": c["processo"]["aberto_por"] == usuario_id, "tipos": tipos.get(c["processo"]["id"], [])})
     dos_avisos = avisos_da_compra.da_lista(todas)       # de todas as que a pessoa vê: o filtro escolhe o que a lista mostra, e o prazo que passou continua avisado
     vale = {"situacao": lambda c: [c["grupo"]], "etapa": lambda c: [c["situacao"]["etapa"]], "secretaria": lambda c: [c["secretaria_slug"]], "tipo": lambda c: c["tipos"]}
     palavras = _sem_acento(filtro.get("busca", "")).split()
-    achadas = [c for c in todas if all(p in _sem_acento(f"{c['titulo']} {c['referencia']} {c['secretaria']}") for p in palavras)]
+    achadas = [c for c in todas if all(p in _sem_acento(f"{c['titulo']} {c['no_catalogo']} {c['referencia']} {c['secretaria']}") for p in palavras)]
 
     def passa(c: dict[str, Any], menos: str = "") -> bool:
         return all(k == menos or not filtro.get(k) or filtro[k] in valores(c) for k, valores in vale.items())
@@ -237,11 +256,14 @@ def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1, por: int = POR_
         todas.sort(key=lambda c: _sem_acento(c["titulo"]))
     elif filtro.get("ordem") == "etapa":
         todas.sort(key=lambda c: c["situacao"]["numero"], reverse=True)
-    todas.sort(key=lambda c: ("minhas", "outras", "prontas").index(c["grupo"]))
+    ultima = max((c for c in todas if c["de_quem_le"] and c["grupo"] != "canceladas"), key=lambda c: (c["criado_em"], c["id"]), default=None)
+    if not filtro and (primeira := next((c for c in todas if c["id"] == alto and c["grupo"] != "canceladas"), ultima)):
+        todas = [{**c, "no_alto": True} if c is primeira else c for c in todas]          # mesmo quando está com outra pessoa
+    todas.sort(key=lambda c: 0 if c.get("no_alto") else GRUPOS.index(c["grupo"]))
     paginas = max(1, -(-len(todas) // por))
     pagina = min(max(1, pagina), paginas)
     return {"compras": todas[(pagina - 1) * por:pagina * por], "pagina": pagina, "por": por, "total": len(todas), "todas": sem_filtro, "opcoes": opcoes, **dos_avisos,
-            "quantas": {g: sum(c["grupo"] == g for c in todas) for g in ("minhas", "outras", "prontas")}}
+            "quantas": {g: n for g in GRUPOS if (n := sum(c["grupo"] == g and not c.get("no_alto") for c in todas)) or g != "canceladas"}}
 
 
 def completar(v: db.Conexao, compra: dict[str, Any]) -> dict[str, Any]:
@@ -251,10 +273,12 @@ def completar(v: db.Conexao, compra: dict[str, Any]) -> dict[str, Any]:
         "SELECT id, tipo, codigo, texto, descricao, quantidade, unidade FROM item_do_pedido WHERE processo_id = %s ORDER BY id", um).fetchall()]
     compra["campos_gravados"] = [dict(l) for l in v.execute(
         "SELECT DISTINCT ON (etapa, campo) id, etapa, campo, valor, usuario_id, gravado_em FROM campo_da_compra WHERE processo_id = %s ORDER BY etapa, campo, id DESC", um).fetchall()]
+    compra["porque_de_antes"] = bool(compra.get("trocas")) and any(l["campo"] == estudo_dispensado.POR_QUE and l["valor"] and l["id"] <= compra["trocas"][-1]["corte"]["campo"] for l in compra["campos_gravados"])
+    compra["corrigido_antes"] = troca_do_item.o_que_corrigiu(v, compra)
     compra["sobre"] = max((l.pop("id") for l in compra["campos_gravados"]), default=0)          # a última linha do que a página mostra, lida junto com ele: é o que ela manda de volta ao salvar
     compra["campos"] = {}
     for l in compra["campos_gravados"]:
-        if l["valor"] is not None and l["campo"] not in (*forma_da_compra.CAMPOS, *estudo_dispensado.CAMPOS, *obra.CAMPOS):          # estes já estão em compra["forma"], em compra["sem_estudo"] e em compra["obra"]
+        if l["valor"] is not None and l["campo"] not in (*forma_da_compra.CAMPOS, *estudo_dispensado.CAMPOS, *obra.CAMPOS, troca_do_item.CANCELADO):          # estes já estão em compra["forma"], em compra["sem_estudo"] e em compra["obra"]
             compra["campos"].setdefault(l["etapa"], {})[l["campo"]] = l["valor"]
     # as etapas em que o nome do responsável foi escrito pela aprovação (_guardar_quem_assina). Ele é de quem enviou aquele documento, e ninguém o escolheu para a compra
     compra["nome_pela_aprovacao"] = [l["etapa"] for l in compra["campos_gravados"] if l["campo"] == "responsavel" and _veio_da_resposta(compra, l, l["etapa"])]
@@ -273,7 +297,8 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
             return None
         completar(v, compra)
         compra["objeto"] = complemento_do_pedido.objeto_do_banco(v, processo_id)
-        compra["preco"] = complemento_do_pedido.preco_do_banco(v, processo_id)
+        from contato import endereco_e_motivo  # ele lê a compra por este arquivo
+        compra["de_antes"] = endereco_e_motivo.de_antes(v, compra)          # o documento enviado ou aprovado quando o endereço ou o motivo era outro
         if etapas_da_compra.situar(compra)["momento"] == "numeros":
             from contato import publicacao_da_compra  # ela lê a compra por este arquivo
             compra["pregoeiro_de_antes"] = publicacao_da_compra.pregoeiro_de_antes(v, processo_id, compra["processo"]["secretaria_slug"])
@@ -291,7 +316,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
     pessoas = _quem_abriu(con, {processo_id: compra})
     quem_elabora = {tipo: quem_faz(compra["campos"].get(etapa, {}).get("responsavel"), pessoas, compra["processo"]["aberto_por"]) for tipo, etapa in etapas_da_compra.ETAPA_DO_DOCUMENTO.items()}
     # o responsável que a aprovação escreveu aparece na etapa e no documento. O histórico diz o que cada pessoa fez, e ninguém escreveu esse
-    das_pessoas = [l for l in compra["campos_gravados"] if l["campo"] != "responsavel" or l["etapa"] not in compra["nome_pela_aprovacao"]]
+    das_pessoas = [l for l in compra["campos_gravados"] if l["campo"] != troca_do_item.CANCELADO and l["campo"] != "responsavel" or l["campo"] == "responsavel" and l["etapa"] not in compra["nome_pela_aprovacao"]]
     return {**compra, "campos_gravados": das_pessoas, "pessoas": {str(k): p for k, p in pessoas.items()}, "quem_elabora": quem_elabora, "desde": _mudou_em(compra)}
 
 

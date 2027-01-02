@@ -67,14 +67,14 @@ def test_o_documento_do_pedido_diz_o_valor_depois_que_a_pesquisa_fecha(com_preco
     assert f"O valor estimado da compra é {total}, pela pesquisa de preços" in quanto(passou) and "sai da pesquisa" not in quanto(passou)
 
 
-def test_quem_volta_ao_pedido_depois_do_estudo_aprovado_le_na_hora_que_ele_nao_muda(com_precos, site, quem):  # noqa: F811
-    """A página abria o formulário inteiro e só recusava no fim, depois de a pessoa preencher tudo."""
+def test_quem_volta_ao_pedido_depois_do_estudo_aprovado_le_na_hora_o_que_ainda_muda(com_precos, site, quem):  # noqa: F811
+    """A página abria o formulário inteiro e só recusava no fim, depois de a pessoa preencher tudo. Desde 01/01/2027 o endereço e o motivo ainda mudam, e ela mostra só os dois."""
     compra = abrir(quem["saude"])
     assert "Confirmar e seguir" in site.pagina("saude", "/completar", f"processo={compra}")
     ate_a_requisicao(quem, compra=compra)
     pagina = site.pagina("saude", "/completar", f"processo={compra}")
-    assert "Os dados deste pedido não mudam mais." in pagina and "<form id=" not in pagina and "Confirmar e seguir" not in pagina and "O que completa o pedido" in pagina
-    assert tela_da_compra.DADOS_FECHADOS in pagina and tela_da_compra.DADOS_FECHADOS in site.pagina("saude", "/compra", f"processo={compra}")
+    assert "Os outros dados fecharam quando a compra chegou à pesquisa de preços." in pagina and "Confirmar e seguir" not in pagina and 'name="partes"' not in pagina and 'name="endereco"' in pagina
+    assert tela_da_compra.DADOS_FECHADOS in site.pagina("saude", "/compra", f"processo={compra}")
     assert site.abre("obras", "/completar", f"processo={compra}")["statusCode"] == 404
 
 

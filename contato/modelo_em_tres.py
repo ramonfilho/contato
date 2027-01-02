@@ -35,7 +35,7 @@ FALTA_ESCOLHER = "Escolha uma das compras, ou siga sem modelo."
 def cabe(cascata: dict[str, Any], compra: dict[str, Any]) -> bool:
     """A compra ainda não tem modelo, e a pessoa faz a parte da secretaria nela."""
     s = etapas.situar(compra)
-    return s["momento"] == "escolher" and etapas.e_a_vez_de(cascata["usuario"], compra, s)
+    return s["momento"] in ("escolher", etapas.NO_PEDIDO) and etapas.e_a_vez_de(cascata["usuario"], compra, s)
 
 
 def lugar(base: str, compra_id: int, *, escolhida: str = "", obriga: bool = False) -> str:
