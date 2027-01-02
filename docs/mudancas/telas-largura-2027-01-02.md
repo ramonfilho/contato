@@ -9,3 +9,4 @@
 - Compras: sem resultado no filtro, o quadro não encosta mais nos pedidos pela metade.
 - Minha senha: com um aviso debaixo de um campo, os outros continuam na mesma linha. Na janela estreita, a senha atual fica na linha de cima.
 - Registro de acesso: os filtros ficam na mesma linha, O que fez ganha largura, e o endereço de rede quebra em duas linhas em vez de sair da tabela.
+- Fornecedores, Custo de IA e Dados do teste: os quadros não encostam mais no texto de cima, e o valor contratado cabe numa linha.
