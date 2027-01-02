@@ -573,3 +573,17 @@ def test_outra_secretaria_nao_cancela_a_compra_nem_ve_o_botao(quem, banco, com_a
     assert lista("central") == {dela: (False, False), fica: (False, False), de_obras: (False, False)}
     assert certo("compra.cancelar", usuario_id=quem["saude"], processo_id=dela) == {"feito": True}
     assert lista("saude") == {dela: (True, False), fica: (False, True)} and lista("obras") == {de_obras: (False, True)}
+
+
+def test_a_ultima_compra_e_a_ultima_em_que_a_pessoa_mexeu(quem, monkeypatch):
+    agora, conta = datetime.fromisoformat(db.agora_iso()), iter(range(1, 999))          # cada gravação um segundo depois da outra: a hora gravada não tem fração
+    monkeypatch.setattr(db, "agora_iso", lambda: (agora + timedelta(seconds=next(conta))).isoformat(timespec="seconds"))
+
+    def no_alto(nome):
+        return [c["id"] for c in certo("compra.listar", usuario_id=quem[nome])["compras"] if c.get("no_alto")]
+    primeira, segunda = abrir(quem["saude"]), abrir(quem["saude"])
+    assert no_alto("saude") == [segunda] and no_alto("central") == []
+    escolher(quem["saude"], primeira)
+    assert no_alto("saude") == [primeira]
+    assert certo("compra.mudar_a_forma", usuario_id=quem["central"], processo_id=segunda, forma="dispensa_por_valor")["mudou"] and no_alto("central") == [segunda]
+    assert no_alto("saude") == [primeira], "o que outra pessoa fez não muda a última compra dela"

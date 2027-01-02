@@ -6,3 +6,6 @@
 - Quem pode cancelar continua em `pode_cancelar`, em `contato/troca_do_item.py`: só a conta que abriu, até a compra ficar pronta para publicar. O servidor confere de novo.
 - O cancelamento não espera mais a migração 0077, porque grava só em `campo_da_compra`. O Editar pedido continua esperando.
 - `na_lista`, em `contato/onde_parou.py`, ganhou o campo `cancela`. Tela e função do banco sobem juntas.
+- No quadro Avisos, o botão é Continuar a compra e leva à etapa parada, pela mesma conta da lista (`continua_em`).
+- Sua última compra é a última em que a pessoa mexeu, e não a última que ela abriu (`_mexeu_em` em `contato/compra_em_andamento.py`). Só leitura, sem migração.
+- O quadro "Documento aprovado não muda sozinho" saiu da página do pedido, porque não pedia nada à pessoa. A página da compra continua a dizer, embaixo do dado que mudou, qual documento ficou com o valor antigo.

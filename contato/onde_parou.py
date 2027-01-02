@@ -61,7 +61,7 @@ def na_lista(compra: Mapping[str, Any], quem: dict[str, Any], *, prazo: str | No
     return {**{k: p[k] for k in ("id", "referencia", "criado_em", "secretaria", "secretaria_slug")}, "titulo": nome(compra), "no_catalogo": p["titulo"],
             "completar": falta_completar(compra, situacao), "situacao": situacao, "desde": desde, "vez_desde": avisos_da_compra.vez_desde(compra), "prazo": prazo,
             "aprovadores": [a["nome"] for a in etapas_da_compra.quem_aprova(compra, situacao["etapa"])] if situacao["vez"] == etapas_da_compra.APROVADOR else [],
-            "grupo": grupo, "de_quem_le": p["aberto_por"] == quem["id"], "cancela": troca_do_item.pode_cancelar(quem, compra)}
+            "grupo": grupo, "cancela": troca_do_item.pode_cancelar(quem, compra)}
 
 
 def o_que_falta(compra: Mapping[str, Any], situacao: Mapping[str, Any]) -> str:
