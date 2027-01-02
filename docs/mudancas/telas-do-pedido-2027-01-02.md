@@ -25,3 +25,8 @@
 
 - Com dois itens e nome comprido, o corte caía no primeiro e escondia o segundo. Agora a faixa termina em "e mais 1" (`nome_curto`, em `contato/tela_da_compra.py`). Com três ou mais, o número conta todos os que o corte escondeu.
 - Depois dos preços, quem muda o endereço ou o motivo e clica em Continuar a compra vê "Endereço e motivo guardados." na página aonde o botão leva: documento, preços, liberações, publicar ou a da compra. Sem mudança, não há aviso.
+
+**O endereço ou o motivo apagado que volta dos preços em diante aparece em destaque.**
+
+- O primeiro clique em Continuar a compra já rolava até o campo, mas só uma linha cinza dizia que ele tinha voltado. Agora o campo ganha contorno azul, o aviso sai escuro e em negrito, e o cursor fica nele (`compra.js` e `compra.css`). O contorno sai quando a pessoa mexe no campo.
+- O comportamento é o mesmo: o campo volta, e o segundo clique segue.
