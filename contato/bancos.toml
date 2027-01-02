@@ -341,7 +341,7 @@ antes_do_mapa = true
 [[tabela]]
 banco = "compras-piloto"
 nome = "chamada_de_ia"
-para_que = "Cada chamada de modelo do SISC, com tokens e custo."
+para_que = "Cada chamada de modelo do SISC, com tokens, custo, o que a IA recebeu, o que respondeu e a versão da instrução."
 grava = ["sisc"]
 le = ["sisc"]
 codigo = ["contato/chamadas_de_ia.py"]
