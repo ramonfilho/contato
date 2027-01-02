@@ -545,9 +545,57 @@ def pagina_da_verba(*, base: str, cascata: dict, compra: dict, c: dict, de: str 
     return tc.moldura("Verba da compra", corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
 
 
+def _tamanhos_escritos(partes: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    return [(" ".join(str(p["nome"]).split()), quantos) for p in partes if (quantos := str(p["quantidade"]).strip().replace(".", ","))]
+
+
+def _que_nao_mudam_mais(campos: dict[str, str], enviado: dict[str, Any], c: dict, compra: dict, grava: set[str]) -> list[tuple[str, str]]:
+    """[(campo, o que a pessoa escreveu)]: o que a página aberta antes dos preços enviou diferente do que vale e que não se grava mais ali. `grava` são os assuntos que ainda entram."""
+    p, saem = c["pedido"], []
+    motivo, e, plano, verba = (p.get(k) or {} for k in ("motivo", "entrega", "linha_do_plano", "dotacao"))
+    if "data" not in grava and campos.get("data", "").strip() and enviado["motivo"]["data"] != (motivo.get("data") or ""):
+        saem.append(("Data", campos["data"]))
+    if "entrega" not in grava:
+        servico, n, prazo = e.get("servico"), campos.get("partes", "").strip(), campos.get("prazo_dias", "").strip()
+        varias = n not in ("", "1") and "cada_dias" in campos
+        if n and (n != str(e.get("partes") or "") or varias and campos["cada_dias"] != str(e.get("cada_dias") or "")):
+            saem.append(("Número de etapas" if servico else "Número de entregas", n + (f", {dict(INTERVALOS).get(campos['cada_dias'], '')}" if varias else "")))
+        uteis = enviado["entrega"]["prazo_uteis"]
+        if prazo and (prazo, uteis) != (str(e.get("prazo_dias") or ""), bool(e.get("prazo_uteis"))):
+            saem.append(("Prazo para começar cada etapa" if servico else "Prazo de cada entrega", f"{prazo} {'dias úteis' if uteis else 'dias'}"))
+    gravados, itens = {v["item_id"]: v for v in p["variacoes"]}, {i["id"]: i["texto"] for i in c["itens"]}
+    for v in enviado["variacoes"]:
+        vale, dela = gravados.get(v["item_id"]) or {"partes": [], "confirmado": False}, _tamanhos_escritos(v["partes"])
+        if dela != _tamanhos_escritos(vale["partes"]) or v.get("confirmado") and not vale["confirmado"]:
+            saem.append((f"Quantos de cada {v['nome']}" + tc._se(itens.get(v["item_id"], ""), " de ", ""), ", ".join(f"{nome}: {quantos}" for nome, quantos in dela) or "em branco"))
+    if "plano" not in grava:
+        dito, demanda = campos.get("plano", ""), " ".join(campos.get("demanda", "").split())
+        linhas, outra = [demanda_no_plano.qual(l) for l in plano.get("linhas") or []], demanda != (plano.get("demanda") or "")
+        igual = plano.get("confirmado") and (bool(plano.get("fora_do_plano")) if dito == "fora" else not plano.get("fora_do_plano") and (dito in linhas if "/" in dito else not (linhas and outra)))
+        if dito and not igual or demanda and outra:
+            resposta = {"": "", "fora": "Não", "sim": "Sim"}.get(dito, f"Sim, no item {dito}")
+            saem.append(("Plano anual", ", ".join(x for x in (resposta, f"demanda {demanda}" if demanda else "") if x)))
+    if "verba" not in grava:
+        da_lei = {l[0]: {"codigo": l[0], "nome_da_acao": l[1], "natureza": l[2]} for l in c.get("lei") or []}
+        codigos = [_verba_na_tela(x, {}, da_lei)["codigo"] for x in _codigos_enviados(campos)]
+        if campos.get("dotacao") == "registro":
+            saem += [] if verba.get("registro_de_precos") else [("Verba", "registro de preços")]
+        elif codigos and codigos != [v["codigo"] for v in verba.get("verbas") or []]:
+            saem.append(("Verba", ", ".join(codigos)))
+    modelo, vale = campos.get(modelo_em_tres.CAMPO, ""), compra.get("modelo") or {}
+    if modelo and modelo != (modelo_em_tres.SEM if vale.get("origem") == modelo_em_tres.SEM else vale.get("chave_compra")):
+        saem.append(("Compra que serve de modelo", "seguir sem modelo" if modelo == modelo_em_tres.SEM else "a que você marcou"))
+    return saem
+
+
+def _aviso_do_que_nao_mudou(perdidos: list[tuple[str, str]], gravou: bool, mais: str = "") -> str:
+    linhas = "".join(f"<br><strong>{_e(campo)}:</strong> {_e(escrito)}" for campo, escrito in perdidos)
+    return tc.recado("warning", "Parte do que você escreveu não foi gravada.", f"A compra já chegou aos preços, e estes campos não mudam mais aqui. Você escreveu:{linhas}{'<br>O resto foi gravado.' if gravou else ''}{tc._se(_e(mais), ' ', '')}") if perdidos else ""
+
+
 def _depois_dos_precos(tela: Any, campos: dict[str, str], fonte: Any, usuario_id: int, cascata: dict, compra: dict, base: str, cadastrada: str = "") -> dict:
     """A mesma página depois que a compra chegou aos preços. O formulário inteiro, da página aberta antes disso, também volta aqui com o que a pessoa escreveu."""
-    numero, erro, faltam, enviado = compra["processo"]["id"], "", [], do_formulario(campos)
+    numero, erro, faltam, enviado, aviso = compra["processo"]["id"], "", [], do_formulario(campos), ""
     if not etapas.pode_mudar_o_endereco(cascata["usuario"], compra):
         return tela._resposta(200, pagina_fechada(base=base, cascata=cascata, compra=compra))
     c = tela_de_quem_pede.com_a_cadastrada(fonte.complemento(usuario_id, numero), "" if campos else cadastrada)
@@ -557,12 +605,17 @@ def _depois_dos_precos(tela: Any, campos: dict[str, str], fonte: Any, usuario_id
         mais = {**({"entrega": enviado["entrega"]} if "endereco" in abertos or "entrega" in abertos else {}), **({"plano": enviado["plano"]} if "plano" in abertos else {}), **tela_de_quem_pede.do_envio(campos), "seguir": campos.get("acao") == "seguir" or campos.get("seguir") == "1"}
         # a verba aberta nesta página é gravada antes, pela mesma operação da página dela
         respondeu = "verba" in abertos and etapas.pode_trocar_a_verba(cascata["usuario"], compra) and any(enviado["dotacao"].values())
+        perdidos = _que_nao_mudam_mais(campos, enviado, c, compra, {*mais, *motivo, *(["verba"] if respondeu else [])})
         da_dotacao = fonte.trocar_verba(usuario_id, numero, enviado["dotacao"], enviado.get("visto")) if respondeu else {}
         gravou_a_verba = respondeu and not da_dotacao.get("recusado")
         retorno = da_dotacao if da_dotacao.get("recusado") else fonte.trocar_endereco(usuario_id, numero, enviado["entrega"]["endereco"], motivo, enviado.get("visto"), **mais)
         faltam = retorno.get("faltam") or []
         if gravou_a_verba:
             compra = fonte.compra(usuario_id, numero) or compra
+        if perdidos and not retorno.get("recusado") and not faltam:          # gravou o que podia, e a página volta dizendo o que ficou de fora
+            compra = fonte.compra(usuario_id, numero) or compra
+            aviso = _aviso_do_que_nao_mudou(perdidos, True, tc.AVISOS["dotacao_mudou"] if da_dotacao.get("voltou") else "")
+            return tela._resposta(200, pagina(base=base, cascata=cascata, compra=compra, c=fonte.complemento(usuario_id, numero), editou=aviso))
         if not retorno.get("recusado") and not faltam:
             return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=dotacao_mudou" if da_dotacao.get("voltou") else _depois_de_guardar(base, compra, compra, cascata))
         erro = "" if faltam else f"{'A verba foi gravada, e o resto não' if gravou_a_verba else 'Nada foi gravado'}: {retorno['recusado']}."
@@ -574,7 +627,8 @@ def _depois_dos_precos(tela: Any, campos: dict[str, str], fonte: Any, usuario_id
         elif "entrega" in mais:
             c["pedido"]["entrega"] = {"origem": "", "confirmado": True, **enviado["entrega"]}
         c["enviado"], c["recusada"] = {k: campos.get(k, "") for k in NOMES_DO_ENVIO if k in campos}, True
-    return tela._resposta(400 if erro or faltam else 200, pagina(base=base, cascata=cascata, compra=compra, c=c, erro=erro, faltam=faltam))
+        aviso = _aviso_do_que_nao_mudou(perdidos, False)
+    return tela._resposta(400 if erro or faltam else 200, pagina(base=base, cascata=cascata, compra=compra, c=c, erro=erro, faltam=faltam, editou=aviso))
 
 
 def pagina_fechada(*, base: str, cascata: dict, compra: dict) -> str:
