@@ -35,6 +35,7 @@ from collections.abc import Callable
 from typing import Any
 
 from contato import catalogo_federal, db, palavra_inteira
+from contato.leitura_com_prazo import hora_de_fechar, se_der
 
 LIMITE_DE_PALAVRAS = 8
 ALTERNATIVAS = 4
@@ -112,7 +113,7 @@ def _buscar(con: db.Conexao, filtro: list[str], termos: list[tuple[str, str, flo
 
 
 def _buscar_contando(con: db.Conexao, filtro: list[str], termos: list[tuple[str, str, float]], principal: int, servico: bool, contam: list[int], resumo: bool = True,
-                     por_nome: int | None = None, por_busca: int | None = None) -> list[list[dict]]:
+                     por_nome: int | None = None, por_busca: int | None = None, com_descricao: bool = True) -> list[list[dict]]:
     """Os itens ativos que têm alguma das raízes do filtro, com os pontos do encaixe, até LINHAS_POR_NOME por nome e LINHAS_POR_BUSCA no total.
 
     termos: (palavra, raiz, peso) de cada palavra do texto, e principal é a posição da palavra principal nessa lista. O começo do nome
@@ -128,10 +129,12 @@ def _buscar_contando(con: db.Conexao, filtro: list[str], termos: list[tuple[str,
     tem = " UNION ALL ".join(f"SELECT servico, codigo, nome, tamanho, {1 << i} FROM item_ativo_do_catalogo "
                              f"WHERE palavras_do_item_do_catalogo(servico, codigo) @@ (%(filtro)s::tsquery && %(r{i})s::tsquery)" for i in range(len(termos)))
     no_nome = " + ".join(f"{1 << i} * (n.busca @@ %(r{i})s::tsquery)::int" for i in range(len(termos)))
-    cobertura = " + ".join(f"{peso} * (((cobertas & contam) >> {i}) %% 2)" for i, (_, _, peso) in enumerate(termos))
+    cobertura = " + ".join(f"{peso}::float8 * (((cobertas & contam) >> {i}) %% 2)" for i, (_, _, peso) in enumerate(termos))
     nomes_cobertos = " + ".join(f"(((no_nome & contam) >> {i}) %% 2)" for i in range(len(termos)))
     achados = f"""WITH tem (servico, codigo, nome, tamanho, palavra) AS ({tem}), itens AS (
-            SELECT servico, codigo, nome, tamanho, sum(palavra)::int AS cobertas FROM tem GROUP BY servico, codigo, nome, tamanho
+            SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY nome, cobertas ORDER BY tamanho, codigo) AS no_empate
+                           FROM (SELECT servico, codigo, nome, tamanho, sum(palavra)::int AS cobertas FROM tem GROUP BY servico, codigo, nome, tamanho) AS com_palavras) AS com_empate
+            WHERE servico OR no_empate <= {por_nome or LINHAS_POR_NOME}
         ), nomes AS MATERIALIZED (
             SELECT n.id, n.nome, {no_nome} AS no_nome, length(n.busca) AS palavras_do_nome,
                    p.primeira IN (%(palavra)s, %(raiz)s) OR (p.primeira LIKE %(prefixo)s AND length(p.primeira) <= {len(palavra) + 2}) AS no_comeco
@@ -139,28 +142,29 @@ def _buscar_contando(con: db.Conexao, filtro: list[str], termos: list[tuple[str,
             CROSS JOIN LATERAL (SELECT translate(split_part(btrim(lower(n.nome), '" '), ' ', 1), {_SEM_ACENTO_SQL}) AS primeira) AS p
         ), achados AS MATERIALIZED (
             SELECT CASE WHEN servico THEN 'servico' ELSE 'material' END AS tipo, codigo, n.nome, cobertas, n.no_nome, n.palavras_do_nome, tamanho,
-                   CASE WHEN servico THEN (SELECT translate(lower(d.descricao), {_SEM_ACENTO_SQL}) ~ %(no_servico)s
-                                           FROM item_do_catalogo_federal d WHERE d.tipo = 'servico' AND d.codigo = itens.codigo)
-                        ELSE n.no_comeco END AS no_comeco
+                   CASE WHEN NOT servico THEN n.no_comeco
+                        WHEN tamanho <= length(n.nome) THEN translate(lower(n.nome), {_SEM_ACENTO_SQL}) ~ %(no_servico)s
+                        ELSE (SELECT translate(lower(d.descricao), {_SEM_ACENTO_SQL}) ~ %(no_servico)s
+                              FROM item_do_catalogo_federal d WHERE d.tipo = 'servico' AND d.codigo = itens.codigo) END AS no_comeco
             FROM itens JOIN nomes n ON n.id = itens.nome
         )""" if resumo else _achados_no_catalogo_inteiro(termos, palavra, raiz)
     sql = f"""
         {achados}, pontuados AS (
             SELECT vez, tipo, codigo, nome, cobertas & contam AS cobertas, no_comeco, tamanho,
-                   {cobertura} + {PESO_NO_NOME} * (tipo = 'servico' OR (no_nome >> {principal}) %% 2 = 1)::int
-                   + {PESO_NO_COMECO_DO_NOME} * no_comeco::int + {PESO_DE_SERVICO if servico else 0} * (tipo = 'servico')::int AS pontos,
-                   CASE WHEN tipo = 'servico' THEN 1.0 ELSE ({nomes_cobertos})::numeric / greatest(palavras_do_nome, 1) END AS nome_coberto
+                   {cobertura} + {PESO_NO_NOME}::float8 * (tipo = 'servico' OR (no_nome >> {principal}) %% 2 = 1)::int
+                   + {PESO_NO_COMECO_DO_NOME}::float8 * no_comeco::int + {PESO_DE_SERVICO if servico else 0}::float8 * (tipo = 'servico')::int AS pontos,
+                   CASE WHEN tipo = 'servico' THEN 1.0 ELSE ({nomes_cobertos})::float8 / greatest(palavras_do_nome, 1) END AS nome_coberto
             FROM achados CROSS JOIN unnest(%(contam)s::int[]) WITH ORDINALITY AS c(contam, vez)
         ), por_nome AS (
-            SELECT *, row_number() OVER (PARTITION BY vez, nome ORDER BY pontos DESC, nome_coberto DESC, tamanho, tipo, codigo) AS no_mesmo_nome
+            SELECT *, row_number() OVER (PARTITION BY vez, nome COLLATE "C" ORDER BY pontos DESC, nome_coberto DESC, tamanho, tipo COLLATE "C", codigo) AS no_mesmo_nome
             FROM pontuados
         ), escolhidos AS (
-            SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY vez ORDER BY pontos DESC, nome_coberto DESC, tamanho, tipo, codigo) AS lugar
+            SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY vez ORDER BY pontos DESC, nome_coberto DESC, tamanho, tipo COLLATE "C", codigo) AS lugar
                            FROM por_nome WHERE no_mesmo_nome <= {por_nome or LINHAS_POR_NOME}) AS com_lugar
             WHERE lugar <= {por_busca or LINHAS_POR_BUSCA} ORDER BY vez, lugar LIMIT {len(contam) * (por_busca or LINHAS_POR_BUSCA)}      -- o LIMIT diz ao Postgres que são poucos, e ele acha cada item pelo índice
         )
-        SELECT e.vez, e.tipo, e.codigo, i.descricao, i.classe_nome AS classe, e.nome, e.pontos, e.cobertas, e.no_comeco, e.nome_coberto, e.tamanho
-        FROM escolhidos e JOIN item_do_catalogo_federal i USING (tipo, codigo)
+        SELECT e.vez, e.tipo, e.codigo, {'i.descricao, i.classe_nome' if com_descricao else 'NULL AS descricao, NULL'} AS classe, e.nome, e.pontos, e.cobertas, e.no_comeco, e.nome_coberto, e.tamanho
+        FROM escolhidos e {'JOIN item_do_catalogo_federal i USING (tipo, codigo)' if com_descricao else ''}
         ORDER BY e.vez, e.lugar"""
     sobra = max(0, len(palavra) + 2 - len(raiz))
     parametros = {f"r{i}": r if r.startswith("(") else f"'{r}'" for i, (_, r, _) in enumerate(termos)} | {
@@ -303,7 +307,7 @@ def _com_as_alternativas(texto: str, ordem: list[dict], confianca_alta: bool, pa
             "palavras": palavras, "confianca": "alta" if confianca_alta else "baixa"}
 
 
-def _em_ordem(con: db.Conexao, texto: str) -> tuple[list[dict], bool, list[str]]:
+def _em_ordem(con: db.Conexao, texto: str, resumo: bool | None = None) -> tuple[list[dict], bool, list[str]]:
     """(os itens que a busca achou, do melhor para o pior, se a confiança é alta, as palavras do texto)."""
     palavras, servico = _palavras_com_peso(texto)
     ditas = [p for p, _ in palavras]
@@ -311,7 +315,7 @@ def _em_ordem(con: db.Conexao, texto: str) -> tuple[list[dict], bool, list[str]]
         return [], False, ditas
     termos = [(p, raiz, peso) for (p, peso), raiz in zip(palavras, _raizes(con, [p for p, _ in palavras])) if raiz]
     fortes = [i for i, (_, _, peso) in enumerate(termos) if peso == PESO_PALAVRA]
-    resumo = tem_o_resumo(con)
+    resumo = tem_o_resumo(con) if resumo is None else resumo
     for indice in fortes or range(len(termos)):
         pesados = [(p, r, PESO_PRINCIPAL if i == indice else peso) for i, (p, r, peso) in enumerate(termos)]
         linhas = _buscar(con, [termos[indice][1]], pesados, indice, servico, resumo)
@@ -397,7 +401,7 @@ def _do_nome(con: db.Conexao, nome: str, texto: str, resumo: bool, raiz_de: dict
     for indice in (i for i in fortes if i < len(termos)):
         pesados = [(p, r, PESO_PRINCIPAL if i == indice else peso) for i, (p, r, peso) in enumerate(termos)]
         com_o_pedido, do_nome_so = _buscar_contando(con, [termos[indice][1]], pesados, indice, servico, [-1, sozinho], resumo, VARIACOES_POR_NOME,
-                                                    SERVICOS_DO_MODELO if servico else LINHAS_POR_NOME_DO_MODELO)
+                                                    SERVICOS_DO_MODELO if servico else LINHAS_POR_NOME_DO_MODELO, com_descricao=False)
         if com_o_pedido:
             return com_o_pedido, do_nome_so
     return [], []
@@ -406,21 +410,34 @@ def _do_nome(con: db.Conexao, nome: str, texto: str, resumo: bool, raiz_de: dict
 def para_o_modelo(con: db.Conexao, texto: str, nomes: list[str]) -> list[dict[str, Any]]:
     """Os itens que o modelo lê para escolher: os que a tela já mostra e, um de cada vez, os da busca pelo texto do pedido e os de cada nome que ele
     disse, uma vez com o resto do pedido, que acha a variação pela medida, e outra sozinho, que acha a família quando as palavras do pedido atrapalham."""
-    achado = _em_ordem(con, texto)
-    primeiro = encaixar(con, texto) if texto.strip().isdigit() else _com_as_alternativas(texto, *achado)
-    resumo = tem_o_resumo(con)
     ditos = nomes[:NOMES_POR_PEDIDO]
-    todas = list(dict.fromkeys(p for t in [texto, *ditos] for p, _ in _palavras_com_peso(t)[0] if not p[0].isdigit()))
-    raiz_de = dict(zip(todas, _raizes(con, todas), strict=True))      # uma ida ao banco para as palavras de todos os nomes
-    dos_nomes = [_do_nome(con, nome, texto, resumo, raiz_de) for nome in ditos]
-    filas = [achado[0], *(com_o_pedido for com_o_pedido, _ in dos_nomes), _do_nome(con, texto, texto, resumo, raiz_de)[0], *(sozinho for _, sozinho in dos_nomes)]
+    achado, dos_nomes = ([], False, []), []
+
+    def procurar() -> None:
+        nonlocal achado
+        resumo = tem_o_resumo(con)
+        achado = _em_ordem(con, texto, resumo)
+        todas = list(dict.fromkeys(p for t in [texto, *ditos] for p, _ in _palavras_com_peso(t)[0] if not p[0].isdigit()))
+        raiz_de = dict(zip(todas, _raizes(con, todas), strict=True))      # uma ida ao banco para as palavras de todos os nomes
+        for nome in [*ditos, texto]:
+            dos_nomes.append(_do_nome(con, nome, texto, resumo, raiz_de))
+
+    se_der(procurar, None)
+    hora_de_fechar(con)
+    primeiro = se_der(lambda: encaixar(con, texto), _com_as_alternativas(texto, *achado)) if texto.strip().isdigit() else _com_as_alternativas(texto, *achado)
+    do_texto = dos_nomes.pop()[0] if len(dos_nomes) > len(ditos) else []
+    filas = [achado[0], *(com_o_pedido for com_o_pedido, _ in dos_nomes), do_texto, *(sozinho for _, sozinho in dos_nomes)]
     saida: dict[tuple[str, int], dict] = {}
     for posicao in range(max((len(f) for f in filas), default=0)):
         for fila in filas:
             if posicao < len(fila) and len(saida) < CANDIDATOS_DO_MODELO + (SERVICOS_DO_MODELO if fila[posicao]["tipo"] == "servico" else 0):
                 saida.setdefault((fila[posicao]["tipo"], fila[posicao]["codigo"]), fila[posicao])
     da_busca = [(i["tipo"], i["codigo"]) for i in ([primeiro["item"]] if primeiro["item"] else []) + primeiro["alternativas"]]      # os que a tela já mostra
-    faltam = [chave for chave in da_busca if chave not in saida]
-    linhas = con.execute("SELECT tipo, codigo, descricao, classe_nome AS classe FROM item_do_catalogo_federal WHERE (tipo, codigo) IN "
-                         "(SELECT * FROM unnest(%s::text[], %s::int[]))", ([t for t, _ in faltam], [c for _, c in faltam])).fetchall() if faltam else []
-    return [{**_enxuto(l), "classe": l["classe"] or "", "da_busca": (l["tipo"], l["codigo"]) in da_busca} for l in [*saida.values(), *linhas]]
+    # a descrição vem uma vez só, e só dos que ficaram: as buscas dos nomes acham o mesmo item várias vezes, e cada descrição é uma página do disco
+    chaves = [*saida, *(chave for chave in da_busca if chave not in saida)]
+    faltam = [chave for chave in chaves if saida.get(chave, {}).get("descricao") is None]
+    lidos = {(l["tipo"], l["codigo"]): l for l in se_der(lambda: con.execute(
+        "SELECT tipo, codigo, descricao, classe_nome AS classe FROM item_do_catalogo_federal WHERE (tipo, codigo) IN (SELECT * FROM unnest(%s::text[], %s::int[]))",
+        ([t for t, _ in faltam], [c for _, c in faltam])).fetchall(), [])} if faltam else {}
+    return [{**_enxuto(l), "classe": l["classe"] or "", "da_busca": chave in da_busca} for chave in chaves
+            if (l := lidos.get(chave) or saida.get(chave)) and l["descricao"]]
