@@ -58,7 +58,7 @@ def como_foi(compra: dict, a: dict) -> str:
     """Há dinheiro. Resposta 77/2026, de 20/12/2026."""
     dita = next((r[1] for r in AS_TRES[a["por"]]["respostas"] if r[0] == a["resposta"]), tc.AS_APROVACOES[a["por"]][2])
     papel = " ".join(x for x in (f'Número {a["numero"]},' if a.get("numero") else "", f'de {visual.data_br(visual.dt_.date.fromisoformat(a["dia"]))}.' if a.get("dia") else "") if x)
-    return f"{dita}. {papel}".strip()
+    return f"{dita}. {papel}" if a.get("numero") else f"{dita}, {papel}" if papel else f"{dita}."
 
 
 def link_do_arquivo(base: str, compra: dict, a: dict) -> str:
