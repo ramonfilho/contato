@@ -20,7 +20,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from contato import complemento_do_pedido, estudo_dispensado, etapas_da_compra, forma_da_compra, obra, previsao_de_recursos, regras_do_edital, verba_da_compra
+from contato import complemento_do_pedido, estudo_dispensado, etapas_da_compra, falta_no_pedido, forma_da_compra, obra, previsao_de_recursos, regras_do_edital, verba_da_compra
 
 NOME = "Montada pelo sistema"
 ORDEM_DOS_CAMPOS = ("requisicao", "pedido", *(e for e, _ in etapas_da_compra.ETAPAS if e not in ("requisicao", "pedido")))      # de quem é o nome e o dia que valem primeiro
@@ -74,6 +74,7 @@ def _responsavel(compra: Mapping[str, Any]) -> str:
     enviou aquele documento, e na compra aberta pelo setor de compras esconderia que falta o responsável da secretaria."""
     campos, pela_aprovacao = compra["campos"], compra.get("nome_pela_aprovacao", ())
     nome = next((campos[e]["responsavel"] for e in ORDEM_DOS_CAMPOS if e not in pela_aprovacao and campos.get(e, {}).get("responsavel")), "")
+    nome = nome or campos.get("pedido", {}).get(f"{falta_no_pedido.QUEM_PEDE}_nome") or ""          # quem pede, escolhido na página do pedido
     return nome or ("" if compra["processo"]["aberta_pelo_central"] else compra["processo"].get("aberta_por") or "")
 
 

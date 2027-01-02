@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from datetime import date
 from typing import Any
 
-from contato import acesso_do_piloto, complemento_do_pedido, db, etapas_da_compra, falta_no_pedido, ficha_guardada, redator_ficha, troca_do_dado
+from contato import acesso_do_piloto, complemento_do_pedido, db, etapas_da_compra, falta_no_pedido, ficha_guardada, redator_ficha, responsavel_do_pedido, troca_do_dado
 from contato.complemento_do_pedido import ComplementoInvalido
 
 CAMPOS = {"entrega": "endereco", "motivo": "motivo"}          # o assunto do complemento, e o pedaço dele que muda aqui
@@ -23,7 +23,7 @@ NAO_PODE = "a compra já está pronta para publicar, e o endereço e o motivo n�
 
 
 def trocar_endereco(con: db.Conexao, usuario_id: int, processo_id: int, *, endereco: str, motivo: dict[str, Any], visto: int | None = None, entrega: dict[str, Any] | None = None,
-                    plano: dict[str, Any] | None = None, seguir: bool = True) -> dict[str, Any]:
+                    plano: dict[str, Any] | None = None, seguir: bool = True, quem_pede: dict[str, str] | None = None) -> dict[str, Any]:
     """Grava o endereço e o motivo que a pessoa escreveu. `mudou` diz se algum dos dois é outro. O que nunca foi preenchido, como a entrega inteira e a resposta do plano anual, também entra aqui, para o pedido
     não ficar incompleto para sempre. Campo obrigatório vazio volta em `faltam`, e nada é gravado, até a pessoa seguir sem preencher."""
     from contato import compra_em_andamento  # ele lê este arquivo
@@ -38,7 +38,8 @@ def trocar_endereco(con: db.Conexao, usuario_id: int, processo_id: int, *, ender
     abertos = [a for a, veio in (("motivo", "data" in motivo), ("entrega", entrega is not None), ("plano", plano is not None)) if veio and faltava[a]]          # o que a página mostrou inteiro
     vazios = cp._vazios(p, motivo, ditos["entrega"], ditos["plano"], {"registro_de_precos": not faltava["dotacao"]})
     faltam = [c for a, campos in falta_no_pedido.DO_ASSUNTO.items() for c in campos if c in vazios and (a in abertos or a == "dotacao" or c in ("motivo", "endereco") and a in antes)]
-    sem_responsavel = falta_no_pedido.falta_no_responsavel(p["responsavel"])
+    responde = None if quem_pede is None else responsavel_do_pedido.conferir(con, usuario_id, p["secretaria_id"], p["responsavel"], quem_pede)
+    sem_responsavel = responde["falta"] if responde else falta_no_pedido.falta_no_responsavel(p["responsavel"])
     if not seguir and (faltam or sem_responsavel):
         return {"feito": False, "faltam": [*(["responsavel"] if sem_responsavel else []), *faltam]}
     novos, pela_metade = [], []
@@ -64,6 +65,8 @@ def trocar_endereco(con: db.Conexao, usuario_id: int, processo_id: int, *, ender
             raise ComplementoInvalido(NAO_PODE)
         cp._se_outra_confirmou([g for g in cp._gravadas(a, processo_id) if g["assunto"] in ("entrega", "motivo", "plano")], usuario_id, visto)
         cp._gravar_o_conferido(a, usuario_id, processo_id, novos)
+        if responde:
+            responsavel_do_pedido.gravar(a, usuario_id, processo_id, responde)
         for assunto, valor in pela_metade:
             cp._gravar(a, usuario_id, processo_id, assunto, None, valor, [], "Escrito por quem fez o pedido.")
         mudou = [assunto for assunto, _, valor in novos if assunto in CAMPOS and valor[CAMPOS[assunto]] != antes.get(assunto, {}).get(CAMPOS[assunto])]

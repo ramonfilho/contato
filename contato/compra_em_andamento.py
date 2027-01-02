@@ -177,6 +177,7 @@ def _quem_abriu(con: db.Conexao, compras: dict[int, dict[str, Any]]) -> dict[int
     ids = {c["processo"]["aberto_por"] for c in compras.values()}
     for c in compras.values():
         ids |= {x["usuario_id"] for x in (*c["movimentos"], *c["andamentos"], *c["documentos"].values(), *c.get("campos_gravados", ()), *c.get("quem_completou", ()), *c["trocas"], *(x for x in (c["modelo"], c["cancelada"]) if x))}
+        ids |= {int(x["valor"]) for x in c.get("campos_gravados", ()) if x["campo"] == falta_no_pedido.QUEM_PEDE and (x["valor"] or "").isdigit()}          # quem pede, escolhido na página do pedido
     # o responsável é um nome escrito na etapa: quando ele é de alguém que entra no sistema, o cargo e a matrícula vêm junto
     nomes = sorted({x["valor"].strip().lower() for c in compras.values() for x in c.get("campos_gravados", ()) if x["campo"] == "responsavel" and x["valor"]})
     pessoas = {l["id"]: {**{k: l[k] for k in ("nome", "papel", "cargo", "matricula", "portaria")}, **({"apagada": True} if l["apagada"] else {})} for l in con.execute(
