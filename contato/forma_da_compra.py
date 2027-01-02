@@ -224,6 +224,7 @@ def barrada(compra: Mapping[str, Any], ano: int | None = None) -> bool:
 
 
 SEM_VALOR = "O valor da compra ainda não está pronto, e por isso o sistema não sugere a forma."
+SEM_PRECO = "O sistema não achou preço para todos os itens, e por isso não sugere a forma."
 ESPERA_O_VALOR = "O valor da compra ainda não está pronto. A dispensa por valor só pode ser escolhida quando ele sair."
 SEM_PLANILHA = "O valor vem da planilha da engenharia. Se ele ficar abaixo de {teto}, o sistema muda para dispensa sozinho."
 
@@ -240,7 +241,10 @@ def por_que_sem_base(compra: Mapping[str, Any]) -> str:
 
 def por_que_sem_valor(compra: Mapping[str, Any]) -> str:
     """A frase única de quando o sistema não sugere a forma, a que vale naquele momento."""
-    return ESPERA_O_VALOR if espera_o_valor(compra) else por_que_sem_base(compra) or SEM_VALOR
+    if espera_o_valor(compra):
+        return ESPERA_O_VALOR
+    sem_preco = not obra.espera_a_engenharia(compra) and any(i.get("falta") == "sem_preco" for i in (compra.get("precos") or {}).get("itens") or [])
+    return por_que_sem_base(compra) or (SEM_PRECO if sem_preco else SEM_VALOR)
 
 
 def da_compra(compra: Mapping[str, Any], ano: int | None = None) -> dict[str, Any]:

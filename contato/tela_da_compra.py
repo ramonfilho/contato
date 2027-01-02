@@ -873,12 +873,17 @@ def _motivo_da_forma(texto: str) -> str:
             f'{_e(texto)}</textarea><p class="ajuda" id="ajuda-da-forma">Fornecedor único e emergência precisam do motivo. Na compra por ata, escreva o número dela e o órgão.</p></div>')
 
 
+def _rascunho_da_forma(compra: dict) -> str:
+    """O nome com que o navegador guarda a forma, o tipo e o motivo ainda não confirmados (02/01/2027). Cada forma confirmada começa outro rascunho, e o de antes não volta por cima dela."""
+    return f'forma-{compra["processo"]["id"]}-{((compra.get("forma") or {}).get("escolha") or {}).get("id") or 0}'
+
+
 def _trocar_a_forma(base: str, cascata: dict, compra: dict, digitado: dict[str, str]) -> str:
     """O total passou do limite da dispensa por valor: a pessoa vê os dois valores e escolhe outra forma. A dispensa fica apagada na lista (Decisão 418)."""
     vale, passou = formas.da_compra(compra), formas.acima_do_limite(compra)
     valores = (f'<p>Total da compra: <strong>{visual.reais(passou[0])}</strong>. A dispensa por valor só vai até menos de <strong>{visual.reais(passou[1])}</strong>, e por isso não pode ser escolhida.</p>' if passou else "")
     return (f'<section class="aprovar confirma-antes" id="responder" aria-labelledby="h-prox"><h2 id="h-prox">O valor passou do limite da dispensa. Escolha outra forma para a compra</h2>{valores}'
-            f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off">{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
+            f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off" data-ui-rascunho="{_rascunho_da_forma(compra)}">{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
             f'<div>{_lista_das_formas(compra, digitado.get("forma_da_compra") or (vale["sugestao"] if vale["tem_base"] else ""))}'
             f'<p class="quieto">Os preços e o que já foi escrito continuam guardados.</p></div>{_motivo_da_forma(digitado.get("motivo_da_forma", vale["motivo"]))}'
             '<div class="acoes"><button class="br-button primary" type="submit">Confirmar e continuar</button></div></form></section>')
@@ -907,7 +912,7 @@ def _confirmar_e_escrever(base: str, cascata: dict, compra: dict, digitado: dict
     do_tipo = f'Escolhido por {quem_fez(compra, dito["usuario_id"], True)}, {quando(dito["gravado_em"])}.' if dito else "Sugestão do sistema, pelo que foi pedido."
     avisos_ = "".join(f'<p>{_e(p["texto"])} {_se(_e(p["link"]), LINK_DE_FORA[0], LINK_DE_FORA[1])} <span class="norma">({_e(p["norma"])})</span></p>' for p in passos_de_fora.lembretes(compra))
     return (f'<section class="aprovar confirma-antes" id="responder" aria-labelledby="h-prox"><h2 id="h-prox">Antes de escrever o estudo técnico, confirme</h2>'
-            f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off">{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
+            f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off" data-ui-rascunho="{_rascunho_da_forma(compra)}">{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
             f'<div>{_lista_das_formas(compra, ligada)}<p class="quieto">{_e(de_onde)}</p></div>'
             f'<div>{_escolha("tipo_da_compra", "Tipo", [(obra.COMUM, obra.TIPOS[obra.COMUM][0]), (obra.OBRA, obra.TIPOS[obra.OBRA][0]), (obra.ENGENHARIA, obra.TIPOS[obra.ENGENHARIA][0])], tipo, "Escolha o tipo", "Escolha o tipo da compra.")}<p class="quieto">{_e(do_tipo)}</p></div>'
             f'{_motivo_da_forma(digitado.get("motivo_da_forma", vale["motivo"]))}'
