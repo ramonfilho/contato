@@ -288,9 +288,11 @@ def test_a_senha_nunca_e_limpa_e_os_outros_campos_sempre(con, monkeypatch):
 
 
 def test_as_telas_so_leem_campo_pela_entrada_e_nenhuma_limpa_por_conta_propria():
-    """parse_qs só existe dentro de _campos, e nenhum campo lido de `campos`, `consulta` ou `escrito` é limpo depois."""
+    """parse_qs só existe dentro de _campos. A outra leitura é a do endereço de volta, em _depois_de_entrar, que só tira dele o número da compra. E nenhum campo lido de `campos`, `consulta` ou `escrito` é limpo depois."""
     fontes = {a.name: a.read_text(encoding="utf-8") for a in FONTES}
-    assert sum(len(re.findall(r"\bparse_qsl?\(", t)) for t in fontes.values()) == 1 and "parse_qs(bruto" in fontes["tela_do_piloto.py"]
+    assert sum(len(re.findall(r"\bparse_qsl?\(", t)) for t in fontes.values()) == 2 and fontes["tela_do_piloto.py"].count("parse_qs(bruto") == 1
+    do_endereco = 'numero = dict(parse_qsl(dela.query)).get("processo", "")\n    if not re.fullmatch(r"[1-9][0-9]{0,8}", numero):'          # só o número passa
+    assert fontes["tela_do_piloto.py"].count(do_endereco) == 1
     propria = re.compile(r"\b(?:campos|consulta|entrada|escrito)(?:\.get)?[(\[][^()]*[)\]]\)*\.(?:strip|split|replace)\(")
     assert [(nome, achado[0]) for nome, t in fontes.items() for achado in propria.finditer(t)] == []
 

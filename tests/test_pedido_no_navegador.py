@@ -866,6 +866,7 @@ def test_cada_atributo_da_pagina_tem_um_uso_so_no_tela_js():
         "data-relacoes",     # a pergunta pela etiqueta das compras de Contagem, em quem a faz e em quem espera por ela para escolher a frase
         "data-dia",          # o campo do dia, que ganha as barras sozinho: na página aberta e no pedaço que chega depois
         "data-quando",       # qual das frases empilhadas aparece, na etiqueta do cartão e no alto da lista de fora
+        "data-aviso",        # a frase de quando o arquivo chega, no botão de baixar da página aberta e no do painel que chega depois
         "data-volta"}        # a página do sistema fora do ar, em quem espera ele voltar e em quem pergunta se é ela que está aberta
 
 

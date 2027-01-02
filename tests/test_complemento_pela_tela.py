@@ -150,7 +150,7 @@ def test_a_data_que_a_pessoa_escreve_nao_anda_para_o_dia_util(con, fonte, saude,
     monkeypatch.setattr(tela, "perguntar_ao_modelo", lambda perguntas, falhas: {})
     domingo = HOJE + timedelta(days=30 + (6 - (HOJE + timedelta(days=30)).weekday()))
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
-    campos = _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "outra", "dotacao_outra": "1131.10.301.0016.2110.33903000"}
+    campos = _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "seguir", "endereco": "Rua Dois, 225", "aconteceu": "contrato", "dotacao": "outra", "dotacao_outra": "1131.10.301.0016.2110.33903000"}
     assert tratar(fonte, "/completar", "POST", campos | {"data": domingo.strftime("%d/%m/%Y")}, sessao=saude)["statusCode"] == 303
     with acesso_do_piloto.acao_do_usuario(con, con.execute("SELECT usuario_id FROM complemento_do_pedido WHERE assunto = 'motivo' AND confirmado ORDER BY id DESC LIMIT 1").fetchone()[0]) as a:
         gravada = a.execute("SELECT valor FROM complemento_do_pedido WHERE assunto = 'motivo' AND confirmado ORDER BY id DESC LIMIT 1").fetchone()[0]
@@ -218,8 +218,8 @@ def test_as_perguntas_do_preco_sairam_das_duas_paginas_e_a_pagina_aberta_antes_a
     assert not re.search("data-medidas|muda o preço|medida_|Guardar as respostas", antes + paginas())
     chegou = tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "medidas"}, sessao=saude)
     assert (chegou["statusCode"], chegou["body"]) == (200, "")
-    enviado = _campos(corpo) | {"medida_i1_pecas": "A empresa", "endereco": "Rua Dois, 225", "dotacao": "outra", "dotacao_outra": "1131.10.301.0016.2110.33903000"}
-    r = tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "confirmar", **enviado}, sessao=saude)
+    enviado = _campos(corpo) | {"medida_i1_pecas": "A empresa", "endereco": "Rua Dois, 225", "aconteceu": "contrato", "dotacao": "outra", "dotacao_outra": "1131.10.301.0016.2110.33903000"}
+    r = tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "seguir", **enviado}, sessao=saude)
     assert r["statusCode"] == 303, re.findall(r"Nada foi gravado: [^<]*", r["body"])
     quem = con.execute("SELECT id FROM usuario WHERE email LIKE 'saude@%'").fetchone()["id"]
     ditas = {m["chave"]: (m["sugestao"], m["resposta"]) for m in fonte.compra(quem, int(pedido))["objeto"]["medidas"]}
@@ -306,8 +306,8 @@ def test_a_pagina_recusada_guarda_tudo_o_que_a_pessoa_enviou(con, fonte, saude, 
 
 def test_a_resposta_da_pagina_da_compra_aberta_antes_ainda_grava(con, fonte, saude, pedido):  # noqa: F811
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
-    enviado = _campos(corpo) | {"endereco": "Rua Dois, 225", "dotacao": "outra", "dotacao_outra": "1131.10.301.0016.2110.33903000"}
-    assert tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "confirmar", **enviado}, sessao=saude)["statusCode"] == 303
+    enviado = _campos(corpo) | {"endereco": "Rua Dois, 225", "aconteceu": "contrato", "dotacao": "outra", "dotacao_outra": "1131.10.301.0016.2110.33903000"}
+    assert tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "seguir", **enviado}, sessao=saude)["statusCode"] == 303
     _pesquisou(con, pedido, medidas_de_mentira.PESQUISA)
     r = tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "precos", "medida_i1_pecas": "A empresa"}, sessao=saude)
     assert r["statusCode"] == 303 and "feito=precos" in str(r["headers"])
@@ -353,8 +353,8 @@ def test_tudo_o_que_a_pagina_grava_passa_com_o_usuario_do_ar(con, fonte, saude, 
     con.execute(f'SET ROLE "{como_no_ar}"')
     con.commit()
     corpo = tratar(fonte, "/completar", consulta=f"processo={novo}", sessao=saude)["body"]
-    enviado = _campos(corpo) | {"medida_i1_pecas": "A empresa", "endereco": "Rua Dois, 225", "dotacao": "outra", "dotacao_outra": "1131.10.301.0016.2110.33903000"}
-    r = tratar(fonte, "/completar", "POST", pede | enviado | {"acao": "confirmar"}, sessao=saude)
+    enviado = _campos(corpo) | {"medida_i1_pecas": "A empresa", "endereco": "Rua Dois, 225", "aconteceu": "contrato", "dotacao": "outra", "dotacao_outra": "1131.10.301.0016.2110.33903000"}
+    r = tratar(fonte, "/completar", "POST", pede | enviado | {"acao": "seguir"}, sessao=saude)
     assert r["statusCode"] == 303, re.findall(r"Nada foi gravado: [^<]*", r["body"])
     assert tratar(fonte, "/completar", "POST", pede | {"acao": "precos", "medida_i1_pecas": "A prefeitura"}, sessao=saude)["statusCode"] == 303
     quem, central = (con.execute("SELECT id FROM usuario WHERE email = %s", (f"{n}@teste.invalid",)).fetchone()["id"] for n in ("saude", "central"))
