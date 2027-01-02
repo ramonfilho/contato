@@ -20,7 +20,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from contato import complemento_do_pedido, estudo_dispensado, etapas_da_compra, falta_no_pedido, forma_da_compra, obra, previsao_de_recursos, regras_do_edital, verba_da_compra
+from contato import complemento_do_pedido, estudo_dispensado, etapas_da_compra, falta_no_pedido, forma_da_compra, frases_das_intencoes, obra, previsao_de_recursos, regras_do_edital, verba_da_compra
 
 NOME = "Montada pelo sistema"
 ORDEM_DOS_CAMPOS = ("requisicao", "pedido", *(e for e, _ in etapas_da_compra.ETAPAS if e not in ("requisicao", "pedido")))      # de quem é o nome e o dia que valem primeiro
@@ -113,7 +113,7 @@ def com_a_forma_de_agora(compra: Mapping[str, Any], da_pessoa: str) -> str | Non
         return None
     agora = _da_forma(compra)
     velhos = {p + fim for a in compra["andamentos"] if a["etapa"] in ("estudo-tecnico", "termo-de-referencia") for dita in [str(a.get("justificativa") or "")] for p in (*dita.split("\n\n"), *map(str.strip, estudo_dispensado.sem_o_motivo(compra, dita).split("\n\n"))) if p for fim in ("", DO_ESTUDO, DO_TERMO)}
-    velhos |= set(estudo_dispensado.da_emergencia(compra))          # o texto da emergência não fica em nenhuma aprovação, porque ninguém o aprova
+    velhos |= {*estudo_dispensado.da_emergencia(compra), frases_das_intencoes.na_justificativa(compra.get("intencoes"))}          # o texto da emergência não fica em nenhuma aprovação, porque ninguém o aprova
     ficam = [p for p in re.split(r"\n\s*\n", da_pessoa.strip()) if p in agora or p not in velhos]
     return "\n\n".join([*ficam, *(p for p in agora if p not in ficam)])
 

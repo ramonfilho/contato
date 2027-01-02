@@ -368,3 +368,8 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .do-pedido .pergunta-do-que-falta{grid-column:1/-1;padding:16px;border:2px solid #C4230C;border-radius:12px}
 .do-pedido>.pe-do-pedido{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
 @media(max-width:760px){.do-pedido>.pe-do-pedido{flex-direction:column-reverse}.do-pedido>.pe-do-pedido .br-button{width:100%}.do-pedido .so-para-ler thead{display:none}.do-pedido .so-para-ler :is(tr,td){display:block;text-align:left}.do-pedido .so-para-ler tr+tr{margin-top:12px}.do-pedido .so-para-ler td:first-child{font-weight:600}.do-pedido .so-para-ler td[data-coluna]::before{content:attr(data-coluna) ": ";color:var(--bring-muted)}}
+/* quem está abrindo registro de preços do mesmo item (contato/tela_das_intencoes.py) */
+.das-intencoes{margin:0 0 18px;min-width:0;gap:10px}.confirma-antes .das-intencoes{margin:0}
+.das-intencoes :is(h2,h3){font-size:16px;margin:0}.das-intencoes p{margin:0}.das-intencoes ul{margin:0;padding:0;list-style:none;display:grid;gap:10px}
+.das-intencoes li .br-button{margin:8px 0 0;display:flex;width:max-content}
+.das-intencoes .como-entrar{display:none;margin:0 0 0 32px}.das-intencoes .br-radio:has(:checked)+.como-entrar{display:block}

@@ -37,6 +37,7 @@ from contato import (
     etapas_da_compra,
     ficha_guardada,
     forma_da_compra,
+    frases_das_intencoes,
     obra,
     troca_do_dado,
     troca_do_item,
@@ -474,6 +475,8 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
     # o relógio de uma parte escrita de novo começa no clique, e não na primeira escrita do documento
     escrevendo_de_novo = documento["estado"] == "escrevendo" and documento["terminou_em"] is not None
     segundos = _segundos(documento["chamado_em"]) if escrevendo_de_novo else _segundos(documento["comecou_em"], documento["terminou_em"])
+    if tipo == "estudo_tecnico" and documento["estado"] == "pronto" and not depois_de:          # a consulta do artigo 12 do Decreto 846/2023, com a resposta de agora
+        lidas = frases_das_intencoes.no_estudo(lidas, compra["intencoes"])
     return {"compra": compra, "documento": {**documento, "segundos": segundos,
                                             "falhas_que_restam": restam, "parado": documento["estado"] == "escrevendo" and restam > 0 and _segundos(sinal) >= _espera(documento["voltas_sem_parte"]),
                                             "diferente": diferente, "a_trocar": a_trocar, "o_termo_visto": troca_do_dado.visto(no_termo) if no_termo else "",

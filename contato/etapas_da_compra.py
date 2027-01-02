@@ -396,6 +396,12 @@ def pode_mudar_a_forma(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
     return not compra.get("cancelada") and quem["papel"] in MUDAM_A_FORMA and not (etapa == "pronto" and numeros_gravados(compra))
 
 
+def pode_responder_as_intencoes(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
+    """Se a secretaria entra na compra de outro órgão (contato/intencoes_de_registro.py). Responde quem faz a parte dela, enquanto o estudo está com ela: depois de enviado, o que alguém lê para aprovar não muda."""
+    s = situar(compra)
+    return s["etapa"] == "estudo-tecnico" and s["vez"] == SECRETARIA and SECRETARIA in faz_a_parte_de(quem, compra)
+
+
 def depois_do_estudo(compra: dict[str, Any]) -> str:
     """Os preços, ou o termo quando o valor já estava fechado antes de a compra voltar ao estudo e nada mudou nele."""
     fechou = next((a for a in reversed(compra["andamentos"]) if a["etapa"] == "pesquisa-de-precos"), None)

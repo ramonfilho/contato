@@ -16,6 +16,8 @@ Desde 26/12/2026 o relógio dos pagamentos chama às 5, 7, 9 e 11 horas, com "te
 única rodada do dia. A rodada com tenta_ate que vem depois de uma completa no mesmo dia não pede nada ao portal (a pergunta vai ao registro de rodada da captação). A
 que não leu tudo fecha a linha dela como falha, sem erro na função, e a próxima lê de novo. O alarme toca quando a das 11 horas falha, e na hora quando um mês
 entra na lista dos recusados ou vem com linha errada. Sem tenta_ate, que é o disparo à mão, ela sempre lê, e a falha sempre levanta erro.
+Desde 02/01/2027 o relógio dos pagamentos copia antes deles, de segunda a sexta, as intenções de registro de preços do país (contato/copia_das_intencoes.py). A que acabou no dia não pede mais nada ao
+governo. A falha dela não segura os pagamentos: a chamada seguinte tenta de novo, e o alarme toca quando a das 11 horas também falha. {"op": "intencoes.copiar"} é o disparo à mão.
 Desde 25/12/2026 a leitura do plano anual que falha num órgão levanta o erro no fim, depois de gravar o que leu, e o erro diz quais falharam.
 Saída: {"ok": true, "op": ..., "resultado": {..., "completo": true|false, "pendentes": [...]}}. Quando falha, levanta o erro (a
 invocação fica marcada como falha no CloudWatch), com o motivo sem segredo.
@@ -28,7 +30,7 @@ import sys
 import time
 
 from carga_mapa import rodada
-from contato import compras_leitor, config
+from contato import compras_leitor, config, copia_das_intencoes
 from contato.lambdas import EventoInvalido, falha, ok, operacao
 from contato.nova_tentativa import registro_na_captacao
 from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
@@ -36,6 +38,7 @@ from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
 INSTANCIA = "compras"
 NOME_DA_TRAVA = "leitor"
 PAGAMENTOS_DO_DIA = "carga-mapa-compras-leitor pagamentos.ler"
+TETO_DAS_INTENCOES_S = 300.0      # num dia comum ela leva uns 2 minutos. O resto do tempo é dos pagamentos
 
 
 def _programa(evento: object) -> str | None:
@@ -62,6 +65,26 @@ def _pagamentos_ja_lidos_hoje() -> str | None:
     except Exception as erro:  # noqa: BLE001 - na dúvida ela lê
         print(para_o_log(f"[compras-leitor] nao deu para saber se os pagamentos de hoje ja foram lidos: {type(erro).__name__}"), file=sys.stderr, flush=True)
         return None
+
+
+def _intencoes_do_dia(pedir, vale_s: float) -> str | None:
+    """A cópia das intenções de registro de preços, na carona do relógio dos pagamentos. Volta o motivo quando ela não acabou, e os pagamentos são lidos do mesmo jeito."""
+    try:
+        r = copia_das_intencoes.do_dia(copia_das_intencoes.Portal(), pedir, _agora().date(), compras_leitor.Prazo(min(TETO_DAS_INTENCOES_S, vale_s / 2)))
+        motivo = f"faltam {len(r['pendentes'])}: {' | '.join(r['pendentes'][:3])}" if r and not r["completo"] else None
+        dito = "nada a copiar" if r is None else motivo or f"{r['lidas']} lidas, {r['na_lista']} no prazo"
+        print(para_o_log(f"[compras-leitor] intencoes de registro de precos: {dito}"), file=sys.stderr, flush=True)
+        return motivo
+    except Exception as erro:  # noqa: BLE001 - a falha vira o motivo, e a chamada seguinte do relógio tenta de novo
+        motivo = para_o_log(f"{type(erro).__name__}: {erro}")[:300]
+        print(f"[compras-leitor] intencoes de registro de precos nao copiadas: {motivo}", file=sys.stderr, flush=True)
+        return motivo
+
+
+def _avisar_das_intencoes(faltou: str | None, tenta_ate: int | None) -> None:
+    """Na última chamada do dia a cópia que não acabou levanta erro, depois de os pagamentos gravados, e o alarme toca."""
+    if faltou and tenta_ate is not None and _agora().hour >= tenta_ate:
+        raise RuntimeError(f"os pagamentos foram lidos, e a copia das intencoes de registro de precos nao acabou: {faltou}")
 
 
 def _linhas(resposta: dict) -> tuple[int | None, int | None]:
@@ -91,13 +114,15 @@ def handler(evento: object, contexto: object = None) -> dict:
         os.environ.setdefault("CONTATO_INSTANCIA", INSTANCIA)
         op, argumentos = operacao(evento, compras_leitor.OPERACOES)
         tenta_ate = argumentos.get("tenta_ate") if op == "pagamentos.ler" else None
-        if tenta_ate is not None and (quando := _pagamentos_ja_lidos_hoje()):
-            return ok(op, {"meses": [], "linhas_lidas": 0, "ja_lidos_hoje_em": quando, "completo": True, "pendentes": []})
         cliente = compras_leitor.cliente_da_config(config.carregar(INSTANCIA))
         restante = getattr(contexto, "get_remaining_time_in_millis", None)
         vale_s = restante() / 1000 if callable(restante) else compras_leitor.TEMPO_PADRAO_S
         prazo = compras_leitor.Prazo(vale_s)
         pedir = compras_leitor.pedir_ao_piloto(cliente["funcao_do_banco"])
+        faltou = _intencoes_do_dia(pedir, vale_s) if tenta_ate is not None else None
+        if tenta_ate is not None and (quando := _pagamentos_ja_lidos_hoje()):
+            _avisar_das_intencoes(faltou, tenta_ate)
+            return ok(op, {"meses": [], "linhas_lidas": 0, "ja_lidos_hoje_em": quando, "completo": True, "pendentes": []})
         dono = str(getattr(contexto, "aws_request_id", None) or f"local-{os.getpid()}-{time.time_ns()}")
         # Uma rodada por vez (18/12/2026): o aws cli repetiu uma chamada longa e a leitura rodou três vezes juntas.
         trava = pedir("trava_do_leitor.pegar", {"nome": NOME_DA_TRAVA, "dono": dono,
@@ -129,6 +154,7 @@ def handler(evento: object, contexto: object = None) -> dict:
             if resultado.get("falharam"):
                 raise rodada.com_contagens(RuntimeError(f"a leitura do plano anual falhou em {len(resultado['falharam'])}: {' | '.join(resultado['falharam'])}. "
                                                         f"Ficaram pendentes {len(resultado['pendentes'])}, com os que falharam"), resultado)
+        _avisar_das_intencoes(faltou, tenta_ate)
         return ok(op, resposta_sem_cpf(resultado))
     except rodada.TentaMaisTarde:
         raise

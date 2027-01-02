@@ -894,18 +894,17 @@ def _confirmar_e_escrever(base: str, cascata: dict, compra: dict, digitado: dict
         de_onde = f'Sugestão do sistema. {vale["porque"]}' if vale["tem_base"] else f'{formas.por_que_sem_base(compra) or formas.SEM_VALOR} Escolha na lista.'
     dito, tipo = (compra.get("obra") or {}).get("escolha"), digitado.get("tipo_da_compra") or obra.tipo(compra)
     do_tipo = f'Escolhido por {quem_fez(compra, dito["usuario_id"], True)}, {quando(dito["gravado_em"])}.' if dito else "Sugestão do sistema, pelo que foi pedido."
-    avisos_ = "".join(f'<p>{_e(p["texto"])} {_se(_e(p["link"]), LINK_DE_FORA[0], LINK_DE_FORA[1])} <span class="norma">({_e(p["norma"])})</span></p>' for p in passos_de_fora.lembretes(compra))
+    avisos_ = "".join(f'<p>{_e(p["texto"])} <span class="norma">({_e(p["norma"])})</span></p>' for p in passos_de_fora.lembretes(compra))
+    lembra = f'<div class="lembrete-de-fora"><h3>{"Lembrete" if avisos_.count("<p>") == 1 else "Lembretes"}</h3>{avisos_}</div>' if avisos_ else ""
+    from contato import tela_das_intencoes  # ela abre este arquivo
     return (f'<section class="aprovar confirma-antes" id="responder" aria-labelledby="h-prox"><h2 id="h-prox">Antes de escrever o estudo técnico, confirme</h2>'
             f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off">{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
             f'<div>{_lista_das_formas(compra, ligada)}<p class="quieto">{_e(de_onde)}</p></div>'
             f'<div>{_escolha("tipo_da_compra", "Tipo", [(obra.COMUM, obra.TIPOS[obra.COMUM][0]), (obra.OBRA, obra.TIPOS[obra.OBRA][0]), (obra.ENGENHARIA, obra.TIPOS[obra.ENGENHARIA][0])], tipo, "Escolha o tipo", "Escolha o tipo da compra.")}<p class="quieto">{_e(do_tipo)}</p></div>'
             f'{_motivo_da_forma(digitado.get("motivo_da_forma", vale["motivo"]))}'
-            f'<div class="lembrete-de-fora"><h3>{"Lembrete" if avisos_.count("<p>") == 1 else "Lembretes"}</h3>{avisos_}</div>'
+            f'{tela_das_intencoes.no_quadro(compra, digitado.get(tela_das_intencoes.CAMPO))}{lembra}'
             '<p class="quieto segue-sem-estudo">Com esta escolha o sistema não escreve o estudo técnico, e a tela seguinte mostra o próximo passo.</p>'
             '<div class="acoes"><button class="br-button primary" type="submit"><span class="com-estudo">Confirmar e escrever o estudo técnico</span><span class="segue-sem-estudo">Confirmar e seguir sem o estudo técnico</span></button></div></form></section>')
-
-
-LINK_DE_FORA = ('<a target="_blank" rel="noopener noreferrer" href="', '">Abrir a consulta do Compras.gov.br</a>')
 
 
 def _confirmar(tela: Any, fonte: Any, usuario_id: int, numero: int, campos: dict[str, str]) -> tuple[str, str]:
@@ -923,6 +922,9 @@ def _confirmar(tela: Any, fonte: Any, usuario_id: int, numero: int, campos: dict
         return ja_andou, ""
     if forma == formas.DISPENSA and (impede := formas.por_que_nao_cabe(compra)):          # antes de o tipo ser gravado. A gravação recusa de novo
         return "", a_recusa(f"{impede} Escolha outra forma.")
+    from contato import tela_das_intencoes  # ela abre este arquivo
+    if not so_a_forma and (erro := tela_das_intencoes.gravar(fonte, usuario_id, numero, compra, campos)):          # antes da forma, que pode tirar a compra desta etapa
+        return "", erro
     for r in (*([] if so_a_forma else [fonte.mudar_o_tipo(usuario_id, numero, tipo, False)]), fonte.mudar_a_forma(usuario_id, numero, forma, motivo, None)):
         if "recusado" in r:
             return "", a_recusa(r["recusado"])
@@ -961,7 +963,7 @@ def _historico(compra: dict) -> str:
 
 def _fora_do_sistema(compra: dict) -> str:
     """Os passos que a prefeitura faz fora daqui. Cada um só aparece quando a compra precisa dele, e nenhum segura nada (Decisão 277)."""
-    linhas = "".join(f'<li>{_e(p["texto"])} {_se(_e(p["link"]), LINK_DE_FORA[0], LINK_DE_FORA[1])} <span class="norma">({_e(p["norma"])})</span></li>' for p in passos_de_fora.lembretes(compra))
+    linhas = "".join(f'<li>{_e(p["texto"])} <span class="norma">({_e(p["norma"])})</span></li>' for p in passos_de_fora.lembretes(compra))
     return f'<section class="bloco passos-de-fora" aria-labelledby="h-fora"><h2 id="h-fora">Lembretes do que é feito fora do sistema</h2><ul>{linhas}</ul></section>' if linhas else ""
 
 
@@ -980,7 +982,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
     p, s = compra["processo"], etapas.situar(compra)
     minha = etapas.e_a_vez_de(cascata["usuario"], compra, s)
     responde = minha and s["vez"] in (etapas.COMPRAS, etapas.APROVADOR) and s["momento"] in ("aprovar", "justificativa")
-    from contato import tela_da_obra  # ela abre este arquivo
+    from contato import tela_da_obra, tela_das_intencoes  # elas abrem este arquivo
     espera, fora = s["momento"] == etapas.DA_ENGENHARIA, s["falta"] if minha and s["momento"] == etapas.FORA_DO_SISTEMA else ""
     agora_ = tela_da_obra.caixa(base, cascata, compra, consulta, fora) if espera or fora else _responder(base, cascata, compra, s, consulta.get("devolver") == "1") if responde else _proximo_passo(base, cascata, compra, s, minha)
     preenchendo = consulta.get("preencher", "")
@@ -995,7 +997,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
     corpo = (f'{certo}{visual.faixa_de_erro(erro) if erro else ""}'
              f'{_o_que_foi_pedido(base, compra, s)}'
              f'<p class="sub">{_e(p["referencia"])} · {_e(p["secretaria"])} · Aberta {quando(p["criado_em"])} por {_e(quem_fez(compra, p["aberto_por"], True))}</p>'
-             f'{vai_a_ccoaf(s)}{agora_}{do_tipo_e_da_forma}{"" if confirma else _fora_do_sistema(compra)}'
+             f'{vai_a_ccoaf(s)}{agora_}{do_tipo_e_da_forma}{"" if confirma else tela_das_intencoes.na_compra(base, cascata, compra) + _fora_do_sistema(compra)}'
              f'<div class="coluna">{_compra_modelo(base, cascata, compra, s)}{_da_compra_inteira(base, compra, exigencias)}{_o_que_completa(base, cascata, compra, s)}{_historico(compra)}</div>')
     # os preços começam a ser procurados assim que o pedido vira compra: o compra.js manda preparar, e ninguém espera por isso (contato/preparo_dos_precos.py)
     adianta = f'<span hidden data-adianta-os-precos="{endereco(base, PRECOS, p["id"], prepara=1)}"></span>' if etapas.ORDEM[s["etapa"]] <= etapas.ORDEM["pesquisa-de-precos"] and not espera and not compra.get("cancelada") else ""

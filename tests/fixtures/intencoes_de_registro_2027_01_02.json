@@ -1,0 +1,212 @@
+{
+ "lista": [
+  {
+   "uasgGerenciadora": "155903",
+   "nomeUasgGerenciadora": "HOSPITAL UNIVERSITÁRIO DE JUIZ DE FORA",
+   "anoIrp": 2027,
+   "sequencialIrp": 12,
+   "titulo": "Aquisição de Material médico Hospitalar MMH (2)",
+   "valorEstimado": null,
+   "dataAbertura": "2026-12-31",
+   "dataConclusaoEstimada": "2027-01-13",
+   "situacao": "Aberta"
+  },
+  {
+   "uasgGerenciadora": "158137",
+   "nomeUasgGerenciadora": "INST.FED.DE EDUC.,CIENC.E TEC.DO SUL DE MG",
+   "anoIrp": 2027,
+   "sequencialIrp": 351,
+   "titulo": "MCH - Aquisição de armários para Herbário",
+   "valorEstimado": 32549.3,
+   "dataAbertura": "2026-12-31",
+   "dataConclusaoEstimada": "2027-01-14",
+   "situacao": "Aberta"
+  },
+  {
+   "uasgGerenciadora": "925040",
+   "nomeUasgGerenciadora": "ERO-MINISTÉRIO PÚBLICO DO ESTADO DE RONDONIA",
+   "anoIrp": 2026,
+   "sequencialIrp": 32,
+   "titulo": "SRP para aquisição de materiais de expediente",
+   "valorEstimado": 231120.36,
+   "dataAbertura": "2026-12-30",
+   "dataConclusaoEstimada": "2027-01-15",
+   "situacao": "Aberta"
+  },
+  {
+   "uasgGerenciadora": "070014",
+   "nomeUasgGerenciadora": "TRE-TRIBUNAL REGIONAL ELEITORAL/MG",
+   "anoIrp": 2027,
+   "sequencialIrp": 22,
+   "titulo": "Aquisição de impressoras laser monocromáticas e multifuncionais",
+   "valorEstimado": 3083386.88,
+   "dataAbertura": "2026-12-28",
+   "dataConclusaoEstimada": "2027-01-08",
+   "situacao": "Aberta"
+  }
+ ],
+ "itens": {
+  "070014-2027-22": [
+   {
+    "numeroItem": 1,
+    "nomeItem": "Impressora Laser",
+    "quantidadeTotal": 356.0,
+    "codigoItem": "637020",
+    "unidadeFornecimento": "Unidade",
+    "valorEstimadoUnitario": 3945.52,
+    "orcamentoSigiloso": false,
+    "tipoItem": "Material"
+   },
+   {
+    "numeroItem": 2,
+    "nomeItem": "Impressora Laser",
+    "quantidadeTotal": 302.0,
+    "codigoItem": "637020",
+    "unidadeFornecimento": "Unidade",
+    "valorEstimadoUnitario": 5558.88,
+    "orcamentoSigiloso": false,
+    "tipoItem": "Material"
+   }
+  ],
+  "925040-2026-32": [
+   {
+    "numeroItem": 3,
+    "nomeItem": "Caneta Esferográfica",
+    "quantidadeTotal": 8000.0,
+    "codigoItem": "407218",
+    "unidadeFornecimento": "Unidade",
+    "valorEstimadoUnitario": 1.62,
+    "orcamentoSigiloso": false,
+    "tipoItem": "Material"
+   },
+   {
+    "numeroItem": 1,
+    "nomeItem": "Apoio Punho Teclado",
+    "quantidadeTotal": 300.0,
+    "codigoItem": "335919",
+    "unidadeFornecimento": "Unidade",
+    "valorEstimadoUnitario": 48.16,
+    "orcamentoSigiloso": false,
+    "tipoItem": "Material"
+   },
+   {
+    "numeroItem": 2,
+    "nomeItem": "Bandeja Documentos",
+    "quantidadeTotal": 30.0,
+    "codigoItem": "305372",
+    "unidadeFornecimento": "Unidade",
+    "valorEstimadoUnitario": 40.59,
+    "orcamentoSigiloso": false,
+    "tipoItem": "Material"
+   }
+  ],
+  "155903-2027-12": [
+   {
+    "numeroItem": 1,
+    "nomeItem": "Caneta Uso Médico",
+    "quantidadeTotal": 150.0,
+    "codigoItem": "435589",
+    "unidadeFornecimento": "Unidade",
+    "valorEstimadoUnitario": null,
+    "orcamentoSigiloso": true,
+    "tipoItem": "Material"
+   },
+   {
+    "numeroItem": 2,
+    "nomeItem": "Eletrodo Bisturi Elétrico",
+    "quantidadeTotal": 50.0,
+    "codigoItem": "462997",
+    "unidadeFornecimento": "Unidade",
+    "valorEstimadoUnitario": null,
+    "orcamentoSigiloso": true,
+    "tipoItem": "Material"
+   },
+   {
+    "numeroItem": 3,
+    "nomeItem": "Cabo",
+    "quantidadeTotal": 20.0,
+    "codigoItem": "438829",
+    "unidadeFornecimento": "Unidade",
+    "valorEstimadoUnitario": null,
+    "orcamentoSigiloso": true,
+    "tipoItem": "Material"
+   }
+  ],
+  "158137-2027-351": [
+   {
+    "numeroItem": 1,
+    "nomeItem": "Armário Aço",
+    "quantidadeTotal": 10.0,
+    "codigoItem": "632955",
+    "unidadeFornecimento": "Unidade",
+    "valorEstimadoUnitario": 3254.93,
+    "orcamentoSigiloso": false,
+    "tipoItem": "Material"
+   }
+  ]
+ },
+ "lugares": {
+  "070014-2027-22": [
+   {
+    "numeroItem": 1,
+    "uf": "MG",
+    "municipio": "Belo Horizonte",
+    "quantidade": 356.0
+   },
+   {
+    "numeroItem": 2,
+    "uf": "MG",
+    "municipio": "Belo Horizonte",
+    "quantidade": 302.0
+   }
+  ],
+  "925040-2026-32": [
+   {
+    "numeroItem": 1,
+    "uf": "RO",
+    "municipio": "Porto Velho",
+    "quantidade": 300.0
+   },
+   {
+    "numeroItem": 2,
+    "uf": "RO",
+    "municipio": "Porto Velho",
+    "quantidade": 30.0
+   },
+   {
+    "numeroItem": 3,
+    "uf": "RO",
+    "municipio": "Porto Velho",
+    "quantidade": 8000.0
+   }
+  ],
+  "155903-2027-12": [
+   {
+    "numeroItem": 1,
+    "uf": "MG",
+    "municipio": "Juiz de Fora",
+    "quantidade": 150.0
+   },
+   {
+    "numeroItem": 2,
+    "uf": "MG",
+    "municipio": "Juiz de Fora",
+    "quantidade": 50.0
+   },
+   {
+    "numeroItem": 3,
+    "uf": "MG",
+    "municipio": "Juiz de Fora",
+    "quantidade": 20.0
+   }
+  ],
+  "158137-2027-351": [
+   {
+    "numeroItem": 1,
+    "uf": "MG",
+    "municipio": "Machado",
+    "quantidade": 10.0
+   }
+  ]
+ }
+}
