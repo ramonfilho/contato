@@ -253,6 +253,8 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
     if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.APROVAR:
         return ponto("justificativa", APROVADOR if quem_aprova(compra, etapa) else COMPRAS,
                      "Falta dizer se o estudo de uma compra anterior serve." if estudo_dispensado.chave(compra) else "Falta aprovar a justificativa de seguir sem estudo técnico.", "Ler e responder")
+    if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.CONFIRMAR:
+        return ponto("escrever", SECRETARIA, "O valor passou do limite da dispensa. Falta confirmar ou trocar a forma da compra.", "Confirmar a forma", compra["movimentos"][-1]["motivo"])
     if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.SEGUIR:
         return ponto("completar", SECRETARIA, "Falta confirmar o motivo do pedido.", "Completar o pedido")
     if etapa == estudo_dispensado.ETAPA and onde != estudo_dispensado.ESCREVER:

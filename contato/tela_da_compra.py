@@ -499,7 +499,7 @@ def _proximo_passo(base: str, cascata: dict, compra: dict, s: dict, minha: bool)
         return _caixa(s["falta"], "O parecer e a autorização já saíram, e os números estão gravados. O setor de compras põe os documentos no SEI." if formas.sem_disputa(formas.gravada(compra)) else "O parecer e a autorização já saíram, e os números estão no edital. O setor de compras o põe na plataforma da disputa e no SEI.",
                       botao("Abrir o Pronto para publicar", endereco(base, PUBLICAR, numero, de="compra"), True))
     if not minha:
-        frases = {etapas.NO_PEDIDO: "Ela ainda está preenchendo o pedido.", "escolher": "Ela escolhe a compra que serve de modelo para os documentos.", "escrever": f'O próximo passo dela é mandar escrever {etapas.O_QUE_SE_ESCREVE.get(etapa, "")}.',
+        frases = {etapas.NO_PEDIDO: "Ela ainda está preenchendo o pedido.", "escolher": "Ela escolhe a compra que serve de modelo para os documentos.", "escrever": f'{s["falta"]} {s["motivo"]}' if s["motivo"] else f'O próximo passo dela é mandar escrever {etapas.O_QUE_SE_ESCREVE.get(etapa, "")}.',
                   "justificativa": "O sistema preparou o texto com os dados da compra. A resposta aparece aqui.", "justificar": s["falta"] + (f' Motivo: {s["motivo"]}' if s["motivo"] else ""),
                   "escrevendo": s["falta"], etapas.FORA_DO_SISTEMA: s["falta"], "aprovar": "Quando a aprovação ou a devolução for feita, ela aparece aqui.", "corrigir": f'{s["falta"]} Motivo: {s["motivo"]}',
                   "orcamento": f"Agora a CCOAF diz se há dinheiro. {AS_APROVACOES['orcamento'][1]}", "juridico": "Agora o jurídico lê o edital e dá o parecer. A resposta aparece aqui.",
@@ -805,7 +805,7 @@ def _forma_da_compra(base: str, cascata: dict, compra: dict, aberto: bool, digit
     escolha, ligada = vale["escolha"], digitado.get("forma") or vale["forma"]
     if escolha:
         de_onde = f'Escolhida por {_e(quem_fez(compra, escolha["usuario_id"], True))}, {quando(escolha["gravado_em"])}.' + (f' {_e(vale["motivo"])}' if vale["motivo"] else "")
-        de_onde += f' O sistema sugere {_e(formas.FORMAS[vale["sugestao"]][0].lower())}. {_e(vale["porque"])}' if vale["sugestao"] != vale["forma"] and not vale["aviso"] else ""
+        de_onde += f' O sistema sugere {_e(formas.FORMAS[vale["sugestao"]][0].lower())}. {_e(vale["porque"])}' if vale["sugestao"] != vale["forma"] else ""
     elif not vale["tem_base"]:
         de_onde = _e(vale["porque"])
     elif vale["forma"] == vale["sugestao"]:
@@ -820,7 +820,7 @@ def _forma_da_compra(base: str, cascata: dict, compra: dict, aberto: bool, digit
                   '<p class="ajuda" id="ajuda-da-forma">Fornecedor único e emergência precisam do motivo. Na compra por ata, escreva o número dela e o órgão.</p></div>'
                   '<div class="acoes-linha"><button class="br-button primary small" type="submit">Salvar</button><button class="br-button secondary small" type="button" data-fecha="campos-forma">Cancelar</button></div></form>') if pode else ""
     muda = f'<a class="br-button secondary small" href="{endereco(base, COMPRA, compra["processo"]["id"], preencher="forma")}#forma" data-abre="campos-forma" aria-label="Mudar a forma da compra">Mudar</a>' if pode else ""
-    return (f'<section class="bloco" id="forma" aria-labelledby="h-forma"><h2 id="h-forma">Forma da compra</h2>{recado("warning", "O valor passou do limite.", _e(vale["aviso"].removeprefix("O valor passou do limite. "))) if vale["aviso"] else ""}'
+    return (f'<section class="bloco" id="forma" aria-labelledby="h-forma"><h2 id="h-forma">Forma da compra</h2>'
             f'<p><strong>{formas.FORMAS[vale["forma"]][0]}</strong> {muda}</p><p class="quieto">{de_onde}</p>{formulario}</section>')
 
 
@@ -837,8 +837,31 @@ def _confirma_antes(cascata: dict, compra: dict, s: dict) -> bool:
 
 
 def estudo_por_confirmar(cascata: dict, compra: dict) -> bool:
-    """O estudo ainda não começou, e a forma e o tipo se confirmam na página da compra antes dele. Depois de a pessoa dizer a forma, a página do estudo abre, mesmo sem o estudo começado."""
-    return not (compra.get("forma") or {}).get("escolha") and _confirma_antes(cascata, compra, etapas.situar(compra))
+    """O estudo ainda não começou, e a forma e o tipo se confirmam na página da compra antes dele. Depois de a pessoa dizer a forma, a página do estudo abre, mesmo sem o estudo começado.
+    A dispensa que voltou porque o total passou do limite espera a confirmação de novo."""
+    return (not (compra.get("forma") or {}).get("escolha") or _voltou_pelo_limite(compra)) and _confirma_antes(cascata, compra, etapas.situar(compra))
+
+
+def _voltou_pelo_limite(compra: dict) -> bool:
+    return dispensado.caminho(compra) == dispensado.CONFIRMAR
+
+
+def _motivo_da_forma(texto: str) -> str:
+    return (f'<div class="br-textarea motivo-da-forma"><label for="motivo-da-forma">O motivo, em uma frase</label><textarea id="motivo-da-forma" name="motivo_da_forma" rows="2" maxlength="{formas.TAMANHO_DO_MOTIVO}" aria-describedby="ajuda-da-forma">'
+            f'{_e(texto)}</textarea><p class="ajuda" id="ajuda-da-forma">Fornecedor único e emergência precisam do motivo. Na compra por ata, escreva o número dela e o órgão.</p></div>')
+
+
+def _confirmar_de_novo(base: str, cascata: dict, compra: dict, digitado: dict[str, str]) -> str:
+    """O total da pesquisa de preços passou do limite da dispensa que a pessoa escolheu: ela vê os dois valores e confirma ou troca a forma (Decisão 418)."""
+    vale, (total, teto) = formas.da_compra(compra), formas.acima_do_limite(compra) or (None, None)
+    escolha = vale["escolha"]
+    valores = f'<p>Total da pesquisa de preços: <strong>{visual.reais(total)}</strong>. A dispensa por valor só vai até menos de <strong>{visual.reais(teto)}</strong>.</p>' if total is not None else ""
+    de_onde = f'Escolhida por {quem_fez(compra, escolha["usuario_id"], True)}, {quando(escolha["gravado_em"])}. Os preços e o que já foi escrito continuam guardados.'
+    return (f'<section class="aprovar confirma-antes" id="responder" aria-labelledby="h-prox"><h2 id="h-prox">O valor passou do limite da dispensa. Confirme ou troque a forma da compra</h2>{valores}'
+            f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off">{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
+            f'<div>{_escolha("forma_da_compra", "Forma da compra", [(f, nome if f == formas.DISPENSA else f"{nome}. {dica}") for f, (nome, dica) in formas.formas_de(compra).items()], digitado.get("forma_da_compra") or escolha["valor"], "Escolha a forma da compra", "Escolha a forma da compra.")}'
+            f'<p class="quieto">{_e(de_onde)}</p></div>{_motivo_da_forma(digitado.get("motivo_da_forma", vale["motivo"]))}'
+            '<div class="acoes"><button class="br-button primary" type="submit">Confirmar e continuar</button></div></form></section>')
 
 
 def _confirmar_e_escrever(base: str, cascata: dict, compra: dict, digitado: dict[str, str]) -> str:
@@ -856,8 +879,7 @@ def _confirmar_e_escrever(base: str, cascata: dict, compra: dict, digitado: dict
             f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off">{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
             f'<div>{_escolha("forma_da_compra", "Forma da compra", [(f, f"{nome}. {dica}") for f, (nome, dica) in formas.FORMAS.items()], ligada, "Escolha a forma da compra", "Escolha a forma da compra.")}<p class="quieto">{_e(de_onde)}</p></div>'
             f'<div>{_escolha("tipo_da_compra", "Tipo", [(obra.COMUM, obra.TIPOS[obra.COMUM][0]), (obra.OBRA, obra.TIPOS[obra.OBRA][0]), (obra.ENGENHARIA, obra.TIPOS[obra.ENGENHARIA][0])], tipo, "Escolha o tipo", "Escolha o tipo da compra.")}<p class="quieto">{_e(do_tipo)}</p></div>'
-            f'<div class="br-textarea motivo-da-forma"><label for="motivo-da-forma">O motivo, em uma frase</label><textarea id="motivo-da-forma" name="motivo_da_forma" rows="2" maxlength="{formas.TAMANHO_DO_MOTIVO}" aria-describedby="ajuda-da-forma">'
-            f'{_e(digitado.get("motivo_da_forma", vale["motivo"]))}</textarea><p class="ajuda" id="ajuda-da-forma">Fornecedor único e emergência precisam do motivo. Na compra por ata, escreva o número dela e o órgão.</p></div>'
+            f'{_motivo_da_forma(digitado.get("motivo_da_forma", vale["motivo"]))}'
             f'<div class="lembrete-de-fora"><h3>{"Lembrete" if avisos_.count("<p>") == 1 else "Lembretes"}</h3>{avisos_}</div>'
             '<p class="quieto segue-sem-estudo">Com esta escolha o sistema não escreve o estudo técnico, e a tela seguinte mostra o próximo passo.</p>'
             '<div class="acoes"><button class="br-button primary" type="submit"><span class="com-estudo">Confirmar e escrever o estudo técnico</span><span class="segue-sem-estudo">Confirmar e seguir sem o estudo técnico</span></button></div></form></section>')
@@ -871,14 +893,15 @@ def _confirmar(tela: Any, fonte: Any, usuario_id: int, numero: int, campos: dict
     forma, tipo, motivo = campos.get("forma_da_compra", ""), campos.get("tipo_da_compra", ""), campos.get("motivo_da_forma", "")[:formas.TAMANHO_DO_MOTIVO]
     if forma not in formas.FORMAS:
         return "", "Escolha a forma da compra. Nada foi gravado ainda."
-    if tipo not in obra.TIPOS:
+    ja_andou, compra = f"{COMPRA}?processo={numero}&feito=andou#conteudo", fonte.compra(usuario_id, numero)
+    so_a_forma = compra is not None and _voltou_pelo_limite(compra)          # o tipo já foi confirmado antes, e não está neste quadro
+    if tipo not in obra.TIPOS and not so_a_forma:
         return "", "Escolha o tipo da compra. Nada foi gravado ainda."
     if forma in formas.PEDEM_MOTIVO and not formas.motivo_limpo(motivo):
         return "", a_recusa(formas.PEDEM_MOTIVO[forma])
-    ja_andou, compra = f"{COMPRA}?processo={numero}&feito=andou#conteudo", fonte.compra(usuario_id, numero)
     if compra is None or etapas.situar(compra)["momento"] != "escrever" or campos.get("visto", "") != formas.vista(compra):
         return ja_andou, ""
-    for r in (fonte.mudar_o_tipo(usuario_id, numero, tipo, False), fonte.mudar_a_forma(usuario_id, numero, forma, motivo, None)):
+    for r in (*([] if so_a_forma else [fonte.mudar_o_tipo(usuario_id, numero, tipo, False)]), fonte.mudar_a_forma(usuario_id, numero, forma, motivo, None)):
         if "recusado" in r:
             return "", a_recusa(r["recusado"])
     s = etapas.situar(fonte.compra(usuario_id, numero))
@@ -942,8 +965,8 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
     do_tipo, da_forma = tela_da_obra.do_tipo(base, cascata, compra), _forma_da_compra(base, cascata, compra, preenchendo == "forma", consulta)
     confirma = _confirma_antes(cascata, compra, s)
     if confirma:
-        agora_ = _confirmar_e_escrever(base, cascata, compra, digitado or {})
-    do_tipo_e_da_forma = "" if confirma else f"{do_tipo}{tela_da_obra.papeis(base, cascata, compra, consulta)}{da_forma}" if compra.get("de_obra") else f"{da_forma}{do_tipo}"
+        agora_ = (_confirmar_de_novo if _voltou_pelo_limite(compra) else _confirmar_e_escrever)(base, cascata, compra, digitado or {})
+    do_tipo_e_da_forma = (do_tipo if _voltou_pelo_limite(compra) else "") if confirma else f"{do_tipo}{tela_da_obra.papeis(base, cascata, compra, consulta)}{da_forma}" if compra.get("de_obra") else f"{da_forma}{do_tipo}"
     certo = visual.aviso_certo(aviso.format(p["referencia"]), tira="feito") if aviso else ""
     if certo and (espera or fora):          # na obra ele fica no alto da página: no canto da janela, no celular, cobria o botão do recado
         certo = '<div class="lugar-do-aviso" data-lugar-do-aviso>' + certo.replace("<div ", '<div data-tempo="86400000" ', 1) + "</div>"
