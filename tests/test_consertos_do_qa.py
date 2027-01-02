@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from contato import complemento_do_pedido, compras_por_item, orcamento_da_prefeitura, preparo_dos_precos, publicacao_da_compra, regras_da_publicacao, tela_da_compra, tela_dos_precos
+from contato import complemento_do_pedido, compras_por_item, falta_no_pedido, orcamento_da_prefeitura, preparo_dos_precos, publicacao_da_compra, regras_da_publicacao, tela_da_compra, tela_dos_precos
 from contato import tela_visual as visual
 from contato.compra_em_andamento import CAMPOS_DO_FIM, TAMANHO_DOS_CAMPOS
 from contato.jobs import chegada_das_compras_por_item, chegada_dos_precos
@@ -74,7 +74,11 @@ def test_quem_volta_ao_pedido_depois_do_estudo_aprovado_le_na_hora_o_que_ainda_m
     ate_a_requisicao(quem, compra=compra)
     pagina = site.pagina("saude", "/completar", f"processo={compra}")
     assert "Os outros dados fecharam quando a compra chegou à pesquisa de preços." in pagina and "Confirmar e seguir" not in pagina and 'name="partes"' not in pagina and 'name="endereco"' in pagina
-    assert tela_da_compra.DADOS_FECHADOS in site.pagina("saude", "/compra", f"processo={compra}")
+    da_compra = site.pagina("saude", "/compra", f"processo={compra}")
+    faltam = falta_no_pedido.falta(certo("compra.ler", usuario_id=quem["saude"], processo_id=compra))
+    dita = re.search(r"O pedido seguiu sem estes dados: ([^<]*)\.</p>", da_compra)
+    assert "dados fecharam" not in da_compra and (dita[1].lower().split(", ") if dita else []) == [falta_no_pedido.NOMES[c].lower() for c in faltam]
+    assert "O sistema sugere" not in da_compra
     assert site.abre("obras", "/completar", f"processo={compra}")["statusCode"] == 404
 
 

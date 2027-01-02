@@ -8,7 +8,7 @@ from datetime import timedelta
 
 import pytest
 
-from contato import complemento_do_pedido, publicacao_da_compra, registro_de_acesso, regras_do_edital, tela_da_compra, tela_das_liberacoes
+from contato import complemento_do_pedido, falta_no_pedido, publicacao_da_compra, registro_de_acesso, regras_do_edital, tela_da_compra, tela_das_liberacoes
 from contato import tela_do_piloto as tela
 from tests.test_complemento_pela_tela import _campos
 from tests.test_compra_em_andamento import abrir, andar, banco, certo, piloto, quem  # noqa: F401
@@ -76,6 +76,22 @@ def liberar_pela_tela(site, compra, por, resposta, **mais):  # noqa: F811
     return site.abre("central", "/liberacoes", campos={"processo": str(compra), "por": por, "resposta": resposta, "dia": HOJE_BR, "de": "compra", **mais})
 
 
+def test_a_compra_diz_os_dados_que_faltam_e_a_conta_da_requisicao_bate_com_a_lista(com_precos, site, quem):  # noqa: F811
+    """02/01/2027: a página da compra dizia "O pedido seguiu sem estes dados" e não dizia quais, sugeria outra forma depois da escolha, e a requisição contava duas vezes o dado pedido em duas partes."""
+    compra = ate_a_requisicao(quem)
+    onde, lida = f"processo={compra}", certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
+    faltam, da_compra = falta_no_pedido.falta(lida), html.unescape(site.pagina("saude", "/compra", onde))
+    dita = re.search(r"O pedido seguiu sem estes dados: ([^<]*)\.</p>", da_compra)
+    assert faltam and dita[1].lower().split(", ") == [falta_no_pedido.NOMES[c].lower() for c in faltam] and "modelo" not in dita[1] and "dados fecharam" not in da_compra
+    assert certo("compra.mudar_a_forma", usuario_id=quem["saude"], processo_id=compra, forma="licitacao")
+    escolhida = html.unescape(site.pagina("saude", "/compra", onde))
+    assert "Escolhida por" in escolhida and "O sistema sugere" not in escolhida and 'data-abre="campos-forma"' in escolhida
+    requisicao = html.unescape(site.pagina("saude", "/documento", f"{onde}&tipo=requisicao"))
+    na_lista = requisicao.split('id="falta-no-papel"')[1].split("</ul>")[0].count("<li>")
+    contas = [int(n) for n in re.findall(r"Faltam? (\d+) dados?\b", requisicao)]
+    assert na_lista and contas and set(contas) == {na_lista}
+
+
 def test_da_ccoaf_ate_pronto_para_publicar_com_uma_volta_por_correcao(com_precos, site, quem):  # noqa: F811
     compra = ate_a_ccoaf(quem)
     onde = f"processo={compra}"
@@ -109,8 +125,8 @@ def test_da_ccoaf_ate_pronto_para_publicar_com_uma_volta_por_correcao(com_precos
     # os números, só agora
     pagina = site.pagina("central", "/publicar", onde)
     disputa = regras_do_edital.calendario(HOJE(), "material").disputa
-    assert "Faltam só os números." in pagina and f'value="{disputa:%d/%m/%Y}"' in pagina and "8 dias úteis" in pagina and 'name="pregoeiro"' in pagina and pagina.count(">Abrir</a>") >= 7
-    assert "Quem preenche os números é o setor de compras." in site.pagina("saude", "/publicar", onde)
+    assert "Faltam os números, o nome do pregoeiro e o dia da disputa." in pagina and f'value="{disputa:%d/%m/%Y}"' in pagina and "8 dias úteis" in pagina and 'name="pregoeiro"' in pagina and pagina.count(">Abrir</a>") >= 7
+    assert "Quem preenche é o setor de compras." in site.pagina("saude", "/publicar", onde)
     sem_sei = site.abre("central", "/publicar", campos={"processo": str(compra), **{**NUMEROS, "processo_no_sei": ""}, "dia_da_disputa": f"{disputa:%d/%m/%Y}", "sugerido": disputa.isoformat()})
     assert sem_sei["statusCode"] == 400 and "falta preencher o número do processo no SEI" in html.unescape(sem_sei["body"]) and 'value="15/2027"' in sem_sei["body"]
     feito = site.abre("central", "/publicar", campos={"processo": str(compra), **NUMEROS, "dia_da_disputa": f"{disputa:%d/%m/%Y}", "sugerido": disputa.isoformat()})

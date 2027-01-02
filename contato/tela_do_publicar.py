@@ -104,8 +104,10 @@ def pagina(*, base: str, cascata: dict, compra: dict, partes: list[dict[str, Any
         return tc.moldura("Pronto para publicar", f'{alto}{meio}<div class="acoes-linha">{tc.botao_de_voltar(base, compra, de)}</div>{tc.historico_no_fim(compra)}', base=base, cascata=cascata, compra=compra, aqui="publicar")
     sugerido, campos = regras.calendario(compra["itens"], partes, tc.agora().date()).disputa, compra["campos"].get("pronto", {})
     if s["momento"] == "numeros":
-        meio = '<section class="aprovar" aria-labelledby="h-num"><h2 id="h-num">As três liberações saíram. Faltam só os números.</h2><p>Eles entram no edital e na minuta, cada um no lugar dele, e o edital fica pronto.</p>'
-        meio += _formulario(base, cascata, compra, partes, de, digitado, True, sugerido) if central else "<p>Quem preenche os números é o setor de compras.</p>"
+        pedidos, outros = _os_campos(compra, partes)
+        meio = (f'<section class="aprovar" aria-labelledby="h-num"><h2 id="h-num">As três liberações saíram. {_e(regras.o_que_falta(compra, "pregoeiro" in pedidos, bool(outros)))}</h2>'
+                '<p>Cada um entra no lugar dele no edital e na minuta, e o edital fica pronto.</p>')
+        meio += _formulario(base, cascata, compra, partes, de, digitado, True, sugerido) if central else "<p>Quem preenche é o setor de compras.</p>"
         meio += "</section>"
     else:
         dia, curta = campos.get("dia_da_disputa", ""), bool(campos.get("dia_da_disputa")) and campos["dia_da_disputa"] < sugerido.isoformat()
