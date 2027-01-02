@@ -244,6 +244,9 @@ def diferentes(itens: list[dict[str, Any]], texto: str = "", cara_ou_coroa: bool
     return ditos[:A_VISTA] if len(ditos) > 1 else []
 
 
+juiz.TAREFAS[str(corpo_na_hora("", [])["system"])] = "escolha_do_item"      # o nome desta pergunta no registro, que o e-mail da IA parada usa
+
+
 class _NaHora:
     """As perguntas de um pedido da página, com um prazo só e a soma do que elas custaram."""
 

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from carga_mapa import rodada
-from contato import atualizacao_da_noite, aviso_de_lentidao as aviso, chamadas_de_ia, juiz_da_base_de_leitura as juiz, juiz_dos_precos, nuvem
+from contato import atualizacao_da_noite, aviso_de_lentidao as aviso, chamadas_de_ia, escolha_do_item, juiz_da_base_de_leitura as juiz, juiz_dos_precos, nuvem
 from contato import classificador_das_decisoes as classificador
 from contato import entrega_do_edital_de_fora as de_fora
 from contato import tela_do_piloto as tela
@@ -104,8 +104,8 @@ def test_a_linha_fora_da_regra_nao_segura_as_outras(con):  # noqa: F811
 
 def test_toda_pergunta_do_juiz_tem_nome_e_toda_parte_do_sistema_tem_rotulo():
     from contato import tela_visual
-    perguntas = {getattr(m, n) for m in (juiz, juiz_dos_precos) for n in dir(m) if n.startswith("SISTEMA")}
-    assert perguntas == set(juiz.TAREFAS)
+    perguntas = {getattr(m, n) for m in (juiz, juiz_dos_precos) for n in dir(m) if n.startswith("SISTEMA")} | {str(escolha_do_item.corpo_na_hora("x", [])["system"])}
+    assert perguntas <= set(juiz.TAREFAS) and "pergunta_sem_nome" not in juiz.TAREFAS.values()
     escritos = "".join((Path(__file__).parent.parent / "contato" / a).read_text(encoding="utf-8") for a in (
         "tela_do_piloto.py", "entrega_do_edital_de_fora.py", "atualizacao_da_noite.py", "prova_do_par.py", "lambdas/redator.py", "respostas_guardadas.py"))
     assert all(f'"{passo}"' in escritos for passo in tela_visual.PASSO_ROTULO) and tela_visual.rotulo_do_passo("pesquisa_de_precos") == "Pesquisa de preços"
@@ -158,3 +158,26 @@ def test_a_linha_que_nao_sai_nao_atrapalha_a_gravacao(con, monkeypatch):  # noqa
              "inicio": "2026-12-27T10:00:00-03:00", "estado": "falhou", "erro": "TimeoutError"}
     assert chamadas_de_ia.gravar_varias(con, [{**linha, "novo_run_id": "b" * 32}]) == {"gravadas": 1, "recusadas": 0}
     assert chamadas_de_ia.ler(con, chamadas_de_ia.gravar(con, {**linha, "novo_run_id": "c" * 32}))["estado"] == "falhou"
+
+
+def test_a_falha_que_chega_depois_da_pagina_leva_o_nome_da_parte_dela(con, ao_banco, monkeypatch, capsys):  # noqa: F811
+    """O defeito da conferência do 545, em 02/01/2027: a falha do Novo pedido, gravada com o pedido seguinte, saía no e-mail como a verba. O nome agora vem da pergunta, e não da página."""
+    def caiu(requisicao, timeout):
+        raise TimeoutError
+    chamar = juiz.chamar
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "/a/chave")
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "k")
+    monkeypatch.setattr(juiz, "chamar", lambda chave, pedido, tempo=1.0: chamar(chave, pedido, caiu, tempo))
+    with pytest.raises(juiz.ErroDoJuiz):
+        juiz.chamar("k", escolha_do_item.corpo_na_hora("cadeira", [{"tipo": "material", "codigo": 1, "descricao": "Cadeira", "orgaos": 3}]))
+    tela.perguntar_ao_modelo({"dotacao": {"sistema": "a instrução da verba", "texto": "cadeira", "modelo": "m"}}, {})
+    for sistema in (juiz.SISTEMA_COM_PARECIDA, juiz.SISTEMA_DE_FORA, juiz.SISTEMA_DOS_NOMES, juiz_dos_precos.SISTEMA_DO_ITEM, juiz_dos_precos.SISTEMA_DAS_COMPRAS):
+        with pytest.raises(juiz.ErroDoJuiz):
+            juiz.chamar("k", {"system": sistema, "messages": []})
+    for pagina in ("/completar", "/precos", "/pedido"):      # a página de quem passou depois não muda o nome
+        linhas = [dict(l) for l in rodada._chamadas]
+        rodada.gravar_chamadas(lambda evento: nuvem.disparar("banco-de-compras", evento), tela.de_quem_e_o_custo({"rawPath": tela.BASE_PADRAO + pagina})[0])
+        saida = [l for l in capsys.readouterr().out.splitlines() if l.startswith(aviso.DA_IA)]
+        assert [aviso._da_ia(l)[1] for l in saida] == [aviso.ITEM, aviso.VERBA, aviso.PARECIDAS, aviso.DE_FORA, aviso.NOMES, aviso.PRECOS, aviso.PRECOS]
+        rodada._chamadas.extend({**l, "novo_run_id": l["novo_run_id"][::-1] if pagina == "/completar" else f"{n:032x}"} for n, l in enumerate(linhas))
+    rodada._chamadas.clear()

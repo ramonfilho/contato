@@ -67,12 +67,12 @@ ASSUNTO_LENTO, ASSUNTO_CHEIO = "Sistema de compras de Contagem lento agora", "Si
 ASSUNTO_RECUSA = "Sistema de compras de Contagem sem mandar e-mail de senha esquecida"
 ASSUNTO_ARQUIVO = "Um arquivo nao chegou no sistema de compras de Contagem"
 ASSUNTO_IA, ASSUNTO_CUSTO = "IA do sistema de compras de Contagem parou de responder", "IA do sistema de compras de Contagem acima do custo maximo"
-# o nome que o e-mail dá a cada parte com IA: primeiro pela pergunta e, na que não tem nome no registro, pelo passo
+# o nome que o e-mail dá a cada parte com IA, pela pergunta. O passo só vale para a que não tem nome no registro, porque a falha que chega depois da página leva o passo do pedido seguinte
 ITEM, VERBA, PARECIDAS, DE_FORA = "Item do Novo pedido", "Verba do Complete o pedido", "Compras parecidas", "Compras parecidas de outros órgãos"
 NOMES, PRECOS, DECISOES, REDACAO = "Outros nomes do pedido", "Pesquisa de preços", "Decisões dos tribunais", "Redação dos documentos"
-PELA_PERGUNTA = {"escolha_da_compra": PARECIDAS, "escolha_em_outros_orgaos": DE_FORA, "nomes_da_coisa": NOMES, "tipo_do_item": PRECOS, "mesmo_item_do_preco": PRECOS,
+PELA_PERGUNTA = {"escolha_do_item": ITEM, "dotacao": VERBA, "escolha_da_compra": PARECIDAS, "escolha_em_outros_orgaos": DE_FORA, "nomes_da_coisa": NOMES, "tipo_do_item": PRECOS, "mesmo_item_do_preco": PRECOS,
                  "tipos_do_item": PRECOS, "classificacao_da_decisao": DECISOES, "edital_le": REDACAO}
-PELO_PASSO = {"novo_pedido": ITEM, "compras_parecidas": VERBA, "compras_de_outros_orgaos": DE_FORA, "pesquisa_de_precos": PRECOS, "leitura_da_noite": DECISOES}
+PELO_PASSO = {"novo_pedido": ITEM, "compras_parecidas": PARECIDAS, "compras_de_outros_orgaos": DE_FORA, "pesquisa_de_precos": PRECOS, "leitura_da_noite": DECISOES}
 SEM_A_IA = {
     ITEM: "a linha mostra os itens que o programa comum achou, e a pessoa escolhe",
     VERBA: "a página fica com a sugestão de verba que o programa comum já tinha dado",

@@ -1926,6 +1926,7 @@ def perguntar_ao_modelo(perguntas: dict[str, dict[str, str]], falhas: dict[str, 
     def uma(nome: str, p: dict[str, str]) -> str:
         pedido = {"model": p["modelo"], "max_tokens": TOKENS_DO_COMPLEMENTO, "system": p["sistema"], "output_config": {"effort": p.get("esforco", "medium")}, **pais,
                   "messages": [{"role": "user", "content": p["texto"]}]}
+        juiz.TAREFAS.setdefault(p["sistema"], nome)      # o nome da pergunta no registro. Sem ele, o e-mail da IA parada a chamaria pelo nome da página
         inicio = time.monotonic()
         try:
             dado = juiz.chamar(chave, pedido, tempo=TEMPO_DO_COMPLEMENTO_S)
