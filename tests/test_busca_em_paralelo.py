@@ -203,8 +203,8 @@ def test_a_conexao_que_caiu_repete_a_pergunta_uma_vez_e_o_erro_da_anthropic_sai_
     metodo, caminho = boa.pedidos[0][0]
     assert (metodo, caminho) == ("POST", "/v1/messages") and json.loads(boa.pedidos[0][1]["body"]) == {"model": "m"}
     reserva += [_Conexao(cai=True), _Conexao(cai=True)]
-    with pytest.raises(juiz.ErroDoJuiz, match="RemoteDisconnected"):
-        juiz.chamar("segredo-x", {"model": "m"})
+    with pytest.raises(juiz.ErroDoJuiz, match="RemoteDisconnected"):      # sem tempo para mais uma vez (contato/espera_da_ia.py)
+        juiz.chamar("segredo-x", {"model": "m"}, tempo=1.0)
     reserva += [_Conexao(status=401, corpo=b'{"error": {"type": "authentication_error", "message": "invalid segredo-x"}}')]
     with pytest.raises(juiz.ErroDoJuiz, match=r"HTTP 401 authentication_error: invalid \[oculto\]"):
         juiz.chamar("segredo-x", {"model": "m"})

@@ -28,6 +28,7 @@ Saída: {"modelo", "escolha" (a chave ou None), "numero" (ou None), "resposta" (
 """
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import os
@@ -43,6 +44,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from contato import espera_da_ia
 from contato.mesmas_palavras import para_o_modelo
 from contato.porta_do_cpf import corta_sem_cpf, para_o_log, pedido_sem_cpf, texto_sem_cpf
 from contato.respostas_guardadas import chave_da_pergunta, versao_da_pergunta
@@ -118,7 +120,9 @@ VALE_POR_S, QUEM_AQUECE_RELE_S = 600, 200       # trocar o valor no cofre basta:
 
 
 class ErroDoJuiz(RuntimeError):
-    """O juiz não respondeu (sem chave, erro da Anthropic, tempo esgotado, recusa ou resposta cortada). A mensagem nunca traz a chave."""
+    """O juiz não respondeu (sem chave, erro da Anthropic, tempo esgotado, recusa ou resposta cortada). A mensagem nunca traz a chave.
+    `volte_em` diz em quantos segundos vale a pena perguntar de novo, quando a API estava cheia (contato/espera_da_ia.py)."""
+    volte_em: float | None = None
 
 
 def pergunta(objeto: str, candidatas: list[dict[str, Any]]) -> str:
@@ -211,9 +215,10 @@ def veredito(resposta: str, candidatas: list[dict[str, Any]]) -> tuple[str, dict
     return qual, achada
 
 
-def custo_em_dolar(uso: dict[str, Any]) -> float:
-    """O custo da chamada pelo uso que a Anthropic devolve, com o preço da primeira faixa do Haiku 5.5 (contato/precos_modelo.json)."""
-    faixa = json.loads(PRECOS.read_text(encoding="utf-8"))["modelos"][MODELO]["faixas"][0]
+def custo_em_dolar(uso: dict[str, Any], modelo: str = MODELO) -> float:
+    """O custo da chamada pelo uso que a Anthropic devolve, com o preço da primeira faixa do modelo (contato/precos_modelo.json). O modelo que não está na tabela conta como o de leitura."""
+    modelos = json.loads(PRECOS.read_text(encoding="utf-8"))["modelos"]
+    faixa = (modelos.get(modelo) or modelos[MODELO])["faixas"][0]
     criado = uso.get("cache_creation") or {}
     soma = (uso.get("input_tokens", 0) * faixa["entrada"] + uso.get("cache_read_input_tokens", 0) * faixa["cache_leitura"]
             + criado.get("ephemeral_5m_input_tokens", 0) * faixa["cache_escrita_5m"]
@@ -237,7 +242,9 @@ def _abrir(requisicao: urllib.request.Request, timeout: float) -> io.BytesIO:
                 raise
     if resposta.status >= 400:
         raise urllib.error.HTTPError(requisicao.full_url, resposta.status, resposta.reason, resposta.headers, io.BytesIO(dados))
-    return io.BytesIO(dados)
+    saida = io.BytesIO(dados)
+    saida.headers = resposta.headers      # os limites da conta vão para o registro (contato/espera_da_ia.py)
+    return saida
 
 
 def aquecer(parametro: str) -> None:
@@ -250,23 +257,25 @@ def aquecer(parametro: str) -> None:
 FUSO = timezone(timedelta(hours=-3))
 # {o texto de sistema: o nome da pergunta na tela Custo de IA}. contato/juiz_dos_precos.py põe as dele. Pergunta sem nome reprova em tests/test_custo_de_tudo_no_banco.py
 TAREFAS = {SISTEMA: "escolha_da_compra", SISTEMA_COM_PARECIDA: "escolha_da_compra", SISTEMA_DE_FORA: "escolha_em_outros_orgaos", SISTEMA_DOS_NOMES: "nomes_da_coisa"}
+# as perguntas que a pessoa espera para ver a lista: a recusa quase não segura a página, que mostra o que já tem e pede de novo sozinha (contato/espera_da_ia.py). As outras esperam até o tempo delas
+ESPERA_COM_A_PESSOA_S, COM_A_PESSOA = espera_da_ia.COM_A_PESSOA_S, (SISTEMA_COM_PARECIDA, SISTEMA_DE_FORA, SISTEMA_DOS_NOMES)
 
 
 def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: float = TEMPO_DA_CHAMADA_S) -> dict:
     """Uma chamada à Messages API, com o custo anotado. A que falhou também vira linha, sem custo. Quem atende o pedido grava (carga_mapa/rodada.py, gravar_chamadas)."""
     from carga_mapa import rodada  # só aqui: a partida da tela não paga a importação
     pedido = pedido_sem_cpf(pedido)
-    chamada = {"tarefa": TAREFAS.get(str(pedido.get("system")), "pergunta_sem_nome"), "tipo": "leitura", "modelo": MODELO, "inicio": datetime.now(FUSO).isoformat(timespec="seconds")}
+    chamada = {"tarefa": TAREFAS.get(str(pedido.get("system")), "pergunta_sem_nome"), "tipo": "leitura", "modelo": pedido.get("model") or MODELO, "inicio": datetime.now(FUSO).isoformat(timespec="seconds")}
     uso, falha = {}, {"estado": "falhou"}
     try:
-        dado = _responder(chave, pedido, abre, tempo)
+        dado = _insistir(chave, pedido, abre, tempo)
         uso, falha = dado.get("usage") or {}, {}
         return dado
     except ErroDoJuiz as erro:
         falha["erro"] = para_o_log(erro)[:300]
         raise
     finally:
-        rodada.anotar_gasto_da_chave(custo_em_dolar(uso), "escolha das compras", {**chamada, "uso": tokens(uso), **falha})
+        rodada.anotar_gasto_da_chave(custo_em_dolar(uso, chamada["modelo"]), "escolha das compras", {**chamada, "uso": tokens(uso), **falha})
 
 
 def tokens(uso: dict[str, Any]) -> dict[str, int]:
@@ -275,22 +284,51 @@ def tokens(uso: dict[str, Any]) -> dict[str, int]:
                                                               ("cache_escritos", "cache_creation_input_tokens"))}
 
 
-def _responder(chave: str, pedido: dict[str, Any], abre: Callable, tempo: float) -> dict:
+def _insistir(chave: str, pedido: dict[str, Any], abre: Callable, tempo: float) -> dict:
+    """A resposta, com a recusa que passa sozinha esperada dentro de `tempo` (contato/espera_da_ia.py). Quando não cabe, o erro leva `volte_em`."""
+    conta, modelo, respondeu = espera_da_ia.Conta(), str(pedido.get("model") or MODELO), False
+    try:
+        dado = espera_da_ia.insistir(lambda segundos: _responder(chave, pedido, abre, segundos, conta), modelo=modelo, tempo_s=tempo,
+                                     espera_s=ESPERA_COM_A_PESSOA_S if pedido.get("system") in COM_A_PESSOA else None, conta=conta)
+        respondeu = True
+        return dado
+    except espera_da_ia.Cheia as cheia:
+        erro = ErroDoJuiz(str(cheia))
+        erro.volte_em = cheia.volte_em
+        raise erro from None
+    finally:
+        espera_da_ia.registrar(TAREFAS.get(str(pedido.get("system")), "pergunta_sem_nome"), modelo, conta, falhou=not respondeu)
+
+
+REPETE_ATE_S = 5.0      # a conexão que caiu depois disto não se repete na mesma chamada: a pergunta já foi lida e paga
+
+
+def _responder(chave: str, pedido: dict[str, Any], abre: Callable, tempo: float, conta: espera_da_ia.Conta) -> dict:
     """O erro traz o status e o texto da Anthropic, nunca o cabeçalho com a chave."""
     if not chave:
         raise ErroDoJuiz("a chave veio vazia do parametro")
     requisicao = urllib.request.Request(URL, data=json.dumps(pedido, ensure_ascii=False).encode("utf-8"), method="POST",
                                         headers={"x-api-key": chave, "anthropic-version": VERSAO_DA_API, "content-type": "application/json"})
+    inicio = time.monotonic()
     try:
         with abre(requisicao, timeout=tempo) as resposta:
             dado = json.loads(resposta.read())
+            conta.ler(getattr(resposta, "headers", None))
     except urllib.error.HTTPError as erro:
         try:
             dito = (json.loads(erro.read()) or {}).get("error") or {}
         except Exception:  # noqa: BLE001 - o corpo do erro pode não ser JSON
             dito = {}
         _a_chave_nao_paga(erro.code, dito)
-        raise ErroDoJuiz(para_o_log(f"HTTP {erro.code} {dito.get('type', '')}: {dito.get('message', '')}")[:300].replace(chave, "[oculto]")) from None
+        conta.ler(erro.headers)
+        motivo = para_o_log(f"HTTP {erro.code} {dito.get('type', '')}: {dito.get('message', '')}".replace(chave, "[oculto]"))[:200]
+        if espera_da_ia.passa_sozinha(erro.code, erro.headers, dito):
+            raise espera_da_ia.Passageira(motivo, str(erro.code), espera_da_ia.pedida(erro.headers)) from None
+        raise ErroDoJuiz(motivo) from None
+    except (OSError, http.client.HTTPException) as erro:
+        if isinstance(erro, TimeoutError) or isinstance(getattr(erro, "reason", None), TimeoutError):      # a parte já gastou o tempo que tinha
+            raise ErroDoJuiz(type(erro).__name__) from None
+        raise espera_da_ia.Passageira(type(erro).__name__, "conexao", repete=time.monotonic() - inicio <= REPETE_ATE_S) from None
     except Exception as erro:  # noqa: BLE001 - rede, tempo esgotado ou resposta que não é JSON
         raise ErroDoJuiz(f"{type(erro).__name__}"[:300]) from None
     if not isinstance(dado, dict):

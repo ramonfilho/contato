@@ -202,7 +202,7 @@ def test_o_modelo_cai_demora_e_corta_e_o_documento_sai_inteiro_sozinho(caso, cap
     lido = certo("documento.ler", **caso.compra)
     assert lido["documento"]["terminou_em"] and all(p["estado"] == "pronta" and (p["texto"] or p["quadros"]) for p in lido["partes"])
     assert any(p["exigencias"] for p in lido["partes"])                   # o relatório do pé chega ao banco depois de a parte já estar pronta
-    assert caso.pausas[0] == 7 and caso.mentira.decisoes() == 2           # esperou o que o serviço pediu, e repetiu só a que caiu
+    assert 7 <= caso.pausas[0] <= 7 * 1.25 and caso.mentira.decisoes() == 2           # esperou o que o serviço pediu, com a diferença sorteada, e repetiu só a que caiu
     r = certo("chamadas_de_ia.relatorio")
     assert r["total"]["chamadas"] == len(caso.mentira.pedidos) and r["total"]["falharam"] == 5 and r["total"]["custo_usd"] > 0
     assert r["por_linha"][0]["documento"] == f"Estudo técnico preliminar da compra {caso.evento['processo_id']}, versão 1"

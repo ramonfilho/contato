@@ -33,6 +33,7 @@ from contato import redator_conferencia as conferencia
 from contato import redator_ficha as ficha_da_compra
 from contato import redator_leitura as leitura
 from contato import redator_trechos as trechos
+from contato import espera_da_ia
 from contato.redator_palavras import FALTA
 
 MODELO = modelo.OPUS                  # a escolha gravada no registro (entrada 1103)
@@ -76,11 +77,11 @@ class Parar(Exception):
 
 
 class ServicoForaDoAr(Exception):
-    """O serviço do modelo falhou de um jeito que passa sozinho. `espera` é quanto ele pediu para esperar, em segundos."""
+    """O serviço do modelo falhou de um jeito que passa sozinho. `espera` é quanto ele pediu para esperar, em segundos, `tipo` diz a recusa (429, 529 ou conexao), e `limites`, os da conta."""
 
-    def __init__(self, motivo: str, espera: float | None = None):
+    def __init__(self, motivo: str, espera: float | None = None, tipo: str = "conexao", limites: dict[str, Any] | None = None):
         super().__init__(motivo)
-        self.espera = espera
+        self.espera, self.tipo, self.limites = espera, tipo, limites or {}
 
 
 @dataclass(frozen=True)
@@ -88,6 +89,7 @@ class Resposta:
     texto: str
     uso: modelo.Uso
     segundos: float = 0.0
+    limites: dict[str, Any] = field(default_factory=dict)      # os da conta, que o serviço diz em cada resposta (contato/espera_da_ia.py)
 
 
 class Escritor(Protocol):
@@ -98,6 +100,30 @@ class Escritor(Protocol):
 def modelo_da(tarefa: str) -> tuple[str, str]:
     """(modelo, esforço) da chamada. Quem escreve é o MODELO, e quem lê frase por frase é o barato."""
     return DAS_TAREFAS.get(tarefa, (MODELO, ESFORCO))
+
+
+def escrever_com_espera(escritor: Escritor, sistema: str, entrada: str, tarefa: str, *, resta: Callable[[], float], dormir: Callable[[float], None],
+                        caiu: Callable[[ServicoForaDoAr], None] = lambda erro: None) -> Resposta:
+    """A resposta do modelo, para toda parte que escreve documento. O que passa sozinho espera o que o serviço pediu (contato/espera_da_ia.py) e vai de novo, enquanto `resta` tempo na função.
+    `caiu` recebe cada recusa."""
+    conta, nome = espera_da_ia.Conta(), modelo_da(tarefa)[0]
+    while True:
+        conta.tentativas += 1
+        try:
+            resposta = escritor.escrever(sistema, entrada, tarefa=tarefa)
+        except ServicoForaDoAr as erro:
+            conta.recusas.append(erro.tipo)
+            conta.limites, quanto = erro.limites or conta.limites, espera_da_ia.pausa(erro.espera, len(conta.recusas))
+            caiu(erro)
+            if resta() < quanto + 60:
+                espera_da_ia.registrar(tarefa, nome, conta, falhou=True)
+                raise
+            dormir(quanto)
+            conta.esperou_s += quanto
+            continue
+        conta.limites = resposta.limites or conta.limites
+        espera_da_ia.registrar(tarefa, nome, conta)
+        return resposta
 
 
 @dataclass
@@ -389,25 +415,16 @@ class Redacao:
         self.sistema_da_lei, self.sistema_da_correcao = leitura.sistema_da_lei(curtas), leitura.sistema_da_correcao(curtas)
 
     def perguntar(self, entrada: str, tarefa: str, sistema: str | None = None) -> str:
-        """Uma chamada ao modelo. O que passa sozinho (fora do ar, cheio, tempo esgotado) espera e tenta de novo, enquanto houver tempo."""
-        espera = 2.0
-        while True:
-            try:
-                resposta = self.escritor.escrever(sistema or self.sistema, entrada, tarefa=tarefa)
-            except ServicoForaDoAr as erro:
-                pausa = min(erro.espera or espera, 30.0)
-                with self.trava:
-                    self.quedas += 1
-                    self.anotar(tarefa, None, str(erro))
-                if self.resta() < pausa + 60:
-                    raise
-                self.dormir(pausa)
-                espera = min(espera * 2, 30.0)
-                continue
+        """Uma chamada ao modelo. O que passa sozinho (fora do ar, cheio, tempo esgotado) espera o que o serviço pediu e tenta de novo, enquanto houver tempo (contato/espera_da_ia.py)."""
+        def caiu(erro: ServicoForaDoAr) -> None:
             with self.trava:
-                self.chamadas += 1
-                self.anotar(tarefa, resposta, None)
-            return resposta.texto
+                self.quedas += 1
+                self.anotar(tarefa, None, str(erro))
+        resposta = escrever_com_espera(self.escritor, sistema or self.sistema, entrada, tarefa, resta=self.resta, dormir=self.dormir, caiu=caiu)
+        with self.trava:
+            self.chamadas += 1
+            self.anotar(tarefa, resposta, None)
+        return resposta.texto
 
     # a conferência e as correções, sempre pela frase: o resto da parte não muda
 

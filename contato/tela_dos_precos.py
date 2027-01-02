@@ -20,7 +20,7 @@ from datetime import date, timedelta
 from typing import Any
 from urllib.parse import quote, urlencode
 
-from contato import preparo_dos_precos
+from contato import espera_da_ia, preparo_dos_precos
 from contato import etapas_da_compra as etapas
 from contato import tabela_dos_precos as tabela_dos_precos_do_processo
 from contato import tela_da_compra as tc
@@ -161,16 +161,16 @@ def noticia(pg: Pagina, itens: list[dict]) -> str:
         return ""
     saida, provisorios, novos = "", [i for i in itens if i["provisorio"]], [i for i in itens if i["mudou"]]
     if any(i["pedida"] for i in itens):
-        saida += tc.recado("warning", "A pesquisa nova não terminou.", "A conferência das compras não respondeu. Valem os preços de antes. Quando ela voltar, a pesquisa termina sozinha, e esta página "
+        saida += tc.recado("warning", "A pesquisa nova não terminou.", "A conferência das compras ainda não terminou. Valem os preços de antes. Quando ela terminar, a pesquisa termina sozinha, e esta página "
                            "mostra o que mudou.")
     if provisorios:
-        completa = "Quando ela voltar, o preço se completa sozinho, uma vez só, e esta página avisa." if any(map(espera_completar, provisorios)) else ""
+        completa = "Quando ela terminar, o preço se completa sozinho, uma vez só, e esta página avisa." if any(map(espera_completar, provisorios)) else ""
         parado = "O item em que você já mexeu só muda se você pedir uma pesquisa nova." if pg.confere and pg.pode and not all(map(espera_completar, provisorios)) else ""
         com_preco = sum(map(preco_provisorio, provisorios))
         titulo = quantos(com_preco, "item está com o preço provisório", "itens estão com o preço provisório") if com_preco else quantos(
             len(provisorios), "item ainda espera a conferência das compras", "itens ainda esperam a conferência das compras")
         saida += tc.recado("warning", f"{titulo}.",
-                           " ".join(x for x in ("A conferência das compras não respondeu.", completa, parado) if x))
+                           " ".join(x for x in ("A conferência das compras ainda não terminou.", completa, parado) if x))
     if novos:
         mudaram, ultima = [i for i in novos if mudou_de_valor(i)], max(i["mudou"]["em"] for i in novos)
         antes, agora = (sum((visual.Decimal(str(v)) for i in itens if (v := i["mudou"][k] if i["mudou"] else i["total"]) is not None), visual.Decimal(0)) for k in ("total_antes", "total_agora"))
@@ -560,10 +560,10 @@ def o_que_mudou(pg: Pagina, item: dict) -> str:
 def aviso_do_provisorio(pg: Pagina, item: dict) -> str:
     if not item["provisorio"]:
         return ""
-    depois = ("Quando ela voltar, o preço se completa sozinho, uma vez só, e a página avisa." if item["espera"]
+    depois = ("Quando ela terminar, o preço se completa sozinho, uma vez só, e a página avisa." if item["espera"]
               else "Você já mexeu neste item, e por isso ele não muda sozinho. Para completar, peça uma pesquisa nova no alto da lista." if pg.pode else "")
-    como = ("Este preço é provisório: a conferência das compras não respondeu, e pode haver compra de outro produto na conta." if preco_provisorio(item)
-            else "A conferência das compras não respondeu, e a busca sozinha não achou preço que valha para este item.")
+    como = ("Este preço é provisório: a conferência das compras ainda não terminou, e pode haver compra de outro produto na conta." if preco_provisorio(item)
+            else "A conferência das compras ainda não terminou, e a busca sozinha não achou preço que valha para este item.")
     return f'<p class="sem-comparacao preco-provisorio">{icone("alert")}<span>{como} {depois}</span></p>'
 
 
@@ -773,7 +773,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         if not erro:
             return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito={feito}")
     if metodo == "GET" and consulta.get("prepara") == "1":
-        return tela._em_json(200, fonte.preparar_precos(usuario_id, numero))
+        with espera_da_ia.a_pessoa_espera(consulta.get("vazia") == "1"):      # a lista ainda está sem preço: o provisório aparece logo, e a página completa depois
+            return tela._em_json(200, fonte.preparar_precos(usuario_id, numero))
     if metodo == "GET" and (qual := inteiro(consulta.get("anexo"))):
         return baixar_a_proposta(tela, fonte.anexo_da_cotacao(usuario_id, numero, qual)) or tc.nao_achou(tela, base, cascata)
     compra = compra or fonte.compra(usuario_id, numero)

@@ -486,8 +486,8 @@ def test_o_preco_provisorio_sai_escrito_na_lista_no_item_na_tabela_e_na_planilha
     assert _prepara(dela, compra) == {"prontos": 0, "faltam": 3}
     pagina = dela.abre(compra)
     escrito, itens = texto(pagina), re.findall(r'id="item-(\d+)"[^>]* data-provisorio', pagina)
-    assert len(itens) == 3 and "2 itens estão com o preço provisório. A conferência das compras não respondeu. Quando ela voltar, o preço se completa sozinho, uma vez só, e esta página avisa." in escrito
-    assert "com 2 preços provisórios" in escrito and "Este preço é provisório: a conferência das compras não respondeu" in texto(item(pagina, "cadeira de rodas"))
+    assert len(itens) == 3 and "2 itens estão com o preço provisório. A conferência das compras ainda não terminou. Quando ela terminar, o preço se completa sozinho, uma vez só, e esta página avisa." in escrito
+    assert "com 2 preços provisórios" in escrito and "Este preço é provisório: a conferência das compras ainda não terminou" in texto(item(pagina, "cadeira de rodas"))
     assert re.search(r'data-completa="[^"]*prepara=1" data-completa-em="60000" data-chegaram="', pagina) and "data-prepara" not in pagina
     tabela = texto(dela.pede("GET", f"/precos?processo={compra}&tabela=1")["body"])
     assert "2 itens estão com o preço provisório." in tabela and "Preço provisório, porque as compras achadas ainda não foram conferidas: itens 1 (cadeira de rodas), 2 (muleta axilar)." in tabela
@@ -890,9 +890,9 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {
   setTimeout: (faz, ms) => { if (ms === 2000) return; esperou += ms || 0; setImmediate(faz); },      // a de 2 segundos só pergunta o que já chegou, e aqui não conta
   fetch: (url) => {
     let r = { itens: [], partes: {}, faltam: 1 };
-    if (url === 'data-prepara') { r = respostas[chamadas]; chamadas += 1; }
+    if (url === 'data-prepara&vazia=1') { r = respostas[chamadas]; chamadas += 1; }
     else if (url.includes('procura=1')) { fins += 1; r = caiNoFim-- > 0 ? 'cai' : { itens: [], partes: {}, faltam: 0 }; }
-    return Promise.resolve({ ok: r !== 'cai', redirected: false, json: () => Promise.resolve(r) });
+    return Promise.resolve({ ok: r !== 'cai', redirected: false, headers: { get: () => r.volte || null }, json: () => Promise.resolve(r) });
   },
 });
 setTimeout(() => console.log(JSON.stringify([chamadas, fins, esperou, marcou])), 150);
@@ -905,6 +905,7 @@ setTimeout(() => console.log(JSON.stringify([chamadas, fins, esperou, marcou])),
     (["cai", "cai", "cai"], 0, [3, 1, 6000, 1]),                                             # na terceira queda entra a pesquisa do próprio banco, e o endereço guarda que a espera acabou
     ([{"prontos": 1, "faltam": 1}, {"prontos": 1, "faltam": 0}], 0, [2, 1, 0, 0]),            # enquanto anda, uma chamada atrás da outra
     ([{"prontos": 0, "faltam": 2}, {"prontos": 0, "faltam": 2}], 0, [2, 1, 1000, 1]),         # o modelo fora do ar: a espera antiga, de 3 segundos, passava do limite de uma consulta
+    ([{"prontos": 1, "faltam": 2, "volte": "5"}], 0, [1, 1, 5000, 1]),                       # a IA cheia: os provisórios entram já, sem a segunda chamada, e a página continua 5 segundos depois
     ([{"prontos": 3, "faltam": 0}], 2, [1, 3, 6000, 0]),                                     # a última leitura que cai é feita de novo, até os preços entrarem
 ])
 def test_a_espera_dos_precos_chama_de_novo_sozinha_e_sempre_termina(respostas, cai_no_fim, certo_):

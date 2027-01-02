@@ -9,7 +9,7 @@ O que acontece:
    hora (contato/ficha_guardada.py), e a etapa seguinte dele, o termo, o edital e a minuta leem a mesma, já com o que a pessoa corrigiu;
 3- cada parte vai ao banco na hora, e cada chamada ao modelo vira uma linha em chamada_de_ia, com o custo, que a tela Custo de IA lê. A que falhou também. As gravações de
    um documento saem uma de cada vez, porque o banco aceita 10 conexões ao todo e as telas usam as mesmas;
-4- o serviço do modelo caiu: a chamada espera e tenta de novo sozinha (2 a 30 segundos, redator.Redacao.perguntar). O tempo acabou com ele ainda caído: a rodada chama a
+4- o serviço do modelo caiu: a chamada espera e tenta de novo sozinha (o que ele pediu, ou de 0,5 a 8 segundos, contato/espera_da_ia.py). O tempo acabou com ele ainda caído: a rodada chama a
    etapa seguinte, que continua da parte em que parou, e termina com erro, para o aviso sair;
 5- o documento não coube nos 15 minutos com o serviço no ar: a rodada chama a etapa seguinte e termina sem erro. São no máximo ETAPAS, e não existe fila de pedidos;
 6- no fim, a parte que a pessoa mandou escrever de novo no meio da rodada é escrita antes de a vez ser solta;
@@ -40,6 +40,7 @@ import httpx2
 from carga_mapa import rodada
 from contato import db, edital, ficha_guardada, gasto_da_chave, modelo, nuvem, redator, regras_do_edital
 from contato.porta_do_cpf import para_o_log, texto_sem_cpf
+from contato import espera_da_ia
 
 FUNCAO_BANCO, PARAMETRO_DA_CHAVE = "CONTATO_REDATOR_FUNCAO_BANCO", "CONTATO_REDATOR_PARAMETRO_DA_CHAVE"
 FUNCAO_DE_FORA, LIGADO = "CONTATO_REDATOR_FUNCAO_EDITAL_DE_FORA", "CONTATO_REDATOR_LIGADO"
@@ -207,7 +208,7 @@ class EscritorDaChavePaga:
             self._registrar(tarefa, inicio, uso, f"parada {mensagem.stop_reason}")
             raise DocumentoParou(f"{tarefa}: o modelo parou por {mensagem.stop_reason}")
         self._registrar(tarefa, inicio, uso, None if texto.strip() else "resposta vazia")
-        return redator.Resposta(texto, uso, time.monotonic() - comecou)
+        return redator.Resposta(texto, uso, time.monotonic() - comecou, espera_da_ia.limites(fluxo.response.headers))
 
     def _registrar(self, tarefa: str, inicio: str, uso: modelo.Uso, erro: str | None) -> None:
         nome = redator.modelo_da(tarefa)[0]
@@ -236,9 +237,9 @@ def _traduzir(erro: Exception) -> Exception:
     if isinstance(erro, (anthropic.APIConnectionError, httpx2.HTTPError)):
         return redator.ServicoForaDoAr("sem conexão com o serviço do modelo, ou resposta cortada")
     if isinstance(erro, anthropic.APIStatusError):
-        if erro.status_code in (200, 408, 409, 429) or erro.status_code >= 500:      # 200 é o erro que chega no meio da resposta
-            pedida = erro.response.headers.get("retry-after", "")
-            return redator.ServicoForaDoAr(f"o serviço do modelo respondeu {erro.status_code}", float(pedida) if pedida.isdigit() else None)
+        cabecalhos = erro.response.headers
+        if erro.status_code == 200 or espera_da_ia.passa_sozinha(erro.status_code, cabecalhos, erro.body if isinstance(erro.body, dict) else {}):      # 200 é o erro que chega no meio da resposta
+            return redator.ServicoForaDoAr(f"o serviço do modelo respondeu {erro.status_code}", espera_da_ia.pedida(cabecalhos), str(erro.status_code), espera_da_ia.limites(cabecalhos))
         return DocumentoParou(f"o serviço do modelo recusou o pedido com {erro.status_code}")
     return DocumentoParou(f"falha na chamada ao modelo: {type(erro).__name__}")
 

@@ -28,6 +28,15 @@
     if (pedida) troca(); else setTimeout(trocar, 250);
   }
   window.trocaSozinha = function (faz) { troca = faz; trocar(); };
+  // A IA estava cheia (contato/espera_da_ia.py): em quantos milissegundos a página pede de novo. Nunca menos do que a API disse, e a cada recusa seguida o dobro: 5, 10, 20 e 40 segundos,
+  // com um pouco de sorteio, para as pessoas não voltarem juntas. Com zero, ela respondeu, e a conta recomeça
+  window.voltaDaIa = function () {
+    var vezes = 0;
+    return function (dito) {
+      if (!dito) { vezes = 0; return 0; }
+      return 1000 * Math.max(dito, Math.min(40, 5 * Math.pow(2, vezes++)) * (1 + Math.random() / 4));
+    };
+  };
   // a página nova já foi pedida e ainda não chegou: o que a pessoa aperta agora ainda é desta. A troca para, e volta a esperar a vez dela
   ['pointerdown', 'keydown'].forEach(function (gesto) { window.addEventListener(gesto, function () {
     if (!pedida) return;
@@ -952,7 +961,7 @@
     esperando(true);
     var dados = new URLSearchParams(new FormData(form));
     dados.append('pedaco', '1');
-    return insistir(function (sinal) {
+    function pedir(sinal) {
       return fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin', signal: sinal }).then(function (r) {
         if (!r.ok) throw new Error('resposta ' + r.status);
         return r.text();
@@ -961,7 +970,8 @@
         if (!novo || novo.matches('form')) throw new Error('sem as compras');      // o formulário de volta quer dizer que a busca caiu no servidor
         return novo;
       });
-    }, 40000).then(function (novo) {
+    }
+    return insistir(pedir, 40000).then(function (novo) {
       parar();
       if (!form.isConnected) return;      // uma busca nova já trocou a lista
       semEmpurrar(form, function () {
@@ -971,10 +981,29 @@
       });
       ligarDeFora(novo);
       conferirDocumentos(novo);
+      quandoAIaVoltar(novo, pedir, function (outro) { novo.replaceWith(outro); ligarDeFora(outro); conferirDocumentos(outro); });
     }).catch(function () {
       parar();
       semEmpurrar(form, function () { esperando(false); dizerNoLugar(form, botao); });
     });
+  }
+  // A IA estava cheia (contato/espera_da_ia.py): a lista entrou sem o que ela diria, e data-volte-em diz em quantos segundos vale pedir de novo. A página pede sozinha, sem frase nenhuma,
+  // até ela responder. `pedir` devolve o pedaço novo, e `trocar` o põe no lugar. Se a pessoa já escolheu uma compra, abriu uma para ler ou está com o cursor nela, a lista dela fica.
+  function quandoAIaVoltar(onde, pedir, trocar) {
+    var sinal = onde && (onde.matches('[data-volte-em]') ? onde : $('[data-volte-em]', onde)), usou = false, conta = window.voltaDaIa();
+    if (!sinal) return;
+    onde.addEventListener('click', function (e) { if (e.target.closest('label, input, summary')) usou = true; });
+    function depois(segundos) {
+      setTimeout(function () {
+        if (!onde.isConnected || usou) return;      // uma busca nova já trocou a lista, ou a pessoa já escolheu nela
+        pedir().then(function (novo) {
+          var falta = novo && (novo.matches('[data-volte-em]') ? novo : $('[data-volte-em]', novo));
+          if (!novo || falta) { depois(falta ? Number(falta.getAttribute('data-volte-em')) : 5); return; }
+          if (onde.isConnected && !usou && !onde.contains(document.activeElement)) semEmpurrar(onde, function () { trocar(novo); });
+        }, function () { depois(5); });
+      }, conta(segundos));
+    }
+    depois(Number(sinal.getAttribute('data-volte-em')));
   }
   // Muda `pedaco` sem tirar do lugar o que está abaixo dele e debaixo do mouse ou do foco: se a altura mudou, a página rola a diferença. Só é preciso quando a busca
   // não trouxe os 3 cartões, porque o lugar deles já estava guardado.
@@ -1008,8 +1037,11 @@
     var dados = new URLSearchParams(new FormData(form));
     form.remove();             // uma pergunta por lista
     lista.etiquetando = true;
-    fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) {
+    var conta = window.voltaDaIa();
+    (function pergunta() { fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) {
       if (!r.ok || r.redirected) throw new Error('resposta ' + r.status);
+      var volta = conta(Number(r.headers.get('x-volte-em')));      // a IA estava cheia: as etiquetas que faltam são pedidas de novo sozinhas
+      if (volta) setTimeout(function () { if (lista.isConnected) pergunta(); }, volta);
       return r.json();
     }).then(function (ditas) {
       todos('li.compra', lista).forEach(function (c) {
@@ -1018,7 +1050,7 @@
         c.setAttribute('data-relacao', qual);
         todos('[data-qual]', lugar).forEach(function (e) { e.hidden = e.getAttribute('data-qual') !== qual; });
       });
-    }).catch(function () {}).then(function () { lista.etiquetando = false; if (aoEtiquetar) aoEtiquetar(); });
+    }).catch(function () {}).then(function () { lista.etiquetando = false; if (aoEtiquetar) aoEtiquetar(); }); })();
   }
   // Nenhuma compra de fora serve de modelo. Qual frase diz isso depende das de Contagem que têm o documento: se uma é a mesma coisa que o pedido ou parecida, a frase aponta para
   // ela. Enquanto a etiqueta delas não chega, nenhuma frase aparece, e a que ficou sem etiqueta ainda pode servir.
@@ -1150,7 +1182,22 @@
     seguir();
   }
   todos('form[data-conferir]').forEach(function (form) { conferirDocumentos(form.parentNode); });
-  ligarDeFora($('#de-fora'), pedirRelacoes);
+  // A lista de Contagem acabou de entrar, ou já veio com a página
+  function aListaEntrou() {
+    ligarDeFora($('#de-fora'), pedirRelacoes);
+    var lista = $('#lista'), form = $('form.procurar'), sinal = lista && $('i[data-volte-em]', lista);
+    if (!sinal || !form) return;
+    var dados = new URLSearchParams(new FormData(form));
+    dados.set('texto', sinal.getAttribute('data-texto'));      // o pedido desta lista, e não o que a pessoa pode estar escrevendo agora
+    dados.append('pedaco', '1');
+    quandoAIaVoltar(lista, function () {
+      return fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) {
+        if (!r.ok || r.redirected) throw new Error('resposta ' + r.status);
+        return r.text();
+      }).then(function (html) { return new DOMParser().parseFromString(html, 'text/html').getElementById('lista'); });
+    }, function (nova) { lista.replaceWith(nova); aListaEntrou(); });
+  }
+  aListaEntrou();
 
   // Compras parecidas de Contagem: a página abre com a frase de espera, e a lista entra no lugar quando a busca responde. As frases e os
   // segundos de cada uma vêm da página (FRASES_DA_ESPERA). Enquanto o sistema insiste, nada aqui diz que a busca falhou.
@@ -1200,7 +1247,7 @@
           if (!$('#lista input[name="escolha"]:checked, #lista details[open]')) {
             pronto(pagina);
             UI.aviso(espera.getAttribute('data-chegou'));
-            ligarDeFora($('#de-fora'), pedirRelacoes);
+            aListaEntrou();
             return;
           }
           semEmpurrar($('.recado-da-busca', $('#lista')), function () {
@@ -1210,7 +1257,7 @@
             ver.textContent = espera.getAttribute('data-ver');
             ver.addEventListener('click', function () {
               pronto(pagina);
-              ligarDeFora($('#de-fora'), pedirRelacoes);
+              aListaEntrou();
             });
             dizer('data-chegou').appendChild(ver);
           });
@@ -1219,7 +1266,7 @@
       }
       if (pagina) pronto(pagina); else if (nada) nada();
       esperando(false);
-      if (pagina) { ligarDeFora($('#de-fora'), pedirRelacoes); return; }
+      if (pagina) { aListaEntrou(); return; }
       pedirBusca(form, marca, pronto, null, true);
       dizer('data-continua');
     }
