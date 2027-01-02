@@ -93,7 +93,9 @@ saude | compras com o que voltou para corrigir | /compras | espera .avisos-de-pr
 central | compras com o prazo vencido | /compras | espera .avisos-de-prazo
 saude | compra que voltou para corrigir | /compra?processo={compra_devolvida}
 central | compra que está com outra pessoa | /compra?processo={compra_devolvida} | espera .com-quem
-saude | compra com os documentos para baixar | /compra?processo={compra_com_papeis} | espera .baixar-todos
+saude | compras com os documentos de uma compra abertos | /compras?processo={compra_com_papeis}&painel=documentos | espera .baixar-todos
+saude | compras com as etapas de uma compra abertas | /compras?processo={compra_devolvida}&painel=etapas | espera .lista-etapas > clica .lista-etapas .muda a > pausa 200
+central | compras com o histórico de uma compra aberto | /compras?processo={compra_com_papeis}&painel=historico | espera .historico-da-compra
 saude | documento para baixar | /documento?processo={compra_com_papeis}&tipo=termo_de_referencia | espera #fim
 saude | documento do pedido para baixar | /documento?processo={compra_com_papeis}&tipo=pedido | espera #fim
 saude | compra com as exigências abertas | /compra?processo={compra_com_papeis}&exigencias=1 | espera .da-compra-inteira

@@ -114,7 +114,7 @@ def _um_passo(p, s, compra, site, ids, ressalva, chegou):  # noqa: F811
     if chegou:                                            # a vez veio de outra pessoa: ela abre a lista e entra na compra
         p.pg.goto(p.site.raiz + "/compras")
         p.pg.wait_for_load_state()
-        p.pg.locator(f'#conteudo .linha-compra a[href*="processo={compra}&"]').first.click()
+        p.pg.locator(f'#conteudo #compra-{compra} > a').first.click()
         p.pg.wait_for_url(re.compile(r"/(compra|liberacoes|documento|precos|publicar)\?processo="))
         p.pg.wait_for_load_state()
         p.cliques += 1

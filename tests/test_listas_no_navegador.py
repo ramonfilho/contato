@@ -50,7 +50,7 @@ def test_as_compras_filtram_e_a_volta_encontra_o_filtro(cheia, navegador, largur
     assert pg.evaluate(LARGO) == []
     filtrado = pg.url
     for volta in ("botão", "navegador"):                                         # abre uma compra e volta, pelo botão da página e pelo do navegador
-        linhas.nth(3).locator("a.br-button").click()
+        linhas.nth(3).locator("> a.br-button").click()
         pg.wait_for_url("**/compra?*")
         if volta == "botão":
             pg.locator("a[data-ui-voltar]", has_text="Compras").first.click()
