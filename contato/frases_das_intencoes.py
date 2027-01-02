@@ -16,6 +16,7 @@ NORMA = "Decreto 846/2023, artigo 12"
 ONDE_SE_ENTRA = "Compras.gov.br"
 PARTE_DO_ESTUDO = "contratacoes_correlatas"
 TITULO_DO_QUADRO = "Consulta às intenções de registro de preços"
+SEM_A_CONSULTA = "A consulta a outros órgãos que estão comprando o mesmo item ainda não foi feita."          # antes da migração 0081, e depois dela até a primeira cópia
 
 
 def dia(iso: str) -> str:
@@ -61,7 +62,7 @@ def onde_entrega(a: Mapping[str, Any]) -> str:
 
 def quando_consultou(n: Mapping[str, Any]) -> str:
     if n["copiada_em"] is None:
-        return "O sistema ainda não conseguiu consultar o Compras.gov.br."
+        return SEM_A_CONSULTA
     em = dia(n["copiada_em"])
     return f"Consulta feita em {em}." if n["em_dia"] else f"A consulta mais nova não funcionou. Esta é a de {em}, a última que deu certo."
 

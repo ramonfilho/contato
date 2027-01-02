@@ -4,7 +4,7 @@ Entrada: compra["intencoes"], que contato/intencoes_de_registro.py monta. Saída
 1- `no_quadro`: no que se confirma antes do estudo técnico. A resposta vai no mesmo envio, sem clique a mais, e com a entrega só em outro estado ela já vem em Não entrar;
 2- `caixa`: no alto da página do estudo, com a resposta gravada e um botão para trocar, enquanto o estudo está com a secretaria;
 3- `na_compra`: na página da compra, com o caminho para responder. Depois do estudo ela só fica para quem vai entrar, até o dia de pedir.
-Sem ninguém comprando o mesmo item, sai uma frase, e nenhuma pergunta.
+Sem ninguém comprando o mesmo item, sai uma frase, e nenhuma pergunta. Sem a tabela da migração 0081, a frase é a de que a consulta ainda não foi feita.
 """
 from __future__ import annotations
 
@@ -54,10 +54,14 @@ def _titulo(n: Mapping[str, Any]) -> str:
 _NORMA = f'<span class="norma">({intencoes.NORMA})</span>'
 
 
+def _sem_a_consulta(onde: str = "div") -> str:
+    return f'<{onde} class="lembrete-de-fora das-intencoes"><p>{_e(intencoes.SEM_A_CONSULTA)} {_NORMA}</p></{onde}>'
+
+
 def no_quadro(compra: Mapping[str, Any], digitado: str | None = None) -> str:
     n = compra.get("intencoes")
     if n is None:
-        return ""
+        return _sem_a_consulta()
     if not n["achadas"]:
         return f'<div class="lembrete-de-fora das-intencoes"><p>{_e(intencoes.ninguem(n))} {_NORMA}</p></div>'
     marcado = digitado or (_valor({"qual": n["qual"]}) if n["resposta"] == intencoes.ENTRAR else n["resposta"] or n["sugestao"] or "")
@@ -82,8 +86,10 @@ def _resposta(compra: dict, n: Mapping[str, Any]) -> str:
 def caixa(base: str, cascata: dict, compra: dict, de: str) -> str:
     """Na página do estudo. Cada botão já grava, e o quadro do estudo muda junto."""
     n = compra.get("intencoes")
-    if n is None or not n["gravada"] and etapas.situar(compra)["etapa"] != "estudo-tecnico":          # a compra que passou do estudo antes desta consulta existir
+    if not (n and n["gravada"]) and (compra.get("cancelada") or etapas.situar(compra)["etapa"] != "estudo-tecnico"):          # a compra que passou do estudo antes desta consulta existir
         return ""
+    if n is None:
+        return _sem_a_consulta("section")
     if not n["achadas"]:
         return f'<section class="lembrete-de-fora das-intencoes" id="intencoes"><p>{_e(intencoes.ninguem(n))} {_NORMA}</p></section>'
     pode = etapas.pode_responder_as_intencoes(cascata["usuario"], compra)
@@ -107,8 +113,10 @@ def _se_pode(pode: bool, botao: str) -> str:
 def na_compra(base: str, cascata: dict, compra: dict) -> str:
     """Na página da compra: enquanto ela está no estudo, o que há e o caminho para responder. Depois dele, só a que entra na compra do outro órgão vê até que dia dá para pedir."""
     n = compra.get("intencoes")
-    if n is None or compra.get("cancelada"):
+    if compra.get("cancelada"):
         return ""
+    if n is None:
+        return _sem_a_consulta("section") if etapas.situar(compra)["etapa"] == "estudo-tecnico" else ""
     fica = intencoes.a_escolhida(n)
     if etapas.situar(compra)["etapa"] != "estudo-tecnico" and not (fica and date.fromisoformat(fica["fim_em"]) >= tc.agora().date()):
         return ""

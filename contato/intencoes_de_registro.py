@@ -8,7 +8,7 @@ O que acontece:
 2- a procura (`ler`) é pelo código do item, sem IA. Sem o mesmo código, a página diz que não há ninguém, e não mostra item parecido;
 3- a resposta (`responder`) guarda o que a compra viu no dia, com Entrar ou Não entrar. Com a entrega só em outro estado, a página sugere Não entrar. No mesmo estado ela não sugere nada;
 4- o estudo técnico leva um quadro, e a justificativa de seguir sem ele, um parágrafo (contato/frases_das_intencoes.py). Os dois saem da última resposta a cada leitura, e por isso mudam junto com ela.
-Saída: compra["intencoes"]. Antes da migração 0081, compra["intencoes"] é None, e nada aparece.
+Saída: compra["intencoes"]. Antes da migração 0081, compra["intencoes"] é None, e a página diz que a consulta ainda não foi feita.
 Nada é enviado a outro órgão: quem entra faz o pedido dela no Compras.gov.br.
 Como se prova: tests/test_intencoes_de_registro.py.
 """
@@ -53,7 +53,9 @@ _FALTAM = "SELECT unidade, ano, sequencial FROM intencao_de_registro_de_precos W
 
 
 def estado(con: db.Conexao) -> dict[str, Any]:
-    """A hora da última cópia inteira e as intenções que ainda estão sem os itens."""
+    """A hora da última cópia inteira e as intenções que ainda estão sem os itens. Antes da migração 0081 não há onde guardar, e o relógio não pede nada ao governo."""
+    if not no_banco(con):
+        return {"copiada_em": None, "faltam": [], "sem_a_tabela": True}
     return {"copiada_em": _copiada_em(con), "faltam": [dict(l) for l in con.execute(_FALTAM).fetchall()]}
 
 

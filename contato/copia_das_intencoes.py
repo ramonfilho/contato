@@ -150,6 +150,8 @@ def do_dia(portal: Portal, pedir: Pedir, hoje: dt.date, prazo: Any) -> dict[str,
     if hoje.weekday() > 4:
         return None
     antes = pedir("intencoes.estado", {})
+    if antes.get("sem_a_tabela"):
+        return None
     if antes["copiada_em"] and antes["copiada_em"][:10] >= hoje.isoformat() and not antes["faltam"]:
         return None
     return ler_e_gravar(portal, pedir, hoje, prazo)

@@ -198,7 +198,7 @@ def test_a_copia_que_falhou_diz_de_quando_e_a_que_vale(copiada, quem):  # noqa: 
 def test_sem_nenhuma_copia_a_pagina_nao_diz_que_ninguem_compra(no_dia, quem):  # noqa: F811
     compra = compra_de(quem["saude"], IMPRESSORA)
     n = das_intencoes(quem["saude"], compra)
-    assert frases.ninguem(n) == "O sistema ainda não conseguiu consultar o Compras.gov.br." and responder(quem["saude"], compra) == {"feito": False}
+    assert frases.ninguem(n) == frases.SEM_A_CONSULTA and responder(quem["saude"], compra) == {"feito": False}
 
 
 def test_a_intencao_vencida_nao_aparece_e_nao_se_entra_nela(copiada, quem):  # noqa: F811
@@ -313,6 +313,24 @@ def test_antes_da_migracao_a_compra_abre_sem_a_consulta(banco, quem, site):  # n
     compra = compra_de(quem["saude"], NINGUEM, "papel")
     escolher(quem["saude"], compra)
     banco.execute("DROP TABLE consulta_as_intencoes, intencao_de_registro_de_precos")
-    assert das_intencoes(quem["saude"], compra) is None and "das-intencoes" not in site.pagina("saude", "/compra", f"processo={compra}")
+    assert das_intencoes(quem["saude"], compra) is None and responder(quem["saude"], compra, "nao") == {"feito": False}
     escrever(quem["saude"], compra, "estudo_tecnico")
+    for onde, consulta in (("/compra", f"processo={compra}"), ("/documento", f"processo={compra}&tipo=estudo_tecnico")):
+        pagina = site.pagina("saude", onde, consulta)
+        assert frases.SEM_A_CONSULTA in pagina and 'name="intencoes"' not in pagina
     assert andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")["feito"] is True
+    assert andar(quem["central"], compra, "estudo-tecnico", "aprovou", "compras")["feito"] is True
+    assert frases.SEM_A_CONSULTA not in site.pagina("saude", "/documento", f"processo={compra}&tipo=estudo_tecnico")          # depois do estudo ela não volta
+
+
+def test_antes_da_migracao_o_relogio_nao_pede_nada_ao_governo(banco):  # noqa: F811
+    banco.execute("DROP TABLE consulta_as_intencoes, intencao_de_registro_de_precos")
+    governo = Governo()
+    assert copia_das_intencoes.do_dia(copia_das_intencoes.Portal(governo, lambda s: None), lambda op, argumentos: compras_banco.executar(banco, op, argumentos), dt.date(2027, 1, 4), compras_leitor.Prazo(900)) is None
+    assert governo.pedidos == []
+
+
+def test_antes_da_migracao_a_confirmacao_segue_para_o_estudo(por_confirmar, quem, site, banco):  # noqa: F811
+    banco.execute("DROP TABLE consulta_as_intencoes, intencao_de_registro_de_precos")
+    assert frases.SEM_A_CONSULTA in site.pagina("saude", "/compra", f"processo={por_confirmar}")
+    assert confirma(site, quem, por_confirmar, "licitacao")["statusCode"] == 303
