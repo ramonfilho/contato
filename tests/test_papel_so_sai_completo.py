@@ -175,6 +175,54 @@ def test_a_sugestao_de_tamanhos_em_que_ninguem_mexeu_nao_vira_informacao_da_secr
     assert "informados pela secretaria" not in papel and not POR_PREENCHER.search(papel)
 
 
+def _edita(quem, compra, v, quantidade):  # noqa: F811
+    trocas = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["trocas"]
+    assert certo("compra.trocar_item", usuario_id=quem["saude"], processo_id=compra, visto=trocas[-1]["id"] if trocas else 0,
+                 itens=[{"item_id": v["item_id"], "tipo": None, "codigo": None, "quantidade": quantidade, "texto": "camiseta de malha", "unidade": "unidade"}])["trocou"] == 1
+    return certo("complemento.ler", usuario_id=quem["saude"], processo_id=compra)["pedido"]["variacoes"][0]
+
+
+def test_mudar_a_quantidade_refaz_a_sugestao_dos_tamanhos_e_pede_o_clique_de_novo(banco, quem, site, cadastro):  # noqa: F811
+    """Compra 754, no site, em 02/01/2027: de 100 para 130, os tamanhos ficavam com a soma velha."""
+    compra, v = _com_camisetas(quem)
+    assert _envia(quem, compra, {"item_id": v["item_id"], "nome": v["nome"], "partes": v["partes"], "confirmado": True}, False)["feito"] is True
+    for quantidade in ("130", "90"):
+        nova = _edita(quem, compra, v, quantidade)
+        assert sum(int(p["quantidade"]) for p in nova["partes"]) == int(quantidade) and nova["confirmado"] is False and "nao_fecha" not in nova
+
+
+def test_os_numeros_que_a_pessoa_escreveu_ficam_e_a_soma_velha_nao_prende_nem_vai_a_documento(banco, quem, site, cadastro):  # noqa: F811
+    compra, v = _com_camisetas(quem)
+    dela = {"item_id": v["item_id"], "nome": "tamanho", "partes": [{"nome": "P", "quantidade": "10"}, {"nome": "M", "quantidade": "30"}]}
+    assert _envia(quem, compra, {**dela, "confirmado": True}, False)["feito"] is True
+    nova = _edita(quem, compra, v, "130")
+    assert nova["partes"] == dela["partes"] and nova["confirmado"] is False and nova["nao_fecha"] is True
+    assert _envia(quem, compra, {**dela, "confirmado": False}, False) == {"feito": False, "faltam": ["tamanhos"]}
+    assert "deu 40, e o pedido é de 130" in _envia(quem, compra, {**dela, "confirmado": True}, False)["recusado"]
+    for confirmado in (False, True):
+        assert _envia(quem, compra, {**dela, "confirmado": confirmado}, True)["feito"] is True
+        lida = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
+        assert lida["falta_no_pedido"] == ["tamanhos"] and "10 de tamanho P" not in json.dumps(lida["pedido"], ensure_ascii=False)
+    assert "Falta preencher: Tamanhos." in json.loads(baixa(site, "saude", compra, "pedido&na_tela=1")["body"])["aviso"]
+    ate(quem["saude"], quem["central"], compra, "termo-de-referencia")
+    papel = no_pdf(baixa(site, "saude", compra, "pedido"))
+    assert "130" in papel and "tamanho P" not in papel
+
+
+@pytest.mark.parametrize("erro,falta,volta", [
+    ({"motivo": {"motivo": "A unidade nova precisa de camisetas.", "data": "2020-01-02"}}, ["data"], {"data": "2020-01-02"}),
+    ({"entrega": {"endereco": "Rua", "partes": "1", "prazo_dias": "15", "prazo_uteis": False}}, ["endereco"], {"endereco": "Rua"}),
+    ({"entrega": {"endereco": "Rua A, 10", "partes": "3", "cada_dias": "", "prazo_dias": "15", "prazo_uteis": False}}, ["entrega"], {"partes": "3"})])
+def test_sim_seguir_sempre_segue_e_o_campo_errado_volta_como_ela_escreveu(banco, quem, cadastro, erro, falta, volta):  # noqa: F811
+    compra, v = _com_camisetas(quem)
+    envio = {"usuario_id": quem["saude"], "processo_id": compra, "motivo": {"motivo": "A unidade nova precisa de camisetas.", "data": "2027-05-10"}, "entrega": {"endereco": "Rua A, 10", "partes": "1", "prazo_dias": "15", "prazo_uteis": False},
+             "variacoes": [{"item_id": v["item_id"], "nome": v["nome"], "partes": v["partes"], "confirmado": True}], "plano": {"no_plano": True}, "dotacao": {"codigo": VELHA}, **erro}
+    assert certo("complemento.confirmar", **envio, seguir=False).get("recusado")
+    assert certo("complemento.confirmar", **envio, seguir=True)["feito"] is True
+    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["falta_no_pedido"] == falta
+    assert certo("complemento.ler", usuario_id=quem["saude"], processo_id=compra)["rascunho"]["campos"] == volta
+
+
 def test_os_tamanhos_confirmados_saem_como_sempre(banco, quem, site, cadastro):  # noqa: F811
     compra, v = _com_camisetas(quem)
     assert _envia(quem, compra, {"item_id": v["item_id"], "nome": v["nome"], "partes": v["partes"], "confirmado": True}, False)["feito"] is True
