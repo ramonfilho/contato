@@ -36,7 +36,7 @@ VARIAVEL_DO_EXEMPLO = "CONTATO_TELA_REDATOR_DE_EXEMPLO"
 A_VERBA_NO_CAMPO = "O código da verba não muda neste texto. Ele fica num campo só, e todos os documentos leem dali."
 MONTADOS_POR_REGRA: dict[str, str] = {"requisicao": "contato.requisicao_da_compra"}
 # enquanto a escrita não está ligada, a página não mostra botão apagado: ela diz o que já dá para fazer
-SEM_REDATOR = "O sistema ainda não escreve {oque}. Enquanto isso, confira o pedido e a compra escolhida como modelo. Na página da compra você já pode preencher o responsável e o prazo de cada etapa."
+SEM_REDATOR = "O sistema ainda não escreve {oque}. Enquanto isso, confira o pedido e a compra escolhida como modelo."
 FALTA = re.compile(r"\[FALTA:\s*([^\]]+)\]")
 PARTES = {"fila": ("mudo", "clock", "Na espera"), "escrevendo": ("info", "refresh", "Escrevendo"), "conferindo": ("aviso", "search", "Conferindo"),
           "corrigindo": ("aviso", "refresh", "Corrigindo")}
@@ -518,6 +518,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
              f'<p class="sub">{_e(compra["processo"]["referencia"])}{escrito}</p>{alto}{_abas(base, compra, tipo, de)}{corpo}{acompanha}{fim}')
     if tipo == "pedido":
         miolo += f'<section class="fim-do-documento" id="fim"><div class="acoes-linha">{tc.botao_de_baixar(base, compra, tipo)}{tc.botao_de_voltar(base, compra, de)}</div></section>'
+    miolo += f'<div class="historico-no-fim">{tc._historico(compra)}</div>'          # no fim de toda página, também nas de redação (Ramon, 02/01/2027, às 09:01:17)
     return tc.moldura(nome, miolo, base=base, cascata=cascata, compra=compra, aqui=tipo)
 
 
@@ -617,7 +618,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     lido = fonte.documento(usuario_id, numero, tipo if tipo != "pedido" else "estudo_tecnico", depois_de)
     if lido is None:
         return tc.nao_achou(tela, base, cascata)
-    if metodo == "GET" and tipo == "estudo_tecnico" and redator_ligado(tipo) and tc.estudo_por_confirmar(cascata, lido["compra"]):
+    if metodo == "GET" and tipo == "estudo_tecnico" and tc.estudo_por_confirmar(cascata, lido["compra"]):
         return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}")
     if consulta.get("pedaco") == "1" and tipo != "pedido":
         return _pedaco(tela, fonte, usuario_id, lido, tipo, de, base, cascata)
