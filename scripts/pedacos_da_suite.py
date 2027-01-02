@@ -13,7 +13,7 @@ import sys
 PEDACOS = 4
 # segundos de cada arquivo demorado no GitHub, medidos em 02/01/2027 (o trabalho final escreve a lista de novo a cada rodada). Os outros contam por teste
 SEGUNDOS = {f"tests/test_{a}.py": s for a, s in {
-    "campos_limpos": 875, "forma_da_compra": 373, "fonte_do_dinheiro": 343, "dotacao_da_compra": 341, "percurso_dos_quatro_documentos": 181,
+    "campos_limpos": 1080, "campos_limpos_da_secretaria": 1080, "campos_limpos_no_codigo": 500, "forma_da_compra": 373, "fonte_do_dinheiro": 343, "dotacao_da_compra": 341, "percurso_dos_quatro_documentos": 181,
     "obra": 168, "fonte_no_texto_dos_documentos": 163, "compras_para_escolher": 147, "bancada_da_busca": 142, "compra_em_andamento": 130,
     "tela_dos_precos": 129, "login_por_secretaria": 126, "python_da_nuvem": 107, "redator_na_nuvem": 100, "envio_unico": 97,
     "pedido_pelo_catalogo": 97, "documentos_da_compra": 93, "documentos_diarios_na_nuvem": 82, "compras_piloto": 80, "requisicao_e_liberacoes": 77,

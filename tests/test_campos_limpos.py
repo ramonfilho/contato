@@ -4,7 +4,7 @@ Para que serve: o caractere que não aparece na tela, colado junto do texto, nã
 (tela_do_piloto._campos), e campo novo já nasce coberto: este teste não tem lista de campos.
 Entrada: as telas sobre o banco de teste, nos dois perfis. O teste anda por elas como quem clica: segue os links e envia os formulários que encontra.
 O que acontece: cada formulário é enviado duas vezes, com os valores limpos e com a marca no começo, no meio e no fim de cada campo.
-Saída: as mesmas chamadas ao banco nas duas vezes, e nenhum campo escrito no código das telas que o teste não tenha encontrado numa página."""
+Saída: as mesmas chamadas ao banco nas duas vezes. O percurso da secretaria está em tests/test_campos_limpos_da_secretaria.py, e nenhum campo escrito no código das telas fica fora dos dois, o que tests/test_campos_limpos_no_codigo.py confere."""
 from __future__ import annotations
 
 import datetime as dt
@@ -18,7 +18,7 @@ from urllib.parse import urlencode, urlsplit
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import chamadas_de_ia, db, falta_no_pedido, fornecedores_na_tela, nuvem, processo_da_compra, tela_das_intencoes, tela_de_quem_pede
+from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, processo_da_compra
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
@@ -102,7 +102,7 @@ class Visita:
     """Uma pessoa andando pelas telas. `chamadas` guarda o que cada pedido mandou ao banco e às outras funções."""
 
     def __init__(self, con, monkeypatch, email=None):
-        self.chamadas, self.vistos, self.lidas = [], {}, set()
+        self.chamadas, self.vistos = [], {}
         vez = threading.Lock()              # a página que lê duas coisas juntas tem uma ligação para cada uma na nuvem, e aqui as duas dividem a mesma
 
         def chamar(op, argumentos, leitura_s=None):
@@ -130,21 +130,7 @@ class Visita:
                             "body": corpo if metodo == "POST" else "", "requestContext": {"http": {"method": metodo}, "timeEpoch": 1_798_000_000_000}, "cookies": self.cookies},
                            self.fonte, SEGREDO, BASE)
 
-    def _formularios_novos(self, corpo):
-        for metodo, acao, valores, senhas in _formularios(corpo):
-            quem = (metodo, urlsplit(acao).path, frozenset(valores), valores.get("acao"))
-            if quem not in self.vistos:
-                self.vistos[quem] = (metodo, acao, valores, senhas)
-                yield metodo, acao, valores
-
-    def olhar(self, endereco):
-        """Os formulários de uma página só, sem seguir os links dela, que outra caminhada já segue. Quem os envia é o teste."""
-        r = self.pedir("GET", endereco)
-        assert r["statusCode"] == 200, (endereco, r["statusCode"])
-        return list(self._formularios_novos(r["body"]))
-
     def andar(self, inicio):
-        """De link em link, uma página de cada tipo. O endereço que esta pessoa já abriu em outra caminhada não se abre de novo pelo link, e a compra seguinte do mesmo tipo entra no lugar dele."""
         fila, abertos = [("GET", inicio, None)], set()
         while fila:
             r = self.pedir(*fila.pop(0))
@@ -155,10 +141,14 @@ class Visita:
             if not r["headers"]["content-type"].startswith("text/html"):
                 continue
             for destino in map(html.unescape, re.findall(r'(?:href|data-outros)="([^"]+)"', r["body"])):
-                if destino.startswith(BASE) and "/static/" not in destino and destino not in self.lidas and self._novo(abertos, destino):
-                    self.lidas.add(destino)
+                if destino.startswith(BASE) and "/static/" not in destino and self._novo(abertos, destino):
                     fila.append(("GET", destino, None))
-            fila += [(metodo, acao, valores) for metodo, acao, valores in self._formularios_novos(r["body"]) if not acao.endswith("/sair")]
+            for metodo, acao, valores, senhas in _formularios(r["body"]):
+                quem = (metodo, urlsplit(acao).path, frozenset(valores), valores.get("acao"))
+                if quem not in self.vistos:
+                    self.vistos[quem] = (metodo, acao, valores, senhas)
+                    if not acao.endswith("/sair"):
+                        fila.append((metodo, acao, valores))
 
     @staticmethod
     def _novo(abertos, endereco):
@@ -247,17 +237,8 @@ def _nas_ultimas_etapas(con, monkeypatch, quem):
         yield parada, casa._levar(fonte, quem, compra, parada)
 
 
-ANDADAS = []          # os formulários que a caminhada inteira achou, de uma visita em cada linha
-
-
-def _achados(con, monkeypatch):
-    """Os formulários de todas as páginas. A caminhada leva minutos, e quem só olha o que ela achou usa a do primeiro teste. Rodado sozinho, o teste anda."""
-    if not ANDADAS:
-        _todos(con, monkeypatch)
-    return [achado for vistos in ANDADAS for achado in vistos]
-
-
 def _todos(con, monkeypatch):
+    """As três pessoas, uma depois da outra: quem não entrou, o setor de compras e a secretaria. A secretaria anda por último porque as páginas dela mostram o que o setor enviou."""
     visitas = [Visita(con, monkeypatch)]
     visitas[0].andar(f"{BASE}/entrar?volta={BASE}/pedido")                              # quem perdeu a sessão entra e volta para a página em que estava
     for email in ("central@teste.invalid", "saude@teste.invalid"):
@@ -267,8 +248,8 @@ def _todos(con, monkeypatch):
             compra = _com_um_estudo_escrito(con)
             visitas[-1].andar(f"{BASE}/documento?processo={compra}&tipo=estudo_tecnico&de=compra")
             visitas[-1].andar(f"{BASE}/compra?processo={_com_a_justificativa_por_escrever(con)}")
-            assert visitas[-1].olhar(f"{BASE}/completar?processo={_com_a_divisao_por_confirmar(con)}")
-            assert visitas[-1].olhar(f"{BASE}/compra?processo={_com_outro_orgao_comprando(con)}")
+            visitas[-1].andar(f"{BASE}/completar?processo={_com_a_divisao_por_confirmar(con)}")
+            visitas[-1].andar(f"{BASE}/compra?processo={_com_outro_orgao_comprando(con)}")
             visitas[-1].andar(f"{BASE}/completar?processo={compra}&so=verba")          # a página do campo único, que só aparece num link quando a compra já passou dos preços
         else:
             _com_um_nome_para_conferir(con)
@@ -277,13 +258,7 @@ def _todos(con, monkeypatch):
         visitas[-1].andar(f"{BASE}/")
         for tipo in parecidas.TIPOS:                                                   # a etapa de cada documento, que o processo de teste ainda não alcançou
             visitas[-1].andar(f"{BASE}/compras-parecidas?processo=1&tipo={tipo}&trocar=1")
-    ANDADAS[:] = [list(v.vistos.values()) for v in visitas]
     return visitas
-
-
-# o campo que o código escreve por um nome guardado, e o nome que chega à página. O número do item some dos dois lados
-ESCRITOS_POR_NOME = {"{CAMPO}": {tela_das_intencoes.CAMPO}, "{QUEM_PEDE}": {falta_no_pedido.QUEM_PEDE}, "{QUEM_PEDE}_{c}": {f"{falta_no_pedido.QUEM_PEDE}_{c}" for c, _, _ in tela_de_quem_pede.CAMPOS},
-                     "v{n}ok": {"vnok"}, "v{n}pede": {"vnpede"}}
 
 
 def _sem_numero(campo):
@@ -297,9 +272,10 @@ def _sem_o_documento_novo(chamadas, valores):
     return repr(chamadas) if "documento_id" in valores else re.sub(r"('documento_id': )\d+", r"\1o novo", repr(chamadas))
 
 
-def test_a_marca_invisivel_em_qualquer_campo_de_qualquer_formulario_nao_muda_o_que_vai_ao_banco(con, monkeypatch):
+def _confere_os_envios(visitas):
+    """Envia cada formulário encontrado com os valores limpos e com a marca, e exige as mesmas chamadas. Devolve os endereços que chamaram o banco e as operações."""
     percorridos, com_chamada, operacoes = set(), set(), set()
-    for v in _todos(con, monkeypatch):
+    for v in visitas:
         for metodo, acao, valores, _senhas in list(v.vistos.values()):
             percorridos |= {(urlsplit(acao).path, valores.get("acao", ""), _sem_numero(campo)) for campo in valores}
             if acao.endswith("/sair"):
@@ -313,32 +289,17 @@ def test_a_marca_invisivel_em_qualquer_campo_de_qualquer_formulario_nao_muda_o_q
             if v.chamadas:
                 com_chamada.add(urlsplit(acao).path)
     print(f"\ncampos percorridos: {len(percorridos)}, nomes diferentes: {len({c for _, _, c in percorridos})}, formulários: {len({(p, a) for p, a, _ in percorridos})}")
+    return com_chamada, operacoes
+
+
+def test_a_marca_invisivel_nos_formularios_de_quem_nao_entrou_e_do_setor_de_compras_nao_muda_o_que_vai_ao_banco(con, monkeypatch):
+    """O par deste teste, com os formulários da secretaria, é tests/test_campos_limpos_da_secretaria.py. São dois arquivos porque cada um leva minutos, e a suíte divide o trabalho por arquivo."""
+    com_chamada, operacoes = _confere_os_envios(_todos(con, monkeypatch)[:2])
     assert com_chamada >= {f"{BASE}/{r}" for r in ("entrar", "pedido", "usuarios", "busca", "fornecedores", "custo-ia", "compras-parecidas")}
     assert operacoes >= {"pedido.encaixar", "pedido.abrir", "acesso.criar_usuario", "compras_para_escolher.escolher"}
 
 
-def test_nenhum_campo_escrito_no_codigo_das_telas_ficou_fora_do_percurso(con, monkeypatch):
-    achados = {_sem_numero(campo) for _, _, valores, _ in _achados(con, monkeypatch) for campo in valores}
-    no_codigo = set()
-    for arquivo in FONTES:
-        texto = arquivo.read_text(encoding="utf-8")
-        no_codigo |= {re.sub(r"\{n\}$", "n", nome) for nome in re.findall(r'<(?:input|textarea|select|button)\b[^>]*?\bname="([^"]+)"', texto)}
-        no_codigo |= set(re.findall(r'_campo_select\("[^"]+", "([^"]+)"', texto))
-    assert ESCRITOS_POR_NOME.keys() <= no_codigo
-    no_codigo = {certo for nome in no_codigo for certo in ESCRITOS_POR_NOME.get(nome, {nome})}
-    assert no_codigo - achados - {"{nome}", "{k}", "{_e(k)}", "{c}", "{id_}", "v{v["} - {"volta", "v_n"} == set()    # os seis são moldes, e os nomes que eles recebem estão no percurso
-    # v_n são as opções à vista da linha do pedido: elas só movem a lista do item no navegador, e o servidor não as lê
-    # volta é a página em que a pessoa estava quando a sessão acabou. Ninguém a escreve, e quem a confere é tests/test_pacote_de_interface.py
-
-
-def test_a_senha_nunca_e_limpa_e_os_outros_campos_sempre(con, monkeypatch):
-    for _metodo, _acao, valores, senhas in _achados(con, monkeypatch):
-        sujos = {k: SUJO(x or "x") for k, x in valores.items()}
-        lidos = tela._formulario({"body": urlencode(sujos)}, 10**6)
-        assert {k for k in lidos if lidos[k] == sujos[k]} == senhas == set(valores).intersection(tela.CAMPOS_CRUS)
-        # o texto de uma parte de documento é o único que guarda a quebra de linha, e cada linha dele sai limpa
-        como = lambda k: tela.limpo_com_linhas if k in tela.CAMPOS_COM_LINHAS else tela.limpo  # noqa: E731
-        assert all(lidos[k] == como(k)(x or "x") for k, x in valores.items() if k not in senhas)
+def test_a_senha_com_marca_entra_como_foi_escrita_e_so_assim(con, monkeypatch):
     chave = "chave\ufeffde teste\u200b "                                              # quem criou a senha assim entra com ela, e só com ela
     acesso.criar_usuario(con, prefeitura="contagem", email="marca@teste.invalid", nome="M", papel="central", senha_clara=chave)
     v = Visita(con, monkeypatch)
