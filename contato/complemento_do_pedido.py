@@ -60,7 +60,7 @@ ACONTECEU = {"acabou": ("Acabou", "{} precisa repor {}, porque o estoque acabou.
 ACABOU_O_SERVICO = "{} precisa de {}, porque o serviço que havia acabou."          # serviço não fica em estoque
 LETRAS_DO_MOTIVO, LETRAS_DO_OUTRO = 1000, 300
 ESTAVA_NOS_DOCUMENTOS = "O código estava escrito nos documentos desta compra."
-CONFIRMAR = {"motivo": "confirmar o motivo e a data", "entrega": "confirmar a entrega", "variacao": "confirmar os tamanhos", "plano": "dizer se a compra está no plano anual", "dotacao": "confirmar a dotação"}
+CONFIRMAR = {"motivo": "confirmar o motivo e a data", "entrega": "confirmar a entrega", "plano": "dizer se a compra está no plano anual", "dotacao": "confirmar a dotação"}
 NO_CONTRATO = {"motivo": "motivo", "entrega": "entrega", "plano": "linha_do_plano", "dotacao": "dotacao"}
 
 
@@ -649,9 +649,11 @@ def sem_o_item_de_antes(rascunho: dict[str, Any], trocas: list[dict[str, Any]], 
         mudou.setdefault(m["item_id"], m["antes"]["texto"] if m["antes"] else "")
     if desde and itens is not None and campos.get("motivo") and not motivo_da_pessoa(campos, quem, troca_do_item.itens_de_antes(itens, desde)):
         campos["motivo"] = ""          # a frase do programa sai de novo, com os itens e as quantidades de agora
+    campos = {k: v for k, v in campos.items() if not (desde and re.fullmatch(r"v\d+ok", k))}          # com a quantidade nova, os tamanhos se confirmam de novo
     for item_id, texto in mudou.items():
         dela = [(campos.pop(f"v{item_id}n{k}", "").strip(), campos.pop(f"v{item_id}q{k}", "").strip()) for k in range(100)]
         nome = campos.pop(f"v{item_id}", "") or "tamanhos"
+        campos.pop(f"v{item_id}pede", None)
         if outro and (ditas := ", ".join(f"{n or 'sem nome'}: {q or 'sem quantidade'}" for n, q in dela if n or q)):
             do_item.append({"nome": f"{nome[:1].upper()}{nome[1:]} de {texto}, ainda sem confirmar", "texto": ditas})
     if outro:          # o modelo é escolhido de novo para o item novo
@@ -971,11 +973,14 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
     _se_outra_confirmou(p["gravadas"], usuario_id, visto)
     responde = None if quem_pede is None else responsavel_do_pedido.conferir(con, usuario_id, p["secretaria_id"], p["responsavel"], quem_pede)
     faltam, sem_responsavel = _vazios(p, motivo, entrega, plano, dotacao), responde["falta"] if responde else falta_no_pedido.falta_no_responsavel(p["responsavel"])
+    faltam = [c for c in falta_no_pedido.NOMES if c in faltam or c == "tamanhos" and any(v.get("confirmado") is False for v in variacoes)]
     if not seguir and (faltam or sem_responsavel):
         return {"feito": False, "faltam": [*(["responsavel"] if sem_responsavel else []), *faltam]}
     incompletos = [a for a, campos in falta_no_pedido.DO_ASSUNTO.items() if any(c in faltam for c in campos)]
+    sem_o_sim = [v["item_id"] for v in variacoes if v.get("confirmado") is False and "item_id" in v]          # a página aberta antes de 02/01/2027 não pergunta, e o envio dela confirma como antes
     itens, antes = {i["id"]: i for i in p["itens"]}, {(g["assunto"], g["item_id"]): g for g in p["gravadas"]}
     novos: list[tuple[str, int | None, dict[str, Any]]] = []
+    por_confirmar: list[tuple[str, int | None, dict[str, Any]]] = []
     if "motivo" not in incompletos:
         novos.append(("motivo", None, {**_do_govplan(antes.get(("motivo", None))), **_motivo_conferido(motivo, p["outros_pedidos"], hoje, p["itens"], p["nome"])}))
     if "entrega" not in incompletos:
@@ -983,7 +988,7 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
     for v in variacoes:
         if v.get("item_id") not in itens:
             raise ComplementoInvalido("o item não é deste pedido")
-        novos.append(("variacao", v["item_id"], _variacao_conferida(itens[v["item_id"]], v)))
+        (por_confirmar if v["item_id"] in sem_o_sim else novos).append(("variacao", v["item_id"], _variacao_conferida(itens[v["item_id"]], v)))
     if not plano.get("depois") and "plano" not in incompletos:                          # a página aberta antes de 31/12/2026, que ainda esperava a linha do plano
         novos.append(("plano", None, _plano_conferido(plano, linhas_do_plano(con, p["secretaria"]), ano_da_compra(hoje))))
     if "dotacao" not in incompletos:
@@ -995,6 +1000,11 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
         _gravar_o_conferido(a, usuario_id, processo_id, novos)
         if responde:
             responsavel_do_pedido.gravar(a, usuario_id, processo_id, responde)
+        for assunto, item_id, valor in por_confirmar:          # ela seguiu sem confirmar: fica o que ela escreveu, e a sugestão em que ela não mexeu continua do sistema
+            dela = antes.get((assunto, item_id))
+            igual = dela is not None and {k: x for k, x in dela["valor"].items() if k != falta_no_pedido.SEGUIU} == json.loads(json.dumps(valor, default=float))
+            if not igual or dela["confirmado"] or not dela["valor"].get(falta_no_pedido.SEGUIU):
+                _gravar(a, usuario_id, processo_id, assunto, item_id, {**valor, falta_no_pedido.SEGUIU: True}, dela["opcoes"] if dela else [], dela["origem"] if igual else troca_do_item.DA_PESSOA)
         for assunto in incompletos:
             dela = antes.get((assunto, None))
             _gravar(a, usuario_id, processo_id, assunto, None, {**_pela_metade(assunto, motivo, entrega, p, hoje, dela["valor"] if dela else {}), falta_no_pedido.SEGUIU: True}, dela["opcoes"] if dela else [],
@@ -1111,11 +1121,23 @@ def do_banco(v: db.Conexao, processo_id: int, itens: list[dict[str, Any]]) -> di
     return no_formato(_gravadas(v, processo_id), itens)
 
 
+INFORMADOS = {"tamanho": "Tamanhos informados", "cor": "Cores informadas", "modelo": "Modelos informados"}
+
+
+def tamanhos_no_papel(v: dict[str, Any]) -> str:
+    """A divisão do item, como sai no papel. A que a pessoa escreveu e não confirmou diz de quem veio, sem marca de falta (02/01/2027). A sugestão do sistema em que ninguém mexeu não sai, porque ninguém a informou."""
+    if v["confirmado"]:
+        return v["texto"]
+    return f"{INFORMADOS[v['nome']]} pela secretaria. {v['texto']}" if v.get("partes") and v["origem"] in (troca_do_item.DA_PESSOA, troca_do_item.DE_ANTES) else ""
+
+
 def para_o_documento(pedido: dict[str, Any]) -> list[dict[str, str]]:
     """As frases que entram no documento. A que a pessoa ainda não confirmou leva o aviso que a tela pinta."""
     saida = []
     for assunto, uns in (("motivo", [pedido.get("motivo")]), ("entrega", [pedido["entrega"]]), ("variacao", pedido["variacoes"]), ("plano", [pedido["linha_do_plano"]]), ("dotacao", [pedido["dotacao"]])):
         for um in uns:
-            if um and um["texto"]:
+            if assunto == "variacao":
+                saida += [{"assunto": assunto, "texto": dito}] if (dito := tamanhos_no_papel(um)) else []
+            elif um and um["texto"]:
                 saida.append({"assunto": assunto, "texto": um["texto"] + ("" if um["confirmado"] else f" [FALTA: {CONFIRMAR[assunto]}]")})
     return saida

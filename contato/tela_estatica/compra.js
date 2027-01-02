@@ -274,20 +274,21 @@
       responsavel: function () { return !um.quem_pede || !!um.quem_pede.value && faltamDele().every(function (c) { return !!um['quem_pede_' + c].value.trim(); }); },
       motivo: function () { var qual = clicado(); return qual ? qual !== 'outro' || dizAlgo(um.outro.value) : dizAlgo(um.motivo.value); },
       data: function () { return temTexto('data'); }, endereco: function () { return temTexto('endereco'); }, entrega: function () { return temTexto('partes') && temTexto('prazo_dias'); },
+      tamanhos: function (c) { return $('input[type="checkbox"]', c).checked; },
       plano: function () { return !!$('[name="plano"]:checked', completar); },
       verba: function () { var c = $('[name="dotacao"]:checked', completar); return !!c && c.value !== 'outra' || !!um.dotacao_mais && !!um.dotacao_mais.value; }
     };
     var vazios = function () {
       return todos('[data-obrigatorio]', completar).filter(function (c) {
         var tem = c.getAttribute('data-tem'), conta = cheio[c.getAttribute('data-obrigatorio')];
-        return tem !== null ? !tem : conta ? !conta() : false;
+        return tem !== null ? !tem : conta ? !conta(c) : false;
       });
     };
     // com campo vazio não há botão de baixar no alto: o lugar dele é do Completar o pedido. Quando o servidor já diz que falta campo, só este vem, e fica
     var completa = $('.cabeca-compra a[href$="#primeiro-vazio"]'), baixar = $('.cabeca-compra a[data-ui-baixa]');
     var atencao = $('[data-atencao]'), osVazios = function () {
       var faltam = vazios();
-      if (atencao) { atencao.hidden = !faltam.length; }
+      if (atencao) { atencao.hidden = !faltam.some(function (c) { return c.getAttribute('data-tem') === null; }); }      // data-tem é o que só se lê aqui
       if (baixar && completa) { baixar.hidden = !!faltam.length; completa.hidden = !faltam.length; }
       if (asTres && !semModelo()) { asTres.classList.remove('sem-preencher'); }
       todos('[data-obrigatorio].sem-preencher', completar).forEach(function (c) { if (faltam.indexOf(c) < 0) { c.classList.remove('sem-preencher'); } });
@@ -304,6 +305,16 @@
       var primeiro = todos('input,textarea,select,a', faltam[0]).filter(function (c) { return c.offsetParent && !c.disabled; })[0];
       faltam[0].scrollIntoView({ block: 'center' }); if (primeiro) { primeiro.focus({ preventScroll: true }); }
     };
+    // dos preços em diante o endereço e o motivo não podem ficar vazios: o que está gravado volta ao campo, com a linha cinza, e a pessoa o vê antes de seguir. Só nessa página eles trazem o que está gravado
+    var oDeAntes = function () {
+      var era = um.endereco && !um.endereco.value.trim() ? um.endereco.getAttribute('data-gravado') : '', doMotivo = $('[data-motivo-gravado]', completar), m = doMotivo && !cheio.motivo() ? JSON.parse(doMotivo.getAttribute('data-motivo-gravado')) : null;
+      if (era) { um.endereco.value = era; um.endereco.dispatchEvent(new Event('input', { bubbles: true })); $('[data-voltou-de="endereco"]', completar).hidden = false; }
+      if (m) {
+        todos('[name="aconteceu"]', completar).forEach(function (r) { r.checked = r.value === m.aconteceu; });
+        um.outro.value = m.outro; um.motivo.value = m.motivo; um.motivo.dispatchEvent(new Event('input', { bubbles: true })); $('[data-voltou-de="motivo"]', completar).hidden = false;
+      }
+      return !!era || !!m;
+    };
     if (completar.classList.contains('do-pedido')) {
       completar.noValidate = true;
       completar.addEventListener('input', osVazios); completar.addEventListener('change', osVazios);
@@ -313,16 +324,18 @@
       });
       window.addEventListener('submit', function (e) {
         // o motivo apagado, com o clique ainda marcado: a frase pronta volta ao campo, e a pessoa a vê antes de seguir
-        if (e.target === completar && frases[clicado()] && !um.motivo.value.trim()) {
+        var semAFrase = e.target === completar && frases[clicado()] && !um.motivo.value.trim(), deAntes = e.target === completar && oDeAntes();
+        if (semAFrase || deAntes) {
           e.preventDefault(); e.stopImmediatePropagation();
-          pronta.click(); voltou.hidden = false; aFrase.scrollIntoView({ block: 'center' }); return;
+          if (semAFrase) { pronta.click(); voltou.hidden = false; }
+          todos('[data-voltou-a-frase],[data-voltou-de]', completar).filter(function (l) { return l.offsetParent; })[0].parentNode.scrollIntoView({ block: 'center' }); return;
         }
         var b = e.submitter, faltam = e.target === completar && !(b && b.value === 'seguir') && !um.seguir ? vazios() : [];
         if (e.target === completar && semModelo() && asTres.getAttribute('data-escolhida') === 'sem_modelo') { segueSemModelo(); }      // ela já tinha escolhido seguir sem
         var semEla = e.target === completar && semModelo();
         if (!faltam.length && !semEla || !window.UI) { return; }
         e.preventDefault(); e.stopImmediatePropagation();
-        var nomes = faltam.map(function (c) { return c.getAttribute('data-nome'); }).concat(semEla ? 'Compra que serve de modelo' : []), ultimo = nomes.pop(), varios = nomes.length > 0;
+        var nomes = faltam.map(function (c) { return c.getAttribute('data-nome'); }).filter(function (n, i, t) { return t.indexOf(n) === i; }).concat(semEla ? 'Compra que serve de modelo' : []), ultimo = nomes.pop(), varios = nomes.length > 0;
         window.UI.pergunta({ titulo: !faltam.length ? 'Nenhuma compra foi escolhida como modelo. Deseja seguir sem modelo?' : (varios ? 'Campos ' + nomes.join(', ') + ' e ' : 'Campo ') + ultimo + (varios ? ' não preenchidos' : ' não preenchido') + ', deseja seguir sem preencher?', sim: 'Sim, seguir', nao: faltam.length ? 'Não, preencher' : 'Não, escolher' }).then(function (r) {
           if (r !== 'sim') {
             setTimeout(function () {
@@ -372,8 +385,9 @@
     }
     // com uma entrega só, não há de quanto em quanto tempo
     var oIntervalo = function () { if (!um.partes) { return; } var varias = /^\s*0*([2-9]|[1-9]\d+)\s*$/.test(um.partes.value); $('[data-intervalo]', completar).hidden = !varias; um.cada_dias.disabled = !varias; };
-    completar.addEventListener('input', function (e) { oMotivo(); oIntervalo(); if (e.target === um.motivo) { voltou.hidden = true; } });
-    completar.addEventListener('change', function (e) { oMotivo(); oIntervalo(); if (e.target.name === 'aconteceu') { voltou.hidden = true; } });
+    var confereu = function (de) { var linha = $('[data-voltou-de="' + de + '"]', completar); if (linha) { linha.hidden = true; } };
+    completar.addEventListener('input', function (e) { oMotivo(); oIntervalo(); if (e.target === um.motivo) { voltou.hidden = true; } if (e.target === um.motivo || e.target === um.outro) { confereu('motivo'); } if (e.target === um.endereco) { confereu('endereco'); } });
+    completar.addEventListener('change', function (e) { oMotivo(); oIntervalo(); if (e.target.name === 'aconteceu') { voltou.hidden = true; confereu('motivo'); } });
     oMotivo(); oIntervalo(); quemPede();
     window.addEventListener('resize', oMotivo, { passive: true }); if (document.fonts) { document.fonts.ready.then(function () { medido = ''; oMotivo(); }); }
     // a página recusada e o rascunho voltam com o que a pessoa escreveu, e isso já é dela. O que o pacote de interface devolveu antes deste arquivo ligar também: o campo está diferente do que veio do servidor

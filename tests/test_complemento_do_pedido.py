@@ -122,7 +122,7 @@ def test_sem_compra_que_sirva_de_base_o_campo_vem_em_branco(texto):
     assert valor["partes"] == [] and "Escreva pela lista de quem vai usar" in origem
     gravada = {"assunto": "variacao", "item_id": 1, "valor": valor, "origem": origem, "confirmado": False, "usuario_id": 1, "gravado_em": "2026-12-27"}
     pedido = c.no_formato([gravada], [_item(texto, id=1)])
-    assert c.para_o_documento({**dict.fromkeys(("entrega", "linha_do_plano", "dotacao")), **pedido})[0]["texto"].endswith("[FALTA: confirmar os tamanhos]")
+    assert c.para_o_documento({**dict.fromkeys(("entrega", "linha_do_plano", "dotacao")), **pedido}) == [], "a sugestão em que ninguém mexeu não sai no papel"
 
 
 def test_toda_divisao_do_arquivo_tem_as_compras_de_onde_saiu():
