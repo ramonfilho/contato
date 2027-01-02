@@ -69,7 +69,7 @@ def test_do_pedido_aberto_ao_documento_da_demanda_em_dois_cliques(con, fonte, sa
     """A pessoa diz que a compra está no plano e confirma. O modelo só ordena as opções da verba, e o motivo é um clique, que escreve a frase."""
     orcamento_da_prefeitura.carregar(con)
     ditas = {}
-    monkeypatch.setattr(tela, "perguntar_ao_modelo", lambda perguntas: ditas.update(perguntas) or {"dotacao": "DOTACOES: 2, 1, 3"})
+    monkeypatch.setattr(tela, "perguntar_ao_modelo", lambda perguntas, falhas: ditas.update(perguntas) or {"dotacao": "DOTACOES: 2, 1, 3"})
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
     assert "Linha 7" not in corpo and 'type="date"' not in corpo and "data-falta-o-porque" in corpo and 'data-perguntar="dotacao"' in corpo
     assert not re.search(r'name="plano" type="radio" value="[^"]*" checked', corpo), "o sistema não responde pela pessoa"
@@ -134,6 +134,61 @@ def test_a_quantidade_e_dita_no_plural():
         "40 unidades", "12 meses", "1 caixa", "3,5 kg", "200 resmas"]
 
 
+@pytest.mark.parametrize("hoje, sai", [
+    (date(2027, 1, 4), date(2027, 4, 5)),             # domingo
+    (date(2027, 1, 5), date(2027, 4, 5)),             # segunda, e a sugestão fica nela
+    (date(2026, 12, 26), date(2027, 3, 29)),          # Sexta-feira da Paixão
+    (date(2027, 8, 4), date(2027, 11, 3)),            # Finados, numa terça
+    (date(2027, 10, 2), date(2028, 1, 3)),            # véspera do Ano Novo: a sugestão passa para o ano seguinte, e o plano e a lei são os dele
+])
+def test_a_data_sugerida_e_sempre_um_dia_util(hoje, sai):
+    assert complemento_do_pedido.dia_da_compra(hoje) == sai and complemento_do_pedido.ano_da_compra(hoje) == sai.year
+    assert complemento_do_pedido.sugerir_motivo("Secretaria Municipal de Saúde", [], hoje)[0]["data"] == sai.isoformat()
+
+
+def test_a_data_que_a_pessoa_escreve_nao_anda_para_o_dia_util(con, fonte, saude, pedido, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(tela, "perguntar_ao_modelo", lambda perguntas, falhas: {})
+    domingo = HOJE + timedelta(days=30 + (6 - (HOJE + timedelta(days=30)).weekday()))
+    corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
+    campos = _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "outra", "dotacao_outra": "1131.10.301.0016.2110.33903000"}
+    assert tratar(fonte, "/completar", "POST", campos | {"data": domingo.strftime("%d/%m/%Y")}, sessao=saude)["statusCode"] == 303
+    with acesso_do_piloto.acao_do_usuario(con, con.execute("SELECT usuario_id FROM complemento_do_pedido WHERE assunto = 'motivo' AND confirmado ORDER BY id DESC LIMIT 1").fetchone()[0]) as a:
+        gravada = a.execute("SELECT valor FROM complemento_do_pedido WHERE assunto = 'motivo' AND confirmado ORDER BY id DESC LIMIT 1").fetchone()[0]
+    assert domingo.weekday() == 6 and gravada["data"] == domingo.isoformat()
+
+
+def test_sem_resposta_da_ia_a_pagina_avisa_deixa_a_do_programa_marcada_e_grava_o_motivo(con, fonte, saude, pedido, monkeypatch):  # noqa: F811
+    """Entrada 1409 do registro de decisões, de 01/01/2027. O tempo é o que a IA pediu e, sem ele, 30 segundos."""
+    orcamento_da_prefeitura.carregar(con)
+    consulta, pede = f"processo={pedido}", {"token": tok(saude), "processo": pedido, "acao": "modelo"}
+    abre_a_pagina = lambda: tratar(fonte, "/completar", consulta=consulta, sessao=saude)["body"]          # noqa: E731
+    primeira = re.search(r'name="dotacao" type="radio" value="([^"]+)" checked', abre_a_pagina()).group(1)
+    origens = lambda: [l["origem"] for l in con.execute("SELECT origem FROM complemento_do_pedido WHERE processo_id = %s AND assunto = 'dotacao' ORDER BY id", (pedido,)).fetchall()]          # noqa: E731
+
+    def falha(erro, espera_s=None, resposta=None):
+        monkeypatch.setattr(tela, "perguntar_ao_modelo", lambda perguntas, falhas: falhas.update({} if resposta else {"dotacao": {"erro": erro, "espera_s": espera_s}}) or resposta or {})
+        return tratar(fonte, "/completar", "POST", pede, sessao=saude)["body"]
+    cheia = falha("HTTP 429 rate_limit_error: limite por minuto", 45)
+    assert "A IA não respondeu agora." in cheia and "em 45 segundos</span>." in cheia and 'data-tenta-de-novo="45"' in cheia and "Motivo: muitas pessoas usaram o sistema no mesmo minuto." in cheia
+    assert f'value="{primeira}" checked' in cheia and "limite por minuto" not in cheia, "a primeira do programa fica marcada, e o erro cru não vai à tela"
+    assert len(origens()) == 2 and re.search(r" A IA não ordenou as verbas em \d\d/\d\d/\d{4}, às \d\d:\d\d: muitas pessoas usaram o sistema no mesmo minuto \(HTTP 429\)\.$", origens()[-1])
+    falha("HTTP 429 rate_limit_error: limite por minuto", 45)
+    assert len(origens()) == 2, "a mesma falha de novo não vira outra linha"
+    assert "em 30 segundos" in falha("TimeoutError") and origens()[-1].count("A IA não ordenou") == 1 and origens()[-1].endswith(": a IA passou de 20 segundos sem responder.")
+    assert "o serviço de IA está fora do ar." in falha("", resposta={"dotacao": "não sei"}) and "a resposta veio sem a ordem das verbas" in origens()[-1]
+    aberta = abre_a_pagina()
+    assert "A IA não ordenou" not in aberta and 'data-perguntar="dotacao"' in aberta and "<template data-molde-sem-ia>" in aberta, "a página aberta de novo tenta de novo"
+    certa = falha("", resposta={"dotacao": "DOTACOES: 2, 1, 3"})
+    assert "data-sem-ia" not in certa and f'value="{primeira}" checked' not in certa and "A IA não ordenou" not in origens()[-1]
+
+
+def test_sem_verba_sugerida_a_falta_da_ia_nao_e_noticia(fonte, saude, pedido, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(tela, "perguntar_ao_modelo", lambda perguntas, falhas: falhas.update({"dotacao": {"erro": "TimeoutError", "espera_s": None}}) or {})
+    corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
+    volta = tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "modelo"}, sessao=saude)["body"]
+    assert "sem-ia" not in corpo + volta and 'value="outra" checked' in volta
+
+
 def test_da_pesquisa_de_precos_em_diante_os_dados_nao_mudam_mais():
     assert [e for e in (None, "pedido", "modelo", "estudo-tecnico", "pesquisa-de-precos", "termo-de-referencia", "conferencia", "requisicao", "edital", "contrato")
             if complemento_do_pedido.ainda_muda(e)] == [None, "pedido", "modelo", "estudo-tecnico"]
@@ -143,7 +198,7 @@ def test_o_banco_recusa_confirmar_depois_dos_precos(con, fonte, saude, pedido, m
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
     monkeypatch.setattr(complemento_do_pedido, "ainda_muda", lambda _etapa: False)
     r = tratar(fonte, "/completar", "POST", _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "registro"}, sessao=saude)
-    assert r["statusCode"] == 400 and "estes dados não mudam mais" in r["body"]
+    assert r["statusCode"] == 400 and "agora só mudam o endereço e o motivo" in r["body"]
 
 
 # As três perguntas que mexem no preço (Decisão 318, 27/12/2026). O exemplo é de mentira, no formato de contato/medidas_do_preco.py
@@ -197,7 +252,7 @@ def test_cada_secretaria_so_ve_e_so_grava_a_verba_dela(con, fonte, saude, pedido
     antiga = {"chave": "18715508000131-1-000208/2026", "objeto": "papel sulfite", "publicada_em": HOJE.isoformat(), "unidade": "Saúde", "enderecos": [], "prazo": None, "forma": None, "secretaria": "saude",
               "dotacoes": ["1123.12.122.0001.2069.33903000", "1131.10.301.0016.2110.33903000"]}      # a compra feita para as duas secretarias traz a dotação das duas
     monkeypatch.setattr(complemento_do_pedido, "compras_antigas", lambda *a: ([dict(antiga)], [dict(antiga)]))
-    monkeypatch.setattr(tela, "perguntar_ao_modelo", lambda perguntas: {"dotacao": "DOTACOES: 1, 2, 3"})
+    monkeypatch.setattr(tela, "perguntar_ao_modelo", lambda perguntas, falhas: {"dotacao": "DOTACOES: 1, 2, 3"})
     pede = {"token": tok(saude), "processo": pedido}
     envia = lambda **mais: tratar(fonte, "/completar", "POST", pede | mais, sessao=saude)
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
@@ -290,7 +345,7 @@ def test_tudo_o_que_a_pagina_grava_passa_com_o_usuario_do_ar(con, fonte, saude, 
     r = abre(fonte, saude, [("papel sulfite a4", "30")], escolhas={1: "material:1001"})
     novo = re.search(r"processo=(\d+)", r["headers"]["location"]).group(1)
     pede = {"token": tok(saude), "processo": novo}
-    monkeypatch.setattr(tela, "perguntar_ao_modelo", lambda perguntas: {"dotacao": "DOTACOES: 2, 1, 3"})
+    monkeypatch.setattr(tela, "perguntar_ao_modelo", lambda perguntas, falhas: {"dotacao": "DOTACOES: 2, 1, 3"})
     trocado = tratar(fonte, "/completar", "POST", pede | {"acao": "modelo"}, sessao=saude)["body"]
     assert re.search(r'name="dotacao" type="radio" value="1131[\d.]+" checked', trocado)
     con.execute("RESET ROLE")                                       # a pesquisa das medidas quem grava é outra peça

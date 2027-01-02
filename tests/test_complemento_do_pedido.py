@@ -108,10 +108,34 @@ def test_o_modelo_recebe_o_que_a_anthropic_aceita(monkeypatch):
                                                                                                 "usage": {"input_tokens": 3000, "output_tokens": 100}})
     monkeypatch.setitem(tela_do_complemento.MODELOS, "outra", "claude-sonnet-5-6")
     perguntas = {k: {"sistema": "s", "texto": "t", "modelo": m} for k, m in tela_do_complemento.MODELOS.items()}
-    assert tela.perguntar_ao_modelo(perguntas) == dict.fromkeys(tela_do_complemento.MODELOS, "ASSUNTOS: 1")
-    assert {p["model"] for p in pedidos} == set(tela_do_complemento.MODELOS.values())
+    assert tela.perguntar_ao_modelo(perguntas, falhas := {}) == dict.fromkeys(tela_do_complemento.MODELOS, "ASSUNTOS: 1")
+    assert falhas == {} and {p["model"] for p in pedidos} == set(tela_do_complemento.MODELOS.values())
     assert all("thinking" not in p and "temperature" not in p and p["max_tokens"] >= 1000 for p in pedidos)
     assert tela.custo_da_resposta("claude-sonnet-5-6", {"input_tokens": 3000, "output_tokens": 100}) == pytest.approx(0.007)
+
+
+@pytest.mark.parametrize(("erro", "motivo", "detalhe"), [
+    ("HTTP 429 rate_limit_error: x", "muitas pessoas usaram o sistema no mesmo minuto", " (HTTP 429)"), ("TimeoutError", "a IA passou de 20 segundos sem responder", ""),
+    ("HTTP 529 overloaded_error: x", "o serviço de IA está fora do ar", " (HTTP 529)"), ("HTTP 400 invalid_request_error: credit balance", "o serviço de IA está fora do ar", " (HTTP 400)"),
+    ("sem a chave: x", "o serviço de IA está fora do ar", " (sem a chave)"), ("ConnectionError", "o serviço de IA está fora do ar", " (a chamada falhou)"),
+    ("", "o serviço de IA está fora do ar", " (a resposta veio sem a ordem das verbas)")])
+def test_o_porque_da_falha_da_ia_sai_em_palavras_de_quem_le(erro, motivo, detalhe):
+    from contato import tela_do_piloto
+    assert tela_do_complemento.porque_da_falha(erro) == (motivo, motivo + detalhe) and tela_do_piloto.TEMPO_DO_COMPLEMENTO_S == 20, "o aviso diz 20 segundos"
+
+
+def test_a_falha_da_chamada_chega_a_tela_com_o_tempo_que_a_ia_pediu(monkeypatch):
+    from contato import juiz_da_base_de_leitura as juiz
+    from contato import tela_do_piloto as tela
+    monkeypatch.delenv(juiz.VARIAVEL_DO_PARAMETRO, raising=False)
+    assert tela.perguntar_ao_modelo({"dotacao": {}}, falhas := {}) == {} and falhas["dotacao"]["erro"].startswith("sem a chave")
+    erro = juiz.ErroDoJuiz("HTTP 429 rate_limit_error: x")
+    erro.espera_s = 45
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "/x")
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda _nome: "k")
+    monkeypatch.setattr(juiz, "chamar", lambda *_a, **_k: (_ for _ in ()).throw(erro))
+    assert tela.perguntar_ao_modelo({"dotacao": {"sistema": "s", "texto": "t", "modelo": "claude-sonnet-5-6"}}, falhas := {}) == {}
+    assert falhas == {"dotacao": {"erro": "HTTP 429 rate_limit_error: x", "espera_s": 45}}
 
 
 def test_o_nome_da_acao_perde_a_maiuscula_das_palavras_curtas():

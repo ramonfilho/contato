@@ -173,16 +173,17 @@ def anos_da_rotina(hoje: dt.date) -> list[int]:
 
 # ---------- o número da demanda que a pessoa escreve ----------
 
-NUMERO_ESCRITO = re.compile(r"\d+(?:\s*[/-]\s*\d+)*")
+# Um número só, com o ano depois de barra, traço, ponto, espaço ou "de". Dois números no campo não dizem qual é a demanda
+NUMERO_ESCRITO = re.compile(r"\D*0*(\d{1,5})(?:(?:\s*(?:[/\\.\-\u2013]|de)\s*|\s+)(\d{4}|\d{2}))?\D*", re.IGNORECASE)
+MILHAR = re.compile(r"(?<!\d)(\d{1,2})\.(\d{3})(?!\d)")
 
 
 def ler_demanda(escrito: object, ano_da_compra: int) -> tuple[int, int] | None:
-    """(o número, o ano) da demanda escrita por uma pessoa: 630/2026, 630-2026, 630/26 ou 630. Sem o ano, vale o da compra. O ano pela metade (630/202) não é lido."""
-    achado = NUMERO_ESCRITO.search(re.sub(r"(?<=\d)\.(?=\d{3}(?!\d))", "", str(escrito or "")))
-    numero, *resto = re.split(r"\s*[/-]\s*", achado[0]) if achado else [""]
-    if not 1 <= len(numero.lstrip("0")) <= 5 or len(resto) > 1 or resto and len(resto[0]) not in (2, 4):
+    """(o número, o ano) da demanda escrita por uma pessoa: 630/2026, 630-2026, 630/26, 630 de 2026, 1.541/2026 ou 630. Sem o ano, vale o da compra. O ano pela metade (630/202) não é lido."""
+    achado = NUMERO_ESCRITO.fullmatch(MILHAR.sub(r"\1\2", str(escrito or "")))
+    if achado is None or not int(achado[1]):
         return None
-    return int(numero), ano_da_compra if not resto else int(resto[0]) + (2000 if len(resto[0]) == 2 else 0)
+    return int(achado[1]), ano_da_compra if not achado[2] else int(achado[2]) + (2000 if len(achado[2]) == 2 else 0)
 
 
 def procurar_demanda(escrito: object, demandas: Mapping[str, Sequence[Mapping[str, Any]]], ano_da_compra: int) -> dict[str, Any]:

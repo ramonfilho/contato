@@ -11,5 +11,7 @@
 - O item só é dividido em tamanhos quando a própria peça varia. A bolinha de tênis de mesa saía em números de calçado, e a graxa para calçado também. A divisão errada que ninguém confirmou some do pedido de antes.
 - Faixa do alto: o nome cortado ainda diz "e mais 1". O aviso verde fica ao lado do título, e no celular fica mais baixo. Do fim da barra até o título eram 96 pontos no computador e 112 no celular, e são 22 e 82.
 - São duas colunas no máximo, e a verba que sobraria sozinha ocupa a linha inteira.
+- Quando a IA não ordena as verbas, um aviso em destaque toma o lugar da frase "A verba está pronta para você conferir" (entrada 1409 do registro de decisões, 01/01/2027). Ele diz o motivo e a orientação, e tem o botão Tentar de novo, que abre depois de 30 segundos. A primeira opção do programa fica selecionada, e a que a pessoa escolheu não muda. O motivo fica gravado no pedido, junto da origem da sugestão.
+- O aviso já aceita o tempo que a IA pede. Falta a chamada trazer o cabeçalho `retry-after`, que se lê em `contato/juiz_da_base_de_leitura.py`. O modelo e a pergunta a ele não mudam.
 - Medida no pedido de bolinha com camiseta, nos dois motores: de 46 para 21 campos, e mais um, a frase pronta, depois do clique. Até confirmar com o motivo dito e sem tamanho errado, de 12 para 3 cliques. Nove dos 12 eram para apagar os tamanhos da bolinha.
 - Sem migração. A tela e a função do banco sobem juntas.

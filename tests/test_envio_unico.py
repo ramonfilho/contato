@@ -82,6 +82,7 @@ def do_complemento(banco, quem):  # noqa: F811
     return [("complemento.confirmar", dict(**da_pessoa, motivo={"motivo": MOTIVO, "data": "2099-12-31", "prioridade": "alta", "vinculo": ""},
                                            entrega={"endereco": ENDERECO, "partes": "1", "prazo_dias": "15"}, variacoes=[], plano={"no_plano": True}, dotacao={"registro_de_precos": True})),
             ("complemento.trocar_verba", dict(**da_pessoa, dotacao={"codigos": ["1131.10.301.0016.2110.33903000"]})),
+            ("complemento.trocar_endereco", dict(**da_pessoa, endereco="Rua Nova, 200, Centro", motivo={"motivo": MOTIVO, "aconteceu": "", "outro": ""})),
             ("complemento.responder_medidas", dict(**da_pessoa, precos={}))]
 
 

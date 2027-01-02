@@ -106,6 +106,7 @@ def test_a_faixa_do_alto_diz_que_ha_outro_item_e_nada_passa_da_tela(na_pagina):
     assert "BOLINHA" in nome and nome.endswith("… e mais 1")
     assert p.pg.evaluate(SOBRA) <= 0 and p.pg.evaluate(VAZIOS) == [], "nenhuma caixa fica sozinha na linha com um vazio do lado"
     aviso = p.pg.locator(".lugar-do-aviso .ui-aviso")
+    p.pg.wait_for_function("() => !document.getAnimations().some(a => a.playState === 'running' && a.effect.target.closest('main'))")          # o aviso entra com um movimento curto
     assert aviso.is_visible() and p.pg.evaluate(SOBRE_O_AVISO) == []
     assert 0 <= p.pg.evaluate(VAO) <= (30 if p.largura > 760 else 90), "com o aviso aberto, o título já vem logo depois das 9 etapas"
     aviso.locator("button").click()

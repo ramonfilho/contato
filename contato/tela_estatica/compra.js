@@ -203,7 +203,7 @@
     // o motivo: o clique escreve a frase, que entra no lugar do aviso da falta. Nada anda em cima do clique. O texto que a pessoa mudou não se troca sozinho: o botão Usar a frase pronta troca
     var um = completar.elements, faltaPorque = $('[data-falta-o-porque]', completar), aFrase = $('[data-a-frase]', completar), oOutro = $('[data-o-outro]', completar), pronta = $('[data-frase-pronta]', completar);
     var frases = JSON.parse($('[data-frases]', completar).getAttribute('data-frases')), junto = function (t) { return t.trim().replace(/\s+/g, ' '); };
-    var clicado = function () { var c = $('[name="aconteceu"]:checked', completar); return c ? c.value : ''; };
+    var medido = '', clicado = function () { var c = $('[name="aconteceu"]:checked', completar); return c ? c.value : ''; };
     var doPrograma = function () { var dito = junto(um.motivo.value); return !dito || Object.keys(frases).some(function (k) { return junto(frases[k]) === dito; }); };
     var oMotivo = function () {
       var qual = clicado(), outro = qual === 'outro';
@@ -211,16 +211,41 @@
       var ditas = um.outro.value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[a-z0-9]{2,}/g) || [];      // a mesma conta de diz_algo, em contato/complemento_do_pedido.py
       var diz = ditas.some(function (p) { return p !== ditas[0]; }) && ditas.some(function (p) { return p.length > 2; });
       if (faltaPorque) { faltaPorque.hidden = !!qual && (!outro || diz); }
-      if (!aFrase.hidden) { um.motivo.style.height = 'auto'; um.motivo.style.height = um.motivo.scrollHeight + 2 + 'px'; }      // a frase inteira à vista: o motivo fica no fim dela
+      // a frase inteira à vista: o motivo fica no fim dela. Só mede de novo quando o texto ou a largura muda: medir encolhe a página por um instante, e o Safari perdia o clique no botão do fim
+      var medida = aFrase.hidden ? '' : um.motivo.clientWidth + ' ' + um.motivo.value;
+      if (medida && medida !== medido) { um.motivo.style.height = 'auto'; um.motivo.style.height = um.motivo.scrollHeight + 2 + 'px'; }
+      medido = medida;
     };
     completar.addEventListener('change', function (e) { if (e.target.name === 'aconteceu' && frases[e.target.value] && doPrograma()) { um.motivo.value = frases[e.target.value]; } });
     pronta.addEventListener('click', function () { um.motivo.value = frases[clicado()]; um.motivo.dispatchEvent(new Event('input', { bubbles: true })); um.motivo.focus(); });
+    // o plano anual: o programa procura a demanda quando a pessoa para de digitar, e a resposta entra no lugar da pergunta, sem tirar o cursor do campo
+    var procura = null, procurada = um.demanda ? junto(um.demanda.value) : '', aDemanda = function () {
+      var escrita = junto(um.demanda.value), casa = $('[data-resposta-do-plano]', completar), dita = $('[name="plano"]:checked', completar);
+      clearTimeout(procura); if (escrita === procurada) { return; }
+      procurada = escrita; $('[data-recado-do-plano]', casa).textContent = 'Procurando no plano anual…';
+      var pede = new URLSearchParams({ acao: 'demanda', demanda: escrita, plano: dita ? dita.value : '', token: um.token.value, processo: um.processo.value });
+      fetch(completar.action, { method: 'POST', body: pede, credentials: 'same-origin' }).then(function (r) { return r.ok && !r.redirected ? r.text() : ''; }, function () { return ''; }).then(function (html) {
+        if (escrita !== procurada) { return; }      // ela já escreveu outro número
+        var caixa = document.createElement('div'); caixa.innerHTML = html;
+        parado(completar, function () {
+          var nova = $('[data-resposta-do-plano]', caixa), agora = $('[name="plano"]:checked', completar);
+          if (!nova) { procurada = null; $('[data-recado-do-plano]', casa).textContent = 'Não deu para procurar agora. Responda à pergunta.'; return; }
+          // a resposta que ela deu enquanto o programa procurava vale mais
+          if (agora && (!dita || agora.value !== dita.value)) { var mesma = todos('[name="plano"]', nova).filter(function (r) { return r.value === agora.value; })[0]; if (mesma) { mesma.checked = true; } }
+          casa.replaceWith(nova); if (mexeu.plano) { marca(); }
+        });
+      });
+    };
+    if (um.demanda) {
+      um.demanda.addEventListener('input', function () { clearTimeout(procura); procura = setTimeout(aDemanda, 700); });
+      um.demanda.addEventListener('change', aDemanda);
+    }
     // com uma entrega só, não há de quanto em quanto tempo
-    var oIntervalo = function () { var varias = /^\s*0*([2-9]|[1-9]\d+)\s*$/.test(um.partes.value); $('[data-intervalo]', completar).hidden = !varias; um.cada_dias.disabled = !varias; };
+    var oIntervalo = function () { if (!um.partes) { return; } var varias = /^\s*0*([2-9]|[1-9]\d+)\s*$/.test(um.partes.value); $('[data-intervalo]', completar).hidden = !varias; um.cada_dias.disabled = !varias; };
     completar.addEventListener('input', function () { oMotivo(); oIntervalo(); });
     completar.addEventListener('change', function () { oMotivo(); oIntervalo(); });
     oMotivo(); oIntervalo();
-    window.addEventListener('resize', oMotivo, { passive: true }); if (document.fonts) { document.fonts.ready.then(oMotivo); }
+    window.addEventListener('resize', oMotivo, { passive: true }); if (document.fonts) { document.fonts.ready.then(function () { medido = ''; oMotivo(); }); }
     // a página recusada e o rascunho voltam com o que a pessoa escreveu, e isso já é dela. O que o pacote de interface devolveu antes deste arquivo ligar também: o campo está diferente do que veio do servidor
     var mexeu = {}, dela = function (el) { var f = el.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } };
     ((completar.getAttribute('data-mexeu') || '') + (completar.hasAttribute('data-recusada') ? ' entrega variacao' : '')).split(' ').forEach(function (nome) { mexeu[nome] = 1; });
@@ -259,6 +284,7 @@
       }
     } catch (erro) { /* o navegador não deixa guardar nada na aba, e fica o rascunho do banco */ }
     var guarda = function (saindo) {
+      if (completar.hasAttribute('data-sem-rascunho')) { return; }      // a página só do endereço e do motivo grava no botão
       clearTimeout(marcado); marcado = null; semGravar = 0;
       var agora = escrito();
       if (enviou || agora === guardado) { return; }
@@ -284,22 +310,42 @@
     document.addEventListener('visibilitychange', function () { if (document.hidden && Date.now() - ultima >= ENTRE) { guarda(); } });      // o celular pode fechar a página escondida sem avisar
 
     if (completar.hasAttribute('data-perguntar')) {
-      if (!mexeu.dotacao) { diz('O sistema ainda está comparando o pedido com as verbas da secretaria. Você já pode confirmar.'); }
       // quem sai da página larga a resposta, e o servidor termina e grava a verba do mesmo jeito. O pedido novo tem 0,3 segundo para sair do navegador antes disso
-      var sai = new AbortController(), desde = Date.now(), larga = function () { sai.abort(); };
+      var sai = new AbortController(), desde = 0, larga = function () { sai.abort(); }, relogio = null;
       completar.addEventListener('submit', function (e) { if (!e.defaultPrevented) { setTimeout(larga, Math.max(0, desde + 300 - Date.now())); } });
       window.addEventListener('pagehide', larga);
-      var envio = new URLSearchParams(); envio.set('acao', 'modelo');
-      ['token', 'processo'].forEach(function (n) { envio.set(n, completar.elements[n].value); });
-      fetch(completar.action, { method: 'POST', body: envio, credentials: 'same-origin', signal: sai.signal })
-        .then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
-        var caixa = document.createElement('div'); caixa.innerHTML = html;
-        parado(completar, function () {
-          var nova = $('[data-assunto="dotacao"]', caixa), velha = $('[data-assunto="dotacao"]', completar), troca = nova && velha && !mexeu.dotacao && !usando(velha);
-          if (troca) { velha.replaceWith(nova); }
-          diz(troca ? 'A verba está pronta para você conferir.' : '');
-        });
-      }).catch(function () { diz(''); });
+      // a IA não respondeu: o aviso entra no lugar da frase, com o tempo e o botão de tentar de novo. Sem aviso do servidor, vale o que já veio na página
+      var semIa = function (aviso) {
+        var molde = $('[data-molde-sem-ia]', completar);
+        if (!aviso && !molde) { diz(''); return; }      // nenhuma verba sugerida, e nada para a IA ordenar
+        aviso = aviso || $('[data-sem-ia]', molde.content).cloneNode(true);
+        var b = $('[data-tenta-de-novo]', aviso), quando = $('[data-quando]', aviso), ate = Date.now() + 1000 * b.getAttribute('data-tenta-de-novo');
+        $('[data-do-programa]', aviso).hidden = !!mexeu.dotacao; $('[data-da-pessoa]', aviso).hidden = !mexeu.dotacao;
+        var conta = function () {
+          var falta = Math.ceil((ate - Date.now()) / 1000); b.disabled = falta > 0;
+          quando.textContent = falta > 0 ? 'em ' + falta + (falta > 1 ? ' segundos' : ' segundo') : 'agora';
+          if (falta <= 0) { clearInterval(relogio); }
+        };
+        clearInterval(relogio); relogio = setInterval(conta, 1000); conta();
+        b.addEventListener('click', function () { clearInterval(relogio); parado(completar, function () { aviso.remove(); estado.hidden = false; pergunta(true); }); });
+        diz(''); estado.hidden = true; estado.insertAdjacentElement('afterend', aviso);
+      };
+      var pergunta = function (deNovo) {
+        if (deNovo || !mexeu.dotacao) { diz('O sistema ' + (deNovo ? 'está comparando de novo' : 'ainda está comparando') + ' o pedido com as verbas da secretaria. Você já pode confirmar.'); }
+        var envio = new URLSearchParams(); envio.set('acao', 'modelo'); desde = Date.now();
+        ['token', 'processo'].forEach(function (n) { envio.set(n, completar.elements[n].value); });
+        fetch(completar.action, { method: 'POST', body: envio, credentials: 'same-origin', signal: sai.signal })
+          .then(function (r) { return r.ok && !r.redirected ? r.text() : ''; }).then(function (html) {
+          var caixa = document.createElement('div'); caixa.innerHTML = html;
+          parado(completar, function () {
+            var nova = $('[data-assunto="dotacao"]', caixa), velha = $('[data-assunto="dotacao"]', completar), falhou = $('[data-sem-ia]', caixa), troca = nova && velha && !mexeu.dotacao && !usando(velha);
+            if (troca) { velha.replaceWith(nova); }
+            if (falhou || !nova) { semIa(falhou); return; }
+            diz(troca ? 'A verba está pronta para você conferir.' : deNovo ? 'A IA respondeu, e a verba que você escolheu ficou como estava.' : '');
+          });
+        }).catch(function () { if (!sai.signal.aborted) { parado(completar, function () { semIa(null); }); } });
+      };
+      pergunta(false);
     }
   }
 

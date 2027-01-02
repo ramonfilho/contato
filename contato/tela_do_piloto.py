@@ -352,12 +352,12 @@ class Fonte:
         """Os papéis da engenharia que chegaram, o valor da planilha, a data-base, o prazo e o número do SEI. `sobre` é a última linha que a pessoa tinha na tela."""
         return self._chamar("compra.anotar_a_obra", {"usuario_id": usuario_id, "processo_id": compra_id, "campos": campos, "sobre": sobre})
 
-    def complemento(self, usuario_id: int, compra_id: int) -> dict:
-        """A entrega, os tamanhos e a verba do pedido, já com a sugestão (contato/complemento_do_pedido.py)."""
-        return self._chamar("complemento.ler", {"usuario_id": usuario_id, "processo_id": compra_id})
+    def complemento(self, usuario_id: int, compra_id: int, demanda: str | None = None) -> dict:
+        """A entrega, os tamanhos, o item do plano anual e a verba do pedido, já com a sugestão (contato/complemento_do_pedido.py). `demanda` é o número que a pessoa acabou de digitar."""
+        return self._chamar("complemento.ler", {"usuario_id": usuario_id, "processo_id": compra_id, **({} if demanda is None else {"demanda": demanda[:40]})})
 
-    def o_modelo_disse(self, usuario_id: int, compra_id: int, respostas: dict[str, str]) -> dict:
-        return self._chamar("complemento.o_modelo_disse", {"usuario_id": usuario_id, "processo_id": compra_id, "respostas": respostas})
+    def o_modelo_disse(self, usuario_id: int, compra_id: int, respostas: dict[str, str], falha: str = "") -> dict:
+        return self._chamar("complemento.o_modelo_disse", {"usuario_id": usuario_id, "processo_id": compra_id, "respostas": respostas, **({"falha": falha} if falha else {})})
 
     def responder_medidas(self, usuario_id: int, compra_id: int, precos: dict[str, str]) -> dict:
         return self._chamar("complemento.responder_medidas", {"usuario_id": usuario_id, "processo_id": compra_id, "precos": precos})
@@ -365,6 +365,10 @@ class Fonte:
     def trocar_verba(self, usuario_id: int, compra_id: int, dotacao: dict, visto: int | None = None) -> dict:
         """As verbas da compra, em qualquer etapa em que ela está com quem escreve. `voltou` traz o motivo quando a compra foi para a requisição."""
         return self._chamar("complemento.trocar_verba", {"usuario_id": usuario_id, "processo_id": compra_id, "dotacao": dotacao, **({} if visto is None else {"visto": visto})})
+
+    def trocar_endereco(self, usuario_id: int, compra_id: int, endereco: str, motivo: dict, visto: int | None = None) -> dict:
+        """O endereço da entrega e o motivo, até a compra ficar pronta para publicar (contato/endereco_e_motivo.py)."""
+        return self._chamar("complemento.trocar_endereco", {"usuario_id": usuario_id, "processo_id": compra_id, "endereco": endereco, "motivo": motivo, **({} if visto is None else {"visto": visto})})
 
     def guardar_rascunho(self, usuario_id: int, compra_id: int, campos: dict[str, str], chegou: int) -> dict:
         """O que a pessoa escreveu em Complete o pedido e ainda não confirmou. Só ela o vê."""
@@ -1819,14 +1823,18 @@ def julgar_candidatas(objeto: str, candidatas: list[dict]) -> dict:
     return juiz.julgar_por_maioria(objeto, candidatas, juiz.chave_do_parametro(parametro))
 
 
-def perguntar_ao_modelo(perguntas: dict[str, dict[str, str]]) -> dict[str, str]:
+def perguntar_ao_modelo(perguntas: dict[str, dict[str, str]], falhas: dict[str, dict]) -> dict[str, str]:
     """{nome: a resposta} de cada pergunta ({"sistema", "texto", "modelo"}), feitas ao mesmo tempo. Sem a chave, ou com o modelo fora do ar, a que falhou fica de fora, e a tela segue com
-    a sugestão que já tinha. O pensamento fica como o modelo quer, com o esforço que a pergunta diz, ou o médio: o Sonnet 5.6 recusa (400) o pedido que o desliga, e a medida foi feita assim."""
+    a sugestão que já tinha. O porquê entra em `falhas`, {nome: {"erro", "espera_s"}}, e a página avisa (tela_do_complemento.aviso_sem_ia). O pensamento fica como o modelo quer, com o esforço que a pergunta diz, ou o médio: o Sonnet 5.6 recusa (400) o pedido que o desliga, e a medida foi feita assim."""
     from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
-    if not parametro:
+    try:
+        if not parametro:
+            raise juiz.ErroDoJuiz("sem o parametro da chave no ambiente")
+        chave = juiz.chave_do_parametro(parametro)
+    except juiz.ErroDoJuiz as erro:
+        falhas.update({nome: {"erro": f"sem a chave: {erro}"[:200], "espera_s": None} for nome in perguntas})
         return {}
-    chave = juiz.chave_do_parametro(parametro)
     pais = {"inference_geo": juiz.PAIS_DO_MODELO} if hasattr(juiz, "PAIS_DO_MODELO") else {}      # o campo chega com o pacote de segurança
 
     def uma(nome: str, p: dict[str, str]) -> str:
@@ -1838,6 +1846,7 @@ def perguntar_ao_modelo(perguntas: dict[str, dict[str, str]]) -> dict[str, str]:
             resposta, uso = juiz._texto_da_resposta(dado), dado.get("usage") or {}
         except juiz.ErroDoJuiz as erro:
             print(para_o_log(f"[tela-do-piloto] complemento sem modelo: {nome}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+            falhas[nome] = {"erro": para_o_log(erro)[:200], "espera_s": getattr(erro, "espera_s", None)}          # o tempo que a IA pediu. Hoje a chamada não o traz, e a página usa o fixo
             return ""
         print(para_o_log(f"[tela-do-piloto] complemento {nome}: {p['modelo']}, {uso.get('input_tokens', 0)} e {uso.get('output_tokens', 0)} tokens, "
                          f"US$ {custo_da_resposta(p['modelo'], uso):.5f}, {time.monotonic() - inicio:.1f} s"), file=sys.stderr, flush=True)

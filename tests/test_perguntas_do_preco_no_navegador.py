@@ -231,3 +231,59 @@ def test_o_que_a_pessoa_mexeu_ou_esta_mexendo_a_resposta_do_modelo_nao_troca(nav
     if fez.startswith("está"):
         p.keyboard.type("Oi ")
         assert "Oi " in p.input_value("#motivo")                                             # o cursor continua no campo, e a letra não se perde
+
+
+@pytest.mark.parametrize("largura", [390, 1385])
+@pytest.mark.parametrize("queda", ["a IA pediu um tempo", "o servidor caiu"])
+def test_sem_a_ia_o_aviso_toma_o_lugar_da_frase_e_o_botao_tenta_de_novo(navegador, largura, queda):  # noqa: F811
+    """Entrada 1409 do registro de decisões, de 01/01/2027."""
+    c = _completo()
+    c["perguntas"] = {"dotacao": {}}
+    p, solto = _abre(navegador, largura, c, espera=True)
+    p.evaluate("document.querySelector('.acoes').scrollIntoView({ block: 'center' })")
+    p.hover("[data-completar] .acoes button")
+    antes = p.locator("[data-completar] .acoes").bounding_box()["y"]
+    if queda == "o servidor caiu":
+        solto["rota"].fulfill(status=503, body="")
+    else:
+        solto["rota"].fulfill(status=200, content_type="text/html; charset=utf-8", body=tela_do_complemento.bloco_da_dotacao({**c, "sem_ia": True}) + tela_do_complemento.aviso_sem_ia(tela_do_complemento.MUITA_GENTE, 2))
+    aviso, tenta = p.locator("[data-completar]>[data-sem-ia]"), p.locator("[data-completar]>[data-sem-ia] [data-tenta-de-novo]")
+    aviso.wait_for()
+    p.evaluate("() => new Promise(f => requestAnimationFrame(() => requestAnimationFrame(f)))")
+    assert p.locator("[data-completar] .acoes").bounding_box()["y"] == pytest.approx(antes, abs=1) and not p.locator("[data-estado]").is_visible() and "pronta para você conferir" not in p.inner_text("[data-completar]")
+    assert p.locator("[name=dotacao]:checked").get_attribute("value") == DOTACOES[0]["codigo"] and "O programa escolheu a verba que já está selecionada. Confira se é ela e siga, ou tente de novo em " in aviso.inner_text() and tenta.is_disabled()
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    if queda == "o servidor caiu":
+        assert re.search(r"Motivo: o serviço de IA está fora do ar\.\s+O programa .* em (30|2\d) segundos\.", aviso.inner_text()) and tenta.inner_text() == "Tentar de novo"
+        p.click("[data-completar] .acoes button")          # ninguém espera pela IA para confirmar
+        p.locator("h1", has_text="Seguiu").wait_for(timeout=3000)
+        return
+    assert "Motivo: muitas pessoas usaram o sistema no mesmo minuto." in aviso.inner_text()
+    p.wait_for_function("() => !document.querySelector('[data-completar]>[data-sem-ia] [data-tenta-de-novo]').disabled", timeout=5000)
+    assert tenta.inner_text() == "Tentar de novo" and "ou tente de novo agora." in aviso.inner_text()
+    primeira = solto.pop("rota")
+    tenta.click()
+    p.locator("[data-estado]", has_text="está comparando de novo").wait_for()
+    p.wait_for_timeout(200)
+    assert aviso.count() == 0 and solto["rota"] is not primeira and solto["pedidos"].count("modelo") == 2
+    solto["rota"].fulfill(status=200, content_type="text/html; charset=utf-8", body=_do_modelo())
+    p.locator("[data-estado]", has_text="A verba está pronta para você conferir.").wait_for()
+    assert p.locator("[name=dotacao]:checked").get_attribute("value") == DOTACOES[1]["codigo"]
+
+
+def test_a_falha_da_ia_nao_troca_a_verba_que_a_pessoa_escolheu(navegador):  # noqa: F811
+    c = _completo()
+    c["perguntas"] = {"dotacao": {}}
+    p, solto = _abre(navegador, 1385, c, espera=True)
+    p.locator("label", has_text="É registro de preços").click()
+    solto["rota"].fulfill(status=200, content_type="text/html; charset=utf-8", body=tela_do_complemento.bloco_da_dotacao({**c, "sem_ia": True}) + tela_do_complemento.aviso_sem_ia(tela_do_complemento.DEMOROU, 1))
+    aviso = p.locator("[data-completar]>[data-sem-ia]")
+    aviso.wait_for()
+    assert p.locator("[name=dotacao]:checked").get_attribute("value") == "registro" and "A verba que você escolheu continua selecionada. Siga, ou tente de novo" in aviso.inner_text() and "O programa escolheu" not in aviso.inner_text()
+    p.wait_for_timeout(1300)
+    solto.pop("rota")
+    aviso.locator("button").click()
+    p.wait_for_timeout(200)
+    solto["rota"].fulfill(status=200, content_type="text/html; charset=utf-8", body=_do_modelo())
+    p.locator("[data-estado]", has_text="a verba que você escolheu ficou como estava").wait_for()
+    assert p.locator("[name=dotacao]:checked").get_attribute("value") == "registro"
