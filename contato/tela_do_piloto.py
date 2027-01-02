@@ -155,6 +155,7 @@ class EnvioJaGravado(Exception):
 
 FUNCAO_ANTIGA = "' fora de ["                       # o que a função do banco responde pela operação que ela ainda não tem
 BANCO_CHEIO = "too many connections"               # a função não achou vaga no banco: a operação não rodou, e a página espera e pede de novo
+ESPERA_NA_LINHA_S = {"linha": 5.0, "escolher": 1.5}      # a página larga estas duas antes das outras (tela.js, aos 8 e aos 5 s). Sem vaga até aqui, a busca nem começa: ninguém a leria
 PRAZO_DA_FILA_S = 22.0                             # quanto a página inteira espera vaga, somando as chamadas. A função da tela tem 30 s
 FORMATO_RECUSADO = "EventoInvalido"      # a função do banco recusou os campos do pedido antes de rodar
 FORA_DO_CADASTRO = "usuario fora do cadastro"      # o que a função do banco responde por quem não existe ou está bloqueado (acesso_do_piloto.usuario_por_id)
@@ -396,10 +397,11 @@ class Fonte:
 
     def preparar_precos(self, usuario_id: int, compra_id: int) -> dict:
         """Confere os itens que faltam (contato/preparo_dos_precos.py). Volta {prontos, faltam}. O modelo fora do ar não segura a página: ela abre com a pesquisa que o banco faz sozinho."""
-        from contato import juiz_da_base_de_leitura as juiz, preparo_dos_precos
+        from contato import juiz_da_base_de_leitura as juiz, preparo_dos_precos, vez_da_busca
         parametro = _parametro_do_juiz()
+        na_vez = vez_da_busca.esperando_a_vez(self._chamar, preparo_dos_precos.PRAZO_S, lambda: juiz.ErroDoJuiz("a vaga da busca de precos nao chegou"))
         try:
-            feito = preparo_dos_precos.preparar(self._chamar, usuario_id, compra_id, juiz.chave_do_parametro(parametro)) if parametro else {}
+            feito = preparo_dos_precos.preparar(na_vez, usuario_id, compra_id, juiz.chave_do_parametro(parametro)) if parametro else {}
         except juiz.ErroDoJuiz as erro:
             print(para_o_log(f"[tela-do-piloto] preparo dos precos: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
             feito = {}
@@ -457,7 +459,11 @@ class Fonte:
 
     def candidatos(self, texto: str, nomes: list[str]) -> list[dict]:
         """Os itens do catálogo que o modelo lê para escolher o da linha (pedido.candidatos)."""
-        return self._chamar("pedido.candidatos", {"texto": texto, "nomes": nomes})["itens"]
+        while (r := self._chamar("pedido.candidatos", {"texto": texto, "nomes": nomes})).get("sem_vez"):      # as vagas das buscas estão ocupadas (contato/vez_da_busca.py)
+            if (pausa := nuvem.pausa_na_fila(0)) > nuvem.tempo_na_fila():
+                raise SemVaga("pedido.candidatos: as vagas das buscas estao ocupadas")
+            time.sleep(pausa)
+        return r["itens"]
 
     def medidas(self, texto: str, rotulo: str, codigos: list[int]) -> list[dict]:
         """Um item do catálogo por medida, para a pergunta da medida que falta no pedido (pedido.medidas)."""
@@ -1365,6 +1371,8 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     Cada número do catálogo entra uma vez só no pedido (_linha_repetida)."""
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
+    if metodo == "POST" and (espera := ESPERA_NA_LINHA_S.get(_formulario(evento).get("acao", ""))):
+        nuvem.esperar_vaga_ate(time.monotonic() + espera)
     cascata = _cascata(fonte, usuario_id, segredo, sessao)
     central = cascata["usuario"]["papel"] == "central"
     token = cascata["token"]

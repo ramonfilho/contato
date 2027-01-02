@@ -106,7 +106,7 @@ def test_a_consulta_do_item_tem_limite_de_tempo_no_banco_e_ele_nao_fica_na_conex
     vistos = []
     monkeypatch.setattr(encaixe_no_catalogo, "encaixar", lambda c, t: vistos.append(c.execute("SHOW statement_timeout").fetchone()[0]) or {})
     compras_banco.executar(con, "pedido.encaixar", {"textos": ["papel"]})
-    assert vistos == ["7500ms"] and con.execute("SHOW statement_timeout").fetchone()[0] == "0"
+    assert vistos == ["2500ms"] and con.execute("SHOW statement_timeout").fetchone()[0] == "0"
 
 
 def test_os_candidatos_do_modelo_saem_so_para_leitura_e_com_limite_de_tempo(con, monkeypatch):
