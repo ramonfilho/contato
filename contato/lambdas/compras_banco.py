@@ -262,6 +262,7 @@ from contato import (
     item_ja_escolhido,
     leis_guardadas,
     leis_obrigacoes,
+    leitura_com_prazo,
     leitura_do_piloto,
     liberacoes_da_compra,
     medida_que_falta,
@@ -285,6 +286,7 @@ from contato import (
     trava_do_leitor,
     troca_do_item,
     vetor_de_sentido,
+    vez_da_busca,
 )
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.conexao_da_funcao import ConexaoDaFuncao, teto_cheio
@@ -336,6 +338,8 @@ TOQUE = {"op": "toque"}
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
 LIMITE_MAXIMO_DA_PROVA = 20
+PRAZO_DOS_CANDIDATOS_S = 2.0          # a tela espera 4,5 s pelo item, com o modelo dentro. No ar, antes do prazo, esta leitura já levou 5,66 s
+PARA_FECHAR_OS_CANDIDATOS_S = 0.5     # do prazo, o que fica para a descrição e as contagens do que a busca já achou
 
 # nome da rotina: função que recebe a conexão e devolve um dicionário. Uma PR por rotina acrescenta a dela aqui.
 ROTINAS: dict[str, Callable[[db.Conexao], dict]] = {}
@@ -1546,8 +1550,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) - {"usuario_id"} != {"textos"} or not isinstance(textos, list) or not 1 <= len(textos) <= 10 or not all(
                 isinstance(t, str) and 1 <= len(t.strip()) <= 500 for t in textos):
             raise EventoInvalido("pedido.encaixar recebe usuario_id e textos, uma lista de 1 a 10 textos de 1 a 500 caracteres")
-        with leitura_do_piloto.transacao_so_leitura(con):      # a página larga a consulta aos 8 s, e o banco não segue nela
-            con.execute("SET LOCAL statement_timeout = 7500")
+        with leitura_do_piloto.transacao_so_leitura(con):      # a página larga a consulta aos 8 s, e espera vaga por até 5 (contato/tela_do_piloto.py): o banco não segue depois disso
+            con.execute("SET LOCAL statement_timeout = 2500")
             # o texto que já tem item escolhido não procura de novo. A tela velha, no minuto entre a troca das duas funções, não diz a pessoa, e a busca segue sem o guardado
             guardados = item_ja_escolhido.ler(con, textos, _prefeitura_das_respostas(con, argumentos)) if "usuario_id" in argumentos else {}
             return {"encaixes": [{"texto": t.strip(), "item": g["itens"][0], "alternativas": g["itens"][1:], "palavras": [], "a_vista": g["a_vista"], "medida": g["medida"]} if (g := guardados.get(t))
@@ -1573,14 +1577,19 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
                 nomes) > encaixe_no_catalogo.NOMES_POR_PEDIDO or not all(isinstance(n, str) and 1 <= len(n.strip()) <= 80 for n in nomes):
             raise EventoInvalido("pedido.candidatos recebe so texto (1 a 500 caracteres) e nomes (ate 8, de 1 a 80 caracteres)")
         with leitura_do_piloto.transacao_so_leitura(con):
-            con.execute("SET LOCAL statement_timeout = 7500")
-            return {"itens": compras_por_item.finalistas(con, texto.strip(), [n.strip() for n in nomes])}
+            if not vez_da_busca.pegar(con, vez_da_busca.DO_ITEM):
+                return vez_da_busca.SEM_VEZ
+            leitura = leitura_com_prazo.ComPrazo(con, PRAZO_DOS_CANDIDATOS_S, PARA_FECHAR_OS_CANDIDATOS_S)
+            itens = compras_por_item.finalistas(leitura, texto.strip(), [n.strip() for n in nomes])
+        if leitura.cortou:      # a lista é a do que já tinha chegado. Nunca o texto do pedido no registro
+            print(para_o_log(json.dumps({"evento": "candidatos-cortados", "itens": len(itens)})), flush=True)
+        return {"itens": itens, **({"cortada": True} if leitura.cortou else {})}
     if op == "pedido.medidas":      # um item do Catálogo por medida, quando o pedido não diz a voltagem ou o tamanho (contato/medida_que_falta.py)
         texto, rotulo, codigos = argumentos.get("texto"), argumentos.get("rotulo"), argumentos.get("codigos")
         if set(argumentos) != {"texto", "rotulo", "codigos"} or not isinstance(texto, str) or not 1 <= len(texto.strip()) <= 500 or not isinstance(rotulo, str) or not 1 <= len(
                 rotulo) <= 80 or not isinstance(codigos, list) or not 1 <= len(codigos) <= 3 or not all(type(c) is int and 0 < c < 10 ** 9 for c in codigos):
             raise EventoInvalido("pedido.medidas recebe so texto (1 a 500 caracteres), rotulo (1 a 80) e codigos (1 a 3 numeros)")
-        with leitura_do_piloto.transacao_so_leitura(con):      # a página espera no máximo o que sobrou dos 2,8 s, e sem resposta fica com as medidas que já leu
+        with leitura_do_piloto.transacao_so_leitura(con):      # a página espera no máximo o que sobrou dos 4,5 s, e sem resposta fica com as medidas que já leu
             con.execute("SET LOCAL statement_timeout = 2000")
             return {"itens": medida_que_falta.do_catalogo(con, texto.strip(), rotulo, codigos)}
     if op == "compras_por_item.ja_lidos":      # a chegada dos meses do arquivo aberto do governo (contato/jobs/chegada_das_compras_por_item.py)
