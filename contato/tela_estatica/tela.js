@@ -601,7 +601,7 @@
       linha.escolha = null;
       linha.mexeu = !!linha.dela;
       var controle = new AbortController();
-      setTimeout(function () { controle.abort(); }, 4000);
+      setTimeout(function () { controle.abort(); }, 5000);      // escolha_do_item.PRAZO_S mais o caminho da internet
       fetch(pedido.action, { method: 'POST', credentials: 'same-origin', signal: controle.signal,
         body: new URLSearchParams({ t: q, token: $('[name="token"]', pedido).value, acao: 'escolher', n: linha.getAttribute('data-linha'), trouxe: linha.dela === 2 ? '1' : '' }) }).then(function (r) {
         return r.status === 200 && !r.redirected ? r.text() : '';
