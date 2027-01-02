@@ -1,4 +1,4 @@
-Etapas 4 a 9: cinco frases que o servidor não entenderia (02/01/2027)
+## Sem tag, 02/01/2027 (branch estudo-e-etapas-2027-01-02)
 
 - Preços: o valor da compra diz de quantos itens falta o preço. O cálculo não mudou.
 - Página da compra: "O pedido seguiu sem estes dados" diz quais são, e some quando não falta nenhum. Saiu a frase "Estes dados fecharam".
