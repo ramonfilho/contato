@@ -8,3 +8,4 @@
 - Estudo, preços, requisição e edital: o aviso do alto não encosta no número da compra, o aviso vermelho tem o texto na altura do símbolo, e o primeiro quadro da Tabela para o processo cabe inteiro em 1065.
 - Compras: sem resultado no filtro, o quadro não encosta mais nos pedidos pela metade.
 - Minha senha: com um aviso debaixo de um campo, os outros continuam na mesma linha. Na janela estreita, a senha atual fica na linha de cima.
+- Registro de acesso: os filtros ficam na mesma linha, O que fez ganha largura, e o endereço de rede quebra em duas linhas em vez de sair da tabela.

@@ -438,3 +438,7 @@ form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(2
 /* em Minha senha, o aviso debaixo de um campo não empurra os outros, e na janela estreita a senha atual fica na linha de cima */
 .filtros:has(#s-atual){align-items:start;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))}
 @media(max-width:1180px){.filtros>.br-input:has(#s-atual){grid-column:1/-1}}
+/* no Registro de acesso, os campos ficam na mesma linha, o endereço de rede quebra para caber e O que fez ganha o lugar */
+.cabeca>.br-button{margin-top:10px}.cabeca+.filtros{margin-top:12px}
+@media(min-width:641px){.filtros:has(#a-pessoa){align-items:start}.filtros:has(#a-pessoa)>.acoes{margin-top:28px}
+  [aria-label="Registro de acesso"] td:nth-child(4){min-width:12rem}[aria-label="Registro de acesso"] td:last-child{min-width:11rem;overflow-wrap:anywhere}}
