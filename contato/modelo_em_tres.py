@@ -30,6 +30,7 @@ PROCURANDO = "O sistema está procurando compras parecidas com este pedido."
 FRASES = {"escolheu": "A que já está escolhida é a mesma coisa que o pedido. Se outra servir melhor, troque aqui.", "parecida": "Nenhuma é igual ao pedido. A mais parecida já está escolhida, e você pode trocar aqui.",
           "nenhuma": "Nenhuma compra de Contagem tem relação com este pedido. Escolha uma assim mesmo, ou siga sem modelo.", "falhou": "Escolha a que serve de modelo para os documentos."}
 CONTINUA_SEM = "Se uma destas servir de modelo, escolha aqui."
+FALTA_AQUI = '<p class="falta-aqui">Preencha este campo.</p>'          # só aparece no quadro em vermelho, quando a pessoa tentou avançar sem escolher (compra.js)
 FALTA_ESCOLHER = "Escolha uma das compras, ou siga sem modelo."
 
 
@@ -56,7 +57,7 @@ def por_que_sem(usuario_id: int, compra: dict[str, Any]) -> str:
 def lugar(base: str, compra_id: int, *, escolhida: str = "", obriga: bool = False) -> str:
     """O lugar das três na página. O compra.js pede a lista assim que a página abre, e a pessoa segue usando o resto."""
     return (f'<fieldset class="as-tres" data-assunto="modelo-da-compra" data-as-tres="{_e(base)}/compra" data-escolhida="{_e(escolhida)}"{" data-obriga" if obriga else ""}><legend>Compra que serve de modelo</legend>'
-            f'<p class="ajuda" role="status">{PROCURANDO}</p><p class="ajuda">{_outras(base, compra_id)}</p></fieldset>')
+            f'<p class="ajuda" role="status">{PROCURANDO}</p><p class="ajuda">{_outras(base, compra_id)}</p>{FALTA_AQUI}</fieldset>')
 
 
 def _outras(base: str, compra_id: int, trocar: str = "") -> str:
@@ -110,7 +111,7 @@ def pedaco(tela: Any, fonte: Any, cascata: dict[str, Any], numero: int, segredo:
     frase = CONTINUA_SEM if marcada == SEM and disse != "nenhuma" else FRASES[disse]          # "já está escolhida" não vale para quem escolheu seguir sem
     linhas = "".join(opcao(n, c["chave_compra"], _uma(c, p["tipo"], ditas.get(c["chave_compra"]))) for n, c in enumerate(compras, 1))
     return (f'<legend>Compra que serve de modelo</legend>{f"<p>{_e(sem)}</p>" if sem else ""}<p class="ajuda" role="status">{frase}</p><input type="hidden" name="lista_do_modelo" value="{_e(selo)}">{linhas}'
-            f'{opcao(len(compras) + 1, SEM, "<strong>Seguir sem modelo.</strong> O sistema escreve só com o pedido e a lei.")}<p class="ajuda">{_outras(base, numero, "&amp;trocar=1" if sem else "")}</p>')
+            f'{opcao(len(compras) + 1, SEM, "<strong>Seguir sem modelo.</strong> O sistema escreve só com o pedido e a lei.")}<p class="ajuda">{_outras(base, numero, "&amp;trocar=1" if sem else "")}</p>{FALTA_AQUI}')
 
 
 def _uma(c: dict[str, Any], tipo: str, relacao: str | None) -> str:
