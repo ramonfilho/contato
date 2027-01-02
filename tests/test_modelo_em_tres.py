@@ -53,6 +53,8 @@ def test_as_tres_vem_com_a_melhor_escolhida_e_nada_se_grava_sem_a_pessoa(con, co
 
 def test_quem_concorda_grava_no_mesmo_clique_do_complete_o_pedido(con, compras, site, processo, pede, usuarios):  # noqa: F811
     site.juiz(compras["cafe"])
+    with db.escrever(con):          # sem o cargo e a matrícula de quem pede, a página pergunta antes de seguir
+        con.execute("UPDATE usuario SET cargo = 'Gerente', matricula = '77' WHERE id = %s", (usuarios["saude"],))
     completar = consultar(site.fonte, "/completar", f"processo={processo}", site.sessao)["body"]
     assert "data-as-tres" in completar
     html = pede()["body"]
@@ -63,7 +65,7 @@ def test_quem_concorda_grava_no_mesmo_clique_do_complete_o_pedido(con, compras, 
     assert (linha["origem"], linha["chave_compra"], linha["sugerida"], linha["vale_para"], linha["usuario_id"]) == ("contagem", compras["cafe"], compras["cafe"], "compra", usuarios["saude"])
     assert len(linha["mostradas"]) == 3                                     # o Trocar abre a mesma lista
     depois = consultar(site.fonte, "/compra", f"processo={processo}", site.sessao)["body"]
-    assert FRASE not in depois and "Modelo escolhido:" in depois
+    assert FRASE not in depois and "Modelo escolhido:" in depois and "É uma compra antiga" in depois.split('id="modelo-da-compra"')[1]
     assert "data-as-tres" not in consultar(site.fonte, "/completar", f"processo={processo}", site.sessao)["body"]      # quem volta para mudar um dado não escolhe de novo
     assert pede()["body"] == ""
 
@@ -79,7 +81,9 @@ def test_quando_nenhuma_tem_relacao_nada_vem_escolhido(con, compras, site, proce
     html = pede()["body"]
     assert not any(_opcoes(html).values()) and len(_opcoes(html)) == 4 and "sem_modelo" in _opcoes(html)          # seguir sem modelo só vem marcado para quem já escolheu assim
     r = pede("escolher_o_modelo", lista_do_modelo=_selo(html), modelo_da_compra="sem_modelo")
-    assert r["statusCode"] == 303 and "/documento?" in r["headers"]["location"] and "tipo=estudo_tecnico" in r["headers"]["location"]      # sem outro clique, a página de escrever o estudo
+    assert r["statusCode"] == 303 and f"/compra?processo={processo}&feito=modelo" in r["headers"]["location"]
+    seguinte = consultar(site.fonte, "/compra", f"processo={processo}", site.sessao)["body"]          # sem outro clique, o quadro que confirma a forma e manda escrever o estudo
+    assert "Antes de escrever o estudo técnico, confirme" in seguinte and 'value="confirmar_e_escrever"' in seguinte and FRASE not in seguinte
     assert [(l["origem"], l["chave_compra"]) for l in _gravadas(con)] == [("sem_modelo", None)]
 
 

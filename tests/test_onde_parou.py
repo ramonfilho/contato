@@ -5,7 +5,7 @@ import pytest
 
 from contato import onde_parou
 from contato import tela_da_compra as tc
-from tests.test_complemento_pela_tela import _campos, pedido, saude, semear_plano  # noqa: F401 - o pedido já aberto
+from tests.test_complemento_pela_tela import _campos, com_o_cadastro, pedido, saude, semear_plano  # noqa: F401 - o pedido já aberto
 from tests.test_pedido_pelo_catalogo import abre, con, fonte, sessao_de, tok, tratar  # noqa: F401
 
 
@@ -30,7 +30,7 @@ def test_o_cpf_nao_entra_no_nome_e_o_texto_comprido_para_numa_palavra():
 
 def _botao(corpo):
     """(o que diz, para onde leva) do botão da primeira compra da lista."""
-    destino, texto = re.search(r'<li class="linha-compra.*?<a class="br-button [^"]*" href="([^"]+)">([^<]+)</a></li>', corpo, re.DOTALL).groups()
+    destino, texto = re.search(r'<li class="linha-compra.*?<a class="br-button [^"]*" href="([^"]+)">([^<]+)</a><div class="botoes-da-compra">', corpo, re.DOTALL).groups()
     return texto, destino.replace("&amp;", "&")
 
 
@@ -38,31 +38,34 @@ def test_a_compra_aberta_continua_no_complete_o_pedido_ate_ele_ser_confirmado(co
     con.execute("UPDATE processo SET titulo = 'Pedido de 20 x PAPEL DO CATALOGO' WHERE id = %s", (pedido,))          # o nome é lido na hora, e por isso a compra de antes também muda
     lista = tratar(fonte, "/compras", sessao=saude)["body"]
     texto, destino = _botao(lista)
-    assert texto == "Continuar" and destino.endswith(f"/completar?processo={pedido}")
-    assert "<strong>20 papel sulfite a4</strong>" in lista and "PAPEL DO CATALOGO" not in lista and onde_parou.CONFERIR in lista and "Etapa 2 de 9" in lista
+    assert texto == "Continuar a compra" and destino.endswith(f"/completar?processo={pedido}")
+    assert "<strong>20 papel sulfite a4</strong>" in lista and "PAPEL DO CATALOGO" not in lista and "Falta completar o pedido." in lista and "Etapa 1 de 9" in lista
     pagina = tratar(fonte, "/compra", consulta=f"processo={pedido}", sessao=saude)["body"]
-    assert "<h1>20 papel sulfite a4</h1>" in pagina and f'/completar?processo={pedido}">Continuar</a>' in pagina and "Falta escolher a compra" not in pagina
+    # no alto da página fica o quadro do que foi pedido, e o nome com o que ela escreveu vai na trilha das etapas e no título da janela
+    assert "<title>20 papel sulfite a4 |" in pagina and '<h1 id="h-itens">O que foi pedido (1)</h1>' in pagina and "Pedido de 20 x" not in pagina and f'/completar?processo={pedido}">Continuar</a>' in pagina and "Falta escolher a compra" not in pagina
     assert pedido in tratar(fonte, "/compras", consulta="busca=catalogo", sessao=saude)["body"], "a busca pelo nome do catálogo continua achando"
 
+    com_o_cadastro(con)
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
-    feito = tratar(fonte, "/completar", "POST", _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "registro"}, sessao=saude)
+    feito = tratar(fonte, "/completar", "POST", _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "aconteceu": "contrato", "endereco": "Rua Dois, 225", "dotacao": "registro"}, sessao=saude)
     assert feito["statusCode"] == 303, re.findall(r"Nada foi gravado[^<]*", feito["body"])
     lista = tratar(fonte, "/compras", sessao=saude)["body"]
     texto, destino = _botao(lista)
-    assert texto == "Continuar" and f"/compra?processo={pedido}" in destino and "Falta escolher a compra que serve de modelo." in lista
+    assert texto == "Continuar a compra" and f"/compra?processo={pedido}" in destino and "Falta escolher a compra que serve de modelo." in lista
     assert con.execute("SELECT titulo FROM processo WHERE id = %s", (pedido,)).fetchone()["titulo"].endswith("PAPEL DO CATALOGO"), "o título gravado, que os documentos levam, não muda"
 
 
 def test_quem_nao_esta_com_a_vez_so_abre_a_compra(con, fonte, pedido):  # noqa: F811
     texto, destino = _botao(tratar(fonte, "/compras", sessao=sessao_de(fonte, "central"))["body"])
-    assert texto == "Abrir a compra" and f"/compra?processo={pedido}" in destino
+    assert texto == "Ver a compra" and f"/compra?processo={pedido}" in destino
 
 
 @pytest.mark.parametrize("etapa, momento, vai", [
-    ("modelo", "escolher", "/compra?"), ("estudo-tecnico", "escrever", "/documento?"), ("estudo-tecnico", "justificar", "/compra?"), ("estudo-tecnico", "completar", "/completar?"),
-    ("pesquisa-de-precos", "conferir", "/precos?"), ("pesquisa-de-precos", "aprovar", "/compra?"), ("termo-de-referencia", "corrigir", "/documento?"), ("edital", "escrevendo", "/documento?"),
+    ("modelo", "escolher", "/compra?"), ("estudo-tecnico", "escrever", "/compra?"), ("estudo-tecnico", "escrevendo", "/documento?"), ("estudo-tecnico", "justificar", "/compra?"), ("estudo-tecnico", "completar", "/completar?"),
+    ("pesquisa-de-precos", "conferir", "/precos?"), ("pesquisa-de-precos", "aprovar", "/compra?"), ("termo-de-referencia", "escrever", "/documento?"), ("termo-de-referencia", "corrigir", "/documento?"), ("edital", "escrevendo", "/documento?"),
     ("aprovacoes", "juridico", "/liberacoes?"), ("requisicao", "orcamento", "/liberacoes?"), ("pronto", "numeros", "/publicar?")])
 def test_depois_de_confirmado_continuar_abre_a_etapa_de_agora(etapa, momento, vai):
+    """O estudo que ainda não começou abre a página da compra, porque a forma e o tipo se confirmam ali antes dele (Ramon, 02/01/2027)."""
     assert vai in tc.continua_em("/b", 7, {"etapa": etapa, "momento": momento}, False)
     assert tc.continua_em("/b", 7, {"etapa": etapa, "momento": momento}, True) == "/b/completar?processo=7"
 
@@ -78,6 +81,7 @@ def test_a_ultima_compra_de_quem_le_fica_no_alto_mesmo_com_outra_pessoa(con, fon
     assert abre(fonte, saude, [("caneta", "1")], escolhas={1: "material:1002"})["statusCode"] == 303
     titulos = lambda sessao, consulta="": re.findall(r"<h2 id=\"g-[a-z]+\">([^<]+)</h2>", tratar(fonte, "/compras", consulta=consulta, sessao=sessao)["body"])  # noqa: E731
     lista = tratar(fonte, "/compras", sessao=saude)["body"]
+    lista = lista[lista.index('<section class="grupo-compras"'):]          # antes dela vem o quadro Avisos, que também diz o nome de uma compra
     assert titulos(saude) == ["Sua última compra", "Esperam você (1)"] and lista.index("Caneta") < lista.index("papel sulfite") and lista.count('<li class="linha-compra') == 2
     assert titulos(saude, "situacao=minhas") == ["Esperam você (2)"], "com filtro, a lista é a que a pessoa pediu"
     assert titulos(central) == ["Estão com outras pessoas (2)"], "quem não abriu nenhuma não tem última compra"

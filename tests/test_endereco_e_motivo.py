@@ -11,6 +11,7 @@ from contato import acesso_do_piloto as acesso
 from contato import complemento_do_pedido, db, etapas_da_compra, troca_do_dado
 from tests.test_consertos_do_qa import NUMEROS
 from tests.test_dotacao_da_compra import VELHA, aberta, compra, envia_e_aprova, guardado, lei, lida, no_edital  # noqa: F401 - a requisição pronta
+from tests.test_papel_so_sai_completo import baixa, no_pdf
 from tests.test_requisicao_e_liberacoes import ate_os_numeros, banco, certo, chamar, com_precos, documento, piloto, quem  # noqa: F401
 from tests.test_tela_da_compra import site  # noqa: F401
 
@@ -45,12 +46,13 @@ def test_depois_dos_precos_os_dois_mudam_o_aprovado_fica_igual_e_a_pagina_diz_qu
     _espalha_as_horas(banco, compra)
     era = guardado(banco, compra)
     pagina = site.pagina("saude", "/completar", f"processo={compra}")
-    assert "Endereço e motivo" in pagina and "Já aprovados: Estudo técnico e Termo de referência." in pagina and 'name="endereco"' in pagina and 'name="motivo"' in pagina
+    assert "Documento do pedido" in pagina and 'name="endereco"' in pagina and 'name="motivo"' in pagina
     assert not any(f'name="{c}"' in pagina for c in ("data", "partes", "prazo_dias", "plano", "dotacao")), "só os dois mudam"
-    assert all(x in site.pagina("saude", "/compra", f"processo={compra}") for x in ("Mudar o endereço ou o motivo", "O endereço e o motivo mudam até a compra ficar pronta para publicar."))
+    assert all(x in pagina for x in ("A contratação precisa estar pronta até 15/03/2027.", "Uma vez só, em até 15 dias úteis.", 'class="so-para-ler" data-assunto="plano"', 'class="so-para-ler" data-assunto="dotacao"')), "o resto se lê"
+    assert "Mudar o endereço ou o motivo" in site.pagina("saude", "/compra", f"processo={compra}")
     relogio()
-    r = site.abre("saude", "/completar", campos={"processo": str(compra), "acao": "endereco", "endereco": NOVO, "motivo": "O prédio antigo fechou e a equipe mudou.", "aconteceu": "", "outro": ""})
-    assert r["statusCode"] == 303 and r["headers"]["location"].endswith("feito=endereco")
+    r = site.abre("saude", "/completar", campos={"processo": str(compra), "acao": "confirmar", "endereco": NOVO, "motivo": "O prédio antigo fechou e a equipe mudou.", "aconteceu": "", "outro": ""})
+    assert r["statusCode"] == 303 and f"/documento?processo={compra}&tipo=requisicao" in r["headers"]["location"], "o botão é o Continuar a compra, e leva à etapa em que ela está"
     assert guardado(banco, compra) == era, "nenhum documento escrito muda sozinho"
     p = lida(quem, compra)["pedido"]
     assert p["entrega"]["endereco"] == NOVO and p["entrega"]["prazo_dias"] == 15 and p["motivo"]["motivo"] == "O prédio antigo fechou e a equipe mudou." and p["motivo"]["data"] == "2027-03-15"
@@ -59,8 +61,8 @@ def test_depois_dos_precos_os_dois_mudam_o_aprovado_fica_igual_e_a_pagina_diz_qu
         assert f"<strong>{nome}:</strong> já foi aprovado e não mudou sozinho. Ele foi enviado quando o endereço era “Rua A, 10”." in depois
         assert f"<strong>{nome}:</strong> já foi aprovado e não mudou sozinho. Ele foi enviado quando o motivo era “A unidade nova precisa.”." in depois
     assert "<strong>Requisição:</strong>" not in depois, "a requisição ainda não foi enviada"
-    do_pedido = site.pagina("saude", "/documento", f"processo={compra}&tipo=pedido")
-    assert NOVO in do_pedido and "O prédio antigo fechou" in do_pedido
+    for do_pedido in (site.pagina("saude", "/completar", f"processo={compra}"), " ".join(no_pdf(baixa(site, "saude", compra, "pedido")).split())):
+        assert NOVO in do_pedido and "O prédio antigo fechou" in do_pedido
 
 
 def test_muda_em_toda_etapa_ate_os_numeros_e_para_quando_a_compra_esta_pronta(banco, com_precos, lei, quem, site, monkeypatch):  # noqa: F811
@@ -93,11 +95,17 @@ def test_a_pagina_aberta_antes_dos_precos_volta_com_o_que_a_pessoa_escreveu(quem
     assert r["statusCode"] == 400 and "agora só mudam o endereço e o motivo" in corpo and NOVO in corpo and "O prédio antigo fechou." in corpo and 'value="endereco"' in corpo
 
 
-def test_a_compra_sem_nada_gravado_continua_com_a_pagina_fechada(com_precos, quem, site):  # noqa: F811
+def test_a_compra_sem_nada_gravado_abre_com_os_campos_para_preencher(com_precos, quem, site):  # noqa: F811
+    """Até 02/01/2027 a página dela vinha fechada, e a compra que passou dos preços sem o endereço não tinha mais onde escrevê-lo."""
     from tests.test_requisicao_e_liberacoes import ate_a_requisicao
     n = ate_a_requisicao(quem)
-    assert "Os dados deste pedido não mudam mais." in site.pagina("saude", "/completar", f"processo={n}") and "Mudar o endereço ou o motivo" not in site.pagina("saude", "/compra", f"processo={n}")
-    assert "O endereço e o motivo mudam" not in site.pagina("saude", "/completar", f"processo={n}"), "a página não diz as duas coisas"
+    pagina = site.pagina("saude", "/completar", f"processo={n}")
+    assert [c for c in ("motivo", "data", "endereco", "partes", "prazo_dias", "plano") if f'name="{c}"' not in pagina] == []
+    assert 'class="so-para-ler" data-assunto="dotacao"' in pagina and ">Trocar a verba</a>" in pagina, "a verba já veio do termo de referência"
+    assert "Os dados deste pedido não mudam mais." not in pagina, "a página não diz as duas coisas"
+    r = site.abre("saude", "/completar", campos={"processo": str(n), "acao": "seguir", "endereco": NOVO, "partes": "1", "prazo_dias": "15", "prazo_uteis": "1", "aconteceu": "acabou", "motivo": "", "data": "15/03/2027", "plano": "sim"})
+    p = lida(quem, n)["pedido"]
+    assert r["statusCode"] == 303 and p["entrega"]["endereco"] == NOVO and p["entrega"]["prazo_dias"] == 15 and p["motivo"]["data"] == "2027-03-15" and p["linha_do_plano"]["confirmado"]
 
 
 def test_o_termo_aprovado_que_diz_o_endereco_antigo_segura_o_edital_e_aparece_pelo_nome(banco, quem, compra, site, relogio):  # noqa: F811

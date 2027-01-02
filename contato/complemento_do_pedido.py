@@ -68,6 +68,10 @@ class ComplementoInvalido(ProcessoInvalido):
     """O que a pessoa enviou não cabe: a soma dos tamanhos não fecha, o endereço está vazio, a verba é de outra secretaria."""
 
 
+class DeOutraSecretaria(ComplementoInvalido):
+    """O que não é da secretaria da pessoa. Nem quem segue sem preencher passa por esta recusa."""
+
+
 # ---------------------------------------------------------------------------------------------------------
 # O que se parece com o pedido.
 
@@ -158,6 +162,31 @@ def sugerir_variacao(item: dict[str, Any]) -> tuple[dict[str, Any], list[Any], s
         return None
     achado = tamanhos_de_compras.sugerir(f"{item['texto']} {item['descricao'] or ''}")
     return achado and ({"nome": achado[0], "partes": dividir(item["quantidade"], achado[1]) if achado[1] else []}, [], achado[2])
+
+
+def soma_das_partes(partes: Iterable[Mapping[str, Any]]) -> Decimal | None:
+    """Quanto dá a divisão escrita, ou nada quando uma das quantidades não é número."""
+    try:
+        soma = sum((Decimal(str(x.get("quantidade") or "0").replace(",", ".")) for x in partes), Decimal(0))
+    except InvalidOperation:
+        return None
+    return soma if soma.is_finite() else None
+
+
+def fecha_com_o_pedido(item: Mapping[str, Any] | None, valor: Mapping[str, Any]) -> bool:
+    """Se a divisão em tamanhos soma a quantidade do pedido. Sem partes, o item segue sem divisão."""
+    return not valor.get("partes") or not item or item.get("quantidade") is None or soma_das_partes(valor["partes"]) == Decimal(str(item["quantidade"]))
+
+
+def e_a_sugestao(item: Mapping[str, Any], valor: Mapping[str, Any]) -> bool:
+    """Se a divisão é a que o sistema sugere para este item, na quantidade que ela soma. Essa se refaz quando a quantidade muda, e a que a pessoa escreveu não."""
+    soma = soma_das_partes(valor.get("partes") or [])
+    dele = sugerir_variacao({**item, "quantidade": soma}) if soma else None
+    return dele is not None and dele[0]["nome"] == valor.get("nome") and _em_conta(dele[0]["partes"]) == _em_conta(valor["partes"])
+
+
+def _em_conta(partes: Iterable[Mapping[str, Any]]) -> dict[str, Decimal | None]:
+    return {x["nome"]: soma_das_partes([x]) for x in partes if x.get("quantidade")}
 
 
 def dia_da_compra(hoje: date) -> date:
@@ -650,6 +679,11 @@ def sem_o_item_de_antes(rascunho: dict[str, Any], trocas: list[dict[str, Any]], 
     if desde and itens is not None and campos.get("motivo") and not motivo_da_pessoa(campos, quem, troca_do_item.itens_de_antes(itens, desde)):
         campos["motivo"] = ""          # a frase do programa sai de novo, com os itens e as quantidades de agora
     campos = {k: v for k, v in campos.items() if not (desde and re.fullmatch(r"v\d+ok", k))}          # com a quantidade nova, os tamanhos se confirmam de novo
+    de_agora = {i["id"]: i for i in itens or []}
+    for n in {m["item_id"] for t in desde for m in t["mudou"] if m["antes"] and m["depois"] and m["antes"]["quantidade"] != m["depois"]["quantidade"]}:
+        partes = [{"nome": campos.get(f"v{n}n{k}", ""), "quantidade": campos.get(f"v{n}q{k}", "")} for k in range(MAXIMO_DE_TAMANHOS)]
+        if n in de_agora and e_a_sugestao(de_agora[n], {"nome": campos.get(f"v{n}"), "partes": partes}):          # a sugestão da quantidade de antes não volta por cima da nova
+            campos = {k: v for k, v in campos.items() if not re.fullmatch(rf"v{n}(pede|[nq]\d+)?", k)}
     for item_id, texto in mudou.items():
         dela = [(campos.pop(f"v{item_id}n{k}", "").strip(), campos.pop(f"v{item_id}q{k}", "").strip()) for k in range(100)]
         nome = campos.pop(f"v{item_id}", "") or "tamanhos"
@@ -807,6 +841,19 @@ def _variacao_conferida(item: dict[str, Any], v: dict[str, Any]) -> dict[str, An
     return {"nome": v["nome"], "partes": partes}
 
 
+def _variacao_como_veio(v: dict[str, Any]) -> dict[str, Any]:
+    """A divisão de quem seguiu sem confirmar, com a soma que tiver. Ela volta ao campo, e a que não fecha não sai em documento nenhum (no_formato)."""
+    if v.get("nome") not in NOMES_DA_VARIACAO or not isinstance(v.get("partes"), list) or len(v["partes"]) > MAXIMO_DE_TAMANHOS:
+        raise ComplementoInvalido("a divisão do item é por tamanho, cor ou modelo")
+    partes = []
+    for parte in v["partes"]:
+        nome, escrita = (" ".join(str(parte.get(k) or "").split())[:40] for k in ("nome", "quantidade"))
+        conta = soma_das_partes([{"quantidade": escrita}])
+        if conta is None or conta:          # o tamanho em branco ou com zero não conta, como na conferência
+            partes.append({"nome": nome, "quantidade": escrita if conta is None else f"{conta.normalize():f}"})
+    return {"nome": v["nome"], "partes": partes}
+
+
 def ainda_muda(etapa: str | None) -> bool:
     """Os dados do pedido mudam até o estudo técnico. Da pesquisa de preços em diante, os documentos já saíram com eles."""
     na_tela = etapas_da_compra.DO_BANCO.get(etapa or "", etapa)
@@ -827,14 +874,18 @@ def frase_conferida(m: dict[str, Any], itens: list[dict[str, Any]], quem: str) -
     return _dito_do_motivo(quem, itens, aconteceu, outro, texto)
 
 
-def _motivo_conferido(m: dict[str, Any], outros: list[dict[str, Any]], hoje: date, itens: list[dict[str, Any]], quem: str) -> dict[str, Any]:
-    dito, dia, vinculo = frase_conferida(m, itens, quem), str(m.get("data") or "")[:10], str(m.get("vinculo") or "").strip()
+def _dia_conferido(dia: str, hoje: date) -> str:
     try:
         cedo = date.fromisoformat(dia) < hoje
     except ValueError:
         raise ComplementoInvalido("escreva o dia em que a contratação precisa estar pronta") from None
     if cedo:
         raise ComplementoInvalido("o dia em que a contratação precisa estar pronta já passou. Escolha outro")
+    return dia
+
+
+def _motivo_conferido(m: dict[str, Any], outros: list[dict[str, Any]], hoje: date, itens: list[dict[str, Any]], quem: str) -> dict[str, Any]:
+    dito, dia, vinculo = frase_conferida(m, itens, quem), _dia_conferido(str(m.get("data") or "")[:10], hoje), str(m.get("vinculo") or "").strip()
     if PARA_O_GOVPLAN and m.get("prioridade") not in PRIORIDADES:
         raise ComplementoInvalido("a prioridade é baixa, média ou alta")
     if PARA_O_GOVPLAN and vinculo and vinculo not in {o["referencia"] for o in outros}:
@@ -859,7 +910,7 @@ def _plano_conferido(plano: dict[str, Any], linhas: list[dict[str, Any]] | None 
     if item := str(plano.get("item") or ""):
         escolhida = [l for l in linhas if demanda_no_plano.qual(l) == item]
         if not escolhida:
-            raise ComplementoInvalido("o item escolhido não está no plano anual da sua secretaria. Responda de novo")
+            raise DeOutraSecretaria("o item escolhido não está no plano anual da sua secretaria. Responda de novo")
         if certa and item not in map(demanda_no_plano.qual, certa):
             raise ComplementoInvalido(f"a demanda {achada['demanda']} é de outro item do plano. Confira o número da demanda ou apague-o")
         do_item = achada["demanda"] if item in map(demanda_no_plano.qual, achada["linhas"]) else None
@@ -952,21 +1003,46 @@ def _vazios(p: dict[str, Any], motivo: dict[str, Any], entrega: dict[str, Any], 
 
 
 def _pela_metade(assunto: str, motivo: dict[str, Any], entrega: dict[str, Any], p: dict[str, Any], hoje: date, antes: dict[str, Any]) -> dict[str, Any]:
-    """O assunto que ela deixou incompleto, com o que já tinha escrito nele. O que está escrito passa pela mesma conferência."""
+    """O assunto que ela deixou incompleto, com o que já tinha escrito nele. Cada campo passa pela conferência dele, e o que não vale conta como vazio, sem prender o resto."""
     if assunto == "motivo":
-        dia = str(motivo.get("data") or "")[:10]
-        return {**_do_govplan({"valor": antes}), **frase_conferida(motivo, p["itens"], p["nome"]), "data": _motivo_conferido(motivo, p["outros_pedidos"], hoje, p["itens"], p["nome"])["data"] if dia else ""}
+        return {**_do_govplan({"valor": antes}), **(_se_vale(frase_conferida, motivo, p["itens"], p["nome"]) or _dito_do_motivo(p["nome"], p["itens"])),
+                "data": _se_vale(_dia_conferido, str(motivo.get("data") or "")[:10], hoje) or ""}
     if assunto == "entrega":
-        tem = {k: str(entrega.get(k) or "").strip() for k in ("endereco", "partes", "prazo_dias")}
-        conferida = _entrega_conferida({**entrega, "endereco": tem["endereco"] or "sem endereço", "partes": tem["partes"] or 1, "prazo_dias": tem["prazo_dias"] or 1})
-        return {**conferida, **{k: "" if k == "endereco" else None for k, v in tem.items() if not v}, **_e_servico(p["itens"])}
+        partes, cada = _se_vale(_inteiro_de, entrega.get("partes"), "", MAXIMO_DE_PARTES_DA_ENTREGA), _se_vale(_inteiro_de, entrega.get("cada_dias"), "", 365)
+        if partes and partes > 1 and not cada:          # várias entregas sem o intervalo não dizem quando cada uma chega
+            partes = None
+        return {"endereco": _se_vale(endereco_conferido, entrega.get("endereco")) or "", "partes": partes, "cada_dias": cada if partes and partes > 1 else None,
+                "prazo_dias": _se_vale(_inteiro_de, entrega.get("prazo_dias"), "", 365), "prazo_uteis": bool(entrega.get("prazo_uteis")), **_e_servico(p["itens"])}
     return {} if assunto == "plano" else dict(antes)
 
 
+def _se_vale(confere: Any, *dados: Any) -> Any:
+    try:
+        return confere(*dados)
+    except DeOutraSecretaria:
+        raise
+    except ComplementoInvalido:
+        return None
+
+
+def _o_que_nao_valeu(assunto: str, ficou: dict[str, Any], motivo: dict[str, Any], entrega: dict[str, Any], plano: dict[str, Any]) -> dict[str, str]:
+    """O que ela escreveu e a conferência não aceitou, com os nomes dos campos da página. Fica no rascunho dela, e volta ao campo para ela acertar."""
+    if assunto == "motivo":
+        frase = {k: motivo.get(k) for k in ("motivo", "aconteceu", "outro") if motivo.get(k)} if ficou.get("falta_o_porque") else {}
+        return {k: str(v) for k, v in {**frase, **({"data": motivo["data"]} if motivo.get("data") and not ficou["data"] else {})}.items()}
+    if assunto == "entrega":
+        return {k: str(entrega[k]) for k in ("endereco", "partes", "cada_dias", "prazo_dias") if entrega.get(k) and not ficou[k] and (k != "cada_dias" or not ficou["partes"])}
+    if assunto == "plano":          # o número da demanda sem o sim nem o não também volta com ela
+        dito = "fora" if plano.get("fora_do_plano") else str(plano.get("item") or "") or ("sim" if plano.get("no_plano") else "")
+        return {k: v for k, v in (("plano", dito), ("demanda", str(plano.get("demanda") or "")[:40])) if v}
+    return {}
+
+
 def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dict[str, Any], entrega: dict[str, Any], variacoes: list[dict[str, Any]], plano: dict[str, Any], dotacao: dict[str, Any],
-              precos: dict[str, str] | None = None, visto: int | None = None, seguir: bool = True, quem_pede: dict[str, str] | None = None) -> dict[str, Any]:
+              precos: dict[str, str] | None = None, visto: int | None = None, seguir: bool | None = None, quem_pede: dict[str, str] | None = None) -> dict[str, Any]:
     """Grava o que a pessoa conferiu, tudo de uma vez. `precos` são as respostas das medidas, pela chave, e só a que ela mudou é gravada: sem mudança, vale a sugestão. `dotacao` traz {"codigos": [...]} ou {"registro_de_precos": True}.
-    Com campo obrigatório vazio nada é gravado, e volta {"faltam": [...]}, até a pessoa dizer que segue sem preencher (`seguir`). Aí o que ela preencheu fica confirmado, e o assunto incompleto fica como ela o deixou."""
+    Com campo obrigatório vazio nada é gravado, e volta {"faltam": [...]}, até a pessoa dizer que segue sem preencher (`seguir`). Aí o que ela preencheu fica confirmado, e o assunto incompleto fica como ela o deixou.
+    Quem diz que segue não é recusada por um campo: o que não passa na conferência conta como vazio, e o que ela escreveu volta ao campo pelo rascunho (02/01/2027). Sem `seguir`, a conferência recusa e diz por quê."""
     p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
     if not ainda_muda(p["etapa"]):
         raise ComplementoInvalido(NAO_MUDA_MAIS)
@@ -974,24 +1050,36 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
     responde = None if quem_pede is None else responsavel_do_pedido.conferir(con, usuario_id, p["secretaria_id"], p["responsavel"], quem_pede)
     faltam, sem_responsavel = _vazios(p, motivo, entrega, plano, dotacao), responde["falta"] if responde else falta_no_pedido.falta_no_responsavel(p["responsavel"])
     faltam = [c for c in falta_no_pedido.NOMES if c in faltam or c == "tamanhos" and any(v.get("confirmado") is False for v in variacoes)]
-    if not seguir and (faltam or sem_responsavel):
+    if seguir is False and (faltam or sem_responsavel):
         return {"feito": False, "faltam": [*(["responsavel"] if sem_responsavel else []), *faltam]}
     incompletos = [a for a, campos in falta_no_pedido.DO_ASSUNTO.items() if any(c in faltam for c in campos)]
-    sem_o_sim = [v["item_id"] for v in variacoes if v.get("confirmado") is False and "item_id" in v]          # a página aberta antes de 02/01/2027 não pergunta, e o envio dela confirma como antes
     itens, antes = {i["id"]: i for i in p["itens"]}, {(g["assunto"], g["item_id"]): g for g in p["gravadas"]}
     novos: list[tuple[str, int | None, dict[str, Any]]] = []
     por_confirmar: list[tuple[str, int | None, dict[str, Any]]] = []
-    if "motivo" not in incompletos:
-        novos.append(("motivo", None, {**_do_govplan(antes.get(("motivo", None))), **_motivo_conferido(motivo, p["outros_pedidos"], hoje, p["itens"], p["nome"])}))
-    if "entrega" not in incompletos:
-        novos.append(("entrega", None, {**_entrega_conferida(entrega), **_e_servico(p["itens"])}))
+    volta: dict[str, str] = {}
+
+    def confere(assunto: str, conta: Any) -> None:
+        if assunto in incompletos:
+            return
+        try:
+            novos.append((assunto, None, conta()))
+        except ComplementoInvalido as erro:
+            if not seguir or isinstance(erro, DeOutraSecretaria):
+                raise
+            incompletos.append(assunto)
+    confere("motivo", lambda: {**_do_govplan(antes.get(("motivo", None))), **_motivo_conferido(motivo, p["outros_pedidos"], hoje, p["itens"], p["nome"])})
+    confere("entrega", lambda: {**_entrega_conferida(entrega), **_e_servico(p["itens"])})
     for v in variacoes:
         if v.get("item_id") not in itens:
             raise ComplementoInvalido("o item não é deste pedido")
-        (por_confirmar if v["item_id"] in sem_o_sim else novos).append(("variacao", v["item_id"], _variacao_conferida(itens[v["item_id"]], v)))
-    if not plano.get("depois") and "plano" not in incompletos:                          # a página aberta antes de 31/12/2026, que ainda esperava a linha do plano
-        novos.append(("plano", None, _plano_conferido(plano, linhas_do_plano(con, p["secretaria"]), ano_da_compra(hoje))))
-    if "dotacao" not in incompletos:
+        conferida = _se_vale(_variacao_conferida, itens[v["item_id"]], v) if seguir else None
+        if v.get("confirmado") is False or seguir and conferida is None:          # a página aberta antes de 02/01/2027 não pergunta, e o envio dela confirma como antes
+            por_confirmar.append(("variacao", v["item_id"], _variacao_como_veio(v)))
+        else:
+            novos.append(("variacao", v["item_id"], conferida or _variacao_conferida(itens[v["item_id"]], v)))
+    if not plano.get("depois"):                          # a página aberta antes de 31/12/2026, que ainda esperava a linha do plano
+        confere("plano", lambda: _plano_conferido(plano, linhas_do_plano(con, p["secretaria"]), ano_da_compra(hoje)))
+    if "dotacao" not in incompletos:          # a página só oferece a verba da lei da secretaria, e a que veio de fora dela é sempre recusada
         novos.append(("dotacao", None, _dotacao_conferida(con, usuario_id, processo_id, dotacao, p["secretaria"])))
     if precos and (pesquisa := antes.get(("objeto", None))):
         novos.append(("objeto", None, _pesquisa_respondida(pesquisa["valor"], precos)))        # quem seguiu com as perguntas na tela já as viu, e a página da compra não pergunta de novo
@@ -1007,11 +1095,12 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
                 _gravar(a, usuario_id, processo_id, assunto, item_id, {**valor, falta_no_pedido.SEGUIU: True}, dela["opcoes"] if dela else [], dela["origem"] if igual else troca_do_item.DA_PESSOA)
         for assunto in incompletos:
             dela = antes.get((assunto, None))
-            _gravar(a, usuario_id, processo_id, assunto, None, {**_pela_metade(assunto, motivo, entrega, p, hoje, dela["valor"] if dela else {}), falta_no_pedido.SEGUIU: True}, dela["opcoes"] if dela else [],
+            ficou = _pela_metade(assunto, motivo, entrega, p, hoje, dela["valor"] if dela else {})
+            volta.update(_o_que_nao_valeu(assunto, ficou, motivo, entrega, plano))
+            _gravar(a, usuario_id, processo_id, assunto, None, {**ficou, falta_no_pedido.SEGUIU: True}, dela["opcoes"] if dela else [],
                     dela["origem"] if dela else "Escrito por quem fez o pedido.", pelo_modelo=bool(dela and dela["pelo_modelo"]))
         if _ha_rascunho(a):
-            # o número da demanda sem o sim nem o não volta com ela
-            _guardar_rascunho(a, usuario_id, processo_id, {"demanda": texto_sem_cpf(str(plano["demanda"]))[:40]} if "plano" in incompletos and plano.get("demanda") else {}, int(time.time() * 1000))      # o rascunho some na mesma transação, e o que ainda estiver a caminho chega tarde
+            _guardar_rascunho(a, usuario_id, processo_id, {k: texto_sem_cpf(v)[:2000] for k, v in volta.items()}, int(time.time() * 1000))     # o rascunho some na mesma transação, e o que ainda estiver a caminho chega tarde
         return {"feito": True, "pedido": no_formato(_gravadas(a, processo_id), p["itens"])}
 
 
@@ -1109,6 +1198,8 @@ def no_formato(gravadas: list[dict[str, Any]], itens: list[dict[str, Any]]) -> d
         if g["assunto"] == "dotacao":
             um["verbas"] = verba_da_compra.lista(g["valor"])
         if g["assunto"] == "variacao":
+            if not fecha_com_o_pedido(por_id.get(g["item_id"]), g["valor"]):          # a soma velha não sai em documento nenhum, e a página continua mostrando o que está escrito
+                um.update(nao_fecha=True, confirmado=False, texto=texto_do_assunto("variacao", {**g["valor"], "partes": []}, por_id.get(g["item_id"]), False))
             saida["variacoes"].append({"item_id": g["item_id"], **um})
         else:
             saida[NO_CONTRATO[g["assunto"]]] = um
@@ -1128,7 +1219,7 @@ def tamanhos_no_papel(v: dict[str, Any]) -> str:
     """A divisão do item, como sai no papel. A que a pessoa escreveu e não confirmou diz de quem veio, sem marca de falta (02/01/2027). A sugestão do sistema em que ninguém mexeu não sai, porque ninguém a informou."""
     if v["confirmado"]:
         return v["texto"]
-    return f"{INFORMADOS[v['nome']]} pela secretaria. {v['texto']}" if v.get("partes") and v["origem"] in (troca_do_item.DA_PESSOA, troca_do_item.DE_ANTES) else ""
+    return f"{INFORMADOS[v['nome']]} pela secretaria. {v['texto']}" if v.get("partes") and not v.get("nao_fecha") and v["origem"] in (troca_do_item.DA_PESSOA, troca_do_item.DE_ANTES) else ""
 
 
 def para_o_documento(pedido: dict[str, Any]) -> list[dict[str, str]]:
