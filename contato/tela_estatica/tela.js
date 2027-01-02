@@ -505,10 +505,10 @@
       escolheu(linha);
       refletir(linha);
     };
-    // Voltar atrás: a linha fica com o que tinha antes do clique. Sem isso guardado, porque a página foi aberta de novo, a pessoa escolhe outra vez.
+    // Voltar atrás: a linha fica com o que tinha antes do clique. Sem isso guardado, porque a página foi aberta de novo, ou com o item de um texto que já mudou, a pessoa escolhe outra vez.
     var voltarAtras = function (linha) {
       var v = linha.volta, lista = campo(linha, 'i');
-      if (!v || v.para !== pergunta(linha)) v = { valor: lista.options ? '' : SEM_ITEM, marca: '', dela: 0 };
+      if (!v || v.dela === 2 || v.para !== pergunta(linha)) v = { valor: lista.options ? '' : SEM_ITEM, marca: '', dela: 0 };
       lista.value = linha.valor = v.valor;
       campo(linha, 'c').value = v.marca;
       linha.dela = v.dela;
