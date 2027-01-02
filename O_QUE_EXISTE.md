@@ -1158,6 +1158,7 @@ Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
 - 02/01/2027: o que a pessoa escreve em "Os papéis chegaram?" e não grava continua lá quando o tipo da compra muda (`_papeis_gravados`, em `contato/tela_da_obra.py`).
 - 02/01/2027: na Pesquisa de preços, em janela de 761 a 1240 px, o nome do item ocupa uma linha só dele, e as outras colunas ficam embaixo, alinhadas com o título (`.lista-precos`, em `contato/tela_estatica/compra.css`).
 - 02/01/2027: dentro do item da Pesquisa de preços, quando a última coluna não cabe, "Tirar da conta", "Mandei o pedido hoje" e "Anotar a resposta" descem para baixo da linha, inteiros, e no celular cada linha vira um cartão (`.tabela-dos-precos` e `.tabela-das-empresas`, em `contato/tela_estatica/compra.css`).
+- 02/01/2027: o texto guardado na aba do navegador volta só para quem escreveu. Quando outra pessoa entra, a aba começa limpa (no alto de `contato/tela_estatica/tela.js`, e `ENVIOU` em `contato/tela_estatica/compra.js`).
 - 02/01/2027: a resposta das três liberações sem número sai numa frase só, como "Favorável, de 02/01/2027." (`como_foi`, em `contato/tela_das_liberacoes.py`).
 - 02/01/2027: na "Tabela para o processo", o quadro Preços coletados mostra as 11 colunas sem rolar de lado, de 820 px para cima (`.tabela-do-processo`, em `contato/tela_estatica/compra.css`).
 - 02/01/2027: no quadro Forma da compra, a dispensa por valor acima do limite aparece apagada e leva a Preços, para quem achar que o preço está errado (`_corrija_o_preco`, em `contato/tela_da_compra.py`).
