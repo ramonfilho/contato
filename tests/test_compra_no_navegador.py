@@ -351,7 +351,7 @@ def _escolhe_a_parecida(p):
     p.pg.locator(".compras-parecidas .compra").first.wait_for()
     p.confere("compras parecidas").clica("Continuar com esta", vai=r"/compra\?processo=")
     p.espera("Antes de escrever o estudo técnico, confirme").confere("modelo escolhido")
-    p.pg.locator(".modelo-da-compra", has_text="papel").wait_for()
+    p.pg.locator("#modelo-da-compra", has_text=re.compile("papel", re.I)).wait_for()
 
 
 def _escreve(p, botao):
@@ -550,23 +550,24 @@ def test_duas_pessoas_na_mesma_etapa_e_nada_se_apaga(navegador, site, largura): 
     con = site.con()
     dona = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
     numero = site.chamar("pedido.abrir", {"usuario_id": dona, "secretaria": "saude", "itens": [{"tipo": None, "codigo": None, "quantidade": "10", "texto": "cadeira de escritório", "unidade": "unidade"}]})["id"]
-    endereco = f"{site.raiz}/compra?processo={numero}"
+    endereco = f"{site.raiz}/compras?processo={numero}&painel=etapas"          # o painel das etapas mora na lista desde 02/01/2027
+    da_etapa = f"{numero}-edital"
 
     def escreve(p, nome=None, prazo=None, vai=""):
-        if not p.pg.locator("#campos-edital").is_visible():
-            p.pg.click("#etapa-edital [data-abre]")
+        if not p.pg.locator(f"#campos-{da_etapa}").is_visible():
+            p.pg.click(f"#etapa-{da_etapa} [data-abre]")
         if nome is not None:
-            p.pg.fill("#resp-edital", nome)
+            p.pg.fill(f"#resp-{da_etapa}", nome)
         if prazo is not None:
-            p.pg.fill("#prazo-edital", prazo)
+            p.pg.fill(f"#prazo-{da_etapa}", prazo)
         if not vai:
-            p.pg.click("#campos-edital button[type=submit]")
+            p.pg.click(f"#campos-{da_etapa} button[type=submit]")
             return
         with p.pg.expect_navigation(url=re.compile(vai)):      # a espera começa antes do clique: a página nova tira o feito= do endereço assim que abre, e quem olha depois já não o vê
-            p.pg.click("#campos-edital button[type=submit]")
+            p.pg.click(f"#campos-{da_etapa} button[type=submit]")
 
     def nas_caixas(p):
-        return p.pg.input_value("#resp-edital"), p.pg.input_value("#prazo-edital")
+        return p.pg.input_value(f"#resp-{da_etapa}"), p.pg.input_value(f"#prazo-{da_etapa}")
     for p in (dele, dela):
         p.pg.goto(endereco)
     escreve(dela, "Otto", "30/12/2027", vai="feito=anotou#")
@@ -580,8 +581,8 @@ def test_duas_pessoas_na_mesma_etapa_e_nada_se_apaga(navegador, site, largura): 
     escreve(dele, vai="feito=anotou#")
     # ele escreve um nome, desiste e sai. A secretaria troca o nome, e o voltar do navegador mostra o nome de agora
     dele.pg.goto(endereco)
-    dele.pg.click("#etapa-edital [data-abre]")
-    dele.pg.fill("#prazo-edital", "25/01/2028")
+    dele.pg.click(f"#etapa-{da_etapa} [data-abre]")
+    dele.pg.fill(f"#prazo-{da_etapa}", "25/01/2028")
     dele.pg.goto(f"{site.raiz}/compras")
     dela.pg.goto(endereco)
     escreve(dela, "Olga", "30/01/2028", vai="feito=anotou#")

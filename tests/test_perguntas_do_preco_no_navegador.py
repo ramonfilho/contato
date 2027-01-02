@@ -41,11 +41,11 @@ AS_TRES = "<legend>Compra que serve de modelo</legend>" + "".join(
     f'<div class="br-radio"><input id="modelo-{n}" type="radio" name="modelo_da_compra" value="{n}"{" checked" if n == 1 else ""}><label for="modelo-{n}"><strong>Aquisição de limpeza predial {n}</strong><small>Saúde. {n}/2026.</small></label></div>' for n in (1, 2, 3, 4))
 
 
-def _abre(navegador, largura, c, modelo="", espera=False, aviso=""):  # noqa: F811
+def _abre(navegador, largura, c, modelo="", espera=False):  # noqa: F811
     """A página, com a casa de mentira que responde à pergunta tardia da verba. `espera` segura a resposta até o teste soltar."""
     p = navegador.new_page(viewport={"width": largura, "height": 844 if largura < 700 else 800}, reduced_motion="reduce")
     solto = {"pedidos": []}
-    html = tela_do_complemento.pagina(base="", cascata=_Tudo(token="t", setor={"nome": "Setor de compras"}, prefeitura={"nome": "Prefeitura de Contagem"}, usuario=_Tudo(id=1, email="a@prova.invalid", nome="Ana", papel="pedidos", secretaria="saude")), compra=_Tudo(processo=_Tudo(id=1, referencia="1/2026", etapa="pedido", secretaria="saude"), itens=[], andamentos=[], campos={}, campos_gravados={}, documentos={}, modelo=None, pessoas={}, precos={}), c=c, aviso=aviso)
+    html = tela_do_complemento.pagina(base="", cascata=_Tudo(token="t", setor={"nome": "Setor de compras"}, prefeitura={"nome": "Prefeitura de Contagem"}, usuario=_Tudo(id=1, email="a@prova.invalid", nome="Ana", papel="pedidos", secretaria="saude")), compra=_Tudo(processo=_Tudo(id=1, referencia="1/2026", etapa="pedido", secretaria="saude"), itens=[], andamentos=[], campos={}, campos_gravados={}, documentos={}, modelo=None, pessoas={}, precos={}), c=c)
 
     def responde(rota):
         r, arquivo = rota.request, ESTATICA / rota.request.url.split("?")[0].rsplit("/", 1)[-1]
@@ -110,8 +110,12 @@ def test_a_pergunta_do_plano_sem_resposta_segura_o_envio_e_diz_o_que_falta(naveg
     c["pedido"]["linha_do_plano"] = {"texto": "", "origem": "", "confirmado": False}
     p, solto = _abre(navegador, 1280, c)
     p.click("[data-completar] .acoes button")
-    p.get_by_text("Diga se a compra está no plano anual.").first.wait_for()
-    assert "confirmar" not in solto["pedidos"]
+    pergunta = p.locator("dialog", has_text="Campo Plano anual não preenchido, deseja seguir sem preencher?")
+    pergunta.wait_for()
+    assert "confirmar" not in solto["pedidos"] and not p.locator(".sem-preencher").count()
+    pergunta.get_by_role("button", name="Não, preencher").click()
+    p.locator(".sem-preencher").first.wait_for()
+    assert p.eval_on_selector_all(".sem-preencher", "l => l.map(e => e.dataset.obrigatorio)") == ["plano"] and p.get_by_text("Preencha este campo.").locator("visible=true").count() == 1 and "confirmar" not in solto["pedidos"]
     p.locator("label", has_text=re.compile("^Sim$")).click()
     p.click("[data-completar] .acoes button")
     p.locator("h1", has_text="Seguiu").wait_for(timeout=3000)
@@ -144,12 +148,26 @@ def test_acrescentar_e_tirar_uma_verba_pela_palavra_e_pelo_codigo(navegador, lar
     campo.fill("1131.10.301.0043.2999.33903000.01500000")
     p.locator("[data-achadas]", has_text="não está na lei do orçamento").wait_for()
     p.get_by_role("button", name="Usar a verba 1131.10.301.0043.2999.33903000.01500000").click()
-    p.locator("label", has_text="É registro de preços").click()
-    assert not p.locator("[data-mais-verbas]").is_visible()
+    assert p.locator("label", has_text="É registro de preços").count() == 0          # a opção saiu da página (Decisão 415)
     p.locator("label", has_text="Nenhuma destas").click()
     p.click("[data-completar] .acoes button")
     p.locator("h1", has_text="Seguiu").wait_for(timeout=3000)
     assert "dotacao=outra&dotacao_mais=1131.10.305.0020.2090.33903000.01600000%7C1131.10.301.0043.2999.33903000.01500000" in solto["enviado"]
+
+
+def test_a_compra_que_ja_era_registro_de_precos_continua_com_a_opcao_e_esconde_as_outras_verbas(navegador):  # noqa: F811
+    c = _completo()
+    c["pedido"]["dotacao"] = {"registro_de_precos": True, "verbas": [], "origem": ""}
+    c["opcoes"]["dotacao"] = DOTACOES
+    p, solto = _abre(navegador, 1280, c)
+    assert p.locator("[name=dotacao]:checked").get_attribute("value") == "registro" and not p.locator("[data-mais-verbas]").is_visible()
+    p.locator("label", has_text="Nenhuma destas").click()
+    assert p.locator("[data-mais-verbas]").is_visible()
+    p.locator("label", has_text="É registro de preços").click()
+    assert not p.locator("[data-mais-verbas]").is_visible()
+    p.click("[data-completar] .acoes button.primary")
+    p.locator("h1", has_text="Seguiu").wait_for(timeout=3000)
+    assert "dotacao=registro" in solto["enviado"]
 
 
 def test_os_campos_ficam_da_mesma_altura(navegador):  # noqa: F811
@@ -161,22 +179,19 @@ def test_os_campos_ficam_da_mesma_altura(navegador):  # noqa: F811
 
 @pytest.mark.parametrize("largura", [390, 1280, 1800])
 def test_a_data_o_aviso_e_as_caixas_no_lugar_certo(navegador, largura):  # noqa: F811
-    """As três coisas que a conferência viu nas imagens de 27/12/2026: a data 03/27/2027, o aviso em cima de um campo e o vão acima do quadro dos tamanhos."""
+    """As três coisas que a conferência viu nas imagens de 27/12/2026: a data 03/27/2027, o aviso em cima de um campo e o vão acima do quadro dos tamanhos.
+    O aviso "Pedido aberto" saiu desta página em 02/01/2027, e o número fica na linha de baixo do título."""
     c = _completo()
     c["itens"] = [{"id": 1, "texto": "camiseta", "quantidade": 40}]
-    c["pedido"]["variacoes"] = [{"item_id": 1, "nome": "tamanho", "partes": [{"nome": n, "quantidade": "10"} for n in "PMGX"], "origem": "Das compras públicas."}]
-    p, _ = _abre(navegador, largura, c, aviso="Pedido PED-2026-ABCDEF aberto.")
+    c["pedido"]["variacoes"] = [{"item_id": 1, "nome": "tamanho", "partes": [{"nome": n, "quantidade": "10"} for n in "PMGX"], "origem": "Das compras públicas.", "confirmado": False}]
+    p, _ = _abre(navegador, largura, c)
     assert p.input_value("#data") == "27/03/2027"
     p.fill("#data", "")
     p.locator("#data").press_sequentially("05042027")
     assert p.input_value("#data") == "05/04/2027"
-    aviso = p.locator(".ui-aviso", has_text="Pedido PED-2026-ABCDEF aberto.")
-    embaixo = p.evaluate("""() => { const a = document.querySelector('.ui-aviso').getBoundingClientRect();
-      return [...document.querySelectorAll('main :is(input,select,textarea,button,a,h1)')].filter(c => !c.closest('.ui-aviso')).map(c => [c, c.getBoundingClientRect()])
-        .filter(([, r]) => r.width && r.top < a.bottom && r.bottom > a.top && r.left < a.right && r.right > a.left).map(([c]) => c.id || c.textContent); }""")
-    assert aviso.is_visible() and embaixo == []
+    assert p.locator(".ui-aviso").count() == 0 and "1/2026, aberto" in p.inner_text(".sub")
     vaos = p.evaluate("""() => { const c = [...document.querySelectorAll('[data-completar]>fieldset')].map(e => e.getBoundingClientRect());
-      return c.map(b => c.filter(a => Math.abs(a.left - b.left) < 2 && a.bottom <= b.top).map(a => Math.round(b.top - a.bottom))).filter(v => v.length).map(v => Math.min(...v)); }""")
+      return c.map(b => c.filter(a => a.left < b.right && a.right > b.left && a.bottom <= b.top).map(a => Math.round(b.top - a.bottom))).filter(v => v.length).map(v => Math.min(...v)); }""")
     assert len(vaos) >= 2 and max(vaos) - min(vaos) <= 1 and max(vaos) <= 32, vaos
 
 
@@ -275,15 +290,15 @@ def test_a_falha_da_ia_nao_troca_a_verba_que_a_pessoa_escolheu(navegador):  # no
     c = _completo()
     c["perguntas"] = {"dotacao": {}}
     p, solto = _abre(navegador, 1385, c, espera=True)
-    p.locator("label", has_text="É registro de preços").click()
+    p.locator("label", has_text="atividades administrativas").click()
     solto["rota"].fulfill(status=200, content_type="text/html; charset=utf-8", body=tela_do_complemento.bloco_da_dotacao({**c, "sem_ia": True}) + tela_do_complemento.aviso_sem_ia(tela_do_complemento.DEMOROU, 1))
     aviso = p.locator("[data-completar]>[data-sem-ia]")
     aviso.wait_for()
-    assert p.locator("[name=dotacao]:checked").get_attribute("value") == "registro" and "A verba que você escolheu continua selecionada. Siga, ou tente de novo" in aviso.inner_text() and "O programa escolheu" not in aviso.inner_text()
+    assert p.locator("[name=dotacao]:checked").get_attribute("value") == DOTACOES[1]["codigo"] and "A verba que você escolheu continua selecionada. Siga, ou tente de novo" in aviso.inner_text() and "O programa escolheu" not in aviso.inner_text()
     p.wait_for_timeout(1300)
     solto.pop("rota")
     aviso.locator("button").click()
     p.wait_for_timeout(200)
-    solto["rota"].fulfill(status=200, content_type="text/html; charset=utf-8", body=_do_modelo())
+    solto["rota"].fulfill(status=200, content_type="text/html; charset=utf-8", body=tela_do_complemento.bloco_da_dotacao(_completo(" Texto do modelo.")))          # o modelo diz a outra
     p.locator("[data-estado]", has_text="a verba que você escolheu ficou como estava").wait_for()
-    assert p.locator("[name=dotacao]:checked").get_attribute("value") == "registro"
+    assert p.locator("[name=dotacao]:checked").get_attribute("value") == DOTACOES[1]["codigo"]
