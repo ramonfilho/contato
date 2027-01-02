@@ -273,7 +273,8 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
             return None
         completar(v, compra)
         compra["objeto"] = complemento_do_pedido.objeto_do_banco(v, processo_id)
-        compra["preco"] = complemento_do_pedido.preco_do_banco(v, processo_id)
+        from contato import endereco_e_motivo  # ele lê a compra por este arquivo
+        compra["de_antes"] = endereco_e_motivo.de_antes(v, compra)          # o documento enviado ou aprovado quando o endereço ou o motivo era outro
         if etapas_da_compra.situar(compra)["momento"] == "numeros":
             from contato import publicacao_da_compra  # ela lê a compra por este arquivo
             compra["pregoeiro_de_antes"] = publicacao_da_compra.pregoeiro_de_antes(v, processo_id, compra["processo"]["secretaria_slug"])

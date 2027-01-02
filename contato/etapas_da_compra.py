@@ -343,6 +343,11 @@ def pode_escrever_o_estudo(quem: dict[str, Any], compra: dict[str, Any]) -> bool
     return situar(compra)["momento"] == "justificar" and SECRETARIA in faz_a_parte_de(quem, compra)
 
 
+def pode_mudar_o_endereco(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
+    """O endereço da entrega e o motivo mudam até a compra ser publicada (Ramon, 01/01/2027, às 18:00:18). A publicação acontece fora daqui, e o último ponto que o sistema vê antes dela são os números do edital gravados."""
+    return pode_mexer_na_obra(quem, compra)
+
+
 def pode_mexer_na_obra(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
     """A secretaria da compra e o setor de compras mudam o tipo e anotam o que a engenharia mandou, até os números do edital serem gravados. A regra de acesso do banco já deixa cada secretaria ver só as dela."""
     return quem["papel"] in ("central", "secretaria") and not (DO_BANCO.get(compra["processo"]["etapa"]) == "pronto" and numeros_gravados(compra))

@@ -63,7 +63,7 @@ def test_sem_a_resposta_a_pagina_avisa_e_o_papel_nao_sai(com_precos, banco, quem
     compra = abrir(quem["saude"])
     responde(banco, quem["saude"], compra, confirmado=False)
     ate_a_requisicao(quem, termo="A vigência do contrato é de 12 meses.", compra=compra)
-    for tipo, falta in (("requisicao", "o prazo da compra"), ("pedido", "confirmar o motivo, a data e a prioridade")):
+    for tipo, falta in (("requisicao", "o prazo da compra"), ("pedido", "confirmar o motivo e a data")):
         r = baixa(site, "saude", compra, tipo)
         assert r["statusCode"] == 303 and r["headers"]["location"].endswith(f"tipo={tipo}#falta-no-papel"), tipo
         pagina = site.pagina("saude", "/documento", f"processo={compra}&tipo={tipo}")
