@@ -210,7 +210,7 @@ def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:
     quem = com_quem(compra, pessoa, s)
     falta = s["falta"]
     passou = do_prazo(compra["campos"].get(s["etapa"], {}).get("prazo"), s) if quem and etapas.e_a_vez_de(pessoa, compra, s) else ""      # o prazo que passou só chama quem está com a vez
-    return (visual.faixa_das_etapas(len(etapas.ETAPAS) if s["momento"] == "pronto" else s["numero"] - 1, s["numero"], destinos, (1,) if falta_no_pedido.falta(compra) else ()) +
+    return (visual.faixa_das_etapas(len(etapas.ETAPAS) if s["momento"] == "pronto" else s["numero"] - 1, s["numero"], destinos, {1: vazios} if (vazios := falta_no_pedido.seguiu_sem(falta_no_pedido.falta(compra))) and s["momento"] != etapas.NO_PEDIDO else {}) +
             f'<div class="fita"><a class="nome" title="{_e(onde_parou.nome(compra))}" href="{endereco(base, COMPRA, compra["processo"]["id"])}">{_e(nome_curto(onde_parou.nome(compra)))}</a>'
             f'<span class="em-que"><b>Etapa {s["numero"]} de 9:</b> {_e(s["nome"])}</span><span class="com-quem">{_e(f"{quem}. " if quem else "")}{_e(falta)}{passou}</span></div>')
 
@@ -618,7 +618,7 @@ def _as_etapas(base: str, cascata: dict, compra: dict, s: dict, preenchendo: str
         campos, feita, da_vez = compra["campos"].get(slug, {}), n < s["numero"] or s["momento"] == "pronto", n == s["numero"] and s["momento"] != "pronto"
         verde = feita and not (slug == "pedido" and falta_no_pedido.falta(compra))          # o pedido só fica verde completo (Ramon, 02/01/2027)
         if slug == "pedido":
-            situacao = s["falta"] if da_vez else "Falta preencher" if not verde else f'Feito {quando(compra["processo"]["criado_em"])}'
+            situacao = s["falta"] if da_vez else falta_no_pedido.seguiu_sem(falta_no_pedido.falta(compra)) if not verde else f'Feito {quando(compra["processo"]["criado_em"])}'
         elif slug == "modelo" and feita and compra["modelo"]:
             situacao = f'Feito {quando(compra["modelo"]["escolhida_em"])}'
         elif slug == "modelo" and s["momento"] == etapas.DA_ENGENHARIA:
@@ -650,6 +650,8 @@ def _as_etapas(base: str, cascata: dict, compra: dict, s: dict, preenchendo: str
         tem, quais = bool(prazo or not fixo and campos.get("responsavel")), "o prazo" if fixo else "o responsável e o prazo"
         muda = (f'<a class="br-button secondary small" href="{endereco_do_painel(base, numero, "etapas", slug)}" data-abre="campos-{desta}" aria-label="{"Mudar" if tem else "Preencher"} {quais} de {_e(nome)}">'
                 f'{"Mudar" if tem else "Preencher"}</a>') if not feita and not compra.get("cancelada") else ""
+        if slug == "pedido" and feita and not verde and etapas.pode_mudar_o_endereco(cascata["usuario"], compra):
+            muda = f'<a class="br-button secondary small" href="{endereco(base, "/completar", numero)}#primeiro-vazio">Completar o pedido</a>'
         formulario = (f'<form class="campos-da-etapa" id="campos-{desta}" method="post" action="{endereco(base, COMPRA, numero, preencher=slug)}" autocomplete="off" {visual.FICA_NA_PAGINA}{"" if aberto else " hidden"}>'
                       f'{escondidos(cascata, compra, "", acao="anotar", etapa=slug)}{visual.faixa_de_erro(erro) if aberto and erro else ""}'
                       + ("" if fixo else f'<div class="br-input"><label for="resp-{desta}">Responsável</label><input id="resp-{desta}" name="responsavel" type="text" maxlength="120" list="nomes-{numero}" value="{_e(dela.get("responsavel", campos.get("responsavel", "")))}" autocomplete="off"{_erro_do_campo(dela, "responsavel")}></div>') +

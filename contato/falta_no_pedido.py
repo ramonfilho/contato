@@ -62,6 +62,14 @@ def pergunta(campos: list[str]) -> str:
     return f"Campos {juntos(campos)} não preenchidos, deseja seguir sem preencher?" if len(campos) > 1 else f"Campo {juntos(campos)} não preenchido, deseja seguir sem preencher?"
 
 
+def seguiu_sem(campos: list[str], cabem: int = 3) -> str:
+    """O que a etapa 1 diz depois que a pessoa seguiu com campo vazio. Vazio quando nada falta."""
+    nomes, resto = [NOMES[c][0].lower() + NOMES[c][1:] for c in campos[:cabem]], len(campos) - cabem
+    if resto > 0:
+        nomes.append(f"mais {resto}")
+    return "Seguiu sem preencher: " + " e ".join(x for x in (", ".join(nomes[:-1]), nomes[-1]) if x) if nomes else ""
+
+
 def anotar(v: Any, compras: dict[int, dict[str, Any]], trocas: Mapping[int, Any]) -> None:
     """Põe em cada compra o que falta no pedido e se alguém já avançou. A compra sem item não nasceu no Novo pedido, e não espera por esta página.
     Depois da troca do item só conta o que foi confirmado para o item novo (contato/troca_do_item.py)."""
