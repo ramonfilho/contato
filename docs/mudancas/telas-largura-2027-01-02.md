@@ -6,3 +6,4 @@
 - Novo pedido e o alto de todas as páginas: a dica da busca aparece inteira, o nome comprido de quem entrou não corta mais Setor de compras, a frase de baixo do título não encosta no quadro, e o campo de Procurar outro termo não fica espremido ao lado do botão.
 - Página da compra: o nome do item não fica mais numa coluna estreita quando o texto do Catálogo Federal é comprido, e os quadros Lembretes e O que completa o pedido não encostam mais.
 - Estudo, preços, requisição e edital: o aviso do alto não encosta no número da compra, o aviso vermelho tem o texto na altura do símbolo, e o primeiro quadro da Tabela para o processo cabe inteiro em 1065.
+- Compras: sem resultado no filtro, o quadro não encosta mais nos pedidos pela metade.

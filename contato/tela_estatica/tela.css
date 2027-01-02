@@ -433,3 +433,5 @@ form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(2
 @media(min-width:768px) and (max-width:1100px){.tabela-do-custo :is(th,td){padding-inline:8px}.tabela-do-custo th{white-space:normal}}
 /* a frase de baixo do título não encosta no quadro do pedido */
 .sub~.area-tabela[aria-label="Pedido"]{margin-top:12px}
+/* na lista sem resultado, o quadro não encosta nos pedidos pela metade */
+.pela-metade+.vazio{margin-top:16px}
