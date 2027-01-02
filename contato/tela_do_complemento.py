@@ -504,11 +504,11 @@ def pagina_da_verba(*, base: str, cascata: dict, compra: dict, c: dict, de: str 
     """Só o campo da verba, em qualquer etapa em que a compra está com quem escreve. É o lugar único: nenhum documento guarda o código no texto."""
     numero, visto = compra["processo"]["id"], c.get("visto")
     volta = tc.endereco(base, tc.DOCUMENTO, numero, tipo=de) if de in etapas.NOMES_DOS_DOCUMENTOS else tc.endereco(base, tc.COMPRA, numero)
-    ja = _a_ccoaf_responde_de_novo(compra)
+    ja, vazia = _a_ccoaf_responde_de_novo(compra), bool(erro) and not any(da_verba(c.get("enviado") or {}).values())          # Preencha este campo só aparece para quem tentou guardar sem verba
     corpo = (f'{visual.faixa_de_erro(erro) if erro else ""}{tc.recado("info", "Seu texto foi gravado.", aviso) if aviso else ""}<div class="cabeca-compra"><h1>Verba da compra</h1></div>'
              f'<p class="sub">{_e(compra["processo"]["referencia"])}. A verba fica só aqui, e todos os documentos mudam juntos.</p>{ja}'
              f'<form id="verba-{numero}" class="filtros completar" method="post" action="{_e(base)}{ROTA}" autocomplete="off">{tc.escondidos(cascata, compra, de)}<input type="hidden" name="so" value="verba">'
-             + ("" if visto is None else f'<input type="hidden" name="visto" value="{_e(visto)}">') + f'{bloco_da_dotacao(c)}{lista_da_lei(c)}'
+             + ("" if visto is None else f'<input type="hidden" name="visto" value="{_e(visto)}">') + f'{bloco_da_dotacao(c, ["verba"] if vazia else [])}{lista_da_lei(c)}'
              f'<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="verba">Guardar a verba</button><a class="br-button secondary" href="{volta}">Voltar sem mudar</a></div></form>{tc.historico_no_fim(compra)}')
     return tc.moldura("Verba da compra", corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
 

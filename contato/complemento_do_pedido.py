@@ -833,7 +833,7 @@ def _dotacao_conferida(con: db.Conexao, usuario_id: int, processo_id: int, dotac
     pedidas = dotacao["codigos"] if isinstance(dotacao.get("codigos"), list) else [dotacao.get("codigo") or ""]
     pedidas = [c for c in dict.fromkeys(str(c).strip() for c in pedidas) if c]
     if not pedidas:
-        raise ComplementoInvalido("escolha a verba da compra, ou marque que é registro de preços")
+        raise ComplementoInvalido("escolha a verba da compra")
     if len(pedidas) > MAXIMO_DE_VERBAS:
         raise ComplementoInvalido(f"a compra vai até {MAXIMO_DE_VERBAS} verbas")
     lei = _codigos_da_lei(con, secretaria)
@@ -862,7 +862,7 @@ def _codigo_conferido(codigo: str, secretaria: str) -> str:
     """O código começa pela unidade do orçamento, e a unidade diz a secretaria. A dotação de outra não é gravada, venha da lista, da busca ou mandada por fora da página.
     Quem não tem unidade na lista, como a Chefia de Gabinete, gasta pela unidade de outro órgão, e o sistema não sabe qual: vale o código que a pessoa escrever, e a CCOAF confirma."""
     if not codigo:
-        raise ComplementoInvalido("escreva o código da dotação, ou marque que é registro de preços")
+        raise ComplementoInvalido("escreva o código da dotação")
     codigo = " ".join(re.sub(r"\s*[\t\n]\s*", " | ", codigo.strip()).split())          # a coluna da planilha continua separando os pedaços
     escritos = list(codigo_da_dotacao.achar(codigo))
     if escritos and not escritos[0].outro and not re.search(r"\d", codigo[:escritos[0].inicio]):          # qualquer escrita vira a forma única, e o que vem depois dela fica

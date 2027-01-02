@@ -52,7 +52,11 @@
     b.setAttribute('aria-label', (botao || 'Tirar') + ' a verba ' + v.codigo);
     return li;
   };
-  var mudouAVerba = function (f, lista) { f.elements_mais.value = lista.join('|'); f.elements_mais.dispatchEvent(new Event('input', { bubbles: true })); };
+  var mudouAVerba = function (f, lista) {
+    f.elements_mais.value = lista.join('|'); f.elements_mais.dispatchEvent(new Event('input', { bubbles: true }));
+    var vazio = $('.sem-preencher', f), marcada = $('[name="dotacao"]:checked', f);      // o vermelho de campo vazio sai quando a verba é escolhida, também na página só da verba
+    if (vazio && (lista.length || marcada && marcada.value !== 'outra')) { vazio.classList.remove('sem-preencher'); }
+  };
   var procuraDaVerba = function (f) {
     var campo = $('#procura-a-verba', f), achadas = $('[data-achadas]', f), dito = campo.value.trim(), numeros = dito.replace(/\D/g, ''), diz = function (t) { var li = document.createElement('li'); li.className = 'dita'; li.textContent = t; achadas.appendChild(li); };
     achadas.textContent = '';
