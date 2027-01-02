@@ -127,7 +127,7 @@ def test_a_demanda_de_outro_ano_e_so_um_lugar_possivel(fonte, saude, pedido, map
 
 def test_o_item_de_fora_da_secretaria_e_o_de_outra_demanda_sao_recusados(fonte, saude, pedido, mapa):  # noqa: F811
     for campos, diz in (({"plano": f"{ANO}/99"}, "não está no plano anual da sua secretaria"), ({"plano": f"{ANO}/8", "demanda": "12"}, "é de outro item do plano")):
-        r = _confirma(fonte, saude, pedido, **campos)
+        r = _confirma(fonte, saude, pedido, acao="seguir", **campos)
         assert r["statusCode"] == 400 and diz in html.unescape(r["body"])
 
 

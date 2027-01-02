@@ -258,7 +258,7 @@ def test_cada_secretaria_so_ve_e_so_grava_a_verba_dela(con, fonte, saude, pedido
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
     for visto in (corpo, envia(acao="modelo")["body"]):
         assert "1131.10.301.0016.2110.33903000" in visto and 'value="1123' not in visto
-    certo = _campos(corpo) | {"acao": "confirmar", "endereco": "Rua Dois, 225"}
+    certo = _campos(corpo) | {"acao": "seguir", "endereco": "Rua Dois, 225"}
     da_educacao = "1123.12.122.0001.2069.33901400"
     for mandado, frase in (({"dotacao": da_educacao}, "esta dotação é de outra secretaria"), ({"dotacao": "outra", "dotacao_mais": da_educacao}, "esta dotação é de outra secretaria"),
                            ({"dotacao_mais": da_educacao}, "esta dotação é de outra secretaria"), ({"dotacao": "outra", "dotacao_mais": "2069"}, "começa pelo número da unidade")):
