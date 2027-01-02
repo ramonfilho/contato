@@ -6,7 +6,8 @@ O que acontece:
 1- `trocar` grava o endereço e o motivo novos. O documento do pedido e o que ainda vai ser escrito já saem com eles;
 2- o texto já escrito não muda sozinho. Quando a compra tem a ficha (contato/ficha_guardada.py), o endereço novo entra nela, e a página de cada documento mostra a frase que ainda diz o de antes. O termo aprovado
    que diz outro endereço segura o edital até alguém o devolver ou dizer que está certo assim, como já era com os outros dados (contato/troca_do_dado.py);
-3- `de_antes` diz quais documentos enviados ou aprovados são de quando o endereço ou o motivo era outro. A página da compra e a do endereço mostram o nome de cada um.
+3- `trocas` conta ao histórico cada mudança, com o que era e o que ficou;
+4- `de_antes` diz quais documentos enviados ou aprovados são de quando o endereço ou o motivo era outro. A página da compra e a do endereço mostram o nome de cada um.
 Saída: as linhas novas em complemento_do_pedido. Quem usa: contato/lambdas/compras_banco.py e contato/compra_em_andamento.py. Como se prova: tests/test_endereco_e_motivo.py.
 """
 from __future__ import annotations
@@ -101,3 +102,21 @@ def de_antes(v: db.Conexao, compra: Mapping[str, Any]) -> dict[str, list[dict[st
             if valia and valia != dela[0]["valor"].get(campo):
                 saem[assunto].append({"tipo": tipo, "estado": estado, "antes": valia})
     return saem
+
+
+O_QUE_MUDOU = {"entrega": "o endereço da entrega", "motivo": "o motivo", "dotacao": "a verba"}
+
+
+def trocas(v: db.Conexao, processo_id: int) -> list[dict[str, Any]]:
+    """[{o_que, antes, depois, usuario_id, gravado_em}]: cada vez que uma pessoa mudou o endereço, o motivo ou a verba que já tinham resposta. Nada novo é gravado para isto: cada troca já é uma linha de
+    complemento_do_pedido, e a de antes continua lá. A sugestão do sistema que a pessoa confirma ou corrige pela primeira vez não é troca."""
+    from contato import dotacao_da_compra  # ele lê o complemento
+    dito = {"entrega": lambda x: x.get("endereco"), "motivo": lambda x: "" if x.get("falta_o_porque") else x.get("motivo"), "dotacao": dotacao_da_compra._dita}
+    respondidas = [g for g in reversed(complemento_do_pedido._gravadas(v, processo_id, todas=True)) if g["assunto"] in dito and (g["confirmado"] or g["valor"].get(falta_no_pedido.SEGUIU))]
+    saem, valia = [], {}
+    for g in respondidas:
+        assunto, agora = g["assunto"], dito[g["assunto"]](g["valor"]) or ""
+        if assunto in valia and agora != valia[assunto]:
+            saem.append({"o_que": O_QUE_MUDOU[assunto], "antes": valia[assunto], "depois": agora, "usuario_id": g["usuario_id"], "gravado_em": g["gravado_em"]})
+        valia[assunto] = agora
+    return sorted(saem, key=lambda x: x["gravado_em"])

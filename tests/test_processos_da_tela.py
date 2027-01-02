@@ -91,7 +91,7 @@ def test_toda_compra_comeca_no_pedido_e_o_formulario_abrir_processo_saiu(fonte, 
         for rota in ("/", "/compras", "/processos"):
             corpo = tratar(fonte, rota, sessao=s)["body"]
             assert "Abrir processo" not in corpo and '<a class="br-button primary" href="/prefeituras/compras/pedido">Novo pedido</a>' in corpo
-            assert re.findall(r'<form\b[^>]*action="([^"]+)"', corpo) == [f"{BASE}/busca", f"{BASE}/sair"]
+            assert re.findall(r'<form\b[^>]*action="([^"]+)"', corpo) == [f"{BASE}/busca", f"{BASE}/sair", f"{BASE}/compras"][:3 if "Filtrar as compras" in corpo else 2] and ("Filtrar as compras" in corpo or "<h1>Compras</h1>" not in corpo)
             assert ("Nenhuma compra em andamento." in corpo) == (con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0)
         abrir(con, "central", "saude", "Luvas") if con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0 else None
     velho = tratar(fonte, "/processos", "POST", {"sistema": "edital-com-ia", "secretaria": "saude", "referencia": "P-2", "titulo": "Da página de antes"}, sessao=s)
