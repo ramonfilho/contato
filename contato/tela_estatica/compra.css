@@ -399,3 +399,7 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 /* na página da compra, o nome do item tem lugar mesmo com o texto do catálogo comprido, e os quadros não encostam um no outro */
 @media(min-width:761px){.da-compra .area-tabela .tabela-plano td:first-child{min-width:10rem}}
 .passos-de-fora+.coluna{margin-top:16px}.da-compra .bloco>*+p:has(>.br-button){margin-top:8px}
+/* o aviso não encosta na linha do número da compra, e o vermelho tem o texto na altura do símbolo, como os outros */
+.da-compra>.sub+:is(.br-message,[data-muda]){margin-top:10px}.da-compra .br-message.danger :is(.icon,.content){margin:0;padding:0;min-width:0;width:auto}
+/* na tabela para o processo, o título da coluna quebra entre as palavras, e a letra é um ponto menor na janela estreita, para a tabela caber */
+.tabela-do-processo th.num{white-space:normal}@media(max-width:1180px){.tabela-do-processo{padding-inline:14px}.tabela-do-processo table{font-size:13px}.tabela-do-processo :is(th,td){padding-inline:6px}}

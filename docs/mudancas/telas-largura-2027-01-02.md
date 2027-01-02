@@ -5,3 +5,4 @@
 - Documento do pedido: a tabela O que foi pedido não quebra mais palavra no meio (Quantid/ade, resm/a), e o nome do Catálogo Federal tem um terço da largura. A frase do que voltou e o Histórico não encostam mais no quadro.
 - Novo pedido e o alto de todas as páginas: a dica da busca aparece inteira, o nome comprido de quem entrou não corta mais Setor de compras, a frase de baixo do título não encosta no quadro, e o campo de Procurar outro termo não fica espremido ao lado do botão.
 - Página da compra: o nome do item não fica mais numa coluna estreita quando o texto do Catálogo Federal é comprido, e os quadros Lembretes e O que completa o pedido não encostam mais.
+- Estudo, preços, requisição e edital: o aviso do alto não encosta no número da compra, o aviso vermelho tem o texto na altura do símbolo, e o primeiro quadro da Tabela para o processo cabe inteiro em 1065.
