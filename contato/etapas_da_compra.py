@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from contato import estudo_dispensado, forma_da_compra, obra
+from contato import estudo_dispensado, forma_da_compra, obra, regras_da_publicacao
 
 ETAPAS: tuple[tuple[str, str], ...] = (
     ("pedido", "Pedido"), ("modelo", "Modelo"), ("estudo-tecnico", "Estudo técnico"), ("pesquisa-de-precos", "Preços"),
@@ -250,7 +250,7 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
     if etapa == "pronto":
         if numeros_gravados(compra):
             return ponto("pronto", COMPRAS, "A compra está pronta para publicar." if _do_fim_sem_disputa(compra) else "O edital está pronto para publicar.", "Ver os documentos")
-        return ponto("numeros", COMPRAS, "Faltam os números do processo." if forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)) else "Faltam os números do edital, do processo e do pregão.", "Preencher os números")
+        return ponto("numeros", COMPRAS, "Faltam os números do processo." if forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)) else regras_da_publicacao.o_que_falta(compra), "Preencher os números")
     if etapa == "aprovacoes":
         dadas = {a["por"] for a in _da_volta_de_agora(compra, etapa) if a["acao"] == "aprovou"}
         falta = next((q for q in ((*DA_RESSALVA, "autoridade") if ressalva_do_juridico(compra) else DAS_APROVACOES) if q not in dadas), "autoridade")
