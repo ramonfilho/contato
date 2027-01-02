@@ -306,6 +306,8 @@
         });
       }, true);
       osVazios();
+      // o botão Completar o pedido, da lista Compras, chega no primeiro campo vazio
+      if (location.hash === '#primeiro-vazio' && vazios().length) { setTimeout(function () { vaiAoPrimeiro(vazios()); }, 50); }
     }
     // o plano anual: o programa procura a demanda quando a pessoa para de digitar, e a resposta entra no lugar da pergunta, sem tirar o cursor do campo
     var procura = null, procurada = um.demanda ? junto(um.demanda.value) : '', aDemanda = function () {
