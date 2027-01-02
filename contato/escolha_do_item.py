@@ -22,8 +22,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from contato import ia_sem_resposta, medida_que_falta
 from contato import juiz_da_base_de_leitura as juiz
-from contato import medida_que_falta
 from contato.compras_por_item import palavras
 from contato.porta_do_cpf import texto_sem_cpf
 
@@ -249,6 +249,7 @@ class _NaHora:
 
     def __init__(self, texto: str, chave: str, chamada: Callable[..., dict] | None, prazo_s: float):
         self.texto, self.chave, self.chamada, self.ate, self.gastos = texto, chave, chamada or juiz.chamar, time.perf_counter() + prazo_s, []
+        self.erro: BaseException | None = None
 
     def falta(self) -> float:
         return max(0.0, self.ate - time.perf_counter())
@@ -265,8 +266,10 @@ class _NaHora:
 
     def ler(self, itens: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
         """Vazio e sem certeza nenhuma quando a resposta falha ou demora."""
-        with contextlib.suppress(Exception):
+        try:
             return lido_na_hora(juiz._texto_da_resposta(self.perguntar(corpo_na_hora(self.texto, itens), self.falta())), itens[:LIDOS_NA_HORA])
+        except Exception as erro:  # noqa: BLE001 - a linha do pedido segue com a conta do banco, e diz por que a IA não respondeu (contato/ia_sem_resposta.py)
+            self.erro = erro
         return [], 0
 
 
@@ -293,7 +296,7 @@ def o_que_mostrar(texto: str, lidos: list[dict[str, Any]], certeza: int, medidas
 
 def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], chave: str, chamada: Callable[..., dict] | None = None,
              prazo_s: float = PRAZO_S, medidas: Callable[[str, list[int]], list[dict[str, Any]]] | None = None) -> dict[str, Any]:
-    """{"itens": em ordem, "por": quem escolheu o primeiro (escolha ou conta), "duvidou": se a escolha não é certa, "a_vista" e "medida": o que a linha mostra na dúvida (o_que_mostrar), "custo": em
+    """{"itens": em ordem, "por": quem escolheu o primeiro (escolha ou conta), "sem_ia": por que o modelo não respondeu, ou None, "duvidou": se a escolha não é certa, "a_vista" e "medida": o que a linha mostra na dúvida (o_que_mostrar), "custo": em
     dólar}. finalistas(nomes) devolve os do banco, em ordem, e medidas(rótulo, códigos), um item do Catálogo por medida."""
     na_hora = _NaHora(texto, chave, chamada, prazo_s)
     itens = finalistas([])
@@ -303,8 +306,8 @@ def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]]
     try:
         try:
             lidos, certeza = fila.submit(na_hora.ler, itens).result(timeout=na_hora.falta())
-        except TimeoutError:
-            lidos, certeza = [], 0
+        except TimeoutError as erro:
+            lidos, certeza, na_hora.erro = [], 0, erro
         no_prazo = lambda rotulo, codigos: fila.submit(medidas, rotulo, codigos).result(timeout=na_hora.falta())
         mostra = o_que_mostrar(texto, lidos, certeza, no_prazo if medidas else None)
     finally:
@@ -313,7 +316,7 @@ def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]]
     escolha = [ordem[c] for c in dict.fromkeys(map(_qual, [*lidos, *itens]))][:OPCOES]
     if not lidos:      # o modelo não respondeu, e as opções saem da conta do banco
         mostra["a_vista"] = diferentes(escolha, texto)
-    return {"itens": escolha, "por": "escolha" if lidos else "conta", "duvidou": certeza < CERTEZA_MINIMA, **mostra, "custo": sum(na_hora.gastos)}
+    return {"itens": escolha, "por": "escolha" if lidos else "conta", "sem_ia": None if lidos else ia_sem_resposta.falha(na_hora.erro, PRAZO_S), "duvidou": certeza < CERTEZA_MINIMA, **mostra, "custo": sum(na_hora.gastos)}
 
 
 def pensar_ate_o_fim(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], perguntar: Callable[[dict[str, Any]], str],

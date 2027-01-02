@@ -13,7 +13,7 @@ from urllib.parse import parse_qs
 
 import pytest
 
-from contato import escolha_do_item, etapas_da_compra
+from contato import escolha_do_item, etapas_da_compra, ia_sem_resposta
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
@@ -138,6 +138,13 @@ def cada_linha_um_item(con):  # noqa: F811
 
 
 PROCURANDO, ESCOLHA, TERMO = (lambda n, q=q: visual.NO_BOTAO[q].format(n=n) for q in ("procura", "escolha", "termo"))
+
+
+def _cabe_nas_duas_larguras(t):
+    """O aviso inteiro, sem corte, no celular e no computador."""
+    for largura in (390, 1385):
+        t.pg.set_viewport_size({"width": largura, "height": 844})
+        assert t.cortes() == [], largura
 
 
 def _gravados(con):  # noqa: F811
@@ -1028,8 +1035,9 @@ def test_sem_resposta_do_modelo_a_linha_diz_que_o_texto_mudou_e_pede_para_confer
     t, pedido_de_conferir = tela_do_pedido, f"Linha 1: {visual.TEXTO_MUDOU}"
     aviso = t.linha(1, "[data-sugestao-do-sistema]")
     t.falha_da_escolha = falha
-    t.escrever(2, "bola b")                                                              # nesta ela não mexe, e a falta da resposta não vira aviso
     _confirma_e_muda_o_texto(t, "bola azul")
+    t.escrever(2, "bola b")                                                              # nesta ela não mexe
+    t.pg.click("h1")
     playwright.expect(aviso).to_contain_text(pedido_de_conferir, timeout=7000)
     assert t.item(1).input_value() == "material:1" and aviso.locator("button").all_inner_texts() == ["Ficar com o item da linha"] and not t.linha(2, "[data-sugestao-do-sistema]").count()
     if falha == "vazia":
@@ -1038,8 +1046,9 @@ def test_sem_resposta_do_modelo_a_linha_diz_que_o_texto_mudou_e_pede_para_confer
     t.falta(ESCOLHA(1))
     aviso.locator("button").click()                                                      # ela confere e fica com o mesmo item
     playwright.expect(aviso).to_have_count(0)
-    playwright.expect(t.linha(2, "[data-a-vista]")).to_be_visible(timeout=7000)          # na linha 2, as opções da busca, e nenhuma marcada
-    t.falta(ESCOLHA(2))
+    playwright.expect(t.linha(2, "[data-a-vista]")).to_be_visible(timeout=7000)          # na linha 2, as opções da busca. Só com a IA fora do ar a primeira vem marcada, com o aviso
+    playwright.expect(t.linha(2, ".sem-ia")).to_have_count(0 if falha == "vazia" else 1)
+    t.falta(ESCOLHA(2))                                                                  # e a marcada é a da linha 1, que não entra duas vezes
     t.marcar(2, 2)
     t.pg.click("button.primary[value=abrir]")
     playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
@@ -1180,21 +1189,87 @@ def test_o_texto_trocado_depois_da_escolha_espera_a_escolha_do_texto_novo(tela_d
     assert _gravados(con) == [(certo, depois)]
 
 
-@pytest.mark.parametrize("falha,codigo", [("demora", 1), ("vazia", 2), ("cai", 1)])
-def test_sem_a_escolha_do_modelo_as_opcoes_aparecem_e_nenhuma_vem_marcada(tela_do_pedido, con, modelo_sem_duvida, falha, codigo):  # noqa: F811
+def test_sem_o_modelo_ligado_as_opcoes_aparecem_sem_aviso_e_nenhuma_vem_marcada(tela_do_pedido, con, modelo_sem_duvida):  # noqa: F811
     t = tela_do_pedido
-    t.falha_da_escolha = falha
+    t.falha_da_escolha = "vazia"
     t.escrever(1, "bola futsal")
     t.pg.click("h1")
     playwright.expect(t.linha(1, "fieldset label")).to_have_count(2, timeout=6000)
-    assert not t.linha(1, "fieldset input:checked").count() and t.item(1).input_value() == ""
+    assert not t.linha(1, "fieldset input:checked").count() and t.item(1).input_value() == "" and not t.linha(1, ".sem-ia").count()
     t.falta(ESCOLHA(1))
     assert _gravados(con) == []
-    t.marcar(1, codigo)
+    t.marcar(1, 2)
     t.falta()
     t.pg.click(ABRIR)
     _abriu(t)
-    assert _gravados(con) == [(codigo, "bola futsal")]
+    assert _gravados(con) == [(2, "bola futsal")]
+
+
+SEM_A_IA = {"demora": ("a IA passou de 4 segundos sem responder", "sem_resposta"), "cai": ("o serviço de IA está fora do ar", "erro")}
+
+
+@pytest.mark.parametrize("muda", [False, True], ids=["fica com o marcado", "escolhe outro"])
+@pytest.mark.parametrize("falha", SEM_A_IA)
+def test_sem_resposta_da_ia_a_linha_avisa_e_o_primeiro_item_vem_marcado(tela_do_pedido, con, modelo_sem_duvida, falha, muda):  # noqa: F811
+    """Decisão 1409: "mostra aviso em destaque, a escolha do programa fica pré-selecionada, e ela vê em quanto tempo deve tentar de novo e como fazer isso"."""
+    t, aviso = tela_do_pedido, tela_do_pedido.linha(1, ".sem-ia")
+    t.falha_da_escolha = falha
+    t.escrever(1, "bola futsal")
+    t.pg.click("h1")
+    playwright.expect(aviso).to_be_visible(timeout=7000)
+    motivo, gravado = SEM_A_IA[falha]
+    playwright.expect(aviso).to_contain_text(f"A IA não respondeu agora. Motivo: {motivo}.")
+    playwright.expect(aviso).to_contain_text(re.compile(r"O programa escolheu o item que já está selecionado\. Confira se é ele e siga, ou tente de novo em (30|2\d) segundos\."))
+    assert aviso.locator("button").inner_text() == "Tentar de novo" and aviso.locator("button").is_disabled()
+    assert t.linha(1, "fieldset input:checked").input_value() == t.item(1).input_value() == "material:1"
+    _cabe_nas_duas_larguras(t)
+    t.falta()
+    if muda:
+        t.marcar(1, 1)                                                                   # o clique no que já estava marcado também é a escolha dela
+        playwright.expect(aviso).to_have_count(0)
+        assert t.pg.locator("[name=c_1]").input_value() == "pessoa:bola futsal"
+        t.marcar(1, 2)
+    t.pg.click(ABRIR)
+    _abriu(t)
+    assert _gravados(con) == [(2 if muda else 1, "bola futsal")]
+    assert con.execute("SELECT sem_ia FROM item_do_pedido").fetchone()["sem_ia"] == gravado
+
+
+@pytest.mark.parametrize("de_onde", ["a IA recusou e disse o tempo", "a rede caiu"])
+def test_o_tentar_de_novo_espera_o_tempo_e_traz_a_escolha_da_ia(tela_do_pedido, con, modelo_sem_duvida, monkeypatch, de_onde):  # noqa: F811
+    t, aviso = tela_do_pedido, tela_do_pedido.linha(1, ".sem-ia")
+    com_ela, cheia = escolha_do_item.escolher, []
+    itens = [{"tipo": "material", "codigo": 1, "descricao": CURTA}, {"tipo": "material", "codigo": 2, "descricao": "BOLA FUTSAL " + LONGA}]
+    if de_onde == "a rede caiu":
+        monkeypatch.setattr(ia_sem_resposta, "TEMPO_FIXO_S", 2)
+        t.abrir("/pedido")
+        t.falha_da_escolha = "cai"
+    else:
+        cheia.append(1)
+        monkeypatch.setattr(escolha_do_item, "escolher", lambda texto, *a, **k: {
+            "itens": itens, "a_vista": itens, "por": "conta", "custo": 0, "sem_ia": {"motivo": "cheia", "volte_em": 2, "passou_de": 2.8}} if cheia else com_ela(texto, *a, **k))
+    t.escrever(1, "bola futsal")
+    t.pg.click("h1")
+    playwright.expect(aviso).to_contain_text("muitas pessoas usaram o sistema no mesmo minuto" if cheia else "o serviço de IA está fora do ar", timeout=7000)
+    _cabe_nas_duas_larguras(t)
+    botao = aviso.locator("button")
+    playwright.expect(aviso).to_contain_text("tente de novo agora.", timeout=5000)
+    playwright.expect(botao).to_be_enabled()
+    assert len(t.escolhas) == 1 and t.item(1).input_value() == "material:1"              # ninguém pergunta sozinho
+    botao.click()                                                                        # e ainda não respondeu: o aviso volta, e o relógio recomeça
+    playwright.expect(aviso.locator("button")).to_be_disabled()
+    playwright.expect(aviso.locator("button")).to_be_enabled(timeout=6000)
+    playwright.expect(aviso).to_have_count(1)
+    assert len(t.escolhas) == 2 and t.item(1).input_value() == "material:1"
+    cheia.clear()
+    t.falha_da_escolha = ""
+    aviso.locator("button").click()
+    playwright.expect(aviso).to_have_count(0)
+    playwright.expect(t.item(1)).to_have_value("material:2")
+    t.falta()
+    t.pg.click(ABRIR)
+    _abriu(t)
+    assert _gravados(con) == [(2, "bola futsal")] and con.execute("SELECT sem_ia FROM item_do_pedido").fetchone()["sem_ia"] is None
 
 
 def test_sem_o_modelo_o_item_unico_da_busca_segue_no_primeiro_clique(tela_do_pedido, con, modelo_sem_duvida, cada_linha_um_item):  # noqa: F811

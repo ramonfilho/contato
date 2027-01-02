@@ -126,6 +126,15 @@ def _frase_do_rascunho(c: dict) -> str:
     return f'<p class="explica" role="status" data-rascunho>O que você escreveu está de volta, e ainda não foi confirmado.{outra}</p>'
 
 
+def _do_item_de_antes(c: dict) -> str:
+    """O que ela escreveu para o item de antes da troca e não volta nos campos, com o texto inteiro."""
+    ditos, r = c.get("do_item_de_antes") or [], c.get("rascunho") or {}
+    if not ditos and not r.get("mudou"):
+        return ""
+    lista = "".join(f'<li><strong>{_e(d["nome"])}:</strong> {_e(d["texto"])}</li>' for d in ditos)
+    return tc.recado("warning", "O item deste pedido mudou depois que você escreveu.", "Confira se o que está nos campos ainda vale para o item novo." + (f" O que era do item de antes está aqui:<ul>{lista}</ul>" if lista else ""))
+
+
 def bloco_do_motivo(c: dict) -> str:
     """O que o documento de formalização da demanda pede além do pedido: o motivo, a data, a prioridade e a ligação com outro pedido."""
     m = c["pedido"]["motivo"] or {"motivo": "", "data": "", "prioridade": PRIORIDADES[1], "vinculo": "", "origem": ""}
@@ -283,7 +292,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", a
     viu = "" if visto is None else f'<input type="{"hidden" if "Outra pessoa" in frase else "text"}" hidden name="visto" value="{_e(visto)}">'
     corpo = (f'{no_alto}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Complete o pedido</h1></div>'
              '<p class="sub">O sistema já preencheu o que pôde com a melhor sugestão. Confira, troque o que estiver errado e confirme.</p>'
-             f'{frase}<form id="completar-{numero}" class="filtros completar" data-de-quem="{_e(de_quem)}"{recusada} method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{perguntar}{"" if c["preco"]["prontas"] else " data-medidas"}>'
+             f'{frase}{_do_item_de_antes(c)}<form id="completar-{numero}" class="filtros completar" data-de-quem="{_e(de_quem)}"{recusada} method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{perguntar}{"" if c["preco"]["prontas"] else " data-medidas"}>'
              f'{tc.escondidos(cascata, compra, "")}{viu}{bloco_do_motivo(c)}{_bloco_da_entrega(c["pedido"]["entrega"], c["opcoes"].get("entrega", []))}'
              f'{"".join(_bloco_da_variacao(v, itens[v["item_id"]]) for v in c["pedido"]["variacoes"] if v["item_id"] in itens)}{bloco_do_plano(c)}{bloco_da_dotacao(c)}{lista_da_lei(c)}'
              f'{modelo_em_tres.lugar(base, numero, escolhida=c.get("modelo_marcado", "")) if modelo_em_tres.cabe(cascata, compra) else ""}{bloco_do_preco(c["preco"])}'
@@ -393,6 +402,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         return tc.nao_achou(tela, base, cascata)
     if (campos if metodo == "POST" else consulta).get("so") == "verba":
         return _a_verba(tela, metodo, consulta, campos, fonte, usuario_id, cascata, compra, base)
+    if compra.get("cancelada"):
+        return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}")
     if metodo == "GET" and not ainda_muda(compra["processo"]["etapa"]):
         return tela._resposta(200, pagina_fechada(base=base, cascata=cascata, compra=compra))
     if metodo == "POST" and campos.get("acao") == "medidas":
