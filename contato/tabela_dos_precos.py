@@ -77,8 +77,11 @@ def documento(compra: dict, pesquisa: dict, quem: str, prefeitura: str) -> dict[
         for e in i.get("consultadas", ()):
             consultadas.append([n, i["texto"], e["empresa"], _cnpj(e["cnpj"] or ""), _dia(e["pedido_em"]) or "Dia não anotado", _dia(e["respondeu_em"]) or "Não respondeu", _escolha(i, e)])
     provisorios = [f'{n} ({i["texto"]})' for n, i in enumerate(itens, 1) if i.get("provisorio") and i["unitario"] is not None]      # quem não passou pela tela não tem a marca
+    sem_preco = [f'{n} ({i["texto"]})' for n, i in enumerate(itens, 1) if i["total"] is None]          # a soma não conta com eles, e não é o valor da compra
+    valor = (f'O valor estimado da compra ainda não está pronto. Falta o preço {"do item" if len(sem_preco) == 1 else "dos itens"} {", ".join(sem_preco)}.' if sem_preco
+             else f'Valor estimado da compra: {_escrito(_dinheiro(pesquisa["total"]))}.')
     quadros = [
-        ("Objeto e valor estimado", [f'{processo["titulo"]}. {processo["referencia"]}, {processo["secretaria"]}.', f'Valor estimado da compra: {_escrito(_dinheiro(pesquisa["total"]))}.',
+        ("Objeto e valor estimado", [f'{processo["titulo"]}. {processo["referencia"]}, {processo["secretaria"]}.', valor,
                                      *([f'Preço provisório, porque as compras achadas ainda não foram conferidas: {"item" if len(provisorios) == 1 else "itens"} {", ".join(provisorios)}.'] if provisorios else [])],
          ["Item", "Nome", "Descrição", "Quantidade", "Unidade", "Preços que valem", "Preço de cada um", "Total"], resumo),
         ("Quem fez a pesquisa", [f'{quem}.' + (f" Pesquisa feita em {_escrito(_dia(feita))}." if feita else "")], [], []),
