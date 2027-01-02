@@ -605,6 +605,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     lido = fonte.documento(usuario_id, numero, tipo if tipo != "pedido" else "estudo_tecnico", depois_de)
     if lido is None:
         return tc.nao_achou(tela, base, cascata)
+    if metodo == "GET" and tipo == "estudo_tecnico" and redator_ligado(tipo) and tc.estudo_por_confirmar(cascata, lido["compra"]):
+        return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}")
     if consulta.get("pedaco") == "1" and tipo != "pedido":
         return _pedaco(tela, fonte, usuario_id, lido, tipo, de, base, cascata)
     return tela._resposta(400 if erro else 200, pagina(base=base, cascata=cascata, lido=lido, tipo=tipo, de=de, consulta={**consulta, **extra}, erro=erro, digitado=digitado))

@@ -331,3 +331,15 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 /* as três compras que podem servir de modelo, no Complete o pedido e na página da compra. O lugar já nasce com a altura de quase todas, para o que vem abaixo não andar */
 .filtros.completar .as-tres{grid-column:1/-1;min-height:300px;align-content:start}.as-tres label small{display:block;font-size:14px;color:var(--bring-muted)}
 .aprovar .filtros.completar{border:0;padding:0;margin:0;box-shadow:none;background:none}
+
+/* o que se confirma antes do estudo técnico (02/01/2027) */
+.da-compra .barra-tabela h1{font-size:22px;margin:0}
+.confirma-antes .filtros.completar{border:0;padding:0;margin:0;background:none;display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px 20px;align-items:start}
+.confirma-antes .filtros.completar>:is(.motivo-da-forma,.lembrete-de-fora,.acoes,.segue-sem-estudo){grid-column:1/-1}
+.confirma-antes .quieto{margin:6px 0 0;font-size:14.5px;overflow-wrap:anywhere}
+.lembrete-de-fora{background:var(--bring-bg);border-radius:12px;padding:12px 16px;display:grid;gap:6px}.lembrete-de-fora h3{font-size:15px;margin:0}
+.confirma-antes form:not(:has(#forma_da_compra option:is([value=fornecedor_unico],[value=emergencia],[value=compra_por_ata]):checked)) .motivo-da-forma{display:none}
+.confirma-antes form:not(:has(#forma_da_compra option:is([value=dispensa_por_valor],[value=fornecedor_unico],[value=emergencia]):checked,#tipo_da_compra option:is([value=obra],[value=servico_de_engenharia]):checked)) .segue-sem-estudo{display:none}
+#modelo-da-compra p{margin:0 0 6px;overflow-wrap:anywhere}
+@media(max-width:760px){.confirma-antes .filtros.completar{grid-template-columns:minmax(0,1fr)}}
+.da-compra .area-tabela+.sub{margin-top:8px}

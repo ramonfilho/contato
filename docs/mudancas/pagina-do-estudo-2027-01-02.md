@@ -1,0 +1,10 @@
+## Sem tag, 02/01/2027 (branch pagina-do-estudo-2027-01-02)
+
+**A página do estudo técnico confirma a forma e o tipo da compra antes de escrever o estudo (Ramon, 02/01/2027, às 09:01:17). Primeira versão, para ele ver. Os testes vêm depois do ok dele.**
+
+- No alto fica o quadro do que foi pedido, no lugar do título da compra. O histórico fica no fim (`pagina` em `contato/tela_da_compra.py`).
+- A forma e o tipo vêm em duas listas, com a sugestão já escolhida quando ela tem base. Um botão só grava as duas coisas e manda escrever o estudo (`_confirmar_e_escrever` e `_confirmar`). Quem abre o estudo antes de confirmar volta para a página da compra.
+- O item fora do Catálogo Federal com menos de três preços não define a forma da compra (`sem_base` em `contato/forma_da_compra.py`). A lista vem sem nada escolhido, e a tela diz por quê.
+- A compra que serve de modelo tem um bloco só dela, com um título curto.
+- Saíram o lembrete do checklist, o da CCOAF e o número do SEI. O lembrete da intenção de registro de preços leva à consulta pública do Compras.gov.br (`contato/passos_de_fora.py`).
+- Falta: pedir o número do SEI na requisição, sem obrigar, e mostrar o aviso da CCOAF quando a requisição é aprovada.
