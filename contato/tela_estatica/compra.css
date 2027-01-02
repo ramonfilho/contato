@@ -346,7 +346,7 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 :is(.aprovar,#modelo-da-compra) .filtros.completar{border:0;padding:0;margin:0;box-shadow:none;background:none}
 
 /* o que se confirma antes do estudo técnico (02/01/2027) */
-.da-compra .barra-tabela h1{font-size:22px;margin:0}
+.da-compra .barra-tabela h1{font-size:22px;margin:0}.total-da-compra{margin:0 0 0 auto;font-size:17px}
 .confirma-antes .filtros.completar{border:0;padding:0;margin:0;background:none;display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px 20px;align-items:start}
 .confirma-antes .filtros.completar>:is(.motivo-da-forma,.lembrete-de-fora,.acoes,.segue-sem-estudo){grid-column:1/-1}
 .confirma-antes .quieto{margin:6px 0 0;font-size:14.5px;overflow-wrap:anywhere}

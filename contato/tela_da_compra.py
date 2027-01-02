@@ -742,8 +742,11 @@ def _o_que_foi_pedido(base: str, compra: dict, s: dict) -> str:
         total = precos.get(i["id"], {}).get("total")
         linhas += (f'<tr><td>{_e(i["texto"])}</td><td class="num">{quantidade_falada(i["quantidade"])}</td><td>{_e(i["unidade"] or "")}</td><td>{_e(catalogo)}</td>'
                    + (f'<td class="num">{visual.reais(visual.Decimal(str(total))) if total is not None else ""}</td>' if precos else "") + "</tr>")
+    # o total mora só aqui nesta página. Enquanto falta o preço de algum item, a soma não é o valor da compra, e não aparece
+    valor = formas.valor_da_compra(compra) if s["numero"] > etapas.ORDEM["pesquisa-de-precos"] else None
+    total_ = f'<p class="total-da-compra">Valor da compra: <strong>{visual.reais(valor)}</strong></p>' if valor is not None else ""
     etiqueta_ = etiqueta("ok", "check", "Pronto para publicar") if s["momento"] == "pronto" else etiqueta("info", "clock", s["nome"])
-    return (f'<section class="area-tabela" aria-labelledby="h-itens"><div class="barra-tabela"><h1 id="h-itens">O que foi pedido ({len(compra["itens"])})</h1>{etiqueta("mudo", "x", "Cancelado") if compra.get("cancelada") else etiqueta_}</div>'
+    return (f'<section class="area-tabela" aria-labelledby="h-itens"><div class="barra-tabela"><h1 id="h-itens">O que foi pedido ({len(compra["itens"])})</h1>{total_}{etiqueta("mudo", "x", "Cancelado") if compra.get("cancelada") else etiqueta_}</div>'
             f'<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Itens do pedido"><table><thead><tr><th scope="col">Item</th><th scope="col" class="num">Quantidade</th>'
             f'<th scope="col">Unidade</th><th scope="col">Catálogo Federal</th>{COLUNA_DO_VALOR if precos else ""}</tr></thead><tbody>{linhas}</tbody></table></div></div></section>')
 
