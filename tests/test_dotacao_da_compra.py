@@ -388,7 +388,8 @@ def test_a_tela_avisa_leva_ao_campo_e_mostra_o_motivo_da_volta(quem, compra, sit
     for pagina in depois.values():
         assert f"Motivo: A dotação mudou de {VELHA}{FONTE} para {NOVA}{FONTE} depois de a CCOAF responder que há dinheiro" in pagina
     assert "Frase nova." in documento(quem["saude"], compra, "minuta_do_contrato")[1]["clausulas"]["texto"], "o resto do que ela escreveu não se perde"
-    assert "14/2026" not in site.pagina("central", "/liberacoes", f"processo={compra}"), "a resposta de antes não aparece como a que vale"
+    da_pagina, historico = site.pagina("central", "/liberacoes", f"processo={compra}").split('<div class="historico-no-fim">')
+    assert "14/2026" not in da_pagina and "14/2026" in historico, "a resposta de antes não aparece como a que vale, e o histórico do fim a conta"
     # o que não se lê volta com o texto dela na caixa e com o caminho do campo
     q = documento(quem["saude"], compra)[1]["dinheiro"]
     ruim = site.abre("saude", "/documento", campos={**comum, "tipo": "requisicao", "ordem": str(q["ordem"]), "sobre": str(q["id"]), "texto_da_parte": "A verba é a ação 2111 da unidade 1131, ficha 245."})

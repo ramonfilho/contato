@@ -119,7 +119,7 @@ def ate(usuario_da_secretaria, central, compra, parada, termo="Texto da parte.")
 
 def test_a_compra_vai_do_pedido_ate_o_edital_pronto_nos_dois_perfis(quem):
     compra = abrir(quem["saude"])
-    assert [ponto(quem["saude"], compra)[k] for k in ("etapa", "numero", "vez", "momento")] == ["modelo", 2, "secretaria", "escolher"]
+    assert [ponto(quem["saude"], compra)[k] for k in ("etapa", "numero", "vez", "momento")] == ["pedido", 1, "secretaria", "pedido"]      # a etapa 1 só acaba quando a pessoa avança ou escolhe o modelo
     ate(quem["saude"], quem["central"], compra, "fim")
     agora = ponto(quem["central"], compra)
     assert (agora["etapa"], agora["numero"], agora["momento"]) == ("pronto", 9, "numeros")                # só agora os números são obrigatórios
@@ -336,7 +336,7 @@ def test_a_lista_diz_de_quem_e_a_vez(quem):
     assert minhas(quem["central"]) == {da_saude: False, das_obras: True}        # a que ele abriu em nome da secretaria também é dele
     assert certo("compra.listar", usuario_id=quem["central"], pagina=9) | {"compras": None, "espera": None} == {
         "compras": None, "avisos": [], "espera": None, "pagina": 1, "por": 25, "total": 2, "todas": 2, "quantas": {"minhas": 0, "outras": 1, "prontas": 0},      # a última que ele abriu está no alto, fora da conta do grupo
-        "opcoes": {"situacao": {"minhas": 1, "outras": 1}, "etapa": {"modelo": 2}, "secretaria": {"saude": 1, "obras": 1}, "tipo": {}}}
+        "opcoes": {"situacao": {"minhas": 1, "outras": 1}, "etapa": {"pedido": 2}, "secretaria": {"saude": 1, "obras": 1}, "tipo": {}}}
     escolher(quem["saude"], da_saude)
     escrever(quem["saude"], da_saude, "estudo_tecnico")
     andar(quem["saude"], da_saude, "estudo-tecnico", "enviou", "secretaria")
@@ -353,7 +353,7 @@ def test_a_lista_filtra_conta_ordena_e_divide_em_paginas(quem):
     for campo, opcoes in tudo["opcoes"].items():                                 # o número ao lado da opção é o que a pessoa vê quando a escolhe
         for valor, quantos in opcoes.items():
             assert lista(filtro={campo: valor})["total"] == quantos, (campo, valor)
-    r = lista(filtro={"secretaria": "obras", "etapa": "modelo"})
+    r = lista(filtro={"secretaria": "obras", "etapa": "pedido"})
     assert r["total"] == 1 and r["todas"] == 5 and r["opcoes"]["secretaria"]["saude"] == 3      # a conta de um filtro respeita os outros
     assert r["compras"][0]["secretaria_slug"] == "obras"
     referencia = r["compras"][0]["referencia"]

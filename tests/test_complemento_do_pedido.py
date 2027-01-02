@@ -11,6 +11,7 @@ import pytest
 from contato import complemento_do_pedido as c
 from contato import (
     compra_em_andamento,
+    falta_no_pedido,
     orcamento_da_prefeitura,
     passado_das_compras,
     tamanhos_de_compras,
@@ -349,11 +350,13 @@ def test_o_pedido_de_antes_segue_com_o_texto_dele():
     de_antes = {"motivo": so_o_pedido + " O contrato antigo acabou.", "data": "2027-03-01", "prioridade": "alta", "vinculo": "P-7"}
     assert c.texto_do_assunto("motivo", de_antes) == de_antes["motivo"] + " A contratação precisa estar pronta até 01/03/2027."
     bloco = tela_do_complemento.bloco_do_motivo(_na_pagina(BOLINHA, de_antes))
-    assert f">{de_antes['motivo']}</textarea>" in bloco and "data-a-frase>" in bloco and "data-falta-o-porque" not in bloco
+    assert f">{de_antes['motivo']}</textarea>" in bloco and "data-a-frase>" in bloco and falta_no_pedido.falta_no_assunto("motivo", de_antes, True) == []
     assert _dito(BOLINHA, motivo=de_antes["motivo"])["motivo"] == de_antes["motivo"] and "falta_o_porque" not in _dito(BOLINHA, motivo=de_antes["motivo"])
     sem_motivo = {**de_antes, "motivo": so_o_pedido, "falta_o_porque": True}
     bloco = tela_do_complemento.bloco_do_motivo(_na_pagina(BOLINHA, sem_motivo))
-    assert f"[FALTA: {c.O_PORQUE}]" in c.texto_do_assunto("motivo", sem_motivo) and "data-falta-o-porque" in bloco and "data-a-frase hidden" in bloco and "></textarea>" in bloco
+    assert f"[FALTA: {c.O_PORQUE}]" in c.texto_do_assunto("motivo", sem_motivo) and "data-a-frase hidden" in bloco and "></textarea>" in bloco and " checked" not in bloco
+    # o campo vazio conta como falta, e quem avança sem ele o vê em vermelho
+    assert falta_no_pedido.falta_no_assunto("motivo", sem_motivo, True) == ["motivo"] and 'class="obrigatorio sem-preencher" data-obrigatorio="motivo"' in tela_do_complemento.bloco_do_motivo(_na_pagina(BOLINHA, sem_motivo), faltam=["motivo"])
 
 
 def test_a_prioridade_e_a_ligacao_voltam_com_uma_troca(monkeypatch):
@@ -422,4 +425,4 @@ def test_a_pagina_traz_tres_opcoes_a_busca_e_as_acrescentadas():
     assert re.findall(r'data-verba="([\d.~]+)"', duas.split("<template")[0]) == [lei[0][0], "1131.10.301.0016.2999.33903000~"] and f'value="{lei[1][0]}" checked' in duas
     assert tela_do_complemento.da_verba({"dotacao": "registro", "dotacao_mais": lei[0][0]}) == {"registro_de_precos": True}
     vazia = tela_do_complemento.bloco_da_dotacao({"pedido": {"dotacao": {"codigo": "", "verbas": [], "origem": "Procure."}}, "opcoes": {}, "lei": []})
-    assert 'value="outra" checked' in vazia and "Sugerida" not in vazia
+    assert 'value="outra" checked' in vazia and "Sugestão" not in vazia
