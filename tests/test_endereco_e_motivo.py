@@ -46,7 +46,7 @@ def test_depois_dos_precos_os_dois_mudam_o_aprovado_fica_igual_e_a_pagina_diz_qu
     pagina = site.pagina("saude", "/completar", f"processo={compra}")
     assert "Endereço e motivo" in pagina and "Já aprovados: Estudo técnico e Termo de referência." in pagina and 'name="endereco"' in pagina and 'name="motivo"' in pagina
     assert not any(f'name="{c}"' in pagina for c in ("data", "partes", "prazo_dias", "plano", "dotacao")), "só os dois mudam"
-    assert "Mudar o endereço ou o motivo" in site.pagina("saude", "/compra", f"processo={compra}")
+    assert all(x in site.pagina("saude", "/compra", f"processo={compra}") for x in ("Mudar o endereço ou o motivo", "O endereço e o motivo mudam até a compra ficar pronta para publicar."))
     relogio()
     r = site.abre("saude", "/completar", campos={"processo": str(compra), "acao": "endereco", "endereco": NOVO, "motivo": "O prédio antigo fechou e a equipe mudou.", "aconteceu": "", "outro": ""})
     assert r["statusCode"] == 303 and r["headers"]["location"].endswith("feito=endereco")
@@ -73,6 +73,7 @@ def test_muda_em_toda_etapa_ate_os_numeros_e_para_quando_a_compra_esta_pronta(ba
     assert "pronta para publicar" in troca(quem["saude"], n, "Rua Tarde Demais, 1")["recusado"]
     assert lida(quem, n)["pedido"]["entrega"]["endereco"] == "Rua Nova, 101"
     assert "Os dados deste pedido não mudam mais." in site.pagina("saude", "/completar", f"processo={n}") and "Mudar o endereço ou o motivo" not in site.pagina("saude", "/compra", f"processo={n}")
+    assert "O endereço e o motivo mudam" not in site.pagina("saude", "/completar", f"processo={n}"), "a página não diz as duas coisas"
 
 
 def test_outra_secretaria_nao_troca_e_o_endereco_pela_metade_e_recusado(quem, compra):  # noqa: F811
@@ -95,6 +96,7 @@ def test_a_compra_sem_nada_gravado_continua_com_a_pagina_fechada(com_precos, que
     from tests.test_requisicao_e_liberacoes import ate_a_requisicao
     n = ate_a_requisicao(quem)
     assert "Os dados deste pedido não mudam mais." in site.pagina("saude", "/completar", f"processo={n}") and "Mudar o endereço ou o motivo" not in site.pagina("saude", "/compra", f"processo={n}")
+    assert "O endereço e o motivo mudam" not in site.pagina("saude", "/completar", f"processo={n}"), "a página não diz as duas coisas"
 
 
 def test_o_termo_aprovado_que_diz_o_endereco_antigo_segura_o_edital_e_aparece_pelo_nome(banco, quem, compra, site, relogio):  # noqa: F811
