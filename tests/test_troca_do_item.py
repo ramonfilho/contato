@@ -54,7 +54,7 @@ def test_antes_do_estudo_o_item_o_nome_e_o_modelo_mudam_e_o_que_ela_escreveu_vol
     assert trocar(eu, compra, texto="maca hospitalar", quantidade="3") == {"trocou": 1}
     c = ler(eu, compra)
     assert [(i["texto"], float(i["quantidade"])) for i in c["itens"]] == [("maca hospitalar", 3)] and c["processo"]["titulo"] == "Pedido de 3 x maca hospitalar"
-    assert c["modelo"] is None and ponto(eu, compra)["momento"] == "escolher"
+    assert c["modelo"] is None and ponto(eu, compra)["momento"] == "pedido"
     assert c["trocas"][0]["refaz"] == ["modelo", "complemento"] and c["trocas"][0]["mudou"][0]["antes"]["texto"] == "cadeira de rodas"
     # o motivo citava a cadeira: ele sai da sugestão e aparece na origem. A entrega dela volta, e nada fica confirmado sozinho
     p = certo("complemento.ler", usuario_id=eu, processo_id=compra)["pedido"]
@@ -117,9 +117,9 @@ def test_o_que_ela_corrigiu_no_estudo_de_antes_fica_a_vista(quem, site):  # noqa
     escrever(eu, compra, "estudo_tecnico", "O texto do sistema.")
     parte = certo("documento.ler", usuario_id=eu, processo_id=compra, tipo="estudo_tecnico")["partes"][0]
     certo("documento.corrigir_parte", usuario_id=eu, processo_id=compra, tipo="estudo_tecnico", ordem=1, texto="O texto que ela escreveu.", sobre=parte["id"])
-    assert "item de antes" not in site.pagina("saude", "/compra", f"processo={compra}")
+    assert "item de antes" not in site.pagina("saude", "/completar", f"processo={compra}")
     trocar(eu, compra, texto="maca hospitalar")
-    pagina = site.pagina("saude", "/compra", f"processo={compra}")
+    pagina = site.pagina("saude", "/completar", f"processo={compra}")
     assert "O que foi corrigido no estudo técnico do item de antes" in pagina and "O texto que ela escreveu." in pagina and "O texto do sistema." not in pagina
 
 
@@ -142,7 +142,7 @@ def test_com_o_estudo_escrito_e_nao_aprovado_ele_sai_da_compra_e_fica_guardado(q
         assert andar(quem["central"], compra, "estudo-tecnico", "devolveu", "compras", motivo="Falta a norma.")["feito"]
     assert trocar(eu, compra, texto="maca hospitalar") == {"trocou": 1}
     c = ler(eu, compra)
-    assert "estudo_tecnico" not in c["documentos"] and ponto(eu, compra)["momento"] == "escolher"
+    assert "estudo_tecnico" not in c["documentos"] and ponto(eu, compra)["momento"] == "pedido"
     assert c["trocas"][0]["refaz"] == ["modelo", "estudo", *(["aprovacao"] if parada == "enviado" else [])]
     assert banco.execute("SELECT count(*) AS n FROM documento_do_processo").fetchone()["n"] == 1                    # nada foi apagado
     assert certo("documento.ler_ficha", usuario_id=eu, processo_id=compra)["ficha"] == {}
@@ -196,9 +196,9 @@ def test_sem_estudo_a_troca_vale_ate_a_justificativa_ser_aceita(quem, site):  # 
     assert limite(site, compra) == "até a justificativa ser aceita"
     assert trocar(eu, compra, texto="maca hospitalar") == {"trocou": 1}
     c = ler(eu, compra)
-    assert ponto(eu, compra)["momento"] == "escolher" and c["trocas"][0]["refaz"] == ["modelo", "aprovacao", "complemento", "justificativa"]
+    assert ponto(eu, compra)["momento"] == "pedido" and c["trocas"][0]["refaz"] == ["modelo", "aprovacao", "complemento", "justificativa"]
     assert c["campos"]["estudo-tecnico"]["porque_sem_estudo"] == PORQUE and c["trocas"][0]["refaz"][-1] == "justificativa"
-    assert "A frase que você escreveu para seguir sem o estudo técnico continua guardada" in site.pagina("saude", "/compra", f"processo={compra}&feito=trocou")
+    assert "A frase que você escreveu para seguir sem o estudo técnico continua guardada" in site.pagina("saude", "/completar", f"processo={compra}&feito=trocou")
     # depois do modelo, ela volta para a pessoa conferir, com o aviso, e não vai sozinha para quem aprova
     escolher(eu, compra)
     pagina = site.pagina("saude", "/compra", f"processo={compra}")
@@ -230,7 +230,7 @@ def test_quem_troca_e_o_que_nao_grava(quem, banco):  # noqa: F811
     assert "outro setor" in trocar(quem["central"], compra, texto="maca")["recusado"]
     item = ler(eu, compra)["itens"][0]["id"]
     assert "recusado" in certo("compra.trocar_item", usuario_id=quem["obras"], processo_id=compra, itens=[{**LINHA, "item_id": item, "texto": "maca"}])
-    assert "todas as linhas" in certo("compra.trocar_item", usuario_id=eu, processo_id=compra, itens=[{**LINHA, "item_id": item + 1, "texto": "maca"}])["recusado"]
+    assert "não é deste pedido" in certo("compra.trocar_item", usuario_id=eu, processo_id=compra, itens=[{**LINHA, "item_id": item + 1, "texto": "maca"}])["recusado"]
     # duas pessoas trocam ao mesmo tempo: a segunda é avisada
     trocar(eu, compra, texto="maca")
     assert "Outra pessoa trocou" in trocar(eu, compra, texto="cama")["recusado"]
@@ -286,16 +286,16 @@ def test_pelas_paginas_a_troca_mostra_o_que_refaz_grava_e_diz_o_que_mudou(quem, 
     eu, compra = quem["saude"], abrir(quem["saude"])
     escolher(eu, compra)
     escrever(eu, compra, "estudo_tecnico")
-    assert f"/pedido?troca={compra}" in site.pagina("saude", "/compra", f"processo={compra}") and "troca=" not in site.pagina("central", "/compra", f"processo={compra}")
+    assert f"/pedido?troca={compra}" in site.pagina("saude", "/completar", f"processo={compra}") and "/pedido?troca=" not in site.pagina("central", "/completar", f"processo={compra}")
     pagina = site.pagina("saude", "/pedido", f"troca={compra}")
-    assert "Trocar o item do pedido" in pagina and ">cadeira de rodas</textarea>" in pagina and "O estudo técnico que já está escrito sai da compra" in pagina
+    assert "<h1>Editar pedido</h1>" in pagina and ">cadeira de rodas</textarea>" in pagina and "O estudo técnico que já está escrito sai da compra" in pagina
     assert limite(site, compra) == "até a aprovação do estudo técnico"
-    assert "data-mais-uma" not in pagina and "data-eliminar" not in pagina and f'data-ui-rascunho="troca-{compra}-0"' in pagina
-    envio = {"troca": str(compra), "visto": "0", "acao": "abrir", "t_1": "maca hospitalar", "n_1": "3", "u_1": "unidade", "i_1": "nenhum", "a_1": "maca hospitalar", "c_1": "pessoa:maca hospitalar"}
+    assert "data-mais-uma" in pagina and "data-eliminar" in pagina and f'data-ui-rascunho="troca-{compra}-0"' in pagina
+    envio = {"troca": str(compra), "visto": "0", "acao": "abrir", "t_1": "maca hospitalar", "n_1": "3", "u_1": "unidade", "i_1": "nenhum", "a_1": "maca hospitalar", "c_1": "pessoa:maca hospitalar", "d_1": str(ler(eu, compra)["itens"][0]["id"])}
     r = site.abre("saude", "/pedido", campos=envio)
-    assert r["statusCode"] == 303 and f"/compra?processo={compra}&feito=trocou" in r["headers"]["location"], r["body"][:300]
-    dita = site.pagina("saude", "/compra", f"processo={compra}&feito=trocou")
-    assert "Era 2 unidades de cadeira de rodas. Agora é 3 unidades de maca hospitalar." in dita and "O estudo técnico que estava escrito sai da compra" in dita and "Trocou o item do pedido" in dita
+    assert r["statusCode"] == 303 and f"/completar?processo={compra}&feito=trocou" in r["headers"]["location"], r["body"][:300]
+    dita = site.pagina("saude", "/completar", f"processo={compra}&feito=trocou")
+    assert "Era 2 unidades de cadeira de rodas. Agora é 3 unidades de maca hospitalar." in dita and "O estudo técnico que estava escrito sai da compra" in dita and "Editou o pedido" in site.pagina("saude", "/compra", f"processo={compra}")
     vazia = site.abre("saude", "/pedido", campos={**envio, "t_1": "", "n_1": ""})
     assert vazia["statusCode"] == 400 and "em pelo menos uma linha" in vazia["body"]
     velha = site.abre("saude", "/pedido", campos={**envio, "t_1": "cama", "a_1": "cama", "c_1": "pessoa:cama"})
@@ -306,8 +306,8 @@ def test_pelas_paginas_a_troca_mostra_o_que_refaz_grava_e_diz_o_que_mudou(quem, 
 def test_depois_de_aprovado_a_pagina_explica_e_so_quem_abriu_ve_o_cancelar(quem, site):  # noqa: F811
     compra = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
-    dela, central = site.pagina("saude", "/compra", f"processo={compra}"), site.pagina("central", "/compra", f"processo={compra}")
-    assert "O estudo técnico já foi aprovado, e o item não muda mais. Para comprar outro item, cancele este pedido e faça outro." in dela and "Trocar item" not in dela
+    dela, central = site.pagina("saude", "/completar", f"processo={compra}"), site.pagina("central", "/completar", f"processo={compra}")
+    assert "O estudo técnico já foi aprovado, e o item não muda mais. Para comprar outro item, cancele este pedido e faça outro." in dela and "/pedido?troca=" not in dela
     assert "Cancelar o pedido" in dela and "Cancelar o pedido" not in central
     assert site.abre("saude", "/pedido", f"troca={compra}")["statusCode"] == 303
     r = site.abre("saude", "/compra", campos={"processo": str(compra), "acao": "cancelar"})
@@ -346,3 +346,42 @@ def test_editar_o_pedido_poe_e_tira_linha(quem, banco):  # noqa: F811
     assert "recusado" in certo("compra.trocar_item", usuario_id=eu, processo_id=compra, itens=[], visto=c["trocas"][-1]["id"])
     p = certo("complemento.ler", usuario_id=eu, processo_id=compra)["pedido"]
     assert p["entrega"]["endereco"] == "Rua A, 10" and not p["motivo"]["confirmado"]
+
+
+def test_outra_secretaria_nao_edita_nem_cancela_e_ninguem_leva_item_de_outra_compra(quem, banco, site):  # noqa: F811
+    """As duas migrações do Editar pedido: a regra de acesso do banco segura também quem chama por fora da tela."""
+    import psycopg
+
+    from contato import acesso_do_piloto
+    eu, outra, compra, dela = quem["saude"], quem["obras"], abrir(quem["saude"]), abrir(quem["obras"], "obras")
+    antes, item, alheio = ler(eu, compra)["itens"], ler(eu, compra)["itens"][0]["id"], ler(outra, dela)["itens"][0]["id"]
+    assert "recusado" in certo("compra.trocar_item", usuario_id=outra, processo_id=compra, itens=[{**LINHA, "texto": "maca"}], visto=0)
+    assert "recusado" in cancelar(outra, compra)
+    assert "recusado" in certo("compra.trocar_item", usuario_id=eu, processo_id=compra, itens=[{**LINHA, "item_id": alheio, "texto": "maca"}], visto=0)
+    assert site.abre("obras", "/pedido", f"troca={compra}")["statusCode"] == 404 and site.abre("obras", "/completar", f"processo={compra}")["statusCode"] == 404
+    mudou = lambda numero, depois: '[{"item_id": %d, "antes": {"texto": "x"}, "depois": %s}]' % (numero, depois)          # noqa: E731
+    for usuario, processo, numero in ((outra, compra, item), (eu, compra, alheio)):          # direto no banco: a compra de outra, e a minha com o item de outra
+        with pytest.raises(psycopg.Error), acesso_do_piloto.acao_do_usuario(banco, usuario) as a:
+            a.execute("INSERT INTO troca_do_item (processo_id, mudou, refaz, corte, titulo, usuario_id, feita_em) VALUES (%s, %s, '[]', '{}', 'x', %s, 'agora')", (processo, mudou(numero, "null"), usuario))
+        banco.rollback()
+    with pytest.raises(psycopg.Error), acesso_do_piloto.acao_do_usuario(banco, outra) as a:
+        a.execute("INSERT INTO item_do_pedido (processo_id, texto, quantidade) VALUES (%s, 'maca', 1)", (compra,))
+    banco.rollback()
+    with pytest.raises(psycopg.Error), acesso_do_piloto.acao_do_usuario(banco, eu) as a:          # ninguém tira nem muda linha por fora da troca
+        a.execute("UPDATE item_do_pedido SET saiu_em = 'agora' WHERE id = %s", (item,))
+    banco.rollback()
+    with acesso_do_piloto.visao_do_usuario(banco, outra) as v:
+        assert v.execute("SELECT count(*) AS n FROM item_do_pedido WHERE processo_id = %s", (compra,)).fetchone()["n"] == 0
+    assert ler(eu, compra)["itens"] == antes and ler(outra, dela)["itens"][0]["id"] == alheio and not ler(eu, compra)["cancelada"]
+
+
+def test_depois_de_editar_o_continuar_volta_a_pagina_do_pedido(quem):  # noqa: F811
+    from contato import onde_parou, tela_da_compra
+    eu, compra = quem["saude"], abrir(quem["saude"])
+    completar(eu, compra)
+    escolher(eu, compra)
+    trocar(eu, compra, texto="maca hospitalar")
+    c, s = ler(eu, compra), ponto(eu, compra)
+    assert onde_parou.falta_completar(c, s) and "/completar?processo=" in tela_da_compra.continua_em("", compra, s, onde_parou.falta_completar(c, s))
+    completar(eu, compra, "A maca atende o posto novo.")
+    assert not onde_parou.falta_completar(ler(eu, compra), ponto(eu, compra))

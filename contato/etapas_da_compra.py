@@ -47,6 +47,11 @@ def _do_fim_sem_disputa(compra: dict[str, Any]) -> tuple[str, str] | None:
     return forma_da_compra.O_QUE_FECHA.get(forma_da_compra.gravada(compra))
 
 
+def o_edital(compra: dict[str, Any]) -> str:
+    """O edital, ou o que fica no lugar dele na compra sem disputa, com o artigo: "o aviso da dispensa"."""
+    return (_do_fim_sem_disputa(compra) or ("o edital",))[0]
+
+
 def nome_do_documento(compra: dict[str, Any], tipo: str) -> str:
     """O nome do documento nesta compra. Sem licitação não há edital: o lugar dele é do aviso da dispensa, da justificativa da inexigibilidade ou do pedido pela ata."""
     if tipo in DOCUMENTOS["edital"] and (dois := _do_fim_sem_disputa(compra)):
@@ -253,6 +258,8 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
     if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.APROVAR:
         return ponto("justificativa", APROVADOR if quem_aprova(compra, etapa) else COMPRAS,
                      "Falta dizer se o estudo de uma compra anterior serve." if estudo_dispensado.chave(compra) else "Falta aprovar a justificativa de seguir sem estudo técnico.", "Ler e responder")
+    if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.CONFIRMAR:
+        return ponto("escrever", SECRETARIA, "O valor passou do limite da dispensa. Falta confirmar ou trocar a forma da compra.", "Confirmar a forma", compra["movimentos"][-1]["motivo"])
     if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.SEGUIR:
         return ponto("completar", SECRETARIA, "Falta confirmar o motivo do pedido.", "Completar o pedido")
     if etapa == estudo_dispensado.ETAPA and onde != estudo_dispensado.ESCREVER:

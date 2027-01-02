@@ -140,7 +140,7 @@ def test_todo_banco_do_terraform_e_das_instancias_esta_no_mapa():
 
 
 # As tabelas que subiram antes dos pacotes que as usam (migrações 0059 a 0068, 27/12/2026). A linha de cada uma já diz o arquivo que vem com o pacote. Quem traz o arquivo não mexe aqui.
-ESPERA_O_PACOTE = {"registro_de_acesso", "codigo_da_senha", "fim_do_teste", "ficha_da_compra", "arquivo_da_liberacao", "consulta_a_empresa", "dotacao_do_orcamento", "passado_da_compra",
+ESPERA_O_PACOTE = {"troca_do_item", "registro_de_acesso", "codigo_da_senha", "fim_do_teste", "ficha_da_compra", "arquivo_da_liberacao", "consulta_a_empresa", "dotacao_do_orcamento", "passado_da_compra",
                    "complemento_do_pedido", "lote_das_compras_por_item", "compra_do_item", "palavra_das_compras"}
 
 

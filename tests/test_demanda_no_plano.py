@@ -69,7 +69,7 @@ def _procura(fonte, saude, pedido, demanda, plano=""):  # noqa: F811
 
 
 def _confirma(fonte, saude, pedido, **mais):  # noqa: F811
-    campos = _campos(_abre(fonte, saude, pedido)) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "registro", "motivo": "O contrato antigo acabou."} | mais
+    campos = _campos(_abre(fonte, saude, pedido)) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "registro", "motivo": "O contrato antigo acabou.", "seguir": "1"} | mais
     return tratar(fonte, "/completar", "POST", campos, sessao=saude)
 
 
