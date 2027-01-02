@@ -29,7 +29,7 @@
 .etiqueta-doc{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:999px;font-size:14px;font-weight:600;line-height:1.3;background:#E8EDF1;color:#3D4C59;white-space:nowrap}
 .etiqueta-doc svg{width:16px;height:16px;flex:none}
 .etiqueta-doc.ok{background:#DDF1DB;color:#14521B}.etiqueta-doc.info{background:var(--bring-soft);color:#0B3B66}
-.etiqueta-doc.aviso{background:#FFF1B3;color:#4A3A00}.etiqueta-doc.erro{background:#FBDAD4;color:#6B0E00}
+/* o que falta fica cinza e sem símbolo, em toda página da compra (Ramon, 02/01/2027). O vermelho é só do campo vazio de quem tentou seguir */.etiqueta-doc.aviso>svg{display:none}.etiqueta-doc.erro{background:#FBDAD4;color:#6B0E00}
 
 /* a lista das compras */
 .grupo-compras{margin-top:22px}
@@ -129,7 +129,7 @@
 .por-vir{display:grid;gap:9px;padding:4px 0 6px}.por-vir i{height:13px;border-radius:6px;background:#E7EEF3}.por-vir i:nth-child(2){width:88%}.por-vir i:nth-child(3){width:62%}
 @media(prefers-reduced-motion:no-preference){.parte.escrevendo .por-vir i,.parte.conferindo .por-vir i{animation:brilho-da-escrita 1.4s linear infinite;background:linear-gradient(100deg,#E7EEF3 30%,#F6F9FB 50%,#E7EEF3 70%) 0 0/300% 100%}
 @keyframes brilho-da-escrita{from{background-position:120% 0}to{background-position:-20% 0}}}
-.falta-dado{background:#FFF1B3;color:#4A3A00;border-radius:4px;padding:1px 6px;font-weight:600}
+.falta-dado{background:#E8EDF1;color:#3D4C59;border-radius:4px;padding:1px 6px;font-weight:600}
 .quadro{overflow-x:auto;margin:6px 0 14px;container-type:inline-size}
 .do-documento{width:100%;border-collapse:collapse;font-size:15px}
 .do-documento caption{text-align:left;font-weight:600;padding:0 0 6px}
@@ -187,7 +187,7 @@
 .campos-em-linha{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr) auto;gap:14px;align-items:end}.campos-em-linha>.br-button{margin-bottom:2px}
 @media(max-width:1000px){.tabela-dos-precos table{min-width:860px}.campos-em-linha{grid-template-columns:minmax(0,1fr)}}
 .justificar{display:grid;gap:12px}.justificar textarea{width:100%;min-height:104px}.justificativa{white-space:pre-line}
-.usar-todas{display:flex;gap:12px 20px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:14px 18px;margin:0 0 12px;border:1px solid #C2850C;border-radius:12px;background:#FFF8E1}.usar-todas p{margin:0;flex:1 1 340px}
+.usar-todas{display:flex;gap:12px 20px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:14px 18px;margin:0 0 12px;border:1px solid #C5D0D9;border-radius:12px;background:#F1F4F7}.usar-todas p{margin:0;flex:1 1 340px}
 .tirar>summary{list-style:none}.tirar>summary::-webkit-details-marker{display:none}.tirar form{display:grid;gap:8px;margin-top:10px}.tirar[open]>summary{display:none}
 .lista-precos.so-atencao .item-preco:not([data-atencao]){display:none}
 [data-so-atencao][aria-pressed=true] [data-desligado],[data-so-atencao][aria-pressed=false] [data-ligado]{display:none}
@@ -286,7 +286,7 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .filtros.completar .br-select-nativo label{font-size:14px;font-weight:600}
 .o-que-aconteceu{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 16px}
 .o-que-aconteceu>p{grid-column:1/-1;margin:0;font-size:14px;font-weight:600}
-.do-plano{display:grid;gap:10px}.do-plano>p{margin:0}.do-plano .citacao{padding:8px 12px;border-left:3px solid var(--bring-soft)}.o-que-completa .nao-mudou{margin:6px 0 0;padding:8px 12px;border-left:3px solid #c98a00;overflow-wrap:anywhere}.o-prazo>div{display:flex;gap:10px}.o-prazo>div>input{flex:1 1 90px;min-width:0}.filtros.completar .o-prazo input{height:auto}.filtros.completar .o-prazo select{flex:1 1 150px;width:auto;appearance:none;padding-right:34px;background:#fff var(--abre) no-repeat right 8px center}
+.do-plano{display:grid;gap:10px}.do-plano>p{margin:0}.do-plano .citacao{padding:8px 12px;border-left:3px solid var(--bring-soft)}.o-que-completa .nao-mudou{margin:6px 0 0;padding:8px 12px;border-left:3px solid #8A9BA8;overflow-wrap:anywhere}.o-prazo>div{display:flex;gap:10px}.o-prazo>div>input{flex:1 1 90px;min-width:0}.filtros.completar .o-prazo input{height:auto}.filtros.completar .o-prazo select{flex:1 1 150px;width:auto;appearance:none;padding-right:34px;background:#fff var(--abre) no-repeat right 8px center}
 .filtros.completar .codigo{display:block;font-size:13px;color:#46566a;white-space:nowrap}
 @media(max-width:760px){.filtros.completar #endereco{min-height:120px}}
 .filtros.completar .enderecos:not([hidden]){display:grid;gap:6px;justify-items:start}
@@ -317,10 +317,10 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .sem-comparacao{display:flex;gap:.75rem;align-items:flex-start;margin:0;padding:.9rem 1rem;border-left:4px solid var(--bring-primary);background:var(--bring-soft);border-radius:6px;max-width:80ch}
 .sem-comparacao .ic{flex:none;margin-top:.15rem}
 .nota-do-preco{display:block;font-size:14px;font-weight:400;color:var(--bring-muted)}.valor-da-compra .nota-do-preco{display:inline}
-.noticia-dos-precos{display:grid;gap:10px;margin:0 0 12px}.noticia-dos-precos .br-message{margin:0}.preco-provisorio{border-left-color:#C2850C;background:#FFF8E1}
+.noticia-dos-precos{display:grid;gap:10px;margin:0 0 12px}.noticia-dos-precos .br-message{margin:0}.preco-provisorio{border-left-color:#8A9BA8;background:#F1F4F7}.preco-provisorio>.ic{display:none}
 .precos-que-mudaram{display:grid;gap:10px;margin:0;padding:0;list-style:none}.precos-que-mudaram li{display:grid;grid-template-columns:minmax(96px,max-content) minmax(0,1fr);gap:4px 16px}
 .precos-que-mudaram li>strong{font-variant-numeric:tabular-nums}.precos-que-mudaram div{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}@media(max-width:600px){.precos-que-mudaram li{grid-template-columns:minmax(0,1fr)}}
-.o-que-fazer{display:flex;gap:.6rem;align-items:flex-start;font-weight:600;max-width:80ch}.o-que-fazer .ic{flex:none;margin-top:.15rem;color:#8A5B00}
+.o-que-fazer{display:flex;gap:.6rem;align-items:flex-start;font-weight:600;max-width:80ch}.o-que-fazer>.ic{display:none}
 .quem-respondeu{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0}.quem-respondeu [hidden]{display:none}.dentro-do-item[aria-busy]{min-height:120px;align-content:start}
 .campo-do-arquivo [hidden]{display:none}
 /* a faixa e o andamento do envio, que entram no formulário da resposta, tomam a linha inteira */
@@ -346,7 +346,7 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 :is(.aprovar,#modelo-da-compra) .filtros.completar{border:0;padding:0;margin:0;box-shadow:none;background:none}
 
 /* o que se confirma antes do estudo técnico (02/01/2027) */
-.da-compra .barra-tabela h1{font-size:22px;margin:0}
+.da-compra .barra-tabela h1{font-size:22px;margin:0}.total-da-compra{margin:0 0 0 auto;font-size:17px}
 .confirma-antes .filtros.completar{border:0;padding:0;margin:0;background:none;display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px 20px;align-items:start}
 .confirma-antes .filtros.completar>:is(.motivo-da-forma,.lembrete-de-fora,.acoes,.segue-sem-estudo){grid-column:1/-1}
 .confirma-antes .quieto{margin:6px 0 0;font-size:14.5px;overflow-wrap:anywhere}

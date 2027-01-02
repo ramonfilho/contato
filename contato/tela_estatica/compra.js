@@ -173,6 +173,11 @@
     document.addEventListener('submit', function (e) { if (!e.defaultPrevented) { para(); } }); window.addEventListener('pagehide', para);
     pede();
   });
+  // a dispensa guardada no navegador não volta escolhida quando ela já está apagada na lista
+  document.addEventListener('change', function (e) {
+    var dela = e.target.name === 'forma_da_compra' && e.target.selectedOptions && e.target.selectedOptions[0];
+    if (dela && dela.disabled) { e.target.value = ''; }
+  });
   // quando o sistema anda com a compra sozinho, só o que mudou é trocado, e o quadro em uso fica como está
   function trocaOQueMudou() {
     var corta = new AbortController();      // quem sai da página encerra a busca. Cortada pela troca de página, ela virava erro no Safari
