@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from urllib.parse import urlencode, urlsplit
 
 import pytest
-import re
 
 from contato import acesso_do_piloto as acesso
 from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, processo_da_compra
