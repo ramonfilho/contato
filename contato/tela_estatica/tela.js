@@ -306,14 +306,15 @@
     });
   });
 
-  // Pedido: quem sai do campo do texto dispara a consulta só daquela linha. Saem até `data-pedido` consultas ao mesmo tempo, e a linha lenta não segura a seguinte. A que falha é
+  // Pedido: quem para de digitar por meio segundo, com 3 letras ou mais, aperta Enter ou sai do campo do texto dispara a consulta só daquela linha. Saem até `data-pedido` consultas ao mesmo tempo, e a linha lenta não segura a seguinte. A que falha é
   // refeita 2 vezes. Se não volta, a linha diz isso, e a pessoa procura outro termo ou segue com o texto dela. A troca do item só acontece quando ela pede, no botão Procurar, no Enter,
   // na lista ou no botão de continuar sem item, e o texto do pedido não muda.
   // O pedido nunca abre com a sugestão da busca (28/12/2026), e das opções à vista nenhuma vem escolhida (01/01/2027). Enquanto uma linha procura o item ou espera a escolha da pessoa, o
   // botão Abrir pedido diz qual é e não aceita o clique. Quando não falta nada, ele abre no primeiro. Cada item entra uma vez só no pedido.
   var pedido = $('form[data-pedido]');
   if (pedido) {
-    var fila = [], correndo = 0, acertos = 0, abrir = $('button[value="abrir"]', pedido), noBotao = abrir.textContent, linhas = [], SEM_ITEM = 'nenhum';
+    var fila = [], correndo = 0, acertos = 0, abrir = $('button[value="abrir"]', pedido), noBotao = abrir.textContent, linhas = [], SEM_ITEM = 'nenhum', PAROU_DE_DIGITAR = 500, LETRAS_PARA_PROCURAR = 3;
+    var secretaria = $('select[name="secretaria"]', pedido);      // só quem pede por mais de uma secretaria tem o campo
     var campo = function (linha, letra) { return $('[name="' + letra + '_' + linha.getAttribute('data-linha') + '"]', linha); };
     var texto = function (linha) { return limpo(campo(linha, 't').value); };
     var doItem = function (linha) { return $('[data-item]', linha); };
@@ -446,8 +447,9 @@
       }
       depoisDoClique(mostrarOQueFalta);
     };
-    // primeiro a linha que espera a pessoa, e depois a que o sistema ainda procura
+    // primeiro a secretaria, depois a linha que espera a pessoa, e por último a que o sistema ainda procura
     var primeiraFalta = function () {
+      if (secretaria && !secretaria.value) return ['secretaria', secretaria.parentNode];
       var faltas = linhas.map(function (l) { return [oQueFalta(l), l]; }).filter(function (f) { return f[0]; });
       return faltas.filter(function (f) { return f[0] === 'escolha' || f[0] === 'termo'; })[0] || faltas[0];
     };
@@ -689,7 +691,8 @@
         correndo -= 1;
         // a linha que voltou sem ninguém ter escolhido, e a que mudou de texto depois da escolha dela, com esta consulta já na rua
         var semDono = !linha.semResposta && !escolhido(linha) && !linha.dela && !$('[data-a-vista]', doItem(linha));
-        if (mudou) pedirItem(linha); else if (q && (linha.dela === 2 || semDono && !campo(linha, 'b').value)) pedirEscolha(linha);
+        if (mudou && linha.digitando) linha.lido = '';      // ela voltou a digitar: esta resposta não serve, e a busca sai quando ela parar
+        else if (mudou) pedirItem(linha); else if (q && (linha.dela === 2 || semDono && !campo(linha, 'b').value)) pedirEscolha(linha);
         if (!mudou && q && semDono && !pensando(linha)) mostrarOpcoes(linha, linha.falha);      // o modelo já respondeu a este texto, e não há outra escolha a esperar
         trocarPelaEscolha(linha);
         andar();
@@ -779,6 +782,15 @@
       t.addEventListener('input', function () {
         crescer(linha);
         [t, e].forEach(function (c) { c.toggleAttribute('data-ui-nao-guarda', /\d{3}\.?\d{3}\.?\d{3}-?\d{2}/.test(t.value)); });
+        clearTimeout(linha.pausa);
+        linha.digitando = texto(linha) !== linha.lido;
+        if (!linha.digitando) trocarPelaEscolha(linha);      // o texto voltou a ser o que já foi procurado, e a resposta que chegou nesse meio-tempo entra
+        else if (texto(linha).length >= LETRAS_PARA_PROCURAR) linha.pausa = setTimeout(function () {
+          if (linha.fora) return;
+          lerOTexto();
+          linha.digitado = texto(linha);
+          if (linha.pedindo && linha.pedindo !== pergunta(linha)) linha.controle.abort();      // a busca do texto de antes não segura a deste
+        }, PAROU_DE_DIGITAR);
       });
       // o pacote de interface devolveu o que estava guardado: na página que voltou com erro, o texto já está no campo, e só isto diz de quem é o item
       e.addEventListener('change', function () {
@@ -788,8 +800,9 @@
         if (daTroca(linha)) refletir(linha);
         if (linha.dela === 2) pedirEscolha(linha);
       });
-      t.addEventListener('change', function () {
+      var lerOTexto = function () {
         var g = guardada(linha), antes = antesDe(linha);
+        linha.digitando = false;
         linha.procura = linha.recusado = '';
         linha.semResposta = false;
         var velha = antes[0] !== texto(linha) && sugestao(linha);
@@ -804,6 +817,11 @@
         linha.item = g[1];
         if (!texto(linha)) { guardar(linha); linha.escolhendo = null; }      // a linha que ela deixou em branco não tem mais item nenhum
         pedirItem(linha);
+      };
+      t.addEventListener('change', function () {
+        clearTimeout(linha.pausa);
+        if (linha.digitado === texto(linha) && linha.lido === texto(linha)) return;      // a busca já saiu quando ela parou de digitar
+        lerOTexto();
       });
       var guardado = campo(linha, 'i');      // a página que voltou com erro: o item que a pessoa já tinha escolhido
       linha.item = linha.valor = guardado ? guardado.value : '';
@@ -937,7 +955,7 @@
       linhas.forEach(cobrar);      // o valor que entrou sem aviso, como o que o navegador preenche sozinho
       linhas.forEach(function (l) { if (texto(l) !== l.lido) pedirItem(l); });
       var falta = conferir();
-      if (!falta) return;
+      if (!falta || secretaria && falta === secretaria.parentNode) return;      // sem a secretaria, o pacote de interface leva ao campo dela e diz a frase
       e.preventDefault();      // o botão diz qual linha falta, e ela vem para a janela
       falta.scrollIntoView({ block: 'nearest' });
       UI.fala(abrir.textContent);
