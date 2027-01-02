@@ -153,6 +153,7 @@ def test_toda_gravacao_da_lista_marca_o_envio(banco, quem):  # noqa: F811
                    ("compra.mudar_o_tipo", dict(usuario_id=saude, processo_id=da_obra, tipo="obra")), ("compra.anotar_a_obra", dict(usuario_id=saude, processo_id=da_obra, campos={"prazo_da_obra": "180 dias"})),
                    ("compra.trocar_item", dict(usuario_id=saude, processo_id=a_trocar, visto=0,
                                                itens=[{"item_id": do_pedido, "tipo": None, "codigo": None, "quantidade": "3", "texto": "maca hospitalar", "unidade": "unidade"}])),
+                   ("compra.texto_certo", dict(usuario_id=saude, processo_id=a_trocar, qual="motivo", troca=1)),
                    ("compra.cancelar", dict(usuario_id=saude, processo_id=a_trocar)),
                    *do_complemento(banco, quem), *do_termo(quem)])
     assert set(feitas) == envio_unico.GRAVACOES
