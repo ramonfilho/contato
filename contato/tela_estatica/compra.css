@@ -177,9 +177,18 @@
 .tabela-dos-precos .etiqueta-doc+span{margin-top:6px}.tabela-dos-precos tr.fora strong{font-weight:400}
 .mais-precos>summary{cursor:pointer;font-weight:600;color:var(--bring-primary);padding:6px 0}.mais-precos[open]>summary{margin-bottom:8px}
 .parte-do-item h4{margin:6px 0 0;font-size:16px;scroll-margin-top:170px}.pedir-dentro{display:grid;gap:12px}
-.texto-do-pedido{width:100%;line-height:1.5}.copiou{color:#14521B;font-weight:600}
-.tabela-das-empresas table{font-size:1rem;min-width:620px}.tabela-das-empresas :is(th,td){vertical-align:middle;padding:9px 12px;white-space:normal}.tabela-das-empresas .num{text-align:right}
+.texto-do-pedido{width:100%;line-height:1.5;field-sizing:content}.copiou{color:#14521B;font-weight:600}
+.tabela-das-empresas table{font-size:1rem}.tabela-das-empresas :is(th,td){vertical-align:middle;padding:9px 12px;white-space:normal}.tabela-das-empresas .num{text-align:right}
 .tabela-das-empresas td>span:not(.etiqueta-doc){display:block;margin-top:2px;color:#3D4C59}
+/* as duas tabelas de dentro do item: quando a última coluna não cabe, o que se faz com a linha desce para baixo dela, inteiro. No celular a linha vira um cartão */
+:is(.tabela-dos-precos,.tabela-das-empresas)>.responsive{container-type:inline-size}:is(.tabela-dos-precos,.tabela-das-empresas) .num strong,.tabela-das-empresas .num,.tabela-das-empresas td:first-child>span{white-space:nowrap}
+@container(max-width:900px){:is(.tabela-dos-precos,.tabela-das-empresas) :is(table,thead,tbody){display:block;min-width:0}
+:is(.tabela-dos-precos,.tabela-das-empresas) tr{display:grid;gap:8px 14px;padding:11px 10px;align-items:start}:is(.tabela-dos-precos,.tabela-das-empresas) tbody tr{border-top:1px solid var(--bring-soft)}
+.tabela-dos-precos tr{grid-template-columns:minmax(0,1fr) minmax(188px,.8fr) 92px 118px}.tabela-das-empresas tr{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 92px 128px}.tabela-das-empresas tr:not(:has(>:nth-child(5))){grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr)}
+:is(.tabela-dos-precos,.tabela-das-empresas) :is(th,td):is(th,td){width:auto!important;padding:0;border:0}:is(.tabela-dos-precos,.tabela-das-empresas) th:nth-child(n+4):last-child{display:none}
+:is(.tabela-dos-precos,.tabela-das-empresas) td:nth-child(n+4):last-child{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}.tabela-dos-precos td:last-child>:is(form,.tirar,span){margin:0}.tabela-dos-precos .tirar[open]{flex:1 1 100%}.tabela-dos-precos .tirar form .br-button{justify-self:start}}
+@container(max-width:520px){:is(.tabela-dos-precos,.tabela-das-empresas) thead{display:none}:is(.tabela-dos-precos,.tabela-das-empresas) tbody tr:nth-child(n){grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+:is(.tabela-dos-precos td:nth-child(-n+2),.tabela-das-empresas td:first-child){grid-column:1/-1}.tabela-das-empresas td.num,.tabela-das-empresas tr:not(:has(>:nth-child(5)))>td{grid-column:1/-1;text-align:left}}
 .acoes-da-tabela{margin:0 0 14px}.tabela-do-processo{padding:22px 26px;border:1px solid var(--bring-soft);border-radius:12px;background:#fff;line-height:1.5}
 .tabela-do-processo h2{margin:0 0 10px;font-size:21px}.tabela-do-processo h3{margin:22px 0 8px;font-size:17px}.tabela-do-processo p{margin:0 0 8px}.tabela-do-processo .rola{overflow-x:auto}
 .tabela-do-processo table{border-collapse:collapse;width:100%;font-size:14px}.tabela-do-processo :is(th,td){padding:6px 8px;border:1px solid #9AA9B5;text-align:left;vertical-align:top}
@@ -188,8 +197,9 @@
 .campo-do-arquivo [data-nome]{overflow-wrap:anywhere}.campo-do-arquivo.com-arquivo [data-nome]{font-weight:600}.campo-do-arquivo.com-erro [data-nome]{color:#8E1600;font-weight:600}
 .tabela-dos-precos .origem a{display:inline-flex;gap:6px;align-items:center;margin-top:4px}.tabela-dos-precos .origem a svg{width:18px;height:18px}
 .campos-em-linha{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr) auto;gap:14px;align-items:end}.campos-em-linha>.br-button{margin-bottom:2px}
-@media(max-width:1000px){.tabela-dos-precos table{min-width:860px}.campos-em-linha{grid-template-columns:minmax(0,1fr)}}
-.justificar{display:grid;gap:12px}.justificar textarea{width:100%;min-height:104px}.justificativa{white-space:pre-line}
+@media(max-width:1240px){.campos-em-linha{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(150px,1fr)}.campos-em-linha>.br-button{justify-self:start}}
+@media(max-width:1000px){.campos-em-linha{grid-template-columns:minmax(0,1fr)}}
+.justificar{display:grid;gap:12px}.justificar textarea{width:100%;min-height:104px;field-sizing:content}.justificativa{white-space:pre-line}
 .usar-todas{display:flex;gap:12px 20px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:14px 18px;margin:0 0 12px;border:1px solid #C5D0D9;border-radius:12px;background:#F1F4F7}.usar-todas p{margin:0;flex:1 1 340px}
 .tirar>summary{list-style:none}.tirar>summary::-webkit-details-marker{display:none}.tirar form{display:grid;gap:8px;margin-top:10px}.tirar[open]>summary{display:none}
 .lista-precos.so-atencao .item-preco:not([data-atencao]){display:none}
