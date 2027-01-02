@@ -308,7 +308,7 @@
 
   // Pedido: quem sai do campo do texto dispara a consulta só daquela linha. Saem até `data-pedido` consultas ao mesmo tempo, e a linha lenta não segura a seguinte. A que falha é
   // refeita 2 vezes. Se não volta, a linha diz isso, e a pessoa procura outro termo ou segue com o texto dela. A troca do item só acontece quando ela pede, no botão Procurar, no Enter,
-  // na lista ou no Criar pedido com outro item, e o texto do pedido não muda.
+  // na lista ou no botão de continuar sem item, e o texto do pedido não muda.
   // O pedido nunca abre com a sugestão da busca (28/12/2026), e das opções à vista nenhuma vem escolhida (01/01/2027). Enquanto uma linha procura o item ou espera a escolha da pessoa, o
   // botão Abrir pedido diz qual é e não aceita o clique. Quando não falta nada, ele abre no primeiro. Cada item entra uma vez só no pedido.
   var pedido = $('form[data-pedido]');
@@ -378,13 +378,16 @@
       }
       linha.unico = !$('[data-a-vista]', doItem(linha));
     };
-    // A linha mostra o item que ela tem: a marca nas opções à vista, o nome no campo da lista ou o botão do outro item apertado. O escolhido aparece uma vez só.
+    // A linha mostra o item que ela tem: a marca nas opções à vista, o nome no campo da lista ou a frase de que ela segue com o texto. O escolhido aparece uma vez só.
+    // A frase e o Voltar atrás só vêm depois que a pessoa escolhe. Antes o botão da linha sem item no catálogo já nascia apertado, e o clique nele não mudava nada na tela (02/01/2027).
+    var seguiuComOTexto = function (linha) { return linha.dela === 1 && campo(linha, 'i').value === SEM_ITEM; };
     var refletir = function (linha) {
-      var lugar = doItem(linha), lista = campo(linha, 'i'), segue = $('[data-segue-com-o-texto]', lugar), outro = $('[data-outro-item]', lugar);
+      var lugar = doItem(linha), lista = campo(linha, 'i'), aceita = seguiuComOTexto(linha), sozinho = $('[data-segue-sozinho]', lugar);
       todos('[data-a-vista] input', lugar).forEach(function (r) { r.checked = r.value === lista.value; });
       if (lista.uiMostra) lista.uiMostra();
-      if (segue) segue.hidden = lista.value !== SEM_ITEM;
-      outro.setAttribute('aria-pressed', lista.value === SEM_ITEM ? 'true' : 'false');
+      $('[data-segue-com-o-texto]', lugar).hidden = !aceita;
+      if (sozinho) sozinho.hidden = aceita;
+      $('[data-outro-item]', lugar).textContent = pedido.getAttribute(aceita ? 'data-voltar-atras' : lista.options || lista.value.indexOf(':') > 0 ? 'data-sem-este' : 'data-mesmo-assim');
     };
     // O que falta na linha para o pedido abrir: "texto" (ela escreveu, e a procura ainda não saiu), "procura", "termo" (o nome escrito em Procurar outro termo), "escolha" ou nada.
     var oQueFalta = function (linha) {
@@ -491,8 +494,8 @@
       var lista = campo(linha, 'i'), lugar = doItem(linha), antes = linha.valor || '', trocou = $('[data-trocou]', lugar), recusa = dona(linha, valor);
       linha.recusado = recusa ? valor : '';
       lista.value = recusa ? antes : valor;
-      refletir(linha);
-      if (recusa) { rever(); return; }
+      if (recusa) { refletir(linha); rever(); return; }
+      if (valor === SEM_ITEM) linha.volta = { para: pergunta(linha), valor: antes, marca: campo(linha, 'c').value, dela: linha.dela, semResposta: linha.semResposta };
       linha.valor = valor;
       if (trocou) {
         trocou.hidden = valor === SEM_ITEM || !antes || antes === valor;
@@ -500,6 +503,25 @@
       }
       campo(linha, 'a').value = doTexto(linha);
       escolheu(linha);
+      refletir(linha);
+    };
+    // Voltar atrás: a linha fica com o que tinha antes do clique. Sem isso guardado, porque a página foi aberta de novo, ou com o item de um texto que já mudou, a pessoa escolhe outra vez.
+    var voltarAtras = function (linha) {
+      var v = linha.volta, lista = campo(linha, 'i');
+      if (!v || v.dela === 2 || v.para !== pergunta(linha)) v = { valor: lista.options ? '' : SEM_ITEM, marca: '', dela: 0 };
+      lista.value = linha.valor = v.valor;
+      campo(linha, 'c').value = v.marca;
+      linha.dela = v.dela;
+      linha.mexeu = !!v.dela;
+      linha.semResposta = v.semResposta || false;
+      linha.item = '';
+      linha.volta = null;
+      linha.escolhidos.delete(texto(linha));
+      if (!escolhido(linha) && !pensando(linha)) mostrarOpcoes(linha);
+      linha.unico = linha.unico && !!lista.value;
+      refletir(linha);
+      guardar(linha);
+      rever();
     };
     // A resposta que chega depois de ela ter escolhido não troca nada: vira uma sugestão embaixo do item, e só o clique dela troca, nesta compra (Decisões 328 e 331).
     // Quando o texto mudou depois da escolha e o modelo não deu resposta, no lugar da sugestão a linha diz isso e pede para ela conferir o item (28/12/2026).
@@ -725,6 +747,7 @@
         var antes = antesDe(linha);
         if (!antes.length || antes[0] !== texto(linha)) return;
         linha.dela = antes[3] || 0;
+        if (daTroca(linha)) refletir(linha);
         if (linha.dela === 2) pedirEscolha(linha);
       });
       t.addEventListener('change', function () {
@@ -824,7 +847,7 @@
       var resumo = e.target.closest('summary');
       if (resumo) requestAnimationFrame(function () { if (resumo.parentNode.open) $('input', resumo.parentNode).focus(); });      // o campo da troca já abre pronto para escrever
       var outro = e.target.closest('[data-outro-item]');
-      if (outro) trocarPor(outro.closest('tr'), SEM_ITEM);
+      if (outro && e.detail < 2) (seguiuComOTexto(outro.closest('tr')) ? voltarAtras : trocarPor)(outro.closest('tr'), SEM_ITEM);      // o segundo clique de um clique duplo não desfaz o primeiro
       var botao = e.target.closest('[data-procurar]');
       if (!botao) return;
       e.preventDefault();
