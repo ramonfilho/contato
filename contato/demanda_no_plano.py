@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -94,9 +95,11 @@ def recado(plano: Mapping[str, Any]) -> str:
     if plano.get("linhas"):
         return ""
     s, ano = plano.get("situacao"), plano.get("ano_do_plano")
-    dito = (f"Não encontramos a demanda {plano['demanda']} no plano da sua secretaria. Confira o número." if s in ("nao_achada", "de_outro_ano") and not plano.get("dela")
+    escrita = str(plano.get("escrita") or "")
+    comprida = escrita if s == "sem_numero" and re.fullmatch(r"\d{6,}\s*/\s*\d{4}", escrita) else ""          # nenhum plano tem número com seis algarismos, e o formato está certo
+    dito = (f"Não encontramos a demanda {comprida or plano['demanda']} no plano da sua secretaria. Confira o número." if comprida or s in ("nao_achada", "de_outro_ano") and not plano.get("dela")
             else f"A demanda {plano['demanda']} é do plano de {plano['ano_da_demanda']}, e esta compra é de {plano['ano']}. Confira se é ela." if s == "de_outro_ano"
-            else "Escreva só o número da demanda, como 630/2026." if s == "sem_numero" else "")
+            else f"Escreva só o número da demanda, como 630/{plano['ano']}." if s == "sem_numero" else "")
     if ano and ano != plano["ano"]:
         dito = f"{dito} O plano de {plano['ano']} ainda não está no sistema, e o que vale aqui é o de {ano}.".strip()
     if plano.get("possiveis"):

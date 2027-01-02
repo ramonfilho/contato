@@ -330,7 +330,7 @@ OPERACOES += ("acesso.trocar_a_propria_senha",)   # usuario_id, atual e nova: a 
 OPERACOES += ("teste.estado", "teste.marcar", "teste.apagar", "teste.do_dia", "teste.avisado")   # a saída das contas do teste (contato/dados_do_teste.py)
 OPERACOES += ("acesso.sessao",)      # a sessão ainda vale: a página que saiu da cópia guardada do acesso pergunta antes de responder
 OPERACOES += ("registro_de_acesso.gravar", "registro_de_acesso.ler")   # quem entrou e o que fez (contato/registro_de_acesso.py, migração 0060)
-OPERACOES += ("compra.arquivo", "compra.deixar_pronta", "documento.montar", "compra.trocar_item", "compra.cancelar")   # as liberações, o Pronto para publicar e a requisição (migração 0063)
+OPERACOES += ("compra.arquivo", "compra.deixar_pronta", "documento.montar", "compra.trocar_item", "compra.cancelar", "compra.texto_certo")   # as liberações, o Pronto para publicar e a requisição (migração 0063)
 OPERACOES += ("documento.ler_ficha", "documento.guardar_ficha")   # a ficha da compra, que os quatro documentos leem (migração 0059)
 OPERACOES += ("documento.pegar_a_vez", "documento.soltar_a_vez", "documento.parados")   # um redator por documento de cada vez (migração 0059), e os que ficaram sem ninguém escrevendo
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
@@ -916,9 +916,9 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     # as liberações que vêm de fora, a requisição montada por regra e o fim da compra (migração 0063)
     "compra.arquivo": ({"usuario_id", "processo_id", "andamento_id"}, set()), "compra.deixar_pronta": ({"usuario_id", "processo_id", "campos"}, {"faltas"}),
     "documento.montar": ({"usuario_id", "documento_id"}, set()),
-    "compra.trocar_item": ({"usuario_id", "processo_id", "itens"}, {"visto"}), "compra.cancelar": ({"usuario_id", "processo_id"}, set()),   # migração 0077
+    "compra.trocar_item": ({"usuario_id", "processo_id", "itens"}, {"visto"}), "compra.cancelar": ({"usuario_id", "processo_id"}, set()), "compra.texto_certo": ({"usuario_id", "processo_id", "qual", "troca"}, set()),   # migração 0077
 }
-DE_OUTRO_ARQUIVO = {"compra.arquivo": liberacoes_da_compra, "compra.deixar_pronta": publicacao_da_compra, "documento.montar": requisicao_no_banco, "compra.trocar_item": troca_do_item, "compra.cancelar": troca_do_item,
+DE_OUTRO_ARQUIVO = {"compra.arquivo": liberacoes_da_compra, "compra.deixar_pronta": publicacao_da_compra, "documento.montar": requisicao_no_banco, "compra.trocar_item": troca_do_item, "compra.cancelar": troca_do_item, "compra.texto_certo": troca_do_item,
                    "complemento.trocar_verba": dotacao_da_compra, "complemento.trocar_endereco": endereco_e_motivo}
 
 
@@ -930,7 +930,7 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     de_quem_e_qual = ("usuario_id", "processo_id", "documento_id", "andamento_id")
     numeros = [_inteiro(argumentos, campo, 1) for campo in de_quem_e_qual if campo in obrigatorios]
     resto = {k: v for k, v in argumentos.items() if k not in de_quem_e_qual}
-    for campo in ("ordem", "sobre", "depois_de", "pagina", "limite", "item_id", "acao_id", "consulta_id", "so_item", *(("por", "alto") if op == "compra.listar" else ()), *(("visto",) if op == "compra.trocar_item" else ())):      # em compra.andar, `por` é o papel de quem age
+    for campo in ("ordem", "sobre", "depois_de", "pagina", "limite", "item_id", "acao_id", "consulta_id", "so_item", *(("troca",) if op == "compra.texto_certo" else ()), *(("por", "alto") if op == "compra.listar" else ()), *(("visto",) if op == "compra.trocar_item" else ())):      # em compra.andar, `por` é o papel de quem age
         if campo in resto:
             resto[campo] = _inteiro(resto, campo, 0)
     if "filtro" in resto and not (isinstance(resto["filtro"], dict) and set(resto["filtro"]) <= set(compra_em_andamento.FILTROS_DA_LISTA)

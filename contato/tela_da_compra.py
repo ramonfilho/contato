@@ -25,7 +25,7 @@ from contato import falta_no_pedido
 from contato import etapas_da_compra as etapas
 from contato import exigencias_da_compra_inteira as da_inteira
 from contato import forma_da_compra as formas
-from contato import obra, onde_parou, passos_de_fora, verba_da_compra
+from contato import obra, onde_parou, passos_de_fora, troca_do_item, verba_da_compra
 from contato import tela_visual as visual
 from contato.tela_visual import _e, icone
 
@@ -550,13 +550,14 @@ def _justificar(base: str, cascata: dict, compra: dict, s: dict) -> str:
     """A secretaria diz por que a compra não precisa de estudo, ou manda escrever um. Na licitação e na compra por ata só cabe o estudo."""
     escrever = botao("Escrever o estudo técnico", pagina_do_documento(base, compra, "estudo_tecnico", "compra"), not (direta := formas.pula_o_estudo(formas.gravada(compra))))
     motivo = f'<p>Motivo: {_e(s["motivo"])}</p>' if s["motivo"] else ""
+    confira = ""
     if compra.get("porque_de_antes"):
-        motivo += recado("warning", "O item mudou depois que você escreveu esta frase.", "Confira se ela ainda vale para o item novo. Se não valer, mude o texto antes de mandar.")
+        confira = f'<p class="ajuda" data-confira-o-texto="porque">{CONFIRA_O_TEXTO}</p>'          # Mandar para aprovação é o clique que confirma
     if not direta:
         return f'<section class="proximo" id="responder" aria-labelledby="h-prox"><div><h2 id="h-prox">{_e(s["falta"])}</h2>{motivo}</div><div class="acoes-linha">{escrever}</div></section>'
     return (f'<section class="aprovar" id="responder" aria-labelledby="h-prox"><h2 id="h-prox">{_e(s["falta"])}</h2>{motivo}'
             f'<form method="post" action="{_e(base)}{COMPRA}">{escondidos(cascata, compra, "", acao="justificar")}<div class="br-textarea"><label for="porque">Por que esta compra não precisa de um estudo técnico?</label>'
-            f'<textarea id="porque" name="porque" rows="3" maxlength="{dispensado.TAMANHO_DO_PORQUE[1]}" required data-falta="{dispensado.FALTA_O_PORQUE}">{_e(dispensado.porque_da_pessoa(compra))}</textarea></div>'
+            f'<textarea id="porque" name="porque" rows="3" maxlength="{dispensado.TAMANHO_DO_PORQUE[1]}" required data-falta="{dispensado.FALTA_O_PORQUE}">{_e(dispensado.porque_da_pessoa(compra))}</textarea>{confira}</div>'
             f'<div class="acoes-linha"><button class="br-button primary" type="submit">Mandar para aprovação</button>{escrever}</div></form></section>')
 
 
@@ -885,7 +886,7 @@ def _forma_da_compra(base: str, cascata: dict, compra: dict, aberto: bool, digit
                   '<div class="acoes-linha"><button class="br-button primary small" type="submit">Salvar</button><button class="br-button secondary small" type="button" data-fecha="campos-forma">Cancelar</button></div></form>') if pode else ""
     muda = f'<a class="br-button secondary small" href="{endereco(base, COMPRA, compra["processo"]["id"], preencher="forma")}#forma" data-abre="campos-forma" aria-label="Mudar a forma da compra">Mudar</a>' if pode else ""
     return (f'<section class="bloco" id="forma" aria-labelledby="h-forma"><h2 id="h-forma">Forma da compra</h2>{recado("warning", "Esta compra não pode seguir como dispensa por valor.", f"{nao_cabe} Troque a forma.") if nao_cabe and vale["forma"] == formas.DISPENSA else ""}'
-            f'<p><strong>{formas.FORMAS[vale["forma"]][0]}</strong> {muda}</p><p class="quieto">{de_onde}</p>{formulario}</section>')
+            f'<p><strong>{formas.FORMAS[vale["forma"]][0]}</strong> {muda}</p><p class="quieto">{de_onde}</p>{_confira_a_forma(compra) if pode else ""}{formulario}</section>')
 
 
 def _escolha(nome: str, rotulo: str, opcoes: list[tuple[str, str]], atual: str, vazia: str, falta: str, apagada: str = "") -> str:
@@ -910,9 +911,23 @@ def _voltou_pelo_limite(compra: dict) -> bool:
     return dispensado.caminho(compra) == dispensado.TROCAR
 
 
-def _motivo_da_forma(texto: str) -> str:
+CONFIRA_O_TEXTO = "O pedido mudou. Confira se este texto ainda está certo."
+
+
+def confira_o_texto(compra: dict, qual: str, campo: str, texto: Any, em: str = "") -> str:
+    """A linha cinza embaixo do texto escrito à mão, depois que o pedido muda. Ela some quando a pessoa mexe no texto ou diz que ele está certo (compra.js). Sem JavaScript o botão não aparece, e a linha some quando o texto muda."""
+    troca = troca_do_item.por_conferir(compra, qual, texto, em)
+    return f'<p class="ajuda" data-confira-o-texto="{campo}">{CONFIRA_O_TEXTO} <button class="abre" type="button" data-texto-certo="{qual}" data-troca="{troca}">Está certo</button></p>' if troca else ""
+
+
+def _confira_a_forma(compra: dict) -> str:
+    em = next((l["gravado_em"] for l in compra.get("campos_gravados") or () if l["campo"] == formas.MOTIVO), "")
+    return confira_o_texto(compra, "forma", "motivo_da_forma", formas.da_compra(compra)["motivo"], em)
+
+
+def _motivo_da_forma(texto: str, confira: str = "") -> str:
     return (f'<div class="br-textarea motivo-da-forma"><label for="motivo-da-forma">O motivo, em uma frase</label><textarea id="motivo-da-forma" name="motivo_da_forma" rows="2" maxlength="{formas.TAMANHO_DO_MOTIVO}" aria-describedby="ajuda-da-forma">'
-            f'{_e(texto)}</textarea><p class="ajuda" id="ajuda-da-forma">Fornecedor único e emergência precisam do motivo. Na compra por ata, escreva o número dela e o órgão.</p></div>')
+            f'{_e(texto)}</textarea>{confira}<p class="ajuda" id="ajuda-da-forma">Fornecedor único e emergência precisam do motivo. Na compra por ata, escreva o número dela e o órgão.</p></div>')
 
 
 def _rascunho_da_forma(compra: dict) -> str:
@@ -927,7 +942,7 @@ def _trocar_a_forma(base: str, cascata: dict, compra: dict, digitado: dict[str, 
     return (f'<section class="aprovar confirma-antes" id="responder" aria-labelledby="h-prox"><h2 id="h-prox">O valor passou do limite da dispensa. Escolha outra forma para a compra</h2>{valores}'
             f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off" data-ui-rascunho="{_rascunho_da_forma(compra)}">{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
             f'<div>{_lista_das_formas(compra, digitado.get("forma_da_compra") or (vale["sugestao"] if vale["tem_base"] else ""))}'
-            f'<p class="quieto">Os preços e o que já foi escrito continuam guardados.</p></div>{_motivo_da_forma(digitado.get("motivo_da_forma", vale["motivo"]))}'
+            f'<p class="quieto">Os preços e o que já foi escrito continuam guardados.</p></div>{_motivo_da_forma(digitado.get("motivo_da_forma", vale["motivo"]), _confira_a_forma(compra))}'
             '<div class="acoes"><button class="br-button primary" type="submit">Confirmar e continuar</button></div></form></section>')
 
 
@@ -957,7 +972,7 @@ def _confirmar_e_escrever(base: str, cascata: dict, compra: dict, digitado: dict
             f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off" data-ui-rascunho="{_rascunho_da_forma(compra)}">{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
             f'<div>{_lista_das_formas(compra, ligada)}<p class="quieto">{_e(de_onde)}</p></div>'
             f'<div>{_escolha("tipo_da_compra", "Tipo", [(obra.COMUM, obra.TIPOS[obra.COMUM][0]), (obra.OBRA, obra.TIPOS[obra.OBRA][0]), (obra.ENGENHARIA, obra.TIPOS[obra.ENGENHARIA][0])], tipo, "Escolha o tipo", "Escolha o tipo da compra.")}<p class="quieto">{_e(do_tipo)}</p></div>'
-            f'{_motivo_da_forma(digitado.get("motivo_da_forma", vale["motivo"]))}'
+            f'{_motivo_da_forma(digitado.get("motivo_da_forma", vale["motivo"]), _confira_a_forma(compra))}'
             f'<div class="lembrete-de-fora"><h3>{"Lembrete" if avisos_.count("<p>") == 1 else "Lembretes"}</h3>{avisos_}</div>'
             '<p class="quieto segue-sem-estudo">Com esta escolha o sistema não escreve o estudo técnico, e a tela seguinte mostra o próximo passo.</p>'
             '<div class="acoes"><button class="br-button primary" type="submit"><span class="com-estudo">Confirmar e escrever o estudo técnico</span><span class="segue-sem-estudo">Confirmar e seguir sem o estudo técnico</span></button></div></form></section>')
@@ -1200,6 +1215,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             if not erro:
                 return tela._redireciona(base, vai)
             feito, onde = "andou", "conteudo"
+        elif campos.get("acao") == "texto_certo":          # o compra.js manda, e só precisa saber se gravou
+            return tela._resposta(200 if fonte.texto_certo(usuario_id, numero, campos).get("feito") else 404, "")
         elif campos.get("acao") == "cancelar":
             r = fonte.cancelar_o_pedido(usuario_id, numero)
             erro = a_recusa(r["recusado"]) if "recusado" in r else ""
