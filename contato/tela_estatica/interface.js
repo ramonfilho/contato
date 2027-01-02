@@ -949,6 +949,7 @@
     forma.uiConteudo = r.conteudo;
   }
   function retomaEnvio() {
+    mesmaPagina();      // a resposta sai daqui, antes de o envio guardado mudar
     const digitado = daAba.le(ENTRADA), porta = $('[data-ui-login]');
     if (digitado) { daAba.tira(ENTRADA); if (porta && temErroNaPagina()) preenche(porta, digitado, true); }
     // a página do pedido recém-aberto não traz o aviso de acerto, e quem diz que ele foi gravado é o endereço. O nome sai dali, e abrir a página de novo não apaga outro rascunho
@@ -965,7 +966,10 @@
     const certo = $('[data-ui-aviso="certo"]'), erro = temErroNaPagina();
     // o pedido editado confirma do mesmo jeito. O nome dele fica no endereço, com a lista do que mudou, e por isso só vale na chegada do envio
     const editou = ['trocou', 'sem_troca'].includes(parametro('feito')) && r.forma.startsWith('troca-' + parametro('processo') + '-') && redirecionou();
-    if ((certo && !erro || abriu && r.forma === 'pedido' || editou) && !voltou) { daAba.tira(ENVIO); daAba.tira('ui:meu-rascunho:' + r.forma); tiraRascunho(r.guardado); return; }
+    if ((certo && !erro || abriu && r.forma === 'pedido' || editou) && !voltou) { daAba.tira(ENVIO); daAba.tira('ui:meu-rascunho:' + r.forma); tiraRascunho(r.guardado);
+      if (abriu) rascunhosDe(r.forma).filter((x) => JSON.stringify(x.r.valores) === JSON.stringify(r.valores)).forEach((x) => casaDoRascunho().tira(x.chave));      // o mesmo pedido, guardado por outra aba
+      return;
+    }
     if (!forma || (r.compra !== undefined && r.compra !== compraDaForma(forma))) {
       // Só o aviso de acerto apaga o rascunho. Uma página de erro, ou a página anterior aberta pelo Voltar, não confirma nada, e o envio continua guardado.
       // Sem rascunho e sem aviso, a resposta que levou a outro endereço é o acerto comum dos sistemas, e o envio está resolvido.
@@ -975,7 +979,7 @@
       daAba.poe(ENVIO, r);
       return;
     }
-    if (erro || r.caiu || r.entrou || voltou) {
+    if (abreVazio(forma) ? mesmaPagina() && (erro || !r.passou || voltou) && (erro || r.caiu || r.entrou || voltou) : erro || r.caiu || r.entrou || voltou) {
       // o rascunho pode ter sido mudado depois do envio, e nesse caso é ele que volta, em ligaRascunho
       const peloRascunho = voltou && !erro && !r.caiu && !r.entrou && r.rascunho && rascunhosDe(r.forma).length;
       const mudou = !peloRascunho && preenche(forma, r.valores, erro);
@@ -986,6 +990,34 @@
       return;
     }
     if (r.passou || r.rascunho) devolveNumero(forma, r); else daAba.tira(ENVIO);
+  }
+
+  // O formulário com data-ui-abre-vazio abre sempre vazio. O texto guardado só volta quando a mesma página aparece de novo (recarregou, voltou com erro, a sessão caiu) ou quando
+  // o endereço pede um rascunho (?rascunho=), no Continuar da lista. Os outros ficam guardados, e a lista os mostra (02/01/2027).
+  const abreVazio = (forma) => forma.hasAttribute('data-ui-abre-vazio');
+  let mesma = null;
+  function mesmaPagina() {
+    if (mesma === null) {
+      const r = daAba.le(ENVIO);
+      mesma = /reload|back_forward/.test(comoChegou()) || temErroNaPagina() || !!r && !!(r.caiu || r.entrou) && !r.passou;
+    }
+    return mesma;
+  }
+  function rascunhoDaVez(nome) {
+    const todos = rascunhosDe(nome), pedido = parametro('rascunho');
+    return todos.find((x) => (mesmaPagina() && x.chave === daAba.le('ui:meu-rascunho:' + nome)) || (pedido && x.chave === lugarDosRascunhos(nome) + pedido));
+  }
+  // O que vai voltar para o formulário, para a página criar antes as linhas que faltam.
+  function oQueVolta(forma) {
+    const nome = nomeDaForma(forma), r = daAba.le(ENVIO), vazio = abreVazio(forma);
+    return [r && r.forma === nome && (!vazio || mesmaPagina()) ? r.valores : null].concat(vazio ? rascunhoDaVez(nome) : rascunhosDe(nome)).map((x) => (x && x.r ? x.r.valores : x)).filter(Boolean);
+  }
+  const guardados = (nome) => rascunhosDe(nome).map((x) => ({ id: x.chave.slice(lugarDosRascunhos(nome).length), quando: x.r.quando, valores: x.r.valores }));
+  function eliminaGuardado(nome, id) {
+    const chave = lugarDosRascunhos(nome) + id, r = daAba.le(ENVIO);
+    casaDoRascunho().tira(chave);
+    if (daAba.le('ui:meu-rascunho:' + nome) === chave) daAba.tira('ui:meu-rascunho:' + nome);
+    if (r && r.guardado && r.guardado.chave === chave) daAba.tira(ENVIO);
   }
 
   const horaDe = (ms) => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -1053,7 +1085,9 @@
     window.addEventListener('pagehide', () => { if (mexidos.has(forma)) { logo.para(); grava(true); } });
     forma.addEventListener('input', () => mexidos.add(forma));
     forma.addEventListener('ui:gravado', () => { enviado = true; logo.para(); tiraRascunho(meu); larga(); escreve(''); setTimeout(() => { enviado = false; ultimo = JSON.stringify(valoresDe(forma)); }, 0); });
-    const todos = rascunhosDe(nome), x = todos.find((o) => o.chave === daAba.le(MEU)) || todos[0];
+    const vazio = abreVazio(forma), x = vazio ? rascunhoDaVez(nome) : rascunhosDe(nome).find((o) => o.chave === daAba.le(MEU)) || rascunhosDe(nome)[0], todos = vazio ? [x].filter(Boolean) : rascunhosDe(nome);
+    if (vazio && !x) daAba.tira(MEU);
+    if (vazio && parametro('rascunho')) escreveEndereco(comParametros({ rascunho: null }));      // recarregar já acha o rascunho desta aba
     const soVazios = JSON.stringify(valoresDe(forma, true)) !== inicial || temErroNaPagina();
     if (guardaveis(forma).some((c) => escritos.has(c))) {       // a pessoa já começou outro texto: o rascunho antigo só completa o que falta, e continua guardado
       if (x) preenche(forma, x.r.valores, soVazios);
@@ -2127,7 +2161,8 @@
   function esqueceTudo() {
     const u = usuario();
     podeSair = true;
-    doAparelho.chaves().filter((k) => u && k.startsWith('ui:' + u + ':')).forEach(doAparelho.tira);
+    // o pedido que ela não terminou continua guardado, e só ela o vê quando entrar de novo (02/01/2027)
+    doAparelho.chaves().filter((k) => u && k.startsWith('ui:' + u + ':') && !k.startsWith(lugarDosRascunhos('pedido'))).forEach(doAparelho.tira);
     daAba.chaves().filter((k) => k.startsWith('ui:')).forEach(daAba.tira);
     daAba.poe(SAIU, 1);
   }
@@ -2395,7 +2430,7 @@
   }
 
   window.UI = { versao: '1.0.1', textos, tempos, liga, prende, solta, espera, chega, parte, aviso, faixa, pergunta, abre, fecha, carrega: (el, url, o) => carrega(typeof el === 'string' ? $(el) : el, url, o || {}),
-    andamento: (el, o) => andamento(typeof el === 'string' ? $(el) : el, o), erroNo, tiraErro, normaliza, corrige, destaca, apagaDestaque, fala, conferir };
+    andamento: (el, o) => andamento(typeof el === 'string' ? $(el) : el, o), erroNo, tiraErro, normaliza, corrige, destaca, apagaDestaque, fala, conferir, oQueVolta, guardados, eliminaGuardado };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', comeca); else comeca();
 })();
