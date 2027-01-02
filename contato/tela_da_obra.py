@@ -116,7 +116,7 @@ def do_tipo(base: str, cascata: dict, compra: dict) -> str:
 def linha_do_documento(base: str, compra: dict) -> str:
     """A folha na lista de documentos da compra."""
     falta = obra.quantos_faltam(compra)
-    estado = tc.etiqueta("aviso", "clock", "Falta papel") if falta else tc.etiqueta("ok", "check", "Completa")
+    estado = tc.etiqueta("mudo", "", "Falta papel") if falta else tc.etiqueta("ok", "check", "Completa")
     return (f"<li><div><strong>Folha dos papéis da engenharia</strong><p>{falta or 'Todos os papéis chegaram.'}</p></div><div class='acoes-linha'>{estado}"
             f'{tc.botao_de_baixar(base, compra, obra.FOLHA, "Baixar", "Folha baixada.", True)}</div></li>')
 

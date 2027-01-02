@@ -2,6 +2,7 @@
 
 Para que serve: a página do pedido, as 9 etapas do alto e o PDF perguntam aqui, e por isso dizem a mesma coisa. A etapa 1 só fica verde sem nada faltando, e a compra só sai dela quando a pessoa avança.
 Entrada: as linhas de complemento_do_pedido de cada compra e quem responde pelo pedido. Saída: compra["falta_no_pedido"], a lista dos campos que faltam, e compra["pedido_andou"], se alguém já avançou.
+A compra que serve de modelo fica fora desta conta: quem escolhe seguir sem ela tem o pedido completo (Ramon, 02/01/2027).
 Quem usa: contato/compra_em_andamento.py, contato/etapas_da_compra.py e contato/tela_do_complemento.py."""
 from __future__ import annotations
 
@@ -60,6 +61,14 @@ def juntos(campos: list[str]) -> str:
 
 def pergunta(campos: list[str]) -> str:
     return f"Campos {juntos(campos)} não preenchidos, deseja seguir sem preencher?" if len(campos) > 1 else f"Campo {juntos(campos)} não preenchido, deseja seguir sem preencher?"
+
+
+def seguiu_sem(campos: list[str], cabem: int = 3) -> str:
+    """O que a etapa 1 diz depois que a pessoa seguiu com campo vazio. Vazio quando nada falta."""
+    nomes, resto = [NOMES[c][0].lower() + NOMES[c][1:] for c in campos[:cabem]], len(campos) - cabem
+    if resto > 0:
+        nomes.append(f"mais {resto}")
+    return "Seguiu sem preencher: " + " e ".join(x for x in (", ".join(nomes[:-1]), nomes[-1]) if x) if nomes else ""
 
 
 def anotar(v: Any, compras: dict[int, dict[str, Any]], trocas: Mapping[int, Any]) -> None:
