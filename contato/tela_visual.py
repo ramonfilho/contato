@@ -452,7 +452,7 @@ def _linha_sem_resposta() -> str:
 def _linha_do_pedido(n: int | str, linha: dict, editando: bool = False) -> str:
     """Uma linha da tabela do pedido. No molde da linha nova, n é {n}, e o tela.js põe o número."""
     unidade = linha.get("unidade") or UNIDADES_DO_PEDIDO[0]
-    unidades = "".join(f'<option value="{_e(u)}"{" selected" if u == unidade else ""}>{_e(u)}</option>' for u in UNIDADES_DO_PEDIDO)
+    unidades = "".join(f'<option value="{_e(u)}"{" selected" if u == unidade else ""}>{_e(u)}</option>' for u in (*([unidade] if editando and unidade not in UNIDADES_DO_PEDIDO else []), *UNIDADES_DO_PEDIDO))          # a gravada que não está na lista continua marcada: sem ela, o navegador mandava a primeira
     return (f'<tr data-linha="{n}"><td><label class="sr-only" for="t_{n}">O que você precisa, linha {n}</label>'
             f'<textarea id="t_{n}" name="t_{n}" rows="1" maxlength="500" placeholder="Ex.: papel sulfite A4">{_e(linha.get("texto", ""))}</textarea>'
             f'<input type="hidden" name="b_{n}" value="{_e(linha.get("busca", ""))}">'

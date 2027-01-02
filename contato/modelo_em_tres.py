@@ -29,6 +29,7 @@ ACAO, CAMPO, SEM = "as_tres", "modelo_da_compra", "sem_modelo"
 PROCURANDO = "O sistema está procurando compras parecidas com este pedido."
 FRASES = {"escolheu": "A que já está escolhida é a mesma coisa que o pedido. Se outra servir melhor, troque aqui.", "parecida": "Nenhuma é igual ao pedido. A mais parecida já está escolhida, e você pode trocar aqui.",
           "nenhuma": "Nenhuma compra de Contagem tem relação com este pedido. O sistema escreve só com o pedido e a lei, e você pode trocar aqui.", "falhou": "Escolha a que serve de modelo para os documentos."}
+CONTINUA_SEM = "Se uma destas servir de modelo, escolha aqui."
 FALTA_ESCOLHER = "Escolha uma das compras, ou siga sem modelo."
 
 
@@ -38,14 +39,28 @@ def cabe(cascata: dict[str, Any], compra: dict[str, Any]) -> bool:
     return s["momento"] in ("escolher", etapas.NO_PEDIDO) and etapas.e_a_vez_de(cascata["usuario"], compra, s)
 
 
+def ainda_sem(cascata: dict[str, Any], compra: dict[str, Any]) -> bool:
+    """A compra segue sem modelo, e o estudo ainda não começou a ser escrito: quem faz a parte da secretaria ainda escolhe uma das três, na mesma página (02/01/2027)."""
+    m, s = compra["modelo"], etapas.situar(compra)
+    return bool(m and m["origem"] == SEM and s["momento"] == "escrever" and s["etapa"] == "estudo-tecnico") and etapas.pode_escolher_o_modelo(cascata["usuario"], compra, "estudo_tecnico")
+
+
+def por_que_sem(usuario_id: int, compra: dict[str, Any]) -> str:
+    """O motivo de a compra estar sem modelo. Só uma pessoa grava isso, e a frase diz quem e quando."""
+    from contato import tela_da_compra  # ela abre este arquivo
+    m = compra["modelo"]
+    quem = "você" if m["usuario_id"] == usuario_id else (compra["pessoas"].get(str(m["usuario_id"])) or {}).get("nome") or "alguém"
+    return f'Esta compra está sem modelo porque {quem} escolheu seguir assim {tela_da_compra.quando(m["escolhida_em"])}.'
+
+
 def lugar(base: str, compra_id: int, *, escolhida: str = "", obriga: bool = False) -> str:
     """O lugar das três na página. O compra.js pede a lista assim que a página abre, e a pessoa segue usando o resto."""
     return (f'<fieldset class="as-tres" data-assunto="modelo-da-compra" data-as-tres="{_e(base)}/compra" data-escolhida="{_e(escolhida)}"{" data-obriga" if obriga else ""}><legend>Compra que serve de modelo</legend>'
             f'<p class="ajuda" role="status">{PROCURANDO}</p><p class="ajuda">{_outras(base, compra_id)}</p></fieldset>')
 
 
-def _outras(base: str, compra_id: int) -> str:
-    return f'<a href="{_e(base)}{parecidas.ROTA}?processo={compra_id}&amp;de=compra">Procurar outras, também em outros órgãos</a>'
+def _outras(base: str, compra_id: int, trocar: str = "") -> str:
+    return f'<a href="{_e(base)}{parecidas.ROTA}?processo={compra_id}&amp;de=compra{trocar}">Procurar outras, também em outros órgãos</a>'
 
 
 def _procurar(tela: Any, fonte: Any, usuario_id: int, p: dict[str, Any], texto: str, ate: float) -> dict[str, Any] | None:
@@ -68,8 +83,14 @@ def pedaco(tela: Any, fonte: Any, cascata: dict[str, Any], numero: int, segredo:
     """As três com a melhor já escolhida, vazio quando não há mais o que escolher, ou None enquanto a busca não respondeu. `chegou_em` é a hora em que o pedido chegou (time.monotonic)."""
     usuario = cascata["usuario"]
     p = fonte.pedido_para_escolher(usuario["id"], numero, None, None)
-    if not p["achou"] or p["estado"]["situacao"] != "perguntar":
+    if not p["achou"]:
         return ""
+    sem = ""
+    if p["estado"]["situacao"] != "perguntar":
+        compra = fonte.compra(usuario["id"], numero) if p["estado"]["situacao"] == SEM and escolhida and not obriga else None          # quem está sem modelo ainda vê as três na página do pedido
+        if compra is None or not ainda_sem(cascata, compra):
+            return ""
+        sem = por_que_sem(usuario["id"], compra)
     texto = parecidas._para_fora(" ".join(p["texto"].split())[:parecidas.TAMANHO_DO_TEXTO], p["texto"])
     lista = _procurar(tela, fonte, usuario["id"], p, texto, chegou_em + PRAZO_S - FOLGA_DO_CAMINHO_S) if len(texto) >= 3 else {"compras": [], "sugerida": None, "modelo_disse": "nenhuma", "medida": {}}
     if lista is None:
@@ -86,9 +107,10 @@ def pedaco(tela: Any, fonte: Any, cascata: dict[str, Any], numero: int, segredo:
     def opcao(n: int, valor: str, dentro: str) -> str:
         return (f'<div class="br-radio"><input id="modelo-{n}" type="radio" name="{CAMPO}" value="{_e(valor)}"{" checked" if valor == marcada else ""}{f" required data-falta={chr(34)}{FALTA_ESCOLHER}{chr(34)}" if obriga else ""}>'
                 f'<label for="modelo-{n}">{dentro}</label></div>')
+    frase = CONTINUA_SEM if marcada == SEM and disse != "nenhuma" else FRASES[disse]          # "já está escolhida" não vale para quem escolheu seguir sem
     linhas = "".join(opcao(n, c["chave_compra"], _uma(c, p["tipo"], ditas.get(c["chave_compra"]))) for n, c in enumerate(compras, 1))
-    return (f'<legend>Compra que serve de modelo</legend><p class="ajuda" role="status">{FRASES[disse]}</p><input type="hidden" name="lista_do_modelo" value="{_e(selo)}">{linhas}'
-            f'{opcao(len(compras) + 1, SEM, "<strong>Seguir sem modelo.</strong> O sistema escreve só com o pedido e a lei.")}<p class="ajuda">{_outras(base, numero)}</p>')
+    return (f'<legend>Compra que serve de modelo</legend>{f"<p>{_e(sem)}</p>" if sem else ""}<p class="ajuda" role="status">{frase}</p><input type="hidden" name="lista_do_modelo" value="{_e(selo)}">{linhas}'
+            f'{opcao(len(compras) + 1, SEM, "<strong>Seguir sem modelo.</strong> O sistema escreve só com o pedido e a lei.")}<p class="ajuda">{_outras(base, numero, "&amp;trocar=1" if sem else "")}</p>')
 
 
 def _uma(c: dict[str, Any], tipo: str, relacao: str | None) -> str:

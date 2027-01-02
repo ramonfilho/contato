@@ -554,3 +554,36 @@ def test_a_falha_que_se_repete_espera_cada_vez_mais_e_a_parte_pronta_zera_a_cont
     assert certo("documento.ler", **pedido)["documento"]["voltas_sem_parte"] == 6          # começar uma parte não é avanço
     certo("documento.gravar_parte", **dele, ordem=1, estado="pronta", texto="Pronta.")
     assert certo("documento.ler", **pedido)["documento"]["voltas_sem_parte"] == 0 and ha(130) == 1
+
+
+@pytest.mark.parametrize("com_a_0077", [True, False])
+def test_outra_secretaria_nao_cancela_a_compra_nem_ve_o_botao(quem, banco, com_a_0077):
+    """Só quem abriu cancela, com a migração 0077 no banco ou sem ela. A recusa não grava nada, e cancelar uma compra não mexe nas outras."""
+    if not com_a_0077:
+        banco.execute("DROP TABLE troca_do_item CASCADE")
+        banco.commit()
+    dela, fica, de_obras = abrir(quem["saude"]), abrir(quem["saude"]), abrir(quem["obras"], "obras")
+
+    def lista(nome):
+        return {c["id"]: (c["grupo"] == "canceladas", c["cancela"]) for c in certo("compra.listar", usuario_id=quem[nome])["compras"]}
+    for nome in ("obras", "central"):
+        r = chamar("compra.cancelar", usuario_id=quem[nome], processo_id=dela)
+        assert not r["ok"] or "recusado" in r["resultado"], r
+    assert lista("saude") == {dela: (False, True), fica: (False, True)} and lista("obras") == {de_obras: (False, True)}
+    assert lista("central") == {dela: (False, False), fica: (False, False), de_obras: (False, False)}
+    assert certo("compra.cancelar", usuario_id=quem["saude"], processo_id=dela) == {"feito": True}
+    assert lista("saude") == {dela: (True, False), fica: (False, True)} and lista("obras") == {de_obras: (False, True)}
+
+
+def test_a_ultima_compra_e_a_ultima_em_que_a_pessoa_mexeu(quem, monkeypatch):
+    agora, conta = datetime.fromisoformat(db.agora_iso()), iter(range(1, 999))          # cada gravação um segundo depois da outra: a hora gravada não tem fração
+    monkeypatch.setattr(db, "agora_iso", lambda: (agora + timedelta(seconds=next(conta))).isoformat(timespec="seconds"))
+
+    def no_alto(nome):
+        return [c["id"] for c in certo("compra.listar", usuario_id=quem[nome])["compras"] if c.get("no_alto")]
+    primeira, segunda = abrir(quem["saude"]), abrir(quem["saude"])
+    assert no_alto("saude") == [segunda] and no_alto("central") == []
+    escolher(quem["saude"], primeira)
+    assert no_alto("saude") == [primeira]
+    assert certo("compra.mudar_a_forma", usuario_id=quem["central"], processo_id=segunda, forma="dispensa_por_valor")["mudou"] and no_alto("central") == [segunda]
+    assert no_alto("saude") == [primeira], "o que outra pessoa fez não muda a última compra dela"

@@ -260,7 +260,7 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
     p = compra["processo"]
     saida = [{"em": p["criado_em"], "oque": "Pedido aberto", "quem": quem_fez(compra, p["aberto_por"], True)}]
     if m := compra["modelo"]:
-        saida.append({"em": m["escolhida_em"], "oque": f'Modelo escolhido: {m["objeto"]}' if m["origem"] != "sem_modelo" else "A compra segue sem modelo", "quem": quem_fez(compra, m["usuario_id"], True)})
+        saida.append({"em": m["escolhida_em"], "oque": f'Modelo escolhido: {titulo_do_modelo(m["objeto"])}' if m["origem"] != "sem_modelo" else "A compra segue sem modelo", "quem": quem_fez(compra, m["usuario_id"], True)})
     for tipo, d in compra["documentos"].items():
         nome = etapas.nome_do_documento(compra, tipo) if d["estado"] != "nao" else etapas.NOMES_DOS_DOCUMENTOS[tipo][0]          # o que foi escrito para outra forma
         pela_secretaria = etapas.quem_escreve(tipo) == etapas.SECRETARIA
@@ -379,10 +379,17 @@ def _falta_na_linha(c: dict) -> str:
     return f'<p class="falta">{esta}. {_e(c["situacao"]["falta"])}{passou}</p>'
 
 
-def _linha_da_compra(c: dict, base: str, central: bool, aberto: tuple[str, str] = ("", "")) -> str:
+def _cancelar_na_lista(c: dict, base: str, token: str) -> str:
+    """Só quem abriu o pedido vê (troca_do_item.pode_cancelar), e a pergunta vem antes. O servidor confere de novo."""
+    return (f'<form method="post" action="{_e(base)}{COMPRA}"><input type="hidden" name="token" value="{_e(token)}"><input type="hidden" name="processo" value="{c["id"]}"><input type="hidden" name="de" value="compras">'
+            '<button class="br-button secondary small" type="submit" name="acao" value="cancelar" data-ui-pergunta="Cancelar este pedido?" data-texto="O pedido cancelado não volta. Os documentos dele ficam guardados." '
+            'data-sim="Cancelar este pedido" data-nao="Não cancelar">Cancelar o pedido</button></form>') if c.get("cancela") else ""
+
+
+def _linha_da_compra(c: dict, base: str, central: bool, token: str, aberto: tuple[str, str] = ("", "")) -> str:
     """Uma compra da lista. `aberto` é o painel que já vem aberto: (o nome, o que há nele)."""
     s = c["situacao"]
-    mini = "".join(f'<i class="{"feita" if n < s["numero"] or s["momento"] == "pronto" else "agora" if n == s["numero"] else ""}"></i>' for n in range(1, 10))
+    mini = "".join(f'<i class="{"" if n == 1 < s["numero"] and c.get("falta_no_pedido") else "feita" if n < s["numero"] or s["momento"] == "pronto" else "agora" if n == s["numero"] else ""}"></i>' for n in range(1, 10))
     minha = c["grupo"] == "minhas"
     botoes = "".join(f'<a class="br-button secondary small" href="{endereco_do_painel(base, c["id"], nome)}" data-painel="{nome}" aria-expanded="{"true" if nome == aberto[0] else "false"}">{texto}</a>'
                      for nome, texto in PAINEIS.items())
@@ -390,7 +397,7 @@ def _linha_da_compra(c: dict, base: str, central: bool, aberto: tuple[str, str] 
             f'<div class="onde"><span class="mini-etapas" aria-hidden="true">{mini}</span><span>Etapa {s["numero"]} de 9: <b>{_e(s["nome"])}</b></span></div>'
             f'{_falta_na_linha(c)}'
             f'<a class="br-button {"primary" if minha else "secondary"} small" href="{continua_em(base, c["id"], s, c.get("completar", False)) if minha else endereco(base, COMPRA, c["id"], de="compras")}">{CONTINUAR_A_COMPRA if minha else VER_A_COMPRA}</a>'
-            f'<div class="botoes-da-compra">{botoes}</div>{aberto[1]}</li>')
+            f'<div class="botoes-da-compra">{botoes}{_cancelar_na_lista(c, base, token)}</div>{aberto[1]}</li>')
 
 
 FILTROS = ("busca", "situacao", "etapa", "secretaria", "tipo", "ordem")       # os de compra_em_andamento.FILTROS_DA_LISTA, com o mesmo nome no endereço
@@ -420,7 +427,7 @@ def pagina_das_compras(*, base: str, cascata: dict, lista: dict, p: dict[str, st
     filtros = _filtros(base, cascata, lista, p, nomes) if lista["todas"] >= FILTRA_A_PARTIR_DE or (ligados and lista["todas"]) else ""
     consulta = consulta or {}
     aberto = (consulta["painel"], painel_da_compra(base, cascata, aberta, consulta["painel"], consulta.get("preencher", ""), digitado)) if aberta else ("", "")
-    uma = lambda c: _linha_da_compra(c, base, central, aberto if aberta and c["id"] == aberta["processo"]["id"] else ("", ""))  # noqa: E731
+    uma = lambda c: _linha_da_compra(c, base, central, cascata["token"], aberto if aberta and c["id"] == aberta["processo"]["id"] else ("", ""))  # noqa: E731
     bloco = lambda nome, titulo, linhas: f'<section class="grupo-compras" aria-labelledby="g-{nome}"><h2 id="g-{nome}">{titulo}</h2><ul>{"".join(map(uma, linhas))}</ul></section>'  # noqa: E731
     blocos = bloco("link", "A compra deste link", [_na_lista(cascata, aberta)]) if aberta and all(c["id"] != aberta["processo"]["id"] for c in lista["compras"]) else ""
     blocos += "".join(bloco("ultima", "Sua última compra", [c]) for c in lista["compras"] if c.get("no_alto"))
@@ -439,13 +446,13 @@ def pagina_das_compras(*, base: str, cascata: dict, lista: dict, p: dict[str, st
                                      lambda n: f"{base}{LISTA}?" + urlencode({**{k: v for k, v in p.items() if v}, **({"alto": alto} if alto else {}), "pagina": n}), "Páginas de compras")
     os_avisos = avisos.bloco(lista.get("avisos", []), lista.get("espera"), **_dos_avisos(base)) if lista["pagina"] == 1 else ""
     feito = AVISOS.get(consulta.get("feito", ""), "")
-    corpo = (f'{visual.aviso_certo(feito, tira="feito") if aberta and feito else ""}{visual.faixa_de_erro(erro) if erro else ""}'
+    corpo = (f'{visual.aviso_certo(feito, tira="feito") if aberta and feito else visual.aviso_certo("Pedido cancelado.", tira="feito") if consulta.get("feito") == "cancelou" else ""}{visual.faixa_de_erro(erro) if erro else ""}'
              f'<div class="titulo-pagina"><h1>Compras</h1>{nova}</div><p class="sub">Todas as compras em andamento.</p>{os_avisos}{filtros}{blocos}{paginas}')
     return visual.pagina_com_casca("Compras", corpo, base=base, cascata=cascata, ativo="compras")
 
 
 def _dos_avisos(base: str) -> dict[str, Any]:
-    return {"abre": lambda n: endereco(base, COMPRA, n, de="compras"), "etiqueta": etiqueta, "e": _e}
+    return {"abre": lambda c: continua_em(base, c["id"], c["situacao"], c.get("completar", False)), "etiqueta": etiqueta, "e": _e}
 
 
 def _na_lista(cascata: dict, compra: dict) -> dict:
@@ -609,8 +616,9 @@ def _as_etapas(base: str, cascata: dict, compra: dict, s: dict, preenchendo: str
     for n, (slug, nome) in enumerate(etapas.ETAPAS, 1):
         desta = f"{numero}-{slug}"
         campos, feita, da_vez = compra["campos"].get(slug, {}), n < s["numero"] or s["momento"] == "pronto", n == s["numero"] and s["momento"] != "pronto"
+        verde = feita and not (slug == "pedido" and falta_no_pedido.falta(compra))          # o pedido só fica verde completo (Ramon, 02/01/2027)
         if slug == "pedido":
-            situacao = s["falta"] if da_vez else "Falta preencher" if falta_no_pedido.falta(compra) else f'Feito {quando(compra["processo"]["criado_em"])}'
+            situacao = s["falta"] if da_vez else "Falta preencher" if not verde else f'Feito {quando(compra["processo"]["criado_em"])}'
         elif slug == "modelo" and feita and compra["modelo"]:
             situacao = f'Feito {quando(compra["modelo"]["escolhida_em"])}'
         elif slug == "modelo" and s["momento"] == etapas.DA_ENGENHARIA:
@@ -647,7 +655,7 @@ def _as_etapas(base: str, cascata: dict, compra: dict, s: dict, preenchendo: str
                       + ("" if fixo else f'<div class="br-input"><label for="resp-{desta}">Responsável</label><input id="resp-{desta}" name="responsavel" type="text" maxlength="120" list="nomes-{numero}" value="{_e(dela.get("responsavel", campos.get("responsavel", "")))}" autocomplete="off"{_erro_do_campo(dela, "responsavel")}></div>') +
                       f'{visual._campo_data(f"prazo-{desta}", "prazo", "Prazo", prazo, dela.get("prazo"), dela.get("errado_prazo", ""))}{ao_salvar(compra, dela)}<div class="acoes-linha"><button class="br-button primary small" type="submit">Salvar</button>'
                       f'<button class="br-button secondary small" type="button" data-fecha="campos-{desta}">Cancelar</button></div></form>') if not feita and not compra.get("cancelada") else ""
-        linhas[slug] = (f'<li id="etapa-{desta}" class="{"feita" if feita else "agora" if da_vez else "depois"}"><i>{icone("check") if feita else n}</i><strong>{_e(nome)}</strong><span class="sit">{_e(situacao)}</span>'
+        linhas[slug] = (f'<li id="etapa-{desta}" class="{"feita" if verde else "agora" if da_vez else "depois"}"><i>{icone("check") if verde else n}</i><strong>{_e(nome)}</strong><span class="sit">{_e(situacao)}</span>'
                    f'<span class="dono">{"" if feita else "<small>Com quem</small>" + _e(dono)}</span><span class="resp">{dito_ou("Responsável", campos.get("responsavel", ""), "Sem nome", feita)}</span>'
                    f'<span class="prazo{" passou" if atrasado else ""}">{dito_ou("Prazo", dito, "Sem prazo", feita)}</span><span class="muda">{muda}</span>{formulario}</li>')
     return linhas
@@ -764,17 +772,6 @@ DADOS_FECHADOS = ("Estes dados fecharam quando a compra chegou à pesquisa de pr
                   "enquanto cada um estiver com você. A verba muda aqui, em Trocar a verba.")
 
 
-def _juntos(ditos: list[str]) -> str:
-    return " e ".join(x for x in (", ".join(ditos[:-1]), *ditos[-1:]) if x)
-
-
-def o_que_nao_muda_sozinho(compra: dict) -> str:
-    """O aviso da página que troca o endereço e o motivo: o nome de cada documento aprovado, e o dos que esperam a aprovação. Nenhum deles muda com a troca."""
-    por_estado = {estado: [etapas.nome_do_documento(compra, t) for t, d in compra["documentos"].items() if d and t in etapas.ETAPA_DO_DOCUMENTO and etapas.estado_do_documento(compra, t) == estado] for estado in ("aprovado", "enviado")}
-    ditos = [f"{comeco}: {_e(_juntos(nomes))}." for comeco, nomes in (("Já aprovado" if len(por_estado["aprovado"]) == 1 else "Já aprovados", por_estado["aprovado"]), ("Com quem aprova", por_estado["enviado"])) if nomes]
-    return recado("warning", "Documento aprovado não muda sozinho.", " ".join(ditos) + " O texto continua com o endereço e o motivo de quando foi enviado, até voltar para correção.") if ditos else ""
-
-
 def _dos_de_antes(compra: dict, assunto: str) -> str:
     """Debaixo do endereço ou do motivo que mudou: cada documento que foi enviado quando o dado era outro, e o que valia."""
     o_que = {"entrega": "o endereço", "motivo": "o motivo"}[assunto]
@@ -840,8 +837,8 @@ def _confirma_antes(cascata: dict, compra: dict, s: dict) -> bool:
 
 
 def estudo_por_confirmar(cascata: dict, compra: dict) -> bool:
-    """O estudo ainda não começou, e a forma e o tipo se confirmam na página da compra antes dele."""
-    return _confirma_antes(cascata, compra, etapas.situar(compra))
+    """O estudo ainda não começou, e a forma e o tipo se confirmam na página da compra antes dele. Depois de a pessoa dizer a forma, a página do estudo abre, mesmo sem o estudo começado."""
+    return not (compra.get("forma") or {}).get("escolha") and _confirma_antes(cascata, compra, etapas.situar(compra))
 
 
 def _voltou_pelo_limite(compra: dict) -> bool:
@@ -1119,6 +1116,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         elif campos.get("acao") == "cancelar":
             r = fonte.cancelar_o_pedido(usuario_id, numero)
             erro = a_recusa(r["recusado"]) if "recusado" in r else ""
+            if not erro and campos.get("de") == "compras":
+                return tela._redireciona(base, LISTA + ("?feito=cancelou" if r.get("feito") else ""))
             feito, onde = "cancelou" if r.get("feito") else "andou", "conteudo"
         elif campos.get("acao") == "justificar":
             r = fonte.justificar(usuario_id, numero, campos.get("porque", ""))
