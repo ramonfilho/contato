@@ -39,6 +39,7 @@ from contato import (
     forma_da_compra,
     obra,
     troca_do_dado,
+    troca_do_item,
     verba_da_compra,
 )
 from contato.compra_em_andamento import PARA_QUE_FORMA, CompraInvalida
@@ -135,7 +136,7 @@ def retomar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str) ->
         documento = _ultima_versao(a, processo_id, tipo)
         if documento is None:
             raise CompraInvalida(FORA_DO_ALCANCE)
-        if not obra.o_sistema_escreve(compra_em_andamento.ler_para_gravar(a, processo_id, cadastro), tipo):          # a compra virou obra no meio da escrita
+        if troca_do_item.cancelado(a, processo_id) or not obra.o_sistema_escreve(compra_em_andamento.ler_para_gravar(a, processo_id, cadastro), tipo):          # a compra virou obra no meio da escrita
             return {"documento_id": documento["id"], "tipo": tipo, "chamar": False}
         partes = a.execute(PARTES_DE_AGORA, (documento["id"],)).fetchall()
         escrevendo = documento["terminou_em"] is None or any(p["estado"] != "pronta" for p in partes)
@@ -153,12 +154,13 @@ def parados(con: db.Conexao) -> list[dict[str, Any]]:
 
 
 def _para_o_redator(a: db.Conexao, documento_id: int, trancar: bool = False) -> dict[str, Any]:
-    """O documento em que o redator grava, e se ele ainda é a última versão da forma dele: o edital que estava sendo escrito quando a forma mudou acaba, e fica guardado. `trancar` segura a linha até o fim da transação."""
+    """O documento em que o redator grava, e se ele ainda é a última versão da forma dele: o edital que estava sendo escrito quando a forma mudou acaba, e fica guardado. O do item que a pessoa trocou
+    e o do pedido cancelado param onde estão. `trancar` segura a linha até o fim da transação."""
     linha = a.execute("SELECT id, processo_id, tipo, versao, terminou_em, vez_de, vez_ate, voltas_sem_parte, NOT EXISTS (SELECT 1 FROM documento_do_processo n WHERE n.processo_id = d.processo_id AND n.tipo = d.tipo "
                       f"AND n.versao > d.versao AND {PARA_QUE_FORMA.replace('redator', 'n.redator')} = {PARA_QUE_FORMA.replace('redator', 'd.redator')}) AS e_a_ultima FROM documento_do_processo d WHERE id = %s" + (" FOR UPDATE OF d" if trancar else ""), (documento_id,)).fetchone()
     if linha is None:
         raise CompraInvalida(FORA_DO_ALCANCE)
-    return dict(linha)
+    return {**linha, "e_a_ultima": linha["e_a_ultima"] and not troca_do_item.parou(a, linha["processo_id"], documento_id)}
 
 
 def partes(con: db.Conexao, usuario_id: int, documento_id: int, *, redator: str, partes: Any) -> dict[str, Any]:

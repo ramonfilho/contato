@@ -125,7 +125,7 @@ def test_no_complete_o_pedido_a_mesma_regra(banco, quem, real, site):  # noqa: F
     compra = abrir(quem["saude"])
     corpo = site.pagina("saude", "/completar", f"processo={compra}")
     valor = lambda nome: (re.search(rf'name="{nome}"[^>]*value="([^"]*)"', corpo) or re.search(rf'name="{nome}"[^>]*>([^<]*)', corpo))[1]          # noqa: E731
-    comum = {"processo": str(compra), "acao": "confirmar", "plano": "sim", "endereco": "Rua das Flores, 10", "prioridade": "média", "vinculo": "", "cada_dias": "30", **{n: valor(n) for n in ("motivo", "data", "partes", "prazo_dias")}}
+    comum = {"processo": str(compra), "acao": "confirmar", "plano": "sim", "endereco": "Rua das Flores, 10", "cada_dias": "30", **{n: valor(n) for n in ("data", "partes", "prazo_dias")}}
     gravou = 0
     for x in DEPOIS:
         r = site.abre("saude", "/completar", campos={**comum, "dotacao": "outra", "dotacao_mais": VARIAS + x.replace("|", " ")})

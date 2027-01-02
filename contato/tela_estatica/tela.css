@@ -129,12 +129,11 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 .outro-item summary{width:max-content;max-width:100%;color:var(--bring-primary);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .outro-item>div{display:grid;gap:8px;margin-top:8px;padding:12px;background:var(--bring-bg);border-radius:10px}.outro-item p:empty{display:none}
 .campo-e-botao{display:flex;gap:8px;align-items:center}.filtros .tabela-plano .campo-e-botao input{flex:1 1 0}
-.trocou{display:flex;gap:6px;align-items:flex-start;color:#0E5A17;font-weight:600}.trocou .ic{margin-top:4px}.trocou[hidden],.filtros .tabela-plano [data-segue-com-o-texto][hidden]{display:none}
+.trocou{display:flex;gap:6px;align-items:flex-start;color:#0E5A17;font-weight:600}.trocou .ic{margin-top:4px}.trocou[hidden],[data-segue-sozinho][hidden]{display:none}
 [data-tem-cpf],[data-repetido]{font-weight:600}
 /* as duas saídas da linha, sempre à vista: procurar outro termo e seguir com o texto dela */
 .acoes-da-linha{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}.acoes-da-linha .outro-item[open]{flex:1 1 100%}.filtros .tabela-plano .acoes-da-linha [hidden]{display:none}
 .filtros .acoes-da-linha>.br-button{max-width:100%;height:auto;min-height:36px;padding-block:3px;white-space:normal}
-.acoes-da-linha [aria-pressed=true]{background:var(--bring-primary);color:#fff}
 /* o botão que diz o que falta não aceita o clique, e a frase dele se lê como as outras */
 .filtros .acoes [value=abrir][aria-disabled=true]:not([data-ui-esperando]){background:#E3E9ED;color:#3D4C59;cursor:not-allowed}
 .mais-linhas{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}.mais-linhas [hidden]{display:none}.mais-linhas span{color:var(--bring-muted)}
@@ -424,6 +423,6 @@ form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(2
 .ui-rola{position:relative}.ui-ordena .ui-icone{overflow:hidden}
 /* o nome inteiro nunca alarga a coluna em que o campo está: na tabela de usuários, ela crescia na saída do campo e o botão fugia para o lado (27/12/2026) */
 .nome-inteiro{width:0;min-width:100%}
-.a-vista{border:0;margin:0 0 8px;padding:0;display:grid;gap:6px}.a-vista legend{padding:0;font-weight:600}.a-vista label{display:flex;gap:8px;align-items:flex-start;font-weight:400}.filtros .tabela-plano .a-vista input{width:20px;height:20px;min-height:0;margin:2px 0 0;padding:0;flex:none}.a-vista.medidas{display:flex;flex-wrap:wrap;gap:4px 18px}.medidas label{align-items:center;min-height:32px;white-space:nowrap;cursor:pointer}.filtros .tabela-plano .medidas input{margin:0}
+.sem-ia{margin:0 0 10px;min-width:220px}.sem-ia .content{display:grid;gap:4px;justify-items:start}.a-vista{border:0;margin:0 0 8px;padding:0;display:grid;gap:6px}.a-vista legend{padding:0;font-weight:600}.a-vista label{display:flex;gap:8px;align-items:flex-start;font-weight:400}.filtros .tabela-plano .a-vista input{width:20px;height:20px;min-height:0;margin:2px 0 0;padding:0;flex:none}.a-vista.medidas{display:flex;flex-wrap:wrap;gap:4px 18px}.medidas label{align-items:center;min-height:32px;white-space:nowrap;cursor:pointer}.filtros .tabela-plano .medidas input{margin:0}
 /* as 8 colunas do custo de IA cabem na janela de 1024 com o menu aberto */
 @media(min-width:768px) and (max-width:1100px){.tabela-do-custo :is(th,td){padding-inline:8px}.tabela-do-custo th{white-space:normal}}

@@ -199,8 +199,8 @@ def test_quatro_cliques_em_abrir_pedido_gravam_um_pedido_e_o_aviso_diz_o_numero_
     expect(p.pg.locator("h1")).to_contain_text("Complete o pedido")
     assert p.pg.locator(".ui-aviso").count() == 0
     p.pg.get_by_role("link", name="Deixar para depois").click()
-    expect(p.pg.locator("h1")).to_contain_text("BOLA FUTSAL")
-    expect(p.pg.locator("#responder h2")).to_contain_text("Falta escolher a compra que serve de modelo.")
+    expect(p.pg.locator("h1")).to_contain_text("2 bola futsal")
+    expect(p.pg.locator("#responder h2")).to_contain_text("Falta conferir este pedido.")
     p.abrir("/pedido")
     assert p.pg.input_value("#t_1") == "" and p.erros == []                                      # o rascunho do pedido aberto não volta
 
@@ -450,7 +450,7 @@ def test_complete_o_pedido_que_cai_no_envio_volta_uma_vez_com_o_texto_mais_novo(
     p.abrir(f"/completar?processo={compra}")
     p.pg.fill("[name=endereco]", "Rua das Compras, 100, Centro")
     # à vista ou recolhida. Achar e marcar vão num passo só: em dois, a resposta do modelo trocava o campo no meio, e o teste marcava o que já tinha saído da página
-    p.pg.evaluate("""() => { ['[name=dotacao][value=registro]', '[name=plano][value=sim]'].forEach(qual => { const r = document.querySelector(qual); r.checked = true;
+    p.pg.evaluate("""() => { ['[name=dotacao][value=registro]', '[name=plano][value=sim]', '[name=aconteceu][value=acabou]'].forEach(qual => { const r = document.querySelector(qual); r.checked = true;
                              ['input', 'change'].forEach(q => r.dispatchEvent(new Event(q, { bubbles: true }))); }); }""")
     with p.pg.expect_response(lambda r: "acao=rascunho" in (r.request.post_data or ""), timeout=20_000):
         p.pg.fill("#motivo", antes)
@@ -484,7 +484,8 @@ def test_complete_o_pedido_que_cai_no_envio_volta_uma_vez_com_o_texto_mais_novo(
 # escrever e clicar vão num passo só: em dois, numa máquina lenta, o rascunho saía antes do clique, e com a sessão vencida era ele que levava a pessoa à entrada
 ESCREVE_E_CONFIRMA = """([motivo, clica]) => { const forma = document.querySelector('[data-completar]'), registro = forma.querySelector('[name=dotacao][value=registro]'), plano = forma.querySelector('[name=plano][value=sim]');
   const mexe = (c) => ['input', 'change'].forEach(q => c.dispatchEvent(new Event(q, { bubbles: true })));
-  registro.checked = plano.checked = true; mexe(registro); mexe(plano);
+  const acabou = forma.querySelector('[name=aconteceu][value=acabou]');          // o clique escreve a frase, e o texto dela entra no lugar
+  registro.checked = plano.checked = acabou.checked = true; mexe(registro); mexe(plano); mexe(acabou);
   Object.entries({ endereco: 'Rua das Compras, 100, Centro', motivo }).forEach(([nome, texto]) => { forma.elements[nome].value = texto; mexe(forma.elements[nome]); });
   if (clica) forma.querySelector('button[value=confirmar]').click(); }"""
 # a cópia que a aba guarda vale 60 segundos. Aqui ela envelhece na hora, e o teste não espera
@@ -518,6 +519,7 @@ def test_o_texto_que_volta_nao_troca_sem_aviso_o_que_a_colega_confirmou(casa, na
         p.abrir(pagina)
     elif volta == COM_RASCUNHO:
         with p.pg.expect_response(lambda r: "acao=rascunho" in (r.request.post_data or ""), timeout=20_000):
+            p.pg.locator("label[for=aconteceu-1]").click()
             p.pg.fill("#motivo", "O motivo de antes, que foi para o rascunho.")
     colega.abrir(pagina)
     colega.pg.evaluate(ESCREVE_E_CONFIRMA, [da_colega, True])

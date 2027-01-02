@@ -401,7 +401,8 @@ def _quanto_custa(compra: dict) -> str:
 
 
 def _do_pedido(compra: dict) -> list[dict[str, Any]]:
-    """O documento de formalização da demanda, o primeiro papel do processo (Decisão 252). Traz o que pede o artigo 7 do Decreto Municipal 1.316/2024, e sai do que já está gravado.
+    """O documento de formalização da demanda, o primeiro papel do processo (Decisão 252). Sai do que já está gravado, e só diz que segue o artigo 7 do Decreto Municipal 1.316/2024
+    quando traz a prioridade e a ligação com outro pedido, que ele pede (cp.PARA_O_GOVPLAN).
     Ninguém escreve nem envia: ele fica pronto quando o pedido é aberto, e o que falta confirmar aparece marcado."""
     from contato import complemento_do_pedido as cp
     pedido = {**cp.no_formato([], []), **(compra.get("pedido") or {})}
@@ -415,15 +416,15 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
     comum = {"estado": "pronta", "avisos": [], "exigencias": [], "por": "sistema", "quem": "", "gravada_em": p["criado_em"], "id": 0}
     aberto = dia_gravado(p["criado_em"])
     quando = f'{visual.data_br(aberto)}, às {p["criado_em"][11:16]}' if aberto else "[FALTA: a data em que o pedido foi aberto]"
-    return [{**comum, "ordem": 1, "titulo": "Quem pede", "texto": "Documento de formalização da demanda, com o que pede o artigo 7 do Decreto Municipal 1.316/2024.\n\n"
+    return [{**comum, "ordem": 1, "titulo": "Quem pede", "texto": f"Documento de formalização da demanda{', com o que pede o artigo 7 do Decreto Municipal 1.316/2024' if cp.PARA_O_GOVPLAN else ''}.\n\n"
              f'{p["secretaria"]}\n\nResponsável: {cp.texto_da_pessoa(compra["pessoas"].get(str(p["aberto_por"])))}\n\nPedido {p["referencia"]}, aberto em {quando}, por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
             {**comum, "ordem": 2, "titulo": "Por que a secretaria precisa", "texto": (motivo["motivo"] + cp.falta_no_motivo(motivo) if motivo else "") + falta, "quadros": []},
             {**comum, "ordem": 3, "titulo": "O que foi pedido", "texto": "", "quadros": [{"titulo": "Itens do pedido", "cabeca": ["Item", "Quantidade", "Unidade", "Catálogo Federal"], "linhas": linhas}]},
             {**comum, "ordem": 4, "titulo": "Quanto deve custar", "texto": _quanto_custa(compra), "quadros": []},
-            {**comum, "ordem": 5, "titulo": "Até quando e com que prioridade", "texto": cp.prazo_do_motivo(motivo) + falta if motivo else falta.strip(), "quadros": []},
-            {**comum, "ordem": 6, "titulo": "Ligação com outro pedido", "texto": cp.vinculo_do_motivo(motivo) + falta if motivo else falta.strip(), "quadros": []},
-            {**comum, "ordem": 7, "titulo": "Entrega, plano anual e dotação", "texto": "\n\n".join(resto) or "[FALTA: completar o pedido]", "quadros": []},
-            {**comum, "ordem": 8, "titulo": "Modelo dos documentos", "texto": modelo, "quadros": []}]
+            {**comum, "ordem": 5, "titulo": "Até quando e com que prioridade" if cp.PARA_O_GOVPLAN else "Até quando", "texto": cp.prazo_do_motivo(motivo) + falta if motivo else falta.strip(), "quadros": []},
+            *([{**comum, "ordem": 6, "titulo": "Ligação com outro pedido", "texto": cp.vinculo_do_motivo(motivo) + falta if motivo else falta.strip(), "quadros": []}] if cp.PARA_O_GOVPLAN else []),
+            {**comum, "ordem": 6 + cp.PARA_O_GOVPLAN, "titulo": "Entrega, plano anual e dotação", "texto": "\n\n".join(resto) or "[FALTA: completar o pedido]", "quadros": []},
+            {**comum, "ordem": 7 + cp.PARA_O_GOVPLAN, "titulo": "Modelo dos documentos", "texto": modelo, "quadros": []}]
 
 
 def _o_que_falta_no_papel(base: str, compra: dict, tipo: str, partes: list[dict[str, Any]], pode: bool = False) -> str:

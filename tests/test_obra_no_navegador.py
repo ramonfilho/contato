@@ -56,7 +56,7 @@ def test_a_obra_cabe_em_cinco_cliques_por_visita(navegador, site, largura):  # n
         pg.fill("#endereco", "Rua Dois, 225, Centro")
     if not pg.locator("[name=dotacao][value^='1']:checked").count():
         pg.get_by_label("É registro de preços", exact=False).check()
-    pg.fill("#motivo", "A chuva entrou nas salas de aula, e a escola precisa do telhado novo.")          # sem o porquê, o documento do pedido não sai em PDF
+    p.liga("aconteceu-2")          # sem o que aconteceu, o documento do pedido não sai em PDF
     p.liga("plano-1")
     p.aperta("Confirmar e seguir", vai=r"/compra\?processo=")
     p.espera("Nesta compra, a engenharia traz o projeto e a planilha.").confere("obra pedida")
@@ -69,10 +69,10 @@ def test_a_obra_cabe_em_cinco_cliques_por_visita(navegador, site, largura):  # n
     assert "O prazo vem da planilha da engenharia." in do_pedido and "ordem de fornecimento" not in do_pedido
     p.espera("Recado copiado.")
     assert "Projeto básico completo" in pg.input_value("#recado-da-obra") and "Rua Dois, 225" in pg.input_value("#recado-da-obra")
-    assert p.visita() <= TETO + 1          # a resposta do plano anual é um clique a mais, e trocar o tipo é de quem discorda da sugestão
+    assert p.visita() <= TETO + 2          # o que aconteceu e a resposta do plano anual são dois cliques a mais, e trocar o tipo é de quem discorda da sugestão
 
     # 2ª visita, no pior caso: três dos cinco papéis, um por um
-    p.aperta("Abrir a compra", vai=r"/compra\?processo=")
+    p.aperta("Continuar", vai=r"/compra\?processo=")
     for papel in ("projeto", "planilha", "art"):
         p.liga(f"chegou_{papel}")
     assert not pg.is_checked("#chegou_tudo")
@@ -86,7 +86,7 @@ def test_a_obra_cabe_em_cinco_cliques_por_visita(navegador, site, largura):  # n
     assert p.visita() <= TETO
 
     # 3ª visita: chegou o resto, com um clique que liga os cinco. Tirar um desliga o Chegou tudo
-    p.aperta("Abrir a compra", vai=r"/compra\?processo=").liga("chegou_tudo")
+    p.aperta("Continuar", vai=r"/compra\?processo=").liga("chegou_tudo")
     assert pg.locator("[data-um-papel]:checked").count() == 5
     pg.uncheck("#chegou_art")
     assert not pg.is_checked("#chegou_tudo")
@@ -99,7 +99,7 @@ def test_a_obra_cabe_em_cinco_cliques_por_visita(navegador, site, largura):  # n
     p.confere("lista das compras")
 
     # a página do estudo não tem botão de escrever
-    p.aperta("Abrir a compra", vai=r"/compra\?processo=")
+    p.aperta("Continuar", vai=r"/compra\?processo=")
     pg.goto(re.sub(r"/compra\?processo=(\d+).*", r"/documento?processo=\1&tipo=estudo_tecnico", pg.url))
     p.espera("a engenharia traz o projeto e a planilha").confere("pagina do estudo")
     assert not pg.locator("#conteudo button:has-text('Escrever')").count()
