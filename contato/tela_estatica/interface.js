@@ -950,6 +950,9 @@
   function retomaEnvio() {
     const digitado = daAba.le(ENTRADA), porta = $('[data-ui-login]');
     if (digitado) { daAba.tira(ENTRADA); if (porta && temErroNaPagina()) preenche(porta, digitado, true); }
+    // a página do pedido recém-aberto não traz o aviso de acerto, e quem diz que ele foi gravado é o endereço. O nome sai dali, e abrir a página de novo não apaga outro rascunho
+    const abriu = parametro('feito') === 'aberta';
+    if (abriu) escreveEndereco(comParametros({ feito: null }));
     const r = daAba.le(ENVIO);
     if (!r) return;
     if (usuario() && r.usuario && r.usuario !== usuario()) { daAba.tira(ENVIO); return; }
@@ -959,7 +962,7 @@
       return;
     }
     const certo = $('[data-ui-aviso="certo"]'), erro = temErroNaPagina();
-    if (certo && !erro && !voltou) { daAba.tira(ENVIO); tiraRascunho(r.guardado); return; }
+    if ((certo && !erro || abriu && r.forma === 'pedido') && !voltou) { daAba.tira(ENVIO); tiraRascunho(r.guardado); return; }
     if (!forma || (r.compra !== undefined && r.compra !== compraDaForma(forma))) {
       // Só o aviso de acerto apaga o rascunho. Uma página de erro, ou a página anterior aberta pelo Voltar, não confirma nada, e o envio continua guardado.
       // Sem rascunho e sem aviso, a resposta que levou a outro endereço é o acerto comum dos sistemas, e o envio está resolvido.

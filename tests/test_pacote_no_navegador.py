@@ -295,6 +295,32 @@ def test_o_rascunho_volta_com_todas_as_linhas_e_com_o_item_que_a_pessoa_escolheu
     assert "bola futsal" not in p.pg.evaluate("JSON.stringify(localStorage) + JSON.stringify(sessionStorage)")
 
 
+@pytest.mark.parametrize("largura", [1385, 390])
+def test_o_pedido_aberto_limpa_o_novo_pedido_e_o_que_ainda_nao_abriu_volta(casa, navegador, con, largura):  # noqa: F811
+    """02/01/2027: a página do pedido saiu sem o aviso de pedido aberto, que apagava o rascunho, e o texto já enviado voltava no pedido seguinte."""
+    p = Pessoa(casa, navegador, "saude", viewport={"width": largura, "height": 900})
+    textos = lambda: [c.input_value() for c in p.pg.locator("textarea[name^=t_]").all()]  # noqa: E731
+    p.abrir("/pedido")
+    p.escrever(1, "bola futsal", "7"), p.escrever(2, "starship", "10")
+    p.pg.click("h1")
+    expect(p.pg.locator("tr[data-linha='2'] [data-outro-item]")).to_be_visible()
+    expect(p.pg.locator(".ui-rascunho")).to_contain_text("O rascunho foi salvo às")
+    p.pg.click("button[value=abrir]")
+    p.pg.wait_for_url(re.compile("/completar"))
+    assert len(_abertos(con)) == 1
+    p.pg.wait_for_function("() => !location.search.includes('feito')")                        # abrir esta página de novo não apaga o rascunho seguinte
+    p.abrir("/pedido")
+    p.pg.wait_for_timeout(800)
+    assert set(textos()) == {""} and p.pg.input_value("#n_1") == "" and p.pg.locator("[data-outro-item]:visible").count() == 0
+    p.escrever(1, "foguete", "3")
+    p.pg.click("h1")
+    p.pg.wait_for_timeout(900)
+    p.abrir("/compras")
+    p.abrir("/pedido")
+    expect(p.pg.locator("#t_1")).to_have_value("foguete")
+    assert p.pg.input_value("#n_1") == "3" and p.erros == []
+
+
 QUEDAS = pytest.mark.parametrize("queda", ["cai", "grava_e_cai"], ids=["caiu antes de gravar", "gravou e a resposta se perdeu"])
 
 
