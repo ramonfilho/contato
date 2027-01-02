@@ -162,7 +162,9 @@ def chama(chave: str, corpo: Mapping, abre: Callable = urllib.request.urlopen, t
     chamada = {"tarefa": "classificacao_da_decisao", "tipo": "leitura", "modelo": str(corpo.get("model")), "inicio": dt.datetime.now(FUSO).isoformat(timespec="seconds")}
     dado, falha = {}, {"estado": "falhou"}
     try:
+        rodada.rastro_do_que_recebeu(pedido_sem_cpf(corpo))
         dado = _responder(chave, pedido_sem_cpf(corpo), abre, tempo)
+        rodada.rastro_do_que_respondeu(dado)
         falha = {}
         return dado
     except ErroDoModelo as erro:
