@@ -241,7 +241,8 @@ def e_rascunho(compra: dict[str, Any], tipo: str) -> bool:
         return False
     if tipo == MAPA:
         s = etapas.situar(compra)
-        return s["etapa"] == "pesquisa-de-precos" and s["momento"] in ("conferir", "corrigir")
+        antes = etapas.ORDEM[s["etapa"]] < etapas.ORDEM["pesquisa-de-precos"]          # os preços são procurados adiantado, e até a etapa deles o mapa não existe para ninguém
+        return antes or s["etapa"] == "pesquisa-de-precos" and s["momento"] in ("conferir", "corrigir")
     return etapas.estado_do_documento(compra, tipo) in ("nao", "escrevendo", "pronto", "devolvido")
 
 

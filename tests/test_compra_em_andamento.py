@@ -587,3 +587,17 @@ def test_a_ultima_compra_e_a_ultima_em_que_a_pessoa_mexeu(quem, monkeypatch):
     assert no_alto("saude") == [primeira]
     assert certo("compra.mudar_a_forma", usuario_id=quem["central"], processo_id=segunda, forma="dispensa_por_valor")["mudou"] and no_alto("central") == [segunda]
     assert no_alto("saude") == [primeira], "o que outra pessoa fez não muda a última compra dela"
+
+
+def test_o_mapa_de_precos_so_fica_pronto_depois_da_etapa_dos_precos(quem):
+    """A procura dos preços começa adiantada, e até a pesquisa ser enviada o mapa não aparece como pronto. Sem nenhum pronto, não há o que baixar."""
+    from contato import baixar_documentos, documento_em_pdf
+    compra = abrir(quem["saude"])
+    com_precos(quem["saude"], compra)          # os preços existem antes da etapa deles
+    lida = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
+    assert lida["precos"] and baixar_documentos.prontos(lida) == []
+    pe = baixar_documentos.bloco_de_baixar("", lida)
+    assert "Mapa de preços" not in pe and "Baixar todos" not in pe and "Vai em PDF" not in pe
+    ate(quem["saude"], quem["central"], compra, "termo-de-referencia")
+    lida = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
+    assert documento_em_pdf.MAPA in baixar_documentos.prontos(lida) and "Mapa de preços" in baixar_documentos.bloco_de_baixar("", lida)

@@ -38,7 +38,7 @@ BAIXAR = "/documento/baixar"
 FUSO = timezone(timedelta(hours=-3))
 JA_ANDOU = "Esta compra já tinha andado. A página mostra como ela está agora."
 O_QUE_FOI_FEITO = {"enviou": "Enviado.", "aprovou": "Aprovado.", "devolveu": "Devolvido com o motivo."}
-ESTADOS = {"nao": ("mudo", "clock", "Ainda não começou"), "escrevendo": ("info", "refresh", "Escrevendo"), "pronto": ("aviso", "info", "Falta enviar"),
+ESTADOS = {"nao": ("mudo", "clock", "Ainda não começou"), "escrevendo": ("info", "refresh", "Escrevendo"), "pronto": ("mudo", "", "Falta enviar"),
            "enviado": ("info", "clock", "Esperando a resposta"), "devolvido": ("erro", "back", "Devolvido"), "aprovado": ("ok", "check", "Aprovado"), "de_antes": ("ok", "check", "De uma compra anterior"), "sem_estudo": ("ok", "check", "Justificativa aprovada"),
            "dispensavel": ("ok", "check", "Dispensado na emergência")}
 # as três liberações que vêm de fora: (quem é, o que a página da compra diz quando é a vez dela, como se fala o sim)
@@ -104,7 +104,7 @@ def endereco_do_painel(base: str, compra_id: int, painel: str, etapa: str = "") 
 
 
 def etiqueta(classe: str, ic: str, texto: str) -> str:
-    return f'<span class="etiqueta-doc {classe}">{icone(ic)}<span>{_e(texto)}</span></span>'
+    return f'<span class="etiqueta-doc {classe}">{icone(ic) if ic else ""}<span>{_e(texto)}</span></span>'
 
 
 def etiqueta_do_estado(estado: str) -> str:
@@ -676,7 +676,7 @@ def _documentos(base: str, compra: dict, s: dict) -> str:
         abre = f'<a class="br-button secondary small" href="{destino}">Abrir</a>' if destino else '<button class="br-button secondary small" type="button" disabled>Abrir</button>'
         return f"<li><div><strong>{_e(nome)}</strong><p>{_e(detalhe)}</p></div><div class='acoes-linha'>{estado}{abre}</div></li>"
 
-    linhas += linha("Documento do pedido", etiqueta("aviso", "info", "Falta preencher") if falta_no_pedido.falta(compra) else etiqueta("ok", "check", "Pronto"), f'Saiu do pedido, {quando(compra["processo"]["criado_em"])}.', pagina_do_documento(base, compra, "pedido", de))
+    linhas += linha("Documento do pedido", etiqueta("mudo", "", "Falta preencher") if falta_no_pedido.falta(compra) else etiqueta("ok", "check", "Pronto"), f'Saiu do pedido, {quando(compra["processo"]["criado_em"])}.', pagina_do_documento(base, compra, "pedido", de))
     from contato import tela_da_obra  # ela abre este arquivo
     if compra.get("de_obra"):
         linhas += tela_da_obra.linha_do_documento(base, compra)
