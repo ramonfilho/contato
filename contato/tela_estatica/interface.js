@@ -32,6 +32,7 @@
     arquivoParado: 'O arquivo pedido em “{oque}” não chegou em {n} tentativas.',
     arquivoParadoAvisado: 'O arquivo pedido em “{oque}” não chegou em {n} tentativas, e a equipe já foi avisada.',
     arquivoSemAcesso: 'Você não tem acesso a este arquivo: {oque}.',
+    arquivoErrado: 'O arquivo não veio: {oque}. No lugar dele chegou uma página do sistema, e nada foi salvo. Abra a página de novo e veja o que falta.',
     arquivoRecusado: 'O sistema não encontrou este arquivo: {oque}. Ele pode ter mudado depois que você abriu esta página.',
     equipeAvisada: 'A equipe já foi avisada.',
     segundos: '{n} segundos',
@@ -1275,9 +1276,14 @@
     const oque = nomeDoBotao(el) || 'arquivo', menu = el && el.closest('.ui-menu-caixa'), perto = menu ? menu.closest('.ui-rola') || menu.closest('table') || menu : el && (el.closest('p') || el);
     let falhas = 0;
     const tira = () => { if (el && el.uiFalhou) { el.uiFalhou.remove(); el.uiFalhou = null; } };
-    const diz = (modelo, tipo) => {       // o aviso fica junto do botão, onde a pessoa está olhando
+    // o botão diz em data-ui-baixa o que tem de chegar (pdf ou zip). O que chega diferente não é salvo, e a resposta traz a frase do que falta e o caminho: { aviso, link: [texto, endereco] }
+    const TIPOS = { pdf: 'application/pdf', zip: 'application/zip' }, quer = TIPOS[el && el.getAttribute('data-ui-baixa')];
+    if (quer) { const u = new URL(p.url, location.href); u.searchParams.set('na_tela', '1'); p = { url: u.href, opcoes: p.opcoes }; }
+    if (el) el.uiVeio = false;
+    const diz = (modelo, tipo, link) => {       // o aviso fica junto do botão, onde a pessoa está olhando
       tira();
       const f = faixa(frase(modelo, { oque, n: falhas }), tipo, perto);
+      if (link) f.append(' ', cria('a', { href: link[1], texto: link[0] }));
       if (el) el.uiFalhou = f;
       f.scrollIntoView({ block: 'nearest' });
     };
@@ -1288,8 +1294,11 @@
     const tenta = () => busca(p.url, p.opcoes, 300000).then((r) => {
       if (sessaoVenceu(r)) { tira(); return null; }
       if (r.status === 403) { diz(textos.arquivoSemAcesso, 'erro'); return null; }
+      const veio = r.headers.get('content-type') || '';
+      if (r.status === 409 && /json/.test(veio)) return r.json().then((d) => diz(d.aviso, 'atencao', d.link));
       if (!r.ok) { const e = new Error('resposta ' + r.status); e.fim = r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429; throw e; }
-      return guardaArquivo(r, p.url).then(tira);
+      if (quer ? !veio.startsWith(quer) : /text\/html|json/.test(veio)) { diz(textos.arquivoErrado, 'erro'); return null; }
+      return guardaArquivo(r, p.url).then(() => { tira(); if (el) el.uiVeio = true; });
     }).catch((erro) => {
       falhas += 1;
       if (erro.fim) return avisa().then((foi) => diz(textos.arquivoRecusado + (foi ? ' ' + textos.equipeAvisada : ''), 'erro'));

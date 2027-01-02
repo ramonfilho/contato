@@ -18,3 +18,14 @@
 - O link clicado logo depois de Guardar as mudanças, antes de o envio sair, não o cancela mais. A linha eliminada que ficou gravada na conferência não se repetiu no Mac.
 
 Prova: `tests/test_troca_do_item.py`, `tests/test_demanda_no_plano.py`, e as páginas abertas no motor do Safari, antes e depois de cada conserto.
+
+## O botão de baixar o PDF (02/01/2027, às 13:55)
+
+- Com campo vazio, a página do pedido não tem botão de baixar. No lugar dele está "Completar o pedido", que leva ao primeiro campo vazio. A compra que serve de modelo não conta. Com os campos cheios e ainda não gravados, ele leva ao botão Avançar.
+- Um campo esvaziado com a página aberta troca um botão pelo outro na hora.
+- O clique em qualquer botão de baixar documento da compra pede `na_tela=1`. Quando o papel não sai, o servidor responde 409 com a frase do que falta e o link, e a página mostra os dois (`_nao_saiu`, em `contato/baixar_documentos.py`).
+- "PDF baixado." só aparece depois que chega um PDF. Uma página no lugar do arquivo não é mais salva, em botão nenhum (`baixa`, em `contato/tela_estatica/interface.js`).
+- Da pesquisa de preços em diante, os tamanhos por confirmar não prendem o PDF do pedido, porque a página não os pergunta mais. Eles saem marcados no papel.
+- O setor de compras que abriu a compra sem dizer quem pede também espera esse campo para ter o PDF.
+
+Prova: `tests/test_papel_so_sai_completo.py`, e a página aberta no motor do Safari com o pedido completo, incompleto e sem modelo, com o arquivo baixado.
