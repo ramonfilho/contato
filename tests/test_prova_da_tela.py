@@ -60,6 +60,12 @@ def test_a_ultima_abertura_e_a_que_manda():
     assert prova.decide(PASSO, TROCA, VERSAO, [errada, abertura(180)])[0] == TROCA + timedelta(seconds=180)
 
 
+def test_certa_e_errada_no_mesmo_segundo_nao_valem_em_nenhuma_ordem():
+    certa, errada = abertura(60), abertura(60, certa=False, resposta="resposta 502")
+    for ordem in ([certa, errada], [errada, certa]):
+        assert prova.decide(PASSO, TROCA, VERSAO, ordem)[0] is None
+
+
 def test_a_publicacao_que_nao_provou_a_tela_nao_se_salva_pela_abertura_a_mao():
     hora, frase = prova.decide(None, TROCA, VERSAO, [abertura()])
     assert hora is None and "não passou" in frase
@@ -106,6 +112,21 @@ def test_procura_le_o_arquivo_e_a_versao_que_esta_no_ar(tmp_path):
     assert prova.procura(PASSO, TROCA, arquivo, nuvem()[0])[0] == TROCA + timedelta(seconds=60)
     assert prova.procura(PASSO, TROCA, arquivo, nuvem(versoes=(OUTRA,))[0])[0] is None      # veio outra rodada rápida depois
     assert prova.procura(PASSO, TROCA, arquivo, nuvem(estado="InProgress")[0])[0] is None
+
+
+@pytest.mark.parametrize("codigo, resposta", [(255, ""), (0, ""), (0, "null"), (0, "[null, null]"), (0, "{}")], ids=["erro", "vazia", "nula", "sem-versao", "outro-formato"])
+def test_com_a_nuvem_fora_do_ar_nada_e_aceito_nem_anotado(tmp_path, codigo, resposta):
+    """A abertura certa já está no arquivo, e mesmo assim não vale, porque ninguém sabe que versão está no ar. A recusa é uma frase, para as outras funções seguirem na lista."""
+    arquivo = tmp_path / "aberturas.txt"
+    arquivo.write_text(prova.linha(abertura()) + "\n", encoding="utf-8")
+    antes = arquivo.read_text(encoding="utf-8")
+
+    def fora(comando, **_):
+        assert comando[0] == "aws", "sem a versão, o site nem é aberto"
+        return SimpleNamespace(returncode=codigo, stdout=resposta, stderr="Could not connect to the endpoint URL" if codigo else "")
+    hora, frase = prova.procura(PASSO, TROCA, arquivo, fora)
+    assert hora is None and "a nuvem não disse que versão da tela está no ar" in frase
+    assert prova.principal(arquivo, fora) == 1 and arquivo.read_text(encoding="utf-8") == antes
 
 
 def test_a_pagina_aberta_e_a_de_verdade():

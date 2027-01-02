@@ -63,10 +63,14 @@ def decide(passo: datetime | None, troca: datetime, versao: str, aberturas: Iter
     destas = [a for a in aberturas if a.versao == versao and a.hora >= troca + FOLGA]
     if not destas:
         return None, f"uma rodada rápida trocou a tela às {troca:%H:%M:%S}, e ninguém abriu a tela nessa versão. {a_mao}"
-    ultima = max(destas, key=lambda a: a.hora)
+    ultima = max(destas, key=lambda a: (a.hora, not a.certa))      # no mesmo segundo, a errada manda
     if not ultima.certa:
         return None, f"a última abertura à mão, às {ultima.hora:%H:%M:%S}, não deu certo ({ultima.resposta}). {a_mao}"
     return ultima.hora, f"aberta à mão às {ultima.hora:%H:%M:%S}, {ultima.resposta}, na versão {versao[:12]}, que uma rodada rápida pôs no ar às {troca:%H:%M:%S}"
+
+
+class NuvemNaoRespondeu(Exception):
+    """Ninguém sabe que versão está no ar, e nenhuma abertura vale."""
 
 
 def no_ar(roda: Callable = subprocess.run) -> tuple[str, bool]:
@@ -74,8 +78,13 @@ def no_ar(roda: Callable = subprocess.run) -> tuple[str, bool]:
     r = roda(["aws", "lambda", "get-function-configuration", "--function-name", FUNCAO, "--query", "[CodeSha256, LastUpdateStatus]", "--output", "json",
               "--profile", "agentes", "--region", "us-east-1"], capture_output=True, text=True)
     if r.returncode:
-        raise SystemExit(f"A nuvem não disse que versão está no ar: {' '.join(r.stderr.split())[:200]}")
-    versao, estado = json.loads(r.stdout)
+        raise NuvemNaoRespondeu(" ".join(r.stderr.split())[:200] or f"erro {r.returncode}")
+    try:
+        versao, estado = json.loads(r.stdout)
+    except (ValueError, TypeError):
+        raise NuvemNaoRespondeu("resposta vazia ou de outro formato") from None
+    if not versao or not isinstance(versao, str):
+        raise NuvemNaoRespondeu("resposta sem a versão")
     return versao, estado == "Successful"
 
 
@@ -103,14 +112,21 @@ def abre(roda: Callable = subprocess.run, agora: Callable[[], datetime] = lambda
 
 def procura(passo: datetime | None, troca: datetime, arquivo: Path = ARQUIVO, roda: Callable = subprocess.run) -> tuple[datetime | None, str]:
     """O que o confere_funcoes_do_lote.py pergunta: decide, com a versão que está no ar agora e as aberturas do arquivo."""
-    versao, parada = no_ar(roda)
+    try:
+        versao, parada = no_ar(roda)
+    except NuvemNaoRespondeu as erro:
+        return None, f"a nuvem não disse que versão da tela está no ar: {erro}"
     if not parada:
         return None, "a função da tela está sendo trocada agora"
     return decide(passo, troca, versao, le(arquivo.read_text(encoding="utf-8")) if arquivo.exists() else [])
 
 
 def principal(arquivo: Path = ARQUIVO, roda: Callable = subprocess.run) -> int:
-    aberta = abre(roda)
+    try:
+        aberta = abre(roda)
+    except NuvemNaoRespondeu as erro:
+        print(f"A tela não foi provada: a nuvem não disse que versão está no ar ({erro}).")
+        return 1
     with arquivo.open("a", encoding="utf-8") as f:
         f.write(linha(aberta) + "\n")
     print(linha(aberta))
