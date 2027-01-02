@@ -58,6 +58,7 @@ import importlib
 import io
 import json
 import os
+import random
 import re
 import secrets
 import sys
@@ -156,7 +157,9 @@ class EnvioJaGravado(Exception):
 
 FUNCAO_ANTIGA = "' fora de ["                       # o que a função do banco responde pela operação que ela ainda não tem
 BANCO_CHEIO = "too many connections"               # a função não achou vaga no banco: a operação não rodou, e a página espera e pede de novo
-PRAZO_DA_FILA_S = 22.0                             # quanto a página inteira espera vaga, somando as chamadas. A função da tela tem 30 s
+ESPERA_NA_LINHA_S = {"linha": 5.0, "escolher": 1.5}      # a página larga estas duas antes das outras (tela.js, aos 8 e aos 5 s). Sem vaga até aqui, a busca nem começa: ninguém a leria
+ESPERA_PELOS_PRECOS_S = 5.0      # quanto a página dos preços espera vaga para pesquisar sozinha. Depois disto ela abre com o que há, e o compra.js pede o resto em seguida
+PRAZO_DA_FILA_S = 22.0                            # quanto a página inteira espera vaga, somando as chamadas. A função da tela tem 30 s
 FORMATO_RECUSADO = "EventoInvalido"      # a função do banco recusou os campos do pedido antes de rodar
 FORA_DO_CADASTRO = "usuario fora do cadastro"      # o que a função do banco responde por quem não existe ou está bloqueado (acesso_do_piloto.usuario_por_id)
 
@@ -402,8 +405,23 @@ class Fonte:
 
     def precos(self, usuario_id: int, compra_id: int, so_item: int | None = None, procura: bool = True) -> dict | None:
         """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py), com as empresas consultadas. O item que ninguém pesquisou é pesquisado nesta chamada, e com
-        `procura` falso ele volta como está, sem esperar. Com `so_item`, só ele vem com os preços dentro, e com 0 é o primeiro que falta resolver."""
-        return self._chamar("consultadas.pesquisa", {"usuario_id": usuario_id, "processo_id": compra_id, **({} if procura else {"procura": False}), **({} if so_item is None else {"so_item": so_item})})
+        `procura` falso ele volta como está, sem esperar. Com `so_item`, só ele vem com os preços dentro, e com 0 é o primeiro que falta resolver.
+        A pesquisa espera a vaga dela (contato/vez_da_busca.py) por até ESPERA_PELOS_PRECOS_S, e depois a página abre com o que há. A lista inteira, sem `so_item`, é a da planilha e da folha que vão
+        para o processo: ela espera o que a página puder, e sem vaga sai a página de espera, e não um papel pela metade."""
+        from contato import vez_da_busca
+        pedido = {"usuario_id": usuario_id, "processo_id": compra_id, **({} if so_item is None else {"so_item": so_item})}
+        fim = time.monotonic() + (nuvem.tempo_na_fila() if so_item is None else min(ESPERA_PELOS_PRECOS_S, nuvem.tempo_na_fila()))
+        while procura:
+            pesquisa = self._chamar("consultadas.pesquisa", pedido)
+            if not (pesquisa and pesquisa.get("sem_vez")):
+                return pesquisa
+            pausa = random.uniform(*vez_da_busca.PERGUNTA_DE_NOVO_S)
+            if time.monotonic() + pausa > fim:
+                if so_item is None:
+                    raise SemVaga("consultadas.pesquisa: as vagas da busca de precos estao ocupadas")
+                break
+            time.sleep(pausa)
+        return self._chamar("consultadas.pesquisa", {**pedido, "procura": False})
 
     def precos_do_item(self, usuario_id: int, compra_id: int, item_id: int) -> dict | None:
         """O item que a pessoa abriu, com os preços, as respostas e as empresas consultadas."""
@@ -415,10 +433,11 @@ class Fonte:
 
     def preparar_precos(self, usuario_id: int, compra_id: int) -> dict:
         """Confere os itens que faltam (contato/preparo_dos_precos.py). Volta {prontos, faltam}. O modelo fora do ar não segura a página: ela abre com a pesquisa que o banco faz sozinho."""
-        from contato import juiz_da_base_de_leitura as juiz, preparo_dos_precos
+        from contato import juiz_da_base_de_leitura as juiz, preparo_dos_precos, vez_da_busca
         parametro = _parametro_do_juiz()
+        na_vez = vez_da_busca.esperando_a_vez(self._chamar, preparo_dos_precos.PRAZO_S, lambda: juiz.ErroDoJuiz("a vaga da busca de precos nao chegou"))
         try:
-            feito = preparo_dos_precos.preparar(self._chamar, usuario_id, compra_id, juiz.chave_do_parametro(parametro)) if parametro else {}
+            feito = preparo_dos_precos.preparar(na_vez, usuario_id, compra_id, juiz.chave_do_parametro(parametro)) if parametro else {}
         except juiz.ErroDoJuiz as erro:
             print(para_o_log(f"[tela-do-piloto] preparo dos precos: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
             feito = {}
@@ -475,7 +494,11 @@ class Fonte:
 
     def candidatos(self, texto: str, nomes: list[str]) -> list[dict]:
         """Os itens do catálogo que o modelo lê para escolher o da linha (pedido.candidatos)."""
-        return self._chamar("pedido.candidatos", {"texto": texto, "nomes": nomes})["itens"]
+        while (r := self._chamar("pedido.candidatos", {"texto": texto, "nomes": nomes})).get("sem_vez"):      # as vagas das buscas estão ocupadas (contato/vez_da_busca.py)
+            if (pausa := nuvem.pausa_na_fila(0)) > nuvem.tempo_na_fila():
+                raise SemVaga("pedido.candidatos: as vagas das buscas estao ocupadas")
+            time.sleep(pausa)
+        return r["itens"]
 
     def medidas(self, texto: str, rotulo: str, codigos: list[int]) -> list[dict]:
         """Um item do catálogo por medida, para a pergunta da medida que falta no pedido (pedido.medidas)."""
@@ -1421,6 +1444,8 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     Cada número do catálogo entra uma vez só no pedido (_linha_repetida)."""
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
+    if metodo == "POST" and (espera := ESPERA_NA_LINHA_S.get(_formulario(evento).get("acao", ""))):
+        nuvem.esperar_vaga_ate(time.monotonic() + espera)
     cascata = _cascata(fonte, usuario_id, segredo, sessao)
     central = cascata["usuario"]["papel"] == "central"
     token = cascata["token"]

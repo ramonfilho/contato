@@ -704,6 +704,7 @@ def test_com_mais_de_uma_secretaria_a_pessoa_escolhe_e_sem_nenhuma_o_pedido_nao_
     assert campo.evaluate("c => [c.validationMessage, c === document.activeElement]") == [visual.VARIAS_SECRETARIAS, True] and _gravados(con) == []
     campo.fill("prefeitura de betim")
     assert recado.inner_text() == visual.NENHUMA_SECRETARIA and pg.locator("#pd-secretaria-opcoes").is_hidden()
+    pg.mouse.move(2, 2)      # o rato parado em Abrir pedido ficava em cima da lista que abre, e no Safari ele marca a linha debaixo dele. A conta aqui é só do teclado
     campo.fill("desenvolvimento")
     pg.keyboard.press("ArrowDown")
     pg.keyboard.press("Enter")                                                           # a segunda da lista, pelo teclado. O Enter escolhe e não sai do campo
@@ -1205,7 +1206,7 @@ def test_sem_o_modelo_ligado_as_opcoes_aparecem_sem_aviso_e_nenhuma_vem_marcada(
     assert _gravados(con) == [(2, "bola futsal")]
 
 
-SEM_A_IA = {"demora": ("a IA passou de 4 segundos sem responder", "sem_resposta"), "cai": ("o serviço de IA está fora do ar", "erro")}
+SEM_A_IA = {"demora": ("a IA passou de 5 segundos sem responder", "sem_resposta"), "cai": ("o serviço de IA está fora do ar", "erro")}
 
 
 @pytest.mark.parametrize("muda", [False, True], ids=["fica com o marcado", "escolhe outro"])

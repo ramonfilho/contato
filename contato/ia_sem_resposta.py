@@ -9,7 +9,7 @@ import math
 from typing import Any
 
 TEMPO_FIXO_S = 30                                        # quando a resposta da IA não diz quanto esperar
-CORTE_DA_TELA_S = 4                                      # quanto o tela.js espera pela escolha do item antes de seguir sem ela
+CORTE_DA_TELA_S = 5                                      # quanto o tela.js espera pela escolha do item antes de seguir sem ela: escolha_do_item.PRAZO_S mais o caminho da internet
 MOTIVOS = ("cheia", "sem_resposta", "erro")              # ela recusou por excesso de perguntas, não respondeu a tempo, ou o serviço dela falhou (também sem crédito na conta)
 TITULO, TENTAR = "A IA não respondeu agora.", "Tentar de novo"
 
