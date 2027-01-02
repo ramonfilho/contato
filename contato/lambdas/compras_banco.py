@@ -895,7 +895,7 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "complemento.confirmar": ({"usuario_id", "processo_id", "motivo", "entrega", "variacoes", "plano", "dotacao"}, {"precos", "visto", "seguir", "quem_pede"}), "complemento.trocar_verba": ({"usuario_id", "processo_id", "dotacao"}, {"visto"}),
     "complemento.trocar_endereco": ({"usuario_id", "processo_id", "endereco", "motivo"}, {"visto", "entrega", "plano", "seguir", "quem_pede"}),   # até a compra ficar pronta para publicar (contato/endereco_e_motivo.py)
     "complemento.medidas": ({"usuario_id", "processo_id"}, set()), "complemento.responder_medidas": ({"usuario_id", "processo_id", "precos"}, set()), "complemento.preparar": ({"limite"}, set()),
-    "complemento.rascunho": ({"usuario_id", "processo_id", "campos", "chegou"}, set()),   # o que a pessoa escreveu e ainda não confirmou (migração 0072)
+    "complemento.rascunho": ({"usuario_id", "processo_id", "campos", "chegou"}, {"tela"}),   # o que a pessoa escreveu e ainda não confirmou (migração 0072)
     "documento.corrigir_parte": ({"usuario_id", "processo_id", "tipo", "ordem", "texto", "sobre"}, set()),
     "documento.escrever_parte_de_novo": ({"usuario_id", "processo_id", "tipo", "ordem", "sobre"}, set()),
     "documento.trocar_dado": ({"usuario_id", "processo_id", "tipo", "visto", "escolhidas"}, set()),

@@ -12,6 +12,7 @@ De onde a pessoa veio (`de`): o endereço de cada página da compra diz a págin
 from __future__ import annotations
 
 import html
+import json
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -131,6 +132,34 @@ def escondidos(cascata: dict, compra: dict, de: str, **campos: Any) -> str:
     return "".join(f'<input type="hidden" name="{k}" value="{_e(v)}">' for k, v in todos.items() if v not in (None, ""))
 
 
+def guarda(formulario: str, versao: Any = "") -> str:
+    """O atributo do formulário em que a pessoa escreve: o que ela escreveu e não gravou vai sozinho para o banco (compra.js) e volta ao abrir de novo, em qualquer aparelho. `versao` é o que torna o texto
+    velho: a resposta que já foi dada, a parte que já foi corrigida, a forma que já foi confirmada."""
+    return f' data-guarda="{_e(formulario)}|{_e(versao)}"'
+
+
+def da_vez(compra: dict) -> str:
+    """A última resposta e a última mudança de etapa: o que se escreve para uma vez da compra não volta na vez seguinte."""
+    return f'{max((a["id"] for a in compra.get("andamentos") or []), default=0)}-{compra.get("ultimo_movimento") or 0}'
+
+
+def com_o_guardado(compra: dict, corpo: str) -> str:
+    """Cada formulário da página com o que esta pessoa tinha escrito nele. Quem põe nos campos é o compra.js."""
+    def um(f: re.Match) -> str:
+        nome, _, versao = html.unescape(f[1]).partition("|")
+        tem = (compra.get("guardado") or {}).get(nome)
+        return f"{f[0]} data-guardado=\"{_e(json.dumps(tem['campos'], ensure_ascii=False))}\"" if tem and tem["versao"] == versao else f[0]
+    return re.sub(r'data-guarda="([^"]*)"', um, corpo) if compra.get("guardado") else corpo
+
+
+def _guardar_o_escrito(tela: Any, fonte: Any, usuario_id: int, numero: int, campos: dict[str, str]) -> dict:
+    try:
+        pares = json.loads(campos.get("escrito", ""))
+    except ValueError:
+        return tela._resposta(400, "")
+    return tela._resposta(404 if fonte.guardar_tela(usuario_id, numero, campos.get("formulario", ""), pares, int(campos["chegou"])).get("recusado") else 200, "")
+
+
 def pagina_do_documento(base: str, compra: dict, tipo: str, de: str = "") -> str:
     if tipo == "pedido":          # o documento do pedido é a própria página do pedido
         return pagina_do_pedido(base, compra)
@@ -228,7 +257,7 @@ def moldura(titulo: str, corpo: str, *, base: str, cascata: dict, compra: dict, 
     numero = compra["processo"]["id"]
     trilha: list[tuple[str, str | None]] = [("Compras", f"{base}{LISTA}")]
     trilha += [(compra["processo"]["referencia"], None)] if aqui == "compra" else [(compra["processo"]["referencia"], f"{base}{COMPRA}?processo={numero}"), (titulo, None)]
-    return visual.pagina_com_casca(titulo, f'<div class="da-compra">{faixa_das_etapas(compra, cascata["usuario"], base, aqui)}{envios_com_o_numero(corpo)}</div>', base=base, cascata=cascata, ativo="compras", migalhas=trilha)
+    return visual.pagina_com_casca(titulo, f'<div class="da-compra" data-guarda-em="{_e(base)}{COMPRA}">{faixa_das_etapas(compra, cascata["usuario"], base, aqui)}{com_o_guardado(compra, envios_com_o_numero(corpo))}</div>', base=base, cascata=cascata, ativo="compras", migalhas=trilha)
 
 
 def quem_fez(compra: dict, usuario_id: int | None, pela_secretaria: bool = False) -> str:
@@ -328,7 +357,7 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
 
 def formulario_de_devolver(base: str, cascata: dict, compra: dict, *, rota: str, de: str, por: str, aberto: bool, para_quem: str, **campos: Any) -> str:
     """Fica fechado até a pessoa apertar Devolver com o motivo (compra.js). Sem JavaScript, o botão abre a página com ele aberto."""
-    return (f'<form class="devolver" id="devolver" method="post" action="{_e(base)}{rota}"{"" if aberto else " hidden"}>{escondidos(cascata, compra, de, acao="devolveu", por=por, etapa=etapas.situar(compra)["etapa"], **campos)}'
+    return (f'<form class="devolver" id="devolver" method="post" action="{_e(base)}{rota}"{guarda("devolver", da_vez(compra))}{"" if aberto else " hidden"}>{escondidos(cascata, compra, de, acao="devolveu", por=por, etapa=etapas.situar(compra)["etapa"], **campos)}'
             '<div class="br-textarea"><label for="motivo">Por que você está devolvendo?</label><textarea id="motivo" name="motivo" rows="3" maxlength="2000" required '
             f'data-falta="Escreva o que precisa mudar." placeholder="Escreva o que precisa mudar"></textarea></div><div class="acoes-linha"><button class="br-button primary" type="submit">Devolver {_e(para_quem)}</button>'
             '<button class="br-button secondary" type="button" data-fecha="devolver">Cancelar</button></div></form>')
@@ -557,7 +586,7 @@ def _justificar(base: str, cascata: dict, compra: dict, s: dict) -> str:
     if not direta:
         return f'<section class="proximo" id="responder" aria-labelledby="h-prox"><div><h2 id="h-prox">{_e(s["falta"])}</h2>{motivo}</div><div class="acoes-linha">{escrever}</div></section>'
     return (f'<section class="aprovar" id="responder" aria-labelledby="h-prox"><h2 id="h-prox">{_e(s["falta"])}</h2>{motivo}'
-            f'<form method="post" action="{_e(base)}{COMPRA}">{escondidos(cascata, compra, "", acao="justificar")}<div class="br-textarea"><label for="porque">Por que esta compra não precisa de um estudo técnico?</label>'
+            f'<form method="post" action="{_e(base)}{COMPRA}"{guarda("justificar", da_vez(compra))}>{escondidos(cascata, compra, "", acao="justificar")}<div class="br-textarea"><label for="porque">Por que esta compra não precisa de um estudo técnico?</label>'
             f'<textarea id="porque" name="porque" rows="3" maxlength="{dispensado.TAMANHO_DO_PORQUE[1]}" required data-falta="{dispensado.FALTA_O_PORQUE}">{_e(dispensado.porque_da_pessoa(compra))}</textarea>{confira}</div>'
             f'<div class="acoes-linha"><button class="br-button primary" type="submit">Mandar para aprovação</button>{escrever}</div></form></section>')
 
@@ -728,7 +757,7 @@ def _documentos(base: str, compra: dict, s: dict) -> str:
 def numero_do_sei(base: str, cascata: dict, compra: dict, de: str, digitado: dict[str, str]) -> str:
     """O número do processo no SEI, pedido na página da requisição, sem obrigar. Ele entra no texto dela e no PDF, e só o Pronto para publicar o exige (Ramon, 02/01/2027, ponto 73.11)."""
     numero = digitado.get("processo_no_sei", compra["campos"].get("pedido", {}).get("processo_no_sei", ""))
-    return (f'<section class="bloco" id="sei" aria-labelledby="h-sei"><h2 id="h-sei">Número do processo no SEI</h2><form class="campos-da-etapa" method="post" action="{_e(base)}{DOCUMENTO}" autocomplete="off">'
+    return (f'<section class="bloco" id="sei" aria-labelledby="h-sei"><h2 id="h-sei">Número do processo no SEI</h2><form class="campos-da-etapa" method="post" action="{_e(base)}{DOCUMENTO}" autocomplete="off"{guarda("sei", da_vez(compra))}>'
             f'{escondidos(cascata, compra, de, acao="anotar_o_sei", tipo="requisicao", etapa="pedido")}<div class="br-input"><label for="c-sei">Número, se você já tiver</label>'
             f'<input id="c-sei" name="processo_no_sei" type="text" maxlength="60" value="{_e(numero)}" autocomplete="off" aria-describedby="ajuda-do-sei"{_erro_do_campo(digitado, "processo_no_sei")}>'
             '<p class="ajuda" id="ajuda-do-sei">Não é obrigatório agora. O SEI é o sistema de processos da prefeitura. Salvo aqui, o número entra no texto da requisição.</p></div>'
@@ -830,8 +859,8 @@ def _compra_modelo(base: str, cascata: dict, compra: dict, s: dict) -> str:
     return f'<section class="bloco" id="modelo-da-compra" aria-labelledby="h-modelo"><h2 id="h-modelo">Compra que serve de modelo</h2>{dentro}</section>'
 
 
-DADOS_FECHADOS = ("Estes dados fecharam quando a compra chegou à pesquisa de preços, porque os documentos já saíram com eles. Se algum estiver errado, corrija a parte que o traz nos próximos documentos, "
-                  "enquanto cada um estiver com você. A verba muda aqui, em Trocar a verba.")
+DADOS_FECHADOS = "Estes dados fecharam quando a compra chegou à pesquisa de preços, porque os documentos já saíram com eles."
+CORRIJA_NO_PROXIMO = " Se algum estiver errado, corrija a parte que o traz nos próximos documentos, enquanto cada um estiver com você."          # só enquanto ainda há documento por corrigir
 
 
 def _dos_de_antes(compra: dict, assunto: str) -> str:
@@ -852,12 +881,15 @@ def _o_que_completa(base: str, cascata: dict, compra: dict, s: dict) -> str:
     # a verba é um campo só: enquanto a compra está com quem escreve, ela muda aqui, em qualquer etapa
     troca = (f'<a class="troca-a-verba" href="{endereco(base, "/completar", compra["processo"]["id"], so="verba")}">Trocar a verba</a>'
              if s["numero"] > etapas.ORDEM["pesquisa-de-precos"] and etapas.pode_trocar_a_verba(cascata["usuario"], compra) else "")
-    linhas = "".join(f'<dt>{nome}{"" if um["confirmado"] else etiqueta("mudo", "", "Falta confirmar")}</dt><dd>{com_a_falta(um["texto"].replace(verba_da_compra.A_CONFIRMAR, ""))}{_se(troca if um is pedido.get("dotacao") else "", " ", "")}{_dos_de_antes(compra, "motivo") if um is pedido.get("motivo") else _dos_de_antes(compra, "entrega") if um is pedido.get("entrega") else ""}</dd>' for nome, um in ditos)
+    # só falta confirmar o que ainda se confirma: o pedido até os preços, e a verba enquanto ela se troca. Depois disso os documentos já foram aprovados com o dado
+    no_pedido = s["numero"] <= etapas.ORDEM["pesquisa-de-precos"]
+    falta_confirmar = lambda um: not um["confirmado"] and bool(no_pedido or troca and um is pedido.get("dotacao"))  # noqa: E731
+    linhas = "".join(f'<dt>{nome}{etiqueta("mudo", "", "Falta confirmar") if falta_confirmar(um) else ""}</dt><dd>{com_a_falta(um["texto"].replace(verba_da_compra.A_CONFIRMAR, "").replace("" if falta_confirmar(um) else verba_da_compra.SEM_O_SIM, ""))}{_se(troca if um is pedido.get("dotacao") else "", " ", "")}{_dos_de_antes(compra, "motivo") if um is pedido.get("motivo") else _dos_de_antes(compra, "entrega") if um is pedido.get("entrega") else ""}</dd>' for nome, um in ditos)
     muda_os_dois = etapas.pode_mudar_o_endereco(cascata["usuario"], compra)
     leva = (f'<p><a class="br-button {"primary" if falta else "secondary"}" href="{endereco(base, "/completar", compra["processo"]["id"])}">{"Completar o pedido" if falta else "Mudar estes dados"}</a></p>'
-            if s["numero"] <= etapas.ORDEM["pesquisa-de-precos"] else f'<p class="quieto">{DADOS_FECHADOS}{" O endereço e o motivo mudam até a compra ficar pronta para publicar." if muda_os_dois else ""}</p>'
+            if s["numero"] <= etapas.ORDEM["pesquisa-de-precos"] else f'<p class="quieto">{DADOS_FECHADOS}{CORRIJA_NO_PROXIMO if etapas.ainda_ha_o_que_corrigir(cascata["usuario"], compra) else ""}{" A verba muda aqui, em Trocar a verba." if troca else ""}{" O endereço e o motivo mudam até a compra ficar pronta para publicar." if muda_os_dois else ""}</p>'
             + (f'<p><a class="br-button secondary" href="{endereco(base, "/completar", compra["processo"]["id"])}">Mudar o endereço ou o motivo</a></p>' if muda_os_dois else "")) if not compra.get("cancelada") else ""
-    vazio = '<p class="quieto">O sistema sugere a entrega, os tamanhos e a verba, e você confirma.</p>' if not ditos else ""
+    vazio = '<p class="quieto">O sistema sugere a entrega, os tamanhos e a verba, e você confirma.</p>' if not ditos and s["numero"] <= etapas.ORDEM["pesquisa-de-precos"] else '<p class="quieto">O pedido seguiu sem estes dados.</p>' if not ditos else ""
     return f'<section class="bloco" id="completa" aria-labelledby="h-completa"><h2 id="h-completa">O que completa o pedido</h2>{vazio}<dl class="o-que-completa">{linhas}</dl>{leva}</section>'
 
 
@@ -885,7 +917,7 @@ def _forma_da_compra(base: str, cascata: dict, compra: dict, aberto: bool, digit
     apagada = lambda f: f == formas.DISPENSA and bool(impede)  # noqa: E731
     opcoes = "".join(f'<div class="br-radio"><input id="forma-{f}" type="radio" name="forma" value="{f}"{" disabled" if apagada(f) else " checked" if f == ligada else ""}><label for="forma-{f}"><strong>{nome}.</strong> {(f"Não pode ser escolhida. {nao_cabe}" if nao_cabe else DISPENSA_ESPERA) if apagada(f) else dica}</label></div>'
                      for f, (nome, dica) in formas.formas_de(compra).items())
-    formulario = (f'<form class="campos-da-etapa mudar-a-forma" id="campos-forma" method="post" action="{_e(base)}{COMPRA}"{"" if aberto else " hidden"}>{escondidos(cascata, compra, "", acao="mudar_a_forma", visto=formas.vista(compra))}'
+    formulario = (f'<form class="campos-da-etapa mudar-a-forma" id="campos-forma" method="post" action="{_e(base)}{COMPRA}"{guarda("mudar-a-forma", _forma_confirmada(compra))}{"" if aberto else " hidden"}>{escondidos(cascata, compra, "", acao="mudar_a_forma", visto=formas.vista(compra))}'
                   f'<fieldset><legend>Como esta compra vai ser feita?</legend>{opcoes}</fieldset><div class="br-textarea motivo-da-forma"><label for="motivo-da-forma">O motivo, em uma frase</label>'
                   f'<textarea id="motivo-da-forma" name="motivo_da_forma" rows="2" maxlength="{formas.TAMANHO_DO_MOTIVO}" aria-describedby="ajuda-da-forma">{_e(digitado.get("motivo_da_forma", vale["motivo"]))}</textarea>'
                   '<p class="ajuda" id="ajuda-da-forma">Fornecedor único e emergência precisam do motivo. Na compra por ata, escreva o número dela e o órgão.</p></div>'
@@ -936,9 +968,9 @@ def _motivo_da_forma(texto: str, confira: str = "") -> str:
             f'{_e(texto)}</textarea>{confira}<p class="ajuda" id="ajuda-da-forma">Fornecedor único e emergência precisam do motivo. Na compra por ata, escreva o número dela e o órgão.</p></div>')
 
 
-def _rascunho_da_forma(compra: dict) -> str:
-    """O nome com que o navegador guarda a forma, o tipo e o motivo ainda não confirmados (02/01/2027). Cada forma confirmada começa outro rascunho, e o de antes não volta por cima dela."""
-    return f'forma-{compra["processo"]["id"]}-{((compra.get("forma") or {}).get("escolha") or {}).get("id") or 0}'
+def _forma_confirmada(compra: dict) -> int:
+    """A última forma que alguém confirmou: a forma, o tipo e o motivo escritos antes dela não voltam por cima."""
+    return ((compra.get("forma") or {}).get("escolha") or {}).get("id") or 0
 
 
 def _trocar_a_forma(base: str, cascata: dict, compra: dict, digitado: dict[str, str]) -> str:
@@ -946,7 +978,7 @@ def _trocar_a_forma(base: str, cascata: dict, compra: dict, digitado: dict[str, 
     vale, passou = formas.da_compra(compra), formas.acima_do_limite(compra)
     valores = (f'<p>Total da compra: <strong>{visual.reais(passou[0])}</strong>. A dispensa por valor só vai até menos de <strong>{visual.reais(passou[1])}</strong>, e por isso não pode ser escolhida.</p>' if passou else "")
     return (f'<section class="aprovar confirma-antes" id="responder" aria-labelledby="h-prox"><h2 id="h-prox">O valor passou do limite da dispensa. Escolha outra forma para a compra</h2>{valores}'
-            f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off" data-ui-rascunho="{_rascunho_da_forma(compra)}">{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
+            f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off"{guarda("forma", _forma_confirmada(compra))}>{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
             f'<div>{_lista_das_formas(compra, digitado.get("forma_da_compra") or (vale["sugestao"] if vale["tem_base"] else ""))}'
             f'<p class="quieto">Os preços e o que já foi escrito continuam guardados.</p></div>{_motivo_da_forma(digitado.get("motivo_da_forma", vale["motivo"]), _confira_a_forma(compra))}'
             '<div class="acoes"><button class="br-button primary" type="submit">Confirmar e continuar</button></div></form></section>')
@@ -975,7 +1007,7 @@ def _confirmar_e_escrever(base: str, cascata: dict, compra: dict, digitado: dict
     do_tipo = f'Escolhido por {quem_fez(compra, dito["usuario_id"], True)}, {quando(dito["gravado_em"])}.' if dito else "Sugestão do sistema, pelo que foi pedido."
     avisos_ = "".join(f'<p>{_e(p["texto"])} {_se(_e(p["link"]), LINK_DE_FORA[0], LINK_DE_FORA[1])} <span class="norma">({_e(p["norma"])})</span></p>' for p in passos_de_fora.lembretes(compra))
     return (f'<section class="aprovar confirma-antes" id="responder" aria-labelledby="h-prox"><h2 id="h-prox">Antes de escrever o estudo técnico, confirme</h2>'
-            f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off" data-ui-rascunho="{_rascunho_da_forma(compra)}">{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
+            f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off"{guarda("forma", _forma_confirmada(compra))}>{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
             f'<div>{_lista_das_formas(compra, ligada)}<p class="quieto">{_e(de_onde)}</p></div>'
             f'<div>{_escolha("tipo_da_compra", "Tipo", [(obra.COMUM, obra.TIPOS[obra.COMUM][0]), (obra.OBRA, obra.TIPOS[obra.OBRA][0]), (obra.ENGENHARIA, obra.TIPOS[obra.ENGENHARIA][0])], tipo, "Escolha o tipo", "Escolha o tipo da compra.")}<p class="quieto">{_e(do_tipo)}</p></div>'
             f'{_motivo_da_forma(digitado.get("motivo_da_forma", vale["motivo"]), _confira_a_forma(compra))}'
@@ -1192,6 +1224,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     cascata, numero = ler_cascata(), numero_da_compra(campos if metodo == "POST" else consulta)
     if numero is None:
         return nao_achou(tela, base, cascata)
+    if metodo == "POST" and campos.get("acao") == "rascunho":
+        return _guardar_o_escrito(tela, fonte, usuario_id, numero, campos)
     if metodo == "POST" and campos.get("acao") == "as_tres":          # 202 enquanto a busca não respondeu: a página pede de novo sozinha
         from contato import modelo_em_tres
         tres = modelo_em_tres.pedaco(tela, fonte, cascata, numero, segredo, base, chegou_em=chegou_em, escolhida=campos.get("escolhida", ""), obriga=campos.get("obriga") == "1")
