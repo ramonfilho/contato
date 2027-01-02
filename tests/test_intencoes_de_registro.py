@@ -23,6 +23,7 @@ from tests.test_compra_em_andamento import (  # noqa: F401
     piloto,
     quem,
 )
+from tests.test_forma_da_compra import valor  # noqa: F401
 from tests.test_tela_da_compra import com_o_exemplo, site  # noqa: F401
 
 GRAVADO = json.loads((Path(__file__).parent / "fixtures" / "intencoes_de_registro_2027_01_02.json").read_text(encoding="utf-8"))
@@ -227,7 +228,7 @@ def test_a_resposta_fica_no_estudo_muda_com_um_clique_e_trava_no_envio(copiada, 
     assert estudo(saude, compra) == []
     pagina = site.pagina("saude", "/documento", f"processo={compra}&tipo=estudo_tecnico")
     assert "Outro órgão está comprando o mesmo item" in pagina and "TRE-TRIBUNAL REGIONAL ELEITORAL/MG" in pagina and "Dá para pedir para entrar até 08/01/2027" in pagina and 'value="entrar:070014-2027-22"' in pagina
-    clica = lambda valor: site.abre("saude", "/documento", campos={"processo": str(compra), "tipo": "estudo_tecnico", "acao": "responder_as_intencoes", "intencoes": valor})
+    clica = lambda resposta: site.abre("saude", "/documento", campos={"processo": str(compra), "tipo": "estudo_tecnico", "acao": "responder_as_intencoes", "intencoes": resposta})
     assert clica("nao")["statusCode"] == 303 and estudo(saude, compra)[0]["linhas"][-1] == ["Decisão da secretaria", "Não entrar, em 02/01/2027."]
     assert clica("entrar:070014-2027-22")["statusCode"] == 303
     (q,) = estudo(saude, compra)
@@ -275,7 +276,8 @@ def test_antes_do_estudo_a_pergunta_vem_com_nao_entrar_marcado(por_confirmar, qu
 
 
 @pytest.mark.parametrize("forma, mais", [("dispensa_por_valor", {}), ("fornecedor_unico", {"motivo_da_forma": "Só o fabricante vende a peça original."}), ("emergencia", {"motivo_da_forma": "A chuva derrubou o telhado da unidade."})])
-def test_a_compra_sem_estudo_leva_a_resposta_na_justificativa(por_confirmar, quem, site, forma, mais):  # noqa: F811
+def test_a_compra_sem_estudo_leva_a_resposta_na_justificativa(por_confirmar, quem, site, valor, forma, mais):  # noqa: F811
+    valor(1000)          # a dispensa por valor só se escolhe com o total pesquisado
     r = confirma(site, quem, por_confirmar, forma, intencoes="nao", perguntou="1", **mais)
     assert r["statusCode"] == 303
     lida = certo("compra.ler", usuario_id=quem["saude"], processo_id=por_confirmar)
