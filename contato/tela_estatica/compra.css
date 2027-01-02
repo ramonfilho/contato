@@ -374,6 +374,9 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .do-pedido [data-assunto=quem-pede]{min-width:0}.do-pedido [data-assunto=quem-pede] .campo-select{min-width:0;overflow-x:clip;padding-inline:5px;margin-inline:-5px}.do-pedido [data-assunto=quem-pede] .campo-select select{width:100%;min-width:0;max-width:100%;text-overflow:ellipsis}.do-pedido [data-assunto=quem-pede] .obrigatorio{grid-template-columns:minmax(0,1fr)}
 .sem-preencher{padding:10px 12px;border:2px solid #C4230C;border-radius:10px;background:#FFF6F4}
 .filtros.completar>.as-tres.sem-preencher{border:2px solid #C4230C}
+/* o campo apagado que voltou com o que estava gravado (compra.js): o contorno fica até a pessoa mexer nele */
+.obrigatorio:has(:is([data-voltou-de],[data-voltou-a-frase]):not([hidden])){padding:10px 12px;border:2px solid #16426B;border-radius:10px;background:#EAF2F8}
+.obrigatorio :is([data-voltou-de],[data-voltou-a-frase]){color:#06101C;font-weight:600}
 .sem-preencher>.falta-aqui{display:block;color:#A81C07;font-weight:600}
 .sem-preencher :is(input[type=text],textarea,select){border-color:#C4230C}
 .do-pedido .pergunta-do-que-falta{grid-column:1/-1;padding:16px;border:2px solid #C4230C;border-radius:12px}

@@ -50,7 +50,7 @@ O_QUE_FALTA = {"numero": "Escreva o número da resposta.", "texto": "Escreva o q
 O_QUE_ENTRA = ("Os documentos desta compra já foram aprovados, cada um na sua etapa. Aqui entram as três liberações que vêm de fora: se há dinheiro, o parecer do jurídico e a autorização da "
                "autoridade.")
 COM_RESSALVA = " O parecer pediu correções. Por isso entram também a conferência delas e o atestado do ordenador de despesas, no lugar de um segundo parecer."
-AVISOS = {"favoravel": "Parecer registrado. Falta só a autorização da autoridade.", "atendidas": "Conferência registrada. Falta o atestado do ordenador de despesas.",
+AVISOS = {"endereco": tc.AVISOS["endereco"], "favoravel": "Parecer registrado. Falta só a autorização da autoridade.", "atendidas": "Conferência registrada. Falta o atestado do ordenador de despesas.",
           "atestado": "Atestado registrado. Falta só a autorização da autoridade."}
 
 

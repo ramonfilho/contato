@@ -19,7 +19,7 @@ from contato import tela_visual as visual
 from contato.tela_visual import _e, icone
 
 MAXIMO_DE_OUTROS = 30
-AVISOS = {"autorizada": "Autorização registrada. As três liberações saíram.", "pronta": "Números gravados. O edital está pronto para publicar.", "igual": "Nada mudou desde a última vez."}
+AVISOS = {"endereco": tc.AVISOS["endereco"], "autorizada": "Autorização registrada. As três liberações saíram.", "pronta": "Números gravados. O edital está pronto para publicar.", "igual": "Nada mudou desde a última vez."}
 
 
 def tem_pdf() -> bool:

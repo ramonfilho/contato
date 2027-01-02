@@ -332,7 +332,11 @@
         if (semAFrase || deAntes) {
           e.preventDefault(); e.stopImmediatePropagation();
           if (semAFrase) { pronta.click(); voltou.hidden = false; }
-          todos('[data-voltou-a-frase],[data-voltou-de]', completar).filter(function (l) { return l.offsetParent; })[0].parentNode.scrollIntoView({ block: 'center' }); return;
+          // o campo que voltou fica no meio da tela, com o aviso à vista, o contorno (compra.css) e o cursor nele
+          var lugar = todos('[data-voltou-a-frase],[data-voltou-de]', completar).filter(function (l) { return l.offsetParent; })[0].closest('.obrigatorio');
+          var campo = todos('textarea,input[type="text"]', lugar).filter(function (c) { return c.offsetParent; })[0];
+          lugar.scrollIntoView({ block: 'center' }); if (campo) { campo.focus({ preventScroll: true }); }
+          return;
         }
         var b = e.submitter, faltam = e.target === completar && !(b && b.value === 'seguir') && !um.seguir ? porPreencher() : [];
         if (e.target === completar && semModelo() && asTres.getAttribute('data-escolhida') === 'sem_modelo') { segueSemModelo(); }      // ela já tinha escolhido seguir sem
