@@ -467,7 +467,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     central.clica("Minuta do contrato", dentro=".abas-do-edital", vai="tipo=minuta_do_contrato")
     central.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
     central.confere("minuta").clica("Mandar para o parecer", dentro="#fim")
-    central.espera("Falta o parecer do jurídico.").confere("juridico").clica("Registrar o parecer", vai="/liberacoes")
+    central.espera("Falta o parecer do jurídico.").confere("juridico").clica("Continuar", vai="/liberacoes")
 
     # das liberações a pessoa abre cada documento, e o Voltar traz de volta para elas
     for n in range(central.pg.locator(".para-abrir a").count()):
@@ -484,7 +484,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     central.espera("O jurídico pediu correções.").espera("Falta dizer o índice que corrige o preço.").confere("compra que voltou").clica("Continuar", vai="tipo=edital")
     _corrige(central.espera("O jurídico pediu correções.").confere("edital que voltou"), 2, "O preço é corrigido pelo IPCA depois de 12 meses.")
     # corrigido, o edital não volta ao jurídico: o setor de compras confere, o ordenador de despesas atesta, e depois a autoridade autoriza
-    central.clica("Mandar para a conferência das correções", dentro="#fim").espera("Falta conferir se as correções atendem ao parecer.").confere("conferencia").clica("Conferir as correções", vai="/liberacoes")
+    central.clica("Mandar para a conferência das correções", dentro="#fim").espera("Falta conferir se as correções atendem ao parecer.").confere("conferencia").clica("Continuar", vai="/liberacoes")
     central.confere("conferir as correcoes").clica("Registrar que atendem", vai="feito=atendidas").espera("Atesto que foram seguidas as recomendações jurídicas")
     assert central.pg.locator("#liberar button[type=submit]").is_disabled()          # quem atesta é o ordenador, e o registro diz quem assinou
     central.pg.fill("#texto-da-liberacao", "Secretária da pasta")
