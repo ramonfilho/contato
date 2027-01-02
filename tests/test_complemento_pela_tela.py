@@ -93,7 +93,7 @@ def test_do_pedido_aberto_ao_documento_da_demanda_em_dois_cliques(con, fonte, sa
     sem_o_plano = tratar(fonte, "/completar", "POST", {k: v for k, v in campos.items() if k != "plano"}, sessao=saude)
     assert sem_o_plano["statusCode"] == 400 and "diga se a compra está no plano anual" in sem_o_plano["body"]
     antes = tratar(fonte, "/documento", consulta=f"processo={pedido}&tipo=pedido", sessao=saude)["body"]
-    assert all(falta in re.sub(r"<[^>]+>", "", antes) for falta in complemento_do_pedido.CONFIRMAR.values() if falta != "confirmar os tamanhos")
+    assert all(falta in re.sub(r"<[^>]+>", "", antes) for falta in complemento_do_pedido.CONFIRMAR.values())
     r = tratar(fonte, "/completar", "POST", campos | {"aconteceu": "contrato"}, sessao=saude)
     assert r["statusCode"] == 303, re.findall(r'message-title">([^<]*)', r["body"])
 

@@ -4,6 +4,7 @@ O caso é o da prova no ar: a pessoa disse o dia da compra no Complete o pedido,
 from __future__ import annotations
 
 import base64
+import html
 import io
 import json
 import re
@@ -12,8 +13,8 @@ import zipfile
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import complemento_do_pedido, db, documento_em_pdf, requisicao_da_compra
-from tests.test_compra_em_andamento import abrir, andar, banco, certo, piloto, quem  # noqa: F401
+from contato import complemento_do_pedido, db, documento_em_pdf, requisicao_da_compra, tela_da_compra
+from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_dotacao_da_compra import VELHA, texto_do_pdf
 from tests.test_requisicao_e_liberacoes import ate_a_requisicao, com_precos, documento, liberar  # noqa: F401
 from tests.test_tela_da_compra import site  # noqa: F401
@@ -98,11 +99,62 @@ def test_o_clique_no_botao_recebe_o_que_falta_e_nunca_uma_pagina(banco, quem, si
     assert not POR_PREENCHER.search(no_pdf(baixa(site, "saude", compra, "pedido&na_tela=1")))
 
 
-@pytest.mark.parametrize("etapa,segura", [("estudo-tecnico", True), ("pesquisa-de-precos", False), ("edital", False)])
-def test_os_tamanhos_por_confirmar_so_seguram_o_pdf_enquanto_a_pagina_os_pergunta(etapa, segura):
-    compra = {"processo": {"referencia": "P-1", "etapa": etapa, "aberto_por": 1}, "pessoas": {"1": {"nome": "Ana", "cargo": "Gerente", "matricula": "1"}}, "campos": {}, "falta_no_pedido": []}
-    partes = [{"ordem": 6, "titulo": "Entrega", "texto": f"P: 20. [FALTA: {complemento_do_pedido.CONFIRMAR['variacao']}]", "quadros": []}]
-    assert bool(documento_em_pdf.o_que_segura(compra, "pedido", partes)) is segura
+@pytest.mark.parametrize("parada", ["estudo-tecnico", "termo-de-referencia", "edital"])
+def test_depois_da_etapa_1_o_botao_e_continuar_a_compra_e_a_atencao_so_vem_com_campo_vazio(banco, quem, site, cadastro, parada):  # noqa: F811
+    """A página leva aonde o botão da lista Compras leva (Ramon, 02/01/2027)."""
+    compra = abrir(quem["saude"])
+    assert "Avançar para a próxima etapa" in site.pagina("saude", "/completar", f"processo={compra}")
+    ate(quem["saude"], quem["central"], compra, parada)
+    vazio, _ = site.pagina("saude", "/completar", f"processo={compra}"), responde(banco, quem["saude"], compra)
+    cheio = site.pagina("saude", "/completar", f"processo={compra}")
+    for pagina in (vazio, cheio):
+        assert ">Continuar a compra</button>" in pagina and "Avançar para a próxima etapa" not in pagina
+    assert 'data-atencao>' in vazio and 'data-atencao hidden>' in cheio
+    lida = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
+    destino = html.unescape(tela_da_compra.continuar_a_compra("", {"usuario": {"id": quem["saude"], "papel": "secretaria"}}, lida))
+    assert destino in html.unescape(site.pagina("saude", "/compras"))
+
+
+def _com_camisetas(quem):  # noqa: F811
+    """Um pedido de 40 camisetas, com o que a pessoa enviou na página dele."""
+    compra = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "40", "texto": "camiseta de malha", "unidade": "unidade"}])["id"]
+    certo("compra.mudar_a_forma", usuario_id=quem["saude"], processo_id=compra, forma="licitacao")
+    [v] = certo("complemento.ler", usuario_id=quem["saude"], processo_id=compra)["pedido"]["variacoes"]
+    return compra, v
+
+
+def _envia(quem, compra, variacao, seguir):  # noqa: F811
+    return certo("complemento.confirmar", usuario_id=quem["saude"], processo_id=compra, motivo={"motivo": "A unidade nova precisa de camisetas.", "data": "2027-05-10"},
+                 entrega={"endereco": "Rua A, 10", "partes": "1", "prazo_dias": "15", "prazo_uteis": False}, variacoes=[variacao], plano={"no_plano": True}, dotacao={"codigo": VELHA}, seguir=seguir)
+
+
+def test_os_tamanhos_se_confirmam_na_pagina_e_entram_na_pergunta_do_avancar(banco, quem, site, cadastro):  # noqa: F811
+    compra, v = _com_camisetas(quem)
+    dela = {"item_id": v["item_id"], "nome": "tamanho", "partes": [{"nome": "P", "quantidade": "10"}, {"nome": "M", "quantidade": "30"}]}
+    assert "Confirmo estes tamanhos" in site.pagina("saude", "/completar", f"processo={compra}")
+    assert _envia(quem, compra, {**dela, "confirmado": False}, False) == {"feito": False, "faltam": ["tamanhos"]}
+    assert _envia(quem, compra, {**dela, "confirmado": False}, True)["feito"] is True
+    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["falta_no_pedido"] == ["tamanhos"]
+    assert "Falta preencher: Tamanhos." in json.loads(baixa(site, "saude", compra, "pedido&na_tela=1")["body"])["aviso"]
+    ate(quem["saude"], quem["central"], compra, "termo-de-referencia")
+    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["falta_no_pedido"] == []
+    papel = no_pdf(baixa(site, "saude", compra, "pedido"))
+    assert "Tamanhos informados pela secretaria" in papel and "10 de tamanho P e 30 de tamanho M" in papel and not POR_PREENCHER.search(papel)
+
+
+def test_a_sugestao_de_tamanhos_em_que_ninguem_mexeu_nao_vira_informacao_da_secretaria(banco, quem, site, cadastro):  # noqa: F811
+    compra, v = _com_camisetas(quem)
+    assert _envia(quem, compra, {"item_id": v["item_id"], "nome": v["nome"], "partes": v["partes"], "confirmado": False}, True)["feito"] is True
+    ate(quem["saude"], quem["central"], compra, "termo-de-referencia")
+    papel = no_pdf(baixa(site, "saude", compra, "pedido"))
+    assert "informados pela secretaria" not in papel and not POR_PREENCHER.search(papel)
+
+
+def test_os_tamanhos_confirmados_saem_como_sempre(banco, quem, site, cadastro):  # noqa: F811
+    compra, v = _com_camisetas(quem)
+    assert _envia(quem, compra, {"item_id": v["item_id"], "nome": v["nome"], "partes": v["partes"], "confirmado": True}, False)["feito"] is True
+    papel = no_pdf(baixa(site, "saude", compra, "pedido"))
+    assert "de tamanho" in papel and "informados pela secretaria" not in papel and not POR_PREENCHER.search(papel)
 
 
 @pytest.mark.parametrize("dias,motivo,sai", [

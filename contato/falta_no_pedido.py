@@ -2,6 +2,7 @@
 
 Para que serve: a página do pedido, as 9 etapas do alto e o PDF perguntam aqui, e por isso dizem a mesma coisa. A etapa 1 só fica verde sem nada faltando, e a compra só sai dela quando a pessoa avança.
 Entrada: as linhas de complemento_do_pedido de cada compra e quem responde pelo pedido. Saída: compra["falta_no_pedido"], a lista dos campos que faltam, e compra["pedido_andou"], se alguém já avançou.
+Os tamanhos de cada item contam enquanto o pedido ainda muda, até alguém os confirmar. Dos preços em diante a página não os pergunta mais.
 A compra que serve de modelo fica fora desta conta: quem escolhe seguir sem ela tem o pedido completo (Ramon, 02/01/2027).
 Quem usa: contato/compra_em_andamento.py, contato/etapas_da_compra.py e contato/tela_do_complemento.py."""
 from __future__ import annotations
@@ -10,7 +11,7 @@ from collections.abc import Mapping
 from typing import Any
 
 # o campo e o nome dele na pergunta "Campos X e Y não preenchidos", na ordem da página
-NOMES = {"responsavel": "Quem pede", "motivo": "Por que a secretaria precisa", "data": "Data", "endereco": "Endereço da entrega", "entrega": "Entrega", "plano": "Plano anual", "verba": "Verba"}
+NOMES = {"responsavel": "Quem pede", "motivo": "Por que a secretaria precisa", "data": "Data", "endereco": "Endereço da entrega", "entrega": "Entrega", "tamanhos": "Tamanhos", "plano": "Plano anual", "verba": "Verba"}
 DO_ASSUNTO = {"motivo": ("motivo", "data"), "entrega": ("endereco", "entrega"), "plano": ("plano",), "dotacao": ("verba",)}
 QUEM_PEDE, QUEM_PEDE_FORA = "quem_pede", "fora"          # o campo da etapa pedido com a escolha, e o valor dela quando a pessoa não tem cadastro (contato/responsavel_do_pedido.py)
 SEGUIU = "seguiu"          # no valor do assunto que a pessoa deixou sem preencher e seguiu mesmo assim
@@ -71,6 +72,16 @@ def seguiu_sem(campos: list[str], cabem: int = 3) -> str:
     return "Seguiu sem preencher: " + " e ".join(x for x in (", ".join(nomes[:-1]), nomes[-1]) if x) if nomes else ""
 
 
+def _sem_os_tamanhos(v: Any, compras: dict[int, dict[str, Any]], trocas: Mapping[int, Any]) -> set[int]:
+    """As compras com tamanho por confirmar, entre as que ainda mudam. A divisão do item que não varia não conta (complemento_do_pedido._dividido_por_engano)."""
+    from contato import complemento_do_pedido, tamanhos_de_compras, troca_do_item  # eles leem este arquivo
+    mudam = [n for n, c in compras.items() if complemento_do_pedido.ainda_muda(c["processo"]["etapa"])]
+    linhas = v.execute("SELECT c.processo_id, i.texto, i.descricao FROM (SELECT DISTINCT ON (processo_id, item_id) processo_id, item_id, confirmado FROM complemento_do_pedido "
+                       f"WHERE processo_id = ANY(%s) AND assunto = 'variacao' AND {troca_do_item.SO_DEPOIS_DA_TROCA} ORDER BY processo_id, item_id, id DESC) c "
+                       "JOIN item_do_pedido i ON i.id = c.item_id AND i.processo_id = c.processo_id WHERE NOT c.confirmado", (mudam, *troca_do_item.do_corte(trocas, "complemento"))).fetchall() if mudam else []
+    return {l["processo_id"] for l in linhas if tamanhos_de_compras.varia(f"{l['texto']} {l['descricao'] or ''}")}
+
+
 def anotar(v: Any, compras: dict[int, dict[str, Any]], trocas: Mapping[int, Any]) -> None:
     """Põe em cada compra o que falta no pedido e se alguém já avançou. A compra sem item não nasceu no Novo pedido, e não espera por esta página.
     Depois da troca do item só conta o que foi confirmado para o item novo (contato/troca_do_item.py)."""
@@ -81,7 +92,9 @@ def anotar(v: Any, compras: dict[int, dict[str, Any]], trocas: Mapping[int, Any]
                        (list(compras), list(DO_ASSUNTO), *troca_do_item.do_corte(trocas, "complemento"))).fetchall():
         ditos.setdefault(l["processo_id"], {})[l["assunto"]] = dict(l)
     com_item = {l["processo_id"] for l in v.execute("SELECT DISTINCT processo_id FROM item_do_pedido WHERE processo_id = ANY(%s)", (list(compras),)).fetchall()}
+    sem_os_tamanhos = _sem_os_tamanhos(v, compras, trocas)
     for numero, compra in compras.items():
         dela = ditos.get(numero, {})
-        compra["falta_no_pedido"] = [c for a in DO_ASSUNTO for c in falta_no_assunto(a, dela.get(a, {}).get("valor"), bool(dela.get(a, {}).get("confirmado")))]
+        faltam = [c for a in DO_ASSUNTO for c in falta_no_assunto(a, dela.get(a, {}).get("valor"), bool(dela.get(a, {}).get("confirmado")))]
+        compra["falta_no_pedido"] = [c for c in NOMES if c in faltam or c == "tamanhos" and numero in sem_os_tamanhos]
         compra["pedido_andou"] = numero not in com_item or all(dela.get(a, {}).get("andou") for a in DO_ASSUNTO)

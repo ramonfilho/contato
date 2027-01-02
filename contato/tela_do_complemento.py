@@ -96,7 +96,7 @@ def _em_iso(dia: str) -> str:
 
 
 DO_MOTIVO = ("motivo", "aconteceu", "outro", "data", "prioridade", "vinculo")
-DA_PAGINA = re.compile("|".join(DO_MOTIVO) + r"|quem_pede(_nome|_cargo|_matricula)?|endereco|partes|cada_dias|prazo_dias|prazo_uteis|plano|demanda|dotacao(_mais|_outra)?|modelo_da_compra|v\d{1,9}([nq]\d{1,2})?")
+DA_PAGINA = re.compile("|".join(DO_MOTIVO) + r"|quem_pede(_nome|_cargo|_matricula)?|endereco|partes|cada_dias|prazo_dias|prazo_uteis|plano|demanda|dotacao(_mais|_outra)?|modelo_da_compra|v\d{1,9}(ok|pede|[nq]\d{1,2})?")
 
 
 DA_VERBA = ("dotacao", "dotacao_mais", "dotacao_outra")          # a opção marcada, as acrescentadas, e o código escrito na página de antes de 31/12/2026
@@ -119,9 +119,7 @@ def com_o_rascunho(c: dict) -> dict:
         com_o_motivo_dela(c, dela)
     da_entrega = {k: v for k, v in enviado["entrega"].items() if k in campos}
     c["pedido"]["entrega"].update(da_entrega)
-    por_item = {v["item_id"]: v["partes"] for v in enviado["variacoes"]}
-    for v in c["pedido"]["variacoes"]:
-        v["partes"] = por_item.get(v["item_id"], v["partes"])
+    por_item = _com_os_tamanhos_dela(c, enviado)
     c["enviado"] = {k: campos[k] for k in NOMES_DO_ENVIO if k in campos}
     tocou = {"motivo": dela, "entrega": da_entrega, "variacao": por_item, "plano": "plano" in campos or "demanda" in campos, "dotacao": any(k in campos for k in DA_VERBA), "quem-pede": any(k in campos for k in tela_de_quem_pede.DO_ENVIO), "modelo-da-compra": campos.get(modelo_em_tres.CAMPO)}
     c["modelo_marcado"] = campos.get(modelo_em_tres.CAMPO, "")
@@ -136,6 +134,15 @@ def _frase_do_rascunho(c: dict) -> str:
         return ""
     outra = " Outra pessoa confirmou este pedido, e confirmar agora troca o que ela gravou." if any(nome in r.get("de_outra", ()) for nome in c["mexeu"].split()) else ""
     return f'<p class="explica" role="status" data-rascunho>O que você escreveu está de volta, e ainda não foi confirmado.{outra}</p>'
+
+
+def _com_os_tamanhos_dela(c: dict, enviado: dict[str, Any]) -> dict[int, dict]:
+    """Os tamanhos e o clique que os confirma, com o que a pessoa enviou ou deixou no rascunho."""
+    por_item = {v["item_id"]: v for v in enviado["variacoes"]}
+    for v in c["pedido"]["variacoes"]:
+        if dela := por_item.get(v["item_id"]):
+            v["partes"], v["marcado"] = dela["partes"], dela.get("confirmado", v["confirmado"])
+    return por_item
 
 
 def com_o_motivo_dela(c: dict, dela: dict[str, Any]) -> None:
@@ -165,11 +172,14 @@ def bloco_do_motivo(c: dict, com_o_dia: bool = True, faltam: list[str] | None = 
     confira = lambda campo, escrito: tc.confira_o_texto(compra or {}, "motivo", campo, escrito, m.get("em") if m.get("confirmado") else "")          # noqa: E731
     some = lambda sim: "" if sim else " hidden"          # noqa: E731
     faltam = faltam or []
+    vale = None if com_o_dia else ((compra or {}).get("pedido") or {}).get("motivo")          # o que está gravado, na página em que o motivo não pode mais ficar vazio
+    gravado = {"aconteceu": vale.get("aconteceu") or "", "outro": vale.get("outro") or "", "motivo": motivo_da_pessoa(vale, c["secretaria"], c["itens"]) or frases.get(vale.get("aconteceu") or "", "")} if vale else None
     do_motivo = (f'<div class="o-que-aconteceu" role="radiogroup" aria-labelledby="o-que-aconteceu" data-frases="{_e(json.dumps(frases, ensure_ascii=False))}"><p id="o-que-aconteceu">O que aconteceu para a secretaria precisar desta compra?</p>{cliques}</div>'
                  f'<div class="br-textarea" data-a-frase{some(aconteceu in frases or (texto and not aconteceu))}><label for="motivo">A frase que vai para os documentos</label>'
                  f'<textarea id="motivo" name="motivo" rows="3" maxlength="{LETRAS_DO_MOTIVO}" aria-describedby="motivo-ajuda">{_e(texto or frases.get(aconteceu, ""))}</textarea>{confira("motivo", texto)}<p class="ajuda" role="status" data-voltou-a-frase hidden>O campo ficou vazio, e a frase pronta voltou. Confira antes de avançar.</p>'
                  '<p class="ajuda" id="motivo-ajuda">Se quiser, mude o texto. <button class="abre" type="button" data-frase-pronta hidden>Usar a frase pronta</button></p></div>'
-                 f'<div class="br-input" data-o-outro{some(aconteceu == "outro")}><label for="outro">Qual é o motivo?</label><input id="outro" name="outro" type="text" value="{_e(outro)}" maxlength="{LETRAS_DO_OUTRO}">{confira("outro", outro)}</div>')
+                 f'<div class="br-input" data-o-outro{some(aconteceu == "outro")}><label for="outro">Qual é o motivo?</label><input id="outro" name="outro" type="text" value="{_e(outro)}" maxlength="{LETRAS_DO_OUTRO}">{confira("outro", outro)}</div>'
+                 + (f'<div data-motivo-gravado="{_e(json.dumps(gravado, ensure_ascii=False))}">{_voltou("motivo", "o motivo de antes")}</div>' if gravado else ""))
     do_dia = f'{_campo_obrigatorio("data", _campo_do_dia(m["data"]) + ("" if m.get("confirmado") else _de_onde(m)), "data" in faltam)}{do_govplan}' if com_o_dia else tc._se(_e(tambem), "<p>", "</p>")
     return f'<fieldset data-assunto="motivo"><legend>Por que a secretaria precisa</legend>{_campo_obrigatorio("motivo", do_motivo, "motivo" in faltam)}{do_dia}</fieldset>'
 
@@ -319,10 +329,16 @@ def lista_da_lei(c: dict) -> str:
     return f'<script type="application/json" data-lei-do-orcamento>{json.dumps(c.get("lei") or [], ensure_ascii=False).replace("<", chr(92) + "u003c")}</script>'
 
 
-def _campo_do_endereco(rotulo: str, e: dict, opcoes: list[str]) -> str:
+def _voltou(de: str, dito: str) -> str:
+    return f'<p class="ajuda" role="status" data-voltou-de="{de}" hidden>O campo ficou vazio, e {dito} voltou. Confira antes de continuar.</p>'
+
+
+def _campo_do_endereco(rotulo: str, e: dict, opcoes: list[str], gravado: str = "") -> str:
+    """`gravado` é o endereço que vale, na página em que ele não pode mais ficar vazio. Quem o apaga vê o de antes voltar, como no motivo (compra.js)."""
     lista = ('<div class="enderecos" data-enderecos hidden><p class="ajuda">Outros endereços desta secretaria:</p>' + "".join(f'<button class="br-button" type="button" data-endereco>{_e(o)}</button>' for o in opcoes) + "</div>"
              if opcoes else "")
-    return f'<div class="br-textarea"><label for="endereco">{rotulo}</label><textarea id="endereco" name="endereco" rows="3" maxlength="300">{_e(e["endereco"])}</textarea></div>{lista}'
+    vale = tc._se(_e(gravado), ' data-gravado="', '"')
+    return f'<div class="br-textarea"><label for="endereco">{rotulo}</label><textarea id="endereco" name="endereco" rows="3" maxlength="300"{vale}>{_e(e["endereco"])}</textarea>{_voltou("endereco", "o endereço de antes") if gravado else ""}</div>{lista}'
 
 
 def _bloco_da_entrega(e: dict, opcoes: list[str], faltam: list[str] | None = None) -> str:
@@ -341,16 +357,22 @@ def _bloco_da_entrega(e: dict, opcoes: list[str], faltam: list[str] | None = Non
             f'{_campo_obrigatorio("entrega", quando, "entrega" in faltam)}</fieldset>')
 
 
-def _bloco_da_variacao(v: dict, item: dict) -> str:
+CONFIRMO = {"tamanho": "Confirmo estes tamanhos", "cor": "Confirmo estas cores", "modelo": "Confirmo estes modelos"}
+
+
+def _bloco_da_variacao(v: dict, item: dict, falta: bool = False) -> str:
     total = visual_numero(item["quantidade"])
     linhas = "".join(
         f'<tr><td><label class="sr-only" for="v{v["item_id"]}n{k}">Nome {k + 1}</label><input id="v{v["item_id"]}n{k}" name="v{v["item_id"]}n{k}" type="text" maxlength="40" value="{_e(p["nome"])}"></td>'
         f'<td><label class="sr-only" for="v{v["item_id"]}q{k}">Quantidade {k + 1}</label><input id="v{v["item_id"]}q{k}" name="v{v["item_id"]}q{k}" type="text" inputmode="decimal" size="8" '
         f'value="{_e(str(p["quantidade"]).replace(".", ","))}" data-parte></td></tr>'
         for k, p in enumerate((v["partes"] + [{"nome": "", "quantidade": ""}] * LINHAS_LIVRES)[:MAXIMO_DE_TAMANHOS]))
+    n = v["item_id"]
+    confirmo = (f'<input type="hidden" name="v{n}pede" value="1"><div class="br-checkbox"><input id="v{n}ok" name="v{n}ok" type="checkbox" value="1"{" checked" if v.get("marcado", v["confirmado"]) else ""}>'
+                f'<label for="v{n}ok">{CONFIRMO[v["nome"]]}</label></div>')
     return (f'<fieldset data-assunto="variacao" data-total="{_e(total)}"><legend>{_e(item["texto"][:1].upper() + item["texto"][1:80])}: quantos de cada {_e(v["nome"])}</legend>{_de_onde(v)}'
             f'<input type="hidden" name="v{v["item_id"]}" value="{_e(v["nome"])}"><table><thead><tr><th scope="col">{_e(v["nome"].capitalize())}</th><th scope="col">Quantidade</th></tr></thead>'
-            f'<tbody>{linhas}</tbody></table><p class="ajuda" role="status" data-soma>O total tem de dar {_e(total)}. Se este item não varia, deixe as quantidades em branco.</p></fieldset>')
+            f'<tbody>{linhas}</tbody></table><p class="ajuda" role="status" data-soma>O total tem de dar {_e(total)}. Se este item não varia, deixe as quantidades em branco.</p>{_campo_obrigatorio("tamanhos", confirmo, falta and not v.get("marcado", v["confirmado"]))}</fieldset>')
 
 
 def visual_numero(quantidade: Any) -> str:
@@ -427,13 +449,18 @@ def _pergunta_do_que_falta(faltam: list[str]) -> str:
 
 
 def para_onde_avanca(base: str, compra: dict, cascata: dict) -> str:
-    """A página da etapa em que a compra está agora. A que se responde na página da compra abre nela."""
+    """Quem acabou de sair da etapa 1 vai à página da etapa em que a compra está agora. A que se responde na página da compra abre nela."""
     s, numero = etapas.situar(compra), compra["processo"]["id"]
     if not etapas.e_a_vez_de(cascata["usuario"], compra, s) or s["momento"] in ("justificar", "completar", etapas.DA_ENGENHARIA, etapas.FORA_DO_SISTEMA, etapas.NO_PEDIDO):
         return html.unescape(tc.endereco("", tc.COMPRA, numero))
     if tc.estudo_por_confirmar(cascata, compra):          # a forma e o tipo se confirmam antes do estudo, com o redator ligado ou não
         return html.unescape(tc.endereco("", tc.COMPRA, numero))
     return html.unescape(tc.pagina_da_etapa("", compra, s["etapa"], ""))
+
+
+def _depois_de_guardar(base: str, antes: dict, compra: dict, cascata: dict) -> str:
+    """O Avançar da etapa 1 leva à etapa seguinte. Depois dela o botão é o Continuar a compra, e leva aonde o da lista leva (Ramon, 02/01/2027)."""
+    return html.unescape(tc.continuar_a_compra("", cascata, compra)) if etapas.situar(antes)["numero"] > 1 else para_onde_avanca(base, compra, cascata)
 
 
 def _so_lido(assunto: str, nome: str, texto: str, mais: str = "") -> str:
@@ -445,7 +472,7 @@ def _os_campos(base: str, cascata: dict, compra: dict, c: dict, faltam: list[str
     """Até o estudo técnico, tudo se preenche."""
     itens = {i["id"]: i for i in c["itens"]}
     return (f'{bloco_do_motivo(c, faltam=faltam, compra=compra)}{bloco_do_pedido(compra)}{_bloco_da_entrega(c["pedido"]["entrega"], c["opcoes"].get("entrega", []), faltam)}'
-            f'{"".join(_bloco_da_variacao(v, itens[v["item_id"]]) for v in c["pedido"]["variacoes"] if v["item_id"] in itens)}{bloco_do_plano(c, faltam)}{bloco_da_dotacao(c, faltam)}{lista_da_lei(c)}')
+            f'{"".join(_bloco_da_variacao(v, itens[v["item_id"]], "tamanhos" in faltam) for v in c["pedido"]["variacoes"] if v["item_id"] in itens)}{bloco_do_plano(c, faltam)}{bloco_da_dotacao(c, faltam)}{lista_da_lei(c)}')
 
 
 def _a_ccoaf_responde_de_novo(compra: dict) -> str:
@@ -462,8 +489,8 @@ def _os_que_ainda_mudam(base: str, cascata: dict, compra: dict, c: dict, faltam:
     else:
         prazo = f'{"Uma vez só" if str(e["partes"]) == "1" else f"""Em {e["partes"]} vezes, uma a cada {e["cada_dias"]} dias"""}, em até {e["prazo_dias"]} {"dias úteis" if e.get("prazo_uteis") else "dias"}.'
         entrega = (f'<fieldset data-assunto="entrega"><legend>{"Onde o serviço será feito" if e.get("servico") else "Entrega"}</legend>'
-                   f'{_campo_obrigatorio("endereco", _campo_do_endereco("Endereço do serviço" if e.get("servico") else "Endereço da entrega", e, c["opcoes"].get("entrega", [])), "endereco" in faltam)}<p>{_e(prazo)}</p></fieldset>')
-    variacoes = "".join(_so_lido("variacao", f'Quantos de cada {v["nome"]}', v["texto"]) for v in pedido["variacoes"] if v["texto"] and v["confirmado"])
+                   f'{_campo_obrigatorio("endereco", _campo_do_endereco("Endereço do serviço" if e.get("servico") else "Endereço da entrega", e, c["opcoes"].get("entrega", []), ((compra.get("pedido") or {}).get("entrega") or {}).get("endereco") or ""), "endereco" in faltam)}<p>{_e(prazo)}</p></fieldset>')
+    variacoes = "".join(_so_lido("variacao", f'Quantos de cada {v["nome"]}', dito) for v in pedido["variacoes"] if (dito := complemento_do_pedido.tamanhos_no_papel(v)))
     plano = bloco_do_plano(c, faltam) if "plano" in abertos else _so_lido("plano", "Plano anual de contratações", pedido["linha_do_plano"]["texto"])
     sem_verba, muda_a_verba = "verba" in abertos, etapas.pode_trocar_a_verba(cascata["usuario"], compra)
     troca = f'<p><a href="{tc.endereco(base, ROTA, numero, so="verba")}">Trocar a verba</a></p>' if muda_a_verba else ""
@@ -484,12 +511,14 @@ def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", f
     # a última linha gravada que ela viu volta junto do que ela escreveu. O pacote de interface não guarda campo do tipo hidden, e por isso este é de texto, escondido.
     # Quando a frase do alto já avisou da colega, vale o número novo, e o aviso é um só
     viu = "" if visto is None else f'<input type="{"hidden" if "Outra pessoa" in frase else "text"}" hidden name="visto" value="{_e(visto)}">'
+    ainda_se_preenchem = [d for d in ditos if d != "verba" or muda_tudo or etapas.pode_trocar_a_verba(cascata["usuario"], compra)]          # a verba que só se lê aqui não pede nada a ela
+    anda = "Avançar para a próxima etapa" if etapas.situar(compra)["numero"] == 1 else tc.CONTINUAR_A_COMPRA
     os_campos = (_os_campos if muda_tudo else _os_que_ainda_mudam)(base, cascata, compra, c, faltam)
-    corpo = (f'{visual.faixa_de_erro(erro) if erro else ""}{_o_alto(base, compra)}{editou}<p class="atencao" data-atencao{"" if ditos else " hidden"}>{ATENCAO}</p>'
+    corpo = (f'{visual.faixa_de_erro(erro) if erro else ""}{_o_alto(base, compra)}{editou}<p class="atencao" data-atencao{"" if ainda_se_preenchem else " hidden"}>{ATENCAO}</p>'
              f'{frase}{_do_item_de_antes(c, tela_da_troca.por_que_de_novo(compra))}{tela_da_troca.corrigido_antes(compra)}<form id="completar-{numero}" class="filtros completar do-pedido" data-de-quem="{_e(de_quem)}"{recusada} method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{perguntar}{"" if muda_tudo else " data-sem-rascunho" + tc.guarda("endereco-e-motivo", visto or 0)}>'
              f'{tc.escondidos(cascata, compra, "")}{viu}{_pergunta_do_que_falta(faltam)}{bloco_de_quem_pede(cascata, base, compra, c, "responsavel" in faltam)}{os_campos}{bloco_do_modelo(base, cascata, compra, c.get("modelo_marcado", ""))}'
              f'<p class="explica" role="status" data-estado></p>{f"<template data-molde-sem-ia>{aviso_sem_ia()}</template>" if muda_tudo and c["perguntas"] and _ha_o_que_ordenar(c) else ""}'
-             f'<div class="acoes pe-do-pedido">{editar_o_pedido(base, cascata, compra)}<button class="br-button primary" type="submit" name="acao" value="confirmar">Avançar para a próxima etapa</button></div></form>{tela_da_troca.trocar_ou_cancelar(base, cascata, compra, cancelando)}{tc._historico(compra)}')
+             f'<div class="acoes pe-do-pedido">{editar_o_pedido(base, cascata, compra)}<button class="br-button primary" type="submit" name="acao" value="confirmar">{anda}</button></div></form>{tela_da_troca.trocar_ou_cancelar(base, cascata, compra, cancelando)}{tc._historico(compra)}')
     return tc.moldura(TITULO, corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
 
 
@@ -536,7 +565,7 @@ def _depois_dos_precos(tela: Any, campos: dict[str, str], fonte: Any, usuario_id
         if gravou_a_verba:
             compra = fonte.compra(usuario_id, numero) or compra
         if not retorno.get("recusado") and not faltam:
-            return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=dotacao_mudou" if da_dotacao.get("voltou") else para_onde_avanca(base, compra, cascata))
+            return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=dotacao_mudou" if da_dotacao.get("voltou") else _depois_de_guardar(base, compra, compra, cascata))
         erro = "" if faltam else f"{'A verba foi gravada, e o resto não' if gravou_a_verba else 'Nada foi gravado'}: {retorno['recusado']}."
         if gravou_a_verba:
             c = fonte.complemento(usuario_id, numero)
@@ -564,7 +593,8 @@ def do_formulario(campos: dict[str, str]) -> dict[str, Any]:
     for nome, valor in campos.items():
         if (achado := re.fullmatch(r"v(\d{1,9})", nome)) and valor in NOMES_DA_VARIACAO:
             partes = [{"nome": campos.get(f"{nome}n{k}", ""), "quantidade": campos.get(f"{nome}q{k}", "")} for k in range(MAXIMO_DE_TAMANHOS)]
-            variacoes.append({"item_id": int(achado.group(1)), "nome": valor, "partes": [p for p in partes if p["nome"] or p["quantidade"]]})
+            variacoes.append({"item_id": int(achado.group(1)), "nome": valor, "partes": [p for p in partes if p["nome"] or p["quantidade"]],
+                              **({"confirmado": campos.get(f"{nome}ok") == "1"} if f"{nome}pede" in campos else {})})
     plano = campos.get("plano", "")
     precos = {nome[7:]: valor for nome, valor in campos.items() if nome.startswith("medida_") and re.fullmatch(CHAVE_DA_MEDIDA, nome[7:])}
     visto = {"visto": int(campos["visto"])} if re.fullmatch(r"\d{1,12}", campos.get("visto", "")) else {}
@@ -586,9 +616,7 @@ def com_o_digitado(c: dict, enviado: dict[str, Any]) -> dict:
     if c["pedido"]["motivo"]:
         com_o_motivo_dela(c, enviado["motivo"])
     c["pedido"]["entrega"].update(enviado["entrega"])
-    por_item = {v["item_id"]: v["partes"] for v in enviado["variacoes"]}
-    for v in c["pedido"]["variacoes"]:
-        v["partes"] = por_item.get(v["item_id"], v["partes"])
+    _com_os_tamanhos_dela(c, enviado)
     return c
 
 
@@ -672,7 +700,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                 modelo_em_tres.gravar(fonte, usuario_id, numero, campos, segredo)
             elif tc.etapas.situar(compra)["momento"] == "completar":          # a emergência só esperava por isto para seguir aos preços
                 fonte.seguir_a_sugestao(usuario_id, numero)
-            return tela._redireciona(base, para_onde_avanca(base, fonte.compra(usuario_id, numero) or compra, cascata))
+            return tela._redireciona(base, _depois_de_guardar(base, compra, fonte.compra(usuario_id, numero) or compra, cascata))
         c = fonte.complemento(usuario_id, numero, campos.get("demanda"))
         fonte.guardar_rascunho(usuario_id, numero, para_o_rascunho(campos), int(campos["chegou"]))
         erro, c = "" if faltam else "Nada foi gravado: " + retorno["recusado"] + ".", recusado(c, campos)
