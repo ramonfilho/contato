@@ -152,7 +152,26 @@ def _cadastra_quem_aprova(navegador, site, central, largura, defeitos):  # noqa:
     return Pessoa(navegador, site, "ana", largura, defeitos)
 
 
+def _diz_quem_pede(p, nome):
+    """Na compra que o setor de compras abre, quem pede é uma pessoa da secretaria."""
+    campo = p.pg.locator("[data-assunto=quem-pede]").get_by_role("combobox").first
+    campo.fill(nome)
+    p.pg.get_by_role("option", name=re.compile(nome)).first.click()
+
+
+def _preenche_quem_pede(p, central):
+    """O cargo e a matrícula que faltam no cadastro se escrevem na própria página."""
+    if central:
+        _diz_quem_pede(p, "Sara")
+    for campo, valor in (("cargo", "Assistente"), ("matricula", "123")):
+        if p.pg.locator(f"#quem_pede_{campo}").is_visible():
+            p.pg.fill(f"#quem_pede_{campo}", valor)
+
+
 def _abre_o_pedido(p, central, servico=False):
+    """Novo pedido, e a página dele com tudo preenchido. A verba vem da lei do orçamento, e a compra que serve de modelo, das três que a página acha."""
+    orcamento_da_prefeitura.carregar(p.site.con())
+    p.site.con().commit()
     p.confere("lista vazia").clica("Novo pedido")
     p.pg.wait_for_url(re.compile("/pedido"))
     if central:
@@ -169,8 +188,9 @@ def _abre_o_pedido(p, central, servico=False):
     p.confere("complete o pedido")
     if not p.pg.input_value("#endereco"):
         p.pg.fill("#endereco", "Rua Dois, 225, Centro")
-    if not p.pg.locator("[name=dotacao][value^='1']:checked").count():
-        p.pg.get_by_label("É registro de preços", exact=False).check()
+    p.pg.locator("label[for=aconteceu-1]").click()
+    _preenche_quem_pede(p, central)
+    p.pg.locator("[name=dotacao][value^='1']:checked").wait_for(state="attached")
     p.pg.locator("[name=plano][value=sim]").check()
     p.pg.locator("[name=modelo_da_compra]:checked").wait_for(state="attached")          # as três compras de modelo chegam sozinhas, com a melhor já escolhida (contato/modelo_em_tres.py)
     p.confere("as tres de modelo")
@@ -193,8 +213,10 @@ def _abre_a_compra(p, central, site, servico=False):
                          "true, false, %s, %s)", (parse_qs(urlsplit(p.pg.url).query)["processo"][0], json.dumps(medidas_de_mentira.SIMPLES), quem, db.agora_iso()))
         site.con().commit()
     # a pesquisa do que muda o preço pode não ter terminado, e ninguém espera por ela. O mesmo clique confirma a compra que serve de modelo (31/12/2026)
-    p.clica("Confirmar e seguir", vai=r"/compra\?processo=")
-    p.pg.get_by_text("completo. Os documentos já saem com estes dados.").first.wait_for()      # o aviso de certo sai do corpo da página
+    # a forma já está escolhida, e o clique leva direto à página do estudo. O nome da compra, no alto dela, leva à página da compra
+    p.clica("Avançar para a próxima etapa", vai=r"/documento\?processo=\d+&tipo=estudo_tecnico").confere("o estudo por escrever")
+    p.pg.locator(".fita a.nome").click()
+    p.pg.wait_for_url(re.compile(r"/compra\?processo="))
     p.espera("O próximo passo é o estudo técnico.").confere("compra aberta")
     assert "Ainda não foi escolhido" not in p.pg.inner_text("#conteudo")
     assert "Etapa 3 de 9" in p.pg.inner_text(".fita") and p.pg.locator(".historico-da-compra li", has_text="Modelo escolhido").count()
@@ -282,7 +304,7 @@ def test_o_ano_escrito_na_busca_nao_vira_fonte_e_a_pessoa_escolhe_na_lista(naveg
     p.confere("a fonte na lista")
     fontes.last.select_option("1600")
     assert mais.input_value().endswith("~1600")
-    p.clica("Confirmar e seguir", vai="^(?!.*completar)")
+    p.clica("Avançar para a próxima etapa", vai="^(?!.*completar)")
     valor = con.execute("SELECT valor FROM complemento_do_pedido WHERE assunto = 'dotacao' AND confirmado ORDER BY id DESC LIMIT 1").fetchone()["valor"]
     assert verba_da_compra.codigos(valor) == [da_lei[1], f"{codigo}.22600000", f"{fora}.1600"]
     assert not defeitos, "\n".join(defeitos)
@@ -362,6 +384,13 @@ def _envia(p):
     p.pg.wait_for_url(re.compile(r"/compra\?processo="))
 
 
+def _painel(p, numero, nome):
+    """Um dos três botões que abrem embaixo da compra, na própria lista (02/01/2027)."""
+    p.pg.goto(p.site.raiz + "/compras")
+    p.pg.locator(f"#compra-{numero}").get_by_role("link", name=nome, exact=True).click()
+    p.pg.locator(f"#compra-{numero} .painel").wait_for()
+
+
 def _abre_da_lista(p):
     p.pg.goto(p.site.raiz + "/compras")
     p.confere("lista").pg.locator(".linha-compra a.br-button").first.click()          # Continuar já abre a etapa, e o nome da compra, no alto dela, leva à página da compra
@@ -391,16 +420,15 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     _abre_a_compra(dela, quem_abre == "central", site, servico)
     (_o_servico_segue_sem_modelo if servico else _segue_sem_modelo if quem_abre == "saude" else _escolhe_a_parecida)(dela)
 
-    # o responsável e o prazo, e o número do SEI
-    dela.pg.click("#etapa-estudo-tecnico [data-abre]")
-    dela.pg.fill("#resp-estudo-tecnico", "Sara Almeida")
-    dela.pg.fill("#prazo-estudo-tecnico", "30/12/2026")
-    dela.pg.click("#campos-estudo-tecnico button[type=submit]")
-    dela.pg.locator("#etapa-estudo-tecnico", has_text="Sara Almeida").wait_for()
-    dela.pg.fill("#c-sei", "2026.00012345-6")
-    dela.pg.click("#campos-sei button[type=submit]")
-    dela.pg.locator("#sei", has_text="2026.00012345-6").wait_for()
-    dela.confere("responsavel e prazo")
+    # o responsável e o prazo, no painel da lista
+    numero, da_compra = re.search(r"processo=(\d+)", dela.pg.url)[1], dela.pg.url
+    _painel(dela, numero, "Etapas, responsável e prazo")
+    dela.pg.click(f"#etapa-{numero}-estudo-tecnico [data-abre]")
+    dela.pg.fill(f"#resp-{numero}-estudo-tecnico", "Sara Almeida")
+    dela.pg.fill(f"#prazo-{numero}-estudo-tecnico", "30/12/2026")
+    dela.pg.click(f"#campos-{numero}-estudo-tecnico button[type=submit]")
+    dela.pg.locator(f"#etapa-{numero}-estudo-tecnico .resp", has_text="Sara Almeida").wait_for()
+    dela.confere("responsavel e prazo").pg.goto(da_compra)
 
     # o estudo técnico: escreve, corrige, escreve uma parte de novo, envia, volta com o motivo e é aprovado
     _escreve(dela, "Escrever o estudo técnico")
@@ -500,10 +528,13 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     central.clica("Gravar e deixar pronto para publicar")
     central.espera("O edital está pronto para publicar.").espera("26.0.000001234-5").confere("pronto")
     _abre_da_lista(dela).espera("O edital está pronto para publicar.").confere("pronto para a secretaria")
-    assert "Feito hoje" in dela.pg.inner_text("#etapa-pronto")            # a última etapa diz a hora, como as outras
+    _painel(dela, numero, "Etapas, responsável e prazo")
+    assert "Feito hoje" in dela.pg.inner_text(f"#etapa-{numero}-pronto")            # a última etapa diz a hora, como as outras
+    _abre_da_lista(dela)
     # o aviso de cada documento segue a etapa da compra: ninguém lê "falta enviar" num documento que já passou
-    dela.clica("Pedido", dentro=".etapas", exato=False, vai="tipo=pedido")
-    dela.espera("O pedido está pronto desde que foi aberto").espera("A compra está na etapa 9 de 9").confere("pedido no fim")
+    dela.clica("Pedido", dentro=".etapas", exato=False, vai=r"/completar\?processo=")
+    dela.espera("Os dados deste pedido não mudam mais.").confere("pedido no fim")
+    assert "Etapa 9 de 9" in dela.pg.inner_text(".fita")
     assert dela.pg.locator("#conteudo", has_text="Falta enviar").count() == 0
     assert not site.recusados, site.recusados
     assert not defeitos, "\n".join(dict.fromkeys(defeitos))

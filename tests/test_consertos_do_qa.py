@@ -78,7 +78,8 @@ def test_quem_volta_ao_pedido_depois_do_estudo_aprovado_le_na_hora_o_que_ainda_m
     responde(banco, quem["saude"], completa)
     for qual in (compra, completa):
         pagina = site.pagina("saude", "/completar", f"processo={qual}")
-        assert avancar in pagina and [c for c in campos if f'name="{c}"' not in pagina] == [] and pagina.count('class="so-para-ler"') == 1          # só os itens, que mudam em Editar pedido
+        assert avancar in pagina and [c for c in campos if f'name="{c}"' not in pagina] == []
+        assert not re.search(r'class="so-para-ler" data-assunto="(motivo|entrega|plano|dotacao)"', pagina)
         ate_a_requisicao(quem, compra=qual)
     fechada = site.pagina("saude", "/completar", f"processo={completa}")
     assert avancar not in fechada and [c for c in campos if f'name="{c}"' in fechada] == ["motivo", "endereco"]
