@@ -166,6 +166,25 @@ class Relogio:
         time.sleep(segundos / self.VEZES)
 
 
+class RelogioDaQueda(Relogio):
+    """O serviço cai na quinta chamada e volta 7 minutos depois. Só esses 7 minutos andam 300 vezes mais depressa. Antes e depois deles o segundo é o de verdade, porque ali o
+    que passa é o tempo da máquina do teste, e a máquina cheia gastava em 1,6 segundo os 8 minutos que sobram."""
+    QUEDA = 420.0
+    caiu = None
+
+    def fora_do_ar(self, chamadas):
+        if chamadas > 4 and self.caiu is None:
+            self.caiu = time.monotonic()
+        return self.caiu is not None and (time.monotonic() - self.caiu) * self.VEZES < self.QUEDA
+
+    def resta(self):
+        agora = time.monotonic()
+        if self.caiu is None:
+            return 900.0 - (agora - self.comecou)
+        na_queda = min(agora - self.caiu, self.QUEDA / self.VEZES)
+        return 900.0 - (agora - self.comecou - na_queda) - na_queda * self.VEZES
+
+
 class Caso:
     def __init__(self, mentira, copias, evento):
         self.mentira, self.copias, self.evento, self.seguintes, self.pausas = mentira, copias, evento, [], []
@@ -226,8 +245,8 @@ def test_fora_do_ar_ate_o_fim_avisa_e_a_etapa_seguinte_continua_da_parte_em_que_
 
 
 def test_fora_do_ar_por_uns_minutos_volta_na_mesma_rodada_sem_aviso_nenhum(caso):
-    relogio = Relogio()
-    caso.mentira.sempre = lambda: "529" if len(caso.mentira.pedidos) > 4 and relogio.resta() > 480 else None          # cai na quinta chamada e volta aos 7 minutos
+    relogio = RelogioDaQueda()
+    caso.mentira.sempre = lambda: "529" if relogio.fora_do_ar(len(caso.mentira.pedidos)) else None
     assert caso.rodar(relogio.resta, dormir=relogio.dormir) == {"situacao": "pronto", "etapa": 1}
     assert not caso.seguintes and certo("chamadas_de_ia.relatorio")["total"]["falharam"] > 0
 

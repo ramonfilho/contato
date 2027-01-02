@@ -467,11 +467,13 @@ def test_a_pagina_abre_na_hora_com_a_mensagem_e_a_lista_vem_depois(compras, site
 def test_o_clique_traz_a_pagina_ja_com_a_lista_num_pedido_so(compras, site, processo, monkeypatch, capsys):
     """Com lista=1, que o tela.js põe no clique, a página é a mesma que sairia em dois pedidos."""
     site.juiz(compras["leite"])
-    ordem, vetor, cascata = [], tela.vetor_do_pedido, site.fonte.cascata
-    monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto: ordem.append(f"vetor de {objeto}") or vetor(objeto))
+    ordem, vetores, vetor, adianta, cascata = [], [], tela.vetor_do_pedido, tela.adiantar_a_busca, site.fonte.cascata
+    monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto: vetores.append(objeto) or vetor(objeto))
+    # a ordem é a de quem pede: a conta do vetor corre à parte, e na máquina cheia ela começa a andar depois de a cascata ser lida
+    monkeypatch.setattr(tela, "adiantar_a_busca", lambda objeto: ordem.append(f"vetor de {objeto}") or adianta(objeto))
     monkeypatch.setattr(site.fonte, "cascata", lambda usuario: ordem.append("cascata") or cascata(usuario))
     r = site.so_abrir(f"processo={processo}&tipo={TR}&lista=1")
-    assert ordem == ["vetor de aquisição de café", "cascata"]            # o vetor sai antes de a cascata ser lida, e a página não espera por ela
+    assert ordem == ["vetor de aquisição de café", "cascata"] and vetores == ["aquisição de café"]            # o vetor sai antes de a cascata ser lida, e a página não espera por ela
     assert r["statusCode"] == 200 and "data-lista" not in r["body"] and _marcada(r["body"]) == [compras["leite"]] and len(_mostradas(r["body"])) == 3
     assert json.loads(re.search(r"compras parecidas: (\{.*\})", capsys.readouterr().out)[1])["no_clique"] is True
     sem_o_relogio = lambda corpo: re.sub(r'data-ui-sessao="\d+"', "", corpo)  # noqa: E731 - os segundos que faltam da sessão mudam entre um pedido e outro
