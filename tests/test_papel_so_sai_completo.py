@@ -16,7 +16,7 @@ from contato import acesso_do_piloto as acesso
 from contato import complemento_do_pedido, db, documento_em_pdf, requisicao_da_compra, tela_da_compra
 from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_dotacao_da_compra import VELHA, texto_do_pdf
-from tests.test_requisicao_e_liberacoes import ate_a_requisicao, com_precos, documento, liberar  # noqa: F401
+from tests.test_requisicao_e_liberacoes import NUMEROS, ate_a_requisicao, com_precos, documento, liberar  # noqa: F401
 from tests.test_tela_da_compra import site  # noqa: F401
 
 # a mesma regra de tests/confere_pdf.py (ramo redator-novo-ajustes), que lê o PDF dos documentos escritos pelo redator
@@ -65,18 +65,24 @@ def test_sem_a_resposta_a_pagina_avisa_e_o_papel_nao_sai(com_precos, banco, quem
     compra = abrir(quem["saude"])
     responde(banco, quem["saude"], compra, confirmado=False)
     ate_a_requisicao(quem, termo="A vigência do contrato é de 12 meses.", compra=compra)
-    for tipo, falta in (("requisicao", "o prazo da compra"), ("pedido", "confirmar o motivo e a data")):
-        r = baixa(site, "saude", compra, tipo)
-        assert r["statusCode"] == 303 and r["headers"]["location"].endswith(f"tipo={tipo}#falta-no-papel"), tipo
-        pagina = site.pagina("saude", "/documento", f"processo={compra}&tipo={tipo}")
-        aviso = pagina.split('id="falta-no-papel"')[1].split("</div></div>")[0]
-        assert tipo != "requisicao" or "Corrija a parte de cada um" in aviso and "O PDF da requisição só sai com tudo preenchido" in pagina
-        assert falta in aviso and "Preencher antes do PDF" in pagina and "Baixar em PDF" not in pagina, tipo
-    # o botão de baixar todos deixa os dois de fora, e diz quais são
-    assert "Ainda não sai em PDF, porque falta preencher:" in site.pagina("saude", "/compra", f"processo={compra}")
+    r = baixa(site, "saude", compra, "requisicao")
+    assert r["statusCode"] == 303 and r["headers"]["location"].endswith("tipo=requisicao#falta-no-papel")
+    pagina = site.pagina("saude", "/documento", f"processo={compra}&tipo=requisicao")
+    aviso = pagina.split('id="falta-no-papel"')[1].split("</div></div>")[0]
+    assert "Corrija a parte de cada um" in aviso and "O PDF da requisição só sai com tudo preenchido" in pagina
+    assert "o prazo da compra" in aviso and "Preencher antes do PDF" in pagina and "Baixar em PDF" not in pagina
+    # o documento do pedido é a própria página do pedido, e o PDF leva ao primeiro campo vazio dela
+    r = baixa(site, "saude", compra, "pedido")
+    assert r["statusCode"] == 303 and r["headers"]["location"].endswith(f"/completar?processo={compra}#primeiro-vazio")
+    pagina = site.pagina("saude", "/completar", f"processo={compra}")
+    assert "data-atencao>" in pagina and "Completar o pedido</a>" in pagina and "Baixar em PDF" not in pagina
+    assert "Falta preencher: Quem pede, Por que a secretaria precisa, Data" in json.loads(baixa(site, "saude", compra, "pedido&na_tela=1")["body"])["aviso"]
+    # o botão de baixar todos deixa os dois de fora, e diz quais são. Ele fica no painel Documentos da lista Compras
+    documentos = lambda: site.pagina("saude", "/compras", f"processo={compra}&painel=documentos")  # noqa: E731
+    assert "Ainda não sai em PDF, porque falta preencher:" in documentos()
     assert andar(quem["saude"], compra, "requisicao", "enviou", "secretaria")["feito"] is True
     assert "O setor de compras devolve com o motivo, a secretaria preenche" in site.pagina("saude", "/documento", f"processo={compra}&tipo=requisicao")
-    assert "Ainda não saem em PDF, porque falta preencher:" in site.pagina("saude", "/compra", f"processo={compra}")
+    assert "Ainda não saem em PDF, porque falta preencher:" in documentos()
     dentro = zipfile.ZipFile(io.BytesIO(base64.b64decode(baixa(site, "saude", compra, "todos")["body"]))).namelist()
     assert dentro and not [n for n in dentro if "Requisição" in n or "demanda" in n.lower()]
 
@@ -271,22 +277,31 @@ def test_a_requisicao_aprovada_com_falta_sai_marcada_para_a_ccoaf(com_precos, ba
     assert baixa(site, "saude", compra, "requisicao")["statusCode"] == 303
 
 
-def test_o_pedido_sem_resposta_sai_marcado_depois_da_pesquisa_e_so_espera_o_cadastro(com_precos, banco, quem, site):  # noqa: F811
-    """Os dados do pedido não mudam depois da pesquisa de preços. O cargo e a matrícula ainda se preenchem na tela Usuários, e só eles seguram o papel."""
+def test_o_pedido_sem_resposta_espera_ate_a_compra_ficar_pronta_e_depois_so_espera_o_cadastro(com_precos, banco, quem, site):  # noqa: F811
+    """Os dados do pedido mudam até a compra ficar pronta para publicar, e até lá o papel espera por eles (Ramon, 02/01/2027: o PDF só sai completo). Depois ninguém os escreve mais, e ele sai com a
+    falta marcada. O cargo e a matrícula ainda se preenchem na tela Usuários, e só eles seguram o papel."""
     compra = abrir(quem["saude"])
-    assert baixa(site, "saude", compra, "pedido")["statusCode"] == 303 and "Responda no Complete o pedido" in aviso_da_falta(site, "saude", compra, "pedido")[1]
-    ate_a_requisicao(quem, termo="A vigência é de 12 meses.", compra=compra)
-    assert baixa(site, "saude", compra, "pedido")["statusCode"] == 303
-    aviso = aviso_da_falta(site, "saude", compra, "pedido")[1]
-    assert "Quem cuida dos acessos preenche na tela Usuários" in aviso and "completar o pedido" in aviso.split("isto sai marcado no papel")[1]
+    espera = lambda: (baixa(site, "saude", compra, "pedido")["headers"].get("location"), json.loads(baixa(site, "saude", compra, "pedido&na_tela=1")["body"]))  # noqa: E731
+    ate(quem["saude"], quem["central"], compra, "fim", termo="A vigência é de 12 meses.")
+    onde, dito = espera()
+    assert onde.endswith(f"/completar?processo={compra}#primeiro-vazio") and "Por que a secretaria precisa, Data" in dito["aviso"] and dito["link"][0] == "Completar o pedido"
+    certo("compra.deixar_pronta", usuario_id=quem["central"], processo_id=compra, campos=NUMEROS)
+    onde, dito = espera()
+    assert onde.endswith(f"/completar?processo={compra}") and dito == {"aviso": "O PDF ainda não sai. Falta preencher: o cargo e a matrícula, na tela Usuários.", "link": ["Ver o pedido", onde]}
+    pagina = site.pagina("saude", "/completar", f"processo={compra}")
+    assert "Os dados deste pedido não mudam mais." in pagina and dito["aviso"] in pagina and "Falta confirmar o motivo e a data" in pagina and "Baixar em PDF" not in pagina
     banco.execute("UPDATE usuario SET cargo = 'Assistente', matricula = '123' WHERE id = %s", (quem["saude"],))
-    assert "Falta completar o pedido" in no_pdf(baixa(site, "saude", compra, "pedido"))
-    assert "O PDF sai com a falta marcada" in aviso_da_falta(site, "saude", compra, "pedido")[1]
+    lido = no_pdf(baixa(site, "saude", compra, "pedido"))
+    assert "Falta confirmar o motivo e a data" in " ".join(lido.split()) and "tela Usuários" not in lido
+    assert "Baixar em PDF" in site.pagina("saude", "/completar", f"processo={compra}")
 
 
 def test_a_conta_apagada_nao_prende_o_documento_do_pedido(com_precos, banco, quem, site):  # noqa: F811
     """A conta apagada não volta à tela Usuários, e ninguém consegue pôr o cargo e a matrícula dela."""
-    compra = ate_a_requisicao(quem, termo="A vigência é de 12 meses.")
+    compra = abrir(quem["saude"])
+    responde(banco, quem["saude"], compra)          # o resto do pedido está preenchido, e só o cadastro dela falta
+    ate_a_requisicao(quem, termo="A vigência é de 12 meses.", compra=compra)
+    assert baixa(site, "central", compra, "pedido")["statusCode"] == 303
     banco.execute("SELECT apagar_conta(%s, %s)", (quem["saude"], db.agora_iso()))
     lido = no_pdf(baixa(site, "central", compra, "pedido"))
     assert "Falta o cargo e a matrícula" in lido and "tela Usuários" not in lido

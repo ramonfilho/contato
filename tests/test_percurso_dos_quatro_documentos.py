@@ -390,7 +390,7 @@ def test_do_pedido_completo_ao_pronto_para_publicar_com_o_redator_da_nuvem(casa,
     destino = saude.aperta("/pedido", "", "Abrir pedido", t_1="cadeira de rodas", n_1="2", u_1="", a_1="cadeira de rodas", i_1="nenhum", c_1="pessoa:cadeira de rodas")
     compra = int(re.search(r"/completar\?processo=(\d+)", destino)[1])
     onde = f"processo={compra}"
-    saude.aperta("/completar", onde, "Confirmar e seguir", **{**_campos(saude.ve("/completar", onde)), "endereco": "Rua Dois, 225, Centro", "plano": "sim", "dotacao": "outra",
+    saude.aperta("/completar", onde, "Avançar para a próxima etapa", **{**_campos(saude.ve("/completar", onde)), "aconteceu": "contrato", "endereco": "Rua Dois, 225, Centro", "plano": "sim", "dotacao": "outra",
                                                               "dotacao_outra": "1131.10.301.0016.2110.33903000"})
     saude.aperta("/compra", onde, "Salvar", 'id="campos-forma"', forma="licitacao")
     saude.aperta("/compras-parecidas", onde, "Escrever sem modelo")
@@ -492,6 +492,7 @@ def ate_o_teto(casa, compra):  # noqa: F811
 def test_com_o_teto_do_dia_o_descartar_nao_esvazia_o_documento(casa, banco):  # noqa: F811
     compra = certo("pedido.abrir", usuario_id=casa.ids["saude"], secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])["id"]
     certo("compras_para_escolher.escolher", usuario_id=casa.ids["saude"], processo_id=compra, tipo="estudo_tecnico", origem="sem_modelo", mostradas=[], texto_buscado="cadeira de rodas")
+    assert certo("compra.mudar_a_forma", usuario_id=casa.ids["saude"], processo_id=compra, forma="licitacao")["mudou"] is True          # a página do estudo só abre com a forma confirmada
     ate_o_teto(casa, compra)
     onde = f"processo={compra}&tipo=estudo_tecnico"
     # chegar ao teto leva minutos de verdade (duas etapas), e aqui levou um segundo: o clique de 10 segundos (SEGUNDO_CLIQUE_S) não pode contar como o segundo da mesma ordem
