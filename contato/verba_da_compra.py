@@ -84,6 +84,10 @@ def juntas(ditos: list[str]) -> str:
     return " e ".join(x for x in (", ".join(ditos[:-1]), *ditos[-1:]) if x)
 
 
+# nos documentos a frase da verba termina assim. Na página da compra este pedaço não sai (Ramon, 02/01/2027, ponto 73.10)
+A_CONFIRMAR = ", a confirmar pela CCOAF antes da reserva"
+
+
 def em_linha(valor: Mapping[str, Any] | None) -> str:
     """O que entra no lugar da marca no meio de uma frase."""
     return EM_CADA_CONTRATO if (valor or {}).get("registro_de_precos") else juntas(codigos(valor)) or SEM_VERBA
@@ -98,7 +102,7 @@ def frase(valor: Mapping[str, Any] | None, confirmado: bool = True) -> str:
         return f"A despesa ainda não tem dotação: {SEM_VERBA}."
     varias = len(ditas) > 1
     if confirmado:
-        return f"{'As dotações indicadas para a despesa são' if varias else 'A dotação indicada para a despesa é a'} {juntas(ditas)}, a confirmar pela CCOAF antes da reserva."
+        return f"{'As dotações indicadas para a despesa são' if varias else 'A dotação indicada para a despesa é a'} {juntas(ditas)}{A_CONFIRMAR}."
     return f"{'As dotações sugeridas' if varias else 'A dotação sugerida'} pelo sistema para a despesa {'são' if varias else 'é a'} {juntas(ditas)}. A secretaria ainda não confirmou."
 
 

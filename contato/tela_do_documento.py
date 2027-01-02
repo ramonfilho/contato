@@ -519,8 +519,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
              f'<p class="sub">{_e(compra["processo"]["referencia"])}{escrito}</p>{alto}{_abas(base, compra, tipo, de)}{corpo}{acompanha}{fim}')
     if tipo == "pedido":
         miolo += f'<section class="fim-do-documento" id="fim"><div class="acoes-linha">{tc.botao_de_baixar(base, compra, tipo)}{tc.botao_de_voltar(base, compra, de)}</div></section>'
-    miolo += f'<div class="historico-no-fim">{tc._historico(compra)}</div>'          # no fim de toda página, também nas de redação (Ramon, 02/01/2027, às 09:01:17)
-    return tc.moldura(nome, miolo, base=base, cascata=cascata, compra=compra, aqui=tipo)
+    return tc.moldura(nome, miolo + tc.historico_no_fim(compra), base=base, cascata=cascata, compra=compra, aqui=tipo)
 
 
 def _pedaco(tela: Any, fonte: Any, usuario_id: int, lido: dict, tipo: str, de: str, base: str, cascata: dict) -> dict:

@@ -101,7 +101,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, partes: list[dict[str, Any
     alto = f'{faixas}<div class="cabeca-compra"><h1>Pronto para publicar</h1>{tc.etiqueta("ok", "check", "Pronto") if s["momento"] == "pronto" else ""}</div><p class="sub">{_e(p["referencia"])} · {_e(onde_parou.nome(compra))}</p>'
     if s["etapa"] != "pronto":
         meio = (f'<section class="vazio">{icone("clock", "ic grande")}<h2>Esta é a última etapa.</h2><p>Ela abre quando a autoridade autoriza a disputa. {_e(s["falta"])}</p></section>')
-        return tc.moldura("Pronto para publicar", f'{alto}{meio}<div class="acoes-linha">{tc.botao_de_voltar(base, compra, de)}</div>', base=base, cascata=cascata, compra=compra, aqui="publicar")
+        return tc.moldura("Pronto para publicar", f'{alto}{meio}<div class="acoes-linha">{tc.botao_de_voltar(base, compra, de)}</div>{tc.historico_no_fim(compra)}', base=base, cascata=cascata, compra=compra, aqui="publicar")
     sugerido, campos = regras.calendario(compra["itens"], partes, tc.agora().date()).disputa, compra["campos"].get("pronto", {})
     if s["momento"] == "numeros":
         meio = '<section class="aprovar" aria-labelledby="h-num"><h2 id="h-num">As três liberações saíram. Faltam só os números.</h2><p>Eles entram no edital e na minuta, cada um no lugar dele, e o edital fica pronto.</p>'
@@ -120,7 +120,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, partes: list[dict[str, Any
                 + (f'<div class="acoes-linha">{tc.botao("Abrir o edital", tc.pagina_do_documento(base, compra, "edital", "publicar"), True)}{tc.botao("Abrir a minuta", tc.pagina_do_documento(base, compra, "minuta_do_contrato", "publicar"))}'
                    f'<a class="br-button" href="{tc.endereco(base, tc.PUBLICAR, p["id"], de=de, mudar=1)}#numeros" data-abre="numeros">Mudar os números ou a data</a></div>{_formulario(base, cascata, compra, partes, de, digitado, mudando or bool(erro), sugerido)}' if central else "")
                 + "</section>")
-    corpo = f'{alto}{meio}{_os_documentos(base, compra)}<div class="acoes-linha fim-da-pagina">{tc.botao_de_voltar(base, compra, de)}</div>'
+    corpo = f'{alto}{meio}{_os_documentos(base, compra)}<div class="acoes-linha fim-da-pagina">{tc.botao_de_voltar(base, compra, de)}</div>{tc.historico_no_fim(compra)}'
     return tc.moldura("Pronto para publicar", corpo, base=base, cascata=cascata, compra=compra, aqui="publicar")
 
 
