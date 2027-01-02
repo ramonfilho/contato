@@ -19,6 +19,7 @@ import pytest
 from contato import acesso_do_piloto as acesso
 from contato import db, estudo_dispensado, orcamento_da_prefeitura, pesquisa_de_precos, redator_de_exemplo
 from contato import etapas_da_compra as etapas
+from contato.tela_da_compra import CONTINUAR
 from tests.site_da_compra_apoio import CHAVE
 from tests.test_compra_no_navegador import CORTES, sem_estudo_na_base, site  # noqa: F401 - a fixture do site
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
@@ -114,17 +115,17 @@ def _um_passo(p, s, compra, site, ids, ressalva, chegou):  # noqa: F811
         p.pg.goto(p.site.raiz + "/compras")
         p.pg.wait_for_load_state()
         p.pg.locator(f'#conteudo .linha-compra a[href*="processo={compra}&"]').first.click()
-        p.pg.wait_for_url(re.compile(r"/(compra|liberacoes)\?processo="))
+        p.pg.wait_for_url(re.compile(r"/(compra|liberacoes|documento|precos|publicar)\?processo="))
         p.pg.wait_for_load_state()
         p.cliques += 1
-        p.passos.append("Abrir a compra")
-        p.foto("abrir a compra")
+        p.passos.append("Abrir pela lista")          # Continuar para quem está com a vez, que já abre a etapa
+        p.foto("abrir pela lista")
     abre = lambda botao, onde: p if onde in p.pg.url else p.clica(botao, espera=onde)  # noqa: E731
     if etapa == "modelo":
         p.pg.locator("[name=modelo_da_compra]:checked").wait_for(state="attached")
         p.clica("Continuar", dentro="#responder")
     elif momento == "escrever":
-        abre(s["botao"], "/documento")
+        abre(CONTINUAR, "/documento")
         p.clica(s["botao"], espera="/documento")
         p.pg.locator("text=/Escrito em/").first.wait_for(timeout=60_000)
         if etapa == "edital":
@@ -133,12 +134,12 @@ def _um_passo(p, s, compra, site, ids, ressalva, chegou):  # noqa: F811
             p.pg.reload()
         p.clica(p.pg.locator("#fim form button.primary").first.inner_text().strip(), dentro="#fim", espera=r"/compra\?processo=")
     elif etapa == "pesquisa-de-precos":
-        p.clica(s["botao"], espera="/precos")
+        abre(s["botao"] if momento == "aprovar" else CONTINUAR, "/precos")
         p.clica("Enviar ao setor de compras" if momento != "aprovar" else "Fechar o valor", espera=r"/compra\?processo=")
     elif momento in ("conferir", "corrigir"):
         if etapa == "edital":                             # a compra sem disputa: os dois já nasceram, e o texto do modelo da prefeitura é colado por fora
             _completa_o_edital(site, ids["central"], compra)
-        p.clica(s["botao"], espera="/documento")
+        abre(CONTINUAR, "/documento")
         p.clica(p.pg.locator("#fim form button.primary").first.inner_text().strip(), dentro="#fim", espera=r"/compra\?processo=")
     elif momento == "aprovar":
         oque = etapas.O_QUE_SE_ESCREVE[etapa]
@@ -152,7 +153,7 @@ def _um_passo(p, s, compra, site, ids, ressalva, chegou):  # noqa: F811
         p.escreve("#porque", "É o mesmo papel que as unidades já usam, e só a quantidade muda.")
         p.clica("Mandar para aprovação", dentro="#responder", espera=r"/compra\?processo=")
     elif momento in ("orcamento", "juridico", "ressalvas", "ordenador", "autoridade"):
-        abre(s["botao"], "/liberacoes")
+        abre(CONTINUAR, "/liberacoes")
         if momento == "orcamento":
             p.escreve("#numero-da-liberacao", "77/2026")
             p.clica("Registrar que há dinheiro")
@@ -172,7 +173,7 @@ def _um_passo(p, s, compra, site, ids, ressalva, chegou):  # noqa: F811
         else:
             p.clica("Registrar a autorização")
     elif momento == "numeros":
-        abre(s["botao"], "/publicar")
+        abre(CONTINUAR, "/publicar")
         for campo, valor in (("numero_do_edital", "15/2027"), ("numero_do_processo", "201/2027"), ("numero_do_pregao", "9/2027"), ("processo_no_sei", "26.0.000001234-5"), ("pregoeiro", "Pregoeira de Teste")):
             if p.pg.locator(f"#p-{campo}").count():       # a compra sem disputa só pede o número do processo e o do SEI
                 p.escreve(f"#p-{campo}", valor)

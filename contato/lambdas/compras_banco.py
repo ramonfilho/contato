@@ -278,6 +278,7 @@ from contato import (
     requisicao_no_banco,
     respostas_guardadas,
     secretaria_do_plano,
+    senha_esquecida,
     toque,
     trava_do_leitor,
     vetor_de_sentido,
@@ -318,6 +319,7 @@ OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "c
               "consultadas.pesquisa", "consultadas.um_item", "consultadas.anotar", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
 OPERACOES += ("acesso.nomes_que_ficaram", "acesso.decidir_o_que_ficou")   # o nome de conta apagada que continua nos textos: a pessoa vê os trechos e decide
 OPERACOES += ("acesso.apagar_conta",)   # a conta sai de verdade, e o histórico das compras fica (migração 0060)
+OPERACOES += ("senha.pedir", "senha.trocar")   # quem esqueceu a senha: o pedido do código e a troca (contato/senha_esquecida.py, migração 0068)
 OPERACOES += ("acesso.trocar_a_propria_senha",)   # usuario_id, atual e nova: a pessoa troca a senha dela, e as sessões abertas antes acabam
 OPERACOES += ("teste.estado", "teste.marcar", "teste.apagar", "teste.do_dia", "teste.avisado")   # a saída das contas do teste (contato/dados_do_teste.py)
 OPERACOES += ("acesso.sessao",)      # a sessão ainda vale: a página que saiu da cópia guardada do acesso pergunta antes de responder
@@ -871,7 +873,7 @@ CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campo
 
 
 CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A regra de cada uma está em compra_em_andamento.py e em documentos_do_processo.py
-    "compra.listar": ({"usuario_id"}, {"pagina", "por", "filtro"}), "compra.ler": ({"usuario_id", "processo_id"}, set()),
+    "compra.listar": ({"usuario_id"}, {"pagina", "por", "filtro", "alto"}), "compra.ler": ({"usuario_id", "processo_id"}, set()),
     "compra.andar": ({"usuario_id", "processo_id", "etapa", "acao", "por"}, {"motivo", "liberacao", "visto"}), "compra.anotar": ({"usuario_id", "processo_id", "etapa", "campos"}, {"sobre"}),
     "compra.mudar_a_forma": ({"usuario_id", "processo_id", "forma"}, {"motivo", "visto"}), "compra.seguir_a_sugestao": ({"usuario_id", "processo_id"}, set()), "compra.justificar": ({"usuario_id", "processo_id", "porque"}, set()),   # contato/forma_da_compra.py e contato/estudo_dispensado.py
     "compra.mudar_o_tipo": ({"usuario_id", "processo_id", "tipo"}, {"ciente"}), "compra.anotar_a_obra": ({"usuario_id", "processo_id", "campos"}, {"sobre"}),   # contato/obra.py
@@ -917,7 +919,7 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     de_quem_e_qual = ("usuario_id", "processo_id", "documento_id", "andamento_id")
     numeros = [_inteiro(argumentos, campo, 1) for campo in de_quem_e_qual if campo in obrigatorios]
     resto = {k: v for k, v in argumentos.items() if k not in de_quem_e_qual}
-    for campo in ("ordem", "sobre", "depois_de", "pagina", "limite", "item_id", "acao_id", "consulta_id", "so_item", *(("por",) if op == "compra.listar" else ())):      # em compra.andar, `por` é o papel de quem age
+    for campo in ("ordem", "sobre", "depois_de", "pagina", "limite", "item_id", "acao_id", "consulta_id", "so_item", *(("por", "alto") if op == "compra.listar" else ())):      # em compra.andar, `por` é o papel de quem age
         if campo in resto:
             resto[campo] = _inteiro(resto, campo, 0)
     if "filtro" in resto and not (isinstance(resto["filtro"], dict) and set(resto["filtro"]) <= set(compra_em_andamento.FILTROS_DA_LISTA)
@@ -956,6 +958,7 @@ def teste_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
     if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
         raise EventoInvalido(f"{op} recebe {sorted(obrigatorios | opcionais)}")
     if op == "teste.do_dia":
+        senha_esquecida.limpar(con)
         return {"sairam_do_registro": registro_de_acesso.limpar(con), "sairam_dos_rascunhos": complemento_do_pedido.limpar_rascunhos(con), "avisar": dados_do_teste.a_avisar(con)}
     if op == "teste.avisado":
         if not all(isinstance(argumentos[c], str) and 8 <= len(argumentos[c].strip()) <= 200 for c in ("codigo", "mensagem")):
@@ -966,6 +969,19 @@ def teste_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
         return getattr(dados_do_teste, op.partition(".")[2])(con, _inteiro(argumentos, "usuario_id", 1), **resto)
     except dados_do_teste.SaidaRecusada as erro:
         return {"recusado": str(erro)}
+
+
+CAMPOS_DA_SENHA = {"senha.pedir": {"email", "endereco", "assinatura"}, "senha.trocar": {"email", "assinatura", "nova"}}
+
+
+def senha_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    """Quem esqueceu a senha. Quem chama não está dentro do sistema, e a assinatura do código é a prova de que o e-mail é dela."""
+    if set(argumentos) != CAMPOS_DA_SENHA[op] or not re.fullmatch(r"[0-9a-f]{64}", str(argumentos["assinatura"])):
+        raise EventoInvalido(f"{op} recebe {sorted(CAMPOS_DA_SENHA[op])}, e a assinatura tem 64 letras e numeros")
+    try:
+        return getattr(senha_esquecida, op.partition(".")[2])(con, **argumentos)
+    except acesso_do_piloto.CadastroInvalido as erro:
+        return {"mudou": False, "resultado": "invalido", "motivo": "invalido", "texto": str(erro)}
 
 
 def registro_de_acesso_ler(con: db.Conexao, argumentos: dict) -> dict:
@@ -1312,6 +1328,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return {"mudou": False, "motivo": "negado"}
         except acesso_do_piloto.CadastroInvalido as erro:
             return {"mudou": False, "motivo": "invalido", "texto": str(erro)}
+    if op.startswith("senha."):
+        return senha_executar(con, op, argumentos)
     if op == "acesso.trocar_a_propria_senha":
         if set(argumentos) != {"usuario_id", "atual", "nova"}:
             raise EventoInvalido("acesso.trocar_a_propria_senha recebe so usuario_id, atual e nova")

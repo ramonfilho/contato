@@ -15,6 +15,12 @@
       "Resource": "*"
     },
     {
+      "Sid": "MandaOCodigoDaSenhaEsquecida",
+      "Effect": "Allow",
+      "Action": "ses:SendEmail",
+      "Resource": "arn:aws:ses:${regiao}:${conta}:identity/acesso.bring-data.com"
+    },
+    {
       "Sid": "PassaPapelSoDoProjeto",
       "Effect": "Deny",
       "Action": "iam:PassRole",

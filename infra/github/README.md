@@ -418,3 +418,11 @@ Nenhum comando do administrador é preciso. O teto da publicação já libera `l
 carga. Isso já aconteceu duas vezes na mesma publicação em 22/12/2026: a permissão de apagar relógio foi usada 23 segundos depois de dada (publicação 51044590344), e a de criar
 filtro de log, 30 segundos depois (publicação 51190865963). A AWS não promete prazo, e por isso o workflow ganhou um passo entre os dois: ele pergunta pelo limite de uma função que não
 existe até a resposta deixar de ser acesso negado. Sem a permissão em 3 minutos, a publicação para antes do apply da carga, com nenhuma função trocada.
+
+## O e-mail da senha esquecida (27/12/2026)
+
+O teto dos serviços ganhou uma regra só: mandar e-mail pelo remetente do domínio `acesso.bring-data.com`. O teto não sobe por `terraform apply` desta vez. Quem o sobe é o comando do
+administrador, que também cria o remetente no SES e os seis registros na Cloudflare: `python3 scripts/aws/liga_o_email_da_senha.py --aplicar`. Sem `--aplicar` ele só ensaia, e com `--volta` ele desfaz.
+O teto é a última coisa que muda, depois de a AWS confirmar o domínio. Se o comando parar antes disso, as outras publicações seguem normais, e rodar de novo continua dali.
+
+O comando roda antes de o lote que leva este pacote entrar na linha principal, porque entrar já publica, e sem outra publicação no meio. Antes dele, a publicação deste pacote para com acesso negado. Depois que ele termina, para a de um lote sem este pacote.
