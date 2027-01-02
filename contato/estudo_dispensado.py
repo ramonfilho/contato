@@ -123,6 +123,8 @@ def que_caminho(compra: Mapping[str, Any]) -> str:
         return ESCREVER
     if forma_da_compra.gravada(compra) == forma_da_compra.EMERGENCIA:
         return SEGUIR
+    if not (compra.get("forma") or {}).get("escolha"):          # a pessoa confirma a forma antes, e nada vai sozinho para quem aprova (Ramon, 02/01/2027, às 09:01:17)
+        return ESCREVER
     if chave(compra):
         return APROVAR
     if not forma_da_compra.pula_o_estudo(forma_da_compra.da_compra(compra)["forma"]):

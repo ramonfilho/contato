@@ -11,7 +11,7 @@ import importlib.util
 from datetime import date
 from typing import Any
 
-from contato import estudo_dispensado, obra, regras_do_edital
+from contato import estudo_dispensado, obra, onde_parou, regras_do_edital
 from contato import etapas_da_compra as etapas
 from contato import regras_da_publicacao as regras
 from contato import tela_da_compra as tc
@@ -98,7 +98,7 @@ def _os_documentos(base: str, compra: dict) -> str:
 def pagina(*, base: str, cascata: dict, compra: dict, partes: list[dict[str, Any]], de: str, digitado: dict[str, str], aviso: str = "", erro: str = "", mudando: bool = False) -> str:
     p, s = compra["processo"], etapas.situar(compra)
     central, faixas = etapas.COMPRAS in etapas.faz_a_parte_de(cascata["usuario"], compra), (visual.aviso_certo(aviso, tira="feito") if aviso else "") + (visual.faixa_de_erro(erro) if erro else "")
-    alto = f'{faixas}<div class="cabeca-compra"><h1>Pronto para publicar</h1>{tc.etiqueta("ok", "check", "Pronto") if s["momento"] == "pronto" else ""}</div><p class="sub">{_e(p["referencia"])} · {_e(p["titulo"])}</p>'
+    alto = f'{faixas}<div class="cabeca-compra"><h1>Pronto para publicar</h1>{tc.etiqueta("ok", "check", "Pronto") if s["momento"] == "pronto" else ""}</div><p class="sub">{_e(p["referencia"])} · {_e(onde_parou.nome(compra))}</p>'
     if s["etapa"] != "pronto":
         meio = (f'<section class="vazio">{icone("clock", "ic grande")}<h2>Esta é a última etapa.</h2><p>Ela abre quando a autoridade autoriza a disputa. {_e(s["falta"])}</p></section>')
         return tc.moldura("Pronto para publicar", f'{alto}{meio}<div class="acoes-linha">{tc.botao_de_voltar(base, compra, de)}</div>', base=base, cascata=cascata, compra=compra, aqui="publicar")

@@ -32,7 +32,7 @@ def manda_com_arquivo(con, usuario, campos, nome, conteudo):
 def test_a_requisicao_chega_pronta_com_o_texto_para_o_sigma(com_precos, site, quem):  # noqa: F811
     compra = ate_a_requisicao(quem)
     pagina = site.pagina("saude", "/compra", f"processo={compra}")
-    assert "A requisição está escrita. Falta conferir e enviar." in pagina and "Conferir e enviar" in pagina and "Requisição: montada pelo sistema com os dados da compra" in pagina
+    assert "A requisição está escrita. Falta conferir e enviar." in pagina and ">Continuar</a>" in pagina and "Requisição: montada pelo sistema com os dados da compra" in pagina
     aberta = site.pagina("saude", "/documento", f"processo={compra}&tipo=requisicao")
     assert "Copiar o texto" in aberta and "REQUISIÇÃO DE COMPRA" in aberta and "Itens, quantidades e valores" in aberta and "Enviar ao setor de compras" in aberta
     assert "Copiar o texto" not in site.pagina("saude", "/documento", f"processo={compra}&tipo=estudo_tecnico")
@@ -40,7 +40,7 @@ def test_a_requisicao_chega_pronta_com_o_texto_para_o_sigma(com_precos, site, qu
 
 def test_a_pagina_diz_o_que_entra_ali_e_so_a_da_vez_tem_formulario(com_precos, site, quem):  # noqa: F811
     compra = ate_a_ccoaf(quem)
-    assert "Registrar a resposta da CCOAF" in site.pagina("central", "/compra", f"processo={compra}")
+    assert ">Continuar</a>" in site.pagina("central", "/compra", f"processo={compra}")
     pagina = site.pagina("central", "/liberacoes", f"processo={compra}")
     assert tela_das_liberacoes.O_QUE_ENTRA in pagina and pagina.count("<form class=\"liberar\"") == 1 and "Registrar que há dinheiro" in pagina and "o grupo da Secretaria de Planejamento que libera o dinheiro" in pagina
     assert pagina.count("Vem depois do edital") == 2 and f'value="{HOJE_BR}"' in pagina
