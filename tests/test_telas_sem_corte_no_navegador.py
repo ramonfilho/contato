@@ -164,7 +164,7 @@ def test_no_pedido_a_letra_tem_16_pontos_e_nada_corta_nem_na_lista_que_abre(nave
             playwright.expect(t.pg.locator(f"#i_{n}-campo")).to_be_visible()
             assert " ".join(item.split()[-3:]) in " ".join(t.pg.locator(f"#i_{n}-campo").inner_text().split())
         else:
-            playwright.expect(t.pg.locator(f"tr[data-linha='{n}'] [data-item] p").first).to_have_text(visual.NAO_ACHAMOS)
+            playwright.expect(t.pg.locator(f"tr[data-linha='{n}'] [data-item] p").first).to_have_text(f"{visual.NAO_ACHAMOS} {visual.SEGUE_SOZINHO}")
     assert conferir() == []
     for n in (1, 5):
         t.pg.click(f"#i_{n}-campo")

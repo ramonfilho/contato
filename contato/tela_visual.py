@@ -326,10 +326,12 @@ CONSULTAS_JUNTAS_DO_PEDIDO = 2           # quantas linhas a página consulta ao 
 UNIDADES_DO_PEDIDO = ("unidade", "ampola", "bisnaga", "bloco", "caixa", "cápsula", "comprimido", "conjunto", "diária", "envelope", "frasco", "galão", "hora", "kit", "lata", "litro",
                       "mês", "metro", "metro cúbico", "metro quadrado", "pacote", "par", "peça", "quilo", "quilômetro", "rolo", "saco", "serviço", "tubo")
 SEM_ITEM = "nenhum"                      # o que o campo i_n leva quando a linha segue sem item do catálogo (Decisão 69)
-NAO_ACHAMOS = "Não achamos este item no Catálogo Federal. O pedido segue com o texto que você escreveu."
-OUTRO_ITEM = "Criar pedido com outro item"      # a linha segue com o texto da pessoa, sem número do catálogo. Fica sempre à vista (Ramon, 01/01/2027, às 14:36)
+NAO_ACHAMOS, SEGUE_SOZINHO = "Não achamos este item no Catálogo Federal.", "O pedido segue com o texto que você escreveu."
+# A linha segue com o texto da pessoa, sem número do catálogo. O botão fica sempre à vista (Ramon, 01/01/2027, às 14:36), e o nome dele diz o que acontece (Ramon, 02/01/2027:
+# "Tinha que ser \"Continuar mesmo assim\"."). O primeiro é da linha que o catálogo não achou, e o segundo, da que tem item e a pessoa não quer. Depois do clique ele vira o terceiro.
+CONTINUAR_MESMO_ASSIM, CONTINUAR_SEM_ESTE, VOLTAR_ATRAS = "Continuar mesmo assim", "Continuar sem este item", "Voltar atrás"
 VER_OUTROS, ESCOLHA_NA_LISTA = "Ver outros itens", "Escolha o item"
-SEGUE_COM_O_TEXTO = "O pedido segue com o texto que você escreveu, sem item do Catálogo Federal."
+SEGUE_COM_O_TEXTO = "Escolha aceita. O pedido segue com o texto que você escreveu, sem item do Catálogo Federal."
 PROCURAR_OUTRO = "Procurar outro termo"
 COMO_PROCURAR = "Escreva outro termo para procurar na lista oficial do governo. O texto do seu pedido não muda."
 ITEM_TROCADO = "Item trocado. O texto do seu pedido não mudou."
@@ -371,13 +373,15 @@ def _opcoes_da_linha(n: int, itens: list[tuple[dict, str]], escolhido: str, perg
     return f'<fieldset class="a-vista{classe}" data-a-vista><legend>{_e(pergunta)}</legend>{radios}</fieldset>'
 
 
-def _acoes_da_linha(n: int | str, nada: str = "", abertas: bool = False) -> str:
-    """O que a pessoa pode fazer em toda linha com resultado, e também quando nada foi achado: procurar outro termo, ou seguir com o texto dela, sem número do catálogo."""
-    return (f'<div class="acoes-da-linha"><details class="outro-item"{" open" if nada or abertas else ""}><summary>{_e(PROCURAR_OUTRO)}</summary><div>'
+def _acoes_da_linha(n: int | str, nada: str = "", abertas: bool = False, achou: bool = False, aceita: bool = False) -> str:
+    """O que a pessoa pode fazer em toda linha com resultado, e também quando nada foi achado: procurar outro termo, ou seguir com o texto dela, sem número do catálogo. Depois que ela
+    segue com o texto, a linha diz que a escolha foi aceita, e o mesmo botão volta atrás (refletir e voltarAtras no tela.js)."""
+    return (f'<p class="trocou" role="status" data-segue-com-o-texto{"" if aceita else " hidden"}>{icone("check", "ic mini")}<span>{_e(SEGUE_COM_O_TEXTO)}</span></p>'
+            f'<div class="acoes-da-linha"><details class="outro-item"{" open" if nada or abertas else ""}><summary>{_e(PROCURAR_OUTRO)}</summary><div>'
             f'<label for="p_{n}">{_e(COMO_PROCURAR)}</label><div class="campo-e-botao"><input id="p_{n}" name="p_{n}" type="text" maxlength="500" value="{_e(nada)}" data-procurado="{_e(nada)}">'
             '<button class="br-button secondary small" type="submit" name="acao" value="encaixar" data-procurar>Procurar</button></div>'
             f'<p role="status" data-recado>{_e(TROCA_SEM_ITEM.format(nada)) if nada else ""}</p></div></details>'
-            f'<button class="br-button secondary small" type="button" data-outro-item aria-pressed="false" hidden>{_e(OUTRO_ITEM)}</button></div>')
+            f'<button class="br-button secondary small" type="button" data-outro-item hidden>{_e(CONTINUAR_SEM_ESTE if achou else CONTINUAR_MESMO_ASSIM)}</button></div>')
 
 
 def item_da_linha(n: int, linha: dict) -> str:
@@ -413,14 +417,13 @@ def item_da_linha(n: int, linha: dict) -> str:
         # a primeira e a última opção só aparecem sem JavaScript: com ele, a pessoa usa as opções à vista e o botão do outro item
         item = (f'<label class="sr-only" for="i_{n}">Item do catálogo da linha {n}</label><select id="i_{n}" name="i_{n}" data-em-lista data-vazio="{_e(VER_OUTROS)}">'
                 f'<option value=""{"" if e["escolhido"] else " selected"}>{_e(ESCOLHA_NA_LISTA)}</option>{opcoes}'
-                f'<option value="{SEM_ITEM}"{" selected" if sem_item else ""} data-ja-a-vista>{_e(OUTRO_ITEM)}</option></select>'
-                f'<p class="ajuda" data-segue-com-o-texto{escondido(sem_item)}>{_e(SEGUE_COM_O_TEXTO)}</p>')
+                f'<option value="{SEM_ITEM}"{" selected" if sem_item else ""} data-ja-a-vista>{_e(CONTINUAR_SEM_ESTE)}</option></select>')
     else:
-        item = f'<p class="ajuda">{_e(NAO_ACHAMOS)}</p><input type="hidden" name="i_{n}" value="{SEM_ITEM}">'
+        item = f'<p class="ajuda">{_e(NAO_ACHAMOS)} <span data-segue-sozinho>{_e(SEGUE_SOZINHO)}</span></p><input type="hidden" name="i_{n}" value="{SEM_ITEM}">'
     trocou = "antes" in linha and e["escolhido"]
     confirmacao = (f'<p class="trocou" role="status" data-trocou{escondido(trocou)}>{icone("check", "ic mini")}'
                    f'<span>{_e(MESMO_ITEM if trocou and linha["antes"] == e["escolhido"] else ITEM_TROCADO)}</span></p>' if e["opcoes"] else "")
-    return (f'{escolha}{item}{confirmacao}{cpf}{_acoes_da_linha(n, nada)}<input type="hidden" name="a_{n}" value="{_e(linha.get("aplicada", ""))}">'
+    return (f'{escolha}{item}{confirmacao}{cpf}{_acoes_da_linha(n, nada, achou=bool(e["opcoes"]), aceita=bool(e["opcoes"]) and sem_item)}<input type="hidden" name="a_{n}" value="{_e(linha.get("aplicada", ""))}">'
             f'<input type="hidden" name="c_{n}" value="{_e(linha.get("marca", ""))}">')
 
 
@@ -477,7 +480,7 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
     # sem JavaScript, o Enter aciona o primeiro botão do formulário: ele procura os itens, e nunca abre o pedido
     form = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Pedido" autocomplete="off" data-ui-primeiro-campo data-ui-rascunho="pedido" data-ui-numero="pagina" data-pedido="{CONSULTAS_JUNTAS_DO_PEDIDO}" data-teto="{LINHAS_DO_PEDIDO}" '
             f'data-espera="{_e(ESPERA_DA_LINHA)}" data-item-continua="{_e(ITEM_CONTINUA)}" data-sugere="Para este texto, o sistema sugere" data-sugere-trocar="Trocar por este item" data-ficar="Ficar com o item da linha" data-texto-mudou="{_e(TEXTO_MUDOU)}" data-troca-sem-resposta="{_e(TROCA_SEM_RESPOSTA)}" '
-            f'data-item-repetido="{_e(ITEM_REPETIDO)}" data-texto-repetido="{_e(TEXTO_REPETIDO)}" {no_botao} data-trocado="{_e(ITEM_TROCADO)}" data-falta-n="{_e(FALTA_A_QUANTIDADE)}" data-falta-t="{_e(FALTA_O_TEXTO)}" data-falta-tudo="{_e(FALTA_TUDO)}" data-eliminada="{_e(LINHA_ELIMINADA)}">'
+            f'data-item-repetido="{_e(ITEM_REPETIDO)}" data-texto-repetido="{_e(TEXTO_REPETIDO)}" {no_botao} data-trocado="{_e(ITEM_TROCADO)}" data-mesmo-assim="{_e(CONTINUAR_MESMO_ASSIM)}" data-sem-este="{_e(CONTINUAR_SEM_ESTE)}" data-voltar-atras="{_e(VOLTAR_ATRAS)}" data-falta-n="{_e(FALTA_A_QUANTIDADE)}" data-falta-t="{_e(FALTA_O_TEXTO)}" data-falta-tudo="{_e(FALTA_TUDO)}" data-eliminada="{_e(LINHA_ELIMINADA)}">'
             '<button type="submit" name="acao" value="encaixar" hidden formnovalidate>Encontrar no catálogo</button>'
             f'<input type="hidden" name="token" value="{_e(token)}"><noscript><input type="hidden" name="pagina" value="{secrets.token_hex(8)}"></noscript><input type="hidden" name="linhas" value="{quantas}">'
             f'{secretaria}<p class="explica">{_e(legenda)}</p>'
