@@ -435,3 +435,6 @@ form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(2
 .sub~.area-tabela[aria-label="Pedido"]{margin-top:12px}
 /* na lista sem resultado, o quadro não encosta nos pedidos pela metade */
 .pela-metade+.vazio{margin-top:16px}
+/* em Minha senha, o aviso debaixo de um campo não empurra os outros, e na janela estreita a senha atual fica na linha de cima */
+.filtros:has(#s-atual){align-items:start;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))}
+@media(max-width:1180px){.filtros>.br-input:has(#s-atual){grid-column:1/-1}}
