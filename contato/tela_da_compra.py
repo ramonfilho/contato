@@ -1032,10 +1032,10 @@ DISPENSA_APAGADA, DISPENSA_ESPERA = "Não pode ser escolhida, porque o total pas
 
 
 def _lista_das_formas(compra: dict, ligada: str) -> str:
-    """A lista das formas. Com o total acima do limite, ou enquanto ele não sai, a dispensa por valor aparece apagada, com o porquê."""
+    """A lista das formas, só com o nome. Com o total acima do limite, ou enquanto ele não sai, a dispensa por valor aparece apagada, com o porquê."""
     passou = bool(formas.acima_do_limite(compra))
     apagada = passou or formas.espera_o_valor(compra)
-    opcoes = [(f, f"{nome}. {(DISPENSA_APAGADA if passou else DISPENSA_ESPERA) if apagada and f == formas.DISPENSA else dica}") for f, (nome, dica) in formas.formas_de(compra).items()]
+    opcoes = [(f, f"{nome}. {DISPENSA_APAGADA if passou else DISPENSA_ESPERA}" if apagada and f == formas.DISPENSA else nome) for f, (nome, _) in formas.formas_de(compra).items()]          # a apagada nunca fica no campo fechado, onde o texto era cortado
     return _escolha("forma_da_compra", "Forma da compra", opcoes, "" if apagada and ligada == formas.DISPENSA else ligada, "Escolha a forma da compra", "Escolha a forma da compra.", formas.DISPENSA if apagada else "")
 
 
