@@ -4,7 +4,7 @@ Para que serve: escolher a compra que serve de modelo sem uma tela nem um clique
 dela antes de a lista chegar escolhe na página da compra. A busca inteira, com outros órgãos, continua na página das compras parecidas (contato/tela_compras_parecidas.py).
 Entrada: a fonte da tela, quem está com a página aberta e o número da compra. Na hora de gravar, o que veio no formulário, com a lista assinada pelo servidor.
 Processamento: é a mesma busca da página das compras parecidas, em até PRAZO_S ("Três segundos pode ir para cinco", Ramon, 31/12/2026). Quando a IA responde a tempo, a que ela disse que é a mesma coisa,
-ou a mais parecida, vem escolhida. Quando ela diz que nenhuma tem relação com o pedido, vem escolhido seguir sem modelo. Quando ela não responde a tempo, sai a lista achada pelas palavras, sem aviso
+ou a mais parecida, vem escolhida. Quando ela diz que nenhuma tem relação com o pedido, nada vem escolhido. Seguir sem modelo só vem marcado para quem já escolheu assim. Quando ela não responde a tempo, sai a lista achada pelas palavras, sem aviso
 de erro e sem nenhuma escolhida: o sistema não escolhe no lugar da pessoa.
 Saída: o pedaço da página com as três, e a escolha gravada em nome da pessoa, com a sugestão que ela viu (`sugerida`), para se medir quantas vezes a sugestão da IA foi aceita.
 Quem chama: contato/tela_da_compra.py e contato/tela_do_complemento.py. Como se prova: tests/test_modelo_em_tres.py."""
@@ -28,7 +28,7 @@ PRAZO_DO_VETOR_S = 1.5       # a busca pelo sentido que não chega até aqui sai
 ACAO, CAMPO, SEM = "as_tres", "modelo_da_compra", "sem_modelo"
 PROCURANDO = "O sistema está procurando compras parecidas com este pedido."
 FRASES = {"escolheu": "A que já está escolhida é a mesma coisa que o pedido. Se outra servir melhor, troque aqui.", "parecida": "Nenhuma é igual ao pedido. A mais parecida já está escolhida, e você pode trocar aqui.",
-          "nenhuma": "Nenhuma compra de Contagem tem relação com este pedido. O sistema escreve só com o pedido e a lei, e você pode trocar aqui.", "falhou": "Escolha a que serve de modelo para os documentos."}
+          "nenhuma": "Nenhuma compra de Contagem tem relação com este pedido. Escolha uma assim mesmo, ou siga sem modelo.", "falhou": "Escolha a que serve de modelo para os documentos."}
 CONTINUA_SEM = "Se uma destas servir de modelo, escolha aqui."
 FALTA_ESCOLHER = "Escolha uma das compras, ou siga sem modelo."
 
@@ -100,7 +100,7 @@ def pedaco(tela: Any, fonte: Any, cascata: dict[str, Any], numero: int, segredo:
     disse, compras = lista["modelo_disse"], lista["compras"]
     sugerida = lista["sugerida"] or (compras[0]["chave_compra"] if disse == "parecida" and compras else None)
     disse = "nenhuma" if not compras else disse
-    marcada = escolhida if escolhida == SEM or escolhida in {c["chave_compra"] for c in compras} else sugerida or (SEM if disse == "nenhuma" else "")
+    marcada = escolhida if escolhida == SEM or escolhida in {c["chave_compra"] for c in compras} else sugerida or ""          # seguir sem modelo só vem marcado para quem já escolheu assim (02/01/2027)
     selo = parecidas.selar(segredo, {"u": usuario["id"], "p": numero, "t": p["tipo"], "x": texto or "sem texto", "s": sugerida, "c": [[c["chave_compra"], c["linhas_da_mesma_compra"]] for c in compras]})
     ditas = parecidas._ja_ditas(lista)
 

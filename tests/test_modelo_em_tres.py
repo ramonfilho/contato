@@ -74,10 +74,10 @@ def test_a_parecida_vem_escolhida_e_a_frase_diz_que_nao_e_igual(con, compras, si
     assert [k for k, marcada in _opcoes(html).items() if marcada] == [compras["cha"]] and modelo_em_tres.FRASES["parecida"] in html and "Parecida com o pedido" in html
 
 
-def test_quando_nenhuma_tem_relacao_vem_escolhido_seguir_sem_modelo(con, compras, site, processo, pede):  # noqa: F811
+def test_quando_nenhuma_tem_relacao_nada_vem_escolhido(con, compras, site, processo, pede):  # noqa: F811
     site.juiz(None)
     html = pede()["body"]
-    assert [k for k, marcada in _opcoes(html).items() if marcada] == ["sem_modelo"] and len(_opcoes(html)) == 4
+    assert not any(_opcoes(html).values()) and len(_opcoes(html)) == 4 and "sem_modelo" in _opcoes(html)          # seguir sem modelo só vem marcado para quem já escolheu assim
     r = pede("escolher_o_modelo", lista_do_modelo=_selo(html), modelo_da_compra="sem_modelo")
     assert r["statusCode"] == 303 and "/documento?" in r["headers"]["location"] and "tipo=estudo_tecnico" in r["headers"]["location"]      # sem outro clique, a página de escrever o estudo
     assert [(l["origem"], l["chave_compra"]) for l in _gravadas(con)] == [("sem_modelo", None)]

@@ -341,7 +341,9 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .passos-de-fora .norma,.da-compra-inteira .norma{color:var(--bring-muted);font-size:14.5px}
 /* as três compras que podem servir de modelo, no Complete o pedido e na página da compra. O lugar já nasce com a altura de quase todas, para o que vem abaixo não andar */
 .filtros.completar .as-tres{grid-column:1/-1;min-height:300px;align-content:start}.as-tres label small{display:block;font-size:14px;color:var(--bring-muted)}
-.aprovar .filtros.completar{border:0;padding:0;margin:0;box-shadow:none;background:none}
+/* a compra que serve de modelo, na página da compra: a borda é só a do quadro de fora */
+:is(.aprovar,#modelo-da-compra) .filtros.completar>.as-tres{border:0;padding:0}:is(.aprovar,#modelo-da-compra) .as-tres legend{padding:0}
+:is(.aprovar,#modelo-da-compra) .filtros.completar{border:0;padding:0;margin:0;box-shadow:none;background:none}
 
 /* o que se confirma antes do estudo técnico (02/01/2027) */
 .da-compra .barra-tabela h1{font-size:22px;margin:0}

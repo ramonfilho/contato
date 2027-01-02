@@ -14,3 +14,4 @@
 - O histórico fica também no fim dos preços, da tabela para o processo, das três liberações, do Pronto para publicar e da página Trocar a verba (`historico_no_fim`).
 - Falta ajustar os testes antigos desta página.
 - A frase Preencha este campo só aparece no campo vazio de quem tentou seguir, também na página Trocar a verba, e sai quando a verba é escolhida (`compra.css`, `mudouAVerba` em `compra.js` e `pagina_da_verba`). A recusa sem verba não fala mais da opção de registro de preços, que saiu da tela.
+- A compra que serve de modelo fica com uma borda só na página da compra (`compra.css`). Seguir sem modelo só vem marcado para quem já escolheu assim, também quando a IA diz que nenhuma das três tem relação com o pedido (`pedaco` em `contato/modelo_em_tres.py`).
