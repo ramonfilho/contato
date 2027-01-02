@@ -85,13 +85,13 @@
 .da-compra details>summary{cursor:pointer;font-weight:600;padding:6px 0}.da-compra .vazia .abrir{padding:6px 0}
 
 /* as etapas com o responsável e o prazo */
-.lista-etapas li{display:grid;grid-template-columns:34px minmax(110px,.9fr) minmax(0,1.6fr) minmax(96px,.8fr) minmax(110px,1fr) 104px 138px;gap:4px 14px;align-items:center;padding:10px 0;border-top:1px solid var(--bring-soft);font-size:15px;scroll-margin-top:140px}
+.lista-etapas li{display:grid;grid-template-columns:34px minmax(110px,.9fr) minmax(0,1.6fr) minmax(96px,.8fr) minmax(110px,1fr) 104px 212px;gap:4px 14px;align-items:center;padding:10px 0;border-top:1px solid var(--bring-soft);font-size:15px;scroll-margin-top:140px}
 .lista-etapas li:first-child{border-top:0}
 .lista-etapas small{display:block;color:var(--bring-muted);font-size:14px;line-height:1.2}
 .lista-etapas em{color:var(--bring-muted);font-style:normal}
 .lista-etapas .depois .sit{color:var(--bring-muted)}
 .lista-etapas .passou{color:#8A1500;font-weight:600}
-.lista-etapas .muda{text-align:right}.lista-etapas .muda .br-button{max-width:100%;white-space:normal}
+.lista-etapas .muda{text-align:right}.lista-etapas .muda .br-button{white-space:nowrap}
 .lista-etapas .campos-da-etapa{grid-column:2/-1;grid-template-columns:minmax(0,1fr) 190px auto;align-items:end;background:var(--bring-bg);border-radius:12px;padding:14px 16px}
 #sei .campos-da-etapa,#sei p+p{margin-top:12px}
 #forma{margin-bottom:16px}#forma>p{margin:0 0 6px}#forma>p .br-button{margin-left:10px}.mudar-a-forma{margin-top:12px;background:var(--bring-bg);border-radius:12px;padding:14px 16px}
@@ -199,10 +199,10 @@ div[data-muda]{display:contents}html:has([data-prepara]){overflow-anchor:none}
 @media(max-width:1000px){.lista-precos>.cabeca-precos{display:none}.lista-precos>.item-preco>summary{grid-template-columns:repeat(2,minmax(0,1fr))}.item-preco .nome{grid-column:1/-1}.item-preco .celula.num{text-align:left}
 .item-preco .celula[data-rotulo]::before{content:attr(data-rotulo);display:block;font-size:14px;font-weight:400;color:var(--bring-muted)}.dentro-do-item{padding-left:20px}}
 @media(max-width:1180px){.duas{grid-template-columns:minmax(0,1fr)}.folha{grid-template-columns:minmax(0,1fr)}.indice{display:none}
-.lista-etapas li{grid-template-columns:34px minmax(0,1fr) minmax(0,1.4fr) auto}.lista-etapas .dono,.lista-etapas .resp,.lista-etapas .prazo{grid-column:auto}.lista-etapas .dono{grid-column:2}
+.lista-etapas li{grid-template-columns:34px minmax(0,1fr) minmax(0,1.4fr) 212px}.lista-etapas .muda{grid-area:1/4}.lista-etapas .dono,.lista-etapas .resp,.lista-etapas .prazo{grid-column:auto}.lista-etapas .dono{grid-column:2}
 .linha-compra{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 @media(max-width:760px){.etapas li>a>span,.etapas li>span>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.etapas li>a,.etapas li>span{padding:0}.etapas i{width:26px;height:26px}.etapas li+li::before{top:12px}.fita{position:static}
-.linha-compra,.lista-etapas li,.lista-etapas .campos-da-etapa,.documentos-da-compra li,.as-aprovacoes li{grid-template-columns:minmax(0,1fr)}.lista-etapas .dono,.lista-etapas .campos-da-etapa{grid-column:auto}.folha .texto{padding:4px 16px 12px}}
+.linha-compra,.lista-etapas li,.lista-etapas .campos-da-etapa,.documentos-da-compra li,.as-aprovacoes li{grid-template-columns:minmax(0,1fr)}.lista-etapas li{grid-template-columns:minmax(0,1fr) auto}.lista-etapas li>:not(strong,.muda){grid-column:1/-1}.lista-etapas li>strong{grid-column:1}.lista-etapas .muda{grid-area:2/2}.folha .texto{padding:4px 16px 12px}}
 /* o arquivo anexado e o texto de copiar */
 .para-copiar{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px 28px;background:#fff;border:1px solid var(--bring-soft);border-radius:12px;padding:12px 18px;margin:12px 0}
 .para-copiar>div{display:grid;gap:8px;align-content:space-between}.para-copiar p{margin:0}
