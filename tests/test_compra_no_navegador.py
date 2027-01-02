@@ -230,7 +230,6 @@ def test_a_verba_escrita_no_texto_leva_ao_campo_e_todos_os_documentos_mudam(nave
     velha, nova = [orcamento_da_prefeitura.codigo(dict(l)) + "." + l["fonte"] for l in con.execute("SELECT * FROM dotacao_do_orcamento WHERE unidade = '1131' AND natureza = '33903000' ORDER BY ordem LIMIT 2").fetchall()]
     da_pessoa = {"usuario_id": con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]}
     compra = faz("pedido.abrir", **da_pessoa, secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])["id"]
-    faz("complemento.ler", **da_pessoa, processo_id=compra)          # a pessoa passa pela página do pedido antes de escolher a verba, e é aí que as sugestões nascem
     assert faz("complemento.trocar_verba", **da_pessoa, processo_id=compra, dotacao={"codigos": [velha]})["feito"]
     faz("compras_para_escolher.escolher", **da_pessoa, processo_id=compra, tipo="estudo_tecnico", origem="sem_modelo", mostradas=[], texto_buscado="cadeira de rodas")
     escrito = faz("documento.comecar", **da_pessoa, processo_id=compra, tipo="estudo_tecnico")["documento_id"]
