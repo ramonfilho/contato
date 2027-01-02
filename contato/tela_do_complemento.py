@@ -560,10 +560,10 @@ def _que_nao_mudam_mais(campos: dict[str, str], enviado: dict[str, Any], c: dict
     """[(campo, o que a pessoa escreveu)]: o que a página aberta antes dos preços enviou diferente do que vale e que não se grava mais ali. `grava` são os assuntos que ainda entram."""
     p, saem = c["pedido"], []
     motivo, e, plano, verba = (p.get(k) or {} for k in ("motivo", "entrega", "linha_do_plano", "dotacao"))
-    if "data" not in grava and campos.get("data", "").strip() and enviado["motivo"]["data"] != (motivo.get("data") or ""):
+    if "data" not in grava and campos.get("data") and enviado["motivo"]["data"] != (motivo.get("data") or ""):
         saem.append(("Data", campos["data"]))
     if "entrega" not in grava:
-        servico, n, prazo = e.get("servico"), campos.get("partes", "").strip(), campos.get("prazo_dias", "").strip()
+        servico, n, prazo = e.get("servico"), campos.get("partes", ""), campos.get("prazo_dias", "")
         varias = n not in ("", "1") and "cada_dias" in campos
         if n and (n != str(e.get("partes") or "") or varias and campos["cada_dias"] != str(e.get("cada_dias") or "")):
             saem.append(("Número de etapas" if servico else "Número de entregas", n + (f", {dict(INTERVALOS).get(campos['cada_dias'], '')}" if varias else "")))
@@ -576,7 +576,7 @@ def _que_nao_mudam_mais(campos: dict[str, str], enviado: dict[str, Any], c: dict
         if dela != _tamanhos_escritos(vale["partes"]) or v.get("confirmado") and not vale["confirmado"]:
             saem.append((f"Quantos de cada {v['nome']}" + tc._se(itens.get(v["item_id"], ""), " de ", ""), ", ".join(f"{nome}: {quantos}" for nome, quantos in dela) or "em branco"))
     if "plano" not in grava:
-        dito, demanda = campos.get("plano", ""), " ".join(campos.get("demanda", "").split())
+        dito, demanda = campos.get("plano", ""), campos.get("demanda", "")
         linhas, outra = [demanda_no_plano.qual(l) for l in plano.get("linhas") or []], demanda != (plano.get("demanda") or "")
         igual = plano.get("confirmado") and (bool(plano.get("fora_do_plano")) if dito == "fora" else not plano.get("fora_do_plano") and (dito in linhas if "/" in dito else not (linhas and outra)))
         if dito and not igual or demanda and outra:

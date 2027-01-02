@@ -485,7 +485,7 @@ def test_o_envio_que_cai_sempre_para_depois_de_tres_e_o_texto_volta_no_formulari
     p.pg.click("button[value=abrir]")
     p.pg.wait_for_url("**/compras/compras", timeout=30_000)
     assert casa.quantos("POST", "/pedido", acao="abrir") == 4 and not con.execute("SELECT 1 FROM processo").fetchall()
-    expect(p.pg.locator(".ui-faixa")).to_contain_text("está guardado, e volta quando você abrir Novo pedido")      # o que aconteceu, e onde está o texto
+    expect(p.pg.locator(".ui-faixa")).to_contain_text("está em Pedidos pela metade. Clique em Continuar.")      # o que aconteceu, e onde está o texto
     casa.cai = 0
     p.continua_o_pedido()
     expect(p.pg.locator("#i_1-campo")).to_be_visible()
