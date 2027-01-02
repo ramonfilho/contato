@@ -972,6 +972,8 @@ def test_os_comportamentos_valem_na_pagina_da_compra(casa, navegador, largura): 
     compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
     p.abrir("/compras")
     pg.locator(f"a[href*='processo={compra}']").first.click()
+    pg.wait_for_url("**/completar?*")          # o pedido ainda não foi confirmado, e Continuar leva a ele. O nome da compra, no alto, leva à página dela
+    pg.locator(".fita a.nome").click()
     pg.wait_for_url("**/compra?*")
     casa.demora = 0.8
     pg.fill("#c-sei", "2026.0001")
