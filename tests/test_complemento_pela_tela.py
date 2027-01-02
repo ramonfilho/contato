@@ -1,6 +1,7 @@
 """A página Complete o pedido no banco de teste, do pedido aberto até o documento de formalização da demanda, com o modelo de mentira (27/12/2026)."""
 from __future__ import annotations
 
+import base64
 import html
 import json
 import re
@@ -9,9 +10,10 @@ from decimal import Decimal
 
 import pytest
 
-from contato import acesso_do_piloto, complemento_do_pedido, db, orcamento_da_prefeitura, tela_do_complemento
+from contato import acesso_do_piloto, complemento_do_pedido, db, orcamento_da_prefeitura, tela_do_complemento, tela_do_documento
 from contato import tela_do_piloto as tela
 from tests import medidas_de_mentira
+from tests.test_dotacao_da_compra import texto_do_pdf
 from tests.test_pedido_pelo_catalogo import (  # noqa: F401 - con e fonte são as peças de teste de lá
     CHAVES,
     abre,
@@ -65,13 +67,32 @@ def _campos(corpo: str) -> dict[str, str]:
     return campos | ({"prazo_uteis": "1"} if 'name="prazo_uteis" type="checkbox" value="1" checked' in corpo else {})
 
 
+def com_o_cadastro(con) -> None:  # noqa: F811
+    """O cargo e a matrícula de quem pede. Sem eles o papel não sai."""
+    con.execute("UPDATE usuario SET cargo = 'Assistente', matricula = '123' WHERE email = 'saude@teste.invalid'")
+    con.commit()
+
+
+def no_pdf(fonte, sessao, pedido) -> str:  # noqa: F811
+    """O papel que a pessoa baixa, desde 02/01/2027 o único lugar em que o documento do pedido aparece inteiro."""
+    r = tratar(fonte, "/documento/baixar", consulta=f"processo={pedido}&tipo=pedido", sessao=sessao)
+    assert r["statusCode"] == 200 and r["headers"]["content-type"] == "application/pdf", r["headers"]
+    return " ".join(texto_do_pdf(base64.b64decode(r["body"])).split())
+
+
+def _partes(con, fonte, pedido) -> str:  # noqa: F811
+    """O texto do documento do pedido antes de virar PDF, que também existe enquanto falta preencher."""
+    quem = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
+    return "\n".join(f'{p["titulo"]}\n{p["texto"]}' for p in tela_do_documento._do_pedido(fonte.compra(quem, int(pedido))))
+
+
 def test_do_pedido_aberto_ao_documento_da_demanda_em_dois_cliques(con, fonte, saude, pedido, monkeypatch):  # noqa: F811
     """A pessoa diz que a compra está no plano e confirma. O modelo só ordena as opções da verba, e o motivo é um clique, que escreve a frase."""
     orcamento_da_prefeitura.carregar(con)
     ditas = {}
     monkeypatch.setattr(tela, "perguntar_ao_modelo", lambda perguntas, falhas: ditas.update(perguntas) or {"dotacao": "DOTACOES: 2, 1, 3"})
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
-    assert "Linha 7" not in corpo and 'type="date"' not in corpo and "data-falta-o-porque" in corpo and 'data-perguntar="dotacao"' in corpo
+    assert "Linha 7" not in corpo and 'type="date"' not in corpo and "data-a-frase hidden" in corpo and 'data-perguntar="dotacao"' in corpo
     assert not re.search(r'name="plano" type="radio" value="[^"]*" checked', corpo), "o sistema não responde pela pessoa"
     primeira, segunda = re.findall(r'name="dotacao" type="radio" value="(1131[\d.]+)"', corpo)[:2]
     trocado = tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "modelo"}, sessao=saude)["body"]
@@ -86,31 +107,33 @@ def test_do_pedido_aberto_ao_documento_da_demanda_em_dois_cliques(con, fonte, sa
 
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
     assert "data-perguntar" not in corpo
-    campos = _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225"}
+    campos = _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "seguir", "endereco": "Rua Dois, 225", "aconteceu": "contrato"}
     recusa = tratar(fonte, "/completar", "POST", campos | {"data": "01/01/2020"}, sessao=saude)
     assert 'value="01/01/2020"' in recusa["body"] and 'value="31/02/2099"' in tratar(fonte, "/completar", "POST", campos | {"data": "31/02/2099"}, sessao=saude)["body"]
     assert recusa["statusCode"] == 400 and "já passou" in recusa["body"] and 'value="sim" checked' in recusa["body"]
-    sem_o_plano = tratar(fonte, "/completar", "POST", {k: v for k, v in campos.items() if k != "plano"}, sessao=saude)
-    assert sem_o_plano["statusCode"] == 400 and "diga se a compra está no plano anual" in sem_o_plano["body"]
-    antes = tratar(fonte, "/documento", consulta=f"processo={pedido}&tipo=pedido", sessao=saude)["body"]
-    assert all(falta in re.sub(r"<[^>]+>", "", antes) for falta in complemento_do_pedido.CONFIRMAR.values())
-    r = tratar(fonte, "/completar", "POST", campos | {"aconteceu": "contrato"}, sessao=saude)
+    sem_o_plano = tratar(fonte, "/completar", "POST", {k: v for k, v in campos.items() if k != "plano"} | {"acao": "confirmar"}, sessao=saude)
+    assert sem_o_plano["statusCode"] == 400 and re.search(r"data-pergunta-do-que-falta.*?Plano anual.*?deseja seguir sem preencher", sem_o_plano["body"], re.S), "a página pergunta antes de seguir"
+    antes = _partes(con, fonte, pedido)
+    assert all(falta in antes for falta in complemento_do_pedido.CONFIRMAR.values())
+    r = tratar(fonte, "/completar", "POST", campos, sessao=saude)
     assert r["statusCode"] == 303, re.findall(r'message-title">([^<]*)', r["body"])
 
-    papel = tratar(fonte, "/documento", consulta=f"processo={pedido}&tipo=pedido", sessao=saude)["body"]
+    assert "[FALTA: o cargo e a matrícula, na tela Usuários]" in _partes(con, fonte, pedido)       # quem assina ainda não tem cargo no cadastro
+    com_o_cadastro(con)
+    papel = no_pdf(fonte, saude, pedido)
     for frase in ("Documento de formalização da demanda", "A Secretaria Municipal de Saúde precisa de 20 unidades de papel sulfite a4, porque o contrato atual vence.",
                   "Esta compra está no plano anual de contratações.", "Rua Dois, 225", segunda, "A contratação precisa estar pronta até"):
-        assert frase in papel, frase
+        assert frase.replace(" ", "") in papel.replace(" ", ""), frase
     assert not re.search("prioridade|outro pedido|artigo 7", papel), "os dois dados do GovPlan saíram, e o papel não diz que segue o artigo que os pede"
-    lido = re.sub(r"<[^>]+>", " ", papel).lower().split("documento de formalização")[1].split("modelo dos documentos")[0]
+    lido = _partes(con, fonte, pedido).lower().split("modelo dos documentos")[0]
     assert not re.search(r"confirmar (a|o|os) |não confirmou|sugerida|o que aconteceu para precisar", lido) and "a confirmar pela ccoaf antes da reserva" in lido
-    assert "o cargo e a matrícula, na tela Usuários" in papel       # quem assina ainda não tem cargo no cadastro, e o papel mostra
+    assert "[falta" not in lido and "na tela Usuários" not in papel
 
 
 def test_fora_do_plano_o_papel_e_o_lembrete_pedem_a_aprovacao_do_planejamento(fonte, saude, pedido):  # noqa: F811
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
     assert "Fora do plano, a compra precisa da aprovação do secretário de Planejamento" in corpo
-    campos = _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "registro", "plano": "fora"}
+    campos = _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "seguir", "endereco": "Rua Dois, 225", "dotacao": "registro", "plano": "fora"}
     assert tratar(fonte, "/completar", "POST", campos, sessao=saude)["statusCode"] == 303
     compra = tratar(fonte, "/compra", consulta=f"processo={pedido}", sessao=saude)["body"]
     assert complemento_do_pedido.FORA_DO_PLANO in compra and "Peça o sim do secretário de Planejamento" in compra
@@ -121,9 +144,11 @@ def test_a_portaria_do_cadastro_chega_ao_papel_e_a_quem_elabora(con, fonte, saud
     quem = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
     central = con.execute("SELECT id FROM usuario WHERE email = 'central@teste.invalid'").fetchone()["id"]
     assert fonte.identificar_usuario(central, quem, "Agente administrativo", "1234-5", "Portaria 12/2026") == {"mudou": True}
-    papel = tratar(fonte, "/documento", consulta=f"processo={pedido}&tipo=pedido", sessao=saude)["body"]
+    campos = _campos(tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "aconteceu": "contrato", "dotacao": "registro"}
+    assert tratar(fonte, "/completar", "POST", campos, sessao=saude)["statusCode"] == 303, "com o cadastro completo e tudo preenchido, a página não pergunta nada"
+    papel = no_pdf(fonte, saude, pedido)
     assert "saude de teste, Agente administrativo, matrícula 1234-5, Portaria 12/2026" in papel
-    assert "[FALTA" not in papel or "confirmar o motivo" in papel
+    assert "[FALTA" not in papel and "confirmar o motivo" not in papel
     lida = fonte.compra(quem, int(pedido))
     assert lida["quem_elabora"]["edital"] == {"nome": "saude de teste", "cargo": "Agente administrativo", "matricula": "1234-5", "portaria": "Portaria 12/2026"}
     assert "Portaria 12/2026" in tratar(fonte, "/usuarios", sessao=saude)["body"] or lida["pessoas"][str(quem)]["portaria"] == "Portaria 12/2026"
@@ -233,14 +258,14 @@ def test_a_pesquisa_que_chega_antes_da_pagina_nao_apaga_as_sugestoes(con, fonte,
 
 
 def test_quem_confirma_volta_a_compra_sem_nenhuma_pergunta_do_preco(con, fonte, saude, pedido):  # noqa: F811
-    """A tela de escolha do modelo saiu do caminho em 31/12/2026: quem confirma vai sempre para a compra, com o modelo que estava escolhido no Complete o pedido (contato/modelo_em_tres.py)."""
+    """A tela de escolha do modelo saiu do caminho em 31/12/2026: o modelo se escolhe na própria página do pedido. Desde 02/01/2027, quem avança sem escolher cai na etapa 2 (contato/tela_do_complemento.py, para_onde_avanca)."""
     def confirma(**mais):
         corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
-        campos = _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "registro"} | mais
+        campos = _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "seguir", "endereco": "Rua Dois, 225", "dotacao": "registro"} | mais
         r = tratar(fonte, "/completar", "POST", campos, sessao=saude)
         assert r["statusCode"] == 303, re.findall(r'message-title">([^<]*)', r["body"])
         return r["headers"]["location"].split("/")[-1]
-    assert confirma() == f"compra?processo={pedido}&feito=completo"                      # a pesquisa das medidas ainda não terminou, e ninguém espera por ela
+    assert re.fullmatch(rf"compras-parecidas\?processo={pedido}(&.*)?", confirma())                      # a pesquisa das medidas ainda não terminou, e ninguém espera por ela
     da_compra = lambda: tratar(fonte, "/compra", consulta=f"processo={pedido}&feito=completo", sessao=saude)["body"]
     assert "completo. Os documentos já saem com estes dados." in da_compra()
     _pesquisou(con, pedido, medidas_de_mentira.PESQUISA)          # a pesquisa que chega depois de confirmar também não vira pergunta
@@ -281,8 +306,10 @@ def test_quem_nao_tem_unidade_no_orcamento_escreve_a_dotacao_a_mao(con, fonte, m
     numero = re.search(r"processo=(\d+)", aberto["headers"]["location"]).group(1)
     corpo = tratar(fonte, "/completar", consulta=f"processo={numero}", sessao=chefia)["body"]
     assert _campos(corpo)["dotacao"] == "outra" and "Procure a verba." in corpo
-    certo = _campos(corpo) | {"token": tok(chefia), "processo": numero, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "outra"}
-    for escrito, frase in (("", "escolha a verba da compra"), ("2069", "começa pelo número da unidade"), ("1021", "começa pelo número da unidade"), ("material de consumo", "começa pelo número da unidade")):
+    certo = _campos(corpo) | {"token": tok(chefia), "processo": numero, "acao": "seguir", "endereco": "Rua Dois, 225", "dotacao": "outra"}
+    vazia = tratar(fonte, "/completar", "POST", certo | {"dotacao_outra": "", "acao": "confirmar"}, sessao=chefia)
+    assert vazia["statusCode"] == 400 and re.search(r"data-pergunta-do-que-falta.*?Verba.*?deseja seguir sem preencher", vazia["body"], re.S), "a página pergunta antes de seguir sem a verba"
+    for escrito, frase in (("2069", "começa pelo número da unidade"), ("1021", "começa pelo número da unidade"), ("material de consumo", "começa pelo número da unidade")):
         volta = tratar(fonte, "/completar", "POST", certo | {"dotacao_outra": escrito}, sessao=chefia)
         assert volta["statusCode"] == 400 and frase in html.unescape(volta["body"]), escrito
     codigo = "1021.04.122.0001.2001.33903000"

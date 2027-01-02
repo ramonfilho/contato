@@ -8,7 +8,7 @@ import pytest
 
 from contato import complemento_do_pedido, db, demanda_no_plano, plano_anual
 from contato import tela_do_piloto as tela
-from tests.test_complemento_pela_tela import HOJE, _campos, con, fonte, pedido, saude, tok, tratar  # noqa: F401 - as peças de teste de lá
+from tests.test_complemento_pela_tela import com_o_cadastro, no_pdf, HOJE, _campos, con, fonte, pedido, saude, tok, tratar  # noqa: F401 - as peças de teste de lá
 
 ANO = HOJE.year                                                     # o plano de semear_plano é o deste ano
 LINHA = {"id_pca": "p", "ano": 2026, "numero": 458, "classe": "SERVIÇOS DE MANUFATURA DE FUNDIDOS, CARIMBOS", "valor": 2500.0}
@@ -73,8 +73,15 @@ def _confirma(fonte, saude, pedido, **mais):  # noqa: F811
     return tratar(fonte, "/completar", "POST", campos, sessao=saude)
 
 
+@pytest.fixture(autouse=True)
+def _quem_pede(request):
+    if "pedido" in request.fixturenames:
+        request.getfixturevalue("pedido")
+        com_o_cadastro(request.getfixturevalue("con"))
+
+
 def _no_papel(fonte, saude, pedido) -> str:  # noqa: F811
-    return html.unescape(tratar(fonte, "/documento", consulta=f"processo={pedido}&tipo=pedido", sessao=saude)["body"])
+    return no_pdf(fonte, saude, pedido)
 
 
 def _marcado(bloco: str) -> list[str]:
