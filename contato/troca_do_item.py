@@ -15,6 +15,7 @@ from decimal import Decimal
 from typing import Any
 
 from contato import estudo_dispensado, etapas_da_compra, forma_da_compra
+from contato.falta_no_pedido import SEGUIU
 
 CANCELADO = "cancelado"                              # o campo de campo_da_compra, na etapa pedido
 JA_CANCELADO = "Este pedido foi cancelado, e nada muda mais nele"
@@ -248,7 +249,8 @@ def devolver_o_escrito(a: Any, usuario_id: int, processo_id: int, gravadas: Sequ
     if not trocas:
         return
     sugeridas = {(g["assunto"], g["item_id"]): g for g in gravadas}
-    for g in a.execute("SELECT DISTINCT ON (assunto, item_id) id, assunto, item_id, valor, origem FROM complemento_do_pedido WHERE processo_id = %s AND confirmado AND id <= %s ORDER BY assunto, item_id, id DESC",
+    for g in a.execute("SELECT DISTINCT ON (assunto, item_id) id, assunto, item_id, valor, origem FROM complemento_do_pedido WHERE processo_id = %s "
+                       "AND (confirmado OR assunto IN ('entrega', 'dotacao') AND valor->>'seguiu' IS NOT NULL) AND id <= %s ORDER BY assunto, item_id, id DESC",
                        (processo_id, trocas[-1]["corte"]["complemento"])).fetchall():
         mudou = [m for t in trocas if t["corte"]["complemento"] >= g["id"] for m in t["mudou"]]
         nova, valor, origem, opcoes = sugeridas.get((g["assunto"], g["item_id"])), g["valor"], DE_ANTES, []
@@ -260,6 +262,7 @@ def devolver_o_escrito(a: Any, usuario_id: int, processo_id: int, gravadas: Sequ
         elif g["assunto"] == "entrega":
             valor = {**{k: x for k, x in valor.items() if k != "servico"}, **e_servico}
         elif g["assunto"] == "dotacao":
+            valor = {SEGUIU: True} if valor.get(SEGUIU) else valor          # a que ela deixou vazia continua vazia
             opcoes = [o for o in ([nova["valor"], *nova["opcoes"]] if nova else []) if o.get("codigo") and o != valor]
         elif g["assunto"] != "variacao" or g["item_id"] in {m["item_id"] for m in mudou if outro_item(m)}:          # o plano anual é do item, e a pessoa responde de novo
             continue

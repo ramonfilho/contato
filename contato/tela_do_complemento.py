@@ -108,6 +108,12 @@ def para_o_rascunho(campos: dict[str, str]) -> dict[str, str]:
     return {k: v for k, v in campos.items() if DA_PAGINA.fullmatch(k)}
 
 
+def _a_entrega(c: dict) -> dict:
+    """A entrega do pedido, para ler e para mudar. Vazia quando ninguém a gravou ainda, como na compra que recebeu a verba antes de a página do pedido abrir."""
+    c["pedido"]["entrega"] = c["pedido"]["entrega"] or {"endereco": "", "partes": "", "prazo_dias": "", "prazo_uteis": True, "origem": ""}
+    return c["pedido"]["entrega"]
+
+
 def com_o_rascunho(c: dict) -> dict:
     """O que a pessoa escreveu e não confirmou volta por cima da sugestão, campo a campo. A parte que ela não tocou segue com a sugestão, e o modelo ainda a troca."""
     campos = (c.get("rascunho") or {}).get("campos") or {}
@@ -118,7 +124,7 @@ def com_o_rascunho(c: dict) -> dict:
     if dela:
         com_o_motivo_dela(c, dela)
     da_entrega = {k: v for k, v in enviado["entrega"].items() if k in campos}
-    c["pedido"]["entrega"].update(da_entrega)
+    _a_entrega(c).update(da_entrega)
     por_item = _com_os_tamanhos_dela(c, enviado)
     c["enviado"] = {k: campos[k] for k in NOMES_DO_ENVIO if k in campos}
     tocou = {"motivo": dela, "entrega": da_entrega, "variacao": por_item, "plano": "plano" in campos or "demanda" in campos, "dotacao": any(k in campos for k in DA_VERBA), "quem-pede": any(k in campos for k in tela_de_quem_pede.DO_ENVIO), "modelo-da-compra": campos.get(modelo_em_tres.CAMPO)}
@@ -307,11 +313,11 @@ def bloco_da_dotacao(c: dict, faltam: list[str] | None = None) -> str:
     conhecidas.update({d["codigo"]: d for d in opcoes})
     vistas = [_verba_na_tela(d, conhecidas, da_lei) for d in ditas]
     # a primeira fica marcada entre as opções, e o resto vai para a lista de baixo
-    marcada = "registro" if registro else next((v["codigo"] for v in vistas if v["codigo"] in da_lista), "outra" if ditas or not opcoes or enviado.get("dotacao") == "outra" else da_lista[0] if c.get("sem_ia") else "")
+    marcada = "registro" if registro else next((v["codigo"] for v in vistas if v["codigo"] in da_lista), "outra" if ditas or not opcoes or enviado.get("dotacao") == "outra" or atual.get("seguiu") else da_lista[0] if c.get("sem_ia") else "")
     mais = list({v["codigo"]: v for v in vistas if v["codigo"] != marcada}.values())
     falta_a_lei = f'<p class="ajuda" data-ano-da-lei>A lei do orçamento de {c["ano_da_compra"]} ainda não está no sistema, e os códigos são os de {c["ano_da_lei"]}.</p>' if c.get("ano_da_lei") and c["ano_da_lei"] != c["ano_da_compra"] else ""
-    titulo = _nome_da_parte("Verba da compra (dotação orçamentária)", atual if opcoes or registro else None)
-    return (f'<fieldset data-assunto="dotacao" data-da-verba>{titulo}{_de_onde(atual if atual.get("origem") else None)}{falta_a_lei}'
+    titulo = _nome_da_parte("Verba da compra (dotação orçamentária)", atual if (opcoes or registro) and not atual.get("seguiu") else None)
+    return (f'<fieldset data-assunto="dotacao" data-da-verba>{titulo}{_de_onde(atual if atual.get("origem") and not atual.get("seguiu") else None)}{falta_a_lei}'
             f'<div class="obrigatorio{" sem-preencher" if "verba" in (faltam or []) else ""}" data-obrigatorio="verba" data-nome="{falta_no_pedido.NOMES["verba"]}">' + "".join(_opcao("dotacao", d["codigo"], _nome_da_verba(d), d["codigo"] == marcada, n, d["codigo"]) for n, d in enumerate(opcoes))
             + _opcao("dotacao", "outra", "Nenhuma destas. Procurar na lei do orçamento" if opcoes else "Procurar na lei do orçamento", marcada == "outra", 8)
             # a opção saiu da tela (Ramon, 02/01/2027, Decisão 415). Só a compra que já a tinha marcada continua a mostrá-la, para não perder a resposta
@@ -471,7 +477,7 @@ def _so_lido(assunto: str, nome: str, texto: str, mais: str = "") -> str:
 def _os_campos(base: str, cascata: dict, compra: dict, c: dict, faltam: list[str]) -> str:
     """Até o estudo técnico, tudo se preenche."""
     itens = {i["id"]: i for i in c["itens"]}
-    return (f'{bloco_do_motivo(c, faltam=faltam, compra=compra)}{bloco_do_pedido(compra)}{_bloco_da_entrega(c["pedido"]["entrega"], c["opcoes"].get("entrega", []), faltam)}'
+    return (f'{bloco_do_motivo(c, faltam=faltam, compra=compra)}{bloco_do_pedido(compra)}{_bloco_da_entrega(_a_entrega(c), c["opcoes"].get("entrega", []), faltam)}'
             f'{"".join(_bloco_da_variacao(v, itens[v["item_id"]], "tamanhos" in faltam) for v in c["pedido"]["variacoes"] if v["item_id"] in itens)}{bloco_do_plano(c, faltam)}{bloco_da_dotacao(c, faltam)}{lista_da_lei(c)}')
 
 
@@ -486,7 +492,7 @@ def _os_que_ainda_mudam(base: str, cascata: dict, compra: dict, c: dict, faltam:
     o_dia = not m or "motivo" in abertos or "data" in abertos          # com o campo do dia aberto a frase não aparece, e o que ela escreveu nele pode não ser uma data
     motivo = bloco_do_motivo(c, com_o_dia=o_dia, faltam=faltam, tambem="" if o_dia or not m.get("data") else complemento_do_pedido.prazo_do_motivo(m), compra=compra)
     if not e or "endereco" in abertos or "entrega" in abertos:
-        entrega = _bloco_da_entrega(e or {"endereco": "", "partes": "", "prazo_dias": "", "prazo_uteis": True, "origem": ""}, c["opcoes"].get("entrega", []), faltam)
+        entrega = _bloco_da_entrega(_a_entrega(c), c["opcoes"].get("entrega", []), faltam)
     else:
         prazo = f'{"Uma vez só" if str(e["partes"]) == "1" else f"""Em {e["partes"]} vezes, uma a cada {e["cada_dias"]} dias"""}, em até {e["prazo_dias"]} {"dias úteis" if e.get("prazo_uteis") else "dias"}.'
         entrega = (f'<fieldset data-assunto="entrega"><legend>{"Onde o serviço será feito" if e.get("servico") else "Entrega"}</legend>'
@@ -618,7 +624,7 @@ def _depois_dos_precos(tela: Any, campos: dict[str, str], fonte: Any, usuario_id
             aviso = _aviso_do_que_nao_mudou(perdidos, True, tc.AVISOS["dotacao_mudou"] if da_dotacao.get("voltou") else "")
             return tela._resposta(200, pagina(base=base, cascata=cascata, compra=compra, c=fonte.complemento(usuario_id, numero), editou=aviso))
         if not retorno.get("recusado") and not faltam:
-            return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=dotacao_mudou" if da_dotacao.get("voltou") else _depois_de_guardar(base, compra, compra, cascata))
+            return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=dotacao_mudou" if da_dotacao.get("voltou") else _depois_de_guardar(base, compra, compra, cascata) + ("&feito=endereco" if retorno.get("mudou") else ""))          # a página aonde o Continuar leva diz o que foi guardado
         erro = "" if faltam else f"{'A verba foi gravada, e o resto não' if gravou_a_verba else 'Nada foi gravado'}: {retorno['recusado']}."
         if gravou_a_verba:
             c = fonte.complemento(usuario_id, numero)
@@ -669,7 +675,7 @@ def com_o_digitado(c: dict, enviado: dict[str, Any]) -> dict:
     c["mexeu"], c["perguntas"] = "motivo dotacao plano", {}
     if c["pedido"]["motivo"]:
         com_o_motivo_dela(c, enviado["motivo"])
-    c["pedido"]["entrega"].update(enviado["entrega"])
+    _a_entrega(c).update(enviado["entrega"])
     _com_os_tamanhos_dela(c, enviado)
     return c
 
