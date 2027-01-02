@@ -41,7 +41,7 @@ def trocar_endereco(con: db.Conexao, usuario_id: int, processo_id: int, *, ender
     faltam = [c for a, campos in falta_no_pedido.DO_ASSUNTO.items() for c in campos if c in vazios and (a in abertos or a == "dotacao" or c in ("motivo", "endereco") and a in antes)]
     if seguir is False and "verba" in faltam and not etapas_da_compra.pode_trocar_a_verba({"id": usuario.id, "papel": usuario.papel}, compra_em_andamento.ler(con, usuario_id, processo_id)):
         faltam.remove("verba")          # a pergunta só cita o que esta pessoa preenche nesta página (02/01/2027)
-    responde = None if quem_pede is None else responsavel_do_pedido.conferir(con, usuario_id, p["secretaria_id"], p["responsavel"], quem_pede)
+    responde = None if quem_pede is None else responsavel_do_pedido.conferir(con, usuario_id, p["secretaria_id"], p["aberto_por"], p["responsavel"], quem_pede)
     sem_responsavel = responde["falta"] if responde else falta_no_pedido.falta_no_responsavel(p["responsavel"])
     if seguir is False and (faltam or sem_responsavel):
         return {"feito": False, "faltam": [*(["responsavel"] if sem_responsavel else []), *faltam]}

@@ -505,7 +505,7 @@ def _o_pedido(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, A
         ([i["tipo"] for i in itens], [i["codigo"] for i in itens])).fetchall()}
     for i in itens:
         i.update({c: classes.get((i["tipo"], i["codigo"]), {}).get(c) for c in ("classe_nome", "grupo_nome")})
-    return {"secretaria": achado["slug"], "nome": achado["nome"], "prefeitura": achado["prefeitura"], "itens": itens, "gravadas": gravadas, "responsavel": responde, "secretaria_id": achado["secretaria_id"], "etapa": etapa["para_etapa"] if etapa else None, "outros_pedidos": [{**o, "itens": (o["itens"] or "")[:60]} for o in outros], "rascunho": dict(rascunho) if rascunho else None}
+    return {"secretaria": achado["slug"], "nome": achado["nome"], "prefeitura": achado["prefeitura"], "itens": itens, "gravadas": gravadas, "responsavel": responde, "secretaria_id": achado["secretaria_id"], "aberto_por": achado["aberto_por"], "etapa": etapa["para_etapa"] if etapa else None, "outros_pedidos": [{**o, "itens": (o["itens"] or "")[:60]} for o in outros], "rascunho": dict(rascunho) if rascunho else None}
 
 
 def _gravadas(v: db.Conexao, processo_id: int, todas: bool = False) -> list[dict[str, Any]]:
@@ -651,7 +651,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, demanda: str | No
     return {"itens": p["itens"], "secretaria": p["nome"], "outros_pedidos": p["outros_pedidos"], "pedido": no_formato(p["gravadas"], p["itens"]), "opcoes": {g["assunto"]: _opcoes_da_tela(g) for g in p["gravadas"]},
             "perguntas": {k: t for k, t in pergunta.items() if k in abertas and p["itens"]}, "rascunho": _rascunho_da_tela(p, usuario_id), "do_item_de_antes": era_do_item,
             "lei": [[verba_da_compra.escrito(d), d["nome_da_acao"], d["natureza"], d["unidade"]] for d in map(da_lei, lei)], "ano_da_lei": ano_da_lei, "ano_da_compra": ano, "plano": _plano_da_tela(con, p, ano, demanda),
-            "visto": max((g["id"] for g in p["gravadas"]), default=0), "quem_pede": responsavel_do_pedido.da_tela(con, usuario_id, p["secretaria_id"])}
+            "visto": max((g["id"] for g in p["gravadas"]), default=0), "quem_pede": responsavel_do_pedido.da_tela(con, usuario_id, p["secretaria_id"], p["aberto_por"])}
 
 
 def _rascunho_da_tela(p: dict[str, Any], usuario_id: int) -> dict[str, Any] | None:
@@ -1047,7 +1047,7 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
     if not ainda_muda(p["etapa"]):
         raise ComplementoInvalido(NAO_MUDA_MAIS)
     _se_outra_confirmou(p["gravadas"], usuario_id, visto)
-    responde = None if quem_pede is None else responsavel_do_pedido.conferir(con, usuario_id, p["secretaria_id"], p["responsavel"], quem_pede)
+    responde = None if quem_pede is None else responsavel_do_pedido.conferir(con, usuario_id, p["secretaria_id"], p["aberto_por"], p["responsavel"], quem_pede)
     faltam, sem_responsavel = _vazios(p, motivo, entrega, plano, dotacao), responde["falta"] if responde else falta_no_pedido.falta_no_responsavel(p["responsavel"])
     faltam = [c for c in falta_no_pedido.NOMES if c in faltam or c == "tamanhos" and any(v.get("confirmado") is False for v in variacoes)]
     if seguir is False and (faltam or sem_responsavel):
