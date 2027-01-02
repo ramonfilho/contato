@@ -201,13 +201,33 @@ def por_que_nao_aprova(compra: Mapping[str, Any]) -> str:
     return ESPERA_PARA_APROVAR if gravada(compra) == DISPENSA and espera_o_valor(compra) else ""
 
 
-def acima_do_limite(compra: Mapping[str, Any], ano: int | None = None) -> tuple[Decimal, Decimal] | None:
+def sem_preco(compra: Mapping[str, Any]) -> list[tuple[int, str]]:
+    """[(o número, o nome)] dos itens que ainda não têm preço. A soma da pesquisa não conta com eles, e por isso ela não é o valor da compra. Na obra com a planilha da engenharia o valor não vem destes preços."""
+    if obra.e_de_engenharia(compra):
+        return []
+    nomes = {i["id"]: str(i.get("texto") or "") for i in compra.get("itens") or []}
+    return [(i["item_id"], nomes.get(i["item_id"], "")) for i in (compra.get("precos") or {}).get("itens") or [] if i["total"] is None]
+
+
+def dispensa_sem_preco(compra: Mapping[str, Any]) -> list[tuple[int, str]]:
+    """Os itens sem preço que seguram o PDF da justificativa e o do mapa na dispensa por valor: com um deles ninguém sabe se a compra cabe no limite. A aprovação não espera, porque o preço só se põe na
+    etapa dos preços, que vem depois dela, e o setor de compras não fecha o valor com item sem preço (pesquisa_de_precos.o_que_impede). As outras formas não têm limite de valor."""
+    return sem_preco(compra) if gravada(compra) == DISPENSA else []
+
+
+def dito_sem_preco(faltam: Sequence[tuple[int, str]]) -> str:
+    """Falta o preço de “camiseta” e de mais 1 item."""
+    nome, resto = faltam[0][1], len(faltam) - 1
+    return f"Falta o preço de “{nome[:60]}”" + (f" e de mais {resto} {'item' if resto == 1 else 'itens'}" if resto else "")
+
+
+def acima_do_limite(compra: Mapping[str, Any], ano: int | None = None, *, com_os_fracos: bool = False) -> tuple[Decimal, Decimal] | None:
     """(o total, o limite) quando a dispensa por valor não cabe. Basta a soma dos itens com preço firme já passar: o que falta só aumenta o total. O item sem base só entra depois que o setor de compras fecha
-    os preços, porque até lá um preço só não decide a forma (sem_base)."""
+    os preços, porque até lá um preço só não decide a forma (sem_base). `com_os_fracos` conta com ele antes disso, só para segurar o papel."""
     if obra.e_de_engenharia(compra) or obra.espera_a_engenharia(compra):
         total = valor_da_compra(compra)
     else:
-        fracos = set() if valor_fechado(compra) else {n for n, _, _ in _itens_sem_base(compra)}
+        fracos = set() if com_os_fracos or valor_fechado(compra) else {n for n, _, _ in _itens_sem_base(compra)}
         firmes = [i for i in (compra.get("precos") or {}).get("itens") or [] if i["total"] is not None and not i.get("provisorio") and i.get("falta") in PRECO_PRESTA and i.get("item_id") not in fracos]
         total = sum((Decimal(str(i["total"])) for i in firmes), Decimal(0)) if firmes else None
     if total is None or total < (teto := limite(compra, ano)[0]):

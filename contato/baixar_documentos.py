@@ -10,6 +10,7 @@ nenhum pronto, são recusados com uma frase. Com na_tela=1, que é o clique no b
 from __future__ import annotations
 
 import base64
+import html
 import io
 import re
 import zipfile
@@ -66,7 +67,7 @@ def tem_mapa(compra: dict) -> bool:
 
 def _enviados(compra: dict) -> list[str]:
     def vai(tipo: str) -> bool:
-        if _barrado(compra, tipo):
+        if _barrado(compra, tipo) or tc.pdf_preso("", compra, tipo):
             return False
         if tipo == papel.MAPA:
             return bool(compra["precos"]) and not papel.e_rascunho(compra, tipo)
@@ -87,7 +88,7 @@ def _um(fonte: Any, usuario_id: int, compra: dict, cascata: dict, tipo: str) -> 
 
 
 def _o_papel(fonte: Any, usuario_id: int, compra: dict, cascata: dict, tipo: str, numero: int, prefeitura: str) -> bytes | None:
-    if _barrado(compra, tipo):
+    if _barrado(compra, tipo) or tc.pdf_preso("", compra, tipo):
         return None
     if tipo == papel.MAPA:
         pesquisa = fonte.precos(usuario_id, numero) if tem_mapa(compra) else None
@@ -133,6 +134,8 @@ def _nao_saiu(tela: Any, base: str, cascata: dict, compra: dict, tipo: str, falt
     elif tipo not in (TODOS, obra.FOLHA):
         texto, destino = "Ver o documento", f"{tc.DOCUMENTO}?processo={numero}&tipo={tipo}" + ("#falta-no-papel" if tipo in papel.SO_COMPLETO else "")
         aviso = "O PDF não sai, porque a dispensa por valor passou do limite." if _barrado(compra, tipo) else "O PDF ainda não sai, porque este documento não está pronto."
+    if preso := tc.pdf_preso("", compra, tipo):
+        texto, destino, aviso = "Ver os preços", html.unescape(preso[1]), f"O PDF ainda não sai. {preso[0]}."
     if falta:
         aviso = f'O PDF ainda não sai. Falta preencher: {", ".join(falta)}.'
     return tela._em_json(409, {"aviso": aviso, "link": [texto, base + destino]}) if na_tela else tela._redireciona(base, destino)
@@ -149,7 +152,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         quais = prontos(compra) if tipo == TODOS else [tipo]
         feitos = list(fila.map(lambda t: _um(fonte, usuario_id, compra, cascata, t), quais))
     referencia, na_tela, saiu = compra["processo"]["referencia"].replace("/", "-"), consulta.get("na_tela") == "1", any(isinstance(f, bytes) for f in feitos)
-    if not saiu and (na_tela or tipo not in (TODOS, papel.MAPA)):
+    if not saiu and (na_tela or tipo not in (TODOS, papel.MAPA) or tc.pdf_preso("", compra, tipo)):
         return _nao_saiu(tela, base, cascata, compra, tipo, feitos[0] if tipo != TODOS else [], na_tela)
     if not saiu:          # o que ainda não existe não sai por endereço nenhum
         return tela._resposta(404, visual.pagina_de_erro("Ainda não há o que baixar", SEM_NENHUM if tipo == TODOS else SEM_MAPA, base, cascata))
@@ -165,6 +168,8 @@ def bloco_de_baixar(base: str, compra: dict, de: str = "", cascata: dict | None 
     onde = lambda t: f"{tc.pagina_do_documento(base, compra, t, de)}{'#falta-no-papel' if t != 'pedido' else '#primeiro-vazio' if completa else ''}"  # noqa: E731
     fora = [f'<a href="{onde(t)}">{tc._e(etapas.nome_do_documento(compra, t))}</a>' for t in incompletos(compra)]
     falta = f'<p>Ainda não {"saem" if len(fora) > 1 else "sai"} em PDF, porque falta preencher: {" e ".join(fora)}.</p>' if fora else ""
+    if tc.pdf_preso(base, compra, "estudo_tecnico"):
+        falta += f'<p>A justificativa ainda não sai em PDF. {tc.botao_de_baixar(base, compra, "estudo_tecnico", pequeno=True)}</p>'
     vao = ["Mapa de preços" if t == papel.MAPA else "Folha dos papéis da engenharia" if t == obra.FOLHA else "Justificativa da compra sem estudo novo" if papel.nome_no_papel(compra, t) == papel.JUSTIFICATIVA else etapas.nome_do_documento(compra, t) for t in prontos(compra)]
     if not vao:
         return f'<div class="baixar-todos">{falta}{tc.completar_o_pedido(base, compra) if completa and "pedido" in incompletos(compra) else ""}</div>'

@@ -207,7 +207,22 @@ def completar_o_pedido(base: str, compra: dict, mais: str = "") -> str:
     return f'<a class="br-button secondary small" href="{pagina_do_pedido(base, compra)}#primeiro-vazio"{mais}>Completar o pedido</a>'
 
 
+def pdf_preso(base: str, compra: dict, tipo: str) -> tuple[str, str] | None:
+    """(o que falta, aonde se resolve) quando a dispensa por valor segura o PDF: um item sem preço, ou, na justificativa, o total que já passou do limite antes de o setor de compras o fechar.
+    O pedido, a folha da obra e o estudo que alguém escreveu não dependem do valor."""
+    if tipo in ("todos", "pedido", obra.FOLHA) or tipo == "estudo_tecnico" and not dispensado.sem_estudo_novo(compra):
+        return None
+    numero = compra["processo"]["id"]
+    if faltam := formas.dispensa_sem_preco(compra):
+        return formas.dito_sem_preco(faltam), f"{endereco(base, PRECOS, numero, item=faltam[0][0])}#item-{faltam[0][0]}"
+    if tipo == "estudo_tecnico" and formas.gravada(compra) == formas.DISPENSA and not formas.valor_fechado(compra) and formas.acima_do_limite(compra, com_os_fracos=True):
+        return "O valor passou do limite da dispensa", endereco(base, PRECOS, numero)
+    return None
+
+
 def botao_de_baixar(base: str, compra: dict, tipo: str, texto: str = "Baixar em PDF", aviso: str = "PDF baixado.", pequeno: bool = False) -> str:
+    if preso := pdf_preso(base, compra, tipo):
+        return f'<a class="br-button secondary{" small" if pequeno else ""}" href="{preso[1]}">{icone("info")}<span>PDF: {_e(preso[0][0].lower() + preso[0][1:])}</span></a>'
     if compra.get("por_preencher"):          # quem diz é a página do documento (tela_do_documento.pagina): o papel espera o que alguém ainda pode preencher, e o aviso dela mostra o que é
         return f'<a class="br-button secondary{" small" if pequeno else ""}" href="#falta-no-papel">{icone("info")}<span>Preencher antes do PDF</span></a>'
     return (f'<a class="br-button secondary{" small" if pequeno else ""}" href="{endereco(base, BAIXAR, compra["processo"]["id"], tipo=tipo)}" data-ui-baixa="{"zip" if tipo == "todos" else "pdf"}" data-aviso="{_e(aviso)}">'
@@ -633,6 +648,8 @@ def responder_a_justificativa(base: str, cascata: dict, compra: dict, *, rota: s
                     f'<a class="br-button secondary" href="{abre}" data-abre="devolver">Devolver com o motivo</a>')
     texto = "" if so_os_botoes else "".join(f"<p>{_e(p)}</p>" for p in dispensado.justificativa(compra).split("\n\n"))
     texto += f'<p id="por-que-nao-aprova"><strong>{impede}</strong></p>' if impede else ""
+    if not impede and (faltam := formas.dispensa_sem_preco(compra)):          # o preço só se põe na etapa seguinte, e por isso a aprovação não espera por ele
+        texto += f"<p>{_e(formas.dito_sem_preco(faltam))}. Ele entra na etapa seguinte, e o PDF só sai depois.</p>"
     return (f'<section class="aprovar" id="responder" aria-labelledby="h-resp"><h2 id="h-resp">{"A sua resposta" if so_os_botoes else titulo}</h2>{antes}{texto}<div class="acoes-linha">{responde}</div>'
             + formulario_de_devolver(base, cascata, compra, rota=rota, de=de, por=s["vez"], aberto=devolvendo, para_quem="à secretaria", **campos) + "</section>")
 
@@ -769,7 +786,7 @@ def _documentos(base: str, cascata: dict, compra: dict, s: dict) -> str:
             aberta = s["numero"] >= etapas.ORDEM["pesquisa-de-precos"] + 1
             precos = compra["precos"] if aberta else None
             fechada = s["numero"] > etapas.ORDEM["pesquisa-de-precos"] + 1
-            valor = "O valor vem da planilha da engenharia." if compra.get("de_obra") and obra.valor(compra) is not None else f'Valor da compra: {visual.reais(visual.Decimal(str(precos["total"])))}.' if precos and precos.get("total") is not None else "O valor da compra sai daqui." if s["momento"] != etapas.DA_ENGENHARIA else "O valor vem da planilha da engenharia."
+            valor = "O valor vem da planilha da engenharia." if compra.get("de_obra") and obra.valor(compra) is not None else f"{formas.dito_sem_preco(faltam)}." if precos and (faltam := formas.sem_preco(compra)) else f'Valor da compra: {visual.reais(visual.Decimal(str(precos["total"])))}.' if precos and precos.get("total") is not None else "O valor da compra sai daqui." if s["momento"] != etapas.DA_ENGENHARIA else "O valor vem da planilha da engenharia."
             linhas += linha("Pesquisa de preços", etiqueta("ok", "check", "Fechada") if fechada else etiqueta("info", "clock", "Aberta") if aberta else etiqueta_do_estado("nao"), valor,
                             endereco(base, PRECOS, numero, de=de) if aberta else None)
     from contato import baixar_documentos  # aqui dentro, porque ele abre este arquivo
