@@ -193,8 +193,8 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 .vazio .br-button{margin-top:6px}
 .br-message.danger{display:flex;gap:12px;align-items:flex-start;background:#FDEDEA;color:#6B0E00;border-left:6px solid var(--err);border-radius:10px;padding:14px 16px;margin-bottom:12px}
 .br-message.danger .icon{color:var(--err)}.br-message .content{flex:1;display:grid}
-.br-message.warning{display:flex;gap:12px;align-items:flex-start;background:#FFF5C2;color:#2B2300;border-left:6px solid var(--warn);border-radius:10px;padding:14px 16px;margin-bottom:12px}
-.br-message.warning :is(.icon,.content){margin:0;padding:0;min-width:0}.br-message.warning .icon{width:auto}.br-message[hidden]{display:none}
+.br-message.warning{display:flex;gap:12px;align-items:flex-start;background:#F1F4F7;color:#26323C;border-left:6px solid #8A9BA8;border-radius:10px;padding:14px 16px;margin-bottom:12px}
+.br-message.warning :is(.icon,.content){margin:0;padding:0;min-width:0}.br-message.warning .icon{display:none}.ui-faixa[data-ui-aviso="atencao"]{border-color:#8A9BA8!important;background:#F1F4F7!important}.ui-faixa[data-ui-aviso="atencao"]>.ui-icone{display:none}.br-message[hidden]{display:none}
 .br-message .message-title{font-weight:600}
 @keyframes brilho{to{background-position:-300% 0}}
 

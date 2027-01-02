@@ -12,7 +12,7 @@ from datetime import date, timedelta
 import pytest
 
 from contato import avisos_da_compra as avisos
-from contato import documento_em_pdf
+from contato import baixar_documentos, documento_em_pdf
 from contato.etapas_da_compra import O_QUE_FALTA_DE_FORA
 from contato.lambdas import compras_banco
 from tests.test_compra_em_andamento import SENHA, abrir, acesso, andar, ate, banco, certo, com_precos, escolher, escrever, nomear, papel, piloto, quem  # noqa: F401
@@ -86,6 +86,15 @@ def test_quem_e_de_outra_secretaria_nao_baixa_e_o_rascunho_sai_so_na_pagina_dele
     assert site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=edital")["statusCode"] == 303
     pagina = site.pagina("saude", "/documento", f"processo={compra}&tipo=estudo_tecnico")
     assert pagina.count("Baixar em PDF") == 2 and f"/documento/baixar?processo={compra}&tipo=estudo_tecnico" in pagina
+
+
+def test_o_que_ainda_nao_existe_nao_sai_por_endereco_nenhum(site, quem):  # noqa: F811
+    compra = abrir(quem["saude"])
+    com_precos(quem["saude"], compra)          # os preços são procurados adiantado, e o mapa ainda não existe
+    for tipo, frase in (("mapa_de_precos", baixar_documentos.SEM_MAPA), ("todos", baixar_documentos.SEM_NENHUM)):
+        r = site.abre("saude", "/documento/baixar", f"processo={compra}&tipo={tipo}")
+        assert r["statusCode"] == 404 and frase in r["body"]
+    assert "Baixar todos os prontos" not in site.pagina("saude", "/compra", f"processo={compra}")
 
 
 def test_os_avisos_da_lista_seguem_a_compra(site, quem, monkeypatch):  # noqa: F811

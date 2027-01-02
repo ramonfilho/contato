@@ -1163,6 +1163,7 @@
     if (!a) { cliqueNaLinha(e); return; }
     if (a.hasAttribute('data-ui-sair')) esqueceTudo();
     if (!linkQueTroca(a, e)) return;
+    if (viagem && viagem.forma && !viagem.foi) { e.preventDefault(); return; }      // o envio ainda espera a pintura, uns 50 milissegundos, e o link o largava sem gravar nada
     if (a.hasAttribute('data-ui-alvo')) { e.preventDefault(); espera(a, carrega($(a.getAttribute('data-ui-alvo')), a.href, {})); return; }
     if (a.hasAttribute('data-ui-baixa')) { e.preventDefault(); baixa(a, { url: a.href, opcoes: {} }); return; }
     if (a.hasAttribute('data-ui-voltar')) voltaAoLugar(a);

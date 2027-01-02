@@ -66,6 +66,11 @@ def sem_disputa(forma: str) -> bool:
     return forma in FORMAS and forma != LICITACAO
 
 
+def sugere_outra(vale: Mapping[str, Any]) -> bool:
+    """A sugestão do sistema é outra forma. Sem base não há sugestão."""
+    return vale.get("tem_base", True) and vale["sugestao"] != vale["forma"]
+
+
 # Os grupos do Catálogo Federal que são obra ou serviço de engenharia, e os itens que ele pôs neles e não são: pneu, coleta de lixo, móvel, rede de computador e aluguel de máquina
 _GRUPO_DE_ENGENHARIA = re.compile(r"^\s*(tipos especiais de servicos de constru|servicos gerais de constru|servicos? de preparacao do local da constru|montagem e instalacao de constru|servicos de engenharia\b)")
 _NAO_E_ENGENHARIA, _REFORMA_DE_QUADRA = {4030, 10170, 13200, 13692, 14265}, 30315
@@ -177,6 +182,25 @@ def sugestao(compra: Mapping[str, Any], ano: int | None = None) -> tuple[str, st
     return LICITACAO, f"O valor estimado é {reais(float(total))}, e a dispensa só vai até menos de {reais(float(teto))}{de_que}."
 
 
+def espera_o_valor(compra: Mapping[str, Any]) -> bool:
+    """A pesquisa de algum item ainda corre, como logo depois de a quantidade mudar: até o total sair, ninguém sabe se a dispensa por valor cabe. O item pesquisado que ficou sem preço não espera mais nada,
+    e a obra tem o valor da planilha."""
+    if obra.e_de_engenharia(compra) or obra.espera_a_engenharia(compra) or valor_fechado(compra):
+        return False
+    itens = (compra.get("precos") or {}).get("itens") or []
+    return not itens or any(i.get("provisorio") or i.get("falta") == "sem_pesquisa" for i in itens)
+
+
+def por_que_nao_escolhe(compra: Mapping[str, Any]) -> str:
+    """Por que a dispensa por valor aparece apagada na lista das formas: o total passou do limite, ou ainda não saiu."""
+    return por_que_nao_cabe(compra) or (ESPERA_O_VALOR if espera_o_valor(compra) else "")
+
+
+def por_que_nao_aprova(compra: Mapping[str, Any]) -> str:
+    """Por que a justificativa da dispensa por valor ainda não pode ser aprovada: sem o total, ninguém sabe se ela cabe no limite (Ramon, 02/01/2027, às 10:44). Vazio nas outras formas."""
+    return ESPERA_PARA_APROVAR if gravada(compra) == DISPENSA and espera_o_valor(compra) else ""
+
+
 def acima_do_limite(compra: Mapping[str, Any], ano: int | None = None) -> tuple[Decimal, Decimal] | None:
     """(o total, o limite) quando a dispensa por valor não cabe. Basta a soma dos itens com preço firme já passar: o que falta só aumenta o total. O item sem base só entra depois que o setor de compras fecha
     os preços, porque até lá um preço só não decide a forma (sem_base)."""
@@ -205,6 +229,9 @@ def barrada(compra: Mapping[str, Any], ano: int | None = None) -> bool:
 
 
 SEM_VALOR = "O valor da compra ainda não está pronto, e por isso o sistema não sugere a forma."
+SEM_PRECO = "O sistema não achou preço para todos os itens, e por isso não sugere a forma."
+ESPERA_O_VALOR = "O valor da compra ainda não está pronto. A dispensa por valor só pode ser escolhida quando ele sair."
+ESPERA_PARA_APROVAR = "O valor da compra ainda não está pronto. A dispensa por valor só pode ser aprovada quando ele sair."
 SEM_PLANILHA = "O valor vem da planilha da engenharia. Se ele ficar abaixo de {teto}, o sistema muda para dispensa sozinho."
 
 
@@ -218,6 +245,14 @@ def por_que_sem_base(compra: Mapping[str, Any]) -> str:
     return f"O sistema não sugere a forma, porque o item “{texto}” está fora do Catálogo Federal e {tem}. Para sugerir, ele precisa de pelo menos {PRECOS_QUE_BASTAM}.{mais}"
 
 
+def por_que_sem_valor(compra: Mapping[str, Any]) -> str:
+    """A frase única de quando o sistema não sugere a forma, a que vale naquele momento."""
+    if espera_o_valor(compra):
+        return ESPERA_O_VALOR
+    sem_preco = not obra.espera_a_engenharia(compra) and any(i.get("falta") == "sem_preco" for i in (compra.get("precos") or {}).get("itens") or [])
+    return por_que_sem_base(compra) or (SEM_PRECO if sem_preco else SEM_VALOR)
+
+
 def da_compra(compra: Mapping[str, Any], ano: int | None = None) -> dict[str, Any]:
     """A forma que vale agora. Vale a que a pessoa escolheu. Sem escolha, até o valor fechar, vale a sugestão de agora, e depois a que o sistema gravou no fechamento.
     A compra de antes desta mudança, que já passou dos preços, continua como licitação até alguém dizer outra coisa."""
@@ -225,7 +260,7 @@ def da_compra(compra: Mapping[str, Any], ano: int | None = None) -> dict[str, An
     escolha, seguiu, fechou = dita.get("escolha"), dita.get("do_sistema"), valor_fechado(compra)
     forma = escolha["valor"] if escolha else (seguiu or LICITACAO) if fechou or dela is None else dela[0]
     return {"forma": forma, "escolha": escolha, "motivo": dita.get("motivo") or "" if escolha and forma in (*PEDEM_MOTIVO, ATA) else "", "sugestao": dela[0] if dela else LICITACAO,
-            "porque": dela[1] if dela else SEM_PLANILHA.format(teto=regras_do_edital.reais(float(limite(compra, ano)[0]))) if obra.e_de_engenharia(compra) else por_que_sem_base(compra) or SEM_VALOR, "tem_base": dela is not None}
+            "porque": dela[1] if dela else SEM_PLANILHA.format(teto=regras_do_edital.reais(float(limite(compra, ano)[0]))) if obra.e_de_engenharia(compra) else por_que_sem_valor(compra), "tem_base": dela is not None}
 
 
 def gravada(compra: Mapping[str, Any]) -> str:

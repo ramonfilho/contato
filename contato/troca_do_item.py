@@ -10,7 +10,6 @@ Saída: {"trocou": quantas linhas}. O pedido cancelado fica no campo `cancelado`
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 from typing import Any
@@ -23,6 +22,8 @@ SO_QUEM_ABRIU = "Só quem abriu o pedido pode cancelar"
 DA_PESSOA = "Escrito por quem fez o pedido."         # a origem do que ela escreveu ou mudou (complemento_do_pedido._gravar_o_conferido)
 DE_ANTES = "Estava no pedido antes da troca do item. Confira."
 CAMPOS = ("tipo", "codigo", "descricao", "texto", "quantidade", "unidade")
+ESCRITO = "escrito"                                  # dentro do corte da edição: os textos escritos à mão que o pedido já tinha
+CONFERIU = {"motivo": "conferiu_o_motivo", "forma": "conferiu_o_motivo_da_forma"}          # os campos de campo_da_compra que guardam a edição depois da qual ela disse que o texto está certo
 TABELAS = {"complemento": "complemento_do_pedido", "modelo": "escolha_da_compra_parecida", "documento": "documento_do_processo", "andamento": "andamento_da_compra", "campo": "campo_da_compra"}
 
 
@@ -42,18 +43,40 @@ def so_ajusta(t: Mapping[str, Any]) -> bool:
     return all(m["antes"] and (not m["depois"] or not outro_item(m)) for m in t["mudou"])
 
 
-def motivo_por_conferir(trocas: Sequence[Mapping[str, Any]], itens: Iterable[Mapping[str, Any]], motivo: Mapping[str, Any], texto: str) -> bool:
-    """O motivo que a pessoa escreveu cita um item que saiu, ou a quantidade de antes. O texto fica como está, e a página pede para conferir."""
-    de_agora, dito = {str(i["texto"]).casefold()[:60] for i in itens}, str(texto or "").casefold()
-    for t in trocas or ():
-        if motivo.get("confirmado") and str(motivo.get("em") or "") > t["feita_em"]:          # ela já confirmou depois desta edição
-            continue
-        for m in (m for m in t["mudou"] if m["antes"]):
-            nome, era = m["antes"]["texto"].casefold()[:60], m["antes"]["quantidade"].replace(".", ",")
-            outra_conta = m["depois"] and m["antes"]["quantidade"] != m["depois"]["quantidade"] and re.search(rf"(?<![\d,.]){re.escape(era)}(?![\d,.]*\d)", dito)
-            if nome in dito and (nome not in de_agora or outra_conta):
-                return True
-    return False
+def _limpo(texto: Any) -> str:
+    return " ".join(str(texto or "").split())
+
+
+def por_conferir(compra: Mapping[str, Any], qual: str, texto: Any, em: str = "") -> int:
+    """O número da última edição do pedido, se este texto escrito à mão é de antes dela e a pessoa não mexeu nele nem o confirmou depois. Senão, zero. O sistema não procura adivinhar o que o texto cita.
+    `em` é a hora em que o texto foi gravado, e só serve para a edição feita antes de 02/01/2027, às 13h, que não guardava os textos."""
+    t = (compra.get("trocas") or [None])[-1]
+    if not t or not _limpo(texto) or (compra.get("campos") or {}).get("pedido", {}).get(CONFERIU[qual]) == str(t["id"]):
+        return 0
+    eram = t["corte"].get(ESCRITO)
+    return t["id"] if (_limpo(texto) in eram if eram is not None else str(em or "") <= t["feita_em"]) else 0
+
+
+def _o_que_estava_escrito(a: Any, processo_id: int, trocas: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Os textos do pedido antes desta edição: o motivo, o motivo da forma da compra e o que ela ainda não confirmou. O rascunho de outra pessoa o banco não mostra."""
+    linhas = a.execute("SELECT valor->>'motivo' AS um, valor->>'outro' AS dois FROM complemento_do_pedido WHERE processo_id = %s AND assunto = 'motivo' "
+                       "UNION SELECT valor, NULL FROM campo_da_compra WHERE processo_id = %s AND campo = %s "
+                       "UNION SELECT campos->>'motivo', campos->>'outro' FROM rascunho_do_complemento WHERE processo_id = %s", (processo_id, processo_id, forma_da_compra.MOTIVO, processo_id)).fetchall()
+    return sorted({*(trocas[-1]["corte"].get(ESCRITO) or [] if trocas else []), *(_limpo(l[k]) for l in linhas for k in ("um", "dois"))} - {""})
+
+
+def texto_certo(con: Any, usuario_id: int, processo_id: int, *, qual: str, troca: int) -> dict[str, Any]:
+    """A pessoa leu o texto escrito à mão depois de o pedido mudar, e ele continua valendo. `troca` é a edição que a página mostrava: a que veio depois dela pede outra conferência."""
+    from contato import acesso_do_piloto, compra_em_andamento, db
+    if qual not in CONFERIU:
+        raise compra_em_andamento.CompraInvalida("este texto não se confirma aqui")
+    usuario, cadastro = acesso_do_piloto.usuario_por_id(con, usuario_id), compra_em_andamento.do_cadastro(con, usuario_id, processo_id)
+    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        compra, pode = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro), etapas_da_compra.pode_mudar_a_forma if qual == "forma" else etapas_da_compra.pode_mudar_o_endereco
+        if not pode({"id": usuario.id, "papel": usuario.papel}, compra) or troca not in {t["id"] for t in compra["trocas"]}:
+            raise compra_em_andamento.CompraInvalida("Este texto não muda mais, ou o pedido é outro. Abra a página de novo")
+        compra_em_andamento._gravar_campo(a, usuario_id, processo_id, "pedido", CONFERIU[qual], str(troca), db.agora_iso())
+    return {"feito": True}
 
 
 def no_banco(v: Any) -> bool:
@@ -167,6 +190,7 @@ def trocar_item(con: Any, usuario_id: int, processo_id: int, *, itens: Any, vist
         cortes = {nome: a.execute(f"SELECT COALESCE(max(id), 0) AS n FROM {tabela} WHERE processo_id = %s", (processo_id,)).fetchone()["n"] for nome, tabela in TABELAS.items()}
         if ajusta:          # o modelo e o que ela preencheu continuam valendo: o corte deles fica onde estava
             cortes.update({nome: int(compra["trocas"][-1]["corte"][nome]) if compra["trocas"] else 0 for nome in ("modelo", "complemento")})
+        cortes[ESCRITO] = _o_que_estava_escrito(a, processo_id, compra["trocas"])
         titulo = processo_da_compra._titulo_do_pedido([(l["tipo"], l["codigo"], l["descricao"], Decimal(l["quantidade"]), l["texto"], l["unidade"]) for l in [*(depois[n] for n in antes if n in depois), *novas]])
         a.execute("INSERT INTO troca_do_item (processo_id, mudou, refaz, corte, titulo, usuario_id, feita_em) VALUES (%s, %s, %s, %s, %s, %s, %s)",
                   (processo_id, Jsonb(mudou), Jsonb(refaz), Jsonb(cortes), titulo, usuario_id, agora))
@@ -252,7 +276,7 @@ def o_que_era_do_item(v: Any, processo_id: int, rascunho: Mapping[str, Any] | No
                        "ORDER BY assunto, item_id, id DESC", (processo_id, trocas[-1]["corte"]["complemento"])).fetchall():
         mudou = [m for t in trocas if t["corte"]["complemento"] >= g["id"] for m in t["mudou"]]
         era = next((m["antes"] for m in mudou if m["item_id"] == g["item_id"] and outro_item(m)), None)
-        if g["assunto"] == "motivo" and (no_campo is None or no_campo["motivo"] != g["valor"].get("motivo")) and g["origem"] in (DA_PESSOA, DE_ANTES) and _cita(mudou, g["valor"].get("motivo")) and complemento.motivo_da_pessoa(
+        if g["assunto"] == "motivo" and (no_campo is None or no_campo["motivo"] != g["valor"].get("motivo")) and g["origem"] in (DA_PESSOA, DE_ANTES) and complemento.motivo_da_pessoa(
                 g["valor"], quem, itens_de_antes(itens, [t for t in trocas if t["corte"]["complemento"] >= g["id"]])):
             saida.append({"nome": "Motivo", "texto": g["valor"]["motivo"]})
         elif g["assunto"] == "variacao" and era:
@@ -270,10 +294,6 @@ def o_que_corrigiu(v: Any, compra: Mapping[str, Any]) -> list[dict[str, str]]:
     return [dict(l) for l in v.execute(
         "SELECT titulo, texto FROM (SELECT DISTINCT ON (documento_id, ordem) documento_id, ordem, titulo, texto, por FROM parte_do_documento WHERE processo_id = %s AND documento_id <= %s ORDER BY documento_id, ordem, id DESC) p "
         "WHERE por = 'pessoa' AND texto <> '' ORDER BY documento_id DESC, ordem", (compra["processo"]["id"], compra["trocas"][-1]["corte"]["documento"])).fetchall()]
-
-
-def _cita(mudou: Iterable[Mapping[str, Any]], texto: Any) -> bool:
-    return any(m["antes"]["texto"].casefold()[:60] in str(texto or "").casefold() for m in mudou if m["antes"])
 
 
 def cancelar(con: Any, usuario_id: int, processo_id: int) -> dict[str, Any]:

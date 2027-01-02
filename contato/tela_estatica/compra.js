@@ -147,9 +147,10 @@
   // as três compras que podem servir de modelo (contato/modelo_em_tres.py): a página as pede assim que abre, e elas entram com a melhor já escolhida. Ninguém espera por elas para usar o resto
   todos('[data-as-tres]').forEach(function (lugar) {
     var f = lugar.closest('form'), ate = Date.now() + 60000, daVez = null;
-    // quem foi cadastrar uma pessoa e voltou acha marcada a compra que tinha escolhido. Ela não vai no rascunho do banco, e vem da cópia da aba
+    // a compra marcada vai no rascunho do banco, e volta em data-escolhida. A cópia da aba é mais nova: cobre quem saiu e voltou antes de o rascunho chegar ao banco, e quem foi cadastrar uma pessoa
     try {
-      var copia = JSON.parse(sessionStorage.getItem('completar:' + f.getAttribute('data-de-quem') + ':' + f.elements.processo.value)), marcada = copia && copia.longe && new URLSearchParams(copia.escrito).get('modelo_da_compra');
+      var copia = JSON.parse(sessionStorage.getItem('completar:' + f.getAttribute('data-de-quem') + ':' + f.elements.processo.value)), oMotivoDela = $('[data-frases]', f),
+        marcada = copia && (copia.longe || Date.now() - copia.quando < 60000 && oMotivoDela && copia.frases === JSON.stringify(JSON.parse(oMotivoDela.getAttribute('data-frases')))) && new URLSearchParams(copia.escrito).get('modelo_da_compra');
       if (marcada) { lugar.setAttribute('data-escolhida', marcada); }
     } catch (erro) { /* o navegador não deixa guardar nada na aba */ }
     var deNovo = function () { if (Date.now() < ate) { setTimeout(pede, 1000); } };
@@ -173,6 +174,11 @@
     document.addEventListener('submit', function (e) { if (!e.defaultPrevented) { para(); } }); window.addEventListener('pagehide', para);
     pede();
   });
+  // a dispensa guardada no navegador não volta escolhida quando ela já está apagada na lista
+  document.addEventListener('change', function (e) {
+    var dela = e.target.name === 'forma_da_compra' && e.target.selectedOptions && e.target.selectedOptions[0];
+    if (dela && dela.disabled) { e.target.value = ''; }
+  });
   // quando o sistema anda com a compra sozinho, só o que mudou é trocado, e o quadro em uso fica como está
   function trocaOQueMudou() {
     var corta = new AbortController();      // quem sai da página encerra a busca. Cortada pela troca de página, ela virava erro no Safari
@@ -188,6 +194,18 @@
   // o aviso de pedido aberto sai do canto da janela, onde cobria um campo, e fica no lugar dele, no alto da página
   var lugarDoAviso = $('[data-lugar-do-aviso]');
   if (lugarDoAviso) { document.addEventListener('DOMContentLoaded', function () { var casa = $('.ui-avisos'); if (casa) { lugarDoAviso.appendChild(casa); } }); }
+
+  // ---- o pedido mudou depois do texto escrito à mão: a linha cinza some quando a pessoa mexe no texto ou diz que ele está certo. Se a gravação falha, ela volta
+  document.addEventListener('click', function (e) {      // no documento, porque a página da compra troca as partes dela sozinha
+    var b = e.target.closest && e.target.closest('[data-texto-certo]');
+    if (!b) { return; }
+    var linha = b.closest('[data-confira-o-texto]'), f = b.closest('form') || $('#campos-forma'), pede = new URLSearchParams({ acao: 'texto_certo', qual: b.getAttribute('data-texto-certo'), troca: b.getAttribute('data-troca') });
+    ['token', 'processo'].forEach(function (n) { pede.set(n, f.elements[n].value); });
+    var volta = function () { linha.hidden = false; };
+    linha.hidden = true;
+    fetch(f.getAttribute('action'), { method: 'POST', body: pede, credentials: 'same-origin', keepalive: true, headers: { 'x-requested-with': 'interface' } }).then(function (r) { if (!r.ok || r.redirected) { volta(); } }, volta);
+  });
+  document.addEventListener('input', function (e) { todos('[data-confira-o-texto]').forEach(function (l) { if (l.getAttribute('data-confira-o-texto') === e.target.name) { l.hidden = true; } }); });
 
   // ---- complete o pedido: a soma dos tamanhos ao vivo, e a verba que o modelo escolhe sem travar a página
   var completar = $('form[data-completar]');
@@ -210,7 +228,7 @@
     estado.textContent = ''; estado.appendChild(frase);
     var diz = function (texto) { frase.textContent = texto; };
     // o motivo: o clique escreve a frase, que entra no lugar do aviso da falta. Nada anda em cima do clique. O texto que a pessoa mudou não se troca sozinho: o botão Usar a frase pronta troca
-    var um = completar.elements, aFrase = $('[data-a-frase]', completar), oOutro = $('[data-o-outro]', completar), pronta = $('[data-frase-pronta]', completar);
+    var um = completar.elements, aFrase = $('[data-a-frase]', completar), oOutro = $('[data-o-outro]', completar), pronta = $('[data-frase-pronta]', completar), voltou = $('[data-voltou-a-frase]', completar);
     var frases = JSON.parse($('[data-frases]', completar).getAttribute('data-frases')), junto = function (t) { return t.trim().replace(/\s+/g, ' '); };
     var medido = '', clicado = function () { var c = $('[name="aconteceu"]:checked', completar); return c ? c.value : ''; };
     var doPrograma = function () { var dito = junto(um.motivo.value); return !dito || Object.keys(frases).some(function (k) { return junto(frases[k]) === dito; }); };
@@ -268,6 +286,7 @@
     var atencao = $('[data-atencao]'), osVazios = function () {
       var faltam = vazios();
       if (atencao) { atencao.hidden = !faltam.length; }
+      if (asTres && !semModelo()) { asTres.classList.remove('sem-preencher'); }
       todos('[data-obrigatorio].sem-preencher', completar).forEach(function (c) { if (faltam.indexOf(c) < 0) { c.classList.remove('sem-preencher'); } });
     };
     // a compra que serve de modelo não conta como campo vazio. Quem avança sem nenhuma marcada é perguntado uma vez, e o sim grava que ela segue sem modelo
@@ -290,6 +309,11 @@
         if (e.target.closest('[data-nao-preencher]')) { e.preventDefault(); $('[data-pergunta-do-que-falta]', completar).remove(); vaiAoPrimeiro(vazios()); }
       });
       window.addEventListener('submit', function (e) {
+        // o motivo apagado, com o clique ainda marcado: a frase pronta volta ao campo, e a pessoa a vê antes de seguir
+        if (e.target === completar && frases[clicado()] && !um.motivo.value.trim()) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          pronta.click(); voltou.hidden = false; aFrase.scrollIntoView({ block: 'center' }); return;
+        }
         var b = e.submitter, faltam = e.target === completar && !(b && b.value === 'seguir') && !um.seguir ? vazios() : [];
         if (e.target === completar && semModelo() && asTres.getAttribute('data-escolhida') === 'sem_modelo') { segueSemModelo(); }      // ela já tinha escolhido seguir sem
         var semEla = e.target === completar && semModelo();
@@ -299,8 +323,8 @@
         window.UI.pergunta({ titulo: !faltam.length ? 'Nenhuma compra foi escolhida como modelo. Deseja seguir sem modelo?' : (varios ? 'Campos ' + nomes.join(', ') + ' e ' : 'Campo ') + ultimo + (varios ? ' não preenchidos' : ' não preenchido') + ', deseja seguir sem preencher?', sim: 'Sim, seguir', nao: faltam.length ? 'Não, preencher' : 'Não, escolher' }).then(function (r) {
           if (r !== 'sim') {
             setTimeout(function () {
-              var vazias = vazios(), primeira = asTres && $('input[type="radio"],a', asTres);
-              if (vazias.length) { vaiAoPrimeiro(vazias); } else if (semEla) { asTres.scrollIntoView({ block: 'center' }); if (primeira) { primeira.focus({ preventScroll: true }); } }
+              var vazias = vazios().concat(semModelo() ? asTres : []);      // o que a pergunta citou é o que fica em vermelho
+              if (vazias.length) { vaiAoPrimeiro(vazias); }
             }, 50);
             return;
           }
@@ -337,8 +361,8 @@
     }
     // com uma entrega só, não há de quanto em quanto tempo
     var oIntervalo = function () { if (!um.partes) { return; } var varias = /^\s*0*([2-9]|[1-9]\d+)\s*$/.test(um.partes.value); $('[data-intervalo]', completar).hidden = !varias; um.cada_dias.disabled = !varias; };
-    completar.addEventListener('input', function () { oMotivo(); oIntervalo(); });
-    completar.addEventListener('change', function () { oMotivo(); oIntervalo(); });
+    completar.addEventListener('input', function (e) { oMotivo(); oIntervalo(); if (e.target === um.motivo) { voltou.hidden = true; } });
+    completar.addEventListener('change', function (e) { oMotivo(); oIntervalo(); if (e.target.name === 'aconteceu') { voltou.hidden = true; } });
     oMotivo(); oIntervalo(); quemPede();
     window.addEventListener('resize', oMotivo, { passive: true }); if (document.fonts) { document.fonts.ready.then(function () { medido = ''; oMotivo(); }); }
     // a página recusada e o rascunho voltam com o que a pessoa escreveu, e isso já é dela. O que o pacote de interface devolveu antes deste arquivo ligar também: o campo está diferente do que veio do servidor
@@ -361,6 +385,9 @@
       campos(completar).forEach(function (c) {
         if (mexeu[c.closest('[data-assunto]').getAttribute('data-assunto')] && (c.type !== 'radio' || c.checked)) { s.set(c.name, c.type === 'checkbox' && !c.checked ? '0' : c.value); }
       });
+      s.delete('lista_do_modelo');
+      // antes de a lista das três chegar, a compra que ela tinha marcado continua valendo
+      if (mexeu['modelo-da-compra'] && asTres && !s.has('modelo_da_compra') && !$('[name="modelo_da_compra"]', asTres) && asTres.getAttribute('data-escolhida')) { s.set('modelo_da_compra', asTres.getAttribute('data-escolhida')); }
       return s.toString();
     };
     // o que já chegou diferente do que veio do servidor (o navegador devolve o texto ao recarregar) é mais novo do que o rascunho do banco, e vai para lá como se a pessoa tivesse acabado de escrever
@@ -374,6 +401,7 @@
         // o pedido foi editado no meio: a frase do programa sai com os itens de agora, e os tamanhos e o plano, que eram do item de antes, não voltam ao campo
         var eram = copia.frases && copia.frases !== JSON.stringify(frases) ? JSON.parse(copia.frases) : null;
         new URLSearchParams(copia.escrito).forEach(function (v, nome) {
+          if (nome === 'modelo_da_compra') { mexeu['modelo-da-compra'] = 1; return; }      // quem marca é a lista das três, quando chega
           if (eram && /^(v\d+([nq]\d+)?|plano)$/.test(nome) || cadastrada && /^quem_pede/.test(nome)) { return; }
           if (eram && nome === 'motivo') { Object.keys(eram).forEach(function (k) { if (junto(eram[k]) === junto(v)) { v = frases[k]; } }); }
           campos(completar).filter(function (c) { return c.name === nome; }).forEach(function (c) {
@@ -527,8 +555,10 @@
     molde.innerHTML = d.etapa + d.falta + d.no_alto;
     var nova = molde.content.firstElementChild, muda = $('form:not([hidden]) [data-ui-erro], .muda a', nova), aviso = molde.content.children[2];
     $('.falta', linha).replaceWith(nova.nextElementSibling);
-    if (noAlto && aviso) noAlto.replaceWith(aviso); else if (noAlto) noAlto.remove();
-    if (bloco && !$('li, .espera', bloco)) bloco.remove();
+    var espera = aviso && aviso.matches('.espera') ? aviso : null;      // o aviso acabou, e a compra ainda espera pela pessoa
+    if (noAlto && aviso && !espera) noAlto.replaceWith(aviso); else if (noAlto) noAlto.remove();
+    if (noAlto && espera && !$('.espera', bloco)) $('h2', bloco).after(espera);
+    if (bloco && !$('li, .espera', bloco)) { var nada = document.createElement('p'); nada.textContent = bloco.getAttribute('data-nada'); todos('ul, details', bloco).forEach(function (x) { x.remove(); }); bloco.appendChild(nada); }
     etapa.replaceWith(nova);
     if (muda) muda.focus({ preventScroll: true });
   });

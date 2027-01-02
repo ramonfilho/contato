@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+import re
 
 import pytest
 
@@ -124,3 +125,23 @@ def test_o_pedido_aberto_em_4_de_janeiro_sugere_uma_segunda_feira(banco, quem, l
     c = complemento_do_pedido.ler(banco, quem["saude"], abrir(quem["saude"]))
     assert c["pedido"]["motivo"]["data"] == "2027-04-05" and dt.date(2027, 4, 5).weekday() == 0 and c["ano_da_compra"] == 2027
     assert c["pedido"]["motivo"]["origem"] == "A data sugerida é o primeiro dia útil daqui a 90 dias."
+
+
+def test_o_historico_diz_quem_trocou_o_endereco_o_motivo_e_a_verba_o_que_era_e_o_que_ficou(banco, quem, compra, site, relogio):  # noqa: F811
+    _espalha_as_horas(banco, compra)
+    antes = site.pagina("saude", "/compra", f"processo={compra}&painel=historico")
+    assert "Mudou o endereço" not in antes and "Mudou o motivo" not in antes and "Mudou a verba" not in antes, "a primeira resposta não é troca"
+    relogio()
+    assert troca(quem["saude"], compra)["mudou"] == ["entrega"]
+    relogio()
+    assert troca(quem["central"], compra, NOVO, motivo="O prédio antigo fechou e a equipe mudou.")["mudou"] == ["motivo"]
+    relogio()
+    assert certo("complemento.trocar_verba", usuario_id=quem["saude"], processo_id=compra, dotacao={"registro_de_precos": True})["mudou"] is True
+    assert "recusado" in chamar("complemento.trocar_endereco", usuario_id=quem["obras"], processo_id=compra, endereco="Rua de Outra, 1", motivo=MOTIVO).get("resultado", {"recusado": ""}), "outra_secretaria não troca"
+    ditas = lida(quem, compra)["trocas_do_pedido"]
+    assert [(x["o_que"], x["usuario_id"]) for x in ditas] == [("o endereço da entrega", quem["saude"]), ("o motivo", quem["central"]), ("a verba", quem["saude"])]
+    for onde in ("&painel=historico", ""):          # o painel da lista e o fim da página
+        pagina = html.unescape(site.pagina("central", "/compra", f"processo={compra}{onde}"))
+        assert f"Era “Rua A, 10”. Ficou “{NOVO}”." in pagina and "Era “A unidade nova precisa.”. Ficou “O prédio antigo fechou e a equipe mudou.”." in pagina, onde
+        assert "Mudou a verba" in pagina and "Ficou “registro de preços”." in pagina and re.search(r"Mudou a verba.*?Era “[A-ZÀ-Ú][^“”]*, \d[\d.]+", pagina, re.S) and "Rua de Outra" not in pagina
+    assert site.abre("obras", "/compra", f"processo={compra}&painel=historico")["statusCode"] == 404

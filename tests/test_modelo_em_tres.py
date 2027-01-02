@@ -175,3 +175,10 @@ def test_na_pagina_da_compra_sem_modelo_as_tres_ficam_a_vista_e_o_botao_troca(co
     assert [l["origem"] for l in _gravadas(con)] == ["sem_modelo", "contagem"]
     depois = consultar(site.fonte, "/compra", f"processo={processo}", site.sessao)["body"].split('id="modelo-da-compra"')[1].split("</section>")[0]
     assert "data-as-tres" not in depois and "É uma compra antiga" in depois
+
+
+def test_o_nome_curto_do_modelo_diz_o_que_foi_comprado():
+    from contato.tela_da_compra import titulo_do_modelo
+    for inteiro, curto in (("[Portal de Compras Públicas] - Registro de Preços para futura e eventual aquisição de Café Tipo Gourmet, pacote de 500g, com a finalidade de atender", "Café Tipo Gourmet, pacote de 500g"),
+                           ("CONTRATAÇÃO DE EMPRESA(S) ESPECIALIZADA(S) NO FORNECIMENTO DE PRODUTOS ODONTOLÓGICOS PARA ATENDER A REDE SUS", "Produtos odontológicos"), ("Registro de preços", "Registro de preços"), ("", "")):
+        assert titulo_do_modelo(inteiro) == curto

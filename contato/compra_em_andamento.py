@@ -178,7 +178,7 @@ def _quem_abriu(con: db.Conexao, compras: dict[int, dict[str, Any]]) -> dict[int
     """Os nomes de quem mexeu, lidos depois da visão do usuário: o papel que a regra de acesso usa não lê o cadastro. Só entram os números que ela deixou passar."""
     ids = {c["processo"]["aberto_por"] for c in compras.values()}
     for c in compras.values():
-        ids |= {x["usuario_id"] for x in (*c["movimentos"], *c["andamentos"], *c["documentos"].values(), *c.get("campos_gravados", ()), *c.get("quem_completou", ()), *c["trocas"], *(x for x in (c["modelo"], c["cancelada"], c.get("intencoes")) if x))}
+        ids |= {x["usuario_id"] for x in (*c["movimentos"], *c["andamentos"], *c["documentos"].values(), *c.get("campos_gravados", ()), *c.get("trocas_do_pedido", ()), *c["trocas"], *(x for x in (c["modelo"], c["cancelada"], c.get("intencoes")) if x))}
         ids |= {int(x["valor"]) for x in c.get("campos_gravados", ()) if x["campo"] == falta_no_pedido.QUEM_PEDE and (x["valor"] or "").isdigit()}          # quem pede, escolhido na página do pedido
     # o responsável é um nome escrito na etapa: quando ele é de alguém que entra no sistema, o cargo e a matrícula vêm junto
     nomes = sorted({x["valor"].strip().lower() for c in compras.values() for x in c.get("campos_gravados", ()) if x["campo"] == "responsavel" and x["valor"]})
@@ -318,6 +318,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
         compra["objeto"] = complemento_do_pedido.objeto_do_banco(v, processo_id)
         from contato import endereco_e_motivo  # ele lê a compra por este arquivo
         compra["de_antes"] = endereco_e_motivo.de_antes(v, compra)          # o documento enviado ou aprovado quando o endereço ou o motivo era outro
+        compra["trocas_do_pedido"] = endereco_e_motivo.trocas(v, processo_id)          # o histórico diz quem mudou, o que era e o que ficou
         if etapas_da_compra.situar(compra)["momento"] == "numeros":
             from contato import publicacao_da_compra  # ela lê a compra por este arquivo
             compra["pregoeiro_de_antes"] = publicacao_da_compra.pregoeiro_de_antes(v, processo_id, compra["processo"]["secretaria_slug"])
@@ -744,6 +745,8 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
                 return {"feito": False, "situacao": ponto}
             if acao == "aprovou" and not estudo_dispensado.motivo_confirmado(compra):
                 raise CompraInvalida(estudo_dispensado.FALTA_O_MOTIVO)
+            if acao == "aprovou" and (impede := forma_da_compra.por_que_nao_aprova(compra)):
+                raise CompraInvalida(impede)
             dita["texto"] = estudo_dispensado.justificativa(compra)
         elif visto is not None and visto != forma_da_compra.vista(compra):
             return {"feito": False, "situacao": ponto}
