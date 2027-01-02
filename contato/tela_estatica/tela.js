@@ -1496,10 +1496,9 @@
   document.addEventListener('ui:pronto', function () { try {
     var semResposta = !$('[data-volta]') && JSON.parse(sessionStorage.getItem('ui:envio'));
     if (semResposta && semResposta.semResposta) {
-      var nova = $("#conteudo a[href$='/pedido']");
       marcarOEnvio({ semResposta: false });
-      UI.aviso('O sistema não confirmou o seu envio. Veja nesta página se ele foi gravado. Se não foi, o que você escreveu está guardado, e volta quando você abrir '
-        + (nova ? nova.textContent.trim() : 'o formulário') + '.', { tipo: 'atencao' });
+      UI.aviso('O sistema não confirmou o seu envio. Veja nesta página se ele foi gravado. Se não foi, o que você escreveu está '
+        + ($('[data-pela-metade]') ? 'em Pedidos pela metade. Clique em Continuar.' : 'guardado, e volta quando você abrir o formulário.'), { tipo: 'atencao' });
     }
   } catch (erro) { /* o navegador não deixa guardar nada */ } });
 
