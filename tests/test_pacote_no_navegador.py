@@ -16,8 +16,11 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from contato import orcamento_da_prefeitura
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
+from contato import troca_do_item
+from tests import test_compra_em_andamento as em_andamento
 from tests.test_compra_em_andamento import PARTES
 from tests.test_espera_no_navegador import navegador, pedido_cortado  # noqa: F401 - a fixture do navegador
 from tests.test_telas_sem_corte_no_navegador import CHAVE, con  # noqa: F401 - o banco com as pessoas, o catálogo e as compras
@@ -95,6 +98,12 @@ class Pessoa:
         # o motor do Chrome avisa quando a página seguinte corta a troca com movimento, e nada se perde (tests/test_espera_no_navegador.py)
         self.pg.on("pageerror", lambda e: self.erros.append(str(e)) if "Transition was skipped" not in str(e) and not pedido_cortado(e) else None)
 
+    def continua_o_pedido(self):
+        """O Novo pedido abre sempre vazio, e o que ficou pela metade volta pelo Continuar da lista Compras (02/01/2027)."""
+        self.abrir("/compras")
+        self.pg.locator("[data-pela-metade]").get_by_role("link", name=re.compile("Continuar o pedido")).first.click()
+        self.pg.wait_for_url(re.compile(r"/pedido(\?|$)"))
+
     def abrir(self, rota):
         self.pg.goto(self.casa.raiz + rota)
 
@@ -150,6 +159,9 @@ def pessoa(casa, navegador):  # noqa: F811
     assert p.erros == []
 
 
+NO_ALTO_DO_PEDIDO = ".cabeca-compra + .sub"      # o número do pedido e a hora em que ele abriu, embaixo do nome da página. O aviso verde saiu (Ramon, 02/01/2027, ponto 71.1)
+AVANCA = re.compile("^(Avançar para a próxima etapa|Continuar a compra)$")      # o mesmo botão da página do pedido, na etapa 1 e depois dela
+NA_COMPRA = re.compile(r"/compra\?processo=")
 CPF = "123.456.789" + "-09"      # inventado, e partido em dois porque a conferência de segredo barra o número inteiro
 CINZA = "rgb(205, 212, 218)"
 LARGO = """() => { const raiz = document.documentElement, w = raiz.clientWidth, passa = () => raiz.scrollWidth > w;
@@ -182,7 +194,7 @@ def test_o_clique_no_menu_responde_na_hora_cobre_a_pagina_de_cinza_e_vai_uma_vez
     assert pessoa.anotado() == ["Usuários", "true", CINZA, True, True] and casa.quantos("GET", "/usuarios") == 1
 
 
-def test_quatro_cliques_em_abrir_pedido_gravam_um_pedido_e_o_aviso_diz_o_numero_uma_vez(casa, navegador, con):  # noqa: F811
+def test_quatro_cliques_em_abrir_pedido_gravam_um_pedido_e_a_pagina_dele_diz_o_numero(casa, navegador, con):  # noqa: F811
     p = Pessoa(casa, navegador, "saude")
     p.abrir("/pedido")
     p.escrever(1, "bola futsal")
@@ -192,15 +204,15 @@ def test_quatro_cliques_em_abrir_pedido_gravam_um_pedido_e_o_aviso_diz_o_numero_
     p.pg.wait_for_url("**/completar?processo=*")
     gravado = _abertos(con)
     assert len(gravado) == 1 and casa.quantos("POST", "/pedido", acao="abrir") == 1
-    expect(p.pg.locator(".ui-aviso")).to_contain_text(f"Pedido {gravado[0]['referencia']} aberto.")
-    assert "feito=" not in p.pg.url
+    expect(p.pg.locator(NO_ALTO_DO_PEDIDO)).to_contain_text(f"{gravado[0]['referencia']}, aberto")
+    expect(p.pg).not_to_have_url(re.compile("feito="))
     casa.demora = 0
     p.pg.reload()
-    expect(p.pg.locator("h1")).to_contain_text("Complete o pedido")
+    expect(p.pg.locator("h1")).to_have_text("Documento do pedido")
     assert p.pg.locator(".ui-aviso").count() == 0
-    p.pg.get_by_role("link", name="Deixar para depois").click()
-    expect(p.pg.locator("h1")).to_contain_text("BOLA FUTSAL")
-    expect(p.pg.locator("#responder h2")).to_contain_text("Falta escolher a compra que serve de modelo.")
+    p.pg.locator(".fita a.nome").click()                                                          # quem para no meio acha o pedido guardado, e a página da compra diz o que falta
+    expect(p.pg.locator("h1")).to_have_text("O que foi pedido (1)"), expect(p.pg.locator(".fita a.nome")).to_have_text("2 bola futsal")
+    expect(p.pg.locator("#responder h2")).to_contain_text("Falta completar o pedido.")
     p.abrir("/pedido")
     assert p.pg.input_value("#t_1") == "" and p.erros == []                                      # o rascunho do pedido aberto não volta
 
@@ -285,14 +297,86 @@ def test_o_rascunho_volta_com_todas_as_linhas_e_com_o_item_que_a_pessoa_escolheu
     guardado = p.pg.evaluate("JSON.stringify(localStorage)")
     assert "bola futsal 6" in guardado and CPF not in guardado                       # o CPF não fica guardado no computador
     p.pg.close(), p.aba()
-    p.abrir("/pedido")
+    p.continua_o_pedido()
     expect(p.pg.locator(".ui-rascunho")).to_contain_text("Recuperamos o rascunho de")
     assert [p.pg.input_value(f"#t_{n}") for n in range(1, 8)] == [*(f"bola futsal {n}" for n in range(1, 7)), ""] and p.pg.input_value("#n_7") == "7"
     expect(p.pg.locator("select#i_6")).to_have_count(1)
     assert (p.pg.input_value("#i_1"), p.pg.input_value("#i_2"), p.pg.input_value("#u_2")) == (visual.SEM_ITEM, p.pg.input_value("#i_6"), "metro cúbico") and p.erros == []
-    p.pg.click("text=Sair")                                                                       # quem sai não deixa nada para a próxima pessoa
+    p.pg.click("text=Sair")                                                                       # o pedido pela metade espera por ela, e some quando outra pessoa entra
     expect(p.pg.locator(".ui-faixa")).to_contain_text("Você saiu do sistema.")
-    assert "bola futsal" not in p.pg.evaluate("JSON.stringify(localStorage) + JSON.stringify(sessionStorage)")
+    p.entrar("central")
+    p.pg.wait_for_function("() => document.querySelector('form[data-ui-sair]') && !(JSON.stringify(localStorage) + JSON.stringify(sessionStorage)).includes('bola futsal')")
+
+
+@pytest.mark.parametrize("largura", [1385, 390])
+def test_o_pedido_aberto_limpa_o_novo_pedido_e_o_que_ainda_nao_abriu_volta(casa, navegador, con, largura):  # noqa: F811
+    """02/01/2027: a página do pedido saiu sem o aviso de pedido aberto, que apagava o rascunho, e o texto já enviado voltava no pedido seguinte."""
+    p = Pessoa(casa, navegador, "saude", viewport={"width": largura, "height": 900})
+    textos = lambda: [c.input_value() for c in p.pg.locator("textarea[name^=t_]").all()]  # noqa: E731
+    p.abrir("/pedido")
+    p.escrever(1, "bola futsal", "7"), p.escrever(2, "starship", "10")
+    p.pg.click("h1")
+    expect(p.pg.locator("tr[data-linha='2'] [data-outro-item]")).to_be_visible()
+    expect(p.pg.locator(".ui-rascunho")).to_contain_text("O rascunho foi salvo às")
+    p.pg.click("button[value=abrir]")
+    p.pg.wait_for_url(re.compile("/completar"))
+    assert len(_abertos(con)) == 1
+    p.pg.wait_for_function("() => !location.search.includes('feito')")                        # abrir esta página de novo não apaga o rascunho seguinte
+    p.abrir("/pedido")
+    p.pg.wait_for_timeout(800)
+    assert set(textos()) == {""} and p.pg.input_value("#n_1") == "" and p.pg.locator("[data-outro-item]:visible").count() == 0
+    p.escrever(1, "foguete", "3")
+    p.pg.click("h1")
+    p.pg.wait_for_timeout(900)
+    p.abrir("/pedido")
+    p.pg.wait_for_timeout(800)
+    assert set(textos()) == {""}, "o Novo pedido abre vazio, também com um pedido pela metade"
+    p.continua_o_pedido()
+    expect(p.pg.locator("#t_1")).to_have_value("foguete")
+    assert p.pg.input_value("#n_1") == "3" and p.erros == []
+
+
+@pytest.mark.parametrize("largura", [1385, 390])
+def test_o_pedido_editado_e_salvo_nao_deixa_rascunho_para_nenhum_outro(casa, navegador, con, largura):  # noqa: F811
+    if not troca_do_item.no_banco(con):
+        pytest.skip("a edição do pedido depende das migrações 0077 e 0078")
+    p = Pessoa(casa, navegador, "saude", viewport={"width": largura, "height": 900})
+    textos = lambda: [c.input_value() for c in p.pg.locator("textarea[name^=t_]").all() if c.input_value()]  # noqa: E731
+    guardado = lambda: p.pg.evaluate("[...Object.entries(localStorage), ...Object.entries(sessionStorage)].filter(([k]) => /rascunho|ui:envio/.test(k)).map(([k, v]) => k + ' ' + v)")  # noqa: E731
+    numeros = []
+    for texto in ("starship", "foguete"):
+        p.abrir("/pedido")
+        p.escrever(1, texto, "7")
+        p.pg.click("h1")
+        expect(p.pg.locator("tr[data-linha='1'] [data-outro-item]")).to_be_visible()
+        p.pg.click("button[value=abrir]")
+        p.pg.wait_for_url(re.compile("/completar"))
+        numeros.append(re.search(r"processo=(\d+)", p.pg.url)[1])
+    for k, novo in enumerate(("capsula dragon", "")):                                     # a segunda vez salva só a quantidade
+        p.abrir(f"/pedido?troca={numeros[0]}")
+        expect(p.pg.locator("#t_1")).to_have_value("starship" if k == 0 else "capsula dragon")
+        if novo:
+            p.escrever(1, novo, "8")
+        else:
+            p.pg.fill("#n_1", "9")
+        p.pg.click("h1")
+        expect(p.pg.locator("tr[data-linha='1'] [data-outro-item]")).to_be_visible()
+        p.pg.wait_for_timeout(900)
+        assert guardado(), "a edição que ainda não foi salva fica guardada"
+        p.pg.click("button[value=abrir]")
+        p.pg.wait_for_url(re.compile("/completar"))
+        p.pg.wait_for_timeout(300)
+        assert guardado() == []
+        p.abrir("/pedido")
+        p.pg.wait_for_timeout(500)
+        assert textos() == []
+        p.abrir(f"/pedido?troca={numeros[1]}")
+        p.pg.wait_for_timeout(500)
+        assert textos() == ["foguete"] and p.pg.input_value("#n_1") == "7"
+        p.abrir(f"/pedido?troca={numeros[0]}")
+        p.pg.wait_for_timeout(500)
+        assert textos() == ["capsula dragon"] and p.pg.input_value("#n_1") == ("8" if k == 0 else "9")
+    assert p.erros == []
 
 
 QUEDAS = pytest.mark.parametrize("queda", ["cai", "grava_e_cai"], ids=["caiu antes de gravar", "gravou e a resposta se perdeu"])
@@ -308,7 +392,7 @@ def test_o_pedido_que_cai_no_envio_fica_guardado_sai_de_novo_sozinho_e_grava_um(
     p.pg.click("button[value=abrir]")
     expect(p.pg.locator(".espera span")).to_have_text(visual.ENVIO_GUARDADO)
     assert "de novo" not in p.pg.inner_text("body") and len(con.execute("SELECT 1 FROM processo").fetchall()) == (queda == "grava_e_cai")
-    expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-\d{4}-\w+ aberto\."))      # ninguém clicou outra vez
+    expect(p.pg.locator(NO_ALTO_DO_PEDIDO)).to_contain_text(re.compile(r"PED-\d{4}-\w+, aberto"))      # ninguém clicou outra vez
     envios = [c for _, _, c in casa.pedidos if c.get("acao") == "abrir"]
     assert len(_abertos(con)) == 1 and len(envios) == 2 and len({c["pagina"] for c in envios}) == 1 and envios[1]["t_1"] == "bola futsal"
     p.abrir("/pedido")                                                                             # o envio deu certo, e o formulário abre em branco e sem aviso de queda
@@ -349,18 +433,32 @@ def test_a_troca_da_propria_senha_que_cai_no_envio_guarda_as_tres_e_vale_uma_vez
         pg.wait_for_url(lambda u: "/entrar" not in u)
 
 
+def _na_requisicao(casa, monkeypatch):
+    """(quem pede, o endereço da página da requisição de uma compra na etapa 6). É nela que se escreve o número do SEI (Ramon, 02/01/2027, ponto 73.11)."""
+    monkeypatch.setattr(em_andamento, "chamar", lambda op, **campos: {"ok": True, "resultado": casa.fonte._chamar(op, campos)})
+    saude, central = (casa.fonte.entrar(f"{quem}@teste.invalid", CHAVE)["usuario"]["id"] for quem in ("saude", "central"))
+    compra = em_andamento.abrir(saude)
+    em_andamento.ate(saude, central, compra, "requisicao")
+    em_andamento.escrever(saude, compra, "requisicao")
+    return saude, f"/documento?processo={compra}&tipo=requisicao"
+
+
+def _o_texto_voltou(pg):
+    """A página diz que o que a pessoa escreveu está de volta: pela faixa do pacote de interface ou pela frase do formulário, a que chegar primeiro."""
+    expect(pg.locator(".ui-faixa:visible, [data-voltou]:visible").filter(has_text="está de volta").first).to_be_visible()
+
+
 @QUEDAS
-def test_o_campo_da_compra_que_cai_no_envio_grava_sozinho(casa, navegador, con, queda):  # noqa: F811
-    p = Pessoa(casa, navegador)
-    dono = casa.fonte.entrar("central@teste.invalid", CHAVE)["usuario"]["id"]
-    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
-    p.abrir(f"/compra?processo={compra}")
+def test_o_campo_da_compra_que_cai_no_envio_grava_sozinho(casa, navegador, con, monkeypatch, queda):  # noqa: F811
+    p = Pessoa(casa, navegador, "saude")
+    dono, requisicao = _na_requisicao(casa, monkeypatch)
+    p.abrir(requisicao)
     p.pg.fill("#c-sei", "2026.0001")
     setattr(casa, queda, 1)
-    p.pg.click("#campos-sei button")
+    p.pg.click("#sei button[type=submit]")
     expect(p.pg.locator(".espera span")).to_have_text(visual.ENVIO_GUARDADO)
-    expect(p.pg.locator(".ui-aviso")).to_contain_text("Gravado")
-    assert "2026.0001" in p.pg.inner_text("main") and casa.quantos("POST", "/compra", processo_no_sei="2026.0001") == 2 and p.erros == []
+    expect(p.pg.locator(".ui-aviso")).to_contain_text("Número do SEI gravado.")
+    assert "2026.0001" in p.pg.inner_text("main") and casa.quantos("POST", "/documento", processo_no_sei="2026.0001") == 2 and p.erros == []
     assert len(con.execute("SELECT 1 FROM envio_da_tela").fetchall()) == 1
 
 
@@ -372,7 +470,7 @@ def test_quem_sai_da_pagina_que_guarda_o_envio_acha_o_texto_no_formulario(casa, 
     casa.cai = 1
     p.pg.click("button[value=abrir]")
     expect(p.pg.locator(".espera span")).to_have_text(visual.ENVIO_GUARDADO)
-    p.abrir("/pedido")
+    p.continua_o_pedido()
     expect(p.pg.locator("#i_1-campo")).to_be_visible()
     assert (p.pg.input_value("#t_1"), p.pg.input_value("#n_1")) == ("bola futsal", "7") and not con.execute("SELECT 1 FROM processo").fetchall()
 
@@ -387,32 +485,31 @@ def test_o_envio_que_cai_sempre_para_depois_de_tres_e_o_texto_volta_no_formulari
     p.pg.click("button[value=abrir]")
     p.pg.wait_for_url("**/compras/compras", timeout=30_000)
     assert casa.quantos("POST", "/pedido", acao="abrir") == 4 and not con.execute("SELECT 1 FROM processo").fetchall()
-    expect(p.pg.locator(".ui-faixa")).to_contain_text("está guardado, e volta quando você abrir Novo pedido")      # o que aconteceu, e onde está o texto
+    expect(p.pg.locator(".ui-faixa")).to_contain_text("está em Pedidos pela metade. Clique em Continuar.")      # o que aconteceu, e onde está o texto
     casa.cai = 0
-    p.pg.click("#conteudo a[href$='/pedido']")
+    p.continua_o_pedido()
     expect(p.pg.locator("#i_1-campo")).to_be_visible()
     assert (p.pg.input_value("#t_1"), p.pg.input_value("#n_1")) == ("bola futsal", "7")
 
 
 @QUEDAS
-def test_quem_entra_de_novo_em_outra_aba_enquanto_a_pagina_espera_nao_perde_o_texto(casa, navegador, con, queda):  # noqa: F811
-    p = Pessoa(casa, navegador)
-    dono = casa.fonte.entrar("central@teste.invalid", CHAVE)["usuario"]["id"]
-    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
-    p.abrir(f"/compra?processo={compra}")
+def test_quem_entra_de_novo_em_outra_aba_enquanto_a_pagina_espera_nao_perde_o_texto(casa, navegador, con, monkeypatch, queda):  # noqa: F811
+    p = Pessoa(casa, navegador, "saude")
+    dono, requisicao = _na_requisicao(casa, monkeypatch)
+    p.abrir(requisicao)
     p.pg.fill("#c-sei", "2026.0001")
     setattr(casa, queda, 1)
-    p.pg.click("#campos-sei button")
+    p.pg.click("#sei button[type=submit]")
     expect(p.pg.locator(".espera span")).to_have_text(visual.ENVIO_GUARDADO)
     velho = next(c for c in p.ctx.cookies() if c["name"] == tela.COOKIE)
     p.ctx.add_cookies([{**velho, "value": tela.abrir_sessao(SEGREDO, dono)}])
     expect(p.pg.locator("#c-sei")).to_have_value("2026.0001")
-    assert casa.quantos("POST", "/compra", acao="anotar") == 2 and "Envio recusado" not in p.pg.inner_text("main") and p.erros == []
+    assert casa.quantos("POST", "/documento", acao="anotar_o_sei") == 2 and "Envio recusado" not in p.pg.inner_text("main") and p.erros == []
     if queda == "cai":
-        expect(p.pg.locator(".ui-faixa")).to_contain_text("o que você escreveu está de volta")
+        _o_texto_voltou(p.pg)
         assert not casa.le("SELECT 1 FROM envio_da_tela")
-        p.pg.click("#campos-sei button")                                                          # a pessoa salva, e grava uma vez
-        expect(p.pg.locator(".ui-aviso")).to_contain_text("Gravado")
+        p.pg.click("#sei button[type=submit]")                                                          # a pessoa salva, e grava uma vez
+        expect(p.pg.locator(".ui-aviso")).to_contain_text("Número do SEI gravado.")
     assert len(casa.le("SELECT 1 FROM envio_da_tela")) == 1
 
 
@@ -438,6 +535,14 @@ def test_so_o_reenvio_da_pagina_volta_e_o_registro_diz_que_foi_recusado(con, mon
     assert [l["o_que"] for l in linhas] == ["recusado"] * 3
 
 
+def _so_falta_escrever(casa, dono, compra):
+    """A verba sai da lei do orçamento, o cargo e a matrícula saem do cadastro, e a compra segue sem modelo. Assim o Avançar não pergunta por campo vazio, e o teste fala só do texto que volta."""
+    with casa.vez:
+        orcamento_da_prefeitura.carregar(casa.con)
+        casa.con.execute("UPDATE usuario SET cargo = 'Assistente', matricula = '123' WHERE papel = 'secretaria'")
+        casa.fonte._chamar("compras_para_escolher.escolher", {"usuario_id": dono, "processo_id": compra, "tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "bola"})
+
+
 GUARDADOS_NA_ABA = "Object.keys(sessionStorage).filter(k => k === 'ui:envio' || k.startsWith('completar:'))"
 
 
@@ -447,16 +552,17 @@ def test_complete_o_pedido_que_cai_no_envio_volta_uma_vez_com_o_texto_mais_novo(
     p, antes, novo = Pessoa(casa, navegador, "saude"), "O motivo de antes, que foi para o rascunho.", "O motivo mais novo, que saiu no envio."
     dono = casa.fonte.entrar("saude@teste.invalid", CHAVE)["usuario"]["id"]
     compra = casa.fonte.abrir_pedido(dono, "saude", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
+    _so_falta_escrever(casa, dono, compra)
     p.abrir(f"/completar?processo={compra}")
     p.pg.fill("[name=endereco]", "Rua das Compras, 100, Centro")
     # à vista ou recolhida. Achar e marcar vão num passo só: em dois, a resposta do modelo trocava o campo no meio, e o teste marcava o que já tinha saído da página
-    p.pg.evaluate("""() => { ['[name=dotacao][value=registro]', '[name=plano][value=sim]'].forEach(qual => { const r = document.querySelector(qual); r.checked = true;
+    p.pg.evaluate("""() => { ['[name=plano][value=sim]', '[name=aconteceu][value=acabou]'].forEach(qual => { const r = document.querySelector(qual); r.checked = true;
                              ['input', 'change'].forEach(q => r.dispatchEvent(new Event(q, { bubbles: true }))); }); }""")
     with p.pg.expect_response(lambda r: "acao=rascunho" in (r.request.post_data or ""), timeout=20_000):
         p.pg.fill("#motivo", antes)
     p.pg.fill("#motivo", novo)
     setattr(casa, "cai" if queda == "cai sempre" else queda, 4 if queda == "cai sempre" else 1)
-    p.pg.get_by_role("button", name="Confirmar e seguir").click()
+    p.pg.get_by_role("button", name=AVANCA).click()
     expect(p.pg.locator(".espera span")).to_have_text(visual.ENVIO_GUARDADO)
     envios = lambda: [c for m, r, c in casa.pedidos if (m, r) == ("POST", "/completar") and "ui_envio" in c]
     motivos = "SELECT valor FROM complemento_do_pedido WHERE assunto = 'motivo' AND confirmado"
@@ -472,8 +578,8 @@ def test_complete_o_pedido_que_cai_no_envio_volta_uma_vez_com_o_texto_mais_novo(
         p.abrir("/compras")                                                                        # ela sai sem mexer em nada
         p.abrir(f"/completar?processo={compra}")
         expect(p.pg.locator("#motivo")).to_have_value(novo)
-        p.pg.get_by_role("button", name="Confirmar e seguir").click()
-    p.pg.wait_for_url(re.compile("feito="), timeout=20_000)
+        p.pg.get_by_role("button", name=AVANCA).click()
+    p.pg.wait_for_url(NA_COMPRA, timeout=20_000)
     assert len({c["ui_envio"] for c in envios()[:2]}) == 1 and confirmados() == [novo]
     assert p.pg.evaluate(GUARDADOS_NA_ABA) == [] and novo not in str(casa.le("SELECT resposta::text FROM envio_da_tela"))
     p.abrir(f"/completar?processo={compra}")
@@ -482,9 +588,10 @@ def test_complete_o_pedido_que_cai_no_envio_volta_uma_vez_com_o_texto_mais_novo(
 
 
 # escrever e clicar vão num passo só: em dois, numa máquina lenta, o rascunho saía antes do clique, e com a sessão vencida era ele que levava a pessoa à entrada
-ESCREVE_E_CONFIRMA = """([motivo, clica]) => { const forma = document.querySelector('[data-completar]'), registro = forma.querySelector('[name=dotacao][value=registro]'), plano = forma.querySelector('[name=plano][value=sim]');
+ESCREVE_E_CONFIRMA = """([motivo, clica]) => { const forma = document.querySelector('[data-completar]'), plano = forma.querySelector('[name=plano][value=sim]');
   const mexe = (c) => ['input', 'change'].forEach(q => c.dispatchEvent(new Event(q, { bubbles: true })));
-  registro.checked = plano.checked = true; mexe(registro); mexe(plano);
+  const acabou = forma.querySelector('[name=aconteceu][value=acabou]');          // o clique escreve a frase, e o texto dela entra no lugar
+  plano.checked = acabou.checked = true; mexe(plano); mexe(acabou);
   Object.entries({ endereco: 'Rua das Compras, 100, Centro', motivo }).forEach(([nome, texto]) => { forma.elements[nome].value = texto; mexe(forma.elements[nome]); });
   if (clica) forma.querySelector('button[value=confirmar]').click(); }"""
 # a cópia que a aba guarda vale 60 segundos. Aqui ela envelhece na hora, e o teste não espera
@@ -508,9 +615,10 @@ def test_o_texto_que_volta_nao_troca_sem_aviso_o_que_a_colega_confirmou(casa, na
     p, colega = Pessoa(casa, navegador, "saude"), Pessoa(casa, navegador, "central")
     dono = casa.fonte.entrar("saude@teste.invalid", CHAVE)["usuario"]["id"]
     compra = casa.fonte.abrir_pedido(dono, "saude", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
-    pagina, feito, motivos = f"/completar?processo={compra}", re.compile("feito="), "SELECT valor FROM complemento_do_pedido WHERE assunto = 'motivo' AND confirmado ORDER BY id"
+    pagina, feito, motivos = f"/completar?processo={compra}", NA_COMPRA, "SELECT valor FROM complemento_do_pedido WHERE assunto = 'motivo' AND confirmado ORDER BY id"
     confirmados = lambda: [(json.loads(v) if isinstance(v, str) else v)["motivo"] for (v,) in casa.le(motivos)]
-    confirma = p.pg.get_by_role("button", name="Confirmar e seguir")
+    confirma = p.pg.get_by_role("button", name=AVANCA)
+    _so_falta_escrever(casa, dono, compra)
     p.abrir(pagina)
     if volta == SEM_ESCREVER:      # ela já confirmou uma vez, e a página que ela abre de novo vem toda preenchida
         p.pg.evaluate(ESCREVE_E_CONFIRMA, [dela, True])
@@ -518,6 +626,7 @@ def test_o_texto_que_volta_nao_troca_sem_aviso_o_que_a_colega_confirmou(casa, na
         p.abrir(pagina)
     elif volta == COM_RASCUNHO:
         with p.pg.expect_response(lambda r: "acao=rascunho" in (r.request.post_data or ""), timeout=20_000):
+            p.pg.locator("label[for=aconteceu-1]").click()
             p.pg.fill("#motivo", "O motivo de antes, que foi para o rascunho.")
     colega.abrir(pagina)
     colega.pg.evaluate(ESCREVE_E_CONFIRMA, [da_colega, True])
@@ -588,7 +697,8 @@ def test_a_correcao_que_volta_nao_troca_sem_aviso_a_da_colega(casa, navegador, c
     salva.click()
     p.pg.wait_for_url(re.compile("/entrar"), timeout=20_000)
     p.entrar("saude")
-    p.pg.wait_for_url(re.compile(r"/documento\?"), timeout=20_000)
+    expect(p.pg.locator(".grupo-compras:not([hidden]) h2").first).to_have_text("Sua última compra")
+    p.abrir(f"/documento?processo={compra}&tipo=estudo_tecnico")
     expect(caixa).to_have_value(dela)
     if not caixa.is_visible():
         abre.click()
@@ -605,53 +715,97 @@ def test_a_correcao_que_volta_nao_troca_sem_aviso_a_da_colega(casa, navegador, c
     assert p.erros == []
 
 
-@pytest.mark.parametrize("quem", ["central", "saude"], ids=["a mesma pessoa entrou de novo", "outra pessoa entrou"])
-def test_o_clique_com_a_sessao_velha_devolve_o_texto_so_a_quem_o_escreveu(casa, navegador, con, quem):  # noqa: F811
+@pytest.mark.parametrize("quem", ["saude", "central"], ids=["a mesma pessoa entrou de novo", "outra pessoa entrou"])
+def test_o_clique_com_a_sessao_velha_devolve_o_texto_so_a_quem_o_escreveu(casa, navegador, con, monkeypatch, quem):  # noqa: F811
     """A sessão foi trocada em outra aba com a página aberta. O envio leva 403, nada é gravado, e o que a pessoa escreveu volta no formulário."""
-    p = Pessoa(casa, navegador)
-    dono = casa.fonte.entrar("central@teste.invalid", CHAVE)["usuario"]["id"]
-    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
-    p.abrir(f"/compra?processo={compra}")
+    p = Pessoa(casa, navegador, "saude")
+    dono, requisicao = _na_requisicao(casa, monkeypatch)
+    p.abrir(requisicao)
     p.pg.fill("#c-sei", "2026.0001")
     espera = p.pg
     p.ctx.clear_cookies()
     p.aba()
     p.abrir("/entrar")
     p.entrar(quem)
-    espera.click("#campos-sei button")
+    espera.click("#sei button[type=submit]")
     expect(espera.locator("h1")).to_have_text("Envio recusado")
-    assert casa.quantos("POST", "/compra", processo_no_sei="2026.0001") == 1 and not casa.le("SELECT 1 FROM envio_da_tela")
+    assert casa.quantos("POST", "/documento", processo_no_sei="2026.0001") == 1 and not casa.le("SELECT 1 FROM envio_da_tela")
     espera.click("text=Voltar ao início")
     expect(espera.locator("h1")).not_to_have_text("Envio recusado")      # sem isto, o goto de baixo atropelava a troca de página que ainda vinha
     espera.wait_for_load_state()
-    if quem == "saude":
+    if quem == "central":
         assert "2026.0001" not in espera.evaluate("JSON.stringify(sessionStorage) + JSON.stringify(localStorage)")
         return
-    espera.goto(f"{casa.raiz}/compra?processo={compra}")
+    espera.goto(casa.raiz + requisicao)
     expect(espera.locator("#c-sei")).to_have_value("2026.0001")
-    expect(espera.locator(".ui-faixa")).to_contain_text("está de volta")
-    espera.click("#campos-sei button")
-    expect(espera.locator(".ui-aviso")).to_contain_text("Gravado")
+    _o_texto_voltou(espera)
+    espera.click("#sei button[type=submit]")
+    expect(espera.locator(".ui-aviso")).to_contain_text("Número do SEI gravado.")
     assert "2026.0001" in espera.inner_text("main") and len(casa.le("SELECT 1 FROM envio_da_tela")) == 1 and p.erros == []
 
 
-def test_o_reenvio_com_a_sessao_acabada_leva_a_entrada_e_devolve_o_texto(casa, navegador, con):  # noqa: F811
-    """A sessão acabou enquanto o sistema estava fora do ar. O reenvio leva à entrada, a pessoa entra, e o que ela escreveu está no formulário."""
+@pytest.mark.parametrize("saiu", [True, False], ids=["pelo Sair", "sem sair"])
+@pytest.mark.parametrize("quem", ["central", "saude"], ids=["a mesma pessoa", "outra pessoa"])
+def test_o_texto_guardado_volta_so_para_quem_escreveu(casa, navegador, con, quem, saiu):  # noqa: F811
+    """O motivo escrito na página da compra, na mesma aba: a pessoa o acha quando volta, também depois do Sair, e a seguinte não o acha na página, na página com erro nem na memória do navegador."""
+    escrito, memoria = "O telhado do galpão caiu ontem.", "JSON.stringify(sessionStorage) + JSON.stringify(localStorage)"
     p = Pessoa(casa, navegador)
     dono = casa.fonte.entrar("central@teste.invalid", CHAVE)["usuario"]["id"]
-    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
+    compra = casa.fonte.abrir_pedido(dono, "saude", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
+    casa.fonte._chamar("compras_para_escolher.escolher", {"usuario_id": dono, "processo_id": compra, "tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "bola"})
     p.abrir(f"/compra?processo={compra}")
+    forma, motivo = p.pg.locator("[name=forma_da_compra]"), p.pg.locator("[name=motivo_da_forma]")
+    forma.select_option("emergencia")
+    motivo.fill(escrito)
+    p.pg.evaluate("([d, c, t]) => { sessionStorage.setItem('completar:' + d + ':' + c, t); sessionStorage.setItem('lista:/compras#x', t); }", [dono, compra, escrito])
+    if saiu:
+        p.pg.locator("form[data-ui-sair] button").first.click()
+        p.pg.wait_for_url(re.compile("/entrar"))
+        assert escrito not in p.pg.evaluate(memoria)
+        p.entrar(quem)
+    else:      # a sessão foi trocada em outra aba, e o envio é recusado
+        p.pg.wait_for_timeout(300)
+        p.ctx.clear_cookies()
+        desta = p.pg
+        p.aba()
+        p.abrir("/entrar")
+        p.entrar(quem)
+        p.pg = desta
+        p.pg.locator("form[data-guarda]", has=motivo).locator("button[type=submit]").first.click()
+        expect(p.pg.locator("h1")).to_have_text("Envio recusado")
+    if quem == "central":
+        p.abrir(f"/compra?processo={compra}")
+        expect(motivo).to_have_value(escrito)
+        expect(forma).to_have_value("emergencia")
+        return
+    # a página com erro vem antes de qualquer outra da compra, e sem o botão, que trocaria a cópia da aba pela desta pessoa
+    p.abrir("/compras")
+    guardado = p.pg.evaluate(memoria)
+    with p.pg.expect_navigation():
+        p.pg.evaluate("""async (onde) => { const t = await (await fetch(onde)).text(), f = new DOMParser().parseFromString(t, 'text/html').querySelector('[name=forma_da_compra]').form;
+          f.action = onde.split('?')[0]; f.noValidate = true; document.body.append(document.adoptNode(f)); f.elements.forma_da_compra.value = 'emergencia'; HTMLFormElement.prototype.submit.call(f); }""",
+                      f"{casa.raiz}/compra?processo={compra}")
+    expect(p.pg.locator(".br-message.danger").first).to_be_visible()
+    assert motivo.input_value() == "" and escrito not in p.pg.content()
+    assert escrito not in guardado and escrito not in p.pg.evaluate(memoria)
+
+
+def test_o_reenvio_com_a_sessao_acabada_leva_a_entrada_e_devolve_o_texto(casa, navegador, con, monkeypatch):  # noqa: F811
+    """A sessão acabou enquanto o sistema estava fora do ar. O reenvio leva à entrada, a pessoa entra, e o que ela escreveu está no formulário."""
+    p = Pessoa(casa, navegador, "saude")
+    dono, requisicao = _na_requisicao(casa, monkeypatch)
+    p.abrir(requisicao)
     p.pg.fill("#c-sei", "2026.0001")
     casa.cai = 1
-    p.pg.click("#campos-sei button")
+    p.pg.click("#sei button[type=submit]")
     expect(p.pg.locator(".espera span")).to_have_text(visual.ENVIO_GUARDADO)
     p.ctx.clear_cookies()
     p.pg.wait_for_url(re.compile("/entrar"), timeout=20_000)
-    p.entrar()
-    if "/compra?" not in p.pg.url:
-        p.abrir(f"/compra?processo={compra}")
+    p.entrar("saude")
+    if "/documento?" not in p.pg.url:
+        p.abrir(requisicao)
     expect(p.pg.locator("#c-sei")).to_have_value("2026.0001")
-    expect(p.pg.locator(".ui-faixa")).to_contain_text("está de volta")
+    _o_texto_voltou(p.pg)
     assert not casa.le("SELECT 1 FROM envio_da_tela") and p.erros == []
 
 
@@ -747,8 +901,8 @@ def test_a_sessao_que_acabou_leva_a_entrada_e_devolve_a_pagina_com_o_texto(casa,
     p.pg.click("nav.lateral a[href$='/compras/compras']")
     expect(p.pg.locator(".ui-faixa")).to_contain_text("O seu tempo de acesso acabou.")
     p.entrar("saude")
-    assert p.pg.url.endswith("/compras/compras")
-    p.abrir("/pedido")
+    expect(p.pg.locator("h1")).to_have_text("Compras")
+    p.continua_o_pedido()
     expect(p.pg.locator("#t_1")).to_have_value("bola futsal")
 
 
@@ -784,7 +938,7 @@ def test_sem_internet_o_pedido_espera_e_sai_sozinho_quando_ela_volta(casa, naveg
     expect(p.pg.locator("button[value=abrir]")).to_have_text("Esperando a internet voltar")
     assert casa.quantos("POST", "/pedido", acao="abrir") == 0 and p.pg.input_value("#t_1") == "bola futsal"
     p.pg.evaluate(VOLTOU_A_REDE)
-    expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-\d{4}-\w+ aberto\."))
+    expect(p.pg.locator(NO_ALTO_DO_PEDIDO)).to_contain_text(re.compile(r"PED-\d{4}-\w+, aberto"))
     assert casa.quantos("POST", "/pedido", acao="abrir") == 1 == len(_abertos(con))
 
 
@@ -853,7 +1007,7 @@ def test_da_entrada_ao_pedido_aberto_so_com_o_teclado(casa, navegador, con):  # 
     p.pg.locator("button[value=abrir]").focus()
     assert p.pg.evaluate("getComputedStyle(document.activeElement).outlineStyle") == "solid"
     teclas("Enter")
-    expect(p.pg.locator(".ui-aviso")).to_contain_text("aberto.")
+    expect(p.pg.locator(NO_ALTO_DO_PEDIDO)).to_contain_text(", aberto")
     assert dict(_abertos(con, "SELECT texto, unidade FROM item_do_pedido")[0]) == {"texto": "bola futsal", "unidade": "caixa"}
 
 
@@ -972,16 +1126,20 @@ def test_os_comportamentos_valem_na_pagina_da_compra(casa, navegador, largura): 
     compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
     p.abrir("/compras")
     pg.locator(f"a[href*='processo={compra}']").first.click()
+    pg.wait_for_url("**/completar?*")          # o pedido ainda não foi confirmado, e Continuar leva a ele. O nome da compra, no alto, leva à página dela
+    pg.locator(".fita a.nome").click()
     pg.wait_for_url("**/compra?*")
+    pg.locator("[data-abre=campos-forma]").click()
+    pg.locator("label[for=forma-emergencia]").click()
+    pg.fill("#motivo-da-forma", "A quadra da escola ficou sem bola.")
     casa.demora = 0.8
-    pg.fill("#c-sei", "2026.0001")
-    p.anota("#campos-sei button")
-    p.clicar("#campos-sei button", 5)
-    expect(pg.locator(".ui-aviso")).to_contain_text("Gravado")
+    p.anota("#campos-forma button[type=submit]")
+    p.clicar("#campos-forma button[type=submit]", 5)
+    expect(pg.locator(".ui-aviso")).to_contain_text("Forma da compra gravada.")
     casa.demora = 0.0
     escrito, desligado, cor, roda, _ = p.anotado()
     assert desligado == "true" and roda and cor == CINZA, (escrito, desligado, cor, roda)
-    assert casa.quantos("POST", "/compra", processo_no_sei="2026.0001") == 1
+    assert casa.quantos("POST", "/compra", acao="mudar_a_forma") == 1 and "A quadra da escola ficou sem bola." in pg.inner_text("#forma")
     assert pg.evaluate("UI.conferir()") == [] and pg.evaluate(LARGO) == []
     pg.locator("a[data-ui-voltar]", has_text="Compras").first.click()
     pg.wait_for_url("**/compras*")

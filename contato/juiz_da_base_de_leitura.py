@@ -43,6 +43,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from contato import ia_sem_resposta
 from contato.mesmas_palavras import para_o_modelo
 from contato.porta_do_cpf import corta_sem_cpf, para_o_log, pedido_sem_cpf, texto_sem_cpf
 from contato.respostas_guardadas import chave_da_pergunta, versao_da_pergunta
@@ -118,7 +119,8 @@ VALE_POR_S, QUEM_AQUECE_RELE_S = 600, 200       # trocar o valor no cofre basta:
 
 
 class ErroDoJuiz(RuntimeError):
-    """O juiz não respondeu (sem chave, erro da Anthropic, tempo esgotado, recusa ou resposta cortada). A mensagem nunca traz a chave."""
+    """O juiz não respondeu (sem chave, erro da Anthropic, tempo esgotado, recusa ou resposta cortada). A mensagem nunca traz a chave. `volte_em` são os segundos que a resposta pediu para esperar."""
+    volte_em: float | None = None
 
 
 def pergunta(objeto: str, candidatas: list[dict[str, Any]]) -> str:
@@ -259,7 +261,9 @@ def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: f
     chamada = {"tarefa": TAREFAS.get(str(pedido.get("system")), "pergunta_sem_nome"), "tipo": "leitura", "modelo": MODELO, "inicio": datetime.now(FUSO).isoformat(timespec="seconds")}
     uso, falha = {}, {"estado": "falhou"}
     try:
+        rodada.rastro_do_que_recebeu(pedido)
         dado = _responder(chave, pedido, abre, tempo)
+        rodada.rastro_do_que_respondeu(dado)
         uso, falha = dado.get("usage") or {}, {}
         return dado
     except ErroDoJuiz as erro:
@@ -290,7 +294,9 @@ def _responder(chave: str, pedido: dict[str, Any], abre: Callable, tempo: float)
         except Exception:  # noqa: BLE001 - o corpo do erro pode não ser JSON
             dito = {}
         _a_chave_nao_paga(erro.code, dito)
-        raise ErroDoJuiz(para_o_log(f"HTTP {erro.code} {dito.get('type', '')}: {dito.get('message', '')}")[:300].replace(chave, "[oculto]")) from None
+        recusa = ErroDoJuiz(para_o_log(f"HTTP {erro.code} {dito.get('type', '')}: {dito.get('message', '')}")[:300].replace(chave, "[oculto]"))
+        recusa.volte_em = ia_sem_resposta.pedido_em_segundos(erro.headers)
+        raise recusa from None
     except Exception as erro:  # noqa: BLE001 - rede, tempo esgotado ou resposta que não é JSON
         raise ErroDoJuiz(f"{type(erro).__name__}"[:300]) from None
     if not isinstance(dado, dict):

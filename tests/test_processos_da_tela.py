@@ -71,12 +71,12 @@ def test_a_secretaria_ve_so_os_processos_dela_e_o_central_ve_todos(fonte, con):
     dela = abrir(con, "saude", "saude", "Compra de teste de luvas")["id"]
     abrir(con, "central", "educacao", "Merenda", "E-1")
     minha = tratar(fonte, "/processos", sessao=saude, consulta="aberto=1")["body"]
-    assert "Compra de teste de luvas" in minha and "PED-001" in minha and "Etapa 2 de 9: <b>Modelo</b>" in minha and "Esperam você (1)" in minha and "Merenda" not in minha
+    assert "Compra de teste de luvas" in minha and "PED-001" in minha and "Sua última compra" in minha and "Merenda" not in minha
     da_educacao = tratar(fonte, "/processos", sessao=educacao)["body"]
     assert "Compra de teste de luvas" not in da_educacao and "Merenda" in da_educacao
     do_central = tratar(fonte, "/processos", sessao=central)["body"]
     # a da educação foi aberta pelo próprio setor de compras, e por isso também espera por ele
-    assert "Compra de teste de luvas" in do_central and "Merenda" in do_central and "Saúde" in do_central and "Esperam você (1)" in do_central and "Estão com outras pessoas (1)" in do_central
+    assert "Compra de teste de luvas" in do_central and "Merenda" in do_central and "Saúde" in do_central and "Sua última compra" in do_central and "Estão com outras pessoas (1)" in do_central
     assert "PED-001 · " not in minha and "PED-001 · " in do_central
     assert "Compra de teste de luvas" in tratar(fonte, "/", sessao=saude)["body"]
     assert "Compra de teste de luvas" not in tratar(fonte, "/", sessao=educacao)["body"]
@@ -91,7 +91,10 @@ def test_toda_compra_comeca_no_pedido_e_o_formulario_abrir_processo_saiu(fonte, 
         for rota in ("/", "/compras", "/processos"):
             corpo = tratar(fonte, rota, sessao=s)["body"]
             assert "Abrir processo" not in corpo and '<a class="br-button primary" href="/prefeituras/compras/pedido">Novo pedido</a>' in corpo
-            assert re.findall(r'<form\b[^>]*action="([^"]+)"', corpo) == [f"{BASE}/busca", f"{BASE}/sair"]
+            cancela = quem == "central" and "Nenhuma compra em andamento." not in corpo          # só quem abriu o pedido o cancela, na própria lista (Decisão 414)
+            assert ("Cancelar o pedido</button>" in corpo) == cancela
+            assert re.findall(r'<form\b[^>]*action="([^"]+)"', corpo) == [f"{BASE}/busca", f"{BASE}/sair", *([f"{BASE}/compras"] if "Filtrar as compras" in corpo else []), *([f"{BASE}/compra"] if cancela else [])]
+            assert "Filtrar as compras" in corpo or "<h1>Compras</h1>" not in corpo
             assert ("Nenhuma compra em andamento." in corpo) == (con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0)
         abrir(con, "central", "saude", "Luvas") if con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0 else None
     velho = tratar(fonte, "/processos", "POST", {"sistema": "edital-com-ia", "secretaria": "saude", "referencia": "P-2", "titulo": "Da página de antes"}, sessao=s)

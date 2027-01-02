@@ -38,7 +38,7 @@ def test_o_que_ela_escreveu_volta_em_outro_aparelho_ate_ela_confirmar(con, fonte
     assert (voltou["plano"], voltou["dotacao"], voltou["prazo_dias"]) == (antes["plano"], antes["dotacao"], antes["prazo_dias"])      # o que ela não tocou segue com a sugestão
     assert "motivo" in re.search(r'data-mexeu="([^"]*)"', corpo)[1] and "ainda não foi confirmado" in corpo
     assert "O motivo que ela escreveu." not in _abre(fonte, sessao_de(fonte, "central"), pedido)
-    r = tratar(fonte, "/completar", "POST", voltou | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "motivo": "O motivo confirmado.", "dotacao": "registro"}, sessao=saude)
+    r = tratar(fonte, "/completar", "POST", voltou | {"token": tok(saude), "processo": pedido, "acao": "seguir", "motivo": "O motivo confirmado.", "dotacao": "registro"}, sessao=saude)
     assert r["statusCode"] == 303, re.findall(r"Nada foi gravado[^<]*", r["body"])
     corpo = _abre(fonte, saude, pedido)
     assert _campos(corpo)["motivo"] == "O motivo confirmado." and "ainda não foi confirmado" not in corpo
@@ -49,7 +49,7 @@ def test_o_que_ela_escreveu_volta_em_outro_aparelho_ate_ela_confirmar(con, fonte
 
 
 def test_a_recusa_tambem_guarda_e_o_rascunho_so_leva_campo_da_pagina(con, fonte, saude, pedido):  # noqa: F811
-    ruim = _campos(_abre(fonte, saude, pedido)) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "data": "01/01/2020", "motivo": "O motivo da recusa."}
+    ruim = _campos(_abre(fonte, saude, pedido)) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "data": "01/01/2020", "motivo": "O motivo da recusa."}      # quem segue sem preencher não é recusada por um campo (02/01/2027)
     assert tratar(fonte, "/completar", "POST", ruim, sessao=saude)["statusCode"] == 400
     assert _campos(_abre(fonte, saude, pedido))["motivo"] == "O motivo da recusa."
     _guarda(fonte, saude, pedido, motivo="Só isto.", feito="sim", qualquer="coisa")
@@ -68,7 +68,7 @@ def test_a_gravacao_atrasada_nao_passa_por_cima_da_mais_nova_nem_da_confirmacao(
 def _a_colega_confirma(fonte, pedido):  # noqa: F811
     colega = sessao_de(fonte, "central")
     dela = _campos(_abre(fonte, colega, pedido))
-    r = tratar(fonte, "/completar", "POST", dela | {"token": tok(colega), "processo": pedido, "acao": "confirmar", "motivo": "O motivo da colega.", "dotacao": "registro", "endereco": "Rua da Colega, 10",
+    r = tratar(fonte, "/completar", "POST", dela | {"token": tok(colega), "processo": pedido, "acao": "seguir", "motivo": "O motivo da colega.", "dotacao": "registro", "endereco": "Rua da Colega, 10",
                                                      "partes": "1", "prazo_dias": "10"}, sessao=colega)
     assert r["statusCode"] == 303, re.findall(r"Nada foi gravado[^<]*", r["body"])
 
@@ -90,7 +90,7 @@ def test_o_rascunho_avisa_que_a_colega_confirmou(fonte, saude, pedido, monkeypat
 
 def test_o_aviso_da_colega_so_sai_na_parte_que_vale_como_ela_confirmou(fonte, saude, pedido):  # noqa: F811
     _a_colega_confirma(fonte, pedido)
-    dela = _campos(_abre(fonte, saude, pedido)) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "motivo": "O motivo da secretaria."}
+    dela = _campos(_abre(fonte, saude, pedido)) | {"token": tok(saude), "processo": pedido, "acao": "seguir", "motivo": "O motivo da secretaria."}
     assert tratar(fonte, "/completar", "POST", dela, sessao=saude)["statusCode"] == 303
     _guarda(fonte, saude, pedido, **ESCRITO)                                        # o motivo já é dela, e não troca nada da colega
     corpo = _abre(fonte, saude, pedido)
@@ -103,10 +103,10 @@ def test_sem_a_tabela_do_rascunho_a_pagina_abre_recusa_e_confirma(con, fonte, sa
     """Entre a troca do código e a migração 0072 a tabela não existe. A página segue no ar, e só não guarda rascunho."""
     con.execute("DROP TABLE rascunho_do_complemento")
     con.commit()
-    campos = _campos(_abre(fonte, saude, pedido)) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "motivo": "O motivo da secretaria.", "dotacao": "registro", "endereco": "Rua Dois, 225",
+    campos = _campos(_abre(fonte, saude, pedido)) | {"token": tok(saude), "processo": pedido, "acao": "seguir", "motivo": "O motivo da secretaria.", "dotacao": "registro", "endereco": "Rua Dois, 225",
                                                      "partes": "1", "prazo_dias": "10"}
     assert _guarda(fonte, saude, pedido, **ESCRITO)["statusCode"] == 404              # a página recebe a recusa e tenta de novo em 10 segundos
-    assert tratar(fonte, "/completar", "POST", campos | {"data": "01/01/2020"}, sessao=saude)["statusCode"] == 400
+    assert tratar(fonte, "/completar", "POST", campos | {"data": "01/01/2020", "acao": "confirmar"}, sessao=saude)["statusCode"] == 400
     assert tratar(fonte, "/completar", "POST", campos, sessao=saude)["statusCode"] == 303
     assert _campos(_abre(fonte, saude, pedido))["motivo"] == "O motivo da secretaria."
 
@@ -126,10 +126,10 @@ def test_a_tela_que_troca_antes_da_funcao_do_banco_abre_recusa_e_confirma(fonte,
     monkeypatch.setattr(fonte, "_chamar", chamar)
     aberta = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)
     assert aberta["statusCode"] == 200 and 'name="visto"' not in aberta["body"]
-    campos = _campos(aberta["body"]) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "motivo": "O motivo da secretaria.", "dotacao": "registro", "endereco": "Rua Dois, 225", "partes": "1",
+    campos = _campos(aberta["body"]) | {"token": tok(saude), "processo": pedido, "acao": "seguir", "motivo": "O motivo da secretaria.", "dotacao": "registro", "endereco": "Rua Dois, 225", "partes": "1",
                                         "prazo_dias": "10"}
     assert _guarda(fonte, saude, pedido, **ESCRITO)["statusCode"] == 404              # a página recebe a recusa e tenta de novo em 10 segundos
-    recusada = tratar(fonte, "/completar", "POST", campos | {"data": "01/01/2020"}, sessao=saude)
+    recusada = tratar(fonte, "/completar", "POST", campos | {"data": "01/01/2020", "acao": "confirmar"}, sessao=saude)
     assert recusada["statusCode"] == 400 and _campos(recusada["body"])["motivo"] == "O motivo da secretaria."
     assert tratar(fonte, "/completar", "POST", campos, sessao=saude)["statusCode"] == 303
 
@@ -162,7 +162,7 @@ def _do_formulario(corpo):
 
 
 def _confirma(fonte, sessao, numero, campos, **muda):  # noqa: F811
-    return tratar(fonte, "/completar", "POST", campos | {"token": tok(sessao), "processo": numero, "acao": "confirmar", "dotacao": "registro", **muda}, sessao=sessao)
+    return tratar(fonte, "/completar", "POST", campos | {"token": tok(sessao), "processo": numero, "acao": "seguir", "dotacao": "registro", **muda}, sessao=sessao)
 
 
 def test_quem_abriu_antes_da_colega_e_avisada_uma_vez_ao_confirmar(fonte, saude, pedido):  # noqa: F811

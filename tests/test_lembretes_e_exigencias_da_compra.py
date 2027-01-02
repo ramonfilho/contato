@@ -14,12 +14,13 @@ def falam(c: dict) -> list[str]:
     return [p["norma"].split(",")[0] for p in passos_de_fora.lembretes(c)]
 
 
-def test_a_compra_comum_tem_tres_lembretes_e_os_outros_dois_so_quando_ela_precisa():
+def test_a_compra_comum_nao_tem_lembrete_e_os_dois_so_aparecem_quando_ela_precisa():
+    """A consulta às intenções de registro de preços deixou de ser lembrete: o sistema a faz (tests/test_intencoes_de_registro.py)."""
     c = compra()
-    assert falam(c) == ["decreto 846/2023", "decreto 361/2021", "decreto 361/2021"]
-    assert "decreto 1.379/2024" in falam({**c, "de_informatica": True}) and len(falam({**c, "de_informatica": True})) == 4
-    assert "decreto 1.316/2024" in falam({**c, "pedido": {"linha_do_plano": {"fora_do_plano": True}}})
-    assert falam({**c, "pedido": {"linha_do_plano": {"no_plano": True}}}) == falam(c) == falam({**c, "pedido": None})
+    assert falam(c) == []
+    assert falam({**c, "de_informatica": True}) == ["decreto 1.379/2024"]
+    assert falam({**c, "pedido": {"linha_do_plano": {"fora_do_plano": True}}}) == ["decreto 1.316/2024"]
+    assert falam({**c, "pedido": {"linha_do_plano": {"no_plano": True}}}) == [] == falam({**c, "pedido": None})
 
 
 def test_so_aparece_a_exigencia_que_esta_escrita_e_sem_dado_faltando():
@@ -41,7 +42,7 @@ def test_o_texto_de_cada_exigencia_e_o_da_base():
 def test_a_pagina_da_compra_lembra_e_abre_as_exigencias_no_botao(site, quem):  # noqa: F811
     nova = abrir(quem["saude"])
     pagina = site.pagina("saude", "/compra", f"processo={nova}")
-    assert "Lembretes do que é feito fora do sistema" in pagina and "Mande a requisição à CCOAF" in pagina and "Secretaria de Tecnologia" not in pagina
+    assert "Lembretes do que é feito fora do sistema" not in pagina and "Secretaria de Tecnologia" not in pagina and "comprasnet.gov.br" not in pagina
     assert "Ver as exigências da lei já aplicadas" not in pagina            # nenhum documento escrito ainda
     ate(quem["saude"], quem["central"], nova, "aprovacoes")
     pagina = site.pagina("saude", "/compra", f"processo={nova}")

@@ -55,8 +55,8 @@ def pesquisa(con: db.Conexao, usuario_id: int, processo_id: int, so_item: int | 
     Com `so_item`, só esse item vem com as listas de dentro dele, e com 0 é o primeiro que falta resolver. Os outros vêm só com o que a lista da página mostra, porque
     50 itens com 60 preços cada um passam de 3 MB. Com `procura` falso, o item que ninguém pesquisou continua sem preço."""
     inteira = pesquisa_de_precos.ler(con, usuario_id, processo_id, procura)
-    if inteira is None:
-        return None
+    if inteira is None or inteira.get("sem_vez"):      # sem vaga para pesquisar (contato/vez_da_busca.py)
+        return inteira
     por_item: dict[int, list[dict]] = {}
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         for l in v.execute("SELECT id, item_id, acao, empresa, cnpj, dia, consulta_id FROM consulta_a_empresa WHERE processo_id = %s ORDER BY id", (processo_id,)).fetchall():

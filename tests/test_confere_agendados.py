@@ -435,7 +435,7 @@ NÃO RODARAM
 RODARAM E FALHARAM
 
 2. Leitor de pagamentos
-   Lê no portal da prefeitura quanto ela pagou a cada fornecedor.
+   Lê no portal da prefeitura quanto ela pagou a cada fornecedor, e copia do governo quem está abrindo registro de preços.
    Devia ter rodado em 18/01/2027, às 11:00. Rodou, e terminou com erro.
    A última rodada certa foi em 17/01/2027, às 11:00.
    O nome na nuvem é carga-mapa-compras-leitor-pagamentos.

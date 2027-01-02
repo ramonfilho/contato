@@ -13,7 +13,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from contato import baixar_documentos, documento_em_pdf, tela_do_documento
+from contato import baixar_documentos, complemento_do_pedido, documento_em_pdf, tela_do_documento
 from contato import escrita_em_pdf as escrita
 from contato import tela_da_compra as tc
 from contato import tela_do_piloto as tela
@@ -161,6 +161,15 @@ def test_baixar_um_e_baixar_todos_os_prontos():
     c = compra("requisicao", estudo_tecnico="pronto", termo_de_referencia="pronto", requisicao="pronto")
     um = baixa(c, "requisicao")
     assert um["headers"]["content-type"] == "application/pdf" and "%28rascunho%29.pdf" in um["headers"]["content-disposition"] and base64.b64decode(um["body"]).startswith(b"%PDF-1.7")
+    nomes = lambda r: zipfile.ZipFile(io.BytesIO(base64.b64decode(r["body"]))).namelist()  # noqa: E731
+    # o pedido com campo vazio não sai em PDF, e o pé da lista diz isso e leva até ele. Os outros saem
+    assert nomes(baixa(c, "todos")) == ["1 Estudo Técnico Preliminar.pdf", "2 Termo de Referência.pdf"]
+    pe = baixar_documentos.bloco_de_baixar("", c)
+    assert "Ainda não sai em PDF, porque falta preencher:" in pe and "/completar?processo=5#primeiro-vazio" in pe and "para pôr no SEI: Estudo técnico e Termo de referência." in pe
+    comum = {"origem": "Escrito por quem fez o pedido.", "confirmado": True, "usuario_id": 7, "gravado_em": "2027-01-04T08:05:00-03:00", "item_id": None}
+    c["pedido"] = complemento_do_pedido.no_formato([{**comum, "assunto": a, "valor": v} for a, v in (
+        ("motivo", {"motivo": "A unidade nova precisa.", "data": "2027-03-15"}), ("plano", {"no_plano": True}), ("dotacao", {"codigo": "1131.10.301.0016.2110.33903000"}),
+        ("entrega", {"endereco": "Rua A, 10", "partes": 1, "cada_dias": None, "prazo_dias": 15, "prazo_uteis": True}))], c["itens"])
     todos = baixa(c, "todos")
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(todos["body"]))) as z:
         assert z.namelist() == ["1 Documento de Formalização da Demanda.pdf", "2 Estudo Técnico Preliminar.pdf", "3 Termo de Referência.pdf"]      # a requisição ainda é rascunho

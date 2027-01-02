@@ -30,7 +30,7 @@ def linha(n: int, grupo: str, ha: int, *, prazo_ha: int | None = None, momento: 
 
 def pagina(linhas: list[dict]) -> str:
     lista = {"compras": linhas, "pagina": 1, "por": 25, "total": len(linhas), "todas": len(linhas), "opcoes": {f: {} for f in ("situacao", "etapa", "secretaria", "tipo")}, "quantas": {g: sum(c["grupo"] == g for c in linhas) for g in ("minhas", "outras", "prontas")}, **avisos.da_lista(linhas)}
-    return tc.pagina_das_compras(base="", cascata={"usuario": {"papel": "secretaria", "nome": "Ana"}}, lista=lista)
+    return tc.pagina_das_compras(base="", cascata={"usuario": {"papel": "secretaria", "nome": "Ana"}, "token": "t"}, lista=lista)
 
 
 def sem_marcas(html: str) -> str:
@@ -49,12 +49,14 @@ def test_o_alto_da_lista_avisa_o_devolvido_o_que_passou_do_prazo_e_a_mais_antiga
     assert "Compra 5" not in texto and "Compra 6" not in texto            # o prazo que vence hoje ainda não passou, e a compra pronta não tem mais prazo
     assert texto.index("Compra 3") < texto.index("Compra 4")
     # a que está com outra pessoa também passou do prazo, e quem só acompanha lê com quem ela está e desde quando, sem alarme
-    assert "Compra 7" not in texto and sem_marcas(html).count("Passou do prazo") == 2 and "Está com a secretaria há 6 dias. Falta conferir os preços e enviar. Abrir" in sem_marcas(html)
+    assert "Compra 7" not in texto and sem_marcas(html).count("Passou do prazo") == 2 and "Está com a secretaria há 6 dias. Falta conferir os preços e enviar. Ver a compra" in sem_marcas(html)
     assert "Está com você há 9 dias." in sem_marcas(html) and "Está com você desde hoje." in sem_marcas(html)
 
 
-def test_sem_nada_parado_nao_ha_bloco_de_avisos_e_mais_de_cinco_ficam_no_botao_fechado():
-    assert "avisos-de-prazo" not in pagina([linha(1, "minhas", 0), linha(2, "minhas", 0, prazo_ha=-2), linha(3, "outras", 9, prazo_ha=8), linha(4, "outras", 9, momento="corrigir", motivo="Falta o preço")])
+def test_sem_nada_parado_o_bloco_diz_isso_e_mais_de_cinco_ficam_no_botao_fechado():
+    for poucas in ([], [linha(3, "outras", 9, prazo_ha=8), linha(4, "outras", 9, momento="corrigir", motivo="Falta o preço")]):
+        html = pagina(poucas)
+        assert "<p>Nenhum aviso agora.</p></section>" in html and "<li id=\"aviso-" not in html and "Procurar pelo nome ou pelo número" in html      # com poucas compras, ou nenhuma, o quadro e a busca continuam lá
     html = pagina([linha(n, "minhas", 5, prazo_ha=n) for n in range(1, 9)])
     assert "<summary>Mais 3</summary>" in html and html.index("Compra 8") < html.index("<details>")      # a que passou há mais tempo vem primeiro
     assert html.index("avisos-de-prazo") < html.index("Filtrar as compras") < html.index("grupo-compras")      # os filtros ficam junto da lista que eles mudam
@@ -64,8 +66,15 @@ def test_a_compra_que_tem_aviso_nao_aparece_de_novo_na_frase_da_espera():
     das_avisadas = [linha(1, "minhas", 9, prazo_ha=8), linha(2, "minhas", 4, momento="corrigir", motivo="Falta o preço", prazo_ha=3)]      # a devolvida que também passou do prazo tem uma linha só
     lista = avisos.da_lista(das_avisadas)
     assert [c["id"] for c in lista["avisos"]] == [2, 1] and lista["espera"] is None
-    assert "Outra compra espera por você há 6 dias." in sem_marcas(pagina([*das_avisadas, linha(3, "minhas", 6)]))
-    assert "Uma compra espera por você há 6 dias." in sem_marcas(pagina([linha(3, "minhas", 6)]))
+    assert "Outra compra espera por você há 6 dias: Compra 3. Continuar a compra" in sem_marcas(pagina([*das_avisadas, linha(3, "minhas", 6)]))
+    assert "Uma compra espera por você há 6 dias: Compra 3. Continuar a compra" in sem_marcas(pagina([linha(3, "minhas", 6)]))
+
+
+def test_a_compra_que_chegou_hoje_tambem_espera_pela_pessoa():
+    """02/01/2027: para a secretaria, o quadro dizia "Nenhum aviso agora." com uma compra esperando por ela desde hoje."""
+    uma, duas = pagina([linha(1, "minhas", 0), linha(3, "outras", 9)]), sem_marcas(pagina([linha(1, "minhas", 0), linha(2, "minhas", 0)]))
+    assert "Uma compra espera por você desde hoje: Compra 1. Continuar a compra" in sem_marcas(uma) and "<p>Nenhum aviso agora.</p>" not in uma
+    assert "2 compras esperam por você. A mais antiga é Compra 1, que está com você desde hoje. Continuar a compra" in duas
 
 
 @pytest.mark.parametrize(("prazo", "sai"), [
@@ -108,7 +117,8 @@ def test_a_lista_abre_com_a_compra_sem_data_e_nao_inventa_tempo_nem_prazo(data):
     dela, volta, pronta, de_fora = (linha(n, grupo, 0, momento=momento) | {"vez_desde": data, "desde": data, "prazo": data}
                                     for n, grupo, momento in ((1, "minhas", "conferir"), (2, "minhas", "corrigir"), (3, "prontas", "pronto"), (4, "outras", "conferir")))
     texto = sem_marcas(pagina([dela, volta, pronta, de_fora]))
-    assert not re.search(r"há \d|desde|prazo", texto.split("Filtrar as compras")[0]) and "Passou do prazo" not in texto
+    sem_os_botoes = texto.replace("Etapas, responsável e prazo", "")          # o botão de cada compra da lista tem a palavra "prazo" no nome
+    assert not re.search(r"há \d|desde|prazo", sem_os_botoes) and "Passou do prazo" not in texto and texto.count("Etapas, responsável e prazo") == 4
     assert texto.count("Está com você.") == 3 and "Está com a secretaria. Falta conferir" in texto and "Pronta. Falta" in texto      # a devolvida também está no aviso do alto
     com_data = sem_marcas(pagina([dela, volta, linha(5, "minhas", 9), linha(6, "minhas", 3, prazo_ha=2)]))
     assert "Outras 2 compras esperam por você. A mais antiga é Compra 5, que está com você há 9 dias." in com_data

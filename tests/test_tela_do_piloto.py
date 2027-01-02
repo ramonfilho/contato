@@ -121,7 +121,8 @@ def test_central_ve_todas_as_secretarias_e_a_secretaria_ve_so_a_dela_no_painel(f
     do_educacao = next(i for i in exemplo.itens_de_exemplo(CASCATA_TODAS) if i.secretaria_slug == "educacao")
     r404 = tratar(fonte, f"/plano-anual/{do_educacao.id}", sessao=saude)
     inexistente = tratar(fonte, "/plano-anual/99999", sessao=saude)
-    assert r404["statusCode"] == inexistente["statusCode"] == 404 and r404["body"] == inexistente["body"]
+    sem_o_relogio = lambda r: re.sub(r'(data-[\w-]*sessao)="\d+"', r"\1", r["body"])          # noqa: E731 - quantos segundos faltam para a sessão acabar muda de um pedido para o outro
+    assert r404["statusCode"] == inexistente["statusCode"] == 404 and sem_o_relogio(r404) == sem_o_relogio(inexistente)
     assert "Educação" not in consultar(fonte, "/busca", "q=" + do_educacao.objeto.split(",")[0].replace(" ", "+"), saude)["body"]
     assert "Educação" not in tratar(fonte, "/plano-anual/exportar", sessao=saude)["body"]
 

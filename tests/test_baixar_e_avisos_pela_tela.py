@@ -12,12 +12,13 @@ from datetime import date, timedelta
 import pytest
 
 from contato import avisos_da_compra as avisos
-from contato import documento_em_pdf
+from contato import baixar_documentos, documento_em_pdf, tela_do_documento
 from contato.etapas_da_compra import O_QUE_FALTA_DE_FORA
 from contato.lambdas import compras_banco
 from tests.test_compra_em_andamento import SENHA, abrir, acesso, andar, ate, banco, certo, com_precos, escolher, escrever, nomear, papel, piloto, quem  # noqa: F401
 from tests.test_documento_em_pdf import DaTela, NO_PAPEL_OS_PRECOS, do_documento, paginas, sem_os_precos
 from tests.test_registro_das_acoes_da_compra import _frases
+from tests.test_pedido_pelo_catalogo import BASE
 from tests.test_tela_da_compra import com_o_exemplo, site  # noqa: F401
 from tests.test_papel_so_sai_completo import cadastro, responde  # noqa: F401
 
@@ -33,6 +34,18 @@ def uma_conexao(monkeypatch):
         with fila:
             return direta(*args, **mais)
     monkeypatch.setattr(compras_banco, "executar", executar)
+
+
+def painel(site, pessoa: str, compra: int, nome: str) -> str:  # noqa: F811
+    """A lista com o painel daquela compra aberto: as etapas, o histórico ou os documentos. Desde 02/01/2027 eles ficam na lista, e não na página da compra."""
+    return site.pagina(pessoa, "/compras", f"processo={compra}&painel={nome}")
+
+
+def das_partes(partes: list[dict]) -> tuple[list[str], list[list[str]]]:
+    """As palavras do documento do pedido e a cabeça das tabelas dele, pelas partes que o sistema monta. Ele não tem mais página de leitura: a pessoa preenche em /completar e lê no papel."""
+    leitor = DaTela()
+    leitor.feed("".join(tela_do_documento._parte(p, {"base": "", "cascata": {}, "compra": None, "tipo": "pedido", "de": "", "pode": False}) for p in partes))
+    return "".join(leitor.texto).split(), [q["cabeca"] for p in partes for q in p["quadros"]]
 
 
 def texto_da_pagina(site, compra: int, tipo: str) -> tuple[list[str], list[list[str]]]:  # noqa: F811
@@ -52,7 +65,7 @@ def test_todos_os_documentos_da_compra_baixam_com_o_texto_da_pagina_de_cada_um(s
     compra = abrir(quem["saude"])
     responde(banco, quem["saude"], compra)
     ate(quem["saude"], quem["central"], compra, "aprovacoes", termo=COM_PRAZO)
-    pagina = site.pagina("saude", "/compra", f"processo={compra}")
+    pagina = painel(site, "saude", compra, "documentos")
     assert "Baixar todos os prontos" in pagina and "Documento do pedido, Estudo técnico, Mapa de preços, Termo de referência, Requisição, Edital e Minuta do contrato" in pagina
     r = site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=todos")
     assert r["statusCode"] == 200 and r["headers"]["content-type"] == "application/zip"
@@ -61,9 +74,12 @@ def test_todos_os_documentos_da_compra_baixam_com_o_texto_da_pagina_de_cada_um(s
         assert [n.split(" ", 1)[1][:-4] for n in z.namelist()] == [documento_em_pdf.NO_PAPEL[t] for t in tipos]
         for tipo, nome in zip(tipos, z.namelist(), strict=True):
             # a compra já saiu da mão da secretaria, e por isso a página dela não tem os botões de cada parte
-            na_tela, cabecas = texto_da_pagina(site, compra, tipo)
-            if tipo == "pedido":            # o modelo dos documentos é assunto do sistema, e não vai para o processo
-                na_tela = na_tela[:na_tela.index("Modelo") - 1]
+            if tipo == "pedido":
+                assert site.abre("saude", "/documento", f"processo={compra}&tipo=pedido")["headers"]["location"].startswith(f"{BASE}/completar?processo={compra}")
+                na_tela, cabecas = das_partes(tela_do_documento._do_pedido(certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)))
+                na_tela = na_tela[:na_tela.index("Modelo") - 1]            # o modelo dos documentos é assunto do sistema, e não vai para o processo
+            else:
+                na_tela, cabecas = texto_da_pagina(site, compra, tipo)
             if tipo == documento_em_pdf.MAPA:
                 no_papel = do_documento(z.read(nome), [NO_PAPEL_OS_PRECOS if "Motivo" in c else [x for x in c if x != "Descrição"] for c in cabecas])
                 assert sem_os_precos(no_papel).replace("sem preço", "") .split() == sem_os_precos(" ".join(na_tela).replace(" Descrição ", " ")).split(), tipo
@@ -86,6 +102,15 @@ def test_quem_e_de_outra_secretaria_nao_baixa_e_o_rascunho_sai_so_na_pagina_dele
     assert site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=edital")["statusCode"] == 303
     pagina = site.pagina("saude", "/documento", f"processo={compra}&tipo=estudo_tecnico")
     assert pagina.count("Baixar em PDF") == 2 and f"/documento/baixar?processo={compra}&tipo=estudo_tecnico" in pagina
+
+
+def test_o_que_ainda_nao_existe_nao_sai_por_endereco_nenhum(site, quem):  # noqa: F811
+    compra = abrir(quem["saude"])
+    com_precos(quem["saude"], compra)          # os preços são procurados adiantado, e o mapa ainda não existe
+    for tipo, frase in (("mapa_de_precos", baixar_documentos.SEM_MAPA), ("todos", baixar_documentos.SEM_NENHUM)):
+        r = site.abre("saude", "/documento/baixar", f"processo={compra}&tipo={tipo}")
+        assert r["statusCode"] == 404 and frase in r["body"]
+    assert "Baixar todos os prontos" not in painel(site, "saude", compra, "documentos")
 
 
 def test_os_avisos_da_lista_seguem_a_compra(site, quem, monkeypatch):  # noqa: F811
@@ -127,13 +152,15 @@ def test_tres_compras_com_prazos_diferentes_avisam_uma_vez_cada_no_primeiro_dia_
             andar(quem["central"], compras["12/01/2027"], "pesquisa-de-precos", "aprovou", "compras")
         for pessoa, vistas in avisadas.items():
             bloco = re.search(r'<section class="bloco avisos-de-prazo".*?</section>', site.pagina(pessoa, "/compras"), re.DOTALL)
-            abre = re.findall(r"/compra\?processo=(\d+)", bloco[0] if bloco else "")
+            abre = re.findall(r'<li id="aviso-(\d+)">.*?href="[^"]*\?processo=\1[&"]', bloco[0], re.DOTALL)          # o botão de cada aviso abre a compra dele, na etapa em que ela parou
+            assert len(abre) == bloco[0].count('<li id="aviso-')
             assert len(abre) == len(set(abre)), (pessoa, dia[0])
             for prazo, compra in compras.items():
                 if str(compra) in abre:
                     vistas.setdefault(prazo, []).append(dia[0].day)
-                # a página da compra e a tabela das etapas dizem o mesmo que a lista
-                assert ("(passou)" in site.pagina(pessoa, "/compra", f"processo={compra}")) == (str(compra) in abre), (pessoa, prazo, dia[0])
+                # a página da compra e o painel das etapas dizem o mesmo que o aviso
+                assert ("(passou)" in painel(site, pessoa, compra, "etapas")) == (str(compra) in abre), (pessoa, prazo, dia[0])
+                assert ("e passou há " in site.pagina(pessoa, "/compra", f"processo={compra}")) == (str(compra) in abre), (pessoa, prazo, dia[0])
     assert avisadas == {"saude": {"12/01/2027": [13, 14, 15, 16, 17, 18, 19], "15/01/2027": list(range(18, 25)), "16/01/2027": list(range(19, 25))}, "central": {}}
 
 
@@ -146,9 +173,12 @@ def test_a_compra_com_a_data_errada_no_banco_abre_em_todas_as_paginas_dela(site,
     lista, sem_data = site.pagina("saude", "/compras"), data != "2027-01-04"
     assert lista.count("Está com você. ") == sem_data and lista.count("Está com você desde hoje. ") >= 1 and f"processo={outra}" in lista
     assert ("Aberta em data não registrada por " in site.pagina("saude", "/compra", f"processo={compra}")) == sem_data
-    assert ("a data em que o pedido foi aberto" in site.pagina("saude", "/documento", f"processo={compra}&tipo=pedido")) == sem_data
+    for nome in ("etapas", "historico", "documentos"):
+        assert f'id="painel-{nome}-{compra}"' in painel(site, "saude", compra, nome)
     assert site.abre("saude", "/completar", f"processo={compra}")["statusCode"] == 200
-    # sem a data, o papel não sai, e a página do pedido diz o que falta
+    # sem a data, o papel não sai, e o clique no botão de baixar diz o que falta
+    clique = site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=pedido&na_tela=1")
+    assert ("Falta preencher: a data em que o pedido foi aberto." in clique["body"], clique["statusCode"]) == ((True, 409) if sem_data else (False, 200))
     assert site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=pedido")["statusCode"] == (303 if sem_data else 200)
 
 
@@ -181,12 +211,12 @@ def test_o_prazo_que_passou_chama_so_quem_esta_com_a_vez(site, quem, banco, monk
     assert site.abre(chamada, "/compra", campos=prazo)["statusCode"] == 303
     monkeypatch.setattr(avisos, "hoje", lambda: hoje + timedelta(days=15))
     for pessoa in ("saude", "central", *(["chefe"] if chamada == "chefe" else [])):
-        lista, pagina = site.pagina(pessoa, "/compras"), site.pagina(pessoa, "/compra", f"processo={compra}")
+        lista, pagina, etapas = site.pagina(pessoa, "/compras"), site.pagina(pessoa, "/compra", f"processo={compra}"), painel(site, pessoa, compra, "etapas")
         if pessoa == chamada:
-            assert 'class="bloco avisos-de-prazo"' in lista and lista.count("Passou do prazo") == 2         # no aviso do alto e na linha dela
-            assert f"Está com você há 15 dias. {falta}" in pagina and "e passou há 14 dias." in pagina and "(passou)" in pagina
+            assert f'<li id="aviso-{compra}">' in lista and lista.count("Passou do prazo") == 2         # no aviso do alto e na linha dela
+            assert f"Está com você há 15 dias. {falta}" in pagina and "e passou há 14 dias." in pagina and "(passou)" in etapas
         else:
-            assert 'class="bloco avisos-de-prazo"' not in lista and "assou" not in re.sub(r"<script.*?</script>", "", lista + pagina, flags=re.DOTALL), pessoa
+            assert 'id="aviso-' not in lista and "<p>Nenhum aviso agora.</p>" in lista and "assou" not in re.sub(r"<script.*?</script>", "", lista + pagina + etapas, flags=re.DOTALL), pessoa
             assert f"Está com {esta_com} há 15 dias. {falta}" in pagina and f"Está com {esta_com} há 15 dias. {falta}" in lista, pessoa
 
 
@@ -195,7 +225,7 @@ def test_a_requisicao_aprovada_nao_troca_o_nome_de_quem_assina_nem_por_envio_fei
     responde(banco, quem["saude"], compra)
 
     def envia(pessoa, **campos):
-        sobre = re.search(r'name="sobre" value="(\d+)"', site.pagina(pessoa, "/compra", f"processo={compra}"))[1]          # a página dela está em dia
+        sobre = re.search(r'name="sobre" value="(\d+)"', painel(site, pessoa, compra, "etapas"))[1]          # a página dela está em dia
         r = site.abre(pessoa, "/compra", campos={"processo": str(compra), "acao": "anotar", "etapa": "requisicao", "sobre": sobre, **campos})
         return r["statusCode"], html.unescape(r["body"])
 
@@ -210,8 +240,8 @@ def test_a_requisicao_aprovada_nao_troca_o_nome_de_quem_assina_nem_por_envio_fei
     assinam = nomes()
     assert "Ana da Saúde" in assinam
     # aprovada, e ainda à espera do orçamento: a página só pergunta o prazo, e o nome mandado à mão é recusado
-    pagina = site.pagina("central", "/compra", f"processo={compra}")
-    assert 'id="resp-requisicao"' not in pagina and 'id="prazo-requisicao"' in pagina and "Mudar o prazo de" not in pagina and "Preencher o prazo de Requisição" in pagina
+    pagina, desta = painel(site, "central", compra, "etapas"), f"{compra}-requisicao"
+    assert f'id="resp-{desta}"' not in pagina and f'id="prazo-{desta}"' in pagina and "Mudar o prazo de" not in pagina and "Preencher o prazo de Requisição" in pagina
     for pessoa in ("saude", "central"):
         codigo, corpo = envia(pessoa, responsavel="Outro Nome")
         assert codigo == 400 and "Nada foi gravado: a requisição já foi aprovada, e o nome de quem assina não muda mais." in corpo
@@ -257,8 +287,9 @@ def test_o_nome_que_saiu_no_documento_aprovado_nao_muda_quando_o_cadastro_muda(s
     muda_o_cadastro(quem["saude"], "Mais Um Nome")
     assert assina("requisicao") == "Ana Lima" and [assina(t) for t in aprovados] == ["Sara Saúde"] * 3
     # a página diz na etapa o mesmo nome do papel, e o histórico não diz que alguém o escreveu
-    pagina = site.pagina("central", "/compra", f"processo={compra}")
-    assert (pagina.count("Sara Saúde"), pagina.count("Ana Lima"), "Responsável da etapa" in pagina) == (3, 1, False)
+    das_etapas = re.search(rf'id="painel-etapas-{compra}".*?</ol>', painel(site, "central", compra, "etapas"), re.DOTALL)[0]
+    assert (das_etapas.count("Sara Saúde"), das_etapas.count("Ana Lima")) == (3, 1)
+    assert 'id="h-hist"' in (pagina := site.pagina("central", "/compra", f"processo={compra}")) and "Responsável da etapa" not in pagina
 
 
 def test_o_registro_de_acesso_diz_qual_documento_a_pessoa_baixou(site, quem, banco):  # noqa: F811

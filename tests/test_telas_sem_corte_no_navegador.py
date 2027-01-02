@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from urllib.parse import urlencode, urlsplit
 
 import pytest
@@ -108,6 +109,12 @@ class Telas:
     def abrir(self, rota):
         self.pg.goto(f"{RAIZ}{BASE}{rota}")
 
+    def continua_o_pedido(self):
+        """O Novo pedido abre sempre vazio, e o que ficou pela metade volta pelo Continuar da lista Compras (02/01/2027)."""
+        self.abrir("/compras")
+        self.pg.locator("[data-pela-metade]").get_by_role("link", name=re.compile("Continuar o pedido")).first.click()
+        self.pg.wait_for_url(re.compile(r"/pedido(\?|$)"))
+
     def cortes(self):
         return self.pg.evaluate(CORTES)
 
@@ -164,7 +171,7 @@ def test_no_pedido_a_letra_tem_16_pontos_e_nada_corta_nem_na_lista_que_abre(nave
             playwright.expect(t.pg.locator(f"#i_{n}-campo")).to_be_visible()
             assert " ".join(item.split()[-3:]) in " ".join(t.pg.locator(f"#i_{n}-campo").inner_text().split())
         else:
-            playwright.expect(t.pg.locator(f"tr[data-linha='{n}'] [data-item] p").first).to_have_text(visual.NAO_ACHAMOS)
+            playwright.expect(t.pg.locator(f"tr[data-linha='{n}'] [data-item] p").first).to_have_text(f"{visual.NAO_ACHAMOS} {visual.SEGUE_SOZINHO}")
     assert conferir() == []
     for n in (1, 5):
         t.pg.click(f"#i_{n}-campo")
@@ -232,5 +239,8 @@ def test_o_botao_de_abrir_a_compra_aparece_com_palavra_comprida_no_titulo(navega
     t = Telas(navegador, con, perfil, (pontos, 614))
     t.abrir("/processos")
     assert t.cortes() == []
-    link, caixa = t.pg.get_by_role("link", name="Abrir a compra").bounding_box(), t.pg.locator(".linha-compra").bounding_box()
-    assert link["x"] + link["width"] <= caixa["x"] + caixa["width"]
+    linha = t.pg.locator(".linha-compra")
+    caixa, botoes = linha.bounding_box(), [linha.get_by_role("link", name=nome, exact=True) for nome in ("Continuar a compra", "Etapas, responsável e prazo", "Histórico", "Documentos")]
+    for botao in botoes:      # o principal e os três painéis da lista (Ramon, 02/01/2027, pontos 74.2 a 74.4)
+        link = botao.bounding_box()
+        assert caixa["x"] <= link["x"] and link["x"] + link["width"] <= caixa["x"] + caixa["width"]

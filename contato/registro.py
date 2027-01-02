@@ -225,6 +225,7 @@ TEMPO_MAXIMO_S = {
     "carga-mapa-compras-leitor plano.rotina mensal": 900,
     "carga-mapa-compras-leitor plano.rotina anual": 900,
     "carga-mapa-compras-leitor plano.ler": 900,
+    "carga-mapa-compras-leitor intencoes.copiar": 900,   # à mão. A do dia roda dentro de pagamentos.ler
     "carga-mapa-compras-leitor plano.secretarias": 900,
     "carga-mapa-compras-leitor compras.documentos": 900,
     "carga-mapa-compras-leitura-imagem": 6300 + 8100,   # a noite inteira e as 2 h e 15 min a mais da carga de 2024 e 2025
