@@ -445,3 +445,8 @@ form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(2
 /* em Fornecedores, Custo de IA e Dados do teste, os quadros não encostam no texto de cima, e o valor cabe numa linha */
 .sub+:is(.filtros,.resumos),h2+.filtros,section.area-tabela+section.area-tabela{margin-top:12px}.cabeca~h2{margin-top:20px}details>summary+.tabela-plano{margin-top:8px}
 @media(min-width:641px) and (max-width:1180px){.resumo .grande.valor{font-size:1.25rem}}
+/* na tabela dos contratos de uma empresa a palavra não quebra no meio, e o título da coluna quebra entre as palavras para ela caber */
+@media(min-width:641px){.resultado table :is(th,td){overflow-wrap:break-word}}
+@media(min-width:641px) and (max-width:1280px){.resultado table :is(th,td){padding-inline:8px}.resultado table th{white-space:normal}}
+/* em Usuários, com um Mudar aberto a lista cresce em vez de rolar por dentro, e o botão comprido não passa da coluna */
+.ui-rola:has(.muda-usuario[open]){max-height:none}.ui-tabela .muda-usuario .br-button{max-width:100%;height:auto;min-height:32px;padding-block:4px;white-space:normal}

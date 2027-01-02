@@ -10,3 +10,5 @@
 - Minha senha: com um aviso debaixo de um campo, os outros continuam na mesma linha. Na janela estreita, a senha atual fica na linha de cima.
 - Registro de acesso: os filtros ficam na mesma linha, O que fez ganha largura, e o endereço de rede quebra em duas linhas em vez de sair da tabela.
 - Fornecedores, Custo de IA e Dados do teste: os quadros não encostam mais no texto de cima, e o valor contratado cabe numa linha.
+- Fornecedores: na tabela dos contratos aberta, a palavra não quebra mais no meio, e a tabela cabe no cartão.
+- Usuários: com um Mudar aberto a lista cresce em vez de rolar por dentro, e o botão Salvar cargo, matrícula e portaria não passa da coluna.
