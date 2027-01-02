@@ -348,6 +348,8 @@ def continua_em(base: str, numero: int, s: dict, completar: bool) -> str:
     momento = s["momento"]
     if completar or momento == "completar":
         return endereco(base, "/completar", numero)
+    if s["etapa"] == dispensado.ETAPA and momento == "escrever":          # antes do estudo a pessoa confirma a forma e o tipo, na página da compra
+        return endereco(base, COMPRA, numero, de="compras")
     if momento in ("escrever", "escrevendo", "conferir", "corrigir"):
         precos = s["etapa"] == "pesquisa-de-precos"
         return endereco(base, PRECOS if precos else DOCUMENTO, numero, tipo=None if precos else etapas.DOCUMENTOS[s["etapa"]][0], de="compras")
@@ -680,21 +682,14 @@ def _documentos(base: str, compra: dict, s: dict) -> str:
     return f'<ul class="documentos-da-compra">{linhas}</ul>{baixar_documentos.bloco_de_baixar(base, compra, de)}'
 
 
-def _sei(base: str, cascata: dict, compra: dict, abre: bool, digitado: dict[str, str]) -> str:
-    """O processo e a assinatura oficiais ficam no SEI, e aqui fica o número de lá (Decisão 279)."""
-    numero = compra["campos"].get("pedido", {}).get("processo_no_sei", "")
-    dela = digitado if abre else {}
-    na_obra = compra.get("de_obra") and etapas.pode_mexer_na_obra(cascata["usuario"], compra)          # na obra ele é um dos campos dos papéis, e dois campos iguais na página confundem
-    formulario = "" if na_obra else (f'<form class="campos-da-etapa" id="campos-sei" method="post" action="{_e(base)}{COMPRA}" autocomplete="off"{"" if abre or not numero else " hidden"}>{escondidos(cascata, compra, "", acao="anotar", etapa="pedido")}'
-                  f'<div class="br-input"><label for="c-sei">Número do processo no SEI</label><input id="c-sei" name="processo_no_sei" type="text" maxlength="60" value="{_e(dela.get("processo_no_sei", numero))}" autocomplete="off"{_erro_do_campo(dela, "processo_no_sei")}></div>'
-                  f'{ao_salvar(compra, dela)}<div class="acoes-linha"><button class="br-button secondary small" type="submit">Salvar</button></div></form>')
-    dito = (f'<p><strong>{_e(numero)}</strong> <a class="br-button secondary small" href="{endereco(base, COMPRA, compra["processo"]["id"], preencher="sei")}#sei" data-abre="campos-sei">Mudar</a></p>' if numero else "")
-    if na_obra:
-        dito = f'<p>{f"<strong>{_e(numero)}</strong> " if numero else ""}<a class="br-button secondary small" href="#sei_da_obra">{"Mudar" if numero else "Escrever o número"}</a></p>'
-    if etapas.situar(compra)["momento"] == "pronto":          # daqui em diante ele está entre os números do edital, e muda junto com eles
-        formulario, dito = "", f'<p><strong>{_e(numero)}</strong></p><p class="quieto">Para mudar, use a página Pronto para publicar.</p>'
-    return ('<section class="bloco" id="sei" aria-labelledby="h-sei"><h2 id="h-sei">Processo no SEI</h2><p class="quieto">O processo oficial e as assinaturas ficam no SEI, o sistema de processos da '
-            f'prefeitura. Aqui os documentos são preparados.</p>{dito}{formulario}</section>')
+def numero_do_sei(base: str, cascata: dict, compra: dict, de: str, digitado: dict[str, str]) -> str:
+    """O número do processo no SEI, pedido na página da requisição, sem obrigar. Ele entra no texto dela e no PDF, e só o Pronto para publicar o exige (Ramon, 02/01/2027, ponto 73.11)."""
+    numero = digitado.get("processo_no_sei", compra["campos"].get("pedido", {}).get("processo_no_sei", ""))
+    return (f'<section class="bloco" id="sei" aria-labelledby="h-sei"><h2 id="h-sei">Número do processo no SEI</h2><form class="campos-da-etapa" method="post" action="{_e(base)}{DOCUMENTO}" autocomplete="off">'
+            f'{escondidos(cascata, compra, de, acao="anotar_o_sei", tipo="requisicao", etapa="pedido")}<div class="br-input"><label for="c-sei">Número, se você já tiver</label>'
+            f'<input id="c-sei" name="processo_no_sei" type="text" maxlength="60" value="{_e(numero)}" autocomplete="off" aria-describedby="ajuda-do-sei"{_erro_do_campo(digitado, "processo_no_sei")}>'
+            '<p class="ajuda" id="ajuda-do-sei">Não é obrigatório agora. O SEI é o sistema de processos da prefeitura. Salvo aqui, o número entra no texto da requisição.</p></div>'
+            f'{ao_salvar(compra, digitado)}<div class="acoes-linha"><button class="br-button secondary small" type="submit">Salvar</button></div></form></section>')
 
 
 def quantidade_falada(valor: Any) -> str:
@@ -840,19 +835,19 @@ def _confirmar_e_escrever(base: str, cascata: dict, compra: dict, digitado: dict
     if escolha:
         de_onde = f'Escolhida por {quem_fez(compra, escolha["usuario_id"], True)}, {quando(escolha["gravado_em"])}.' + (f' O sistema sugere {formas.FORMAS[vale["sugestao"]][0].lower()}. {vale["porque"]}' if vale["tem_base"] and vale["sugestao"] != escolha["valor"] else "")
     else:
-        de_onde = f'Sugestão do sistema. {vale["porque"]}' if vale["tem_base"] else f'{formas.por_que_sem_base(compra) or formas.SEM_SUGESTAO} Escolha na lista.'
+        de_onde = f'Sugestão do sistema. {vale["porque"]}' if vale["tem_base"] else f'{formas.por_que_sem_base(compra) or formas.SEM_VALOR} Escolha na lista.'
     dito, tipo = (compra.get("obra") or {}).get("escolha"), digitado.get("tipo_da_compra") or obra.tipo(compra)
     do_tipo = f'Escolhido por {quem_fez(compra, dito["usuario_id"], True)}, {quando(dito["gravado_em"])}.' if dito else "Sugestão do sistema, pelo que foi pedido."
-    avisos_ = "".join(f'<p>{_e(p["texto"])} {_se(_e(p["link"]), LINK_DE_FORA[0], LINK_DE_FORA[1])} <span class="norma">({_e(p["norma"])})</span></p>' for p in passos_de_fora.lembretes(compra) if p["link"])          # os outros aparecem na página da compra depois do estudo começar
+    avisos_ = "".join(f'<p>{_e(p["texto"])} {_se(_e(p["link"]), LINK_DE_FORA[0], LINK_DE_FORA[1])} <span class="norma">({_e(p["norma"])})</span></p>' for p in passos_de_fora.lembretes(compra))
     return (f'<section class="aprovar confirma-antes" id="responder" aria-labelledby="h-prox"><h2 id="h-prox">Antes de escrever o estudo técnico, confirme</h2>'
             f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off">{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
             f'<div>{_escolha("forma_da_compra", "Forma da compra", [(f, f"{nome}. {dica}") for f, (nome, dica) in formas.FORMAS.items()], ligada, "Escolha a forma da compra", "Escolha a forma da compra.")}<p class="quieto">{_e(de_onde)}</p></div>'
             f'<div>{_escolha("tipo_da_compra", "Tipo", [(obra.COMUM, obra.TIPOS[obra.COMUM][0]), (obra.OBRA, obra.TIPOS[obra.OBRA][0]), (obra.ENGENHARIA, obra.TIPOS[obra.ENGENHARIA][0])], tipo, "Escolha o tipo", "Escolha o tipo da compra.")}<p class="quieto">{_e(do_tipo)}</p></div>'
             f'<div class="br-textarea motivo-da-forma"><label for="motivo-da-forma">O motivo, em uma frase</label><textarea id="motivo-da-forma" name="motivo_da_forma" rows="2" maxlength="{formas.TAMANHO_DO_MOTIVO}" aria-describedby="ajuda-da-forma">'
             f'{_e(digitado.get("motivo_da_forma", vale["motivo"]))}</textarea><p class="ajuda" id="ajuda-da-forma">Fornecedor único e emergência precisam do motivo. Na compra por ata, escreva o número dela e o órgão.</p></div>'
-            f'<div class="lembrete-de-fora"><h3>Lembrete</h3>{avisos_}</div>'
+            f'<div class="lembrete-de-fora"><h3>{"Lembrete" if avisos_.count("<p>") == 1 else "Lembretes"}</h3>{avisos_}</div>'
             '<p class="quieto segue-sem-estudo">Com esta escolha o sistema não escreve o estudo técnico, e a tela seguinte mostra o próximo passo.</p>'
-            '<div class="acoes"><button class="br-button primary" type="submit">Confirmar e escrever o estudo técnico</button></div></form></section>')
+            '<div class="acoes"><button class="br-button primary" type="submit"><span class="com-estudo">Confirmar e escrever o estudo técnico</span><span class="segue-sem-estudo">Confirmar e seguir sem o estudo técnico</span></button></div></form></section>')
 
 
 LINK_DE_FORA = ('<a target="_blank" rel="noopener noreferrer" href="', '">Abrir a consulta do Compras.gov.br</a>')
@@ -884,6 +879,12 @@ def _confirmar(tela: Any, fonte: Any, usuario_id: int, numero: int, campos: dict
         if r.get("chamar"):
             documento.chamar_o_redator(fonte, usuario_id, numero, r)
     return f"{DOCUMENTO}?processo={numero}&tipo=estudo_tecnico&de=compra", ""
+
+
+def vai_a_ccoaf(s: dict) -> str:
+    """O aviso de quando a requisição acaba de ser aprovada. Sem prazo escrito: o dos 3 dias úteis citava o decreto errado, e a prefeitura ainda não o confirmou (Ramon, 02/01/2027, ponto 73.10)."""
+    return recado("info", "A requisição foi aprovada. Agora ela vai à CCOAF.", "A CCOAF é a câmara que diz se há dinheiro. Mande a requisição preenchida por completo e assinada, com os documentos que vão junto (Decreto 361/2021, artigo 2º)."
+                  ) if s["momento"] == "orcamento" else ""
 
 
 def _lista_do_historico(compra: dict) -> str:
@@ -936,7 +937,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
     corpo = (f'{certo}{visual.faixa_de_erro(erro) if erro else ""}'
              f'{_o_que_foi_pedido(base, compra, s)}'
              f'<p class="sub">{_e(p["referencia"])} · {_e(p["secretaria"])} · Aberta {quando(p["criado_em"])} por {_e(quem_fez(compra, p["aberto_por"], True))}</p>'
-             f'{agora_}{do_tipo_e_da_forma}{"" if confirma else _fora_do_sistema(compra)}'
+             f'{vai_a_ccoaf(s)}{agora_}{do_tipo_e_da_forma}{"" if confirma else _fora_do_sistema(compra)}'
              f'<div class="coluna">{_compra_modelo(compra, s)}{_da_compra_inteira(base, compra, exigencias)}{_o_que_completa(base, cascata, compra, s)}{_historico(compra)}</div>')
     # os preços começam a ser procurados assim que o pedido vira compra: o compra.js manda preparar, e ninguém espera por isso (contato/preparo_dos_precos.py)
     adianta = f'<span hidden data-adianta-os-precos="{endereco(base, PRECOS, p["id"], prepara=1)}"></span>' if etapas.ORDEM[s["etapa"]] <= etapas.ORDEM["pesquisa-de-precos"] and not espera else ""
@@ -1041,7 +1042,7 @@ def _anotar_no_painel(tela: Any, base: str, cascata: dict, campos: dict[str, str
 
 
 def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, str], fonte: Any, usuario_id: int, ler_cascata: Any, segredo: str, base: str) -> dict:
-    """GET mostra a compra, ou um painel dela para a lista. POST: enviou, aprovou e devolveu andam com ela, e anotar guarda o responsável, o prazo ou o número do SEI. O token já foi conferido por
+    """GET mostra a compra, ou um painel dela para a lista. POST: enviou, aprovou e devolveu andam com ela, anotar guarda o responsável e o prazo, e confirmar_e_escrever grava a forma e o tipo. O token já foi conferido por
     quem chama."""
     chegou_em = time.monotonic()
     cascata, numero = ler_cascata(), numero_da_compra(campos if metodo == "POST" else consulta)
@@ -1056,15 +1057,11 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if metodo == "GET" and consulta.get("painel") in PAINEIS:
         compra = fonte.compra(usuario_id, numero)
         return nao_achou(tela, base, cascata) if compra is None else tela._resposta(200, painel_da_compra(base, cascata, compra, consulta["painel"]))
-    if metodo == "POST" and campos.get("acao") == "anotar" and "processo_no_sei" not in campos:
+    if metodo == "POST" and campos.get("acao") == "anotar":
         return _anotar_no_painel(tela, base, cascata, campos, fonte, usuario_id, numero)
     erro = ""
     if metodo == "POST":
-        if campos.get("acao") == "anotar":
-            campos = {k: v for k, v in campos.items() if not k.startswith("errado_")}
-            feito, erro = anotar(tela, fonte, usuario_id, numero, campos)
-            onde = "sei"
-        elif campos.get("acao") in ("mudar_o_tipo", "obra"):
+        if campos.get("acao") in ("mudar_o_tipo", "obra"):
             from contato import tela_da_obra  # ela abre este arquivo
             volta_para, erro = tela_da_obra.gravar(tela, fonte, usuario_id, numero, campos)
             if not erro:
@@ -1100,11 +1097,11 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     compra = fonte.compra(usuario_id, numero)
     if compra is None:
         return nao_achou(tela, base, cascata)
-    volta = {"devolver": "1"} if campos.get("acao") == "devolveu" else campos if campos.get("acao") in ("mudar_o_tipo", "obra") else {"preencher": "forma", "forma": campos.get("forma", ""), "motivo_da_forma": campos.get("motivo_da_forma", "")} if campos.get("acao") == "mudar_a_forma" else {} if campos.get("acao") in ("escolher_o_modelo", "confirmar_e_escrever") else {"preencher": "sei"} if campos else {}
+    volta = {"devolver": "1"} if campos.get("acao") == "devolveu" else campos if campos.get("acao") in ("mudar_o_tipo", "obra") else {"preencher": "forma", "forma": campos.get("forma", ""), "motivo_da_forma": campos.get("motivo_da_forma", "")} if campos.get("acao") == "mudar_a_forma" else {} if campos.get("acao") in ("escolher_o_modelo", "confirmar_e_escrever") else {}
     exigencias = None
     if metodo == "GET" and consulta.get("exigencias") == "1":
         with ThreadPoolExecutor(3) as fila:
             tipos = [tipo for tipo in da_inteira.QUAIS if tipo in compra["documentos"]]
             exigencias = da_inteira.aplicadas(dict(zip(tipos, fila.map(lambda tipo: fonte.documento(usuario_id, numero, tipo), tipos), strict=True)))
     return tela._resposta(400 if erro else 200, pagina(base=base, cascata=cascata, compra=compra, consulta={**consulta, **volta}, aviso=AVISOS.get(consulta.get("feito", ""), ""), erro=erro,
-                                                       exigencias=exigencias, digitado=campos if campos.get("acao") in ("anotar", "confirmar_e_escrever") else None))
+                                                       exigencias=exigencias, digitado=campos if campos.get("acao") == "confirmar_e_escrever" else None))

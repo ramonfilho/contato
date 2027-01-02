@@ -7,4 +7,7 @@
 - O item fora do Catálogo Federal com menos de três preços não define a forma da compra (`sem_base` em `contato/forma_da_compra.py`). A lista vem sem nada escolhido, e a tela diz por quê.
 - A compra que serve de modelo tem um bloco só dela, com um título curto.
 - Saíram o lembrete do checklist, o da CCOAF e o número do SEI. O lembrete da intenção de registro de preços leva à consulta pública do Compras.gov.br (`contato/passos_de_fora.py`).
-- Falta: pedir o número do SEI na requisição, sem obrigar, e mostrar o aviso da CCOAF quando a requisição é aprovada.
+- Na dispensa por valor a pessoa também confirma antes, e a justificativa não vai mais sozinha para quem aprova (`que_caminho` em `contato/estudo_dispensado.py`). Sem estudo, o botão diz Confirmar e seguir sem o estudo técnico.
+- O número do SEI é pedido na página da requisição, sem obrigar, e entra no texto dela (`numero_do_sei` em `contato/tela_da_compra.py`).
+- O aviso da CCOAF aparece quando a requisição é aprovada, sem prazo escrito (`vai_a_ccoaf`).
+- Falta ajustar os testes antigos desta página.

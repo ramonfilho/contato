@@ -462,8 +462,8 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
     if na_obra and (s["momento"] == etapas.DA_ENGENHARIA or s["momento"] == etapas.FORA_DO_SISTEMA and s["etapa"] == etapas.ETAPA_DO_DOCUMENTO[tipo]):
         documento, partes = None, []
     contexto = {"base": base, "cascata": cascata, "compra": compra, "tipo": tipo, "de": de, "ligado": ligado, "na_obra": na_obra, "pode": False}
-    aviso = visual.aviso_certo(_aviso_da_correcao(consulta), tira="feito") if consulta.get("feito") == "corrigiu" else visual.aviso_certo("O texto de antes voltou.", tira="feito") if consulta.get("feito") == "desfez" else visual.aviso_certo("Pronto. As frases que você escolheu já dizem o valor de agora.", tira="feito") if consulta.get("feito") == "trocou" else visual.aviso_certo("Ficou gravado que está certo assim.", tira="feito") if consulta.get("feito") == "certo" else visual.aviso_certo(tc.AVISOS["verba"], tira="feito") if consulta.get("feito") == "verba" else ""
-    alto, fim, barra, corpo, estado = "", "", "", "", "aprovado"
+    aviso = visual.aviso_certo(_aviso_da_correcao(consulta), tira="feito") if consulta.get("feito") == "corrigiu" else visual.aviso_certo("O texto de antes voltou.", tira="feito") if consulta.get("feito") == "desfez" else visual.aviso_certo("Número do SEI gravado. Ele já está no texto da requisição.", tira="feito") if consulta.get("feito") == "sei" else visual.aviso_certo("Pronto. As frases que você escolheu já dizem o valor de agora.", tira="feito") if consulta.get("feito") == "trocou" else visual.aviso_certo("Ficou gravado que está certo assim.", tira="feito") if consulta.get("feito") == "certo" else visual.aviso_certo(tc.AVISOS["verba"], tira="feito") if consulta.get("feito") == "verba" else ""
+    alto, fim, barra, corpo, estado = (tc.vai_a_ccoaf(s) if tipo == "requisicao" else ""), "", "", "", "aprovado"
     if tipo == "pedido":
         partes = _do_pedido(compra)
         alto = tc.recado("success", f'O pedido está pronto desde que foi aberto, {tc.quando(compra["processo"]["criado_em"])}.', f'A compra está na etapa {s["numero"]} de 9: {_e(s["nome"])}.')
@@ -493,10 +493,12 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
                            + (_as_frases_a_trocar(documento, contexto) if contexto["pode"] else _o_que_ficou_diferente(documento, estado)))
                 falta_no_papel = _o_que_falta_no_papel(base, compra, tipo, partes, contexto["pode"])          # antes dos botões, que olham o que ela achou
                 sem_licitacao = estudo_dispensado.sem_licitacao(compra) if tipo == "termo_de_referencia" else ""
-                alto = (_aviso_do_documento(base, compra, tipo, documento, estado, contexto["pode"])
+                alto += (_aviso_do_documento(base, compra, tipo, documento, estado, contexto["pode"])
                         + (tc.recado("info", "Por que esta compra segue sem licitação", f"{_linha_do_texto(sem_licitacao)} Quem aprova o termo de referência aprova também este motivo.") if sem_licitacao else "") + falta_no_papel + (_para_o_sigma(partes) if tipo == "requisicao" else "")
                         + (f'<div id="o-dado-mudou">{do_dado}</div>' if do_dado else ""))
                 compra["documentos"][tipo] = {**(compra["documentos"].get(tipo) or {}), "o_termo_diz": documento.get("o_termo_diz") or documento.get("a_verba_do_termo")}
+                if tipo == "requisicao" and pode and s["momento"] in ("conferir", "corrigir"):          # enquanto ela está com quem escreve, e o número ainda entra no texto
+                    alto += tc.numero_do_sei(base, cascata, compra, de, consulta.get("do_sei") or {})
                 titulo, botoes, barra = _acoes(base, cascata, compra, tipo, de, consulta.get("devolver") == "1")
                 de_novo = (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="de_novo", tipo=tipo, sobre=max([p["id"] for p in partes], default=0))}<button class="br-button" type="submit"{"" if ligado else " disabled"} '
                            'data-ui-pergunta="Escrever tudo de novo?" data-texto="O sistema começa este documento do zero. O texto de agora, com as suas correções, fica guardado." data-sim="Escrever de novo">Escrever tudo de novo</button></form>'
@@ -583,6 +585,13 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                 return tela._redireciona(base, f"{aqui}&feito={'trocou' if escolhidas else 'certo'}#o-dado-mudou")
             else:
                 erro = f'Nada foi gravado: {r["recusado"]}.' if "recusado" in r else "Este documento mudou depois que você abriu a página, e nada foi trocado. As frases de agora estão aqui."
+        elif acao == "anotar_o_sei" and tipo == "requisicao":
+            do_sei = {k: v for k, v in campos.items() if not k.startswith("errado_")}
+            do_sei["etapa"] = "pedido"
+            feito, erro = tc.anotar(tela, fonte, usuario_id, numero, do_sei) if "processo_no_sei" in do_sei else ("", "O pedido veio incompleto, e nada foi gravado.")
+            if not erro:
+                return tela._redireciona(base, f"{aqui}&feito=sei#sei")
+            extra = {"do_sei": do_sei}
         elif acao == "desfazer":
             if fonte.desfazer_troca(usuario_id, numero, tipo, tela._inteiro(campos.get("troca", ""), 0, 0, 10 ** 9)).get("desfez"):
                 return tela._redireciona(base, f"{aqui}&feito=desfez#o-dado-mudou")
@@ -609,4 +618,4 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}")
     if consulta.get("pedaco") == "1" and tipo != "pedido":
         return _pedaco(tela, fonte, usuario_id, lido, tipo, de, base, cascata)
-    return tela._resposta(400 if erro else 200, pagina(base=base, cascata=cascata, lido=lido, tipo=tipo, de=de, consulta={**consulta, **extra}, erro=erro, digitado=digitado))
+    return tela._resposta(400 if erro else 200, pagina(base=base, cascata=cascata, lido=lido, tipo=tipo, de=de, consulta={**{k: v for k, v in consulta.items() if k != "do_sei"}, **extra}, erro=erro, digitado=digitado))

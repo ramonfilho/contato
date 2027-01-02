@@ -173,8 +173,7 @@ def sugestao(compra: Mapping[str, Any], ano: int | None = None) -> tuple[str, st
     return LICITACAO, f"O valor estimado é {reais(float(total))}, e a dispensa só vai até menos de {reais(float(teto))}{de_que}."
 
 
-SEM_VALOR = "O valor ainda não está pronto. Se ele ficar abaixo do limite da dispensa, o sistema muda para dispensa sozinho."
-SEM_SUGESTAO = "O valor da compra ainda não está pronto, e por isso o sistema não sugere a forma."
+SEM_VALOR = "O valor da compra ainda não está pronto, e por isso o sistema não sugere a forma."
 SEM_PLANILHA = "O valor vem da planilha da engenharia. Se ele ficar abaixo de {teto}, o sistema muda para dispensa sozinho."
 
 

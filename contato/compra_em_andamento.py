@@ -377,9 +377,7 @@ def decidir_o_caminho(a: db.Conexao, usuario_id: int, processo_id: int, cadastro
     compra = completar(a, ler_para_gravar(a, processo_id, cadastro))
     if compra["modelo"] is None or compra["processo"]["etapa"] not in estudo_dispensado.ATE_O_ESTUDO:
         return False
-    novo, dita, agora = estudo_dispensado.que_caminho(compra), compra["forma"], db.agora_iso()
-    if novo != estudo_dispensado.ESCREVER and not estudo_dispensado.chave(compra) and not dita.get("escolha") and dita.get("do_sistema") != (forma := forma_da_compra.da_compra(compra)["forma"]):
-        _gravar_campo(a, usuario_id, processo_id, forma_da_compra.ETAPA, forma_da_compra.DO_SISTEMA, forma, agora)
+    novo, agora = estudo_dispensado.que_caminho(compra), db.agora_iso()
     if novo == estudo_dispensado.SEGUIR and estudo_dispensado.motivo_confirmado(compra):          # sem o motivo confirmado ela espera por ele aqui, porque dos preços em diante os dados do pedido fecham
         depois = etapas_da_compra.depois_do_estudo(compra)
         _mover_em(a, usuario_id, processo_id, "avanco", depois, None)
@@ -516,8 +514,8 @@ def mudar_a_forma(con: db.Conexao, usuario_id: int, processo_id: int, *, forma: 
 
 
 def seguir_a_sugestao(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, bool]:
-    """Os preços acabaram de ficar prontos: na compra de valor pequeno, a justificativa vai sozinha para quem aprova o estudo. Quem chama é a página, depois do preparo dos preços
-    (contato/tela_do_piloto.py)."""
+    """O motivo do pedido acabou de ser confirmado: a compra de emergência, que só esperava por ele, segue para os preços. Quem chama é o Complete o pedido (contato/tela_do_complemento.py). Nas outras
+    formas nada anda sozinho: a pessoa confirma a forma na página da compra (02/01/2027)."""
     usuario, cadastro = acesso_do_piloto.usuario_por_id(con, usuario_id), do_cadastro(con, usuario_id, processo_id)
     if usuario is None:
         return {"andou": False}

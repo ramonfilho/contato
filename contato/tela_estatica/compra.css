@@ -340,6 +340,8 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .lembrete-de-fora{background:var(--bring-bg);border-radius:12px;padding:12px 16px;display:grid;gap:6px}.lembrete-de-fora h3{font-size:15px;margin:0}
 .confirma-antes form:not(:has(#forma_da_compra option:is([value=fornecedor_unico],[value=emergencia],[value=compra_por_ata]):checked)) .motivo-da-forma{display:none}
 .confirma-antes form:not(:has(#forma_da_compra option:is([value=dispensa_por_valor],[value=fornecedor_unico],[value=emergencia]):checked,#tipo_da_compra option:is([value=obra],[value=servico_de_engenharia]):checked)) .segue-sem-estudo{display:none}
+.confirma-antes form:has(#forma_da_compra option:is([value=dispensa_por_valor],[value=fornecedor_unico],[value=emergencia]):checked,#tipo_da_compra option:is([value=obra],[value=servico_de_engenharia]):checked) .com-estudo{display:none}
+.confirma-antes button .segue-sem-estudo{font-size:inherit}
 #modelo-da-compra p{margin:0 0 6px;overflow-wrap:anywhere}
 @media(max-width:760px){.confirma-antes .filtros.completar{grid-template-columns:minmax(0,1fr)}}
 .da-compra .area-tabela+.sub{margin-top:8px}
