@@ -100,6 +100,7 @@
 .mudar-a-forma fieldset{border:0;margin:0;padding:0;display:grid;gap:8px}.mudar-a-forma legend{font-weight:600;margin-bottom:6px}
 .mudar-a-forma .br-radio{margin:0;display:flex;gap:10px;align-items:flex-start;min-width:0}.mudar-a-forma .br-radio label{flex:1;min-width:0;overflow-wrap:anywhere}
 .mudar-a-forma .br-radio input{flex:none;width:20px;height:20px;margin:2px 0 0;accent-color:var(--interactive)}
+.mudar-a-forma .apagada,.mudar-a-forma .apagada strong{color:var(--bring-muted);cursor:not-allowed}.mudar-a-forma .apagada strong{font-weight:500}.mudar-a-forma .apagada{background:#E3E9ED;border-radius:8px;padding:8px 10px;margin:0 -10px}.mudar-a-forma .apagada input{opacity:.45;cursor:not-allowed}
 .mudar-a-forma:has(#forma-dispensa_por_valor:checked,#forma-licitacao:checked) .motivo-da-forma{display:none}
 /* a obra: o tipo, o recado para a engenharia e os papéis que chegaram (contato/tela_da_obra.py) */
 .tipo-da-compra{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between;margin:0 0 16px}.tipo-da-compra p{margin:0}.tipo-da-compra form{margin:0}
