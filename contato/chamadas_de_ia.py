@@ -25,6 +25,7 @@ from typing import Any
 
 from contato import db, nuvem
 from contato import registro as registro_runs
+from contato.aviso_de_lentidao import DA_IA, FALHOU, PASSOU_DO_CUSTO
 from contato.registro import PedidoInvalido, RegistroErro
 from contato.porta_do_cpf import para_o_log
 from contato.respostas_guardadas import SEM_PAGAR
@@ -44,6 +45,9 @@ PADRAO_DIA = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # Linha de prova: a prova na nuvem grava uma chamada simulada (passo "simulacao_...") para provar a gravação, e não existe
 # operação para apagar linha. O gasto do dia e o relatório de custo, que o cliente vê, não somam essas linhas. O ler as devolve.
 PREFIXO_DE_SIMULACAO = "simulacao_"
+TETO_DA_CONSULTA_USD = 0.01    # Ramon, 22/12/2026: "Uma consulta de servidor não pode custar mais do que 1 centavo de dólar para ser feito com qualidade."
+# as partes em que um envio é uma consulta. A pesquisa de preços (vários itens num envio), o redator e a leitura da noite não têm esse teto por envio
+CONSULTAS = frozenset({"novo_pedido", "compras_parecidas", "compras_de_outros_orgaos"})
 SEM_SIMULACAO = f"substr(passo, 1, {len(PREFIXO_DE_SIMULACAO)}) <> '{PREFIXO_DE_SIMULACAO}'"
 
 
@@ -72,12 +76,33 @@ def gravar(con: db.Conexao, campos: Mapping[str, Any]) -> str:
     """Uma linha em chamada_de_ia. O run_id vem de quem chama (novo_run_id), e repetir a gravação não duplica o custo."""
     p = validar_gravacao(campos)
     with db.escrever(con):
-        return _inserir(con, p)
+        novo, entrou = _inserir(con, p)
+    if entrou:
+        _avisar([p])
+    return novo
 
 
-def _inserir(con: db.Conexao, p: Mapping[str, Any]) -> str:
+def _avisar(gravadas: list[dict[str, Any]]) -> None:
+    """Uma linha curta no registro da função para cada chamada que falhou e para a consulta que passou do teto de custo. Quem lê é o e-mail (contato/aviso_de_lentidao.py).
+    Ela leva só a parte, a hora e o estado: nem o documento, nem o texto do erro. A linha que não sai não atrapalha ninguém, porque a chamada já está gravada."""
+    try:
+        reais = [p for p in gravadas if not p["passo"].startswith(PREFIXO_DE_SIMULACAO)]
+        linhas = [{"passo": p["passo"], "tarefa": p["tarefa"], "hora": p["inicio"], "estado": FALHOU} for p in reais if p["estado"] == "falhou"]
+        for passo, documento in dict.fromkeys((p["passo"], p["documento"]) for p in reais if p["passo"] in CONSULTAS):
+            dela = [p for p in reais if (p["passo"], p["documento"]) == (passo, documento)]
+            if (custo := math.fsum(p["custo"] for p in dela)) > TETO_DA_CONSULTA_USD:
+                cara = max(dela, key=lambda p: p["custo"])
+                linhas.append({"passo": passo, "tarefa": cara["tarefa"], "hora": cara["inicio"], "estado": PASSOU_DO_CUSTO, "usd": round(custo, 5)})
+        for linha in linhas:
+            print(f"{DA_IA} {json.dumps(linha)}", flush=True)
+    except Exception:  # noqa: BLE001 - o aviso nunca derruba a gravação nem a tela
+        pass
+
+
+def _inserir(con: db.Conexao, p: Mapping[str, Any]) -> tuple[str, bool]:
+    """O número da linha, e se ela entrou agora. A repetida não entra, e não avisa de novo."""
     uso, novo = p["uso"], p["novo_run_id"] or registro_runs.novo_run_id()
-    con.execute(
+    feito = con.execute(
         "INSERT INTO chamada_de_ia (run_id, inicio, fim, passo, documento, tipo, tarefa, modelo, lote, itens, tokens_entrada, "
         "tokens_saida, tokens_cache_lidos, tokens_cache_escritos, custo_usd, estado, erro) "
         "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (run_id) DO NOTHING",
@@ -87,7 +112,7 @@ def _inserir(con: db.Conexao, p: Mapping[str, Any]) -> str:
             p["custo"], p["estado"], p["erro"],
         ),
     )
-    return novo
+    return novo, feito.rowcount > 0
 
 
 def gravar_varias(con: db.Conexao, linhas: Any) -> dict[str, int]:
@@ -104,8 +129,8 @@ def gravar_varias(con: db.Conexao, linhas: Any) -> dict[str, int]:
     if motivos:
         print(json.dumps({"custo_recusado": len(motivos), "motivo": motivos[0]}, ensure_ascii=False), flush=True)
     with db.escrever(con):
-        for p in boas:
-            _inserir(con, p)
+        novas = [p for p in boas if _inserir(con, p)[1]]
+    _avisar(novas)
     return {"gravadas": len(boas), "recusadas": len(motivos)}
 
 

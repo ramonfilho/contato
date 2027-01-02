@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import io
 import json
+import time
 from pathlib import Path
 
 import pytest
 
 from carga_mapa import rodada
-from contato import atualizacao_da_noite, chamadas_de_ia, juiz_da_base_de_leitura as juiz, juiz_dos_precos, nuvem
+from contato import atualizacao_da_noite, aviso_de_lentidao as aviso, chamadas_de_ia, juiz_da_base_de_leitura as juiz, juiz_dos_precos, nuvem
 from contato import classificador_das_decisoes as classificador
 from contato import entrega_do_edital_de_fora as de_fora
 from contato import tela_do_piloto as tela
@@ -108,3 +109,52 @@ def test_toda_pergunta_do_juiz_tem_nome_e_toda_parte_do_sistema_tem_rotulo():
     escritos = "".join((Path(__file__).parent.parent / "contato" / a).read_text(encoding="utf-8") for a in (
         "tela_do_piloto.py", "entrega_do_edital_de_fora.py", "atualizacao_da_noite.py", "prova_do_par.py", "lambdas/redator.py", "respostas_guardadas.py"))
     assert all(f'"{passo}"' in escritos for passo in tela_visual.PASSO_ROTULO) and tela_visual.rotulo_do_passo("pesquisa_de_precos") == "Pesquisa de preços"
+
+
+def _avisos(capsys):
+    return [json.loads(l.removeprefix(aviso.DA_IA)) for l in capsys.readouterr().out.splitlines() if l.startswith(aviso.DA_IA)]
+
+
+def test_a_chamada_que_falha_deixa_uma_linha_curta_no_registro_e_a_boa_nao(con, ao_banco, monkeypatch, capsys):  # noqa: F811
+    """A falha vai da pergunta ao e-mail, com o serviço do modelo trocado na rede: nada é pago."""
+    def caiu(requisicao, timeout):
+        raise TimeoutError
+
+    def atender(evento):
+        juiz.chamar("k", {"system": juiz.SISTEMA, "messages": [{"role": "user", "content": "cadeira para Maria da Silva"}]}, _servico())
+        for _ in range(3):
+            with pytest.raises(juiz.ErroDoJuiz):
+                juiz.chamar("k", {"system": juiz.SISTEMA, "messages": [{"role": "user", "content": "cadeira para Maria da Silva"}]}, caiu)
+    monkeypatch.setattr(tela, "_atender", atender)
+    tela.handler({"rawPath": tela.BASE_PADRAO + "/compras-parecidas", "rawQueryString": "processo=12"})
+    saida = capsys.readouterr().out
+    linhas = [l for l in saida.splitlines() if l.startswith(aviso.DA_IA)]
+    assert len(linhas) == 3 and len(_linhas(con)) == 4 and "Maria" not in saida and "Compra 12" not in "".join(linhas)
+    assert all(set(json.loads(l.removeprefix(aviso.DA_IA))) == {"passo", "tarefa", "hora", "estado"} for l in linhas)
+    agora, emails = time.time(), []
+    monkeypatch.setenv(aviso.VARIAVEL_DO_TOPICO, "arn:de:mentira")
+    aviso.conferir(agora=lambda: agora + 60, mandar=lambda *email: emails.append(email),
+                   ler=lambda grupos, frases, inicio, fim: [(agora, l) for l in linhas] if aviso.DA_IA in frases and inicio <= agora < fim else [])
+    [(assunto, corpo)] = emails
+    assert assunto == aviso.ASSUNTO_IA and "Compras parecidas: 3 falhas" in corpo
+    chamadas_de_ia.gravar_varias(con, json.loads(json.dumps(ao_banco[0]["linhas"])))      # a nuvem entregou o mesmo pedido duas vezes
+    assert _avisos(capsys) == []
+
+
+def test_a_consulta_acima_de_1_centavo_deixa_uma_linha_e_a_de_preco_nao(con, capsys):  # noqa: F811
+    def linha(n, passo, custo, documento=None, **mais):
+        return {"passo": passo, "documento": documento, "tipo": "leitura", "tarefa": "escolha_em_outros_orgaos", "modelo": "m", "uso": juiz.tokens(USO), "custo": custo, "lote": False,
+                "itens": 1, "inicio": "2026-12-27T10:00:00-03:00", "novo_run_id": f"{n:032x}", **mais}
+    chamadas_de_ia.gravar_varias(con, [linha(1, "compras_de_outros_orgaos", 0.006), linha(2, "compras_de_outros_orgaos", 0.005), linha(3, "novo_pedido", 0.009),
+                                       linha(4, "pesquisa_de_precos", 0.05), linha(5, "simulacao_de_prova", 0.05, estado="falhou", erro="x")])
+    assert _avisos(capsys) == [{"passo": "compras_de_outros_orgaos", "tarefa": "escolha_em_outros_orgaos", "hora": "2026-12-27T10:00:00-03:00", "estado": aviso.PASSOU_DO_CUSTO, "usd": 0.011}]
+
+
+def test_a_linha_que_nao_sai_nao_atrapalha_a_gravacao(con, monkeypatch):  # noqa: F811
+    def quebra(*_, **__):
+        raise OSError("registro cheio")
+    monkeypatch.setattr(chamadas_de_ia, "print", quebra, raising=False)
+    linha = {"passo": "novo_pedido", "documento": None, "tipo": "leitura", "tarefa": "escolha_da_compra", "modelo": "m", "uso": juiz.tokens(USO), "custo": 0.0, "lote": False, "itens": 0,
+             "inicio": "2026-12-27T10:00:00-03:00", "estado": "falhou", "erro": "TimeoutError"}
+    assert chamadas_de_ia.gravar_varias(con, [{**linha, "novo_run_id": "b" * 32}]) == {"gravadas": 1, "recusadas": 0}
+    assert chamadas_de_ia.ler(con, chamadas_de_ia.gravar(con, {**linha, "novo_run_id": "c" * 32}))["estado"] == "falhou"
