@@ -57,6 +57,7 @@ import importlib
 import io
 import json
 import os
+import random
 import re
 import secrets
 import sys
@@ -156,7 +157,8 @@ class EnvioJaGravado(Exception):
 FUNCAO_ANTIGA = "' fora de ["                       # o que a função do banco responde pela operação que ela ainda não tem
 BANCO_CHEIO = "too many connections"               # a função não achou vaga no banco: a operação não rodou, e a página espera e pede de novo
 ESPERA_NA_LINHA_S = {"linha": 5.0, "escolher": 1.5}      # a página larga estas duas antes das outras (tela.js, aos 8 e aos 5 s). Sem vaga até aqui, a busca nem começa: ninguém a leria
-PRAZO_DA_FILA_S = 22.0                             # quanto a página inteira espera vaga, somando as chamadas. A função da tela tem 30 s
+ESPERA_PELOS_PRECOS_S = 5.0      # quanto a página dos preços espera vaga para pesquisar sozinha. Depois disto ela abre com o que há, e o compra.js pede o resto em seguida
+PRAZO_DA_FILA_S = 22.0                            # quanto a página inteira espera vaga, somando as chamadas. A função da tela tem 30 s
 FORMATO_RECUSADO = "EventoInvalido"      # a função do banco recusou os campos do pedido antes de rodar
 FORA_DO_CADASTRO = "usuario fora do cadastro"      # o que a função do banco responde por quem não existe ou está bloqueado (acesso_do_piloto.usuario_por_id)
 
@@ -391,8 +393,23 @@ class Fonte:
 
     def precos(self, usuario_id: int, compra_id: int, so_item: int | None = None, procura: bool = True) -> dict | None:
         """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py), com as empresas consultadas. O item que ninguém pesquisou é pesquisado nesta chamada, e com
-        `procura` falso ele volta como está, sem esperar. Com `so_item`, só ele vem com os preços dentro, e com 0 é o primeiro que falta resolver."""
-        return self._chamar("consultadas.pesquisa", {"usuario_id": usuario_id, "processo_id": compra_id, **({} if procura else {"procura": False}), **({} if so_item is None else {"so_item": so_item})})
+        `procura` falso ele volta como está, sem esperar. Com `so_item`, só ele vem com os preços dentro, e com 0 é o primeiro que falta resolver.
+        A pesquisa espera a vaga dela (contato/vez_da_busca.py) por até ESPERA_PELOS_PRECOS_S, e depois a página abre com o que há. A lista inteira, sem `so_item`, é a da planilha e da folha que vão
+        para o processo: ela espera o que a página puder, e sem vaga sai a página de espera, e não um papel pela metade."""
+        from contato import vez_da_busca
+        pedido = {"usuario_id": usuario_id, "processo_id": compra_id, **({} if so_item is None else {"so_item": so_item})}
+        fim = time.monotonic() + (nuvem.tempo_na_fila() if so_item is None else min(ESPERA_PELOS_PRECOS_S, nuvem.tempo_na_fila()))
+        while procura:
+            pesquisa = self._chamar("consultadas.pesquisa", pedido)
+            if not (pesquisa and pesquisa.get("sem_vez")):
+                return pesquisa
+            pausa = random.uniform(*vez_da_busca.PERGUNTA_DE_NOVO_S)
+            if time.monotonic() + pausa > fim:
+                if so_item is None:
+                    raise SemVaga("consultadas.pesquisa: as vagas da busca de precos estao ocupadas")
+                break
+            time.sleep(pausa)
+        return self._chamar("consultadas.pesquisa", {**pedido, "procura": False})
 
     def precos_do_item(self, usuario_id: int, compra_id: int, item_id: int) -> dict | None:
         """O item que a pessoa abriu, com os preços, as respostas e as empresas consultadas."""
