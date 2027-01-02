@@ -217,13 +217,8 @@ def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1, por: int = POR_
     _reconhece_a_obra(con, compras)
     todas = []
     for c in compras.values():
-        situacao = etapas_da_compra.situar(c)
-        grupo = "prontas" if situacao["momento"] == "pronto" else "minhas" if etapas_da_compra.e_a_vez_de(_quem(usuario), c, situacao) else "outras"
-        todas.append({**{k: c["processo"][k] for k in ("id", "referencia", "criado_em", "secretaria", "secretaria_slug")}, "titulo": onde_parou.nome(c), "no_catalogo": c["processo"]["titulo"],
-                      "completar": onde_parou.falta_completar(c, situacao), "situacao": situacao, "desde": _mudou_em(c),
-                      "vez_desde": avisos_da_compra.vez_desde(c), "prazo": prazos.get((c["processo"]["id"], situacao["etapa"])),
-                      "aprovadores": [a["nome"] for a in etapas_da_compra.quem_aprova(c, situacao["etapa"])] if situacao["vez"] == etapas_da_compra.APROVADOR else [],
-                      "grupo": grupo, "de_quem_le": c["processo"]["aberto_por"] == usuario_id, "tipos": tipos.get(c["processo"]["id"], [])})
+        numero = c["processo"]["id"]
+        todas.append({**onde_parou.na_lista(c, _quem(usuario), prazo=prazos.get((numero, etapas_da_compra.situar(c)["etapa"])), desde=_mudou_em(c)), "tipos": tipos.get(numero, [])})
     dos_avisos = avisos_da_compra.da_lista(todas)       # de todas as que a pessoa vê: o filtro escolhe o que a lista mostra, e o prazo que passou continua avisado
     vale = {"situacao": lambda c: [c["grupo"]], "etapa": lambda c: [c["situacao"]["etapa"]], "secretaria": lambda c: [c["secretaria_slug"]], "tipo": lambda c: c["tipos"]}
     palavras = _sem_acento(filtro.get("busca", "")).split()

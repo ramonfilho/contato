@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from contato import etapas_da_compra
+from contato import avisos_da_compra, etapas_da_compra
 from contato.porta_do_cpf import texto_sem_cpf
 
 if TYPE_CHECKING:
@@ -59,6 +59,16 @@ def anotar(v: db.Conexao, compras: dict[int, dict[str, Any]]) -> None:
 
 def nome(compra: Mapping[str, Any]) -> str:
     return compra["processo"].get("nome") or compra["processo"]["titulo"]      # sem o nome só a leitura que chegou da função de antes, no minuto entre a troca das duas
+
+
+def na_lista(compra: Mapping[str, Any], quem: dict[str, Any], *, prazo: str | None, desde: str) -> dict[str, Any]:
+    """A compra como a lista Compras a mostra: a lista inteira (compra_em_andamento.listar) e a compra de um painel aberto (tela_da_compra.py) saem da mesma conta."""
+    p, situacao = compra["processo"], etapas_da_compra.situar(compra)
+    grupo = "prontas" if situacao["momento"] == "pronto" else "minhas" if etapas_da_compra.e_a_vez_de(quem, compra, situacao) else "outras"
+    return {**{k: p[k] for k in ("id", "referencia", "criado_em", "secretaria", "secretaria_slug")}, "titulo": nome(compra), "no_catalogo": p["titulo"],
+            "completar": falta_completar(compra, situacao), "situacao": situacao, "desde": desde, "vez_desde": avisos_da_compra.vez_desde(compra), "prazo": prazo,
+            "aprovadores": [a["nome"] for a in etapas_da_compra.quem_aprova(compra, situacao["etapa"])] if situacao["vez"] == etapas_da_compra.APROVADOR else [],
+            "grupo": grupo, "de_quem_le": p["aberto_por"] == quem["id"]}
 
 
 def o_que_falta(compra: Mapping[str, Any], situacao: Mapping[str, Any]) -> str:

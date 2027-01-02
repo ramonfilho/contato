@@ -21,8 +21,9 @@ Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /plano-anual/exportar  a tabela filtrada em planilha (CSV)
   GET  /busca?q=          a busca geral (plano anual, compras, contratos e documentos), só no que o usuário pode ver (busca.buscar da função do banco), com ?tipo e ?pagina
   GET  /pedido            o pedido em texto livre: a secretaria escreve o que precisa e a quantidade, o sistema encaixa cada linha no item do catálogo e mostra (POST com acao=linha), e ela abre (POST, 303 para /processos?aberto=1)
-  GET  /compras           as compras que o usuário vê, com a etapa e de quem é a vez. É também a página inicial (/) e o endereço antigo (/processos). Toda compra começa em /pedido
-  GET  /compra?processo=<n>  a página da compra: as 9 etapas, o próximo passo, os documentos, o histórico e os itens (contato/tela_da_compra.py). POST envia, aprova, devolve e anota
+  GET  /compras           as compras que o usuário vê, com a etapa e de quem é a vez. É também a página inicial (/) e o endereço antigo (/processos). Toda compra começa em /pedido.
+                          Com ?processo=<n>&painel=etapas, historico ou documentos, a lista abre com esse painel aberto naquela compra
+  GET  /compra?processo=<n>  a página da compra: as 9 etapas, o próximo passo, o histórico e os itens (contato/tela_da_compra.py). Com &painel=, só o painel, para a lista. POST envia, aprova, devolve e anota
   GET  /documento?processo=<n>&tipo=<t>  um documento por partes (contato/tela_do_documento.py). POST manda escrever, corrige, envia, aprova e devolve
   GET  /precos?processo=<n>  a pesquisa de preços da compra (contato/tela_dos_precos.py)
   GET  /compras-parecidas?processo=<n>  as 3 compras parecidas de Contagem para escolher o modelo do documento, ou a escolha já feita (com &lista=1, que o tela.js põe no
@@ -1631,8 +1632,12 @@ def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
     pedida = {"pagina": _inteiro(consulta.get("pagina", ""), 1), "por": _por_pagina(evento, consulta), "filtro": {k: v for k, v in p.items() if v}}
     fonte.adiantar(usuario_id, "compra.listar", {"usuario_id": usuario_id, **pedida})
     cascata = _cascata(fonte, usuario_id, segredo, sessao)
-    lista = fonte.compras(usuario_id, **pedida)
-    return _resposta(200, tela_da_compra.pagina_das_compras(base=base, cascata=cascata, lista=lista, p=p))
+    lista, aberta = fonte.compras(usuario_id, **pedida), None
+    if consulta.get("painel") in tela_da_compra.PAINEIS:          # só o endereço de um painel lê uma compra inteira
+        aberta = fonte.compra(usuario_id, n) if (n := tela_da_compra.numero_da_compra(consulta)) is not None else None
+        if aberta is None:
+            return tela_da_compra.nao_achou(sys.modules[__name__], base, cascata)
+    return _resposta(200, tela_da_compra.pagina_das_compras(base=base, cascata=cascata, lista=lista, p=p, aberta=aberta, consulta=consulta))
 
 
 SEM_SAIR = "sem_sair"        # o campo que diz à página que o envio veio do programa dela, que não troca de página (data-ui-envia)
