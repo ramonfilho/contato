@@ -199,8 +199,8 @@ def test_quatro_cliques_em_abrir_pedido_gravam_um_pedido_e_o_aviso_diz_o_numero_
     expect(p.pg.locator("h1")).to_contain_text("Complete o pedido")
     assert p.pg.locator(".ui-aviso").count() == 0
     p.pg.get_by_role("link", name="Deixar para depois").click()
-    expect(p.pg.locator("h1")).to_contain_text("BOLA FUTSAL")
-    expect(p.pg.locator("#responder h2")).to_contain_text("Falta escolher a compra que serve de modelo.")
+    expect(p.pg.locator("h1")).to_contain_text("2 bola futsal")
+    expect(p.pg.locator("#responder h2")).to_contain_text("Falta conferir este pedido.")
     p.abrir("/pedido")
     assert p.pg.input_value("#t_1") == "" and p.erros == []                                      # o rascunho do pedido aberto não volta
 
