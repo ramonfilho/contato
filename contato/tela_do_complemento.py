@@ -509,7 +509,7 @@ def pagina_da_verba(*, base: str, cascata: dict, compra: dict, c: dict, de: str 
              f'<p class="sub">{_e(compra["processo"]["referencia"])}. A verba fica só aqui, e todos os documentos mudam juntos.</p>{ja}'
              f'<form id="verba-{numero}" class="filtros completar" method="post" action="{_e(base)}{ROTA}" autocomplete="off">{tc.escondidos(cascata, compra, de)}<input type="hidden" name="so" value="verba">'
              + ("" if visto is None else f'<input type="hidden" name="visto" value="{_e(visto)}">') + f'{bloco_da_dotacao(c)}{lista_da_lei(c)}'
-             f'<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="verba">Guardar a verba</button><a class="br-button secondary" href="{volta}">Voltar sem mudar</a></div></form>')
+             f'<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="verba">Guardar a verba</button><a class="br-button secondary" href="{volta}">Voltar sem mudar</a></div></form>{tc.historico_no_fim(compra)}')
     return tc.moldura("Verba da compra", corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
 
 

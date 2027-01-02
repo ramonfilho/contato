@@ -11,5 +11,5 @@
 - O número do SEI é pedido na página da requisição, sem obrigar, e entra no texto dela (`numero_do_sei` em `contato/tela_da_compra.py`).
 - O aviso da CCOAF aparece quando a requisição é aprovada, sem prazo escrito (`vai_a_ccoaf`).
 - A sigla CCOAF saiu do quadro O que completa o pedido. Nos documentos a frase da verba continua inteira (`A_CONFIRMAR` em `contato/verba_da_compra.py`).
-- O histórico fica também no fim dos preços, da tabela para o processo, das três liberações e do Pronto para publicar (`historico_no_fim`).
+- O histórico fica também no fim dos preços, da tabela para o processo, das três liberações, do Pronto para publicar e da página Trocar a verba (`historico_no_fim`).
 - Falta ajustar os testes antigos desta página.
