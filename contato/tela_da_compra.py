@@ -389,7 +389,7 @@ def _cancelar_na_lista(c: dict, base: str, token: str) -> str:
 def _linha_da_compra(c: dict, base: str, central: bool, token: str, aberto: tuple[str, str] = ("", "")) -> str:
     """Uma compra da lista. `aberto` é o painel que já vem aberto: (o nome, o que há nele)."""
     s = c["situacao"]
-    mini = "".join(f'<i class="{"feita" if n < s["numero"] or s["momento"] == "pronto" else "agora" if n == s["numero"] else ""}"></i>' for n in range(1, 10))
+    mini = "".join(f'<i class="{"" if n == 1 < s["numero"] and c.get("falta_no_pedido") else "feita" if n < s["numero"] or s["momento"] == "pronto" else "agora" if n == s["numero"] else ""}"></i>' for n in range(1, 10))
     minha = c["grupo"] == "minhas"
     botoes = "".join(f'<a class="br-button secondary small" href="{endereco_do_painel(base, c["id"], nome)}" data-painel="{nome}" aria-expanded="{"true" if nome == aberto[0] else "false"}">{texto}</a>'
                      for nome, texto in PAINEIS.items())
@@ -616,8 +616,9 @@ def _as_etapas(base: str, cascata: dict, compra: dict, s: dict, preenchendo: str
     for n, (slug, nome) in enumerate(etapas.ETAPAS, 1):
         desta = f"{numero}-{slug}"
         campos, feita, da_vez = compra["campos"].get(slug, {}), n < s["numero"] or s["momento"] == "pronto", n == s["numero"] and s["momento"] != "pronto"
+        verde = feita and not (slug == "pedido" and falta_no_pedido.falta(compra))          # o pedido só fica verde completo (Ramon, 02/01/2027)
         if slug == "pedido":
-            situacao = s["falta"] if da_vez else "Falta preencher" if falta_no_pedido.falta(compra) else f'Feito {quando(compra["processo"]["criado_em"])}'
+            situacao = s["falta"] if da_vez else "Falta preencher" if not verde else f'Feito {quando(compra["processo"]["criado_em"])}'
         elif slug == "modelo" and feita and compra["modelo"]:
             situacao = f'Feito {quando(compra["modelo"]["escolhida_em"])}'
         elif slug == "modelo" and s["momento"] == etapas.DA_ENGENHARIA:
@@ -654,7 +655,7 @@ def _as_etapas(base: str, cascata: dict, compra: dict, s: dict, preenchendo: str
                       + ("" if fixo else f'<div class="br-input"><label for="resp-{desta}">Responsável</label><input id="resp-{desta}" name="responsavel" type="text" maxlength="120" list="nomes-{numero}" value="{_e(dela.get("responsavel", campos.get("responsavel", "")))}" autocomplete="off"{_erro_do_campo(dela, "responsavel")}></div>') +
                       f'{visual._campo_data(f"prazo-{desta}", "prazo", "Prazo", prazo, dela.get("prazo"), dela.get("errado_prazo", ""))}{ao_salvar(compra, dela)}<div class="acoes-linha"><button class="br-button primary small" type="submit">Salvar</button>'
                       f'<button class="br-button secondary small" type="button" data-fecha="campos-{desta}">Cancelar</button></div></form>') if not feita and not compra.get("cancelada") else ""
-        linhas[slug] = (f'<li id="etapa-{desta}" class="{"feita" if feita else "agora" if da_vez else "depois"}"><i>{icone("check") if feita else n}</i><strong>{_e(nome)}</strong><span class="sit">{_e(situacao)}</span>'
+        linhas[slug] = (f'<li id="etapa-{desta}" class="{"feita" if verde else "agora" if da_vez else "depois"}"><i>{icone("check") if verde else n}</i><strong>{_e(nome)}</strong><span class="sit">{_e(situacao)}</span>'
                    f'<span class="dono">{"" if feita else "<small>Com quem</small>" + _e(dono)}</span><span class="resp">{dito_ou("Responsável", campos.get("responsavel", ""), "Sem nome", feita)}</span>'
                    f'<span class="prazo{" passou" if atrasado else ""}">{dito_ou("Prazo", dito, "Sem prazo", feita)}</span><span class="muda">{muda}</span>{formulario}</li>')
     return linhas

@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from contato import avisos_da_compra, etapas_da_compra, troca_do_item
+from contato import avisos_da_compra, etapas_da_compra, falta_no_pedido, troca_do_item
 from contato.porta_do_cpf import texto_sem_cpf
 
 if TYPE_CHECKING:
@@ -59,7 +59,7 @@ def na_lista(compra: Mapping[str, Any], quem: dict[str, Any], *, prazo: str | No
     p, situacao = compra["processo"], etapas_da_compra.situar(compra)
     grupo = "canceladas" if compra.get("cancelada") else "prontas" if situacao["momento"] == "pronto" else "minhas" if etapas_da_compra.e_a_vez_de(quem, compra, situacao) else "outras"
     return {**{k: p[k] for k in ("id", "referencia", "criado_em", "secretaria", "secretaria_slug")}, "titulo": nome(compra), "no_catalogo": p["titulo"],
-            "completar": falta_completar(compra, situacao), "situacao": situacao, "desde": desde, "vez_desde": avisos_da_compra.vez_desde(compra), "prazo": prazo,
+            "completar": falta_completar(compra, situacao), "falta_no_pedido": bool(falta_no_pedido.falta(compra)), "situacao": situacao, "desde": desde, "vez_desde": avisos_da_compra.vez_desde(compra), "prazo": prazo,
             "aprovadores": [a["nome"] for a in etapas_da_compra.quem_aprova(compra, situacao["etapa"])] if situacao["vez"] == etapas_da_compra.APROVADOR else [],
             "grupo": grupo, "de_quem_le": p["aberto_por"] == quem["id"], "cancela": troca_do_item.pode_cancelar(quem, compra)}
 
