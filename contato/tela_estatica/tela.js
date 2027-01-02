@@ -955,7 +955,7 @@
       linhas.forEach(cobrar);      // o valor que entrou sem aviso, como o que o navegador preenche sozinho
       linhas.forEach(function (l) { if (texto(l) !== l.lido) pedirItem(l); });
       var falta = conferir();
-      if (!falta) return;
+      if (!falta || secretaria && falta === secretaria.parentNode) return;      // sem a secretaria, o pacote de interface leva ao campo dela e diz a frase
       e.preventDefault();      // o botão diz qual linha falta, e ela vem para a janela
       falta.scrollIntoView({ block: 'nearest' });
       UI.fala(abrir.textContent);
