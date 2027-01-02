@@ -232,5 +232,8 @@ def test_o_botao_de_abrir_a_compra_aparece_com_palavra_comprida_no_titulo(navega
     t = Telas(navegador, con, perfil, (pontos, 614))
     t.abrir("/processos")
     assert t.cortes() == []
-    link, caixa = t.pg.get_by_role("link", name="Continuar").bounding_box(), t.pg.locator(".linha-compra").bounding_box()
-    assert link["x"] + link["width"] <= caixa["x"] + caixa["width"]
+    linha = t.pg.locator(".linha-compra")
+    caixa, botoes = linha.bounding_box(), [linha.get_by_role("link", name=nome, exact=True) for nome in ("Continuar a compra", "Etapas, responsável e prazo", "Histórico", "Documentos")]
+    for botao in botoes:      # o principal e os três painéis da lista (Ramon, 02/01/2027, pontos 74.2 a 74.4)
+        link = botao.bounding_box()
+        assert caixa["x"] <= link["x"] and link["x"] + link["width"] <= caixa["x"] + caixa["width"]
