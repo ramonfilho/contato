@@ -380,9 +380,9 @@ def pagina_das_compras(*, base: str, cascata: dict, lista: dict, p: dict[str, st
     nomes = {"minhas": "Esperam você", "outras": "Estão com outras pessoas", "prontas": "Prontas para publicar"}
     ligados = any(v for k, v in p.items() if k != "ordem")
     filtros = _filtros(base, cascata, lista, p, nomes) if lista["todas"] >= FILTRA_A_PARTIR_DE or (ligados and lista["todas"]) else ""
-    blocos = ""
+    blocos = "".join(f'<section class="grupo-compras" aria-labelledby="g-ultima"><h2 id="g-ultima">Sua última compra</h2><ul>{_linha_da_compra(c, base, central)}</ul></section>' for c in lista["compras"] if c.get("no_alto"))
     for grupo, nome in nomes.items():
-        linhas = [c for c in lista["compras"] if c["grupo"] == grupo]
+        linhas = [c for c in lista["compras"] if c["grupo"] == grupo and not c.get("no_alto")]
         if linhas:
             blocos += (f'<section class="grupo-compras" aria-labelledby="g-{grupo}"><h2 id="g-{grupo}">{nome} ({visual.numero_br(lista["quantas"][grupo])})</h2>'
                        f'<ul>{"".join(_linha_da_compra(c, base, central) for c in linhas)}</ul></section>')

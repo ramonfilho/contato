@@ -58,7 +58,7 @@
     selecionar: 'Selecionar {item}', selecionarTodos: 'Selecionar todos desta página', selecionados: '{n} selecionados', selecionado: '1 selecionado', cancelarSelecao: 'Cancelar a seleção',
     acoes: 'Ações', passo: 'Passo {n} de {total}: {nome}', andamento: '{feito} de {total}', cancelar: 'Cancelar', arquivo: 'Enviando o arquivo',
     sessaoTitulo: 'O seu tempo de acesso está acabando', sessaoTexto: 'Faltam {n} segundos. Quer continuar trabalhando?',
-    sessaoFica: 'Continuar trabalhando', sessaoSai: 'Sair', sessaoAcabou: 'O seu tempo de acesso acabou. Entre de novo para voltar aonde você estava.', saiu: 'Você saiu do sistema.',
+    sessaoFica: 'Continuar trabalhando', sessaoSai: 'Sair', sessaoAcabou: 'O seu tempo de acesso acabou. Entre de novo para continuar.', saiu: 'Você saiu do sistema.',
     desfazer: 'Desfazer'
   };
   const tempos = {

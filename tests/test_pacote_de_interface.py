@@ -1,7 +1,7 @@
 """O pacote de interface nas telas do piloto, pelo lado do servidor (27/12/2026). O lado do navegador está em tests/test_pacote_no_navegador.py.
 
 Entrada: a tela sobre o banco de teste. O que acontece: cada teste pede uma página, um envio ou a renovação da sessão, e lê o que volta.
-Saída: toda tela nasce com o pacote, a sessão se renova sem invalidar formulário aberto, quem entra de novo cai na página em que estava, e o aviso diz o que foi gravado."""
+Saída: toda tela nasce com o pacote, a sessão se renova sem invalidar formulário aberto, quem entra de novo cai em Compras, e o aviso diz o que foi gravado."""
 from __future__ import annotations
 
 import ast
@@ -165,7 +165,7 @@ def test_quem_perdeu_o_acesso_nao_renova(fonte, con):  # noqa: F811
 
 
 @pytest.mark.parametrize("consulta", ["", "q=papel%20a4&tipo=compra&pagina=3"])
-def test_quem_entra_de_novo_cai_na_pagina_em_que_estava(fonte, consulta):
+def test_quem_entra_de_novo_cai_em_compras_de_qualquer_pagina(fonte, consulta):
     r = abrir(fonte, "/busca", None, consulta)
     destino = r["headers"]["location"].partition("?")[2]
     pagina = abrir(fonte, "/entrar", None, destino)["body"]
@@ -174,7 +174,7 @@ def test_quem_entra_de_novo_cai_na_pagina_em_que_estava(fonte, consulta):
     errou = abrir(fonte, "/entrar", None, metodo="POST", corpo={"email": "central@teste.invalid", "senha": "errada-errada", "volta": volta})
     assert errou["statusCode"] == 401 and f'name="volta" value="{volta.replace("&", "&amp;")}"' in errou["body"] and 'value="central@teste.invalid"' in errou["body"]
     assert "errada-errada" not in errou["body"]
-    assert abrir(fonte, "/entrar", None, metodo="POST", corpo={"email": "central@teste.invalid", "senha": CHAVE, "volta": volta})["headers"]["location"] == volta
+    assert abrir(fonte, "/entrar", None, metodo="POST", corpo={"email": "central@teste.invalid", "senha": CHAVE, "volta": volta})["headers"]["location"] == f"{BASE}/"
 
 
 @pytest.mark.parametrize("volta", ["https://outro.invalid/", "//outro.invalid/", f"{BASE}//outro.invalid", f"{BASE}/../fora", "/outra/pagina", f"{BASE}/sair", f"{BASE}/entrar?volta=x",

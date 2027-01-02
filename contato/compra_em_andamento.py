@@ -223,7 +223,7 @@ def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1, por: int = POR_
                       "completar": onde_parou.falta_completar(c, situacao), "situacao": situacao, "desde": _mudou_em(c),
                       "vez_desde": avisos_da_compra.vez_desde(c), "prazo": prazos.get((c["processo"]["id"], situacao["etapa"])),
                       "aprovadores": [a["nome"] for a in etapas_da_compra.quem_aprova(c, situacao["etapa"])] if situacao["vez"] == etapas_da_compra.APROVADOR else [],
-                      "grupo": grupo, "tipos": tipos.get(c["processo"]["id"], [])})
+                      "grupo": grupo, "de_quem_le": c["processo"]["aberto_por"] == usuario_id, "tipos": tipos.get(c["processo"]["id"], [])})
     dos_avisos = avisos_da_compra.da_lista(todas)       # de todas as que a pessoa vê: o filtro escolhe o que a lista mostra, e o prazo que passou continua avisado
     vale = {"situacao": lambda c: [c["grupo"]], "etapa": lambda c: [c["situacao"]["etapa"]], "secretaria": lambda c: [c["secretaria_slug"]], "tipo": lambda c: c["tipos"]}
     palavras = _sem_acento(filtro.get("busca", "")).split()
@@ -240,11 +240,13 @@ def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1, por: int = POR_
         todas.sort(key=lambda c: _sem_acento(c["titulo"]))
     elif filtro.get("ordem") == "etapa":
         todas.sort(key=lambda c: c["situacao"]["numero"], reverse=True)
-    todas.sort(key=lambda c: ("minhas", "outras", "prontas").index(c["grupo"]))
+    if not filtro and (dela := max((c for c in todas if c["de_quem_le"]), key=lambda c: (c["criado_em"], c["id"]), default=None)):
+        dela["no_alto"] = True          # a última compra que a pessoa abriu é a primeira da lista, mesmo quando está com outra pessoa
+    todas.sort(key=lambda c: 0 if c.get("no_alto") else ("minhas", "outras", "prontas").index(c["grupo"]))
     paginas = max(1, -(-len(todas) // por))
     pagina = min(max(1, pagina), paginas)
     return {"compras": todas[(pagina - 1) * por:pagina * por], "pagina": pagina, "por": por, "total": len(todas), "todas": sem_filtro, "opcoes": opcoes, **dos_avisos,
-            "quantas": {g: sum(c["grupo"] == g for c in todas) for g in ("minhas", "outras", "prontas")}}
+            "quantas": {g: sum(c["grupo"] == g and not c.get("no_alto") for c in todas) for g in ("minhas", "outras", "prontas")}}
 
 
 def completar(v: db.Conexao, compra: dict[str, Any]) -> dict[str, Any]:

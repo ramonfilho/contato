@@ -1055,9 +1055,8 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
         campos = _formulario(evento)
         retorno = fonte.entrar(campos.get("email", ""), campos.get("senha", ""))
         if retorno.get("entrou") is True:
-            volta = _pagina_de_volta(campos.get("volta", ""), base)
             abre = max(agora or time.time(), retorno.get("sessoes_valem_desde", 0))
-            return _redireciona(base, volta.removeprefix(base) or "/", [_cookie(abrir_sessao(segredo, retorno["usuario"]["id"], abre), base, VALIDADE_SEGUNDOS)])
+            return _redireciona(base, "/", [_cookie(abrir_sessao(segredo, retorno["usuario"]["id"], abre), base, VALIDADE_SEGUNDOS)])
         codigo, aviso, porque = {"bloqueada": (429, "Acesso bloqueado por 15 minutos.", "senha-errada-cinco-vezes"), "acesso_bloqueado": (403, ACESSO_BLOQUEADO, "acesso-bloqueado")}.get(
             retorno.get("motivo"), (401, "E-mail ou senha incorretos.", "senha-ou-email-errado"))
         return {**_resposta(codigo, visual.pagina_de_entrada(base, aviso, campos.get("email", "")[:200], _pagina_de_volta(campos.get("volta", ""), base))),
