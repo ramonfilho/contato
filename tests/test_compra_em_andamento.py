@@ -601,3 +601,13 @@ def test_o_mapa_de_precos_so_fica_pronto_depois_da_etapa_dos_precos(quem):
     ate(quem["saude"], quem["central"], compra, "termo-de-referencia")
     lida = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
     assert documento_em_pdf.MAPA in baixar_documentos.prontos(lida) and "Mapa de preços" in baixar_documentos.bloco_de_baixar("", lida)
+
+
+def test_outra_secretaria_nao_troca_nem_le_as_trocas_do_pedido(banco, quem):
+    from contato import endereco_e_motivo
+    compra, campos = abrir(quem["saude"]), {"endereco": "Rua de Outra, 1", "motivo": {"motivo": "Outra secretaria escreveu.", "aconteceu": "", "outro": ""}}
+    r = chamar("complemento.trocar_endereco", usuario_id=quem["obras"], processo_id=compra, **campos)
+    assert not r["ok"] or "recusado" in r["resultado"], r
+    with acesso.visao_do_usuario(banco, quem["obras"]) as v:
+        assert endereco_e_motivo.trocas(v, compra) == []
+    assert certo("compra.ler", usuario_id=quem["obras"], processo_id=compra) is None and certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["trocas_do_pedido"] == []

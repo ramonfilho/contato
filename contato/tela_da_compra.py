@@ -26,7 +26,7 @@ from contato import falta_no_pedido
 from contato import etapas_da_compra as etapas
 from contato import exigencias_da_compra_inteira as da_inteira
 from contato import forma_da_compra as formas
-from contato import obra, onde_parou, passos_de_fora, verba_da_compra
+from contato import obra, onde_parou, passos_de_fora, troca_do_item, verba_da_compra
 from contato import tela_visual as visual
 from contato.tela_visual import _e, icone
 
@@ -322,6 +322,9 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
         rotulos |= {"numero_do_pregao": "Número da concorrência ou do pregão", "pregoeiro": "Agente de contratação ou pregoeiro"}
     from contato import tela_da_troca  # ela abre este arquivo
     saida += tela_da_troca.historico(compra)
+    dito = lambda valor: f"“{valor}”" if valor else "sem preencher"  # noqa: E731
+    saida += [{"em": x["gravado_em"], "oque": f'Mudou {x["o_que"]}', "quem": quem_fez(compra, x["usuario_id"], True), "motivo": f'Era {dito(x["antes"])}. Ficou {dito(x["depois"])}.'}
+              for x in compra.get("trocas_do_pedido", ())]
     for c in compra["campos_gravados"]:
         if c["campo"] == formas.DO_SISTEMA and not c["valor"]:          # saiu com a troca do item, que já está no histórico
             continue
@@ -430,7 +433,6 @@ def _linha_da_compra(c: dict, base: str, central: bool, token: str, aberto: tupl
 
 
 FILTROS = ("busca", "situacao", "etapa", "secretaria", "tipo", "ordem")       # os de compra_em_andamento.FILTROS_DA_LISTA, com o mesmo nome no endereço
-FILTRA_A_PARTIR_DE = 6                     # com menos compras do que isso, todas estão à vista, e os filtros só empurrariam a lista para baixo
 ORDENS = [("", "Mudou por último"), ("antigas", "Parada há mais tempo"), ("nome", "Nome, de A a Z"), ("etapa", "Etapa mais adiantada")]
 
 
@@ -452,8 +454,7 @@ def pagina_das_compras(*, base: str, cascata: dict, lista: dict, p: dict[str, st
     (`consulta`), e a que não está nesta página da lista aparece antes das outras."""
     central, p = cascata["usuario"]["papel"] == "central", p or {}
     nomes = {"minhas": "Esperam você", "outras": "Estão com outras pessoas", "prontas": "Prontas para publicar", **({"canceladas": "Cancelados"} if "canceladas" in lista["opcoes"]["situacao"] else {})}
-    ligados = any(v for k, v in p.items() if k != "ordem")
-    filtros = _filtros(base, cascata, lista, p, nomes) if lista["todas"] >= FILTRA_A_PARTIR_DE or (ligados and lista["todas"]) else ""
+    filtros = _filtros(base, cascata, lista, p, nomes)          # a busca e os avisos aparecem sempre, com poucas compras também (Ramon, 02/01/2027)
     consulta = consulta or {}
     aberto = (consulta["painel"], painel_da_compra(base, cascata, aberta, consulta["painel"], consulta.get("preencher", ""), digitado)) if aberta else ("", "")
     uma = lambda c: _linha_da_compra(c, base, central, cascata["token"], aberto if aberta and c["id"] == aberta["processo"]["id"] else ("", ""))  # noqa: E731
@@ -473,7 +474,7 @@ def pagina_das_compras(*, base: str, cascata: dict, lista: dict, p: dict[str, st
         blocos = visual.estado_vazio("Nenhuma compra em andamento.", "Toda compra começa no botão Novo pedido.", nova)
     paginas = visual.rodape_da_lista(lista["total"], lista["pagina"], lista["por"],
                                      lambda n: f"{base}{LISTA}?" + urlencode({**{k: v for k, v in p.items() if v}, **({"alto": alto} if alto else {}), "pagina": n}), "Páginas de compras")
-    os_avisos = avisos.bloco(lista.get("avisos", []), lista.get("espera"), **_dos_avisos(base)) if lista["pagina"] == 1 else ""
+    os_avisos = avisos.bloco(lista.get("avisos", []), lista.get("espera"), **_dos_avisos(base))
     feito = AVISOS.get(consulta.get("feito", ""), "")
     corpo = (f'{visual.aviso_certo(feito, tira="feito") if aberta and feito else visual.aviso_certo("Pedido cancelado.", tira="feito") if consulta.get("feito") == "cancelou" else ""}{visual.faixa_de_erro(erro) if erro else ""}'
              f'<div class="titulo-pagina"><h1>Compras</h1>{nova}</div><p class="sub">Todas as compras em andamento.</p>{os_avisos}{filtros}{blocos}{paginas}')
@@ -497,11 +498,12 @@ def painel_da_compra(base: str, cascata: dict, compra: dict, nome: str, preenche
 
 
 def o_que_mudou_na_lista(base: str, cascata: dict, compra: dict, etapa: str, digitado: dict[str, str] | None = None, erro: str = "") -> dict[str, str]:
-    """O que o compra.js troca na lista depois de gravar, sem ler as outras compras: a etapa, a frase da compra e o aviso dela no alto, que some quando não há mais o que avisar."""
+    """O que o compra.js troca na lista depois de gravar, sem ler as outras compras: a etapa, a frase da compra e o aviso dela no alto. Sem nada a avisar, a compra que ainda espera pela pessoa
+    volta para a frase da espera."""
     c = _na_lista(cascata, compra)
-    do_alto = avisos.da_lista([c])["avisos"]
+    do_alto, ajuda = avisos.da_lista([c]), _dos_avisos(base)
     return {"etapa": _as_etapas(base, cascata, compra, etapas.situar(compra), etapa if erro else "", digitado or {}, erro)[etapa], "falta": _falta_na_linha(c),
-            "no_alto": avisos.linha(do_alto[0], **_dos_avisos(base)) if do_alto else ""}
+            "no_alto": avisos.linha(do_alto["avisos"][0], **ajuda) if do_alto["avisos"] else avisos.da_espera(do_alto["espera"], abre=ajuda["abre"], e=ajuda["e"]) if do_alto["espera"] else ""}
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -578,13 +580,14 @@ def _justificar(base: str, cascata: dict, compra: dict, s: dict) -> str:
     """A secretaria diz por que a compra não precisa de estudo, ou manda escrever um. Na licitação e na compra por ata só cabe o estudo."""
     escrever = botao("Escrever o estudo técnico", pagina_do_documento(base, compra, "estudo_tecnico", "compra"), not (direta := formas.pula_o_estudo(formas.gravada(compra))))
     motivo = f'<p>Motivo: {_e(s["motivo"])}</p>' if s["motivo"] else ""
+    confira = ""
     if compra.get("porque_de_antes"):
-        motivo += recado("warning", "O item mudou depois que você escreveu esta frase.", "Confira se ela ainda vale para o item novo. Se não valer, mude o texto antes de mandar.")
+        confira = f'<p class="ajuda" data-confira-o-texto="porque">{CONFIRA_O_TEXTO}</p>'          # Mandar para aprovação é o clique que confirma
     if not direta:
         return f'<section class="proximo" id="responder" aria-labelledby="h-prox"><div><h2 id="h-prox">{_e(s["falta"])}</h2>{motivo}</div><div class="acoes-linha">{escrever}</div></section>'
     return (f'<section class="aprovar" id="responder" aria-labelledby="h-prox"><h2 id="h-prox">{_e(s["falta"])}</h2>{motivo}'
             f'<form method="post" action="{_e(base)}{COMPRA}"{guarda("justificar", da_vez(compra))}>{escondidos(cascata, compra, "", acao="justificar")}<div class="br-textarea"><label for="porque">Por que esta compra não precisa de um estudo técnico?</label>'
-            f'<textarea id="porque" name="porque" rows="3" maxlength="{dispensado.TAMANHO_DO_PORQUE[1]}" required data-falta="{dispensado.FALTA_O_PORQUE}">{_e(dispensado.porque_da_pessoa(compra))}</textarea></div>'
+            f'<textarea id="porque" name="porque" rows="3" maxlength="{dispensado.TAMANHO_DO_PORQUE[1]}" required data-falta="{dispensado.FALTA_O_PORQUE}">{_e(dispensado.porque_da_pessoa(compra))}</textarea>{confira}</div>'
             f'<div class="acoes-linha"><button class="br-button primary" type="submit">Mandar para aprovação</button>{escrever}</div></form></section>')
 
 
@@ -856,8 +859,8 @@ def _compra_modelo(base: str, cascata: dict, compra: dict, s: dict) -> str:
     return f'<section class="bloco" id="modelo-da-compra" aria-labelledby="h-modelo"><h2 id="h-modelo">Compra que serve de modelo</h2>{dentro}</section>'
 
 
-DADOS_FECHADOS = ("Estes dados fecharam quando a compra chegou à pesquisa de preços, porque os documentos já saíram com eles. Se algum estiver errado, corrija a parte que o traz nos próximos documentos, "
-                  "enquanto cada um estiver com você. A verba muda aqui, em Trocar a verba.")
+DADOS_FECHADOS = "Estes dados fecharam quando a compra chegou à pesquisa de preços, porque os documentos já saíram com eles."
+CORRIJA_NO_PROXIMO = " Se algum estiver errado, corrija a parte que o traz nos próximos documentos, enquanto cada um estiver com você."          # só enquanto ainda há documento por corrigir
 
 
 def _dos_de_antes(compra: dict, assunto: str) -> str:
@@ -878,12 +881,15 @@ def _o_que_completa(base: str, cascata: dict, compra: dict, s: dict) -> str:
     # a verba é um campo só: enquanto a compra está com quem escreve, ela muda aqui, em qualquer etapa
     troca = (f'<a class="troca-a-verba" href="{endereco(base, "/completar", compra["processo"]["id"], so="verba")}">Trocar a verba</a>'
              if s["numero"] > etapas.ORDEM["pesquisa-de-precos"] and etapas.pode_trocar_a_verba(cascata["usuario"], compra) else "")
-    linhas = "".join(f'<dt>{nome}{"" if um["confirmado"] else etiqueta("mudo", "", "Falta confirmar")}</dt><dd>{com_a_falta(um["texto"].replace(verba_da_compra.A_CONFIRMAR, ""))}{_se(troca if um is pedido.get("dotacao") else "", " ", "")}{_dos_de_antes(compra, "motivo") if um is pedido.get("motivo") else _dos_de_antes(compra, "entrega") if um is pedido.get("entrega") else ""}</dd>' for nome, um in ditos)
+    # só falta confirmar o que ainda se confirma: o pedido até os preços, e a verba enquanto ela se troca. Depois disso os documentos já foram aprovados com o dado
+    no_pedido = s["numero"] <= etapas.ORDEM["pesquisa-de-precos"]
+    falta_confirmar = lambda um: not um["confirmado"] and bool(no_pedido or troca and um is pedido.get("dotacao"))  # noqa: E731
+    linhas = "".join(f'<dt>{nome}{etiqueta("mudo", "", "Falta confirmar") if falta_confirmar(um) else ""}</dt><dd>{com_a_falta(um["texto"].replace(verba_da_compra.A_CONFIRMAR, "").replace("" if falta_confirmar(um) else verba_da_compra.SEM_O_SIM, ""))}{_se(troca if um is pedido.get("dotacao") else "", " ", "")}{_dos_de_antes(compra, "motivo") if um is pedido.get("motivo") else _dos_de_antes(compra, "entrega") if um is pedido.get("entrega") else ""}</dd>' for nome, um in ditos)
     muda_os_dois = etapas.pode_mudar_o_endereco(cascata["usuario"], compra)
     leva = (f'<p><a class="br-button {"primary" if falta else "secondary"}" href="{endereco(base, "/completar", compra["processo"]["id"])}">{"Completar o pedido" if falta else "Mudar estes dados"}</a></p>'
-            if s["numero"] <= etapas.ORDEM["pesquisa-de-precos"] else f'<p class="quieto">{DADOS_FECHADOS}{" O endereço e o motivo mudam até a compra ficar pronta para publicar." if muda_os_dois else ""}</p>'
+            if s["numero"] <= etapas.ORDEM["pesquisa-de-precos"] else f'<p class="quieto">{DADOS_FECHADOS}{CORRIJA_NO_PROXIMO if etapas.ainda_ha_o_que_corrigir(cascata["usuario"], compra) else ""}{" A verba muda aqui, em Trocar a verba." if troca else ""}{" O endereço e o motivo mudam até a compra ficar pronta para publicar." if muda_os_dois else ""}</p>'
             + (f'<p><a class="br-button secondary" href="{endereco(base, "/completar", compra["processo"]["id"])}">Mudar o endereço ou o motivo</a></p>' if muda_os_dois else "")) if not compra.get("cancelada") else ""
-    vazio = '<p class="quieto">O sistema sugere a entrega, os tamanhos e a verba, e você confirma.</p>' if not ditos else ""
+    vazio = '<p class="quieto">O sistema sugere a entrega, os tamanhos e a verba, e você confirma.</p>' if not ditos and s["numero"] <= etapas.ORDEM["pesquisa-de-precos"] else '<p class="quieto">O pedido seguiu sem estes dados.</p>' if not ditos else ""
     return f'<section class="bloco" id="completa" aria-labelledby="h-completa"><h2 id="h-completa">O que completa o pedido</h2>{vazio}<dl class="o-que-completa">{linhas}</dl>{leva}</section>'
 
 
@@ -918,7 +924,7 @@ def _forma_da_compra(base: str, cascata: dict, compra: dict, aberto: bool, digit
                   '<div class="acoes-linha"><button class="br-button primary small" type="submit">Salvar</button><button class="br-button secondary small" type="button" data-fecha="campos-forma">Cancelar</button></div></form>') if pode else ""
     muda = f'<a class="br-button secondary small" href="{endereco(base, COMPRA, compra["processo"]["id"], preencher="forma")}#forma" data-abre="campos-forma" aria-label="Mudar a forma da compra">Mudar</a>' if pode else ""
     return (f'<section class="bloco" id="forma" aria-labelledby="h-forma"><h2 id="h-forma">Forma da compra</h2>{recado("warning", "Esta compra não pode seguir como dispensa por valor.", f"{nao_cabe} Troque a forma.") if nao_cabe and vale["forma"] == formas.DISPENSA else ""}'
-            f'<p><strong>{formas.FORMAS[vale["forma"]][0]}</strong> {muda}</p><p class="quieto">{de_onde}</p>{formulario}</section>')
+            f'<p><strong>{formas.FORMAS[vale["forma"]][0]}</strong> {muda}</p><p class="quieto">{de_onde}</p>{_confira_a_forma(compra) if pode else ""}{formulario}</section>')
 
 
 def _escolha(nome: str, rotulo: str, opcoes: list[tuple[str, str]], atual: str, vazia: str, falta: str, apagada: str = "") -> str:
@@ -943,9 +949,23 @@ def _voltou_pelo_limite(compra: dict) -> bool:
     return dispensado.caminho(compra) == dispensado.TROCAR
 
 
-def _motivo_da_forma(texto: str) -> str:
+CONFIRA_O_TEXTO = "O pedido mudou. Confira se este texto ainda está certo."
+
+
+def confira_o_texto(compra: dict, qual: str, campo: str, texto: Any, em: str = "") -> str:
+    """A linha cinza embaixo do texto escrito à mão, depois que o pedido muda. Ela some quando a pessoa mexe no texto ou diz que ele está certo (compra.js). Sem JavaScript o botão não aparece, e a linha some quando o texto muda."""
+    troca = troca_do_item.por_conferir(compra, qual, texto, em)
+    return f'<p class="ajuda" data-confira-o-texto="{campo}">{CONFIRA_O_TEXTO} <button class="abre" type="button" data-texto-certo="{qual}" data-troca="{troca}">Está certo</button></p>' if troca else ""
+
+
+def _confira_a_forma(compra: dict) -> str:
+    em = next((l["gravado_em"] for l in compra.get("campos_gravados") or () if l["campo"] == formas.MOTIVO), "")
+    return confira_o_texto(compra, "forma", "motivo_da_forma", formas.da_compra(compra)["motivo"], em)
+
+
+def _motivo_da_forma(texto: str, confira: str = "") -> str:
     return (f'<div class="br-textarea motivo-da-forma"><label for="motivo-da-forma">O motivo, em uma frase</label><textarea id="motivo-da-forma" name="motivo_da_forma" rows="2" maxlength="{formas.TAMANHO_DO_MOTIVO}" aria-describedby="ajuda-da-forma">'
-            f'{_e(texto)}</textarea><p class="ajuda" id="ajuda-da-forma">Fornecedor único e emergência precisam do motivo. Na compra por ata, escreva o número dela e o órgão.</p></div>')
+            f'{_e(texto)}</textarea>{confira}<p class="ajuda" id="ajuda-da-forma">Fornecedor único e emergência precisam do motivo. Na compra por ata, escreva o número dela e o órgão.</p></div>')
 
 
 def _forma_confirmada(compra: dict) -> int:
@@ -960,7 +980,7 @@ def _trocar_a_forma(base: str, cascata: dict, compra: dict, digitado: dict[str, 
     return (f'<section class="aprovar confirma-antes" id="responder" aria-labelledby="h-prox"><h2 id="h-prox">O valor passou do limite da dispensa. Escolha outra forma para a compra</h2>{valores}'
             f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off"{guarda("forma", _forma_confirmada(compra))}>{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
             f'<div>{_lista_das_formas(compra, digitado.get("forma_da_compra") or (vale["sugestao"] if vale["tem_base"] else ""))}'
-            f'<p class="quieto">Os preços e o que já foi escrito continuam guardados.</p></div>{_motivo_da_forma(digitado.get("motivo_da_forma", vale["motivo"]))}'
+            f'<p class="quieto">Os preços e o que já foi escrito continuam guardados.</p></div>{_motivo_da_forma(digitado.get("motivo_da_forma", vale["motivo"]), _confira_a_forma(compra))}'
             '<div class="acoes"><button class="br-button primary" type="submit">Confirmar e continuar</button></div></form></section>')
 
 
@@ -990,7 +1010,7 @@ def _confirmar_e_escrever(base: str, cascata: dict, compra: dict, digitado: dict
             f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off"{guarda("forma", _forma_confirmada(compra))}>{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
             f'<div>{_lista_das_formas(compra, ligada)}<p class="quieto">{_e(de_onde)}</p></div>'
             f'<div>{_escolha("tipo_da_compra", "Tipo", [(obra.COMUM, obra.TIPOS[obra.COMUM][0]), (obra.OBRA, obra.TIPOS[obra.OBRA][0]), (obra.ENGENHARIA, obra.TIPOS[obra.ENGENHARIA][0])], tipo, "Escolha o tipo", "Escolha o tipo da compra.")}<p class="quieto">{_e(do_tipo)}</p></div>'
-            f'{_motivo_da_forma(digitado.get("motivo_da_forma", vale["motivo"]))}'
+            f'{_motivo_da_forma(digitado.get("motivo_da_forma", vale["motivo"]), _confira_a_forma(compra))}'
             f'<div class="lembrete-de-fora"><h3>{"Lembrete" if avisos_.count("<p>") == 1 else "Lembretes"}</h3>{avisos_}</div>'
             '<p class="quieto segue-sem-estudo">Com esta escolha o sistema não escreve o estudo técnico, e a tela seguinte mostra o próximo passo.</p>'
             '<div class="acoes"><button class="br-button primary" type="submit"><span class="com-estudo">Confirmar e escrever o estudo técnico</span><span class="segue-sem-estudo">Confirmar e seguir sem o estudo técnico</span></button></div></form></section>')
@@ -1235,6 +1255,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             if not erro:
                 return tela._redireciona(base, vai)
             feito, onde = "andou", "conteudo"
+        elif campos.get("acao") == "texto_certo":          # o compra.js manda, e só precisa saber se gravou
+            return tela._resposta(200 if fonte.texto_certo(usuario_id, numero, campos).get("feito") else 404, "")
         elif campos.get("acao") == "cancelar":
             r = fonte.cancelar_o_pedido(usuario_id, numero)
             erro = a_recusa(r["recusado"]) if "recusado" in r else ""

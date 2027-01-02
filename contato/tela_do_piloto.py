@@ -525,6 +525,10 @@ class Fonte:
         """Troca os itens do pedido já aberto: {trocou: quantas linhas} (contato/troca_do_item.py)."""
         return self._chamar("compra.trocar_item", {"usuario_id": usuario_id, "processo_id": compra_id, "itens": itens, "visto": visto})
 
+    def texto_certo(self, usuario_id: int, compra_id: int, campos: dict[str, str]) -> dict:
+        """O texto escrito à mão continua certo depois da edição do pedido que a página mostrava."""
+        return self._chamar("compra.texto_certo", {"usuario_id": usuario_id, "processo_id": compra_id, "qual": campos.get("qual", ""), "troca": _inteiro(campos.get("troca", ""), 0, 0, 10 ** 9)})
+
     def cancelar_o_pedido(self, usuario_id: int, compra_id: int) -> dict:
         return self._chamar("compra.cancelar", {"usuario_id": usuario_id, "processo_id": compra_id})
 

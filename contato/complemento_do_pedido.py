@@ -654,6 +654,8 @@ def sem_o_item_de_antes(rascunho: dict[str, Any], trocas: list[dict[str, Any]], 
         nome = campos.pop(f"v{item_id}", "") or "tamanhos"
         if outro and (ditas := ", ".join(f"{n or 'sem nome'}: {q or 'sem quantidade'}" for n, q in dela if n or q)):
             do_item.append({"nome": f"{nome[:1].upper()}{nome[1:]} de {texto}, ainda sem confirmar", "texto": ditas})
+    if outro:          # o modelo é escolhido de novo para o item novo
+        campos.pop("modelo_da_compra", None)
     if outro and (plano := campos.pop("plano", "")):
         do_item.append({"nome": "Plano anual, ainda sem confirmar", "texto": "A compra não está no plano." if plano == "fora" else "A compra está no plano."})
     return {**rascunho, "campos": campos, "do_item": do_item, "mudou": outro}

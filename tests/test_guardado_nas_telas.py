@@ -4,7 +4,7 @@ import json
 import re
 
 from contato import complemento_do_pedido
-from tests.test_compra_em_andamento import abrir, acesso, banco, certo, chamar, papel, piloto, quem  # noqa: F401
+from tests.test_compra_em_andamento import abrir, acesso, ate, banco, certo, chamar, papel, piloto, quem  # noqa: F401
 from tests.test_tela_da_compra import com_o_exemplo, site  # noqa: F401
 
 FORMA = [["forma_da_compra", "emergencia"], ["motivo_da_forma", "O telhado caiu ontem.\nA chuva entrou."]]
@@ -65,3 +65,15 @@ def test_a_pagina_traz_o_escrito_no_formulario_dele_e_o_envio_aceito_o_tira(quem
     assert site.abre("saude", "/compra", campos=envio)["statusCode"] == 400 and certo("compra.ler", usuario_id=eu, processo_id=compra)["guardado"]          # sem o motivo ela é recusada, e o escrito fica
     assert site.abre("saude", "/compra", campos={**envio, "motivo_da_forma": "O telhado caiu ontem."})["statusCode"] == 303
     assert certo("compra.ler", usuario_id=eu, processo_id=compra)["guardado"] == {} and versao() != agora
+
+
+def test_depois_da_aprovacao_nada_pede_o_que_ja_nao_se_faz(quem, site):  # noqa: F811
+    compra = abrir(quem["saude"])
+    ate(quem["saude"], quem["central"], compra, "aprovacoes")
+    for pessoa in ("saude", "central"):
+        pagina = site.pagina(pessoa, "/compra", f"processo={compra}")
+        bloco = pagina[pagina.index('id="completa"'):]
+        bloco = bloco[:bloco.index("</section>")]
+        assert "Falta confirmar" not in bloco and "ainda não confirmou" not in bloco and "Trocar a verba" not in bloco and "e você confirma" not in bloco and "nos próximos documentos" not in bloco
+        edital = site.pagina(pessoa, "/documento", f"processo={compra}&tipo=edital&corrigir=1")
+        assert 'name="texto_da_parte"' not in edital and "Escrever de novo</button>" not in edital and not re.search(r"<a [^>]*>Corrigir</a>", edital)

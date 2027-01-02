@@ -350,6 +350,12 @@ def pode_mexer_no_texto(quem: dict[str, Any], compra: dict[str, Any], tipo: str,
             and quem_escreve(tipo) in faz_a_parte_de(quem, compra))
 
 
+def ainda_ha_o_que_corrigir(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
+    """Algum documento desta compra ainda passa pela mão desta pessoa, e o texto dele se corrige: o da etapa de agora, enquanto está com ela, ou um dos próximos."""
+    agora = ORDEM[situar(compra)["etapa"]]
+    return any(ORDEM[ETAPA_DO_DOCUMENTO[t]] > agora and quem_escreve(t) in faz_a_parte_de(quem, compra) or pode_mexer_no_texto(quem, compra, t) for t in ("termo_de_referencia", "requisicao", *DOCUMENTOS["edital"]))
+
+
 def pode_trocar_a_verba(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
     """A verba muda num campo só, enquanto a compra está com quem escreve: a secretaria até a pesquisa de preços, e depois quem pode corrigir o documento da etapa."""
     if ORDEM[situar(compra)["etapa"]] <= ORDEM["pesquisa-de-precos"]:
