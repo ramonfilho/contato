@@ -165,6 +165,7 @@
     function mostrar(digitando) {
       var e = escolhida(), texto = e && naLista(e) ? e.textContent : select.getAttribute('data-vazio') || '';
       caixa.hidden = !itens.some(naLista);
+      caixa.classList.toggle('nada-escolhido', !(e && naLista(e)));
       if (!digita) campo.textContent = texto; else if (!digitando) campo.value = texto;
       itens.forEach(function (i) { i.setAttribute('aria-selected', i === e ? 'true' : 'false'); });
       cobrar();

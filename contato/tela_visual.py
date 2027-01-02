@@ -384,7 +384,7 @@ def _acoes_da_linha(n: int | str, nada: str = "", abertas: bool = False, achou: 
     """O que a pessoa pode fazer em toda linha com resultado, e também quando nada foi achado: procurar outro termo, ou seguir com o texto dela, sem número do catálogo. Depois que ela
     segue com o texto, a linha diz que a escolha foi aceita, e o mesmo botão volta atrás (refletir e voltarAtras no tela.js)."""
     return (f'<p class="trocou" role="status" data-segue-com-o-texto{"" if aceita else " hidden"}>{icone("check", "ic mini")}<span>{_e(SEGUE_COM_O_TEXTO)}</span></p>'
-            f'<div class="acoes-da-linha"><details class="outro-item"{" open" if nada or abertas else ""}><summary>{_e(PROCURAR_OUTRO)}</summary><div>'
+            f'<div class="acoes-da-linha"><details class="outro-item"{" open" if nada or abertas else ""}><summary class="br-button secondary small">{_e(PROCURAR_OUTRO)}</summary><div>'
             f'<label for="p_{n}">{_e(COMO_PROCURAR)}</label><div class="campo-e-botao"><input id="p_{n}" name="p_{n}" type="text" maxlength="500" value="{_e(nada)}" data-procurado="{_e(nada)}">'
             '<button class="br-button secondary small" type="submit" name="acao" value="encaixar" data-procurar>Procurar</button></div>'
             f'<p role="status" data-recado>{_e(TROCA_SEM_ITEM.format(nada)) if nada else ""}</p></div></details>'
