@@ -49,7 +49,7 @@ def test_a_pagina_mostra_as_9_etapas_com_quem_esta_a_vez_e_o_proximo_passo(site,
     # preencher é de quem vê a compra, e a etapa que já acabou não tem mais o botão
     assert dela.count(">Preencher</a>") == 8 and 'id="campos-pedido"' not in dela
     assert site.abre("obras", "/compra", f"processo={compra}")["statusCode"] == 404 and site.abre("saude", "/compra", "processo=999")["statusCode"] == 404
-    assert "Nenhuma compra em andamento." in site.pagina("obras", "/compras") and "Esperam você (1)" in site.pagina("saude", "/compras")
+    assert "Nenhuma compra em andamento." in site.pagina("obras", "/compras") and all(x in site.pagina("saude", "/compras") for x in ("Sua última compra", "Está com você"))
 
 
 def test_o_responsavel_o_prazo_e_o_sei_entram_pela_pagina(site, quem):  # noqa: F811

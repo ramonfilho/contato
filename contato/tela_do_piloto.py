@@ -68,7 +68,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, parse_qsl, unquote, urlencode, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 from contato import (
     nuvem,  # chamadas_de_ia e cotacao_dolar entram dentro das funções do custo: arrastam o psycopg, que a partida a frio paga
@@ -694,10 +694,10 @@ def _depois_de_entrar(volta: str, caiu: bool, base: str) -> str:
     """Onde a pessoa cai depois de entrar: em Compras, com a última compra dela no alto (Decisão 417). Quem abriu o link de uma compra cai nela. Com `caiu`, a sessão acabou no meio
     do trabalho, e a compra em que a pessoa estava é a que vai ao alto. `volta` já passou por _pagina_de_volta, e a compra de outra secretaria é negada pela página dela."""
     dela = urlsplit(volta.removeprefix(base))
-    numero = dict(parse_qsl(dela.query)).get("processo", "")
-    if not re.fullmatch(r"[1-9][0-9]{0,8}", numero):
+    numero = re.search(r"(?:^|&)processo=([1-9][0-9]{0,8})(?:&|$)", dela.query)
+    if not numero:
         return "/"
-    return f"/compras?alto={numero}" if caiu or dela.path not in LINK_DA_COMPRA else f"{dela.path}?{dela.query}"
+    return f"/compras?alto={numero[1]}" if caiu or dela.path not in LINK_DA_COMPRA else f"{dela.path}?{dela.query}"
 
 
 def _para_entrar(evento: dict, base: str, sessao: str | None) -> dict:
