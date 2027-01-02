@@ -744,6 +744,52 @@ def test_o_clique_com_a_sessao_velha_devolve_o_texto_so_a_quem_o_escreveu(casa, 
     assert "2026.0001" in espera.inner_text("main") and len(casa.le("SELECT 1 FROM envio_da_tela")) == 1 and p.erros == []
 
 
+@pytest.mark.parametrize("saiu", [True, False], ids=["pelo Sair", "sem sair"])
+@pytest.mark.parametrize("quem", ["central", "saude"], ids=["a mesma pessoa", "outra pessoa"])
+def test_o_texto_guardado_volta_so_para_quem_escreveu(casa, navegador, con, quem, saiu):  # noqa: F811
+    """O motivo escrito na página da compra, na mesma aba: a pessoa o acha quando volta, também depois do Sair, e a seguinte não o acha na página, na página com erro nem na memória do navegador."""
+    escrito, memoria = "O telhado do galpão caiu ontem.", "JSON.stringify(sessionStorage) + JSON.stringify(localStorage)"
+    p = Pessoa(casa, navegador)
+    dono = casa.fonte.entrar("central@teste.invalid", CHAVE)["usuario"]["id"]
+    compra = casa.fonte.abrir_pedido(dono, "saude", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
+    casa.fonte._chamar("compras_para_escolher.escolher", {"usuario_id": dono, "processo_id": compra, "tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "bola"})
+    p.abrir(f"/compra?processo={compra}")
+    forma, motivo = p.pg.locator("[name=forma_da_compra]"), p.pg.locator("[name=motivo_da_forma]")
+    forma.select_option("emergencia")
+    motivo.fill(escrito)
+    p.pg.evaluate("([d, c, t]) => { sessionStorage.setItem('completar:' + d + ':' + c, t); sessionStorage.setItem('lista:/compras#x', t); }", [dono, compra, escrito])
+    if saiu:
+        p.pg.locator("form[data-ui-sair] button").first.click()
+        p.pg.wait_for_url(re.compile("/entrar"))
+        assert escrito not in p.pg.evaluate(memoria)
+        p.entrar(quem)
+    else:      # a sessão foi trocada em outra aba, e o envio é recusado
+        p.pg.wait_for_timeout(300)
+        p.ctx.clear_cookies()
+        desta = p.pg
+        p.aba()
+        p.abrir("/entrar")
+        p.entrar(quem)
+        p.pg = desta
+        p.pg.locator("form[data-guarda]", has=motivo).locator("button[type=submit]").first.click()
+        expect(p.pg.locator("h1")).to_have_text("Envio recusado")
+    if quem == "central":
+        p.abrir(f"/compra?processo={compra}")
+        expect(motivo).to_have_value(escrito)
+        expect(forma).to_have_value("emergencia")
+        return
+    # a página com erro vem antes de qualquer outra da compra, e sem o botão, que trocaria a cópia da aba pela desta pessoa
+    p.abrir("/compras")
+    guardado = p.pg.evaluate(memoria)
+    with p.pg.expect_navigation():
+        p.pg.evaluate("""async (onde) => { const t = await (await fetch(onde)).text(), f = new DOMParser().parseFromString(t, 'text/html').querySelector('[name=forma_da_compra]').form;
+          f.action = onde.split('?')[0]; f.noValidate = true; document.body.append(document.adoptNode(f)); f.elements.forma_da_compra.value = 'emergencia'; HTMLFormElement.prototype.submit.call(f); }""",
+                      f"{casa.raiz}/compra?processo={compra}")
+    expect(p.pg.locator(".br-message.danger").first).to_be_visible()
+    assert motivo.input_value() == "" and escrito not in p.pg.content()
+    assert escrito not in guardado and escrito not in p.pg.evaluate(memoria)
+
+
 def test_o_reenvio_com_a_sessao_acabada_leva_a_entrada_e_devolve_o_texto(casa, navegador, con, monkeypatch):  # noqa: F811
     """A sessão acabou enquanto o sistema estava fora do ar. O reenvio leva à entrada, a pessoa entra, e o que ela escreveu está no formulário."""
     p = Pessoa(casa, navegador, "saude")

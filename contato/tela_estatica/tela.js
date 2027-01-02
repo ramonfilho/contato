@@ -4,6 +4,12 @@
   var reduz = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var todos = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  // O que esta aba guarda é de quem escreveu. Quando outra pessoa entra, tudo sai antes de qualquer parte da página ler. Este arquivo roda antes do compra.js e do pacote de interface.
+  try {
+    var daVez = document.body.getAttribute('data-ui-usuario'), deAntes = sessionStorage.getItem('pessoa-da-aba');
+    if (daVez && deAntes && deAntes !== daVez) Object.keys(sessionStorage).forEach(function (k) { if (/^(ui|completar|lista):/.test(k)) sessionStorage.removeItem(k); });
+    if (daVez) sessionStorage.setItem('pessoa-da-aba', daVez);
+  } catch (erro) { /* o navegador não deixa guardar nada */ }
   // O clique que tira a pessoa de um campo ainda não acabou quando a página fica sabendo da saída. O que muda a altura da página espera o botão do mouse soltar, senão o botão
   // que ela está apertando foge do clique. No motor do Safari, o clique que começa num lugar e acaba em outro não chega.
   var apertado = false, depois = [], relogio = 0;
@@ -972,7 +978,7 @@
   // Quem sai do sistema não deixa rascunho neste computador, a não ser o do Novo pedido, nem o que foi escrito no último instante.
   todos('form[data-ui-sair]').forEach(function (f) { f.addEventListener('submit', function () {
     todos('form[data-ui-rascunho]').forEach(function (r) { if (r.hasAttribute('data-ui-abre-vazio')) { if (r.uiGuardaRascunho) r.uiGuardaRascunho(); } else if (r.uiApagaRascunho) r.uiApagaRascunho(); });      // o Novo pedido fica guardado, e volta pela lista Compras
-    try { Object.keys(sessionStorage).forEach(function (k) { if (k.indexOf('completar:') === 0) sessionStorage.removeItem(k); }); } catch (erro) { /* o navegador não deixa guardar nada */ }
+    try { Object.keys(sessionStorage).forEach(function (k) { if (/^(completar|lista):/.test(k)) sessionStorage.removeItem(k); }); } catch (erro) { /* o navegador não deixa guardar nada */ }
   }); });
 
   // a lista abre na hora em que a pessoa escolhe o tipo. No voltar do navegador, a escolha volta a ser a da lista que está na tela
