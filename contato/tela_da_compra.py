@@ -374,8 +374,8 @@ def _filtros(base: str, cascata: dict, lista: dict, p: dict[str, str], nomes: di
         + visual.escolha_do_filtro("f-ordem", "ordem", "Ordem", ORDENS, p.get("ordem", "")))
 
 
-def pagina_das_compras(*, base: str, cascata: dict, lista: dict, p: dict[str, str] | None = None) -> str:
-    """As compras que a pessoa vê, uma página por vez. As que esperam por ela vêm primeiro. `p` é o que ela escolheu nos filtros."""
+def pagina_das_compras(*, base: str, cascata: dict, lista: dict, p: dict[str, str] | None = None, alto: int = 0) -> str:
+    """As compras que a pessoa vê, uma página por vez. As que esperam por ela vêm primeiro. `p` é o que ela escolheu nos filtros, e `alto`, a compra que o endereço pôs no alto."""
     central, p = cascata["usuario"]["papel"] == "central", p or {}
     nomes = {"minhas": "Esperam você", "outras": "Estão com outras pessoas", "prontas": "Prontas para publicar"}
     ligados = any(v for k, v in p.items() if k != "ordem")
@@ -394,7 +394,7 @@ def pagina_das_compras(*, base: str, cascata: dict, lista: dict, p: dict[str, st
     elif not blocos:
         blocos = visual.estado_vazio("Nenhuma compra em andamento.", "Toda compra começa no botão Novo pedido.", nova)
     paginas = visual.rodape_da_lista(lista["total"], lista["pagina"], lista["por"],
-                                     lambda n: f"{base}{LISTA}?" + urlencode({**{k: v for k, v in p.items() if v}, "pagina": n}), "Páginas de compras")
+                                     lambda n: f"{base}{LISTA}?" + urlencode({**{k: v for k, v in p.items() if v}, **({"alto": alto} if alto else {}), "pagina": n}), "Páginas de compras")
     alto = avisos.bloco(lista.get("avisos", []), lista.get("espera"), abre=lambda n: endereco(base, COMPRA, n, de="compras"), etiqueta=etiqueta, e=_e) if lista["pagina"] == 1 else ""
     corpo = (f'<div class="titulo-pagina"><h1>Compras</h1>{nova}</div><p class="sub">Todas as compras em andamento. Abra uma para ver o próximo passo dela.</p>{alto}{filtros}{blocos}{paginas}')
     return visual.pagina_com_casca("Compras", corpo, base=base, cascata=cascata, ativo="compras")

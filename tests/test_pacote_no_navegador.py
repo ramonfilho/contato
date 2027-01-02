@@ -588,7 +588,8 @@ def test_a_correcao_que_volta_nao_troca_sem_aviso_a_da_colega(casa, navegador, c
     salva.click()
     p.pg.wait_for_url(re.compile("/entrar"), timeout=20_000)
     p.entrar("saude")
-    p.pg.wait_for_url(re.compile(r"/documento\?"), timeout=20_000)
+    expect(p.pg.locator(".grupo-compras h2").first).to_have_text("Sua última compra")
+    p.abrir(f"/documento?processo={compra}&tipo=estudo_tecnico")
     expect(caixa).to_have_value(dela)
     if not caixa.is_visible():
         abre.click()

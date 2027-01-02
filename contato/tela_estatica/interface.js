@@ -897,7 +897,7 @@
     if (forma.hasAttribute('data-ui-sair')) return;
     if (forma.hasAttribute('data-ui-login')) { daAba.poe(ENTRADA, valoresDe(forma)); return; }       // o pedido que ficou pela metade continua guardado
     const numero = numeraEnvio(forma);
-    daAba.poe(ENVIO, { forma: nomeDaForma(forma), valores: valoresDe(forma), conteudo: forma.uiConteudo, numero, usuario: usuario(), rascunho: forma.hasAttribute('data-ui-rascunho'),
+    daAba.poe(ENVIO, { forma: nomeDaForma(forma), compra: compraDaForma(forma), valores: valoresDe(forma), conteudo: forma.uiConteudo, numero, usuario: usuario(), rascunho: forma.hasAttribute('data-ui-rascunho'),
       guardado: forma.uiGuardaRascunho ? forma.uiGuardaRascunho() : null, quando: Date.now() });
   }
 
@@ -919,6 +919,8 @@
     if (r && r.versao === g.versao) casa.tira(g.chave);
   }
 
+  // A mesma página serve a todas as compras, e o texto guardado só volta ao formulário da compra em que foi escrito.
+  const compraDaForma = (f) => { const c = Array.from(f.elements).find((e) => e.name === 'processo'); return (c && c.value) || parametro('processo', destinoDe(f)) || ''; };
   const achaForma = (nome) => $$('form').find((f) => nomeDaForma(f) === nome);
   const chegada = () => { try { return performance.getEntriesByType('navigation')[0]; } catch (e) { return null; } };
   const redirecionou = () => { const n = chegada(); return !!n && n.type === 'navigate' && n.redirectCount > 0; };
@@ -958,10 +960,11 @@
     }
     const certo = $('[data-ui-aviso="certo"]'), erro = temErroNaPagina();
     if (certo && !erro && !voltou) { daAba.tira(ENVIO); tiraRascunho(r.guardado); return; }
-    if (!forma) {
+    if (!forma || (r.compra !== undefined && r.compra !== compraDaForma(forma))) {
       // Só o aviso de acerto apaga o rascunho. Uma página de erro, ou a página anterior aberta pelo Voltar, não confirma nada, e o envio continua guardado.
       // Sem rascunho e sem aviso, a resposta que levou a outro endereço é o acerto comum dos sistemas, e o envio está resolvido.
-      if (!r.passou && !r.rascunho && redirecionou()) { daAba.tira(ENVIO); return; }
+      // Quem entrou de novo também chega por um redirecionamento, e o texto dele espera a página da compra.
+      if (!r.passou && !r.rascunho && !r.entrou && redirecionou()) { daAba.tira(ENVIO); return; }
       r.passou = true;
       daAba.poe(ENVIO, r);
       return;
@@ -2143,13 +2146,25 @@
     setInterval(anda, 1000);
     document.addEventListener('visibilitychange', anda);
   }
+  function veioDeDentro(forma) {
+    const entrada = new URL(destinoDe(forma)).pathname;
+    try { const u = new URL(document.referrer); return u.origin === location.origin && u.pathname !== entrada && (u.pathname + '/').startsWith(entrada.replace(/entrar$/, '')); } catch (e) { return false; }
+  }
   function ligaEntrada(forma) {
     const pedida = enderecoNosso(parametro('volta')), onde = enderecoNosso(daAba.le(ONDE)), motivo1 = parametro('motivo'), saiu = daAba.le(SAIU) || motivo1 === 'saiu';
     const jaTem = Array.from(forma.elements).find((c) => c.name === 'volta'), volta = saiu ? null : (pedida || onde);
     if (jaTem && !enderecoNosso(jaTem.value)) jaTem.value = volta || '';
     if (volta && !jaTem) forma.append(cria('input', { type: 'hidden', name: 'volta', value: volta }));
+    // Quem abriu o link de uma compra cai nela. Quem já estava no sistema cai em Compras: ou esta aba mostrava a mesma compra, ou o clique saiu de uma página daqui.
+    // Depois da senha errada o endereço vem sem a volta, e vale o que o formulário já dizia.
+    const caiu = !!onde && (!pedida || parametro('processo', onde) === parametro('processo', pedida)) || veioDeDentro(forma);
+    if (volta && (pedida || !jaTem)) {
+      const campo = Array.from(forma.elements).find((c) => c.name === 'caiu') || cria('input', { type: 'hidden', name: 'caiu' });
+      campo.value = caiu ? '1' : '';
+      if (!campo.form) forma.append(campo);
+    }
     if (temErroNaPagina()) return;
-    if (saiu) { daAba.tira(SAIU); faixa(textos.saiu, 'info', forma); } else if (motivo1 === 'tempo' || onde) faixa(textos.sessaoAcabou, 'info', forma);
+    if (saiu) { daAba.tira(SAIU); faixa(textos.saiu, 'info', forma); } else if (motivo1 === 'tempo' || (onde && caiu)) faixa(textos.sessaoAcabou, 'info', forma);
   }
 
   // ------------------------------------------------------------------------------------------------ peças menores

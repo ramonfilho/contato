@@ -252,10 +252,11 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
 # ---------------------------------------------------------------------------------------------------------
 # Páginas sem casca: login e erro.
 
-def pagina_de_entrada(base: str, aviso: str | None = None, email: str = "", volta: str = "") -> str:
-    """`email` é o que a pessoa escreveu e volta depois da senha errada, e `volta` é a página em que ela estava quando a sessão acabou (já conferida pela rota)."""
+def pagina_de_entrada(base: str, aviso: str | None = None, email: str = "", volta: str = "", caiu: bool = False) -> str:
+    """`email` é o que a pessoa escreveu e volta depois da senha errada, e `volta` é a página em que ela estava quando a sessão acabou (já conferida pela rota).
+    `caiu` separa a sessão que acabou de quem abriu um link, e o interface.js o acerta pelo que a aba sabe."""
     erro = faixa_de_erro(aviso) if aviso else ""
-    onde = f'<input type="hidden" name="volta" value="{_e(volta)}">' if volta else ""
+    onde = f'<input type="hidden" name="volta" value="{_e(volta)}"><input type="hidden" name="caiu" value="{"1" if caiu else ""}">' if volta else ""
     return (cabecalho_da_pagina("Entrar", base) +
             '<body class="entrada">\n<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>\n'
             '<main id="conteudo" class="cartao-entrada">\n'
