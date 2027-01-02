@@ -254,13 +254,22 @@ def do_prazo(prazo: str | None, situacao: dict) -> str:
 
 def nome_curto(titulo: str, cabem: int = 58, itens: Sequence[Mapping[str, Any]] = ()) -> str:
     """O nome da compra na faixa que acompanha a página, até a última palavra que cabe, e o "e mais 1" do fim, que diz que há outros itens. O inteiro está na página da compra e na dica do link.
-    Com `itens`, o corte que cai dentro do primeiro item conta todos os outros, também quando o nome inteiro dizia os dois."""
+    Com `itens`, o corte que esconde o segundo item conta todos os outros, também quando o nome inteiro dizia os dois."""
     if len(titulo) <= cabem:
         return titulo
-    resto, outros = m[0] if (m := re.search(r" e mais \d+$", titulo)) else "", f" e mais {len(itens) - 1}"
-    if len(itens) > 1 and ((onde := titulo.lower().find(" ".join(itens[0]["texto"].split()).lower())) < 0 or onde + len(" ".join(itens[0]["texto"].split())) > cabem - len(outros)):
-        return titulo.removesuffix(resto)[:cabem - len(outros)].rsplit(" ", 1)[0].rstrip(",.") + "…" + outros
-    return titulo.removesuffix(resto)[:cabem - len(resto)].rsplit(" ", 1)[0].rstrip(",.") + "…" + resto
+    corta = lambda texto, n: texto[:n].rsplit(" ", 1)[0].rstrip(",.") + "…"  # noqa: E731
+    resto = m[0] if (m := re.search(r" e mais \d+$", titulo)) else ""
+    curto = corta(titulo.removesuffix(resto), cabem - len(resto))
+    if len(itens) > 1:
+        um, dois = (" ".join(i["texto"].split()).lower() for i in itens[:2])
+        onde = titulo.lower().find(um)
+        # o primeiro item termina depois da quantidade e da unidade dele, que vêm entre parênteses
+        fim = onde + len(um) + len(re.match(r"(?: \([^()]*\))?", titulo[onde + len(um):])[0]) if onde >= 0 else len(titulo)
+        segundo = titulo.lower().find(dois, fim)
+        if segundo < 0 or len(curto) - 1 <= segundo:          # nada do segundo item ficou à vista
+            outros, primeiro = f" e mais {len(itens) - 1}", titulo.removesuffix(resto)[:fim]
+            return (primeiro if len(primeiro) + len(outros) <= cabem else corta(primeiro, cabem - len(outros))) + outros
+    return curto + resto
 
 
 def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:
