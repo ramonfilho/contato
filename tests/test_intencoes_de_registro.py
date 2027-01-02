@@ -206,6 +206,9 @@ def test_a_intencao_vencida_nao_aparece_e_nao_se_entra_nela(copiada, quem):  # n
     escolher(quem["saude"], compra)
     copiada.execute("UPDATE intencao_de_registro_de_precos SET fim_em = '2027-01-01' WHERE unidade = '070014'")
     assert das_intencoes(quem["saude"], compra)["achadas"] == []
+    assert responder(quem["saude"], compra, "entrar", "070014-2027-22")["recusado"] == "O prazo para entrar terminou em 01/01/2027."
+    # a que o governo tirou da lista antes do prazo não diz que o prazo terminou
+    copiada.execute("UPDATE intencao_de_registro_de_precos SET fim_em = '2027-01-08', vale = false, itens = NULL, codigos = '{}' WHERE unidade = '070014'")
     assert responder(quem["saude"], compra, "entrar", "070014-2027-22")["recusado"] == intencoes_de_registro.FORA_DO_PRAZO
 
 
@@ -334,3 +337,54 @@ def test_antes_da_migracao_a_confirmacao_segue_para_o_estudo(por_confirmar, quem
     banco.execute("DROP TABLE consulta_as_intencoes, intencao_de_registro_de_precos")
     assert frases.SEM_A_CONSULTA in site.pagina("saude", "/compra", f"processo={por_confirmar}")
     assert confirma(site, quem, por_confirmar, "licitacao")["statusCode"] == 303
+
+
+# ---------- o prazo que terminou depois ----------
+
+ACABOU = "O prazo para entrar terminou em 08/01/2027."
+
+
+def no_dia_11(monkeypatch):
+    from contato import tela_da_compra
+    depois = dt.datetime(2027, 1, 11, 9, 0, tzinfo=db.FUSO)
+    monkeypatch.setattr(intencoes_de_registro, "_agora", lambda: depois)
+    monkeypatch.setattr(tela_da_compra, "agora", lambda: depois)
+
+
+@pytest.mark.parametrize("enviado_antes", [False, True])
+def test_quem_respondeu_entrar_le_que_o_prazo_terminou_e_o_estudo_enviado_nao_muda(copiada, quem, site, monkeypatch, enviado_antes):  # noqa: F811
+    saude, compra = quem["saude"], compra_de(quem["saude"], IMPRESSORA)
+    escolher(saude, compra)
+    escrever(saude, compra, "estudo_tecnico")
+    assert responder(saude, compra, "entrar", "070014-2027-22") == {"feito": True}
+    (antes,) = estudo(saude, compra)
+    assert "Aceita pedido para entrar até 08/01/2027." in antes["linhas"][1][1]
+    if enviado_antes:
+        assert andar(saude, compra, "estudo-tecnico", "enviou", "secretaria")["feito"] is True
+        copiada.execute("UPDATE andamento_da_compra SET feito_em = '2027-01-05T10:00:00-03:00' WHERE processo_id = %s", (compra,))
+    no_dia_11(monkeypatch)
+    if enviado_antes:          # o que alguém lê para aprovar não muda com o dia
+        assert estudo(quem["central"], compra) == [antes]
+        return
+    (q,) = estudo(saude, compra)
+    assert ACABOU in q["linhas"][1][1] and "Aceita pedido" not in q["linhas"][1][1] and q["linhas"][-1] == antes["linhas"][-1]
+    for onde, consulta in (("/documento", f"processo={compra}&tipo=estudo_tecnico"), ("/compra", f"processo={compra}")):
+        pagina = site.pagina("saude", onde, consulta)
+        assert ACABOU in pagina and "até 08/01/2027" not in pagina and "entrar na compra de" in pagina
+
+
+def test_entrar_na_que_venceu_com_a_pagina_aberta_diz_o_prazo_e_nao_grava(por_confirmar, quem, site, monkeypatch):  # noqa: F811
+    saude, compra = quem["saude"], compra_de(quem["saude"], IMPRESSORA)
+    escolher(saude, compra)
+    no_dia_11(monkeypatch)
+    r = confirma(site, quem, compra, "licitacao", intencoes="entrar:070014-2027-22", perguntou="1")
+    lida = certo("compra.ler", usuario_id=saude, processo_id=compra)
+    assert r["statusCode"] == 400 and ACABOU in r["body"] and lida["intencoes"]["gravada"] is False and "estudo_tecnico" not in lida["documentos"]
+    assert confirma(site, quem, compra, "licitacao")["statusCode"] == 303          # sem a pergunta, a compra segue
+    # o mesmo clique na página do estudo, com a resposta anterior guardada
+    outra = compra_de(saude, IMPRESSORA)
+    escolher(saude, outra)
+    escrever(saude, outra, "estudo_tecnico")
+    clica = lambda: site.abre("saude", "/documento", campos={"processo": str(outra), "tipo": "estudo_tecnico", "acao": "responder_as_intencoes", "intencoes": "entrar:070014-2027-22"})
+    r = clica()
+    assert r["statusCode"] == 400 and ACABOU in r["body"] and das_intencoes(saude, outra)["gravada"] is False

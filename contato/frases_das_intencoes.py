@@ -82,6 +82,14 @@ def a_escolhida(n: Mapping[str, Any]) -> Mapping[str, Any] | None:
     return next((a for a in n["achadas"] if a["qual"] == n["qual"]), None)
 
 
+def venceu(a: Mapping[str, Any], hoje: dt.date) -> bool:
+    return dt.date.fromisoformat(a["fim_em"]) < hoje
+
+
+def o_prazo_terminou(a: Mapping[str, Any]) -> str:
+    return f'O prazo para entrar terminou em {dia(a["fim_em"])}.'
+
+
 def como_entrar(a: Mapping[str, Any]) -> str:
     """O que a pessoa faz, e até que dia. O que vai no pedido é o do artigo 8º, I, do mesmo decreto."""
     return (f'Peça para entrar até {dia(a["fim_em"])}, no {ONDE_SE_ENTRA}, na intenção de registro de preços {a["numero"]} da unidade {a["unidade"]}. Leve a quantidade, o lugar da entrega, o cronograma, '
@@ -93,19 +101,20 @@ def a_decisao(n: Mapping[str, Any]) -> str:
     return f'Entrar na intenção {fica["numero"]}, de {fica["orgao"]}' if fica else "Não entrar"
 
 
-def _quem_havia(a: Mapping[str, Any]) -> str:
-    return f'{o_que_compra(a)}. {onde_entrega(a)}. Aceita pedido para entrar até {dia(a["fim_em"])}.'
+def _quem_havia(a: Mapping[str, Any], hoje: dt.date | None = None) -> str:
+    prazo = o_prazo_terminou(a) if hoje and venceu(a, hoje) else f'Aceita pedido para entrar até {dia(a["fim_em"])}.'
+    return f"{o_que_compra(a)}. {onde_entrega(a)}. {prazo}"
 
 
-def quadro(n: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """O que o estudo técnico leva: a data da consulta, quem estava comprando e a resposta. Nada enquanto nenhuma consulta foi gravada."""
+def quadro(n: Mapping[str, Any] | None, hoje: dt.date | None = None) -> dict[str, Any] | None:
+    """O que o estudo técnico leva: a data da consulta, quem estava comprando e a resposta. Nada enquanto nenhuma consulta foi gravada. `hoje` é o dia em que o prazo se confere."""
     if not n or not n["gravada"]:
         return None
     linhas = [["Data da consulta", f'{dia(n["copiada_em"])}, nos dados abertos do Compras.gov.br, pelo código do item no Catálogo Federal']]
     if not n["achadas"]:
         linhas.append(["Resultado", "Nenhum outro órgão estava abrindo registro de preços dos itens desta compra." if n["codigos"] else "Os itens desta compra não têm código no Catálogo Federal para procurar."])
     for a in n["achadas"]:
-        linhas.append([f'{a["orgao"]}, intenção {a["numero"]}', _quem_havia(a)])
+        linhas.append([f'{a["orgao"]}, intenção {a["numero"]}', _quem_havia(a, hoje)])
     if n["sem_codigo"] and n["codigos"]:
         linhas.append(["Sem código para procurar", _em_lista(n["sem_codigo"])])
     if n["resposta"]:
@@ -113,9 +122,9 @@ def quadro(n: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return {"titulo": f"{TITULO_DO_QUADRO} ({NORMA})", "cabeca": ["O que foi visto", "Registro"], "linhas": linhas}
 
 
-def no_estudo(partes: list[dict[str, Any]], n: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+def no_estudo(partes: list[dict[str, Any]], n: Mapping[str, Any] | None, hoje: dt.date | None = None) -> list[dict[str, Any]]:
     """As partes do estudo com o quadro na das contratações parecidas, ou na última quando o estudo não tem essa. A parte no banco não muda: o quadro é posto a cada leitura."""
-    q, prontas = quadro(n), [p for p in partes if p["estado"] == "pronta"]
+    q, prontas = quadro(n, hoje), [p for p in partes if p["estado"] == "pronta"]
     if q is None or not prontas:
         return partes
     onde = next((p for p in prontas if p["chave"] == PARTE_DO_ESTUDO), None) or max(prontas, key=lambda p: p["ordem"])

@@ -33,8 +33,12 @@ def _valor(a: Mapping[str, Any]) -> str:
     return f'{intencoes.ENTRAR}:{a["qual"]}'
 
 
+def _venceu(a: Mapping[str, Any]) -> bool:
+    return intencoes.venceu(a, tc.agora().date())
+
+
 def _da_para_entrar(a: Mapping[str, Any], n: Mapping[str, Any]) -> bool:
-    return date.fromisoformat(a["fim_em"]) >= tc.agora().date() and a["qual"] != n["qual"]
+    return not _venceu(a) and a["qual"] != n["qual"]
 
 
 def _quem_compra(n: Mapping[str, Any], com_botao: str = "") -> str:
@@ -42,8 +46,9 @@ def _quem_compra(n: Mapping[str, Any], com_botao: str = "") -> str:
     linhas = ""
     for a in n["achadas"]:
         entra = com_botao.replace("{valor}", _e(_valor(a))) if com_botao and _da_para_entrar(a, n) else ""
+        prazo = intencoes.o_prazo_terminou(a) if _venceu(a) else f'Dá para pedir para entrar até {intencoes.dia(a["fim_em"])}.'
         linhas += (f'<li><strong>{_e(a["orgao"])}</strong> está abrindo registro de preços. {_e(intencoes.o_que_compra(a)).replace("R$ ", "R$&nbsp;")}. {_e(intencoes.onde_entrega(a))}. '
-                   f'Dá para pedir para entrar até {_e(intencoes.dia(a["fim_em"]))}.{entra}</li>')
+                   f'{_e(prazo)}{entra}</li>')
     return f"<ul>{linhas}</ul>"
 
 
@@ -70,17 +75,18 @@ def no_quadro(compra: Mapping[str, Any], digitado: str | None = None) -> str:
     def opcao(numero: int, valor: str, texto: str, ajuda: str = "") -> str:
         return (f'<div class="br-radio"><input id="intencao-{numero}" type="radio" name="{CAMPO}" value="{_e(valor)}"{" checked" if valor == marcado else ""} required data-falta="{FALTA}">'
                 f'<label for="intencao-{numero}">{texto}</label></div>{ajuda}')
-    entra = "".join(opcao(k, _valor(a), "Entrar" if uma else f'Entrar na de {_e(a["orgao"])}, {_e(a["numero"])}', f'<p class="ajuda como-entrar">{_e(intencoes.como_entrar(a))}</p>') for k, a in enumerate(n["achadas"], 1))
+    entra = "".join(opcao(k, _valor(a), "Entrar" if uma else f'Entrar na de {_e(a["orgao"])}, {_e(a["numero"])}', "" if _venceu(a) else f'<p class="ajuda como-entrar">{_e(intencoes.como_entrar(a))}</p>') for k, a in enumerate(n["achadas"], 1))
     return (f'<div class="lembrete-de-fora das-intencoes" role="radiogroup" aria-labelledby="h-intencoes"><h3 id="h-intencoes">{_titulo(n)}. A secretaria entra junto?</h3>{_quem_compra(n)}'
             f'<input type="hidden" name="perguntou" value="1">{entra}{opcao(0, intencoes.NAO, "Não entrar" if uma else "Não entrar em nenhuma")}'
             f'<p class="quieto">{_e(POR_QUE_NAO) + " " if n["sugestao"] else ""}{_e(intencoes.quando_consultou(n))} A resposta fica escrita no estudo técnico. {_NORMA}</p></div>')
 
 
-def _resposta(compra: dict, n: Mapping[str, Any]) -> str:
-    """Não entrar, respondido por Fulana hoje, às 10:12. Em Entrar, também o que fazer e até que dia."""
+def _resposta(compra: dict, n: Mapping[str, Any], com_o_fim: bool = True) -> str:
+    """Não entrar, respondido por Fulana hoje, às 10:12. Em Entrar, também o que fazer e até que dia, ou que o prazo terminou, quando a linha do órgão não está logo acima para dizer."""
     quem = f'Respondido por {tc.quem_fez(compra, n["usuario_id"], True)}, {tc.quando(n["gravada_em"])}.'
     fica = intencoes.a_escolhida(n)
-    return f'Resposta: <strong>entrar na compra de {_e(fica["orgao"])}</strong>. {_e(quem)}<br>{_e(intencoes.como_entrar(fica))}' if fica else f"Resposta: <strong>não entrar</strong>. {_e(quem)}"
+    depois = "" if not fica else intencoes.como_entrar(fica) if not _venceu(fica) else intencoes.o_prazo_terminou(fica) if com_o_fim else ""
+    return f'Resposta: <strong>entrar na compra de {_e(fica["orgao"])}</strong>. {_e(quem)}{"<br>" if depois else ""}{_e(depois)}' if fica else f"Resposta: <strong>não entrar</strong>. {_e(quem)}"
 
 
 def caixa(base: str, cascata: dict, compra: dict, de: str) -> str:
@@ -96,7 +102,7 @@ def caixa(base: str, cascata: dict, compra: dict, de: str) -> str:
     botao = f'<button class="br-button secondary small" type="submit" name="{CAMPO}" value="{{valor}}">{"Entrar" if len(n["achadas"]) == 1 else "Entrar nesta"}</button>'
     nao = (f'<button class="br-button {"primary" if n["sugestao"] else "secondary"} small" type="submit" name="{CAMPO}" value="{intencoes.NAO}">{"Não entrar" if len(n["achadas"]) == 1 else "Não entrar em nenhuma"}</button>'
            if n["resposta"] != intencoes.NAO else "")
-    dita = f"<p>{_resposta(compra, n)}</p>" if n["resposta"] else f'<p>{_e(POR_QUE_NAO) if n["sugestao"] else FALTA if pode else ESPERA}</p>'
+    dita = f"<p>{_resposta(compra, n, com_o_fim=False)}</p>" if n["resposta"] else f'<p>{_e(POR_QUE_NAO) if n["sugestao"] else FALTA if pode else ESPERA}</p>'
     if pode and len(n["achadas"]) == 1:          # com um órgão só, os dois botões ficam lado a lado
         a = n["achadas"][0]
         nao, botao = (botao.replace("{valor}", _e(_valor(a))) if _da_para_entrar(a, n) else "") + nao, ""
@@ -139,7 +145,7 @@ def gravar(fonte: Any, usuario_id: int, numero: int, compra: Mapping[str, Any], 
     resposta, qual = separar(campos.get(CAMPO, ""))
     if n["achadas"] and resposta is None:
         return f"{FALTA} Nada foi gravado ainda." if campos.get("perguntou") else ""
-    if not n["achadas"] and resposta is not None:          # a intenção que a pessoa viu acabou enquanto a página estava aberta
+    if not n["achadas"] and resposta == intencoes.NAO:          # a intenção que a pessoa viu acabou enquanto a página estava aberta. Em Entrar a gravação recusa, e diz que o prazo terminou
         resposta = qual = None
     r = fonte.responder_as_intencoes(usuario_id, numero, resposta, qual)
     return tc.a_recusa(r["recusado"]) if "recusado" in r else ""
