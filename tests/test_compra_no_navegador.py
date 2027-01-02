@@ -217,7 +217,7 @@ def _abre_a_compra(p, central, site, servico=False):
     p.clica("Avançar para a próxima etapa", vai=r"/documento\?processo=\d+&tipo=estudo_tecnico").confere("o estudo por escrever")
     p.pg.locator(".fita a.nome").click()
     p.pg.wait_for_url(re.compile(r"/compra\?processo="))
-    p.espera("O próximo passo é o estudo técnico.").confere("compra aberta")
+    p.espera("Antes de escrever o estudo técnico, confirme").confere("compra aberta")
     assert "Ainda não foi escolhido" not in p.pg.inner_text("#conteudo")
     assert "Etapa 3 de 9" in p.pg.inner_text(".fita") and p.pg.locator(".historico-da-compra li", has_text="Modelo escolhido").count()
 
@@ -328,7 +328,7 @@ def _o_servico_segue_sem_modelo(p):
     _troca_o_modelo(p)
     p.pg.get_by_role("button", name="Escrever sem modelo").first.wait_for()
     p.confere("modelo do serviço").clica("Escrever sem modelo", vai=r"/compra\?processo=")
-    p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")
+    p.espera("Antes de escrever o estudo técnico, confirme").confere("modelo escolhido")
 
 
 def _segue_sem_modelo(p):
@@ -343,24 +343,25 @@ def _segue_sem_modelo(p):
     _troca_o_modelo(p)
     p.clica("Escrever sem modelo")
     p.pg.wait_for_url(re.compile(r"/compra\?processo="))
-    p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")
+    p.espera("Antes de escrever o estudo técnico, confirme").confere("modelo escolhido")
 
 
 def _escolhe_a_parecida(p):
     _troca_o_modelo(p)
     p.pg.locator(".compras-parecidas .compra").first.wait_for()
     p.confere("compras parecidas").clica("Continuar com esta", vai=r"/compra\?processo=")
-    p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")
+    p.espera("Antes de escrever o estudo técnico, confirme").confere("modelo escolhido")
     p.pg.locator(".modelo-da-compra", has_text="papel").wait_for()
 
 
 def _escreve(p, botao):
     """Manda escrever e confere que o tempo dito é o que passou no relógio."""
-    p.clica("Continuar")
-    p.pg.wait_for_url(re.compile("/documento"))
-    p.confere("antes de escrever")
+    if "Confirmar" not in botao:          # no estudo, a forma e o tipo se confirmam na página da compra, e o mesmo clique manda escrever (ponto 73.7)
+        p.clica("Continuar")
+        p.pg.wait_for_url(re.compile("/documento"))
+        p.confere("antes de escrever")
     antes = time.monotonic()
-    p.clica(botao, exato=False)
+    p.clica(botao, exato=False, vai="/documento")
     p.espera("O sistema está escrevendo.").confere("escrevendo")
     p.pg.locator("text=/Escrito em/").first.wait_for(timeout=60_000)
     passou = time.monotonic() - antes
@@ -431,7 +432,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     dela.confere("responsavel e prazo").pg.goto(da_compra)
 
     # o estudo técnico: escreve, corrige, escreve uma parte de novo, envia, volta com o motivo e é aprovado
-    _escreve(dela, "Escrever o estudo técnico")
+    _escreve(dela, "Confirmar e escrever o estudo técnico")
     _corrige(dela, 4, "A despesa corre por conta do orçamento da saúde.")          # o código da verba não se escreve aqui: ele tem o campo dele
     with dela.pg.expect_navigation(url=re.compile("#parte-2$")):         # a página de antes também diz "Escrito em", e o Enviar clicado nela se perdia quando a nova chegava
         dela.pg.click("#parte-2 .ferramentas button")
