@@ -1,10 +1,11 @@
 """A troca do item depois que o pedido abre e o cancelamento do pedido (contato/troca_do_item.py, Decisões 1410, 413 e 414), pela função do banco e pelas páginas."""
 import re
 import time
+from unittest import mock
 
 import pytest
 
-from contato import db, estudo_dispensado, verba_da_compra
+from contato import db, estudo_dispensado, pesquisa_de_precos, verba_da_compra
 from tests.test_compra_em_andamento import (  # noqa: F401
     PARTES,
     abrir,
@@ -19,7 +20,7 @@ from tests.test_compra_em_andamento import (  # noqa: F401
     ponto,
     quem,
 )
-from tests.test_forma_da_compra import PORQUE, _banco_do_teste, confirma_o_motivo, mudar  # noqa: F401
+from tests.test_forma_da_compra import PORQUE, _banco_do_teste, confirma_o_motivo, mudar, precos  # noqa: F401
 from tests.test_tela_da_compra import site  # noqa: F401
 
 LINHA = {"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}
@@ -208,7 +209,8 @@ def test_sem_estudo_a_troca_vale_ate_a_justificativa_ser_aceita(quem, site):  # 
     assert certo("compra.justificar", usuario_id=eu, processo_id=compra, porque=PORQUE)["feito"] is True
     assert ponto(eu, compra)["momento"] == "justificativa" and "O item mudou depois que" not in site.pagina("saude", "/compra", f"processo={compra}")
     outra = na_justificativa(eu)
-    r = andar(quem["central"], outra, "estudo-tecnico", "aprovou", "compras", visto=estudo_dispensado.vista(ler(quem["central"], outra)))
+    with mock.patch.object(pesquisa_de_precos, "resumo", lambda *_: precos(220)):          # sem o valor ninguém aprova a dispensa
+        r = andar(quem["central"], outra, "estudo-tecnico", "aprovou", "compras", visto=estudo_dispensado.vista(ler(quem["central"], outra)))
     assert r["feito"] is True
     assert "não muda mais" in trocar(eu, outra, texto="maca hospitalar")["recusado"]
 

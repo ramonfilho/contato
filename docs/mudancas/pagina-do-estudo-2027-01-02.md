@@ -20,3 +20,6 @@
 - A forma, o tipo e o motivo que a pessoa escolheu e não confirmou ficam guardados no navegador dela e voltam ao abrir de novo, como no Novo pedido (`data-ui-rascunho` e `_rascunho_da_forma` em `contato/tela_da_compra.py`).
 - O que falta fica cinza e sem símbolo em toda página da compra: saiu o amarelo de aviso de `compra.css` e `tela.css`. O vermelho do campo vazio continua.
 - O nome curto da compra que serve de modelo diz o que foi comprado, sem o portal, a modalidade nem "contratação de empresa para" (`titulo_do_modelo` em `contato/tela_da_compra.py`).
+- Enquanto o valor da compra não sai, ninguém aprova a justificativa da dispensa por valor: o botão Aprovar fica apagado, com o motivo em uma frase, e o servidor também recusa. Devolver continua valendo, e as outras formas não mudam (`por_que_nao_aprova` em `contato/forma_da_compra.py`, `andar` em `contato/compra_em_andamento.py`).
+- Na dispensa que passou do limite, o pedido e o mapa de preços continuam saindo em PDF, porque nenhum dos dois cita a forma da compra.
+- O mapa de preços que ainda não existe, e "todos" sem nenhum documento pronto, não saem nem pelo endereço direto: o servidor recusa com uma frase (`tem_mapa`, `SEM_MAPA` e `SEM_NENHUM` em `contato/baixar_documentos.py`).
