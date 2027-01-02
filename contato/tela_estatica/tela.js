@@ -414,12 +414,35 @@
       }
       depoisDoClique(mostrarOQueFalta);
     };
+    // A pergunta do detalhe que muda o preço (data-detalhe) aparece quando a linha já tem o item dela, e só a do item escolhido.
+    var mostrarDetalhe = function (linha) {
+      var i = campo(linha, 'i'), item = i && !linha.pedindo && texto(linha) === linha.lido && (escolhido(linha) || linha.unico) ? i.value : '';
+      todos('[data-detalhe]', doItem(linha)).forEach(function (f) { f.hidden = !item || f.getAttribute('data-detalhe').split(' ').indexOf(item) < 0; });
+    };
+    // A resposta entra no fim do texto da linha, no lugar da resposta de antes (linha.detalhe), e sai quando o item muda. O item fica, e nada é consultado de novo.
+    var porNoTexto = function (linha, dito) {
+      var t = campo(linha, 't'), sai = linha.detalhe ? ', ' + linha.detalhe : '', antes = t.value;
+      if (sai && antes.slice(-sai.length) === sai) antes = antes.slice(0, -sai.length);
+      var junto = dito ? limpo(antes) + ', ' + dito : antes;
+      if (junto.length > t.maxLength) return false;
+      t.value = junto;
+      linha.detalhe = dito;
+      linha.lido = texto(linha);
+      linha.escolhendo = null;      // a escolha do modelo que ainda corre é do texto de antes
+      campo(linha, 'a').value = doTexto(linha);
+      crescer(linha);
+      return true;
+    };
+    var responder = function (linha, opcao) {
+      if (porNoTexto(linha, opcao.value)) escolheu(linha); else opcao.checked = false;      // no teto de letras do campo, o texto fica como ela escreveu
+    };
     // primeiro a linha que espera a pessoa, e depois a que o sistema ainda procura
     var primeiraFalta = function () {
       var faltas = linhas.map(function (l) { return [oQueFalta(l), l]; }).filter(function (f) { return f[0]; });
       return faltas.filter(function (f) { return f[0] === 'escolha' || f[0] === 'termo'; })[0] || faltas[0];
     };
     var mostrarOQueFalta = function () {
+      linhas.forEach(mostrarDetalhe);
       linhas.forEach(function (l) {
         var outra = dona(l) || l.recusado && dona(l, l.recusado), dito = $('[data-repetido]', l);
         var sem = (dona(l) ? campo(l, 'i').value : l.recusado) === SEM_ITEM;
@@ -494,6 +517,11 @@
       refletir(linha);
       if (recusa) { rever(); return; }
       linha.valor = valor;
+      // a resposta era sobre o item de antes, e só fica quando o novo tem a mesma pergunta
+      if (linha.detalhe && antes !== valor && !todos('[data-detalhe]', lugar).some(function (f) { var de = f.getAttribute('data-detalhe').split(' '); return de.indexOf(antes) >= 0 && de.indexOf(valor) >= 0; })) {
+        porNoTexto(linha, '');
+        todos('[data-detalhe] input', lugar).forEach(function (r) { r.checked = false; });
+      }
       if (trocou) {
         trocou.hidden = valor === SEM_ITEM || !antes || antes === valor;
         $('span', trocou).textContent = pedido.getAttribute('data-trocado');
@@ -710,6 +738,7 @@
       linhas.push(linha);
       linha.escolhidos = new Map();
       linha.escolha = null;
+      linha.detalhe = '';
       linha.dela = campo(linha, 'b').value ? 1 : 0;
       e.type = 'text';
       e.name = 'e_' + linha.getAttribute('data-linha');
@@ -729,7 +758,7 @@
       });
       t.addEventListener('change', function () {
         var g = guardada(linha), antes = antesDe(linha);
-        linha.procura = linha.recusado = '';
+        linha.procura = linha.recusado = linha.detalhe = '';
         linha.semResposta = false;
         var velha = antes[0] !== texto(linha) && sugestao(linha);
         if (velha) depoisDoClique(function () { velha.remove(); });      // ela falava do texto de antes, e sai sem tirar do lugar o botão que a pessoa aperta
@@ -834,6 +863,7 @@
     // a escolha numa das opções à vista ou na lista. "confirmou" é o clique no item que já estava
     ['change', 'confirmou'].forEach(function (gesto) { pedido.addEventListener(gesto, function (e) {
       if (e.target.matches('[data-a-vista] input, [name^="i_"]')) trocarPor(e.target.closest('tr'), e.target.value);
+      if (e.target.matches('[data-detalhe] input')) responder(e.target.closest('tr'), e.target);
     }); });
     pedido.addEventListener('toggle', rever, true);      // o nome escrito em Procurar outro termo só conta com o painel aberto
     // Enter procura, no campo da troca. Nos outros passa ao campo seguinte, e nunca abre o pedido sem a pessoa clicar.

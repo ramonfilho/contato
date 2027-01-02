@@ -1419,6 +1419,8 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
                        # sem JavaScript, a opção à vista que a pessoa marcou vem em v_n
                        "item": guardado or campos.get(f"i_{n}", "") or campos.get(f"v_{n}", ""), "busca": busca, "procura": procura, "aplicada": (busca or texto) if guardado else escrito(f"a_{n}"),
                        "por_mostrar": bool(guardado), "marca": campos.get(f"c_{n}", "")[:len(DA_PESSOA) + 500]})
+        if not _por_o_detalhe(segredo, linhas[-1], campos.get(f"d_{n}", "")):
+            erro = erro or f"Escolha de novo a resposta da linha {n}, ou siga sem responder."
     secretaria = valores["secretaria"] if central else (cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
     if not linhas:
         erro = visual.FALTA_TUDO
@@ -1474,6 +1476,26 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
             l.update(marca="", item="")
         return conferir(estas)
     return pagina(400, "Não foi possível abrir o pedido: " + str(retorno.get("texto") or "confira os campos") + ".")
+
+
+def _por_o_detalhe(segredo: str, linha: dict, resposta: str) -> bool:
+    """Sem JavaScript, a resposta da pergunta do detalhe (contato/detalhe_do_preco.py) chega em d_n e entra aqui no texto da linha. O item continua o mesmo, e quem respondeu sobre ele o confirmou.
+    Com JavaScript, o texto já vem com ela. Falso quando a resposta não está na lista das perguntas: nada entra no texto, e o pedido não abre."""
+    texto, resposta = linha["texto"], resposta.strip()
+    if not resposta:
+        return True
+    from contato import detalhe_do_preco  # só aqui: quem não responde não paga a importação
+    if not detalhe_do_preco.ligada():
+        return True
+    if not detalhe_do_preco.na_lista(resposta):
+        return False
+    junto = f"{texto}, {resposta}"
+    if not texto or texto.endswith(resposta) or len(junto) > 500:
+        return True
+    if _quem_escolheu(segredo, linha):
+        linha["marca"] = DA_PESSOA + junto
+    linha.update(texto=junto, aplicada=junto if linha["aplicada"] == texto else linha["aplicada"])
+    return True
 
 
 def _procurar(fonte: Fonte, usuario_id: int, textos: list[str]) -> dict[str, dict]:

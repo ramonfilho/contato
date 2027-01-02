@@ -849,6 +849,7 @@ def test_cada_atributo_da_pagina_tem_um_uso_so_no_tela_js():
     assert {a for a in procuras if procuras.count(a) > 1} == {
         "data-procurar",     # o botão Procurar da linha, no clique e na espera dele
         "data-a-vista",      # as opções à vista, no clique em uma delas e na marca que acompanha a lista
+        "data-detalhe",      # a pergunta do detalhe que muda o preço: a do item escolhido aparece, e a resposta clicada entra no texto
         "data-outro-item",   # o botão Criar pedido com outro item, que aparece com este arquivo e mostra se está apertado
         "data-em-lista",     # a lista que abre, na secretaria e no item da linha, que chega depois
         "data-frases",       # as frases da espera, na busca de outros órgãos e na das compras
@@ -1186,7 +1187,8 @@ def test_sem_a_escolha_do_modelo_as_opcoes_aparecem_e_nenhuma_vem_marcada(tela_d
     t.falha_da_escolha = falha
     t.escrever(1, "bola futsal")
     t.pg.click("h1")
-    playwright.expect(t.linha(1, "fieldset label")).to_have_count(2, timeout=6000)
+    playwright.expect(t.linha(1, "[data-a-vista] label")).to_have_count(2, timeout=6000)
+    playwright.expect(t.linha(1, "[data-detalhe]:visible")).to_have_count(0)              # sem o item escolhido, a pergunta do detalhe espera
     assert not t.linha(1, "fieldset input:checked").count() and t.item(1).input_value() == ""
     t.falta(ESCOLHA(1))
     assert _gravados(con) == []

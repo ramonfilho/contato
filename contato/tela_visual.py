@@ -352,6 +352,7 @@ VARIAS_SECRETARIAS, NENHUMA_SECRETARIA = "Mais de uma secretaria tem esse nome. 
 FALTA_ESCOLHER_A_SECRETARIA = "Escolha na lista a secretaria que pede."
 FALTA_A_QUANTIDADE, FALTA_O_TEXTO = "Escreva na linha {n} um número maior que zero.", "Escreva na linha {n} o que você precisa."
 FALTA_TUDO = "Escreva o que você precisa e a quantidade em pelo menos uma linha."
+DETALHE_DO_PRECO = "Nas compras públicas deste item, o preço muda com este detalhe. Você pode seguir sem responder."
 LINHA_ELIMINADA = "A linha {n} foi eliminada."      # só para quem ouve a tela
 
 
@@ -379,6 +380,22 @@ def _acoes_da_linha(n: int | str, nada: str = "", abertas: bool = False) -> str:
             '<button class="br-button secondary small" type="submit" name="acao" value="encaixar" data-procurar>Procurar</button></div>'
             f'<p role="status" data-recado>{_e(TROCA_SEM_ITEM.format(nada)) if nada else ""}</p></div></details>'
             f'<button class="br-button secondary small" type="button" data-outro-item aria-pressed="false" hidden>{_e(OUTRO_ITEM)}</button></div>')
+
+
+def _detalhe_da_linha(n: int, texto: str, opcoes: list[dict], escolhido: str) -> str:
+    """A pergunta do detalhe que muda o preço (contato/detalhe_do_preco.py), uma para cada item da linha que tem uma. Só a do item escolhido aparece: as outras vêm escondidas, e o tela.js as troca
+    quando a pessoa troca o item. Nenhuma resposta vem marcada, e a linha segue sem ela."""
+    from contato import detalhe_do_preco  # só aqui: com a pergunta desligada, a página não paga a leitura do arquivo
+    grupos: dict[str, tuple[dict, list[str]]] = {}
+    for o in opcoes if detalhe_do_preco.ligada() else []:
+        if o["tipo"] == "material" and (p := detalhe_do_preco.pergunta(texto, o["descricao"])):
+            grupos.setdefault(repr(p), (p, []))[1].append(f'{o["tipo"]}:{o["codigo"]}')
+    saida = ""
+    for p, itens in grupos.values():
+        respostas = "".join(f'<label><input type="radio" name="d_{n}" value="{_e(entra)}" data-ui-nao-guarda> {_e(dito)}</label>' for dito, entra in p["respostas"])
+        saida += (f'<fieldset class="a-vista medidas detalhe" data-detalhe="{_e(" ".join(itens))}"{"" if escolhido in itens else " hidden"}><legend>{_e(p["pergunta"])}</legend>'
+                  f'<p class="ajuda">{_e(DETALHE_DO_PRECO)}</p>{respostas}</fieldset>')
+    return saida
 
 
 def item_da_linha(n: int, linha: dict) -> str:
@@ -418,10 +435,12 @@ def item_da_linha(n: int, linha: dict) -> str:
                 f'<p class="ajuda" data-segue-com-o-texto{escondido(sem_item)}>{_e(SEGUE_COM_O_TEXTO)}</p>')
     else:
         item = f'<p class="ajuda">{_e(NAO_ACHAMOS)}</p><input type="hidden" name="i_{n}" value="{SEM_ITEM}">'
+    # uma pergunta só por linha: a da medida que falta vem antes
+    detalhe = "" if linha.get("medida") else _detalhe_da_linha(n, linha.get("texto", ""), e["opcoes"], e["escolhido"])
     trocou = "antes" in linha and e["escolhido"]
     confirmacao = (f'<p class="trocou" role="status" data-trocou{escondido(trocou)}>{icone("check", "ic mini")}'
                    f'<span>{_e(MESMO_ITEM if trocou and linha["antes"] == e["escolhido"] else ITEM_TROCADO)}</span></p>' if e["opcoes"] else "")
-    return (f'{escolha}{item}{confirmacao}{cpf}{_acoes_da_linha(n, nada)}<input type="hidden" name="a_{n}" value="{_e(linha.get("aplicada", ""))}">'
+    return (f'{escolha}{item}{confirmacao}{detalhe}{cpf}{_acoes_da_linha(n, nada)}<input type="hidden" name="a_{n}" value="{_e(linha.get("aplicada", ""))}">'
             f'<input type="hidden" name="c_{n}" value="{_e(linha.get("marca", ""))}">')
 
 
