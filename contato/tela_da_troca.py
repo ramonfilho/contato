@@ -26,6 +26,12 @@ def linhas(compra: dict, da_pessoa: str) -> list[dict]:
              "item": f'{i["tipo"]}:{i["codigo"]}' if i["codigo"] else visual.SEM_ITEM, "marca": da_pessoa + i["texto"]} for n, i in enumerate(compra["itens"], 1)]
 
 
+def ate_quando(compra: dict) -> str:
+    """O limite da troca nesta compra (Decisão 413). Vale o caminho já gravado do estudo e, sem ele, o que a forma da compra pede agora."""
+    caminho = compra["sem_estudo"].get(estudo_dispensado.CAMINHO) or estudo_dispensado.que_caminho(compra)
+    return {estudo_dispensado.ESCREVER: "até a aprovação do estudo técnico", estudo_dispensado.SEGUIR: "até a compra passar para os preços"}.get(caminho, "até a justificativa ser aceita")
+
+
 def _ultima(compra: dict) -> int:
     return compra["trocas"][-1]["id"] if compra.get("trocas") else 0
 
@@ -41,7 +47,7 @@ def dados(base: str, compra: dict, visto: str | None = None) -> dict[str, Any]:
     leva = f' <a href="{tc.pagina_do_documento(base, compra, "estudo_tecnico", "compra")}">Ver o estudo técnico de agora</a>' if d and d["prontas"] else ""
 
     def pagina(dentro: str, cascata: dict) -> str:
-        corpo = f'<div class="titulo-pagina"><h1>{visual.TROCAR} do pedido</h1></div><p class="sub">{_e(compra["processo"]["referencia"])}. A troca vale até a aprovação do estudo técnico.</p>\n{dentro}'
+        corpo = f'<div class="titulo-pagina"><h1>{visual.TROCAR} do pedido</h1></div><p class="sub">{_e(compra["processo"]["referencia"])}. A troca vale {ate_quando(compra)}.</p>\n{dentro}'
         return tc.moldura(f"{visual.TROCAR} do pedido", corpo, base=base, cascata=cascata, compra=compra, aqui="troca")
     return {"quantas": len(compra["itens"]), "rascunho": f"troca-{numero}-{_ultima(compra)}", "legenda": LEGENDA, "pagina": pagina,
             "campos": f'<input type="hidden" name="troca" value="{numero}"><input type="hidden" name="visto" value="{_e(visto)}">',

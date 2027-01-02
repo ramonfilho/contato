@@ -126,8 +126,13 @@ def na_justificativa(eu):
     return compra
 
 
-def test_sem_estudo_a_troca_vale_ate_a_justificativa_ser_aceita(quem):  # noqa: F811
+def limite(site, compra):
+    return re.search(r"A troca vale ([^.<]+)\.", site.pagina("saude", "/pedido", f"troca={compra}"))[1]
+
+
+def test_sem_estudo_a_troca_vale_ate_a_justificativa_ser_aceita(quem, site):  # noqa: F811
     eu, compra = quem["saude"], na_justificativa(quem["saude"])
+    assert limite(site, compra) == "até a justificativa ser aceita"
     assert trocar(eu, compra, texto="maca hospitalar") == {"trocou": 1}
     c = ler(eu, compra)
     assert ponto(eu, compra)["momento"] == "escolher" and c["trocas"][0]["refaz"] == ["modelo", "aprovacao", "complemento"]
@@ -138,10 +143,12 @@ def test_sem_estudo_a_troca_vale_ate_a_justificativa_ser_aceita(quem):  # noqa: 
     assert "não muda mais" in trocar(eu, outra, texto="maca hospitalar")["recusado"]
 
 
-def test_na_emergencia_a_troca_vale_ate_a_compra_passar_aos_precos(quem):  # noqa: F811
+def test_na_emergencia_a_troca_vale_ate_a_compra_passar_aos_precos(quem, site):  # noqa: F811
     eu, compra = quem["saude"], abrir(quem["saude"], forma=None)
     certo("compra.mudar_a_forma", usuario_id=eu, processo_id=compra, forma="emergencia", motivo="O telhado caiu com a chuva de ontem.")
+    assert limite(site, compra) == "até a compra passar para os preços"          # antes do modelo, e depois dele
     escolher(eu, compra)
+    assert limite(site, compra) == "até a compra passar para os preços"
     assert ponto(eu, compra)["momento"] == "completar" and trocar(eu, compra, texto="maca hospitalar") == {"trocou": 1}
     escolher(eu, compra)
     confirma_o_motivo(eu, compra)
@@ -214,6 +221,7 @@ def test_pelas_paginas_a_troca_mostra_o_que_refaz_grava_e_diz_o_que_mudou(quem, 
     assert f"/pedido?troca={compra}" in site.pagina("saude", "/compra", f"processo={compra}") and "troca=" not in site.pagina("central", "/compra", f"processo={compra}")
     pagina = site.pagina("saude", "/pedido", f"troca={compra}")
     assert "Trocar o item do pedido" in pagina and ">cadeira de rodas</textarea>" in pagina and "O estudo técnico que já está escrito sai da compra" in pagina
+    assert limite(site, compra) == "até a aprovação do estudo técnico"
     assert "data-mais-uma" not in pagina and "data-eliminar" not in pagina and f'data-ui-rascunho="troca-{compra}-0"' in pagina
     envio = {"troca": str(compra), "visto": "0", "acao": "abrir", "t_1": "maca hospitalar", "n_1": "3", "u_1": "unidade", "i_1": "nenhum", "a_1": "maca hospitalar", "c_1": "pessoa:maca hospitalar"}
     r = site.abre("saude", "/pedido", campos=envio)
