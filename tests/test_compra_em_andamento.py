@@ -335,7 +335,7 @@ def test_a_lista_diz_de_quem_e_a_vez(quem):
     assert minhas(quem["obras"]) == {das_obras: True}
     assert minhas(quem["central"]) == {da_saude: False, das_obras: True}        # a que ele abriu em nome da secretaria também é dele
     assert certo("compra.listar", usuario_id=quem["central"], pagina=9) | {"compras": None, "espera": None} == {
-        "compras": None, "avisos": [], "espera": None, "pagina": 1, "por": 25, "total": 2, "todas": 2, "quantas": {"minhas": 1, "outras": 1, "prontas": 0},
+        "compras": None, "avisos": [], "espera": None, "pagina": 1, "por": 25, "total": 2, "todas": 2, "quantas": {"minhas": 0, "outras": 1, "prontas": 0},      # a última que ele abriu está no alto, fora da conta do grupo
         "opcoes": {"situacao": {"minhas": 1, "outras": 1}, "etapa": {"modelo": 2}, "secretaria": {"saude": 1, "obras": 1}, "tipo": {}}}
     escolher(quem["saude"], da_saude)
     escrever(quem["saude"], da_saude, "estudo_tecnico")
@@ -361,7 +361,7 @@ def test_a_lista_filtra_conta_ordena_e_divide_em_paginas(quem):
     assert lista(filtro={"busca": "SAÚDE cadeira"})["total"] == lista(filtro={"busca": "saude CADEIRA"})["total"] == 4
     nada = lista(filtro={"busca": "nada disso"})
     assert nada | {"opcoes": 0} == {"compras": [], "pagina": 1, "por": 25, "total": 0, "todas": 5, "quantas": {"minhas": 0, "outras": 0, "prontas": 0}, "opcoes": 0,
-                                    "avisos": tudo["avisos"], "espera": tudo["espera"]} and tudo["espera"]["quantas"] == tudo["quantas"]["minhas"] > 0      # o filtro não esconde o que espera pela pessoa
+                                    "avisos": tudo["avisos"], "espera": tudo["espera"]} and tudo["espera"]["quantas"] == tudo["quantas"]["minhas"] + 1 > 1      # o filtro não esconde o que espera pela pessoa
     paginas = [lista(por=2, pagina=n) for n in (1, 2, 3)]
     assert [len(p["compras"]) for p in paginas] == [2, 2, 1] and len({c["id"] for p in paginas for c in p["compras"]}) == 5
     assert [c["id"] for p in paginas for c in p["compras"]] == [c["id"] for c in tudo["compras"]]

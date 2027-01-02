@@ -52,7 +52,7 @@ def test_todos_os_documentos_da_compra_baixam_com_o_texto_da_pagina_de_cada_um(s
     compra = abrir(quem["saude"])
     responde(banco, quem["saude"], compra)
     ate(quem["saude"], quem["central"], compra, "aprovacoes", termo=COM_PRAZO)
-    pagina = site.pagina("saude", "/compra", f"processo={compra}")
+    pagina = site.painel("saude", compra, "documentos")
     assert "Baixar todos os prontos" in pagina and "Documento do pedido, Estudo técnico, Mapa de preços, Termo de referência, Requisição, Edital e Minuta do contrato" in pagina
     r = site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=todos")
     assert r["statusCode"] == 200 and r["headers"]["content-type"] == "application/zip"
@@ -133,7 +133,7 @@ def test_tres_compras_com_prazos_diferentes_avisam_uma_vez_cada_no_primeiro_dia_
                 if str(compra) in abre:
                     vistas.setdefault(prazo, []).append(dia[0].day)
                 # a página da compra e a tabela das etapas dizem o mesmo que a lista
-                assert ("(passou)" in site.pagina(pessoa, "/compra", f"processo={compra}")) == (str(compra) in abre), (pessoa, prazo, dia[0])
+                assert ("(passou)" in site.painel(pessoa, compra, "etapas")) == (' class="passou"' in site.pagina(pessoa, "/compra", f"processo={compra}")) == (str(compra) in abre), (pessoa, prazo, dia[0])
     assert avisadas == {"saude": {"12/01/2027": [13, 14, 15, 16, 17, 18, 19], "15/01/2027": list(range(18, 25)), "16/01/2027": list(range(19, 25))}, "central": {}}
 
 
@@ -181,12 +181,12 @@ def test_o_prazo_que_passou_chama_so_quem_esta_com_a_vez(site, quem, banco, monk
     assert site.abre(chamada, "/compra", campos=prazo)["statusCode"] == 303
     monkeypatch.setattr(avisos, "hoje", lambda: hoje + timedelta(days=15))
     for pessoa in ("saude", "central", *(["chefe"] if chamada == "chefe" else [])):
-        lista, pagina = site.pagina(pessoa, "/compras"), site.pagina(pessoa, "/compra", f"processo={compra}")
+        lista, pagina, etapas_ = site.pagina(pessoa, "/compras"), site.pagina(pessoa, "/compra", f"processo={compra}"), site.painel(pessoa, compra, "etapas")
         if pessoa == chamada:
             assert 'class="bloco avisos-de-prazo"' in lista and lista.count("Passou do prazo") == 2         # no aviso do alto e na linha dela
-            assert f"Está com você há 15 dias. {falta}" in pagina and "e passou há 14 dias." in pagina and "(passou)" in pagina
+            assert f"Está com você há 15 dias. {falta}" in pagina and "e passou há 14 dias." in pagina and "(passou)" in etapas_
         else:
-            assert 'class="bloco avisos-de-prazo"' not in lista and "assou" not in re.sub(r"<script.*?</script>", "", lista + pagina, flags=re.DOTALL), pessoa
+            assert 'class="bloco avisos-de-prazo"' not in lista and "assou" not in re.sub(r"<script.*?</script>", "", lista + pagina + etapas_, flags=re.DOTALL), pessoa
             assert f"Está com {esta_com} há 15 dias. {falta}" in pagina and f"Está com {esta_com} há 15 dias. {falta}" in lista, pessoa
 
 
@@ -195,7 +195,7 @@ def test_a_requisicao_aprovada_nao_troca_o_nome_de_quem_assina_nem_por_envio_fei
     responde(banco, quem["saude"], compra)
 
     def envia(pessoa, **campos):
-        sobre = re.search(r'name="sobre" value="(\d+)"', site.pagina(pessoa, "/compra", f"processo={compra}"))[1]          # a página dela está em dia
+        sobre = re.search(r'name="sobre" value="(\d+)"', site.painel(pessoa, compra, "etapas"))[1]          # a página dela está em dia
         r = site.abre(pessoa, "/compra", campos={"processo": str(compra), "acao": "anotar", "etapa": "requisicao", "sobre": sobre, **campos})
         return r["statusCode"], html.unescape(r["body"])
 
@@ -210,8 +210,8 @@ def test_a_requisicao_aprovada_nao_troca_o_nome_de_quem_assina_nem_por_envio_fei
     assinam = nomes()
     assert "Ana da Saúde" in assinam
     # aprovada, e ainda à espera do orçamento: a página só pergunta o prazo, e o nome mandado à mão é recusado
-    pagina = site.pagina("central", "/compra", f"processo={compra}")
-    assert 'id="resp-requisicao"' not in pagina and 'id="prazo-requisicao"' in pagina and "Mudar o prazo de" not in pagina and "Preencher o prazo de Requisição" in pagina
+    pagina = site.painel("central", compra, "etapas")
+    assert f'id="resp-{compra}-requisicao"' not in pagina and f'id="prazo-{compra}-requisicao"' in pagina and "Mudar o prazo de" not in pagina and "Preencher o prazo de Requisição" in pagina
     for pessoa in ("saude", "central"):
         codigo, corpo = envia(pessoa, responsavel="Outro Nome")
         assert codigo == 400 and "Nada foi gravado: a requisição já foi aprovada, e o nome de quem assina não muda mais." in corpo
@@ -257,7 +257,7 @@ def test_o_nome_que_saiu_no_documento_aprovado_nao_muda_quando_o_cadastro_muda(s
     muda_o_cadastro(quem["saude"], "Mais Um Nome")
     assert assina("requisicao") == "Ana Lima" and [assina(t) for t in aprovados] == ["Sara Saúde"] * 3
     # a página diz na etapa o mesmo nome do papel, e o histórico não diz que alguém o escreveu
-    pagina = site.pagina("central", "/compra", f"processo={compra}")
+    pagina = re.sub(r"<datalist.*?</datalist>", "", site.painel("central", compra, "etapas")) + site.painel("central", compra, "historico")
     assert (pagina.count("Sara Saúde"), pagina.count("Ana Lima"), "Responsável da etapa" in pagina) == (3, 1, False)
 
 

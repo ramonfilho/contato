@@ -110,9 +110,9 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     return arquivo(tela, f"{papel.nome_no_papel(compra, tipo)} - {referencia}{rascunho}.pdf", "application/pdf", feitos[0])
 
 
-def bloco_de_baixar(base: str, compra: dict) -> str:
+def bloco_de_baixar(base: str, compra: dict, de: str = "") -> str:
     """O pé da lista de documentos da compra: o botão que baixa todos os prontos, e quais são."""
-    fora = [f'<a href="{tc.endereco(base, tc.DOCUMENTO, compra["processo"]["id"], tipo=t)}#falta-no-papel">{tc._e(etapas.nome_do_documento(compra, t))}</a>' for t in incompletos(compra)]
+    fora = [f'<a href="{tc.endereco(base, tc.DOCUMENTO, compra["processo"]["id"], tipo=t, de=de)}#falta-no-papel">{tc._e(etapas.nome_do_documento(compra, t))}</a>' for t in incompletos(compra)]
     falta = f'<p>Ainda não {"saem" if len(fora) > 1 else "sai"} em PDF, porque falta preencher: {" e ".join(fora)}.</p>' if fora else ""
     vao = ["Mapa de preços" if t == papel.MAPA else "Folha dos papéis da engenharia" if t == obra.FOLHA else "Justificativa da compra sem estudo novo" if papel.nome_no_papel(compra, t) == papel.JUSTIFICATIVA else etapas.nome_do_documento(compra, t) for t in prontos(compra)]
     if not vao:

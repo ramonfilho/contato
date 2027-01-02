@@ -15,6 +15,7 @@ from contato import forma_da_compra as formas
 from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, escolher, escrever, piloto, quem  # noqa: F401
 from tests.test_consertos_do_qa import CONFIRMA
 from tests.test_documento_em_pdf import paginas
+from tests.test_forma_da_compra import _banco_do_teste, confirma_o_motivo  # noqa: F401
 from tests.test_papel_so_sai_completo import cadastro, responde  # noqa: F401
 from tests.test_requisicao_e_liberacoes import com_precos  # noqa: F401
 from tests.test_tela_da_compra import site  # noqa: F401
@@ -79,6 +80,7 @@ def test_a_obra_espera_a_engenharia_e_nao_pede_modelo_nem_estudo(catalogo, quem,
     monkeypatch.setenv(tela_do_documento.VARIAVEL_DO_EXEMPLO, "1")
     monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
     compra = pedir(quem["saude"], "reforma do telhado da escola")
+    confirma_o_motivo(quem["saude"], compra)
     s = etapas_da_compra.situar(ler(quem["saude"], compra))
     assert (s["momento"], s["vez"], s["falta"]) == ("engenharia", "secretaria", "Falta a engenharia mandar o projeto e a planilha.")
     pagina = site.pagina("saude", "/compra", f"processo={compra}")
@@ -140,14 +142,15 @@ def test_baixar_todos_leva_o_pedido_e_a_folha_e_a_compra_comum_nao_tem_folha(cat
     compra = pedir(quem["saude"], "reforma do telhado da escola")
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=todos")["body"]))) as z:
         assert z.namelist() == ["1 Folha dos Papéis da Engenharia.pdf"]          # o documento do pedido espera o que falta, e a página diz isso
-    assert "Ainda não sai em PDF, porque falta preencher" in site.pagina("saude", "/compra", f"processo={compra}")
+    assert "Ainda não sai em PDF, porque falta preencher" in site.painel("saude", compra, "documentos")
     responde(catalogo, quem["saude"], compra)
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=todos")["body"]))) as z:
         assert z.namelist() == ["1 Documento de Formalização da Demanda.pdf", "2 Folha dos Papéis da Engenharia.pdf"]
     comum = pedir(quem["saude"], "papel sulfite", None)
     assert site.abre("saude", "/documento/baixar", f"processo={comum}&tipo=folha_da_obra")["statusCode"] == 303
     pagina = site.pagina("saude", "/compra", f"processo={comum}")
-    assert "Folha dos papéis" not in pagina and "Os papéis chegaram?" not in pagina and "É obra" in pagina
+    assert "Folha dos papéis" in site.painel("saude", compra, "documentos") and "Folha dos papéis" not in site.painel("saude", comum, "documentos")
+    assert "Os papéis chegaram?" not in pagina and "É obra" in pagina
 
 
 @pytest.mark.parametrize("campo, escrito, frase", [("valor_da_planilha", "muito", "valor total da planilha"), ("valor_da_planilha", "0", "valor total da planilha"), ("data_base", "13/2026", "mês e o ano"),
@@ -215,12 +218,13 @@ def test_a_compra_comum_que_passou_do_estudo_sem_ter_um_volta_quando_vira_obra(c
 
 def test_a_obra_que_comecou_antes_com_o_estudo_enviado_segue_de_onde_estava(com_precos, catalogo, quem, site):  # noqa: F811
     compra = pedir(quem["saude"], "papel sulfite", None)
+    confirma_o_motivo(quem["saude"], compra)
     ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
     catalogo.execute("UPDATE item_do_pedido SET tipo = 'servico', codigo = %s, texto = 'reforma do telhado', descricao = 'TELHADO' WHERE processo_id = %s", (TELHADO, compra))
     s = etapas_da_compra.situar(ler(quem["saude"], compra))
     assert (s["etapa"], s["momento"]) == ("pesquisa-de-precos", "conferir")
     pagina = site.pagina("saude", "/compra", f"processo={compra}")
-    assert "Conferir os preços" in pagina and "Os papéis chegaram?" in pagina          # segue o caminho dela, e já pode guardar os papéis
+    assert "O próximo passo é a pesquisa de preços." in pagina and f"/precos?processo={compra}" in pagina and "Os papéis chegaram?" in pagina          # segue o caminho dela, e já pode guardar os papéis
     mudar(quem["saude"], compra, obra.ENGENHARIA)
     assert etapas_da_compra.situar(ler(quem["saude"], compra))["etapa"] == "pesquisa-de-precos"
     mudar(quem["saude"], compra, obra.COMUM)
@@ -432,7 +436,7 @@ def test_a_requisicao_da_obra_diz_o_valor_da_planilha(com_precos, catalogo, quem
     assert "R$ 195.500,00" in agora["itens"]["texto"] and "Ele vem da planilha da engenharia." in agora["itens"]["texto"] and "R$ 195.500,00" in agora["previsao"]["texto"]
     assert "a planilha orçamentária da engenharia" in agora["junto"]["texto"] and da_pesquisa not in str(agora)
     assert all(len(l) == 5 for l in (agora["itens"]["quadros"][0]["cabeca"], *agora["itens"]["quadros"][0]["linhas"]))
-    pagina = site.pagina("saude", "/compra", f"processo={compra}")
+    pagina = site.painel("saude", compra, "documentos")
     assert "O valor vem da planilha da engenharia." in pagina and f"Valor da compra: {da_pesquisa}" not in pagina
     assert "R$ 195.500,00" in site.pagina("central", "/liberacoes", f"processo={compra}")
     mudar(quem["saude"], compra, obra.COMUM)          # a compra que volta a ser comum volta ao valor da pesquisa
@@ -473,8 +477,9 @@ def test_a_obra_com_o_estudo_aprovado_nao_tem_botao_de_escrever(com_precos, cata
     monkeypatch.setenv(tela_do_documento.VARIAVEL_DO_EXEMPLO, "1")
     monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
     compra = abrir(quem["saude"])
+    confirma_o_motivo(quem["saude"], compra)
     ate(quem["saude"], quem["central"], compra, etapa)
-    assert f"Escrever {etapas_da_compra.O_QUE_SE_ESCREVE[etapa]}" in site.pagina(pessoa, "/compra", f"processo={compra}")
+    assert f"O próximo passo é {etapas_da_compra.O_QUE_SE_ESCREVE[etapa]}." in site.pagina(pessoa, "/compra", f"processo={compra}")
     assert "data-ui-pergunta=\"A compra volta" not in site.pagina(pessoa, "/compra", f"processo={compra}")          # ela tem estudo, e não sai do lugar
     mudar(quem["saude"], compra, obra.OBRA)
     s = etapas_da_compra.situar(ler(quem["saude"], compra))

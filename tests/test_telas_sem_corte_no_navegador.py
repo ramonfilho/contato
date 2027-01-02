@@ -232,5 +232,5 @@ def test_o_botao_de_abrir_a_compra_aparece_com_palavra_comprida_no_titulo(navega
     t = Telas(navegador, con, perfil, (pontos, 614))
     t.abrir("/processos")
     assert t.cortes() == []
-    link, caixa = t.pg.get_by_role("link", name="Abrir a compra").bounding_box(), t.pg.locator(".linha-compra").bounding_box()
+    link, caixa = t.pg.get_by_role("link", name="Continuar").bounding_box(), t.pg.locator(".linha-compra").bounding_box()
     assert link["x"] + link["width"] <= caixa["x"] + caixa["width"]

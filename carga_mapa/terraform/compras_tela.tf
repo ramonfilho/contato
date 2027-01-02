@@ -72,6 +72,18 @@ data "aws_iam_policy_document" "compras_tela" {
     actions   = ["ssm:GetParameter"]
     resources = ["arn:aws:ssm:${var.regiao}:${local.conta}:parameter${var.leitura_do_modelo_parametro_da_chave}"]
   }
+  # O código de quem esqueceu a senha (contato/envio_de_email.py, Decisão 325 de 27/12/2026): a tela manda e-mail só com este remetente. O remetente, os registros do domínio
+  # e a mesma permissão no teto dos serviços nascem do comando do administrador (scripts/aws/liga_o_email_da_senha.py), que roda antes da publicação.
+  statement {
+    sid       = "MandaOCodigoDaSenhaEsquecida"
+    actions   = ["ses:SendEmail"]
+    resources = ["arn:aws:ses:${var.regiao}:${local.conta}:identity/${local.dominio_do_remetente}"]
+    condition {
+      test     = "StringEquals"
+      variable = "ses:FromAddress"
+      values   = [local.remetente_da_tela]
+    }
+  }
   # A tela Custo de IA mostra quanto sobra do crédito da chave (contato/gasto_da_chave.py, situacao), pela mesma soma que manda os e-mails: a versão da chave, o parâmetro sem
   # segredo do crédito e a métrica do gasto. A leitura de métrica não aceita recurso mais estreito que "*".
   statement {
@@ -84,6 +96,11 @@ data "aws_iam_policy_document" "compras_tela" {
     actions   = ["cloudwatch:GetMetricData"]
     resources = ["*"]
   }
+}
+
+locals {
+  dominio_do_remetente = "acesso.bring-data.com" # o mesmo de scripts/aws/liga_o_email_da_senha.py e do teto dos serviços
+  remetente_da_tela    = "sistema@${local.dominio_do_remetente}"
 }
 
 resource "aws_iam_role" "compras_tela" {
@@ -129,6 +146,8 @@ resource "aws_lambda_function" "compras_tela" {
       CONTATO_TELA_FUNCAO_REDATOR = var.redator_ligado ? local.nome_compras_redator : ""
       # o nome do parâmetro da chave do juiz, nunca o valor (contato/juiz_da_base_de_leitura.py, VARIAVEL_DO_PARAMETRO)
       CONTATO_TELA_PARAMETRO_DO_JUIZ = var.leitura_do_modelo_parametro_da_chave
+      # quem manda o código da senha esquecida (contato/envio_de_email.py). Sem ele a tela não manda nada e diz a quem pedir ajuda
+      CONTATO_TELA_REMETENTE = local.remetente_da_tela
       # o nome do parâmetro da chave que o redator usa, para a tela Custo de IA dizer quanto sobra do crédito
       CONTATO_TELA_PARAMETRO_DO_CREDITO = local.chave_do_redator
     }

@@ -544,6 +544,8 @@ def test_o_preparo_dos_precos_avisa_a_pagina_de_que_a_compra_andou(quem, site, v
     escolher(quem["saude"], compra)
     valor(100)
     assert '"andou": true' in site.abre("saude", "/precos", f"processo={compra}&prepara=1")["body"].replace('"andou":true', '"andou": true')
+    assert f'/completar?processo={compra}">Continuar</a>' in site.pagina("saude", "/compra", f"processo={compra}"), "sem o Complete o pedido confirmado, é nele que a pessoa continua"
+    confirma_o_motivo(quem["saude"], compra)
     pagina = site.pagina("saude", "/compra", f"processo={compra}")
     assert "Por que esta compra não precisa de um estudo técnico?" in pagina and "Mandar para aprovação" in pagina and "Escrever o estudo técnico" in pagina and "Completar o pedido" in pagina
     r = site.abre("saude", "/compra", campos={"processo": str(compra), "acao": "justificar", "porque": "não"})
@@ -568,7 +570,7 @@ def test_quem_aprova_le_o_texto_inteiro_e_aprova_num_clique_na_pagina_da_compra(
     r = site.abre("central", "/compra", campos={"processo": str(compra), "acao": "aprovou", "por": "compras", "etapa": "estudo-tecnico", "visto": visto})
     assert "feito=aprovou" in r["headers"]["location"] and onde(quem["central"], compra) == ("pesquisa-de-precos", "conferir")
     pagina = site.pagina("saude", "/compra", f"processo={compra}")
-    assert "Justificativa aprovada" in pagina and "Aprovou a justificativa de seguir sem um estudo novo" in pagina
+    assert "Justificativa aprovada" in site.painel("saude", compra, "documentos") and "Aprovou a justificativa de seguir sem um estudo novo" in pagina
     assert estudo_dispensado.SEM_NENHUM in site.pagina("saude", "/documento", f"processo={compra}&tipo=estudo_tecnico")
 
 
@@ -852,8 +854,8 @@ def test_a_emergencia_vai_direto_aos_precos_sem_ninguem_aprovar_e_o_motivo_vai_n
     escolher(quem["saude"], compra)
     lida = ler(quem["saude"], compra)
     assert onde(quem["saude"], compra) == ("pesquisa-de-precos", "conferir") and lida["andamentos"] == [] and etapas_da_compra.estado_do_documento(lida, "estudo_tecnico") == "dispensavel"
-    pagina = site.pagina("saude", "/compra", f"processo={compra}")
-    assert "Dispensado na emergência" in pagina and "ninguém precisa aprovar isso" in pagina and "Justificativa aprovada" not in pagina
+    pagina = site.painel("saude", compra, "documentos")
+    assert "Dispensado na emergência" in site.painel("saude", compra, "etapas") and "Dispensado na emergência" in pagina and "ninguém precisa aprovar isso" in pagina and "Justificativa aprovada" not in pagina
     assert "A chuva derrubou o telhado" in site.pagina("saude", "/documento", f"processo={compra}&tipo=estudo_tecnico")
     dispensa_ate(quem, compra, "requisicao")
     motivo = documento(quem["saude"], compra)[1]["motivo"]["texto"]
