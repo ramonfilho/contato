@@ -26,7 +26,7 @@ from contextlib import contextmanager
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from contato import acesso_do_piloto, busca_de_precos, db, etapas_da_compra, juiz_dos_precos, respostas_guardadas
+from contato import acesso_do_piloto, busca_de_precos, db, etapas_da_compra, juiz_dos_precos, respostas_guardadas, vez_da_busca
 from contato.cpf_no_texto import sem_cpf
 
 VALE_A_COTACAO = 180        # dias: o preço pedido à empresa vale por seis meses (decreto 826/2023, art. 5º, IV)
@@ -90,14 +90,21 @@ def _com_nomes(v: db.Conexao, achados: Sequence[dict]) -> list[dict[str, Any]]:
              **{k: nomes[l["id"]][k] for k in ("orgao", "cidade", "uf", "empresa", "cnpj")}} for l in achados]
 
 
-def pesquisar(a: db.Conexao, usuario_id: int, processo_id: int, itens: Sequence[dict], hoje: dt.date) -> int:
-    """Procura e guarda o preço dos itens dados, até PROCURA_POR_VEZ_S. O que sobra fica para a chamada seguinte. Devolve quantos itens foram pesquisados."""
-    comeco = time.monotonic()
-    for feitos, i in enumerate(itens):
-        if feitos and time.monotonic() - comeco >= PROCURA_POR_VEZ_S:
-            return feitos
-        _gravar(a, usuario_id, processo_id, i, busca_de_precos.achar(a, _texto(i), i["unidade"] or "unidade", hoje, float(i["quantidade"])))
-    return len(itens)
+def procurar(v: db.Conexao, itens: Sequence[dict], hoje: dt.date) -> list[dict]:
+    """Os itens dados, cada um com os preços achados em "achados", até PROCURA_POR_VEZ_S. O que sobra fica para a chamada seguinte. Só lê: toda gravação do sistema espera a mesma trava (db.escrever), e a
+    procura que rodava dentro dela parava as gravações de todas as pessoas (02/01/2027)."""
+    comeco, achados = time.monotonic(), []
+    for i in itens:
+        if achados and time.monotonic() - comeco >= PROCURA_POR_VEZ_S:
+            break
+        achados.append({**i, "achados": busca_de_precos.achar(v, _texto(i), i["unidade"] or "unidade", hoje, float(i["quantidade"]))})
+    return achados
+
+
+def pesquisar(a: db.Conexao, usuario_id: int, processo_id: int, itens: Sequence[dict], hoje: dt.date) -> None:
+    """Guarda o que `procurar` achou. O site de teste troca esta função por uma com preços inventados (contato/redator_de_exemplo.py)."""
+    for i in itens:
+        _gravar(a, usuario_id, processo_id, i, i["achados"])
 
 
 def _gravar(a: db.Conexao, usuario_id: int, processo_id: int, item: dict, achados: Sequence[dict] = (), conferido: bool = False, sem_comparacao: str | None = None) -> None:
@@ -192,16 +199,22 @@ def _o_item(a: db.Conexao, processo_id: int, item_id: int) -> dict[str, Any]:
     return item
 
 
-def candidatos(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, nomes: Any = (), tipo: dict | None = None, conta: bool = True) -> dict[str, Any]:
+def candidatos(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, nomes: Any = (), tipo: dict | None = None, conta: bool = True,
+               na_vez: bool = True) -> dict[str, Any]:
     """As compras que o modelo vai conferir para um item, sem o preço delas. `tipo` é a resposta de juiz_dos_precos.do_item: vale a primeira já dada para este item, e os nomes saem dela.
-    `dito` e `pensado` são as respostas que o modelo já deu sobre cada compra, e ele não é perguntado de novo."""
+    `dito` e `pensado` são as respostas que o modelo já deu sobre cada compra, e ele não é perguntado de novo.
+    `na_vez` é o do preparo: a busca só roda com a vaga dos preços, que é uma para todas as pessoas, e sem ela volta vez_da_busca.SEM_VEZ (contato/vez_da_busca.py)."""
+    if na_vez and not vez_da_busca.ha_vaga(con, vez_da_busca.DOS_PRECOS):
+        return vez_da_busca.SEM_VEZ
     if tipo is not None:
         nomes = _guardar_o_tipo(con, usuario_id, processo_id, item_id, tipo)["nomes"]
     if not isinstance(nomes, (list, tuple)) or len(nomes) > 3 or not all(isinstance(n, str) and len(n) <= 80 for n in nomes):
         raise PesquisaInvalida("A procura aceita até 3 outros nomes, de até 80 letras.")
-    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-        item = _o_item(a, processo_id, item_id)
-        achados = busca_de_precos.para_conferir(a, _texto(item), _hoje(), nomes)
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:      # só lê, e por isso não pega a trava das gravações (db.escrever)
+        item = _o_item(v, processo_id, item_id)
+        if na_vez and not vez_da_busca.pegar(v, vez_da_busca.DOS_PRECOS):
+            return vez_da_busca.SEM_VEZ
+        achados = busca_de_precos.para_conferir(v, _texto(item), _hoje(), nomes)
     lista = [{"id": l["id"], "nota": round(l["nota"], 3), "unidade": l["unidade"], "descricao": l["descricao"]} for l in achados]
     para_o_juiz, prefeitura = _para_o_juiz(item), acesso_do_piloto.numero_da_prefeitura(con, usuario_id)
     for c in lista:
@@ -249,7 +262,7 @@ def _o_que_ja_foi_dito(con: db.Conexao, usuario_id: int, processo_id: int, itens
     tipos, saida = _ja_ditas(con, "tipo_do_item", list(chaves.values()), prefeitura, conta=False), {}
     for i in itens:
         if (tipo := tipos.get(chaves[i["id"]])) and not tipo["so_deste_contrato"]:
-            compras = candidatos(con, usuario_id, processo_id, item_id=i["id"], tipo=tipo, conta=False)["candidatos"]
+            compras = candidatos(con, usuario_id, processo_id, item_id=i["id"], tipo=tipo, conta=False, na_vez=False)["candidatos"]
             if compras and all(c["dito"] for c in compras):
                 saida[i["id"]] = [{"id": c["id"], "nota": c["nota"], **(c["pensado"] or c["dito"])} for c in compras]
     return saida
@@ -417,10 +430,15 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, procura: bool = True
     if procura and (novos := [i for i in itens if not historia[i["id"]]["vale"]]):
         pergunta, ditas = _ainda_pesquisa(con, usuario_id, processo_id), _o_que_ja_foi_dito(con, usuario_id, processo_id, novos)
         with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-            if pergunta(a):
-                for i in (i for i in novos if i["id"] in ditas):
-                    _gravar(a, usuario_id, processo_id, i, _escolher(a, i, ditas[i["id"]]))
-                pesquisar(a, usuario_id, processo_id, [i for i in novos if i["id"] not in ditas], _hoje())
+            segue = pergunta(a)
+        if segue:
+            with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+                achados = procurar(v, [i for i in novos if i["id"] not in ditas], _hoje())
+            with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+                if pergunta(a):      # a compra pode ter andado durante a procura
+                    for i in (i for i in novos if i["id"] in ditas):
+                        _gravar(a, usuario_id, processo_id, i, _escolher(a, i, ditas[i["id"]]))
+                    pesquisar(a, usuario_id, processo_id, achados, _hoje())
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         lista = _montar(v, processo_id, itens)
     return {"itens": lista, "total": sum((i["total"] for i in lista if i["total"] is not None), Decimal("0.00")), "faltam": sum(1 for i in lista if i["falta"])}

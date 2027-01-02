@@ -27,7 +27,7 @@ def da_api(codigo, **cabecalhos):
 @pytest.mark.parametrize("erro,porque,quando", [
     (lambda: da_api(429, **{"retry-after": "12"}), CHEIA, "em 12 segundos"), (lambda: da_api(429), CHEIA, "em 30 segundos"), (lambda: da_api(429, **{"retry-after": "amanhã"}), CHEIA, "em 30 segundos"),
     (lambda: da_api(429, **{"retry-after": "600"}), CHEIA, "em 10 minutos"), (lambda: da_api(529), FORA, "em 30 segundos"), (lambda: da_api(400), FORA, "em 30 segundos"),
-    (lambda: juiz.ErroDoJuiz("TimeoutError"), "a IA passou de 2,8 segundos sem responder", "em 30 segundos"), (TimeoutError, "a IA passou de 2,8 segundos sem responder", "em 30 segundos"),
+    (lambda: juiz.ErroDoJuiz("TimeoutError"), "a IA passou de 4,5 segundos sem responder", "em 30 segundos"), (TimeoutError, "a IA passou de 4,5 segundos sem responder", "em 30 segundos"),
     (lambda: ValueError("x"), FORA, "em 30 segundos")])
 def test_cada_falha_diz_o_motivo_e_em_quanto_tempo_tentar_de_novo(erro, porque, quando):
     sem_ia = ia_sem_resposta.falha(erro(), escolha_do_item.PRAZO_S)
