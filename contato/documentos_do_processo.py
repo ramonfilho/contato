@@ -136,7 +136,8 @@ def retomar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str) ->
         documento = _ultima_versao(a, processo_id, tipo)
         if documento is None:
             raise CompraInvalida(FORA_DO_ALCANCE)
-        if troca_do_item.cancelado(a, processo_id) or not obra.o_sistema_escreve(compra_em_andamento.ler_para_gravar(a, processo_id, cadastro), tipo):          # a compra virou obra no meio da escrita
+        compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
+        if compra.get("cancelada") or compra.get("dispensa_barrada") or not obra.o_sistema_escreve(compra, tipo):          # a compra virou obra, ou a dispensa passou do limite, no meio da escrita
             return {"documento_id": documento["id"], "tipo": tipo, "chamar": False}
         partes = a.execute(PARTES_DE_AGORA, (documento["id"],)).fetchall()
         escrevendo = documento["terminou_em"] is None or any(p["estado"] != "pronta" for p in partes)
@@ -160,7 +161,9 @@ def _para_o_redator(a: db.Conexao, documento_id: int, trancar: bool = False) -> 
                       f"AND n.versao > d.versao AND {PARA_QUE_FORMA.replace('redator', 'n.redator')} = {PARA_QUE_FORMA.replace('redator', 'd.redator')}) AS e_a_ultima FROM documento_do_processo d WHERE id = %s" + (" FOR UPDATE OF d" if trancar else ""), (documento_id,)).fetchone()
     if linha is None:
         raise CompraInvalida(FORA_DO_ALCANCE)
-    return {**linha, "e_a_ultima": linha["e_a_ultima"] and not troca_do_item.parou(a, linha["processo_id"], documento_id)}
+    espera = a.execute("SELECT valor FROM campo_da_compra WHERE processo_id = %s AND campo = %s ORDER BY id DESC LIMIT 1", (linha["processo_id"], estudo_dispensado.CAMINHO)).fetchone()
+    barrada = espera is not None and espera["valor"] == estudo_dispensado.TROCAR          # a dispensa que voltou pelo limite não ganha mais nenhuma parte até a forma mudar
+    return {**linha, "e_a_ultima": linha["e_a_ultima"] and not barrada and not troca_do_item.parou(a, linha["processo_id"], documento_id)}
 
 
 def partes(con: db.Conexao, usuario_id: int, documento_id: int, *, redator: str, partes: Any) -> dict[str, Any]:

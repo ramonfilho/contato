@@ -26,8 +26,8 @@ FORMAS: dict[str, tuple[str, str]] = {
     ATA: ("Compra por ata", "O item já está numa ata de registro de preços. A compra passa pelo estudo técnico.")}
 NA_OBRA = "As empresas disputam. Na obra é concorrência. No serviço comum de engenharia, também pode ser pregão."          # Lei 14.133/2021, artigos 6º, XXXVIII e XLI, e 29
 PEDEM_MOTIVO = {UNICO: "Escreva por que só uma empresa pode vender.", EMERGENCIA: "Escreva qual é a emergência."}
-ETAPA, ESCOLHIDA, MOTIVO, DO_SISTEMA, CONFIRMADO = "pedido", "forma_da_compra", "motivo_da_forma", "forma_do_sistema", "total_da_dispensa"       # onde e com que nome a forma mora em campo_da_compra
-CAMPOS = (ESCOLHIDA, MOTIVO, DO_SISTEMA, CONFIRMADO)          # CONFIRMADO é o total acima do limite com que a pessoa confirmou a dispensa
+ETAPA, ESCOLHIDA, MOTIVO, DO_SISTEMA = "pedido", "forma_da_compra", "motivo_da_forma", "forma_do_sistema"       # onde e com que nome a forma mora em campo_da_compra
+CAMPOS = (ESCOLHIDA, MOTIVO, DO_SISTEMA)
 TAMANHO_DO_MOTIVO = 600
 PRECOS_QUE_BASTAM = 3        # com menos que isto, o item fora do Catálogo Federal não define a forma da compra
 PRECO_PRESTA = (None, "justificativa")        # o item com um ou dois preços já tem valor, e só falta a justificativa
@@ -42,7 +42,7 @@ ANTES_DE_FECHAR = ("pedido", "estudo-tecnico", "pesquisa-de-precos")        # as
 
 def valor_fechado(compra: Mapping[str, Any]) -> bool:
     """O setor de compras já fechou o valor, mesmo que a compra tenha voltado ao estudo depois."""
-    ultimo = next((a["acao"] for a in reversed(compra.get("andamentos") or []) if a["etapa"] == "pesquisa-de-precos"), None)
+    ultimo = next((a["acao"] for a in reversed(compra.get("andamentos") or []) if a["etapa"] == "pesquisa-de-precos" and a.get("depois_do_movimento") != -1), None)          # -1 é de antes da troca do item
     return compra["processo"].get("etapa", "pedido") not in ANTES_DE_FECHAR or ultimo == "aprovou"
 
 
@@ -153,13 +153,17 @@ def valor_da_compra(compra: Mapping[str, Any]) -> Decimal | None:
     return None if obra.espera_a_engenharia(compra) else total_firme(compra.get("precos"))
 
 
-def sem_base(compra: Mapping[str, Any]) -> list[tuple[str, int]]:
-    """[(o item, quantos preços ele tem)] dos itens fora do Catálogo Federal com menos de três preços. O valor deles não define a forma da compra: um preço só já fez um carro elétrico valer como o item
-    pedido e a compra virar licitação (Ramon, 02/01/2027: "isso, não decide"). Na obra com a planilha da engenharia o valor não vem destes preços."""
+def _itens_sem_base(compra: Mapping[str, Any]) -> list[tuple[Any, str, int]]:
     if obra.e_de_engenharia(compra) and obra.valor(compra) is not None:
         return []
     precos = {i.get("item_id"): i.get("precos") or 0 for i in (compra.get("precos") or {}).get("itens") or []}
-    return [(str(i.get("texto") or ""), precos[i["id"]]) for i in compra.get("itens") or [] if not i.get("codigo") and i.get("id") in precos and precos[i["id"]] < PRECOS_QUE_BASTAM]
+    return [(i["id"], str(i.get("texto") or ""), precos[i["id"]]) for i in compra.get("itens") or [] if not i.get("codigo") and i.get("id") in precos and precos[i["id"]] < PRECOS_QUE_BASTAM]
+
+
+def sem_base(compra: Mapping[str, Any]) -> list[tuple[str, int]]:
+    """[(o item, quantos preços ele tem)] dos itens fora do Catálogo Federal com menos de três preços. O valor deles não define a forma da compra: um preço só já fez um carro elétrico valer como o item
+    pedido e a compra virar licitação (Ramon, 02/01/2027: "isso, não decide"). Na obra com a planilha da engenharia o valor não vem destes preços."""
+    return [(texto, n) for _, texto, n in _itens_sem_base(compra)]
 
 
 def sugestao(compra: Mapping[str, Any], ano: int | None = None) -> tuple[str, str] | None:
@@ -174,15 +178,30 @@ def sugestao(compra: Mapping[str, Any], ano: int | None = None) -> tuple[str, st
 
 
 def acima_do_limite(compra: Mapping[str, Any], ano: int | None = None) -> tuple[Decimal, Decimal] | None:
-    """(o total, o limite) quando a dispensa por valor já não cabe. O item sem base conta aqui: ele não define a forma, mas quem decide é a pessoa, e ela precisa ver que o total passou."""
-    total, teto = valor_da_compra(compra), limite(compra, ano)[0]
-    return (total, teto) if total is not None and total >= teto else None
+    """(o total, o limite) quando a dispensa por valor não cabe. Basta a soma dos itens com preço firme já passar: o que falta só aumenta o total. O item sem base só entra depois que o setor de compras fecha
+    os preços, porque até lá um preço só não decide a forma (sem_base)."""
+    if obra.e_de_engenharia(compra) or obra.espera_a_engenharia(compra):
+        total = valor_da_compra(compra)
+    else:
+        fracos = set() if valor_fechado(compra) else {n for n, _, _ in _itens_sem_base(compra)}
+        firmes = [i for i in (compra.get("precos") or {}).get("itens") or [] if i["total"] is not None and not i.get("provisorio") and i.get("falta") in PRECO_PRESTA and i.get("item_id") not in fracos]
+        total = sum((Decimal(str(i["total"])) for i in firmes), Decimal(0)) if firmes else None
+    if total is None or total < (teto := limite(compra, ano)[0]):
+        return None
+    return total, teto
 
 
-def falta_confirmar_a_dispensa(compra: Mapping[str, Any], ano: int | None = None) -> bool:
-    """A pessoa escolheu a dispensa por valor, o total passou do limite, e ela ainda não a confirmou com este total (Decisão 418). A emergência e as outras formas não têm esse limite."""
-    dita, passou = compra.get("forma") or {}, acima_do_limite(compra, ano)
-    return bool(passou) and (dita.get("escolha") or {}).get("valor") == DISPENSA and dita.get("confirmado") != f"{passou[0]:.2f}"
+def por_que_nao_cabe(compra: Mapping[str, Any], ano: int | None = None) -> str:
+    """Por que a dispensa por valor não pode ser escolhida nem seguir (Decisão 418), com o total e o limite. Vazio quando ela cabe."""
+    if not (passou := acima_do_limite(compra, ano)):
+        return ""
+    total, teto = (regras_do_edital.reais(float(v)) for v in passou)
+    return f"O valor da compra chega a {total}, e a dispensa por valor só vai até menos de {teto}."
+
+
+def barrada(compra: Mapping[str, Any], ano: int | None = None) -> bool:
+    """A compra está como dispensa por valor com o total acima do limite: nenhum documento dela é montado, enviado nem aprovado. A emergência e as outras formas não têm esse limite."""
+    return gravada(compra) == DISPENSA and acima_do_limite(compra, ano) is not None
 
 
 SEM_VALOR = "O valor da compra ainda não está pronto, e por isso o sistema não sugere a forma."

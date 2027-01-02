@@ -93,8 +93,8 @@ def _a_mais_antiga_na_frente(c: dict[str, Any]) -> tuple[bool, str]:
 
 
 def _voltou(s: dict[str, Any]) -> bool:
-    """A compra voltou para a pessoa: o documento, os preços, a justificativa de seguir sem estudo, ou a dispensa em que o valor não cabe mais."""
-    return s["momento"] == "corrigir" or s["momento"] in ("justificar", "escrever") and bool(s["motivo"])
+    """A compra voltou para a pessoa: o documento, os preços, a justificativa de seguir sem estudo, ou a dispensa em que o valor não cabe."""
+    return s["momento"] in ("corrigir", "trocar_a_forma") or s["momento"] == "justificar" and bool(s["motivo"])
 
 
 def da_lista(compras: list[dict[str, Any]]) -> dict[str, Any]:
