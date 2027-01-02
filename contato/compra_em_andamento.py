@@ -245,7 +245,13 @@ def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1, por: int = POR_
         for l in v.execute("SELECT DISTINCT processo_id, tipo FROM item_do_pedido WHERE processo_id = ANY(%s) AND tipo IS NOT NULL ORDER BY processo_id, tipo", (list(compras),)).fetchall():
             tipos.setdefault(l["processo_id"], []).append(l["tipo"])
         mexeu = _mexeu_em(v, usuario_id, compras)
-    _quem_abriu(con, compras)
+        # quem pede: sem o cargo ou a matrícula, a etapa 1 da lista não fica verde
+        for l in v.execute("SELECT DISTINCT ON (processo_id, campo) processo_id, campo, valor, usuario_id FROM campo_da_compra WHERE etapa = 'pedido' AND starts_with(campo, %s) AND processo_id = ANY(%s) "
+                           "ORDER BY processo_id, campo, id DESC", (falta_no_pedido.QUEM_PEDE, list(compras))).fetchall():
+            compras[l["processo_id"]].setdefault("campos_gravados", []).append(dict(l))
+    pessoas = {str(i): p for i, p in _quem_abriu(con, compras).items()}
+    for c in compras.values():
+        c["pessoas"], c["campos"] = pessoas, {"pedido": {l["campo"]: l["valor"] for l in c.get("campos_gravados", ()) if l["valor"] is not None}}
     _reconhece_a_obra(con, compras)
     todas = []
     for c in compras.values():

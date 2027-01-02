@@ -1455,7 +1455,7 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         quantidade, unidade, guardado = _valor(quantidade_digitada), campos.get(f"u_{n}", ""), campos.get(f"g_{n}", "")
         if not texto or quantidade is None or quantidade <= 0:
             erro = erro or f"Cada linha precisa do texto do que você quer e de uma quantidade maior que zero. Confira a linha {n}."
-        elif unidade and unidade not in visual.UNIDADES_DO_PEDIDO:
+        elif unidade and unidade not in (*visual.UNIDADES_DO_PEDIDO, *(i["unidade"] for i in (compra or {"itens": []})["itens"])):
             erro = erro or "Escolha na lista a unidade de cada linha."
         linhas.append({"n": n, "texto": texto, "quantidade_digitada": quantidade_digitada, "quantidade": quantidade, "unidade": unidade,
                        # sem JavaScript, a opção à vista que a pessoa marcou vem em v_n
