@@ -24,6 +24,11 @@ CAMPOS = ("tipo", "codigo", "descricao", "texto", "quantidade", "unidade")
 TABELAS = {"complemento": "complemento_do_pedido", "modelo": "escolha_da_compra_parecida", "documento": "documento_do_processo", "andamento": "andamento_da_compra", "campo": "campo_da_compra"}
 
 
+def no_banco(v: Any) -> bool:
+    """As migrações 0077 e 0078 já estão neste banco. Antes delas, o Editar pedido e o cancelamento não aparecem em tela nenhuma."""
+    return v.execute("SELECT to_regclass('troca_do_item') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('item_do_pedido') AND attname = 'saiu_em' AND NOT attisdropped) AS tem").fetchone()["tem"]
+
+
 def passou_do_estudo(compra: Mapping[str, Any]) -> bool:
     """O estudo técnico já foi aprovado, ou a compra que segue sem ele já saiu da etapa dele: com a justificativa aceita ou, na emergência, quando passa aos preços (Decisão 413, 01/01/2027).
     Não reabre, mesmo que a compra volte depois."""
@@ -31,12 +36,12 @@ def passou_do_estudo(compra: Mapping[str, Any]) -> bool:
 
 
 def pode_trocar(quem: Mapping[str, Any], compra: dict[str, Any]) -> bool:
-    return not compra.get("cancelada") and not passou_do_estudo(compra) and etapas_da_compra.SECRETARIA in etapas_da_compra.faz_a_parte_de(dict(quem), compra)
+    return bool(compra.get("edita_o_pedido")) and not compra.get("cancelada") and not passou_do_estudo(compra) and etapas_da_compra.SECRETARIA in etapas_da_compra.faz_a_parte_de(dict(quem), compra)
 
 
 def pode_cancelar(quem: Mapping[str, Any], compra: dict[str, Any]) -> bool:
     """Só a conta que abriu o pedido ("414: quem abriu.", Ramon, 01/01/2027), até o Pronto para publicar. As duas regras moram só aqui."""
-    return not compra.get("cancelada") and ainda_cancela(compra) and quem["id"] == compra["processo"]["aberto_por"]
+    return bool(compra.get("edita_o_pedido")) and not compra.get("cancelada") and ainda_cancela(compra) and quem["id"] == compra["processo"]["aberto_por"]
 
 
 def ainda_cancela(compra: dict[str, Any]) -> bool:

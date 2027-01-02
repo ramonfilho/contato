@@ -318,8 +318,10 @@ def abrir_pedido(con: db.Conexao, usuario_id: int, *, secretaria: str, itens: An
                 return {"id": antes["id"], "referencia": referencia, "etapa": acesso_do_piloto.ETAPA_INICIAL, "itens": len(linhas)}
             referencia = f"PED-{db.agora_iso()[:4]}-{secrets.token_hex(3).upper()}"      # os seis caracteres coincidiram com os de outro pedido
         novo = _abrir_em(a, sistema=SISTEMA_DO_PEDIDO, secretaria=secretaria, referencia=referencia, titulo=_titulo_do_pedido(linhas))
+        from contato import troca_do_item  # ele lê o processo
+        guarda = any(i.get("sem_ia") for i in itens) and troca_do_item.no_banco(a)
         for item, (tipo, codigo, descricao, quantidade, texto, unidade) in zip(itens, linhas, strict=True):
-            sem_ia = {"sem_ia": item["sem_ia"]} if item.get("sem_ia") else {}          # só vai quando há o que gravar: nos minutos da publicação a coluna da migração 0077 ainda não existe
+            sem_ia = {"sem_ia": item["sem_ia"]} if guarda and item.get("sem_ia") else {}          # antes da migração 0077 a coluna não existe, e o pedido abre sem ela
             a.execute(f"INSERT INTO item_do_pedido (processo_id, tipo, codigo, texto, descricao, quantidade, unidade{''.join(f', {c}' for c in sem_ia)}) VALUES (%s, %s, %s, %s, %s, %s, %s{', %s' * len(sem_ia)})",
                       (novo, tipo, codigo, texto, descricao, quantidade, unidade, *sem_ia.values()))
     return {"id": novo, "referencia": referencia, "etapa": acesso_do_piloto.ETAPA_INICIAL, "itens": len(linhas)}

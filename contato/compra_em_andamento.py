@@ -82,8 +82,9 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
     onde_parou.anotar(v, compras)
     todas = (list(compras),)
     trocas = troca_do_item.ler_trocas(v, compras)          # o modelo, os documentos e os envios do item de antes ficam guardados, e não contam mais
+    edita = troca_do_item.no_banco(v)
     for i, compra in compras.items():
-        compra["trocas"], compra["cancelada"] = trocas.get(i, []), None
+        compra["trocas"], compra["cancelada"], compra["edita_o_pedido"] = trocas.get(i, []), None, edita
     for l in v.execute("SELECT id, processo_id, tipo, de_etapa, para_etapa, motivo, usuario_id, feito_em FROM movimento_do_processo WHERE processo_id = ANY(%s) ORDER BY id",
                        todas).fetchall():
         compra = compras[l["processo_id"]]
