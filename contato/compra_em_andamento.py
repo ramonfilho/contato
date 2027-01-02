@@ -196,12 +196,13 @@ def _sem_acento(texto: str) -> str:
     return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode().lower()
 
 
-def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1, por: int = POR_PAGINA, filtro: dict[str, str] | None = None) -> dict[str, Any]:
+def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1, por: int = POR_PAGINA, filtro: dict[str, str] | None = None, alto: int = 0) -> dict[str, Any]:
     """As compras que o usuário vê, com o ponto de cada uma: primeiro as que esperam por ele, depois as que estão com outro setor, e no fim as prontas para publicar.
     Dentro de cada grupo, a que mudou por último vem na frente, ou a ordem que a pessoa pediu.
 
     `filtro` traz os campos de FILTROS_DA_LISTA. A busca acha cada palavra no nome, no número e na secretaria, sem ligar para acento nem maiúscula. `opcoes` diz, em cada
-    filtro, quantas compras a pessoa verá se escolher aquela opção, com os outros filtros como estão, e `todas` é o total sem filtro nenhum."""
+    filtro, quantas compras a pessoa verá se escolher aquela opção, com os outros filtros como estão, e `todas` é o total sem filtro nenhum.
+    Sem filtro, a primeira é a compra `alto`, em que a pessoa estava quando a sessão acabou. Sem ela, ou se a pessoa não a vê, é a última que a pessoa abriu."""
     filtro = {k: v for k, v in (filtro or {}).items() if v}
     por = min(max(1, por), MAIS_POR_PAGINA)
     usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
@@ -235,8 +236,9 @@ def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1, por: int = POR_
         todas.sort(key=lambda c: _sem_acento(c["titulo"]))
     elif filtro.get("ordem") == "etapa":
         todas.sort(key=lambda c: c["situacao"]["numero"], reverse=True)
-    if not filtro and (dela := max((c for c in todas if c["de_quem_le"]), key=lambda c: (c["criado_em"], c["id"]), default=None)):
-        dela["no_alto"] = True          # a última compra que a pessoa abriu é a primeira da lista, mesmo quando está com outra pessoa
+    ultima = max((c for c in todas if c["de_quem_le"]), key=lambda c: (c["criado_em"], c["id"]), default=None)
+    if not filtro and (primeira := next((c for c in todas if c["id"] == alto), ultima)):
+        todas = [{**c, "no_alto": True} if c is primeira else c for c in todas]          # mesmo quando está com outra pessoa
     todas.sort(key=lambda c: 0 if c.get("no_alto") else ("minhas", "outras", "prontas").index(c["grupo"]))
     paginas = max(1, -(-len(todas) // por))
     pagina = min(max(1, pagina), paginas)

@@ -144,12 +144,9 @@ def test_a_tela_de_usuarios_oferece_a_troca_de_quem_ela_alcanca_e_leva_cada_um_a
     assert "A sua senha foi trocada." in _pede(equipe, "/minha-senha", "comum", consulta="feito=trocada")["body"]
 
 
-def test_a_entrada_diz_a_quem_pedir_quando_a_senha_foi_esquecida(equipe):
-    corpo = _pede(equipe, "/entrar")["body"]
-    assert visual.ESQUECEU_A_SENHA in corpo and "esqueci-a-senha" not in corpo
-    velho = _pede(equipe, "/esqueci-a-senha")
-    assert velho["statusCode"] == 303 and velho["headers"]["location"] == f"{BASE}/entrar"
-    assert _pede(equipe, "/minha-senha")["statusCode"] == 303      # quem não entrou vai para a entrada
+def test_a_entrada_leva_a_pagina_de_quem_esqueceu_a_senha(equipe):
+    assert f'<a href="{BASE}/esqueci-a-senha">{visual.ESQUECEU_A_SENHA}</a>' in _pede(equipe, "/entrar")["body"]
+    assert _pede(equipe, "/esqueci-a-senha")["statusCode"] == 200
 
 
 @pytest.mark.parametrize("campos", ["acesso_bloqueado_em = 'x'", "bloqueado_ate = '2099-01-01T00:00:00-03:00'", "sessoes_valem_desde = 9999999999", "erros_seguidos = 4", "cria_acessos = TRUE"])

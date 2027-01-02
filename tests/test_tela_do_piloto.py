@@ -203,7 +203,7 @@ def test_cinco_erros_travam_a_conta_inclusive_para_a_senha_certa(fonte):
     for _ in range(5):
         entrar(fonte, "saude@teste.invalid", "errada-teste-999")
     r, sessao = entrar(fonte, "saude@teste.invalid", CHAVE_SAUDE)
-    assert r["statusCode"] == 429 and sessao is None and "bloqueado" in r["body"]
+    assert r["statusCode"] == 401 and sessao is None and tela.NAO_ENTROU in r["body"]        # a mesma resposta de quem não tem cadastro (tests/test_senha_esquecida.py)
 
 
 def test_o_botao_sair_leva_o_token_da_sessao_e_sair_sem_ele_e_recusado_sem_derrubar_a_sessao(fonte):
