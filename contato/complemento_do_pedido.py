@@ -508,9 +508,32 @@ def _o_pedido(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, A
     return {"secretaria": achado["slug"], "nome": achado["nome"], "prefeitura": achado["prefeitura"], "itens": itens, "gravadas": gravadas, "responsavel": responde, "secretaria_id": achado["secretaria_id"], "aberto_por": achado["aberto_por"], "etapa": etapa["para_etapa"] if etapa else None, "outros_pedidos": [{**o, "itens": (o["itens"] or "")[:60]} for o in outros], "rascunho": dict(rascunho) if rascunho else None}
 
 
+def _ela_deixou_vazio(g: Mapping[str, Any]) -> bool:
+    """A pessoa passou por este assunto e seguiu sem ele. A sugestão do sistema só entra em campo em que ninguém mexeu (02/01/2027)."""
+    return not g["confirmado"] and bool(g["valor"].get(falta_no_pedido.SEGUIU))
+
+
+def _verba_esvaziada(g: dict[str, Any]) -> dict[str, Any]:
+    """A verba que a pessoa deixou vazia, sem código nenhum. Até 02/01/2027 a sugestão ficava gravada junto, e voltava marcada. Ela continua entre as opções."""
+    if not _ela_deixou_vazio(g):
+        return g
+    return {**g, "valor": {falta_no_pedido.SEGUIU: True}, "opcoes": _com_a_que_saiu(g)}
+
+
+def _com_a_que_saiu(g: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """As opções da verba depois que ela saiu do campo: a que estava nele vem primeiro, e a pessoa ainda a acha na lista."""
+    valor = g["valor"]
+    era = [{k: x for k, x in valor.items() if k not in (falta_no_pedido.SEGUIU, "outras")}, *(valor.get("outras") or [])]
+    saem: dict[str, dict[str, Any]] = {}
+    for d in (*era, *g["opcoes"]):
+        if d.get("codigo"):
+            saem.setdefault(verba_da_compra.escrito(d) or d["codigo"], d)
+    return list(saem.values())
+
+
 def _gravadas(v: db.Conexao, processo_id: int, todas: bool = False) -> list[dict[str, Any]]:
     """O que vale hoje em cada assunto. Com `todas`, vem também o que já valeu, da mais nova para a mais velha."""
-    return [dict(l) for l in v.execute(
+    return [_verba_esvaziada(dict(l)) if l["assunto"] == "dotacao" else dict(l) for l in v.execute(
         "SELECT " + ("" if todas else "DISTINCT ON (assunto, item_id) ") + "id, assunto, item_id, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em FROM complemento_do_pedido "
         "WHERE processo_id = %s AND id > %s ORDER BY assunto, item_id, id DESC", (processo_id, troca_do_item.corte(v, processo_id, "complemento"))).fetchall()]
 
@@ -578,7 +601,7 @@ def dos_documentos_para_o_campo(a: db.Conexao, usuario_id: int, processo_id: int
     Quando o campo existe e ficou em branco, o código entra como sugestão, e a pessoa confirma. Falso quando nenhum código se lê,
     ou quando o campo já tem alguma coisa."""
     gravadas = [g for g in _gravadas(a, processo_id) if g["assunto"] == "dotacao"]
-    if any(g["confirmado"] or g["valor"].get("registro_de_precos") or verba_da_compra.lista(g["valor"]) for g in gravadas):
+    if any(g["confirmado"] or _ela_deixou_vazio(g) or g["valor"].get("registro_de_precos") or verba_da_compra.lista(g["valor"]) for g in gravadas):
         return False
     textos = [l["texto"] or "" for l in a.execute("SELECT DISTINCT ON (documento_id, ordem) texto FROM parte_do_documento WHERE processo_id = %s AND documento_id > %s ORDER BY documento_id, ordem, id DESC", (processo_id, troca_do_item.corte(a, processo_id, "documento"))).fetchall()]
     ditos = [c.escrito for t in textos for c in verba_da_compra.os_codigos(t) if not c.unidade or not orcamento_da_prefeitura.tem_unidade(secretaria) or orcamento_da_prefeitura.secretaria_da_unidade(c.unidade) == secretaria]
@@ -593,13 +616,13 @@ def dos_documentos_para_o_campo(a: db.Conexao, usuario_id: int, processo_id: int
 def _dotacao_vazia(p: dict[str, Any], lei: list[dict[str, Any]]) -> bool:
     """A verba que ninguém confirmou e que está em branco, ou que é sugestão de antes de 31/12/2026 e não está na lei do orçamento."""
     na_lei = {verba_da_compra.escrito(da_lei(l)) for l in lei}
-    return any(g["assunto"] == "dotacao" and not g["confirmado"] and not g["valor"].get("registro_de_precos")
+    return any(g["assunto"] == "dotacao" and not g["confirmado"] and not _ela_deixou_vazio(g) and not g["valor"].get("registro_de_precos")
                and (not (ditas := verba_da_compra.codigos(g["valor"])) or bool(na_lei) and not set(ditas) <= na_lei) for g in p["gravadas"])
 
 
 def _sugestoes_que_faltaram(p: dict[str, Any], antigas: list[dict[str, Any]], todas: Any, dotacoes: list[dict[str, Any]], de_onde: str, vazia: bool) -> list[tuple[str, dict[str, Any], list[Any], str]]:
     """O pedido aberto antes de a lei do orçamento e as compras antigas entrarem no banco guardou a dotação e o endereço vazios. Enquanto ninguém confirma, ele recebe a sugestão que faltou."""
-    abertas = {g["assunto"]: g["valor"] for g in p["gravadas"] if not g["confirmado"]}
+    abertas = {g["assunto"]: g["valor"] for g in p["gravadas"] if not g["confirmado"] and not _ela_deixou_vazio(g)}
     novas = []
     if vazia and dotacoes:
         novas.append(("dotacao", dotacoes[0], dotacoes[1:], de_onde))
@@ -618,7 +641,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, demanda: str | No
     lei, ano_da_lei, ano = _a_lei(con, p["secretaria"])
     vazia, da_verba, pergunta = _dotacao_vazia(p, lei), next((g for g in p["gravadas"] if g["assunto"] == "dotacao"), None), {}
     sem_ler = bool(da_verba and da_verba["confirmado"] and not da_verba["valor"].get("registro_de_precos") and not verba_da_compra.lista(da_verba["valor"]))
-    if not {"motivo", "entrega", "dotacao"} <= ditos or vazia or sem_ler or not (da_verba["pelo_modelo"] or da_verba["confirmado"]):
+    if not {"motivo", "entrega", "dotacao"} <= ditos or vazia or sem_ler or not (da_verba["pelo_modelo"] or da_verba["confirmado"] or _ela_deixou_vazio(da_verba)):
         antigas, todas = compras_antigas(con, p["prefeitura"], p["secretaria"])
         antigas = com_peso(texto, antigas, hoje)
         da_casa = lei if orcamento_da_prefeitura.tem_unidade(p["secretaria"]) else []
@@ -645,7 +668,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, demanda: str | No
                 p["gravadas"] = _gravadas(a, processo_id)
         elif sem_ler:                                   # o código antigo que ninguém consegue ler: o campo aparece vazio, com as opções, e a pessoa escolhe
             p["gravadas"] = [{**g, "opcoes": dotacoes} if g is da_verba else g for g in p["gravadas"]]
-    abertas = {g["assunto"] for g in p["gravadas"] if not g["pelo_modelo"] and not g["confirmado"]}
+    abertas = {g["assunto"] for g in p["gravadas"] if not g["pelo_modelo"] and not g["confirmado"] and not _ela_deixou_vazio(g)}
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         era_do_item = troca_do_item.o_que_era_do_item(v, processo_id, p["rascunho"], p["itens"], p["nome"])
     return {"itens": p["itens"], "secretaria": p["nome"], "outros_pedidos": p["outros_pedidos"], "pedido": no_formato(p["gravadas"], p["itens"]), "opcoes": {g["assunto"]: _opcoes_da_tela(g) for g in p["gravadas"]},
@@ -780,7 +803,7 @@ def o_modelo_disse(con: db.Conexao, usuario_id: int, processo_id: int, *, respos
     """Grava a escolha do modelo no lugar da primeira sugestão da verba. O que a pessoa já confirmou não muda, e a resposta fora do formato deixa a sugestão como estava.
     Sem resposta, `falha` diz por quê, e o motivo fica gravado junto da sugestão do programa (Ramon, 01/01/2027, entrada 1409 do registro de decisões)."""
     p = _o_pedido(con, usuario_id, processo_id)
-    aberta = next((g for g in p["gravadas"] if g["assunto"] == "dotacao" and not g["confirmado"] and not g["pelo_modelo"]), None)
+    aberta = next((g for g in p["gravadas"] if g["assunto"] == "dotacao" and not g["confirmado"] and not g["pelo_modelo"] and not _ela_deixou_vazio(g)), None)
     antes = [aberta["valor"], *aberta["opcoes"]] if aberta else []
     if ordem := [antes[n - 1] for n in numeros_da_resposta(respostas.get("dotacao", ""), "DOTACOES") if 1 <= n <= len(antes)]:
         outras = list({d["codigo"]: d for d in [*ordem[1:], *antes] if d["codigo"] != ordem[0]["codigo"]}.values())
@@ -1013,7 +1036,7 @@ def _pela_metade(assunto: str, motivo: dict[str, Any], entrega: dict[str, Any], 
             partes = None
         return {"endereco": _se_vale(endereco_conferido, entrega.get("endereco")) or "", "partes": partes, "cada_dias": cada if partes and partes > 1 else None,
                 "prazo_dias": _se_vale(_inteiro_de, entrega.get("prazo_dias"), "", 365), "prazo_uteis": bool(entrega.get("prazo_uteis")), **_e_servico(p["itens"])}
-    return {} if assunto == "plano" else dict(antes)
+    return {}
 
 
 def _se_vale(confere: Any, *dados: Any) -> Any:
@@ -1097,8 +1120,9 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
             dela = antes.get((assunto, None))
             ficou = _pela_metade(assunto, motivo, entrega, p, hoje, dela["valor"] if dela else {})
             volta.update(_o_que_nao_valeu(assunto, ficou, motivo, entrega, plano))
-            _gravar(a, usuario_id, processo_id, assunto, None, {**ficou, falta_no_pedido.SEGUIU: True}, dela["opcoes"] if dela else [],
-                    dela["origem"] if dela else "Escrito por quem fez o pedido.", pelo_modelo=bool(dela and dela["pelo_modelo"]))
+            da_verba = assunto == "dotacao"          # a origem da sugestão que saiu do campo sai com ela
+            _gravar(a, usuario_id, processo_id, assunto, None, {**ficou, falta_no_pedido.SEGUIU: True}, (_com_a_que_saiu(dela) if da_verba else dela["opcoes"]) if dela else [],
+                    dela["origem"] if dela and not da_verba else troca_do_item.DA_PESSOA, pelo_modelo=bool(dela and dela["pelo_modelo"]))
         if _ha_rascunho(a):
             _guardar_rascunho(a, usuario_id, processo_id, {k: texto_sem_cpf(v)[:2000] for k, v in volta.items()}, int(time.time() * 1000))     # o rascunho some na mesma transação, e o que ainda estiver a caminho chega tarde
         return {"feito": True, "pedido": no_formato(_gravadas(a, processo_id), p["itens"])}
