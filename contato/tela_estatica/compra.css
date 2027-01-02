@@ -253,11 +253,19 @@ fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padd
 html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 @media(max-width:760px){html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:172px}}
 /* complete o pedido: um cartão por assunto, com a origem da sugestão embaixo do título */
-.filtros.completar{grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));align-items:stretch}
+.filtros.completar{grid-template-columns:repeat(auto-fit,minmax(max(min(100%,440px),calc(50% - 16px)),1fr));align-items:stretch}
+/* duas colunas no máximo. A verba que sobraria sozinha na linha ocupa a linha inteira */
+.filtros.completar>[data-assunto=dotacao]:nth-of-type(odd){grid-column:1/-1}
 /* as caixas da mesma linha têm a mesma altura: sem isto ficava um vão acima do quadro dos tamanhos */
 .filtros.completar>fieldset{align-content:start}
 .lugar-do-aviso:not(:empty){min-height:60px;margin-bottom:12px}
+/* fechado o aviso, o lugar dele fecha junto: ele deixava um vão entre as 9 etapas e o título */
+.lugar-do-aviso:has(.ui-avisos):not(:has(.ui-aviso)){min-height:0;margin-bottom:0}
 .lugar-do-aviso .ui-avisos{position:static;width:auto;max-width:40rem}
+/* em Complete o pedido o aviso fica ao lado do título, e não entre ele e a barra das 9 etapas. No celular ele fica em cima, mais baixo */
+.lugar-do-aviso:has(~[data-completar]){min-height:0;margin-bottom:8px}.lugar-do-aviso:has(~[data-completar]) .ui-aviso{padding:6px 12px;align-items:center;box-shadow:none}
+@media(max-width:760px){.lugar-do-aviso:has(~[data-completar]){margin-top:-10px}}
+@media(min-width:761px){.lugar-do-aviso:has(~[data-completar]){float:right;margin:-10px 0 0 16px}.lugar-do-aviso:has(~[data-completar])~.sub{display:flow-root}}
 .filtros.completar>fieldset{border:1px solid var(--bring-soft);border-radius:12px;padding:12px 16px 16px;margin:0;min-width:0;display:grid;gap:10px}
 .filtros.completar legend{font-weight:600;padding:0 6px}
 .filtros.completar>.explica,.filtros.completar>.acoes{grid-column:1/-1;margin:0}
@@ -266,15 +274,18 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 /* a linha do plano que falta confirmar: um quadro só, da largura da página */
 .da-compra #linha-do-plano{margin-bottom:16px;scroll-margin-top:140px}
 #linha-do-plano .filtros{border:0;padding:0;margin:0;background:none}#linha-do-plano fieldset{grid-column:1/-1}
-.completar:is([data-perguntar],[data-medidas],[data-medidas-da-compra])>[data-estado]{min-height:3em}
-@media(max-width:760px){.completar:is([data-perguntar],[data-medidas])>[data-estado]{min-height:7.5em}}
+.completar[data-perguntar]>[data-estado]{min-height:3em}
+@media(max-width:760px){.completar[data-perguntar]>[data-estado]{min-height:7.5em}}
 .completar .abre{border:0;background:none;padding:4px 0;font:inherit;color:var(--interactive);text-decoration:underline;cursor:pointer}
 .filtros.completar :is(.br-radio,.br-checkbox){margin:0;display:flex;gap:10px;align-items:flex-start;min-width:0}
 .filtros.completar :is(.br-radio,.br-checkbox) label{flex:1;min-width:0;overflow-wrap:anywhere}
 .filtros.completar :is(.br-radio,.br-checkbox) input{flex:none;width:20px;height:20px;margin:2px 0 0;accent-color:var(--interactive)}
 .filtros.completar .br-select-nativo label{font-size:14px;font-weight:600}
+.o-que-aconteceu{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 16px}
+.o-que-aconteceu>p{grid-column:1/-1;margin:0;font-size:14px;font-weight:600}
+.o-prazo>div{display:flex;gap:10px}.o-prazo>div>input{flex:1 1 90px;min-width:0}.filtros.completar .o-prazo input{height:auto}.filtros.completar .o-prazo select{flex:1 1 150px;width:auto;appearance:none;padding-right:34px;background:#fff var(--abre) no-repeat right 8px center}
 .filtros.completar .codigo{display:block;font-size:13px;color:#46566a;white-space:nowrap}
-@media(max-width:760px){.filtros.completar #motivo{min-height:216px}.filtros.completar #endereco{min-height:120px}}
+@media(max-width:760px){.filtros.completar #endereco{min-height:120px}}
 .filtros.completar .enderecos:not([hidden]){display:grid;gap:6px;justify-items:start}
 .filtros.completar .enderecos .br-button{height:auto;min-height:36px;padding:6px 14px;text-align:left;white-space:normal;font-size:14.5px;overflow-wrap:anywhere}
 /* a verba da compra: as acrescentadas e as achadas na busca, cada uma com um botão só */
