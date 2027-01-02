@@ -37,8 +37,8 @@ class Pedido(Telas):
     """`regra(q)` diz o que fazer com a consulta de cada linha: "responde", "segura" (fica em `presas`) ou "cai" (503). A escolha do modelo, que a página pede junto, fica em `escolhas`
     pelo texto, e com `segura_a_escolha` ela só chega em soltar_as_escolhas. `falha_da_escolha` diz como ela falta: "vazia" (o modelo não respondeu), "cai" ou "demora"."""
 
-    def __init__(self, navegador, con):  # noqa: F811
-        super().__init__(navegador, con, "saude", (1366, 768))
+    def __init__(self, navegador, con, perfil="saude", janela=(1366, 768)):  # noqa: F811
+        super().__init__(navegador, con, perfil, janela)
         self.regra, self.presas, self.consultas, self.juntas, self.mais_juntas, self.erros = lambda q: "responde", [], [], 0, 0, []
         self.escolhas, self.segura_a_escolha, self.escolhas_presas, self.falha_da_escolha = [], False, [], ""
         # o motor do Chrome avisa quando a página seguinte corta a troca com movimento, e nada se perde (tests/test_espera_no_navegador.py)
@@ -470,7 +470,7 @@ def test_o_escolhido_aparece_uma_vez_so(tela_do_pedido, con, monkeypatch, modelo
     assert marcada.count() == 0 and t.linha(1, "[data-a-vista] input").first.bounding_box()["width"] == t.linha(1, "[data-a-vista] input").first.bounding_box()["height"] == 20
     t.na_tela(1).click()
     da_lista = t.pg.locator("#i_1-opcoes li:visible").all_inner_texts()
-    assert da_lista and not [x for x in da_lista if "GRAMPEADOR" in x or "Material 1 " in x or visual.OUTRO_ITEM in x]
+    assert da_lista and not [x for x in da_lista if "GRAMPEADOR" in x or "Material 1 " in x or visual.CONTINUAR_SEM_ESTE in x]
     t.pg.keyboard.press("Escape")
     t.marcar(1, 3)
     assert t.item(1).input_value() == "material:3" and celula.inner_text().count("GRAMPEADOR") == 1 and t.na_tela(1).inner_text() == visual.VER_OUTROS
@@ -481,7 +481,7 @@ def test_o_escolhido_aparece_uma_vez_so(tela_do_pedido, con, monkeypatch, modelo
     t.marcar(1, 1)
     assert t.item(1).input_value() == "material:1" and t.na_tela(1).inner_text() == visual.VER_OUTROS
     t.linha(1, "[data-outro-item]").click()                                              # nenhuma das opções serve
-    assert marcada.count() == 0 and t.item(1).input_value() == visual.SEM_ITEM and t.linha(1, "[data-outro-item]").get_attribute("aria-pressed") == "true"
+    assert marcada.count() == 0 and t.item(1).input_value() == visual.SEM_ITEM and t.linha(1, "[data-outro-item]").inner_text() == visual.VOLTAR_ATRAS
     t.pg.click(ABRIR)
     playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
     assert _gravados(con) == [(None, "bola 4")]
@@ -599,13 +599,13 @@ def test_a_lista_do_item_abre_no_clique_e_no_teclado_e_o_outro_item_segue_com_o_
     t = tela_do_pedido
     t.escrever(1, "bola futsal")
     t.escrever(2, "zzzqqq")
-    playwright.expect(t.linha(2, "[data-item] p").first).to_have_text(visual.NAO_ACHAMOS)
+    playwright.expect(t.linha(2, "[data-item] p").first).to_have_text(f"{visual.NAO_ACHAMOS} {visual.SEGUE_SOZINHO}")
     assert all(t.linha(n, x).is_visible() for n in (1, 2) for x in ("summary", "[data-outro-item]"))      # as duas saídas, sempre à vista
     lista, sem_item = t.pg.locator("#i_1-opcoes"), t.linha(1, "[data-segue-com-o-texto]")
     t.na_tela(1).click()
     playwright.expect(lista).to_be_visible()
     assert t.pg.evaluate("document.activeElement.id") == "i_1-campo" and t.na_tela(1).get_attribute("aria-expanded") == "true"
-    assert lista.locator("li:visible").count() == 2 and visual.OUTRO_ITEM not in lista.inner_text()
+    assert lista.locator("li:visible").count() == 2 and visual.CONTINUAR_SEM_ESTE not in lista.inner_text()
     # a lista passa por cima da linha de baixo, também com o movimento da página ligado
     por_cima = "() => { const c = document.querySelector('#i_1-opcoes').getBoundingClientRect(); return !!document.elementFromPoint(c.left + 20, c.bottom - 12).closest('#i_1-opcoes'); }"
     assert t.pg.evaluate(por_cima)
@@ -849,7 +849,7 @@ def test_cada_atributo_da_pagina_tem_um_uso_so_no_tela_js():
     assert {a for a in procuras if procuras.count(a) > 1} == {
         "data-procurar",     # o botão Procurar da linha, no clique e na espera dele
         "data-a-vista",      # as opções à vista, no clique em uma delas e na marca que acompanha a lista
-        "data-outro-item",   # o botão Criar pedido com outro item, que aparece com este arquivo e mostra se está apertado
+        "data-outro-item",   # o botão Continuar mesmo assim, que aparece com este arquivo e muda de nome depois do clique
         "data-em-lista",     # a lista que abre, na secretaria e no item da linha, que chega depois
         "data-frases",       # as frases da espera, na busca de outros órgãos e na das compras
         "data-lista",        # o formulário da lista que ainda não veio, na página aberta e na resposta
@@ -1677,3 +1677,136 @@ def test_quantos_cliques_do_pedido_vazio_ate_ele_aberto(tela_do_pedido, con, req
     clica(t.pg.locator(ABRIR))
     _abriu(t)
     assert dados[0] == cliques and _gravados(con) == [(2, "bola futsal")]
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Continuar mesmo assim (Ramon, 02/01/2027): o botão da linha sem item no catálogo nascia apertado, e o clique nele não mudava nada na tela.
+
+OUTSOURCING = "PAPEL OUTSOURCING DE IMPRESSAO - LOCACAO PAGINAS IMPRESSAS A4 SEMPAPEL"
+
+
+@pytest.fixture(params=[1385, 390])
+def do_setor_de_compras(request, navegador, con, modelo_de_mentira):  # noqa: F811
+    """A tela como ele a usou: o setor de compras, com a secretaria escolhida, o modelo do item ligado e sem resposta dele para o que o catálogo não tem."""
+    for codigo, descricao in ((26816, OUTSOURCING), (26817, "PAPEL SULFITE A4")):
+        con.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) "
+                    "VALUES ('servico', %s, %s, 1, 'GRUPO', 'ativo', '2026-12-20')", (codigo, descricao))
+    t = Pedido(navegador, con, "central", (request.param, 900))
+    t.falha_da_escolha = "vazia"
+    t.pg.locator("#pd-secretaria-campo").fill("controladoria")
+    t.pg.keyboard.press("Tab")
+    yield t
+    assert t.erros == []
+
+
+def _nao_achada(t, n):
+    """A linha que o catálogo não achou, antes do clique: o botão diz o que faz e não parece apertado."""
+    botao = t.linha(n, "[data-outro-item]")
+    playwright.expect(botao).to_have_text(visual.CONTINUAR_MESMO_ASSIM)
+    assert t.linha(n, "[data-item] p").first.inner_text() == f"{visual.NAO_ACHAMOS} {visual.SEGUE_SOZINHO}" and not t.linha(n, "[data-segue-com-o-texto]").is_visible()
+    t.pg.mouse.move(0, 0)
+    fundo = "b => getComputedStyle(b).backgroundColor"
+    assert botao.evaluate(fundo) == t.linha(n, "[data-eliminar]").evaluate(fundo)
+    return botao
+
+
+def _aceita(t, n):
+    playwright.expect(t.linha(n, "[data-segue-com-o-texto]")).to_be_visible()
+    assert t.linha(n, "[data-segue-com-o-texto]").inner_text() == visual.SEGUE_COM_O_TEXTO and t.linha(n, "[data-outro-item]").inner_text() == visual.VOLTAR_ATRAS
+    assert t.item(n).input_value() == visual.SEM_ITEM if t.item(n).count() else t.pg.input_value(f"[name=i_{n}]") == visual.SEM_ITEM
+    # no celular o nome da secretaria rola no campo e aparece inteiro embaixo dele
+    assert t.cortes() == [] and [c for c in t.pg.evaluate(LETRAS_E_CAMPOS) if "#pd-secretaria-campo" not in c] == []
+
+
+@pytest.mark.parametrize("quantas", ["as três linhas dele", "uma linha só"])
+def test_continuar_mesmo_assim_mostra_que_valeu_volta_atras_e_o_pedido_abre(do_setor_de_compras, con, quantas):  # noqa: F811
+    t, n = do_setor_de_compras, 1 if quantas == "uma linha só" else 2
+    if n == 2:
+        t.escrever(1, "papel", "500")
+        t.pg.select_option("#u_1", "pacote")
+        t.pg.click("h1")
+        t.linha(1, "[data-a-vista] label").filter(has_text="OUTSOURCING").click()
+        assert t.linha(1, "[data-outro-item]").inner_text() == visual.CONTINUAR_SEM_ESTE
+    t.escrever(n, "starship", "10")
+    t.pg.click("h1")
+    botao = _nao_achada(t, n)
+    botao.dblclick()                                                                     # o segundo clique de um clique duplo não desfaz o primeiro
+    _aceita(t, n)
+    assert t.linha(n, "[data-item] p").first.inner_text() == visual.NAO_ACHAMOS          # a frase de que o pedido segue com o texto aparece uma vez só
+    t.falta()
+    botao.click()
+    _nao_achada(t, n)
+    t.falta()
+    botao.click()
+    _aceita(t, n)
+    t.falta()
+    t.pg.click(ABRIR)
+    _abriu(t)
+    assert _gravados(con) == [*([(26816, "papel")] if n == 2 else []), (None, "starship")]
+
+
+def test_o_clique_enquanto_o_sistema_ainda_procura_ja_libera_o_pedido(do_setor_de_compras, con):  # noqa: F811
+    t = do_setor_de_compras
+    t.falha_da_escolha = "demora"
+    t.escrever(1, "starship", "10")
+    t.pg.click("h1")
+    _nao_achada(t, 1)
+    t.falta(PROCURANDO(1))
+    t.linha(1, "[data-outro-item]").click()
+    _aceita(t, 1)
+    t.falta()
+    t.linha(1, "[data-outro-item]").click()                                              # voltou atrás, e a linha espera de novo o que ainda não chegou
+    t.falta(PROCURANDO(1))
+    t.falta()                                                                            # o prazo do modelo passa, e a linha segue como as outras
+    t.pg.click(ABRIR)
+    _abriu(t)
+    assert _gravados(con) == [(None, "starship")]
+
+
+@pytest.mark.parametrize("antes", ["escolhido", "em dúvida"])
+def test_continuar_sem_este_item_volta_ao_que_a_linha_tinha(do_setor_de_compras, con, antes):  # noqa: F811
+    t = do_setor_de_compras
+    t.escrever(1, "papel", "500")
+    t.pg.click("h1")
+    playwright.expect(t.linha(1, "[data-a-vista]")).to_be_visible()
+    if antes == "escolhido":
+        t.linha(1, "[data-a-vista] label").filter(has_text="OUTSOURCING").click()
+    botao = t.linha(1, "[data-outro-item]")
+    assert botao.inner_text() == visual.CONTINUAR_SEM_ESTE
+    botao.click()
+    _aceita(t, 1)
+    assert not t.linha(1, "input:checked").count()
+    t.falta()
+    botao.click()
+    assert botao.inner_text() == visual.CONTINUAR_SEM_ESTE and not t.linha(1, "[data-segue-com-o-texto]").is_visible()
+    if antes == "em dúvida":
+        assert t.item(1).input_value() == ""
+        t.falta(ESCOLHA(1))
+        return
+    assert t.item(1).input_value() == t.linha(1, "input:checked").input_value() == "servico:26816"
+    t.falta()
+    t.pg.click(ABRIR)
+    _abriu(t)
+    assert _gravados(con) == [(26816, "papel")]
+
+
+def test_a_escolha_de_continuar_fica_quando_a_pagina_abre_de_novo_e_ainda_volta_atras(do_setor_de_compras):
+    t = do_setor_de_compras
+    for n, texto in ((1, "papel"), (2, "starship")):
+        t.escrever(n, texto)
+        t.pg.click("h1")
+        t.linha(n, "[data-outro-item]").click()
+        _aceita(t, n)
+    playwright.expect(t.pg.locator(".ui-rascunho")).to_contain_text("O rascunho foi salvo às")
+    t.pg.wait_for_timeout(900)
+    t.abrir("/pedido")
+    playwright.expect(t.linha(1, "[data-segue-com-o-texto]")).to_be_visible()
+    playwright.expect(t.linha(2, "[data-segue-com-o-texto]")).to_be_visible()
+    _aceita(t, 1), _aceita(t, 2)
+    t.falta()
+    t.linha(2, "[data-outro-item]").click()
+    _nao_achada(t, 2)
+    t.falta()
+    t.linha(1, "[data-outro-item]").click()
+    assert t.item(1).input_value() == "" and t.linha(1, "[data-outro-item]").inner_text() == visual.CONTINUAR_SEM_ESTE
+    t.falta(ESCOLHA(1))
