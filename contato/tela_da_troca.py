@@ -65,6 +65,8 @@ def botao_de_trocar(base: str, cascata: dict, compra: dict) -> str:
 def trocar_ou_cancelar(base: str, cascata: dict, compra: dict, aberto: bool) -> str:
     """Por que o item não muda mais, e o cancelamento, que só a conta que abriu o pedido vê."""
     quem, numero, fechado = cascata["usuario"], compra["processo"]["id"], troca_do_item.passou_do_estudo(compra) and not compra.get("cancelada")
+    if not compra.get("edita_o_pedido"):
+        return ""
     cancela, dito = troca_do_item.pode_cancelar(quem, compra), ""
     if fechado and troca_do_item.ainda_cancela(compra) and (cancela or tc.etapas.SECRETARIA in tc.etapas.faz_a_parte_de(quem, compra)):
         porque = "O estudo técnico já foi aprovado" if estudo_dispensado.aprovado(compra) else "A compra já passou do estudo técnico"

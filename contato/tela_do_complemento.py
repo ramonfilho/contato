@@ -410,8 +410,8 @@ def editar_o_pedido(base: str, cascata: dict, compra: dict) -> str:
     from contato import tela_da_troca, troca_do_item  # ela abre a moldura da compra
     if tela_da_troca.pode(cascata["usuario"], compra):
         return tc.botao("Editar pedido", f'{_e(base)}/pedido?troca={compra["processo"]["id"]}')
-    if not compra.get("tem_a_troca", True):
-        return tc.botao("Editar pedido", None, porque="Mudar os itens de um pedido aberto entra na próxima atualização.")
+    if not compra.get("edita_o_pedido"):          # o banco ainda não tem onde guardar a edição
+        return ""
     return tc.botao("Editar pedido", None, porque="O estudo técnico já foi aprovado, e o pedido não muda mais." if troca_do_item.passou_do_estudo(compra) else "Quem edita é a secretaria que fez o pedido.")
 
 
