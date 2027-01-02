@@ -15,6 +15,7 @@ from contato import forma_da_compra as formas
 from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, escolher, escrever, piloto, quem  # noqa: F401
 from tests.test_consertos_do_qa import CONFIRMA
 from tests.test_documento_em_pdf import paginas
+from tests.test_forma_da_compra import _banco_do_teste, confirma_o_motivo  # noqa: F401
 from tests.test_papel_so_sai_completo import cadastro, responde  # noqa: F401
 from tests.test_requisicao_e_liberacoes import com_precos  # noqa: F401
 from tests.test_tela_da_compra import site  # noqa: F401
@@ -79,6 +80,7 @@ def test_a_obra_espera_a_engenharia_e_nao_pede_modelo_nem_estudo(catalogo, quem,
     monkeypatch.setenv(tela_do_documento.VARIAVEL_DO_EXEMPLO, "1")
     monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
     compra = pedir(quem["saude"], "reforma do telhado da escola")
+    confirma_o_motivo(quem["saude"], compra)
     s = etapas_da_compra.situar(ler(quem["saude"], compra))
     assert (s["momento"], s["vez"], s["falta"]) == ("engenharia", "secretaria", "Falta a engenharia mandar o projeto e a planilha.")
     pagina = site.pagina("saude", "/compra", f"processo={compra}")
@@ -215,12 +217,13 @@ def test_a_compra_comum_que_passou_do_estudo_sem_ter_um_volta_quando_vira_obra(c
 
 def test_a_obra_que_comecou_antes_com_o_estudo_enviado_segue_de_onde_estava(com_precos, catalogo, quem, site):  # noqa: F811
     compra = pedir(quem["saude"], "papel sulfite", None)
+    confirma_o_motivo(quem["saude"], compra)
     ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
     catalogo.execute("UPDATE item_do_pedido SET tipo = 'servico', codigo = %s, texto = 'reforma do telhado', descricao = 'TELHADO' WHERE processo_id = %s", (TELHADO, compra))
     s = etapas_da_compra.situar(ler(quem["saude"], compra))
     assert (s["etapa"], s["momento"]) == ("pesquisa-de-precos", "conferir")
     pagina = site.pagina("saude", "/compra", f"processo={compra}")
-    assert "Conferir os preços" in pagina and "Os papéis chegaram?" in pagina          # segue o caminho dela, e já pode guardar os papéis
+    assert "O próximo passo é a pesquisa de preços." in pagina and f"/precos?processo={compra}" in pagina and "Os papéis chegaram?" in pagina          # segue o caminho dela, e já pode guardar os papéis
     mudar(quem["saude"], compra, obra.ENGENHARIA)
     assert etapas_da_compra.situar(ler(quem["saude"], compra))["etapa"] == "pesquisa-de-precos"
     mudar(quem["saude"], compra, obra.COMUM)
@@ -473,8 +476,9 @@ def test_a_obra_com_o_estudo_aprovado_nao_tem_botao_de_escrever(com_precos, cata
     monkeypatch.setenv(tela_do_documento.VARIAVEL_DO_EXEMPLO, "1")
     monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
     compra = abrir(quem["saude"])
+    confirma_o_motivo(quem["saude"], compra)
     ate(quem["saude"], quem["central"], compra, etapa)
-    assert f"Escrever {etapas_da_compra.O_QUE_SE_ESCREVE[etapa]}" in site.pagina(pessoa, "/compra", f"processo={compra}")
+    assert f"O próximo passo é {etapas_da_compra.O_QUE_SE_ESCREVE[etapa]}." in site.pagina(pessoa, "/compra", f"processo={compra}")
     assert "data-ui-pergunta=\"A compra volta" not in site.pagina(pessoa, "/compra", f"processo={compra}")          # ela tem estudo, e não sai do lugar
     mudar(quem["saude"], compra, obra.OBRA)
     s = etapas_da_compra.situar(ler(quem["saude"], compra))

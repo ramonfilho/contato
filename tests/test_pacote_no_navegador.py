@@ -199,8 +199,8 @@ def test_quatro_cliques_em_abrir_pedido_gravam_um_pedido_e_o_aviso_diz_o_numero_
     expect(p.pg.locator("h1")).to_contain_text("Complete o pedido")
     assert p.pg.locator(".ui-aviso").count() == 0
     p.pg.get_by_role("link", name="Deixar para depois").click()
-    expect(p.pg.locator("h1")).to_contain_text("BOLA FUTSAL")
-    expect(p.pg.locator("#responder h2")).to_contain_text("Falta escolher a compra que serve de modelo.")
+    expect(p.pg.locator("h1")).to_contain_text("2 bola futsal")
+    expect(p.pg.locator("#responder h2")).to_contain_text("Falta conferir este pedido.")
     p.abrir("/pedido")
     assert p.pg.input_value("#t_1") == "" and p.erros == []                                      # o rascunho do pedido aberto não volta
 
@@ -972,6 +972,8 @@ def test_os_comportamentos_valem_na_pagina_da_compra(casa, navegador, largura): 
     compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "bola"}}], "pacote")["id"]
     p.abrir("/compras")
     pg.locator(f"a[href*='processo={compra}']").first.click()
+    pg.wait_for_url("**/completar?*")          # o pedido ainda não foi confirmado, e Continuar leva a ele. O nome da compra, no alto, leva à página dela
+    pg.locator(".fita a.nome").click()
     pg.wait_for_url("**/compra?*")
     casa.demora = 0.8
     pg.fill("#c-sei", "2026.0001")

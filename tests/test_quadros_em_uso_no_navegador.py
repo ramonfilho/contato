@@ -11,8 +11,9 @@ import threading
 
 import pytest
 
-from contato import modelo_em_tres
+from contato import modelo_em_tres, onde_parou
 from tests import test_compra_em_andamento as caminho
+from tests import test_forma_da_compra as confirmacao
 from tests.site_da_compra_apoio import CHAVE
 from tests.test_cliques_da_compra_no_navegador import Quem
 from tests.test_compra_no_navegador import site  # noqa: F401 - a fixture do site
@@ -46,6 +47,13 @@ class Espera:
         p = Quem(navegador, self.site, quem, largura, [])
         p.pg.goto(f"{self.site.raiz}/compra?processo={compra}")
         return p
+
+    def confirma(self, compra):
+        """O Complete o pedido confirmado, sem o qual a página da compra só diz para conferir o pedido."""
+        confirmacao.CON["banco"] = self.site.con()
+        confirmacao.confirma_o_motivo(self.ids["saude"], compra)
+        self.site.con().commit()
+        return compra
 
     def pedido(self):
         return self.site.chamar("pedido.abrir", {"usuario_id": self.ids["saude"], "secretaria": "saude", "itens": [
@@ -97,8 +105,14 @@ def test_a_lista_das_tres_aparece_e_fica_quando_os_precos_chegam(navegador, site
     compra = espera.pedido()
     if caso in ("deixa_para_depois", "confirma_antes_da_lista"):
         p = _no_complete_o_pedido(espera, navegador, largura, compra)
-        p.clica("Deixar para depois" if caso == "deixa_para_depois" else "Confirmar e seguir", espera=rf"/compra\?processo={compra}")
+        if caso == "deixa_para_depois":          # a compra espera a conferência do pedido, e é a ele que Continuar leva. A lista aparece depois de confirmado
+            p.clica("Deixar para depois", espera=rf"/compra\?processo={compra}")
+            assert onde_parou.CONFERIR in p.pg.inner_text("#responder") and not p.pg.locator("#responder [data-as-tres]").count()
+            p.clica("Continuar", dentro="#responder", espera=rf"/completar\?processo={compra}")
+            p = _no_complete_o_pedido(espera, navegador, largura, compra)
+        p.clica("Confirmar e seguir", espera=rf"/compra\?processo={compra}")
     else:
+        espera.confirma(compra)
         if caso == "ia_atrasada":          # a primeira busca passa do prazo, e a página pede de novo
             monkeypatch.setattr(modelo_em_tres, "PRAZO_S", 1.5)
         p = espera.abre(navegador, "saude", compra, largura)
@@ -149,7 +163,7 @@ def test_o_motivo_da_devolucao_fica_quando_os_precos_chegam(navegador, site, esp
 @pytest.mark.parametrize("largura", [390, 1280])
 def test_o_responsavel_da_etapa_fica_quando_os_precos_chegam(navegador, site, espera, largura):  # noqa: F811
     """O mesmo risco no quadro das etapas: o formulário aberto fechava, e o nome escrito sumia."""
-    p = espera.abre(navegador, "saude", compra := espera.pedido(), largura)
+    p = espera.abre(navegador, "saude", compra := espera.confirma(espera.pedido()), largura)
     espera.lista.set()
     p.pg.locator(MARCADA).wait_for(state="attached")
     p.pg.locator("[data-abre=campos-estudo-tecnico]").click()
@@ -164,7 +178,7 @@ def test_o_responsavel_da_etapa_fica_quando_os_precos_chegam(navegador, site, es
 def test_o_porque_de_seguir_sem_estudo_fica_quando_os_precos_chegam(navegador, site, espera):  # noqa: F811
     """A justificativa que a secretaria escreve não tem botão de abrir: o que conta é o texto diferente do que veio do servidor."""
     compra = caminho.abrir(espera.ids["saude"], forma="dispensa_por_valor")
-    caminho.escolher(espera.ids["saude"], compra)
+    caminho.escolher(espera.ids["saude"], espera.confirma(compra))
     p = espera.abre(navegador, "saude", compra, 390)
     p.pg.fill("#porque", "É a mesma cadeira que a unidade já usa.")
     _larga_o_campo(p)
