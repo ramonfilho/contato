@@ -428,6 +428,8 @@ def para_onde_avanca(base: str, compra: dict, cascata: dict) -> str:
     s, numero = etapas.situar(compra), compra["processo"]["id"]
     if not etapas.e_a_vez_de(cascata["usuario"], compra, s) or s["momento"] in ("justificar", "completar", etapas.DA_ENGENHARIA, etapas.FORA_DO_SISTEMA, etapas.NO_PEDIDO):
         return html.unescape(tc.endereco("", tc.COMPRA, numero))
+    if tc.estudo_por_confirmar(cascata, compra):          # a forma e o tipo se confirmam antes do estudo, com o redator ligado ou não
+        return html.unescape(tc.endereco("", tc.COMPRA, numero))
     return html.unescape(tc.pagina_da_etapa("", compra, s["etapa"], ""))
 
 

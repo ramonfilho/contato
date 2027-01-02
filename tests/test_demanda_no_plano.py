@@ -125,7 +125,12 @@ def test_a_demanda_de_outro_ano_e_so_um_lugar_possivel(fonte, saude, pedido, map
     assert f"no item 7 (demanda 12/{ANO})" in _no_papel(fonte, saude, pedido) and _marcado(_do_plano(_abre(fonte, saude, pedido))) == [f"{ANO}/7"]
 
 
-def test_o_item_de_fora_da_secretaria_e_o_de_outra_demanda_sao_recusados(fonte, saude, pedido, mapa):  # noqa: F811
+def test_o_item_de_fora_da_secretaria_e_o_de_outra_demanda_sao_recusados(con, fonte, saude, pedido, mapa):  # noqa: F811
+    with db.escrever(con):          # o item 99 existe, e é da educação: a saúde não pode dizer que a compra dela está nele
+        con.execute("INSERT INTO item_do_plano_anual (id_pca, numero_item, cnpj_orgao, ano, unidade_requisitante, descricao, classe_nome, valor_total, data_desejada, lido_em) "
+                    "SELECT id_pca, 99, cnpj_orgao, ano, 'EDUCAÇÃO', 'GRUPO', 'GRUPO', 5, data_desejada, lido_em FROM item_do_plano_anual WHERE numero_item = 7")
+        con.execute("INSERT INTO secretaria_do_item_do_plano (id_pca, numero_item, secretaria_id, nome_lido, origem, como, calculada_em) "
+                    "SELECT id_pca, 99, (SELECT id FROM secretaria WHERE slug = 'educacao'), 'EDUCAÇÃO', 'portal', 'portal', calculada_em FROM secretaria_do_item_do_plano WHERE numero_item = 7")
     for campos, diz in (({"plano": f"{ANO}/99"}, "não está no plano anual da sua secretaria"), ({"plano": f"{ANO}/8", "demanda": "12"}, "é de outro item do plano")):
         r = _confirma(fonte, saude, pedido, acao="seguir", **campos)
         assert r["statusCode"] == 400 and diz in html.unescape(r["body"])
