@@ -15,3 +15,4 @@
 - Falta ajustar os testes antigos desta página.
 - A frase Preencha este campo só aparece no campo vazio de quem tentou seguir, também na página Trocar a verba, e sai quando a verba é escolhida (`compra.css`, `mudouAVerba` em `compra.js` e `pagina_da_verba`). A recusa sem verba não fala mais da opção de registro de preços, que saiu da tela.
 - A compra que serve de modelo fica com uma borda só na página da compra (`compra.css`). Seguir sem modelo só vem marcado para quem já escolheu assim, também quando a IA diz que nenhuma das três tem relação com o pedido (`pedaco` em `contato/modelo_em_tres.py`).
+- Enquanto o valor da compra não sai, como logo depois de a quantidade mudar, a tela diz só isso, e a dispensa por valor fica apagada até o total sair (`espera_o_valor` em `contato/forma_da_compra.py` e `_o_que_o_sistema_diz` em `contato/tela_da_compra.py`).

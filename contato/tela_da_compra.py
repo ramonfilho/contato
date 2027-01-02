@@ -809,22 +809,29 @@ def _o_que_completa(base: str, cascata: dict, compra: dict, s: dict) -> str:
     return f'<section class="bloco" id="completa" aria-labelledby="h-completa"><h2 id="h-completa">O que completa o pedido</h2>{vazio}<dl class="o-que-completa">{linhas}</dl>{leva}</section>'
 
 
+def _o_que_o_sistema_diz(compra: dict, vale: dict) -> str:
+    """Ao lado da forma que a pessoa escolheu, uma frase só: o valor que ainda não saiu, ou a outra forma que o sistema sugere."""
+    if formas.espera_o_valor(compra):
+        return formas.ESPERA_O_VALOR
+    return f'O sistema sugere {formas.FORMAS[vale["sugestao"]][0].lower()}. {vale["porque"]}' if formas.sugere_outra(vale) else ""
+
+
 def _forma_da_compra(base: str, cascata: dict, compra: dict, aberto: bool, digitado: dict[str, str]) -> str:
     """A forma que vale, de onde ela veio, e o botão de mudar aqui mesmo. Quem não mexe segue com a sugestão, sem clique nenhum."""
     vale, pode = formas.da_compra(compra), etapas.pode_mudar_a_forma(cascata["usuario"], compra)
     escolha, ligada = vale["escolha"], digitado.get("forma") or vale["forma"]
     if escolha:
         de_onde = f'Escolhida por {_e(quem_fez(compra, escolha["usuario_id"], True))}, {quando(escolha["gravado_em"])}.' + (f' {_e(vale["motivo"])}' if vale["motivo"] else "")
-        de_onde += f' O sistema sugere {_e(formas.FORMAS[vale["sugestao"]][0].lower())}. {_e(vale["porque"])}' if vale["sugestao"] != vale["forma"] else ""
+        de_onde += f' {_e(_o_que_o_sistema_diz(compra, vale))}'
     elif not vale["tem_base"]:
         de_onde = _e(vale["porque"])
     elif vale["forma"] == vale["sugestao"]:
         de_onde = f'Sugestão do sistema. {_e(vale["porque"])}'
     else:                                             # a compra de antes desta mudança, que já passou dos preços
         de_onde = f'O sistema sugere {_e(formas.FORMAS[vale["sugestao"]][0].lower())}. {_e(vale["porque"])}'
-    nao_cabe = formas.por_que_nao_cabe(compra)
-    apagada = lambda f: f == formas.DISPENSA and bool(nao_cabe)  # noqa: E731
-    opcoes = "".join(f'<div class="br-radio"><input id="forma-{f}" type="radio" name="forma" value="{f}"{" disabled" if apagada(f) else " checked" if f == ligada else ""}><label for="forma-{f}"><strong>{nome}.</strong> {f"Não pode ser escolhida. {nao_cabe}" if apagada(f) else dica}</label></div>'
+    nao_cabe, impede = formas.por_que_nao_cabe(compra), formas.por_que_nao_escolhe(compra)
+    apagada = lambda f: f == formas.DISPENSA and bool(impede)  # noqa: E731
+    opcoes = "".join(f'<div class="br-radio"><input id="forma-{f}" type="radio" name="forma" value="{f}"{" disabled" if apagada(f) else " checked" if f == ligada else ""}><label for="forma-{f}"><strong>{nome}.</strong> {(f"Não pode ser escolhida. {nao_cabe}" if nao_cabe else DISPENSA_ESPERA) if apagada(f) else dica}</label></div>'
                      for f, (nome, dica) in formas.formas_de(compra).items())
     formulario = (f'<form class="campos-da-etapa mudar-a-forma" id="campos-forma" method="post" action="{_e(base)}{COMPRA}"{"" if aberto else " hidden"}>{escondidos(cascata, compra, "", acao="mudar_a_forma", visto=formas.vista(compra))}'
                   f'<fieldset><legend>Como esta compra vai ser feita?</legend>{opcoes}</fieldset><div class="br-textarea motivo-da-forma"><label for="motivo-da-forma">O motivo, em uma frase</label>'
@@ -874,13 +881,14 @@ def _trocar_a_forma(base: str, cascata: dict, compra: dict, digitado: dict[str, 
             '<div class="acoes"><button class="br-button primary" type="submit">Confirmar e continuar</button></div></form></section>')
 
 
-DISPENSA_APAGADA = "Não pode ser escolhida, porque o total passou do limite."
+DISPENSA_APAGADA, DISPENSA_ESPERA = "Não pode ser escolhida, porque o total passou do limite.", "Só pode ser escolhida quando o valor da compra sair."
 
 
 def _lista_das_formas(compra: dict, ligada: str) -> str:
-    """A lista das formas. Com o total acima do limite, a dispensa por valor aparece apagada, com o porquê."""
-    apagada = bool(formas.acima_do_limite(compra))
-    opcoes = [(f, f"{nome}. {DISPENSA_APAGADA if apagada and f == formas.DISPENSA else dica}") for f, (nome, dica) in formas.formas_de(compra).items()]
+    """A lista das formas. Com o total acima do limite, ou enquanto ele não sai, a dispensa por valor aparece apagada, com o porquê."""
+    passou = bool(formas.acima_do_limite(compra))
+    apagada = passou or formas.espera_o_valor(compra)
+    opcoes = [(f, f"{nome}. {(DISPENSA_APAGADA if passou else DISPENSA_ESPERA) if apagada and f == formas.DISPENSA else dica}") for f, (nome, dica) in formas.formas_de(compra).items()]
     return _escolha("forma_da_compra", "Forma da compra", opcoes, "" if apagada and ligada == formas.DISPENSA else ligada, "Escolha a forma da compra", "Escolha a forma da compra.", formas.DISPENSA if apagada else "")
 
 
@@ -889,9 +897,9 @@ def _confirmar_e_escrever(base: str, cascata: dict, compra: dict, digitado: dict
     vale, escolha = formas.da_compra(compra), formas.da_compra(compra)["escolha"]
     ligada = digitado.get("forma_da_compra", escolha["valor"] if escolha else vale["sugestao"] if vale["tem_base"] else "")
     if escolha:
-        de_onde = f'Escolhida por {quem_fez(compra, escolha["usuario_id"], True)}, {quando(escolha["gravado_em"])}.' + (f' O sistema sugere {formas.FORMAS[vale["sugestao"]][0].lower()}. {vale["porque"]}' if vale["tem_base"] and vale["sugestao"] != escolha["valor"] else "")
+        de_onde = f'Escolhida por {quem_fez(compra, escolha["usuario_id"], True)}, {quando(escolha["gravado_em"])}.' + f" {_o_que_o_sistema_diz(compra, vale)}"
     else:
-        de_onde = f'Sugestão do sistema. {vale["porque"]}' if vale["tem_base"] else f'{formas.por_que_sem_base(compra) or formas.SEM_VALOR} Escolha na lista.'
+        de_onde = f'Sugestão do sistema. {vale["porque"]}' if vale["tem_base"] else f'{formas.por_que_sem_valor(compra)}{"" if formas.espera_o_valor(compra) else " Escolha na lista."}'
     dito, tipo = (compra.get("obra") or {}).get("escolha"), digitado.get("tipo_da_compra") or obra.tipo(compra)
     do_tipo = f'Escolhido por {quem_fez(compra, dito["usuario_id"], True)}, {quando(dito["gravado_em"])}.' if dito else "Sugestão do sistema, pelo que foi pedido."
     avisos_ = "".join(f'<p>{_e(p["texto"])} {_se(_e(p["link"]), LINK_DE_FORA[0], LINK_DE_FORA[1])} <span class="norma">({_e(p["norma"])})</span></p>' for p in passos_de_fora.lembretes(compra))
@@ -921,7 +929,7 @@ def _confirmar(tela: Any, fonte: Any, usuario_id: int, numero: int, campos: dict
         return "", a_recusa(formas.PEDEM_MOTIVO[forma])
     if compra is None or etapas.situar(compra)["momento"] not in ("escrever", etapas.TROCAR_A_FORMA) or campos.get("visto", "") != formas.vista(compra):
         return ja_andou, ""
-    if forma == formas.DISPENSA and (impede := formas.por_que_nao_cabe(compra)):          # antes de o tipo ser gravado. A gravação recusa de novo
+    if forma == formas.DISPENSA and (impede := formas.por_que_nao_escolhe(compra)):          # antes de o tipo ser gravado. A gravação recusa de novo
         return "", a_recusa(f"{impede} Escolha outra forma.")
     for r in (*([] if so_a_forma else [fonte.mudar_o_tipo(usuario_id, numero, tipo, False)]), fonte.mudar_a_forma(usuario_id, numero, forma, motivo, None)):
         if "recusado" in r:
@@ -1133,7 +1141,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                 return tela._redireciona(base, f"{COMPRA}?processo={numero}&{volta_para}")
             feito, onde = "andou", "conteudo"
         elif campos.get("acao") == "mudar_a_forma":
-            r = fonte.mudar_a_forma(usuario_id, numero, campos.get("forma", ""), campos.get("motivo_da_forma", "")[:formas.TAMANHO_DO_MOTIVO], campos.get("visto"))
+            espera = campos.get("forma") == formas.DISPENSA and (agora := fonte.compra(usuario_id, numero)) is not None and formas.espera_o_valor(agora)          # a página aberta antes de a quantidade mudar
+            r = {"recusado": formas.ESPERA_O_VALOR} if espera else fonte.mudar_a_forma(usuario_id, numero, campos.get("forma", ""), campos.get("motivo_da_forma", "")[:formas.TAMANHO_DO_MOTIVO], campos.get("visto"))
             erro = a_recusa(r["recusado"]) if "recusado" in r else ""
             feito, onde = "forma" if r.get("mudou") else "andou", "conteudo"
         elif campos.get("acao") == "confirmar_e_escrever":
