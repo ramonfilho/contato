@@ -279,7 +279,7 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 #linha-do-plano .filtros{border:0;padding:0;margin:0;background:none}#linha-do-plano fieldset{grid-column:1/-1}
 .completar[data-perguntar]>[data-estado]{min-height:3em}.completar>[data-sem-ia]{grid-column:1/-1}.completar>[data-sem-ia] .br-message{margin:0}
 @media(max-width:760px){.completar[data-perguntar]>[data-estado]{min-height:7.5em}}
-@media (scripting:none){[data-texto-certo]{display:none}}.ajuda:is([data-confira-o-texto],[data-voltou-a-frase]){color:var(--bring-muted);margin:4px 0 0}.completar .abre,[data-confira-o-texto] .abre{border:0;background:none;padding:4px 0;font:inherit;color:var(--interactive);text-decoration:underline;cursor:pointer}
+@media (scripting:none){[data-texto-certo]{display:none}}.ajuda:is([data-confira-o-texto],[data-voltou-a-frase],[data-voltou-de]){color:var(--bring-muted);margin:4px 0 0}.completar .abre,[data-confira-o-texto] .abre{border:0;background:none;padding:4px 0;font:inherit;color:var(--interactive);text-decoration:underline;cursor:pointer}
 .filtros.completar :is(.br-radio,.br-checkbox){margin:0;display:flex;gap:10px;align-items:flex-start;min-width:0}
 .filtros.completar :is(.br-radio,.br-checkbox) label{flex:1;min-width:0;overflow-wrap:anywhere}
 .filtros.completar :is(.br-radio,.br-checkbox) input{flex:none;width:20px;height:20px;margin:2px 0 0;accent-color:var(--interactive)}

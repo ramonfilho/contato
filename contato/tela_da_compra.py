@@ -494,6 +494,14 @@ def _na_lista(cascata: dict, compra: dict) -> dict:
     return onde_parou.na_lista(compra, cascata["usuario"], prazo=compra["campos"].get(etapas.situar(compra)["etapa"], {}).get("prazo"), desde=compra["desde"])
 
 
+def continuar_a_compra(base: str, cascata: dict, compra: dict) -> str:
+    """Para onde leva o Continuar a compra da página do pedido: o mesmo lugar do botão da lista. A compra que está com outra pessoa, e a que só espera pelo próprio pedido, abrem na página da compra."""
+    c, numero = _na_lista(cascata, compra), compra["processo"]["id"]
+    da_compra = endereco(base, COMPRA, numero, de="compras")
+    destino = continua_em(base, numero, c["situacao"], c.get("completar", False)) if c["grupo"] == "minhas" else da_compra
+    return da_compra if destino == pagina_do_pedido(base, compra) else destino
+
+
 def painel_da_compra(base: str, cascata: dict, compra: dict, nome: str, preenchendo: str = "", digitado: dict[str, str] | None = None) -> str:
     """O que um dos três botões abre embaixo da compra, na própria lista."""
     numero, s = compra["processo"]["id"], etapas.situar(compra)
