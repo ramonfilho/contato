@@ -284,11 +284,13 @@
         return tem !== null ? !tem : conta ? !conta(c) : false;
       });
     };
+    // a pergunta do Avançar e a frase Atenção só citam o que se preenche nesta página. data-tem é o que aqui só se lê, como a verba do edital em diante
+    var porPreencher = function () { return vazios().filter(function (c) { return c.getAttribute('data-tem') === null; }); };
     // com campo vazio não há botão de baixar no alto: o lugar dele é do Completar o pedido. Quando o servidor já diz que falta campo, só este vem, e fica
     var completa = $('.cabeca-compra a[href$="#primeiro-vazio"]'), baixar = $('.cabeca-compra a[data-ui-baixa]');
     var atencao = $('[data-atencao]'), osVazios = function () {
       var faltam = vazios();
-      if (atencao) { atencao.hidden = !faltam.some(function (c) { return c.getAttribute('data-tem') === null; }); }      // data-tem é o que só se lê aqui
+      if (atencao) { atencao.hidden = !porPreencher().length; }
       if (baixar && completa) { baixar.hidden = !!faltam.length; completa.hidden = !faltam.length; }
       if (asTres && !semModelo()) { asTres.classList.remove('sem-preencher'); }
       todos('[data-obrigatorio].sem-preencher', completar).forEach(function (c) { if (faltam.indexOf(c) < 0) { c.classList.remove('sem-preencher'); } });
@@ -320,7 +322,7 @@
       completar.addEventListener('input', osVazios); completar.addEventListener('change', osVazios);
       completar.addEventListener('click', function (e) {
         setTimeout(osVazios, 0);
-        if (e.target.closest('[data-nao-preencher]')) { e.preventDefault(); $('[data-pergunta-do-que-falta]', completar).remove(); vaiAoPrimeiro(vazios()); }
+        if (e.target.closest('[data-nao-preencher]')) { e.preventDefault(); $('[data-pergunta-do-que-falta]', completar).remove(); if (porPreencher().length) { vaiAoPrimeiro(porPreencher()); } }
       });
       window.addEventListener('submit', function (e) {
         // o motivo apagado, com o clique ainda marcado: a frase pronta volta ao campo, e a pessoa a vê antes de seguir
@@ -330,7 +332,7 @@
           if (semAFrase) { pronta.click(); voltou.hidden = false; }
           todos('[data-voltou-a-frase],[data-voltou-de]', completar).filter(function (l) { return l.offsetParent; })[0].parentNode.scrollIntoView({ block: 'center' }); return;
         }
-        var b = e.submitter, faltam = e.target === completar && !(b && b.value === 'seguir') && !um.seguir ? vazios() : [];
+        var b = e.submitter, faltam = e.target === completar && !(b && b.value === 'seguir') && !um.seguir ? porPreencher() : [];
         if (e.target === completar && semModelo() && asTres.getAttribute('data-escolhida') === 'sem_modelo') { segueSemModelo(); }      // ela já tinha escolhido seguir sem
         var semEla = e.target === completar && semModelo();
         if (!faltam.length && !semEla || !window.UI) { return; }
@@ -339,7 +341,7 @@
         window.UI.pergunta({ titulo: !faltam.length ? 'Nenhuma compra foi escolhida como modelo. Deseja seguir sem modelo?' : (varios ? 'Campos ' + nomes.join(', ') + ' e ' : 'Campo ') + ultimo + (varios ? ' não preenchidos' : ' não preenchido') + ', deseja seguir sem preencher?', sim: 'Sim, seguir', nao: faltam.length ? 'Não, preencher' : 'Não, escolher' }).then(function (r) {
           if (r !== 'sim') {
             setTimeout(function () {
-              var vazias = vazios().concat(semModelo() ? asTres : []);      // o que a pergunta citou é o que fica em vermelho
+              var vazias = porPreencher().concat(semModelo() ? asTres : []);      // o que a pergunta citou é o que fica em vermelho
               if (vazias.length) { vaiAoPrimeiro(vazias); }
             }, 50);
             return;

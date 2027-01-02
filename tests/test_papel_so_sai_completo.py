@@ -115,6 +115,18 @@ def test_depois_da_etapa_1_o_botao_e_continuar_a_compra_e_a_atencao_so_vem_com_c
     assert destino in html.unescape(site.pagina("saude", "/compras"))
 
 
+@pytest.mark.parametrize("parada,cita", [("termo-de-referencia", True), ("edital", False)])
+def test_a_pergunta_so_cita_a_verba_vazia_onde_ela_se_preenche(banco, quem, cadastro, parada, cita):  # noqa: F811
+    compra = abrir(quem["saude"])
+    responde(banco, quem["saude"], compra)
+    with acesso.acao_do_usuario(banco, quem["saude"]) as a:
+        complemento_do_pedido._gravar(a, quem["saude"], compra, "dotacao", None, {"seguiu": True}, [], "Escrito por quem fez o pedido.", confirmado=False)
+    ate(quem["saude"], quem["central"], compra, parada)
+    envia = lambda endereco: certo("complemento.trocar_endereco", usuario_id=quem["saude"], processo_id=compra, endereco=endereco, motivo=RESPOSTAS["motivo"], seguir=False)  # noqa: E731
+    assert envia("").get("faltam") == (["endereco", "verba"] if cita else ["endereco"])
+    assert envia("Rua B, 20").get("faltam") == (["verba"] if cita else None)
+
+
 def _com_camisetas(quem):  # noqa: F811
     """Um pedido de 40 camisetas, com o que a pessoa enviou na página dele."""
     compra = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "40", "texto": "camiseta de malha", "unidade": "unidade"}])["id"]
