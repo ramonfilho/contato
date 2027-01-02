@@ -430,6 +430,7 @@ def dia_dos_pagamentos(con, pedir, monkeypatch):
     monkeypatch.setattr(compras_leitor, "pedir_ao_piloto", lambda nome, api=None: pedir)
     monkeypatch.setattr(compras_leitor, "com_orgaos_do_banco", lambda cliente, pedir: cliente)
     monkeypatch.setattr(pm, "Portal", lambda *a, **k: portais[-1])
+    monkeypatch.setattr(funcao.copia_das_intencoes, "do_dia", lambda *a: None)          # a cópia das intenções já foi feita. Quem a prova é tests/test_intencoes_de_registro.py
     entrada = registro.registrada(funcao._programa, funcao._linhas, lambda: captacao)(funcao.handler.__wrapped__)
 
     def rodada(hora: int, quedas: dict, erro=pm.PortalForaDoAr, **evento):

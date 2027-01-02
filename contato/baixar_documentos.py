@@ -3,7 +3,8 @@
 Entrada: GET /documento/baixar?processo=N&tipo=T, com T de um documento, mapa_de_precos ou todos.
 Processamento: o banco devolve a compra e as partes, três documentos por vez, e contato/documento_em_pdf.py escreve cada PDF na hora. Nada fica guardado, e por isso o PDF é sempre
 o texto de agora. "Todos" leva só o que já foi enviado ou aprovado, porque o rascunho não vai para o processo oficial. O rascunho se baixa na página dele.
-Saída: o PDF, ou um .zip com os PDFs numerados na ordem do processo. O documento que ainda não existe leva a pessoa à página dele, que diz o que falta.
+Saída: o PDF, ou um .zip com os PDFs numerados na ordem do processo. O documento que ainda não existe leva a pessoa à página dele, que diz o que falta. O mapa que ainda não existe, e "todos" sem
+nenhum pronto, são recusados com uma frase.
 """
 from __future__ import annotations
 
@@ -15,12 +16,15 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from contato import documento_em_pdf as papel
-from contato import estudo_dispensado, tela_do_documento, tela_dos_precos
+from contato import estudo_dispensado, forma_da_compra, tela_do_documento, tela_dos_precos
 from contato import etapas_da_compra as etapas
 from contato import obra
 from contato import tela_da_compra as tc
+from contato import tela_visual as visual
 
 TODOS = "todos"
+SEM_MAPA = "O mapa de preços desta compra ainda não existe. Ele começa na etapa da pesquisa de preços."
+SEM_NENHUM = "Esta compra ainda não tem documento pronto para baixar."
 
 
 def prefeitura_no_papel(cascata: dict) -> str:
@@ -41,8 +45,21 @@ def prontos(compra: dict) -> list[str]:
     return [t for t in _enviados(compra) if t not in fora]
 
 
+def _barrado(compra: dict, tipo: str) -> bool:
+    """Na dispensa por valor com o total acima do limite, só saem em papel o pedido, o mapa dos preços, a folha da obra e o estudo que foi escrito para ela."""
+    return bool(compra.get("dispensa_barrada")) and tipo not in ("pedido", "estudo_tecnico", papel.MAPA, obra.FOLHA)
+
+
+def tem_mapa(compra: dict) -> bool:
+    """Os preços são procurados adiantado, e até a etapa deles o mapa não existe para ninguém. A compra que voltou ao estudo com o valor já fechado, e a dispensa parada pelo limite, continuam com o delas."""
+    onde = (compra.get("dispensa_barrada") or compra["processo"]).get("etapa") or "pedido"
+    return bool(compra["precos"]) and (onde not in estudo_dispensado.ATE_O_ESTUDO or forma_da_compra.valor_fechado(compra))
+
+
 def _enviados(compra: dict) -> list[str]:
     def vai(tipo: str) -> bool:
+        if _barrado(compra, tipo):
+            return False
         if tipo == papel.MAPA:
             return bool(compra["precos"]) and not papel.e_rascunho(compra, tipo)
         if tipo == "estudo_tecnico" and estudo_dispensado.no_lugar_do_estudo(compra):          # a justificativa sai em papel depois de aprovada
@@ -61,8 +78,10 @@ def _um(fonte: Any, usuario_id: int, compra: dict, cascata: dict, tipo: str) -> 
 
 
 def _o_papel(fonte: Any, usuario_id: int, compra: dict, cascata: dict, tipo: str, numero: int, prefeitura: str) -> bytes | None:
+    if _barrado(compra, tipo):
+        return None
     if tipo == papel.MAPA:
-        pesquisa = fonte.precos(usuario_id, numero) if compra["precos"] else None
+        pesquisa = fonte.precos(usuario_id, numero) if tem_mapa(compra) else None
         return papel.mapa(compra, tela_dos_precos.tabela_do_processo(cascata, compra, pesquisa), prefeitura=prefeitura) if pesquisa else None
     if tipo == "pedido":
         return papel.pdf({"compra": compra, "partes": tela_do_documento._do_pedido(compra)}, tipo, prefeitura=prefeitura)
@@ -100,12 +119,14 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         quais = prontos(compra) if tipo == TODOS else [tipo]
         feitos = list(fila.map(lambda t: _um(fonte, usuario_id, compra, cascata, t), quais))
     referencia = compra["processo"]["referencia"].replace("/", "-")
+    if tipo in (TODOS, papel.MAPA) and not any(feitos):          # o que ainda não existe não sai por endereço nenhum
+        return tela._resposta(404, visual.pagina_de_erro("Ainda não há o que baixar", SEM_NENHUM if tipo == TODOS else SEM_MAPA, base, cascata))
     if tipo == TODOS:
         return arquivo(tela, f"Documentos - {referencia}.zip", "application/zip", juntos([(papel.nome_no_papel(compra, t), d) for t, d in zip(quais, feitos, strict=True) if d]))
     if feitos[0] is None and tipo == obra.FOLHA:
         return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}")
     if feitos[0] is None:
-        return tela._redireciona(base, f"{tc.PRECOS if tipo == papel.MAPA else tc.DOCUMENTO}?processo={numero}" + ("" if tipo == papel.MAPA else f"&tipo={tipo}" + ("#falta-no-papel" if tipo in papel.SO_COMPLETO else "")))
+        return tela._redireciona(base, f"{tc.DOCUMENTO}?processo={numero}&tipo={tipo}" + ("#falta-no-papel" if tipo in papel.SO_COMPLETO else ""))
     rascunho = " (rascunho)" if papel.e_rascunho(compra, tipo) else ""
     return arquivo(tela, f"{papel.nome_no_papel(compra, tipo)} - {referencia}{rascunho}.pdf", "application/pdf", feitos[0])
 

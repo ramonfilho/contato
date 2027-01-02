@@ -58,6 +58,7 @@ import importlib
 import io
 import json
 import os
+import random
 import re
 import secrets
 import sys
@@ -156,7 +157,9 @@ class EnvioJaGravado(Exception):
 
 FUNCAO_ANTIGA = "' fora de ["                       # o que a função do banco responde pela operação que ela ainda não tem
 BANCO_CHEIO = "too many connections"               # a função não achou vaga no banco: a operação não rodou, e a página espera e pede de novo
-PRAZO_DA_FILA_S = 22.0                             # quanto a página inteira espera vaga, somando as chamadas. A função da tela tem 30 s
+ESPERA_NA_LINHA_S = {"linha": 5.0, "escolher": 1.5}      # a página larga estas duas antes das outras (tela.js, aos 8 e aos 5 s). Sem vaga até aqui, a busca nem começa: ninguém a leria
+ESPERA_PELOS_PRECOS_S = 5.0      # quanto a página dos preços espera vaga para pesquisar sozinha. Depois disto ela abre com o que há, e o compra.js pede o resto em seguida
+PRAZO_DA_FILA_S = 22.0                            # quanto a página inteira espera vaga, somando as chamadas. A função da tela tem 30 s
 FORMATO_RECUSADO = "EventoInvalido"      # a função do banco recusou os campos do pedido antes de rodar
 FORA_DO_CADASTRO = "usuario fora do cadastro"      # o que a função do banco responde por quem não existe ou está bloqueado (acesso_do_piloto.usuario_por_id)
 
@@ -338,6 +341,10 @@ class Fonte:
         """Dispensa, licitação, fornecedor único, emergência ou ata (contato/forma_da_compra.py). Volta mudou, ou recusado com a frase da regra."""
         return self._chamar("compra.mudar_a_forma", {"usuario_id": usuario_id, "processo_id": compra_id, "forma": forma, "motivo": motivo, **({"visto": visto} if visto else {})})
 
+    def responder_as_intencoes(self, usuario_id: int, compra_id: int, resposta: str | None, qual: str | None) -> dict:
+        """A secretaria entra no registro de preços de outro órgão, ou não (contato/intencoes_de_registro.py). Sem ninguém comprando o item, guarda só a consulta. Volta feito, ou recusado com a frase."""
+        return self._chamar("intencoes.responder", {"usuario_id": usuario_id, "processo_id": compra_id, **({"resposta": resposta} if resposta else {}), **({"qual": qual} if qual else {})})
+
     def seguir_a_sugestao(self, usuario_id: int, compra_id: int) -> bool:
         """A compra que esperava o valor, ou o motivo do pedido na emergência, segue sozinha quando ele chega (contato/compra_em_andamento.py). Verdadeiro quando ela andou."""
         return bool(self._chamar("compra.seguir_a_sugestao", {"usuario_id": usuario_id, "processo_id": compra_id}).get("andou"))
@@ -398,8 +405,23 @@ class Fonte:
 
     def precos(self, usuario_id: int, compra_id: int, so_item: int | None = None, procura: bool = True) -> dict | None:
         """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py), com as empresas consultadas. O item que ninguém pesquisou é pesquisado nesta chamada, e com
-        `procura` falso ele volta como está, sem esperar. Com `so_item`, só ele vem com os preços dentro, e com 0 é o primeiro que falta resolver."""
-        return self._chamar("consultadas.pesquisa", {"usuario_id": usuario_id, "processo_id": compra_id, **({} if procura else {"procura": False}), **({} if so_item is None else {"so_item": so_item})})
+        `procura` falso ele volta como está, sem esperar. Com `so_item`, só ele vem com os preços dentro, e com 0 é o primeiro que falta resolver.
+        A pesquisa espera a vaga dela (contato/vez_da_busca.py) por até ESPERA_PELOS_PRECOS_S, e depois a página abre com o que há. A lista inteira, sem `so_item`, é a da planilha e da folha que vão
+        para o processo: ela espera o que a página puder, e sem vaga sai a página de espera, e não um papel pela metade."""
+        from contato import vez_da_busca
+        pedido = {"usuario_id": usuario_id, "processo_id": compra_id, **({} if so_item is None else {"so_item": so_item})}
+        fim = time.monotonic() + (nuvem.tempo_na_fila() if so_item is None else min(ESPERA_PELOS_PRECOS_S, nuvem.tempo_na_fila()))
+        while procura:
+            pesquisa = self._chamar("consultadas.pesquisa", pedido)
+            if not (pesquisa and pesquisa.get("sem_vez")):
+                return pesquisa
+            pausa = random.uniform(*vez_da_busca.PERGUNTA_DE_NOVO_S)
+            if time.monotonic() + pausa > fim:
+                if so_item is None:
+                    raise SemVaga("consultadas.pesquisa: as vagas da busca de precos estao ocupadas")
+                break
+            time.sleep(pausa)
+        return self._chamar("consultadas.pesquisa", {**pedido, "procura": False})
 
     def precos_do_item(self, usuario_id: int, compra_id: int, item_id: int) -> dict | None:
         """O item que a pessoa abriu, com os preços, as respostas e as empresas consultadas."""
@@ -411,10 +433,11 @@ class Fonte:
 
     def preparar_precos(self, usuario_id: int, compra_id: int) -> dict:
         """Confere os itens que faltam (contato/preparo_dos_precos.py). Volta {prontos, faltam}. O modelo fora do ar não segura a página: ela abre com a pesquisa que o banco faz sozinho."""
-        from contato import juiz_da_base_de_leitura as juiz, preparo_dos_precos
+        from contato import juiz_da_base_de_leitura as juiz, preparo_dos_precos, vez_da_busca
         parametro = _parametro_do_juiz()
+        na_vez = vez_da_busca.esperando_a_vez(self._chamar, preparo_dos_precos.PRAZO_S, lambda: juiz.ErroDoJuiz("a vaga da busca de precos nao chegou"))
         try:
-            feito = preparo_dos_precos.preparar(self._chamar, usuario_id, compra_id, juiz.chave_do_parametro(parametro)) if parametro else {}
+            feito = preparo_dos_precos.preparar(na_vez, usuario_id, compra_id, juiz.chave_do_parametro(parametro)) if parametro else {}
         except juiz.ErroDoJuiz as erro:
             print(para_o_log(f"[tela-do-piloto] preparo dos precos: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
             feito = {}
@@ -471,7 +494,11 @@ class Fonte:
 
     def candidatos(self, texto: str, nomes: list[str]) -> list[dict]:
         """Os itens do catálogo que o modelo lê para escolher o da linha (pedido.candidatos)."""
-        return self._chamar("pedido.candidatos", {"texto": texto, "nomes": nomes})["itens"]
+        while (r := self._chamar("pedido.candidatos", {"texto": texto, "nomes": nomes})).get("sem_vez"):      # as vagas das buscas estão ocupadas (contato/vez_da_busca.py)
+            if (pausa := nuvem.pausa_na_fila(0)) > nuvem.tempo_na_fila():
+                raise SemVaga("pedido.candidatos: as vagas das buscas estao ocupadas")
+            time.sleep(pausa)
+        return r["itens"]
 
     def medidas(self, texto: str, rotulo: str, codigos: list[int]) -> list[dict]:
         """Um item do catálogo por medida, para a pergunta da medida que falta no pedido (pedido.medidas)."""
@@ -493,6 +520,10 @@ class Fonte:
     def trocar_item(self, usuario_id: int, compra_id: int, itens: list[dict], visto: int) -> dict:
         """Troca os itens do pedido já aberto: {trocou: quantas linhas} (contato/troca_do_item.py)."""
         return self._chamar("compra.trocar_item", {"usuario_id": usuario_id, "processo_id": compra_id, "itens": itens, "visto": visto})
+
+    def texto_certo(self, usuario_id: int, compra_id: int, campos: dict[str, str]) -> dict:
+        """O texto escrito à mão continua certo depois da edição do pedido que a página mostrava."""
+        return self._chamar("compra.texto_certo", {"usuario_id": usuario_id, "processo_id": compra_id, "qual": campos.get("qual", ""), "troca": _inteiro(campos.get("troca", ""), 0, 0, 10 ** 9)})
 
     def cancelar_o_pedido(self, usuario_id: int, compra_id: int) -> dict:
         return self._chamar("compra.cancelar", {"usuario_id": usuario_id, "processo_id": compra_id})
@@ -1301,6 +1332,12 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
     if not central and cascata["usuario"].get("cria_acessos") is not True:
         return nao_ha()
 
+    def da_compra() -> dict | None:
+        """A compra de onde a pessoa veio, pelo campo Quem pede. O banco só a devolve a quem a vê, e o número de outra secretaria é como se não viesse."""
+        numero = _inteiro((_consulta(evento) if metodo == "GET" else campos).get("compra", ""), 0, 0, 10 ** 9 - 1)
+        compra = fonte.compra(usuario_id, numero) if numero else None
+        return compra["processo"] if compra else None
+
     def pagina(codigo: int = 200, **mais: Any) -> dict:
         if codigo != 200 and _sem_sair(evento):      # o formulário com senha não sai da página: a frase entra no campo, e o que a pessoa escreveu continua lá
             return _em_json(codigo, {"erros": {mais["campo_errado"]: mais["erro"]}} if mais.get("campo_errado") else {"aviso": mais["erro"]})
@@ -1308,7 +1345,7 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
         if lista.get("listou") is False:            # o poder foi tirado agora há pouco, e a cascata guardada ainda não sabe
             fonte.esquecer_cascata(usuario_id)
             return nao_ha()
-        return _resposta(codigo, usuarios_na_tela.pagina(base=base, cascata=cascata, usuarios=lista.get("usuarios", []), ficaram=lista.get("nomes_que_ficaram", 0), token=cascata["token"], **mais))
+        return _resposta(codigo, usuarios_na_tela.pagina(base=base, cascata=cascata, usuarios=lista.get("usuarios", []), ficaram=lista.get("nomes_que_ficaram", 0), token=cascata["token"], da_compra=da_compra(), **mais))
 
     def dos_nomes(codigo: int = 200, **mais: Any) -> dict:
         lidos = fonte.nomes_que_ficaram(usuario_id)
@@ -1383,7 +1420,10 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
             fonte.nomear_aprovador(usuario_id, int(retorno["id"]), aprova, valores["secretaria"])
         fonte.esquecer_cascata(usuario_id)  # quem grava usuário não deixa cascata guardada para trás (a lista de processos nunca é guardada)
         novo = _inteiro(str(retorno.get("id") or ""), 0, 0, 10 ** 9)
-        return {**_redireciona(base, f"/usuarios?feito=criado&quem={novo}"), "registro": {"detalhe": f"criado-{novo}"}}
+        volta = da_compra()                 # quem veio de um pedido volta a ele, com a pessoa nova já escolhida, quando ela é da secretaria que pede
+        no_pedido = volta and valores["papel"] != "central" and valores["secretaria"] == volta["secretaria_slug"]
+        para = f"/completar?processo={volta['id']}&cadastrada={novo}" if no_pedido else f"/usuarios?feito=criado&quem={novo}" + (f"&compra={volta['id']}" if volta else "")
+        return {**_redireciona(base, para), "registro": {"detalhe": f"criado-{novo}"}}
     if retorno.get("motivo") == "negado":
         return nao_ha()
     if retorno.get("motivo") == "email_repetido":
@@ -1408,6 +1448,8 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     Cada número do catálogo entra uma vez só no pedido (_linha_repetida)."""
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
+    if metodo == "POST" and (espera := ESPERA_NA_LINHA_S.get(_formulario(evento).get("acao", ""))):
+        nuvem.esperar_vaga_ate(time.monotonic() + espera)
     cascata = _cascata(fonte, usuario_id, segredo, sessao)
     central = cascata["usuario"]["papel"] == "central"
     token = cascata["token"]

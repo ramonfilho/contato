@@ -162,7 +162,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, de: str, digitado: dict[st
     corpo = (f'{visual.aviso_certo(aviso, tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>As três liberações que vêm de fora</h1></div>'
              f'<p class="sub">{_e(p["referencia"])}{f" · {visual.reais(visual.Decimal(str(total)))}" if total is not None else ""}</p><p class="o-que-entra">{O_QUE_ENTRA}{COM_RESSALVA if ressalva else ""}</p>'
              f'{segue}<ol class="liberacoes">{cartoes}</ol><p class="quieto">O registro daqui é a conferência de cada resposta. A assinatura que vale é a do SEI.</p>'
-             f'<div class="acoes-linha">{tc.botao_de_voltar(base, compra, de)}</div>')
+             f'<div class="acoes-linha">{tc.botao_de_voltar(base, compra, de)}</div>{tc.historico_no_fim(compra)}')
     return tc.moldura("As três liberações", corpo, base=base, cascata=cascata, compra=compra, aqui="aprovacoes")
 
 

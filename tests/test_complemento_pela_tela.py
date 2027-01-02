@@ -287,7 +287,7 @@ def test_quem_nao_tem_unidade_no_orcamento_escreve_a_dotacao_a_mao(con, fonte, m
         assert volta["statusCode"] == 400 and frase in html.unescape(volta["body"]), escrito
     codigo = "1021.04.122.0001.2001.33903000"
     assert tratar(fonte, "/completar", "POST", certo | {"dotacao_outra": codigo}, sessao=chefia)["statusCode"] == 303
-    assert f"A dotação indicada para a despesa é a {codigo}, a confirmar pela CCOAF antes da reserva." in tratar(fonte, "/compra", consulta=f"processo={numero}", sessao=chefia)["body"]
+    assert f"A dotação indicada para a despesa é a {codigo}." in tratar(fonte, "/compra", consulta=f"processo={numero}", sessao=chefia)["body"]
 
 
 def test_a_pagina_recusada_guarda_tudo_o_que_a_pessoa_enviou(con, fonte, saude, pedido):  # noqa: F811

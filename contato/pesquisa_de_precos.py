@@ -26,7 +26,7 @@ from contextlib import contextmanager
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from contato import acesso_do_piloto, busca_de_precos, db, etapas_da_compra, juiz_dos_precos, respostas_guardadas
+from contato import acesso_do_piloto, busca_de_precos, db, etapas_da_compra, juiz_dos_precos, respostas_guardadas, vez_da_busca
 from contato.cpf_no_texto import sem_cpf
 
 VALE_A_COTACAO = 180        # dias: o preço pedido à empresa vale por seis meses (decreto 826/2023, art. 5º, IV)
@@ -90,14 +90,21 @@ def _com_nomes(v: db.Conexao, achados: Sequence[dict]) -> list[dict[str, Any]]:
              **{k: nomes[l["id"]][k] for k in ("orgao", "cidade", "uf", "empresa", "cnpj")}} for l in achados]
 
 
-def pesquisar(a: db.Conexao, usuario_id: int, processo_id: int, itens: Sequence[dict], hoje: dt.date) -> int:
-    """Procura e guarda o preço dos itens dados, até PROCURA_POR_VEZ_S. O que sobra fica para a chamada seguinte. Devolve quantos itens foram pesquisados."""
-    comeco = time.monotonic()
-    for feitos, i in enumerate(itens):
-        if feitos and time.monotonic() - comeco >= PROCURA_POR_VEZ_S:
-            return feitos
-        _gravar(a, usuario_id, processo_id, i, busca_de_precos.achar(a, _texto(i), i["unidade"] or "unidade", hoje, float(i["quantidade"])))
-    return len(itens)
+def procurar(v: db.Conexao, itens: Sequence[dict], hoje: dt.date) -> list[dict]:
+    """Os itens dados, cada um com os preços achados em "achados", até PROCURA_POR_VEZ_S. O que sobra fica para a chamada seguinte. Só lê: toda gravação do sistema espera a mesma trava (db.escrever), e a
+    procura que rodava dentro dela parava as gravações de todas as pessoas (02/01/2027)."""
+    comeco, achados = time.monotonic(), []
+    for i in itens:
+        if achados and time.monotonic() - comeco >= PROCURA_POR_VEZ_S:
+            break
+        achados.append({**i, "achados": busca_de_precos.achar(v, _texto(i), i["unidade"] or "unidade", hoje, float(i["quantidade"]))})
+    return achados
+
+
+def pesquisar(a: db.Conexao, usuario_id: int, processo_id: int, itens: Sequence[dict], hoje: dt.date) -> None:
+    """Guarda o que `procurar` achou. O site de teste troca esta função por uma com preços inventados (contato/redator_de_exemplo.py)."""
+    for i in itens:
+        _gravar(a, usuario_id, processo_id, i, i["achados"])
 
 
 def _gravar(a: db.Conexao, usuario_id: int, processo_id: int, item: dict, achados: Sequence[dict] = (), conferido: bool = False, sem_comparacao: str | None = None) -> None:
@@ -194,14 +201,19 @@ def _o_item(a: db.Conexao, processo_id: int, item_id: int) -> dict[str, Any]:
 
 def candidatos(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, nomes: Any = (), tipo: dict | None = None, conta: bool = True) -> dict[str, Any]:
     """As compras que o modelo vai conferir para um item, sem o preço delas. `tipo` é a resposta de juiz_dos_precos.do_item: vale a primeira já dada para este item, e os nomes saem dela.
-    `dito` e `pensado` são as respostas que o modelo já deu sobre cada compra, e ele não é perguntado de novo."""
+    `dito` e `pensado` são as respostas que o modelo já deu sobre cada compra, e ele não é perguntado de novo.
+    A busca só roda com uma vaga dos preços, que são as mesmas para todas as pessoas, e sem ela volta vez_da_busca.SEM_VEZ (contato/vez_da_busca.py)."""
+    if not vez_da_busca.ha_vaga(con, vez_da_busca.DOS_PRECOS):
+        return vez_da_busca.SEM_VEZ
     if tipo is not None:
         nomes = _guardar_o_tipo(con, usuario_id, processo_id, item_id, tipo)["nomes"]
     if not isinstance(nomes, (list, tuple)) or len(nomes) > 3 or not all(isinstance(n, str) and len(n) <= 80 for n in nomes):
         raise PesquisaInvalida("A procura aceita até 3 outros nomes, de até 80 letras.")
-    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-        item = _o_item(a, processo_id, item_id)
-        achados = busca_de_precos.para_conferir(a, _texto(item), _hoje(), nomes)
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:      # só lê, e por isso não pega a trava das gravações (db.escrever)
+        item = _o_item(v, processo_id, item_id)
+        if not vez_da_busca.pegar(v, vez_da_busca.DOS_PRECOS):
+            return vez_da_busca.SEM_VEZ
+        achados = busca_de_precos.para_conferir(v, _texto(item), _hoje(), nomes)
     lista = [{"id": l["id"], "nota": round(l["nota"], 3), "unidade": l["unidade"], "descricao": l["descricao"]} for l in achados]
     para_o_juiz, prefeitura = _para_o_juiz(item), acesso_do_piloto.numero_da_prefeitura(con, usuario_id)
     for c in lista:
@@ -242,17 +254,22 @@ def _escolher(a: db.Conexao, item: dict, conferencia: Sequence[dict]) -> list[di
     return busca_de_precos.escolher_conferidos([{**linhas[c["id"]], **c} for c in conferencia if c["id"] in linhas], _hoje(), float(item["quantidade"]))
 
 
-def _o_que_ja_foi_dito(con: db.Conexao, usuario_id: int, processo_id: int, itens: Sequence[dict]) -> dict[int, list[dict]]:
-    """Quando o modelo caiu no meio, o que ele já disse vale mais do que a busca sozinha: {item: conferência}, só do item em que ele respondeu sobre todas as compras achadas."""
+def _o_que_ja_foi_dito(con: db.Conexao, usuario_id: int, processo_id: int, itens: Sequence[dict]) -> tuple[dict[int, list[dict]], set[int]]:
+    """Quando o modelo caiu no meio, o que ele já disse vale mais do que a busca sozinha: {item: conferência}, só do item em que ele respondeu sobre todas as compras achadas.
+    Com ele vão os itens que não acharam vaga para essa busca. Eles ficam para a chamada seguinte, e a busca sozinha não passa na frente do que o modelo disse."""
     prefeitura = acesso_do_piloto.numero_da_prefeitura(con, usuario_id)
     chaves = {i["id"]: juiz_dos_precos.chave_do_item(_para_o_juiz(i)) for i in itens}
-    tipos, saida = _ja_ditas(con, "tipo_do_item", list(chaves.values()), prefeitura, conta=False), {}
+    tipos, saida, sem_vaga = _ja_ditas(con, "tipo_do_item", list(chaves.values()), prefeitura, conta=False), {}, set()
     for i in itens:
         if (tipo := tipos.get(chaves[i["id"]])) and not tipo["so_deste_contrato"]:
-            compras = candidatos(con, usuario_id, processo_id, item_id=i["id"], tipo=tipo, conta=False)["candidatos"]
+            r = candidatos(con, usuario_id, processo_id, item_id=i["id"], tipo=tipo, conta=False)
+            if r.get("sem_vez"):
+                sem_vaga.add(i["id"])
+                continue
+            compras = r["candidatos"]
             if compras and all(c["dito"] for c in compras):
                 saida[i["id"]] = [{"id": c["id"], "nota": c["nota"], **(c["pensado"] or c["dito"])} for c in compras]
-    return saida
+    return saida, sem_vaga
 
 
 def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, conferencia: Any = (), sem_comparacao: str | None = None, final: bool = True, como_estava: str | None = None,
@@ -408,19 +425,35 @@ def _o_que_mudou(item: dict, antes: dict, depois: dict, acoes: Sequence[dict], h
 
 def ler(con: db.Conexao, usuario_id: int, processo_id: int, procura: bool = True) -> dict[str, Any] | None:
     """A pesquisa inteira para a tela, ou None quando a compra não existe ou é de outra secretaria. O item sem pesquisa é pesquisado aqui mesmo.
-    Com `procura` falso nada é pesquisado nem gravado, e o item sem pesquisa vem com falta "sem_pesquisa": é a leitura de quem acompanha os preços chegando."""
+    Com `procura` falso nada é pesquisado nem gravado, e o item sem pesquisa vem com falta "sem_pesquisa": é a leitura de quem acompanha os preços chegando.
+    A pesquisa daqui usa as mesmas vagas do preparo. Sem vaga para item nenhum volta vez_da_busca.SEM_VEZ, e quem espera e pergunta de novo é a tela (Fonte.precos, em contato/tela_do_piloto.py)."""
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         itens = _itens(v, processo_id)
         if not itens:
             return None
         historia = _historia(v, processo_id, itens)
     if procura and (novos := [i for i in itens if not historia[i["id"]]["vale"]]):
-        pergunta, ditas = _ainda_pesquisa(con, usuario_id, processo_id), _o_que_ja_foi_dito(con, usuario_id, processo_id, novos)
+        if not vez_da_busca.ha_vaga(con, vez_da_busca.DOS_PRECOS):      # antes de qualquer outro trabalho
+            return vez_da_busca.SEM_VEZ
+        pergunta, (ditas, sem_vaga) = _ainda_pesquisa(con, usuario_id, processo_id), _o_que_ja_foi_dito(con, usuario_id, processo_id, novos)
         with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-            if pergunta(a):
-                for i in (i for i in novos if i["id"] in ditas):
-                    _gravar(a, usuario_id, processo_id, i, _escolher(a, i, ditas[i["id"]]))
-                pesquisar(a, usuario_id, processo_id, [i for i in novos if i["id"] not in ditas], _hoje())
+            segue = pergunta(a)
+        if segue:
+            achados, sozinhos = [], [i for i in novos if i["id"] not in ditas and i["id"] not in sem_vaga]
+            if sozinhos:
+                with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+                    if vez_da_busca.pegar(v, vez_da_busca.DOS_PRECOS):
+                        achados = procurar(v, sozinhos, _hoje())
+            if not ditas and not achados:
+                return vez_da_busca.SEM_VEZ
+            with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+                if pergunta(a):      # a compra pode ter andado durante a procura
+                    # e o preço de um item pode ter chegado, do preparo ou de outra página. Fica o que chegou: a linha gravada depois dele seria lida como um pedido de pesquisa nova (_historia), que ninguém fez
+                    agora = _historia(a, processo_id, novos)
+                    sem_preco = {i["id"] for i in novos if not agora[i["id"]]["vale"]}
+                    for i in (i for i in novos if i["id"] in ditas and i["id"] in sem_preco):
+                        _gravar(a, usuario_id, processo_id, i, _escolher(a, i, ditas[i["id"]]))
+                    pesquisar(a, usuario_id, processo_id, [i for i in achados if i["id"] in sem_preco], _hoje())
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         lista = _montar(v, processo_id, itens)
     return {"itens": lista, "total": sum((i["total"] for i in lista if i["total"] is not None), Decimal("0.00")), "faltam": sum(1 for i in lista if i["falta"])}

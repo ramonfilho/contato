@@ -23,6 +23,7 @@ from urllib.parse import quote
 from contato import documento_em_pdf, estudo_dispensado, falta_no_pedido, forma_da_compra, nuvem, obra
 from contato import etapas_da_compra as etapas
 from contato import tela_da_compra as tc
+from contato import tela_das_intencoes
 from contato import tela_visual as visual
 from contato.avisos_da_compra import dia as dia_gravado
 from contato.documento_em_pdf import blocos
@@ -507,6 +508,8 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
                            if contexto["pode"] and not na_obra and not contexto["colado"] else "")
                 fim = (f'<section class="fim-do-documento" id="fim">{f"<h2>{_e(titulo)}</h2>" if titulo else ""}{botoes}<div class="acoes-linha">{tc.botao_de_baixar(base, compra, tipo)}{de_novo}{tc.botao_de_voltar(base, compra, de)}</div></section>'
                        + _relatorio(partes))
+    if tipo == "estudo_tecnico":
+        alto += tela_das_intencoes.caixa(base, cascata, compra, de)
     if partes:
         corpo = f'<div class="folha"><article class="texto">{"".join(_parte(p, contexto) for p in partes)}</article>{_indice(partes)}</div>'
     # a barra que acompanha a leitura: some quando o fim do documento, com os mesmos botões, aparece na tela
@@ -519,8 +522,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
              f'<p class="sub">{_e(compra["processo"]["referencia"])}{escrito}</p>{alto}{_abas(base, compra, tipo, de)}{corpo}{acompanha}{fim}')
     if tipo == "pedido":
         miolo += f'<section class="fim-do-documento" id="fim"><div class="acoes-linha">{tc.botao_de_baixar(base, compra, tipo)}{tc.botao_de_voltar(base, compra, de)}</div></section>'
-    miolo += f'<div class="historico-no-fim">{tc._historico(compra)}</div>'          # no fim de toda página, também nas de redação (Ramon, 02/01/2027, às 09:01:17)
-    return tc.moldura(nome, miolo, base=base, cascata=cascata, compra=compra, aqui=tipo)
+    return tc.moldura(nome, miolo + tc.historico_no_fim(compra), base=base, cascata=cascata, compra=compra, aqui=tipo)
 
 
 def _pedaco(tela: Any, fonte: Any, usuario_id: int, lido: dict, tipo: str, de: str, base: str, cascata: dict) -> dict:
@@ -601,6 +603,11 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             if fonte.desfazer_troca(usuario_id, numero, tipo, tela._inteiro(campos.get("troca", ""), 0, 0, 10 ** 9)).get("desfez"):
                 return tela._redireciona(base, f"{aqui}&feito=desfez#o-dado-mudou")
             erro = "Estas partes já mudaram depois da troca, e nada foi desfeito. O texto de agora está aqui."
+        elif acao == tela_das_intencoes.ACAO and tipo == "estudo_tecnico":
+            r = fonte.responder_as_intencoes(usuario_id, numero, *tela_das_intencoes.separar(campos.get(tela_das_intencoes.CAMPO, "")))
+            if r.get("feito"):
+                return tela._redireciona(base, f"{aqui}#intencoes")
+            erro = tc.a_recusa(r["recusado"]) if "recusado" in r else "Nada foi gravado. A página mostra como a compra está."
         elif acao == "devolver_o_termo":
             if fonte.devolver_o_termo(usuario_id, numero).get("feito"):
                 return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=devolveu")
@@ -619,6 +626,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     lido = fonte.documento(usuario_id, numero, tipo if tipo != "pedido" else "estudo_tecnico", depois_de)
     if lido is None:
         return tc.nao_achou(tela, base, cascata)
+    if metodo == "GET" and lido["compra"].get("dispensa_barrada") and tipo not in ("pedido", "estudo_tecnico") and consulta.get("pedaco") != "1":          # o texto fica guardado, e a página da compra diz o que falta
+        return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}")
     if metodo == "GET" and tipo == "estudo_tecnico" and tc.estudo_por_confirmar(cascata, lido["compra"]):
         return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}")
     if consulta.get("pedaco") == "1" and tipo != "pedido":

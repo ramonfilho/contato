@@ -84,6 +84,22 @@ def juntas(ditos: list[str]) -> str:
     return " e ".join(x for x in (", ".join(ditos[:-1]), *ditos[-1:]) if x)
 
 
+# nos documentos a frase da verba termina assim. Na página da compra este pedaço não sai (Ramon, 02/01/2027, ponto 73.10)
+A_CONFIRMAR = ", a confirmar pela CCOAF antes da reserva"
+
+
+def com_o_nome(valor: Mapping[str, Any] | None) -> str:
+    """Como o histórico diz a verba: o nome que a página do pedido mostra, e o código. O código que a pessoa digitou, sem os nomes da lei, leva o nome do tipo de gasto que está nele."""
+    if (valor or {}).get("registro_de_precos"):
+        return "registro de preços"
+    return juntas([", ".join(x for x in (nome(v) or codigo_da_dotacao.NATUREZAS.get(codigo_da_dotacao.ler(v["codigo"]).natureza, "").capitalize(), v["codigo"]) if x) for v in lista(valor)])
+
+
+def nome(v: Mapping[str, Any]) -> str:
+    """O nome da ação e o do tipo de gasto, como no quadro da página do pedido. Vazio quando a verba não traz nenhum."""
+    return ". ".join(p[:1].upper() + p[1:] for p in (str(v.get("nome_da_acao") or ""), str(v.get("natureza") or "")) if p)
+
+
 def em_linha(valor: Mapping[str, Any] | None) -> str:
     """O que entra no lugar da marca no meio de uma frase."""
     return EM_CADA_CONTRATO if (valor or {}).get("registro_de_precos") else juntas(codigos(valor)) or SEM_VERBA
@@ -98,7 +114,7 @@ def frase(valor: Mapping[str, Any] | None, confirmado: bool = True) -> str:
         return f"A despesa ainda não tem dotação: {SEM_VERBA}."
     varias = len(ditas) > 1
     if confirmado:
-        return f"{'As dotações indicadas para a despesa são' if varias else 'A dotação indicada para a despesa é a'} {juntas(ditas)}, a confirmar pela CCOAF antes da reserva."
+        return f"{'As dotações indicadas para a despesa são' if varias else 'A dotação indicada para a despesa é a'} {juntas(ditas)}{A_CONFIRMAR}."
     return f"{'As dotações sugeridas' if varias else 'A dotação sugerida'} pelo sistema para a despesa {'são' if varias else 'é a'} {juntas(ditas)}. A secretaria ainda não confirmou."
 
 

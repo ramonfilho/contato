@@ -44,6 +44,17 @@ def sem_rede_para_a_ptax(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def sem_rede_para_as_intencoes(monkeypatch):
+    """Nenhum teste chama a API de dados abertos do governo. Em 02/01/2027 o teste do relógio dos pagamentos, que passou a fazer a cópia das intenções, fez umas 265 chamadas de verdade."""
+    from contato import copia_das_intencoes
+
+    def falha(_endereco):
+        raise AssertionError("teste sem resposta gravada tentou chamar a API do governo")
+
+    monkeypatch.setattr(copia_das_intencoes, "buscar_na_rede", falha)
+
+
+@pytest.fixture(autouse=True)
 def custo_de_ia_de_um_teste_so():
     """O custo que um teste anotou não vai ao banco no pedido de outro (carga_mapa/rodada.py)."""
     from carga_mapa import rodada

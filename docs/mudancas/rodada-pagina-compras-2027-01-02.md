@@ -12,3 +12,7 @@
 - No painel das etapas, a linha Pedido diz quais campos ficaram vazios (`seguiu_sem` em `contato/falta_no_pedido.py`), com o botão Completar o pedido, que abre a página do pedido no primeiro campo vazio (`#primeiro-vazio`, em `compra.js`). Na barra das 9 etapas, a mesma frase está na dica da etapa 1. O modelo não conta como campo vazio.
 - O mapa de preços só conta como pronto depois da etapa dos preços (`e_rascunho` em `contato/documento_em_pdf.py`). A procura começa adiantada, e por isso ele aparecia antes.
 - Falta preencher, Falta enviar e Falta papel ficam em cinza e sem símbolo.
+- O quadro Avisos e a busca aparecem sempre, com qualquer número de compras. Sem nada a avisar, o quadro diz "Nenhum aviso agora.".
+- O histórico diz quem trocou o endereço da entrega, o motivo ou a verba, quando, o que era e o que ficou (`trocas` em `contato/endereco_e_motivo.py`). Cada troca já era uma linha de `complemento_do_pedido`, e por isso aparecem também as de antes de hoje. Sem gravação nova e sem migração.
+- O quadro Avisos diz quantas compras esperam pela pessoa, qual é a mais antiga e o botão "Continuar a compra", também quando ela chegou hoje (`da_espera` em `contato/avisos_da_compra.py`). "Nenhum aviso agora." só aparece quando nada espera. Há um espaço entre o quadro e a busca.
+- No histórico, a troca da verba traz o nome junto do código, como na página do pedido (`com_o_nome` em `contato/verba_da_compra.py`). O código digitado sem os nomes da lei leva o nome do tipo de gasto.

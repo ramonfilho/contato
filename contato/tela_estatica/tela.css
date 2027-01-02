@@ -126,14 +126,17 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 .filtros .tabela-plano ::placeholder{color:var(--bring-muted);opacity:1}
 .filtros .tabela-plano td>*+*{margin-top:8px}.filtros .tabela-plano td>.lista-que-abre{margin-top:0}.filtros .tabela-plano td p{margin-bottom:0}
 .lista-que-abre[hidden]{display:none}.filtros .tabela-plano .lista-que-abre>ul{left:auto;right:0;width:min(720px,calc(100vw - 96px))}
-.outro-item summary{width:max-content;max-width:100%;color:var(--bring-primary);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+/* Procurar outro termo é um botão com borda, da altura do vizinho (Decisão 422) */
+.outro-item summary{display:inline-flex;align-items:center;vertical-align:top;width:max-content;list-style:none;cursor:pointer}.outro-item summary::-webkit-details-marker{display:none}
 .outro-item>div{display:grid;gap:8px;margin-top:8px;padding:12px;background:var(--bring-bg);border-radius:10px}.outro-item p:empty{display:none}
 .campo-e-botao{display:flex;gap:8px;align-items:center}.filtros .tabela-plano .campo-e-botao input{flex:1 1 0}
 .trocou{display:flex;gap:6px;align-items:flex-start;color:#0E5A17;font-weight:600}.trocou .ic{margin-top:4px}.trocou[hidden],[data-segue-sozinho][hidden]{display:none}
 [data-tem-cpf],[data-repetido]{font-weight:600}
 /* as duas saídas da linha, sempre à vista: procurar outro termo e seguir com o texto dela */
 .acoes-da-linha{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}.acoes-da-linha .outro-item[open]{flex:1 1 100%}.filtros .tabela-plano .acoes-da-linha [hidden]{display:none}
-.filtros .acoes-da-linha>.br-button{max-width:100%;height:auto;min-height:36px;padding-block:3px;white-space:normal}
+.filtros .acoes-da-linha>.br-button,.filtros .outro-item>summary{max-width:100%;height:auto;min-height:36px;padding-block:3px;white-space:normal}
+/* a borda tem 12 pontos a mais do que o texto tinha, e eles saem dos espaços, para a linha do pedido não crescer no computador */
+@media(min-width:1181px){.filtros .tabela-plano td>.acoes-da-linha{row-gap:5px;margin-top:5px;margin-bottom:-6px}}
 /* o botão que diz o que falta não aceita o clique, e a frase dele se lê como as outras */
 .filtros .acoes [value=abrir][aria-disabled=true]:not([data-ui-esperando]){background:#E3E9ED;color:#3D4C59;cursor:not-allowed}
 .mais-linhas{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}.mais-linhas [hidden]{display:none}.mais-linhas span{color:var(--bring-muted)}
@@ -190,8 +193,8 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 .vazio .br-button{margin-top:6px}
 .br-message.danger{display:flex;gap:12px;align-items:flex-start;background:#FDEDEA;color:#6B0E00;border-left:6px solid var(--err);border-radius:10px;padding:14px 16px;margin-bottom:12px}
 .br-message.danger .icon{color:var(--err)}.br-message .content{flex:1;display:grid}
-.br-message.warning{display:flex;gap:12px;align-items:flex-start;background:#FFF5C2;color:#2B2300;border-left:6px solid var(--warn);border-radius:10px;padding:14px 16px;margin-bottom:12px}
-.br-message.warning :is(.icon,.content){margin:0;padding:0;min-width:0}.br-message.warning .icon{width:auto}.br-message[hidden]{display:none}
+.br-message.warning{display:flex;gap:12px;align-items:flex-start;background:#F1F4F7;color:#26323C;border-left:6px solid #8A9BA8;border-radius:10px;padding:14px 16px;margin-bottom:12px}
+.br-message.warning :is(.icon,.content){margin:0;padding:0;min-width:0}.br-message.warning .icon{display:none}.ui-faixa[data-ui-aviso="atencao"]{border-color:#8A9BA8!important;background:#F1F4F7!important}.ui-faixa[data-ui-aviso="atencao"]>.ui-icone{display:none}.br-message[hidden]{display:none}
 .br-message .message-title{font-weight:600}
 @keyframes brilho{to{background-position:-300% 0}}
 

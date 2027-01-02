@@ -1,6 +1,6 @@
 """Os leitores do portal federal de compras (PNCP) que rodam FORA da rede privada, sem banco e sem segredo (18/12/2026).
 
-Entrada: o evento de uma das quatro operações da função carga-mapa-compras-leitor (contato/lambdas/compras_leitor.py), a
+Entrada: o evento de uma das cinco operações da função carga-mapa-compras-leitor (contato/lambdas/compras_leitor.py), a
 configuração da instância (instancias/compras.toml: [piloto], com o nome da função do banco do piloto e o CNPJ do Município) e o dia
 de hoje. A mesma entrada vale para o relógio da nuvem e para o disparo simulado: o relógio só manda um evento, e quem
 quiser provar a rotina manda o mesmo evento à mão.
@@ -24,6 +24,8 @@ plano_anual.gravar), igual à cópia noturna (contato/compras_contratos.py).
    na segunda recusa vai para a lista visível (recusas_do_portal.lista) e os outros são lidos.
 4- pagamentos.ler: os pagamentos da prefeitura a cada credor, lidos por contato/pagamentos_do_municipio.py. O relógio chama às 5, 7, 9 e 11 horas, com
    tenta_ate = 11, e só a primeira rodada que lê tudo vai ao portal até o fim: as seguintes do dia não pedem nada (contato/lambdas/compras_leitor.py).
+5- intencoes.copiar: quem está abrindo registro de preços no país, dos dados abertos do governo (contato/copia_das_intencoes.py). O relógio dos pagamentos a faz antes deles, uma vez por dia útil,
+   e esta operação é o disparo à mão, que serve também para a primeira carga.
 As compras não são lidas aqui: quem as traz é a cópia das 23:50 (contato/compras_da_copia.py), da lista que a captação lê do Brasil
 inteiro. Os arquivos delas são do leitor único das 00:30 (contato/leitor_da_noite.py).
 Saída: um dicionário com `completo` (false quando ficou pela metade), `pendentes`, as contagens e o resumo. Falha do portal
@@ -42,6 +44,7 @@ from carga_mapa import pncp
 from contato.nova_tentativa import com_nova_tentativa
 from contato import (
     config,
+    copia_das_intencoes,
     documentos_da_compra_leitor,
     nuvem,
     pagamentos_do_municipio,
@@ -238,18 +241,19 @@ def _plano_e_secretarias(pedir: Pedir, cliente: Mapping[str, Any], hoje: dt.date
             **{campo: portal[campo] + secretarias[campo] for campo in ("pendentes", "falharam")}}
 
 
-# ---------- a porta das quatro operações ----------
+# ---------- a porta das cinco operações ----------
 
-OPERACOES = ("plano.ler", "plano.rotina", "plano.secretarias", "pagamentos.ler")
+OPERACOES = ("plano.ler", "plano.rotina", "plano.secretarias", "pagamentos.ler", "intencoes.copiar")
 CAMPOS = {"plano.ler": {"hoje", "cnpj", "ano"}, "plano.rotina": {"hoje", "modo"}, "plano.secretarias": {"hoje", "cnpj"},
-          "pagamentos.ler": {"hoje", "desde", "tenta_ate"}}
+          "pagamentos.ler": {"hoje", "desde", "tenta_ate"}, "intencoes.copiar": {"hoje"}}
 MODOS = ("anual", "mensal")
 
 
 def rodar(op: str, argumentos: Mapping[str, Any], cliente: Mapping[str, Any], pedir: Pedir, *, prazo: Prazo,
           cliente_do_plano: pncp.Cliente | None = None,
           dormir: Callable[[float], None] = time.sleep,
-          portal_de_pagamentos: pagamentos_do_municipio.Portal | None = None) -> dict:
+          portal_de_pagamentos: pagamentos_do_municipio.Portal | None = None,
+          portal_das_intencoes: copia_das_intencoes.Portal | None = None) -> dict:
     """Valida o evento e roda a operação. Evento com campo fora da lista, CNPJ que não é do cliente ou data mal escrita é recusado."""
     if op not in OPERACOES:
         raise ValueError(f"operacao {op!r} fora de {list(OPERACOES)}")
@@ -281,6 +285,8 @@ def rodar(op: str, argumentos: Mapping[str, Any], cliente: Mapping[str, Any], pe
             except ValueError:
                 raise ValueError("desde tem de ser um mes AAAA-MM, no maximo 36 meses antes de hoje") from None
         return pagamentos_do_municipio.ler_e_gravar(portal, pedir, hoje, meses, prazo=prazo)
+    if op == "intencoes.copiar":
+        return copia_das_intencoes.ler_e_gravar(portal_das_intencoes or copia_das_intencoes.Portal(dormir=dormir), pedir, hoje, prazo)
     if op == "plano.secretarias":
         return _plano_e_secretarias(pedir, cliente, hoje, prazo, cnpj=cnpj, cliente_do_plano=cliente_do_plano, so_o_municipio=True)
     modo = argumentos.get("modo", "mensal")

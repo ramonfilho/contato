@@ -13,6 +13,7 @@ from typing import Any
 from contato import feriados_de_contagem
 
 FUSO = timezone(timedelta(hours=-3))
+NADA = "Nenhum aviso agora."
 CABEM = 5                       # os avisos à vista. Os outros ficam no botão fechado
 
 
@@ -93,8 +94,8 @@ def _a_mais_antiga_na_frente(c: dict[str, Any]) -> tuple[bool, str]:
 
 
 def _voltou(s: dict[str, Any]) -> bool:
-    """A compra voltou para a pessoa: o documento, os preços, a justificativa de seguir sem estudo, ou a dispensa em que o valor não cabe mais."""
-    return s["momento"] == "corrigir" or s["momento"] in ("justificar", "escrever") and bool(s["motivo"])
+    """A compra voltou para a pessoa: o documento, os preços, a justificativa de seguir sem estudo, ou a dispensa em que o valor não cabe."""
+    return s["momento"] in ("corrigir", "trocar_a_forma") or s["momento"] == "justificar" and bool(s["motivo"])
 
 
 def da_lista(compras: list[dict[str, Any]]) -> dict[str, Any]:
@@ -118,16 +119,20 @@ def linha(c: dict[str, Any], *, abre: Any, etiqueta: Any, e: Any) -> str:
             f'<a class="br-button secondary small" href="{abre(c)}" aria-label="Continuar a compra {e(c["titulo"])}">Continuar a compra</a></li>')
 
 
+def da_espera(espera: dict[str, Any], *, abre: Any, e: Any) -> str:
+    """Quantas esperam pela pessoa, qual é a mais antiga, e o botão que a abre. A que chegou hoje também espera, e a que está sem a data sai sem o tempo."""
+    c, (uma, varias) = espera["mais_antiga"], ("Outra", "Outras ") if espera["outras"] else ("Uma", "")
+    ha_quanto = tempo(c["vez_desde"])
+    frase = (f'{uma} compra espera por você{ha_quanto}: {c["titulo"]}.' if espera["quantas"] == 1 else
+             f'{varias}{espera["quantas"]} compras esperam por você. {"A mais antiga" if ha_quanto else "Uma delas"} é {c["titulo"]}{f", que está com você{ha_quanto}" if ha_quanto else ""}.')
+    return f'<div class="espera"><p>{e(frase)}</p><a class="br-button secondary small" href="{abre(c)}" aria-label="Continuar a compra {e(c["titulo"])}">Continuar a compra</a></div>'
+
+
 def bloco(avisos: list[dict[str, Any]], espera: dict[str, Any] | None, *, abre: Any, etiqueta: Any, e: Any) -> str:
     """O HTML do alto da lista. `abre` dá o endereço da etapa em que a compra parou, `etiqueta` desenha o selo e `e` protege o texto."""
     um_aviso = lambda c: linha(c, abre=abre, etiqueta=etiqueta, e=e)  # noqa: E731
-    antiga = ""
-    if espera and (n := dias(espera["mais_antiga"]["vez_desde"])):
-        uma, varias = ("Outra", "Outras ") if espera["outras"] else ("Uma", "")
-        quantas = f"{uma} compra espera por você" if espera["quantas"] == 1 else f'{varias}{espera["quantas"]} compras esperam por você. A mais antiga é {espera["mais_antiga"]["titulo"]}, que está com você'
-        antiga = f'<p class="espera">{e(quantas)} {ha(n)}.</p>'
-    if not avisos and not antiga:
-        return ""
+    antiga = da_espera(espera, abre=abre, e=e) if espera else ""
+    nada = "" if avisos or antiga else f"<p>{NADA}</p>"
     resto = f'<details><summary>Mais {len(avisos) - CABEM}</summary><ul>{"".join(map(um_aviso, avisos[CABEM:]))}</ul></details>' if len(avisos) > CABEM else ""
     lista = f'<ul>{"".join(map(um_aviso, avisos[:CABEM]))}</ul>{resto}' if avisos else ""
-    return f'<section class="bloco avisos-de-prazo" aria-labelledby="h-avisos"><h2 id="h-avisos">Avisos</h2>{antiga}{lista}</section>'
+    return f'<section class="bloco avisos-de-prazo" data-nada="{NADA}" aria-labelledby="h-avisos"><h2 id="h-avisos">Avisos</h2>{nada}{antiga}{lista}</section>'

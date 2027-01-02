@@ -30,7 +30,7 @@ def linha(n: int, grupo: str, ha: int, *, prazo_ha: int | None = None, momento: 
 
 def pagina(linhas: list[dict]) -> str:
     lista = {"compras": linhas, "pagina": 1, "por": 25, "total": len(linhas), "todas": len(linhas), "opcoes": {f: {} for f in ("situacao", "etapa", "secretaria", "tipo")}, "quantas": {g: sum(c["grupo"] == g for c in linhas) for g in ("minhas", "outras", "prontas")}, **avisos.da_lista(linhas)}
-    return tc.pagina_das_compras(base="", cascata={"usuario": {"papel": "secretaria", "nome": "Ana"}}, lista=lista)
+    return tc.pagina_das_compras(base="", cascata={"usuario": {"papel": "secretaria", "nome": "Ana"}, "token": "t"}, lista=lista)
 
 
 def sem_marcas(html: str) -> str:
@@ -53,8 +53,10 @@ def test_o_alto_da_lista_avisa_o_devolvido_o_que_passou_do_prazo_e_a_mais_antiga
     assert "Está com você há 9 dias." in sem_marcas(html) and "Está com você desde hoje." in sem_marcas(html)
 
 
-def test_sem_nada_parado_nao_ha_bloco_de_avisos_e_mais_de_cinco_ficam_no_botao_fechado():
-    assert "avisos-de-prazo" not in pagina([linha(1, "minhas", 0), linha(2, "minhas", 0, prazo_ha=-2), linha(3, "outras", 9, prazo_ha=8), linha(4, "outras", 9, momento="corrigir", motivo="Falta o preço")])
+def test_sem_nada_parado_o_bloco_diz_isso_e_mais_de_cinco_ficam_no_botao_fechado():
+    for poucas in ([], [linha(3, "outras", 9, prazo_ha=8), linha(4, "outras", 9, momento="corrigir", motivo="Falta o preço")]):
+        html = pagina(poucas)
+        assert "<p>Nenhum aviso agora.</p></section>" in html and "<li id=\"aviso-" not in html and "Procurar pelo nome ou pelo número" in html      # com poucas compras, ou nenhuma, o quadro e a busca continuam lá
     html = pagina([linha(n, "minhas", 5, prazo_ha=n) for n in range(1, 9)])
     assert "<summary>Mais 3</summary>" in html and html.index("Compra 8") < html.index("<details>")      # a que passou há mais tempo vem primeiro
     assert html.index("avisos-de-prazo") < html.index("Filtrar as compras") < html.index("grupo-compras")      # os filtros ficam junto da lista que eles mudam
@@ -64,8 +66,15 @@ def test_a_compra_que_tem_aviso_nao_aparece_de_novo_na_frase_da_espera():
     das_avisadas = [linha(1, "minhas", 9, prazo_ha=8), linha(2, "minhas", 4, momento="corrigir", motivo="Falta o preço", prazo_ha=3)]      # a devolvida que também passou do prazo tem uma linha só
     lista = avisos.da_lista(das_avisadas)
     assert [c["id"] for c in lista["avisos"]] == [2, 1] and lista["espera"] is None
-    assert "Outra compra espera por você há 6 dias." in sem_marcas(pagina([*das_avisadas, linha(3, "minhas", 6)]))
-    assert "Uma compra espera por você há 6 dias." in sem_marcas(pagina([linha(3, "minhas", 6)]))
+    assert "Outra compra espera por você há 6 dias: Compra 3. Continuar a compra" in sem_marcas(pagina([*das_avisadas, linha(3, "minhas", 6)]))
+    assert "Uma compra espera por você há 6 dias: Compra 3. Continuar a compra" in sem_marcas(pagina([linha(3, "minhas", 6)]))
+
+
+def test_a_compra_que_chegou_hoje_tambem_espera_pela_pessoa():
+    """02/01/2027: para a secretaria, o quadro dizia "Nenhum aviso agora." com uma compra esperando por ela desde hoje."""
+    uma, duas = pagina([linha(1, "minhas", 0), linha(3, "outras", 9)]), sem_marcas(pagina([linha(1, "minhas", 0), linha(2, "minhas", 0)]))
+    assert "Uma compra espera por você desde hoje: Compra 1. Continuar a compra" in sem_marcas(uma) and "<p>Nenhum aviso agora.</p>" not in uma
+    assert "2 compras esperam por você. A mais antiga é Compra 1, que está com você desde hoje. Continuar a compra" in duas
 
 
 @pytest.mark.parametrize(("prazo", "sai"), [

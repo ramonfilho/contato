@@ -114,7 +114,10 @@ def test_quando_nada_serve_a_pagina_diz_que_nao_encontrou(con, fonte, saude, ped
         con.execute("UPDATE item_do_plano_anual SET retirado_em = %s WHERE numero_item = 7", (db.agora_iso(),))
     bloco = _do_plano(_abre(fonte, saude, pedido))
     assert f"Não encontramos esta compra no plano de {ANO} da sua secretaria." in bloco and _marcado(bloco) == [] and "Sim, em outro item" not in bloco
-    assert "Escreva só o número da demanda" in _procura(fonte, saude, pedido, "não sei")
+    assert f"Escreva só o número da demanda, como 630/{ANO}." in _procura(fonte, saude, pedido, "não sei")
+    comprida = _procura(fonte, saude, pedido, f"999999/{ANO}")          # a segunda conferência no site, em 02/01/2027
+    assert f"Não encontramos a demanda 999999/{ANO} no plano da sua secretaria. Confira o número." in comprida and "Escreva só" not in comprida
+    assert _confirma(fonte, saude, pedido, demanda=f"999999/{ANO}", plano="sim")["statusCode"] == 303
 
 
 def test_a_demanda_de_outro_ano_e_so_um_lugar_possivel(fonte, saude, pedido, mapa, monkeypatch):  # noqa: F811

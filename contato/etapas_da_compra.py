@@ -64,6 +64,7 @@ MUDAM_A_FORMA = ("central", "secretaria")          # os perfis que mudam a forma
 APROVADOR = "aprovador"          # o servidor nomeado para aprovar o estudo técnico ou o termo de referência de uma secretaria (acesso_do_piloto.nomear_aprovador)
 DAS_APROVACOES = ("juridico", "autoridade")          # as duas de depois do edital, na ordem. A do orçamento vem antes, no fim da requisição (Decisão 278)
 QUEM_APROVA = {"orcamento": ("CCOAF", "da CCOAF"), "juridico": ("Jurídico", "do jurídico"), "autoridade": ("Autoridade", "da autoridade")}
+TROCAR_A_FORMA = "trocar_a_forma"          # o momento da dispensa por valor em que o total passou do limite: nada anda até a pessoa escolher outra forma (Decisão 418)
 DA_ENGENHARIA = "engenharia"          # o momento da compra de obra que espera o projeto e a planilha (contato/obra.py)
 CANCELADA = "cancelada"          # o momento do pedido que quem abriu cancelou: ninguém tem parte nele, e ele só se lê
 FORA_DO_SISTEMA = "fora_do_sistema"          # o momento da obra que já tem estudo e chegou a um documento que o sistema não escreve nela
@@ -258,8 +259,10 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
     if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.APROVAR:
         return ponto("justificativa", APROVADOR if quem_aprova(compra, etapa) else COMPRAS,
                      "Falta dizer se o estudo de uma compra anterior serve." if estudo_dispensado.chave(compra) else "Falta aprovar a justificativa de seguir sem estudo técnico.", "Ler e responder")
-    if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.CONFIRMAR:
-        return ponto("escrever", SECRETARIA, "O valor passou do limite da dispensa. Falta confirmar ou trocar a forma da compra.", "Confirmar a forma", compra["movimentos"][-1]["motivo"])
+    if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.TROCAR:
+        volta = compra["movimentos"][-1] if compra.get("movimentos") else {}
+        return ponto(TROCAR_A_FORMA, SECRETARIA, "O valor passou do limite da dispensa. Falta escolher outra forma para a compra.", "Escolher a forma",
+                     forma_da_compra.por_que_nao_cabe(compra) or (volta["motivo"] if volta.get("para_etapa") == estudo_dispensado.ETAPA else None))
     if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.SEGUIR:
         return ponto("completar", SECRETARIA, "Falta confirmar o motivo do pedido.", "Completar o pedido")
     if etapa == estudo_dispensado.ETAPA and onde != estudo_dispensado.ESCREVER:
@@ -391,6 +394,12 @@ def pode_mudar_a_forma(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
     """A secretaria da compra e o setor de compras mudam a forma em qualquer etapa, com a vez de quem for, até os números do edital serem gravados. Quem só dá uma resposta de fora não muda."""
     etapa = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
     return not compra.get("cancelada") and quem["papel"] in MUDAM_A_FORMA and not (etapa == "pronto" and numeros_gravados(compra))
+
+
+def pode_responder_as_intencoes(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
+    """Se a secretaria entra na compra de outro órgão (contato/intencoes_de_registro.py). Responde quem faz a parte dela, enquanto o estudo está com ela: depois de enviado, o que alguém lê para aprovar não muda."""
+    s = situar(compra)
+    return s["etapa"] == "estudo-tecnico" and s["vez"] == SECRETARIA and SECRETARIA in faz_a_parte_de(quem, compra)
 
 
 def depois_do_estudo(compra: dict[str, Any]) -> str:

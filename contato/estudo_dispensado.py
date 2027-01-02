@@ -18,13 +18,13 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from contato import forma_da_compra, obra
+from contato import forma_da_compra, frases_das_intencoes, obra
 
 ETAPA, CAMPO, CAMINHO, POR_QUE = "estudo-tecnico", "estudo_de_antes", "caminho_do_estudo", "porque_sem_estudo"       # onde e com que nome moram em campo_da_compra
 CAMPOS = (CAMPO, CAMINHO)
 # o caminho da etapa do estudo. APROVAR: a justificativa está com quem aprova. JUSTIFICAR: falta a frase da secretaria. DEVOLVIDA: quem aprova não aceitou. SEGUIR: a emergência, que só passa por esta etapa e espera nela enquanto o motivo do pedido não foi confirmado.
-# CONFIRMAR: o total passou do limite da dispensa, e a compra voltou para a pessoa confirmar ou trocar a forma (Decisão 418)
-ESCREVER, APROVAR, JUSTIFICAR, DEVOLVIDA, SEGUIR, CONFIRMAR = "escrever", "aprovar", "justificar", "devolvida", "seguir", "confirmar"
+# TROCAR: o total passou do limite da dispensa, e a compra espera a pessoa trocar a forma (Decisão 418)
+ESCREVER, APROVAR, JUSTIFICAR, DEVOLVIDA, SEGUIR, TROCAR = "escrever", "aprovar", "justificar", "devolvida", "seguir", "confirmar"
 TITULO = "Esta compra segue com o estudo técnico de uma compra anterior."
 SEM_NENHUM = "Esta compra segue sem estudo técnico."
 TAMANHO_DO_PORQUE = (20, 600)
@@ -84,7 +84,7 @@ def sem_estudo_novo(compra: Mapping[str, Any]) -> bool:
 
 def no_lugar_do_estudo(compra: Mapping[str, Any]) -> bool:
     """A página do estudo mostra a justificativa. O estudo que alguém já tinha escrito fica guardado, e volta se a compra passar a precisar dele."""
-    return sem_estudo_novo(compra) or caminho(compra) not in (ESCREVER, *([CONFIRMAR] if aprovado(compra) else []))
+    return sem_estudo_novo(compra) or caminho(compra) not in (ESCREVER, *([TROCAR] if aprovado(compra) else []))
 
 
 def _codigos(compra: Mapping[str, Any]) -> list[str]:
@@ -196,9 +196,11 @@ def _do_de_antes(compra: Mapping[str, Any]) -> str:
     de_antes, m = chave(compra), compra.get("modelo") or {}
     qual = f'“{m["objeto"].strip().rstrip(".")}”, ' if m.get("chave_compra") == de_antes and m.get("objeto") else ""
     motivo = str(((compra.get("pedido") or {}).get("motivo") or {}).get("motivo") or "").strip().rstrip(".")
+    consulta = frases_das_intencoes.na_justificativa(compra.get("intencoes"))
     return (f"O estudo técnico preliminar da compra {qual}publicada no portal nacional com o número {de_antes}, atende integralmente à necessidade deste pedido.\n\n"
             f"{f'O motivo do pedido: {motivo}. ' if motivo else ''}{conta_da_quantidade(compra)}\n\n"
-            "O estudo é da mesma secretaria e do mesmo item. Quem aprova confirma que ele atende, depois de ver o estudo e a conta da quantidade (Decreto Municipal 832/2023, artigo 4º, § 1º, III).")
+            "O estudo é da mesma secretaria e do mesmo item. Quem aprova confirma que ele atende, depois de ver o estudo e a conta da quantidade (Decreto Municipal 832/2023, artigo 4º, § 1º, III)."
+            + (f"\n\n{consulta}" if consulta else ""))
 
 
 def justificativa(compra: Mapping[str, Any]) -> str:
@@ -213,7 +215,8 @@ def justificativa(compra: Mapping[str, Any]) -> str:
     forma = forma_da_compra.da_compra(compra)["forma"]
     if not forma_da_compra.pula_o_estudo(forma):
         return ""
-    return "\n\n".join(x for x in (forma_da_compra.o_que_pede(compra).strip(), _por_que(compra) or "[FALTA: por que esta compra não precisa de estudo técnico]", forma_da_compra.razao(compra, com_valor=False), forma_da_compra.SEM_ESTUDO[forma]) if x)
+    return "\n\n".join(x for x in (forma_da_compra.o_que_pede(compra).strip(), _por_que(compra) or "[FALTA: por que esta compra não precisa de estudo técnico]", forma_da_compra.razao(compra, com_valor=False), forma_da_compra.SEM_ESTUDO[forma],
+                                   frases_das_intencoes.na_justificativa(compra.get("intencoes"))) if x)
 
 
 def sem_o_motivo(compra: Mapping[str, Any], texto: str) -> str:
