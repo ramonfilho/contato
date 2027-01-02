@@ -10,6 +10,7 @@ import zipfile
 
 import pytest
 
+from contato import orcamento_da_prefeitura
 from tests.test_compra_no_navegador import Pessoa, site  # noqa: F401 - a fixture do site
 from tests.test_documento_em_pdf import paginas
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
@@ -42,6 +43,7 @@ class Conta(Pessoa):
 def test_a_obra_cabe_em_cinco_cliques_por_visita(navegador, site, largura):  # noqa: F811
     defeitos: list[str] = []
     site.con().execute("UPDATE usuario SET cargo = 'Assistente', matricula = '123'")          # quem assina o documento do pedido
+    orcamento_da_prefeitura.carregar(site.con())          # a lei do orçamento, de onde sai a verba sugerida
     site.con().commit()
     p = Conta(navegador, site, "saude", largura, defeitos)
     pg = p.pg
@@ -54,11 +56,10 @@ def test_a_obra_cabe_em_cinco_cliques_por_visita(navegador, site, largura):  # n
     p.aperta("Abrir pedido", vai=r"/completar\?processo=")
     if not pg.input_value("#endereco"):
         pg.fill("#endereco", "Rua Dois, 225, Centro")
-    if not pg.locator("[name=dotacao][value^='1']:checked").count():
-        pg.get_by_label("É registro de preços", exact=False).check()
+    pg.locator("[name=dotacao][value^='1']:checked").wait_for(state="attached")
     p.liga("aconteceu-2")          # sem o que aconteceu, o documento do pedido não sai em PDF
     p.liga("plano-1")
-    p.aperta("Confirmar e seguir", vai=r"/compra\?processo=")
+    p.aperta("Avançar para a próxima etapa", vai=r"/compra\?processo=")
     p.espera("Nesta compra, a engenharia traz o projeto e a planilha.").confere("obra pedida")
     p.aperta("É serviço de engenharia", vai="feito=tipo").espera("Tipo da compra: Serviço de engenharia").confere("tipo trocado")
     with pg.expect_download() as baixado:
@@ -72,7 +73,7 @@ def test_a_obra_cabe_em_cinco_cliques_por_visita(navegador, site, largura):  # n
     assert p.visita() <= TETO + 2          # o que aconteceu e a resposta do plano anual são dois cliques a mais, e trocar o tipo é de quem discorda da sugestão
 
     # 2ª visita, no pior caso: três dos cinco papéis, um por um
-    p.aperta("Continuar", vai=r"/compra\?processo=")
+    p.aperta("Continuar a compra", vai=r"/compra\?processo=")
     for papel in ("projeto", "planilha", "art"):
         p.liga(f"chegou_{papel}")
     assert not pg.is_checked("#chegou_tudo")
@@ -86,7 +87,7 @@ def test_a_obra_cabe_em_cinco_cliques_por_visita(navegador, site, largura):  # n
     assert p.visita() <= TETO
 
     # 3ª visita: chegou o resto, com um clique que liga os cinco. Tirar um desliga o Chegou tudo
-    p.aperta("Continuar", vai=r"/compra\?processo=").liga("chegou_tudo")
+    p.aperta("Continuar a compra", vai=r"/compra\?processo=").liga("chegou_tudo")
     assert pg.locator("[data-um-papel]:checked").count() == 5
     pg.uncheck("#chegou_art")
     assert not pg.is_checked("#chegou_tudo")
@@ -99,7 +100,7 @@ def test_a_obra_cabe_em_cinco_cliques_por_visita(navegador, site, largura):  # n
     p.confere("lista das compras")
 
     # a página do estudo não tem botão de escrever
-    p.aperta("Continuar", vai=r"/compra\?processo=")
+    p.aperta("Continuar a compra", vai=r"/compra\?processo=")
     pg.goto(re.sub(r"/compra\?processo=(\d+).*", r"/documento?processo=\1&tipo=estudo_tecnico", pg.url))
     p.espera("a engenharia traz o projeto e a planilha").confere("pagina do estudo")
     assert not pg.locator("#conteudo button:has-text('Escrever')").count()
@@ -166,8 +167,8 @@ def test_o_voltar_do_navegador_nao_apaga_os_papeis_que_outra_pessoa_marcou(naveg
     dele.pg.goto(f"{site.raiz}/compra?processo={numero}")
     for _ in range(2):          # a caixa em que ele tocou fica na lembrança do navegador mesmo quando volta ao que era
         dele.pg.locator("label[for=chegou_licenca]").click()
-    dele.pg.locator(f"#conteudo a[href*='/documento?processo={numero}']").first.click()
-    dele.pg.wait_for_url(re.compile("/documento"))
+    dele.pg.locator(f"#conteudo a[href*='/completar?processo={numero}']").first.click()          # os documentos foram para a lista, e daqui ele abre a página do pedido
+    dele.pg.wait_for_url(re.compile("/completar"))
     dele.pg.wait_for_load_state()
     dela.pg.goto(f"{site.raiz}/compra?processo={numero}")
     for papel in ("projeto", "executivo", "planilha", "art"):
