@@ -30,3 +30,8 @@
 
 - O primeiro clique em Continuar a compra já rolava até o campo, mas só uma linha cinza dizia que ele tinha voltado. Agora o campo ganha contorno azul, o aviso sai escuro e em negrito, e o cursor fica nele (`compra.js` e `compra.css`). O contorno sai quando a pessoa mexe no campo.
 - O comportamento é o mesmo: o campo volta, e o segundo clique segue.
+
+**A página só de leitura cabe no celular, e a página do pedido abre mesmo sem entrega gravada.**
+
+- No celular, o código da verba não quebrava a linha e empurrava a página da compra pronta para fora da janela. Agora ele quebra (`compra.css`).
+- Com a verba gravada antes da entrega, a página do pedido caía com erro. Agora ela abre com a entrega em branco (`_a_entrega`, em `contato/tela_do_complemento.py`). O sistema não sugere o endereço nesse caso.

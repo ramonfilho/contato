@@ -367,7 +367,7 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .da-compra .area-tabela+.sub{margin-top:8px}
 /* a página do pedido (contato/tela_do_complemento.py): a frase do alto é um texto, sem cor de aviso. O campo que a pessoa deixou vazio fica vermelho só depois que ela escolhe preencher */
 .da-compra .atencao{margin:0 0 16px;font-weight:600}
-.do-pedido>.so-para-ler{grid-column:1/-1}.do-pedido .so-para-ler table{max-width:none;table-layout:auto}.do-pedido .so-para-ler p{margin:0}
+.do-pedido>.so-para-ler{grid-column:1/-1}.do-pedido .so-para-ler table{max-width:none;table-layout:auto}.do-pedido .so-para-ler{min-width:0;overflow-wrap:anywhere}.do-pedido .so-para-ler p{margin:0}
 .do-pedido .obrigatorio{display:grid;gap:10px;min-width:0}.do-pedido .obrigatorio>p{margin:0}
 .falta-aqui{display:none}
 .do-pedido [data-assunto=quem-pede]{min-width:0}.do-pedido [data-assunto=quem-pede] .campo-select{min-width:0;overflow-x:clip;padding-inline:5px;margin-inline:-5px}.do-pedido [data-assunto=quem-pede] .campo-select select{width:100%;min-width:0;max-width:100%;text-overflow:ellipsis}.do-pedido [data-assunto=quem-pede] .obrigatorio{grid-template-columns:minmax(0,1fr)}
