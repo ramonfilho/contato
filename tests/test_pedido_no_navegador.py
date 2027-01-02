@@ -1810,3 +1810,26 @@ def test_a_escolha_de_continuar_fica_quando_a_pagina_abre_de_novo_e_ainda_volta_
     t.linha(1, "[data-outro-item]").click()
     assert t.item(1).input_value() == "" and t.linha(1, "[data-outro-item]").inner_text() == visual.CONTINUAR_SEM_ESTE
     t.falta(ESCOLHA(1))
+
+
+def test_voltar_atras_nao_traz_o_item_do_texto_de_antes(do_setor_de_compras, con):  # noqa: F811
+    """Ela escolhia a caneta, mudava o texto para starship, continuava sem o item e voltava atrás, e o pedido abria com o número da caneta."""
+    t = do_setor_de_compras
+    con.execute("UPDATE item_do_catalogo_federal SET descricao = 'CANETA ESFEROGRAFICA' WHERE codigo = 26817")
+    t.escrever(1, "caneta")
+    t.pg.click("h1")
+    playwright.expect(t.item(1)).to_have_value("servico:26817")
+    t.escolher_na_lista(1, 0)
+    t.escrever(1, "starship")
+    t.pg.click("h1")
+    playwright.expect(t.linha(1, "[data-sugestao-do-sistema]")).to_contain_text(visual.TEXTO_MUDOU)
+    t.linha(1, "[data-outro-item]").click()
+    _aceita(t, 1)
+    t.linha(1, "[data-outro-item]").click()
+    assert t.item(1).input_value() == ""
+    t.falta(ESCOLHA(1))
+    t.linha(1, "[data-outro-item]").click()
+    t.falta()
+    t.pg.click(ABRIR)
+    _abriu(t)
+    assert _gravados(con) == [(None, "starship")]
