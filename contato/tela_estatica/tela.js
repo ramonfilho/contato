@@ -964,9 +964,9 @@
     window.addEventListener('pageshow', function () { s.form.reset(); });
   });
 
-  // A planilha chegou: o botão, que esperou por ela (data-ui-baixa), volta ao normal, e o aviso diz o que veio. Se ela não veio, o pacote de interface já disse isso ao lado do botão.
+  // A planilha chegou: o botão, que esperou por ela (data-ui-baixa), volta ao normal, e o aviso diz o que veio. Se ela não veio (uiVeio falso), o pacote de interface já disse isso ao lado do botão.
   function avisaQueBaixou(a) {
-    new MutationObserver(function () { if (!a.hasAttribute('data-ui-esperando') && !a.uiFalhou) UI.aviso(a.getAttribute('data-aviso')); }).observe(a, { attributes: true, attributeFilter: ['data-ui-esperando'] });
+    new MutationObserver(function () { if (!a.hasAttribute('data-ui-esperando') && a.uiVeio) UI.aviso(a.getAttribute('data-aviso')); }).observe(a, { attributes: true, attributeFilter: ['data-ui-esperando'] });
   }
   todos('a[data-aviso]').forEach(avisaQueBaixou);
   document.addEventListener('ui:chegou', function (e) { todos('a[data-aviso]', e.target).forEach(avisaQueBaixou); });      // o painel da lista das compras

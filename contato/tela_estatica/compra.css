@@ -64,7 +64,7 @@
 .aprovar{background:#fff;border:2px solid var(--bring-primary);border-radius:16px;padding:20px 22px;margin:16px 0;display:grid;gap:12px;scroll-margin-top:140px}
 .aprovar h2,.aprovar p{margin:0}.aprovar h2{font-size:19px}
 .devolver,.corrigir,.campos-da-etapa{display:grid;gap:10px}
-.devolver[hidden],.corrigir[hidden],.campos-da-etapa[hidden]{display:none}
+.cabeca-compra .br-button[hidden],.devolver[hidden],.corrigir[hidden],.campos-da-etapa[hidden]{display:none}
 .da-compra .br-textarea textarea{width:100%;min-height:84px;padding:12px 14px;border-radius:8px;border:1px solid #888;font:inherit;font-size:15px;line-height:1.6;resize:vertical;background:#fff;color:inherit}
 .da-compra .br-textarea label{display:block;font-weight:600;font-size:14.5px;margin-bottom:6px}
 .as-aprovacoes,.documentos-da-compra,.relatorio,.historico-da-compra,.lista-etapas{list-style:none;margin:0;padding:0}
