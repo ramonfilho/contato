@@ -76,9 +76,9 @@ def test_quem_volta_ao_pedido_depois_do_estudo_aprovado_le_na_hora_o_que_ainda_m
     avancar, campos = "Avançar para a próxima etapa", ("motivo", "endereco", "data", "partes", "prazo_dias", "plano")
     compra, completa = abrir(quem["saude"]), abrir(quem["saude"])
     responde(banco, quem["saude"], completa)
-    for qual in (compra, completa):
+    for qual, botao in ((compra, avancar), (completa, "Continuar a compra")):          # com o pedido completo, a compra já passou da etapa 1
         pagina = site.pagina("saude", "/completar", f"processo={qual}")
-        assert avancar in pagina and [c for c in campos if f'name="{c}"' not in pagina] == []
+        assert f'name="acao" value="confirmar">{botao}</button>' in pagina and [c for c in campos if f'name="{c}"' not in pagina] == []
         assert not re.search(r'class="so-para-ler" data-assunto="(motivo|entrega|plano|dotacao)"', pagina)
         ate_a_requisicao(quem, compra=qual)
     fechada = site.pagina("saude", "/completar", f"processo={completa}")
