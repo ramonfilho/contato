@@ -55,7 +55,7 @@ def test_a_pagina_mostra_as_9_etapas_com_quem_esta_a_vez_e_o_proximo_passo(site,
     assert etapas.count(">Preencher</a>") == 8 and f'id="campos-{compra}-pedido"' not in etapas and "Falta conferir este pedido." in etapas
     assert ">Preencher</a>" not in dela and "lista-etapas" not in dela and "documentos-da-compra" not in dela, "a página da compra é de escrever e responder, e os dois quadros ficam na lista"
     assert site.abre("obras", "/compra", f"processo={compra}")["statusCode"] == 404 and site.abre("saude", "/compra", "processo=999")["statusCode"] == 404
-    assert "Nenhuma compra em andamento." in site.pagina("obras", "/compras") and "Esperam você (1)" in site.pagina("saude", "/compras")
+    assert "Nenhuma compra em andamento." in site.pagina("obras", "/compras") and all(x in site.pagina("saude", "/compras") for x in ("Sua última compra", "Está com você"))
 
 
 def test_o_responsavel_o_prazo_e_o_sei_entram_pela_pagina(site, quem):  # noqa: F811
