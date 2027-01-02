@@ -25,7 +25,7 @@ from contato import falta_no_pedido
 from contato import etapas_da_compra as etapas
 from contato import exigencias_da_compra_inteira as da_inteira
 from contato import forma_da_compra as formas
-from contato import obra, onde_parou, passos_de_fora
+from contato import obra, onde_parou, passos_de_fora, verba_da_compra
 from contato import tela_visual as visual
 from contato.tela_visual import _e, icone
 
@@ -800,7 +800,7 @@ def _o_que_completa(base: str, cascata: dict, compra: dict, s: dict) -> str:
     # a verba é um campo só: enquanto a compra está com quem escreve, ela muda aqui, em qualquer etapa
     troca = (f'<a class="troca-a-verba" href="{endereco(base, "/completar", compra["processo"]["id"], so="verba")}">Trocar a verba</a>'
              if s["numero"] > etapas.ORDEM["pesquisa-de-precos"] and etapas.pode_trocar_a_verba(cascata["usuario"], compra) else "")
-    linhas = "".join(f'<dt>{nome}{"" if um["confirmado"] else etiqueta("mudo", "", "Falta confirmar")}</dt><dd>{com_a_falta(um["texto"])}{_se(troca if um is pedido.get("dotacao") else "", " ", "")}{_dos_de_antes(compra, "motivo") if um is pedido.get("motivo") else _dos_de_antes(compra, "entrega") if um is pedido.get("entrega") else ""}</dd>' for nome, um in ditos)
+    linhas = "".join(f'<dt>{nome}{"" if um["confirmado"] else etiqueta("mudo", "", "Falta confirmar")}</dt><dd>{com_a_falta(um["texto"].replace(verba_da_compra.A_CONFIRMAR, ""))}{_se(troca if um is pedido.get("dotacao") else "", " ", "")}{_dos_de_antes(compra, "motivo") if um is pedido.get("motivo") else _dos_de_antes(compra, "entrega") if um is pedido.get("entrega") else ""}</dd>' for nome, um in ditos)
     muda_os_dois = etapas.pode_mudar_o_endereco(cascata["usuario"], compra)
     leva = (f'<p><a class="br-button {"primary" if falta else "secondary"}" href="{endereco(base, "/completar", compra["processo"]["id"])}">{"Completar o pedido" if falta else "Mudar estes dados"}</a></p>'
             if s["numero"] <= etapas.ORDEM["pesquisa-de-precos"] else f'<p class="quieto">{DADOS_FECHADOS}{" O endereço e o motivo mudam até a compra ficar pronta para publicar." if muda_os_dois else ""}</p>'
@@ -959,6 +959,11 @@ def _lista_do_historico(compra: dict) -> str:
 
 def _historico(compra: dict) -> str:
     return f'<section class="bloco" aria-labelledby="h-hist"><h2 id="h-hist">Histórico</h2>{_lista_do_historico(compra)}</section>'
+
+
+def historico_no_fim(compra: dict) -> str:
+    """O histórico no fim de toda página da compra, também nas de redação. Não sai na impressão (Ramon, 02/01/2027, às 09:01:17)."""
+    return f'<div class="historico-no-fim">{_historico(compra)}</div>'
 
 
 def _fora_do_sistema(compra: dict) -> str:
