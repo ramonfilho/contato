@@ -259,6 +259,13 @@
       if (atencao) { atencao.hidden = !faltam.length; }
       todos('[data-obrigatorio].sem-preencher', completar).forEach(function (c) { if (faltam.indexOf(c) < 0) { c.classList.remove('sem-preencher'); } });
     };
+    // a compra que serve de modelo não conta como campo vazio. Quem avança sem nenhuma marcada é perguntado uma vez, e o sim grava que ela segue sem modelo
+    var asTres = $('[data-as-tres]', completar), semModelo = function () { return !!asTres && asTres.isConnected && !$('[name="modelo_da_compra"]:checked,[name="modelo_da_compra"][type="hidden"]', asTres); };
+    var segueSemModelo = function () {
+      var opcao = $('[name="modelo_da_compra"][value="sem_modelo"]', asTres);
+      if (opcao) { opcao.checked = true; return; }
+      opcao = document.createElement('input'); opcao.type = 'hidden'; opcao.name = 'modelo_da_compra'; opcao.value = 'sem_modelo'; asTres.appendChild(opcao);      // a lista ainda não chegou
+    };
     var vaiAoPrimeiro = function (faltam) {
       faltam.forEach(function (c) { c.classList.add('sem-preencher'); });
       var primeiro = todos('input,textarea,select,a', faltam[0]).filter(function (c) { return c.offsetParent && !c.disabled; })[0];
@@ -273,12 +280,21 @@
       });
       window.addEventListener('submit', function (e) {
         var b = e.submitter, faltam = e.target === completar && !(b && b.value === 'seguir') && !um.seguir ? vazios() : [];
-        if (!faltam.length || !window.UI) { return; }
+        if (e.target === completar && semModelo() && asTres.getAttribute('data-escolhida') === 'sem_modelo') { segueSemModelo(); }      // ela já tinha escolhido seguir sem
+        var semEla = e.target === completar && semModelo();
+        if (!faltam.length && !semEla || !window.UI) { return; }
         e.preventDefault(); e.stopImmediatePropagation();
-        var nomes = faltam.map(function (c) { return c.getAttribute('data-nome'); }), ultimo = nomes.pop(), varios = nomes.length > 0;
-        window.UI.pergunta({ titulo: (varios ? 'Campos ' + nomes.join(', ') + ' e ' : 'Campo ') + ultimo + (varios ? ' não preenchidos' : ' não preenchido') + ', deseja seguir sem preencher?', sim: 'Sim, seguir', nao: 'Não, preencher' }).then(function (r) {
-          if (r !== 'sim') { setTimeout(function () { vaiAoPrimeiro(vazios()); }, 50); return; }
-          var segue = document.createElement('input'); segue.type = 'hidden'; segue.name = 'seguir'; segue.value = '1'; completar.appendChild(segue);
+        var nomes = faltam.map(function (c) { return c.getAttribute('data-nome'); }).concat(semEla ? 'Compra que serve de modelo' : []), ultimo = nomes.pop(), varios = nomes.length > 0;
+        window.UI.pergunta({ titulo: !faltam.length ? 'Nenhuma compra foi escolhida como modelo. Deseja seguir sem modelo?' : (varios ? 'Campos ' + nomes.join(', ') + ' e ' : 'Campo ') + ultimo + (varios ? ' não preenchidos' : ' não preenchido') + ', deseja seguir sem preencher?', sim: 'Sim, seguir', nao: faltam.length ? 'Não, preencher' : 'Não, escolher' }).then(function (r) {
+          if (r !== 'sim') {
+            setTimeout(function () {
+              var vazias = vazios(), primeira = asTres && $('input[type="radio"],a', asTres);
+              if (vazias.length) { vaiAoPrimeiro(vazias); } else if (semEla) { asTres.scrollIntoView({ block: 'center' }); if (primeira) { primeira.focus({ preventScroll: true }); } }
+            }, 50);
+            return;
+          }
+          if (semEla) { segueSemModelo(); }
+          if (faltam.length) { var segue = document.createElement('input'); segue.type = 'hidden'; segue.name = 'seguir'; segue.value = '1'; completar.appendChild(segue); }
           completar.requestSubmit(b || undefined);
         });
       }, true);
