@@ -895,8 +895,7 @@
     });
     // o rascunho guardado neste computador pode ter mais linhas do que a página traz. Elas nascem aqui, e o pacote de interface as preenche em seguida
     try {
-      var nome = pedido.getAttribute('data-ui-rascunho'), envio = sessionStorage.getItem('ui:envio') || '';
-      var guardados = (envio.indexOf('"forma":"' + nome + '"') > 0 ? envio : '') + Object.keys(localStorage).filter(function (k) { return k.indexOf(':rascunho:' + nome + '#') > 0; }).map(function (k) { return localStorage.getItem(k); }).join('');
+      var nome = pedido.getAttribute('data-ui-rascunho'), guardados = JSON.stringify(UI.oQueVolta(pedido));
       var quantas = Math.max.apply(null, (guardados.match(/"[tn]_\d+","texto","[^"]/g) || []).map(function (c) { return parseInt(c.slice(3), 10); }).concat(0));
       while (!maisUma.hidden && linhas.length < quantas) acrescentar();
       // no Editar pedido a página traz as linhas gravadas, e a que ela eliminou no rascunho não volta
@@ -970,9 +969,9 @@
     rever();
   }
 
-  // Quem sai do sistema não deixa rascunho neste computador, nem o que foi escrito no último instante.
+  // Quem sai do sistema não deixa rascunho neste computador, a não ser o do Novo pedido, nem o que foi escrito no último instante.
   todos('form[data-ui-sair]').forEach(function (f) { f.addEventListener('submit', function () {
-    todos('form[data-ui-rascunho]').forEach(function (r) { if (r.uiApagaRascunho) r.uiApagaRascunho(); });
+    todos('form[data-ui-rascunho]').forEach(function (r) { if (r.hasAttribute('data-ui-abre-vazio')) { if (r.uiGuardaRascunho) r.uiGuardaRascunho(); } else if (r.uiApagaRascunho) r.uiApagaRascunho(); });      // o Novo pedido fica guardado, e volta pela lista Compras
     try { Object.keys(sessionStorage).forEach(function (k) { if (k.indexOf('completar:') === 0) sessionStorage.removeItem(k); }); } catch (erro) { /* o navegador não deixa guardar nada */ }
   }); });
 
