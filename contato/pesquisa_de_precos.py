@@ -90,15 +90,21 @@ def _com_nomes(v: db.Conexao, achados: Sequence[dict]) -> list[dict[str, Any]]:
              **{k: nomes[l["id"]][k] for k in ("orgao", "cidade", "uf", "empresa", "cnpj")}} for l in achados]
 
 
-def procurar(v: db.Conexao, itens: Sequence[dict], hoje: dt.date) -> list[tuple[dict, list[dict]]]:
-    """[(o item, os preços achados)] dos itens dados, até PROCURA_POR_VEZ_S. O que sobra fica para a chamada seguinte. Só lê: toda gravação do sistema espera a mesma trava (db.escrever), e a
+def procurar(v: db.Conexao, itens: Sequence[dict], hoje: dt.date) -> list[dict]:
+    """Os itens dados, cada um com os preços achados em "achados", até PROCURA_POR_VEZ_S. O que sobra fica para a chamada seguinte. Só lê: toda gravação do sistema espera a mesma trava (db.escrever), e a
     procura que rodava dentro dela parava as gravações de todas as pessoas (02/01/2027)."""
     comeco, achados = time.monotonic(), []
     for i in itens:
         if achados and time.monotonic() - comeco >= PROCURA_POR_VEZ_S:
             break
-        achados.append((i, busca_de_precos.achar(v, _texto(i), i["unidade"] or "unidade", hoje, float(i["quantidade"]))))
+        achados.append({**i, "achados": busca_de_precos.achar(v, _texto(i), i["unidade"] or "unidade", hoje, float(i["quantidade"]))})
     return achados
+
+
+def pesquisar(a: db.Conexao, usuario_id: int, processo_id: int, itens: Sequence[dict], hoje: dt.date) -> None:
+    """Guarda o que `procurar` achou. O site de teste troca esta função por uma com preços inventados (contato/redator_de_exemplo.py)."""
+    for i in itens:
+        _gravar(a, usuario_id, processo_id, i, i["achados"])
 
 
 def _gravar(a: db.Conexao, usuario_id: int, processo_id: int, item: dict, achados: Sequence[dict] = (), conferido: bool = False, sem_comparacao: str | None = None) -> None:
@@ -430,8 +436,9 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, procura: bool = True
                 achados = procurar(v, [i for i in novos if i["id"] not in ditas], _hoje())
             with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
                 if pergunta(a):      # a compra pode ter andado durante a procura
-                    for i, precos in [*((i, _escolher(a, i, ditas[i["id"]])) for i in novos if i["id"] in ditas), *achados]:
-                        _gravar(a, usuario_id, processo_id, i, precos)
+                    for i in (i for i in novos if i["id"] in ditas):
+                        _gravar(a, usuario_id, processo_id, i, _escolher(a, i, ditas[i["id"]]))
+                    pesquisar(a, usuario_id, processo_id, achados, _hoje())
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         lista = _montar(v, processo_id, itens)
     return {"itens": lista, "total": sum((i["total"] for i in lista if i["total"] is not None), Decimal("0.00")), "faltam": sum(1 for i in lista if i["falta"])}
