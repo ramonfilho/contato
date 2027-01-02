@@ -484,7 +484,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", f
     # Quando a frase do alto já avisou da colega, vale o número novo, e o aviso é um só
     viu = "" if visto is None else f'<input type="{"hidden" if "Outra pessoa" in frase else "text"}" hidden name="visto" value="{_e(visto)}">'
     os_campos = (_os_campos if muda_tudo else _os_que_ainda_mudam)(base, cascata, compra, c, faltam)
-    corpo = (f'{visual.faixa_de_erro(erro) if erro else ""}{_o_alto(base, compra, ditos)}{editou}<p class="atencao" data-atencao{"" if ditos else " hidden"}>{ATENCAO}</p>{"" if muda_tudo else tc.o_que_nao_muda_sozinho(compra)}'
+    corpo = (f'{visual.faixa_de_erro(erro) if erro else ""}{_o_alto(base, compra, ditos)}{editou}<p class="atencao" data-atencao{"" if ditos else " hidden"}>{ATENCAO}</p>'
              f'{frase}{_do_item_de_antes(c)}{tela_da_troca.corrigido_antes(compra)}<form id="completar-{numero}" class="filtros completar do-pedido" data-de-quem="{_e(de_quem)}"{recusada} method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{perguntar}{"" if muda_tudo else " data-sem-rascunho"}>'
              f'{tc.escondidos(cascata, compra, "")}{viu}{_pergunta_do_que_falta(faltam)}{bloco_de_quem_pede(cascata, base, compra, c, "responsavel" in faltam)}{os_campos}{bloco_do_modelo(base, cascata, compra, c.get("modelo_marcado", ""))}'
              f'<p class="explica" role="status" data-estado></p>{f"<template data-molde-sem-ia>{aviso_sem_ia()}</template>" if muda_tudo and c["perguntas"] and _ha_o_que_ordenar(c) else ""}'

@@ -452,7 +452,7 @@ def pagina_das_compras(*, base: str, cascata: dict, lista: dict, p: dict[str, st
 
 
 def _dos_avisos(base: str) -> dict[str, Any]:
-    return {"abre": lambda n: endereco(base, COMPRA, n, de="compras"), "etiqueta": etiqueta, "e": _e}
+    return {"abre": lambda c: continua_em(base, c["id"], c["situacao"], c.get("completar", False)), "etiqueta": etiqueta, "e": _e}
 
 
 def _na_lista(cascata: dict, compra: dict) -> dict:
@@ -770,17 +770,6 @@ def _compra_modelo(compra: dict, s: dict) -> str:
 
 DADOS_FECHADOS = ("Estes dados fecharam quando a compra chegou à pesquisa de preços, porque os documentos já saíram com eles. Se algum estiver errado, corrija a parte que o traz nos próximos documentos, "
                   "enquanto cada um estiver com você. A verba muda aqui, em Trocar a verba.")
-
-
-def _juntos(ditos: list[str]) -> str:
-    return " e ".join(x for x in (", ".join(ditos[:-1]), *ditos[-1:]) if x)
-
-
-def o_que_nao_muda_sozinho(compra: dict) -> str:
-    """O aviso da página que troca o endereço e o motivo: o nome de cada documento aprovado, e o dos que esperam a aprovação. Nenhum deles muda com a troca."""
-    por_estado = {estado: [etapas.nome_do_documento(compra, t) for t, d in compra["documentos"].items() if d and t in etapas.ETAPA_DO_DOCUMENTO and etapas.estado_do_documento(compra, t) == estado] for estado in ("aprovado", "enviado")}
-    ditos = [f"{comeco}: {_e(_juntos(nomes))}." for comeco, nomes in (("Já aprovado" if len(por_estado["aprovado"]) == 1 else "Já aprovados", por_estado["aprovado"]), ("Com quem aprova", por_estado["enviado"])) if nomes]
-    return recado("warning", "Documento aprovado não muda sozinho.", " ".join(ditos) + " O texto continua com o endereço e o motivo de quando foi enviado, até voltar para correção.") if ditos else ""
 
 
 def _dos_de_antes(compra: dict, assunto: str) -> str:

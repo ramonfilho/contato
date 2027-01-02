@@ -211,13 +211,28 @@ def _sem_acento(texto: str) -> str:
     return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode().lower()
 
 
+# onde fica escrito o que uma pessoa fez numa compra, e a hora. O que o sistema grava sozinho não conta
+O_QUE_A_PESSOA_FEZ = (("movimento_do_processo", "feito_em", ""), ("andamento_da_compra", "feito_em", ""), ("campo_da_compra", "gravado_em", ""), ("escolha_da_compra_parecida", "escolhida_em", ""),
+                      ("documento_do_processo", "comecou_em", ""), ("parte_do_documento", "gravada_em", " AND por = 'pessoa'"), ("acao_na_pesquisa_de_precos", "feita_em", ""),
+                      ("complemento_do_pedido", "gravado_em", " AND confirmado"), ("rascunho_do_complemento", "gravado_em", ""))
+
+
+def _mexeu_em(v: db.Conexao, usuario_id: int, compras: dict[int, dict[str, Any]]) -> dict[int, str]:
+    """{compra: a última hora em que esta pessoa mexeu nela}. Abrir o pedido também é mexer. A compra em que ela nunca mexeu não aparece."""
+    saida = {i: max([*([c["processo"]["criado_em"]] if c["processo"]["aberto_por"] == usuario_id else []), *(t["feita_em"] for t in c["trocas"] if t["usuario_id"] == usuario_id)], default="") for i, c in compras.items()}
+    todas = " UNION ALL ".join(f"SELECT processo_id, max({hora}) AS em FROM {tabela} WHERE usuario_id = %(eu)s AND processo_id = ANY(%(quais)s){so} GROUP BY processo_id" for tabela, hora, so in O_QUE_A_PESSOA_FEZ)
+    for l in v.execute(todas, {"eu": usuario_id, "quais": list(compras)}).fetchall():
+        saida[l["processo_id"]] = max(saida[l["processo_id"]], l["em"])
+    return {i: em for i, em in saida.items() if em}
+
+
 def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1, por: int = POR_PAGINA, filtro: dict[str, str] | None = None, alto: int = 0) -> dict[str, Any]:
     """As compras que o usuário vê, com o ponto de cada uma: primeiro as que esperam por ele, depois as que estão com outro setor, e no fim as prontas para publicar.
     Dentro de cada grupo, a que mudou por último vem na frente, ou a ordem que a pessoa pediu.
 
     `filtro` traz os campos de FILTROS_DA_LISTA. A busca acha cada palavra no nome, no número e na secretaria, sem ligar para acento nem maiúscula. `opcoes` diz, em cada
     filtro, quantas compras a pessoa verá se escolher aquela opção, com os outros filtros como estão, e `todas` é o total sem filtro nenhum.
-    Sem filtro, a primeira é a compra `alto`, em que a pessoa estava quando a sessão acabou. Sem ela, ou se a pessoa não a vê, é a última que a pessoa abriu."""
+    Sem filtro, a primeira é a compra `alto`, em que a pessoa estava quando a sessão acabou. Sem ela, ou se a pessoa não a vê, é a última em que a pessoa mexeu."""
     filtro = {k: v for k, v in (filtro or {}).items() if v}
     por = min(max(1, por), MAIS_POR_PAGINA)
     usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
@@ -233,6 +248,7 @@ def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1, por: int = POR_
         for l in v.execute("SELECT DISTINCT ON (processo_id, campo) processo_id, campo, valor, usuario_id FROM campo_da_compra WHERE etapa = 'pedido' AND starts_with(campo, %s) AND processo_id = ANY(%s) "
                            "ORDER BY processo_id, campo, id DESC", (falta_no_pedido.QUEM_PEDE, list(compras))).fetchall():
             compras[l["processo_id"]].setdefault("campos_gravados", []).append(dict(l))
+        mexeu = _mexeu_em(v, usuario_id, compras)
     pessoas = {str(i): p for i, p in _quem_abriu(con, compras).items()}
     for c in compras.values():
         c["pessoas"], c["campos"] = pessoas, {"pedido": {l["campo"]: l["valor"] for l in c.get("campos_gravados", ()) if l["valor"] is not None}}
@@ -257,7 +273,7 @@ def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1, por: int = POR_
         todas.sort(key=lambda c: _sem_acento(c["titulo"]))
     elif filtro.get("ordem") == "etapa":
         todas.sort(key=lambda c: c["situacao"]["numero"], reverse=True)
-    ultima = max((c for c in todas if c["de_quem_le"] and c["grupo"] != "canceladas"), key=lambda c: (c["criado_em"], c["id"]), default=None)
+    ultima = max((c for c in todas if c["id"] in mexeu and c["grupo"] != "canceladas"), key=lambda c: (mexeu[c["id"]], c["id"]), default=None)
     if not filtro and (primeira := next((c for c in todas if c["id"] == alto and c["grupo"] != "canceladas"), ultima)):
         todas = [{**c, "no_alto": True} if c is primeira else c for c in todas]          # mesmo quando está com outra pessoa
     todas.sort(key=lambda c: 0 if c.get("no_alto") else GRUPOS.index(c["grupo"]))

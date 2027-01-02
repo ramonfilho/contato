@@ -115,11 +115,11 @@ def linha(c: dict[str, Any], *, abre: Any, etiqueta: Any, e: Any) -> str:
     selo = etiqueta("erro", "back", "Devolvido") if voltou else etiqueta("erro", "clock", "Passou do prazo")
     frases = [s["falta"] if voltou else "", f'Está com você{tempo(c["vez_desde"])}.', f'Motivo: {com_ponto(s["motivo"])}' if voltou and s["motivo"] else "", do_prazo(c["prazo"], s["nome"])]
     return (f'<li id="aviso-{c["id"]}"><div><p class="de-que">{selo} <strong>{e(c["titulo"])}</strong></p><p>{e(" ".join(f for f in frases if f))}</p></div>'
-            f'<a class="br-button secondary small" href="{abre(c["id"])}" aria-label="Abrir a compra {e(c["titulo"])}">Abrir</a></li>')
+            f'<a class="br-button secondary small" href="{abre(c)}" aria-label="Continuar a compra {e(c["titulo"])}">Continuar a compra</a></li>')
 
 
 def bloco(avisos: list[dict[str, Any]], espera: dict[str, Any] | None, *, abre: Any, etiqueta: Any, e: Any) -> str:
-    """O HTML do alto da lista. `abre` dá o endereço da compra, `etiqueta` desenha o selo e `e` protege o texto."""
+    """O HTML do alto da lista. `abre` dá o endereço da etapa em que a compra parou, `etiqueta` desenha o selo e `e` protege o texto."""
     um_aviso = lambda c: linha(c, abre=abre, etiqueta=etiqueta, e=e)  # noqa: E731
     antiga = ""
     if espera and (n := dias(espera["mais_antiga"]["vez_desde"])):
