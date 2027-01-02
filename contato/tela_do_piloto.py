@@ -77,7 +77,7 @@ from contato import (
 from contato import tela_exemplo as exemplo
 from contato import tela_visual as visual
 from contato.caracteres_dos_campos import SOMEM, VIRAM_ESPACO, expressao
-from contato import aviso_de_lentidao, envio_unico, registro_de_acesso, toque
+from contato import aviso_de_lentidao, envio_unico, ia_sem_resposta, registro_de_acesso, toque
 from contato.porta_do_cpf import para_o_log
 
 
@@ -483,6 +483,13 @@ class Fonte:
         """Abre o pedido pelo catálogo. Volta aberto=True com o id e a referência, ou aberto=False com o texto da regra que recusou.
         O segundo envio da mesma `pagina` com o mesmo pedido volta com o processo do primeiro."""
         return self._chamar("pedido.abrir", {"usuario_id": usuario_id, "secretaria": secretaria, "itens": itens, **({"pagina": pagina} if pagina else {})})
+
+    def trocar_item(self, usuario_id: int, compra_id: int, itens: list[dict], visto: int) -> dict:
+        """Troca os itens do pedido já aberto: {trocou: quantas linhas} (contato/troca_do_item.py)."""
+        return self._chamar("compra.trocar_item", {"usuario_id": usuario_id, "processo_id": compra_id, "itens": itens, "visto": visto})
+
+    def cancelar_o_pedido(self, usuario_id: int, compra_id: int) -> dict:
+        return self._chamar("compra.cancelar", {"usuario_id": usuario_id, "processo_id": compra_id})
 
     def pedido_para_escolher(self, usuario_id: int, processo_id: int, tipo: str | None, forma: str | None = None) -> dict:
         """O pedido do processo e a compra parecida já escolhida (contato/compras_para_escolher.py). Volta achou=False fora do alcance."""
@@ -1370,11 +1377,12 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     formulário), e o setor central abre em nome da secretaria que escolher. Quem vê o quê é o banco (regra de acesso por linha).
     acao=linha: o tela.js pede o item de uma linha só (24/12/2026), e volta o pedaço da coluna do item. Com p, é a troca pedida em Procurar outro. Com item e a, a linha já tinha
     esse item, que saiu do texto a: ele continua, mesmo que a busca não o traga, a não ser que o texto seja outro.
-    acao=escolher: o tela.js pede ao modelo o item da mesma linha (27/12/2026). Sem resposta dele, volta 204, e a linha fica com a sugestão que já estava, sem aviso.
+    acao=escolher: o tela.js pede ao modelo o item da mesma linha (27/12/2026). Sem resposta dele, a linha volta com o aviso e o primeiro item marcado (_sem_a_ia). Sem modelo ligado, volta
+    204, e a linha fica com a sugestão que já estava, sem aviso.
     acao=encaixar e acao=mais: os itens de todas as linhas, e uma linha a mais, para quem está sem JavaScript.
     acao=abrir: grava. Se alguma linha chega sem resposta, com o item de um texto que já mudou ou com uma troca por procurar, nada é gravado: a página volta com o item dela.
     O pedido só abre com item escolhido para o texto da linha (28/12/2026). A sugestão da busca, que aparece antes da escolha do modelo, volta para a pessoa conferir (_quem_escolheu).
-    Os campos de cada linha n: t_n o texto, n_n a quantidade, u_n a unidade, i_n o item, c_n quem o escolheu, b_n o nome que trocou o item, a_n o texto que gerou a lista na tela, p_n a troca digitada
+    Os campos de cada linha n: t_n o texto, n_n a quantidade, u_n a unidade, i_n o item, c_n quem o escolheu, b_n o nome que trocou o item, a_n o texto que gerou a lista na tela, p_n a troca digitada, f_n por que a IA não respondeu
     e g_n o item que ela já tinha escolhido e a página não conseguiu mostrar, porque a consulta da linha não voltou (só a página aberta antes de 01/01/2027 o manda).
     Cada número do catálogo entra uma vez só no pedido (_linha_repetida)."""
     if usuario_id is None:
@@ -1382,11 +1390,23 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     cascata = _cascata(fonte, usuario_id, segredo, sessao)
     central = cascata["usuario"]["papel"] == "central"
     token = cascata["token"]
-    if metodo == "GET":
+    numero, compra = _consulta(evento).get("troca", "") if metodo == "GET" else "", None
+    if metodo == "GET" and not numero:
         return _resposta(200, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=[], valores={}))
-    campos = _formulario(evento, TAMANHO_MAXIMO_DO_CORPO + visual.LINHAS_DO_PEDIDO * TAMANHO_DA_LINHA_DO_PEDIDO)
-    if not _token_confere(campos, segredo, sessao):
+    campos = _formulario(evento, TAMANHO_MAXIMO_DO_CORPO + visual.LINHAS_DO_PEDIDO * TAMANHO_DA_LINHA_DO_PEDIDO) if metodo == "POST" else {}
+    if metodo == "POST" and not _token_confere(campos, segredo, sessao):
         return _envio_recusado(evento, base, cascata)
+    if numero := numero or (campos.get("troca", "") if campos.get("acao") not in ("linha", "escolher") else ""):          # a troca do item de um pedido já aberto (contato/tela_da_troca.py)
+        from contato import tela_da_compra, tela_da_troca
+        compra = fonte.compra(usuario_id, int(numero)) if re.fullmatch(r"[1-9]\d{0,8}", numero) else None
+        if compra is None:
+            return tela_da_compra.nao_achou(sys.modules[__name__], base, cascata)
+        if not tela_da_troca.pode(cascata["usuario"], compra):
+            return _redireciona(base, f"/compra?processo={numero}#h-itens")
+    if metodo == "GET":
+        linhas = tela_da_troca.linhas(compra, DA_PESSOA)
+        _encaixar(fonte, usuario_id, linhas, segredo)
+        return _resposta(200, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores={}, troca=tela_da_troca.dados(base, compra)))
     escrito = lambda nome: campos.get(nome, "")[:500]
     acao = campos.get("acao")
     if acao == "linha":
@@ -1419,15 +1439,18 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         linhas.append({"n": n, "texto": texto, "quantidade_digitada": quantidade_digitada, "quantidade": quantidade, "unidade": unidade,
                        # sem JavaScript, a opção à vista que a pessoa marcou vem em v_n
                        "item": guardado or campos.get(f"i_{n}", "") or campos.get(f"v_{n}", ""), "busca": busca, "procura": procura, "aplicada": (busca or texto) if guardado else escrito(f"a_{n}"),
-                       "por_mostrar": bool(guardado), "marca": campos.get(f"c_{n}", "")[:len(DA_PESSOA) + 500]})
+                       "motivo_sem_ia": campos.get(f"f_{n}", "") if campos.get(f"f_{n}") in ia_sem_resposta.MOTIVOS else "", "por_mostrar": bool(guardado), "marca": campos.get(f"c_{n}", "")[:len(DA_PESSOA) + 500]})
     secretaria = valores["secretaria"] if central else (cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
+    if compra is not None:
+        secretaria, valores["linhas"] = compra["processo"]["secretaria_slug"], 0
+        erro = erro if len(linhas) == len(compra["itens"]) else tela_da_troca.FALTA_UMA_LINHA
     if not linhas:
         erro = visual.FALTA_TUDO
     elif not erro and (not secretaria or secretaria not in {s["slug"] for s in cascata["secretarias"]}):
         erro = "Escolha a secretaria do pedido."
 
     def pagina(codigo: int, erro: str = "", aviso: str = "") -> dict:
-        return _resposta(codigo, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores, erro=erro, aviso=aviso))
+        return _resposta(codigo, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores, erro=erro, aviso=aviso, troca=tela_da_troca.dados(base, compra, campos.get("visto")) if compra is not None else None))
 
     def mostrar(quais: list[dict]) -> None:
         """A página inteira mostra o item de cada linha. O único item da linha vale como escolha dela no clique seguinte em Abrir pedido. Das opções, nenhuma volta escolhida por ela."""
@@ -1452,7 +1475,7 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         mostrar(linhas)
         quais = [str(l["n"]) for l in estas]
         return pagina(200, aviso=f"Confira {'a linha ' + quais[0] if len(quais) == 1 else 'as linhas ' + ', '.join(quais[:-1]) + ' e ' + quais[-1]} e clique em "
-                                 "Abrir pedido. Nada foi gravado ainda.")
+                                 f"{'Abrir pedido' if compra is None else visual.TROCAR}. Nada foi gravado ainda.")
     # a_n é o texto que gerou a lista da linha. A linha sem item (visual.SEM_ITEM) também tem de ter sido mostrada assim
     a_conferir = [l for l in linhas if l["procura"] or l["por_mostrar"] or ((l["busca"] or l["aplicada"]) and (l["busca"] or l["texto"]) != l["aplicada"])
                   or not re.fullmatch(rf"(material|servico):\d{{1,10}}|{visual.SEM_ITEM}", l["item"]) or not _quem_escolheu(segredo, l)]
@@ -1465,8 +1488,15 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     for l in linhas:
         tipo, _, codigo = l["item"].partition(":")
         itens.append({"tipo": tipo if codigo else None, "codigo": int(codigo) if codigo else None, "quantidade": str(l["quantidade"]), "texto": l["texto"],
-                      "unidade": l["unidade"] or None, "escolha": {"por": _quem_escolheu(segredo, l), "para": l["texto"]}})
-    retorno = fonte.abrir_pedido(usuario_id, secretaria, itens, campos.get("pagina", "")[:64])
+                      "unidade": l["unidade"] or None, "escolha": {"por": _quem_escolheu(segredo, l), "para": l["texto"]}, **({"sem_ia": l["motivo_sem_ia"]} if l["motivo_sem_ia"] else {})})
+    if compra is not None:
+        retorno = fonte.trocar_item(usuario_id, int(numero), [{**i, "item_id": dela["id"]} for i, dela in zip(itens, compra["itens"], strict=True)], _inteiro(campos.get("visto", ""), 0, 0, 10 ** 12))
+        if "recusado" not in retorno:
+            return _redireciona(base, f"/compra?processo={numero}&feito={'trocou' if retorno.get('trocou') or retorno.get('repetido') else 'sem_troca'}#h-itens")
+        if not retorno.get("conferir"):
+            return pagina(400, tela_da_compra.a_recusa(retorno["recusado"]))
+    else:
+        retorno = fonte.abrir_pedido(usuario_id, secretaria, itens, campos.get("pagina", "")[:64])
     if retorno.get("aberto") is True:
         return _redireciona(base, f"/completar?processo={_inteiro(str(retorno.get('id') or ''), 0, 0, 10 ** 9)}&feito=aberta")
     if retorno.get("conferir"):      # a resposta guardada deste texto tem outro item na frente
@@ -1528,8 +1558,8 @@ def _linha_nova(fonte: Fonte, usuario_id: int, texto: str, segredo: str) -> dict
 
 
 def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, segredo: str, trouxe: bool = False) -> dict | None:
-    """A linha com o item que o modelo escolheu selecionado, os outros dele e depois os da busca, sem repetir. None quando falta a chave, o modelo ou o banco:
-    a pessoa segue com a sugestão da busca, que já está na tela. O mesmo texto nunca paga duas vezes, porque a pergunta passa pela porta única (contato/respostas_guardadas.py): o que já tem item guardado veio com ele na
+    """A linha com o item que o modelo escolheu selecionado, os outros dele e depois os da busca, sem repetir. Sem a resposta dele, o primeiro da conta do banco vem selecionado, com o aviso
+    de contato/ia_sem_resposta.py. None quando o modelo não está ligado ou falta o banco: a pessoa segue com a sugestão da busca, que já está na tela. O mesmo texto nunca paga duas vezes, porque a pergunta passa pela porta única (contato/respostas_guardadas.py): o que já tem item guardado veio com ele na
     consulta da linha, e aqui também é None.
     `trouxe` diz que a linha ficou com o item que a pessoa escolheu para outro texto. A consulta manteve esse item, e o que já se sabe do texto novo sai por aqui, para virar sugestão."""
     from contato import escolha_do_item, item_ja_escolhido, respostas_guardadas
@@ -1555,15 +1585,27 @@ def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str, segredo: st
             return _linha_nova(fonte, usuario_id, texto, segredo) if trouxe or nome not in lidas else None
     except (escolha_do_item.EscolhaIndisponivel, juiz.ErroDoJuiz, FonteIndisponivel) as erro:
         print(para_o_log(json.dumps({"evento": "item-sem-modelo", "motivo": type(erro).__name__})))      # nunca o texto do pedido
-        return None
+        return _sem_a_ia(_linha_nova(fonte, usuario_id, texto, segredo), ia_sem_resposta.falha(erro)) if isinstance(erro, juiz.ErroDoJuiz) else None
     print(para_o_log(json.dumps({"evento": "item-escolhido", "por": escolha["por"], "custo": round(escolha["custo"], 5)})))
     if escolha["por"] != "escolha":      # o modelo não terminou de pensar, e só o texto fica na lista do que falta
         fonte.anotar_o_que_falta_pensar(usuario_id, item_ja_escolhido.resposta(texto, escolha))
     primeiro, opcoes = f"{escolha['itens'][0]['tipo']}:{escolha['itens'][0]['codigo']}", _com_as_medidas(escolha["itens"], _medida(escolha))
     do_modelo = escolha["por"] == "escolha"      # sem a resposta dele, o primeiro é o da conta do banco, e quem decide é a pessoa
     na_duvida = bool(_a_vista(escolha) or _medida(escolha))      # com opções à vista, nenhuma vem escolhida
-    return {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": opcoes, "escolhido": "" if na_duvida else primeiro}, "a_vista": _a_vista(escolha), "medida": _medida(escolha),
-            "marca": _selo(segredo, texto, primeiro) if do_modelo and not na_duvida else "", "por_confirmar": [] if do_modelo else _por_confirmar(opcoes, texto)}
+    linha = {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": opcoes, "escolhido": "" if na_duvida else primeiro}, "a_vista": _a_vista(escolha), "medida": _medida(escolha),
+             "marca": _selo(segredo, texto, primeiro) if do_modelo and not na_duvida else "", "por_confirmar": [] if do_modelo else _por_confirmar(opcoes, texto)}
+    return _sem_a_ia(linha, escolha["sem_ia"]) if escolha.get("sem_ia") else linha
+
+
+def _sem_a_ia(linha: dict, sem_ia: dict) -> dict | None:
+    """A IA não respondeu: o primeiro item do programa vem marcado, e a linha diz por que e quando tentar de novo (Decisão 1409). Sem item nenhum, não há o que marcar."""
+    opcoes = linha["encaixe"]["opcoes"]
+    if not opcoes:
+        return None
+    a_vista = linha["a_vista"] or _por_confirmar(opcoes, linha["texto"])
+    primeiro = (a_vista or opcoes)[0]
+    return {**linha, "a_vista": a_vista if len(a_vista) > 1 else [], "medida": None, "por_confirmar": [], "marca": "", "sem_ia": sem_ia,
+            "encaixe": {**linha["encaixe"], "escolhido": f"{primeiro['tipo']}:{primeiro['codigo']}"}}
 
 
 def _por_confirmar(opcoes: list[dict], texto: str) -> list[dict]:

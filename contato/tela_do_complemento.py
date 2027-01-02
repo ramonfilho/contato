@@ -503,6 +503,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         return tc.nao_achou(tela, base, cascata)
     if (campos if metodo == "POST" else consulta).get("so") == "verba":
         return _a_verba(tela, metodo, consulta, campos, fonte, usuario_id, cascata, compra, base)
+    if compra.get("cancelada"):
+        return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}")
     if not ainda_muda(compra["processo"]["etapa"]) and (metodo == "GET" or campos.get("acao") in ("endereco", "confirmar")):
         return _o_endereco(tela, campos if metodo == "POST" else {}, fonte, usuario_id, cascata, compra, base)
     if metodo == "POST" and campos.get("acao") == "medidas":

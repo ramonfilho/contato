@@ -378,7 +378,7 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
     custos = {l["documento"]: float(l["custo_usd"]) for l in certo("chamadas_de_ia.relatorio")["por_linha"]}
     assert len(custos) == 4 and all(custo > 0 for custo in custos.values()), custos
     assert certo("documento.parados") == [] and not aws.erros and [a for a in aws.emails if "parou de pagar" not in a] == [] and len(aws.emails) == 1
-    achou = [(quem_leu, rota, consulta, m[0]) for quem_leu, rota, consulta, corpo in casa.lidas if (m := PEDE_PARA_A_PESSOA.search(re.sub(r"<(script|style).*?</\1>|<[^>]+>", " ", corpo, flags=re.S)))]
+    achou = [(quem_leu, rota, consulta, m[0]) for quem_leu, rota, consulta, corpo in casa.lidas if (m := PEDE_PARA_A_PESSOA.search(re.sub(r"<(script|style|template data-molde-sem-ia).*?</(script|style|template)>|<[^>]+>", " ", corpo, flags=re.S)))]
     assert achou == [] and CHAVE not in "".join(capsys.readouterr()) and CHAVE_NOVA not in "".join(corpo for *_, corpo in casa.lidas)
 
 

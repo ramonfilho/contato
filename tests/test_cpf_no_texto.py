@@ -8,7 +8,7 @@ import json
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import busca_do_piloto, compras_para_escolher, db, fornecedores_do_piloto, leitura_do_piloto
+from contato import busca_do_piloto, compras_para_escolher, db, fornecedores_do_piloto, leitura_do_piloto, troca_do_item
 from contato import compra_parecida_na_captacao as parecida
 from contato.cpf_no_texto import cpf_com_bolinhas, nome_sem_cpf, sem_cpf
 from contato.lambdas import compras_banco
@@ -98,7 +98,7 @@ def test_a_leitura_por_pagina_sai_sem_o_cpf_e_anda_ate_o_fim(con):
     assert len(vistos) == len(set(vistos)) == len(FORMAS)
 
 
-def test_a_compra_escolhida_como_modelo_sai_sem_o_cpf(con):
+def test_a_compra_escolhida_como_modelo_sai_sem_o_cpf(con, monkeypatch):
     class Um:
         def fetchone(self):
             return {"id": 1, "objeto": "Oficina com " + FORMAS[2]}
@@ -106,6 +106,7 @@ def test_a_compra_escolhida_como_modelo_sai_sem_o_cpf(con):
     class Falsa:
         def execute(self, *a):
             return Um()
+    monkeypatch.setattr(troca_do_item, "corte", lambda *a: 0)          # o pedido sem troca
     assert compras_para_escolher._vigente(Falsa(), 1, "edital")["objeto"] == "Oficina com [CPF oculto]"
 
 

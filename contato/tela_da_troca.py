@@ -1,0 +1,97 @@
+"""O que as páginas mostram da troca do item e do cancelamento do pedido (Decisões 1410, 413 e 414, 01/01/2027).
+
+Entrada: a compra como compra_em_andamento.ler a devolve. Processamento: as regras de quem pode e até quando são de contato/troca_do_item.py. Aqui só se escreve.
+Saída: as linhas e os textos da página Novo pedido quando ela troca o item (/pedido?troca=N, contato/tela_visual.py), e os pedaços da página da compra (contato/tela_da_compra.py): o botão de trocar,
+o cancelamento, o que mudou e o histórico. Como se prova: tests/test_troca_do_item.py e tests/test_troca_no_navegador.py."""
+from __future__ import annotations
+
+from typing import Any
+
+from contato import complemento_do_pedido, estudo_dispensado, troca_do_item
+from contato import tela_da_compra as tc
+from contato import tela_visual as visual
+from contato.tela_visual import _e
+
+pode = troca_do_item.pode_trocar
+FALTA_UMA_LINHA = "A troca não tira linha do pedido. Escreva o item, a quantidade e a unidade em todas."
+LEGENDA = ("Escreva outro texto na linha que você quer trocar, ou escolha outro item do Catálogo Federal. A quantidade e a unidade também mudam aqui. A linha em que você não mexe fica como está.")
+REFAZ = {"modelo": "O modelo sai, e você escolhe outro.", "estudo": "O estudo técnico que estava escrito sai da compra, com as correções feitas nele, e o sistema escreve outro.",
+         "aprovacao": "O envio que esperava aprovação foi retirado.",
+         "complemento": "O motivo, a entrega, os tamanhos, o plano anual e a verba esperam a sua confirmação de novo."}
+
+
+def linhas(compra: dict, da_pessoa: str) -> list[dict]:
+    """As linhas do pedido como estão gravadas, com o item de cada uma já escolhido."""
+    return [{"n": n, "texto": i["texto"], "quantidade_digitada": tc.quantidade_falada(i["quantidade"]), "unidade": i["unidade"] or "", "busca": "", "procura": "", "aplicada": i["texto"],
+             "item": f'{i["tipo"]}:{i["codigo"]}' if i["codigo"] else visual.SEM_ITEM, "marca": da_pessoa + i["texto"]} for n, i in enumerate(compra["itens"], 1)]
+
+
+def ate_quando(compra: dict) -> str:
+    """O limite da troca nesta compra (Decisão 413). Vale o caminho já gravado do estudo e, sem ele, o que a forma da compra pede agora."""
+    caminho = compra["sem_estudo"].get(estudo_dispensado.CAMINHO) or estudo_dispensado.que_caminho(compra)
+    return {estudo_dispensado.ESCREVER: "até a aprovação do estudo técnico", estudo_dispensado.SEGUIR: "até a compra passar para os preços"}.get(caminho, "até a justificativa ser aceita")
+
+
+def _ultima(compra: dict) -> int:
+    return compra["trocas"][-1]["id"] if compra.get("trocas") else 0
+
+
+def dados(base: str, compra: dict, visto: str | None = None) -> dict[str, Any]:
+    """O que a página Novo pedido troca quando é de um pedido aberto. O aviso diz, antes do clique, o que vai ser refeito. `visto` é a última troca que a página já mostrava."""
+    numero, visto = compra["processo"]["id"], visto if visto and visto.isdigit() else str(_ultima(compra))
+    d = compra["documentos"].get("estudo_tecnico")
+    avisos = ["O estudo técnico que já está escrito sai da compra, com as correções feitas nele, e o sistema escreve outro para o item novo." if d and d["prontas"] else
+              "O estudo técnico que o sistema está escrevendo para, e ele escreve outro para o item novo." if d else "",
+              "O envio que espera aprovação é retirado." if tc.etapas.situar(compra)["momento"] in ("aprovar", "justificativa") else "", "O modelo é escolhido de novo." if compra["modelo"] else "",
+              "Os dados do Complete o pedido esperam a sua confirmação de novo."]
+    leva = f' <a href="{tc.pagina_do_documento(base, compra, "estudo_tecnico", "compra")}">Ver o estudo técnico de agora</a>' if d and d["prontas"] else ""
+
+    def pagina(dentro: str, cascata: dict) -> str:
+        corpo = f'<div class="titulo-pagina"><h1>{visual.TROCAR} do pedido</h1></div><p class="sub">{_e(compra["processo"]["referencia"])}. A troca vale {ate_quando(compra)}.</p>\n{dentro}'
+        return tc.moldura(f"{visual.TROCAR} do pedido", corpo, base=base, cascata=cascata, compra=compra, aqui="troca")
+    return {"quantas": len(compra["itens"]), "rascunho": f"troca-{numero}-{_ultima(compra)}", "legenda": LEGENDA, "pagina": pagina,
+            "campos": f'<input type="hidden" name="troca" value="{numero}"><input type="hidden" name="visto" value="{_e(visto)}">',
+            "voltar": f'<a class="br-button secondary" href="{tc.endereco(base, tc.COMPRA, numero)}">Voltar sem trocar</a>',
+            "aviso": tc.recado("warning", "Se você trocar o item, o que dependia dele é refeito.", _e(" ".join(a for a in avisos if a)) + leva)}
+
+
+def botao_de_trocar(base: str, cascata: dict, compra: dict) -> str:
+    return f'<a class="br-button secondary small" href="{_e(base)}/pedido?troca={compra["processo"]["id"]}">Trocar item</a>' if pode(cascata["usuario"], compra) else ""
+
+
+def trocar_ou_cancelar(base: str, cascata: dict, compra: dict, aberto: bool) -> str:
+    """Por que o item não muda mais, e o cancelamento, que só a conta que abriu o pedido vê."""
+    quem, numero, fechado = cascata["usuario"], compra["processo"]["id"], troca_do_item.passou_do_estudo(compra) and not compra.get("cancelada")
+    cancela, dito = troca_do_item.pode_cancelar(quem, compra), ""
+    if fechado and troca_do_item.ainda_cancela(compra) and (cancela or tc.etapas.SECRETARIA in tc.etapas.faz_a_parte_de(quem, compra)):
+        porque = "O estudo técnico já foi aprovado" if estudo_dispensado.aprovado(compra) else "A compra já passou do estudo técnico"
+        quem_pode = "cancele este pedido e faça outro" if cancela else f'o pedido precisa ser cancelado por quem o abriu, {tc.quem_fez(compra, compra["processo"]["aberto_por"])}, e outro é feito do zero'
+        dito = f'<p class="quieto">{_e(porque)}, e o item não muda mais. Para comprar outro item, {_e(quem_pode)}.</p>'
+    if not cancela:
+        return dito
+    return (f'{dito}<p><a class="br-button secondary small" href="{tc.endereco(base, tc.COMPRA, numero, cancelar=1)}#cancelar" data-abre="cancelar">Cancelar o pedido</a></p>'
+            f'<form class="devolver" id="cancelar" method="post" action="{_e(base)}{tc.COMPRA}"{"" if aberto else " hidden"}>{tc.escondidos(cascata, compra, "", acao="cancelar")}'
+            '<p>O pedido cancelado não volta. Ele continua na lista de compras, e os documentos dele ficam guardados.</p><div class="acoes-linha">'
+            '<button class="br-button primary" type="submit">Cancelar este pedido</button><button class="br-button secondary" type="button" data-fecha="cancelar">Não cancelar</button></div></form>')
+
+
+def _dito(lado: dict) -> str:
+    unidade = complemento_do_pedido.quantos(lado["quantidade"], lado["unidade"]).partition(" ")[2]
+    return f'{tc.quantidade_falada(lado["quantidade"])} {unidade} de {lado["texto"]}' + (f' (item {lado["codigo"]}: {lado["descricao"]})' if lado["codigo"] else "")
+
+
+def o_que_mudou(compra: dict) -> str:
+    """Logo depois da troca: o que era, o que ficou e o que é refeito."""
+    if not compra.get("trocas"):
+        return ""
+    t = compra["trocas"][-1]
+    itens = "".join(f"<li>Era {_e(_dito(m['antes']))}. Agora é {_e(_dito(m['depois']))}.</li>" for m in t["mudou"]) + "".join(f"<li>{_e(REFAZ[r])}</li>" for r in t["refaz"])
+    return tc.recado("info", "O pedido foi trocado. Veja o que mudou.", f"<ul>{itens}</ul>")
+
+
+def historico(compra: dict) -> list[dict[str, str]]:
+    saida = [{"em": t["feita_em"], "oque": "Trocou o item do pedido", "quem": tc.quem_fez(compra, t["usuario_id"], True),
+              "motivo": " ".join([*(f"Era {_dito(m['antes'])}. Agora é {_dito(m['depois'])}." for m in t["mudou"]), *(REFAZ[r] for r in t["refaz"] if r != "complemento")])} for t in compra.get("trocas", ())]
+    if c := compra.get("cancelada"):
+        saida.append({"em": c["gravado_em"], "oque": "Cancelou o pedido", "quem": tc.quem_fez(compra, c["usuario_id"])})
+    return saida
