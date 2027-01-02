@@ -211,11 +211,13 @@
   var completar = $('form[data-completar]');
   if (completar) {
     var valor = function (t) { return parseFloat(String(t).replace(/\./g, '').replace(',', '.')) || 0; };
+    var aSoma = function (f) { return todos('[data-parte]', f).reduce(function (s, i) { return s + valor(i.value); }, 0); };
+    var fecha = function (f) { var soma = aSoma(f); return !soma || soma === valor(f.getAttribute('data-total')); };
     var somar = function () {
       todos('[data-total]', completar).forEach(function (f) {
-        var soma = todos('[data-parte]', f).reduce(function (s, i) { return s + valor(i.value); }, 0), total = valor(f.getAttribute('data-total'));
+        var soma = aSoma(f), total = valor(f.getAttribute('data-total'));
         $('[data-soma]', f).textContent = soma === total ? 'O total fecha com o pedido: ' + f.getAttribute('data-total') + '.'
-          : soma === 0 ? 'Sem quantidades, o item segue sem divisão.' : 'A soma deu ' + String(soma).replace('.', ',') + ', e o pedido é de ' + f.getAttribute('data-total') + '.';
+          : soma === 0 ? 'Sem quantidades, o item segue sem divisão.' : 'A soma deu ' + String(soma).replace('.', ',') + ', e o pedido é de ' + f.getAttribute('data-total') + '. Acerte os números.';
       });
     };
     completar.addEventListener('input', somar); somar();
@@ -274,7 +276,7 @@
       responsavel: function () { return !um.quem_pede || !!um.quem_pede.value && faltamDele().every(function (c) { return !!um['quem_pede_' + c].value.trim(); }); },
       motivo: function () { var qual = clicado(); return qual ? qual !== 'outro' || dizAlgo(um.outro.value) : dizAlgo(um.motivo.value); },
       data: function () { return temTexto('data'); }, endereco: function () { return temTexto('endereco'); }, entrega: function () { return temTexto('partes') && temTexto('prazo_dias'); },
-      tamanhos: function (c) { return $('input[type="checkbox"]', c).checked; },
+      tamanhos: function (c) { return $('input[type="checkbox"]', c).checked && fecha(c.closest('[data-total]')); },      // com a soma errada o clique não vale
       plano: function () { return !!$('[name="plano"]:checked', completar); },
       verba: function () { var c = $('[name="dotacao"]:checked', completar); return !!c && c.value !== 'outra' || !!um.dotacao_mais && !!um.dotacao_mais.value; }
     };

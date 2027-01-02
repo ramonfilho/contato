@@ -24,7 +24,7 @@ NAO_PODE = "a compra já está pronta para publicar, e o endereço e o motivo n�
 
 
 def trocar_endereco(con: db.Conexao, usuario_id: int, processo_id: int, *, endereco: str, motivo: dict[str, Any], visto: int | None = None, entrega: dict[str, Any] | None = None,
-                    plano: dict[str, Any] | None = None, seguir: bool = True, quem_pede: dict[str, str] | None = None) -> dict[str, Any]:
+                    plano: dict[str, Any] | None = None, seguir: bool | None = None, quem_pede: dict[str, str] | None = None) -> dict[str, Any]:
     """Grava o endereço e o motivo que a pessoa escreveu. `mudou` diz se algum dos dois é outro. O que nunca foi preenchido, como a entrega inteira e a resposta do plano anual, também entra aqui, para o pedido
     não ficar incompleto para sempre. Campo obrigatório vazio volta em `faltam`, e nada é gravado, até a pessoa seguir sem preencher."""
     from contato import compra_em_andamento  # ele lê este arquivo
@@ -39,22 +39,24 @@ def trocar_endereco(con: db.Conexao, usuario_id: int, processo_id: int, *, ender
     abertos = [a for a, veio in (("motivo", "data" in motivo), ("entrega", entrega is not None), ("plano", plano is not None)) if veio and faltava[a]]          # o que a página mostrou inteiro
     vazios = cp._vazios(p, motivo, ditos["entrega"], ditos["plano"], {"registro_de_precos": not faltava["dotacao"]})
     faltam = [c for a, campos in falta_no_pedido.DO_ASSUNTO.items() for c in campos if c in vazios and (a in abertos or a == "dotacao" or c in ("motivo", "endereco") and a in antes)]
-    if not seguir and "verba" in faltam and not etapas_da_compra.pode_trocar_a_verba({"id": usuario.id, "papel": usuario.papel}, compra_em_andamento.ler(con, usuario_id, processo_id)):
+    if seguir is False and "verba" in faltam and not etapas_da_compra.pode_trocar_a_verba({"id": usuario.id, "papel": usuario.papel}, compra_em_andamento.ler(con, usuario_id, processo_id)):
         faltam.remove("verba")          # a pergunta só cita o que esta pessoa preenche nesta página (02/01/2027)
     responde = None if quem_pede is None else responsavel_do_pedido.conferir(con, usuario_id, p["secretaria_id"], p["responsavel"], quem_pede)
     sem_responsavel = responde["falta"] if responde else falta_no_pedido.falta_no_responsavel(p["responsavel"])
-    if not seguir and (faltam or sem_responsavel):
+    if seguir is False and (faltam or sem_responsavel):
         return {"feito": False, "faltam": [*(["responsavel"] if sem_responsavel else []), *faltam]}
     novos, pela_metade = [], []
+    conferido = {"motivo": lambda: {**cp._do_govplan(gravadas.get("motivo")), **cp._motivo_conferido(motivo, p["outros_pedidos"], hoje, p["itens"], p["nome"])},
+                 "entrega": lambda: {**cp._entrega_conferida(ditos["entrega"]), **cp._e_servico(p["itens"])},
+                 "plano": lambda: cp._plano_conferido(ditos["plano"], cp.linhas_do_plano(con, p["secretaria"]), cp.ano_da_compra(hoje))}
     for a in abertos:
-        if any(c in faltam for c in falta_no_pedido.DO_ASSUNTO[a]):
+        valor = None
+        if not any(c in faltam for c in falta_no_pedido.DO_ASSUNTO[a]):          # quem disse que segue não é recusada por um campo (complemento_do_pedido.confirmar)
+            valor = cp._se_vale(conferido[a]) if seguir else conferido[a]()
+        if valor is None:
             pela_metade.append((a, {**cp._pela_metade(a, motivo, ditos["entrega"], p, hoje, antes.get(a, {})), falta_no_pedido.SEGUIU: True}))
-        elif a == "motivo":
-            novos.append((a, None, {**cp._do_govplan(gravadas.get(a)), **cp._motivo_conferido(motivo, p["outros_pedidos"], hoje, p["itens"], p["nome"])}))
-        elif a == "entrega":
-            novos.append((a, None, {**cp._entrega_conferida(ditos[a]), **cp._e_servico(p["itens"])}))
         else:
-            novos.append((a, None, cp._plano_conferido(plano, cp.linhas_do_plano(con, p["secretaria"]), cp.ano_da_compra(hoje))))
+            novos.append((a, None, valor))
     if "entrega" in antes and "entrega" not in abertos and (endereco.strip() or "endereco" not in faltam):
         novos.append(("entrega", None, {**antes["entrega"], "endereco": cp.endereco_conferido(endereco)}))
     if "motivo" in antes and "motivo" not in abertos and "motivo" not in faltam:

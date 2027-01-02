@@ -483,7 +483,8 @@ def _os_que_ainda_mudam(base: str, cascata: dict, compra: dict, c: dict, faltam:
     """Da pesquisa de preços em diante: o endereço e o motivo mudam, e o que nunca foi preenchido continua aberto. O resto só se lê, porque os documentos já saíram com ele."""
     pedido, numero, abertos = c["pedido"], compra["processo"]["id"], compra.get("falta_no_pedido") or []
     m, e = pedido.get("motivo"), pedido.get("entrega")
-    motivo = bloco_do_motivo(c, com_o_dia=not m or "motivo" in abertos or "data" in abertos, faltam=faltam, tambem="" if not m or not m.get("data") else complemento_do_pedido.prazo_do_motivo(m), compra=compra)
+    o_dia = not m or "motivo" in abertos or "data" in abertos          # com o campo do dia aberto a frase não aparece, e o que ela escreveu nele pode não ser uma data
+    motivo = bloco_do_motivo(c, com_o_dia=o_dia, faltam=faltam, tambem="" if o_dia or not m.get("data") else complemento_do_pedido.prazo_do_motivo(m), compra=compra)
     if not e or "endereco" in abertos or "entrega" in abertos:
         entrega = _bloco_da_entrega(e or {"endereco": "", "partes": "", "prazo_dias": "", "prazo_uteis": True, "origem": ""}, c["opcoes"].get("entrega", []), faltam)
     else:
@@ -717,7 +718,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         return _a_verba(tela, metodo, consulta, campos, fonte, usuario_id, cascata, compra, base)
     if compra.get("cancelada"):
         return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}")
-    if not ainda_muda(compra["processo"]["etapa"]) and (metodo == "GET" or campos.get("acao") in ("endereco", "confirmar", "seguir")):
+    if not ainda_muda(compra["processo"]["etapa"]) and (metodo == "GET" or campos.get("acao", "") in ("", "endereco", "confirmar", "seguir")):          # o envio sem o nome do botão é o do Continuar a compra
         return _depois_dos_precos(tela, campos if metodo == "POST" else {}, fonte, usuario_id, cascata, compra, base, cadastrada=consulta.get(tela_de_quem_pede.CADASTRADA, ""))
     if metodo == "POST" and campos.get("acao") == "medidas":
         return tela._resposta(200, "")          # a página aberta antes de 01/01/2027 ainda procura as perguntas do preço, e a resposta vazia encerra a procura
