@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from contato import acesso_do_piloto, complemento_do_pedido, compra_em_andamento, db, documentos_do_processo, troca_do_dado
+from contato import acesso_do_piloto, complemento_do_pedido, compra_em_andamento, db, documentos_do_processo, forma_da_compra, troca_do_dado
 from contato.compra_em_andamento import CompraInvalida
 from contato.requisicao_da_compra import NOME, com_a_forma_de_agora, partes
 
@@ -18,6 +18,8 @@ A_FORMA_MUDOU = {"trecho": "A forma da compra", "porque": "A forma mudou depois 
 def montar_em(a: db.Conexao, usuario_id: int, processo_id: int, cadastro: dict[str, Any], documento_id: int | None = None, *, termo_novo: bool = False) -> int:
     """Grava a requisição dentro da transação de quem chama. Sem `documento_id`, ela abre a primeira versão. Volta o número do documento. `termo_novo` diz que o termo acabou de ser aprovado."""
     compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
+    if compra.get("dispensa_barrada"):
+        raise CompraInvalida(forma_da_compra.por_que_nao_cabe(compra))
     complemento_do_pedido.dos_documentos_para_o_campo(a, usuario_id, processo_id, compra["processo"]["secretaria_slug"], [])
     compra = compra_em_andamento.completar(a, compra)
     lidas = {t: [dict(p) for p in a.execute(documentos_do_processo.PARTES_DE_AGORA, (compra["documentos"][t]["id"],)).fetchall()] if t in compra["documentos"] else []

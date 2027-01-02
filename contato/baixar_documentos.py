@@ -41,8 +41,15 @@ def prontos(compra: dict) -> list[str]:
     return [t for t in _enviados(compra) if t not in fora]
 
 
+def _barrado(compra: dict, tipo: str) -> bool:
+    """Na dispensa por valor com o total acima do limite, só saem em papel o pedido, o mapa dos preços, a folha da obra e o estudo que foi escrito para ela."""
+    return bool(compra.get("dispensa_barrada")) and tipo not in ("pedido", "estudo_tecnico", papel.MAPA, obra.FOLHA)
+
+
 def _enviados(compra: dict) -> list[str]:
     def vai(tipo: str) -> bool:
+        if _barrado(compra, tipo):
+            return False
         if tipo == papel.MAPA:
             return bool(compra["precos"]) and not papel.e_rascunho(compra, tipo)
         if tipo == "estudo_tecnico" and estudo_dispensado.no_lugar_do_estudo(compra):          # a justificativa sai em papel depois de aprovada
@@ -61,6 +68,8 @@ def _um(fonte: Any, usuario_id: int, compra: dict, cascata: dict, tipo: str) -> 
 
 
 def _o_papel(fonte: Any, usuario_id: int, compra: dict, cascata: dict, tipo: str, numero: int, prefeitura: str) -> bytes | None:
+    if _barrado(compra, tipo):
+        return None
     if tipo == papel.MAPA:
         pesquisa = fonte.precos(usuario_id, numero) if compra["precos"] else None
         return papel.mapa(compra, tela_dos_precos.tabela_do_processo(cascata, compra, pesquisa), prefeitura=prefeitura) if pesquisa else None

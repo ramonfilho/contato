@@ -619,6 +619,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     lido = fonte.documento(usuario_id, numero, tipo if tipo != "pedido" else "estudo_tecnico", depois_de)
     if lido is None:
         return tc.nao_achou(tela, base, cascata)
+    if metodo == "GET" and lido["compra"].get("dispensa_barrada") and tipo not in ("pedido", "estudo_tecnico") and consulta.get("pedaco") != "1":          # o texto fica guardado, e a página da compra diz o que falta
+        return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}")
     if metodo == "GET" and tipo == "estudo_tecnico" and tc.estudo_por_confirmar(cascata, lido["compra"]):
         return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}")
     if consulta.get("pedaco") == "1" and tipo != "pedido":
