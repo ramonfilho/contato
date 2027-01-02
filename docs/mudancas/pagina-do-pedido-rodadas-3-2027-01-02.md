@@ -15,3 +15,9 @@
 - O número de uma compra de outra secretaria é ignorado, e a secretaria da pessoa nova continua a vir do acesso de quem cadastra.
 - Antes, nos pedidos que já tinham passado pelo estudo, ir ao cadastro apagava o que estava escrito, e a compra marcada como modelo se perdia em qualquer pedido. Agora os dois voltam pela cópia guardada na aba, que some quando a pessoa sai do sistema.
 - Prova: `tests/test_quem_pede.py`, `tests/test_quem_cria_acessos.py`, e a página aberta no motor do Safari nos dois perfis, com o teclado.
+
+## O quadro do modelo na página da compra
+
+- As três parecidas ficavam à vista só na página do pedido. Na página da compra, a que segue sem modelo mostrava só a palavra Nenhuma, sem opção para escolher.
+- Agora o quadro diz quem escolheu assim e quando, com as três e o botão Usar a compra marcada como modelo. Depois que o estudo começa a ser escrito, fica só a frase.
+- Prova: `tests/test_modelo_em_tres.py`, e a página aberta no motor do Safari, em 1385 e em 390, com um pedido de papel e de um item fora do catálogo.

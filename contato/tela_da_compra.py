@@ -757,13 +757,19 @@ def titulo_do_modelo(objeto: str) -> str:
     return resto if len(resto) <= 70 else resto[:70].rsplit(",", 1)[0] if "," in resto[20:70] else nome_curto(resto, 70)
 
 
-def _compra_modelo(compra: dict, s: dict) -> str:
-    """A compra que serve de modelo, num bloco só dela. Antes de ela ser escolhida, e na obra, que não usa modelo, o bloco não aparece."""
+def _compra_modelo(base: str, cascata: dict, compra: dict, s: dict) -> str:
+    """A compra que serve de modelo, num bloco só dela. Antes de ela ser escolhida, e na obra, que não usa modelo, o bloco não aparece. Na compra que segue sem modelo, o bloco diz quem escolheu assim,
+    e as três parecidas ficam nele, com o botão de escolher, até o estudo começar a ser escrito (contato/modelo_em_tres.py)."""
+    from contato import modelo_em_tres  # aqui dentro, porque a página das compras parecidas abre este arquivo
     m = compra["modelo"]
     if m is None or s["momento"] in (etapas.DA_ENGENHARIA, etapas.FORA_DO_SISTEMA):
         return ""
+    if modelo_em_tres.ainda_sem(cascata, compra):
+        dentro = (f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off">{escondidos(cascata, compra, "", acao="escolher_o_modelo")}'
+                  f'{modelo_em_tres.lugar(base, compra["processo"]["id"], escolhida=modelo_em_tres.SEM)}<div class="acoes"><button class="br-button primary" type="submit" data-com-as-tres hidden>Usar a compra marcada como modelo</button></div></form>')
+        return f'<section class="bloco" id="modelo-da-compra" aria-label="Compra que serve de modelo">{dentro}</section>'          # o título já vem com as três
     if m["origem"] == "sem_modelo":
-        dentro = '<p>Nenhuma. O sistema escreve só com o pedido e a lei.</p>'
+        dentro = f'<p>{_e(modelo_em_tres.por_que_sem(cascata["usuario"]["id"], compra))} O sistema escreve só com o pedido e a lei.</p>'
     else:
         dentro = (f'<p><strong>{_e(titulo_do_modelo(m["objeto"]))}</strong></p><p class="quieto">É uma compra antiga, de {_e(m["orgao"])}. O sistema usa os documentos dela como exemplo.</p>'
                   f'<details><summary>Ver o nome inteiro dela</summary><p>{_e(m["objeto"])}</p></details>')
@@ -976,7 +982,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
              f'{_o_que_foi_pedido(base, compra, s)}'
              f'<p class="sub">{_e(p["referencia"])} · {_e(p["secretaria"])} · Aberta {quando(p["criado_em"])} por {_e(quem_fez(compra, p["aberto_por"], True))}</p>'
              f'{vai_a_ccoaf(s)}{agora_}{do_tipo_e_da_forma}{"" if confirma else _fora_do_sistema(compra)}'
-             f'<div class="coluna">{_compra_modelo(compra, s)}{_da_compra_inteira(base, compra, exigencias)}{_o_que_completa(base, cascata, compra, s)}{_historico(compra)}</div>')
+             f'<div class="coluna">{_compra_modelo(base, cascata, compra, s)}{_da_compra_inteira(base, compra, exigencias)}{_o_que_completa(base, cascata, compra, s)}{_historico(compra)}</div>')
     # os preços começam a ser procurados assim que o pedido vira compra: o compra.js manda preparar, e ninguém espera por isso (contato/preparo_dos_precos.py)
     adianta = f'<span hidden data-adianta-os-precos="{endereco(base, PRECOS, p["id"], prepara=1)}"></span>' if etapas.ORDEM[s["etapa"]] <= etapas.ORDEM["pesquisa-de-precos"] and not espera and not compra.get("cancelada") else ""
     return moldura(onde_parou.nome(compra), corpo + adianta + MOLDE_DO_MODELO(), base=base, cascata=cascata, compra=compra, aqui="compra")
