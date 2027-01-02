@@ -611,7 +611,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, demanda: str | No
                 if not dos_documentos_para_o_campo(a, usuario_id, processo_id, p["secretaria"], dotacoes, [verba_da_compra.escrito(da_lei(l)) for l in lei]):
                     _gravar(a, usuario_id, processo_id, "dotacao", None, dotacoes[0] if dotacoes else {"codigo": ""}, dotacoes[1:],
                             de_onde or "Não há compra antiga nem lei do orçamento para esta secretaria. Procure a verba.")
-                troca_do_item.devolver_o_escrito(a, usuario_id, processo_id, _gravadas(a, processo_id), _e_servico(p["itens"]), _gravar)
+                troca_do_item.devolver_o_escrito(a, usuario_id, processo_id, _gravadas(a, processo_id), _e_servico(p["itens"]), _gravar, p["itens"], p["nome"])
                 p["gravadas"] = _gravadas(a, processo_id)
         elif sem_ler:                                   # o código antigo que ninguém consegue ler: o campo aparece vazio, com as opções, e a pessoa escolhe
             p["gravadas"] = [{**g, "opcoes": dotacoes} if g is da_verba else g for g in p["gravadas"]]

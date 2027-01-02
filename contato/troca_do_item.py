@@ -135,9 +135,10 @@ def trocar_item(con: Any, usuario_id: int, processo_id: int, *, itens: Any, vist
     return {"trocou": len(mudou)}
 
 
-def devolver_o_escrito(a: Any, usuario_id: int, processo_id: int, gravadas: Sequence[Mapping[str, Any]], e_servico: Mapping[str, bool], gravar: Any) -> None:
+def devolver_o_escrito(a: Any, usuario_id: int, processo_id: int, gravadas: Sequence[Mapping[str, Any]], e_servico: Mapping[str, bool], gravar: Any, itens: list[dict[str, Any]], quem: str) -> None:
     """Depois da troca o pedido ganha sugestões novas, e por cima delas volta, para a pessoa confirmar de novo, o que ela já tinha confirmado e ainda serve: a entrega, a verba, os tamanhos da linha que não
-    mudou e o motivo que ela escreveu. O motivo que cita o item de antes aparece só na origem."""
+    mudou e o motivo que ela escreveu. O motivo que cita o item de antes aparece só na origem. O clique no que aconteceu fica, e o programa escreve a frase de novo, com o item de agora."""
+    from contato import complemento_do_pedido as complemento          # ele lê este arquivo
     trocas = ler_trocas(a, [processo_id]).get(processo_id)
     if not trocas:
         return
@@ -149,7 +150,14 @@ def devolver_o_escrito(a: Any, usuario_id: int, processo_id: int, gravadas: Sequ
         if g["assunto"] == "motivo":
             if g["origem"] != DA_PESSOA or nova is None:
                 continue
-            if any(m["antes"]["texto"].casefold()[:60] in str(valor.get("motivo") or "").casefold() for m in mudou):
+            cita, clique = (lambda texto: any(m["antes"]["texto"].casefold()[:60] in str(texto or "").casefold() for m in mudou)), str(valor.get("aconteceu") or "")
+            era = {m["item_id"]: m["antes"] for m in reversed(mudou)}          # o pedido como ele estava quando ela confirmou
+            dela = complemento.motivo_da_pessoa(valor, quem, [{**i, **era.get(i["id"], {})} for i in itens])
+            if clique and mudou and not cita(valor.get("outro")) and (not dela or cita(dela)):
+                origem = f'Antes da troca do item, o motivo era: “{dela[:400]}”' if dela else DE_ANTES
+                valor = {**{k: x for k, x in nova["valor"].items() if k != "falta_o_porque"}, **{k: valor[k] for k in ("data", "prioridade", "vinculo") if k in valor},
+                         **complemento._dito_do_motivo(quem, itens, clique, str(valor.get("outro") or ""))}
+            elif cita(valor.get("motivo")):
                 origem = f'Antes da troca do item, o motivo era: “{valor["motivo"][:400]}”'
                 valor = {**nova["valor"], **{k: valor[k] for k in ("data", "prioridade", "vinculo") if k in valor}}
         elif g["assunto"] == "entrega":

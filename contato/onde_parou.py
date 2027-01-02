@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from contato import etapas_da_compra
+from contato import etapas_da_compra, troca_do_item
 from contato.porta_do_cpf import texto_sem_cpf
 
 if TYPE_CHECKING:
@@ -42,15 +42,15 @@ def nome_da_compra(primeiros: list[Mapping[str, Any]], quantos: int) -> str:
     return nome[:1].upper() + nome[1:]
 
 
-def anotar(v: db.Conexao, compras: dict[int, dict[str, Any]]) -> None:
-    """Põe em cada compra o nome e se o Complete o pedido já foi confirmado. A compra sem item, que não nasceu no Novo pedido, fica com o título dela."""
+def anotar(v: db.Conexao, compras: dict[int, dict[str, Any]], trocas: Mapping[int, Any]) -> None:
+    """Põe em cada compra o nome e se o Complete o pedido já foi confirmado. O que foi confirmado para o item de antes de uma troca não conta (contato/troca_do_item.py). A compra sem item, que não nasceu no Novo pedido, fica com o título dela."""
     itens: dict[int, list[dict[str, Any]]] = {}
     for l in v.execute("SELECT processo_id, texto, quantidade, unidade, quantos FROM (SELECT id, processo_id, texto, quantidade, unidade, count(*) OVER (PARTITION BY processo_id) AS quantos, "
                        "row_number() OVER (PARTITION BY processo_id ORDER BY id) AS n FROM item_do_pedido WHERE processo_id = ANY(%s)) i WHERE n <= %s ORDER BY processo_id, n", (list(compras), NO_NOME)).fetchall():
         itens.setdefault(l["processo_id"], []).append(dict(l))
     confirmados = {l["processo_id"] for l in v.execute(
         "SELECT processo_id FROM (SELECT DISTINCT ON (processo_id) processo_id, confirmado FROM complemento_do_pedido WHERE processo_id = ANY(%s) AND assunto = 'motivo' "
-        "ORDER BY processo_id, id DESC) m WHERE confirmado", (list(compras),)).fetchall()}
+        f"AND {troca_do_item.SO_DEPOIS_DA_TROCA} ORDER BY processo_id, id DESC) m WHERE confirmado", (list(compras), *troca_do_item.do_corte(trocas, "complemento"))).fetchall()}
     for numero, compra in compras.items():
         dela = itens.get(numero)
         compra["processo"]["nome"] = nome_da_compra(dela, dela[0]["quantos"]) if dela else compra["processo"]["titulo"]

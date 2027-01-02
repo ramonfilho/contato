@@ -40,7 +40,7 @@ def cancelar(usuario, compra):
 def completar(usuario, compra, motivo="A cadeira de rodas atende o posto novo do bairro."):
     """A secretaria confirma o Complete o pedido, com o que o sistema sugeriu e o motivo dela."""
     certo("complemento.ler", usuario_id=usuario, processo_id=compra)
-    r = certo("complemento.confirmar", usuario_id=usuario, processo_id=compra, motivo={"motivo": motivo, "data": "2030-01-10", "prioridade": "alta", "vinculo": ""},
+    r = certo("complemento.confirmar", usuario_id=usuario, processo_id=compra, motivo={"data": "2030-01-10", "prioridade": "alta", "vinculo": "", **(motivo if isinstance(motivo, dict) else {"motivo": motivo})},
               entrega={"endereco": "Rua A, 10", "partes": "1", "prazo_dias": "15", "prazo_uteis": False}, variacoes=[], plano={"no_plano": True}, dotacao={"registro_de_precos": True})
     assert "recusado" not in r, r
 
@@ -73,6 +73,30 @@ def test_a_verba_confirmada_para_o_item_de_antes_conta_como_falta_no_documento_n
     escolher(eu, compra)
     escrever(eu, compra, "estudo_tecnico", f"O custo sai da {verba_da_compra.COMECO}].")          # ninguém abriu o Complete o pedido depois da troca
     assert ler(eu, compra)["documentos"]["estudo_tecnico"]["faltas"] == len(PARTES)
+
+
+@pytest.mark.parametrize("muda", [{"texto": "maca hospitalar"}, {"quantidade": "7"}], ids=["outro item", "outra quantidade"])
+def test_o_clique_no_que_aconteceu_fica_e_a_frase_sai_com_o_item_de_agora(quem, muda):  # noqa: F811
+    eu, compra = quem["saude"], abrir(quem["saude"])
+    lido = certo("complemento.ler", usuario_id=eu, processo_id=compra)["pedido"]["motivo"]
+    completar(eu, compra, dict(motivo="", aconteceu="quebrou", outro=""))
+    era = ler(eu, compra)["pedido"]["motivo"]["motivo"]
+    assert "2 unidades de cadeira de rodas" in era and "quebrou" in era and era != lido["motivo"]
+    trocar(eu, compra, **muda)
+    p = certo("complemento.ler", usuario_id=eu, processo_id=compra)["pedido"]["motivo"]
+    agora = "2 unidades de maca hospitalar" if "texto" in muda else "7 unidades de cadeira de rodas"
+    assert agora in p["motivo"] and p["motivo"] == era.replace("2 unidades de cadeira de rodas", agora) and p["aconteceu"] == "quebrou" and not p["confirmado"]
+
+
+def test_depois_da_troca_ela_continua_pelo_complete_o_pedido(quem):  # noqa: F811
+    eu, compra = quem["saude"], abrir(quem["saude"])
+    assert ler(eu, compra)["completado"] is False
+    completar(eu, compra)
+    assert ler(eu, compra)["completado"] is True
+    trocar(eu, compra, texto="maca hospitalar")
+    assert ler(eu, compra)["completado"] is False and "maca hospitalar" in ler(eu, compra)["processo"]["nome"]
+    completar(eu, compra, "A maca atende o posto novo do bairro.")
+    assert ler(eu, compra)["completado"] is True
 
 
 def test_o_motivo_que_nao_cita_o_item_volta_inteiro(quem):  # noqa: F811
