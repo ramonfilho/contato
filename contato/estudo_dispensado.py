@@ -216,10 +216,16 @@ def justificativa(compra: Mapping[str, Any]) -> str:
     return "\n\n".join(x for x in (forma_da_compra.o_que_pede(compra).strip(), _por_que(compra) or "[FALTA: por que esta compra não precisa de estudo técnico]", forma_da_compra.razao(compra, com_valor=False), forma_da_compra.SEM_ESTUDO[forma]) if x)
 
 
+def sem_o_motivo(compra: Mapping[str, Any], texto: str) -> str:
+    """O texto sem a frase do motivo do pedido, que a requisição já diz no parágrafo de cima. O motivo que mudou depois da aprovação é outro, e fica."""
+    motivo = str(((compra.get("pedido") or {}).get("motivo") or {}).get("motivo") or "").strip().rstrip(".")
+    return texto.replace(f"O motivo do pedido: {motivo}.", "") if motivo else texto
+
+
 def na_requisicao(compra: Mapping[str, Any]) -> str:
-    """A justificativa aprovada, sem a parte de por que não há licitação: a requisição leva a que foi aprovada depois, com o termo de referência, que já tem o valor fechado."""
+    """A justificativa aprovada, sem o motivo do pedido e sem a parte de por que não há licitação: a requisição já diz o motivo, e leva a que foi aprovada depois, com o termo de referência, que já tem o valor fechado."""
     repetida = forma_da_compra.razao(compra, com_valor=False)
-    return "\n\n".join(p for p in justificativa(compra).split("\n\n") if not repetida or p != repetida)
+    return "\n\n".join(p.strip() for p in sem_o_motivo(compra, justificativa(compra)).split("\n\n") if p.strip() and (not repetida or p != repetida))
 
 
 def sem_licitacao(compra: Mapping[str, Any]) -> str:
