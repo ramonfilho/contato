@@ -20,3 +20,8 @@
 - Nenhuma destas fica marcada, a verba que saiu vem primeiro entre as opções, e a palavra Sugestão sai do título.
 - As compras que já gravaram a sugestão junto também se leem vazias (`_verba_esvaziada`).
 - O Histórico diz quem tirou a verba ou o endereço, o que era, e que ficou sem preencher, mesmo quando o que saiu era a sugestão (`trocas`, em `contato/endereco_e_motivo.py`). Sem migração.
+
+**A faixa do alto volta a dizer que há outro item, e o Continuar a compra volta a dizer que o endereço e o motivo foram guardados.**
+
+- Com dois itens e nome comprido, o corte caía no primeiro e escondia o segundo. Agora a faixa termina em "e mais 1" (`nome_curto`, em `contato/tela_da_compra.py`). Com três ou mais, o número conta todos os que o corte escondeu.
+- Depois dos preços, quem muda o endereço ou o motivo e clica em Continuar a compra vê "Endereço e motivo guardados." na página aonde o botão leva: documento, preços, liberações, publicar ou a da compra. Sem mudança, não há aviso.

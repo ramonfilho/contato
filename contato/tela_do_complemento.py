@@ -618,7 +618,7 @@ def _depois_dos_precos(tela: Any, campos: dict[str, str], fonte: Any, usuario_id
             aviso = _aviso_do_que_nao_mudou(perdidos, True, tc.AVISOS["dotacao_mudou"] if da_dotacao.get("voltou") else "")
             return tela._resposta(200, pagina(base=base, cascata=cascata, compra=compra, c=fonte.complemento(usuario_id, numero), editou=aviso))
         if not retorno.get("recusado") and not faltam:
-            return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=dotacao_mudou" if da_dotacao.get("voltou") else _depois_de_guardar(base, compra, compra, cascata))
+            return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=dotacao_mudou" if da_dotacao.get("voltou") else _depois_de_guardar(base, compra, compra, cascata) + ("&feito=endereco" if retorno.get("mudou") else ""))          # a página aonde o Continuar leva diz o que foi guardado
         erro = "" if faltam else f"{'A verba foi gravada, e o resto não' if gravou_a_verba else 'Nada foi gravado'}: {retorno['recusado']}."
         if gravou_a_verba:
             c = fonte.complemento(usuario_id, numero)

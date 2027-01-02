@@ -577,7 +577,7 @@ def dentro_do_item(pg: Pagina, item: dict) -> str:
 # ---------------------------------------------------------------------------------------------------------
 # O que a pessoa faz num item.
 
-FEITOS = {"tirou": "Preço tirado da conta.", "pos": "Preço de volta na conta.", "justificou": "Justificativa gravada.", "justificou_todas": "Justificativas gravadas.",
+FEITOS = {"endereco": tc.AVISOS["endereco"], "tirou": "Preço tirado da conta.", "pos": "Preço de volta na conta.", "justificou": "Justificativa gravada.", "justificou_todas": "Justificativas gravadas.",
           "cotou": "Resposta da empresa anotada.", "desfez_a_cotacao": "Resposta desfeita.", "consultou": "Empresa anotada na lista das consultadas.", "desfez_a_consulta": "Empresa tirada da lista.",
           "pediu_de_novo": "Pesquisa nova pedida."}
 

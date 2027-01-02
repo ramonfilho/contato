@@ -15,6 +15,7 @@ import html
 import json
 import re
 import time
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -251,11 +252,14 @@ def do_prazo(prazo: str | None, situacao: dict) -> str:
     return _se(_e(avisos.do_prazo(prazo, situacao["nome"])), ' <strong class="passou">', "</strong>")
 
 
-def nome_curto(titulo: str, cabem: int = 58) -> str:
-    """O nome da compra na faixa que acompanha a página, até a última palavra que cabe, e o "e mais 1" do fim, que diz que há outros itens. O inteiro está na página da compra e na dica do link."""
+def nome_curto(titulo: str, cabem: int = 58, itens: Sequence[Mapping[str, Any]] = ()) -> str:
+    """O nome da compra na faixa que acompanha a página, até a última palavra que cabe, e o "e mais 1" do fim, que diz que há outros itens. O inteiro está na página da compra e na dica do link.
+    Com `itens`, o corte que cai dentro do primeiro item conta todos os outros, também quando o nome inteiro dizia os dois."""
     if len(titulo) <= cabem:
         return titulo
-    resto = m[0] if (m := re.search(r" e mais \d+$", titulo)) else ""
+    resto, outros = m[0] if (m := re.search(r" e mais \d+$", titulo)) else "", f" e mais {len(itens) - 1}"
+    if len(itens) > 1 and ((onde := titulo.lower().find(" ".join(itens[0]["texto"].split()).lower())) < 0 or onde + len(" ".join(itens[0]["texto"].split())) > cabem - len(outros)):
+        return titulo.removesuffix(resto)[:cabem - len(outros)].rsplit(" ", 1)[0].rstrip(",.") + "…" + outros
     return titulo.removesuffix(resto)[:cabem - len(resto)].rsplit(" ", 1)[0].rstrip(",.") + "…" + resto
 
 
@@ -268,7 +272,7 @@ def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:
     falta = s["falta"]
     passou = do_prazo(compra["campos"].get(s["etapa"], {}).get("prazo"), s) if quem and etapas.e_a_vez_de(pessoa, compra, s) else ""      # o prazo que passou só chama quem está com a vez
     return (visual.faixa_das_etapas(len(etapas.ETAPAS) if s["momento"] == "pronto" else s["numero"] - 1, s["numero"], destinos, {1: vazios} if (vazios := falta_no_pedido.seguiu_sem(falta_no_pedido.falta(compra))) and s["momento"] != etapas.NO_PEDIDO else {}) +
-            f'<div class="fita"><a class="nome" title="{_e(onde_parou.nome(compra))}" href="{endereco(base, COMPRA, compra["processo"]["id"])}">{_e(nome_curto(onde_parou.nome(compra)))}</a>'
+            f'<div class="fita"><a class="nome" title="{_e(onde_parou.nome(compra))}" href="{endereco(base, COMPRA, compra["processo"]["id"])}">{_e(nome_curto(onde_parou.nome(compra), itens=compra.get("itens") or ()))}</a>'
             f'<span class="em-que"><b>Etapa {s["numero"]} de 9:</b> {_e(s["nome"])}</span><span class="com-quem">{_e(f"{quem}. " if quem else "")}{_e(falta)}{passou}</span></div>')
 
 
