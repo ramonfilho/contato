@@ -1,5 +1,6 @@
 """A troca do item depois que o pedido abre e o cancelamento do pedido (contato/troca_do_item.py, Decisões 1410, 413 e 414), pela função do banco e pelas páginas."""
 import re
+import time
 
 import pytest
 
@@ -75,6 +76,53 @@ def test_a_verba_confirmada_para_o_item_de_antes_conta_como_falta_no_documento_n
     assert ler(eu, compra)["documentos"]["estudo_tecnico"]["faltas"] == len(PARTES)
 
 
+def rascunhar(usuario, compra, **campos):
+    return certo("complemento.rascunho", usuario_id=usuario, processo_id=compra, campos=campos, chegou=int(time.time() * 1000))
+
+
+@pytest.mark.parametrize("confirmou", [False, True], ids=["nada confirmado", "ja confirmado"])
+def test_o_que_ela_digitou_e_nao_confirmou_continua_na_pagina_depois_da_troca(quem, site, confirmou):  # noqa: F811
+    eu, compra = quem["saude"], abrir(quem["saude"])
+    certo("complemento.ler", usuario_id=eu, processo_id=compra)
+    if confirmou:
+        completar(eu, compra, "O motivo confirmado.")
+    item = ler(eu, compra)["itens"][0]["id"]
+    rascunhar(eu, compra, motivo="A cadeira de rodas do posto quebrou ontem.", endereco="Rua Nova, 45", plano="fora", **{f"v{item}": "tamanho", f"v{item}n0": "Grande", f"v{item}q0": "2"})
+    trocar(eu, compra, texto="maca hospitalar")
+    for vez in range(2):
+        pagina = site.pagina("saude", "/completar", f"processo={compra}")
+        assert ">A cadeira de rodas do posto quebrou ontem.</textarea>" in pagina and ">Rua Nova, 45</textarea>" in pagina
+        assert "O item deste pedido mudou depois que você escreveu." in pagina and "Tamanho de cadeira de rodas, ainda sem confirmar:</strong> Grande: 2" in pagina and "A compra não está no plano." in pagina
+        rascunhar(eu, compra, motivo="A cadeira de rodas do posto quebrou ontem.", endereco="Rua Nova, 45")          # a página grava sozinha por cima, e o texto de antes continua
+    completar(eu, compra, "A maca atende o posto.")
+    assert "O item deste pedido mudou" not in site.pagina("saude", "/completar", f"processo={compra}")
+
+
+def test_o_texto_confirmado_do_item_de_antes_aparece_inteiro_e_sobrevive_a_outra_troca(quem, site):  # noqa: F811
+    eu, compra = quem["saude"], abrir(quem["saude"])
+    longo = "A cadeira de rodas atende o posto novo. " + "Cada palavra conta. " * 40 + "Fim do motivo."
+    completar(eu, compra, longo)
+    trocar(eu, compra, texto="maca hospitalar")
+    assert f"<strong>Motivo:</strong> {longo}</li>" in site.pagina("saude", "/completar", f"processo={compra}")
+    completar(eu, compra, "O posto abre em março.")
+    for texto in ("cama", "berço"):          # o motivo que não cita o item volta, é confirmado como está, e volta outra vez
+        trocar(eu, compra, texto=texto, visto=ler(eu, compra)["trocas"][-1]["id"])
+        assert certo("complemento.ler", usuario_id=eu, processo_id=compra)["pedido"]["motivo"]["motivo"] == "O posto abre em março."
+        completar(eu, compra, "O posto abre em março.")
+
+
+def test_o_que_ela_corrigiu_no_estudo_de_antes_fica_a_vista(quem, site):  # noqa: F811
+    eu, compra = quem["saude"], abrir(quem["saude"])
+    escolher(eu, compra)
+    escrever(eu, compra, "estudo_tecnico", "O texto do sistema.")
+    parte = certo("documento.ler", usuario_id=eu, processo_id=compra, tipo="estudo_tecnico")["partes"][0]
+    certo("documento.corrigir_parte", usuario_id=eu, processo_id=compra, tipo="estudo_tecnico", ordem=1, texto="O texto que ela escreveu.", sobre=parte["id"])
+    assert "item de antes" not in site.pagina("saude", "/compra", f"processo={compra}")
+    trocar(eu, compra, texto="maca hospitalar")
+    pagina = site.pagina("saude", "/compra", f"processo={compra}")
+    assert "O que foi corrigido no estudo técnico do item de antes" in pagina and "O texto que ela escreveu." in pagina and "O texto do sistema." not in pagina
+
+
 def test_o_motivo_que_nao_cita_o_item_volta_inteiro(quem):  # noqa: F811
     eu, compra = quem["saude"], abrir(quem["saude"])
     completar(eu, compra, "O posto novo do bairro abre em março.")
@@ -148,8 +196,15 @@ def test_sem_estudo_a_troca_vale_ate_a_justificativa_ser_aceita(quem, site):  # 
     assert limite(site, compra) == "até a justificativa ser aceita"
     assert trocar(eu, compra, texto="maca hospitalar") == {"trocou": 1}
     c = ler(eu, compra)
-    assert ponto(eu, compra)["momento"] == "escolher" and c["trocas"][0]["refaz"] == ["modelo", "aprovacao", "complemento"]
-    assert not c["campos"].get("estudo-tecnico", {}).get("porque_sem_estudo")          # a frase era da cadeira
+    assert ponto(eu, compra)["momento"] == "escolher" and c["trocas"][0]["refaz"] == ["modelo", "aprovacao", "complemento", "justificativa"]
+    assert c["campos"]["estudo-tecnico"]["porque_sem_estudo"] == PORQUE and c["trocas"][0]["refaz"][-1] == "justificativa"
+    assert "A frase que você escreveu para seguir sem o estudo técnico continua guardada" in site.pagina("saude", "/compra", f"processo={compra}&feito=trocou")
+    # depois do modelo, ela volta para a pessoa conferir, com o aviso, e não vai sozinha para quem aprova
+    escolher(eu, compra)
+    pagina = site.pagina("saude", "/compra", f"processo={compra}")
+    assert ponto(eu, compra)["momento"] == "justificar" and f">{PORQUE}</textarea>" in pagina and "O item mudou depois que você escreveu esta frase." in pagina
+    assert certo("compra.justificar", usuario_id=eu, processo_id=compra, porque=PORQUE)["feito"] is True
+    assert ponto(eu, compra)["momento"] == "justificativa" and "O item mudou depois que" not in site.pagina("saude", "/compra", f"processo={compra}")
     outra = na_justificativa(eu)
     r = andar(quem["central"], outra, "estudo-tecnico", "aprovou", "compras", visto=estudo_dispensado.vista(ler(quem["central"], outra)))
     assert r["feito"] is True

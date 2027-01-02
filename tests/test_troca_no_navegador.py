@@ -102,3 +102,33 @@ def test_com_o_estudo_escrito_ela_troca_e_depois_de_aprovado_so_quem_abriu_cance
         expect(pg.locator("#conteudo")).to_contain_text("Este pedido foi cancelado.")
         assert pg.evaluate(CORTES) == []
     assert defeitos == []
+
+
+@pytest.mark.parametrize("largura", [1385, 390])
+def test_o_que_ela_escreveu_e_nao_confirmou_continua_la_depois_da_troca(navegador, site, largura, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(em_andamento, "chamar", lambda op, **campos: {"ok": True, "resultado": site.chamar(op, campos)})
+    saude = em_andamento.certo("acesso.entrar", email="saude@teste.invalid", chave=CHAVE)["usuario"]["id"]
+    numero, defeitos, expect = em_andamento.abrir(saude), [], playwright.expect
+    pg, completar, compra = Quem(navegador, site, "saude", largura, defeitos).pg, f"{site.raiz}/completar?processo={numero}", f"{site.raiz}/compra?processo={numero}"
+    escritos = {"#motivo": "A cadeira de rodas do posto quebrou ontem.", "#endereco": "Rua Nova, 45"}
+    pg.goto(completar)
+    with pg.expect_response(lambda r: r.request.method == "POST" and "acao=rascunho" in (r.request.post_data or "") and "Rua+Nova" in (r.request.post_data or "")):          # a página grava sozinha
+        for campo, texto in escritos.items():
+            pg.fill(campo, texto)
+        pg.click("h1")
+    pg.goto(compra)
+    pg.get_by_role("link", name="Trocar item").click()
+    pg.fill("#t_1", "zzz maca especial")
+    pg.click("h1")
+    expect(pg.locator(ABRIR)).to_have_text("Trocar o item")
+    expect(pg.locator(ABRIR)).not_to_have_attribute("aria-disabled", "true")
+    pg.click(ABRIR)
+    pg.wait_for_url(re.compile(r"/compra\?.*feito=trocou"))
+    expect(pg.locator("#conteudo")).to_contain_text("O que você escreveu no Complete o pedido e não confirmou continua lá, para você conferir.")
+    for _ in range(2):
+        pg.goto(completar)
+        for campo, texto in escritos.items():
+            expect(pg.locator(campo)).to_have_value(texto)
+        expect(pg.locator("#conteudo")).to_contain_text("O item deste pedido mudou depois que você escreveu.")
+        assert pg.evaluate(CORTES) == []
+    assert defeitos == []

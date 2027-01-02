@@ -262,6 +262,8 @@ def completar(v: db.Conexao, compra: dict[str, Any]) -> dict[str, Any]:
         "SELECT id, tipo, codigo, texto, descricao, quantidade, unidade FROM item_do_pedido WHERE processo_id = %s ORDER BY id", um).fetchall()]
     compra["campos_gravados"] = [dict(l) for l in v.execute(
         "SELECT DISTINCT ON (etapa, campo) id, etapa, campo, valor, usuario_id, gravado_em FROM campo_da_compra WHERE processo_id = %s ORDER BY etapa, campo, id DESC", um).fetchall()]
+    compra["porque_de_antes"] = bool(compra.get("trocas")) and any(l["campo"] == estudo_dispensado.POR_QUE and l["valor"] and l["id"] <= compra["trocas"][-1]["corte"]["campo"] for l in compra["campos_gravados"])
+    compra["corrigido_antes"] = troca_do_item.o_que_corrigiu(v, compra)
     compra["sobre"] = max((l.pop("id") for l in compra["campos_gravados"]), default=0)          # a última linha do que a página mostra, lida junto com ele: é o que ela manda de volta ao salvar
     compra["campos"] = {}
     for l in compra["campos_gravados"]:

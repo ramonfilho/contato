@@ -276,7 +276,7 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
     from contato import tela_da_troca  # ela abre este arquivo
     saida += tela_da_troca.historico(compra)
     for c in compra["campos_gravados"]:
-        if c["campo"] in (formas.DO_SISTEMA, dispensado.POR_QUE) and not c["valor"]:          # saiu com a troca do item, que já está no histórico
+        if c["campo"] == formas.DO_SISTEMA and not c["valor"]:          # saiu com a troca do item, que já está no histórico
             continue
         if c["campo"] == dispensado.CAMPO:
             saida.append({"em": c["gravado_em"], "oque": "O sistema achou um estudo técnico de uma compra anterior" if c["valor"] else "O estudo da compra anterior saiu desta compra", "quem": "Sistema"})
@@ -462,6 +462,8 @@ def _justificar(base: str, cascata: dict, compra: dict, s: dict) -> str:
     """A secretaria diz por que a compra não precisa de estudo, ou manda escrever um. Na licitação e na compra por ata só cabe o estudo."""
     escrever = botao("Escrever o estudo técnico", pagina_do_documento(base, compra, "estudo_tecnico", "compra"), not (direta := formas.pula_o_estudo(formas.gravada(compra))))
     motivo = f'<p>Motivo: {_e(s["motivo"])}</p>' if s["motivo"] else ""
+    if compra.get("porque_de_antes"):
+        motivo += recado("warning", "O item mudou depois que você escreveu esta frase.", "Confira se ela ainda vale para o item novo. Se não valer, mude o texto antes de mandar.")
     if not direta:
         return f'<section class="proximo" id="responder" aria-labelledby="h-prox"><div><h2 id="h-prox">{_e(s["falta"])}</h2>{motivo}</div><div class="acoes-linha">{escrever}</div></section>'
     return (f'<section class="aprovar" id="responder" aria-labelledby="h-prox"><h2 id="h-prox">{_e(s["falta"])}</h2>{motivo}'
@@ -657,7 +659,7 @@ def _o_que_foi_pedido(base: str, cascata: dict, compra: dict, s: dict, canceland
     return (f'<section class="area-tabela" aria-labelledby="h-itens"><div class="barra-tabela"><h2 id="h-itens">O que foi pedido ({len(compra["itens"])})</h2>{tela_da_troca.botao_de_trocar(base, cascata, compra)}</div>'
             f'<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Itens do pedido"><table><thead><tr><th scope="col">Item</th><th scope="col" class="num">Quantidade</th>'
             f'<th scope="col">Unidade</th><th scope="col">Catálogo Federal</th>{COLUNA_DO_VALOR if precos else ""}</tr></thead><tbody>{linhas}</tbody></table></div></div>'
-            f'<p class="modelo-da-compra"><strong>Modelo:</strong> {_e(modelo)}</p>{tela_da_troca.trocar_ou_cancelar(base, cascata, compra, cancelando)}</section>')
+            f'<p class="modelo-da-compra"><strong>Modelo:</strong> {_e(modelo)}</p>{tela_da_troca.corrigido_antes(compra)}{tela_da_troca.trocar_ou_cancelar(base, cascata, compra, cancelando)}</section>')
 
 
 CHAVE_DA_MEDIDA = r"[a-z0-9_]{1,80}"
