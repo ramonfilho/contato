@@ -877,9 +877,12 @@
     });
     // o rascunho guardado neste computador pode ter mais linhas do que a página traz. Elas nascem aqui, e o pacote de interface as preenche em seguida
     try {
-      var guardados = (sessionStorage.getItem('ui:envio') || '') + Object.keys(localStorage).filter(function (k) { return k.indexOf(':rascunho:pedido#') > 0; }).map(function (k) { return localStorage.getItem(k); }).join('');
+      var nome = pedido.getAttribute('data-ui-rascunho'), envio = sessionStorage.getItem('ui:envio') || '';
+      var guardados = (envio.indexOf('"forma":"' + nome + '"') > 0 ? envio : '') + Object.keys(localStorage).filter(function (k) { return k.indexOf(':rascunho:' + nome + '#') > 0; }).map(function (k) { return localStorage.getItem(k); }).join('');
       var quantas = Math.max.apply(null, (guardados.match(/"[tn]_\d+","texto","[^"]/g) || []).map(function (c) { return parseInt(c.slice(3), 10); }).concat(0));
-      while (maisUma && !maisUma.hidden && linhas.length < quantas) acrescentar();
+      while (!maisUma.hidden && linhas.length < quantas) acrescentar();
+      // no Editar pedido a página traz as linhas gravadas, e a que ela eliminou no rascunho não volta
+      while (nome !== 'pedido' && quantas && linhas.length > quantas) { linhas.pop().remove(); contar(); }
     } catch (erro) { /* o navegador não deixa guardar nada, e não há rascunho */ }
     pedido.addEventListener('click', function (e) {
       var resumo = e.target.closest('summary');
@@ -914,8 +917,7 @@
     // Quem lê o número é o servidor. Aqui só passa o que tem algarismo diferente de zero e não tem letra.
     function cobrar(linha) {
       var quantas = limpo(campo(linha, 'n').value), n = linha.getAttribute('data-linha');
-      var sai = $('[data-eliminar]', linha);      // na troca do item de um pedido aberto, nenhuma linha sai
-      if (sai) sai.hidden = !texto(linha) && !quantas;
+      $('[data-eliminar]', linha).hidden = !texto(linha) && !quantas;
       var falta = !texto(linha) ? (quantas ? 't' : '') : /^[\d., ]*[1-9][\d., ]*$/.test(quantas) ? '' : 'n';
       ['t', 'n'].forEach(function (letra) {
         campo(linha, letra).setCustomValidity(letra === falta ? pedido.getAttribute('data-falta-' + letra).replace('{n}', n) : '');

@@ -975,7 +975,7 @@ AVISOS = {"aberta": "Pedido {} aberto.", "precos": "Respostas do pedido {} guard
           "obra_de_duas": "Papéis gravados. O que mudou nesta compra enquanto você escrevia também está aqui.",
           "voltou": "Resposta registrada. A compra voltou ao edital, com o motivo.",
           "dotacao_mudou": "A dotação mudou, e a compra voltou para a requisição. A CCOAF responde de novo para a dotação nova.",
-           "trocou": "Item trocado.", "sem_troca": "Nada mudou no pedido.", "cancelou": "Pedido {} cancelado.",
+           "trocou": "Pedido mudado.", "sem_troca": "Nada mudou no pedido.", "cancelou": "Pedido {} cancelado.",
           "forma": "Forma da compra gravada.", "confirmou": "Forma e tipo da compra confirmados.", "justificou": "Enviado para aprovação."}
 
 

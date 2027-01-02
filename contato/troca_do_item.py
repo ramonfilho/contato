@@ -31,8 +31,8 @@ def passou_do_estudo(compra: Mapping[str, Any]) -> bool:
 
 
 def no_banco(v: Any) -> bool:
-    """A migração 0077 já rodou. Até ela rodar, as telas novas andam sem a troca do item (ramo telas, 02/01/2027)."""
-    return bool(v.execute("SELECT to_regclass('troca_do_item') IS NOT NULL AS tem").fetchone()["tem"])
+    """As migrações 0077 e 0078 já rodaram. Até as duas rodarem, as telas novas andam sem o Editar pedido (ramo telas, 02/01/2027)."""
+    return bool(v.execute("SELECT to_regclass('troca_do_item') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('item_do_pedido') AND attname = 'saiu_em' AND NOT attisdropped) AS tem").fetchone()["tem"])
 
 
 def pode_trocar(quem: Mapping[str, Any], compra: dict[str, Any]) -> bool:
@@ -95,13 +95,15 @@ def _lado(linha: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def trocar_item(con: Any, usuario_id: int, processo_id: int, *, itens: Any, visto: int = 0) -> dict[str, Any]:
-    """`itens` traz todas as linhas do pedido, com o item_id de cada uma, no formato de pedido.abrir. `visto` é a última troca que a página mostrava: se outra pessoa trocou depois, nada é gravado."""
+    """`itens` traz o pedido como a pessoa o deixou, no formato de pedido.abrir. A linha que já existia vem com o item_id dela, a nova vem sem ele, e a que falta saiu do pedido. `visto` é a última troca que a página mostrava: se outra pessoa trocou depois, nada é gravado."""
     from psycopg.types.json import Jsonb
 
     from contato import acesso_do_piloto, complemento_do_pedido, compra_em_andamento, db, processo_da_compra
     recusa = compra_em_andamento.CompraInvalida
-    if not isinstance(itens, list) or not all(isinstance(i, dict) and type(i.get("item_id")) is int for i in itens):
-        raise recusa("cada linha da troca traz o numero do item do pedido")
+    if not isinstance(itens, list) or not all(isinstance(i, dict) and type(i.get("item_id")) in (int, type(None)) for i in itens):
+        raise recusa("o número do item do pedido não é um número")
+    if not itens:
+        raise recusa("O pedido precisa de pelo menos uma linha")
     linhas = processo_da_compra.conferir_itens(con, usuario_id, [{k: x for k, x in i.items() if k != "item_id"} for i in itens])
     usuario, cadastro = acesso_do_piloto.usuario_por_id(con, usuario_id), compra_em_andamento.do_cadastro(con, usuario_id, processo_id)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
@@ -115,13 +117,18 @@ def trocar_item(con: Any, usuario_id: int, processo_id: int, *, itens: Any, vist
         if compra["trocas"] and compra["trocas"][-1]["id"] > visto:
             raise recusa("Outra pessoa trocou um item deste pedido enquanto você escrevia. Abra a troca de novo e confira")
         antes = {l["id"]: _lado(l) for l in a.execute("SELECT id, tipo, codigo, descricao, texto, quantidade, unidade FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (processo_id,)).fetchall()}
-        if sorted(i["item_id"] for i in itens) != sorted(antes):
-            raise recusa("A troca precisa de todas as linhas do pedido, e de nenhuma a mais")
-        depois = {i["item_id"]: {**_lado(dict(zip(("tipo", "codigo", "descricao", "quantidade", "texto", "unidade"), l, strict=True))), **({"sem_ia": i["sem_ia"]} if i.get("sem_ia") else {})}
-                  for i, l in zip(itens, linhas, strict=True)}
-        mudou = [{"item_id": n, "antes": antes[n], "depois": depois[n]} for n in antes if any(antes[n][c] != depois[n][c] for c in CAMPOS if c != "descricao")]
-        if not mudou:
+        ficam = [i["item_id"] for i in itens if i.get("item_id") is not None]
+        if len(set(ficam)) != len(ficam) or not set(ficam) <= set(antes):
+            raise recusa("Uma das linhas não é deste pedido. Abra a página de novo e confira")
+        como_ficou = [{**_lado(dict(zip(("tipo", "codigo", "descricao", "quantidade", "texto", "unidade"), l, strict=True))), **({"sem_ia": i["sem_ia"]} if i.get("sem_ia") else {})} for i, l in zip(itens, linhas, strict=True)]
+        depois = {i["item_id"]: d for i, d in zip(itens, como_ficou, strict=True) if i.get("item_id") is not None}
+        mudou = [{"item_id": n, "antes": antes[n], "depois": depois.get(n)} for n in antes if n not in depois or any(antes[n][c] != depois[n][c] for c in CAMPOS if c != "descricao")]
+        novas = [d for i, d in zip(itens, como_ficou, strict=True) if i.get("item_id") is None]
+        if not mudou and not novas:
             return {"trocou": 0}
+        for d in novas:
+            posta = a.execute("INSERT INTO item_do_pedido (processo_id, tipo, codigo, descricao, texto, quantidade, unidade) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id", (processo_id, *(d[c] for c in CAMPOS))).fetchone()
+            mudou.append({"item_id": posta["id"], "antes": None, "depois": d})
         agora, ponto = db.agora_iso(), etapas_da_compra.situar(compra)
         refaz = [nome for nome, havia in (("modelo", compra["modelo"] is not None), ("estudo", "estudo_tecnico" in compra["documentos"]),
                                           ("aprovacao", ponto["etapa"] == estudo_dispensado.ETAPA and ponto["momento"] in ("aprovar", "justificativa")),
@@ -132,7 +139,7 @@ def trocar_item(con: Any, usuario_id: int, processo_id: int, *, itens: Any, vist
         if "complemento" not in refaz and complemento_do_pedido.tem_rascunho(a, usuario_id, processo_id):
             refaz.append("rascunho")
         cortes = {nome: a.execute(f"SELECT COALESCE(max(id), 0) AS n FROM {tabela} WHERE processo_id = %s", (processo_id,)).fetchone()["n"] for nome, tabela in TABELAS.items()}
-        titulo = processo_da_compra._titulo_do_pedido([(l["tipo"], l["codigo"], l["descricao"], Decimal(l["quantidade"]), l["texto"], l["unidade"]) for l in ({**antes, **depois}[n] for n in antes)])
+        titulo = processo_da_compra._titulo_do_pedido([(l["tipo"], l["codigo"], l["descricao"], Decimal(l["quantidade"]), l["texto"], l["unidade"]) for l in [*(depois[n] for n in antes if n in depois), *novas]])
         a.execute("INSERT INTO troca_do_item (processo_id, mudou, refaz, corte, titulo, usuario_id, feita_em) VALUES (%s, %s, %s, %s, %s, %s, %s)",
                   (processo_id, Jsonb(mudou), Jsonb(refaz), Jsonb(cortes), titulo, usuario_id, agora))
         for etapa, campo, tem in ((forma_da_compra.ETAPA, forma_da_compra.DO_SISTEMA, compra["forma"].get("do_sistema")), (estudo_dispensado.ETAPA, estudo_dispensado.CAMINHO, compra["sem_estudo"].get(estudo_dispensado.CAMINHO)),
@@ -144,9 +151,21 @@ def trocar_item(con: Any, usuario_id: int, processo_id: int, *, itens: Any, vist
     return {"trocou": len(mudou)}
 
 
-def devolver_o_escrito(a: Any, usuario_id: int, processo_id: int, gravadas: Sequence[Mapping[str, Any]], e_servico: Mapping[str, bool], gravar: Any) -> None:
+def itens_de_antes(itens: Iterable[Mapping[str, Any]], trocas: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Os itens como estavam antes destas trocas, que vêm da mais velha para a mais nova."""
+    eram = {i["id"]: dict(i) for i in itens}
+    for m in (m for t in reversed(list(trocas)) for m in t["mudou"]):
+        if m["antes"] is None:
+            eram.pop(m["item_id"], None)
+        else:
+            eram[m["item_id"]] = {"id": m["item_id"], **m["antes"]}
+    return [eram[n] for n in sorted(eram)]
+
+
+def devolver_o_escrito(a: Any, usuario_id: int, processo_id: int, gravadas: Sequence[Mapping[str, Any]], e_servico: Mapping[str, bool], gravar: Any, itens: Sequence[Mapping[str, Any]], quem: str) -> None:
     """Depois da troca o pedido ganha sugestões novas, e por cima delas volta, para a pessoa confirmar de novo, o que ela já tinha confirmado e ainda serve: a entrega, a verba, os tamanhos da linha que não
-    mudou e o motivo que ela escreveu. O motivo que cita o item de antes aparece só na origem."""
+    mudou e o motivo que ela escreveu. A frase do programa sai de novo com os itens de agora, e o motivo dela que cita o item de antes aparece só na origem."""
+    from contato import complemento_do_pedido as complemento
     trocas = ler_trocas(a, [processo_id]).get(processo_id)
     if not trocas:
         return
@@ -158,7 +177,9 @@ def devolver_o_escrito(a: Any, usuario_id: int, processo_id: int, gravadas: Sequ
         if g["assunto"] == "motivo":
             if g["origem"] not in (DA_PESSOA, DE_ANTES) or nova is None:          # o que ela já tinha conferido depois de outra troca também é dela
                 continue
-            if _cita(mudou, valor.get("motivo")):
+            if not complemento.motivo_da_pessoa(valor, quem, itens_de_antes(itens, [t for t in trocas if t["corte"]["complemento"] >= g["id"]])):
+                valor = {**{k: x for k, x in valor.items() if k != "falta_o_porque"}, **complemento._dito_do_motivo(quem, list(itens), valor.get("aconteceu") or "", valor.get("outro") or "")}
+            elif _cita(mudou, valor.get("motivo")):
                 origem = f'Antes da troca do item, o motivo era: “{valor["motivo"][:400]}”'
                 valor = {**nova["valor"], **{k: valor[k] for k in ("data", "prioridade", "vinculo") if k in valor}}
         elif g["assunto"] == "entrega":
@@ -170,7 +191,7 @@ def devolver_o_escrito(a: Any, usuario_id: int, processo_id: int, gravadas: Sequ
         gravar(a, usuario_id, processo_id, g["assunto"], g["item_id"], json.loads(json.dumps(valor)), opcoes, origem, pelo_modelo=g["assunto"] == "dotacao")
 
 
-def o_que_era_do_item(v: Any, processo_id: int, rascunho: Mapping[str, Any] | None) -> list[dict[str, str]]:
+def o_que_era_do_item(v: Any, processo_id: int, rascunho: Mapping[str, Any] | None, itens: Sequence[Mapping[str, Any]], quem: str) -> list[dict[str, str]]:
     """O que a pessoa escreveu para o item de antes e não volta nos campos: o motivo que o cita, os tamanhos do item que mudou e a resposta do plano anual, confirmados ou só no rascunho.
     A página mostra o texto inteiro, para ela aproveitar o que servir, até confirmar de novo."""
     from contato import complemento_do_pedido as complemento
@@ -182,7 +203,8 @@ def o_que_era_do_item(v: Any, processo_id: int, rascunho: Mapping[str, Any] | No
                        "ORDER BY assunto, item_id, id DESC", (processo_id, trocas[-1]["corte"]["complemento"])).fetchall():
         mudou = [m for t in trocas if t["corte"]["complemento"] >= g["id"] for m in t["mudou"]]
         era = next((m["antes"] for m in mudou if m["item_id"] == g["item_id"]), None)
-        if g["assunto"] == "motivo" and g["origem"] in (DA_PESSOA, DE_ANTES) and _cita(mudou, g["valor"].get("motivo")):
+        if g["assunto"] == "motivo" and g["origem"] in (DA_PESSOA, DE_ANTES) and _cita(mudou, g["valor"].get("motivo")) and complemento.motivo_da_pessoa(
+                g["valor"], quem, itens_de_antes(itens, [t for t in trocas if t["corte"]["complemento"] >= g["id"]])):
             saida.append({"nome": "Motivo", "texto": g["valor"]["motivo"]})
         elif g["assunto"] == "variacao" and era:
             nome = g["valor"]["nome"]
@@ -202,7 +224,7 @@ def o_que_corrigiu(v: Any, compra: Mapping[str, Any]) -> list[dict[str, str]]:
 
 
 def _cita(mudou: Iterable[Mapping[str, Any]], texto: Any) -> bool:
-    return any(m["antes"]["texto"].casefold()[:60] in str(texto or "").casefold() for m in mudou)
+    return any(m["antes"]["texto"].casefold()[:60] in str(texto or "").casefold() for m in mudou if m["antes"])
 
 
 def cancelar(con: Any, usuario_id: int, processo_id: int) -> dict[str, Any]:

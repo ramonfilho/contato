@@ -1463,8 +1463,12 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
                        "motivo_sem_ia": campos.get(f"f_{n}", "") if campos.get(f"f_{n}") in ia_sem_resposta.MOTIVOS else "", "por_mostrar": bool(guardado), "marca": campos.get(f"c_{n}", "")[:len(DA_PESSOA) + 500]})
     secretaria = valores["secretaria"] if central else (cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
     if compra is not None:
-        secretaria, valores["linhas"] = compra["processo"]["secretaria_slug"], 0
-        erro = erro if len(linhas) == len(compra["itens"]) else tela_da_troca.FALTA_UMA_LINHA
+        secretaria = compra["processo"]["secretaria_slug"]
+        usados = set()
+        for l in linhas:          # a linha que já estava no pedido traz o número dela, e a nova vem sem ele
+            numero_da_linha = campos.get(f"d_{l['n']}", "")
+            l["item_id"] = next((i["id"] for i in compra["itens"] if str(i["id"]) == numero_da_linha and i["id"] not in usados), None)
+            usados.add(l["item_id"])
     if not linhas:
         erro = visual.FALTA_TUDO
     elif not erro and (not secretaria or secretaria not in {s["slug"] for s in cascata["secretarias"]}):
@@ -1511,9 +1515,9 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         itens.append({"tipo": tipo if codigo else None, "codigo": int(codigo) if codigo else None, "quantidade": str(l["quantidade"]), "texto": l["texto"],
                       "unidade": l["unidade"] or None, "escolha": {"por": _quem_escolheu(segredo, l), "para": l["texto"]}, **({"sem_ia": l["motivo_sem_ia"]} if l["motivo_sem_ia"] else {})})
     if compra is not None:
-        retorno = fonte.trocar_item(usuario_id, int(numero), [{**i, "item_id": dela["id"]} for i, dela in zip(itens, compra["itens"], strict=True)], _inteiro(campos.get("visto", ""), 0, 0, 10 ** 12))
+        retorno = fonte.trocar_item(usuario_id, int(numero), [{**i, "item_id": l["item_id"]} for i, l in zip(itens, linhas, strict=True)], _inteiro(campos.get("visto", ""), 0, 0, 10 ** 12))
         if "recusado" not in retorno:
-            return _redireciona(base, f"/compra?processo={numero}&feito={'trocou' if retorno.get('trocou') or retorno.get('repetido') else 'sem_troca'}#h-itens")
+            return _redireciona(base, f"/completar?processo={numero}&feito={'trocou' if retorno.get('trocou') or retorno.get('repetido') else 'sem_troca'}")
         if not retorno.get("conferir"):
             return pagina(400, tela_da_compra.a_recusa(retorno["recusado"]))
     else:

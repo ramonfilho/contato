@@ -318,7 +318,11 @@
     try {
       var copia = JSON.parse(sessionStorage.getItem(COPIA)); sessionStorage.removeItem(COPIA);
       if (copia && Date.now() - copia.quando < 60000 && copia.escrito !== guardado) {
+        // o pedido foi editado no meio: a frase do programa sai com os itens de agora, e os tamanhos e o plano, que eram do item de antes, não voltam ao campo
+        var eram = copia.frases && copia.frases !== JSON.stringify(frases) ? JSON.parse(copia.frases) : null;
         new URLSearchParams(copia.escrito).forEach(function (v, nome) {
+          if (eram && /^(v\d+([nq]\d+)?|plano)$/.test(nome)) { return; }
+          if (eram && nome === 'motivo') { Object.keys(eram).forEach(function (k) { if (junto(eram[k]) === junto(v)) { v = frases[k]; } }); }
           campos(completar).filter(function (c) { return c.name === nome; }).forEach(function (c) {
             if (c.type === 'radio') { c.checked = c.value === v; } else if (c.type === 'checkbox') { c.checked = v === '1'; } else { c.value = v; }
             dela(c);
@@ -333,7 +337,7 @@
       clearTimeout(marcado); marcado = null; semGravar = 0;
       var agora = escrito();
       if (enviou || agora === guardado) { return; }
-      if (saindo === true) { try { sessionStorage.setItem(COPIA, JSON.stringify({ escrito: agora, quando: Date.now(), visto: visto ? visto.value : '' })); } catch (erro) { /* idem */ } } else if (indo) { marca(); return; }
+      if (saindo === true) { try { sessionStorage.setItem(COPIA, JSON.stringify({ escrito: agora, frases: JSON.stringify(frases), quando: Date.now(), visto: visto ? visto.value : '' })); } catch (erro) { /* idem */ } } else if (indo) { marca(); return; }
       var pede = new URLSearchParams(agora); pede.set('acao', 'rascunho');
       ['token', 'processo'].forEach(function (n) { pede.set(n, completar.elements[n].value); });
       ultima = Date.now(); indo = true; guardado = agora;

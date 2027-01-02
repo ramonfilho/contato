@@ -334,7 +334,7 @@ NAO_ACHAMOS, SEGUE_SOZINHO = "Não achamos este item no Catálogo Federal.", "O 
 # A linha segue com o texto da pessoa, sem número do catálogo. O botão fica sempre à vista (Ramon, 01/01/2027, às 14:36), e o nome dele diz o que acontece (Ramon, 02/01/2027:
 # "Tinha que ser \"Continuar mesmo assim\"."). O primeiro é da linha que o catálogo não achou, e o segundo, da que tem item e a pessoa não quer. Depois do clique ele vira o terceiro.
 CONTINUAR_MESMO_ASSIM, CONTINUAR_SEM_ESTE, VOLTAR_ATRAS = "Continuar mesmo assim", "Continuar sem este item", "Voltar atrás"
-TROCAR = "Trocar o item"          # o botão da mesma página, na troca do item de um pedido aberto
+TROCAR = "Guardar as mudanças"          # o botão da mesma página, no Editar pedido de um pedido aberto
 VER_OUTROS, ESCOLHA_NA_LISTA = "Ver outros itens", "Escolha o item"
 SEGUE_COM_O_TEXTO = "Escolha aceita. O pedido segue com o texto que você escreveu, sem item do Catálogo Federal."
 PROCURAR_OUTRO = "Procurar outro termo"
@@ -449,23 +449,25 @@ def _linha_sem_resposta() -> str:
             + _acoes_da_linha("{n}", abertas=True) + '<input type="hidden" name="i_{n}" value=""><input type="hidden" name="a_{n}" value=""><input type="hidden" name="c_{n}" value=""></template>')
 
 
-def _linha_do_pedido(n: int | str, linha: dict, elimina: bool = True) -> str:
+def _linha_do_pedido(n: int | str, linha: dict, editando: bool = False) -> str:
     """Uma linha da tabela do pedido. No molde da linha nova, n é {n}, e o tela.js põe o número."""
     unidade = linha.get("unidade") or UNIDADES_DO_PEDIDO[0]
     unidades = "".join(f'<option value="{_e(u)}"{" selected" if u == unidade else ""}>{_e(u)}</option>' for u in UNIDADES_DO_PEDIDO)
     return (f'<tr data-linha="{n}"><td><label class="sr-only" for="t_{n}">O que você precisa, linha {n}</label>'
             f'<textarea id="t_{n}" name="t_{n}" rows="1" maxlength="500" placeholder="Ex.: papel sulfite A4">{_e(linha.get("texto", ""))}</textarea>'
-            f'<input type="hidden" name="b_{n}" value="{_e(linha.get("busca", ""))}"></td>'
+            f'<input type="hidden" name="b_{n}" value="{_e(linha.get("busca", ""))}">'
+            # a linha que já estava no pedido. De texto, escondido: o pacote de interface não guarda no rascunho o campo do tipo hidden
+            + (f'<input type="text" hidden name="d_{n}" value="{_e(linha.get("item_id") or "")}">' if editando else "") + '</td>'
             f'<td><label class="sr-only" for="n_{n}">Quantidade, linha {n}</label>'
             f'<input id="n_{n}" name="n_{n}" type="text" inputmode="decimal" size="8" value="{_e(linha.get("quantidade_digitada", ""))}"></td>'
             f'<td><label class="sr-only" for="u_{n}">Unidade, linha {n}</label><select id="u_{n}" name="u_{n}">{unidades}</select></td>'
             f'<td data-item aria-live="polite">{item_da_linha(n, linha) if linha else ""}</td>'
             # quem mostra o botão é o tela.js, só na linha em que há algo escrito
-            + (f'<td data-th=""><button type="button" class="br-button secondary small" data-eliminar hidden>Eliminar<span class="sr-only"> a linha {n}</span></button></td>' if elimina else "") + "</tr>")
+            f'<td data-th=""><button type="button" class="br-button secondary small" data-eliminar hidden>Eliminar<span class="sr-only"> a linha {n}</span></button></td></tr>')
 
 
 def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores: dict, erro: str = "", aviso: str = "", troca: dict | None = None) -> str:
-    """O pedido em texto livre, numa tabela só. Com `troca` (contato/tela_da_troca.py), as linhas são as de um pedido já aberto, nenhuma sai nem entra, e o botão troca o item dele. O tela.js consulta cada linha sozinha quando a pessoa sai do campo, e o item aparece na linha dela. Para trocar, a pessoa escolhe outro
+    """O pedido em texto livre, numa tabela só. Com `troca` (contato/tela_da_troca.py), as linhas são as de um pedido já aberto, e o botão guarda o que mudou nele. O tela.js consulta cada linha sozinha quando a pessoa sai do campo, e o item aparece na linha dela. Para trocar, a pessoa escolhe outro
     na lista ou procura outro nome, e o texto do pedido não muda. Sem JavaScript, os botões Encontrar no catálogo, Procurar e Mais uma linha enviam a página."""
     central = cascata["usuario"]["papel"] == "central" and not troca
     # data-ui-erro na faixa: o formulário voltou do servidor sem ser gravado, e o rascunho não passa por cima do item que ele acabou de achar
@@ -475,14 +477,14 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
     cpf = (f'<div class="br-message warning" role="status" data-aviso-do-cpf{"" if any(tem_cpf(l["texto"]) for l in linhas) else " hidden"}><div class="icon">{icone("alert")}</div>'
            f'<div class="content"><span class="message-title">{_e(PEDIDO_COM_CPF[0])}</span><span>{_e(PEDIDO_COM_CPF[1])}</span></div></div>')
     por_n = {l["n"]: l for l in linhas}
-    quantas = troca["quantas"] if troca else max(LINHAS_QUE_ABREM, valores.get("linhas", 0), *por_n)
-    corpos = "".join(_linha_do_pedido(n, por_n.get(n, {}), not troca) for n in range(1, quantas + 1))
+    quantas = max(1 if troca else LINHAS_QUE_ABREM, valores.get("linhas", 0), *por_n)
+    corpos = "".join(_linha_do_pedido(n, por_n.get(n, {}), bool(troca)) for n in range(1, quantas + 1))
     # no teto de linhas o molde vem do mesmo jeito, e o botão vem escondido: quem elimina uma linha pode pôr outra
-    molde = "" if troca else f'<template data-molde>{_linha_do_pedido("{n}", {})}</template>'
+    molde = f'<template data-molde>{_linha_do_pedido("{n}", {}, bool(troca))}</template>'
     mais = (f'<button class="br-button secondary small" type="submit" name="acao" value="mais" formnovalidate data-mais-uma{"" if quantas < LINHAS_DO_PEDIDO else " hidden"}>'
             'Mais uma linha</button>')
     cabeca = ('<th scope="col">O que você precisa (escreva do seu jeito)</th><th scope="col">Quantidade</th>'
-              '<th scope="col">Unidade</th><th scope="col">Item do Catálogo Federal</th>' + ("" if troca else '<th scope="col"><span class="sr-only">Eliminar</span></th>'))
+              '<th scope="col">Unidade</th><th scope="col">Item do Catálogo Federal</th><th scope="col"><span class="sr-only">Eliminar</span></th>')
     legenda = ("Escreva o que você precisa, a quantidade e a unidade. O sistema procura o item no Catálogo Federal, a lista oficial do governo, e mostra o que achou na mesma linha, para "
                "você conferir.")
     secretaria = ""
@@ -503,7 +505,7 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
             f'{troca["campos"] if troca else ""}{secretaria}<p class="explica">{_e(troca["legenda"] if troca else legenda)}</p>'
             '<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Linhas do pedido">'
             f'<table><thead><tr>{cabeca}</tr></thead><tbody>{corpos}{molde}</tbody></table></div></div>{_linha_sem_resposta()}'
-            + ("" if troca else f'<div class="mais-linhas">{mais}<span>Cabem até {LINHAS_DO_PEDIDO} itens num pedido.</span></div>') +
+            f'<div class="mais-linhas">{mais}<span>Cabem até {LINHAS_DO_PEDIDO} itens num pedido.</span></div>'
             f'<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="abrir">{TROCAR if troca else "Abrir pedido"}</button>{troca["voltar"] if troca else ""}'
             '<noscript><button class="br-button secondary" type="submit" name="acao" value="encaixar" formnovalidate>Encontrar no catálogo</button></noscript></div></form>')
     if troca:

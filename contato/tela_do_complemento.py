@@ -460,7 +460,7 @@ def _os_que_ainda_mudam(base: str, cascata: dict, compra: dict, c: dict, faltam:
     return f'{motivo}{bloco_do_pedido(compra)}{entrega}{variacoes}{plano}{verba}'
 
 
-def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", faltam: list[str] | None = None) -> str:
+def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", faltam: list[str] | None = None, editou: str = "") -> str:
     """A página do pedido, a etapa 1: tudo o que o documento do pedido leva, com os campos abertos. Ela aparece quando o pedido abre e quando a pessoa clica na etapa 1, em qualquer ponto da compra."""
     faltam, ditos, muda_tudo = faltam or [], falta_no_pedido.falta(compra), ainda_muda(compra["processo"]["etapa"])
     numero, perguntar = compra["processo"]["id"], tc._se(" ".join(c["perguntas"]) if muda_tudo else "", ' data-perguntar="', '"') + tc._se(c.get("mexeu", ""), ' data-mexeu="', '"')
@@ -470,7 +470,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", f
     # Quando a frase do alto já avisou da colega, vale o número novo, e o aviso é um só
     viu = "" if visto is None else f'<input type="{"hidden" if "Outra pessoa" in frase else "text"}" hidden name="visto" value="{_e(visto)}">'
     os_campos = (_os_campos if muda_tudo else _os_que_ainda_mudam)(base, cascata, compra, c, faltam)
-    corpo = (f'{visual.faixa_de_erro(erro) if erro else ""}{_o_alto(base, compra, ditos)}<p class="atencao" data-atencao{"" if ditos else " hidden"}>{ATENCAO}</p>{"" if muda_tudo else tc.o_que_nao_muda_sozinho(compra)}'
+    corpo = (f'{visual.faixa_de_erro(erro) if erro else ""}{_o_alto(base, compra, ditos)}{editou}<p class="atencao" data-atencao{"" if ditos else " hidden"}>{ATENCAO}</p>{"" if muda_tudo else tc.o_que_nao_muda_sozinho(compra)}'
              f'{frase}{_do_item_de_antes(c)}<form id="completar-{numero}" class="filtros completar do-pedido" data-de-quem="{_e(de_quem)}"{recusada} method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{perguntar}{"" if muda_tudo else " data-sem-rascunho"}>'
              f'{tc.escondidos(cascata, compra, "")}{viu}{_pergunta_do_que_falta(faltam)}{bloco_de_quem_pede(cascata, base, compra, "responsavel" in faltam)}{os_campos}{bloco_do_modelo(base, cascata, compra, c.get("modelo_marcado", ""))}'
              f'<p class="explica" role="status" data-estado></p>{f"<template data-molde-sem-ia>{aviso_sem_ia()}</template>" if muda_tudo and c["perguntas"] and _ha_o_que_ordenar(c) else ""}'
@@ -648,4 +648,6 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         c["modelo_marcado"] = campos.get(modelo_em_tres.CAMPO, "")
     if not erro and not faltam:
         c = com_o_rascunho(fonte.complemento(usuario_id, numero))
-    return tela._resposta(400 if erro or faltam else 200, pagina(base=base, cascata=cascata, compra=compra, c=c, erro=erro, faltam=faltam))
+    from contato import tela_da_troca  # ela abre a moldura da compra
+    editou = tela_da_troca.o_que_mudou(compra) if metodo == "GET" and consulta.get("feito") == "trocou" else ""
+    return tela._resposta(400 if erro or faltam else 200, pagina(base=base, cascata=cascata, compra=compra, c=c, erro=erro, faltam=faltam, editou=editou))
