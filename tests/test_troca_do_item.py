@@ -53,7 +53,7 @@ def test_antes_do_estudo_o_item_o_nome_e_o_modelo_mudam_e_o_que_ela_escreveu_vol
     c = ler(eu, compra)
     assert [(i["texto"], float(i["quantidade"])) for i in c["itens"]] == [("maca hospitalar", 3)] and c["processo"]["titulo"] == "Pedido de 3 x maca hospitalar"
     assert c["modelo"] is None and ponto(eu, compra)["momento"] == "escolher"
-    assert c["trocas"][0]["refaz"] == ["modelo", "dados"] and c["trocas"][0]["mudou"][0]["antes"]["texto"] == "cadeira de rodas"
+    assert c["trocas"][0]["refaz"] == ["modelo", "complemento"] and c["trocas"][0]["mudou"][0]["antes"]["texto"] == "cadeira de rodas"
     # o motivo citava a cadeira: ele sai da sugestão e aparece na origem. A entrega dela volta, e nada fica confirmado sozinho
     p = certo("complemento.ler", usuario_id=eu, processo_id=compra)["pedido"]
     assert "cadeira" not in p["motivo"]["motivo"] and "A cadeira de rodas atende o posto novo" in p["motivo"]["origem"] and p["motivo"]["data"] == "2030-01-10"
@@ -130,7 +130,7 @@ def test_sem_estudo_a_troca_vale_ate_a_justificativa_ser_aceita(quem):  # noqa: 
     eu, compra = quem["saude"], na_justificativa(quem["saude"])
     assert trocar(eu, compra, texto="maca hospitalar") == {"trocou": 1}
     c = ler(eu, compra)
-    assert ponto(eu, compra)["momento"] == "escolher" and c["trocas"][0]["refaz"] == ["modelo", "aprovacao", "dados"]
+    assert ponto(eu, compra)["momento"] == "escolher" and c["trocas"][0]["refaz"] == ["modelo", "aprovacao", "complemento"]
     assert not c["campos"].get("estudo-tecnico", {}).get("porque_sem_estudo")          # a frase era da cadeira
     outra = na_justificativa(eu)
     r = andar(quem["central"], outra, "estudo-tecnico", "aprovou", "compras", visto=estudo_dispensado.vista(ler(quem["central"], outra)))

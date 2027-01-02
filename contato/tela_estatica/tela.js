@@ -364,8 +364,8 @@
       });
     };
     var pensando = function (linha) { return linha.pensa === texto(linha); };      // a escolha do modelo para este texto ainda não chegou
-    // A IA não respondeu (Decisão 1409): o aviso fica na linha com o item do programa marcado, que vale como escolha da pessoa no Abrir pedido. Os segundos passam, e no fim o botão
-    // Tentar de novo aceita o clique. O aviso sai quando ela escolhe um item ou quando a IA responde.
+    // Sem a resposta da IA (Decisão 1409): o aviso fica na linha com o item do programa marcado, que vale como escolha da pessoa no Abrir pedido. Os segundos passam, e no fim o botão
+    // do aviso aceita o clique. O aviso sai quando ela escolhe um item ou quando a IA responde.
     var avisar = function (linha) {
       var aviso = $('.sem-ia', doItem(linha)), b = aviso && $('button', aviso), ate = b && Date.now() + 1000 * b.getAttribute('data-tenta-de-novo'), relogio;
       if (!aviso) return;
@@ -385,7 +385,7 @@
         pedirEscolha(linha, true);
       });
     };
-    // As opções da busca ficam à vista quando a escolha do modelo não chega. Nenhuma vem escolhida, a não ser com o aviso de que a IA não respondeu (`falha`), que marca a primeira.
+    // As opções da busca ficam à vista quando a escolha do modelo não chega. Nenhuma vem escolhida, a não ser com o aviso da IA sem resposta (`falha`), que marca a primeira.
     // Quando é uma só (linha.unico), ela vale como escolha da pessoa no Abrir pedido.
     var mostrarOpcoes = function (linha, falha) {
       var molde = $('template[data-por-confirmar]', doItem(linha)), lista = campo(linha, 'i');
@@ -616,7 +616,7 @@
       depoisDoClique(function () {
         var html = linha.escolha;
         if (html === null || linha.pedindo || linha.escolhendo !== texto(linha)) return;
-        var dela = linha.mexeu || porProcurar(linha) || campo(linha, 'b').value || !linha.deNovo && doItem(linha).contains(document.activeElement);      // quem mandou tentar de novo está com o foco no botão
+        var dela = linha.mexeu || porProcurar(linha) || campo(linha, 'b').value || !linha.deNovo && doItem(linha).contains(document.activeElement);      // quem pediu outra resposta à IA está com o foco no botão
         if (dela && !campo(linha, 'i')) return;      // o catálogo não deu resposta, e o item dela ainda não voltou à tela
         linha.escolha = null;
         linha.pensa = '';

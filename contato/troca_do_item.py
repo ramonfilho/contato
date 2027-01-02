@@ -120,7 +120,7 @@ def trocar_item(con: Any, usuario_id: int, processo_id: int, *, itens: Any, vist
         agora, ponto = db.agora_iso(), etapas_da_compra.situar(compra)
         refaz = [nome for nome, havia in (("modelo", compra["modelo"] is not None), ("estudo", "estudo_tecnico" in compra["documentos"]),
                                           ("aprovacao", ponto["etapa"] == estudo_dispensado.ETAPA and ponto["momento"] in ("aprovar", "justificativa")),
-                                          ("dados", a.execute("SELECT 1 FROM complemento_do_pedido WHERE processo_id = %s AND confirmado LIMIT 1", (processo_id,)).fetchone() is not None)) if havia]
+                                          ("complemento", a.execute("SELECT 1 FROM complemento_do_pedido WHERE processo_id = %s AND confirmado LIMIT 1", (processo_id,)).fetchone() is not None)) if havia]
         cortes = {nome: a.execute(f"SELECT COALESCE(max(id), 0) AS n FROM {tabela} WHERE processo_id = %s", (processo_id,)).fetchone()["n"] for nome, tabela in TABELAS.items()}
         titulo = processo_da_compra._titulo_do_pedido([(l["tipo"], l["codigo"], l["descricao"], Decimal(l["quantidade"]), l["texto"], l["unidade"]) for l in ({**antes, **depois}[n] for n in antes)])
         a.execute("INSERT INTO troca_do_item (processo_id, mudou, refaz, corte, titulo, usuario_id, feita_em) VALUES (%s, %s, %s, %s, %s, %s, %s)",

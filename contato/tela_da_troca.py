@@ -17,7 +17,7 @@ FALTA_UMA_LINHA = "A troca não tira linha do pedido. Escreva o item, a quantida
 LEGENDA = ("Escreva outro texto na linha que você quer trocar, ou escolha outro item do Catálogo Federal. A quantidade e a unidade também mudam aqui. A linha em que você não mexe fica como está.")
 REFAZ = {"modelo": "O modelo sai, e você escolhe outro.", "estudo": "O estudo técnico que estava escrito sai da compra, com as correções feitas nele, e o sistema escreve outro.",
          "aprovacao": "O envio que esperava aprovação foi retirado.",
-         "dados": "O motivo, a entrega, os tamanhos, o plano anual e a verba esperam a sua confirmação de novo."}
+         "complemento": "O motivo, a entrega, os tamanhos, o plano anual e a verba esperam a sua confirmação de novo."}
 
 
 def linhas(compra: dict, da_pessoa: str) -> list[dict]:
@@ -85,7 +85,7 @@ def o_que_mudou(compra: dict) -> str:
 
 def historico(compra: dict) -> list[dict[str, str]]:
     saida = [{"em": t["feita_em"], "oque": "Trocou o item do pedido", "quem": tc.quem_fez(compra, t["usuario_id"], True),
-              "motivo": " ".join([*(f"Era {_dito(m['antes'])}. Agora é {_dito(m['depois'])}." for m in t["mudou"]), *(REFAZ[r] for r in t["refaz"] if r != "dados")])} for t in compra.get("trocas", ())]
+              "motivo": " ".join([*(f"Era {_dito(m['antes'])}. Agora é {_dito(m['depois'])}." for m in t["mudou"]), *(REFAZ[r] for r in t["refaz"] if r != "complemento")])} for t in compra.get("trocas", ())]
     if c := compra.get("cancelada"):
         saida.append({"em": c["gravado_em"], "oque": "Cancelou o pedido", "quem": tc.quem_fez(compra, c["usuario_id"])})
     return saida

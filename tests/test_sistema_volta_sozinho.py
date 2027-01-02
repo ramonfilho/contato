@@ -160,10 +160,11 @@ def test_sem_configuracao_o_proprio_navegador_recarrega(monkeypatch):
 
 
 def test_nenhuma_tela_pede_para_tentar_de_novo():
-    """Todo texto entre aspas dos arquivos da tela, menos os comentários e as descrições que citam a regra."""
+    """Todo texto entre aspas dos arquivos da tela, menos os comentários e as descrições que citam a regra.
+    Um aviso só fica de fora, o da IA que não respondeu na escolha do item (tela_visual.aviso_sem_ia): o texto dele foi aprovado pelo Ramon em 01/01/2027 ("2.2, Aprovo.")."""
     pasta = Path(tela.__file__).parent
     achados = []
     for arquivo in [*sorted(pasta.glob("tela_*.py")), pasta / "tela_estatica" / "tela.js"]:
         texto = re.sub(r'""".*?"""', "", arquivo.read_text(encoding="utf-8"), flags=re.S)
         achados += [(arquivo.name, linha.strip()[:120]) for linha in texto.splitlines() if PEDE.search(re.sub(r"(#|//) .*$", "", linha))]
-    assert achados == []
+    assert [a for a in achados if a[0] != "tela_visual.py" or "ia_sem_resposta.porque(sem_ia)" not in a[1]] == []
