@@ -20,7 +20,7 @@ from decimal import Decimal
 from typing import Any
 from urllib.parse import quote
 
-from contato import documento_em_pdf, estudo_dispensado, forma_da_compra, nuvem, obra
+from contato import documento_em_pdf, estudo_dispensado, falta_no_pedido, forma_da_compra, nuvem, obra
 from contato import etapas_da_compra as etapas
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
@@ -417,7 +417,7 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
     aberto = dia_gravado(p["criado_em"])
     quando = f'{visual.data_br(aberto)}, às {p["criado_em"][11:16]}' if aberto else "[FALTA: a data em que o pedido foi aberto]"
     return [{**comum, "ordem": 1, "titulo": "Quem pede", "texto": f"Documento de formalização da demanda{', com o que pede o artigo 7 do Decreto Municipal 1.316/2024' if cp.PARA_O_GOVPLAN else ''}.\n\n"
-             f'{p["secretaria"]}\n\nResponsável: {cp.texto_da_pessoa(compra["pessoas"].get(str(p["aberto_por"])))}\n\nPedido {p["referencia"]}, aberto em {quando}, por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
+             f'{p["secretaria"]}\n\nResponsável: {cp.texto_da_pessoa(falta_no_pedido.responsavel(compra))}\n\nPedido {p["referencia"]}, aberto em {quando}, por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
             {**comum, "ordem": 2, "titulo": "Por que a secretaria precisa", "texto": (motivo["motivo"] + cp.falta_no_motivo(motivo) if motivo else "") + falta, "quadros": []},
             {**comum, "ordem": 3, "titulo": "O que foi pedido", "texto": "", "quadros": [{"titulo": "Itens do pedido", "cabeca": ["Item", "Quantidade", "Unidade", "Catálogo Federal"], "linhas": linhas}]},
             {**comum, "ordem": 4, "titulo": "Quanto deve custar", "texto": _quanto_custa(compra), "quadros": []},

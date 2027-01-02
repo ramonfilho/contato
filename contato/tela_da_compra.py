@@ -288,7 +288,7 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
         saida.append({"em": a["feito_em"], "oque": oque, "quem": quem_registrou(compra, a), "motivo": a["motivo"] or ""})
     # o que não tem nome aqui é do sistema, como a última parte aprovada do edital (publicacao_da_compra.APROVADA), e não aparece
     rotulos = {"responsavel": "Responsável", "prazo": "Prazo", "processo_no_sei": "Número do processo no SEI", "numero_do_edital": "Número do edital", "numero_do_processo": "Número do processo",
-               "numero_do_pregao": "Número do pregão", "pregoeiro": "Pregoeiro", "dia_da_disputa": "Dia da disputa"}
+               "numero_do_pregao": "Número do pregão", "pregoeiro": "Pregoeiro", "dia_da_disputa": "Dia da disputa", f"{falta_no_pedido.QUEM_PEDE}_nome": "Quem pede"}
     if compra.get("de_obra"):
         rotulos |= {"numero_do_pregao": "Número da concorrência ou do pregão", "pregoeiro": "Agente de contratação ou pregoeiro"}
     from contato import tela_da_troca  # ela abre este arquivo
@@ -636,7 +636,9 @@ def _as_etapas(base: str, cascata: dict, compra: dict, s: dict, preenchendo: str
         aberto = preenchendo == slug
         dela = digitado if aberto else {}
         # a etapa que já acabou não tem mais o que preencher, e o nome que está no documento aprovado não muda: o servidor recusa os dois (compra_em_andamento.anotar)
-        fixo = "responsavel" in etapas.o_que_ja_nao_muda(compra, slug)
+        quem_pede = campos.get(f"{falta_no_pedido.QUEM_PEDE}_nome") if slug == "pedido" else ""          # escolhido na página do pedido, e é lá que ele muda
+        campos = {**campos, "responsavel": quem_pede} if quem_pede else campos
+        fixo = bool(quem_pede) or "responsavel" in etapas.o_que_ja_nao_muda(compra, slug)
         tem, quais = bool(prazo or not fixo and campos.get("responsavel")), "o prazo" if fixo else "o responsável e o prazo"
         muda = (f'<a class="br-button secondary small" href="{endereco_do_painel(base, numero, "etapas", slug)}" data-abre="campos-{desta}" aria-label="{"Mudar" if tem else "Preencher"} {quais} de {_e(nome)}">'
                 f'{"Mudar" if tem else "Preencher"}</a>') if not feita and not compra.get("cancelada") else ""
