@@ -74,7 +74,7 @@ def trocar_ou_cancelar(base: str, cascata: dict, compra: dict, aberto: bool) -> 
         dito = f'<p class="quieto">{_e(porque)}, e o item não muda mais. Para comprar outro item, {_e(quem_pode)}.</p>'
     if not cancela:
         return dito
-    return (f'{dito}<p><a class="br-button secondary small" href="{tc.endereco(base, tc.COMPRA, numero, cancelar=1)}#cancelar" data-abre="cancelar">Cancelar o pedido</a></p>'
+    return (f'{dito}<p><a class="br-button secondary small" href="{tc.endereco(base, "/completar", numero, cancelar=1)}#cancelar" data-abre="cancelar">Cancelar o pedido</a></p>'
             f'<form class="devolver" id="cancelar" method="post" action="{_e(base)}{tc.COMPRA}"{"" if aberto else " hidden"}>{tc.escondidos(cascata, compra, "", acao="cancelar")}'
             '<p>O pedido cancelado não volta. Ele continua na lista de compras, e os documentos dele ficam guardados.</p><div class="acoes-linha">'
             '<button class="br-button primary" type="submit">Cancelar este pedido</button><button class="br-button secondary" type="button" data-fecha="cancelar">Não cancelar</button></div></form>')
