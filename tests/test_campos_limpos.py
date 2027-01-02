@@ -237,6 +237,16 @@ def _nas_ultimas_etapas(con, monkeypatch, quem):
         yield parada, casa._levar(fonte, quem, compra, parada)
 
 
+ANDADAS = []          # os formulários que a caminhada inteira achou, de uma visita em cada linha
+
+
+def _achados(con, monkeypatch):
+    """Os formulários de todas as páginas. A caminhada leva minutos, e quem só olha o que ela achou usa a do primeiro teste. Rodado sozinho, o teste anda."""
+    if not ANDADAS:
+        _todos(con, monkeypatch)
+    return [achado for vistos in ANDADAS for achado in vistos]
+
+
 def _todos(con, monkeypatch):
     visitas = [Visita(con, monkeypatch)]
     visitas[0].andar(f"{BASE}/entrar?volta={BASE}/pedido")                              # quem perdeu a sessão entra e volta para a página em que estava
@@ -257,6 +267,7 @@ def _todos(con, monkeypatch):
         visitas[-1].andar(f"{BASE}/")
         for tipo in parecidas.TIPOS:                                                   # a etapa de cada documento, que o processo de teste ainda não alcançou
             visitas[-1].andar(f"{BASE}/compras-parecidas?processo=1&tipo={tipo}&trocar=1")
+    ANDADAS[:] = [list(v.vistos.values()) for v in visitas]
     return visitas
 
 
@@ -292,7 +303,7 @@ def test_a_marca_invisivel_em_qualquer_campo_de_qualquer_formulario_nao_muda_o_q
 
 
 def test_nenhum_campo_escrito_no_codigo_das_telas_ficou_fora_do_percurso(con, monkeypatch):
-    achados = {_sem_numero(campo) for v in _todos(con, monkeypatch) for _, _, valores, _ in v.vistos.values() for campo in valores}
+    achados = {_sem_numero(campo) for _, _, valores, _ in _achados(con, monkeypatch) for campo in valores}
     no_codigo = set()
     for arquivo in FONTES:
         texto = arquivo.read_text(encoding="utf-8")
@@ -306,14 +317,13 @@ def test_nenhum_campo_escrito_no_codigo_das_telas_ficou_fora_do_percurso(con, mo
 
 
 def test_a_senha_nunca_e_limpa_e_os_outros_campos_sempre(con, monkeypatch):
-    for v in _todos(con, monkeypatch):
-        for _metodo, _acao, valores, senhas in v.vistos.values():
-            sujos = {k: SUJO(x or "x") for k, x in valores.items()}
-            lidos = tela._formulario({"body": urlencode(sujos)}, 10**6)
-            assert {k for k in lidos if lidos[k] == sujos[k]} == senhas == set(valores).intersection(tela.CAMPOS_CRUS)
-            # o texto de uma parte de documento é o único que guarda a quebra de linha, e cada linha dele sai limpa
-            como = lambda k: tela.limpo_com_linhas if k in tela.CAMPOS_COM_LINHAS else tela.limpo  # noqa: E731
-            assert all(lidos[k] == como(k)(x or "x") for k, x in valores.items() if k not in senhas)
+    for _metodo, _acao, valores, senhas in _achados(con, monkeypatch):
+        sujos = {k: SUJO(x or "x") for k, x in valores.items()}
+        lidos = tela._formulario({"body": urlencode(sujos)}, 10**6)
+        assert {k for k in lidos if lidos[k] == sujos[k]} == senhas == set(valores).intersection(tela.CAMPOS_CRUS)
+        # o texto de uma parte de documento é o único que guarda a quebra de linha, e cada linha dele sai limpa
+        como = lambda k: tela.limpo_com_linhas if k in tela.CAMPOS_COM_LINHAS else tela.limpo  # noqa: E731
+        assert all(lidos[k] == como(k)(x or "x") for k, x in valores.items() if k not in senhas)
     chave = "chave\ufeffde teste\u200b "                                              # quem criou a senha assim entra com ela, e só com ela
     acesso.criar_usuario(con, prefeitura="contagem", email="marca@teste.invalid", nome="M", papel="central", senha_clara=chave)
     v = Visita(con, monkeypatch)
