@@ -88,7 +88,7 @@ def papeis(base: str, cascata: dict, compra: dict, consulta: dict[str, str]) -> 
     # sem o autocomplete, o Voltar do navegador devolvia as caixas de antes junto da linha de agora, e salvar apagava o que outra pessoa marcou
     # vazio de propósito no começo: a folha é um papel do processo, e quem diz que chegou é a pessoa
     return (f'<section class="bloco papeis-da-obra" id="obra" aria-labelledby="h-obra"><h2 id="h-obra">Os papéis chegaram?</h2>'
-            f'<form method="post" action="{_e(base)}{tc.COMPRA}" autocomplete="off" data-ui-protege>{tc.escondidos(cascata, compra, "", acao=ANOTAR)}'
+            f'<form method="post" action="{_e(base)}{tc.COMPRA}" autocomplete="off"{tc.guarda("papeis-da-obra", dita.get("sobre", 0))}>{tc.escondidos(cascata, compra, "", acao=ANOTAR)}'
             f'<fieldset><legend>O que a engenharia mandou</legend>{linha("chegou_tudo", "Chegou tudo", "", len(tem) == len(obra.PAPEIS), " data-todos-os-papeis")}{linhas}</fieldset>'
             f'<div class="campos-da-obra">{_campo("sei_da_obra", "Número do processo no SEI", v["sei_da_obra"], "", 60, erros["sei_da_obra"])}{_campo("valor_da_planilha", "Valor total da planilha, em reais", v["valor_da_planilha"], "195.500,00", 24, erros["valor_da_planilha"])}'
             f'{_campo("data_base", "Data-base da planilha, mês e ano", v["data_base"], "10/2026", 40, erros["data_base"])}{_campo("prazo_da_obra", "Prazo da obra", v["prazo_da_obra"], "180 dias", 40, erros["prazo_da_obra"])}</div><input type="text" hidden name="sobre" value="{_e(sobre)}">'

@@ -314,6 +314,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
             return None
         completar(v, compra)
         compra["objeto"] = complemento_do_pedido.objeto_do_banco(v, processo_id)
+        compra["guardado"] = complemento_do_pedido.telas_guardadas(v, usuario_id, processo_id)          # o que esta pessoa escreveu nas páginas da compra e ainda não gravou
         from contato import endereco_e_motivo  # ele lê a compra por este arquivo
         compra["de_antes"] = endereco_e_motivo.de_antes(v, compra)          # o documento enviado ou aprovado quando o endereço ou o motivo era outro
         compra["trocas_do_pedido"] = endereco_e_motivo.trocas(v, processo_id)          # o histórico diz quem mudou, o que era e o que ficou

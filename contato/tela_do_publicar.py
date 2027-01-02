@@ -60,7 +60,7 @@ def _formulario(base: str, cascata: dict, compra: dict, partes: list[dict[str, A
     o_dia, ajuda = (visual._campo_data("p-dia_da_disputa", "dia_da_disputa", "Dia da disputa", dia), f'<p class="ajuda">{_da_data(compra, partes, sugerido)} Troque só se precisar.</p>') if (
         regras.obrigatorios(compra) == regras.OBRIGATORIOS) else ("", "")          # a compra sem licitação não tem dia de disputa
     cancelar = '<button class="br-button secondary" type="button" data-fecha="numeros">Cancelar</button>' if etapas.numeros_gravados(compra) else ""
-    return (f'<form class="numeros" id="numeros" method="post" action="{_e(base)}{tc.PUBLICAR}" data-acende data-ui-protege{"" if aberto else " hidden"}>{tc.escondidos(cascata, compra, de, sugerido=sugerido.isoformat())}'
+    return (f'<form class="numeros" id="numeros" method="post" action="{_e(base)}{tc.PUBLICAR}" data-acende{tc.guarda("numeros", tc.da_vez(compra))}{"" if aberto else " hidden"}>{tc.escondidos(cascata, compra, de, sugerido=sugerido.isoformat())}'
             f'<div class="dois-campos">{entradas}{o_dia}</div>{ajuda}'
             f'<div class="acoes-linha"><button class="br-button primary" type="submit">Gravar e deixar pronto para publicar</button>{cancelar}<span class="quieto" data-o-que-falta role="status"></span></div></form>')
 

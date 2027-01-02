@@ -174,7 +174,7 @@
     document.addEventListener('submit', function (e) { if (!e.defaultPrevented) { para(); } }); window.addEventListener('pagehide', para);
     pede();
   });
-  // a dispensa guardada no navegador não volta escolhida quando ela já está apagada na lista
+  // o envio recusado não volta com a dispensa escolhida quando ela já está apagada na lista
   document.addEventListener('change', function (e) {
     var dela = e.target.name === 'forma_da_compra' && e.target.selectedOptions && e.target.selectedOptions[0];
     if (dela && dela.disabled) { e.target.value = ''; }
@@ -959,6 +959,98 @@
     forma.addEventListener('reset', function () { setTimeout(olha, 0); });
     olha();
   });
+
+  // ---- o que a pessoa escreveu num formulário (data-guarda) e ainda não gravou vai para o banco 1,5 segundo depois de ela parar, e ao sair da página. Ao abrir de novo, em qualquer aparelho e também depois de Sair, o servidor
+  // manda junto (data-guardado) e cada campo volta. O envio aceito apaga o que estava guardado (tela_do_piloto.py, _da_compra), e Cancelar também
+  var casaDoGuardado = $('[data-guarda-em]');
+  if (casaDoGuardado) {
+    var ENVIOU = 'ui:enviou', mexidas = [], recusou = null;
+    var deEscrever = function (f) {
+      return Array.prototype.filter.call(f.elements, function (c) { return c.name && c.matches('input,select,textarea') && !c.hidden && !/^(hidden|password|file|submit|button|reset)$/.test(c.type) && !c.hasAttribute('data-ui-nao-guarda'); });
+    };
+    var pares = function (f) { return deEscrever(f).filter(function (c) { return !/^(radio|checkbox)$/.test(c.type) || c.checked; }).map(function (c) { return [c.name, c.value]; }); };
+    var emTexto = function (f) { return JSON.stringify(pares(f)); };
+    var salva = function (f) {
+      var agora = emTexto(f), dados = new URLSearchParams();
+      clearTimeout(f.guardaEm); f.guardaEm = 0;
+      if (f.foiEnviado || agora === f.noBanco) { return; }
+      dados.set('token', f.elements.token.value); dados.set('processo', f.elements.processo.value); dados.set('acao', 'rascunho');
+      dados.set('formulario', f.getAttribute('data-guarda')); dados.set('escrito', agora === f.veioAssim ? '[]' : agora);
+      f.noBanco = agora;
+      fetch(casaDoGuardado.getAttribute('data-guarda-em'), { method: 'POST', body: dados, credentials: 'same-origin', keepalive: dados.toString().length < 60000, headers: { 'x-requested-with': 'interface' } }).then(function (r) {
+        if (!r.ok || r.redirected) { throw new Error(r.status); }
+        f.quedas = 0;
+      }).catch(function () {      // sem resposta, ela tenta de novo sozinha
+        if (f.noBanco === agora) { f.noBanco = null; }
+        f.quedas = (f.quedas || 0) + 1;
+        if (f.quedas < 6 && f.isConnected) { marcaParaGuardar(f, 5000); }
+      });
+    };
+    var marcaParaGuardar = function (f, espera) {
+      if (mexidas.indexOf(f) < 0) { mexidas.push(f); }
+      clearTimeout(f.guardaEm); f.guardaEm = setTimeout(function () { salva(f); }, espera || 1500);
+    };
+    var salvaTudo = function () { mexidas.forEach(function (f) { salva(f); }); };
+    var poeNosCampos = function (f, guardados) {
+      var vez = {}, mudou = false;
+      deEscrever(f).forEach(function (c) {
+        var dele = guardados.filter(function (p) { return p[0] === c.name; }), antes = c.type === 'radio' || c.type === 'checkbox' ? c.checked : c.value;
+        if (c.type === 'radio') { if (dele.length) { c.checked = dele[0][1] === c.value; } }
+        else if (c.type === 'checkbox') { c.checked = dele.some(function (p) { return p[1] === c.value; }); }
+        else {
+          var n = vez[c.name] = (vez[c.name] || 0) + 1, valor = dele[n - 1] && dele[n - 1][1];
+          // a escolha que já não pode ser feita, como a dispensa acima do limite, não volta
+          if (valor === undefined || c.options && !Array.prototype.some.call(c.options, function (o) { return o.value === valor && !o.disabled; })) { return; }
+          c.value = valor;
+        }
+        if (antes === (c.type === 'radio' || c.type === 'checkbox' ? c.checked : c.value)) { return; }
+        mudou = true;
+        if (c.type !== 'radio' || c.checked) { ['input', 'change'].forEach(function (q) { c.dispatchEvent(new Event(q, { bubbles: true })); }); }
+      });
+      return mudou;
+    };
+    var ligaGuarda = function (f) {
+      if (f.ligada) { return; }
+      f.ligada = true; f.veioAssim = emTexto(f); f.noBanco = f.veioAssim;
+      var guardado = f.getAttribute('data-guardado'), nome = document.createElement('input'), voltou = recusou && recusou.de === f.getAttribute('data-guarda');
+      f.removeAttribute('data-guardado');
+      nome.type = 'hidden'; nome.name = 'tela_guardada'; nome.value = f.getAttribute('data-guarda'); f.appendChild(nome);
+      if (voltou) { guardado = recusou.escrito; recusou = null; f.veioAssim = ''; }      // o envio que voltou recusado traz o texto mais novo, e ele vai para o banco
+      if (!guardado || !poeNosCampos(f, JSON.parse(guardado)) && !voltou) { return; }
+      f.noBanco = voltou ? null : emTexto(f);
+      clearTimeout(f.guardaEm); f.guardaEm = 0;
+      if (voltou) { marcaParaGuardar(f); }
+      var parte = f.closest('.parte'), dobra = f.closest('details'), frase = document.createElement('p');
+      if (f.hidden) { f.hidden = false; if (parte && $('.miolo', parte)) { $('.miolo', parte).hidden = true; } todos('[data-abre="' + f.id + '"]').forEach(function (b) { b.setAttribute('aria-expanded', 'true'); }); }
+      for (; dobra; dobra = dobra.parentElement.closest('details')) { dobra.open = true; }
+      if (voltou) { return; }
+      frase.className = 'explica'; frase.setAttribute('role', 'status'); frase.setAttribute('data-voltou', ''); frase.textContent = 'O que você escreveu está de volta, e ainda não foi gravado.';
+      f.insertBefore(frase, f.firstChild);
+    };
+    try { recusou = $('.br-message.danger', casaDoGuardado) ? JSON.parse(sessionStorage.getItem(ENVIOU)) : null; sessionStorage.removeItem(ENVIOU); } catch (erro) { recusou = null; }
+    var ligaTodas = function () { todos('form[data-guarda]', casaDoGuardado).forEach(ligaGuarda); };
+    ligaTodas();
+    new MutationObserver(ligaTodas).observe(casaDoGuardado, { childList: true, subtree: true });      // o item dos preços que abre depois, e o quadro que o sistema troca
+    ['input', 'change'].forEach(function (q) { document.addEventListener(q, function (e) { var f = e.target.form; if (f && f.ligada && e.target.type !== 'file') { marcaParaGuardar(f, q === 'change' && e.isTrusted ? 1 : 0); } }); });      // quem sai do campo já tem o texto guardado, e Sair não o perde
+    document.addEventListener('reset', function (e) {      // Cancelar: o texto sai do campo e do banco
+      var f = e.target;
+      if (f.ligada) { setTimeout(function () { var frase = $('[data-voltou]', f); if (frase) { frase.remove(); } if (emTexto(f) === f.veioAssim) { f.noBanco = null; } salva(f); }, 0); }
+    });
+    document.addEventListener('submit', function (e) {
+      var f = e.target;
+      if (!f.ligada) { return; }
+      clearTimeout(f.guardaEm); f.guardaEm = 0;
+      setTimeout(function () {
+        if (e.defaultPrevented) { return; }      // o que não troca de página avisa quando gravou (ui:gravado)
+        f.foiEnviado = true;
+        try { sessionStorage.setItem(ENVIOU, JSON.stringify({ de: f.getAttribute('data-guarda'), escrito: emTexto(f) })); } catch (erro) { /* o navegador não deixa guardar nada na aba */ }
+      }, 0);
+    });
+    document.addEventListener('ui:gravado', function (e) { if (e.target.ligada) { e.target.foiEnviado = true; } });
+    window.addEventListener('pageshow', function (e) { if (e.persisted) { todos('form[data-guarda]').forEach(function (f) { f.foiEnviado = false; }); } });
+    window.addEventListener('pagehide', salvaTudo);
+    document.addEventListener('visibilitychange', function () { if (document.hidden) { salvaTudo(); } });
+  }
 
   // ---- a escrita: o relógio anda sozinho, e a página pergunta o que mudou de 2 em 2 segundos
   var painel = $('[data-escrita]');

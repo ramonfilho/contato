@@ -86,6 +86,7 @@ def juntas(ditos: list[str]) -> str:
 
 # nos documentos a frase da verba termina assim. Na página da compra este pedaço não sai (Ramon, 02/01/2027, ponto 73.10)
 A_CONFIRMAR = ", a confirmar pela CCOAF antes da reserva"
+SEM_O_SIM = " A secretaria ainda não confirmou."
 
 
 def com_o_nome(valor: Mapping[str, Any] | None) -> str:
@@ -115,7 +116,7 @@ def frase(valor: Mapping[str, Any] | None, confirmado: bool = True) -> str:
     varias = len(ditas) > 1
     if confirmado:
         return f"{'As dotações indicadas para a despesa são' if varias else 'A dotação indicada para a despesa é a'} {juntas(ditas)}{A_CONFIRMAR}."
-    return f"{'As dotações sugeridas' if varias else 'A dotação sugerida'} pelo sistema para a despesa {'são' if varias else 'é a'} {juntas(ditas)}. A secretaria ainda não confirmou."
+    return f"{'As dotações sugeridas' if varias else 'A dotação sugerida'} pelo sistema para a despesa {'são' if varias else 'é a'} {juntas(ditas)}.{SEM_O_SIM}"
 
 
 def _exatos(valor: Mapping[str, Any]) -> list[tuple[str, str]]:
