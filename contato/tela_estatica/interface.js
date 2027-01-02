@@ -1560,7 +1560,9 @@
       }
       const certo = corrige(termo, todas().map((o) => o.texto)), perto = certo ? filtraOpcoes(todas(), certo) : [];
       const dizeres = frase(perto.length ? textos.parecidos : textos.nadaCom, { termo });
-      lista.mostra(perto, 0, certo, dizeres);
+      // a opção com data-ui-sempre, como a de cadastrar quem falta, fica à vista embaixo do aviso. Ela só vale com o clique ou com a seta, e nunca ao sair do campo
+      const sempre = todas().filter((o) => o.el.hasAttribute('data-ui-sempre') && !perto.some((x) => x.el === o.el));
+      lista.mostra(perto.concat(sempre), perto.length ? 0 : -1, certo, dizeres);
       fala(dizeres);
     }
     input.addEventListener('focus', () => input.select());
@@ -1581,7 +1583,7 @@
     });
     input.addEventListener('blur', () => {
       if (digitou && !varios && !input.value.trim() && vazia) { if (select.value) { select.value = ''; avisaMudanca(); } }
-      else if (digitou && lista.quantas === 1) { pega(lista.atual); }
+      else if (digitou && lista.quantas === 1 && lista.atual && !lista.atual.el.hasAttribute('data-ui-sempre')) { pega(lista.atual); }
       lista.esconde();
       if (digitou) atualiza();       // sem isto, a etiqueta clicada seria refeita no meio do clique
     });
