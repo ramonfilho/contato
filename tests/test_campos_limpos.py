@@ -102,7 +102,7 @@ class Visita:
     """Uma pessoa andando pelas telas. `chamadas` guarda o que cada pedido mandou ao banco e às outras funções."""
 
     def __init__(self, con, monkeypatch, email=None):
-        self.chamadas, self.vistos = [], {}
+        self.chamadas, self.vistos, self.lidas = [], {}, set()
         vez = threading.Lock()              # a página que lê duas coisas juntas tem uma ligação para cada uma na nuvem, e aqui as duas dividem a mesma
 
         def chamar(op, argumentos, leitura_s=None):
@@ -130,7 +130,21 @@ class Visita:
                             "body": corpo if metodo == "POST" else "", "requestContext": {"http": {"method": metodo}, "timeEpoch": 1_798_000_000_000}, "cookies": self.cookies},
                            self.fonte, SEGREDO, BASE)
 
+    def _formularios_novos(self, corpo):
+        for metodo, acao, valores, senhas in _formularios(corpo):
+            quem = (metodo, urlsplit(acao).path, frozenset(valores), valores.get("acao"))
+            if quem not in self.vistos:
+                self.vistos[quem] = (metodo, acao, valores, senhas)
+                yield metodo, acao, valores
+
+    def olhar(self, endereco):
+        """Os formulários de uma página só, sem seguir os links dela, que outra caminhada já segue. Quem os envia é o teste."""
+        r = self.pedir("GET", endereco)
+        assert r["statusCode"] == 200, (endereco, r["statusCode"])
+        return list(self._formularios_novos(r["body"]))
+
     def andar(self, inicio):
+        """De link em link, uma página de cada tipo. O endereço que esta pessoa já abriu em outra caminhada não se abre de novo pelo link, e a compra seguinte do mesmo tipo entra no lugar dele."""
         fila, abertos = [("GET", inicio, None)], set()
         while fila:
             r = self.pedir(*fila.pop(0))
@@ -141,14 +155,10 @@ class Visita:
             if not r["headers"]["content-type"].startswith("text/html"):
                 continue
             for destino in map(html.unescape, re.findall(r'(?:href|data-outros)="([^"]+)"', r["body"])):
-                if destino.startswith(BASE) and "/static/" not in destino and self._novo(abertos, destino):
+                if destino.startswith(BASE) and "/static/" not in destino and destino not in self.lidas and self._novo(abertos, destino):
+                    self.lidas.add(destino)
                     fila.append(("GET", destino, None))
-            for metodo, acao, valores, senhas in _formularios(r["body"]):
-                quem = (metodo, urlsplit(acao).path, frozenset(valores), valores.get("acao"))
-                if quem not in self.vistos:
-                    self.vistos[quem] = (metodo, acao, valores, senhas)
-                    if not acao.endswith("/sair"):
-                        fila.append((metodo, acao, valores))
+            fila += [(metodo, acao, valores) for metodo, acao, valores in self._formularios_novos(r["body"]) if not acao.endswith("/sair")]
 
     @staticmethod
     def _novo(abertos, endereco):
@@ -257,8 +267,8 @@ def _todos(con, monkeypatch):
             compra = _com_um_estudo_escrito(con)
             visitas[-1].andar(f"{BASE}/documento?processo={compra}&tipo=estudo_tecnico&de=compra")
             visitas[-1].andar(f"{BASE}/compra?processo={_com_a_justificativa_por_escrever(con)}")
-            visitas[-1].andar(f"{BASE}/completar?processo={_com_a_divisao_por_confirmar(con)}")
-            visitas[-1].andar(f"{BASE}/compra?processo={_com_outro_orgao_comprando(con)}")
+            assert visitas[-1].olhar(f"{BASE}/completar?processo={_com_a_divisao_por_confirmar(con)}")
+            assert visitas[-1].olhar(f"{BASE}/compra?processo={_com_outro_orgao_comprando(con)}")
             visitas[-1].andar(f"{BASE}/completar?processo={compra}&so=verba")          # a página do campo único, que só aparece num link quando a compra já passou dos preços
         else:
             _com_um_nome_para_conferir(con)

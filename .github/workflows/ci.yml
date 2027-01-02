@@ -71,7 +71,7 @@ jobs:
   test:
     name: suíte no Python ${{ matrix.python }}, pedaço ${{ matrix.pedaco }} de 4
     runs-on: ubuntu-latest
-    timeout-minutes: 20  # o pedaço bom leva perto de 5. Em 25/12/2026 um teste parado segurou a fila por 35 minutos, porque não havia limite
+    timeout-minutes: 30  # em 02/01/2027 o pedaço bom leva de 10 a 15, e dois foram cortados em 20. Em 25/12/2026 um teste parado segurou a fila por 35 minutos, porque não havia limite
     strategy:
       fail-fast: false  # a falha numa versão não esconde o resultado da outra
       matrix:
