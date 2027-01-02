@@ -35,7 +35,7 @@
 .grupo-compras{margin-top:22px}
 .grupo-compras h2{font-size:18px;margin-bottom:10px}
 .grupo-compras ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
-.linha-compra{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(190px,.8fr) minmax(0,1.25fr) 196px;gap:8px 20px;align-items:center;background:#fff;border:1px solid var(--bring-soft);border-left-width:4px;border-radius:14px;padding:14px 18px;scroll-margin-top:80px}
+.linha-compra{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(190px,.8fr) minmax(0,1.25fr) 208px;gap:8px 20px;align-items:center;background:#fff;border:1px solid var(--bring-soft);border-left-width:4px;border-radius:14px;padding:14px 18px;scroll-margin-top:80px}
 .linha-compra.minha{border-left-color:var(--bring-primary)}
 .linha-compra .nome{display:grid;gap:3px;min-width:0}
 .linha-compra .nome strong{font-size:16px;line-height:1.35;overflow-wrap:anywhere}

@@ -18,3 +18,4 @@
 - No histórico, a troca da verba traz o nome junto do código, como na página do pedido (`com_o_nome` em `contato/verba_da_compra.py`). O código digitado sem os nomes da lei leva o nome do tipo de gasto.
 - Novo pedido: a busca do item começa sozinha meio segundo depois que a pessoa para de digitar, com 3 letras ou mais. Enter e sair do campo continuam valendo na hora. A resposta de um texto que já mudou é descartada. Muda só o momento em que a busca começa.
 - Novo pedido: "Abrir pedido" só aceita o clique com a secretaria escolhida. Sem ela, o botão diz "Escolha a secretaria".
+- Lista Compras: o botão "Continuar a compra" cabe inteiro na coluna dele, que passou de 196 para 208 px.
