@@ -476,6 +476,10 @@ def _filtros(base: str, cascata: dict, lista: dict, p: dict[str, str], nomes: di
         + visual.escolha_do_filtro("f-ordem", "ordem", "Ordem", ORDENS, p.get("ordem", "")))
 
 
+# os pedidos que a pessoa começou e não abriu. Eles ficam guardados no computador dela, e quem os mostra é o compra.js (02/01/2027)
+PELA_METADE = '<section class="grupo-compras pela-metade" data-pela-metade="{base}/pedido" aria-labelledby="g-metade" hidden><h2 id="g-metade">Pedidos pela metade</h2><ul></ul></section>'
+
+
 def pagina_das_compras(*, base: str, cascata: dict, lista: dict, p: dict[str, str] | None = None, alto: int = 0, aberta: dict | None = None, consulta: dict[str, str] | None = None, erro: str = "",
                        digitado: dict[str, str] | None = None) -> str:
     """As compras que a pessoa vê, uma página por vez. As que esperam por ela vêm primeiro. `p` é o que ela escolheu nos filtros, e `alto`, a compra que o endereço pôs no alto. `aberta` é a compra do painel que o endereço pede
@@ -505,7 +509,7 @@ def pagina_das_compras(*, base: str, cascata: dict, lista: dict, p: dict[str, st
     os_avisos = avisos.bloco(lista.get("avisos", []), lista.get("espera"), **_dos_avisos(base))
     feito = AVISOS.get(consulta.get("feito", ""), "")
     corpo = (f'{visual.aviso_certo(feito, tira="feito") if aberta and feito else visual.aviso_certo("Pedido cancelado.", tira="feito") if consulta.get("feito") == "cancelou" else ""}{visual.faixa_de_erro(erro) if erro else ""}'
-             f'<div class="titulo-pagina"><h1>Compras</h1>{nova}</div><p class="sub">Todas as compras em andamento.</p>{os_avisos}{filtros}{blocos}{paginas}')
+             f'<div class="titulo-pagina"><h1>Compras</h1>{nova}</div><p class="sub">Todas as compras em andamento.</p>{os_avisos}{filtros}{PELA_METADE.format(base=_e(base))}{blocos}{paginas}')
     return visual.pagina_com_casca("Compras", corpo, base=base, cascata=cascata, ativo="compras")
 
 
