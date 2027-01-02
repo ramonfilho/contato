@@ -193,7 +193,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    inventada a uma linha do plano da primeira, confere que só ela e o central a acham, numa transação que termina sempre desfeita, e devolve
    cada passo com o esperado, o visto e se bateu (contato/isolamento_pelo_plano.py). Não liga compra real.
 21- dado_de_teste.gravar_compra (22/12/2026): recebe chave_origem, que começa com TESTE-, e opcionalmente objeto, e grava uma compra de teste (origem busca_fora, sem tocar o estado da leitura do portal). O documento e o texto dela saem pelas operações de sempre.
-20- dado_de_teste.apagar (22/12/2026, migrações 0037 e 0051, Decisão 84): não recebe campo e apaga só o dado de teste: o usuário de e-mail @teste.invalid, o
+20- dado_de_teste.apagar (22/12/2026, migrações 0037, 0051 e 0079, Decisão 84): com contas, apaga só essas contas de teste e o que elas abriram. Sem campo, apaga o dado de teste, menos a conta das compras de exemplo: o usuário de e-mail @teste.invalid, o
    processo que ele abriu, com qualquer referência e com tudo o que pende dele, e a compra de chave TESTE-. Devolve as linhas apagadas por tabela. O processo
    aberto por usuário de verdade nunca sai, nem o que usuário de verdade gravou em processo de teste: com os dois no mesmo processo, a operação recusa, sem
    apagar nada, e diz qual é o processo, em que tabela e o número do usuário que mexeu. Nenhum DELETE é dado em tabela, e o histórico de compra real continua sem apagar.
@@ -280,6 +280,7 @@ from contato import (
     respostas_guardadas,
     secretaria_do_plano,
     senha_esquecida,
+    sugestao_e_escolha,
     toque,
     trava_do_leitor,
     troca_do_item,
@@ -313,6 +314,7 @@ OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornece
 OPERACOES += ("compras_por_item.itens",)      # as descrições novas do Catálogo, em levas, antes do mês delas (contato/jobs/chegada_das_compras_por_item.py)
 OPERACOES += ("pedido.medidas", "pedido.guardado", "item_ja_escolhido.guardar", "item_ja_escolhido.por_pensar")      # o item que já foi escolhido para o mesmo texto (contato/item_ja_escolhido.py)
 OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar", "respostas_guardadas.contar", "respostas_guardadas.soltar", "respostas_guardadas.esquecer")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
+OPERACOES += ("pedido.sugestoes",)   # o que o sistema sugeriu em cada linha do pedido e o que a pessoa escolheu, só leitura (contato/sugestao_e_escolha.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("acesso.identificar_usuario", "complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.trocar_verba", "complemento.trocar_endereco", "complemento.preparar", "complemento.medidas", "complemento.responder_medidas", "complemento.rascunho")   # a entrega, os tamanhos, o plano e a verba do pedido, com a troca da verba em qualquer etapa
@@ -1486,10 +1488,13 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         except dado_de_teste.EntradaInvalida as erro:
             raise EventoInvalido(str(erro)) from None
     if op == "dado_de_teste.apagar":
-        _sem_argumentos(op, argumentos)
-        try:  # apaga só o que traz o marcador de teste (migração 0037) e conta o que apagou
-            with db.escrever(con):  # a trava das gravações: o que alguém grava agora é visto pela conferência, ou espera a limpeza terminar
-                return con.execute("SELECT apagar_dado_de_teste() AS apagou").fetchone()["apagou"]
+        contas, palavra = argumentos.get("contas"), argumentos.get("palavra", "")
+        if set(argumentos) - {"contas", "palavra"} or not isinstance(palavra, str) or "contas" in argumentos and not (isinstance(contas, list) and contas and all(type(c) is int for c in contas)):
+            raise EventoInvalido("dado_de_teste.apagar nao recebe campo, ou recebe contas (os numeros das contas de teste) e, para a dos exemplos, palavra")
+        try:          # conta o que apagou
+            return dado_de_teste.apagar(con, contas, palavra)
+        except dado_de_teste.EntradaInvalida as erro:
+            raise EventoInvalido(str(erro)) from None
         except psycopg.errors.RaiseException as erro:
             raise EventoInvalido(str(erro).splitlines()[0]) from None
     if op == "base_de_leitura.buscar":
@@ -1532,6 +1537,10 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"usuario_id"}:
             raise EventoInvalido("processo.listar recebe so usuario_id")
         return {"processos": processo_da_compra.listar(con, _inteiro(argumentos, "usuario_id", 1))}
+    if op == "pedido.sugestoes":
+        if set(argumentos) != {"usuario_id"}:
+            raise EventoInvalido("pedido.sugestoes recebe so usuario_id")
+        return {"linhas": sugestao_e_escolha.ler(con, _inteiro(argumentos, "usuario_id", 1))}
     if op == "pedido.encaixar":
         textos = argumentos.get("textos")
         if set(argumentos) - {"usuario_id"} != {"textos"} or not isinstance(textos, list) or not 1 <= len(textos) <= 10 or not all(

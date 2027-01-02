@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from contato import modelo_em_tres
+from contato import db, modelo_em_tres
 from contato import tela_do_piloto as tela
 from tests.test_compras_para_escolher import (  # noqa: F401
     compras,
@@ -141,3 +141,23 @@ def test_o_que_a_ia_disse_fica_guardado_e_na_linha_do_registro(compras, site, pe
     pede()
     linha = next(l for l in capsys.readouterr().out.splitlines() if "compras parecidas:" in l and "as_tres" in l)
     assert '"modelo_disse": "escolheu"' in linha and "custo_usd" in linha
+
+
+def test_seguir_sem_modelo_antes_de_a_lista_chegar_deixa_o_pedido_completo(con, compras, site, processo, pede, usuarios):  # noqa: F811
+    """Ramon, 02/01/2027: "modelo não impede o pedido de ficar completo". O sim à pergunta grava a escolha, e nenhuma tela mostra pendência por causa dela."""
+    from contato import documento_em_pdf, etapas_da_compra, falta_no_pedido
+    from contato.tela_do_documento import _do_pedido
+    with db.escrever(con):
+        con.execute("UPDATE usuario SET cargo = 'Gerente', matricula = '77' WHERE id = %s", (usuarios["saude"],))
+    tudo = {"motivo": "Falta café para as unidades.", "data": "31/12/2099", "endereco": "Rua Dois, 225", "prazo_dias": "10", "plano": "fora", "dotacao": "registro", "partes": "1"}
+    assert pede("confirmar", "/completar", modelo_da_compra="sem_modelo", **tudo)["statusCode"] == 303
+    [linha] = _gravadas(con)
+    assert (linha["origem"], linha["chave_compra"], linha["usuario_id"]) == ("sem_modelo", None, usuarios["saude"])
+    compra = site.fonte.compra(usuarios["saude"], processo)
+    assert falta_no_pedido.falta(compra) == [] and etapas_da_compra.situar(compra)["etapa"] == "estudo-tecnico"
+    painel = consultar(site.fonte, "/compras", f"processo={processo}&painel=etapas", site.sessao)["body"]
+    for slug in ("pedido", "modelo"):
+        assert f'id="etapa-{processo}-{slug}" class="feita"' in painel, slug
+    for tela_ in (painel, consultar(site.fonte, "/compra", f"processo={processo}", site.sessao)["body"], consultar(site.fonte, "/completar", f"processo={processo}", site.sessao)["body"]):
+        assert FRASE not in tela_ and "Falta preencher" not in tela_
+    assert documento_em_pdf.o_que_segura(compra, "pedido", _do_pedido(compra)) == []          # o papel sai

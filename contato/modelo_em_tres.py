@@ -123,6 +123,12 @@ def _uma(c: dict[str, Any], tipo: str, relacao: str | None) -> str:
 def gravar(fonte: Any, usuario_id: int, numero: int, campos: dict[str, str], segredo: str) -> bool:
     """A escolha que veio no formulário, em nome da pessoa. Falso quando não veio nenhuma, ou quando a lista não é a desta compra: aí a página da compra pergunta."""
     lista, escolha = parecidas.abrir_selo(segredo, campos.get("lista_do_modelo", "")), campos.get(CAMPO, "")
+    if escolha == SEM and not campos.get("lista_do_modelo"):          # ela disse que segue sem modelo antes de a lista chegar
+        p = fonte.pedido_para_escolher(usuario_id, numero, None, None)
+        if not p["achou"]:
+            return False
+        texto = parecidas._para_fora(" ".join(p["texto"].split())[:parecidas.TAMANHO_DO_TEXTO], p["texto"])
+        return "recusado" not in fonte.gravar_escolha(usuario_id, numero, {"tipo": p["tipo"], "texto_buscado": texto or "sem texto", "mostradas": [], "origem": "sem_modelo"})
     if not lista or not escolha or (lista.get("u"), lista.get("p")) != (usuario_id, numero):
         return False
     comum = {"tipo": lista["t"], "texto_buscado": lista["x"], "mostradas": [c[0] for c in lista["c"]], **({"sugerida": lista["s"]} if lista["s"] else {})}
