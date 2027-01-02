@@ -77,7 +77,7 @@ def _intencoes_do_dia(pedir, vale_s: float) -> str | None:
         return motivo
     except Exception as erro:  # noqa: BLE001 - a falha vira o motivo, e a chamada seguinte do relógio tenta de novo
         motivo = para_o_log(f"{type(erro).__name__}: {erro}")[:300]
-        print(f"[compras-leitor] intencoes de registro de precos nao copiadas: {motivo}", file=sys.stderr, flush=True)
+        print(para_o_log(f"[compras-leitor] intencoes de registro de precos nao copiadas: {motivo}"), file=sys.stderr, flush=True)
         return motivo
 
 
