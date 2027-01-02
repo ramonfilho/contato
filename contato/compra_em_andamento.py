@@ -254,8 +254,8 @@ def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1, por: int = POR_
         todas.sort(key=lambda c: _sem_acento(c["titulo"]))
     elif filtro.get("ordem") == "etapa":
         todas.sort(key=lambda c: c["situacao"]["numero"], reverse=True)
-    ultima = max((c for c in todas if c["de_quem_le"]), key=lambda c: (c["criado_em"], c["id"]), default=None)
-    if not filtro and (primeira := next((c for c in todas if c["id"] == alto), ultima)):
+    ultima = max((c for c in todas if c["de_quem_le"] and c["grupo"] != "canceladas"), key=lambda c: (c["criado_em"], c["id"]), default=None)
+    if not filtro and (primeira := next((c for c in todas if c["id"] == alto and c["grupo"] != "canceladas"), ultima)):
         todas = [{**c, "no_alto": True} if c is primeira else c for c in todas]          # mesmo quando está com outra pessoa
     todas.sort(key=lambda c: 0 if c.get("no_alto") else GRUPOS.index(c["grupo"]))
     paginas = max(1, -(-len(todas) // por))

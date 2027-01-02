@@ -29,7 +29,8 @@ def responsavel(compra: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def falta_no_responsavel(pessoa: Mapping[str, Any]) -> bool:
-    return not all(pessoa.get(c) for c in ("nome", "cargo", "matricula"))
+    """A conta apagada não volta à tela Usuários, e o cargo dela não segura ninguém."""
+    return not all(pessoa.get(c) for c in (("nome",) if pessoa.get("apagada") else ("nome", "cargo", "matricula")))
 
 
 def falta(compra: Mapping[str, Any]) -> list[str]:

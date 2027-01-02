@@ -3,8 +3,7 @@
 Entrada: o que complemento_do_pedido.ler devolve, com cada campo já preenchido pela melhor sugestão. Processamento: a página abre na hora, e o compra.js pede ao modelo, sem
 travar a pessoa, a ordem das três opções da verba (acao=modelo), que voltam no lugar das primeiras. O motivo é um clique no que aconteceu, e o programa escreve a frase dos documentos, que a pessoa pode mudar (01/01/2027). O plano anual é uma pergunta de sim ou não.
 A verba é um campo só (31/12/2026): a primeira tem três opções, e as outras a pessoa acha na lista da lei do orçamento, que vem na página e se filtra ali mesmo. Depois do estudo aprovado, a verba
-ainda muda, na mesma rota com so=verba, e todos os documentos leem dali. O endereço da entrega e o motivo mudam até a compra ficar pronta para publicar (contato/endereco_e_motivo.py), e a mesma rota passa a
-mostrar só os dois. O plano anual chega com o número do item: a página procura a demanda que a pessoa digita (acao=demanda) ou mostra os lugares possíveis (contato/demanda_no_plano.py).
+ainda muda, na mesma rota com so=verba, e todos os documentos leem dali. O endereço da entrega e o motivo mudam até a compra ficar pronta para publicar (contato/endereco_e_motivo.py), e o que ninguém preencheu continua aberto. O plano anual chega com o número do item: a página procura a demanda que a pessoa digita (acao=demanda) ou mostra os lugares possíveis (contato/demanda_no_plano.py).
 Saída: a pessoa confere, troca o que estiver errado e confirma tudo num botão. O campo recusado volta com o que ela digitou e com a frase do que falta.
 """
 from __future__ import annotations
@@ -15,7 +14,7 @@ import re
 from typing import Any
 
 from contato import etapas_da_compra as etapas
-from contato import complemento_do_pedido, demanda_no_plano, falta_no_pedido, fonte_do_dinheiro, modelo_em_tres, verba_da_compra
+from contato import complemento_do_pedido, demanda_no_plano, documento_em_pdf, falta_no_pedido, fonte_do_dinheiro, modelo_em_tres, verba_da_compra
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.complemento_do_pedido import (
@@ -152,7 +151,7 @@ def _do_item_de_antes(c: dict) -> str:
     return tc.recado("warning", "O item deste pedido mudou depois que você escreveu.", "Confira se o que está nos campos ainda vale para o item novo." + (f" O que era do item de antes está aqui:<ul>{lista}</ul>" if lista else ""))
 
 
-def bloco_do_motivo(c: dict, com_o_dia: bool = True, faltam: list[str] | None = None) -> str:
+def bloco_do_motivo(c: dict, com_o_dia: bool = True, faltam: list[str] | None = None, tambem: str = "") -> str:
     """O que o documento de formalização da demanda pede além do pedido: o motivo e a data. O clique escreve a frase, e ela aparece pronta para quem quiser mudar. O pedido de antes de 01/01/2027 já abre com o texto dele.
     A prioridade e a ligação com outro pedido só aparecem com PARA_O_GOVPLAN ligado."""
     m = c["pedido"]["motivo"] or {"data": "", "origem": ""}
@@ -171,7 +170,7 @@ def bloco_do_motivo(c: dict, com_o_dia: bool = True, faltam: list[str] | None = 
                  f'<textarea id="motivo" name="motivo" rows="3" maxlength="{LETRAS_DO_MOTIVO}" aria-describedby="motivo-ajuda">{_e(texto or frases.get(aconteceu, ""))}</textarea>'
                  '<p class="ajuda" id="motivo-ajuda">Se quiser, mude o texto. <button class="abre" type="button" data-frase-pronta hidden>Usar a frase pronta</button></p></div>'
                  f'<div class="br-input" data-o-outro{some(aconteceu == "outro")}><label for="outro">Qual é o motivo?</label><input id="outro" name="outro" type="text" value="{_e(outro)}" maxlength="{LETRAS_DO_OUTRO}"></div>')
-    do_dia = f'{_campo_obrigatorio("data", _campo_do_dia(m["data"]) + ("" if m.get("confirmado") else _de_onde(m)), "data" in faltam)}{do_govplan}' if com_o_dia else ""
+    do_dia = f'{_campo_obrigatorio("data", _campo_do_dia(m["data"]) + ("" if m.get("confirmado") else _de_onde(m)), "data" in faltam)}{do_govplan}' if com_o_dia else tc._se(_e(tambem), "<p>", "</p>")
     return f'<fieldset data-assunto="motivo"><legend>Por que a secretaria precisa</legend>{_campo_obrigatorio("motivo", do_motivo, "motivo" in faltam)}{do_dia}</fieldset>'
 
 
@@ -426,26 +425,60 @@ def para_onde_avanca(base: str, compra: dict, cascata: dict) -> str:
     return html.unescape(tc.pagina_da_etapa("", compra, s["etapa"], ""))
 
 
+def _so_lido(assunto: str, nome: str, texto: str, mais: str = "") -> str:
+    from contato.tela_do_documento import em_paragrafos  # ele abre este arquivo
+    return f'<fieldset class="so-para-ler" data-assunto="{assunto}"><legend>{_e(nome)}</legend>{em_paragrafos(texto)}{mais}</fieldset>'
+
+
+def _os_campos(base: str, cascata: dict, compra: dict, c: dict, faltam: list[str]) -> str:
+    """Até o estudo técnico, tudo se preenche."""
+    itens = {i["id"]: i for i in c["itens"]}
+    return (f'{bloco_do_motivo(c, faltam=faltam)}{bloco_do_pedido(compra)}{_bloco_da_entrega(c["pedido"]["entrega"], c["opcoes"].get("entrega", []), faltam)}'
+            f'{"".join(_bloco_da_variacao(v, itens[v["item_id"]]) for v in c["pedido"]["variacoes"] if v["item_id"] in itens)}{bloco_do_plano(c, faltam)}{bloco_da_dotacao(c, faltam)}{lista_da_lei(c)}')
+
+
+def _os_que_ainda_mudam(base: str, cascata: dict, compra: dict, c: dict, faltam: list[str]) -> str:
+    """Da pesquisa de preços em diante: o endereço e o motivo mudam, e o que nunca foi preenchido continua aberto. O resto só se lê, porque os documentos já saíram com ele."""
+    pedido, numero, abertos = c["pedido"], compra["processo"]["id"], compra.get("falta_no_pedido") or []
+    m, e = pedido.get("motivo"), pedido.get("entrega")
+    motivo = bloco_do_motivo(c, com_o_dia=not m or "motivo" in abertos or "data" in abertos, faltam=faltam, tambem="" if not m or not m.get("data") else complemento_do_pedido.prazo_do_motivo(m))
+    if not e or "endereco" in abertos or "entrega" in abertos:
+        entrega = _bloco_da_entrega(e or {"endereco": "", "partes": "", "prazo_dias": "", "prazo_uteis": True, "origem": ""}, c["opcoes"].get("entrega", []), faltam)
+    else:
+        prazo = f'{"Uma vez só" if str(e["partes"]) == "1" else f"""Em {e["partes"]} vezes, uma a cada {e["cada_dias"]} dias"""}, em até {e["prazo_dias"]} {"dias úteis" if e.get("prazo_uteis") else "dias"}.'
+        entrega = (f'<fieldset data-assunto="entrega"><legend>{"Onde o serviço será feito" if e.get("servico") else "Entrega"}</legend>'
+                   f'{_campo_obrigatorio("endereco", _campo_do_endereco("Endereço do serviço" if e.get("servico") else "Endereço da entrega", e, c["opcoes"].get("entrega", [])), "endereco" in faltam)}<p>{_e(prazo)}</p></fieldset>')
+    variacoes = "".join(_so_lido("variacao", f'Quantos de cada {v["nome"]}', v["texto"]) for v in pedido["variacoes"] if v["texto"] and v["confirmado"])
+    plano = bloco_do_plano(c, faltam) if "plano" in abertos else _so_lido("plano", "Plano anual de contratações", pedido["linha_do_plano"]["texto"])
+    sem_verba = "verba" in abertos
+    troca = f'<p><a href="{tc.endereco(base, ROTA, numero, so="verba")}">{"Escolher a verba" if sem_verba else "Trocar a verba"}</a></p>' if etapas.pode_trocar_a_verba(cascata["usuario"], compra) else ""
+    nome = "Verba da compra (dotação orçamentária)"
+    verba = (f'<fieldset data-assunto="dotacao"><legend>{nome}</legend>{_campo_obrigatorio("verba", troca or "<p>A verba se escolhe quando a compra está com quem escreve o documento.</p>", "verba" in faltam, False)}</fieldset>' if sem_verba
+             else _so_lido("dotacao", nome, pedido["dotacao"]["texto"], troca))
+    return f'{motivo}{bloco_do_pedido(compra)}{entrega}{variacoes}{plano}{verba}'
+
+
 def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", faltam: list[str] | None = None) -> str:
-    """A página do pedido, a etapa 1: tudo o que o documento do pedido leva, com os campos abertos. Ela aparece quando o pedido abre e quando a pessoa clica na etapa 1."""
-    itens, faltam, ditos = {i["id"]: i for i in c["itens"]}, faltam or [], falta_no_pedido.falta(compra)
-    numero, perguntar = compra["processo"]["id"], tc._se(" ".join(c["perguntas"]), ' data-perguntar="', '"') + tc._se(c.get("mexeu", ""), ' data-mexeu="', '"')
+    """A página do pedido, a etapa 1: tudo o que o documento do pedido leva, com os campos abertos. Ela aparece quando o pedido abre e quando a pessoa clica na etapa 1, em qualquer ponto da compra."""
+    faltam, ditos, muda_tudo = faltam or [], falta_no_pedido.falta(compra), ainda_muda(compra["processo"]["etapa"])
+    numero, perguntar = compra["processo"]["id"], tc._se(" ".join(c["perguntas"]) if muda_tudo else "", ' data-perguntar="', '"') + tc._se(c.get("mexeu", ""), ' data-mexeu="', '"')
     recusada, de_quem = tc._se("sim" if c.get("recusada") else "", ' data-recusada="', '"'), cascata["usuario"].get("id") or ""
     frase, visto = _frase_do_rascunho(c), c.get("visto")
     # a última linha gravada que ela viu volta junto do que ela escreveu. O pacote de interface não guarda campo do tipo hidden, e por isso este é de texto, escondido.
     # Quando a frase do alto já avisou da colega, vale o número novo, e o aviso é um só
     viu = "" if visto is None else f'<input type="{"hidden" if "Outra pessoa" in frase else "text"}" hidden name="visto" value="{_e(visto)}">'
-    papel = "" if ditos else tc.botao_de_baixar(base, compra, "pedido", pequeno=True)
-    corpo = (f'{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>{TITULO}</h1>{papel}</div>'
-             f'<p class="sub">{_e(compra["processo"]["referencia"])}, aberto {_e(tc.quando(compra["processo"]["criado_em"]))}</p><p class="atencao" data-atencao{"" if ditos else " hidden"}>{ATENCAO}</p>'
-             f'{frase}{_do_item_de_antes(c)}<form id="completar-{numero}" class="filtros completar do-pedido" data-de-quem="{_e(de_quem)}"{recusada} method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{perguntar}>'
-             f'{tc.escondidos(cascata, compra, "")}{viu}{_pergunta_do_que_falta(faltam)}{bloco_de_quem_pede(cascata, base, compra, "responsavel" in faltam)}{bloco_do_motivo(c, faltam=faltam)}{bloco_do_pedido(compra)}'
-             f'{_bloco_da_entrega(c["pedido"]["entrega"], c["opcoes"].get("entrega", []), faltam)}'
-             f'{"".join(_bloco_da_variacao(v, itens[v["item_id"]]) for v in c["pedido"]["variacoes"] if v["item_id"] in itens)}{bloco_do_plano(c, faltam)}{bloco_da_dotacao(c, faltam)}{lista_da_lei(c)}'
-             f'{bloco_do_modelo(base, cascata, compra, c.get("modelo_marcado", ""))}'
-             f'<p class="explica" role="status" data-estado></p>{f"<template data-molde-sem-ia>{aviso_sem_ia()}</template>" if c["perguntas"] and _ha_o_que_ordenar(c) else ""}'
+    os_campos = (_os_campos if muda_tudo else _os_que_ainda_mudam)(base, cascata, compra, c, faltam)
+    corpo = (f'{visual.faixa_de_erro(erro) if erro else ""}{_o_alto(base, compra, ditos)}<p class="atencao" data-atencao{"" if ditos else " hidden"}>{ATENCAO}</p>{"" if muda_tudo else tc.o_que_nao_muda_sozinho(compra)}'
+             f'{frase}{_do_item_de_antes(c)}<form id="completar-{numero}" class="filtros completar do-pedido" data-de-quem="{_e(de_quem)}"{recusada} method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{perguntar}{"" if muda_tudo else " data-sem-rascunho"}>'
+             f'{tc.escondidos(cascata, compra, "")}{viu}{_pergunta_do_que_falta(faltam)}{bloco_de_quem_pede(cascata, base, compra, "responsavel" in faltam)}{os_campos}{bloco_do_modelo(base, cascata, compra, c.get("modelo_marcado", ""))}'
+             f'<p class="explica" role="status" data-estado></p>{f"<template data-molde-sem-ia>{aviso_sem_ia()}</template>" if muda_tudo and c["perguntas"] and _ha_o_que_ordenar(c) else ""}'
              f'<div class="acoes pe-do-pedido">{editar_o_pedido(base, cascata, compra)}<button class="br-button primary" type="submit" name="acao" value="confirmar">Avançar para a próxima etapa</button></div></form>')
     return tc.moldura(TITULO, corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
+
+
+def _o_alto(base: str, compra: dict, falta: list[str]) -> str:
+    papel = "" if falta and documento_em_pdf.ainda_se_preenche(compra, "pedido") else tc.botao_de_baixar(base, compra, "pedido", pequeno=True)
+    return (f'<div class="cabeca-compra"><h1>{TITULO}</h1>{papel}</div><p class="sub">{_e(compra["processo"]["referencia"])}, aberto {_e(tc.quando(compra["processo"]["criado_em"]))}</p>')
 
 
 def pagina_da_verba(*, base: str, cascata: dict, compra: dict, c: dict, de: str = "", erro: str = "", aviso: str = "") -> str:
@@ -461,52 +494,37 @@ def pagina_da_verba(*, base: str, cascata: dict, compra: dict, c: dict, de: str 
     return tc.moldura("Verba da compra", corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
 
 
-def pagina_do_endereco(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "") -> str:
-    """Da pesquisa de preços em diante: só o endereço da entrega e o motivo, com o nome de cada documento que não muda sozinho."""
-    numero, e, visto = compra["processo"]["id"], c["pedido"].get("entrega"), c.get("visto")
-    endereco = (f'<fieldset data-assunto="entrega"><legend>{"Onde o serviço será feito" if e.get("servico") else "Entrega"}</legend>'
-                f'{_campo_do_endereco("Endereço do serviço" if e.get("servico") else "Endereço da entrega", e, c["opcoes"].get("entrega", []))}</fieldset>') if e else ""
-    nao_mudam = tc.o_que_nao_muda_sozinho(compra)
-    corpo = (f'{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Endereço e motivo</h1></div>'
-             f'<p class="sub">{_e(compra["processo"]["referencia"])}. Os dois mudam até a compra ficar pronta para publicar. O documento do pedido muda na hora. Os outros dados fecharam quando a compra chegou à pesquisa de preços.</p>{nao_mudam}'
-             f'<form id="endereco-{numero}" class="filtros completar" method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar data-sem-rascunho>{tc.escondidos(cascata, compra, "")}'
-             + ("" if visto is None else f'<input type="hidden" name="visto" value="{_e(visto)}">') + (bloco_do_motivo(c, com_o_dia=False) if c["pedido"].get("motivo") else "") + endereco
-             + '<p class="explica" role="status" data-estado></p><div class="acoes"><button class="br-button primary" type="submit" name="acao" value="endereco">Guardar</button>'
-             f'<a class="br-button secondary" href="{tc.endereco(base, tc.COMPRA, numero)}">Voltar sem mudar</a></div></form>')
-    return tc.moldura("Endereço e motivo", corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
-
-
-def _o_endereco(tela: Any, campos: dict[str, str], fonte: Any, usuario_id: int, cascata: dict, compra: dict, base: str) -> dict:
-    """A rota Complete o pedido depois que a compra chegou aos preços. O formulário inteiro, da página aberta antes disso, volta aqui com o endereço e o motivo que a pessoa escreveu."""
-    numero, erro = compra["processo"]["id"], ""
+def _depois_dos_precos(tela: Any, campos: dict[str, str], fonte: Any, usuario_id: int, cascata: dict, compra: dict, base: str) -> dict:
+    """A mesma página depois que a compra chegou aos preços. O formulário inteiro, da página aberta antes disso, também volta aqui com o que a pessoa escreveu."""
+    numero, erro, faltam, enviado = compra["processo"]["id"], "", [], do_formulario(campos)
     if not etapas.pode_mudar_o_endereco(cascata["usuario"], compra):
         return tela._resposta(200, pagina_fechada(base=base, cascata=cascata, compra=compra))
-    enviado = do_formulario(campos)
-    if campos.get("acao") == "endereco":
-        retorno = fonte.trocar_endereco(usuario_id, numero, enviado["entrega"]["endereco"], {k: enviado["motivo"][k] for k in ("motivo", "aconteceu", "outro")}, enviado.get("visto"))
-        if not retorno.get("recusado"):
-            return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=endereco")
-        erro = f"Nada foi gravado: {retorno['recusado']}."
-    elif campos:
-        erro = f"Nada foi gravado: {complemento_do_pedido.NAO_MUDA_MAIS}."
     c = fonte.complemento(usuario_id, numero)
-    if not c["pedido"]["motivo"] and not c["pedido"]["entrega"]:          # a compra de antes do Complete o pedido: nada gravado para trocar
-        return tela._resposta(200, pagina_fechada(base=base, cascata=cascata, compra=compra))
-    if erro:
-        if c["pedido"]["motivo"]:
-            com_o_motivo_dela(c, {k: enviado["motivo"][k] for k in ("motivo", "aconteceu", "outro")})
+    if campos:
+        abertos = compra.get("falta_no_pedido") or []
+        motivo = {k: enviado["motivo"][k] for k in DO_MOTIVO if k in ("motivo", "aconteceu", "outro") or k == "data" and ("motivo" in abertos or "data" in abertos)}
+        mais = {**({"entrega": enviado["entrega"]} if "endereco" in abertos or "entrega" in abertos else {}), **({"plano": enviado["plano"]} if "plano" in abertos else {}), "seguir": campos.get("acao") == "seguir" or campos.get("seguir") == "1"}
+        retorno = fonte.trocar_endereco(usuario_id, numero, enviado["entrega"]["endereco"], motivo, enviado.get("visto"), **mais)
+        faltam = retorno.get("faltam") or []
+        if not retorno.get("recusado") and not faltam:
+            return tela._redireciona(base, para_onde_avanca(base, compra, cascata))
+        erro = "" if faltam else f"Nada foi gravado: {retorno['recusado']}."
+        com_o_motivo_dela(c, motivo)
         if c["pedido"]["entrega"]:
-            c["pedido"]["entrega"]["endereco"] = enviado["entrega"]["endereco"]
-    return tela._resposta(400 if erro else 200, pagina_do_endereco(base=base, cascata=cascata, compra=compra, c=c, erro=erro))
+            c["pedido"]["entrega"].update(enviado["entrega"] if "entrega" in mais else {"endereco": enviado["entrega"]["endereco"]})
+        elif "entrega" in mais:
+            c["pedido"]["entrega"] = {"origem": "", "confirmado": True, **enviado["entrega"]}
+        c["enviado"], c["recusada"] = {k: campos.get(k, "") for k in ("plano", "demanda") if k in campos}, True
+    return tela._resposta(400 if erro or faltam else 200, pagina(base=base, cascata=cascata, compra=compra, c=c, erro=erro, faltam=faltam))
 
 
 def pagina_fechada(*, base: str, cascata: dict, compra: dict) -> str:
-    """Com a compra pronta para publicar, ou sem nada gravado para trocar, nada daqui se grava. A página dizia isso só no fim, com o formulário inteiro já preenchido de novo pela pessoa (31/12/2026)."""
-    s, numero = tc.etapas.situar(compra), compra["processo"]["id"]
-    corpo = ('<div class="cabeca-compra"><h1>Complete o pedido</h1></div>' + tc.recado("info", "Os dados deste pedido não mudam mais.", f'A compra está na etapa {s["numero"]} de 9: {_e(s["nome"])}.')
-             + tc._o_que_completa(base, cascata, compra, s) + f'<div class="acoes"><a class="br-button primary" href="{tc.endereco(base, tc.COMPRA, numero)}">Voltar para a compra</a>'
-             f'<a class="br-button secondary" href="{tc.endereco(base, tc.DOCUMENTO, numero, tipo="pedido")}">Ver o documento do pedido</a></div>')
-    return tc.moldura("Complete o pedido", corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
+    """Com a compra pronta para publicar, ou para quem não muda o pedido, a página é só de leitura, com as partes que o papel leva."""
+    from contato.tela_do_documento import _do_pedido, _quadro, em_paragrafos  # ele abre este arquivo
+    partes = "".join(f'<fieldset class="so-para-ler"><legend>{_e(p["titulo"])}</legend>{em_paragrafos(p["texto"])}{"".join(map(_quadro, p["quadros"]))}</fieldset>' for p in _do_pedido(compra))
+    corpo = (_o_alto(base, compra, falta_no_pedido.falta(compra)) + tc.recado("info", "Os dados deste pedido não mudam mais.") + f'<div class="filtros completar do-pedido">{partes}</div>'
+             f'<div class="acoes"><a class="br-button primary" href="{tc.endereco(base, tc.COMPRA, compra["processo"]["id"])}">Voltar para a compra</a></div>')
+    return tc.moldura(TITULO, corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
 
 
 def do_formulario(campos: dict[str, str]) -> dict[str, Any]:
@@ -585,8 +603,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         return _a_verba(tela, metodo, consulta, campos, fonte, usuario_id, cascata, compra, base)
     if compra.get("cancelada"):
         return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}")
-    if not ainda_muda(compra["processo"]["etapa"]) and (metodo == "GET" or campos.get("acao") in ("endereco", "confirmar")):
-        return _o_endereco(tela, campos if metodo == "POST" else {}, fonte, usuario_id, cascata, compra, base)
+    if not ainda_muda(compra["processo"]["etapa"]) and (metodo == "GET" or campos.get("acao") in ("endereco", "confirmar", "seguir")):
+        return _depois_dos_precos(tela, campos if metodo == "POST" else {}, fonte, usuario_id, cascata, compra, base)
     if metodo == "POST" and campos.get("acao") == "medidas":
         return tela._resposta(200, "")          # a página aberta antes de 01/01/2027 ainda procura as perguntas do preço, e a resposta vazia encerra a procura
     if metodo == "POST" and campos.get("acao") == "demanda":                  # o número da demanda que a pessoa acabou de digitar. Quem procura é o programa, no banco

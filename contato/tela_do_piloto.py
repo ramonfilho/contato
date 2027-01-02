@@ -379,9 +379,9 @@ class Fonte:
         """As verbas da compra, em qualquer etapa em que ela está com quem escreve. `voltou` traz o motivo quando a compra foi para a requisição."""
         return self._chamar("complemento.trocar_verba", {"usuario_id": usuario_id, "processo_id": compra_id, "dotacao": dotacao, **({} if visto is None else {"visto": visto})})
 
-    def trocar_endereco(self, usuario_id: int, compra_id: int, endereco: str, motivo: dict, visto: int | None = None) -> dict:
+    def trocar_endereco(self, usuario_id: int, compra_id: int, endereco: str, motivo: dict, visto: int | None = None, **mais: Any) -> dict:
         """O endereço da entrega e o motivo, até a compra ficar pronta para publicar (contato/endereco_e_motivo.py)."""
-        return self._chamar("complemento.trocar_endereco", {"usuario_id": usuario_id, "processo_id": compra_id, "endereco": endereco, "motivo": motivo, **({} if visto is None else {"visto": visto})})
+        return self._chamar("complemento.trocar_endereco", {"usuario_id": usuario_id, "processo_id": compra_id, "endereco": endereco, "motivo": motivo, **mais, **({} if visto is None else {"visto": visto})})
 
     def guardar_rascunho(self, usuario_id: int, compra_id: int, campos: dict[str, str], chegou: int) -> dict:
         """O que a pessoa escreveu em Complete o pedido e ainda não confirmou. Só ela o vê."""

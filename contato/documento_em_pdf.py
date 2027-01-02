@@ -66,17 +66,18 @@ def por_preencher(partes: list[dict[str, Any]]) -> list[tuple[int, str]]:
 
 
 def ainda_se_preenche(compra: dict[str, Any], tipo: str) -> bool:
-    """Se os dados deste papel ainda mudam: os do pedido até a pesquisa de preços, e os da requisição até a aprovação. Depois disso ninguém os escreve, e o papel sai com a falta marcada,
+    """Se os dados deste papel ainda mudam: os do pedido até a compra ficar pronta para publicar, e os da requisição até a aprovação. Depois disso ninguém os escreve, e o papel sai com a falta marcada,
     porque a CCOAF precisa dele para responder (31/12/2026)."""
     if tipo == "pedido":
-        from contato import complemento_do_pedido  # só aqui: a regra de até quando o pedido muda é dele
-        return complemento_do_pedido.ainda_muda(compra["processo"]["etapa"])
+        return not compra.get("cancelada") and not (etapas.DO_BANCO.get(compra["processo"]["etapa"]) == "pronto" and etapas.numeros_gravados(compra))
     return tipo != "requisicao" or etapas.estado_do_documento(compra, tipo) != "aprovado"
 
 
 def o_que_segura(compra: dict[str, Any], tipo: str, partes: list[dict[str, Any]]) -> list[tuple[int, str]]:
     """O que falta e alguém ainda pode preencher, no formato de por_preencher. Enquanto houver algum, o papel não sai."""
     faltam = por_preencher([p for p in partes if p["titulo"] != SO_DO_SISTEMA]) if tipo in SO_COMPLETO else []
+    if tipo == "pedido":          # o cargo de uma conta apagada ninguém preenche, e ele sai marcado
+        faltam = [f for f in faltam if not re.fullmatch(r"(?:o cargo|a matrícula|o cargo e a matrícula)", f[1])]
     return faltam if not faltam or ainda_se_preenche(compra, tipo) else [f for f in faltam if f[1].endswith(NO_CADASTRO)]
 
 

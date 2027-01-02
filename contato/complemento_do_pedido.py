@@ -470,7 +470,7 @@ def _o_pedido(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, A
         rascunho = sem_o_item_de_antes(dict(rascunho), trocas)
     if achado is None:
         raise ComplementoInvalido(FORA_DO_ALCANCE)
-    responde = con.execute("SELECT u.nome, u.cargo, u.matricula FROM processo p JOIN usuario u ON u.id = p.aberto_por WHERE p.id = %s", (processo_id,)).fetchone()
+    responde = con.execute("SELECT u.nome, u.cargo, u.matricula, u.apagada_em IS NOT NULL AS apagada FROM processo p JOIN usuario u ON u.id = p.aberto_por WHERE p.id = %s", (processo_id,)).fetchone()
     classes = {(l["tipo"], l["codigo"]): dict(l) for l in con.execute(
         "SELECT tipo, codigo, classe_nome, grupo_nome FROM item_do_catalogo_federal WHERE (tipo, codigo) IN (SELECT * FROM unnest(%s::text[], %s::int[]))",
         ([i["tipo"] for i in itens], [i["codigo"] for i in itens])).fetchall()}
