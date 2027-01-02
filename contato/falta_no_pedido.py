@@ -46,11 +46,14 @@ def pergunta(campos: list[str]) -> str:
     return f"Campos {juntos(campos)} não preenchidos, deseja seguir sem preencher?" if len(campos) > 1 else f"Campo {juntos(campos)} não preenchido, deseja seguir sem preencher?"
 
 
-def anotar(v: Any, compras: dict[int, dict[str, Any]]) -> None:
-    """Põe em cada compra o que falta no pedido e se alguém já avançou. A compra sem item não nasceu no Novo pedido, e não espera por esta página."""
+def anotar(v: Any, compras: dict[int, dict[str, Any]], trocas: Mapping[int, Any]) -> None:
+    """Põe em cada compra o que falta no pedido e se alguém já avançou. A compra sem item não nasceu no Novo pedido, e não espera por esta página.
+    Depois da troca do item só conta o que foi confirmado para o item novo (contato/troca_do_item.py)."""
+    from contato import troca_do_item  # ele lê o complemento
     ditos: dict[int, dict[str, Any]] = {}
     for l in v.execute("SELECT DISTINCT ON (processo_id, assunto) processo_id, assunto, valor, confirmado, bool_or(confirmado OR valor->>'seguiu' IS NOT NULL) OVER (PARTITION BY processo_id, assunto) AS andou "
-                       "FROM complemento_do_pedido WHERE processo_id = ANY(%s) AND assunto = ANY(%s) ORDER BY processo_id, assunto, id DESC", (list(compras), list(DO_ASSUNTO))).fetchall():
+                       f"FROM complemento_do_pedido WHERE processo_id = ANY(%s) AND assunto = ANY(%s) AND {troca_do_item.SO_DEPOIS_DA_TROCA} ORDER BY processo_id, assunto, id DESC",
+                       (list(compras), list(DO_ASSUNTO), *troca_do_item.do_corte(trocas, "complemento"))).fetchall():
         ditos.setdefault(l["processo_id"], {})[l["assunto"]] = dict(l)
     com_item = {l["processo_id"] for l in v.execute("SELECT DISTINCT processo_id FROM item_do_pedido WHERE processo_id = ANY(%s)", (list(compras),)).fetchall()}
     for numero, compra in compras.items():

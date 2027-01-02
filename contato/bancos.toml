@@ -1022,6 +1022,16 @@ tabelas_conferidas = ["compras-piloto.campo_da_compra", "compras-piloto.item_do_
 
 [[tabela]]
 banco = "compras-piloto"
+nome = "troca_do_item"
+para_que = "Cada troca de item de um pedido aberto: o que era, o que ficou, o que foi refeito, e até que linha das outras tabelas valia para o item de antes."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/troca_do_item.py"]
+por_que_nova = "item_do_pedido guarda só o item de agora, e movimento_do_processo só a etapa e um motivo. Sem o que era e o corte, o estudo e o modelo do item de antes valeriam para o novo."
+tabelas_conferidas = ["compras-piloto.item_do_pedido", "compras-piloto.movimento_do_processo", "compras-piloto.campo_da_compra"]
+
+[[tabela]]
+banco = "compras-piloto"
 nome = "rascunho_do_complemento"
 para_que = "O que cada pessoa escreveu em Complete o pedido e ainda não confirmou, um por pessoa e por compra. Fica vazio quando o envio é aceito. Sai com a compra apagada, e pela rotina do dia com a conta apagada e depois de 30 dias sem mexer."
 grava = ["sisc"]

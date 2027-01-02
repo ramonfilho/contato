@@ -143,6 +143,15 @@ def com_o_motivo_dela(c: dict, dela: dict[str, Any]) -> None:
     c["pedido"]["motivo"] = {"data": "", "origem": "", **(c["pedido"]["motivo"] or {}), **dela}
 
 
+def _do_item_de_antes(c: dict) -> str:
+    """O que ela escreveu para o item de antes da troca e não volta nos campos, com o texto inteiro."""
+    ditos, r = c.get("do_item_de_antes") or [], c.get("rascunho") or {}
+    if not ditos and not r.get("mudou"):
+        return ""
+    lista = "".join(f'<li><strong>{_e(d["nome"])}:</strong> {_e(d["texto"])}</li>' for d in ditos)
+    return tc.recado("warning", "O item deste pedido mudou depois que você escreveu.", "Confira se o que está nos campos ainda vale para o item novo." + (f" O que era do item de antes está aqui:<ul>{lista}</ul>" if lista else ""))
+
+
 def bloco_do_motivo(c: dict, com_o_dia: bool = True, faltam: list[str] | None = None) -> str:
     """O que o documento de formalização da demanda pede além do pedido: o motivo e a data. O clique escreve a frase, e ela aparece pronta para quem quiser mudar. O pedido de antes de 01/01/2027 já abre com o texto dele.
     A prioridade e a ligação com outro pedido só aparecem com PARA_O_GOVPLAN ligado."""
@@ -374,7 +383,7 @@ def bloco_de_quem_pede(cascata: dict, base: str, compra: dict, falta: bool) -> s
 def bloco_do_pedido(compra: dict) -> str:
     """O que foi pedido e quanto deve custar, só para ler. Quem muda é o Editar pedido."""
     from contato.tela_do_documento import _quanto_custa  # ele abre este arquivo
-    linhas = "".join(f'<tr><td>{_e(i["texto"])}</td><td class="num">{tc.quantidade_falada(i["quantidade"])}</td><td>{_e(i["unidade"] or "")}</td><td>{_e(f"""{i["codigo"]}: {i["descricao"]}""" if i["codigo"] else "Sem item no Catálogo Federal")}</td></tr>' for i in compra["itens"])
+    linhas = "".join(f'<tr><td>{_e(i["texto"])}</td><td class="num" data-coluna="Quantidade">{tc.quantidade_falada(i["quantidade"])}</td><td data-coluna="Unidade">{_e(i["unidade"] or "")}</td><td data-coluna="Catálogo Federal">{_e(f"""{i["codigo"]}: {i["descricao"]}""" if i["codigo"] else "Sem item no Catálogo Federal")}</td></tr>' for i in compra["itens"])
     return (f'<fieldset class="so-para-ler" data-assunto="itens"><legend>O que foi pedido</legend><div class="responsive" tabindex="0" role="region" aria-label="Itens do pedido"><table><thead><tr><th scope="col">Item</th><th scope="col">Quantidade</th>'
             f'<th scope="col">Unidade</th><th scope="col">Catálogo Federal</th></tr></thead><tbody>{linhas}</tbody></table></div></fieldset>'
             f'<fieldset class="so-para-ler" data-assunto="custo"><legend>Quanto deve custar</legend><p>{_e(_quanto_custa(compra))}</p></fieldset>')
@@ -394,8 +403,11 @@ def bloco_do_modelo(base: str, cascata: dict, compra: dict, marcado: str) -> str
 
 
 def editar_o_pedido(base: str, cascata: dict, compra: dict) -> str:
-    """O botão da esquerda do pé. A tela que ele abre, com os itens e as quantidades, entra aqui."""
-    return tc.botao("Editar pedido", None, porque="A tela de editar o pedido ainda não está nesta versão.")
+    """O botão da esquerda do pé. Ele abre os itens e as quantidades do pedido (contato/tela_da_troca.py), e quem muda a tela muda só este endereço."""
+    from contato import tela_da_troca, troca_do_item  # ela abre a moldura da compra
+    if tela_da_troca.pode(cascata["usuario"], compra):
+        return tc.botao("Editar pedido", f'{_e(base)}/pedido?troca={compra["processo"]["id"]}')
+    return tc.botao("Editar pedido", None, porque="O estudo técnico já foi aprovado, e o pedido não muda mais." if troca_do_item.passou_do_estudo(compra) else "Quem edita é a secretaria que fez o pedido.")
 
 
 def _pergunta_do_que_falta(faltam: list[str]) -> str:
@@ -426,7 +438,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", f
     papel = "" if ditos else tc.botao_de_baixar(base, compra, "pedido", pequeno=True)
     corpo = (f'{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>{TITULO}</h1>{papel}</div>'
              f'<p class="sub">{_e(compra["processo"]["referencia"])}, aberto {_e(tc.quando(compra["processo"]["criado_em"]))}</p><p class="atencao" data-atencao{"" if ditos else " hidden"}>{ATENCAO}</p>'
-             f'{frase}<form id="completar-{numero}" class="filtros completar do-pedido" data-de-quem="{_e(de_quem)}"{recusada} method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{perguntar}>'
+             f'{frase}{_do_item_de_antes(c)}<form id="completar-{numero}" class="filtros completar do-pedido" data-de-quem="{_e(de_quem)}"{recusada} method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{perguntar}>'
              f'{tc.escondidos(cascata, compra, "")}{viu}{_pergunta_do_que_falta(faltam)}{bloco_de_quem_pede(cascata, base, compra, "responsavel" in faltam)}{bloco_do_motivo(c, faltam=faltam)}{bloco_do_pedido(compra)}'
              f'{_bloco_da_entrega(c["pedido"]["entrega"], c["opcoes"].get("entrega", []), faltam)}'
              f'{"".join(_bloco_da_variacao(v, itens[v["item_id"]]) for v in c["pedido"]["variacoes"] if v["item_id"] in itens)}{bloco_do_plano(c, faltam)}{bloco_da_dotacao(c, faltam)}{lista_da_lei(c)}'
@@ -571,6 +583,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         return tc.nao_achou(tela, base, cascata)
     if (campos if metodo == "POST" else consulta).get("so") == "verba":
         return _a_verba(tela, metodo, consulta, campos, fonte, usuario_id, cascata, compra, base)
+    if compra.get("cancelada"):
+        return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}")
     if not ainda_muda(compra["processo"]["etapa"]) and (metodo == "GET" or campos.get("acao") in ("endereco", "confirmar")):
         return _o_endereco(tela, campos if metodo == "POST" else {}, fonte, usuario_id, cascata, compra, base)
     if metodo == "POST" and campos.get("acao") == "medidas":
