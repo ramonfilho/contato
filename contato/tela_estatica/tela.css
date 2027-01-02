@@ -240,7 +240,7 @@ body.entrada{min-height:100vh;display:grid;place-items:center;background:var(--b
 
 /* ---------- Telas médias e celular ---------- */
 /* no motor do Safari o campo de busca guarda o lugar do x, e a dica inteira pede 132 pontos */
-@media(max-width:1100px){.busca-geral input{width:132px}.topo .usuario .nome{max-width:132px}}
+@media(max-width:1100px){.busca-geral input{width:132px}.topo .usuario .nome{max-width:150px}}
 @media(max-width:960px){
   .menu-botao{display:inline-flex;order:-1}
   .topo{padding:0 12px;gap:8px}
