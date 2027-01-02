@@ -14,13 +14,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from contato import complemento_do_pedido, compras_por_item, orcamento_da_prefeitura, preparo_dos_precos, publicacao_da_compra, regras_da_publicacao, tela_da_compra, tela_dos_precos
+from contato import complemento_do_pedido, compras_por_item, falta_no_pedido, orcamento_da_prefeitura, preparo_dos_precos, publicacao_da_compra, regras_da_publicacao, tela_da_compra, tela_dos_precos
 from contato import tela_visual as visual
 from contato.compra_em_andamento import CAMPOS_DO_FIM, TAMANHO_DOS_CAMPOS
 from contato.jobs import chegada_das_compras_por_item, chegada_dos_precos
 from tests.test_compra_em_andamento import abrir, andar, ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_complemento_pela_tela import _campos
 from tests.test_compras_para_escolher import _compra
+from tests.test_papel_so_sai_completo import baixa, cadastro, no_pdf, responde  # noqa: F401
 from tests.test_requisicao_e_liberacoes import NUMEROS, ate_a_requisicao, ate_os_numeros, com_precos  # noqa: F401
 from tests.test_tela_da_compra import site  # noqa: F401
 from tests.test_tela_dos_precos import com_servico, dela, item, modelo, texto  # noqa: F401
@@ -49,32 +50,47 @@ def _da_dotacao(site, compra):  # noqa: F811
 
 
 def test_a_dotacao_vazia_nao_diz_que_foi_sugerida(site, quem, banco):  # noqa: F811
-    """Sem a lei do orçamento no banco, a página dizia "Sugerida" ao lado do campo vazio. Com ela, a mesma secretaria recebe a sugestão, com a etiqueta e com o código."""
+    """Sem a lei do orçamento no banco, a página dizia que a verba foi sugerida ao lado do campo vazio. Com ela, a mesma secretaria recebe a sugestão, com a etiqueta e com o código."""
     vazia = _da_dotacao(site, abrir(quem["saude"]))
-    assert "Procure a verba." in vazia and re.search(r'value="outra" checked', vazia) and "Sugerida" not in vazia
+    assert "Procure a verba." in vazia and re.search(r'value="outra" checked', vazia) and "Sugestão" not in vazia
     orcamento_da_prefeitura.carregar(banco)
     com_a_lei = _da_dotacao(site, abrir(quem["saude"]))
-    assert "Sugerida" in com_a_lei and re.search(r'name="dotacao" type="radio" value="113\d\.[\d.]+" checked', com_a_lei)
+    assert "Sugestão" in com_a_lei and re.search(r'name="dotacao" type="radio" value="113\d\.[\d.]+" checked', com_a_lei)
 
 
-def test_o_documento_do_pedido_diz_o_valor_depois_que_a_pesquisa_fecha(com_precos, site, quem):  # noqa: F811
+def test_o_documento_do_pedido_diz_o_valor_depois_que_a_pesquisa_fecha(com_precos, site, quem, banco, cadastro):  # noqa: F811
     """Com o valor fechado em R$ 248.898,50, o papel continuava dizendo que ele sairia da pesquisa de preços."""
     def quanto(compra):
-        return re.search(r"Quanto deve custar.*?Até quando", re.sub(r"<[^>]+>", " ", site.pagina("saude", "/documento", f"processo={compra}&tipo=pedido")), re.DOTALL)[0]
+        return re.search(r"Quanto deve custar.*?Até quando", " ".join(no_pdf(baixa(site, "saude", compra, "pedido")).split()))[0]
     aberta, passou = abrir(quem["saude"]), ate_a_requisicao(quem)
+    for compra in (aberta, passou):
+        responde(banco, quem["saude"], compra)          # o papel só sai com o pedido completo
     total = visual.reais(Decimal(str(certo("compra.ler", usuario_id=quem["saude"], processo_id=passou)["precos"]["total"])))
     assert "O valor da compra sai da pesquisa de preços." in quanto(aberta)
     assert f"O valor estimado da compra é {total}, pela pesquisa de preços" in quanto(passou) and "sai da pesquisa" not in quanto(passou)
 
 
-def test_quem_volta_ao_pedido_depois_do_estudo_aprovado_le_na_hora_que_ele_nao_muda(com_precos, site, quem):  # noqa: F811
-    """A página abria o formulário inteiro e só recusava no fim, depois de a pessoa preencher tudo."""
-    compra = abrir(quem["saude"])
-    assert "Confirmar e seguir" in site.pagina("saude", "/completar", f"processo={compra}")
-    ate_a_requisicao(quem, compra=compra)
+def test_quem_volta_ao_pedido_depois_do_estudo_aprovado_le_na_hora_o_que_ainda_muda(com_precos, site, quem, banco):  # noqa: F811
+    """A página abria o formulário inteiro e só recusava no fim, depois de a pessoa preencher tudo. Desde 01/01/2027 o endereço e o motivo ainda mudam, e desde 02/01/2027
+    o que ninguém preencheu continua aberto. O que já fechou aparece só para ler."""
+    avancar, campos = "Avançar para a próxima etapa", ("motivo", "endereco", "data", "partes", "prazo_dias", "plano")
+    compra, completa = abrir(quem["saude"]), abrir(quem["saude"])
+    responde(banco, quem["saude"], completa)
+    for qual, botao in ((compra, avancar), (completa, "Continuar a compra")):          # com o pedido completo, a compra já passou da etapa 1
+        pagina = site.pagina("saude", "/completar", f"processo={qual}")
+        assert f'name="acao" value="confirmar">{botao}</button>' in pagina and [c for c in campos if f'name="{c}"' not in pagina] == []
+        assert not re.search(r'class="so-para-ler" data-assunto="(motivo|entrega|plano|dotacao)"', pagina)
+        ate_a_requisicao(quem, compra=qual)
+    fechada = site.pagina("saude", "/completar", f"processo={completa}")
+    assert avancar not in fechada and [c for c in campos if f'name="{c}"' in fechada] == ["motivo", "endereco"]
+    assert [a for a in ("plano", "dotacao") if f'<fieldset class="so-para-ler" data-assunto="{a}">' in fechada] == ["plano", "dotacao"]
     pagina = site.pagina("saude", "/completar", f"processo={compra}")
-    assert "Os dados deste pedido não mudam mais." in pagina and "<form id=" not in pagina and "Confirmar e seguir" not in pagina and "O que completa o pedido" in pagina
-    assert tela_da_compra.DADOS_FECHADOS in pagina and tela_da_compra.DADOS_FECHADOS in site.pagina("saude", "/compra", f"processo={compra}")
+    assert avancar not in pagina and [c for c in campos if f'name="{c}"' not in pagina] == []          # ninguém tinha respondido nada nesta
+    da_compra = site.pagina("saude", "/compra", f"processo={compra}")
+    faltam = falta_no_pedido.falta(certo("compra.ler", usuario_id=quem["saude"], processo_id=compra))
+    dita = re.search(r"O pedido seguiu sem estes dados: ([^<]*)\.</p>", da_compra)
+    assert "dados fecharam" not in da_compra and (dita[1].lower().split(", ") if dita else []) == [falta_no_pedido.NOMES[c].lower() for c in faltam]
+    assert "O sistema sugere" not in da_compra
     assert site.abre("obras", "/completar", f"processo={compra}")["statusCode"] == 404
 
 
@@ -192,15 +208,15 @@ def test_o_pedido_aberto_antes_da_carga_recebe_a_sugestao_que_faltou(site, quem,
 
 # ---------- a página que passava de 3 segundos ----------
 
-def test_quem_confirma_o_pedido_nao_espera_as_sugestoes_serem_montadas_de_novo(site, quem, monkeypatch):  # noqa: F811
-    """O "Confirmar e seguir" montava a página inteira que a pessoa já tinha preenchido, para jogar fora em seguida, e foi a espera mais longa do teste (7,3 segundos)."""
+def test_quem_confirma_o_pedido_nao_espera_as_sugestoes_serem_montadas_de_novo(site, quem, monkeypatch, cadastro):  # noqa: F811
+    """O botão do fim da página, que hoje é o "Avançar para a próxima etapa", montava a página inteira que a pessoa já tinha preenchido, para jogar fora em seguida, e foi a espera mais longa do teste (7,3 segundos)."""
     pedido = abrir(quem["saude"])
     r = site.abre("saude", "/completar", f"processo={pedido}")
     montadas, ler = [], complemento_do_pedido.ler
     monkeypatch.setattr(complemento_do_pedido, "ler", lambda *a, **k: montadas.append(1) or ler(*a, **k))
-    envia = _campos(r["body"]) | {"processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "registro"}
+    envia = _campos(r["body"]) | {"processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "aconteceu": "acabou", "dotacao": "registro"}
     recusado = site.abre("saude", "/completar", campos=envia | {"endereco": ""})
-    assert recusado["statusCode"] == 400 and "Nada foi gravado" in recusado["body"] and len(montadas) == 1          # a recusada precisa da página
+    assert recusado["statusCode"] == 400 and "Campo Endereço da entrega não preenchido, deseja seguir sem preencher?" in recusado["body"] and len(montadas) == 1          # a pergunta do campo vazio precisa da página
     aceito = site.abre("saude", "/completar", campos=envia)
     assert aceito["statusCode"] in (302, 303) and len(montadas) == 1
 

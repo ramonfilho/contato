@@ -40,7 +40,7 @@ from typing import Any
 
 import psycopg
 
-from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, compras_que_pararam, db, estudo_dispensado, etapas_da_compra, formas_do_documento, parte_que_vale, plano_pdf, respostas_guardadas
+from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, compras_que_pararam, db, estudo_dispensado, etapas_da_compra, formas_do_documento, parte_que_vale, plano_pdf, respostas_guardadas, troca_do_item
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.cpf_no_texto import FOLGA, cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA
@@ -104,7 +104,7 @@ def _vigente(v: db.Conexao, processo_id: int, tipo: str) -> dict[str, Any] | Non
     """A escolha que responde por este documento: a mais nova entre as da compra inteira e as que valem só para ele."""
     linha = v.execute(
         "SELECT id, tipo, vale_para, origem, chave_compra, linhas_da_mesma_compra, objeto, orgao, texto_buscado, escolhida_em FROM escolha_da_compra_parecida "
-        "WHERE processo_id = %s AND (vale_para = 'compra' OR tipo = %s) ORDER BY id DESC LIMIT 1", (processo_id, tipo)).fetchone()
+        "WHERE processo_id = %s AND id > %s AND (vale_para = 'compra' OR tipo = %s) ORDER BY id DESC LIMIT 1", (processo_id, troca_do_item.corte(v, processo_id, "modelo"), tipo)).fetchone()
     return {**linha, "objeto": sem_cpf(linha["objeto"])} if linha else None
 
 
@@ -399,7 +399,7 @@ def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, o
         if not etapas_da_compra.pode_escolher_o_modelo(eu, compra, tipo):
             raise EscolhaFechada("o modelo deste documento nao muda mais nesta etapa da compra")
         ponto, com_o_de_antes = etapas_da_compra.situar(compra), estudo_dispensado.chave(compra)
-        decide_o_estudo = not so_o_documento and (ponto["etapa"] == "modelo" or ponto["etapa"] == estudo_dispensado.ETAPA and (ponto["momento"] == "escrever" or estudo_dispensado.caminho(compra) in (estudo_dispensado.APROVAR, estudo_dispensado.JUSTIFICAR)))
+        decide_o_estudo = not so_o_documento and (ponto["etapa"] in ("pedido", "modelo") or ponto["etapa"] == estudo_dispensado.ETAPA and (ponto["momento"] == "escrever" or estudo_dispensado.caminho(compra) in (estudo_dispensado.APROVAR, estudo_dispensado.JUSTIFICAR)))
         so_o_documento = so_o_documento or not decide_o_estudo and etapas_da_compra.o_estudo_ja_saiu_da_mao(compra) or etapas_da_compra.SECRETARIA not in etapas_da_compra.faz_a_parte_de(eu, compra)      # o modelo em que o estudo foi escrito continua guardado como era
         novo = a.execute(
             "INSERT INTO escolha_da_compra_parecida (processo_id, usuario_id, tipo, vale_para, origem, chave_compra, linhas_da_mesma_compra, "

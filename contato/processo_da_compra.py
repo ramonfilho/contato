@@ -28,7 +28,7 @@ from typing import Any
 
 import psycopg
 
-from contato import acesso_do_piloto, db
+from contato import acesso_do_piloto, db, ia_sem_resposta
 from contato.cpf_no_texto import sem_cpf
 
 TAMANHO_DA_REFERENCIA = 80
@@ -211,7 +211,7 @@ def _itens_do_pedido(itens: Any) -> list[tuple[str | None, int | None, Decimal, 
         raise ProcessoInvalido(f"o pedido leva de 1 a {MAXIMO_DE_ITENS_DO_PEDIDO} itens")
     saida: list[tuple[str | None, int | None, Decimal, str, str | None]] = []
     for item in itens:
-        if not isinstance(item, dict) or set(item) - {"unidade", "escolha"} != {"tipo", "codigo", "quantidade", "texto"}:
+        if not isinstance(item, dict) or set(item) - {"unidade", "escolha", "sem_ia"} != {"tipo", "codigo", "quantidade", "texto"}:
             raise ProcessoInvalido("cada item do pedido leva tipo, codigo, quantidade, o texto escrito, a unidade e quem o escolheu")
         texto = item["texto"]
         if not isinstance(texto, str) or not 1 <= len(texto.strip()) <= TAMANHO_DO_TEXTO_DO_PEDIDO:
@@ -222,6 +222,8 @@ def _itens_do_pedido(itens: Any) -> list[tuple[str | None, int | None, Decimal, 
             raise ProcessoInvalido("item do pedido com tipo ou codigo fora do catalogo")
         if unidade is not None and (not isinstance(unidade, str) or not 1 <= len(unidade.strip()) <= TAMANHO_DA_UNIDADE):
             raise ProcessoInvalido(f"a unidade do item tem de ter de 1 a {TAMANHO_DA_UNIDADE} caracteres")
+        if item.get("sem_ia") not in (None, *ia_sem_resposta.MOTIVOS):
+            raise ProcessoInvalido("o motivo de a ia nao ter escolhido o item esta fora da lista")
         try:
             quantidade = Decimal(str(item["quantidade"]))
         except InvalidOperation:
@@ -271,14 +273,8 @@ def _titulo_do_pedido(linhas: list[tuple[str | None, int | None, str | None, Dec
     return texto[:TAMANHO_DO_TITULO]
 
 
-def abrir_pedido(con: db.Conexao, usuario_id: int, *, secretaria: str, itens: Any, pagina: str = "") -> dict[str, Any]:
-    """O pedido da secretaria pelo catálogo (item 2.1 do fluxo): abre o processo na etapa do pedido, no sistema SISTEMA_DO_PEDIDO, e
-    guarda cada item com a quantidade, tudo numa transação só em nome do usuário. A secretaria abre o dela e o setor central abre por
-    qualquer uma, pela mesma regra de processo.abrir (a do outro responde igual ao que não existe). Cada item traz o texto livre da
-    secretaria, a quantidade, a unidade e o item do catálogo em que o texto foi encaixado (contato/encaixe_no_catalogo.py). Só entra item ativo no
-    catálogo federal, ou nenhum, quando ele não tem o que ela pediu, e só o que foi escolhido para aquele texto (_por_conferir). A referência é gerada (PED, o ano e seis caracteres), porque o servidor não a digita.
-    `pagina` é o número da página aberta no navegador. O segundo clique dela com o mesmo pedido devolve o processo que o primeiro gravou: os seis
-    caracteres saem da página e do pedido, e a trava de db.escrever faz o segundo esperar o primeiro. Outra página, ou outro pedido, abre outro."""
+def conferir_itens(con: db.Conexao, usuario_id: int, itens: Any) -> list[tuple[str | None, int | None, str | None, Decimal, str, str | None]]:
+    """As linhas do pedido já conferidas com o catálogo, cada uma com a descrição dele: (tipo, codigo, descricao, quantidade, texto, unidade). Serve a quem abre o pedido e a quem troca o item dele."""
     conferidos = _itens_do_pedido(itens)
     achados = {(l["tipo"], l["codigo"]): l for l in con.execute(
         "SELECT tipo, codigo, descricao, situacao, fora_do_arquivo_em FROM item_do_catalogo_federal "
@@ -297,6 +293,18 @@ def abrir_pedido(con: db.Conexao, usuario_id: int, *, secretaria: str, itens: An
         linhas.append((tipo, codigo, achado["descricao"], quantidade, texto, unidade))
     if por_conferir := _por_conferir(con, usuario_id, itens):
         raise ItemPorConferir(por_conferir)
+    return linhas
+
+
+def abrir_pedido(con: db.Conexao, usuario_id: int, *, secretaria: str, itens: Any, pagina: str = "") -> dict[str, Any]:
+    """O pedido da secretaria pelo catálogo (item 2.1 do fluxo): abre o processo na etapa do pedido, no sistema SISTEMA_DO_PEDIDO, e
+    guarda cada item com a quantidade, tudo numa transação só em nome do usuário. A secretaria abre o dela e o setor central abre por
+    qualquer uma, pela mesma regra de processo.abrir (a do outro responde igual ao que não existe). Cada item traz o texto livre da
+    secretaria, a quantidade, a unidade e o item do catálogo em que o texto foi encaixado (contato/encaixe_no_catalogo.py). Só entra item ativo no
+    catálogo federal, ou nenhum, quando ele não tem o que ela pediu, e só o que foi escolhido para aquele texto (_por_conferir). A referência é gerada (PED, o ano e seis caracteres), porque o servidor não a digita.
+    `pagina` é o número da página aberta no navegador. O segundo clique dela com o mesmo pedido devolve o processo que o primeiro gravou: os seis
+    caracteres saem da página e do pedido, e a trava de db.escrever faz o segundo esperar o primeiro. Outra página, ou outro pedido, abre outro."""
+    linhas = conferir_itens(con, usuario_id, itens)
     conteudo = [(tipo, codigo, texto, quantidade, unidade) for tipo, codigo, _, quantidade, texto, unidade in linhas]
     assinatura = hashlib.sha256(repr((usuario_id, pagina, conteudo)).encode()).hexdigest() if pagina else secrets.token_hex(3)
     referencia = f"PED-{db.agora_iso()[:4]}-{assinatura[:6].upper()}"
@@ -310,9 +318,12 @@ def abrir_pedido(con: db.Conexao, usuario_id: int, *, secretaria: str, itens: An
                 return {"id": antes["id"], "referencia": referencia, "etapa": acesso_do_piloto.ETAPA_INICIAL, "itens": len(linhas)}
             referencia = f"PED-{db.agora_iso()[:4]}-{secrets.token_hex(3).upper()}"      # os seis caracteres coincidiram com os de outro pedido
         novo = _abrir_em(a, sistema=SISTEMA_DO_PEDIDO, secretaria=secretaria, referencia=referencia, titulo=_titulo_do_pedido(linhas))
-        for tipo, codigo, descricao, quantidade, texto, unidade in linhas:
-            a.execute("INSERT INTO item_do_pedido (processo_id, tipo, codigo, texto, descricao, quantidade, unidade) VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                      (novo, tipo, codigo, texto, descricao, quantidade, unidade))
+        from contato import troca_do_item  # ele lê o processo
+        guarda = any(i.get("sem_ia") for i in itens) and troca_do_item.no_banco(a)
+        for item, (tipo, codigo, descricao, quantidade, texto, unidade) in zip(itens, linhas, strict=True):
+            sem_ia = {"sem_ia": item["sem_ia"]} if guarda and item.get("sem_ia") else {}          # antes da migração 0077 a coluna não existe, e o pedido abre sem ela
+            a.execute(f"INSERT INTO item_do_pedido (processo_id, tipo, codigo, texto, descricao, quantidade, unidade{''.join(f', {c}' for c in sem_ia)}) VALUES (%s, %s, %s, %s, %s, %s, %s{', %s' * len(sem_ia)})",
+                      (novo, tipo, codigo, texto, descricao, quantidade, unidade, *sem_ia.values()))
     return {"id": novo, "referencia": referencia, "etapa": acesso_do_piloto.ETAPA_INICIAL, "itens": len(linhas)}
 
 

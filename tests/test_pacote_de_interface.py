@@ -1,7 +1,7 @@
 """O pacote de interface nas telas do piloto, pelo lado do servidor (27/12/2026). O lado do navegador está em tests/test_pacote_no_navegador.py.
 
 Entrada: a tela sobre o banco de teste. O que acontece: cada teste pede uma página, um envio ou a renovação da sessão, e lê o que volta.
-Saída: toda tela nasce com o pacote, a sessão se renova sem invalidar formulário aberto, quem entra de novo cai na página em que estava, e o aviso diz o que foi gravado."""
+Saída: toda tela nasce com o pacote, a sessão se renova sem invalidar formulário aberto, quem entra de novo cai em Compras, quem abre o link de uma compra cai nela, e o aviso diz o que foi gravado."""
 from __future__ import annotations
 
 import ast
@@ -9,6 +9,7 @@ import base64
 import json
 import re
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
 import pytest
 
@@ -165,7 +166,7 @@ def test_quem_perdeu_o_acesso_nao_renova(fonte, con):  # noqa: F811
 
 
 @pytest.mark.parametrize("consulta", ["", "q=papel%20a4&tipo=compra&pagina=3"])
-def test_quem_entra_de_novo_cai_na_pagina_em_que_estava(fonte, consulta):
+def test_quem_entra_de_novo_cai_em_compras_de_qualquer_pagina(fonte, consulta):
     r = abrir(fonte, "/busca", None, consulta)
     destino = r["headers"]["location"].partition("?")[2]
     pagina = abrir(fonte, "/entrar", None, destino)["body"]
@@ -174,11 +175,66 @@ def test_quem_entra_de_novo_cai_na_pagina_em_que_estava(fonte, consulta):
     errou = abrir(fonte, "/entrar", None, metodo="POST", corpo={"email": "central@teste.invalid", "senha": "errada-errada", "volta": volta})
     assert errou["statusCode"] == 401 and f'name="volta" value="{volta.replace("&", "&amp;")}"' in errou["body"] and 'value="central@teste.invalid"' in errou["body"]
     assert "errada-errada" not in errou["body"]
-    assert abrir(fonte, "/entrar", None, metodo="POST", corpo={"email": "central@teste.invalid", "senha": CHAVE, "volta": volta})["headers"]["location"] == volta
+    assert abrir(fonte, "/entrar", None, metodo="POST", corpo={"email": "central@teste.invalid", "senha": CHAVE, "volta": volta})["headers"]["location"] == f"{BASE}/"
+
+
+def _entra(fonte, volta, caiu="", quem="central"):
+    r = abrir(fonte, "/entrar", None, metodo="POST", corpo={"email": f"{quem}@teste.invalid", "senha": CHAVE, "volta": volta, "caiu": caiu})
+    assert r["statusCode"] == 303
+    return r["headers"]["location"].removeprefix(BASE), r["cookies"][0].split(";")[0].split("=", 1)[1]
+
+
+def test_quem_abre_o_link_de_uma_compra_entra_e_cai_nela(fonte):
+    _, central = entrar(fonte, "central@teste.invalid", CHAVE)
+    numero = re.search(r"processo=(\d+)", _pede(fonte, central, secretaria="educacao")["headers"]["location"])[1]
+    link = f"/documento?processo={numero}&tipo=estudo_tecnico"
+    pagina = abrir(fonte, "/entrar", None, abrir(fonte, "/documento", None, link.partition("?")[2])["headers"]["location"].partition("?")[2])["body"]
+    assert f'name="volta" value="{BASE}{link.replace("&", "&amp;")}"' in pagina and 'name="caiu" value=""' in pagina
+    errou = abrir(fonte, "/entrar", None, metodo="POST", corpo={"email": "central@teste.invalid", "senha": "errada-errada", "volta": BASE + link, "caiu": "1"})["body"]
+    assert 'name="caiu" value="1"' in errou                                                          # a senha errada não muda para onde a pessoa vai
+    assert _entra(fonte, BASE + link)[0] == link and abrir(fonte, "/compra", _entra(fonte, f"{BASE}/compra?processo={numero}")[1], f"processo={numero}")["statusCode"] == 200
+    # a compra de outra secretaria responde como a que não existe
+    destino, saude = _entra(fonte, f"{BASE}/compra?processo={numero}", quem="saude")
+    de_outra, nenhuma = (abrir(fonte, "/compra", saude, f"processo={n}") for n in (numero, "999999"))
+    sem_token = lambda r: re.sub(r'name="token" value="[^"]*"|data-ui-sessao="[0-9]+"', "", r["body"])  # noqa: E731
+    assert destino == f"/compra?processo={numero}" and de_outra["statusCode"] == nenhuma["statusCode"] == 404 and sem_token(de_outra) == sem_token(nenhuma)
+
+
+def test_a_sessao_que_caiu_no_meio_de_uma_compra_volta_a_lista_com_ela_no_alto(fonte):
+    _, central = entrar(fonte, "central@teste.invalid", CHAVE)
+    velha, nova = (re.search(r"processo=(\d+)", _pede(fonte, central, secretaria="educacao", pagina=p)["headers"]["location"])[1] for p in ("p1", "p2"))
+    vencida = tela.abrir_sessao(SEGREDO, 1, agora=1_000_000)
+    assert 'name="caiu" value="1"' in abrir(fonte, "/entrar", None, abrir(fonte, "/compra", vencida, f"processo={velha}")["headers"]["location"].partition("?")[2])["body"]
+    primeira = lambda consulta, sessao=central: re.search(r'class="linha-compra.*?processo=(\d+)', abrir(fonte, "/compras", sessao, consulta)["body"], re.DOTALL)  # noqa: E731
+    assert _entra(fonte, f"{BASE}/completar?processo={velha}#motivo", "1")[0] == f"/compras?alto={velha}"
+    assert primeira(f"alto={velha}")[1] == velha and primeira("")[1] == nova
+    assert primeira("alto=999999")[1] == primeira("alto=abc")[1] == nova                              # a que não existe não muda a lista
+    _, saude = entrar(fonte, "saude@teste.invalid", CHAVE)
+    assert primeira(f"alto={velha}", saude) is None                                                 # nem mostra a de outra secretaria
+
+
+def test_a_funcao_do_banco_de_antes_abre_a_lista_sem_a_compra_no_alto(fonte, monkeypatch):
+    chamar, pedidos = fonte._pedir, []
+
+    def antiga(op, argumentos):
+        pedidos.append(argumentos)
+        if "alto" in argumentos:
+            raise tela.FonteIndisponivel("compra.listar recebe ['usuario_id']")
+        return chamar(op, argumentos)
+    monkeypatch.setattr(fonte, "_pedir", antiga)
+    assert fonte.compras(1, alto=7) == fonte.compras(1) and len(pedidos) == 3
+
+
+def test_quem_entra_pelo_link_com_o_sistema_fora_do_ar_nao_perde_o_link():
+    evento = lambda volta: {"rawPath": f"{BASE}/entrar", "requestContext": {"http": {"method": "POST"}}, "body": urlencode({"volta": volta})}  # noqa: E731
+    assert tela._para_onde_volta(evento(f"{BASE}/compra?processo=5"), BASE)[0] == f"{BASE}/entrar?volta=" + quote(f"{BASE}/compra?processo=5", safe="")
+    assert tela._para_onde_volta(evento("https://outro.invalid/compra?processo=5"), BASE)[0] == f"{BASE}/entrar"
 
 
 @pytest.mark.parametrize("volta", ["https://outro.invalid/", "//outro.invalid/", f"{BASE}//outro.invalid", f"{BASE}/../fora", "/outra/pagina", f"{BASE}/sair", f"{BASE}/entrar?volta=x",
-                                   f"{BASE}/static/tela.js", f"{BASE}/busca?q=a\\b", f"{BASE}/busca\r\nx: y", "javascript:alert(1)", BASE, f"{BASE}/" + "a" * 700])
+                                   f"{BASE}/static/tela.js", f"{BASE}/busca?q=a\\b", f"{BASE}/busca\r\nx: y", "javascript:alert(1)", BASE, f"{BASE}/" + "a" * 700, "https://outro.invalid/compra?processo=1", f"//outro.invalid{BASE}/compra?processo=1",
+                                   f"https://outro.invalid{BASE}/compra?processo=1", f"{BASE}.outro.invalid/compra?processo=1", f"{BASE}/compra?processo=https://outro.invalid", f"{BASE}/compra?processo=0",
+                                   f"{BASE}/compra", f"{BASE}/compra?processo=1&de=//outro.invalid", f"{BASE}/usuarios"])
 def test_a_volta_nunca_leva_para_fora_das_telas(fonte, volta):
     r = abrir(fonte, "/entrar", None, metodo="POST", corpo={"email": "central@teste.invalid", "senha": CHAVE, "volta": volta})
     assert (r["statusCode"], r["headers"]["location"]) == (303, f"{BASE}/")
@@ -205,11 +261,11 @@ def test_o_pedido_aberto_diz_o_numero_e_leva_a_ele_so_para_quem_o_ve(fonte):
     destino = _pede(fonte, central, secretaria="educacao")["headers"]["location"]
     numero = int(re.fullmatch(BASE + r"/completar\?processo=(\d+)&feito=aberta", destino)[1])       # antes da compra, os dados que completam o pedido
     aberta = abrir(fonte, "/completar", central, f"processo={numero}&feito=aberta")["body"]
-    assert "Complete o pedido" in aberta and f'data-ui-aviso="certo" role="status" data-tira="feito"><span>Pedido {re.search(r"PED-[0-9]{4}-[0-9A-F]{6}", aberta)[0]} aberto.' in aberta
+    assert "<h1>Documento do pedido</h1>" in aberta and "Atenção, preencha as partes abaixo para completar o pedido." in aberta and "data-ui-aviso" not in aberta          # o aviso de pedido pronto saiu (Ramon, 02/01/2027)
     corpo = abrir(fonte, "/compra", central, f"processo={numero}&feito=aberta")["body"]
     referencia = re.search(r"PED-\d{4}-[0-9A-F]{6}", corpo)[0]
     assert f'data-ui-aviso="certo" role="status" data-tira="feito"><span>Pedido {referencia} aberto.</span>' in corpo
-    assert f'href="{BASE}/compras-parecidas?processo={numero}&amp;de=compra"' in corpo            # o próximo passo é escolher o modelo
+    assert f'href="{BASE}/completar?processo={numero}">Continuar</a>' in corpo            # o próximo passo é completar o pedido, que é a etapa 1
     assert _pede(fonte, central, secretaria="educacao")["headers"]["location"] == destino       # o mesmo envio, com o mesmo número, devolve o mesmo pedido
     for quem, consulta, codigo in ((saude, f"processo={numero}&feito=aberta", 404), (central, "processo=999999&feito=aberta", 404), (central, "processo=abc&feito=aberta", 404),
                                    (central, f"processo={numero}", 200), (central, f"processo={numero}&feito=outra", 200)):

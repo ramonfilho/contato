@@ -29,14 +29,16 @@
 .etiqueta-doc{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:999px;font-size:14px;font-weight:600;line-height:1.3;background:#E8EDF1;color:#3D4C59;white-space:nowrap}
 .etiqueta-doc svg{width:16px;height:16px;flex:none}
 .etiqueta-doc.ok{background:#DDF1DB;color:#14521B}.etiqueta-doc.info{background:var(--bring-soft);color:#0B3B66}
-.etiqueta-doc.aviso{background:#FFF1B3;color:#4A3A00}.etiqueta-doc.erro{background:#FBDAD4;color:#6B0E00}
+/* o que falta fica cinza e sem símbolo, em toda página da compra (Ramon, 02/01/2027). O vermelho é só do campo vazio de quem tentou seguir */.etiqueta-doc.aviso>svg{display:none}.etiqueta-doc.erro{background:#FBDAD4;color:#6B0E00}
 
 /* a lista das compras */
 .grupo-compras{margin-top:22px}
 .grupo-compras h2{font-size:18px;margin-bottom:10px}
 .grupo-compras ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
-.linha-compra{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(190px,.8fr) minmax(0,1.25fr) 160px;gap:8px 20px;align-items:center;background:#fff;border:1px solid var(--bring-soft);border-left-width:4px;border-radius:14px;padding:14px 18px}
+.linha-compra{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(190px,.8fr) minmax(0,1.25fr) 208px;gap:8px 20px;align-items:center;background:#fff;border:1px solid var(--bring-soft);border-left-width:4px;border-radius:14px;padding:14px 18px;scroll-margin-top:80px}
 .linha-compra.minha{border-left-color:var(--bring-primary)}
+.pela-metade li{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;background:#fff;border:1px solid var(--bring-soft);border-radius:14px;padding:14px 18px}.pela-metade li div{flex:1 1 260px;min-width:0;display:grid;gap:3px}
+.pela-metade strong{font-size:16px;line-height:1.35;overflow-wrap:anywhere}.pela-metade span{font-size:14.5px;line-height:1.45;color:var(--bring-muted)}
 .linha-compra .nome{display:grid;gap:3px;min-width:0}
 .linha-compra .nome strong{font-size:16px;line-height:1.35;overflow-wrap:anywhere}
 .linha-compra .nome span,.linha-compra .onde,.linha-compra .falta{font-size:14.5px;line-height:1.45}
@@ -44,6 +46,9 @@
 .linha-compra .onde{display:grid;gap:6px}
 .linha-compra .falta{margin:0}
 .linha-compra .br-button{height:auto;min-height:38px;padding:7px 14px;line-height:1.25;text-align:center}
+.botoes-da-compra{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px}
+.linha-compra .botoes-da-compra .br-button{min-height:34px;padding:5px 12px;font-size:14px}.botoes-da-compra .br-button[aria-expanded=true]{background:var(--bring-soft)}
+.painel{grid-column:1/-1;border-top:1px solid var(--bring-soft);margin-top:4px;padding-top:12px}.painel[hidden]{display:none}.grupo-compras .painel ul{gap:0}.fecha-o-painel{margin:10px 0 0;text-align:right}
 .mini-etapas{display:inline-flex;gap:3px}
 .mini-etapas i{width:17px;height:7px;border-radius:4px;background:#D3DDE4}
 .mini-etapas i.feita{background:var(--ok)}.mini-etapas i.agora{background:var(--bring-primary)}
@@ -61,7 +66,7 @@
 .aprovar{background:#fff;border:2px solid var(--bring-primary);border-radius:16px;padding:20px 22px;margin:16px 0;display:grid;gap:12px;scroll-margin-top:140px}
 .aprovar h2,.aprovar p{margin:0}.aprovar h2{font-size:19px}
 .devolver,.corrigir,.campos-da-etapa{display:grid;gap:10px}
-.devolver[hidden],.corrigir[hidden],.campos-da-etapa[hidden]{display:none}
+.cabeca-compra .br-button[hidden],.devolver[hidden],.corrigir[hidden],.campos-da-etapa[hidden]{display:none}
 .da-compra .br-textarea textarea{width:100%;min-height:84px;padding:12px 14px;border-radius:8px;border:1px solid #888;font:inherit;font-size:15px;line-height:1.6;resize:vertical;background:#fff;color:inherit}
 .da-compra .br-textarea label{display:block;font-weight:600;font-size:14.5px;margin-bottom:6px}
 .as-aprovacoes,.documentos-da-compra,.relatorio,.historico-da-compra,.lista-etapas{list-style:none;margin:0;padding:0}
@@ -82,19 +87,20 @@
 .da-compra details>summary{cursor:pointer;font-weight:600;padding:6px 0}.da-compra .vazia .abrir{padding:6px 0}
 
 /* as etapas com o responsável e o prazo */
-.lista-etapas li{display:grid;grid-template-columns:34px minmax(110px,.9fr) minmax(0,1.6fr) minmax(96px,.8fr) minmax(110px,1fr) 104px 138px;gap:4px 14px;align-items:center;padding:10px 0;border-top:1px solid var(--bring-soft);font-size:15px;scroll-margin-top:140px}
+.lista-etapas li{display:grid;grid-template-columns:34px minmax(110px,.9fr) minmax(0,1.6fr) minmax(96px,.8fr) minmax(110px,1fr) 104px 212px;gap:4px 14px;align-items:center;padding:10px 0;border-top:1px solid var(--bring-soft);font-size:15px;scroll-margin-top:140px}
 .lista-etapas li:first-child{border-top:0}
 .lista-etapas small{display:block;color:var(--bring-muted);font-size:14px;line-height:1.2}
 .lista-etapas em{color:var(--bring-muted);font-style:normal}
 .lista-etapas .depois .sit{color:var(--bring-muted)}
 .lista-etapas .passou{color:#8A1500;font-weight:600}
-.lista-etapas .muda{text-align:right}
+.lista-etapas .muda{text-align:right}.lista-etapas .muda .br-button{white-space:nowrap}
 .lista-etapas .campos-da-etapa{grid-column:2/-1;grid-template-columns:minmax(0,1fr) 190px auto;align-items:end;background:var(--bring-bg);border-radius:12px;padding:14px 16px}
 #sei .campos-da-etapa,#sei p+p{margin-top:12px}
 #forma{margin-bottom:16px}#forma>p{margin:0 0 6px}#forma>p .br-button{margin-left:10px}.mudar-a-forma{margin-top:12px;background:var(--bring-bg);border-radius:12px;padding:14px 16px}
 .mudar-a-forma fieldset{border:0;margin:0;padding:0;display:grid;gap:8px}.mudar-a-forma legend{font-weight:600;margin-bottom:6px}
 .mudar-a-forma .br-radio{margin:0;display:flex;gap:10px;align-items:flex-start;min-width:0}.mudar-a-forma .br-radio label{flex:1;min-width:0;overflow-wrap:anywhere}
 .mudar-a-forma .br-radio input{flex:none;width:20px;height:20px;margin:2px 0 0;accent-color:var(--interactive)}
+.mudar-a-forma .apagada,.mudar-a-forma .apagada strong{color:var(--bring-muted);cursor:not-allowed}.mudar-a-forma .apagada strong{font-weight:500}.mudar-a-forma .apagada{background:#E3E9ED;border-radius:8px;padding:8px 10px;margin:0 -10px}.mudar-a-forma .apagada input{opacity:.45;cursor:not-allowed}
 .mudar-a-forma:has(#forma-dispensa_por_valor:checked,#forma-licitacao:checked) .motivo-da-forma{display:none}
 /* a obra: o tipo, o recado para a engenharia e os papéis que chegaram (contato/tela_da_obra.py) */
 .tipo-da-compra{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between;margin:0 0 16px}.tipo-da-compra p{margin:0}.tipo-da-compra form{margin:0}
@@ -126,7 +132,7 @@
 .por-vir{display:grid;gap:9px;padding:4px 0 6px}.por-vir i{height:13px;border-radius:6px;background:#E7EEF3}.por-vir i:nth-child(2){width:88%}.por-vir i:nth-child(3){width:62%}
 @media(prefers-reduced-motion:no-preference){.parte.escrevendo .por-vir i,.parte.conferindo .por-vir i{animation:brilho-da-escrita 1.4s linear infinite;background:linear-gradient(100deg,#E7EEF3 30%,#F6F9FB 50%,#E7EEF3 70%) 0 0/300% 100%}
 @keyframes brilho-da-escrita{from{background-position:120% 0}to{background-position:-20% 0}}}
-.falta-dado{background:#FFF1B3;color:#4A3A00;border-radius:4px;padding:1px 6px;font-weight:600}
+.falta-dado{background:#E8EDF1;color:#3D4C59;border-radius:4px;padding:1px 6px;font-weight:600}
 .quadro{overflow-x:auto;margin:6px 0 14px;container-type:inline-size}
 .do-documento{width:100%;border-collapse:collapse;font-size:15px}
 .do-documento caption{text-align:left;font-weight:600;padding:0 0 6px}
@@ -150,7 +156,7 @@
 .fim-do-documento h2,.fim-do-documento p{margin:0}.fim-do-documento h2{font-size:19px}
 .valor-da-compra{font-size:18px}
 .relatorio li{padding:10px 0;border-top:1px solid var(--bring-soft)}.relatorio p{margin:2px 0 0;font-size:14.5px;color:var(--bring-muted)}
-.da-compra details.bloco{margin-top:12px}
+.da-compra details.bloco{margin-top:12px}.historico-no-fim{margin-top:16px}
 
 /* a pesquisa de preços: cada item é uma linha que abre no lugar */
 .lista-precos{border:1px solid var(--bring-soft);border-radius:12px;background:#fff;overflow:hidden}
@@ -171,9 +177,18 @@
 .tabela-dos-precos .etiqueta-doc+span{margin-top:6px}.tabela-dos-precos tr.fora strong{font-weight:400}
 .mais-precos>summary{cursor:pointer;font-weight:600;color:var(--bring-primary);padding:6px 0}.mais-precos[open]>summary{margin-bottom:8px}
 .parte-do-item h4{margin:6px 0 0;font-size:16px;scroll-margin-top:170px}.pedir-dentro{display:grid;gap:12px}
-.texto-do-pedido{width:100%;line-height:1.5}.copiou{color:#14521B;font-weight:600}
-.tabela-das-empresas table{font-size:1rem;min-width:620px}.tabela-das-empresas :is(th,td){vertical-align:middle;padding:9px 12px;white-space:normal}.tabela-das-empresas .num{text-align:right}
+.texto-do-pedido{width:100%;line-height:1.5;field-sizing:content}.copiou{color:#14521B;font-weight:600}
+.tabela-das-empresas table{font-size:1rem}.tabela-das-empresas :is(th,td){vertical-align:middle;padding:9px 12px;white-space:normal}.tabela-das-empresas .num{text-align:right}
 .tabela-das-empresas td>span:not(.etiqueta-doc){display:block;margin-top:2px;color:#3D4C59}
+/* as duas tabelas de dentro do item: quando a última coluna não cabe, o que se faz com a linha desce para baixo dela, inteiro. No celular a linha vira um cartão */
+:is(.tabela-dos-precos,.tabela-das-empresas)>.responsive{container-type:inline-size}:is(.tabela-dos-precos,.tabela-das-empresas) .num strong,.tabela-das-empresas .num,.tabela-das-empresas td:first-child>span{white-space:nowrap}
+@container(max-width:900px){:is(.tabela-dos-precos,.tabela-das-empresas) :is(table,thead,tbody){display:block;min-width:0}
+:is(.tabela-dos-precos,.tabela-das-empresas) tr{display:grid;gap:8px 14px;padding:11px 10px;align-items:start}:is(.tabela-dos-precos,.tabela-das-empresas) tbody tr{border-top:1px solid var(--bring-soft)}
+.tabela-dos-precos tr{grid-template-columns:minmax(0,1fr) minmax(188px,.8fr) 92px 118px}.tabela-das-empresas tr{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 92px 128px}.tabela-das-empresas tr:not(:has(>:nth-child(5))){grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr)}
+:is(.tabela-dos-precos,.tabela-das-empresas) :is(th,td):is(th,td){width:auto!important;padding:0;border:0}:is(.tabela-dos-precos,.tabela-das-empresas) th:nth-child(n+4):last-child{display:none}
+:is(.tabela-dos-precos,.tabela-das-empresas) td:nth-child(n+4):last-child{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}.tabela-dos-precos td:last-child>:is(form,.tirar,span){margin:0}.tabela-dos-precos .tirar[open]{flex:1 1 100%}.tabela-dos-precos .tirar form .br-button{justify-self:start}}
+@container(max-width:520px){:is(.tabela-dos-precos,.tabela-das-empresas) thead{display:none}:is(.tabela-dos-precos,.tabela-das-empresas) tbody tr:nth-child(n){grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+:is(.tabela-dos-precos td:nth-child(-n+2),.tabela-das-empresas td:first-child){grid-column:1/-1}.tabela-das-empresas td.num,.tabela-das-empresas tr:not(:has(>:nth-child(5)))>td{grid-column:1/-1;text-align:left}}
 .acoes-da-tabela{margin:0 0 14px}.tabela-do-processo{padding:22px 26px;border:1px solid var(--bring-soft);border-radius:12px;background:#fff;line-height:1.5}
 .tabela-do-processo h2{margin:0 0 10px;font-size:21px}.tabela-do-processo h3{margin:22px 0 8px;font-size:17px}.tabela-do-processo p{margin:0 0 8px}.tabela-do-processo .rola{overflow-x:auto}
 .tabela-do-processo table{border-collapse:collapse;width:100%;font-size:14px}.tabela-do-processo :is(th,td){padding:6px 8px;border:1px solid #9AA9B5;text-align:left;vertical-align:top}
@@ -182,9 +197,10 @@
 .campo-do-arquivo [data-nome]{overflow-wrap:anywhere}.campo-do-arquivo.com-arquivo [data-nome]{font-weight:600}.campo-do-arquivo.com-erro [data-nome]{color:#8E1600;font-weight:600}
 .tabela-dos-precos .origem a{display:inline-flex;gap:6px;align-items:center;margin-top:4px}.tabela-dos-precos .origem a svg{width:18px;height:18px}
 .campos-em-linha{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr) auto;gap:14px;align-items:end}.campos-em-linha>.br-button{margin-bottom:2px}
-@media(max-width:1000px){.tabela-dos-precos table{min-width:860px}.campos-em-linha{grid-template-columns:minmax(0,1fr)}}
-.justificar{display:grid;gap:12px}.justificar textarea{width:100%;min-height:104px}.justificativa{white-space:pre-line}
-.usar-todas{display:flex;gap:12px 20px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:14px 18px;margin:0 0 12px;border:1px solid #C2850C;border-radius:12px;background:#FFF8E1}.usar-todas p{margin:0;flex:1 1 340px}
+@media(max-width:1240px){.campos-em-linha{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(150px,1fr)}.campos-em-linha>.br-button{justify-self:start}}
+@media(max-width:1000px){.campos-em-linha{grid-template-columns:minmax(0,1fr)}}
+.justificar{display:grid;gap:12px}.justificar textarea{width:100%;min-height:104px;field-sizing:content}.justificativa{white-space:pre-line}
+.usar-todas{display:flex;gap:12px 20px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:14px 18px;margin:0 0 12px;border:1px solid #C5D0D9;border-radius:12px;background:#F1F4F7}.usar-todas p{margin:0;flex:1 1 340px}
 .tirar>summary{list-style:none}.tirar>summary::-webkit-details-marker{display:none}.tirar form{display:grid;gap:8px;margin-top:10px}.tirar[open]>summary{display:none}
 .lista-precos.so-atencao .item-preco:not([data-atencao]){display:none}
 [data-so-atencao][aria-pressed=true] [data-desligado],[data-so-atencao][aria-pressed=false] [data-ligado]{display:none}
@@ -193,13 +209,17 @@ div[data-muda]{display:contents}html:has([data-prepara]){overflow-anchor:none}
 .procurando-os-precos{display:flex;align-items:center;gap:10px;min-height:40px;margin:0;font-variant-numeric:tabular-nums}.procurando-os-precos .roda{flex:none;width:20px;height:20px;border:3px solid var(--bring-soft);border-top-color:var(--bring-primary);border-radius:50%}
 .por-chegar{display:inline-block;width:56px;max-width:100%;height:12px;border-radius:6px;background:var(--bring-soft);vertical-align:middle}.item-preco .celula>*{pointer-events:none}
 @media(prefers-reduced-motion:no-preference){.procurando-os-precos .roda{animation:roda-dos-precos .9s linear infinite}}@keyframes roda-dos-precos{to{transform:rotate(360deg)}}
-@media(max-width:1000px){.lista-precos>.cabeca-precos{display:none}.lista-precos>.item-preco>summary{grid-template-columns:repeat(2,minmax(0,1fr))}.item-preco .nome{grid-column:1/-1}.item-preco .celula.num{text-align:left}
-.item-preco .celula[data-rotulo]::before{content:attr(data-rotulo);display:block;font-size:14px;font-weight:400;color:var(--bring-muted)}.dentro-do-item{padding-left:20px}}
+/* o nome do item ocupa a primeira linha, e as outras colunas ficam embaixo dele, no lugar do título delas */
+@media(max-width:1240px){.lista-precos>.cabeca-precos,.lista-precos>.item-preco>summary{grid-template-columns:minmax(0,1.15fr) minmax(0,.75fr) minmax(0,.95fr) minmax(0,1.25fr) 154px;row-gap:4px}.cabeca-precos span:first-child,.item-preco .nome{grid-column:1/-1}
+.cabeca-precos span:nth-child(2),.item-preco .nome+.celula{text-align:left!important}}
+@media(max-width:1000px){.dentro-do-item{padding-left:20px}}
+@media(max-width:760px){.lista-precos>.cabeca-precos{display:none}.lista-precos>.item-preco>summary{grid-template-columns:repeat(2,minmax(0,1fr))}.item-preco .nome{grid-column:1/-1}.item-preco .celula.num{text-align:left}
+.item-preco .celula[data-rotulo]::before{content:attr(data-rotulo);display:block;font-size:14px;font-weight:400;color:var(--bring-muted)}}
 @media(max-width:1180px){.duas{grid-template-columns:minmax(0,1fr)}.folha{grid-template-columns:minmax(0,1fr)}.indice{display:none}
-.lista-etapas li{grid-template-columns:34px minmax(0,1fr) minmax(0,1.4fr) auto}.lista-etapas .dono,.lista-etapas .resp,.lista-etapas .prazo{grid-column:auto}.lista-etapas .dono{grid-column:2}
+.lista-etapas li{grid-template-columns:34px minmax(0,1fr) minmax(0,1.4fr) 212px}.lista-etapas .muda{grid-area:1/4}.lista-etapas .dono,.lista-etapas .resp,.lista-etapas .prazo{grid-column:auto}.lista-etapas .dono{grid-column:2}
 .linha-compra{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 @media(max-width:760px){.etapas li>a>span,.etapas li>span>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.etapas li>a,.etapas li>span{padding:0}.etapas i{width:26px;height:26px}.etapas li+li::before{top:12px}.fita{position:static}
-.linha-compra,.lista-etapas li,.lista-etapas .campos-da-etapa,.documentos-da-compra li,.as-aprovacoes li{grid-template-columns:minmax(0,1fr)}.lista-etapas .dono,.lista-etapas .campos-da-etapa{grid-column:auto}.folha .texto{padding:4px 16px 12px}}
+.linha-compra,.lista-etapas li,.lista-etapas .campos-da-etapa,.documentos-da-compra li,.as-aprovacoes li{grid-template-columns:minmax(0,1fr)}.lista-etapas li{grid-template-columns:minmax(0,1fr) auto}.lista-etapas li>:not(strong,.muda){grid-column:1/-1}.lista-etapas li>strong{grid-column:1}.lista-etapas .muda{grid-area:2/2}.folha .texto{padding:4px 16px 12px}}
 /* o arquivo anexado e o texto de copiar */
 .para-copiar{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px 28px;background:#fff;border:1px solid var(--bring-soft);border-radius:12px;padding:12px 18px;margin:12px 0}
 .para-copiar>div{display:grid;gap:8px;align-content:space-between}.para-copiar p{margin:0}
@@ -222,7 +242,7 @@ div[data-muda]{display:contents}html:has([data-prepara]){overflow-anchor:none}
 .numeros-da-compra{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px 18px;margin:0}
 .numeros-da-compra dt{font-size:14px;color:var(--bring-muted)}.numeros-da-compra dd{margin:0;font-weight:600;overflow-wrap:anywhere}
 .fim-da-pagina{margin-top:16px}
-@media print{.etapas,.fita,.barra-da-leitura,.indice,.ferramentas,.fim-do-documento{display:none}}
+@media print{.etapas,.fita,.barra-da-leitura,.indice,.ferramentas,.fim-do-documento,.historico-no-fim{display:none}}
 
 /* o dado que mudou: cada frase com a escolha dela, e o valor de antes marcado */
 #o-dado-mudou{scroll-margin-top:144px}
@@ -253,11 +273,19 @@ fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padd
 html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 @media(max-width:760px){html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:172px}}
 /* complete o pedido: um cartão por assunto, com a origem da sugestão embaixo do título */
-.filtros.completar{grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));align-items:stretch}
+.filtros.completar{grid-template-columns:repeat(auto-fit,minmax(max(min(100%,440px),calc(50% - 16px)),1fr));align-items:stretch}
+/* duas colunas no máximo. A verba que sobraria sozinha na linha ocupa a linha inteira */
+.filtros.completar>[data-assunto=dotacao]:nth-of-type(odd){grid-column:1/-1}
 /* as caixas da mesma linha têm a mesma altura: sem isto ficava um vão acima do quadro dos tamanhos */
 .filtros.completar>fieldset{align-content:start}
 .lugar-do-aviso:not(:empty){min-height:60px;margin-bottom:12px}
+/* fechado o aviso, o lugar dele fecha junto: ele deixava um vão entre as 9 etapas e o título */
+.lugar-do-aviso:has(.ui-avisos):not(:has(.ui-aviso)){min-height:0;margin-bottom:0}
 .lugar-do-aviso .ui-avisos{position:static;width:auto;max-width:40rem}
+/* em Complete o pedido o aviso fica ao lado do título, e não entre ele e a barra das 9 etapas. No celular ele fica em cima, mais baixo */
+.lugar-do-aviso:has(~[data-completar]){min-height:0;margin-bottom:8px}.lugar-do-aviso:has(~[data-completar]) .ui-aviso{padding:6px 12px;align-items:center;box-shadow:none}
+@media(max-width:760px){.lugar-do-aviso:has(~[data-completar]){margin-top:-10px}}
+@media(min-width:761px){.lugar-do-aviso:has(~[data-completar]){float:right;margin:-10px 0 0 16px}.lugar-do-aviso:has(~[data-completar])~.sub{display:flow-root}}
 .filtros.completar>fieldset{border:1px solid var(--bring-soft);border-radius:12px;padding:12px 16px 16px;margin:0;min-width:0;display:grid;gap:10px}
 .filtros.completar legend{font-weight:600;padding:0 6px}
 .filtros.completar>.explica,.filtros.completar>.acoes{grid-column:1/-1;margin:0}
@@ -266,15 +294,18 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 /* a linha do plano que falta confirmar: um quadro só, da largura da página */
 .da-compra #linha-do-plano{margin-bottom:16px;scroll-margin-top:140px}
 #linha-do-plano .filtros{border:0;padding:0;margin:0;background:none}#linha-do-plano fieldset{grid-column:1/-1}
-.completar:is([data-perguntar],[data-medidas],[data-medidas-da-compra])>[data-estado]{min-height:3em}
-@media(max-width:760px){.completar:is([data-perguntar],[data-medidas])>[data-estado]{min-height:7.5em}}
-.completar .abre{border:0;background:none;padding:4px 0;font:inherit;color:var(--interactive);text-decoration:underline;cursor:pointer}
+.completar[data-perguntar]>[data-estado]{min-height:3em}.completar>[data-sem-ia]{grid-column:1/-1}.completar>[data-sem-ia] .br-message{margin:0}
+@media(max-width:760px){.completar[data-perguntar]>[data-estado]{min-height:7.5em}}
+@media (scripting:none){[data-texto-certo]{display:none}}.ajuda:is([data-confira-o-texto],[data-voltou-a-frase],[data-voltou-de]){color:var(--bring-muted);margin:4px 0 0}.completar .abre,[data-confira-o-texto] .abre{border:0;background:none;padding:4px 0;font:inherit;color:var(--interactive);text-decoration:underline;cursor:pointer}
 .filtros.completar :is(.br-radio,.br-checkbox){margin:0;display:flex;gap:10px;align-items:flex-start;min-width:0}
 .filtros.completar :is(.br-radio,.br-checkbox) label{flex:1;min-width:0;overflow-wrap:anywhere}
 .filtros.completar :is(.br-radio,.br-checkbox) input{flex:none;width:20px;height:20px;margin:2px 0 0;accent-color:var(--interactive)}
 .filtros.completar .br-select-nativo label{font-size:14px;font-weight:600}
+.o-que-aconteceu{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 16px}
+.o-que-aconteceu>p{grid-column:1/-1;margin:0;font-size:14px;font-weight:600}
+.do-plano{display:grid;gap:10px}.do-plano>p{margin:0}.do-plano .citacao{padding:8px 12px;border-left:3px solid var(--bring-soft)}.o-que-completa .nao-mudou{margin:6px 0 0;padding:8px 12px;border-left:3px solid #8A9BA8;overflow-wrap:anywhere}.o-prazo>div{display:flex;gap:10px}.o-prazo>div>input{flex:1 1 90px;min-width:0}.filtros.completar .o-prazo input{height:auto}.filtros.completar .o-prazo select{flex:1 1 150px;width:auto;appearance:none;padding-right:34px;background:#fff var(--abre) no-repeat right 8px center}
 .filtros.completar .codigo{display:block;font-size:13px;color:#46566a;white-space:nowrap}
-@media(max-width:760px){.filtros.completar #motivo{min-height:216px}.filtros.completar #endereco{min-height:120px}}
+@media(max-width:760px){.filtros.completar #endereco{min-height:120px}}
 .filtros.completar .enderecos:not([hidden]){display:grid;gap:6px;justify-items:start}
 .filtros.completar .enderecos .br-button{height:auto;min-height:36px;padding:6px 14px;text-align:left;white-space:normal;font-size:14.5px;overflow-wrap:anywhere}
 /* a verba da compra: as acrescentadas e as achadas na busca, cada uma com um botão só */
@@ -303,22 +334,23 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .sem-comparacao{display:flex;gap:.75rem;align-items:flex-start;margin:0;padding:.9rem 1rem;border-left:4px solid var(--bring-primary);background:var(--bring-soft);border-radius:6px;max-width:80ch}
 .sem-comparacao .ic{flex:none;margin-top:.15rem}
 .nota-do-preco{display:block;font-size:14px;font-weight:400;color:var(--bring-muted)}.valor-da-compra .nota-do-preco{display:inline}
-.noticia-dos-precos{display:grid;gap:10px;margin:0 0 12px}.noticia-dos-precos .br-message{margin:0}.preco-provisorio{border-left-color:#C2850C;background:#FFF8E1}
+.noticia-dos-precos{display:grid;gap:10px;margin:0 0 12px}.noticia-dos-precos .br-message{margin:0}.preco-provisorio{border-left-color:#8A9BA8;background:#F1F4F7}.preco-provisorio>.ic{display:none}
 .precos-que-mudaram{display:grid;gap:10px;margin:0;padding:0;list-style:none}.precos-que-mudaram li{display:grid;grid-template-columns:minmax(96px,max-content) minmax(0,1fr);gap:4px 16px}
 .precos-que-mudaram li>strong{font-variant-numeric:tabular-nums}.precos-que-mudaram div{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}@media(max-width:600px){.precos-que-mudaram li{grid-template-columns:minmax(0,1fr)}}
-.o-que-fazer{display:flex;gap:.6rem;align-items:flex-start;font-weight:600;max-width:80ch}.o-que-fazer .ic{flex:none;margin-top:.15rem;color:#8A5B00}
+.o-que-fazer{display:flex;gap:.6rem;align-items:flex-start;font-weight:600;max-width:80ch}.o-que-fazer>.ic{display:none}
 .quem-respondeu{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0}.quem-respondeu [hidden]{display:none}.dentro-do-item[aria-busy]{min-height:120px;align-content:start}
 .campo-do-arquivo [hidden]{display:none}
 /* a faixa e o andamento do envio, que entram no formulário da resposta, tomam a linha inteira */
 .campos-em-linha>:is([data-ui-do-envio],.ui-andamento){grid-column:1/-1}
 .baixar-todos{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-content:space-between;border-top:1px solid var(--bring-soft);padding-top:14px}
 .baixar-todos p{flex:1 1 260px;margin:0;font-size:14.5px;color:var(--bring-muted)}
-.avisos-de-prazo{margin-top:16px}
+.avisos-de-prazo{margin:16px 0}
 .avisos-de-prazo ul{list-style:none;margin:0;padding:0}
-.avisos-de-prazo li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:12px 0;border-top:1px solid var(--bring-soft)}
+.avisos-de-prazo li,.avisos-de-prazo .espera{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:12px 0;border-top:1px solid var(--bring-soft)}
+.avisos-de-prazo .espera{border-top:0}
 .avisos-de-prazo p{margin:0;overflow-wrap:anywhere}
 .avisos-de-prazo .de-que{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;margin-bottom:4px}.avisos-de-prazo .de-que strong{flex:1 1 220px;min-width:0}
-@media(max-width:760px){.avisos-de-prazo li{grid-template-columns:minmax(0,1fr);gap:10px}}
+@media(max-width:760px){.avisos-de-prazo li,.avisos-de-prazo .espera{grid-template-columns:minmax(0,1fr);gap:10px}}
 /* no celular a tabela do documento já rola de lado, e a palavra do item fica inteira */
 @media(max-width:760px){.do-documento td{overflow-wrap:break-word}}
 .com-quem .passou,.falta .passou{color:#8A1500;font-weight:600}
@@ -327,4 +359,42 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .passos-de-fora .norma,.da-compra-inteira .norma{color:var(--bring-muted);font-size:14.5px}
 /* as três compras que podem servir de modelo, no Complete o pedido e na página da compra. O lugar já nasce com a altura de quase todas, para o que vem abaixo não andar */
 .filtros.completar .as-tres{grid-column:1/-1;min-height:300px;align-content:start}.as-tres label small{display:block;font-size:14px;color:var(--bring-muted)}
-.aprovar .filtros.completar{border:0;padding:0;margin:0;box-shadow:none;background:none}
+/* a compra que serve de modelo, na página da compra: a borda é só a do quadro de fora */
+:is(.aprovar,#modelo-da-compra) .filtros.completar>.as-tres{border:0;padding:0}:is(.aprovar,#modelo-da-compra) .as-tres legend{padding:0}
+:is(.aprovar,#modelo-da-compra) .filtros.completar{border:0;padding:0;margin:0;box-shadow:none;background:none}
+
+/* o que se confirma antes do estudo técnico (02/01/2027) */
+.da-compra .barra-tabela h1{font-size:22px;margin:0}.total-da-compra{margin:0 0 0 auto;font-size:17px}
+.confirma-antes .filtros.completar{border:0;padding:0;margin:0;background:none;display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px 20px;align-items:start}
+.confirma-antes .filtros.completar>:is(.motivo-da-forma,.lembrete-de-fora,.acoes,.segue-sem-estudo){grid-column:1/-1}
+.confirma-antes .quieto{margin:6px 0 0;font-size:14.5px;overflow-wrap:anywhere}
+.lembrete-de-fora{background:var(--bring-bg);border-radius:12px;padding:12px 16px;display:grid;gap:6px}.lembrete-de-fora h3{font-size:15px;margin:0}
+.confirma-antes form:not(:has(#forma_da_compra option:is([value=fornecedor_unico],[value=emergencia],[value=compra_por_ata]):checked)) .motivo-da-forma{display:none}
+.confirma-antes form:not(:has(#forma_da_compra option:is([value=dispensa_por_valor],[value=fornecedor_unico],[value=emergencia]):checked,#tipo_da_compra option:is([value=obra],[value=servico_de_engenharia]):checked)) .segue-sem-estudo{display:none}
+.confirma-antes form:has(#forma_da_compra option:is([value=dispensa_por_valor],[value=fornecedor_unico],[value=emergencia]):checked,#tipo_da_compra option:is([value=obra],[value=servico_de_engenharia]):checked) .com-estudo{display:none}
+.confirma-antes button .segue-sem-estudo{font-size:inherit}
+#modelo-da-compra p{margin:0 0 6px;overflow-wrap:anywhere}
+@media(max-width:760px){.confirma-antes .filtros.completar{grid-template-columns:minmax(0,1fr)}}
+.da-compra .area-tabela+.sub{margin-top:8px}
+/* a página do pedido (contato/tela_do_complemento.py): a frase do alto é um texto, sem cor de aviso. O campo que a pessoa deixou vazio fica vermelho só depois que ela escolhe preencher */
+.da-compra .atencao{margin:0 0 16px;font-weight:600}
+.do-pedido>.so-para-ler{grid-column:1/-1}.do-pedido .so-para-ler table{max-width:none;table-layout:auto}.do-pedido .so-para-ler{min-width:0;overflow-wrap:anywhere}.do-pedido .so-para-ler p{margin:0}
+.do-pedido .obrigatorio{display:grid;gap:10px;min-width:0}.do-pedido .obrigatorio>p{margin:0}
+.falta-aqui{display:none}
+.do-pedido [data-assunto=quem-pede]{min-width:0}.do-pedido [data-assunto=quem-pede] .campo-select{min-width:0;overflow-x:clip;padding-inline:5px;margin-inline:-5px}.do-pedido [data-assunto=quem-pede] .campo-select select{width:100%;min-width:0;max-width:100%;text-overflow:ellipsis}.do-pedido [data-assunto=quem-pede] .obrigatorio{grid-template-columns:minmax(0,1fr)}
+.sem-preencher{padding:10px 12px;border:2px solid #C4230C;border-radius:10px;background:#FFF6F4}
+.filtros.completar>.as-tres.sem-preencher{border:2px solid #C4230C}
+/* o campo apagado que voltou com o que estava gravado (compra.js): o contorno fica até a pessoa mexer nele */
+.obrigatorio:has(:is([data-voltou-de],[data-voltou-a-frase]):not([hidden])){padding:10px 12px;border:2px solid #16426B;border-radius:10px;background:#EAF2F8}
+.obrigatorio :is([data-voltou-de],[data-voltou-a-frase]){color:#06101C;font-weight:600}
+.sem-preencher>.falta-aqui{display:block;color:#A81C07;font-weight:600}
+.sem-preencher :is(input[type=text],textarea,select){border-color:#C4230C}
+.do-pedido .pergunta-do-que-falta{grid-column:1/-1;padding:16px;border:2px solid #C4230C;border-radius:12px}
+.do-pedido>.pe-do-pedido{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+@media(max-width:760px){.do-pedido>.pe-do-pedido{flex-direction:column-reverse}.do-pedido>.pe-do-pedido .br-button{width:100%}.do-pedido .so-para-ler thead{display:none}.do-pedido .so-para-ler :is(tr,td){display:block;text-align:left}.do-pedido .so-para-ler tr+tr{margin-top:12px}.do-pedido .so-para-ler td:first-child{font-weight:600}.do-pedido .so-para-ler td[data-coluna]::before{content:attr(data-coluna) ": ";color:var(--bring-muted)}}
+/* quem está abrindo registro de preços do mesmo item (contato/tela_das_intencoes.py) */
+.das-intencoes{margin:0 0 18px;min-width:0;gap:10px}.confirma-antes .das-intencoes{margin:0}
+.das-intencoes :is(h2,h3){font-size:16px;margin:0}.das-intencoes p{margin:0}.das-intencoes ul{margin:0;padding:0;list-style:none;display:grid;gap:10px}
+.das-intencoes .mudou{display:grid;gap:8px}
+.das-intencoes li .br-button{margin:8px 0 0;display:flex;width:max-content}
+.das-intencoes .como-entrar{display:none;margin:0 0 0 32px}.das-intencoes .br-radio:has(:checked)+.como-entrar{display:block}

@@ -341,7 +341,7 @@ antes_do_mapa = true
 [[tabela]]
 banco = "compras-piloto"
 nome = "chamada_de_ia"
-para_que = "Cada chamada de modelo do SISC, com tokens e custo."
+para_que = "Cada chamada de modelo do SISC, com tokens, custo, o que a IA recebeu, o que respondeu e a versão da instrução."
 grava = ["sisc"]
 le = ["sisc"]
 codigo = ["contato/chamadas_de_ia.py"]
@@ -517,6 +517,26 @@ le = ["sisc"]
 codigo = ["contato/recusas_no_banco.py"]
 por_que_nova = "Oito filas precisam da mesma marca, e cada tabela de leitura só serve à fila dela. Os meses dos pagamentos, os órgãos do plano e as edições do diário não têm linha em tabela nenhuma enquanto não são lidos."
 tabelas_conferidas = ["compras-piloto.leitura_de_documentos_da_compra", "compras-piloto.leitura_de_imagem_do_documento", "compras-piloto.plano_anual_de_contratacoes", "compras-piloto.pagamento_a_credor"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "intencao_de_registro_de_precos"
+para_que = "A cópia das intenções de registro de preços do país que estão no prazo, com os itens de cada uma e o dia em que chegaram inteiros, para a página do estudo dizer quem está comprando o mesmo item."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/intencoes_de_registro.py"]
+por_que_nova = "Nenhuma tabela guarda compra de outro órgão que ainda vai abrir. As de compra guardam a publicada, com número de controle do portal nacional, que a intenção não tem."
+tabelas_conferidas = ["compras-piloto.compra_publicada_do_orgao", "compras-piloto.compra_de_orgao_fora_da_lista", "compras-piloto.compra_do_item", "compras-piloto.preco_de_compra_concluida", "compras-piloto.identidade_do_banco_e_ponto_de_parada_de_cada_fonte"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "consulta_as_intencoes"
+para_que = "O que cada compra achou na cópia das intenções de registro de preços, quantas estavam sem leitura, e se a secretaria entra com o outro órgão ou não. O estudo técnico leva as duas coisas."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/intencoes_de_registro.py"]
+por_que_nova = "campo_da_compra guarda até 200 letras por campo, e aqui fica a lista do que foi visto, que some da cópia depois do prazo. andamento_da_compra só aceita enviar, aprovar e devolver."
+tabelas_conferidas = ["compras-piloto.campo_da_compra", "compras-piloto.andamento_da_compra", "compras-piloto.escolha_da_compra_parecida", "compras-piloto.complemento_do_pedido"]
 
 [[tabela]]
 banco = "compras-piloto"

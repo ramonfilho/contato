@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from contato import estudo_dispensado, forma_da_compra, obra
+from contato import estudo_dispensado, forma_da_compra, obra, regras_da_publicacao
 
 ETAPAS: tuple[tuple[str, str], ...] = (
     ("pedido", "Pedido"), ("modelo", "Modelo"), ("estudo-tecnico", "Estudo técnico"), ("pesquisa-de-precos", "Preços"),
@@ -47,6 +47,11 @@ def _do_fim_sem_disputa(compra: dict[str, Any]) -> tuple[str, str] | None:
     return forma_da_compra.O_QUE_FECHA.get(forma_da_compra.gravada(compra))
 
 
+def o_edital(compra: dict[str, Any]) -> str:
+    """O edital, ou o que fica no lugar dele na compra sem disputa, com o artigo: "o aviso da dispensa"."""
+    return (_do_fim_sem_disputa(compra) or ("o edital",))[0]
+
+
 def nome_do_documento(compra: dict[str, Any], tipo: str) -> str:
     """O nome do documento nesta compra. Sem licitação não há edital: o lugar dele é do aviso da dispensa, da justificativa da inexigibilidade ou do pedido pela ata."""
     if tipo in DOCUMENTOS["edital"] and (dois := _do_fim_sem_disputa(compra)):
@@ -59,9 +64,12 @@ MUDAM_A_FORMA = ("central", "secretaria")          # os perfis que mudam a forma
 APROVADOR = "aprovador"          # o servidor nomeado para aprovar o estudo técnico ou o termo de referência de uma secretaria (acesso_do_piloto.nomear_aprovador)
 DAS_APROVACOES = ("juridico", "autoridade")          # as duas de depois do edital, na ordem. A do orçamento vem antes, no fim da requisição (Decisão 278)
 QUEM_APROVA = {"orcamento": ("CCOAF", "da CCOAF"), "juridico": ("Jurídico", "do jurídico"), "autoridade": ("Autoridade", "da autoridade")}
+TROCAR_A_FORMA = "trocar_a_forma"          # o momento da dispensa por valor em que o total passou do limite: nada anda até a pessoa escolher outra forma (Decisão 418)
 DA_ENGENHARIA = "engenharia"          # o momento da compra de obra que espera o projeto e a planilha (contato/obra.py)
+CANCELADA = "cancelada"          # o momento do pedido que quem abriu cancelou: ninguém tem parte nele, e ele só se lê
 FORA_DO_SISTEMA = "fora_do_sistema"          # o momento da obra que já tem estudo e chegou a um documento que o sistema não escreve nela
 DA_RESSALVA = ("ressalvas", "ordenador")          # as duas que entram no lugar do segundo parecer, na ordem: a conferência das correções e o atestado do ordenador de despesas
+NO_PEDIDO = "pedido"          # o momento de quem ainda está na página do pedido, a etapa 1
 DE_FORA = tuple(QUEM_APROVA)          # as três liberações que vêm de fora do setor de compras, na ordem em que saem
 QUEM_E_A_CCOAF = "o grupo da Secretaria de Planejamento que libera o dinheiro"
 O_QUE_FALTA_DE_FORA = {"orcamento": ("Falta a CCOAF dizer se há dinheiro para a compra.", "Registrar a resposta da CCOAF"),
@@ -229,6 +237,11 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
     def ponto(momento: str, vez: str | None, falta: str, botao: str, motivo: str | None = None) -> dict[str, Any]:
         return {"etapa": etapa, "numero": ORDEM[etapa] + 1, "nome": NOMES[etapa], "momento": momento, "vez": vez, "falta": falta, "botao": botao, "motivo": motivo}
 
+    if compra.get("cancelada"):          # contato/troca_do_item.py
+        return ponto(CANCELADA, None, "Este pedido foi cancelado.", "Ver o pedido")
+    if compra.get("pedido_andou") is False and compra["modelo"] is None and compra["processo"]["etapa"] == "pedido" and not obra.chegaram(compra):          # contato/falta_no_pedido.py
+        etapa = "pedido"
+        return ponto(NO_PEDIDO, SECRETARIA, "Falta completar o pedido.", "Completar o pedido")
     if etapa in ("modelo", "estudo-tecnico") and obra.espera_a_engenharia(compra):          # a obra não escolhe modelo nem escreve estudo: ela espera o projeto e a planilha
         etapa = "estudo-tecnico"
         return ponto(DA_ENGENHARIA, SECRETARIA, obra.frase_da_vez(compra), "Abrir a compra")
@@ -237,7 +250,7 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
     if etapa == "pronto":
         if numeros_gravados(compra):
             return ponto("pronto", COMPRAS, "A compra está pronta para publicar." if _do_fim_sem_disputa(compra) else "O edital está pronto para publicar.", "Ver os documentos")
-        return ponto("numeros", COMPRAS, "Faltam os números do processo." if forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)) else "Faltam os números do edital, do processo e do pregão.", "Preencher os números")
+        return ponto("numeros", COMPRAS, "Faltam os números do processo." if forma_da_compra.sem_disputa(forma_da_compra.gravada(compra)) else regras_da_publicacao.o_que_falta(compra), "Preencher os números")
     if etapa == "aprovacoes":
         dadas = {a["por"] for a in _da_volta_de_agora(compra, etapa) if a["acao"] == "aprovou"}
         falta = next((q for q in ((*DA_RESSALVA, "autoridade") if ressalva_do_juridico(compra) else DAS_APROVACOES) if q not in dadas), "autoridade")
@@ -246,6 +259,10 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
     if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.APROVAR:
         return ponto("justificativa", APROVADOR if quem_aprova(compra, etapa) else COMPRAS,
                      "Falta dizer se o estudo de uma compra anterior serve." if estudo_dispensado.chave(compra) else "Falta aprovar a justificativa de seguir sem estudo técnico.", "Ler e responder")
+    if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.TROCAR:
+        volta = compra["movimentos"][-1] if compra.get("movimentos") else {}
+        return ponto(TROCAR_A_FORMA, SECRETARIA, "O valor passou do limite da dispensa. Falta escolher outra forma para a compra.", "Escolher a forma",
+                     forma_da_compra.por_que_nao_cabe(compra) or (volta["motivo"] if volta.get("para_etapa") == estudo_dispensado.ETAPA else None))
     if etapa == estudo_dispensado.ETAPA and onde == estudo_dispensado.SEGUIR:
         return ponto("completar", SECRETARIA, "Falta confirmar o motivo do pedido.", "Completar o pedido")
     if etapa == estudo_dispensado.ETAPA and onde != estudo_dispensado.ESCREVER:
@@ -279,6 +296,8 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
 def faz_a_parte_de(quem: dict[str, Any], compra: dict[str, Any]) -> tuple[str, ...]:
     """De quem é a parte que esta pessoa ({id, papel}) faz nesta compra. O aprovador nomeado faz a dele, seja de que perfil for. O setor de compras faz também a da secretaria na compra que ele mesmo abriu em nome dela: ninguém
     da secretaria entrou no sistema para continuar, e sem isso a compra pararia no Modelo (confirmado em 27/12/2026)."""
+    if compra.get("cancelada"):
+        return ()
     do_perfil = (SECRETARIA,) if quem["papel"] != "central" else (COMPRAS, SECRETARIA) if compra["processo"]["aberta_pelo_central"] else (COMPRAS,)
     nomeado = any(a["id"] == quem["id"] for a in quem_aprova(compra, etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)))
     return (*do_perfil, APROVADOR) if nomeado else do_perfil
@@ -331,6 +350,12 @@ def pode_mexer_no_texto(quem: dict[str, Any], compra: dict[str, Any], tipo: str,
             and quem_escreve(tipo) in faz_a_parte_de(quem, compra))
 
 
+def ainda_ha_o_que_corrigir(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
+    """Algum documento desta compra ainda passa pela mão desta pessoa, e o texto dele se corrige: o da etapa de agora, enquanto está com ela, ou um dos próximos."""
+    agora = ORDEM[situar(compra)["etapa"]]
+    return any(ORDEM[ETAPA_DO_DOCUMENTO[t]] > agora and quem_escreve(t) in faz_a_parte_de(quem, compra) or pode_mexer_no_texto(quem, compra, t) for t in ("termo_de_referencia", "requisicao", *DOCUMENTOS["edital"]))
+
+
 def pode_trocar_a_verba(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
     """A verba muda num campo só, enquanto a compra está com quem escreve: a secretaria até a pesquisa de preços, e depois quem pode corrigir o documento da etapa."""
     if ORDEM[situar(compra)["etapa"]] <= ORDEM["pesquisa-de-precos"]:
@@ -343,9 +368,14 @@ def pode_escrever_o_estudo(quem: dict[str, Any], compra: dict[str, Any]) -> bool
     return situar(compra)["momento"] == "justificar" and SECRETARIA in faz_a_parte_de(quem, compra)
 
 
+def pode_mudar_o_endereco(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
+    """O endereço da entrega e o motivo mudam até a compra ser publicada (Ramon, 01/01/2027, às 18:00:18). A publicação acontece fora daqui, e o último ponto que o sistema vê antes dela são os números do edital gravados."""
+    return pode_mexer_na_obra(quem, compra)
+
+
 def pode_mexer_na_obra(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
     """A secretaria da compra e o setor de compras mudam o tipo e anotam o que a engenharia mandou, até os números do edital serem gravados. A regra de acesso do banco já deixa cada secretaria ver só as dela."""
-    return quem["papel"] in ("central", "secretaria") and not (DO_BANCO.get(compra["processo"]["etapa"]) == "pronto" and numeros_gravados(compra))
+    return not compra.get("cancelada") and quem["papel"] in ("central", "secretaria") and not (DO_BANCO.get(compra["processo"]["etapa"]) == "pronto" and numeros_gravados(compra))
 
 
 def para_onde_leva_o_tipo(compra: dict[str, Any], era: str) -> tuple[str, str, str | None] | None:
@@ -369,7 +399,13 @@ MUDOU_A_FORMA = "A forma da compra mudou para"
 def pode_mudar_a_forma(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
     """A secretaria da compra e o setor de compras mudam a forma em qualquer etapa, com a vez de quem for, até os números do edital serem gravados. Quem só dá uma resposta de fora não muda."""
     etapa = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
-    return quem["papel"] in MUDAM_A_FORMA and not (etapa == "pronto" and numeros_gravados(compra))
+    return not compra.get("cancelada") and quem["papel"] in MUDAM_A_FORMA and not (etapa == "pronto" and numeros_gravados(compra))
+
+
+def pode_responder_as_intencoes(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
+    """Se a secretaria entra na compra de outro órgão (contato/intencoes_de_registro.py). Responde quem faz a parte dela, enquanto o estudo está com ela: depois de enviado, o que alguém lê para aprovar não muda."""
+    s = situar(compra)
+    return s["etapa"] == "estudo-tecnico" and s["vez"] == SECRETARIA and SECRETARIA in faz_a_parte_de(quem, compra)
 
 
 def depois_do_estudo(compra: dict[str, Any]) -> str:
@@ -399,7 +435,7 @@ def para_onde_leva_a_forma(compra: dict[str, Any], sem_licitacao_de_antes: str) 
 
 def ainda_procura_precos(situacao: dict[str, Any]) -> bool:
     """O preço de cada item se procura até a secretaria enviar a pesquisa, e de novo quando ela volta para corrigir. Depois disso, abrir a página não muda o valor da compra."""
-    return ORDEM[situacao["etapa"]] <= ORDEM["pesquisa-de-precos"] and situacao["momento"] != "aprovar"
+    return ORDEM[situacao["etapa"]] <= ORDEM["pesquisa-de-precos"] and situacao["momento"] not in ("aprovar", CANCELADA)
 
 
 def pode_mexer_nos_precos(quem: dict[str, Any], compra: dict[str, Any]) -> bool:

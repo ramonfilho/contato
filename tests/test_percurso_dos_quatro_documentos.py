@@ -378,7 +378,7 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
     custos = {l["documento"]: float(l["custo_usd"]) for l in certo("chamadas_de_ia.relatorio")["por_linha"]}
     assert len(custos) == 4 and all(custo > 0 for custo in custos.values()), custos
     assert certo("documento.parados") == [] and not aws.erros and [a for a in aws.emails if "parou de pagar" not in a] == [] and len(aws.emails) == 1
-    achou = [(quem_leu, rota, consulta, m[0]) for quem_leu, rota, consulta, corpo in casa.lidas if (m := PEDE_PARA_A_PESSOA.search(re.sub(r"<(script|style).*?</\1>|<[^>]+>", " ", corpo, flags=re.S)))]
+    achou = [(quem_leu, rota, consulta, m[0]) for quem_leu, rota, consulta, corpo in casa.lidas if (m := PEDE_PARA_A_PESSOA.search(re.sub(r"<(script|style|template data-molde-sem-ia).*?</(script|style|template)>|<[^>]+>", " ", corpo, flags=re.S)))]
     assert achou == [] and CHAVE not in "".join(capsys.readouterr()) and CHAVE_NOVA not in "".join(corpo for *_, corpo in casa.lidas)
 
 
@@ -390,7 +390,7 @@ def test_do_pedido_completo_ao_pronto_para_publicar_com_o_redator_da_nuvem(casa,
     destino = saude.aperta("/pedido", "", "Abrir pedido", t_1="cadeira de rodas", n_1="2", u_1="", a_1="cadeira de rodas", i_1="nenhum", c_1="pessoa:cadeira de rodas")
     compra = int(re.search(r"/completar\?processo=(\d+)", destino)[1])
     onde = f"processo={compra}"
-    saude.aperta("/completar", onde, "Confirmar e seguir", **{**_campos(saude.ve("/completar", onde)), "endereco": "Rua Dois, 225, Centro", "plano": "sim", "dotacao": "outra",
+    saude.aperta("/completar", onde, "Avançar para a próxima etapa", **{**_campos(saude.ve("/completar", onde)), "aconteceu": "contrato", "endereco": "Rua Dois, 225, Centro", "plano": "sim", "dotacao": "outra",
                                                               "dotacao_outra": "1131.10.301.0016.2110.33903000"})
     saude.aperta("/compra", onde, "Salvar", 'id="campos-forma"', forma="licitacao")
     saude.aperta("/compras-parecidas", onde, "Escrever sem modelo")
@@ -436,7 +436,7 @@ def test_do_pedido_completo_ao_pronto_para_publicar_com_o_redator_da_nuvem(casa,
 
     # só agora os números são obrigatórios. Eles entram na capa e nos lugares marcados, e o dia da disputa é contado de hoje
     pagina = central.ve("/publicar", onde)
-    assert "Faltam só os números." in pagina
+    assert "Faltam os números" in pagina
     numeros = {"numero_do_edital": "15/2027", "numero_do_processo": "201/2027", "numero_do_pregao": "9/2027", "processo_no_sei": "26.0.000001234-5", "pregoeiro": "Célia Prado"}
     r = central._pede("POST", "/publicar", campos={"token": tela.token_do_formulario(SEGREDO, central.sessao), "processo": str(compra), "sugerido": re.search(r'name="sugerido" value="([^"]+)"', pagina)[1], **numeros})
     assert r["statusCode"] == 303, re.sub(r"<[^>]+>", " ", r["body"])[:600]
@@ -492,6 +492,7 @@ def ate_o_teto(casa, compra):  # noqa: F811
 def test_com_o_teto_do_dia_o_descartar_nao_esvazia_o_documento(casa, banco):  # noqa: F811
     compra = certo("pedido.abrir", usuario_id=casa.ids["saude"], secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])["id"]
     certo("compras_para_escolher.escolher", usuario_id=casa.ids["saude"], processo_id=compra, tipo="estudo_tecnico", origem="sem_modelo", mostradas=[], texto_buscado="cadeira de rodas")
+    assert certo("compra.mudar_a_forma", usuario_id=casa.ids["saude"], processo_id=compra, forma="licitacao")["mudou"] is True          # a página do estudo só abre com a forma confirmada
     ate_o_teto(casa, compra)
     onde = f"processo={compra}&tipo=estudo_tecnico"
     # chegar ao teto leva minutos de verdade (duas etapas), e aqui levou um segundo: o clique de 10 segundos (SEGUNDO_CLIQUE_S) não pode contar como o segundo da mesma ordem

@@ -119,7 +119,7 @@ def ate(usuario_da_secretaria, central, compra, parada, termo="Texto da parte.")
 
 def test_a_compra_vai_do_pedido_ate_o_edital_pronto_nos_dois_perfis(quem):
     compra = abrir(quem["saude"])
-    assert [ponto(quem["saude"], compra)[k] for k in ("etapa", "numero", "vez", "momento")] == ["modelo", 2, "secretaria", "escolher"]
+    assert [ponto(quem["saude"], compra)[k] for k in ("etapa", "numero", "vez", "momento")] == ["pedido", 1, "secretaria", "pedido"]      # a etapa 1 só acaba quando a pessoa avança ou escolhe o modelo
     ate(quem["saude"], quem["central"], compra, "fim")
     agora = ponto(quem["central"], compra)
     assert (agora["etapa"], agora["numero"], agora["momento"]) == ("pronto", 9, "numeros")                # só agora os números são obrigatórios
@@ -335,8 +335,8 @@ def test_a_lista_diz_de_quem_e_a_vez(quem):
     assert minhas(quem["obras"]) == {das_obras: True}
     assert minhas(quem["central"]) == {da_saude: False, das_obras: True}        # a que ele abriu em nome da secretaria também é dele
     assert certo("compra.listar", usuario_id=quem["central"], pagina=9) | {"compras": None, "espera": None} == {
-        "compras": None, "avisos": [], "espera": None, "pagina": 1, "por": 25, "total": 2, "todas": 2, "quantas": {"minhas": 1, "outras": 1, "prontas": 0},
-        "opcoes": {"situacao": {"minhas": 1, "outras": 1}, "etapa": {"modelo": 2}, "secretaria": {"saude": 1, "obras": 1}, "tipo": {}}}
+        "compras": None, "avisos": [], "espera": None, "pagina": 1, "por": 25, "total": 2, "todas": 2, "quantas": {"minhas": 0, "outras": 1, "prontas": 0},      # a última que ele abriu está no alto, fora da conta do grupo
+        "opcoes": {"situacao": {"minhas": 1, "outras": 1}, "etapa": {"pedido": 2}, "secretaria": {"saude": 1, "obras": 1}, "tipo": {}}}
     escolher(quem["saude"], da_saude)
     escrever(quem["saude"], da_saude, "estudo_tecnico")
     andar(quem["saude"], da_saude, "estudo-tecnico", "enviou", "secretaria")
@@ -353,7 +353,7 @@ def test_a_lista_filtra_conta_ordena_e_divide_em_paginas(quem):
     for campo, opcoes in tudo["opcoes"].items():                                 # o número ao lado da opção é o que a pessoa vê quando a escolhe
         for valor, quantos in opcoes.items():
             assert lista(filtro={campo: valor})["total"] == quantos, (campo, valor)
-    r = lista(filtro={"secretaria": "obras", "etapa": "modelo"})
+    r = lista(filtro={"secretaria": "obras", "etapa": "pedido"})
     assert r["total"] == 1 and r["todas"] == 5 and r["opcoes"]["secretaria"]["saude"] == 3      # a conta de um filtro respeita os outros
     assert r["compras"][0]["secretaria_slug"] == "obras"
     referencia = r["compras"][0]["referencia"]
@@ -361,7 +361,7 @@ def test_a_lista_filtra_conta_ordena_e_divide_em_paginas(quem):
     assert lista(filtro={"busca": "SAÚDE cadeira"})["total"] == lista(filtro={"busca": "saude CADEIRA"})["total"] == 4
     nada = lista(filtro={"busca": "nada disso"})
     assert nada | {"opcoes": 0} == {"compras": [], "pagina": 1, "por": 25, "total": 0, "todas": 5, "quantas": {"minhas": 0, "outras": 0, "prontas": 0}, "opcoes": 0,
-                                    "avisos": tudo["avisos"], "espera": tudo["espera"]} and tudo["espera"]["quantas"] == tudo["quantas"]["minhas"] > 0      # o filtro não esconde o que espera pela pessoa
+                                    "avisos": tudo["avisos"], "espera": tudo["espera"]} and tudo["espera"]["quantas"] == tudo["quantas"]["minhas"] + 1 > 1      # o filtro não esconde o que espera pela pessoa
     paginas = [lista(por=2, pagina=n) for n in (1, 2, 3)]
     assert [len(p["compras"]) for p in paginas] == [2, 2, 1] and len({c["id"] for p in paginas for c in p["compras"]}) == 5
     assert [c["id"] for p in paginas for c in p["compras"]] == [c["id"] for c in tudo["compras"]]
@@ -554,3 +554,60 @@ def test_a_falha_que_se_repete_espera_cada_vez_mais_e_a_parte_pronta_zera_a_cont
     assert certo("documento.ler", **pedido)["documento"]["voltas_sem_parte"] == 6          # começar uma parte não é avanço
     certo("documento.gravar_parte", **dele, ordem=1, estado="pronta", texto="Pronta.")
     assert certo("documento.ler", **pedido)["documento"]["voltas_sem_parte"] == 0 and ha(130) == 1
+
+
+@pytest.mark.parametrize("com_a_0077", [True, False])
+def test_outra_secretaria_nao_cancela_a_compra_nem_ve_o_botao(quem, banco, com_a_0077):
+    """Só quem abriu cancela, com a migração 0077 no banco ou sem ela. A recusa não grava nada, e cancelar uma compra não mexe nas outras."""
+    if not com_a_0077:
+        banco.execute("DROP TABLE troca_do_item CASCADE")
+        banco.commit()
+    dela, fica, de_obras = abrir(quem["saude"]), abrir(quem["saude"]), abrir(quem["obras"], "obras")
+
+    def lista(nome):
+        return {c["id"]: (c["grupo"] == "canceladas", c["cancela"]) for c in certo("compra.listar", usuario_id=quem[nome])["compras"]}
+    for nome in ("obras", "central"):
+        r = chamar("compra.cancelar", usuario_id=quem[nome], processo_id=dela)
+        assert not r["ok"] or "recusado" in r["resultado"], r
+    assert lista("saude") == {dela: (False, True), fica: (False, True)} and lista("obras") == {de_obras: (False, True)}
+    assert lista("central") == {dela: (False, False), fica: (False, False), de_obras: (False, False)}
+    assert certo("compra.cancelar", usuario_id=quem["saude"], processo_id=dela) == {"feito": True}
+    assert lista("saude") == {dela: (True, False), fica: (False, True)} and lista("obras") == {de_obras: (False, True)}
+
+
+def test_a_ultima_compra_e_a_ultima_em_que_a_pessoa_mexeu(quem, monkeypatch):
+    agora, conta = datetime.fromisoformat(db.agora_iso()), iter(range(1, 999))          # cada gravação um segundo depois da outra: a hora gravada não tem fração
+    monkeypatch.setattr(db, "agora_iso", lambda: (agora + timedelta(seconds=next(conta))).isoformat(timespec="seconds"))
+
+    def no_alto(nome):
+        return [c["id"] for c in certo("compra.listar", usuario_id=quem[nome])["compras"] if c.get("no_alto")]
+    primeira, segunda = abrir(quem["saude"]), abrir(quem["saude"])
+    assert no_alto("saude") == [segunda] and no_alto("central") == []
+    escolher(quem["saude"], primeira)
+    assert no_alto("saude") == [primeira]
+    assert certo("compra.mudar_a_forma", usuario_id=quem["central"], processo_id=segunda, forma="dispensa_por_valor")["mudou"] and no_alto("central") == [segunda]
+    assert no_alto("saude") == [primeira], "o que outra pessoa fez não muda a última compra dela"
+
+
+def test_o_mapa_de_precos_so_fica_pronto_depois_da_etapa_dos_precos(quem):
+    """A procura dos preços começa adiantada, e até a pesquisa ser enviada o mapa não aparece como pronto. Sem nenhum pronto, não há o que baixar."""
+    from contato import baixar_documentos, documento_em_pdf
+    compra = abrir(quem["saude"])
+    com_precos(quem["saude"], compra)          # os preços existem antes da etapa deles
+    lida = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
+    assert lida["precos"] and baixar_documentos.prontos(lida) == []
+    pe = baixar_documentos.bloco_de_baixar("", lida)
+    assert "Mapa de preços" not in pe and "Baixar todos" not in pe and "Vai em PDF" not in pe
+    ate(quem["saude"], quem["central"], compra, "termo-de-referencia")
+    lida = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
+    assert documento_em_pdf.MAPA in baixar_documentos.prontos(lida) and "Mapa de preços" in baixar_documentos.bloco_de_baixar("", lida)
+
+
+def test_outra_secretaria_nao_troca_nem_le_as_trocas_do_pedido(banco, quem):
+    from contato import endereco_e_motivo
+    compra, campos = abrir(quem["saude"]), {"endereco": "Rua de Outra, 1", "motivo": {"motivo": "Outra secretaria escreveu.", "aconteceu": "", "outro": ""}}
+    r = chamar("complemento.trocar_endereco", usuario_id=quem["obras"], processo_id=compra, **campos)
+    assert not r["ok"] or "recusado" in r["resultado"], r
+    with acesso.visao_do_usuario(banco, quem["obras"]) as v:
+        assert endereco_e_motivo.trocas(v, compra) == []
+    assert certo("compra.ler", usuario_id=quem["obras"], processo_id=compra) is None and certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["trocas_do_pedido"] == []

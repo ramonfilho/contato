@@ -50,7 +50,7 @@ O_QUE_FALTA = {"numero": "Escreva o número da resposta.", "texto": "Escreva o q
 O_QUE_ENTRA = ("Os documentos desta compra já foram aprovados, cada um na sua etapa. Aqui entram as três liberações que vêm de fora: se há dinheiro, o parecer do jurídico e a autorização da "
                "autoridade.")
 COM_RESSALVA = " O parecer pediu correções. Por isso entram também a conferência delas e o atestado do ordenador de despesas, no lugar de um segundo parecer."
-AVISOS = {"favoravel": "Parecer registrado. Falta só a autorização da autoridade.", "atendidas": "Conferência registrada. Falta o atestado do ordenador de despesas.",
+AVISOS = {"endereco": tc.AVISOS["endereco"], "favoravel": "Parecer registrado. Falta só a autorização da autoridade.", "atendidas": "Conferência registrada. Falta o atestado do ordenador de despesas.",
           "atestado": "Atestado registrado. Falta só a autorização da autoridade."}
 
 
@@ -88,7 +88,7 @@ def _formulario(base: str, cascata: dict, compra: dict, qual: str, de: str, digi
     # sem JavaScript a caixa de texto fica à vista, com o rótulo de quem não disse sim
     caixa = rotulo or next(r[4] for r in reversed(t["respostas"]) if r[4])
     dia = digitado.get("dia", "")
-    return (f'<form class="liberar" id="liberar" method="post" action="{_e(base)}{tc.LIBERACOES}" enctype="multipart/form-data" data-liberar data-ui-protege>{tc.escondidos(cascata, compra, de, por=qual)}'
+    return (f'<form class="liberar" id="liberar" method="post" action="{_e(base)}{tc.LIBERACOES}" enctype="multipart/form-data" data-liberar{tc.guarda(f"liberacao-{qual}", tc.da_vez(compra))}>{tc.escondidos(cascata, compra, de, por=qual)}'
             f'<fieldset class="opcoes"><legend>{_e(t["pergunta"])}</legend>{opcoes}</fieldset>'
             f'<div class="dois-campos">{visual._campo_data("dia-da-liberacao", "dia", t["dia"], dia or tc.agora().date().isoformat())}'
             f'<div class="br-input"><label for="numero-da-liberacao">{_e(t["numero"])}</label><input id="numero-da-liberacao" name="numero" type="text" maxlength="60" value="{_e(digitado.get("numero", ""))}" autocomplete="off"></div></div>'
@@ -162,7 +162,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, de: str, digitado: dict[st
     corpo = (f'{visual.aviso_certo(aviso, tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>As três liberações que vêm de fora</h1></div>'
              f'<p class="sub">{_e(p["referencia"])}{f" · {visual.reais(visual.Decimal(str(total)))}" if total is not None else ""}</p><p class="o-que-entra">{O_QUE_ENTRA}{COM_RESSALVA if ressalva else ""}</p>'
              f'{segue}<ol class="liberacoes">{cartoes}</ol><p class="quieto">O registro daqui é a conferência de cada resposta. A assinatura que vale é a do SEI.</p>'
-             f'<div class="acoes-linha">{tc.botao_de_voltar(base, compra, de)}</div>')
+             f'<div class="acoes-linha">{tc.botao_de_voltar(base, compra, de)}</div>{tc.historico_no_fim(compra)}')
     return tc.moldura("As três liberações", corpo, base=base, cascata=cascata, compra=compra, aqui="aprovacoes")
 
 

@@ -119,8 +119,9 @@ def _o_que_foi_feito(feito: str, quem: int, usuarios: list, base: str, token: st
     return aviso_certo(FEITO[feito].format(u["nome"]), desfaz, "feito quem")
 
 
-def pagina(*, base: str, cascata: dict, usuarios: list, ficaram: int = 0, valores: dict | None = None, erro: str = "", campo_errado: str = "", feito: str = "", quem: int = 0, token: str = "") -> str:
-    """Os usuários e o formulário de cadastro. A senha nunca volta para o formulário nem para a lista. `campo_errado` é o campo que o servidor recusou, e a frase sai embaixo dele."""
+def pagina(*, base: str, cascata: dict, usuarios: list, ficaram: int = 0, valores: dict | None = None, erro: str = "", campo_errado: str = "", feito: str = "", quem: int = 0, token: str = "",
+           da_compra: dict | None = None) -> str:
+    """Os usuários e o formulário de cadastro. A senha nunca volta para o formulário nem para a lista. `da_compra` é a compra de onde a pessoa veio, pelo campo Quem pede: a página tem o caminho de volta, e a secretaria dela já vem escolhida. `campo_errado` é o campo que o servidor recusou, e a frase sai embaixo dele."""
     v, central = valores or {}, cascata["usuario"]["papel"] == "central"
     dela = cascata["secretarias"][0]["nome"] if cascata["secretarias"] else ""
     aviso = faixa_de_erro(erro, bool(campo_errado)) if erro else _o_que_foi_feito(feito, quem, usuarios, base, token)
@@ -128,7 +129,7 @@ def pagina(*, base: str, cascata: dict, usuarios: list, ficaram: int = 0, valore
     if central:
         onde = (_campo_select("u-papel", "papel", "Perfil", list(PERFIS.items()), v.get("papel", "secretaria"), atributos=no_campo("papel"))
                 + _campo_select("u-secretaria", "secretaria", "Secretaria (só para os perfis de secretaria)", [("", "Escolha a secretaria")]
-                                + [(s["slug"], s["nome"]) for s in cascata["secretarias"]], v.get("secretaria", ""),
+                                + [(s["slug"], s["nome"]) for s in cascata["secretarias"]], v.get("secretaria", da_compra["secretaria_slug"] if da_compra else ""),
                                 atributos=f' data-exigida-por="secretaria {COM_O_PODER}" data-erro="{_e(FALTA_A_SECRETARIA)}"{no_campo("secretaria")}'))
         explica = ("O usuário de secretaria vê só a secretaria dele, e o de perfil Central de compras vê todas. Quem tem o perfil Secretaria, e cria os acessos dela, "
                    "cadastra, bloqueia e troca a senha dos usuários comuns da própria secretaria. Só a Central de compras dá e tira esse perfil, e só ela troca a senha de quem é da Central.")
@@ -137,10 +138,12 @@ def pagina(*, base: str, cascata: dict, usuarios: list, ficaram: int = 0, valore
                 f'<p class="ajuda">{icone("lock", "ic mini")} Fixo pelo seu acesso.</p></div>')
         explica = "Você cadastra, bloqueia e troca a senha dos usuários comuns da sua secretaria."
     marcadas = [tipo for campo, tipo, _ in APROVA if v.get(campo)]
+    da_volta = f'<input type="hidden" name="compra" value="{int(da_compra["id"])}">' if da_compra else ""
+    volta = f'<p><a href="{_e(base)}/completar?processo={int(da_compra["id"])}">Voltar ao pedido {_e(da_compra["referencia"])}</a></p>\n' if da_compra else ""
     aprova = (_caixas_de_quem_aprova("u", marcadas) + '<p class="ajuda o-que-aprova">Sem ninguém marcado, quem aprova é o setor de compras.'
               + (" No perfil Central de compras, escolha também a secretaria dos documentos." if central else "") + "</p>")
     form = (f'<form class="filtros" method="post" action="{_e(base)}/{USUARIOS}" aria-label="Novo usuário" autocomplete="off" data-ui-protege {FICA_NA_PAGINA}>'
-            f'<input type="hidden" name="token" value="{_e(token)}">'
+            f'<input type="hidden" name="token" value="{_e(token)}">{da_volta}'
             f'<div class="br-input"><label for="u-nome">Nome</label><input id="u-nome" name="nome" type="text" maxlength="120" '
             f'value="{_e(v.get("nome", ""))}" required></div>'
             f'<div class="br-input"><label for="u-email">E-mail</label><input id="u-email" name="email" type="text" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="200" '
@@ -158,7 +161,7 @@ def pagina(*, base: str, cascata: dict, usuarios: list, ficaram: int = 0, valore
               '<th scope="col" data-ui-filtro>Acesso</th><th scope="col" data-ui-fixa>Mudar</th></tr></thead>'
               f'<tbody>{linhas}</tbody></table>')
     quem = cascata["prefeitura"]["nome"] if central else dela
-    corpo = (f'<div class="titulo-pagina"><h1>Usuários</h1></div>\n<p class="sub">Quem entra neste sistema pela {_e(quem)}. {_e(explica)}</p>\n'
+    corpo = (f'<div class="titulo-pagina"><h1>Usuários</h1></div>\n<p class="sub">Quem entra neste sistema pela {_e(quem)}. {_e(explica)}</p>\n{volta}'
              f'{aviso}{chamada_dos_nomes(ficaram, base)}\n<section aria-labelledby="h-novo"><h2 id="h-novo" class="h-mini">Novo usuário</h2>{form}</section>\n'
              f'<section class="area-tabela" aria-labelledby="h-lista"><div class="barra-tabela"><h2 id="h-lista">Cadastrados ({numero_br(len(usuarios))})</h2></div>{tabela}</section>')
     return pagina_com_casca("Usuários", corpo, base=base, cascata=cascata, ativo=USUARIOS,

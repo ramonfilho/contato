@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 RAIZ = Path(__file__).resolve().parent.parent
 PASTAS = ("carga_mapa", "contato", "scripts")
 # O que denuncia a leitura por página: os campos de total da resposta do Portal, no nome dele ou no de pncp.Pagina, e o tamanho
@@ -19,6 +21,7 @@ CHAMA_A_CONTA = re.compile(r"\bler_novos\(|\bler_passada\(")
 
 O_CLIENTE = "o cliente do Portal: monta o endereço e devolve uma página por vez, sem ler lista"
 CONTA = "a lista inteira, pela conta de laco.ler_novos ou laco.ler_passada"
+OUTRO_PORTAL = "a lista inteira dos dados abertos do Compras.gov.br, que não é o Portal Nacional: o total que o governo diz tem de ser o que chegou, e a lista que não fecha levanta erro"
 AMOSTRA = "só as primeiras páginas, e o programa nunca diz que leu tudo"
 
 QUEM_PAGINA = {
@@ -27,6 +30,7 @@ QUEM_PAGINA = {
     "carga_mapa/leitor_lento.py": CONTA,
     "contato/fontes/pncp_assinatura.py": CONTA,
     "contato/plano_anual.py": CONTA,
+    "contato/copia_das_intencoes.py": OUTRO_PORTAL,
     "contato/busca_fora_de_contagem.py": AMOSTRA,
     "contato/precos/praticados.py": AMOSTRA,
 }
@@ -49,6 +53,13 @@ def test_quem_precisa_da_lista_inteira_passa_pela_conta():
     codigo = _codigo()
     for nome, jeito in QUEM_PAGINA.items():
         assert (CHAMA_A_CONTA.search(codigo[nome]) is not None) is (jeito == CONTA), f"{nome}: {jeito}"
+
+
+def test_a_lista_do_compras_gov_que_nao_fecha_o_total_levanta_erro():
+    from contato import copia_das_intencoes as copia
+    corpo = b'{"resultado": [{"n": 1}], "totalPaginas": 1, "totalRegistros": 2}'
+    with pytest.raises(copia.GovernoFora, match="disse 2 linhas, e chegaram 1"):
+        copia.Portal(lambda _endereco: (200, corpo), lambda _s: None).tudo(copia.LISTA, {})
 
 
 def _conferir_o_que_vai_junto(leva: set[str], onde: str) -> None:

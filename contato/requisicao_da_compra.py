@@ -20,7 +20,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from contato import complemento_do_pedido, estudo_dispensado, etapas_da_compra, forma_da_compra, obra, previsao_de_recursos, regras_do_edital, verba_da_compra
+from contato import complemento_do_pedido, estudo_dispensado, etapas_da_compra, falta_no_pedido, forma_da_compra, frases_das_intencoes, obra, previsao_de_recursos, regras_do_edital, verba_da_compra
 
 NOME = "Montada pelo sistema"
 ORDEM_DOS_CAMPOS = ("requisicao", "pedido", *(e for e, _ in etapas_da_compra.ETAPAS if e not in ("requisicao", "pedido")))      # de quem é o nome e o dia que valem primeiro
@@ -74,6 +74,7 @@ def _responsavel(compra: Mapping[str, Any]) -> str:
     enviou aquele documento, e na compra aberta pelo setor de compras esconderia que falta o responsável da secretaria."""
     campos, pela_aprovacao = compra["campos"], compra.get("nome_pela_aprovacao", ())
     nome = next((campos[e]["responsavel"] for e in ORDEM_DOS_CAMPOS if e not in pela_aprovacao and campos.get(e, {}).get("responsavel")), "")
+    nome = nome or campos.get("pedido", {}).get(f"{falta_no_pedido.QUEM_PEDE}_nome") or ""          # quem pede, escolhido na página do pedido
     return nome or ("" if compra["processo"]["aberta_pelo_central"] else compra["processo"].get("aberta_por") or "")
 
 
@@ -111,8 +112,8 @@ def com_a_forma_de_agora(compra: Mapping[str, Any], da_pessoa: str) -> str | Non
     if len(aprovados) < 2 or aprovados[-1] == aprovados[-2]:
         return None
     agora = _da_forma(compra)
-    velhos = {p + fim for a in compra["andamentos"] if a["etapa"] in ("estudo-tecnico", "termo-de-referencia") for p in str(a.get("justificativa") or "").split("\n\n") if p for fim in ("", DO_ESTUDO, DO_TERMO)}
-    velhos |= set(estudo_dispensado.da_emergencia(compra))          # o texto da emergência não fica em nenhuma aprovação, porque ninguém o aprova
+    velhos = {p + fim for a in compra["andamentos"] if a["etapa"] in ("estudo-tecnico", "termo-de-referencia") for dita in [str(a.get("justificativa") or "")] for p in (*dita.split("\n\n"), *map(str.strip, estudo_dispensado.sem_o_motivo(compra, dita).split("\n\n"))) if p for fim in ("", DO_ESTUDO, DO_TERMO)}
+    velhos |= {*estudo_dispensado.da_emergencia(compra), frases_das_intencoes.na_justificativa(compra.get("intencoes"))}          # o texto da emergência não fica em nenhuma aprovação, porque ninguém o aprova
     ficam = [p for p in re.split(r"\n\s*\n", da_pessoa.strip()) if p in agora or p not in velhos]
     return "\n\n".join([*ficam, *(p for p in agora if p not in ficam)])
 

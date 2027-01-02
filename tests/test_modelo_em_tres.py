@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from contato import modelo_em_tres
+from contato import db, modelo_em_tres
 from contato import tela_do_piloto as tela
 from tests.test_compras_para_escolher import (  # noqa: F401
     compras,
@@ -53,6 +53,8 @@ def test_as_tres_vem_com_a_melhor_escolhida_e_nada_se_grava_sem_a_pessoa(con, co
 
 def test_quem_concorda_grava_no_mesmo_clique_do_complete_o_pedido(con, compras, site, processo, pede, usuarios):  # noqa: F811
     site.juiz(compras["cafe"])
+    with db.escrever(con):          # sem o cargo e a matrícula de quem pede, a página pergunta antes de seguir
+        con.execute("UPDATE usuario SET cargo = 'Gerente', matricula = '77' WHERE id = %s", (usuarios["saude"],))
     completar = consultar(site.fonte, "/completar", f"processo={processo}", site.sessao)["body"]
     assert "data-as-tres" in completar
     html = pede()["body"]
@@ -63,7 +65,7 @@ def test_quem_concorda_grava_no_mesmo_clique_do_complete_o_pedido(con, compras, 
     assert (linha["origem"], linha["chave_compra"], linha["sugerida"], linha["vale_para"], linha["usuario_id"]) == ("contagem", compras["cafe"], compras["cafe"], "compra", usuarios["saude"])
     assert len(linha["mostradas"]) == 3                                     # o Trocar abre a mesma lista
     depois = consultar(site.fonte, "/compra", f"processo={processo}", site.sessao)["body"]
-    assert FRASE not in depois and "Modelo escolhido:" in depois
+    assert FRASE not in depois and "Modelo escolhido:" in depois and "É uma compra antiga" in depois.split('id="modelo-da-compra"')[1]
     assert "data-as-tres" not in consultar(site.fonte, "/completar", f"processo={processo}", site.sessao)["body"]      # quem volta para mudar um dado não escolhe de novo
     assert pede()["body"] == ""
 
@@ -74,12 +76,14 @@ def test_a_parecida_vem_escolhida_e_a_frase_diz_que_nao_e_igual(con, compras, si
     assert [k for k, marcada in _opcoes(html).items() if marcada] == [compras["cha"]] and modelo_em_tres.FRASES["parecida"] in html and "Parecida com o pedido" in html
 
 
-def test_quando_nenhuma_tem_relacao_vem_escolhido_seguir_sem_modelo(con, compras, site, processo, pede):  # noqa: F811
+def test_quando_nenhuma_tem_relacao_nada_vem_escolhido(con, compras, site, processo, pede):  # noqa: F811
     site.juiz(None)
     html = pede()["body"]
-    assert [k for k, marcada in _opcoes(html).items() if marcada] == ["sem_modelo"] and len(_opcoes(html)) == 4
+    assert not any(_opcoes(html).values()) and len(_opcoes(html)) == 4 and "sem_modelo" in _opcoes(html)          # seguir sem modelo só vem marcado para quem já escolheu assim
     r = pede("escolher_o_modelo", lista_do_modelo=_selo(html), modelo_da_compra="sem_modelo")
-    assert r["statusCode"] == 303 and "/documento?" in r["headers"]["location"] and "tipo=estudo_tecnico" in r["headers"]["location"]      # sem outro clique, a página de escrever o estudo
+    assert r["statusCode"] == 303 and f"/compra?processo={processo}&feito=modelo" in r["headers"]["location"]
+    seguinte = consultar(site.fonte, "/compra", f"processo={processo}", site.sessao)["body"]          # sem outro clique, o quadro que confirma a forma e manda escrever o estudo
+    assert "Antes de escrever o estudo técnico, confirme" in seguinte and 'value="confirmar_e_escrever"' in seguinte and FRASE not in seguinte
     assert [(l["origem"], l["chave_compra"]) for l in _gravadas(con)] == [("sem_modelo", None)]
 
 
@@ -141,3 +145,44 @@ def test_o_que_a_ia_disse_fica_guardado_e_na_linha_do_registro(compras, site, pe
     pede()
     linha = next(l for l in capsys.readouterr().out.splitlines() if "compras parecidas:" in l and "as_tres" in l)
     assert '"modelo_disse": "escolheu"' in linha and "custo_usd" in linha
+
+
+def test_seguir_sem_modelo_antes_de_a_lista_chegar_deixa_o_pedido_completo(con, compras, site, processo, pede, usuarios):  # noqa: F811
+    """Ramon, 02/01/2027: "modelo não impede o pedido de ficar completo". O sim à pergunta grava a escolha, e nenhuma tela mostra pendência por causa dela."""
+    from contato import documento_em_pdf, etapas_da_compra, falta_no_pedido
+    from contato.tela_do_documento import _do_pedido
+    with db.escrever(con):
+        con.execute("UPDATE usuario SET cargo = 'Gerente', matricula = '77' WHERE id = %s", (usuarios["saude"],))
+    tudo = {"motivo": "Falta café para as unidades.", "data": "31/12/2099", "endereco": "Rua Dois, 225", "prazo_dias": "10", "plano": "fora", "dotacao": "registro", "partes": "1"}
+    assert pede("confirmar", "/completar", modelo_da_compra="sem_modelo", **tudo)["statusCode"] == 303
+    [linha] = _gravadas(con)
+    assert (linha["origem"], linha["chave_compra"], linha["usuario_id"]) == ("sem_modelo", None, usuarios["saude"])
+    compra = site.fonte.compra(usuarios["saude"], processo)
+    assert falta_no_pedido.falta(compra) == [] and etapas_da_compra.situar(compra)["etapa"] == "estudo-tecnico"
+    painel = consultar(site.fonte, "/compras", f"processo={processo}&painel=etapas", site.sessao)["body"]
+    for slug in ("pedido", "modelo"):
+        assert f'id="etapa-{processo}-{slug}" class="feita"' in painel, slug
+    for tela_ in (painel, consultar(site.fonte, "/compra", f"processo={processo}", site.sessao)["body"], consultar(site.fonte, "/completar", f"processo={processo}", site.sessao)["body"]):
+        assert FRASE not in tela_ and "Falta preencher" not in tela_
+    assert documento_em_pdf.o_que_segura(compra, "pedido", _do_pedido(compra)) == []          # o papel sai
+
+
+def test_na_pagina_da_compra_sem_modelo_as_tres_ficam_a_vista_e_o_botao_troca(con, compras, site, processo, pede, usuarios):  # noqa: F811
+    """Ramon, 02/01/2027: na etapa 3, o quadro dizia só "Nenhuma", mesmo para a escolha gravada antes de a página nova existir."""
+    site.juiz(compras["cafe"])
+    site.fonte.gravar_escolha(usuarios["saude"], processo, {"tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "café"})
+    quadro = consultar(site.fonte, "/compra", f"processo={processo}", site.sessao)["body"].split('id="modelo-da-compra"')[1].split("</section>")[0]
+    assert "data-as-tres" in quadro and "Usar a compra marcada como modelo" in quadro and 'value="escolher_o_modelo"' in quadro
+    html = pede(escolhida="sem_modelo")["body"]
+    assert "porque você escolheu seguir assim" in html and len(_opcoes(html)) == 4
+    assert pede("escolher_o_modelo", lista_do_modelo=_selo(html), modelo_da_compra=compras["cafe"])["statusCode"] == 303
+    assert [l["origem"] for l in _gravadas(con)] == ["sem_modelo", "contagem"]
+    depois = consultar(site.fonte, "/compra", f"processo={processo}", site.sessao)["body"].split('id="modelo-da-compra"')[1].split("</section>")[0]
+    assert "data-as-tres" not in depois and "É uma compra antiga" in depois
+
+
+def test_o_nome_curto_do_modelo_diz_o_que_foi_comprado():
+    from contato.tela_da_compra import titulo_do_modelo
+    for inteiro, curto in (("[Portal de Compras Públicas] - Registro de Preços para futura e eventual aquisição de Café Tipo Gourmet, pacote de 500g, com a finalidade de atender", "Café Tipo Gourmet, pacote de 500g"),
+                           ("CONTRATAÇÃO DE EMPRESA(S) ESPECIALIZADA(S) NO FORNECIMENTO DE PRODUTOS ODONTOLÓGICOS PARA ATENDER A REDE SUS", "Produtos odontológicos"), ("Registro de preços", "Registro de preços"), ("", "")):
+        assert titulo_do_modelo(inteiro) == curto

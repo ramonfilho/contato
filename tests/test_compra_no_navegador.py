@@ -152,7 +152,26 @@ def _cadastra_quem_aprova(navegador, site, central, largura, defeitos):  # noqa:
     return Pessoa(navegador, site, "ana", largura, defeitos)
 
 
+def _diz_quem_pede(p, nome):
+    """Na compra que o setor de compras abre, quem pede é uma pessoa da secretaria."""
+    campo = p.pg.locator("[data-assunto=quem-pede]").get_by_role("combobox").first
+    campo.fill(nome)
+    p.pg.get_by_role("option", name=re.compile(nome)).first.click()
+
+
+def _preenche_quem_pede(p, central):
+    """O cargo e a matrícula que faltam no cadastro se escrevem na própria página."""
+    if central:
+        _diz_quem_pede(p, "Sara")
+    for campo, valor in (("cargo", "Assistente"), ("matricula", "123")):
+        if p.pg.locator(f"#quem_pede_{campo}").is_visible():
+            p.pg.fill(f"#quem_pede_{campo}", valor)
+
+
 def _abre_o_pedido(p, central, servico=False):
+    """Novo pedido, e a página dele com tudo preenchido. A verba vem da lei do orçamento, e a compra que serve de modelo, das três que a página acha."""
+    orcamento_da_prefeitura.carregar(p.site.con())
+    p.site.con().commit()
     p.confere("lista vazia").clica("Novo pedido")
     p.pg.wait_for_url(re.compile("/pedido"))
     if central:
@@ -169,8 +188,9 @@ def _abre_o_pedido(p, central, servico=False):
     p.confere("complete o pedido")
     if not p.pg.input_value("#endereco"):
         p.pg.fill("#endereco", "Rua Dois, 225, Centro")
-    if not p.pg.locator("[name=dotacao][value^='1']:checked").count():
-        p.pg.get_by_label("É registro de preços", exact=False).check()
+    p.pg.locator("label[for=aconteceu-1]").click()
+    _preenche_quem_pede(p, central)
+    p.pg.locator("[name=dotacao][value^='1']:checked").wait_for(state="attached")
     p.pg.locator("[name=plano][value=sim]").check()
     p.pg.locator("[name=modelo_da_compra]:checked").wait_for(state="attached")          # as três compras de modelo chegam sozinhas, com a melhor já escolhida (contato/modelo_em_tres.py)
     p.confere("as tres de modelo")
@@ -193,9 +213,11 @@ def _abre_a_compra(p, central, site, servico=False):
                          "true, false, %s, %s)", (parse_qs(urlsplit(p.pg.url).query)["processo"][0], json.dumps(medidas_de_mentira.SIMPLES), quem, db.agora_iso()))
         site.con().commit()
     # a pesquisa do que muda o preço pode não ter terminado, e ninguém espera por ela. O mesmo clique confirma a compra que serve de modelo (31/12/2026)
-    p.clica("Confirmar e seguir", vai=r"/compra\?processo=")
-    p.pg.get_by_text("completo. Os documentos já saem com estes dados.").first.wait_for()      # o aviso de certo sai do corpo da página
-    p.espera("O próximo passo é o estudo técnico.").confere("compra aberta")
+    # a forma já está escolhida, e o clique leva direto à página do estudo. O nome da compra, no alto dela, leva à página da compra
+    p.clica("Avançar para a próxima etapa", vai=r"/documento\?processo=\d+&tipo=estudo_tecnico").confere("o estudo por escrever")
+    p.pg.locator(".fita a.nome").click()
+    p.pg.wait_for_url(re.compile(r"/compra\?processo="))
+    p.espera("Antes de escrever o estudo técnico, confirme").confere("compra aberta")
     assert "Ainda não foi escolhido" not in p.pg.inner_text("#conteudo")
     assert "Etapa 3 de 9" in p.pg.inner_text(".fita") and p.pg.locator(".historico-da-compra li", has_text="Modelo escolhido").count()
 
@@ -282,7 +304,7 @@ def test_o_ano_escrito_na_busca_nao_vira_fonte_e_a_pessoa_escolhe_na_lista(naveg
     p.confere("a fonte na lista")
     fontes.last.select_option("1600")
     assert mais.input_value().endswith("~1600")
-    p.clica("Confirmar e seguir", vai="^(?!.*completar)")
+    p.clica("Avançar para a próxima etapa", vai="^(?!.*completar)")
     valor = con.execute("SELECT valor FROM complemento_do_pedido WHERE assunto = 'dotacao' AND confirmado ORDER BY id DESC LIMIT 1").fetchone()["valor"]
     assert verba_da_compra.codigos(valor) == [da_lei[1], f"{codigo}.22600000", f"{fora}.1600"]
     assert not defeitos, "\n".join(defeitos)
@@ -306,7 +328,7 @@ def _o_servico_segue_sem_modelo(p):
     _troca_o_modelo(p)
     p.pg.get_by_role("button", name="Escrever sem modelo").first.wait_for()
     p.confere("modelo do serviço").clica("Escrever sem modelo", vai=r"/compra\?processo=")
-    p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")
+    p.espera("Antes de escrever o estudo técnico, confirme").confere("modelo escolhido")
 
 
 def _segue_sem_modelo(p):
@@ -321,24 +343,25 @@ def _segue_sem_modelo(p):
     _troca_o_modelo(p)
     p.clica("Escrever sem modelo")
     p.pg.wait_for_url(re.compile(r"/compra\?processo="))
-    p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")
+    p.espera("Antes de escrever o estudo técnico, confirme").confere("modelo escolhido")
 
 
 def _escolhe_a_parecida(p):
     _troca_o_modelo(p)
     p.pg.locator(".compras-parecidas .compra").first.wait_for()
     p.confere("compras parecidas").clica("Continuar com esta", vai=r"/compra\?processo=")
-    p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")
-    p.pg.locator(".modelo-da-compra", has_text="papel").wait_for()
+    p.espera("Antes de escrever o estudo técnico, confirme").confere("modelo escolhido")
+    p.pg.locator("#modelo-da-compra", has_text=re.compile("papel", re.I)).wait_for()
 
 
 def _escreve(p, botao):
     """Manda escrever e confere que o tempo dito é o que passou no relógio."""
-    p.clica(botao)
-    p.pg.wait_for_url(re.compile("/documento"))
-    p.confere("antes de escrever")
+    if "Confirmar" not in botao:          # no estudo, a forma e o tipo se confirmam na página da compra, e o mesmo clique manda escrever (ponto 73.7)
+        p.clica("Continuar")
+        p.pg.wait_for_url(re.compile("/documento"))
+        p.confere("antes de escrever")
     antes = time.monotonic()
-    p.clica(botao, exato=False)
+    p.clica(botao, exato=False, vai="/documento")
     p.espera("O sistema está escrevendo.").confere("escrevendo")
     p.pg.locator("text=/Escrito em/").first.wait_for(timeout=60_000)
     passou = time.monotonic() - antes
@@ -362,10 +385,20 @@ def _envia(p):
     p.pg.wait_for_url(re.compile(r"/compra\?processo="))
 
 
+def _painel(p, numero, nome):
+    """Um dos três botões que abrem embaixo da compra, na própria lista (02/01/2027)."""
+    p.pg.goto(p.site.raiz + "/compras")
+    p.pg.locator(f"#compra-{numero}").get_by_role("link", name=nome, exact=True).click()
+    p.pg.locator(f"#compra-{numero} .painel").wait_for()
+
+
 def _abre_da_lista(p):
     p.pg.goto(p.site.raiz + "/compras")
-    p.confere("lista").clica("Abrir a compra")
-    p.pg.wait_for_url(re.compile(r"/compra\?processo="))
+    p.confere("lista").pg.locator(".linha-compra a.br-button").first.click()          # Continuar já abre a etapa, e o nome da compra, no alto dela, leva à página da compra
+    p.pg.wait_for_url(re.compile(r"processo="))
+    if "/compra?" not in p.pg.url:
+        p.pg.locator(".fita a.nome").click()
+        p.pg.wait_for_url(re.compile(r"/compra\?processo="))
     return p.confere("compra")
 
 
@@ -388,19 +421,18 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     _abre_a_compra(dela, quem_abre == "central", site, servico)
     (_o_servico_segue_sem_modelo if servico else _segue_sem_modelo if quem_abre == "saude" else _escolhe_a_parecida)(dela)
 
-    # o responsável e o prazo, e o número do SEI
-    dela.pg.click("#etapa-estudo-tecnico [data-abre]")
-    dela.pg.fill("#resp-estudo-tecnico", "Sara Almeida")
-    dela.pg.fill("#prazo-estudo-tecnico", "30/12/2026")
-    dela.pg.click("#campos-estudo-tecnico button[type=submit]")
-    dela.pg.locator("#etapa-estudo-tecnico", has_text="Sara Almeida").wait_for()
-    dela.pg.fill("#c-sei", "2026.00012345-6")
-    dela.pg.click("#campos-sei button[type=submit]")
-    dela.pg.locator("#sei", has_text="2026.00012345-6").wait_for()
-    dela.confere("responsavel e prazo")
+    # o responsável e o prazo, no painel da lista
+    numero, da_compra = re.search(r"processo=(\d+)", dela.pg.url)[1], dela.pg.url
+    _painel(dela, numero, "Etapas, responsável e prazo")
+    dela.pg.click(f"#etapa-{numero}-estudo-tecnico [data-abre]")
+    dela.pg.fill(f"#resp-{numero}-estudo-tecnico", "Sara Almeida")
+    dela.pg.fill(f"#prazo-{numero}-estudo-tecnico", "30/12/2026")
+    dela.pg.click(f"#campos-{numero}-estudo-tecnico button[type=submit]")
+    dela.pg.locator(f"#etapa-{numero}-estudo-tecnico .resp", has_text="Sara Almeida").wait_for()
+    dela.confere("responsavel e prazo").pg.goto(da_compra)
 
     # o estudo técnico: escreve, corrige, escreve uma parte de novo, envia, volta com o motivo e é aprovado
-    _escreve(dela, "Escrever o estudo técnico")
+    _escreve(dela, "Confirmar e escrever o estudo técnico")
     _corrige(dela, 4, "A despesa corre por conta do orçamento da saúde.")          # o código da verba não se escreve aqui: ele tem o campo dele
     with dela.pg.expect_navigation(url=re.compile("#parte-2$")):         # a página de antes também diz "Escrito em", e o Enviar clicado nela se perdia quando a nova chegava
         dela.pg.click("#parte-2 .ferramentas button")
@@ -421,7 +453,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     aprova.pg.fill("#motivo", "Falta dizer para quantos meses é a compra.")
     aprova.confere("devolvendo").clica("Devolver à secretaria")
     aprova.pg.wait_for_url(re.compile(r"/compra\?processo="))
-    _abre_da_lista(dela).espera("Falta dizer para quantos meses é a compra.").clica("Corrigir e enviar", vai="/documento")
+    _abre_da_lista(dela).espera("Falta dizer para quantos meses é a compra.").clica("Continuar", vai="/documento")
     dela.confere("estudo devolvido")
     _corrige(dela, 1, "A compra atende a 12 meses de uso.")
     _envia(dela)
@@ -430,7 +462,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
 
     # os preços
     # o preço de cada item chega na página aberta, e o total vem com o último. As duas páginas mostram o valor que o banco calculou
-    valor = _valor_da_compra(_abre_da_lista(dela).clica("Conferir os preços", vai="/precos").espera("Valor da compra: R$"))
+    valor = _valor_da_compra(_abre_da_lista(dela).clica("Continuar", vai="/precos").espera("Valor da compra: R$"))
     dela.espera(valor)
     dela.confere("precos").clica("Enviar ao setor de compras")
     dela.pg.wait_for_url(re.compile(r"/compra\?processo="))
@@ -444,14 +476,14 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     _envia(dela)
     for nome, quem in (("Ler o termo de referência", aprova), ("Ler a requisição", central)):
         if nome == "Ler a requisição":
-            _abre_da_lista(dela).clica("Conferir e enviar", vai="tipo=requisicao")
+            _abre_da_lista(dela).clica("Continuar", vai="tipo=requisicao")
             _envia(dela.espera("Copie este texto e cole lá.").confere("requisicao").clica("Copiar o texto").espera("Texto copiado.").clica("Copiar a previsão de recursos").espera("Previsão copiada."))
         _abre_da_lista(quem).clica(nome, vai="/documento")
         quem.confere(nome).clica("Aprovar", dentro="#fim")
         quem.pg.wait_for_url(re.compile(r"/compra\?processo="))
 
     # há dinheiro: o botão só acende com o número da resposta
-    central.espera("Falta a CCOAF dizer se há dinheiro para a compra.").confere("ccoaf").clica("Registrar a resposta da CCOAF", vai="/liberacoes")
+    central.espera("Falta a CCOAF dizer se há dinheiro para a compra.").confere("ccoaf").clica("Continuar", vai="/liberacoes")
     assert central.pg.locator("#liberar button[type=submit]").is_disabled()
     central.pg.fill("#numero-da-liberacao", "77/2026")
     central.confere("liberacoes com a ccoaf").clica("Registrar que há dinheiro")
@@ -464,7 +496,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     central.clica("Minuta do contrato", dentro=".abas-do-edital", vai="tipo=minuta_do_contrato")
     central.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
     central.confere("minuta").clica("Mandar para o parecer", dentro="#fim")
-    central.espera("Falta o parecer do jurídico.").confere("juridico").clica("Registrar o parecer", vai="/liberacoes")
+    central.espera("Falta o parecer do jurídico.").confere("juridico").clica("Continuar", vai="/liberacoes")
 
     # das liberações a pessoa abre cada documento, e o Voltar traz de volta para elas
     for n in range(central.pg.locator(".para-abrir a").count()):
@@ -478,17 +510,17 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     central.pg.fill("#texto-da-liberacao", "Falta dizer o índice que corrige o preço.")
     central.pg.set_input_files("#arquivo-da-liberacao", {"name": "parecer.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4\n%%EOF"})
     central.espera("parecer.pdf").confere("parecer com correcoes").clica("Registrar e voltar ao edital")
-    central.espera("O jurídico pediu correções.").espera("Falta dizer o índice que corrige o preço.").confere("compra que voltou").clica("Corrigir e enviar", vai="tipo=edital")
+    central.espera("O jurídico pediu correções.").espera("Falta dizer o índice que corrige o preço.").confere("compra que voltou").clica("Continuar", vai="tipo=edital")
     _corrige(central.espera("O jurídico pediu correções.").confere("edital que voltou"), 2, "O preço é corrigido pelo IPCA depois de 12 meses.")
     # corrigido, o edital não volta ao jurídico: o setor de compras confere, o ordenador de despesas atesta, e depois a autoridade autoriza
-    central.clica("Mandar para a conferência das correções", dentro="#fim").espera("Falta conferir se as correções atendem ao parecer.").confere("conferencia").clica("Conferir as correções", vai="/liberacoes")
+    central.clica("Mandar para a conferência das correções", dentro="#fim").espera("Falta conferir se as correções atendem ao parecer.").confere("conferencia").clica("Continuar", vai="/liberacoes")
     central.confere("conferir as correcoes").clica("Registrar que atendem", vai="feito=atendidas").espera("Atesto que foram seguidas as recomendações jurídicas")
     assert central.pg.locator("#liberar button[type=submit]").is_disabled()          # quem atesta é o ordenador, e o registro diz quem assinou
     central.pg.fill("#texto-da-liberacao", "Secretária da pasta")
     central.confere("atestado").clica("Registrar o atestado", vai="feito=atestado").clica("Registrar a autorização", vai="/publicar")
 
     # só agora os números são obrigatórios, e a data da disputa já vem contada
-    central.espera("Faltam só os números.").confere("numeros")
+    central.espera("Faltam os números").confere("numeros")
     # o prazo é o do art. 18 do Decreto Municipal 973/2023, e o do serviço é maior que o do material
     assert central.pg.input_value("[name=dia_da_disputa]") == f'{regras_do_edital.calendario(tela_da_compra.agora().date(), "servico" if servico else "material").disputa:%d/%m/%Y}'
     assert central.pg.locator("#numeros button[type=submit]").is_disabled()
@@ -497,10 +529,13 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     central.clica("Gravar e deixar pronto para publicar")
     central.espera("O edital está pronto para publicar.").espera("26.0.000001234-5").confere("pronto")
     _abre_da_lista(dela).espera("O edital está pronto para publicar.").confere("pronto para a secretaria")
-    assert "Feito hoje" in dela.pg.inner_text("#etapa-pronto")            # a última etapa diz a hora, como as outras
+    _painel(dela, numero, "Etapas, responsável e prazo")
+    assert "Feito hoje" in dela.pg.inner_text(f"#etapa-{numero}-pronto")            # a última etapa diz a hora, como as outras
+    _abre_da_lista(dela)
     # o aviso de cada documento segue a etapa da compra: ninguém lê "falta enviar" num documento que já passou
-    dela.clica("Pedido", dentro=".etapas", exato=False, vai="tipo=pedido")
-    dela.espera("O pedido está pronto desde que foi aberto").espera("A compra está na etapa 9 de 9").confere("pedido no fim")
+    dela.clica("Pedido", dentro=".etapas", exato=False, vai=r"/completar\?processo=")
+    dela.espera("Os dados deste pedido não mudam mais.").confere("pedido no fim")
+    assert "Etapa 9 de 9" in dela.pg.inner_text(".fita")
     assert dela.pg.locator("#conteudo", has_text="Falta enviar").count() == 0
     assert not site.recusados, site.recusados
     assert not defeitos, "\n".join(dict.fromkeys(defeitos))
@@ -515,45 +550,49 @@ def test_duas_pessoas_na_mesma_etapa_e_nada_se_apaga(navegador, site, largura): 
     con = site.con()
     dona = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
     numero = site.chamar("pedido.abrir", {"usuario_id": dona, "secretaria": "saude", "itens": [{"tipo": None, "codigo": None, "quantidade": "10", "texto": "cadeira de escritório", "unidade": "unidade"}]})["id"]
-    endereco = f"{site.raiz}/compra?processo={numero}"
+    endereco = f"{site.raiz}/compras?processo={numero}&painel=etapas"          # o painel das etapas mora na lista desde 02/01/2027
+    da_etapa = f"{numero}-edital"
 
-    def escreve(p, nome=None, prazo=None, vai=""):
-        if not p.pg.locator("#campos-edital").is_visible():
-            p.pg.click("#etapa-edital [data-abre]")
+    def escreve(p, nome=None, prazo=None, diz=""):
+        """O painel grava sem trocar de página. `diz` é o aviso que a pessoa lê, e sem ele o envio não gravou."""
+        if not p.pg.locator(f"#campos-{da_etapa}").is_visible():
+            p.pg.click(f"#etapa-{da_etapa} [data-abre]")
         if nome is not None:
-            p.pg.fill("#resp-edital", nome)
+            p.pg.fill(f"#resp-{da_etapa}", nome)
         if prazo is not None:
-            p.pg.fill("#prazo-edital", prazo)
-        if not vai:
-            p.pg.click("#campos-edital button[type=submit]")
-            return
-        with p.pg.expect_navigation(url=re.compile(vai)):      # a espera começa antes do clique: a página nova tira o feito= do endereço assim que abre, e quem olha depois já não o vê
-            p.pg.click("#campos-edital button[type=submit]")
+            p.pg.fill(f"#prazo-{da_etapa}", prazo)
+        with p.pg.expect_response(lambda r: r.request.method == "POST" and "acao=anotar" in (r.request.post_data or "")) as chegou:
+            p.pg.click(f"#campos-{da_etapa} button[type=submit]")
+        assert chegou.value.status == 200 and chegou.value.json().get("aviso", "") == diz
+        if diz:
+            p.pg.locator(".ui-aviso").get_by_text(diz, exact=True).last.wait_for()
+            p.pg.locator(f"#campos-{da_etapa}").wait_for(state="hidden")          # a etapa foi trocada pela gravada, com o formulário fechado
 
     def nas_caixas(p):
-        return p.pg.input_value("#resp-edital"), p.pg.input_value("#prazo-edital")
+        return p.pg.input_value(f"#resp-{da_etapa}"), p.pg.input_value(f"#prazo-{da_etapa}")
     for p in (dele, dela):
         p.pg.goto(endereco)
-    escreve(dela, "Otto", "30/12/2027", vai="feito=anotou#")
-    escreve(dele, vai="feito=anotou_de_duas")
+    gravado, de_duas = tela_da_compra.AVISOS["anotou"], tela_da_compra.AVISOS["anotou_de_duas"]
+    escreve(dela, "Otto", "30/12/2027", diz=gravado)
+    escreve(dele, diz=de_duas)
     assert nas_caixas(dele) == ("Otto", "30/12/2027")
     # o mesmo campo: ele vê os dois valores, e o que ele escreveu continua na caixa
-    escreve(dela, prazo="10/01/2028", vai="feito=anotou#")
+    escreve(dela, prazo="10/01/2028", diz=gravado)
     escreve(dele, prazo="20/01/2028")
     dele.espera("Outra pessoa mudou o mesmo campo enquanto você escrevia.").espera("outra pessoa gravou 10/01/2028").confere("as duas mudaram o prazo")
     assert nas_caixas(dele) == ("Otto", "20/01/2028")
-    escreve(dele, vai="feito=anotou#")
+    escreve(dele, diz=gravado)
     # ele escreve um nome, desiste e sai. A secretaria troca o nome, e o voltar do navegador mostra o nome de agora
     dele.pg.goto(endereco)
-    dele.pg.click("#etapa-edital [data-abre]")
-    dele.pg.fill("#prazo-edital", "25/01/2028")
+    dele.pg.click(f"#etapa-{da_etapa} [data-abre]")
+    dele.pg.fill(f"#prazo-{da_etapa}", "25/01/2028")
     dele.pg.goto(f"{site.raiz}/compras")
     dela.pg.goto(endereco)
-    escreve(dela, "Olga", "30/01/2028", vai="feito=anotou#")
+    escreve(dela, "Olga", "30/01/2028", diz=gravado)
     dele.pg.go_back()
-    dele.pg.wait_for_url(re.compile(r"/compra\?processo="))
+    dele.pg.wait_for_url(re.compile(r"/compras\?processo=.*painel=etapas"))
     dele.pg.wait_for_load_state()
-    escreve(dele, vai="feito=anotou")
+    escreve(dele, diz=gravado)
     dela.pg.goto(endereco)
     assert nas_caixas(dela) == ("Olga", "30/01/2028")
-    assert [d for d in defeitos if "400" not in d] == [] and [r[2] for r in site.recusados] == [400]
+    assert defeitos == [] and site.recusados == []          # o conflito volta na própria etapa, e não é mais uma recusa do servidor

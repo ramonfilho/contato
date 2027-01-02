@@ -15,7 +15,7 @@ import datetime as dt
 import re
 from typing import Any
 
-from contato import estudo_dispensado, forma_da_compra
+from contato import estudo_dispensado, falta_no_pedido, forma_da_compra
 from contato import etapas_da_compra as etapas
 from contato import obra
 from contato import tabela_dos_precos
@@ -66,17 +66,20 @@ def por_preencher(partes: list[dict[str, Any]]) -> list[tuple[int, str]]:
 
 
 def ainda_se_preenche(compra: dict[str, Any], tipo: str) -> bool:
-    """Se os dados deste papel ainda mudam: os do pedido até a pesquisa de preços, e os da requisição até a aprovação. Depois disso ninguém os escreve, e o papel sai com a falta marcada,
+    """Se os dados deste papel ainda mudam: os do pedido até a compra ficar pronta para publicar, e os da requisição até a aprovação. Depois disso ninguém os escreve, e o papel sai com a falta marcada,
     porque a CCOAF precisa dele para responder (31/12/2026)."""
     if tipo == "pedido":
-        from contato import complemento_do_pedido  # só aqui: a regra de até quando o pedido muda é dele
-        return complemento_do_pedido.ainda_muda(compra["processo"]["etapa"])
+        return not compra.get("cancelada") and not (etapas.DO_BANCO.get(compra["processo"]["etapa"]) == "pronto" and etapas.numeros_gravados(compra))
     return tipo != "requisicao" or etapas.estado_do_documento(compra, tipo) != "aprovado"
 
 
 def o_que_segura(compra: dict[str, Any], tipo: str, partes: list[dict[str, Any]]) -> list[tuple[int, str]]:
     """O que falta e alguém ainda pode preencher, no formato de por_preencher. Enquanto houver algum, o papel não sai."""
     faltam = por_preencher([p for p in partes if p["titulo"] != SO_DO_SISTEMA]) if tipo in SO_COMPLETO else []
+    if tipo == "pedido":          # o cargo de uma conta apagada ninguém preenche, e ele sai marcado
+        faltam = [f for f in faltam if not re.fullmatch(r"(?:o cargo|a matrícula|o cargo e a matrícula)", f[1])]
+        if not faltam and ainda_se_preenche(compra, tipo):          # o campo vazio que não deixa marca no papel, como quem pede na compra que o setor abriu
+            faltam = [(1, falta_no_pedido.NOMES[c]) for c in falta_no_pedido.falta(compra)]
     return faltam if not faltam or ainda_se_preenche(compra, tipo) else [f for f in faltam if f[1].endswith(NO_CADASTRO)]
 
 
@@ -186,6 +189,9 @@ def _pessoa(compra: dict[str, Any], etapa: str) -> dict[str, str]:
     """Quem responde pela etapa: o responsável escrito nela ou, sem ele, quem enviou por último. A aprovação escreve o que faltava (compra_em_andamento.andar), e por isso mudar o
     cadastro depois não troca o nome no documento aprovado. O cargo e a matrícula vêm do cadastro."""
     pessoas = compra.get("pessoas", {})
+    if etapa == "pedido" and compra.get("campos", {}).get(etapa, {}).get(falta_no_pedido.QUEM_PEDE):
+        escolhida = falta_no_pedido.responsavel(compra)
+        return {c: escolhida.get(c) or "" for c in _EM_BRANCO}
     nome = compra.get("campos", {}).get(etapa, {}).get("responsavel", "")
     enviou = compra["processo"].get("aberto_por") if etapa == "pedido" or etapa == estudo_dispensado.ETAPA and estudo_dispensado.sem_estudo_novo(compra) else etapas.quem_enviou(compra, etapa)
     achada = next((p for p in pessoas.values() if p["nome"] == nome), None) if nome else pessoas.get(str(enviou))
@@ -237,7 +243,8 @@ def e_rascunho(compra: dict[str, Any], tipo: str) -> bool:
         return False
     if tipo == MAPA:
         s = etapas.situar(compra)
-        return s["etapa"] == "pesquisa-de-precos" and s["momento"] in ("conferir", "corrigir")
+        antes = etapas.ORDEM[s["etapa"]] < etapas.ORDEM["pesquisa-de-precos"]          # os preços são procurados adiantado, e até a etapa deles o mapa não existe para ninguém
+        return antes or s["etapa"] == "pesquisa-de-precos" and s["momento"] in ("conferir", "corrigir")
     return etapas.estado_do_documento(compra, tipo) in ("nao", "escrevendo", "pronto", "devolvido")
 
 
