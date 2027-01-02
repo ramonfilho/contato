@@ -352,7 +352,7 @@ ESPERA_DA_LINHA = "Procurando o item no catálogo."
 LINHA_SEM_RESPOSTA = "O catálogo não respondeu em 3 tentativas. O seu texto está guardado."
 ITEM_CONTINUA = "O item que você escolheu continua nesta linha: {item}."      # a consulta não respondeu, e a descrição dele não está na página
 # no lugar de Abrir pedido, enquanto falta alguma coisa numa linha. O botão não aceita o clique, e abre no primeiro quando não falta nada (Ramon, 01/01/2027, às 14:36)
-NO_BOTAO = {"texto": "Falta procurar a linha {n}", "procura": "Procurando o item da linha {n}", "escolha": "Escolha o item da linha {n}", "termo": "Falta procurar o termo da linha {n}"}
+NO_BOTAO = {"secretaria": "Escolha a secretaria", "texto": "Falta procurar a linha {n}", "procura": "Procurando o item da linha {n}", "escolha": "Escolha o item da linha {n}", "termo": "Falta procurar o termo da linha {n}"}
 ITEM_REPETIDO = "Este item já está na linha {n}. Cada item do Catálogo Federal entra uma vez só no pedido."
 TEXTO_REPETIDO = "Este texto já está na linha {n}. Cada item entra uma vez só no pedido."
 TEXTO_MUDOU = "Confira o item desta linha, porque o texto mudou depois da sua escolha."      # o modelo não respondeu para o texto novo, e o item dela ficou (28/12/2026)
@@ -498,7 +498,7 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
     no_botao = " ".join(f'data-botao-{k}="{_e(v)}"' for k, v in NO_BOTAO.items())
     # o número da página (pagina) é o do pacote de interface: o mesmo pedido enviado de novo, depois de uma queda, leva o mesmo número, e o banco devolve o processo já gravado
     # sem JavaScript, o Enter aciona o primeiro botão do formulário: ele procura os itens, e nunca abre o pedido
-    form = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Pedido" autocomplete="off" data-ui-primeiro-campo data-ui-rascunho="{_e(troca["rascunho"]) if troca else "pedido"}" data-ui-numero="pagina" data-pedido="{CONSULTAS_JUNTAS_DO_PEDIDO}" data-teto="{LINHAS_DO_PEDIDO}" data-corte-da-ia="{ia_sem_resposta.CORTE_DA_TELA_S}" '
+    form = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Pedido" autocomplete="off" data-ui-primeiro-campo{"" if troca else " data-ui-abre-vazio"} data-ui-rascunho="{_e(troca["rascunho"]) if troca else "pedido"}" data-ui-numero="pagina" data-pedido="{CONSULTAS_JUNTAS_DO_PEDIDO}" data-teto="{LINHAS_DO_PEDIDO}" data-corte-da-ia="{ia_sem_resposta.CORTE_DA_TELA_S}" '
             f'data-espera="{_e(ESPERA_DA_LINHA)}" data-item-continua="{_e(ITEM_CONTINUA)}" data-sugere="Para este texto, o sistema sugere" data-sugere-trocar="Trocar por este item" data-ficar="Ficar com o item da linha" data-texto-mudou="{_e(TEXTO_MUDOU)}" data-troca-sem-resposta="{_e(TROCA_SEM_RESPOSTA)}" '
             f'data-item-repetido="{_e(ITEM_REPETIDO)}" data-texto-repetido="{_e(TEXTO_REPETIDO)}" {no_botao} data-trocado="{_e(ITEM_TROCADO)}" data-mesmo-assim="{_e(CONTINUAR_MESMO_ASSIM)}" data-sem-este="{_e(CONTINUAR_SEM_ESTE)}" data-voltar-atras="{_e(VOLTAR_ATRAS)}" data-falta-n="{_e(FALTA_A_QUANTIDADE)}" data-falta-t="{_e(FALTA_O_TEXTO)}" data-falta-tudo="{_e(FALTA_TUDO)}" data-eliminada="{_e(LINHA_ELIMINADA)}">'
             '<button type="submit" name="acao" value="encaixar" hidden formnovalidate>Encontrar no catálogo</button>'

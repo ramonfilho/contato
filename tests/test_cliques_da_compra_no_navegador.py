@@ -26,6 +26,7 @@ from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture d
 
 playwright = pytest.importorskip("playwright.sync_api")
 
+SEGUE_SEM_ESTUDO = "Confirmar e seguir sem o estudo técnico"          # o botão da página da compra quando a forma não pede estudo
 DE_QUEM = {"secretaria": "saude", "compras": "central", "aprovador": "ana", "orcamento": "ccoaf", "juridico": "juridico", "ressalvas": "central", "ordenador": "central", "autoridade": "autoridade"}
 
 
@@ -108,6 +109,11 @@ def _completa_o_edital(site, central, compra):  # noqa: F811
                 site.chamar("documento.corrigir_parte", {"usuario_id": central, "processo_id": compra, "tipo": tipo, "ordem": p["ordem"], "sobre": p["id"], "texto": re.sub(r"\[FALTA:[^\]]+\]", "15/01/2027", p["texto"])})
 
 
+def _a_forma_sugerida(p):
+    """A forma da compra já vem com a sugestão do sistema, assim que os preços chegam (ponto 73.7)."""
+    p.pg.wait_for_function("() => { const f = document.querySelector('#forma_da_compra'); return !!f && !!f.value; }")
+
+
 def _um_passo(p, s, compra, site, ids, ressalva, chegou):  # noqa: F811
     """O que a página pede agora, pelo caminho mais curto dela."""
     etapa, momento = s["etapa"], s["momento"]
@@ -124,6 +130,12 @@ def _um_passo(p, s, compra, site, ids, ressalva, chegou):  # noqa: F811
     if etapa == "modelo":
         p.pg.locator("[name=modelo_da_compra]:checked").wait_for(state="attached")
         p.clica("Continuar", dentro="#responder")
+    elif etapa == "estudo-tecnico" and momento == "escrever":          # quem concorda com a forma e o tipo confirma os dois num clique, e o mesmo clique manda escrever o estudo
+        _a_forma_sugerida(p)
+        p.clica(p.pg.locator("#responder button[type=submit]").inner_text().strip(), dentro="#responder", espera=r"/(documento|compra)\?processo=")
+        if "/documento" in p.pg.url:
+            p.pg.locator("text=/Escrito em/").first.wait_for(timeout=60_000)
+            p.clica(p.pg.locator("#fim form button.primary").first.inner_text().strip(), dentro="#fim", espera=r"/compra\?processo=")
     elif momento == "escrever":
         abre(CONTINUAR, "/documento")
         p.clica(s["botao"], espera="/documento")
@@ -207,7 +219,7 @@ def _o_modelo_confere(site):  # noqa: F811
 
 def percorre(navegador, site, largura, *, quantidade="1.000", ressalva=False, repetida=False, sem_estudo=False, segunda=False, emergencia=""):  # noqa: F811
     """{quem: {cliques, telas, escritos, passos}} de uma compra inteira, e os defeitos vistos no caminho. `segunda` leva antes outra compra igual até o fim, sem contar. `repetida` é a compra que já tem o
-    estudo na base, e `sem_estudo` a que segue com a justificativa aprovada no lugar dele. `emergencia` é o motivo de quem muda a forma na página da compra."""
+    estudo na base, e `sem_estudo` a que segue com a justificativa aprovada no lugar dele. `emergencia` é o motivo de quem muda a forma na página da compra. Desde 02/01/2027 nada anda sozinho: a pessoa confirma a forma e o tipo antes do estudo."""
     defeitos: list[str] = []
     _o_modelo_confere(site)
     if not repetida:
@@ -234,38 +246,40 @@ def percorre(navegador, site, largura, *, quantidade="1.000", ressalva=False, re
         if not dela.pg.input_value("#endereco"):
             dela.pg.fill("#endereco", "Rua Dois, 225, Centro")
         assert dela.pg.locator("[name=dotacao][value^='1131.']:checked").count() == 1, "a verba sugerida já vem marcada, e quem concorda não clica nela"
+        dela.pg.locator("label[for=aconteceu-1]").click()
+        for campo, valor in (("cargo", "Assistente"), ("matricula", "123")):          # só na primeira vez, de quem ainda não tem os dois no cadastro
+            if dela.pg.locator(f"#quem_pede_{campo}").is_visible():
+                dela.escreve(f"#quem_pede_{campo}", valor)
         dela.pg.locator("[name=plano][value=sim]").check()
         dela.pg.locator("[name=modelo_da_compra]:checked").wait_for(state="attached")          # a melhor já vem escolhida, e o clique de baixo a confirma
-        dela.pg.get_by_role("button", name="Confirmar e seguir").click()
+        dela.pg.get_by_role("button", name="Avançar para a próxima etapa").click()
         try:
             dela.pg.wait_for_url(re.compile(r"/(compra|compras-parecidas)\?processo="))
         except playwright.TimeoutError:
             raise AssertionError(dela.pg.inner_text("#conteudo")[:1500]) from None
-        dela.cliques, dela.passos = 4, ["Novo pedido", "Abrir pedido", "A compra está no plano", "Confirmar e seguir"]
+        dela.cliques, dela.passos = 5, ["Novo pedido", "Abrir pedido", "O estoque acabou", "A compra está no plano", "Avançar para a próxima etapa"]
         dela.pg.wait_for_load_state()
         dela.foto("confirmou")
         compra = max(l["id"] for l in site.con().execute("SELECT id FROM processo").fetchall())
         if emergencia:
-            dela.pg.locator("[data-abre=campos-forma]").click()
-            dela.pg.locator("label[for=forma-emergencia]").click()
+            _a_forma_sugerida(dela)
+            dela.pg.select_option("#forma_da_compra", "emergencia")
             dela.cliques += 2
-            dela.passos += ["Mudar a forma da compra", "Emergência"]
+            dela.passos += ["Forma da compra", "Emergência"]
             dela.escreve("#motivo-da-forma", emergencia)
-            dela.clica("Salvar", dentro="#campos-forma")
+            dela.clica(SEGUE_SEM_ESTUDO, dentro="#responder", espera=r"/compra\?processo=")
         ate, antes = time.monotonic() + 400, "saude"
         while time.monotonic() < ate:
             lida = site.chamar("compra.ler", {"usuario_id": ids["central"], "processo_id": compra})
             s = etapas.situar(lida)
             if s["momento"] == "pronto":
                 break
-            if sem_estudo and s["etapa"] == "estudo-tecnico" and s["momento"] == "escrever":                         # o sistema anda sozinho: a página aberta pede, e ninguém clica
-                time.sleep(0.2)
-                continue
             agora = DE_QUEM[s["vez"]]
             _um_passo(gente[agora], s, compra, site, ids, ressalva, agora != antes)
             antes = agora
         else:
             raise AssertionError((s["etapa"], s["momento"]))
+        assert (SEGUE_SEM_ESTUDO in dela.passos) is bool(sem_estudo or emergencia), dela.passos
     return {n: {"cliques": p.cliques, "telas": p.telas, "escritos": p.escritos, "passos": p.passos} for n, p in gente.items()}, defeitos
 
 

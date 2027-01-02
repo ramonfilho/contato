@@ -332,7 +332,11 @@
         if (semAFrase || deAntes) {
           e.preventDefault(); e.stopImmediatePropagation();
           if (semAFrase) { pronta.click(); voltou.hidden = false; }
-          todos('[data-voltou-a-frase],[data-voltou-de]', completar).filter(function (l) { return l.offsetParent; })[0].parentNode.scrollIntoView({ block: 'center' }); return;
+          // o campo que voltou fica no meio da tela, com o aviso à vista, o contorno (compra.css) e o cursor nele
+          var lugar = todos('[data-voltou-a-frase],[data-voltou-de]', completar).filter(function (l) { return l.offsetParent; })[0].closest('.obrigatorio');
+          var campo = todos('textarea,input[type="text"]', lugar).filter(function (c) { return c.offsetParent; })[0];
+          lugar.scrollIntoView({ block: 'center' }); if (campo) { campo.focus({ preventScroll: true }); }
+          return;
         }
         var b = e.submitter, faltam = e.target === completar && !(b && b.value === 'seguir') && !um.seguir ? porPreencher() : [];
         if (e.target === completar && semModelo() && asTres.getAttribute('data-escolhida') === 'sem_modelo') { segueSemModelo(); }      // ela já tinha escolhido seguir sem
@@ -576,6 +580,32 @@
     abreOPainel(linha, fecha || botao.getAttribute('aria-expanded') === 'true' ? '' : botao.getAttribute('data-painel'));
     if (fecha) { botao.focus({ preventScroll: true }); linha.scrollIntoView({ block: 'nearest' }); }
   });
+  // os pedidos que a pessoa começou e não abriu, no alto da lista. O Novo pedido abre sempre vazio, e é daqui que o texto volta
+  var metade = $('[data-pela-metade]');
+  function mostraPelaMetade() {
+    var lista = $('ul', metade);
+    lista.textContent = '';
+    UI.guardados('pedido').forEach(function (g) {
+      var campos = {}, quando = new Date(g.quando), li = document.createElement('li'), dito = document.createElement('div'), nome = document.createElement('strong'), hora = document.createElement('span');
+      g.valores.forEach(function (v) { campos[v[0]] = String(v[2] || '').trim(); });
+      var itens = Object.keys(campos).filter(function (k) { return /^t_\d+$/.test(k) && campos[k]; }).map(function (k) { return (campos['n' + k.slice(1)] + ' ' + campos[k]).trim(); });
+      if (!itens.length) return;      // só a secretaria ou a quantidade: não há pedido escrito
+      var titulo = itens.length > 2 ? itens.slice(0, 2).join(', ') + ' e mais ' + (itens.length - 2) : itens.join(' e ');
+      var segue = document.createElement('a'), tira = document.createElement('button');
+      nome.textContent = titulo;
+      hora.textContent = 'Escrito em ' + quando.toLocaleDateString('pt-BR') + ', às ' + quando.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + '. O pedido ainda não foi aberto.';
+      segue.className = 'br-button primary small'; segue.textContent = 'Continuar'; segue.href = metade.getAttribute('data-pela-metade') + '?rascunho=' + encodeURIComponent(g.id); segue.setAttribute('aria-label', 'Continuar o pedido ' + titulo);
+      tira.className = 'br-button secondary small'; tira.type = 'button'; tira.textContent = 'Eliminar'; tira.setAttribute('aria-label', 'Eliminar o pedido ' + titulo);
+      tira.addEventListener('click', function () {
+        UI.pergunta({ titulo: 'Eliminar este pedido pela metade?', texto: 'O que você escreveu em "' + titulo + '" não volta.', sim: 'Eliminar', nao: 'Não eliminar', perigo: true }).then(function (r) {
+          if (r === 'sim') { UI.eliminaGuardado('pedido', g.id); mostraPelaMetade(); }
+        });
+      });
+      dito.append(nome, hora); li.append(dito, segue, tira); lista.append(li);
+    });
+    metade.hidden = !lista.children.length;
+  }
+  if (metade) { mostraPelaMetade(); window.addEventListener('pageshow', function (e) { if (e.persisted) mostraPelaMetade(); }); }
   // gravou o responsável ou o prazo: só aquela etapa, a frase da compra e o aviso dela no alto são trocados
   document.addEventListener('ui:gravado', function (e) {
     var d = e.detail, etapa = e.target.closest('.lista-etapas li'), linha = e.target.closest('.linha-compra');

@@ -11,14 +11,25 @@ import pathlib
 import sys
 
 PEDACOS = 4
-# segundos de cada arquivo demorado no GitHub (o trabalho final escreve a lista de novo a cada rodada). Os outros contam por teste
+# segundos de cada arquivo demorado no GitHub, medidos em 02/01/2027 (o trabalho final escreve a lista de novo a cada rodada). Os outros contam por teste
 SEGUNDOS = {f"tests/test_{a}.py": s for a, s in {
-    "compras_para_escolher": 191, "campos_limpos": 115, "ligacao_do_plano": 110, "bancada_da_busca": 102,
-    "documentos_diarios_na_nuvem": 97, "login_por_secretaria": 95, "normas_por_artigo": 59, "dado_de_teste": 51,
-    "python_da_nuvem": 44, "pacote_de_interface": 39, "pesquisa_de_precos": 39, "partes_no_banco": 37, "modelo": 34,
-    "receita_spark": 30, "leitura_da_ligacao": 30, "migracoes": 28, "carga_mapa": 26, "recusas_no_banco": 26,
-    "processo_da_compra": 25, "busca_no_texto_dos_documentos": 25, "conexao_da_funcao": 24,
-    "exigencias_das_decisoes": 22, "busca_e_custo_do_piloto": 21, "situacao_mesma_resposta": 20}.items()}
+    "campos_limpos": 875, "forma_da_compra": 373, "fonte_do_dinheiro": 343, "dotacao_da_compra": 341, "percurso_dos_quatro_documentos": 181,
+    "obra": 168, "fonte_no_texto_dos_documentos": 163, "compras_para_escolher": 147, "bancada_da_busca": 142, "compra_em_andamento": 130,
+    "tela_dos_precos": 129, "login_por_secretaria": 126, "python_da_nuvem": 107, "redator_na_nuvem": 100, "envio_unico": 97,
+    "pedido_pelo_catalogo": 97, "documentos_da_compra": 93, "documentos_diarios_na_nuvem": 82, "compras_piloto": 80, "requisicao_e_liberacoes": 77,
+    "compras_leitor": 72, "ligacao_do_plano": 67, "busca_geral_rapida": 64, "exigencias_do_edital": 64, "precos_firmes": 63, "base_de_leitura": 62,
+    "partes_no_banco": 62, "dado_de_teste": 61, "telas_das_liberacoes": 61, "busca_no_texto_dos_documentos": 60, "empresas_consultadas": 60,
+    "quem_cria_acessos": 59, "baixar_e_avisos_pela_tela": 56, "pagamentos_do_municipio": 53, "consertos_do_qa": 51, "carga_mapa": 50,
+    "senha_esquecida": 49, "conta_dos_precos": 43, "busca_e_custo_do_piloto": 42, "troca_da_senha": 41, "complemento_pela_tela": 40,
+    "situacao_mesma_resposta": 40, "registro_das_acoes_da_compra": 39, "respostas_guardadas": 39, "tela_da_compra": 39, "isolamento_pelo_plano": 36,
+    "processo_da_compra": 36, "modelo": 35, "dados_do_teste": 34, "orgaos_do_cliente": 34, "pesquisa_de_precos": 34, "normas_por_artigo": 33,
+    "sorteio_dos_leitores": 33, "estudo_da_compra_repetida": 32, "perda_do_escrito": 32, "edital": 30, "modelo_em_tres": 30,
+    "pedido_comprido_nas_parecidas": 30, "busca_fora_de_contagem": 29, "conexao_da_funcao": 28, "compra_parecida_na_captacao": 27,
+    "capa_do_edital": 26, "catalogo_das_normas": 26, "troca_do_dado": 26, "chamadas_de_ia": 25, "conferencia_dos_numeros": 25,
+    "encaixe_gabarito": 25, "pacote_de_interface": 25, "verba_com_os_cortes": 25, "compras_pela_lista_da_captacao": 24, "leis_guardadas": 24,
+    "preparo_dos_precos": 24, "registro_de_acesso": 24, "leitura_da_ligacao": 23, "sinais_dos_numeros_chegam": 23, "tela_velocidade": 23,
+    "exigencias_das_decisoes": 22, "ficha_do_termo": 22, "ressalva_do_juridico": 22, "resumo_do_catalogo": 22, "versoes_e_citadas_das_normas": 22,
+    "busca_em_paralelo": 21, "leitura_do_modelo": 21, "porta_do_cpf": 21}.items()}
 POR_TESTE = 0.1
 EM_SERIE = 100   # os testes em série param os 4 trabalhadores do pedaço 1 por uns 25 segundos
 rodou = collections.Counter()   # segundos por arquivo, no processo que comanda os trabalhadores

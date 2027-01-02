@@ -108,8 +108,10 @@ def test_do_pedido_aberto_ao_documento_da_demanda_em_dois_cliques(con, fonte, sa
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
     assert "data-perguntar" not in corpo
     campos = _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "seguir", "endereco": "Rua Dois, 225", "aconteceu": "contrato"}
-    recusa = tratar(fonte, "/completar", "POST", campos | {"data": "01/01/2020"}, sessao=saude)
-    assert 'value="01/01/2020"' in recusa["body"] and 'value="31/02/2099"' in tratar(fonte, "/completar", "POST", campos | {"data": "31/02/2099"}, sessao=saude)["body"]
+    # quem confirma com tudo preenchido é recusada pelo dia que não vale. Quem segue sem preencher não é (02/01/2027)
+    cheio = campos | {"acao": "confirmar", "partes": "1", "prazo_dias": "10", "dotacao": segunda, "quem_pede": "fora", "quem_pede_nome": "Rosa Lima", "quem_pede_cargo": "Assistente", "quem_pede_matricula": "123"}
+    recusa = tratar(fonte, "/completar", "POST", cheio | {"data": "01/01/2020"}, sessao=saude)
+    assert 'value="01/01/2020"' in recusa["body"] and 'value="31/02/2099"' in tratar(fonte, "/completar", "POST", cheio | {"data": "31/02/2099"}, sessao=saude)["body"]
     assert recusa["statusCode"] == 400 and "já passou" in recusa["body"] and 'value="sim" checked' in recusa["body"]
     sem_o_plano = tratar(fonte, "/completar", "POST", {k: v for k, v in campos.items() if k != "plano"} | {"acao": "confirmar"}, sessao=saude)
     assert sem_o_plano["statusCode"] == 400 and re.search(r"data-pergunta-do-que-falta.*?Plano anual.*?deseja seguir sem preencher", sem_o_plano["body"], re.S), "a página pergunta antes de seguir"

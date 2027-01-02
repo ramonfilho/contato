@@ -7,6 +7,7 @@ O que acontece: cada formulário é enviado duas vezes, com os valores limpos e 
 Saída: as mesmas chamadas ao banco nas duas vezes, e nenhum campo escrito no código das telas que o teste não tenha encontrado numa página."""
 from __future__ import annotations
 
+import datetime as dt
 import html
 import re
 import threading
@@ -17,7 +18,7 @@ from urllib.parse import urlencode, urlsplit
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, processo_da_compra
+from contato import chamadas_de_ia, db, falta_no_pedido, fornecedores_na_tela, nuvem, processo_da_compra, tela_das_intencoes, tela_de_quem_pede
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
@@ -188,6 +189,28 @@ def _com_a_justificativa_por_escrever(con):
     return compra
 
 
+def _com_a_divisao_por_confirmar(con):
+    """O pedido de um item que se divide em tamanhos: a página dele pede a quantidade de cada um e a confirmação."""
+    dela = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
+    compra = compras_banco.executar(con, "pedido.abrir", {"usuario_id": dela, "secretaria": "saude", "itens": [{"tipo": None, "codigo": None, "quantidade": "40", "texto": "camiseta de malha", "unidade": "unidade"}]})["id"]
+    assert [v["nome"] for v in compras_banco.executar(con, "complemento.ler", {"usuario_id": dela, "processo_id": compra})["pedido"]["variacoes"]] == ["tamanho"]
+    return compra
+
+
+def _com_outro_orgao_comprando(con):
+    """Outro órgão abre registro de preços do mesmo item: a página da compra pergunta, antes do estudo técnico, se a secretaria entra junto."""
+    chamar = lambda op, argumentos: compras_banco.executar(con, op, argumentos)  # noqa: E731
+    dela = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
+    chamar("intencoes.conferir", {"lista": [{"unidade": "070014", "ano": 2026, "sequencial": 22, "orgao": "Um órgão de teste", "titulo": "Canetas", "aberta_em": None, "fim_em": (dt.date.today() + dt.timedelta(days=30)).isoformat(), "valor": 100}]})
+    chamar("intencoes.gravar", {"unidade": "070014", "ano": 2026, "sequencial": 22, "itens": [
+        {"codigo": "material 1003", "nome": "Caneta", "quantidade": 100, "unidade": "Unidade", "valor": 1, "sigilo": False, "lugares": [{"municipio": "Contagem", "uf": "MG", "quantidade": 100}]}]})
+    compra = chamar("pedido.abrir", {"usuario_id": dela, "secretaria": "saude", "itens": [
+        {"tipo": "material", "codigo": 1003, "quantidade": "2", "texto": "caneta", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "caneta"}}]})["id"]
+    chamar("compras_para_escolher.escolher", {"usuario_id": dela, "processo_id": compra, "tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "caneta"})
+    chamar("complemento.confirmar", {"usuario_id": dela, "processo_id": compra, **CONFIRMA})
+    return compra
+
+
 def _com_um_nome_para_conferir(con):
     """O teste acabou há 31 dias, o aviso saiu há 8, e o nome de uma palavra só de uma conta está num texto: é quando a página Dados do teste mostra a lista de nomes."""
     con.execute("UPDATE usuario SET nome = 'Rosa' WHERE email = 'saude@teste.invalid'")
@@ -214,6 +237,16 @@ def _nas_ultimas_etapas(con, monkeypatch, quem):
         yield parada, casa._levar(fonte, quem, compra, parada)
 
 
+ANDADAS = []          # os formulários que a caminhada inteira achou, de uma visita em cada linha
+
+
+def _achados(con, monkeypatch):
+    """Os formulários de todas as páginas. A caminhada leva minutos, e quem só olha o que ela achou usa a do primeiro teste. Rodado sozinho, o teste anda."""
+    if not ANDADAS:
+        _todos(con, monkeypatch)
+    return [achado for vistos in ANDADAS for achado in vistos]
+
+
 def _todos(con, monkeypatch):
     visitas = [Visita(con, monkeypatch)]
     visitas[0].andar(f"{BASE}/entrar?volta={BASE}/pedido")                              # quem perdeu a sessão entra e volta para a página em que estava
@@ -224,6 +257,8 @@ def _todos(con, monkeypatch):
             compra = _com_um_estudo_escrito(con)
             visitas[-1].andar(f"{BASE}/documento?processo={compra}&tipo=estudo_tecnico&de=compra")
             visitas[-1].andar(f"{BASE}/compra?processo={_com_a_justificativa_por_escrever(con)}")
+            visitas[-1].andar(f"{BASE}/completar?processo={_com_a_divisao_por_confirmar(con)}")
+            visitas[-1].andar(f"{BASE}/compra?processo={_com_outro_orgao_comprando(con)}")
             visitas[-1].andar(f"{BASE}/completar?processo={compra}&so=verba")          # a página do campo único, que só aparece num link quando a compra já passou dos preços
         else:
             _com_um_nome_para_conferir(con)
@@ -232,10 +267,18 @@ def _todos(con, monkeypatch):
         visitas[-1].andar(f"{BASE}/")
         for tipo in parecidas.TIPOS:                                                   # a etapa de cada documento, que o processo de teste ainda não alcançou
             visitas[-1].andar(f"{BASE}/compras-parecidas?processo=1&tipo={tipo}&trocar=1")
+    ANDADAS[:] = [list(v.vistos.values()) for v in visitas]
     return visitas
 
 
+# o campo que o código escreve por um nome guardado, e o nome que chega à página. O número do item some dos dois lados
+ESCRITOS_POR_NOME = {"{CAMPO}": {tela_das_intencoes.CAMPO}, "{QUEM_PEDE}": {falta_no_pedido.QUEM_PEDE}, "{QUEM_PEDE}_{c}": {f"{falta_no_pedido.QUEM_PEDE}_{c}" for c, _, _ in tela_de_quem_pede.CAMPOS},
+                     "v{n}ok": {"vnok"}, "v{n}pede": {"vnpede"}}
+
+
 def _sem_numero(campo):
+    if item := re.fullmatch(r"v\d+(ok|pede)", campo):
+        return f"vn{item[1]}"
     return re.sub(r"\d+$", "n", campo) if "_" in campo else campo
 
 
@@ -260,26 +303,27 @@ def test_a_marca_invisivel_em_qualquer_campo_de_qualquer_formulario_nao_muda_o_q
 
 
 def test_nenhum_campo_escrito_no_codigo_das_telas_ficou_fora_do_percurso(con, monkeypatch):
-    achados = {_sem_numero(campo) for v in _todos(con, monkeypatch) for _, _, valores, _ in v.vistos.values() for campo in valores}
+    achados = {_sem_numero(campo) for _, _, valores, _ in _achados(con, monkeypatch) for campo in valores}
     no_codigo = set()
     for arquivo in FONTES:
         texto = arquivo.read_text(encoding="utf-8")
         no_codigo |= {re.sub(r"\{n\}$", "n", nome) for nome in re.findall(r'<(?:input|textarea|select|button)\b[^>]*?\bname="([^"]+)"', texto)}
         no_codigo |= set(re.findall(r'_campo_select\("[^"]+", "([^"]+)"', texto))
+    assert ESCRITOS_POR_NOME.keys() <= no_codigo
+    no_codigo = {certo for nome in no_codigo for certo in ESCRITOS_POR_NOME.get(nome, {nome})}
     assert no_codigo - achados - {"{nome}", "{k}", "{_e(k)}", "{c}", "{id_}", "v{v["} - {"volta", "v_n"} == set()    # os seis são moldes, e os nomes que eles recebem estão no percurso
     # v_n são as opções à vista da linha do pedido: elas só movem a lista do item no navegador, e o servidor não as lê
     # volta é a página em que a pessoa estava quando a sessão acabou. Ninguém a escreve, e quem a confere é tests/test_pacote_de_interface.py
 
 
 def test_a_senha_nunca_e_limpa_e_os_outros_campos_sempre(con, monkeypatch):
-    for v in _todos(con, monkeypatch):
-        for _metodo, _acao, valores, senhas in v.vistos.values():
-            sujos = {k: SUJO(x or "x") for k, x in valores.items()}
-            lidos = tela._formulario({"body": urlencode(sujos)}, 10**6)
-            assert {k for k in lidos if lidos[k] == sujos[k]} == senhas == set(valores).intersection(tela.CAMPOS_CRUS)
-            # o texto de uma parte de documento é o único que guarda a quebra de linha, e cada linha dele sai limpa
-            como = lambda k: tela.limpo_com_linhas if k in tela.CAMPOS_COM_LINHAS else tela.limpo  # noqa: E731
-            assert all(lidos[k] == como(k)(x or "x") for k, x in valores.items() if k not in senhas)
+    for _metodo, _acao, valores, senhas in _achados(con, monkeypatch):
+        sujos = {k: SUJO(x or "x") for k, x in valores.items()}
+        lidos = tela._formulario({"body": urlencode(sujos)}, 10**6)
+        assert {k for k in lidos if lidos[k] == sujos[k]} == senhas == set(valores).intersection(tela.CAMPOS_CRUS)
+        # o texto de uma parte de documento é o único que guarda a quebra de linha, e cada linha dele sai limpa
+        como = lambda k: tela.limpo_com_linhas if k in tela.CAMPOS_COM_LINHAS else tela.limpo  # noqa: E731
+        assert all(lidos[k] == como(k)(x or "x") for k, x in valores.items() if k not in senhas)
     chave = "chave\ufeffde teste\u200b "                                              # quem criou a senha assim entra com ela, e só com ela
     acesso.criar_usuario(con, prefeitura="contagem", email="marca@teste.invalid", nome="M", papel="central", senha_clara=chave)
     v = Visita(con, monkeypatch)

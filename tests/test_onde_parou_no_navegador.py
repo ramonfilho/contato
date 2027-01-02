@@ -4,7 +4,6 @@ from urllib.parse import quote
 
 import pytest
 
-from contato import onde_parou
 from tests.test_espera_no_navegador import navegador  # noqa: F401
 from tests.test_pacote_no_navegador import Pessoa, _vence, casa, expect  # noqa: F401
 from tests.test_telas_sem_corte_no_navegador import CHAVE, con  # noqa: F401
@@ -14,7 +13,7 @@ from tests.test_telas_sem_corte_no_navegador import CHAVE, con  # noqa: F401
 @pytest.mark.parametrize("quem", ["saude", "central"])
 def test_abrir_sair_entrar_e_continuar_no_complete_o_pedido(casa, navegador, quem, largura):  # noqa: F811
     p = Pessoa(casa, navegador, quem, viewport={"width": largura, "height": 900})
-    pg, continuar = p.pg, lambda: p.pg.locator(".linha-compra").first.get_by_role("link", name="Continuar")
+    pg, continuar = p.pg, lambda: p.pg.locator(".linha-compra").first.get_by_role("link", name="Continuar a compra", exact=True)
     p.abrir("/pedido")
     if quem == "central":
         pg.evaluate("() => { const s = document.querySelector('select[name=secretaria]'); s.value = 'saude'; s.dispatchEvent(new Event('change', { bubbles: true })); }")
@@ -24,7 +23,8 @@ def test_abrir_sair_entrar_e_continuar_no_complete_o_pedido(casa, navegador, que
     pg.click("button[value=abrir]")
     pg.wait_for_url(re.compile("/completar"))
     numero, motivo = re.search(r"processo=(\d+)", pg.url)[1], "Para o campeonato das escolas."
-    with pg.expect_response(lambda r: r.request.method == "POST" and "acao=rascunho" in (r.request.post_data or "")):
+    with pg.expect_response(lambda r: r.request.method == "POST" and "acao=rascunho" in (r.request.post_data or "") and "campeonato" in r.request.post_data):
+        pg.locator("label[for=aconteceu-1]").click()                          # o clique escreve a frase pronta, e ela põe a dela no lugar
         pg.fill("textarea[name=motivo]", motivo)
 
     # quem sai e entra acha a compra na lista, com o que escreveu no nome, e volta à tela em que parou
@@ -33,16 +33,16 @@ def test_abrir_sair_entrar_e_continuar_no_complete_o_pedido(casa, navegador, que
     p.entrar(quem)
     linha = pg.locator(".linha-compra").first
     expect(linha.locator("strong").first).to_have_text("100 bola futsal e propulsor da starship")
-    expect(linha).to_contain_text("Etapa 2 de 9"), expect(linha).to_contain_text(onde_parou.CONFERIR)
+    expect(linha).to_contain_text("Etapa 1 de 9"), expect(linha).to_contain_text("Falta completar o pedido.")
     continuar().click()
     pg.wait_for_url(re.compile(rf"/completar\?processo={numero}$"))
     expect(pg.locator("textarea[name=motivo]")).to_have_value(motivo)
 
     # pela página da compra, o mesmo botão leva ao mesmo lugar
     p.abrir(f"/compra?processo={numero}")
-    expect(pg.locator("h1")).to_have_text("100 bola futsal e propulsor da starship")
+    expect(pg.locator("h1")).to_have_text("O que foi pedido (2)"), expect(pg.locator(".fita a.nome")).to_have_text("100 bola futsal e propulsor da starship")
     assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    pg.locator("#responder").get_by_role("link", name="Continuar").click()
+    pg.locator("#responder").get_by_role("link", name="Continuar", exact=True).click()
     pg.wait_for_url(re.compile("/completar"))
 
     # a sessão que cai sozinha
@@ -76,7 +76,7 @@ def test_quem_abre_o_link_de_uma_compra_fora_do_sistema_cai_nela(casa, navegador
     pg.fill("#email", "saude@teste.invalid"), pg.fill("#senha", "senha errada 1"), pg.click("form button[type=submit]")
     expect(pg.locator("[role=alert]").first).to_contain_text("incorretos")
     p.entrar("saude")
-    assert pg.url.endswith(link) and "bola" in pg.inner_text("h1")           # a senha errada no caminho não perde o link
+    assert pg.url.endswith(link) and "bola" in pg.inner_text(".fita a.nome")           # a senha errada no caminho não perde o link
 
     # depois de sair, na mesma aba, outro link também vale, e o de outra secretaria responde como a compra que não existe
     pg.click("form[data-ui-sair] button")
@@ -110,15 +110,18 @@ def test_a_sessao_que_cai_no_meio_de_uma_compra_volta_a_lista_com_ela_no_alto(ca
     pg = p.pg
     expect(pg.locator(".linha-compra").first).to_contain_text("mesa")
     p.abrir(f"/compra?processo={velha}")
+    motivo = "O hospital ficou sem bola."
     if como == "o tempo acabou":
-        pg.fill("#c-sei", "2026.0001")
+        pg.locator("[data-abre=campos-forma]").click()
+        pg.locator("label[for=forma-emergencia]").click()
+        pg.fill("#motivo-da-forma", motivo)
     p.ctx.clear_cookies()
     if como == "recarregou":
         pg.reload()
     elif como == "clicou":
         pg.locator("#responder").get_by_role("link", name="Continuar").click()
     else:
-        pg.click("#campos-sei button")
+        pg.click("#campos-forma button[type=submit]")
     pg.wait_for_url(re.compile("/entrar"))
     expect(pg.locator(".ui-faixa")).to_contain_text("O seu tempo de acesso acabou.")
     p.entrar()
@@ -128,9 +131,10 @@ def test_a_sessao_que_cai_no_meio_de_uma_compra_volta_a_lista_com_ela_no_alto(ca
     assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth")
     if como == "o tempo acabou":
         p.abrir(f"/compra?processo={nova}")
-        expect(pg.locator("#c-sei")).to_have_value("")
+        assert pg.input_value("#motivo-da-forma") == "" and not pg.locator("#forma-emergencia").is_checked()
         p.abrir(f"/compra?processo={velha}")
-        expect(pg.locator("#c-sei")).to_have_value("2026.0001")
+        expect(pg.locator("#motivo-da-forma")).to_have_value(motivo)
+        assert pg.locator("#forma-emergencia").is_checked()
     assert p.erros == []
 
 

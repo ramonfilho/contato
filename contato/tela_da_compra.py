@@ -15,6 +15,7 @@ import html
 import json
 import re
 import time
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -251,12 +252,24 @@ def do_prazo(prazo: str | None, situacao: dict) -> str:
     return _se(_e(avisos.do_prazo(prazo, situacao["nome"])), ' <strong class="passou">', "</strong>")
 
 
-def nome_curto(titulo: str, cabem: int = 58) -> str:
-    """O nome da compra na faixa que acompanha a página, até a última palavra que cabe, e o "e mais 1" do fim, que diz que há outros itens. O inteiro está na página da compra e na dica do link."""
+def nome_curto(titulo: str, cabem: int = 58, itens: Sequence[Mapping[str, Any]] = ()) -> str:
+    """O nome da compra na faixa que acompanha a página, até a última palavra que cabe, e o "e mais 1" do fim, que diz que há outros itens. O inteiro está na página da compra e na dica do link.
+    Com `itens`, o corte que esconde o segundo item conta todos os outros, também quando o nome inteiro dizia os dois."""
     if len(titulo) <= cabem:
         return titulo
+    corta = lambda texto, n: texto[:n].rsplit(" ", 1)[0].rstrip(",.") + "…"  # noqa: E731
     resto = m[0] if (m := re.search(r" e mais \d+$", titulo)) else ""
-    return titulo.removesuffix(resto)[:cabem - len(resto)].rsplit(" ", 1)[0].rstrip(",.") + "…" + resto
+    curto = corta(titulo.removesuffix(resto), cabem - len(resto))
+    if len(itens) > 1:
+        um, dois = (" ".join(i["texto"].split()).lower() for i in itens[:2])
+        onde = titulo.lower().find(um)
+        # o primeiro item termina depois da quantidade e da unidade dele, que vêm entre parênteses
+        fim = onde + len(um) + len(re.match(r"(?: \([^()]*\))?", titulo[onde + len(um):])[0]) if onde >= 0 else len(titulo)
+        segundo = titulo.lower().find(dois, fim)
+        if segundo < 0 or len(curto) - 1 <= segundo:          # nada do segundo item ficou à vista
+            outros, primeiro = f" e mais {len(itens) - 1}", titulo.removesuffix(resto)[:fim]
+            return (primeiro if len(primeiro) + len(outros) <= cabem else corta(primeiro, cabem - len(outros))) + outros
+    return curto + resto
 
 
 def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:
@@ -268,7 +281,7 @@ def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:
     falta = s["falta"]
     passou = do_prazo(compra["campos"].get(s["etapa"], {}).get("prazo"), s) if quem and etapas.e_a_vez_de(pessoa, compra, s) else ""      # o prazo que passou só chama quem está com a vez
     return (visual.faixa_das_etapas(len(etapas.ETAPAS) if s["momento"] == "pronto" else s["numero"] - 1, s["numero"], destinos, {1: vazios} if (vazios := falta_no_pedido.seguiu_sem(falta_no_pedido.falta(compra))) and s["momento"] != etapas.NO_PEDIDO else {}) +
-            f'<div class="fita"><a class="nome" title="{_e(onde_parou.nome(compra))}" href="{endereco(base, COMPRA, compra["processo"]["id"])}">{_e(nome_curto(onde_parou.nome(compra)))}</a>'
+            f'<div class="fita"><a class="nome" title="{_e(onde_parou.nome(compra))}" href="{endereco(base, COMPRA, compra["processo"]["id"])}">{_e(nome_curto(onde_parou.nome(compra), itens=compra.get("itens") or ()))}</a>'
             f'<span class="em-que"><b>Etapa {s["numero"]} de 9:</b> {_e(s["nome"])}</span><span class="com-quem">{_e(f"{quem}. " if quem else "")}{_e(falta)}{passou}</span></div>')
 
 
@@ -476,6 +489,10 @@ def _filtros(base: str, cascata: dict, lista: dict, p: dict[str, str], nomes: di
         + visual.escolha_do_filtro("f-ordem", "ordem", "Ordem", ORDENS, p.get("ordem", "")))
 
 
+# os pedidos que a pessoa começou e não abriu. Eles ficam guardados no computador dela, e quem os mostra é o compra.js (02/01/2027)
+PELA_METADE = '<section class="grupo-compras pela-metade" data-pela-metade="{base}/pedido" aria-labelledby="g-metade" hidden><h2 id="g-metade">Pedidos pela metade</h2><ul></ul></section>'
+
+
 def pagina_das_compras(*, base: str, cascata: dict, lista: dict, p: dict[str, str] | None = None, alto: int = 0, aberta: dict | None = None, consulta: dict[str, str] | None = None, erro: str = "",
                        digitado: dict[str, str] | None = None) -> str:
     """As compras que a pessoa vê, uma página por vez. As que esperam por ela vêm primeiro. `p` é o que ela escolheu nos filtros, e `alto`, a compra que o endereço pôs no alto. `aberta` é a compra do painel que o endereço pede
@@ -505,7 +522,7 @@ def pagina_das_compras(*, base: str, cascata: dict, lista: dict, p: dict[str, st
     os_avisos = avisos.bloco(lista.get("avisos", []), lista.get("espera"), **_dos_avisos(base))
     feito = AVISOS.get(consulta.get("feito", ""), "")
     corpo = (f'{visual.aviso_certo(feito, tira="feito") if aberta and feito else visual.aviso_certo("Pedido cancelado.", tira="feito") if consulta.get("feito") == "cancelou" else ""}{visual.faixa_de_erro(erro) if erro else ""}'
-             f'<div class="titulo-pagina"><h1>Compras</h1>{nova}</div><p class="sub">Todas as compras em andamento.</p>{os_avisos}{filtros}{blocos}{paginas}')
+             f'<div class="titulo-pagina"><h1>Compras</h1>{nova}</div><p class="sub">Todas as compras em andamento.</p>{os_avisos}{filtros}{PELA_METADE.format(base=_e(base))}{blocos}{paginas}')
     return visual.pagina_com_casca("Compras", corpo, base=base, cascata=cascata, ativo="compras")
 
 
@@ -940,6 +957,13 @@ def _o_que_o_sistema_diz(compra: dict, vale: dict) -> str:
     return f'O sistema sugere {formas.FORMAS[vale["sugestao"]][0].lower()}. {vale["porque"]}' if formas.sugere_outra(vale) else ""
 
 
+def _corrija_o_preco(base: str, compra: dict) -> str:
+    """O caminho de quem acha que o valor acima do limite está errado (Ramon, 02/01/2027). Na obra o valor vem da planilha da engenharia, e não dos preços."""
+    if not formas.por_que_nao_cabe(compra) or obra.e_de_engenharia(compra):
+        return ""
+    return f' Se o preço estiver errado, corrija em <a href="{endereco(base, PRECOS, compra["processo"]["id"])}">Preços</a> para poder escolher esta opção.'
+
+
 def _forma_da_compra(base: str, cascata: dict, compra: dict, aberto: bool, digitado: dict[str, str]) -> str:
     """A forma que vale, de onde ela veio, e o botão de mudar aqui mesmo. Quem não mexe segue com a sugestão, sem clique nenhum."""
     vale, pode = formas.da_compra(compra), etapas.pode_mudar_a_forma(cascata["usuario"], compra)
@@ -956,7 +980,7 @@ def _forma_da_compra(base: str, cascata: dict, compra: dict, aberto: bool, digit
         de_onde = f'O sistema sugere {_e(formas.FORMAS[vale["sugestao"]][0].lower())}. {_e(vale["porque"])}'
     nao_cabe, impede = formas.por_que_nao_cabe(compra), formas.por_que_nao_escolhe(compra)
     apagada = lambda f: f == formas.DISPENSA and bool(impede)  # noqa: E731
-    opcoes = "".join(f'<div class="br-radio"><input id="forma-{f}" type="radio" name="forma" value="{f}"{" disabled" if apagada(f) else " checked" if f == ligada else ""}><label for="forma-{f}"><strong>{nome}.</strong> {(f"Não pode ser escolhida. {nao_cabe}" if nao_cabe else DISPENSA_ESPERA) if apagada(f) else dica}</label></div>'
+    opcoes = "".join(f'<div class="br-radio{" apagada" if apagada(f) else ""}"><input id="forma-{f}" type="radio" name="forma" value="{f}"{" disabled" if apagada(f) else " checked" if f == ligada else ""}><label for="forma-{f}"><strong>{nome}.</strong> {(f"Não pode ser escolhida. {nao_cabe}{_corrija_o_preco(base, compra)}" if nao_cabe else DISPENSA_ESPERA) if apagada(f) else dica}</label></div>'
                      for f, (nome, dica) in formas.formas_de(compra).items())
     formulario = (f'<form class="campos-da-etapa mudar-a-forma" id="campos-forma" method="post" action="{_e(base)}{COMPRA}"{guarda("mudar-a-forma", _forma_confirmada(compra))}{"" if aberto else " hidden"}>{escondidos(cascata, compra, "", acao="mudar_a_forma", visto=formas.vista(compra))}'
                   f'<fieldset><legend>Como esta compra vai ser feita?</legend>{opcoes}</fieldset><div class="br-textarea motivo-da-forma"><label for="motivo-da-forma">O motivo, em uma frase</label>'
@@ -1017,7 +1041,7 @@ def _forma_confirmada(compra: dict) -> int:
 def _trocar_a_forma(base: str, cascata: dict, compra: dict, digitado: dict[str, str]) -> str:
     """O total passou do limite da dispensa por valor: a pessoa vê os dois valores e escolhe outra forma. A dispensa fica apagada na lista (Decisão 418)."""
     vale, passou = formas.da_compra(compra), formas.acima_do_limite(compra)
-    valores = (f'<p>Total da compra: <strong>{visual.reais(passou[0])}</strong>. A dispensa por valor só vai até menos de <strong>{visual.reais(passou[1])}</strong>, e por isso não pode ser escolhida.</p>' if passou else "")
+    valores = (f'<p>Total da compra: <strong>{visual.reais(passou[0])}</strong>. A dispensa por valor só vai até menos de <strong>{visual.reais(passou[1])}</strong>, e por isso não pode ser escolhida.{_corrija_o_preco(base, compra)}</p>' if passou else "")
     return (f'<section class="aprovar confirma-antes" id="responder" aria-labelledby="h-prox"><h2 id="h-prox">O valor passou do limite da dispensa. Escolha outra forma para a compra</h2>{valores}'
             f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off"{guarda("forma", _forma_confirmada(compra))}>{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
             f'<div>{_lista_das_formas(compra, digitado.get("forma_da_compra") or (vale["sugestao"] if vale["tem_base"] else ""))}'
@@ -1029,10 +1053,10 @@ DISPENSA_APAGADA, DISPENSA_ESPERA = "Não pode ser escolhida, porque o total pas
 
 
 def _lista_das_formas(compra: dict, ligada: str) -> str:
-    """A lista das formas. Com o total acima do limite, ou enquanto ele não sai, a dispensa por valor aparece apagada, com o porquê."""
+    """A lista das formas, só com o nome. Com o total acima do limite, ou enquanto ele não sai, a dispensa por valor aparece apagada, com o porquê."""
     passou = bool(formas.acima_do_limite(compra))
     apagada = passou or formas.espera_o_valor(compra)
-    opcoes = [(f, f"{nome}. {(DISPENSA_APAGADA if passou else DISPENSA_ESPERA) if apagada and f == formas.DISPENSA else dica}") for f, (nome, dica) in formas.formas_de(compra).items()]
+    opcoes = [(f, f"{nome}. {DISPENSA_APAGADA if passou else DISPENSA_ESPERA}" if apagada and f == formas.DISPENSA else nome) for f, (nome, _) in formas.formas_de(compra).items()]          # a apagada nunca fica no campo fechado, onde o texto era cortado
     return _escolha("forma_da_compra", "Forma da compra", opcoes, "" if apagada and ligada == formas.DISPENSA else ligada, "Escolha a forma da compra", "Escolha a forma da compra.", formas.DISPENSA if apagada else "")
 
 
@@ -1044,6 +1068,8 @@ def _confirmar_e_escrever(base: str, cascata: dict, compra: dict, digitado: dict
         de_onde = f'Escolhida por {quem_fez(compra, escolha["usuario_id"], True)}, {quando(escolha["gravado_em"])}.' + f" {_o_que_o_sistema_diz(compra, vale)}"
     else:
         de_onde = f'Sugestão do sistema. {vale["porque"]}' if vale["tem_base"] else f'{formas.por_que_sem_valor(compra)}{"" if formas.espera_o_valor(compra) else " Escolha na lista."}'
+    if (nao_cabe := formas.por_que_nao_cabe(compra)) and (escolha or not vale["tem_base"]):          # a sugestão com base já diz o valor e o limite
+        de_onde = f"{de_onde.strip()} {nao_cabe}"
     dito, tipo = (compra.get("obra") or {}).get("escolha"), digitado.get("tipo_da_compra") or obra.tipo(compra)
     do_tipo = f'Escolhido por {quem_fez(compra, dito["usuario_id"], True)}, {quando(dito["gravado_em"])}.' if dito else "Sugestão do sistema, pelo que foi pedido."
     avisos_ = "".join(f'<p>{_e(p["texto"])} <span class="norma">({_e(p["norma"])})</span></p>' for p in passos_de_fora.lembretes(compra))
@@ -1051,7 +1077,7 @@ def _confirmar_e_escrever(base: str, cascata: dict, compra: dict, digitado: dict
     from contato import tela_das_intencoes  # ela abre este arquivo
     return (f'<section class="aprovar confirma-antes" id="responder" aria-labelledby="h-prox"><h2 id="h-prox">Antes de escrever o estudo técnico, confirme</h2>'
             f'<form class="filtros completar" method="post" action="{_e(base)}{COMPRA}" autocomplete="off"{guarda("forma", _forma_confirmada(compra))}>{escondidos(cascata, compra, "", acao="confirmar_e_escrever", visto=formas.vista(compra))}'
-            f'<div>{_lista_das_formas(compra, ligada)}<p class="quieto">{_e(de_onde)}</p></div>'
+            f'<div>{_lista_das_formas(compra, ligada)}<p class="quieto">{_e(de_onde)}{_corrija_o_preco(base, compra)}</p></div>'
             f'<div>{_escolha("tipo_da_compra", "Tipo", [(obra.COMUM, obra.TIPOS[obra.COMUM][0]), (obra.OBRA, obra.TIPOS[obra.OBRA][0]), (obra.ENGENHARIA, obra.TIPOS[obra.ENGENHARIA][0])], tipo, "Escolha o tipo", "Escolha o tipo da compra.")}<p class="quieto">{_e(do_tipo)}</p></div>'
             f'{_motivo_da_forma(digitado.get("motivo_da_forma", vale["motivo"]), _confira_a_forma(compra))}'
             f'{tela_das_intencoes.no_quadro(compra, digitado.get(tela_das_intencoes.CAMPO))}{lembra}'

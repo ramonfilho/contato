@@ -89,10 +89,36 @@ def test_quem_so_troca_o_endereco_nao_muda_o_motivo(quem, compra):  # noqa: F811
     assert troca(quem["saude"], compra)["mudou"] == []
 
 
+def _aviso(r):
+    achado = re.search(r'Parte do que você escreveu não foi gravada\..*?</div>', html.unescape(r["body"]), re.S)
+    return re.sub(r"<[^>]+>", " ", achado[0]) if achado else ""
+
+
 def test_a_pagina_aberta_antes_dos_precos_volta_com_o_que_a_pessoa_escreveu(quem, compra, site):  # noqa: F811
-    r = site.abre("saude", "/completar", campos={"processo": str(compra), "acao": "confirmar", "endereco": NOVO, "motivo": "O prédio antigo fechou.", "data": "15/03/2027", "plano": "sim", "dotacao": "registro"})
-    corpo = html.unescape(r["body"])
-    assert r["statusCode"] == 400 and "agora só mudam o endereço e o motivo" in corpo and NOVO in corpo and "O prédio antigo fechou." in corpo and 'value="endereco"' in corpo
+    """A compra chegou aos preços por outra aba. O endereço e o motivo são gravados, e a página volta dizendo pelo nome cada campo que não foi, com o que a pessoa escreveu."""
+    era = lida(quem, compra)["pedido"]
+    dela = {"processo": str(compra), "acao": "confirmar", "endereco": NOVO, "motivo": "O prédio antigo fechou.", "data": "20/05/2027", "partes": "3", "cada_dias": "15", "prazo_dias": "40", "prazo_uteis": "0",
+            "plano": "fora", "dotacao": "1131.10.301.0016.2111.33903000.01600000"}
+    r = site.abre("saude", "/completar", campos=dela)
+    vale, aviso = lida(quem, compra)["pedido"], _aviso(r)
+    assert r["statusCode"] == 200 and vale["entrega"]["endereco"] == NOVO and vale["motivo"]["motivo"] == "O prédio antigo fechou."
+    assert (vale["motivo"]["data"], vale["entrega"]["partes"], vale["entrega"]["prazo_dias"], vale["dotacao"]["verbas"]) == (era["motivo"]["data"], era["entrega"]["partes"], era["entrega"]["prazo_dias"], era["dotacao"]["verbas"])
+    for campo, escrito in (("Data", "20/05/2027"), ("Número de entregas", "3, a cada 15 dias"), ("Prazo de cada entrega", "40 dias"), ("Plano anual", "Não"), ("Verba", "1131.10.301.0016.2111.33903000.01600000")):
+        assert re.search(rf"{campo}:\s+{re.escape(escrito)}", aviso), (campo, aviso)
+    assert "O resto foi gravado." in aviso and "Endereço" not in aviso
+    # recusado, nada é gravado, e o aviso continua a dizer o que não muda mais
+    r = site.abre("saude", "/completar", campos=dela | {"endereco": "Rua"})
+    assert r["statusCode"] == 400 and "Nada foi gravado" in html.unescape(r["body"]) and "20/05/2027" in _aviso(r) and "O resto foi gravado" not in _aviso(r)
+    assert lida(quem, compra)["pedido"]["entrega"]["endereco"] == NOVO
+
+
+def test_a_pagina_aberta_antes_dos_precos_sem_nada_diferente_segue_sem_aviso(quem, compra, site):  # noqa: F811
+    p = lida(quem, compra)["pedido"]
+    e, dia = p["entrega"], p["motivo"]["data"]
+    iguais = {"processo": str(compra), "acao": "confirmar", "endereco": NOVO, "motivo": "O prédio antigo fechou.", "data": f"{dia[8:]}/{dia[5:7]}/{dia[:4]}", "partes": str(e["partes"]), "prazo_dias": str(e["prazo_dias"]),
+              "prazo_uteis": "1" if e["prazo_uteis"] else "0", "plano": "fora" if p["linha_do_plano"].get("fora_do_plano") else "sim", "dotacao": p["dotacao"]["verbas"][0]["codigo"]}
+    r = site.abre("saude", "/completar", campos=iguais)
+    assert r["statusCode"] == 303, _aviso(r)
 
 
 def test_a_compra_sem_nada_gravado_abre_com_os_campos_para_preencher(com_precos, quem, site):  # noqa: F811

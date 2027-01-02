@@ -41,7 +41,7 @@ def trocar_endereco(con: db.Conexao, usuario_id: int, processo_id: int, *, ender
     faltam = [c for a, campos in falta_no_pedido.DO_ASSUNTO.items() for c in campos if c in vazios and (a in abertos or a == "dotacao" or c in ("motivo", "endereco") and a in antes)]
     if seguir is False and "verba" in faltam and not etapas_da_compra.pode_trocar_a_verba({"id": usuario.id, "papel": usuario.papel}, compra_em_andamento.ler(con, usuario_id, processo_id)):
         faltam.remove("verba")          # a pergunta só cita o que esta pessoa preenche nesta página (02/01/2027)
-    responde = None if quem_pede is None else responsavel_do_pedido.conferir(con, usuario_id, p["secretaria_id"], p["responsavel"], quem_pede)
+    responde = None if quem_pede is None else responsavel_do_pedido.conferir(con, usuario_id, p["secretaria_id"], p["aberto_por"], p["responsavel"], quem_pede)
     sem_responsavel = responde["falta"] if responde else falta_no_pedido.falta_no_responsavel(p["responsavel"])
     if seguir is False and (faltam or sem_responsavel):
         return {"feito": False, "faltam": [*(["responsavel"] if sem_responsavel else []), *faltam]}
@@ -113,15 +113,19 @@ O_QUE_MUDOU = {"entrega": "o endereço da entrega", "motivo": "o motivo", "dotac
 
 def trocas(v: db.Conexao, processo_id: int) -> list[dict[str, Any]]:
     """[{o_que, antes, depois, usuario_id, gravado_em}]: cada vez que uma pessoa mudou o endereço, o motivo ou a verba que já tinham resposta. Nada novo é gravado para isto: cada troca já é uma linha de
-    complemento_do_pedido, e a de antes continua lá. A sugestão do sistema que a pessoa confirma ou corrige pela primeira vez não é troca."""
+    complemento_do_pedido, e a de antes continua lá. A sugestão do sistema que a pessoa confirma ou corrige pela primeira vez não é troca. A que ela tira, e deixa o campo vazio, entra, com quem tirou."""
     from contato import dotacao_da_compra  # ele lê o complemento
     dito = {"entrega": lambda x: x.get("endereco"), "motivo": lambda x: "" if x.get("falta_o_porque") else x.get("motivo"), "dotacao": dotacao_da_compra._dita}
-    respondidas = [g for g in reversed(complemento_do_pedido._gravadas(v, processo_id, todas=True)) if g["assunto"] in dito and (g["confirmado"] or g["valor"].get(falta_no_pedido.SEGUIU))]
+    linhas = [g for g in reversed(complemento_do_pedido._gravadas(v, processo_id, todas=True)) if g["assunto"] in dito]
     escrito = {**dito, "dotacao": verba_da_compra.com_o_nome}          # a troca se conta pelo código, e a verba aparece com o nome junto
-    saem, valia, era = [], {}, {}
-    for g in respondidas:
+    saem, valia, era, respondeu = [], {}, {}, set()
+    for g in linhas:
         assunto, agora = g["assunto"], dito[g["assunto"]](g["valor"]) or ""
-        if assunto in valia and agora != valia[assunto]:
+        dela = g["confirmado"] or g["valor"].get(falta_no_pedido.SEGUIU)
+        if not dela and assunto in respondeu:          # a sugestão que o sistema gravou depois da resposta dela não é troca
+            continue
+        if dela and assunto in valia and agora != valia[assunto] and (assunto in respondeu or not agora):
             saem.append({"o_que": O_QUE_MUDOU[assunto], "antes": era[assunto], "depois": escrito[assunto](g["valor"]) or "", "usuario_id": g["usuario_id"], "gravado_em": g["gravado_em"]})
+        respondeu |= {assunto} if dela else set()
         valia[assunto], era[assunto] = agora, escrito[assunto](g["valor"]) or ""
     return sorted(saem, key=lambda x: x["gravado_em"])

@@ -553,43 +553,46 @@ def test_duas_pessoas_na_mesma_etapa_e_nada_se_apaga(navegador, site, largura): 
     endereco = f"{site.raiz}/compras?processo={numero}&painel=etapas"          # o painel das etapas mora na lista desde 02/01/2027
     da_etapa = f"{numero}-edital"
 
-    def escreve(p, nome=None, prazo=None, vai=""):
+    def escreve(p, nome=None, prazo=None, diz=""):
+        """O painel grava sem trocar de página. `diz` é o aviso que a pessoa lê, e sem ele o envio não gravou."""
         if not p.pg.locator(f"#campos-{da_etapa}").is_visible():
             p.pg.click(f"#etapa-{da_etapa} [data-abre]")
         if nome is not None:
             p.pg.fill(f"#resp-{da_etapa}", nome)
         if prazo is not None:
             p.pg.fill(f"#prazo-{da_etapa}", prazo)
-        if not vai:
+        with p.pg.expect_response(lambda r: r.request.method == "POST" and "acao=anotar" in (r.request.post_data or "")) as chegou:
             p.pg.click(f"#campos-{da_etapa} button[type=submit]")
-            return
-        with p.pg.expect_navigation(url=re.compile(vai)):      # a espera começa antes do clique: a página nova tira o feito= do endereço assim que abre, e quem olha depois já não o vê
-            p.pg.click(f"#campos-{da_etapa} button[type=submit]")
+        assert chegou.value.status == 200 and chegou.value.json().get("aviso", "") == diz
+        if diz:
+            p.pg.locator(".ui-aviso").get_by_text(diz, exact=True).last.wait_for()
+            p.pg.locator(f"#campos-{da_etapa}").wait_for(state="hidden")          # a etapa foi trocada pela gravada, com o formulário fechado
 
     def nas_caixas(p):
         return p.pg.input_value(f"#resp-{da_etapa}"), p.pg.input_value(f"#prazo-{da_etapa}")
     for p in (dele, dela):
         p.pg.goto(endereco)
-    escreve(dela, "Otto", "30/12/2027", vai="feito=anotou#")
-    escreve(dele, vai="feito=anotou_de_duas")
+    gravado, de_duas = tela_da_compra.AVISOS["anotou"], tela_da_compra.AVISOS["anotou_de_duas"]
+    escreve(dela, "Otto", "30/12/2027", diz=gravado)
+    escreve(dele, diz=de_duas)
     assert nas_caixas(dele) == ("Otto", "30/12/2027")
     # o mesmo campo: ele vê os dois valores, e o que ele escreveu continua na caixa
-    escreve(dela, prazo="10/01/2028", vai="feito=anotou#")
+    escreve(dela, prazo="10/01/2028", diz=gravado)
     escreve(dele, prazo="20/01/2028")
     dele.espera("Outra pessoa mudou o mesmo campo enquanto você escrevia.").espera("outra pessoa gravou 10/01/2028").confere("as duas mudaram o prazo")
     assert nas_caixas(dele) == ("Otto", "20/01/2028")
-    escreve(dele, vai="feito=anotou#")
+    escreve(dele, diz=gravado)
     # ele escreve um nome, desiste e sai. A secretaria troca o nome, e o voltar do navegador mostra o nome de agora
     dele.pg.goto(endereco)
     dele.pg.click(f"#etapa-{da_etapa} [data-abre]")
     dele.pg.fill(f"#prazo-{da_etapa}", "25/01/2028")
     dele.pg.goto(f"{site.raiz}/compras")
     dela.pg.goto(endereco)
-    escreve(dela, "Olga", "30/01/2028", vai="feito=anotou#")
+    escreve(dela, "Olga", "30/01/2028", diz=gravado)
     dele.pg.go_back()
-    dele.pg.wait_for_url(re.compile(r"/compra\?processo="))
+    dele.pg.wait_for_url(re.compile(r"/compras\?processo=.*painel=etapas"))
     dele.pg.wait_for_load_state()
-    escreve(dele, vai="feito=anotou")
+    escreve(dele, diz=gravado)
     dela.pg.goto(endereco)
     assert nas_caixas(dela) == ("Olga", "30/01/2028")
-    assert [d for d in defeitos if "400" not in d] == [] and [r[2] for r in site.recusados] == [400]
+    assert defeitos == [] and site.recusados == []          # o conflito volta na própria etapa, e não é mais uma recusa do servidor
