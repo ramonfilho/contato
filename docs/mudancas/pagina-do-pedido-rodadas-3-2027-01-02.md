@@ -7,3 +7,11 @@
 - A escolha é gravada mesmo quando a lista das três ainda não chegou.
 - Os campos que contam continuam sete: quem pede, o motivo, a data, o endereço, a entrega, o plano anual e a verba.
 - Prova: `tests/test_modelo_em_tres.py`, e a página aberta no motor do Safari, em 1385 e em 390.
+
+## Cadastrar uma pessoa, na lista de Quem pede
+
+- A linha fica logo antes de Seguir com um responsável não cadastrado. Só a vê quem cria os acessos da secretaria e o setor de compras. O link que ficava embaixo do campo saiu.
+- A tela Usuários ganhou o caminho de volta ao pedido. Quem cadastra volta à mesma compra, com a pessoa nova já escolhida.
+- O número de uma compra de outra secretaria é ignorado, e a secretaria da pessoa nova continua a vir do acesso de quem cadastra.
+- Antes, nos pedidos que já tinham passado pelo estudo, ir ao cadastro apagava o que estava escrito, e a compra marcada como modelo se perdia em qualquer pedido. Agora os dois voltam pela cópia guardada na aba, que some quando a pessoa sai do sistema.
+- Prova: `tests/test_quem_pede.py`, `tests/test_quem_cria_acessos.py`, e a página aberta no motor do Safari nos dois perfis, com o teclado.

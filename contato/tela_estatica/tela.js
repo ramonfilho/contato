@@ -955,6 +955,7 @@
   // Quem sai do sistema não deixa rascunho neste computador, nem o que foi escrito no último instante.
   todos('form[data-ui-sair]').forEach(function (f) { f.addEventListener('submit', function () {
     todos('form[data-ui-rascunho]').forEach(function (r) { if (r.uiApagaRascunho) r.uiApagaRascunho(); });
+    try { Object.keys(sessionStorage).forEach(function (k) { if (k.indexOf('completar:') === 0) sessionStorage.removeItem(k); }); } catch (erro) { /* o navegador não deixa guardar nada */ }
   }); });
 
   // a lista abre na hora em que a pessoa escolhe o tipo. No voltar do navegador, a escolha volta a ser a da lista que está na tela

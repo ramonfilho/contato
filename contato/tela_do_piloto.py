@@ -1301,6 +1301,12 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
     if not central and cascata["usuario"].get("cria_acessos") is not True:
         return nao_ha()
 
+    def da_compra() -> dict | None:
+        """A compra de onde a pessoa veio, pelo campo Quem pede. O banco só a devolve a quem a vê, e o número de outra secretaria é como se não viesse."""
+        numero = _inteiro((_consulta(evento) if metodo == "GET" else campos).get("compra", ""), 0, 0, 10 ** 9 - 1)
+        compra = fonte.compra(usuario_id, numero) if numero else None
+        return compra["processo"] if compra else None
+
     def pagina(codigo: int = 200, **mais: Any) -> dict:
         if codigo != 200 and _sem_sair(evento):      # o formulário com senha não sai da página: a frase entra no campo, e o que a pessoa escreveu continua lá
             return _em_json(codigo, {"erros": {mais["campo_errado"]: mais["erro"]}} if mais.get("campo_errado") else {"aviso": mais["erro"]})
@@ -1308,7 +1314,7 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
         if lista.get("listou") is False:            # o poder foi tirado agora há pouco, e a cascata guardada ainda não sabe
             fonte.esquecer_cascata(usuario_id)
             return nao_ha()
-        return _resposta(codigo, usuarios_na_tela.pagina(base=base, cascata=cascata, usuarios=lista.get("usuarios", []), ficaram=lista.get("nomes_que_ficaram", 0), token=cascata["token"], **mais))
+        return _resposta(codigo, usuarios_na_tela.pagina(base=base, cascata=cascata, usuarios=lista.get("usuarios", []), ficaram=lista.get("nomes_que_ficaram", 0), token=cascata["token"], da_compra=da_compra(), **mais))
 
     def dos_nomes(codigo: int = 200, **mais: Any) -> dict:
         lidos = fonte.nomes_que_ficaram(usuario_id)
@@ -1383,7 +1389,10 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
             fonte.nomear_aprovador(usuario_id, int(retorno["id"]), aprova, valores["secretaria"])
         fonte.esquecer_cascata(usuario_id)  # quem grava usuário não deixa cascata guardada para trás (a lista de processos nunca é guardada)
         novo = _inteiro(str(retorno.get("id") or ""), 0, 0, 10 ** 9)
-        return {**_redireciona(base, f"/usuarios?feito=criado&quem={novo}"), "registro": {"detalhe": f"criado-{novo}"}}
+        volta = da_compra()                 # quem veio de um pedido volta a ele, com a pessoa nova já escolhida, quando ela é da secretaria que pede
+        no_pedido = volta and valores["papel"] != "central" and valores["secretaria"] == volta["secretaria_slug"]
+        para = f"/completar?processo={volta['id']}&cadastrada={novo}" if no_pedido else f"/usuarios?feito=criado&quem={novo}" + (f"&compra={volta['id']}" if volta else "")
+        return {**_redireciona(base, para), "registro": {"detalhe": f"criado-{novo}"}}
     if retorno.get("motivo") == "negado":
         return nao_ha()
     if retorno.get("motivo") == "email_repetido":

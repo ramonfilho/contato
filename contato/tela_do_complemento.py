@@ -511,12 +511,12 @@ def pagina_da_verba(*, base: str, cascata: dict, compra: dict, c: dict, de: str 
     return tc.moldura("Verba da compra", corpo, base=base, cascata=cascata, compra=compra, aqui="completar")
 
 
-def _depois_dos_precos(tela: Any, campos: dict[str, str], fonte: Any, usuario_id: int, cascata: dict, compra: dict, base: str) -> dict:
+def _depois_dos_precos(tela: Any, campos: dict[str, str], fonte: Any, usuario_id: int, cascata: dict, compra: dict, base: str, cadastrada: str = "") -> dict:
     """A mesma página depois que a compra chegou aos preços. O formulário inteiro, da página aberta antes disso, também volta aqui com o que a pessoa escreveu."""
     numero, erro, faltam, enviado = compra["processo"]["id"], "", [], do_formulario(campos)
     if not etapas.pode_mudar_o_endereco(cascata["usuario"], compra):
         return tela._resposta(200, pagina_fechada(base=base, cascata=cascata, compra=compra))
-    c = fonte.complemento(usuario_id, numero)
+    c = tela_de_quem_pede.com_a_cadastrada(fonte.complemento(usuario_id, numero), "" if campos else cadastrada)
     if campos:
         abertos = compra.get("falta_no_pedido") or []
         motivo = {k: enviado["motivo"][k] for k in DO_MOTIVO if k in ("motivo", "aconteceu", "outro") or k == "data" and ("motivo" in abertos or "data" in abertos)}
@@ -629,7 +629,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if compra.get("cancelada"):
         return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}")
     if not ainda_muda(compra["processo"]["etapa"]) and (metodo == "GET" or campos.get("acao") in ("endereco", "confirmar", "seguir")):
-        return _depois_dos_precos(tela, campos if metodo == "POST" else {}, fonte, usuario_id, cascata, compra, base)
+        return _depois_dos_precos(tela, campos if metodo == "POST" else {}, fonte, usuario_id, cascata, compra, base, cadastrada=consulta.get(tela_de_quem_pede.CADASTRADA, ""))
     if metodo == "POST" and campos.get("acao") == "medidas":
         return tela._resposta(200, "")          # a página aberta antes de 01/01/2027 ainda procura as perguntas do preço, e a resposta vazia encerra a procura
     if metodo == "POST" and campos.get("acao") == "demanda":                  # o número da demanda que a pessoa acabou de digitar. Quem procura é o programa, no banco
@@ -670,7 +670,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         erro, c = "" if faltam else "Nada foi gravado: " + retorno["recusado"] + ".", recusado(c, campos)
         c["modelo_marcado"] = campos.get(modelo_em_tres.CAMPO, "")
     if not erro and not faltam:
-        c = com_o_rascunho(fonte.complemento(usuario_id, numero))
+        c = tela_de_quem_pede.com_a_cadastrada(com_o_rascunho(fonte.complemento(usuario_id, numero)), consulta.get(tela_de_quem_pede.CADASTRADA, "") if metodo == "GET" else "")
     from contato import tela_da_troca  # ela abre a moldura da compra
     editou = tela_da_troca.o_que_mudou(compra) if metodo == "GET" and consulta.get("feito") == "trocou" else ""
     return tela._resposta(400 if erro or faltam else 200, pagina(base=base, cascata=cascata, compra=compra, c=c, erro=erro, faltam=faltam, editou=editou, cancelando=consulta.get("cancelar") == "1"))

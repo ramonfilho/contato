@@ -143,6 +143,11 @@
   // as três compras que podem servir de modelo (contato/modelo_em_tres.py): a página as pede assim que abre, e elas entram com a melhor já escolhida. Ninguém espera por elas para usar o resto
   todos('[data-as-tres]').forEach(function (lugar) {
     var f = lugar.closest('form'), ate = Date.now() + 60000, daVez = null;
+    // quem foi cadastrar uma pessoa e voltou acha marcada a compra que tinha escolhido. Ela não vai no rascunho do banco, e vem da cópia da aba
+    try {
+      var copia = JSON.parse(sessionStorage.getItem('completar:' + f.getAttribute('data-de-quem') + ':' + f.elements.processo.value)), marcada = copia && copia.longe && new URLSearchParams(copia.escrito).get('modelo_da_compra');
+      if (marcada) { lugar.setAttribute('data-escolhida', marcada); }
+    } catch (erro) { /* o navegador não deixa guardar nada na aba */ }
     var deNovo = function () { if (Date.now() < ate) { setTimeout(pede, 1000); } };
     var pede = function () {
       if (Date.now() >= ate) { return; }
@@ -222,7 +227,7 @@
     };
     var temTexto = function (nome) { return !um[nome] || !!um[nome].value.trim(); };
     // quem pede: a escolha mostra só os campos que faltam dela, e o que foi escrito para uma pessoa não passa para outra
-    var oDeQuem = '', escritoDe = {}, deQuem = function () { return todos('[data-de-quem-pede] input', completar); };
+    var foiCadastrar = false, oDeQuem = '', escritoDe = {}, deQuem = function () { return todos('[data-de-quem-pede] input', completar); };
     var faltamDele = function () { var o = um.quem_pede && um.quem_pede.selectedOptions[0]; return ((o && o.getAttribute('data-faltam')) || '').split(' ').filter(Boolean); };
     var quemPede = function () {
       if (!um.quem_pede) { return; }
@@ -236,6 +241,8 @@
       oDeQuem = um.quem_pede.value;
       um.quem_pede.addEventListener('change', function () {
         if (um.quem_pede.value === oDeQuem) { return; }
+        var leva = um.quem_pede.selectedOptions[0].getAttribute('data-leva');
+        if (leva) { um.quem_pede.value = oDeQuem; foiCadastrar = true; guarda(true); location.href = leva; return; }      // a linha Cadastrar uma pessoa: a escolha de antes fica, e o que foi escrito é guardado antes de sair
         escritoDe[oDeQuem] = deQuem().map(function (i) { return i.value; });
         var volta = escritoDe[um.quem_pede.value] || []; deQuem().forEach(function (i, n) { i.value = volta[n] || ''; });
         quemPede();
@@ -351,14 +358,17 @@
       return s.toString();
     };
     // o que já chegou diferente do que veio do servidor (o navegador devolve o texto ao recarregar) é mais novo do que o rascunho do banco, e vai para lá como se a pessoa tivesse acabado de escrever
-    var guardado = devolvidos.length ? null : escrito(), marcado = null, ultima = 0, indo = false, enviou = false, semGravar = 0;      // semGravar é a hora da primeira mudança que ainda não foi para o banco
+    // a volta da tela Usuários: a pessoa nova já veio escolhida do servidor. Ela vai para o rascunho, e o endereço fica sem o número, para recarregar não trocar o que for escolhido depois
+    var cadastrada = /[?&]cadastrada=\d/.test(location.search);
+    if (cadastrada) { history.replaceState(history.state, '', location.href.replace(/&cadastrada=\d+/, '')); }
+    var guardado = devolvidos.length || cadastrada ? null : escrito(), marcado = null, ultima = 0, indo = false, enviou = false, semGravar = 0;      // semGravar é a hora da primeira mudança que ainda não foi para o banco
     try {
       var copia = JSON.parse(sessionStorage.getItem(COPIA)); sessionStorage.removeItem(COPIA);
-      if (copia && Date.now() - copia.quando < 60000 && copia.escrito !== guardado) {
+      if (copia && (copia.longe || Date.now() - copia.quando < 60000) && copia.escrito !== guardado) {
         // o pedido foi editado no meio: a frase do programa sai com os itens de agora, e os tamanhos e o plano, que eram do item de antes, não voltam ao campo
         var eram = copia.frases && copia.frases !== JSON.stringify(frases) ? JSON.parse(copia.frases) : null;
         new URLSearchParams(copia.escrito).forEach(function (v, nome) {
-          if (eram && /^(v\d+([nq]\d+)?|plano)$/.test(nome)) { return; }
+          if (eram && /^(v\d+([nq]\d+)?|plano)$/.test(nome) || cadastrada && /^quem_pede/.test(nome)) { return; }
           if (eram && nome === 'motivo') { Object.keys(eram).forEach(function (k) { if (junto(eram[k]) === junto(v)) { v = frases[k]; } }); }
           campos(completar).filter(function (c) { return c.name === nome; }).forEach(function (c) {
             if (c.type === 'radio') { c.checked = c.value === v; } else if (c.type === 'checkbox') { c.checked = v === '1'; } else { c.value = v; }
@@ -369,12 +379,14 @@
         if (visto && copia.visto) { visto.value = copia.visto; }      // o que ela escreveu é de antes desta página, e a confirmação da colega ainda não foi vista
       }
     } catch (erro) { /* o navegador não deixa guardar nada na aba, e fica o rascunho do banco */ }
+    var copiaNaAba = function () { try { sessionStorage.setItem(COPIA, JSON.stringify({ escrito: escrito(), frases: JSON.stringify(frases), quando: Date.now(), visto: visto ? visto.value : '', longe: foiCadastrar })); } catch (erro) { /* idem */ } };
     var guarda = function (saindo) {
+      if (saindo === true && foiCadastrar) { copiaNaAba(); }      // o cadastro pode demorar mais de um minuto, e esta cópia espera a volta
       if (completar.hasAttribute('data-sem-rascunho')) { return; }      // a página só do endereço e do motivo grava no botão
       clearTimeout(marcado); marcado = null; semGravar = 0;
       var agora = escrito();
       if (enviou || agora === guardado) { return; }
-      if (saindo === true) { try { sessionStorage.setItem(COPIA, JSON.stringify({ escrito: agora, frases: JSON.stringify(frases), quando: Date.now(), visto: visto ? visto.value : '' })); } catch (erro) { /* idem */ } } else if (indo) { marca(); return; }
+      if (saindo === true) { copiaNaAba(); } else if (indo) { marca(); return; }
       var pede = new URLSearchParams(agora); pede.set('acao', 'rascunho');
       ['token', 'processo'].forEach(function (n) { pede.set(n, completar.elements[n].value); });
       ultima = Date.now(); indo = true; guardado = agora;
@@ -391,7 +403,7 @@
     if (guardado === null) { marca(); }
     aoMexer(completar, function (el) { dela(el); marca(); });
     completar.addEventListener('submit', function (e) { setTimeout(function () { if (!e.defaultPrevented) { enviou = true; clearTimeout(marcado); } }, 0); });
-    window.addEventListener('pageshow', function (e) { if (e.persisted) { enviou = false; } });
+    window.addEventListener('pageshow', function (e) { if (e.persisted) { enviou = foiCadastrar = false; try { sessionStorage.removeItem(COPIA); } catch (erro) { /* idem */ } } });
     window.addEventListener('pagehide', function () { guarda(true); });
     document.addEventListener('visibilitychange', function () { if (document.hidden && Date.now() - ultima >= ENTRE) { guarda(); } });      // o celular pode fechar a página escondida sem avisar
 
