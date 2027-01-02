@@ -201,8 +201,9 @@ def _com_outro_orgao_comprando(con):
     """Outro órgão abre registro de preços do mesmo item: a página da compra pergunta, antes do estudo técnico, se a secretaria entra junto."""
     chamar = lambda op, argumentos: compras_banco.executar(con, op, argumentos)  # noqa: E731
     dela = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
-    chamar("intencoes.conferir", {"lista": [{"unidade": "070014", "ano": 2026, "sequencial": 22, "orgao": "Um órgão de teste", "titulo": "Canetas", "aberta_em": None, "fim_em": (dt.date.today() + dt.timedelta(days=30)).isoformat(), "valor": 100}]})
-    chamar("intencoes.gravar", {"unidade": "070014", "ano": 2026, "sequencial": 22, "itens": [
+    hoje = dt.date.today().isoformat()
+    chamar("intencoes.conferir", {"hoje": hoje, "fora_do_formato": [], "lista": [{"unidade": "070014", "ano": 2026, "sequencial": 22, "orgao": "Um órgão de teste", "aberta_em": None, "fim_em": (dt.date.today() + dt.timedelta(days=30)).isoformat()}]})
+    chamar("intencoes.gravar", {"hoje": hoje, "unidade": "070014", "ano": 2026, "sequencial": 22, "itens": [
         {"codigo": "material 1003", "nome": "Caneta", "quantidade": 100, "unidade": "Unidade", "valor": 1, "sigilo": False, "lugares": [{"municipio": "Contagem", "uf": "MG", "quantidade": 100}]}]})
     compra = chamar("pedido.abrir", {"usuario_id": dela, "secretaria": "saude", "itens": [
         {"tipo": "material", "codigo": 1003, "quantidade": "2", "texto": "caneta", "unidade": "unidade", "escolha": {"por": "pessoa", "para": "caneta"}}]})["id"]
@@ -272,7 +273,7 @@ def _todos(con, monkeypatch):
 
 
 # o campo que o código escreve por um nome guardado, e o nome que chega à página. O número do item some dos dois lados
-ESCRITOS_POR_NOME = {"{CAMPO}": {tela_das_intencoes.CAMPO}, "{QUEM_PEDE}": {falta_no_pedido.QUEM_PEDE}, "{QUEM_PEDE}_{c}": {f"{falta_no_pedido.QUEM_PEDE}_{c}" for c, _, _ in tela_de_quem_pede.CAMPOS},
+ESCRITOS_POR_NOME = {"{CAMPO}": {tela_das_intencoes.CAMPO}, "{LISTA_VISTA}": {tela_das_intencoes.LISTA_VISTA}, "{QUEM_PEDE}": {falta_no_pedido.QUEM_PEDE}, "{QUEM_PEDE}_{c}": {f"{falta_no_pedido.QUEM_PEDE}_{c}" for c, _, _ in tela_de_quem_pede.CAMPOS},
                      "v{n}ok": {"vnok"}, "v{n}pede": {"vnpede"}}
 
 
