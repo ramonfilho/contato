@@ -23,6 +23,7 @@ from urllib.parse import quote
 from contato import documento_em_pdf, estudo_dispensado, falta_no_pedido, forma_da_compra, nuvem, obra
 from contato import etapas_da_compra as etapas
 from contato import tela_da_compra as tc
+from contato import tela_das_intencoes
 from contato import tela_visual as visual
 from contato.avisos_da_compra import dia as dia_gravado
 from contato.documento_em_pdf import blocos
@@ -512,6 +513,8 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
                            if contexto["pode"] and not na_obra and not contexto["colado"] else "")
                 fim = (f'<section class="fim-do-documento" id="fim">{f"<h2>{_e(titulo)}</h2>" if titulo else ""}{botoes}<div class="acoes-linha">{tc.botao_de_baixar(base, compra, tipo)}{de_novo}{tc.botao_de_voltar(base, compra, de)}</div></section>'
                        + _relatorio(partes))
+    if tipo == "estudo_tecnico":
+        alto += tela_das_intencoes.caixa(base, cascata, compra, de)
     if partes:
         corpo = f'<div class="folha"><article class="texto">{"".join(_parte(p, contexto) for p in partes)}</article>{_indice(partes)}</div>'
     # a barra que acompanha a leitura: some quando o fim do documento, com os mesmos botões, aparece na tela
@@ -605,6 +608,11 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             if fonte.desfazer_troca(usuario_id, numero, tipo, tela._inteiro(campos.get("troca", ""), 0, 0, 10 ** 9)).get("desfez"):
                 return tela._redireciona(base, f"{aqui}&feito=desfez#o-dado-mudou")
             erro = "Estas partes já mudaram depois da troca, e nada foi desfeito. O texto de agora está aqui."
+        elif acao == tela_das_intencoes.ACAO and tipo == "estudo_tecnico":
+            r = fonte.responder_as_intencoes(usuario_id, numero, *tela_das_intencoes.separar(campos.get(tela_das_intencoes.CAMPO, "")))
+            if r.get("feito"):
+                return tela._redireciona(base, f"{aqui}#intencoes")
+            erro = tc.a_recusa(r["recusado"]) if "recusado" in r else "Nada foi gravado. A página mostra como a compra está."
         elif acao == "devolver_o_termo":
             if fonte.devolver_o_termo(usuario_id, numero).get("feito"):
                 return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=devolveu")

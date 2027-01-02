@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from contato import acesso_do_piloto, complemento_do_pedido, db, envio_unico, usuarios_na_tela
+from contato import acesso_do_piloto, complemento_do_pedido, db, envio_unico, intencoes_de_registro, usuarios_na_tela
 from contato import tela_do_piloto as tela
 from contato.lambdas import compras_banco
 from tests.test_compra_em_andamento import SENHA, abrir, andar, ate, banco, certo, escolher, escrever, papel, piloto, quem  # noqa: F401
@@ -133,7 +133,9 @@ def test_toda_gravacao_da_lista_marca_o_envio(banco, quem):  # noqa: F811
     pronta, a_justificar = abrir(saude), abrir(saude, forma="dispensa_por_valor")
     ate(saude, central, pronta, "fim")
     escolher(saude, a_justificar)
-    da_obra, a_trocar = abrir(saude), abrir(saude)
+    da_obra, a_trocar, da_consulta = abrir(saude), abrir(saude), abrir(saude)
+    escolher(saude, da_consulta)
+    banco.execute("INSERT INTO identidade_do_banco_e_ponto_de_parada_de_cada_fonte (chave, valor) VALUES (%s, '2027-01-02T05:03:00-03:00')", (intencoes_de_registro.CHAVE_DA_COPIA,))
     do_pedido = certo("compra.ler", usuario_id=saude, processo_id=a_trocar)["itens"][0]["id"]
     feitas = dict([sem_modelo(quem)[1:], envio_da_secretaria(quem)[1:], cadastro(quem)[1:], ("precos.anotar", precos),
                    ("consultadas.anotar", {**no_item, "acao": "consultou", "empresa": "Empresa Z", "cnpj": "", "dia": precos["dia"]}),
@@ -154,7 +156,7 @@ def test_toda_gravacao_da_lista_marca_o_envio(banco, quem):  # noqa: F811
                    ("compra.trocar_item", dict(usuario_id=saude, processo_id=a_trocar, visto=0,
                                                itens=[{"item_id": do_pedido, "tipo": None, "codigo": None, "quantidade": "3", "texto": "maca hospitalar", "unidade": "unidade"}])),
                    ("compra.texto_certo", dict(usuario_id=saude, processo_id=a_trocar, qual="motivo", troca=1)),
-                   ("compra.cancelar", dict(usuario_id=saude, processo_id=a_trocar)),
+                   ("compra.cancelar", dict(usuario_id=saude, processo_id=a_trocar)), ("intencoes.responder", dict(usuario_id=saude, processo_id=da_consulta)),
                    *do_complemento(banco, quem), *do_termo(quem)])
     assert set(feitas) == envio_unico.GRAVACOES
     for n, (op, dados) in enumerate(feitas.items(), 1):

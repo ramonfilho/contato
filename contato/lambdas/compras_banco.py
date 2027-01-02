@@ -133,6 +133,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 13.1- recusas_do_portal (25/12/2026, migração 0053, contato/recusas_no_banco.py): a marca do item que o portal recusou, nas filas dos leitores. recusas_do_portal.ler recebe
    fila e devolve a marca de cada item dela. recusas_do_portal.guardar recebe fila, item e marca (nula quando o portal entregou o item), e repetir dá no mesmo.
    recusas_do_portal.lista não recebe campo e devolve a lista visível: os itens de todas as filas recusados duas vezes ou mais, cada um com a marca (quantas vezes, quando e por quê).
+13.2- intencoes (02/01/2027, migração 0081, contato/intencoes_de_registro.py): a cópia das intenções de registro de preços. intencoes.estado não recebe campo e diz a hora da última cópia inteira e as que
+   esperam os itens. intencoes.conferir recebe lista, a das intenções no prazo, e devolve as que falta ler. intencoes.gravar recebe unidade, ano, sequencial e itens, e repetir dá no mesmo.
+   intencoes.responder é da página: recebe usuario_id, processo_id e, se quiser, resposta (entrar ou nao) e qual, e guarda a consulta da compra em nome da pessoa.
 14- trava_do_leitor.pegar (nome, dono, segundos) e trava_do_leitor.soltar (nome, dono): a trava que deixa a função dos leitores rodar uma
    rodada por vez (contato/trava_do_leitor.py, tabela da migração 0011). Pegar devolve {pegou, dono}, e a trava vence sozinha em `segundos`.
 12- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
@@ -258,6 +261,7 @@ from contato import (
     envio_unico,
     exigencias_da_compra,
     fila_da_leitura_de_imagem,
+    intencoes_de_registro,
     isolamento_pelo_plano,
     item_ja_escolhido,
     leis_guardadas,
@@ -318,6 +322,7 @@ OPERACOES += ("pedido.medidas", "pedido.guardado", "item_ja_escolhido.guardar", 
 OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar", "respostas_guardadas.contar", "respostas_guardadas.soltar", "respostas_guardadas.esquecer")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
 OPERACOES += ("pedido.sugestoes",)   # o que o sistema sugeriu em cada linha do pedido e o que a pessoa escolheu, só leitura (contato/sugestao_e_escolha.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
+OPERACOES += ("intencoes.estado", "intencoes.conferir", "intencoes.gravar", "intencoes.responder")   # quem está abrindo registro de preços do mesmo item (contato/intencoes_de_registro.py, migração 0081)
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("acesso.identificar_usuario", "complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.trocar_verba", "complemento.trocar_endereco", "complemento.preparar", "complemento.medidas", "complemento.responder_medidas", "complemento.rascunho")   # a entrega, os tamanhos, o plano e a verba do pedido, com a troca da verba em qualquer etapa
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "compra.mudar_a_forma", "compra.seguir_a_sugestao", "compra.justificar", "compra.mudar_o_tipo", "compra.anotar_a_obra", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
@@ -684,6 +689,17 @@ def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:
         raise EventoInvalido(str(erro)) from None
 
 
+def intencoes_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    """A cópia das intenções de registro de preços (contato/copia_das_intencoes.py lê o governo, e contato/intencoes_de_registro.py grava)."""
+    campos = {"intencoes.estado": set(), "intencoes.conferir": {"lista"}, "intencoes.gravar": {"unidade", "ano", "sequencial", "itens"}}[op]
+    if set(argumentos) != campos:
+        raise EventoInvalido(f"{op} recebe so {', '.join(sorted(campos)) or 'o nome da operacao'}")
+    try:
+        return getattr(intencoes_de_registro, op.partition(".")[2])(con, **argumentos)
+    except intencoes_de_registro.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
 def recusas_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
     """A marca do item que o portal recusou, nas filas dos leitores (contato/recusas_no_banco.py)."""
     campos = {"recusas_do_portal.ler": {"fila"}, "recusas_do_portal.guardar": {"fila", "item", "marca"}, "recusas_do_portal.lista": set()}[op]
@@ -916,10 +932,11 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     # as liberações que vêm de fora, a requisição montada por regra e o fim da compra (migração 0063)
     "compra.arquivo": ({"usuario_id", "processo_id", "andamento_id"}, set()), "compra.deixar_pronta": ({"usuario_id", "processo_id", "campos"}, {"faltas"}),
     "documento.montar": ({"usuario_id", "documento_id"}, set()),
+    "intencoes.responder": ({"usuario_id", "processo_id"}, {"resposta", "qual"}),   # a secretaria entra com o outro órgão ou não (contato/intencoes_de_registro.py)
     "compra.trocar_item": ({"usuario_id", "processo_id", "itens"}, {"visto"}), "compra.cancelar": ({"usuario_id", "processo_id"}, set()), "compra.texto_certo": ({"usuario_id", "processo_id", "qual", "troca"}, set()),   # migração 0077
 }
 DE_OUTRO_ARQUIVO = {"compra.arquivo": liberacoes_da_compra, "compra.deixar_pronta": publicacao_da_compra, "documento.montar": requisicao_no_banco, "compra.trocar_item": troca_do_item, "compra.cancelar": troca_do_item, "compra.texto_certo": troca_do_item,
-                   "complemento.trocar_verba": dotacao_da_compra, "complemento.trocar_endereco": endereco_e_motivo}
+                   "intencoes.responder": intencoes_de_registro, "complemento.trocar_verba": dotacao_da_compra, "complemento.trocar_endereco": endereco_e_motivo}
 
 
 def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
@@ -1505,6 +1522,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return base_de_leitura_buscar(con, argumentos)
     if op in CAMPOS_DA_COMPRA:
         return compra_executar(con, op, argumentos)
+    if op.startswith("intencoes."):
+        return intencoes_executar(con, op, argumentos)
     if op == "base_de_precos.gravar":      # a carga dos preços públicos, mandada do Mac em lotes comprimidos (contato/precos_no_banco.py)
         from contato import precos_no_banco
         if set(argumentos) != {"pacote"} or not isinstance(argumentos["pacote"], str):

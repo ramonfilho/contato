@@ -191,6 +191,7 @@ QUEM_TRATA_A_RECUSA = {
     "contato/jobs/tce_download.py": "a recusa para o programa de vez, e ele só volta com a liberação de uma pessoa",
     "contato/precos/praticados.py": "chamado à mão, sem fila de uma rodada para a outra",
     "contato/busca_fora_de_contagem.py": "um pedido de quem está na tela, sem fila",
+    "contato/copia_das_intencoes.py": "a recusa para a cópia na hora, e a ordem das que faltam é sorteada a cada rodada, para a recusada não travar as de trás",
     "contato/entrega_do_edital_de_fora.py": "um pedido de quem está na tela, sem fila",
 }
 

@@ -341,6 +341,10 @@ class Fonte:
         """Dispensa, licitação, fornecedor único, emergência ou ata (contato/forma_da_compra.py). Volta mudou, ou recusado com a frase da regra."""
         return self._chamar("compra.mudar_a_forma", {"usuario_id": usuario_id, "processo_id": compra_id, "forma": forma, "motivo": motivo, **({"visto": visto} if visto else {})})
 
+    def responder_as_intencoes(self, usuario_id: int, compra_id: int, resposta: str | None, qual: str | None) -> dict:
+        """A secretaria entra no registro de preços de outro órgão, ou não (contato/intencoes_de_registro.py). Sem ninguém comprando o item, guarda só a consulta. Volta feito, ou recusado com a frase."""
+        return self._chamar("intencoes.responder", {"usuario_id": usuario_id, "processo_id": compra_id, **({"resposta": resposta} if resposta else {}), **({"qual": qual} if qual else {})})
+
     def seguir_a_sugestao(self, usuario_id: int, compra_id: int) -> bool:
         """A compra que esperava o valor, ou o motivo do pedido na emergência, segue sozinha quando ele chega (contato/compra_em_andamento.py). Verdadeiro quando ela andou."""
         return bool(self._chamar("compra.seguir_a_sugestao", {"usuario_id": usuario_id, "processo_id": compra_id}).get("andou"))

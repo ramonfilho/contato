@@ -83,7 +83,7 @@ TEXTOS = {
     "carga-mapa-compras-leitura-imagem": (
         "Leitura do edital", "Lê o edital e os anexos das compras que Contagem publicou no dia, para a busca e o redator terem o texto."),
     "carga-mapa-compras-leitor-pagamentos": (
-        "Leitor de pagamentos", "Lê no portal da prefeitura quanto ela pagou a cada fornecedor."),
+        "Leitor de pagamentos", "Lê no portal da prefeitura quanto ela pagou a cada fornecedor, e copia do governo quem está abrindo registro de preços."),
     "carga-mapa-compras-leitor-plano-mensal": (
         "Conferência mensal do plano anual", "Confere se o plano anual de compras da prefeitura mudou."),
     "carga-mapa-compras-leitor-plano-anual": (
