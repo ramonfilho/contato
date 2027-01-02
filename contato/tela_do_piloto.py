@@ -2188,9 +2188,12 @@ def _anotar_a_lenta(evento: object, base: str, segundos: float) -> None:
 
 def handler(evento: object, contexto: object = None) -> dict:
     """O pedido e, no fim dele, o custo do que ele perguntou ao modelo, numa ida só ao banco e sem esperar a gravação."""
+    from carga_mapa import rodada as das_perguntas
+    das_perguntas.atende_agora(*de_quem_e_o_custo(evento))
     try:
         return _atender(evento)
     finally:
+        das_perguntas.atende_agora()
         rodada, funcao = sys.modules.get("carga_mapa.rodada"), os.environ.get(VARIAVEL_FUNCAO, "")       # sem o módulo na memória, nada foi perguntado
         if rodada is not None and funcao:
             rodada.gravar_chamadas(lambda chamadas: nuvem.disparar(funcao, chamadas), *de_quem_e_o_custo(evento))

@@ -261,7 +261,9 @@ def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: f
     chamada = {"tarefa": TAREFAS.get(str(pedido.get("system")), "pergunta_sem_nome"), "tipo": "leitura", "modelo": MODELO, "inicio": datetime.now(FUSO).isoformat(timespec="seconds")}
     uso, falha = {}, {"estado": "falhou"}
     try:
+        rodada.rastro_do_que_recebeu(pedido)
         dado = _responder(chave, pedido, abre, tempo)
+        rodada.rastro_do_que_respondeu(dado)
         uso, falha = dado.get("usage") or {}, {}
         return dado
     except ErroDoJuiz as erro:

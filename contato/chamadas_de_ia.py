@@ -23,10 +23,13 @@ import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
+import psycopg
+
 from contato import db, nuvem
 from contato import registro as registro_runs
+from contato.aviso_de_lentidao import DA_IA, FALHOU, PASSOU_DO_CUSTO
 from contato.registro import PedidoInvalido, RegistroErro
-from contato.porta_do_cpf import para_o_log
+from contato.porta_do_cpf import para_o_log, texto_sem_cpf
 from contato.respostas_guardadas import SEM_PAGAR
 
 TIPOS = ("leitura", "redacao", "conferencia")
@@ -44,6 +47,12 @@ PADRAO_DIA = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # Linha de prova: a prova na nuvem grava uma chamada simulada (passo "simulacao_...") para provar a gravação, e não existe
 # operação para apagar linha. O gasto do dia e o relatório de custo, que o cliente vê, não somam essas linhas. O ler as devolve.
 PREFIXO_DE_SIMULACAO = "simulacao_"
+TETO_DA_CONSULTA_USD = 0.01    # Ramon, 22/12/2026: "Uma consulta de servidor não pode custar mais do que 1 centavo de dólar para ser feito com qualidade."
+# as partes em que um envio é uma consulta. A pesquisa de preços (vários itens num envio), o redator e a leitura da noite não têm esse teto por envio
+CONSULTAS = frozenset({"novo_pedido", "compras_parecidas", "compras_de_outros_orgaos"})
+# {o campo que chega de carga_mapa/rodada.py: a coluna da migração 0080}. Nenhuma operação daqui devolve estas colunas
+COLUNAS_DO_RASTRO = {"instrucao": "versao_da_instrucao", "pergunta": "resumo_do_que_a_ia_recebeu", "recebeu": "o_que_a_ia_recebeu", "respondeu": "o_que_a_ia_respondeu"}
+_rastro_pronto = False         # se a migração 0080 já rodou. Só o sim fica guardado, e a cópia que nasceu antes dela pergunta de novo
 SEM_SIMULACAO = f"substr(passo, 1, {len(PREFIXO_DE_SIMULACAO)}) <> '{PREFIXO_DE_SIMULACAO}'"
 
 
@@ -60,34 +69,83 @@ def validar_contexto(passo: Any, documento: Any, tipo: Any) -> tuple[str, str | 
 def validar_gravacao(campos: Mapping[str, Any]) -> dict[str, Any]:
     """Os campos da gravação de contato/registro.py, mais passo, documento e tipo. Aqui não existe run_id (somar numa linha
     de job), porque o piloto grava uma linha por chamada."""
-    contexto = {"passo", "documento", "tipo"}
+    contexto = {"passo", "documento", "tipo", "rastro"}
     if campos.get("run_id") is not None:
         raise PedidoInvalido("chamada_de_ia grava uma linha por chamada, e run_id (somar num job) nao vale aqui")
     base = registro_runs.validar_gravacao({k: v for k, v in campos.items() if k not in contexto and k != "run_id"})
     passo, documento, tipo = validar_contexto(campos.get("passo"), campos.get("documento"), campos.get("tipo"))
-    return {**base, "passo": passo, "documento": documento, "tipo": tipo}
+    return {**base, "passo": passo, "documento": documento, "tipo": tipo, "rastro": _rastro(campos.get("rastro"))}
+
+
+def _rastro(veio: Any) -> dict[str, str]:
+    """{coluna: texto} do que a IA recebeu e respondeu, sem CPF e sem o que o banco não aceita. O rastro estranho fica vazio, e a linha do custo entra do mesmo jeito."""
+    try:
+        return {coluna: texto_sem_cpf(veio[campo]).replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
+                for campo, coluna in COLUNAS_DO_RASTRO.items() if veio.get(campo)} if veio else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _tem_as_colunas(con: db.Conexao) -> bool:
+    global _rastro_pronto
+    _rastro_pronto = _rastro_pronto or bool(con.execute(
+        "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('chamada_de_ia') AND attname = 'o_que_a_ia_respondeu' AND NOT attisdropped").fetchone())
+    return _rastro_pronto
 
 
 def gravar(con: db.Conexao, campos: Mapping[str, Any]) -> str:
     """Uma linha em chamada_de_ia. O run_id vem de quem chama (novo_run_id), e repetir a gravação não duplica o custo."""
     p = validar_gravacao(campos)
     with db.escrever(con):
-        return _inserir(con, p)
+        novo, entrou = _inserir(con, p)
+    if entrou:
+        _avisar([p])
+    return novo
 
 
-def _inserir(con: db.Conexao, p: Mapping[str, Any]) -> str:
+def _avisar(gravadas: list[dict[str, Any]]) -> None:
+    """Uma linha curta no registro da função para cada chamada que falhou e para a consulta que passou do teto de custo. Quem lê é o e-mail (contato/aviso_de_lentidao.py).
+    Ela leva só a parte, a hora e o estado: nem o documento, nem o texto do erro. A linha que não sai não atrapalha ninguém, porque a chamada já está gravada."""
+    try:
+        reais = [p for p in gravadas if not p["passo"].startswith(PREFIXO_DE_SIMULACAO)]
+        linhas = [{"passo": p["passo"], "tarefa": p["tarefa"], "hora": p["inicio"], "estado": FALHOU} for p in reais if p["estado"] == "falhou"]
+        for passo, documento in dict.fromkeys((p["passo"], p["documento"]) for p in reais if p["passo"] in CONSULTAS):
+            dela = [p for p in reais if (p["passo"], p["documento"]) == (passo, documento)]
+            if (custo := math.fsum(p["custo"] for p in dela)) > TETO_DA_CONSULTA_USD:
+                cara = max(dela, key=lambda p: p["custo"])
+                linhas.append({"passo": passo, "tarefa": cara["tarefa"], "hora": cara["inicio"], "estado": PASSOU_DO_CUSTO, "usd": round(custo, 5)})
+        for linha in linhas:
+            print(f"{DA_IA} {json.dumps(linha)}", flush=True)
+    except Exception:  # noqa: BLE001 - o aviso nunca derruba a gravação nem a tela
+        pass
+
+
+def _inserir(con: db.Conexao, p: Mapping[str, Any]) -> tuple[str, bool]:
+    """O número da linha, e se ela entrou agora. A repetida não entra, e não avisa de novo. O rastro entra junto depois da migração 0080. Se ele falhar, a linha entra sem ele."""
+    global _rastro_pronto
+    if p.get("rastro") and _tem_as_colunas(con):
+        try:
+            with db.escrever(con):
+                return _por_a_linha(con, p, p["rastro"])
+        except psycopg.Error as erro:
+            _rastro_pronto = False
+            print(json.dumps({"rastro_sem_registro": type(erro).__name__}), flush=True)
+    return _por_a_linha(con, p, {})
+
+
+def _por_a_linha(con: db.Conexao, p: Mapping[str, Any], rastro: Mapping[str, str]) -> tuple[str, bool]:
     uso, novo = p["uso"], p["novo_run_id"] or registro_runs.novo_run_id()
-    con.execute(
+    feito = con.execute(
         "INSERT INTO chamada_de_ia (run_id, inicio, fim, passo, documento, tipo, tarefa, modelo, lote, itens, tokens_entrada, "
-        "tokens_saida, tokens_cache_lidos, tokens_cache_escritos, custo_usd, estado, erro) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (run_id) DO NOTHING",
+        f"tokens_saida, tokens_cache_lidos, tokens_cache_escritos, custo_usd, estado, erro{''.join(f', {c}' for c in rastro)}) "
+        f"VALUES ({', '.join(['%s'] * (17 + len(rastro)))}) ON CONFLICT (run_id) DO NOTHING",
         (
             novo, p["inicio"], db.agora_iso(), p["passo"], p["documento"], p["tipo"], p["tarefa"], p["modelo"],
             int(p["lote"]), p["itens"], uso["entrada"], uso["saida"], uso["cache_lidos"], uso["cache_escritos"],
-            p["custo"], p["estado"], p["erro"],
+            p["custo"], p["estado"], p["erro"], *rastro.values(),
         ),
     )
-    return novo
+    return novo, feito.rowcount > 0
 
 
 def gravar_varias(con: db.Conexao, linhas: Any) -> dict[str, int]:
@@ -104,8 +162,8 @@ def gravar_varias(con: db.Conexao, linhas: Any) -> dict[str, int]:
     if motivos:
         print(json.dumps({"custo_recusado": len(motivos), "motivo": motivos[0]}, ensure_ascii=False), flush=True)
     with db.escrever(con):
-        for p in boas:
-            _inserir(con, p)
+        novas = [p for p in boas if _inserir(con, p)[1]]
+    _avisar(novas)
     return {"gravadas": len(boas), "recusadas": len(motivos)}
 
 
