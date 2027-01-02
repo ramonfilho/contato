@@ -5,3 +5,10 @@
 - O caso: a pessoa deixa a página aberta na etapa 1, a compra chega aos preços por outra aba ou por outra pessoa, e ela clica em Avançar. O endereço, o motivo e o que ainda estava vazio são gravados, como na página de hoje nessa etapa.
 - A data, as entregas, o prazo, os tamanhos, o plano, a verba e a compra que serve de modelo não mudam mais ali. Os que ela escreveu diferente do que vale aparecem num aviso no alto da página, com o que ela escreveu (`_que_nao_mudam_mais` e `_aviso_do_que_nao_mudou`, em `contato/tela_do_complemento.py`).
 - Sem nada diferente, a página segue adiante, sem aviso. Só a tela muda, sem migração.
+
+**No Responsável pelo pedido, quem abriu o pedido aparece na lista, mesmo sendo de outro setor.**
+
+- Antes a lista trazia só as pessoas da secretaria que pede. Agora entra também quem abriu este pedido, e mais ninguém de fora (`quem_pode_pedir`, em `contato/responsavel_do_pedido.py`). O servidor confere de novo ao gravar.
+- O cargo e a matrícula de quem é de outro setor só vão para o cadastro quando quem escreve é do setor de compras. Nos outros casos valem só para esta compra.
+- Quando nenhum nome é achado, Cadastrar uma pessoa fica à vista embaixo do aviso, para quem pode cadastrar (`data-ui-sempre`, em `contato/tela_estatica/interface.js`). Sair do campo não a escolhe.
+- Muda uma consulta, sem migração. Tela e função do banco sobem juntas.
