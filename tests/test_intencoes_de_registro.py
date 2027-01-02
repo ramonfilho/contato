@@ -12,7 +12,17 @@ from contato import compras_leitor, copia_das_intencoes, db, estudo_dispensado, 
 from contato import frases_das_intencoes as frases
 from contato.lambdas import compras_banco
 from contato.lambdas import compras_leitor as funcao
-from tests.test_compra_em_andamento import abrir, andar, banco, certo, chamar, escolher, escrever, piloto, quem  # noqa: F401
+from tests.test_compra_em_andamento import (  # noqa: F401
+    abrir,
+    andar,
+    banco,
+    certo,
+    chamar,
+    escolher,
+    escrever,
+    piloto,
+    quem,
+)
 from tests.test_tela_da_compra import com_o_exemplo, site  # noqa: F401
 
 GRAVADO = json.loads((Path(__file__).parent / "fixtures" / "intencoes_de_registro_2027_01_02.json").read_text(encoding="utf-8"))
@@ -206,7 +216,7 @@ def test_a_resposta_fica_no_estudo_muda_com_um_clique_e_trava_no_envio(copiada, 
     assert estudo(saude, compra) == []
     pagina = site.pagina("saude", "/documento", f"processo={compra}&tipo=estudo_tecnico")
     assert "Outro órgão está comprando o mesmo item" in pagina and "TRE-TRIBUNAL REGIONAL ELEITORAL/MG" in pagina and "Dá para pedir para entrar até 08/01/2027" in pagina and 'value="entrar:070014-2027-22"' in pagina
-    clica = lambda valor: site.abre("saude", "/documento", campos={"processo": str(compra), "tipo": "estudo_tecnico", "acao": "responder_as_intencoes", "intencoes": valor})  # noqa: E731
+    clica = lambda valor: site.abre("saude", "/documento", campos={"processo": str(compra), "tipo": "estudo_tecnico", "acao": "responder_as_intencoes", "intencoes": valor})
     assert clica("nao")["statusCode"] == 303 and estudo(saude, compra)[0]["linhas"][-1] == ["Decisão da secretaria", "Não entrar, em 02/01/2027."]
     assert clica("entrar:070014-2027-22")["statusCode"] == 303
     (q,) = estudo(saude, compra)
@@ -271,8 +281,9 @@ def test_outra_secretaria_nao_ve_nem_responde(copiada, quem, site):  # noqa: F81
     assert responder(obras, compra, "entrar", "070014-2027-22")["recusado"] == que_nao_existe and certo("compra.ler", usuario_id=obras, processo_id=compra) is None
     r = site.abre("obras", "/documento", campos={"processo": str(compra), "tipo": "estudo_tecnico", "acao": "responder_as_intencoes", "intencoes": "entrar:070014-2027-22"})
     assert r["statusCode"] in (400, 404) and "TRIBUNAL" not in r["body"]
-    from contato import acesso_do_piloto
     import psycopg
+
+    from contato import acesso_do_piloto
     with acesso_do_piloto.visao_do_usuario(copiada, obras) as v:          # o banco recusa sozinho
         assert v.execute("SELECT count(*) AS n FROM consulta_as_intencoes").fetchone()["n"] == 0
     with acesso_do_piloto.visao_do_usuario(copiada, saude) as v:

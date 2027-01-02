@@ -52,7 +52,7 @@ class GovernoRecusou(GovernoFora):
 def buscar_na_rede(endereco: str) -> tuple[int, bytes]:
     """(o código da resposta, o corpo). A conexão que não abre, ou que não fecha o certificado, levanta OSError."""
     try:
-        with urllib.request.urlopen(urllib.request.Request(endereco, headers={"User-Agent": QUEM_PEDE, "Accept": "application/json"}), timeout=LIMITE_S) as r:  # noqa: S310 - o endereço começa por BASE
+        with urllib.request.urlopen(urllib.request.Request(endereco, headers={"User-Agent": QUEM_PEDE, "Accept": "application/json"}), timeout=LIMITE_S) as r:
             return r.status, r.read()
     except urllib.error.HTTPError as erro:
         return erro.code, b""
